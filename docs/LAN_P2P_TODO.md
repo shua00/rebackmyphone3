@@ -823,3 +823,16 @@
 - [ ] 日志验收：相同状态持续期间只输出首次记录及限频摘要；关键异常和状态转移不得被采样丢弃；日志轮转后旧日志仍可批量拉取并按时间顺序分析。
 - [ ] 测试验收：覆盖多个消息 ACK 同时超时、多个 ACK grace 同时结束、补发期间 route-refresh 事件到达、无网络路径、目标离线、真实网络恢复、Listener generation 变化；验证不会立即递归/连续空转，重试预算和持久化 Outbox 不丢失。
 - 代码与 CI 尚未修改/验证；此条先记录为当前日志问题和 Outbox 高频调度问题，不能视为已修复。
+
+
+## 2026-11-29 事件驱动恢复专项：批次 A 测试基线
+
+- [x] 汇总项目级补充原则：显式状态机与跨模块幂等、故障域隔离的退避/断路器、Android Doze 与资源预算、背压/优雅降级/日志限流；见 `PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md` 第 9–10 节。
+- [x] 只读盘点 Android LAN P2P 测试：RetryPolicy、Store persistence、CachedRoute、PathRegistry、ListenerRuntime/Instance、TrackingService lifecycle。
+- [x] 固定当前代码事实：Android Outbox 200 条/8 MiB、7 天 TTL、每 target 8 次预算和 60 秒恢复冷却已存在；无未尝试 route target 仍有最多 5 秒 scheduler wake；peer recovery 预算重开按 peer，但实际 pending workset 仍由全局 `loadPending()` 生成；主 Listener 仍有 3 秒 receive timeout；历史 endpoint challenge 的持久化冷却尚未证实存在。
+- [x] 新增只读审计与测试计划：`LAN_P2P_EVENT_DRIVEN_RECOVERY_TEST_BASELINE.md`，包含当前源码 SHA、已有测试覆盖/缺口、日志/数据库快照指标、T01–T20 三手机操作矩阵及 B/C/D 回归门槛。
+- [ ] 批次 A 后续：按 T01–T20 执行三手机基线；丢包注入不可用的项目标记“未验证”，不得推定通过。
+- [ ] 批次 B：先细化 endpoint candidate 状态、`peer_id + endpoint + network_scope` 冷却、过期/换 IP 语义、数据库迁移和故障注入测试；未单独授权前不实现。
+- [ ] 批次 C：设计并测试 peer-scoped pending query/workset，保证 B 恢复不扫描/调度 C；保持 global recovery 的独立语义。
+- [ ] 批次 D：验证首次 HELLO/ACK 丢包后的再相遇策略、无伙伴静置资源、主 Listener 3 秒 timeout 的必要性；根据 T05/T17/T18/T19 实测决定是否保留兜底。
+- 说明：本节仅记录设计和测试基线；本轮未修改业务代码、Workflow，未运行测试/CI，未制作真机通过声明。
