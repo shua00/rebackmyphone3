@@ -14,6 +14,18 @@ public final class LanChatBroadcastIngressPolicy {
      * immutable path snapshot and its IPv4 subnet does not overlap any other active path.
      * Source-IP filtering cannot disambiguate two interfaces with overlapping subnets.
      */
+    /** Only broadcast HELLO discovery is admitted on this receive-only role. */
+    public static boolean allowsFrameType(String frameType) {
+        return "peer.hello".equals(frameType);
+    }
+
+    /** Source IPv4 must be inside the exact candidate subnet; unknown source is rejected. */
+    public static boolean acceptsSource(LanNetworkPath candidate, java.net.InetAddress source) {
+        return candidate != null && source instanceof java.net.Inet4Address
+                && LanTransferIpv4Subnet.contains(candidate.localAddress, candidate.prefixLength,
+                        (java.net.Inet4Address) source);
+    }
+
     public static boolean canOpenWildcardIngress(LanNetworkPath candidate,
             List<LanNetworkPath> completeActivePaths) {
         if (candidate == null
