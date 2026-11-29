@@ -64,7 +64,8 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("plannedPrimaryPath, rescueSocket, 8888", start)
         self.assertIn("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)", start)
         self.assertIn("needsLocalPrimaryListenerRebind(plan)", self.source)
-        self.assertIn("requestRescueListenerRestart(\"local-primary-path-change:", self.source)
+        self.assertIn("requestRescueListenerRestart(activePrimaryPathMissing", self.source)
+        self.assertIn('"local-primary-path-change: " + reason', self.source)
 
     def test_secondary_hello_uses_candidate_broadcast_and_bounded_nonce(self):
         hello = self._method(
