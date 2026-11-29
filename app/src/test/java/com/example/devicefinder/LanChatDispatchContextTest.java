@@ -86,6 +86,10 @@ public class LanChatDispatchContextTest {
                     LanChatListenerKey.Role.UNICAST, broadcastLease.generation));
             assertTrue(context.isCurrent());
             assertTrue(runtime.isCurrent(unicastLease));
+            AtomicBoolean sentFromIngress = new AtomicBoolean(false);
+            assertFalse(context.dispatch(new LanDispatchGate("context-role-epoch"), lifecycle,
+                    () -> sentFromIngress.set(true)));
+            assertFalse(sentFromIngress.get());
         } finally { unicast.close(); broadcast.close(); }
     }
 
