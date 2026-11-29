@@ -374,5 +374,15 @@ public final class LanChatPathRegistry {
         }
     }
 
+    /** Total resource listeners across all roles, used for lifecycle diagnostics. */
     public synchronized int listenerCount() { return listeners.size(); }
+
+    /** Send-capable path count; ingress-only roles must not disable the single-path fast path. */
+    public synchronized int unicastListenerCount() {
+        int count = 0;
+        for (LanChatListenerKey key : listeners.keySet()) {
+            if (key.role == LanChatListenerKey.Role.UNICAST) count++;
+        }
+        return count;
+    }
 }
