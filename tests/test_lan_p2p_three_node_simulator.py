@@ -19,6 +19,36 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertEqual(second_ms, sim.reuse_cost_ms)
         sim.assert_invariants()
 
+    def test_verified_route_reuse_and_expiry_are_deterministic(self):
+        sim = ThreeNodeLanSimulator(lease_ms=2_000)
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+
+        first_ok, first_ms = sim.send("a", "b", "lease-first")
+        route = sim.nodes["a"].routes[("b", "a-wifi")]
+        second_ok, second_ms = sim.send("a", "b", "lease-reuse")
+        self.assertTrue(first_ok)
+        self.assertTrue(second_ok)
+        self.assertEqual(first_ms, sim.discovery_cost_ms)
+        self.assertEqual(second_ms, sim.reuse_cost_ms)
+
+        sim.advance_time(route.expires_at_ms - sim.now_ms)
+        third_ok, third_ms = sim.send("a", "b", "lease-renew")
+        self.assertTrue(third_ok)
+        self.assertEqual(third_ms, sim.discovery_cost_ms)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "route.verified"]), 2
+        )
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "clock.advance"]), 1
+        )
+        sim.assert_invariants()
+
     def test_all_six_directions_on_shared_lan_are_independent_and_work(self):
         sim = reference_three_phone_topology()
         directions = [
