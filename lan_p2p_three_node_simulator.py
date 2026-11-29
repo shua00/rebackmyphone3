@@ -259,6 +259,9 @@ class ThreeNodeLanSimulator:
             assert node.ack_sent <= node.durable_messages, (
                 "receiver cannot send ACK before durable persistence"
             )
+            assert node.duplicate_deliveries <= node.durable_messages, (
+                "duplicate delivery must refer to an already durable message"
+            )
             for (peer_id, path_id), route in node.routes.items():
                 assert peer_id == route.peer_id
                 assert path_id == route.path_id
