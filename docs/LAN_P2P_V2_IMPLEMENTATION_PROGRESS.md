@@ -761,3 +761,37 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 更新既有 Python 静态契约测试：从要求 Chat 对 Android Wi-Fi 精确单播绑定，改为验证 Network-scoped wildcard 接收、AP 候选精确绑定、Path Snapshot 复用及空广播目标 fail-closed。
 - 本节记录的是本批次实施设计与测试范围；CI 结果和实际双 Android Chat 验收必须在执行后补记，不以代码提交或单机测试代替真机通过。
 - 最终代码 HEAD `227888588bf206a8f55b737f2e4d049abdce380b` 的 Push CI Run `46261939715`、PR CI Run `46261943465` 均 `completed/success`。PR Build job 实际通过 `gradle testDebugUnitTest assembleDebug` 与 `gradle assembleRelease -PincludeDiagnostics=false`；Debug/Release 均 `BUILD SUCCESSFUL`，诊断与精简 APK 已上传，Artifact ID `15310935586`。Python 验证运行 531 项测试，结果 `OK (skipped=1)`；Windows Socket Binding 验证通过。自动化通过不等于双 Android Chat 真机验收通过。
+
+## 2026-11-29：三节点综合仿真与第一批多路径修复
+
+### 基线与提交
+
+- 本批起始基线：`769ab0afdfea5bc1d88303e343c3cbb4c8167d2d`（此前记录的基线；实施前重新按分支当前源码核对了具体调用链）。
+- 本批最新代码：`dd5828f5ede3c409ce3b042b60a512c5bcd1ad81`。
+- PR CI Run：`46275759586`，全部成功。
+- Python：538 项测试通过，1 项 Windows 专属测试按平台跳过。
+- Windows Socket Binding、Android `testDebugUnitTest`、Debug APK、Release APK 均通过。
+- APK Artifact ID：`15316075925`。
+- CI 只证明自动化测试与构建通过，不代表真机路由器广播、三机即时通信和热点切换验收通过。
+
+### 新增三节点参考仿真
+
+- 新增根目录 `lan_p2p_three_node_simulator.py`。
+- 新增 `tests/test_lan_p2p_three_node_simulator.py`。
+- 新增中文说明 `docs/LAN_P2P_THREE_NODE_SIMULATION.md`。
+- 首批覆盖：首次发现慢/二次路由复用快、三机六个有向方向、同子网不同广播域、单向 ACL、R4X 切网时仅撤销自身路径、Outbox 恢复、ACK 丢失与接收端幂等持久化。
+- 仿真器是场景参考模型，不是 Android 网络栈/路由器仿真器；后续必须把关键不变量继续映射到生产 Java 单元测试，不能仅凭参考模型宣称生产代码通过。
+
+### 第一批生产修复
+
+1. 文件传输设备列表改用 `loadCurrentAll()`，按 Peer ID 合并显示一个设备，同时保留多路径候选。
+2. 文件传输配对入口、文件选择后的端点复核和创建发送任务前复核改为跨路径候选查询；按当前有效性选择 endpoint，配对与数据端口的可连接性分别验证。
+3. 待完成配对 COMMIT 的重试改为 `findCurrentAll()`，并按候选的 `networkFingerprint` 找到对应 `LanNetworkPath`，通过 endpoint 所属路径发送；不再把单个 Peer endpoint 与 `currentLanNetworkPath()` 的主路径拼接使用。
+4. Chat 网络路径快照枚举异常时，原代码虽然注释称保留上次完整计划，实际却把 `lanChatListenerPathPlan` 置空并停止所有 secondary Listener。现已改为保留最后一次完整发布的计划和 Listener，等待后续 Network/热点回调重试完整快照，避免短暂枚举异常造成全局发现中断。
+
+### 审计结论校正
+
+- `LanAdaptiveRouteSelector.selectFallbackBindings()` 已存在；缺口是生产发送/ACK 超时流程是否以及何时接入备用路径，不能描述成选择器本身不存在。
+- SQLite 持久化 endpoint 的 Chat payload 兼容发送路径受单 Listener、当前 Path Generation、同子网和持久化验证租约约束；不能将其直接认定为多路径跨 Socket 发送。多路径仍要求当前 Path-scoped RouteBinding。
+- 当前 ACK 观察窗口会在未确认时触发合并后的路由刷新计划；下一批需审查该刷新与 Outbox 退避、已验证路由保留之间的时序，并决定是否增加有界备用路径快速重试。
+- AP Chat 广播接收的 dual-socket 设计、生产发送失败后的备用路径接入、真实三机切网与恢复验收仍未完成。
