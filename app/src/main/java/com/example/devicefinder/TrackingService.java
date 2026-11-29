@@ -2989,10 +2989,16 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
 
-            if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(nextPlan)) {
-                requestRescueListenerRestart(activePrimaryPathMissing
+            boolean activePrimaryNeedsPathOwner = requiresPathOwnedPrimaryListenerRestart(
+                    activePrimary, nextPlan != null);
+            if (activePrimaryPathMissing || activePrimaryNeedsPathOwner
+                    || needsLocalPrimaryListenerRebind(nextPlan)) {
+                String restartReason = activePrimaryPathMissing
                         ? "primary-path-identity-retired: " + reason
-                        : "local-primary-path-change: " + reason);
+                        : activePrimaryNeedsPathOwner
+                            ? "primary-path-owner-upgrade: " + reason
+                            : "local-primary-path-change: " + reason;
+                requestRescueListenerRestart(restartReason);
             }
             FileLogger.logD("CHAT", "LAN chat path plan refreshed reason=" + reason
                     + " listenerPaths=" + nextPlan.listenerCount()
@@ -3000,6 +3006,15 @@ public class TrackingService extends Service implements LocationListener {
                     + " pathRevision=" + update[0].current.revision());
             reconcileLanChatSecondaryListeners(nextPlan);
         }
+    }
+
+    /**
+     * A path-less compatibility listener cannot dispatch through the versioned Gate.
+     * Once a complete path plan returns, replace it with a PathVersion/Owner-bound primary.
+     */
+    static boolean requiresPathOwnedPrimaryListenerRestart(
+            LanChatListenerInstance active, boolean hasCompletePathPlan) {
+        return active != null && active.pathVersion == null && hasCompletePathPlan;
     }
 
     /** Rebind an AP-only primary when its exact local address changes or disappears. */
