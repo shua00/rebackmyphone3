@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class LanChatDispatchContext {
     public final String serviceEpoch;
     public final String pathFingerprint;
+    public final LanChatListenerKey listenerKey;
+    public final LanChatListenerKey.Role role;
     public final long listenerGeneration;
     public final DatagramSocket socket;
     public final LanChatListenerRuntime.Lease lease;
@@ -19,7 +21,8 @@ public final class LanChatDispatchContext {
 
     private LanChatDispatchContext(LanChatListenerRuntime runtime, LanChatListenerRuntime.Lease lease) {
         this.runtime = runtime; this.lease = lease; this.socket = lease.socket;
-        this.pathFingerprint = lease.pathFingerprint; this.listenerGeneration = lease.generation;
+        this.pathFingerprint = lease.pathFingerprint; this.listenerKey = lease.listenerKey;
+        this.role = lease.role; this.listenerGeneration = lease.generation;
         this.pathVersion = lease.pathVersion; this.resourceOwner = lease.resourceOwner;
         this.serviceEpoch = pathVersion == null ? null : pathVersion.serviceEpoch;
     }
@@ -27,10 +30,15 @@ public final class LanChatDispatchContext {
     /** Capture only when Socket, path and listener generation identify the same live Lease. */
     public static LanChatDispatchContext capture(LanChatListenerRuntime runtime, DatagramSocket socket,
             String pathFingerprint, long listenerGeneration) {
+        return capture(runtime, socket, pathFingerprint, LanChatListenerKey.Role.UNICAST, listenerGeneration);
+    }
+
+    public static LanChatDispatchContext capture(LanChatListenerRuntime runtime, DatagramSocket socket,
+            String pathFingerprint, LanChatListenerKey.Role role, long listenerGeneration) {
         if (runtime == null || socket == null || pathFingerprint == null || pathFingerprint.trim().isEmpty()
-                || listenerGeneration < 0L) return null;
+                || role == null || listenerGeneration < 0L) return null;
         LanChatListenerRuntime.Lease lease = runtime.getBySocket(socket);
-        if (lease == null || !pathFingerprint.equals(lease.pathFingerprint)
+        if (lease == null || !pathFingerprint.equals(lease.pathFingerprint) || lease.role != role
                 || listenerGeneration != lease.generation || !runtime.isCurrent(lease)) return null;
         return new LanChatDispatchContext(runtime, lease);
     }
@@ -39,6 +47,7 @@ public final class LanChatDispatchContext {
     public boolean isCurrent() {
         return runtime != null && lease != null && lease.socket == socket
                 && lease.pathVersion == pathVersion && lease.resourceOwner == resourceOwner
+                && listenerKey.equals(lease.listenerKey)
                 && pathFingerprint.equals(lease.pathFingerprint) && listenerGeneration == lease.generation
                 && (pathVersion == null ? serviceEpoch == null
                     : serviceEpoch != null && serviceEpoch.equals(pathVersion.serviceEpoch))
