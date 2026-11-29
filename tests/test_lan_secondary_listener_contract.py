@@ -27,9 +27,11 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void stopSecondaryLanChatListener(",
         )
         self.assertIn("desired.put(path.diagnosticFingerprint(), path)", reconcile)
-        self.assertIn("instance.generation != generation", reconcile)
+        self.assertIn("instance.pathVersion != null", reconcile)
+        self.assertIn("lanPathGenerationRegistry.isCurrent(instance.pathVersion)", reconcile)
         self.assertIn("LanChatListenerPathPlan.from(paths, preferredWifiNetwork)", self.source)
-        self.assertIn("startSecondaryLanChatListener(path, generation)", reconcile)
+        self.assertIn("lanPathGenerationRegistry.currentOrCreate(path.identity())", reconcile)
+        self.assertIn("startSecondaryLanChatListener(path, version)", reconcile)
 
     def test_secondary_listener_binds_exact_address_and_uses_path_snapshot(self):
         start = self._method(
@@ -37,14 +39,15 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private boolean isSecondaryPathStillPlanned(",
         )
         self.assertIn("LanSocketBinding.bindDatagramListenerSocket(path, socket, 8888)", start)
-        self.assertIn("lanChatListenerRuntime.register(fingerprint, socket, generation)", start)
+        self.assertIn("lanChatListenerRuntime.register(fingerprint, socket, pathVersion)", start)
         self.assertIn("handleLanRealtimePacket(socket, packet, receivedAt, fingerprint, generation)", start)
-        self.assertIn("generation != lanSocketGeneration.get()", start)
+        self.assertIn("lanPathGenerationRegistry.isCurrent(pathVersion)", start)
         current = self._method(
             "private boolean isCurrentSecondaryLanChatListener(",
             "private void startSecondaryLanChatListener(",
         )
-        self.assertIn("instance.generation == lanSocketGeneration.get()", current)
+        self.assertIn("lanPathGenerationRegistry.isCurrent(instance.pathVersion)", current)
+        self.assertIn("lease.pathVersion.equals(instance.pathVersion)", current)
         self.assertNotIn("new InetSocketAddress(8888)", start)
         self.assertNotIn("socket.bind(new InetSocketAddress(8888))", start)
         self.assertNotIn("setSoTimeout", start)
@@ -91,7 +94,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertLess(
             reconcile.index("stopSecondaryLanChatListener(instance)"),
-            reconcile.index("startSecondaryLanChatListener(path, generation)"),
+            reconcile.index("startSecondaryLanChatListener(path, version)"),
         )
         self.assertIn("!desired.containsKey(instance.pathFingerprint)", reconcile)
 
@@ -135,9 +138,9 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private boolean isSecondaryPathStillPlanned(",
         )
         self.assertIn("instance.attachThread(worker)", secondary)
-        self.assertIn("if (serviceDestroyed || generation != lanSocketGeneration.get()", secondary)
+        self.assertIn("if (serviceDestroyed || !lanPathGenerationRegistry.isCurrent(pathVersion)", secondary)
         self.assertLess(
-            secondary.index("if (serviceDestroyed || generation != lanSocketGeneration.get()"),
+            secondary.index("if (serviceDestroyed || !lanPathGenerationRegistry.isCurrent(pathVersion)"),
             secondary.index("worker.start()"),
         )
         self.assertIn("instance.isStopRequested()", secondary)
@@ -182,10 +185,10 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertIn("ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>", self.source)
         self.assertIn("secondaryListenerRetryAttempts.computeIfAbsent(", secondary)
-        self.assertIn("generation == lanSocketGeneration.get()", secondary)
+        self.assertIn("lanPathGenerationRegistry.isCurrent(pathVersion)", secondary)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", secondary)
         self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == null", secondary)
-        self.assertIn("startSecondaryLanChatListener(path, generation)", secondary)
+        self.assertIn("startSecondaryLanChatListener(path, pathVersion)", secondary)
         self.assertNotIn("peerDiscoveryInFlight", secondary)
         self.assertNotIn("activeLanChatListenerInstance", secondary)
 
@@ -199,9 +202,10 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             secondary.index("socket.receive(packet)"),
             secondary.index("secondaryListenerRetryAttempts.remove(fingerprint)"),
         )
-        self.assertIn("if (!instance.isStopRequested())", secondary)
-        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, generation)", secondary)
-        self.assertIn("generation == lanSocketGeneration.get()", secondary)
+        self.assertIn("if (!instance.isStopRequested()", secondary)
+        self.assertIn("lanPathGenerationRegistry.retire(pathVersion.pathIdentity)", secondary)
+        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, retryVersion)", secondary)
+        self.assertIn("lanPathGenerationRegistry.isCurrent(pathVersion)", secondary)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", secondary)
         self.assertIn("attempts.incrementAndGet()", secondary)
         self.assertIn("300_000L, 5_000L * Math.pow(3", secondary)
@@ -221,13 +225,13 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         start_failure = secondary[secondary.index("} catch (RuntimeException startFailure) {"):]
         self.assertIn("instance.requestStop()", start_failure)
         self.assertIn("lanChatListenerRuntime.removeInstance(instance)", start_failure)
-        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, generation)", start_failure)
+        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", start_failure)
         retry = self._method(
             "private void scheduleSecondaryLanChatListenerRetry(",
             "private boolean isSecondaryPathStillPlanned(",
         )
         self.assertIn("serviceDestroyed", retry)
-        self.assertIn("generation != lanSocketGeneration.get()", retry)
+        self.assertIn("!lanPathGenerationRegistry.isCurrent(pathVersion)", retry)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", retry)
         self.assertIn("attempts.incrementAndGet()", retry)
         self.assertIn("300_000L, 5_000L * Math.pow(3", retry)
