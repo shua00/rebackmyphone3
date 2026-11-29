@@ -35,6 +35,7 @@ public final class LanTransferTcpListener implements AutoCloseable {
     private final LanTransferAuthenticator.PeerSecretProvider peerSecrets;
     private final LanTransferAuthenticator.TrustedPeerAuthorizer authorizer;
     private final FailureListener failures;
+    private final LanPathResourceOwner pathOwner;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Set<Socket> activeSockets =
             Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Socket, Boolean>());
@@ -56,18 +57,33 @@ public final class LanTransferTcpListener implements AutoCloseable {
         return ignored->secret;
     }
     public LanTransferTcpListener(Context context,LanTransferStore store,LanTransferFilesystem filesystem,String localPeerId,LanTransferAuthenticator.PeerSecretProvider peerSecrets,LanTransferAuthenticator.TrustedPeerAuthorizer authorizer,FailureListener failures){
-        if(context==null||store==null||filesystem==null||localPeerId==null||localPeerId.isEmpty()||peerSecrets==null||authorizer==null)throw new IllegalArgumentException("Listener requires identity, per-peer credentials and trust policy");
-        this.context=context.getApplicationContext();this.store=store;this.filesystem=filesystem;this.localPeerId=localPeerId;this.peerSecrets=peerSecrets;this.authorizer=authorizer;this.failures=failures;
+        this(context, store, filesystem, localPeerId, peerSecrets, authorizer, failures, null);
     }
+
+    public LanTransferTcpListener(Context context,LanTransferStore store,LanTransferFilesystem filesystem,String localPeerId,LanTransferAuthenticator.PeerSecretProvider peerSecrets,LanTransferAuthenticator.TrustedPeerAuthorizer authorizer,FailureListener failures,LanPathResourceOwner pathOwner){
+        if(context==null||store==null||filesystem==null||localPeerId==null||localPeerId.isEmpty()||peerSecrets==null||authorizer==null)throw new IllegalArgumentException("Listener requires identity, per-peer credentials and trust policy");
+        if(pathOwner!=null&&!pathOwner.isActive())throw new IllegalArgumentException("Path resource owner is already revoked");
+        this.context=context.getApplicationContext();this.store=store;this.filesystem=filesystem;this.localPeerId=localPeerId;this.peerSecrets=peerSecrets;this.authorizer=authorizer;this.failures=failures;this.pathOwner=pathOwner;
+    }
+
+    public LanPathResourceOwner pathOwner() { return pathOwner; }
+    public LanPathVersion pathVersion() { return pathOwner == null ? null : pathOwner.pathVersion(); }
+    public InetAddress getBoundAddress() {
+        ServerSocket current = serverSocket;
+        return current == null ? null : current.getInetAddress();
+    }
+    private boolean ownerActive() { return pathOwner == null || pathOwner.isActive(); }
 
     public synchronized void start(LanNetworkPath path, InetAddress wifiAddress, int port)
             throws IOException {
         LanSocketBinding.validateServerSocketAddress(path, wifiAddress);
+        if (pathOwner != null && !pathOwner.pathVersion().pathIdentity.equals(path.identity()))
+            throw new IllegalArgumentException("TCP listener path does not match its resource owner");
         start(wifiAddress, port);
     }
 
     public synchronized void start(InetAddress wifiAddress, int port) throws IOException {
-        if (closed.get()) throw new IllegalStateException("Listener is closed");
+        if (closed.get() || !ownerActive()) throw new IllegalStateException("Listener is closed or path owner revoked");
         if (serverSocket != null) throw new IllegalStateException("Listener already started");
         if (wifiAddress == null || wifiAddress.isAnyLocalAddress() || wifiAddress.isLoopbackAddress())
             throw new IllegalArgumentException("A concrete non-loopback Wi-Fi address is required");
@@ -97,7 +113,7 @@ public final class LanTransferTcpListener implements AutoCloseable {
 
     public boolean isRunning() {
         ServerSocket current = serverSocket;
-        return !closed.get() && current != null && current.isBound() && !current.isClosed();
+        return !closed.get() && ownerActive() && current != null && current.isBound() && !current.isClosed();
     }
 
     public boolean isTerminated() { return workers.isTerminated(); }
@@ -113,7 +129,7 @@ public final class LanTransferTcpListener implements AutoCloseable {
     }
 
     private void acceptLoop() {
-        while (!closed.get()) {
+        while (!closed.get() && ownerActive()) {
             final Socket socket;
             try {
                 ServerSocket current = serverSocket;
@@ -125,12 +141,12 @@ public final class LanTransferTcpListener implements AutoCloseable {
                 // The listener is bound to the selected Wi-Fi address. Accepted sockets
                 // inherit that local interface; never call Network.bindSocket after accept,
                 // because the accepted socket is already connected.
-                if (closed.get()) {
+                if (closed.get() || !ownerActive()) {
                     socket.close();
                     return;
                 }
                 activeSockets.add(socket);
-                if (closed.get()) {
+                if (closed.get() || !ownerActive()) {
                     activeSockets.remove(socket);
                     closeQuietly(socket);
                     return;
@@ -154,6 +170,7 @@ public final class LanTransferTcpListener implements AutoCloseable {
 
     private void serveOne(Socket socket) {
         try (Socket owned = socket) {
+            if (closed.get() || !ownerActive()) return;
             LanTransferTcpSession session = new LanTransferTcpSession(context, store, filesystem,
                     localPeerId, peerSecrets, authorizer, System::currentTimeMillis,
                     LanTransferTcpSession.DEFAULT_MAX_FRAMES, LanTransferTcpSession.DEFAULT_MAX_PAYLOAD_BYTES, 15000);
@@ -177,6 +194,7 @@ public final class LanTransferTcpListener implements AutoCloseable {
 
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        if (pathOwner != null) pathOwner.revoke();
         ServerSocket listener = serverSocket;
         if (listener != null) {
             try { listener.close(); } catch (IOException ignored) {}

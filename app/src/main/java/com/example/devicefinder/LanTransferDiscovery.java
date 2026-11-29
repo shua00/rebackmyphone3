@@ -26,12 +26,23 @@ public final class LanTransferDiscovery implements AutoCloseable {
     private static final long BEACON_INTERVAL_MS = 15_000L;
     static final long MIN_BEACON_INTERVAL_MS = 1_000L;
     private final Context context;
-    private final LanNetworkPath networkPath;
+    private static final class PathSnapshot {
+        final LanNetworkPath path;
+        final Inet4Address localAddress;
+        final Inet4Address broadcastAddress;
+        final String fingerprint;
+        PathSnapshot(LanNetworkPath path, String fingerprint) {
+            this.path = path;
+            this.localAddress = path.localAddress;
+            this.broadcastAddress = path.broadcastAddress;
+            this.fingerprint = fingerprint;
+        }
+    }
+
+    private volatile PathSnapshot pathSnapshot;
     private final String localPeerId;
-    private final Inet4Address localAddress;
-    private final Inet4Address broadcastAddress;
-    private final String networkFingerprint;
     private final PortProvider portProvider;
+    private final LanPathResourceOwner pathOwner;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final java.util.concurrent.atomic.AtomicLong lastBeaconAtMs =
             new java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE);
@@ -52,22 +63,46 @@ public final class LanTransferDiscovery implements AutoCloseable {
     public LanTransferDiscovery(Context context, LanNetworkPath networkPath, String localPeerId,
             Inet4Address localAddress, Inet4Address broadcastAddress,
             String networkFingerprint, PortProvider portProvider) {
+        this(context, networkPath, localPeerId, localAddress, broadcastAddress,
+                networkFingerprint, portProvider, null);
+    }
+
+    public LanTransferDiscovery(Context context, LanNetworkPath networkPath, String localPeerId,
+            Inet4Address localAddress, Inet4Address broadcastAddress,
+            String networkFingerprint, PortProvider portProvider, LanPathResourceOwner pathOwner) {
         if (context == null || networkPath == null
                 || (networkPath.kind == LanNetworkPath.Kind.ANDROID_NETWORK && networkPath.network == null)
                 || localPeerId == null || !localPeerId.matches("[A-Za-z0-9._:-]{1,128}")
                 || localAddress == null || !localAddress.equals(networkPath.localAddress)
                 || broadcastAddress == null || !broadcastAddress.equals(networkPath.broadcastAddress)
                 || networkFingerprint == null || networkFingerprint.isEmpty()
-                || portProvider == null) {
+                || portProvider == null
+                || (pathOwner != null && (!pathOwner.isActive()
+                    || !pathOwner.pathVersion().pathIdentity.equals(networkPath.identity())))) {
             throw new IllegalArgumentException("Discovery requires a concrete selected LAN interface path");
         }
         this.context = context.getApplicationContext();
-        this.networkPath = networkPath;
+        this.pathSnapshot = new PathSnapshot(networkPath, networkFingerprint);
         this.localPeerId = localPeerId;
-        this.localAddress = localAddress;
-        this.broadcastAddress = broadcastAddress;
-        this.networkFingerprint = networkFingerprint;
         this.portProvider = portProvider;
+        this.pathOwner = pathOwner;
+    }
+
+    public LanPathResourceOwner pathOwner() { return pathOwner; }
+    public LanPathVersion pathVersion() { return pathOwner == null ? null : pathOwner.pathVersion(); }
+    public String snapshotFingerprint() { return pathSnapshot.fingerprint; }
+    private boolean ownerActive() { return pathOwner == null || pathOwner.isActive(); }
+
+    /** Update dynamic LinkProperties without replacing the wildcard UDP receive socket. */
+    public synchronized void updatePathSnapshot(LanNetworkPath path, String fingerprint) {
+        if (closed.get() || !ownerActive() || path == null || fingerprint == null
+                || fingerprint.isEmpty()
+                || !pathSnapshot.path.identity().equals(path.identity())
+                || (pathOwner != null && !pathOwner.pathVersion().pathIdentity.equals(path.identity()))
+                || path.broadcastAddress == null) {
+            throw new IllegalStateException("Discovery path snapshot cannot be updated for this owner");
+        }
+        pathSnapshot = new PathSnapshot(path, fingerprint);
     }
 
     private static LanNetworkPath legacyPath(Network network, Inet4Address localAddress,
@@ -84,8 +119,9 @@ public final class LanTransferDiscovery implements AutoCloseable {
         try {
             socket.setReuseAddress(true);
             socket.setBroadcast(true);
-            if (networkPath.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
-                LanSocketBinding.bindDatagramSocket(networkPath, socket);
+            PathSnapshot snapshot = pathSnapshot;
+            if (snapshot.path.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
+                LanSocketBinding.bindDatagramSocket(snapshot.path, socket);
             }
             // Receive on the wildcard port so directed-broadcast packets are delivered.
             // AP candidates have no Network handle: inbound beacons are filtered to this
@@ -104,11 +140,11 @@ public final class LanTransferDiscovery implements AutoCloseable {
         }
     }
 
-    public boolean isRunning() { return !closed.get() && thread != null && thread.isAlive(); }
+    public boolean isRunning() { return !closed.get() && ownerActive() && thread != null && thread.isAlive(); }
 
     /** Request an immediate bounded beacon after an explicit user refresh. */
     public void announceNow() {
-        if (!closed.get() && isRunning()) announce(true);
+        if (!closed.get() && ownerActive() && isRunning()) announce(true);
     }
 
     private void runLoop() {
@@ -116,7 +152,7 @@ public final class LanTransferDiscovery implements AutoCloseable {
         byte[] buffer = new byte[256];
         DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
         try {
-            while (!closed.get()) {
+            while (!closed.get() && ownerActive()) {
                 long now = android.os.SystemClock.elapsedRealtime();
                 if (now >= nextBeaconAt) {
                     announce(false);
@@ -184,7 +220,8 @@ public final class LanTransferDiscovery implements AutoCloseable {
 
     private void announce(boolean userRequested) {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (!claimBeaconSlot(lastBeaconAtMs, lastManualBeaconAtMs, userRequested, now)) return;
+        if (closed.get() || !ownerActive()
+                || !claimBeaconSlot(lastBeaconAtMs, lastManualBeaconAtMs, userRequested, now)) return;
 
         int port;
         try { port = portProvider.getListeningPort(); }
@@ -193,13 +230,14 @@ public final class LanTransferDiscovery implements AutoCloseable {
         byte[] payload = (MAGIC + "|" + localPeerId + "|" + port + "|"
                 + LanTransferPairingControlProtocol.DEFAULT_PORT)
                 .getBytes(StandardCharsets.US_ASCII);
+        PathSnapshot snapshot = pathSnapshot;
         DatagramSocket sender = null;
         try {
             sender = new DatagramSocket(null);
             sender.setBroadcast(true);
-            LanSocketBinding.bindDatagramSocket(networkPath, sender);
+            LanSocketBinding.bindDatagramSocket(snapshot.path, sender);
             sender.send(new DatagramPacket(payload, payload.length,
-                    broadcastAddress, UDP_PORT));
+                    snapshot.broadcastAddress, UDP_PORT));
             android.util.Log.d("LanTransferDiscovery", "Beacon sent peer=" + localPeerId
                     + " filePort=" + port + " pairingPort="
                     + LanTransferPairingControlProtocol.DEFAULT_PORT);
@@ -219,20 +257,22 @@ public final class LanTransferDiscovery implements AutoCloseable {
     }
 
     private void acceptCandidate(DatagramPacket packet) {
-        if (!(packet.getAddress() instanceof Inet4Address)
-                || packet.getAddress().equals(localAddress)
+        PathSnapshot snapshot = pathSnapshot;
+        if (closed.get() || !ownerActive()
+                || !(packet.getAddress() instanceof Inet4Address)
+                || packet.getAddress().equals(snapshot.localAddress)
                 || packet.getLength() < 8 || packet.getLength() > 200) return;
         String raw = new String(packet.getData(), packet.getOffset(),
                 packet.getLength(), StandardCharsets.US_ASCII);
         Beacon beacon = parseBeacon(raw, localPeerId);
         if (beacon == null) return;
-        if (!isOnSelectedSubnet(networkPath, packet.getAddress())) {
+        if (!isOnSelectedSubnet(snapshot.path, packet.getAddress()) || closed.get() || !ownerActive()) {
             FileLogger.log(context, "LAN_TRANSFER", "Discovery candidate rejected subnet peer="
                     + beacon.peerId + " source=" + packet.getAddress().getHostAddress()
-                    + " path=" + networkFingerprint);
+                    + " path=" + snapshot.fingerprint);
             return;
         }
-        recordBeaconCandidate(context, packet, localPeerId, networkFingerprint,
+        recordBeaconCandidate(context, packet, localPeerId, snapshot.fingerprint,
                 System.currentTimeMillis());
     }
 
@@ -268,6 +308,7 @@ public final class LanTransferDiscovery implements AutoCloseable {
 
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        if (pathOwner != null) pathOwner.revoke();
         DatagramSocket current = receiver;
         if (current != null) current.close();
         Thread worker = thread;

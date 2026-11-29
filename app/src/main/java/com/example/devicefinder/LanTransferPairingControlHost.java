@@ -69,30 +69,47 @@ public final class LanTransferPairingControlHost implements AutoCloseable {
 
     private final String localPeerId;
     private final Listener listener;
+    private final LanPathResourceOwner pathOwner;
+    private volatile InetAddress boundAddress;
     private final Map<String, Entry> pending = new ConcurrentHashMap<>();
     private volatile LanTransferPairingControlTransport.Server server;
     private volatile boolean closed;
 
     public LanTransferPairingControlHost(String localPeerId, Listener listener) {
-        if (localPeerId == null || !localPeerId.matches("[A-Za-z0-9._:-]{1,128}") || listener == null)
-            throw new IllegalArgumentException("Local peer identity and listener are required");
+        this(localPeerId, listener, null);
+    }
+
+    public LanTransferPairingControlHost(String localPeerId, Listener listener,
+            LanPathResourceOwner pathOwner) {
+        if (localPeerId == null || !localPeerId.matches("[A-Za-z0-9._:-]{1,128}") || listener == null
+                || (pathOwner != null && !pathOwner.isActive()))
+            throw new IllegalArgumentException("Local peer identity, listener and active path owner are required");
         this.localPeerId = localPeerId;
         this.listener = listener;
+        this.pathOwner = pathOwner;
     }
+
+    public LanPathResourceOwner pathOwner() { return pathOwner; }
+    public LanPathVersion pathVersion() { return pathOwner == null ? null : pathOwner.pathVersion(); }
+    public InetAddress getBoundAddress() { return boundAddress; }
+    private boolean ownerActive() { return pathOwner == null || pathOwner.isActive(); }
 
     public synchronized void start(LanNetworkPath path, InetAddress bindAddress, int port)
             throws java.io.IOException {
         LanSocketBinding.validateServerSocketAddress(path, bindAddress);
+        if (pathOwner != null && !pathOwner.pathVersion().pathIdentity.equals(path.identity()))
+            throw new IllegalArgumentException("Pairing host path does not match its resource owner");
         start(bindAddress, port);
     }
 
     public synchronized void start(InetAddress bindAddress, int port) throws java.io.IOException {
-        if (closed || server != null) throw new IllegalStateException("Pairing host is not startable");
+        if (closed || !ownerActive() || server != null) throw new IllegalStateException("Pairing host is not startable");
         LanTransferPairingControlTransport.Server created =
                 new LanTransferPairingControlTransport.Server(localPeerId, this::handle, 120_000L);
         try {
             created.start(bindAddress, port);
             server = created;
+            boundAddress = bindAddress;
         } catch (java.io.IOException | RuntimeException failure) {
             created.close();
             throw failure;
@@ -101,7 +118,7 @@ public final class LanTransferPairingControlHost implements AutoCloseable {
 
     public boolean isRunning() {
         LanTransferPairingControlTransport.Server current = server;
-        return !closed && current != null && current.isRunning();
+        return !closed && ownerActive() && current != null && current.isRunning();
     }
 
     public int getBoundPort() {
@@ -267,9 +284,9 @@ public final class LanTransferPairingControlHost implements AutoCloseable {
         return secret;
     }
 
-    private LanTransferPairingControlProtocol.Message handle(
+    private synchronized LanTransferPairingControlProtocol.Message handle(
             LanTransferPairingControlProtocol.Message request) throws Exception {
-        if (closed) return null;
+        if (closed || !ownerActive()) return null;
         long now = nowElapsedMs();
         pruneExpired(now);
         if (request.type != LanTransferPairingControlProtocol.Type.REQUEST) {
@@ -416,6 +433,8 @@ public final class LanTransferPairingControlHost implements AutoCloseable {
     @Override public synchronized void close() {
         if (closed) return;
         closed = true;
+        if (pathOwner != null) pathOwner.revoke();
+        boundAddress = null;
         LanTransferPairingControlTransport.Server current = server;
         server = null;
         if (current != null) current.close();
