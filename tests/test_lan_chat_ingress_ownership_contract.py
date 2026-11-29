@@ -48,7 +48,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertNotIn("rescueSocketPathFingerprint", executable)
 
         self.assertIn("if (ackIngressPath == null || ackIngressGeneration < 0L) return true;", method)
-        self.assertIn("verifiedIngressContext.isCurrent()", method), method)
+        self.assertIn("verifiedIngressContext.isCurrent()", method)
 
     def test_listener_context_is_captured_after_runtime_lease_publication(self):
         primary = self._method(
