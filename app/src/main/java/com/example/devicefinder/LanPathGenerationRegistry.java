@@ -56,8 +56,9 @@ public final class LanPathGenerationRegistry {
     }
 
     /**
-     * Retire a path incarnation. Its generation is advanced and retained as a tombstone;
-     * a later reappearance therefore receives a strictly newer generation.
+     * Retire the current path incarnation and reserve the next generation. The returned
+     * version belongs to a subsequent incarnation; it is not the retired version.
+     * A later reappearance therefore cannot reuse the old authorization token.
      */
     public synchronized LanPathVersion retire(LanPathIdentity identity) {
         return advance(identity);
