@@ -39,7 +39,7 @@ B0-A establishes independent path lifecycle and atomic dispatch authorization. I
 | A2 | Path Generation per Identity plus Service Epoch | Complete |
 | A3 | Independent `LanPathLifecycle`; Chat/Transfer path authority and resource ownership groundwork | Complete |
 | A4-0 | `LanDispatchGate` primitive and deterministic concurrency tests | Complete |
-| A4-1a | Give Chat Listener Instance, Runtime Lease and Registry Listener the same stable ResourceOwner | Not started |
+| A4-1a | Give Chat Listener Instance, Runtime Lease and Registry Listener the same stable ResourceOwner | Implemented; CI pending at this handoff |
 | A4-1b | Wire stable Chat owner creation/replacement/revocation into TrackingService | Not started |
 | A4-2 | Multi-path write transaction for complete Plan publication; Service Write teardown; lock-order proof | Not started |
 | A4-3 | Gate every production UDP send through Service + Path read authorization; no bypass paths | Not started |
@@ -114,7 +114,17 @@ Do not migrate only HELLO/Beacon first. Avoid a half-protected state where some 
 6. A4-5/A5: audit ingress binding, ACK endpoint evidence, fragment/retransmit paths, compatibility overloads, and run regression/CI checks.
 7. Update this document with exact commit SHAs, changed files, tests, CI run IDs, remaining risks and the next precise task. Do not claim real-device acceptance from CI alone.
 
-## 5. Completed implementation history (selected)
+## 5. Current in-flight batch (2026-11-29)
+
+A4-1a implementation has been added but is not declared complete until CI passes:
+- `LanChatListenerInstance`, `LanChatListenerRuntime.Lease`, and `LanChatPathRegistry.Listener` now expose the same `LanPathResourceOwner` reference through the new owner-aware constructors/registration overloads.
+- Owner PathVersion must match; revoked owners are rejected at construction, resource attachment, Runtime installation and registration. Revoking the shared owner makes Runtime Lease and Registry Listener/RouteBinding non-current.
+- Replacing an owner on the same PathVersion is treated as a new concrete resource incarnation; old routes are invalidated. Compare-and-remove includes exact owner identity, preventing a stale same-socket/same-PathVersion cleanup from deleting a replacement.
+- Legacy overloads remain for compatibility, but owner-bearing resources cannot be removed through owner-less legacy removal APIs; an owner-less legacy re-registration is treated as a resource replacement and invalidates prior routes. TrackingService production wiring is intentionally not changed in A4-1a.
+- Added/extended tests cover shared object identity, revocation, same-PathVersion replacement, mismatched owner rejection and owner-specific compare-and-remove.
+- Changes are being consolidated as one logical A4-1a commit; the CI run for the final consolidated commit is the acceptance gate. Do not treat intermediate API writes as accepted.
+
+## 6. Completed implementation history (selected)
 
 - A1:
   - `ce55e7c` — separate Path Identity and Snapshot
@@ -132,7 +142,7 @@ Do not migrate only HELLO/Beacon first. Avoid a half-protected state where some 
   - `2f5c061bbc494749e816f2b5d1e7d18e351aa408`
 - Latest recorded CI at HEAD `2f5c061`: Run `46223859062`, success.
 
-## 6. Deferred work and acceptance boundaries
+## 7. Deferred work and acceptance boundaries
 
 - B0-A is foundational authorization/lifecycle integration, not the end of LAN P2P reliability work.
 - After B0-A, conduct a separate read-only compatibility and full migration review before authorizing the next implementation generation. Do not silently expand B0-A into unrelated features.
@@ -141,7 +151,7 @@ Do not migrate only HELLO/Beacon first. Avoid a half-protected state where some 
 - Real-device acceptance remains separate: at minimum retain ordinary two-Android LAN bidirectional baseline (#1035 reference), three-device tests, Android/PC interop, network switch/disconnect/reconnect, process restart, hotspot/AP transitions, and idle-resource checks. CI is not a substitute.
 - Existing user acceptance and constraints in the project acceptance matrix remain authoritative; append new requirements rather than deleting/weaking prior criteria.
 
-## 7. Handoff protocol
+## 8. Handoff protocol
 
 At the start of every resumed implementation session:
 1. Read this file and the long-term principles document.

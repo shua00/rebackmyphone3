@@ -275,6 +275,91 @@ public class LanChatListenerRuntimeTest {
         }
     }
 
+    @Test public void instanceLeaseAndRegistryShareOneOwnerAndRevokeTogether() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-owner-A");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        String fingerprint = "owner-shared-path";
+        LanChatListenerInstance instance =
+                new LanChatListenerInstance(fingerprint, version, owner);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        DatagramSocket socket = socket();
+        try {
+            LanChatListenerRuntime.Lease lease = runtime.register(fingerprint, socket, version, owner);
+            assertSame(owner, instance.resourceOwner);
+            assertSame(owner, lease.resourceOwner);
+            assertSame(owner, lease.registryListener.resourceOwner);
+            assertSame(lease.registryListener, registry.getListener(fingerprint));
+            assertTrue(runtime.isCurrent(lease));
+            assertTrue(lease.registryListener.isUsable());
+            registry.recordVerifiedPeer("peer-owner", fingerprint,
+                    new java.net.InetSocketAddress(InetAddress.getByName("192.168.1.3"), 8888),
+                    100L, 200L);
+            LanChatPathRegistry.RouteBinding binding =
+                    registry.getFreshPeerRouteBinding("peer-owner", fingerprint, 101L);
+            assertNotNull(binding);
+            assertTrue(registry.isCurrentBinding(binding));
+            assertTrue(binding.isCurrentAndUsable());
+
+            assertTrue(owner.revoke());
+            assertFalse(runtime.isCurrent(lease));
+            assertFalse(lease.registryListener.isUsable());
+            assertFalse(registry.isCurrentBinding(binding));
+            assertFalse(binding.isCurrentAndUsable());
+        } finally {
+            socket.close();
+        }
+    }
+
+    @Test public void samePathVersionCanReplaceOwnerWithoutPromotingOldLease() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-owner-B");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner oldOwner = new LanPathResourceOwner(version, lifecycle);
+        LanPathResourceOwner newOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        String fingerprint = "same-path-version";
+        DatagramSocket oldSocket = socket(), newSocket = socket();
+        try {
+            LanChatListenerRuntime.Lease oldLease =
+                    runtime.register(fingerprint, oldSocket, version, oldOwner);
+            assertTrue(oldOwner.revoke());
+            LanChatListenerRuntime.Lease newLease =
+                    runtime.register(fingerprint, newSocket, version, newOwner);
+            assertFalse(runtime.isCurrent(oldLease));
+            assertTrue(runtime.isCurrent(newLease));
+            assertSame(newOwner, newLease.registryListener.resourceOwner);
+            assertSame(newSocket, registry.getListener(fingerprint).socket);
+        } finally {
+            oldSocket.close();
+            newSocket.close();
+        }
+    }
+
+    @Test public void runtimeRejectsInstallingInstanceWithRevokedOwner() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-owner-G");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        assertTrue(owner.revoke());
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        LanChatListenerInstance instance = new LanChatListenerInstance("revoked-instance", version, owner);
+        assertFalse(runtime.installInstance(instance));
+        assertEquals(0, runtime.instanceCount());
+    }
+
     @Test public void primaryCompatibilityCounterDoesNotReplacePathGeneration() throws Exception {
         LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,

@@ -12,6 +12,8 @@ public final class LanChatListenerInstance {
     @Deprecated public final long generation;
     /** Null only for legacy callers not yet migrated to the B0-A2 version contract. */
     public final LanPathVersion pathVersion;
+    /** Shared token for this exact listener resource incarnation; null only for legacy callers. */
+    public final LanPathResourceOwner resourceOwner;
 
     private DatagramSocket socket;
     private Thread thread;
@@ -24,11 +26,19 @@ public final class LanChatListenerInstance {
         this.pathFingerprint = pathFingerprint;
         this.generation = generation;
         this.pathVersion = null;
+        this.resourceOwner = null;
     }
 
     /** Preferred constructor: binds this resource owner to one Service Epoch + Path Generation. */
     public LanChatListenerInstance(String pathFingerprint, LanPathVersion pathVersion) {
-        this(pathFingerprint, pathVersion, pathVersion == null ? 0L : pathVersion.pathGeneration);
+        this(pathFingerprint, pathVersion, pathVersion == null ? 0L : pathVersion.pathGeneration, null);
+    }
+
+    /** Preferred constructor for a listener with an explicitly shared resource-incarnation token. */
+    public LanChatListenerInstance(String pathFingerprint, LanPathVersion pathVersion,
+            LanPathResourceOwner resourceOwner) {
+        this(pathFingerprint, pathVersion, pathVersion == null ? 0L : pathVersion.pathGeneration,
+                resourceOwner);
     }
 
     /**
@@ -37,6 +47,12 @@ public final class LanChatListenerInstance {
      */
     public LanChatListenerInstance(String pathFingerprint, LanPathVersion pathVersion,
             long serviceGeneration) {
+        this(pathFingerprint, pathVersion, serviceGeneration, null);
+    }
+
+    /** Transitional primary-listener constructor plus the exact shared resource owner. */
+    public LanChatListenerInstance(String pathFingerprint, LanPathVersion pathVersion,
+            long serviceGeneration, LanPathResourceOwner resourceOwner) {
         if (pathFingerprint == null || pathFingerprint.trim().isEmpty())
             throw new IllegalArgumentException("path fingerprint is required");
         if (pathVersion == null) throw new IllegalArgumentException("path version is required");
@@ -44,7 +60,10 @@ public final class LanChatListenerInstance {
             throw new IllegalArgumentException("service generation must be non-negative");
         this.pathFingerprint = pathFingerprint;
         this.generation = serviceGeneration;
+        if (resourceOwner != null && (!pathVersion.equals(resourceOwner.pathVersion()) || !resourceOwner.isActive()))
+            throw new IllegalArgumentException("Resource owner must belong to the listener PathVersion");
         this.pathVersion = pathVersion;
+        this.resourceOwner = resourceOwner;
     }
 
     public boolean belongsTo(LanPathVersion expected) {
@@ -53,7 +72,8 @@ public final class LanChatListenerInstance {
 
     /** Attach exactly one socket; a stopped or replaced instance cannot acquire resources. */
     public synchronized boolean attachSocket(DatagramSocket candidate) {
-        if (candidate == null || candidate.isClosed() || stopRequested || socket != null) return false;
+        if (candidate == null || candidate.isClosed() || stopRequested || socket != null
+                || (resourceOwner != null && !resourceOwner.isActive())) return false;
         socket = candidate;
         return true;
     }
@@ -61,13 +81,15 @@ public final class LanChatListenerInstance {
     /** Attach exactly one worker before start; no worker is created by this class. */
     public synchronized boolean attachThread(Thread candidate) {
         if (candidate == null || candidate.getState() != Thread.State.NEW
-                || stopRequested || thread != null) return false;
+                || stopRequested || thread != null
+                || (resourceOwner != null && !resourceOwner.isActive())) return false;
         thread = candidate;
         return true;
     }
 
     public synchronized boolean owns(DatagramSocket candidateSocket, Thread candidateThread) {
-        return !stopRequested && socket == candidateSocket
+        return !stopRequested && (resourceOwner == null || resourceOwner.isActive())
+                && socket == candidateSocket
                 && (candidateThread == null || thread == candidateThread);
     }
 

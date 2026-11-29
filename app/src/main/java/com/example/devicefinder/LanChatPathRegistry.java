@@ -23,13 +23,16 @@ public final class LanChatPathRegistry {
         /** @deprecated use pathVersion for path-scoped lifecycle. */
         @Deprecated public final long generation;
         public final LanPathVersion pathVersion;
+        /** Same object reference held by the Instance and Runtime Lease. */
+        public final LanPathResourceOwner resourceOwner;
         private Listener(String path, DatagramSocket socket, long generation,
-                LanPathVersion pathVersion) {
+                LanPathVersion pathVersion, LanPathResourceOwner resourceOwner) {
             this.pathFingerprint = path; this.socket = socket; this.generation = generation;
-            this.pathVersion = pathVersion;
+            this.pathVersion = pathVersion; this.resourceOwner = resourceOwner;
         }
         public boolean isUsable() {
-            return socket != null && !socket.isClosed() && socket.isBound();
+            return socket != null && !socket.isClosed() && socket.isBound()
+                    && (resourceOwner == null || resourceOwner.isActive());
         }
     }
 
@@ -80,12 +83,13 @@ public final class LanChatPathRegistry {
         if (socket == null || socket.isClosed() || !socket.isBound() || generation < 0L)
             throw new IllegalArgumentException("Listener must be open, bound, and have a valid generation");
         Listener previous = listeners.get(path);
-        if (previous != null && (previous.socket != socket || previous.generation != generation)) {
+        if (previous != null && (previous.socket != socket || previous.generation != generation
+                || previous.resourceOwner != null)) {
             // A re-created listener has a new receive/send ownership epoch. Do not
             // carry peer routes verified against the previous socket into that epoch.
             removeRoutesForPath(path);
         }
-        Listener value = new Listener(path, socket, generation, null);
+        Listener value = new Listener(path, socket, generation, null, null);
         listeners.put(path, value);
         return value;
     }
@@ -93,15 +97,24 @@ public final class LanChatPathRegistry {
     /** Preferred registration API carrying the complete Service Epoch + Path Generation. */
     public synchronized Listener registerListener(String path, DatagramSocket socket,
             LanPathVersion pathVersion) {
+        return registerListener(path, socket, pathVersion, null);
+    }
+
+    /** Register the exact resource incarnation shared with the Chat Instance and Runtime Lease. */
+    public synchronized Listener registerListener(String path, DatagramSocket socket,
+            LanPathVersion pathVersion, LanPathResourceOwner resourceOwner) {
         requireKey(path, "path fingerprint");
-        if (socket == null || socket.isClosed() || !socket.isBound() || pathVersion == null)
-            throw new IllegalArgumentException("Listener must be bound and have a path version");
+        if (socket == null || socket.isClosed() || !socket.isBound() || pathVersion == null
+                || (resourceOwner != null && (!pathVersion.equals(resourceOwner.pathVersion()) || !resourceOwner.isActive())))
+            throw new IllegalArgumentException("Listener must be bound and have a matching path version/owner");
         Listener previous = listeners.get(path);
         if (previous != null && (previous.socket != socket
-                || !pathVersion.equals(previous.pathVersion))) {
+                || !pathVersion.equals(previous.pathVersion)
+                || previous.resourceOwner != resourceOwner)) {
             removeRoutesForPath(path);
         }
-        Listener value = new Listener(path, socket, pathVersion.pathGeneration, pathVersion);
+        Listener value = new Listener(path, socket, pathVersion.pathGeneration,
+                pathVersion, resourceOwner);
         listeners.put(path, value);
         return value;
     }
@@ -109,14 +122,15 @@ public final class LanChatPathRegistry {
     /** Compatibility overload; lifecycle owners should also supply their generation. */
     public synchronized boolean removeListener(String path, DatagramSocket expectedSocket) {
         Listener current = listeners.get(path);
-        return current != null && removeListener(path, expectedSocket, current.generation);
+        return current != null && current.resourceOwner == null
+                && removeListener(path, expectedSocket, current.generation);
     }
 
     /** Compare-and-remove by socket AND epoch: stale receive loops cannot revoke a newer owner. */
     public synchronized boolean removeListener(String path, DatagramSocket expectedSocket,
             long expectedGeneration) {
         Listener current = listeners.get(path);
-        if (current == null || current.socket != expectedSocket
+        if (current == null || current.resourceOwner != null || current.socket != expectedSocket
                 || current.generation != expectedGeneration) return false;
         listeners.remove(path);
         removeRoutesForPath(path);
@@ -126,9 +140,16 @@ public final class LanChatPathRegistry {
     /** Compare-and-remove using the full Service Epoch + Path Generation token. */
     public synchronized boolean removeListener(String path, DatagramSocket expectedSocket,
             LanPathVersion expectedVersion) {
+        return removeListener(path, expectedSocket, expectedVersion, null);
+    }
+
+    /** Compare-and-remove the exact resource incarnation, including owner object identity. */
+    public synchronized boolean removeListener(String path, DatagramSocket expectedSocket,
+            LanPathVersion expectedVersion, LanPathResourceOwner expectedOwner) {
         Listener current = listeners.get(path);
         if (current == null || current.socket != expectedSocket || expectedVersion == null
-                || current.pathVersion == null || !expectedVersion.equals(current.pathVersion)) {
+                || current.pathVersion == null || !expectedVersion.equals(current.pathVersion)
+                || current.resourceOwner != expectedOwner) {
             return false;
         }
         listeners.remove(path);

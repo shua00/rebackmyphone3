@@ -69,4 +69,39 @@ public class LanChatListenerInstanceTest {
             newSocket.close();
         }
     }
+
+    @Test public void versionedInstanceRequiresOwnerForSamePathVersion() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.1.255"));
+        LanPathVersion version = new LanPathGenerationRegistry("service-owner-C")
+                .currentOrCreate(path.identity());
+        LanPathVersion other = new LanPathVersion("service-owner-C", path.identity(), 99L);
+        try {
+            new LanChatListenerInstance("owner-path", version, new LanPathResourceOwner(other));
+            fail("an owner from another PathVersion must be rejected");
+        } catch (IllegalArgumentException expected) { }
+    }
+
+
+    @Test public void revokedResourceOwnerCannotAcquireSocketOrWorker() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-owner-F");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance instance = new LanChatListenerInstance("revoked-owner", version, owner);
+        DatagramSocket candidate = socket();
+        try {
+            assertTrue(owner.revoke());
+            assertFalse(instance.attachSocket(candidate));
+            assertFalse(instance.attachThread(new Thread(() -> { })));
+            assertFalse(instance.owns(candidate, null));
+        } finally {
+            candidate.close();
+        }
+    }
+
 }

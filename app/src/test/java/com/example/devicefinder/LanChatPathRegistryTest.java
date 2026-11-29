@@ -501,4 +501,60 @@ public class LanChatPathRegistryTest {
         }
     }
 
+
+    @Test public void staleOwnerCannotRemoveReplacementWithSameSocketAndPathVersion()
+            throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-owner-D");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner oldOwner = new LanPathResourceOwner(version, lifecycle);
+        LanPathResourceOwner newOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket socket = socket();
+        try {
+            registry.registerListener("owner-remove", socket, version, oldOwner);
+            assertTrue(oldOwner.revoke());
+            LanChatPathRegistry.Listener replacement =
+                    registry.registerListener("owner-remove", socket, version, newOwner);
+            assertFalse(registry.removeListener("owner-remove", socket, version, oldOwner));
+            assertSame(replacement, registry.getListener("owner-remove"));
+            assertSame(newOwner, registry.getListener("owner-remove").resourceOwner);
+            assertTrue(registry.removeListener("owner-remove", socket, version, newOwner));
+            assertNull(registry.getListener("owner-remove"));
+        } finally {
+            socket.close();
+        }
+    }
+
+
+    @Test public void legacyRegistrationCannotReuseRouteFromOwnerBearingListener()
+            throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-owner-E");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket socket = socket();
+        try {
+            registry.registerListener("legacy-replacement", socket, version, owner);
+            registry.recordVerifiedPeer("peer", "legacy-replacement",
+                    endpoint("192.168.1.3"), NOW, NOW + 100L);
+            assertNotNull(registry.getFreshPeerRouteBinding("peer", "legacy-replacement", NOW + 1L));
+
+            // A legacy owner-less registration is a distinct resource incarnation even if
+            // socket and numeric generation happen to be identical.
+            registry.registerListener("legacy-replacement", socket, version.pathGeneration);
+            assertNull(registry.getFreshPeerRouteBinding("peer", "legacy-replacement", NOW + 2L));
+            assertNull(registry.getListener("legacy-replacement").resourceOwner);
+        } finally {
+            socket.close();
+        }
+    }
+
 }
