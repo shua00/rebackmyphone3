@@ -24,10 +24,9 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         self.assertNotIn("postDelayed(lanTransferPathRefreshRunnable", self.source)
 
     def test_service_startup_seeds_transfer_resources_once(self):
-        startup = self._method(
-            "private void initializeBackgroundComponents(",
-            "private void registerBatteryMonitor(",
-        ) if "private void initializeBackgroundComponents(" in self.source else self.source
+        start = self.source.index("// Seed the initial plan once;")
+        end = self.source.index("startLocationUpdates();", start)
+        startup = self.source[start:end]
         self.assertIn("lan-transfer-startup-path-refresh", startup)
         self.assertIn('refreshLanTransferTcpListener("service startup")', startup)
 
@@ -42,15 +41,13 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         self.assertIn("refreshLanTransferTcpListener(reason)", receiver)
 
     def test_wifi_network_events_still_reconcile_transfer_resources(self):
-        refresh = self._method(
-            "private void refreshWifiLanTransport(",
-            "private void refreshPeerRoutesForNetworkChange(",
-        )
+        start = self.source.index("private void refreshWifiLanTransport(")
+        end = self.source.index("/** User-triggered refresh;", start)
+        refresh = self.source[start:end]
         self.assertIn("refreshLanTransferTcpListener(reason)", refresh)
-        callbacks = self._method(
-            "private void registerNetworkCallback(",
-            "private void unregisterNetworkCallback(",
-        )
+        start = self.source.index("private void registerNetworkCallback(")
+        end = self.source.index("// The debounce timer runs on the main Handler", start)
+        callbacks = self.source[start:end]
         self.assertIn("refreshWifiLanTransport(\"Wi-Fi available\")", callbacks)
         self.assertIn("refreshWifiLanTransport(\"Wi-Fi lost\")", callbacks)
         self.assertIn("refreshWifiLanTransport(\"Wi-Fi link properties changed\")", callbacks)
