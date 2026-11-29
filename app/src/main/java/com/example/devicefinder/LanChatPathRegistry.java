@@ -20,9 +20,13 @@ public final class LanChatPathRegistry {
     public static final class Listener {
         public final String pathFingerprint;
         public final DatagramSocket socket;
-        public final long generation;
-        private Listener(String path, DatagramSocket socket, long generation) {
+        /** @deprecated use pathVersion for path-scoped lifecycle. */
+        @Deprecated public final long generation;
+        public final LanPathVersion pathVersion;
+        private Listener(String path, DatagramSocket socket, long generation,
+                LanPathVersion pathVersion) {
             this.pathFingerprint = path; this.socket = socket; this.generation = generation;
+            this.pathVersion = pathVersion;
         }
         public boolean isUsable() {
             return socket != null && !socket.isClosed() && socket.isBound();
@@ -48,9 +52,11 @@ public final class LanChatPathRegistry {
     public static final class RouteBinding {
         public final PeerRoute route;
         public final Listener listener;
+        public final LanPathVersion pathVersion;
         private RouteBinding(PeerRoute route, Listener listener) {
             this.route = route;
             this.listener = listener;
+            this.pathVersion = listener == null ? null : listener.pathVersion;
         }
         public boolean isCurrentAndUsable() {
             return listener != null && listener.isUsable()
@@ -79,7 +85,23 @@ public final class LanChatPathRegistry {
             // carry peer routes verified against the previous socket into that epoch.
             removeRoutesForPath(path);
         }
-        Listener value = new Listener(path, socket, generation);
+        Listener value = new Listener(path, socket, generation, null);
+        listeners.put(path, value);
+        return value;
+    }
+
+    /** Preferred registration API carrying the complete Service Epoch + Path Generation. */
+    public synchronized Listener registerListener(String path, DatagramSocket socket,
+            LanPathVersion pathVersion) {
+        requireKey(path, "path fingerprint");
+        if (socket == null || socket.isClosed() || !socket.isBound() || pathVersion == null)
+            throw new IllegalArgumentException("Listener must be bound and have a path version");
+        Listener previous = listeners.get(path);
+        if (previous != null && (previous.socket != socket
+                || !pathVersion.equals(previous.pathVersion))) {
+            removeRoutesForPath(path);
+        }
+        Listener value = new Listener(path, socket, pathVersion.pathGeneration, pathVersion);
         listeners.put(path, value);
         return value;
     }
@@ -241,7 +263,8 @@ public final class LanChatPathRegistry {
      */
     public synchronized boolean isCurrentBinding(RouteBinding binding) {
         if (binding == null || binding.route == null || binding.listener == null
-                || !binding.listener.isUsable()) return false;
+                || !binding.listener.isUsable()
+                || binding.pathVersion != binding.listener.pathVersion) return false;
         Listener current = listeners.get(binding.route.pathFingerprint);
         if (current != binding.listener
                 || current.generation != binding.route.listenerGeneration) return false;
