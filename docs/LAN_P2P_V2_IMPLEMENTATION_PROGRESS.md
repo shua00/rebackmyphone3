@@ -378,3 +378,6 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - A4-4a2 主 Listener 的第二轮 Python 契约检查发现三项测试仍依赖旧局部 Socket 变量名 `rescueSocket` 直接发布和旧注册参数文本；实现已改为捕获不可变的 `publishedSocket` 后在 Gate 内发布。测试按新代码结构更新，行为约束（先绑定、后发布网络与 Socket、再恢复 Outbox）保持不变。
+
+
+- 主 Listener Socket 发布断言的修正提交发现一次局部变量替换范围过宽：把字段名 `rescueSocketRef` / `rescueSocketPathFingerprint` 也误替换成了局部变量前缀，导致 Python 源码契约测试未找到预期字段。现已恢复原字段名，只保留不可变局部变量 `publishedSocket` 用于 Lambda 捕获。

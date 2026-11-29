@@ -9047,12 +9047,12 @@ public class TrackingService extends Service implements LocationListener {
                                         publishedSocket, listenerPathVersion,
                                         listenerInstance.resourceOwner);
                             }
-                            publishedSocketPathFingerprint = listenerPathFingerprint;
+                            rescueSocketPathFingerprint = listenerPathFingerprint;
                         } else {
-                            publishedSocketPathFingerprint = null;
+                            rescueSocketPathFingerprint = null;
                         }
                         lanChatBoundWifiNetwork = boundWifiNetwork;
-                        publishedSocketRef = publishedSocket;
+                        rescueSocketRef = publishedSocket;
                         socketPublished.set(true);
                     }
                 };
