@@ -2831,7 +2831,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** Rebind an AP-only primary when its exact local address changes or disappears. 
+    /** Rebind an AP-only primary when its exact local address changes or disappears. */
     private boolean needsLocalPrimaryListenerRebind(LanChatListenerPathPlan plan) {
         if (!"NO_WIFI".equals(wifiLanFingerprint)) return false;
         LanChatListenerInstance active = activeLanChatListenerInstance;
