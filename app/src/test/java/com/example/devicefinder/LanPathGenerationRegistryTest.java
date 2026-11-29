@@ -57,6 +57,21 @@ public class LanPathGenerationRegistryTest {
         assertTrue(recreatedService.isCurrent(newVersion));
     }
 
+    @Test public void retainedPathIdentityTombstonesAreHardBounded() throws Exception {
+        LanPathGenerationRegistry registry = new LanPathGenerationRegistry("service-A");
+        for (int i = 0; i < LanPathGenerationRegistry.MAX_TRACKED_PATHS; i++) {
+            registry.currentOrCreate(identity("if" + i));
+        }
+        assertEquals(LanPathGenerationRegistry.MAX_TRACKED_PATHS,
+                registry.trackedPathCount());
+        try {
+            registry.currentOrCreate(identity("if-overflow"));
+            fail("new identities must fail closed after the per-Service bound");
+        } catch (IllegalStateException expected) { }
+        assertEquals(LanPathGenerationRegistry.MAX_TRACKED_PATHS,
+                registry.trackedPathCount());
+    }
+
     @Test public void rejectsMissingEpochIdentityAndNonPositiveGeneration() throws Exception {
         LanPathIdentity path = identity("wlan0");
         try {
