@@ -16,7 +16,7 @@ import java.util.Map;
  */
 public final class LanPathGenerationRegistry {
     /** Hard bound for retained identities/tombstones during one Service Epoch. */
-    public static final int MAX_TRACKED_PATHS = 256;
+    public static final int MAX_TRACKED_PATHS = 1024;
 
     private final String serviceEpoch;
     private final Map<LanPathIdentity, Long> generations = new HashMap<>();
