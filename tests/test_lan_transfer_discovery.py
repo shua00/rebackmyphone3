@@ -77,6 +77,26 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         self.assertLess(pairing_stop.index("withPathWrites"), pairing_stop.index("host.close()"))
         self.assertNotIn("lanTransferPairingControlFingerprint", service)
 
+    def test_pairing_refresh_uses_two_phase_owner_gated_replacement(self):
+        service = self.read("TrackingService.java")
+        refresh = self.extract_java_method(
+            service, "private void refreshLanTransferPairingControlHost(String reason)"
+        )
+        self.assertIn("lanDispatchGate.withPathWrites(retire, detachRetired)", refresh)
+        self.assertIn("old.pathOwner().revoke()", refresh)
+        self.assertIn("lanTransferPairingControlHosts.remove(identity, old)", refresh)
+        self.assertLess(refresh.index("withPathWrites(retire"), refresh.index("old.close()"))
+        self.assertIn("new LanPathResourceOwner(version, lanPathLifecycle)", refresh)
+        self.assertIn("lanPathLifecycle.isCurrent(version)", refresh)
+        self.assertIn("lanTransferPairingControlHosts.put(identity, host)", refresh)
+        self.assertIn("host.start(path, path.localAddress", refresh)
+        self.assertLess(refresh.index("lanTransferPairingControlHosts.put(identity, host)"),
+                        refresh.index("host.start(path, path.localAddress"))
+        self.assertIn("remove(identity, host)", refresh)
+        self.assertLess(refresh.index("closeLanTransferPairingInitiatorsForMissingPaths(desiredFingerprints)"),
+                        refresh.index("resumePendingLanPairingCommits()"))
+        self.assertNotIn("existing.close()", refresh)
+
     def test_file_sender_uses_all_fresh_endpoints_on_their_exact_active_paths(self):
         service = self.read("LanTransferSenderService.java")
         worker = self.read("LanTransferSenderWorker.java")

@@ -4035,51 +4035,138 @@ public class TrackingService extends Service implements LocationListener {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
+            java.util.Map<LanPathIdentity, LanNetworkPath> desiredPaths = new java.util.LinkedHashMap<>();
+            java.util.Map<LanPathIdentity, LanPathVersion> versions = new java.util.HashMap<>();
+            java.util.Set<String> desiredFingerprints = new java.util.HashSet<>();
+            for (LanNetworkPath path : paths.paths()) {
+                LanPathIdentity identity = path.identity();
+                LanPathVersion version = lanPathLifecycle.versionFor(identity);
+                if (version == null) continue;
+                desiredPaths.put(identity, path);
+                versions.put(identity, version);
+                desiredFingerprints.add(path.snapshotFingerprint());
+            }
+
+            // Determine replacement without holding the map lock during Gate acquisition or close.
+            java.util.Set<LanPathIdentity> retire = new java.util.LinkedHashSet<>();
             synchronized (lanTransferListenerLock) {
                 if (serviceDestroyed) return;
-                java.util.Set<LanPathIdentity> desired = new java.util.HashSet<>();
-                java.util.Set<String> desiredFingerprints = new java.util.HashSet<>();
-                for (LanNetworkPath path : paths.paths()) {
-                    LanPathIdentity identity = path.identity();
-                    LanPathVersion version = lanPathLifecycle.versionFor(identity);
-                    if (version == null) continue;
-                    String fingerprint = path.snapshotFingerprint();
-                    desired.add(identity);
-                    desiredFingerprints.add(fingerprint);
-                    LanTransferPairingControlHost existing = lanTransferPairingControlHosts.get(identity);
-                    boolean sameBoundAddress = existing != null
-                            && path.localAddress.equals(existing.getBoundAddress());
-                    if (existing != null && existing.isRunning() && sameBoundAddress
-                            && version.equals(existing.pathVersion())) continue;
-                    if (existing != null) {
-                        lanTransferPairingControlHosts.remove(identity, existing);
-                        existing.close();
-                    }
-                    LanPathResourceOwner owner = new LanPathResourceOwner(version, lanPathLifecycle);
-                    LanTransferPairingControlHost host = createLanTransferPairingControlHost(owner);
-                    try {
-                        host.start(path, path.localAddress, LanTransferPairingControlProtocol.DEFAULT_PORT);
-                        lanTransferPairingControlHosts.put(identity, host);
-                        FileLogger.log(this, "LAN_TRANSFER", "Pairing control host active on "
-                                + path.interfaceName + " address=" + path.localAddress.getHostAddress()
-                                + " port=" + host.getBoundPort() + " reason=" + reason
-                                + " pathGeneration=" + version.pathGeneration);
-                    } catch (Exception pathFailure) {
-                        host.close();
-                        FileLogger.log(this, "LAN_TRANSFER", "Pairing control path unavailable interface="
-                                + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
-                    }
+                for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> entry
+                        : lanTransferPairingControlHosts.entrySet()) {
+                    LanPathIdentity identity = entry.getKey();
+                    LanTransferPairingControlHost existing = entry.getValue();
+                    LanNetworkPath desired = desiredPaths.get(identity);
+                    LanPathVersion version = versions.get(identity);
+                    boolean retain = desired != null && existing != null && existing.isRunning()
+                            && desired.localAddress.equals(existing.getBoundAddress())
+                            && version != null && version.equals(existing.pathVersion());
+                    if (!retain) retire.add(identity);
                 }
-                for (LanPathIdentity oldIdentity : new java.util.HashSet<>(lanTransferPairingControlHosts.keySet())) {
-                    if (!desired.contains(oldIdentity)) {
-                        LanTransferPairingControlHost old = lanTransferPairingControlHosts.remove(oldIdentity);
-                        if (old != null) old.close();
-                    }
-                }
-                closeLanTransferPairingInitiatorsForMissingPaths(desiredFingerprints);
-                // Durable COMMIT journals survive path loss and can be retried over any live path.
-                if (!lanTransferPairingControlHosts.isEmpty()) resumePendingLanPairingCommits();
             }
+
+            final java.util.List<LanTransferPairingControlHost> retired = new java.util.ArrayList<>();
+            Runnable detachRetired = () -> {
+                synchronized (lanTransferListenerLock) {
+                    for (LanPathIdentity identity : retire) {
+                        LanTransferPairingControlHost old = lanTransferPairingControlHosts.get(identity);
+                        if (old != null && lanTransferPairingControlHosts.remove(identity, old)) {
+                            if (old.pathOwner() != null) old.pathOwner().revoke();
+                            retired.add(old);
+                        }
+                    }
+                }
+            };
+            if (!retire.isEmpty()) {
+                boolean gateOpen = lanDispatchGate.withPathWrites(retire, detachRetired);
+                if (!gateOpen) detachRetired.run();
+            }
+            // Never close a bound host while holding the Gate or the resource-map lock.
+            for (LanTransferPairingControlHost old : retired) old.close();
+
+            for (java.util.Map.Entry<LanPathIdentity, LanNetworkPath> target : desiredPaths.entrySet()) {
+                if (serviceDestroyed) break;
+                LanPathIdentity identity = target.getKey();
+                LanNetworkPath path = target.getValue();
+                LanPathVersion version = versions.get(identity);
+                synchronized (lanTransferListenerLock) {
+                    LanTransferPairingControlHost current = lanTransferPairingControlHosts.get(identity);
+                    if (current != null && current.isRunning()
+                            && path.localAddress.equals(current.getBoundAddress())
+                            && version.equals(current.pathVersion())) continue;
+                }
+
+                final LanPathResourceOwner owner;
+                final LanTransferPairingControlHost host;
+                try {
+                    owner = new LanPathResourceOwner(version, lanPathLifecycle);
+                    host = createLanTransferPairingControlHost(owner);
+                } catch (RuntimeException stalePath) {
+                    FileLogger.log(this, "LAN_TRANSFER", "Pairing candidate skipped for stale path="
+                            + identity.stableKey());
+                    continue;
+                }
+
+                final java.util.concurrent.atomic.AtomicBoolean published =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                boolean gateOpen = lanDispatchGate.withPathWrites(
+                        java.util.Collections.singletonList(identity), () -> {
+                            if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
+                                    || !owner.isActive()) return;
+                            synchronized (lanTransferListenerLock) {
+                                if (!serviceDestroyed && !lanTransferPairingControlHosts.containsKey(identity)) {
+                                    lanTransferPairingControlHosts.put(identity, host);
+                                    published.set(true);
+                                }
+                            }
+                        });
+                if (!gateOpen || !published.get()) {
+                    owner.revoke();
+                    host.close();
+                    continue;
+                }
+
+                try {
+                    // Host is discoverable by teardown before bind/start begins.
+                    host.start(path, path.localAddress,
+                            LanTransferPairingControlProtocol.DEFAULT_PORT);
+                    FileLogger.log(this, "LAN_TRANSFER", "Pairing control host active on "
+                            + path.interfaceName + " address=" + path.localAddress.getHostAddress()
+                            + " port=" + host.getBoundPort() + " reason=" + reason
+                            + " pathGeneration=" + version.pathGeneration);
+                } catch (Exception pathFailure) {
+                    final java.util.concurrent.atomic.AtomicBoolean removed =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    boolean removeGateOpen = lanDispatchGate.withPathWrites(
+                            java.util.Collections.singletonList(identity), () -> {
+                                synchronized (lanTransferListenerLock) {
+                                    if (lanTransferPairingControlHosts.remove(identity, host)) {
+                                        owner.revoke();
+                                        removed.set(true);
+                                    }
+                                }
+                            });
+                    if (!removeGateOpen) {
+                        synchronized (lanTransferListenerLock) {
+                            if (lanTransferPairingControlHosts.remove(identity, host)) {
+                                owner.revoke();
+                                removed.set(true);
+                            }
+                        }
+                    }
+                    owner.revoke();
+                    host.close();
+                    FileLogger.log(this, "LAN_TRANSFER", "Pairing control path unavailable interface="
+                            + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
+                }
+            }
+
+            closeLanTransferPairingInitiatorsForMissingPaths(desiredFingerprints);
+            final boolean hasActiveHost;
+            synchronized (lanTransferListenerLock) {
+                hasActiveHost = !lanTransferPairingControlHosts.isEmpty();
+            }
+            // Durable COMMIT journals survive path loss and can be retried over any live path.
+            if (hasActiveHost && !serviceDestroyed) resumePendingLanPairingCommits();
         } catch (SecurityException permissionFailure) {
             FileLogger.log(this, "LAN_TRANSFER", "Pairing control permission denied: "
                     + permissionFailure.getClass().getSimpleName());

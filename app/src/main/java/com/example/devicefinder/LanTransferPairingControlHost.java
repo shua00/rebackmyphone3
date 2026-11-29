@@ -108,6 +108,8 @@ public final class LanTransferPairingControlHost implements AutoCloseable {
                 new LanTransferPairingControlTransport.Server(localPeerId, this::handle, 120_000L);
         try {
             created.start(bindAddress, port);
+            if (closed || !ownerActive())
+                throw new java.net.SocketException("Path resource owner revoked during pairing host bind");
             server = created;
             boundAddress = bindAddress;
         } catch (java.io.IOException | RuntimeException failure) {
