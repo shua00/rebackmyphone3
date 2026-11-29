@@ -491,4 +491,32 @@ public class LanChatListenerRuntimeTest {
         assertEquals(1, runtime.instanceCount());
     }
 
+    @Test public void logicalPathRetirementRemovesEveryListenerRoleAndInstance() throws Exception {
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
+        LanPathVersion version = new LanPathGenerationRegistry("path-retire-role-epoch")
+                .currentOrCreate(identity);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        String path = "path-retire-two-roles";
+        DatagramSocket unicast = socket(), broadcast = socket();
+        try {
+            runtime.register(path, LanChatListenerKey.Role.UNICAST, unicast, version);
+            runtime.register(path, LanChatListenerKey.Role.BROADCAST_INGRESS, broadcast, version);
+            LanChatListenerInstance unicastInstance = new LanChatListenerInstance(path,
+                    LanChatListenerKey.Role.UNICAST, version, 1L, null);
+            LanChatListenerInstance broadcastInstance = new LanChatListenerInstance(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, version, 1L, null);
+            assertTrue(runtime.installInstance(unicastInstance));
+            assertTrue(runtime.installInstance(broadcastInstance));
+            assertEquals(4, runtime.removePath(path));
+            assertEquals(0, runtime.listenerCount());
+            assertEquals(0, runtime.instanceCount());
+            assertEquals(0, registry.listenerCount());
+            assertNull(runtime.get(path));
+            assertNull(runtime.get(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+        } finally { unicast.close(); broadcast.close(); }
+    }
+
 }
