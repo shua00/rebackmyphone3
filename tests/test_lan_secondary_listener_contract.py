@@ -211,7 +211,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("300_000L, 5_000L * Math.pow(3", secondary)
         self.assertIn('"secondary-listener-retry-" + fingerprint', secondary)
         self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == null", secondary)
-        self.assertIn("startSecondaryLanChatListener(path, generation)", secondary)
+        self.assertIn("startSecondaryLanChatListener(path, pathVersion)", secondary)
         self.assertNotIn("postDelayed", secondary)
 
         source = self.source
