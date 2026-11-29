@@ -443,6 +443,35 @@ public class LanChatPathRegistryTest {
         }
     }
 
+    @Test public void replacingSocketWithinSamePathGenerationInvalidatesOldLeaseOnly() throws Exception {
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
+        LanPathGenerationRegistry generations = new LanPathGenerationRegistry("service-A");
+        LanPathVersion version = generations.currentOrCreate(identity);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket oldSocket = socket(), newSocket = socket();
+        try {
+            String path = "snapshot-key-A";
+            registry.registerListener(path, oldSocket, version);
+            registry.recordVerifiedPeer("peer", path, endpoint("192.168.1.31"),
+                    NOW, NOW + 100, oldSocket, version.pathGeneration);
+            LanChatPathRegistry.RouteBinding oldBinding =
+                    registry.getFreshPeerRouteBinding("peer", path, NOW + 1);
+            assertNotNull(oldBinding);
+
+            registry.registerListener(path, newSocket, version);
+            assertFalse(registry.isCurrentBinding(oldBinding));
+            assertTrue(registry.getFreshPeerRouteBindings("peer", NOW + 2).isEmpty());
+            assertSame(version, registry.getListener(path).pathVersion);
+            assertTrue("socket replacement must not advance logical path generation",
+                    generations.isCurrent(version));
+        } finally {
+            oldSocket.close();
+            newSocket.close();
+        }
+    }
+
     @Test public void replacingVersionedListenerInvalidatesOldEpochBinding() throws Exception {
         LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
