@@ -641,7 +641,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 生产 UDP 发送边界在本次 LAN P2P V2 审计范围内归纳为两条：Chat 由 `sendLanUdpPacket()` 内的 `socket.send(packet)` 统一执行；Transfer Discovery 由 `dispatchLanTransferDiscoveryBeacon()` 内的 `sender.send(packet)` 执行。后者由带 Owner 的生产构造入口注入，Gate 内核对 Owner、PathVersion、Socket 和 Snapshot Guard。未发现 Chat 生产发送绕过统一出口的证据。
 - ownerless `LanTransferDiscovery` Legacy 构造入口及直接发送分支继续保留兼容性；生产 Path-owned Discovery 不使用该入口。该约束保留为 A5 兼容边界，不以删除旧 API 代替生产调用点约束。
 - 现有回归测试覆盖 RouteBinding 精确路径/Socket/Generation/Endpoint、旧 Listener/Owner 替换、Legacy 注册清除旧 Route、Context Lease 失效、Gate 多路径锁序/并发互斥/Service Destroy，以及 Discovery Owner 缺少 Dispatcher 时 fail-closed。本轮没有修改生产代码，也没有发现足以证明需要新增抽象或改变协议语义的缺陷。
-- 自动化 CI Run `46242251682` 对 HEAD `f1ece45a776f0c771bd50c61e1a0e5ba905ae0b0` 第 2 次尝试已 `completed/success`：Python、Windows Socket Binding、Android 变更检测、Android Build APK、APK 标记与上传全部成功。第 1 次尝试因 Maven Central HTTP 429 限流失败；第 2 次重跑成功，未修改生产代码或 CI 配置。该 CI 结果不应被表述为 Android JUnit 全量执行或真机网络验收。
+- 自动化 CI Run `46242251682` 对 HEAD `f1ece45a776f0c771bd50c61e1a0e5ba905ae0b0` 第 2 次尝试已 `completed/success`：Python、Windows Socket Binding、Android 变更检测、Android Build APK、APK 标记与上传全部成功。第 1 次尝试因 Maven Central HTTP 429 限流失败；第 2 次重跑成功，未修改生产代码或 CI 配置。该 CI 日志同时确认执行并通过 `gradle testDebugUnitTest`、Debug APK 构建和 Release APK 构建；这证明本次 Gradle JVM 单元测试任务通过，但不等于真机网络验收。
 - A4-5 静态审计至此完成。A5 继续检查最小生产接线和兼容边界，并安排双 Android 真机覆盖 STA ↔ 热点/AP、同地址 Snapshot 更新、路径消失/重现、旧 Listener/Beacon/Fragment 失效、发现/配对/双向文件传输、断网恢复和重复 ACK/重试；未实际执行的设备测试不得标记完成。
 
 ## 17. A5 首轮最小生产接线与兼容边界只读复核（2026-11-29）
@@ -663,10 +663,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - `LanTransferDiscovery` 的 ownerless 构造重载及直接 `sender.send()` 分支仍存在，但唯一已核实的生产构造点使用 Path Owner + Dispatcher；ownerless 分支仅作为兼容 API 保留。后续如需删除，必须先完成全仓库调用点/外部测试兼容审查。
 - `LanPathResourceOwner(LanPathVersion)` 无 Lifecycle 的旧构造形式仍是兼容入口；当前 TrackingService 的生产 Owner 创建点均使用 `(version, lanPathLifecycle)`。
 - `LanDispatchGate` 的 Dispatch 顺序为 Service Read → Path Read，路径变更为 Service Read → 稳定排序的 Path Write，Service 销毁为 Service Write；关键临界区只执行授权检查和短时内存发布/单次 UDP send。未发现需要扩大 Gate 锁内工作或引入额外总控对象的理由。
-- 本轮是静态接线复核，不等于 Android JUnit 全量执行；当前 CI 的成功结论只证明工作流配置实际执行的验证和 APK 构建任务成功。后续必须明确确认单元测试任务是否被执行，并保留双 Android 真机验收。
+- 本轮是静态接线复核；另已检查实际 CI workflow 与 Run `46242251682` 的构建日志，确认 Build job 执行了 `gradle testDebugUnitTest assembleDebug`，并成功完成 `testDebugUnitTest`、Debug APK 与 Release APK 构建。故该 Run 的 Android JVM 单元测试任务确已通过；这仍不等于双 Android 真机网络验收。
 
 ### A5 首轮结论与下一步
 
 - 当前生产接线与 A4 设计边界一致，未发现足以支持立即修改生产代码的缺口；本轮不为消除兼容重载而做破坏性清理。
-- 下一批先只读核验 Gradle/CI 中 Android 单元测试任务的真实执行情况及现有测试覆盖，再制定最小自动化补强方案；随后整理双 Android 真机验收矩阵与证据采集步骤。
+- 下一批先只读整理 Android JVM 单元测试的覆盖范围与尚未覆盖的设备/系统行为，评估是否需要最小自动化补强；随后整理双 Android 真机验收矩阵与证据采集步骤。
 - 真机验收至少覆盖 STA ↔ 热点/AP、同地址 Snapshot 更新、路径消失/重现、旧 Listener/Beacon/Fragment 失效、发现/配对/双向文件传输、断网恢复、重复 ACK/重试及空闲态资源。未实际执行的设备测试不得标记完成。
