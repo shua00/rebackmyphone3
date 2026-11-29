@@ -164,19 +164,42 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
 
         finally_block = primary[primary.index("} finally {"):]
         owner = finally_block.index("if (ownsListener)")
-        retire = finally_block.index("retireLanChatPathVersion(listenerInstance)")
-        self.assertLess(owner, retire)
+        revoke = finally_block.index("revokeLanChatListenerLease(listenerInstance)")
+        self.assertLess(owner, revoke)
+        self.assertNotIn("retireLanChatPathVersion(listenerInstance)", finally_block)
 
-    def test_secondary_failure_advances_generation_before_releasing_owner_slot(self):
+    def test_path_generation_changes_only_when_a_complete_plan_removes_identity(self):
+        refresh = self._method(
+            "private void refreshLanChatListenerPathPlan(",
+            "private boolean needsLocalPrimaryListenerRebind(",
+        )
+        self.assertIn("lastValidLanChatListenerPathPlan", refresh)
+        self.assertIn("retirePathsRemovedFromPlan(previousPlan, plan)", refresh)
+        self.assertIn("planContainsPathIdentity(plan, activePrimary.pathVersion.pathIdentity)", refresh)
+
+        restart = self._method(
+            "private void requestRescueListenerRestart(",
+            "private void refreshLanChatListenerPathPlan(",
+        )
+        self.assertIn("revokeLanChatListenerLease(oldInstance)", restart)
+        self.assertNotIn("retireLanChatPathVersion", restart)
+
+        retire = self._method(
+            "private void retireLanChatPathVersion(",
+            "private static boolean planContainsPathIdentity(",
+        )
+        self.assertIn("lanPathGenerationRegistry.retire(expected.pathIdentity)", retire)
+
+    def test_secondary_failure_reuses_path_generation_and_releases_exact_owner(self):
         secondary = self._method(
             "private void startSecondaryLanChatListener(",
             "private boolean isSecondaryPathStillPlanned(",
         )
         finally_block = secondary[secondary.index("} finally {"):]
-        retire = finally_block.index("lanPathGenerationRegistry.retire(pathVersion.pathIdentity)")
-        remove_owner = finally_block.index("lanChatListenerRuntime.removeInstance(instance)")
-        self.assertLess(retire, remove_owner)
+        self.assertNotIn("lanPathGenerationRegistry.retire(", finally_block)
+        self.assertIn("lanPathGenerationRegistry.isCurrent(pathVersion)", finally_block)
         self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == instance", finally_block)
+        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", finally_block)
 
     def test_primary_listener_rechecks_destroy_state_before_thread_start_and_socket_bind(self):
         primary = self._method(
@@ -236,8 +259,8 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             secondary.index("secondaryListenerRetryAttempts.remove(fingerprint)"),
         )
         self.assertIn("if (!instance.isStopRequested()", secondary)
-        self.assertIn("lanPathGenerationRegistry.retire(pathVersion.pathIdentity)", secondary)
-        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, retryVersion)", secondary)
+        self.assertNotIn("lanPathGenerationRegistry.retire(pathVersion.pathIdentity)", secondary)
+        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", secondary)
         self.assertIn("lanPathGenerationRegistry.isCurrent(pathVersion)", secondary)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", secondary)
         self.assertIn("attempts.incrementAndGet()", secondary)
