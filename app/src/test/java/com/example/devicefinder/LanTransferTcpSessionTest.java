@@ -880,5 +880,55 @@ public class LanTransferTcpSessionTest {
             deleteTree(root);
         }
     }
+    @Test
+    public void revokedPathOwnerAfterFrameReadPreventsDurableOfferMutation() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        context.deleteDatabase("lan_p2p_transfer.db");
+        deleteTree(new File(context.getFilesDir(), "lan-transfer-staging"));
+        deleteTree(new File(context.getFilesDir(), "lan-transfer-received"));
+        LanTransferStore store = new LanTransferStore(context);
+        LanTransferFilesystem filesystem = new LanTransferFilesystem(context, store,
+                LanTransferFilesystem.DEFAULT_STAGING_QUOTA_BYTES, fileOps());
+        java.util.concurrent.atomic.AtomicBoolean ownerActive =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        LanTransferTcpSession session = new LanTransferTcpSession(context, store, filesystem,
+                "receiver", ignored -> SECRET, "sender"::equals, () -> {
+                    ownerActive.set(false);
+                    return 10L;
+                }, 3, 1024 * 1024, 3000, ownerActive::get);
+        ServerSocket listener = new ServerSocket(0);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        String transferId = "revoked-owner-before-offer-commit";
+        try {
+            Future<Integer> served = executor.submit(() -> {
+                try (Socket accepted = listener.accept()) {
+                    return session.serve(accepted);
+                }
+            });
+            try (Socket client = new Socket("127.0.0.1", listener.getLocalPort())) {
+                client.setSoTimeout(3000);
+                LanTransferAuthenticator.AuthenticatedPeer authenticated =
+                        LanTransferAuthenticator.authenticateClient(client, "sender", "receiver", SECRET);
+                JSONObject metadata = new JSONObject()
+                        .put("filename", "revoked.txt")
+                        .put("size_bytes", PAYLOAD.length)
+                        .put("sha256", sha(PAYLOAD))
+                        .put("created_at_ms", 10L)
+                        .put("mime_type", "text/plain")
+                        .put("chunk_size_bytes", LanTransferStore.DEFAULT_CHUNK_SIZE);
+                LanTransferFrameCodec.send(client, new LanTransferFrameCodec.Frame(
+                        "offer", transferId, "sender", "receiver", null, new byte[0], metadata),
+                        authenticated.sessionKey, 1024 * 1024);
+                assertEquals(0, (int) served.get(4, TimeUnit.SECONDS));
+            }
+            assertFalse(ownerActive.get());
+            assertNull("A frame read after path retirement must not mutate the transfer ledger",
+                    store.getTransfer(transferId));
+        } finally {
+            listener.close();
+            executor.shutdownNow();
+            store.closeStore();
+        }
+    }
 
 }

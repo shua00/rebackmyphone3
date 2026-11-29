@@ -8,7 +8,7 @@
 
 - 仓库：`shua00/rebackmyphone3`
 - 分支：`feature/lan-p2p-v2-only`
-- 最近一次已通过完整 CI 的代码基线：`c44998fbd4891257441827c12b2e7bd8e6b7a9f8`
+- 最近一次已通过完整 CI 的代码基线：以本节末尾最新交接记录为准；历史记录中的旧 SHA 仅作追溯。
 - 代码提交说明：`Gate transfer TCP listener replacement lifecycle`
 - 本文档提交本身可能使分支 HEAD 再前进一步；恢复工作时仍须实时读取分支 HEAD。
 - A4-1b PR CI：Run `46226240982`，最终结论 `success`。Android Build APK、Python 验证、Windows Socket Binding、Android 变更检测全部成功。
@@ -48,9 +48,9 @@ B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、
 | A4-1b | 在 TrackingService 中接入主/次 Chat Listener 的 Owner 创建、注册、替换和撤销 | 已完成；最终 HEAD 的 PR CI 全部通过 |
 | A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 已完成；多路径事务、生产 Path Plan、Service 销毁、硬上限均通过 Push/PR CI |
 | A4-3 | 所有生产 UDP 发送通过 Service + Path 读授权；证明不存在绕过入口 | 待实施；统一发送出口尚未接入生产 Gate |
-| A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | 分阶段实施：A4-4a Chat Listener 已完成；A4-4b Transfer 资源待实施 |
+| A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | A4-4a、A4-4b 资源生命周期接线已完成；统一审查发现 TCP 已接纳会话还需补强 |
 | A4-4a | 主/次 Chat Listener 安装、重启、异常退出、停止和 Service 销毁的 Owner/Lease 撤销接入 Gate | 已完成；Push/PR CI 全部通过 |
-| A4-4b | Transfer TCP/Pairing/Discovery 资源替换、停止和 Snapshot-only 更新接入 Path Write | 实施中；TCP 两阶段替换已完成并通过 CI，Pairing/Discovery Refresh 尚未完成 |
+| A4-4b | Transfer TCP/Pairing/Discovery 资源替换、停止和 Snapshot-only 更新接入 Path Write | 三类资源 Refresh/Stop/Destroy 已接线并通过 CI；正在补强已接纳 TCP 会话 Owner 复核 |
 | A4-5 | Ingress、目标绑定、ACK、分片路径和兼容 API 回归审查 | 待实施 |
 | A5 | TrackingService 最小接线、兼容清理和 B0-A 总验收 | 待实施 |
 
@@ -498,3 +498,30 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 当前自动化 CI 通过不等于真机验收；Wi-Fi/热点切换、路径退休/重现、双机发现/配对/传输和断网恢复仍需真机验证。
 - `TrackingService` 继续保持唯一核心 Service 入口/组合根；未来必须结构性重构，但当前新增模块不得反向依赖它，也不得引入并列总控 Service。
 
+## 15. A4-4b 统一生命周期审查与 TCP 会话 Owner 补强（2026-11-29）
+
+### 15.1 统一审查结论
+
+- 审查基线：`51dfc27b9e9ba3950c0818ad3a6407e4ddfdaf64`；本批开始前远端分支 HEAD 与该 SHA 一致。
+- TCP、Pairing、Discovery 的 Refresh/Stop/Service Destroy 总体遵循 Gate → Transfer Map 锁序；Socket close、线程 join、bind/start 和物理清理均在 Gate/映射锁外。
+- 旧实例按对象身份精确摘除，未发现旧实例清理误删同 Identity 新实例的路径。
+- Service 销毁先取得 Service Write 并撤销 Owner，再执行 Gate 关闭后的资源摘除与物理清理；fallback detach 的安全性依赖此前 Service Write 已撤销所有相关 Owner。
+- 候选资源在 Gate 外创建/启动，发布前复核 Service、PathVersion 和 Owner；启动后资源自身再次复核 Owner。Store 的创建/关闭不在 Transfer 映射锁内。
+- TCP Listener、Pairing Host 的 start/close 同步关系未发现锁反转；Discovery 的 worker 不由 Path Write 暂停，快照通过不可变对象引用整体发布。
+- Discovery Beacon 发送仍存在 Owner 检查与实际 UDP send 之间的窗口，尚未获得 Dispatch Gate 原子授权；必须在后续 Transfer/Discovery 发送边界单独处理，不能误认为 Chat UDP 的 A4-3 已覆盖。
+
+### 15.2 A4-4b4：已接纳 TCP 会话生命周期
+
+- 统一审查发现：TCP Listener 只在 `serveOne()` 入口检查 Owner，已经进入 `LanTransferTcpSession.serve()` 的会话可能在阻塞读取期间跨过路径退休边界，并在读取完成后继续处理帧。
+- 本批为 `LanTransferTcpSession` 增加可注入 `SessionOwner`；Listener 传入 `!closed && pathOwner.isActive()` 的实时判断。
+- 会话在开始认证前、认证后、每次帧读取完成后、帧处理完成而发送 ACK 前复核 Owner。路径退休期间仍在阻塞读取的旧会话，读取返回后会立即退出，不再对该帧执行 Store/Filesystem 操作。
+- 若 Owner 在某一帧已经开始处理后才撤销，该单帧可能完成既有持久化操作，但不会发送过期 ACK，也不会继续处理下一帧；发送方可按既有收据查询与幂等恢复语义重试。没有把 SQLite、文件操作或 ACK 等待放进 Dispatch Gate。
+- 新增确定性测试 `revokedPathOwnerAfterFrameReadPreventsDurableOfferMutation`：利用时钟回调在帧解码后撤销 Owner，验证 Offer 不会写入持久化账本。
+- 保留既有构造函数兼容性；不改变 LNP2 帧格式、消息 ID、Offer/Chunk/ACK、断点续传或账本语义。
+
+### 15.3 当前状态与下一步
+
+- 本批代码已创建提交并等待 Push/PR CI 最终结果；CI 未通过前不得将本批标记完成。
+- A4-4b 的资源生命周期统一审查已完成；本次 TCP 会话补强通过 CI 后，转入 A4-3：Socket → Lease 有界索引、Ingress/Dispatch Context 准确传播、异步 Fragment 任务代际复核，最后再接入 Chat UDP `sendLanUdpPacket()`。
+- 真机验收仍未完成：需覆盖 Wi-Fi/热点切换、路径退休/重现、双机发现/配对/传输及断网恢复。
+- `TrackingService` 仍是唯一核心 Service 入口和组合根；未来必须结构性重构。本批不增加并列总控 Service，不让新模块反向依赖 `TrackingService`。

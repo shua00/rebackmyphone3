@@ -175,7 +175,8 @@ public final class LanTransferTcpListener implements AutoCloseable {
             if (closed.get() || !ownerActive()) return;
             LanTransferTcpSession session = new LanTransferTcpSession(context, store, filesystem,
                     localPeerId, peerSecrets, authorizer, System::currentTimeMillis,
-                    LanTransferTcpSession.DEFAULT_MAX_FRAMES, LanTransferTcpSession.DEFAULT_MAX_PAYLOAD_BYTES, 15000);
+                    LanTransferTcpSession.DEFAULT_MAX_FRAMES, LanTransferTcpSession.DEFAULT_MAX_PAYLOAD_BYTES,
+                    15000, () -> !closed.get() && ownerActive());
             session.serve(owned);
         } catch (IOException | GeneralSecurityException | RuntimeException failure) {
             if (!closed.get()) report("session", failure);

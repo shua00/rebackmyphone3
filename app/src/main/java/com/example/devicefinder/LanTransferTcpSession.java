@@ -17,6 +17,7 @@ import java.security.GeneralSecurityException;
  */
 public final class LanTransferTcpSession {
     public interface Clock { long nowMs(); }
+    public interface SessionOwner { boolean isActive(); }
 
     public static final int DEFAULT_MAX_FRAMES = 64;
     public static final int DEFAULT_MAX_PAYLOAD_BYTES = 1024 * 1024;
@@ -32,24 +33,31 @@ public final class LanTransferTcpSession {
     private final int maxFrames;
     private final int maxPayloadBytes;
     private final int socketTimeoutMs;
+    private final SessionOwner sessionOwner;
 
     public LanTransferTcpSession(Context c,LanTransferStore s,LanTransferFilesystem f,String id,String secret,LanTransferAuthenticator.TrustedPeerAuthorizer auth,Clock clock){this(c,s,f,id,ignored->secret,auth,clock,DEFAULT_MAX_FRAMES,DEFAULT_MAX_PAYLOAD_BYTES,15000);}
     public LanTransferTcpSession(Context c,LanTransferStore s,LanTransferFilesystem f,String id,String secret,LanTransferAuthenticator.TrustedPeerAuthorizer auth,Clock clock,int frames,int bytes,int timeout){this(c,s,f,id,ignored->secret,auth,clock,frames,bytes,timeout);}
     public LanTransferTcpSession(Context context,LanTransferStore store,LanTransferFilesystem filesystem,String localPeerId,LanTransferAuthenticator.PeerSecretProvider peerSecrets,LanTransferAuthenticator.TrustedPeerAuthorizer authorizer,Clock clock,int maxFrames,int maxPayloadBytes,int socketTimeoutMs){
-        if(context==null||store==null||filesystem==null||localPeerId==null||localPeerId.isEmpty()||peerSecrets==null||authorizer==null||clock==null)throw new IllegalArgumentException("Transfer session dependencies are required");
+        this(context, store, filesystem, localPeerId, peerSecrets, authorizer, clock,
+                maxFrames, maxPayloadBytes, socketTimeoutMs, () -> true);
+    }
+    public LanTransferTcpSession(Context context,LanTransferStore store,LanTransferFilesystem filesystem,String localPeerId,LanTransferAuthenticator.PeerSecretProvider peerSecrets,LanTransferAuthenticator.TrustedPeerAuthorizer authorizer,Clock clock,int maxFrames,int maxPayloadBytes,int socketTimeoutMs,SessionOwner sessionOwner){
+        if(context==null||store==null||filesystem==null||localPeerId==null||localPeerId.isEmpty()||peerSecrets==null||authorizer==null||clock==null||sessionOwner==null)throw new IllegalArgumentException("Transfer session dependencies are required");
         if(maxFrames<1||maxFrames>256||maxPayloadBytes<1||maxPayloadBytes>DEFAULT_MAX_PAYLOAD_BYTES||socketTimeoutMs<1000)throw new IllegalArgumentException("Invalid transfer session limits");
-        this.appContext=context.getApplicationContext();this.store=store;this.filesystem=filesystem;this.localPeerId=localPeerId;this.peerSecrets=peerSecrets;this.authorizer=authorizer;this.clock=clock;this.maxFrames=maxFrames;this.maxPayloadBytes=maxPayloadBytes;this.socketTimeoutMs=socketTimeoutMs;
+        this.appContext=context.getApplicationContext();this.store=store;this.filesystem=filesystem;this.localPeerId=localPeerId;this.peerSecrets=peerSecrets;this.authorizer=authorizer;this.clock=clock;this.maxFrames=maxFrames;this.maxPayloadBytes=maxPayloadBytes;this.socketTimeoutMs=socketTimeoutMs;this.sessionOwner=sessionOwner;
     }
 
     /** Serves at most maxFrames requests. The caller owns and closes the socket. */
     public int serve(Socket socket) throws IOException, GeneralSecurityException {
         if (socket == null || socket.isClosed()) throw new IllegalArgumentException("Connected socket required");
+        if (!sessionOwner.isActive()) return 0;
         socket.setSoTimeout(socketTimeoutMs);
         LanTransferAuthenticator.AuthenticatedPeer peer =
                 LanTransferAuthenticator.authenticateServer(socket, localPeerId, peerSecrets, authorizer);
+        if (!sessionOwner.isActive()) return 0;
         int handled = 0;
         int missingPageLimit = 64;
-        while (handled < maxFrames && !socket.isClosed()) {
+        while (handled < maxFrames && !socket.isClosed() && sessionOwner.isActive()) {
             final LanTransferFrameCodec.Frame frame;
             try {
                 frame = LanTransferFrameCodec.receive(socket, peer.sessionKey, maxPayloadBytes,
@@ -57,12 +65,15 @@ public final class LanTransferTcpSession {
             } catch (java.io.EOFException closed) {
                 return handled;
             } catch (IOException closed) {
-                if (socket.isClosed()) return handled;
+                if (socket.isClosed() || !sessionOwner.isActive()) return handled;
                 throw closed;
             } catch (Exception invalid) {
                 if (invalid instanceof SecurityException) throw (SecurityException) invalid;
                 throw new IOException("Invalid LNP2 frame", invalid);
             }
+            // The socket read may have blocked while its path was retired. Recheck before
+            // allowing this frame to mutate the durable transfer ledger or filesystem.
+            if (!sessionOwner.isActive()) return handled;
             long now = clock.nowMs();
             if (now < 0) throw new IOException("Invalid transfer clock");
             String responseKind = frame.kind;
@@ -135,6 +146,9 @@ public final class LanTransferTcpSession {
                 throw new IOException("Unsupported transfer request kind");
             }
 
+            // A frame already in progress may finish its durable operation, but a revoked
+            // session must not publish a stale ACK or continue to the next frame.
+            if (!sessionOwner.isActive()) return handled;
             try {
                 LanTransferFrameCodec.send(socket, new LanTransferFrameCodec.Frame(
                         responseKind, frame.transferId, localPeerId, peer.peerId,
