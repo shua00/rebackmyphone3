@@ -90,6 +90,11 @@ class ThreeNodeLanSimulator:
         # Broadcast reachability is directional and independent from unicast.
         self.broadcast_blocked: Set[Tuple[str, str]] = set()
         self.dropped_acks: Set[Tuple[str, str]] = set()
+        self.duplicate_acks: Set[Tuple[str, str]] = set()
+        self.ack_delay_ms = 0
+        # ACK packets already sent but not yet received are network state,
+        # independent from either endpoint's runtime object.
+        self.pending_acks: List[Tuple[int, str, str, str]] = []
         self.discovery_cost_ms = 1_200
         self.reuse_cost_ms = 80
         self.events: List[dict] = []
@@ -164,6 +169,7 @@ class ThreeNodeLanSimulator:
         self.now_ms += delta_ms
         self.events.append({"at": self.now_ms, "event": "clock.advance",
                             "delta_ms": delta_ms})
+        self._deliver_due_acks()
 
     def block_broadcast(self, source_domain: str, target_domain: str,
                         blocked: bool = True) -> None:
@@ -259,14 +265,36 @@ class ThreeNodeLanSimulator:
                                 "id": message_id})
         receiver.ack_sent.add(message_id)
         if (source, target) not in self.dropped_acks:
-            sender.acked.add(message_id)
-            sender.outbox.discard(message_id)
-            self.events.append({"at": self.now_ms, "event": "message.acked",
-                                "source": source, "target": target, "id": message_id})
+            copies = 2 if (source, target) in self.duplicate_acks else 1
+            for _ in range(copies):
+                due_at = self.now_ms + self.ack_delay_ms
+                self.pending_acks.append((due_at, source, target, message_id))
+            self.events.append({"at": self.now_ms, "event": "ack.sent",
+                                "source": target, "target": source, "id": message_id,
+                                "copies": copies, "delay_ms": self.ack_delay_ms})
+            self._deliver_due_acks()
         else:
             self.events.append({"at": self.now_ms, "event": "ack.dropped",
                                 "source": source, "target": target, "id": message_id})
         return True, self.now_ms - started
+
+    def _deliver_due_acks(self) -> None:
+        remaining = []
+        for due_at, source, target, message_id in self.pending_acks:
+            if due_at > self.now_ms:
+                remaining.append((due_at, source, target, message_id))
+                continue
+            sender = self.nodes[source]
+            if message_id in sender.acked:
+                self.events.append({"at": self.now_ms, "event": "ack.duplicate",
+                                    "source": target, "target": source,
+                                    "id": message_id})
+                continue
+            sender.acked.add(message_id)
+            sender.outbox.discard(message_id)
+            self.events.append({"at": self.now_ms, "event": "message.acked",
+                                "source": target, "target": source, "id": message_id})
+        self.pending_acks = remaining
 
     def recover_outbox(self, source: str, target: str) -> int:
         sender = self.nodes[source]
