@@ -490,13 +490,8 @@ public class TrackingService extends Service implements LocationListener {
                         if (oldInstance != null) oldInstance.requestStop();
                         oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
                     }
-                    // The epoch invalidates every path lease, not just the primary one.
-                    // Retire secondary sockets before allowing any new generation to start.
-                    for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
-                        if (instance != null && instance != activeLanChatListenerInstance) {
-                            stopSecondaryLanChatListener(instance);
-                        }
-                    }
+                    // API 21-22 intentionally runs a single LAN listener; there are no
+                    // secondary Network-bound listeners to retire on this platform.
                     reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
                     invalidateVerifiedChatPeers("Pre-M default LAN route changed: " + reason);
                     lastPeerDiscoveryAt = 0L;
@@ -2767,9 +2762,7 @@ public class TrackingService extends Service implements LocationListener {
         }
         FileLogger.log(this, "UDP", "主动重启 LAN UDP listener generation="
                 + generation + " reason=" + reason);
-        for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
-            if (instance != activeLanChatListenerInstance) stopSecondaryLanChatListener(instance);
-        }
+        // A primary-only restart must not retire independent secondary path generations.
         reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
         if (oldSocket != null && !oldSocket.isClosed()) {
             try {
