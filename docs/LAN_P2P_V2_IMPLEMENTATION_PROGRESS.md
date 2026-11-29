@@ -1019,3 +1019,19 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 回复 Context 必须来自同一路径、同一 PathVersion/Service Epoch 的当前 UNICAST Lease；ingress 与 unicast 各自 ResourceOwner 均须有效。
 - 新增生产 Java 单测覆盖合法同路径解析和 ingress Owner 退休后的拒绝行为。
 - 本批尚未接入 TrackingService receive-loop、`peer.hello` 异步回复流程，也未启动 AP 第二个 Socket；不得将 Context helper 测试通过描述为 AP 双 Socket 已接通。
+
+
+## 2026-11-30：S3 接收角色与 HELLO 回复路径接入
+
+- `captureLanChatDispatchContext()` 按 Socket Runtime Lease 的实际 ListenerRole 捕获 Context，不再默认将所有 ingress 识别为 UNICAST。
+- `handleAuthenticatedLanPacket()` 对 `BROADCAST_INGRESS` 实施协议入口限制，只允许 `peer.hello`，其他控制包、聊天包和 ACK 均在通用处理前拒绝。
+- `peer.hello` 异步处理保留原始 ingress Context；当 ingress 角色为 BROADCAST_INGRESS 时，通过 `captureUnicastReplyContext()` 解析同一路径、同一 PathVersion 的当前 UNICAST Lease，再发送 `peer.ack` 和定向挑战。
+- 回复前同时复核 ingress Context 与 reply Context；无法解析有效同路径 UNICAST Lease 时 fail-closed，不从广播 Socket 发送，也不跨路径回退。
+- 新增 DispatchContext Java 测试覆盖同路径回复 Lease 解析和 ingress Owner 失效拒绝。
+
+### 本步边界
+
+- 已完成接收角色识别、广播入口协议 allowlist 和 HELLO 回复出口分离的生产代码接入。
+- 尚未启动 AP wildcard Socket，也尚未将 `LanChatBroadcastIngressPolicy.acceptsSource()` 与实际 AP 接收 Socket 的来源地址检查连接起来；来源子网校验必须在真实 ingress loop 接入时完成。
+- 尚未完成 AP receive-loop Instance 创建/停止、路径退休和 Service Destroy 的双角色资源生命周期接入。
+- 当前 CI 正在运行，以上代码不得在 CI 全绿前视为验收通过。
