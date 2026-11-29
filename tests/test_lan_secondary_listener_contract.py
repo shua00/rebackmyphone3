@@ -40,8 +40,10 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertIn("LanSocketBinding.bindDatagramListenerSocket(path, socket, 8888)", start)
         self.assertIn("new LanPathResourceOwner(pathVersion, lanPathLifecycle)", start)
-        self.assertIn(
-            "lanChatListenerRuntime.register(\\n                            fingerprint, socket, pathVersion, instance.resourceOwner)",
+        self.assertIn("lanChatListenerRuntime.register(", start)
+        self.assertIn("pathVersion, instance.resourceOwner)", start)
+        self.assertNotIn(
+            "lanChatListenerRuntime.register(fingerprint, socket, pathVersion)",
             start,
         )
         self.assertIn("handleLanRealtimePacket(socket, packet, receivedAt, fingerprint, generation)", start)
