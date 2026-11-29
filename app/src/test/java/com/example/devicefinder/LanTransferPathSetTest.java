@@ -105,7 +105,8 @@ public class LanTransferPathSetTest {
                 Collections.singletonList(wifi("wlan0", "192.168.1.20", 1)),
                 Collections.singletonList(ap("ap0", "192.168.44.1")),
                 Collections.<String>emptySet());
-        assertEquals(first.paths().get(0).identity(), second.paths().get(0).identity());
+        // Android-backed path sorts before the local-interface candidate.
+        assertEquals(first.paths().get(1).identity(), second.paths().get(1).identity());
         assertNotEquals(first.snapshotFingerprint(), second.snapshotFingerprint());
     }
 
