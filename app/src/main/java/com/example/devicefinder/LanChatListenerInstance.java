@@ -8,16 +8,36 @@ import java.net.DatagramSocket;
  */
 public final class LanChatListenerInstance {
     public final String pathFingerprint;
-    public final long generation;
+    /** @deprecated use pathVersion when the instance participates in path-scoped lifecycle. */
+    @Deprecated public final long generation;
+    /** Null only for legacy callers not yet migrated to the B0-A2 version contract. */
+    public final LanPathVersion pathVersion;
 
     private DatagramSocket socket;
     private Thread thread;
     private boolean stopRequested;
 
+    /** Legacy compatibility constructor. */
+    @Deprecated
     public LanChatListenerInstance(String pathFingerprint, long generation) {
         if (generation < 0L) throw new IllegalArgumentException("generation must be non-negative");
         this.pathFingerprint = pathFingerprint;
         this.generation = generation;
+        this.pathVersion = null;
+    }
+
+    /** Preferred constructor: binds this resource owner to one Service Epoch + Path Generation. */
+    public LanChatListenerInstance(String pathFingerprint, LanPathVersion pathVersion) {
+        if (pathFingerprint == null || pathFingerprint.trim().isEmpty())
+            throw new IllegalArgumentException("path fingerprint is required");
+        if (pathVersion == null) throw new IllegalArgumentException("path version is required");
+        this.pathFingerprint = pathFingerprint;
+        this.generation = pathVersion.pathGeneration;
+        this.pathVersion = pathVersion;
+    }
+
+    public boolean belongsTo(LanPathVersion expected) {
+        return pathVersion != null && pathVersion.equals(expected);
     }
 
     /** Attach exactly one socket; a stopped or replaced instance cannot acquire resources. */
@@ -48,7 +68,6 @@ public final class LanChatListenerInstance {
         return thread == candidateThread;
     }
 
-    /** Mark stale before closing/interruption; callers perform blocking I/O outside this monitor. */
     public synchronized void requestStop() {
         stopRequested = true;
     }
