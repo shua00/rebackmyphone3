@@ -11,8 +11,8 @@ import java.util.Map;
  * or retired. Snapshot-only changes that do not replace the path must not advance it.
  *
  * Entries are retained as tombstones for this Service Epoch so an old generation can never
- * become current again after a path disappears and later returns. The owning lifecycle
- * component must bound the number of distinct identities it admits during one Service life.
+ * become current again after a path disappears and later returns. A hard per-Service cap bounds
+ * retained identities; once reached, new identities fail closed rather than growing without limit.
  */
 public final class LanPathGenerationRegistry {
     /** Hard bound for retained identities/tombstones during one Service Epoch. */
