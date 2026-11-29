@@ -274,3 +274,6 @@ A4-2 完成后，不直接零散迁移发送调用。先对 A4-3/A4-4 做一次�
 - 检查 RouteBinding、ACK 来源验证、分片补发/完成探测、Peer HELLO/ACK 等异步任务捕获的路径上下文。
 - 检查 Listener 替换、同 Identity Snapshot-only 资源替换、完整计划退休和 Service 销毁的所有撤销入口。
 - 形成“发送读门禁与状态变更写门禁”的完整迁移矩阵，再按完整闭环实施，避免部分 UDP 发送先接 Gate、资源撤销仍在 Gate 外的半保护状态。
+
+
+- 锁表硬上限修正的首轮 CI（Push Run `46228515604`、PR Run `46228519343`）在 Android Java 编译阶段失败：线性清理扫描重构漏声明 `discoveryToClose` 列表。Python 与 Windows 验证通过；本轮编译失败已定位，补回声明后必须重新验证。

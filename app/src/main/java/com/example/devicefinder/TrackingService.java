@@ -2774,6 +2774,7 @@ public class TrackingService extends Service implements LocationListener {
         if (retiredVersions == null || retiredVersions.isEmpty()) return;
         java.util.List<LanTransferTcpListener> tcpToClose = new java.util.ArrayList<>();
         java.util.List<LanTransferPairingControlHost> pairingToClose = new java.util.ArrayList<>();
+        java.util.List<LanTransferDiscovery> discoveryToClose = new java.util.ArrayList<>();
         java.util.Set<LanPathVersion> retired = new java.util.HashSet<>(retiredVersions);
         synchronized (lanTransferListenerLock) {
             for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> item
