@@ -28,11 +28,22 @@ public final class LanChatListenerInstance {
 
     /** Preferred constructor: binds this resource owner to one Service Epoch + Path Generation. */
     public LanChatListenerInstance(String pathFingerprint, LanPathVersion pathVersion) {
+        this(pathFingerprint, pathVersion, pathVersion == null ? 0L : pathVersion.pathGeneration);
+    }
+
+    /**
+     * Transitional constructor for primary listener callers that still use the Service-wide
+     * restart counter for receive-loop scheduling while path authorization migrates separately.
+     */
+    public LanChatListenerInstance(String pathFingerprint, LanPathVersion pathVersion,
+            long serviceGeneration) {
         if (pathFingerprint == null || pathFingerprint.trim().isEmpty())
             throw new IllegalArgumentException("path fingerprint is required");
         if (pathVersion == null) throw new IllegalArgumentException("path version is required");
+        if (serviceGeneration < 0L)
+            throw new IllegalArgumentException("service generation must be non-negative");
         this.pathFingerprint = pathFingerprint;
-        this.generation = pathVersion.pathGeneration;
+        this.generation = serviceGeneration;
         this.pathVersion = pathVersion;
     }
 
