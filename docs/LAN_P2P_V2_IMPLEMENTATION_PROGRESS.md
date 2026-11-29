@@ -1011,3 +1011,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 `LanSocketBinding.bindDatagramApBroadcastIngressSocket()`：仅当完整路径快照通过唯一子网策略后才 wildcard bind；策略拒绝时在 bind 前返回错误，不退化为普通 wildcard。
 - Java 测试验证：唯一子网实际 wildcard bind、重叠子网 bind 前拒绝、源 IP 过滤、协议类型 allowlist。
 - 该 API 目前没有接入 TrackingService，尚未创建运行中的 AP ingress Socket；下一步必须实现专用接收入口和通过同路径 UNICAST Lease 回复的流程，不能直接复用会从 ingress Context 发送的通用处理路径。
+
+
+## 2026-11-30：S3 同路径 UNICAST 回复 Context 基础
+
+- 新增 `LanChatDispatchContext.captureUnicastReplyContext()`，将 BROADCAST_INGRESS 的接收身份与 UNICAST 的发送授权分离。
+- 回复 Context 必须来自同一路径、同一 PathVersion/Service Epoch 的当前 UNICAST Lease；ingress 与 unicast 各自 ResourceOwner 均须有效。
+- 新增生产 Java 单测覆盖合法同路径解析和 ingress Owner 退休后的拒绝行为。
+- 本批尚未接入 TrackingService receive-loop、`peer.hello` 异步回复流程，也未启动 AP 第二个 Socket；不得将 Context helper 测试通过描述为 AP 双 Socket 已接通。
