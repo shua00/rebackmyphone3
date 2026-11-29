@@ -121,7 +121,9 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             self.source.count("pendingPeerChallenges.put("),
             self.source.count("registerPendingPeerChallengeIngress(nonce, socket)"),
         )
-        self.assertIn("lease.socket == socket && lanChatListenerRuntime.isCurrent(lease)", self.source)
+        self.assertIn("lanChatListenerRuntime.getBySocket(socket)", self.source)
+        self.assertIn("lease == null || !lanChatListenerRuntime.isCurrent(lease)", self.source)
+        self.assertNotIn("for (LanChatListenerRuntime.Lease lease : lanChatListenerRuntime.snapshot())", self.source)
         self.assertIn("challengeIngress.matches(ackIngressPath, socket, ackIngressGeneration)", self.source)
         self.assertIn("pendingPeerChallengeIngress.clear()", self.source)
         clear = self._method(

@@ -7937,14 +7937,11 @@ public class TrackingService extends Service implements LocationListener {
 
     private boolean registerPendingPeerChallengeIngress(String nonce, DatagramSocket socket) {
         if (nonce == null || nonce.isEmpty() || socket == null || socket.isClosed()) return false;
-        for (LanChatListenerRuntime.Lease lease : lanChatListenerRuntime.snapshot()) {
-            if (lease != null && lease.socket == socket && lanChatListenerRuntime.isCurrent(lease)) {
-                pendingPeerChallengeIngress.put(nonce, new PendingPeerChallengeIngress(
-                        lease.pathFingerprint, socket, lease.generation));
-                return true;
-            }
-        }
-        return false;
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.getBySocket(socket);
+        if (lease == null || !lanChatListenerRuntime.isCurrent(lease)) return false;
+        pendingPeerChallengeIngress.put(nonce, new PendingPeerChallengeIngress(
+                lease.pathFingerprint, socket, lease.generation));
+        return true;
     }
 
     private void clearPendingPeerChallenge(String nonce) {
@@ -8009,11 +8006,9 @@ public class TrackingService extends Service implements LocationListener {
 
     private String lanChatPathFingerprintForSocket(DatagramSocket socket) {
         if (socket == null) return "none";
-        for (LanChatListenerRuntime.Lease lease : lanChatListenerRuntime.snapshot()) {
-            if (lease != null && lease.socket == socket && lanChatListenerRuntime.isCurrent(lease))
-                return lease.pathFingerprint;
-        }
-        return "unregistered";
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.getBySocket(socket);
+        return lease != null && lanChatListenerRuntime.isCurrent(lease)
+                ? lease.pathFingerprint : "unregistered";
     }
 
     /**
@@ -8164,8 +8159,7 @@ public class TrackingService extends Service implements LocationListener {
                 PendingPeerChallengeIngress challengeIngress = pendingPeerChallengeIngress.get(nonce);
                 if (challengeIngress == null
                         || !challengeIngress.matches(ackIngressPath, socket, ackIngressGeneration)
-                        || !isCurrentLanChatIngress(challengeIngress.pathFingerprint,
-                                challengeIngress.socket, challengeIngress.generation)) return true;
+                        || ingressContext == null || !ingressContext.isCurrent()) return true;
                 int port = packet.getPort();
                 final java.net.InetAddress peerAddress = packet.getAddress();
                 String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
