@@ -1191,4 +1191,30 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 - 首轮 Android 单元测试编译在 `LanChatStorePersistenceTest` 报错：项目当前 JUnit 版本不提供 `assertNotEquals(String, String)` 重载。
 - 这是测试断言 API 兼容问题，不是生产逻辑或预算边界断言失败；改用当前项目已有的 `assertFalse("acked".equals(status))`，保留相同语义。
-- 修正提交：`43be147b`。等待该提交对应的完整 CI 重新验收，未通过前本批仍不算完成。
+- 修正提交：`43be147b`。该提交对应的两条完整 CI（Run `46325115614`、`46325120953`）均已全绿，Python、Windows Socket Binding、Android 变更检测、APK 构建、变体标记和上传全部成功；生产 Retry Budget 测试批次验收完成。
+
+
+## 2026-11-30：T2 ACK 在途期间路径退休与丢包
+
+### 审查发现
+
+- 原 `pending_acks` 只保存到期时间、Peer 和消息 ID，没有保存 ACK 实际使用的两端路径 identity。
+- 因而原路径 detach 后，在途 ACK 仍可能在到期时被送达；这相当于 ACK 自动穿越网络切换，与普通 UDP 数据报绑定旧网络路径的模型不符。
+
+### 本批改进与测试
+
+- 在途 ACK 改为绑定原数据路由的反向路径：ACK 发送端使用原消息接收端路径，ACK 接收端使用原消息发送端路径。
+- 任一端路径退休时，删除引用该路径的 ACK 在途包，记录 `ack.dropped_path_retired`；不把旧 ACK 自动迁移到新路径。
+- 新增两种路径退休方向的回归：ACK 发送端路径退休、ACK 接收端路径退休。两种情况下均验证 ACK 丢失、Outbox 保留、路径恢复后同一 message_id 幂等补发并最终 ACK。
+- 增加在途 ACK 路径有效性不变量，防止路径退休后遗留悬空包。
+
+### 模型边界
+
+- 本模型将路径 identity 退休视为该路径上的在途 UDP ACK 丢失；真实 Android 网络切换时，数据报是否已进入内核队列、是否被旧 Network 接收、是否在切换前抵达，仍取决于系统网络栈和时序。
+- 该测试只验证明确的路径绑定与故障注入语义，不等于真实 UDP 或 Android Network 绑定行为已验证。
+
+### 代码提交
+
+- `12a846d8`：ACK 在途包绑定反向路径 identity，并在路径退休时丢弃。
+- `2f8b4b64`：增加两端路径退休、ACK 丢失与恢复补发测试。
+- `47b6d107`：修正 ACK 队列遍历语法。
