@@ -117,3 +117,14 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - `LanChatDispatchContext.dispatch()` 明确拒绝 BROADCAST_INGRESS；该角色不能直接成为 payload/ACK 发送出口。
 - 需要回复时，必须通过同一逻辑路径上独立的 UNICAST Lease/RouteBinding 重新授权，不能把 wildcard ingress Socket 当作单播发送路径。
 - 生产 Java 测试验证 BROADCAST_INGRESS Context 即使仍 current，也不能触发发送回调。
+
+
+### S3 第三步：广播入口到同路径单播回复授权
+
+- `LanChatDispatchContext.captureUnicastReplyContext(runtime, ingress)` 为 BROADCAST_INGRESS 提供显式的 UNICAST 回复 Context 解析入口。
+- 解析前要求 ingress Context 仍然 current，角色必须是 BROADCAST_INGRESS，PathVersion、Service Epoch 与 ingress ResourceOwner 有效。
+- 只接受同一 `pathFingerprint` 且 PathVersion 完全一致的 UNICAST Lease；UN​​ICAST ResourceOwner 必须独立有效，返回的 Context 绑定确切 UNICAST Socket/Lease。
+- 不复用 ingress ResourceOwner 作为发送授权，不允许跨路径、跨 PathVersion 或 stale ingress 解析回复 Context。
+- 新增 Java 单测验证同路径同版本解析成功、返回 UNICAST Lease，以及 ingress Owner 退休后拒绝解析。
+
+本步只建立并验证 Context 解析边界；尚未修改 TrackingService 的 `peer.hello` 异步处理、receive-loop 角色捕获或启动 AP wildcard Socket。
