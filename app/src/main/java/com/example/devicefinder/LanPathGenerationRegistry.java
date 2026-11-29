@@ -43,7 +43,9 @@ public final class LanPathGenerationRegistry {
     public synchronized LanPathVersion advance(LanPathIdentity identity) {
         requireIdentity(identity);
         Long current = generations.get(identity);
-        long next = current == null ? 1L : Math.addExact(current, 1L);
+        if (current != null && current.longValue() == Long.MAX_VALUE)
+            throw new IllegalStateException("Path Generation exhausted for this Service Epoch");
+        long next = current == null ? 1L : current + 1L;
         generations.put(identity, next);
         return new LanPathVersion(serviceEpoch, identity, next);
     }
