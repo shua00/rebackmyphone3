@@ -250,4 +250,53 @@ public class LanChatListenerRuntimeTest {
             socket.close();
         }
     }
+
+    @Test public void versionedListenerInstanceAndLeaseRetainCompletePathVersion() throws Exception {
+        LanChatPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
+        LanPathGenerationRegistry generations = new LanPathGenerationRegistry("service-epoch-A");
+        LanPathVersion version = generations.currentOrCreate(identity);
+        String path = "compat-path-key";
+        LanChatListenerInstance instance = new LanChatListenerInstance(path, version);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        DatagramSocket socket = socket();
+        try {
+            LanChatListenerRuntime.Lease lease = runtime.register(path, socket, version);
+            assertSame(version, instance.pathVersion);
+            assertSame(version, lease.pathVersion);
+            assertSame(version, lease.registryListener.pathVersion);
+            assertTrue(instance.belongsTo(version));
+            assertTrue(runtime.isCurrent(lease));
+            assertTrue(generations.isCurrent(lease.pathVersion));
+        } finally {
+            socket.close();
+        }
+    }
+
+    @Test public void differentServiceEpochCannotReuseVersionedListenerLease() throws Exception {
+        LanChatPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
+        LanPathVersion oldVersion = new LanPathGenerationRegistry("service-old")
+                .currentOrCreate(identity);
+        LanPathVersion newVersion = new LanPathGenerationRegistry("service-new")
+                .currentOrCreate(identity);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        DatagramSocket oldSocket = socket(), newSocket = socket();
+        String path = "compat-path-key";
+        try {
+            LanChatListenerRuntime.Lease oldLease = runtime.register(path, oldSocket, oldVersion);
+            LanChatListenerRuntime.Lease newLease = runtime.register(path, newSocket, newVersion);
+            assertFalse(runtime.isCurrent(oldLease));
+            assertTrue(runtime.isCurrent(newLease));
+            assertNotEquals(oldLease.pathVersion.serviceEpoch, newLease.pathVersion.serviceEpoch);
+        } finally {
+            oldSocket.close();
+            newSocket.close();
+        }
+    }
+
 }
