@@ -112,15 +112,17 @@ public class LanNetworkPathTest {
         assertFalse(LanTransferDiscovery.isOnSelectedSubnet(candidate, ipv4("127.0.0.1")));
     }
 
-    @Test public void hotspotAddressOrPrefixChangeProducesDifferentPathIdentity() throws Exception {
+    @Test public void hotspotAddressOrPrefixChangePreservesLogicalIdentityButChangesSnapshot() throws Exception {
         LanNetworkPath original = LanNetworkPath.localInterfaceCandidate(
                 "vendor_ap42", ipv4("192.168.43.1"), 24, ipv4("192.168.43.255"));
         LanNetworkPath changedAddress = LanNetworkPath.localInterfaceCandidate(
                 "vendor_ap42", ipv4("192.168.44.1"), 24, ipv4("192.168.44.255"));
         LanNetworkPath changedPrefix = LanNetworkPath.localInterfaceCandidate(
                 "vendor_ap42", ipv4("192.168.43.1"), 25, ipv4("192.168.43.127"));
-        assertNotEquals(original.diagnosticFingerprint(), changedAddress.diagnosticFingerprint());
-        assertNotEquals(original.diagnosticFingerprint(), changedPrefix.diagnosticFingerprint());
+        assertEquals(original.identity(), changedAddress.identity());
+        assertEquals(original.identity(), changedPrefix.identity());
+        assertNotEquals(original.snapshotFingerprint(), changedAddress.snapshotFingerprint());
+        assertNotEquals(original.snapshotFingerprint(), changedPrefix.snapshotFingerprint());
     }
 
     @Test public void serverListenerAddressMustMatchSelectedPath() throws Exception {

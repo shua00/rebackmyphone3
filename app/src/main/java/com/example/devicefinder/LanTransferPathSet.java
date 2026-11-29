@@ -25,7 +25,7 @@ public final class LanTransferPathSet {
         StringBuilder value = new StringBuilder();
         for (LanNetworkPath path : paths) {
             if (value.length() > 0) value.append("||");
-            value.append(path.diagnosticFingerprint());
+            value.append(path.snapshotFingerprint());
         }
         this.fingerprint = value.toString();
     }
@@ -49,7 +49,7 @@ public final class LanTransferPathSet {
             for (LanNetworkPath path : androidNetworkPaths) {
                 if (path == null) continue;
                 LanTransferPathSelector.select(path, Collections.<LanNetworkPath>emptyList());
-                String key = path.diagnosticFingerprint();
+                String key = path.snapshotFingerprint();
                 LanNetworkPath previous = selected.put(key, path);
                 if (previous != null && !samePath(previous, path))
                     throw new IOException("Conflicting Android LAN paths share one fingerprint");
@@ -108,7 +108,7 @@ public final class LanTransferPathSet {
     public boolean containsFingerprint(String value) {
         if (value == null) return false;
         for (LanNetworkPath path : paths)
-            if (value.equals(path.diagnosticFingerprint())) return true;
+            if (value.equals(path.snapshotFingerprint())) return true;
         return false;
     }
 }

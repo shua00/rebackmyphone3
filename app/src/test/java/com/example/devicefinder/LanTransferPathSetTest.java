@@ -74,6 +74,20 @@ public class LanTransferPathSetTest {
                 Collections.<LanNetworkPath>emptyList(), Collections.<String>emptySet());
     }
 
+    @Test public void rejectsConflictingSnapshotsForTheSameAndroidPathIdentity() throws Exception {
+        LanNetworkPath first = wifi("wlan0", "192.168.1.20", 7);
+        LanNetworkPath changedAddress = wifi("wlan0", "192.168.1.21", 7);
+        assertEquals(first.identity(), changedAddress.identity());
+        assertNotEquals(first.snapshotFingerprint(), changedAddress.snapshotFingerprint());
+        try {
+            LanTransferPathSet.select(Arrays.asList(first, changedAddress),
+                    Collections.<LanNetworkPath>emptyList(), Collections.<String>emptySet());
+            fail("one logical path cannot have two competing snapshots in one path set");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("path identity"));
+        }
+    }
+
     @Test public void deduplicatesRepeatedAndroidPathSnapshot() throws Exception {
         LanNetworkPath path = wifi("wlan0", "192.168.1.20", 1);
         LanTransferPathSet paths = LanTransferPathSet.select(
@@ -82,7 +96,7 @@ public class LanTransferPathSetTest {
         assertEquals(1, paths.size());
     }
 
-    @Test public void fingerprintChangesWhenOnePathChanges() throws Exception {
+    @Test public void snapshotFingerprintChangesWhenOnePathConfigurationChangesButIdentityRemains() throws Exception {
         LanTransferPathSet first = LanTransferPathSet.select(
                 Collections.singletonList(wifi("wlan0", "192.168.1.20", 1)),
                 Collections.singletonList(ap("ap0", "192.168.43.1")),
@@ -91,10 +105,11 @@ public class LanTransferPathSetTest {
                 Collections.singletonList(wifi("wlan0", "192.168.1.20", 1)),
                 Collections.singletonList(ap("ap0", "192.168.44.1")),
                 Collections.<String>emptySet());
-        assertNotEquals(first.diagnosticFingerprint(), second.diagnosticFingerprint());
+        assertEquals(first.paths().get(0).identity(), second.paths().get(0).identity());
+        assertNotEquals(first.snapshotFingerprint(), second.snapshotFingerprint());
     }
 
-    @Test public void fingerprintIsIndependentOfNetworkEnumerationOrder() throws Exception {
+    @Test public void snapshotFingerprintIsIndependentOfNetworkEnumerationOrder() throws Exception {
         LanNetworkPath staA = wifi("wlan_sta", "192.168.1.20", 1);
         LanNetworkPath staB = wifi("wlan_aux", "192.168.2.20", 2);
         LanNetworkPath ap = ap("vendor_ap", "192.168.43.1");
@@ -104,7 +119,7 @@ public class LanTransferPathSetTest {
         LanTransferPathSet second = LanTransferPathSet.select(
                 Arrays.asList(staB, staA), Collections.singletonList(ap),
                 Collections.<String>emptySet());
-        assertEquals(first.diagnosticFingerprint(), second.diagnosticFingerprint());
+        assertEquals(first.snapshotFingerprint(), second.snapshotFingerprint());
     }
 
     @Test public void returnedPathListIsImmutable() throws Exception {

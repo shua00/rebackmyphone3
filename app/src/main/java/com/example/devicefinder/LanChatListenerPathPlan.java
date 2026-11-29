@@ -20,8 +20,8 @@ public final class LanChatListenerPathPlan {
     private LanChatListenerPathPlan(LanNetworkPath primary, List<LanNetworkPath> secondary) {
         this.primary = primary;
         this.secondary = Collections.unmodifiableList(new ArrayList<>(secondary));
-        StringBuilder key = new StringBuilder(primary.diagnosticFingerprint());
-        for (LanNetworkPath path : secondary) key.append("||").append(path.diagnosticFingerprint());
+        StringBuilder key = new StringBuilder(primary.snapshotFingerprint());
+        for (LanNetworkPath path : secondary) key.append("||").append(path.snapshotFingerprint());
         this.fingerprint = key.toString();
     }
 

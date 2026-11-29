@@ -111,12 +111,30 @@ public final class LanNetworkPath {
                 && !address.isLinkLocalAddress() && !address.isMulticastAddress();
     }
 
-    /** Stable path identity for cache isolation; not an authentication credential. */
-    public String diagnosticFingerprint() {
+    /**
+     * Stable logical identity for this path within the current service lifetime.
+     * Dynamic address, prefix, broadcast and route configuration are deliberately excluded.
+     * This identity is not persistent and is not an authentication credential.
+     */
+    public LanPathIdentity identity() {
+        return new LanPathIdentity(kind, network, interfaceName);
+    }
+
+    /** Fingerprint of the current immutable path snapshot, including dynamic configuration. */
+    public String snapshotFingerprint() {
         return kind.name() + "|"
                 + (network == null ? "no-network" : network.toString()) + "|"
                 + interfaceName + "|" + localAddress.getHostAddress()
                 + "/" + prefixLength;
+    }
+
+    /**
+     * Compatibility alias for existing diagnostics and resource-reconciliation callers.
+     * New code should choose explicitly between identity() and snapshotFingerprint().
+     */
+    @Deprecated
+    public String diagnosticFingerprint() {
+        return snapshotFingerprint();
     }
 
     @Override public String toString() {
