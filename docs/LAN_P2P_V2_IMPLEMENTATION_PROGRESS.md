@@ -44,7 +44,7 @@ B0-A establishes independent path lifecycle and atomic dispatch authorization. I
 | A2 | Path Generation per Identity plus Service Epoch | Complete |
 | A3 | Independent `LanPathLifecycle`; Chat/Transfer path authority and resource ownership groundwork | Complete |
 | A4-0 | `LanDispatchGate` primitive and deterministic concurrency tests | Complete |
-| A4-1a | Give Chat Listener Instance, Runtime Lease and Registry Listener the same stable ResourceOwner | Implemented; CI pending at this handoff |
+| A4-1a | Give Chat Listener Instance, Runtime Lease and Registry Listener the same stable ResourceOwner | Complete; Push + PR CI passed (Runs `46225698407`, `46225701567`) |
 | A4-1b | Wire stable Chat owner creation/replacement/revocation into TrackingService | Not started |
 | A4-2 | Multi-path write transaction for complete Plan publication; Service Write teardown; lock-order proof | Not started |
 | A4-3 | Gate every production UDP send through Service + Path read authorization; no bypass paths | Not started |
@@ -122,12 +122,13 @@ Do not migrate only HELLO/Beacon first. Avoid a half-protected state where some 
 ## 5. Current in-flight batch (2026-11-29)
 
 A4-1a implementation has been added but is not declared complete until CI passes:
-- `LanChatListenerInstance`, `LanChatListenerRuntime.Lease`, and `LanChatPathRegistry.Listener` now expose the same `LanPathResourceOwner` reference through the new owner-aware constructors/registration overloads.
+- `LanChatListenerInstance`, `LanChatListenerRuntime.Lease`, and `LanChatPathRegistry.Listener` carry the same `LanPathResourceOwner` reference through owner-aware constructors and registration overloads.
 - Owner PathVersion must match; revoked owners are rejected at construction, resource attachment, Runtime installation and registration. Revoking the shared owner makes Runtime Lease and Registry Listener/RouteBinding non-current.
-- Replacing an owner on the same PathVersion is treated as a new concrete resource incarnation; old routes are invalidated. Compare-and-remove includes exact owner identity, preventing a stale same-socket/same-PathVersion cleanup from deleting a replacement.
-- Legacy overloads remain for compatibility, but owner-bearing resources cannot be removed through owner-less legacy removal APIs; an owner-less legacy re-registration is treated as a resource replacement and invalidates prior routes. TrackingService production wiring is intentionally not changed in A4-1a.
-- Added/extended tests cover shared object identity, revocation, same-PathVersion replacement, mismatched owner rejection and owner-specific compare-and-remove.
-- Implementation commit: `89e7d23f62c33e2f0db496f052a89ad5c0f52aeb`. Its CI failed only because one new test asserted the wrong failure boundary: revoked Owner rejection occurs in `LanChatListenerInstance` construction, before Runtime installation. The test is being corrected to assert that constructor contract; rerun CI on the resulting commit before declaring A4-1a complete.
+- Replacing an owner on the same PathVersion is a new concrete resource incarnation; old routes are invalidated. Compare-and-remove includes exact owner identity.
+- Legacy overloads remain for compatibility; owner-bearing resources cannot be removed through owner-less legacy removal APIs.
+- Tests cover shared object identity, revocation, same-PathVersion replacement, mismatched owner rejection and owner-specific compare-and-remove.
+- Implementation began at `89e7d23f62c33e2f0db496f052a89ad5c0f52aeb`; the initial test expectation was corrected in `4f5fae147feed0ea0d8ef93a94d512025d4f106b` without weakening production fail-closed checks.
+- Push Run `46225698407` and PR Run `46225701567` both completed successfully. All jobs passed: Android build, Python validation, Windows Socket Binding and Android change detection. A4-1a is CI-verified; this is not a real-device acceptance claim.
 
 ## 6. Completed implementation history (selected)
 
@@ -183,3 +184,12 @@ User asked whether TrackingService should become a dual/multi-core design. Decis
 - The TrackingService structural refactor remains mandatory and incremental; preserve its core entry role.
 
 A4-1a current test correction: the revoked Owner is correctly rejected by the `LanChatListenerInstance` constructor. The test must assert `IllegalArgumentException` at construction; do not weaken the production fail-closed check to satisfy the previous incorrect test expectation.
+
+
+## 10. Live handoff update (2026-11-29, after HEAD e5f9c6f)
+
+- Live HEAD was rechecked as `e5f9c6f184a2ec3bc5054cbde887925a56005557`.
+- A4-1a is complete and CI-verified by Push Run `46225698407` and PR Run `46225701567`; both have all jobs successful.
+- A4-1b production wiring is the active batch: create one lifecycle-bound owner per concrete primary/secondary Chat Listener, pass the same reference into Instance -> Runtime Lease -> Registry Listener, and revoke it before lease/socket teardown. Legacy fallback listener instances without a valid PathVersion remain on compatibility constructors and do not fabricate a PathVersion.
+- Listener stop/restart/resource replacement must revoke only that listener's owner; Path Generation remains unchanged unless a complete valid Path Plan proves the logical path disappeared.
+- No UDP send migration or Dispatch Gate integration is included in A4-1b. Those remain blocked until both path mutation and send sides are gated in later A4 stages.

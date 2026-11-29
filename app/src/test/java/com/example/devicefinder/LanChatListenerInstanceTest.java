@@ -104,4 +104,19 @@ public class LanChatListenerInstanceTest {
         }
     }
 
+    @Test public void requestStopRevokesTheSharedResourceOwner() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-owner-stop");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance instance = new LanChatListenerInstance("owner-stop", version, owner);
+        assertTrue(owner.isActive());
+        instance.requestStop();
+        assertTrue(instance.isStopRequested());
+        assertFalse(owner.isActive());
+    }
+
 }

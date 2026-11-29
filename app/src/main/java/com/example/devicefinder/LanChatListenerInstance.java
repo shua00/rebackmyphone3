@@ -103,6 +103,9 @@ public final class LanChatListenerInstance {
 
     public synchronized void requestStop() {
         stopRequested = true;
+        // Instance, Runtime Lease and Registry Listener share this exact resource token.
+        // Revoke it before socket teardown so every captured route binding becomes stale.
+        if (resourceOwner != null) resourceOwner.revoke();
     }
 
     public synchronized boolean isStopRequested() {
