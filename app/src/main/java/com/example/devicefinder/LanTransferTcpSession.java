@@ -76,6 +76,9 @@ public final class LanTransferTcpSession {
             if (!sessionOwner.isActive()) return handled;
             long now = clock.nowMs();
             if (now < 0) throw new IOException("Invalid transfer clock");
+            // Clock evaluation is kept outside the gate; recheck after it as well so
+            // deterministic revocation at the frame boundary cannot slip into mutation.
+            if (!sessionOwner.isActive()) return handled;
             String responseKind = frame.kind;
             JSONObject responseMetadata = null;
             LanTransferStore.Transfer transfer = store.getTransfer(frame.transferId);
