@@ -265,7 +265,7 @@ peer 级恢复不能误重开所有 peer；路径变化不能无差别重置所�
 - 让每个核心组件拥有明确、唯一的状态所有权和生命周期；通过小型接口、显式参数及不可变上下文协作。
 - 保留 Android 平台适配层；平台对象（如 Service、Context、Handler、Android Network）不得无必要地泄漏到可复用的核心模型。
 - Chat、文件传输、定位、远程命令等领域保持各自的业务账本、协议、执行器和幂等边界；共享基础能力不等于合并业务状态机。
-- 新的服务入口将来能够替换当前 TrackingService 集成入口，而不要求重写已经独立的路径、路由和传输基础组件。
+- `TrackingService` 长期保留为项目唯一的 Android 核心 Service 入口与系统集成枢纽；未来重构替换的是其内部职责实现和协作组件，不以另建总控 Service、迁走核心入口或废弃 `TrackingService` 为目标。独立的路径、路由和传输基础组件应可被其内部替换/重组而无需重写。
 - 通过渐进迁移、兼容适配和可回滚阶段完成重构，不以一次性大爆炸式改写替代可验证的迁移。
 
 ### 11.2 重构前的过渡约束
@@ -273,7 +273,7 @@ peer 级恢复不能误重开所有 peer；路径变化不能无差别重置所�
 在 TrackingService 完成重构前，所有新功能和架构改造必须遵守：
 
 1. **禁止扩大核心依赖**：新建的路径生命周期、路由、Dispatch Gate、传输状态等基础组件不得持有 TrackingService 引用，不得调用其内部方法，也不得通过静态全局回调反向依赖它。
-2. **Service 仅作集成入口**：TrackingService 可以暂时接收 Android 回调、创建/组装组件、转发事件和协调旧业务入口；不得继续成为新基础能力的权威状态仓库。
+2. **核心入口长期保留、内部职责逐步拆分**：TrackingService 是项目长期保留的 Android 核心 Service 入口和系统集成枢纽，负责 Android Service 生命周期、系统回调接入、组件装配、跨模块协调及必要的平台适配；不得另建与其争夺生命周期或全局协调权的第二个总控 Service。与此同时，TrackingService 不得继续成为新基础能力的权威状态仓库；路径生命周期、路由、Listener/Socket 资源、传输状态等具体职责由独立组件持有，TrackingService 通过明确接口协调它们。
 3. **状态单一所有权**：Path Identity、Path Snapshot、Path Generation、Service Epoch、Route Binding、Listener Lease 等状态分别由明确组件持有；TrackingService 只能通过公开接口读取或推动合法状态转换，不得复制一份可独立变化的影子状态。
 4. **依赖方向单向**：平台适配/Service 集成层依赖核心接口；核心模型和核心状态机不得依赖 Android Service 或 TrackingService。避免循环依赖及跨组件锁顺序耦合。
 5. **不为抽象而抽象**：优先使用少量职责明确的类和接口；不引入大型依赖注入框架、通用事件总线、插件框架或不必要的第三方网络依赖。
@@ -300,7 +300,18 @@ B0-A 必须满足：
 - 对现有 TrackingService 的改动以接线、旧状态迁移和必要兼容为限；不得新增另一套 Service 全局管理器或复制状态。
 - B0-A 完成后，未来 TrackingService 重构应能够替换集成入口并复用这些基础组件，不要求再次迁移或重写其内部状态机。
 
-### 11.4 TrackingService 重构的完成判据
+### 11.4 核心 Service 定位必须长期保留
+
+结构性重构不得被解释为废弃、替换或弱化 TrackingService 的项目核心地位：
+
+- TrackingService 长期作为项目唯一的 Android 核心 Service 入口，承接系统生命周期、平台事件入口、核心组件装配和跨模块集成协调。
+- 不新增另一个常驻总控 Service、CoreService、ManagerService 或同类对象与 TrackingService 并列争夺服务生命周期、全局状态或调度权。
+- 允许将具体领域职责拆入独立组件；组件拥有自己的状态和资源生命周期，但由 TrackingService 在应用服务生命周期内装配、启动、停止并协调。
+- TrackingService 可以保留必要的核心协调状态和跨模块策略，但不得复制 Path Lifecycle、Route Registry、Listener Lease、Outbox 或各业务账本的权威状态。
+- 重构验收应同时证明：TrackingService 核心入口稳定保留；其内部具体业务实现的耦合和职责集中度持续下降；新组件不反向依赖 TrackingService。
+- 未来如需调整 TrackingService 内部组织形式，优先采用内部 Facade/Coordinator 与独立领域组件的组合，不以另建外部总入口作为默认方案。
+
+### 11.5 TrackingService 重构的完成判据
 
 未来重构不能仅以文件行数减少或类数量增加作为完成标准。至少应证明：
 
