@@ -345,7 +345,7 @@ public class LanChatListenerRuntimeTest {
         }
     }
 
-    @Test public void runtimeRejectsInstallingInstanceWithRevokedOwner() throws Exception {
+    @Test public void revokedOwnerCannotConstructListenerInstance() throws Exception {
         LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
@@ -354,10 +354,10 @@ public class LanChatListenerRuntimeTest {
                 java.util.Collections.singletonList(path)).current.versionFor(path.identity());
         LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
         assertTrue(owner.revoke());
-        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
-        LanChatListenerInstance instance = new LanChatListenerInstance("revoked-instance", version, owner);
-        assertFalse(runtime.installInstance(instance));
-        assertEquals(0, runtime.instanceCount());
+        try {
+            new LanChatListenerInstance("revoked-instance", version, owner);
+            fail("a revoked resource owner must be rejected at construction");
+        } catch (IllegalArgumentException expected) { }
     }
 
     @Test public void primaryCompatibilityCounterDoesNotReplacePathGeneration() throws Exception {

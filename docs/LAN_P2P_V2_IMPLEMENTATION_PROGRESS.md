@@ -5,6 +5,11 @@
 
 ## 0. 当前基线（2026-11-29）
 
+- Live branch: `feature/lan-p2p-v2-only`
+- Live HEAD before this follow-up: `89e7d23f62c33e2f0db496f052a89ad5c0f52aeb` (`Implement A4-1a shared Chat listener resource ownership`)
+- A4-1a CI at that HEAD: Push Run `46224813443` and PR Run `46224818305` both failed at `:app:testDebugUnitTest`; 342 tests ran, 1 failed. Python and Windows Socket Binding jobs passed.
+- Sole failure was the newly added `runtimeRejectsInstallingInstanceWithRevokedOwner`: constructor correctly rejects a revoked Owner immediately, while the test incorrectly expected construction to succeed and Runtime installation to return false. Correcting the test to assert constructor rejection; this is a test expectation correction, not a production code failure.
+
 - Repository: `shua00/rebackmyphone3`
 - Branch: `feature/lan-p2p-v2-only`
 - HEAD: `2f5c061bbc494749e816f2b5d1e7d18e351aa408`
@@ -57,7 +62,7 @@ B0-A establishes independent path lifecycle and atomic dispatch authorization. I
 - CI Run `46222182540` passed for that stage.
 - Later documentation commits `23ba1fc7e5c51729cd67040cc6f733009e33907b` and `2f5c061bbc494749e816f2b5d1e7d18e351aa408` clarified the permanent TrackingService entry and Service Epoch rules.
 
-## 3. A4 production integration findings at HEAD 2f5c061
+## 3. A4 production integration findings (initial audit baseline HEAD 2f5c061; revalidate live source before each change)
 
 ### 3.1 Chat resource owner gap
 
@@ -122,7 +127,7 @@ A4-1a implementation has been added but is not declared complete until CI passes
 - Replacing an owner on the same PathVersion is treated as a new concrete resource incarnation; old routes are invalidated. Compare-and-remove includes exact owner identity, preventing a stale same-socket/same-PathVersion cleanup from deleting a replacement.
 - Legacy overloads remain for compatibility, but owner-bearing resources cannot be removed through owner-less legacy removal APIs; an owner-less legacy re-registration is treated as a resource replacement and invalidates prior routes. TrackingService production wiring is intentionally not changed in A4-1a.
 - Added/extended tests cover shared object identity, revocation, same-PathVersion replacement, mismatched owner rejection and owner-specific compare-and-remove.
-- Changes are being consolidated as one logical A4-1a commit; the CI run for the final consolidated commit is the acceptance gate. Do not treat intermediate API writes as accepted.
+- Implementation commit: `89e7d23f62c33e2f0db496f052a89ad5c0f52aeb`. Its CI failed only because one new test asserted the wrong failure boundary: revoked Owner rejection occurs in `LanChatListenerInstance` construction, before Runtime installation. The test is being corrected to assert that constructor contract; rerun CI on the resulting commit before declaring A4-1a complete.
 
 ## 6. Completed implementation history (selected)
 
@@ -161,3 +166,17 @@ At the start of every resumed implementation session:
 5. Do not modify workflows or manually trigger CI.
 6. After a meaningful completed stage, update this file in the same logical delivery and include evidence.
 7. If a conversation is interrupted, resume from the latest committed version of this file, not from assumptions about chat history.
+
+## 9. TrackingService core topology decision (2026-11-29)
+
+User asked whether TrackingService should become a dual/multi-core design. Decision recorded in the long-term principles document §11.6:
+
+- Keep exactly one Android core Service entry: `TrackingService`.
+- Treat it as the stable lifecycle entry/composition root, not a monolithic business implementation.
+- Split responsibilities into independent domain/platform components with single state ownership and explicit interfaces.
+- Do not add parallel always-on CoreService/ManagerService or extra process by default.
+- Consider a specialized additional Android Service only for a demonstrated Android platform requirement (e.g. distinct foreground-service type/user-visible lifecycle) or a justified fault/security isolation boundary; never give it competing global lifecycle authority.
+- CPU parallelism is a separate concern: use bounded executors according to I/O/control/persistence/data-transfer workload, not one Service per CPU core or one unbounded pool per component.
+- The TrackingService structural refactor remains mandatory and incremental; preserve its core entry role.
+
+A4-1a current test correction: the revoked Owner is correctly rejected by the `LanChatListenerInstance` constructor. The test must assert `IllegalArgumentException` at construction; do not weaken the production fail-closed check to satisfy the previous incorrect test expectation.
