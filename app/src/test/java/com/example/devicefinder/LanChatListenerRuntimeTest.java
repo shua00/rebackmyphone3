@@ -438,4 +438,57 @@ public class LanChatListenerRuntimeTest {
         }
     }
 
+    @Test public void samePathSupportsIndependentRoleLeasesAndStaleCloseIsRoleScoped() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        String path = "same-logical-path";
+        DatagramSocket unicastSocket = socket(), broadcastSocket = socket(), replacementSocket = socket();
+        try {
+            LanChatListenerRuntime.Lease unicast = runtime.register(path,
+                    LanChatListenerKey.Role.UNICAST, unicastSocket, 1L);
+            LanChatListenerRuntime.Lease broadcast = runtime.register(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, broadcastSocket, 2L);
+            assertEquals(2, runtime.listenerCount());
+            assertSame(unicast, runtime.get(path));
+            assertSame(broadcast, runtime.get(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+            assertSame(unicast.registryListener, registry.getListener(path));
+            assertSame(broadcast.registryListener,
+                    registry.getListener(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+
+            LanChatListenerRuntime.Lease replacement = runtime.register(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, replacementSocket, 3L);
+            assertFalse(runtime.remove(broadcast));
+            assertTrue(runtime.isCurrent(unicast));
+            assertTrue(runtime.isCurrent(replacement));
+            assertFalse(runtime.isCurrent(broadcast));
+            assertTrue(runtime.remove(unicast));
+            assertTrue(runtime.isCurrent(replacement));
+            assertEquals(1, registry.listenerCount());
+        } finally {
+            unicastSocket.close(); broadcastSocket.close(); replacementSocket.close();
+        }
+    }
+
+    @Test public void receiveLoopInstancesAreIndependentByRoleOnSamePath() throws Exception {
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
+        LanPathVersion version = new LanPathGenerationRegistry("same-path-role-epoch")
+                .currentOrCreate(identity);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        String path = "same-path-instance";
+        LanChatListenerInstance unicast = new LanChatListenerInstance(path,
+                LanChatListenerKey.Role.UNICAST, version, 1L, null);
+        LanChatListenerInstance broadcast = new LanChatListenerInstance(path,
+                LanChatListenerKey.Role.BROADCAST_INGRESS, version, 1L, null);
+        assertTrue(runtime.installInstance(unicast));
+        assertTrue(runtime.installInstance(broadcast));
+        assertEquals(2, runtime.instanceCount());
+        assertSame(unicast, runtime.getInstance(path));
+        assertSame(broadcast, runtime.getInstance(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+        assertTrue(runtime.removeInstance(unicast));
+        assertSame(broadcast, runtime.getInstance(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+        assertEquals(1, runtime.instanceCount());
+    }
+
 }
