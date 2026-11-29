@@ -312,7 +312,7 @@ class ThreeNodeLanSimulator:
         # sorting preserves deterministic order for ACKs with equal deadlines.
         due_packets = sorted(self.pending_acks, key=lambda packet: packet[0])
         remaining = []
-        for (packet in due_packets):
+        for packet in due_packets:
             (due_at, ack_source, ack_target, message_id,
              ack_source_path_id, ack_target_path_id) = packet
             if due_at > self.now_ms:
