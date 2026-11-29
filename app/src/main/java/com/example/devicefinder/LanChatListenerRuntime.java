@@ -20,14 +20,17 @@ public final class LanChatListenerRuntime {
     public static final class Lease {
         public final String pathFingerprint;
         public final DatagramSocket socket;
-        public final long generation;
+        /** @deprecated use pathVersion for path-scoped lifecycle. */
+        @Deprecated public final long generation;
+        public final LanPathVersion pathVersion;
         public final LanChatPathRegistry.Listener registryListener;
 
         private Lease(String path, DatagramSocket socket, long generation,
-                LanChatPathRegistry.Listener registryListener) {
+                LanPathVersion pathVersion, LanChatPathRegistry.Listener registryListener) {
             this.pathFingerprint = path;
             this.socket = socket;
             this.generation = generation;
+            this.pathVersion = pathVersion;
             this.registryListener = registryListener;
         }
 
@@ -56,7 +59,23 @@ public final class LanChatListenerRuntime {
         }
         LanChatPathRegistry.Listener registered =
                 registry.registerListener(pathFingerprint, socket, generation);
-        Lease lease = new Lease(pathFingerprint, socket, generation, registered);
+        Lease lease = new Lease(pathFingerprint, socket, generation, null, registered);
+        leases.put(pathFingerprint, lease);
+        return lease;
+    }
+
+    /** Preferred registration API carrying the complete Service Epoch + Path Generation. */
+    public synchronized Lease register(String pathFingerprint, DatagramSocket socket,
+            LanPathVersion pathVersion) {
+        if (pathFingerprint == null || pathFingerprint.trim().isEmpty()
+                || socket == null || socket.isClosed() || !socket.isBound()
+                || pathVersion == null) {
+            throw new IllegalArgumentException("A bound socket, path and path version are required");
+        }
+        LanChatPathRegistry.Listener registered =
+                registry.registerListener(pathFingerprint, socket, pathVersion);
+        Lease lease = new Lease(pathFingerprint, socket, pathVersion.pathGeneration,
+                pathVersion, registered);
         leases.put(pathFingerprint, lease);
         return lease;
     }
@@ -79,7 +98,9 @@ public final class LanChatListenerRuntime {
     public synchronized boolean isCurrent(Lease lease) {
         return lease != null && leases.get(lease.pathFingerprint) == lease
                 && lease.isSocketUsable()
-                && registry.getListener(lease.pathFingerprint) == lease.registryListener;
+                && registry.getListener(lease.pathFingerprint) == lease.registryListener
+                && (lease.pathVersion == null
+                    || lease.pathVersion == lease.registryListener.pathVersion);
     }
 
     public synchronized Lease get(String pathFingerprint) {
