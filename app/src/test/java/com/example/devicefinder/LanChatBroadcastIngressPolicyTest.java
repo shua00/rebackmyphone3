@@ -94,8 +94,10 @@ public class LanChatBroadcastIngressPolicyTest {
 
         java.net.DatagramSocket rejected = new java.net.DatagramSocket(null);
         try {
+            LanNetworkPath overlapping = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    ipv4("192.168.210.10"), 24, ipv4("192.168.210.255"));
             LanSocketBinding.bindDatagramApBroadcastIngressSocket(ap, rejected, port,
-                    Arrays.asList(ap, candidate("192.168.210.10", 24)));
+                    Arrays.asList(ap, overlapping));
             fail("overlapping subnet must fail before wildcard bind");
         } catch (java.io.IOException expected) {
             assertFalse(rejected.isBound());
