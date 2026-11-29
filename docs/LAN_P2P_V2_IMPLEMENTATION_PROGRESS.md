@@ -381,3 +381,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - 主 Listener Socket 发布断言的修正提交发现一次局部变量替换范围过宽：把字段名 `rescueSocketRef` / `rescueSocketPathFingerprint` 也误替换成了局部变量前缀，导致 Python 源码契约测试未找到预期字段。现已恢复原字段名，只保留不可变局部变量 `publishedSocket` 用于 Lambda 捕获。
+
+
+### A4-4a2/4a3：主 Listener CI 与网络重启入口
+
+- A4-4a2 主 Listener 安装、Socket 附着、Lease 注册/发布、receive-loop finally 和启动失败路径，在 PR Run `46230042684` 全部通过：Python、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK、Release APK。
+- 网络变化触发的主 Listener 重启入口仍有旧的 `rescueLock → Owner revoke` 逻辑。本批新增统一的 `retireActivePrimaryListenerForRestart()`：先读取确切 Instance，释放 `rescueLock)，再取得对应 Path Write 撤销 Owner/Lease，最后重新取得 `rescueLock` 比对 Instance 并推进 Service-wide Listener Generation。
+- `requestRescueListenerRestart()`、Pre-M 默认路由变化、Wi-Fi LAN Fingerprint 变化和重试触发统一由 `lanPathReconcileLock` 串行化；没有在持有 `rescueLock` 时取得 Path Gate。
+- Wi-Fi Snapshot 变化仍不推进 Path Generation；主 Listener 的具体资源 Owner 被撤销后，旧 Socket 在 Gate 外关闭。
+- 本批尚未完成主 Listener 所有启动/失败路径的最终复核，也尚未处理 Transfer 资源替换。

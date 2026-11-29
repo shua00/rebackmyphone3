@@ -480,24 +480,20 @@ public class TrackingService extends Service implements LocationListener {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
                     // API 21-22 cannot bind this DatagramSocket to a secondary Network.
                     // Their LAN transport is safe only while Wi-Fi remains the default route.
-                    final DatagramSocket oldSocket;
-                    synchronized (rescueLock) {
-                        lanSocketGeneration.incrementAndGet();
-                        LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
-                        revokeLanChatListenerLease(oldInstance);
-                        if (oldInstance != null) oldInstance.requestStop();
-                        oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
-                    }
-                    // API 21-22 intentionally runs a single LAN listener; there are no
-                    // secondary Network-bound listeners to retire on this platform.
-                    reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
-                    invalidateVerifiedChatPeers("Pre-M default LAN route changed: " + reason);
-                    lastPeerDiscoveryAt = 0L;
-                    FileLogger.log(this, "NETWORK", "Pre-M 默认网络变化，撤销旧 LAN peer 并重绑 UDP listener");
-                    if (oldSocket != null && !oldSocket.isClosed()) {
-                        oldSocket.close();
-                    } else {
-                        triggerRescueListener();
+                    synchronized (lanPathReconcileLock) {
+                        final DatagramSocket oldSocket =
+                                retireActivePrimaryListenerForRestart(false, null);
+                        // API 21-22 intentionally runs a single LAN listener; there are no
+                        // secondary Network-bound listeners to retire on this platform.
+                        reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
+                        invalidateVerifiedChatPeers("Pre-M default LAN route changed: " + reason);
+                        lastPeerDiscoveryAt = 0L;
+                        FileLogger.log(this, "NETWORK", "Pre-M 默认网络变化，撤销旧 LAN peer 并重绑 UDP listener");
+                        if (oldSocket != null && !oldSocket.isClosed()) {
+                            oldSocket.close();
+                        } else {
+                            triggerRescueListener();
+                        }
                     }
                     return;
                 }
@@ -2852,33 +2848,51 @@ public class TrackingService extends Service implements LocationListener {
      * changing the logical path incarnation. Close outside rescueLock:
      * DatagramSocket.close() must never hold the listener publication monitor.
      */
-    private void requestRescueListenerRestart(String reason) {
-        if (serviceDestroyed) return;
-        final DatagramSocket oldSocket;
-        final long generation;
-        synchronized (rescueLock) {
-            generation = lanSocketGeneration.incrementAndGet();
-            lanChatBoundWifiNetwork = null;
-            LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
-            revokeLanChatListenerLease(oldInstance);
-            if (oldInstance != null) oldInstance.requestStop();
-            oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
-        }
-        FileLogger.log(this, "UDP", "主动重启 LAN UDP listener generation="
-                + generation + " reason=" + reason);
-        // A primary-only restart must not retire independent secondary path generations.
-        reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
-        if (oldSocket != null && !oldSocket.isClosed()) {
-            try {
-                oldSocket.close();
-            } catch (Exception closeError) {
-                FileLogger.log(this, "UDP", "主动重启关闭旧 Socket 失败: "
-                        + closeError.getClass().getSimpleName());
+    /**
+     * Retire the exact active primary Listener under its own Path Write Gate before a
+     * restart. The rescueLock is never held while acquiring Path Write; callers serialize
+     * restart/start transitions with lanPathReconcileLock.
+     */
+    private DatagramSocket retireActivePrimaryListenerForRestart(
+            boolean clearBoundWifiNetwork, String nextWifiFingerprint) {
+        while (true) {
+            final LanChatListenerInstance observed;
+            synchronized (rescueLock) {
+                observed = activeLanChatListenerInstance;
             }
-        } else {
-            // Covers startup/bind windows where the listener owns the lifecycle flag
-            // but has not published its socket yet, as well as an already-stopped listener.
-            triggerRescueListener();
+            if (observed != null) revokeLanChatListenerResource(observed);
+            synchronized (rescueLock) {
+                if (activeLanChatListenerInstance != observed) continue;
+                if (nextWifiFingerprint != null) wifiLanFingerprint = nextWifiFingerprint;
+                lanSocketGeneration.incrementAndGet();
+                if (clearBoundWifiNetwork) lanChatBoundWifiNetwork = null;
+                return observed != null ? observed.socket() : rescueSocketRef;
+            }
+        }
+    }
+
+    private void requestRescueListenerRestart(String reason) {
+        synchronized (lanPathReconcileLock) {
+            if (serviceDestroyed) return;
+            final DatagramSocket oldSocket =
+                    retireActivePrimaryListenerForRestart(true, null);
+            final long generation = lanSocketGeneration.get();
+            FileLogger.log(this, "UDP", "主动重启 LAN UDP listener generation="
+                    + generation + " reason=" + reason);
+            // A primary-only restart must not retire independent secondary path generations.
+            reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
+            if (oldSocket != null && !oldSocket.isClosed()) {
+                try {
+                    oldSocket.close();
+                } catch (Exception closeError) {
+                    FileLogger.log(this, "UDP", "主动重启关闭旧 Socket 失败: "
+                            + closeError.getClass().getSimpleName());
+                }
+            } else {
+                // Covers startup/bind windows where the listener owns the lifecycle flag
+                // but has not published its socket yet, as well as an already-stopped listener.
+                triggerRescueListener();
+            }
         }
     }
 
@@ -3281,51 +3295,48 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void refreshWifiLanTransport(String reason) {
-        try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            // Publish the shared path lifecycle before independent Transfer resources consume it.
-            refreshLanChatListenerPathPlan(cm, reason);
-            refreshLanTransferTcpListener(reason);
-            String current = buildWifiLanFingerprint(cm);
-            // A transient ConnectivityManager/API failure is not evidence that the LAN
-            // changed. Preserve the last known-good fingerprint and verified routes;
-            // a later callback will retry the comparison with a real snapshot.
-            if ("ERROR".equals(current) || "UNAVAILABLE".equals(current)) {
-                FileLogger.logD("CHAT", "Wi-Fi LAN fingerprint unavailable; retaining verified peer routes");
-                return;
+        synchronized (lanPathReconcileLock) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                // Publish the shared path lifecycle before independent Transfer resources consume it.
+                refreshLanChatListenerPathPlan(cm, reason);
+                refreshLanTransferTcpListener(reason);
+                String current = buildWifiLanFingerprint(cm);
+                // A transient ConnectivityManager/API failure is not evidence that the LAN
+                // changed. Preserve the last known-good fingerprint and verified routes;
+                // a later callback will retry the comparison with a real snapshot.
+                if ("ERROR".equals(current) || "UNAVAILABLE".equals(current)) {
+                    FileLogger.logD("CHAT", "Wi-Fi LAN fingerprint unavailable; retaining verified peer routes");
+                    return;
+                }
+                synchronized (rescueLock) {
+                    String previous = wifiLanFingerprint;
+                    if (previous == null || previous.equals(current)) {
+                        wifiLanFingerprint = current;
+                        return;
+                    }
+                }
+                final DatagramSocket oldSocket =
+                        retireActivePrimaryListenerForRestart(true, current);
+                final long socketGeneration = lanSocketGeneration.get();
+                // The path plan was already reconciled before the Transfer runtimes consumed it.
+                FileLogger.log(this, "NETWORK", "Wi-Fi LAN socket generation advanced generation="
+                        + socketGeneration + " reason=" + reason);
+                invalidateVerifiedChatPeers("Wi-Fi LAN path changed: " + reason);
+                lastPeerDiscoveryAt = 0L;
+                if (oldSocket != null && !oldSocket.isClosed()) {
+                    FileLogger.log(this, "NETWORK", "Wi-Fi LAN changed; closing old UDP socket for rebind generation="
+                            + socketGeneration);
+                    oldSocket.close();
+                } else {
+                    // A LAN path can appear/change while the listener is not running yet.
+                    // Do not rely solely on the old receive loop's finally block to restart it.
+                    triggerRescueListener();
+                }
+                // Queue recovery is triggered only after the new UDP socket is bound and published.
+            } catch (Exception e) {
+                FileLogger.log(this, "NETWORK", "Wi-Fi LAN refresh failed: " + e.getClass().getSimpleName());
             }
-            final long socketGeneration;
-            final DatagramSocket oldSocket;
-            // Publish the new Service-wide listener restart counter and snapshot its socket
-            // under the same monitor used when a listener publishes/clears its socket reference.
-            synchronized (rescueLock) {
-                String previous = wifiLanFingerprint;
-                wifiLanFingerprint = current;
-                if (previous == null || previous.equals(current)) return;
-                socketGeneration = lanSocketGeneration.incrementAndGet();
-                lanChatBoundWifiNetwork = null;
-                LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
-                revokeLanChatListenerLease(oldInstance);
-                if (oldInstance != null) oldInstance.requestStop();
-                oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
-            }
-            // The path plan was already reconciled before the Transfer runtimes consumed it.
-            FileLogger.log(this, "NETWORK", "Wi-Fi LAN socket generation advanced generation="
-                    + socketGeneration + " reason=" + reason);
-            invalidateVerifiedChatPeers("Wi-Fi LAN path changed: " + reason);
-            lastPeerDiscoveryAt = 0L;
-            if (oldSocket != null && !oldSocket.isClosed()) {
-                FileLogger.log(this, "NETWORK", "Wi-Fi LAN changed; closing old UDP socket for rebind generation="
-                        + socketGeneration);
-                oldSocket.close();
-            } else {
-                // A LAN path can appear/change while the listener is not running yet.
-                // Do not rely solely on the old receive loop's finally block to restart it.
-                triggerRescueListener();
-            }
-            // 队列补发改由 UDP socket 重新绑定成功后触发，避免对着已关闭/未就绪 socket 空跑。
-        } catch (Exception e) {
-            FileLogger.log(this, "NETWORK", "Wi-Fi LAN refresh failed: " + e.getClass().getSimpleName());
         }
     }
 
@@ -5960,28 +5971,26 @@ public class TrackingService extends Service implements LocationListener {
      * 最多只有一个待执行的重试任务，避免网络风暴下闭包堆积。
      */
     private void triggerRescueListener() {
-        if (serviceDestroyed) return;
-        boolean alreadyListening;
-        synchronized (rescueLock) {
-            alreadyListening = isListeningForRescue;
-        }
-
-        if (alreadyListening) {
-            // Coalesce listener recovery on the LAN scheduler, not the main Looper.
-            if (rescueListenerRetryScheduled.compareAndSet(false, true)) {
-                boolean scheduled = scheduleLanChatTask("rescue-listener-retry", () -> {
-                    rescueListenerRetryScheduled.set(false);
-                    boolean still;
-                    synchronized (rescueLock) {
-                        still = isListeningForRescue;
-                    }
-                    if (!still && !serviceDestroyed) startRescueListener();
-                }, 8000L);
-                if (!scheduled) rescueListenerRetryScheduled.set(false);
+        synchronized (lanPathReconcileLock) {
+            if (serviceDestroyed) return;
+            boolean alreadyListening;
+            synchronized (rescueLock) {
+                alreadyListening = isListeningForRescue;
             }
-            return;
+
+            if (alreadyListening) {
+                // Coalesce listener recovery on the LAN scheduler, not the main Looper.
+                if (rescueListenerRetryScheduled.compareAndSet(false, true)) {
+                    boolean scheduled = scheduleLanChatTask("rescue-listener-retry", () -> {
+                        rescueListenerRetryScheduled.set(false);
+                        triggerRescueListener();
+                    }, 8000L);
+                    if (!scheduled) rescueListenerRetryScheduled.set(false);
+                }
+                return;
+            }
+            startRescueListener();
         }
-        startRescueListener();
     }
 
     /** 新消息先进入独立持久化队列，再进入即时发送队列；UI 入口保持原样。 */
