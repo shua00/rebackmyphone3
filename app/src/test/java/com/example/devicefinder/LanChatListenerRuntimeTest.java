@@ -449,6 +449,7 @@ public class LanChatListenerRuntimeTest {
             LanChatListenerRuntime.Lease broadcast = runtime.register(path,
                     LanChatListenerKey.Role.BROADCAST_INGRESS, broadcastSocket, 2L);
             assertEquals(2, runtime.listenerCount());
+            assertEquals(1, runtime.unicastListenerCount());
             assertSame(unicast, runtime.get(path));
             assertSame(broadcast, runtime.get(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
             assertSame(unicast.registryListener, registry.getListener(path));
