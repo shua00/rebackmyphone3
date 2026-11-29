@@ -76,6 +76,7 @@ public final class LanDispatchGate {
         Lock serviceRead = serviceLock.readLock();
         serviceRead.lock();
         try {
+            if (serviceClosed.get()) return;
             Lock pathWrite = pathLock(identity).writeLock();
             pathWrite.lock();
             try {
