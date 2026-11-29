@@ -3261,7 +3261,8 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("lanChatBoundWifiNetwork =", bind)
         self.assertIn("return selected;", bind)
         refresh = extract_java_method(source, "private void refreshWifiLanTransport(")
-        self.assertIn("lanChatBoundWifiNetwork = null", refresh)
+        self.assertIn("retireActivePrimaryListenerForRestart(true, current)", refresh)
+        self.assertIn("lanChatBoundWifiNetwork = null", retirement)
 
     def test_outbox_database_read_failures_raise_instead_of_looking_empty(self):
         operations = (

@@ -393,3 +393,6 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - A4-4a3 首轮 CI（Push Run `46230288200`）的 5 项 Python 源码契约断言仍假设 Generation 递增和 Owner 撤销直接写在各个网络回调方法内。生产实现已集中到 `retireActivePrimaryListenerForRestart()`，并保证先释放 `rescueLock`、再取得 Path Write、再重新获取 `rescueLock` 做 Instance 比对。测试应检查统一 helper 的锁序和 Generation 推进，而不是要求旧的重复代码。
+
+
+- A4-4a3 第二轮 Push CI（Run `46230377725`）只剩一项 Python 断言失败：测试要求 `lanChatBoundWifiNetwork = null` 直接出现在 `refreshWifiLanTransport()`，而实现已将其集中到 `retireActivePrimaryListenerForRestart()`。测试已改为验证 Wi-Fi 变化入口调用该 helper，并在 helper 内清除绑定 Network。
