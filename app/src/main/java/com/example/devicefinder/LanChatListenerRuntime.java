@@ -231,6 +231,29 @@ public final class LanChatListenerRuntime {
         return instances.size();
     }
 
+    /**
+     * Retire every listener role and receive-loop owner for one logical path.
+     * Socket close and thread join remain the caller's responsibility and must happen
+     * outside this monitor.
+     */
+    public synchronized int removePath(String pathFingerprint) {
+        if (pathFingerprint == null || pathFingerprint.trim().isEmpty()) return 0;
+        List<Lease> pathLeases = new ArrayList<>();
+        for (Lease lease : leases.values()) {
+            if (pathFingerprint.equals(lease.pathFingerprint)) pathLeases.add(lease);
+        }
+        List<LanChatListenerInstance> pathInstances = new ArrayList<>();
+        for (LanChatListenerInstance instance : instances.values()) {
+            if (pathFingerprint.equals(instance.pathFingerprint)) pathInstances.add(instance);
+        }
+        int removed = 0;
+        for (Lease lease : pathLeases) if (remove(lease)) removed++;
+        for (LanChatListenerInstance instance : pathInstances) {
+            if (removeInstance(instance)) removed++;
+        }
+        return removed;
+    }
+
     public synchronized int listenerCount() {
         return leases.size();
     }
