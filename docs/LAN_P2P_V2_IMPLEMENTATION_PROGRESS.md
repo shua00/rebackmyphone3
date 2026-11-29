@@ -15,7 +15,7 @@
 - 最新 A4-4b1 Push CI：Run `46231233019`，最终结论 `success`；PR CI：Run `46231236330`，最终结论 `success`。两组均包含并通过 Android Build、Python 验证、Windows Socket Binding 和 Android 变更检测。
 - A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
 - A4-1a CI：Push Run `46225698407`、PR Run `46225701567` 均成功，所有任务通过。
-- **当前实时交接（2026-11-29）：** 最近已核验远端 HEAD 为 `f1ece45a776f0c771bd50c61e1a0e5ba905ae0b0`；该提交记录 A4-5d 综合交叉审计。其 PR CI Run `46242251682` 第 2 次尝试已 `completed/success`，Android Build APK、APK 标记与上传、Python、Windows Socket Binding、Android 变更检测全部成功；第 1 次尝试因 Maven Central HTTP 429 限流失败，重跑未修改代码或 CI 配置。A4-3、A4-4、A4-5 的代码/静态审计与 CI 均已完成，真机验收待完成。A5 已开始首轮只读最小生产接线与兼容边界复核，尚未修改生产代码；下一步继续完成测试执行能力核验和双 Android 真机 B0-A 总验收准备。
+- **当前实时交接（2026-11-29）：** 最近一次已通过完整 CI 的基线 HEAD 为 `67ade50c17ba325326d79450777796ebc80a51ac`，PR Run `46243135801` 为 `completed/success`，Python、Windows Socket Binding、Android 变更检测、`testDebugUnitTest`、Debug/Release APK 构建、APK 标记与上传全部成功。A5 首轮接线审查发现 path-less 主 Listener 在完整 Path Plan 恢复后可能未升级为 PathVersion/Owner 绑定 Listener；最小修复提交 `c8efefcfb907d6859d43a5b10fe920f10e5b566f` 和回归测试提交 `64e758c82e76d3edc5e49f151ea7a46127117a41` 已提交，当前最新代码待对应 CI 全部通过后验收。未改变协议、Path Generation 或 TrackingService 唯一核心入口约束；双 Android 真机验收仍待完成。
 - 当前工作区以远端分支 HEAD 为准；每个实施批次开始前仍须重新读取分支 HEAD、目标源码、测试和 CI，不能只依赖本文记录。
 - 不修改 CI workflow，不手动触发 CI。正常提交到分支后由现有流程自动触发 CI 是允许的。
 
@@ -53,7 +53,7 @@ B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、
 | A4-4a | 主/次 Chat Listener 安装、重启、异常退出、停止和 Service 销毁的 Owner/Lease 撤销接入 Gate | 已完成；Push/PR CI 全部通过 |
 | A4-4b | Transfer TCP/Pairing/Discovery 资源替换、停止、Snapshot-only 更新及已接纳 TCP 会话 Owner 复核 | 已完成代码实施与 CI；真机验收待完成 |
 | A4-5 | 对 A4-3/A4-4 做全量 Ingress、RouteBinding、ACK、Fragment、兼容 API 与发送绕过审计 | 静态审计与 A4-5d 综合交叉回归完成；最新 HEAD CI 通过；真机验收待完成 |
-| A5 | TrackingService 最小接线复核、兼容边界清理、自动化与双 Android 真机 B0-A 总验收 | 首轮只读接线复核完成；自动化测试执行与双 Android 真机验收待完成 |
+| A5 | TrackingService 最小接线复核、兼容边界清理、自动化与双 Android 真机 B0-A 总验收 | 首轮接线复核完成；path-less 主 Listener 恢复升级修复已提交、待 CI；双 Android 真机验收待完成 |
 
 ### A4-0 已有证据
 
@@ -646,7 +646,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 ## 17. A5 首轮最小生产接线与兼容边界只读复核（2026-11-29）
 
-复核基线：远端 HEAD `f1ece45a776f0c771bd50c61e1a0e5ba905ae0b0`。本轮只读检查 `TrackingService.java`、`LanDispatchGate.java`、`LanChatDispatchContext.java`、`LanPathLifecycle.java`、`LanPathResourceOwner.java`、`LanTransferDiscovery.java` 及对应测试；未修改生产代码、测试代码或 CI workflow。
+首轮复核基线：远端 HEAD `67ade50c17ba325326d79450777796ebc80a51ac`。随后基于该基线完成 `TrackingService.java`、`TrackingServiceLifecycleTest.java` 的最小修复与回归测试；未修改 CI workflow。
 
 ### 已确认的生产接线
 
@@ -663,10 +663,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - `LanTransferDiscovery` 的 ownerless 构造重载及直接 `sender.send()` 分支仍存在，但唯一已核实的生产构造点使用 Path Owner + Dispatcher；ownerless 分支仅作为兼容 API 保留。后续如需删除，必须先完成全仓库调用点/外部测试兼容审查。
 - `LanPathResourceOwner(LanPathVersion)` 无 Lifecycle 的旧构造形式仍是兼容入口；当前 TrackingService 的生产 Owner 创建点均使用 `(version, lanPathLifecycle)`。
 - `LanDispatchGate` 的 Dispatch 顺序为 Service Read → Path Read，路径变更为 Service Read → 稳定排序的 Path Write，Service 销毁为 Service Write；关键临界区只执行授权检查和短时内存发布/单次 UDP send。未发现需要扩大 Gate 锁内工作或引入额外总控对象的理由。
-- 本轮是静态接线复核；另已检查实际 CI workflow 与 Run `46242251682` 的构建日志，确认 Build job 执行了 `gradle testDebugUnitTest assembleDebug`，并成功完成 `testDebugUnitTest`、Debug APK 与 Release APK 构建。故该 Run 的 Android JVM 单元测试任务确已通过；这仍不等于双 Android 真机网络验收。
+- 首轮复核基线的 PR Run `46243135801` 已 `completed/success`，实际日志确认 Build job 执行并通过 `gradle testDebugUnitTest assembleDebug`、Debug APK 与 Release APK 构建；这是 JVM 单元测试通过的证据，不等于双 Android 真机网络验收。
 
 ### A5 首轮结论与下一步
 
-- 当前生产接线与 A4 设计边界一致，未发现足以支持立即修改生产代码的缺口；本轮不为消除兼容重载而做破坏性清理。
-- 下一批先只读整理 Android JVM 单元测试的覆盖范围与尚未覆盖的设备/系统行为，评估是否需要最小自动化补强；随后整理双 Android 真机验收矩阵与证据采集步骤。
+- 首轮审查确认 Service Epoch、Path Lifecycle、Chat/Transfer Owner 和生产 Gate 发送接线符合 A4 约束；但发现一个实际恢复缺口：当网络快照短暂不可用时，path-less 主 Listener 可能被启动；随后完整 Path Plan 恢复时，原判断只检查已有 PathVersion 是否过期，未要求 path-less Listener 升级。由于 `LanChatDispatchContext.dispatch()` 对缺少 PathVersion/Owner 的 Context fail-closed，普通 Wi-Fi 路径可能出现 Listener 仍运行但 Chat 无法发送的状态。
+- 最小修复已提交：`c8efefcfb907d6859d43a5b10fe920f10e5b566f` 在完整非空 Path Plan 发布后识别 path-less 主 Listener，并触发一次受控 Listener 重启，使其重新取得当前 PathVersion 与独立 Owner；该操作不推进 Path Generation、不改变协议、不改变消息/ACK 语义。回归测试提交 `64e758c82e76d3edc5e49f151ea7a46127117a41` 覆盖有/无有效 Path Plan、无活动 Listener 和已 path-owned Listener 的决策边界。
+- 上述修复与测试的最新 HEAD CI 尚待完成；只有最新 HEAD 的所有 jobs 成功后，才将该修复阶段标记完成。之后继续整理 Android JVM 测试覆盖与设备行为差距，并准备双 Android 真机验收矩阵。
 - 真机验收至少覆盖 STA ↔ 热点/AP、同地址 Snapshot 更新、路径消失/重现、旧 Listener/Beacon/Fragment 失效、发现/配对/双向文件传输、断网恢复、重复 ACK/重试及空闲态资源。未实际执行的设备测试不得标记完成。
