@@ -672,3 +672,66 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 修复提交 `c8efefcfb907d6859d43a5b10fe920f10e5b566f` 的 Push/PR Run `46243375372`、`46243379942` 均成功；测试提交 `64e758c82e76d3edc5e49f151ea7a46127117a41` 的 Push/PR Run `46243385099`、`46243389731` 均成功。最终文档 HEAD `75decf4308b5b1b7fd6a43099fbdf05fbfd379d1` 的 PR Run `46243428675` 为 `completed/success`，Build 日志确认 `testDebugUnitTest`、Debug/Release 构建及 APK 上传全部成功。该恢复缺口修复已通过 CI；真机恢复行为仍需双 Android 验收。
 - 下一步继续整理 Android JVM 测试覆盖与设备行为差距，并准备双 Android 真机验收矩阵。
 - 真机验收至少覆盖 STA ↔ 热点/AP、同地址 Snapshot 更新、路径消失/重现、旧 Listener/Beacon/Fragment 失效、发现/配对/双向文件传输、断网恢复、重复 ACK/重试及空闲态资源。未实际执行的设备测试不得标记完成。
+
+## 18. A5 自动化覆盖盘点与双 Android 真机验收准备（2026-11-29）
+
+### 18.1 本次盘点范围与证据边界
+
+- 盘点基线：`d924cc2b4c9941703d43c5e464a71ab16ffad533`。
+- 仓库树中共有 45 个 LAN/TrackingService 相关 Java 测试文件，全部位于 `app/src/test/java/com/example/devicefinder/`；当前没有 `app/src/androidTest` 下的 LAN/TrackingService 仪器测试文件。
+- 这表示已有大量 JVM/Robolectric/本机 Socket 集成测试，但尚无 Android Instrumentation 测试层。测试文件数量不是覆盖率指标，也不能替代真实设备网络验收。
+- 本次只读盘点未修改生产代码、测试代码或 CI workflow。既有正式验收标准仍以 `LAN_P2P_ACCEPTANCE_MATRIX.md` 为准；本节仅细化 B0-A/A5 的设备执行顺序，不删除或降低 A01-A10、S01-S26、M-A-M-C、F01-F20、G01-G14。
+
+### 18.2 已有自动化覆盖（代表性用例）
+
+| 范围 | 已有覆盖 | 主要证据文件 | 证据边界 |
+|---|---|---|---|
+| Path Identity / Snapshot / Generation | Snapshot-only 更新保留 Generation；完整计划确认路径消失后退休；重现时 Generation 递增；不完整计划不覆盖最后完整快照 | `LanPathLifecycleTest`、`LanNetworkPathTest`、`LanPathGenerationRegistryTest` | JVM 状态模型测试，不证明 Android 网络回调和真实接口变化 |
+| Dispatch Gate | Service/Path Read-Write 互斥、多路径独立性、锁序相关并发、销毁后拒绝 Dispatch/Path Mutation | `LanDispatchGateTest` | 确定性并发测试，不证明真实网络切换时系统回调时序 |
+| Chat Listener / Owner / Runtime | 独立 Path Lease、Socket 对象身份索引、同路径替换、旧实例不得移除新实例、旧 Owner 撤销、双路径资源隔离 | `LanChatListenerInstanceTest`、`LanChatListenerRuntimeTest`、`LanPathResourceOwnerTest` | Runtime/所有权单测，不证明 OEM 接口可绑定或双设备可达 |
+| Chat Ingress / RouteBinding | Context 绑定原 Socket/Lease/Owner；过期 Owner 不可 Dispatch；Legacy path-less Context 不能使用版本化 Gate；路径/Socket/Generation/Endpoint 错配拒绝 | `LanChatDispatchContextTest`、`LanChatPathRegistryTest` | 验证授权与路由状态，不证明空口 UDP 双向送达 |
+| Listener Path Plan | 单路径不创建 secondary；STA 优先；候选 secondary 的选择与枚举顺序稳定；非法输入拒绝 | `LanChatListenerPathPlanTest` | 只验证计划决策，不代表第二个生产 Listener 已在真机成功启动 |
+| Socket Binding | 指定地址/端口绑定、非法端口和已绑定 Socket 拒绝 | `LanSocketBindingTest`、`LanTransferTcpListenerTest` | JVM 当前主机网络环境，不等同 Android `Network.bindSocket` 和 OEM 热点接口验证 |
+| Discovery | Beacon 解析、字段拒绝、节流、并发 claim、Peer Directory 接纳；本机 loopback UDP parser 集成 | `LanTransferDiscoveryTest`、`LanTransferPeerDirectoryTest` | 本机回环不证明 WLAN 广播、热点隔离和真实设备发现 |
+| Transfer / Pairing | TCP Listener 关闭与凭据边界；Pairing Control Host 会话、双方确认、持久化提交和并发配对 | `LanTransferTcpListenerTest`、`LanTransferPairingControlHostTest`、相关 Pairing 测试 | 不证明两台真实 Android 设备之间的端到端传输 |
+| Transfer TCP Session | Chunk 持久化 ACK、断线续传、重复 Offer/Chunk 幂等、进程恢复、文件校验和 Android/Python 本机 TCP 互通 | `LanTransferTcpSessionTest` | 测试进程/本机 Socket 互通，不等同两台 Android 设备间真实网络验收 |
+| Service 生命周期 | Service Epoch 更新、销毁时 ingress 关闭、worker 中断；path-less 主 Listener 在完整计划恢复后要求升级 | `TrackingServiceLifecycleTest` | Robolectric 生命周期与决策测试，不完全模拟真实 Android OEM 生命周期 |
+
+### 18.3 当前明确缺口
+
+1. **Android 平台真实绑定**：尚无仪器测试覆盖真实 `ConnectivityManager.Network`、`Network.bindSocket`、LinkProperties 地址变化及热点接口广播。
+2. **真实双设备 Chat**：尚未在两台 Android 上证明双方发现、nonce challenge、双向消息持久化及最终 ACK。
+3. **真实路径恢复**：尚未证明断网/关闭 Wi-Fi/切换热点后，旧 Path Owner/旧 Listener 失效，新 Path Generation 和新 Owner 正确建立，消息恢复投递。
+4. **真实资源替换竞态**：单元测试覆盖旧 Lease/Owner 失效，但尚未在设备上制造网络回调、Listener restart、正在发送的 UDP/Fragment 并发交错。
+5. **真实 Transfer**：尚未完成双 Android 配对、双向文件传输、断线续传、重复 Chunk/ACK 和接收文件校验的设备级闭环。
+6. **OEM 差异**：尚未验证热点开关广播、热点客户端隔离、STA 与 AP 并存、休眠/省电和厂商网络栈差异。
+7. **空闲态资源**：尚未通过真实设备观测证明无有效伙伴/路径/待处理任务时没有额外扫描、无界重试、遗留 Socket 或多余常驻 Worker。
+
+### 18.4 双 Android 首轮执行矩阵（只记录结果，不预填通过）
+
+测试前固定：两台设备记为 A/B；安装同一代码 SHA 构建的 APK；记录设备型号、Android 版本、APK versionCode/versionName、网络拓扑、三个 Python 服务状态、时间和日志。优先关闭 `rescue2.py`、`chat.py`、`server2.py`，先验证 APK 自主 LAN 路径。
+
+| ID | 场景与操作 | 必须观察的结果 | 当前状态 |
+|---|---|---|---|
+| D01 | 普通 Wi-Fi 路由器下 A、B 同网；双方冷启动服务并等待发现 | 双方稳定 Peer ID；完成双向 challenge；A→B、B→A 消息均先持久化再 ACK；历史各显示一次 | 未开始 |
+| D02 | 保持同一逻辑路径，触发地址/Prefix/Snapshot 更新（可通过路由器 DHCP 或受控网络重连实现） | Path Identity 不变时 Generation 不变；只更新 Snapshot/必要资源 Owner；无旧 Endpoint 误用 | 未开始 |
+| D03 | A 或 B 关闭 Wi-Fi/断开网络，再恢复原网络 | 完整计划确认路径消失时旧 Generation/Owner 失效；恢复时新 Generation 建立；旧 Listener/Context/任务不得继续发送；未 ACK 消息恢复 | 未开始 |
+| D04 | 从普通 STA 网络切换到另一 Wi-Fi，或切换为热点客户端网络 | 旧路径不再被当作当前路径；重新发现和认证；不得把仅有候选接口/旧私网 IP 当作可信 Peer | 未开始 |
+| D05 | A 开启 Android 热点，B 加入热点；先测热点主机与客户端双向 Chat | 热点接口事件触发有限刷新；只对可验证路径创建资源；双方独立认证并双向持久化 ACK | 未开始 |
+| D06 | 在 D05 基础上关闭/重开热点，或让 B 离开再加入 | 旧 AP 路径资源正确撤销；恢复后路径代际/Owner 正确更新；无旧 Listener 清理新 Listener 的现象 | 未开始 |
+| D07 | 在路径替换/断网恢复过程中连续发送消息，并制造 ACK 延迟或丢失 | 同一 message_id 有界重试；重复包不重复展示但重新 ACK；旧 Context 不得跨 Owner/Generation 发送 | 未开始 |
+| D08 | 完成设备配对后 A→B、B→A 各传一个小文件，再传一个较大文件 | 接收端明确接受后才传输；Chunk ACK 对应持久化；文件完整性校验通过；无重复文件或状态回退 | 未开始 |
+| D09 | 文件传输中断网，恢复后继续 | 依据持久化 Chunk Receipt 续传；已确认 Chunk 不重复写入；路径 Owner 失效后旧会话不能继续修改新任务状态 | 未开始 |
+| D10 | 两台设备保持同网但不发送消息，观察稳定空闲态 | 无无条件高频扫描/广播/重试；无无效 Socket/线程泄漏；资源数与有效 Listener/任务数相符 | 未开始 |
+| D11 | 强制停止并重启其中一台 App/Service，再重新发现 | Service Epoch 更新；旧 Epoch/Owner 失效；持久化 Outbox/Inbox/Transfer 状态按设计恢复 | 未开始 |
+| D12 | 三个 Python 服务全部关闭，重复 D01 的双向消息验证 | APK 自主 LAN 通信仍成功；不依赖服务端代发或 ACK | 未开始 |
+
+### 18.5 执行纪律与证据格式
+
+- D01 为基础门槛；D01 未通过前不进入热点和故障注入批次，先定位基础发现/认证/ACK 问题。
+- D02-D07 验证 Path Identity、Snapshot、Generation、ResourceOwner 和 Gate 的真实设备交互；任何仅有日志“发现/发送成功”而没有接收端持久化及 ACK 的情况均不算通过。
+- D08-D09 在 Chat 基础链路通过后执行，Transfer 结果独立记录，不用 Chat 成功推断 TCP/Pairing 成功。
+- D10-D12 分别验证低资源、Service Epoch/持久化恢复和 APK 无服务器自主运行。
+- 每个 D 项记录设备/网络/服务版本、操作时间、发送与接收 Message ID、Peer ID、Path Identity、Path Generation、ResourceOwner/Lease 标识（若日志可得）、ACK/重试记录、文件 SHA-256（适用时）及原始日志。
+- 没有设备、网络和日志证据的项目继续保持“未开始”；CI 和 JVM 测试只能作为自动化证据，不能填入“实机通过”。
+- 当前尚未执行任何 D01-D12 真机步骤；本矩阵是准备稿，不构成实机验收结果。
