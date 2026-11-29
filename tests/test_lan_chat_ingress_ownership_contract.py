@@ -136,7 +136,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             + self.source.count("registerPendingPeerChallengeIngress(nonce, socketDispatchContext)"),
         )
         self.assertIn("lanChatListenerRuntime.getBySocket(socket)", self.source)
-        self.assertIn("lease == null || !lanChatListenerRuntime.isCurrent(lease)", self.source)
+        self.assertIn("return lease == null ? null : LanChatDispatchContext.capture(lanChatListenerRuntime,", self.source)
         self.assertNotIn("for (LanChatListenerRuntime.Lease lease : lanChatListenerRuntime.snapshot())", self.source)
         self.assertIn("challengeIngress.matches(ackIngressPath, socket,", self.source)
         self.assertIn("ingressContext.lease.resourceLeaseId", self.source)
@@ -180,7 +180,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean hasFreshLanChatPeerRoute(",
         )
         self.assertIn("target.endpointIp == null || target.endpointIp.isEmpty()", sender)
-        self.assertIn("sendDirectedPeerChallenge(socket, challengePeerId, savedAddress, challengePort)", sender)
+        self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket, challengePeerId, savedAddress, challengePort)", sender)
         self.assertIn("directed-challenge candidate by default", sender)
         self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", sender)
         binding_guard = self._method(
@@ -279,7 +279,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean isCurrentLanChatIngress(",
         )
         self.assertIn("target.ingressContext == null || !target.ingressContext.isCurrent()", ack)
-        self.assertIn("sendAuthenticatedChatAck(target.socket, target.address, target.port,", ack)
+        self.assertIn("sendAuthenticatedChatAck(target.ingressContext, target.socket, target.address, target.port,", ack)
 
     def test_secondary_listener_releases_socket_before_owner_handoff(self):
         stop = self._method(
@@ -371,7 +371,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean isCurrentLanChatIngress(",
         )
         self.assertIn(
-            "sendAuthenticatedChatAck(target.socket, target.address, target.port,", ack_helper
+            "sendAuthenticatedChatAck(target.ingressContext, target.socket, target.address, target.port,", ack_helper
         )
         self.assertIn(
             "processAuthenticatedLanChatFragment(\n"
@@ -402,7 +402,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         second_guard = hello.index(
             "helloIngressContext == null || !helloIngressContext.isCurrent()", first_guard + 1
         )
-        reply = hello.index("sendLanUdpPacket(socket, response, \"PEER_ACK_V2\")")
+        reply = hello.index("sendLanUdpPacket(helloIngressContext, response, \"PEER_ACK_V2\")")
         self.assertLess(first_guard, persist)
         self.assertLess(persist, second_guard)
         self.assertLess(second_guard, reply)

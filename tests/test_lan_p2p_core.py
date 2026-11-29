@@ -1632,7 +1632,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("else {", packet_handler)
 
         ack = extract_java_method(source, "private boolean sendAuthenticatedChatAck(")
-        actual_send = ack.index("sendLanUdpPacket(socket, response, \"CHAT_ACK_V2\")")
+        actual_send = ack.index("sendLanUdpPacket(dispatchContext, response, \"CHAT_ACK_V2\")")
         success_return = ack.index("return !socket.isClosed()")
         failure_catch = ack.index("catch (Exception e)")
         self.assertLess(actual_send, success_return)
@@ -2115,7 +2115,7 @@ class LanP2PCoreTests(unittest.TestCase):
         )
         attempt_pos = send_method.index("targetAttemptAllowed = store != null")
         skip_pos = send_method.index("continue;", attempt_pos)
-        udp_pos = send_method.index("sendLanUdpPacket(peerSocket, p, verifiedRoutePeerIds.contains(peerId)")
+        udp_pos = send_method.index("sendLanUdpPacket(peerDispatchContext, p, verifiedRoutePeerIds.contains(peerId)")
         endpoint_pos = send_method.index("lanChatPeerExecutor.execute(", udp_pos)
         self.assertNotIn("lanChatControlExecutor.execute(", send_method)
         self.assertLess(attempt_pos, skip_pos)
@@ -2442,7 +2442,7 @@ class LanP2PCoreTests(unittest.TestCase):
             source, "private void transmitLocalUdpMessage("))
         self.assertIn("target.endpointIp", method)
         self.assertIn("target.endpointPort", method)
-        self.assertIn("sendDirectedPeerChallenge(socket, challengePeerId", method)
+        self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket, challengePeerId", method)
         self.assertIn("pendingPeerChallengeDispatches.putIfAbsent(", method)
         self.assertIn("lanChatProbeExecutor.execute(", method)
 
@@ -4477,7 +4477,7 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        udp = send.index("sendLanUdpPacket(peerSocket, p, verifiedRoutePeerIds.contains(peerId)")
+        udp = send.index("sendLanUdpPacket(peerDispatchContext, p, verifiedRoutePeerIds.contains(peerId)")
         persist = send.index("lanChatPeerExecutor.execute(", udp)
         self.assertLess(udp, persist)
         self.assertNotIn("lanChatControlExecutor.execute(", send)
@@ -4619,7 +4619,7 @@ class AndroidLanProbeIsolationTests(unittest.TestCase):
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         internal = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
         self.assertIn("lanChatProbeExecutor.execute(", internal)
-        self.assertIn("sendDirectedPeerChallenge(socket, challengePeerId", internal)
+        self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket, challengePeerId", internal)
         self.assertIn("P2P discovery probe queueMs=", internal)
         self.assertIn("peerDiscoveryInFlight.set(false)", internal)
         self.assertIn("pendingPeerChallengeDispatches.putIfAbsent(", source)
@@ -4874,7 +4874,7 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         resolve = internal.index("InetAddress.getByName(challengeIp)")
         probe = internal.index("lanChatProbeExecutor.execute(", internal.index("int directedChallenges"))
         self.assertLess(probe, resolve)
-        self.assertIn("sendDirectedPeerChallenge(socket, challengePeerId, savedAddress, challengePort)", internal)
+        self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket, challengePeerId, savedAddress, challengePort)", internal)
         self.assertNotIn("preLockEndpointResolveMs=", internal)
 
     def test_chat_activity_restores_input_caret_when_resumed(self):
