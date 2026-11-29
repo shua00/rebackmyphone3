@@ -9,6 +9,19 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
     def read(self, name):
         return (JAVA / name).read_text(encoding="utf-8")
 
+    def extract_java_method(self, source, signature):
+        start = source.index(signature)
+        brace = source.index("{", start)
+        depth = 0
+        for index in range(brace, len(source)):
+            if source[index] == "{":
+                depth += 1
+            elif source[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    return source[start:index + 1]
+        raise AssertionError(f"Unclosed Java method: {signature}")
+
     def test_directory_is_owned_by_file_transfer_and_never_authenticates(self):
         source = self.read("LanTransferPeerDirectory.java")
         self.assertIn('PREFS = "lan_transfer_peer_directory_v1"', source)
@@ -58,7 +71,7 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         self.assertIn("pathsByFingerprint.get(candidate.networkFingerprint)", service)
         self.assertIn("public static List<Candidate> findCurrentAll", directory)
         self.assertIn("private void stopLanTransferPairingControlHost()", service)
-        pairing_stop = extract_java_method(service, "private void stopLanTransferPairingControlHost()")
+        pairing_stop = self.extract_java_method(service, "private void stopLanTransferPairingControlHost()")
         self.assertIn("lanDispatchGate.withPathWrites(identities, detach)", pairing_stop)
         self.assertIn("host.pathOwner().revoke()", pairing_stop)
         self.assertLess(pairing_stop.index("withPathWrites"), pairing_stop.index("host.close()"))
@@ -86,7 +99,7 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         self.assertIn("private void refreshLanTransferDiscovery(String reason)", service)
         self.assertIn("LanTransferDiscovery discovery = new LanTransferDiscovery", service)
         self.assertIn("private void stopLanTransferDiscovery()", service)
-        discovery_stop = extract_java_method(service, "private void stopLanTransferDiscovery()")
+        discovery_stop = self.extract_java_method(service, "private void stopLanTransferDiscovery()")
         self.assertIn("lanDispatchGate.withPathWrites(identities, detach)", discovery_stop)
         self.assertIn("discovery.pathOwner().revoke()", discovery_stop)
         self.assertLess(discovery_stop.index("withPathWrites"), discovery_stop.index("discovery.close()"))
