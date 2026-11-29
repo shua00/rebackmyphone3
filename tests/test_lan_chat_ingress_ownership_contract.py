@@ -229,7 +229,9 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             'if ("peer.ack".equals(type))',
         )
         self.assertIn("findCurrentPeerRouteBinding(", hello)
-        self.assertIn("helloIngressPath, socket, helloIngressGeneration", hello)
+        self.assertIn("senderId, helloIngressPath, replySocket, replyContext.listenerGeneration", hello)
+        self.assertIn("captureUnicastReplyContext(", hello)
+        self.assertIn("helloIngressContext.role == LanChatListenerKey.Role.BROADCAST_INGRESS", hello)
         self.assertIn("lanChatPathRegistry.unicastListenerCount() <= 1", hello)
 
     def test_peer_wide_sqlite_endpoint_is_challenge_candidate_not_payload_authorization(self):
