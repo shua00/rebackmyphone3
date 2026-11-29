@@ -1,0 +1,74 @@
+package com.example.devicefinder;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Allocates independent Path Generations inside one Service Epoch.
+ *
+ * This is a lifecycle-only primitive: it creates no threads, timers, sockets, probes or
+ * Android callbacks. Callers advance a path only when its lifecycle incarnation is replaced
+ * or retired. Snapshot-only changes that do not replace the path must not advance it.
+ *
+ * Entries are retained as tombstones for this Service Epoch so an old generation can never
+ * become current again after a path disappears and later returns. The owning lifecycle
+ * component must bound the number of distinct identities it admits during one Service life.
+ */
+public final class LanPathGenerationRegistry {
+    private final String serviceEpoch;
+    private final Map<LanPathIdentity, Long> generations = new HashMap<>();
+
+    public LanPathGenerationRegistry(String serviceEpoch) {
+        if (serviceEpoch == null || serviceEpoch.trim().isEmpty())
+            throw new IllegalArgumentException("Service Epoch is required");
+        this.serviceEpoch = serviceEpoch;
+    }
+
+    public String serviceEpoch() {
+        return serviceEpoch;
+    }
+
+    /** Return the current generation, creating generation 1 on first observation. */
+    public synchronized LanPathVersion currentOrCreate(LanPathIdentity identity) {
+        requireIdentity(identity);
+        Long current = generations.get(identity);
+        if (current == null) {
+            current = 1L;
+            generations.put(identity, current);
+        }
+        return new LanPathVersion(serviceEpoch, identity, current);
+    }
+
+    /** Advance only this path. Other paths in the same Service Epoch remain current. */
+    public synchronized LanPathVersion advance(LanPathIdentity identity) {
+        requireIdentity(identity);
+        Long current = generations.get(identity);
+        long next = current == null ? 1L : Math.addExact(current, 1L);
+        generations.put(identity, next);
+        return new LanPathVersion(serviceEpoch, identity, next);
+    }
+
+    /**
+     * Retire a path incarnation. Its generation is advanced and retained as a tombstone;
+     * a later reappearance therefore receives a strictly newer generation.
+     */
+    public synchronized LanPathVersion retire(LanPathIdentity identity) {
+        return advance(identity);
+    }
+
+    /** Exact epoch + identity + generation comparison; O(1), lifecycle/control path only. */
+    public synchronized boolean isCurrent(LanPathVersion version) {
+        if (version == null || !serviceEpoch.equals(version.serviceEpoch)
+                || version.pathIdentity == null) return false;
+        Long current = generations.get(version.pathIdentity);
+        return current != null && current.longValue() == version.pathGeneration;
+    }
+
+    public synchronized int trackedPathCount() {
+        return generations.size();
+    }
+
+    private static void requireIdentity(LanPathIdentity identity) {
+        if (identity == null) throw new IllegalArgumentException("Path Identity is required");
+    }
+}
