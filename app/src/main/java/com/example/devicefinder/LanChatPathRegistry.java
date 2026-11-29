@@ -19,15 +19,18 @@ import java.util.Map;
 public final class LanChatPathRegistry {
     public static final class Listener {
         public final String pathFingerprint;
+        public final LanChatListenerKey listenerKey;
+        public final LanChatListenerKey.Role role;
         public final DatagramSocket socket;
         /** @deprecated use pathVersion for path-scoped lifecycle. */
         @Deprecated public final long generation;
         public final LanPathVersion pathVersion;
         /** Same object reference held by the Instance and Runtime Lease. */
         public final LanPathResourceOwner resourceOwner;
-        private Listener(String path, DatagramSocket socket, long generation,
+        private Listener(LanChatListenerKey key, DatagramSocket socket, long generation,
                 LanPathVersion pathVersion, LanPathResourceOwner resourceOwner) {
-            this.pathFingerprint = path; this.socket = socket; this.generation = generation;
+            this.pathFingerprint = key.pathFingerprint; this.listenerKey = key; this.role = key.role;
+            this.socket = socket; this.generation = generation;
             this.pathVersion = pathVersion; this.resourceOwner = resourceOwner;
         }
         public boolean isUsable() {
@@ -69,7 +72,7 @@ public final class LanChatPathRegistry {
         }
     }
 
-    private final Map<String, Listener> listeners = new HashMap<>();
+    private final Map<LanChatListenerKey, Listener> listeners = new HashMap<>();
     private final Map<String, Map<String, PeerRoute>> routes = new HashMap<>();
 
     private static void requireKey(String value, String label) {
@@ -79,85 +82,123 @@ public final class LanChatPathRegistry {
 
     public synchronized Listener registerListener(String path, DatagramSocket socket,
             long generation) {
-        requireKey(path, "path fingerprint");
+        return registerListener(path, LanChatListenerKey.Role.UNICAST, socket, generation);
+    }
+
+    public synchronized Listener registerListener(String path, LanChatListenerKey.Role role,
+            DatagramSocket socket, long generation) {
+        LanChatListenerKey key = new LanChatListenerKey(path, role);
         if (socket == null || socket.isClosed() || !socket.isBound() || generation < 0L)
             throw new IllegalArgumentException("Listener must be open, bound, and have a valid generation");
-        Listener previous = listeners.get(path);
+        Listener previous = listeners.get(key);
         if (previous != null && (previous.socket != socket || previous.generation != generation
                 || previous.resourceOwner != null)) {
-            // A re-created listener has a new receive/send ownership epoch. Do not
-            // carry peer routes verified against the previous socket into that epoch.
-            removeRoutesForPath(path);
+            if (role == LanChatListenerKey.Role.UNICAST) removeRoutesForPath(path);
         }
-        Listener value = new Listener(path, socket, generation, null, null);
-        listeners.put(path, value);
+        Listener value = new Listener(key, socket, generation, null, null);
+        listeners.put(key, value);
         return value;
     }
 
     /** Preferred registration API carrying the complete Service Epoch + Path Generation. */
     public synchronized Listener registerListener(String path, DatagramSocket socket,
             LanPathVersion pathVersion) {
-        return registerListener(path, socket, pathVersion, null);
+        return registerListener(path, LanChatListenerKey.Role.UNICAST, socket, pathVersion, null);
+    }
+
+    public synchronized Listener registerListener(String path, LanChatListenerKey.Role role,
+            DatagramSocket socket, LanPathVersion pathVersion) {
+        return registerListener(path, role, socket, pathVersion, null);
     }
 
     /** Register the exact resource incarnation shared with the Chat Instance and Runtime Lease. */
     public synchronized Listener registerListener(String path, DatagramSocket socket,
             LanPathVersion pathVersion, LanPathResourceOwner resourceOwner) {
-        requireKey(path, "path fingerprint");
+        return registerListener(path, LanChatListenerKey.Role.UNICAST, socket, pathVersion, resourceOwner);
+    }
+
+    public synchronized Listener registerListener(String path, LanChatListenerKey.Role role,
+            DatagramSocket socket, LanPathVersion pathVersion, LanPathResourceOwner resourceOwner) {
+        LanChatListenerKey key = new LanChatListenerKey(path, role);
         if (socket == null || socket.isClosed() || !socket.isBound() || pathVersion == null
                 || (resourceOwner != null && (!pathVersion.equals(resourceOwner.pathVersion()) || !resourceOwner.isActive())))
             throw new IllegalArgumentException("Listener must be bound and have a matching path version/owner");
-        Listener previous = listeners.get(path);
+        Listener previous = listeners.get(key);
         if (previous != null && (previous.socket != socket
                 || !pathVersion.equals(previous.pathVersion)
                 || previous.resourceOwner != resourceOwner)) {
-            removeRoutesForPath(path);
+            if (role == LanChatListenerKey.Role.UNICAST) removeRoutesForPath(path);
         }
-        Listener value = new Listener(path, socket, pathVersion.pathGeneration,
-                pathVersion, resourceOwner);
-        listeners.put(path, value);
+        Listener value = new Listener(key, socket, pathVersion.pathGeneration, pathVersion, resourceOwner);
+        listeners.put(key, value);
         return value;
     }
 
     /** Compatibility overload; lifecycle owners should also supply their generation. */
     public synchronized boolean removeListener(String path, DatagramSocket expectedSocket) {
-        Listener current = listeners.get(path);
+        return removeListener(path, LanChatListenerKey.Role.UNICAST, expectedSocket);
+    }
+
+    public synchronized boolean removeListener(String path, LanChatListenerKey.Role role,
+            DatagramSocket expectedSocket) {
+        Listener current = listeners.get(new LanChatListenerKey(path, role));
         return current != null && current.resourceOwner == null
-                && removeListener(path, expectedSocket, current.generation);
+                && removeListener(path, role, expectedSocket, current.generation);
     }
 
     /** Compare-and-remove by socket AND epoch: stale receive loops cannot revoke a newer owner. */
     public synchronized boolean removeListener(String path, DatagramSocket expectedSocket,
             long expectedGeneration) {
-        Listener current = listeners.get(path);
+        return removeListener(path, LanChatListenerKey.Role.UNICAST, expectedSocket, expectedGeneration);
+    }
+
+    public synchronized boolean removeListener(String path, LanChatListenerKey.Role role,
+            DatagramSocket expectedSocket, long expectedGeneration) {
+        LanChatListenerKey key = new LanChatListenerKey(path, role);
+        Listener current = listeners.get(key);
         if (current == null || current.resourceOwner != null || current.socket != expectedSocket
                 || current.generation != expectedGeneration) return false;
-        listeners.remove(path);
-        removeRoutesForPath(path);
+        listeners.remove(key);
+        if (role == LanChatListenerKey.Role.UNICAST) removeRoutesForPath(path);
         return true;
     }
 
     /** Compare-and-remove using the full Service Epoch + Path Generation token. */
     public synchronized boolean removeListener(String path, DatagramSocket expectedSocket,
             LanPathVersion expectedVersion) {
-        return removeListener(path, expectedSocket, expectedVersion, null);
+        return removeListener(path, LanChatListenerKey.Role.UNICAST, expectedSocket, expectedVersion, null);
     }
 
     /** Compare-and-remove the exact resource incarnation, including owner object identity. */
     public synchronized boolean removeListener(String path, DatagramSocket expectedSocket,
             LanPathVersion expectedVersion, LanPathResourceOwner expectedOwner) {
-        Listener current = listeners.get(path);
+        return removeListener(path, LanChatListenerKey.Role.UNICAST, expectedSocket, expectedVersion, expectedOwner);
+    }
+
+    public synchronized boolean removeListener(String path, LanChatListenerKey.Role role,
+            DatagramSocket expectedSocket, LanPathVersion expectedVersion, LanPathResourceOwner expectedOwner) {
+        LanChatListenerKey key = new LanChatListenerKey(path, role);
+        Listener current = listeners.get(key);
         if (current == null || current.socket != expectedSocket || expectedVersion == null
                 || current.pathVersion == null || !expectedVersion.equals(current.pathVersion)
-                || current.resourceOwner != expectedOwner) {
-            return false;
-        }
-        listeners.remove(path);
-        removeRoutesForPath(path);
+                || current.resourceOwner != expectedOwner) return false;
+        listeners.remove(key);
+        if (role == LanChatListenerKey.Role.UNICAST) removeRoutesForPath(path);
         return true;
     }
 
-    public synchronized Listener getListener(String path) { return listeners.get(path); }
+    public synchronized Listener getListener(String path) {
+        return getListener(path, LanChatListenerKey.Role.UNICAST);
+    }
+
+    public synchronized Listener getListener(LanChatListenerKey key) {
+        return key == null ? null : listeners.get(key);
+    }
+
+    public synchronized Listener getListener(String path, LanChatListenerKey.Role role) {
+        if (path == null || role == null) return null;
+        return listeners.get(new LanChatListenerKey(path, role));
+    }
 
     /** Call only after authenticated challenge/response and durable peer-route commit. */
     public synchronized PeerRoute recordVerifiedPeer(String peer, String path,
@@ -318,7 +359,9 @@ public final class LanChatPathRegistry {
     }
 
     public synchronized void invalidatePath(String path) {
-        listeners.remove(path);
+        if (path == null) return;
+        listeners.remove(LanChatListenerKey.unicast(path));
+        listeners.remove(LanChatListenerKey.broadcastIngress(path));
         removeRoutesForPath(path);
     }
 
