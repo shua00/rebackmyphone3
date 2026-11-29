@@ -312,7 +312,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("300_000L, 5_000L * Math.pow(3", retry)
         self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == null", retry)
 
-    def test_pre_m_generation_change_retires_secondary_and_disables_secondary_workers(self):
+    def test_pre_m_network_change_keeps_single_listener_and_no_secondary_workers(self):
         reconcile = self._method(
             "private void reconcileLanChatSecondaryListeners(",
             "private void stopSecondaryLanChatListener(",
