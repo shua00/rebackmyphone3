@@ -2978,16 +2978,19 @@ public class TrackingService extends Service implements LocationListener {
                 if (socket != null && !socket.isClosed()) {
                     try { socket.close(); } catch (Exception ignored) { }
                 }
+                // Retire while this exact instance still owns the path slot. Removing the
+                // owner first would let a concurrent reconciliation claim the same generation
+                // before this failed worker advances it.
+                LanPathVersion retryVersion = null;
+                if (!instance.isStopRequested() && !serviceDestroyed
+                        && lanChatListenerRuntime.getInstance(fingerprint) == instance
+                        && lanPathGenerationRegistry.isCurrent(pathVersion)) {
+                    retryVersion = lanPathGenerationRegistry.retire(pathVersion.pathIdentity);
+                }
                 if (lease != null) lanChatListenerRuntime.remove(lease);
                 lanChatListenerRuntime.removeInstance(instance);
-                // Retry only an unexpected failure of a path that is still secondary.
-                // Intentional topology handoff and Service teardown must stay quiet.
-                if (!instance.isStopRequested()
-                        && lanPathGenerationRegistry.isCurrent(pathVersion)) {
-                    // Unexpected listener failure ends this incarnation. Reserve the next
-                    // generation before scheduling recovery so late work from this one is stale.
-                    LanPathVersion retryVersion =
-                            lanPathGenerationRegistry.retire(pathVersion.pathIdentity);
+                // Intentional topology handoff and Service teardown stay quiet.
+                if (retryVersion != null) {
                     scheduleSecondaryLanChatListenerRetry(path, fingerprint, retryVersion);
                 }
             }
