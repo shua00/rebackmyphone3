@@ -8111,8 +8111,7 @@ public class TrackingService extends Service implements LocationListener {
                                 return;
                             }
                             if (helloIngressPath != null
-                                    && !isCurrentLanChatIngress(helloIngressPath, socket,
-                                            helloIngressGeneration)) return;
+                                    && (helloIngressContext == null || !helloIngressContext.isCurrent())) return;
                             sendLanUdpPacket(socket, response, "PEER_ACK_V2");
                             FileLogger.log(this, "CHAT", "P2P peer.ack TX peer=" + senderId
                                     + " target=" + peerAddress.getHostAddress() + ":" + sourcePort
@@ -8208,8 +8207,7 @@ public class TrackingService extends Service implements LocationListener {
                             }
                             // The listener may be replaced while the durable peer write runs.
                             // Do not promote global peer state or release waiters for a stale epoch.
-                            if (!isCurrentLanChatIngress(verifiedPathFingerprint, socket,
-                                    verifiedListenerGeneration)) return;
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
                             // Mirror the durable authenticated route into the path-scoped registry.
                             {
                                 try {
@@ -8229,8 +8227,7 @@ public class TrackingService extends Service implements LocationListener {
                             }
                             // The exact socket/generation was checked atomically during registry
                             // admission. Recheck before updating peer-wide compatibility hints.
-                            if (!isCurrentLanChatIngress(verifiedPathFingerprint, socket,
-                                    verifiedListenerGeneration)) return;
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
                             // A durable peer row is not fallback authorization until Registry
                             // has accepted this exact route. Compare-and-set the admission marker
                             // only after that in-memory path-scoped commit succeeds.
@@ -8243,8 +8240,7 @@ public class TrackingService extends Service implements LocationListener {
                             }
                             // The DB CAS may itself have waited on SQLite; do not promote
                             // compatibility cache state or release waiters for a retired epoch.
-                            if (!isCurrentLanChatIngress(verifiedPathFingerprint, socket,
-                                    verifiedListenerGeneration)) return;
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
                             // Registry admission is now durable, and the same transaction has
                             // joined this verified peer to every still-open discovery snapshot.
                             FileLogger.log(this, "CHAT", "P2P peer route verified peer=" + senderId
@@ -8511,7 +8507,8 @@ public class TrackingService extends Service implements LocationListener {
             final LanChatDispatchContext ingressContext) {
         if (serviceDestroyed || messageId == null || peerId == null || sourceAddress == null
                 || ingressContext == null || !ingressContext.isCurrent()) return;
-        final String key = messageId + ":" + peerId;
+        final String key = messageId + ":" + peerId + ":" + ingressContext.pathFingerprint
+                + ":" + ingressContext.listenerGeneration;
         if (!activeLanChatFragmentAdvances.add(key)) {
             pendingLanChatFragmentAdvances.add(key);
             return;

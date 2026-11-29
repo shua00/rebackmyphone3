@@ -92,6 +92,17 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("findCurrentPeerRouteBinding(senderId, ingressPath,", fragment)
         self.assertIn("lanChatPathRegistry.listenerCount() == 1", fragment)
 
+    def test_fragment_continuation_keeps_original_path_context_and_coalesces_per_lease(self):
+        scheduler = self._method(
+            "private void scheduleLanChatFragmentWindowAdvance(",
+            "private void advanceLanChatFragmentWindow(",
+        )
+        self.assertIn("ingressContext.isCurrent()", scheduler)
+        self.assertIn("ingressContext.pathFingerprint", scheduler)
+        self.assertIn("ingressContext.listenerGeneration", scheduler)
+        self.assertIn("advanceLanChatFragmentWindow(messageId, peerId, sourceAddress, sourcePort,", scheduler)
+        self.assertIn("                                ingressContext);", scheduler)
+
     def test_peer_challenge_nonce_is_bound_to_egress_listener_epoch(self):
         self.assertIn("pendingPeerChallengeIngress", self.source)
         self.assertIn("registerPendingPeerChallengeIngress(nonce, socket)", self.source)
