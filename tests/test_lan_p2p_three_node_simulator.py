@@ -356,6 +356,50 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
                 self.assertNotIn("ack-path-retirement", sender.outbox)
                 sim.assert_invariants()
 
+    def test_path_retirement_drops_only_bound_ack_and_recovery_survives_restarts(self):
+        sim = reference_three_phone_topology()
+        sim.ack_delay_ms = 500
+        self.assertTrue(sim.send("note8", "zte", "path-bound-ack")[0])
+        self.assertTrue(sim.send("note8", "r4x", "unrelated-ack")[0])
+        sender = sim.nodes["note8"]
+        zte = sim.nodes["zte"]
+        r4x = sim.nodes["r4x"]
+        self.assertEqual(len(sim.pending_acks), 2)
+        self.assertIn("path-bound-ack", zte.durable_messages)
+        self.assertIn("unrelated-ack", r4x.durable_messages)
+
+        # Retiring ZTE's exact endpoint drops only the ACK bound to that path.
+        sim.detach_path("zte", "zte-sta")
+        self.assertEqual(len(sim.pending_acks), 1)
+        self.assertEqual(sim.pending_acks[0][3], "unrelated-ack")
+        sim.restart_node("note8")
+        sim.restart_node("zte")
+        sim.advance_time(500)
+
+        sender = sim.nodes["note8"]
+        self.assertIn("unrelated-ack", sender.acked)
+        self.assertNotIn("unrelated-ack", sender.outbox)
+        self.assertNotIn("path-bound-ack", sender.acked)
+        self.assertIn("path-bound-ack", sender.outbox)
+        self.assertEqual(len(sim.nodes["zte"].durable_messages), 1)
+
+        # Restore the endpoint, retry the same message ID, and receive a new ACK.
+        sim.attach_path("zte", Path(
+            "zte-sta", "192.168.1.8", "192.168.1.0/24", "router2"))
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 0)
+        self.assertEqual(len(sim.pending_acks), 1)
+        self.assertIn("path-bound-ack", sim.nodes["zte"].duplicate_deliveries)
+        sim.advance_time(500)
+
+        self.assertIn("path-bound-ack", sender.acked)
+        self.assertNotIn("path-bound-ack", sender.outbox)
+        self.assertEqual(len(sim.nodes["zte"].durable_messages), 1)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "path-bound-ack"]), 1)
+        sim.assert_invariants()
+
     def test_invariant_rejects_ack_without_dispatch(self):
         sim = reference_three_phone_topology()
         sim.nodes["note8"].acked.add("impossible")
