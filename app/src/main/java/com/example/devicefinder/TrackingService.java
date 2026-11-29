@@ -2731,9 +2731,16 @@ public class TrackingService extends Service implements LocationListener {
     private void retireLanChatPathVersion(LanChatListenerInstance instance) {
         if (instance == null || instance.pathVersion == null) return;
         LanPathVersion version = instance.pathVersion;
-        if (lanPathGenerationRegistry.isCurrent(version)) {
-            lanPathGenerationRegistry.retire(version.pathIdentity);
+        if (!lanPathGenerationRegistry.isCurrent(version)) return;
+        // Revoke the exact listener/route binding before the socket is closed. This keeps
+        // send-side route selection from treating a retired incarnation as current.
+        LanChatListenerRuntime.Lease lease =
+                lanChatListenerRuntime.get(instance.pathFingerprint);
+        if (lease != null && lease.pathVersion != null
+                && lease.pathVersion.equals(version)) {
+            lanChatListenerRuntime.remove(lease);
         }
+        lanPathGenerationRegistry.retire(version.pathIdentity);
     }
 
     /**
@@ -2869,12 +2876,9 @@ public class TrackingService extends Service implements LocationListener {
         // Otherwise a concurrent reconciliation can install a replacement while the old
         // socket is still bound and lose the restart to an avoidable bind conflict.
         instance.requestStop();
-        if (instance.pathVersion != null
-                && lanPathGenerationRegistry.isCurrent(instance.pathVersion)) {
-            // Invalidate this path before closing resources; a later reappearance gets
-            // the next generation without disturbing any other path.
-            lanPathGenerationRegistry.retire(instance.pathVersion.pathIdentity);
-        }
+        // Invalidate this path before closing resources; a later reappearance gets
+        // the next generation without disturbing any other path.
+        retireLanChatPathVersion(instance);
         DatagramSocket socket = instance.socket();
         if (socket != null && !socket.isClosed()) {
             try { socket.close(); } catch (Exception ignored) { }
