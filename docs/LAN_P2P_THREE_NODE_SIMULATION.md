@@ -148,3 +148,12 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 本轮模型参数是逻辑时间成本，不代表真实设备毫秒性能；其用途是锁定相对行为和状态转换。
 - ACK 丢失、接收端持久化幂等及 Outbox 恢复已有独立测试；T2 组合回归仍需在后续批次继续增强。
 - 本批代码提交：`507134fc`（逻辑时钟）、`8706b84b`（租约到期回归用例）；最终验收以这两项变更之后的分支 HEAD CI 为准。
+
+
+### T2 补充：ACK 丢失、重复投递与持久化幂等
+
+- 将接收端处理从“Set 去重的隐式效果”提升为显式模型行为：首次收到 message_id 记录 `message.persisted`；相同 ID 再次到达记录 `message.duplicate`，不重复产生持久化事件。
+- 新增接收端 `duplicate_deliveries` 账本，并增加不变量：重复投递记录必须对应已持久化消息。
+- 扩展 ACK 丢失回归：第一次 UDP dispatch 后，接收端已持久化并发出 ACK，但 ACK 在网络中丢失，发送端 Outbox 保留；恢复后再次投递同一 message_id，接收端识别重复并再次 ACK，发送端清除 Outbox。
+- 断言同一 message_id 只产生一次 `message.persisted`、恰好记录一次 `message.duplicate`，最终 sender ACKed 且 Outbox 不再包含该消息。
+- 该场景验证的是协议层幂等状态模型，不等于真实 SQLite 崩溃恢复、事务原子性或 Android 数据库实现已经通过；这些仍需生产实现测试。
