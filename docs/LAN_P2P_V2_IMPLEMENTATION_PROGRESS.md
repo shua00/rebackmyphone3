@@ -542,7 +542,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - A4-3b：以接收 Socket 精确命中 Lease 为起点，定义不可变 Ingress/Dispatch Context，传播 Service Epoch、PathVersion、ResourceOwner、Lease 与 Socket；异步任务不得按当前全局状态重新猜测归属。
 - A4-3c：检查 Fragment 窗口推进、ACK 驱动续发和完成探测任务是否捕获同一 Context，并在排队前及每次实际发送前复核代际；不把 SQLite、等待或窗口调度放入 Gate。
 - A4-3d：在 A4-3b/3c 的上下文覆盖矩阵稳定后，统一迁移 Chat UDP 出口；同时单独设计 Transfer Discovery Beacon 的 Gate 授权，不能把 Chat 出口迁移视为自动覆盖。
-- 本批代码与 CI 结果待提交后填写；CI 成功不代表真机验收完成。
+- A4-3a Socket → Lease 索引提交 `77f596c541f1c2eedd40f0dbc19e36b39b57d90b`；Push Run `46236120220`、PR Run `46236124334` 均 `completed/success`，Python、Windows Socket Binding、Android Build APK、APK 标记和上传全部成功。
 ## 17. A4-3b/3c 并行交叉实施：不可变 Ingress Context 与 Fragment 代际复核
 
 ### 17.1 设计与生产接线

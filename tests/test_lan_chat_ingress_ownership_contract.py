@@ -75,9 +75,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private void processAuthenticatedLanChatAck(",
             "private boolean sendAuthenticatedChatAck(",
         )
-        self.assertIn(
-            "isCurrentLanChatIngress(ingressPath, ingressSocket, ingressGeneration)", ack
-        )
+        self.assertIn("ingressContext.isCurrent()", ack)
         self.assertIn(
             "findCurrentPeerRouteBinding(senderId, ingressPath,\n"
             "                        ingressSocket, ingressGeneration,",
@@ -90,10 +88,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private void processAuthenticatedLanChatFragmentAck(",
             "private void processAuthenticatedLanChatAck(",
         )
-        self.assertIn(
-            "isCurrentLanChatIngress(ingressPath, ingressSocket, ingressGeneration)",
-            fragment,
-        )
+        self.assertIn("ingressContext.isCurrent()", fragment)
         self.assertIn("findCurrentPeerRouteBinding(senderId, ingressPath,", fragment)
         self.assertIn("lanChatPathRegistry.listenerCount() == 1", fragment)
 
@@ -362,11 +357,11 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             'if ("peer.ack".equals(type))',
         )
         first_guard = hello.index(
-            "!isCurrentLanChatIngress(helloIngressPath, socket,"
+            "helloIngressContext == null || !helloIngressContext.isCurrent()"
         )
         persist = hello.index("store.observePeer(")
         second_guard = hello.index(
-            "!isCurrentLanChatIngress(helloIngressPath, socket,", first_guard + 1
+            "helloIngressContext == null || !helloIngressContext.isCurrent()", first_guard + 1
         )
         reply = hello.index("sendLanUdpPacket(socket, response, \"PEER_ACK_V2\")")
         self.assertLess(first_guard, persist)

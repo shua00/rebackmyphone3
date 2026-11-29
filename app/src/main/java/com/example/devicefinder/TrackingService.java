@@ -8187,11 +8187,11 @@ public class TrackingService extends Service implements LocationListener {
                     // never infer it later from whichever listener happens to be current.
                     final String verifiedPathFingerprint = ackIngressPath;
                     final long verifiedListenerGeneration = ackIngressGeneration;
+                    final LanChatDispatchContext verifiedIngressContext = ingressContext;
                     try {
                         lanChatControlExecutor.execute(() -> {
                             // The ACK may wait in this queue while its ingress path is replaced.
-                            if (!isCurrentLanChatIngress(verifiedPathFingerprint, socket,
-                                    verifiedListenerGeneration)) return;
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
                             long controlQueueMs = android.os.SystemClock.elapsedRealtime()
                                     - packetReceivedAtElapsedMs;
                             if (controlQueueMs >= 150L) {
@@ -8330,11 +8330,12 @@ public class TrackingService extends Service implements LocationListener {
                 final long createdAtMs = envelope.optLong("created_at_ms", -1L);
                 final String base64Data = envelope.optString("fragment_data", "");
                 final String displayName = envelope.optString("display_name", senderId);
+                if (listenerPathFingerprint != null && ingressContext == null) return true;
                 try {
                     lanChatIoExecutor.execute(() -> processAuthenticatedLanChatFragment(
                             socket, ackAddress, ackPort, senderId, messageId, targetId,
                             fragmentIndex, fragmentCount, totalBytes, sha256, createdAtMs,
-                            base64Data, displayName, packetReceivedAtElapsedMs));
+                            base64Data, displayName, packetReceivedAtElapsedMs, ingressContext));
                 } catch (java.util.concurrent.RejectedExecutionException rejected) {
                     FileLogger.log(this, "CHAT", "⚠️ LAN fragment IO 队列已满，等待对端重传 message="
                             + messageId + " index=" + fragmentIndex + " peer=" + senderId);
@@ -8888,11 +8889,12 @@ public class TrackingService extends Service implements LocationListener {
             java.net.InetAddress ackAddress, int ackPort, String senderId,
             String messageId, String targetId, int fragmentIndex, int fragmentCount,
             int totalBytes, String sha256, long createdAtMs, String base64Data,
-            String displayName, long packetReceivedAtElapsedMs) {
+            String displayName, long packetReceivedAtElapsedMs, LanChatDispatchContext ingressContext) {
         final String receiverScope = "android:" + getUniqueDeviceId();
         final LanChatStore store = lanChatStore;
-        if (store == null) return;
+        if (store == null || (ingressContext != null && !ingressContext.isCurrent())) return;
         long startedAt = android.os.SystemClock.elapsedRealtime();
+        if (ingressContext != null && !ingressContext.isCurrent()) return;
         String fragmentState = store.storeIncomingFragment(receiverScope, senderId,
                 messageId, fragmentIndex, fragmentCount, totalBytes, sha256,
                 createdAtMs, base64Data, System.currentTimeMillis());
@@ -8903,6 +8905,7 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
 
+        if (ingressContext != null && !ingressContext.isCurrent()) return;
         boolean fragmentAckSent = sendAuthenticatedChatFragmentAck(
                 socket, ackAddress, ackPort, senderId, messageId, fragmentIndex);
         List<LanChatStore.IncomingFragment> cached = store.loadIncomingFragments(
@@ -8928,6 +8931,7 @@ public class TrackingService extends Service implements LocationListener {
             }
             // assemble() enforces ordering, exact lengths, UTF-8 validity and whole SHA-256.
             String body = LanP2pFragments.assemble(ordered);
+            if (ingressContext != null && !ingressContext.isCurrent()) return;
             boolean stored = persistIncomingLanChat(senderId, messageId, body,
                     displayName == null || displayName.isEmpty() ? senderId : displayName);
             if (!stored) {
@@ -8938,6 +8942,7 @@ public class TrackingService extends Service implements LocationListener {
             // The durable inbox row is the delivery boundary. Partial state is disposable now.
             boolean cacheCleared = store.deleteIncomingFragmentSession(
                     receiverScope, senderId, messageId);
+            if (ingressContext != null && !ingressContext.isCurrent()) return;
             boolean finalAckSent = sendAuthenticatedChatAck(
                     socket, ackAddress, ackPort, senderId, messageId);
             scheduleLanChatInboxProjection();
