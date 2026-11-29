@@ -15,7 +15,7 @@
 - 最新 A4-4b1 Push CI：Run `46231233019`，最终结论 `success`；PR CI：Run `46231236330`，最终结论 `success`。两组均包含并通过 Android Build、Python 验证、Windows Socket Binding 和 Android 变更检测。
 - A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
 - A4-1a CI：Push Run `46225698407`、PR Run `46225701567` 均成功，所有任务通过。
-- **当前实时交接（2026-11-29）：** 最近一次已通过完整 CI 的提交为 `7cf9ca71c9e87b2f43dac6edd63ed5196a527c06`，PR CI Run `46243649838` 已 `completed/success`。Python、Windows Socket Binding、Android 变更检测、`testDebugUnitTest`、Debug/Release APK 构建、APK 标记与上传全部成功；构建日志确认 Android JVM 单元测试任务通过。A5 首轮接线审查发现并修复 path-less 主 Listener 在完整 Path Plan 恢复后未升级为 PathVersion/Owner 绑定 Listener 的恢复缺口；生产修复 `c8efefcfb907d6859d43a5b10fe920f10e5b566f`、回归测试 `64e758c82e76d3edc5e49f151ea7a46127117a41` 均已通过 Push/PR CI，后续仅有进度文档更新。未改变协议、Path Generation 或 TrackingService 唯一核心入口约束；双 Android 真机验收仍待完成。
+- **当前实时交接（2026-11-29）：** 当前代码 HEAD `227888588bf206a8f55b737f2e4d049abdce380b`，实现提交 `2be7ce81169fffc16250b12686e12bde9cfd3c25`，静态契约测试更新提交 `227888588bf206a8f55b737f2e4d049abdce380b`。Push CI Run `46261939715` 与 PR CI Run `46261943465` 均 `completed/success`。PR 构建通过 Python 531 项测试（1 项跳过）、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK、Release APK、APK 标记与上传。Chat 的 Android Network 广播接收、Path Snapshot 绑定一致性、广播目标快照化和 FileLogger 真实换行修复已通过自动化 CI；AP-only 未表示 Network 的广播 ingress 仍保留精确绑定以维护隔离，不能据此宣称 AP 定向广播接收已完成。双 Android Chat 发现/双向消息真机验收仍待完成。
 - 当前工作区以远端分支 HEAD 为准；每个实施批次开始前仍须重新读取分支 HEAD、目标源码、测试和 CI，不能只依赖本文记录。
 - 不修改 CI workflow，不手动触发 CI。正常提交到分支后由现有流程自动触发 CI 是允许的。
 
@@ -760,3 +760,4 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 FileLogger 记录编码测试：两条事件产生两条真实物理行，事件正文中的换行不会拆成额外日志事件。
 - 更新既有 Python 静态契约测试：从要求 Chat 对 Android Wi-Fi 精确单播绑定，改为验证 Network-scoped wildcard 接收、AP 候选精确绑定、Path Snapshot 复用及空广播目标 fail-closed。
 - 本节记录的是本批次实施设计与测试范围；CI 结果和实际双 Android Chat 验收必须在执行后补记，不以代码提交或单机测试代替真机通过。
+- 最终代码 HEAD `227888588bf206a8f55b737f2e4d049abdce380b` 的 Push CI Run `46261939715`、PR CI Run `46261943465` 均 `completed/success`。PR Build job 实际通过 `gradle testDebugUnitTest assembleDebug` 与 `gradle assembleRelease -PincludeDiagnostics=false`；Debug/Release 均 `BUILD SUCCESSFUL`，诊断与精简 APK 已上传，Artifact ID `15310935586`。Python 验证运行 531 项测试，结果 `OK (skipped=1)`；Windows Socket Binding 验证通过。自动化通过不等于双 Android Chat 真机验收通过。
