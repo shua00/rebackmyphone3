@@ -4104,9 +4104,14 @@ public class TrackingService extends Service implements LocationListener {
                     }
                 }
             };
-            boolean gated = identities.isEmpty()
-                    || lanDispatchGate.withPathWrites(identities, detach);
-            if (!gated) detach.run();
+            boolean gated;
+            if (identities.isEmpty()) {
+                detach.run();
+                gated = true;
+            } else {
+                gated = lanDispatchGate.withPathWrites(identities, detach);
+                if (!gated) detach.run();
+            }
             for (LanTransferPairingControlHost host : retired) host.close();
         }
     }
@@ -4228,10 +4233,15 @@ public class TrackingService extends Service implements LocationListener {
                     }
                 }
             };
-            boolean gated = identities.isEmpty()
-                    || lanDispatchGate.withPathWrites(identities, detach);
-            // Service Write already revoked all owners if the Gate is closed; finish local detach.
-            if (!gated) detach.run();
+            boolean gated;
+            if (identities.isEmpty()) {
+                detach.run();
+                gated = true;
+            } else {
+                gated = lanDispatchGate.withPathWrites(identities, detach);
+                // Service Write already revoked all owners if the Gate is closed; finish local detach.
+                if (!gated) detach.run();
+            }
             for (LanTransferDiscovery discovery : retired) discovery.close();
             for (String fingerprint : LanTransferPeerDirectory.getActiveNetworks(this))
                 LanTransferPeerDirectory.deactivateNetwork(this, fingerprint);
