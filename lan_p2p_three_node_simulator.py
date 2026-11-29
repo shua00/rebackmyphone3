@@ -7,7 +7,8 @@ It is a scenario oracle, not an Android or physical-router emulator.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+import ipaddress
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,33 @@ class Path:
     subnet: str
     broadcast_domain: str
     broadcast_enabled: bool = True
+
+
+def has_unique_broadcast_ingress_subnet(
+        candidate: Path, other_paths: Iterable[Path]) -> bool:
+    """Fail closed unless an unrepresented AP subnet is uniquely attributable."""
+    if candidate is None or not candidate.broadcast_enabled:
+        return False
+    try:
+        candidate_network = ipaddress.ip_network(candidate.subnet, strict=False)
+        if ipaddress.ip_address(candidate.ip) not in candidate_network:
+            return False
+    except (ValueError, TypeError):
+        return False
+    for other in other_paths:
+        if other is None:
+            return False
+        if other.identity == candidate.identity:
+            continue
+        try:
+            other_network = ipaddress.ip_network(other.subnet, strict=False)
+            if ipaddress.ip_address(other.ip) not in other_network:
+                return False
+        except (ValueError, TypeError):
+            return False
+        if candidate_network.overlaps(other_network):
+            return False
+    return True
 
 
 @dataclass
