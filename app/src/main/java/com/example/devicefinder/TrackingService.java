@@ -4431,7 +4431,7 @@ public class TrackingService extends Service implements LocationListener {
                                 () -> {
                                     LanTransferTcpListener listener = lanTransferTcpListeners.get(identity);
                                     return listener == null ? 0 : listener.getBoundPort();
-                                }, owner);
+                                }, owner, this::dispatchLanTransferDiscoveryBeacon);
                     } catch (RuntimeException stalePath) {
                         FileLogger.log(this, "LAN_TRANSFER", "Discovery candidate skipped for stale path="
                                 + identity.stableKey());
@@ -4506,6 +4506,28 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    private void dispatchLanTransferDiscoveryBeacon(LanPathVersion version,
+            LanPathResourceOwner owner, DatagramSocket sender, DatagramPacket packet,
+            LanTransferDiscovery.SnapshotGuard snapshotGuard) throws java.io.IOException {
+        if (version == null || owner == null || sender == null || packet == null || snapshotGuard == null)
+            throw new java.net.SocketException("Discovery Beacon dispatch context is incomplete");
+        boolean dispatched;
+        try {
+            dispatched = lanDispatchGate.dispatch(version, owner, lanPathLifecycle, () -> {
+                if (sender.isClosed() || !snapshotGuard.isCurrent())
+                    throw new java.net.SocketException("Discovery Beacon snapshot or socket is stale");
+                sender.send(packet);
+            });
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            java.net.SocketException wrapped = new java.net.SocketException(
+                    "Discovery Beacon Gate authorization failed: " + failure.getClass().getSimpleName());
+            wrapped.initCause(failure);
+            throw wrapped;
+        }
+        if (!dispatched) throw new java.net.SocketException("Discovery Beacon Path Lease is stale");
+    }
     private void stopLanTransferDiscovery() {
         synchronized (lanPathReconcileLock) {
             final java.util.List<LanPathIdentity> identities;

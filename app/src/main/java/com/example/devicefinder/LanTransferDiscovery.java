@@ -19,6 +19,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class LanTransferDiscovery implements AutoCloseable {
     public interface PortProvider { int getListeningPort(); }
+    public interface SnapshotGuard { boolean isCurrent(); }
+    public interface BeaconDispatcher {
+        void send(LanPathVersion version, LanPathResourceOwner owner, DatagramSocket socket,
+                DatagramPacket packet, SnapshotGuard snapshotGuard) throws IOException;
+    }
 
     public static final int UDP_PORT = 38472;
     private static final String MAGIC = "LTFD1";
@@ -43,6 +48,7 @@ public final class LanTransferDiscovery implements AutoCloseable {
     private final String localPeerId;
     private final PortProvider portProvider;
     private final LanPathResourceOwner pathOwner;
+    private final BeaconDispatcher beaconDispatcher;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final java.util.concurrent.atomic.AtomicLong lastBeaconAtMs =
             new java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE);
@@ -64,12 +70,20 @@ public final class LanTransferDiscovery implements AutoCloseable {
             Inet4Address localAddress, Inet4Address broadcastAddress,
             String networkFingerprint, PortProvider portProvider) {
         this(context, networkPath, localPeerId, localAddress, broadcastAddress,
-                networkFingerprint, portProvider, null);
+                networkFingerprint, portProvider, null, null);
     }
 
     public LanTransferDiscovery(Context context, LanNetworkPath networkPath, String localPeerId,
             Inet4Address localAddress, Inet4Address broadcastAddress,
             String networkFingerprint, PortProvider portProvider, LanPathResourceOwner pathOwner) {
+        this(context, networkPath, localPeerId, localAddress, broadcastAddress,
+                networkFingerprint, portProvider, pathOwner, null);
+    }
+
+    public LanTransferDiscovery(Context context, LanNetworkPath networkPath, String localPeerId,
+            Inet4Address localAddress, Inet4Address broadcastAddress,
+            String networkFingerprint, PortProvider portProvider, LanPathResourceOwner pathOwner,
+            BeaconDispatcher beaconDispatcher) {
         if (context == null || networkPath == null
                 || (networkPath.kind == LanNetworkPath.Kind.ANDROID_NETWORK && networkPath.network == null)
                 || localPeerId == null || !localPeerId.matches("[A-Za-z0-9._:-]{1,128}")
@@ -77,6 +91,7 @@ public final class LanTransferDiscovery implements AutoCloseable {
                 || broadcastAddress == null || !broadcastAddress.equals(networkPath.broadcastAddress)
                 || networkFingerprint == null || networkFingerprint.isEmpty()
                 || portProvider == null
+                || (pathOwner != null && beaconDispatcher == null)
                 || (pathOwner != null && (!pathOwner.isActive()
                     || !pathOwner.pathVersion().pathIdentity.equals(networkPath.identity())))) {
             throw new IllegalArgumentException("Discovery requires a concrete selected LAN interface path");
@@ -86,6 +101,7 @@ public final class LanTransferDiscovery implements AutoCloseable {
         this.localPeerId = localPeerId;
         this.portProvider = portProvider;
         this.pathOwner = pathOwner;
+        this.beaconDispatcher = beaconDispatcher;
     }
 
     public LanPathResourceOwner pathOwner() { return pathOwner; }
@@ -241,8 +257,18 @@ public final class LanTransferDiscovery implements AutoCloseable {
             sender = new DatagramSocket(null);
             sender.setBroadcast(true);
             LanSocketBinding.bindDatagramSocket(snapshot.path, sender);
-            sender.send(new DatagramPacket(payload, payload.length,
-                    snapshot.broadcastAddress, UDP_PORT));
+            DatagramPacket packet = new DatagramPacket(payload, payload.length,
+                    snapshot.broadcastAddress, UDP_PORT);
+            if (pathOwner != null) {
+                BeaconDispatcher dispatcher = beaconDispatcher;
+                if (dispatcher == null) throw new java.net.SocketException(
+                        "Owned discovery requires a Gate-authorized beacon dispatcher");
+                dispatcher.send(pathOwner.pathVersion(), pathOwner, sender, packet,
+                        () -> !closed.get() && ownerActive() && pathSnapshot == snapshot);
+            } else {
+                // Compatibility-only legacy instance without a Path Owner; production instances are gated.
+                sender.send(packet);
+            }
             android.util.Log.d("LanTransferDiscovery", "Beacon sent peer=" + localPeerId
                     + " filePort=" + port + " pairingPort="
                     + LanTransferPairingControlProtocol.DEFAULT_PORT);

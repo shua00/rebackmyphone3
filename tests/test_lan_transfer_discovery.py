@@ -43,6 +43,11 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         self.assertNotIn("8888", source)
         self.assertIn("recordFileDiscoveryCandidate", source)
         self.assertIn("unauthenticated LAN candidate discovery", source)
+        self.assertIn("BeaconDispatcher", source)
+        announce = self.extract_java_method(source, "private void announce(boolean userRequested)")
+        self.assertIn("dispatcher.send(pathOwner.pathVersion(), pathOwner, sender, packet", announce)
+        self.assertIn("pathSnapshot == snapshot", announce)
+        self.assertIn("sender.send(packet)", announce)  # legacy ownerless compatibility only
 
     def test_endpoint_lookup_is_current_network_scoped(self):
         source = self.read("LanTransferPeerDirectory.java")
@@ -168,6 +173,11 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         self.assertIn("private void refreshLanTransferDiscovery(String reason)", service)
         self.assertIn("LanTransferDiscovery discovery;", service)
         self.assertIn("discovery = new LanTransferDiscovery", service)
+        self.assertIn("this::dispatchLanTransferDiscoveryBeacon", service)
+        dispatcher = self.extract_java_method(service, "private void dispatchLanTransferDiscoveryBeacon(")
+        self.assertIn("lanDispatchGate.dispatch(version, owner, lanPathLifecycle", dispatcher)
+        self.assertIn("snapshotGuard.isCurrent()", dispatcher)
+        self.assertIn("sender.send(packet);", dispatcher)
         self.assertIn("private void stopLanTransferDiscovery()", service)
         discovery_stop = self.extract_java_method(service, "private void stopLanTransferDiscovery()")
         self.assertIn("lanDispatchGate.withPathWrites(identities, detach)", discovery_stop)

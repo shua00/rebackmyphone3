@@ -569,3 +569,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Legacy/pathless Lease 不具备 PathVersion/ResourceOwner，不能通过版本化 Dispatch Gate；过期上下文会 fail-closed，不允许退化为裸 `socket.send()`。
 - Discovery Beacon 的 UDP `sender.send()` 不经过 `sendLanUdpPacket()`，本批不声称已覆盖；将作为 Transfer/Discovery 独立发送边界继续审查。
 - 本批代码及 CI 结果待提交后填写；真机切换、路径退休/重现和双机端到端验收仍未完成。
+## 19. A4-3d 第二工作包：Transfer Discovery Beacon 独立发送授权
+
+- `LanTransferDiscovery` 增加 `BeaconDispatcher` 注入边界。携带 Path Owner 的生产实例必须提供 Dispatcher；没有 Gate 授权适配器时构造失败，不允许默默回退到裸 UDP send。
+- `announce()` 为当前 `PathSnapshot` 创建一次性发送 Socket，随后把 PathVersion、ResourceOwner、Socket、Packet 和 Snapshot Guard 交给 Dispatcher；实际 `sender.send(packet)` 由 TrackingService 的 Dispatcher 在 Service Read + Path Read Gate 内执行。
+- Gate 内再次检查 Socket 未关闭及 Snapshot 对象仍是当前快照，防止同 Path Generation 的 Snapshot-only 更新发生在快照读取与 Beacon send 之间。
+- Socket 创建、Network bind、Beacon payload 编码、异常日志和 Socket close 均在 Gate 外；Gate 内只有一次 UDP send 和轻量状态检查。
+- 无 Path Owner 的旧兼容构造函数仍保留 ownerless 发送路径；生产 TrackingService 使用带 Owner 和 Dispatcher 的构造函数，不走兼容分支。
+- 本批代码和 CI 结果待提交后填写；仍需在真机上验证 Wi-Fi/热点切换期间 Beacon 旧快照不会越过退休边界。
