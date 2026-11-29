@@ -57,7 +57,7 @@
 
 ### 4.2 BROADCAST_INGRESS Socket
 
-只有在路径审计能证明来源可唯一归属时才允许创建：
+只有在路径审计能证明来源可唯一归属时才允许创建。生产策略入口为 `LanChatBroadcastIngressPolicy.canOpenWildcardIngress()`，并由 `LanTransferIpv4Subnet.overlaps()` 检查 CIDR 重叠：
 
 1. candidate 的 local address、prefix、interface 和 broadcast 必须来自同一份完整路径快照。
 2. 与所有其他活动路径比较子网范围；相同或重叠子网默认禁止 wildcard ingress。
