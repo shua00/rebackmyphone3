@@ -1228,3 +1228,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 恢复 ZTE 路径后，以相同 message_id 补发；接收端只记录重复投递，不重复持久化，新的 ACK 到达后 Outbox 清除。
 - 新增测试提交：`810761b9`；修正逻辑时序提交：`868ed4ea`。
 - 当前批次等待最新 HEAD 的完整 CI；未全绿前不验收。
+
+
+## 2026-11-30：T2 选择性 ACK 丢包与双端重启组合回归验收
+
+- 场景测试提交：`810761b9`；逻辑时序修正：`868ed4ea`。
+- 退休 ZTE 的精确路径后，只丢弃绑定该路径的 ACK；R4X 的独立 ACK 正常到达并清理其 Outbox。
+- 同时重启 Note8 发送端与 ZTE 接收端后，Note8 未确认 Outbox 和 ZTE 持久去重账本均恢复。
+- 恢复 ZTE 路径并使用相同 message_id 补发，接收端识别重复、不重复持久化；新 ACK 到达后 Outbox 清理。
+- 完整 CI Run `46325905134`：`validate-python`、`validate-windows-socket-binding`、`detect-android-changes`、Android `Build APK`、`Label APK variants`、`Upload APK` 全部成功。
+- 本批自动化验收通过。模型仍只验证确定性路径/协议状态转换；Node 重启的持久状态由仿真存储容器承载，不代表 Android 真实进程崩溃、SQLite crash consistency 或真实 UDP 切网行为。
+- 下一步继续 T2 多目标 Outbox 故障隔离及 ACK 乱序/路径切换组合回归，随后执行 T2 全矩阵回归，再进入 T3。
