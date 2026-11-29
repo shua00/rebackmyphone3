@@ -44,7 +44,7 @@ B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、
 | A4-0 | `LanDispatchGate` 基础实现和确定性并发测试 | 已完成 |
 | A4-1a | Chat Listener Instance、Runtime Lease、Registry Listener 共享稳定 ResourceOwner | 已完成；Push/PR CI 均通过 |
 | A4-1b | 在 TrackingService 中接入主/次 Chat Listener 的 Owner 创建、注册、替换和撤销 | 已完成；最终 HEAD 的 PR CI 全部通过 |
-| A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 进行中：先完成 A4-2a Gate 原语和并发测试 |
+| A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 进行中：A4-2a 已完成并通过 CI；A4-2b 生产接线实施中 |
 | A4-3 | 所有生产 UDP 发送通过 Service + Path 读授权；证明不存在绕过入口 | 待实施 |
 | A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | 待实施 |
 | A4-5 | Ingress、目标绑定、ACK、分片路径和兼容 API 回归审查 | 待实施 |
@@ -231,3 +231,20 @@ CI 结果：
 - 临界区契约只允许内存状态发布/撤销；Socket、线程、文件和持久化清理必须在调用返回后执行。
 - 新增测试覆盖多路径互斥、未受影响路径继续 Dispatch、重复 Identity 去重、相反输入顺序不会死锁，以及 Service 关闭后拒绝多路径 Mutation。
 - 当前只完成 Gate 原语设计和实现，尚未把生产 Path Plan 或 `onDestroy()` 接入 Gate；不得将 A4-2 标记完成。
+
+
+### A4-2a CI 结果
+
+- 实现提交：`07f2d1fbb22be5ad9a7faae4a4ffc0d1bb6a1cdd`。
+- 并发测试补齐提交：`20056d5778115cb7f49de3af7160b38392aa1666`。
+- Push Run `46227649452` 和 PR Run `46227653369` 均成功；Android Build APK、Python、Windows Socket Binding 和 Android 变更检测全部通过。
+- A4-2a 只完成 Gate 原语，不代表 TrackingService 生产路径计划和 Service 销毁已接入。
+
+### A4-2b：生产路径计划与 Service 销毁接线（实施中）
+
+- `TrackingService` 使用同一 `serviceInstanceId` 创建唯一 `LanDispatchGate`，不另建 Service Epoch。
+- 完整计划发布时，对旧计划与新计划的 Identity 并集取得有序 Path Write；在同一临界区内调用 `reconcileCompletePlan()`、撤销退休路径的 Chat/Transfer Owner，并发布对应 `lanChatListenerPathPlan`。
+- Gate 临界区只做内存状态发布、Owner 撤销和 Chat Lease 的内存移除；Transfer Socket/Listener/Discovery/Pairing Host 的物理关闭在 Gate 释放后执行。
+- `onDestroy()` 通过 Service Write Gate 发布 `serviceDestroyed` 并撤销已登记的路径资源 Owner，随后才执行既有阻塞清理。
+- 不完整快照不是路径消失证据；异常分支保留最后一个完整 `LanPathLifecycle` 计划，不推进 Path Generation。
+- 当前仍需 CI 验证；Snapshot-only 资源替换、其他资源创建入口的 Gate 接线和所有生产 UDP send 尚未完成，分别留在 A4-4/A4-3。

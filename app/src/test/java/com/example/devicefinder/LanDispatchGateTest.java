@@ -237,4 +237,43 @@ public class LanDispatchGateTest {
         assertFalse(mutated.get());
     }
 
+
+    @Test public void pathRetirementPublicationWaitsForDispatchAndInvalidatesOldOwner()
+            throws Exception {
+        LanNetworkPath path = path("wlan0", "192.168.50.2");
+        LanPathLifecycle lifecycle = new LanPathLifecycle("epoch-A");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanDispatchGate gate = new LanDispatchGate("epoch-A");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch dispatchEntered = new CountDownLatch(1);
+        CountDownLatch releaseDispatch = new CountDownLatch(1);
+        AtomicBoolean mutationEntered = new AtomicBoolean(false);
+        try {
+            Future<Boolean> dispatch = pool.submit(() -> gate.dispatch(version, owner, lifecycle, () -> {
+                dispatchEntered.countDown();
+                await(releaseDispatch);
+            }));
+            await(dispatchEntered);
+            Future<Boolean> mutation = pool.submit(() -> gate.withPathWrites(
+                    Collections.singletonList(path.identity()), () -> {
+                        mutationEntered.set(true);
+                        lifecycle.reconcileCompletePlan(Collections.<LanNetworkPath>emptyList());
+                        owner.revoke();
+                    }));
+            assertFalse("path retirement must wait for an in-flight dispatch",
+                    mutationEntered.get());
+            releaseDispatch.countDown();
+            assertTrue(dispatch.get(2, TimeUnit.SECONDS));
+            assertTrue(mutation.get(2, TimeUnit.SECONDS));
+            assertFalse("the retired owner must not authorize a later dispatch",
+                    gate.dispatch(version, owner, lifecycle, () -> fail("stale dispatch")));
+        } finally {
+            releaseDispatch.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS));
+        }
+    }
+
 }

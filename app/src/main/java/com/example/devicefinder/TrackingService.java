@@ -417,6 +417,8 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.atomic.AtomicLong(0L);
     // The independent lifecycle owns the complete path plan and all Path Generations.
     private final LanPathLifecycle lanPathLifecycle = new LanPathLifecycle(serviceInstanceId);
+    // One Service Epoch owns one dispatch gate; all path mutations use its ordered Path Gates.
+    private final LanDispatchGate lanDispatchGate = new LanDispatchGate(serviceInstanceId);
     // Serialize system snapshot reads with lifecycle publication; startup and callbacks may race.
     private final Object lanPathReconcileLock = new Object();
     // 仅缓存经本机 challenge/response 验证的 LAN peer；网络变化时必须清空。
@@ -2739,8 +2741,12 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** Revoke each independent Chat/Transfer resource owner for retired path incarnations. */
-    private void revokeRetiredLanPathOwners(java.util.List<LanPathVersion> retiredVersions) {
+    /**
+     * Invalidate retired path owners while every affected Path Write Gate is held.
+     * This method only changes in-memory authorization/registration state; it never closes
+     * sockets, stops workers, joins threads or waits for transfer shutdown.
+     */
+    private void revokeRetiredLanPathOwnerTokens(java.util.List<LanPathVersion> retiredVersions) {
         if (retiredVersions == null || retiredVersions.isEmpty()) return;
         for (LanPathVersion retired : retiredVersions) {
             for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
@@ -2749,26 +2755,70 @@ public class TrackingService extends Service implements LocationListener {
                     revokeLanChatListenerLease(instance);
                 }
             }
-            synchronized (lanTransferListenerLock) {
-            for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> item
-                    : new java.util.ArrayList<>(lanTransferTcpListeners.entrySet())) {
-                LanTransferTcpListener listener = item.getValue();
+            for (LanTransferTcpListener listener : lanTransferTcpListeners.values()) {
                 if (listener != null && retired.equals(listener.pathVersion())
-                        && lanTransferTcpListeners.remove(item.getKey(), listener)) listener.close();
+                        && listener.pathOwner() != null) listener.pathOwner().revoke();
             }
-            for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> item
-                    : new java.util.ArrayList<>(lanTransferPairingControlHosts.entrySet())) {
-                LanTransferPairingControlHost host = item.getValue();
+            for (LanTransferPairingControlHost host : lanTransferPairingControlHosts.values()) {
                 if (host != null && retired.equals(host.pathVersion())
-                        && lanTransferPairingControlHosts.remove(item.getKey(), host)) host.close();
+                        && host.pathOwner() != null) host.pathOwner().revoke();
             }
-            for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> item
-                    : new java.util.ArrayList<>(lanTransferDiscoveries.entrySet())) {
-                LanTransferDiscovery discovery = item.getValue();
+            for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) {
                 if (discovery != null && retired.equals(discovery.pathVersion())
-                        && lanTransferDiscoveries.remove(item.getKey(), discovery)) discovery.close();
+                        && discovery.pathOwner() != null) discovery.pathOwner().revoke();
             }
+        }
+    }
+
+    /** Remove retired Transfer resources under their map lock, then close them outside it. */
+    private void cleanupRetiredLanPathResources(java.util.List<LanPathVersion> retiredVersions) {
+        if (retiredVersions == null || retiredVersions.isEmpty()) return;
+        java.util.List<LanTransferTcpListener> tcpToClose = new java.util.ArrayList<>();
+        java.util.List<LanTransferPairingControlHost> pairingToClose = new java.util.ArrayList<>();
+        java.util.List<LanTransferDiscovery> discoveryToClose = new java.util.ArrayList<>();
+        synchronized (lanTransferListenerLock) {
+            for (LanPathVersion retired : retiredVersions) {
+                for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> item
+                        : new java.util.ArrayList<>(lanTransferTcpListeners.entrySet())) {
+                    LanTransferTcpListener listener = item.getValue();
+                    if (listener != null && retired.equals(listener.pathVersion())
+                            && lanTransferTcpListeners.remove(item.getKey(), listener))
+                        tcpToClose.add(listener);
+                }
+                for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> item
+                        : new java.util.ArrayList<>(lanTransferPairingControlHosts.entrySet())) {
+                    LanTransferPairingControlHost host = item.getValue();
+                    if (host != null && retired.equals(host.pathVersion())
+                            && lanTransferPairingControlHosts.remove(item.getKey(), host))
+                        pairingToClose.add(host);
+                }
+                for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> item
+                        : new java.util.ArrayList<>(lanTransferDiscoveries.entrySet())) {
+                    LanTransferDiscovery discovery = item.getValue();
+                    if (discovery != null && retired.equals(discovery.pathVersion())
+                            && lanTransferDiscoveries.remove(item.getKey(), discovery))
+                        discoveryToClose.add(discovery);
+                }
             }
+        }
+        for (LanTransferTcpListener listener : tcpToClose) listener.close();
+        for (LanTransferPairingControlHost host : pairingToClose) host.close();
+        for (LanTransferDiscovery discovery : discoveryToClose) discovery.close();
+    }
+
+    /** Service Write publication: invalidate every path-owned resource before teardown. */
+    private void revokeAllLanPathResourceOwnersForService() {
+        for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
+            if (instance != null) instance.requestStop();
+        }
+        for (LanTransferTcpListener listener : lanTransferTcpListeners.values()) {
+            if (listener != null && listener.pathOwner() != null) listener.pathOwner().revoke();
+        }
+        for (LanTransferPairingControlHost host : lanTransferPairingControlHosts.values()) {
+            if (host != null && host.pathOwner() != null) host.pathOwner().revoke();
+        }
+        for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) {
+            if (discovery != null && discovery.pathOwner() != null) discovery.pathOwner().revoke();
         }
     }
 
@@ -2820,20 +2870,65 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
         synchronized (lanPathReconcileLock) {
-        try {
-            LanTransferPathSet paths = currentLanTransferPathSet(cm);
-            Network preferredWifiNetwork = selectWifiLanNetwork(cm);
-            if (paths.size() == 0) {
-                // A fully enumerated empty set is a complete topology result, not an
-                // incomplete snapshot. Retire every prior logical path incarnation.
-                LanPathLifecycle.Reconciliation emptyUpdate =
-                        lanPathLifecycle.reconcileCompletePlan(paths.paths());
-                revokeRetiredLanPathOwners(emptyUpdate.retiredVersions);
-                LanChatListenerInstance activePrimary = activeLanChatListenerInstance;
-                boolean activePrimaryPathMissing = activePrimary != null
-                        && activePrimary.pathVersion != null
-                        && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
+            final LanTransferPathSet paths;
+            final LanChatListenerPathPlan nextPlan;
+            try {
+                paths = currentLanTransferPathSet(cm);
+                Network preferredWifiNetwork = selectWifiLanNetwork(cm);
+                nextPlan = paths.size() == 0 ? null
+                        : LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
+            } catch (Exception unavailable) {
+                // An incomplete snapshot is not proof that logical paths disappeared.
+                // Keep the last complete Path Lifecycle plan; stop stale secondary candidates
+                // through the existing fail-closed listener policy, outside any Gate lock.
+                if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
                 lanChatListenerPathPlan = null;
+                if (needsLocalPrimaryListenerRebind(null)) {
+                    requestRescueListenerRestart("local-primary-path-unavailable: " + reason);
+                }
+                reconcileLanChatSecondaryListeners(null);
+                FileLogger.logD("CHAT", "LAN chat path plan unavailable reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+                return;
+            }
+
+            // Lock the union of the previous and next complete plans. This covers additions,
+            // removals, and Snapshot-only updates without retiring unaffected path generations.
+            java.util.LinkedHashSet<LanPathIdentity> affected =
+                    new java.util.LinkedHashSet<>();
+            LanPathLifecycle.Snapshot previous = lanPathLifecycle.currentSnapshot();
+            if (previous != null) {
+                for (LanNetworkPath oldPath : previous.paths()) affected.add(oldPath.identity());
+            }
+            for (LanNetworkPath nextPath : paths.paths()) affected.add(nextPath.identity());
+
+            final LanPathLifecycle.Reconciliation[] update =
+                    new LanPathLifecycle.Reconciliation[1];
+            final boolean published;
+            try {
+                published = lanDispatchGate.withPathWrites(affected, () -> {
+                    update[0] = lanPathLifecycle.reconcileCompletePlan(paths.paths());
+                    revokeRetiredLanPathOwnerTokens(update[0].retiredVersions);
+                    // The plan consumed by listener reconciliation is published with the
+                    // matching Path Lifecycle snapshot under the same complete write set.
+                    lanChatListenerPathPlan = nextPlan;
+                });
+            } catch (Exception publicationFailure) {
+                // Keep the last published plan if the complete in-memory transaction fails.
+                FileLogger.logD("CHAT", "LAN chat path publication failed reason=" + reason
+                        + " error=" + publicationFailure.getClass().getSimpleName());
+                return;
+            }
+            if (!published || update[0] == null) return;
+
+            // Gate locks have been released. Physical resource cleanup is deliberately outside.
+            cleanupRetiredLanPathResources(update[0].retiredVersions);
+            LanChatListenerInstance activePrimary = activeLanChatListenerInstance;
+            boolean activePrimaryPathMissing = activePrimary != null
+                    && activePrimary.pathVersion != null
+                    && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
+
+            if (paths.size() == 0) {
                 if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(null)) {
                     requestRescueListenerRestart(activePrimaryPathMissing
                             ? "all-lan-paths-retired: " + reason
@@ -2841,38 +2936,20 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 reconcileLanChatSecondaryListeners(null);
                 FileLogger.logD("CHAT", "LAN chat path plan is complete but empty reason=" + reason
-                        + " retiredPaths=" + emptyUpdate.retiredVersions.size());
+                        + " retiredPaths=" + update[0].retiredVersions.size());
                 return;
             }
-            LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
-            LanPathLifecycle.Reconciliation lifecycleUpdate =
-                    lanPathLifecycle.reconcileCompletePlan(paths.paths());
-            revokeRetiredLanPathOwners(lifecycleUpdate.retiredVersions);
-            LanChatListenerInstance activePrimary = activeLanChatListenerInstance;
-            boolean activePrimaryPathMissing = activePrimary != null
-                    && activePrimary.pathVersion != null
-                    && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
-            lanChatListenerPathPlan = plan;
-            if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(plan)) {
+
+            if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(nextPlan)) {
                 requestRescueListenerRestart(activePrimaryPathMissing
                         ? "primary-path-identity-retired: " + reason
                         : "local-primary-path-change: " + reason);
             }
             FileLogger.logD("CHAT", "LAN chat path plan refreshed reason=" + reason
-                    + " listenerPaths=" + plan.listenerCount()
-                    + " secondaryCandidates=" + plan.secondary().size()
-                    + " pathRevision=" + lifecycleUpdate.current.revision());
-            reconcileLanChatSecondaryListeners(plan);
-        } catch (Exception unavailable) {
-            // Do not retain stale AP/local-interface candidates after a topology change.
-            lanChatListenerPathPlan = null;
-            if (needsLocalPrimaryListenerRebind(null)) {
-                requestRescueListenerRestart("local-primary-path-unavailable: " + reason);
-            }
-            reconcileLanChatSecondaryListeners(null);
-            FileLogger.logD("CHAT", "LAN chat path plan unavailable reason=" + reason
-                    + " error=" + unavailable.getClass().getSimpleName());
-        }
+                    + " listenerPaths=" + nextPlan.listenerCount()
+                    + " secondaryCandidates=" + nextPlan.secondary().size()
+                    + " pathRevision=" + update[0].current.revision());
+            reconcileLanChatSecondaryListeners(nextPlan);
         }
     }
 
@@ -9917,7 +9994,10 @@ public class TrackingService extends Service implements LocationListener {
         super.onDestroy();
         logLifecycle("SERVICE_DESTROY", "isForegroundStarted=" + isForegroundStarted);
         FileLogger.log(this, "SERVICE", "🛑 服务销毁");
-        serviceDestroyed = true;
+        lanDispatchGate.closeService(() -> {
+            serviceDestroyed = true;
+            revokeAllLanPathResourceOwnersForService();
+        });
         // Interrupt startup immediately: transport teardown may wait briefly for active
         // file-transfer sessions, and must not leave startup work running during that wait.
         Thread startupToStop = startupThread;
