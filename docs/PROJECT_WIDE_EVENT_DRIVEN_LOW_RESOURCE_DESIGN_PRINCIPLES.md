@@ -293,6 +293,9 @@ B0-A 必须满足：
 - Android 网络发现、接口枚举和 Socket 绑定留在平台适配边界；路径核心只消费明确的路径身份、快照和生命周期事件。
 - Path Lifecycle 是 Path Generation 的唯一权威；Route Registry 仍负责 Peer×Path 认证路由；Listener Runtime 仍负责 Listener/Socket/Lease 资源所有权，不将三者合并。
 - 所有具有路径授权意义的 UDP dispatch 必须在一致的 Service Epoch + Path Generation 门禁下完成；路径失效与单次 send 的同步边界必须明确。
+- **Path Generation 表示逻辑 Path Identity 的一次生命周期，不是 Listener/Socket 重启计数器。** Listener 异常退出、主动重启、同一 Identity 下的 Snapshot-only 变化，应撤销旧 Listener Lease 并重建资源，但不得仅因此推进 Path Generation。
+- 只有新的完整、有效路径计划明确证明某个 Path Identity 已消失时，才退休该路径代际；同一 Identity 后续重新出现时必须取得更高 Generation。临时/不完整快照不能作为路径消失证据，应保留最后一个完整计划用于后续比较。
+- Service Epoch 标识一次 Service 实例生命周期；旧的 Service-wide Listener restart counter 只能用于兼容调度，不能替代 Service Epoch 或 Path Generation。
 - 对现有 TrackingService 的改动以接线、旧状态迁移和必要兼容为限；不得新增另一套 Service 全局管理器或复制状态。
 - B0-A 完成后，未来 TrackingService 重构应能够替换集成入口并复用这些基础组件，不要求再次迁移或重写其内部状态机。
 
