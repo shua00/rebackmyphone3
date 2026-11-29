@@ -559,7 +559,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - A4-3c 检查 ACK grace requeue 与 Fragment continuation 是否继续捕获最初 Context，避免从当前全局 Listener 状态重新猜测归属。
 - `LanChatListenerRuntime.Lease` 增加单调递增的 `resourceLeaseId`，用于区分同一 Path Generation 下的具体资源替换；Fragment 窗口合并键同时包含 Message、Peer、Path Fingerprint、Path Generation 和 `resourceLeaseId`，避免不同资源代际的 ACK 被合并。
 - 代码审查修正：Fragment 完成探测发送前及 ACK 持久化写入前再次复核同一 Context，避免任务在数据库读取期间跨过资源退休边界后继续提交状态。
-- 本批 CI 结果待提交后填写；真机网络切换和双机端到端验收仍未完成。
+- A4-3b/3c 与索引消费补强最终提交 `b6475f9f8a65bd5553138cfe84eb2ac5a62f3481`：Push Run `46237959947`、PR Run `46237964066` 均 `completed/success`，Python、Windows Socket Binding、Android Build APK、APK 标记和上传全部成功。
 ## 18. A4-3d 首批：Chat UDP 最终发送出口接入 Dispatch Gate
 
 - `sendLanUdpPacket()` 改为必须接收不可变 `LanChatDispatchContext`，通过 `LanChatDispatchContext.dispatch()` 获取 Service Read + Path Read 授权。单路径同 Socket/同 Lease 的固定目标复用已捕获 Context，不为每个目标重复查 Runtime；只有确实跨 Listener 的 RouteBinding 才按其路径精确捕获另一个 Context。
@@ -567,7 +567,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - JSON 编码、ACK 等待、SQLite、分片窗口调度、线程调度、Socket close 均留在 Gate 外；Gate 内只有一次 UDP send 和必要的 Socket closed 检查。
 - 主/次 Listener、peer.hello/peer.ack、Chat ACK、Fragment ACK、Fragment continuation、广播和固定目标单播均传播对应上下文；固定目标单播从选中的 RouteBinding 精确捕获该 Listener Lease。Peer Challenge Nonce 也绑定 `resourceLeaseId`，同一路径同一 Path Generation 内发生资源替换时，旧 Nonce 不得跨 Lease 被新 Listener 接受。
 - Legacy/pathless Lease 不具备 PathVersion/ResourceOwner，不能通过版本化 Dispatch Gate；过期上下文会 fail-closed，不允许退化为裸 `socket.send()`。
-- Discovery Beacon 的 UDP `sender.send()` 不经过 `sendLanUdpPacket()`，本批不声称已覆盖；将作为 Transfer/Discovery 独立发送边界继续审查。
+- Discovery Beacon 的 UDP `sender.send()` 不经过 Chat 的 `sendLanUdpPacket()`，因此单独进入第 19 节的 Transfer/Discovery Gate 工作包。
 - Chat UDP Gate 批次提交 `03b73c2bf0ce73e97f9198646030972f77313198`：Push Run `46238732778` 的 Python、Windows Socket Binding 成功，Push 工作流按配置跳过 Android Build；PR Run `46238736283` 的 Python、Windows Socket Binding、Android Build APK、APK 标记和上传全部成功。
 ## 19. A4-3d 第二工作包：Transfer Discovery Beacon 独立发送授权
 
@@ -576,4 +576,29 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Gate 内再次检查 Socket 未关闭及 Snapshot 对象仍是当前快照，防止同 Path Generation 的 Snapshot-only 更新发生在快照读取与 Beacon send 之间。
 - Socket 创建、Network bind、Beacon payload 编码、异常日志和 Socket close 均在 Gate 外；Gate 内只有一次 UDP send 和轻量状态检查。
 - 无 Path Owner 的旧兼容构造函数仍保留 ownerless 发送路径；生产 TrackingService 使用带 Owner 和 Dispatcher 的构造函数，不走兼容分支。
-- 本批代码和 CI 结果待提交后填写；仍需在真机上验证 Wi-Fi/热点切换期间 Beacon 旧快照不会越过退休边界。
+- Discovery Beacon Gate 批次提交 `70bfdb589b58bd04f03b1377f0b47959a3389b3e`：Push Run `46239178477`、PR Run `46239181748` 均 `completed/success`；Python、Windows Socket Binding、Android Build APK、APK 标记和上传全部成功。
+## 20. A4-3 代码实施完成复核（2026-11-29）
+
+### 20.1 完成范围
+
+- A4-3a：Socket → Lease 使用对象身份索引，查找 O(1)；索引与按路径 Lease 映射在同一同步边界内更新。`resourceLeaseId` 区分同一 Path Generation 下的具体资源替换。挑战 Nonce、ACK 目标去重和 Fragment 续发合并均绑定具体资源 Lease。
+- A4-3b：主/次 Chat Listener 在 Lease 发布后各捕获一次不可变 `LanChatDispatchContext`，接收循环直接传播；普通 UDP 数据包不逐包查 Runtime/Registry。异步任务不按当前全局状态重新猜测路径。
+- A4-3c：peer.hello/peer.ack、Chat ACK、Fragment ACK、Fragment 接收、ACK 宽限重试和 Fragment 窗口续发均传播原始 Context；任务排队、执行、持久化边界和每次续发前复核。跨 Path/Lease 的 Fragment 工作不会被合并。
+- A4-3d Chat：`TrackingService` 的全部 `sendLanUdpPacket()` 调用必须携带 Context，唯一的 Chat UDP `socket.send(packet)` 位于 Service Read + Path Read Gate 内。Gate 内复核 Service Epoch、PathVersion、ResourceOwner 和具体 Lease。
+- A4-3d Discovery：携带 Path Owner 的 `LanTransferDiscovery` 必须注入 `BeaconDispatcher`；生产发送通过相同 Service + Path Gate，Gate 内同时复核 ResourceOwner、Socket 和当前不可变 PathSnapshot。Snapshot-only 更新与 Beacon send 被 Path Gate 排序。
+
+### 20.2 边界与不变量复核
+
+- Gate 内不执行 SQLite、JSON 编码、ACK 等待、分片窗口调度、线程调度、文件操作、Socket bind/close 或线程 join；只执行一次 UDP send 和轻量状态复核。
+- Chat 协议帧、消息 ID、Outbox 预算、ACK 语义、分片窗口大小、重试预算和持久化顺序均未改变。
+- `TrackingService` 仍是唯一核心 Service 入口/组合根；本批只增加小型 Context、Lease 索引和 Discovery Dispatcher 接口，没有引入并列总控 Service，也没有让新模块反向依赖 `TrackingService`。其未来结构性重构约束继续有效。
+- 当前生产 Discovery 创建路径使用带 Path Owner 和 Dispatcher 的构造函数；无 Owner 的旧兼容构造函数保留 ownerless 发送分支，但不得用于生产 Path-owned Discovery。
+
+### 20.3 最终 CI 与未完成验收
+
+- A4-3a 初始索引提交：Push Run `46236120220`、PR Run `46236124334` 均成功。
+- A4-3b/3c 及索引实际消费：Push Run `46237959947`、PR Run `46237964066` 均成功。
+- A4-3d Chat UDP Gate：Push Run `46238732778` 的 Python/Windows 检查成功，Push 工作流按配置跳过 Android Build；PR Run `46238736283` 的 Python、Windows、Android Build APK、APK 标记和上传全部成功。
+- A4-3d Discovery Beacon Gate：Push Run `46239178477`、PR Run `46239181748` 均成功，Python、Windows、Android Build APK、APK 标记和上传全部成功。
+- 自动化 CI 成功不等于真机验收完成。仍需两台 Android 设备覆盖：STA ↔ 热点/AP 切换、同地址快照更新、路径消失/重现、旧 Listener/旧 Beacon/旧 Fragment 任务失效、发现/配对/双向文件传输、断网恢复与重复 ACK/重试。
+- 后续应先完成上述真机验收，再决定进入下一阶段；不得把 CI 通过表述为真实网络环境已验证。
