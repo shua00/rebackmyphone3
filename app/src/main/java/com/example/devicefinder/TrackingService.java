@@ -192,6 +192,9 @@ public class TrackingService extends Service implements LocationListener {
     private volatile Network lanChatBoundWifiNetwork;
     // Event-driven immutable path plan; it creates no sockets, workers, timers, or probes.
     private volatile LanChatListenerPathPlan lanChatListenerPathPlan;
+    // Last complete plan is retained across transient/incomplete snapshots so only a later
+    // complete plan can prove that a previously known logical path disappeared.
+    private volatile LanChatListenerPathPlan lastValidLanChatListenerPathPlan;
     private AlarmManager alarmManager;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -2826,7 +2829,7 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
         try {
-            LanChatListenerPathPlan previousPlan = lanChatListenerPathPlan;
+            LanChatListenerPathPlan previousPlan = lastValidLanChatListenerPathPlan;
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
             // Keep the path plan's primary identical to the Wi-Fi Network selected by
             // the existing primary listener binder; other validated paths become secondary.
@@ -2843,6 +2846,7 @@ public class TrackingService extends Service implements LocationListener {
                 retireLanChatPathVersion(activePrimary.pathVersion);
             }
             lanChatListenerPathPlan = plan;
+            lastValidLanChatListenerPathPlan = plan;
             if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(plan)) {
                 requestRescueListenerRestart(activePrimaryPathMissing
                         ? "primary-path-identity-retired: " + reason
