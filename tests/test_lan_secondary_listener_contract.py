@@ -200,6 +200,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void refreshLanChatListenerPathPlan(",
             "private boolean needsLocalPrimaryListenerRebind(",
         )
+        self.assertIn("synchronized (lanPathReconcileLock)", refresh)
         self.assertIn("lanPathLifecycle.reconcileCompletePlan(paths.paths())", refresh)
         self.assertIn("lifecycleUpdate.retiredVersions", refresh)
         self.assertIn("revokeRetiredLanPathOwners(lifecycleUpdate.retiredVersions)", refresh)

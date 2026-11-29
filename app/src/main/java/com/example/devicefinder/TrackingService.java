@@ -416,6 +416,8 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.atomic.AtomicLong(0L);
     // The independent lifecycle owns the complete path plan and all Path Generations.
     private final LanPathLifecycle lanPathLifecycle = new LanPathLifecycle(serviceInstanceId);
+    // Serialize system snapshot reads with lifecycle publication; startup and callbacks may race.
+    private final Object lanPathReconcileLock = new Object();
     // 仅缓存经本机 challenge/response 验证的 LAN peer；网络变化时必须清空。
     private final java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> verifiedChatPeers =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -2746,16 +2748,6 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    private static boolean planContainsPathIdentity(LanChatListenerPathPlan plan,
-            LanPathIdentity identity) {
-        if (plan == null || identity == null) return false;
-        if (identity.equals(plan.primary().identity())) return true;
-        for (LanNetworkPath path : plan.secondary()) {
-            if (path != null && identity.equals(path.identity())) return true;
-        }
-        return false;
-    }
-
     /**
      * Wi-Fi can carry local P2P even when cellular remains the default route.
      * Rebind the UDP listener whenever the actual Wi-Fi LAN path changes.
@@ -2803,6 +2795,7 @@ public class TrackingService extends Service implements LocationListener {
      * Only explicit LOCAL_INTERFACE_CANDIDATE secondary paths may start a separate listener.
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
+        synchronized (lanPathReconcileLock) {
         try {
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
             Network preferredWifiNetwork = selectWifiLanNetwork(cm);
@@ -2835,9 +2828,10 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.logD("CHAT", "LAN chat path plan unavailable reason=" + reason
                     + " error=" + unavailable.getClass().getSimpleName());
         }
+        }
     }
 
-    /** Rebind an AP-only primary when its exact local address changes or disappears. */
+    /** Rebind an AP-only primary when its exact local address changes or disappears. 
     private boolean needsLocalPrimaryListenerRebind(LanChatListenerPathPlan plan) {
         if (!"NO_WIFI".equals(wifiLanFingerprint)) return false;
         LanChatListenerInstance active = activeLanChatListenerInstance;
