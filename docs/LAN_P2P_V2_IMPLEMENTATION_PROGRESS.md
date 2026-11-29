@@ -8,8 +8,9 @@
 
 - 仓库：`shua00/rebackmyphone3`
 - 分支：`feature/lan-p2p-v2-only`
-- 当前已核实 HEAD：`7f38d758f0b550f6a19505388ea515508f4e2bcc`（本次有界锁表修正提交前）
-- HEAD 提交说明：`Correct owner-aware listener source assertion`
+- 最近一次已通过完整 CI 的代码基线：`686262b256f21a877e6e004505b43123d23562a0`
+- 代码提交说明：`Fix retired discovery cleanup collection`
+- 本文档提交本身可能使分支 HEAD 再前进一步；恢复工作时仍须实时读取分支 HEAD。
 - A4-1b PR CI：Run `46226240982`，最终结论 `success`。Android Build APK、Python 验证、Windows Socket Binding、Android 变更检测全部成功。
 - A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
 - A4-1a CI：Push Run `46225698407`、PR Run `46225701567` 均成功，所有任务通过。
@@ -44,7 +45,7 @@ B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、
 | A4-0 | `LanDispatchGate` 基础实现和确定性并发测试 | 已完成 |
 | A4-1a | Chat Listener Instance、Runtime Lease、Registry Listener 共享稳定 ResourceOwner | 已完成；Push/PR CI 均通过 |
 | A4-1b | 在 TrackingService 中接入主/次 Chat Listener 的 Owner 创建、注册、替换和撤销 | 已完成；最终 HEAD 的 PR CI 全部通过 |
-| A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 生产接线已通过 CI；正在补齐 Gate 锁表硬上限与线性清理扫描 |
+| A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 已完成；多路径事务、生产 Path Plan、Service 销毁、硬上限均通过 Push/PR CI |
 | A4-3 | 所有生产 UDP 发送通过 Service + Path 读授权；证明不存在绕过入口 | 待实施 |
 | A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | 待实施 |
 | A4-5 | Ingress、目标绑定、ACK、分片路径和兼容 API 回归审查 | 待实施 |
@@ -277,3 +278,77 @@ A4-2 完成后，不直接零散迁移发送调用。先对 A4-3/A4-4 做一次�
 
 
 - 锁表硬上限修正的首轮 CI（Push Run `46228515604`、PR Run `46228519343`）在 Android Java 编译阶段失败：线性清理扫描重构漏声明 `discoveryToClose` 列表。Python 与 Windows 验证通过；本轮编译失败已定位，补回声明后必须重新验证。
+
+
+### A4-2 最终 CI 结果与错误修复记录（2026-11-29）
+
+- A4-2a 多路径 Gate 原语与并发测试：Push Run `46227649452`、PR Run `46227653369` 均通过。
+- A4-2b 生产接线首轮 Python 契约测试失败：Push Run `46227970321`、PR Run `46227974614`。失败是旧测试仍依赖旧方法名和旧局部变量；更新测试以检查 Gate 内撤销、Gate 外清理后，PR Run `46228157812` 全部通过。
+- 随后的 Gate 锁表硬上限/线性清理优化曾在 Java 编译阶段失败：Push Run `46228515604`、PR Run `46228519343`。原因是清理重构漏声明 `discoveryToClose`；已在 `686262b256f21a877e6e004505b43123d23562a0` 修复。
+- 最终 Push Run `46228714358`、PR Run `46228718674` 均成功。任务包括 Python、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK 和 Release APK。
+- 最终 Android 日志确认执行了 `gradle testDebugUnitTest assembleDebug`，且 `testDebugUnitTest`、Debug/Release 构建均成功。
+- `LanDispatchGate` 的 Path Lock 表现在显式限制为 `LanPathGenerationRegistry.MAX_TRACKED_PATHS`；批量创建锁时先整体检查容量，避免超限输入造成部分锁表增长。正常已存在路径的 Dispatch 仍先走 ConcurrentHashMap 快速查找，不经过首次创建监视器。
+- 退休路径 Owner 撤销和资源摘除扫描改为以退休 PathVersion 集合做单次线性扫描；Transfer 资源的 Socket/Listener/Discovery/Pairing Host 关闭仍在 Gate 和资源映射锁之外执行。
+
+## 10. A4-3/A4-4 只读端到端审查结论
+
+### 10.1 发送入口覆盖情况
+
+- 在 `TrackingService` 内，所有 Chat/Peer/ACK/Fragment UDP 发送都经过统一的 `sendLanUdpPacket()`；当前共 13 个调用点。
+- 唯一的 `DatagramSocket.send(packet)` 位于 `sendLanUdpPacket()` 内，没有发现 TrackingService 中绕过该入口的 Chat UDP 发送。
+- 当前 `sendLanUdpPacket()` 只检查 Socket 非空/未关闭，然后直接发送；尚未检查 Service Gate、PathVersion、ResourceOwner 或准确 Runtime Lease。
+- 发送类型覆盖：Secondary Peer HELLO、Peer HELLO/Beacon、Chat 广播和广播分片、已验证路由单播、单监听器缓存路由单播、单播分片/完成探测、Peer ACK、Fragment ACK 窗口、Chat ACK 和 Fragment ACK。
+
+### 10.2 当前可用的路径授权上下文
+
+- Secondary HELLO 调用点同时持有 Listener Instance、Runtime Lease 和 Path Snapshot，可直接使用该资源的准确 Owner。
+- 主 Listener 的发现、广播、Beacon 和定向 Challenge 调用点持有 Socket 与 Socket Generation；当前异步任务通过 Socket/Generation 复核当前性。
+- 固定接收方单播可使用 `LanChatPathRegistry.RouteBinding`；它绑定具体 Registry Listener、Socket、PathVersion 和 Owner。缓存 Endpoint 兼容路径只允许单 Listener 且有持久化验证路由。
+- Peer ACK 与 Fragment Window 任务会捕获 Ingress Path、Socket 和 Generation。
+- `PendingLanChatAckTarget` 保存 Path Fingerprint、Socket 和 Generation，但没有直接保存 Owner/Lease。
+- `processAuthenticatedLanChatFragment()` 的异步入口目前只传 Socket，没有传 Ingress Path/Generation/Owner；任务排队后若 Listener 被替换，仍可能继续持久化分片并尝试发送 Fragment ACK/最终 ACK。这是必须修复的异步上下文缺口，不能只依赖 Socket 关闭。
+
+### 10.3 A4-3 发送门禁的必要设计
+
+- 不得在每次发送时遍历全部 Listener/Lease 快照寻找 Socket 对应路径；普通单路径快路径必须保持 O(1)。
+- 建议在 `LanChatListenerRuntime` 增加有界的 Socket → Lease 索引。注册/替换/移除时同步维护；索引容量受同一 Path Identity 上限约束。
+- 发送任务应携带创建时捕获的准确 Lease（或等价不可变 Dispatch Context），不能只凭 Socket 重新查找“当前 Lease”，否则同一 Socket 被重新注册时，旧异步任务可能错误地借用新 Owner。
+- Path-scoped 发送在 `LanDispatchGate.dispatch()` 的 Service Read + Path Read 临界区内，复核准确 Lease/Owner/PathVersion/Socket，并完成一次 `socket.send()`。Lease 校验顺序遵守 Service → Path → Runtime → Registry 的固定锁序。
+- Path-less 旧兼容 Listener 没有 Path Identity，不能伪造 PathVersion/Owner。若继续支持，只能使用显式的 Service-only Gate 分支，并以准确的旧 Listener Instance/Generation 校验；不得把该分支用于正常 Path-scoped v2 发送。
+- 异步接收任务（尤其 Fragment 处理）必须传递准确 Ingress Lease/Generation，并在持久化前、ACK 发送前复核；旧任务不得在 Listener 替换后继续修改账本或发送 ACK。
+
+### 10.4 A4-4 资源替换与撤销缺口
+
+以下路径仍会在 Gate 外撤销 Owner、移除 Lease 或关闭资源，必须逐一接入对应 Path Write 后才能启用生产发送 Gate：
+
+- 主 Listener 重启：`requestRescueListenerRestart()` 及主 Listener receive-loop finally/启动失败清理。
+- Secondary Listener 停止、异常退出、Socket 重绑、线程启动失败：`stopSecondaryLanChatListener()`、worker finally、attach/start 失败分支。
+- Transfer TCP Listener、Pairing Control Host、Discovery 的刷新和停止路径。
+- Snapshot-only 更新：Path Generation 必须保持不变；若具体资源需要替换，先在 Path Write 内撤销旧 Owner/摘除旧资源，再在锁外关闭；新资源创建后，重新取得 Path Write，确认 Service/PathVersion 仍有效后才发布。若资源无需替换（例如 Discovery 仅更新可安全原位更新的 Snapshot），则保留 Owner，并确保内部更新与发送不会读到混合状态。
+- Service 销毁已通过 Service Write Gate 关闭并撤销当前 Owner；物理清理在 Gate 之外。
+
+Transfer 当前的特殊风险：
+
+- `refreshLanTransferTcpListener()`、`refreshLanTransferPairingControlHost()`、`refreshLanTransferDiscovery()` 目前会在持有 `lanTransferListenerLock` 时关闭旧资源、创建/启动新资源并写入映射。
+- 不得在已经持有 `lanTransferListenerLock` 时再取得 Path Write，否则会违反 Gate → Transfer Map 的锁序并产生死锁风险。
+- 应改为两阶段/三阶段：Path Write 内撤销旧 Owner 并从映射摘除；Gate 与映射锁释放后关闭旧资源、创建并启动新资源；再次取得 Path Write，复核 Service Epoch、PathVersion 和目标 Identity 后发布新资源；发布失败则在锁外关闭新资源。
+- `stopLanTransferTcpListener()`、`stopLanTransferPairingControlHost()`、`stopLanTransferDiscovery()` 的批量停止路径也必须遵守相同锁序和锁外物理清理规则。
+
+### 10.5 A4-3/A4-4 实施顺序
+
+1. A4-4a：先将主/次 Chat Listener 的所有替换、停止、异常退出和启动失败路径接入 Path Write；Owner 撤销先于 Socket 关闭。
+2. A4-4b：将 Transfer TCP/Pairing/Discovery 的替换与停止改为 Gate 内撤销/摘除、Gate 外物理清理、Gate 内复核发布；Snapshot-only 变化不推进 Path Generation。
+3. A4-3a：为 Runtime 增加有界 Socket → Lease 索引和准确 Lease 获取/移除测试。
+4. A4-3b：为异步发送/接收任务传递准确 Lease/Ingress Context，补齐 Fragment 处理的路径代际复核。
+5. A4-3c：最后将 `sendLanUdpPacket()` 改为 Gate 授权的统一发送出口，并显式处理 Path-less legacy Service-only 分支。
+6. 对发送、撤销、替换、Service 销毁做并发回归，证明不存在“发送已授权但 Owner 已撤销”或“旧异步任务借用新 Owner”的窗口。
+
+A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Gate，却让 Listener/Transfer 资源替换继续在 Gate 外撤销 Owner。
+
+## 11. 当前准确接续点（2026-11-29）
+
+- 最近一次已通过完整 CI 的代码基线：`686262b256f21a877e6e004505b43123d23562a0`。
+- A4-1a、A4-1b、A4-2a、A4-2b 均已完成代码实现和 CI 验证。
+- A4-2 最终 Push Run `46228714358`、PR Run `46228718674` 全部成功，包括 Android 单元测试和 Debug/Release 构建。
+- 下一步不是立即修改 `sendLanUdpPacket()`，而是按 §10.5 先实施 A4-4a 的 Chat Listener Owner 撤销接线，再实施 Transfer 资源两阶段替换，之后才启用 A4-3 发送 Gate。
+- 当前尚未进行真机验收；CI 通过不能表述为双机互通、热点切换或异常恢复验收通过。
