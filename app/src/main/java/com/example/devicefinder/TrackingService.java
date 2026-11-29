@@ -7770,11 +7770,13 @@ public class TrackingService extends Service implements LocationListener {
                                         routeBinding.route.pathFingerprint, routeBinding.route.listenerGeneration);
                         if (peerDispatchContext == null || peer == null || !isCurrentLanChatTargetBinding(
                                 routeBinding, socket, socketGeneration, peerId, peer)) continue;
+                        // Keep the immutable payload references in the catch scope so a failed
+                        // primary dispatch can use the exact same message bytes on a verified path.
+                        byte[] peerData = preparedPeerPackets.get(peerId);
+                        java.util.List<byte[]> peerFragments = preparedPeerFragmentPackets.get(peerId);
                         try {
                             // Resolve the immutable packet before charging the durable send budget.
                             // A missing prebuilt frame is a local preparation failure, not a UDP attempt.
-                            byte[] peerData = preparedPeerPackets.get(peerId);
-                            java.util.List<byte[]> peerFragments = preparedPeerFragmentPackets.get(peerId);
                             if (peerData == null) {
                                 if (peerFragments == null || peerFragments.isEmpty()) {
                                     FileLogger.log(this, "CHAT", "⚠️ P2P 缺少预编码目标数据包，保留发送预算 peer="
@@ -7899,18 +7901,29 @@ public class TrackingService extends Service implements LocationListener {
                                 }
                             }
                         } catch (Exception e) {
-                            final String sendError = e.getClass().getSimpleName();
-                            final LanChatStore errorStore = store;
-                            try {
-                                lanChatPeerExecutor.execute(() -> {
-                                    if (errorStore != null) {
-                                        errorStore.recordTargetSendError(messageId, peerId, sendError);
-                                    }
-                                });
-                            } catch (java.util.concurrent.RejectedExecutionException ignored) {
-                                // Attempt count and exact endpoint were already committed pre-send.
+                            boolean fallbackDispatched = false;
+                            if (routeBinding != null && peerData != null || routeBinding != null
+                                    && peerFragments != null && !peerFragments.isEmpty()) {
+                                fallbackDispatched = tryLanChatFallbackDispatch(
+                                        messageId, peerId, routeBinding, peerData, peerFragments, store);
                             }
-                            FileLogger.log(this, "CHAT", "⚠️ P2P 单播失败: " + e.getMessage());
+                            if (!fallbackDispatched) {
+                                final String sendError = e.getClass().getSimpleName();
+                                final LanChatStore errorStore = store;
+                                try {
+                                    lanChatPeerExecutor.execute(() -> {
+                                        if (errorStore != null) {
+                                            errorStore.recordTargetSendError(messageId, peerId, sendError);
+                                        }
+                                    });
+                                } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                                    // Attempt count and exact endpoint were already committed pre-send.
+                                }
+                                FileLogger.log(this, "CHAT", "⚠️ P2P 单播失败: " + e.getMessage());
+                            } else {
+                                FileLogger.log(this, "CHAT", "P2P 主路径发送失败，备用已验证路径已接管 peer="
+                                        + peerId + " message=" + messageId);
+                            }
                         }
                     }
 
@@ -8034,6 +8047,99 @@ public class TrackingService extends Service implements LocationListener {
             // completed; this prevents an early timer from bypassing the intended 10s tier.
             requestLanChatRetryPlan();
         }
+    }
+
+    /**
+     * Try at most two independently authenticated path bindings after a primary UDP send
+     * failure. This is an immediate same-message recovery, not a new Outbox retry: the
+     * existing per-peer durable attempt budget is charged once per distinct endpoint.
+     */
+    private boolean tryLanChatFallbackDispatch(String messageId, String peerId,
+            LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
+            java.util.List<byte[]> peerFragments, LanChatStore store) {
+        if (serviceDestroyed || store == null || primaryBinding == null
+                || lanChatListenerRuntime.listenerCount() <= 1) return false;
+        long now = android.os.SystemClock.elapsedRealtime();
+        java.util.List<LanChatPathRegistry.RouteBinding> fallbacks =
+                LanAdaptiveRouteSelector.selectFallbackBindings(
+                        lanChatPathRegistry, peerId, primaryBinding,
+                        rescueSocketPathFingerprint, now,
+                        LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES);
+        for (LanChatPathRegistry.RouteBinding fallback : fallbacks) {
+            if (fallback == null || !fallback.isCurrentAndUsable()
+                    || !lanChatPathRegistry.isCurrentBinding(fallback)) continue;
+            java.net.InetSocketAddress endpoint = fallback.route.endpoint;
+            if (endpoint == null || endpoint.getAddress() == null
+                    || !isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
+                            lanSocketGeneration.get(), peerId, endpoint)) continue;
+            LanChatDispatchContext context = LanChatDispatchContext.capture(
+                    lanChatListenerRuntime, fallback.listener.socket,
+                    fallback.route.pathFingerprint, fallback.route.listenerGeneration);
+            if (context == null || !context.isCurrent()) continue;
+            String endpointKey = endpoint.getAddress().getHostAddress() + ":" + endpoint.getPort();
+            if (!store.markAttempt(messageId, peerId, endpointKey, "primary-path-failed")) {
+                // The endpoint may already have been tried in this retry tier or the
+                // durable retry budget may have been exhausted; do not bypass that gate.
+                continue;
+            }
+            boolean dispatched = false;
+            try {
+                if (peerData != null) {
+                    DatagramPacket packet = new DatagramPacket(peerData, peerData.length,
+                            endpoint.getAddress(), endpoint.getPort());
+                    if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
+                            lanSocketGeneration.get(), peerId, endpoint)) continue;
+                    sendLanUdpPacket(context, packet, "CHAT_UNICAST_FALLBACK");
+                    dispatched = true;
+                } else {
+                    if (peerFragments == null || peerFragments.isEmpty()
+                            || !store.initializeTargetFragmentProgress(
+                                    messageId, peerId, peerFragments.size())) continue;
+                    String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
+                    if (bitmap == null || bitmap.length() != peerFragments.size()) continue;
+                    int firstMissing = -1;
+                    for (int i = 0; i < bitmap.length(); i++) {
+                        if (bitmap.charAt(i) == '0') { firstMissing = i; break; }
+                    }
+                    int windowStart = firstMissing >= 0 ? (firstMissing / 8) * 8
+                            : peerFragments.size() - 1;
+                    int windowEnd = Math.min(peerFragments.size(), windowStart + 8);
+                    for (int i = windowStart; i < windowEnd; i++) {
+                        if (bitmap.charAt(i) == '1') continue;
+                        if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
+                                lanSocketGeneration.get(), peerId, endpoint)) break;
+                        byte[] bytes = peerFragments.get(i);
+                        sendLanUdpPacket(context, new DatagramPacket(bytes, bytes.length,
+                                endpoint.getAddress(), endpoint.getPort()),
+                                "CHAT_FRAGMENT_UNICAST_FALLBACK");
+                        dispatched = true;
+                    }
+                    if (!dispatched && firstMissing < 0) {
+                        byte[] bytes = peerFragments.get(peerFragments.size() - 1);
+                        sendLanUdpPacket(context, new DatagramPacket(bytes, bytes.length,
+                                endpoint.getAddress(), endpoint.getPort()),
+                                "CHAT_FRAGMENT_COMPLETION_FALLBACK");
+                        dispatched = true;
+                    }
+                }
+                if (dispatched) {
+                    boolean persisted = store.recordSuccessfulSendEndpoint(
+                            messageId, peerId, endpointKey);
+                    if (!persisted) {
+                        FileLogger.log(this, "CHAT", "P2P fallback sent but endpoint evidence persistence failed peer="
+                                + peerId + " message=" + messageId);
+                    }
+                    return true;
+                }
+            } catch (Exception failure) {
+                FileLogger.logD("CHAT", "P2P fallback endpoint failed peer=" + peerId
+                        + " path=" + fallback.route.pathFingerprint
+                        + " error=" + failure.getClass().getSimpleName());
+                store.recordTargetSendError(messageId, peerId,
+                        "fallback-" + failure.getClass().getSimpleName());
+            }
+        }
+        return false;
     }
 
     /**
