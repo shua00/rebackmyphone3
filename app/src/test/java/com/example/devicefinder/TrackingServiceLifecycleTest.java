@@ -32,6 +32,22 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void recoveredCompletePathPlanUpgradesLegacyPrimaryListenerOwnership() {
+        LanChatListenerInstance legacy =
+                new LanChatListenerInstance("wifi:legacy-primary", 1L);
+        assertTrue(TrackingService.requiresPathOwnedPrimaryListenerRestart(legacy, true));
+        assertFalse(TrackingService.requiresPathOwnedPrimaryListenerRestart(legacy, false));
+        assertFalse(TrackingService.requiresPathOwnedPrimaryListenerRestart(null, true));
+
+        LanPathIdentity identity = new LanPathIdentity(
+                LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE, null, "wlan0");
+        LanPathVersion version = new LanPathVersion("epoch-A", identity, 1L);
+        LanChatListenerInstance pathOwned =
+                new LanChatListenerInstance("LOCAL_INTERFACE_CANDIDATE|wlan0", version);
+        assertFalse(TrackingService.requiresPathOwnedPrimaryListenerRestart(pathOwned, true));
+    }
+
+    @Test
     public void destroyClosesIngressAndInterruptsOwnedWorkers() throws Exception {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
