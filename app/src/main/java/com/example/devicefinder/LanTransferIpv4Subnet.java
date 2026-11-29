@@ -19,6 +19,16 @@ public final class LanTransferIpv4Subnet {
         return (local[fullBytes] & mask) == (remote[fullBytes] & mask);
     }
 
+    /** True when two valid IPv4 CIDR ranges overlap or one contains the other. */
+    public static boolean overlaps(Inet4Address firstAddress, int firstPrefix,
+            Inet4Address secondAddress, int secondPrefix) {
+        if (firstAddress == null || secondAddress == null
+                || firstPrefix < 1 || firstPrefix > 32
+                || secondPrefix < 1 || secondPrefix > 32) return false;
+        return contains(firstAddress, firstPrefix, secondAddress)
+                || contains(secondAddress, secondPrefix, firstAddress);
+    }
+
     public static Inet4Address directedBroadcast(Inet4Address address, int prefixLength) {
         if (address == null || prefixLength < 1 || prefixLength > 30) return null;
         byte[] raw = address.getAddress();
