@@ -259,7 +259,17 @@ public final class LanChatListenerRuntime {
         return removed;
     }
 
+    /** Total listener resources across all roles. */
     public synchronized int listenerCount() {
         return leases.size();
+    }
+
+    /** Number of send-capable UNICAST path listeners; ingress-only roles are excluded. */
+    public synchronized int unicastListenerCount() {
+        int count = 0;
+        for (LanChatListenerKey key : leases.keySet()) {
+            if (key.role == LanChatListenerKey.Role.UNICAST) count++;
+        }
+        return count;
     }
 }
