@@ -358,7 +358,7 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
 
     def test_path_retirement_drops_only_bound_ack_and_recovery_survives_restarts(self):
         sim = reference_three_phone_topology()
-        sim.ack_delay_ms = 500
+        sim.ack_delay_ms = 5_000
         self.assertTrue(sim.send("note8", "zte", "path-bound-ack")[0])
         self.assertTrue(sim.send("note8", "r4x", "unrelated-ack")[0])
         sender = sim.nodes["note8"]
@@ -374,7 +374,7 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertEqual(sim.pending_acks[0][3], "unrelated-ack")
         sim.restart_node("note8")
         sim.restart_node("zte")
-        sim.advance_time(500)
+        sim.advance_time(5_000)
 
         sender = sim.nodes["note8"]
         self.assertIn("unrelated-ack", sender.acked)
@@ -386,6 +386,7 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         # Restore the endpoint, retry the same message ID, and receive a new ACK.
         sim.attach_path("zte", Path(
             "zte-sta", "192.168.1.8", "192.168.1.0/24", "router2"))
+        sim.ack_delay_ms = 500
         self.assertEqual(sim.recover_outbox("note8", "zte"), 0)
         self.assertEqual(len(sim.pending_acks), 1)
         self.assertIn("path-bound-ack", sim.nodes["zte"].duplicate_deliveries)
