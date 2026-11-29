@@ -31,10 +31,14 @@ def has_unique_broadcast_ingress_subnet(
             return False
     except (ValueError, TypeError):
         return False
+    found_candidate = False
     for other in other_paths:
         if other is None:
             return False
         if other.identity == candidate.identity:
+            if other != candidate:
+                return False
+            found_candidate = True
             continue
         try:
             other_network = ipaddress.ip_network(other.subnet, strict=False)
@@ -44,7 +48,7 @@ def has_unique_broadcast_ingress_subnet(
             return False
         if candidate_network.overlaps(other_network):
             return False
-    return True
+    return found_candidate
 
 
 @dataclass
