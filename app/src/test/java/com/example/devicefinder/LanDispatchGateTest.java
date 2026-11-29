@@ -145,4 +145,96 @@ public class LanDispatchGateTest {
         assertFalse(gate.dispatch(version, retiredOwner, lifecycle, () -> invoked.set(true)));
         assertFalse(invoked.get());
     }
+
+    @Test public void multiPathWriteExcludesEveryAffectedPathButLeavesOthersIndependent()
+            throws Exception {
+        LanNetworkPath a = path("wlan0", "192.168.50.2");
+        LanNetworkPath b = path("wlan1", "192.168.60.2");
+        LanNetworkPath c = path("wlan2", "192.168.70.2");
+        LanPathLifecycle lifecycle = new LanPathLifecycle("epoch-A");
+        LanPathLifecycle.Reconciliation initial = lifecycle.reconcileCompletePlan(
+                Arrays.asList(a, b, c));
+        LanPathVersion va = initial.current.versionFor(a.identity());
+        LanPathVersion vc = initial.current.versionFor(c.identity());
+        LanPathResourceOwner oa = new LanPathResourceOwner(va, lifecycle);
+        LanPathResourceOwner oc = new LanPathResourceOwner(vc, lifecycle);
+        LanDispatchGate gate = new LanDispatchGate("epoch-A");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch writerEntered = new CountDownLatch(1);
+        CountDownLatch releaseWriter = new CountDownLatch(1);
+        CountDownLatch affectedDispatchEntered = new CountDownLatch(1);
+        try {
+            Future<Boolean> writer = pool.submit(() -> gate.withPathWrites(
+                    Arrays.asList(b.identity(), a.identity(), a.identity()), () -> {
+                        writerEntered.countDown();
+                        try { await(releaseWriter); }
+                        catch (Exception e) { throw new AssertionError(e); }
+                    }));
+            await(writerEntered);
+
+            Future<Boolean> affected = pool.submit(() -> gate.dispatch(va, oa, lifecycle,
+                    affectedDispatchEntered::countDown));
+            assertFalse("a path in the write set must remain blocked",
+                    affectedDispatchEntered.await(150, TimeUnit.MILLISECONDS));
+
+            AtomicBoolean independentDispatched = new AtomicBoolean(false);
+            assertTrue(gate.dispatch(vc, oc, lifecycle,
+                    () -> independentDispatched.set(true)));
+            assertTrue("an unrelated path must remain dispatchable", independentDispatched.get());
+            assertEquals("duplicate identities must share one lock", 3,
+                    gate.trackedPathLockCountForTest());
+
+            releaseWriter.countDown();
+            assertTrue(writer.get(2, TimeUnit.SECONDS));
+            assertTrue(affected.get(2, TimeUnit.SECONDS));
+        } finally {
+            releaseWriter.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test public void reversedMultiPathInputsUseOneLockOrderAndDoNotDeadlock() throws Exception {
+        LanNetworkPath a = path("wlan0", "192.168.50.2");
+        LanNetworkPath b = path("wlan1", "192.168.60.2");
+        LanDispatchGate gate = new LanDispatchGate("epoch-A");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch firstEntered = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch secondEntered = new CountDownLatch(1);
+        try {
+            Future<Boolean> first = pool.submit(() -> gate.withPathWrites(
+                    Arrays.asList(a.identity(), b.identity()), () -> {
+                        firstEntered.countDown();
+                        try { await(releaseFirst); }
+                        catch (Exception e) { throw new AssertionError(e); }
+                    }));
+            await(firstEntered);
+            Future<Boolean> second = pool.submit(() -> gate.withPathWrites(
+                    Arrays.asList(b.identity(), a.identity()), secondEntered::countDown));
+            assertFalse("second writer must wait behind the same globally ordered lock set",
+                    secondEntered.await(150, TimeUnit.MILLISECONDS));
+            releaseFirst.countDown();
+            assertTrue(first.get(2, TimeUnit.SECONDS));
+            assertTrue(second.get(2, TimeUnit.SECONDS));
+            assertEquals(2, gate.trackedPathLockCountForTest());
+        } finally {
+            releaseFirst.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test public void closedServiceRejectsMultiPathMutationWithoutPartialPublication()
+            throws Exception {
+        LanNetworkPath a = path("wlan0", "192.168.50.2");
+        LanNetworkPath b = path("wlan1", "192.168.60.2");
+        LanDispatchGate gate = new LanDispatchGate("epoch-A");
+        gate.closeService(() -> { });
+        AtomicBoolean mutated = new AtomicBoolean(false);
+        assertFalse(gate.withPathWrites(Arrays.asList(a.identity(), b.identity()),
+                () -> mutated.set(true)));
+        assertFalse(mutated.get());
+    }
+
 }
