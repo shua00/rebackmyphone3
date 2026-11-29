@@ -128,3 +128,23 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 新增 Java 单测验证同路径同版本解析成功、返回 UNICAST Lease，以及 ingress Owner 退休后拒绝解析。
 
 本步只建立并验证 Context 解析边界；尚未修改 TrackingService 的 `peer.hello` 异步处理、receive-loop 角色捕获或启动 AP wildcard Socket。
+
+
+## 分批测试矩阵与执行记录
+
+| 批次 | 场景范围 | 当前状态 | 主要证据/后续 |
+|---|---|---|---|
+| T1 | 三机六个有向方向、广播域/单播独立、路径身份与局部退休 | 基础场景已覆盖 | 对应本文件“已覆盖场景”及 Python/Java 回归 |
+| T2 | 首次发现、已验证路由复用、租约过期重新发现、ACK 丢失与幂等补发 | 本轮扩展中 | `test_first_message_discovers_and_second_reuses_verified_route`、`test_verified_route_reuse_and_expiry_are_deterministic`、ACK 丢失用例 |
+| T3 | 双路由、广播域隔离、方向性 ACL、STA/AP 路径候选 | 部分覆盖 | 继续补充真实拓扑组合与路径切换矩阵 |
+| T4 | 断网、恢复、Outbox 补发、重复/延迟/乱序与预算边界 | 基础恢复已覆盖 | 后续补充故障时间线、预算和退避约束 |
+| T5 | Listener 双角色、并发替换、Owner 退休、Service Destroy 与组合故障 | 生产 Java 部分已覆盖，场景组合待补 | 不以仿真通过替代 Android 真机验收 |
+
+### T2：首次发现、路由复用与租约过期
+
+- 增加显式逻辑时钟推进 `advance_time(delta_ms)`，不使用真实 sleep，不依赖 CI 执行速度。
+- 新增 `test_verified_route_reuse_and_expiry_are_deterministic`：第一次发送按发现成本计时，第二次按已验证路由复用成本计时；推进到租约到期后，第三次必须重新发现并生成新的 route.verified 事件。
+- 该用例同时检查发现事件计数和时钟推进事件，避免只凭最终消息成功判断路径生命周期正确。
+- 本轮模型参数是逻辑时间成本，不代表真实设备毫秒性能；其用途是锁定相对行为和状态转换。
+- ACK 丢失、接收端持久化幂等及 Outbox 恢复已有独立测试；T2 组合回归仍需在后续批次继续增强。
+- 本批代码提交：`507134fc`（逻辑时钟）、`8706b84b`（租约到期回归用例）；最终验收以这两项变更之后的分支 HEAD CI 为准。
