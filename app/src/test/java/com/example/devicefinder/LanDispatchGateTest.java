@@ -81,7 +81,7 @@ public class LanDispatchGateTest {
         CountDownLatch releaseWriter = new CountDownLatch(1);
         CountDownLatch dispatchEntered = new CountDownLatch(1);
         try {
-            Future<?> writer = pool.submit(() -> gate.withServiceWrite(() -> {
+            Future<?> writer = pool.submit(() -> gate.closeService(() -> {
                 writerEntered.countDown();
                 try { await(releaseWriter); }
                 catch (Exception e) { throw new AssertionError(e); }
@@ -99,6 +99,18 @@ public class LanDispatchGateTest {
             pool.shutdownNow();
             assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS));
         }
+    }
+
+    @Test public void serviceClosePermanentlyRejectsLaterDispatches() throws Exception {
+        LanNetworkPath path = path("wlan0", "192.168.50.2");
+        LanPathLifecycle lifecycle = new LanPathLifecycle("epoch-A");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanDispatchGate gate = new LanDispatchGate("epoch-A");
+        gate.closeService(() -> { });
+        assertTrue(gate.isServiceClosed());
+        assertFalse(gate.dispatch(version, owner, lifecycle, () -> fail("must not dispatch")));
     }
 
     @Test public void dispatchRejectsWrongEpochRetiredPathAndRevokedOwner() throws Exception {
