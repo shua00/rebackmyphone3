@@ -8,6 +8,8 @@ import java.net.DatagramSocket;
  */
 public final class LanChatListenerInstance {
     public final String pathFingerprint;
+    public final LanChatListenerKey listenerKey;
+    public final LanChatListenerKey.Role role;
     /** @deprecated use pathVersion when the instance participates in path-scoped lifecycle. */
     @Deprecated public final long generation;
     /** Null only for legacy callers not yet migrated to the B0-A2 version contract. */
@@ -24,6 +26,8 @@ public final class LanChatListenerInstance {
     public LanChatListenerInstance(String pathFingerprint, long generation) {
         if (generation < 0L) throw new IllegalArgumentException("generation must be non-negative");
         this.pathFingerprint = pathFingerprint;
+        this.listenerKey = new LanChatListenerKey(pathFingerprint, LanChatListenerKey.Role.UNICAST);
+        this.role = LanChatListenerKey.Role.UNICAST;
         this.generation = generation;
         this.pathVersion = null;
         this.resourceOwner = null;
@@ -59,9 +63,28 @@ public final class LanChatListenerInstance {
         if (serviceGeneration < 0L)
             throw new IllegalArgumentException("service generation must be non-negative");
         this.pathFingerprint = pathFingerprint;
+        this.listenerKey = new LanChatListenerKey(pathFingerprint, LanChatListenerKey.Role.UNICAST);
+        this.role = LanChatListenerKey.Role.UNICAST;
         this.generation = serviceGeneration;
         if (resourceOwner != null && (!pathVersion.equals(resourceOwner.pathVersion()) || !resourceOwner.isActive()))
             throw new IllegalArgumentException("Resource owner must belong to the listener PathVersion");
+        this.pathVersion = pathVersion;
+        this.resourceOwner = resourceOwner;
+    }
+
+    /** Explicit role-aware constructor for independent listener workers on one path. */
+    public LanChatListenerInstance(String pathFingerprint, LanChatListenerKey.Role role,
+            LanPathVersion pathVersion, long serviceGeneration, LanPathResourceOwner resourceOwner) {
+        if (pathFingerprint == null || pathFingerprint.trim().isEmpty())
+            throw new IllegalArgumentException("path fingerprint is required");
+        if (pathVersion == null) throw new IllegalArgumentException("path version is required");
+        if (serviceGeneration < 0L) throw new IllegalArgumentException("service generation must be non-negative");
+        this.listenerKey = new LanChatListenerKey(pathFingerprint, role);
+        this.pathFingerprint = pathFingerprint;
+        this.role = role;
+        if (resourceOwner != null && (!pathVersion.equals(resourceOwner.pathVersion()) || !resourceOwner.isActive()))
+            throw new IllegalArgumentException("Resource owner must belong to the listener PathVersion");
+        this.generation = serviceGeneration;
         this.pathVersion = pathVersion;
         this.resourceOwner = resourceOwner;
     }
