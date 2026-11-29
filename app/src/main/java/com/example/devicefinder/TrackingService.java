@@ -420,6 +420,9 @@ public class TrackingService extends Service implements LocationListener {
     // Invalidates queued sends and listener startups whenever the Wi-Fi LAN path changes.
     private final java.util.concurrent.atomic.AtomicLong lanSocketGeneration =
             new java.util.concurrent.atomic.AtomicLong(0L);
+    // Path generations are independent within this existing Service Epoch.
+    private final LanPathGenerationRegistry lanPathGenerationRegistry =
+            new LanPathGenerationRegistry(serviceInstanceId);
     // 仅缓存经本机 challenge/response 验证的 LAN peer；网络变化时必须清空。
     private final java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> verifiedChatPeers =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -2832,17 +2835,19 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
         }
-        final long generation = lanSocketGeneration.get();
         for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
             if (instance == null || instance == activeLanChatListenerInstance) continue;
-            if (instance.generation != generation
-                    || !desired.containsKey(instance.pathFingerprint)) {
+            boolean current = instance.pathVersion != null
+                    ? lanPathGenerationRegistry.isCurrent(instance.pathVersion)
+                    : instance.generation == lanSocketGeneration.get();
+            if (!current || !desired.containsKey(instance.pathFingerprint)) {
                 stopSecondaryLanChatListener(instance);
             }
         }
         if (serviceDestroyed) return;
         for (LanNetworkPath path : desired.values()) {
-            startSecondaryLanChatListener(path, generation);
+            LanPathVersion version = lanPathGenerationRegistry.currentOrCreate(path.identity());
+            startSecondaryLanChatListener(path, version);
         }
     }
 
@@ -2853,6 +2858,12 @@ public class TrackingService extends Service implements LocationListener {
         // Otherwise a concurrent reconciliation can install a replacement while the old
         // socket is still bound and lose the restart to an avoidable bind conflict.
         instance.requestStop();
+        if (instance.pathVersion != null
+                && lanPathGenerationRegistry.isCurrent(instance.pathVersion)) {
+            // Invalidate this path before closing resources; a later reappearance gets
+            // the next generation without disturbing any other path.
+            lanPathGenerationRegistry.retire(instance.pathVersion.pathIdentity);
+        }
         DatagramSocket socket = instance.socket();
         if (socket != null && !socket.isClosed()) {
             try { socket.close(); } catch (Exception ignored) { }
@@ -2875,10 +2886,14 @@ public class TrackingService extends Service implements LocationListener {
             DatagramSocket socket, LanChatListenerRuntime.Lease lease) {
         return !serviceDestroyed && instance != null && socket != null
                 && !instance.isStopRequested() && !socket.isClosed()
-                && instance.generation == lanSocketGeneration.get()
+                && (instance.pathVersion != null
+                    ? lanPathGenerationRegistry.isCurrent(instance.pathVersion)
+                        && serviceInstanceId.equals(instance.pathVersion.serviceEpoch)
+                    : instance.generation == lanSocketGeneration.get())
                 && lanChatListenerRuntime.getInstance(instance.pathFingerprint) == instance
                 && lease != null && lease.socket == socket
                 && lease.generation == instance.generation
+                && (lease.pathVersion == null || lease.pathVersion.equals(instance.pathVersion))
                 && lanChatListenerRuntime.get(instance.pathFingerprint) == lease;
     }
 
@@ -2887,14 +2902,18 @@ public class TrackingService extends Service implements LocationListener {
      * (additional represented Wi-Fi Network or unrepresented AP candidate). Legacy management
      * UDP commands remain on the primary listener only.
      */
-    private void startSecondaryLanChatListener(final LanNetworkPath path, final long generation) {
-        if (path == null || serviceDestroyed
-                || generation != lanSocketGeneration.get()) return;
+    private void startSecondaryLanChatListener(final LanNetworkPath path,
+            final LanPathVersion pathVersion) {
+        if (path == null || pathVersion == null || serviceDestroyed
+                || !lanPathGenerationRegistry.isCurrent(pathVersion)
+                || !serviceInstanceId.equals(pathVersion.serviceEpoch)
+                || !path.identity().equals(pathVersion.pathIdentity)) return;
+        final long generation = pathVersion.pathGeneration;
         final String fingerprint = path.diagnosticFingerprint();
         if (fingerprint == null || fingerprint.isEmpty()
                 || lanChatListenerRuntime.getInstance(fingerprint) != null) return;
         final LanChatListenerInstance instance =
-                new LanChatListenerInstance(fingerprint, generation);
+                new LanChatListenerInstance(fingerprint, pathVersion);
         if (!lanChatListenerRuntime.installInstance(instance)) return;
 
         Thread worker = new Thread(() -> {
@@ -2914,12 +2933,12 @@ public class TrackingService extends Service implements LocationListener {
                 // add a periodic timeout wakeup to this secondary path.
                 synchronized (rescueLock) {
                     if (serviceDestroyed || instance.isStopRequested()
-                            || generation != lanSocketGeneration.get()
+                            || !lanPathGenerationRegistry.isCurrent(pathVersion)
                             || lanChatListenerRuntime.getInstance(fingerprint) != instance
                             || !isSecondaryPathStillPlanned(fingerprint)) {
                         throw new java.net.SocketException("Secondary LAN path became stale during bind");
                     }
-                    lease = lanChatListenerRuntime.register(fingerprint, socket, generation);
+                    lease = lanChatListenerRuntime.register(fingerprint, socket, pathVersion);
                 }
                 FileLogger.log(this, "CHAT", "Secondary LAN listener bound exact path="
                         + path.diagnosticFingerprint() + " port=8888");
@@ -2952,8 +2971,13 @@ public class TrackingService extends Service implements LocationListener {
                 lanChatListenerRuntime.removeInstance(instance);
                 // Retry only an unexpected failure of a path that is still secondary.
                 // Intentional topology handoff and Service teardown must stay quiet.
-                if (!instance.isStopRequested()) {
-                    scheduleSecondaryLanChatListenerRetry(path, fingerprint, generation);
+                if (!instance.isStopRequested()
+                        && lanPathGenerationRegistry.isCurrent(pathVersion)) {
+                    // Unexpected listener failure ends this incarnation. Reserve the next
+                    // generation before scheduling recovery so late work from this one is stale.
+                    LanPathVersion retryVersion =
+                            lanPathGenerationRegistry.retire(pathVersion.pathIdentity);
+                    scheduleSecondaryLanChatListenerRetry(path, fingerprint, retryVersion);
                 }
             }
         }, "LAN-UDP-Secondary-" + serviceInstanceId);
@@ -2961,7 +2985,7 @@ public class TrackingService extends Service implements LocationListener {
             lanChatListenerRuntime.removeInstance(instance);
             return;
         }
-        if (serviceDestroyed || generation != lanSocketGeneration.get()
+        if (serviceDestroyed || !lanPathGenerationRegistry.isCurrent(pathVersion)
                 || lanChatListenerRuntime.getInstance(fingerprint) != instance) {
             instance.requestStop();
             lanChatListenerRuntime.removeInstance(instance);
@@ -2981,11 +3005,13 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void scheduleSecondaryLanChatListenerRetry(
-            LanNetworkPath path, String fingerprint, long generation) {
-        if (path == null || fingerprint == null || serviceDestroyed
-                || generation != lanSocketGeneration.get()
+            LanNetworkPath path, String fingerprint, LanPathVersion pathVersion) {
+        if (path == null || fingerprint == null || pathVersion == null || serviceDestroyed
+                || !lanPathGenerationRegistry.isCurrent(pathVersion)
+                || !path.identity().equals(pathVersion.pathIdentity)
                 || !isSecondaryPathStillPlanned(fingerprint)
                 || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        final long generation = pathVersion.pathGeneration;
         java.util.concurrent.atomic.AtomicInteger attempts =
                 secondaryListenerRetryAttempts.computeIfAbsent(
                         fingerprint, ignored -> new java.util.concurrent.atomic.AtomicInteger());
@@ -2993,11 +3019,11 @@ public class TrackingService extends Service implements LocationListener {
         long retryDelayMs = (long) Math.min(
                 300_000L, 5_000L * Math.pow(3, Math.min(attempt - 1, 4)));
         scheduleLanChatTask("secondary-listener-retry-" + fingerprint, () -> {
-            if (!serviceDestroyed && generation == lanSocketGeneration.get()
+            if (!serviceDestroyed && lanPathGenerationRegistry.isCurrent(pathVersion)
                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                     && isSecondaryPathStillPlanned(fingerprint)
                     && lanChatListenerRuntime.getInstance(fingerprint) == null) {
-                startSecondaryLanChatListener(path, generation);
+                startSecondaryLanChatListener(path, pathVersion);
             }
         }, retryDelayMs);
     }
@@ -7817,6 +7843,9 @@ public class TrackingService extends Service implements LocationListener {
         LanChatPathRegistry.Listener listener = lanChatPathRegistry.getListener(path);
         return listener != null && listener.socket == socket
                 && listener.generation == generation
+                && (listener.pathVersion == null
+                    || (serviceInstanceId.equals(listener.pathVersion.serviceEpoch)
+                        && lanPathGenerationRegistry.isCurrent(listener.pathVersion)))
                 && path.equals(listener.pathFingerprint) && listener.isUsable();
     }
 
