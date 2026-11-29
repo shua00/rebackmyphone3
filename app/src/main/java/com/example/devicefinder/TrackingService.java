@@ -295,14 +295,16 @@ public class TrackingService extends Service implements LocationListener {
         final int port;
         final String pathFingerprint;
         final long generation;
+        final LanChatDispatchContext ingressContext;
 
         PendingLanChatAckTarget(DatagramSocket socket, java.net.InetAddress address, int port,
-                String pathFingerprint, long generation) {
+                String pathFingerprint, long generation, LanChatDispatchContext ingressContext) {
             this.socket = socket;
             this.address = address;
             this.port = port;
             this.pathFingerprint = pathFingerprint;
             this.generation = generation;
+            this.ingressContext = ingressContext;
         }
     }
 
@@ -318,6 +320,10 @@ public class TrackingService extends Service implements LocationListener {
             for (PendingLanChatAckTarget existing : ackTargets) {
                 if (existing.socket == candidate.socket
                         && existing.generation == candidate.generation
+                        && (existing.ingressContext == null ? candidate.ingressContext == null
+                            : candidate.ingressContext != null
+                                && existing.ingressContext.lease.resourceLeaseId
+                                    == candidate.ingressContext.lease.resourceLeaseId)
                         && existing.port == candidate.port
                         && existing.address.equals(candidate.address)
                         && java.util.Objects.equals(existing.pathFingerprint, candidate.pathFingerprint)) {
@@ -3160,6 +3166,12 @@ public class TrackingService extends Service implements LocationListener {
                     throw new java.net.SocketException("Secondary LAN path became stale during bind");
                 }
                 lease = registered[0];
+                final LanChatDispatchContext secondaryIngressContext =
+                        LanChatDispatchContext.capture(lanChatListenerRuntime, socket,
+                                fingerprint, lease.generation);
+                if (secondaryIngressContext == null) {
+                    throw new java.net.SocketException("Secondary ingress Lease became stale after publication");
+                }
 
                 FileLogger.log(this, "CHAT", "Secondary LAN listener bound exact path="
                         + path.diagnosticFingerprint() + " port=8888");
@@ -3176,7 +3188,7 @@ public class TrackingService extends Service implements LocationListener {
                     long receivedAt = android.os.SystemClock.elapsedRealtime();
                     // Secondary ingress is intentionally authenticated P2P only. Do not run
                     // legacy FIND_ME_* commands twice when the same LAN broadcast reaches STA/AP.
-                    handleLanRealtimePacket(socket, packet, receivedAt, fingerprint, generation);
+                    handleLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext);
                 }
             } catch (Exception failure) {
                 if (!instance.isStopRequested() && !serviceDestroyed) {
@@ -8047,17 +8059,15 @@ public class TrackingService extends Service implements LocationListener {
 
     private boolean handleAuthenticatedLanPacket(DatagramSocket socket, DatagramPacket packet,
                                                    JSONObject envelope, long packetReceivedAtElapsedMs,
-                                                   String listenerPathFingerprint, long listenerGeneration) {
+                                                   LanChatDispatchContext ingressContext) {
         try {
             String type = envelope.optString("type", "");
             String senderId = envelope.optString("sender_peer_id", "");
             String serviceId = envelope.optString("service_id", "");
             long now = System.currentTimeMillis();
-            // Capture the exact Socket -> Lease binding once. Async continuations carry this immutable
-            // context and never re-resolve their path from mutable Service-wide listener state.
-            final LanChatDispatchContext ingressContext = listenerPathFingerprint == null ? null
-                    : LanChatDispatchContext.capture(lanChatListenerRuntime, socket,
-                            listenerPathFingerprint, listenerGeneration);
+            // The receive loop captures this immutable Lease context once per listener, not per packet.
+            final String listenerPathFingerprint = ingressContext == null ? null : ingressContext.pathFingerprint;
+            final long listenerGeneration = ingressContext == null ? -1L : ingressContext.listenerGeneration;
             final String ackIngressPath = ingressContext == null ? null : ingressContext.pathFingerprint;
             final long ackIngressGeneration = ingressContext == null ? -1L : ingressContext.listenerGeneration;
             if ("peer.hello".equals(type)) {
@@ -8346,9 +8356,10 @@ public class TrackingService extends Service implements LocationListener {
                         || messageId.isEmpty()
                         || !(targetId.equals("*") || targetId.equals(getUniqueDeviceId()))) return true;
                 String receiveKey = senderId + ":" + messageId;
+                if (listenerPathFingerprint != null && ingressContext == null) return true;
                 final PendingLanChatAckTarget ackTarget = new PendingLanChatAckTarget(
                         socket, packet.getAddress(), packet.getPort(),
-                        listenerPathFingerprint, listenerGeneration);
+                        listenerPathFingerprint, listenerGeneration, ingressContext);
                 final PendingLanChatReceive candidate = new PendingLanChatReceive();
                 PendingLanChatReceive receive = pendingLanChatV2Receives.putIfAbsent(
                         receiveKey, candidate);
@@ -8423,8 +8434,7 @@ public class TrackingService extends Service implements LocationListener {
         if (target == null || target.socket == null || target.socket.isClosed()
                 || target.address == null) return false;
         if (target.pathFingerprint != null && !target.pathFingerprint.isEmpty()
-                && !isCurrentLanChatIngress(target.pathFingerprint, target.socket,
-                        target.generation)) return false;
+                && (target.ingressContext == null || !target.ingressContext.isCurrent())) return false;
         return sendAuthenticatedChatAck(target.socket, target.address, target.port,
                 senderPeerId, messageId);
     }
@@ -8961,7 +8971,7 @@ public class TrackingService extends Service implements LocationListener {
 
     private boolean handleLanRealtimePacket(DatagramSocket socket, DatagramPacket packet,
                                               long packetReceivedAtElapsedMs,
-                                              String listenerPathFingerprint, long listenerGeneration) {
+                                              LanChatDispatchContext ingressContext) {
         try {
             byte[] data = packet == null ? null : packet.getData();
             int offset = packet == null ? 0 : packet.getOffset();
@@ -8972,7 +8982,7 @@ public class TrackingService extends Service implements LocationListener {
                     JSONObject envelope = LanP2pProtocol.decode(
                             data, offset, length, RESCUE_SECRET);
                     return handleAuthenticatedLanPacket(socket, packet, envelope,
-                            packetReceivedAtElapsedMs, listenerPathFingerprint, listenerGeneration);
+                            packetReceivedAtElapsedMs, ingressContext);
                 } catch (Exception invalid) {
                     FileLogger.logD("UDP", "invalid authenticated LAN JSON frame: "
                             + invalid.getClass().getSimpleName());
@@ -9430,6 +9440,12 @@ public class TrackingService extends Service implements LocationListener {
                 // 初次启动及网络切换重绑定后统一恢复待确认队列；此时 socket 已可用。
                 scheduleLanChatTask("listener-outbox-recovery", () -> retryPendingLanChatMessages(true), 1200L);
 
+                final LanChatDispatchContext primaryIngressContext = listenerPathFingerprint == null
+                        ? null : LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket,
+                                listenerPathFingerprint, listenerIngressGeneration);
+                if (listenerPathFingerprint != null && primaryIngressContext == null) {
+                    throw new java.net.SocketException("Primary ingress Lease became stale after publication");
+                }
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
 
@@ -9453,7 +9469,7 @@ public class TrackingService extends Service implements LocationListener {
                     // Parse authenticated v2 frames from the original datagram bytes before
                     // any legacy String decoding can replace malformed UTF-8 sequences.
                     if (handleLanRealtimePacket(rescueSocket, packet, udpReceiveElapsedMs,
-                            listenerPathFingerprint, listenerIngressGeneration)) {
+                            primaryIngressContext)) {
                         continue;
                     }
                     // The service can be destroyed while authenticated-frame dispatch is

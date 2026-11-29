@@ -548,7 +548,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 ### 17.1 设计与生产接线
 
 - 新增 `LanChatDispatchContext`，从 Socket → Lease 索引一次性捕获具体 Lease、Socket、Path Fingerprint、Listener Generation、PathVersion、ResourceOwner 和 Service Epoch。
-- Context 不会按当前全局状态重新解析所属路径；异步任务持有原始不可变对象，并通过 `isCurrent()` 对同一 Lease 对象做 O(1) 复核。
+- Context 在每个具体 Listener 完成 Socket → Lease 注册后捕获一次，随后由接收循环随数据包传递；普通 UDP 数据包不额外执行 Runtime/Registry 查找。异步任务持有原始不可变对象，并通过 `isCurrent()` 对同一 Lease 对象做 O(1) 复核。
 - `dispatch()` 仅允许携带完整 PathVersion/ResourceOwner 的上下文进入 Service + Path Gate；旧兼容 Lease 可以用于接收归属复核，但不能借此获得版本化发送授权。
 - Chat ACK、Fragment ACK 的 IO 任务、短暂路由宽限重试、Fragment 窗口续发均改为传播同一个 Context；Fragment 任务排队前、开始执行前及每次窗口发送前复核该 Context。
 - 不改变 ACK 来源验证、持久化顺序、分片窗口大小、重试预算或协议语义；Gate 内仍只允许最终单次非阻塞 UDP send。

@@ -37,11 +37,10 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean handleAuthenticatedLanPacket(",
             "private boolean isCurrentLanChatIngress(",
         )
-        self.assertIn("lanChatPathRegistry.getListener(listenerPathFingerprint)", method)
-        self.assertIn("ingressListener.socket == socket", method)
-        self.assertIn("ingressListener.generation == listenerGeneration", method)
-        self.assertIn("ingressListener.pathFingerprint.equals(listenerPathFingerprint)", method)
-        self.assertIn("ingressListener.isUsable()", method)
+        self.assertIn("ingressContext.pathFingerprint", method)
+        self.assertIn("ingressContext.listenerGeneration", method)
+        self.assertIn("LanChatDispatchContext ingressContext", method)
+        self.assertIn("verifiedIngressContext.isCurrent()", method)
         executable = "\n".join(
             line for line in method.splitlines()
             if not line.lstrip().startswith("//")
@@ -49,8 +48,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertNotIn("rescueSocketPathFingerprint", executable)
 
         self.assertIn("if (ackIngressPath == null || ackIngressGeneration < 0L) return true;", method)
-        self.assertIn("isCurrentLanChatIngress(verifiedPathFingerprint, socket,", method)
-        self.assertIn("verifiedListenerGeneration)) return;", method)
+        self.assertIn("verifiedIngressContext.isCurrent()", method), method)
 
     def test_async_chat_and_fragment_ack_keep_ingress_socket_and_epoch(self):
         method = self._method(
@@ -201,7 +199,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             peer_ack,
         )
         self.assertIn("verified route registry admission rejected:", peer_ack)
-        self.assertIn("verifiedListenerGeneration)) return;", peer_ack)
+        self.assertIn("verifiedIngressContext.isCurrent()", peer_ack)
         self.assertIn("store.markPeerRouteRegistryAdmitted(", peer_ack)
         self.assertLess(
             peer_ack.index("verified route registry admission rejected:"),
@@ -212,7 +210,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             peer_ack.index("verifiedChatPeers.put(senderId,"),
         )
         post_admission_guard = peer_ack.index(
-            "isCurrentLanChatIngress(verifiedPathFingerprint, socket,",
+            "verifiedIngressContext.isCurrent()",
             peer_ack.index("store.markPeerRouteRegistryAdmitted("),
         )
         self.assertLess(post_admission_guard, peer_ack.index("verifiedChatPeers.put(senderId,"))

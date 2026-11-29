@@ -133,10 +133,11 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("listenerPathFingerprint, listenerGeneration", realtime)
         self.assertIn("listenerPathFingerprint, long listenerGeneration", authenticated)
         self.assertIn("listenerPathFingerprint != null", authenticated)
-        self.assertIn("ingressListener.generation == listenerGeneration", authenticated)
-        self.assertIn("ingressListener.socket == socket", authenticated)
+        self.assertIn("LanChatDispatchContext ingressContext", authenticated)
+        self.assertIn("ingressContext.pathFingerprint", authenticated)
+        self.assertIn("ingressContext.listenerGeneration", authenticated)
         self.assertNotIn("? rescueSocketPathFingerprint : null", authenticated)
-        self.assertIn("isCurrentLanChatIngress(verifiedPathFingerprint, socket", authenticated)
+        self.assertIn("verifiedIngressContext.isCurrent()", authenticated)
 
     def test_chat_listener_runtime_keeps_single_path_fast_path_and_multi_path_isolation(self):
         root = Path(__file__).resolve().parents[1]
@@ -2830,10 +2831,11 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("db.setTransactionSuccessful()", promote)
         self.assertIn("lanChatControlExecutor.execute", handler)
         # peer.ack route registration must retain the exact receiving listener epoch.
-        self.assertIn('final boolean isAckFrame = "peer.ack".equals(type) || "chat.ack".equals(type)', service)
+        self.assertIn("LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket", service)
+        self.assertIn("LanChatDispatchContext.capture(lanChatListenerRuntime, socket", service)
         self.assertIn("final String verifiedPathFingerprint = ackIngressPath;", handler)
         self.assertIn("final long verifiedListenerGeneration = ackIngressGeneration;", handler)
-        self.assertIn("isCurrentLanChatIngress(verifiedPathFingerprint, socket,", handler)
+        self.assertIn("verifiedIngressContext.isCurrent()", handler)
         self.assertIn("long verifiedAt = android.os.SystemClock.elapsedRealtime();", handler)
         self.assertNotIn("long verifiedAt = System.currentTimeMillis()", handler)
         ingress_guard = extract_java_method(service, "private boolean isCurrentLanChatIngress(")
