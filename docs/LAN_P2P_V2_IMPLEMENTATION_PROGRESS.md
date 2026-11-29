@@ -521,7 +521,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 ### 15.3 当前状态与下一步
 
-- 本批代码已创建提交并等待 Push/PR CI 最终结果；CI 未通过前不得将本批标记完成。
-- A4-4b 的资源生命周期统一审查已完成；本次 TCP 会话补强通过 CI 后，转入 A4-3：Socket → Lease 有界索引、Ingress/Dispatch Context 准确传播、异步 Fragment 任务代际复核，最后再接入 Chat UDP `sendLanUdpPacket()`。
+- A4-4b4 代码提交：`3d0f02cf195604998a3af62046cbda021a24c36d`（会话 Owner 接线）及 `8b524656f94bc0bbb63ca8e9e5ea4fd5e13060bb`（帧边界时钟后再次复核）。最终 Push Run `46235431440` 与 PR Run `46235434908` 均为 `completed/success`；Android Build APK、Python、Windows Socket Binding 和 Android 变更检测全部成功。
+- A4-4b 的资源生命周期统一审查及 TCP 已接纳会话 Owner 补强均已完成代码与 CI 验证；下一步转入 A4-3：Socket → Lease 有界索引、Ingress/Dispatch Context 准确传播、异步 Fragment 任务代际复核，最后再接入 Chat UDP `sendLanUdpPacket()`。
 - 真机验收仍未完成：需覆盖 Wi-Fi/热点切换、路径退休/重现、双机发现/配对/传输及断网恢复。
 - `TrackingService` 仍是唯一核心 Service 入口和组合根；未来必须结构性重构。本批不增加并列总控 Service，不让新模块反向依赖 `TrackingService`。
