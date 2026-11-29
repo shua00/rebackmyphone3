@@ -120,7 +120,7 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
             service, "private void refreshLanTransferDiscovery(String reason)"
         )
         self.assertIn("lanDispatchGate.withPathWrite(identity", refresh)
-        self.assertIn("existing.updatePathSnapshot(path, path.snapshotFingerprint())", refresh)
+        self.assertIn("existing.updatePathSnapshot(path, fingerprint)", refresh)
         self.assertIn("existing.pathOwner().isActive()", refresh)
         self.assertIn("lanDispatchGate.withPathWrites(retire, detachRetired)", refresh)
         self.assertIn("old.pathOwner().revoke()", refresh)
@@ -146,7 +146,8 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         service = self.read("TrackingService.java")
         self.assertIn("refreshLanTransferDiscovery(reason);", service)
         self.assertIn("private void refreshLanTransferDiscovery(String reason)", service)
-        self.assertIn("LanTransferDiscovery discovery = new LanTransferDiscovery", service)
+        self.assertIn("LanTransferDiscovery discovery;", service)
+        self.assertIn("discovery = new LanTransferDiscovery", service)
         self.assertIn("private void stopLanTransferDiscovery()", service)
         discovery_stop = self.extract_java_method(service, "private void stopLanTransferDiscovery()")
         self.assertIn("lanDispatchGate.withPathWrites(identities, detach)", discovery_stop)
