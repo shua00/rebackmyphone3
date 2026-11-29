@@ -40,4 +40,15 @@ public class LanTransferIpv4SubnetTest {
                 ipv4("192.0.2.2")));
     }
 
+    @Test public void detectsEqualAndNestedCidrOverlap() throws Exception {
+        assertTrue(LanTransferIpv4Subnet.overlaps(ipv4("192.168.1.8"), 24,
+                ipv4("192.168.1.71"), 24));
+        assertTrue(LanTransferIpv4Subnet.overlaps(ipv4("192.168.1.8"), 24,
+                ipv4("192.168.0.1"), 16));
+        assertFalse(LanTransferIpv4Subnet.overlaps(ipv4("192.168.1.8"), 24,
+                ipv4("192.168.2.1"), 24));
+        assertFalse(LanTransferIpv4Subnet.overlaps(ipv4("192.168.1.8"), 0,
+                ipv4("192.168.1.71"), 24));
+    }
+
 }
