@@ -275,6 +275,19 @@ public class LanChatListenerRuntimeTest {
         }
     }
 
+    @Test public void primaryCompatibilityCounterDoesNotReplacePathGeneration() throws Exception {
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
+        LanPathVersion version = new LanPathGenerationRegistry("service-epoch-A")
+                .currentOrCreate(identity);
+        LanChatListenerInstance instance =
+                new LanChatListenerInstance("primary-path", version, 37L);
+        assertEquals(37L, instance.generation);
+        assertEquals(1L, instance.pathVersion.pathGeneration);
+        assertEquals("service-epoch-A", instance.pathVersion.serviceEpoch);
+    }
+
     @Test public void differentServiceEpochCannotReuseVersionedListenerLease() throws Exception {
         LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
