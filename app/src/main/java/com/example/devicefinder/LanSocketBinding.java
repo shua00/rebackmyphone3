@@ -62,6 +62,32 @@ public final class LanSocketBinding {
      * isolation, so it deliberately retains exact-address binding rather than opening a
      * wildcard listener that could consume another interface's traffic.
      */
+    /**
+     * Bind the separate receive-only wildcard socket for an unrepresented AP candidate.
+     * Caller must apply LanChatBroadcastIngressPolicy.acceptsSource() to every datagram and
+     * allow only the policy's peer.hello frame type. Never use for Android Network paths.
+     */
+    public static void bindDatagramApBroadcastIngressSocket(LanNetworkPath path,
+            DatagramSocket socket, int port,
+            java.util.List<LanNetworkPath> completeActivePaths) throws IOException {
+        if (socket == null) throw new IllegalArgumentException("Socket is required");
+        if (path == null) throw new IOException("AP candidate path is required");
+        if (port < 1 || port > 65535)
+            throw new IllegalArgumentException("Listener port is invalid");
+        if (socket.isClosed() || socket.isBound())
+            throw new IOException("Ingress socket must be open and unbound");
+        if (!LanChatBroadcastIngressPolicy.canOpenWildcardIngress(path, completeActivePaths))
+            throw new IOException("AP wildcard ingress is ambiguous or path snapshot is incomplete");
+
+        socket.setReuseAddress(true);
+        socket.setBroadcast(true);
+        socket.bind(new java.net.InetSocketAddress(port));
+        if (!socket.getLocalAddress().isAnyLocalAddress() || socket.getLocalPort() != port) {
+            try { socket.close(); } catch (Exception ignored) { }
+            throw new IOException("AP broadcast ingress did not retain wildcard bind");
+        }
+    }
+
     public static void bindDatagramBroadcastListenerSocket(LanNetworkPath path,
             DatagramSocket socket, int port) throws IOException {
         if (socket == null) throw new IllegalArgumentException("Socket is required");
