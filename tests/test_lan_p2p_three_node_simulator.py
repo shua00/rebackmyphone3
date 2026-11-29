@@ -237,6 +237,53 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertEqual(len(sim.pending_acks), 0)
         sim.assert_invariants()
 
+    def test_multiple_message_acks_deliver_by_due_time_not_enqueue_order(self):
+        sim = reference_three_phone_topology()
+        sim.ack_delay_ms = 500
+        self.assertTrue(sim.send("note8", "zte", "ack-slow-first")[0])
+        sim.ack_delay_ms = 100
+        self.assertTrue(sim.send("note8", "zte", "ack-fast-second")[0])
+
+        sender = sim.nodes["note8"]
+        self.assertIn("ack-slow-first", sender.outbox)
+        self.assertIn("ack-fast-second", sender.outbox)
+        sim.advance_time(500)
+
+        acked_order = [
+            event["id"] for event in sim.events
+            if event["event"] == "message.acked"
+            and event["id"] in ("ack-slow-first", "ack-fast-second")
+        ]
+        self.assertEqual(acked_order, ["ack-fast-second", "ack-slow-first"])
+        self.assertEqual(sender.acked & {
+            "ack-slow-first", "ack-fast-second"
+        }, {"ack-slow-first", "ack-fast-second"})
+        self.assertFalse(sender.outbox & {
+            "ack-slow-first", "ack-fast-second"
+        })
+        self.assertEqual(sim.pending_acks, [])
+        sim.assert_invariants()
+
+    def test_receiver_restart_does_not_lose_ack_already_in_flight(self):
+        sim = reference_three_phone_topology()
+        sim.ack_delay_ms = 250
+        self.assertTrue(sim.send("note8", "zte", "ack-receiver-restart")[0])
+        old_receiver = sim.nodes["zte"]
+        self.assertIn("ack-receiver-restart", old_receiver.durable_messages)
+        self.assertEqual(len(sim.pending_acks), 1)
+
+        restarted = sim.restart_node("zte")
+        self.assertIsNot(old_receiver, restarted)
+        self.assertIn("ack-receiver-restart", restarted.durable_messages)
+        self.assertIn("ack-receiver-restart", restarted.ack_sent)
+
+        sim.advance_time(250)
+        sender = sim.nodes["note8"]
+        self.assertIn("ack-receiver-restart", sender.acked)
+        self.assertNotIn("ack-receiver-restart", sender.outbox)
+        self.assertEqual(sim.pending_acks, [])
+        sim.assert_invariants()
+
     def test_ack_in_flight_survives_sender_restart_and_updates_new_runtime(self):
         sim = reference_three_phone_topology()
         sim.ack_delay_ms = 300
