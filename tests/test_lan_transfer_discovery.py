@@ -135,6 +135,26 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         self.assertIn("activeFingerprints", refresh)
         self.assertIn("LanTransferPeerDirectory.deactivateNetwork(this, oldFingerprint)", refresh)
 
+    def test_discovery_snapshot_publication_is_atomic_per_operation(self):
+        source = self.read("LanTransferDiscovery.java")
+        self.assertIn("private volatile PathSnapshot pathSnapshot;", source)
+        update = self.extract_java_method(
+            source, "public synchronized void updatePathSnapshot(LanNetworkPath path, String fingerprint)"
+        )
+        self.assertIn("pathSnapshot = new PathSnapshot(path, fingerprint);", update)
+
+        announce = self.extract_java_method(source, "private void announce(boolean userRequested)")
+        self.assertEqual(announce.count("PathSnapshot snapshot = pathSnapshot;"), 1)
+        self.assertNotIn("pathSnapshot.", announce)
+        self.assertIn("snapshot.path", announce)
+        self.assertIn("snapshot.broadcastAddress", announce)
+
+        accept = self.extract_java_method(source, "private void acceptCandidate(DatagramPacket packet)")
+        self.assertEqual(accept.count("PathSnapshot snapshot = pathSnapshot;"), 1)
+        self.assertNotIn("pathSnapshot.", accept)
+        self.assertIn("snapshot.path", accept)
+        self.assertIn("snapshot.fingerprint", accept)
+
     def test_discovery_start_rechecks_owner_after_socket_bind_and_thread_start(self):
         source = self.read("LanTransferDiscovery.java")
         start = self.extract_java_method(source, "public synchronized void start()")

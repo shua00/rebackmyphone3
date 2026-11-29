@@ -4330,9 +4330,10 @@ public class TrackingService extends Service implements LocationListener {
                                 + path.interfaceName);
                 }
 
-                // Snapshot-only changes keep the same socket and Owner. Publish the immutable
-                // snapshot under the exact Path Write Gate so send/receive cannot straddle a
-                // path retirement or observe an out-of-order refresh.
+                // Snapshot-only changes keep the same socket and Owner. The Path Write Gate
+                // orders refresh publication against path retirement and other refreshes.
+                // Discovery's worker reads the volatile immutable snapshot independently: an
+                // in-flight operation may finish with the prior snapshot, but never mixed fields.
                 java.util.Set<LanPathIdentity> retained = new java.util.HashSet<>();
                 for (java.util.Map.Entry<LanPathIdentity, LanNetworkPath> target
                         : desiredPaths.entrySet()) {
