@@ -148,7 +148,7 @@ class LanP2PCoreTests(unittest.TestCase):
         runtime = (root / "app/src/main/java/com/example/devicefinder/LanChatListenerRuntime.java").read_text(encoding="utf-8")
         selector = (root / "app/src/main/java/com/example/devicefinder/LanAdaptiveRouteSelector.java").read_text(encoding="utf-8")
         self.assertIn("public synchronized int listenerCount()", runtime)
-        self.assertIn("if (registry.listenerCount() <= 1)", selector)
+        self.assertIn("if (registry.unicastListenerCount() <= 1)", selector)
         self.assertIn("registry.getFreshPeerRouteBinding(peerId, preferredPath, nowElapsedMs)", selector)
         self.assertIn("registry.getFreshPeerRouteBindings(peerId, nowElapsedMs)", selector)
         self.assertIn("if (registry == null || peerId == null", selector)
