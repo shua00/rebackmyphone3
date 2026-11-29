@@ -8355,6 +8355,11 @@ public class TrackingService extends Service implements LocationListener {
                                                    LanChatDispatchContext ingressContext) {
         try {
             String type = envelope.optString("type", "");
+            // The AP wildcard listener is a narrowly scoped discovery ingress, never a
+            // general authenticated-packet entry point.
+            if (ingressContext != null
+                    && ingressContext.role == LanChatListenerKey.Role.BROADCAST_INGRESS
+                    && !"peer.hello".equals(type)) return true;
             String senderId = envelope.optString("sender_peer_id", "");
             String serviceId = envelope.optString("service_id", "");
             long now = System.currentTimeMillis();
