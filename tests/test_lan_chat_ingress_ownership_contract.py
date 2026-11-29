@@ -27,7 +27,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean isSecondaryPathStillPlanned(",
         )
         self.assertIn(
-            "handleLanRealtimePacket(socket, packet, receivedAt, fingerprint, generation)",
+            "handleLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext)",
             method,
         )
         self.assertIn("isCurrentSecondaryLanChatListener(instance, socket, lease)", method)
@@ -53,7 +53,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
     def test_listener_context_is_captured_after_runtime_lease_publication(self):
         primary = self._method(
             "private void startRescueListener()",
-            "private void handleIncomingChat(",
+            "private void releaseLanMulticastLock(",
         )
         self.assertLess(
             primary.index("lanChatListenerRuntime.register("),
