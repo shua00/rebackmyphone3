@@ -160,6 +160,17 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.dropped_acks.remove(("note8", "zte"))
         self.assertEqual(sim.recover_outbox("note8", "zte"), 1)
         self.assertEqual(len(receiver.durable_messages), 1)
+        self.assertIn("ack-lost", receiver.duplicate_deliveries)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "ack-lost"]), 1
+        )
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.duplicate"
+                 and event["id"] == "ack-lost"]), 1
+        )
         self.assertIn("ack-lost", sender.acked)
         self.assertNotIn("ack-lost", sender.outbox)
         sim.assert_invariants()
