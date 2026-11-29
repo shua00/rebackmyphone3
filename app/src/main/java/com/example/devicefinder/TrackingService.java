@@ -8132,6 +8132,17 @@ public class TrackingService extends Service implements LocationListener {
                     return true;
                 }
             } catch (Exception failure) {
+                if (dispatched) {
+                    // A fragment window may have been partially sent before the socket
+                    // failed. Preserve endpoint evidence so authenticated fragment ACKs
+                    // from that exact ingress can advance the durable bitmap.
+                    boolean persisted = store.recordSuccessfulSendEndpoint(
+                            messageId, peerId, endpointKey);
+                    FileLogger.logD("CHAT", "P2P fallback partial window peer=" + peerId
+                            + " path=" + fallback.route.pathFingerprint
+                            + " endpointPersisted=" + persisted);
+                    return true;
+                }
                 FileLogger.logD("CHAT", "P2P fallback endpoint failed peer=" + peerId
                         + " path=" + fallback.route.pathFingerprint
                         + " error=" + failure.getClass().getSimpleName());
