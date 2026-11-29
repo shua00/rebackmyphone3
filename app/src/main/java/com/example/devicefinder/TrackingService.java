@@ -3101,7 +3101,7 @@ public class TrackingService extends Service implements LocationListener {
                     ? lanPathLifecycle.isCurrent(instance.pathVersion)
                         && serviceInstanceId.equals(instance.pathVersion.serviceEpoch)
                     : instance.generation == lanSocketGeneration.get())
-                && lanChatListenerRuntime.getInstance(instance.pathFingerprint) == instance
+                && lanChatListenerRuntime.getInstance(instance.pathFingerprint, instance.role) == instance
                 && lease != null && lease.socket == socket
                 && lease.generation == instance.generation
                 && lease.resourceOwner == instance.resourceOwner
