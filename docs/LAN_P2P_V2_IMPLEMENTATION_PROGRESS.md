@@ -360,3 +360,6 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Secondary Listener 的 Instance 安装、Socket 附着、Runtime Lease/Registry Listener 注册、线程附着均在对应 Path Write 下发布；Socket 创建、精确地址 bind、Socket close 和线程 interrupt 均在 Gate 外。
 - Secondary Listener 停止/异常退出时，先在 Path Write 内撤销 Owner 并移除 Lease；保留 Instance reservation，待 Socket 关闭后才移除 Instance，避免旧端口尚未释放就允许新 Listener 绑定。
 - 本批尚未覆盖 Primary Listener 的重启/异常退出/启动失败，也未覆盖 Transfer 资源替换；A4-4a 不能标记完成。
+
+
+- A4-4a1 首轮 CI（Push Run `46229292782`）的 Python 契约测试有两项旧断言失败：一项要求保留旧注释，另一项要求线程启动失败分支直接调用 `instance.requestStop()`。实现已统一改为 `revokeLanChatListenerResource()`，并保证 Owner/Lease 先撤销、Socket 后关闭、Instance 最后移除；测试断言应验证这一新顺序，而不是要求旧调用文本。原有“Secondary ingress 仅处理认证 P2P”和“成功接收后重置失败计数”注释已恢复。

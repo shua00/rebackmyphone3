@@ -326,7 +326,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private boolean isSecondaryPathStillPlanned(",
         )
         start_failure = secondary[secondary.index("} catch (RuntimeException startFailure) {"):]
-        self.assertIn("instance.requestStop()", start_failure)
+        self.assertIn("revokeLanChatListenerResource(instance)", start_failure)
         self.assertIn("lanChatListenerRuntime.removeInstance(instance)", start_failure)
         self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", start_failure)
         retry = self._method(

@@ -253,6 +253,10 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean isCurrentSecondaryLanChatListener(",
         )
         self.assertLess(
+            stop.index("revokeLanChatListenerResource(instance)"),
+            stop.index("socket.close()"),
+        )
+        self.assertLess(
             stop.index("socket.close()"),
             stop.index("lanChatListenerRuntime.removeInstance(instance)"),
         )
@@ -260,9 +264,14 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private void startSecondaryLanChatListener(",
             "private boolean isSecondaryPathStillPlanned(",
         )
+        receive_finally = receive[receive.index("} finally {"):]
         self.assertLess(
-            receive.index("socket.close()"),
-            receive.index("lanChatListenerRuntime.removeInstance(instance)", receive.index("} finally {")),
+            receive_finally.index("revokeLanChatListenerResource(instance)"),
+            receive_finally.index("socket.close()"),
+        )
+        self.assertLess(
+            receive_finally.index("socket.close()"),
+            receive_finally.index("lanChatListenerRuntime.removeInstance(instance)"),
         )
         self.assertIn("Secondary ingress is intentionally authenticated P2P only", receive)
         receive_code = "\n".join(
