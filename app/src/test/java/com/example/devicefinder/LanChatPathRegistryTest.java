@@ -587,6 +587,7 @@ public class LanChatPathRegistryTest {
         try {
             LanChatPathRegistry.Listener stableUnicast = registry.registerListener(path,
                     LanChatListenerKey.Role.UNICAST, unicast, 20L);
+            registry.recordVerifiedPeer("role-peer", path, endpoint("192.168.1.31"), NOW, NOW + 100L);
             LanChatPathRegistry.Listener oldIngress = registry.registerListener(path,
                     LanChatListenerKey.Role.BROADCAST_INGRESS, oldBroadcast, 21L);
             LanChatPathRegistry.Listener newIngress = registry.registerListener(path,
@@ -596,6 +597,7 @@ public class LanChatPathRegistryTest {
             assertFalse(registry.removeListener(path, LanChatListenerKey.Role.BROADCAST_INGRESS,
                     oldBroadcast, 21L));
             assertSame(stableUnicast, registry.getListener(path));
+            assertNotNull(registry.getFreshPeerRouteBinding("role-peer", path, NOW + 1L));
             assertEquals(2, registry.listenerCount());
             assertNotSame(oldIngress, newIngress);
         } finally { oldBroadcast.close(); newBroadcast.close(); unicast.close(); }
