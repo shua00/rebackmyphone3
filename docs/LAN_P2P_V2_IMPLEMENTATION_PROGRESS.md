@@ -44,7 +44,7 @@ B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、
 | A4-0 | `LanDispatchGate` 基础实现和确定性并发测试 | 已完成 |
 | A4-1a | Chat Listener Instance、Runtime Lease、Registry Listener 共享稳定 ResourceOwner | 已完成；Push/PR CI 均通过 |
 | A4-1b | 在 TrackingService 中接入主/次 Chat Listener 的 Owner 创建、注册、替换和撤销 | 已完成；最终 HEAD 的 PR CI 全部通过 |
-| A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 待实施 |
+| A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 进行中：先完成 A4-2a Gate 原语和并发测试 |
 | A4-3 | 所有生产 UDP 发送通过 Service + Path 读授权；证明不存在绕过入口 | 待实施 |
 | A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | 待实施 |
 | A4-5 | Ingress、目标绑定、ACK、分片路径和兼容 API 回归审查 | 待实施 |
@@ -221,3 +221,13 @@ CI 结果：
 - A4-2 设计必须证明：多路径 Identity 去重、稳定排序、统一锁序、完整计划一次发布、Owner 撤销在锁内、物理资源清理在锁外、不同路径普通发送互不阻塞、Service 销毁阻止新发送和新 Listener 创建。
 - 在完成 A4-2 并验证状态变更侧之前，不得开始迁移 `sendLanUdpPacket()` 或零散 UDP 发送调用。
 - 当前没有真机验收结论；不能将 CI 通过表述为双手机通信或热点切换验收通过。
+
+
+### A4-2a：多路径写 Gate 原语（实施中）
+
+- 已确认当前 `LanDispatchGate` 只有单路径 `withPathWrite()`；完整路径计划更新可能同时影响多个 Path Identity，不能通过不排序的循环逐个取得写锁。
+- 新增 `withPathWrites(identities, mutation)`：先取得 Service Read，再对 Identity 去重并按 `stableKey()` 排序取得全部 Path Write；退出时逆序释放。
+- 返回值明确区分 Service 已关闭（`false`，mutation 未执行）和成功执行（`true`）；原 `withPathWrite()` 保留为兼容包装。
+- 临界区契约只允许内存状态发布/撤销；Socket、线程、文件和持久化清理必须在调用返回后执行。
+- 新增测试覆盖多路径互斥、未受影响路径继续 Dispatch、重复 Identity 去重、相反输入顺序不会死锁，以及 Service 关闭后拒绝多路径 Mutation。
+- 当前只完成 Gate 原语设计和实现，尚未把生产 Path Plan 或 `onDestroy()` 接入 Gate；不得将 A4-2 标记完成。

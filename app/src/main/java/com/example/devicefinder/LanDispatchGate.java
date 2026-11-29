@@ -1,5 +1,10 @@
 package com.example.devicefinder;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -72,19 +77,50 @@ public final class LanDispatchGate {
      * revoked. The caller performs only in-memory state changes here; close/join happens later.
      */
     public void withPathWrite(LanPathIdentity identity, Runnable mutation) {
+        if (identity == null) throw new IllegalArgumentException("Path Identity is required");
+        withPathWrites(Collections.singletonList(identity), mutation);
+    }
+
+    /**
+     * Publish one complete multi-path mutation while excluding dispatch on every affected path.
+     *
+     * Identities are deduplicated and their write locks are acquired in stableKey order.
+     * The Service Read lock is always acquired first; Path Write locks are released in reverse
+     * order. A false result means Service teardown already closed the gate and mutation did not run.
+     *
+     * Callers must supply identities admitted by the same LanPathLifecycle. That lifecycle
+     * imposes a hard per-Service identity cap, which also bounds this gate's lock table.
+     * The mutation must contain in-memory publication/revocation only; physical cleanup belongs
+     * after this method returns.
+     */
+    public boolean withPathWrites(Collection<LanPathIdentity> identities, Runnable mutation) {
+        if (identities == null) throw new IllegalArgumentException("Path Identities are required");
         if (mutation == null) throw new IllegalArgumentException("Path mutation is required");
+
+        LinkedHashSet<LanPathIdentity> unique = new LinkedHashSet<>();
+        for (LanPathIdentity identity : identities) {
+            if (identity == null) throw new IllegalArgumentException("Path Identity is required");
+            unique.add(identity);
+        }
+        List<LanPathIdentity> ordered = new ArrayList<>(unique);
+        Collections.sort(ordered, (left, right) ->
+                left.stableKey().compareTo(right.stableKey()));
+
         Lock serviceRead = serviceLock.readLock();
         serviceRead.lock();
+        List<Lock> acquired = new ArrayList<>(ordered.size());
         try {
-            if (serviceClosed.get()) return;
-            Lock pathWrite = pathLock(identity).writeLock();
-            pathWrite.lock();
-            try {
-                mutation.run();
-            } finally {
-                pathWrite.unlock();
+            if (serviceClosed.get()) return false;
+            for (LanPathIdentity identity : ordered) {
+                Lock pathWrite = pathLock(identity).writeLock();
+                pathWrite.lock();
+                acquired.add(pathWrite);
             }
+            if (serviceClosed.get()) return false;
+            mutation.run();
+            return true;
         } finally {
+            for (int i = acquired.size() - 1; i >= 0; i--) acquired.get(i).unlock();
             serviceRead.unlock();
         }
     }
