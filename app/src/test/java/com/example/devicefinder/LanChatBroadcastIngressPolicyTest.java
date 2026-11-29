@@ -65,4 +65,42 @@ public class LanChatBroadcastIngressPolicyTest {
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
                 networkPath, Collections.singletonList(networkPath)));
     }
+    @Test public void sourceAndProtocolPolicyAreNarrowlyAllowlisted() throws Exception {
+        LanNetworkPath ap = candidate("192.168.210.67", 24);
+        assertTrue(LanChatBroadcastIngressPolicy.acceptsSource(ap, ipv4("192.168.210.99")));
+        assertFalse(LanChatBroadcastIngressPolicy.acceptsSource(ap, ipv4("192.168.1.8")));
+        assertFalse(LanChatBroadcastIngressPolicy.acceptsSource(ap, null));
+        assertTrue(LanChatBroadcastIngressPolicy.allowsFrameType("peer.hello"));
+        assertFalse(LanChatBroadcastIngressPolicy.allowsFrameType("peer.ack"));
+        assertFalse(LanChatBroadcastIngressPolicy.allowsFrameType("chat.message"));
+        assertFalse(LanChatBroadcastIngressPolicy.allowsFrameType(null));
+    }
+
+    @Test public void apWildcardBinderRequiresPolicyAndBindsOnlyAfterAdmission() throws Exception {
+        LanNetworkPath ap = candidate("192.168.210.67", 24);
+        LanNetworkPath sta = LanNetworkPath.localInterfaceCandidate("wlan0",
+                ipv4("192.168.1.8"), 24, ipv4("192.168.1.255"));
+        java.net.DatagramSocket socket = new java.net.DatagramSocket(null);
+        int port;
+        try (java.net.DatagramSocket probe = new java.net.DatagramSocket(0)) {
+            port = probe.getLocalPort();
+        }
+        try {
+            LanSocketBinding.bindDatagramApBroadcastIngressSocket(ap, socket, port,
+                    Arrays.asList(ap, sta));
+            assertTrue(socket.getLocalAddress().isAnyLocalAddress());
+            assertEquals(port, socket.getLocalPort());
+        } finally { socket.close(); }
+
+        java.net.DatagramSocket rejected = new java.net.DatagramSocket(null);
+        try {
+            LanSocketBinding.bindDatagramApBroadcastIngressSocket(ap, rejected, port,
+                    Arrays.asList(ap, candidate("192.168.210.10", 24)));
+            fail("overlapping subnet must fail before wildcard bind");
+        } catch (java.io.IOException expected) {
+            assertFalse(rejected.isBound());
+            assertFalse(rejected.isClosed());
+        } finally { rejected.close(); }
+    }
+
 }
