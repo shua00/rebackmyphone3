@@ -375,3 +375,6 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - A4-4a2 主 Listener 首轮 CI（Push Run `46229721369`、PR Run `46229724899`）在 Python 源码契约测试阶段失败，Android 构建因此跳过。失败是测试仍假设旧的直接 Lease remove、旧的 `listenerInstance.attachSocket(rescueSocket)` 文本和旧的单行 teardown guard；生产代码已改为统一 Owner 撤销 helper、Gate 包裹的 Socket 附着/注册和更严格的接收后代际检查。测试正在按新语义更新，不能回退生产 Gate 接线来满足旧文本断言。
+
+
+- A4-4a2 主 Listener 的第二轮 Python 契约检查发现三项测试仍依赖旧局部 Socket 变量名 `rescueSocket` 直接发布和旧注册参数文本；实现已改为捕获不可变的 `publishedSocket` 后在 Gate 内发布。测试按新代码结构更新，行为约束（先绑定、后发布网络与 Socket、再恢复 Outbox）保持不变。

@@ -2890,7 +2890,7 @@ class LanP2PCoreTests(unittest.TestCase):
         listener_end = source.index("private void parseResponse(", listener_start)
         listener = source[listener_start:listener_end]
         bind = listener.index("bindSocketToWifi(rescueSocket, 8888)")
-        socket_ready = listener.index("rescueSocketRef = rescueSocket")
+        socket_ready = listener.index("rescueSocketRef = publishedSocket")
         recovery = listener.index('scheduleLanChatTask("listener-outbox-recovery"')
         self.assertLess(bind, socket_ready)
         self.assertLess(socket_ready, recovery)
@@ -3383,7 +3383,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("rescueSocket.bind(new InetSocketAddress(8888))", listener)
         generation_guard = listener.index("listenerGeneration != lanSocketGeneration.get()")
         publish_network = listener.index("lanChatBoundWifiNetwork = boundWifiNetwork")
-        publish_socket = listener.index("rescueSocketRef = rescueSocket")
+        publish_socket = listener.index("rescueSocketRef = publishedSocket")
         self.assertLess(generation_guard, publish_network)
         self.assertLess(publish_network, publish_socket)
         self.assertIn("synchronized (rescueLock)", listener)

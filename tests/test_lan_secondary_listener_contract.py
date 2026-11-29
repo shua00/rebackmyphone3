@@ -161,7 +161,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("lanPathLifecycle.versionFor(plannedPrimaryPath.identity())", primary)
         self.assertIn("new LanChatListenerInstance(listenerPathFingerprint, listenerPathVersion", primary)
         self.assertIn("lanChatListenerRuntime.register(listenerPathFingerprint", primary)
-        self.assertIn("rescueSocket, listenerPathVersion", primary)
+        self.assertIn("publishedSocket, listenerPathVersion", primary)
         self.assertIn("listenerIngressGeneration", primary)
         self.assertIn("lanPathLifecycle.versionFor(plannedPrimaryPath.identity())", primary)
 
