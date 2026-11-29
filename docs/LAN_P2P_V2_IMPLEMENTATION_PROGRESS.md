@@ -820,3 +820,32 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增测试：`test_primary_send_failure_uses_bounded_verified_fallback_bindings`。
 - CI Run：`46277266882`（实施提交 `5da8f6af7d0a53ba1281a81e46a70a2d27b9ed63`，执行中；最终结论待记录）。
 - CI 通过前不将本批标记为验收完成。
+
+## 2026-11-29：ACK 超时与多角色 Listener 第二阶段审计
+
+### 已确认的生产行为
+
+- 当前 `completeLanChatAckWindow()` 在固定目标未全部 ACK 时保留 SQLite Outbox 和已验证 Route，不会把单次 ACK 缺失解释成路径死亡，也不会全局清除 Route。
+- ACK grace 收尾只置位 `lanChatRouteRefreshPending` 并请求合并后的 Outbox planner；`scheduleLanChatRetryPlan()` 使用 single-flight 标志，避免每个消息的 ACK timeout 都启动一轮并行全量补发。
+- 因此当前对 UDP 静默丢包的恢复是：短 ACK 观察窗口 → 合并 route refresh / Outbox planner → 由持久化每目标预算和退避决定后续重试。它不是 250ms 立即切换到备用路径。
+- 本轮新增源码契约测试，明确锁定“ACK 缺失不撤销已验证路径、planner 合并、没有伪称立即备用路径切换”的现状，避免未来优化时意外引入全局失效或紧循环。
+
+### 不能直接采用的快速切换方案
+
+- 不能在 ACK timeout 后简单调用 `retryPendingLanChatMessagesForPeer()`：该入口会登记 peer recovery event，可能触发 exhausted retry budget 恢复语义；ACK 缺失不是已确认的网络恢复事件。
+- 不能只在内存中把首选路径改成另一条：Outbox 发送批次、每目标 attempt 账本、发送成功 endpoint 证据和 ACK 来源校验必须保持同一条可审计链。
+- 真正的 ACK timeout 快速备用路径应引入独立的、有限的 per-message/per-peer/per-path retry tier：每个目标最多一次短时备用路径探测；与正常 Outbox retry epoch 分开计数；仅在第二条 Path-scoped RouteBinding 当前有效且 Listener/Owner/PathVersion 一致时发送；只有确切 endpoint 成功 dispatch 后才记 ACK 可接受端点；ACK 到达、消息完成、路径退休或 Service Destroy 时原子终止该 tier。当前尚未实现，不应把已有 dispatch exception fallback 混称为 ACK timeout failover。
+
+### AP 双 Socket 的架构约束
+
+- 当前 `LanChatListenerRuntime` 的 Lease、`LanChatPathRegistry.Listener` 和 receive-loop Instance 都按 Path Fingerprint 单实例索引；`getBySocket()` 通过 Socket identity 做 O(1) ingress 查找。
+- 因此在 AP 同一 Path 上增加第二个 Socket，不能只在启动函数里再 bind 一个 wildcard Socket；现有 path-keyed map 会覆盖或拒绝同 Path 的第二个 Listener/Instance，异步 ACK/HELLO/Fragment ingress 也缺少角色级身份。
+- 正确改造需要引入 `ListenerKey=(PathIdentity, ListenerRole)`，至少区分 `UNICAST` 与 `BROADCAST_INGRESS`；Lease、Registry Listener、Instance、Ingress/Dispatch Context 和 compare-and-remove 都必须按 ListenerKey 精确匹配，PathVersion/PathResourceOwner 仍归属于同一逻辑 Path。
+- AP 广播 Socket 必须仅接收受限的 P2P 广播入口，按来源子网过滤；单播 Socket 继续精确绑定 AP 地址；子网重叠或来源不明确时 fail-closed。STA Network-backed wildcard 仍由 Android Network.bindSocket 隔离，不能改变其语义。
+- 这是一次 ownership/index 结构改造，不应与 ACK 快速备用重试混成一个大补丁；先补 ListenerKey 的 Registry/Runtime 单元测试，再接入 TrackingService 的 AP ingress 双 Socket。
+
+### 当前 CI 与下一步
+
+- 备用路径修复及分片部分发送 endpoint 证据补强 CI：Run `46277819286`，重试后所有 job 成功。
+- 本节新增 ACK timeout 源码契约测试；后续应先把 ListenerKey 做成独立小批次，随后再实现 per-target ACK-timeout fallback tier。
+- 自动化测试不等于 AP 热点真机广播接收或 ACK 静默丢包切换验收。
