@@ -142,6 +142,8 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("sendLanUdpPacket(context, packet, \"CHAT_UNICAST_FALLBACK\")", helper)
         self.assertIn("CHAT_FRAGMENT_UNICAST_FALLBACK", helper)
         self.assertIn("store.recordSuccessfulSendEndpoint(", helper)
+        self.assertIn("if (dispatched)", helper)
+        self.assertIn("P2P fallback partial window", helper)
 
         sender = self._method(
             "private void transmitLocalUdpMessageInternal(",
