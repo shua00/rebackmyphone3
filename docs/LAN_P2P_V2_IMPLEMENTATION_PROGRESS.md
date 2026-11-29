@@ -372,3 +372,6 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 主 Listener receive loop 在处理 P2P 或旧命令前复核 Stop 状态和 PathVersion；路径退休后不再继续处理旧 Listener 收到的报文。
 - 主 Listener finally 和线程附着/启动失败分支改为先通过 `revokeLanChatListenerResource()` 撤销 Owner，再释放 Socket 并移除 Instance。
 - 仍需审查并改造网络变化触发的主 Listener 重启入口（`requestRescueListenerRestart()`、Pre-M 路由变化、Wi-Fi Transport 变化）；这些入口尚有旧的 rescueLock 内 Owner 撤销代码。
+
+
+- A4-4a2 主 Listener 首轮 CI（Push Run `46229721369`、PR Run `46229724899`）在 Python 源码契约测试阶段失败，Android 构建因此跳过。失败是测试仍假设旧的直接 Lease remove、旧的 `listenerInstance.attachSocket(rescueSocket)` 文本和旧的单行 teardown guard；生产代码已改为统一 Owner 撤销 helper、Gate 包裹的 Socket 附着/注册和更严格的接收后代际检查。测试正在按新语义更新，不能回退生产 Gate 接线来满足旧文本断言。

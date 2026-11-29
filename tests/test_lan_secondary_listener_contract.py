@@ -180,9 +180,11 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertNotIn("stopSecondaryLanChatListener(instance)", restart)
 
         finally_block = primary[primary.index("} finally {"):]
+        revoke = finally_block.index("revokeLanChatListenerResource(listenerInstance)")
+        close_socket = finally_block.index("rescueSocket.close()")
         owner = finally_block.index("if (ownsListener)")
-        revoke = finally_block.index("revokeLanChatListenerLease(listenerInstance)")
-        self.assertLess(owner, revoke)
+        self.assertLess(revoke, close_socket)
+        self.assertLess(revoke, owner)
         self.assertNotIn("retireLanChatPathVersion(listenerInstance)", finally_block)
 
     def test_single_listener_durable_route_fallback_uses_path_generation(self):
@@ -252,13 +254,14 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void startRescueListener()",
             "private void releaseLanMulticastLock()",
         )
-        self.assertIn("if (serviceDestroyed) {", primary)
+        self.assertIn("if (serviceDestroyed) return;", primary)
         self.assertIn("listenerInstance.requestStop();", primary)
+        self.assertIn("lanDispatchGate.withPathWrites", primary)
         self.assertIn("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;", primary)
-        self.assertIn("if (serviceDestroyed) {", primary)
         self.assertIn("if (serviceDestroyed || listenerInstance.isStopRequested()", primary)
+        self.assertIn("if (!startAllowed)", primary)
         self.assertLess(
-            primary.index("if (serviceDestroyed) {", primary.index("listenerThread = new Thread")),
+            primary.index("if (!startAllowed)"),
             primary.index("listenerThread.start()"),
         )
 

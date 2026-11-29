@@ -109,8 +109,9 @@ class LanP2PCoreTests(unittest.TestCase):
         listener = extract_java_method(service, "private void startRescueListener()")
         self.assertIn("new LanChatListenerRuntime(lanChatPathRegistry)", service)
         self.assertIn("lanChatListenerRuntime.register(", listener)
-        self.assertIn("lanChatListenerRuntime.remove(listenerLease)", listener)
-        self.assertIn("listenerLease.pathFingerprint", listener)
+        self.assertIn("revokeLanChatListenerResource(listenerInstance)", listener)
+        self.assertIn("lanChatListenerRuntime.get(instance.pathFingerprint)", service)
+        self.assertIn("lanChatListenerRuntime.remove(lease)", service)
         self.assertIn("registry.registerListener(pathFingerprint, socket, generation)", runtime)
         self.assertIn("registry.removeListener(expected.pathFingerprint", runtime)
         self.assertIn("leases.get(expected.pathFingerprint) != expected", runtime)
@@ -156,10 +157,10 @@ class LanP2PCoreTests(unittest.TestCase):
         listener = extract_java_method(service, "private void startRescueListener()")
         receive = listener.index("rescueSocket.receive(packet)")
         teardown_guard = listener.index(
-            "if (serviceDestroyed || rescueSocket.isClosed()) break;", receive)
+            "if (serviceDestroyed || rescueSocket.isClosed()", receive)
         realtime_dispatch = listener.index("handleLanRealtimePacket(", receive)
         legacy_guard = listener.index(
-            "if (serviceDestroyed || rescueSocket.isClosed()) break;", teardown_guard + 1)
+            "if (serviceDestroyed || rescueSocket.isClosed()", teardown_guard + 1)
         legacy_decode = listener.index("String message = new String(packet.getData()", legacy_guard)
         self.assertLess(receive, teardown_guard)
         self.assertLess(teardown_guard, realtime_dispatch)
@@ -195,12 +196,13 @@ class LanP2PCoreTests(unittest.TestCase):
         runnable_start = listener[listener.index("Thread listenerThread = new Thread"):]
         self.assertLess(runnable_start.index("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;"),
                         runnable_start.index("new DatagramSocket(null)"))
-        destroyed_guard = admission.index("if (serviceDestroyed) {")
+        self.assertIn("lanDispatchGate.withPathWrites", admission)
+        self.assertIn("if (serviceDestroyed) return;", admission)
+        self.assertIn("if (!admissionGateOpen || !admitted.get())", admission)
         self.assertLess(
-            admission.index("listenerInstance.requestStop();", destroyed_guard),
-            admission.index("return;", destroyed_guard),
+            admission.index("publishListenerInstance"),
+            admission.index("multicastLock.acquire()"),
         )
-        self.assertLess(destroyed_guard, admission.index("multicastLock.acquire()"))
         self.assertLess(admission.index("synchronized (rescueLock)"),
                         admission.index("multicastLock.acquire()"))
         owner_cleanup = finally_block[finally_block.index("if (ownsListener)"):finally_block.index("// A deliberate Wi-Fi path replacement")]
@@ -2913,7 +2915,9 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("private volatile Thread rescueListenerThread = null;", source)
         self.assertIn("activeLanChatListenerInstance == listenerInstance", source)
         self.assertIn("listenerInstance.ownsThread(Thread.currentThread())", source)
-        self.assertIn("listenerInstance.attachSocket(rescueSocket)", source)
+        self.assertIn("listenerInstance.attachSocket(candidateSocket)", source)
+        self.assertIn("publishPrimarySocket", source)
+        self.assertIn("revokeLanChatListenerResource(listenerInstance)", source)
         self.assertIn("listenerInstance.attachThread(listenerThread)", source)
         self.assertIn("activeInstance.socket()", source)
         self.assertIn("activeListener.thread()", source)
