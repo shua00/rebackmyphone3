@@ -252,7 +252,7 @@ public class LanChatListenerRuntimeTest {
     }
 
     @Test public void versionedListenerInstanceAndLeaseRetainCompletePathVersion() throws Exception {
-        LanChatPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
         LanPathGenerationRegistry generations = new LanPathGenerationRegistry("service-epoch-A");
@@ -276,7 +276,7 @@ public class LanChatListenerRuntimeTest {
     }
 
     @Test public void differentServiceEpochCannotReuseVersionedListenerLease() throws Exception {
-        LanChatPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
                 (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
         LanPathVersion oldVersion = new LanPathGenerationRegistry("service-old")
