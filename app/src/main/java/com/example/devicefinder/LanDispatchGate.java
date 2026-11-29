@@ -43,8 +43,10 @@ public final class LanDispatchGate {
      */
     public boolean dispatch(LanPathVersion version, LanPathResourceOwner owner,
             LanPathLifecycle lifecycle, DispatchAction action) throws Exception {
-        if (version == null || owner == null || lifecycle == null || action == null)
-            return false;
+        if (version == null || owner == null || lifecycle == null || action == null
+                || !serviceEpoch.equals(version.serviceEpoch)
+                || !version.equals(owner.pathVersion())
+                || !lifecycle.isCurrent(version) || !owner.isActive()) return false;
         Lock serviceRead = serviceLock.readLock();
         serviceRead.lock();
         try {
