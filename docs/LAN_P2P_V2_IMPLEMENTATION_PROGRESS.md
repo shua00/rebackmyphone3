@@ -976,3 +976,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - 进一步固化 `BROADCAST_INGRESS` 的 receive-only 边界：DispatchContext 可以捕获它作为 ingress 身份，但其 `dispatch()` 明确拒绝发送；任何回复必须重新通过同路径 UNICAST Lease/RouteBinding 授权。
+
+
+## 2026-11-30：S3 AP 双 Listener 接入前审计
+
+- 新增 `docs/LAN_P2P_AP_DUAL_LISTENER_DESIGN.md`，固化 AP 双角色 Socket 的绑定边界、来源归属风险、fail-closed 策略、生命周期要求和验收矩阵。
+- 审计确认：当前 primary/secondary listener 使用广播能力绑定，但仍承担单播发送和发现挑战，故仍正确归属 UNICAST；不能仅凭 bind 方法名把它们改成 BROADCAST_INGRESS。
+- Android Network-backed 路径先 Network.bindSocket 再 wildcard bind；未表示的 AP candidate 目前 exact-address bind。二者不能混为同一种隔离能力。
+- AP wildcard ingress 在无 Network handle 时无法仅靠源 IP 区分相同/重叠子网的 STA/AP 流量。重叠或来源归属不明确必须 fail-closed，禁止全接口 wildcard 兜底。
+- 本批只完成只读审计和设计文档，不创建 AP 第二个 Socket，不改变现有收发行为。
+- S3 下一步先建立“AP 子网唯一性/重叠拒绝”的模型场景与生产 Java 测试，再决定是否具备安全启用 wildcard ingress 的条件。
