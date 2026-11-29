@@ -1,0 +1,153 @@
+# LAN P2P v2 实施总路线与交接记录
+
+> 本文件是跨对话恢复工作的权威进度索引。每次阶段完成、架构决策变化、CI 结果变化或准备中断前更新。  
+> 本文件记录计划与证据，不把“设计完成/代码可编译”写成“实机验收完成”。
+
+## 0. 当前基线（2026-11-29）
+
+- Repository: `shua00/rebackmyphone3`
+- Branch: `feature/lan-p2p-v2-only`
+- HEAD: `2f5c061bbc494749e816f2b5d1e7d18e351aa408`
+- HEAD message: `Docs: align B0-A with permanent TrackingService entry`
+- Latest associated CI: Run `46223859062`, conclusion `success`
+- Working assumption: only the above repository state is authoritative; re-read branch HEAD, source files and CI before every implementation batch.
+- No workflow edits and no manually-triggered CI. A normal branch push may trigger the existing workflow automatically.
+
+## 1. Product and architecture invariants (do not regress)
+
+1. Low-resource, event-driven LAN awareness; no meaningless polling, scanning, retry loops, broadcasts or background workers when no useful event/peer/path exists.
+2. Current scope: IPv4 single-hop LAN, Android/PC interoperability, authenticated peer/path validation, reliable per-recipient delivery, bounded recovery and network-change handling. Do not prematurely add Mesh/multi-hop flooding, BLE/Wi-Fi Aware, Internet relay, or wholesale QUIC/TLS replacement.
+3. Preserve message IDs, fixed Outbox recipient snapshots, per-target budgets/backoff, deduplication/idempotency, ACK source validation, file-task identity and command acknowledgement semantics.
+4. Path Identity is logical and stable across dynamic address/prefix/broadcast/route changes. Path Snapshot describes current dynamic network configuration.
+5. Path Generation belongs to one logical path lifecycle. Only a complete valid Path Plan proving an Identity disappeared retires its generation. Snapshot-only changes, Listener restart/exception, socket rebind and resource replacement do not advance Path Generation.
+6. Service Epoch is the identity of one Android Service instance and reuses `TrackingService.serviceInstanceId`; do not create a duplicate UUID. Process session identity is not a substitute.
+7. `LanPathResourceOwner` is a resource-incarnation token, distinct from Path Generation. Different concrete resources on the same path may have different owners while sharing one PathVersion.
+8. Chat and Transfer share Path Identity/Path Generation authority, but keep independent listeners, resource owners, credentials, ledgers and retry semantics.
+9. `TrackingService` remains the project's single, permanent Android core Service entry/integration hub. Its internal responsibilities must be structurally refactored over time, but the entry point itself is not replaced; do not add a competing always-on coordinator Service. New components must not depend back on TrackingService.
+10. No new third-party runtime dependency unless separately justified and approved. Preserve ordinary single-path O(1) fast path.
+
+Authoritative long-term principles: `docs/PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md`.  
+Protocol and delivery invariants: `docs/LAN_P2P_ARCHITECTURE_DECISIONS.md`, `docs/LAN_P2P_RELIABLE_DELIVERY_DESIGN.md`, and the frozen acceptance matrix.
+
+## 2. B0-A scope and status
+
+B0-A establishes independent path lifecycle and atomic dispatch authorization. It is not complete until production sends, path retirement and Service teardown all participate in the Gate and regression/CI checks pass.
+
+| Stage | Scope | Status at recorded HEAD |
+|---|---|---|
+| A1 | Path Identity separated from dynamic Snapshot; path sets keyed by Identity | Complete |
+| A2 | Path Generation per Identity plus Service Epoch | Complete |
+| A3 | Independent `LanPathLifecycle`; Chat/Transfer path authority and resource ownership groundwork | Complete |
+| A4-0 | `LanDispatchGate` primitive and deterministic concurrency tests | Complete |
+| A4-1a | Give Chat Listener Instance, Runtime Lease and Registry Listener the same stable ResourceOwner | Not started |
+| A4-1b | Wire stable Chat owner creation/replacement/revocation into TrackingService | Not started |
+| A4-2 | Multi-path write transaction for complete Plan publication; Service Write teardown; lock-order proof | Not started |
+| A4-3 | Gate every production UDP send through Service + Path read authorization; no bypass paths | Not started |
+| A4-4 | Gate-aware path retirement/resource revocation; snapshot-only resource replacement semantics | Not started |
+| A4-5 | Regression audit of ingress/target binding/ACK/fragment paths and compatibility APIs | Not started |
+| A5 | Minimal TrackingService integration, compatibility cleanup and B0-A acceptance review | Not started |
+
+### A4-0 evidence already present
+
+- `LanDispatchGate.java` exists with Service Read/Write, per-Path Read/Write and token checks (Service Epoch, PathVersion, ResourceOwner).
+- `LanDispatchGateTest.java` exists; earlier fixes:
+  - `69e1f5b` — Service-close dispatch expectation
+  - `817fbfa` — disallow Path Mutation after Service close
+  - `4cbbe63e8ba9e892d44c4ff5a4a29bb8a61760f8` — true two-thread Service Gate exclusion and closed-Service mutation coverage
+- CI Run `46222182540` passed for that stage.
+- Later documentation commits `23ba1fc7e5c51729cd67040cc6f733009e33907b` and `2f5c061bbc494749e816f2b5d1e7d18e351aa408` clarified the permanent TrackingService entry and Service Epoch rules.
+
+## 3. A4 production integration findings at HEAD 2f5c061
+
+### 3.1 Chat resource owner gap
+
+Current `LanChatListenerInstance`, `LanChatListenerRuntime.Lease`, and `LanChatPathRegistry.Listener` carry PathVersion or legacy generation/socket identity, but none carries a shared `LanPathResourceOwner`. They therefore cannot yet prove that all three records refer to the same concrete listener incarnation.
+
+Required object graph:
+
+```
+LanChatListenerInstance
+  └── one stable LanPathResourceOwner
+       ├── LanChatListenerRuntime.Lease (same object reference)
+       └── LanChatPathRegistry.Listener (same object reference)
+```
+
+- Owner is created exactly once when the concrete Chat Listener resource incarnation is created.
+- It is passed through Instance -> Runtime registration -> Registry registration.
+- Replacement revokes the old owner before the replacement becomes dispatch-authorized, and creates a new owner even if PathVersion is unchanged.
+- Old remove/stop operations must compare exact object identity and must never revoke/remove a replacement.
+- Do not construct a fresh owner at send time.
+- Transfer resource owners remain independent.
+
+### 3.2 Gate must cover both sides of the race
+
+Wrapping only `sendLanUdpPacket()` is insufficient. Complete Plan publication and owner revocation must be serialized against dispatch.
+
+- Multi-path Plan mutation needs one API such as `withPathWrites(identities, mutation)`.
+- Deduplicate identities and acquire Path Write locks in `LanPathIdentity.stableKey()` order.
+- Lock order: Service Gate -> ordered Path Gates -> in-memory lifecycle/owner publication. Release in reverse order.
+- Publish the complete lifecycle state and revoke affected owners atomically while all relevant Path Write locks are held.
+- Socket close, thread interruption/join, Listener stop and resource reconstruction happen after releasing Gate locks.
+- Service teardown obtains Service Write, marks the Gate closed and publishes invalidation before blocking cleanup.
+- Gate critical sections must not perform SQLite, JSON encoding, retry waits, file operations, ACK waits, socket close, thread join or worker shutdown.
+- No `rescueLock` around UDP dispatch.
+- Snapshot-only changes retain Path Generation. Revoke only concrete resource owners whose resources are actually replaced; do not mechanically revoke all resources.
+- `LanPathLifecycle` caps tracked Path Identities per Service Epoch, so the Gate lock table is bounded by the same cap; do not add a cleanup timer.
+
+### 3.3 Production send coverage
+
+`TrackingService.sendLanUdpPacket()` is the Chat UDP common send boundary and is used by HELLO/Beacon/ACK, message/unicast/broadcast fragments, retransmit/completion probes and peer/chat ACK paths. At this baseline it checks socket state and sends; production Gate authorization is not yet wired.
+
+Before marking A4 complete, enumerate every direct UDP send call and prove each Chat production send either:
+- passes the Service Gate and the exact Path Gate with the matching stable Owner/PathVersion; or
+- is explicitly outside the Chat v2 dispatch scope with a documented reason.
+
+Do not migrate only HELLO/Beacon first. Avoid a half-protected state where some sends use the Gate but lifecycle retirement does not.
+
+## 4. Next execution sequence (resume from here)
+
+1. Re-fetch branch HEAD, commit history, relevant source/test files and CI. Abort/reconcile if HEAD differs from this record.
+2. A4-1a: implement shared Owner propagation across Instance/Runtime Lease/Registry Listener and unit tests. Do not yet migrate UDP sends.
+3. A4-1b: wire Owner creation, install, replacement and revocation into TrackingService for primary and secondary Chat listeners. Keep all cleanup blocking work outside Gate locks.
+4. A4-2: add ordered multi-path write API; make complete Plan publication/revocation atomic; add Service Write teardown integration and concurrency tests.
+5. A4-3/A4-4: only after both dispatch and mutation sides are gated, migrate all production UDP send call sites and lifecycle invalidation.
+6. A4-5/A5: audit ingress binding, ACK endpoint evidence, fragment/retransmit paths, compatibility overloads, and run regression/CI checks.
+7. Update this document with exact commit SHAs, changed files, tests, CI run IDs, remaining risks and the next precise task. Do not claim real-device acceptance from CI alone.
+
+## 5. Completed implementation history (selected)
+
+- A1:
+  - `ce55e7c` — separate Path Identity and Snapshot
+  - `4db2b48` — key path sets by logical Identity
+  - `9f2ea230422dacb2cfc5f0aa32e3a6d52b5ca979` — snapshot fingerprint/tests
+- A2/A3:
+  - `98f880c3861beb4c1d286fb5a6cf39c0b9bc6043` — fix Transfer resource revocation loop scope
+  - CI Run `46220736412` passed
+- A4-0:
+  - `69e1f5b`, `817fbfa`, `4cbbe63e8ba9e892d44c4ff5a4a29bb8a61760f8`
+  - CI Run `46222182540` passed
+- TrackingService architecture documentation:
+  - `566fb63832a9567218df3cb42e31c8f816a25ccc`
+  - `23ba1fc7e5c51729cd67040cc6f733009e33907b`
+  - `2f5c061bbc494749e816f2b5d1e7d18e351aa408`
+- Latest recorded CI at HEAD `2f5c061`: Run `46223859062`, success.
+
+## 6. Deferred work and acceptance boundaries
+
+- B0-A is foundational authorization/lifecycle integration, not the end of LAN P2P reliability work.
+- After B0-A, conduct a separate read-only compatibility and full migration review before authorizing the next implementation generation. Do not silently expand B0-A into unrelated features.
+- Future network environment adapters should plug into stable Path Identity/Snapshot and lifecycle interfaces; avoid architectural redesign for each new network type.
+- TrackingService internal refactor remains mandatory future work, but is staged and incremental; the single core Service entry remains.
+- Real-device acceptance remains separate: at minimum retain ordinary two-Android LAN bidirectional baseline (#1035 reference), three-device tests, Android/PC interop, network switch/disconnect/reconnect, process restart, hotspot/AP transitions, and idle-resource checks. CI is not a substitute.
+- Existing user acceptance and constraints in the project acceptance matrix remain authoritative; append new requirements rather than deleting/weaking prior criteria.
+
+## 7. Handoff protocol
+
+At the start of every resumed implementation session:
+1. Read this file and the long-term principles document.
+2. Re-check actual branch HEAD and CI; this record is a handoff map, not a substitute for live verification.
+3. Re-read all files to be changed at the live HEAD and inspect call sites/tests.
+4. State the exact stage and scope before edits; do not redo completed stages.
+5. Do not modify workflows or manually trigger CI.
+6. After a meaningful completed stage, update this file in the same logical delivery and include evidence.
+7. If a conversation is interrupted, resume from the latest committed version of this file, not from assumptions about chat history.
