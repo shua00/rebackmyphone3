@@ -63,12 +63,12 @@ public class LanChatDispatchContextTest {
         LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
                 (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
                 (Inet4Address) InetAddress.getByName("192.168.50.255")).identity();
-        LanPathVersion version = new LanPathGenerationRegistry("context-role-epoch")
-                .currentOrCreate(identity);
-        LanPathResourceOwner unicastOwner = new LanPathResourceOwner(version,
-                new LanPathLifecycle("context-role-epoch"));
-        LanPathResourceOwner broadcastOwner = new LanPathResourceOwner(version,
-                new LanPathLifecycle("context-role-epoch"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("context-role-epoch");
+        LanNetworkPath pathSnapshot = path();
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(pathSnapshot)).current.versionFor(pathSnapshot.identity());
+        LanPathResourceOwner unicastOwner = new LanPathResourceOwner(version, lifecycle);
+        LanPathResourceOwner broadcastOwner = new LanPathResourceOwner(version, lifecycle);
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         DatagramSocket unicast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         DatagramSocket broadcast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
