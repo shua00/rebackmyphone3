@@ -55,7 +55,7 @@ public class LanChatBroadcastIngressPolicyTest {
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
                 noBroadcast, Collections.singletonList(noBroadcast)));
         LanNetworkPath networkPath = LanNetworkPath.fromAndroidNetwork(
-                new android.net.Network(42), "wlan0", ipv4("192.168.1.8"), 24,
+                org.robolectric.shadows.ShadowNetwork.newInstance(42), "wlan0", ipv4("192.168.1.8"), 24,
                 ipv4("192.168.1.255"));
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
                 networkPath, Collections.singletonList(networkPath)));
