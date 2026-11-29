@@ -6962,7 +6962,7 @@ public class TrackingService extends Service implements LocationListener {
             // The SQLite endpoint is a directed-challenge candidate by default; only the
             // narrowly guarded single-listener case below may reuse it for chat payloads.
             // Compatibility fallback is deliberately narrow: the durable peer row must
-            // carry the exact current listener epoch, the listener must be the only active
+            // carry the exact current Path Generation, the listener must be the only active
             // chat path, and the endpoint must still be on that path's IPv4 subnet.
             // Multi-listener topologies continue to require a live path-scoped RouteBinding.
             LanChatListenerRuntime.Lease cachedLease = preferredChatPath == null
@@ -6971,11 +6971,13 @@ public class TrackingService extends Service implements LocationListener {
             LanNetworkPath cachedPath = cachedPlan == null ? null : cachedPlan.primary();
             java.net.Inet4Address cachedPeerAddress =
                     LanChatCachedRoutePolicy.parseIpv4Literal(target.endpointIp);
+            long cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null
+                    ? socketGeneration : cachedLease.pathVersion.pathGeneration;
             boolean singleCurrentListener = cachedLease != null && cachedPath != null
                     && lanChatListenerRuntime.listenerCount() == 1
                     && lanChatPathRegistry.listenerCount() == 1
                     && cachedLease.socket == socket
-                    && cachedLease.generation == socketGeneration
+                    && cachedLease.generation == cachedPathGeneration
                     && cachedLease.pathFingerprint.equals(preferredChatPath)
                     && cachedPath.diagnosticFingerprint().equals(preferredChatPath)
                     && lanChatListenerRuntime.isCurrent(cachedLease)
@@ -6983,7 +6985,7 @@ public class TrackingService extends Service implements LocationListener {
             boolean durableCurrentRoute = cachedPeerAddress != null && target.endpointPort > 0
                     && store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
                             target.endpointPort, System.currentTimeMillis(),
-                            preferredChatPath, socketGeneration, serviceInstanceId);
+                            preferredChatPath, cachedPathGeneration, serviceInstanceId);
             if (LanChatCachedRoutePolicy.isEligible(singleCurrentListener, durableCurrentRoute,
                     cachedPath == null ? null : cachedPath.localAddress,
                     cachedPath == null ? 0 : cachedPath.prefixLength, cachedPeerAddress)) {
