@@ -43,6 +43,28 @@ public final class LanChatDispatchContext {
         return new LanChatDispatchContext(runtime, lease);
     }
 
+    /**
+     * Resolve a reply-capable UNICAST context for an authenticated HELLO received by
+     * BROADCAST_INGRESS. Both leases must still be current and belong to the same logical
+     * path generation and Service Epoch. The ingress owner is never reused as send authority.
+     */
+    public static LanChatDispatchContext captureUnicastReplyContext(
+            LanChatListenerRuntime runtime, LanChatDispatchContext ingress) {
+        if (runtime == null || ingress == null
+                || ingress.role != LanChatListenerKey.Role.BROADCAST_INGRESS
+                || !ingress.isCurrent() || ingress.pathVersion == null
+                || ingress.resourceOwner == null || !ingress.resourceOwner.isActive()) return null;
+        LanChatListenerRuntime.Lease unicast = runtime.get(
+                ingress.pathFingerprint, LanChatListenerKey.Role.UNICAST);
+        if (unicast == null || unicast.pathVersion == null
+                || !ingress.pathVersion.equals(unicast.pathVersion)
+                || unicast.resourceOwner == null || !unicast.resourceOwner.isActive()) return null;
+        LanChatDispatchContext reply = capture(runtime, unicast.socket, unicast.pathFingerprint,
+                LanChatListenerKey.Role.UNICAST, unicast.generation);
+        return reply != null && reply.pathVersion.equals(ingress.pathVersion)
+                && reply.resourceOwner == unicast.resourceOwner ? reply : null;
+    }
+
     /** Revalidate the exact captured Lease; never resolve a replacement by path. */
     public boolean isCurrent() {
         return runtime != null && lease != null && lease.socket == socket
