@@ -207,7 +207,7 @@ public class LanChatStorePersistenceTest {
                 assertEquals("acked", target.status);
                 assertEquals(0, target.attemptCount);
             } else if ("android-exhausted".equals(target.peerId)) {
-                assertNotEquals("acked", target.status);
+                assertFalse("acked".equals(target.status));
                 assertEquals(0, target.attemptCount);
             }
         }
