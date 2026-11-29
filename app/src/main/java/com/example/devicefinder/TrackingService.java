@@ -2756,7 +2756,7 @@ public class TrackingService extends Service implements LocationListener {
         return false;
     }
 
-plan generation helpers    /**
+    /**
      * Wi-Fi can carry local P2P even when cellular remains the default route.
      * Rebind the UDP listener whenever the actual Wi-Fi LAN path changes.
      */
