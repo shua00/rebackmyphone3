@@ -246,6 +246,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("existing.socket == candidate.socket", receive_class)
         self.assertIn("existing.generation == candidate.generation", receive_class)
         self.assertIn("java.util.Objects.equals(existing.pathFingerprint, candidate.pathFingerprint)", receive_class)
+        self.assertIn("existing.ingressContext.lease.resourceLeaseId", receive_class)
         self.assertIn("pendingReceive.completed && pendingReceive.stored", source)
         self.assertIn("new java.util.ArrayList<>(pendingReceive.ackTargets)", source)
         self.assertIn("pendingLanChatV2Receives.remove(receiveKey, pendingReceive)", source)
@@ -260,8 +261,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean sendLanChatReceiveAck(",
             "private boolean isCurrentLanChatIngress(",
         )
-        self.assertIn("isCurrentLanChatIngress(target.pathFingerprint, target.socket,", ack)
-        self.assertIn("target.generation)) return false;", ack)
+        self.assertIn("target.ingressContext == null || !target.ingressContext.isCurrent()", ack)
         self.assertIn("sendAuthenticatedChatAck(target.socket, target.address, target.port,", ack)
 
     def test_secondary_listener_releases_socket_before_owner_handoff(self):
