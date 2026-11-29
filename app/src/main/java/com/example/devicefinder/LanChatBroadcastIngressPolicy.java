@@ -33,7 +33,8 @@ public final class LanChatBroadcastIngressPolicy {
             if (other == null || !LanNetworkPath.isUsableLanIpv4(other.localAddress)
                     || other.prefixLength < 1 || other.prefixLength > 32) return false;
             if (candidate.identity().equals(other.identity())) {
-                if (!candidate.snapshotFingerprint().equals(other.snapshotFingerprint())) return false;
+                if (foundCandidate || !candidate.snapshotFingerprint().equals(other.snapshotFingerprint()))
+                    return false;
                 foundCandidate = true;
                 continue;
             }
