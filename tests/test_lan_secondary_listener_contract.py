@@ -69,7 +69,8 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("LanSocketBinding.bindDatagramListenerSocket(", start)
         self.assertIn("plannedPrimaryPath, rescueSocket, 8888", start)
         self.assertIn("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)", start)
-        self.assertIn("needsLocalPrimaryListenerRebind(plan)", self.source)
+        self.assertIn("needsLocalPrimaryListenerRebind(nextPlan)", self.source)
+        self.assertIn("needsLocalPrimaryListenerRebind(null)", self.source)
         self.assertIn("requestRescueListenerRestart(activePrimaryPathMissing", self.source)
         self.assertIn('"local-primary-path-change: " + reason', self.source)
 
@@ -85,7 +86,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("SECONDARY_PEER_HELLO_", hello)
 
     def test_path_reconciliation_and_teardown_retire_secondary_owners(self):
-        self.assertIn("reconcileLanChatSecondaryListeners(plan)", self.source)
+        self.assertIn("reconcileLanChatSecondaryListeners(nextPlan)", self.source)
         self.assertIn("reconcileLanChatSecondaryListeners(null)", self.source)
         self.assertIn("stopSecondaryLanChatListener(instance)", self.source)
         self.assertIn("lanChatListenerRuntime.removeInstance(instance)", self.source)
@@ -209,8 +210,10 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("synchronized (lanPathReconcileLock)", refresh)
         self.assertIn("if (paths.size() == 0)", refresh)
         self.assertIn("lanPathLifecycle.reconcileCompletePlan(paths.paths())", refresh)
-        self.assertIn("lifecycleUpdate.retiredVersions", refresh)
-        self.assertIn("revokeRetiredLanPathOwners(lifecycleUpdate.retiredVersions)", refresh)
+        self.assertIn("withPathWrites(affected", refresh)
+        self.assertIn("update[0].retiredVersions", refresh)
+        self.assertIn("revokeRetiredLanPathOwnerTokens(update[0].retiredVersions)", refresh)
+        self.assertIn("lanChatListenerPathPlan = nextPlan", refresh)
         self.assertIn("!lanPathLifecycle.isCurrent(activePrimary.pathVersion)", refresh)
 
         restart = self._method(
@@ -222,6 +225,16 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
 
         lifecycle = (ROOT / "app/src/main/java/com/example/devicefinder/LanPathLifecycle.java").read_text(encoding="utf-8")
         self.assertIn("generations.retire(identity)", lifecycle)
+
+    def test_service_destroy_closes_service_gate_before_resource_cleanup(self):
+        destroy = self._method("public void onDestroy()", "public void onTaskRemoved(")
+        self.assertIn("lanDispatchGate.closeService(() -> {", destroy)
+        self.assertIn("serviceDestroyed = true;", destroy)
+        self.assertIn("revokeAllLanPathResourceOwnersForService();", destroy)
+        self.assertLess(
+            destroy.index("lanDispatchGate.closeService"),
+            destroy.index("closeLanTransferResources()"),
+        )
 
     def test_secondary_failure_reuses_path_generation_and_releases_exact_owner(self):
         secondary = self._method(

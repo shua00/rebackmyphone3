@@ -35,16 +35,24 @@ class LanTransferPathOwnerContractTest(unittest.TestCase):
         self.assertIn("path.localAddress.equals(existing.getBoundAddress())", self.service)
         self.assertIn("version.equals(existing.pathVersion())", self.service)
 
-    def test_retired_path_version_revokes_all_three_transfer_owners(self):
-        method_start = self.service.index("private void revokeRetiredLanPathOwners(")
-        method_end = self.service.index("private void requestRescueListenerRestart(", method_start)
-        body = self.service[method_start:method_end]
-        self.assertIn("listener.pathVersion()", body)
-        self.assertIn("host.pathVersion()", body)
-        self.assertIn("discovery.pathVersion()", body)
-        self.assertIn("listener.close()", body)
-        self.assertIn("host.close()", body)
-        self.assertIn("discovery.close()", body)
+    def test_retired_path_version_revokes_all_three_transfer_owners_before_cleanup(self):
+        revoke_start = self.service.index("private void revokeRetiredLanPathOwnerTokens(")
+        cleanup_start = self.service.index("private void cleanupRetiredLanPathResources(", revoke_start)
+        cleanup_end = self.service.index("private void revokeAllLanPathResourceOwnersForService(", cleanup_start)
+        revoke_body = self.service[revoke_start:cleanup_start]
+        cleanup_body = self.service[cleanup_start:cleanup_end]
+        for expression in (
+            "listener.pathVersion()", "host.pathVersion()", "discovery.pathVersion()",
+            "listener.pathOwner().revoke()", "host.pathOwner().revoke()",
+            "discovery.pathOwner().revoke()",
+        ):
+            self.assertIn(expression, revoke_body)
+        for expression in ("listener.close()", "host.close()", "discovery.close()"):
+            self.assertIn(expression, cleanup_body)
+        self.assertLess(
+            cleanup_body.index("synchronized (lanTransferListenerLock)"),
+            cleanup_body.index("for (LanTransferTcpListener listener : tcpToClose) listener.close()"),
+        )
 
     def test_peer_directory_still_uses_snapshot_fingerprint_not_path_identity(self):
         self.assertIn("LanTransferPeerDirectory.activatePath(this, fingerprint)", self.service)

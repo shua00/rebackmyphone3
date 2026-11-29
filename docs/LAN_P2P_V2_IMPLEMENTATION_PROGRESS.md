@@ -248,3 +248,10 @@ CI 结果：
 - `onDestroy()` 通过 Service Write Gate 发布 `serviceDestroyed` 并撤销已登记的路径资源 Owner，随后才执行既有阻塞清理。
 - 不完整快照不是路径消失证据；异常分支保留最后一个完整 `LanPathLifecycle` 计划，不推进 Path Generation。
 - 当前仍需 CI 验证；Snapshot-only 资源替换、其他资源创建入口的 Gate 接线和所有生产 UDP send 尚未完成，分别留在 A4-4/A4-3。
+
+
+### A4-2b 首轮 CI 反馈（2026-11-29）
+
+- 首轮自动 CI（Push Run `46227970321`、PR Run `46227974614`）在 Python 源码契约测试阶段失败；Android 构建因此被跳过，不能据此判断 Android 编译结果。
+- 失败原因是测试仍引用旧方法名 `revokeRetiredLanPathOwners`、旧局部变量 `plan` 和旧的直接生命周期更新文本。生产代码已拆分为 Gate 内 Owner 撤销与 Gate 外资源清理，并使用 `nextPlan`/事务结果。
+- 这些断言需要更新为验证新的锁边界和先撤销后清理的语义；不得为了满足旧源码文本断言而恢复旧实现。
