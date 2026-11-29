@@ -2722,20 +2722,60 @@ public class TrackingService extends Service implements LocationListener {
                 && generation == lanSocketGeneration.get();
     }
 
-    /** Retire only the exact path incarnation owned by this listener. */
-    private void retireLanChatPathVersion(LanChatListenerInstance instance) {
-        if (instance == null || instance.pathVersion == null) return;
-        LanPathVersion version = instance.pathVersion;
-        if (!lanPathGenerationRegistry.isCurrent(version)) return;
-        // Revoke the exact listener/route binding before the socket is closed. This keeps
-        // send-side route selection from treating a retired incarnation as current.
+    /** Revoke only this listener's exact lease; this does not change Path Generation. */
+    private void revokeLanChatListenerLease(LanChatListenerInstance instance) {
+        if (instance == null || instance.pathFingerprint == null) return;
         LanChatListenerRuntime.Lease lease =
                 lanChatListenerRuntime.get(instance.pathFingerprint);
-        if (lease != null && lease.pathVersion != null
-                && lease.pathVersion.equals(version)) {
+        if (lease == null || lease.socket != instance.socket()) return;
+        if (instance.pathVersion == null
+                ? lease.pathVersion == null && lease.generation == instance.generation
+                : instance.pathVersion.equals(lease.pathVersion)) {
             lanChatListenerRuntime.remove(lease);
         }
-        lanPathGenerationRegistry.retire(version.pathIdentity);
+    }
+
+    /** Retire one exact logical path incarnation, not an individual socket/listener restart. */
+    private void retireLanChatPathVersion(LanPathVersion expected) {
+        if (expected == null || !lanPathGenerationRegistry.isCurrent(expected)) return;
+        for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
+            if (instance != null && expected.equals(instance.pathVersion)) {
+                instance.requestStop();
+                revokeLanChatListenerLease(instance);
+            }
+        }
+        lanPathGenerationRegistry.retire(expected.pathIdentity);
+    }
+
+    private void retireLanChatPathIdentity(LanPathIdentity identity) {
+        if (identity == null) return;
+        LanPathVersion current = lanPathGenerationRegistry.currentOrCreate(identity);
+        retireLanChatPathVersion(current);
+    }
+
+    private static boolean planContainsPathIdentity(LanChatListenerPathPlan plan,
+            LanPathIdentity identity) {
+        if (plan == null || identity == null) return false;
+        if (identity.equals(plan.primary().identity())) return true;
+        for (LanNetworkPath path : plan.secondary()) {
+            if (path != null && identity.equals(path.identity())) return true;
+        }
+        return false;
+    }
+
+    /** A valid new plan proves which previously known logical paths disappeared. */
+    private void retirePathsRemovedFromPlan(LanChatListenerPathPlan previous,
+            LanChatListenerPathPlan current) {
+        if (previous == null || current == null) return;
+        if (!planContainsPathIdentity(current, previous.primary().identity())) {
+            retireLanChatPathIdentity(previous.primary().identity());
+        }
+        for (LanNetworkPath oldPath : previous.secondary()) {
+            if (oldPath != null
+                    && !planContainsPathIdentity(current, oldPath.identity())) {
+                retireLanChatPathIdentity(oldPath.identity());
+            }
+        }
     }
 
     /**
@@ -2786,14 +2826,27 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
         try {
+            LanChatListenerPathPlan previousPlan = lanChatListenerPathPlan;
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
             // Keep the path plan's primary identical to the Wi-Fi Network selected by
             // the existing primary listener binder; other validated paths become secondary.
             Network preferredWifiNetwork = selectWifiLanNetwork(cm);
             LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
+            LanChatListenerInstance activePrimary = activeLanChatListenerInstance;
+            boolean activePrimaryPathMissing = activePrimary != null
+                    && activePrimary.pathVersion != null
+                    && !planContainsPathIdentity(plan, activePrimary.pathVersion.pathIdentity);
+            retirePathsRemovedFromPlan(previousPlan, plan);
+            // A prior unavailable/incomplete plan is not proof of disappearance; use the
+            // exact active token only when this complete replacement plan excludes it.
+            if (activePrimaryPathMissing) {
+                retireLanChatPathVersion(activePrimary.pathVersion);
+            }
             lanChatListenerPathPlan = plan;
-            if (needsLocalPrimaryListenerRebind(plan)) {
-                requestRescueListenerRestart("local-primary-path-change: " + reason);
+            if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(plan)) {
+                requestRescueListenerRestart(activePrimaryPathMissing
+                        ? "primary-path-identity-retired: " + reason
+                        : "local-primary-path-change: " + reason);
             }
             FileLogger.logD("CHAT", "LAN chat path plan refreshed reason=" + reason
                     + " listenerPaths=" + plan.listenerCount()
