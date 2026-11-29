@@ -7652,8 +7652,8 @@ public class TrackingService extends Service implements LocationListener {
             long cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null
                     ? socketGeneration : cachedLease.pathVersion.pathGeneration;
             boolean singleCurrentListener = cachedLease != null && cachedPath != null
-                    && lanChatListenerRuntime.listenerCount() == 1
-                    && lanChatPathRegistry.listenerCount() == 1
+                    && lanChatListenerRuntime.unicastListenerCount() == 1
+                    && lanChatPathRegistry.unicastListenerCount() == 1
                     && cachedLease.socket == socket
                     && cachedLease.generation == cachedPathGeneration
                     && cachedLease.pathFingerprint.equals(preferredChatPath)
@@ -8058,7 +8058,7 @@ public class TrackingService extends Service implements LocationListener {
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             java.util.List<byte[]> peerFragments, LanChatStore store) {
         if (serviceDestroyed || store == null || primaryBinding == null
-                || lanChatListenerRuntime.listenerCount() <= 1) return false;
+                || lanChatListenerRuntime.unicastListenerCount() <= 1) return false;
         long now = android.os.SystemClock.elapsedRealtime();
         java.util.List<LanChatPathRegistry.RouteBinding> fallbacks =
                 LanAdaptiveRouteSelector.selectFallbackBindings(
@@ -8429,7 +8429,7 @@ public class TrackingService extends Service implements LocationListener {
                                             senderId, helloIngressPath, socket, helloIngressGeneration,
                                             new java.net.InetSocketAddress(peerAddress, sourcePort),
                                             android.os.SystemClock.elapsedRealtime()) != null;
-                                } else if (lanChatPathRegistry.listenerCount() <= 1) {
+                                } else if (lanChatPathRegistry.unicastListenerCount() <= 1) {
                                     // Preserve the path-less legacy bridge only for one listener.
                                     java.net.InetSocketAddress verified = verifiedChatPeers.get(senderId);
                                     sameRoute = verified != null
@@ -8778,8 +8778,8 @@ public class TrackingService extends Service implements LocationListener {
         if (peerId == null || endpoint == null || endpoint.getAddress() == null
                 || !(endpoint.getAddress() instanceof java.net.Inet4Address)
                 || !isCurrentLanChatSocket(socket, generation)
-                || lanChatListenerRuntime.listenerCount() != 1
-                || lanChatPathRegistry.listenerCount() != 1) return false;
+                || lanChatListenerRuntime.unicastListenerCount() != 1
+                || lanChatPathRegistry.unicastListenerCount() != 1) return false;
         String pathFingerprint = rescueSocketPathFingerprint;
         if (pathFingerprint == null || pathFingerprint.isEmpty()) return false;
         LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(pathFingerprint);
@@ -8864,7 +8864,7 @@ public class TrackingService extends Service implements LocationListener {
                             new java.net.InetSocketAddress(sourceAddress, sourcePort),
                             android.os.SystemClock.elapsedRealtime());
             boolean routeMatches = routeBinding != null;
-            boolean allowLegacyEndpointFallback = lanChatPathRegistry.listenerCount() == 1;
+            boolean allowLegacyEndpointFallback = lanChatPathRegistry.unicastListenerCount() == 1;
             boolean persistedMatch = allowLegacyEndpointFallback
                     && store.matchesExpectedAckEndpoint(
                             messageId, peerId, sourceAddress.getHostAddress(), sourcePort);
@@ -8959,7 +8959,7 @@ public class TrackingService extends Service implements LocationListener {
         // The legacy SQLite endpoint ledger has no path key. Keep it only while exactly
         // one listener exists; once multiple ingress paths are active, require a path-bound
         // Registry route instead of allowing a peer-wide endpoint to authorize another path.
-        boolean allowLegacyEndpointFallback = lanChatPathRegistry.listenerCount() == 1;
+        boolean allowLegacyEndpointFallback = lanChatPathRegistry.unicastListenerCount() == 1;
         boolean persistedEndpointMatch = !routeMatches && allowLegacyEndpointFallback
                 && store.matchesExpectedAckEndpoint(
                         messageId, senderId, sourceAddress.getHostAddress(), sourcePort);
@@ -9036,7 +9036,7 @@ public class TrackingService extends Service implements LocationListener {
         // skipped persisted check as a match in diagnostics.
         // The legacy SQLite endpoint ledger is peer-wide, not path-scoped. It is a
         // compatibility fallback only while this process owns exactly one LAN listener.
-        boolean allowLegacyEndpointFallback = lanChatPathRegistry.listenerCount() == 1;
+        boolean allowLegacyEndpointFallback = lanChatPathRegistry.unicastListenerCount() == 1;
         boolean persistedEndpointMatch = !routeMatches && allowLegacyEndpointFallback
                 && store.matchesExpectedAckEndpoint(messageId, senderId,
                         sourceAddress.getHostAddress(), sourcePort);
