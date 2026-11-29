@@ -420,3 +420,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - A4-4b0 首轮 Push CI（Run `46230979055`）的两项 Python 契约测试仍要求旧的 `closeLanTransferPairingControlHostLocked()` / `closeLanTransferDiscoveryLocked()` 方法。新实现已删除这些“持映射锁物理关闭”的方法，改为 Gate 内撤销/摘除、Gate 外 close；测试正在改为验证这一新锁序。
+
+
+### A4-4b1：Transfer TCP Listener 两阶段替换（实施中）
+
+- `refreshLanTransferTcpListener()` 现在先计算保留/退休集合；旧 TCP Listener 的 Owner 撤销和映射摘除在对应 Path Write 内完成，Socket/Worker 关闭在 Gate 与映射锁之外完成。
+- 新 TCP Listener 先在 Path Write 内发布 Owner 和映射，再在 Gate 外 bind/start；若 PathVersion、Service Epoch 或 Owner 已失效，则不允许发布/启动；启动失败时再次通过 Path Write 撤销并摘除，最后 Gate 外 close。
+- SQLite Store 构造移出资源映射锁；TCP 诊断状态和 Discovery immediate announce 在映射锁外计算/执行。
+- `LanTransferTcpListener.start()` 增加 bind 后 Owner/closed 复核；`close()` 与同步的 `start()` 串行化，避免 close 先读到 null ServerSocket、start 随后又发布新 Socket 的竞态。
+- Pairing Control Host 与 Discovery 的逐路径 Refresh 仍未完成相同改造；A4-4b 尚未完成。

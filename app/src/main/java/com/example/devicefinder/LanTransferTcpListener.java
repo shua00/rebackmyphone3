@@ -93,6 +93,8 @@ public final class LanTransferTcpListener implements AutoCloseable {
         try {
             listener.setReuseAddress(true);
             listener.bind(new InetSocketAddress(wifiAddress, port), ACCEPT_BACKLOG);
+            if (closed.get() || !ownerActive())
+                throw new java.net.SocketException("Path resource owner revoked during TCP bind");
             serverSocket = listener;
             Thread thread = new Thread(this::acceptLoop, "LanTransfer-TCP-Accept");
             thread.setDaemon(true);
@@ -192,7 +194,7 @@ public final class LanTransferTcpListener implements AutoCloseable {
         try { socket.close(); } catch (IOException ignored) {}
     }
 
-    @Override public void close() {
+    @Override public synchronized void close() {
         if (!closed.compareAndSet(false, true)) return;
         if (pathOwner != null) pathOwner.revoke();
         ServerSocket listener = serverSocket;

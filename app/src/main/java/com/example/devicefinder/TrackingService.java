@@ -3828,105 +3828,194 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void refreshLanTransferTcpListener(String reason) {
         synchronized (lanPathReconcileLock) {
-        logLocalLanInterfaceCandidates(reason);
-        refreshLanTransferPairingControlHost(reason);
-        refreshLanTransferDiscovery(reason);
-        if (!LanTransferFeature.isEnabled(this)) {
-            stopLanTransferTcpListener("file-transfer feature disabled");
-            return;
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || serviceDestroyed) {
-            stopLanTransferTcpListener("unsupported or service destroyed");
-            return;
-        }
-        final LanTransferCredentials.Value credentials;
-        try {
-            credentials = LanTransferCredentials.load(this);
-        } catch (SecurityException denied) {
-            LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_PERMISSION_DENIED);
-            FileLogger.log(this, "LAN_TRANSFER", "Secure credentials access denied: "
-                    + denied.getClass().getSimpleName());
-            return; // A transient credential read failure must not revoke last-known-good paths.
-        } catch (Exception invalid) {
-            FileLogger.log(this, "LAN_TRANSFER", "Secure credentials unavailable: "
-                    + invalid.getClass().getSimpleName());
-            return;
-        }
-        if (credentials == null) {
-            stopLanTransferTcpListener("credentials not provisioned");
-            return;
-        }
-        try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            LanTransferPathSet paths = currentLanTransferPathSet(cm);
-            String credentialFingerprint = transferCredentialsFingerprint(credentials);
-            synchronized (lanTransferListenerLock) {
-                if (serviceDestroyed) return;
+            logLocalLanInterfaceCandidates(reason);
+            refreshLanTransferPairingControlHost(reason);
+            refreshLanTransferDiscovery(reason);
+            if (!LanTransferFeature.isEnabled(this)) {
+                stopLanTransferTcpListener("file-transfer feature disabled");
+                return;
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || serviceDestroyed) {
+                stopLanTransferTcpListener("unsupported or service destroyed");
+                return;
+            }
+            final LanTransferCredentials.Value credentials;
+            try {
+                credentials = LanTransferCredentials.load(this);
+            } catch (SecurityException denied) {
+                LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_PERMISSION_DENIED);
+                FileLogger.log(this, "LAN_TRANSFER", "Secure credentials access denied: "
+                        + denied.getClass().getSimpleName());
+                return; // A transient credential read failure must not revoke last-known-good paths.
+            } catch (Exception invalid) {
+                FileLogger.log(this, "LAN_TRANSFER", "Secure credentials unavailable: "
+                        + invalid.getClass().getSimpleName());
+                return;
+            }
+            if (credentials == null) {
+                stopLanTransferTcpListener("credentials not provisioned");
+                return;
+            }
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                LanTransferPathSet paths = currentLanTransferPathSet(cm);
+                String credentialFingerprint = transferCredentialsFingerprint(credentials);
+                java.util.List<LanNetworkPath> desiredPaths = new java.util.ArrayList<>();
+                java.util.Map<LanPathIdentity, LanPathVersion> versions = new java.util.HashMap<>();
                 java.util.Set<LanPathIdentity> desired = new java.util.HashSet<>();
                 for (LanNetworkPath path : paths.paths()) {
                     LanPathIdentity identity = path.identity();
                     LanPathVersion version = lanPathLifecycle.versionFor(identity);
                     if (version == null) continue;
                     desired.add(identity);
-                    LanTransferTcpListener existing = lanTransferTcpListeners.get(identity);
+                    desiredPaths.add(path);
+                    versions.put(identity, version);
+                }
+
+                // Decide which concrete resources can be retained without holding the map lock
+                // across bind/close. Same PathVersion + same local address keeps the old Owner.
+                java.util.Set<LanPathIdentity> retireIdentities = new java.util.LinkedHashSet<>();
+                synchronized (lanTransferListenerLock) {
                     boolean credentialsUnchanged =
                             credentialFingerprint.equals(lanTransferCredentialsFingerprint);
-                    boolean sameBoundAddress = existing != null
-                            && path.localAddress.equals(existing.getBoundAddress());
-                    if (existing != null && existing.isRunning() && credentialsUnchanged
-                            && sameBoundAddress && version.equals(existing.pathVersion())) continue;
-                    if (existing != null) {
-                        lanTransferTcpListeners.remove(identity, existing);
-                        existing.close();
+                    for (LanNetworkPath path : desiredPaths) {
+                        LanPathIdentity identity = path.identity();
+                        LanPathVersion version = versions.get(identity);
+                        LanTransferTcpListener existing = lanTransferTcpListeners.get(identity);
+                        boolean sameBoundAddress = existing != null
+                                && path.localAddress.equals(existing.getBoundAddress());
+                        if (existing != null && existing.isRunning() && credentialsUnchanged
+                                && sameBoundAddress && version.equals(existing.pathVersion())) continue;
+                        if (existing != null) retireIdentities.add(identity);
                     }
-                    if (lanTransferStore == null) lanTransferStore = new LanTransferStore(this);
-                    if (lanTransferFilesystem == null)
-                        lanTransferFilesystem = new LanTransferFilesystem(this, lanTransferStore);
-                    LanPathResourceOwner owner = new LanPathResourceOwner(version, lanPathLifecycle);
-                    LanTransferTcpListener listener = new LanTransferTcpListener(this,
-                            lanTransferStore, lanTransferFilesystem, getUniqueDeviceId(),
-                            credentials::secretFor, credentials.trustedPeerIds::contains,
-                            (stage, failure) -> FileLogger.log(this, "LAN_TRANSFER",
-                                    "TCP listener path=" + identity.stableKey() + " stage=" + stage
-                                            + " error=" + failure.getClass().getSimpleName()), owner);
+                    for (LanPathIdentity oldIdentity : lanTransferTcpListeners.keySet()) {
+                        if (!desired.contains(oldIdentity)) retireIdentities.add(oldIdentity);
+                    }
+                }
+
+                final java.util.List<LanTransferTcpListener> retired = new java.util.ArrayList<>();
+                Runnable detachRetired = () -> {
+                    synchronized (lanTransferListenerLock) {
+                        for (LanPathIdentity identity : retireIdentities) {
+                            LanTransferTcpListener old = lanTransferTcpListeners.get(identity);
+                            if (old != null && lanTransferTcpListeners.remove(identity, old)) {
+                                if (old.pathOwner() != null) old.pathOwner().revoke();
+                                retired.add(old);
+                            }
+                        }
+                    }
+                };
+                if (!retireIdentities.isEmpty()) {
+                    boolean detachGateOpen = lanDispatchGate.withPathWrites(retireIdentities, detachRetired);
+                    // Service Write already invalidated all owners if the Gate is closed.
+                    if (!detachGateOpen) detachRetired.run();
+                }
+                // Owner/Lease is already stale. Socket close and worker drain stay outside Gate/map lock.
+                for (LanTransferTcpListener old : retired) old.close();
+
+                if (serviceDestroyed) return;
+                // Store construction may open SQLite; keep it outside Gate and the resource-map lock.
+                if (lanTransferStore == null) lanTransferStore = new LanTransferStore(this);
+                if (lanTransferFilesystem == null)
+                    lanTransferFilesystem = new LanTransferFilesystem(this, lanTransferStore);
+
+                for (LanNetworkPath path : desiredPaths) {
+                    if (serviceDestroyed) break;
+                    LanPathIdentity identity = path.identity();
+                    LanPathVersion version = versions.get(identity);
+                    final LanPathResourceOwner owner;
+                    final LanTransferTcpListener listener;
                     try {
+                        owner = new LanPathResourceOwner(version, lanPathLifecycle);
+                        listener = new LanTransferTcpListener(this,
+                                lanTransferStore, lanTransferFilesystem, getUniqueDeviceId(),
+                                credentials::secretFor, credentials.trustedPeerIds::contains,
+                                (stage, failure) -> FileLogger.log(this, "LAN_TRANSFER",
+                                        "TCP listener path=" + identity.stableKey() + " stage=" + stage
+                                                + " error=" + failure.getClass().getSimpleName()), owner);
+                    } catch (RuntimeException stalePath) {
+                        FileLogger.log(this, "LAN_TRANSFER", "TCP candidate skipped for stale path="
+                                + identity.stableKey());
+                        continue;
+                    }
+
+                    final java.util.concurrent.atomic.AtomicBoolean published =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    boolean publishGateOpen = lanDispatchGate.withPathWrites(
+                            java.util.Collections.singletonList(identity), () -> {
+                                if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
+                                        || !owner.isActive()) return;
+                                synchronized (lanTransferListenerLock) {
+                                    if (!serviceDestroyed && !lanTransferTcpListeners.containsKey(identity)) {
+                                        lanTransferTcpListeners.put(identity, listener);
+                                        published.set(true);
+                                    }
+                                }
+                            });
+                    if (!publishGateOpen || !published.get()) {
+                        owner.revoke();
+                        listener.close();
+                        continue;
+                    }
+
+                    try {
+                        // Publish first so Service/Path retirement can always find and revoke
+                        // this Owner; start/bind itself is deliberately outside Gate and map lock.
                         listener.start(path, path.localAddress, LanTransferTcpListener.DEFAULT_PORT);
-                        lanTransferTcpListeners.put(identity, listener);
                         FileLogger.log(this, "LAN_TRANSFER", "TCP listener active path="
                                 + path.interfaceName + " address=" + path.localAddress.getHostAddress()
                                 + " reason=" + reason + " pathGeneration=" + version.pathGeneration);
                     } catch (Exception pathFailure) {
+                        final java.util.concurrent.atomic.AtomicBoolean removed =
+                                new java.util.concurrent.atomic.AtomicBoolean(false);
+                        boolean removeGateOpen = lanDispatchGate.withPathWrites(
+                                java.util.Collections.singletonList(identity), () -> {
+                                    synchronized (lanTransferListenerLock) {
+                                        if (lanTransferTcpListeners.remove(identity, listener)) {
+                                            owner.revoke();
+                                            removed.set(true);
+                                        }
+                                    }
+                                });
+                        if (!removeGateOpen) {
+                            synchronized (lanTransferListenerLock) {
+                                if (lanTransferTcpListeners.remove(identity, listener)) {
+                                    owner.revoke();
+                                    removed.set(true);
+                                }
+                            }
+                        }
+                        owner.revoke();
                         listener.close();
                         FileLogger.log(this, "LAN_TRANSFER", "TCP path unavailable interface="
                                 + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
                     }
                 }
-                for (LanPathIdentity oldIdentity : new java.util.HashSet<>(lanTransferTcpListeners.keySet())) {
-                    if (!desired.contains(oldIdentity)) {
-                        LanTransferTcpListener old = lanTransferTcpListeners.remove(oldIdentity);
-                        if (old != null) old.close();
-                    }
+
+                final java.util.List<LanTransferTcpListener> activeListeners;
+                final java.util.List<LanTransferDiscovery> discoveries;
+                synchronized (lanTransferListenerLock) {
+                    if (serviceDestroyed) return;
+                    lanTransferCredentialsFingerprint = credentialFingerprint;
+                    activeListeners = new java.util.ArrayList<>(lanTransferTcpListeners.values());
+                    discoveries = new java.util.ArrayList<>(lanTransferDiscoveries.values());
                 }
-                lanTransferCredentialsFingerprint = credentialFingerprint;
                 boolean running = false;
-                for (LanTransferTcpListener listener : lanTransferTcpListeners.values())
-                    running |= listener.isRunning();
+                for (LanTransferTcpListener listener : activeListeners) running |= listener.isRunning();
                 LanTransferRuntimeDiagnostics.publishTcpState(running
                         ? LanTransferRuntimeDiagnostics.STATE_RUNNING : LanTransferRuntimeDiagnostics.STATE_FAILED);
-                for (LanTransferDiscovery discovery : lanTransferDiscoveries.values())
-                    discovery.announceNow();
+                for (LanTransferDiscovery discovery : discoveries) discovery.announceNow();
+            } catch (SecurityException denied) {
+                LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_PERMISSION_DENIED);
+                FileLogger.log(this, "LAN_TRANSFER", "TCP path permission denied: "
+                        + denied.getClass().getSimpleName());
+            } catch (Exception snapshotFailure) {
+                if (isConfirmedLocalLanPathUnavailable(snapshotFailure))
+                    stopLanTransferTcpListener("confirmed LAN path set unavailable");
+                FileLogger.log(this, "LAN_TRANSFER", "TCP path-set reconcile failed: "
+                        + snapshotFailure.getClass().getSimpleName());
+                // Incomplete snapshots are fail-closed for publication but do not tear down known-good paths.
             }
-        } catch (SecurityException denied) {
-            LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_PERMISSION_DENIED);
-            FileLogger.log(this, "LAN_TRANSFER", "TCP path permission denied: "
-                    + denied.getClass().getSimpleName());
-        } catch (Exception snapshotFailure) {
-            if (isConfirmedLocalLanPathUnavailable(snapshotFailure))
-                stopLanTransferTcpListener("confirmed LAN path set unavailable");
-            FileLogger.log(this, "LAN_TRANSFER", "TCP path-set reconcile failed: "
-                    + snapshotFailure.getClass().getSimpleName());
-            // Incomplete snapshots are fail-closed for publication but do not tear down known-good paths.
-        }
         }
     }
 
