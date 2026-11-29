@@ -247,10 +247,15 @@ public final class LanChatListenerRuntime {
             if (pathFingerprint.equals(instance.pathFingerprint)) pathInstances.add(instance);
         }
         int removed = 0;
-        for (Lease lease : pathLeases) if (remove(lease)) removed++;
+        for (Lease lease : pathLeases) {
+            boolean registryRemoved = remove(lease);
+            if (registryRemoved || leases.get(lease.listenerKey) == null) removed++;
+        }
         for (LanChatListenerInstance instance : pathInstances) {
             if (removeInstance(instance)) removed++;
         }
+        // Also clear any registry-only registration left by a racing/legacy caller.
+        registry.invalidatePath(pathFingerprint);
         return removed;
     }
 
