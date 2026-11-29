@@ -2875,7 +2875,7 @@ plan generation helpers    /**
         for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
             if (instance == null || instance == activeLanChatListenerInstance) continue;
             boolean current = instance.pathVersion != null
-                    ? lanPathGenerationRegistry.isCurrent(instance.pathVersion)
+                    ? lanPathLifecycle.isCurrent(instance.pathVersion)
                     : instance.generation == lanSocketGeneration.get();
             if (!current || !desired.containsKey(instance.pathFingerprint)) {
                 stopSecondaryLanChatListener(instance);
@@ -2929,7 +2929,7 @@ plan generation helpers    /**
         return !serviceDestroyed && instance != null && socket != null
                 && !instance.isStopRequested() && !socket.isClosed()
                 && (instance.pathVersion != null
-                    ? lanPathGenerationRegistry.isCurrent(instance.pathVersion)
+                    ? lanPathLifecycle.isCurrent(instance.pathVersion)
                         && serviceInstanceId.equals(instance.pathVersion.serviceEpoch)
                     : instance.generation == lanSocketGeneration.get())
                 && lanChatListenerRuntime.getInstance(instance.pathFingerprint) == instance
@@ -2947,7 +2947,7 @@ plan generation helpers    /**
     private void startSecondaryLanChatListener(final LanNetworkPath path,
             final LanPathVersion pathVersion) {
         if (path == null || pathVersion == null || serviceDestroyed
-                || !lanPathGenerationRegistry.isCurrent(pathVersion)
+                || !lanPathLifecycle.isCurrent(pathVersion)
                 || !serviceInstanceId.equals(pathVersion.serviceEpoch)
                 || !path.identity().equals(pathVersion.pathIdentity)) return;
         final long generation = pathVersion.pathGeneration;
@@ -2975,7 +2975,7 @@ plan generation helpers    /**
                 // add a periodic timeout wakeup to this secondary path.
                 synchronized (rescueLock) {
                     if (serviceDestroyed || instance.isStopRequested()
-                            || !lanPathGenerationRegistry.isCurrent(pathVersion)
+                            || !lanPathLifecycle.isCurrent(pathVersion)
                             || lanChatListenerRuntime.getInstance(fingerprint) != instance
                             || !isSecondaryPathStillPlanned(fingerprint)) {
                         throw new java.net.SocketException("Secondary LAN path became stale during bind");
@@ -3013,7 +3013,7 @@ plan generation helpers    /**
                 // Keep Path Generation stable; exact socket/lease ownership invalidates old work.
                 boolean retry = !instance.isStopRequested() && !serviceDestroyed
                         && lanChatListenerRuntime.getInstance(fingerprint) == instance
-                        && lanPathGenerationRegistry.isCurrent(pathVersion);
+                        && lanPathLifecycle.isCurrent(pathVersion);
                 if (lease != null) lanChatListenerRuntime.remove(lease);
                 lanChatListenerRuntime.removeInstance(instance);
                 // Intentional topology handoff and Service teardown stay quiet.
@@ -3026,7 +3026,7 @@ plan generation helpers    /**
             lanChatListenerRuntime.removeInstance(instance);
             return;
         }
-        if (serviceDestroyed || !lanPathGenerationRegistry.isCurrent(pathVersion)
+        if (serviceDestroyed || !lanPathLifecycle.isCurrent(pathVersion)
                 || lanChatListenerRuntime.getInstance(fingerprint) != instance) {
             instance.requestStop();
             lanChatListenerRuntime.removeInstance(instance);
@@ -3048,7 +3048,7 @@ plan generation helpers    /**
     private void scheduleSecondaryLanChatListenerRetry(
             LanNetworkPath path, String fingerprint, LanPathVersion pathVersion) {
         if (path == null || fingerprint == null || pathVersion == null || serviceDestroyed
-                || !lanPathGenerationRegistry.isCurrent(pathVersion)
+                || !lanPathLifecycle.isCurrent(pathVersion)
                 || !path.identity().equals(pathVersion.pathIdentity)
                 || !isSecondaryPathStillPlanned(fingerprint)
                 || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
@@ -3060,7 +3060,7 @@ plan generation helpers    /**
         long retryDelayMs = (long) Math.min(
                 300_000L, 5_000L * Math.pow(3, Math.min(attempt - 1, 4)));
         scheduleLanChatTask("secondary-listener-retry-" + fingerprint, () -> {
-            if (!serviceDestroyed && lanPathGenerationRegistry.isCurrent(pathVersion)
+            if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                     && isSecondaryPathStillPlanned(fingerprint)
                     && lanChatListenerRuntime.getInstance(fingerprint) == null) {
@@ -7891,7 +7891,7 @@ plan generation helpers    /**
                 && listener.generation == generation
                 && (listener.pathVersion == null
                     || (serviceInstanceId.equals(listener.pathVersion.serviceEpoch)
-                        && lanPathGenerationRegistry.isCurrent(listener.pathVersion)))
+                        && lanPathLifecycle.isCurrent(listener.pathVersion)))
                 && path.equals(listener.pathFingerprint) && listener.isUsable();
     }
 
