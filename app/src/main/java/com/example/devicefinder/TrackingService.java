@@ -8892,6 +8892,16 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /** Execute a path-less compatibility publication under the primary listener state lock. */
+    private boolean runLegacyPrimaryListenerPublication(Runnable publication) {
+        if (publication == null) return false;
+        synchronized (rescueLock) {
+            if (serviceDestroyed) return false;
+            publication.run();
+            return true;
+        }
+    }
+
     private void startRescueListener() {
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
@@ -8921,30 +8931,43 @@ public class TrackingService extends Service implements LocationListener {
                 ? new LanChatListenerInstance(listenerPathFingerprint, listenerGeneration)
                 : new LanChatListenerInstance(listenerPathFingerprint, listenerPathVersion,
                         listenerGeneration, listenerResourceOwner);
+        final java.util.concurrent.atomic.AtomicBoolean admitted =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        Runnable publishListenerInstance = () -> {
+            synchronized (rescueLock) {
+                // Teardown may race a delayed listener-start callback. Never acquire a
+                // resource or publish a new owner after this Service has begun destruction.
+                if (serviceDestroyed) return;
+                if (isListeningForRescue) {
+                    FileLogger.log(this, "UDP", "⚠️ 监听已在运行，跳过重复启动");
+                    return;
+                }
+                if (listenerPathFingerprint != null
+                        && !lanChatListenerRuntime.installInstance(listenerInstance)) {
+                    FileLogger.log(this, "UDP", "⚠️ 同一路径已有 receive-loop owner，拒绝重复启动 path="
+                            + listenerPathFingerprint);
+                    return;
+                }
+                isListeningForRescue = true;
+                activeLanChatListenerInstance = listenerInstance;
+                admitted.set(true);
+            }
+        };
+        final boolean admissionGateOpen = listenerPathVersion == null
+                ? runLegacyPrimaryListenerPublication(publishListenerInstance)
+                : lanDispatchGate.withPathWrites(
+                        java.util.Collections.singletonList(listenerPathVersion.pathIdentity),
+                        publishListenerInstance);
+        if (!admissionGateOpen || !admitted.get()) {
+            listenerInstance.requestStop();
+            return;
+        }
+        // Acquire outside the Gate, but under rescueLock. onDestroy's Service Write has
+        // already serialized against Path-scoped admission and will release this lock later.
         synchronized (rescueLock) {
-            // Teardown may race a delayed listener-start callback. Never acquire a
-            // resource or publish a new owner after this Service has begun destruction.
-            if (serviceDestroyed) {
-                listenerInstance.requestStop();
-                return;
-            }
-            if (isListeningForRescue) {
-                listenerInstance.requestStop();
-                FileLogger.log(this, "UDP", "⚠️ 监听已在运行，跳过重复启动");
-                return;
-            }
-            if (listenerPathFingerprint != null
-                    && !lanChatListenerRuntime.installInstance(listenerInstance)) {
-                listenerInstance.requestStop();
-                FileLogger.log(this, "UDP", "⚠️ 同一路径已有 receive-loop owner，拒绝重复启动 path="
-                        + listenerPathFingerprint);
-                return;
-            }
-            isListeningForRescue = true;
-            activeLanChatListenerInstance = listenerInstance;
-            // Acquire under the same lifecycle lock used by onDestroy. This closes the
-            // acquire-after-release window between listener admission and Thread.start().
-            if (multicastLock != null && !multicastLock.isHeld()) {
+            if (!serviceDestroyed && activeLanChatListenerInstance == listenerInstance
+                    && (listenerResourceOwner == null || listenerResourceOwner.isActive())
+                    && multicastLock != null && !multicastLock.isHeld()) {
                 try {
                     multicastLock.acquire();
                     FileLogger.log(this, "UDP", "🔓 MulticastLock 已获取");
@@ -8956,13 +8979,28 @@ public class TrackingService extends Service implements LocationListener {
 
         Thread listenerThread = new Thread(() -> {
             DatagramSocket rescueSocket = null;
-            LanChatListenerRuntime.Lease listenerLease = null;
             try {
                 // Thread.start() may race onDestroy() after the owner reference is published.
                 // Exit before opening/binding a socket when teardown already won that race.
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 rescueSocket = new DatagramSocket(null);
-                if (!listenerInstance.attachSocket(rescueSocket)) {
+                final DatagramSocket candidateSocket = rescueSocket;
+                final java.util.concurrent.atomic.AtomicBoolean socketAttached =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                Runnable attachPrimarySocket = () -> {
+                    synchronized (rescueLock) {
+                        if (serviceDestroyed || listenerInstance.isStopRequested()
+                                || listenerGeneration != lanSocketGeneration.get()
+                                || activeLanChatListenerInstance != listenerInstance) return;
+                        socketAttached.set(listenerInstance.attachSocket(candidateSocket));
+                    }
+                };
+                final boolean attachGateOpen = listenerPathVersion == null
+                        ? runLegacyPrimaryListenerPublication(attachPrimarySocket)
+                        : lanDispatchGate.withPathWrites(
+                                java.util.Collections.singletonList(listenerPathVersion.pathIdentity),
+                                attachPrimarySocket);
+                if (!attachGateOpen || !socketAttached.get()) {
                     throw new java.net.SocketException("Listener instance no longer accepts a socket");
                 }
                 Network boundWifiNetwork;
@@ -8983,34 +9021,47 @@ public class TrackingService extends Service implements LocationListener {
                     rescueSocket.bind(new InetSocketAddress(8888));
                 }
                 rescueSocket.setSoTimeout(3000);
-                synchronized (rescueLock) {
-                    if (serviceDestroyed || listenerInstance.isStopRequested()
-                            || listenerGeneration != lanSocketGeneration.get()) {
-                        throw new java.net.SocketException("Wi-Fi LAN generation changed during UDP bind");
-                    }
-                    // Publish the route before the volatile socket reference; readers that
-                    // observe this socket must also observe its exact bound Network.
-                    lanChatBoundWifiNetwork = boundWifiNetwork;
-                    if (listenerPathFingerprint != null
-                            && !listenerPathFingerprint.isEmpty()
-                            && !"NO_WIFI".equals(listenerPathFingerprint)
-                            && !"ERROR".equals(listenerPathFingerprint)
-                            && !"UNAVAILABLE".equals(listenerPathFingerprint)) {
-                        listenerLease = listenerPathVersion == null
-                                ? lanChatListenerRuntime.register(listenerPathFingerprint,
-                                        rescueSocket, listenerGeneration)
-                                : lanChatListenerRuntime.register(listenerPathFingerprint,
+                final java.util.concurrent.atomic.AtomicBoolean socketPublished =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                Runnable publishPrimarySocket = () -> {
+                    synchronized (rescueLock) {
+                        if (serviceDestroyed || listenerInstance.isStopRequested()
+                                || listenerGeneration != lanSocketGeneration.get()
+                                || activeLanChatListenerInstance != listenerInstance
+                                || !listenerInstance.ownsSocket(rescueSocket)) return;
+                        boolean validFingerprint = listenerPathFingerprint != null
+                                && !listenerPathFingerprint.isEmpty()
+                                && !"NO_WIFI".equals(listenerPathFingerprint)
+                                && !"ERROR".equals(listenerPathFingerprint)
+                                && !"UNAVAILABLE".equals(listenerPathFingerprint);
+                        if (listenerPathVersion != null && !validFingerprint) return;
+                        // Register the exact Runtime/Registry resource under Path Write before
+                        // exposing the volatile socket reference to other Chat send paths.
+                        if (validFingerprint) {
+                            if (listenerPathVersion == null) {
+                                lanChatListenerRuntime.register(listenerPathFingerprint,
+                                        rescueSocket, listenerGeneration);
+                            } else {
+                                lanChatListenerRuntime.register(listenerPathFingerprint,
                                         rescueSocket, listenerPathVersion,
                                         listenerInstance.resourceOwner);
-                        rescueSocketPathFingerprint = listenerPathFingerprint;
-                    } else {
-                        rescueSocketPathFingerprint = null;
+                            }
+                            rescueSocketPathFingerprint = listenerPathFingerprint;
+                        } else {
+                            rescueSocketPathFingerprint = null;
+                        }
+                        lanChatBoundWifiNetwork = boundWifiNetwork;
+                        rescueSocketRef = rescueSocket;
+                        socketPublished.set(true);
                     }
-                    if (activeLanChatListenerInstance != listenerInstance
-                            || !listenerInstance.ownsSocket(rescueSocket)) {
-                        throw new java.net.SocketException("Listener instance was replaced before publication");
-                    }
-                    rescueSocketRef = rescueSocket;
+                };
+                final boolean registerGateOpen = listenerPathVersion == null
+                        ? runLegacyPrimaryListenerPublication(publishPrimarySocket)
+                        : lanDispatchGate.withPathWrites(
+                                java.util.Collections.singletonList(listenerPathVersion.pathIdentity),
+                                publishPrimarySocket);
+                if (!registerGateOpen || !socketPublished.get()) {
+                    throw new java.net.SocketException("Listener path became stale before socket publication");
                 }
                 udpBindFailCount = 0;
                 FileLogger.log(this, "UDP", "✅ 监听已绑定 8888");
@@ -9022,14 +9073,19 @@ public class TrackingService extends Service implements LocationListener {
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
 
-                while (!serviceDestroyed) {
+                while (!serviceDestroyed && !listenerInstance.isStopRequested()
+                        && (listenerPathVersion == null
+                            || lanPathLifecycle.isCurrent(listenerPathVersion))) {
                     try {
                         packet.setLength(buffer.length);
                         rescueSocket.receive(packet);
                         // A datagram may complete concurrently with onDestroy closing the
                         // ingress socket. Do not dispatch work from a packet received after
                         // teardown has begun; the sender will retry without a false ACK.
-                        if (serviceDestroyed || rescueSocket.isClosed()) break;
+                        if (serviceDestroyed || rescueSocket.isClosed()
+                                || listenerInstance.isStopRequested()
+                                || (listenerPathVersion != null
+                                    && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
                     } catch (java.net.SocketTimeoutException te) {
                         continue;
                     }
@@ -9042,7 +9098,10 @@ public class TrackingService extends Service implements LocationListener {
                     }
                     // The service can be destroyed while authenticated-frame dispatch is
                     // returning. Keep legacy command handlers outside the teardown window too.
-                    if (serviceDestroyed || rescueSocket.isClosed()) break;
+                    if (serviceDestroyed || rescueSocket.isClosed()
+                            || listenerInstance.isStopRequested()
+                            || (listenerPathVersion != null
+                                && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
                     String message = new String(packet.getData(), 0, packet.getLength());
                     // 只记录命令前缀与来源，不记录认证字段、聊天正文或完整协议包。
                     int typeEnd = message.indexOf(':');
@@ -9267,18 +9326,14 @@ public class TrackingService extends Service implements LocationListener {
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
                 FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
             } finally {
-                // Invalidate this concrete listener incarnation before unregistering routes
-                // or releasing the bound socket. Captured RouteBindings become unusable.
-                listenerInstance.requestStop();
+                // Invalidate this concrete listener incarnation under Path Write before
+                // unregistering routes or releasing the bound socket.
+                revokeLanChatListenerResource(listenerInstance);
                 if (rescueSocket != null) {
                     // Use this receive loop's immutable path snapshot. A delayed old
                     // thread must never read/clear the replacement listener's path field.
                     String ownedPath = listenerPathFingerprint;
                     if (ownedPath != null && !ownedPath.isEmpty()) {
-                        if (listenerLease != null
-                                && ownedPath.equals(listenerLease.pathFingerprint)) {
-                            lanChatListenerRuntime.remove(listenerLease);
-                        }
                         synchronized (rescueLock) {
                             if (rescueSocketRef == rescueSocket
                                     && ownedPath.equals(rescueSocketPathFingerprint)) {
@@ -9306,9 +9361,6 @@ public class TrackingService extends Service implements LocationListener {
                             && activeLanChatListenerInstance == listenerInstance
                             && listenerInstance.ownsThread(Thread.currentThread());
                     if (ownsListener) {
-                        // Revoke only this owner's lease; an ordinary listener restart does
-                        // not imply that the logical path incarnation has changed.
-                        revokeLanChatListenerLease(listenerInstance);
                         activeLanChatListenerInstance = null;
                         rescueListenerThread = null;
                         isListeningForRescue = false;
@@ -9352,41 +9404,52 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
         }, "LAN-UDP-Listener-" + serviceInstanceId);
-        synchronized (rescueLock) {
-            if (serviceDestroyed) {
-                listenerInstance.requestStop();
-                lanChatListenerRuntime.removeInstance(listenerInstance);
+        if (!listenerInstance.attachThread(listenerThread)) {
+            revokeLanChatListenerResource(listenerInstance);
+            synchronized (rescueLock) {
                 if (activeLanChatListenerInstance == listenerInstance) {
                     activeLanChatListenerInstance = null;
+                    rescueListenerThread = null;
+                    isListeningForRescue = false;
+                    releaseLanMulticastLock();
                 }
-                isListeningForRescue = false;
-                return;
             }
-            rescueListenerThread = listenerThread;
-            if (!listenerInstance.attachThread(listenerThread)) {
-                listenerInstance.requestStop();
-                activeLanChatListenerInstance = null;
-                rescueListenerThread = null;
-                isListeningForRescue = false;
-                lanChatListenerRuntime.removeInstance(listenerInstance);
-                releaseLanMulticastLock();
-                return;
+            lanChatListenerRuntime.removeInstance(listenerInstance);
+            return;
+        }
+        boolean startAllowed;
+        synchronized (rescueLock) {
+            startAllowed = !serviceDestroyed
+                    && activeLanChatListenerInstance == listenerInstance;
+            if (startAllowed) rescueListenerThread = listenerThread;
+        }
+        if (!startAllowed) {
+            revokeLanChatListenerResource(listenerInstance);
+            synchronized (rescueLock) {
+                if (activeLanChatListenerInstance == listenerInstance) {
+                    activeLanChatListenerInstance = null;
+                    rescueListenerThread = null;
+                    isListeningForRescue = false;
+                    releaseLanMulticastLock();
+                }
             }
+            lanChatListenerRuntime.removeInstance(listenerInstance);
+            return;
         }
         try {
             listenerThread.start();
         } catch (RuntimeException startFailure) {
+            revokeLanChatListenerResource(listenerInstance);
             synchronized (rescueLock) {
                 if (rescueListenerThread == listenerThread
                         && activeLanChatListenerInstance == listenerInstance) {
-                    listenerInstance.requestStop();
                     activeLanChatListenerInstance = null;
                     rescueListenerThread = null;
                     isListeningForRescue = false;
-                    lanChatListenerRuntime.removeInstance(listenerInstance);
                     releaseLanMulticastLock();
                 }
             }
+            lanChatListenerRuntime.removeInstance(listenerInstance);
             throw startFailure;
         }
     }
