@@ -1035,3 +1035,34 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 尚未启动 AP wildcard Socket，也尚未将 `LanChatBroadcastIngressPolicy.acceptsSource()` 与实际 AP 接收 Socket 的来源地址检查连接起来；来源子网校验必须在真实 ingress loop 接入时完成。
 - 尚未完成 AP receive-loop Instance 创建/停止、路径退休和 Service Destroy 的双角色资源生命周期接入。
 - 当前 CI 正在运行，以上代码不得在 CI 全绿前视为验收通过。
+
+
+## 2026-11-30：自动化仿真分批执行——T2 路由发现/复用/租约回归
+
+### 本批目标
+
+- 按项目级仿真规范采用“先规划完整场景矩阵、再分批执行、发现问题分批修复、最后全场景回归”的方式。
+- 本批聚焦首次发现、已验证路由复用及租约到期重新发现；不修改 Android 生产代码，不改变 APK 行为。
+
+### 实施内容
+
+- 为 `ThreeNodeLanSimulator` 增加显式逻辑时钟推进 `advance_time(delta_ms)`，拒绝负时间增量并记录 `clock.advance` 事件；测试不使用真实 sleep。
+- 新增 `test_verified_route_reuse_and_expiry_are_deterministic`：
+  1. 首次发送必须产生发现成本；
+  2. 第二次发送必须复用已验证路由并产生较低的复用成本；
+  3. 推进逻辑时间至 Lease 到期后，第三次发送必须重新发现；
+  4. 检查 route.verified 与 clock.advance 事件数，并执行全局不变量。
+- 更新 `docs/LAN_P2P_THREE_NODE_SIMULATION.md`，建立 T1—T5 测试矩阵，标记现有覆盖、待补场景及 T2 执行证据。
+
+### 变更提交
+
+- `507134fc`：增加确定性逻辑时钟推进。
+- `8706b84b`：增加路由租约到期/重新发现回归用例。
+- `d8a4ce8e`：记录分批测试矩阵和 T2 场景。
+
+### 本批验收边界
+
+- 测试逻辑时间用于验证相对成本与状态转换，不代表真实手机上的毫秒性能。
+- 本批只扩展 Python 场景参考模型及测试/文档，没有修改 Android 生产代码。
+- 该测试必须在上述提交之后的最终分支 HEAD CI 通过，才可标记为验收完成；CI 通过也不代表 STA/AP 真机行为已经验证。
+- 后续按 T2 完成 ACK 丢失/幂等补发组合回归，再进入 T3 双路由与广播域组合场景。
