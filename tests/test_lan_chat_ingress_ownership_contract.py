@@ -114,6 +114,18 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("advanceLanChatFragmentWindow(messageId, peerId, sourceAddress, sourcePort,", scheduler)
         self.assertIn("                                ingressContext);", scheduler)
 
+    def test_chat_udp_send_occurs_only_inside_service_and_path_dispatch_gate(self):
+        send = self._method(
+            "private void sendLanUdpPacket(",
+            "private void broadcastLanPeerHello(",
+        )
+        self.assertIn("dispatchContext.dispatch(lanDispatchGate, lanPathLifecycle", send)
+        self.assertIn("socket.send(packet);", send)
+        self.assertLess(send.index("dispatchContext.dispatch("), send.index("socket.send(packet);"))
+        self.assertIn("if (!dispatched) throw new java.net.SocketException", send)
+        self.assertNotIn("sendLanUdpPacket(socket,", self.source)
+        self.assertNotIn("sendLanUdpPacket(peerSocket,", self.source)
+
     def test_peer_challenge_nonce_is_bound_to_egress_listener_epoch(self):
         self.assertIn("pendingPeerChallengeIngress", self.source)
         self.assertIn("registerPendingPeerChallengeIngress(nonce, socket)", self.source)

@@ -3279,10 +3279,13 @@ public class TrackingService extends Service implements LocationListener {
             DatagramSocket socket, LanChatListenerRuntime.Lease lease, LanNetworkPath path) {
         if (path.broadcastAddress == null
                 || !isCurrentSecondaryLanChatListener(instance, socket, lease)) return;
+        final LanChatDispatchContext dispatchContext = LanChatDispatchContext.capture(
+                lanChatListenerRuntime, socket, lease.pathFingerprint, lease.generation);
+        if (dispatchContext == null) return;
         final String nonce = java.util.UUID.randomUUID().toString();
         final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
         pendingPeerChallenges.put(nonce, latch);
-        if (!registerPendingPeerChallengeIngress(nonce, socket)) {
+        if (!registerPendingPeerChallengeIngress(nonce, dispatchContext)) {
             clearPendingPeerChallenge(nonce);
             return;
         }
@@ -3302,7 +3305,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
                 DatagramPacket beacon = new DatagramPacket(bytes, bytes.length,
                         path.broadcastAddress, port);
-                sendLanUdpPacket(socket, beacon, "SECONDARY_PEER_HELLO_" + port);
+                sendLanUdpPacket(dispatchContext, beacon, "SECONDARY_PEER_HELLO_" + port);
             }
         } catch (Exception failure) {
             clearPendingPeerChallenge(nonce);
@@ -7236,6 +7239,11 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.log(this, "CHAT", "ℹ️ P2P send rejected for stale UDP socket generation message=" + messageId);
             return;
         }
+        final LanChatDispatchContext socketDispatchContext = captureLanChatDispatchContext(socket);
+        if (socketDispatchContext == null) {
+            FileLogger.log(this, "CHAT", "P2P send rejected: no live Socket Lease context message=" + messageId);
+            return;
+        }
         long broadcastLookupMs = preLockBroadcastLookupMs;
         long routeProbeMs = 0L;
         if (!isCurrentLanChatSocket(socket, socketGeneration)) {
@@ -7340,7 +7348,7 @@ public class TrackingService extends Service implements LocationListener {
                                 || savedAddress.isLoopbackAddress()
                                 || savedAddress.isAnyLocalAddress()) return;
                         long dispatchStartedAt = android.os.SystemClock.elapsedRealtime();
-                        sendDirectedPeerChallenge(socket, challengePeerId, savedAddress, challengePort);
+                        sendDirectedPeerChallenge(socketDispatchContext, socket, challengePeerId, savedAddress, challengePort);
                         long dispatchMs = android.os.SystemClock.elapsedRealtime() - dispatchStartedAt;
                         if (queueMs >= 150L || dispatchMs >= 150L) {
                             FileLogger.log(this, "CHAT", "P2P directed challenge queued message="
@@ -7400,7 +7408,7 @@ public class TrackingService extends Service implements LocationListener {
             String nonce = java.util.UUID.randomUUID().toString();
             java.util.concurrent.CountDownLatch peerLatch = new java.util.concurrent.CountDownLatch(1);
             pendingPeerChallenges.put(nonce, peerLatch);
-            if (!registerPendingPeerChallengeIngress(nonce, socket)) {
+            if (!registerPendingPeerChallengeIngress(nonce, socketDispatchContext)) {
                 clearPendingPeerChallenge(nonce);
                 peerDiscoveryInFlight.set(false);
                 lastPeerDiscoveryAt = 0L;
@@ -7437,7 +7445,7 @@ public class TrackingService extends Service implements LocationListener {
                                 try {
                                     DatagramPacket packet = new DatagramPacket(hello, hello.length,
                                             java.net.InetAddress.getByName(target), peerPort);
-                                    sendLanUdpPacket(socket, packet, "PEER_HELLO_" + peerPort);
+                                    sendLanUdpPacket(socketDispatchContext, packet, "PEER_HELLO_" + peerPort);
                                 } catch (Exception e) {
                                     FileLogger.log(this, "CHAT", "⚠️ P2P 发现广播失败 port="
                                             + peerPort + ": " + e.getClass().getSimpleName());
@@ -7585,7 +7593,7 @@ public class TrackingService extends Service implements LocationListener {
                                 DatagramPacket p = new DatagramPacket(preparedBroadcastData, preparedBroadcastData.length,
                                         java.net.InetAddress.getByName(target), peerPort);
                                 hadUdpDispatchAttempt.set(true);
-                                sendLanUdpPacket(socket, p, "CHAT_BROADCAST_" + peerPort);
+                                sendLanUdpPacket(socketDispatchContext, p, "CHAT_BROADCAST_" + peerPort);
                             } else if (preparedBroadcastFragments != null) {
                                 // Broadcast only the first bounded flight. Authenticated
                                 // fragment ACKs can admit a message-scoped temporary target;
@@ -7598,7 +7606,7 @@ public class TrackingService extends Service implements LocationListener {
                                             fragmentPacket.length,
                                             java.net.InetAddress.getByName(target), peerPort);
                                     hadUdpDispatchAttempt.set(true);
-                                    sendLanUdpPacket(socket, p, "CHAT_FRAGMENT_BROADCAST_WINDOW_" + peerPort);
+                                    sendLanUdpPacket(socketDispatchContext, p, "CHAT_FRAGMENT_BROADCAST_WINDOW_" + peerPort);
                                 }
                             }
                         } catch (Exception e) {
@@ -7614,7 +7622,11 @@ public class TrackingService extends Service implements LocationListener {
                         LanChatPathRegistry.RouteBinding routeBinding = dispatchBindings.get(peerId);
                         DatagramSocket peerSocket = routeBinding == null ? socket : routeBinding.listener.socket;
                         java.net.InetSocketAddress peer = dispatchEndpoints.get(peerId);
-                        if (peer == null || !isCurrentLanChatTargetBinding(
+                        final LanChatDispatchContext peerDispatchContext = routeBinding == null
+                                ? socketDispatchContext
+                                : LanChatDispatchContext.capture(lanChatListenerRuntime, peerSocket,
+                                        routeBinding.route.pathFingerprint, routeBinding.route.listenerGeneration);
+                        if (peerDispatchContext == null || peer == null || !isCurrentLanChatTargetBinding(
                                 routeBinding, socket, socketGeneration, peerId, peer)) continue;
                         try {
                             // Resolve the immutable packet before charging the durable send budget.
@@ -7666,7 +7678,7 @@ public class TrackingService extends Service implements LocationListener {
                                 if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer))
                                     throw new java.net.SocketException("stale LAN route binding");
                                 hadUdpDispatchAttempt.set(true);
-                                sendLanUdpPacket(peerSocket, p, verifiedRoutePeerIds.contains(peerId)
+                                sendLanUdpPacket(peerDispatchContext, p, verifiedRoutePeerIds.contains(peerId)
                                         ? "CHAT_UNICAST_VERIFIED" : "CHAT_UNICAST_CACHED_ENDPOINT");
                                 dispatchedAny = true;
                             } else {
@@ -7697,7 +7709,7 @@ public class TrackingService extends Service implements LocationListener {
                                     DatagramPacket p = new DatagramPacket(fragmentPacket,
                                             fragmentPacket.length, peer.getAddress(), peer.getPort());
                                     hadUdpDispatchAttempt.set(true);
-                                    sendLanUdpPacket(peerSocket, p, verifiedRoutePeerIds.contains(peerId)
+                                    sendLanUdpPacket(peerDispatchContext, p, verifiedRoutePeerIds.contains(peerId)
                                             ? "CHAT_FRAGMENT_UNICAST_VERIFIED"
                                             : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT");
                                     dispatchedAny = true;
@@ -7709,7 +7721,7 @@ public class TrackingService extends Service implements LocationListener {
                                     if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer))
                                         throw new java.net.SocketException("stale LAN route binding");
                                     hadUdpDispatchAttempt.set(true);
-                                    sendLanUdpPacket(peerSocket, p, "CHAT_FRAGMENT_COMPLETION_PROBE");
+                                    sendLanUdpPacket(peerDispatchContext, p, "CHAT_FRAGMENT_COMPLETION_PROBE");
                                     dispatchedAny = true;
                                 }
                                 FileLogger.logD("CHAT", "P2P fragment window message=" + messageId
@@ -7887,13 +7899,29 @@ public class TrackingService extends Service implements LocationListener {
      * on the socket monitor. A concurrent close is surfaced as IOException and the durable
      * outbox retains the message for the next valid socket generation.
      */
-    private void sendLanUdpPacket(DatagramSocket socket, DatagramPacket packet, String kind)
+    private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind)
             throws java.io.IOException {
-        if (socket == null || socket.isClosed()) {
-            throw new java.net.SocketException("UDP socket closed before send");
+        if (dispatchContext == null || packet == null || dispatchContext.socket == null
+                || dispatchContext.socket.isClosed()) {
+            throw new java.net.SocketException("UDP socket or Lease context unavailable before send");
         }
+        final DatagramSocket socket = dispatchContext.socket;
         long sendStarted = android.os.SystemClock.elapsedRealtime();
-        socket.send(packet);
+        boolean dispatched;
+        try {
+            dispatched = dispatchContext.dispatch(lanDispatchGate, lanPathLifecycle, () -> {
+                if (socket.isClosed()) throw new java.net.SocketException("UDP socket closed inside dispatch gate");
+                socket.send(packet);
+            });
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            java.net.SocketException wrapped = new java.net.SocketException(
+                    "LAN UDP dispatch authorization failed: " + failure.getClass().getSimpleName());
+            wrapped.initCause(failure);
+            throw wrapped;
+        }
+        if (!dispatched) throw new java.net.SocketException("LAN UDP dispatch context is stale");
         long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
         if (sendMs >= 250L) {
             FileLogger.log(this, "UDP", "P2P UDP slow dispatch kind=" + kind
@@ -7926,21 +7954,25 @@ public class TrackingService extends Service implements LocationListener {
 
     /** Send a one-way challenge to a peer that announced itself; it cannot trigger a challenge loop. */
     private void sendDirectedPeerChallenge(DatagramSocket socket, String expectedPeerId,
-                                            java.net.InetAddress address, int port) {
-        if (serviceDestroyed || socket == null || socket.isClosed() || address == null
+            java.net.InetAddress address, int port) {
+        sendDirectedPeerChallenge(captureLanChatDispatchContext(socket), socket, expectedPeerId, address, port);
+    }
+
+    private void sendDirectedPeerChallenge(LanChatDispatchContext dispatchContext, DatagramSocket socket,
+            String expectedPeerId, java.net.InetAddress address, int port) {
+        if (serviceDestroyed || dispatchContext == null || dispatchContext.socket != socket
+                || !dispatchContext.isCurrent() || address == null
                 || expectedPeerId == null || expectedPeerId.isEmpty()
                 || !(port == 8888 || port == 8887 || port == 8889 || port == 8890)) return;
         if (pendingPeerChallengeExpectedIds.containsValue(expectedPeerId)) return;
-        sendPeerHello(socket, address.getHostAddress(), new int[]{port}, true,
+        sendPeerHello(dispatchContext, socket, address.getHostAddress(), new int[]{port}, true,
                 expectedPeerId, new java.net.InetSocketAddress(address, port));
     }
 
-    private boolean registerPendingPeerChallengeIngress(String nonce, DatagramSocket socket) {
-        if (nonce == null || nonce.isEmpty() || socket == null || socket.isClosed()) return false;
-        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.getBySocket(socket);
-        if (lease == null || !lanChatListenerRuntime.isCurrent(lease)) return false;
+    private boolean registerPendingPeerChallengeIngress(String nonce, LanChatDispatchContext context) {
+        if (nonce == null || nonce.isEmpty() || context == null || !context.isCurrent()) return false;
         pendingPeerChallengeIngress.put(nonce, new PendingPeerChallengeIngress(
-                lease.pathFingerprint, socket, lease.generation));
+                context.pathFingerprint, context.socket, context.listenerGeneration));
         return true;
     }
 
@@ -7953,17 +7985,24 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void sendPeerHello(DatagramSocket socket, String address, int[] ports, boolean challengeOnly) {
-        sendPeerHello(socket, address, ports, challengeOnly, null, null);
+        sendPeerHello(captureLanChatDispatchContext(socket), socket, address, ports, challengeOnly, null, null);
     }
 
     private void sendPeerHello(DatagramSocket socket, String address, int[] ports, boolean challengeOnly,
-                               String expectedPeerId,
-                               java.net.InetSocketAddress expectedEndpoint) {
+                               String expectedPeerId, java.net.InetSocketAddress expectedEndpoint) {
+        sendPeerHello(captureLanChatDispatchContext(socket), socket, address, ports, challengeOnly,
+                expectedPeerId, expectedEndpoint);
+    }
+
+    private void sendPeerHello(LanChatDispatchContext dispatchContext, DatagramSocket socket,
+            String address, int[] ports, boolean challengeOnly, String expectedPeerId,
+            java.net.InetSocketAddress expectedEndpoint) {
+        if (dispatchContext == null || dispatchContext.socket != socket || !dispatchContext.isCurrent()) return;
         String nonce = java.util.UUID.randomUUID().toString();
         java.util.concurrent.CountDownLatch challengeLatch =
                 new java.util.concurrent.CountDownLatch(1);
         pendingPeerChallenges.put(nonce, challengeLatch);
-        if (!registerPendingPeerChallengeIngress(nonce, socket)) {
+        if (!registerPendingPeerChallengeIngress(nonce, dispatchContext)) {
             clearPendingPeerChallenge(nonce);
             return;
         }
@@ -7983,7 +8022,7 @@ public class TrackingService extends Service implements LocationListener {
                 try {
                     DatagramPacket packet = new DatagramPacket(bytes, bytes.length,
                             java.net.InetAddress.getByName(address), port);
-                    sendLanUdpPacket(socket, packet, "PEER_BEACON_" + port);
+                    sendLanUdpPacket(dispatchContext, packet, "PEER_BEACON_" + port);
                 } catch (Exception e) {
                     FileLogger.logD("CHAT", "LAN peer beacon send failed port=" + port
                             + " error=" + e.getClass().getSimpleName());
@@ -8002,6 +8041,13 @@ public class TrackingService extends Service implements LocationListener {
         }, LAN_PEER_CHALLENGE_TIMEOUT_MS);
         FileLogger.log(this, "CHAT", "P2P peer.hello TX broadcast=" + address
                 + " ports=" + ports.length + " path=" + lanChatPathFingerprintForSocket(socket));
+    }
+
+    private LanChatDispatchContext captureLanChatDispatchContext(DatagramSocket socket) {
+        if (socket == null || socket.isClosed()) return null;
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.getBySocket(socket);
+        return lease == null ? null : LanChatDispatchContext.capture(lanChatListenerRuntime,
+                socket, lease.pathFingerprint, lease.generation);
     }
 
     private String lanChatPathFingerprintForSocket(DatagramSocket socket) {
@@ -8117,7 +8163,7 @@ public class TrackingService extends Service implements LocationListener {
                             }
                             if (helloIngressPath != null
                                     && (helloIngressContext == null || !helloIngressContext.isCurrent())) return;
-                            sendLanUdpPacket(socket, response, "PEER_ACK_V2");
+                            sendLanUdpPacket(helloIngressContext, response, "PEER_ACK_V2");
                             FileLogger.log(this, "CHAT", "P2P peer.ack TX peer=" + senderId
                                     + " target=" + peerAddress.getHostAddress() + ":" + sourcePort
                                     + " path=" + (helloIngressPath == null ? "legacy" : helloIngressPath));
@@ -8138,7 +8184,7 @@ public class TrackingService extends Service implements LocationListener {
                                             && verified.getAddress().equals(peerAddress)
                                             && verified.getPort() == sourcePort;
                                 }
-                                if (!sameRoute) sendDirectedPeerChallenge(socket, senderId, peerAddress, sourcePort);
+                                if (!sameRoute) sendDirectedPeerChallenge(helloIngressContext, socket, senderId, peerAddress, sourcePort);
                             }
                         } catch (Exception persistOrSendError) {
                             FileLogger.log(this, "CHAT", "⚠️ peer HELLO 未能持久化/应答: "
@@ -8429,7 +8475,7 @@ public class TrackingService extends Service implements LocationListener {
                 || target.address == null) return false;
         if (target.pathFingerprint != null && !target.pathFingerprint.isEmpty()
                 && (target.ingressContext == null || !target.ingressContext.isCurrent())) return false;
-        return sendAuthenticatedChatAck(target.socket, target.address, target.port,
+        return sendAuthenticatedChatAck(target.ingressContext, target.socket, target.address, target.port,
                 senderPeerId, messageId);
     }
 
@@ -8608,7 +8654,7 @@ public class TrackingService extends Service implements LocationListener {
                 DatagramPacket probe = new DatagramPacket(
                         finalProbe, finalProbe.length, endpoint.getAddress(), endpoint.getPort());
                 if (!ingressContext.isCurrent()) return;
-                sendLanUdpPacket(socket, probe, "CHAT_FRAGMENT_COMPLETION_PROBE");
+                sendLanUdpPacket(ingressContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE");
                 return;
             }
             if (firstMissing % 8 != 0) return;
@@ -8620,7 +8666,7 @@ public class TrackingService extends Service implements LocationListener {
                 byte[] frame = packets.get(i);
                 DatagramPacket packet = new DatagramPacket(
                         frame, frame.length, endpoint.getAddress(), endpoint.getPort());
-                sendLanUdpPacket(socket, packet, "CHAT_FRAGMENT_ACK_WINDOW");
+                sendLanUdpPacket(ingressContext, packet, "CHAT_FRAGMENT_ACK_WINDOW");
                 sent++;
             }
             if (sent > 0) {
@@ -8839,8 +8885,8 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    private boolean sendAuthenticatedChatAck(DatagramSocket socket, java.net.InetAddress address,
-                                             int port, String targetPeerId, String messageId) {
+    private boolean sendAuthenticatedChatAck(LanChatDispatchContext dispatchContext, DatagramSocket socket,
+            java.net.InetAddress address, int port, String targetPeerId, String messageId) {
         try {
             if (socket == null || socket.isClosed() || address == null) return false;
             JSONObject ack = LanP2pProtocol.create("chat.ack", getUniqueDeviceId(), "android", "android-main");
@@ -8849,7 +8895,7 @@ public class TrackingService extends Service implements LocationListener {
             ack.put("status", "stored");
             byte[] bytes = LanP2pProtocol.encode(ack, RESCUE_SECRET);
             DatagramPacket response = new DatagramPacket(bytes, bytes.length, address, port);
-            sendLanUdpPacket(socket, response, "CHAT_ACK_V2");
+            sendLanUdpPacket(dispatchContext, response, "CHAT_ACK_V2");
             return !socket.isClosed();
         } catch (Exception e) {
             FileLogger.log(this, "CHAT", "⚠️ v2 ACK 发送失败 message=" + messageId
@@ -8859,8 +8905,8 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /** A fragment ACK confirms only durable fragment-cache admission, never message delivery. */
-    private boolean sendAuthenticatedChatFragmentAck(DatagramSocket socket,
-            java.net.InetAddress address, int port, String targetPeerId,
+    private boolean sendAuthenticatedChatFragmentAck(LanChatDispatchContext dispatchContext,
+            DatagramSocket socket, java.net.InetAddress address, int port, String targetPeerId,
             String messageId, int fragmentIndex) {
         try {
             if (socket == null || socket.isClosed() || address == null) return false;
@@ -8871,7 +8917,7 @@ public class TrackingService extends Service implements LocationListener {
             ack.put("fragment_index", fragmentIndex);
             ack.put("status", "received");
             byte[] bytes = LanP2pProtocol.encode(ack, RESCUE_SECRET);
-            sendLanUdpPacket(socket, new DatagramPacket(bytes, bytes.length, address, port),
+            sendLanUdpPacket(dispatchContext, new DatagramPacket(bytes, bytes.length, address, port),
                     "CHAT_FRAGMENT_ACK_V2");
             return !socket.isClosed();
         } catch (Exception failure) {
@@ -8908,7 +8954,7 @@ public class TrackingService extends Service implements LocationListener {
 
         if (ingressContext != null && !ingressContext.isCurrent()) return;
         boolean fragmentAckSent = sendAuthenticatedChatFragmentAck(
-                socket, ackAddress, ackPort, senderId, messageId, fragmentIndex);
+                ingressContext, socket, ackAddress, ackPort, senderId, messageId, fragmentIndex);
         List<LanChatStore.IncomingFragment> cached = store.loadIncomingFragments(
                 receiverScope, senderId, messageId, System.currentTimeMillis());
         if (cached.size() != fragmentCount) return;
@@ -8945,7 +8991,7 @@ public class TrackingService extends Service implements LocationListener {
                     receiverScope, senderId, messageId);
             if (ingressContext != null && !ingressContext.isCurrent()) return;
             boolean finalAckSent = sendAuthenticatedChatAck(
-                    socket, ackAddress, ackPort, senderId, messageId);
+                    ingressContext, socket, ackAddress, ackPort, senderId, messageId);
             scheduleLanChatInboxProjection();
             long totalMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
             FileLogger.log(this, "CHAT", "P2P long RX durable message=" + messageId
