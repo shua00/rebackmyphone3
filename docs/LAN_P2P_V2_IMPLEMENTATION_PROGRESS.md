@@ -8,10 +8,11 @@
 
 - 仓库：`shua00/rebackmyphone3`
 - 分支：`feature/lan-p2p-v2-only`
-- 最近一次已通过完整 CI 的代码基线：`a35b33d7e898f6d12d11efdc6837f6778cf7a822`
-- 代码提交说明：`Align Wi-Fi restart assertion with shared helper`
+- 最近一次已通过完整 CI 的代码基线：`c44998fbd4891257441827c12b2e7bd8e6b7a9f8`
+- 代码提交说明：`Gate transfer TCP listener replacement lifecycle`
 - 本文档提交本身可能使分支 HEAD 再前进一步；恢复工作时仍须实时读取分支 HEAD。
 - A4-1b PR CI：Run `46226240982`，最终结论 `success`。Android Build APK、Python 验证、Windows Socket Binding、Android 变更检测全部成功。
+- 最新 A4-4b1 Push CI：Run `46231233019`，最终结论 `success`；PR CI：Run `46231236330`，最终结论 `success`。两组均包含并通过 Android Build、Python 验证、Windows Socket Binding 和 Android 变更检测。
 - A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
 - A4-1a CI：Push Run `46225698407`、PR Run `46225701567` 均成功，所有任务通过。
 - 当前工作区以远端分支 HEAD 为准；每个实施批次开始前仍须重新读取分支 HEAD、目标源码、测试和 CI，不能只依赖本文记录。
@@ -49,7 +50,7 @@ B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、
 | A4-3 | 所有生产 UDP 发送通过 Service + Path 读授权；证明不存在绕过入口 | 待实施；统一发送出口尚未接入生产 Gate |
 | A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | 分阶段实施：A4-4a Chat Listener 已完成；A4-4b Transfer 资源待实施 |
 | A4-4a | 主/次 Chat Listener 安装、重启、异常退出、停止和 Service 销毁的 Owner/Lease 撤销接入 Gate | 已完成；Push/PR CI 全部通过 |
-| A4-4b | Transfer TCP/Pairing/Discovery 资源替换、停止和 Snapshot-only 更新接入 Path Write | 待实施 |
+| A4-4b | Transfer TCP/Pairing/Discovery 资源替换、停止和 Snapshot-only 更新接入 Path Write | 实施中；TCP 两阶段替换已完成并通过 CI，Pairing/Discovery Refresh 尚未完成 |
 | A4-5 | Ingress、目标绑定、ACK、分片路径和兼容 API 回归审查 | 待实施 |
 | A5 | TrackingService 最小接线、兼容清理和 B0-A 总验收 | 待实施 |
 
@@ -429,3 +430,37 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - SQLite Store 构造移出资源映射锁；TCP 诊断状态和 Discovery immediate announce 在映射锁外计算/执行。
 - `LanTransferTcpListener.start()` 增加 bind 后 Owner/closed 复核；`close()` 与同步的 `start()` 串行化，避免 close 先读到 null ServerSocket、start 随后又发布新 Socket 的竞态。
 - Pairing Control Host 与 Discovery 的逐路径 Refresh 仍未完成相同改造；A4-4b 尚未完成。
+
+
+## 13. 最新交接点（2026-11-29，HEAD `c44998fbd4891257441827c12b2e7bd8e6b7a9f8`）
+
+### 13.1 当前已确认结果
+
+- 最新分支 HEAD 为 `c44998fbd4891257441827c12b2e7bd8e6b7a9f8`，不得从更早的 `686262b` 或 `a35b33d` 继续推断当前源码状态。
+- 此前 Transfer 清理优化中遗漏的 `discoveriesToClose` 局部变量声明已恢复；最新 HEAD 的 Android Build 已成功，不能再把此前编译失败当作当前状态。
+- A4-4b1 的 `refreshLanTransferTcpListener()` 已采用两阶段替换：计算目标与退休集合；在 Path Write 内撤销旧 Owner 并从映射摘除；Gate/映射锁外关闭旧 Listener；Gate 外创建候选 Listener；在 Path Write 内复核 Service/Path/Owner 并发布映射；Gate 外 bind/start；启动失败后再次撤销、摘除并关闭。
+- `LanTransferTcpListener.start()` 在 bind 后复核 closed/Owner 状态；`start()` 与同步的 `close()` 互斥，避免关闭与绑定交错导致 Socket 泄漏。
+- 最新 Push Run `46231233019` 和 PR Run `46231236330` 均成功，包含 Android Build、Python、Windows Socket Binding 和 Android 变更检测。
+- CI 成功只证明对应自动化检查通过；热点、Wi-Fi、双机互发、断网恢复和真实设备资源回收仍需真机验收。
+
+### 13.2 尚未完成且已定位的工作
+
+- `refreshLanTransferPairingControlHost()` 仍在持有 `lanTransferListenerLock` 时执行旧 Host 的 `close()`、新 Host 的创建/启动和映射写入；必须改为 Gate 内撤销/摘除、Gate 外关闭/启动、Gate 内复核发布。
+- `refreshLanTransferDiscovery()` 仍在持有 `lanTransferListenerLock` 时执行 Discovery 的关闭、创建/启动和快照更新；必须改为两阶段资源替换。对于同 PathVersion 的 Snapshot-only 更新，应确认更新操作不会与发送/接收线程并发观察到混合快照；若不能证明安全，则撤销旧 Owner、重建具体资源，但不得推进 Path Generation。
+- Pairing/Discovery 停止函数已具有 Path Write 撤销和锁外物理关闭的基本结构；后续 Refresh 改造必须与其使用同一 Owner 身份和映射摘除规则，防止旧实例清理误删新实例。
+- `refreshLanTransferTcpListener()` 还应继续审查并发 Refresh、候选 Listener 启动期间路径退休、Service 销毁、凭据变化、候选发布失败及 Store 生命周期；不能仅凭 CI 通过就认定所有交错均已覆盖。
+
+### 13.3 下一批唯一目标
+
+1. 实施 A4-4b2：将 Pairing Control Host Refresh 改为两阶段替换，保持现有配对协议、持久化 COMMIT Journal 和恢复语义不变。
+2. 实施 A4-4b3：将 Discovery Refresh 改为两阶段替换；保留 Snapshot-only 原位更新的前提必须有线程安全证据，否则采用同 PathVersion 下 Owner 轮换。
+3. 补充确定性测试：旧 Owner 撤销后不能继续处理请求；旧实例 finally/close 不能删除新实例；路径退休或 Service Write 发生在候选创建/启动期间时，候选不得成为活动资源；Snapshot-only 更新不推进 Path Generation。
+4. 完成 Pairing/Discovery 后，统一复核 TCP/Pairing/Discovery 三类资源的 Refresh、Stop、Service Destroy 锁序与 Owner 所有权，再进入 A4-3 发送授权闭环。
+5. 不提前迁移 `sendLanUdpPacket()`；只有 Chat 与 Transfer 的生产资源撤销两侧均受 Gate 保护后，才进入统一发送出口迁移。
+
+### 13.4 继续工作前的防重复要求
+
+- 每轮开始先读取远端分支 HEAD、最新提交差异、当前进度文档和目标方法源码；若 HEAD 与本节不同，以实时 HEAD 为准并重新审查差异。
+- 不重复实施 A4-1、A4-2、A4-4a 或已经通过 CI 的 TCP 两阶段替换。
+- 每个子批次尽量保持一个清晰生产改动范围及对应测试；CI 失败必须按失败类型修复，不得通过删弱测试或误报跳过构建来接受。
+- `TrackingService` 继续作为核心 Service 入口和组合根；未来必须结构性重构，但本阶段不得引入与其争夺全局协调权的并列总控 Service，也不得让新模块反向依赖 `TrackingService`。
