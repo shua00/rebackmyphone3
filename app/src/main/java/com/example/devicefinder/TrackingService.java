@@ -4322,8 +4322,9 @@ public class TrackingService extends Service implements LocationListener {
                     if (version == null) continue;
                     desiredPaths.put(identity, path);
                     versions.put(identity, version);
+                    String fingerprint = path.snapshotFingerprint();
                     if (path.broadcastAddress != null)
-                        activeFingerprints.add(path.snapshotFingerprint());
+                        activeFingerprints.add(fingerprint);
                     else
                         FileLogger.log(this, "LAN_TRANSFER", "Discovery skipped: no broadcast for "
                                 + path.interfaceName);
@@ -4343,6 +4344,7 @@ public class TrackingService extends Service implements LocationListener {
                         existing = lanTransferDiscoveries.get(identity);
                     }
                     LanPathVersion version = versions.get(identity);
+                    String fingerprint = path.snapshotFingerprint();
                     if (existing == null || !existing.isRunning()
                             || !version.equals(existing.pathVersion())) continue;
                     final java.util.concurrent.atomic.AtomicBoolean updated =
@@ -4353,7 +4355,7 @@ public class TrackingService extends Service implements LocationListener {
                                 || !existing.pathOwner().isActive()) return;
                         synchronized (lanTransferListenerLock) {
                             if (lanTransferDiscoveries.get(identity) != existing) return;
-                            existing.updatePathSnapshot(path, path.snapshotFingerprint());
+                            existing.updatePathSnapshot(path, fingerprint);
                             updated.set(true);
                         }
                     });
@@ -4401,7 +4403,7 @@ public class TrackingService extends Service implements LocationListener {
                     }
 
                     final LanPathResourceOwner owner;
-                    final LanTransferDiscovery discovery;
+                    LanTransferDiscovery discovery;
                     try {
                         owner = new LanPathResourceOwner(version, lanPathLifecycle);
                         discovery = new LanTransferDiscovery(this, path, getUniqueDeviceId(),
