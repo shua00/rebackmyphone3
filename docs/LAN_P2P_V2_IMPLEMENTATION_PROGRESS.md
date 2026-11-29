@@ -169,6 +169,9 @@ At the start of every resumed implementation session:
 
 ## 9. TrackingService core topology decision (2026-11-29)
 
+Follow-up commit: `4f5fae147feed0ea0d8ef93a94d512025d4f106b` — records the single-core-Service/multi-component decision, corrects the revoked-Owner test expectation, and updates this handoff. CI Push Run `46225698407` was queued at the time of this record; acceptance remains pending.
+
+
 User asked whether TrackingService should become a dual/multi-core design. Decision recorded in the long-term principles document §11.6:
 
 - Keep exactly one Android core Service entry: `TrackingService`.
