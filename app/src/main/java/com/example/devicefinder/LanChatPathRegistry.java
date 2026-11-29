@@ -232,7 +232,7 @@ public final class LanChatPathRegistry {
                 || endpoint.getPort() < 1 || endpoint.getPort() > 65535
                 || expiresAt <= verifiedAt)
             throw new IllegalArgumentException("Invalid verified LAN endpoint or lease");
-        Listener listener = listeners.get(path);
+        Listener listener = listeners.get(LanChatListenerKey.unicast(path));
         if (listener == null || !listener.isUsable())
             throw new IllegalStateException("Cannot verify a peer route without its active path listener");
         if (expectedSocket != null && (listener.socket != expectedSocket
@@ -262,7 +262,7 @@ public final class LanChatPathRegistry {
                 iterator.remove();
                 continue;
             }
-            Listener listener = listeners.get(route.pathFingerprint);
+            Listener listener = listeners.get(LanChatListenerKey.unicast(route.pathFingerprint));
             if (listener == null || !listener.isUsable()
                     || listener.generation != route.listenerGeneration) {
                 iterator.remove();
@@ -288,7 +288,7 @@ public final class LanChatPathRegistry {
     public synchronized RouteBinding getFreshPeerRouteBinding(String peer, String path, long now) {
         if (peer == null || peer.trim().isEmpty() || path == null || path.trim().isEmpty())
             return null;
-        Listener listener = listeners.get(path);
+        Listener listener = listeners.get(LanChatListenerKey.unicast(path));
         if (listener == null || !listener.isUsable()) return null;
         Map<String, PeerRoute> peerRoutes = routes.get(peer);
         if (peerRoutes == null) return null;
@@ -313,7 +313,7 @@ public final class LanChatPathRegistry {
         if (peer == null || peer.trim().isEmpty() || path == null || path.trim().isEmpty()
                 || expectedSocket == null || expectedEndpoint == null
                 || expectedEndpoint.isUnresolved()) return null;
-        Listener listener = listeners.get(path);
+        Listener listener = listeners.get(LanChatListenerKey.unicast(path));
         if (listener == null || listener.socket != expectedSocket
                 || listener.generation != expectedGeneration || !listener.isUsable()) return null;
         Map<String, PeerRoute> peerRoutes = routes.get(peer);
@@ -341,7 +341,7 @@ public final class LanChatPathRegistry {
                 || !binding.listener.isUsable()
                 || (binding.pathVersion == null ? binding.listener.pathVersion != null
                     : !binding.pathVersion.equals(binding.listener.pathVersion))) return false;
-        Listener current = listeners.get(binding.route.pathFingerprint);
+        Listener current = listeners.get(LanChatListenerKey.unicast(binding.route.pathFingerprint));
         if (current != binding.listener
                 || current.generation != binding.route.listenerGeneration) return false;
         Map<String, PeerRoute> peerRoutes = routes.get(binding.route.peerId);
