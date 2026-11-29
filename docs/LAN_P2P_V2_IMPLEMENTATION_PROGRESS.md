@@ -805,6 +805,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 每个备用 endpoint 都重新验证 Registry Binding、Listener Lease、PathVersion/Owner dispatch context；实际 UDP 仍经 `sendLanUdpPacket()` 和 `LanDispatchGate`，没有绕过路径授权。
 - 备用发送前再次调用 `LanChatStore.markAttempt()`，按不同 endpoint 受现有有限重试预算约束；发送成功后才调用 `recordSuccessfulSendEndpoint()`，因此 delayed ACK 仍只接受已成功发送的确切 endpoint。
 - 覆盖普通消息和分片消息；分片只按持久化 ACK bitmap 选择当前 8 片窗口，完成态继续使用最后一片 completion probe。
+- 分片备用窗口若发生部分发送后 Socket 失败，也会先持久化该备用 endpoint，再等待其 ACK；避免接收端已收到部分分片、但发送端拒绝该路径 ACK 的证据断裂。
 - 单 Listener 普通网络快路径不枚举备用路径，不增加扫描、常驻线程或定时轮询。
 - 新增 Python 静态契约测试，确保生产调用链实际接入备用路径选择器、Lease 验证、发送闸门和持久化发送预算。
 
