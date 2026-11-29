@@ -92,8 +92,10 @@ public class LanDispatchGateTest {
             assertFalse(dispatchEntered.await(150, TimeUnit.MILLISECONDS));
             releaseWriter.countDown();
             writer.get(2, TimeUnit.SECONDS);
-            assertTrue(dispatch.get(2, TimeUnit.SECONDS));
-            await(dispatchEntered);
+            assertFalse("dispatch must be rejected after service teardown publication",
+                    dispatch.get(2, TimeUnit.SECONDS));
+            assertEquals("closed service must never execute a queued dispatch",
+                    1L, dispatchEntered.getCount());
         } finally {
             releaseWriter.countDown();
             pool.shutdownNow();
