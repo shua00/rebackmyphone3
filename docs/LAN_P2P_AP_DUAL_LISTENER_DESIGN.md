@@ -120,3 +120,11 @@
 5. 最后才进行三机真机验收。
 
 在第 1、2 步通过前，不创建或启用 AP wildcard ingress Socket。
+
+
+## 8. 独立绑定与入口过滤 API
+
+- `LanSocketBinding.bindDatagramApBroadcastIngressSocket()` 是独立的 AP wildcard ingress binder；它必须先通过 `LanChatBroadcastIngressPolicy.canOpenWildcardIngress()`，再绑定 wildcard address。
+- 接收循环必须对每个 Datagram 使用 `LanChatBroadcastIngressPolicy.acceptsSource()`，并且只允许 `allowsFrameType("peer.hello")` 指定的发现入口类型。
+- 此 API 不适用于 Android Network-backed 路径，也不替代接收循环的过滤。调用者不得把它接入通用聊天/ACK处理器。
+- 当前尚未从 TrackingService 调用该 API；本次仅建立有守卫的基础 API 与单元测试，真实接入必须单独完成并验证响应经 UNICAST Lease 发出。
