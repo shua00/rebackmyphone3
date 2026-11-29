@@ -1,203 +1,223 @@
 # LAN P2P v2 实施总路线与交接记录
 
-> 本文件是跨对话恢复工作的权威进度索引。每次阶段完成、架构决策变化、CI 结果变化或准备中断前更新。  
-> 本文件记录计划与证据，不把“设计完成/代码可编译”写成“实机验收完成”。
+> 本文件是跨对话恢复工作的权威进度索引。每次阶段完成、架构决策变化、CI 结果变化或准备中断前更新。
+> 本文件记录计划与证据，不得把“设计完成”或“代码编译通过”写成“真机验收完成”。
+> 文档说明文字统一使用中文；代码符号、类名、方法名、协议字段、分支名、提交号和 CI 标识保留原样，避免翻译后失去可检索性。
 
 ## 0. 当前基线（2026-11-29）
 
-- Live branch: `feature/lan-p2p-v2-only`
-- Live HEAD before this follow-up: `89e7d23f62c33e2f0db496f052a89ad5c0f52aeb` (`Implement A4-1a shared Chat listener resource ownership`)
-- A4-1a CI at that HEAD: Push Run `46224813443` and PR Run `46224818305` both failed at `:app:testDebugUnitTest`; 342 tests ran, 1 failed. Python and Windows Socket Binding jobs passed.
-- Sole failure was the newly added `runtimeRejectsInstallingInstanceWithRevokedOwner`: constructor correctly rejects a revoked Owner immediately, while the test incorrectly expected construction to succeed and Runtime installation to return false. Correcting the test to assert constructor rejection; this is a test expectation correction, not a production code failure.
+- 仓库：`shua00/rebackmyphone3`
+- 分支：`feature/lan-p2p-v2-only`
+- 当前已核实 HEAD：`ea700b783142e1c7bd18366f75373e146eddab46`
+- HEAD 提交说明：`Correct owner-aware listener source assertion`
+- A4-1b PR CI：Run `46226240982`，最终结论 `success`。Android Build APK、Python 验证、Windows Socket Binding、Android 变更检测全部成功。
+- A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
+- A4-1a CI：Push Run `46225698407`、PR Run `46225701567` 均成功，所有任务通过。
+- 当前工作区以远端分支 HEAD 为准；每个实施批次开始前仍须重新读取分支 HEAD、目标源码、测试和 CI，不能只依赖本文记录。
+- 不修改 CI workflow，不手动触发 CI。正常提交到分支后由现有流程自动触发 CI 是允许的。
 
-- Repository: `shua00/rebackmyphone3`
-- Branch: `feature/lan-p2p-v2-only`
-- HEAD: `2f5c061bbc494749e816f2b5d1e7d18e351aa408`
-- HEAD message: `Docs: align B0-A with permanent TrackingService entry`
-- Latest associated CI: Run `46223859062`, conclusion `success`
-- Working assumption: only the above repository state is authoritative; re-read branch HEAD, source files and CI before every implementation batch.
-- No workflow edits and no manually-triggered CI. A normal branch push may trigger the existing workflow automatically.
+## 1. 产品范围与不可回退约束
 
-## 1. Product and architecture invariants (do not regress)
+1. 低资源常驻、事件驱动感知；没有有效事件、伙伴或路径时，不做无意义轮询、扫描、重试、广播或后台唤醒。
+2. 当前范围是 IPv4 单跳 LAN、Android/PC 互通、经过认证的伙伴与路径验证、逐接收方可靠投递、有界恢复和网络变化处理。暂不提前引入 Mesh/多跳泛洪、BLE/Wi-Fi Aware、互联网中继或整体替换 QUIC/TLS。
+3. 保留现有消息 ID、Outbox 收件人快照、逐目标投递预算与退避、去重/幂等、ACK 来源验证、文件任务身份和命令确认语义。
+4. Path Identity 是稳定的逻辑路径身份，不随动态 IP、Prefix、Broadcast 或 Route 改变；Path Snapshot 描述当前动态网络配置。
+5. Path Generation 属于单条逻辑路径的一次生命周期。只有完整、有效的 Path Plan 明确证明某个 Identity 消失时，才退休其代际。同一 Identity 下的 Snapshot 变化、Listener 重启/异常、Socket 重新绑定和资源替换均不得推进 Path Generation。
+6. Service Epoch 标识一次 Android Service 实例生命周期，复用 `TrackingService.serviceInstanceId`；不得再造重复 UUID。进程会话身份不能替代 Service Epoch。
+7. `LanPathResourceOwner` 是具体资源实例的生命周期令牌，与 Path Generation 不同。同一路径、同一个 PathVersion 下的不同 Listener/Socket 资源可以拥有不同 Owner。
+8. Chat 与 Transfer 共用 Path Identity / Path Generation 权威，但各自保留独立 Listener、资源 Owner、凭据、账本和重试语义。
+9. `TrackingService` 长期保留为项目唯一的 Android 核心 Service 入口和组合根；其内部职责必须逐步结构性拆分。不得新增与它争夺全局生命周期或协调权的并列总控 Service。新基础组件不得反向依赖 `TrackingService`。
+10. 未经单独论证和批准，不增加第三方运行时依赖。普通单路径快路径保持 O(1) 或等价常数级开销。
 
-1. Low-resource, event-driven LAN awareness; no meaningless polling, scanning, retry loops, broadcasts or background workers when no useful event/peer/path exists.
-2. Current scope: IPv4 single-hop LAN, Android/PC interoperability, authenticated peer/path validation, reliable per-recipient delivery, bounded recovery and network-change handling. Do not prematurely add Mesh/multi-hop flooding, BLE/Wi-Fi Aware, Internet relay, or wholesale QUIC/TLS replacement.
-3. Preserve message IDs, fixed Outbox recipient snapshots, per-target budgets/backoff, deduplication/idempotency, ACK source validation, file-task identity and command acknowledgement semantics.
-4. Path Identity is logical and stable across dynamic address/prefix/broadcast/route changes. Path Snapshot describes current dynamic network configuration.
-5. Path Generation belongs to one logical path lifecycle. Only a complete valid Path Plan proving an Identity disappeared retires its generation. Snapshot-only changes, Listener restart/exception, socket rebind and resource replacement do not advance Path Generation.
-6. Service Epoch is the identity of one Android Service instance and reuses `TrackingService.serviceInstanceId`; do not create a duplicate UUID. Process session identity is not a substitute.
-7. `LanPathResourceOwner` is a resource-incarnation token, distinct from Path Generation. Different concrete resources on the same path may have different owners while sharing one PathVersion.
-8. Chat and Transfer share Path Identity/Path Generation authority, but keep independent listeners, resource owners, credentials, ledgers and retry semantics.
-9. `TrackingService` remains the project's single, permanent Android core Service entry/integration hub. Its internal responsibilities must be structurally refactored over time, but the entry point itself is not replaced; do not add a competing always-on coordinator Service. New components must not depend back on TrackingService.
-10. No new third-party runtime dependency unless separately justified and approved. Preserve ordinary single-path O(1) fast path.
+长期设计原则：`docs/PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md`。
+协议和可靠投递约束：`docs/LAN_P2P_ARCHITECTURE_DECISIONS.md`、`docs/LAN_P2P_RELIABLE_DELIVERY_DESIGN.md` 及项目冻结的验收矩阵。
 
-Authoritative long-term principles: `docs/PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md`.  
-Protocol and delivery invariants: `docs/LAN_P2P_ARCHITECTURE_DECISIONS.md`, `docs/LAN_P2P_RELIABLE_DELIVERY_DESIGN.md`, and the frozen acceptance matrix.
+## 2. B0-A 范围与阶段状态
 
-## 2. B0-A scope and status
+B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、路径退休、Service 销毁均接入 Dispatch Gate，且回归与 CI 检查通过后，B0-A 才算完成。
 
-B0-A establishes independent path lifecycle and atomic dispatch authorization. It is not complete until production sends, path retirement and Service teardown all participate in the Gate and regression/CI checks pass.
-
-| Stage | Scope | Status at recorded HEAD |
+| 阶段 | 工作范围 | 当前状态 |
 |---|---|---|
-| A1 | Path Identity separated from dynamic Snapshot; path sets keyed by Identity | Complete |
-| A2 | Path Generation per Identity plus Service Epoch | Complete |
-| A3 | Independent `LanPathLifecycle`; Chat/Transfer path authority and resource ownership groundwork | Complete |
-| A4-0 | `LanDispatchGate` primitive and deterministic concurrency tests | Complete |
-| A4-1a | Give Chat Listener Instance, Runtime Lease and Registry Listener the same stable ResourceOwner | Complete; Push + PR CI passed (Runs `46225698407`, `46225701567`) |
-| A4-1b | Wire stable Chat owner creation/replacement/revocation into TrackingService | Implemented; CI pending |
-| A4-2 | Multi-path write transaction for complete Plan publication; Service Write teardown; lock-order proof | Not started |
-| A4-3 | Gate every production UDP send through Service + Path read authorization; no bypass paths | Not started |
-| A4-4 | Gate-aware path retirement/resource revocation; snapshot-only resource replacement semantics | Not started |
-| A4-5 | Regression audit of ingress/target binding/ACK/fragment paths and compatibility APIs | Not started |
-| A5 | Minimal TrackingService integration, compatibility cleanup and B0-A acceptance review | Not started |
+| A1 | Path Identity 与动态 Snapshot 分离；路径集合按 Identity 管理 | 已完成 |
+| A2 | 每个 Identity 独立 Path Generation，并保留 Service Epoch | 已完成 |
+| A3 | 独立 `LanPathLifecycle`；建立 Chat/Transfer 路径权威和资源 Owner 基础 | 已完成 |
+| A4-0 | `LanDispatchGate` 基础实现和确定性并发测试 | 已完成 |
+| A4-1a | Chat Listener Instance、Runtime Lease、Registry Listener 共享稳定 ResourceOwner | 已完成；Push/PR CI 均通过 |
+| A4-1b | 在 TrackingService 中接入主/次 Chat Listener 的 Owner 创建、注册、替换和撤销 | 已完成；最终 HEAD 的 PR CI 全部通过 |
+| A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 待实施 |
+| A4-3 | 所有生产 UDP 发送通过 Service + Path 读授权；证明不存在绕过入口 | 待实施 |
+| A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | 待实施 |
+| A4-5 | Ingress、目标绑定、ACK、分片路径和兼容 API 回归审查 | 待实施 |
+| A5 | TrackingService 最小接线、兼容清理和 B0-A 总验收 | 待实施 |
 
-### A4-0 evidence already present
+### A4-0 已有证据
 
-- `LanDispatchGate.java` exists with Service Read/Write, per-Path Read/Write and token checks (Service Epoch, PathVersion, ResourceOwner).
-- `LanDispatchGateTest.java` exists; earlier fixes:
-  - `69e1f5b` — Service-close dispatch expectation
-  - `817fbfa` — disallow Path Mutation after Service close
-  - `4cbbe63e8ba9e892d44c4ff5a4a29bb8a61760f8` — true two-thread Service Gate exclusion and closed-Service mutation coverage
-- CI Run `46222182540` passed for that stage.
-- Later documentation commits `23ba1fc7e5c51729cd67040cc6f733009e33907b` and `2f5c061bbc494749e816f2b5d1e7d18e351aa408` clarified the permanent TrackingService entry and Service Epoch rules.
+- `LanDispatchGate.java` 已实现 Service Read/Write、每路径 Read/Write 和令牌校验（Service Epoch、PathVersion、ResourceOwner）。
+- `LanDispatchGateTest.java` 已覆盖关键门禁行为。此前相关修正：
+  - `69e1f5b`：修正 Service 关闭后的 Dispatch 测试预期。
+  - `817fbfa`：禁止 Service 关闭后的 Path Mutation。
+  - `4cbbe63e8ba9e892d44c4ff5a4a29bb8a61760f8`：通过双线程真实并发验证 Service Gate 互斥，并覆盖关闭后的 Path Mutation。
+- CI Run `46222182540` 通过。
+- 后续文档提交 `23ba1fc7e5c51729cd67040cc6f733009e33907b`、`2f5c061bbc494749e816f2b5d1e7d18e351aa408` 明确了 TrackingService 核心入口和 Service Epoch 规则。
 
-## 3. A4 production integration findings (initial audit baseline HEAD 2f5c061; revalidate live source before each change)
+## 3. A4 生产接线审查结论与必须遵守的边界
 
-### 3.1 Chat resource owner gap
+### 3.1 Chat 资源 Owner 的对象关系
 
-Current `LanChatListenerInstance`, `LanChatListenerRuntime.Lease`, and `LanChatPathRegistry.Listener` carry PathVersion or legacy generation/socket identity, but none carries a shared `LanPathResourceOwner`. They therefore cannot yet prove that all three records refer to the same concrete listener incarnation.
-
-Required object graph:
+当前已完成 Instance、Runtime Lease 和 Registry Listener 的共享 Owner 接线。正确关系为：
 
 ```
 LanChatListenerInstance
-  └── one stable LanPathResourceOwner
-       ├── LanChatListenerRuntime.Lease (same object reference)
-       └── LanChatPathRegistry.Listener (same object reference)
+  └── 一个稳定的 LanPathResourceOwner
+       ├── LanChatListenerRuntime.Lease（同一对象引用）
+       └── LanChatPathRegistry.Listener（同一对象引用）
 ```
 
-- Owner is created exactly once when the concrete Chat Listener resource incarnation is created.
-- It is passed through Instance -> Runtime registration -> Registry registration.
-- Replacement revokes the old owner before the replacement becomes dispatch-authorized, and creates a new owner even if PathVersion is unchanged.
-- Old remove/stop operations must compare exact object identity and must never revoke/remove a replacement.
-- Do not construct a fresh owner at send time.
-- Transfer resource owners remain independent.
+- Owner 只在具体 Chat Listener 资源实例创建时创建一次。
+- 同一 Owner 引用从 Instance 传入 Runtime 注册，再传入 Registry 注册。
+- 即使 PathVersion 不变，只要具体 Listener/Socket 资源被替换，也必须先撤销旧 Owner，再创建新 Owner。
+- 旧资源的 remove/stop 操作必须比较 Owner 对象身份，不得误删或撤销新资源。
+- 禁止在发送时临时创建 Owner。
+- Transfer 的资源 Owner 保持独立。
+- Listener 退出、重启或资源替换只撤销该 Listener 的 Owner，不自动推进 Path Generation。
 
-### 3.2 Gate must cover both sides of the race
+### 3.2 Gate 必须同时保护发送侧和状态变更侧
 
-Wrapping only `sendLanUdpPacket()` is insufficient. Complete Plan publication and owner revocation must be serialized against dispatch.
+只包装 `sendLanUdpPacket()` 不够。完整 Path Plan 发布、Owner 撤销也必须与 Dispatch 串行化。
 
-- Multi-path Plan mutation needs one API such as `withPathWrites(identities, mutation)`.
-- Deduplicate identities and acquire Path Write locks in `LanPathIdentity.stableKey()` order.
-- Lock order: Service Gate -> ordered Path Gates -> in-memory lifecycle/owner publication. Release in reverse order.
-- Publish the complete lifecycle state and revoke affected owners atomically while all relevant Path Write locks are held.
-- Socket close, thread interruption/join, Listener stop and resource reconstruction happen after releasing Gate locks.
-- Service teardown obtains Service Write, marks the Gate closed and publishes invalidation before blocking cleanup.
-- Gate critical sections must not perform SQLite, JSON encoding, retry waits, file operations, ACK waits, socket close, thread join or worker shutdown.
-- No `rescueLock` around UDP dispatch.
-- Snapshot-only changes retain Path Generation. Revoke only concrete resource owners whose resources are actually replaced; do not mechanically revoke all resources.
-- `LanPathLifecycle` caps tracked Path Identities per Service Epoch, so the Gate lock table is bounded by the same cap; do not add a cleanup timer.
+- 完整多路径计划更新需要一个事务式 API，例如 `withPathWrites(identities, mutation)`。
+- 对 Identity 去重，并按 `LanPathIdentity.stableKey()` 排序后取得 Path Write，避免不同调用者采用不同锁序。
+- 固定锁序：Service Gate → 有序 Path Gate → 内存中的 Lifecycle/Owner 状态发布。
+- 所有相关 Path Write 持有期间，一次性发布完整生命周期状态并撤销受影响 Owner。
+- 逆序释放 Path Write；Socket close、线程 interrupt/join、Listener stop 和资源重建全部在 Gate 锁外执行。
+- Service 销毁必须取得 Service Write，在门内关闭 Gate 并发布失效状态，然后在锁外进行阻塞清理。
+- Gate 临界区不得执行 SQLite、JSON 编码、重试等待、文件操作、ACK 等待、Socket close、线程 join 或 worker shutdown。
+- 不得用 `rescueLock` 包住 UDP Dispatch。
+- 仅 Snapshot 变化时保留 Path Generation；只撤销确实需要替换的具体资源 Owner，不得机械地撤销所有资源。
+- `LanPathLifecycle` 对单个 Service Epoch 跟踪的 Path Identity 数量有上限，因此 Gate 锁表也受同一上限约束；不增加周期清理定时器。
 
-### 3.3 Production send coverage
+### 3.3 生产发送覆盖范围
 
-`TrackingService.sendLanUdpPacket()` is the Chat UDP common send boundary and is used by HELLO/Beacon/ACK, message/unicast/broadcast fragments, retransmit/completion probes and peer/chat ACK paths. At this baseline it checks socket state and sends; production Gate authorization is not yet wired.
+`TrackingService.sendLanUdpPacket()` 是 Chat UDP 的统一发送边界，服务于 HELLO/Beacon/ACK、消息单播/广播分片、补发/完成探测以及 Peer ACK、Chat ACK 等路径。此前该入口主要检查 Socket 状态后直接发送，尚未接入生产 Gate 授权。
 
-Before marking A4 complete, enumerate every direct UDP send call and prove each Chat production send either:
-- passes the Service Gate and the exact Path Gate with the matching stable Owner/PathVersion; or
-- is explicitly outside the Chat v2 dispatch scope with a documented reason.
+A4 完成前必须枚举所有直接 UDP send 调用，并证明每个 Chat 生产发送满足以下之一：
 
-Do not migrate only HELLO/Beacon first. Avoid a half-protected state where some sends use the Gate but lifecycle retirement does not.
+- 通过 Service Gate 和准确的 Path Gate，并使用匹配的稳定 Owner/PathVersion；或
+- 明确属于 Chat v2 Dispatch 范围之外，并记录排除理由。
 
-## 4. Next execution sequence (resume from here)
+不得只迁移 HELLO/Beacon 后就宣称完成。发送侧和路径撤销侧尚未同时接入时，必须避免形成“部分发送受 Gate 保护、生命周期撤销不受保护”的半成品状态。
 
-1. Re-fetch branch HEAD, commit history, relevant source/test files and CI. Abort/reconcile if HEAD differs from this record.
-2. A4-1a: implement shared Owner propagation across Instance/Runtime Lease/Registry Listener and unit tests. Do not yet migrate UDP sends.
-3. A4-1b: wire Owner creation, install, replacement and revocation into TrackingService for primary and secondary Chat listeners. Keep all cleanup blocking work outside Gate locks.
-4. A4-2: add ordered multi-path write API; make complete Plan publication/revocation atomic; add Service Write teardown integration and concurrency tests.
-5. A4-3/A4-4: only after both dispatch and mutation sides are gated, migrate all production UDP send call sites and lifecycle invalidation.
-6. A4-5/A5: audit ingress binding, ACK endpoint evidence, fragment/retransmit paths, compatibility overloads, and run regression/CI checks.
-7. Update this document with exact commit SHAs, changed files, tests, CI run IDs, remaining risks and the next precise task. Do not claim real-device acceptance from CI alone.
+## 4. 当前下一步执行顺序
 
-## 5. Current in-flight batch (2026-11-29)
+1. 每轮开始重新读取分支 HEAD、提交历史、目标源码/测试和 CI；若 HEAD 与本文不同，先核对差异并调整计划。
+2. A4-1a：已完成 Instance/Runtime Lease/Registry Listener 共享 Owner 及单元测试；不得重复实施。
+3. A4-1b：已完成主/次 Chat Listener 的 Owner 创建、注册、替换和撤销接线；不得重复实施。
+4. A4-2：实现按稳定顺序取得多路径写锁的 API；完整 Plan 发布和受影响 Owner 撤销必须原子完成；接入 Service Write 销毁门禁并添加并发测试。
+5. A4-3/A4-4：只有发送侧和状态变更侧都具备 Gate 保护后，才迁移全部生产 UDP 发送和路径失效流程。
+6. A4-5/A5：审查 Ingress 绑定、ACK Endpoint 证据、分片/补发路径、兼容重载，并执行回归和 CI。
+7. 每个有意义阶段结束后，更新本文，记录准确提交 SHA、修改文件、测试、CI Run ID、剩余风险和下一项任务。CI 通过不等于真机验收通过。
 
-A4-1a implementation has been added but is not declared complete until CI passes:
-- `LanChatListenerInstance`, `LanChatListenerRuntime.Lease`, and `LanChatPathRegistry.Listener` carry the same `LanPathResourceOwner` reference through owner-aware constructors and registration overloads.
-- Owner PathVersion must match; revoked owners are rejected at construction, resource attachment, Runtime installation and registration. Revoking the shared owner makes Runtime Lease and Registry Listener/RouteBinding non-current.
-- Replacing an owner on the same PathVersion is a new concrete resource incarnation; old routes are invalidated. Compare-and-remove includes exact owner identity.
-- Legacy overloads remain for compatibility; owner-bearing resources cannot be removed through owner-less legacy removal APIs.
-- Tests cover shared object identity, revocation, same-PathVersion replacement, mismatched owner rejection and owner-specific compare-and-remove.
-- Implementation began at `89e7d23f62c33e2f0db496f052a89ad5c0f52aeb`; the initial test expectation was corrected in `4f5fae147feed0ea0d8ef93a94d512025d4f106b` without weakening production fail-closed checks.
-- Push Run `46225698407` and PR Run `46225701567` both completed successfully. All jobs passed: Android build, Python validation, Windows Socket Binding and Android change detection. A4-1a is CI-verified; this is not a real-device acceptance claim.
+## 5. 已完成阶段的证据记录
 
-## 6. Completed implementation history (selected)
+### 5.1 A1：Path Identity 与 Snapshot 分离
 
-- A1:
-  - `ce55e7c` — separate Path Identity and Snapshot
-  - `4db2b48` — key path sets by logical Identity
-  - `9f2ea230422dacb2cfc5f0aa32e3a6d52b5ca979` — snapshot fingerprint/tests
-- A2/A3:
-  - `98f880c3861beb4c1d286fb5a6cf39c0b9bc6043` — fix Transfer resource revocation loop scope
-  - CI Run `46220736412` passed
-- A4-0:
-  - `69e1f5b`, `817fbfa`, `4cbbe63e8ba9e892d44c4ff5a4a29bb8a61760f8`
-  - CI Run `46222182540` passed
-- TrackingService architecture documentation:
-  - `566fb63832a9567218df3cb42e31c8f816a25ccc`
-  - `23ba1fc7e5c51729cd67040cc6f733009e33907b`
-  - `2f5c061bbc494749e816f2b5d1e7d18e351aa408`
-- Latest recorded CI at HEAD `2f5c061`: Run `46223859062`, success.
+- `ce55e7c`：分离路径身份与动态快照。
+- `4db2b48`：路径集合按逻辑 Identity 作为 Key。
+- `9f2ea230422dacb2cfc5f0aa32e3a6d52b5ca979`：完善 Snapshot Fingerprint 和测试。
+- 新增 `LanPathIdentity.java`、`LanNetworkPath.identity()`、`LanNetworkPath.snapshotFingerprint()`、`LanTransferPathSet.containsIdentity()`。
+- 保留 `diagnosticFingerprint()` 作为兼容入口。路径集合按 Identity 去重，同一集合内相同 Identity 的冲突快照拒绝接纳；测试覆盖身份/快照变化、冲突快照和枚举顺序稳定性。
 
-## 7. Deferred work and acceptance boundaries
+### 5.2 A2/A3：路径代际与独立 Path Lifecycle
 
-- B0-A is foundational authorization/lifecycle integration, not the end of LAN P2P reliability work.
-- After B0-A, conduct a separate read-only compatibility and full migration review before authorizing the next implementation generation. Do not silently expand B0-A into unrelated features.
-- Future network environment adapters should plug into stable Path Identity/Snapshot and lifecycle interfaces; avoid architectural redesign for each new network type.
-- TrackingService internal refactor remains mandatory future work, but is staged and incremental; the single core Service entry remains.
-- Real-device acceptance remains separate: at minimum retain ordinary two-Android LAN bidirectional baseline (#1035 reference), three-device tests, Android/PC interop, network switch/disconnect/reconnect, process restart, hotspot/AP transitions, and idle-resource checks. CI is not a substitute.
-- Existing user acceptance and constraints in the project acceptance matrix remain authoritative; append new requirements rather than deleting/weaking prior criteria.
+- `98f880c3861beb4c1d286fb5a6cf39c0b9bc6043`：修正 Transfer 资源撤销逻辑在 retired PathVersion 循环中的作用域。
+- CI Run `46220736412` 通过。
+- 已抽出独立 `LanPathLifecycle`；Transfer 开始接入 Path Identity、PathVersion 和独立资源 Owner。
+- TCP、Pairing、Discovery 使用独立资源 Owner，按 Identity 管理。
+- PeerDirectory 仍按 Snapshot Fingerprint 管理候选 Endpoint。
+- 已移除 15 秒无条件路径刷新。当前事件入口包括启动、Wi-Fi 网络变化、热点/共享网络广播和用户刷新。
+- 同地址 Snapshot 变化时，TCP/Pairing 尽量保留原 Socket；Discovery 更新 Snapshot，不重绑通配 UDP 接收端口。
+- 完整 Path Plan 确认路径消失时，统一撤销对应 Chat/Transfer 资源 Owner；路径重现取得新代际。
+- Chat 与 Transfer 共用同一 Path Generation 权威。
+- `LanPathResourceOwner` 是具体资源生命周期令牌；`LanPathVersion` 是 Chat/Transfer 共用的逻辑路径代际，两者不能混为一谈。
+- 真机仍需验证热点广播在不同 OEM 上的可靠性，以及同地址资源交接行为。
 
-## 8. Handoff protocol
+### 5.3 A4-0：Dispatch Gate 基础能力
 
-At the start of every resumed implementation session:
-1. Read this file and the long-term principles document.
-2. Re-check actual branch HEAD and CI; this record is a handoff map, not a substitute for live verification.
-3. Re-read all files to be changed at the live HEAD and inspect call sites/tests.
-4. State the exact stage and scope before edits; do not redo completed stages.
-5. Do not modify workflows or manually trigger CI.
-6. After a meaningful completed stage, update this file in the same logical delivery and include evidence.
-7. If a conversation is interrupted, resume from the latest committed version of this file, not from assumptions about chat history.
+- 提交：`69e1f5b`、`817fbfa`、`4cbbe63e8ba9e892d44c4ff5a4a29bb8a61760f8`。
+- CI Run `46222182540` 通过。
+- 当前仅代表 Gate 基础类和确定性并发测试完成，不代表生产发送或路径退休已受 Gate 保护。
 
-## 9. TrackingService core topology decision (2026-11-29)
+### 5.4 A4-1a：Chat Listener 共享 Owner
 
-Follow-up commit: `4f5fae147feed0ea0d8ef93a94d512025d4f106b` — records the single-core-Service/multi-component decision, corrects the revoked-Owner test expectation, and updates this handoff. CI Push Run `46225698407` was queued at the time of this record; acceptance remains pending.
+- 初始实现提交：`89e7d23f62c33e2f0db496f052a89ad5c0f52aeb`。
+- 修正测试及架构约束提交：`4f5fae147feed0ea0d8ef93a94d512025d4f106b`。
+- 交接文档提交：`e5f9c6f184a2ec3bc5054cbde887925a56005557`。
+- 初次 CI 的唯一失败是测试错误地预期 Runtime 拒绝已撤销 Owner；实际生产构造函数在更早的边界正确抛出异常。修正测试以验证构造阶段拒绝，没有放宽生产 fail-closed 检查。
+- Push Run `46225698407` 和 PR Run `46225701567` 全部任务通过。
+- 该阶段通过 CI 验证，不代表真机验收完成。
 
+### 5.5 A4-1b：TrackingService 生产 Owner 接线
 
-User asked whether TrackingService should become a dual/multi-core design. Decision recorded in the long-term principles document §11.6:
+本阶段涉及的主要提交：
 
-- Keep exactly one Android core Service entry: `TrackingService`.
-- Treat it as the stable lifecycle entry/composition root, not a monolithic business implementation.
-- Split responsibilities into independent domain/platform components with single state ownership and explicit interfaces.
-- Do not add parallel always-on CoreService/ManagerService or extra process by default.
-- Consider a specialized additional Android Service only for a demonstrated Android platform requirement (e.g. distinct foreground-service type/user-visible lifecycle) or a justified fault/security isolation boundary; never give it competing global lifecycle authority.
-- CPU parallelism is a separate concern: use bounded executors according to I/O/control/persistence/data-transfer workload, not one Service per CPU core or one unbounded pool per component.
-- The TrackingService structural refactor remains mandatory and incremental; preserve its core entry role.
+- `33ebcb9cbb2400872b521d3986ab76403dba174f`：首次接入主/次 Chat Listener 的共享 Owner。
+- `1659efab0cad63c9ebb9e16987159e605987e7d2`：修正 Owner 撤销接线中的重复局部变量声明，并同步阶段记录。
+- `dc35b0b04d99eff4ec51f6666395be73e745451c`：调整 Python 源码契约测试，使其验证新的 Owner 生命周期语义。
+- `ea700b783142e1c7bd18366f75373e146eddab46`：修正 Owner-aware 注册调用的测试断言。
 
-A4-1a current test correction: the revoked Owner is correctly rejected by the `LanChatListenerInstance` constructor. The test must assert `IllegalArgumentException` at construction; do not weaken the production fail-closed check to satisfy the previous incorrect test expectation.
+实现边界与结果：
 
+- 主、次 Chat Listener 均为每个具体资源实例创建生命周期绑定的 `LanPathResourceOwner`。
+- 同一 Owner 引用传递给 Listener Instance 和 Runtime Lease，并由 Registry Listener 持有；不再只依赖 Socket 或 PathVersion 推断资源身份。
+- Listener 停止时先撤销自己的 Owner，再清理 Lease/Registry/Socket；失败或提前退出路径也撤销新建但未能安装的 Owner。
+- Secondary Listener 的当前性和移除操作比较精确 Owner 身份，避免旧线程清理新 Listener。
+- 没有 PathVersion 的旧兼容回退路径继续使用兼容构造方式，不伪造 PathVersion 或 Owner。
+- Path Generation 仍只由完整有效 Path Plan 的路径消失事实推进；单纯 Listener 重启/资源替换只改变 Owner。
 
-## 10. Live handoff update (2026-11-29, after HEAD 33ebcb9)
+CI 结果：
 
-- Live HEAD at the start of A4-1b was `e5f9c6f184a2ec3bc5054cbde887925a56005557`.
-- A4-1a is complete and CI-verified by Push Run `46225698407` and PR Run `46225701567`; all jobs passed.
-- A4-1b implementation was committed as `33ebcb9cbb2400872b521d3986ab76403dba174f`; a follow-up source review found and corrected a duplicate local declaration in `revokeLanChatListenerLease` before accepting the batch. The correction commit is the current handoff target.
-- A lifecycle-bound owner is created per concrete primary/secondary Chat Listener and the same reference is passed through Instance -> Runtime Lease -> Registry Listener. Listener stop revokes the owner before lease/socket teardown; exact owner identity is checked during secondary-current and remove operations.
-- Legacy fallback listener instances without a valid PathVersion remain on compatibility constructors and do not fabricate a PathVersion.
-- A4-1b does not migrate UDP sends or integrate Dispatch Gate. Those remain blocked until both path mutation and send sides are gated in later A4 stages.
+- 首轮自动 CI 发现旧 Python 源码契约断言仍要求旧式单行销毁判断和不带 Owner 的注册调用。测试按新生命周期语义更新，没有为通过 CI 而回退生产接线。
+- 最终 Push Run `46226236659`：Python、Windows Socket Binding 验证通过；Android 构建因该次提交仅变更测试而按变更检测规则跳过。
+- 最终 PR Run `46226240982`：Android Build APK、Python 验证、Windows Socket Binding、Android 变更检测全部成功。
+- A4-1b 已完成 CI 验证；尚未完成真机验收。
 
+## 6. TrackingService 核心拓扑决策
 
-### A4-1b CI feedback (2026-11-29)
+长期原则已写入 `docs/PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md` 第 11 节，核心决定如下：
 
-- The first automatic CI on the initial A4-1b wiring commit `33ebcb9cbb2400872b521d3986ab76403dba174f` failed in three Python source-contract assertions, not in the Android build: the tests expected the old one-line destroy guard and owner-less listener registration.
-- The implementation intentionally revokes the newly-created owner before early return and uses the owner-aware Runtime registration overload. The tests are being updated to assert these stronger lifecycle contracts rather than require obsolete source text.
-- A follow-up source review also corrected a duplicate local declaration before accepting the next candidate. The current branch HEAD and the subsequent CI must be rechecked before A4-1b is marked complete.
+- 保留且只保留一个 Android 核心 Service 入口：`TrackingService`。
+- `TrackingService` 是稳定的生命周期入口和组合根，负责系统生命周期、平台回调、Service Epoch 创建、组件装配和跨模块协调；不等于继续保留单体业务实现。
+- 网络环境适配、Path Lifecycle、Dispatch Gate、Peer 路由、Chat、Transfer、定位、设备监测和远程命令可以拆成独立领域/基础组件，各自持有权威状态、资源和测试边界。
+- 不默认新增并列常驻总控 Service 或额外进程；只有 Android 平台明确要求独立前台服务类型/用户可见生命周期，或有经过论证的故障/安全隔离需求时，才考虑专用 Service，而且不得让它成为第二个全局总控。
+- CPU 并行由系统调度和有界 Executor 完成，不按 CPU 核心数量拆 Service，不为每个组件创建常驻线程池。
+- `TrackingService` 将来必须结构性重构，采用渐进式组件拆分，避免一次性大爆炸重写。新组件不得反向依赖它。
+
+## 7. 延后事项与验收边界
+
+- B0-A 是路径授权和生命周期基础设施，不是 LAN P2P 可靠性工作的终点。
+- B0-A 完成后，先做独立的只读兼容性与完整迁移审查，再决定下一代实施范围；不得默默扩大 B0-A 范围。
+- 后续网络环境适配器应接入稳定的 Path Identity/Snapshot 和生命周期接口，避免每增加一种网络类型就进行大规模架构调整。
+- TrackingService 内部结构性重构仍是确定任务，但应渐进执行；唯一核心 Service 入口保持不变。
+- 真机验收与 CI 分开。至少保留普通双 Android LAN 双向通信基线（#1035 参考）、三设备测试、Android/PC 互通、网络切换/断开/恢复、进程重启、热点/AP 转换和空闲资源检查。
+- 项目验收矩阵中的既有用户要求和约束仍然有效；新增要求只能追加，不得删除或弱化原有标准。
+
+## 8. 每次恢复工作的操作规程
+
+每次继续实施时，必须按以下顺序执行：
+
+1. 阅读本文和长期设计原则文档。
+2. 重新核实真实分支 HEAD、提交历史和 CI；本文是交接索引，不能替代实时核验。
+3. 在修改前重新读取目标 HEAD 上的所有相关源码、测试和调用点。
+4. 明确本轮阶段、修改范围、禁止扩大的边界；已完成阶段不得重复实施。
+5. 不修改 workflow，不手动触发 CI。
+6. 每个有意义阶段完成后，在同一逻辑交付中更新本文，记录提交、测试、CI、风险和下一接续点。
+7. 对话中断后，以仓库最新提交版本的本文为准，不依赖对话中的临时假设。
+
+## 9. 当前准确接续点（2026-11-29）
+
+- 当前基线 HEAD：`ea700b783142e1c7bd18366f75373e146eddab46`。
+- A4-1a、A4-1b 均已完成代码接线和 CI 验证。
+- 下一项工作是 A4-2：先只读审查当前 `LanDispatchGate`、`LanPathLifecycle`、`refreshLanChatListenerPathPlan()`、Service 销毁流程及全部相关锁的持有范围；然后设计并测试多路径写事务和 Service Write 销毁门禁。
+- A4-2 设计必须证明：多路径 Identity 去重、稳定排序、统一锁序、完整计划一次发布、Owner 撤销在锁内、物理资源清理在锁外、不同路径普通发送互不阻塞、Service 销毁阻止新发送和新 Listener 创建。
+- 在完成 A4-2 并验证状态变更侧之前，不得开始迁移 `sendLanUdpPacket()` 或零散 UDP 发送调用。
+- 当前没有真机验收结论；不能将 CI 通过表述为双手机通信或热点切换验收通过。
