@@ -8665,7 +8665,11 @@ public class TrackingService extends Service implements LocationListener {
         final boolean primaryIsLocalCandidate = plannedPrimaryPath != null
                 && plannedPrimaryPath.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE;
         final String listenerPathFingerprint = primaryIsLocalCandidate
-                ? plannedPrimaryPath.diagnosticFingerprint() : wifiLanFingerprint;
+                ? plannedPrimaryPath.diagnosticFingerprint()
+                : (wifiLanFingerprint == null || wifiLanFingerprint.isEmpty())
+                    ? (plannedPrimaryPath == null ? wifiLanFingerprint
+                            : plannedPrimaryPath.diagnosticFingerprint())
+                    : wifiLanFingerprint;
         final LanPathVersion listenerPathVersion = plannedPrimaryPath == null ? null
                 : lanPathGenerationRegistry.currentOrCreate(plannedPrimaryPath.identity());
         final long listenerIngressGeneration = listenerPathVersion == null
