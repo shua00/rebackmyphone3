@@ -486,6 +486,7 @@ public class TrackingService extends Service implements LocationListener {
                     synchronized (rescueLock) {
                         lanSocketGeneration.incrementAndGet();
                         LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
+                        retireLanChatPathVersion(oldInstance);
                         if (oldInstance != null) oldInstance.requestStop();
                         oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
                     }
@@ -2726,6 +2727,15 @@ public class TrackingService extends Service implements LocationListener {
                 && generation == lanSocketGeneration.get();
     }
 
+    /** Retire only the exact path incarnation owned by this listener. */
+    private void retireLanChatPathVersion(LanChatListenerInstance instance) {
+        if (instance == null || instance.pathVersion == null) return;
+        LanPathVersion version = instance.pathVersion;
+        if (lanPathGenerationRegistry.isCurrent(version)) {
+            lanPathGenerationRegistry.retire(version.pathIdentity);
+        }
+    }
+
     /**
      * Wi-Fi can carry local P2P even when cellular remains the default route.
      * Rebind the UDP listener whenever the actual Wi-Fi LAN path changes.
@@ -2744,6 +2754,7 @@ public class TrackingService extends Service implements LocationListener {
             generation = lanSocketGeneration.incrementAndGet();
             lanChatBoundWifiNetwork = null;
             LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
+            retireLanChatPathVersion(oldInstance);
             if (oldInstance != null) oldInstance.requestStop();
             oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
         }
@@ -3099,6 +3110,7 @@ public class TrackingService extends Service implements LocationListener {
                 socketGeneration = lanSocketGeneration.incrementAndGet();
                 lanChatBoundWifiNetwork = null;
                 LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
+                retireLanChatPathVersion(oldInstance);
                 if (oldInstance != null) oldInstance.requestStop();
                 oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
             }
@@ -8654,8 +8666,14 @@ public class TrackingService extends Service implements LocationListener {
                 && plannedPrimaryPath.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE;
         final String listenerPathFingerprint = primaryIsLocalCandidate
                 ? plannedPrimaryPath.diagnosticFingerprint() : wifiLanFingerprint;
-        final LanChatListenerInstance listenerInstance =
-                new LanChatListenerInstance(listenerPathFingerprint, listenerGeneration);
+        final LanPathVersion listenerPathVersion = plannedPrimaryPath == null ? null
+                : lanPathGenerationRegistry.currentOrCreate(plannedPrimaryPath.identity());
+        final long listenerIngressGeneration = listenerPathVersion == null
+                ? listenerGeneration : listenerPathVersion.pathGeneration;
+        final LanChatListenerInstance listenerInstance = listenerPathVersion == null
+                ? new LanChatListenerInstance(listenerPathFingerprint, listenerGeneration)
+                : new LanChatListenerInstance(listenerPathFingerprint, listenerPathVersion,
+                        listenerGeneration);
         synchronized (rescueLock) {
             // Teardown may race a delayed listener-start callback. Never acquire a
             // resource or publish a new owner after this Service has begun destruction.
@@ -8726,8 +8744,11 @@ public class TrackingService extends Service implements LocationListener {
                             && !"NO_WIFI".equals(listenerPathFingerprint)
                             && !"ERROR".equals(listenerPathFingerprint)
                             && !"UNAVAILABLE".equals(listenerPathFingerprint)) {
-                        listenerLease = lanChatListenerRuntime.register(
-                                listenerPathFingerprint, rescueSocket, listenerGeneration);
+                        listenerLease = listenerPathVersion == null
+                                ? lanChatListenerRuntime.register(listenerPathFingerprint,
+                                        rescueSocket, listenerGeneration)
+                                : lanChatListenerRuntime.register(listenerPathFingerprint,
+                                        rescueSocket, listenerPathVersion);
                         rescueSocketPathFingerprint = listenerPathFingerprint;
                     } else {
                         rescueSocketPathFingerprint = null;
@@ -8763,7 +8784,7 @@ public class TrackingService extends Service implements LocationListener {
                     // Parse authenticated v2 frames from the original datagram bytes before
                     // any legacy String decoding can replace malformed UTF-8 sequences.
                     if (handleLanRealtimePacket(rescueSocket, packet, udpReceiveElapsedMs,
-                            listenerPathFingerprint, listenerGeneration)) {
+                            listenerPathFingerprint, listenerIngressGeneration)) {
                         continue;
                     }
                     // The service can be destroyed while authenticated-frame dispatch is
@@ -8993,6 +9014,10 @@ public class TrackingService extends Service implements LocationListener {
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
                 FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
             } finally {
+                // Unexpected receive-loop failure also ends this path incarnation. Network
+                // handoffs may already have retired it; compare-before-advance avoids double
+                // increments and leaves unrelated path generations untouched.
+                retireLanChatPathVersion(listenerInstance);
                 if (rescueSocket != null) {
                     // Use this receive loop's immutable path snapshot. A delayed old
                     // thread must never read/clear the replacement listener's path field.
