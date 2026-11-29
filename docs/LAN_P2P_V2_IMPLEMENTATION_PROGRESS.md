@@ -568,7 +568,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 主/次 Listener、peer.hello/peer.ack、Chat ACK、Fragment ACK、Fragment continuation、广播和固定目标单播均传播对应上下文；固定目标单播从选中的 RouteBinding 精确捕获该 Listener Lease。Peer Challenge Nonce 也绑定 `resourceLeaseId`，同一路径同一 Path Generation 内发生资源替换时，旧 Nonce 不得跨 Lease 被新 Listener 接受。
 - Legacy/pathless Lease 不具备 PathVersion/ResourceOwner，不能通过版本化 Dispatch Gate；过期上下文会 fail-closed，不允许退化为裸 `socket.send()`。
 - Discovery Beacon 的 UDP `sender.send()` 不经过 `sendLanUdpPacket()`，本批不声称已覆盖；将作为 Transfer/Discovery 独立发送边界继续审查。
-- 本批代码及 CI 结果待提交后填写；真机切换、路径退休/重现和双机端到端验收仍未完成。
+- Chat UDP Gate 批次提交 `03b73c2bf0ce73e97f9198646030972f77313198`：Push Run `46238732778` 的 Python、Windows Socket Binding 成功，Push 工作流按配置跳过 Android Build；PR Run `46238736283` 的 Python、Windows Socket Binding、Android Build APK、APK 标记和上传全部成功。
 ## 19. A4-3d 第二工作包：Transfer Discovery Beacon 独立发送授权
 
 - `LanTransferDiscovery` 增加 `BeaconDispatcher` 注入边界。携带 Path Owner 的生产实例必须提供 Dispatcher；没有 Gate 授权适配器时构造失败，不允许默默回退到裸 UDP send。

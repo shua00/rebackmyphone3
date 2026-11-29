@@ -47,6 +47,10 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         announce = self.extract_java_method(source, "private void announce(boolean userRequested)")
         self.assertIn("dispatcher.send(pathOwner.pathVersion(), pathOwner, sender, packet", announce)
         self.assertIn("pathSnapshot == snapshot", announce)
+        owned = announce[announce.index("if (pathOwner != null)"):announce.index("} else {")]
+        self.assertIn("dispatcher.send(pathOwner.pathVersion(), pathOwner, sender, packet", owned)
+        self.assertNotIn("sender.send(packet)", owned)
+        self.assertIn("pathSnapshot == snapshot", owned)
         self.assertIn("sender.send(packet)", announce)  # legacy ownerless compatibility only
 
     def test_endpoint_lookup_is_current_network_scoped(self):
