@@ -3646,17 +3646,46 @@ public class TrackingService extends Service implements LocationListener {
                             commitId, peerId, "", "initiator", "COMMIT_EXPIRED", 0L);
                     return;
                 }
-                LanTransferPeerDirectory.Candidate candidate = LanTransferPeerDirectory.findCurrent(
-                        this, peerId, System.currentTimeMillis());
-                if (candidate == null || !candidate.isPairingConnectable())
+                ConnectivityManager cm = (ConnectivityManager)
+                        getSystemService(Context.CONNECTIVITY_SERVICE);
+                LanTransferPathSet activePaths = currentLanTransferPathSet(cm);
+                java.util.Map<String, LanNetworkPath> pathsByFingerprint =
+                        new java.util.HashMap<>();
+                for (LanNetworkPath path : activePaths.paths())
+                    pathsByFingerprint.put(path.diagnosticFingerprint(), path);
+                java.util.List<LanTransferPeerDirectory.Candidate> candidates =
+                        LanTransferPeerDirectory.findCurrentAll(
+                                this, peerId, System.currentTimeMillis());
+                if (candidates.isEmpty())
                     throw new IllegalStateException("Peer pairing endpoint is not currently discovered");
                 byte[] secret = pending.copySecret();
                 try {
-                    LanNetworkPath selectedPath = currentLanNetworkPath();
-                    LanTransferPairingCommitProof.sendCommit(selectedPath,
-                            java.net.InetAddress.getByName(candidate.host), candidate.pairingPort,
-                            getUniqueDeviceId(), peerId, commitId, secret,
-                            Math.max(System.currentTimeMillis(), 2L), 5000, 8000);
+                    Exception lastEndpointFailure = null;
+                    boolean committed = false;
+                    // A pending COMMIT is retried only over the exact path that owns
+                    // each currently discovered endpoint; never pair a peer-wide IP
+                    // with an unrelated primary Network.
+                    for (LanTransferPeerDirectory.Candidate candidate : candidates) {
+                        LanNetworkPath candidatePath = pathsByFingerprint.get(
+                                candidate.networkFingerprint);
+                        if (!candidate.isPairingConnectable() || candidatePath == null) continue;
+                        try {
+                            LanTransferPairingCommitProof.sendCommit(candidatePath,
+                                    java.net.InetAddress.getByName(candidate.host),
+                                    candidate.pairingPort, getUniqueDeviceId(), peerId,
+                                    commitId, secret,
+                                    Math.max(System.currentTimeMillis(), 2L), 5000, 8000);
+                            committed = true;
+                            break;
+                        } catch (Exception endpointFailure) {
+                            lastEndpointFailure = endpointFailure;
+                        }
+                    }
+                    if (!committed) {
+                        if (lastEndpointFailure != null) throw lastEndpointFailure;
+                        throw new IllegalStateException(
+                                "No active path matches a fresh pairing endpoint");
+                    }
                     LanTransferCredentials.finishPendingCommit(this, commitId, peerId, secret);
                     lanTransferPairingCommitPending.remove(commitId);
                     broadcastLanPairingEvent("ACTION_LAN_TRANSFER_PAIRING_UPDATED",
