@@ -2857,7 +2857,14 @@ public class TrackingService extends Service implements LocationListener {
         }
         if (serviceDestroyed) return;
         for (LanNetworkPath path : desired.values()) {
-            LanPathVersion version = lanPathGenerationRegistry.currentOrCreate(path.identity());
+            final LanPathVersion version;
+            try {
+                version = lanPathGenerationRegistry.currentOrCreate(path.identity());
+            } catch (IllegalStateException exhausted) {
+                FileLogger.logD("CHAT", "Secondary path admission rejected by bounded generation registry: "
+                        + path.interfaceName);
+                continue;
+            }
             startSecondaryLanChatListener(path, version);
         }
     }
@@ -8670,8 +8677,14 @@ public class TrackingService extends Service implements LocationListener {
                     ? (plannedPrimaryPath == null ? wifiLanFingerprint
                             : plannedPrimaryPath.diagnosticFingerprint())
                     : wifiLanFingerprint;
-        final LanPathVersion listenerPathVersion = plannedPrimaryPath == null ? null
-                : lanPathGenerationRegistry.currentOrCreate(plannedPrimaryPath.identity());
+        final LanPathVersion listenerPathVersion;
+        try {
+            listenerPathVersion = plannedPrimaryPath == null ? null
+                    : lanPathGenerationRegistry.currentOrCreate(plannedPrimaryPath.identity());
+        } catch (IllegalStateException exhausted) {
+            FileLogger.log(this, "CHAT", "Primary path admission rejected by bounded generation registry");
+            return;
+        }
         final long listenerIngressGeneration = listenerPathVersion == null
                 ? listenerGeneration : listenerPathVersion.pathGeneration;
         final LanChatListenerInstance listenerInstance = listenerPathVersion == null
