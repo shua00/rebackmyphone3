@@ -112,9 +112,12 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("revokeLanChatListenerResource(listenerInstance)", listener)
         self.assertIn("lanChatListenerRuntime.get(instance.pathFingerprint)", service)
         self.assertIn("lanChatListenerRuntime.remove(lease)", service)
-        self.assertIn("registry.registerListener(pathFingerprint, socket, generation)", runtime)
-        self.assertIn("registry.removeListener(expected.pathFingerprint", runtime)
-        self.assertIn("leases.get(expected.pathFingerprint) != expected", runtime)
+        self.assertIn("registry.registerListener(pathFingerprint, role, socket, generation)", runtime)
+        self.assertIn("new LanChatListenerKey(pathFingerprint, role)", runtime)
+        self.assertIn("registry.removeListener(expected.pathFingerprint, expected.role", runtime)
+        self.assertIn("leases.get(expected.listenerKey) != expected", runtime)
+        self.assertIn("public synchronized Lease get(String pathFingerprint)", runtime)
+        self.assertIn("return get(pathFingerprint, LanChatListenerKey.Role.UNICAST)", runtime)
         self.assertIn("public synchronized boolean isCurrent(Lease lease)", runtime)
         # The owner is an in-memory lifecycle boundary only: no per-path workers,
         # timers, polling or socket close while its monitor is held.
