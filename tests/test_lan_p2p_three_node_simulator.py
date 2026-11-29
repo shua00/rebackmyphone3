@@ -163,6 +163,11 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sta = Path("zte-sta", "192.168.1.8", "192.168.1.0/24", "router")
         self.assertFalse(has_unique_broadcast_ingress_subnet(ap, [ap, sta]))
 
+    def test_ap_broadcast_ingress_requires_candidate_in_complete_path_set(self):
+        ap = Path("zte-ap", "192.168.210.67", "192.168.210.0/24", "hotspot")
+        sta = Path("zte-sta", "192.168.1.8", "192.168.1.0/24", "router")
+        self.assertFalse(has_unique_broadcast_ingress_subnet(ap, [sta]))
+
 
 if __name__ == "__main__":
     unittest.main()
