@@ -849,3 +849,26 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 备用路径修复及分片部分发送 endpoint 证据补强 CI：Run `46277819286`，重试后所有 job 成功。
 - 本节新增 ACK timeout 源码契约测试；后续应先把 ListenerKey 做成独立小批次，随后再实现 per-target ACK-timeout fallback tier。
 - 自动化测试不等于 AP 热点真机广播接收或 ACK 静默丢包切换验收。
+
+
+## 2026-11-29：ListenerKey 角色身份基础层
+
+### 本批实施
+
+- 新增 `LanChatListenerKey`，将 Listener 的资源身份明确表示为 `(pathFingerprint, role)`，角色目前定义为 `UNICAST` 与 `BROADCAST_INGRESS`。
+- 增加显式工厂方法、参数校验、值相等性、稳定 hash 和诊断字符串；同一路径不同角色可区分，不同路径相同角色也互不冲突。
+- 新增 `LanChatListenerKeyTest`，覆盖同路径不同角色、同路径同角色等价、跨路径隔离、非法输入和角色诊断。
+- 本批刻意只落地身份值类型与单元测试，尚未迁移 Runtime Lease、Registry Listener、Receive-loop Instance、Socket ingress 索引；也没有提前创建 AP wildcard Socket。这样避免在 ownership 表尚未支持角色复合键时引入覆盖、误删或 ACK ingress 串线。
+
+### 后续迁移顺序
+
+1. Runtime Lease 与 Instance 索引迁移到 ListenerKey，旧单 Listener API 默认映射到 UNICAST。
+2. Registry Listener、Socket identity ingress 索引和 Dispatch Context 迁移到 ListenerKey；同 Path 的角色替换不得影响另一角色，Path retirement 才统一撤销全部角色。
+3. 为 AP 接入精确单播 Socket + broadcast-only ingress Socket，并落实来源子网过滤及重叠子网 fail-closed。
+4. 在多角色生命周期稳定后，再实现独立、有界的 ACK timeout 备用路径状态机。
+
+### 验收边界
+
+- 本批新增值对象测试，不代表 Runtime/Registry 已经支持同一路径双 Listener。
+- AP 双 Socket、ACK timeout 快速备用路径和真机广播验收仍未完成。
+- CI 必须以本批最终分支 HEAD 为准；当前提交后的完整 CI 结果待运行完成后补记。
