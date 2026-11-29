@@ -176,6 +176,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertIn("lastValidLanChatListenerPathPlan", refresh)
         self.assertIn("retirePathsRemovedFromPlan(previousPlan, plan)", refresh)
+        self.assertIn("ensurePathVersionsForPlan(plan)", refresh)
         self.assertIn("planContainsPathIdentity(plan, activePrimary.pathVersion.pathIdentity)", refresh)
 
         restart = self._method(
