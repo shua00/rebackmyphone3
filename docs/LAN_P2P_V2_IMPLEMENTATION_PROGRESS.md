@@ -958,3 +958,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 已将 `TrackingService` 中按 Instance 取 Lease 的清理/所有权检查改为 `get(pathFingerprint, instance.role)`，避免广播角色误取同路径 UNICAST Lease。
 - 旧主 Listener 与现有 secondary listener 调用仍使用默认 UNICAST 兼容入口；未来创建 AP broadcast ingress 时必须显式传入 `BROADCAST_INGRESS`。
 - Python 源码契约同步检查角色化 Runtime 注册、旧 UNICAST 兼容入口和 Service 按 Instance.role 精确取 Lease，避免只改生产接口而静态回归约束仍锁定旧签名。
+
+
+### S2 快路径与清理语义补充
+
+- `listenerCount()` 统计全部角色资源；新增 `unicastListenerCount()` 统计可发送路径。路由选择器只根据 UNICAST 数量决定单路径 O(1) 快路径，避免同路径增加 BROADCAST_INGRESS 后误触发多路径枚举。
+- TrackingService 的 Instance 所有权检查同时按 `instance.role` 查询 Lease 与 Instance，防止同路径不同角色互相误认。
+- BROADCAST_INGRESS 替换/移除不清除 UNICAST 已验证路由；UNCI 角色替换仍按原规则清除该发送路径上旧 Listener epoch 的路由。
+- Runtime 路径级清理额外清理 Registry 中可能遗留的旧式/直接注册角色；Socket close 和线程 join 仍在 Runtime 锁外执行。
