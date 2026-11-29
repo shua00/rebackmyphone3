@@ -1,0 +1,60 @@
+package com.example.devicefinder;
+
+import java.net.DatagramSocket;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Immutable ownership snapshot captured from one authenticated UDP ingress socket.
+ * Async work carries this exact lease instead of guessing its path from current Service state.
+ */
+public final class LanChatDispatchContext {
+    public final String serviceEpoch;
+    public final String pathFingerprint;
+    public final long listenerGeneration;
+    public final DatagramSocket socket;
+    public final LanChatListenerRuntime.Lease lease;
+    public final LanPathVersion pathVersion;
+    public final LanPathResourceOwner resourceOwner;
+    private final LanChatListenerRuntime runtime;
+
+    private LanChatDispatchContext(LanChatListenerRuntime runtime, LanChatListenerRuntime.Lease lease) {
+        this.runtime = runtime; this.lease = lease; this.socket = lease.socket;
+        this.pathFingerprint = lease.pathFingerprint; this.listenerGeneration = lease.generation;
+        this.pathVersion = lease.pathVersion; this.resourceOwner = lease.resourceOwner;
+        this.serviceEpoch = pathVersion == null ? null : pathVersion.serviceEpoch;
+    }
+
+    /** Capture only when Socket, path and listener generation identify the same live Lease. */
+    public static LanChatDispatchContext capture(LanChatListenerRuntime runtime, DatagramSocket socket,
+            String pathFingerprint, long listenerGeneration) {
+        if (runtime == null || socket == null || pathFingerprint == null || pathFingerprint.trim().isEmpty()
+                || listenerGeneration < 0L) return null;
+        LanChatListenerRuntime.Lease lease = runtime.getBySocket(socket);
+        if (lease == null || !pathFingerprint.equals(lease.pathFingerprint)
+                || listenerGeneration != lease.generation || !runtime.isCurrent(lease)) return null;
+        return new LanChatDispatchContext(runtime, lease);
+    }
+
+    /** Revalidate the exact captured Lease; never resolve a replacement by path. */
+    public boolean isCurrent() {
+        return runtime != null && lease != null && lease.socket == socket
+                && lease.pathVersion == pathVersion && lease.resourceOwner == resourceOwner
+                && pathFingerprint.equals(lease.pathFingerprint) && listenerGeneration == lease.generation
+                && (pathVersion == null ? serviceEpoch == null
+                    : serviceEpoch != null && serviceEpoch.equals(pathVersion.serviceEpoch))
+                && runtime.isCurrent(lease);
+}
+
+    /** Legacy leases remain ingress-compatible but cannot use versioned dispatch authorization. */
+    public boolean dispatch(LanDispatchGate gate, LanPathLifecycle lifecycle,
+            LanDispatchGate.DispatchAction action) throws Exception {
+        if (gate == null || lifecycle == null || action == null || pathVersion == null || resourceOwner == null)
+            return false;
+        AtomicBoolean invoked = new AtomicBoolean(false);
+        boolean authorized = gate.dispatch(pathVersion, resourceOwner, lifecycle, () -> {
+            if (!runtime.isCurrent(lease)) return;
+            action.dispatch(); invoked.set(true);
+        });
+        return authorized && invoked.get();
+    }
+}

@@ -1,0 +1,61 @@
+package com.example.devicefinder;
+
+import static org.junit.Assert.*;
+import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.Test;
+
+public class LanChatDispatchContextTest {
+    private static LanNetworkPath path() throws Exception {
+        return LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255"));
+}
+    @Test public void captureBindsSocketToExactPathLeaseAndOwner() throws Exception {
+        LanNetworkPath path = path(); LanPathLifecycle lifecycle = new LanPathLifecycle("context-epoch-A");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        try {
+            LanChatListenerRuntime.Lease lease = runtime.register("path-A", socket, version, owner);
+            LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "path-A", lease.generation);
+            assertNotNull(context); assertSame(lease, context.lease); assertSame(owner, context.resourceOwner);
+            assertSame(version, context.pathVersion); assertEquals("context-epoch-A", context.serviceEpoch);
+            assertTrue(context.isCurrent());
+            assertNull(LanChatDispatchContext.capture(runtime, socket, "path-B", lease.generation));
+            assertNull(LanChatDispatchContext.capture(runtime, socket, "path-A", lease.generation + 1L));
+        } finally { socket.close(); }
+    }
+    @Test public void capturedContextCannotDispatchAfterPathOwnerRetirement() throws Exception {
+        LanNetworkPath path = path(); LanPathLifecycle lifecycle = new LanPathLifecycle("context-epoch-B");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        LanDispatchGate gate = new LanDispatchGate("context-epoch-B");
+        DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        try {
+            LanChatListenerRuntime.Lease lease = runtime.register("path-A", socket, version, owner);
+            LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "path-A", lease.generation);
+            assertNotNull(context); AtomicBoolean sent = new AtomicBoolean(false);
+            assertTrue(context.dispatch(gate, lifecycle, () -> sent.set(true))); assertTrue(sent.get());
+            gate.withPathWrite(path.identity(), () -> { owner.revoke(); runtime.remove(lease); });
+            sent.set(false); assertFalse(context.isCurrent());
+            assertFalse(context.dispatch(gate, lifecycle, () -> sent.set(true))); assertFalse(sent.get());
+        } finally { socket.close(); }
+    }
+    @Test public void legacyLeaseCanBeCapturedButCannotUseVersionedDispatchGate() throws Exception {
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        try {
+            LanChatListenerRuntime.Lease lease = runtime.register("legacy-path", socket, 9L);
+            LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "legacy-path", 9L);
+            assertNotNull(context); assertTrue(context.isCurrent());
+            assertFalse(context.dispatch(new LanDispatchGate("legacy-epoch"), new LanPathLifecycle("legacy-epoch"),
+                    () -> fail("legacy lease must not dispatch")));
+        } finally { socket.close(); }
+    }
+}

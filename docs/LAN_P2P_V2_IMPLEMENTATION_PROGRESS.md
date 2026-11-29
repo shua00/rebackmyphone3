@@ -543,3 +543,19 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - A4-3c：检查 Fragment 窗口推进、ACK 驱动续发和完成探测任务是否捕获同一 Context，并在排队前及每次实际发送前复核代际；不把 SQLite、等待或窗口调度放入 Gate。
 - A4-3d：在 A4-3b/3c 的上下文覆盖矩阵稳定后，统一迁移 Chat UDP 出口；同时单独设计 Transfer Discovery Beacon 的 Gate 授权，不能把 Chat 出口迁移视为自动覆盖。
 - 本批代码与 CI 结果待提交后填写；CI 成功不代表真机验收完成。
+## 17. A4-3b/3c 并行交叉实施：不可变 Ingress Context 与 Fragment 代际复核
+
+### 17.1 设计与生产接线
+
+- 新增 `LanChatDispatchContext`，从 Socket → Lease 索引一次性捕获具体 Lease、Socket、Path Fingerprint、Listener Generation、PathVersion、ResourceOwner 和 Service Epoch。
+- Context 不会按当前全局状态重新解析所属路径；异步任务持有原始不可变对象，并通过 `isCurrent()` 对同一 Lease 对象做 O(1) 复核。
+- `dispatch()` 仅允许携带完整 PathVersion/ResourceOwner 的上下文进入 Service + Path Gate；旧兼容 Lease 可以用于接收归属复核，但不能借此获得版本化发送授权。
+- Chat ACK、Fragment ACK 的 IO 任务、短暂路由宽限重试、Fragment 窗口续发均改为传播同一个 Context；Fragment 任务排队前、开始执行前及每次窗口发送前复核该 Context。
+- 不改变 ACK 来源验证、持久化顺序、分片窗口大小、重试预算或协议语义；Gate 内仍只允许最终单次非阻塞 UDP send。
+
+### 17.2 交叉审查重点
+
+- A4-3b 检查 Context 与 Socket/Lease 索引一致性、旧资源替换后的失效行为以及 Legacy Lease 的 fail-closed 发送边界。
+- A4-3c 检查 ACK grace requeue 与 Fragment continuation 是否继续捕获最初 Context，避免从当前全局 Listener 状态重新猜测归属。
+- 本批尚未将 `sendLanUdpPacket()` 统一迁移到 Gate；Fragment 发送目前只增加准确 Context 复核，最终原子发送授权仍属于 A4-3d。
+- 本批 CI 结果待提交后填写；真机网络切换和双机端到端验收仍未完成。

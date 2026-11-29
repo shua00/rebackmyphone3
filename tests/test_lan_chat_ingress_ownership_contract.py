@@ -60,13 +60,13 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn(
             "processAuthenticatedLanChatAck(\n"
             "                            messageId, senderId, sourceAddress, sourcePort, store,\n"
-            "                            ackIngressPath, socket, ackIngressGeneration,",
+            "                            ingressContext, packetReceivedAtElapsedMs, true)",
             method,
         )
         self.assertIn(
             "processAuthenticatedLanChatFragmentAck(\n"
             "                            messageId, senderId, sourceAddress, sourcePort, fragmentIndex,\n"
-            "                            store, ackIngressPath, socket, ackIngressGeneration,",
+            "                            store, ingressContext, packetReceivedAtElapsedMs, true)",
             method,
         )
 
