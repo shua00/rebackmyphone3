@@ -279,8 +279,11 @@ class ThreeNodeLanSimulator:
         return True, self.now_ms - started
 
     def _deliver_due_acks(self) -> None:
+        # Delivery order follows packet due time, not enqueue order. Stable
+        # sorting preserves deterministic order for ACKs with equal deadlines.
+        due_packets = sorted(self.pending_acks, key=lambda packet: packet[0])
         remaining = []
-        for due_at, source, target, message_id in self.pending_acks:
+        for due_at, source, target, message_id in due_packets:
             if due_at > self.now_ms:
                 remaining.append((due_at, source, target, message_id))
                 continue
