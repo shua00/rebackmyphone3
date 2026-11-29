@@ -986,3 +986,20 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - AP wildcard ingress 在无 Network handle 时无法仅靠源 IP 区分相同/重叠子网的 STA/AP 流量。重叠或来源归属不明确必须 fail-closed，禁止全接口 wildcard 兜底。
 - 本批只完成只读审计和设计文档，不创建 AP 第二个 Socket，不改变现有收发行为。
 - S3 下一步先建立“AP 子网唯一性/重叠拒绝”的模型场景与生产 Java 测试，再决定是否具备安全启用 wildcard ingress 的条件。
+
+
+## 2026-11-30：S3 AP wildcard ingress 唯一子网策略
+
+### 已实施的第一步
+
+- 新增纯逻辑生产策略 `LanChatBroadcastIngressPolicy.canOpenWildcardIngress(candidate, completeActivePaths)`。
+- 仅接受 `LOCAL_INTERFACE_CANDIDATE`，要求 candidate 出现在同一份完整路径快照中，snapshot fingerprint 一致，且 directed broadcast 与地址/prefix 相符。
+- 新增 `LanTransferIpv4Subnet.overlaps()`，判断相同 CIDR、包含/嵌套 CIDR 的 IPv4 子网重叠。
+- 任一其他路径缺失/无效、候选路径未包含在完整快照、重复 PathIdentity、子网相同或重叠，均拒绝 wildcard ingress。
+- Python 场景模型同步覆盖唯一子网允许、相同子网拒绝、嵌套子网拒绝、快照不完整拒绝；Java 测试直接验证生产策略和 CIDR overlap 方法。
+
+### 本批边界
+
+- 目前只实现“是否允许”的纯逻辑策略和测试，尚未创建 wildcard DatagramSocket，也未接入 TrackingService。
+- Android Network-backed 路径仍使用 Network.bindSocket 隔离，不经过 AP candidate wildcard policy。
+- 策略通过不代表真实 Socket 绑定/广播收包成功；仍需独立 bind API、入口 allowlist、路径来源验证和真机验收。
