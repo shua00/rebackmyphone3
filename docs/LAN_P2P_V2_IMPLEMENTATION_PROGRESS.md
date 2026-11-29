@@ -923,3 +923,31 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批自动化结果必须以本批最终 HEAD 的 CI 为准；CI 未完成前不宣称 S1 验收通过。
 - 当前仍是 Python 场景参考模型，不等于生产 Java Listener/Registry/TrackingService 行为已验证。
 - 下一批在 S1 通过后，继续将关键不变量映射到生产 Java 测试，并开展 STA+AP 多角色 Listener 的 S2 场景；不提前接入 AP 双 Socket 生产实现。
+
+
+## 2026-11-30：S2 ListenerKey 角色化基础层
+
+### 已实施
+
+- `LanChatPathRegistry` Listener 索引由单一 PathFingerprint 改为 `LanChatListenerKey(pathFingerprint, role)`；保留旧 API 默认 UNICAST。
+- `LanChatListenerRuntime.Lease` 增加 ListenerKey/Role；Lease Map 和 receive-loop Instance Map 按 ListenerKey 索引。
+- 增加 role-aware register/get/remove API；Socket identity ingress 仍通过 IdentityHashMap O(1) 查询，且一个 Socket 不能被多个角色/路径重复认领。
+- `LanChatListenerInstance` 增加显式角色构造；同一路径的 UNICAST 与 BROADCAST_INGRESS receive-loop 可以独立登记。
+- `LanChatDispatchContext` 捕获 ListenerKey 并校验角色；兼容入口仍默认 UNICAST。
+- 增加逻辑路径级 `removePath`，同时撤销该路径全部角色 Lease 和 Instance；底层 Registry 路径失效也会移除两种角色。
+- Peer Route 的发送绑定仍只解析 UNICAST Listener，避免把 BROADCAST_INGRESS 误当作发送出口。
+
+### Java 回归测试
+
+- 同一路径两角色同时注册且分别可查询。
+- 同角色替换不影响另一角色。
+- stale Lease 无法移除新角色 Lease。
+- 两角色 receive-loop Instance 可独立安装/移除。
+- 路径退休同时清除两角色 Lease、Instance 和 Registry Listener。
+- DispatchContext 必须匹配实际 Socket 对应的 ListenerRole。
+
+### 当前限制与下一步
+
+- 该批只完成角色身份、索引和生命周期基础层；尚未创建或启动 AP 第二个真实 Socket。
+- 还需审查 TrackingService 的所有按 PathFingerprint 取单 Listener、停止 Instance、Network callback 和 Service Destroy 清理路径；逐一确认应默认 UNICAST 还是按 ListenerKey 枚举全部角色。
+- 本批 CI 未完成前不宣布 S2 通过；即使 CI 全绿，也只证明当前自动化覆盖范围，不代表 AP 双 Socket 真机验收完成。
