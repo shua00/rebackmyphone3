@@ -416,4 +416,60 @@ public class LanChatPathRegistryTest {
     }
 
 
+
+    @Test public void routeBindingCarriesServiceEpochAndPathGeneration() throws Exception {
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
+        LanPathVersion version = new LanPathGenerationRegistry("service-epoch-A")
+                .currentOrCreate(identity);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket listener = socket();
+        try {
+            String path = "compat-path-key";
+            registry.registerListener(path, listener, version);
+            registry.recordVerifiedPeer("peer", path, endpoint("192.168.1.31"),
+                    NOW, NOW + 100, listener, version.pathGeneration);
+            LanChatPathRegistry.RouteBinding binding =
+                    registry.getFreshPeerRouteBinding("peer", path, NOW + 1);
+            assertNotNull(binding);
+            assertSame(version, binding.pathVersion);
+            assertSame(version, binding.listener.pathVersion);
+            assertEquals("service-epoch-A", binding.pathVersion.serviceEpoch);
+            assertEquals(1L, binding.pathVersion.pathGeneration);
+            assertTrue(registry.isCurrentBinding(binding));
+        } finally {
+            listener.close();
+        }
+    }
+
+    @Test public void replacingVersionedListenerInvalidatesOldEpochBinding() throws Exception {
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255")).identity();
+        LanPathVersion oldVersion = new LanPathGenerationRegistry("service-old")
+                .currentOrCreate(identity);
+        LanPathVersion newVersion = new LanPathGenerationRegistry("service-new")
+                .currentOrCreate(identity);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket oldSocket = socket(), newSocket = socket();
+        try {
+            String path = "compat-path-key";
+            registry.registerListener(path, oldSocket, oldVersion);
+            registry.recordVerifiedPeer("peer", path, endpoint("192.168.1.31"),
+                    NOW, NOW + 100, oldSocket, oldVersion.pathGeneration);
+            LanChatPathRegistry.RouteBinding oldBinding =
+                    registry.getFreshPeerRouteBinding("peer", path, NOW + 1);
+            assertNotNull(oldBinding);
+            registry.registerListener(path, newSocket, newVersion);
+            assertFalse(registry.isCurrentBinding(oldBinding));
+            assertTrue(registry.getFreshPeerRouteBindings("peer", NOW + 2).isEmpty());
+            assertSame(oldVersion, oldBinding.pathVersion);
+            assertSame(newVersion, registry.getListener(path).pathVersion);
+        } finally {
+            oldSocket.close();
+            newSocket.close();
+        }
+    }
+
 }
