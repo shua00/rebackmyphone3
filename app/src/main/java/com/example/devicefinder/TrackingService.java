@@ -2746,8 +2746,7 @@ public class TrackingService extends Service implements LocationListener {
                     revokeLanChatListenerLease(instance);
                 }
             }
-        }
-        synchronized (lanTransferListenerLock) {
+            synchronized (lanTransferListenerLock) {
             for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> item
                     : new java.util.ArrayList<>(lanTransferTcpListeners.entrySet())) {
                 LanTransferTcpListener listener = item.getValue();
@@ -2765,6 +2764,7 @@ public class TrackingService extends Service implements LocationListener {
                 LanTransferDiscovery discovery = item.getValue();
                 if (discovery != null && retired.equals(discovery.pathVersion())
                         && lanTransferDiscoveries.remove(item.getKey(), discovery)) discovery.close();
+            }
             }
         }
     }
