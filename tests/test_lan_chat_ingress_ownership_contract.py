@@ -126,6 +126,30 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertNotIn("sendLanUdpPacket(socket,", self.source)
         self.assertNotIn("sendLanUdpPacket(peerSocket,", self.source)
 
+
+    def test_primary_send_failure_uses_bounded_verified_fallback_bindings(self):
+        helper = self._method(
+            "private boolean tryLanChatFallbackDispatch(",
+            "private void sendLanUdpPacket(",
+        )
+        self.assertIn("lanChatListenerRuntime.listenerCount() <= 1", helper)
+        self.assertIn("LanAdaptiveRouteSelector.selectFallbackBindings(", helper)
+        self.assertIn("LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES", helper)
+        self.assertIn("LanChatDispatchContext.capture(", helper)
+        self.assertIn("context.isCurrent()", helper)
+        self.assertIn("isCurrentLanChatTargetBinding(fallback", helper)
+        self.assertIn("store.markAttempt(messageId, peerId, endpointKey", helper)
+        self.assertIn("sendLanUdpPacket(context, packet, \"CHAT_UNICAST_FALLBACK\")", helper)
+        self.assertIn("CHAT_FRAGMENT_UNICAST_FALLBACK", helper)
+        self.assertIn("store.recordSuccessfulSendEndpoint(", helper)
+
+        sender = self._method(
+            "private void transmitLocalUdpMessageInternal(",
+            "private boolean hasFreshLanChatPeerRoute(",
+        )
+        self.assertIn("tryLanChatFallbackDispatch(", sender)
+        self.assertIn("routeBinding != null", sender)
+
     def test_peer_challenge_nonce_is_bound_to_egress_listener_epoch(self):
         self.assertIn("pendingPeerChallengeIngress", self.source)
         self.assertIn("registerPendingPeerChallengeIngress(nonce, dispatchContext)", self.source)
