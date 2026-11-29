@@ -15,7 +15,7 @@
 - 最新 A4-4b1 Push CI：Run `46231233019`，最终结论 `success`；PR CI：Run `46231236330`，最终结论 `success`。两组均包含并通过 Android Build、Python 验证、Windows Socket Binding 和 Android 变更检测。
 - A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
 - A4-1a CI：Push Run `46225698407`、PR Run `46225701567` 均成功，所有任务通过。
-- **当前实时交接（2026-11-29）：** 远端 HEAD 为 `bbb44ba17dcc0b47c821a21144af79095cc4e41d`；该提交仅修正本进度文档的阶段状态表，生产代码基线仍为 `70bfdb589b58bd04f03b1377f0b47959a3389b3e`。HEAD 对应 PR Run `46241157385` 已 `completed/success`，Android Build APK、Python、Windows Socket Binding、Android 变更检测、APK 标记与上传全部通过。A4-3 与 A4-4b 已完成代码/CI；真机验收仍未完成。当前正在进行 A4-5 全量静态回归审计；不得重复实施 A4-3/A4-4b。
+- **当前实时交接（2026-11-29）：** 远端 HEAD 为 `dda7aa459d309f2e5c1644b4634fb56ef51ee592`；该提交仅记录 A4-5 首轮静态审计，生产代码基线仍为 `70bfdb589b58bd04f03b1377f0b47959a3389b3e`。HEAD 对应 PR CI Run `46241854115` 已 `completed/success`，Python、Windows Socket Binding、Android 变更检测、Android Build APK、APK 标记与上传全部通过。A4-3、A4-4b 代码与 CI 已完成，真机验收待完成；A4-5a/b/c 首轮审计和 A4-5d 综合交叉回归现已完成，下一步进入 A5 的静态接线复核与双 Android 真机 B0-A 总验收。
 - 当前工作区以远端分支 HEAD 为准；每个实施批次开始前仍须重新读取分支 HEAD、目标源码、测试和 CI，不能只依赖本文记录。
 - 不修改 CI workflow，不手动触发 CI。正常提交到分支后由现有流程自动触发 CI 是允许的。
 
@@ -49,10 +49,10 @@ B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、
 | A4-1b | 在 TrackingService 中接入主/次 Chat Listener 的 Owner 创建、注册、替换和撤销 | 已完成；最终 HEAD 的 PR CI 全部通过 |
 | A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 已完成；多路径事务、生产 Path Plan、Service 销毁、硬上限均通过 Push/PR CI |
 | A4-3 | Socket → Lease 索引、不可变 Ingress/Dispatch Context、Fragment 代际复核、Chat UDP 与 Discovery Beacon Gate | 已完成代码实施与 CI；真机验收待完成 |
-| A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | A4-4a、A4-4b 资源生命周期接线已完成；统一审查发现 TCP 已接纳会话还需补强 |
+| A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | A4-4a、A4-4b 代码实施与 CI 已完成；真机验收待完成 |
 | A4-4a | 主/次 Chat Listener 安装、重启、异常退出、停止和 Service 销毁的 Owner/Lease 撤销接入 Gate | 已完成；Push/PR CI 全部通过 |
 | A4-4b | Transfer TCP/Pairing/Discovery 资源替换、停止、Snapshot-only 更新及已接纳 TCP 会话 Owner 复核 | 已完成代码实施与 CI；真机验收待完成 |
-| A4-5 | 对 A4-3/A4-4 做全量 Ingress、RouteBinding、ACK、Fragment、兼容 API 与发送绕过审计 | 审计进行中：A4-5a/b/c 首轮静态核查完成；待 A4-5d 综合交叉回归 |
+| A4-5 | 对 A4-3/A4-4 做全量 Ingress、RouteBinding、ACK、Fragment、兼容 API 与发送绕过审计 | 静态审计与 A4-5d 综合交叉回归完成；最新 HEAD CI 通过；真机验收待完成 |
 | A5 | TrackingService 最小接线复核、兼容边界清理、自动化与双 Android 真机 B0-A 总验收 | 待实施；不得将 CI 通过等同真机验收 |
 
 ### A4-0 已有证据
@@ -632,9 +632,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Path-aware 主 Listener 发布遵循 Path Gate → `rescueLock`；Transfer 资源映射操作遵循 Path Gate → `lanTransferListenerLock`。Socket 发送在 Gate Read 内完成，Socket close、线程 join 和资源关闭在 Gate/映射锁外执行。path-less 兼容发布只使用 `rescueLock`，不得反向获取 Path Gate。
 - 当前静态核查没有发现需要扩大抽象层或新增并列核心 Service 的理由；`TrackingService` 继续保持唯一 Service 入口与组合根，未来结构性重构约束不变。
 
-**A4-5d 待完成**
+**A4-5d：综合交叉回归结论（2026-11-29）**
 
-- 对以上三个切面进行一次交叉复核，补齐可能遗漏的生产 UDP 发送入口和兼容调用点清单。
-- 统一核查 Chat ACK/Fragment ACK 的持久化边界、RouteBinding 失效、Listener 替换与 Gate 互斥时序；如无明确缺陷，不为“重构而重构”。
-- 运行既有完整自动化并更新本文件；提交后必须等待该最新 HEAD 对应的 CI 全部成功。
-- A4-5 的静态回归通过仍不等于双 Android 真机验收；真机验收留在 A5。
+- 交叉核对 `LanChatDispatchContext`、Runtime Lease、Registry Listener、RouteBinding 和 Dispatch Gate：RouteBinding 由 Registry 锁内捕获，`isCurrentBinding()` 再核对当前 Listener 对象及 Route 对象身份；Context 则绑定原始 Socket/Lease/Owner，不会按路径名切换到新资源。相同 PathVersion 下替换 Owner 或 Socket 后，旧 Route/Lease 不会自动复活。
+- 交叉核对 Peer Challenge 与 ACK：Challenge nonce 绑定 ingress Path、Socket、Generation 和 `resourceLeaseId`；ACK 来源验证优先使用当前路径的精确 Endpoint/RouteBinding，多 Listener 场景禁止用没有 Path 维度的旧 SQLite Endpoint 作为跨路径授权。ACK 异步任务在持久化前复核原 Context；路径替换后旧 Context 不会继续获得发送授权。
+- 交叉核对 Fragment 接收和发送：接收端先验证分片元数据、长度/顺序与 SHA-256，再提交完整 Inbox；Fragment ACK 仅表示分片缓存已持久化，最终 `chat.ack` 仍以完整 Inbox 提交为边界。发送端续发合并键包含具体 `resourceLeaseId`，完成探测与每个窗口分片发送均复核原 Context，并通过统一 Gate 发送。
+- 交叉核对生命周期和锁序：完整 Path Plan 在受影响 Path Write 集合内发布并撤销 Owner；Transfer 映射更新遵循 Path Gate → `lanTransferListenerLock`，主 Listener Path-aware 发布遵循 Path Gate → `rescueLock`。Service Destroy 先通过 Service Write 关闭 Gate 并撤销 Owner，再在锁外关闭 Socket、停止线程和清理 Executor/存储。未发现需要新增反向锁序或扩大锁内工作范围的理由。
+- 生产 UDP 发送边界在本次 LAN P2P V2 审计范围内归纳为两条：Chat 由 `sendLanUdpPacket()` 内的 `socket.send(packet)` 统一执行；Transfer Discovery 由 `dispatchLanTransferDiscoveryBeacon()` 内的 `sender.send(packet)` 执行。后者由带 Owner 的生产构造入口注入，Gate 内核对 Owner、PathVersion、Socket 和 Snapshot Guard。未发现 Chat 生产发送绕过统一出口的证据。
+- ownerless `LanTransferDiscovery` Legacy 构造入口及直接发送分支继续保留兼容性；生产 Path-owned Discovery 不使用该入口。该约束保留为 A5 兼容边界，不以删除旧 API 代替生产调用点约束。
+- 现有回归测试覆盖 RouteBinding 精确路径/Socket/Generation/Endpoint、旧 Listener/Owner 替换、Legacy 注册清除旧 Route、Context Lease 失效、Gate 多路径锁序/并发互斥/Service Destroy，以及 Discovery Owner 缺少 Dispatcher 时 fail-closed。本轮没有修改生产代码，也没有发现足以证明需要新增抽象或改变协议语义的缺陷。
+- 自动化 CI Run `46241854115` 对 HEAD `dda7aa459d309f2e5c1644b4634fb56ef51ee592` 已 `completed/success`：Python、Windows Socket Binding、Android 变更检测、Android Build APK、APK 标记与上传全部成功。该 CI 结果不应被表述为 Android JUnit 全量执行或真机网络验收。
+- A4-5 静态审计至此完成。A5 继续检查最小生产接线和兼容边界，并安排双 Android 真机覆盖 STA ↔ 热点/AP、同地址 Snapshot 更新、路径消失/重现、旧 Listener/Beacon/Fragment 失效、发现/配对/双向文件传输、断网恢复和重复 ACK/重试；未实际执行的设备测试不得标记完成。
