@@ -462,7 +462,9 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         second_guard = hello.index(
             "helloIngressContext == null || !helloIngressContext.isCurrent()", first_guard + 1
         )
-        reply = hello.index("sendLanUdpPacket(helloIngressContext, response, \"PEER_ACK_V2\")")
+        reply = hello.index("sendLanUdpPacket(replyContext, response, \"PEER_ACK_V2\")")
+        self.assertIn("captureUnicastReplyContext(", hello)
+        self.assertIn("replyContext == null", hello)
         self.assertLess(first_guard, persist)
         self.assertLess(persist, second_guard)
         self.assertLess(second_guard, reply)
