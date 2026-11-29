@@ -735,3 +735,27 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 每个 D 项记录设备/网络/服务版本、操作时间、发送与接收 Message ID、Peer ID、Path Identity、Path Generation、ResourceOwner/Lease 标识（若日志可得）、ACK/重试记录、文件 SHA-256（适用时）及原始日志。
 - 没有设备、网络和日志证据的项目继续保持“未开始”；CI 和 JVM 测试只能作为自动化证据，不能填入“实机通过”。
 - 当前尚未执行任何 D01-D12 真机步骤；本矩阵是准备稿，不构成实机验收结果。
+
+
+## 19. Chat 广播接收回归、路径快照一致性与日志可读性修复（2026-11-29）
+
+### 19.1 新增真机证据
+
+- 用户在本轮代码审查期间补充：两台 Android 已能通过文件传输模块正常配对，并成功尝试发送一个文件；传输成功但速度偏慢。
+- 该结果证明当前设备/网络至少存在可用的 LAN 发现与 TCP 数据通道，降低了“路由器完全隔离/网络整体不可达”的可能性；它不能证明 Chat 的 UDP Listener 正常，也不能替代 Chat 双向消息验收。
+- 本次只记录一次配对和一次文件发送成功，不将 D08 标记为完整通过；文件大小、方向、SHA-256、吞吐和断线续传尚未形成完整记录。传输速度作为独立性能观察项保留，不在本批次扩大 TCP/Chunk 调度重构范围。
+
+### 19.2 本批次实施边界
+
+- Android `Network` 代表的 STA/多 Wi-Fi 路径：先对 Socket 执行对应 `Network.bindSocket()`，再通配绑定 UDP 接收端口，以恢复定向广播接收；每个 Listener 仍由自己的 Path Identity、PathVersion、Owner、Lease 和 Dispatch Gate 管理。
+- 未被 ConnectivityManager 表示的 AP/本地接口候选：继续精确绑定本地地址，不改成无网络归属的通配 Socket，避免 AP Listener 捕获 STA 或其他接口流量。该策略保留既有路径隔离；由于 AP 候选没有 Android Network 句柄，本批次不宣称已经解决其定向广播接收，后续若要支持必须设计独立广播 ingress 与精确发送 Socket 的双 Socket 生命周期，并对重叠子网 fail-closed。
+- 主 Listener 绑定必须消费启动时捕获的 `plannedPrimaryPath`，重新验证该 Network 仍为非 VPN Wi-Fi、接口和地址/Prefix 仍匹配；禁止重新选择另一个 Network 或 IPv4。Socket、PathVersion、Owner 和发布时的 Path Snapshot 作为同一资源元组管理。
+- 广播目标来自当前 Listener 实际持有的不可变 Path Snapshot；Snapshot、Path Identity、Network 或 Listener Lease 不一致时不发广播，不再重新枚举接口并随意选择第一个 IPv4 广播地址。
+- 主/次 Listener 对接收来源增加当前 Path 子网校验。Android Network 的内核 Network 绑定是 STA/多 Wi-Fi 的主要隔离边界，应用层子网校验是第二道约束；AP 候选仍使用精确本地地址绑定。
+- FileLogger 文件写入恢复真实换行符，并将事件正文中的内嵌换行转义，保证每条日志事件占据一个物理行；内存日志的换行语义保持不变。
+
+### 19.3 自动化验证
+
+- 新增 Robolectric Socket Binding 测试：Android Network 路径必须使用 Network 绑定后的 wildcard receive address；未表示的 AP 候选必须保留 exact local-address bind。
+- 新增 FileLogger 记录编码测试：两条事件产生两条真实物理行，事件正文中的换行不会拆成额外日志事件。
+- 本节记录的是本批次实施设计与测试范围；CI 结果和实际双 Android Chat 验收必须在执行后补记，不以代码提交或单机测试代替真机通过。

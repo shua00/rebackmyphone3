@@ -51,6 +51,51 @@ public final class LanSocketBinding {
         }
     }
 
+    /**
+     * Bind a broadcast-capable listener without weakening path isolation.
+     *
+     * Android Network paths are bound to their exact Network first, then use a wildcard
+     * receive address so subnet-directed broadcasts can reach the socket. The Network
+     * binding is the kernel-level isolation boundary for STA/multiple Wi-Fi Networks.
+     *
+     * An unrepresented AP/local-interface candidate has no Network handle to provide that
+     * isolation, so it deliberately retains exact-address binding rather than opening a
+     * wildcard listener that could consume another interface's traffic.
+     */
+    public static void bindDatagramBroadcastListenerSocket(LanNetworkPath path,
+            DatagramSocket socket, int port) throws IOException {
+        if (socket == null) throw new IllegalArgumentException("Socket is required");
+        if (path == null) throw new IOException("LAN path is required");
+        if (port < 1 || port > 65535)
+            throw new IllegalArgumentException("Listener port is invalid");
+        if (socket.isClosed() || socket.isBound())
+            throw new IOException("Listener socket must be open and unbound");
+
+        socket.setReuseAddress(true);
+        socket.setBroadcast(true);
+        if (path.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
+            Network network = requireAndroidNetwork(path);
+            network.bindSocket(socket);
+            socket.bind(new java.net.InetSocketAddress(port));
+            if (!socket.getLocalAddress().isAnyLocalAddress()
+                    || socket.getLocalPort() != port) {
+                try { socket.close(); } catch (Exception ignored) { }
+                throw new IOException("UDP broadcast listener lost its Network-scoped wildcard bind");
+            }
+            return;
+        }
+        if (path.kind != LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE
+                || path.network != null) {
+            throw new IOException("Unsupported LAN broadcast listener path");
+        }
+        socket.bind(new java.net.InetSocketAddress(path.localAddress, port));
+        if (!path.localAddress.equals(socket.getLocalAddress())
+                || socket.getLocalPort() != port) {
+            try { socket.close(); } catch (Exception ignored) { }
+            throw new IOException("AP candidate listener did not retain its exact local-address bind");
+        }
+    }
+
     public static void bindDatagramSocket(LanNetworkPath path, DatagramSocket socket)
             throws IOException {
         if (socket == null) throw new IllegalArgumentException("Socket is required");

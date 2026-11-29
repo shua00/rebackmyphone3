@@ -69,6 +69,11 @@ public class FileLogger {
         Log.d("DF_" + tag, msg);
     }
 
+    static String encodeLineRecord(String line) {
+        String safe = line == null ? "" : line.replace("\r", "\\r").replace("\n", "\\n");
+        return safe + "\n";
+    }
+
     private static void writeToFile(Context context, String line) {
         // ★ 补丁6：防弹衣，保证底层 IO 被系统沙盒拦截时绝不崩溃
         try {
@@ -85,7 +90,8 @@ public class FileLogger {
                 if (!archiveCurrentLog(dir, logFile, now)) return;
             }
 
-            byte[] encodedLine = (line + "\\n").getBytes("UTF-8");
+            String lineRecord = encodeLineRecord(line);
+            byte[] encodedLine = lineRecord.getBytes("UTF-8");
             // 超过单文件预算时先归档旧文件，再创建新文件；绝不 delete 后重写。
             if (logFile.exists() && logFile.length() > 0
                     && logFile.length() + encodedLine.length > MAX_FILE_SIZE) {
@@ -93,8 +99,7 @@ public class FileLogger {
             }
 
             FileWriter writer = new FileWriter(logFile, true);
-            writer.write(line);
-            writer.write("\\n");
+            writer.write(lineRecord);
             writer.flush();
             writer.close();
             cleanOldLogs(dir);

@@ -190,6 +190,8 @@ public class TrackingService extends Service implements LocationListener {
     private volatile String rescueSocketPathFingerprint;
     // Exact Network that owns the currently published UDP listener socket.
     private volatile Network lanChatBoundWifiNetwork;
+    // Exact immutable Path Snapshot used to bind the currently published primary listener.
+    private volatile LanNetworkPath rescueSocketBoundPath;
     // Event-driven immutable path plan; it creates no sockets, workers, timers, or probes.
     private volatile LanChatListenerPathPlan lanChatListenerPathPlan;
     private AlarmManager alarmManager;
@@ -2689,11 +2691,8 @@ public class TrackingService extends Service implements LocationListener {
      */
     private boolean hasUsableWifiLanPath() {
         LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
-        if (currentPlan != null
-                && currentPlan.primary().kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE) {
-            DatagramSocket primarySocket = rescueSocketRef;
-            return primarySocket != null && !primarySocket.isClosed()
-                    && currentPlan.primary().diagnosticFingerprint().equals(rescueSocketPathFingerprint);
+        if (currentPlan != null) {
+            return isCurrentBoundPrimaryPath(currentPlan.primary());
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             // Pre-M cannot bind a DatagramSocket to a non-default Wi-Fi Network.
@@ -2880,7 +2879,10 @@ public class TrackingService extends Service implements LocationListener {
                 if (activeLanChatListenerInstance != observed) continue;
                 if (nextWifiFingerprint != null) wifiLanFingerprint = nextWifiFingerprint;
                 lanSocketGeneration.incrementAndGet();
-                if (clearBoundWifiNetwork) lanChatBoundWifiNetwork = null;
+                if (clearBoundWifiNetwork) {
+                    lanChatBoundWifiNetwork = null;
+                    rescueSocketBoundPath = null;
+                }
                 return observed != null ? observed.socket() : rescueSocketRef;
             }
         }
@@ -3165,9 +3167,9 @@ public class TrackingService extends Service implements LocationListener {
                     throw new java.net.SocketException("Secondary listener no longer accepts socket");
                 }
 
-                // Exact local-address bind is mandatory. Never fall back to wildcard if an
-                // OEM candidate cannot be bound; primary STA listener remains unaffected.
-                LanSocketBinding.bindDatagramListenerSocket(path, socket, 8888);
+                // Android Network paths use Network-scoped wildcard receive so directed
+                // broadcasts are delivered; unrepresented AP candidates remain exact-bound.
+                LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888);
 
                 // Runtime Lease + Registry Listener publication is atomic with path retirement.
                 final LanChatListenerRuntime.Lease[] registered =
@@ -3202,6 +3204,7 @@ public class TrackingService extends Service implements LocationListener {
                     packet.setLength(buffer.length);
                     socket.receive(packet);
                     if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
+                    if (!isDatagramFromLanPath(path, packet)) continue;
                     // Reset the failure streak only after the listener proves it can receive.
                     secondaryListenerRetryAttempts.remove(fingerprint);
                     long receivedAt = android.os.SystemClock.elapsedRealtime();
@@ -5546,7 +5549,36 @@ public class TrackingService extends Service implements LocationListener {
         } catch (Exception e) { return typeName; }
     }
 
+    private boolean isCurrentBoundPrimaryPath(LanNetworkPath path) {
+        if (path == null) return false;
+        LanNetworkPath boundPath = rescueSocketBoundPath;
+        DatagramSocket socket = rescueSocketRef;
+        LanChatListenerInstance active = activeLanChatListenerInstance;
+        if (boundPath == null || socket == null || socket.isClosed() || active == null
+                || active.pathVersion == null
+                || !boundPath.snapshotFingerprint().equals(path.snapshotFingerprint())
+                || !path.identity().equals(active.pathVersion.pathIdentity)
+                || !lanPathLifecycle.isCurrent(active.pathVersion)) return false;
+        if (path.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
+            return path.network != null && path.network.equals(lanChatBoundWifiNetwork);
+        }
+        return path.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE
+                && lanChatBoundWifiNetwork == null;
+    }
+
     private String getWifiBroadcastAddress() {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        if (plan != null) {
+            LanNetworkPath path = plan.primary();
+            // Never re-enumerate interfaces for a versioned listener. Its broadcast target
+            // must come from the same immutable snapshot that selected its Network and IP.
+            if (!isCurrentBoundPrimaryPath(path) || path.broadcastAddress == null) return null;
+            return path.broadcastAddress.getHostAddress();
+        }
+        LanChatListenerInstance active = activeLanChatListenerInstance;
+        if (active != null && active.pathVersion != null) return null;
+
+        // Compatibility-only path-less listener fallback for pre-M/legacy startup.
         // Android 6+ uses the exact interface belonging to the Network that owns our socket.
         // Do not guess by wlan/ap prefix: OEM interface names and multiple Wi-Fi candidates vary.
         try {
@@ -5597,6 +5629,40 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.logD("CHAT", "读取 Wi-Fi 接口广播地址失败: " + e.getClass().getSimpleName());
         }
         return "255.255.255.255";
+    }
+
+    private Network bindSocketToPlannedWifi(java.net.DatagramSocket socket,
+            LanNetworkPath plannedPath, int listenerPort) throws java.io.IOException {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || plannedPath == null
+                || plannedPath.kind != LanNetworkPath.Kind.ANDROID_NETWORK
+                || plannedPath.network == null) {
+            throw new java.io.IOException("A validated Android Wi-Fi Path Snapshot is required");
+        }
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
+        NetworkCapabilities capabilities = cm.getNetworkCapabilities(plannedPath.network);
+        if (!LanNetworkPath.isWifiLanNetwork(capabilities)) {
+            throw new java.io.IOException("Planned Network is no longer a non-VPN Wi-Fi LAN");
+        }
+        LinkProperties links = cm.getLinkProperties(plannedPath.network);
+        if (links == null || !plannedPath.interfaceName.equals(links.getInterfaceName())
+                || links.getLinkAddresses() == null) {
+            throw new java.io.IOException("Planned Wi-Fi Network snapshot is no longer available");
+        }
+        boolean exactAddressStillPresent = false;
+        for (LinkAddress item : links.getLinkAddresses()) {
+            if (plannedPath.localAddress.equals(item.getAddress())
+                    && plannedPath.prefixLength == item.getPrefixLength()) {
+                exactAddressStillPresent = true;
+                break;
+            }
+        }
+        if (!exactAddressStillPresent) {
+            throw new java.io.IOException("Planned local IPv4 address changed before listener bind");
+        }
+        // Do not select another Network or IP here. The Path Plan is the sole authority.
+        LanSocketBinding.bindDatagramBroadcastListenerSocket(plannedPath, socket, listenerPort);
+        return plannedPath.network;
     }
 
     private Network bindSocketToWifi(java.net.DatagramSocket socket, int listenerPort)
@@ -7442,6 +7508,7 @@ public class TrackingService extends Service implements LocationListener {
         // The first-discovery broadcast address was resolved before FIFO admission;
         // only the actual chat datagrams remain serialized on this ordered send lane.
         final String[] broadcasts = pendingTargetIds.isEmpty()
+                && preparedBroadcastAddress != null && !preparedBroadcastAddress.isEmpty()
                 ? new String[]{preparedBroadcastAddress} : new String[0];
 
         if (shouldDiscoverPeers) {
@@ -7466,8 +7533,11 @@ public class TrackingService extends Service implements LocationListener {
                     try {
                         if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)) return;
                         long broadcastLookupStartedAt = android.os.SystemClock.elapsedRealtime();
-                        final String[] discoveryBroadcasts = broadcasts.length > 0
-                                ? broadcasts : new String[]{getWifiBroadcastAddress()};
+                        String fallbackBroadcast = broadcasts.length > 0
+                                ? broadcasts[0] : getWifiBroadcastAddress();
+                        final String[] discoveryBroadcasts = fallbackBroadcast == null
+                                || fallbackBroadcast.isEmpty()
+                                ? new String[0] : new String[]{fallbackBroadcast};
                         long discoveryBroadcastLookupMs = android.os.SystemClock.elapsedRealtime()
                                 - broadcastLookupStartedAt;
                         if (discoveryBroadcastLookupMs >= 150L) {
@@ -7982,16 +8052,10 @@ public class TrackingService extends Service implements LocationListener {
         if (!hasUsableWifiLanPath()) return;
         DatagramSocket socket = rescueSocketRef;
         if (serviceDestroyed || socket == null || socket.isClosed()) return;
-        LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
-        String broadcast;
-        if (currentPlan != null
-                && currentPlan.primary().kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE) {
-            java.net.Inet4Address candidateBroadcast = currentPlan.primary().broadcastAddress;
-            if (candidateBroadcast == null) return;
-            broadcast = candidateBroadcast.getHostAddress();
-        } else {
-            broadcast = getWifiBroadcastAddress();
-            if (broadcast == null || broadcast.isEmpty()) broadcast = "255.255.255.255";
+        String broadcast = getWifiBroadcastAddress();
+        if (broadcast == null || broadcast.isEmpty()) {
+            FileLogger.logD("CHAT", "P2P peer.hello skipped: primary Path Snapshot is not current");
+            return;
         }
         sendPeerHello(socket, broadcast, new int[]{8888, 8887, 8889, 8890},
                 false, null, null);
@@ -9055,6 +9119,13 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    private static boolean isDatagramFromLanPath(LanNetworkPath path, DatagramPacket packet) {
+        if (path == null || packet == null
+                || !(packet.getAddress() instanceof java.net.Inet4Address)) return false;
+        return LanTransferIpv4Subnet.contains(path.localAddress, path.prefixLength,
+                (java.net.Inet4Address) packet.getAddress());
+    }
+
     private boolean handleLanRealtimePacket(DatagramSocket socket, DatagramPacket packet,
                                               long packetReceivedAtElapsedMs,
                                               LanChatDispatchContext ingressContext) {
@@ -9460,16 +9531,21 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 Network boundWifiNetwork;
                 if (primaryIsLocalCandidate) {
-                    // When the device has only an unrepresented AP/local LAN interface,
-                    // the primary listener must still bind that exact address, never wildcard.
-                    LanSocketBinding.bindDatagramListenerSocket(
+                    // No Android Network handle exists for this AP candidate; retain its
+                    // exact-address bind so it cannot capture traffic from the STA interface.
+                    LanSocketBinding.bindDatagramBroadcastListenerSocket(
                             plannedPrimaryPath, rescueSocket, 8888);
                     boundWifiNetwork = null;
+                } else if (plannedPrimaryPath != null) {
+                    boundWifiNetwork = bindSocketToPlannedWifi(
+                            rescueSocket, plannedPrimaryPath, 8888);
                 } else {
+                    // Compatibility-only startup before a complete Path Plan is available.
                     boundWifiNetwork = bindSocketToWifi(rescueSocket, 8888);
                 }
                 // Keep the legacy non-Wi-Fi UDP fallback only when no validated local path
-                // plan exists. A selected LAN path is always exact-address bound.
+                // plan exists. Network-backed LAN paths are Network-scoped wildcard-bound;
+                // unrepresented AP candidates retain exact local-address binding.
                 if (!rescueSocket.isBound() && !primaryIsLocalCandidate) {
                     rescueSocket.setReuseAddress(true);
                     rescueSocket.setBroadcast(true);
@@ -9507,6 +9583,7 @@ public class TrackingService extends Service implements LocationListener {
                             rescueSocketPathFingerprint = null;
                         }
                         lanChatBoundWifiNetwork = boundWifiNetwork;
+                        rescueSocketBoundPath = plannedPrimaryPath;
                         rescueSocketRef = publishedSocket;
                         socketPublished.set(true);
                     }
@@ -9549,6 +9626,9 @@ public class TrackingService extends Service implements LocationListener {
                                 || (listenerPathVersion != null
                                     && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
                     } catch (java.net.SocketTimeoutException te) {
+                        continue;
+                    }
+                    if (plannedPrimaryPath != null && !isDatagramFromLanPath(plannedPrimaryPath, packet)) {
                         continue;
                     }
                     long udpReceiveElapsedMs = android.os.SystemClock.elapsedRealtime();
@@ -9816,8 +9896,9 @@ public class TrackingService extends Service implements LocationListener {
                 synchronized (rescueLock) {
                     if (rescueSocketRef == rescueSocket) {
                         rescueSocketRef = null;
-                        // The published Network is valid only while its owning listener socket is current.
+                        // Path, Network and Socket are retired as one published resource tuple.
                         lanChatBoundWifiNetwork = null;
+                        rescueSocketBoundPath = null;
                     }
                     boolean ownsListener = rescueListenerThread == Thread.currentThread()
                             && activeLanChatListenerInstance == listenerInstance
@@ -10488,6 +10569,7 @@ public class TrackingService extends Service implements LocationListener {
             socketToClose = activeInstance != null ? activeInstance.socket() : rescueSocketRef;
             if (rescueSocketRef == socketToClose) rescueSocketRef = null;
             lanChatBoundWifiNetwork = null;
+            rescueSocketBoundPath = null;
         }
         if (socketToClose != null) {
             try {
