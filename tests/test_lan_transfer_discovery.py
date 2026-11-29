@@ -113,6 +113,35 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         self.assertIn("bounded.size() < 4", worker)
         self.assertIn("No active endpoint/path pair", worker)
 
+
+    def test_discovery_refresh_uses_gated_two_phase_resource_lifecycle(self):
+        service = self.read("TrackingService.java")
+        refresh = self.extract_java_method(
+            service, "private void refreshLanTransferDiscovery(String reason)"
+        )
+        self.assertIn("lanDispatchGate.withPathWrite(identity", refresh)
+        self.assertIn("existing.updatePathSnapshot(path, path.snapshotFingerprint())", refresh)
+        self.assertIn("existing.pathOwner().isActive()", refresh)
+        self.assertIn("lanDispatchGate.withPathWrites(retire, detachRetired)", refresh)
+        self.assertIn("old.pathOwner().revoke()", refresh)
+        self.assertIn("lanTransferDiscoveries.remove(identity, old)", refresh)
+        self.assertLess(refresh.index("withPathWrites(retire"), refresh.index("old.close()"))
+        self.assertIn("new LanPathResourceOwner(version, lanPathLifecycle)", refresh)
+        self.assertIn("lanPathLifecycle.isCurrent(version)", refresh)
+        self.assertIn("lanTransferDiscoveries.put(identity, discovery)", refresh)
+        self.assertLess(refresh.index("lanTransferDiscoveries.put(identity, discovery)"),
+                        refresh.index("discovery.start()"))
+        self.assertIn("remove(identity, discovery)", refresh)
+        self.assertIn("activeFingerprints", refresh)
+        self.assertIn("LanTransferPeerDirectory.deactivateNetwork(this, oldFingerprint)", refresh)
+
+    def test_discovery_start_rechecks_owner_after_socket_bind_and_thread_start(self):
+        source = self.read("LanTransferDiscovery.java")
+        start = self.extract_java_method(source, "public synchronized void start()")
+        self.assertGreaterEqual(start.count("!ownerActive()"), 3)
+        self.assertIn("Discovery path owner revoked during bind", start)
+        self.assertIn("Discovery path owner revoked during start", start)
+
     def test_tracking_service_owns_discovery_lifecycle_and_feature_gate(self):
         service = self.read("TrackingService.java")
         self.assertIn("refreshLanTransferDiscovery(reason);", service)

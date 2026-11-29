@@ -130,11 +130,15 @@ public final class LanTransferDiscovery implements AutoCloseable {
             // their source address before sending.
             socket.bind(new InetSocketAddress(UDP_PORT));
             socket.setSoTimeout(1000);
+            if (closed.get() || !ownerActive())
+                throw new java.net.SocketException("Discovery path owner revoked during bind");
             receiver = socket;
             Thread worker = new Thread(this::runLoop, "LanTransfer-Discovery");
             worker.setDaemon(true);
             thread = worker;
             worker.start();
+            if (closed.get() || !ownerActive())
+                throw new java.net.SocketException("Discovery path owner revoked during start");
             ready = true;
         } finally {
             if (!ready) socket.close();

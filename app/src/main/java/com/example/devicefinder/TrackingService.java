@@ -4310,64 +4310,158 @@ public class TrackingService extends Service implements LocationListener {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
-            synchronized (lanTransferListenerLock) {
+            synchronized (lanPathReconcileLock) {
                 if (serviceDestroyed) return;
-                java.util.Set<LanPathIdentity> desired = new java.util.HashSet<>();
-                java.util.Set<String> active = new java.util.HashSet<>();
+                java.util.Map<LanPathIdentity, LanNetworkPath> desiredPaths =
+                        new java.util.LinkedHashMap<>();
+                java.util.Map<LanPathIdentity, LanPathVersion> versions = new java.util.HashMap<>();
+                java.util.Set<String> activeFingerprints = new java.util.HashSet<>();
                 for (LanNetworkPath path : paths.paths()) {
                     LanPathIdentity identity = path.identity();
                     LanPathVersion version = lanPathLifecycle.versionFor(identity);
                     if (version == null) continue;
-                    String fingerprint = path.snapshotFingerprint();
-                    desired.add(identity);
-                    LanTransferDiscovery existing = lanTransferDiscoveries.get(identity);
-                    if (path.broadcastAddress == null) {
-                        if (existing != null) {
-                            lanTransferDiscoveries.remove(identity, existing);
-                            existing.close();
-                        }
+                    desiredPaths.put(identity, path);
+                    versions.put(identity, version);
+                    if (path.broadcastAddress != null)
+                        activeFingerprints.add(path.snapshotFingerprint());
+                    else
                         FileLogger.log(this, "LAN_TRANSFER", "Discovery skipped: no broadcast for "
                                 + path.interfaceName);
-                        continue;
+                }
+
+                // Snapshot-only changes keep the same socket and Owner. Publish the immutable
+                // snapshot under the exact Path Write Gate so send/receive cannot straddle a
+                // path retirement or observe an out-of-order refresh.
+                java.util.Set<LanPathIdentity> retained = new java.util.HashSet<>();
+                for (java.util.Map.Entry<LanPathIdentity, LanNetworkPath> target
+                        : desiredPaths.entrySet()) {
+                    LanPathIdentity identity = target.getKey();
+                    LanNetworkPath path = target.getValue();
+                    if (path.broadcastAddress == null) continue;
+                    LanTransferDiscovery existing;
+                    synchronized (lanTransferListenerLock) {
+                        existing = lanTransferDiscoveries.get(identity);
                     }
-                    active.add(fingerprint);
-                    LanTransferPeerDirectory.activatePath(this, fingerprint);
-                    if (existing != null && existing.isRunning()
-                            && version.equals(existing.pathVersion())) {
-                        existing.updatePathSnapshot(path, fingerprint);
-                        continue;
+                    LanPathVersion version = versions.get(identity);
+                    if (existing == null || !existing.isRunning()
+                            || !version.equals(existing.pathVersion())) continue;
+                    final java.util.concurrent.atomic.AtomicBoolean updated =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    boolean gateOpen = lanDispatchGate.withPathWrite(identity, () -> {
+                        if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
+                                || !existing.isRunning() || existing.pathOwner() == null
+                                || !existing.pathOwner().isActive()) return;
+                        synchronized (lanTransferListenerLock) {
+                            if (lanTransferDiscoveries.get(identity) != existing) return;
+                            existing.updatePathSnapshot(path, path.snapshotFingerprint());
+                            updated.set(true);
+                        }
+                    });
+                    if (gateOpen && updated.get()) retained.add(identity);
+                }
+
+                // Retire missing, unusable or stale resources atomically with Owner revocation.
+                java.util.Set<LanPathIdentity> retire = new java.util.LinkedHashSet<>();
+                synchronized (lanTransferListenerLock) {
+                    for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> entry
+                            : lanTransferDiscoveries.entrySet()) {
+                        if (!retained.contains(entry.getKey())) retire.add(entry.getKey());
                     }
-                    if (existing != null) {
-                        lanTransferDiscoveries.remove(identity, existing);
-                        existing.close();
+                }
+                final java.util.List<LanTransferDiscovery> retired =
+                        new java.util.ArrayList<>();
+                Runnable detachRetired = () -> {
+                    synchronized (lanTransferListenerLock) {
+                        for (LanPathIdentity identity : retire) {
+                            LanTransferDiscovery old = lanTransferDiscoveries.get(identity);
+                            if (old != null && lanTransferDiscoveries.remove(identity, old)) {
+                                if (old.pathOwner() != null) old.pathOwner().revoke();
+                                retired.add(old);
+                            }
+                        }
                     }
-                    LanPathResourceOwner owner = new LanPathResourceOwner(version, lanPathLifecycle);
-                    LanTransferDiscovery discovery = new LanTransferDiscovery(this, path,
-                            getUniqueDeviceId(), path.localAddress, path.broadcastAddress, fingerprint,
-                            () -> {
-                                LanTransferTcpListener listener = lanTransferTcpListeners.get(identity);
-                                return listener == null ? 0 : listener.getBoundPort();
-                            }, owner);
+                };
+                if (!retire.isEmpty()) {
+                    boolean gateOpen = lanDispatchGate.withPathWrites(retire, detachRetired);
+                    // Service teardown already revoked all Owners; finish exact map detachment.
+                    if (!gateOpen) detachRetired.run();
+                }
+                // close() may close a socket and join the worker; never hold Gate or map lock.
+                for (LanTransferDiscovery old : retired) old.close();
+
+                for (java.util.Map.Entry<LanPathIdentity, LanNetworkPath> target
+                        : desiredPaths.entrySet()) {
+                    if (serviceDestroyed) break;
+                    LanPathIdentity identity = target.getKey();
+                    LanNetworkPath path = target.getValue();
+                    if (path.broadcastAddress == null || retained.contains(identity)) continue;
+                    LanPathVersion version = versions.get(identity);
+                    synchronized (lanTransferListenerLock) {
+                        if (lanTransferDiscoveries.containsKey(identity)) continue;
+                    }
+
+                    final LanPathResourceOwner owner;
+                    final LanTransferDiscovery discovery;
                     try {
+                        owner = new LanPathResourceOwner(version, lanPathLifecycle);
+                        discovery = new LanTransferDiscovery(this, path, getUniqueDeviceId(),
+                                path.localAddress, path.broadcastAddress, path.snapshotFingerprint(),
+                                () -> {
+                                    LanTransferTcpListener listener = lanTransferTcpListeners.get(identity);
+                                    return listener == null ? 0 : listener.getBoundPort();
+                                }, owner);
+                    } catch (RuntimeException stalePath) {
+                        FileLogger.log(this, "LAN_TRANSFER", "Discovery candidate skipped for stale path="
+                                + identity.stableKey());
+                        continue;
+                    }
+
+                    final java.util.concurrent.atomic.AtomicBoolean published =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    boolean gateOpen = lanDispatchGate.withPathWrite(identity, () -> {
+                        if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
+                                || !owner.isActive()) return;
+                        synchronized (lanTransferListenerLock) {
+                            if (!serviceDestroyed && !lanTransferDiscoveries.containsKey(identity)) {
+                                lanTransferDiscoveries.put(identity, discovery);
+                                published.set(true);
+                            }
+                        }
+                    });
+                    if (!gateOpen || !published.get()) {
+                        owner.revoke();
+                        discovery.close();
+                        continue;
+                    }
+
+                    try {
+                        // Publish before bind/start so teardown can always find this candidate.
+                        // start() rechecks Owner after bind to close the revoke-during-bind race.
                         discovery.start();
-                        lanTransferDiscoveries.put(identity, discovery);
                         FileLogger.log(this, "LAN_TRANSFER", "Discovery active path="
                                 + path.interfaceName + " address=" + path.localAddress.getHostAddress()
                                 + " reason=" + reason + " pathGeneration=" + version.pathGeneration);
                     } catch (Exception pathFailure) {
+                        lanDispatchGate.withPathWrite(identity, () -> {
+                            synchronized (lanTransferListenerLock) {
+                                if (lanTransferDiscoveries.remove(identity, discovery))
+                                    owner.revoke();
+                            }
+                        });
+                        owner.revoke();
+                        synchronized (lanTransferListenerLock) {
+                            lanTransferDiscoveries.remove(identity, discovery);
+                        }
                         discovery.close();
                         FileLogger.log(this, "LAN_TRANSFER", "Discovery path unavailable interface="
                                 + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
                     }
                 }
-                for (LanPathIdentity oldIdentity : new java.util.HashSet<>(lanTransferDiscoveries.keySet())) {
-                    if (!desired.contains(oldIdentity)) {
-                        LanTransferDiscovery old = lanTransferDiscoveries.remove(oldIdentity);
-                        if (old != null) old.close();
-                    }
-                }
+
+                for (String fingerprint : activeFingerprints)
+                    LanTransferPeerDirectory.activatePath(this, fingerprint);
                 for (String oldFingerprint : LanTransferPeerDirectory.getActiveNetworks(this)) {
-                    if (!active.contains(oldFingerprint))
+                    if (!activeFingerprints.contains(oldFingerprint))
                         LanTransferPeerDirectory.deactivateNetwork(this, oldFingerprint);
                 }
                 boolean running = false;
