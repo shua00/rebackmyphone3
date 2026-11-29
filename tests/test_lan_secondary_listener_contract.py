@@ -247,9 +247,14 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void refreshPeerRoutesForNetworkChange(",
             "private void invalidateVerifiedChatPeers(",
         )
-        self.assertIn("lanChatListenerRuntime.instanceSnapshot()", refresh)
-        self.assertIn("stopSecondaryLanChatListener(instance)", refresh)
+        self.assertIn("Build.VERSION.SDK_INT < Build.VERSION_CODES.M", refresh)
         self.assertIn("reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)", refresh)
+        self.assertNotIn("stopSecondaryLanChatListener(instance)", refresh)
+        restart = self._method(
+            "private void requestRescueListenerRestart(",
+            "private void refreshLanChatListenerPathPlan(",
+        )
+        self.assertNotIn("stopSecondaryLanChatListener(instance)", restart)
 
 
 if __name__ == "__main__":
