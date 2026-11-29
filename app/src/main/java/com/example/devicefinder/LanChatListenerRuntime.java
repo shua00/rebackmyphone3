@@ -20,6 +20,8 @@ import java.util.Map;
 public final class LanChatListenerRuntime {
     public static final class Lease {
         public final String pathFingerprint;
+        public final LanChatListenerKey listenerKey;
+        public final LanChatListenerKey.Role role;
         public final DatagramSocket socket;
         /** @deprecated use pathVersion for path-scoped lifecycle. */
         @Deprecated public final long generation;
@@ -30,10 +32,12 @@ public final class LanChatListenerRuntime {
         /** Same object reference held by the Instance and Registry Listener. */
         public final LanPathResourceOwner resourceOwner;
 
-        private Lease(String path, DatagramSocket socket, long generation, long resourceLeaseId,
+        private Lease(LanChatListenerKey key, DatagramSocket socket, long generation, long resourceLeaseId,
                 LanPathVersion pathVersion, LanPathResourceOwner resourceOwner,
                 LanChatPathRegistry.Listener registryListener) {
-            this.pathFingerprint = path;
+            this.pathFingerprint = key.pathFingerprint;
+            this.listenerKey = key;
+            this.role = key.role;
             this.socket = socket;
             this.generation = generation;
             this.resourceLeaseId = resourceLeaseId;
@@ -48,13 +52,13 @@ public final class LanChatListenerRuntime {
     }
 
     private final LanChatPathRegistry registry;
-    private final Map<String, Lease> leases = new HashMap<>();
+    private final Map<LanChatListenerKey, Lease> leases = new HashMap<>();
     private long nextResourceLeaseId = 0L;
     // Socket identity is the receive/dispatch ingress key; lookup stays O(1) and never scans paths.
     private final Map<DatagramSocket, Lease> leasesBySocket = new IdentityHashMap<>();
     // Receive-loop owners are keyed independently from socket leases. This lets lifecycle
     // code coordinate worker identity without putting blocking close/join operations here.
-    private final Map<String, LanChatListenerInstance> instances = new HashMap<>();
+    private final Map<LanChatListenerKey, LanChatListenerInstance> instances = new HashMap<>();
 
     public LanChatListenerRuntime(LanChatPathRegistry registry) {
         if (registry == null) throw new IllegalArgumentException("Path registry is required");
@@ -64,15 +68,19 @@ public final class LanChatListenerRuntime {
     /** Register only after the caller has successfully bound the socket to this exact path. */
     public synchronized Lease register(String pathFingerprint, DatagramSocket socket,
             long generation) {
-        if (pathFingerprint == null || pathFingerprint.trim().isEmpty()
-                || socket == null || socket.isClosed() || !socket.isBound() || generation < 0L) {
+        return register(pathFingerprint, LanChatListenerKey.Role.UNICAST, socket, generation);
+    }
+
+    public synchronized Lease register(String pathFingerprint, LanChatListenerKey.Role role,
+            DatagramSocket socket, long generation) {
+        LanChatListenerKey key = new LanChatListenerKey(pathFingerprint, role);
+        if (socket == null || socket.isClosed() || !socket.isBound() || generation < 0L)
             throw new IllegalArgumentException("A bound socket, path and valid generation are required");
-        }
-        ensureSocketAvailable(pathFingerprint, socket);
+        ensureSocketAvailable(key, socket);
         long resourceLeaseId = allocateResourceLeaseId();
         LanChatPathRegistry.Listener registered =
-                registry.registerListener(pathFingerprint, socket, generation);
-        Lease lease = new Lease(pathFingerprint, socket, generation, resourceLeaseId, null, null, registered);
+                registry.registerListener(pathFingerprint, role, socket, generation);
+        Lease lease = new Lease(key, socket, generation, resourceLeaseId, null, null, registered);
         publishLease(lease);
         return lease;
     }
@@ -80,24 +88,32 @@ public final class LanChatListenerRuntime {
     /** Preferred registration API carrying the complete Service Epoch + Path Generation. */
     public synchronized Lease register(String pathFingerprint, DatagramSocket socket,
             LanPathVersion pathVersion) {
-        return register(pathFingerprint, socket, pathVersion, null);
+        return register(pathFingerprint, LanChatListenerKey.Role.UNICAST, socket, pathVersion, null);
+    }
+
+    public synchronized Lease register(String pathFingerprint, LanChatListenerKey.Role role,
+            DatagramSocket socket, LanPathVersion pathVersion) {
+        return register(pathFingerprint, role, socket, pathVersion, null);
     }
 
     /** Register a concrete Chat listener using the one owner shared by all three ownership layers. */
     public synchronized Lease register(String pathFingerprint, DatagramSocket socket,
             LanPathVersion pathVersion, LanPathResourceOwner resourceOwner) {
-        if (pathFingerprint == null || pathFingerprint.trim().isEmpty()
-                || socket == null || socket.isClosed() || !socket.isBound()
-                || pathVersion == null
+        return register(pathFingerprint, LanChatListenerKey.Role.UNICAST, socket, pathVersion, resourceOwner);
+    }
+
+    public synchronized Lease register(String pathFingerprint, LanChatListenerKey.Role role,
+            DatagramSocket socket, LanPathVersion pathVersion, LanPathResourceOwner resourceOwner) {
+        LanChatListenerKey key = new LanChatListenerKey(pathFingerprint, role);
+        if (socket == null || socket.isClosed() || !socket.isBound() || pathVersion == null
                 || (resourceOwner != null && (!pathVersion.equals(resourceOwner.pathVersion())
-                    || !resourceOwner.isActive()))) {
+                    || !resourceOwner.isActive())))
             throw new IllegalArgumentException("A bound socket, path, path version and matching owner are required");
-        }
-        ensureSocketAvailable(pathFingerprint, socket);
+        ensureSocketAvailable(key, socket);
         long resourceLeaseId = allocateResourceLeaseId();
         LanChatPathRegistry.Listener registered =
-                registry.registerListener(pathFingerprint, socket, pathVersion, resourceOwner);
-        Lease lease = new Lease(pathFingerprint, socket, pathVersion.pathGeneration,
+                registry.registerListener(pathFingerprint, role, socket, pathVersion, resourceOwner);
+        Lease lease = new Lease(key, socket, pathVersion.pathGeneration,
                 resourceLeaseId, pathVersion, resourceOwner, registered);
         publishLease(lease);
         return lease;
@@ -110,16 +126,15 @@ public final class LanChatListenerRuntime {
         return ++nextResourceLeaseId;
     }
 
-    private void ensureSocketAvailable(String pathFingerprint, DatagramSocket socket) {
+    private void ensureSocketAvailable(LanChatListenerKey key, DatagramSocket socket) {
         Lease indexed = leasesBySocket.get(socket);
-        if (indexed != null && !pathFingerprint.equals(indexed.pathFingerprint)) {
-            throw new IllegalArgumentException("A UDP socket cannot be leased by multiple paths");
-        }
+        if (indexed != null && !key.equals(indexed.listenerKey))
+            throw new IllegalArgumentException("A UDP socket cannot be leased by multiple listener roles or paths");
     }
 
     /** Publish the path and socket indexes together under this runtime monitor. */
     private void publishLease(Lease lease) {
-        Lease previous = leases.put(lease.pathFingerprint, lease);
+        Lease previous = leases.put(lease.listenerKey, lease);
         if (previous != null && previous.socket != lease.socket
                 && leasesBySocket.get(previous.socket) == previous) {
             leasesBySocket.remove(previous.socket);
@@ -137,16 +152,16 @@ public final class LanChatListenerRuntime {
      * outside this monitor to avoid blocking path registration or other listener teardown.
      */
     public synchronized boolean remove(Lease expected) {
-        if (expected == null || leases.get(expected.pathFingerprint) != expected) return false;
+        if (expected == null || leases.get(expected.listenerKey) != expected) return false;
         boolean removed = expected.pathVersion == null
-                ? registry.removeListener(expected.pathFingerprint, expected.socket,
+                ? registry.removeListener(expected.pathFingerprint, expected.role, expected.socket,
                         expected.generation)
-                : registry.removeListener(expected.pathFingerprint, expected.socket,
+                : registry.removeListener(expected.pathFingerprint, expected.role, expected.socket,
                         expected.pathVersion, expected.resourceOwner);
         // Another lifecycle event may already have invalidated this exact lease in the
         // underlying registry. Retire our local owner record either way; never retain a
         // dead lease merely because path invalidation won the race.
-        leases.remove(expected.pathFingerprint);
+        leases.remove(expected.listenerKey);
         if (leasesBySocket.get(expected.socket) == expected) {
             leasesBySocket.remove(expected.socket);
         }
@@ -154,10 +169,10 @@ public final class LanChatListenerRuntime {
     }
 
     public synchronized boolean isCurrent(Lease lease) {
-        return lease != null && leases.get(lease.pathFingerprint) == lease
+        return lease != null && leases.get(lease.listenerKey) == lease
                 && leasesBySocket.get(lease.socket) == lease
                 && lease.isSocketUsable()
-                && registry.getListener(lease.pathFingerprint) == lease.registryListener
+                && registry.getListener(lease.listenerKey) == lease.registryListener
                 && (lease.pathVersion == null
                     || lease.pathVersion.equals(lease.registryListener.pathVersion))
                 && lease.resourceOwner == lease.registryListener.resourceOwner
@@ -165,7 +180,12 @@ public final class LanChatListenerRuntime {
     }
 
     public synchronized Lease get(String pathFingerprint) {
-        return leases.get(pathFingerprint);
+        return get(pathFingerprint, LanChatListenerKey.Role.UNICAST);
+    }
+
+    public synchronized Lease get(String pathFingerprint, LanChatListenerKey.Role role) {
+        if (pathFingerprint == null || role == null) return null;
+        return leases.get(new LanChatListenerKey(pathFingerprint, role));
     }
 
     /** Snapshot is allocated only for lifecycle/diagnostic operations, never per packet. */
@@ -176,24 +196,29 @@ public final class LanChatListenerRuntime {
 
     /** Claim one receive-loop owner for a path; caller creates/starts its worker outside this monitor. */
     public synchronized boolean installInstance(LanChatListenerInstance instance) {
-        if (instance == null || instance.pathFingerprint == null
-                || instance.pathFingerprint.trim().isEmpty()
+        if (instance == null || instance.listenerKey == null
                 || (instance.resourceOwner != null && !instance.resourceOwner.isActive())) return false;
-        if (instances.containsKey(instance.pathFingerprint)) return false;
-        instances.put(instance.pathFingerprint, instance);
+        if (instances.containsKey(instance.listenerKey)) return false;
+        instances.put(instance.listenerKey, instance);
         return true;
     }
 
     /** Compare-and-remove by object identity so an old worker cannot remove its replacement. */
     public synchronized boolean removeInstance(LanChatListenerInstance expected) {
-        if (expected == null || expected.pathFingerprint == null
-                || instances.get(expected.pathFingerprint) != expected) return false;
-        instances.remove(expected.pathFingerprint);
+        if (expected == null || expected.listenerKey == null
+                || instances.get(expected.listenerKey) != expected) return false;
+        instances.remove(expected.listenerKey);
         return true;
     }
 
     public synchronized LanChatListenerInstance getInstance(String pathFingerprint) {
-        return instances.get(pathFingerprint);
+        return getInstance(pathFingerprint, LanChatListenerKey.Role.UNICAST);
+    }
+
+    public synchronized LanChatListenerInstance getInstance(String pathFingerprint,
+            LanChatListenerKey.Role role) {
+        if (pathFingerprint == null || role == null) return null;
+        return instances.get(new LanChatListenerKey(pathFingerprint, role));
     }
 
     /** Immutable lifecycle snapshot; never called from a packet-processing fast path. */
