@@ -7974,15 +7974,17 @@ public class TrackingService extends Service implements LocationListener {
         LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(pathFingerprint);
         LanChatListenerPathPlan plan = lanChatListenerPathPlan;
         LanNetworkPath path = plan == null ? null : plan.primary();
+        long pathGeneration = lease == null || lease.pathVersion == null
+                ? generation : lease.pathVersion.pathGeneration;
         if (lease == null || path == null || lease.socket != socket
-                || lease.generation != generation
+                || lease.generation != pathGeneration
                 || !pathFingerprint.equals(lease.pathFingerprint)
                 || !pathFingerprint.equals(path.diagnosticFingerprint())
                 || !lanChatListenerRuntime.isCurrent(lease)) return false;
         LanChatStore store = lanChatStore;
         if (store == null || !store.hasFreshVerifiedPeerRoute(peerId,
                 endpoint.getAddress().getHostAddress(), endpoint.getPort(),
-                System.currentTimeMillis(), pathFingerprint, generation, serviceInstanceId)) return false;
+                System.currentTimeMillis(), pathFingerprint, pathGeneration, serviceInstanceId)) return false;
         return LanChatCachedRoutePolicy.isEligible(true, true, path.localAddress,
                 path.prefixLength, (java.net.Inet4Address) endpoint.getAddress());
     }
