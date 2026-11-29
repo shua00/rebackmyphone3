@@ -125,6 +125,15 @@ public class LanNetworkPathTest {
         assertNotEquals(original.snapshotFingerprint(), changedPrefix.snapshotFingerprint());
     }
 
+    @Test public void snapshotFingerprintIncludesBroadcastConfiguration() throws Exception {
+        LanNetworkPath first = LanNetworkPath.localInterfaceCandidate(
+                "vendor_ap42", ipv4("192.168.43.1"), 24, ipv4("192.168.43.255"));
+        LanNetworkPath changedBroadcast = LanNetworkPath.localInterfaceCandidate(
+                "vendor_ap42", ipv4("192.168.43.1"), 24, ipv4("192.168.43.254"));
+        assertEquals(first.identity(), changedBroadcast.identity());
+        assertNotEquals(first.snapshotFingerprint(), changedBroadcast.snapshotFingerprint());
+    }
+
     @Test public void serverListenerAddressMustMatchSelectedPath() throws Exception {
         LanNetworkPath path = LanNetworkPath.fromAndroidNetwork(ShadowNetwork.newInstance(42),
                 "wlan0", ipv4("192.168.1.2"), 24, ipv4("192.168.1.255"));

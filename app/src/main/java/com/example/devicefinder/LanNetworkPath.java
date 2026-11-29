@@ -125,7 +125,8 @@ public final class LanNetworkPath {
         return kind.name() + "|"
                 + (network == null ? "no-network" : network.toString()) + "|"
                 + interfaceName + "|" + localAddress.getHostAddress()
-                + "/" + prefixLength;
+                + "/" + prefixLength + "|"
+                + (broadcastAddress == null ? "no-broadcast" : broadcastAddress.getHostAddress());
     }
 
     /**
