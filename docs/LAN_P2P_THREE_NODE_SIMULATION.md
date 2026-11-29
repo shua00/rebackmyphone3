@@ -109,3 +109,11 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 ### 边界
 
 本阶段只完成 Listener 身份与生命周期基础层，不创建 AP 第二个真实 UDP Socket，不改变广播收包行为，也不接入 TrackingService 的 AP 双 Socket 启动流程。下一步必须审查 TrackingService 的创建/停止/销毁调用点，确保路径退休和 Service Destroy 对双角色执行完整清理，再考虑 AP 双 Socket 实际接入。
+
+
+### S2 补充：BROADCAST_INGRESS 只接收、不直接发送
+
+- DispatchContext 可以捕获并校验 BROADCAST_INGRESS Socket 的 ListenerKey，供接收侧协议入口识别来源。
+- `LanChatDispatchContext.dispatch()` 明确拒绝 BROADCAST_INGRESS；该角色不能直接成为 payload/ACK 发送出口。
+- 需要回复时，必须通过同一逻辑路径上独立的 UNICAST Lease/RouteBinding 重新授权，不能把 wildcard ingress Socket 当作单播发送路径。
+- 生产 Java 测试验证 BROADCAST_INGRESS Context 即使仍 current，也不能触发发送回调。
