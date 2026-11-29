@@ -2766,6 +2766,15 @@ public class TrackingService extends Service implements LocationListener {
         return false;
     }
 
+    /** Allocate one stable generation for every identity in a complete validated plan. */
+    private void ensurePathVersionsForPlan(LanChatListenerPathPlan plan) {
+        if (plan == null) return;
+        lanPathGenerationRegistry.currentOrCreate(plan.primary().identity());
+        for (LanNetworkPath path : plan.secondary()) {
+            if (path != null) lanPathGenerationRegistry.currentOrCreate(path.identity());
+        }
+    }
+
     /** A valid new plan proves which previously known logical paths disappeared. */
     private void retirePathsRemovedFromPlan(LanChatListenerPathPlan previous,
             LanChatListenerPathPlan current) {
@@ -2835,6 +2844,9 @@ public class TrackingService extends Service implements LocationListener {
             // the existing primary listener binder; other validated paths become secondary.
             Network preferredWifiNetwork = selectWifiLanNetwork(cm);
             LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
+            // Path Generation belongs to the logical path lifecycle, so every identity in a
+            // complete plan is registered even before its Listener resource is started.
+            ensurePathVersionsForPlan(plan);
             LanChatListenerInstance activePrimary = activeLanChatListenerInstance;
             boolean activePrimaryPathMissing = activePrimary != null
                     && activePrimary.pathVersion != null
