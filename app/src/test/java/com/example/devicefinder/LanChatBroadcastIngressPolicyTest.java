@@ -1,12 +1,17 @@
 package com.example.devicefinder;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.Collections;
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class LanChatBroadcastIngressPolicyTest {
     private static Inet4Address ipv4(String value) throws Exception {
         return (Inet4Address) InetAddress.getByName(value);
