@@ -119,7 +119,7 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         refresh = self.extract_java_method(
             service, "private void refreshLanTransferDiscovery(String reason)"
         )
-        self.assertIn("lanDispatchGate.withPathWrite(identity", refresh)
+        self.assertEqual(refresh.count("lanDispatchGate.withPathWrites(java.util.Collections.singleton(identity)"), 2)
         self.assertIn("existing.updatePathSnapshot(path, fingerprint)", refresh)
         self.assertIn("existing.pathOwner().isActive()", refresh)
         self.assertIn("lanDispatchGate.withPathWrites(retire, detachRetired)", refresh)

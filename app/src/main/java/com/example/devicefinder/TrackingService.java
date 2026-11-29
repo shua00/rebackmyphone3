@@ -4349,7 +4349,7 @@ public class TrackingService extends Service implements LocationListener {
                             || !version.equals(existing.pathVersion())) continue;
                     final java.util.concurrent.atomic.AtomicBoolean updated =
                             new java.util.concurrent.atomic.AtomicBoolean(false);
-                    boolean gateOpen = lanDispatchGate.withPathWrite(identity, () -> {
+                    boolean gateOpen = lanDispatchGate.withPathWrites(java.util.Collections.singleton(identity), () -> {
                         if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
                                 || !existing.isRunning() || existing.pathOwner() == null
                                 || !existing.pathOwner().isActive()) return;
@@ -4420,7 +4420,7 @@ public class TrackingService extends Service implements LocationListener {
 
                     final java.util.concurrent.atomic.AtomicBoolean published =
                             new java.util.concurrent.atomic.AtomicBoolean(false);
-                    boolean gateOpen = lanDispatchGate.withPathWrite(identity, () -> {
+                    boolean gateOpen = lanDispatchGate.withPathWrites(java.util.Collections.singleton(identity), () -> {
                         if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
                                 || !owner.isActive()) return;
                         synchronized (lanTransferListenerLock) {
