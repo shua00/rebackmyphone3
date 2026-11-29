@@ -147,6 +147,87 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void perTargetRetryBudgetAllowsExactlyEightReservationsAndRejectsNinth() {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-budget-peer", new InetSocketAddress("192.0.2.40", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-budget-eight", "desktop-peer", "budget body", 1234L, routes));
+
+        for (int attempt = 1; attempt <= LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS; attempt++) {
+            // A changed endpoint represents a newly selected route and avoids
+            // conflating the attempt cap with same-endpoint backoff timing.
+            assertTrue("reservation " + attempt, store.markAttempt(
+                    "android-budget-eight", "android-budget-peer",
+                    "192.0.2." + (40 + attempt) + ":8888", ""));
+        }
+        assertFalse("ninth reservation must be rejected", store.markAttempt(
+                "android-budget-eight", "android-budget-peer",
+                "192.0.2.60:8888", ""));
+
+        List<LanChatStore.Target> targets = store.loadTargets("android-budget-eight");
+        assertEquals(1, targets.size());
+        assertEquals(LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS, targets.get(0).attemptCount);
+        Cursor outbox = store.getReadableDatabase().rawQuery(
+                "SELECT state FROM lan_outbox WHERE message_id=?",
+                new String[]{"android-budget-eight"});
+        try {
+            assertTrue(outbox.moveToFirst());
+            assertEquals("retry_paused", outbox.getString(0));
+        } finally {
+            outbox.close();
+        }
+    }
+
+    @Test
+    public void peerRecoveryResetsOnlyExhaustedUnackedTargetAndHonorsCooldown() {
+        Map<String, InetSocketAddress> routes = new java.util.LinkedHashMap<>();
+        routes.put("android-already-acked", new InetSocketAddress("192.0.2.41", 8888));
+        routes.put("android-exhausted", new InetSocketAddress("192.0.2.42", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-recovery-budget", "desktop-peer", "recovery body", 1234L, routes));
+        assertTrue(store.acknowledge("android-recovery-budget", "android-already-acked"));
+
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("UPDATE lan_outbox_targets SET attempt_count=?,last_recovery_at_ms=0 " +
+                        "WHERE message_id=? AND peer_id=?",
+                new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                        "android-recovery-budget", "android-exhausted"});
+        db.execSQL("UPDATE lan_outbox SET state='retry_paused' WHERE message_id=?",
+                new Object[]{"android-recovery-budget"});
+
+        long recoveryAt = 120_000L;
+        int resumed = store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-exhausted", recoveryAt);
+        assertTrue("one exhausted target should be reopened", resumed >= 1);
+
+        List<LanChatStore.Target> targets = store.loadTargets("android-recovery-budget");
+        assertEquals(2, targets.size());
+        for (LanChatStore.Target target : targets) {
+            if ("android-already-acked".equals(target.peerId)) {
+                assertEquals("acked", target.status);
+                assertEquals(0, target.attemptCount);
+            } else if ("android-exhausted".equals(target.peerId)) {
+                assertNotEquals("acked", target.status);
+                assertEquals(0, target.attemptCount);
+            }
+        }
+        assertEquals("pending", store.loadRecentDeliverySummaries(5).get(0).state);
+
+        assertEquals("repeated recovery callback inside cooldown must not reset again",
+                0, store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                        "android-exhausted", recoveryAt + 1));
+        targets = store.loadTargets("android-recovery-budget");
+        for (LanChatStore.Target target : targets) {
+            if ("android-exhausted".equals(target.peerId)) {
+                assertEquals(0, target.attemptCount);
+            }
+            if ("android-already-acked".equals(target.peerId)) {
+                assertEquals("acked", target.status);
+            }
+        }
+    }
+
+    @Test
     public void inboxCommitAndDisplayMarkerSurviveCloseAndReopen() {
         assertTrue(store.storeIncoming(
                 "android-main", "desktop-peer", "android-inbox-restart",
