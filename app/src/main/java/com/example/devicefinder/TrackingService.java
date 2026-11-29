@@ -3208,7 +3208,7 @@ public class TrackingService extends Service implements LocationListener {
         synchronized (lanPathReconcileLock) {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             refreshLanChatListenerPathPlan(cm, "user requested device refresh");
-            refreshLanTransferDiscovery("user requested device refresh");
+            refreshLanTransferTcpListener("user requested device refresh");
             for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.announceNow();
             sendBroadcast(new Intent("ACTION_LAN_TRANSFER_PEERS_UPDATED").setPackage(getPackageName()));
         }
@@ -3737,7 +3737,7 @@ public class TrackingService extends Service implements LocationListener {
                     if (lanTransferStore == null) lanTransferStore = new LanTransferStore(this);
                     if (lanTransferFilesystem == null)
                         lanTransferFilesystem = new LanTransferFilesystem(this, lanTransferStore);
-                    LanPathResourceOwner owner = new LanPathResourceOwner(version);
+                    LanPathResourceOwner owner = new LanPathResourceOwner(version, lanPathLifecycle);
                     LanTransferTcpListener listener = new LanTransferTcpListener(this,
                             lanTransferStore, lanTransferFilesystem, getUniqueDeviceId(),
                             credentials::secretFor, credentials.trustedPeerIds::contains,
@@ -3821,7 +3821,7 @@ public class TrackingService extends Service implements LocationListener {
                         lanTransferPairingControlHosts.remove(identity, existing);
                         existing.close();
                     }
-                    LanPathResourceOwner owner = new LanPathResourceOwner(version);
+                    LanPathResourceOwner owner = new LanPathResourceOwner(version, lanPathLifecycle);
                     LanTransferPairingControlHost host = createLanTransferPairingControlHost(owner);
                     try {
                         host.start(path, path.localAddress, LanTransferPairingControlProtocol.DEFAULT_PORT);
@@ -3999,7 +3999,7 @@ public class TrackingService extends Service implements LocationListener {
                         lanTransferDiscoveries.remove(identity, existing);
                         existing.close();
                     }
-                    LanPathResourceOwner owner = new LanPathResourceOwner(version);
+                    LanPathResourceOwner owner = new LanPathResourceOwner(version, lanPathLifecycle);
                     LanTransferDiscovery discovery = new LanTransferDiscovery(this, path,
                             getUniqueDeviceId(), path.localAddress, path.broadcastAddress, fingerprint,
                             () -> {

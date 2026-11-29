@@ -24,6 +24,21 @@ public class LanPathResourceOwnerTest {
         assertFalse(tcpOwner.revoke());
     }
 
+    @Test public void lifecycleRetirementInvalidatesEveryResourceOwnerForThatPathVersion()
+            throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-A");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        assertTrue(owner.isActive());
+
+        lifecycle.reconcileCompletePlan(java.util.Collections.<LanNetworkPath>emptyList());
+        assertFalse(owner.isActive());
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void ownerRequiresAPathVersion() {
         new LanPathResourceOwner(null);
