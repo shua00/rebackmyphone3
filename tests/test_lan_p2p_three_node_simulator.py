@@ -175,6 +175,49 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertNotIn("ack-lost", sender.outbox)
         sim.assert_invariants()
 
+    def test_sender_restart_restores_unacked_outbox_and_recovers(self):
+        sim = reference_three_phone_topology()
+        sim.dropped_acks.add(("note8", "zte"))
+        self.assertTrue(sim.send("note8", "zte", "sender-restart")[0])
+        old_sender = sim.nodes["note8"]
+        self.assertIn("sender-restart", old_sender.outbox)
+
+        restarted = sim.restart_node("note8")
+        self.assertIsNot(restarted, old_sender)
+        self.assertIn("sender-restart", restarted.outbox)
+        self.assertNotIn("sender-restart", restarted.acked)
+        self.assertEqual(restarted.routes, {})  # routes are runtime state
+
+        sim.dropped_acks.remove(("note8", "zte"))
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 1)
+        self.assertIn("sender-restart", restarted.acked)
+        self.assertNotIn("sender-restart", restarted.outbox)
+        sim.assert_invariants()
+
+    def test_receiver_restart_preserves_deduplication_before_ack_retry(self):
+        sim = reference_three_phone_topology()
+        sim.dropped_acks.add(("note8", "zte"))
+        self.assertTrue(sim.send("note8", "zte", "receiver-restart")[0])
+        old_receiver = sim.nodes["zte"]
+        self.assertIn("receiver-restart", old_receiver.durable_messages)
+
+        restarted = sim.restart_node("zte")
+        self.assertIsNot(restarted, old_receiver)
+        self.assertIn("receiver-restart", restarted.durable_messages)
+        self.assertIn("receiver-restart", restarted.ack_sent)
+        self.assertEqual(restarted.duplicate_deliveries, set())
+
+        sim.dropped_acks.remove(("note8", "zte"))
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 1)
+        self.assertIn("receiver-restart", restarted.duplicate_deliveries)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "receiver-restart"]), 1
+        )
+        self.assertIn("receiver-restart", sim.nodes["note8"].acked)
+        sim.assert_invariants()
+
     def test_invariant_rejects_ack_without_dispatch(self):
         sim = reference_three_phone_topology()
         sim.nodes["note8"].acked.add("impossible")
