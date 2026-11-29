@@ -67,12 +67,32 @@ public class LanPathLifecycleTest {
         LanPathVersion version = original.versionFor(wifi.identity());
 
         try {
-            lifecycle.reconcileCompletePlan(Collections.<LanNetworkPath>emptyList());
-            fail("empty plan must be rejected");
+            lifecycle.reconcileCompletePlan(null);
+            fail("null plan must be rejected");
         } catch (IllegalArgumentException expected) { }
 
         assertSame(original, lifecycle.currentSnapshot());
         assertTrue(lifecycle.isCurrent(version));
+    }
+
+    @Test public void completeEmptyPlanRetiresAllPathsAndReappearanceGetsNextGeneration()
+            throws Exception {
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-A");
+        LanNetworkPath wifi = path("wlan0", "192.168.50.2", "192.168.50.255");
+        LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(wifi)).current.versionFor(wifi.identity());
+
+        LanPathLifecycle.Reconciliation disconnected =
+                lifecycle.reconcileCompletePlan(Collections.<LanNetworkPath>emptyList());
+        assertEquals(1, disconnected.retiredVersions.size());
+        assertEquals(oldVersion, disconnected.retiredVersions.get(0));
+        assertFalse(lifecycle.isCurrent(oldVersion));
+        assertTrue(disconnected.current.paths().isEmpty());
+
+        LanPathVersion restored = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(wifi)).current.versionFor(wifi.identity());
+        assertEquals(2L, restored.pathGeneration);
+        assertNotEquals(oldVersion, restored);
     }
 
     @Test public void independentPathsRetainIndependentGenerations() throws Exception {

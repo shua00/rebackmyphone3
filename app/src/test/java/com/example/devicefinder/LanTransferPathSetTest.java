@@ -68,10 +68,12 @@ public class LanTransferPathSetTest {
                 Collections.<String>emptySet());
     }
 
-    @Test(expected = java.io.IOException.class)
-    public void rejectsEmptyPathSet() throws Exception {
-        LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
+    @Test public void acceptsCompleteEmptyPathSet() throws Exception {
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Collections.<LanNetworkPath>emptyList(),
                 Collections.<LanNetworkPath>emptyList(), Collections.<String>emptySet());
+        assertEquals(0, paths.size());
+        assertTrue(paths.paths().isEmpty());
     }
 
     @Test public void rejectsConflictingSnapshotsForTheSameAndroidPathIdentity() throws Exception {

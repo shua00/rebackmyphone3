@@ -84,7 +84,6 @@ public final class LanTransferPathSet {
             if (previous != null && !samePath(previous, candidate))
                 throw new IOException("Conflicting local LAN snapshots share one path identity");
         }
-        if (selected.isEmpty()) throw new IOException("No usable LAN paths");
         List<LanNetworkPath> ordered = new ArrayList<>(selected.values());
         // Network enumeration order is not stable across Android callbacks/reboots. A
         // deterministic fingerprint prevents needless listener churn on identical snapshots.

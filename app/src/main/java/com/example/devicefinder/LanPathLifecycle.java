@@ -70,8 +70,8 @@ public final class LanPathLifecycle {
      * complete plan are retired. A failed/incomplete plan must not be passed to this method.
      */
     public synchronized Reconciliation reconcileCompletePlan(List<LanNetworkPath> completePaths) {
-        if (completePaths == null || completePaths.isEmpty())
-            throw new IllegalArgumentException("A non-empty complete LAN path plan is required");
+        if (completePaths == null)
+            throw new IllegalArgumentException("A complete LAN path plan is required");
 
         Map<LanPathIdentity, LanNetworkPath> byIdentity = new LinkedHashMap<>();
         for (LanNetworkPath path : completePaths) {

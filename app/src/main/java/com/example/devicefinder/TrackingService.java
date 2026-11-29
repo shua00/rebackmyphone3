@@ -2799,6 +2799,27 @@ public class TrackingService extends Service implements LocationListener {
         try {
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
             Network preferredWifiNetwork = selectWifiLanNetwork(cm);
+            if (paths.size() == 0) {
+                // A fully enumerated empty set is a complete topology result, not an
+                // incomplete snapshot. Retire every prior logical path incarnation.
+                LanPathLifecycle.Reconciliation emptyUpdate =
+                        lanPathLifecycle.reconcileCompletePlan(paths.paths());
+                revokeRetiredLanPathOwners(emptyUpdate.retiredVersions);
+                LanChatListenerInstance activePrimary = activeLanChatListenerInstance;
+                boolean activePrimaryPathMissing = activePrimary != null
+                        && activePrimary.pathVersion != null
+                        && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
+                lanChatListenerPathPlan = null;
+                if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(null)) {
+                    requestRescueListenerRestart(activePrimaryPathMissing
+                            ? "all-lan-paths-retired: " + reason
+                            : "local-primary-path-unavailable: " + reason);
+                }
+                reconcileLanChatSecondaryListeners(null);
+                FileLogger.logD("CHAT", "LAN chat path plan is complete but empty reason=" + reason
+                        + " retiredPaths=" + emptyUpdate.retiredVersions.size());
+                return;
+            }
             LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
             LanPathLifecycle.Reconciliation lifecycleUpdate =
                     lanPathLifecycle.reconcileCompletePlan(paths.paths());
