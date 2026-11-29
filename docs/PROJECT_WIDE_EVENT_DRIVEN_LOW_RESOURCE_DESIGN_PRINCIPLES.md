@@ -291,7 +291,8 @@ B0-A 必须满足：
 
 - Path Lifecycle、Dispatch Gate 等核心组件不依赖 TrackingService；Service Epoch 由当前服务组合入口创建并显式注入，未来可由新的入口提供同等语义。
 - Android 网络发现、接口枚举和 Socket 绑定留在平台适配边界；路径核心只消费明确的路径身份、快照和生命周期事件。
-- Path Lifecycle 是 Path Generation 的唯一权威；Route Registry 仍负责 Peer×Path 认证路由；Listener Runtime 仍负责 Listener/Socket/Lease 资源所有权，不将三者合并。
+- Chat 与文件传输共享 LanPathIdentity/LanNetworkPath 的路径描述事实；Chat UDP Listener、文件传输 TCP Listener、Discovery、Pairing Control Host 仍分别拥有自己的资源生命周期、账本、凭据和重试策略，不共享彼此的 Listener Lease 或业务状态。
+- Path Lifecycle 是 Path Generation 的唯一权威；Route Registry 仍负责 Peer×Path 认证路由；各业务 Listener Runtime 仍负责各自 Listener/Socket/Lease 资源所有权，不将三者合并。
 - 所有具有路径授权意义的 UDP dispatch 必须在一致的 Service Epoch + Path Generation 门禁下完成；路径失效与单次 send 的同步边界必须明确。
 - **Path Generation 表示逻辑 Path Identity 的一次生命周期，不是 Listener/Socket 重启计数器。** Listener 异常退出、主动重启、同一 Identity 下的 Snapshot-only 变化，应撤销旧 Listener Lease 并重建资源，但不得仅因此推进 Path Generation。
 - 只有新的完整、有效路径计划明确证明某个 Path Identity 已消失时，才退休该路径代际；同一 Identity 后续重新出现时必须取得更高 Generation。临时/不完整快照不能作为路径消失证据，应保留最后一个完整计划用于后续比较。
