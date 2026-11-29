@@ -94,7 +94,7 @@ class ThreeNodeLanSimulator:
         self.ack_delay_ms = 0
         # ACK packets already sent but not yet received are network state,
         # independent from either endpoint's runtime object.
-        self.pending_acks: List[Tuple[int, str, str, str]] = []
+        self.pending_acks: List[Tuple[int, str, str, str, str, str]] = []
         self.discovery_cost_ms = 1_200
         self.reuse_cost_ms = 80
         self.events: List[dict] = []
@@ -155,6 +155,31 @@ class ThreeNodeLanSimulator:
                         or (route.peer_id == peer_id
                             and route.target_path_id == path_id)):
                     owner.routes.pop(key, None)
+        # An ACK is an ordinary in-flight datagram bound to the exact
+        # endpoint paths used by the original message route. Retiring either
+        # endpoint path drops that packet rather than letting it cross a
+        # network transition it was never bound to.
+        remaining_acks = []
+        for packet in self.pending_acks:
+            (due_at, ack_source, ack_target, message_id,
+             ack_source_path_id, ack_target_path_id) = packet
+            source_path_retired = (
+                ack_source == peer_id and ack_source_path_id == path_id)
+            target_path_retired = (
+                ack_target == peer_id and ack_target_path_id == path_id)
+            if source_path_retired or target_path_retired:
+                self.events.append({
+                    "at": self.now_ms,
+                    "event": "ack.dropped_path_retired",
+                    "source": ack_source,
+                    "target": ack_target,
+                    "id": message_id,
+                    "retired_peer": peer_id,
+                    "retired_path": path_id,
+                })
+            else:
+                remaining_acks.append(packet)
+        self.pending_acks = remaining_acks
         self.events.append({"at": self.now_ms, "event": "path.remove",
                             "peer": peer_id, "path": path_id})
 
@@ -268,7 +293,11 @@ class ThreeNodeLanSimulator:
             copies = 2 if (source, target) in self.duplicate_acks else 1
             for _ in range(copies):
                 due_at = self.now_ms + self.ack_delay_ms
-                self.pending_acks.append((due_at, source, target, message_id))
+                # ACK direction is the reverse of the selected data route.
+                # Keep both exact path identities so detach_path can drop it.
+                self.pending_acks.append((
+                    due_at, target, source, message_id,
+                    selected.target_path_id, selected.path_id))
             self.events.append({"at": self.now_ms, "event": "ack.sent",
                                 "source": target, "target": source, "id": message_id,
                                 "copies": copies, "delay_ms": self.ack_delay_ms})
@@ -283,20 +312,23 @@ class ThreeNodeLanSimulator:
         # sorting preserves deterministic order for ACKs with equal deadlines.
         due_packets = sorted(self.pending_acks, key=lambda packet: packet[0])
         remaining = []
-        for due_at, source, target, message_id in due_packets:
+        for (packet in due_packets):
+            (due_at, ack_source, ack_target, message_id,
+             ack_source_path_id, ack_target_path_id) = packet
             if due_at > self.now_ms:
-                remaining.append((due_at, source, target, message_id))
+                remaining.append(packet)
                 continue
-            sender = self.nodes[source]
+            sender = self.nodes[ack_target]
             if message_id in sender.acked:
                 self.events.append({"at": self.now_ms, "event": "ack.duplicate",
-                                    "source": target, "target": source,
+                                    "source": ack_source, "target": ack_target,
                                     "id": message_id})
                 continue
             sender.acked.add(message_id)
             sender.outbox.discard(message_id)
             self.events.append({"at": self.now_ms, "event": "message.acked",
-                                "source": target, "target": source, "id": message_id})
+                                "source": ack_source, "target": ack_target,
+                                "id": message_id})
         self.pending_acks = remaining
 
     def recover_outbox(self, source: str, target: str) -> int:
@@ -338,6 +370,14 @@ class ThreeNodeLanSimulator:
                 assert route.target_path_id in self.nodes[peer_id].paths, (
                     "route survived retirement of its exact target path"
                 )
+        for (due_at, ack_source, ack_target, message_id,
+             ack_source_path_id, ack_target_path_id) in self.pending_acks:
+            assert ack_source_path_id in self.nodes[ack_source].paths, (
+                "in-flight ACK survived retirement of its source path"
+            )
+            assert ack_target_path_id in self.nodes[ack_target].paths, (
+                "in-flight ACK survived retirement of its target path"
+            )
         for source_id, sender in self.nodes.items():
             for message_id in sender.acked:
                 assert any(
