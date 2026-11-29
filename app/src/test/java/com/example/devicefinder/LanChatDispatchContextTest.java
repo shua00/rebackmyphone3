@@ -93,4 +93,54 @@ public class LanChatDispatchContextTest {
         } finally { unicast.close(); broadcast.close(); }
     }
 
+    @Test public void broadcastIngressResolvesOnlySamePathVersionUnicastReplyLease() throws Exception {
+        LanNetworkPath path = path();
+        LanPathLifecycle lifecycle = new LanPathLifecycle("reply-context-epoch");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner unicastOwner = new LanPathResourceOwner(version, lifecycle);
+        LanPathResourceOwner ingressOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket unicast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        DatagramSocket ingressSocket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        try {
+            LanChatListenerRuntime.Lease unicastLease = runtime.register("reply-path",
+                    LanChatListenerKey.Role.UNICAST, unicast, version, unicastOwner);
+            LanChatListenerRuntime.Lease ingressLease = runtime.register("reply-path",
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, ingressSocket, version, ingressOwner);
+            LanChatDispatchContext ingress = LanChatDispatchContext.capture(runtime, ingressSocket,
+                    "reply-path", LanChatListenerKey.Role.BROADCAST_INGRESS, ingressLease.generation);
+            assertNotNull(ingress);
+            LanChatDispatchContext reply = LanChatDispatchContext.captureUnicastReplyContext(runtime, ingress);
+            assertNotNull(reply);
+            assertSame(unicastLease, reply.lease);
+            assertEquals(LanChatListenerKey.Role.UNICAST, reply.role);
+            assertEquals(ingress.pathVersion, reply.pathVersion);
+            assertSame(unicastOwner, reply.resourceOwner);
+            assertTrue(reply.isCurrent());
+        } finally { unicast.close(); ingressSocket.close(); }
+    }
+
+    @Test public void broadcastIngressCannotResolveReplyWhenIngressOwnerIsRetired() throws Exception {
+        LanNetworkPath path = path();
+        LanPathLifecycle lifecycle = new LanPathLifecycle("reply-context-stale-epoch");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner ingressOwner = new LanPathResourceOwner(version, lifecycle);
+        LanPathResourceOwner unicastOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket unicast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        DatagramSocket ingressSocket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        try {
+            runtime.register("reply-path", LanChatListenerKey.Role.UNICAST, unicast, version, unicastOwner);
+            LanChatListenerRuntime.Lease ingressLease = runtime.register("reply-path",
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, ingressSocket, version, ingressOwner);
+            LanChatDispatchContext ingress = LanChatDispatchContext.capture(runtime, ingressSocket,
+                    "reply-path", LanChatListenerKey.Role.BROADCAST_INGRESS, ingressLease.generation);
+            assertNotNull(ingress);
+            ingressOwner.revoke();
+            assertNull(LanChatDispatchContext.captureUnicastReplyContext(runtime, ingress));
+        } finally { unicast.close(); ingressSocket.close(); }
+    }
+
 }
