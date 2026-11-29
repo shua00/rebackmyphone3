@@ -121,6 +121,14 @@ class ThreeNodeLanSimulator:
                       target: str, target_path: str, allowed: bool = True) -> None:
         self.unicast[(source, source_path, target, target_path)] = allowed
 
+    def advance_time(self, delta_ms: int) -> None:
+        """Advance deterministic logical time without sleeping."""
+        if delta_ms < 0:
+            raise ValueError("delta_ms must not be negative")
+        self.now_ms += delta_ms
+        self.events.append({"at": self.now_ms, "event": "clock.advance",
+                            "delta_ms": delta_ms})
+
     def block_broadcast(self, source_domain: str, target_domain: str,
                         blocked: bool = True) -> None:
         pair = (source_domain, target_domain)
