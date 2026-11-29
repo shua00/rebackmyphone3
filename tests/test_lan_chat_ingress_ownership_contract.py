@@ -132,12 +132,14 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("registerPendingPeerChallengeIngress(nonce, socketDispatchContext)", self.source)
         self.assertEqual(
             self.source.count("pendingPeerChallenges.put("),
-            self.source.count("registerPendingPeerChallengeIngress(nonce, socket)"),
+            self.source.count("registerPendingPeerChallengeIngress(nonce, dispatchContext)")
+            + self.source.count("registerPendingPeerChallengeIngress(nonce, socketDispatchContext)"),
         )
         self.assertIn("lanChatListenerRuntime.getBySocket(socket)", self.source)
         self.assertIn("lease == null || !lanChatListenerRuntime.isCurrent(lease)", self.source)
         self.assertNotIn("for (LanChatListenerRuntime.Lease lease : lanChatListenerRuntime.snapshot())", self.source)
-        self.assertIn("challengeIngress.matches(ackIngressPath, socket, ackIngressGeneration)", self.source)
+        self.assertIn("challengeIngress.matches(ackIngressPath, socket,", self.source)
+        self.assertIn("ingressContext.lease.resourceLeaseId", self.source)
         self.assertIn("pendingPeerChallengeIngress.clear()", self.source)
         clear = self._method(
             "private void clearPendingPeerChallenge(",
@@ -149,7 +151,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             'if ("chat.ack".equals(type))',
         )
         self.assertLess(
-            peer_ack.index("challengeIngress.matches(ackIngressPath, socket, ackIngressGeneration)"),
+            peer_ack.index("challengeIngress.matches(ackIngressPath, socket,"),
             peer_ack.index("store.upsertPeer("),
         )
         self.assertIn(

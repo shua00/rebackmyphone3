@@ -443,16 +443,20 @@ public class TrackingService extends Service implements LocationListener {
         final String pathFingerprint;
         final DatagramSocket socket;
         final long generation;
+        final long resourceLeaseId;
 
-        PendingPeerChallengeIngress(String pathFingerprint, DatagramSocket socket, long generation) {
-            this.pathFingerprint = pathFingerprint;
-            this.socket = socket;
-            this.generation = generation;
+        PendingPeerChallengeIngress(LanChatDispatchContext context) {
+            this.pathFingerprint = context.pathFingerprint;
+            this.socket = context.socket;
+            this.generation = context.listenerGeneration;
+            this.resourceLeaseId = context.lease.resourceLeaseId;
         }
 
-        boolean matches(String path, DatagramSocket ingressSocket, long ingressGeneration) {
+        boolean matches(String path, DatagramSocket ingressSocket, long ingressGeneration,
+                long ingressResourceLeaseId) {
             return pathFingerprint != null && pathFingerprint.equals(path)
-                    && socket == ingressSocket && generation == ingressGeneration;
+                    && socket == ingressSocket && generation == ingressGeneration
+                    && resourceLeaseId == ingressResourceLeaseId;
         }
     }
 
@@ -7975,8 +7979,7 @@ public class TrackingService extends Service implements LocationListener {
 
     private boolean registerPendingPeerChallengeIngress(String nonce, LanChatDispatchContext context) {
         if (nonce == null || nonce.isEmpty() || context == null || !context.isCurrent()) return false;
-        pendingPeerChallengeIngress.put(nonce, new PendingPeerChallengeIngress(
-                context.pathFingerprint, context.socket, context.listenerGeneration));
+        pendingPeerChallengeIngress.put(nonce, new PendingPeerChallengeIngress(context));
         return true;
     }
 
@@ -8208,8 +8211,9 @@ public class TrackingService extends Service implements LocationListener {
                 java.util.concurrent.CountDownLatch latch = pendingPeerChallenges.get(nonce);
                 PendingPeerChallengeIngress challengeIngress = pendingPeerChallengeIngress.get(nonce);
                 if (challengeIngress == null
-                        || !challengeIngress.matches(ackIngressPath, socket, ackIngressGeneration)
-                        || ingressContext == null || !ingressContext.isCurrent()) return true;
+                        || ingressContext == null || !challengeIngress.matches(ackIngressPath, socket,
+                                ackIngressGeneration, ingressContext.lease.resourceLeaseId)
+                        || !ingressContext.isCurrent()) return true;
                 int port = packet.getPort();
                 final java.net.InetAddress peerAddress = packet.getAddress();
                 String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
