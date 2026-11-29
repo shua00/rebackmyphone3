@@ -186,3 +186,14 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 逐条检查消息 ID 独立清理 Outbox，不能因 ACK 乱序串扰其他消息。
 - 新增接收端 Node 重建期间 ACK 在途场景：接收端已持久化并发出 ACK 后重启，网络中的 ACK 仍可到达发送端；重启后的接收端仍保留持久化与 ACK 发送账本。
 - 该模型把已发出的 ACK 视为独立网络在途包；尚未模拟 ACK 的实际 UDP 路径绑定、网络断开时丢包/重传和路由切换，不能据此推断真实链路在切网时必然保留在途数据包。
+
+
+## T2 生产 Outbox 重试预算持久化边界（Android Store）
+
+本节是生产 SQLite Store 的 Robolectric 回归，不属于纯 Python 网络仿真：
+
+- 单个固定接收目标最多成功预留 `MAX_AUTOMATIC_RETRY_ATTEMPTS` 次发送尝试；本项目当前值为 8。第 8 次允许，第 9 次必须拒绝，达到上限后消息进入 `retry_paused`。
+- 测试使用不同端点隔离预算计数与同端点退避时间，避免把两类规则混为一谈。
+- Peer 恢复事件只重置该 Peer 已耗尽且未 ACK 的目标；已 ACK 目标必须保持 `acked`。
+- 恢复重置写入持久化冷却时间；冷却窗口内重复回调不得再次重置预算。
+- 这些测试验证 SQLite 状态与事务边界，不模拟真实网络恢复事件的识别准确性，也不证明设备切网后必然可达。
