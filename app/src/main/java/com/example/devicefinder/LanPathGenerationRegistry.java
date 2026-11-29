@@ -15,6 +15,9 @@ import java.util.Map;
  * component must bound the number of distinct identities it admits during one Service life.
  */
 public final class LanPathGenerationRegistry {
+    /** Hard bound for retained identities/tombstones during one Service Epoch. */
+    public static final int MAX_TRACKED_PATHS = 256;
+
     private final String serviceEpoch;
     private final Map<LanPathIdentity, Long> generations = new HashMap<>();
 
@@ -33,6 +36,7 @@ public final class LanPathGenerationRegistry {
         requireIdentity(identity);
         Long current = generations.get(identity);
         if (current == null) {
+            requireCapacityForNewIdentity();
             current = 1L;
             generations.put(identity, current);
         }
@@ -43,6 +47,7 @@ public final class LanPathGenerationRegistry {
     public synchronized LanPathVersion advance(LanPathIdentity identity) {
         requireIdentity(identity);
         Long current = generations.get(identity);
+        if (current == null) requireCapacityForNewIdentity();
         if (current != null && current.longValue() == Long.MAX_VALUE)
             throw new IllegalStateException("Path Generation exhausted for this Service Epoch");
         long next = current == null ? 1L : current + 1L;
@@ -68,6 +73,13 @@ public final class LanPathGenerationRegistry {
 
     public synchronized int trackedPathCount() {
         return generations.size();
+    }
+
+    private void requireCapacityForNewIdentity() {
+        if (generations.size() >= MAX_TRACKED_PATHS) {
+            throw new IllegalStateException(
+                    "Path Identity limit reached for this Service Epoch");
+        }
     }
 
     private static void requireIdentity(LanPathIdentity identity) {
