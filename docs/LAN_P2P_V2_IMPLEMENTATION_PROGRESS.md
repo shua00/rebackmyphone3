@@ -390,3 +390,6 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - `requestRescueListenerRestart()`、Pre-M 默认路由变化、Wi-Fi LAN Fingerprint 变化和重试触发统一由 `lanPathReconcileLock` 串行化；没有在持有 `rescueLock` 时取得 Path Gate。
 - Wi-Fi Snapshot 变化仍不推进 Path Generation；主 Listener 的具体资源 Owner 被撤销后，旧 Socket 在 Gate 外关闭。
 - 本批尚未完成主 Listener 所有启动/失败路径的最终复核，也尚未处理 Transfer 资源替换。
+
+
+- A4-4a3 首轮 CI（Push Run `46230288200`）的 5 项 Python 源码契约断言仍假设 Generation 递增和 Owner 撤销直接写在各个网络回调方法内。生产实现已集中到 `retireActivePrimaryListenerForRestart()`，并保证先释放 `rescueLock`、再取得 Path Write、再重新获取 `rescueLock` 做 Instance 比对。测试应检查统一 helper 的锁序和 Generation 推进，而不是要求旧的重复代码。

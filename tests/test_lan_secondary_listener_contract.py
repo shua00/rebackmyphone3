@@ -222,7 +222,12 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void requestRescueListenerRestart(",
             "private void refreshLanChatListenerPathPlan(",
         )
-        self.assertIn("revokeLanChatListenerLease(oldInstance)", restart)
+        self.assertIn("retireActivePrimaryListenerForRestart(true, null)", restart)
+        retirement = self._method(
+            "private DatagramSocket retireActivePrimaryListenerForRestart(",
+            "private void requestRescueListenerRestart(",
+        )
+        self.assertIn("revokeLanChatListenerResource(observed)", retirement)
         self.assertNotIn("retireLanChatPathVersion", restart)
 
         lifecycle = (ROOT / "app/src/main/java/com/example/devicefinder/LanPathLifecycle.java").read_text(encoding="utf-8")
