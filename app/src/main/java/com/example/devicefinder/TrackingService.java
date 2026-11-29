@@ -8299,7 +8299,7 @@ public class TrackingService extends Service implements LocationListener {
         if (socket == null || socket.isClosed()) return null;
         LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.getBySocket(socket);
         return lease == null ? null : LanChatDispatchContext.capture(lanChatListenerRuntime,
-                socket, lease.pathFingerprint, lease.generation);
+                socket, lease.pathFingerprint, lease.role, lease.generation);
     }
 
     private String lanChatPathFingerprintForSocket(DatagramSocket socket) {
@@ -8415,18 +8415,35 @@ public class TrackingService extends Service implements LocationListener {
                             }
                             if (helloIngressPath != null
                                     && (helloIngressContext == null || !helloIngressContext.isCurrent())) return;
-                            sendLanUdpPacket(helloIngressContext, response, "PEER_ACK_V2");
+                            // A broadcast ingress is receive-only. Resolve a fresh UNICAST
+                            // capability on the exact same path generation before any reply.
+                            LanChatDispatchContext replyContext = helloIngressContext;
+                            if (helloIngressContext != null
+                                    && helloIngressContext.role == LanChatListenerKey.Role.BROADCAST_INGRESS) {
+                                replyContext = LanChatDispatchContext.captureUnicastReplyContext(
+                                        lanChatListenerRuntime, helloIngressContext);
+                            }
+                            if (helloIngressPath != null && (replyContext == null
+                                    || !replyContext.isCurrent()
+                                    || !helloIngressContext.isCurrent())) {
+                                FileLogger.log(this, "CHAT", "peer.hello reply denied: same-path UNICAST lease unavailable path="
+                                        + helloIngressPath);
+                                return;
+                            }
+                            DatagramSocket replySocket = replyContext == null ? socket : replyContext.socket;
+                            sendLanUdpPacket(replyContext, response, "PEER_ACK_V2");
                             FileLogger.log(this, "CHAT", "P2P peer.ack TX peer=" + senderId
                                     + " target=" + peerAddress.getHostAddress() + ":" + sourcePort
-                                    + " path=" + (helloIngressPath == null ? "legacy" : helloIngressPath));
+                                    + " ingressRole=" + (helloIngressContext == null ? "legacy" : helloIngressContext.role)
+                                    + " replyPath=" + (replyContext == null ? "legacy" : replyContext.pathFingerprint));
                             // A normal beacon also challenges its sender once, allowing an
                             // existing sender to rediscover this device and resume its outbox.
                             // challenge_only prevents challenge ping-pong.
                             if (!challengeOnly) {
                                 boolean sameRoute = false;
-                                if (helloIngressPath != null && helloIngressGeneration >= 0L) {
+                                if (replyContext != null && helloIngressPath != null) {
                                     sameRoute = lanChatPathRegistry.findCurrentPeerRouteBinding(
-                                            senderId, helloIngressPath, socket, helloIngressGeneration,
+                                            senderId, helloIngressPath, replySocket, replyContext.listenerGeneration,
                                             new java.net.InetSocketAddress(peerAddress, sourcePort),
                                             android.os.SystemClock.elapsedRealtime()) != null;
                                 } else if (lanChatPathRegistry.unicastListenerCount() <= 1) {
@@ -8436,7 +8453,8 @@ public class TrackingService extends Service implements LocationListener {
                                             && verified.getAddress().equals(peerAddress)
                                             && verified.getPort() == sourcePort;
                                 }
-                                if (!sameRoute) sendDirectedPeerChallenge(helloIngressContext, socket, senderId, peerAddress, sourcePort);
+                                if (!sameRoute) sendDirectedPeerChallenge(replyContext, replySocket,
+                                        senderId, peerAddress, sourcePort);
                             }
                         } catch (Exception persistOrSendError) {
                             FileLogger.log(this, "CHAT", "⚠️ peer HELLO 未能持久化/应答: "
