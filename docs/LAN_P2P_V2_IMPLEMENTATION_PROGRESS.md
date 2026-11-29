@@ -1003,3 +1003,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 目前只实现“是否允许”的纯逻辑策略和测试，尚未创建 wildcard DatagramSocket，也未接入 TrackingService。
 - Android Network-backed 路径仍使用 Network.bindSocket 隔离，不经过 AP candidate wildcard policy。
 - 策略通过不代表真实 Socket 绑定/广播收包成功；仍需独立 bind API、入口 allowlist、路径来源验证和真机验收。
+
+
+### S3 第二步：AP wildcard ingress 独立绑定基础
+
+- 新增 `LanChatBroadcastIngressPolicy.acceptsSource()` 和 `allowsFrameType()`：来源必须在 candidate 精确子网内，入口协议当前只允许 `peer.hello`。
+- 新增 `LanSocketBinding.bindDatagramApBroadcastIngressSocket()`：仅当完整路径快照通过唯一子网策略后才 wildcard bind；策略拒绝时在 bind 前返回错误，不退化为普通 wildcard。
+- Java 测试验证：唯一子网实际 wildcard bind、重叠子网 bind 前拒绝、源 IP 过滤、协议类型 allowlist。
+- 该 API 目前没有接入 TrackingService，尚未创建运行中的 AP ingress Socket；下一步必须实现专用接收入口和通过同路径 UNICAST Lease 回复的流程，不能直接复用会从 ingress Context 发送的通用处理路径。
