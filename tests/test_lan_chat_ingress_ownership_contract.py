@@ -91,7 +91,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "                        ingressSocket, ingressGeneration,",
             ack,
         )
-        self.assertIn("lanChatPathRegistry.listenerCount() == 1", ack)
+        self.assertIn("lanChatPathRegistry.unicastListenerCount() == 1", ack)
         self.assertIn("allowLegacyEndpointFallback", ack)
 
         fragment = self._method(
@@ -100,7 +100,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         )
         self.assertIn("ingressContext.isCurrent()", fragment)
         self.assertIn("findCurrentPeerRouteBinding(senderId, ingressPath,", fragment)
-        self.assertIn("lanChatPathRegistry.listenerCount() == 1", fragment)
+        self.assertIn("lanChatPathRegistry.unicastListenerCount() == 1", fragment)
 
     def test_fragment_continuation_keeps_original_path_context_and_coalesces_per_lease(self):
         scheduler = self._method(
@@ -164,7 +164,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean tryLanChatFallbackDispatch(",
             "private void sendLanUdpPacket(",
         )
-        self.assertIn("lanChatListenerRuntime.listenerCount() <= 1", helper)
+        self.assertIn("lanChatListenerRuntime.unicastListenerCount() <= 1", helper)
         self.assertIn("LanAdaptiveRouteSelector.selectFallbackBindings(", helper)
         self.assertIn("LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES", helper)
         self.assertIn("LanChatDispatchContext.capture(", helper)
@@ -230,7 +230,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         )
         self.assertIn("findCurrentPeerRouteBinding(", hello)
         self.assertIn("helloIngressPath, socket, helloIngressGeneration", hello)
-        self.assertIn("lanChatPathRegistry.listenerCount() <= 1", hello)
+        self.assertIn("lanChatPathRegistry.unicastListenerCount() <= 1", hello)
 
     def test_peer_wide_sqlite_endpoint_is_challenge_candidate_not_payload_authorization(self):
         sender = self._method(
@@ -254,7 +254,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private void scheduleLanChatFragmentWindowAdvance(",
         )
         self.assertIn("store.hasFreshVerifiedPeerRoute(peerId", target_guard)
-        self.assertIn("lanChatListenerRuntime.listenerCount() != 1", target_guard)
+        self.assertIn("lanChatListenerRuntime.unicastListenerCount() != 1", target_guard)
         self.assertIn("LanChatCachedRoutePolicy.isEligible", target_guard)
         self.assertIn("DatagramSocket peerSocket = routeBinding == null ? socket : routeBinding.listener.socket", sender)
 
