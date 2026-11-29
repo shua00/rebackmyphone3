@@ -3,6 +3,7 @@ package com.example.devicefinder;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Serializes the final authorization check with a UDP dispatch and path/service retirement.
@@ -23,6 +24,7 @@ public final class LanDispatchGate {
     private final ReentrantReadWriteLock serviceLock = new ReentrantReadWriteLock(true);
     private final ConcurrentHashMap<LanPathIdentity, ReentrantReadWriteLock> pathLocks =
             new ConcurrentHashMap<>();
+    private final AtomicBoolean serviceClosed = new AtomicBoolean(false);
 
     public LanDispatchGate(String serviceEpoch) {
         if (serviceEpoch == null || serviceEpoch.trim().isEmpty())
@@ -49,7 +51,7 @@ public final class LanDispatchGate {
             Lock pathRead = pathLock(version.pathIdentity).readLock();
             pathRead.lock();
             try {
-                if (!serviceEpoch.equals(version.serviceEpoch)
+                if (serviceClosed.get() || !serviceEpoch.equals(version.serviceEpoch)
                         || !version.equals(owner.pathVersion())
                         || !owner.isActive()
                         || !lifecycle.isCurrent(version)) return false;
@@ -88,17 +90,20 @@ public final class LanDispatchGate {
      * Exclude all dispatches and path mutations before Service teardown begins.
      * Do not hold this gate while waiting for worker termination or doing blocking cleanup.
      */
-    public void withServiceWrite(Runnable publicationOrTeardown) {
-        if (publicationOrTeardown == null)
-            throw new IllegalArgumentException("Service mutation is required");
+    public void closeService(Runnable teardownPublication) {
+        if (teardownPublication == null)
+            throw new IllegalArgumentException("Service teardown is required");
         Lock serviceWrite = serviceLock.writeLock();
         serviceWrite.lock();
         try {
-            publicationOrTeardown.run();
+            serviceClosed.set(true);
+            teardownPublication.run();
         } finally {
             serviceWrite.unlock();
         }
     }
+
+    public boolean isServiceClosed() { return serviceClosed.get(); }
 
     public String serviceEpoch() { return serviceEpoch; }
 
