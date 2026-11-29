@@ -51,6 +51,8 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 9. 路径恢复后 Outbox 补发，ACK 后清队列。
 10. ACK 丢失时区分 dispatch、接收持久化、ACK 发送和发送端 ACK 接收，并验证接收端幂等。
 11. 不变量断言拒绝“未 dispatch 却已 ACK”和“已 dispatch、未 ACK、却不在 Outbox”等非法状态。
+12. 发送端 Node 重建后从独立仿真持久层恢复未 ACK Outbox，并可继续补发。
+13. 接收端 Node 重建后保留已持久化消息与 ACK 发送记录，重复投递不再次持久化。
 
 ## 不变量
 
@@ -61,6 +63,7 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 接收端 ACK 发送记录必须有对应的持久化记录。
 - 发送端 ACK 记录必须能在其他节点找到接收端持久化与 ACK 发送证据。
 - 接收端以消息 ID 幂等持久化，重复发送不能重复增加持久化记录。
+- Node 运行时对象替换后，持久状态必须从独立仿真存储重新装载；路由缓存和重复投递诊断集合不随重启保留。
 
 ## 重要边界
 
@@ -157,3 +160,11 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 扩展 ACK 丢失回归：第一次 UDP dispatch 后，接收端已持久化并发出 ACK，但 ACK 在网络中丢失，发送端 Outbox 保留；恢复后再次投递同一 message_id，接收端识别重复并再次 ACK，发送端清除 Outbox。
 - 断言同一 message_id 只产生一次 `message.persisted`、恰好记录一次 `message.duplicate`，最终 sender ACKed 且 Outbox 不再包含该消息。
 - 该场景验证的是协议层幂等状态模型，不等于真实 SQLite 崩溃恢复、事务原子性或 Android 数据库实现已经通过；这些仍需生产实现测试。
+
+### T2 补充：发送端/接收端运行时重建
+
+- 将 Outbox、发送端 ACK/dispatch 账本、接收端持久消息和 ACK 发送账本放入与 Node 对象分离的仿真持久状态容器。
+- `restart_node(peer_id)` 会创建新的 Node 实例，并从持久状态容器重新绑定这些账本；网络路径作为外部网络快照保留，路由缓存和重复投递诊断集合清空。
+- 发送端重启用例验证未 ACK 消息仍在 Outbox，恢复网络后能够补发并清队列。
+- 接收端重启用例验证已持久化消息仍可去重；发送端重试后接收端记录 duplicate，而 `message.persisted` 仍恰好一次。
+- 这是可替换 Node 实例的内存仿真持久层，不是磁盘文件、SQLite 或进程级 crash consistency 模拟；不能据此宣称真实数据库重启恢复已验证。
