@@ -2786,9 +2786,9 @@ public class TrackingService extends Service implements LocationListener {
      * Rebind the UDP listener whenever the actual Wi-Fi LAN path changes.
      */
     /**
-     * Explicit listener restarts are generation handoffs, not transport failures.
-     * Advancing the generation makes the old receive loop bypass exponential failure
-     * backoff and immediately hand off to a fresh socket. Close outside rescueLock:
+     * Explicit listener restarts advance the legacy Service-wide listener restart counter,
+     * not Path Generation. This lets the primary receive loop hand off immediately without
+     * changing the logical path incarnation. Close outside rescueLock:
      * DatagramSocket.close() must never hold the listener publication monitor.
      */
     private void requestRescueListenerRestart(String reason) {
@@ -3161,8 +3161,8 @@ public class TrackingService extends Service implements LocationListener {
             }
             final long socketGeneration;
             final DatagramSocket oldSocket;
-            // Publish the new epoch and snapshot its socket under the same monitor used
-            // when a listener publishes/clears its socket reference.
+            // Publish the new Service-wide listener restart counter and snapshot its socket
+            // under the same monitor used when a listener publishes/clears its socket reference.
             synchronized (rescueLock) {
                 String previous = wifiLanFingerprint;
                 wifiLanFingerprint = current;
