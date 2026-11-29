@@ -41,7 +41,7 @@ public final class LanTransferPathSet {
     public static LanTransferPathSet select(List<LanNetworkPath> androidNetworkPaths,
             List<LanNetworkPath> localCandidates, Set<String> excludedInterfaces)
             throws IOException {
-        Map<String, LanNetworkPath> selected = new LinkedHashMap<>();
+        Map<LanPathIdentity, LanNetworkPath> selected = new LinkedHashMap<>();
         Set<String> representedInterfaces = new HashSet<>();
         Set<String> representedAddresses = new HashSet<>();
 
@@ -49,10 +49,10 @@ public final class LanTransferPathSet {
             for (LanNetworkPath path : androidNetworkPaths) {
                 if (path == null) continue;
                 LanTransferPathSelector.select(path, Collections.<LanNetworkPath>emptyList());
-                String key = path.snapshotFingerprint();
+                LanPathIdentity key = path.identity();
                 LanNetworkPath previous = selected.put(key, path);
                 if (previous != null && !samePath(previous, path))
-                    throw new IOException("Conflicting Android LAN paths share one fingerprint");
+                    throw new IOException("Conflicting Android LAN snapshots share one path identity");
                 representedInterfaces.add(path.interfaceName);
                 representedAddresses.add(path.localAddress.getHostAddress());
             }
@@ -79,14 +79,20 @@ public final class LanTransferPathSet {
             throw new IOException("Multiple unrepresented LAN candidates; refusing ambiguous AP path");
         if (eligibleCandidates.size() == 1) {
             LanNetworkPath candidate = eligibleCandidates.get(0);
-            selected.put(candidate.diagnosticFingerprint(), candidate);
+            LanPathIdentity identity = candidate.identity();
+            LanNetworkPath previous = selected.put(identity, candidate);
+            if (previous != null && !samePath(previous, candidate))
+                throw new IOException("Conflicting local LAN snapshots share one path identity");
         }
         if (selected.isEmpty()) throw new IOException("No usable LAN paths");
         List<LanNetworkPath> ordered = new ArrayList<>(selected.values());
         // Network enumeration order is not stable across Android callbacks/reboots. A
         // deterministic fingerprint prevents needless listener churn on identical snapshots.
-        Collections.sort(ordered, (left, right) ->
-                left.diagnosticFingerprint().compareTo(right.diagnosticFingerprint()));
+        Collections.sort(ordered, (left, right) -> {
+            int identityOrder = left.identity().stableKey().compareTo(right.identity().stableKey());
+            return identityOrder != 0 ? identityOrder
+                    : left.snapshotFingerprint().compareTo(right.snapshotFingerprint());
+        });
         return new LanTransferPathSet(ordered);
     }
 
@@ -103,8 +109,21 @@ public final class LanTransferPathSet {
 
     public List<LanNetworkPath> paths() { return paths; }
     public int size() { return paths.size(); }
-    public String diagnosticFingerprint() { return fingerprint; }
+    /** Snapshot-set fingerprint; changes when any member path configuration changes. */
+    public String snapshotFingerprint() { return fingerprint; }
 
+    /** Compatibility alias for existing reconciliation code. */
+    @Deprecated
+    public String diagnosticFingerprint() { return snapshotFingerprint(); }
+
+    public boolean containsIdentity(LanPathIdentity identity) {
+        if (identity == null) return false;
+        for (LanNetworkPath path : paths)
+            if (identity.equals(path.identity())) return true;
+        return false;
+    }
+
+    /** Compatibility lookup for callers that still hold a snapshot fingerprint. */
     public boolean containsFingerprint(String value) {
         if (value == null) return false;
         for (LanNetworkPath path : paths)
