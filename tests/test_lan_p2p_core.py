@@ -4410,7 +4410,8 @@ class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
         self.assertIn("return false;", guard)
         target_guard = extract_java_method(source, "private boolean isCurrentLanChatTargetBinding(")
         self.assertIn("store.hasFreshVerifiedPeerRoute(peerId", target_guard)
-        self.assertIn("lanChatListenerRuntime.listenerCount() != 1", target_guard)
+        self.assertIn("lanChatListenerRuntime.unicastListenerCount() != 1", target_guard)
+        self.assertIn("lanChatPathRegistry.unicastListenerCount() != 1", target_guard)
         self.assertIn("LanChatCachedRoutePolicy.isEligible", target_guard)
 
     def test_ack_matches_attempted_endpoint_but_not_historical_route_candidate(self):
