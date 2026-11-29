@@ -85,3 +85,27 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - UI 按稳定 Peer ID 合并候选，但保留多 endpoint 的路径归属；
 - 配对 COMMIT 必须通过候选 endpoint 所属的 Network path 发送；
 - 首次发现与已验证路径复用分别度量，修复不得退化稳定单路径 O(1) 快路径。
+
+
+## S2：STA+AP 同路径多角色 Listener 生命周期
+
+### 角色模型
+
+- 一个逻辑路径由 `LanChatListenerKey(pathFingerprint, role)` 唯一标识 Listener 资源。
+- 当前角色：`UNICAST` 与 `BROADCAST_INGRESS`。
+- 同一路径不同角色可以同时注册，各自持有独立 Socket、Lease、receive-loop Instance。
+- 同一路径同角色替换时只替换该角色；旧 Lease/Instance 的 compare-and-remove 不得删除新实例，也不得影响另一角色。
+- 一个 DatagramSocket 仍只能归属一个 ListenerKey，禁止同一 Socket 被多个角色重复认领。
+- 旧单路径 API 默认映射到 `UNICAST`，保持既有调用兼容。
+- 逻辑路径退休必须同时撤销两个角色；Socket close 与线程 join 仍由调用方在锁外执行。
+
+### 生产 Java 对应验证
+
+- `LanChatPathRegistry` 的 Listener 索引改为 ListenerKey；路径路由绑定继续明确使用 UNICAST Listener，避免广播入口被误用为发送出口。
+- `LanChatListenerRuntime` 的 Lease、Socket ingress 索引和 receive-loop Instance 使用角色身份；Socket 到 Lease 仍为 O(1) IdentityHashMap 查询。
+- `LanChatDispatchContext` 捕获并校验精确 ListenerKey，旧 API 默认 UNICAST。
+- 生产 Java 测试覆盖同路径双角色并存、单角色替换、stale Lease close、单角色移除、路径级双角色退休，以及 DispatchContext 角色校验。
+
+### 边界
+
+本阶段只完成 Listener 身份与生命周期基础层，不创建 AP 第二个真实 UDP Socket，不改变广播收包行为，也不接入 TrackingService 的 AP 双 Socket 启动流程。下一步必须审查 TrackingService 的创建/停止/销毁调用点，确保路径退休和 Service Destroy 对双角色执行完整清理，再考虑 AP 双 Socket 实际接入。
