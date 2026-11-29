@@ -321,6 +321,41 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         )
         sim.assert_invariants()
 
+    def test_in_flight_ack_is_dropped_when_either_endpoint_path_retires(self):
+        cases = (
+            ("zte", "zte-sta", Path(
+                "zte-sta", "192.168.1.8", "192.168.1.0/24", "router2")),
+            ("note8", "note8-sta", Path(
+                "note8-sta", "192.168.1.71", "192.168.1.0/24", "router2")),
+        )
+        for retired_peer, retired_path, restored_path in cases:
+            with self.subTest(retired_peer=retired_peer):
+                sim = reference_three_phone_topology()
+                sim.ack_delay_ms = 500
+                self.assertTrue(sim.send(
+                    "note8", "zte", "ack-path-retirement")[0])
+                sender = sim.nodes["note8"]
+                self.assertEqual(len(sim.pending_acks), 1)
+
+                sim.detach_path(retired_peer, retired_path)
+                self.assertEqual(sim.pending_acks, [])
+                sim.advance_time(500)
+                self.assertNotIn("ack-path-retirement", sender.acked)
+                self.assertIn("ack-path-retirement", sender.outbox)
+                self.assertEqual(
+                    len([event for event in sim.events
+                         if event["event"] == "ack.dropped_path_retired"
+                         and event["id"] == "ack-path-retirement"]), 1)
+
+                sim.attach_path(retired_peer, restored_path)
+                self.assertEqual(
+                    sim.recover_outbox("note8", "zte"), 0)
+                self.assertEqual(len(sim.pending_acks), 1)
+                sim.advance_time(500)
+                self.assertIn("ack-path-retirement", sender.acked)
+                self.assertNotIn("ack-path-retirement", sender.outbox)
+                sim.assert_invariants()
+
     def test_invariant_rejects_ack_without_dispatch(self):
         sim = reference_three_phone_topology()
         sim.nodes["note8"].acked.add("impossible")
