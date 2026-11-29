@@ -2726,8 +2726,6 @@ public class TrackingService extends Service implements LocationListener {
     /** Revoke only this listener's exact lease; this does not change Path Generation. */
     private void revokeLanChatListenerLease(LanChatListenerInstance instance) {
         if (instance == null || instance.pathFingerprint == null) return;
-        LanChatListenerRuntime.Lease lease =
-                lanChatListenerRuntime.get(instance.pathFingerprint);
         // Revoke even if the registry entry was already removed by a competing teardown.
         if (instance.resourceOwner != null) instance.resourceOwner.revoke();
         LanChatListenerRuntime.Lease lease =

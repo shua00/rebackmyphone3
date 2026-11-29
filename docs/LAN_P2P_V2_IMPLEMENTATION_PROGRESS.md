@@ -45,7 +45,7 @@ B0-A establishes independent path lifecycle and atomic dispatch authorization. I
 | A3 | Independent `LanPathLifecycle`; Chat/Transfer path authority and resource ownership groundwork | Complete |
 | A4-0 | `LanDispatchGate` primitive and deterministic concurrency tests | Complete |
 | A4-1a | Give Chat Listener Instance, Runtime Lease and Registry Listener the same stable ResourceOwner | Complete; Push + PR CI passed (Runs `46225698407`, `46225701567`) |
-| A4-1b | Wire stable Chat owner creation/replacement/revocation into TrackingService | Not started |
+| A4-1b | Wire stable Chat owner creation/replacement/revocation into TrackingService | Implemented; CI pending |
 | A4-2 | Multi-path write transaction for complete Plan publication; Service Write teardown; lock-order proof | Not started |
 | A4-3 | Gate every production UDP send through Service + Path read authorization; no bypass paths | Not started |
 | A4-4 | Gate-aware path retirement/resource revocation; snapshot-only resource replacement semantics | Not started |
@@ -186,10 +186,11 @@ User asked whether TrackingService should become a dual/multi-core design. Decis
 A4-1a current test correction: the revoked Owner is correctly rejected by the `LanChatListenerInstance` constructor. The test must assert `IllegalArgumentException` at construction; do not weaken the production fail-closed check to satisfy the previous incorrect test expectation.
 
 
-## 10. Live handoff update (2026-11-29, after HEAD e5f9c6f)
+## 10. Live handoff update (2026-11-29, after HEAD 33ebcb9)
 
-- Live HEAD was rechecked as `e5f9c6f184a2ec3bc5054cbde887925a56005557`.
-- A4-1a is complete and CI-verified by Push Run `46225698407` and PR Run `46225701567`; both have all jobs successful.
-- A4-1b production wiring is the active batch: create one lifecycle-bound owner per concrete primary/secondary Chat Listener, pass the same reference into Instance -> Runtime Lease -> Registry Listener, and revoke it before lease/socket teardown. Legacy fallback listener instances without a valid PathVersion remain on compatibility constructors and do not fabricate a PathVersion.
-- Listener stop/restart/resource replacement must revoke only that listener's owner; Path Generation remains unchanged unless a complete valid Path Plan proves the logical path disappeared.
-- No UDP send migration or Dispatch Gate integration is included in A4-1b. Those remain blocked until both path mutation and send sides are gated in later A4 stages.
+- Live HEAD at the start of A4-1b was `e5f9c6f184a2ec3bc5054cbde887925a56005557`.
+- A4-1a is complete and CI-verified by Push Run `46225698407` and PR Run `46225701567`; all jobs passed.
+- A4-1b implementation was committed as `33ebcb9cbb2400872b521d3986ab76403dba174f`; a follow-up source review found and corrected a duplicate local declaration in `revokeLanChatListenerLease` before accepting the batch. The correction commit is the current handoff target.
+- A lifecycle-bound owner is created per concrete primary/secondary Chat Listener and the same reference is passed through Instance -> Runtime Lease -> Registry Listener. Listener stop revokes the owner before lease/socket teardown; exact owner identity is checked during secondary-current and remove operations.
+- Legacy fallback listener instances without a valid PathVersion remain on compatibility constructors and do not fabricate a PathVersion.
+- A4-1b does not migrate UDP sends or integrate Dispatch Gate. Those remain blocked until both path mutation and send sides are gated in later A4 stages.
