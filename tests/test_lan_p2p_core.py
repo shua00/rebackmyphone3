@@ -110,7 +110,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("new LanChatListenerRuntime(lanChatPathRegistry)", service)
         self.assertIn("lanChatListenerRuntime.register(", listener)
         self.assertIn("revokeLanChatListenerResource(listenerInstance)", listener)
-        self.assertIn("lanChatListenerRuntime.get(instance.pathFingerprint)", service)
+        self.assertIn("lanChatListenerRuntime.get(instance.pathFingerprint, instance.role)", service)
         self.assertIn("lanChatListenerRuntime.remove(lease)", service)
         self.assertIn("lanChatListenerRuntime.get(instance.pathFingerprint, instance.role)", service)
         self.assertIn("registry.registerListener(pathFingerprint, role, socket, generation)", runtime)
