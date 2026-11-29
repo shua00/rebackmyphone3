@@ -20,7 +20,7 @@ class LanTransferPathOwnerContractTest(unittest.TestCase):
         self.assertNotIn("ConcurrentHashMap<String, LanTransferDiscovery>", self.service)
 
     def test_each_transfer_resource_gets_an_independent_owner_for_shared_path_version(self):
-        self.assertIn("new LanPathResourceOwner(version)", self.service)
+        self.assertIn("new LanPathResourceOwner(version, lanPathLifecycle)", self.service)
         self.assertIn("LanPathResourceOwner owner)", self.service)
         self.assertIn("lanTransferTcpListeners.put(identity, listener)", self.service)
         self.assertIn("lanTransferPairingControlHosts.put(identity, host)", self.service)
