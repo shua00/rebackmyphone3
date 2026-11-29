@@ -57,8 +57,11 @@ public final class LanChatDispatchContext {
     /** Legacy leases remain ingress-compatible but cannot use versioned dispatch authorization. */
     public boolean dispatch(LanDispatchGate gate, LanPathLifecycle lifecycle,
             LanDispatchGate.DispatchAction action) throws Exception {
-        if (gate == null || lifecycle == null || action == null || pathVersion == null || resourceOwner == null)
-            return false;
+        // BROADCAST_INGRESS is receive-only. Replies and payload dispatch must resolve
+        // through an explicitly authorized UNICAST RouteBinding/Lease on the same path.
+        if (role != LanChatListenerKey.Role.UNICAST
+                || gate == null || lifecycle == null || action == null
+                || pathVersion == null || resourceOwner == null) return false;
         AtomicBoolean invoked = new AtomicBoolean(false);
         boolean authorized = gate.dispatch(pathVersion, resourceOwner, lifecycle, () -> {
             if (!runtime.isCurrent(lease)) return;
