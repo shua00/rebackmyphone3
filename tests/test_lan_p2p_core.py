@@ -3344,45 +3344,53 @@ class LanP2PCoreTests(unittest.TestCase):
                 mark_outgoing_attempt(self.db_path, "message-a", "peer-a",
                                       "192.168.1.20", 8888)
 
-    def test_chat_listener_uses_exact_address_binding_for_selected_wifi_network(self):
+    def test_chat_listener_uses_network_scoped_wildcard_receive_for_selected_wifi_network(self):
         root = Path(__file__).resolve().parents[1]
         source = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         binding = (root / "app/src/main/java/com/example/devicefinder/LanSocketBinding.java").read_text(encoding="utf-8")
-        method = extract_java_method(source, "private Network bindSocketToWifi(")
+        method = extract_java_method(source, "private Network bindSocketToPlannedWifi(")
         listener = extract_java_method(source, "private void startRescueListener()")
-        self.assertIn("LanSocketBinding.bindDatagramListenerSocket(selectedPath, socket, listenerPort)", method)
-        self.assertIn("socket, listenerPort", method)
+        self.assertIn("LanNetworkPath.Kind.ANDROID_NETWORK", method)
+        self.assertIn("cm.getNetworkCapabilities(plannedPath.network)", method)
+        self.assertIn("LanNetworkPath.isWifiLanNetwork(capabilities)", method)
+        self.assertIn("plannedPath.localAddress.equals(item.getAddress())", method)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(plannedPath, socket, listenerPort)", method)
+        self.assertIn("network.bindSocket(socket)", binding)
+        self.assertIn("socket.bind(new java.net.InetSocketAddress(port))", binding)
+        self.assertIn("!socket.getLocalAddress().isAnyLocalAddress()", binding)
         self.assertIn("socket.bind(new java.net.InetSocketAddress(path.localAddress, port))", binding)
-        self.assertIn("LanSocketBinding.bindDatagramListenerSocket(", listener)
-        self.assertIn("plannedPrimaryPath, rescueSocket, 8888", listener)
+        self.assertIn("bindSocketToPlannedWifi(", listener)
+        self.assertIn("rescueSocket, plannedPrimaryPath, 8888", listener)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(", listener)
         self.assertIn("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)", listener)
-        # Wildcard remains only for the legacy no-path compatibility case; a validated
-        # local AP candidate must be exact-address bound and can never reach this fallback.
+        # The wildcard is opened only after Network.bindSocket; unrepresented AP candidates
+        # retain exact-address binding and cannot consume another interface's traffic.
+        self.assertLess(binding.index("network.bindSocket(socket)"),
+                        binding.index("socket.bind(new java.net.InetSocketAddress(port))"))
         self.assertLess(listener.index("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)"),
                         listener.index("rescueSocket.bind(new InetSocketAddress(8888))"))
 
     def test_android_wifi_socket_binding_failure_does_not_fall_back_to_default_route(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
-        method = extract_java_method(source, "private Network bindSocketToWifi(")
+        method = extract_java_method(source, "private Network bindSocketToPlannedWifi(")
         selector = extract_java_method(source, "private Network selectWifiLanNetwork(")
         self.assertIn("throws java.io.IOException", method)
-        self.assertIn("selectWifiLanNetwork(cm)", method)
-        self.assertIn("LanNetworkPath.fromAndroidNetwork(selected", method)
-        self.assertIn("LanSocketBinding.bindDatagramListenerSocket(selectedPath, socket, listenerPort)", method)
-        self.assertLess(method.index("LanSocketBinding.bindDatagramListenerSocket(selectedPath, socket, listenerPort)"),
-                        method.index('FileLogger.logD("CHAT"'))
-        self.assertLess(method.index('FileLogger.logD("CHAT"'),
-                        method.index("return selected;"))
-        self.assertIn("return selected;", method)
+        self.assertIn("cm.getNetworkCapabilities(plannedPath.network)", method)
+        self.assertIn("LanNetworkPath.isWifiLanNetwork(capabilities)", method)
+        self.assertIn("cm.getLinkProperties(plannedPath.network)", method)
+        self.assertIn("plannedPath.interfaceName.equals(links.getInterfaceName())", method)
+        self.assertIn("plannedPath.localAddress.equals(item.getAddress())", method)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(plannedPath, socket, listenerPort)", method)
+        self.assertNotIn("selectWifiLanNetwork(", method)
+        self.assertNotIn("return null;", method)
         self.assertNotIn("lanChatBoundWifiNetwork =", method)
-        self.assertIn("Selected Wi-Fi network has incomplete link properties", method)
         listener_start = source.index("private void startRescueListener()")
         listener_end = source.index("private void parseResponse(", listener_start)
         listener = source[listener_start:listener_end]
-        self.assertIn("boundWifiNetwork = bindSocketToWifi(rescueSocket, 8888);", listener)
+        self.assertIn("boundWifiNetwork = bindSocketToPlannedWifi(", listener)
         self.assertIn("if (primaryIsLocalCandidate)", listener)
-        self.assertIn("LanSocketBinding.bindDatagramListenerSocket(", listener)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(", listener)
         self.assertIn("plannedPrimaryPath, rescueSocket, 8888", listener)
         self.assertIn("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)", listener)
         self.assertIn("rescueSocket.bind(new InetSocketAddress(8888))", listener)
@@ -3399,8 +3407,9 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("Multiple non-default Wi-Fi networks; defer ambiguous UDP socket binding", selector)
         self.assertLess(selector.index("for (Network network : cm.getAllNetworks())"),
                         selector.index("Network active = cm.getActiveNetwork()"))
-        self.assertLess(method.index("selectWifiLanNetwork(cm)"),
-                        method.index("LanSocketBinding.bindDatagramListenerSocket(selectedPath, socket, listenerPort)"))
+        self.assertIn("Network active = cm.getActiveNetwork()", selector)
+        self.assertIn("wifiNetworks.contains(active)", selector)
+        self.assertIn("wifiNetworks.size() == 1", selector)
 
     def test_outbox_queries_still_return_empty_for_a_valid_empty_ledger(self):
         from lan_p2p_core import ensure_outbox_retry_schema
@@ -4541,9 +4550,12 @@ class AndroidLanFixedTargetFastPathTests(unittest.TestCase):
         self.assertIn("new String[]{preparedBroadcastAddress}", internal)
         self.assertEqual(internal.count("getWifiBroadcastAddress()"), 1)
         # Fixed-recipient discovery still resolves its auxiliary broadcast address asynchronously.
-        self.assertIn("new String[]{getWifiBroadcastAddress()}", internal)
+        self.assertIn("String fallbackBroadcast = broadcasts.length > 0", internal)
+        self.assertIn("fallbackBroadcast == null", internal)
+        self.assertIn("? new String[0] : new String[]{fallbackBroadcast}", internal)
+        self.assertNotIn("new String[]{getWifiBroadcastAddress()}", internal)
         probe_queue = internal.index("lanChatProbeExecutor.execute(() ->")
-        async_lookup = internal.index("new String[]{getWifiBroadcastAddress()}", probe_queue)
+        async_lookup = internal.index("getWifiBroadcastAddress()", probe_queue)
         self.assertGreater(async_lookup, probe_queue)
         self.assertIn("for (String target : broadcasts)", internal)
         self.assertIn("preLockBroadcastLookupMs=", internal)

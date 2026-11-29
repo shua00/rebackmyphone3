@@ -33,12 +33,13 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("lanPathLifecycle.versionFor(path.identity())", reconcile)
         self.assertIn("startSecondaryLanChatListener(path, version)", reconcile)
 
-    def test_secondary_listener_binds_exact_address_and_uses_path_snapshot(self):
+    def test_secondary_listener_uses_network_scoped_broadcast_binding_and_path_snapshot(self):
         start = self._method(
             "private void startSecondaryLanChatListener(",
             "private boolean isSecondaryPathStillPlanned(",
         )
-        self.assertIn("LanSocketBinding.bindDatagramListenerSocket(path, socket, 8888)", start)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888)", start)
+        self.assertIn("isDatagramFromLanPath(path, packet)", start)
         self.assertIn("new LanPathResourceOwner(pathVersion, lanPathLifecycle)", start)
         self.assertIn("lanChatListenerRuntime.register(", start)
         self.assertIn("pathVersion, instance.resourceOwner)", start)
@@ -67,7 +68,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void parseResponse(",
         )
         self.assertIn("primaryIsLocalCandidate", start)
-        self.assertIn("LanSocketBinding.bindDatagramListenerSocket(", start)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(", start)
         self.assertIn("plannedPrimaryPath, rescueSocket, 8888", start)
         self.assertIn("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)", start)
         self.assertIn("needsLocalPrimaryListenerRebind(nextPlan)", self.source)

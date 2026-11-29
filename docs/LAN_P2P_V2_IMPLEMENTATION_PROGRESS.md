@@ -758,4 +758,5 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 - 新增 Robolectric Socket Binding 测试：Android Network 路径必须使用 Network 绑定后的 wildcard receive address；未表示的 AP 候选必须保留 exact local-address bind。
 - 新增 FileLogger 记录编码测试：两条事件产生两条真实物理行，事件正文中的换行不会拆成额外日志事件。
+- 更新既有 Python 静态契约测试：从要求 Chat 对 Android Wi-Fi 精确单播绑定，改为验证 Network-scoped wildcard 接收、AP 候选精确绑定、Path Snapshot 复用及空广播目标 fail-closed。
 - 本节记录的是本批次实施设计与测试范围；CI 结果和实际双 Android Chat 验收必须在执行后补记，不以代码提交或单机测试代替真机通过。
