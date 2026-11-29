@@ -28,12 +28,13 @@ public final class LanChatListenerRuntime {
         /** Same object reference held by the Instance and Registry Listener. */
         public final LanPathResourceOwner resourceOwner;
 
-        private Lease(String path, DatagramSocket socket, long generation,
+        private Lease(String path, DatagramSocket socket, long generation, long resourceLeaseId,
                 LanPathVersion pathVersion, LanPathResourceOwner resourceOwner,
                 LanChatPathRegistry.Listener registryListener) {
             this.pathFingerprint = path;
             this.socket = socket;
             this.generation = generation;
+            this.resourceLeaseId = resourceLeaseId;
             this.pathVersion = pathVersion;
             this.resourceOwner = resourceOwner;
             this.registryListener = registryListener;
@@ -46,6 +47,7 @@ public final class LanChatListenerRuntime {
 
     private final LanChatPathRegistry registry;
     private final Map<String, Lease> leases = new HashMap<>();
+    private long nextResourceLeaseId = 0L;
     // Socket identity is the receive/dispatch ingress key; lookup stays O(1) and never scans paths.
     private final Map<DatagramSocket, Lease> leasesBySocket = new IdentityHashMap<>();
     // Receive-loop owners are keyed independently from socket leases. This lets lifecycle
@@ -67,7 +69,7 @@ public final class LanChatListenerRuntime {
         ensureSocketAvailable(pathFingerprint, socket);
         LanChatPathRegistry.Listener registered =
                 registry.registerListener(pathFingerprint, socket, generation);
-        Lease lease = new Lease(pathFingerprint, socket, generation, null, null, registered);
+        Lease lease = new Lease(pathFingerprint, socket, generation, allocateResourceLeaseId(), null, null, registered);
         publishLease(lease);
         return lease;
     }
@@ -92,9 +94,16 @@ public final class LanChatListenerRuntime {
         LanChatPathRegistry.Listener registered =
                 registry.registerListener(pathFingerprint, socket, pathVersion, resourceOwner);
         Lease lease = new Lease(pathFingerprint, socket, pathVersion.pathGeneration,
-                pathVersion, resourceOwner, registered);
+                allocateResourceLeaseId(), pathVersion, resourceOwner, registered);
         publishLease(lease);
         return lease;
+    }
+
+    private long allocateResourceLeaseId() {
+        if (nextResourceLeaseId == Long.MAX_VALUE) {
+            throw new IllegalStateException("Chat resource Lease identity space exhausted");
+        }
+        return ++nextResourceLeaseId;
     }
 
     private void ensureSocketAvailable(String pathFingerprint, DatagramSocket socket) {

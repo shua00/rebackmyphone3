@@ -100,6 +100,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("ingressContext.isCurrent()", scheduler)
         self.assertIn("ingressContext.pathFingerprint", scheduler)
         self.assertIn("ingressContext.listenerGeneration", scheduler)
+        self.assertIn("ingressContext.lease.resourceLeaseId", scheduler)
         self.assertIn("advanceLanChatFragmentWindow(messageId, peerId, sourceAddress, sourcePort,", scheduler)
         self.assertIn("                                ingressContext);", scheduler)
 

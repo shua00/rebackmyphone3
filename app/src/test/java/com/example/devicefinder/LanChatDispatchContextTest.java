@@ -25,6 +25,7 @@ public class LanChatDispatchContextTest {
             LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "path-A", lease.generation);
             assertNotNull(context); assertSame(lease, context.lease); assertSame(owner, context.resourceOwner);
             assertSame(version, context.pathVersion); assertEquals("context-epoch-A", context.serviceEpoch);
+            assertTrue(context.lease.resourceLeaseId > 0L);
             assertTrue(context.isCurrent());
             assertNull(LanChatDispatchContext.capture(runtime, socket, "path-B", lease.generation));
             assertNull(LanChatDispatchContext.capture(runtime, socket, "path-A", lease.generation + 1L));

@@ -8508,7 +8508,7 @@ public class TrackingService extends Service implements LocationListener {
         if (serviceDestroyed || messageId == null || peerId == null || sourceAddress == null
                 || ingressContext == null || !ingressContext.isCurrent()) return;
         final String key = messageId + ":" + peerId + ":" + ingressContext.pathFingerprint
-                + ":" + ingressContext.listenerGeneration;
+                + ":" + ingressContext.listenerGeneration + ":" + ingressContext.lease.resourceLeaseId;
         if (!activeLanChatFragmentAdvances.add(key)) {
             pendingLanChatFragmentAdvances.add(key);
             return;

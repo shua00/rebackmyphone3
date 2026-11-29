@@ -23,6 +23,7 @@ public class LanChatListenerRuntimeTest {
             assertSame(newLease, runtime.getBySocket(newSocket));
             assertFalse(runtime.isCurrent(oldLease));
             assertTrue(runtime.isCurrent(newLease));
+            assertTrue(oldLease.resourceLeaseId != newLease.resourceLeaseId);
             assertFalse(runtime.remove(oldLease));
             assertSame(newLease, runtime.getBySocket(newSocket));
             assertTrue(runtime.remove(newLease));
