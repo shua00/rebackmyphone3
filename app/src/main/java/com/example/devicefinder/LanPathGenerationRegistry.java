@@ -72,6 +72,11 @@ public final class LanPathGenerationRegistry {
         return current != null && current.longValue() == version.pathGeneration;
     }
 
+    public synchronized boolean hasTrackedIdentity(LanPathIdentity identity) {
+        requireIdentity(identity);
+        return generations.containsKey(identity);
+    }
+
     public synchronized int trackedPathCount() {
         return generations.size();
     }

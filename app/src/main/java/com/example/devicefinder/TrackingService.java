@@ -192,9 +192,6 @@ public class TrackingService extends Service implements LocationListener {
     private volatile Network lanChatBoundWifiNetwork;
     // Event-driven immutable path plan; it creates no sockets, workers, timers, or probes.
     private volatile LanChatListenerPathPlan lanChatListenerPathPlan;
-    // Last complete plan is retained across transient/incomplete snapshots so only a later
-    // complete plan can prove that a previously known logical path disappeared.
-    private volatile LanChatListenerPathPlan lastValidLanChatListenerPathPlan;
     private AlarmManager alarmManager;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -417,9 +414,8 @@ public class TrackingService extends Service implements LocationListener {
     // Invalidates queued sends and listener startups whenever the Wi-Fi LAN path changes.
     private final java.util.concurrent.atomic.AtomicLong lanSocketGeneration =
             new java.util.concurrent.atomic.AtomicLong(0L);
-    // Path generations are independent within this existing Service Epoch.
-    private final LanPathGenerationRegistry lanPathGenerationRegistry =
-            new LanPathGenerationRegistry(serviceInstanceId);
+    // The independent lifecycle owns the complete path plan and all Path Generations.
+    private final LanPathLifecycle lanPathLifecycle = new LanPathLifecycle(serviceInstanceId);
     // 仅缓存经本机 challenge/response 验证的 LAN peer；网络变化时必须清空。
     private final java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> verifiedChatPeers =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -894,7 +890,6 @@ public class TrackingService extends Service implements LocationListener {
 
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 handleIconVisibility(true);
-                triggerRescueListener();
 
                 // SensorManager is kept on the main Looper; these calls are quick and
                 // are posted only after the worker has created the sensor references.
@@ -917,6 +912,8 @@ public class TrackingService extends Service implements LocationListener {
                         getSystemService(Context.CONNECTIVITY_SERVICE);
                 if (lanCm != null) refreshLanChatListenerPathPlan(lanCm, "service startup");
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                // Seed the Path Lifecycle before the first primary Listener acquires a version.
+                triggerRescueListener();
                 // Seed the independent file-transfer resources from the same initial LAN
                 // topology; later changes are reconciled by Network and hotspot events.
                 executeMaintenance("lan-transfer-startup-path-refresh",
@@ -2736,22 +2733,17 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** Retire one exact logical path incarnation, not an individual socket/listener restart. */
-    private void retireLanChatPathVersion(LanPathVersion expected) {
-        if (expected == null || !lanPathGenerationRegistry.isCurrent(expected)) return;
-        for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
-            if (instance != null && expected.equals(instance.pathVersion)) {
-                instance.requestStop();
-                revokeLanChatListenerLease(instance);
+    /** Revoke resource owners for versions retired by the independent path lifecycle. */
+    private void revokeRetiredLanPathOwners(java.util.List<LanPathVersion> retiredVersions) {
+        if (retiredVersions == null || retiredVersions.isEmpty()) return;
+        for (LanPathVersion retired : retiredVersions) {
+            for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
+                if (instance != null && retired.equals(instance.pathVersion)) {
+                    instance.requestStop();
+                    revokeLanChatListenerLease(instance);
+                }
             }
         }
-        lanPathGenerationRegistry.retire(expected.pathIdentity);
-    }
-
-    private void retireLanChatPathIdentity(LanPathIdentity identity) {
-        if (identity == null) return;
-        LanPathVersion current = lanPathGenerationRegistry.currentOrCreate(identity);
-        retireLanChatPathVersion(current);
     }
 
     private static boolean planContainsPathIdentity(LanChatListenerPathPlan plan,
@@ -2764,31 +2756,7 @@ public class TrackingService extends Service implements LocationListener {
         return false;
     }
 
-    /** Allocate one stable generation for every identity in a complete validated plan. */
-    private void ensurePathVersionsForPlan(LanChatListenerPathPlan plan) {
-        if (plan == null) return;
-        lanPathGenerationRegistry.currentOrCreate(plan.primary().identity());
-        for (LanNetworkPath path : plan.secondary()) {
-            if (path != null) lanPathGenerationRegistry.currentOrCreate(path.identity());
-        }
-    }
-
-    /** A valid new plan proves which previously known logical paths disappeared. */
-    private void retirePathsRemovedFromPlan(LanChatListenerPathPlan previous,
-            LanChatListenerPathPlan current) {
-        if (previous == null || current == null) return;
-        if (!planContainsPathIdentity(current, previous.primary().identity())) {
-            retireLanChatPathIdentity(previous.primary().identity());
-        }
-        for (LanNetworkPath oldPath : previous.secondary()) {
-            if (oldPath != null
-                    && !planContainsPathIdentity(current, oldPath.identity())) {
-                retireLanChatPathIdentity(oldPath.identity());
-            }
-        }
-    }
-
-    /**
+plan generation helpers    /**
      * Wi-Fi can carry local P2P even when cellular remains the default route.
      * Rebind the UDP listener whenever the actual Wi-Fi LAN path changes.
      */
@@ -2836,27 +2804,17 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
         try {
-            LanChatListenerPathPlan previousPlan = lastValidLanChatListenerPathPlan;
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
-            // Keep the path plan's primary identical to the Wi-Fi Network selected by
-            // the existing primary listener binder; other validated paths become secondary.
             Network preferredWifiNetwork = selectWifiLanNetwork(cm);
             LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
-            // Path Generation belongs to the logical path lifecycle, so every identity in a
-            // complete plan is registered even before its Listener resource is started.
-            ensurePathVersionsForPlan(plan);
+            LanPathLifecycle.Reconciliation lifecycleUpdate =
+                    lanPathLifecycle.reconcileCompletePlan(paths.paths());
+            revokeRetiredLanPathOwners(lifecycleUpdate.retiredVersions);
             LanChatListenerInstance activePrimary = activeLanChatListenerInstance;
             boolean activePrimaryPathMissing = activePrimary != null
                     && activePrimary.pathVersion != null
-                    && !planContainsPathIdentity(plan, activePrimary.pathVersion.pathIdentity);
-            retirePathsRemovedFromPlan(previousPlan, plan);
-            // A prior unavailable/incomplete plan is not proof of disappearance; use the
-            // exact active token only when this complete replacement plan excludes it.
-            if (activePrimaryPathMissing) {
-                retireLanChatPathVersion(activePrimary.pathVersion);
-            }
+                    && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
             lanChatListenerPathPlan = plan;
-            lastValidLanChatListenerPathPlan = plan;
             if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(plan)) {
                 requestRescueListenerRestart(activePrimaryPathMissing
                         ? "primary-path-identity-retired: " + reason
@@ -2864,7 +2822,8 @@ public class TrackingService extends Service implements LocationListener {
             }
             FileLogger.logD("CHAT", "LAN chat path plan refreshed reason=" + reason
                     + " listenerPaths=" + plan.listenerCount()
-                    + " secondaryCandidates=" + plan.secondary().size());
+                    + " secondaryCandidates=" + plan.secondary().size()
+                    + " pathRevision=" + lifecycleUpdate.current.revision());
             reconcileLanChatSecondaryListeners(plan);
         } catch (Exception unavailable) {
             // Do not retain stale AP/local-interface candidates after a topology change.
@@ -2926,7 +2885,8 @@ public class TrackingService extends Service implements LocationListener {
         for (LanNetworkPath path : desired.values()) {
             final LanPathVersion version;
             try {
-                version = lanPathGenerationRegistry.currentOrCreate(path.identity());
+                version = lanPathLifecycle.versionFor(path.identity());
+                if (version == null) continue;
             } catch (IllegalStateException exhausted) {
                 FileLogger.logD("CHAT", "Secondary path admission rejected by bounded generation registry: "
                         + path.interfaceName);
@@ -8749,7 +8709,7 @@ public class TrackingService extends Service implements LocationListener {
         final LanPathVersion listenerPathVersion;
         try {
             listenerPathVersion = plannedPrimaryPath == null ? null
-                    : lanPathGenerationRegistry.currentOrCreate(plannedPrimaryPath.identity());
+                    : lanPathLifecycle.versionFor(plannedPrimaryPath.identity());
         } catch (IllegalStateException exhausted) {
             FileLogger.log(this, "CHAT", "Primary path admission rejected by bounded generation registry");
             return;
