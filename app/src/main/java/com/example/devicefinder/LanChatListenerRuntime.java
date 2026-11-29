@@ -103,7 +103,7 @@ public final class LanChatListenerRuntime {
                 && lease.isSocketUsable()
                 && registry.getListener(lease.pathFingerprint) == lease.registryListener
                 && (lease.pathVersion == null
-                    || lease.pathVersion == lease.registryListener.pathVersion);
+                    || lease.pathVersion.equals(lease.registryListener.pathVersion));
     }
 
     public synchronized Lease get(String pathFingerprint) {
