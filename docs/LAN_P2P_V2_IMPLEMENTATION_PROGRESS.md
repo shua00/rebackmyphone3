@@ -1185,3 +1185,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 ### 提交
 
 - `09c3bb20`：补齐 Outbox 重试预算边界与恢复隔离测试。
+
+
+### CI 编译反馈与修正
+
+- 首轮 Android 单元测试编译在 `LanChatStorePersistenceTest` 报错：项目当前 JUnit 版本不提供 `assertNotEquals(String, String)` 重载。
+- 这是测试断言 API 兼容问题，不是生产逻辑或预算边界断言失败；改用当前项目已有的 `assertFalse("acked".equals(status))`，保留相同语义。
+- 修正提交：`43be147b`。等待该提交对应的完整 CI 重新验收，未通过前本批仍不算完成。
