@@ -86,8 +86,11 @@ public final class LanChatListenerRuntime {
      */
     public synchronized boolean remove(Lease expected) {
         if (expected == null || leases.get(expected.pathFingerprint) != expected) return false;
-        boolean removed = registry.removeListener(expected.pathFingerprint,
-                expected.socket, expected.generation);
+        boolean removed = expected.pathVersion == null
+                ? registry.removeListener(expected.pathFingerprint, expected.socket,
+                        expected.generation)
+                : registry.removeListener(expected.pathFingerprint, expected.socket,
+                        expected.pathVersion);
         // Another lifecycle event may already have invalidated this exact lease in the
         // underlying registry. Retire our local owner record either way; never retain a
         // dead lease merely because path invalidation won the race.
