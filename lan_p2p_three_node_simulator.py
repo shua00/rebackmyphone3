@@ -1,13 +1,13 @@
 """Deterministic three-node LAN P2P reference simulator.
 
-This is a scenario oracle for path identity, asymmetric reachability, discovery,
-route reuse/fallback, and durable Outbox recovery. It deliberately does not claim
-to emulate Android ConnectivityManager, OEM sockets, or real router forwarding.
+The model keeps broadcast discovery, directed unicast reachability, path identity,
+durable receiver persistence, ACK transmission, and sender ACK receipt separate.
+It is a scenario oracle, not an Android or physical-router emulator.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class Path:
 class Route:
     peer_id: str
     path_id: str
+    target_path_id: str
     endpoint_ip: str
     verified_at_ms: int
     expires_at_ms: int
@@ -34,18 +35,24 @@ class Node:
     paths: Dict[str, Path] = field(default_factory=dict)
     routes: Dict[Tuple[str, str], Route] = field(default_factory=dict)
     durable_messages: Set[str] = field(default_factory=set)
+    ack_sent: Set[str] = field(default_factory=set)
+    dispatched: Set[str] = field(default_factory=set)
     outbox: Set[str] = field(default_factory=set)
     acked: Set[str] = field(default_factory=set)
 
 
 class ThreeNodeLanSimulator:
-    """Logical-time simulator; every reachability direction is independently controlled."""
+    """Logical-time simulator with independently controlled directed links."""
 
     def __init__(self, lease_ms: int = 120_000) -> None:
+        if lease_ms <= 0:
+            raise ValueError("lease_ms must be positive")
         self.now_ms = 0
         self.lease_ms = lease_ms
         self.nodes: Dict[str, Node] = {}
+        # No implicit unicast reachability: each directed path pair is explicit.
         self.unicast: Dict[Tuple[str, str, str, str], bool] = {}
+        # Broadcast reachability is directional and independent from unicast.
         self.broadcast_blocked: Set[Tuple[str, str]] = set()
         self.dropped_acks: Set[Tuple[str, str]] = set()
         self.discovery_cost_ms = 1_200
@@ -53,21 +60,30 @@ class ThreeNodeLanSimulator:
         self.events: List[dict] = []
 
     def add_node(self, peer_id: str) -> Node:
-        node = self.nodes.setdefault(peer_id, Node(peer_id))
-        return node
+        if not peer_id:
+            raise ValueError("peer_id must not be empty")
+        return self.nodes.setdefault(peer_id, Node(peer_id))
 
     def attach_path(self, peer_id: str, path: Path) -> None:
+        if not path.identity or not path.ip or not path.subnet or not path.broadcast_domain:
+            raise ValueError("path identity, IP, subnet and broadcast domain are required")
         self.add_node(peer_id).paths[path.identity] = path
-        self.events.append({"at": self.now_ms, "event": "path.add", "peer": peer_id,
-                            "path": path.identity})
+        self.events.append({"at": self.now_ms, "event": "path.add",
+                            "peer": peer_id, "path": path.identity})
 
     def detach_path(self, peer_id: str, path_id: str) -> None:
         node = self.nodes[peer_id]
         node.paths.pop(path_id, None)
-        for key in [k for k in node.routes if k[1] == path_id]:
-            node.routes.pop(key, None)
-        self.events.append({"at": self.now_ms, "event": "path.remove", "peer": peer_id,
-                            "path": path_id})
+        # Retire routes using this path locally and routes targeting this exact
+        # path identity on every remote node (IP equality is not path identity).
+        for owner in self.nodes.values():
+            for key, route in list(owner.routes.items()):
+                if ((owner.peer_id == peer_id and route.path_id == path_id)
+                        or (route.peer_id == peer_id
+                            and route.target_path_id == path_id)):
+                    owner.routes.pop(key, None)
+        self.events.append({"at": self.now_ms, "event": "path.remove",
+                            "peer": peer_id, "path": path_id})
 
     def allow_unicast(self, source: str, source_path: str,
                       target: str, target_path: str, allowed: bool = True) -> None:
@@ -83,114 +99,160 @@ class ThreeNodeLanSimulator:
 
     def _can_unicast(self, source: str, source_path: str,
                      target: str, target_path: str) -> bool:
-        explicit = self.unicast.get((source, source_path, target, target_path))
-        if explicit is not None:
-            return explicit
-        a = self.nodes[source].paths[source_path]
-        b = self.nodes[target].paths[target_path]
-        return a.broadcast_domain == b.broadcast_domain
+        return self.unicast.get((source, source_path, target, target_path), False)
 
-    def _discover(self, source: str, target: str, target_path: Path) -> Optional[Route]:
+    def _can_discover(self, source_path: Path, target_path: Path) -> bool:
+        return (source_path.broadcast_enabled and target_path.broadcast_enabled
+                and source_path.broadcast_domain == target_path.broadcast_domain
+                and (source_path.broadcast_domain, target_path.broadcast_domain)
+                not in self.broadcast_blocked)
+
+    def _discover(self, source: str, target: str,
+                  target_path: Path) -> Optional[Route]:
         source_node = self.nodes[source]
         for source_path in source_node.paths.values():
-            if (source_path.broadcast_enabled
-                    and source_path.broadcast_domain == target_path.broadcast_domain
-                    and (source_path.broadcast_domain, target_path.broadcast_domain)
-                    not in self.broadcast_blocked
-                    and self._can_unicast(source, source_path.identity,
-                                          target, target_path.identity)):
-                self.now_ms += self.discovery_cost_ms
-                route = Route(target, source_path.identity, target_path.ip,
-                              self.now_ms, self.now_ms + self.lease_ms)
-                source_node.routes[(target, source_path.identity)] = route
-                self.events.append({"at": self.now_ms, "event": "route.verified",
-                                    "source": source, "target": target,
-                                    "path": source_path.identity})
-                return route
+            if not self._can_discover(source_path, target_path):
+                continue
+            self.now_ms += self.discovery_cost_ms
+            self.events.append({"at": self.now_ms, "event": "peer.discovered",
+                                "source": source, "target": target,
+                                "source_path": source_path.identity,
+                                "target_path": target_path.identity})
+            if not self._can_unicast(source, source_path.identity,
+                                     target, target_path.identity):
+                continue
+            route = Route(target, source_path.identity, target_path.identity,
+                          target_path.ip, self.now_ms, self.now_ms + self.lease_ms)
+            source_node.routes[(target, source_path.identity)] = route
+            self.events.append({"at": self.now_ms, "event": "route.verified",
+                                "source": source, "target": target,
+                                "path": source_path.identity,
+                                "target_path": target_path.identity})
+            return route
         return None
 
-    def send(self, source: str, target: str, message_id: str) -> Tuple[bool, int]:
+    def send(self, source: str, target: str,
+             message_id: str) -> Tuple[bool, int]:
+        if not message_id:
+            raise ValueError("message_id must not be empty")
         started = self.now_ms
         sender, receiver = self.nodes[source], self.nodes[target]
         if message_id in sender.acked:
             return True, 0
+        sender.outbox.add(message_id)
 
         candidates = sorted(
-            (r for (peer, _), r in sender.routes.items()
-             if peer == target and r.expires_at_ms > self.now_ms
-             and r.path_id in sender.paths),
-            key=lambda r: r.verified_at_ms, reverse=True)
+            (route for (peer, _), route in sender.routes.items()
+             if peer == target and route.expires_at_ms > self.now_ms
+             and route.path_id in sender.paths
+             and route.target_path_id in receiver.paths),
+            key=lambda route: route.verified_at_ms, reverse=True)
 
-        delivered = False
+        selected: Optional[Route] = None
         for route in candidates:
-            target_path = next((p for p in receiver.paths.values()
-                                if p.ip == route.endpoint_ip), None)
-            if target_path and self._can_unicast(source, route.path_id,
-                                                 target, target_path.identity):
+            if self._can_unicast(source, route.path_id,
+                                 target, route.target_path_id):
+                selected = route
                 self.now_ms += self.reuse_cost_ms
-                delivered = True
                 break
-            # A failed route is not silently treated as a successful UDP send.
             sender.routes.pop((target, route.path_id), None)
 
-        if not delivered:
+        if selected is None:
             for target_path in receiver.paths.values():
-                route = self._discover(source, target, target_path)
-                if route and self._can_unicast(source, route.path_id,
-                                               target, target_path.identity):
-                    delivered = True
+                selected = self._discover(source, target, target_path)
+                if selected is not None:
                     break
 
-        if not delivered:
-            sender.outbox.add(message_id)
+        if selected is None:
             self.events.append({"at": self.now_ms, "event": "outbox.pending",
-                                "source": source, "target": target, "id": message_id})
+                                "source": source, "target": target,
+                                "id": message_id})
             return False, self.now_ms - started
 
-        receiver.durable_messages.add(message_id)
+        # A successful UDP dispatch is distinct from durable persistence and ACK.
+        sender.dispatched.add(message_id)
+        receiver.durable_messages.add(message_id)  # set models receiver idempotency
+        receiver.ack_sent.add(message_id)
+        self.events.append({"at": self.now_ms, "event": "message.persisted",
+                            "source": source, "target": target, "id": message_id})
         if (source, target) not in self.dropped_acks:
             sender.acked.add(message_id)
             sender.outbox.discard(message_id)
             self.events.append({"at": self.now_ms, "event": "message.acked",
                                 "source": source, "target": target, "id": message_id})
         else:
-            sender.outbox.add(message_id)
+            self.events.append({"at": self.now_ms, "event": "ack.dropped",
+                                "source": source, "target": target, "id": message_id})
         return True, self.now_ms - started
 
     def recover_outbox(self, source: str, target: str) -> int:
-        sender, receiver = self.nodes[source], self.nodes[target]
+        sender = self.nodes[source]
         recovered = 0
         for message_id in sorted(tuple(sender.outbox)):
             if message_id in sender.acked:
                 sender.outbox.discard(message_id)
                 continue
-            delivered, _ = self.send(source, target, message_id)
-            if delivered and message_id in sender.acked:
+            dispatched, _ = self.send(source, target, message_id)
+            if dispatched and message_id in sender.acked:
                 recovered += 1
         return recovered
 
     def assert_invariants(self) -> None:
         for node in self.nodes.values():
-            for (peer, path_id), route in node.routes.items():
-                assert peer == route.peer_id
+            assert not (node.acked & node.outbox), (
+                "ACKed messages must not remain in the sender Outbox"
+            )
+            assert node.acked <= node.dispatched, (
+                "sender cannot record ACK before a successful dispatch"
+            )
+            assert node.dispatched <= (node.acked | node.outbox), (
+                "dispatched but unACKed messages must remain in Outbox"
+            )
+            assert node.ack_sent <= node.durable_messages, (
+                "receiver cannot send ACK before durable persistence"
+            )
+            for (peer_id, path_id), route in node.routes.items():
+                assert peer_id == route.peer_id
                 assert path_id == route.path_id
-                assert path_id in node.paths, "route survived retirement of its own path"
-            assert node.acked <= node.outbox.union(node.acked)
-        for source, node in self.nodes.items():
-            for message_id in node.acked:
-                assert any(message_id in peer.durable_messages
-                           for peer_id, peer in self.nodes.items() if peer_id != source), (
-                    "sender ACK ledger cannot outrun receiver durable persistence"
+                assert path_id in node.paths, (
+                    "route survived retirement of its source path"
                 )
+                assert peer_id in self.nodes
+                assert route.target_path_id in self.nodes[peer_id].paths, (
+                    "route survived retirement of its exact target path"
+                )
+        for source_id, sender in self.nodes.items():
+            for message_id in sender.acked:
+                assert any(
+                    message_id in receiver.durable_messages
+                    and message_id in receiver.ack_sent
+                    for receiver_id, receiver in self.nodes.items()
+                    if receiver_id != source_id
+                ), "sender ACK ledger cannot outrun receiver persistence/ACK"
 
 
 def reference_three_phone_topology() -> ThreeNodeLanSimulator:
     sim = ThreeNodeLanSimulator()
-    sim.add_node("zte")
-    sim.add_node("note8")
-    sim.add_node("r4x")
-    sim.attach_path("zte", Path("zte-sta", "192.168.1.8", "192.168.1.0/24", "router2"))
-    sim.attach_path("zte", Path("zte-ap", "192.168.210.67", "192.168.210.0/24", "zte-hotspot"))
-    sim.attach_path("note8", Path("note8-sta", "192.168.1.71", "192.168.1.0/24", "router2"))
-    sim.attach_path("r4x", Path("r4x-router2", "192.168.1.42", "192.168.1.0/24", "router2"))
+    for peer_id in ("zte", "note8", "r4x"):
+        sim.add_node(peer_id)
+    sim.attach_path("zte", Path(
+        "zte-sta", "192.168.1.8", "192.168.1.0/24", "router2"))
+    sim.attach_path("zte", Path(
+        "zte-ap", "192.168.210.67", "192.168.210.0/24", "zte-hotspot"))
+    sim.attach_path("note8", Path(
+        "note8-sta", "192.168.1.71", "192.168.1.0/24", "router2"))
+    sim.attach_path("r4x", Path(
+        "r4x-router2", "192.168.1.42", "192.168.1.0/24", "router2"))
+
+    # Explicit directed unicast matrix for the shared router2 segment.
+    shared = (
+        ("zte", "zte-sta", "note8", "note8-sta"),
+        ("note8", "note8-sta", "zte", "zte-sta"),
+        ("zte", "zte-sta", "r4x", "r4x-router2"),
+        ("r4x", "r4x-router2", "zte", "zte-sta"),
+        ("note8", "note8-sta", "r4x", "r4x-router2"),
+        ("r4x", "r4x-router2", "note8", "note8-sta"),
+    )
+    for source, source_path, target, target_path in shared:
+        sim.allow_unicast(source, source_path, target, target_path)
     return sim
