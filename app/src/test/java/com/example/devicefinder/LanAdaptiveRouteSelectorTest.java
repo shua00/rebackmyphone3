@@ -85,4 +85,15 @@ public class LanAdaptiveRouteSelectorTest {
             assertEquals(a, primary.route.pathFingerprint);
         } finally { sta.close(); ap.close(); }
     }
+    @Test public void ingressOnlyListenerDoesNotDisableSingleUnicastFastPath() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket unicast = socket(), broadcast = socket();
+        try {
+            registry.registerListener("one-logical-path", LanChatListenerKey.Role.UNICAST, unicast, 1L);
+            registry.registerListener("one-logical-path", LanChatListenerKey.Role.BROADCAST_INGRESS, broadcast, 2L);
+            assertEquals(2, registry.listenerCount());
+            assertEquals(1, registry.unicastListenerCount());
+        } finally { unicast.close(); broadcast.close(); }
+    }
+
 }
