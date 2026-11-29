@@ -32,11 +32,36 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
 
     def test_same_ip_subnet_does_not_imply_same_broadcast_domain(self):
         sim = ThreeNodeLanSimulator()
-        sim.attach_path("a", Path("a-wifi", "192.168.1.10", "192.168.1.0/24", "vlan-a"))
-        sim.attach_path("b", Path("b-wifi", "192.168.1.20", "192.168.1.0/24", "vlan-b"))
+        sim.attach_path("a", Path("a-wifi", "192.168.1.10",
+                                  "192.168.1.0/24", "vlan-a"))
+        sim.attach_path("b", Path("b-wifi", "192.168.1.20",
+                                  "192.168.1.0/24", "vlan-b"))
         delivered, _ = sim.send("a", "b", "isolated")
         self.assertFalse(delivered)
         self.assertIn("isolated", sim.nodes["a"].outbox)
+
+    def test_broadcast_discovery_does_not_imply_unicast_reachability(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        delivered, _ = sim.send("a", "b", "no-unicast")
+        self.assertFalse(delivered)
+        self.assertTrue(any(e["event"] == "peer.discovered" for e in sim.events))
+        self.assertFalse(any(e["event"] == "route.verified" for e in sim.events))
+
+    def test_unicast_reachability_does_not_imply_broadcast_discovery(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.block_broadcast("lan", "lan")
+        delivered, _ = sim.send("a", "b", "no-broadcast")
+        self.assertFalse(delivered)
+        self.assertIn("no-broadcast", sim.nodes["a"].outbox)
 
     def test_asymmetric_unicast_is_not_misreported_as_bidirectional(self):
         sim = reference_three_phone_topology()
@@ -45,6 +70,23 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         reverse, _ = sim.send("zte", "r4x", "reverse-ok")
         self.assertFalse(sent)
         self.assertTrue(reverse)
+        sim.assert_invariants()
+
+    def test_route_targets_exact_path_identity_not_just_ip(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-sta", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-ap", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-sta")
+        self.assertTrue(sim.send("a", "b", "path-bound")[0])
+        route = sim.nodes["a"].routes[("b", "a-wifi")]
+        self.assertEqual(route.target_path_id, "b-sta")
+        sim.detach_path("b", "b-sta")
+        self.assertNotIn(("b", "a-wifi"), sim.nodes["a"].routes)
+        sim.assert_invariants()
 
     def test_r4x_network_switch_retires_only_its_old_path(self):
         sim = reference_three_phone_topology()
@@ -70,17 +112,38 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertEqual(sim.recover_outbox("r4x", "zte"), 0)
         sim.assert_invariants()
 
-    def test_ack_loss_does_not_duplicate_receiver_persistence(self):
+    def test_ack_loss_separates_dispatch_persistence_ack_send_and_ack_receipt(self):
         sim = reference_three_phone_topology()
         sim.dropped_acks.add(("note8", "zte"))
-        self.assertTrue(sim.send("note8", "zte", "ack-lost")[0])
-        self.assertIn("ack-lost", sim.nodes["note8"].outbox)
-        self.assertEqual(len(sim.nodes["zte"].durable_messages), 1)
-        sim.dropped_acks.remove(("note8", "zte"))
-        sim.recover_outbox("note8", "zte")
-        self.assertEqual(len(sim.nodes["zte"].durable_messages), 1)
-        self.assertIn("ack-lost", sim.nodes["note8"].acked)
+        dispatched, _ = sim.send("note8", "zte", "ack-lost")
+        self.assertTrue(dispatched)  # UDP dispatch/delivery happened
+        sender = sim.nodes["note8"]
+        receiver = sim.nodes["zte"]
+        self.assertIn("ack-lost", sender.dispatched)
+        self.assertIn("ack-lost", receiver.durable_messages)
+        self.assertIn("ack-lost", receiver.ack_sent)
+        self.assertNotIn("ack-lost", sender.acked)
+        self.assertIn("ack-lost", sender.outbox)
         sim.assert_invariants()
+
+        sim.dropped_acks.remove(("note8", "zte"))
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 1)
+        self.assertEqual(len(receiver.durable_messages), 1)
+        self.assertIn("ack-lost", sender.acked)
+        self.assertNotIn("ack-lost", sender.outbox)
+        sim.assert_invariants()
+
+    def test_invariant_rejects_ack_without_dispatch(self):
+        sim = reference_three_phone_topology()
+        sim.nodes["note8"].acked.add("impossible")
+        with self.assertRaises(AssertionError):
+            sim.assert_invariants()
+
+    def test_invariant_rejects_unacked_dispatch_missing_from_outbox(self):
+        sim = reference_three_phone_topology()
+        sim.nodes["note8"].dispatched.add("lost-from-outbox")
+        with self.assertRaises(AssertionError):
+            sim.assert_invariants()
 
 
 if __name__ == "__main__":
