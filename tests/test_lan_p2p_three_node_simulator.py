@@ -4,6 +4,7 @@ from lan_p2p_three_node_simulator import (
     Path,
     ThreeNodeLanSimulator,
     reference_three_phone_topology,
+    has_unique_broadcast_ingress_subnet,
 )
 
 
@@ -144,6 +145,23 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.nodes["note8"].dispatched.add("lost-from-outbox")
         with self.assertRaises(AssertionError):
             sim.assert_invariants()
+
+    def test_ap_broadcast_ingress_requires_unique_non_overlapping_subnet(self):
+        ap = Path("zte-ap", "192.168.210.67", "192.168.210.0/24", "hotspot")
+        sta = Path("zte-sta", "192.168.1.8", "192.168.1.0/24", "router")
+        self.assertTrue(has_unique_broadcast_ingress_subnet(ap, [ap, sta]))
+
+    def test_ap_broadcast_ingress_rejects_same_and_overlapping_subnets(self):
+        ap = Path("zte-ap", "192.168.1.8", "192.168.1.0/24", "hotspot")
+        same = Path("zte-sta", "192.168.1.71", "192.168.1.0/24", "router")
+        overlap = Path("wide-sta", "192.168.1.1", "192.168.0.0/16", "router")
+        self.assertFalse(has_unique_broadcast_ingress_subnet(ap, [ap, same]))
+        self.assertFalse(has_unique_broadcast_ingress_subnet(ap, [ap, overlap]))
+
+    def test_ap_broadcast_ingress_fails_closed_on_invalid_snapshot(self):
+        ap = Path("zte-ap", "192.168.210.67", "invalid-cidr", "hotspot")
+        sta = Path("zte-sta", "192.168.1.8", "192.168.1.0/24", "router")
+        self.assertFalse(has_unique_broadcast_ingress_subnet(ap, [ap, sta]))
 
 
 if __name__ == "__main__":
