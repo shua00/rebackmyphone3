@@ -76,7 +76,7 @@ public class LanDispatchGateTest {
                 Collections.singletonList(path)).current.versionFor(path.identity());
         LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
         LanDispatchGate gate = new LanDispatchGate("epoch-A");
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch writerEntered = new CountDownLatch(1);
         CountDownLatch releaseWriter = new CountDownLatch(1);
         CountDownLatch dispatchEntered = new CountDownLatch(1);
@@ -113,6 +113,15 @@ public class LanDispatchGateTest {
         gate.closeService(() -> { });
         assertTrue(gate.isServiceClosed());
         assertFalse(gate.dispatch(version, owner, lifecycle, () -> fail("must not dispatch")));
+    }
+
+    @Test public void closedServiceRejectsLaterPathMutations() throws Exception {
+        LanNetworkPath path = path("wlan0", "192.168.50.2");
+        LanDispatchGate gate = new LanDispatchGate("epoch-A");
+        gate.closeService(() -> { });
+        AtomicBoolean mutated = new AtomicBoolean(false);
+        gate.withPathWrite(path.identity(), () -> mutated.set(true));
+        assertFalse("closed service must reject later path mutations", mutated.get());
     }
 
     @Test public void dispatchRejectsWrongEpochRetiredPathAndRevokedOwner() throws Exception {
