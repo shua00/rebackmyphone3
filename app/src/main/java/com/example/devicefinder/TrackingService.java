@@ -7902,8 +7902,8 @@ public class TrackingService extends Service implements LocationListener {
                             }
                         } catch (Exception e) {
                             boolean fallbackDispatched = false;
-                            if (routeBinding != null && peerData != null || routeBinding != null
-                                    && peerFragments != null && !peerFragments.isEmpty()) {
+                            if (routeBinding != null && (peerData != null
+                                    || peerFragments != null && !peerFragments.isEmpty())) {
                                 fallbackDispatched = tryLanChatFallbackDispatch(
                                         messageId, peerId, routeBinding, peerData, peerFragments, store);
                             }
