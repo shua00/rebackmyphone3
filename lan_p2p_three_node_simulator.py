@@ -36,7 +36,7 @@ def has_unique_broadcast_ingress_subnet(
         if other is None:
             return False
         if other.identity == candidate.identity:
-            if other != candidate:
+            if found_candidate or other != candidate:
                 return False
             found_candidate = True
             continue
