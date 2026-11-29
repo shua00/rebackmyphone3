@@ -486,7 +486,7 @@ public class TrackingService extends Service implements LocationListener {
                     synchronized (rescueLock) {
                         lanSocketGeneration.incrementAndGet();
                         LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
-                        retireLanChatPathVersion(oldInstance);
+                        revokeLanChatListenerLease(oldInstance);
                         if (oldInstance != null) oldInstance.requestStop();
                         oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
                     }
@@ -2796,7 +2796,7 @@ public class TrackingService extends Service implements LocationListener {
             generation = lanSocketGeneration.incrementAndGet();
             lanChatBoundWifiNetwork = null;
             LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
-            retireLanChatPathVersion(oldInstance);
+            revokeLanChatListenerLease(oldInstance);
             if (oldInstance != null) oldInstance.requestStop();
             oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
         }
@@ -2929,9 +2929,9 @@ public class TrackingService extends Service implements LocationListener {
         // Otherwise a concurrent reconciliation can install a replacement while the old
         // socket is still bound and lose the restart to an avoidable bind conflict.
         instance.requestStop();
-        // Invalidate this path before closing resources; a later reappearance gets
-        // the next generation without disturbing any other path.
-        retireLanChatPathVersion(instance);
+        // Revoke only the old socket lease. Path Generation is advanced separately
+        // when a complete path plan proves this logical identity has disappeared.
+        revokeLanChatListenerLease(instance);
         DatagramSocket socket = instance.socket();
         if (socket != null && !socket.isClosed()) {
             try { socket.close(); } catch (Exception ignored) { }
@@ -3035,20 +3035,16 @@ public class TrackingService extends Service implements LocationListener {
                 if (socket != null && !socket.isClosed()) {
                     try { socket.close(); } catch (Exception ignored) { }
                 }
-                // Retire while this exact instance still owns the path slot. Removing the
-                // owner first would let a concurrent reconciliation claim the same generation
-                // before this failed worker advances it.
-                LanPathVersion retryVersion = null;
-                if (!instance.isStopRequested() && !serviceDestroyed
+                // Listener failure replaces a socket resource, not the logical path.
+                // Keep Path Generation stable; exact socket/lease ownership invalidates old work.
+                boolean retry = !instance.isStopRequested() && !serviceDestroyed
                         && lanChatListenerRuntime.getInstance(fingerprint) == instance
-                        && lanPathGenerationRegistry.isCurrent(pathVersion)) {
-                    retryVersion = lanPathGenerationRegistry.retire(pathVersion.pathIdentity);
-                }
+                        && lanPathGenerationRegistry.isCurrent(pathVersion);
                 if (lease != null) lanChatListenerRuntime.remove(lease);
                 lanChatListenerRuntime.removeInstance(instance);
                 // Intentional topology handoff and Service teardown stay quiet.
-                if (retryVersion != null) {
-                    scheduleSecondaryLanChatListenerRetry(path, fingerprint, retryVersion);
+                if (retry) {
+                    scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion);
                 }
             }
         }, "LAN-UDP-Secondary-" + serviceInstanceId);
@@ -3170,7 +3166,7 @@ public class TrackingService extends Service implements LocationListener {
                 socketGeneration = lanSocketGeneration.incrementAndGet();
                 lanChatBoundWifiNetwork = null;
                 LanChatListenerInstance oldInstance = activeLanChatListenerInstance;
-                retireLanChatPathVersion(oldInstance);
+                revokeLanChatListenerLease(oldInstance);
                 if (oldInstance != null) oldInstance.requestStop();
                 oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
             }
@@ -9120,9 +9116,9 @@ public class TrackingService extends Service implements LocationListener {
                             && activeLanChatListenerInstance == listenerInstance
                             && listenerInstance.ownsThread(Thread.currentThread());
                     if (ownsListener) {
-                        // Only the exact active owner may retire its path generation. A stale
-                        // former worker must never invalidate a replacement on the same path.
-                        retireLanChatPathVersion(listenerInstance);
+                        // Revoke only this owner's lease; an ordinary listener restart does
+                        // not imply that the logical path incarnation has changed.
+                        revokeLanChatListenerLease(listenerInstance);
                         activeLanChatListenerInstance = null;
                         rescueListenerThread = null;
                         isListeningForRescue = false;
