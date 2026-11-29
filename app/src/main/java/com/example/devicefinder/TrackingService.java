@@ -9021,6 +9021,7 @@ public class TrackingService extends Service implements LocationListener {
                     rescueSocket.bind(new InetSocketAddress(8888));
                 }
                 rescueSocket.setSoTimeout(3000);
+                final DatagramSocket publishedSocket = rescueSocket;
                 final java.util.concurrent.atomic.AtomicBoolean socketPublished =
                         new java.util.concurrent.atomic.AtomicBoolean(false);
                 Runnable publishPrimarySocket = () -> {
@@ -9028,7 +9029,7 @@ public class TrackingService extends Service implements LocationListener {
                         if (serviceDestroyed || listenerInstance.isStopRequested()
                                 || listenerGeneration != lanSocketGeneration.get()
                                 || activeLanChatListenerInstance != listenerInstance
-                                || !listenerInstance.ownsSocket(rescueSocket)) return;
+                                || !listenerInstance.ownsSocket(publishedSocket)) return;
                         boolean validFingerprint = listenerPathFingerprint != null
                                 && !listenerPathFingerprint.isEmpty()
                                 && !"NO_WIFI".equals(listenerPathFingerprint)
@@ -9040,18 +9041,18 @@ public class TrackingService extends Service implements LocationListener {
                         if (validFingerprint) {
                             if (listenerPathVersion == null) {
                                 lanChatListenerRuntime.register(listenerPathFingerprint,
-                                        rescueSocket, listenerGeneration);
+                                        publishedSocket, listenerGeneration);
                             } else {
                                 lanChatListenerRuntime.register(listenerPathFingerprint,
-                                        rescueSocket, listenerPathVersion,
+                                        publishedSocket, listenerPathVersion,
                                         listenerInstance.resourceOwner);
                             }
-                            rescueSocketPathFingerprint = listenerPathFingerprint;
+                            publishedSocketPathFingerprint = listenerPathFingerprint;
                         } else {
-                            rescueSocketPathFingerprint = null;
+                            publishedSocketPathFingerprint = null;
                         }
                         lanChatBoundWifiNetwork = boundWifiNetwork;
-                        rescueSocketRef = rescueSocket;
+                        publishedSocketRef = publishedSocket;
                         socketPublished.set(true);
                     }
                 };
