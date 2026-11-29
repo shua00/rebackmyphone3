@@ -9014,10 +9014,6 @@ public class TrackingService extends Service implements LocationListener {
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
                 FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
             } finally {
-                // Unexpected receive-loop failure also ends this path incarnation. Network
-                // handoffs may already have retired it; compare-before-advance avoids double
-                // increments and leaves unrelated path generations untouched.
-                retireLanChatPathVersion(listenerInstance);
                 if (rescueSocket != null) {
                     // Use this receive loop's immutable path snapshot. A delayed old
                     // thread must never read/clear the replacement listener's path field.
@@ -9054,6 +9050,9 @@ public class TrackingService extends Service implements LocationListener {
                             && activeLanChatListenerInstance == listenerInstance
                             && listenerInstance.ownsThread(Thread.currentThread());
                     if (ownsListener) {
+                        // Only the exact active owner may retire its path generation. A stale
+                        // former worker must never invalidate a replacement on the same path.
+                        retireLanChatPathVersion(listenerInstance);
                         activeLanChatListenerInstance = null;
                         rescueListenerThread = null;
                         isListeningForRescue = false;
