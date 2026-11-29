@@ -557,4 +557,48 @@ public class LanChatPathRegistryTest {
         }
     }
 
+    @Test public void samePathCanOwnUnicastAndBroadcastIngressListenersIndependently() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        String path = "one-path-two-listener-roles";
+        DatagramSocket unicast = socket(), broadcast = socket();
+        try {
+            LanChatPathRegistry.Listener unicastListener = registry.registerListener(path,
+                    LanChatListenerKey.Role.UNICAST, unicast, 11L);
+            LanChatPathRegistry.Listener broadcastListener = registry.registerListener(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, broadcast, 12L);
+            assertEquals(2, registry.listenerCount());
+            assertSame(unicastListener, registry.getListener(path));
+            assertSame(broadcastListener,
+                    registry.getListener(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+            assertTrue(registry.removeListener(path, LanChatListenerKey.Role.UNICAST, unicast, 11L));
+            assertNull(registry.getListener(path));
+            assertSame(broadcastListener,
+                    registry.getListener(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+            assertEquals(1, registry.listenerCount());
+            registry.invalidatePath(path);
+            assertEquals(0, registry.listenerCount());
+        } finally { unicast.close(); broadcast.close(); }
+    }
+
+    @Test public void replacingOneListenerRoleDoesNotInvalidateTheOtherRole() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        String path = "role-local-replacement";
+        DatagramSocket oldBroadcast = socket(), newBroadcast = socket(), unicast = socket();
+        try {
+            LanChatPathRegistry.Listener stableUnicast = registry.registerListener(path,
+                    LanChatListenerKey.Role.UNICAST, unicast, 20L);
+            LanChatPathRegistry.Listener oldIngress = registry.registerListener(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldBroadcast, 21L);
+            LanChatPathRegistry.Listener newIngress = registry.registerListener(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, newBroadcast, 22L);
+            assertSame(stableUnicast, registry.getListener(path));
+            assertSame(newIngress, registry.getListener(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+            assertFalse(registry.removeListener(path, LanChatListenerKey.Role.BROADCAST_INGRESS,
+                    oldBroadcast, 21L));
+            assertSame(stableUnicast, registry.getListener(path));
+            assertEquals(2, registry.listenerCount());
+            assertNotSame(oldIngress, newIngress);
+        } finally { oldBroadcast.close(); newBroadcast.close(); unicast.close(); }
+    }
+
 }
