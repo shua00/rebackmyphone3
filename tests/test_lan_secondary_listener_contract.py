@@ -169,6 +169,23 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertLess(owner, revoke)
         self.assertNotIn("retireLanChatPathVersion(listenerInstance)", finally_block)
 
+    def test_single_listener_durable_route_fallback_uses_path_generation(self):
+        self.assertIn(
+            "cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null",
+            self.source,
+        )
+        self.assertIn(
+            "preferredChatPath, cachedPathGeneration, serviceInstanceId",
+            self.source,
+        )
+        target = self._method(
+            "private boolean isCurrentLanChatTargetBinding(",
+            "private void scheduleLanChatFragmentWindowAdvance(",
+        )
+        self.assertIn("lease.pathVersion.pathGeneration", target)
+        self.assertIn("pathFingerprint, pathGeneration, serviceInstanceId", target)
+        self.assertIn("isCurrentLanChatSocket(socket, generation)", target)
+
     def test_path_generation_changes_only_when_a_complete_plan_removes_identity(self):
         refresh = self._method(
             "private void refreshLanChatListenerPathPlan(",
