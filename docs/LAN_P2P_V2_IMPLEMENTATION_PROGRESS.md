@@ -795,3 +795,27 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - SQLite 持久化 endpoint 的 Chat payload 兼容发送路径受单 Listener、当前 Path Generation、同子网和持久化验证租约约束；不能将其直接认定为多路径跨 Socket 发送。多路径仍要求当前 Path-scoped RouteBinding。
 - 当前 ACK 观察窗口会在未确认时触发合并后的路由刷新计划；下一批需审查该刷新与 Outbox 退避、已验证路由保留之间的时序，并决定是否增加有界备用路径快速重试。
 - AP Chat 广播接收的 dual-socket 设计、生产发送失败后的备用路径接入、真实三机切网与恢复验收仍未完成。
+
+## 2026-11-29：Chat 多路径发送失败后的有界备用路径接管
+
+### 本批实施
+
+- 当前分支基线：`5646a74d61665373c69a72d7c08c0efa6fb5ee8e`。
+- 新增生产发送恢复：固定目标已有 Path-scoped RouteBinding、当前设备确实运行多个 Chat Listener，且主路径 UDP dispatch 抛出异常时，调用既有 `LanAdaptiveRouteSelector.selectFallbackBindings()`，最多选两个不同路径的已验证候选。
+- 每个备用 endpoint 都重新验证 Registry Binding、Listener Lease、PathVersion/Owner dispatch context；实际 UDP 仍经 `sendLanUdpPacket()` 和 `LanDispatchGate`，没有绕过路径授权。
+- 备用发送前再次调用 `LanChatStore.markAttempt()`，按不同 endpoint 受现有有限重试预算约束；发送成功后才调用 `recordSuccessfulSendEndpoint()`，因此 delayed ACK 仍只接受已成功发送的确切 endpoint。
+- 覆盖普通消息和分片消息；分片只按持久化 ACK bitmap 选择当前 8 片窗口，完成态继续使用最后一片 completion probe。
+- 单 Listener 普通网络快路径不枚举备用路径，不增加扫描、常驻线程或定时轮询。
+- 新增 Python 静态契约测试，确保生产调用链实际接入备用路径选择器、Lease 验证、发送闸门和持久化发送预算。
+
+### 适用范围与限制
+
+- 这是**主路径本地 UDP dispatch 失败**时的同轮备用路径接管。
+- UDP `send()` 返回成功但数据包在网络中静默丢失、最终 ACK 超时的情况，目前仍走 ACK grace + 有界 Outbox/route refresh；不能把本次修复表述成已实现 ACK 超时立即切换路径。
+- 当前 AP local candidate Listener 仍是 exact-address 单 Socket。不能简单增加同端口 wildcard Socket：`LanChatPathRegistry` 与 `LanChatListenerRuntime` 目前按 Path Fingerprint 各自只允许一个 Listener/Lease/Receive-loop Owner。AP 双 Socket 必须先扩展为同一物理 Path 下的多角色资源（unicast ingress 与 broadcast-only ingress），并保持角色独立 Lease、统一 PathVersion/Owner、socket 级 ingress context、来源子网过滤及重叠子网 fail-closed；本批没有冒险改成无隔离 wildcard。
+
+### 自动化验收
+
+- 新增测试：`test_primary_send_failure_uses_bounded_verified_fallback_bindings`。
+- CI Run：`46277266882`（实施提交 `5da8f6af7d0a53ba1281a81e46a70a2d27b9ed63`，执行中；最终结论待记录）。
+- CI 通过前不将本批标记为验收完成。
