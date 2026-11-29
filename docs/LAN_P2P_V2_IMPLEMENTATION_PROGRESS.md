@@ -951,3 +951,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 该批只完成角色身份、索引和生命周期基础层；尚未创建或启动 AP 第二个真实 Socket。
 - 还需审查 TrackingService 的所有按 PathFingerprint 取单 Listener、停止 Instance、Network callback 和 Service Destroy 清理路径；逐一确认应默认 UNICAST 还是按 ListenerKey 枚举全部角色。
 - 本批 CI 未完成前不宣布 S2 通过；即使 CI 全绿，也只证明当前自动化覆盖范围，不代表 AP 双 Socket 真机验收完成。
+
+
+### S2 交叉审查补充
+
+- 已将 `TrackingService` 中按 Instance 取 Lease 的清理/所有权检查改为 `get(pathFingerprint, instance.role)`，避免广播角色误取同路径 UNICAST Lease。
+- 旧主 Listener 与现有 secondary listener 调用仍使用默认 UNICAST 兼容入口；未来创建 AP broadcast ingress 时必须显式传入 `BROADCAST_INGRESS`。
+- Python 源码契约同步检查角色化 Runtime 注册、旧 UNICAST 兼容入口和 Service 按 Instance.role 精确取 Lease，避免只改生产接口而静态回归约束仍锁定旧签名。
