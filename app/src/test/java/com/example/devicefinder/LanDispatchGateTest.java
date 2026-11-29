@@ -276,4 +276,28 @@ public class LanDispatchGateTest {
         }
     }
 
+
+    @Test public void pathGateLockTableHasTheSameHardLimitAsPathLifecycle() throws Exception {
+        LanDispatchGate gate = new LanDispatchGate("epoch-A");
+        java.util.List<LanPathIdentity> identities = new java.util.ArrayList<>();
+        for (int i = 0; i < LanPathGenerationRegistry.MAX_TRACKED_PATHS; i++) {
+            identities.add(new LanPathIdentity(
+                    LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE, null, "if-" + i));
+        }
+        assertTrue(gate.withPathWrites(identities, () -> { }));
+        assertEquals(LanPathGenerationRegistry.MAX_TRACKED_PATHS,
+                gate.trackedPathLockCountForTest());
+
+        LanPathIdentity overflow = new LanPathIdentity(
+                LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE, null, "if-overflow");
+        try {
+            gate.withPathWrites(Collections.singletonList(overflow),
+                    () -> fail("mutation must not run after the path lock capacity is exhausted"));
+            fail("the gate must reject a 1025th distinct path identity");
+        } catch (IllegalStateException expected) {
+            assertEquals(LanPathGenerationRegistry.MAX_TRACKED_PATHS,
+                    gate.trackedPathLockCountForTest());
+        }
+    }
+
 }

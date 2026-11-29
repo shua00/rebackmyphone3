@@ -29,6 +29,8 @@ public final class LanDispatchGate {
     private final ReentrantReadWriteLock serviceLock = new ReentrantReadWriteLock(true);
     private final ConcurrentHashMap<LanPathIdentity, ReentrantReadWriteLock> pathLocks =
             new ConcurrentHashMap<>();
+    // Synchronizes only first-time lock creation; established-path dispatches avoid this monitor.
+    private final Object pathLockCreationLock = new Object();
     private final AtomicBoolean serviceClosed = new AtomicBoolean(false);
 
     public LanDispatchGate(String serviceEpoch) {
@@ -39,7 +41,36 @@ public final class LanDispatchGate {
 
     private ReentrantReadWriteLock pathLock(LanPathIdentity identity) {
         if (identity == null) throw new IllegalArgumentException("Path Identity is required");
-        return pathLocks.computeIfAbsent(identity, ignored -> new ReentrantReadWriteLock(true));
+        ReentrantReadWriteLock existing = pathLocks.get(identity);
+        if (existing != null) return existing;
+        synchronized (pathLockCreationLock) {
+            existing = pathLocks.get(identity);
+            if (existing != null) return existing;
+            if (pathLocks.size() >= LanPathGenerationRegistry.MAX_TRACKED_PATHS) {
+                throw new IllegalStateException("Path Gate identity limit reached for this Service Epoch");
+            }
+            ReentrantReadWriteLock created = new ReentrantReadWriteLock(true);
+            pathLocks.put(identity, created);
+            return created;
+        }
+    }
+
+    /** Create the complete lock set atomically before acquiring any Path Write lock. */
+    private void ensurePathLocks(List<LanPathIdentity> identities) {
+        synchronized (pathLockCreationLock) {
+            int missing = 0;
+            for (LanPathIdentity identity : identities) {
+                if (!pathLocks.containsKey(identity)) missing++;
+            }
+            if (pathLocks.size() + missing > LanPathGenerationRegistry.MAX_TRACKED_PATHS) {
+                throw new IllegalStateException("Path Gate identity limit reached for this Service Epoch");
+            }
+            for (LanPathIdentity identity : identities) {
+                if (!pathLocks.containsKey(identity)) {
+                    pathLocks.put(identity, new ReentrantReadWriteLock(true));
+                }
+            }
+        }
     }
 
     /**
@@ -55,6 +86,7 @@ public final class LanDispatchGate {
         Lock serviceRead = serviceLock.readLock();
         serviceRead.lock();
         try {
+            if (serviceClosed.get()) return false;
             Lock pathRead = pathLock(version.pathIdentity).readLock();
             pathRead.lock();
             try {
@@ -111,8 +143,9 @@ public final class LanDispatchGate {
         List<Lock> acquired = new ArrayList<>(ordered.size());
         try {
             if (serviceClosed.get()) return false;
+            ensurePathLocks(ordered);
             for (LanPathIdentity identity : ordered) {
-                Lock pathWrite = pathLock(identity).writeLock();
+                Lock pathWrite = pathLocks.get(identity).writeLock();
                 pathWrite.lock();
                 acquired.add(pathWrite);
             }

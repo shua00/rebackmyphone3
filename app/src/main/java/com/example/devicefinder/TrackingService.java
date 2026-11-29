@@ -2748,25 +2748,24 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void revokeRetiredLanPathOwnerTokens(java.util.List<LanPathVersion> retiredVersions) {
         if (retiredVersions == null || retiredVersions.isEmpty()) return;
-        for (LanPathVersion retired : retiredVersions) {
-            for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
-                if (instance != null && retired.equals(instance.pathVersion)) {
-                    instance.requestStop();
-                    revokeLanChatListenerLease(instance);
-                }
+        java.util.Set<LanPathVersion> retired = new java.util.HashSet<>(retiredVersions);
+        for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
+            if (instance != null && retired.contains(instance.pathVersion)) {
+                instance.requestStop();
+                revokeLanChatListenerLease(instance);
             }
-            for (LanTransferTcpListener listener : lanTransferTcpListeners.values()) {
-                if (listener != null && retired.equals(listener.pathVersion())
-                        && listener.pathOwner() != null) listener.pathOwner().revoke();
-            }
-            for (LanTransferPairingControlHost host : lanTransferPairingControlHosts.values()) {
-                if (host != null && retired.equals(host.pathVersion())
-                        && host.pathOwner() != null) host.pathOwner().revoke();
-            }
-            for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) {
-                if (discovery != null && retired.equals(discovery.pathVersion())
-                        && discovery.pathOwner() != null) discovery.pathOwner().revoke();
-            }
+        }
+        for (LanTransferTcpListener listener : lanTransferTcpListeners.values()) {
+            if (listener != null && retired.contains(listener.pathVersion())
+                    && listener.pathOwner() != null) listener.pathOwner().revoke();
+        }
+        for (LanTransferPairingControlHost host : lanTransferPairingControlHosts.values()) {
+            if (host != null && retired.contains(host.pathVersion())
+                    && host.pathOwner() != null) host.pathOwner().revoke();
+        }
+        for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) {
+            if (discovery != null && retired.contains(discovery.pathVersion())
+                    && discovery.pathOwner() != null) discovery.pathOwner().revoke();
         }
     }
 
@@ -2775,30 +2774,28 @@ public class TrackingService extends Service implements LocationListener {
         if (retiredVersions == null || retiredVersions.isEmpty()) return;
         java.util.List<LanTransferTcpListener> tcpToClose = new java.util.ArrayList<>();
         java.util.List<LanTransferPairingControlHost> pairingToClose = new java.util.ArrayList<>();
-        java.util.List<LanTransferDiscovery> discoveryToClose = new java.util.ArrayList<>();
+        java.util.Set<LanPathVersion> retired = new java.util.HashSet<>(retiredVersions);
         synchronized (lanTransferListenerLock) {
-            for (LanPathVersion retired : retiredVersions) {
-                for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> item
-                        : new java.util.ArrayList<>(lanTransferTcpListeners.entrySet())) {
-                    LanTransferTcpListener listener = item.getValue();
-                    if (listener != null && retired.equals(listener.pathVersion())
-                            && lanTransferTcpListeners.remove(item.getKey(), listener))
-                        tcpToClose.add(listener);
-                }
-                for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> item
-                        : new java.util.ArrayList<>(lanTransferPairingControlHosts.entrySet())) {
-                    LanTransferPairingControlHost host = item.getValue();
-                    if (host != null && retired.equals(host.pathVersion())
-                            && lanTransferPairingControlHosts.remove(item.getKey(), host))
-                        pairingToClose.add(host);
-                }
-                for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> item
-                        : new java.util.ArrayList<>(lanTransferDiscoveries.entrySet())) {
-                    LanTransferDiscovery discovery = item.getValue();
-                    if (discovery != null && retired.equals(discovery.pathVersion())
-                            && lanTransferDiscoveries.remove(item.getKey(), discovery))
-                        discoveryToClose.add(discovery);
-                }
+            for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> item
+                    : new java.util.ArrayList<>(lanTransferTcpListeners.entrySet())) {
+                LanTransferTcpListener listener = item.getValue();
+                if (listener != null && retired.contains(listener.pathVersion())
+                        && lanTransferTcpListeners.remove(item.getKey(), listener))
+                    tcpToClose.add(listener);
+            }
+            for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> item
+                    : new java.util.ArrayList<>(lanTransferPairingControlHosts.entrySet())) {
+                LanTransferPairingControlHost host = item.getValue();
+                if (host != null && retired.contains(host.pathVersion())
+                        && lanTransferPairingControlHosts.remove(item.getKey(), host))
+                    pairingToClose.add(host);
+            }
+            for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> item
+                    : new java.util.ArrayList<>(lanTransferDiscoveries.entrySet())) {
+                LanTransferDiscovery discovery = item.getValue();
+                if (discovery != null && retired.contains(discovery.pathVersion())
+                        && lanTransferDiscoveries.remove(item.getKey(), discovery))
+                    discoveryToClose.add(discovery);
             }
         }
         for (LanTransferTcpListener listener : tcpToClose) listener.close();
