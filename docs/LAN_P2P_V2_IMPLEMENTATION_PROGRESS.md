@@ -417,3 +417,6 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - `stopLanTransferTcpListener()`、`stopLanTransferPairingControlHost()`、`stopLanTransferDiscovery()` 已改为先取得相关 Identity 的 Path Write，在 Gate 内撤销 Owner 并从映射摘除；Gate 与 `lanTransferListenerLock` 释放后再关闭 Listener/Host/Discovery。
 - Service 销毁时，Service Write 已先撤销所有 Transfer Owner；`closeLanTransferResources()` 现在只在映射锁内摘除映射和取出 Store，再在锁外关闭 TCP、Pairing、Discovery 并等待 TCP Worker 排空后关闭 Store。
 - 本批尚未改造三个 Transfer Refresh 方法中的逐路径替换；它们仍有在 `lanTransferListenerLock` 内关闭/启动资源的旧逻辑，A4-4b0 不能标记完整。
+
+
+- A4-4b0 首轮 Push CI（Run `46230979055`）的两项 Python 契约测试仍要求旧的 `closeLanTransferPairingControlHostLocked()` / `closeLanTransferDiscoveryLocked()` 方法。新实现已删除这些“持映射锁物理关闭”的方法，改为 Gate 内撤销/摘除、Gate 外 close；测试正在改为验证这一新锁序。
