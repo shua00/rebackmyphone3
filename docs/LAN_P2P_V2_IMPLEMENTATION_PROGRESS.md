@@ -8,8 +8,8 @@
 
 - 仓库：`shua00/rebackmyphone3`
 - 分支：`feature/lan-p2p-v2-only`
-- 最近一次已通过完整 CI 的代码基线：`686262b256f21a877e6e004505b43123d23562a0`
-- 代码提交说明：`Fix retired discovery cleanup collection`
+- 最近一次已通过完整 CI 的代码基线：`a35b33d7e898f6d12d11efdc6837f6778cf7a822`
+- 代码提交说明：`Align Wi-Fi restart assertion with shared helper`
 - 本文档提交本身可能使分支 HEAD 再前进一步；恢复工作时仍须实时读取分支 HEAD。
 - A4-1b PR CI：Run `46226240982`，最终结论 `success`。Android Build APK、Python 验证、Windows Socket Binding、Android 变更检测全部成功。
 - A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
@@ -46,8 +46,10 @@ B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、
 | A4-1a | Chat Listener Instance、Runtime Lease、Registry Listener 共享稳定 ResourceOwner | 已完成；Push/PR CI 均通过 |
 | A4-1b | 在 TrackingService 中接入主/次 Chat Listener 的 Owner 创建、注册、替换和撤销 | 已完成；最终 HEAD 的 PR CI 全部通过 |
 | A4-2 | 完整路径计划的多路径写事务、Service Write 销毁门禁和锁序验证 | 已完成；多路径事务、生产 Path Plan、Service 销毁、硬上限均通过 Push/PR CI |
-| A4-3 | 所有生产 UDP 发送通过 Service + Path 读授权；证明不存在绕过入口 | 待实施 |
-| A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | 待实施 |
+| A4-3 | 所有生产 UDP 发送通过 Service + Path 读授权；证明不存在绕过入口 | 待实施；统一发送出口尚未接入生产 Gate |
+| A4-4 | 路径退休和资源撤销接入 Gate；明确 Snapshot-only 资源替换语义 | 分阶段实施：A4-4a Chat Listener 已完成；A4-4b Transfer 资源待实施 |
+| A4-4a | 主/次 Chat Listener 安装、重启、异常退出、停止和 Service 销毁的 Owner/Lease 撤销接入 Gate | 已完成；Push/PR CI 全部通过 |
+| A4-4b | Transfer TCP/Pairing/Discovery 资源替换、停止和 Snapshot-only 更新接入 Path Write | 待实施 |
 | A4-5 | Ingress、目标绑定、ACK、分片路径和兼容 API 回归审查 | 待实施 |
 | A5 | TrackingService 最小接线、兼容清理和 B0-A 总验收 | 待实施 |
 
@@ -88,12 +90,14 @@ LanChatListenerInstance
 
 - 完整多路径计划更新需要一个事务式 API，例如 `withPathWrites(identities, mutation)`。
 - 对 Identity 去重，并按 `LanPathIdentity.stableKey()` 排序后取得 Path Write，避免不同调用者采用不同锁序。
-- 固定锁序：Service Gate → 有序 Path Gate → 内存中的 Lifecycle/Owner 状态发布。
+- 固定锁序：外层协调锁 `lanPathReconcileLock`（如需）→ Service Gate → 按 Identity 稳定排序的 Path Gate → 主 Listener 状态锁 `rescueLock`（仅用于主 Listener 发布/摘除）→ Listener Runtime → Path Registry。Gate 回调不得反向获取 `lanPathReconcileLock`。
 - 所有相关 Path Write 持有期间，一次性发布完整生命周期状态并撤销受影响 Owner。
 - 逆序释放 Path Write；Socket close、线程 interrupt/join、Listener stop 和资源重建全部在 Gate 锁外执行。
 - Service 销毁必须取得 Service Write，在门内关闭 Gate 并发布失效状态，然后在锁外进行阻塞清理。
 - Gate 临界区不得执行 SQLite、JSON 编码、重试等待、文件操作、ACK 等待、Socket close、线程 join 或 worker shutdown。
-- 不得用 `rescueLock` 包住 UDP Dispatch。
+- 不得用 `rescueLock` 包住 UDP Dispatch。path-less legacy 发布可在没有 Path Gate 的情况下使用 `rescueLock`，但持有 `rescueLock` 时绝不能再获取 Path Gate。
+- Transfer 映射锁 `lanTransferListenerLock` 必须位于 Path Gate 之后；禁止先持有该锁再获取 Path Gate。A4-4b 必须先重构资源替换流程以遵守此顺序。
+- Socket close、ServerSocket close、线程 interrupt/join、Executor shutdown 和资源启动/bind 均在 Gate 与资源映射锁之外执行。
 - 仅 Snapshot 变化时保留 Path Generation；只撤销确实需要替换的具体资源 Owner，不得机械地撤销所有资源。
 - `LanPathLifecycle` 对单个 Service Epoch 跟踪的 Path Identity 数量有上限，因此 Gate 锁表也受同一上限约束；不增加周期清理定时器。
 
@@ -350,7 +354,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 最近一次已通过完整 CI 的代码基线：`686262b256f21a877e6e004505b43123d23562a0`。
 - A4-1a、A4-1b、A4-2a、A4-2b 均已完成代码实现和 CI 验证。
 - A4-2 最终 Push Run `46228714358`、PR Run `46228718674` 全部成功，包括 Android 单元测试和 Debug/Release 构建。
-- 下一步不是立即修改 `sendLanUdpPacket()`，而是按 §10.5 先实施 A4-4a 的 Chat Listener Owner 撤销接线，再实施 Transfer 资源两阶段替换，之后才启用 A4-3 发送 Gate。
+- 下一步不是立即修改 `sendLanUdpPacket()`，而是先实施 A4-4b 的 Transfer TCP/Pairing/Discovery 资源两阶段替换，确保 Owner 撤销与物理关闭分离并遵守锁序；之后再启用 A4-3 发送 Gate。
 - 当前尚未进行真机验收；CI 通过不能表述为双机互通、热点切换或异常恢复验收通过。
 
 
@@ -396,3 +400,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - A4-4a3 第二轮 Push CI（Run `46230377725`）只剩一项 Python 断言失败：测试要求 `lanChatBoundWifiNetwork = null` 直接出现在 `refreshWifiLanTransport()`，而实现已将其集中到 `retireActivePrimaryListenerForRestart()`。测试已改为验证 Wi-Fi 变化入口调用该 helper，并在 helper 内清除绑定 Network。
+
+
+## 12. A4-4a Chat Listener 生命周期门禁完成记录（2026-11-29）
+
+- A4-4a1 Secondary Listener：Instance 安装、Socket 附着、Runtime Lease/Registry Listener 注册、线程附着均在 Path Write 内；停止/异常退出先在 Path Write 撤销 Owner 并移除 Lease，Socket 关闭后才移除 Instance reservation。最终 PR Run `46229365124` 全部任务通过。
+- A4-4a2 Primary Listener：Instance 安装、Socket 附着、Runtime/Registry 注册及 Socket 发布在 Path Write 内；finally、线程附着/启动失败先撤销 Owner，再在 Gate 外关闭 Socket。接收循环在处理 P2P 或旧命令前复核 Stop 和 PathVersion。最终 PR Run `46230042684` 全部任务通过。
+- A4-4a3 网络变化入口：`requestRescueListenerRestart()`、Pre-M 默认路由变化、Wi-Fi LAN Fingerprint 变化和重试入口通过 `lanPathReconcileLock` 串行化；`retireActivePrimaryListenerForRestart()` 先释放 `rescueLock`，再取得 Path Write 撤销 Owner/Lease，最后重新取得 `rescueLock` 做 Instance 比对和 Service-wide Listener Generation 推进。最终 PR Run `46230452206` 全部任务通过。
+- Service 销毁路径在 Service Write 内撤销 Chat Owner 并移除 Runtime/Registry Lease；Socket 和线程物理清理在 Gate 外完成。
+- 以上是 CI 通过，不代表真机热点切换、Listener 异常恢复或双机互通验收通过。
+- A4-4a 后，Chat Listener 的 Owner 生命周期两侧已具备 Gate 保护；但 Chat UDP 实际发送出口仍未接入 Gate，因此 B0-A 仍未完成。

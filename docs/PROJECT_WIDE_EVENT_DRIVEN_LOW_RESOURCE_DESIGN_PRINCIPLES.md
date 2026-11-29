@@ -349,3 +349,17 @@ B0-A 必须满足：
 - 必要的英文技术术语首次出现时可采用“中文名称（English Term）”形式；后续优先使用统一中文名称，避免整段说明中英文混杂。
 - 引用外部文档或原始错误日志时保留必要原文，并在旁边补充中文解释；不得为了语言统一而改变协议标识、代码符号或日志证据。
 - 更新旧文档时应修正过期状态、错误交接点和相互矛盾的历史描述，不应只机械翻译文字。
+
+
+### 11.7 LAN P2P Path Gate 的锁序与资源替换约束
+
+B0-A 的 Gate 接线必须遵守明确、单向的锁序，避免把网络 I/O 或阻塞清理带入临界区：
+
+- 外层协调锁（如 `lanPathReconcileLock`）可以在 Service Gate 之前持有，用于串行化完整 Path Plan 和 Listener 重启；Gate 回调不得反向获取该协调锁。
+- 固定内层顺序为：Service Gate → 按 `LanPathIdentity.stableKey()` 排序的 Path Gate → 主 Listener 状态锁 `rescueLock`（仅用于主 Listener 状态发布/摘除）→ Listener Runtime → Path Registry。
+- path-less legacy Listener 没有 Path Identity；其兼容发布可以使用 `rescueLock`，但持有 `rescueLock` 时绝不能再取得 Path Gate。
+- Transfer 资源映射锁 `lanTransferListenerLock` 必须位于 Path Gate 之后。任何代码不得先持有该映射锁再请求 Path Gate。
+- Gate 内只做 Owner/Lease/Registry 状态校验、撤销、摘除和发布；Socket/ServerSocket bind/close、线程启动/interrupt/join、Executor shutdown、网络 I/O 和资源重建均在 Gate 外完成。
+- 资源替换采用两阶段发布：Path Write 内撤销旧 Owner 并摘除旧资源；Gate 外关闭旧资源并创建/启动候选资源；再次取得 Path Write，复核 Service Epoch、PathVersion 和 Identity 后发布新资源；发布失败则在 Gate 外关闭候选资源。
+- Snapshot-only 更新不推进 Path Generation。资源可以原位更新且内部状态不会出现混合快照时，保留原 Owner；必须重建具体 Socket/Listener 时，撤销旧 Owner 并为新资源创建新 Owner，但 PathVersion 保持不变。
+- Chat 发送门禁必须在 Path Read 内复核准确的 Lease/Owner/PathVersion，并完成单次 UDP send；不能仅凭 Socket 当前映射重新取得一个新 Lease 供旧异步任务使用。

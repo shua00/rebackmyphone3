@@ -2824,8 +2824,13 @@ public class TrackingService extends Service implements LocationListener {
 
     /** Service Write publication: invalidate every path-owned resource before teardown. */
     private void revokeAllLanPathResourceOwnersForService() {
+        // Service Write already excludes every in-flight Dispatch. Revoke each concrete
+        // Chat Owner and remove its Runtime/Registry Lease before physical socket teardown.
         for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
-            if (instance != null) instance.requestStop();
+            if (instance != null) {
+                instance.requestStop();
+                revokeLanChatListenerLease(instance);
+            }
         }
         for (LanTransferTcpListener listener : lanTransferTcpListeners.values()) {
             if (listener != null && listener.pathOwner() != null) listener.pathOwner().revoke();
