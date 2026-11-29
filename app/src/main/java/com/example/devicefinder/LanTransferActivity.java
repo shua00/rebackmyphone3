@@ -135,8 +135,8 @@ public final class LanTransferActivity extends Activity {
 
     private void showPairingDialog(String suggestedPeerId) {
         if (!TextUtils.isEmpty(suggestedPeerId)) {
-            LanTransferPeerDirectory.Candidate candidate = LanTransferPeerDirectory.findCurrent(
-                    this, suggestedPeerId, System.currentTimeMillis());
+            LanTransferPeerDirectory.Candidate candidate =
+                    findFreshCandidate(suggestedPeerId, null);
             if (candidate == null || !candidate.isPairingConnectable()) {
                 Toast.makeText(this, "设备发现记录已过期，请刷新设备列表", Toast.LENGTH_LONG).show();
                 refreshPeerList();
@@ -297,8 +297,8 @@ public final class LanTransferActivity extends Activity {
             Toast.makeText(this, "请先从在线设备列表选择接收设备", Toast.LENGTH_LONG).show();
             return;
         }
-        LanTransferPeerDirectory.Candidate fresh = LanTransferPeerDirectory.findCurrent(
-                getApplicationContext(), destination.peerId, System.currentTimeMillis());
+        LanTransferPeerDirectory.Candidate fresh =
+                findFreshCandidate(destination.peerId, destination.host);
         if (fresh == null || !fresh.isConnectable()) {
             status.setText("目标设备端点已过期或暂不可连接，请刷新设备列表后重试");
             refreshPeerList();
@@ -411,8 +411,8 @@ public final class LanTransferActivity extends Activity {
         try {
             io.execute(() -> {
                 try {
-                    LanTransferPeerDirectory.Candidate fresh = LanTransferPeerDirectory.findCurrent(
-                            getApplicationContext(), destination.peerId, System.currentTimeMillis());
+                    LanTransferPeerDirectory.Candidate fresh =
+                            findFreshCandidate(destination.peerId, destination.host);
                     if (fresh == null || !fresh.isConnectable())
                         throw new java.io.IOException("目标设备发现记录已过期");
                     LanTransferCredentials.Value credentials = LanTransferCredentials.load(getApplicationContext());
@@ -493,22 +493,52 @@ public final class LanTransferActivity extends Activity {
         }
     }
 
+    private LanTransferPeerDirectory.Candidate findFreshCandidate(
+            String peerId, String preferredHost) {
+        List<LanTransferPeerDirectory.Candidate> candidates =
+                LanTransferPeerDirectory.findCurrentAll(
+                        this, peerId, System.currentTimeMillis());
+        LanTransferPeerDirectory.Candidate best = null;
+        for (LanTransferPeerDirectory.Candidate candidate : candidates) {
+            if (!candidate.isConnectable()) continue;
+            if (!TextUtils.isEmpty(preferredHost) && preferredHost.equals(candidate.host))
+                return candidate;
+            if (best == null
+                    || (LanTransferPeerDirectory.SOURCE_FILE_DISCOVERY.equals(candidate.source)
+                        && !LanTransferPeerDirectory.SOURCE_FILE_DISCOVERY.equals(best.source))
+                    || (candidate.source.equals(best.source)
+                        && candidate.lastSeenAtMs > best.lastSeenAtMs)) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
     private List<LanTransferPeerDirectory.Candidate> loadStableCandidates() {
-        List<LanTransferPeerDirectory.Candidate> candidates = new ArrayList<>(
-                LanTransferPeerDirectory.loadCurrent(this, System.currentTimeMillis()));
+        List<LanTransferPeerDirectory.Candidate> endpoints = new ArrayList<>(
+                LanTransferPeerDirectory.loadCurrentAll(this, System.currentTimeMillis()));
+        // The UI presents one stable peer identity, while pairing/sending keeps the
+        // selected endpoint's Path Identity and can retry other fresh endpoints.
+        java.util.Map<String, LanTransferPeerDirectory.Candidate> byPeer =
+                new java.util.LinkedHashMap<>();
+        for (LanTransferPeerDirectory.Candidate candidate : endpoints) {
+            LanTransferPeerDirectory.Candidate old = byPeer.get(candidate.peerId);
+            if (old == null
+                    || (LanTransferPeerDirectory.SOURCE_FILE_DISCOVERY.equals(candidate.source)
+                        && !LanTransferPeerDirectory.SOURCE_FILE_DISCOVERY.equals(old.source))
+                    || (candidate.source.equals(old.source)
+                        && candidate.lastSeenAtMs > old.lastSeenAtMs)) {
+                byPeer.put(candidate.peerId, candidate);
+            }
+        }
+        List<LanTransferPeerDirectory.Candidate> candidates =
+                new ArrayList<>(byPeer.values());
         Collections.sort(candidates, (left, right) -> {
             String leftId = left.peerId == null ? "" : left.peerId;
             String rightId = right.peerId == null ? "" : right.peerId;
             int byId = leftId.compareToIgnoreCase(rightId);
             if (byId != 0) return byId;
-            int byExactId = leftId.compareTo(rightId);
-            if (byExactId != 0) return byExactId;
-            String leftHost = left.host == null ? "" : left.host;
-            String rightHost = right.host == null ? "" : right.host;
-            int byHost = leftHost.compareTo(rightHost);
-            if (byHost != 0) return byHost;
-            return String.valueOf(left.networkFingerprint).compareTo(
-                    String.valueOf(right.networkFingerprint));
+            return leftId.compareTo(rightId);
         });
         return candidates;
     }
