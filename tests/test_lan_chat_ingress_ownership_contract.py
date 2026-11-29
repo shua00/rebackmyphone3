@@ -128,7 +128,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
 
     def test_peer_challenge_nonce_is_bound_to_egress_listener_epoch(self):
         self.assertIn("pendingPeerChallengeIngress", self.source)
-        self.assertIn("registerPendingPeerChallengeIngress(nonce, context)", self.source)
+        self.assertIn("registerPendingPeerChallengeIngress(nonce, dispatchContext)", self.source)
         self.assertIn("registerPendingPeerChallengeIngress(nonce, socketDispatchContext)", self.source)
         self.assertEqual(
             self.source.count("pendingPeerChallenges.put("),
