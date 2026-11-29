@@ -83,6 +83,8 @@ class ThreeNodeLanSimulator:
         self.now_ms = 0
         self.lease_ms = lease_ms
         self.nodes: Dict[str, Node] = {}
+        # Explicit simulator persistence is separate from Node runtime objects.
+        self.persistence: Dict[str, Dict[str, Set[str]]] = {}
         # No implicit unicast reachability: each directed path pair is explicit.
         self.unicast: Dict[Tuple[str, str, str, str], bool] = {}
         # Broadcast reachability is directional and independent from unicast.
@@ -92,10 +94,43 @@ class ThreeNodeLanSimulator:
         self.reuse_cost_ms = 80
         self.events: List[dict] = []
 
+    def _load_persistent_state(self, node: Node) -> None:
+        state = self.persistence.setdefault(node.peer_id, {
+            "durable_messages": set(),
+            "ack_sent": set(),
+            "dispatched": set(),
+            "outbox": set(),
+            "acked": set(),
+        })
+        node.durable_messages = state["durable_messages"]
+        node.ack_sent = state["ack_sent"]
+        node.dispatched = state["dispatched"]
+        node.outbox = state["outbox"]
+        node.acked = state["acked"]
+
     def add_node(self, peer_id: str) -> Node:
         if not peer_id:
             raise ValueError("peer_id must not be empty")
-        return self.nodes.setdefault(peer_id, Node(peer_id))
+        node = self.nodes.get(peer_id)
+        if node is None:
+            node = Node(peer_id)
+            self._load_persistent_state(node)
+            self.nodes[peer_id] = node
+        return node
+
+    def restart_node(self, peer_id: str) -> Node:
+        """Replace runtime state while reloading durable ledgers.
+
+        Paths represent the external network snapshot and remain attached;
+        verified routes and duplicate-delivery diagnostics are runtime state.
+        """
+        old = self.nodes[peer_id]
+        restarted = Node(peer_id, paths=dict(old.paths))
+        self._load_persistent_state(restarted)
+        self.nodes[peer_id] = restarted
+        self.events.append({"at": self.now_ms, "event": "node.restart",
+                            "peer": peer_id})
+        return restarted
 
     def attach_path(self, peer_id: str, path: Path) -> None:
         if not path.identity or not path.ip or not path.subnet or not path.broadcast_domain:
