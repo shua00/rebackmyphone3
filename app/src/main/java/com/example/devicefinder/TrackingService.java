@@ -2742,6 +2742,28 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /**
+     * Revoke one concrete Chat listener under its Path Write Gate before socket teardown.
+     * A path-less legacy listener has no Path Identity; its Instance monitor is the local
+     * compatibility serialization point. If Service teardown already closed the Gate,
+     * Service Write has invalidated current owners and this method completes local cleanup.
+     */
+    private boolean revokeLanChatListenerResource(LanChatListenerInstance instance) {
+        if (instance == null) return false;
+        Runnable revoke = () -> {
+            instance.requestStop();
+            revokeLanChatListenerLease(instance);
+        };
+        if (instance.pathVersion == null) {
+            revoke.run();
+            return true;
+        }
+        boolean gated = lanDispatchGate.withPathWrites(
+                java.util.Collections.singletonList(instance.pathVersion.pathIdentity), revoke);
+        if (!gated) revoke.run();
+        return gated;
+    }
+
+    /**
      * Invalidate retired path owners while every affected Path Write Gate is held.
      * This method only changes in-memory authorization/registration state; it never closes
      * sockets, stops workers, joins threads or waits for transfer shutdown.
@@ -3010,32 +3032,20 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** Mark stale first, then retire its lease/socket/thread outside the runtime monitor. */
+    /** Revoke the exact secondary owner under Path Write, then release its port outside Gate. */
     private void stopSecondaryLanChatListener(LanChatListenerInstance instance) {
         if (instance == null || instance == activeLanChatListenerInstance) return;
-        // Keep the path instance claimed until its bound port is actually released.
-        // Otherwise a concurrent reconciliation can install a replacement while the old
-        // socket is still bound and lose the restart to an avoidable bind conflict.
-        instance.requestStop();
-        // Revoke only the old socket lease. Path Generation is advanced separately
-        // when a complete path plan proves this logical identity has disappeared.
-        revokeLanChatListenerLease(instance);
+        // Keep the Instance claimed until its bound port is actually released. Removing the
+        // Lease first makes all captured routes stale; retaining the Instance prevents a
+        // concurrent reconciliation from binding a replacement before close() completes.
+        revokeLanChatListenerResource(instance);
         DatagramSocket socket = instance.socket();
         if (socket != null && !socket.isClosed()) {
             try { socket.close(); } catch (Exception ignored) { }
         }
         Thread worker = instance.thread();
         if (worker != null && worker != Thread.currentThread()) worker.interrupt();
-        LanChatListenerRuntime.Lease lease =
-                lanChatListenerRuntime.get(instance.pathFingerprint);
-        if (lease != null && lease.socket == socket
-                && lease.generation == instance.generation
-                && lease.resourceOwner == instance.resourceOwner) {
-            lanChatListenerRuntime.remove(lease);
-        }
         lanChatListenerRuntime.removeInstance(instance);
-        // A topology-driven retirement resets this path's failure streak; if it becomes
-        // secondary again, the new role starts with a fresh bounded retry budget.
         secondaryListenerRetryAttempts.remove(instance.pathFingerprint);
     }
 
@@ -3074,7 +3084,18 @@ public class TrackingService extends Service implements LocationListener {
                 new LanPathResourceOwner(pathVersion, lanPathLifecycle);
         final LanChatListenerInstance instance =
                 new LanChatListenerInstance(fingerprint, pathVersion, resourceOwner);
-        if (!lanChatListenerRuntime.installInstance(instance)) {
+
+        // Publish the receive-loop reservation under the same Path Write used by retirement.
+        final java.util.concurrent.atomic.AtomicBoolean installed =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        boolean installGateOpen = lanDispatchGate.withPathWrites(
+                java.util.Collections.singletonList(path.identity()), () -> {
+                    if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
+                            && serviceInstanceId.equals(pathVersion.serviceEpoch)) {
+                        installed.set(lanChatListenerRuntime.installInstance(instance));
+                    }
+                });
+        if (!installGateOpen || !installed.get()) {
             instance.requestStop();
             return;
         }
@@ -3086,24 +3107,41 @@ public class TrackingService extends Service implements LocationListener {
                 if (serviceDestroyed || instance.isStopRequested()
                         || Thread.currentThread().isInterrupted()) return;
                 socket = new DatagramSocket(null);
-                if (!instance.attachSocket(socket)) {
+                final DatagramSocket candidateSocket = socket;
+                final java.util.concurrent.atomic.AtomicBoolean attached =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                boolean attachGateOpen = lanDispatchGate.withPathWrites(
+                        java.util.Collections.singletonList(path.identity()), () -> {
+                            if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
+                                    && lanChatListenerRuntime.getInstance(fingerprint) == instance) {
+                                attached.set(instance.attachSocket(candidateSocket));
+                            }
+                        });
+                if (!attachGateOpen || !attached.get()) {
                     throw new java.net.SocketException("Secondary listener no longer accepts socket");
                 }
+
                 // Exact local-address bind is mandatory. Never fall back to wildcard if an
                 // OEM candidate cannot be bound; primary STA listener remains unaffected.
                 LanSocketBinding.bindDatagramListenerSocket(path, socket, 8888);
-                // Block on receive; socket.close() is the event-driven stop signal. Do not
-                // add a periodic timeout wakeup to this secondary path.
-                synchronized (rescueLock) {
-                    if (serviceDestroyed || instance.isStopRequested()
-                            || !lanPathLifecycle.isCurrent(pathVersion)
-                            || lanChatListenerRuntime.getInstance(fingerprint) != instance
-                            || !isSecondaryPathStillPlanned(fingerprint)) {
-                        throw new java.net.SocketException("Secondary LAN path became stale during bind");
-                    }
-                    lease = lanChatListenerRuntime.register(
-                            fingerprint, socket, pathVersion, instance.resourceOwner);
+
+                // Runtime Lease + Registry Listener publication is atomic with path retirement.
+                final LanChatListenerRuntime.Lease[] registered =
+                        new LanChatListenerRuntime.Lease[1];
+                boolean registerGateOpen = lanDispatchGate.withPathWrites(
+                        java.util.Collections.singletonList(path.identity()), () -> {
+                            if (serviceDestroyed || instance.isStopRequested()
+                                    || !lanPathLifecycle.isCurrent(pathVersion)
+                                    || lanChatListenerRuntime.getInstance(fingerprint) != instance
+                                    || !isSecondaryPathStillPlanned(fingerprint)) return;
+                            registered[0] = lanChatListenerRuntime.register(
+                                    fingerprint, candidateSocket, pathVersion, instance.resourceOwner);
+                        });
+                if (!registerGateOpen || registered[0] == null) {
+                    throw new java.net.SocketException("Secondary LAN path became stale during bind");
                 }
+                lease = registered[0];
+
                 FileLogger.log(this, "CHAT", "Secondary LAN listener bound exact path="
                         + path.diagnosticFingerprint() + " port=8888");
                 sendSecondaryPathPeerHello(instance, socket, lease, path);
@@ -3114,11 +3152,8 @@ public class TrackingService extends Service implements LocationListener {
                     packet.setLength(buffer.length);
                     socket.receive(packet);
                     if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
-                    // Reset the failure streak only after the listener proves it can receive.
                     secondaryListenerRetryAttempts.remove(fingerprint);
                     long receivedAt = android.os.SystemClock.elapsedRealtime();
-                    // Secondary ingress is intentionally authenticated P2P only. Do not run
-                    // legacy FIND_ME_* commands twice when the same LAN broadcast reaches STA/AP.
                     handleLanRealtimePacket(socket, packet, receivedAt, fingerprint, generation);
                 }
             } catch (Exception failure) {
@@ -3127,46 +3162,47 @@ public class TrackingService extends Service implements LocationListener {
                             + fingerprint + " error=" + failure.getClass().getSimpleName());
                 }
             } finally {
-                // Decide recovery while the old owner is still identifiable, then revoke it
-                // before releasing the socket/lease. A replacement gets a distinct owner.
                 boolean retry = !instance.isStopRequested() && !serviceDestroyed
                         && lanChatListenerRuntime.getInstance(fingerprint) == instance
                         && lanPathLifecycle.isCurrent(pathVersion);
-                instance.requestStop();
-                // Release the bound UDP port before making this path eligible for replacement.
+                // Revoke Owner/Lease under Path Write. Keep the Instance reservation until
+                // after the bound socket is closed so a replacement cannot race the port.
+                revokeLanChatListenerResource(instance);
                 if (socket != null && !socket.isClosed()) {
                     try { socket.close(); } catch (Exception ignored) { }
                 }
-                // Listener failure replaces a socket resource, not the logical path.
-                // Keep Path Generation stable; exact socket/lease ownership invalidates old work.
-                if (lease != null) lanChatListenerRuntime.remove(lease);
                 lanChatListenerRuntime.removeInstance(instance);
-                // Intentional topology handoff and Service teardown stay quiet.
-                if (retry) {
-                    scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion);
-                }
+                if (retry) scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion);
             }
         }, "LAN-UDP-Secondary-" + serviceInstanceId);
-        if (!instance.attachThread(worker)) {
-            instance.requestStop();
+
+        final java.util.concurrent.atomic.AtomicBoolean threadAttached =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        boolean attachThreadGateOpen = lanDispatchGate.withPathWrites(
+                java.util.Collections.singletonList(path.identity()), () -> {
+                    if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
+                            && lanChatListenerRuntime.getInstance(fingerprint) == instance) {
+                        threadAttached.set(instance.attachThread(worker));
+                    }
+                });
+        if (!attachThreadGateOpen || !threadAttached.get()) {
+            revokeLanChatListenerResource(instance);
             lanChatListenerRuntime.removeInstance(instance);
             return;
         }
         if (serviceDestroyed || !lanPathLifecycle.isCurrent(pathVersion)
                 || lanChatListenerRuntime.getInstance(fingerprint) != instance) {
-            instance.requestStop();
+            revokeLanChatListenerResource(instance);
             lanChatListenerRuntime.removeInstance(instance);
             return;
         }
         try {
             worker.start();
         } catch (RuntimeException startFailure) {
-            instance.requestStop();
+            revokeLanChatListenerResource(instance);
             lanChatListenerRuntime.removeInstance(instance);
             FileLogger.log(this, "CHAT", "Secondary listener worker could not start path="
                     + fingerprint + " error=" + startFailure.getClass().getSimpleName());
-            // Thread.start() failure occurs before the Runnable enters its try/finally.
-            // Schedule the same bounded path-scoped recovery explicitly after releasing owner.
             scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion);
         }
     }

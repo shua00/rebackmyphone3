@@ -352,3 +352,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - A4-2 最终 Push Run `46228714358`、PR Run `46228718674` 全部成功，包括 Android 单元测试和 Debug/Release 构建。
 - 下一步不是立即修改 `sendLanUdpPacket()`，而是按 §10.5 先实施 A4-4a 的 Chat Listener Owner 撤销接线，再实施 Transfer 资源两阶段替换，之后才启用 A4-3 发送 Gate。
 - 当前尚未进行真机验收；CI 通过不能表述为双机互通、热点切换或异常恢复验收通过。
+
+
+### A4-4a：Secondary Chat Listener Owner 撤销接线（实施中）
+
+- 新增统一的 `revokeLanChatListenerResource()`：Path-scoped Instance 的 Owner 撤销和 Runtime Lease 移除通过对应 Path Write 完成；Gate 已因 Service 销毁关闭时，执行仅用于完成本地清理的回退分支。
+- Secondary Listener 的 Instance 安装、Socket 附着、Runtime Lease/Registry Listener 注册、线程附着均在对应 Path Write 下发布；Socket 创建、精确地址 bind、Socket close 和线程 interrupt 均在 Gate 外。
+- Secondary Listener 停止/异常退出时，先在 Path Write 内撤销 Owner 并移除 Lease；保留 Instance reservation，待 Socket 关闭后才移除 Instance，避免旧端口尚未释放就允许新 Listener 绑定。
+- 本批尚未覆盖 Primary Listener 的重启/异常退出/启动失败，也未覆盖 Transfer 资源替换；A4-4a 不能标记完成。
