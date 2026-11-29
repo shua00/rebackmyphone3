@@ -289,7 +289,7 @@ B0-A（Path Identity、Path Snapshot、Path Generation、Service Epoch、路径�
 
 B0-A 必须满足：
 
-- Path Lifecycle、Dispatch Gate 等核心组件不依赖 TrackingService；Service Epoch 由当前服务组合入口创建并显式注入，未来可由新的入口提供同等语义。
+- Path Lifecycle、Dispatch Gate 等核心组件不依赖 TrackingService；Service Epoch 由 TrackingService 在本次 Service 实例生命周期内创建并显式注入，内部组件只消费该 token，不另建并列的 Service 生命周期入口。
 - Android 网络发现、接口枚举和 Socket 绑定留在平台适配边界；路径核心只消费明确的路径身份、快照和生命周期事件。
 - Chat 与文件传输共享 LanPathIdentity/LanNetworkPath 的路径描述事实；Chat UDP Listener、文件传输 TCP Listener、Discovery、Pairing Control Host 仍分别拥有自己的资源生命周期、账本、凭据和重试策略，不共享彼此的 Listener Lease 或业务状态。
 - Path Lifecycle 是 Path Generation 的唯一权威；Route Registry 仍负责 Peer×Path 认证路由；各业务 Listener Runtime 仍负责各自 Listener/Socket/Lease 资源所有权，不将三者合并。
@@ -298,7 +298,7 @@ B0-A 必须满足：
 - 只有新的完整、有效路径计划明确证明某个 Path Identity 已消失时，才退休该路径代际；同一 Identity 后续重新出现时必须取得更高 Generation。临时/不完整快照不能作为路径消失证据，应保留最后一个完整计划用于后续比较。
 - Service Epoch 标识一次 Service 实例生命周期；旧的 Service-wide Listener restart counter 只能用于兼容调度，不能替代 Service Epoch 或 Path Generation。
 - 对现有 TrackingService 的改动以接线、旧状态迁移和必要兼容为限；不得新增另一套 Service 全局管理器或复制状态。
-- B0-A 完成后，未来 TrackingService 重构应能够替换集成入口并复用这些基础组件，不要求再次迁移或重写其内部状态机。
+- B0-A 完成后，未来 TrackingService 内部职责重构应能够复用这些基础组件；重构保留 TrackingService 核心 Service 入口，不要求再次迁移或重写这些组件的内部状态机。
 
 ### 11.4 核心 Service 定位必须长期保留
 
