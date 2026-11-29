@@ -412,7 +412,7 @@ public final class LanTransferActivity extends Activity {
             io.execute(() -> {
                 try {
                     LanTransferPeerDirectory.Candidate fresh =
-                            findFreshCandidate(destination.peerId, destination.host);
+                            findFreshCandidate(destination.peerId, destination.host, false);
                     if (fresh == null || !fresh.isConnectable())
                         throw new java.io.IOException("目标设备发现记录已过期");
                     LanTransferCredentials.Value credentials = LanTransferCredentials.load(getApplicationContext());
