@@ -348,10 +348,10 @@ public class TrackingService extends Service implements LocationListener {
     // File-transfer transport has its own durable ledger and lifecycle; it never shares chat Outbox.
     private volatile LanTransferStore lanTransferStore;
     private volatile LanTransferFilesystem lanTransferFilesystem;
-    // One independent data listener per verified LAN path fingerprint (STA/AP may coexist).
-    private final java.util.concurrent.ConcurrentHashMap<String, LanTransferTcpListener> lanTransferTcpListeners = new java.util.concurrent.ConcurrentHashMap<>();
-    // Each STA/AP path owns an independent pairing control server and provisional sessions.
-    private final java.util.concurrent.ConcurrentHashMap<String, LanTransferPairingControlHost>
+    // Resource maps are keyed by stable logical Path Identity, never dynamic Snapshot Fingerprint.
+    private final java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener>
+            lanTransferTcpListeners = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferPairingControlHost>
             lanTransferPairingControlHosts = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, LanTransferPairingInitiator>
             lanTransferPairingInitiators = new java.util.concurrent.ConcurrentHashMap<>();
@@ -365,8 +365,9 @@ public class TrackingService extends Service implements LocationListener {
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     private volatile String lanTransferCredentialsFingerprint;
-    // Discovery and file-data sockets are independently owned per STA/AP path.
-    private final java.util.concurrent.ConcurrentHashMap<String, LanTransferDiscovery> lanTransferDiscoveries = new java.util.concurrent.ConcurrentHashMap<>();
+    // Discovery receiver ownership is independent from TCP and Pairing Control ownership.
+    private final java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery>
+            lanTransferDiscoveries = new java.util.concurrent.ConcurrentHashMap<>();
     private final Object lanTransferListenerLock = new Object();
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -2735,7 +2736,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** Revoke resource owners for versions retired by the independent path lifecycle. */
+    /** Revoke each independent Chat/Transfer resource owner for retired path incarnations. */
     private void revokeRetiredLanPathOwners(java.util.List<LanPathVersion> retiredVersions) {
         if (retiredVersions == null || retiredVersions.isEmpty()) return;
         for (LanPathVersion retired : retiredVersions) {
@@ -2744,6 +2745,26 @@ public class TrackingService extends Service implements LocationListener {
                     instance.requestStop();
                     revokeLanChatListenerLease(instance);
                 }
+            }
+        }
+        synchronized (lanTransferListenerLock) {
+            for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> item
+                    : new java.util.ArrayList<>(lanTransferTcpListeners.entrySet())) {
+                LanTransferTcpListener listener = item.getValue();
+                if (listener != null && retired.equals(listener.pathVersion())
+                        && lanTransferTcpListeners.remove(item.getKey(), listener)) listener.close();
+            }
+            for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> item
+                    : new java.util.ArrayList<>(lanTransferPairingControlHosts.entrySet())) {
+                LanTransferPairingControlHost host = item.getValue();
+                if (host != null && retired.equals(host.pathVersion())
+                        && lanTransferPairingControlHosts.remove(item.getKey(), host)) host.close();
+            }
+            for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> item
+                    : new java.util.ArrayList<>(lanTransferDiscoveries.entrySet())) {
+                LanTransferDiscovery discovery = item.getValue();
+                if (discovery != null && retired.equals(discovery.pathVersion())
+                        && lanTransferDiscoveries.remove(item.getKey(), discovery)) discovery.close();
             }
         }
     }
@@ -3131,11 +3152,11 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void refreshWifiLanTransport(String reason) {
-        // File transfer has a separate TCP listener and is disabled until AndroidKeyStore
-        // credentials plus an explicit peer allow-list have been provisioned.
-        refreshLanTransferTcpListener(reason);
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            // Publish the shared path lifecycle before independent Transfer resources consume it.
+            refreshLanChatListenerPathPlan(cm, reason);
+            refreshLanTransferTcpListener(reason);
             String current = buildWifiLanFingerprint(cm);
             // A transient ConnectivityManager/API failure is not evidence that the LAN
             // changed. Preserve the last known-good fingerprint and verified routes;
@@ -3159,9 +3180,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (oldInstance != null) oldInstance.requestStop();
                 oldSocket = oldInstance != null ? oldInstance.socket() : rescueSocketRef;
             }
-            // This is an event-driven topology reconciliation, not a periodic scan.
-            // Stable single-path packet/send fast paths never invoke interface enumeration.
-            refreshLanChatListenerPathPlan(cm, reason);
+            // The path plan was already reconciled before the Transfer runtimes consumed it.
             FileLogger.log(this, "NETWORK", "Wi-Fi LAN socket generation advanced generation="
                     + socketGeneration + " reason=" + reason);
             invalidateVerifiedChatPeers("Wi-Fi LAN path changed: " + reason);
@@ -3186,9 +3205,13 @@ public class TrackingService extends Service implements LocationListener {
     /** User-triggered refresh; discovery hints never create or modify trust. */
     private void refreshLanTransferDiscoveryNow() {
         if (serviceDestroyed || !LanTransferFeature.isEnabled(this)) return;
-        refreshLanTransferDiscovery("user requested device refresh");
-        for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.announceNow();
-        sendBroadcast(new Intent("ACTION_LAN_TRANSFER_PEERS_UPDATED").setPackage(getPackageName()));
+        synchronized (lanPathReconcileLock) {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            refreshLanChatListenerPathPlan(cm, "user requested device refresh");
+            refreshLanTransferDiscovery("user requested device refresh");
+            for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.announceNow();
+            sendBroadcast(new Intent("ACTION_LAN_TRANSFER_PEERS_UPDATED").setPackage(getPackageName()));
+        }
     }
 
     private void publishPendingLanPairingSessions() {
@@ -3659,6 +3682,7 @@ public class TrackingService extends Service implements LocationListener {
      * Credentials remain encrypted by AndroidKeyStore with an explicit peer allow-list.
      */
     private void refreshLanTransferTcpListener(String reason) {
+        synchronized (lanPathReconcileLock) {
         logLocalLanInterfaceCandidates(reason);
         refreshLanTransferPairingControlHost(reason);
         refreshLanTransferDiscovery(reason);
@@ -3693,41 +3717,48 @@ public class TrackingService extends Service implements LocationListener {
             String credentialFingerprint = transferCredentialsFingerprint(credentials);
             synchronized (lanTransferListenerLock) {
                 if (serviceDestroyed) return;
-                java.util.Set<String> desired = new java.util.HashSet<>();
+                java.util.Set<LanPathIdentity> desired = new java.util.HashSet<>();
                 for (LanNetworkPath path : paths.paths()) {
-                    String fingerprint = path.diagnosticFingerprint();
-                    desired.add(fingerprint);
-                    LanTransferTcpListener existing = lanTransferTcpListeners.get(fingerprint);
-                    if (existing != null && existing.isRunning()
-                            && credentialFingerprint.equals(lanTransferCredentialsFingerprint)) continue;
+                    LanPathIdentity identity = path.identity();
+                    LanPathVersion version = lanPathLifecycle.versionFor(identity);
+                    if (version == null) continue;
+                    desired.add(identity);
+                    LanTransferTcpListener existing = lanTransferTcpListeners.get(identity);
+                    boolean credentialsUnchanged =
+                            credentialFingerprint.equals(lanTransferCredentialsFingerprint);
+                    boolean sameBoundAddress = existing != null
+                            && path.localAddress.equals(existing.getBoundAddress());
+                    if (existing != null && existing.isRunning() && credentialsUnchanged
+                            && sameBoundAddress && version.equals(existing.pathVersion())) continue;
                     if (existing != null) {
-                        lanTransferTcpListeners.remove(fingerprint, existing);
+                        lanTransferTcpListeners.remove(identity, existing);
                         existing.close();
                     }
                     if (lanTransferStore == null) lanTransferStore = new LanTransferStore(this);
                     if (lanTransferFilesystem == null)
                         lanTransferFilesystem = new LanTransferFilesystem(this, lanTransferStore);
+                    LanPathResourceOwner owner = new LanPathResourceOwner(version);
                     LanTransferTcpListener listener = new LanTransferTcpListener(this,
                             lanTransferStore, lanTransferFilesystem, getUniqueDeviceId(),
                             credentials::secretFor, credentials.trustedPeerIds::contains,
                             (stage, failure) -> FileLogger.log(this, "LAN_TRANSFER",
-                                    "TCP listener path=" + fingerprint + " stage=" + stage
-                                            + " error=" + failure.getClass().getSimpleName()));
+                                    "TCP listener path=" + identity.stableKey() + " stage=" + stage
+                                            + " error=" + failure.getClass().getSimpleName()), owner);
                     try {
                         listener.start(path, path.localAddress, LanTransferTcpListener.DEFAULT_PORT);
-                        lanTransferTcpListeners.put(fingerprint, listener);
+                        lanTransferTcpListeners.put(identity, listener);
                         FileLogger.log(this, "LAN_TRANSFER", "TCP listener active path="
                                 + path.interfaceName + " address=" + path.localAddress.getHostAddress()
-                                + " reason=" + reason);
+                                + " reason=" + reason + " pathGeneration=" + version.pathGeneration);
                     } catch (Exception pathFailure) {
                         listener.close();
                         FileLogger.log(this, "LAN_TRANSFER", "TCP path unavailable interface="
                                 + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
                     }
                 }
-                for (String oldFingerprint : new java.util.HashSet<>(lanTransferTcpListeners.keySet())) {
-                    if (!desired.contains(oldFingerprint)) {
-                        LanTransferTcpListener old = lanTransferTcpListeners.remove(oldFingerprint);
+                for (LanPathIdentity oldIdentity : new java.util.HashSet<>(lanTransferTcpListeners.keySet())) {
+                    if (!desired.contains(oldIdentity)) {
+                        LanTransferTcpListener old = lanTransferTcpListeners.remove(oldIdentity);
                         if (old != null) old.close();
                     }
                 }
@@ -3751,6 +3782,7 @@ public class TrackingService extends Service implements LocationListener {
                     + snapshotFailure.getClass().getSimpleName());
             // Incomplete snapshots are fail-closed for publication but do not tear down known-good paths.
         }
+        }
     }
 
     /**
@@ -3771,36 +3803,46 @@ public class TrackingService extends Service implements LocationListener {
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
             synchronized (lanTransferListenerLock) {
                 if (serviceDestroyed) return;
-                java.util.Set<String> desired = new java.util.HashSet<>();
+                java.util.Set<LanPathIdentity> desired = new java.util.HashSet<>();
+                java.util.Set<String> desiredFingerprints = new java.util.HashSet<>();
                 for (LanNetworkPath path : paths.paths()) {
-                    final String fingerprint = path.diagnosticFingerprint();
-                    desired.add(fingerprint);
-                    LanTransferPairingControlHost existing = lanTransferPairingControlHosts.get(fingerprint);
-                    if (existing != null && existing.isRunning()) continue;
+                    LanPathIdentity identity = path.identity();
+                    LanPathVersion version = lanPathLifecycle.versionFor(identity);
+                    if (version == null) continue;
+                    String fingerprint = path.snapshotFingerprint();
+                    desired.add(identity);
+                    desiredFingerprints.add(fingerprint);
+                    LanTransferPairingControlHost existing = lanTransferPairingControlHosts.get(identity);
+                    boolean sameBoundAddress = existing != null
+                            && path.localAddress.equals(existing.getBoundAddress());
+                    if (existing != null && existing.isRunning() && sameBoundAddress
+                            && version.equals(existing.pathVersion())) continue;
                     if (existing != null) {
-                        lanTransferPairingControlHosts.remove(fingerprint, existing);
+                        lanTransferPairingControlHosts.remove(identity, existing);
                         existing.close();
                     }
-                    LanTransferPairingControlHost host = createLanTransferPairingControlHost();
+                    LanPathResourceOwner owner = new LanPathResourceOwner(version);
+                    LanTransferPairingControlHost host = createLanTransferPairingControlHost(owner);
                     try {
                         host.start(path, path.localAddress, LanTransferPairingControlProtocol.DEFAULT_PORT);
-                        lanTransferPairingControlHosts.put(fingerprint, host);
+                        lanTransferPairingControlHosts.put(identity, host);
                         FileLogger.log(this, "LAN_TRANSFER", "Pairing control host active on "
                                 + path.interfaceName + " address=" + path.localAddress.getHostAddress()
-                                + " port=" + host.getBoundPort() + " reason=" + reason);
+                                + " port=" + host.getBoundPort() + " reason=" + reason
+                                + " pathGeneration=" + version.pathGeneration);
                     } catch (Exception pathFailure) {
                         host.close();
                         FileLogger.log(this, "LAN_TRANSFER", "Pairing control path unavailable interface="
                                 + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
                     }
                 }
-                for (String oldFingerprint : new java.util.HashSet<>(lanTransferPairingControlHosts.keySet())) {
-                    if (!desired.contains(oldFingerprint)) {
-                        LanTransferPairingControlHost old = lanTransferPairingControlHosts.remove(oldFingerprint);
+                for (LanPathIdentity oldIdentity : new java.util.HashSet<>(lanTransferPairingControlHosts.keySet())) {
+                    if (!desired.contains(oldIdentity)) {
+                        LanTransferPairingControlHost old = lanTransferPairingControlHosts.remove(oldIdentity);
                         if (old != null) old.close();
                     }
                 }
-                closeLanTransferPairingInitiatorsForMissingPaths(desired);
+                closeLanTransferPairingInitiatorsForMissingPaths(desiredFingerprints);
                 // Durable COMMIT journals survive path loss and can be retried over any live path.
                 if (!lanTransferPairingControlHosts.isEmpty()) resumePendingLanPairingCommits();
             }
@@ -3817,7 +3859,8 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    private LanTransferPairingControlHost createLanTransferPairingControlHost() {
+    private LanTransferPairingControlHost createLanTransferPairingControlHost(
+            LanPathResourceOwner owner) {
         return new LanTransferPairingControlHost(getUniqueDeviceId(),
                 new LanTransferPairingControlHost.Listener() {
             @Override public void onPairingRequested(String sessionId, String remotePeerId,
@@ -3894,7 +3937,7 @@ public class TrackingService extends Service implements LocationListener {
                     } finally { java.util.Arrays.fill(ack, (byte) 0); }
                 } finally { java.util.Arrays.fill(committed, (byte) 0); }
             }
-        });
+        }, owner);
     }
 
     private void stopLanTransferPairingControlHost() {
@@ -3927,45 +3970,57 @@ public class TrackingService extends Service implements LocationListener {
             LanTransferPathSet paths = currentLanTransferPathSet(cm);
             synchronized (lanTransferListenerLock) {
                 if (serviceDestroyed) return;
-                java.util.Set<String> desired = new java.util.HashSet<>();
+                java.util.Set<LanPathIdentity> desired = new java.util.HashSet<>();
                 java.util.Set<String> active = new java.util.HashSet<>();
                 for (LanNetworkPath path : paths.paths()) {
-                    String fingerprint = path.diagnosticFingerprint();
-                    desired.add(fingerprint);
-                    active.add(fingerprint);
-                    LanTransferDiscovery existing = lanTransferDiscoveries.get(fingerprint);
-                    if (existing != null && existing.isRunning()) continue;
-                    if (existing != null) {
-                        lanTransferDiscoveries.remove(fingerprint, existing);
-                        existing.close();
-                    }
+                    LanPathIdentity identity = path.identity();
+                    LanPathVersion version = lanPathLifecycle.versionFor(identity);
+                    if (version == null) continue;
+                    String fingerprint = path.snapshotFingerprint();
+                    desired.add(identity);
+                    LanTransferDiscovery existing = lanTransferDiscoveries.get(identity);
                     if (path.broadcastAddress == null) {
+                        if (existing != null) {
+                            lanTransferDiscoveries.remove(identity, existing);
+                            existing.close();
+                        }
                         FileLogger.log(this, "LAN_TRANSFER", "Discovery skipped: no broadcast for "
                                 + path.interfaceName);
                         continue;
                     }
+                    active.add(fingerprint);
                     LanTransferPeerDirectory.activatePath(this, fingerprint);
+                    if (existing != null && existing.isRunning()
+                            && version.equals(existing.pathVersion())) {
+                        existing.updatePathSnapshot(path, fingerprint);
+                        continue;
+                    }
+                    if (existing != null) {
+                        lanTransferDiscoveries.remove(identity, existing);
+                        existing.close();
+                    }
+                    LanPathResourceOwner owner = new LanPathResourceOwner(version);
                     LanTransferDiscovery discovery = new LanTransferDiscovery(this, path,
                             getUniqueDeviceId(), path.localAddress, path.broadcastAddress, fingerprint,
                             () -> {
-                                LanTransferTcpListener listener = lanTransferTcpListeners.get(fingerprint);
+                                LanTransferTcpListener listener = lanTransferTcpListeners.get(identity);
                                 return listener == null ? 0 : listener.getBoundPort();
-                            });
+                            }, owner);
                     try {
                         discovery.start();
-                        lanTransferDiscoveries.put(fingerprint, discovery);
+                        lanTransferDiscoveries.put(identity, discovery);
                         FileLogger.log(this, "LAN_TRANSFER", "Discovery active path="
                                 + path.interfaceName + " address=" + path.localAddress.getHostAddress()
-                                + " reason=" + reason);
+                                + " reason=" + reason + " pathGeneration=" + version.pathGeneration);
                     } catch (Exception pathFailure) {
                         discovery.close();
                         FileLogger.log(this, "LAN_TRANSFER", "Discovery path unavailable interface="
                                 + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
                     }
                 }
-                for (String oldFingerprint : new java.util.HashSet<>(lanTransferDiscoveries.keySet())) {
-                    if (!desired.contains(oldFingerprint)) {
-                        LanTransferDiscovery old = lanTransferDiscoveries.remove(oldFingerprint);
+                for (LanPathIdentity oldIdentity : new java.util.HashSet<>(lanTransferDiscoveries.keySet())) {
+                    if (!desired.contains(oldIdentity)) {
+                        LanTransferDiscovery old = lanTransferDiscoveries.remove(oldIdentity);
                         if (old != null) old.close();
                     }
                 }

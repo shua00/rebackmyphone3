@@ -112,7 +112,8 @@ public final class LanTransferDiscovery implements AutoCloseable {
     }
 
     public synchronized void start() throws IOException {
-        if (closed.get()) throw new IllegalStateException("Discovery is closed");
+        if (closed.get() || !ownerActive())
+            throw new IllegalStateException("Discovery is closed or path owner revoked");
         if (thread != null) return;
         DatagramSocket socket = new DatagramSocket(null);
         boolean ready = false;
