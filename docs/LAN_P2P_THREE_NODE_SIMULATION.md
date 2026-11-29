@@ -168,3 +168,12 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 发送端重启用例验证未 ACK 消息仍在 Outbox，恢复网络后能够补发并清队列。
 - 接收端重启用例验证已持久化消息仍可去重；发送端重试后接收端记录 duplicate，而 `message.persisted` 仍恰好一次。
 - 这是可替换 Node 实例的内存仿真持久层，不是磁盘文件、SQLite 或进程级 crash consistency 模拟；不能据此宣称真实数据库重启恢复已验证。
+
+
+### T2 补充：ACK 延迟、在途与重复 ACK
+
+- ACK 从同步立即确认扩展为独立网络在途队列 `pending_acks`；队列记录逻辑到达时间、发送端、接收端和消息 ID。
+- `ack_delay_ms` 控制 ACK 延迟，虚拟时钟推进时只投递已到期 ACK；ACK 未到达前发送端必须继续保留 Outbox。
+- 在途 ACK 属于网络状态，不归属任一 Node 运行时对象；发送端重启后，到期 ACK 应更新新建的 Node 实例并清理持久 Outbox。
+- `duplicate_acks` 可注入重复 ACK；首个 ACK 完成确认，后续 ACK 只记录 `ack.duplicate`，不得重复改变 Outbox 或确认状态。
+- 这些测试验证确定性协议时序和对象生命周期，不模拟真实 UDP 丢包概率、线程调度、Android进程杀死或 SQLite事务时序。
