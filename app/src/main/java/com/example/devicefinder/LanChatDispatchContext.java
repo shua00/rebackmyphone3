@@ -43,7 +43,7 @@ public final class LanChatDispatchContext {
                 && (pathVersion == null ? serviceEpoch == null
                     : serviceEpoch != null && serviceEpoch.equals(pathVersion.serviceEpoch))
                 && runtime.isCurrent(lease);
-}
+    }
 
     /** Legacy leases remain ingress-compatible but cannot use versioned dispatch authorization. */
     public boolean dispatch(LanDispatchGate gate, LanPathLifecycle lifecycle,

@@ -8551,8 +8551,7 @@ public class TrackingService extends Service implements LocationListener {
         final String ingressPath = ingressContext.pathFingerprint;
         final DatagramSocket socket = ingressContext.socket;
         final long ingressGeneration = ingressContext.listenerGeneration;
-        if (
-                || !(sourcePort == 8888 || sourcePort == 8887
+        if (!(sourcePort == 8888 || sourcePort == 8887
                      || sourcePort == 8889 || sourcePort == 8890)
                 || !(sourceAddress instanceof java.net.Inet4Address)
                 || !sourceAddress.isSiteLocalAddress()
@@ -8606,6 +8605,7 @@ public class TrackingService extends Service implements LocationListener {
                 byte[] finalProbe = packets.get(packets.size() - 1);
                 DatagramPacket probe = new DatagramPacket(
                         finalProbe, finalProbe.length, endpoint.getAddress(), endpoint.getPort());
+                if (!ingressContext.isCurrent()) return;
                 sendLanUdpPacket(socket, probe, "CHAT_FRAGMENT_COMPLETION_PROBE");
                 return;
             }
@@ -8695,6 +8695,7 @@ public class TrackingService extends Service implements LocationListener {
                     + " reason=unverified_endpoint");
             return;
         }
+        if (!ingressContext.isCurrent()) return;
         boolean saved = store.acknowledgeTargetFragment(messageId, senderId, fragmentIndex);
         if (!saved) {
             FileLogger.log(this, "CHAT", "⚠️ 分片 ACK 未能写入固定收件人位图 message="
@@ -8795,6 +8796,7 @@ public class TrackingService extends Service implements LocationListener {
         // Re-read the current latch/expected set after any asynchronous route grace.
         java.util.concurrent.CountDownLatch latch = pendingChatAcks.get(messageId);
         java.util.Set<String> expected = pendingChatAckPeers.get(messageId);
+        if (!ingressContext.isCurrent()) return;
         boolean persistedAck = store.acknowledge(messageId, senderId);
         if (persistedAck) {
             boolean wasExpected = expected != null && expected.remove(senderId);

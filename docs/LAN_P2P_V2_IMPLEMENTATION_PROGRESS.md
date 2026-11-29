@@ -558,4 +558,5 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - A4-3b 检查 Context 与 Socket/Lease 索引一致性、旧资源替换后的失效行为以及 Legacy Lease 的 fail-closed 发送边界。
 - A4-3c 检查 ACK grace requeue 与 Fragment continuation 是否继续捕获最初 Context，避免从当前全局 Listener 状态重新猜测归属。
 - 本批尚未将 `sendLanUdpPacket()` 统一迁移到 Gate；Fragment 发送目前只增加准确 Context 复核，最终原子发送授权仍属于 A4-3d。
+- 代码审查修正：Fragment 完成探测发送前及 ACK 持久化写入前再次复核同一 Context，避免任务在数据库读取期间跨过资源退休边界后继续提交状态。
 - 本批 CI 结果待提交后填写；真机网络切换和双机端到端验收仍未完成。
