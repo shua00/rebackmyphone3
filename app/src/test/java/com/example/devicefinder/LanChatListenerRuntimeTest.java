@@ -11,6 +11,46 @@ public class LanChatListenerRuntimeTest {
         return new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
     }
 
+    @Test public void socketLookupUsesExactLeaseIdentityAcrossReplacementAndRemoval() throws Exception {
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        String path = "sta|192.168.1.2/24";
+        DatagramSocket oldSocket = socket(), newSocket = socket();
+        try {
+            LanChatListenerRuntime.Lease oldLease = runtime.register(path, oldSocket, 1L);
+            assertSame(oldLease, runtime.getBySocket(oldSocket));
+            LanChatListenerRuntime.Lease newLease = runtime.register(path, newSocket, 2L);
+            assertNull(runtime.getBySocket(oldSocket));
+            assertSame(newLease, runtime.getBySocket(newSocket));
+            assertFalse(runtime.isCurrent(oldLease));
+            assertTrue(runtime.isCurrent(newLease));
+            assertFalse(runtime.remove(oldLease));
+            assertSame(newLease, runtime.getBySocket(newSocket));
+            assertTrue(runtime.remove(newLease));
+            assertNull(runtime.getBySocket(newSocket));
+        } finally {
+            oldSocket.close();
+            newSocket.close();
+        }
+    }
+
+    @Test public void oneSocketCannotBeIndexedAsTwoDifferentPathLeases() throws Exception {
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket socket = socket();
+        try {
+            LanChatListenerRuntime.Lease lease = runtime.register("sta|192.168.1.2/24", socket, 3L);
+            try {
+                runtime.register("ap|192.168.43.1/24", socket, 4L);
+                fail("one socket must not ambiguously identify two path leases");
+            } catch (IllegalArgumentException expected) { }
+            assertSame(lease, runtime.getBySocket(socket));
+            assertTrue(runtime.isCurrent(lease));
+            assertEquals(1, runtime.listenerCount());
+            assertEquals(1, runtime.snapshot().size());
+        } finally {
+            socket.close();
+        }
+    }
+
     @Test public void registrationRejectsUnboundOrInvalidListenerInputs() throws Exception {
         LanChatPathRegistry registry = new LanChatPathRegistry();
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);

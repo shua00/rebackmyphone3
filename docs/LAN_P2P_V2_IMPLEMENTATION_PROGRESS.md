@@ -525,3 +525,21 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - A4-4b 的资源生命周期统一审查及 TCP 已接纳会话 Owner 补强均已完成代码与 CI 验证；下一步转入 A4-3：Socket → Lease 有界索引、Ingress/Dispatch Context 准确传播、异步 Fragment 任务代际复核，最后再接入 Chat UDP `sendLanUdpPacket()`。
 - 真机验收仍未完成：需覆盖 Wi-Fi/热点切换、路径退休/重现、双机发现/配对/传输及断网恢复。
 - `TrackingService` 仍是唯一核心 Service 入口和组合根；未来必须结构性重构。本批不增加并列总控 Service，不让新模块反向依赖 `TrackingService`。
+
+## 16. A4-3 首批并行工作包：Socket → Lease 有界索引（2026-11-29）
+
+### 16.1 本批实施边界
+
+- 本批以远端 HEAD `52bd89b931e0f621f0284519c9397f7b972a0b15` 为基线；开始前确认该提交仍是分支 HEAD，且其 PR CI Run `46235629361` 全部成功。
+- A4-3 采用并行工作包与交叉审查：资源索引、Ingress/Dispatch Context、Fragment 异步任务分别审查接口契约；生产发送出口仍留到上下文和代际边界稳定后统一迁移。
+- 本次先实施 A4-3a 的最小切面：在 `LanChatListenerRuntime` 内增加以 DatagramSocket 对象身份为键的 O(1) Socket → Lease 索引。索引与按路径 Lease 映射在同一同步边界内发布/撤销，不做全量扫描。
+- 同一 Socket 不允许同时归属不同 Path Lease；同路径替换时旧 Socket 索引按 Lease 对象身份精确移除，旧 Lease 的迟到 remove 不得删除新 Lease 的索引。
+- 该索引仅提供准确资源定位，不等同于 Dispatch Gate 授权；发送仍不得绕过 Service Gate、Path Gate、PathVersion 与 ResourceOwner 校验。
+- 新增测试覆盖同路径替换、旧 Lease 迟到清理、精确 Socket 查找、移除和跨路径 Socket 重复注册拒绝。
+
+### 16.2 并行交叉审查队列
+
+- A4-3b：以接收 Socket 精确命中 Lease 为起点，定义不可变 Ingress/Dispatch Context，传播 Service Epoch、PathVersion、ResourceOwner、Lease 与 Socket；异步任务不得按当前全局状态重新猜测归属。
+- A4-3c：检查 Fragment 窗口推进、ACK 驱动续发和完成探测任务是否捕获同一 Context，并在排队前及每次实际发送前复核代际；不把 SQLite、等待或窗口调度放入 Gate。
+- A4-3d：在 A4-3b/3c 的上下文覆盖矩阵稳定后，统一迁移 Chat UDP 出口；同时单独设计 Transfer Discovery Beacon 的 Gate 授权，不能把 Chat 出口迁移视为自动覆盖。
+- 本批代码与 CI 结果待提交后填写；CI 成功不代表真机验收完成。

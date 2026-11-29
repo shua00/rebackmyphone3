@@ -4,6 +4,7 @@ import java.net.DatagramSocket;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +46,8 @@ public final class LanChatListenerRuntime {
 
     private final LanChatPathRegistry registry;
     private final Map<String, Lease> leases = new HashMap<>();
+    // Socket identity is the receive/dispatch ingress key; lookup stays O(1) and never scans paths.
+    private final Map<DatagramSocket, Lease> leasesBySocket = new IdentityHashMap<>();
     // Receive-loop owners are keyed independently from socket leases. This lets lifecycle
     // code coordinate worker identity without putting blocking close/join operations here.
     private final Map<String, LanChatListenerInstance> instances = new HashMap<>();
@@ -61,10 +64,11 @@ public final class LanChatListenerRuntime {
                 || socket == null || socket.isClosed() || !socket.isBound() || generation < 0L) {
             throw new IllegalArgumentException("A bound socket, path and valid generation are required");
         }
+        ensureSocketAvailable(pathFingerprint, socket);
         LanChatPathRegistry.Listener registered =
                 registry.registerListener(pathFingerprint, socket, generation);
         Lease lease = new Lease(pathFingerprint, socket, generation, null, null, registered);
-        leases.put(pathFingerprint, lease);
+        publishLease(lease);
         return lease;
     }
 
@@ -84,12 +88,35 @@ public final class LanChatListenerRuntime {
                     || !resourceOwner.isActive()))) {
             throw new IllegalArgumentException("A bound socket, path, path version and matching owner are required");
         }
+        ensureSocketAvailable(pathFingerprint, socket);
         LanChatPathRegistry.Listener registered =
                 registry.registerListener(pathFingerprint, socket, pathVersion, resourceOwner);
         Lease lease = new Lease(pathFingerprint, socket, pathVersion.pathGeneration,
                 pathVersion, resourceOwner, registered);
-        leases.put(pathFingerprint, lease);
+        publishLease(lease);
         return lease;
+    }
+
+    private void ensureSocketAvailable(String pathFingerprint, DatagramSocket socket) {
+        Lease indexed = leasesBySocket.get(socket);
+        if (indexed != null && !pathFingerprint.equals(indexed.pathFingerprint)) {
+            throw new IllegalArgumentException("A UDP socket cannot be leased by multiple paths");
+        }
+    }
+
+    /** Publish the path and socket indexes together under this runtime monitor. */
+    private void publishLease(Lease lease) {
+        Lease previous = leases.put(lease.pathFingerprint, lease);
+        if (previous != null && previous.socket != lease.socket
+                && leasesBySocket.get(previous.socket) == previous) {
+            leasesBySocket.remove(previous.socket);
+        }
+        leasesBySocket.put(lease.socket, lease);
+    }
+
+    /** O(1), identity-based ingress lookup; no listener or peer enumeration. */
+    public synchronized Lease getBySocket(DatagramSocket socket) {
+        return socket == null ? null : leasesBySocket.get(socket);
     }
 
     /**
@@ -107,11 +134,15 @@ public final class LanChatListenerRuntime {
         // underlying registry. Retire our local owner record either way; never retain a
         // dead lease merely because path invalidation won the race.
         leases.remove(expected.pathFingerprint);
+        if (leasesBySocket.get(expected.socket) == expected) {
+            leasesBySocket.remove(expected.socket);
+        }
         return removed;
     }
 
     public synchronized boolean isCurrent(Lease lease) {
         return lease != null && leases.get(lease.pathFingerprint) == lease
+                && leasesBySocket.get(lease.socket) == lease
                 && lease.isSocketUsable()
                 && registry.getListener(lease.pathFingerprint) == lease.registryListener
                 && (lease.pathVersion == null
