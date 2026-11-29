@@ -15,7 +15,7 @@
 - 最新 A4-4b1 Push CI：Run `46231233019`，最终结论 `success`；PR CI：Run `46231236330`，最终结论 `success`。两组均包含并通过 Android Build、Python 验证、Windows Socket Binding 和 Android 变更检测。
 - A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
 - A4-1a CI：Push Run `46225698407`、PR Run `46225701567` 均成功，所有任务通过。
-- **当前实时交接（2026-11-29）：** 当前远端 HEAD 为 `75decf4308b5b1b7fd6a43099fbdf05fbfd379d1`，其 PR CI Run `46243428675` 已 `completed/success`。Python、Windows Socket Binding、Android 变更检测、`testDebugUnitTest`、Debug/Release APK 构建、APK 标记与上传全部成功。A5 首轮接线审查发现并修复 path-less 主 Listener 在完整 Path Plan 恢复后未升级为 PathVersion/Owner 绑定 Listener 的恢复缺口；生产修复 `c8efefcfb907d6859d43a5b10fe920f10e5b566f`、回归测试 `64e758c82e76d3edc5e49f151ea7a46127117a41` 均已通过 Push/PR CI，最新 HEAD 的最终 PR CI 也全部通过。未改变协议、Path Generation 或 TrackingService 唯一核心入口约束；双 Android 真机验收仍待完成。
+- **当前实时交接（2026-11-29）：** 最近一次已通过完整 CI 的提交为 `7cf9ca71c9e87b2f43dac6edd63ed5196a527c06`，PR CI Run `46243649838` 已 `completed/success`。Python、Windows Socket Binding、Android 变更检测、`testDebugUnitTest`、Debug/Release APK 构建、APK 标记与上传全部成功；构建日志确认 Android JVM 单元测试任务通过。A5 首轮接线审查发现并修复 path-less 主 Listener 在完整 Path Plan 恢复后未升级为 PathVersion/Owner 绑定 Listener 的恢复缺口；生产修复 `c8efefcfb907d6859d43a5b10fe920f10e5b566f`、回归测试 `64e758c82e76d3edc5e49f151ea7a46127117a41` 均已通过 Push/PR CI，后续仅有进度文档更新。未改变协议、Path Generation 或 TrackingService 唯一核心入口约束；双 Android 真机验收仍待完成。
 - 当前工作区以远端分支 HEAD 为准；每个实施批次开始前仍须重新读取分支 HEAD、目标源码、测试和 CI，不能只依赖本文记录。
 - 不修改 CI workflow，不手动触发 CI。正常提交到分支后由现有流程自动触发 CI 是允许的。
 
