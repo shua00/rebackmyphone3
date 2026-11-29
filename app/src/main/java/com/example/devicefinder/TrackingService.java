@@ -265,12 +265,6 @@ public class TrackingService extends Service implements LocationListener {
     public static volatile int GLOBAL_BATTERY_LEVEL = -1;
 
     private volatile boolean serviceDestroyed = false;
-    // Hidden/OEM hotspot AP interfaces may not produce ConnectivityManager Network callbacks.
-    // Reconcile the selected LAN path periodically while the independent transfer feature is on.
-    private final Runnable lanTransferPathRefreshRunnable = () -> {
-        if (!serviceDestroyed && LanTransferFeature.isEnabled(this))
-            refreshLanTransferTcpListener("periodic LAN path reconciliation");
-    };
     // 每个进程只生成一次；进程被系统杀死后重启会得到新的 Session。
     private static final String PROCESS_SESSION_ID = java.util.UUID.randomUUID().toString();
     private static final long PROCESS_START_WALL_TIME_MS = System.currentTimeMillis();
@@ -923,6 +917,10 @@ public class TrackingService extends Service implements LocationListener {
                         getSystemService(Context.CONNECTIVITY_SERVICE);
                 if (lanCm != null) refreshLanChatListenerPathPlan(lanCm, "service startup");
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                // Seed the independent file-transfer resources from the same initial LAN
+                // topology; later changes are reconciled by Network and hotspot events.
+                executeMaintenance("lan-transfer-startup-path-refresh",
+                        () -> refreshLanTransferTcpListener("service startup"));
                 startLocationUpdates();
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 registerBatteryMonitor();
@@ -3686,9 +3684,6 @@ public class TrackingService extends Service implements LocationListener {
      * Credentials remain encrypted by AndroidKeyStore with an explicit peer allow-list.
      */
     private void refreshLanTransferTcpListener(String reason) {
-        handler.removeCallbacks(lanTransferPathRefreshRunnable);
-        if (!serviceDestroyed && LanTransferFeature.isEnabled(this))
-            handler.postDelayed(lanTransferPathRefreshRunnable, 15_000L);
         logLocalLanInterfaceCandidates(reason);
         refreshLanTransferPairingControlHost(reason);
         refreshLanTransferDiscovery(reason);
@@ -4121,8 +4116,13 @@ public class TrackingService extends Service implements LocationListener {
                     if (serviceDestroyed) return;
                     ConnectivityManager cm = (ConnectivityManager)
                             getSystemService(Context.CONNECTIVITY_SERVICE);
-                    if (cm != null) refreshLanChatListenerPathPlan(cm,
-                            "hotspot/tethering event: " + action);
+                    if (cm != null) {
+                        String reason = "hotspot/tethering event: " + action;
+                        refreshLanChatListenerPathPlan(cm, reason);
+                        // OEM hotspot interfaces may not surface as ConnectivityManager
+                        // Networks, so the broadcast must also reconcile transfer resources.
+                        refreshLanTransferTcpListener(reason);
+                    }
                 });
             }
         };
