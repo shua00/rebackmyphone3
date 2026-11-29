@@ -195,8 +195,12 @@ class LanP2PCoreTests(unittest.TestCase):
         runnable_start = listener[listener.index("Thread listenerThread = new Thread"):]
         self.assertLess(runnable_start.index("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;"),
                         runnable_start.index("new DatagramSocket(null)"))
-        self.assertLess(admission.index("if (serviceDestroyed) return;"),
-                        admission.index("multicastLock.acquire()"))
+        destroyed_guard = admission.index("if (serviceDestroyed) {")
+        self.assertLess(
+            admission.index("listenerInstance.requestStop();", destroyed_guard),
+            admission.index("return;", destroyed_guard),
+        )
+        self.assertLess(destroyed_guard, admission.index("multicastLock.acquire()"))
         self.assertLess(admission.index("synchronized (rescueLock)"),
                         admission.index("multicastLock.acquire()"))
         owner_cleanup = finally_block[finally_block.index("if (ownsListener)"):finally_block.index("// A deliberate Wi-Fi path replacement")]

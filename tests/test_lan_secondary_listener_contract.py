@@ -39,7 +39,11 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private boolean isSecondaryPathStillPlanned(",
         )
         self.assertIn("LanSocketBinding.bindDatagramListenerSocket(path, socket, 8888)", start)
-        self.assertIn("lanChatListenerRuntime.register(fingerprint, socket, pathVersion)", start)
+        self.assertIn("new LanPathResourceOwner(pathVersion, lanPathLifecycle)", start)
+        self.assertIn(
+            "lanChatListenerRuntime.register(\\n                            fingerprint, socket, pathVersion, instance.resourceOwner)",
+            start,
+        )
         self.assertIn("handleLanRealtimePacket(socket, packet, receivedAt, fingerprint, generation)", start)
         self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", start)
         current = self._method(
@@ -233,7 +237,8 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void startRescueListener()",
             "private void releaseLanMulticastLock()",
         )
-        self.assertIn("if (serviceDestroyed) return;", primary)
+        self.assertIn("if (serviceDestroyed) {", primary)
+        self.assertIn("listenerInstance.requestStop();", primary)
         self.assertIn("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;", primary)
         self.assertIn("if (serviceDestroyed) {", primary)
         self.assertIn("if (serviceDestroyed || listenerInstance.isStopRequested()", primary)

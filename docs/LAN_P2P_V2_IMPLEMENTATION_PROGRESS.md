@@ -194,3 +194,10 @@ A4-1a current test correction: the revoked Owner is correctly rejected by the `L
 - A lifecycle-bound owner is created per concrete primary/secondary Chat Listener and the same reference is passed through Instance -> Runtime Lease -> Registry Listener. Listener stop revokes the owner before lease/socket teardown; exact owner identity is checked during secondary-current and remove operations.
 - Legacy fallback listener instances without a valid PathVersion remain on compatibility constructors and do not fabricate a PathVersion.
 - A4-1b does not migrate UDP sends or integrate Dispatch Gate. Those remain blocked until both path mutation and send sides are gated in later A4 stages.
+
+
+### A4-1b CI feedback (2026-11-29)
+
+- The first automatic CI on the initial A4-1b wiring commit `33ebcb9cbb2400872b521d3986ab76403dba174f` failed in three Python source-contract assertions, not in the Android build: the tests expected the old one-line destroy guard and owner-less listener registration.
+- The implementation intentionally revokes the newly-created owner before early return and uses the owner-aware Runtime registration overload. The tests are being updated to assert these stronger lifecycle contracts rather than require obsolete source text.
+- A follow-up source review also corrected a duplicate local declaration before accepting the next candidate. The current branch HEAD and the subsequent CI must be rechecked before A4-1b is marked complete.
