@@ -50,6 +50,18 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("if (ackIngressPath == null || ackIngressGeneration < 0L) return true;", method)
         self.assertIn("verifiedIngressContext.isCurrent()", method), method)
 
+    def test_listener_context_is_captured_after_runtime_lease_publication(self):
+        primary = self._method(
+            "private void startRescueListener()",
+            "private void handleIncomingChat(",
+        )
+        self.assertLess(
+            primary.index("lanChatListenerRuntime.register("),
+            primary.index("LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket"),
+        )
+        self.assertIn("LanChatDispatchContext.capture(lanChatListenerRuntime, socket,", self.source)
+        self.assertIn("handleLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext)", self.source)
+
     def test_async_chat_and_fragment_ack_keep_ingress_socket_and_epoch(self):
         method = self._method(
             "private boolean handleAuthenticatedLanPacket(",
