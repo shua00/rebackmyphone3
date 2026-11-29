@@ -464,3 +464,37 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 不重复实施 A4-1、A4-2、A4-4a 或已经通过 CI 的 TCP 两阶段替换。
 - 每个子批次尽量保持一个清晰生产改动范围及对应测试；CI 失败必须按失败类型修复，不得通过删弱测试或误报跳过构建来接受。
 - `TrackingService` 继续作为核心 Service 入口和组合根；未来必须结构性重构，但本阶段不得引入与其争夺全局协调权的并列总控 Service，也不得让新模块反向依赖 `TrackingService`。
+
+## 14. A4-4b2 / A4-4b3 最新交接记录（2026-11-29，代码 HEAD `2af51fab96a6184756320c88b2555875d269c03f`）
+
+### 14.1 A4-4b2 Pairing Control Host
+
+- `refreshLanTransferPairingControlHost()` 已改为两阶段资源替换：Path Write 内撤销旧 Owner 并按实例身份摘除映射；Gate/映射锁外关闭旧 Host、创建和启动候选；发布前重新校验 Service、PathVersion 与 Owner；启动失败按实例身份回滚。
+- `LanTransferPairingControlHost.start()` 在 bind 后复核 closed/Owner，防止绑定期间 Owner 被撤销后仍作为有效资源运行。
+- 代码提交：`34546d72fd32262bee567cd657652c56853e9c7b`。
+- Push Run `46232542649`、PR Run `46232546117` 均成功，包含 Android Build、Python、Windows Socket Binding 与 Android 变更检测。
+
+### 14.2 A4-4b3 Discovery Refresh
+
+- `refreshLanTransferDiscovery()` 已区分 Snapshot-only 更新和资源退休/重建：
+  - 同 Path Generation、同 Path Identity 的 Snapshot-only 更新保留现有 UDP 接收 Socket、工作线程和 Resource Owner，不推进 Path Generation。
+  - 快照更新通过 Path Write Gate 排序，并在映射锁内确认映射仍指向原实例后替换不可变快照。
+  - 退休资源在 Path Write 内撤销 Owner 并精确摘除映射；物理 close 在 Gate 和映射锁外。
+  - 新候选先在 Gate 外创建，再在 Path Write 内复核 Service/Path/Owner 并发布，最后在 Gate 外 start；启动失败按实例身份回滚。
+- `LanTransferDiscovery.start()` 在 Socket bind 后、Worker start 后均复核 Owner，避免撤销期间候选资源继续有效。
+- `PathSnapshot` 通过 `volatile` 引用整体发布。Beacon 发送和候选接收各自只捕获一次快照；一次操作可能完成于旧快照，但不会混用新旧字段。Path Write Gate 负责协调刷新与路径退休，不会暂停 Discovery 自身工作线程；不能将其描述为阻止内部线程跨越快照更新。
+- Discovery 的 UDP Beacon 发送仍只做 Owner/closed 快速检查，尚未纳入与 Chat UDP 相同的最终 Dispatch Gate 原子授权；后续必须在 Transfer/Discovery 发送边界专项评估旧快照 Beacon 在 Owner 撤销边界的可接受性，不能把 A4-4b3 资源生命周期接线误认为 Discovery 数据报发送已具备 Gate 原子性。
+- 代码提交：`432bcc50c41e113c0d79fea6b50bc976ea6e86b3`（Discovery 生命周期与契约测试），`9822bcc3e2e65fccb2bcd2ea6ca055984c3c84ae`（修正 Gate API 调用），`2af51fab96a6184756320c88b2555875d269c03f`（明确快照并发契约并增加源码测试）。
+- `9822bcc3` 的 Push Run `46233833387`、PR Run `46233837065` 均成功。
+- `2af51fab` 的 Push Run `46234157227`、PR Run `46234163219` 均成功；Android Build、Python、Windows Socket Binding 与 Android 变更检测全部通过。
+
+### 14.3 当前状态与后续边界
+
+- A4-4b2 Pairing Host 与 A4-4b3 Discovery Refresh 已完成代码接线和上述 CI 验证；A4-4b 的三类 Transfer 资源（TCP、Pairing、Discovery）仍需进行一次统一的 Refresh/Stop/Service Destroy 锁序与 Owner 所有权审查，不能仅按各自单测通过就宣布整体生命周期审计结束。
+- 统一审查必须验证：Gate → Transfer Map 锁序；任何 Socket close、线程 join、bind/start 均不在 Gate/映射锁内；旧实例清理不能移除同 Identity 的新实例；Service Write 与候选创建/启动交错时不得泄漏活动资源；Store 生命周期不被 Listener 锁持有。
+- 还需确认 Path Write 关闭后 fallback detach 的所有调用点仅在 Service Write 已撤销 Owner 的前提下执行。
+- Discovery 内部 Beacon 发送的 Owner 检查与实际 UDP send 之间仍有竞态窗口，需作为明确风险纳入后续发送授权闭环；不得将其与 Chat 的 `sendLanUdpPacket()` 混为同一入口。
+- 完成上述统一复核后，进入 A4-3：Socket → Lease 有界索引、准确 Ingress/Dispatch Context 传播、异步 Fragment 任务代际复核，最后才将 Chat UDP 统一出口接入 Dispatch Gate。
+- 当前自动化 CI 通过不等于真机验收；Wi-Fi/热点切换、路径退休/重现、双机发现/配对/传输和断网恢复仍需真机验证。
+- `TrackingService` 继续保持唯一核心 Service 入口/组合根；未来必须结构性重构，但当前新增模块不得反向依赖它，也不得引入并列总控 Service。
+
