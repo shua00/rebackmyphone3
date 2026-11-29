@@ -7622,7 +7622,11 @@ public class TrackingService extends Service implements LocationListener {
                         LanChatPathRegistry.RouteBinding routeBinding = dispatchBindings.get(peerId);
                         DatagramSocket peerSocket = routeBinding == null ? socket : routeBinding.listener.socket;
                         java.net.InetSocketAddress peer = dispatchEndpoints.get(peerId);
-                        final LanChatDispatchContext peerDispatchContext = routeBinding == null
+                        final boolean samePrimaryLease = routeBinding != null
+                                && peerSocket == socketDispatchContext.socket
+                                && routeBinding.route.pathFingerprint.equals(socketDispatchContext.pathFingerprint)
+                                && routeBinding.route.listenerGeneration == socketDispatchContext.listenerGeneration;
+                        final LanChatDispatchContext peerDispatchContext = routeBinding == null || samePrimaryLease
                                 ? socketDispatchContext
                                 : LanChatDispatchContext.capture(lanChatListenerRuntime, peerSocket,
                                         routeBinding.route.pathFingerprint, routeBinding.route.listenerGeneration);
@@ -8888,7 +8892,8 @@ public class TrackingService extends Service implements LocationListener {
     private boolean sendAuthenticatedChatAck(LanChatDispatchContext dispatchContext, DatagramSocket socket,
             java.net.InetAddress address, int port, String targetPeerId, String messageId) {
         try {
-            if (socket == null || socket.isClosed() || address == null) return false;
+            if (dispatchContext == null || dispatchContext.socket != socket || !dispatchContext.isCurrent()
+                    || socket == null || socket.isClosed() || address == null) return false;
             JSONObject ack = LanP2pProtocol.create("chat.ack", getUniqueDeviceId(), "android", "android-main");
             ack.put("target_peer_id", targetPeerId);
             ack.put("message_id", messageId);

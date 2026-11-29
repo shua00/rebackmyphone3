@@ -562,7 +562,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批 CI 结果待提交后填写；真机网络切换和双机端到端验收仍未完成。
 ## 18. A4-3d 首批：Chat UDP 最终发送出口接入 Dispatch Gate
 
-- `sendLanUdpPacket()` 改为必须接收不可变 `LanChatDispatchContext`，通过 `LanChatDispatchContext.dispatch()` 获取 Service Read + Path Read 授权。
+- `sendLanUdpPacket()` 改为必须接收不可变 `LanChatDispatchContext`，通过 `LanChatDispatchContext.dispatch()` 获取 Service Read + Path Read 授权。单路径同 Socket/同 Lease 的固定目标复用已捕获 Context，不为每个目标重复查 Runtime；只有确实跨 Listener 的 RouteBinding 才按其路径精确捕获另一个 Context。
 - 实际 `socket.send(packet)` 仅在 Gate 持有期间执行；发送前在 Gate 内复核具体 Runtime Lease。路径撤销与 Service 销毁无法插入“验证完成、实际发送尚未执行”的窗口。
 - JSON 编码、ACK 等待、SQLite、分片窗口调度、线程调度、Socket close 均留在 Gate 外；Gate 内只有一次 UDP send 和必要的 Socket closed 检查。
 - 主/次 Listener、peer.hello/peer.ack、Chat ACK、Fragment ACK、Fragment continuation、广播和固定目标单播均传播对应上下文；固定目标单播从选中的 RouteBinding 精确捕获该 Listener Lease。
