@@ -127,6 +127,38 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertNotIn("sendLanUdpPacket(peerSocket,", self.source)
 
 
+    def test_ack_timeout_preserves_verified_routes_and_coalesces_outbox_recovery(self):
+        completion = self._method(
+            "private void completeLanChatAckWindow(",
+            "private boolean tryLanChatFallbackDispatch(",
+        )
+        self.assertIn("store.getTargetAckProgress(messageId)", completion)
+        self.assertIn("store.allTargetsAcked(messageId)", completion)
+        self.assertIn("保留已验证路由", completion)
+        self.assertIn("lanChatRouteRefreshPending.set(true)", completion)
+        self.assertIn("requestLanChatRetryPlan()", completion)
+        self.assertNotIn("invalidatePath(", completion)
+        self.assertNotIn("removePeerRoute(", completion)
+        self.assertNotIn("lanChatPathRegistry.remove", completion)
+
+        planner = self._method(
+            "private void scheduleLanChatRetryPlan(",
+            "private void scheduleLanChatRetryFromOutbox(",
+        )
+        self.assertIn("lanChatRetryPlanPending.compareAndSet(false, true)", planner)
+        self.assertIn("lanChatRetryInFlight.get()", planner)
+
+    def test_ack_timeout_does_not_claim_immediate_alternate_path_dispatch(self):
+        completion = self._method(
+            "private void completeLanChatAckWindow(",
+            "private boolean tryLanChatFallbackDispatch(",
+        )
+        self.assertNotIn("tryLanChatFallbackDispatch(", completion)
+        self.assertIn("requestLanChatRetryPlan()", completion)
+        # Silent UDP loss is currently handled by the durable Outbox policy.
+        # A future fast alternate-path retry must add per-peer/path cooldown state,
+        # not turn a missing ACK into global route invalidation or an unbounded loop.
+
     def test_primary_send_failure_uses_bounded_verified_fallback_bindings(self):
         helper = self._method(
             "private boolean tryLanChatFallbackDispatch(",
