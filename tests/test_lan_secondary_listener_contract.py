@@ -30,7 +30,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("instance.pathVersion != null", reconcile)
         self.assertIn("lanPathLifecycle.isCurrent(instance.pathVersion)", reconcile)
         self.assertIn("LanChatListenerPathPlan.from(paths, preferredWifiNetwork)", self.source)
-        self.assertIn("lanPathLifecycle.currentOrCreate(path.identity())", reconcile)
+        self.assertIn("lanPathLifecycle.versionFor(path.identity())", reconcile)
         self.assertIn("startSecondaryLanChatListener(path, version)", reconcile)
 
     def test_secondary_listener_binds_exact_address_and_uses_path_snapshot(self):
@@ -151,12 +151,20 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void startRescueListener()",
             "private void releaseLanMulticastLock()",
         )
-        self.assertIn("lanPathLifecycle.currentOrCreate(plannedPrimaryPath.identity())", primary)
+        self.assertIn("lanPathLifecycle.versionFor(plannedPrimaryPath.identity())", primary)
         self.assertIn("new LanChatListenerInstance(listenerPathFingerprint, listenerPathVersion", primary)
         self.assertIn("lanChatListenerRuntime.register(listenerPathFingerprint", primary)
         self.assertIn("rescueSocket, listenerPathVersion", primary)
         self.assertIn("listenerIngressGeneration", primary)
         self.assertIn("lanPathLifecycle.versionFor(plannedPrimaryPath.identity())", primary)
+
+        startup_start = self.source.index("// Seed the initial plan once;")
+        startup_end = self.source.index("startLocationUpdates();", startup_start)
+        startup = self.source[startup_start:startup_end]
+        self.assertLess(
+            startup.index("refreshLanChatListenerPathPlan(lanCm, \"service startup\")"),
+            startup.index("triggerRescueListener();"),
+        )
 
         restart = self._method(
             "private void requestRescueListenerRestart(",
