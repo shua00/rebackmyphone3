@@ -145,6 +145,39 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertIn("instance.isStopRequested()", secondary)
 
+    def test_primary_and_secondary_listeners_use_independent_path_versions(self):
+        primary = self._method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        self.assertIn("lanPathGenerationRegistry.currentOrCreate(plannedPrimaryPath.identity())", primary)
+        self.assertIn("new LanChatListenerInstance(listenerPathFingerprint, listenerPathVersion", primary)
+        self.assertIn("lanChatListenerRuntime.register(listenerPathFingerprint", primary)
+        self.assertIn("rescueSocket, listenerPathVersion", primary)
+        self.assertIn("listenerIngressGeneration", primary)
+
+        restart = self._method(
+            "private void requestRescueListenerRestart(",
+            "private void refreshLanChatListenerPathPlan(",
+        )
+        self.assertNotIn("stopSecondaryLanChatListener(instance)", restart)
+
+        finally_block = primary[primary.index("} finally {"):]
+        owner = finally_block.index("if (ownsListener)")
+        retire = finally_block.index("retireLanChatPathVersion(listenerInstance)")
+        self.assertLess(owner, retire)
+
+    def test_secondary_failure_advances_generation_before_releasing_owner_slot(self):
+        secondary = self._method(
+            "private void startSecondaryLanChatListener(",
+            "private boolean isSecondaryPathStillPlanned(",
+        )
+        finally_block = secondary[secondary.index("} finally {"):]
+        retire = finally_block.index("lanPathGenerationRegistry.retire(pathVersion.pathIdentity)")
+        remove_owner = finally_block.index("lanChatListenerRuntime.removeInstance(instance)")
+        self.assertLess(retire, remove_owner)
+        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == instance", finally_block)
+
     def test_primary_listener_rechecks_destroy_state_before_thread_start_and_socket_bind(self):
         primary = self._method(
             "private void startRescueListener()",
