@@ -4086,13 +4086,29 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void stopLanTransferPairingControlHost() {
-        // An incomplete path snapshot is not proof that every previous path has disappeared.
-        synchronized (lanTransferListenerLock) { closeLanTransferPairingControlHostLocked(); }
-    }
-
-    private void closeLanTransferPairingControlHostLocked() {
-        for (LanTransferPairingControlHost host : lanTransferPairingControlHosts.values()) host.close();
-        lanTransferPairingControlHosts.clear();
+        synchronized (lanPathReconcileLock) {
+            final java.util.List<LanPathIdentity> identities;
+            synchronized (lanTransferListenerLock) {
+                identities = new java.util.ArrayList<>(lanTransferPairingControlHosts.keySet());
+            }
+            final java.util.List<LanTransferPairingControlHost> retired = new java.util.ArrayList<>();
+            Runnable detach = () -> {
+                synchronized (lanTransferListenerLock) {
+                    for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> entry
+                            : new java.util.ArrayList<>(lanTransferPairingControlHosts.entrySet())) {
+                        LanTransferPairingControlHost host = entry.getValue();
+                        if (host != null && lanTransferPairingControlHosts.remove(entry.getKey(), host)) {
+                            if (host.pathOwner() != null) host.pathOwner().revoke();
+                            retired.add(host);
+                        }
+                    }
+                }
+            };
+            boolean gated = identities.isEmpty()
+                    || lanDispatchGate.withPathWrites(identities, detach);
+            if (!gated) detach.run();
+            for (LanTransferPairingControlHost host : retired) host.close();
+        }
     }
 
     /** Return the live responder that owns this provisional session, without crossing path scopes. */
@@ -4194,15 +4210,33 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void stopLanTransferDiscovery() {
-        synchronized (lanTransferListenerLock) { closeLanTransferDiscoveryLocked(); }
-    }
-
-    private void closeLanTransferDiscoveryLocked() {
-        for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.close();
-        lanTransferDiscoveries.clear();
-        for (String fingerprint : LanTransferPeerDirectory.getActiveNetworks(this))
-            LanTransferPeerDirectory.deactivateNetwork(this, fingerprint);
-        LanTransferRuntimeDiagnostics.publishDiscoveryState(LanTransferRuntimeDiagnostics.STATE_STOPPED);
+        synchronized (lanPathReconcileLock) {
+            final java.util.List<LanPathIdentity> identities;
+            synchronized (lanTransferListenerLock) {
+                identities = new java.util.ArrayList<>(lanTransferDiscoveries.keySet());
+            }
+            final java.util.List<LanTransferDiscovery> retired = new java.util.ArrayList<>();
+            Runnable detach = () -> {
+                synchronized (lanTransferListenerLock) {
+                    for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> entry
+                            : new java.util.ArrayList<>(lanTransferDiscoveries.entrySet())) {
+                        LanTransferDiscovery discovery = entry.getValue();
+                        if (discovery != null && lanTransferDiscoveries.remove(entry.getKey(), discovery)) {
+                            if (discovery.pathOwner() != null) discovery.pathOwner().revoke();
+                            retired.add(discovery);
+                        }
+                    }
+                }
+            };
+            boolean gated = identities.isEmpty()
+                    || lanDispatchGate.withPathWrites(identities, detach);
+            // Service Write already revoked all owners if the Gate is closed; finish local detach.
+            if (!gated) detach.run();
+            for (LanTransferDiscovery discovery : retired) discovery.close();
+            for (String fingerprint : LanTransferPeerDirectory.getActiveNetworks(this))
+                LanTransferPeerDirectory.deactivateNetwork(this, fingerprint);
+            LanTransferRuntimeDiagnostics.publishDiscoveryState(LanTransferRuntimeDiagnostics.STATE_STOPPED);
+        }
     }
 
     private String transferCredentialsFingerprint(LanTransferCredentials.Value credentials)
@@ -4226,28 +4260,58 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void stopLanTransferTcpListener(String reason) {
-        synchronized (lanTransferListenerLock) { closeLanTransferListenerLocked(); }
-    }
-
-    private void closeLanTransferListenerLocked() {
-        for (LanTransferTcpListener listener : lanTransferTcpListeners.values()) listener.close();
-        lanTransferTcpListeners.clear();
-        lanTransferCredentialsFingerprint = null;
-        LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_STOPPED);
+        synchronized (lanPathReconcileLock) {
+            final java.util.List<LanPathIdentity> identities;
+            synchronized (lanTransferListenerLock) {
+                identities = new java.util.ArrayList<>(lanTransferTcpListeners.keySet());
+            }
+            final java.util.List<LanTransferTcpListener> retired = new java.util.ArrayList<>();
+            Runnable detach = () -> {
+                synchronized (lanTransferListenerLock) {
+                    for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> entry
+                            : new java.util.ArrayList<>(lanTransferTcpListeners.entrySet())) {
+                        LanTransferTcpListener listener = entry.getValue();
+                        if (listener != null && lanTransferTcpListeners.remove(entry.getKey(), listener)) {
+                            if (listener.pathOwner() != null) listener.pathOwner().revoke();
+                            retired.add(listener);
+                        }
+                    }
+                    lanTransferCredentialsFingerprint = null;
+                }
+            };
+            boolean gated = identities.isEmpty()
+                    || lanDispatchGate.withPathWrites(identities, detach);
+            if (!gated) detach.run();
+            // Closing a listener may interrupt/join workers; never do this under Gate or map lock.
+            for (LanTransferTcpListener listener : retired) listener.close();
+            LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_STOPPED);
+        }
     }
 
     private void closeLanTransferResources() {
         final java.util.List<LanTransferTcpListener> listenersToDrain;
+        final java.util.List<LanTransferPairingControlHost> pairingHostsToClose;
+        final java.util.List<LanTransferDiscovery> discoveriesToClose;
         final LanTransferStore storeToClose;
-        synchronized (lanTransferListenerLock) {
-            listenersToDrain = new java.util.ArrayList<>(lanTransferTcpListeners.values());
-            closeLanTransferListenerLocked();
-            closeLanTransferDiscoveryLocked();
-            closeLanTransferPairingControlHostLocked();
-            storeToClose = lanTransferStore;
-            lanTransferStore = null;
-            lanTransferFilesystem = null;
+        synchronized (lanPathReconcileLock) {
+            // Service Write has already revoked every Transfer Owner. Only detach maps here;
+            // physical close and worker draining happen after both locks are released.
+            synchronized (lanTransferListenerLock) {
+                listenersToDrain = new java.util.ArrayList<>(lanTransferTcpListeners.values());
+                pairingHostsToClose = new java.util.ArrayList<>(lanTransferPairingControlHosts.values());
+                discoveriesToClose = new java.util.ArrayList<>(lanTransferDiscoveries.values());
+                lanTransferTcpListeners.clear();
+                lanTransferPairingControlHosts.clear();
+                lanTransferDiscoveries.clear();
+                lanTransferCredentialsFingerprint = null;
+                storeToClose = lanTransferStore;
+                lanTransferStore = null;
+                lanTransferFilesystem = null;
+            }
         }
+        for (LanTransferTcpListener listener : listenersToDrain) listener.close();
+        for (LanTransferPairingControlHost host : pairingHostsToClose) host.close();
+        for (LanTransferDiscovery discovery : discoveriesToClose) discovery.close();
         LanTransferPeerDirectory.deactivateNetwork(this);
         if (storeToClose == null) return;
         Runnable closeStore = () -> {

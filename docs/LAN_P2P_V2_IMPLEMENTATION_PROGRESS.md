@@ -410,3 +410,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Service 销毁路径在 Service Write 内撤销 Chat Owner 并移除 Runtime/Registry Lease；Socket 和线程物理清理在 Gate 外完成。
 - 以上是 CI 通过，不代表真机热点切换、Listener 异常恢复或双机互通验收通过。
 - A4-4a 后，Chat Listener 的 Owner 生命周期两侧已具备 Gate 保护；但 Chat UDP 实际发送出口仍未接入 Gate，因此 B0-A 仍未完成。
+
+
+### A4-4b0：Transfer 资源停止与 Service 物理清理（实施中）
+
+- `stopLanTransferTcpListener()`、`stopLanTransferPairingControlHost()`、`stopLanTransferDiscovery()` 已改为先取得相关 Identity 的 Path Write，在 Gate 内撤销 Owner 并从映射摘除；Gate 与 `lanTransferListenerLock` 释放后再关闭 Listener/Host/Discovery。
+- Service 销毁时，Service Write 已先撤销所有 Transfer Owner；`closeLanTransferResources()` 现在只在映射锁内摘除映射和取出 Store，再在锁外关闭 TCP、Pairing、Discovery 并等待 TCP Worker 排空后关闭 Store。
+- 本批尚未改造三个 Transfer Refresh 方法中的逐路径替换；它们仍有在 `lanTransferListenerLock` 内关闭/启动资源的旧逻辑，A4-4b0 不能标记完整。
