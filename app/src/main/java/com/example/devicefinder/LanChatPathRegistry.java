@@ -123,6 +123,19 @@ public final class LanChatPathRegistry {
         return true;
     }
 
+    /** Compare-and-remove using the full Service Epoch + Path Generation token. */
+    public synchronized boolean removeListener(String path, DatagramSocket expectedSocket,
+            LanPathVersion expectedVersion) {
+        Listener current = listeners.get(path);
+        if (current == null || current.socket != expectedSocket || expectedVersion == null
+                || current.pathVersion == null || !expectedVersion.equals(current.pathVersion)) {
+            return false;
+        }
+        listeners.remove(path);
+        removeRoutesForPath(path);
+        return true;
+    }
+
     public synchronized Listener getListener(String path) { return listeners.get(path); }
 
     /** Call only after authenticated challenge/response and durable peer-route commit. */
@@ -264,7 +277,8 @@ public final class LanChatPathRegistry {
     public synchronized boolean isCurrentBinding(RouteBinding binding) {
         if (binding == null || binding.route == null || binding.listener == null
                 || !binding.listener.isUsable()
-                || binding.pathVersion != binding.listener.pathVersion) return false;
+                || (binding.pathVersion == null ? binding.listener.pathVersion != null
+                    : !binding.pathVersion.equals(binding.listener.pathVersion))) return false;
         Listener current = listeners.get(binding.route.pathFingerprint);
         if (current != binding.listener
                 || current.generation != binding.route.listenerGeneration) return false;
