@@ -2929,16 +2929,14 @@ public class TrackingService extends Service implements LocationListener {
                 nextPlan = paths.size() == 0 ? null
                         : LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
             } catch (Exception unavailable) {
-                // An incomplete snapshot is not proof that logical paths disappeared.
-                // Keep the last complete Path Lifecycle plan; stop stale secondary candidates
-                // through the existing fail-closed listener policy, outside any Gate lock.
+                // An incomplete snapshot is not evidence that any previously published
+                // logical path disappeared. Preserve the last complete plan and its listener
+                // owners; a later Network/hotspot callback will retry reconciliation with a
+                // complete snapshot. Retiring every secondary listener here creates a global
+                // discovery outage from a transient enumeration failure.
                 if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
-                lanChatListenerPathPlan = null;
-                if (needsLocalPrimaryListenerRebind(null)) {
-                    requestRescueListenerRestart("local-primary-path-unavailable: " + reason);
-                }
-                reconcileLanChatSecondaryListeners(null);
-                FileLogger.logD("CHAT", "LAN chat path plan unavailable reason=" + reason
+                FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
+                        + "plan and listeners reason=" + reason
                         + " error=" + unavailable.getClass().getSimpleName());
                 return;
             }
