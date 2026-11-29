@@ -2736,7 +2736,7 @@ public class TrackingService extends Service implements LocationListener {
         // Revoke even if the registry entry was already removed by a competing teardown.
         if (instance.resourceOwner != null) instance.resourceOwner.revoke();
         LanChatListenerRuntime.Lease lease =
-                lanChatListenerRuntime.get(instance.pathFingerprint);
+                lanChatListenerRuntime.get(instance.pathFingerprint, instance.role);
         if (lease == null || lease.socket != instance.socket()
                 || lease.resourceOwner != instance.resourceOwner) return;
         if (instance.pathVersion == null
@@ -3106,7 +3106,7 @@ public class TrackingService extends Service implements LocationListener {
                 && lease.generation == instance.generation
                 && lease.resourceOwner == instance.resourceOwner
                 && (lease.pathVersion == null || lease.pathVersion.equals(instance.pathVersion))
-                && lanChatListenerRuntime.get(instance.pathFingerprint) == lease;
+                && lanChatListenerRuntime.get(instance.pathFingerprint, instance.role) == lease;
     }
 
     /**
