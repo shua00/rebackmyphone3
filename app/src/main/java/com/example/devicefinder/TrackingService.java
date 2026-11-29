@@ -3000,7 +3000,7 @@ public class TrackingService extends Service implements LocationListener {
                     + fingerprint + " error=" + startFailure.getClass().getSimpleName());
             // Thread.start() failure occurs before the Runnable enters its try/finally.
             // Schedule the same bounded path-scoped recovery explicitly after releasing owner.
-            scheduleSecondaryLanChatListenerRetry(path, fingerprint, generation);
+            scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion);
         }
     }
 
