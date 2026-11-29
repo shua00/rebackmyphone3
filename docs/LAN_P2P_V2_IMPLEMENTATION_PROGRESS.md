@@ -966,3 +966,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - TrackingService 的 Instance 所有权检查同时按 `instance.role` 查询 Lease 与 Instance，防止同路径不同角色互相误认。
 - BROADCAST_INGRESS 替换/移除不清除 UNICAST 已验证路由；UNCI 角色替换仍按原规则清除该发送路径上旧 Listener epoch 的路由。
 - Runtime 路径级清理额外清理 Registry 中可能遗留的旧式/直接注册角色；Socket close 和线程 join 仍在 Runtime 锁外执行。
+
+
+### S2 TrackingService 全量计数语义审计
+
+- 审查发现 TrackingService 还有多处用 Listener 总数判断“是否仅有一条聊天发送路径”，包括缓存端点兼容、ACK 旧路径回退和备用发送资格。
+- 这些条件已统一改为 Runtime/Registry 的 `unicastListenerCount()`；BROADCAST_INGRESS 只增加 ingress 资源，不会伪装成第二条发送路径，也不会错误关闭单路径兼容策略。
+- Python 源码契约已同步要求这些授权/兼容判断使用 UNICAST 数量。
