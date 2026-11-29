@@ -59,4 +59,34 @@ public class LanChatDispatchContextTest {
                     () -> fail("legacy lease must not dispatch")));
         } finally { socket.close(); }
     }
+    @Test public void dispatchContextCapturesExactListenerRoleOnSharedPath() throws Exception {
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255")).identity();
+        LanPathVersion version = new LanPathGenerationRegistry("context-role-epoch")
+                .currentOrCreate(identity);
+        LanPathResourceOwner unicastOwner = new LanPathResourceOwner(version,
+                new LanPathLifecycle("context-role-epoch"));
+        LanPathResourceOwner broadcastOwner = new LanPathResourceOwner(version,
+                new LanPathLifecycle("context-role-epoch"));
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket unicast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        DatagramSocket broadcast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        try {
+            LanChatListenerRuntime.Lease unicastLease = runtime.register("role-path",
+                    LanChatListenerKey.Role.UNICAST, unicast, version, unicastOwner);
+            LanChatListenerRuntime.Lease broadcastLease = runtime.register("role-path",
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, broadcast, version, broadcastOwner);
+            LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, broadcast,
+                    "role-path", LanChatListenerKey.Role.BROADCAST_INGRESS, broadcastLease.generation);
+            assertNotNull(context);
+            assertEquals(LanChatListenerKey.Role.BROADCAST_INGRESS, context.role);
+            assertSame(broadcastLease, context.lease);
+            assertNull(LanChatDispatchContext.capture(runtime, broadcast, "role-path",
+                    LanChatListenerKey.Role.UNICAST, broadcastLease.generation));
+            assertTrue(context.isCurrent());
+            assertTrue(runtime.isCurrent(unicastLease));
+        } finally { unicast.close(); broadcast.close(); }
+    }
+
 }
