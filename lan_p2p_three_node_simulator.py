@@ -67,6 +67,7 @@ class Node:
     paths: Dict[str, Path] = field(default_factory=dict)
     routes: Dict[Tuple[str, str], Route] = field(default_factory=dict)
     durable_messages: Set[str] = field(default_factory=set)
+    duplicate_deliveries: Set[str] = field(default_factory=set)
     ack_sent: Set[str] = field(default_factory=set)
     dispatched: Set[str] = field(default_factory=set)
     outbox: Set[str] = field(default_factory=set)
@@ -211,10 +212,17 @@ class ThreeNodeLanSimulator:
 
         # A successful UDP dispatch is distinct from durable persistence and ACK.
         sender.dispatched.add(message_id)
-        receiver.durable_messages.add(message_id)  # set models receiver idempotency
+        if message_id in receiver.durable_messages:
+            receiver.duplicate_deliveries.add(message_id)
+            self.events.append({"at": self.now_ms, "event": "message.duplicate",
+                                "source": source, "target": target,
+                                "id": message_id})
+        else:
+            receiver.durable_messages.add(message_id)
+            self.events.append({"at": self.now_ms, "event": "message.persisted",
+                                "source": source, "target": target,
+                                "id": message_id})
         receiver.ack_sent.add(message_id)
-        self.events.append({"at": self.now_ms, "event": "message.persisted",
-                            "source": source, "target": target, "id": message_id})
         if (source, target) not in self.dropped_acks:
             sender.acked.add(message_id)
             sender.outbox.discard(message_id)
