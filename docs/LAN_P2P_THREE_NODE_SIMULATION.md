@@ -215,3 +215,13 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 在 ACK 丢失后同时重启发送端与接收端，验证发送端 Outbox 和接收端持久去重账本恢复，未确认消息仍待补发。
 - 恢复原目标路径后使用同一 message_id 补发；接收端识别为重复消息，不重复持久化，新的 ACK 到达后发送端清除 Outbox。
 - 此场景仍是逻辑模型：重启只替换 Node 运行态对象，持久账本由独立模拟容器承载；不代表磁盘 SQLite 崩溃一致性（该边界由 Android SQLite Store 测试覆盖）。
+
+
+### T2 组合回归验收记录：选择性 ACK 丢包与双端重启
+
+- 场景测试提交：`810761b9`；逻辑时序修正：`868ed4ea`。
+- 同一发送端向 ZTE、R4X 并行发送；两条 ACK 分别绑定不同目标路径。退休 ZTE 路径只丢弃 ZTE ACK，R4X ACK 仍正常到达。
+- 同时重启发送端 Note8 和接收端 ZTE，验证未确认 Outbox 与接收端持久去重账本恢复。
+- 恢复 ZTE 路径后以相同 message_id 补发，接收端不重复持久化，新 ACK 到达后 Outbox 清理。
+- CI Run `46325905134` 全部任务成功：Python、Windows Socket Binding、Android 变更检测、APK 构建、变体标记与制品上传。
+- 自动化场景验收通过；不代表真实 Android 进程崩溃恢复或切网 UDP 行为已验证。
