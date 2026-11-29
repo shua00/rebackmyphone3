@@ -23,6 +23,8 @@ public final class LanChatListenerRuntime {
         public final DatagramSocket socket;
         /** @deprecated use pathVersion for path-scoped lifecycle. */
         @Deprecated public final long generation;
+        /** Unique concrete Lease identity; unlike Path Generation, changes on resource replacement. */
+        public final long resourceLeaseId;
         public final LanPathVersion pathVersion;
         public final LanChatPathRegistry.Listener registryListener;
         /** Same object reference held by the Instance and Registry Listener. */
@@ -67,9 +69,10 @@ public final class LanChatListenerRuntime {
             throw new IllegalArgumentException("A bound socket, path and valid generation are required");
         }
         ensureSocketAvailable(pathFingerprint, socket);
+        long resourceLeaseId = allocateResourceLeaseId();
         LanChatPathRegistry.Listener registered =
                 registry.registerListener(pathFingerprint, socket, generation);
-        Lease lease = new Lease(pathFingerprint, socket, generation, allocateResourceLeaseId(), null, null, registered);
+        Lease lease = new Lease(pathFingerprint, socket, generation, resourceLeaseId, null, null, registered);
         publishLease(lease);
         return lease;
     }
@@ -91,10 +94,11 @@ public final class LanChatListenerRuntime {
             throw new IllegalArgumentException("A bound socket, path, path version and matching owner are required");
         }
         ensureSocketAvailable(pathFingerprint, socket);
+        long resourceLeaseId = allocateResourceLeaseId();
         LanChatPathRegistry.Listener registered =
                 registry.registerListener(pathFingerprint, socket, pathVersion, resourceOwner);
         Lease lease = new Lease(pathFingerprint, socket, pathVersion.pathGeneration,
-                allocateResourceLeaseId(), pathVersion, resourceOwner, registered);
+                resourceLeaseId, pathVersion, resourceOwner, registered);
         publishLease(lease);
         return lease;
     }
