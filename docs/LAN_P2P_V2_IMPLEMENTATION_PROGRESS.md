@@ -1869,3 +1869,8 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 为测试自定义 Probe，新增包内测试 seam `DiagnosticTaskRunAdapter.executeWithProbes()`；公开 `execute()` 仍固定调用正式 `DiagnosticProbeCatalog`，未改变生产执行目录与流程。Robolectric 测试 `reportRemainsSavedWhenMarkCompletedFailsAfterConsentChangesDuringProbe()` 直接验证报告保存与状态提交非原子。
 - C10 生产语义没有被擅自修复：是否需要恢复协调/补偿机制仍属 OPEN_DECISION。新代码与文档的 CI 尚在执行，完成前不宣称 C10 通过。
 - 本次更正不涉及 Android 真机、网络 Transport 或旧版 `pull_logs_multi()`；远程诊断仍封存，真机验收继续暂停。
+
+### C07/C10 CI 状态更新
+
+- C07 编号与 fixture 选择器修正后的提交 `f4178320ec51a376347a410ec9f7dca59fbc84f8`，Push Run `46371180145` 已 `completed/success`：完整 Python 回归、RDS-1 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 均成功；Android Build 按 Push path gate 跳过。
+- 同 SHA PR Run `46371189478` 的 Python/跨平台任务已成功，Android Build 尚在执行。此前错误选择 C10 fixture 的失败 Run 归类为 TEST_DEFECT，已由修正后的 Push 全量验证关闭。
