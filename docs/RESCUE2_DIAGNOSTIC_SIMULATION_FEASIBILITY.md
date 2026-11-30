@@ -172,6 +172,18 @@ Python 协议测试可验证跨语言 schema 一致性；管理员身份测试�
 - CI 运行稳定后才评估是否推广公共报告工具。
 - DPAPI、真实 Android Probe、用户同意 UI 和真实网络 Transport 另列真实环境验收，不由仿真代替。
 
+## 6.1 真实调用入口与接线审查补充
+
+继续检查了当前分支的 Rescue2 主菜单、管理员身份模块和 Android 诊断包：
+
+- `rescue2.py` 的 G 菜单（`menu_g_admin_identity()`）当前只创建/读取管理员身份并导出公钥文件；没有调用 `DiagnosticTaskEnvelope`、`sign_task_envelope()` 或任务下发逻辑。
+- `Rescue2AdminIdentity.sign_task_envelope()` 方法存在，但本轮扫描的 Rescue2 主入口中没有找到调用点。
+- Android 侧存在 `Rescue2AdminTrustActivity`（公钥导入/撤销）和诊断历史界面；本轮检查的诊断 Activity/组件中没有发现生产任务接收入口调用 `DiagnosticTaskVerifier.verifyAndConsume()`、`DiagnosticTaskConsentStore.registerPending()` 或 `DiagnosticTaskRunAdapter.execute()` 的接线。
+- `DiagnosticBatchCoordinator.Transport` 仍是接口注入点；当前诊断包内没有具体网络 Transport 实现。
+- 因此目前可核实的是“身份导出/信任管理 + 任务协议/验证/同意/执行原型 + 报告批次协调抽象”，不是已连通的远程任务链路。前述并发和失败窗口应视为组件级风险线索；在真实接线出现前，不应将它们定性为用户可触发的生产故障。
+
+这进一步收窄了试点范围：先对孤立领域组件做确定性模型和契约测试，暂不模拟网络任务分发，也不新增远程诊断功能入口。
+
 ## 7. 本次审查决定
 
 - **可行性：通过，有条件开展小规模仿真试点。**
