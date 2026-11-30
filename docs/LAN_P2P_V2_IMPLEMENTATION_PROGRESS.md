@@ -1426,3 +1426,22 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 当前代码提交 `c1562d7e521c8eecc0a863bb9b8067312d20fb79` 对应 PR Run `46340182933` 全绿：Python、Windows Socket Binding、Android change detection、APK Build、variant labeling、upload 全部成功。
 - 随后的测试诊断断言提交 `914d1928` 正在进行 CI；本进度文档更新后仍需等待最新文档 HEAD 对应完整 CI 再验收。
 
+## 2026-11-30：T4 生产缺陷修复登记与最新文档 HEAD 验收
+
+- **生产缺陷 T4-R1（Peer 固定目标恢复冷却查询）**：恢复事件会将未 ACK 目标的 `attempt_count` 清零，但旧 `nextPeerRecoveryEventEligibleAtMs()` 仍依赖达到重试上限的计数条件，导致恢复后的冷却截止时间不可查询。已改为按 Peer、未 ACK、持久化 `last_recovery_at_ms` 和 Outbox 可投递状态查询。
+- **生产缺陷 T4-R2（发现阶段全局恢复冷却查询）**：发现阶段恢复会将消息级 `retry_attempt_count` 清零，旧 `nextRecoveryEventEligibleAtMs()` 同样依赖该计数，导致全局调度丢失冷却截止时间。已改为按 `last_event_retry_at_ms`、无固定目标和 Outbox 状态查询；固定目标分支也不再依赖已清零的计数。
+- 两项均为真实生产 SQLite 调度查询缺陷，不是仿真器模型问题。生产修复提交：`ed2c01d7`、`3c618856`；覆盖测试提交：`619e94ba`、`c1562d7e`、`914d1928`。
+- 回归测试：`peerRecoveryCooldownDeadlineSurvivesStoreRestart`、`discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`。覆盖 Store 关闭重建、恢复后计数清零、冷却期内再次耗尽、Peer 级/全局截止时间查询及截止前后恢复。
+- 修复前 Run `46339125458` 的 Robolectric 测试明确暴露 Peer 冷却截止查询失败；中间修复又通过发现阶段回归补齐第二处同类问题。不能把首轮失败归类为测试构造错误。
+- 最新进度文档 HEAD `ebb95ecb3354311ca6cdbba3d9de3b56e293bfdb` 对应 Run `46340572203`：Python、Windows Socket Binding、Android 变更检测、APK Build、变体标记和上传全部成功。本批正式验收。
+- 外部环境故障单独记录：此前 Run `46338225937` 的 Maven Central HTTP 429 属于依赖仓库限流，不是生产代码回归；不与上述真实缺陷混记。
+
+## 2026-11-30：T5 Listener 双角色生命周期只读审计与交叉补测
+
+- 只读审计范围：`LanChatListenerRuntime`、`LanChatListenerInstance`、`LanChatPathRegistry`、`TrackingService` 的 secondary listener 启停、路径退休和 `onDestroy()`；同时核对 `LanChatListenerRuntimeTest` 与 `test_lan_secondary_listener_contract.py`。
+- 已确认的生产边界：Listener 注册、Socket attach、Thread attach 和启动前复核均通过 Path Write Gate；Owner/Lease 在物理 Socket 关闭前撤销；旧 worker 的 finally 通过精确 Lease/Instance identity compare-and-remove，不能删除替代实例；Service Destroy 先关闭 Service Gate 并撤销全部 Owner，再关闭 ingress。
+- 现有覆盖已包含同路径双角色注册/替换、旧 Lease/Instance 无法移除新对象、路径退休、secondary start 与 Service Destroy 交错的静态契约，以及启动失败后的 path-scoped backoff。
+- 本轮只读审计**未确认新的生产缺陷**，因此没有擅自修改生产代码。注意 secondary stop 当前采用 revoke → close socket → interrupt worker → compare-remove Instance；不像 primary teardown 那样对 worker 做显式 bounded join。Socket close 应唤醒阻塞 receive，但线程 finally 完成属于异步收尾；这作为后续运行时回归观察点，不先定性为缺陷。
+- 新增 Java 交叉回归 `retiredDualRoleWorkersCannotRemoveRecoveredPathLeasesOrInstances`：同一路径 UNICAST 与 BROADCAST_INGRESS 一起退休、按新 PathVersion 恢复后，模拟旧 worker 延迟 finally，验证旧 Lease/Instance 均不能移除新一代对象，且两角色和 UNICAST 计数保持正确。
+- 测试提交：`02dac00a`；PathVersion 构造修正提交：`5eb75280`。本测试及其后续文档提交的最新 HEAD CI 尚待完成；在完整 CI 通过前不标记 T5 补测验收。
+
