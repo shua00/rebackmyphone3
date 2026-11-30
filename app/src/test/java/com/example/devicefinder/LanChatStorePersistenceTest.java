@@ -286,6 +286,72 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void peerRecoveryResetsOnlyItsOwnExhaustedTargetInMultiRecipientMessage() {
+        Map<String, InetSocketAddress> routes = new java.util.LinkedHashMap<>();
+        routes.put("android-already-acked", new InetSocketAddress("192.0.2.91", 8888));
+        routes.put("android-recovered-peer", new InetSocketAddress("192.0.2.92", 8888));
+        routes.put("android-still-offline", new InetSocketAddress("192.0.2.93", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-peer-scoped-recovery", "desktop-peer",
+                "peer scoped recovery body", 1234L, routes));
+        assertTrue(store.acknowledge(
+                "android-peer-scoped-recovery", "android-already-acked"));
+
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("UPDATE lan_outbox_targets SET attempt_count=?,last_recovery_at_ms=0 " +
+                        "WHERE message_id=? AND peer_id IN (?,?)",
+                new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                        "android-peer-scoped-recovery",
+                        "android-recovered-peer", "android-still-offline"});
+        db.execSQL("UPDATE lan_outbox SET state='retry_paused' WHERE message_id=?",
+                new Object[]{"android-peer-scoped-recovery"});
+
+        long firstRecoveryAt = 120_000L;
+        assertTrue(store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-recovered-peer", firstRecoveryAt) >= 1);
+        List<LanChatStore.Target> targets =
+                store.loadTargets("android-peer-scoped-recovery");
+        for (LanChatStore.Target target : targets) {
+            if ("android-already-acked".equals(target.peerId)) {
+                assertEquals("acked", target.status);
+                assertEquals(0, target.attemptCount);
+            } else if ("android-recovered-peer".equals(target.peerId)) {
+                assertEquals(0, target.attemptCount);
+                assertFalse("acked".equals(target.status));
+            } else if ("android-still-offline".equals(target.peerId)) {
+                assertEquals(LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                        target.attemptCount);
+                assertFalse("acked".equals(target.status));
+            }
+        }
+        assertEquals("pending", store.loadRecentDeliverySummaries(5).get(0).state);
+
+        // A's repeated callback is cooldown-limited; B remains exhausted and
+        // cannot reserve a send merely because the shared message was reopened.
+        assertEquals(0, store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-recovered-peer", firstRecoveryAt + 1));
+        assertFalse(store.markAttempt("android-peer-scoped-recovery",
+                "android-still-offline", "192.0.2.103:8888", ""));
+
+        // A separate genuine recovery event for B opens only B's retry epoch.
+        assertTrue(store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-still-offline", firstRecoveryAt + 60_001L) >= 1);
+        assertTrue(store.markAttempt("android-peer-scoped-recovery",
+                "android-still-offline", "192.0.2.104:8888", ""));
+        targets = store.loadTargets("android-peer-scoped-recovery");
+        for (LanChatStore.Target target : targets) {
+            if ("android-already-acked".equals(target.peerId)) {
+                assertEquals("acked", target.status);
+                assertEquals(0, target.attemptCount);
+            } else if ("android-recovered-peer".equals(target.peerId)) {
+                assertEquals(0, target.attemptCount);
+            } else if ("android-still-offline".equals(target.peerId)) {
+                assertEquals(1, target.attemptCount);
+            }
+        }
+    }
+
+    @Test
     public void inboxCommitAndDisplayMarkerSurviveCloseAndReopen() {
         assertTrue(store.storeIncoming(
                 "android-main", "desktop-peer", "android-inbox-restart",
