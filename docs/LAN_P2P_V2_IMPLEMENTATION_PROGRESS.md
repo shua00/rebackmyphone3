@@ -1887,4 +1887,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 对照生产源码确认五类存储上限：Replay 1,024 个 ledger key entry（每任务需要 task+nonce 两个槽位）；Consent 64 个活动任务/256 条保留记录；Outbox 128 条 pending；Inbox 512 条；History 100 条。
 - 发现 Replay admission 判断遗漏本次需要新增两个 entry 的预留量：现存 1,023 个有效 entry 时仍会新增 task 与 nonce 两项，导致超过 1,024 上限。此为可由确定性边界测试证明的生产代码缺陷，修复为 activeEntries + 2 > MAX_ENTRIES，并补充 1,022/1,023 两侧 Robolectric 测试。
 - 补充 Consent 64/256 上限测试、Inbox 第 513 条淘汰最旧记录测试、History 第 101 条淘汰最旧记录测试；Outbox 已有测试覆盖满 128 后拒绝且 pending 数量不减少。
-- C09 Python 参考模型与共享 JSONL fixture 尚未补齐；本轮先建立生产适配器证据，待模型映射完成及 PR CI 成功后再判断 C09 是否关闭。该提交不代表远程诊断链路恢复。
+- 新增独立参考模型的 CAPACITY_SEED 预置事件与七条 C09 JSONL fixtures，覆盖 Replay 1,022/1,023 两侧、Consent 64/256 两类满载、Outbox 128 满载拒绝、Inbox 513 淘汰最旧、History 101 保留最新 100；Python 测试逐项断言结果和保留对象。Android 适配器测试与模型 fixture 分层验证，不把模型通过等同于 Android 运行时通过。
+
+
+### RDS-C09 首轮 CI 证据（2026-11-30）
+
+- 提交 be31e53e56d705dae1b6540fb369f90617ead273 的 PR Run 46373703503 最终 completed/success：Python 全量、RDS-1 Linux/Windows、三节点 Linux/Windows、Windows Socket Binding、Android testDebugUnitTest、Debug/Release APK 构建和 Artifact 上传均成功。
+- 同 SHA Push Run 46373696133 的非 Android 检查成功；Android Build 因 Maven Central 对多个依赖返回 HTTP 429 Too Many Requests 而失败，归类 ENVIRONMENT_FAILURE。相同 SHA 的 PR Build 成功，因此不将 Push 的依赖仓库限流记为代码缺陷。
+- 本次 PR Build 提供了 Replay/Consent/Inbox/History 新增 Robolectric 测试的编译与执行证据；真机验收仍暂停，远程诊断仍封存。

@@ -247,5 +247,5 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - Outbox：128 条未投递报告达到上限后拒绝新报告；未投递记录不因普通保留清理或容量压力被淘汰。既有 pendingOutboundIsNeverEvictedAndFullQueueFailsExplicitly() 已验证拒绝与数量保持。
 - Inbox：512 条上限；第 513 条插入时按 created_at_ms ASC, sequence_no ASC 淘汰最旧 inbox 行。新增 SQLite/Robolectric 测试验证数量仍为 512 且最小时间戳前移一条。
 - History：100 条上限；第 101 条保存后保留最新 100 条，淘汰最旧记录。新增 SQLite/Robolectric 测试验证首尾保留边界。
-- 本节记录 Android 持久化适配器边界；Python 参考模型/共享 JSONL C09 场景尚待补齐，故 C09 整体不能在该阶段仅凭 Robolectric 测试宣告完成。Replay 缺陷修复仍须经过 PR Android Build 和完整 CI。
+- Python 参考模型新增 CAPACITY_SEED 预置事件，并通过七条共享 JSONL C09 fixture 覆盖 Replay 两侧边界、Consent 两种满载拒绝、Outbox 满载拒绝、Inbox 最旧淘汰、History 最旧淘汰；Android Robolectric/SQLite 适配器测试分别验证真实 Store 行为。
 - 证据边界：这些测试使用 Robolectric/SQLite/SharedPreferences，不代表厂商 ROM、真实进程崩溃或多进程并发行为；不改变远程诊断封存状态，不触发真机验收。

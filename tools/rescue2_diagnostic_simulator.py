@@ -23,7 +23,7 @@ EVENT_TYPES = frozenset({
     "REPLAY_INSTANCE_READ", "REPLAY_INSTANCE_COMMIT",
     "CONSENT_INSTANCE_READ", "CONSENT_INSTANCE_COMMIT",
     "CONSENT_TRANSITION_READ", "CONSENT_TRANSITION_COMMIT",
-    "PROCESS_CRASH", "PROCESS_RESTART", "TASK_VERIFY", "SNAPSHOT",
+    "PROCESS_CRASH", "PROCESS_RESTART", "TASK_VERIFY", "CAPACITY_SEED", "SNAPSHOT",
 })
 
 
@@ -102,6 +102,7 @@ class Rescue2DiagnosticReferenceModel:
         self.outcomes: dict[str, str] = {}
         self.calls: dict[str, dict[str, Any]] = {}
         self.history: dict[str, str] = {}
+        self.history_order: dict[str, int] = {}
         self.probe_start_count = 0
         self.history_save_attempts = 0
         self.completion_success_count = 0
@@ -109,7 +110,7 @@ class Rescue2DiagnosticReferenceModel:
         self.executor_return_active_workers: list[int] = []
         self.outbox: dict[str, bool] = {}
         self.transport_deliveries: list[str] = []
-        self.inbox: set[str] = set()
+        self.inbox: dict[str, dict[str, int]] = {}
         self.receive_attempts: dict[str, int] = {}
         self.receive_results: dict[str, str] = {}
         self.trace: list[dict[str, Any]] = []
@@ -131,6 +132,33 @@ class Rescue2DiagnosticReferenceModel:
             if isinstance(delta, bool) or not isinstance(delta, int) or delta < 0:
                 raise ValueError("CLOCK_ADVANCE requires non-negative deltaMs")
             self.now_ms += delta
+        elif kind == "CAPACITY_SEED":
+            store, count = event.get("store"), event.get("count")
+            if store not in ("replay", "consent_active", "consent_retained", "outbox", "inbox", "history"):
+                raise ValueError("CAPACITY_SEED requires a supported store")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise ValueError("CAPACITY_SEED requires a non-negative count")
+            expiry = self.now_ms + 1_000_000
+            if store == "replay":
+                for i in range(count):
+                    self.replay["task:capacity-seed-" + str(i)] = expiry
+            elif store in ("consent_active", "consent_retained"):
+                state = "PENDING" if store == "consent_active" else "REJECTED"
+                for i in range(count):
+                    self.consent["capacity-seed-" + str(i)] = {"state": state, "expiresAtMs": expiry}
+            elif store == "outbox":
+                for i in range(count):
+                    self.outbox["capacity-seed-" + str(i)] = False
+            elif store == "inbox":
+                for i in range(count):
+                    key = "capacity-seed-" + str(i)
+                    self.inbox[key] = {"createdAtMs": self.now_ms - count + i, "sequenceNo": i}
+            elif store == "history":
+                for i in range(count):
+                    key = "capacity-seed-" + str(i)
+                    self.history[key] = "capacity-seed"
+                    self.history_order[key] = self.now_ms - count + i
+            outcome = "CAPACITY_SEEDED"
         elif kind == "TASK_VERIFY":
             task_id = event.get("taskId")
             created, expiry = event.get("createdAtMs"), event.get("expiresAtMs")
@@ -156,6 +184,8 @@ class Rescue2DiagnosticReferenceModel:
                 outcome = "REPLAY_REJECTED_EXPIRED"
             elif task_key in self.replay or nonce_key in self.replay:
                 outcome = "REPLAY_REJECTED"
+            elif len(self.replay) + 2 > 1024:
+                outcome = "REPLAY_REJECTED_CAPACITY"
             else:
                 self.replay[task_key] = expiry
                 self.replay[nonce_key] = expiry
@@ -248,11 +278,16 @@ class Rescue2DiagnosticReferenceModel:
                 raise ValueError("CONSENT_REGISTER requires taskId and expiresAtMs")
             if event.get("storageResult", "SUCCESS") == "FAILURE":
                 outcome = "CONSENT_STORE_FAILURE"
-            elif not event.get("replayProtected", True) or expiry <= self.now_ms or task_id in self.consent:
-                outcome = "CONSENT_REGISTER_REJECTED"
             else:
-                self.consent[task_id] = {"state": "PENDING", "expiresAtMs": expiry}
-                outcome = "CONSENT_REGISTERED"
+                self.consent = {key: row for key, row in self.consent.items() if row["expiresAtMs"] > self.now_ms}
+                active = sum(1 for row in self.consent.values() if row["state"] in ("PENDING", "APPROVED"))
+                retained = len(self.consent)
+                if (not event.get("replayProtected", True) or expiry <= self.now_ms
+                        or task_id in self.consent or active >= 64 or retained >= 256):
+                    outcome = "CONSENT_REGISTER_REJECTED"
+                else:
+                    self.consent[task_id] = {"state": "PENDING", "expiresAtMs": expiry}
+                    outcome = "CONSENT_REGISTERED"
         elif kind in ("CONSENT_APPROVE", "CONSENT_REJECT", "CONSENT_CANCEL", "CONSENT_COMPLETE"):
             task_id = event.get("taskId")
             current = self.state(task_id)
@@ -302,6 +337,11 @@ class Rescue2DiagnosticReferenceModel:
                     outcome = "HISTORY_DUPLICATE"
                 else:
                     self.history[run_id] = fingerprint
+                    self.history_order[run_id] = event.get("startedAtMs", self.now_ms)
+                    if len(self.history) > 100:
+                        oldest = min(self.history_order, key=lambda key: (self.history_order[key], key))
+                        del self.history[oldest]
+                        del self.history_order[oldest]
                     outcome = "HISTORY_SAVED"
         elif kind == "TASK_MARK_COMPLETED":
             task_id = event.get("taskId")
@@ -355,7 +395,11 @@ class Rescue2DiagnosticReferenceModel:
             event_id = event.get("eventId")
             if not isinstance(event_id, str) or not event_id or event_id in self.outbox:
                 raise ValueError("invalid or duplicate eventId")
-            self.outbox[event_id] = False
+            if self.pending_outbox_count >= 128:
+                outcome = "OUTBOX_REJECTED_CAPACITY"
+            else:
+                self.outbox[event_id] = False
+                outcome = "OUTBOX_ENQUEUED"
         elif kind == "FLUSH_ONE":
             pending = next((key for key, delivered in self.outbox.items() if not delivered), None)
             if pending is not None:
@@ -381,11 +425,22 @@ class Rescue2DiagnosticReferenceModel:
                 outcome = "RECEIVE_DUPLICATE"
                 self.receive_results[event_id] = outcome
             else:
-                self.inbox.add(event_id)
+                if len(self.inbox) >= 512:
+                    oldest = min(self.inbox, key=lambda key: (self.inbox[key]["createdAtMs"], self.inbox[key]["sequenceNo"]))
+                    del self.inbox[oldest]
+                self.inbox[event_id] = {
+                    "createdAtMs": event.get("createdAtMs", self.now_ms),
+                    "sequenceNo": event.get("sequenceNo", event["seq"]),
+                }
                 outcome = "RECEIVE_ACCEPTED_DURABLE"
                 self.receive_results[event_id] = outcome
         elif kind == "RECEIVE_DELIVERIES":
-            self.inbox.update(self.transport_deliveries)
+            for event_id in self.transport_deliveries:
+                if event_id not in self.inbox:
+                    if len(self.inbox) >= 512:
+                        oldest = min(self.inbox, key=lambda key: (self.inbox[key]["createdAtMs"], self.inbox[key]["sequenceNo"]))
+                        del self.inbox[oldest]
+                    self.inbox[event_id] = {"createdAtMs": self.now_ms, "sequenceNo": event["seq"]}
         elif kind in ("PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT"):
             pass
         self.outcomes[str(event["seq"])] = outcome
@@ -417,16 +472,19 @@ class Rescue2DiagnosticReferenceModel:
             "consent": {key: self.state(key) for key in sorted(self.consent)},
             "replayTaskKeys": sorted(key for key in self.replay if key.startswith("task:")),
             "replayNonceKeys": sorted(key for key in self.replay if key.startswith("nonce:")),
+            "replayEntryCount": len(self.replay),
             "storeResults": dict(sorted(self.store_results.items())),
             "outcomes": dict(sorted(self.outcomes.items())),
             "pendingOutboxCount": self.pending_outbox_count,
             "transportSendCount": len(self.transport_deliveries),
             "uniqueInboxEventCount": len(self.inbox),
+            "inboxEventIds": sorted(self.inbox),
             "receiveAttempts": dict(sorted(self.receive_attempts.items())),
             "receiveResults": dict(sorted(self.receive_results.items())),
             "probeStartCount": self.probe_start_count,
             "historySaveAttempts": self.history_save_attempts,
             "uniqueHistoryRunCount": len(self.history),
+            "historyRunIds": sorted(self.history),
             "completionSuccessCount": self.completion_success_count,
             "activeDaemonWorkerCount": self.active_daemon_worker_count,
             "executorReturnActiveWorkers": list(self.executor_return_active_workers),

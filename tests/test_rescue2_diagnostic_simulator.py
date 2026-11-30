@@ -144,5 +144,37 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         self.assertEqual("CANCELLED", result["consent"]["task-c10"])
         self.assertEqual("COMPLETION_REJECTED", result["outcomes"]["8"])
 
+    def test_c09_capacity_boundaries_match_store_admission_and_eviction_policies(self):
+        scenarios = [x for x in load_jsonl(FIXTURES / "rds1_initial.jsonl")
+                     if x["scenarioId"].startswith("RDS-C09-")]
+        self.assertEqual(7, len(scenarios))
+        results = {scenario["scenarioId"]: Rescue2DiagnosticReferenceModel(
+            scenario["clockStartEpochMs"]).run(scenario) for scenario in scenarios}
+        fit = results["RDS-C09-replay-exact-fit"]
+        self.assertEqual("REPLAY_CONSUMED", fit["outcomes"]["2"])
+        self.assertEqual(1024, fit["replayEntryCount"])
+        overflow = results["RDS-C09-replay-overflow"]
+        self.assertEqual("REPLAY_REJECTED_CAPACITY", overflow["outcomes"]["2"])
+        self.assertEqual(1023, overflow["replayEntryCount"])
+        active = results["RDS-C09-consent-active-full"]
+        self.assertEqual("CONSENT_REGISTER_REJECTED", active["outcomes"]["2"])
+        self.assertEqual(64, len(active["consent"]))
+        retained = results["RDS-C09-consent-retained-full"]
+        self.assertEqual("CONSENT_REGISTER_REJECTED", retained["outcomes"]["2"])
+        self.assertEqual(256, len(retained["consent"]))
+        outbox = results["RDS-C09-outbox-full"]
+        self.assertEqual("OUTBOX_REJECTED_CAPACITY", outbox["outcomes"]["2"])
+        self.assertEqual(128, outbox["pendingOutboxCount"])
+        inbox = results["RDS-C09-inbox-full-evicts-oldest"]
+        self.assertEqual("RECEIVE_ACCEPTED_DURABLE", inbox["outcomes"]["4"])
+        self.assertEqual(512, inbox["uniqueInboxEventCount"])
+        self.assertNotIn("capacity-seed-0", inbox["inboxEventIds"])
+        self.assertIn("evt-c09-inbox-new", inbox["inboxEventIds"])
+        history = results["RDS-C09-history-full-keeps-newest"]
+        self.assertEqual("HISTORY_SAVED", history["outcomes"]["7"])
+        self.assertEqual(100, history["uniqueHistoryRunCount"])
+        self.assertNotIn("capacity-seed-0", history["historyRunIds"])
+        self.assertIn("run-c09-new", history["historyRunIds"])
+
 if __name__ == "__main__":
     unittest.main()
