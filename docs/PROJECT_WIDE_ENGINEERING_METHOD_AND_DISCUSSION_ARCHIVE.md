@@ -716,7 +716,7 @@ Oracle 应尽可能从协议契约、产品要求和不变量推导，而不是�
 - `LanChatFragmentReceiveCoordinatorTest`：乱序完整接收；Inbox commit 失败时不发 final ACK且保留缓存；final ACK 丢失后 completion probe 重发 ACK、不重建 partial session、不重复写 Inbox；stale ingress 不持久化/ACK。
 - `LanChatStoreDeliveredFragmentTest`：已提交 Inbox 的匹配摘要返回 delivered；相同 message ID 但正文摘要或创建时间冲突时拒绝。
 
-CI Run `46475190574` 正在执行，尚未完成。本条当前状态为“修复已提交、CI 待验证”，不能提前关闭。
+初始记录时 CI 尚未完成；最终结果已在 23.5 节追加，状态以该节为准。
 
 ### 23.4 本轮方法收益
 
@@ -726,3 +726,14 @@ CI Run `46475190574` 正在执行，尚未完成。本条当前状态为“修�
 - 保留 TrackingService 的资源所有权，避免为可测试性进行大规模 Service 拆分。
 - 未增加 Python 三节点场景；这类 SQLite/ACK 协调问题应由 Android 生产代码测试覆盖。
 
+
+
+### 23.5 R-05 最终 CI 验证与证据升级（2026-12-01）
+
+- 最终 CI Run：[46476367356](https://github.com/shua00/rebackmyphone3/actions/runs/46476367356)，8/8 Jobs success。
+- 成功 Job：Android 变更检测；Rescue2 参考模型 Linux/Windows；三节点模拟器 Linux/Windows；Windows Socket Binding；Python validation；Android build。
+- Android build 的 `Build APK`、`Label APK variants`、`Upload APK` 三个步骤均成功。
+- 中间失败的归因必须保留：Run `46475190574` 的旧 Python 源码契约检查仍假设协调逻辑内联在 TrackingService，属于测试契约过时；Run `46475719416` 仅验证 Python 且 Android 被 path filter 跳过，不能作为 Android 通过证据；Run `46475971599` 的失败是 601 字节/两片测试 fixture 不满足每片 300 字节的分片规则，属于 TEST_DEFECT。fixture 修正为 600 字节/两片后，Run `46476367356` 全部必要检查成功。
+- R-05 状态正式提升为 `FIXED_L2_CI_PASSED`。证据包括真实生产协调组件、SQLite/Robolectric 回归和 Android CI 构建/测试；不等于 Android 平台网络 L4 或 OEM 真机 L5 验收。
+- 本轮方法收益：把生产缺陷、旧测试契约过时、测试 fixture 错误和“Android job 被跳过”四类不同事实分开归因；只有最终包含 Android build 的完整 Run 才用于关闭 R-05。
+- 成本控制：没有为纯文档更新启动 CI；本节是追加式证据记录，不覆盖 23.1—23.4 的历史过程。
