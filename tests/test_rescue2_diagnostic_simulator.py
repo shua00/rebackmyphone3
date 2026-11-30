@@ -103,6 +103,17 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         self.assertEqual(["nonce:nonce-c03"], result["replayNonceKeys"])
         self.assertEqual({"task-c03": "PENDING"}, result["consent"])
 
+    def test_cancel_complete_cross_instance_race_follows_last_commit(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C05"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual("COMPLETED", result["consent"]["task-c05-a"])
+        self.assertEqual("CANCELLED", result["consent"]["task-c05-b"])
+        self.assertEqual("ACCEPTED", result["storeResults"]["cancel-A"])
+        self.assertEqual("ACCEPTED", result["storeResults"]["complete-A"])
+        self.assertEqual("ACCEPTED", result["storeResults"]["complete-B"])
+        self.assertEqual("ACCEPTED", result["storeResults"]["cancel-B"])
+
     
 if __name__ == "__main__":
     unittest.main()
