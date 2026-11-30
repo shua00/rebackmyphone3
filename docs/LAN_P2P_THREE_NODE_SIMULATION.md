@@ -316,3 +316,13 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 
 - ACL撤销是仿真器的确定性故障注入，不模拟真实路由器ACL动态更新通知；发送端在下一次发送尝试时才发现该候选不可用。
 - 多路径同时可用时的策略是最近验证优先；未来若引入RTT/丢包率/接口优先级策略，应另设策略测试，不应把当前行为误认为质量感知选路。
+
+
+## T3 补充：多路径租约独立到期与广播恢复重新发现（2026-11-30）
+
+- 新增 `test_multiple_path_leases_expire_independently_and_rediscover_after_all_expire`。
+- 先后建立 LAN1、LAN2 两条已验证路由，故意错开 500ms，使两条租约具有不同的到期时刻。
+- LAN1 到期时，验证 LAN2 仍可独立复用，不触发广播发现，也不错误刷新 LAN1 的租约。
+- LAN2 也到期后，同时阻断两个广播域，验证两个过期候选均不能继续承载消息，发送失败且 Outbox 保留。
+- 恢复广播后，使用相同 message_id 重新发现并成功完成 ACK，验证新路由租约刷新、Outbox 清理及仿真不变量。
+- 本测试验证多候选路由租约按各自时间独立生效；不推断真实网络中的路由质量、自动漫游或 Android 网络栈行为。
