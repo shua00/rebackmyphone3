@@ -130,6 +130,6 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 ### 9.3 归因与后续验证
 
 - 这是从当前源码控制流直接映射出的生命周期风险模型，不是 Android 线程泄漏的运行时复现，也不是已确认的生产缺陷。
-- 若后续需要生产级验证，应增加 Java/Robolectric 屏障测试：Probe 在收到 interrupt 后继续阻塞，断言调用方先返回、worker 仍存活，随后释放屏障并断言 worker 退出；测试必须有 finally 清理，避免 CI 残留线程。
+- 已补充 Java 单元测试 `timeoutReturnsBeforeProbeWorkerThatIgnoresInterruptExits()`：Probe 忽略 interrupt 并等待 CountDownLatch，断言执行结果已为 TIMEOUT 时 worker 仍未退出，再于 finally 释放屏障并等待 worker 结束。该测试对应 Push/PR Run `46367118728` / `46367123753`，两条 Android Build 尚在执行，待最终状态补记。
 - 推荐的有界 worker 池、最大并发数、排队/拒绝策略属于 RDS-0 目标建议；当前生产实现并未采用，C04 不将其当成现状。
-- 本轮未修改 Android 生产代码或 Android 测试；旧版 `pull_logs_multi()` 未改动；远程诊断仍封存；真机验收仍暂停。
+- 本轮未修改 Android 生产代码；新增的 Java 单元测试仅验证现有线程生命周期行为。旧版 `pull_logs_multi()` 未改动；远程诊断仍封存；真机验收仍暂停。
