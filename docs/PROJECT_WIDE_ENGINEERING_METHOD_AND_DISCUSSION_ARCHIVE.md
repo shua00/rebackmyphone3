@@ -1008,4 +1008,15 @@ Store 状态查询对缺失目标、无效位图或 SQLite 读取失败采取 fa
 
 最终 CI Run `46536308733` 在 HEAD `635148617660b14318c3abf0befa7f4265c130db` 上 8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false` 成功，诊断/精简 APK Artifact 上传成功。该证据说明生产 seam 和编译/自动化回归通过，不是实际 TrackingService UDP 网络注入，也不是多 OEM 真机证据。
 
-后续应优先补充 `LanChatStore.isTargetAcked()` / `isTargetFragmentAcked()` 的 SQLite/Robolectric 直接测试，再验证多目标长消息分片窗口中 ACK 交错的完整状态序列。不能为了覆盖而把整个 TrackingService 拆成过多层，也不能为测试给普通 LAN 快路径增加常驻线程、轮询或额外扫描。
+已补充 `LanChatStore.isTargetAcked()` / `isTargetFragmentAcked()` 的 SQLite/Robolectric 直接测试：覆盖 pending→fragment ACK→final ACK、缺失 target、损坏 bitmap 和表读取失败。Run `46537380201` 8/8 Jobs success，Android 单测及 Debug/精简 Release APK 成功。下一步转向多目标长消息分片窗口中 ACK 交错的完整状态序列。不能为了覆盖而把整个 TrackingService 拆成过多层，也不能为测试给普通 LAN 快路径增加常驻线程、轮询或额外扫描。
+
+
+---
+
+## 31. R-08：Store fail-closed 状态查询的 SQLite/Robolectric 补证（2026-12-01）
+
+- `LanChatStore.isTargetAcked()` 和 `isTargetFragmentAcked()` 不再只依赖 coordinator fake-state 测试；新增直接 SQLite/Robolectric 回归。
+- `targetDispatchStateQueriesTrackFinalAndFragmentAcks` 覆盖 pending target、两片 bitmap、单片 ACK 后只跳过对应分片、最终 ACK 后所有后续数据报均被阻止。
+- `targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows` 覆盖 target row 不存在、bitmap 长度/字符格式损坏、`lan_outbox_targets` 表不可读/不存在时 fail closed。
+- CI Run `46537380201`，HEAD `c6ae8dc2a60fb7488ef1879c78f6d686d8c223c5`，8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false` 和 Artifact 上传成功。Artifact 813,921 bytes，ID `15435535877`。
+- 这补齐了 L2 Store 查询验证，但仍不是真实 UDP 网络注入。后续应验证多目标长消息 ACK 交错，并保留 L4/L5 真机证据缺口。

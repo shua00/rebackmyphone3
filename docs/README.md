@@ -66,7 +66,7 @@
 |---|---|
 | [engineering-assets/DEFECT_LEDGER_TEMPLATE.md](engineering-assets/DEFECT_LEDGER_TEMPLATE.md) | 缺陷分类、根因、修复、生产回归、CI/真机证据及关闭审查的统一台账模板。 |
 | [engineering-assets/SIMULATION_RESOURCE_METRICS_TEMPLATE.md](engineering-assets/SIMULATION_RESOURCE_METRICS_TEMPLATE.md) | 仿真分阶段耗时、CI 排队、CPU/内存、测试吞吐和跨环境成本的统一采集模板。 |
-| [LAN_P2P_SIMULATION_DEFECT_LEDGER.md](LAN_P2P_SIMULATION_DEFECT_LEDGER.md) | LAN P2P T1—T16 及后续源码审计缺陷台账；区分生产、模型、测试、环境问题和未决边界，并记录 R-08 ACK/dispatch 修复与 CI 证据。 |
+| [LAN_P2P_SIMULATION_DEFECT_LEDGER.md](LAN_P2P_SIMULATION_DEFECT_LEDGER.md) | LAN P2P T1—T16 及后续源码审计缺陷台账；区分生产、模型、测试、环境问题和未决边界，记录 R-08 ACK/dispatch 修复、SQLite/Robolectric 回归与 CI 证据。 |
 | [LAN_P2P_CI_RESOURCE_BASELINE_2026-11-30.md](LAN_P2P_CI_RESOURCE_BASELINE_2026-11-30.md) | T1—T16 LAN P2P 仿真 CI 耗时、跨平台测试数、Artifact 大小与资源指标可得性记录；明确设备级 CPU/内存/电量和真实流量仍不可得。 |
 | [LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md](LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md) | 三节点仿真器在 Windows、Linux/macOS 与 Docker 的统一运行命令、依赖边界和已验证/未验证环境矩阵；运行指南不等于所有平台均已实测。 |
 

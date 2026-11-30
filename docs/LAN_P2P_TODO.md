@@ -856,7 +856,7 @@
 - [x] 普通最终 ACK、分片 ACK 和首次广播分片 ACK 临时目标准入与目标发送共用同一门闩。
 - [x] 目标最终 ACK/分片 ACK 查询失败关闭；completion probe 不能绕过最终 ACK。
 - [x] 确定性协调器测试及 Python 源码契约更新；最终 CI Run `46536308733` 8/8 成功，Android 单测和 Debug/精简 Release APK 成功。
-- [ ] 为 `LanChatStore.isTargetAcked()`、`isTargetFragmentAcked()` 增加 SQLite/Robolectric 直接测试，覆盖目标缺失、状态已 ACK、位图格式异常、SQLite 读取失败。
+- [x] 为 `LanChatStore.isTargetAcked()`、`isTargetFragmentAcked()` 增加 SQLite/Robolectric 直接测试，覆盖目标缺失、状态已 ACK、位图格式异常、SQLite 读取失败；Run `46537380201` 8/8 Jobs success。
 - [ ] 增加多目标长消息交错测试：不同 Peer 的 fragment bitmap、final ACK、completion probe 和窗口续传互不影响；重点覆盖 ACK 在 8-fragment flight 中间到达。
 - [ ] 继续明确空目标首次发现窗口语义：消息级 ACK/首轮 fragment ACK 接纳新 Peer 的边界，是否需要区分首次广播 flight 与后续 retry；先建立反例，不直接更改协议。
 - [ ] 真实 Android 多设备/热点/VPN/双路由验收继续暂停，等待用户单独授权。

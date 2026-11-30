@@ -2196,3 +2196,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 中间 Python 源码契约失败是测试仍查找旧直接 Socket 调用形式；已更新为检查协调器生产 seam，最终完整 Run 全绿。未删除或跳过测试。
 - 证据边界：当前达到 L2；协调器测试使用可控状态读接口，并非真实 TrackingService + DatagramSocket 网络注入。Store 新增 SQL 查询仍需 SQLite/Robolectric 直接测试。多 Android 真机验收继续暂停。
 - 下一步：补充 Store fail-closed SQL 测试；覆盖多目标长消息 ACK 与分片窗口交错；继续审查空目标发现窗口的严格冻结语义。不要为测试引入全局锁、常驻线程或额外扫描。
+
+
+## 2026-12-01：R-08 Store fail-closed 查询的 SQLite/Robolectric 回归完成
+
+- 新增测试：`targetDispatchStateQueriesTrackFinalAndFragmentAcks`，验证 pending target、逐片 ACK bitmap 和 final ACK 后的读取语义。
+- 新增测试：`targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows`，验证目标缺失、位图损坏、SQLite 表读取失败时均 fail closed。
+- 提交：`c6ae8dc2a60fb7488ef1879c78f6d686d8c223c5`。
+- CI Run [46537380201](https://github.com/shua00/rebackmyphone3/actions/runs/46537380201)，8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、精简 Release APK 和上传全部成功。Artifact ID `15435535877`，813,921 bytes。
+- 本轮 Store 查询边界达到 L2 SQLite/Robolectric 验证；不代表 TrackingService + DatagramSocket 端到端网络或真机验收。
+- 下一步：多目标长消息 ACK/fragment window 交错验证；空目标发现窗口更强冻结语义仍需单独决策。真机验收继续暂停。

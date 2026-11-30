@@ -446,4 +446,12 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - CI：Run [46536308733](https://github.com/shua00/rebackmyphone3/actions/runs/46536308733)，最终 HEAD `635148617660b14318c3abf0befa7f4265c130db`，8/8 Jobs success。Python validation、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型和 Android Build 全部通过。Android 日志确认 `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功；诊断 Debug APK 与精简 Release APK 已上传。Artifact `app-diagnostic-and-slim-apks`，813,936 bytes，SHA-256 `2ec1f48957c9c8f0229af4dc6b07454b43ff34b74671979a7e2f6a8c7250c21a`。
 - 中间失败归因：Run `46535548809`、`46535869386` 暴露 Python 源码契约仍匹配旧的直接 `sendLanUdpPacket()` 调用；更新测试以检查生产 coordinator seam 后，Run `46536046540` 的 Python validation 通过。最终完整证据以 Run `46536308733` 为准；没有删除或跳过失败测试。
 - 证据边界：达到 L2（生产 TrackingService 调用的协调器 seam、确定性并发单测、Android testDebugUnitTest 与 APK 构建）。协调器测试使用可控状态读接口，不是对真实 TrackingService + DatagramSocket 的端到端网络注入；新增 Store SQL 只读查询尚需更直接的 SQLite/Robolectric 专项验证。没有 L4 Android 网络平台证据或 L5 多 OEM 真机证据。
-- 后续仍需：补充 Store fail-closed 查询的 SQLite/Robolectric 测试；继续验证多目标长消息 ACK 交错和空目标发现窗口的更强冻结语义；真机验收继续暂停。
+- Store fail-closed 查询的 SQLite/Robolectric 测试已补：`targetDispatchStateQueriesTrackFinalAndFragmentAcks`、`targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows`。Run [46537380201](https://github.com/shua00/rebackmyphone3/actions/runs/46537380201) 在新 HEAD `c6ae8dc2a60fb7488ef1879c78f6d686d8c223c5` 上 8/8 Jobs success，Android `testDebugUnitTest`、Debug/精简 Release APK 及上传均成功。后续仍需验证多目标长消息 ACK 交错和空目标发现窗口的更强冻结语义；真机验收继续暂停。
+
+
+### R-08 Store 查询边界补证（2026-12-01）
+
+- 新增 SQLite/Robolectric 测试 `targetDispatchStateQueriesTrackFinalAndFragmentAcks`：pending target 可发送；fragment ACK 只确认对应 bit；最终 ACK 后目标与所有分片均视为不可发送。
+- 新增 `targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows`：目标不存在、fragment bitmap 格式错误、目标表读取失败均拒绝 dispatch。
+- 完整 CI Run [46537380201](https://github.com/shua00/rebackmyphone3/actions/runs/46537380201)，HEAD `c6ae8dc2a60fb7488ef1879c78f6d686d8c223c5`，8/8 Jobs success；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功，APK 上传成功。Artifact ID `15435535877`，813,921 bytes。
+- 状态：`STORE_QUERY_L2_REGRESSION_PASSED`。该测试证明 Store 查询的 SQLite/Robolectric 边界，不代表真实 UDP 网络端到端或真机验收。

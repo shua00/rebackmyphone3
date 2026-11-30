@@ -175,4 +175,12 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 覆盖范围：主路径单播/分片/完成探测、备用路径单播/分片/完成探测、ACK 驱动分片续传；首次广播没有确定 Peer ID，不伪造目标锁，仍依靠首轮消息级 ACK 建立 message-scoped target。
 - 并发边界：锁按 messageId + peerId 隔离；不同 Peer 不共享目标锁；不把 SQLite transaction 跨越 Socket send；不锁整个 fragment window；原 Path Generation/Lease Gate 仍负责网络资源有效性。
 - CI Run [46536308733](https://github.com/shua00/rebackmyphone3/actions/runs/46536308733) 8/8 Jobs success，包含 Android testDebugUnitTest、Debug/精简 Release APK、Python、Linux/Windows 三节点模拟器、Rescue2 双平台模型及 Windows Socket Binding。
-- 状态：`FIXED_L2_COORDINATOR_CI_PASSED / L4_L5_PENDING`。协调器单测直接覆盖生产 seam，但未在真实 Android 网络上执行 TrackingService + DatagramSocket 注入；Store fail-closed SQL 查询仍应增加 SQLite/Robolectric 直接测试。不得把本条 L2 结论扩展为真实多 Android 群聊验收。
+- 状态：`FIXED_L2_COORDINATOR_CI_PASSED / L4_L5_PENDING`。协调器单测直接覆盖生产 seam，但未在真实 Android 网络上执行 TrackingService + DatagramSocket 注入；Store fail-closed SQL 查询已由 `LanChatStorePersistenceTest` 的两项 SQLite/Robolectric 测试覆盖，Run 46537380201 8/8 Jobs success。不得把本条 L2 结论扩展为真实多 Android 群聊验收。
+
+
+### R-08 补充 — Store 状态查询已获得 SQLite/Robolectric 直接回归
+
+- `targetDispatchStateQueriesTrackFinalAndFragmentAcks` 验证 pending、单片 ACK 与 final ACK 的读取语义。
+- `targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows` 验证目标缺失、位图格式异常和 SQLite 读失败均 fail closed。
+- Run [46537380201](https://github.com/shua00/rebackmyphone3/actions/runs/46537380201) 8/8 Jobs success，Android 单测、Debug APK、精简 Release APK 及上传成功。
+- 更新后剩余缺口：真实 TrackingService/DatagramSocket 注入、长消息多目标交错、空目标发现窗口的更强冻结契约、L4/L5 设备证据。
