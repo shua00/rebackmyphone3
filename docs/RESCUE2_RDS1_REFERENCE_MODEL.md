@@ -1,6 +1,6 @@
 # Rescue2 RDS-1 参考模型首轮实现记录
 
-状态：RDS-1 持续扩展中；C01、C04 已完成对应 Push/PR CI；C03 参考模型场景已提交，等待 CI 证据  
+状态：RDS-1 持续扩展中；C01、C03、C04、C05 的模型/测试已有 CI 成功证据；C10 模型与 SQLite/Robolectric 测试已提交，当前 CI 验收中  
 日期：2026-11-30  
 关联契约：[RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)  
 关联决策建议：[RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md)
@@ -179,3 +179,25 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 测试断言任务 A 最终 COMPLETED、任务 B 最终 CANCELLED，并验证两个顺序中两次调用都可能报告成功。
 - 该模型只针对跨实例无共享锁的当前读改写结构；同一个 Store 实例的方法级 `synchronized` 会串行化调用。它不是 Android 运行时竞态复现，不意味着推荐语义已获批准。
 - C05 当前仅有 Python 参考模型与 fixture 测试；Android/Robolectric 适配器并发验证尚未实施。生产修复需先确定线性化点及单实例/多实例支持范围。
+## 12. RDS-C10 接收端 Inbox 持久化失败与重复投递
+
+### 12.1 生产实现核查
+
+- `DiagnosticBatchCoordinator.receive()` 先校验 batch、participant 与时间边界，再调用 `Store.acceptIncoming()`；只有该调用正常返回后，才返回 ACCEPTED 或 DUPLICATE。存储异常不会被吞掉，调用方会观察到失败。
+- `DiagnosticBatchLocalStore.acceptIncoming()` 通过 SQLite 事务插入 inbox row；成功后才 `setTransactionSuccessful()`，并在 finally 中 `endTransaction()`。
+- 新 inbox row 的 eventId 是主键；重复 eventId 通过 `CONFLICT_IGNORE` 返回 false，对应 DUPLICATE。接收端数据由 `received()` 查询暴露，因此正常路径是先持久化、再供聚合读取。
+- 现有 Coordinator 测试覆盖成功接收后重复投递返回 DUPLICATE；原有 LocalStore 测试覆盖重复事件幂等，但此前没有直接注入 inbox INSERT 失败的回滚测试。
+
+### 12.2 C10 模型与生产适配器测试
+
+- 新增事件 `RECEIVE_EVENT`，明确区分接收尝试、inbox 持久化失败、首次成功持久化与已持久化 eventId 的重复投递。
+- Fixture：`RDS-C10-receiver-inbox-persistence-failure-retry-deduplicates`。同一 eventId 的三次接收依次为：存储失败（无 inbox row、不可暴露）、重试成功（持久化并接受）、再次投递（识别重复）；唯一 inbox 记录数最终为 1。
+- 新增 Python 测试断言失败、成功、重复三种结果和最终唯一记录数。
+- 新增 Robolectric/SQLite 适配器测试 `inboxInsertFailureRollsBackAndRetryIsDeduplicated()`：用 SQLite BEFORE INSERT trigger 注入 `RAISE(ABORT)`，断言异常向上传递、失败事务没有 inbox row；移除 trigger 后同一 envelope 重试成功，再次提交返回 false，最终只查询到一条 inbox row。
+
+### 12.3 证据边界与后续风险
+
+- C10 直接验证 SQLite 插入失败时的事务回滚与重试去重；不覆盖磁盘设备故障、SQLite commit 返回不确定、进程在 commit 临界点被杀或真实网络 Transport。
+- 若数据库事务已经提交但调用方在收到成功结果前崩溃，重投应由 eventId 主键识别为 DUPLICATE；这是 SQLite 持久化与接收去重设计的预期恢复路径，仍需独立 crash-window 适配器测试时再补。
+- 当前 Transport 仍是接口注入点，没有真实网络实现；C10 不代表远程诊断回传链路已接通。
+- 本轮未修改 Android 生产代码、旧版 `pull_logs_multi()` 或远程诊断封存状态；未启动真机验收。
