@@ -1665,3 +1665,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - PR Run：Linux 38/38 passed，total 0.016758s；Windows 38/38 passed，total 0.024786s；均无失败、错误或跳过。
 - 这些数据验证报告入口在两平台正常工作，不构成性能优劣结论；测试集合规模小、Runner 环境与 Python 补丁版本存在差异。
 - 截至本次核查，Push/PR 两条完整 Workflow 的 APK Build Job 仍为 `in_progress`；因此报告入口与矩阵 Job 已通过，完整 Workflow 尚未最终验收。
+
+
+## 2026-11-30：完整 CI 最终验收与可选资源指标
+
+- 统一报告入口提交 `23fcb90573dcfab1bad010a0460dff06df9881b1` 对应 Push Run `46359469888` 与 PR Run `46359476067` 最终均为 `completed/success`；两条 Run 的 Linux/Windows 三节点仿真矩阵、Python 验证、Windows Socket Binding、变更检测和 APK Build 全部成功。
+- 报告入口在两端均输出 38/38 通过、失败/错误/跳过为 0 的机器可读摘要；详细样本见跨平台运行指南。
+- 资源指标策略：默认增加进程 CPU 时间 `process_cpu_seconds`；新增显式可选 `--profile-memory`，使用标准库 `tracemalloc` 报告 `python_peak_traced_bytes`。不默认启用内存跟踪，避免给短小快速回归引入额外开销。
+- 指标边界：CPU 时间不是墙钟时间；tracemalloc 峰值不是进程 RSS，不覆盖所有 native/JNI 分配、子进程或系统总内存。需要 RSS/系统级峰值时应另行引入跨平台采样器并先评估依赖与采样扰动。
+- runner 资源指标增强提交：`8eefee8dce7cd5893b0e117c1a07b4494483ef4d`。本次仅修改测试工具和工程文档，不修改 Android 生产代码或仿真模型。
+- 同步纠正跨平台指南中 Windows Runner 已执行事实和 Build 已完成状态，防止历史状态漂移。
+- 下一步先通过 CI 验证资源指标增强后的报告入口，再开展本地 Windows/Linux 和 Docker 实测；真机验收继续暂停。
