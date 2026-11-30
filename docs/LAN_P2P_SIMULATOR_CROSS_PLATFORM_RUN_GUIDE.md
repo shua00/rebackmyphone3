@@ -52,7 +52,7 @@ python3 --version
 python3 -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
 ```
 
-当前 GitHub Actions 的 Linux Python Job 使用 `python3` 执行依赖安装、语法编译和完整 `unittest discover -s tests -v`。T1—T5 历史 CI 报告过 572 项 Python 测试通过；该历史事实不是对任意本地 Python 版本或发行版的兼容承诺。
+当前 GitHub Actions 的 Linux Python Job 使用 `python3` 执行依赖安装、语法编译和完整 `unittest discover -s tests -v`。另新增独立矩阵 Job，在 `ubuntu-latest` 与 `windows-latest` 均使用 Python 3.13 执行同一三节点仿真文件和同一发现命令。T1—T5 历史 CI 报告过 572 项 Python 测试通过；新增矩阵 Job 的结果以对应提交 CI 为准。
 
 ## 5. Docker（可选隔离运行）
 
@@ -72,8 +72,8 @@ docker run --rm \
 
 | 环境 | 已有证据 | 当前结论 |
 |---|---|---|
-| GitHub Actions Linux | T1—T5 完整 Python 测试集合历史通过（572 tests） | <strong>已验证完整 Python 套件</strong> |
-| GitHub Actions Windows | Windows Socket Binding 专项测试通过 | 只验证专项测试；不代表三节点仿真文件已在 Windows 执行 |
+| GitHub Actions Linux | T1—T5 完整 Python 测试集合历史通过（572 tests）；新增专用三节点仿真 Job | 历史完整套件已验证；新增专用 Job 的本次结果待 CI 完成 |
+| GitHub Actions Windows | Windows Socket Binding 专项测试通过；新增专用三节点仿真 Job | 专项测试已有历史证据；新增三节点仿真 Job 的本次结果待 CI 完成 |
 | 本地 Windows | 尚无本轮可核实的运行记录 | 待执行 |
 | 本地 Linux | 尚无本轮可核实的运行记录 | 待执行 |
 | macOS | 尚无本轮可核实的运行记录 | 未验证 |
