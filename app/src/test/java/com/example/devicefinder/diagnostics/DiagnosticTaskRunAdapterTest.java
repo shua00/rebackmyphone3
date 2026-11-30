@@ -133,7 +133,7 @@ public class DiagnosticTaskRunAdapterTest {
     }
 
 
-    @Test public void concurrentAdapterCallsBothEnterApprovedTaskProbeBeforeCompletion() throws Exception {
+    @Test public void concurrentAdapterCallsClaimApprovedTaskBeforeOnlyOneProbeStarts() throws Exception {
         final Context context = org.robolectric.RuntimeEnvironment.getApplication();
         context.deleteDatabase("diagnostic_run_history.db");
         final Rescue2AdminTrustStore trust = new Rescue2AdminTrustStore(context);
@@ -190,9 +190,9 @@ public class DiagnosticTaskRunAdapterTest {
         one.start();
         two.start();
         try {
-            assertTrue("both adapter calls should reach Probe before either can complete",
+            assertTrue("one adapter call should reach Probe",
                     probesEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
-            assertEquals("the same APPROVED task was executed twice", 2, executions.get());
+            assertEquals("only one caller may claim and execute the approved task", 1, executions.get());
         } finally {
             releaseProbes.countDown();
             one.join(5000);
@@ -200,7 +200,13 @@ public class DiagnosticTaskRunAdapterTest {
         }
         assertFalse("first adapter thread leaked", one.isAlive());
         assertFalse("second adapter thread leaked", two.isAlive());
-        assertEquals(2, executions.get());
+        assertEquals(1, executions.get());
+        assertTrue("exactly one adapter call should be rejected by the atomic claim",
+                (firstFailure.get() == null) != (secondFailure.get() == null));
+        Throwable rejected = firstFailure.get() != null ? firstFailure.get() : secondFailure.get();
+        assertTrue("losing caller must receive a security rejection", rejected instanceof SecurityException);
+        assertEquals(DiagnosticTaskConsentStore.State.COMPLETED,
+                consent.getState(fingerprint, envelope.taskId, now + 3));
         history.close();
         context.deleteDatabase("diagnostic_run_history.db");
     }

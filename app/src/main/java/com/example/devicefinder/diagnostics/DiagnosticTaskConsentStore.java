@@ -9,11 +9,14 @@ import java.util.Map;
 
 /** Durable per-task consent state machine for ordinary Android diagnostic participants. */
 public final class DiagnosticTaskConsentStore {
-    public enum State { PENDING, APPROVED, REJECTED, CANCELLED, COMPLETED, EXPIRED }
+    public enum State { PENDING, APPROVED, RUNNING, REJECTED, CANCELLED, COMPLETED, FAILED, EXPIRED }
     private static final String PREFS = "rescue2_diagnostic_task_consent_v1";
     private static final String PREFIX = "task.";
     private static final int MAX_ACTIVE_TASKS = 64;
     private static final int MAX_RETAINED_TASKS = 256;
+    // SharedPreferences has no compare-and-set. Serialize all state mutations across Store
+    // instances in this app process so task claiming is atomic for the single-process app.
+    private static final Object PROCESS_LOCK = new Object();
     private final SharedPreferences preferences;
 
     public DiagnosticTaskConsentStore(Context context) {
@@ -22,7 +25,7 @@ public final class DiagnosticTaskConsentStore {
 
     private static SharedPreferences preferencesFor(Context context) {
         if (context == null) throw new IllegalArgumentException("Context is required");
-        return context.getApplicationContext().getSharedPreferences("rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE);
+        return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     /** Package-private injection seam for deterministic cross-instance concurrency tests. */
@@ -32,58 +35,80 @@ public final class DiagnosticTaskConsentStore {
     }
 
     public synchronized boolean registerPending(DiagnosticTaskVerifier.Result verified, long nowEpochMs) {
-        if (verified == null || !verified.accepted || !verified.replayProtected
-                || verified.envelope == null) return false;
-        DiagnosticTaskEnvelope envelope = verified.envelope;
-        if (!envelope.isValidAt(nowEpochMs)) return false;
-        String key = key(envelope.adminKeyFingerprint, envelope.taskId);
-        String existing = preferences.getString(key, null);
-        Parsed existingParsed = parse(existing);
-        if (existingParsed != null && existingParsed.expiresAtEpochMs > nowEpochMs) return false;
+        synchronized (PROCESS_LOCK) {
+            if (verified == null || !verified.accepted || !verified.replayProtected
+                    || verified.envelope == null) return false;
+            DiagnosticTaskEnvelope envelope = verified.envelope;
+            if (!envelope.isValidAt(nowEpochMs)) return false;
+            String key = key(envelope.adminKeyFingerprint, envelope.taskId);
+            Parsed existingParsed = parse(preferences.getString(key, null));
+            if (existingParsed != null && existingParsed.expiresAtEpochMs > nowEpochMs) return false;
 
-        SharedPreferences.Editor editor = preferences.edit();
-        int active = 0, retained = 0;
-        for (Map.Entry<String, ?> entry : preferences.getAll().entrySet()) {
-            if (!entry.getKey().startsWith(PREFIX)) continue;
-            Parsed parsed = parse(entry.getValue() instanceof String ? (String) entry.getValue() : null);
-            if (parsed == null) return false;
-            if (parsed.expiresAtEpochMs <= nowEpochMs) {
-                editor.remove(entry.getKey());
-                continue;
+            SharedPreferences.Editor editor = preferences.edit();
+            int active = 0, retained = 0;
+            for (Map.Entry<String, ?> entry : preferences.getAll().entrySet()) {
+                if (!entry.getKey().startsWith(PREFIX)) continue;
+                Parsed parsed = parse(entry.getValue() instanceof String ? (String) entry.getValue() : null);
+                if (parsed == null) return false;
+                if (parsed.expiresAtEpochMs <= nowEpochMs) {
+                    editor.remove(entry.getKey());
+                    continue;
+                }
+                retained++;
+                if (parsed.state == State.PENDING || parsed.state == State.APPROVED
+                        || parsed.state == State.RUNNING) active++;
             }
-            retained++;
-            if (parsed.state == State.PENDING || parsed.state == State.APPROVED) active++;
+            if (active >= MAX_ACTIVE_TASKS || retained >= MAX_RETAINED_TASKS) {
+                editor.commit();
+                return false;
+            }
+            editor.putString(key, encode(State.PENDING, envelope.expiresAtEpochMs));
+            return editor.commit();
         }
-        if (active >= MAX_ACTIVE_TASKS || retained >= MAX_RETAINED_TASKS) {
-            editor.commit();
-            return false;
-        }
-        editor.putString(key, encode(State.PENDING, envelope.expiresAtEpochMs));
-        return editor.commit();
     }
 
     public synchronized State getState(String fingerprint, String taskId, long nowEpochMs) {
         if (!validFingerprint(fingerprint) || !validTaskId(taskId)) return null;
         Parsed parsed = parse(preferences.getString(key(fingerprint, taskId), null));
         if (parsed == null) return null;
-        if ((parsed.state == State.PENDING || parsed.state == State.APPROVED)
-                && parsed.expiresAtEpochMs <= nowEpochMs) return State.EXPIRED;
+        if ((parsed.state == State.PENDING || parsed.state == State.APPROVED
+                || parsed.state == State.RUNNING) && parsed.expiresAtEpochMs <= nowEpochMs)
+            return State.EXPIRED;
         return parsed.state;
     }
 
     public synchronized boolean approve(String fingerprint, String taskId, long nowEpochMs) {
-        return transition(fingerprint, taskId, nowEpochMs, State.PENDING, State.APPROVED);
+        synchronized (PROCESS_LOCK) {
+            return transition(fingerprint, taskId, nowEpochMs, State.PENDING, State.APPROVED);
+        }
     }
     public synchronized boolean reject(String fingerprint, String taskId, long nowEpochMs) {
-        return transition(fingerprint, taskId, nowEpochMs, State.PENDING, State.REJECTED);
+        synchronized (PROCESS_LOCK) {
+            return transition(fingerprint, taskId, nowEpochMs, State.PENDING, State.REJECTED);
+        }
     }
     public synchronized boolean cancel(String fingerprint, String taskId, long nowEpochMs) {
-        State state = getState(fingerprint, taskId, nowEpochMs);
-        if (state != State.PENDING && state != State.APPROVED) return false;
-        return writeState(fingerprint, taskId, stateExpiry(fingerprint, taskId), State.CANCELLED);
+        synchronized (PROCESS_LOCK) {
+            State state = getState(fingerprint, taskId, nowEpochMs);
+            if (state != State.PENDING && state != State.APPROVED && state != State.RUNNING) return false;
+            return writeState(fingerprint, taskId, stateExpiry(fingerprint, taskId), State.CANCELLED);
+        }
+    }
+    /** Atomically claims an approved task before any Probe is started. */
+    public synchronized boolean claimApproved(String fingerprint, String taskId, long nowEpochMs) {
+        synchronized (PROCESS_LOCK) {
+            return transition(fingerprint, taskId, nowEpochMs, State.APPROVED, State.RUNNING);
+        }
     }
     public synchronized boolean markCompleted(String fingerprint, String taskId, long nowEpochMs) {
-        return transition(fingerprint, taskId, nowEpochMs, State.APPROVED, State.COMPLETED);
+        synchronized (PROCESS_LOCK) {
+            return transition(fingerprint, taskId, nowEpochMs, State.RUNNING, State.COMPLETED);
+        }
+    }
+    public synchronized boolean markFailed(String fingerprint, String taskId, long nowEpochMs) {
+        synchronized (PROCESS_LOCK) {
+            return transition(fingerprint, taskId, nowEpochMs, State.RUNNING, State.FAILED);
+        }
     }
     public synchronized boolean isApproved(String fingerprint, String taskId, long nowEpochMs) {
         return getState(fingerprint, taskId, nowEpochMs) == State.APPROVED;

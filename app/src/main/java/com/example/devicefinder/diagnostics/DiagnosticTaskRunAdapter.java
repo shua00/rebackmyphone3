@@ -44,6 +44,11 @@ public final class DiagnosticTaskRunAdapter {
 
         List<DiagnosticExecutor.TestCase> selected = selectRequestedProbes(
                 registeredProbes, envelope.probeIds);
+        // The check above provides a clear consent error; this atomic transition is the
+        // authoritative gate. Only one caller can move APPROVED -> RUNNING before Probe work.
+        if (!consentStore.claimApproved(envelope.adminKeyFingerprint, envelope.taskId, nowEpochMs))
+            throw new SecurityException("Diagnostic task is already claimed or no longer approved");
+
         String runId = UUID.nameUUIDFromBytes((envelope.adminKeyFingerprint + ":"
                 + envelope.taskId).getBytes(StandardCharsets.UTF_8)).toString();
         String appVersion = "unknown";
@@ -57,8 +62,14 @@ public final class DiagnosticTaskRunAdapter {
                 model.isEmpty() ? "unknown" : model, Build.VERSION.SDK_INT,
                 DiagnosticProbeCatalog.detectNetworkType(context), "rescue2", "participant");
         DiagnosticRunRecorder recorder = new DiagnosticRunRecorder(DiagnosticRunRecorder.sqlite(history));
-        DiagnosticRun saved = recorder.executeAndRecord(metadata, selected, selected.size(),
-                cancellation, progress);
+        final DiagnosticRun saved;
+        try {
+            saved = recorder.executeAndRecord(metadata, selected, selected.size(),
+                    cancellation, progress);
+        } catch (Exception failure) {
+            consentStore.markFailed(envelope.adminKeyFingerprint, envelope.taskId, nowEpochMs);
+            throw failure;
+        }
         if (!consentStore.markCompleted(envelope.adminKeyFingerprint, envelope.taskId, nowEpochMs))
             throw new IllegalStateException("Diagnostic report saved but consent state could not be completed");
         return saved;
