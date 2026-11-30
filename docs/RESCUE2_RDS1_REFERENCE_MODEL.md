@@ -1,6 +1,6 @@
 # Rescue2 RDS-1 参考模型首轮实现记录
 
-状态：首轮 vertical slice 已提交，等待跨平台 CI 证据  
+状态：RDS-1 持续扩展中；C01 已完成 Push/PR CI，C04 场景已提交，等待本轮 CI 证据  
 日期：2026-11-30  
 关联契约：[RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)  
 关联决策建议：[RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md)
@@ -107,3 +107,29 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - Linux 完整 Python 回归 579 tests，1 skipped；RDS-1 专项 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。
 - Push Android Build 按 path gate 跳过；同提交 PR Run [46363343021](https://github.com/shua00/rebackmyphone3/actions/runs/46363343021) 的 Android Build 在本记录时仍在执行。
 - 579 项通过仅表示模型和现有 Python 自动化回归成功；C01 是确定性交错抽象，不等同于真实 Android 多线程竞态测试。
+
+## 9. RDS-C04 Probe 超时/取消后忽略中断
+
+### 9.1 生产实现核查
+
+以当前分支 `5af02871acd04a77ebc041c812ea43396f95355b` 的源码为审查快照：
+
+- `DiagnosticExecutor.runOne()` 为每个 Probe 创建独立 `FutureTask` 和 daemon `Thread`，线程名为 `DiagnosticProbe-*`。
+- 超时或取消时调用 `task.cancel(true)` 后立即构造 `TIMEOUT`/`CANCELLED` 结果并返回；没有 `Thread.join()`、worker 退出确认或等待清理。
+- 当前实现不是有界线程池，没有线程池容量、队列长度或拒绝策略可供建模。单次诊断按测试计划逐个启动 Probe，但多个并发 `execute()` 调用不受该方法内的全局 worker 数上限约束。
+- Java interrupt 是协作式取消；Probe 若忽略中断或执行不可中断操作，不能由 `FutureTask.cancel(true)` 强制终止。
+
+### 9.2 C04 参考模型场景
+
+- 新增事件：`PROBE_WORKER_START`、`PROBE_CALL_RETURN`、`PROBE_WORKER_INTERRUPT`、`PROBE_WORKER_EXIT`、`EXECUTOR_RETURN`。
+- Fixture：`RDS-C04-timeout-worker-ignores-interrupt`。
+- 场景模拟两个 Probe worker 启动、调用方分别收到 TIMEOUT/CANCELLED、中断被忽略；第一个 worker 退出后仍有一个活动 worker，第二个随后独立退出。
+- 模型快照分别记录调用方返回时仍存活的 daemon worker 数，以及最终 worker 数。预期第一次 executor 返回时仍有 2 个活动 worker，之后依次降为 1 和 0。
+- 本模型把“调用方返回”和“worker 退出”建模为独立事件；不模拟 JVM 调度、真实 Thread interrupt 标志或 Android 资源占用。
+
+### 9.3 归因与后续验证
+
+- 这是从当前源码控制流直接映射出的生命周期风险模型，不是 Android 线程泄漏的运行时复现，也不是已确认的生产缺陷。
+- 若后续需要生产级验证，应增加 Java/Robolectric 屏障测试：Probe 在收到 interrupt 后继续阻塞，断言调用方先返回、worker 仍存活，随后释放屏障并断言 worker 退出；测试必须有 finally 清理，避免 CI 残留线程。
+- 推荐的有界 worker 池、最大并发数、排队/拒绝策略属于 RDS-0 目标建议；当前生产实现并未采用，C04 不将其当成现状。
+- 本轮未修改 Android 生产代码或 Android 测试；旧版 `pull_logs_multi()` 未改动；远程诊断仍封存；真机验收仍暂停。
