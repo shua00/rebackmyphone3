@@ -1,0 +1,137 @@
+package com.example.devicefinder.diagnostics;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+public class DiagnosticTaskIntakeStoreTest {
+    private static final long NOW = 1800000000100L;
+    private static final long EXPIRY = 1800000600000L;
+    private static final String FP = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    private DiagnosticTaskEnvelope task(String id, String nonce) {
+        return new DiagnosticTaskEnvelope(id, FP, Arrays.asList("phone-a"),
+                Arrays.asList("android.runtime"), 1800000000000L, EXPIRY, nonce);
+    }
+
+    private Context context() {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        context.deleteDatabase("diagnostic_task_intake.db");
+        context.getSharedPreferences("rescue2_diagnostic_task_replay_v1", Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        context.getSharedPreferences("rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        return context;
+    }
+
+    private DiagnosticTaskIntakeStore failing(Context context, int point) {
+        return new DiagnosticTaskIntakeStore(context,
+                () -> NOW,
+                new DiagnosticTaskIntakeStore.FailureInjector() {
+                    @Override public void afterTaskReplayInsert() {
+                        if (point == 1) throw new IllegalStateException("injected task replay failure");
+                    }
+                    @Override public void afterNonceReplayInsert() {
+                        if (point == 2) throw new IllegalStateException("injected nonce replay failure");
+                    }
+                    @Override public void beforeConsentInsert() {
+                        if (point == 3) throw new IllegalStateException("injected consent failure");
+                    }
+                });
+    }
+
+    @Test public void everyInjectedFailureRollsBackReplayAndConsentTogether() {
+        for (int point = 1; point <= 3; point++) {
+            Context context = context();
+            DiagnosticTaskIntakeStore store = failing(context, point);
+            try {
+                store.acceptOnceAndRegisterPending(task("rollback-" + point,
+                        "AAAAAAAAAAAAAAAAAAAAA" + point), NOW);
+                fail("expected injected failure at point " + point);
+            } catch (IllegalStateException expected) { }
+            assertEquals("no replay rows may survive rollback", 0, store.replayEntryCount());
+            assertEquals("no consent row may survive rollback", 0, store.consentEntryCount());
+            store.close();
+        }
+    }
+
+    @Test public void capacityRejectionDoesNotConsumeReplayAndRetryCanSucceed() {
+        Context context = context();
+        SharedPreferences legacy = context.getSharedPreferences(
+                "rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = legacy.edit();
+        for (int i = 0; i < 64; i++)
+            editor.putString("task." + FP + ".occupied-" + i, "PENDING:" + EXPIRY);
+        assertTrue(editor.commit());
+
+        DiagnosticTaskIntakeStore store = new DiagnosticTaskIntakeStore(context);
+        DiagnosticTaskEnvelope incoming = task("capacity-retry", "BBBBBBBBBBBBBBBBBBBBBB");
+        assertFalse(store.acceptOnceAndRegisterPending(incoming, NOW));
+        assertEquals(0, store.replayEntryCount());
+        assertNull(store.getState(FP, incoming.taskId, NOW));
+
+        assertTrue(store.reject(FP, "occupied-0", NOW));
+        assertTrue("same signed task must be retryable after capacity is released",
+                store.acceptOnceAndRegisterPending(incoming, NOW));
+        assertEquals(2, store.replayEntryCount());
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING,
+                store.getState(FP, incoming.taskId, NOW));
+    }
+
+    @Test public void concurrentStoreInstancesAdmitAtMostOneDuplicateTask() throws Exception {
+        Context context = context();
+        DiagnosticTaskIntakeStore first = new DiagnosticTaskIntakeStore(context);
+        DiagnosticTaskIntakeStore second = new DiagnosticTaskIntakeStore(context);
+        DiagnosticTaskEnvelope incoming = task("same-task", "CCCCCCCCCCCCCCCCCCCCCC");
+        CountDownLatch ready = new CountDownLatch(2), start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<Boolean> a = pool.submit(() -> {
+                ready.countDown(); start.await();
+                return first.acceptOnceAndRegisterPending(incoming, NOW);
+            });
+            java.util.concurrent.Future<Boolean> b = pool.submit(() -> {
+                ready.countDown(); start.await();
+                return second.acceptOnceAndRegisterPending(incoming, NOW);
+            });
+            assertTrue(ready.await(3, TimeUnit.SECONDS));
+            start.countDown();
+            assertTrue(a.get(5, TimeUnit.SECONDS) != b.get(5, TimeUnit.SECONDS));
+            assertEquals(2, first.replayEntryCount());
+            assertEquals(1, first.consentEntryCount());
+        } finally {
+            start.countDown(); pool.shutdownNow(); first.close(); second.close();
+        }
+    }
+
+    @Test public void legacyReplayAndConsentPreferencesMigrateIdempotently() {
+        Context context = context();
+        context.getSharedPreferences("rescue2_diagnostic_task_replay_v1", Context.MODE_PRIVATE)
+                .edit().putLong("task.legacy", EXPIRY).putLong("nonce.legacy", EXPIRY).commit();
+        context.getSharedPreferences("rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE)
+                .edit().putString("task." + FP + ".legacy-task", "APPROVED:" + EXPIRY).commit();
+
+        DiagnosticTaskIntakeStore first = new DiagnosticTaskIntakeStore(context);
+        assertEquals(2, first.replayEntryCount());
+        assertEquals(DiagnosticTaskConsentStore.State.APPROVED,
+                first.getState(FP, "legacy-task", NOW));
+        first.close();
+
+        DiagnosticTaskIntakeStore reopened = new DiagnosticTaskIntakeStore(context);
+        assertEquals(2, reopened.replayEntryCount());
+        assertEquals(1, reopened.consentEntryCount());
+        assertEquals("legacy SharedPreferences must remain available as migration backup",
+                EXPIRY, context.getSharedPreferences("rescue2_diagnostic_task_replay_v1",
+                        Context.MODE_PRIVATE).getLong("task.legacy", 0));
+        reopened.close();
+    }
+}
