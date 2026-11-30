@@ -336,3 +336,14 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 以相同 Path Identity 重新挂载 LAN2、但改变 endpoint IP 后，旧路由不会自动复活；必须重新发现并生成新租约。
 - 新验证的 LAN2 路由随后重新取得优先级，且缓存 endpoint 更新为新 IP；测试通过复用耗时断言验证发送使用已验证缓存，而非悄然重新发现。
 - 该场景验证的是模拟器缓存候选排序和精确路径退休/重建语义，不代表 Android 真实网络回调顺序或路由收敛时间。
+
+
+## T4 补充：多消息 Outbox 在单目标路径中断后的选择性恢复（2026-11-30）
+
+- 新增 `test_multi_message_outbox_recovers_selectively_after_peer_path_outage`。
+- Note8 连续向 ZTE 发送两条消息、向 R4X 发送一条消息，三条均已持久化接收且 ACK 在途。
+- 退休 ZTE 的 STA Path Identity 后，仅丢弃绑定 ZTE 路径的两条 ACK；发往 R4X 的 ACK 继续在途。
+- 推进逻辑时间，确认 R4X 消息独立 ACK 并清理 Outbox，而两条 ZTE 消息仍保留待补发。
+- 恢复 ZTE 原路径后，仅对 ZTE 执行 Outbox 恢复；两条原 message_id 均由接收端去重并重新 ACK，重复调用恢复不再发送。
+- 以 `message.persisted` 事件计数验证每条消息只持久化一次，并确认 R4X 消息未被重复投递、所有 Outbox 和在途 ACK 最终清空。
+- 该测试覆盖仿真器中的目标隔离、ACK路径绑定、选择性补发和幂等去重；不模拟真实 Android 设备的网络回调时序、系统 UDP 缓冲或断网期间应用进程是否存活。
