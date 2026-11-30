@@ -89,6 +89,9 @@ class ThreeNodeLanSimulator:
         self.unicast: Dict[Tuple[str, str, str, str], bool] = {}
         # Broadcast reachability is directional and independent from unicast.
         self.broadcast_blocked: Set[Tuple[str, str]] = set()
+        # Optional directed broadcast ACL keyed by source/target peer and exact path IDs.
+        # Missing entries retain the legacy same-broadcast-domain behavior.
+        self.broadcast_reachability: Dict[Tuple[str, str, str, str], bool] = {}
         self.dropped_acks: Set[Tuple[str, str]] = set()
         self.duplicate_acks: Set[Tuple[str, str]] = set()
         self.ack_delay_ms = 0
@@ -205,21 +208,34 @@ class ThreeNodeLanSimulator:
         else:
             self.broadcast_blocked.discard(pair)
 
+    def allow_broadcast(self, source: str, source_path: str,
+                        target: str, target_path: str,
+                        allowed: bool = True) -> None:
+        """Set directional broadcast visibility for one exact peer/path pair."""
+        self.broadcast_reachability[
+            (source, source_path, target, target_path)
+        ] = allowed
+
     def _can_unicast(self, source: str, source_path: str,
                      target: str, target_path: str) -> bool:
         return self.unicast.get((source, source_path, target, target_path), False)
 
-    def _can_discover(self, source_path: Path, target_path: Path) -> bool:
-        return (source_path.broadcast_enabled and target_path.broadcast_enabled
-                and source_path.broadcast_domain == target_path.broadcast_domain
-                and (source_path.broadcast_domain, target_path.broadcast_domain)
+    def _can_discover(self, source: str, source_path: Path,
+                      target: str, target_path: Path) -> bool:
+        if not (source_path.broadcast_enabled and target_path.broadcast_enabled
+                and source_path.broadcast_domain == target_path.broadcast_domain):
+            return False
+        key = (source, source_path.identity, target, target_path.identity)
+        if key in self.broadcast_reachability:
+            return self.broadcast_reachability[key]
+        return ((source_path.broadcast_domain, target_path.broadcast_domain)
                 not in self.broadcast_blocked)
 
     def _discover(self, source: str, target: str,
                   target_path: Path) -> Optional[Route]:
         source_node = self.nodes[source]
         for source_path in source_node.paths.values():
-            if not self._can_discover(source_path, target_path):
+            if not self._can_discover(source, source_path, target, target_path):
                 continue
             self.now_ms += self.discovery_cost_ms
             self.events.append({"at": self.now_ms, "event": "peer.discovered",

@@ -420,3 +420,25 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 最新进度文档 HEAD 对应 CI Run `46348339155` 全绿：Python 572 tests、Windows Socket Binding、Android change detection、APK Build（`testDebugUnitTest` 与 `assembleDebug`）、APK variant labeling 和 upload。
 - 本批未修改生产代码；此前发现的 Outbox 恢复冷却截止查询缺陷已在 T4 独立修复并有生产 SQLite 回归，不属于 T5。
 
+
+
+## T6：方向性广播发现与现场拓扑复现（第一批）
+
+### 模型扩展
+
+- 保留原有 broadcast_domain 规则作为默认广播可见性。
+- 新增精确的方向性广播可达矩阵 allow_broadcast(source, source_path, target, target_path, allowed)；只覆盖指定的源/目标 Peer 与 Path Identity，不把单向发现错误折叠为双向发现。
+- 方向性广播规则仍受两端路径 broadcast_enabled 和广播域相同约束；显式 ACL 不能跨越广播域伪造二层广播。
+- 单播可达性仍由独立的四元组 ACL 控制；广播发现成功不代表单播成功，反之亦然。
+
+### 新增场景
+
+- 同一广播域内 A→B 可发现、B→A 不可发现；恢复反向发现后，原 message_id 从 Outbox 补发并完成 ACK。
+- Android 热点主机 ZTE 与 Note8/R4X 客户端：客户端可发现热点主机及彼此，热点主机无法发现客户端；各方向单播仍独立配置。
+- R4X 从二级路由迁移到主路由后，跨广播域的四个方向均失败，ZTE 与 Note8 在原二级路由内仍双向通信。
+
+### 证据边界
+
+- 这些场景是基于已观察现象构造的确定性拓扑模型，不代表已在真实热点/双路由/VPN 上重新验收。
+- VPN 影响、OEM 广播接收差异、热点客户端隔离和真实 Network/socket 绑定仍需独立场景建模或真机验证。
+- 本批不修改 Android 生产代码；模型通过不代表生产发现方向缺陷已修复。

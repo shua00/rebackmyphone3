@@ -95,6 +95,81 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertFalse(delivered)
         self.assertIn("no-broadcast", sim.nodes["a"].outbox)
 
+    def test_broadcast_discovery_is_directional_between_peers_on_same_domain(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
+        sim.allow_broadcast("a", "a-wifi", "b", "b-wifi")
+
+        self.assertTrue(sim.send("a", "b", "broadcast-forward")[0])
+        self.assertFalse(sim.send("b", "a", "broadcast-reverse")[0])
+        self.assertIn("broadcast-reverse", sim.nodes["b"].outbox)
+        self.assertFalse(any(
+            event["event"] == "peer.discovered"
+            and event["source"] == "b" and event["target"] == "a"
+            for event in sim.events))
+
+        # Enabling the reverse discovery direction permits the same queued ID
+        # to recover; the already successful forward direction stays isolated.
+        sim.allow_broadcast("b", "b-wifi", "a", "a-wifi")
+        self.assertEqual(sim.recover_outbox("b", "a"), 1)
+        self.assertIn("broadcast-reverse", sim.nodes["b"].acked)
+        self.assertNotIn("broadcast-reverse", sim.nodes["b"].outbox)
+        sim.assert_invariants()
+
+    def test_hotspot_clients_can_discover_each_other_but_host_cannot_discover_clients(self):
+        sim = ThreeNodeLanSimulator()
+        for peer in ("zte", "note8", "r4x"):
+            sim.add_node(peer)
+        sim.attach_path("zte", Path(
+            "zte-ap", "192.168.210.1", "192.168.210.0/24", "zte-hotspot"))
+        sim.attach_path("note8", Path(
+            "note8-hotspot", "192.168.210.2", "192.168.210.0/24", "zte-hotspot"))
+        sim.attach_path("r4x", Path(
+            "r4x-hotspot", "192.168.210.3", "192.168.210.0/24", "zte-hotspot"))
+
+        paths = {
+            "zte": "zte-ap",
+            "note8": "note8-hotspot",
+            "r4x": "r4x-hotspot",
+        }
+        for source in paths:
+            for target in paths:
+                if source != target:
+                    sim.allow_unicast(source, paths[source], target, paths[target])
+        # The two clients can see the host and each other. The hotspot host
+        # cannot receive client discovery replies in this injected topology.
+        for source, target in (
+                ("note8", "zte"), ("r4x", "zte"),
+                ("note8", "r4x"), ("r4x", "note8")):
+            sim.allow_broadcast(source, paths[source], target, paths[target])
+
+        self.assertFalse(sim.send("zte", "note8", "hotspot-host-to-client")[0])
+        self.assertTrue(sim.send("note8", "zte", "hotspot-client-to-host")[0])
+        self.assertTrue(sim.send("r4x", "zte", "hotspot-second-client-to-host")[0])
+        self.assertTrue(sim.send("note8", "r4x", "hotspot-client-peer")[0])
+        self.assertTrue(sim.send("r4x", "note8", "hotspot-peer-reverse")[0])
+        self.assertIn("hotspot-host-to-client", sim.nodes["zte"].outbox)
+        sim.assert_invariants()
+
+    def test_moving_r4x_to_primary_router_isolates_all_cross_router_directions(self):
+        sim = reference_three_phone_topology()
+        sim.detach_path("r4x", "r4x-router2")
+        sim.attach_path("r4x", Path(
+            "r4x-router1", "192.168.1.42", "192.168.1.0/24", "router1"))
+
+        self.assertFalse(sim.send("r4x", "zte", "router1-r4x-to-zte")[0])
+        self.assertFalse(sim.send("zte", "r4x", "router2-zte-to-r4x")[0])
+        self.assertFalse(sim.send("r4x", "note8", "router1-r4x-to-note8")[0])
+        self.assertFalse(sim.send("note8", "r4x", "router2-note8-to-r4x")[0])
+        self.assertTrue(sim.send("zte", "note8", "router2-zte-note8-still-works")[0])
+        self.assertTrue(sim.send("note8", "zte", "router2-note8-zte-still-works")[0])
+        sim.assert_invariants()
+
     def test_asymmetric_unicast_is_not_misreported_as_bidirectional(self):
         sim = reference_three_phone_topology()
         sim.allow_unicast("r4x", "r4x-router2", "zte", "zte-sta", False)
