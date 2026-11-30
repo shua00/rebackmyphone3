@@ -25,11 +25,7 @@ public final class DiagnosticBatchLocalStore extends SQLiteOpenHelper
     public DiagnosticBatchLocalStore(Context context) {
         this(context, new TimeSource() {
             @Override public long now() { return System.currentTimeMillis(); }
-        }, DB_NAME);
-    }
-
-    DiagnosticBatchLocalStore(Context context, TimeSource timeSource) {
-        this(context, timeSource, DB_NAME);
+        });
     }
 
     DiagnosticBatchLocalStore(Context context, TimeSource timeSource) {
