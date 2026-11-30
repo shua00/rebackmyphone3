@@ -1781,3 +1781,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 修正后的 Push Run `46362661365` 已 `completed/success`：完整 Python 回归、RDS-1 Linux/Windows 专项 Job、LAN 三节点 Linux/Windows Job、Windows Socket Binding 均成功；Android Build 因 Push 变更不涉及 Android 文件而按 path gate 跳过。
 - 同 SHA 的 PR Run `46362669789` 在本记录更新时 Android Build 仍 `in_progress`，故 PR 完整 Workflow 暂不判定通过。
 - RDS-1 当前只覆盖单进程/单 Store 的两个确定性切片；不能把 CI 通过外推为 Android 组件或远程诊断链路通过。
+
+### RDS-1 PR 完整 CI 最终验收
+
+- 修正提交 `04f228ebfcd449652fed3c1f3172603f34a8a2f2` 的 PR Run `46362669789` 最终 `completed/success`。
+- Linux 完整 Python 回归 577 tests，1 skipped；RDS-1 专项 Linux/Windows Job 均成功。
+- LAN 三节点仿真 Linux/Windows、Windows Socket Binding、Android Build 全部成功。PR Build 执行 `testDebugUnitTest assembleDebug`、`assembleRelease -PincludeDiagnostics=false`，APK 变体标记和 Artifact 上传成功。
+- Push Run `46362661365` 也成功，但其 Android Build 按 Push path gate 跳过；PR Run 才提供本轮 Android 构建证据。
+- 自动构建成功不等于真机验收、DPAPI、真实 Probe 或远程 Transport 端到端通过；真机验收仍暂停。
