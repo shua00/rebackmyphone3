@@ -1205,7 +1205,7 @@ public class LanChatStorePersistenceTest {
                     () -> { sentB.incrementAndGet(); return true; }));
             assertEquals(2, sentA.get());
             assertEquals(2, sentB.get());
-            assertTrue(store.isTargetAcked("multi-peer-fragment-a", "android-fragment-a") == false);
+            assertTrue(store.isTargetAcked("multi-peer-fragment-race", "android-fragment-a"));
         } finally {
             releaseA.countDown();
             workers.shutdownNow();
