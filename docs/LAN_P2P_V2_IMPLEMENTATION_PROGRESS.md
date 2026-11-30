@@ -1724,3 +1724,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 最新可核实完整 CI：提交 `3338da5da01c0a1f3330d85f7c3374d75918f353` 的 Push Run `46360121483` 和 PR Run `46360127794` 均成功；Build Job 执行 `testDebugUnitTest assembleDebug` 与 slim Release 构建并成功。CI 不代表 DPAPI、真实设备 Probe、Transport 或远程端到端验收。
 - 新增审查文档 `docs/RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md`，并已更新 `docs/README.md` 索引。
 - 下一步为 RDS-0：审计真实调用入口，先通过确定性测试确认并发执行与 Replay/Consent 失败窗口，再冻结状态机和事件契约；模型尚未开始实施。本轮未修改生产代码、测试或 CI，未启动真机验收。
+
+
+### Rescue2 诊断链路真实调用入口补充审查
+
+- 进一步检查 `rescue2.py` 的 G 菜单 `menu_g_admin_identity()`：当前只创建/读取管理员身份并导出公钥文件，没有调用任务 envelope 签名或任务下发逻辑；`Rescue2AdminIdentity.sign_task_envelope()` 当前未在 Rescue2 主入口中发现调用点。
+- Android 侧现有管理员信任 Activity 负责导入/撤销公钥；诊断历史 Activity 负责报告查看/分享/删除。本轮检查的诊断包中未发现生产入口将 `verifyAndConsume()`、`registerPending()` 与 `DiagnosticTaskRunAdapter.execute()` 串接起来。
+- `DiagnosticBatchCoordinator.Transport` 仍为抽象接口，未发现具体网络 Transport 实现。因此当前应称为身份信任管理和诊断任务/批次组件原型，不能称为远程任务链路已接通。
+- 组件级并发/失败窗口仍值得测试，但在真实调用入口尚未接通前不应定性为可触发的用户侧生产故障。
+- 以上补充已写入 `docs/RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md`；不改变诊断封存状态、不恢复远程诊断开发。
