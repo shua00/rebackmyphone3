@@ -72,8 +72,8 @@ docker run --rm \
 
 | 环境 | 已有证据 | 当前结论 |
 |---|---|---|
-| GitHub Actions Linux | T1—T5 完整 Python 测试集合历史通过（572 tests）；新增专用三节点仿真 Job | 历史完整套件已验证；新增专用 Job 的本次结果待 CI 完成 |
-| GitHub Actions Windows | Windows Socket Binding 专项测试通过；新增专用三节点仿真 Job | 专项测试已有历史证据；新增三节点仿真 Job 的本次结果待 CI 完成 |
+| GitHub Actions Linux | T1—T5 完整 Python 测试集合历史通过（572 tests）；提交 `d21e914` 的专用三节点仿真 Job 已通过 | <strong>三节点仿真矩阵已验证通过</strong>；完整工作流另行看 Run 状态 |
+| GitHub Actions Windows | Windows Socket Binding 专项测试通过；提交 `d21e914` 的专用三节点仿真 Job 已通过 | <strong>三节点仿真矩阵已验证通过</strong>；完整工作流另行看 Run 状态 |
 | 本地 Windows | 尚无本轮可核实的运行记录 | 待执行 |
 | 本地 Linux | 尚无本轮可核实的运行记录 | 待执行 |
 | macOS | 尚无本轮可核实的运行记录 | 未验证 |
