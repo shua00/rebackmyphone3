@@ -847,3 +847,16 @@
 - [x] T15：对 `markPeerRouteRegistryAdmitted()` 做事务级故障注入，验证 Peer 路由 admission 与开放发现窗口 target admission 同事务提交/回滚；审查 ACK/fragment ACK 的目标准入边界。Push/PR Run `46434952057` / `46434965796` 均 8/8 成功，Android 单测与 APK 构建通过。
 - [x] T16：普通消息 ACK 在开放发现窗口内创建 target 的正向路径已覆盖；同时验证 deadline=0 不接纳、窗口过期拒绝新 Peer、重复 ACK 幂等、ACK 不延长 deadline。测试 `ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline()`；Push Run `46437440435` 8/8 成功。
 - 结论：T14 未发现生产缺陷；未修改 Android 生产逻辑，CI 不等于真机验收。
+
+
+## 2026-12-01：R-08 目标级 ACK/dispatch 协调
+
+- [x] 新增按 `(messageId, peerId)` 回收式公平锁；不同目标独立，不保留历史锁项。
+- [x] 生产普通单播、长消息分片、完成探测、备用路径和 ACK 驱动续传统一经过目标级 dispatch seam。
+- [x] 普通最终 ACK、分片 ACK 和首次广播分片 ACK 临时目标准入与目标发送共用同一门闩。
+- [x] 目标最终 ACK/分片 ACK 查询失败关闭；completion probe 不能绕过最终 ACK。
+- [x] 确定性协调器测试及 Python 源码契约更新；最终 CI Run `46536308733` 8/8 成功，Android 单测和 Debug/精简 Release APK 成功。
+- [ ] 为 `LanChatStore.isTargetAcked()`、`isTargetFragmentAcked()` 增加 SQLite/Robolectric 直接测试，覆盖目标缺失、状态已 ACK、位图格式异常、SQLite 读取失败。
+- [ ] 增加多目标长消息交错测试：不同 Peer 的 fragment bitmap、final ACK、completion probe 和窗口续传互不影响；重点覆盖 ACK 在 8-fragment flight 中间到达。
+- [ ] 继续明确空目标首次发现窗口语义：消息级 ACK/首轮 fragment ACK 接纳新 Peer 的边界，是否需要区分首次广播 flight 与后续 retry；先建立反例，不直接更改协议。
+- [ ] 真实 Android 多设备/热点/VPN/双路由验收继续暂停，等待用户单独授权。

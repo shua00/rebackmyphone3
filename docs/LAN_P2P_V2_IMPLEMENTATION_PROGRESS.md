@@ -2181,3 +2181,18 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Discovery 恢复全局冷却截止时间缺陷生产修复：`3c61885609c8ba7b94b9b24b8f810c98c395504c`；生产文件 `LanChatStore.java`；回归 `discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`。
 - 上述两项修复均为生产代码变更，分别有 SQLite/Robolectric 回归；本次追踪校正仅修改文档，不改生产代码、测试代码或 CI workflow。
 - Secondary Worker 仍标记 `INCONCLUSIVE`。后续若要定性，需补充真实 Android/OEM 阻塞 receive 退出、网络切换期间旧/新 Worker 隔离、Socket 端口释放重绑及 Service Destroy 时无 SQLite 越界访问的可复现证据；不因缺少显式 join 单独判定缺陷。
+
+
+## 2026-12-01：R-08 目标级 ACK/dispatch 协调接入（L2 CI 已通过）
+
+- 当前分支：`feature/lan-p2p-v2-only`。
+- 当前验证 HEAD：`635148617660b14318c3abf0befa7f4265c130db`。
+- 生产接线提交：`c419c0ee37a8f474759af50d193318788af993a0`；源码契约测试更新：`506a944fbae28d61e453c23c56e3a68293d6ea34`、`49c37735b38d72c49df7d79aaf579497b300f8a7`；协调器边界测试：`635148617660b14318c3abf0befa7f4265c130db`。
+- 新增 `LanChatTargetDispatchCoordinator`，内部使用 `LanChatTargetDispatchGate`；锁 key 为 `(messageId, peerId)`，公平锁，活动引用归零即回收。
+- 目标级最终 ACK 和 fragment ACK 写入，与每个目标单播/分片/完成探测/备用路径/ACK-driven continuation 共用同一协调门闩。每次只锁一个数据报；不同 Peer 可并行；不跨 Socket send 持有 SQLite transaction；保留原 Path Generation/Lease Gate。
+- `LanChatStore.isTargetAcked()`、`isTargetFragmentAcked()` 对缺失/错误/不可读状态 fail closed；completion probe 只绕过 fragment bitmap 检查，仍受 final ACK 阻止。
+- 新增 Java 协调器确定性并发测试，覆盖 ACK 等待当前数据报、阻止后续数据报、fragment ACK 局部跳过、completion probe、最终 ACK 阻止探测、状态读取失败关闭及不同目标并发。
+- 完整 CI Run [46536308733](https://github.com/shua00/rebackmyphone3/actions/runs/46536308733)，8/8 Jobs success。Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false` 均成功；诊断 Debug APK 与精简 Release APK 上传成功。Artifact 813,936 bytes，SHA-256 `2ec1f48957c9c8f0229af4dc6b07454b43ff34b74671979a7e2f6a8c7250c21a`。
+- 中间 Python 源码契约失败是测试仍查找旧直接 Socket 调用形式；已更新为检查协调器生产 seam，最终完整 Run 全绿。未删除或跳过测试。
+- 证据边界：当前达到 L2；协调器测试使用可控状态读接口，并非真实 TrackingService + DatagramSocket 网络注入。Store 新增 SQL 查询仍需 SQLite/Robolectric 直接测试。多 Android 真机验收继续暂停。
+- 下一步：补充 Store fail-closed SQL 测试；覆盖多目标长消息 ACK 与分片窗口交错；继续审查空目标发现窗口的严格冻结语义。不要为测试引入全局锁、常驻线程或额外扫描。

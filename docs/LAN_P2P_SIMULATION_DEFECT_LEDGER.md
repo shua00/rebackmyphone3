@@ -9,7 +9,7 @@
 
 | 分类 | 本版登记数 | 当前判断 |
 |---|---:|---|
-| `PRODUCTION_DEFECT` | 5 | 包含 T1—T16 恢复冷却缺陷、Listener Lease 退避缺陷、分片最终 ACK 恢复缺陷，以及连续 Outbox 恢复失败固定 500ms 唤醒风险；均已按各自条目记录修复与 L2 证据 |
+| `PRODUCTION_DEFECT` | 6 | 包含 T1—T16 恢复冷却缺陷、Listener Lease 退避缺陷、分片最终 ACK 恢复缺陷，以及连续 Outbox 恢复失败固定 500ms 唤醒风险；均已按各自条目记录修复与 L2 证据 |
 | `MODEL_DEFECT` | 3 | ACK 在途事件路径身份及多收件人状态聚合问题；均已修正并有跨平台 CI 回归证据 |
 | `TEST_DEFECT` | 6 | 包括测试时间线、候选缓存、Gate API、Socket 资源构造、T6 ACL 矩阵和 T10 Store 构造器问题；均已修正并按各自证据关闭 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
@@ -421,3 +421,29 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 范围：短消息路径的单个已预留 datagram。分片路径按当前 8-fragment flight 执行，竞态期间可能多发一个 flight 内尚未发送的分片；本轮测试不把短消息结果外推为分片路径上界。
 - 分类：BOUNDED_REDUNDANT_SEND_RACE / DETERMINISTIC_REPRODUCED_L2_PENDING_CI。当前没有证据表明该竞态造成跨 Peer ACK 污染或 durable message loss。暂不引入跨 Socket/ACK 的锁，也不把 SQLite transaction 延伸到 UDP send。
 - 下一步如要修复，应先比较 per-target dispatch gate 与 ACK admission gate 的锁范围、DatagramSocket.send 延迟和控制线程阻塞风险；本轮先建立可复现证据，不扩大生产改动。
+
+## 19. R-08 ACK/dispatch 目标级协调修复（2026-12-01）
+
+- 分类：`PRODUCTION_DEFECT / BOUNDED_REDUNDANT_SEND_RACE`。
+- 状态：`FIXED_L2_COORDINATOR_CI_PASSED`。
+- 发现边界：`LanChatStore.markAttempt()` 提交 attempt reservation 后，发送线程与独立 ACK executor 之间存在窄窗口；ACK 可先将目标置为 acked，而已预留的发送仍继续执行，产生一个不必要的数据报。没有证据表明该竞态造成跨 Peer ACK 污染或 durable message loss。
+- 生产修复：
+  - 新增 `LanChatTargetDispatchGate`，按 `(messageId, peerId)` 建立公平锁；只保留正在等待/执行的 entry，退出后按引用计数回收。
+  - 新增 `LanChatTargetDispatchCoordinator`，将最终目标状态复核与单个数据报发送置于同一目标锁内；ACK 持久化也使用相同锁。不同 Peer 仍可并行。
+  - `TrackingService` 的固定目标普通单播、长消息分片、完成探测、备用路径发送和 ACK 驱动续传均经过统一 dispatch seam；Peer HELLO/Beacon、Peer ACK、接收侧 Chat ACK 回复等控制报文不纳入消息目标锁。
+  - 普通最终 ACK、已有目标的 fragment ACK，以及首次广播 fragment ACK 创建临时目标的写入，均在相同 `(messageId, peerId)` 锁下执行。
+  - `LanChatStore.isTargetAcked()` 与 `isTargetFragmentAcked()` 对目标缺失、位图缺失/格式错误或读取异常 fail closed；最终 ACK 检查始终优先。已确认的单个 fragment 只阻止该 fragment 重发，不阻止其他 fragment；完成探测可绕过 fragment bitmap 检查，但不能绕过最终 ACK 检查。
+  - SQLite 事务没有跨越 UDP send；目标锁只覆盖一次数据报，不锁住整个 8-fragment flight，也不替代原 Path Generation/Resource Lease Dispatch Gate。
+- 修改文件：`LanChatTargetDispatchGate.java`、`LanChatTargetDispatchCoordinator.java`、`LanChatStore.java`、`TrackingService.java`；对应 Java 单测及 Python 源码契约测试。
+- 关键提交：生产接线 `c419c0ee37a8f474759af50d193318788af993a0`；Python 源码契约更新 `506a944fbae28d61e453c23c56e3a68293d6ea34`、`49c37735b38d72c49df7d79aaf579497b300f8a7`；补充边界测试与最终验证 HEAD `635148617660b14318c3abf0befa7f4265c130db`。
+- 回归测试 `LanChatTargetDispatchCoordinatorTest`：
+  - `finalAckSuppressesTheProductionDispatchSeam`；
+  - `ackWaitsForOnlyCurrentDatagramThenBlocksNext`（CountDownLatch 固定数据报在途窗口，确认 ACK 排队并在当前数据报完成后生效）；
+  - `fragmentAckSkipsOnlyThatFragmentAndAllowsCompletionProbe`；
+  - `finalAckStillBlocksCompletionProbe`；
+  - `unreadableFragmentStateFailsClosedForThatFragment`；
+  - `unrelatedTargetsRemainIndependent`。
+- CI：Run [46536308733](https://github.com/shua00/rebackmyphone3/actions/runs/46536308733)，最终 HEAD `635148617660b14318c3abf0befa7f4265c130db`，8/8 Jobs success。Python validation、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型和 Android Build 全部通过。Android 日志确认 `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功；诊断 Debug APK 与精简 Release APK 已上传。Artifact `app-diagnostic-and-slim-apks`，813,936 bytes，SHA-256 `2ec1f48957c9c8f0229af4dc6b07454b43ff34b74671979a7e2f6a8c7250c21a`。
+- 中间失败归因：Run `46535548809`、`46535869386` 暴露 Python 源码契约仍匹配旧的直接 `sendLanUdpPacket()` 调用；更新测试以检查生产 coordinator seam 后，Run `46536046540` 的 Python validation 通过。最终完整证据以 Run `46536308733` 为准；没有删除或跳过失败测试。
+- 证据边界：达到 L2（生产 TrackingService 调用的协调器 seam、确定性并发单测、Android testDebugUnitTest 与 APK 构建）。协调器测试使用可控状态读接口，不是对真实 TrackingService + DatagramSocket 的端到端网络注入；新增 Store SQL 只读查询尚需更直接的 SQLite/Robolectric 专项验证。没有 L4 Android 网络平台证据或 L5 多 OEM 真机证据。
+- 后续仍需：补充 Store fail-closed 查询的 SQLite/Robolectric 测试；继续验证多目标长消息 ACK 交错和空目标发现窗口的更强冻结语义；真机验收继续暂停。

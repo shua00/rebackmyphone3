@@ -975,3 +975,37 @@ Android 的 Outbox recipient snapshot 与 Python lan_p2p_core/三服务恢复流
 ### 29.4 CI 证据纪律
 
 Run 46525181109 的 Python validation、Windows Socket Binding、Linux/Windows 三节点模拟器和 Linux/Windows Rescue2 reference model 均成功；APK build 按路径过滤跳过。新增 Android barrier 测试提交后必须取得 testDebugUnitTest、debug APK、slim release APK 的实际结果，才可升级其证据等级。真机验收仍需单独授权。
+
+
+---
+
+## 30. R-08：目标级 ACK/dispatch 协调的设计取舍与验证边界（2026-12-01）
+
+### 30.1 不把竞态修复做成全局发送锁
+
+本轮继续审查 `markAttempt()` 与 UDP send 之间的窄窗口。ACK executor 与发送线程独立运行，因此仅有 FIFO `lanChatTransmitLock` 并不能串行化 ACK 写入；把 SQLite transaction 跨越 UDP send 也会延长数据库锁持有时间。最终选择按 `(messageId, peerId)` 的公平目标锁，而不是全局 Socket 锁、全局 ACK 锁或整个消息窗口锁。
+
+### 30.2 单数据报临界区
+
+`LanChatTargetDispatchCoordinator` 让最终目标状态复核与一个数据报发送处于同一临界区。普通最终 ACK、fragment ACK bitmap 写入及首轮广播 fragment ACK 的临时目标 admission 也通过同一 key 串行化。每次分片发送后释放锁，让 ACK 能在 flight 中间进入；不把整个 8-fragment window 包在锁里。
+
+最终 ACK 与 fragment ACK 语义必须分开：
+- 最终 ACK 一旦提交，任何后续数据报（包括 completion probe）都不得发送。
+- Fragment ACK 只表示某一片已经收到，只阻止同一片再次发送；其他未确认片仍可继续。
+- 所有 fragment bit 均确认但最终 chat.ack 丢失时，允许发送 completion probe，以触发接收端重放最终 ACK；completion probe 仍受最终 ACK 门禁约束。
+
+### 30.3 故障关闭与资源回收
+
+Store 状态查询对缺失目标、无效位图或 SQLite 读取失败采取 fail-closed 行为，避免“无法确认状态”被当成“可安全发送”。目标锁 entry 只在有调用者等待/执行时存在，引用计数归零即回收；不保留历史 Peer 锁表，不需要周期清理任务。公平锁用于避免连续分片发送无限期插队 ACK。
+
+### 30.4 生产路径与测试映射
+
+生产 `TrackingService` 将固定目标普通单播、分片、完成探测、备用路径和 ACK-driven continuation 汇入同一 dispatch seam；Peer HELLO/Beacon、Peer ACK、接收侧 Chat ACK 回复不属于消息目标数据报，不使用该锁。原 Path Generation/Resource Lease Dispatch Gate 保留，目标门闩不替代网络资源生命周期授权。
+
+新增协调器测试使用 CountDownLatch 固定“当前数据报在途、ACK 等待、数据报释放、ACK 提交、下一次 dispatch 被阻止”的顺序；另覆盖 fragment ACK 局部跳过、completion probe、final ACK 禁止 completion probe、状态读取 fail-closed 和不同 Peer 并发。Python 源码契约也从匹配旧的直接 Socket 调用调整为检查生产 coordinator seam。源码契约过时造成的中间失败被保留记录并修正，没有删除测试。
+
+### 30.5 证据边界与后续改进
+
+最终 CI Run `46536308733` 在 HEAD `635148617660b14318c3abf0befa7f4265c130db` 上 8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false` 成功，诊断/精简 APK Artifact 上传成功。该证据说明生产 seam 和编译/自动化回归通过，不是实际 TrackingService UDP 网络注入，也不是多 OEM 真机证据。
+
+后续应优先补充 `LanChatStore.isTargetAcked()` / `isTargetFragmentAcked()` 的 SQLite/Robolectric 直接测试，再验证多目标长消息分片窗口中 ACK 交错的完整状态序列。不能为了覆盖而把整个 TrackingService 拆成过多层，也不能为测试给普通 LAN 快路径增加常驻线程、轮询或额外扫描。

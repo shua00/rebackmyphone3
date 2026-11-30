@@ -41,7 +41,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 | R-05 | Inbox 已提交且缓存清理后 final ACK 丢失，completion probe 无法恢复 | final chat.ack 丢失后，发送端只重发最后一片；接收端原 partial session 已清理 | 发送端 Outbox 长期未确认，接收端重建无效 partial session | 已修复（L2） | 修复及 Android 生产协调层回归通过 Run 46476367356；L4/L5 仍未验证 |
 | R-06 | Secondary Listener Worker 异步退出边界未完全证明 | Socket close/interrupt 与 Worker finally、Service Destroy、资源重绑交错 | 旧 Worker 可能延迟退出或与新资源交错 | 中 | INCONCLUSIVE；现有测试未证明实际故障，也未证明 OEM 线程退出行为 |
 | R-07 | STA/AP、双路由、VPN 和客户端隔离真实行为与模型存在差距 | Android Network、VPN 分流、AP 驱动、路由器隔离/转发变化 | 路径发现不对称、错误接口发送或真实链路不可达 | 高 | L1/L2 规则覆盖部分条件；真实环境证据缺失 |
-| R-08 | 群聊/多目标语义与真实多 Android 群聊仍有距离 | 成员加入/退出/离线与消息发送并发，多个目标独立 ACK | 迟到成员收到旧消息、一个 ACK 错误清除其他目标、部分失败被误报 | 中 | per-target 与固定目标快照已有模型/SQLite 证据；多 Android 群聊真机未验收 |
+| R-08 | 群聊/多目标语义与真实多 Android 群聊仍有距离 | 成员加入/退出/离线与消息发送并发，多个目标独立 ACK；ACK 与已预留数据报交错 | 迟到成员收到旧消息、一个 ACK 错误清除其他目标、冗余数据报、部分失败被误报 | 中 | route admission 与消息级准入已分离；目标级 ACK/dispatch coordinator 已通过 L2 完整 CI；空目标发现窗口更强冻结语义及多 Android 真机仍未验收 |
 | R-09 | 设备资源预算缺少真实基线 | 多路径、群聊规模、重试和长期后台运行叠加 | 空闲唤醒、Socket/线程、网络流量或电量超预算 | 中 | CI/模型计数不能替代 Android CPU、RSS、电量和真实流量测量 |
 
 ## 4. 风险详情与证据链
@@ -166,3 +166,13 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 风险关闭必须有修复前失败、修复后通过、相关旧场景回归和适用证据等级；静态审计不能单独关闭行为风险。
 - 风险状态变化时同步更新本图谱与缺陷台账；只属于未知环境差异的风险不强行登记为生产缺陷。
 - 每轮只选择最高收益且证据足够的一项推进；若没有新证据，不为保持活跃而增加测试。
+
+
+### R-08 补充 — 目标级 ACK/dispatch 竞态已修复（L2）
+
+- 原始竞态：`markAttempt()` 的 SQLite reservation commit 与 UDP dispatch 之间，ACK executor 可以先将同一目标置为 acked；发送路径若不复核目标状态，仍会发出已无必要的数据报。
+- 当前生产防护：`LanChatTargetDispatchCoordinator.dispatchIfPending()` 在目标级公平锁内先复核最终 ACK，再按需复核当前 fragment ACK，最后只发送一个数据报；最终 ACK 与 fragment ACK 的 SQLite 写入通过同一目标锁执行。
+- 覆盖范围：主路径单播/分片/完成探测、备用路径单播/分片/完成探测、ACK 驱动分片续传；首次广播没有确定 Peer ID，不伪造目标锁，仍依靠首轮消息级 ACK 建立 message-scoped target。
+- 并发边界：锁按 messageId + peerId 隔离；不同 Peer 不共享目标锁；不把 SQLite transaction 跨越 Socket send；不锁整个 fragment window；原 Path Generation/Lease Gate 仍负责网络资源有效性。
+- CI Run [46536308733](https://github.com/shua00/rebackmyphone3/actions/runs/46536308733) 8/8 Jobs success，包含 Android testDebugUnitTest、Debug/精简 Release APK、Python、Linux/Windows 三节点模拟器、Rescue2 双平台模型及 Windows Socket Binding。
+- 状态：`FIXED_L2_COORDINATOR_CI_PASSED / L4_L5_PENDING`。协调器单测直接覆盖生产 seam，但未在真实 Android 网络上执行 TrackingService + DatagramSocket 注入；Store fail-closed SQL 查询仍应增加 SQLite/Robolectric 直接测试。不得把本条 L2 结论扩展为真实多 Android 群聊验收。
