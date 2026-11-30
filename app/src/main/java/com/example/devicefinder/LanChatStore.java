@@ -1063,7 +1063,9 @@ public final class LanChatStore extends SQLiteOpenHelper {
     }
 
     /**
-     * Return the next cooldown deadline for exhausted targets of one peer only.
+     * Return the persisted cooldown deadline for unacked targets recently reopened by a
+     * recovery event. The attempt counter is intentionally not part of this query: reopening
+     * resets it to zero, but the cooldown must remain schedulable while that target retries.
      * Long.MAX_VALUE means no peer-scoped recovery is currently deferred.
      */
     public long nextPeerRecoveryEventEligibleAtMs(String peerId, long now) {
@@ -1073,11 +1075,9 @@ public final class LanChatStore extends SQLiteOpenHelper {
             c = getReadableDatabase().rawQuery(
                     "SELECT MIN(t.last_recovery_at_ms + ?) FROM lan_outbox_targets t " +
                     "JOIN lan_outbox o ON o.message_id=t.message_id " +
-                    "WHERE t.peer_id=? AND t.status!='acked' AND t.attempt_count>=? " +
-                    "AND t.last_recovery_at_ms>? " +
+                    "WHERE t.peer_id=? AND t.status!='acked' AND t.last_recovery_at_ms>? " +
                     "AND o.state NOT IN ('delivered','expired','waiting_peers')",
                     new String[]{String.valueOf(RETRY_RECOVERY_EVENT_COOLDOWN_MS), peerId,
-                            String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
                             String.valueOf(now - RETRY_RECOVERY_EVENT_COOLDOWN_MS)});
             if (!c.moveToFirst() || c.isNull(0)) return Long.MAX_VALUE;
             return c.getLong(0);
@@ -1089,7 +1089,9 @@ public final class LanChatStore extends SQLiteOpenHelper {
     }
 
     /**
-     * Return the earliest persisted cooldown deadline for exhausted, deliverable rows.
+     * Return the earliest persisted cooldown deadline for recently reopened unacked targets
+     * and discovery-only messages. Reopened targets have attempt_count reset to zero, so
+     * eligibility is determined by their persisted recovery timestamp, not the attempt cap.
      * Long.MAX_VALUE means no deferred recovery event is currently needed.
      */
     public long nextRecoveryEventEligibleAtMs(long now) {
@@ -1099,7 +1101,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     "SELECT MIN(eligible_at_ms) FROM (" +
                     "SELECT t.last_recovery_at_ms + ? AS eligible_at_ms " +
                     "FROM lan_outbox_targets t JOIN lan_outbox o ON o.message_id=t.message_id " +
-                    "WHERE t.status!='acked' AND t.attempt_count>=? AND t.last_recovery_at_ms>? " +
+                    "WHERE t.status!='acked' AND t.last_recovery_at_ms>? " +
                     "AND o.state NOT IN ('delivered','expired','waiting_peers') " +
                     "UNION ALL " +
                     "SELECT o.last_event_retry_at_ms + ? AS eligible_at_ms FROM lan_outbox o " +
@@ -1108,7 +1110,6 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     "AND NOT EXISTS (SELECT 1 FROM lan_outbox_targets t WHERE t.message_id=o.message_id)" +
                     ")",
                     new String[]{String.valueOf(RETRY_RECOVERY_EVENT_COOLDOWN_MS),
-                            String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
                             String.valueOf(now - RETRY_RECOVERY_EVENT_COOLDOWN_MS),
                             String.valueOf(RETRY_RECOVERY_EVENT_COOLDOWN_MS),
                             String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
