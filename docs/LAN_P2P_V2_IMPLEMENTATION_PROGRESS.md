@@ -1860,3 +1860,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 Robolectric/SQLite 测试 `inboxInsertFailureRollsBackAndRetryIsDeduplicated()`：SQLite trigger 注入 INSERT ABORT，检查异常向上传递且没有 inbox row；去掉 trigger 后同 envelope 重试成功，再次接收返回 false，最终只存在一条记录。
 - C10 只验证 SQLite 插入失败回滚与重试去重；未覆盖磁盘故障、commit 结果不确定、进程在 commit 临界点被杀或真实网络 Transport。Transport 仍为接口注入点，不代表远程诊断回传接通。
 - C10 模型/fixture/Python 测试与 Android SQLite/Robolectric 测试所在提交 `032192ef487b5cc14acaaf94b3bd61003f2d3138` 的 Push Run `46369984937`、PR Run `46369991278` 均最终 `completed/success`；Android Build、完整 Python 回归、RDS-1 Linux/Windows 专项、LAN 三节点 Linux/Windows 和 Windows Socket Binding 全部成功。未修改 Android 生产代码、旧版 `pull_logs_multi()` 或远程诊断封存状态；真机验收继续暂停。
+
+## RDS-C07 / RDS-C10 编号校正与契约补齐（2026-11-30）
+
+- 对照 `RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md` 第 8 节发现编号映射错误：Inbox 持久化失败后同 eventId 重试是 C07；C10 是报告保存成功、`markCompleted` 失败。此前将 Inbox 场景标成 C10 属编号错误，已修正 fixture 与专题文档为 C07。
+- C07 已有 Python 参考模型/fixture/测试，以及 `DiagnosticBatchLocalStoreTest.inboxInsertFailureRollsBackAndRetryIsDeduplicated()` SQLite/Robolectric 测试。测试使用 SQLite trigger 注入 INSERT ABORT，验证事务回滚、异常传播、重试成功和 eventId 去重。对应提交 `032192ef487b5cc14acaaf94b3bd61003f2d3138` 的 Push/PR Run `46369984937` / `46369991278` 均成功。
+- 按契约新增真正的 C10：Probe 执行期间 Consent 状态被取消，随后报告仍成功保存，`markCompleted()` 返回 false，Adapter 抛出异常。Python fixture `RDS-C10-report-saved-mark-completed-fails` 断言历史记录保留且 Consent 为 CANCELLED。
+- 为测试自定义 Probe，新增包内测试 seam `DiagnosticTaskRunAdapter.executeWithProbes()`；公开 `execute()` 仍固定调用正式 `DiagnosticProbeCatalog`，未改变生产执行目录与流程。Robolectric 测试 `reportRemainsSavedWhenMarkCompletedFailsAfterConsentChangesDuringProbe()` 直接验证报告保存与状态提交非原子。
+- C10 生产语义没有被擅自修复：是否需要恢复协调/补偿机制仍属 OPEN_DECISION。新代码与文档的 CI 尚在执行，完成前不宣称 C10 通过。
+- 本次更正不涉及 Android 真机、网络 Transport 或旧版 `pull_logs_multi()`；远程诊断仍封存，真机验收继续暂停。
