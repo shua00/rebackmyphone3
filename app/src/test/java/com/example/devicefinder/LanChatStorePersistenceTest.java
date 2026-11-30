@@ -201,6 +201,7 @@ public class LanChatStorePersistenceTest {
                         "192.0.2.80:8888", ""));
         assertTrue(store.recordSuccessfulSendEndpoint(
                 "android-target-isolation", "android-live-target", "192.0.2.80:8888"));
+        assertEquals("pending", store.loadRecentDeliverySummaries(5).get(0).state);
         assertTrue("ACK from the healthy recipient must be accepted",
                 store.acknowledge("android-target-isolation", "android-live-target"));
 
@@ -220,13 +221,16 @@ public class LanChatStorePersistenceTest {
         assertEquals(1, summaries.size());
         assertEquals(1, summaries.get(0).ackedTargets);
         assertEquals(2, summaries.get(0).totalTargets);
-        assertEquals("pending", summaries.get(0).state);
+        // Once the only remaining unacked target is exhausted, the aggregate
+        // message state is retry_paused; the healthy target was still independently
+        // dispatchable and its ACK was accepted above.
+        assertEquals("retry_paused", summaries.get(0).state);
         Cursor outbox = store.getReadableDatabase().rawQuery(
                 "SELECT state FROM lan_outbox WHERE message_id=?",
                 new String[]{"android-target-isolation"});
         try {
             assertTrue(outbox.moveToFirst());
-            assertEquals("pending", outbox.getString(0));
+            assertEquals("retry_paused", outbox.getString(0));
         } finally {
             outbox.close();
         }
