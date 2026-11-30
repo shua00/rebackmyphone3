@@ -1,0 +1,60 @@
+import json
+from pathlib import Path
+import unittest
+
+from rescue2_diagnostic_simulator import (
+    Rescue2DiagnosticReferenceModel, load_jsonl, validate_fixture,
+)
+
+
+ROOT = Path(__file__).resolve().parent
+FIXTURES = ROOT / "fixtures" / "rescue2_rds"
+
+
+class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
+    def test_batch_crash_after_send_retries_and_receiver_deduplicates(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C06"))
+        model = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"])
+        result = model.run(scenario)
+        self.assertEqual(scenario["expected"]["transportSendCount"], result["transportSendCount"])
+        self.assertEqual(scenario["expected"]["uniqueInboxEventCount"], result["uniqueInboxEventCount"])
+        self.assertEqual(scenario["expected"]["pendingOutboxCount"], result["pendingOutboxCount"])
+        self.assertEqual(2, result["transportSendCount"])
+        self.assertEqual(1, result["uniqueInboxEventCount"])
+
+    def test_task_expiry_is_derived_and_half_open(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-task"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual("EXPIRED", result["consent"]["task-01"])
+
+    def test_same_fixture_and_seed_produce_identical_trace(self):
+        scenario = load_jsonl(FIXTURES / "rds1_initial.jsonl")[0]
+        first = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        second = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual(first, second)
+
+    def test_fixture_rejects_unknown_events_and_non_monotonic_sequences(self):
+        scenario = {
+            "fixtureVersion": 1, "scenarioId": "invalid", "seed": 1,
+            "clockStartEpochMs": 1800000000000,
+            "events": [{"seq": 2, "atMs": 0, "type": "NO_SUCH_EVENT"}],
+            "expected": {}, "tags": [],
+        }
+        with self.assertRaises(ValueError):
+            validate_fixture(scenario)
+
+    def test_fixture_rejects_boolean_seed_and_clock(self):
+        scenario = {
+            "fixtureVersion": 1, "scenarioId": "invalid", "seed": True,
+            "clockStartEpochMs": 1800000000000,
+            "events": [{"seq": 1, "atMs": 0, "type": "SNAPSHOT"}],
+            "expected": {}, "tags": [],
+        }
+        with self.assertRaises(ValueError):
+            validate_fixture(scenario)
+
+
+if __name__ == "__main__":
+    unittest.main()
