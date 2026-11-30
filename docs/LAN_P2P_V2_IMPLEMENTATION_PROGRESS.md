@@ -1655,3 +1655,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 同步更新跨平台运行指南，明确计时字段含义和测量边界。该计时是测试进程墙钟时间，不是 CPU 时间、内存峰值或完整 Workflow 耗时。
 - 本轮未修改仿真模型或 Android 生产代码；新 runner 与 workflow 接线提交后的 Linux/Windows CI 结果尚待实际运行确认，不能提前宣称报告入口已通过跨平台 CI。
 - 下一步：核实该提交的 Push/PR CI，检查两平台 JSON 摘要、测试计数与计时输出；若通过，再评估资源峰值采样是否值得加入，避免把非必要采样复杂度引入快路径。
+
+
+### 统一测试报告入口的首轮 CI 输出核验
+
+- 新入口接线提交 `23fcb90573dcfab1bad010a0460dff06df9881b1` 对应 Push Run `46359469888` 与 PR Run `46359476067`。
+- 两条 Run 的 Linux 与 Windows 三节点仿真 Job 均已完成并成功；日志中的 `TEST_REPORT_JSON` 均可解析，字段完整，退出码为 0。
+- Push Run：Linux Python 3.13.18，38 discovered / 38 run / 38 passed，0 failed / 0 errors / 0 skipped，discovery 0.014894s、execution 0.003168s、total 0.018069s；Windows Python 3.13.17，38/38 passed，0 failed / 0 errors / 0 skipped，discovery 0.014783s、execution 0.005342s、total 0.020134s。
+- PR Run：Linux 38/38 passed，total 0.016758s；Windows 38/38 passed，total 0.024786s；均无失败、错误或跳过。
+- 这些数据验证报告入口在两平台正常工作，不构成性能优劣结论；测试集合规模小、Runner 环境与 Python 补丁版本存在差异。
+- 截至本次核查，Push/PR 两条完整 Workflow 的 APK Build Job 仍为 `in_progress`；因此报告入口与矩阵 Job 已通过，完整 Workflow 尚未最终验收。
