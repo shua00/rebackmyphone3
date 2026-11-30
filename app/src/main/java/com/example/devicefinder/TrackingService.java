@@ -594,7 +594,7 @@ public class TrackingService extends Service implements LocationListener {
     private long lastAlarmExpectedAt = 0;
     private long lastHeartbeatExpectedAt = 0;
     private long serviceCreateTimeMs = 0;
-    private int udpBindFailCount = 0;
+    private final LanChatListenerRetryBackoff lanChatListenerRetryBackoff = new LanChatListenerRetryBackoff();
 
     private long lastLocationLogTime = 0;
     private static long lastOnTaskRemovedTime = 0;
@@ -5333,7 +5333,7 @@ public class TrackingService extends Service implements LocationListener {
 
                     JSONObject channelObj = new JSONObject();
                     channelObj.put("udp_listening", _udpOk);
-                    channelObj.put("udp_bind_fail", udpBindFailCount);
+                    channelObj.put("udp_bind_fail", lanChatListenerRetryBackoff.failureCount());
                     channelObj.put("consecutive_failures", consecutiveFailures);
                     channelObj.put("offline_queue_size", countPendingReports());
                     channelObj.put("last_success_ago_s",
@@ -9672,6 +9672,7 @@ public class TrackingService extends Service implements LocationListener {
 
         Thread listenerThread = new Thread(() -> {
             DatagramSocket rescueSocket = null;
+            boolean listenerFailed = false;
             try {
                 // Thread.start() may race onDestroy() after the owner reference is published.
                 // Exit before opening/binding a socket when teardown already won that race.
@@ -9763,19 +9764,19 @@ public class TrackingService extends Service implements LocationListener {
                 if (!registerGateOpen || !socketPublished.get()) {
                     throw new java.net.SocketException("Listener path became stale before socket publication");
                 }
-                udpBindFailCount = 0;
-                FileLogger.log(this, "UDP", "✅ 监听已绑定 8888");
-                // 启动/重绑定后主动通告一次本机 LAN peer，唤醒其他节点的离线消息补发。
-                scheduleLanChatTask("listener-peer-beacon", this::broadcastLanPeerHello, 300L);
-                // 初次启动及网络切换重绑定后统一恢复待确认队列；此时 socket 已可用。
-                scheduleLanChatTask("listener-outbox-recovery", () -> retryPendingLanChatMessages(true), 1200L);
-
                 final LanChatDispatchContext primaryIngressContext = listenerPathFingerprint == null
                         ? null : LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket,
                                 listenerPathFingerprint, listenerIngressGeneration);
                 if (listenerPathFingerprint != null && primaryIngressContext == null) {
                     throw new java.net.SocketException("Primary ingress Lease became stale after publication");
                 }
+                // A published Socket is not a ready Listener until its exact ingress Lease
+                // has been captured and validated. Only this point resets failure backoff.
+                lanChatListenerRetryBackoff.markReady();
+                FileLogger.log(this, "UDP", "✅ 监听已绑定 8888");
+                // Announce and resume queued work only after the receive-side Lease is valid.
+                scheduleLanChatTask("listener-peer-beacon", this::broadcastLanPeerHello, 300L);
+                scheduleLanChatTask("listener-outbox-recovery", () -> retryPendingLanChatMessages(true), 1200L);
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
 
@@ -10029,9 +10030,10 @@ public class TrackingService extends Service implements LocationListener {
                     }
                 }
             } catch (java.net.BindException be) {
-                udpBindFailCount++;
-                FileLogger.log(this, "UDP", "❌ bind 失败 (第 " + udpBindFailCount + " 次): " + be.getMessage());
+                listenerFailed = true;
+                FileLogger.log(this, "UDP", "❌ bind 失败: " + be.getMessage());
             } catch (Exception e) {
+                listenerFailed = true;
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
                 FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
             } finally {
@@ -10084,6 +10086,14 @@ public class TrackingService extends Service implements LocationListener {
                             && listenerGeneration != lanSocketGeneration.get();
                 }
 
+                // A deliberate stop or path-generation handoff is not a retryable failure.
+                // All other bind, Lease-capture, and receive-loop failures share one budget.
+                if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
+                        && !listenerInstance.isStopRequested()) {
+                    int failureCount = lanChatListenerRetryBackoff.recordFailure();
+                    FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数=" + failureCount);
+                }
+
                 // A former primary path may now be a desired secondary path after
                 // primary-role selection changes. Its old owner was intentionally retained
                 // until the socket closed; reconcile again only after that owner is retired.
@@ -10099,8 +10109,10 @@ public class TrackingService extends Service implements LocationListener {
                 } else if (rescueListenerThread == null && !serviceDestroyed) {
                     // Genuine bind/receive failures retain exponential backoff; intentional
                     // network-generation handoff above never waits on this failure policy.
-                    long retryDelayMs = (long) Math.min(300000, 5000 * Math.pow(3, Math.min(udpBindFailCount, 4)));
-                    FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000) + " 秒后尝试第 " + (udpBindFailCount + 1) + " 次重连...");
+                    long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+                    int nextRetryAttempt = lanChatListenerRetryBackoff.failureCount() + 1;
+                    FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000)
+                            + " 秒后尝试第 " + nextRetryAttempt + " 次重连...");
 
                     handler.postDelayed(() -> {
                         boolean needRestart;
