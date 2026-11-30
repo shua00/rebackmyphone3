@@ -454,9 +454,39 @@ public class LanChatStorePersistenceTest {
 
         assertTrue(store.resumeExhaustedRetriesForPeerRecoveryEvent(
                 "android-cooldown-peer", 180_000L) >= 1);
-        assertEquals(Long.MAX_VALUE, store.nextPeerRecoveryEventEligibleAtMs(
+        assertEquals(240_000L, store.nextPeerRecoveryEventEligibleAtMs(
                 "android-cooldown-peer", 180_000L));
         assertEquals(0, store.loadTargets("peer-recovery-cooldown-restart").get(0).attemptCount);
+    }
+
+    @Test
+    public void discoveryRecoveryCooldownDeadlineSurvivesStoreRestart() {
+        assertTrue(store.enqueue(
+                "discovery-cooldown-restart", "desktop-peer", "discovery cooldown body", 1234L));
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("UPDATE lan_outbox SET retry_attempt_count=?,last_event_retry_at_ms=0,state='retry_paused' " +
+                        "WHERE message_id=?",
+                new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                        "discovery-cooldown-restart"});
+
+        assertTrue(store.resumeExhaustedRetriesForRecoveryEvent(120_000L) >= 1);
+        assertEquals(180_000L, store.nextRecoveryEventEligibleAtMs(150_000L));
+
+        store.closeStore();
+        store = new LanChatStore(context);
+        assertEquals(180_000L, store.nextRecoveryEventEligibleAtMs(179_999L));
+        assertEquals(0, store.resumeExhaustedRetriesForRecoveryEvent(179_999L));
+        assertEquals(0, store.getOutboxRetryAttemptCount("discovery-cooldown-restart"));
+
+        // A discovery-only message can exhaust again before cooldown expiry; the persisted
+        // last-event timestamp must continue to drive the scheduler after its counter reset.
+        db = store.getWritableDatabase();
+        db.execSQL("UPDATE lan_outbox SET retry_attempt_count=? WHERE message_id=?",
+                new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                        "discovery-cooldown-restart"});
+        assertEquals(180_000L, store.nextRecoveryEventEligibleAtMs(179_999L));
+        assertTrue(store.resumeExhaustedRetriesForRecoveryEvent(180_000L) >= 1);
+        assertEquals(240_000L, store.nextRecoveryEventEligibleAtMs(180_000L));
     }
 
     @Test
