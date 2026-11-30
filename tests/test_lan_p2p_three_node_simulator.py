@@ -688,5 +688,96 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
 
+    def test_verified_unicast_route_survives_broadcast_discovery_outage_until_lease_expiry(self):
+        sim = ThreeNodeLanSimulator(lease_ms=2_000)
+        sim.attach_path("a", Path(
+            "a-wifi", "10.0.0.1", "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path(
+            "b-wifi", "10.0.0.2", "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
+
+        self.assertTrue(sim.send("a", "b", "before-discovery-outage")[0])
+        route = sim.nodes["a"].routes[("b", "a-wifi")]
+        discovered_before = len([
+            event for event in sim.events
+            if event["event"] == "peer.discovered"
+        ])
+
+        # Discovery is now unavailable, but the already verified unicast
+        # route remains independently usable while its lease is valid.
+        sim.block_broadcast("lan", "lan")
+        self.assertTrue(sim.send("a", "b", "cached-route-during-outage")[0])
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "peer.discovered"]),
+            discovered_before)
+        self.assertIn(("b", "a-wifi"), sim.nodes["a"].routes)
+
+        # Once the lease expires, the same broadcast outage prevents renewal.
+        sim.advance_time(route.expires_at_ms - sim.now_ms)
+        self.assertFalse(sim.send("a", "b", "expired-route-during-outage")[0])
+        self.assertIn("expired-route-during-outage", sim.nodes["a"].outbox)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "peer.discovered"]),
+            discovered_before)
+        sim.assert_invariants()
+
+    def test_same_peer_parallel_messages_isolate_path_retirement_and_recover_one_id(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path(
+            "a-lan1", "10.1.0.1", "10.1.0.0/24", "lan1"))
+        sim.attach_path("a", Path(
+            "a-lan2", "10.2.0.1", "10.2.0.0/24", "lan2"))
+        sim.attach_path("b", Path(
+            "b-lan1", "10.1.0.2", "10.1.0.0/24", "lan1"))
+        sim.attach_path("b", Path(
+            "b-lan2", "10.2.0.2", "10.2.0.0/24", "lan2"))
+        for source_path, target_path in (
+                ("a-lan1", "b-lan1"), ("a-lan2", "b-lan2")):
+            sim.allow_unicast("a", source_path, "b", target_path)
+            sim.allow_unicast("b", target_path, "a", source_path)
+
+        # First message is dispatched on LAN1 and leaves its ACK in flight.
+        sim.ack_delay_ms = 5_000
+        self.assertTrue(sim.send("a", "b", "same-peer-lan1")[0])
+        first_route = sim.nodes["a"].routes[("b", "a-lan1")]
+        self.assertEqual(first_route.target_path_id, "b-lan1")
+
+        # Withdraw only LAN1 forward reachability. The next message must
+        # discover and use LAN2 while the first LAN1 ACK remains in flight.
+        sim.allow_unicast("a", "a-lan1", "b", "b-lan1", False)
+        self.assertTrue(sim.send("a", "b", "same-peer-lan2")[0])
+        second_route = sim.nodes["a"].routes[("b", "a-lan2")]
+        self.assertEqual(second_route.target_path_id, "b-lan2")
+        self.assertEqual(len(sim.pending_acks), 2)
+
+        # Retiring B's LAN1 path drops only the first message's ACK.
+        sim.detach_path("b", "b-lan1")
+        self.assertEqual(len(sim.pending_acks), 1)
+        self.assertEqual(sim.pending_acks[0][3], "same-peer-lan2")
+        sim.advance_time(5_000)
+        self.assertIn("same-peer-lan2", sim.nodes["a"].acked)
+        self.assertNotIn("same-peer-lan2", sim.nodes["a"].outbox)
+        self.assertIn("same-peer-lan1", sim.nodes["a"].outbox)
+        self.assertNotIn("same-peer-lan1", sim.nodes["a"].acked)
+
+        # Restore LAN1 and retry only the unacknowledged message ID.
+        sim.attach_path("b", Path(
+            "b-lan1", "10.1.0.2", "10.1.0.0/24", "lan1"))
+        sim.allow_unicast("a", "a-lan1", "b", "b-lan1", True)
+        sim.ack_delay_ms = 0
+        self.assertEqual(sim.recover_outbox("a", "b"), 1)
+        self.assertIn("same-peer-lan1", sim.nodes["a"].acked)
+        self.assertNotIn("same-peer-lan1", sim.nodes["a"].outbox)
+        self.assertIn("same-peer-lan1", sim.nodes["b"].duplicate_deliveries)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "same-peer-lan1"]), 1)
+        sim.assert_invariants()
+
+
 if __name__ == "__main__":
     unittest.main()
