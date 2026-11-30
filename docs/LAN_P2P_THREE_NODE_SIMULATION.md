@@ -244,3 +244,13 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 随后撤销 A→B 的 LAN1 ACL，发送端必须清除不可用的缓存路由，并通过独立 LAN2 候选路径重新发现、发送成功。
 - 该测试验证双路径候选、方向性 ACL 和缓存路由失效后的备选路径恢复；尚未模拟 Android 多 Network socket 绑定、真实路由优先级、漫游切换时序和 AP/STA 并发广播接收。
 - 测试提交：`8e5fccd14ab2a7bcba96f4845ffc7b6a44c6e3b3`；最终以随后文档 HEAD 的完整 CI 为准。
+
+
+## T3 第二项：STA/AP 双接口路径隔离与独立恢复
+
+- 新增 `test_sta_and_ap_paths_are_isolated_and_independently_recoverable`，为 ZTE 同时配置 STA（router2）和 AP（自身热点）两条不同广播域路径；Note8 只位于 STA 广播域，R4X 只位于 AP 广播域。
+- 分别验证 Note8→ZTE 通过 `zte-sta`，R4X→ZTE 通过 `zte-ap`；两条路径不能因为目标 Peer 相同而混用。
+- 退休 ZTE 的 AP 路径后，R4X 发送失败且其 AP 路由失效；Note8 的 STA 路由仍正常，证明局部路径退休不影响另一接口。
+- 重新挂载同一 AP path identity 后，R4X 可重新发现并恢复发送；不要求重建或扰动 STA 路径。
+- 该场景验证模型内 STA/AP 广播域与路径身份隔离，不覆盖 Android 同时持有多个 Network、WifiManager/ConnectivityManager 回调竞态、热点客户端隔离及真实 AP/STA 并发能力。
+- 测试提交：`dcdd725385e8532855ab0d74c9226a003f6a9914`；最终以最新文档 HEAD 的完整 CI 为准。
