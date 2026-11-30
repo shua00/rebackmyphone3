@@ -62,4 +62,42 @@ public class DiagnosticTaskVerifierTest {
                 json, signature, "phone-a", 1800000000200L, store,
                 new DiagnosticTaskReplayStore(context)).errorCode);
     }
+    @Test public void atomicVerifierIntakeCreatesPendingAndRejectsReplayTogether() throws Exception {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        context.deleteDatabase("diagnostic_task_intake.db");
+        context.getSharedPreferences("rescue2_diagnostic_task_replay_v1", Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        context.getSharedPreferences("rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        Rescue2AdminTrustStore trust = new Rescue2AdminTrustStore(context);
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair pair = generator.generateKeyPair();
+        String fingerprint = trust.trustP256PublicKey(pair.getPublic().getEncoded());
+        long now = 1800000000100L;
+        DiagnosticTaskEnvelope task = new DiagnosticTaskEnvelope("atomic-intake", fingerprint,
+                Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
+                1800000000000L, 1800000600000L, "BBBBBBBBBBBBBBBBBBBBBB");
+        String json = task.toJson();
+        byte[] domain = "rebackmyphone3/rescue2-admin-task/v1\\0".getBytes(StandardCharsets.UTF_8);
+        Signature signer = Signature.getInstance("SHA256withECDSA");
+        signer.initSign(pair.getPrivate());
+        signer.update(domain);
+        signer.update(json.getBytes(StandardCharsets.UTF_8));
+        byte[] signature = signer.sign();
+        DiagnosticTaskIntakeStore intake = new DiagnosticTaskIntakeStore(context);
+        DiagnosticTaskVerifier.Result accepted = DiagnosticTaskVerifier.verifyAndRegisterPending(
+                json, signature, "phone-a", now, trust, intake);
+        assertTrue(accepted.errorCode, accepted.accepted && accepted.replayProtected);
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING,
+                intake.getState(fingerprint, task.taskId, now));
+        DiagnosticTaskVerifier.Result replay = DiagnosticTaskVerifier.verifyAndRegisterPending(
+                json, signature, "phone-a", now + 1, trust, intake);
+        assertFalse(replay.accepted);
+        assertEquals("REPLAYED_CAPACITY_OR_UNAVAILABLE", replay.errorCode);
+        assertEquals(2, intake.replayEntryCount());
+        assertEquals(1, intake.consentEntryCount());
+        intake.close();
+    }
+
 }
