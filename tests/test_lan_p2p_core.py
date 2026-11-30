@@ -2823,7 +2823,7 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/test/java/com/example/devicefinder/LanChatStorePersistenceTest.java"
         ).read_text(encoding="utf-8")
         reservation = tracking.index(
-            'targetAttemptAllowed = store.markAttempt(messageId, peerId, attemptedEndpoint, "");'
+            'store.markAttempt(messageId, peerId, attemptedEndpoint, "");'
         )
         dispatch = tracking.index("sendLanUdpPacket(peerDispatchContext, p,", reservation)
         between = tracking[reservation:dispatch]

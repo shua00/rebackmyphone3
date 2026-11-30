@@ -798,6 +798,9 @@ public class LanChatStorePersistenceTest {
                     attemptCommitted.await(5, TimeUnit.SECONDS));
             // A delayed ACK from an earlier successful attempt wins before this send.
             assertTrue(store.acknowledge("android-ack-dispatch-race", "android-race-peer"));
+            assertFalse("an ACKed target must reject any new attempt reservation",
+                    store.markAttempt("android-ack-dispatch-race", "android-race-peer",
+                            "192.0.2.62:8888", ""));
             allowDatagram.countDown();
 
             assertTrue("the reserved dispatch currently proceeds after the ACK",
