@@ -91,6 +91,18 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         self.assertEqual("WORKER_EXITED", result["outcomes"]["8"])
         self.assertEqual("WORKER_EXITED", result["outcomes"]["10"])
 
+    def test_two_store_instances_can_commit_stale_shared_preference_reads(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C03"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual({"replay-A": "ACCEPTED", "replay-B": "ACCEPTED"},
+                         {k: v for k, v in result["storeResults"].items() if k.startswith("replay-")})
+        self.assertEqual({"consent-A": "ACCEPTED", "consent-B": "ACCEPTED"},
+                         {k: v for k, v in result["storeResults"].items() if k.startswith("consent-")})
+        self.assertEqual(["task:task-c03"], result["replayTaskKeys"])
+        self.assertEqual(["nonce:nonce-c03"], result["replayNonceKeys"])
+        self.assertEqual({"task-c03": "PENDING"}, result["consent"])
 
+    
 if __name__ == "__main__":
     unittest.main()
