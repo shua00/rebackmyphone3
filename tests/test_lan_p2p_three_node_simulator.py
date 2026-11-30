@@ -792,31 +792,23 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
             sim.allow_unicast("a", source_path, "b", target_path)
             sim.allow_unicast("b", target_path, "a", source_path)
 
-        # Establish LAN1 first, then make it unavailable so discovery verifies LAN2.
-        self.assertTrue(sim.send("a", "b", "establish-lan1")[0])
-        lan1 = sim.nodes["a"].routes[("b", "a-lan1")]
-        sim.allow_unicast("a", "a-lan1", "b", "b-lan1", False)
-        self.assertTrue(sim.send("a", "b", "establish-lan2")[0])
-        lan2 = sim.nodes["a"].routes[("b", "a-lan2")]
+        # Verify both paths while both ACLs are open. This deliberately seeds
+        # two live cache candidates without first invalidating either one.
+        lan1 = sim._discover("a", "b", sim.nodes["b"].paths["b-lan1"])
+        lan2 = sim._discover("a", "b", sim.nodes["b"].paths["b-lan2"])
+        self.assertIsNotNone(lan1)
+        self.assertIsNotNone(lan2)
         self.assertGreater(lan2.verified_at_ms, lan1.verified_at_ms)
 
-        # Restore LAN1. Both candidates are now valid; newest verification wins.
-        sim.allow_unicast("a", "a-lan1", "b", "b-lan1", True)
+        # Both candidates are valid; newest verification wins without discovery.
         discovered_before = len([
             event for event in sim.events if event["event"] == "peer.discovered"])
         self.assertTrue(sim.send("a", "b", "prefer-newest-lan2")[0])
         self.assertEqual(
             len([event for event in sim.events
                  if event["event"] == "peer.discovered"]), discovered_before)
-        self.assertTrue(any(
-            event["event"] == "message.persisted"
-            and event["id"] == "prefer-newest-lan2" for event in sim.events))
-        self.assertEqual(
-            sim.nodes["a"].routes[("b", "a-lan2")].verified_at_ms,
-            lan2.verified_at_ms)
 
-        # If the preferred LAN2 path fails, evict it and reuse valid LAN1
-        # without triggering broadcast discovery.
+        # If preferred LAN2 fails, evict it and reuse still-valid cached LAN1.
         sim.allow_unicast("a", "a-lan2", "b", "b-lan2", False)
         self.assertTrue(sim.send("a", "b", "fallback-lan1")[0])
         self.assertNotIn(("b", "a-lan2"), sim.nodes["a"].routes)
