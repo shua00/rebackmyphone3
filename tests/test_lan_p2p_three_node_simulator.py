@@ -1078,6 +1078,66 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
 
+    def test_hotspot_topology_recovers_original_message_after_ack_loss_and_reverse_visibility_returns(self):
+        sim = reference_hotspot_asymmetric_topology()
+        sim.dropped_acks.add(("note8", "zte"))
+
+        self.assertTrue(sim.send("note8", "zte", "hotspot-ack-loss")[0])
+        sender = sim.nodes["note8"]
+        receiver = sim.nodes["zte"]
+        self.assertIn("hotspot-ack-loss", sender.outbox)
+        self.assertIn("hotspot-ack-loss", receiver.durable_messages)
+        self.assertNotIn("hotspot-ack-loss", sender.acked)
+
+        sim.dropped_acks.remove(("note8", "zte"))
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 1)
+        self.assertIn("hotspot-ack-loss", sender.acked)
+        self.assertIn("hotspot-ack-loss", receiver.duplicate_deliveries)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "hotspot-ack-loss"]), 1)
+
+        # The reverse host-to-client discovery direction is initially blocked.
+        self.assertFalse(sim.send("zte", "note8", "hotspot-reverse-queued")[0])
+        sim.allow_broadcast("zte", "zte-ap", "note8", "note8-hotspot", True)
+        self.assertEqual(sim.recover_outbox("zte", "note8"), 1)
+        self.assertIn("hotspot-reverse-queued", sim.nodes["zte"].acked)
+        self.assertFalse(sender.outbox)
+        sim.assert_invariants()
+
+    def test_vpn_topology_recovers_queued_message_when_discovery_filter_is_removed(self):
+        sim = reference_vpn_asymmetric_topology()
+
+        self.assertFalse(sim.send("zte", "note8", "vpn-message-queued")[0])
+        self.assertIn("vpn-message-queued", sim.nodes["zte"].outbox)
+        sim.allow_broadcast(
+            "zte", "zte-sta-vpn", "note8", "note8-sta", True)
+        self.assertEqual(sim.recover_outbox("zte", "note8"), 1)
+        self.assertIn("vpn-message-queued", sim.nodes["zte"].acked)
+        self.assertIn("vpn-message-queued", sim.nodes["note8"].durable_messages)
+        sim.assert_invariants()
+
+    def test_router_move_preserves_outbox_and_recovers_same_message_id_on_return(self):
+        sim = reference_three_phone_topology()
+        sim.detach_path("r4x", "r4x-router2")
+        sim.attach_path("r4x", Path(
+            "r4x-router1", "192.168.1.42", "192.168.1.0/24", "router1"))
+
+        self.assertFalse(sim.send("note8", "r4x", "router-move-pending")[0])
+        self.assertIn("router-move-pending", sim.nodes["note8"].outbox)
+
+        sim.detach_path("r4x", "r4x-router1")
+        sim.attach_path("r4x", Path(
+            "r4x-router2", "192.168.1.42", "192.168.1.0/24", "router2"))
+        self.assertEqual(sim.recover_outbox("note8", "r4x"), 1)
+        self.assertIn("router-move-pending", sim.nodes["note8"].acked)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "router-move-pending"]), 1)
+        sim.assert_invariants()
+
     def test_multi_message_outbox_recovers_selectively_after_peer_path_outage(self):
         sim = reference_three_phone_topology()
         sim.ack_delay_ms = 10_000

@@ -63,3 +63,13 @@ GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结�
 - 本文件不是对本地 Windows/Linux、Docker、独立云主机性能的推断。
 - 不以 CI 总耗时代表手机网络性能或真机用户体验。
 - 不以历史 572 项 Python 测试通过数推断生产缺陷数。
+
+
+## 7. T6/T7 第二批：三节点专项仿真与逻辑资源成本样本（2026-11-30）
+
+- Run [46415969819](https://github.com/shua00/rebackmyphone3/actions/runs/46415969819)，commit `a1434af46b103367cfbec2a44e830905b7550010)，完整 Workflow `completed/success`，8/8 Job 成功。
+- 三节点专项：Linux Python 3.13.18，45/45 通过；默认报告 discovery 0.016786s、execution 0.008637s、total 0.025437s、process CPU 0.013797s。启用 tracemalloc 后 45/45 通过，total 0.045175s，Python traced heap peak 658,634 bytes。
+- 三节点专项：Windows Python 3.13.17，45/45 通过；默认报告 discovery 0.020876s、execution 0.007142s、total 0.028030s、process CPU 0.015625s。启用 tracemalloc 后 45/45 通过，total 0.077538s，Python traced heap peak 685,453 bytes。
+- Artifact `app-diagnostic-and-slim-apks`：797,822 bytes。
+- 该组样本使用同一提交、同一 45 项专项测试；Linux/Windows Runner、Python 补丁版本不同。tracemalloc 样本开销高于默认样本，不能与默认执行时间直接比较。
+- **证据边界：** process CPU 与 tracemalloc 仅是 GitHub Runner 上 Python 测试进程的测量；不是 Android App CPU/RSS/耗电，也不是实际 LAN 网络流量。模型资源计数另见三节点仿真说明。
