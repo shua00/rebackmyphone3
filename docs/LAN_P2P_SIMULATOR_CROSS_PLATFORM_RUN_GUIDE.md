@@ -2,7 +2,7 @@
 
 > 目标：在不依赖 Android Studio、Android 设备或真实局域网的前提下，独立运行 LAN P2P 三节点确定性仿真测试。  
 > 适用范围：`lan_p2p_three_node_simulator.py` 与 `tests/test_lan_p2p_three_node_simulator.py`。  
-> 状态：运行入口与命令约定已整理；Linux 完整 CI 有历史通过证据，Windows 本机完整仿真套件和 Docker 环境尚未实际执行验证。
+> 状态：GitHub Actions 的 Linux/Windows 三节点仿真矩阵已在 Push 与 PR 两条完整工作流中通过；用户本地 Windows/Linux、macOS 和 Docker 尚未实测。
 
 ## 1. 运行对象与边界
 
@@ -72,8 +72,8 @@ docker run --rm \
 
 | 环境 | 已有证据 | 当前结论 |
 |---|---|---|
-| GitHub Actions Linux | T1—T5 完整 Python 测试集合历史通过（572 tests）；提交 `d21e914` 的专用三节点仿真 Job 已通过 | <strong>三节点仿真矩阵已验证通过</strong>；完整工作流另行看 Run 状态 |
-| GitHub Actions Windows | Windows Socket Binding 专项测试通过；提交 `d21e914` 的专用三节点仿真 Job 已通过 | <strong>三节点仿真矩阵已验证通过</strong>；完整工作流另行看 Run 状态 |
+| GitHub Actions Linux | T1—T5 完整 Python 测试集合历史通过（572 tests）；提交 `d21e9142d6cb9614348673721baa0ce93273e8e8` 的专用三节点仿真 Job 在 Push/PR 两条 Run 均通过，完整 workflow 与 APK Build 也均成功 | <strong>矩阵及完整工作流均已验证通过</strong> |
+| GitHub Actions Windows | Windows Socket Binding 专项测试通过；提交 `d21e9142d6cb9614348673721baa0ce93273e8e8` 的专用三节点仿真 Job 在 Push/PR 两条 Run 均通过，完整 workflow 与 APK Build 也均成功 | <strong>矩阵及完整工作流均已验证通过</strong> |
 | 本地 Windows | 尚无本轮可核实的运行记录 | 待执行 |
 | 本地 Linux | 尚无本轮可核实的运行记录 | 待执行 |
 | macOS | 尚无本轮可核实的运行记录 | 未验证 |
