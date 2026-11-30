@@ -225,3 +225,8 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 修正 C07 fixture 选择器与 eventId 后，提交 `f4178320ec51a376347a410ec9f7dca59fbc84f8` 的 Push Run [46371180145](https://github.com/shua00/rebackmyphone3/actions/runs/46371180145) `completed/success`：完整 Python 回归、RDS-1 Linux/Windows 专项、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。Android Build 按 Push path gate 跳过。
 - 同 SHA PR Run [46371189478](https://github.com/shua00/rebackmyphone3/actions/runs/46371189478) 的 Python/跨平台任务均成功，Android Build 在本记录时仍 `in_progress`，待最终验收。
 - 此前因 C07 测试误选了 C10 fixture 而失败的 Run 属测试选择器/fixture 编号映射错误；已修正，不是生产代码缺陷。
+### C10 自动化验证结果
+
+- 包含 C07/C10 Python 模型、C10 Robolectric Adapter 测试、C07 SQLite/Robolectric 测试的代码提交 `f4178320ec51a376347a410ec9f7dca59fbc84f8`：Push Run [46371180145](https://github.com/shua00/rebackmyphone3/actions/runs/46371180145) 与 PR Run [46371189478](https://github.com/shua00/rebackmyphone3/actions/runs/46371189478) 均最终 `completed/success`。
+- PR Run 包含 Android Build，故新增包内 Probe 注入 seam、Adapter C10 测试、SQLite C07 测试均经过 `testDebugUnitTest` 编译/执行门禁；Push Run 的 Android Build 按 path gate 跳过。
+- 文档更新提交 `f648022ceea0976cace0d7efeedcea220fb20d87` 的 PR Run [46371356765](https://github.com/shua00/rebackmyphone3/actions/runs/46371356765) 在本记录时仍在执行；代码测试提交的 PR 已成功，不受后续纯文档 Run 状态影响。
