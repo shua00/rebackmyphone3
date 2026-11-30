@@ -126,5 +126,14 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         self.assertEqual("RECEIVE_DUPLICATE", result["outcomes"]["5"])
         self.assertEqual(1, result["uniqueInboxEventCount"])
 
+    def test_report_saved_but_mark_completed_failure_leaves_partial_success(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C10"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual(1, result["uniqueHistoryRunCount"])
+        self.assertEqual(1, result["historySaveAttempts"])
+        self.assertEqual("CANCELLED", result["consent"]["task-c10"])
+        self.assertEqual("COMPLETION_REJECTED", result["outcomes"]["8"])
+
 if __name__ == "__main__":
     unittest.main()
