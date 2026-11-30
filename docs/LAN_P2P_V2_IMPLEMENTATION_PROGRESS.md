@@ -1692,7 +1692,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Python 堆峰值样本：Linux 632,296 bytes；Windows 658,827 bytes。Push/PR 样本在相同平台 Runner 上一致。该指标仅是 tracemalloc 跟踪的 Python 堆，不是 RSS 或系统总内存。
 - 内存跟踪运行耗时高于默认运行，确认采样会带来扰动；因此默认计时步骤保持关闭，CI 只用独立步骤验证可选路径。
 - 短测试的 Windows CPU 时间字段存在 0.0 读数，已记录为计时分辨率限制，不解释为零 CPU 消耗。
-- 截至本次检查，两条完整 Workflow 的 APK Build Job 仍在运行；完整 Workflow 最终状态待补。
+- 当时检查时两条完整 Workflow 的 APK Build Job 尚在运行；后续已在“跨平台仿真与可选资源采样完整 CI 最终验收”一节补记两条 Run 的最终 success，不再将中间状态视为当前状态。
 
 
 ## 2026-11-30：跨平台仿真与可选资源采样完整 CI 最终验收
@@ -1712,3 +1712,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 决定暂不为该短测试引入 RSS 采样，不扩展专用矩阵依赖，也不把 `tracemalloc` Python 堆峰值描述为 RSS。
 - 重新评估条件：未来出现更长时间、更高内存负载或多阶段仿真，且 RSS 峰值确实影响工程判断时，再设计独立采样步骤，并先通过空载/采样对照量化扰动。
 - 该决策已同步写入 `docs/LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md`。本轮仅文档更新，无生产代码、模型或 workflow 变更；真机验收继续暂停。
+
+
+## 2026-11-30：Rescue2 诊断任务链路仿真可行性审查
+
+- 按“第二个业务模块试点”方向，对当前分支 Rescue2 诊断任务链路做只读源码与测试审查，审查基线 `933271050f61948ce47ae00bc11ec29574f2564c`。
+- 结论：适合开展有边界的小规模仿真试点，建议范围为任务生命周期、设备同意、Probe 执行/超时/取消、报告持久化和批次 at-least-once 投递；不代表恢复远程诊断产品开发。
+- 现有可复用组件包括 `DiagnosticTaskEnvelope/Verifier/ReplayStore/ConsentStore`、`DiagnosticExecutor/TaskRunAdapter/RunRecorder`、`DiagnosticBatchCoordinator/LocalStore`；Python 已有任务/批次协议模型和测试。
+- 当前封存约束继续有效：`docs/RESCUE2_DIAGNOSTICS_ARCHIVE.md` 明确 Transport 仍为抽象接口，完整远程任务下发、设备接收、授权执行和报告回传链路未完成。旧版 `pull_logs_multi()` 必须完整保留，不与新诊断链路耦合。
+- 记录了待验证风险线索：执行适配器缺少执行前原子 claim；Replay 消费与 Consent 注册之间存在失败窗口；Store 跨实例同步边界；Probe 超时后忽略中断的工作线程可能残留；批次发送成功后标记 delivered 前崩溃会触发重复发送；LocalStore 清理时钟未注入。以上均是风险线索，不计为已确认生产缺陷。
+- 最新可核实完整 CI：提交 `3338da5da01c0a1f3330d85f7c3374d75918f353` 的 Push Run `46360121483` 和 PR Run `46360127794` 均成功；Build Job 执行 `testDebugUnitTest assembleDebug` 与 slim Release 构建并成功。CI 不代表 DPAPI、真实设备 Probe、Transport 或远程端到端验收。
+- 新增审查文档 `docs/RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md`，并已更新 `docs/README.md` 索引。
+- 下一步为 RDS-0：审计真实调用入口，先通过确定性测试确认并发执行与 Replay/Consent 失败窗口，再冻结状态机和事件契约；模型尚未开始实施。本轮未修改生产代码、测试或 CI，未启动真机验收。
