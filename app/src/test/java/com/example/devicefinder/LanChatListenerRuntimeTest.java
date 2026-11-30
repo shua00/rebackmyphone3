@@ -4,6 +4,13 @@ import org.junit.Test;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.util.List;
+import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.Assert.*;
 
 public class LanChatListenerRuntimeTest {
@@ -710,6 +717,82 @@ public class LanChatListenerRuntimeTest {
         } finally {
             secondarySocket.close();
             primarySocket.close();
+        }
+    }
+
+
+    @Test public void serviceDestroyWinsQueuedSecondaryToPrimaryHandoff() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("destroy-handoff");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        String fingerprint = "destroy-handoff-path";
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanDispatchGate gate = new LanDispatchGate("destroy-handoff");
+        LanPathResourceOwner secondaryOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance secondary = new LanChatListenerInstance(
+                fingerprint, version, secondaryOwner);
+        DatagramSocket secondarySocket = socket();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch destroyEntered = new CountDownLatch(1);
+        CountDownLatch releaseDestroy = new CountDownLatch(1);
+        AtomicBoolean primaryPublished = new AtomicBoolean(false);
+        try {
+            assertTrue(runtime.installInstance(secondary));
+            assertTrue(secondary.attachSocket(secondarySocket));
+            LanChatListenerRuntime.Lease secondaryLease =
+                    runtime.register(fingerprint, secondarySocket, version, secondaryOwner);
+
+            Future<?> destroy = pool.submit(() -> gate.closeService(() -> {
+                secondary.requestStop(); // revokes the shared resource owner first
+                runtime.remove(secondaryLease);
+                secondarySocket.close();
+                runtime.removeInstance(secondary);
+                destroyEntered.countDown();
+                try {
+                    assertTrue(releaseDestroy.await(2, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+            }));
+            assertTrue(destroyEntered.await(2, TimeUnit.SECONDS));
+
+            // A promotion already queued behind Service Destroy must not publish a new
+            // primary reservation, attach a socket, or start a worker after teardown wins.
+            Future<Boolean> promotion = pool.submit(() -> gate.withPathWrites(
+                    Collections.singletonList(path.identity()), () -> {
+                        LanPathResourceOwner primaryOwner =
+                                new LanPathResourceOwner(version, lifecycle);
+                        LanChatListenerInstance primary = new LanChatListenerInstance(
+                                fingerprint, version, primaryOwner);
+                        DatagramSocket primarySocket = socket();
+                        try {
+                            if (!runtime.installInstance(primary)) return;
+                            if (!primary.attachSocket(primarySocket)) return;
+                            runtime.register(fingerprint, primarySocket, version, primaryOwner);
+                            primaryPublished.set(true);
+                        } finally {
+                            if (!primaryPublished.get()) primarySocket.close();
+                        }
+                    }));
+            releaseDestroy.countDown();
+            destroy.get(2, TimeUnit.SECONDS);
+            assertFalse(promotion.get(2, TimeUnit.SECONDS));
+            assertFalse(primaryPublished.get());
+            assertTrue(gate.isServiceClosed());
+            assertFalse(secondary.attachThread(new Thread()));
+            assertEquals(0, runtime.listenerCount());
+            assertEquals(0, runtime.instanceCount());
+            assertEquals(0, registry.listenerCount());
+        } finally {
+            releaseDestroy.countDown();
+            secondarySocket.close();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS));
         }
     }
 
