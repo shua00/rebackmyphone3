@@ -931,5 +931,66 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
 
+    def test_multi_message_outbox_recovers_selectively_after_peer_path_outage(self):
+        sim = reference_three_phone_topology()
+        sim.ack_delay_ms = 10_000
+
+        # Two independent messages target ZTE; a third targets R4X. All three
+        # are durably delivered and have ACKs in flight on distinct paths.
+        self.assertTrue(sim.send("note8", "zte", "outage-zte-1")[0])
+        self.assertTrue(sim.send("note8", "zte", "outage-zte-2")[0])
+        self.assertTrue(sim.send("note8", "r4x", "outage-r4x-1")[0])
+        sender = sim.nodes["note8"]
+        self.assertEqual(sender.outbox, {
+            "outage-zte-1", "outage-zte-2", "outage-r4x-1"})
+        self.assertEqual(len(sim.pending_acks), 3)
+        self.assertEqual(len(sim.nodes["zte"].durable_messages), 2)
+        self.assertEqual(len(sim.nodes["r4x"].durable_messages), 1)
+
+        # ZTE's STA path disappears. Only the two ACKs bound to that exact
+        # endpoint are dropped; the unrelated R4X ACK remains in flight.
+        sim.detach_path("zte", "zte-sta")
+        self.assertEqual(len(sim.pending_acks), 1)
+        self.assertEqual(sim.pending_acks[0][3], "outage-r4x-1")
+        self.assertIn("outage-zte-1", sender.outbox)
+        self.assertIn("outage-zte-2", sender.outbox)
+        self.assertIn("outage-r4x-1", sender.outbox)
+        sim.assert_invariants()
+
+        # The unaffected recipient completes independently during the outage.
+        sim.advance_time(10_000)
+        self.assertIn("outage-r4x-1", sender.acked)
+        self.assertNotIn("outage-r4x-1", sender.outbox)
+        self.assertNotIn("outage-zte-1", sender.acked)
+        self.assertNotIn("outage-zte-2", sender.acked)
+        self.assertEqual(len(sim.nodes["zte"].durable_messages), 2)
+
+        # Restore ZTE with the same path identity and recover only its pending
+        # messages. The receiver deduplicates both retransmissions and ACKs
+        # each original message ID; the unrelated R4X delivery is not repeated.
+        sim.attach_path("zte", Path(
+            "zte-sta", "192.168.1.8", "192.168.1.0/24", "router2"))
+        sim.ack_delay_ms = 0
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 2)
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 0)
+        for message_id in ("outage-zte-1", "outage-zte-2", "outage-r4x-1"):
+            self.assertIn(message_id, sender.acked)
+            self.assertNotIn(message_id, sender.outbox)
+        for message_id in ("outage-zte-1", "outage-zte-2"):
+            self.assertIn(message_id, sim.nodes["zte"].duplicate_deliveries)
+            self.assertEqual(
+                len([event for event in sim.events
+                     if event["event"] == "message.persisted"
+                     and event["id"] == message_id]), 1)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "outage-r4x-1"]), 1)
+        self.assertEqual(len(sim.nodes["zte"].durable_messages), 2)
+        self.assertEqual(len(sim.nodes["r4x"].durable_messages), 1)
+        self.assertFalse(sim.pending_acks)
+        sim.assert_invariants()
+
+
 if __name__ == "__main__":
     unittest.main()
