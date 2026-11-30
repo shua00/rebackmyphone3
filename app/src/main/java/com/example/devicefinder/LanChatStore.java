@@ -1105,14 +1105,13 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     "AND o.state NOT IN ('delivered','expired','waiting_peers') " +
                     "UNION ALL " +
                     "SELECT o.last_event_retry_at_ms + ? AS eligible_at_ms FROM lan_outbox o " +
-                    "WHERE o.retry_attempt_count>=? AND o.last_event_retry_at_ms>? " +
+                    "WHERE o.last_event_retry_at_ms>? " +
                     "AND o.state NOT IN ('delivered','expired','waiting_peers','discovery_pending') " +
                     "AND NOT EXISTS (SELECT 1 FROM lan_outbox_targets t WHERE t.message_id=o.message_id)" +
                     ")",
                     new String[]{String.valueOf(RETRY_RECOVERY_EVENT_COOLDOWN_MS),
                             String.valueOf(now - RETRY_RECOVERY_EVENT_COOLDOWN_MS),
                             String.valueOf(RETRY_RECOVERY_EVENT_COOLDOWN_MS),
-                            String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
                             String.valueOf(now - RETRY_RECOVERY_EVENT_COOLDOWN_MS)});
             if (!c.moveToFirst() || c.isNull(0)) return Long.MAX_VALUE;
             return c.getLong(0);
