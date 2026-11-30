@@ -15,10 +15,10 @@
 
 ## 2. 统一运行命令
 
-所有平台优先使用同一条命令，避免为不同系统维护不同测试逻辑：
+所有平台优先使用同一报告入口，避免为不同系统维护不同测试逻辑。入口仅依赖 Python 标准库，先完成 unittest discovery，再执行测试，并输出稳定的 JSON 摘要：
 
 ```bash
-python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py
 ```
 
 如需执行整个 Python 测试集合（不只是仿真器）：
@@ -36,7 +36,7 @@ python -m unittest discover -s tests -v
 
 ```powershell
 python --version
-python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py
 ```
 
 如果当前环境使用 Python Launcher，也可先用 `py -3 --version` 确认版本，再将命令中的 `python` 替换为 `py -3`。
@@ -49,7 +49,7 @@ python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
 
 ```bash
 python3 --version
-python3 -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+python3 tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py
 ```
 
 当前 GitHub Actions 的 Linux Python Job 使用 `python3` 执行依赖安装、语法编译和完整 `unittest discover -s tests -v`。另新增独立矩阵 Job，在 `ubuntu-latest` 与 `windows-latest` 均使用 Python 3.13 执行同一三节点仿真文件和同一发现命令。T1—T5 历史 CI 报告过 572 项 Python 测试通过；新增矩阵 Job 的结果以对应提交 CI 为准。
@@ -63,7 +63,7 @@ docker run --rm \
   -v "$PWD:/workspace" \
   -w /workspace \
   python:3.13-slim \
-  python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+  python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py
 ```
 
 此命令只用于独立仿真测试；它不是仓库当前 CI 的等价镜像，也不验证 Docker 网络模式、真实接口绑定或容器资源限制。首次运行需要拉取镜像，因而依赖 Docker Hub 网络可达性。
@@ -93,7 +93,13 @@ docker run --rm \
 
 跨平台比较时固定 commit、测试集合、Python 版本和依赖；如环境无法完全一致，应明确标记差异。不要只记录“通过”，也不要把 Windows Socket Binding 专项通过写成 Windows 全量仿真通过。
 
-## 8. 下一步
+## 8. 统一测试报告
+
+跨平台 CI 使用 `tools/run_unittest_report.py`，报告入口本身为可复用的 Python 标准库工具。输出行以 `TEST_REPORT_JSON=` 开头，字段包括：发现数、实际运行数、通过/失败/错误/跳过数、预期失败与意外成功数、发现耗时、执行耗时、总耗时、Python 版本、平台标识和退出码。CI 日志保留 unittest 逐项结果及机器可读摘要，便于后续采集和比较。
+
+计时边界：`discovery_seconds` 包含测试发现/加载；`execution_seconds` 包含 unittest 执行；`total_seconds` 覆盖发现与执行及报告准备。它们是测试进程内墙钟时间，不是 CPU 时间，也不代表内存峰值、网络流量或整个 GitHub Workflow 耗时。
+
+## 9. 下一步
 
 1. 在 Linux 与 Windows 分别运行独立仿真命令，记录真实结果。
 2. 确认两端输出一致后，再将独立仿真任务拆为明确的 CI Job 或复用入口。
