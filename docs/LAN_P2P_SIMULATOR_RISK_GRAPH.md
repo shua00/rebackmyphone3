@@ -4,8 +4,8 @@
 > 分支：feature/lan-p2p-v2-only  
 > 文档性质：风险登记与证据导航，不是测试报告，也不是产品验收结论。  
 > 模型/测试基线：T1—T16 代码测试基线 0bd146ef0f676effe059c1874840952ef06d462d。  
-> 当前文档整理 HEAD：de9218b992157bbcd9d05eaa93e577f2265ff1eb（本次文档批次提交前）。  
-> 当前源码抽查：TrackingService.java Blob 51a731754c57e2af81af8400b17fa549ebed1ea3；LanChatStore.java Blob 1e042d78c55cda2ddd0a73a0bc86ac73c5dc7218。  
+> 当前源码审计 HEAD：1df38df4da389c2e7357b4ea55eb82f27d0a0dfb（R-03 可观测性批次）；本轮文档仅记录证据，不修改生产代码。  
+> 当前源码抽查：TrackingService.java Blob b1daa13b10c2909815dabde1804db62ec1fdb298；LanPeerChallengeAckPolicy.java Blob b6ff3a8e29cbd7e6cbeea5b5f032ab931c8bdab2；LanChatStore.java Blob 1e042d78c55cda2ddd0a73a0bc86ac73c5dc7218。  
 > 重要边界：本图谱把已有测试证据、源码审计、现场日志线索和未知项分开登记；风险被登记不代表已经复现、修复或验证。
 
 ## 1. 用途与判定规则
@@ -36,7 +36,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 |---|---|---|---|---|---|
 | R-01 | Primary Listener Lease 捕获失败后退避计数失效 | Socket 发布后、Ingress Context 捕获前 Lease 变 stale | 反复按首档间隔重建 Listener，资源与日志开销增加 | 已修复（L2） | 修复提交与 Android 单测/构建 CI 通过；L4/L5 仍未验证 |
 | R-02 | 多路径运行态与持久化 Peer 提示的职责边界 | 同一 Peer 在多个路径同时完成认证；Service 重建后旧路径身份失效 | 若把运行态认证状态持久化，可能错误复用旧 Lease/Generation；单行 Peer 提示只保留一个兼容候选 | 已澄清（非当前缺陷） | 多路径认证路由留在运行时 Registry；SQLite 单行仅作最新 Peer 级候选/单监听兼容提示，重启后必须重新挑战 |
-| R-03 | 发现方向成功不等于双向认证路由成立 | 收到 HELLO 并发出 ACK，但没有收到匹配挑战的 ACK 或未完成 Registry admission | 候选被误当作可用路由，消息仍不可双向发送 | 高 | 现场日志有线索；不能仅凭 HELLO RX/ACK TX 宣称认证成功 |
+| R-03 | 发现方向成功不等于双向认证路由成立 | 收到 HELLO 并发出 ACK，但没有收到匹配挑战的 ACK 或未完成 Registry admission | 候选被误当作可用路由，消息仍不可双向发送 | 高（协议不变量保留；现场待证） | 已补充 challenge 关联、拒绝原因和超时日志；策略单测及 CI 通过 L2；热点/VPN/多网卡现场仍未验证 |
 | R-04 | Outbox 恢复事件/探测频率可能在异常环境中放大 | 多个网络回调、ACK timeout、Peer 恢复和 Listener 重建交叠 | 重复调度、无效探测、CPU/日志/Socket 开销上升 | 中 | 单飞、合并、目标级预算等防护已存在；真实事件风暴与设备成本未测 |
 | R-05 | Inbox 已提交且缓存清理后 final ACK 丢失，completion probe 无法恢复 | final chat.ack 丢失后，发送端只重发最后一片；接收端原 partial session 已清理 | 发送端 Outbox 长期未确认，接收端重建无效 partial session | 已修复（L2） | 修复及 Android 生产协调层回归通过 Run 46476367356；L4/L5 仍未验证 |
 | R-06 | Secondary Listener Worker 异步退出边界未完全证明 | Socket close/interrupt 与 Worker finally、Service Destroy、资源重绑交错 | 旧 Worker 可能延迟退出或与新资源交错 | 中 | INCONCLUSIVE；现有测试未证明实际故障，也未证明 OEM 线程退出行为 |
@@ -68,10 +68,17 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 
 - 触发链：一端收到 peer.hello 并发出 peer.ack，但 ACK 未沿原挑战身份返回、nonce 不匹配或未通过 Registry admission。
 - 现场线索：2026-11-29 双端日志审查中，出现 HELLO RX/ACK TX，但未观察到对应的 ACK RX/route verified 完整闭环；该日志仅说明当次现场缺少成功证据，不能单独证明协议实现缺陷。
-- 已有防护：Peer Route 与 Path Identity/Socket/Lease/Generation 绑定；挑战 ACK 必须匹配 nonce/challenge 并经 Registry admission；未经准入的持久化 Peer 仅可作为挑战候选。
-- 缺口：需在统一日志/测试报告中关联 challenge ID、nonce 摘要、发送 Path Identity、接收 ACK Path Identity、Lease/Generation、admission 结果和拒绝原因。
-- 状态：OBSERVABILITY_GAP / FIELD_EVIDENCE_INCOMPLETE，不计作已确认生产缺陷。
-- 下一步：优先补充可审计的事件关联与定向回归；不把单向 HELLO/ACK 成功写成双向路由通过。
+- 已有安全防护（保持不变）：Peer Route 与 Path Identity/Socket/Lease/Generation 绑定；挑战 ACK 必须匹配 nonce/challenge 并经 Registry admission；未经准入的持久化 Peer 仅可作为挑战候选。
+- 本轮最小实现：
+  - 新增纯策略 `LanPeerChallengeAckPolicy`，生产 ACK 处理路径调用它分类现有准入条件；不改变 nonce、Peer、endpoint、Path/Lease/Generation 或 Registry admission 的授权规则。
+  - 对仍然 pending 的挑战，拒绝日志每 nonce 最多一条，包含短 challenge ID、reason、Peer/expected Peer、expected endpoint、Ingress Path 和 Generation。
+  - HELLO TX、挑战超时、route verified 记录相同短 challenge ID；超时记录区分“无响应”，拒绝日志区分“有响应但不接受”。未知/过期 nonce 不逐包记录，避免日志放大。
+  - Java 策略测试覆盖广播挑战、定向 Peer/endpoint 精确匹配、无效端口、空/本机 Peer、无效 ingress、缺失/过期挑战上下文及 stale ingress；Python 源码契约测试保护生产接线和拒绝原因集合。
+- 修改文件：`TrackingService.java`（Blob `b1daa13b10c2909815dabde1804db62ec1fdb298`）、`LanPeerChallengeAckPolicy.java`（Blob `b6ff3a8e29cbd7e6cbeea5b5f032ab931c8bdab2`）、`LanPeerChallengeAckPolicyTest.java`、`tests/test_lan_chat_ingress_ownership_contract.py`。
+- CI：Run [46512374585](https://github.com/shua00/rebackmyphone3/actions/runs/46512374585) 8/8 Jobs success，Android Build APK、变体标记和 Artifact 上传成功；随后 Run [46512453217](https://github.com/shua00/rebackmyphone3/actions/runs/46512453217) 在最新 HEAD 上通过 Python 源码契约检查。后一个 Run 的 Android Job 因只修改 Python 测试而按 path filter 跳过，不能单独作为 Android 证据；Android 证据来自前一个完整 Run。
+- 状态：IMPLEMENTED_L2_CI_PASSED / FIELD_EVIDENCE_INCOMPLETE；仍是可观测性风险，不计作已确认生产缺陷。
+- 剩余缺口：没有 L4 Android 平台网络证据或 L5 OEM 真机证据。CI 通过不证明现场热点、VPN 分流、STA/AP、双路由或客户端隔离问题已解决。
+- 下一步：在后续获准现场验收中，以 challenge ID 串联两端事件；若失败，先按 reason 分类并核对两端 Path/Lease/Generation，再决定是否需要生产逻辑修改。
 
 ### R-04 — Outbox 恢复调度与资源开销
 
