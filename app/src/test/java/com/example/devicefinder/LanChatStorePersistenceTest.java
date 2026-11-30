@@ -352,6 +352,65 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void onePeerRecoveryEventResetsOnlyThatPeersTargetsAcrossMultipleMessages() {
+        Map<String, InetSocketAddress> firstRoutes = new java.util.LinkedHashMap<>();
+        firstRoutes.put("android-returning-peer", new InetSocketAddress("192.0.2.111", 8888));
+        firstRoutes.put("android-unavailable-peer", new InetSocketAddress("192.0.2.112", 8888));
+        Map<String, InetSocketAddress> secondRoutes = new java.util.LinkedHashMap<>();
+        secondRoutes.put("android-returning-peer", new InetSocketAddress("192.0.2.113", 8888));
+        secondRoutes.put("android-unavailable-peer", new InetSocketAddress("192.0.2.114", 8888));
+
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "peer-event-message-1", "desktop-peer", "first body", 1234L, firstRoutes));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "peer-event-message-2", "desktop-peer", "second body", 1235L, secondRoutes));
+        assertTrue(store.acknowledge("peer-event-message-1", "android-returning-peer"));
+
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("UPDATE lan_outbox_targets SET attempt_count=?,last_recovery_at_ms=0",
+                new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS});
+        db.execSQL("UPDATE lan_outbox SET state='retry_paused' WHERE message_id IN (?,?)",
+                new Object[]{"peer-event-message-1", "peer-event-message-2"});
+
+        assertTrue(store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-returning-peer", 180_000L) >= 1);
+
+        for (String messageId : new String[]{"peer-event-message-1", "peer-event-message-2"}) {
+            for (LanChatStore.Target target : store.loadTargets(messageId)) {
+                if ("android-returning-peer".equals(target.peerId)) {
+                    if ("peer-event-message-1".equals(messageId)) {
+                        assertEquals("acked", target.status);
+                    } else {
+                        assertFalse("acked".equals(target.status));
+                        assertEquals(0, target.attemptCount);
+                    }
+                } else if ("android-unavailable-peer".equals(target.peerId)) {
+                    assertEquals(LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                            target.attemptCount);
+                    assertFalse("acked".equals(target.status));
+                }
+            }
+        }
+
+        // The recovered peer can reserve its second message, but cannot revive
+        // its already-ACKed first target or the still-offline recipient.
+        assertFalse(store.markAttempt("peer-event-message-1",
+                "android-returning-peer", "192.0.2.115:8888", ""));
+        assertTrue(store.markAttempt("peer-event-message-2",
+                "android-returning-peer", "192.0.2.116:8888", ""));
+        assertFalse(store.markAttempt("peer-event-message-2",
+                "android-unavailable-peer", "192.0.2.117:8888", ""));
+
+        assertEquals(0, store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-returning-peer", 180_001L));
+        for (LanChatStore.Target target : store.loadTargets("peer-event-message-1")) {
+            if ("android-returning-peer".equals(target.peerId)) {
+                assertEquals("acked", target.status);
+            }
+        }
+    }
+
+    @Test
     public void inboxCommitAndDisplayMarkerSurviveCloseAndReopen() {
         assertTrue(store.storeIncoming(
                 "android-main", "desktop-peer", "android-inbox-restart",
