@@ -19,6 +19,12 @@
 | 7 | [AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md](AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md) | T1—T5 仿真试点复盘、重要问答、归因方法、资源统计和跨环境部署实践 | 复用仿真经验、建设工程资产 |
 | 8 | [LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md](LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md) | T1—T5 后的真实设备验收步骤和证据要求 | **仅在明确授权启动真机验收后**使用 |
 
+## 1.1 项目级工程方法与讨论档案
+
+| 文档 | 作用与边界 |
+|---|---|
+| [PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md](PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md) | 项目级长期工程方法体系与讨论档案：保存工程原则、三条设计红线、风险图谱、模型校准、证据分级、缺陷闭环、渐进实施路线和可恢复的讨论原话/整理记录；适用于整个项目，不限于 LAN P2P。历史聊天未能完整逐字恢复的部分会明确标注为忠实整理，不冒充逐字稿。 |
+
 ## 2. 项目级架构与跨模块规范
 
 | 文档 | 作用与边界 |
