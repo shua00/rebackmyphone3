@@ -1239,3 +1239,20 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 完整 CI Run `46325905134`：`validate-python`、`validate-windows-socket-binding`、`detect-android-changes`、Android `Build APK`、`Label APK variants`、`Upload APK` 全部成功。
 - 本批自动化验收通过。模型仍只验证确定性路径/协议状态转换；Node 重启的持久状态由仿真存储容器承载，不代表 Android 真实进程崩溃、SQLite crash consistency 或真实 UDP 切网行为。
 - 下一步继续 T2 多目标 Outbox 故障隔离及 ACK 乱序/路径切换组合回归，随后执行 T2 全矩阵回归，再进入 T3。
+
+
+## 2026-11-30：T2 多目标 Outbox 重试预算隔离回归（等待 CI）
+
+### 本批目标与测试
+
+- 新增生产 SQLite/Robolectric 测试 `exhaustedTargetDoesNotBlockAnotherRecipientsRetryOrAck`。
+- 同一消息固定两个接收目标：第一个目标连续预留 8 次后，第 9 次必须拒绝；第二个目标仍应能独立预留发送尝试。
+- 第二个目标成功发送并 ACK 后，验证其状态为 `acked`，第一个目标仍未 ACK 且计数保持 8。
+- 验证消息整体保持 `pending`，不能因单个目标耗尽预算而错误转成全局 `retry_paused`；部分 ACK 汇总应为 1/2。
+- 本批只增加生产持久层回归测试，不修改 APK 生产代码或发送策略。
+
+### 代码提交与验收
+
+- 测试提交：`10a2066c`。
+- 当前等待最新分支 HEAD 完整 CI，重点检查 Robolectric/Android 单元测试编译与执行、APK 构建及制品上传。
+- CI 全绿前不宣布本批验收通过。
