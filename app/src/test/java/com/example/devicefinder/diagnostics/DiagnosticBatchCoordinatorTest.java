@@ -169,11 +169,17 @@ public class DiagnosticBatchCoordinatorTest {
         // Close/reopen the actual SQLite outbox, preserving only its committed database state.
         senderDb.close();
         final DiagnosticBatchLocalStore reopenedSenderDb = new DiagnosticBatchLocalStore(context);
+        assertEquals("receiver inbox must survive sender outbox reopen", event.eventId,
+                receiver.getReceivedReports(10).get(0).eventId);
         DiagnosticBatchCoordinator restartedProcess = new DiagnosticBatchCoordinator(
                 "batch-1", reopenedSenderDb, e -> {
                     sends[0]++;
-                    assertEquals(DiagnosticBatchCoordinator.ReceiveResult.Status.DUPLICATE,
-                            receiver.receive(e).status);
+                    assertEquals("retried envelope must retain eventId", event.eventId, e.eventId);
+                    assertEquals("retried envelope must retain batchId", event.batchId, e.batchId);
+                    DiagnosticBatchCoordinator.ReceiveResult result = receiver.receive(e);
+                    assertEquals("retry status=" + result.status + ", eventId=" + e.eventId
+                                    + ", inbox=" + receiver.getReceivedReports(10).size(),
+                            DiagnosticBatchCoordinator.ReceiveResult.Status.DUPLICATE, result.status);
                 }, (b, p) -> true, () -> 2000);
         assertEquals(1, restartedProcess.flush(10));
         assertEquals(2, sends[0]);
