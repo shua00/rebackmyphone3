@@ -13,8 +13,9 @@ from typing import Any
 
 FIXTURE_VERSION = 1
 EVENT_TYPES = frozenset({
-    "TASK_REGISTER", "CONSENT_APPROVE", "CONSENT_REJECT", "CONSENT_CANCEL",
-    "CONSENT_COMPLETE", "CLOCK_ADVANCE", "OUTBOX_ENQUEUE", "FLUSH_ONE",
+    "TASK_REGISTER", "REPLAY_CONSUME", "CONSENT_REGISTER", "CONSENT_APPROVE",
+    "CONSENT_REJECT", "CONSENT_CANCEL", "CONSENT_COMPLETE", "CLOCK_ADVANCE",
+    "OUTBOX_ENQUEUE", "FLUSH_ONE",
     "RECEIVE_DELIVERIES", "PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT",
 })
 
@@ -88,6 +89,8 @@ class Rescue2DiagnosticReferenceModel:
             raise ValueError("clock start must be positive")
         self.now_ms = clock_start_epoch_ms
         self.consent: dict[str, dict[str, Any]] = {}
+        self.replay: dict[str, int] = {}
+        self.outcomes: dict[str, str] = {}
         self.outbox: dict[str, bool] = {}
         self.transport_deliveries: list[str] = []
         self.inbox: set[str] = set()
@@ -104,6 +107,7 @@ class Rescue2DiagnosticReferenceModel:
     def apply(self, event: dict[str, Any]) -> None:
         kind = event["type"]
         self.now_ms = max(self.now_ms, self._clock_start + event["atMs"]) if hasattr(self, "_clock_start") else self.now_ms
+        outcome = "APPLIED"
         if kind == "CLOCK_ADVANCE":
             delta = event.get("deltaMs")
             if isinstance(delta, bool) or not isinstance(delta, int) or delta < 0:
@@ -116,6 +120,31 @@ class Rescue2DiagnosticReferenceModel:
             if expiry <= self.now_ms or task_id in self.consent:
                 raise ValueError("task cannot be registered")
             self.consent[task_id] = {"state": "PENDING", "expiresAtMs": expiry}
+        elif kind == "REPLAY_CONSUME":
+            task_id, nonce, expiry = event.get("taskId"), event.get("nonce"), event.get("expiresAtMs")
+            if not all(isinstance(x, str) and x for x in (task_id, nonce)) or not isinstance(expiry, int):
+                raise ValueError("REPLAY_CONSUME requires taskId, nonce and expiresAtMs")
+            self.replay = {key: value for key, value in self.replay.items() if value > self.now_ms}
+            task_key, nonce_key = "task:" + task_id, "nonce:" + nonce
+            if expiry <= self.now_ms:
+                outcome = "REPLAY_REJECTED_EXPIRED"
+            elif task_key in self.replay or nonce_key in self.replay:
+                outcome = "REPLAY_REJECTED"
+            else:
+                self.replay[task_key] = expiry
+                self.replay[nonce_key] = expiry
+                outcome = "REPLAY_CONSUMED"
+        elif kind == "CONSENT_REGISTER":
+            task_id, expiry = event.get("taskId"), event.get("expiresAtMs")
+            if not isinstance(task_id, str) or not task_id or not isinstance(expiry, int):
+                raise ValueError("CONSENT_REGISTER requires taskId and expiresAtMs")
+            if event.get("storageResult", "SUCCESS") == "FAILURE":
+                outcome = "CONSENT_STORE_FAILURE"
+            elif not event.get("replayProtected", True) or expiry <= self.now_ms or task_id in self.consent:
+                outcome = "CONSENT_REGISTER_REJECTED"
+            else:
+                self.consent[task_id] = {"state": "PENDING", "expiresAtMs": expiry}
+                outcome = "CONSENT_REGISTERED"
         elif kind in ("CONSENT_APPROVE", "CONSENT_REJECT", "CONSENT_CANCEL", "CONSENT_COMPLETE"):
             task_id = event.get("taskId")
             current = self.state(task_id)
@@ -148,8 +177,10 @@ class Rescue2DiagnosticReferenceModel:
             self.inbox.update(self.transport_deliveries)
         elif kind in ("PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT"):
             pass
+        self.outcomes[str(event["seq"])] = outcome
         self.trace.append({
             "seq": event["seq"], "type": kind, "atMs": event["atMs"],
+            "outcome": outcome,
             "pendingOutbox": self.pending_outbox_count,
             "transportSendCount": len(self.transport_deliveries),
             "uniqueInboxEventCount": len(self.inbox),
@@ -168,6 +199,9 @@ class Rescue2DiagnosticReferenceModel:
         return {
             "scenarioId": scenario["scenarioId"],
             "consent": {key: self.state(key) for key in sorted(self.consent)},
+            "replayTaskKeys": sorted(key for key in self.replay if key.startswith("task:")),
+            "replayNonceKeys": sorted(key for key in self.replay if key.startswith("nonce:")),
+            "outcomes": dict(sorted(self.outcomes.items())),
             "pendingOutboxCount": self.pending_outbox_count,
             "transportSendCount": len(self.transport_deliveries),
             "uniqueInboxEventCount": len(self.inbox),
