@@ -874,3 +874,55 @@ Runtime 的类注释明确把 Socket close 和 thread join 留给调用方。Sec
 若将来考虑 bounded join，必须先定义调用线程、是否持有 Gate/Runtime/rescueLock、端口释放顺序和最大等待预算；不能为了形式上出现 join 而引入锁内等待或拖慢 Service Destroy。
 
 R-06 当前状态：`INCONCLUSIVE / LIFECYCLE_GUARDS_PRESENT / WORKER_TERMINATION_EVIDENCE_MISSING`。本轮没有生产代码修改，没有新增 CI，也没有启动真机验收。
+
+
+---
+
+## 27. R-08 多目标投递、收件人生命周期与 ACK/dispatch 竞态审计（2026-12-01）
+
+### 27.1 目标级状态模型已经具备的能力
+
+本轮只读核对了 `LanChatStore`、`TrackingService` 和 Android `LanChatStorePersistenceTest`，确认生产持久化层以 `(message_id, peer_id)` 为目标主键，每个 Peer 独立维护 ACK、attempt budget、endpoint 证据和 fragment ACK bitmap。
+
+已有测试直接覆盖：
+- 固定目标在 Store close/reopen 后不变；离线 Peer 即使没有可用 endpoint 也保留为目标。
+- 一个目标的 8 次预算耗尽，不阻塞另一个目标继续 markAttempt 和 ACK。
+- Peer-scoped recovery 只重置指定 Peer 的 exhausted unacked target，保留其他 Peer 和已 ACK target。
+- Fragment ACK bitmap 以 Peer 为维度隔离，重复 ACK 幂等，重启后仍然存在。
+- Inbox 以 receiver scope、sender Peer 和 message ID 唯一；相同内容并发提交只保留一条 durable row，复用 message ID 但 body 不同则拒绝。
+
+这说明 T11—T16 不是只有 Python 模型中的目标隔离；Android SQLite/Robolectric 已覆盖多项生产 Store 不变量。它仍然不等于完整的多 Android 群聊端到端或真实设备证据。
+
+### 27.2 严格固定快照与空目标发现窗口之间的契约边界
+
+固定目标消息在 `enqueueWithRecipientSnapshot()` 的同一 SQLite 事务内写入 Outbox 和目标行；已有测试证明重启后新加入的 `lan_peers` 不会扩张该目标集合。
+
+但当消息创建时没有任何已知 Peer，代码采用另一种状态机：
+1. 消息保留 `discovery_pending`，deadline 尚未启动。
+2. 第一次实际发送时打开 10 秒发现窗口。
+3. 窗口内 `markPeerRouteRegistryAdmitted()` 通过 `addDiscoveryPeerToOpenMessages()` 将新验证 Peer 加入仍开放的消息。
+4. 普通 authenticated `chat.ack` 可在窗口内创建 ACKed target；长消息首轮 fragment ACK 可创建 message-scoped target（最多 64 个）。
+5. 窗口关闭后，迟到 Peer 不再加入，消息进入 `waiting_peers` 或按已有目标状态结算。
+
+T14—T16 和 Android Store 测试明确验证这套动态发现机制。它能处理首次广播时尚未建立任何 Peer 清单的情形，但不满足对所有消息一概而论的严格“发送时冻结目标集合”：route admission 可以在广播之后把一个新出现、尚未证明收到该消息的 Peer 加入旧消息，后续 Outbox retry 可能再向它单播。
+
+因此这不是一个可由代码审计单方面判定的缺陷，而是产品契约冲突：
+- **严格冻结方案**：消息首次实际发送时固定空/非空集合；之后任何 Peer route admission 都不能扩张旧消息。未知 Peer 只接收后续新消息。
+- **有界动态发现方案**：允许首次广播后的 10 秒将新验证成员纳入该条消息；这是现有实现与 T14—T16 测试表达的行为。
+
+如果项目最终要求“后加入成员不成为旧消息目标”，必须明确它也适用于创建时空目标的消息，并修订生产准入路径及模型测试；不能只保留当前固定目标快照测试就宣称全局满足。
+
+### 27.3 ACK 与 UDP dispatch 的窄竞态
+
+发送线程先调用 `markAttempt()`，SQLite 事务提交 attempt reservation 后再调用 UDP send。ACK 处理运行在独立执行路径，可能在两者之间把该 target 置为 ACKed；发送线程在 `markAttempt()` 返回成功后只重新检查 Path/Route，没有再读取目标 ACK 状态。
+
+该交错可能造成一个已经 ACK 的目标额外收到一个数据报。它不会让 Peer A 的 ACK 改写 Peer B 的 target；Inbox 的唯一键和幂等内容校验会抑制重复显示。当前没有针对这一窄交错的 TrackingService 生产编排级 barrier 测试，因此记录为有限冗余发送风险和测试缺口，而非已证实的消息可靠性缺陷。
+
+补证应使用可控 barrier：暂停在 `markAttempt()` commit 之后、UDP send 之前；让 ACK 线程先提交，再恢复发送线程；明确期望的发送语义并测量额外 datagram。不要仅靠压力循环碰运气。
+
+### 27.4 证据边界与下一步
+
+- 已达到：L2 Android SQLite/Robolectric 对固定目标持久化、独立 ACK/重试/恢复、发现窗口和 Inbox 幂等的证据。
+- 未达到：真实 Android 多设备群聊、显式成员离开/移除、跨网络分区、部分送达 UI 和 OEM 后台条件的 L4/L5 证据。
+- 当前分类：`L2_STORE_INVARIANTS_PRESENT / DISCOVERY_POLICY_CONFLICT / BOUNDED_REDUNDANT_SEND_RACE_TEST_GAP / DEVICE_UNVERIFIED`。
+- 下一步先确定空目标消息是否接受 10 秒动态发现；之后再决定生产修改或仅澄清文档。真机验收继续暂停。

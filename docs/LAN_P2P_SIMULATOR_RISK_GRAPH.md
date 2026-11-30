@@ -4,7 +4,7 @@
 > 分支：feature/lan-p2p-v2-only  
 > 文档性质：风险登记与证据导航，不是测试报告，也不是产品验收结论。  
 > 模型/测试基线：T1—T16 代码测试基线 0bd146ef0f676effe059c1874840952ef06d462d。  
-> 当前源码审计 HEAD：0c4da120dc774e931cdffa66ee67e118c5ae9f47（R-06 Secondary Worker 生命周期只读审计；后续提交仅更新文档）；本轮文档仅记录证据，不修改生产代码。  
+> 当前源码审计 HEAD：2a874df5ddc7324139c77d31b3f88841a89c097b（R-08 多目标投递只读审计；后续提交仅更新文档）；本轮文档仅记录证据，不修改生产代码。  
 > 当前源码抽查：TrackingService.java Blob b1daa13b10c2909815dabde1804db62ec1fdb298；LanPeerChallengeAckPolicy.java Blob b6ff3a8e29cbd7e6cbeea5b5f032ab931c8bdab2；LanChatStore.java Blob 1e042d78c55cda2ddd0a73a0bc86ac73c5dc7218。  
 > 重要边界：本图谱把已有测试证据、源码审计、现场日志线索和未知项分开登记；风险被登记不代表已经复现、修复或验证。
 
@@ -123,12 +123,16 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 状态：REAL_ENVIRONMENT_GAP。
 - 下一步：先用已保存的 ZTE/Note8/R4X 日志校准模型假设；真机矩阵仍需用户明确授权后执行。
 
-### R-08 — 群聊与多目标隔离
+### R-08 — 群聊与多目标隔离（只读审计完成，发现窗口语义需明确）
 
-- 已有证据：T11—T16 覆盖逐目标 ACK、目标快照、未知/迟到 Peer 准入、恢复和 Store 事务；Android SQLite/Robolectric 对应测试已建立。
-- 缺口：没有新的多 Android 群聊真机证据；成员变更、离线恢复和部分送达 UI 的端到端体验仍需独立验收。
-- 状态：LOGICALLY_COVERED / DEVICE_UNVERIFIED。
-- 下一步：未来进入群聊功能批次时，以发送时目标快照、每目标独立 ACK/重试/去重和局部故障隔离作为验收不变量。
+- 已有生产类证据：Android `LanChatStorePersistenceTest` 覆盖固定目标快照重启持久化、离线无 endpoint 目标保留、逐目标 ACK/8 次预算隔离、Peer-scoped recovery、发现窗口准入、分片 ACK 位图隔离与持久化、并发 Inbox 去重。T11—T16 模型/CI 证据按缺陷台账引用。
+- 固定目标结论：已知 Peer 在消息创建时由 SQLite 事务固定；后续 `lan_peers` 新增 Peer 不扩张既有快照。一个目标 ACK/预算/恢复不会清除或重置其他目标。
+- 语义分歧：空目标消息保留 `discovery_pending`，首次实际发送打开 10 秒窗口；窗口内 Peer route admission 会把新验证 Peer 加入仍开放消息，普通 ACK/首轮 fragment ACK 也可在窗口内创建 message-scoped target。这是 T14—T16 明确测试的设计行为，但与 T13“消息创建后收件人不可扩张”的严格表述存在边界冲突。尤其 route admission 触发的 target insert 不要求新 Peer 先证明收到该 message，因此可能在广播后把新出现的 Peer 加入旧消息。
+- 分类：`DESIGN_CONTRACT_CONFLICT / NOT_YET_CLASSIFIED_AS_PRODUCTION_DEFECT`。若严格 send-time freeze 适用于空目标消息，需先修订模型和最小反例，再决定生产改动；若接受 10 秒动态发现，需把它写成显式产品例外。不得把固定目标测试通过推广成“所有消息都冻结”。
+- 额外观察：`markAttempt()` 提交 attempt reservation 后到实际 UDP send 前，ACK 线程可能先将该目标置为 ACKed；发送线程没有再读一次目标状态，因此存在极窄的冗余数据报竞态。Inbox 幂等可避免重复显示，但缺少生产编排级 barrier 测试。分类 `BOUNDED_REDUNDANT_SEND_RACE / TEST_GAP`，未证实为消息丢失或跨目标污染。
+- 缺口：多 Android 群聊真机证据、成员显式离开/移除语义、真实网络分区与部分送达 UI 端到端验收仍缺失；不能以 SQLite/Robolectric 结果替代 L4/L5。
+- 状态：`L2_STORE_INVARIANTS_PRESENT / DISCOVERY_POLICY_CONFLICT / DEVICE_UNVERIFIED`。
+- 下一步：先确认空目标消息是否允许首次广播后的 10 秒动态成员发现；若要求严格冻结，优先修订准入规则，使旧消息的 target admission 必须绑定发送时快照或该消息的实际收件证据。另以 barrier 测试补证 ACK/dispatch 竞态。真机验收继续等待用户授权。
 
 ### R-09 — 真实设备资源基线
 
@@ -146,7 +150,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 5. R-04 连续失败恢复唤醒已完成 L2 修复；更广泛的事件风暴与真实设备资源基线仍待后续现场证据。
 6. R-06 保留 INCONCLUSIVE，等待可复现证据。
 7. R-07、R-09 等待明确授权的真实环境验证；真机验收当前暂停。
-8. R-08 在群聊产品功能进入实施批次时使用，不为提前覆盖而构造大量无业务价值的组合。
+8. R-08 已确认目标级 Store 不变量有 L2 证据；先解决空目标 10 秒动态发现与严格 send-time freeze 的产品契约边界，再决定是否进入生产修复或仅文档澄清。
 
 ## 6. 与其他文档的关系
 

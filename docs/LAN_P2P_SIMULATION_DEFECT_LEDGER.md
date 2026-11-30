@@ -360,3 +360,62 @@
   - 中间 Run [46515256125](https://github.com/shua00/rebackmyphone3/actions/runs/46515256125) 的失败来自旧 Python 源码契约仍要求固定 delay 直接传给 Handler；属于测试契约过时，不是 Java 生产代码失败。随后 Python 契约更新 Run [46515414902](https://github.com/shua00/rebackmyphone3/actions/runs/46515414902) 成功，但该 Python-only Run 的 Android job 按路径过滤跳过；Android 生产代码的完整验证以最终 Run [46515546603](https://github.com/shua00/rebackmyphone3/actions/runs/46515546603) 为准。
 - 证据边界：达到 L2（真实 Java RetryPolicy、TrackingService 生产接线、Android 单测和 APK 构建）；同一 CI 另有 L1/L3 相关模型与主机 Socket 检查。尚无 L4 Android 平台网络或 L5 OEM 设备资源测量。
 - 结论：连续失败的固定 500ms 恢复唤醒风险已修复并通过完整必要 CI。此结论不等于所有 Outbox 调度事件风暴、真实设备 CPU/电量成本或现场网络异常均已校准；这些仍按 R-04 的剩余范围观察。
+
+
+## 17. R-08 多目标投递与收件人生命周期只读审计（2026-12-01）
+
+- 审计基线：`2a874df5ddc7324139c77d31b3f88841a89c097b`。
+- 范围：Android `LanChatStore`、`TrackingService` 的 Outbox 发送/ACK/恢复链、`LanChatStorePersistenceTest`，以及 T11—T16 模型/测试历史。
+- 本轮无生产代码、测试代码修改；未发现可直接定性为新 `PRODUCTION_DEFECT` 的目标级 ACK 串扰或重试预算共享缺陷。
+
+### 已由 Android 生产类测试覆盖的关键不变量
+
+1. 固定收件人消息在一个 SQLite 事务中持久化 Outbox 与 `(message_id, peer_id)` 目标行；重启后快照不随 `lan_peers` 新增项扩张。
+2. 已知离线 Peer 即使没有当前 endpoint 也保留为独立目标，重启后仍可恢复。
+3. 每个目标独立保存 status、attempt_count、last_attempt/last_sent endpoint、fragment ACK bitmap；`markAttempt`、`acknowledge` 和 peer-scoped recovery 均按 message+peer 操作。
+4. 一个目标耗尽 8 次自动发送预算，不阻塞同一消息中另一个目标继续尝试和 ACK。
+5. Peer 恢复事件只重置该 Peer 未 ACK 的目标；其他 Peer 和已 ACK 目标不被重置。
+6. 分片 ACK bitmap 按 Peer 隔离、重复 ACK 幂等，并在 Store close/reopen 后保留。
+7. Inbox 使用 receiver scope + sender Peer + message ID 唯一身份；相同 payload 的并发重复提交只形成一条 durable row，复用 ID 但 body 不同则拒绝。
+
+相关 Android 测试包括：
+- `knownOfflinePeersWithoutCurrentRoutesAreFrozenAndNeverExpandedAfterRestart`
+- `fixedRecipientOutboxAndAckSurviveCloseAndReopen`
+- `exhaustedTargetDoesNotBlockAnotherRecipientsRetryOrAck`
+- `peerRecoveryResetsOnlyItsOwnExhaustedTargetInMultiRecipientMessage`
+- `ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline`
+- `broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable`
+- `broadcastFragmentAckAdmissionIsBoundedAndCannotReopenFrozenMessages`
+- `concurrentIdenticalInboxDeliveriesCommitExactlyOneDurableRow`
+
+T11—T16 既有 CI 证据仍按原台账引用；本轮只读审计没有新 CI，也不把历史 CI 等同于真机群聊验收。
+
+### 需要产品语义明确的发现窗口例外
+
+固定目标路径符合“消息创建时收件人集合固定”。但空目标路径不是同一契约：
+
+- `enqueueWithRecipientSnapshot()` 在没有已知 Peer 时保留 `discovery_pending`。
+- 首次实际发送调用 `beginOrReadDiscoveryWindow()`，打开 10 秒发现窗口。
+- 窗口内，`markPeerRouteRegistryAdmitted()` 会通过 `addDiscoveryPeerToOpenMessages()` 把新验证 Peer 加入所有仍开放的空目标消息。
+- 普通 authenticated `chat.ack` 可在窗口内为未知 Peer 建立 ACKed target；长消息首轮 fragment ACK 可建立 message-scoped target，最多 64 个。
+- 窗口到期后结算为固定状态；之后的新 Peer 不得加入。
+
+这套行为由 T14—T16 与 Android SQLite/Robolectric 测试明确保护，不是偶然的未测试分支。但它与 T13“消息创建后收件人不可扩张”的严格表述存在语义边界：空目标消息允许在首次发送后的 10 秒内动态扩张。尤其 `addDiscoveryPeerToOpenMessages()` 是由 Peer route admission 触发，不要求该 Peer 必须先证明自己收到这条具体消息；因此它可能把首次广播之后才出现的设备加入旧消息，并在后续 Outbox 重试时单播补送。
+
+审计分类：`DESIGN_CONTRACT_CONFLICT / NOT_YET_CLASSIFIED_AS_PRODUCTION_DEFECT`。若产品要求所有消息严格按发送时成员冻结，则空目标发现机制与该要求不一致，应先修订设计契约和最小反例，再决定是否修改生产代码；若产品接受“首次广播的 10 秒动态发现成员”，则应把它作为显式例外写入产品语义，而不能笼统宣称所有消息都严格冻结收件人。
+
+### 发送与 ACK 的窄竞态观察
+
+`markAttempt()` 在 SQLite 事务中检查目标未 ACK、预算和 backoff，并记录 attempt reservation；事务提交后，`TrackingService` 再进行最后一次 Path/Route 检查并调用 UDP send。独立 ACK 线程可能在 attempt 事务提交之后、UDP send 之前把目标状态改为 ACKed；发送线程不会在 datagram 前再次读取该目标状态，因此极窄窗口内可能多发一个冗余数据报。
+
+- 该窗口不会让一个 Peer 的 ACK 清除其他 Peer；Inbox 的 message identity 和幂等写入可抑制重复显示。
+- 当前未找到针对这一具体交错的 Android 生产编排测试。
+- 分类为 `BOUNDED_REDUNDANT_SEND_RACE / EVIDENCE_GAP`，不是已证实消息丢失或跨目标污染缺陷；后续若优先补证，应使用可控 barrier 在 markAttempt commit 与 UDP dispatch 之间注入 ACK，断言行为并量化额外发送。
+
+### R-08 当前结论
+
+- 目标级持久化、独立 ACK、独立重试预算、Peer-scoped recovery、Inbox 去重：`L2_STORE_INVARIANTS_PRESENT`。
+- 空目标发现窗口：`10s_DYNAMIC_ADMISSION_POLICY`，与严格 send-time freeze 存在契约歧义。
+- 窄 ACK/dispatch 竞态：`BOUNDED_REDUNDANT_SEND_RACE / TEST_GAP`。
+- 多 Android 群聊、成员离开/显式移除、真实网络分区和 UI 部分送达体验：仍无 L4/L5 验收证据。
+- 本轮不改生产代码，不增加测试数量，不启动真机验收。
