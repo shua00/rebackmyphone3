@@ -553,7 +553,9 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.allow_unicast("zte", "zte-ap", "r4x", "r4x-hotspot")
 
         # AP ACK is slower; STA ACK is faster and must remain unaffected.
-        sim.ack_delay_ms = 1_000
+        # Discovery itself advances logical time by 1,200ms per new route;
+        # keep the first ACK deadline beyond the second route's discovery.
+        sim.ack_delay_ms = 5_000
         self.assertTrue(sim.send("r4x", "zte", "ap-delayed-message")[0])
         sim.ack_delay_ms = 100
         self.assertTrue(sim.send("note8", "zte", "sta-fast-message")[0])
@@ -574,7 +576,7 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
             for event in sim.events))
 
         # The old AP ACK deadline cannot revive the retired packet.
-        sim.advance_time(900)
+        sim.advance_time(3_700)
         self.assertNotIn("ap-delayed-message", sim.nodes["r4x"].acked)
         self.assertIn("ap-delayed-message", sim.nodes["r4x"].outbox)
 
