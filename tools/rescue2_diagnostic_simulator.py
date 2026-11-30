@@ -1,0 +1,175 @@
+"""Deterministic, transport-free Rescue2 diagnostic reference model (RDS-1).
+
+This models only post-verification consent transitions and the local batch spool.
+It is not a network transport, cryptographic verifier, Android persistence adapter,
+or claim that the archived remote diagnostic workflow is connected.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+from pathlib import Path
+from typing import Any
+
+FIXTURE_VERSION = 1
+EVENT_TYPES = frozenset({
+    "TASK_REGISTER", "CONSENT_APPROVE", "CONSENT_REJECT", "CONSENT_CANCEL",
+    "CONSENT_COMPLETE", "CLOCK_ADVANCE", "OUTBOX_ENQUEUE", "FLUSH_ONE",
+    "RECEIVE_DELIVERIES", "PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT",
+})
+
+
+def validate_fixture(value: Any) -> dict[str, Any]:
+    """Validate the version-1 JSONL scenario envelope without executing it."""
+    required = {
+        "fixtureVersion", "scenarioId", "seed", "clockStartEpochMs",
+        "events", "expected", "tags",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ValueError("fixture fields do not match RDS fixture v1")
+    if value["fixtureVersion"] != FIXTURE_VERSION:
+        raise ValueError("unsupported fixture version")
+    if not isinstance(value["scenarioId"], str) or not value["scenarioId"]:
+        raise ValueError("scenarioId is required")
+    for field in ("seed", "clockStartEpochMs"):
+        if isinstance(value[field], bool) or not isinstance(value[field], int):
+            raise ValueError(f"{field} must be an integer")
+    if value["clockStartEpochMs"] <= 0:
+        raise ValueError("clockStartEpochMs must be positive")
+    if not isinstance(value["events"], list) or not value["events"]:
+        raise ValueError("events must be a non-empty list")
+    previous_seq = 0
+    previous_at = -1
+    for event in value["events"]:
+        if not isinstance(event, dict) or not {"seq", "atMs", "type"} <= set(event):
+            raise ValueError("event requires seq, atMs and type")
+        seq, at_ms = event["seq"], event["atMs"]
+        if isinstance(seq, bool) or not isinstance(seq, int) or seq != previous_seq + 1:
+            raise ValueError("event seq must be contiguous and start at 1")
+        if isinstance(at_ms, bool) or not isinstance(at_ms, int) or at_ms < previous_at:
+            raise ValueError("event atMs must be a non-decreasing integer")
+        if event["type"] not in EVENT_TYPES:
+            raise ValueError(f"unknown event type: {event['type']}")
+        previous_seq, previous_at = seq, at_ms
+    if not isinstance(value["expected"], dict):
+        raise ValueError("expected must be an object")
+    if not isinstance(value["tags"], list) or any(not isinstance(x, str) for x in value["tags"]):
+        raise ValueError("tags must be a list of strings")
+    return deepcopy(value)
+
+
+def load_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    scenarios = []
+    seen = set()
+    with Path(path).open("r", encoding="utf-8") as stream:
+        for line_no, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                scenario = validate_fixture(json.loads(line))
+            except (json.JSONDecodeError, ValueError) as exc:
+                raise ValueError(f"{path}:{line_no}: {exc}") from exc
+            if scenario["scenarioId"] in seen:
+                raise ValueError(f"{path}:{line_no}: duplicate scenarioId")
+            seen.add(scenario["scenarioId"])
+            scenarios.append(scenario)
+    return scenarios
+
+
+class Rescue2DiagnosticReferenceModel:
+    """Single-process, single-store current-behavior model for deterministic fixtures.
+
+    Signature verification and cross-instance races are intentionally outside this
+    first vertical slice. Durable fields survive simulated process restart.
+    """
+
+    def __init__(self, clock_start_epoch_ms: int):
+        if clock_start_epoch_ms <= 0:
+            raise ValueError("clock start must be positive")
+        self.now_ms = clock_start_epoch_ms
+        self.consent: dict[str, dict[str, Any]] = {}
+        self.outbox: dict[str, bool] = {}
+        self.transport_deliveries: list[str] = []
+        self.inbox: set[str] = set()
+        self.trace: list[dict[str, Any]] = []
+
+    def state(self, task_id: str) -> str | None:
+        row = self.consent.get(task_id)
+        if row is None:
+            return None
+        if row["state"] in ("PENDING", "APPROVED") and row["expiresAtMs"] <= self.now_ms:
+            return "EXPIRED"
+        return row["state"]
+
+    def apply(self, event: dict[str, Any]) -> None:
+        kind = event["type"]
+        self.now_ms = max(self.now_ms, self._clock_start + event["atMs"]) if hasattr(self, "_clock_start") else self.now_ms
+        if kind == "CLOCK_ADVANCE":
+            delta = event.get("deltaMs")
+            if isinstance(delta, bool) or not isinstance(delta, int) or delta < 0:
+                raise ValueError("CLOCK_ADVANCE requires non-negative deltaMs")
+            self.now_ms += delta
+        elif kind == "TASK_REGISTER":
+            task_id, expiry = event.get("taskId"), event.get("expiresAtMs")
+            if not isinstance(task_id, str) or not task_id or not isinstance(expiry, int):
+                raise ValueError("TASK_REGISTER requires taskId and expiresAtMs")
+            if expiry <= self.now_ms or task_id in self.consent:
+                raise ValueError("task cannot be registered")
+            self.consent[task_id] = {"state": "PENDING", "expiresAtMs": expiry}
+        elif kind in ("CONSENT_APPROVE", "CONSENT_REJECT", "CONSENT_CANCEL", "CONSENT_COMPLETE"):
+            task_id = event.get("taskId")
+            current = self.state(task_id)
+            transitions = {
+                "CONSENT_APPROVE": ("PENDING", "APPROVED"),
+                "CONSENT_REJECT": ("PENDING", "REJECTED"),
+                "CONSENT_CANCEL": (("PENDING", "APPROVED"), "CANCELLED"),
+                "CONSENT_COMPLETE": ("APPROVED", "COMPLETED"),
+            }
+            expected, target = transitions[kind]
+            allowed = current in expected if isinstance(expected, tuple) else current == expected
+            if not allowed:
+                raise ValueError(f"invalid transition {current} via {kind}")
+            self.consent[task_id]["state"] = target
+        elif kind == "OUTBOX_ENQUEUE":
+            event_id = event.get("eventId")
+            if not isinstance(event_id, str) or not event_id or event_id in self.outbox:
+                raise ValueError("invalid or duplicate eventId")
+            self.outbox[event_id] = False
+        elif kind == "FLUSH_ONE":
+            pending = next((key for key, delivered in self.outbox.items() if not delivered), None)
+            if pending is not None:
+                if event.get("sendResult", "SUCCESS") == "SUCCESS":
+                    self.transport_deliveries.append(pending)
+                    if not event.get("crashAfterSend", False):
+                        self.outbox[pending] = True
+                elif event.get("sendResult") != "FAILURE":
+                    raise ValueError("sendResult must be SUCCESS or FAILURE")
+        elif kind == "RECEIVE_DELIVERIES":
+            self.inbox.update(self.transport_deliveries)
+        elif kind in ("PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT"):
+            pass
+        self.trace.append({
+            "seq": event["seq"], "type": kind, "atMs": event["atMs"],
+            "pendingOutbox": self.pending_outbox_count,
+            "transportSendCount": len(self.transport_deliveries),
+            "uniqueInboxEventCount": len(self.inbox),
+        })
+
+    @property
+    def pending_outbox_count(self) -> int:
+        return sum(1 for delivered in self.outbox.values() if not delivered)
+
+    def run(self, scenario: dict[str, Any]) -> dict[str, Any]:
+        scenario = validate_fixture(scenario)
+        self._clock_start = scenario["clockStartEpochMs"]
+        self.now_ms = self._clock_start
+        for event in scenario["events"]:
+            self.apply(event)
+        return {
+            "scenarioId": scenario["scenarioId"],
+            "consent": {key: self.state(key) for key in sorted(self.consent)},
+            "pendingOutboxCount": self.pending_outbox_count,
+            "transportSendCount": len(self.transport_deliveries),
+            "uniqueInboxEventCount": len(self.inbox),
+            "trace": deepcopy(self.trace),
+        }
