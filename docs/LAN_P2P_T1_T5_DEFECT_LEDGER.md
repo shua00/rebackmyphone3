@@ -11,7 +11,7 @@
 |---|---:|---|
 | `PRODUCTION_DEFECT` | 2 | 两项恢复冷却截止时间查询缺陷均已修复，并有 SQLite/Robolectric 回归及 CI 证据 |
 | `MODEL_DEFECT` | 1 | ACK 在途事件路径身份建模缺口；已修正模型并补测试，详细提交/Case 证据待补 |
-| `TEST_DEFECT` | 4 | 测试时间线、候选缓存前置条件、Gate API 返回类型、受检异常处理/资源构造等问题；均不得计入生产缺陷 |
+| `TEST_DEFECT` | 5 | 原有四项测试问题，另加 T6 方向性广播矩阵未显式声明拒绝方向；均不得计入生产缺陷 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
 | `INCONCLUSIVE` | 1 | Secondary Worker 缺少显式 bounded join；当前证据不足以认定生产缺陷，保留观察 |
 
@@ -108,6 +108,18 @@
 - 回归验收：Run [46348339155](https://github.com/shua00/rebackmyphone3/actions/runs/46348339155) 全部成功；Python 572 tests、Windows Socket Binding、Android 变更检测、APK Build（含 `testDebugUnitTest` 与 `assembleDebug`）、变体标记及 Artifact 上传均通过。
 - 生产代码修改：无。
 
+### LAN-TST-005 — T6 方向性广播 ACL 测试未显式拒绝反向路径
+
+- 状态：FIXED（修正后 CI 待验收）
+- 主分类：`TEST_DEFECT`
+- 现象：新增的单向发现与热点主机测试只配置了允许方向，未对反向方向显式写入拒绝规则。
+- 根因：方向性 ACL API 对未配置的路径对保留旧的同广播域默认行为；测试把“未配置”误当成“拒绝”。
+- 处理：在单向发现用例中显式设置反向 allowed=false；热点用例改为对所有 Peer 方向建立完整允许/拒绝矩阵。
+- 生产代码修改：无；不属于模拟器生产缺陷或 Android 生产缺陷。
+- 发现证据：提交 `b18f31f8ba56fbfd898f5323ff5a32c46de1d81e` 的 CI Run `46414194601`，Linux/Windows 三节点仿真各有 2 项新增测试失败。
+- 修正提交与 CI：待补。
+- 结论：测试前置条件问题，修正后重新执行跨平台专项回归。
+
 ## 5. 环境故障
 
 ### LAN-ENV-001 — Maven Central HTTP 429 依赖限流
@@ -135,7 +147,7 @@
 ## 7. 本版统计口径与待补工作
 
 1. 当前明确登记的生产缺陷为 2 项，均有生产 SQLite/Robolectric 回归及对应 CI 验收证据。
-2. 模型缺陷 1 项、测试缺陷 4 项、环境故障 1 项、未决观察 1 项，分别统计，不计入生产缺陷数。
+2. 模型缺陷 1 项、测试缺陷 5 项、环境故障 1 项、未决观察 1 项，分别统计，不计入生产缺陷数。
 3. T1—T5 Python 仿真 572 tests 是测试通过数，不是缺陷数，也不是生产缺陷数。
 4. 后续应从 Git 提交、测试报告和 CI 日志补齐模型/测试条目的准确 Case ID、发现提交、修正提交和 Run；不得用当前 HEAD 的绿灯代替历史具体提交证据。
 5. 本版不提供“历史所有测试问题总数”或“各类缺陷占比”，因为现存资料不足以证明完整性。

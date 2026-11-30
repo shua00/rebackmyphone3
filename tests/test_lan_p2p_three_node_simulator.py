@@ -103,7 +103,8 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
                                   "10.0.0.0/24", "lan"))
         sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
         sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
-        sim.allow_broadcast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_broadcast("a", "a-wifi", "b", "b-wifi", True)
+        sim.allow_broadcast("b", "b-wifi", "a", "a-wifi", False)
 
         self.assertTrue(sim.send("a", "b", "broadcast-forward")[0])
         self.assertFalse(sim.send("b", "a", "broadcast-reverse")[0])
@@ -141,12 +142,18 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
             for target in paths:
                 if source != target:
                     sim.allow_unicast(source, paths[source], target, paths[target])
-        # The two clients can see the host and each other. The hotspot host
-        # cannot receive client discovery replies in this injected topology.
-        for source, target in (
-                ("note8", "zte"), ("r4x", "zte"),
-                ("note8", "r4x"), ("r4x", "note8")):
-            sim.allow_broadcast(source, paths[source], target, paths[target])
+        # Specify the complete directed visibility matrix. Unlisted ACL
+        # entries intentionally retain the legacy same-domain default.
+        allowed_broadcast = {
+            ("note8", "zte"), ("r4x", "zte"),
+            ("note8", "r4x"), ("r4x", "note8"),
+        }
+        for source in paths:
+            for target in paths:
+                if source != target:
+                    sim.allow_broadcast(
+                        source, paths[source], target, paths[target],
+                        (source, target) in allowed_broadcast)
 
         self.assertFalse(sim.send("zte", "note8", "hotspot-host-to-client")[0])
         self.assertTrue(sim.send("note8", "zte", "hotspot-client-to-host")[0])

@@ -429,6 +429,7 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 保留原有 broadcast_domain 规则作为默认广播可见性。
 - 新增精确的方向性广播可达矩阵 allow_broadcast(source, source_path, target, target_path, allowed)；只覆盖指定的源/目标 Peer 与 Path Identity，不把单向发现错误折叠为双向发现。
 - 方向性广播规则仍受两端路径 broadcast_enabled 和广播域相同约束；显式 ACL 不能跨越广播域伪造二层广播。
+- 对某个拓扑建立方向性 ACL 时，应对需要隔离的方向显式写入 allowed=false；未配置的方向继续使用旧的同广播域默认行为，避免把“未声明”误当成“拒绝”。
 - 单播可达性仍由独立的四元组 ACL 控制；广播发现成功不代表单播成功，反之亦然。
 
 ### 新增场景
