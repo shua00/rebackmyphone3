@@ -1212,4 +1212,75 @@ public class LanChatStorePersistenceTest {
         }
     }
 
+
+    @Test
+    public void eightFragmentFlightInterleavesAcksAndSelectivelyResendsOnlyMissingParts() throws Exception {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-flight-peer", new InetSocketAddress("192.0.2.48", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "eight-fragment-flight", "desktop-peer", "long body for selective repeat",
+                1234L, routes));
+        assertTrue(store.initializeTargetFragmentProgress(
+                "eight-fragment-flight", "android-flight-peer", 10));
+
+        LanChatTargetDispatchCoordinator coordinator =
+                new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
+                        new LanChatTargetDispatchCoordinator.TargetState() {
+                            @Override public boolean isTargetAcked(String messageId, String peerId) {
+                                return store.isTargetAcked(messageId, peerId);
+                            }
+                            @Override public boolean isTargetFragmentAcked(
+                                    String messageId, String peerId, int fragmentIndex) {
+                                return store.isTargetFragmentAcked(messageId, peerId, fragmentIndex);
+                            }
+                        });
+
+        java.util.concurrent.atomic.AtomicInteger firstFlight = new java.util.concurrent.atomic.AtomicInteger();
+        for (int i = 0; i < 8; i++) {
+            final int fragmentIndex = i;
+            assertTrue(coordinator.dispatchIfPending(
+                    "eight-fragment-flight", "android-flight-peer", fragmentIndex, false,
+                    () -> { firstFlight.incrementAndGet(); return true; }));
+            if (fragmentIndex == 2 || fragmentIndex == 7) {
+                assertTrue(coordinator.runExclusive(
+                        "eight-fragment-flight", "android-flight-peer",
+                        () -> store.acknowledgeTargetFragment(
+                                "eight-fragment-flight", "android-flight-peer", fragmentIndex)));
+            }
+        }
+        assertEquals(8, firstFlight.get());
+
+        java.util.concurrent.atomic.AtomicInteger selectiveRetry = new java.util.concurrent.atomic.AtomicInteger();
+        for (int i = 0; i < 8; i++) {
+            final int fragmentIndex = i;
+            boolean dispatched = coordinator.dispatchIfPending(
+                    "eight-fragment-flight", "android-flight-peer", fragmentIndex, false,
+                    () -> { selectiveRetry.incrementAndGet(); return true; });
+            assertEquals(fragmentIndex == 2 || fragmentIndex == 7, !dispatched);
+        }
+        assertEquals(6, selectiveRetry.get());
+
+        // Complete the bitmap: the completion probe is still allowed before final chat.ack.
+        for (int i = 0; i < 10; i++) {
+            final int fragmentIndex = i;
+            assertTrue(coordinator.runExclusive(
+                    "eight-fragment-flight", "android-flight-peer",
+                    () -> store.acknowledgeTargetFragment(
+                            "eight-fragment-flight", "android-flight-peer", fragmentIndex)));
+        }
+        java.util.concurrent.atomic.AtomicInteger probes = new java.util.concurrent.atomic.AtomicInteger();
+        assertTrue(coordinator.dispatchIfPending(
+                "eight-fragment-flight", "android-flight-peer", -1, true,
+                () -> { probes.incrementAndGet(); return true; }));
+        assertEquals(1, probes.get());
+
+        assertTrue(coordinator.runExclusive(
+                "eight-fragment-flight", "android-flight-peer",
+                () -> store.acknowledge("eight-fragment-flight", "android-flight-peer")));
+        assertFalse(coordinator.dispatchIfPending(
+                "eight-fragment-flight", "android-flight-peer", -1, true,
+                () -> { probes.incrementAndGet(); return true; }));
+        assertEquals(1, probes.get());
+    }
+
 }
