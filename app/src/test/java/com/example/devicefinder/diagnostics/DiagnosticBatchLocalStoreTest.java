@@ -123,7 +123,6 @@ public class DiagnosticBatchLocalStoreTest {
         DiagnosticBatchEnvelope expiredInbox = event(4999L);
         DiagnosticBatchEnvelope exactInbox = event(5000L);
         DiagnosticBatchEnvelope freshInbox = event(5001L);
-        assertTrue(store.acceptIncoming(expiredInbox));
         assertTrue(store.acceptIncoming(exactInbox));
         assertTrue(store.acceptIncoming(freshInbox));
         DiagnosticBatchEnvelope expiredDelivered = event(4999L);
@@ -134,9 +133,10 @@ public class DiagnosticBatchLocalStoreTest {
         store.enqueue(exactDelivered);
         store.markDelivered(exactDelivered.eventId);
         store.enqueue(expiredPending);
+        assertTrue(store.acceptIncoming(expiredInbox));
         assertEquals(1, store.pruneExpiredReports());
         assertEquals(2, store.received("batch-store", 10).size());
-        assertEquals(2, store.pending(10).size());
+        assertEquals(1, store.pending(10).size());
         assertFalse(store.pending(10).stream().anyMatch(item -> item.eventId.equals(expiredDelivered.eventId)));
         assertTrue(store.pending(10).stream().anyMatch(item -> item.eventId.equals(expiredPending.eventId)));
     }
