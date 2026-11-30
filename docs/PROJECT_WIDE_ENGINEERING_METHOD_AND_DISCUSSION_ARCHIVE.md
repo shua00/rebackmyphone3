@@ -926,3 +926,30 @@ T14—T16 和 Android Store 测试明确验证这套动态发现机制。它能�
 - 未达到：真实 Android 多设备群聊、显式成员离开/移除、跨网络分区、部分送达 UI 和 OEM 后台条件的 L4/L5 证据。
 - 当前分类：`L2_STORE_INVARIANTS_PRESENT / DISCOVERY_POLICY_CONFLICT / BOUNDED_REDUNDANT_SEND_RACE_TEST_GAP / DEVICE_UNVERIFIED`。
 - 下一步先确定空目标消息是否接受 10 秒动态发现；之后再决定生产修改或仅澄清文档。真机验收继续暂停。
+
+---
+
+## 28. R-08：将路由认证与消息收件人准入分离（2026-12-01）
+
+### 28.1 发现问题的方式
+
+多目标审计没有把“目标表里有 Peer”简单当成正确性，而是沿着 Peer Route Registry admission → SQLite `lan_peers` 更新 → Outbox target insert → retry dispatch 追踪了完整因果链。由此发现 `markPeerRouteRegistryAdmitted()` 同时调用 `addDiscoveryPeerToOpenMessages()`：一个只属于路由生命周期的事件，隐式改变了多条历史消息的收件人集合。
+
+### 28.2 采用的最小边界修正
+
+- 路由认证只回答“这个 Peer 的特定 endpoint/path/listener generation 是否已被当前 Registry 接纳”。
+- 消息收件人准入必须有 message-scoped 证据，不能由普通 Peer route admission 代替。
+- 删除 route admission 对所有开放 Outbox 的隐式 target fan-out；保留有界首次发现窗口，以及普通消息 ACK/首轮分片 ACK 的消息级接收证据。
+- 不改变 TrackingService 的 Socket、Lease、Executor 和 Ingress Context 资源所有权；不为抽象测试而拆散核心 Service。
+
+### 28.3 重要的未决边界
+
+空目标消息的发现窗口仍允许通过该消息自己的 authenticated ACK/fragment ACK 创建 target。若未来产品契约要求连首次广播后的 retry 才收到消息的 Peer 也绝不能成为旧消息目标，则必须引入首个广播 flight 与后续 retry 的可验证区分；不能只删除 ACK admission，否则可能损害首次发现和丢包恢复。这个更强语义应先建立最小反例，再评估协议字段、兼容性、状态持久化和资源成本。
+
+### 28.4 ACK 与发送之间的确定性竞态测试原则
+
+`markAttempt()` 的 SQLite commit 与 `DatagramSocket.send()` 之间存在一个窄窗口。正确补证应使用可控 barrier 固定该窗口、让 ACK 线程先提交，再恢复发送线程；同时观察真实生产 dispatch coordinator 的 datagram 次数。纯 Store 线程压力测试或手工模拟 callback 不足以证明 TrackingService 的实际编排。若未来修复，需要先比较目标锁、发送串行化或发送前状态门的锁范围与接收线程延迟，不应直接把数据库事务跨越 UDP send。
+
+### 28.5 证据纪律
+
+本轮提交 `5baecd3c4367eb48bf0977cfaba063a06359bcb8` 与 `b730b1c5b41fee25202d0855330772d3a8b34f31` 已提交生产实现与 Android 回归，但 GitHub connector 当前未返回关联 workflow run 或 commit checks；因此记录为 CI 待验证，而非通过。真机验收继续暂停。
