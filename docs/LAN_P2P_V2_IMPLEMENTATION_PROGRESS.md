@@ -1874,3 +1874,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 - C07 编号与 fixture 选择器修正后的提交 `f4178320ec51a376347a410ec9f7dca59fbc84f8`，Push Run `46371180145` 已 `completed/success`：完整 Python 回归、RDS-1 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 均成功；Android Build 按 Push path gate 跳过。
 - 同 SHA PR Run `46371189478` 的 Python/跨平台任务已成功，Android Build 尚在执行。此前错误选择 C10 fixture 的失败 Run 归类为 TEST_DEFECT，已由修正后的 Push 全量验证关闭。
+
+### Rescue2 RDS-1 C08 有效期边界补测
+
+- 新增 C08 JSONL fixture，验证任务有效期左闭右开：createdAt 前一毫秒拒绝、createdAt 接受、expiresAt-1 接受、expiresAt 拒绝。
+- Python 参考模型新增 `TASK_VERIFY` 事件；Android Robolectric verifier 测试使用真实签名路径覆盖四个边界。
+- 本轮仅增加测试与记录，不修改 Android 生产逻辑；待 CI 完成后补记具体 SHA/Run 证据。
+- C09 容量边界仍待实施；C11/C12 仍未开始。真机验收继续暂停，远程诊断继续封存。

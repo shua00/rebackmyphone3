@@ -32,6 +32,15 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
         self.assertEqual("EXPIRED", result["consent"]["task-01"])
 
+    def test_c08_task_verification_uses_left_closed_right_open_expiry(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C08"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual("TASK_VERIFY_REJECTED", result["outcomes"]["1"])
+        self.assertEqual("TASK_VERIFY_ACCEPTED", result["outcomes"]["2"])
+        self.assertEqual("TASK_VERIFY_ACCEPTED", result["outcomes"]["3"])
+        self.assertEqual("TASK_VERIFY_REJECTED", result["outcomes"]["4"])
+
     def test_replay_consumed_before_consent_store_failure_blocks_retry(self):
         scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
         scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C02"))

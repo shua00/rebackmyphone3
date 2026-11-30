@@ -33,6 +33,16 @@ public class DiagnosticTaskVerifierTest {
         signer.update(json.getBytes(StandardCharsets.UTF_8));
         byte[] signature = signer.sign();
 
+        assertTrue("createdAt is inclusive",
+                DiagnosticTaskVerifier.verify(json, signature, "phone-a",
+                        1800000000000L, store).accepted);
+        assertTrue("expiresAt-1 is inclusive",
+                DiagnosticTaskVerifier.verify(json, signature, "phone-a",
+                        1800000599999L, store).accepted);
+        assertEquals("TASK_EXPIRED", DiagnosticTaskVerifier.verify(json, signature,
+                "phone-a", 1799999999999L, store).errorCode);
+        assertEquals("TASK_EXPIRED", DiagnosticTaskVerifier.verify(json, signature,
+                "phone-a", 1800000600000L, store).errorCode);
         assertTrue(DiagnosticTaskVerifier.verify(json, signature, "phone-a",
                 1800000000100L, store).accepted);
         assertEquals("WRONG_TARGET", DiagnosticTaskVerifier.verify(json, signature,

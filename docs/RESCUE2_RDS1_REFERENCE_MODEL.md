@@ -230,3 +230,12 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 包含 C07/C10 Python 模型、C10 Robolectric Adapter 测试、C07 SQLite/Robolectric 测试的代码提交 `f4178320ec51a376347a410ec9f7dca59fbc84f8`：Push Run [46371180145](https://github.com/shua00/rebackmyphone3/actions/runs/46371180145) 与 PR Run [46371189478](https://github.com/shua00/rebackmyphone3/actions/runs/46371189478) 均最终 `completed/success`。
 - PR Run 包含 Android Build，故新增包内 Probe 注入 seam、Adapter C10 测试、SQLite C07 测试均经过 `testDebugUnitTest` 编译/执行门禁；Push Run 的 Android Build 按 path gate 跳过。
 - 文档更新提交 `f648022ceea0976cace0d7efeedcea220fb20d87` 的 PR Run [46371356765](https://github.com/shua00/rebackmyphone3/actions/runs/46371356765) 在本记录时仍在执行；代码测试提交的 PR 已成功，不受后续纯文档 Run 状态影响。
+
+## 14. RDS-C08 任务有效期边界（左闭右开）
+
+- RDS-0 契约要求验证 `now=createdAt`、`expiresAt-1`、`expiresAt`，并确认左闭右开语义。
+- Python 参考模型新增 `TASK_VERIFY` 事件，按 `createdAtMs <= now < expiresAtMs` 给出验证结果；fixture 同时覆盖 createdAt 前一毫秒、createdAt、expiresAt 前一毫秒、expiresAt。
+- 新增 fixture：`RDS-C08-task-expiry-left-closed-right-open`。预期顺序为 REJECTED、ACCEPTED、ACCEPTED、REJECTED。
+- Android Robolectric `DiagnosticTaskVerifierTest` 使用真实签名/信任验证路径补充 createdAt、expiresAt-1、createdAt-1、expiresAt 四个边界断言；没有修改生产验证逻辑。
+- 证据边界：Python fixture 是参考模型；Robolectric 测试验证 Android verifier 的有效期判定，不代表真实设备时钟漂移、签名密钥保护或远程任务链路通过。
+- 本轮未修改远程诊断封存状态、旧版 `pull_logs_multi()` 或真机验收状态。

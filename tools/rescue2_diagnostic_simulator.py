@@ -23,7 +23,7 @@ EVENT_TYPES = frozenset({
     "REPLAY_INSTANCE_READ", "REPLAY_INSTANCE_COMMIT",
     "CONSENT_INSTANCE_READ", "CONSENT_INSTANCE_COMMIT",
     "CONSENT_TRANSITION_READ", "CONSENT_TRANSITION_COMMIT",
-    "PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT",
+    "PROCESS_CRASH", "PROCESS_RESTART", "TASK_VERIFY", "SNAPSHOT",
 })
 
 
@@ -131,6 +131,14 @@ class Rescue2DiagnosticReferenceModel:
             if isinstance(delta, bool) or not isinstance(delta, int) or delta < 0:
                 raise ValueError("CLOCK_ADVANCE requires non-negative deltaMs")
             self.now_ms += delta
+        elif kind == "TASK_VERIFY":
+            task_id = event.get("taskId")
+            created, expiry = event.get("createdAtMs"), event.get("expiresAtMs")
+            if not isinstance(task_id, str) or not task_id or any(
+                    isinstance(x, bool) or not isinstance(x, int) for x in (created, expiry)):
+                raise ValueError("TASK_VERIFY requires taskId, createdAtMs and expiresAtMs")
+            outcome = ("TASK_VERIFY_ACCEPTED"
+                       if created <= self.now_ms < expiry else "TASK_VERIFY_REJECTED")
         elif kind == "TASK_REGISTER":
             task_id, expiry = event.get("taskId"), event.get("expiresAtMs")
             if not isinstance(task_id, str) or not task_id or not isinstance(expiry, int):
