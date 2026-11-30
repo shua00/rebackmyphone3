@@ -112,8 +112,10 @@ public class DiagnosticBatchCoordinatorTest {
         DiagnosticBatchCoordinator restartedProcess = new DiagnosticBatchCoordinator(
                 "batch-1", senderStore, e -> {
                     sends[0]++;
-                    assertEquals(DiagnosticBatchCoordinator.ReceiveResult.Status.DUPLICATE,
-                            receiver.receive(e).status);
+                    assertEquals("retry must retain the original eventId", event.eventId, e.eventId);
+                    DiagnosticBatchCoordinator.ReceiveResult retryResult = receiver.receive(e);
+                    assertEquals("receiver should deduplicate the already persisted eventId",
+                            DiagnosticBatchCoordinator.ReceiveResult.Status.DUPLICATE, retryResult.status);
                 }, (b, p) -> true, () -> 2000);
         assertEquals(1, restartedProcess.flush(10));
         assertEquals(2, sends[0]);
@@ -126,6 +128,7 @@ public class DiagnosticBatchCoordinatorTest {
     @Test public void sqliteOutboxSurvivesStoreReopenAndReceiverDeduplicatesRetry() {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         context.deleteDatabase("diagnostic_batch_spool.db");
+        context.deleteDatabase("diagnostic_batch_receiver_spool.db");
         final DiagnosticBatchLocalStore senderDb = new DiagnosticBatchLocalStore(context);
         final DiagnosticBatchLocalStore receiverDb =
                 new DiagnosticBatchLocalStore(context, "diagnostic_batch_receiver_spool.db");
@@ -159,7 +162,9 @@ public class DiagnosticBatchCoordinatorTest {
                 }, (b, p) -> true, () -> 2000);
         firstProcess.submit(event);
         assertEquals(1, senderDb.pending(10).size());
+        assertEquals(event.eventId, senderDb.pending(10).get(0).eventId);
         assertEquals(1, receiver.getReceivedReports(10).size());
+        assertEquals(event.eventId, receiver.getReceivedReports(10).get(0).eventId);
 
         // Close/reopen the actual SQLite outbox, preserving only its committed database state.
         senderDb.close();
