@@ -843,6 +843,59 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline() {
+        assertTrue(store.enqueue(
+                "android-ack-discovery-window", "desktop-peer", "ack discovery body", 1234L));
+
+        // A message ACK cannot invent a target before the first actual broadcast opens a window.
+        assertFalse(store.acknowledge("android-ack-discovery-window", "android-before-window"));
+        assertEquals(0, store.loadTargets("android-ack-discovery-window").size());
+
+        assertEquals(LanChatStore.DISCOVERY_WINDOW_STARTED,
+                store.beginOrReadDiscoveryWindow("android-ack-discovery-window"));
+        SQLiteDatabase db = store.getWritableDatabase();
+        Cursor beforeAck = db.rawQuery(
+                "SELECT delivery_deadline_ms FROM lan_outbox WHERE message_id=?",
+                new String[]{"android-ack-discovery-window"});
+        long deadline;
+        try {
+            assertTrue(beforeAck.moveToFirst());
+            deadline = beforeAck.getLong(0);
+            assertTrue(deadline > System.currentTimeMillis());
+        } finally {
+            beforeAck.close();
+        }
+
+        assertTrue(store.acknowledge("android-ack-discovery-window", "android-during-window"));
+        assertTrue(store.acknowledge("android-ack-discovery-window", "android-during-window"));
+        assertTrue(store.isDiscoveryPending("android-ack-discovery-window"));
+        assertFalse(store.allTargetsAcked("android-ack-discovery-window"));
+        List<LanChatStore.Target> targets = store.loadTargets("android-ack-discovery-window");
+        assertEquals(1, targets.size());
+        assertEquals("android-during-window", targets.get(0).peerId);
+        assertEquals("acked", targets.get(0).status);
+
+        Cursor afterAck = db.rawQuery(
+                "SELECT delivery_deadline_ms FROM lan_outbox WHERE message_id=?",
+                new String[]{"android-ack-discovery-window"});
+        try {
+            assertTrue(afterAck.moveToFirst());
+            assertEquals("ACK must not extend the first-discovery deadline",
+                    deadline, afterAck.getLong(0));
+        } finally {
+            afterAck.close();
+        }
+
+        // Expire the window: an ACK from a previously unseen peer may no longer create a target.
+        db.execSQL("UPDATE lan_outbox SET delivery_deadline_ms=1 WHERE message_id=?",
+                new Object[]{"android-ack-discovery-window"});
+        assertFalse(store.acknowledge("android-ack-discovery-window", "android-after-window"));
+        assertEquals(1, store.loadTargets("android-ack-discovery-window").size());
+        assertTrue(store.finalizeDiscoveryWindow("android-ack-discovery-window"));
+        assertTrue(store.allTargetsAcked("android-ack-discovery-window"));
+    }
+
+    @Test
     public void broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable() {
         assertTrue(store.enqueue(
                 "broadcast-fragment-ledger", "desktop-peer", "x".repeat(3000), 1234L));
