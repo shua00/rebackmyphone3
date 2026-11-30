@@ -29,6 +29,14 @@ final class LanChatRetryPolicy {
     static final long OUTBOX_RETRY_BACKOFF_BASE_MS = 10_000L;
     static final long OUTBOX_RETRY_MAX_DELAY_MS = 60_000L;
     static final long RECOVERY_FAILURE_RETRY_DELAY_MS = 500L;
+    static final long RECOVERY_FAILURE_RETRY_MAX_DELAY_MS = 60_000L;
+
+    /** Exponential delay for repeated scheduler/storage/executor recovery failures. */
+    static long recoveryFailureRetryDelayMs(int consecutiveFailures) {
+        int shift = Math.max(0, Math.min(7, consecutiveFailures - 1));
+        return Math.min(RECOVERY_FAILURE_RETRY_MAX_DELAY_MS,
+                RECOVERY_FAILURE_RETRY_DELAY_MS << shift);
+    }
     static final long UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 5_000L;
     static final int RETRY_BATCH_SIZE = 3;
     static final int MAX_RETRY_BATCHES_PER_WAKE = 3;

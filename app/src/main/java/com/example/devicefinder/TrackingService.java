@@ -379,6 +379,11 @@ public class TrackingService extends Service implements LocationListener {
     private final Object lanTransferListenerLock = new Object();
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Coalesce all transient Outbox/storage/executor failures into one delayed wake.
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryFailureWakeScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicInteger lanChatRetryFailureCount =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     // Coalesce a recovery event that arrives while a retry batch is already in flight.
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRecoveryEventPending =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -6672,15 +6677,18 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void scheduleLanChatRetryAfterFailure(final String taskName,
                                                    final boolean recoveryEvent) {
-        if (serviceDestroyed) return;
+        if (serviceDestroyed || !lanChatRetryFailureWakeScheduled.compareAndSet(false, true)) return;
+        int failures = lanChatRetryFailureCount.incrementAndGet();
+        long delayMs = LanChatRetryPolicy.recoveryFailureRetryDelayMs(failures);
         final Runnable retry = () -> {
+            lanChatRetryFailureWakeScheduled.set(false);
             if (!serviceDestroyed) {
                 retryPendingLanChatMessages(recoveryEvent || lanChatRecoveryEventPending.get());
             }
         };
-        if (!scheduleLanChatTask(taskName, retry,
-                LanChatRetryPolicy.RECOVERY_FAILURE_RETRY_DELAY_MS)) {
-            handler.postDelayed(retry, LanChatRetryPolicy.RECOVERY_FAILURE_RETRY_DELAY_MS);
+        if (!scheduleLanChatTask(taskName, retry, delayMs)
+                && !handler.postDelayed(retry, delayMs)) {
+            lanChatRetryFailureWakeScheduled.set(false);
         }
     }
 
@@ -6774,6 +6782,7 @@ public class TrackingService extends Service implements LocationListener {
         final boolean routeRefreshCaptured = lanChatRouteRefreshPending.getAndSet(false);
         try {
             lanChatSendExecutor.execute(() -> {
+                final int failureCountAtBatchStart = lanChatRetryFailureCount.get();
                 boolean retryBatchCompleted = false;
                 boolean recoveryEventCaptured = false;
                 java.util.Set<String> peerRecoveryEventsCaptured = new java.util.HashSet<>();
@@ -6899,6 +6908,11 @@ public class TrackingService extends Service implements LocationListener {
                 } finally {
                     if (routeRefreshCaptured && !retryBatchCompleted) {
                         lanChatRouteRefreshPending.set(true);
+                    }
+                    // Reset only if this batch completed without scheduling a newer failure.
+                    // compareAndSet avoids erasing a concurrent failure recorded by another callback.
+                    if (retryBatchCompleted) {
+                        lanChatRetryFailureCount.compareAndSet(failureCountAtBatchStart, 0);
                     }
                     lanChatRetryInFlight.set(false);
                     // Preserve events arriving during this batch. A failed batch must back off;
@@ -10915,6 +10929,8 @@ public class TrackingService extends Service implements LocationListener {
         // These peer-scoped events are process-local permissions, not durable message state.
         // The Outbox survives; a recreated service establishes fresh authenticated routes.
         lanChatPeerRecoveryEvents.clear();
+        lanChatRetryFailureWakeScheduled.set(false);
+        lanChatRetryFailureCount.set(0);
         synchronized (lanChatPeerRecoveryCooldownWakeAtMs) {
             lanChatPeerRecoveryCooldownWakeAtMs.clear();
         }
