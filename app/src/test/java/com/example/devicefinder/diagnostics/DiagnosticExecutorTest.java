@@ -7,6 +7,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 
@@ -72,6 +74,45 @@ public class DiagnosticExecutorTest {
         assertTrue(elapsed < 500L);
         assertFalse(run.isCompleteAndPassing());
     }
+    @Test public void timeoutReturnsBeforeProbeWorkerThatIgnoresInterruptExits() throws Exception {
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        CountDownLatch workerExited = new CountDownLatch(1);
+        DiagnosticExecutor.TestCase ignoringInterrupt = new DiagnosticExecutor.TestCase(
+                "ignores_interrupt", new DiagnosticExecutor.Probe() {
+            public boolean isSupported() { return true; }
+            public Map<String, Long> execute() {
+                workerStarted.countDown();
+                try {
+                    while (true) {
+                        try {
+                            releaseWorker.await();
+                            break;
+                        } catch (InterruptedException ignored) {
+                            // Deliberately model a Probe that does not cooperate with cancellation.
+                        }
+                    }
+                    return Collections.emptyMap();
+                } finally {
+                    workerExited.countDown();
+                }
+            }
+        }, 30L);
+        try {
+            DiagnosticRun run = DiagnosticExecutor.execute(metadata(),
+                    Collections.singletonList(ignoringInterrupt), 1, null, null);
+            assertEquals(DiagnosticRun.Status.TIMEOUT, run.cases.get(0).status);
+            assertTrue(workerStarted.await(1, TimeUnit.SECONDS));
+            assertEquals("caller returned while daemon Probe worker was still active",
+                    1L, workerExited.getCount());
+        } finally {
+            // Always release the deliberately non-cooperative worker, even on assertion failure.
+            releaseWorker.countDown();
+            assertTrue("Probe worker did not exit after release",
+                    workerExited.await(2, TimeUnit.SECONDS));
+        }
+    }
+
     @Test public void exceptionsBecomeStableCodesWithoutLeakingExceptionMessages() {
         DiagnosticExecutor.TestCase timeout = new DiagnosticExecutor.TestCase(
                 "socket", new DiagnosticExecutor.Probe() {
