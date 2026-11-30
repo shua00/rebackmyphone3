@@ -110,6 +110,29 @@
 - 证据边界：达到 L2（真实 Android 生产代码协调层、SQLite/Robolectric 回归和 Android CI 构建/测试）；同一 Run 还通过 L1/L3 相关模拟器与主机 Socket 检查，但这些不替代 Android 网络平台证据。尚无 L4/L5 设备证据。
 - 结论：真实生产缺陷已修复，并通过 L2 自动化回归与完整必要 CI；不得外推为所有 Android/OEM 网络环境均已验证。不得与模型缺陷或环境失败混计。
 
+
+## 2.2 R-03 认证挑战链可观测性审计（非生产缺陷）
+
+### LAN-OBS-R03-001 — Peer Challenge ACK 拒绝原因与事件关联不足
+
+- 状态：IMPLEMENTED_L2_CI_PASSED / FIELD_EVIDENCE_PENDING
+- 主分类：`OBSERVABILITY_GAP`，不计入 `PRODUCTION_DEFECT` 数量。
+- 风险关联：`LAN_P2P_SIMULATOR_RISK_GRAPH.md` 的 R-03。
+- 发现依据：2026-11-29 现场日志中有 HELLO RX / ACK TX，但未形成可审计的 ACK RX / route verified 完整闭环；该现象本身不证明认证协议存在缺陷。
+- 原有安全不变量保留：HELLO/ACK 方向性不能代替挑战响应；ACK 必须关联当前 nonce、挑战 ingress、Socket、Path、Lease/Generation，并满足广播/定向挑战各自的 Peer 与 endpoint 条件；Registry admission 仍是可用路由的必要条件。
+- 最小实现：
+  - 抽出纯逻辑 `LanPeerChallengeAckPolicy`，生产 `TrackingService` 直接调用；策略只分类既有判定结果，不放宽任何准入条件。
+  - 对仍处于 pending 状态的挑战，拒绝日志最多每 nonce 一条，记录短 challenge ID、拒绝原因、Peer/预期 Peer、预期 endpoint、Ingress Path 和 Generation。
+  - HELLO TX、挑战超时和 route verified 日志增加可关联的短 challenge ID；route verified 仍只在原有持久化与 Registry admission 成功后记录。
+  - 过期/未知 nonce 不产生无限制逐包日志；超时日志用于区分“未收到响应”与“收到但拒绝”。
+- 修改文件：`TrackingService.java`、新增 `LanPeerChallengeAckPolicy.java`；新增 `LanPeerChallengeAckPolicyTest.java`；更新 `tests/test_lan_chat_ingress_ownership_contract.py`。
+- 代码批次：策略与生产接入提交从 `32e5fc7c72b52fd49d23777aa9f52af43da963e4` 起；挑战超时/发送关联随后补齐；当前验证 HEAD 为 `1df38df4da389c2e7357b4ea55eb82f27d0a0dfb`。
+- CI 证据：
+  - Run [46512374585](https://github.com/shua00/rebackmyphone3/actions/runs/46512374585)，提交 `ff096739e1f2c75ab5dc58dcdd02a4069d314269`：8/8 Jobs success；Android `Build APK`、`Label APK variants`、`Upload APK` 均成功，Java 策略测试随 Android 单元测试执行。
+  - Run [46512453217](https://github.com/shua00/rebackmyphone3/actions/runs/46512453217)，当前 HEAD `1df38df4da389c2e7357b4ea55eb82f27d0a0dfb)：Python validation success，覆盖随后补充的策略拒绝原因源码契约断言；Android 因本次仅修改 Python 测试而按 path filter 跳过。
+- 证据边界：达到 L2（真实生产 ACK 判定路径调用的纯策略单测 + Android 构建/单测 CI + Python 源码契约）；未取得 L4 Android 网络平台证据或 L5 OEM 真机证据。不能据此宣称现场热点/VPN/多网卡发现问题已解决。
+- 后续：在获准的真实网络验收或已有日志复核中，用 challenge ID 对照两端日志；若仍无法闭环，再按具体拒绝原因审计路径/Lease/Registry，不预先改变认证规则。
+
 ## 3. 模型缺陷
 
 ### LAN-T2-MODEL-001 — ACK 在途事件未绑定原路径身份
