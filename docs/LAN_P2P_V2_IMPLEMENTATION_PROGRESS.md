@@ -1735,3 +1735,17 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 以上补充已写入 `docs/RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md`；不改变诊断封存状态、不恢复远程诊断开发。
 
 - 仿真基础设施复用边界已明确：复用统一报告入口、CI 接线方式、固定 seed/逻辑时钟/事件轨迹/快照/不变量/故障注入等工程方法；不复用 LAN P2P 的 Node/Path/Route、广播域、ACL、ACK 路径模型。先建立 Rescue2 独立参考模型，再按真实需求决定是否抽取公共库，避免过早通用化。
+
+
+## 2026-11-30：Rescue2 RDS-0 仿真契约基线
+
+- 以当前分支源码为基线，核对 `DiagnosticTaskConsentStore`、`DiagnosticTaskVerifier`、`DiagnosticTaskReplayStore`、`DiagnosticTaskRunAdapter`、`DiagnosticExecutor`、`DiagnosticRunRecorder/HistoryStore`、`DiagnosticBatchCoordinator/LocalStore` 及 Python task/batch protocol。
+- 新增 `docs/RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md`，将当前实现事实、契约目标和开放决策分开，避免参考模型擅自增加生产代码未定义的状态或重试语义。
+- 明确任务状态：PENDING/APPROVED/REJECTED/CANCELLED/COMPLETED 为持久化状态；EXPIRED 当前由查询时根据有效期推导，并非 getState 自动写回。当前没有 RUNNING/CLAIMED。
+- 明确执行边界：Adapter 先检查信任和 APPROVED，但没有原子执行 claim；Probe timeout/cancel 会尝试中断 FutureTask worker，但不等待其退出；报告保存与 Consent COMPLETED 更新不是单一事务。
+- 明确批次语义：Outbox 持久化优先、at-least-once、eventId 接收端去重；send 成功但 markDelivered 前崩溃允许重发。Inbox 以 eventId 为主键，存在容量淘汰与 14 天保留规则。
+- 定义 RDS-C01 至 RDS-C12 故障场景和版本化 JSONL fixture 格式，要求 Python 参考模型与 Java/Robolectric 读取同一事件轨迹；固定 seed、逻辑时钟和规范化状态快照。
+- 将任务并发唯一执行者、Replay/Consent 原子性、跨实例一致性、Probe worker 生命周期、取消/完成竞态、SQLite 时钟注入、Inbox 淘汰语义列为 OPEN_DECISION。未决前不得将其伪装成已冻结不变量。
+- 新增契约文档已登记到 `docs/README.md`。
+- 本轮仅做源码核对与文档更新；未修改生产代码、测试、CI 或旧版 `pull_logs_multi()`；未恢复远程诊断开发；未启动真机验收。
+- 下一步进入 RDS-1 前置决策：逐项处理契约第 10 节开放问题，优先确认任务并发执行与 Replay/Consent 失败窗口的预期语义，再建立最小 Python 模型和 JSONL fixtures。
