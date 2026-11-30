@@ -78,6 +78,7 @@
 | [RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md](RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md) | Rescue2 诊断任务生命周期与批次回传的只读仿真可行性审查；明确适合建模的状态、未接通的远程 Transport、风险线索及分阶段试点边界，不代表恢复远程诊断开发。 |
 | [RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md) | Rescue2 RDS-0 仿真契约基线：冻结当前任务/同意/Probe/报告批次可观察语义，定义 JSONL 事件轨迹、故障场景、不变量和开放决策；不是远程诊断产品规格。 |
 | [RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md) | Rescue2 RDS-0 七项开放架构决策建议稿：并发 claim、Replay/Consent 原子性、Store 一致性、Probe worker 生命周期、取消竞态、时钟与 Inbox 满载策略；建议待确认，不代表已批准或已实施。 |
+| [RESCUE2_RDS1_REFERENCE_MODEL.md](RESCUE2_RDS1_REFERENCE_MODEL.md) | Rescue2 RDS-1 参考模型首轮实现记录：说明 Python 模型、JSONL fixtures、CI 矩阵、已覆盖范围和未模拟边界；CI 通过不代表 Android/远程链路验收。 |
 | [main-activity-flow.md](main-activity-flow.md) | MainActivity 首装引导流程、状态字段和防死循环机制说明，帮助理解对应 Android 页面流程。 |
 
 ## 7. 文档类型与使用规则
