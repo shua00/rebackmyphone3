@@ -1453,3 +1453,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本轮仍未发现新的生产代码缺陷；只增加并发回归，不修改生产逻辑。它验证的是 `LanDispatchGate` 的确定性锁语义，不等同于真实 Android Service/OEM 网络栈真机验证。
 - 测试提交：`fb81f7db`。当前文档更新后的最新 HEAD CI 尚待结束；通过前不验收本补测批次。
 
+
+
+## 2026-11-30：T5 Service Destroy 排队发布测试编译修正（等待 CI）
+
+- 前一轮进度文档 HEAD 对应 Run `46342793089`：Python、Windows Socket Binding、Android 变更检测通过；APK 构建在 `compileDebugUnitTestJavaWithJavac` 失败。
+- 编译错误定位：`LanDispatchGateTest.java:321` 将返回 `void` 的 `withPathWrite(...)` 当作 Boolean 返回值，赋给 `Future<Boolean>`。这属于新增测试的 API 使用错误，不是生产代码缺陷，也不是 Maven/网络依赖故障。
+- 已修正为调用返回 Boolean 的 `withPathWrites(Collections.singletonList(path.identity()), ...)`，保留原测试意图：Service Destroy 持有 Service Write Gate 时，排队的路径发布不能越过；Destroy 完成后该 mutation 返回 false，发布动作不执行。
+- 修正提交：`a0dc64ffeed81792f4c218818cdf629c7236ffe5`。
+- 本文档记录提交后，必须以最新文档 HEAD 对应 CI 全部成功作为本批验收条件；在此之前不宣告通过。
