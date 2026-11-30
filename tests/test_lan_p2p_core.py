@@ -6169,15 +6169,25 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
     def test_android_fragment_receive_persists_then_assembles_then_final_acks(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        coordinator_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentReceiveCoordinator.java").read_text(encoding="utf-8")
+        store_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
         handler = extract_java_method(source, "private boolean handleAuthenticatedLanPacket(")
         receiver = extract_java_method(source, "private void processAuthenticatedLanChatFragment(")
+        pipeline = extract_java_method(coordinator_source, "static Result receive(")
+        store_fragment = extract_java_method(store_source, "public String storeIncomingFragment(")
         self.assertIn('"chat.fragment".equals(type)', handler)
         self.assertIn("lanChatIoExecutor.execute", handler)
-        self.assertLess(receiver.index("store.storeIncomingFragment("), receiver.index("sendAuthenticatedChatFragmentAck("))
-        self.assertLess(receiver.index("sendAuthenticatedChatFragmentAck("), receiver.index("loadIncomingFragments("))
-        self.assertLess(receiver.index("LanP2pFragments.assemble(ordered)"), receiver.index("persistIncomingLanChat("))
-        self.assertLess(receiver.index("persistIncomingLanChat("), receiver.index("deleteIncomingFragmentSession("))
-        self.assertLess(receiver.index("persistIncomingLanChat("), receiver.index("sendAuthenticatedChatAck("))
+        self.assertIn("LanChatFragmentReceiveCoordinator.receive(", receiver)
+        self.assertIn("sendAuthenticatedChatFragmentAck(", receiver)
+        self.assertIn("sendAuthenticatedChatAck(", receiver)
+        self.assertLess(pipeline.index("store.storeIncomingFragment("), pipeline.index("acks.sendFragmentAck()"))
+        self.assertLess(pipeline.index("acks.sendFragmentAck()"), pipeline.index("loadIncomingFragments("))
+        self.assertLess(pipeline.index("LanP2pFragments.assemble(ordered)"), pipeline.index("inbox.commit("))
+        self.assertLess(pipeline.index("inbox.commit("), pipeline.index("deleteIncomingFragmentSession("))
+        self.assertLess(pipeline.index("deleteIncomingFragmentSession("), pipeline.rindex("acks.sendFinalAck()"))
+        self.assertIn('"delivered".equals(state)', pipeline)
+        self.assertIn("matchesBodyDigest(existingBody, totalBytes, sha256)", store_fragment)
+        self.assertIn('return "delivered"', store_fragment)
         self.assertIn("partial cache retained", receiver)
         self.assertIn("no final chat.ack sent", receiver)
 
@@ -6206,9 +6216,15 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         self.assertIn("acknowledgeTargetFragment(", ack)
         self.assertIn("matchesExpectedAckEndpoint(", ack)
         self.assertIn("finalDelivery=false", ack)
-        # Final delivery remains a distinct inbox-backed chat.ack, not a fragment ACK.
+        # Final delivery remains an Inbox-backed chat.ack, not a fragment ACK.
         receiver = extract_java_method(source, "private void processAuthenticatedLanChatFragment(")
-        self.assertLess(receiver.index("persistIncomingLanChat("), receiver.index("sendAuthenticatedChatAck("))
+        coordinator_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentReceiveCoordinator.java").read_text(encoding="utf-8")
+        pipeline = extract_java_method(coordinator_source, "static Result receive(")
+        self.assertIn("persistIncomingLanChat(", receiver)
+        self.assertIn("sendAuthenticatedChatAck(", receiver)
+        self.assertIn('"delivered".equals(state)', pipeline)
+        self.assertIn("acks.sendFinalAck()", pipeline)
+        self.assertIn("CHAT_FRAGMENT_COMPLETION_PROBE", sender)
 
     def test_rescue2_has_bounded_rotating_file_diagnostics_and_traceback_hooks(self):
         repo_root = Path(__file__).resolve().parents[1]
