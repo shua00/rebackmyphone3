@@ -2,7 +2,7 @@
 
 > 更新时间：2026-11-30  
 > 分支：feature/lan-p2p-v2-only  
-> 当前参考提交：a64f93024e79825b87129ae6d951cfa16c6dbe63  
+> 当前参考提交：119b4756b20667a4d1687290c6e3fc4477c2adad  
 > 目的：明确 Python 三节点参考模型、Android 生产代码、Robolectric/SQLite 测试和真实设备验收之间的证据关系。不得把某一层的通过外推为其他层通过。
 
 ## 1. 分层原则
@@ -48,7 +48,7 @@
 | LanChatStoreFragmentSessionTest | 3 |
 | **合计（本次抽查文件）** | **125** |
 
-Python 三节点专项当前为 52 项；T1—T5 时记录的 572 项是当时完整 Python 回归集合的历史通过数，两者不可相加或混为一个覆盖率指标。
+Python 三节点专项当前为 56 项（T13，Linux/Windows 均 56/56）；T1—T5 时记录的 572 项是当时完整 Python 回归集合的历史通过数，两者不可相加或混为一个覆盖率指标。
 
 ## 4. 明确未覆盖的关键边界
 
@@ -62,7 +62,7 @@ Python 三节点专项当前为 52 项；T1—T5 时记录的 572 项是当时�
 ## 5. 下一步建议
 
 - 优先评估是否把 TrackingService 的分片接收协调逻辑抽成可测试的纯逻辑/Store 协调器，再对接真实 Socket 入口；不要为了测试而大规模重构 TrackingService。
-- 在任何生产代码修改前，先通过 T1—T10 场景找出可复现的不变量违例，再按 PRODUCTION_DEFECT / MODEL_DEFECT / TEST_DEFECT / ENVIRONMENT_FAILURE 分类。
+- 在任何生产代码修改前，先通过 T1—T13 场景找出可复现的不变量违例，再按 PRODUCTION_DEFECT / MODEL_DEFECT / TEST_DEFECT / ENVIRONMENT_FAILURE 分类。
 - 只有模型与 Android 生产适配测试均通过后，才申请真机验收；真机结论按设备、Android 版本、网络拓扑逐项记录。
 
 
@@ -83,3 +83,11 @@ Python 三节点专项当前为 52 项；T1—T5 时记录的 572 项是当时�
 
 - 模型固定收件人集合与生产固定目标消息语义对齐；快照在 Sender runtime 重建后持久化。
 - 多收件人测试必须在首次发送前注册完整集合；迟到设备不允许加入已经创建的 message_id。
+
+
+## 8. T13 固定收件人快照的生产追踪边界
+
+- T13 Python 模型将固定收件人集合写入发送端模拟持久状态；显式冻结完整收件人集合，或旧单目标 API 首次发送时隐式冻结 singleton；Sender runtime 重建后仍拒绝迟到设备。
+- T13 没有修改 Android 生产代码，因此 56/56 是模型契约回归证据，不得据此声称 Android SQLite Outbox 已新增或完成同等快照持久化实现。
+- T14 应只读核对生产消息创建、Outbox 写入、固定目标列表、Store close/reopen 和旧消息兼容路径；只有确认生产代码存在可复现缺口后，才新增生产缺陷与修复。
+- 真机验收仍暂停；不以模型快照或 CI 通过替代真实设备证据。

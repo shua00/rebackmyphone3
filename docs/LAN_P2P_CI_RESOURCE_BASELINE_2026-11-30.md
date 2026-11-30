@@ -107,3 +107,12 @@ GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结�
 - Linux Python 3.13.18：54/54；默认 total 0.018860s、execution 0.006669s、process CPU 0.010014s；tracemalloc total 0.036859s、peak 830,055 bytes。
 - Windows Python 3.13.17：54/54；默认 total 0.038144s、execution 0.018164s、process CPU 0.015625s；tracemalloc total 0.112834s、peak 853,199 bytes。
 - 以上指标是 GitHub Runner Python 测试进程数据，不是 Android 设备资源数据。
+
+
+## 12. T13 固定收件人快照回归样本（2026-11-30）
+
+- PR Run [46424785348](https://github.com/shua00/rebackmyphone3/actions/runs/46424785348)，提交 `119b4756b20667a4d1687290c6e3fc4477c2adad`，completed/success，8/8 Job 成功；Artifact `app-diagnostic-and-slim-apks` 为 797,881 bytes（SHA-256 `0874cee06853159c15d1e54877533f025487ff870aec462ca11efe45329c4b40`）。
+- Linux Python 3.13.18：56/56；discovery 0.023047s、execution 0.044337s、total 0.067404s、process CPU 0.061789s、tracemalloc peak 855,551 bytes。
+- Windows Python 3.13.17：56/56；discovery 0.046988s、execution 0.044414s、total 0.100321s、process CPU 0.062500s、tracemalloc peak 882,229 bytes。
+- 两个平台均 0 failed、0 skipped；数据来自 GitHub Runner Python 测试进程，不是 Android 设备 CPU/RSS/耗电，也不是实际网络字节或广播次数。
+- Run 总墙钟时间、Job 独立时长和排队时间仍按本文件第 1—3 节的采集限制解释；不得由专项测试时间推断整条 CI 耗时。

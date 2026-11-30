@@ -2087,34 +2087,45 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 真机验收仍暂停；不修改 TrackingService 生产逻辑，先评估最小可测试协调器边界。
 
 
-## 2026-11-30：T11 多收件人分片状态隔离（实施后待 CI）
+## 2026-11-30：T11 多收件人分片状态隔离（已验收）
 
 - 对照生产 LanChatStore 的 per-target ACK bitmap 后发现 Python 模型旧实现将 acked/outbox 仅按 message_id 聚合，无法准确表达同一消息发给多个固定收件人时的部分完成状态；一个收件人 ACK 可能使模型误判整个 message 已完成。
 - 新增 source-of-truth target ledgers：outbox_targets、acked_targets、dispatched_targets；旧的 message 级集合保留为兼容聚合视图。
 - 普通消息 ACK、分片最终 ACK、Outbox 恢复与不变量检查均改为 target-scoped。
 - 新增三节点多收件人分片回归：Peer B 丢失片段 2、Peer C 丢失片段 7；Sender runtime 重建后分别恢复，B 完成不得影响 C 的位图/Outbox。
-- 归类为 MODEL_DEFECT（LAN-MD-002），不涉及 Android 生产代码。待跨平台 CI 通过后关闭。
+- 归类为 MODEL_DEFECT（LAN-MD-002），不涉及 Android 生产代码。修复提交 `12de7117c5d8bc2826ce844aa1a23d7495993c4c` 对应 Run `46422441815`，8/8 Job 成功，Linux/Windows 专项 53/53；已关闭。
 
 
-## 2026-11-30：T11 目标级恢复返回值边界修正（待 CI）
+## 2026-11-30：T11 目标级恢复返回值边界修正（已验收）
 
 - T11 第一轮 Run `46422441815` 已 8/8 成功、53 项 Linux/Windows 通过；随后代码审查发现 recover_fragmented 的返回值仍查询 message 级聚合 acked，而非目标级 acked_targets。
 - 场景：Peer B 已 ACK 同一 message_id，Peer C 的最终 ACK 仍丢失；旧返回值可能将 C 的恢复误报为成功。
 - 修正为按 (target, message_id) 查询 acked_targets；扩展 T11 测试先让 C 的最终 ACK 丢失，断言恢复返回 0 且 C 仍在 Outbox，再恢复最终 ACK 后才返回 1。
-- 归类 LAN-MD-003 / MODEL_DEFECT；不涉及 Android 生产代码。待本修正提交 CI 通过后关闭。
+- 归类 LAN-MD-003 / MODEL_DEFECT；不涉及 Android 生产代码。修复提交 `9665e4e24fd28e3dc86c7eba37c3a48701614568` 对应 Run `46423138448`，8/8 Job 成功，Linux/Windows 专项 53/53；已关闭。
 
 
-## 2026-11-30：T12 普通消息多收件人状态隔离（实施后待 CI）
+## 2026-11-30：T12 普通消息多收件人状态隔离（已验收）
 
 - 在 T11 修正分片消息 per-target 状态后，新增普通消息同 message_id 多收件人的独立回归，覆盖 ACK 丢失、另一个目标先完成、单目标 Outbox 恢复及最终聚合状态清理。
 - 目标是确保 _deliver_due_acks、recover_outbox 和 send 的 target-scoped 语义不只适用于 fragmented 消息。
-- 专项测试预计由 53 项增至 54 项；不修改 Android 生产代码。
+- 专项测试由 53 项增至 54 项；不修改 Android 生产代码。PR Run `46423810631` completed/success，8/8 Job 成功，Linux/Windows 专项 54/54；已验收。
 
 
-## 2026-11-30：T13 固定收件人快照与迟到设备隔离（实施后待 CI）
+## 2026-11-30：T13 固定收件人快照与迟到设备隔离（已验收）
 
 - 将“消息发送后不加入迟到设备”提升为仿真器显式契约：freeze_message_recipients 在首次发送前固定目标集合；旧单目标 API 在首次 send 时隐式冻结单一目标。
 - 固定目标快照进入 Node persistence，Sender runtime 重建后保持不变；send/send_fragmented 对快照外目标拒绝，且不写入目标 Outbox/dispatch/ACK 状态。
 - 更新 T11/T12 多收件人用例，在首次发送前显式冻结 B/C 完整目标集合。
 - 新增显式快照重建后拒绝迟到设备，以及隐式单目标快照拒绝迟到设备两项回归。
-- 本批不修改 Android 生产代码；测试数预计由 54 项增至 56 项。
+- 本批不修改 Android 生产代码；专项测试由 54 项增至 56 项。提交 `119b4756b20667a4d1687290c6e3fc4477c2adad` 对应 PR Run `46424785348` completed/success，8/8 Job 成功；Linux Python 3.13.18 与 Windows Python 3.13.17 均为 56/56，完整 Python 验证、Windows Socket Binding、Rescue2 参考模型双平台验证、Android Build APK、变体标记和 Artifact 上传全部成功。Artifact `app-diagnostic-and-slim-apks` 为 797,881 bytes（SHA-256 `0874cee06853159c15d1e54877533f025487ff870aec462ca11efe45329c4b40`）。
+
+
+## 2026-11-30：T13 CI 验收收敛与下一阶段交接
+
+- 当前 T13 代码提交：`119b4756b20667a4d1687290c6e3fc4477c2adad`；PR Run `46424785348` 已 completed/success，8/8 Job 全部成功。
+- 三节点专项：Linux 56/56，Windows 56/56；完整 Python 验证、Windows Socket Binding、Rescue2 参考模型 Linux/Windows 验证均成功。
+- Android Build APK、APK 变体标记和 Artifact 上传成功；Artifact `app-diagnostic-and-slim-apks` 为 797,881 bytes。该构建成功是当前 CI 证据，不代表真机验收。
+- T11/T12/T13 已完成模型层目标级状态与固定收件人快照闭环；T11/T12 修复的 LAN-MD-002、LAN-MD-003 均已通过对应 CI 关闭。T13 是契约增强，不是生产缺陷修复，也未修改 Android 生产代码。
+- 下一阶段优先开展 T14：审查并补齐发送端固定收件人快照与生产 SQLite Outbox/Inbox 语义的直接追踪，尤其验证快照是否在生产消息创建/首次发送时真正冻结、持久化及在 Store 重建后保持不变。先做只读源码/测试审计，若生产已有完整约束则补直接测试；若存在真实缺口再登记生产缺陷，不能仅因 Python 模型新增契约就推断 Android 生产代码有缺陷。
+- 之后再评估 TrackingService UDP 分片接收→SQLite→重组→Inbox→最终 ACK 的最小集成测试边界；不做大规模 TrackingService 重构。
+- 真机验收仍暂停，除非用户明确重新授权。模型测试、Android 单元测试和 CI 不能代替真实设备网络验证。

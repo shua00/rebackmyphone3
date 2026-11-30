@@ -545,3 +545,13 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 目标集合一旦冻结，不允许后续发现的设备加入同一个 message_id；被拒绝的目标不创建 Outbox、不 dispatch、不进入 ACK 状态。
 - 固定收件人快照属于发送端持久状态，Sender runtime 重建后仍保持不变。
 - 多收件人场景必须在首次发送前显式冻结完整集合；T11/T12 测试已调整为此契约。
+
+
+## T13 验收记录：固定收件人快照与迟到设备隔离
+
+- 测试入口：`python -m unittest tests.test_lan_p2p_three_node_simulator -v`。
+- 新增显式冻结完整收件人集合与旧单目标 API 隐式冻结 singleton 两种路径；快照进入 Sender Node 模拟持久状态，运行时重建后保持不变。
+- 对快照外迟到设备拒绝发送，且不创建其 Outbox target、dispatch 或 ACK 状态；多收件人场景必须在首次发送前冻结完整集合。
+- PR Run [46424785348](https://github.com/shua00/rebackmyphone3/actions/runs/46424785348)，提交 `119b4756b20667a4d1687290c6e3fc4477c2adad`，8/8 Job 成功；Linux 56/56、Windows 56/56，完整 Python 验证与 Android Build/Artifact 上传成功。
+- Artifact `app-diagnostic-and-slim-apks`：797,881 bytes。
+- 边界：本批只修改 Python 仿真器、测试与文档，没有修改 Android 生产代码；模型运行时重建不等于真实 Android 进程强杀或设备重启。

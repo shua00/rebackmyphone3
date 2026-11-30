@@ -1,8 +1,8 @@
-# LAN P2P 仿真缺陷与问题台账（T1—T10）
+# LAN P2P 仿真缺陷与问题台账（T1—T13）
 
 > 建立日期：2026-11-30  
 > 适用分支：`feature/lan-p2p-v2-only`  
-> 依据：`docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、T1—T7 仿真阶段记录及已记录 CI 证据。  
+> 依据：`docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、三节点仿真专题文档、生产追踪矩阵及已记录 CI 证据（更新至 T13）。  
 > 说明：本台账从 T1—T5 第一版台账扩展而来，不代表历史证据已全部补齐。缺失的 Case ID、日志、具体发现时间等均标为待补证；不推测、不补造。状态按已有记录登记，后续可在补齐证据后修订。
 
 ## 1. 汇总
@@ -10,8 +10,8 @@
 | 分类 | 本版登记数 | 当前判断 |
 |---|---:|---|
 | `PRODUCTION_DEFECT` | 2 | 两项恢复冷却截止时间查询缺陷均已修复，并有 SQLite/Robolectric 回归及 CI 证据 |
-| `MODEL_DEFECT` | 3 | ACK 在途事件路径身份建模缺口；已修正模型并补测试，详细提交/Case 证据待补 |
-| `TEST_DEFECT` | 6 | 原有四项测试问题，另加 T6 方向性广播矩阵未显式声明拒绝方向；均不得计入生产缺陷 |
+| `MODEL_DEFECT` | 3 | ACK 在途事件路径身份及多收件人状态聚合问题；均已修正并有跨平台 CI 回归证据 |
+| `TEST_DEFECT` | 6 | 包括测试时间线、候选缓存、Gate API、Socket 资源构造、T6 ACL 矩阵和 T10 Store 构造器问题；均已修正并按各自证据关闭 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
 | `INCONCLUSIVE` | 1 | Secondary Worker 缺少显式 bounded join；当前证据不足以认定生产缺陷，保留观察 |
 
@@ -56,14 +56,14 @@
 
 ### LAN-T2-MODEL-001 — ACK 在途事件未绑定原路径身份
 
-- 状态：FIXED（模型回归已补；完整原始提交/Case/Run 证据待补齐）
+- 状态：FIXED（模型回归与跨平台 CI 已验收）
 - 主分类：`MODEL_DEFECT`
 - 次级标签：`NETWORK`、`EVENT_IDENTITY`、`PATH_RETIREMENT`
 - 现象：模型中的 ACK 在途事件未绑定其原始路径身份；路径退休后，事件仍可能沿已失效路径被投递。
 - 根因：事件模型缺少原路径身份关联，无法在路径退休/代际变化时正确判定在途事件是否仍有效。
 - 修正：为在途事件补充路径身份约束，并补充模型测试，验证路径退休后旧路径事件不能错误投递。
 - 生产代码修复：无；这是模型语义问题，不得计入生产缺陷。
-- 提交 SHA、测试 Case ID、CI Run：待从原始仿真提交和日志补证。
+- 该历史条目的精确提交/Case/Run 仍待补证；本台账不补造历史标识。
 - 结论：已知模型缺陷，已按项目进度记录修正；在证据补齐前不将本条升级为具备完整追溯证据的 VERIFIED。
 
 ## 4. 测试缺陷
@@ -191,33 +191,33 @@
 
 ### LAN-MD-002 — T11 模型将多收件人 ACK 错误聚合到 message_id
 
-- 状态：FIXED（CI 待验收）
+- 状态：FIXED（CI 已验收）
 - 主分类：`MODEL_DEFECT`
 - 现象：同一 message_id 发送给多个固定收件人时，旧模型使用 message 级 acked/outbox 集合；任一收件人 ACK 后可能让其他收件人的分片恢复被误判为已完成。
 - 根因：参考模型未表达生产 LanChatStore 的 (message_id, peer_id) 目标状态主键。
 - 修复：增加 outbox_targets、acked_targets、dispatched_targets 作为权威状态；旧 message 级集合仅保留为聚合兼容视图；普通 ACK、分片 ACK、Outbox 恢复和不变量均按目标隔离。
 - 新增测试：同一消息向 Peer B/C 发送 10 片，分别丢失不同片段；Sender runtime 重建后分别恢复，验证一个目标完成不会改变另一个目标状态。
 - 生产代码修改：无；这是 Python 参考模型缺陷，不是 Android 生产缺陷。
-- 修复提交与 CI：待补。
+- 修复提交：`12de7117c5d8bc2826ce844aa1a23d7495993c4c`；Run `46422441815` completed/success，8/8 Job 成功，Linux/Windows 三节点专项 53/53。
 
 
 ### LAN-MD-003 — T11 fragment recovery 返回值读取 message 聚合 ACK
 
-- 状态：FIXED（CI 待验收）
+- 状态：FIXED（CI 已验收）
 - 主分类：`MODEL_DEFECT`
 - 现象：Peer B 已 ACK 某 message_id、Peer C 仍未收到最终 ACK 时，C 的 recover_fragmented 可能因 message 级 acked 聚合存在而返回成功。
 - 根因：目标级状态已引入，但 recover_fragmented 的结果判断仍读取兼容聚合集合 sender.acked。
 - 修复：返回值改为检查 (target_peer_id, message_id) 是否存在于 sender.acked_targets。
 - 新增断言：B 已 ACK、C 最终 ACK 丢失时 C 恢复返回 0 且保留 Outbox；C 最终 ACK 到达后才返回 1。
 - 生产代码修改：无；仅修正 Python 参考模型。
-- 修复提交与 CI：待补。
+- 修复提交：`9665e4e24fd28e3dc86c7eba37c3a48701614568`；Run `46423138448` completed/success，8/8 Job 成功，Linux/Windows 三节点专项 53/53。
 
 
 ## 11. T11/T12 多收件人状态模型修复证据
 
 - LAN-MD-002：修复提交 `12de7117c5d8bc2826ce844aa1a23d7495993c4c` 引入目标级 outbox/acked/dispatched 状态；Run `46422441815` 8/8 成功。
 - LAN-MD-003：修复提交 `9665e4e24fd28e3dc86c7eba37c3a48701614568` 将分片恢复返回值改为 target-scoped；Run `46423138448` 8/8 成功。
-- T12 新增普通消息目标隔离测试；待 CI 后补最终证据。
+- T12 普通消息目标隔离测试：PR Run `46423810631` completed/success，8/8 Job 成功，Linux/Windows 三节点专项 54/54；已验收。
 
 
 ## 12. T13 固定收件人快照契约
@@ -225,4 +225,9 @@
 - 模型层要求消息首次发送前冻结固定收件人集合；首次单目标 send 隐式冻结为 singleton。
 - 迟到设备不应获得旧 message_id 的 Outbox/dispatch/ACK 状态。
 - 快照在 Sender runtime 重建后必须保持不变。
-- 该项对齐产品约束；不是新生产缺陷。T13 CI 待验收。
+- 新增两项回归：显式多收件人快照在 Sender runtime 重建后拒绝迟到设备；旧单目标 API 首次发送隐式冻结 singleton 并拒绝后续迟到设备。
+- 生产代码修改：无；T13 是 Python 模型契约增强，不登记为生产缺陷。
+- 修复/实施提交：`119b4756b20667a4d1687290c6e3fc4477c2adad`。
+- CI：PR Run `46424785348` completed/success，8/8 Job 成功；Linux/Windows 三节点专项均 56/56，完整 Python、Windows Socket Binding、Rescue2 模型双平台、Android Build、APK 标记和 Artifact 上传均成功。
+- Artifact：`app-diagnostic-and-slim-apks`，797,881 bytes。
+- 结论：T13 已验收；该契约与产品“消息创建后收件人不可扩张”约束一致，不代表 Android 生产 Outbox 已由本批新增代码修改，也不代表真机通过。
