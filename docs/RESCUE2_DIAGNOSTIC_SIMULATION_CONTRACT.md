@@ -88,13 +88,13 @@ Android `DiagnosticTaskConsentStore.State` 当前包括：
 其余转换当前应返回失败/不改变状态。REJECTED、CANCELLED、COMPLETED、FAILED 为终态；取消与完成/失败之间由进程级共享锁串行化，先成功提交者获胜。
 
 时间语义：
-- PENDING/APPROVED 在 `expiresAt <= now` 时，`getState()` 返回 EXPIRED；
+- PENDING/APPROVED/RUNNING 在 `expiresAt <= now` 时，`getState()` 返回 EXPIRED；该查询不会回收 RUNNING 或重新开放任务。
 - EXPIRED 不等于已写入一个 EXPIRED 持久化状态；
 - registerPending 会拒绝当前已过期任务；
 - 过期记录的清理发生在注册过程的容量扫描中，不应假设每次查询都会清理。
 
 容量边界：
-- 活跃任务（PENDING/APPROVED）上限 64；
+- 活跃任务（PENDING/APPROVED/RUNNING）上限 64；
 - 保留任务记录上限 256；
 - 任务记录由管理员 fingerprint + taskId 定位；
 - ReplayStore 上限 1,024 个有效 ledger entry（task/nonce key 各自参与计数逻辑），容量满时 fail-closed。
@@ -201,7 +201,7 @@ LocalStore 使用 eventId 全局主键（不是 batchId + eventId 复合键）�
 
 | Case ID | 注入场景 | 必须观察/记录 | 归因注意 |
 |---|---|---|---|
-| RDS-C01 | 两个执行调用用屏障同时越过 APPROVED 检查 | Probe 实际进入次数、状态、历史记录数 | 若重复执行，先记 OPEN_DECISION/实现观察；需契约决策后才能判生产缺陷 |
+| RDS-C01 | 两个执行调用竞争同一 APPROVED 任务的原子 Claim | Probe 实际进入次数、状态、历史记录数 | 当前 Adapter 在 Probe 前执行 APPROVED→RUNNING；同进程多 Store 实例仅一个调用进入 Probe，回归已通过；跨进程原子性、持久化 owner/lease 与崩溃恢复仍未保证 |
 | RDS-C02 | Replay 消费成功后，Consent registerPending 被注入失败 | replay ledger、Consent 状态、同任务重投结果 | 明确验证失败窗口；不能把两个 Store 假设为事务 |
 | RDS-C03 | 两个 ReplayStore/ConsentStore 实例并发读改写 | 最终 key/state、重复消费次数、提交结果 | 修复前模型保留 stale-read 基线；当前同进程使用进程锁，适配器测试要求单赢家；跨进程不保证 |
 | RDS-C04 | Probe 忽略 interrupt，超过 timeout 后继续运行 | API 返回时间、worker 退出时间、后续 Probe 是否被 WORKER_BUSY 跳过、活动 worker 上限 | 区分结果状态与 worker 生命周期；不能声称强制终止 worker |
@@ -263,7 +263,7 @@ RDS-1 采用 UTF-8 JSON Lines。每行是独立 scenario，字段固定如下：
 
 ## 10. 必须先决策的开放问题
 
-1. **任务并发执行语义**：是否要求 taskId 具备原子 claim/唯一执行者？若是，如何在不误增产品状态的前提下定义 RUNNING、崩溃恢复、取消和租约？
+1. **任务并发执行语义（部分已实现）**：同进程唯一执行者已通过 `APPROVED → RUNNING` 原子 Claim 实现；仍需决策是否支持跨进程 Claim、持久化 owner/lease、RUNNING 崩溃恢复及取消/完成竞态的恢复策略。
 2. **Replay + Consent 原子性**：是否需要单一事务/协调记录，避免 replay 消费成功但 PENDING 注册失败？
 3. **跨实例一致性**：同一应用进程内多个 Store 实例、跨进程访问是否属于支持范围？若属于，SharedPreferences 的同步模型是否足够？
 4. **Probe worker 生命周期**：是否要求 timeout/cancel 返回前确认 worker 退出？若 Probe 无法中断，如何限制残留资源与并发数？
