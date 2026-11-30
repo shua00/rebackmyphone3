@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -767,6 +768,50 @@ public class LanChatStorePersistenceTest {
         assertEquals(1, targets.size());
         assertEquals("android-atomic-peer", targets.get(0).peerId);
         assertEquals("acked", targets.get(0).status);
+    }
+
+    @Test
+    public void ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram() throws Exception {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-race-peer", new InetSocketAddress("192.0.2.61", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-ack-dispatch-race", "desktop-peer", "race body", 1234L, routes));
+
+        CountDownLatch attemptCommitted = new CountDownLatch(1);
+        CountDownLatch allowDatagram = new CountDownLatch(1);
+        AtomicInteger datagramsDispatched = new AtomicInteger();
+        ExecutorService sender = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> dispatch = sender.submit(() -> {
+                // Production ordering: attempt reservation commits before UDP send.
+                if (!store.markAttempt("android-ack-dispatch-race", "android-race-peer",
+                        "192.0.2.61:8888", "")) return false;
+                attemptCommitted.countDown();
+                if (!allowDatagram.await(5, TimeUnit.SECONDS)) return false;
+                // Deterministic stand-in for the already-reserved UDP datagram.
+                // There is currently no second durable ACK-state gate after markAttempt().
+                datagramsDispatched.incrementAndGet();
+                return true;
+            });
+
+            assertTrue("sender must commit its attempt reservation",
+                    attemptCommitted.await(5, TimeUnit.SECONDS));
+            // A delayed ACK from an earlier successful attempt wins before this send.
+            assertTrue(store.acknowledge("android-ack-dispatch-race", "android-race-peer"));
+            allowDatagram.countDown();
+
+            assertTrue("the reserved dispatch currently proceeds after the ACK",
+                    dispatch.get(5, TimeUnit.SECONDS));
+            assertEquals("one already-reserved short-message datagram is redundant",
+                    1, datagramsDispatched.get());
+            List<LanChatStore.Target> targets = store.loadTargets("android-ack-dispatch-race");
+            assertEquals(1, targets.size());
+            assertEquals("acked", targets.get(0).status);
+            assertEquals(1, targets.get(0).attemptCount);
+        } finally {
+            allowDatagram.countDown();
+            sender.shutdownNow();
+        }
     }
 
     @Test

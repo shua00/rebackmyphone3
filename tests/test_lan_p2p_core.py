@@ -2814,6 +2814,27 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertEqual(3, retry.count("scheduleLanChatMirrorCleanup(id)"))
 
 
+    def test_android_attempt_ack_dispatch_race_has_deterministic_barrier_coverage(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        java_tests = (
+            repo_root / "app/src/test/java/com/example/devicefinder/LanChatStorePersistenceTest.java"
+        ).read_text(encoding="utf-8")
+        reservation = tracking.index(
+            'targetAttemptAllowed = store.markAttempt(messageId, peerId, attemptedEndpoint, "");'
+        )
+        dispatch = tracking.index("sendLanUdpPacket(peerDispatchContext, p,", reservation)
+        between = tracking[reservation:dispatch]
+        self.assertLess(reservation, dispatch)
+        # This records the current bounded race; it does not claim a post-reservation ACK recheck.
+        self.assertNotIn("store.isTargetAcked", between)
+        self.assertIn(
+            "ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram",
+            java_tests,
+        )
+
     def test_android_peer_ack_is_durable_before_route_activation_and_discovery_snapshot(self):
         repo_root = Path(__file__).resolve().parents[1]
         service = (

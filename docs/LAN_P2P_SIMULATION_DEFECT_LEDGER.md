@@ -404,3 +404,20 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 路由准入不再能单独扩张旧消息目标：生产代码与回归已提交，CI 待验证。
 - 消息级 ACK/fragment ACK 仍提供首次发现窗口内的消息特定收件人证据；更强的“只允许首个广播 flight 的成员”语义尚未实现。
 - ACK/dispatch 窄竞态保留为有界冗余发送与确定性测试缺口，暂不扩大生产改动。
+
+## 18. R-08 跨端收件人准入与 ACK/dispatch 窄竞态补证（2026-12-01）
+
+- 在 Android 修正 route admission 隐式扩张 target 后，继续沿同一调用链检查 Python 三个端点。发现 rescue2.py、chat.py、server2.py 的 Peer recovery 仍导入并调用 add_discovery_targets_for_peer()，会在路由发现时把新 Peer 加入所有开放的空目标消息。
+- 已统一修正：三个 Python 服务的 _resume_pending_v2_for_peer() 不再因路由发现调用该 helper，且不再导入它。lan_p2p_core.add_discovery_targets_for_peer() 暂保留为兼容 shim，只结算已过期发现窗口并返回 0，不再插入 Outbox target。消息级 acknowledge_outgoing_message() 和分片 ACK 路径仍负责 message-scoped recipient evidence。
+- Python 回归已调整：Peer 在首次 dispatch 前发现不打开窗口；窗口打开后 route presence 仍不创建 target；只有针对该 message ID 的 authenticated ACK 才能建立 ACKed target。过期窗口仍终结为 waiting_peers。
+- Android 源码契约断言已同步为 markPeerRouteRegistryAdmitted() 不写 lan_outbox_targets，且 addDiscoveryPeerToOpenMessages 已不存在。
+- CI：初始旧契约失败已定位为 4 项 Python 断言过时（仍要求旧 helper 存在/被调用）；修正后 Run 46525181109 完整通过 Python validation、Linux/Windows 三节点模拟器、Windows Socket Binding、Linux/Windows Rescue2 reference model。该 Run 的 APK job 按路径过滤跳过，因为该提交没有 Android 路径变更；后续 Android 测试提交将触发 APK build。
+
+### ACK 与 UDP dispatch 窄竞态：确定性屏障测试
+
+- TrackingService 当前先调用 store.markAttempt() 提交 attempt reservation，再调用 sendLanUdpPacket()；期间 ACK control path 可独立提交 store.acknowledge()。发送路径在这两步之间没有重新读取目标 ACK 状态。
+- 新增 Android Store 并发回归 ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram：sender thread 提交 attempt 后由 CountDownLatch 暂停；测试线程提交 delayed ACK；随后放行发送并记录一个短消息 datagram。断言 Outbox target 已是 acked，但该次已预留发送仍发生。该测试以确定性屏障复现当前有界冗余发送，不依赖随机压力。
+- 新增 Python 源码契约，确认生产 TrackingService 的 reservation-before-send 顺序，并要求上述屏障回归存在。该测试明确记录当前行为，不伪称已经修复。
+- 范围：短消息路径的单个已预留 datagram。分片路径按当前 8-fragment flight 执行，竞态期间可能多发一个 flight 内尚未发送的分片；本轮测试不把短消息结果外推为分片路径上界。
+- 分类：BOUNDED_REDUNDANT_SEND_RACE / DETERMINISTIC_REPRODUCED_L2_PENDING_CI。当前没有证据表明该竞态造成跨 Peer ACK 污染或 durable message loss。暂不引入跨 Socket/ACK 的锁，也不把 SQLite transaction 延伸到 UDP send。
+- 下一步如要修复，应先比较 per-target dispatch gate 与 ACK admission gate 的锁范围、DatagramSocket.send 延迟和控制线程阻塞风险；本轮先建立可复现证据，不扩大生产改动。

@@ -123,15 +123,16 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 状态：REAL_ENVIRONMENT_GAP。
 - 下一步：先用已保存的 ZTE/Note8/R4X 日志校准模型假设；真机矩阵仍需用户明确授权后执行。
 
-### R-08 — 群聊与多目标隔离（目标级审计完成；路由准入误扩张已修正，CI 待验证）
+### R-08 — 群聊与多目标隔离（跨端路由准入隔离已实现；ACK/dispatch 竞态已确定性复现）
 
-- 已有生产类证据：Android `LanChatStorePersistenceTest` 覆盖固定目标快照持久化、离线目标保留、逐目标 ACK/重试预算、Peer-scoped recovery、发现窗口、分片 ACK bitmap 隔离与 Inbox 幂等。
-- 已确认并修正的边界：`markPeerRouteRegistryAdmitted()` 原先将“Peer 路由已准入”错误地同时解释为“Peer 是所有开放旧消息的收件人”，通过 `addDiscoveryPeerToOpenMessages()` 插入 target。提交 `5baecd3c4367eb48bf0977cfaba063a06359bcb8` 删除该隐式扩张；路由准入现在只更新路由提示。提交 `b730b1c5b41fee25202d0855330772d3a8b34f31` 增加/调整 Store 回归，验证路由准入本身不产生旧消息 target，而消息级 ACK 可以在窗口内建立 ACKed target。
-- 空目标消息仍有首次实际广播后的有界发现窗口；普通 authenticated message ACK 和长消息首轮 authenticated fragment ACK 仍可建立消息级 target。更强的“只有首次广播 flight 的接收者可加入，后续重试期间新加入设备不得加入”语义仍需单独定义与补证，不能将本轮修正夸大为完全 send-time freeze。
-- ACK/dispatch 窄竞态：`markAttempt()` 提交后、UDP send 前，ACK 线程可能先完成目标 ACK，发送线程仍可能多发一个数据报。分类 `BOUNDED_REDUNDANT_SEND_RACE / TEST_GAP`；暂无消息丢失或跨目标污染证据。下一步如需补证，使用生产 dispatch seam + barrier，不用压力循环。
-- 本轮 commit workflow 查询无关联 PR run，commit status 无 checks；因此本次代码修正 CI 状态为 `PENDING_CI`，不得标记通过。L4/L5 真实设备证据仍缺失。
-- 状态：`ROUTE_ADMISSION_TARGET_EXPANSION_FIXED_PENDING_CI / MESSAGE_SCOPED_DISCOVERY_REMAINS / BOUNDED_REDUNDANT_SEND_RACE_TEST_GAP / DEVICE_UNVERIFIED`。
-- 下一步：先取得本轮 Android 单测和 APK CI 结果；随后再决定是否为首个广播 flight 与后续 retry 引入更严格的成员边界。真机验收继续等待用户授权。
+- Android LanChatStore.markPeerRouteRegistryAdmitted() 不再扩张开放旧消息的 target；Python rescue2.py、chat.py、server2.py 的 peer recovery 同样不再调用 route-based target fan-out。lan_p2p_core.add_discovery_targets_for_peer() 保留兼容 shim，仅结算过期窗口并返回 0。
+- 收件人只能通过固定目标快照或 message-scoped authenticated ACK/fragment ACK 建立；路由存在本身不是某条消息的接收证明。空目标首次发现窗口仍有期限，过期后不重开。
+- Python 全量 validation、Linux/Windows 三节点模拟器、Windows Socket Binding、Linux/Windows Rescue2 reference model 已由 Run 46525181109 通过。该 Run 的 APK job 因提交不含 Android 路径变更而跳过。
+- Android 新增 ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram 确定性 barrier 测试：在 attempt commit 与 UDP dispatch 之间提交 delayed ACK，复现已预留短消息 datagram 仍会发送。Python 源码契约确认 TrackingService 的生产调用顺序。
+- 当前分类：ROUTE_ADMISSION_TARGET_EXPANSION_FIXED_PYTHON_CI_PASSED / BOUNDED_REDUNDANT_SEND_RACE_DETERMINISTIC_REPRODUCED_PENDING_ANDROID_CI / DEVICE_UNVERIFIED。
+- 短消息路径本次复现 1 个冗余 datagram；分片路径可能继续发送当前 8-fragment flight 中尚未发送的分片，尚未量化。暂不宣称竞态已修复，不增加锁或延长数据库事务；下一步需评估 per-target gate 对 ACK 控制线程与 UDP dispatch 延迟的影响。
+- 真机验收继续暂停。
+
 
 ### R-09 — 真实设备资源基线
 

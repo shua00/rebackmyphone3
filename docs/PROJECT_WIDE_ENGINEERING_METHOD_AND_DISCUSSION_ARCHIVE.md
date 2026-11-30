@@ -953,3 +953,25 @@ T14—T16 和 Android Store 测试明确验证这套动态发现机制。它能�
 ### 28.5 证据纪律
 
 本轮提交 `5baecd3c4367eb48bf0977cfaba063a06359bcb8` 与 `b730b1c5b41fee25202d0855330772d3a8b34f31` 已提交生产实现与 Android 回归，但 GitHub connector 当前未返回关联 workflow run 或 commit checks；因此记录为 CI 待验证，而非通过。真机验收继续暂停。
+
+---
+
+## 29. R-08 跨端收件人准入与并发竞态的确定性补证（2026-12-01）
+
+### 29.1 跨端不变量必须一致
+
+Android 的 Outbox recipient snapshot 与 Python lan_p2p_core/三服务恢复流程属于同一产品语义。若只修 Android markPeerRouteRegistryAdmitted()，但 Python 的 _resume_pending_v2_for_peer() 仍调用 add_discovery_targets_for_peer()，就会出现不同 endpoint 对“后加入成员是否成为旧消息收件人”作出不同回答。因此本轮将 route presence 与 message-scoped recipient evidence 的分离推广到 Rescue2、chat.py、server2。
+
+### 29.2 兼容 shim 的渐进迁移
+
+没有立即删除 Python helper，以免隐藏调用方产生 ImportError。先保留同名兼容入口，但使其只执行过期发现窗口结算、永不创建 target，并从三个生产服务的恢复路径移除调用与导入。这样旧调用即使残留也 fail-safe；后续可在全仓调用审计后单独删除 API。
+
+### 29.3 ACK/dispatch 屏障测试
+
+使用 CountDownLatch 将 sender 固定在 markAttempt() 已提交、UDP 尚未 dispatch 的窗口。测试线程提交一个 delayed ACK 后再释放 sender，观察短消息发送计数与 durable target 状态。该测试将“窄竞态”从推理转为可重复的 L2 并发时序证据。
+
+测试有意记录当前可发生的冗余发送，而不是把它包装成修复成功。短消息本例为一个额外 datagram；长消息当前按 8-fragment flight 发送，需另行量化可能额外发送的分片数。任何后续修复都要比较 per-target gate、ACK 线程等待、UDP send 延迟、锁范围及 SQLite 事务边界，避免用全局锁损害其他 Peer 的并发投递。
+
+### 29.4 CI 证据纪律
+
+Run 46525181109 的 Python validation、Windows Socket Binding、Linux/Windows 三节点模拟器和 Linux/Windows Rescue2 reference model 均成功；APK build 按路径过滤跳过。新增 Android barrier 测试提交后必须取得 testDebugUnitTest、debug APK、slim release APK 的实际结果，才可升级其证据等级。真机验收仍需单独授权。
