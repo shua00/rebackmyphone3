@@ -128,12 +128,10 @@ public class DiagnosticBatchCoordinatorTest {
     @Test public void sqliteOutboxSurvivesStoreReopenAndReceiverDeduplicatesRetry() {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         context.deleteDatabase("diagnostic_batch_spool.db");
-        context.deleteDatabase("diagnostic_batch_receiver_spool.db");
         final DiagnosticBatchLocalStore senderDb = new DiagnosticBatchLocalStore(context);
-        final DiagnosticBatchLocalStore receiverDb =
-                new DiagnosticBatchLocalStore(context, "diagnostic_batch_receiver_spool.db");
+        final MemoryStore receiverStore = new MemoryStore();
         final DiagnosticBatchCoordinator receiver = new DiagnosticBatchCoordinator(
-                "batch-1", receiverDb, null, (b, p) -> true, () -> 2000);
+                "batch-1", receiverStore, null, (b, p) -> true, () -> 2000);
         final boolean[] failCheckpoint = {true};
         DiagnosticBatchCoordinator.Store failingSender = new DiagnosticBatchCoordinator.Store() {
             @Override public void enqueue(DiagnosticBatchEnvelope e) { senderDb.enqueue(e); }
@@ -186,9 +184,7 @@ public class DiagnosticBatchCoordinatorTest {
         assertTrue(reopenedSenderDb.pending(10).isEmpty());
         assertEquals(1, receiver.getReceivedReports(10).size());
         reopenedSenderDb.close();
-        receiverDb.close();
         context.deleteDatabase("diagnostic_batch_spool.db");
-        context.deleteDatabase("diagnostic_batch_receiver_spool.db");
     }
 
     @Test public void envelopeRoundTripsAndRejectsOversizedPayload() throws Exception {
