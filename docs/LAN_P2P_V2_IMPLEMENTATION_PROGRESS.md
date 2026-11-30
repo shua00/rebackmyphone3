@@ -1993,3 +1993,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 同批已存在的 `trustRevokedAfterClaimPreventsProbeExecution` 时序测试也通过 Android CI：第一次信任检查通过，Claim 后第二次检查模拟撤销，Probe 执行次数为 0，Consent 状态为 FAILED。
 - C02 现在具备关键自动化测试与 CI 证据；下一步做最终生产调用链/迁移边界退出审查，再决定是否关闭 C02。不要把该结论扩展为跨 Android 进程、OS 强杀/断电、真实设备升级、厂商 ROM 或真实 Transport 通过。
 - 远程诊断继续封存，真机验收继续暂停；旧版 `pull_logs_multi()` 保持不变。
+
+
+## 2026-11-30：RDS-C02 代码级退出审查
+
+- 对 `DiagnosticTaskIntakeStore`、`DiagnosticTaskVerifier`、`DiagnosticTaskConsentStore`、旧 `DiagnosticTaskReplayStore` 与 `DiagnosticTaskRunAdapter` 做最终代码路径审查：原子 intake 的事务范围覆盖 task Replay、nonce Replay 和初始 PENDING；条件状态更新防止过期/竞争覆盖；旧 Consent facade 不再自行创建 PENDING；Adapter 在 Probe 前有 Claim 和二次信任检查。
+- 生产调用链静态审计基线 `ee8bbcc0` 未发现 `verifyAndConsume()`、`new DiagnosticTaskReplayStore` 或 `registerPending()` 的生产调用点；后续批次未把旧两步入口接回生产路径。旧方法仍保留 deprecated 兼容性，不应作为正式接收API。
+- 旧 SharedPreferences 迁移已覆盖真实旧 ReplayStore 生成的 key、Consent 状态保留、重放拒绝、畸形数据失败关闭和修复后重试。`f014a212` 的 Push/PR CI（`46398184542` / `46398192956`）均全绿。
+- **C02 代码级缺陷修复与本轮仿真/自动化验收完成，可从本轮 RDS 生产缺陷修复队列中关闭。** 该关闭不延伸为真实设备、OS 故障、跨进程或 Transport 验收。
+- SQLite schema 当前为 v1，`onUpgrade()` 尚无后续版本迁移实现；未来任何 schema 变更必须补充增量迁移与升级测试。启用前仍须完成检查清单列出的真机、真实网络和安全审查。
+- 远程 Transport 继续封存，真机验收继续暂停；旧版 `pull_logs_multi()` 完整保留。

@@ -1,6 +1,6 @@
 # Rescue2 RDS-C02：SQLite 原子任务接收设计
 
-状态：实施中；ConsentStore 已迁移为 SQLite 状态门面，Adapter 状态操作委托 SQLite，测试接收入口已切换原子 Verifier；待 CI 验证及正式调用点审计  
+状态：代码实现与自动化验收完成；生产调用链静态审计未发现旧两步接收入口；真实设备升级/OS 故障/跨进程验证仍未完成（不属于本轮自动化退出范围）  
 日期：2026-11-30  
 适用基线：`cec5fe301bd041c88f050d1af247809657660850`  
 关联文档：[RDS-0 开放决策](RESCUE2_RDS0_OPEN_DECISIONS.md)、[RDS-1 仿真契约](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)、[RDS-1 参考模型](RESCUE2_RDS1_REFERENCE_MODEL.md)
@@ -156,3 +156,13 @@ B. 将 Verifier 的正式接收入口与 ConsentStore 状态读写切换到新�
 - 提交 `f014a2128f6178eb1a5d28d1fb3240f8d28b3930` 新增的兼容测试，先通过旧 `DiagnosticTaskReplayStore.acceptOnce()` 实际生成 task/nonce SHA-256 key，再由 SQLite IntakeStore 迁移；断言两条 Replay 均导入、旧 Consent APPROVED 状态保留、同一任务迁移后仍被拒绝。Push Run `46398184542` 与 PR Run `46398192956` 均 completed/success，Android `testDebugUnitTest` 和 Debug/Release Build 均通过。
 - `DiagnosticTaskRunAdapterTest.trustRevokedAfterClaimPreventsProbeExecution` 已覆盖 Claim 后、Probe 前撤销的受控时序：首次信任检查通过、第二次检查拒绝，Probe 执行次数为 0，Consent 标记 FAILED。该测试随当前通过的 Android CI 一并获得执行证据。
 - C02 关键自动化验收项已具备代码与 CI 证据，但是否正式关闭仍需完成一次最终生产调用链/迁移边界审查；不将此结论扩展为跨进程、OS 强杀、设备升级真机或真实 Transport 验证。
+
+
+## 2026-11-30：C02 代码级退出审查结论
+
+- **代码级结论：C02 原子接收缺陷已修复，仿真/自动化退出门槛完成。** `verifyAndRegisterPending()` 在单个 SQLite 事务中完成 Replay task、Replay nonce 与初始 PENDING；ConsentStore 是 SQLite facade；状态转换使用条件更新；Adapter 在 APPROVED→RUNNING Claim 后、Probe 前再次检查管理员信任。
+- 正式调用链审计记录（`ee8bbcc0a13461125fefba8374eb9245bd1329f4`）未发现生产代码调用 `verifyAndConsume()`、创建 `DiagnosticTaskReplayStore` 或调用 `registerPending()`；这些旧 API 保留为 deprecated 兼容/历史测试用途。后续 C02 提交改动集中在 diagnostics 实现、测试与文档，没有重新引入旧两步生产入口。
+- 迁移验证覆盖旧 SharedPreferences 实际 Replay key 生成格式、旧 Consent 状态导入、重复任务拒绝、畸形迁移失败关闭和修复后重试。提交 `f014a212` 的 Push Run `46398184542`、PR Run `46398192956` 均通过，含 Android 单测与 Debug/Release 构建。
+- SQLite schema 当前为 v1；`onUpgrade()` 尚无后续 schema migration。未来若改变表结构，必须增加向前兼容的增量迁移与升级测试；不得删除旧数据或复用 v1 标记规避迁移。
+- 本结论只关闭 C02 的代码级原子接收缺陷和本轮自动化验收，不表示跨 Android 进程并发、OS 强杀/断电、真实设备升级、厂商 SQLite 行为、磁盘损坏恢复或远程 Transport 已验证。后续启用前检查清单仍是强制门槛。
+- 远程 Transport 继续封存，真机验收继续暂停；旧版 `pull_logs_multi()` 完整保留。
