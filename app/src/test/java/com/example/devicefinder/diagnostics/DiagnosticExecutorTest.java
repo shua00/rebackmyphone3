@@ -114,11 +114,11 @@ public class DiagnosticExecutorTest {
     }
 
 
-    @Test public void nextProbeStartsWhileTimedOutProbeWorkerIsStillRunning() throws Exception {
+    @Test public void nextProbeIsSkippedWhileTimedOutProbeWorkerIsStillRunning() throws Exception {
         CountDownLatch firstWorkerStarted = new CountDownLatch(1);
         CountDownLatch releaseFirstWorker = new CountDownLatch(1);
         CountDownLatch firstWorkerExited = new CountDownLatch(1);
-        AtomicInteger secondObservedFirstStillRunning = new AtomicInteger();
+        AtomicInteger secondProbeExecutions = new AtomicInteger();
         DiagnosticExecutor.TestCase first = new DiagnosticExecutor.TestCase(
                 "non_cooperative_first", new DiagnosticExecutor.Probe() {
             public boolean isSupported() { return true; }
@@ -143,8 +143,7 @@ public class DiagnosticExecutorTest {
                 "second", new DiagnosticExecutor.Probe() {
             public boolean isSupported() { return true; }
             public Map<String, Long> execute() {
-                if (firstWorkerExited.getCount() == 1L)
-                    secondObservedFirstStillRunning.incrementAndGet();
+                secondProbeExecutions.incrementAndGet();
                 return Collections.emptyMap();
             }
         }, 1000L);
@@ -153,9 +152,13 @@ public class DiagnosticExecutorTest {
                     Arrays.asList(first, second), 2, null, null);
             assertTrue(firstWorkerStarted.await(1, TimeUnit.SECONDS));
             assertEquals(DiagnosticRun.Status.TIMEOUT, run.cases.get(0).status);
-            assertEquals(DiagnosticRun.Status.PASS, run.cases.get(1).status);
-            assertEquals("the next Probe overlapped the timed-out worker",
-                    1, secondObservedFirstStillRunning.get());
+            assertEquals(DiagnosticRun.Status.SKIPPED, run.cases.get(1).status);
+            assertEquals("a still-running timed-out worker must block later Probe starts",
+                    "WORKER_BUSY", run.cases.get(1).failureCode);
+            assertEquals("second Probe must not start while the first worker remains alive",
+                    0, secondProbeExecutions.get());
+            assertEquals("only one non-cooperative worker may remain active",
+                    1L, firstWorkerExited.getCount());
         } finally {
             releaseFirstWorker.countDown();
             assertTrue("first Probe worker did not exit after release",

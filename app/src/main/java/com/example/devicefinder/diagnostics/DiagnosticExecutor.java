@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -37,6 +39,8 @@ public final class DiagnosticExecutor {
         }
     }
     private static final AtomicInteger THREAD_IDS = new AtomicInteger();
+    // A timed-out Probe may ignore interruption. Keep at most one Probe worker alive per process.
+    private static final Semaphore PROBE_WORKER_SLOT = new Semaphore(1);
     private DiagnosticExecutor() {}
 
     public static DiagnosticRun execute(DiagnosticRun.Metadata metadata, List<TestCase> tests,
@@ -66,13 +70,41 @@ public final class DiagnosticExecutor {
             long started) {
         if (cancelled(cancellation)) return outcome(test.id, DiagnosticRun.Status.CANCELLED,
                 elapsedMs(started), "CANCELLED");
+        if (!PROBE_WORKER_SLOT.tryAcquire())
+            return outcome(test.id, DiagnosticRun.Status.SKIPPED,
+                    elapsedMs(started), "WORKER_BUSY");
+        final AtomicBoolean slotReleased = new AtomicBoolean(false);
+        final Runnable releaseSlot = () -> {
+            if (slotReleased.compareAndSet(false, true)) PROBE_WORKER_SLOT.release();
+        };
         FutureTask<Map<String, Long>> task = new FutureTask<>(() -> {
-            if (!test.probe.isSupported()) return null;
-            return test.probe.execute();
+            try {
+                if (!test.probe.isSupported()) return null;
+                return test.probe.execute();
+            } finally {
+                // Release before FutureTask publishes normal completion to task.get().
+                releaseSlot.run();
+            }
         });
-        Thread worker = new Thread(task, "DiagnosticProbe-" + THREAD_IDS.incrementAndGet());
-        worker.setDaemon(true);
-        worker.start();
+        boolean workerStarted = false;
+        try {
+            Thread worker = new Thread(() -> {
+                try {
+                    task.run();
+                } finally {
+                    // Also covers cancellation before the FutureTask callable begins.
+                    releaseSlot.run();
+                }
+            }, "DiagnosticProbe-" + THREAD_IDS.incrementAndGet());
+            worker.setDaemon(true);
+            worker.start();
+            workerStarted = true;
+        } catch (RuntimeException startFailure) {
+            return outcome(test.id, DiagnosticRun.Status.FAIL,
+                    elapsedMs(started), stableFailureCode(startFailure));
+        } finally {
+            if (!workerStarted) releaseSlot.run();
+        }
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(test.timeoutMs);
         try {
             while (true) {
