@@ -234,3 +234,13 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 恢复 ZTE 原路径身份后，以相同 message_id 补发；验证接收端持久账本去重、message.persisted 仍恰好一次，新 ACK 到达后只清理对应 Outbox。
 - 该用例补齐了“乱序 + 选择性丢包 + 双端重启 + 恢复”的交叉时序；仍是确定性模型测试，不替代真实 Android 进程崩溃、SQLite crash consistency 或 UDP 切网真机测试。
 - 测试提交：0245d31e；最终验收以本提交及随后文档提交对应的最新 HEAD 完整 CI 为准。
+
+
+## T3 首批：双广播域候选路径与方向性 ACL 故障切换
+
+- 新增 `test_dual_broadcast_domains_use_independent_paths_with_directional_acl`，为 A、B 两端各配置 LAN1、LAN2 两条独立路径，两个广播域和单播 ACL 分别建模。
+- 先验证 LAN1 上 A→B 可达；该方向成功不意味着 B→A 自动可达，反向发现必须单独通过反向 ACL。
+- 仅开放 LAN2 的 B→A 后，反向消息应经 LAN2 成功；验证同网段以外的广播域不会被错误混用。
+- 随后撤销 A→B 的 LAN1 ACL，发送端必须清除不可用的缓存路由，并通过独立 LAN2 候选路径重新发现、发送成功。
+- 该测试验证双路径候选、方向性 ACL 和缓存路由失效后的备选路径恢复；尚未模拟 Android 多 Network socket 绑定、真实路由优先级、漫游切换时序和 AP/STA 并发广播接收。
+- 测试提交：`8e5fccd14ab2a7bcba96f4845ffc7b6a44c6e3b3`；最终以随后文档 HEAD 的完整 CI 为准。
