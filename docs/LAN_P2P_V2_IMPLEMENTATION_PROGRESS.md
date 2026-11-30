@@ -1408,3 +1408,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批仅增加持久层回归测试及仿真/进度文档，不修改 Android 生产逻辑、Python 仿真器或 CI workflow。
 - 测试提交：`0f674bcb`；断言修正提交：`628ce13d`。
 - 最新代码 HEAD `628ce13d7425453afdecb2a6c4438988bead7f11` 的 push/PR CI 正在运行；必须等待该 HEAD 的完整 CI（含 APK 构建、变体标记和上传）结束后再验收。
+
+## 2026-11-30：T4 Peer 恢复冷却调度缺陷修复（等待 CI）
+
+- Run `46339125458` 的 Python、Windows Socket Binding、Android change detection 均通过，但 APK job 中 `LanChatStorePersistenceTest.peerRecoveryCooldownDeadlineSurvivesStoreRestart` 失败（386 tests completed, 1 failed）。失败行是冷却截止时间查询。
+- 根因：恢复事件将目标 `attempt_count` 归零，而 `nextPeerRecoveryEventEligibleAtMs()` 和全局 `nextRecoveryEventEligibleAtMs()` 对目标记录仍过滤 `attempt_count>=MAX_AUTOMATIC_RETRY_ATTEMPTS`，因此无法查询刚恢复目标的持久化冷却截止时间。
+- 已修复生产 SQLite 查询：固定目标冷却时间按未 ACK、`last_recovery_at_ms` 和 Outbox 可投递状态查询；无固定目标的发现阶段消息仍保留消息级重试计数门槛。
+- 回归测试扩展为 Store 重启后再次模拟预算耗尽，验证 Peer 级和全局查询均可发现截止时间，冷却截止前拒绝恢复、到期后允许恢复。
+- 生产修复提交 `ed2c01d7`；测试扩展提交 `619e94ba`。当前最新代码 HEAD 为 `619e94ba529aa67420bcc63f7ffce6124ba3d18a`，等待其完整 CI。
+
