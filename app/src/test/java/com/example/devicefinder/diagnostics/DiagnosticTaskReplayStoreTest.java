@@ -38,6 +38,28 @@ public class DiagnosticTaskReplayStoreTest {
                 1800003600000L, 1800004200000L);
         assertTrue(afterRestart.acceptOnce(reusedAfterExpiry, 1800003600100L));
     }
+    @Test public void twoStoreInstancesCanBothConsumeSameTaskFromSameSnapshot() throws Exception {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences backing = context.getSharedPreferences(
+                "rescue2_diagnostic_task_replay_v1", Context.MODE_PRIVATE);
+        backing.edit().clear().commit();
+        BarrierSharedPreferences barrier = new BarrierSharedPreferences(backing);
+        DiagnosticTaskReplayStore first = new DiagnosticTaskReplayStore(barrier);
+        DiagnosticTaskReplayStore second = new DiagnosticTaskReplayStore(barrier);
+        DiagnosticTaskEnvelope incoming = task("cross-instance", "FFFFFFFFFFFFFFFFFFFFFF",
+                1800000000000L, 1800000600000L);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<Boolean> a = pool.submit(() -> first.acceptOnce(incoming, 1800000000100L));
+            java.util.concurrent.Future<Boolean> b = pool.submit(() -> second.acceptOnce(incoming, 1800000000100L));
+            assertTrue(a.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(b.get(3, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+            backing.edit().clear().commit();
+        }
+    }
+
     @Test public void capacityCountsBothTaskAndNonceEntriesWithoutOverflow() {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         android.content.SharedPreferences prefs = context.getSharedPreferences(

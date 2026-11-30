@@ -17,8 +17,13 @@ public final class DiagnosticTaskReplayStore {
 
     public DiagnosticTaskReplayStore(Context context) {
         if (context == null) throw new IllegalArgumentException("Context is required");
-        preferences = context.getApplicationContext()
-                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        this(context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE));
+    }
+
+    /** Package-private injection seam for deterministic cross-instance concurrency tests. */
+    DiagnosticTaskReplayStore(SharedPreferences preferences) {
+        if (preferences == null) throw new IllegalArgumentException("Preferences are required");
+        this.preferences = preferences;
     }
 
     /** Call only after signature, target and expiry validation have succeeded. */

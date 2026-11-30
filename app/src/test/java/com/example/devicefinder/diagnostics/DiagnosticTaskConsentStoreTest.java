@@ -151,6 +151,28 @@ public class DiagnosticTaskConsentStoreTest {
         Arrays.fill(value, c);
         return new String(value);
     }
+    @Test public void twoStoreInstancesCanBothRegisterSamePendingTaskFromSameSnapshot() throws Exception {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences backing = context.getSharedPreferences(
+                "rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE);
+        backing.edit().clear().commit();
+        DiagnosticTaskVerifier.Result verified = verified(
+                task("cross-instance-register", repeat('F', 22)), 1800000000100L);
+        BarrierSharedPreferences barrier = new BarrierSharedPreferences(backing);
+        DiagnosticTaskConsentStore first = new DiagnosticTaskConsentStore(barrier);
+        DiagnosticTaskConsentStore second = new DiagnosticTaskConsentStore(barrier);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<Boolean> a = pool.submit(() -> first.registerPending(verified, 1800000000100L));
+            java.util.concurrent.Future<Boolean> b = pool.submit(() -> second.registerPending(verified, 1800000000100L));
+            assertTrue(a.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(b.get(3, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+            backing.edit().clear().commit();
+        }
+    }
+
     @Test public void registrationRejectsAtActiveAndRetainedCapacityLimits() throws Exception {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         String prefsName = "rescue2_diagnostic_task_consent_v1";
