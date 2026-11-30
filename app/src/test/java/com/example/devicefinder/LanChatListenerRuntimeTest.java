@@ -581,4 +581,38 @@ public class LanChatListenerRuntimeTest {
         }
     }
 
+
+    @Test public void revokedOwnerRejectsLateSocketAndWorkerAttachmentAfterReservation() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("late-attach-service-epoch");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance reserved = new LanChatListenerInstance(
+                "late-attach-path", version, owner);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        DatagramSocket candidate = socket();
+        Thread worker = new Thread(() -> { });
+        try {
+            assertTrue("the path reservation is published before resources attach",
+                    runtime.installInstance(reserved));
+            assertTrue("Service/path retirement revokes the exact owner token", owner.revoke());
+            assertFalse("a stale reservation cannot acquire a socket after owner revocation",
+                    reserved.attachSocket(candidate));
+            assertFalse("a stale reservation cannot acquire a worker after owner revocation",
+                    reserved.attachThread(worker));
+            assertNull(reserved.socket());
+            assertNull(reserved.thread());
+            assertTrue("the stale reservation can still be compare-and-removed",
+                    runtime.removeInstance(reserved));
+            assertEquals(0, runtime.instanceCount());
+            assertEquals(0, registry.listenerCount());
+        } finally {
+            candidate.close();
+        }
+    }
+
 }
