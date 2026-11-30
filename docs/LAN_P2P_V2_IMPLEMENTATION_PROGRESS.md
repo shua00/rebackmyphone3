@@ -1808,3 +1808,9 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 C01 fixture 与测试：模型输出两个 Probe starts、两次 History save attempt、同 runId 同内容时一条唯一历史记录、一个成功完成转换和一个失败转换。
 - 这是源码结构的抽象 interleaving 模型，不是真实 JVM 多线程屏障测试；尚不能宣称 Android 运行时竞态已复现。
 - C01 代码/fixture/测试已提交；对应 Push/PR CI 尚在运行，等待最终结果。
+
+### RDS-C01 Push CI 结果
+
+- C01 代码/fixture/测试提交 `e7b1f9453303cce5136e5e1984b115072c518e01` 对应 Push Run `46363336470` 最终 `completed/success`。
+- Linux 完整 Python 回归 579 tests、1 skipped；RDS-1 专项 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。Push Android Build 按 path gate 跳过。
+- 同提交 PR Run `46363343021` 的 Android Build 在本记录时仍在执行；待最终状态补记。
