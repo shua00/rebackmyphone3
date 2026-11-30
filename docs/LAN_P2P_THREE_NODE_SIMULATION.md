@@ -359,3 +359,13 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 随后单独触发目标 B 的恢复事件，确认 B 才能恢复发送预留；A 与已 ACK 目标不受影响。
 - 该测试覆盖共享 Outbox 消息状态与每目标独立重试 epoch 的交叉边界，避免消息级重新打开误解读为所有目标都可发送。
 - 测试通过 Robolectric/SQLite 直接检查持久化目标状态；仍不等价于真实 Android 网络回调和多设备同时在线的端到端测试。
+
+
+## T4 补充：单个 Peer 恢复事件跨多条 Outbox 消息的隔离（2026-11-30）
+
+- 新增生产 SQLite/Robolectric 测试 `onePeerRecoveryEventResetsOnlyThatPeersTargetsAcrossMultipleMessages`。
+- 两条消息均包含同一返回在线 Peer 和一个仍离线 Peer；第一条消息的返回在线 Peer 已 ACK，第二条尚未 ACK。
+- 触发一次返回在线 Peer 的恢复事件，验证只重置该 Peer 在第二条消息中的耗尽目标；第一条已 ACK 目标保持 ACK，两个消息中的离线 Peer 仍保持耗尽预算。
+- 验证恢复后只能为第二条消息的未 ACK 返回在线目标预留发送；已 ACK 目标和仍离线目标均不能预留。
+- 再次在冷却窗口内触发同一 Peer 恢复事件，不会重复重置。
+- 此测试补齐了“恢复事件跨多条消息”的生产持久化边界；不替代真实设备网络恢复、广播发现和 UDP 端到端验证。
