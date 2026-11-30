@@ -33,6 +33,7 @@ on:
       - "lan_p2p_transfer_auth.py"
       - "lan_p2p_network_paths.py"
       - "lan_p2p_socket_binding.py"
+      - "lan_p2p_three_node_simulator.py"
       - "lan_p2p_transfer_runtime.py"
       - "lan_p2p_transfer_service.py"
       - "lan_p2p_transfer_provision.py"
@@ -120,9 +121,27 @@ jobs:
         run: |
           python -m py_compile lan_p2p_socket_binding.py tests/test_lan_p2p_socket_binding.py
           python -m unittest discover -s tests -p test_lan_p2p_socket_binding.py -v
+  validate-three-node-simulator:
+    name: Validate three-node simulator (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile simulator and tests
+        run: python -m py_compile lan_p2p_three_node_simulator.py tests/test_lan_p2p_three_node_simulator.py
+      - name: Run three-node simulator regression suite
+        run: python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
 
   build:
-    needs: [detect-android-changes, validate-python, validate-windows-socket-binding]
+    needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:
