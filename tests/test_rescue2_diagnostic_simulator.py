@@ -78,6 +78,19 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_fixture(scenario)
 
+    def test_timeout_and_cancel_can_return_while_daemon_workers_ignore_interrupt(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C04"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual([2, 1], result["executorReturnActiveWorkers"])
+        self.assertEqual(0, result["activeDaemonWorkerCount"])
+        self.assertEqual("TIMEOUT_RETURNED_INTERRUPT_REQUESTED", result["outcomes"]["2"])
+        self.assertEqual("INTERRUPT_IGNORED_WORKER_STILL_RUNNING", result["outcomes"]["3"])
+        self.assertEqual("CANCELLED_RETURNED_INTERRUPT_REQUESTED", result["outcomes"]["5"])
+        self.assertEqual("INTERRUPT_IGNORED_WORKER_STILL_RUNNING", result["outcomes"]["6"])
+        self.assertEqual("WORKER_EXITED", result["outcomes"]["8"])
+        self.assertEqual("WORKER_EXITED", result["outcomes"]["10"])
+
 
 if __name__ == "__main__":
     unittest.main()
