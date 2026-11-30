@@ -25,6 +25,26 @@ public final class DiagnosticTaskVerifier {
 
     private DiagnosticTaskVerifier() {}
 
+    /**
+     * Preferred atomic intake path. Signature/target/expiry checks run first, then administrator
+     * trust is checked again immediately before the single SQLite transaction that consumes
+     * task+nonce replay identities and creates PENDING consent.
+     */
+    public static Result verifyAndRegisterPending(String encodedJson, byte[] signature,
+            String localParticipantId, long nowEpochMs, Rescue2AdminTrustStore trustStore,
+            DiagnosticTaskIntakeStore intakeStore) {
+        Result verified = verify(encodedJson, signature, localParticipantId, nowEpochMs, trustStore);
+        if (!verified.accepted) return verified;
+        if (intakeStore == null || trustStore == null
+                || !trustStore.isTrusted(verified.envelope.adminKeyFingerprint))
+            return new Result(false, "UNTRUSTED_ADMIN_OR_UNAVAILABLE", null);
+        if (!intakeStore.acceptOnceAndRegisterPending(verified.envelope, nowEpochMs))
+            return new Result(false, "REPLAYED_CAPACITY_OR_UNAVAILABLE", null);
+        return new Result(true, "OK", verified.envelope, true);
+    }
+
+    /** @deprecated Use verifyAndRegisterPending so replay and initial consent commit atomically. */
+    @Deprecated
     public static Result verifyAndConsume(String encodedJson, byte[] signature,
             String localParticipantId, long nowEpochMs, Rescue2AdminTrustStore trustStore,
             DiagnosticTaskReplayStore replayStore) {
