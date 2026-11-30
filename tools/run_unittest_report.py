@@ -13,6 +13,7 @@ from pathlib import Path
 import platform
 import sys
 import time
+import tracemalloc
 import unittest
 
 
@@ -20,6 +21,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start-dir", default="tests")
     parser.add_argument("--pattern", default="test*.py")
+    parser.add_argument(
+        "--profile-memory",
+        action="store_true",
+        help="opt in to tracemalloc peak Python-heap measurement",
+    )
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[1]
@@ -27,6 +33,9 @@ def main() -> int:
     sys.path.insert(0, str(repo_root))
 
     total_started = time.perf_counter()
+    cpu_started = time.process_time()
+    if args.profile_memory:
+        tracemalloc.start()
     discovery_started = time.perf_counter()
     suite = unittest.defaultTestLoader.discover(
         start_dir=args.start_dir,
@@ -39,6 +48,11 @@ def main() -> int:
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     execution_seconds = time.perf_counter() - execution_started
     total_seconds = time.perf_counter() - total_started
+    process_cpu_seconds = time.process_time() - cpu_started
+    python_peak_traced_bytes = None
+    if args.profile_memory:
+        _, python_peak_traced_bytes = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
 
     failures = len(result.failures)
     errors = len(result.errors)
@@ -68,6 +82,9 @@ def main() -> int:
         "discovery_seconds": round(discovery_seconds, 6),
         "execution_seconds": round(execution_seconds, 6),
         "total_seconds": round(total_seconds, 6),
+        "process_cpu_seconds": round(process_cpu_seconds, 6),
+        "memory_profile_enabled": args.profile_memory,
+        "python_peak_traced_bytes": python_peak_traced_bytes,
         "python": sys.version.split()[0],
         "platform": platform.platform(),
         "exit_code": exit_code,
