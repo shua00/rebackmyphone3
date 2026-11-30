@@ -1814,3 +1814,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - C01 代码/fixture/测试提交 `e7b1f9453303cce5136e5e1984b115072c518e01` 对应 Push Run `46363336470` 最终 `completed/success`。
 - Linux 完整 Python 回归 579 tests、1 skipped；RDS-1 专项 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。Push Android Build 按 path gate 跳过。
 - 同提交 PR Run `46363343021` 的 Android Build 在本记录时仍在执行；待最终状态补记。
+
+## 2026-11-30：Rescue2 RDS-C04 Probe worker 忽略中断场景
+
+- 重新核查当前分支 `DiagnosticExecutor.java` 与 `DiagnosticExecutorTest.java`。生产实现每个 Probe 创建一个 daemon Thread；超时/取消仅调用 `FutureTask.cancel(true)` 后返回，不等待线程退出。
+- 明确当前不是有界线程池：没有全局并发 worker 上限、队列容量或拒绝策略；并发调用可分别创建 Probe worker。不能将 RDS-0 建议的有界线程池写成当前实现。
+- 更新独立参考模型，增加 worker 启动、调用方 TIMEOUT/CANCELLED 返回、中断请求/忽略、worker 独立退出和 executor 返回快照事件。
+- 新增 fixture `RDS-C04-timeout-worker-ignores-interrupt` 与专项测试：模拟两个 worker 均忽略中断，调用方返回时活动 worker 数为 2；一个退出后为 1；全部退出后为 0。
+- 该场景是生产控制流的确定性生命周期抽象，不是 JVM/Robolectric 真线程复现，不足以单独登记生产缺陷。建议后续以屏障测试验证调用返回与 worker 退出的真实先后关系，并在 finally 中确保释放阻塞线程。
+- 模型、fixture、测试和专题记录已提交；当前等待对应 Push/PR CI 最终结果，暂不宣称 C04 通过。
+- 本轮未修改 Android 生产代码、Android 测试、CI workflow 或旧版 `pull_logs_multi()`；未恢复远程诊断开发；真机验收继续暂停。
