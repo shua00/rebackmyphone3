@@ -1928,3 +1928,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 自动巡检时最新完整通过的 CI：C05 签名夹具修正 SHA `aefc9185` Push/PR Run `46380451487`/`46380460745` 成功；MemoryStore 批次投递 SHA `3fa2b140` Push/PR Run `46380520647`/`46380531802` 成功。新原子 Claim 与 SQLite 重开测试的 CI 仍在执行，尚不标记通过。
 - 下一步：等待最新代码/测试加固提交的 Android `testDebugUnitTest`、Debug/Release APK、Python 与跨平台任务完成；如失败立即读取 job logs 并修正。之后做 RDS-1 阶段回归并补齐 CI 证据。
 - 边界保持不变：不启动真机验收；不恢复远程诊断；不修改旧版 `pull_logs_multi()`。
+
+
+## 2026-11-30：RDS-1 自动巡检修复批次最终状态（C03/C04/C05/C13）
+
+- **C03 Replay/Consent 跨 Store 并发**：修复前两个实例可基于旧快照同时报告成功。提交 `2fe315057f97f05710b8186645412d2abb0cfd52` 为 Replay 消费、Consent 注册及状态转换增加进程级共享锁；提交 `3c26e39fa7e5b793b6a6829ace298ea3c0cd7f95` 加固有界屏障测试，要求同进程两个 Store 实例只有一个成功。两提交的 Push/PR Runs（`46383626140`/`46383636857`、`46384086557`/`46384095754`）均成功。**范围只覆盖同一 Android 进程，不覆盖多进程。**
+- **C04 Probe worker 生命周期**：修复前 Probe 忽略 interrupt 时，调用方虽返回 TIMEOUT，worker 仍可存活且下一 Probe 会重叠启动。提交 `0a6c43b8888ea35ff931f54bc5f0efdffebfe2ce` 增加进程级单 worker 槽位；旧 worker 实际退出前，后续 Probe 返回 `SKIPPED / WORKER_BUSY`，不再新建线程。Push Run `46384503375`、PR Run `46384516314` 均成功，含 Android Build。该修复限制累积，不会强制终止忽略中断的 Probe。
+- **C05 Adapter 原子 Claim**：同一已批准任务的并发 Adapter 调用现在必须先争抢 `APPROVED → RUNNING`，只有一个调用可进入 Probe。最终回归提交 `38e32d740df9729b286bf8cfd5b1500b7e3eaddb` 的 Push/PR Runs `46383046872`/`46383054598` 均成功。
+- **C13 Outbox 检查点失败**：MemoryStore 故障注入测试验证 Coordinator 的 at-least-once 重试/接收去重；SQLite 测试只验证发送端 Outbox 关闭/重开后保留并重投同一 eventId，接收端在该用例中是 MemoryStore。SQLite Inbox 关闭/重建后的持久化去重由独立测试覆盖。**尚未完成双端 SQLite + OS 强杀的端到端崩溃恢复验证。**
+- 本批自动化 CI 通过不代表真机验收、真实网络 Transport、厂商 ROM 行为或远程诊断链路通过。远程诊断继续封存；不启动真机验收；旧版 `pull_logs_multi()` 保持原样。

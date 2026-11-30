@@ -114,10 +114,9 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 
 以当前分支 `5af02871acd04a77ebc041c812ea43396f95355b` 的源码为审查快照：
 
-- `DiagnosticExecutor.runOne()` 为每个 Probe 创建独立 `FutureTask` 和 daemon `Thread`，线程名为 `DiagnosticProbe-*`。
-- 超时或取消时调用 `task.cancel(true)` 后立即构造 `TIMEOUT`/`CANCELLED` 结果并返回；没有 `Thread.join()`、worker 退出确认或等待清理。
-- 当前实现不是有界线程池，没有线程池容量、队列长度或拒绝策略可供建模。单次诊断按测试计划逐个启动 Probe，但多个并发 `execute()` 调用不受该方法内的全局 worker 数上限约束。
-- Java interrupt 是协作式取消；Probe 若忽略中断或执行不可中断操作，不能由 `FutureTask.cancel(true)` 强制终止。
+- 修复前，`DiagnosticExecutor.runOne()` 为每个 Probe 创建独立 `FutureTask` 和 daemon `Thread`，超时/取消后调用 `task.cancel(true)` 即返回，没有等待 worker 退出；忽略中断的 worker 可与后续 Probe 重叠。
+- 修复后增加进程级单 worker 槽位（Semaphore）。只有实际 worker 退出后才释放槽位；若槽位仍被占用，后续 Probe 不创建新线程，返回 `SKIPPED / WORKER_BUSY`。
+- 这不是强制终止机制，也不是线程池队列：一个永久忽略中断的 worker 会占住唯一槽位，直到进程退出或该 worker 自行结束；此期间后续 Probe fail-closed 跳过。
 
 ### 9.2 C04 参考模型场景
 
@@ -129,25 +128,25 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 
 ### 9.3 归因与后续验证
 
-- 这是从当前源码控制流直接映射出的生命周期风险模型，不是 Android 线程泄漏的运行时复现，也不是已确认的生产缺陷。
-- 已补充 Java 单元测试 `timeoutReturnsBeforeProbeWorkerThatIgnoresInterruptExits()`：Probe 忽略 interrupt 并等待 CountDownLatch，断言执行结果已为 TIMEOUT 时 worker 仍未退出，再于 finally 释放屏障并等待 worker 结束。该测试对应 Push/PR Run `46367118728` / `46367123753`，两条 Android Build 尚在执行，待最终状态补记。
-- 推荐的有界 worker 池、最大并发数、排队/拒绝策略属于 RDS-0 目标建议；当前生产实现并未采用，C04 不将其当成现状。
-- 本轮未修改 Android 生产代码；新增的 Java 单元测试仅验证现有线程生命周期行为。旧版 `pull_logs_multi()` 未改动；远程诊断仍封存；真机验收仍暂停。
+- C04 原始测试与参考模型确认了修复前的生产风险：Probe 忽略 interrupt 时，调用方已返回 TIMEOUT，但 worker 仍存活，下一 Probe 会重叠启动。
+- 修复后 Java 回归测试 `nextProbeIsSkippedWhileTimedOutProbeWorkerIsStillRunning()` 验证：第一 Probe 超时后仍活动，第二 Probe 必须是 `SKIPPED`、failureCode=`WORKER_BUSY`，且第二 Probe 的 execute 不得进入。
+- 生产修复提交 `0a6c43b8888ea35ff931f54bc5f0efdffebfe2ce`：进程级最多一个 Probe worker；worker 实际退出后释放槽位。它限制线程累积，不代表可强制杀死忽略中断的 Probe。
 
 ### RDS-C04 CI 最终验收补记
 
-- Java 单元测试 `timeoutReturnsBeforeProbeWorkerThatIgnoresInterruptExits()` 所在提交 `88c863df686bfd528cfcc79bec0d0025f699b19e` 的 Push Run [46367118728](https://github.com/shua00/rebackmyphone3/actions/runs/46367118728) 与 PR Run [46367123753](https://github.com/shua00/rebackmyphone3/actions/runs/46367123753) 均最终 `completed/success`。
-- 文档更新提交 `3937bedea8617fdd58e21de9f95a7a684b50ed33` 的 PR Run [46367312785](https://github.com/shua00/rebackmyphone3/actions/runs/46367312785) 也 `completed/success`。
+- 原始 worker 生命周期测试提交 `88c863df686bfd528cfcc79bec0d0025f699b19e` 的 Push Run [46367118728](https://github.com/shua00/rebackmyphone3/actions/runs/46367118728) 与 PR Run [46367123753](https://github.com/shua00/rebackmyphone3/actions/runs/46367123753) 均成功。
+- 单 worker 槽位修复提交 `0a6c43b8888ea35ff931f54bc5f0efdffebfe2ce` 的 Push Run [46384503375](https://github.com/shua00/rebackmyphone3/actions/runs/46384503375) 与 PR Run [46384516314](https://github.com/shua00/rebackmyphone3/actions/runs/46384516314) 均最终 `completed/success`，Android Build 与所有 Python/跨平台专项均成功。
 - 因此 C04 Python 模型、Linux/Windows 专项、Java/Robolectric 屏障测试和 Android Build 均有 CI 成功证据；仍不等于真实 Android 设备运行时或长期负载验收。
 
 ## 10. RDS-C03 ReplayStore / ConsentStore 跨实例读改写交错
 
 ### 10.1 生产实现核查
 
-- `DiagnosticTaskReplayStore.acceptOnce()` 与 `DiagnosticTaskConsentStore.registerPending()` 都声明为 `synchronized`，但锁对象是各自 Store 实例；不同实例不共享 monitor。
+- 初始实现中，`DiagnosticTaskReplayStore.acceptOnce()` 与 `DiagnosticTaskConsentStore.registerPending()` 虽声明为 `synchronized`，但锁对象是各自 Store 实例；不同实例不共享 monitor。
 - 两个 Store 构造函数从 Application Context 获取同名 SharedPreferences，因此独立实例共享同一底层偏好文件。
 - ReplayStore 的 `getAll()`、逐项检查、容量判断与最终 `Editor.commit()` 是多个独立操作；ConsentStore 的 `getString()`/`getAll()` 检查与最终 `Editor.commit()` 同样不是跨实例原子 compare-and-set。
 - SharedPreferences 单次 Editor commit 的持久化不等于前置读、检查、后置写构成一个原子事务。
+- 修复后，ReplayStore 与 ConsentStore 分别增加静态进程级锁，将各自完整的读—检查—写流程串行化；ConsentStore 的注册、批准、取消、Claim 和终态转换共享同一个进程锁。
 
 ### 10.2 C03 确定性交错模型
 
@@ -159,17 +158,18 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 
 ### 10.3 归因与后续验证
 
-- 当前模型只证明代码结构存在非原子窗口；不能单独登记生产缺陷，也不能把此结果当成 Robolectric 多线程压力测试结论。
-- 后续若需真实适配器验证，可在 Robolectric 中创建两个 Store 实例并用 CountDownLatch 同步并发调用，重复执行不同 taskId/nonce 和同 taskId/nonce 两类用例；概率压力测试只能提供观察证据，不应替代确定性线性化测试。
-- 若要稳定复现 stale-read，需要可控的存储适配器/测试 seam，在读快照与 commit 之间设置屏障；是否引入此 seam 或改为 SQLite 原子约束，应先确认目标语义，不为测试而无必要扩大生产 API。
-- 当前推荐目标仍以 RDS-0 开放决策为准：若明确支持单进程多实例，需共享锁/单一协调器或原子存储约束；若仅支持单实例，应明确并强制实例生命周期约束。尚未批准生产修复方案。
-- 本轮未修改 Android 生产代码、Android Store 测试、CI workflow 或旧版 `pull_logs_multi()`；远程诊断仍封存；真机验收仍暂停。
+- C03 的旧 JSONL fixture 保留为“修复前 stale-read 行为”基线，表达两个实例可能都报告 ACCEPTED；它不再代表当前生产实现。
+- Android/Robolectric 适配器测试现使用两个独立 Store 实例、共享 SharedPreferences 和有界读屏障：无共享锁时两个调用会取得相同旧快照；有进程锁时第一个事务提交后第二个才读取，最终必须恰有一个调用成功。
+- Replay 测试断言仅一组 task/nonce ledger entry；Consent 测试断言仅一个 PENDING 注册。屏障等待有超时，避免正确的全局锁把测试永久阻塞。
+- 当前生产修复明确支持范围为同一 Android 进程内多个 Store 实例；不声称跨进程原子性。若未来组件运行在独立 Android 进程，必须改用 SQLite 条件更新/事务或其他跨进程原子机制。
+- 生产修复提交 `2fe315057f97f05710b8186645412d2abb0cfd52`，测试加固提交 `3c26e39fa7e5b793b6a6829ace298ea3c0cd7f95`。
 ### RDS-C03 CI 结果
 
 - 模型提交 `732681db4870a8400617a138f2bc4cae95195177` 的 Push Run [46368384133](https://github.com/shua00/rebackmyphone3/actions/runs/46368384133) 与 PR Run [46368392141](https://github.com/shua00/rebackmyphone3/actions/runs/46368392141) 均成功。
 - Fixture 提交 `8b7ae5b3e8a4d56fa7dad9825a1d2635ff9ad42b` 的 Push Run [46368426272](https://github.com/shua00/rebackmyphone3/actions/runs/46368426272) 与 PR Run [46368434246](https://github.com/shua00/rebackmyphone3/actions/runs/46368434246) 均成功。
 - 测试提交 `e2dcec6cc592c583c5cfa87b7fca9779d7bdc1f2` 的 Push Run [46368458652](https://github.com/shua00/rebackmyphone3/actions/runs/46368458652) 与 PR Run [46368465904](https://github.com/shua00/rebackmyphone3/actions/runs/46368465904) 均成功，PR Build 成功。
-- 以上是参考模型和完整 CI 证据，不是 SharedPreferences 多线程运行时复现。
+- 以上旧模型 CI 证明了修复前 stale-read 轨迹可被重复表达；修复后的 Robolectric 适配器测试另有完整 CI 证据：提交 `2fe315057f97` 的 Push Run [46383626140](https://github.com/shua00/rebackmyphone3/actions/runs/46383626140) 与 PR Run [46383636857](https://github.com/shua00/rebackmyphone3/actions/runs/46383636857) 均成功；测试加固提交 `3c26e39fa7e5` 的 Push Run [46384086557](https://github.com/shua00/rebackmyphone3/actions/runs/46384086557) 与 PR Run [46384095754](https://github.com/shua00/rebackmyphone3/actions/runs/46384095754) 均成功，包含 Android Build。
+- 证据边界：CI 证明同进程多 Store 实例的适配器回归测试通过，不证明跨 Android 进程 SharedPreferences 事务或真机厂商实现行为。
 
 ## 11. RDS-C05 取消与完成的跨实例提交顺序
 
@@ -280,12 +280,14 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 修复提交 `e3f2c2372988fdc7ab0746b838f11a47f0d01906` 引入 `APPROVED -> RUNNING` 原子 Claim、完成/失败终态及取消兼容；随后提交 `3970930642802edfc189bd1c63ed733a6bb86306` 移除注册路径上的测试屏障死锁风险，并加入 SQLite Outbox 重开测试；提交 `88a2ef0aa1376f2ed2543690cfe08c71708d2ce5` 修正单赢家测试屏障计数。
 - 当前回归测试使用两个独立的 `DiagnosticTaskConsentStore` 实例并发争抢同一任务，预期只有一个调用进入 Probe，另一调用收到 `SecurityException`，最终状态为 COMPLETED。它验证的是单 Android 进程内跨 Store 实例 Claim；不证明跨 Android 进程原子性。
 - 设计边界：当前实现以静态进程锁协调 SharedPreferences 状态转换。若未来组件运行在独立 Android 进程，必须改用 SQLite 条件更新/事务或其他跨进程原子机制；不得把进程内锁描述成跨进程锁。
-- 状态：C05 修复代码已提交，最终 Android/Robolectric CI 结果待最新提交 `88a2ef0` 及其后续测试加固提交的 Actions 运行结束后补记。未启动真机验收；远程诊断仍封存；旧版 `pull_logs_multi()` 未修改。
+- 最终 CI：包含 C05 单赢家并发测试的提交 `38e32d740df9729b286bf8cfd5b1500b7e3eaddb` 的 Push Run [46383046872](https://github.com/shua00/rebackmyphone3/actions/runs/46383046872) 与 PR Run [46383054598](https://github.com/shua00/rebackmyphone3/actions/runs/46383054598) 均 `completed/success`，Android Build 成功。
+- 未启动真机验收；远程诊断仍封存；旧版 `pull_logs_multi()` 未修改。
 
 ## 18. RDS-C13 Outbox 投递检查点失败与 SQLite 重开恢复（2026-11-30）
 
 - 首轮测试提交 `3fa2b140a7b1319251903796f67cb99284288c58` 使用 MemoryStore 故障注入：接收端已接受 eventId 后，发送端 markDelivered 检查点失败；重建 Coordinator 后重投，接收端返回 DUPLICATE，最终发送端标记 Delivered。Push Run `46380520647`、PR Run `46380531802` 均成功。
 - 该首轮测试只证明 Coordinator 在共享内存 Store 状态下的 at-least-once 重试/去重语义，不是持久化或真实进程崩溃恢复。
-- 后续新增 `DiagnosticBatchLocalStore` SQLite 适配器测试：发送端已把事件写入 SQLite，接收端已持久化后，注入发送端 markDelivered 检查点异常；关闭并重开 SQLite Outbox，再重试同一 eventId，接收端必须返回 DUPLICATE，最终 Outbox 清空且 Inbox 仍只有一条记录。
-- SQLite 重开测试模拟数据库对象/协调器重建，保留真实 SQLite 已提交状态；仍不等同于 OS 强杀进程、设备重启、断电或存储介质故障。
-- 代码提交 `3970930642802edfc189bd1c63ed733a6bb86306` 已包含该测试；Android/Robolectric CI 结果待最新提交运行结束后补记。远程 Transport 仍未实现，远程诊断继续封存。
+- 后续新增的 SQLite 适配器测试 `sqliteSenderOutboxSurvivesReopenAndRetriesSameEventId()`：发送端将事件写入真实 SQLite Outbox；接收端在该测试中使用 MemoryStore。注入发送端 markDelivered 检查点异常，关闭并重开 SQLite Outbox，再重试同一 eventId；断言重投保留 eventId、接收端 MemoryStore 返回 DUPLICATE、发送端 Outbox 最终清空。
+- 接收端 SQLite Inbox 的持久化去重由独立测试 `inboxEventIdRemainsDeduplicatedAfterStoreRecreation()` 覆盖。当前没有一项测试把“发送端 SQLite 重开 + 接收端 SQLite 重开 + 进程强杀”组合成端到端崩溃恢复。
+- SQLite Outbox 重开测试只模拟数据库对象/协调器重建，保留真实 SQLite 已提交状态；仍不等同于 OS 强杀进程、设备重启、断电或存储介质故障。
+- 该测试方法名/边界澄清与 C03 屏障测试加固同在提交 `3c26e39fa7e5b793b6a6829ace298ea3c0cd7f95`；Push Run [46384086557](https://github.com/shua00/rebackmyphone3/actions/runs/46384086557) 与 PR Run [46384095754](https://github.com/shua00/rebackmyphone3/actions/runs/46384095754) 均成功，含 Android Build。远程 Transport 仍未实现，远程诊断继续封存。

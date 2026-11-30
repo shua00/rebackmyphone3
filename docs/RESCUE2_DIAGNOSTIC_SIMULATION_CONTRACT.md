@@ -177,12 +177,12 @@ LocalStore 使用 eventId 全局主键（不是 batchId + eventId 复合键）�
 | ID | 不变量/性质 | 现状 |
 |---|---|---|
 | RDS-I01 | 无效签名、错误目标、未信任管理员、过期任务不进入 PENDING | 当前验证链路要求 |
-| RDS-I02 | 同一 taskId 或 nonce 在有效期内不能被重复消费 | ReplayStore 单实例同步路径实现；跨实例竞态待测 |
+| RDS-I02 | 同一 taskId 或 nonce 在有效期内不能被重复消费 | ReplayStore 完整读改写由进程级共享锁保护；同进程多 Store 实例回归已通过；跨进程不保证 |
 | RDS-I03 | 只有明确 APPROVED 的任务才进入 Adapter 执行 | Adapter 当前检查 |
 | RDS-I04 | Probe 只能从注册只读目录选择 | Adapter 当前白名单目录选择 |
-| RDS-I05 | 任务执行具有唯一 owner，不发生并发重复 Probe | 当前未保证，OPEN_DECISION |
+| RDS-I05 | 任务执行具有唯一 owner，不发生并发重复 Probe | Adapter 在 Probe 前执行 APPROVED→RUNNING 原子 Claim；同进程多 Store 实例单赢家测试通过；跨进程不保证 |
 | RDS-I06 | 报告保存成功后才标记 COMPLETED | Adapter 当前顺序；两步非原子 |
-| RDS-I07 | Probe timeout/cancel 返回后不存在残留 worker | 当前未保证；忽略中断需实测 |
+| RDS-I07 | Probe timeout/cancel 返回后不存在残留 worker | 不保证零残留；忽略中断的 worker 可暂时存活，但进程级最多 1 个；槽位占用时后续 Probe 跳过并标记 WORKER_BUSY |
 | RDS-I08 | 报告先持久化再尝试发送 | Coordinator/Store 当前接口契约 |
 | RDS-I09 | 发送失败或发送后崩溃不得丢失 pending 事件 | at-least-once 目标；依赖 durable Store |
 | RDS-I10 | 接收端 eventId 重复不重复入 inbox | Store 当前接口契约；重启/持久化故障待测 |
@@ -197,8 +197,8 @@ LocalStore 使用 eventId 全局主键（不是 batchId + eventId 复合键）�
 |---|---|---|---|
 | RDS-C01 | 两个执行调用用屏障同时越过 APPROVED 检查 | Probe 实际进入次数、状态、历史记录数 | 若重复执行，先记 OPEN_DECISION/实现观察；需契约决策后才能判生产缺陷 |
 | RDS-C02 | Replay 消费成功后，Consent registerPending 被注入失败 | replay ledger、Consent 状态、同任务重投结果 | 明确验证失败窗口；不能把两个 Store 假设为事务 |
-| RDS-C03 | 两个 ReplayStore/ConsentStore 实例并发读改写 | 最终 key/state、重复消费次数、提交结果 | 单实例 synchronized 不等于跨实例原子性 |
-| RDS-C04 | Probe 忽略 interrupt，超过 timeout 后继续运行 | API 返回时间、worker 退出时间、并发残留数 | 区分结果状态与 worker 生命周期 |
+| RDS-C03 | 两个 ReplayStore/ConsentStore 实例并发读改写 | 最终 key/state、重复消费次数、提交结果 | 修复前模型保留 stale-read 基线；当前同进程使用进程锁，适配器测试要求单赢家；跨进程不保证 |
+| RDS-C04 | Probe 忽略 interrupt，超过 timeout 后继续运行 | API 返回时间、worker 退出时间、后续 Probe 是否被 WORKER_BUSY 跳过、活动 worker 上限 | 区分结果状态与 worker 生命周期；不能声称强制终止 worker |
 | RDS-C05 | cancel 与 Probe 正常完成同时发生 | Probe 完成、run 结果、Consent 最终状态、历史保存 | 先记录当前胜者，不预设未定义的优先级 |
 | RDS-C06 | Transport.send 成功后、markDelivered 前崩溃 | outbox 状态、恢复后发送次数、接收端 eventId 数 | 允许重复传输，要求 inbox 幂等 |
 | RDS-C07 | Inbox 持久化失败，随后同 eventId 重试 | 首次结果、重试结果、inbox 行数 | 不得将“发送端收到异常”误当已接受 |
