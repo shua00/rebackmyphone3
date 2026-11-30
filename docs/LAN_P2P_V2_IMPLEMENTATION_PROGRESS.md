@@ -1462,3 +1462,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 已修正为调用返回 Boolean 的 `withPathWrites(Collections.singletonList(path.identity()), ...)`，保留原测试意图：Service Destroy 持有 Service Write Gate 时，排队的路径发布不能越过；Destroy 完成后该 mutation 返回 false，发布动作不执行。
 - 修正提交：`a0dc64ffeed81792f4c218818cdf629c7236ffe5`。
 - 本文档记录提交后，必须以最新文档 HEAD 对应 CI 全部成功作为本批验收条件；在此之前不宣告通过。
+
+
+## 2026-11-30：T5 Owner 撤销与延迟资源 Attach 交叉补测（等待 CI）
+
+- 继续只读审查 TrackingService secondary listener 启动顺序：Instance reservation、Socket attach、Runtime/Registry Lease 注册、Thread attach 均在对应 Path Write Gate 内完成，并在 worker.start() 前再次检查 Service Destroy、PathVersion 和 Instance identity。
+- Owner 与 Instance/Runtime Lease/Registry Listener 共享同一资源令牌。Owner 被撤销后，LanChatListenerInstance.attachSocket() 与 attachThread() 均会拒绝迟到的资源附着；因此即使资源创建/线程准备跨越了退休窗口，也不能重新获得有效 Owner。
+- 新增 Java 回归 `revokedOwnerRejectsLateSocketAndWorkerAttachmentAfterReservation`：先发布 Instance reservation，再模拟 Service/Path 退休撤销 Owner，随后尝试附着 DatagramSocket 和 NEW Thread；两者均必须被拒绝，且 reservation 可安全 compare-and-remove。
+- 本轮未发现新的生产代码缺陷，不修改生产逻辑。该测试验证 Owner token 的迟到 Attach 防线；不声称覆盖真实 Android Thread Scheduler、系统 Service 回调时序或 OEM Socket 行为。
+- 测试提交：`570495e448d6821a50a176b76d81f348511e48cd`。最新进度文档 HEAD 对应 CI 尚待完成；通过前不验收本批。
