@@ -22,19 +22,8 @@ public final class DiagnosticRunHistoryStore extends SQLiteOpenHelper {
     public static final int MAX_HISTORY = 100;
     public static final long RETENTION_MS = 30L * 24L * 60L * 60L * 1000L;
 
-    interface TimeSource { long now(); }
-    private final TimeSource timeSource;
-
     public DiagnosticRunHistoryStore(Context context) {
-        this(context, new TimeSource() {
-            @Override public long now() { return System.currentTimeMillis(); }
-        });
-    }
-
-    DiagnosticRunHistoryStore(Context context, TimeSource timeSource) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
-        if (timeSource == null) throw new IllegalArgumentException("Time source is required");
-        this.timeSource = timeSource;
         setWriteAheadLoggingEnabled(true);
     }
 
@@ -61,7 +50,7 @@ public final class DiagnosticRunHistoryStore extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
-            pruneExpired(db, timeSource.now());
+            pruneExpired(db, System.currentTimeMillis());
             try (Cursor existing = db.query(TABLE, new String[]{"report_json"},
                     "run_id=?", new String[]{run.metadata.runId}, null, null, null, "1")) {
                 if (existing.moveToFirst()) {
@@ -75,7 +64,7 @@ public final class DiagnosticRunHistoryStore extends SQLiteOpenHelper {
             values.put("run_id", run.metadata.runId);
             values.put("feature_id", run.metadata.featureId);
             values.put("started_at_ms", run.metadata.startedAtEpochMs);
-            values.put("saved_at_ms", timeSource.now());
+            values.put("saved_at_ms", System.currentTimeMillis());
             values.put("acceptance_passed", run.isCompleteAndPassing() ? 1 : 0);
             values.put("report_json", json);
             db.insertOrThrow(TABLE, null, values);
@@ -133,7 +122,7 @@ public final class DiagnosticRunHistoryStore extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
-            int removed = pruneExpired(db, timeSource.now());
+            int removed = pruneExpired(db, System.currentTimeMillis());
             db.setTransactionSuccessful();
             return removed;
         } finally {

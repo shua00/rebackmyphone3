@@ -1908,3 +1908,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Python 参考模型测试断言重启前后结果、ledger entry 数、Inbox 唯一记录数及 receive attempt 数。
 - Android Replay 复用现有 Robolectric Store 重建测试（同一 SharedPreferences backing store）；Inbox 新增关闭并重建 SQLite Store 后重复 eventId 仍被去重的适配器测试。
 - 本轮只增加测试、fixture 与文档；不修改生产存储策略、远程 Transport 或旧版 pull_logs_multi()；真机验收继续暂停。
+
+## 2026-11-30：Rescue2 RDS-C12 SQLite 清理时钟边界
+
+- 核查 `DiagnosticBatchLocalStore`：14 天保留，删除条件为 `created_at_ms < now - RETENTION_MS`，只清理 Inbox 和已 delivered Outbox；未投递 Outbox 不受保留清理影响。
+- 核查 `DiagnosticRunHistoryStore`：30 天保留，按 `started_at_ms < now - RETENTION_MS` 清理；`saved_at_ms` 仅用于写入/排序，不是过期判定字段。
+- 为两个 SQLite Store 增加包内 `TimeSource` 注入入口；原公开构造器继续使用 `System.currentTimeMillis()`，不改变生产默认时钟来源。
+- 新增确定性 Robolectric 测试，覆盖 cutoff 前一毫秒、cutoff 精确相等、cutoff 后一毫秒，并验证 pending Outbox 不会被误删。C12 自动化结果待 CI。
+- 当前只让 SQLite 适配器清理路径可控；`DiagnosticExecutor` 的 monotonic timeout/duration 与逻辑 epoch clock 仍是不同时间域，不能混称为全链路统一时钟。

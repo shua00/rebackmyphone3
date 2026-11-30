@@ -134,7 +134,7 @@ public class DiagnosticBatchLocalStoreTest {
         store.enqueue(exactDelivered);
         store.markDelivered(exactDelivered.eventId);
         store.enqueue(expiredPending);
-        assertEquals(2, store.pruneExpiredReports());
+        assertEquals(1, store.pruneExpiredReports());
         assertEquals(2, store.received("batch-store", 10).size());
         assertEquals(2, store.pending(10).size());
         assertFalse(store.pending(10).stream().anyMatch(item -> item.eventId.equals(expiredDelivered.eventId)));

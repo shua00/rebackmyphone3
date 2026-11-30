@@ -19,19 +19,8 @@ public final class DiagnosticBatchLocalStore extends SQLiteOpenHelper
     static final int MAX_INBOX_EVENTS = 512;
     static final long RETENTION_MS = 14L * 24L * 60L * 60L * 1000L;
 
-    interface TimeSource { long now(); }
-    private final TimeSource timeSource;
-
     public DiagnosticBatchLocalStore(Context context) {
-        this(context, new TimeSource() {
-            @Override public long now() { return System.currentTimeMillis(); }
-        });
-    }
-
-    DiagnosticBatchLocalStore(Context context, TimeSource timeSource) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
-        if (timeSource == null) throw new IllegalArgumentException("Time source is required");
-        this.timeSource = timeSource;
         setWriteAheadLoggingEnabled(true);
     }
 
@@ -84,7 +73,7 @@ public final class DiagnosticBatchLocalStore extends SQLiteOpenHelper
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
-            pruneExpired(db, timeSource.now());
+            pruneExpired(db, System.currentTimeMillis());
             if (exists(db, envelope.eventId)) {
                 if (rejectDuplicate)
                     throw new IllegalStateException("Diagnostic event id already queued");
@@ -130,7 +119,7 @@ public final class DiagnosticBatchLocalStore extends SQLiteOpenHelper
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
-            int removed = pruneExpired(db, timeSource.now());
+            int removed = pruneExpired(db, System.currentTimeMillis());
             db.setTransactionSuccessful();
             return removed;
         } finally {

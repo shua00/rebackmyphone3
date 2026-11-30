@@ -80,9 +80,9 @@ public class DiagnosticRunHistoryStoreTest {
         store = new DiagnosticRunHistoryStore(context, new DiagnosticRunHistoryStore.TimeSource() {
             @Override public long now() { return now; }
         });
-        store.save(run("history-before-cutoff", 4999L, "old"));
         store.save(run("history-at-cutoff", 5000L, "boundary"));
         store.save(run("history-after-cutoff", 5001L, "fresh"));
+        store.save(run("history-before-cutoff", 4999L, "old"));
         assertEquals(1, store.pruneExpiredReports());
         assertNull(store.get("history-before-cutoff"));
         assertNotNull(store.get("history-at-cutoff"));

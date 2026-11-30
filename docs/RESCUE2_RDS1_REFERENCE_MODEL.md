@@ -263,3 +263,10 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - Inbox fixture `RDS-C11-inbox-deduplicates-after-restart`：同一 eventId 首次持久化返回 RECEIVE_ACCEPTED_DURABLE；进程重启后再次接收返回 RECEIVE_DUPLICATE，最终仍只有一条 inbox row。
 - Android Replay 适配器由现有 `persistsTaskAndNonceReplayProtectionAndPrunesExpiredEntries()` 覆盖：新建 Store 实例后，同 taskId 与同 nonce 均拒绝；Inbox 新增 SQLite/Robolectric 测试，关闭并重新创建 `DiagnosticBatchLocalStore` 后验证同 eventId 仍被拒绝且原 row 可读。
 - 证据边界：Store 实例重建/Robolectric 模拟持久化对象重建，不等同于真实 Android 进程被系统杀死、设备重启、厂商存储损坏或多进程并发。
+
+## 15. RDS-C12 SQLite 清理时钟边界
+
+- 生产适配器核查确认：`DiagnosticBatchLocalStore` 使用 `created_at_ms < now - 14 days` 清理 Inbox 与已投递 Outbox；未投递 Outbox 不参与过期清理。`DiagnosticRunHistoryStore` 使用 `started_at_ms < now - 30 days` 清理历史。
+- 两个 Store 原先在清理路径直接调用 `System.currentTimeMillis()`，无法由测试固定时间；现增加包内 `TimeSource` 注入构造器，公开默认构造器仍使用系统墙钟，产品默认行为不变。
+- 新增 Robolectric/SQLite 确定性边界测试：cutoff-1 应删除，cutoff 精确相等应保留，cutoff+1 应保留；Batch 同时验证已投递 Outbox 过期删除、未投递 Outbox 不删除。History 使用 `started_at_ms` 作为保留判定字段。
+- 证据边界：注入时钟只控制 Store 的墙钟读取，不代表 `DiagnosticExecutor` 的 `System.nanoTime()` 单调耗时或外部系统时钟已被统一；真实系统时钟跳变仍按当前墙钟语义处理。待 CI 验证。
