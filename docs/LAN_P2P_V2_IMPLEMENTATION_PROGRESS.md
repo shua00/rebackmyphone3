@@ -1471,3 +1471,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 Java 回归 `revokedOwnerRejectsLateSocketAndWorkerAttachmentAfterReservation`：先发布 Instance reservation，再模拟 Service/Path 退休撤销 Owner，随后尝试附着 DatagramSocket 和 NEW Thread；两者均必须被拒绝，且 reservation 可安全 compare-and-remove。
 - 本轮未发现新的生产代码缺陷，不修改生产逻辑。该测试验证 Owner token 的迟到 Attach 防线；不声称覆盖真实 Android Thread Scheduler、系统 Service 回调时序或 OEM Socket 行为。
 - 测试提交：`570495e448d6821a50a176b76d81f348511e48cd`。最新进度文档 HEAD 对应 CI 尚待完成；通过前不验收本批。
+
+
+## 2026-11-30：T5 Secondary Listener 异步收尾与 SQLite 关闭顺序审计
+
+- 只读审计 `TrackingService.stopSecondaryLanChatListener()`、Secondary Worker receive/dispatch/finally、`closeLanChatIngressSocket()`、`closeLanChatStoreAfterExecutors()` 与 `onDestroy()`。
+- Service Destroy 顺序为：先通过 Service Write Gate 设置 `serviceDestroyed` 并撤销全部 LAN Path Owner；关闭 Transfer 资源；关闭主 UDP ingress，并对 Secondary Listener 逐个执行 Owner revoke → Socket close → Worker interrupt → Runtime Instance compare-and-remove；随后停止/关闭 LAN Executor；最后由独立 closer 等待所有相关 Executor terminated 后关闭 SQLite Store。
+- Secondary Worker finally 会再次按 Path Write Gate 撤销 Owner、关闭其本地 Socket、按 Instance identity remove；Service Destroy 时 `retry` 判定包含 `!serviceDestroyed`，因此不会安排 Secondary Listener 重试。
+- 结论：目前没有证据表明 Secondary Worker 延迟 finally 会导致已撤销 Owner 复活、旧 Instance 删除替代实例，或 SQLite 在已接受 Executor 任务完成前关闭。SQLite 的生命周期由 Executor termination barrier 保护，而不是依赖 Secondary Thread join。
+- 保留观察项：Secondary Worker stop 路径没有显式 bounded join；Socket close/interrupt 后 Worker finally 异步完成。当前审计未证明其会访问 SQLite 或绕过已关闭的 Service/Path Gate；但在真实 Android/OEM 环境仍应关注阻塞 receive 退出和正在处理数据报时的线程收尾时延。不能将 Executor drain 等同于所有 Listener Thread 已退出。
+- 本轮为只读审计，无生产代码修改、无新增测试；结论不替代真机系统调度与网络栈验证。
