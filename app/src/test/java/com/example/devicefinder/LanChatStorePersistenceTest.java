@@ -179,6 +179,60 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void exhaustedTargetDoesNotBlockAnotherRecipientsRetryOrAck() {
+        Map<String, InetSocketAddress> routes = new java.util.LinkedHashMap<>();
+        routes.put("android-exhausted-target", new InetSocketAddress("192.0.2.51", 8888));
+        routes.put("android-live-target", new InetSocketAddress("192.0.2.52", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-target-isolation", "desktop-peer", "target isolation body", 1234L, routes));
+
+        for (int attempt = 1; attempt <= LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS; attempt++) {
+            assertTrue("exhausted target reservation " + attempt, store.markAttempt(
+                    "android-target-isolation", "android-exhausted-target",
+                    "192.0.2." + (51 + attempt) + ":8888", ""));
+        }
+        assertFalse("exhausted target must reject a ninth reservation", store.markAttempt(
+                "android-target-isolation", "android-exhausted-target",
+                "192.0.2.70:8888", ""));
+
+        // The message remains dispatchable because the other fixed recipient still has budget.
+        assertTrue("healthy recipient must retain its independent retry budget",
+                store.markAttempt("android-target-isolation", "android-live-target",
+                        "192.0.2.80:8888", ""));
+        assertTrue(store.recordSuccessfulSendEndpoint(
+                "android-target-isolation", "android-live-target", "192.0.2.80:8888"));
+        assertTrue("ACK from the healthy recipient must be accepted",
+                store.acknowledge("android-target-isolation", "android-live-target"));
+
+        List<LanChatStore.Target> targets = store.loadTargets("android-target-isolation");
+        assertEquals(2, targets.size());
+        for (LanChatStore.Target target : targets) {
+            if ("android-exhausted-target".equals(target.peerId)) {
+                assertEquals(LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS, target.attemptCount);
+                assertFalse("acked".equals(target.status));
+            } else if ("android-live-target".equals(target.peerId)) {
+                assertEquals(1, target.attemptCount);
+                assertEquals("acked", target.status);
+            }
+        }
+
+        List<LanChatStore.DeliverySummary> summaries = store.loadRecentDeliverySummaries(5);
+        assertEquals(1, summaries.size());
+        assertEquals(1, summaries.get(0).ackedTargets);
+        assertEquals(2, summaries.get(0).totalTargets);
+        assertEquals("pending", summaries.get(0).state);
+        Cursor outbox = store.getReadableDatabase().rawQuery(
+                "SELECT state FROM lan_outbox WHERE message_id=?",
+                new String[]{"android-target-isolation"});
+        try {
+            assertTrue(outbox.moveToFirst());
+            assertEquals("pending", outbox.getString(0));
+        } finally {
+            outbox.close();
+        }
+    }
+
+    @Test
     public void peerRecoveryResetsOnlyExhaustedUnackedTargetAndHonorsCooldown() {
         Map<String, InetSocketAddress> routes = new java.util.LinkedHashMap<>();
         routes.put("android-already-acked", new InetSocketAddress("192.0.2.41", 8888));
