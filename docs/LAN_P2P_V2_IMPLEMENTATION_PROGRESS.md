@@ -2206,3 +2206,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run [46537380201](https://github.com/shua00/rebackmyphone3/actions/runs/46537380201)，8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、精简 Release APK 和上传全部成功。Artifact ID `15435535877`，813,921 bytes。
 - 本轮 Store 查询边界达到 L2 SQLite/Robolectric 验证；不代表 TrackingService + DatagramSocket 端到端网络或真机验收。
 - 下一步：多目标长消息 ACK/fragment window 交错验证；空目标发现窗口更强冻结语义仍需单独决策。真机验收继续暂停。
+
+
+## 2026-12-01：R-08 多目标长消息 ACK 交错联合回归完成
+
+- 新增 `perTargetCoordinatorKeepsLongMessageFragmentAcksIsolatedAcrossPeers`：同一 message ID 两个 Peer、每个目标 10 片；Peer A fragment ACK 等待 A 当前数据报时，Peer B 仍可并发发送；A 的 fragment ACK 只阻止 A 对应分片；A final ACK 阻止 A completion probe，但不阻止 B 继续发送。
+- 测试使用真实 `LanChatStore` SQLite/Robolectric 与生产 `LanChatTargetDispatchCoordinator`，通过 CountDownLatch 固定交错顺序。
+- 中间 Run `46538150170` 的失败是测试断言参数顺序错误；修正后最终 Run [46538201678](https://github.com/shua00/rebackmyphone3/actions/runs/46538201678) 8/8 Jobs success，Android 单测、Debug/精简 Release APK 和上传成功。
+- 当前验证 HEAD：`02f8f013a8d4c3b402e8b3ce087b88ba0a1437fb`。Artifact ID `15435293681`，813,962 bytes。
+- 证据边界：L2 SQLite/协调器并发测试通过；真实 TrackingService + DatagramSocket 网络注入、完整 8-fragment flight 的所有 ACK 排列、L4/L5 真机证据仍缺失。

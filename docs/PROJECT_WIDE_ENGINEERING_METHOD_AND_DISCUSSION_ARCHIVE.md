@@ -1020,3 +1020,21 @@ Store 状态查询对缺失目标、无效位图或 SQLite 读取失败采取 fa
 - `targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows` 覆盖 target row 不存在、bitmap 长度/字符格式损坏、`lan_outbox_targets` 表不可读/不存在时 fail closed。
 - CI Run `46537380201`，HEAD `c6ae8dc2a60fb7488ef1879c78f6d686d8c223c5`，8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false` 和 Artifact 上传成功。Artifact 813,921 bytes，ID `15435535877`。
 - 这补齐了 L2 Store 查询验证，但仍不是真实 UDP 网络注入。后续应验证多目标长消息 ACK 交错，并保留 L4/L5 真机证据缺口。
+
+
+---
+
+## 32. R-08：多目标长消息 ACK 交错的 SQLite/协调器联合测试（2026-12-01）
+
+新增 `perTargetCoordinatorKeepsLongMessageFragmentAcksIsolatedAcrossPeers`，将真实 `LanChatStore` SQLite/Robolectric 与生产 `LanChatTargetDispatchCoordinator` 组合起来，而不是只用 fake state：
+
+1. 同一 message ID 建立 Peer A、Peer B 两个固定目标，每个目标初始化 10 片 fragment bitmap。
+2. A 的 fragment 0 数据报进入目标锁并被 barrier 暂停；A 的 fragment ACK 排队等待该数据报。
+3. A 被暂停期间，B 的 fragment 0 仍能通过独立目标锁发送。
+4. 放行 A 的数据报后，A 的 fragment ACK 持久化；再次发送 A fragment 0 被阻止，A fragment 1 仍可发送。
+5. A 的 final ACK 提交后，A 的 completion probe 被阻止；B fragment 1 仍可发送。
+6. 断言 A/B 的发送计数各自独立，且 A final ACK 只改变 A 的持久化 target。
+
+Run `46538150170` 暴露测试末尾断言误把 messageId 与 peerId 的参数顺序写反；这是新增测试断言问题，修正后由 Run `46538201678` 在 HEAD `02f8f013a8d4c3b402e8b3ce087b88ba0a1437fb` 8/8 Jobs success。Android `testDebugUnitTest`、Debug APK、精简 Release APK 和上传均成功；Artifact 813,962 bytes，ID `15435293681`。
+
+该联合测试补充了 L2 多目标/分片 ACK 交错证据，但不等价于实际 TrackingService UDP Socket 注入，也不穷举所有 8-fragment flight ACK 顺序。下一阶段可先扩展完整 flight 的确定性时序，再评估是否需要真实 Android 网络注入；不得直接以该测试替代真机验收。

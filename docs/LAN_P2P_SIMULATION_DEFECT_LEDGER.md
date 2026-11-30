@@ -455,3 +455,13 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 新增 `targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows`：目标不存在、fragment bitmap 格式错误、目标表读取失败均拒绝 dispatch。
 - 完整 CI Run [46537380201](https://github.com/shua00/rebackmyphone3/actions/runs/46537380201)，HEAD `c6ae8dc2a60fb7488ef1879c78f6d686d8c223c5`，8/8 Jobs success；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功，APK 上传成功。Artifact ID `15435535877`，813,921 bytes。
 - 状态：`STORE_QUERY_L2_REGRESSION_PASSED`。该测试证明 Store 查询的 SQLite/Robolectric 边界，不代表真实 UDP 网络端到端或真机验收。
+
+
+### R-08 多目标长消息 ACK 交错补证（2026-12-01）
+
+- 新增 Android SQLite/Robolectric + 生产协调器联合测试：`perTargetCoordinatorKeepsLongMessageFragmentAcksIsolatedAcrossPeers`。
+- 场景：同一 message ID 有 Peer A/B 两个固定目标，每个目标初始化 10 片 bitmap；Peer A 的 fragment 0 正在发送时，A 的 fragment ACK 排队；Peer B 的 fragment 0 仍能独立 dispatch；释放 A 的数据报后，A 的 fragment ACK 提交，A 的 fragment 0 后续重发被阻止、fragment 1 可继续；A 的 final ACK 不阻止 B 的 fragment 1。
+- 测试同时断言 A 的 final ACK 阻止 completion probe，且 A/B 各自数据报计数独立。
+- 中间 Run `46538150170` 因测试末尾断言误用 messageId/peerId 参数顺序而失败；已修正断言，未修改生产代码。最终 Run [46538201678](https://github.com/shua00/rebackmyphone3/actions/runs/46538201678) 对 HEAD `02f8f013a8d4c3b402e8b3ce087b88ba0a1437fb` 8/8 Jobs success，Android `testDebugUnitTest`、Debug/精简 Release APK 与 Artifact 上传均成功。
+- Artifact `app-diagnostic-and-slim-apks`，813,962 bytes，ID `15435293681`。
+- 证据边界：该测试是 SQLite/Robolectric + coordinator 联合时序测试，覆盖目标隔离与分片 ACK 交错；不是真实 TrackingService UDP Socket 注入，也未覆盖真实 8 片窗口中所有 ACK 排列。L4/L5 仍未验证。

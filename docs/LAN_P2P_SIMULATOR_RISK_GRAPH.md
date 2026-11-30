@@ -183,4 +183,12 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - `targetDispatchStateQueriesTrackFinalAndFragmentAcks` 验证 pending、单片 ACK 与 final ACK 的读取语义。
 - `targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows` 验证目标缺失、位图格式异常和 SQLite 读失败均 fail closed。
 - Run [46537380201](https://github.com/shua00/rebackmyphone3/actions/runs/46537380201) 8/8 Jobs success，Android 单测、Debug APK、精简 Release APK 及上传成功。
-- 更新后剩余缺口：真实 TrackingService/DatagramSocket 注入、长消息多目标交错、空目标发现窗口的更强冻结契约、L4/L5 设备证据。
+- 更新后剩余缺口：真实 TrackingService/DatagramSocket 注入、完整 8-fragment flight 的全部 ACK 排列、空目标发现窗口的更强冻结契约、L4/L5 设备证据。
+
+
+### R-08 补充 — 多目标长消息 ACK 交错联合测试
+
+- `perTargetCoordinatorKeepsLongMessageFragmentAcksIsolatedAcrossPeers` 使用真实 `LanChatStore` SQLite/Robolectric 与生产 `LanChatTargetDispatchCoordinator`，模拟同一消息两个 Peer、每目标 10 片的 ACK/dispatch 交错。
+- 测试证明 Peer A 的 fragment ACK 等待 A 当前数据报时，Peer B 仍可 dispatch；A 的 fragment ACK 只阻止 A 对应片段；A 的 final ACK 和 completion-probe 禁止不影响 B 的未确认片段。
+- Run [46538201678](https://github.com/shua00/rebackmyphone3/actions/runs/46538201678) 8/8 Jobs success，Android 单测与 Debug/精简 Release APK 成功。
+- 剩余缺口：这不是实际 TrackingService + DatagramSocket 的网络注入，也未穷举 8-fragment flight 所有 ACK 顺序；真机验收仍暂停。
