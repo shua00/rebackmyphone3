@@ -1417,3 +1417,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 回归测试扩展为 Store 重启后再次模拟预算耗尽，验证 Peer 级和全局查询均可发现截止时间，冷却截止前拒绝恢复、到期后允许恢复。
 - 生产修复提交 `ed2c01d7`；测试扩展提交 `619e94ba`。当前最新代码 HEAD 为 `619e94ba529aa67420bcc63f7ffce6124ba3d18a`，等待其完整 CI。
 
+## 2026-11-30：T4 恢复冷却截止时间持久化与调度修复（代码 CI 已通过）
+
+- CI 失败曾暴露两处同类生产缺陷：Peer 固定目标恢复会清零 `attempt_count`，发现阶段恢复会清零 `retry_attempt_count`，但对应冷却截止查询仍要求计数保持在上限，导致调度器无法获知恢复后的冷却截止时间。
+- 已修正 `nextPeerRecoveryEventEligibleAtMs()` 和 `nextRecoveryEventEligibleAtMs()`：固定目标按未 ACK 状态、`last_recovery_at_ms`、Outbox 状态查询；发现阶段按 `last_event_retry_at_ms` 和无固定目标约束查询，不再依赖已被恢复流程清零的重试计数。
+- 新增/扩展两项 SQLite/Robolectric 回归：`peerRecoveryCooldownDeadlineSurvivesStoreRestart`、`discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`。覆盖 Store 关闭重建、冷却期内再次耗尽、Peer 级/全局调度查询、冷却截止前后恢复行为。
+- 最初失败：Run `46339125458`，386 tests 中1项失败，明确定位到 Peer 冷却查询。修复中间提交 `619e94ba` 的重复恢复时间断言仍失败；随后完整交叉补齐发现阶段查询和测试。
+- 当前代码提交 `c1562d7e521c8eecc0a863bb9b8067312d20fb79` 对应 PR Run `46340182933` 全绿：Python、Windows Socket Binding、Android change detection、APK Build、variant labeling、upload 全部成功。
+- 随后的测试诊断断言提交 `914d1928` 正在进行 CI；本进度文档更新后仍需等待最新文档 HEAD 对应完整 CI 再验收。
+
