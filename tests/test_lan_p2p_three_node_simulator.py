@@ -86,6 +86,59 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertEqual(metrics["data_dispatches"], 1)
         sim.assert_invariants()
 
+    def test_fragment_ack_and_outbox_state_are_independent_per_fixed_recipient(self):
+        sim = ThreeNodeLanSimulator()
+        for peer, ip, path in (
+                ("sender", "10.0.0.1", "sender-wifi"),
+                ("peer-b", "10.0.0.2", "peer-b-wifi"),
+                ("peer-c", "10.0.0.3", "peer-c-wifi")):
+            sim.attach_path(peer, Path(path, ip, "10.0.0.0/24", "lan"))
+        for source, source_path, target, target_path in (
+                ("sender", "sender-wifi", "peer-b", "peer-b-wifi"),
+                ("peer-b", "peer-b-wifi", "sender", "sender-wifi"),
+                ("sender", "sender-wifi", "peer-c", "peer-c-wifi"),
+                ("peer-c", "peer-c-wifi", "sender", "sender-wifi")):
+            sim.allow_unicast(source, source_path, target, target_path)
+
+        sim.dropped_fragments.add(("sender", "peer-b", "shared-message", 2))
+        sim.dropped_fragments.add(("sender", "peer-c", "shared-message", 7))
+        self.assertTrue(sim.send_fragmented(
+            "sender", "peer-b", "shared-message", 10)[0])
+        self.assertTrue(sim.send_fragmented(
+            "sender", "peer-c", "shared-message", 10)[0])
+
+        sender = sim.nodes["sender"]
+        bitmap_b = set(sender.fragment_ack_bitmaps[("peer-b", "shared-message")])
+        bitmap_c = set(sender.fragment_ack_bitmaps[("peer-c", "shared-message")])
+        self.assertNotIn(2, bitmap_b)
+        self.assertNotIn(7, bitmap_c)
+        self.assertIn(("peer-b", "shared-message"), sender.outbox_targets)
+        self.assertIn(("peer-c", "shared-message"), sender.outbox_targets)
+
+        # Recreate sender runtime to prove per-recipient bitmaps and pending rows persist.
+        sim.restart_node("sender")
+        sim.dropped_fragments.remove(("sender", "peer-b", "shared-message", 2))
+        self.assertEqual(sim.recover_fragmented(
+            "sender", "peer-b", "shared-message"), 1)
+        sender = sim.nodes["sender"]
+        self.assertIn(("peer-b", "shared-message"), sender.acked_targets)
+        self.assertNotIn(("peer-b", "shared-message"), sender.outbox_targets)
+        self.assertIn(("peer-c", "shared-message"), sender.outbox_targets)
+        self.assertEqual(
+            sender.fragment_ack_bitmaps[("peer-c", "shared-message")], bitmap_c)
+
+        sim.dropped_fragments.remove(("sender", "peer-c", "shared-message", 7))
+        self.assertEqual(sim.recover_fragmented(
+            "sender", "peer-c", "shared-message"), 1)
+        sender = sim.nodes["sender"]
+        self.assertIn(("peer-c", "shared-message"), sender.acked_targets)
+        self.assertFalse(sender.outbox_targets)
+        self.assertNotIn("shared-message", sender.outbox)
+        self.assertIn("shared-message", sender.acked)
+        self.assertIn("shared-message", sim.nodes["peer-b"].durable_messages)
+        self.assertIn("shared-message", sim.nodes["peer-c"].durable_messages)
+        sim.assert_invariants()
+
     def test_fragment_loss_selectively_recovers_only_missing_index_after_node_restarts(self):
         sim = ThreeNodeLanSimulator()
         sim.attach_path("a", Path("a-wifi", "10.0.0.1",

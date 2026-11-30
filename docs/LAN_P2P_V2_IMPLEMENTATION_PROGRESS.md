@@ -2085,3 +2085,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 `docs/LAN_P2P_SIMULATOR_PRODUCTION_TRACEABILITY.md`，将 T1—T10 Python 模型与 Android 生产类/测试/真机边界逐项映射；抽查 13 个 Android 测试文件，共 125 个 @Test 方法。该数值是选定文件抽查，不是全仓测试总数。
 - 追踪审查确认下一项重要缺口是 TrackingService 实际 UDP 分片接收→SQLite→重组→Inbox→最终 ACK 的集成测试；当前模型、LanP2pFragmentsTest 和 LanChatStoreFragmentSessionTest 分别覆盖不同层，不能外推为端到端集成已通过。
 - 真机验收仍暂停；不修改 TrackingService 生产逻辑，先评估最小可测试协调器边界。
+
+
+## 2026-11-30：T11 多收件人分片状态隔离（实施后待 CI）
+
+- 对照生产 LanChatStore 的 per-target ACK bitmap 后发现 Python 模型旧实现将 acked/outbox 仅按 message_id 聚合，无法准确表达同一消息发给多个固定收件人时的部分完成状态；一个收件人 ACK 可能使模型误判整个 message 已完成。
+- 新增 source-of-truth target ledgers：outbox_targets、acked_targets、dispatched_targets；旧的 message 级集合保留为兼容聚合视图。
+- 普通消息 ACK、分片最终 ACK、Outbox 恢复与不变量检查均改为 target-scoped。
+- 新增三节点多收件人分片回归：Peer B 丢失片段 2、Peer C 丢失片段 7；Sender runtime 重建后分别恢复，B 完成不得影响 C 的位图/Outbox。
+- 归类为 MODEL_DEFECT（LAN-MD-002），不涉及 Android 生产代码。待跨平台 CI 通过后关闭。

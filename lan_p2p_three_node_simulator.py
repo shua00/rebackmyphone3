@@ -73,6 +73,10 @@ class Node:
     dispatched: Set[str] = field(default_factory=set)
     outbox: Set[str] = field(default_factory=set)
     acked: Set[str] = field(default_factory=set)
+    # Message delivery is per fixed recipient; aggregate sets above remain compatibility views.
+    outbox_targets: Set[Tuple[str, str]] = field(default_factory=set)
+    acked_targets: Set[Tuple[str, str]] = field(default_factory=set)
+    dispatched_targets: Set[Tuple[str, str]] = field(default_factory=set)
     outgoing_fragment_counts: Dict[Tuple[str, str], int] = field(default_factory=dict)
     fragment_ack_bitmaps: Dict[Tuple[str, str], Set[int]] = field(default_factory=dict)
     incoming_fragment_counts: Dict[Tuple[str, str], int] = field(default_factory=dict)
@@ -142,6 +146,9 @@ class ThreeNodeLanSimulator:
             "dispatched": set(),
             "outbox": set(),
             "acked": set(),
+            "outbox_targets": set(),
+            "acked_targets": set(),
+            "dispatched_targets": set(),
             "outgoing_fragment_counts": {},
             "fragment_ack_bitmaps": {},
             "incoming_fragment_counts": {},
@@ -152,6 +159,9 @@ class ThreeNodeLanSimulator:
         node.dispatched = state["dispatched"]
         node.outbox = state["outbox"]
         node.acked = state["acked"]
+        node.outbox_targets = state["outbox_targets"]
+        node.acked_targets = state["acked_targets"]
+        node.dispatched_targets = state["dispatched_targets"]
         node.outgoing_fragment_counts = state["outgoing_fragment_counts"]
         node.fragment_ack_bitmaps = state["fragment_ack_bitmaps"]
         node.incoming_fragment_counts = state["incoming_fragment_counts"]
@@ -303,6 +313,21 @@ class ThreeNodeLanSimulator:
             return route
         return None
 
+    @staticmethod
+    def _refresh_message_aggregates(node: Node, message_id: str) -> None:
+        if any(mid == message_id for _, mid in node.outbox_targets):
+            node.outbox.add(message_id)
+        else:
+            node.outbox.discard(message_id)
+        if any(mid == message_id for _, mid in node.acked_targets):
+            node.acked.add(message_id)
+        else:
+            node.acked.discard(message_id)
+        if any(mid == message_id for _, mid in node.dispatched_targets):
+            node.dispatched.add(message_id)
+        else:
+            node.dispatched.discard(message_id)
+
     def _select_route(self, source: str, target: str) -> Optional[Route]:
         sender, receiver = self.nodes[source], self.nodes[target]
         candidates = sorted(
@@ -336,9 +361,11 @@ class ThreeNodeLanSimulator:
             raise ValueError("message_id must not be empty")
         started = self.now_ms
         sender, receiver = self.nodes[source], self.nodes[target]
-        if message_id in sender.acked:
+        target_key = (target, message_id)
+        if target_key in sender.acked_targets:
             return True, 0
-        sender.outbox.add(message_id)
+        sender.outbox_targets.add(target_key)
+        self._refresh_message_aggregates(sender, message_id)
 
         selected = self._select_route(source, target)
         if selected is None:
@@ -349,7 +376,8 @@ class ThreeNodeLanSimulator:
 
         # A successful UDP dispatch is distinct from durable persistence and ACK.
         self.metrics["data_dispatches"] += 1
-        sender.dispatched.add(message_id)
+        sender.dispatched_targets.add(target_key)
+        self._refresh_message_aggregates(sender, message_id)
         if message_id in receiver.durable_messages:
             receiver.duplicate_deliveries.add(message_id)
             self.events.append({"at": self.now_ms, "event": "message.duplicate",
@@ -391,7 +419,8 @@ class ThreeNodeLanSimulator:
             raise ValueError("fragment_count must be between 1 and 1024")
         started = self.now_ms
         sender, receiver = self.nodes[source], self.nodes[target]
-        if message_id in sender.acked:
+        key = (target, message_id)
+        if key in sender.acked_targets:
             return True, 0
 
         key = (target, message_id)
@@ -402,7 +431,8 @@ class ThreeNodeLanSimulator:
             return False, 0
         sender.outgoing_fragment_counts[key] = fragment_count
         ack_bitmap = sender.fragment_ack_bitmaps.setdefault(key, set())
-        sender.outbox.add(message_id)
+        sender.outbox_targets.add(key)
+        self._refresh_message_aggregates(sender, message_id)
 
         selected = self._select_route(source, target)
         if selected is None:
@@ -439,7 +469,8 @@ class ThreeNodeLanSimulator:
 
             dispatched_any = True
             self.metrics["fragment_dispatches"] += 1
-            sender.dispatched.add(message_id)
+            sender.dispatched_targets.add(key)
+            self._refresh_message_aggregates(sender, message_id)
             if message_id in receiver.durable_messages:
                 receiver.duplicate_deliveries.add(message_id)
                 self.events.append({"at": self.now_ms, "event": "fragment.duplicate_after_complete",
@@ -487,8 +518,9 @@ class ThreeNodeLanSimulator:
                                         "source": target, "target": source, "id": message_id})
                 else:
                     self.metrics["fragment_final_acks_delivered"] += 1
-                    sender.acked.add(message_id)
-                    sender.outbox.discard(message_id)
+                    sender.acked_targets.add(key)
+                    sender.outbox_targets.discard(key)
+                    self._refresh_message_aggregates(sender, message_id)
                     self.events.append({"at": self.now_ms, "event": "message.acked",
                                         "source": target, "target": source, "id": message_id})
         return dispatched_any, self.now_ms - started
@@ -497,9 +529,9 @@ class ThreeNodeLanSimulator:
                            message_id: str) -> int:
         """Retry only the first missing eight-fragment window, or probe completion."""
         sender = self.nodes[source]
-        if message_id in sender.acked or message_id not in sender.outbox:
-            return 0
         key = (target, message_id)
+        if key in sender.acked_targets or key not in sender.outbox_targets:
+            return 0
         fragment_count = sender.outgoing_fragment_counts.get(key)
         if fragment_count is None:
             return 0
@@ -551,13 +583,15 @@ class ThreeNodeLanSimulator:
                 })
                 continue
             self.metrics["ack_packets_delivered"] += 1
-            if message_id in sender.acked:
+            target_key = (ack_source, message_id)
+            if target_key in sender.acked_targets:
                 self.events.append({"at": self.now_ms, "event": "ack.duplicate",
                                     "source": ack_source, "target": ack_target,
                                     "id": message_id})
                 continue
-            sender.acked.add(message_id)
-            sender.outbox.discard(message_id)
+            sender.acked_targets.add(target_key)
+            sender.outbox_targets.discard(target_key)
+            self._refresh_message_aggregates(sender, message_id)
             self.events.append({"at": self.now_ms, "event": "message.acked",
                                 "source": ack_source, "target": ack_target,
                                 "id": message_id})
@@ -566,13 +600,15 @@ class ThreeNodeLanSimulator:
     def recover_outbox(self, source: str, target: str) -> int:
         sender = self.nodes[source]
         recovered = 0
-        for message_id in sorted(tuple(sender.outbox)):
-            if message_id in sender.acked:
-                sender.outbox.discard(message_id)
+        for peer_id, message_id in sorted(
+                key for key in tuple(sender.outbox_targets) if key[0] == target):
+            if (peer_id, message_id) in sender.acked_targets:
+                sender.outbox_targets.discard((peer_id, message_id))
+                self._refresh_message_aggregates(sender, message_id)
                 continue
             self.metrics["outbox_recovery_attempts"] += 1
             dispatched, _ = self.send(source, target, message_id)
-            if dispatched and message_id in sender.acked:
+            if dispatched and (peer_id, message_id) in sender.acked_targets:
                 recovered += 1
         return recovered
 
@@ -582,15 +618,22 @@ class ThreeNodeLanSimulator:
 
     def assert_invariants(self) -> None:
         for node in self.nodes.values():
-            assert not (node.acked & node.outbox), (
-                "ACKed messages must not remain in the sender Outbox"
+            assert not (node.acked_targets & node.outbox_targets), (
+                "a target cannot be both ACKed and pending in the sender Outbox"
             )
-            assert node.acked <= node.dispatched, (
-                "sender cannot record ACK before a successful dispatch"
+            assert node.acked_targets <= node.dispatched_targets, (
+                "sender cannot record a target ACK before successful dispatch"
             )
-            assert node.dispatched <= (node.acked | node.outbox), (
-                "dispatched but unACKed messages must remain in Outbox"
+            assert node.dispatched_targets <= (
+                node.acked_targets | node.outbox_targets), (
+                "dispatched but unACKed targets must remain in Outbox"
             )
+            for message_id in node.acked:
+                assert any(mid == message_id for _, mid in node.acked_targets)
+            for message_id in node.outbox:
+                assert any(mid == message_id for _, mid in node.outbox_targets)
+            for message_id in node.dispatched:
+                assert any(mid == message_id for _, mid in node.dispatched_targets)
             assert node.ack_sent <= node.durable_messages, (
                 "receiver cannot send ACK before durable persistence"
             )

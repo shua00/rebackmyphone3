@@ -64,3 +64,10 @@ Python 三节点专项当前为 52 项；T1—T5 时记录的 572 项是当时�
 - 优先评估是否把 TrackingService 的分片接收协调逻辑抽成可测试的纯逻辑/Store 协调器，再对接真实 Socket 入口；不要为了测试而大规模重构 TrackingService。
 - 在任何生产代码修改前，先通过 T1—T10 场景找出可复现的不变量违例，再按 PRODUCTION_DEFECT / MODEL_DEFECT / TEST_DEFECT / ENVIRONMENT_FAILURE 分类。
 - 只有模型与 Android 生产适配测试均通过后，才申请真机验收；真机结论按设备、Android 版本、网络拓扑逐项记录。
+
+
+## 6. T11 多收件人分片状态对齐
+
+- 生产 SQLite 以 message_id + peer_id 为目标状态主键；fragment ACK bitmap 是每个目标独立字段。
+- Python 模型现以 outbox_targets / acked_targets / dispatched_targets 表达同一语义；message 级集合只作为兼容聚合视图。
+- 新增 T11 场景在 Sender runtime 重建后分别恢复两个目标，验证 B 的 ACK 不会关闭 C 的 Outbox。

@@ -514,3 +514,11 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 完整链路边界：所有片段齐备后先用生产 LanP2pFragments.assemble 重组，再提交 lan_inbox，最后删除临时分片 session；测试核对 Inbox 正文仍在且片段缓存已清理。
 - 这补足 T9 Python 模型持久层与 Android SQLite 接收端实现之间的适配证据。
 - 仍未覆盖 TrackingService 的真实 UDP Listener/Socket/Executor 全链路，也不代表厂商 ROM/OS 强杀/断电或真机网络验收。
+
+
+## T11：多收件人消息的分片 ACK 与 Outbox 隔离
+
+- 同一 message_id 发给 Peer B 和 Peer C 时，每个固定目标必须拥有独立的 fragment ACK bitmap 和 Outbox target 状态。
+- 一个目标先完成 ACK，不得让另一个目标被错误标记为已送达或跳过补发。
+- Sender runtime 重建后，两个目标的 ACK bitmap 和 pending target 均应恢复；只恢复被触发的目标，不改变其他目标的 bitmap。
+- 该场景对齐生产 LanChatStore 的 per-target ACK ledger 与 broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable 测试。

@@ -10,7 +10,7 @@
 | 分类 | 本版登记数 | 当前判断 |
 |---|---:|---|
 | `PRODUCTION_DEFECT` | 2 | 两项恢复冷却截止时间查询缺陷均已修复，并有 SQLite/Robolectric 回归及 CI 证据 |
-| `MODEL_DEFECT` | 1 | ACK 在途事件路径身份建模缺口；已修正模型并补测试，详细提交/Case 证据待补 |
+| `MODEL_DEFECT` | 2 | ACK 在途事件路径身份建模缺口；已修正模型并补测试，详细提交/Case 证据待补 |
 | `TEST_DEFECT` | 6 | 原有四项测试问题，另加 T6 方向性广播矩阵未显式声明拒绝方向；均不得计入生产缺陷 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
 | `INCONCLUSIVE` | 1 | Secondary Worker 缺少显式 bounded join；当前证据不足以认定生产缺陷，保留观察 |
@@ -187,3 +187,15 @@
 - 修正提交：`a64f93024e79825b87129ae6d951cfa16c6dbe63`。
 - 失败证据：初始提交 `3acdd3d70773d3cb0396559d7a4f6a094afea8d3` 的 Run `46420173782` 在 Android Build 编译时报构造器参数不匹配；其他非构建任务成功。
 - 回归证据：修正提交 Run `46420427947` completed/success，8/8 Job 成功；Android testDebugUnitTest、assembleDebug、APK 标记和 Artifact 上传成功。
+
+
+### LAN-MD-002 — T11 模型将多收件人 ACK 错误聚合到 message_id
+
+- 状态：FIXED（CI 待验收）
+- 主分类：`MODEL_DEFECT`
+- 现象：同一 message_id 发送给多个固定收件人时，旧模型使用 message 级 acked/outbox 集合；任一收件人 ACK 后可能让其他收件人的分片恢复被误判为已完成。
+- 根因：参考模型未表达生产 LanChatStore 的 (message_id, peer_id) 目标状态主键。
+- 修复：增加 outbox_targets、acked_targets、dispatched_targets 作为权威状态；旧 message 级集合仅保留为聚合兼容视图；普通 ACK、分片 ACK、Outbox 恢复和不变量均按目标隔离。
+- 新增测试：同一消息向 Peer B/C 发送 10 片，分别丢失不同片段；Sender runtime 重建后分别恢复，验证一个目标完成不会改变另一个目标状态。
+- 生产代码修改：无；这是 Python 参考模型缺陷，不是 Android 生产缺陷。
+- 修复提交与 CI：待补。
