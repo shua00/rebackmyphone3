@@ -34,8 +34,8 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 
 | 风险 ID | 风险主题 | 触发条件/薄弱边界 | 潜在影响 | 当前优先级 | 当前判断 |
 |---|---|---|---|---|---|
-| R-01 | Primary Listener Lease 捕获失败后退避计数失效 | Socket 发布后、Ingress Context 捕获前 Lease 变 stale | 反复按首档间隔重建 Listener，资源与日志开销增加 | 高 | 源码控制流已确认，待修复 |
-| R-02 | Peer 持久化记录不能表达同一 Peer 的多路径并存 | 同一 peer_id 从不同路径更新 endpoint | 后写路径覆盖前一路径事实，重启后多路径状态可能丢失 | 高 | 运行时多路径已有机制，SQLite 持久层仍是单 Peer 行 |
+| R-01 | Primary Listener Lease 捕获失败后退避计数失效 | Socket 发布后、Ingress Context 捕获前 Lease 变 stale | 反复按首档间隔重建 Listener，资源与日志开销增加 | 已修复（L2） | 修复提交与 Android 单测/构建 CI 通过；L4/L5 仍未验证 |
+| R-02 | 多路径运行态与持久化 Peer 提示的职责边界 | 同一 Peer 在多个路径同时完成认证；Service 重建后旧路径身份失效 | 若把运行态认证状态持久化，可能错误复用旧 Lease/Generation；单行 Peer 提示只保留一个兼容候选 | 已澄清（非当前缺陷） | 多路径认证路由留在运行时 Registry；SQLite 单行仅作最新 Peer 级候选/单监听兼容提示，重启后必须重新挑战 |
 | R-03 | 发现方向成功不等于双向认证路由成立 | 收到 HELLO 并发出 ACK，但没有收到匹配挑战的 ACK 或未完成 Registry admission | 候选被误当作可用路由，消息仍不可双向发送 | 高 | 现场日志有线索；不能仅凭 HELLO RX/ACK TX 宣称认证成功 |
 | R-04 | Outbox 恢复事件/探测频率可能在异常环境中放大 | 多个网络回调、ACK timeout、Peer 恢复和 Listener 重建交叠 | 重复调度、无效探测、CPU/日志/Socket 开销上升 | 中 | 单飞、合并、目标级预算等防护已存在；真实事件风暴与设备成本未测 |
 | R-05 | Fragment 接收链路尚缺生产端到端集成证据 | DatagramSocket ingress、分片持久化、重组、Inbox commit、最终 ACK 交接 | 单个组件通过但真实协调链仍可能存在接线/生命周期缺陷 | 高 | 模型与生产原语/Store 分段有证据，完整 TrackingService 网络链未覆盖 |
@@ -46,23 +46,23 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 
 ## 4. 风险详情与证据链
 
-### R-01 — Primary Listener Lease 捕获失败后退避计数失效
+### R-01 — Primary Listener Lease 捕获失败后退避计数失效（已修复，L2）
 
 - 触发链：Socket/Path 发布成功 → 第 9766 行将 udpBindFailCount 清零 → 第 9773—9777 行捕获 Ingress Context 失败并抛出 SocketException → 通用异常分支不递增计数 → 第 10102—10103 行继续按计数计算退避。
 - 直接源码证据：TrackingService.java Blob 51a731754c57e2af81af8400b17fa549ebed1ea3，行 9763—9777、10031—10035、10102—10103。
 - 现有防护：Listener Instance/Owner/Lease、Path Gate、Socket publication 检查、最终资源撤销及指数退避框架。
-- 缺口：失败计数重置点早于 Ingress Context 验证；Lease 捕获失败不进入统一失败计数。尚无专门生产回归。
-- 状态：PRODUCTION_DEFECT / CONFIRMED_PENDING_FIX。详见 LAN_P2P_SIMULATION_DEFECT_LEDGER.md 的 LAN-POSTT16-PROD-003。
+- 修复：新增 LanChatListenerRetryBackoff；只有精确 Ingress Context/Lease 捕获成功后才清零；启动与接收阶段失败统一计数，主动停止/网络代际交接不计失败。
+- 状态：FIXED_AUTOMATED_REGRESSION_PASSED（L2）。修复提交 724bda901c2e4586fa2dcf5b27413dd745c7148a；Run 46470964419 8/8 success。详见缺陷台账 LAN-POSTT16-PROD-003。
 - 下一步：先添加直接生产代码回归，再修复重置时机和统一失败归因；不增加周期扫描、不改变正常网络代际交接语义。
 
-### R-02 — Peer 持久化多路径状态不完整
+### R-02 — 多路径运行态与持久化 Peer 提示的职责边界（设计边界已澄清）
 
-- 触发链：同一稳定 Peer ID 通过不同 Path Identity/endpoint 被发现或验证 → lan_peers 仍以 peer_id 为主键 → upsertPeer() 使用 CONFLICT_REPLACE。
+- 观察：同一稳定 Peer ID 可在 STA/AP 等多个 Path Identity 上同时完成认证；运行时 Registry 以 Peer ID → Path Fingerprint → PeerRoute 保存多条路由。SQLite 的 lan_peers 以 peer_id 为主键，只保留最新 Peer 级 endpoint/认证上下文提示。
 - 直接源码证据：LanChatStore.java Blob 1e042d78c55cda2ddd0a73a0bc86ac73c5dc7218，建表第 164 行附近；upsertPeer() 第 2269 行起，insertWithOnConflict(... CONFLICT_REPLACE) 在第 2299 行附近。
-- 已有防护：运行时 LanChatPathRegistry 可按 Peer×Path 管理路由；LanPathIdentity/Generation 区分逻辑路径；路线选择和认证准入已拆分。
-- 缺口：运行时多路径注册能力与 SQLite 持久化模型不是同一粒度；单条 Peer 行不能同时保留多条 Path-scoped endpoint/lease/认证状态。此处是持久化能力边界，不据此推断所有多路径现场必然失败。
-- 状态：PARTIALLY_MITIGATED，需要先明确产品是否要求跨 Service 重建保留多路径，再决定数据模型迁移；不得直接扩大表结构而不做兼容/迁移审查。
-- 下一步：定义 Peer identity 与 Peer×Path route 的持久化职责；用 SQLite 测试证明两条路径同时存在、单路径失效不覆盖另一条、Store 重建后状态符合契约。
+- 关键设计依据：LanPathIdentity 明确声明只在 Service 生命周期内有效，不得持久化为身份或授权凭据；PeerRoute 绑定当前 Listener Generation，RouteBinding 还绑定当前 Listener/Socket。
+- 为什么不直接扩表：把多个已认证 PathRoute 连同旧 Path Fingerprint、Listener Generation 或 Lease 写入 SQLite，Service/进程重建后这些运行态凭据已失效；持久化并恢复为可信路由会违反 fail-closed 契约。当前 SQLite 行是候选/兼容提示，不是重启后可直接发送的授权。
+- 状态：DESIGN_BOUNDARY_CLARIFIED / NOT_A_CONFIRMED_DEFECT。多路径认证状态应只存在于当前 Service 的 Registry；持久层保留一个 Peer 级候选提示是当前兼容设计。Service 重建后必须重新发现/挑战/准入。
+- 已有证据：LanChatPathRegistryTest 覆盖同一 Peer 的 STA/AP 双路径及并发准入；LanChatStoreCachedRouteTest 覆盖 Registry admission 前不可用、精确 Service Instance/Generation/Path/Endpoint 匹配及租约过期拒绝。
 
 ### R-03 — HELLO/ACK 方向性不能替代挑战认证
 
@@ -118,8 +118,8 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 
 ## 5. 第一轮实施顺序（不扩大测试数量）
 
-1. 先处理 R-01：增加直接生产回归，修复 Listener 启动失败计数语义，再按既有相关测试和完整 CI 验证。
-2. 再澄清 R-02：先决定跨 Service 重建是否必须保留 Peer×Path 多路径状态；若需要，再设计 SQLite 迁移与兼容测试。
+1. R-01 已完成 L2 修复与自动化回归；仍待 L4/L5 设备证据。
+2. R-02 已完成职责边界澄清：不持久化运行态多路径认证路由；后续只有真实需求要求跨 Service 保留多个候选 endpoint 时，才单独设计非授权候选表。
 3. 随后评估 R-05：找出最小生产接收协调边界，避免为了测试而重写整个 Service。
 4. R-03 优先改善事件关联和拒绝原因可观测性；不改变认证不变量。
 5. R-04 先建立事件/资源基线，再决定是否调整重试频率。

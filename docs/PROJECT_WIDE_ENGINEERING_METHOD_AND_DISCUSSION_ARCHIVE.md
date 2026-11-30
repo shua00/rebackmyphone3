@@ -603,3 +603,38 @@ Oracle 应尽可能从协议契约、产品要求和不变量推导，而不是�
 ### 20.3 当前状态
 
 本轮是项目级方法的第一次实际应用，交付的是风险与证据底座，不是生产缺陷修复完成声明。后续按 R-01、R-02、R-05 顺序逐项处理，并持续维护风险图谱、缺陷台账和原文讨论档案。
+
+---
+
+## 21. R-01 修复验证与 R-02 持久化职责边界澄清（2026-12-01）
+
+### 21.1 R-01：生产缺陷修复与证据升级
+
+- 修复提交：`724bda901c2e4586fa2dcf5b27413dd745c7148a`。
+- 新增 `LanChatListenerRetryBackoff` 作为小型、可独立测试的退避状态组件；保留原策略的 5 秒首档、3 倍递增和 5 分钟封顶。
+- TrackingService 只有在当前 Ingress Context/Lease 捕获成功后才清零连续失败计数；Socket 已发布但 Lease 捕获失败不再误判为 Listener 就绪。
+- Bind、Lease 捕获和接收循环失败统一进入连续失败预算；主动停止、Service 销毁和网络代际交接不计作重试失败。
+- Beacon 与 Outbox 恢复调度移到 Ingress Lease 验证成功之后。
+- `LanChatListenerRetryBackoffTest` 覆盖首档、递增、上限及成功就绪重置。
+- CI Run `46470964419`：8/8 Jobs success；Android 命令包含 `gradle testDebugUnitTest assembleDebug` 与 `gradle assembleRelease -PincludeDiagnostics=false`。
+- 证据级别提升为 L2（生产类自动化测试/构建）；没有 L4 Android 平台网络或 L5 OEM 真机证据，真机验收仍暂停。
+
+### 21.2 R-02：为什么不把已认证多路径直接写入 SQLite
+
+本轮重新核对了 `LanPathIdentity`、`LanChatPathRegistry`、`LanChatStore`、`TrackingService` 及相关测试，结论是此前将单行 Peer 持久化直接视为多路径缺陷，判断过早。
+
+- `LanChatPathRegistry` 的运行态结构是 Peer ID → Path Fingerprint → PeerRoute；同一 Peer 可同时拥有 STA/AP 两条独立认证路由。
+- `PeerRoute` 绑定当前路径 Listener Generation；`RouteBinding` 捕获确切 Listener/Socket。
+- `LanPathIdentity` 明确声明其身份仅在 Service 生命周期内有效，不可持久化或作为认证授权凭据。
+- `lan_peers` 的单行记录主要承担 Peer 级最新 endpoint 提示和单监听兼容 fallback；`hasFreshVerifiedPeerRoute` 还要求匹配当前 path fingerprint、listener generation、service instance、endpoint 与有效租约。新 Service Instance 不可直接复用旧记录。
+- `TrackingService` 收到匹配挑战 ACK 后，先写入持久化候选，再向当前 Path Registry 准入；准入成功后才标记 durable compatibility hint。运行态多路径 Registry 与持久化 Peer 级提示职责不同。
+- 现有 `LanChatPathRegistryTest` 已覆盖同一 Peer STA/AP 双路径和并发准入；`LanChatStoreCachedRouteTest` 已覆盖 Registry admission 前拒绝、Service Instance/Generation/Path/Endpoint 精确匹配与租约过期拒绝。
+
+**设计决策：当前不修改 SQLite schema，不增加 Peer×Path 持久化认证路由表。** 进程/Service 重建后旧 Path Identity、Listener、Socket、Generation 不再有效；必须重新发现、挑战并完成 Registry admission。若未来产品确实要求重启后快速尝试多个旧 endpoint，可以另行保存“未授权候选 endpoint”集合，但它只能触发重新挑战，不能成为可信路由。
+
+本次把 R-02 从“高优先级疑似持久化缺陷”调整为“设计边界已澄清，当前不是已确认缺陷”。这是一次通过证据排除不必要重构的结果，也符合不为复杂度而复杂化的工程原则。
+
+### 21.3 下一步
+
+- 不扩张 R-02 的数据库结构。
+- 下一项转向 R-05：评估 fragment ingress 到最终 ACK 的最小生产协调边界，先做测试覆盖差距审计，不立即重构 TrackingService。
