@@ -2126,7 +2126,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 三节点专项：Linux 56/56，Windows 56/56；完整 Python 验证、Windows Socket Binding、Rescue2 参考模型 Linux/Windows 验证均成功。
 - Android Build APK、APK 变体标记和 Artifact 上传成功；Artifact `app-diagnostic-and-slim-apks` 为 797,881 bytes。该构建成功是当前 CI 证据，不代表真机验收。
 - T11/T12/T13 已完成模型层目标级状态与固定收件人快照闭环；T11/T12 修复的 LAN-MD-002、LAN-MD-003 均已通过对应 CI 关闭。T13 是契约增强，不是生产缺陷修复，也未修改 Android 生产代码。
-- 下一阶段优先开展 T16：补齐普通消息 ACK 在开放发现窗口内加入 target 的正向测试，并覆盖 deadline=0、窗口过期、重复 ACK 幂等和窗口不被 ACK 延长。
+- T16 已完成：新增 Android SQLite/Robolectric 测试 `ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline()`，覆盖 deadline=0 拒绝、开放窗口内 ACK 新增 target、重复 ACK 幂等、deadline 不延长及窗口过期后拒绝新 Peer。Push Run `46437440435` 8/8 成功；未修改生产代码。
 - 之后再评估 TrackingService UDP 分片接收→SQLite→重组→Inbox→最终 ACK 的最小集成测试边界；不做大规模 TrackingService 重构。
 - 真机验收仍暂停，除非用户明确重新授权。模型测试、Android 单元测试和 CI 不能代替真实设备网络验证。
 
@@ -2150,3 +2150,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 提交 `ed326b7b8ba7f760c2879eb606e51ffc9976c28a`；Push Run `46434952057`、PR Run `46434965796` 均 completed/success，8/8 Job 成功；Linux/Windows 三节点 57/57，Android `testDebugUnitTest`、`assembleDebug`、APK 标记与 Artifact 上传成功。
 - PR Artifact：`app-diagnostic-and-slim-apks`，797,580 bytes；SHA-256 `736543574cede5fc3b6a2cfc8252f1856a309536bd5331306c34cbd412cbd3be`。
 - 下一步 T16 聚焦普通消息 ACK 在开放发现窗口内的正向 admission，以及窗口 deadline 不被 ACK 延长。
+
+
+## 2026-11-30：T16 普通消息 ACK 有界发现窗口准入（已验收）
+
+- 新增 Android SQLite/Robolectric 测试 `ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline()`。
+- 覆盖排队阶段 `deadline=0` 时未知 Peer ACK 不创建 target；首次真实 dispatch 打开窗口后，普通 ACK 可为该 Peer 创建已 ACK target；同一 Peer 重复 ACK 不产生重复 target；ACK 不改变原始 discovery deadline；窗口过期后未知 Peer ACK 被拒绝。
+- 生产路径审查：`TrackingService.processAuthenticatedLanChatAck()` 在调用 `store.acknowledge()` 前，要求当前 ingress context 仍有效，并验证当前 path-scoped authenticated route 或受限的单 Listener persisted-send-endpoint fallback；未通过来源验证的 ACK 不进入持久化。Store 测试验证的是持久化准入边界，不单独代表 UDP/真机认证链路验收。
+- 本批只增加一项必要 Android 持久化测试；未增加 Python 三节点场景，未修改 Android 生产代码；未发现新的 PRODUCTION_DEFECT、MODEL_DEFECT 或 TEST_DEFECT。
+- 提交：`0bd146ef0f676effe059c1874840952ef06d462d`；Push Run `46437440435` completed/success，8/8 Job 成功，包含 Linux/Windows 三节点、完整 Python、Windows Socket Binding、Rescue2 参考模型双平台及 Android Build。
+- 真机验收仍暂停；CI/Robolectric 不代表真实网络或设备级验收。

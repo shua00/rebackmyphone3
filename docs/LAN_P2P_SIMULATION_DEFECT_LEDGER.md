@@ -1,8 +1,8 @@
-# LAN P2P 仿真缺陷与问题台账（T1—T15）
+# LAN P2P 仿真缺陷与问题台账（T1—T16）
 
 > 建立日期：2026-11-30  
 > 适用分支：`feature/lan-p2p-v2-only`  
-> 依据：`docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、三节点仿真专题文档、生产追踪矩阵及已记录 CI 证据（更新至 T15）。  
+> 依据：`docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、三节点仿真专题文档、生产追踪矩阵及已记录 CI 证据（更新至 T16）。  
 > 说明：本台账从 T1—T5 第一版台账扩展而来，不代表历史证据已全部补齐。缺失的 Case ID、日志、具体发现时间等均标为待补证；不推测、不补造。状态按已有记录登记，后续可在补齐证据后修订。
 
 ## 1. 汇总
@@ -241,3 +241,13 @@
 - T14/T15 均未发现新的 PRODUCTION_DEFECT、MODEL_DEFECT 或 TEST_DEFECT；没有修改 Android 生产逻辑，不增加缺陷计数。
 - T15 Push/PR Run `46434952057` / `46434965796` 均 8/8 成功，Linux/Windows 57/57，Android 单测与 APK 构建成功。
 - 下一步 T16 补齐普通消息 ACK 在开放窗口内创建 target 的正向测试，并验证 ACK 不延长 discovery deadline。
+
+
+## 15. T16 普通消息 ACK 有界发现窗口准入
+
+- 新增 Android SQLite/Robolectric 测试：`ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline()`。
+- 覆盖 deadline=0 时拒绝未知 Peer；开放窗口内 ACK 正向创建 target；重复 ACK 幂等且不产生重复目标；ACK 不延长 deadline；窗口过期后拒绝新 Peer。
+- 生产入口审查：`TrackingService.processAuthenticatedLanChatAck()` 在写入 Store 前校验当前 ingress context，并要求 path-scoped authenticated route 或受限的单 Listener persisted-send-endpoint 证据；不可信来源在 Store 持久化前拒绝。
+- 本批未发现生产、模型或测试缺陷；只新增必要的 Android 持久化测试，没有修改生产代码，也没有增加 Python 三节点场景。
+- Push Run `46437440435` completed/success，8/8 Job 成功；Linux/Windows 三节点、完整 Python、Windows Socket Binding、Rescue2 模型双平台和 Android Build 均成功。
+- 结论：T16 已完成。下一步为 T1—T16 有针对性的系统回归；不扩大场景数量，不把 CI 通过表述为真机通过。

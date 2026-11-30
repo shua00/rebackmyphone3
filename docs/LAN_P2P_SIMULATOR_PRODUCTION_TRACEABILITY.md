@@ -2,7 +2,7 @@
 
 > 更新时间：2026-11-30  
 > 分支：feature/lan-p2p-v2-only  
-> 当前参考提交：ed326b7b8ba7f760c2879eb606e51ffc9976c28a  
+> 当前参考提交：0bd146ef0f676effe059c1874840952ef06d462d  
 > 目的：明确 Python 三节点参考模型、Android 生产代码、Robolectric/SQLite 测试和真实设备验收之间的证据关系。不得把某一层的通过外推为其他层通过。
 
 ## 1. 分层原则
@@ -42,11 +42,11 @@
 | LanPathResourceOwnerTest | 2 |
 | LanSocketBindingTest | 2 |
 | LanSocketBindingBroadcastListenerTest | 2 |
-| LanChatStorePersistenceTest | 29 |
+| LanChatStorePersistenceTest | 30 |
 | LanChatRetryPolicyTest | 5 |
 | LanP2pFragmentsTest | 4 |
 | LanChatStoreFragmentSessionTest | 3 |
-| **合计（本次抽查文件）** | **129** |
+| **合计（本次抽查文件）** | **130** |
 
 Python 三节点专项当前为 57 项（T14，Linux/Windows 均 57/57）；T1—T5 时记录的 572 项是当时完整 Python 回归集合的历史通过数，两者不可相加或混为一个覆盖率指标。
 
@@ -109,3 +109,12 @@ Python 三节点专项当前为 57 项（T14，Linux/Windows 均 57/57）；T1�
 - 新增测试：`verifiedPeerRouteAdmissionAndDiscoveryTargetJoinCommitAtomically()`、`failedDiscoveryTargetInsertRollsBackVerifiedPeerRouteAdmission()`。
 - CI：Push Run `46434952057`、PR Run `46434965796` 均 8/8 成功；Linux/Windows 57/57；Android `testDebugUnitTest`、`assembleDebug` 成功。
 - 本批只修改测试，没有修改 Android 生产逻辑；Robolectric/CI 不代表真机网络或 OS 进程故障验证。
+
+
+## 11. T16：普通消息 ACK 在有界发现窗口内准入
+
+- 生产入口：`TrackingService.processAuthenticatedLanChatAck()` 在调用 Store 前验证 ingress context 与 ACK 来源；优先要求当前 path-scoped authenticated route，兼容 fallback 仅在单 Listener 且 endpoint 与成功发送证据匹配时启用。
+- 持久化边界：`LanChatStore.acknowledge()` 只更新既有目标，或在 `state=discovery_pending` 且 `delivery_deadline_ms>0`、当前时间早于 deadline 时创建新 target；deadline=0、窗口关闭或过期时拒绝未知 Peer。
+- Android 测试：`ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline()` 覆盖排队期拒绝、窗口内正向 admission、重复 ACK、target 唯一性、deadline 不延长及过期拒绝。
+- 本轮抽查 Android `LanChatStorePersistenceTest` 现为 30 项；本追踪矩阵抽查文件合计 130 项。此数字仅表示本文件列出的抽查集合，不等于完整 Android 测试总数。
+- 提交 `0bd146ef0f676effe059c1874840952ef06d462d`；Push Run `46437440435` 8/8 Job 成功。未修改生产代码，未增加 Python 三节点场景；CI/Robolectric 不代表真机验收。

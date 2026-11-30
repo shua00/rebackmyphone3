@@ -845,5 +845,5 @@
 - [x] Python 模型新增窗口与持久 deadline；Android SQLite/Robolectric 新增窗口内 admission、Store 重建、到期拒绝及直接快照不扩张测试。
 - [x] Push Run `46432572545`、PR Run `46432588638` 均 8/8 成功；Linux/Windows 三节点 57/57；Android 单测、APK 构建和上传成功。
 - [x] T15：对 `markPeerRouteRegistryAdmitted()` 做事务级故障注入，验证 Peer 路由 admission 与开放发现窗口 target admission 同事务提交/回滚；审查 ACK/fragment ACK 的目标准入边界。Push/PR Run `46434952057` / `46434965796` 均 8/8 成功，Android 单测与 APK 构建通过。
-- [ ] T16：补齐普通消息 ACK 在开放发现窗口内加入 target 的正向测试，并覆盖 deadline=0、窗口过期、重复 ACK 幂等和窗口不被 ACK 延长。
+- [x] T16：普通消息 ACK 在开放发现窗口内创建 target 的正向路径已覆盖；同时验证 deadline=0 不接纳、窗口过期拒绝新 Peer、重复 ACK 幂等、ACK 不延长 deadline。测试 `ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline()`；Push Run `46437440435` 8/8 成功。
 - 结论：T14 未发现生产缺陷；未修改 Android 生产逻辑，CI 不等于真机验收。
