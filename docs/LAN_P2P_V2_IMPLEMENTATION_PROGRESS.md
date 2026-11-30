@@ -1859,4 +1859,4 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 扩展独立 Python 参考模型事件 `RECEIVE_EVENT`，覆盖 inbox 写入失败、相同 eventId 重试成功、再次投递返回重复。新增 C10 fixture 与测试，最终唯一 inbox event 数为 1。
 - 新增 Robolectric/SQLite 测试 `inboxInsertFailureRollsBackAndRetryIsDeduplicated()`：SQLite trigger 注入 INSERT ABORT，检查异常向上传递且没有 inbox row；去掉 trigger 后同 envelope 重试成功，再次接收返回 false，最终只存在一条记录。
 - C10 只验证 SQLite 插入失败回滚与重试去重；未覆盖磁盘故障、commit 结果不确定、进程在 commit 临界点被杀或真实网络 Transport。Transport 仍为接口注入点，不代表远程诊断回传接通。
-- 代码/测试已提交，当前 Push/PR CI 正在执行；完成前不宣称 C10 通过。未修改 Android 生产代码、旧版 `pull_logs_multi()` 或远程诊断封存状态；真机验收继续暂停。
+- C10 模型/fixture/Python 测试与 Android SQLite/Robolectric 测试所在提交 `032192ef487b5cc14acaaf94b3bd61003f2d3138` 的 Push Run `46369984937`、PR Run `46369991278` 均最终 `completed/success`；Android Build、完整 Python 回归、RDS-1 Linux/Windows 专项、LAN 三节点 Linux/Windows 和 Windows Socket Binding 全部成功。未修改 Android 生产代码、旧版 `pull_logs_multi()` 或远程诊断封存状态；真机验收继续暂停。
