@@ -300,4 +300,44 @@ public class LanDispatchGateTest {
         }
     }
 
+
+    @Test public void serviceDestroyRejectsPathListenerPublicationQueuedBehindServiceGate()
+            throws Exception {
+        LanNetworkPath path = path("wlan0", "192.168.50.2");
+        LanDispatchGate gate = new LanDispatchGate("epoch-A");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch destroyPublicationEntered = new CountDownLatch(1);
+        CountDownLatch releaseDestroyPublication = new CountDownLatch(1);
+        CountDownLatch pathPublicationEntered = new CountDownLatch(1);
+        AtomicBoolean pathPublished = new AtomicBoolean(false);
+        try {
+            Future<?> destroy = pool.submit(() -> gate.closeService(() -> {
+                destroyPublicationEntered.countDown();
+                try { await(releaseDestroyPublication); }
+                catch (Exception e) { throw new AssertionError(e); }
+            }));
+            await(destroyPublicationEntered);
+
+            Future<Boolean> pathMutation = pool.submit(() -> gate.withPathWrite(
+                    path.identity(), () -> {
+                        pathPublished.set(true);
+                        pathPublicationEntered.countDown();
+                    }));
+            assertFalse("secondary listener publication must wait behind Service Destroy",
+                    pathPublicationEntered.await(150, TimeUnit.MILLISECONDS));
+
+            releaseDestroyPublication.countDown();
+            destroy.get(2, TimeUnit.SECONDS);
+            assertFalse("queued listener publication must be rejected after Service closes",
+                    pathMutation.get(2, TimeUnit.SECONDS));
+            assertFalse(pathPublished.get());
+            assertTrue(gate.isServiceClosed());
+        } finally {
+            releaseDestroyPublication.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS));
+        }
+    }
+
+
 }
