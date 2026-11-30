@@ -1,0 +1,142 @@
+# LAN P2P T1—T5 第一版缺陷与问题台账
+
+> 建立日期：2026-11-30  
+> 适用分支：`feature/lan-p2p-v2-only`  
+> 依据：`docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、T1—T5 阶段总结及已记录 CI 证据。  
+> 说明：本台账是依据现存工程记录建立的第一版登记，不代表历史证据已全部补齐。缺失的 Case ID、日志、具体发现时间等均标为待补证；不推测、不补造。状态按已有记录登记，后续可在补齐证据后修订。
+
+## 1. 汇总
+
+| 分类 | 本版登记数 | 当前判断 |
+|---|---:|---|
+| `PRODUCTION_DEFECT` | 2 | 两项恢复冷却截止时间查询缺陷均已修复，并有 SQLite/Robolectric 回归及 CI 证据 |
+| `MODEL_DEFECT` | 1 | ACK 在途事件路径身份建模缺口；已修正模型并补测试，详细提交/Case 证据待补 |
+| `TEST_DEFECT` | 4 | 测试时间线、候选缓存前置条件、Gate API 返回类型、受检异常处理/资源构造等问题；均不得计入生产缺陷 |
+| `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
+| `INCONCLUSIVE` | 1 | Secondary Worker 缺少显式 bounded join；当前证据不足以认定生产缺陷，保留观察 |
+
+> 数量是本台账当前登记条目数，不是对所有历史测试失败的完整计数。多个测试失败若属于同一根因，应关联到同一缺陷 ID；后续发现重复条目需合并。
+
+## 2. 已确认生产缺陷
+
+### LAN-T4-PROD-001 — Peer 恢复后冷却截止时间无法查询
+
+- 状态：VERIFIED
+- 主分类：`PRODUCTION_DEFECT`
+- 次级标签：`PERSISTENCE`、`RECOVERY`、`SCHEDULING`
+- 模块：`LanChatStore` SQLite 恢复调度查询
+- 发现阶段：Android Robolectric/SQLite 自动化
+- 首次发现日期：2026-11-30（具体首测时间待补）
+- 发现证据：CI Run [46339125458](https://github.com/shua00/rebackmyphone3/actions/runs/46339125458)，其中 `peerRecoveryCooldownDeadlineSurvivesStoreRestart` 失败；386 tests 中 1 项失败。
+- 根因：Peer 恢复事件将目标 `attempt_count` 清零，但旧 `nextPeerRecoveryEventEligibleAtMs()` 仍要求计数达到自动重试上限，导致刚恢复目标的持久化冷却截止时间无法被调度器查询。
+- 修复：固定目标查询改为结合未 ACK 状态、`last_recovery_at_ms` 与 Outbox 可投递状态，不再依赖已被恢复流程清零的计数。
+- 修复提交：`ed2c01d7`（生产修复）；完整提交 SHA 与关联提交列表见进度文档，必要时补入本条。
+- 回归：`peerRecoveryCooldownDeadlineSurvivesStoreRestart`，覆盖 Store 关闭重建、恢复后计数清零、冷却期内再次耗尽、截止时间查询及冷却前后恢复行为。
+- 验证：Run [46340572203](https://github.com/shua00/rebackmyphone3/actions/runs/46340572203) 对当时最新进度文档 HEAD 全部成功，包含 Python、Windows Socket Binding、Android 变更检测、APK Build、变体标记和上传。
+- 真机验证：未执行；不属于本条自动化关闭条件，但相关网络恢复行为仍受整体真机验收边界约束。
+- 结论：生产缺陷，已修复并通过生产类自动化回归。
+
+### LAN-T4-PROD-002 — Discovery 恢复后全局冷却截止时间无法查询
+
+- 状态：VERIFIED
+- 主分类：`PRODUCTION_DEFECT`
+- 次级标签：`PERSISTENCE`、`RECOVERY`、`SCHEDULING`
+- 模块：`LanChatStore` Discovery 阶段恢复调度查询
+- 发现阶段：Android Robolectric/SQLite 自动化
+- 首次发现日期：2026-11-30（具体首测时间待补）
+- 根因：Discovery 阶段恢复会将消息级 `retry_attempt_count` 清零，但旧 `nextRecoveryEventEligibleAtMs()` 仍依赖该计数达到上限，导致全局调度无法查询恢复后的冷却截止时间。
+- 修复：Discovery 阶段按 `last_event_retry_at_ms`、无固定目标约束和 Outbox 状态查询，不再依赖已清零的重试计数。
+- 修复提交：`3c618856`（生产修复）；完整 SHA 与关联提交列表见进度文档。
+- 回归：`discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`；同时扩展 Peer 级/全局查询和 Store 重启后的冷却边界验证。
+- 验证：Run [46340572203](https://github.com/shua00/rebackmyphone3/actions/runs/46340572203) 全部成功。此前 Peer 缺陷首轮失败 Run [46339125458](https://github.com/shua00/rebackmyphone3/actions/runs/46339125458) 是发现同类问题的证据；不得误称该 Run 已通过。
+- 真机验证：未执行。
+- 结论：生产缺陷，已修复并通过生产类自动化回归。
+
+## 3. 模型缺陷
+
+### LAN-T2-MODEL-001 — ACK 在途事件未绑定原路径身份
+
+- 状态：FIXED（模型回归已补；完整原始提交/Case/Run 证据待补齐）
+- 主分类：`MODEL_DEFECT`
+- 次级标签：`NETWORK`、`EVENT_IDENTITY`、`PATH_RETIREMENT`
+- 现象：模型中的 ACK 在途事件未绑定其原始路径身份；路径退休后，事件仍可能沿已失效路径被投递。
+- 根因：事件模型缺少原路径身份关联，无法在路径退休/代际变化时正确判定在途事件是否仍有效。
+- 修正：为在途事件补充路径身份约束，并补充模型测试，验证路径退休后旧路径事件不能错误投递。
+- 生产代码修复：无；这是模型语义问题，不得计入生产缺陷。
+- 提交 SHA、测试 Case ID、CI Run：待从原始仿真提交和日志补证。
+- 结论：已知模型缺陷，已按项目进度记录修正；在证据补齐前不将本条升级为具备完整追溯证据的 VERIFIED。
+
+## 4. 测试缺陷
+
+### LAN-TST-001 — 多路径时间线未计入发现成本
+
+- 状态：FIXED（具体完整证据待补）
+- 主分类：`TEST_DEFECT`
+- 现象：测试构造的多路径时间线未把路径发现成本纳入逻辑时间线，导致时间/成本断言前置条件不准确。
+- 处理：修正测试时间线构造，并重新验证受影响场景。
+- 生产代码修改：无。
+- 精确 Case、修正提交和 Run：待补证。
+
+### LAN-TST-002 — 候选缓存测试前置条件构造不正确
+
+- 状态：FIXED（具体完整证据待补）
+- 主分类：`TEST_DEFECT`
+- 现象：测试没有准确构造候选缓存状态，导致测试前提与目标场景不一致。
+- 处理：修正候选缓存前置条件，重新执行受影响测试。
+- 生产代码修改：无。
+- 精确 Case、修正提交和 Run：待补证。
+
+### LAN-TST-003 — Gate API 返回类型使用错误
+
+- 状态：FIXED
+- 主分类：`TEST_DEFECT`
+- 现象：测试调用 Gate API 时对返回类型的使用不正确。
+- 处理：修正测试调用/断言，使其符合 API 实际返回契约。
+- 生产代码修改：无；进度记录中的其他 Gate 接线提交不能与此测试问题混为一谈。
+- 关联线索：进度文档记录过 Gate API 调用修正提交 `9822bcc3e2e65fccb2bcd2ea6ca055984c3c84ae`，但需复核该提交是否就是本条对应修正，暂不强行绑定。
+- 精确 Case 和 CI Run：待补证。
+
+### LAN-TST-004 — 测试异常处理/资源构造错误
+
+- 状态：FIXED
+- 主分类：`TEST_DEFECT`
+- 次级标签：`TEST_COMPILATION`、`RESOURCE_LIFECYCLE`
+- 现象：T5 测试在 `withPathWrites` 的 Runnable mutation 内调用声明抛出受检 `Exception` 的 `socket()` 辅助方法，造成 Android 单元测试编译失败；测试资源的创建位置也需调整以避免排队 mutation 被拒绝时泄漏 Socket。
+- 证据：Run [46347382698](https://github.com/shua00/rebackmyphone3/actions/runs/46347382698) 与 [46347416645](https://github.com/shua00/rebackmyphone3/actions/runs/46347416645) 的 Android 单元测试编译失败；进度文档定位到 `LanChatListenerRuntimeTest.java:772`。
+- 修正：将 DatagramSocket 创建移到排队 mutation 外；Socket attach、Runtime Instance 安装和 Lease 发布仍留在 Path Write Gate mutation 内；promotion 被拒绝后显式关闭预创建 Socket。
+- 修正提交：`22dcb5c3cd90e2523dfccf1c2faa6937431c98d4`、`40dc350d5656e8eea1ca49ef420aac2fe8d82cf2`。
+- 回归验收：Run [46348339155](https://github.com/shua00/rebackmyphone3/actions/runs/46348339155) 全部成功；Python 572 tests、Windows Socket Binding、Android 变更检测、APK Build（含 `testDebugUnitTest` 与 `assembleDebug`）、变体标记及 Artifact 上传均通过。
+- 生产代码修改：无。
+
+## 5. 环境故障
+
+### LAN-ENV-001 — Maven Central HTTP 429 依赖限流
+
+- 状态：RESOLVED_BY_RETRY（历史环境事件）
+- 主分类：`ENVIRONMENT_FAILURE`
+- 次级标签：`DEPENDENCY_REPOSITORY`、`RATE_LIMIT`
+- 现象：CI 从 Maven Central 获取依赖时收到 HTTP 429。
+- 证据：进度文档记录 Run [46242251682](https://github.com/shua00/rebackmyphone3/actions/runs/46242251682) 第一次尝试因 HTTP 429 限流失败，第二次尝试成功。
+- 处理：重试后成功；未修改生产代码或 CI 配置。
+- 结论：外部依赖仓库限流，不是生产缺陷、模型缺陷或测试断言失败。
+
+## 6. 未决观察项
+
+### LAN-OBS-001 — Secondary Worker 缺少显式 bounded join
+
+- 状态：INCONCLUSIVE / 保留观察
+- 主分类：`INCONCLUSIVE`
+- 现状：Secondary stop 当前采用 revoke → close socket → interrupt worker → compare-remove Instance；Socket close 预期可唤醒阻塞 receive，但 worker finally 的完成属于异步收尾。
+- 已有证据：T5 Runtime/Gate 确定性自动化覆盖 Owner、Lease、Instance、角色交接和 Service Destroy 竞争；Run [46348339155](https://github.com/shua00/rebackmyphone3/actions/runs/46348339155) 全部成功。
+- 缺失证据：真实 Android Network 绑定、Socket 关闭/端口重绑、Service 回调调度及 OEM 行为尚未真机验证。
+- 归因纪律：当前不能证明它是生产缺陷；不得为追求台账闭合而强行定性。
+- 后续：在用户明确授权真机验收后观察 worker 退出时延、Socket 释放与端口重绑；如出现可复现超时，再升级为生产缺陷调查。
+
+## 7. 本版统计口径与待补工作
+
+1. 当前明确登记的生产缺陷为 2 项，均有生产 SQLite/Robolectric 回归及对应 CI 验收证据。
+2. 模型缺陷 1 项、测试缺陷 4 项、环境故障 1 项、未决观察 1 项，分别统计，不计入生产缺陷数。
+3. T1—T5 Python 仿真 572 tests 是测试通过数，不是缺陷数，也不是生产缺陷数。
+4. 后续应从 Git 提交、测试报告和 CI 日志补齐模型/测试条目的准确 Case ID、发现提交、修正提交和 Run；不得用当前 HEAD 的绿灯代替历史具体提交证据。
+5. 本版不提供“历史所有测试问题总数”或“各类缺陷占比”，因为现存资料不足以证明完整性。
+6. 本台账不代表真机验收完成。真机观察项仍以用户明确授权为前提。
