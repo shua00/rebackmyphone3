@@ -1773,3 +1773,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 `docs/RESCUE2_RDS1_REFERENCE_MODEL.md` 记录模型边界、归因规则和下一批场景；已更新 `docs/README.md`。
 - 当前提交尚未取得新增 CI Job 的实际 Run 结果，故不宣称测试通过；等待 Push/PR Run 完成后核对。
 - 本轮未修改 Android 生产代码、Android 测试、旧版 `pull_logs_multi()` 或网络 Transport；未恢复远程诊断开发；未启动真机验收。
+
+### RDS-1 首轮 CI 结果与测试导入问题修正
+
+- 初始完整 Python 回归在 Push Run `46362525182` 和 PR Run `46362531160` 失败；RDS-1 专项 Linux/Windows Job 均成功。完整 `unittest discover -s tests` 因测试未显式加入 `tools/` 搜索路径而出现 ImportError。
+- 将其归类为 `TEST_DEFECT`，修正提交 `04f228ebfcd449652fed3c1f3172603f34a8a2f2`，测试模块显式插入仓库内 `tools/` 路径。
+- 修正后的 Push Run `46362661365` 已 `completed/success`：完整 Python 回归、RDS-1 Linux/Windows 专项 Job、LAN 三节点 Linux/Windows Job、Windows Socket Binding 均成功；Android Build 因 Push 变更不涉及 Android 文件而按 path gate 跳过。
+- 同 SHA 的 PR Run `46362669789` 在本记录更新时 Android Build 仍 `in_progress`，故 PR 完整 Workflow 暂不判定通过。
+- RDS-1 当前只覆盖单进程/单 Store 的两个确定性切片；不能把 CI 通过外推为 Android 组件或远程诊断链路通过。
