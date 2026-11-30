@@ -47,7 +47,7 @@
 
 ## 4. 已确认的生产缺陷与修复结果
 
-逐项归因、修复提交、测试和边界汇总见独立台账：[RDS 仿真试点生产缺陷与问题归因台账](RESCUE2_RDS_DEFECT_LEDGER.md)。该台账将生产缺陷与测试/环境问题、预期边界分开记录。
+逐项根因、修复提交、生产回归与边界归因见 [RDS 生产缺陷与问题归因台账](RESCUE2_RDS_DEFECT_LEDGER.md)。
 
 ### 4.1 C02：Replay 已消费但 Consent 注册失败
 
@@ -78,7 +78,9 @@ C07、C10、C11、C12、C13 等场景主要证明指定的事务、持久化和�
 关键最终证据：
 - `f014a2128f6178eb1a5d28d1fb3240f8d28b3930`：Push Run [46398184542](https://github.com/shua00/rebackmyphone3/actions/runs/46398184542) 与 PR Run [46398192956](https://github.com/shua00/rebackmyphone3/actions/runs/46398192956) 均成功；包含 Android 单测/构建、Python、RDS 参考模型 Linux/Windows、LAN 三节点模拟器 Linux/Windows 与 Windows Socket Binding。
 - `9e16b5a0b884b018b0a2466609bec89e3f51f3f5`：PR Run [46399502714](https://github.com/shua00/rebackmyphone3/actions/runs/46399502714) 的 8 个任务全部成功，Android Build 已完成。
-- 后续文档状态同步提交以新的 CI 运行结果为准；文档提交不改变前述代码测试证据的适用 SHA。
+- 文档收敛提交 `d7f1eb930c4c9eed7a559bf95475a907f5c8c32a` 的 PR Run `46401504092` 首次 Android Build 因 Maven Central HTTP 429 失败；仅重跑失败 Build Job `141789104104` 后成功，其他七项任务均成功。
+- 缺陷台账与索引批量更新提交 `0a73777d3e27891a515e9b11c9ac64e2df13f027` 的 PR Run `46404799834`：Android Build、APK variant 标记与 Artifact 上传成功；Python、RDS Linux/Windows、三节点模拟器 Linux/Windows、Windows Socket Binding 全部成功（8/8）。
+- 文档提交不改变前述生产代码测试证据的适用 SHA；CI 结果仅适用于对应提交与 Runner。
 
 CI 成功只证明相应提交上的自动化任务与构建通过。不能将历史 Push 的 Android path-gate 跳过写成 Android Build 成功；应以同 SHA 的 PR Android Build 成功作为对应证据。
 
