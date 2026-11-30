@@ -934,7 +934,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertTrue(begin_outgoing_discovery_window(
             self.db_path, "server2", "m-freeze"))
         self.assertEqual(add_discovery_targets_for_peer(
-            self.db_path, "server2", "android-a"), 1)
+            self.db_path, "server2", "android-a"), 0)
         conn = sqlite3.connect(self.db_path)
         try:
             conn.execute(
@@ -957,8 +957,8 @@ class LanP2PCoreTests(unittest.TestCase):
             ).fetchone()[0]
         finally:
             conn.close()
-        self.assertEqual([x[0] for x in targets], ["android-a"])
-        self.assertEqual(state, "pending")
+        self.assertEqual([x[0] for x in targets], [])
+        self.assertEqual(state, "waiting_peers")
 
     def test_empty_discovery_window_never_becomes_delivered(self):
         from lan_p2p_core import persist_outgoing_message, load_pending_outgoing_for_peer
@@ -1127,7 +1127,8 @@ class LanP2PCoreTests(unittest.TestCase):
         ack = extract_java_method(store, "public boolean acknowledge(")
         discovery_window = extract_java_method(store, "public int beginOrReadDiscoveryWindow(")
         pending = extract_java_method(store, "public boolean isDiscoveryPending(")
-        add_peer = extract_java_method(store, "private boolean addDiscoveryPeerToOpenMessages(SQLiteDatabase db,")
+        self.assertNotIn("addDiscoveryPeerToOpenMessages", store)
+        route_admission = extract_java_method(store, "public boolean markPeerRouteRegistryAdmitted(")
         set_targets = extract_java_method(store, "public boolean setTargets(")
         self.assertIn("now >= discoveryDeadline", set_targets)
         self.assertIn("now >= deadline", ack)
@@ -1135,7 +1136,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("if (now < deadline)", discovery_window)
         self.assertIn("finalizeDiscoveryMessage(db, messageId)", discovery_window)
         self.assertIn("delivery_deadline_ms>?", pending)
-        self.assertIn("now >= deadline", add_peer)
+        self.assertNotIn("addDiscoveryPeerToOpenMessages", route_admission)
 
     def test_first_peer_discovered_after_initial_window_is_not_added(self):
         from lan_p2p_core import (
@@ -2210,9 +2211,7 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
 
-        start = store.index("public boolean isDiscoveryPending(String messageId)")
-        end = store.index("\n    /** Add a newly discovered peer", start)
-        discovery = store[start:end]
+        discovery = extract_java_method(store, "public boolean isDiscoveryPending(")
         self.assertIn("delivery_deadline_ms>?", discovery)
         self.assertIn("System.currentTimeMillis()", discovery)
 
@@ -2824,8 +2823,8 @@ class LanP2PCoreTests(unittest.TestCase):
         end = service.index('if ("chat.ack".equals(type))', start)
         handler = service[start:end]
 
-        # First persist an unadmitted hint, then admit the exact path in Registry, and only
-        # after that CAS-promote the durable marker and join open discovery snapshots.
+        # Persist an unadmitted hint, then admit the exact path in Registry. Route admission
+        # must not also mutate any message recipient snapshot.
         persist = handler.index("store.upsertPeer(")
         registry = handler.index("lanChatPathRegistry.recordVerifiedPeer(")
         admitted = handler.index("store.markPeerRouteRegistryAdmitted(")
@@ -2845,7 +2844,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("db.setTransactionSuccessful()", upsert)
         promote = extract_java_method(store_source, "public boolean markPeerRouteRegistryAdmitted(")
         self.assertIn('values.put("verified_route_admitted", 1)', promote)
-        self.assertIn("addDiscoveryPeerToOpenMessages(db, peerId, now)", promote)
+        self.assertNotIn("addDiscoveryPeerToOpenMessages", promote)
         self.assertIn("db.beginTransaction()", promote)
         self.assertIn("db.setTransactionSuccessful()", promote)
         self.assertIn("lanChatControlExecutor.execute", handler)
@@ -3665,7 +3664,7 @@ class LanP2PCoreTests(unittest.TestCase):
     def test_peer_discovery_before_first_dispatch_does_not_start_or_join_window(self):
         from lan_p2p_core import (
             persist_outgoing_message, add_discovery_targets_for_peer,
-            begin_outgoing_discovery_window,
+            begin_outgoing_discovery_window, acknowledge_outgoing_message,
         )
         with patch("lan_p2p_core.time.time", return_value=1000.0):
             self.assertTrue(persist_outgoing_message(
@@ -3687,27 +3686,30 @@ class LanP2PCoreTests(unittest.TestCase):
             self.assertTrue(begin_outgoing_discovery_window(
                 self.db_path, "server2", "m-pre-discovery"))
         with patch("lan_p2p_core.time.time", return_value=1011.0):
-            self.assertEqual(1, add_discovery_targets_for_peer(
+            self.assertEqual(0, add_discovery_targets_for_peer(
                 self.db_path, "server2", "android-during"))
+            self.assertTrue(acknowledge_outgoing_message(
+                self.db_path, "server2", "m-pre-discovery", "android-during"))
         with _sqlite_connection(self.db_path) as conn:
-            deadline, peer = conn.execute(
-                "SELECT o.delivery_deadline_ms,t.peer_id FROM lan_outbox o "
+            deadline, peer, status = conn.execute(
+                "SELECT o.delivery_deadline_ms,t.peer_id,t.status FROM lan_outbox o "
                 "JOIN lan_outbox_targets t ON t.message_id=o.message_id "
                 "WHERE o.message_id='m-pre-discovery'"
             ).fetchone()
         self.assertEqual(1020000, deadline)
         self.assertEqual("android-during", peer)
+        self.assertEqual("acked", status)
 
         repo_root = Path(__file__).resolve().parents[1]
         store_source = (
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
         ).read_text(encoding="utf-8")
-        add_peer = extract_java_method(
-            store_source, "private boolean addDiscoveryPeerToOpenMessages(SQLiteDatabase db,"
+        self.assertNotIn("addDiscoveryPeerToOpenMessages", store_source)
+        route_admission = extract_java_method(
+            store_source, "public boolean markPeerRouteRegistryAdmitted("
         )
-        self.assertIn("if (deadline <= 0L)", add_peer)
-        self.assertIn("continue;", add_peer)
-        self.assertNotIn("now + FIRST_DISCOVERY_WINDOW_MS", add_peer)
+        self.assertNotIn("lan_outbox_targets", route_admission)
+        self.assertNotIn("addDiscoveryPeerToOpenMessages", route_admission)
 
     def test_unknown_ack_before_first_dispatch_is_rejected_on_python_and_android(self):
         from lan_p2p_core import (
