@@ -99,7 +99,13 @@ docker run --rm \
 
 计时边界：`discovery_seconds` 包含测试发现/加载；`execution_seconds` 包含 unittest 执行；`total_seconds` 覆盖发现与执行及报告准备。它们是测试进程内墙钟时间，不是 CPU 时间，也不代表内存峰值、网络流量或整个 GitHub Workflow 耗时。
 
-## 9. 下一步
+## 9. 报告入口首轮实测样本
+
+新 runner 在提交 `23fcb90573dcfab1bad010a0460dff06df9881b1` 的 Push Run `46359469888` 与 PR Run `46359476067` 中均实际运行。两条 Run 的 Linux/Windows Job 都输出有效 `TEST_REPORT_JSON`，每端均发现并运行 38 项、38 项通过、失败/错误/跳过均为 0，退出码为 0。
+
+Push Run 的 Linux/Windows `total_seconds` 分别为 0.018069s / 0.020134s；PR Run 分别为 0.016758s / 0.024786s。该样本仅验证计时报告链路，测试很短且 Runner/Python 环境并非完全一致，不用于性能排名。两条完整 Workflow 的 APK Build 在本次记录时仍在运行，最终结论待补。
+
+## 10. 下一步
 
 1. 在 Linux 与 Windows 分别运行独立仿真命令，记录真实结果。
 2. 确认两端输出一致后，再将独立仿真任务拆为明确的 CI Job 或复用入口。
