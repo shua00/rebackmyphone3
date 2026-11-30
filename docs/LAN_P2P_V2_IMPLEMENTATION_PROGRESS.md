@@ -1703,3 +1703,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 最新完整 CI 成功证据：Push [46360121483](https://github.com/shua00/rebackmyphone3/actions/runs/46360121483)；PR [46360127794](https://github.com/shua00/rebackmyphone3/actions/runs/46360127794)。本次验证仍属于 GitHub-hosted Runner 与自动构建，不代表本地 Windows/Linux、macOS、Docker 或 Android 真机验收。
 - 本轮只更新工程文档，没有修改 Android 生产代码、仿真模型或 workflow；真机验收继续暂停。
 - 下一步：评估独立 RSS 采样的必要性与跨平台方案；再选择第二个适合仿真的业务模块做小规模试点，复用公共报告/测试基础设施但不复用 LAN P2P 业务模型。
+
+
+## 2026-11-30：RSS 采样必要性评估与暂缓决定
+
+- 检查 `tools/run_unittest_report.py`、`requirements-lan-p2p.txt` 与 Linux/Windows 矩阵配置。当前 runner 保持标准库依赖；`psutil>=5.9,<8` 虽已用于 LAN P2P Python 测试/服务依赖，但专用三节点矩阵没有安装该依赖。
+- 当前三节点集合为 38 项，默认运行仅几十毫秒。对如此短的进程进行高频 RSS 采样，采样线程/进程调度开销可能明显扰动样本；低频采样又容易漏掉瞬时峰值。
+- 决定暂不为该短测试引入 RSS 采样，不扩展专用矩阵依赖，也不把 `tracemalloc` Python 堆峰值描述为 RSS。
+- 重新评估条件：未来出现更长时间、更高内存负载或多阶段仿真，且 RSS 峰值确实影响工程判断时，再设计独立采样步骤，并先通过空载/采样对照量化扰动。
+- 该决策已同步写入 `docs/LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md`。本轮仅文档更新，无生产代码、模型或 workflow 变更；真机验收继续暂停。
