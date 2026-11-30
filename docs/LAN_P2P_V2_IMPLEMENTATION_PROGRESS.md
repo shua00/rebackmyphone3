@@ -1867,7 +1867,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - C07 已有 Python 参考模型/fixture/测试，以及 `DiagnosticBatchLocalStoreTest.inboxInsertFailureRollsBackAndRetryIsDeduplicated()` SQLite/Robolectric 测试。测试使用 SQLite trigger 注入 INSERT ABORT，验证事务回滚、异常传播、重试成功和 eventId 去重。对应提交 `032192ef487b5cc14acaaf94b3bd61003f2d3138` 的 Push/PR Run `46369984937` / `46369991278` 均成功。
 - 按契约新增真正的 C10：Probe 执行期间 Consent 状态被取消，随后报告仍成功保存，`markCompleted()` 返回 false，Adapter 抛出异常。Python fixture `RDS-C10-report-saved-mark-completed-fails` 断言历史记录保留且 Consent 为 CANCELLED。
 - 为测试自定义 Probe，新增包内测试 seam `DiagnosticTaskRunAdapter.executeWithProbes()`；公开 `execute()` 仍固定调用正式 `DiagnosticProbeCatalog`，未改变生产执行目录与流程。Robolectric 测试 `reportRemainsSavedWhenMarkCompletedFailsAfterConsentChangesDuringProbe()` 直接验证报告保存与状态提交非原子。
-- C10 生产语义没有被擅自修复：是否需要恢复协调/补偿机制仍属 OPEN_DECISION。新代码与文档的 CI 尚在执行，完成前不宣称 C10 通过。
+- C10 生产语义没有被擅自修复：是否需要恢复协调/补偿机制仍属 OPEN_DECISION。代码测试提交 `f4178320ec51a376347a410ec9f7dca59fbc84f8` 的 Push Run `46371180145` 与 PR Run `46371189478` 均 `completed/success`，PR Android Build 成功。文档更新 Run `46371356765` 在本记录时仍在执行。
 - 本次更正不涉及 Android 真机、网络 Transport 或旧版 `pull_logs_multi()`；远程诊断仍封存，真机验收继续暂停。
 
 ### C07/C10 CI 状态更新
