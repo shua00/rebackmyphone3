@@ -347,3 +347,15 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 恢复 ZTE 原路径后，仅对 ZTE 执行 Outbox 恢复；两条原 message_id 均由接收端去重并重新 ACK，重复调用恢复不再发送。
 - 以 `message.persisted` 事件计数验证每条消息只持久化一次，并确认 R4X 消息未被重复投递、所有 Outbox 和在途 ACK 最终清空。
 - 该测试覆盖仿真器中的目标隔离、ACK路径绑定、选择性补发和幂等去重；不模拟真实 Android 设备的网络回调时序、系统 UDP 缓冲或断网期间应用进程是否存活。
+
+
+## T4 补充：多接收目标的 Peer 级恢复预算隔离（2026-11-30）
+
+本场景由生产 SQLite Store 回归测试验证，不由 Python 网络仿真器替代：
+
+- 新增 `peerRecoveryResetsOnlyItsOwnExhaustedTargetInMultiRecipientMessage`，同一消息固定三个接收目标：一个已 ACK、两个分别耗尽预算且未 ACK。
+- 仅触发目标 A 的真实 Peer 恢复事件，断言 A 的计数重置、目标 B 仍保持 8 次耗尽且不能预留发送，已 ACK 目标状态和计数保持不变。
+- 在 A 的冷却窗口内重复恢复回调，确认不再次重置。
+- 随后单独触发目标 B 的恢复事件，确认 B 才能恢复发送预留；A 与已 ACK 目标不受影响。
+- 该测试覆盖共享 Outbox 消息状态与每目标独立重试 epoch 的交叉边界，避免消息级重新打开误解读为所有目标都可发送。
+- 测试通过 Robolectric/SQLite 直接检查持久化目标状态；仍不等价于真实 Android 网络回调和多设备同时在线的端到端测试。
