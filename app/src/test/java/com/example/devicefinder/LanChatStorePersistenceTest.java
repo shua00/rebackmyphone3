@@ -454,8 +454,9 @@ public class LanChatStorePersistenceTest {
 
         assertTrue(store.resumeExhaustedRetriesForPeerRecoveryEvent(
                 "android-cooldown-peer", 180_000L) >= 1);
-        assertEquals(240_000L, store.nextPeerRecoveryEventEligibleAtMs(
-                "android-cooldown-peer", 180_000L));
+        long nextPeerDeadline = store.nextPeerRecoveryEventEligibleAtMs(
+                "android-cooldown-peer", 180_000L);
+        assertEquals("peer cooldown deadline after second recovery", 240_000L, nextPeerDeadline);
         assertEquals(0, store.loadTargets("peer-recovery-cooldown-restart").get(0).attemptCount);
     }
 
