@@ -302,13 +302,28 @@ class LanP2PCoreTests(unittest.TestCase):
         policy = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java").read_text(encoding="utf-8")
         helper = extract_java_method(source, "private void scheduleLanChatRetryAfterFailure(")
         self.assertIn("RECOVERY_FAILURE_RETRY_DELAY_MS = 500L", policy)
+        self.assertIn("RECOVERY_FAILURE_RETRY_MAX_DELAY_MS = 60_000L", policy)
+        self.assertIn("recoveryFailureRetryDelayMs(int consecutiveFailures)", policy)
         self.assertIn("recoveryEvent || lanChatRecoveryEventPending.get()", helper)
-        self.assertIn("scheduleLanChatTask(taskName, retry,", helper)
-        self.assertIn("handler.postDelayed(retry, LanChatRetryPolicy.RECOVERY_FAILURE_RETRY_DELAY_MS)", helper)
+        self.assertIn("lanChatRetryFailureWakeScheduled.compareAndSet(false, true)", helper)
+        self.assertIn("lanChatRetryFailureCount.incrementAndGet()", helper)
+        self.assertIn("LanChatRetryPolicy.recoveryFailureRetryDelayMs(failures)", helper)
+        self.assertIn("scheduleLanChatTask(taskName, retry, delayMs)", helper)
+        self.assertIn("handler.postDelayed(retry, delayMs)", helper)
+        self.assertIn("lanChatRetryFailureWakeScheduled.set(false)", helper)
         retry = extract_java_method(source, "private void retryPendingLanChatMessages(boolean recoveryEvent)")
         self.assertIn("scheduleLanChatRetryAfterFailure(", retry)
         self.assertIn('"outbox-retry-after-failure"', retry)
 
+
+    def test_outbox_failure_backoff_resets_only_after_successful_batch(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        retry = extract_java_method(source, "private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        self.assertIn("final int failureCountAtBatchStart = lanChatRetryFailureCount.get()", retry)
+        self.assertIn("lanChatRetryFailureCount.compareAndSet(failureCountAtBatchStart, 0)", retry)
+        self.assertIn("if (retryBatchCompleted)", retry)
+        self.assertIn("lanChatRetryFailureWakeScheduled.set(false)", source)
 
     def test_outbox_retry_failure_uses_delayed_wake_not_immediate_spin(self):
         repo_root = Path(__file__).resolve().parents[1]
