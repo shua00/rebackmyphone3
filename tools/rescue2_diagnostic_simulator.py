@@ -15,8 +15,10 @@ FIXTURE_VERSION = 1
 EVENT_TYPES = frozenset({
     "TASK_REGISTER", "REPLAY_CONSUME", "CONSENT_REGISTER", "CONSENT_APPROVE",
     "CONSENT_REJECT", "CONSENT_CANCEL", "CONSENT_COMPLETE", "CLOCK_ADVANCE",
-    "OUTBOX_ENQUEUE", "FLUSH_ONE",
-    "RECEIVE_DELIVERIES", "PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT",
+    "OUTBOX_ENQUEUE", "FLUSH_ONE", "RECEIVE_DELIVERIES",
+    "ADAPTER_CHECK_APPROVED", "PROBE_START", "PROBE_FINISH",
+    "HISTORY_SAVE", "TASK_MARK_COMPLETED",
+    "PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT",
 })
 
 
@@ -91,6 +93,11 @@ class Rescue2DiagnosticReferenceModel:
         self.consent: dict[str, dict[str, Any]] = {}
         self.replay: dict[str, int] = {}
         self.outcomes: dict[str, str] = {}
+        self.calls: dict[str, dict[str, Any]] = {}
+        self.history: dict[str, str] = {}
+        self.probe_start_count = 0
+        self.history_save_attempts = 0
+        self.completion_success_count = 0
         self.outbox: dict[str, bool] = {}
         self.transport_deliveries: list[str] = []
         self.inbox: set[str] = set()
@@ -159,6 +166,50 @@ class Rescue2DiagnosticReferenceModel:
             if not allowed:
                 raise ValueError(f"invalid transition {current} via {kind}")
             self.consent[task_id]["state"] = target
+        elif kind == "ADAPTER_CHECK_APPROVED":
+            call_id, task_id = event.get("callId"), event.get("taskId")
+            if not isinstance(call_id, str) or not call_id or not isinstance(task_id, str):
+                raise ValueError("ADAPTER_CHECK_APPROVED requires callId and taskId")
+            allowed = self.state(task_id) == "APPROVED"
+            self.calls[call_id] = {"taskId": task_id, "allowed": allowed, "started": False, "finished": False}
+            outcome = "APPROVED_CHECK_PASSED" if allowed else "APPROVED_CHECK_REJECTED"
+        elif kind == "PROBE_START":
+            call = self.calls.get(event.get("callId"))
+            if call is None or not call["allowed"] or call["started"]:
+                outcome = "PROBE_START_REJECTED"
+            else:
+                call["started"] = True
+                self.probe_start_count += 1
+                outcome = "PROBE_STARTED"
+        elif kind == "PROBE_FINISH":
+            call = self.calls.get(event.get("callId"))
+            if call is None or not call["started"] or call["finished"]:
+                outcome = "PROBE_FINISH_REJECTED"
+            else:
+                call["finished"] = True
+                outcome = "PROBE_FINISHED"
+        elif kind == "HISTORY_SAVE":
+            call = self.calls.get(event.get("callId"))
+            run_id, fingerprint = event.get("runId"), event.get("reportFingerprint")
+            if call is None or not call["finished"] or not isinstance(run_id, str) or not isinstance(fingerprint, str):
+                outcome = "HISTORY_SAVE_REJECTED"
+            else:
+                self.history_save_attempts += 1
+                if run_id in self.history and self.history[run_id] != fingerprint:
+                    outcome = "HISTORY_CONFLICT"
+                elif run_id in self.history:
+                    outcome = "HISTORY_DUPLICATE"
+                else:
+                    self.history[run_id] = fingerprint
+                    outcome = "HISTORY_SAVED"
+        elif kind == "TASK_MARK_COMPLETED":
+            task_id = event.get("taskId")
+            if self.state(task_id) == "APPROVED":
+                self.consent[task_id]["state"] = "COMPLETED"
+                self.completion_success_count += 1
+                outcome = "COMPLETED"
+            else:
+                outcome = "COMPLETION_REJECTED"
         elif kind == "OUTBOX_ENQUEUE":
             event_id = event.get("eventId")
             if not isinstance(event_id, str) or not event_id or event_id in self.outbox:
@@ -205,5 +256,9 @@ class Rescue2DiagnosticReferenceModel:
             "pendingOutboxCount": self.pending_outbox_count,
             "transportSendCount": len(self.transport_deliveries),
             "uniqueInboxEventCount": len(self.inbox),
+            "probeStartCount": self.probe_start_count,
+            "historySaveAttempts": self.history_save_attempts,
+            "uniqueHistoryRunCount": len(self.history),
+            "completionSuccessCount": self.completion_success_count,
             "trace": deepcopy(self.trace),
         }
