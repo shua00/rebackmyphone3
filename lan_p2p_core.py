@@ -1304,32 +1304,25 @@ def add_discovery_target(db_path, sender_scope, message_id, peer_id):
 
 
 def add_discovery_targets_for_peer(db_path, sender_scope, peer_id):
-    """Attach a newly discovered peer to every still-open unknown-recipient message."""
+    """Deprecated compatibility shim; route discovery never admits message recipients.
+
+    A recipient may join an empty-snapshot message only through its own authenticated
+    message ACK (or the corresponding message-scoped fragment ACK path), never because
+    this peer happened to complete route discovery. Keep the old helper temporarily so
+    older callers fail safe while they are migrated.
+    """
     conn = None
     try:
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("BEGIN IMMEDIATE")
-        now_ms = int(time.time() * 1000)
-        _finalize_expired_discovery_windows(conn, sender_scope, now_ms)
-        rows = conn.execute("""SELECT message_id,delivery_deadline_ms FROM lan_outbox
-            WHERE sender_scope=? AND state='discovery_pending'""", (sender_scope,)).fetchall()
-        added = 0
-        for message_id, deadline_value in rows:
-            deadline = int(deadline_value or 0)
-            # A peer handshake before the first message dispatch must not start
-            # or consume this message's bounded discovery window.
-            if not deadline or now_ms >= deadline:
-                continue
-            cur = conn.execute("""INSERT OR IGNORE INTO lan_outbox_targets
-                (message_id,peer_id,status) VALUES(?,?,'pending')""", (message_id, peer_id))
-            added += max(0, cur.rowcount)
+        _finalize_expired_discovery_windows(conn, sender_scope, int(time.time() * 1000))
         conn.commit()
-        return added
+        return 0
     except Exception as exc:
         if conn is not None:
             _safe_rollback(conn)
-        raise LanP2PStorageError("failed to attach peer to LAN discovery snapshots") from exc
+        raise LanP2PStorageError("failed to finalize LAN discovery windows") from exc
     finally:
         if conn is not None:
             _safe_close(conn)
