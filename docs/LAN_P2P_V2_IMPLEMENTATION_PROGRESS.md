@@ -1275,3 +1275,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 代码测试提交：`0245d31ee897575d0d8eafaa0d9ca164b27fda0a`；专项文档提交：`80ea2b37e46519a6de5db6b2b2cd61133c67a662`。
 - 当前验收状态：等待最新文档 HEAD `80ea2b37e46519a6de5db6b2b2cd61133c67a662` 的完整 CI；通过前不标记本补测批次完成。
 - 边界：仍为 Python 确定性仿真，不代表 Android 真实进程崩溃、SQLite crash consistency 或真实 UDP 切网行为。
+
+
+## 2026-11-30：T2 交叉补测验收与 T3 双路径首批
+
+- T2 ACK 乱序、路径退休、双端 Node 重启及相同 message_id 幂等恢复交叉测试已通过 CI Run `46328062863`，该 Run 的 Python、Windows Socket Binding、Android 变更检测、APK 构建、变体标记和 APK 上传全部成功。
+- T2 现有覆盖包含三节点六个有向方向、广播域与单播独立、首次发现/路由复用/租约过期、ACK 丢失与重复、ACK 延迟和乱序、双端重启、ACK 路径退休、选择性丢包恢复、生产 SQLite Outbox 重试预算及多目标隔离。
+- T3 新增 `test_dual_broadcast_domains_use_independent_paths_with_directional_acl`：A、B 两端各有 LAN1/LAN2 两条路径；LAN1 仅 A→B 放行，反向 ACL 不继承；开放 LAN2 的 B→A 后验证反向路径独立；撤销 LAN1 的 A→B ACL 后，缓存路由失效并自动重新发现 LAN2 备选路径。
+- T3 测试提交：`8e5fccd14ab2a7bcba96f4845ffc7b6a44c6e3b3`；仿真说明文档提交：`5bb545c89534c4fd37249cb62ab18b347358023d`。
+- 当前状态：等待本进度文档提交后的最新 HEAD 完整 CI。T3 本批只增加仿真测试和文档，不修改 Android 生产逻辑。
+- 模型边界：不代表真实 Android Network/socket 绑定、Wi-Fi STA/AP 并发、系统路由优先级或漫游切换已通过真机验证。
