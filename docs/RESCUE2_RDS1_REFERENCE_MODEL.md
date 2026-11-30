@@ -99,3 +99,11 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 预期模型输出：Probe starts=2；History save attempts=2；同 runId、同内容时唯一历史记录=1；Consent 完成转换仅一个成功，第二个失败。
 - 当前代码提交：`e290ab0214764b85cacec1bed61e708cab75afa6`；fixture 提交：`1eaafc8b77ec332c78c92c6fdd6c760e65379bcd`；测试提交：`e7b1f9453303cce5136e5e1984b115072c518e01`。
 - 该场景的 Push/PR CI 正在运行，完成后补记结果；在此之前不宣称 C01 测试通过。
+
+
+### RDS-C01 Push CI 结果
+
+- C01 代码/fixture/测试提交 `e7b1f9453303cce5136e5e1984b115072c518e01` 对应 Push Run [46363336470](https://github.com/shua00/rebackmyphone3/actions/runs/46363336470)，最终 `completed/success`。
+- Linux 完整 Python 回归 579 tests，1 skipped；RDS-1 专项 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。
+- Push Android Build 按 path gate 跳过；同提交 PR Run [46363343021](https://github.com/shua00/rebackmyphone3/actions/runs/46363343021) 的 Android Build 在本记录时仍在执行。
+- 579 项通过仅表示模型和现有 Python 自动化回归成功；C01 是确定性交错抽象，不等同于真实 Android 多线程竞态测试。
