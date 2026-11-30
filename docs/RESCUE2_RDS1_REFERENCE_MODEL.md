@@ -193,7 +193,7 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 新增事件 `RECEIVE_EVENT`，明确区分接收尝试、inbox 持久化失败、首次成功持久化与已持久化 eventId 的重复投递。
 - Fixture：`RDS-C10-receiver-inbox-persistence-failure-retry-deduplicates`。同一 eventId 的三次接收依次为：存储失败（无 inbox row、不可暴露）、重试成功（持久化并接受）、再次投递（识别重复）；唯一 inbox 记录数最终为 1。
 - 新增 Python 测试断言失败、成功、重复三种结果和最终唯一记录数。
-- 新增 Robolectric/SQLite 适配器测试 `inboxInsertFailureRollsBackAndRetryIsDeduplicated()`：用 SQLite BEFORE INSERT trigger 注入 `RAISE(ABORT)`，断言异常向上传递、失败事务没有 inbox row；移除 trigger 后同一 envelope 重试成功，再次提交返回 false，最终只查询到一条 inbox row。
+- 新增 Robolectric/SQLite 适配器测试 `inboxInsertFailureRollsBackAndRetryIsDeduplicated()`：用 SQLite BEFORE INSERT trigger 注入 `RAISE(ABORT)`，断言异常向上传递、失败事务没有 inbox row；移除 trigger 后同一 envelope 重试成功，再次提交返回 false，最终只查询到一条 inbox row。测试所在提交 `032192ef487b5cc14acaaf94b3bd61003f2d3138` 的 Push Run [46369984937](https://github.com/shua00/rebackmyphone3/actions/runs/46369984937) 与 PR Run [46369991278](https://github.com/shua00/rebackmyphone3/actions/runs/46369991278) 均最终 `completed/success`，Android Build 与 Python/跨平台专项均成功。
 
 ### 12.3 证据边界与后续风险
 
