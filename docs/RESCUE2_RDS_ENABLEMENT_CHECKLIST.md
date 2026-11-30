@@ -15,12 +15,14 @@
 - [x] C03 同一进程多 Store 实例并发边界；C04 Probe worker 占用；C05 原子 Claim 与并发单赢家测试。
 - [x] C07 Inbox 写入失败回滚与 eventId 重试去重；C09 容量边界；C10 报告保存与完成状态提交失败；C11 Store 重建持久化去重；C12 清理时钟边界；C13 Outbox 检查点失败重试边界。
 - [x] 提交 c15e1170 对应 Push Run 46397130194 与 PR Run 46397139897 均成功；PR 包含 Android 单测、Debug/Release 构建和 Python/跨平台仿真。
+- [x] 提交 f014a212 对应 Push Run 46398184542 与 PR Run 46398192956 均成功；两组各 8 个任务全绿，包含 Android Build、Python、RDS 参考模型、Linux/Windows 三节点模拟器与 Windows Socket Binding。
 
 ## B. 已修复但尚不能视为真实环境验收
 
-- [ ] C02 旧 ReplayStore 实际写入格式迁移后拒绝重放：本清单创建时仍待新增兼容测试 CI。
+- [x] C02 旧 ReplayStore 实际写入格式迁移后拒绝重放：Robolectric 测试先调用旧 `DiagnosticTaskReplayStore.acceptOnce()` 生成真实历史 task/nonce key，再验证 SQLite 迁移导入并拒绝相同任务重放；提交 f014a212 的 Push/PR CI 均通过。该证据仍不替代真实升级设备验收。
 - [ ] 设备升级路径、已有用户数据库、厂商 SQLite 实现和真实数据规模需在获批真机验收时验证。
-- [ ] 管理员信任撤销与任务接收/执行的时序需在正式启用前再次审查；当前测试是受控同进程时序，不是跨进程全局事务。
+- [x] Adapter 在 APPROVED→RUNNING Claim 后、Probe 启动前再次检查管理员信任；受控时序测试验证第二次检查发现撤销时 Probe 执行次数为 0、Consent 转为 FAILED。此为自动化时序证据，不是跨进程全局事务。
+- [ ] 管理员信任撤销与任务接收/执行仍需在正式启用前结合真实密钥管理、撤销传播和 Transport 设计做整体安全审查。
 
 ## C. 必须在未来真机/真实网络阶段验证
 

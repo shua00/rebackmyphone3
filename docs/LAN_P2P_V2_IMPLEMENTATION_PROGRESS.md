@@ -1984,3 +1984,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增迁移兼容性测试：先由旧 DiagnosticTaskReplayStore 真实写入 task/nonce SHA-256 key，再由 SQLite IntakeStore 迁移，验证两个旧 key 均导入，旧任务 Consent 状态保留，迁移后相同任务仍被拒绝重放。该测试需本提交 CI 验证。
 - 新建 RESCUE2_RDS_ENABLEMENT_CHECKLIST.md，区分自动化验证、待验证升级兼容性、必须真机/真实网络验证、安全审查、启用配置与回滚门槛；并登记到 docs/README.md 总索引。
 - 退出边界：即使新迁移测试 CI 通过，也只证明 Robolectric/SQLite 适配器行为；不证明 OS 强杀/设备重启、厂商 ROM、磁盘故障、真实 Transport 或安全审查通过。远程诊断继续封存，真机验收暂停，旧 pull_logs_multi() 不变。
+
+
+## 2026-11-30：RDS-C02 迁移兼容与撤销时序回归通过
+
+- 当前分支 HEAD `f014a2128f6178eb1a5d28d1fb3240f8d28b3930` 的 Push Run `46398184542`、PR Run `46398192956` 均 `completed/success`，两组各 8 个任务全绿；PR 包含 Android `testDebugUnitTest`、Debug/Release APK Build、Python、RDS 诊断参考模型 Linux/Windows、三节点模拟器 Linux/Windows 和 Windows Socket Binding。
+- 旧 Replay 格式迁移测试通过：测试先由旧 `DiagnosticTaskReplayStore.acceptOnce()` 生成实际历史 task/nonce key，再由 SQLite IntakeStore 导入，验证旧 Consent APPROVED 状态保留且迁移后相同任务被拒绝重放。
+- 同批已存在的 `trustRevokedAfterClaimPreventsProbeExecution` 时序测试也通过 Android CI：第一次信任检查通过，Claim 后第二次检查模拟撤销，Probe 执行次数为 0，Consent 状态为 FAILED。
+- C02 现在具备关键自动化测试与 CI 证据；下一步做最终生产调用链/迁移边界退出审查，再决定是否关闭 C02。不要把该结论扩展为跨 Android 进程、OS 强杀/断电、真实设备升级、厂商 ROM 或真实 Transport 通过。
+- 远程诊断继续封存，真机验收继续暂停；旧版 `pull_logs_multi()` 保持不变。

@@ -149,3 +149,10 @@ B. 将 Verifier 的正式接收入口与 ConsentStore 状态读写切换到新�
 ## 2026-11-30：旧 ReplayStore 真实 key 格式迁移验证
 
 新增 Android/Robolectric 测试先调用旧 DiagnosticTaskReplayStore.acceptOnce() 生成历史 SHA-256 task/nonce key，再创建 DiagnosticTaskIntakeStore 触发迁移。测试要求两个 Replay key 均导入、旧 Consent 状态保留，且相同任务在迁移后仍被拒绝重放。该测试验证旧 Store 实际 key 生成格式与 SQLite 迁移兼容，不替代真实升级设备验收。
+
+
+## 2026-11-30：C02 旧格式迁移与信任撤销时序验证结果
+
+- 提交 `f014a2128f6178eb1a5d28d1fb3240f8d28b3930` 新增的兼容测试，先通过旧 `DiagnosticTaskReplayStore.acceptOnce()` 实际生成 task/nonce SHA-256 key，再由 SQLite IntakeStore 迁移；断言两条 Replay 均导入、旧 Consent APPROVED 状态保留、同一任务迁移后仍被拒绝。Push Run `46398184542` 与 PR Run `46398192956` 均 completed/success，Android `testDebugUnitTest` 和 Debug/Release Build 均通过。
+- `DiagnosticTaskRunAdapterTest.trustRevokedAfterClaimPreventsProbeExecution` 已覆盖 Claim 后、Probe 前撤销的受控时序：首次信任检查通过、第二次检查拒绝，Probe 执行次数为 0，Consent 标记 FAILED。该测试随当前通过的 Android CI 一并获得执行证据。
+- C02 关键自动化验收项已具备代码与 CI 证据，但是否正式关闭仍需完成一次最终生产调用链/迁移边界审查；不将此结论扩展为跨进程、OS 强杀、设备升级真机或真实 Transport 验证。
