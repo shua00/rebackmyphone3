@@ -1693,3 +1693,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 内存跟踪运行耗时高于默认运行，确认采样会带来扰动；因此默认计时步骤保持关闭，CI 只用独立步骤验证可选路径。
 - 短测试的 Windows CPU 时间字段存在 0.0 读数，已记录为计时分辨率限制，不解释为零 CPU 消耗。
 - 截至本次检查，两条完整 Workflow 的 APK Build Job 仍在运行；完整 Workflow 最终状态待补。
+
+
+## 2026-11-30：跨平台仿真与可选资源采样完整 CI 最终验收
+
+- 重新核查 workflow 接线提交 `3338da5da01c0a1f3330d85f7c3374d75918f353` 对应 Push Run [46360121483](https://github.com/shua00/rebackmyphone3/actions/runs/46360121483) 与 PR Run [46360127794](https://github.com/shua00/rebackmyphone3/actions/runs/46360127794)，两条均 `completed/success`，`head_sha` 与提交一致。
+- 两条 Run 的 Linux/Windows 三节点仿真矩阵、默认报告步骤、独立 `--profile-memory` 步骤、Python 验证、Windows Socket Binding、Android 变更检测和 APK Build 全部成功。之前记录的 Build `in_progress` 已由最终状态闭环。
+- 较早资源指标增强提交 `8eefee8dce7cd5893b0e117c1a07b4494483ef4d` 对应 PR Run `46360022970` 也最终 `completed/success`，APK Build 成功。
+- 最新完整 CI 成功证据：Push [46360121483](https://github.com/shua00/rebackmyphone3/actions/runs/46360121483)；PR [46360127794](https://github.com/shua00/rebackmyphone3/actions/runs/46360127794)。本次验证仍属于 GitHub-hosted Runner 与自动构建，不代表本地 Windows/Linux、macOS、Docker 或 Android 真机验收。
+- 本轮只更新工程文档，没有修改 Android 生产代码、仿真模型或 workflow；真机验收继续暂停。
+- 下一步：评估独立 RSS 采样的必要性与跨平台方案；再选择第二个适合仿真的业务模块做小规模试点，复用公共报告/测试基础设施但不复用 LAN P2P 业务模型。
