@@ -1309,3 +1309,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 首轮 CI Run `46329721440` 暴露新增恢复用例的时序断言问题：ACK 延迟仍为 500ms，测试却立即期待 `recover_outbox()` 返回已 ACK 数量 1。将恢复阶段延迟归零后，测试准确覆盖 ACL 恢复后的补发与 ACK 完成。
 - 修正提交：`40adb1a4`。该提交 CI Run `46329804956`：Python 全量测试、Windows Socket Binding、Android 变更检测均成功；APK 构建按 test-only 变更规则跳过。
 - 本记录提交后仍须检查最新文档 HEAD 对应 CI，避免只以代码提交的 CI 代替最终 HEAD 验收。
+
+
+### T3 组合补测：STA/AP 并行 ACK 隔离
+
+- 新增 STA/AP 双路径并行发送组合场景：两条 ACK 到期时间不同，退休 AP 路径只丢弃 AP ACK，STA ACK 正常完成；旧 AP ACK 到期后不复活。
+- 只恢复 AP 路径后使用相同 message_id 补发，验证接收端去重、持久化恰好一次、最终 ACK 清除对应 Outbox。
+- 测试提交：`10ca6dd83c24a07d96a512c432bd700b9b8439d4`。本批最新 HEAD 的 CI 尚待完成；此前 `b9036c8d` 的 APK 单测阶段遇到 Maven Central HTTP 429，已触发失败任务重跑，不能将该次失败归因于代码或宣告验收。
