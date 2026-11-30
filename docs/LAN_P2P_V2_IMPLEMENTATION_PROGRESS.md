@@ -1823,4 +1823,4 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 fixture `RDS-C04-timeout-worker-ignores-interrupt` 与专项测试：模拟两个 worker 均忽略中断，调用方返回时活动 worker 数为 2；一个退出后为 1；全部退出后为 0。
 - 该场景是生产控制流的确定性生命周期抽象，不是 JVM/Robolectric 真线程复现，不足以单独登记生产缺陷。建议后续以屏障测试验证调用返回与 worker 退出的真实先后关系，并在 finally 中确保释放阻塞线程。
 - 模型、fixture、测试和专题记录已提交；当前等待对应 Push/PR CI 最终结果，暂不宣称 C04 通过。
-- 本轮未修改 Android 生产代码、Android 测试、CI workflow 或旧版 `pull_logs_multi()`；未恢复远程诊断开发；真机验收继续暂停。
+- 后续补充了 `DiagnosticExecutorTest.timeoutReturnsBeforeProbeWorkerThatIgnoresInterruptExits()` Java 单元测试：使用 CountDownLatch 验证 TIMEOUT 返回时 worker 仍存活，并在 finally 释放/等待 worker 退出。该测试对应 Push Run `46367118728` 与 PR Run `46367123753`，Android Build 尚在执行，待最终结果补记。未修改 Android 生产代码、CI workflow 或旧版 `pull_logs_multi()`；未恢复远程诊断开发；真机验收继续暂停。
