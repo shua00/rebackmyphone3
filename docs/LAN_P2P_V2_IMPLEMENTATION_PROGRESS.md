@@ -1357,3 +1357,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批仅增加 Python 仿真测试和文档，不修改 Android 生产代码。
 - 测试提交：`89d019a8`；仿真说明文档提交：`08be6a35`。
 - 当前最新进度文档提交后仍须等待该 HEAD 的完整 CI；通过前不标记本批验收完成。
+
+
+## 2026-11-30：T3 恢复路径重新验证与旧缓存候选竞争
+
+- 新增 `test_restored_path_gets_fresh_route_and_outcompetes_older_cached_path`。
+- 覆盖旧 LAN1 路由仍有效时验证 LAN2 新候选、新候选优先复用、LAN2 精确退休后回退 LAN1，以及同一 Path Identity 重新挂载但 endpoint IP 改变后重新发现并刷新路由。
+- 通过逻辑耗时断言确认缓存复用路径，不以消息成功本身误判是否发生了广播发现。
+- 仿真说明同步更新；本批仅修改 Python 测试和文档，不修改 Android 生产代码或 CI workflow。
+- 测试提交：`f9d15808`；仿真说明文档提交：`6dadbff8`。
+- 等待最新进度文档 HEAD 对应完整 CI 结束后再验收。
