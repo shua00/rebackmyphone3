@@ -1644,3 +1644,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 同步修订跨平台运行指南，更新 GitHub Actions Linux/Windows 的验证结论；本地 Windows/Linux、macOS、Docker 仍保持未验证，不将 GitHub-hosted Runner 结果外推到这些环境。
 - 本轮仅更新工程文档；未修改生产代码、仿真模型或 CI workflow；未启动真机验收。
 - 下一步转向统一测试报告与阶段计时：先审查当前仿真测试入口和 CI 日志输出，再设计最小侵入的计数/耗时报告；资源峰值采样另行评估，不虚构历史数据。
+
+
+## 2026-11-30：统一仿真测试报告与阶段计时入口（首轮实施）
+
+- 新增可复用标准库脚本 `tools/run_unittest_report.py`，通过 unittest discovery 执行指定测试集合，并输出 `TEST_REPORT_JSON=` 机器可读摘要。
+- 摘要字段包括发现数、运行数、通过/失败/错误/跳过数、预期失败/意外成功数、发现耗时、执行耗时、总耗时、Python 版本、平台标识和退出码；同时保留 unittest 逐项输出。
+- 三节点仿真 Linux/Windows 矩阵已改为统一调用该入口，并将 runner 纳入语法编译检查；push path filter 增加 runner 文件，避免 runner 变化漏触发 CI。
+- runner 新增提交：`5555f501deb7eece30a8ea1f1ac4bbbab2810147`；workflow 接线提交：`23fcb90573dcfab1bad010a0460dff06df9881b1`。
+- 同步更新跨平台运行指南，明确计时字段含义和测量边界。该计时是测试进程墙钟时间，不是 CPU 时间、内存峰值或完整 Workflow 耗时。
+- 本轮未修改仿真模型或 Android 生产代码；新 runner 与 workflow 接线提交后的 Linux/Windows CI 结果尚待实际运行确认，不能提前宣称报告入口已通过跨平台 CI。
+- 下一步：核实该提交的 Push/PR CI，检查两平台 JSON 摘要、测试计数与计时输出；若通过，再评估资源峰值采样是否值得加入，避免把非必要采样复杂度引入快路径。
