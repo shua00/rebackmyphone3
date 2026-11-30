@@ -1749,3 +1749,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增契约文档已登记到 `docs/README.md`。
 - 本轮仅做源码核对与文档更新；未修改生产代码、测试、CI 或旧版 `pull_logs_multi()`；未恢复远程诊断开发；未启动真机验收。
 - 下一步进入 RDS-1 前置决策：逐项处理契约第 10 节开放问题，优先确认任务并发执行与 Replay/Consent 失败窗口的预期语义，再建立最小 Python 模型和 JSONL fixtures。
+
+
+### Rescue2 RDS-0 开放决策建议稿
+
+- 复核 `DiagnosticTaskRunAdapter`、`DiagnosticTaskConsentStore`、`DiagnosticTaskReplayStore` 和 `DiagnosticExecutor` 及现有 Robolectric 测试。
+- 确认并发执行风险不仅是“缺少 RUNNING 状态”：Adapter 在 Probe 前仅检查 APPROVED；runId 对同一 task 固定，重复 Probe 可能在历史保存阶段才发生冲突，无法阻止副作用重复。
+- 确认 Consent/Replay 的 synchronized 是实例级锁；独立 Store 实例之间没有共同 monitor，SharedPreferences 的读-检查-写组合不构成跨实例事务。
+- 新增 `docs/RESCUE2_RDS0_OPEN_DECISIONS.md`，对 D1–D7 给出推荐默认方案、实现边界和验收场景：持久化 claim/lease；Replay+PENDING 单库事务；单进程支持范围与 SQLite 原子约束；有界 Probe worker 池；先提交状态转换获胜；注入 Clock；Inbox 满载拒绝新数据而非静默淘汰。
+- 特别区分“当前行为”和“推荐目标”：当前 Probe timeout/cancel 后不等待 worker 退出；当前 Inbox 满载会淘汰最旧 inbox 行；这些现状不应被参考模型美化。
+- 推荐目标仍为建议稿，未获项目负责人确认前不视为冻结契约；RDS-1 可先建立 current_behavior 模型并将 target_contract 作为可选对照，不修改 Android 生产代码。
+- 文档已加入 `docs/README.md`。本轮仅源码复核与文档更新；未修改生产代码、测试、CI、旧版 `pull_logs_multi()`，未恢复远程诊断开发，未启动真机验收。
+- 下一步：核验建议稿和索引；之后优先建立 RDS-1 的 JSONL schema validator 与 current_behavior 纯 Python 模型骨架，保持所有推荐目标差异显式标注 `EXPECTED_GAP`。
