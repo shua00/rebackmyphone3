@@ -763,13 +763,15 @@ public class LanChatListenerRuntimeTest {
 
             // A promotion already queued behind Service Destroy must not publish a new
             // primary reservation, attach a socket, or start a worker after teardown wins.
+            // Allocate the test socket before queuing; attachment/publication remains
+            // inside the gated mutation and must be rejected after Service Destroy wins.
+            DatagramSocket primarySocket = socket();
             Future<Boolean> promotion = pool.submit(() -> gate.withPathWrites(
                     Collections.singletonList(path.identity()), () -> {
                         LanPathResourceOwner primaryOwner =
                                 new LanPathResourceOwner(version, lifecycle);
                         LanChatListenerInstance primary = new LanChatListenerInstance(
                                 fingerprint, version, primaryOwner);
-                        DatagramSocket primarySocket = socket();
                         try {
                             if (!runtime.installInstance(primary)) return;
                             if (!primary.attachSocket(primarySocket)) return;
