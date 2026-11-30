@@ -53,6 +53,11 @@ on:
   pull_request:
     branches:
       - "main"
+    # Documentation-only PRs do not need Python/simulator/APK validation.
+    # Mixed documentation + source changes still trigger the workflow.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 permissions:
