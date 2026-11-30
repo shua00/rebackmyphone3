@@ -401,6 +401,44 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
                  and event["id"] == "path-bound-ack"]), 1)
         sim.assert_invariants()
 
+    def test_dual_broadcast_domains_use_independent_paths_with_directional_acl(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path(
+            "a-lan1", "10.1.0.1", "10.1.0.0/24", "lan1"))
+        sim.attach_path("a", Path(
+            "a-lan2", "10.2.0.1", "10.2.0.0/24", "lan2"))
+        sim.attach_path("b", Path(
+            "b-lan1", "10.1.0.2", "10.1.0.0/24", "lan1"))
+        sim.attach_path("b", Path(
+            "b-lan2", "10.2.0.2", "10.2.0.0/24", "lan2"))
+
+        # LAN1 allows A -> B only; LAN2 initially has no reverse ACL either.
+        sim.allow_unicast("a", "a-lan1", "b", "b-lan1")
+        sim.allow_unicast("a", "a-lan2", "b", "b-lan2")
+        self.assertTrue(sim.send("a", "b", "dual-route-primary")[0])
+        primary = sim.nodes["a"].routes[("b", "a-lan1")]
+        self.assertEqual(primary.target_path_id, "b-lan1")
+
+        # Reachability is directional: B cannot infer its reverse route from
+        # A -> B success, and discovery on LAN2 cannot cross into LAN1.
+        self.assertFalse(sim.send("b", "a", "reverse-acl-blocked")[0])
+        self.assertNotIn(("a", "b-lan1"), sim.nodes["b"].routes)
+
+        # Open only the reverse direction on LAN2. B -> A now uses that path.
+        sim.allow_unicast("b", "b-lan2", "a", "a-lan2")
+        self.assertTrue(sim.send("b", "a", "reverse-via-lan2")[0])
+        reverse = sim.nodes["b"].routes[("a", "b-lan2")]
+        self.assertEqual(reverse.target_path_id, "a-lan2")
+
+        # Withdraw the cached LAN1 forward ACL. A must retire the unusable
+        # route and rediscover via its independent LAN2 path, not reuse LAN1.
+        sim.allow_unicast("a", "a-lan1", "b", "b-lan1", False)
+        self.assertTrue(sim.send("a", "b", "dual-route-failover")[0])
+        fallback = sim.nodes["a"].routes[("b", "a-lan2")]
+        self.assertEqual(fallback.target_path_id, "b-lan2")
+        self.assertNotIn(("b", "a-lan1"), sim.nodes["a"].routes)
+        sim.assert_invariants()
+
     def test_invariant_rejects_ack_without_dispatch(self):
         sim = reference_three_phone_topology()
         sim.nodes["note8"].acked.add("impossible")
