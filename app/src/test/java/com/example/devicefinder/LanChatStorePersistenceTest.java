@@ -1070,4 +1070,50 @@ public class LanChatStorePersistenceTest {
         assertEquals(-1L, store.getNextOutboxExpiryMs());
     }
 
+
+    @Test
+    public void targetDispatchStateQueriesTrackFinalAndFragmentAcks() {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-dispatch-state", new InetSocketAddress("192.0.2.44", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "dispatch-state-message", "desktop-peer", "fragmented payload",
+                1234L, routes));
+
+        assertFalse(store.isTargetAcked("dispatch-state-message", "android-dispatch-state"));
+        assertTrue(store.initializeTargetFragmentProgress(
+                "dispatch-state-message", "android-dispatch-state", 2));
+        assertFalse(store.isTargetFragmentAcked("dispatch-state-message", "android-dispatch-state", 0));
+        assertFalse(store.isTargetFragmentAcked("dispatch-state-message", "android-dispatch-state", 1));
+
+        assertTrue(store.acknowledgeTargetFragment("dispatch-state-message", "android-dispatch-state", 0));
+        assertTrue(store.isTargetFragmentAcked("dispatch-state-message", "android-dispatch-state", 0));
+        assertFalse(store.isTargetFragmentAcked("dispatch-state-message", "android-dispatch-state", 1));
+
+        assertTrue(store.acknowledge("dispatch-state-message", "android-dispatch-state"));
+        assertTrue(store.isTargetAcked("dispatch-state-message", "android-dispatch-state"));
+        assertTrue(store.isTargetFragmentAcked("dispatch-state-message", "android-dispatch-state", 1));
+    }
+
+    @Test
+    public void targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows() {
+        assertTrue(store.isTargetAcked("missing-message", "missing-peer"));
+        assertTrue(store.isTargetFragmentAcked("missing-message", "missing-peer", 0));
+
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-malformed-state", new InetSocketAddress("192.0.2.45", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "malformed-state-message", "desktop-peer", "fragmented payload",
+                1234L, routes));
+        assertTrue(store.initializeTargetFragmentProgress(
+                "malformed-state-message", "android-malformed-state", 2));
+        store.getWritableDatabase().execSQL(
+                "UPDATE lan_outbox_targets SET fragment_ack_bitmap='x' WHERE message_id=? AND peer_id=?",
+                new Object[]{"malformed-state-message", "android-malformed-state"});
+        assertTrue(store.isTargetFragmentAcked("malformed-state-message", "android-malformed-state", 0));
+
+        store.getWritableDatabase().execSQL("DROP TABLE lan_outbox_targets");
+        assertTrue(store.isTargetAcked("malformed-state-message", "android-malformed-state"));
+        assertTrue(store.isTargetFragmentAcked("malformed-state-message", "android-malformed-state", 0));
+    }
+
 }
