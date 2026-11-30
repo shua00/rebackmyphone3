@@ -1683,3 +1683,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 在统一报告入口默认计时步骤之外，新增独立的 `--profile-memory` 测试步骤，Linux 与 Windows 矩阵均执行，避免把内存跟踪开销混入默认计时样本。
 - workflow 接线提交：`3338da5da01c0a1f3330d85f7c3374d75918f353`。该提交的 Push/PR CI 结果待完成后核验；在拿到日志前不宣称 tracemalloc 采样已跨平台通过。
 - 目的为验证可选测量路径在两种 Runner 上可执行、报告字段有值，非用于性能排名或生产内存诊断。
+
+
+### 可选内存跟踪步骤的首轮 Linux/Windows 实测
+
+- 新增内存跟踪步骤的提交 `3338da5da01c0a1f3330d85f7c3374d75918f353`，Push Run `46360121483` 与 PR Run `46360127794` 的 Linux/Windows 三节点仿真 Job 均成功。
+- 两条 Run 的四个 `--profile-memory` 样本均 38/38 通过，失败/错误/跳过均为 0，且输出 `memory_profile_enabled=true` 与非空 `python_peak_traced_bytes`。
+- Python 堆峰值样本：Linux 632,296 bytes；Windows 658,827 bytes。Push/PR 样本在相同平台 Runner 上一致。该指标仅是 tracemalloc 跟踪的 Python 堆，不是 RSS 或系统总内存。
+- 内存跟踪运行耗时高于默认运行，确认采样会带来扰动；因此默认计时步骤保持关闭，CI 只用独立步骤验证可选路径。
+- 短测试的 Windows CPU 时间字段存在 0.0 读数，已记录为计时分辨率限制，不解释为零 CPU 消耗。
+- 截至本次检查，两条完整 Workflow 的 APK Build Job 仍在运行；完整 Workflow 最终状态待补。
