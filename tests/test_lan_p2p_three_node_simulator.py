@@ -128,6 +128,17 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
             sender.fragment_ack_bitmaps[("peer-c", "shared-message")], bitmap_c)
 
         sim.dropped_fragments.remove(("sender", "peer-c", "shared-message", 7))
+        sim.dropped_fragment_final_acks.add(
+            ("sender", "peer-c", "shared-message"))
+        # Peer B's message-level aggregate ACK must not make Peer C look delivered.
+        self.assertIn("shared-message", sender.acked)
+        self.assertEqual(sim.recover_fragmented(
+            "sender", "peer-c", "shared-message"), 0)
+        self.assertIn(("peer-c", "shared-message"), sender.outbox_targets)
+        self.assertNotIn(("peer-c", "shared-message"), sender.acked_targets)
+
+        sim.dropped_fragment_final_acks.remove(
+            ("sender", "peer-c", "shared-message"))
         self.assertEqual(sim.recover_fragmented(
             "sender", "peer-c", "shared-message"), 1)
         sender = sim.nodes["sender"]

@@ -522,3 +522,10 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 一个目标先完成 ACK，不得让另一个目标被错误标记为已送达或跳过补发。
 - Sender runtime 重建后，两个目标的 ACK bitmap 和 pending target 均应恢复；只恢复被触发的目标，不改变其他目标的 bitmap。
 - 该场景对齐生产 LanChatStore 的 per-target ACK ledger 与 broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable 测试。
+
+
+### T11 补充边界：聚合 ACK 不得污染目标级恢复结果
+
+- 当 Peer B 已完成 ACK、Peer C 仍待最终 ACK 时，message 级兼容聚合集合会同时包含 ACKed 和 pending 状态。
+- recover_fragmented 的返回值必须查询 (target_peer_id, message_id) 的 acked_targets，不能只查询 message_id 聚合视图。
+- 新增断言：B 已 ACK、C 最终 ACK 丢失时，C 的恢复结果必须为 0 且继续留在 Outbox；C 的最终 ACK 到达后才返回 1。

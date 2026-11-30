@@ -10,7 +10,7 @@
 | 分类 | 本版登记数 | 当前判断 |
 |---|---:|---|
 | `PRODUCTION_DEFECT` | 2 | 两项恢复冷却截止时间查询缺陷均已修复，并有 SQLite/Robolectric 回归及 CI 证据 |
-| `MODEL_DEFECT` | 2 | ACK 在途事件路径身份建模缺口；已修正模型并补测试，详细提交/Case 证据待补 |
+| `MODEL_DEFECT` | 3 | ACK 在途事件路径身份建模缺口；已修正模型并补测试，详细提交/Case 证据待补 |
 | `TEST_DEFECT` | 6 | 原有四项测试问题，另加 T6 方向性广播矩阵未显式声明拒绝方向；均不得计入生产缺陷 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
 | `INCONCLUSIVE` | 1 | Secondary Worker 缺少显式 bounded join；当前证据不足以认定生产缺陷，保留观察 |
@@ -198,4 +198,16 @@
 - 修复：增加 outbox_targets、acked_targets、dispatched_targets 作为权威状态；旧 message 级集合仅保留为聚合兼容视图；普通 ACK、分片 ACK、Outbox 恢复和不变量均按目标隔离。
 - 新增测试：同一消息向 Peer B/C 发送 10 片，分别丢失不同片段；Sender runtime 重建后分别恢复，验证一个目标完成不会改变另一个目标状态。
 - 生产代码修改：无；这是 Python 参考模型缺陷，不是 Android 生产缺陷。
+- 修复提交与 CI：待补。
+
+
+### LAN-MD-003 — T11 fragment recovery 返回值读取 message 聚合 ACK
+
+- 状态：FIXED（CI 待验收）
+- 主分类：`MODEL_DEFECT`
+- 现象：Peer B 已 ACK 某 message_id、Peer C 仍未收到最终 ACK 时，C 的 recover_fragmented 可能因 message 级 acked 聚合存在而返回成功。
+- 根因：目标级状态已引入，但 recover_fragmented 的结果判断仍读取兼容聚合集合 sender.acked。
+- 修复：返回值改为检查 (target_peer_id, message_id) 是否存在于 sender.acked_targets。
+- 新增断言：B 已 ACK、C 最终 ACK 丢失时 C 恢复返回 0 且保留 Outbox；C 最终 ACK 到达后才返回 1。
+- 生产代码修改：无；仅修正 Python 参考模型。
 - 修复提交与 CI：待补。

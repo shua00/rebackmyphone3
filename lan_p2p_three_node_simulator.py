@@ -554,7 +554,7 @@ class ThreeNodeLanSimulator:
         self.metrics["fragment_retransmissions"] += len(indices)
         self.send_fragmented(source, target, message_id, fragment_count,
                              fragment_indices=indices)
-        return 1 if message_id in sender.acked else 0
+        return 1 if key in sender.acked_targets else 0
 
     def _deliver_due_acks(self) -> None:
         # Delivery order follows packet due time, not enqueue order. Stable

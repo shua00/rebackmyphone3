@@ -2094,3 +2094,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 普通消息 ACK、分片最终 ACK、Outbox 恢复与不变量检查均改为 target-scoped。
 - 新增三节点多收件人分片回归：Peer B 丢失片段 2、Peer C 丢失片段 7；Sender runtime 重建后分别恢复，B 完成不得影响 C 的位图/Outbox。
 - 归类为 MODEL_DEFECT（LAN-MD-002），不涉及 Android 生产代码。待跨平台 CI 通过后关闭。
+
+
+## 2026-11-30：T11 目标级恢复返回值边界修正（待 CI）
+
+- T11 第一轮 Run `46422441815` 已 8/8 成功、53 项 Linux/Windows 通过；随后代码审查发现 recover_fragmented 的返回值仍查询 message 级聚合 acked，而非目标级 acked_targets。
+- 场景：Peer B 已 ACK 同一 message_id，Peer C 的最终 ACK 仍丢失；旧返回值可能将 C 的恢复误报为成功。
+- 修正为按 (target, message_id) 查询 acked_targets；扩展 T11 测试先让 C 的最终 ACK 丢失，断言恢复返回 0 且 C 仍在 Outbox，再恢复最终 ACK 后才返回 1。
+- 归类 LAN-MD-003 / MODEL_DEFECT；不涉及 Android 生产代码。待本修正提交 CI 通过后关闭。

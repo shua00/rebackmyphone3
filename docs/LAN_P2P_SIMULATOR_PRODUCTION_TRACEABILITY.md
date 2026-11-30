@@ -71,3 +71,6 @@ Python 三节点专项当前为 52 项；T1—T5 时记录的 572 项是当时�
 - 生产 SQLite 以 message_id + peer_id 为目标状态主键；fragment ACK bitmap 是每个目标独立字段。
 - Python 模型现以 outbox_targets / acked_targets / dispatched_targets 表达同一语义；message 级集合只作为兼容聚合视图。
 - 新增 T11 场景在 Sender runtime 重建后分别恢复两个目标，验证 B 的 ACK 不会关闭 C 的 Outbox。
+
+
+- T11 额外保证：多收件人恢复 API 的返回值也必须 target-scoped；message 级 ACK 聚合只能用于兼容展示，不能作为目标完成判据。
