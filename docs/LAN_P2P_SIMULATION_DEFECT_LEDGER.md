@@ -465,3 +465,12 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 中间 Run `46538150170` 因测试末尾断言误用 messageId/peerId 参数顺序而失败；已修正断言，未修改生产代码。最终 Run [46538201678](https://github.com/shua00/rebackmyphone3/actions/runs/46538201678) 对 HEAD `02f8f013a8d4c3b402e8b3ce087b88ba0a1437fb` 8/8 Jobs success，Android `testDebugUnitTest`、Debug/精简 Release APK 与 Artifact 上传均成功。
 - Artifact `app-diagnostic-and-slim-apks`，813,962 bytes，ID `15435293681`。
 - 证据边界：该测试是 SQLite/Robolectric + coordinator 联合时序测试，覆盖目标隔离与分片 ACK 交错；不是真实 TrackingService UDP Socket 注入，也未覆盖真实 8 片窗口中所有 ACK 排列。L4/L5 仍未验证。
+
+
+### R-08 八片 flight 内 ACK 交错与选择性重传补证（2026-12-01）
+
+- 新增 SQLite/Robolectric + 生产协调器测试：`eightFragmentFlightInterleavesAcksAndSelectivelyResendsOnlyMissingParts`。
+- 先发送 0..7 首轮 flight；在发送中分别确认 fragment 2 和 7；重试同一窗口时仅 0、1、3、4、5、6 六片允许发送，已确认的 2、7 被跳过。
+- 将 0..9 bitmap 全部确认后，final chat.ack 尚未到达时 completion probe 仍可发送；最终 ACK 提交后 completion probe 被阻止。
+- CI Run [46538930829](https://github.com/shua00/rebackmyphone3/actions/runs/46538930829)，HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7`，8/8 Jobs success。Android `testDebugUnitTest`、Debug/精简 Release APK 和上传成功。Artifact `app-diagnostic-and-slim-apks`，813,853 bytes，ID `15435587092`。
+- 证据边界：这是 SQLite/Robolectric + 生产 coordinator 的确定性选择性重传测试；不等于真实 UDP 丢包/乱序注入或真机验收。

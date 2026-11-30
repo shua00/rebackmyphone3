@@ -1038,3 +1038,20 @@ Store 状态查询对缺失目标、无效位图或 SQLite 读取失败采取 fa
 Run `46538150170` 暴露测试末尾断言误把 messageId 与 peerId 的参数顺序写反；这是新增测试断言问题，修正后由 Run `46538201678` 在 HEAD `02f8f013a8d4c3b402e8b3ce087b88ba0a1437fb` 8/8 Jobs success。Android `testDebugUnitTest`、Debug APK、精简 Release APK 和上传均成功；Artifact 813,962 bytes，ID `15435293681`。
 
 该联合测试补充了 L2 多目标/分片 ACK 交错证据，但不等价于实际 TrackingService UDP Socket 注入，也不穷举所有 8-fragment flight ACK 顺序。下一阶段可先扩展完整 flight 的确定性时序，再评估是否需要真实 Android 网络注入；不得直接以该测试替代真机验收。
+
+
+---
+
+## 33. R-08：八片 flight 内 ACK 到达与选择性重传的确定性验证（2026-12-01）
+
+新增 `eightFragmentFlightInterleavesAcksAndSelectivelyResendsOnlyMissingParts`，使用真实 `LanChatStore` SQLite/Robolectric 和生产 `LanChatTargetDispatchCoordinator`：
+
+- 初始化 10 片目标位图，发送首轮 flight 0..7。
+- 在 flight 内确认 fragment 2 和 fragment 7。
+- 重试 0..7 时，只有 0、1、3、4、5、6 可以 dispatch；2 和 7 被持久化 ACK bitmap 阻止。
+- 随后确认 0..9 全部 fragment，final chat.ack 尚未到达时允许 completion probe。
+- 提交最终 ACK 后，即使 completion probe 标记为特殊探测，也必须被 final target state 阻止。
+
+CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、精简 Release APK 和 Artifact 上传成功。Artifact 813,853 bytes，ID `15435587092`。
+
+这项回归覆盖了一个完整 8-fragment flight 的选择性重传和最终 ACK 探测语义，但仍是 Store/coordinator 层测试；没有模拟真实 UDP 丢包、乱序、Socket 关闭或 Android 多路径网络。后续如需扩大测试，应先选定能增加证据价值的具体丢包/乱序时序，不为数量而穷举无意义排列。

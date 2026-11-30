@@ -192,3 +192,10 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 测试证明 Peer A 的 fragment ACK 等待 A 当前数据报时，Peer B 仍可 dispatch；A 的 fragment ACK 只阻止 A 对应片段；A 的 final ACK 和 completion-probe 禁止不影响 B 的未确认片段。
 - Run [46538201678](https://github.com/shua00/rebackmyphone3/actions/runs/46538201678) 8/8 Jobs success，Android 单测与 Debug/精简 Release APK 成功。
 - 剩余缺口：这不是实际 TrackingService + DatagramSocket 的网络注入，也未穷举 8-fragment flight 所有 ACK 顺序；真机验收仍暂停。
+
+
+### R-08 补充 — 八片 flight 选择性重传顺序测试
+
+- `eightFragmentFlightInterleavesAcksAndSelectivelyResendsOnlyMissingParts` 覆盖首轮 0..7 flight、flight 内 fragment 2/7 ACK 到达、同窗口重试只发送剩余 6 片、全部 bitmap ACK 后 completion probe、final ACK 后禁止 probe。
+- Run [46538930829](https://github.com/shua00/rebackmyphone3/actions/runs/46538930829) 8/8 Jobs success，Android 单测及 Debug/精简 Release APK 成功。
+- 当前 L2 已覆盖 Store + coordinator 的多 Peer 隔离和八片 flight 选择性重传；仍缺真实 DatagramSocket 网络注入及 L4/L5 真机证据。

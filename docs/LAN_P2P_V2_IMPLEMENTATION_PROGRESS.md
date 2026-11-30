@@ -2215,3 +2215,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 中间 Run `46538150170` 的失败是测试断言参数顺序错误；修正后最终 Run [46538201678](https://github.com/shua00/rebackmyphone3/actions/runs/46538201678) 8/8 Jobs success，Android 单测、Debug/精简 Release APK 和上传成功。
 - 当前验证 HEAD：`02f8f013a8d4c3b402e8b3ce087b88ba0a1437fb`。Artifact ID `15435293681`，813,962 bytes。
 - 证据边界：L2 SQLite/协调器并发测试通过；真实 TrackingService + DatagramSocket 网络注入、完整 8-fragment flight 的所有 ACK 排列、L4/L5 真机证据仍缺失。
+
+
+## 2026-12-01：R-08 八片 flight 选择性重传回归完成
+
+- 新增 `eightFragmentFlightInterleavesAcksAndSelectivelyResendsOnlyMissingParts`：首轮发送 0..7；在 flight 中 ACK 2、7；同窗口重试只允许剩余 6 片；全部 bitmap ACK 后允许 completion probe；final ACK 后禁止 completion probe。
+- 使用真实 `LanChatStore` SQLite/Robolectric + 生产 `LanChatTargetDispatchCoordinator`，不是仅用 fake bitmap。
+- CI Run [46538930829](https://github.com/shua00/rebackmyphone3/actions/runs/46538930829)，HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7`，8/8 Jobs success；Android 单测、Debug/精简 Release APK 和 Artifact 上传成功。Artifact ID `15435587092`，813,853 bytes。
+- 证据边界：L2 Store/coordinator 选择性重传语义通过；真实 UDP 丢包/乱序注入、TrackingService Socket 端到端和 L4/L5 真机证据仍缺失。
