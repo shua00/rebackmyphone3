@@ -81,4 +81,17 @@ public class DiagnosticRunHistoryStoreTest {
         assertEquals(original.cases.get(0).metrics, decoded.cases.get(0).metrics);
         assertTrue(decoded.isCompleteAndPassing());
     }
+    @Test public void historyCapacityKeepsNewestOneHundredAndEvictsOldest() {
+        long base = System.currentTimeMillis();
+        for (int i = 0; i <= DiagnosticRunHistoryStore.MAX_HISTORY; i++)
+            store.save(run("capacity-run-" + i, base + i, "capacity"));
+        assertEquals(DiagnosticRunHistoryStore.MAX_HISTORY, store.list(
+                DiagnosticRunHistoryStore.MAX_HISTORY).size());
+        assertNull("oldest 101st report must be evicted", store.get("capacity-run-0"));
+        assertEquals("newest report must be retained", "capacity-run-100",
+                store.list(DiagnosticRunHistoryStore.MAX_HISTORY).get(0).metadata.runId);
+        assertEquals("oldest retained report must be run 1", "capacity-run-1",
+                store.list(DiagnosticRunHistoryStore.MAX_HISTORY)
+                        .get(DiagnosticRunHistoryStore.MAX_HISTORY - 1).metadata.runId);
+    }
 }

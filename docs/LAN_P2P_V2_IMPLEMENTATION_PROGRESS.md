@@ -1881,3 +1881,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Python 参考模型新增 `TASK_VERIFY` 事件；Android Robolectric verifier 测试使用真实签名路径覆盖四个边界。
 - 本轮仅增加测试与记录，不修改 Android 生产逻辑；待 CI 完成后补记具体 SHA/Run 证据。
 - C09 容量边界仍待实施；C11/C12 仍未开始。真机验收继续暂停，远程诊断继续封存。
+
+### Rescue2 RDS-C09 容量边界首轮适配器核查（2026-11-30）
+
+- 对照生产源码确认五类存储上限：Replay 1,024 个 ledger key entry（每任务需要 task+nonce 两个槽位）；Consent 64 个活动任务/256 条保留记录；Outbox 128 条 pending；Inbox 512 条；History 100 条。
+- 发现 Replay admission 判断遗漏本次需要新增两个 entry 的预留量：现存 1,023 个有效 entry 时仍会新增 task 与 nonce 两项，导致超过 1,024 上限。此为可由确定性边界测试证明的生产代码缺陷，修复为 activeEntries + 2 > MAX_ENTRIES，并补充 1,022/1,023 两侧 Robolectric 测试。
+- 补充 Consent 64/256 上限测试、Inbox 第 513 条淘汰最旧记录测试、History 第 101 条淘汰最旧记录测试；Outbox 已有测试覆盖满 128 后拒绝且 pending 数量不减少。
+- C09 Python 参考模型与共享 JSONL fixture 尚未补齐；本轮先建立生产适配器证据，待模型映射完成及 PR CI 成功后再判断 C09 是否关闭。该提交不代表远程诊断链路恢复。

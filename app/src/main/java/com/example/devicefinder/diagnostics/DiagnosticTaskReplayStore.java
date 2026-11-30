@@ -49,7 +49,8 @@ public final class DiagnosticTaskReplayStore {
             editor.commit(); // Persist pruning even when this request is a replay.
             return false;
         }
-        if (activeEntries >= MAX_ENTRIES) {
+        // A new task consumes two ledger entries: one task key and one nonce key.
+        if (activeEntries + 2 > MAX_ENTRIES) {
             editor.commit();
             return false;
         }

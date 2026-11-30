@@ -239,3 +239,13 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - Android Robolectric `DiagnosticTaskVerifierTest` 使用真实签名/信任验证路径补充 createdAt、expiresAt-1、createdAt-1、expiresAt 四个边界断言；没有修改生产验证逻辑。
 - 证据边界：Python fixture 是参考模型；Robolectric 测试验证 Android verifier 的有效期判定，不代表真实设备时钟漂移、签名密钥保护或远程任务链路通过。
 - 本轮未修改远程诊断封存状态、旧版 `pull_logs_multi()` 或真机验收状态。
+
+## 15. RDS-C09 容量边界与满载策略（Android 适配器补测）
+
+- Replay ledger 的容量单位是有效 key entry，不是 task 数；每个新任务同时写入 task key 和 nonce key，因此 admission 必须保证 activeEntries + 2 <= 1024。源码复核发现原判断只检查 activeEntries >= 1024，在 1023 个现存条目时仍会写入两个条目，导致超过上限。该项按 PRODUCTION_DEFECT 处理：将容量判断改为预留两个槽位，并用 1022/1023 边界验证 1024 正好可满、超出则 fail-closed。
+- Consent：64 个 PENDING/APPROVED 活跃任务上限；256 个未过期保留任务记录上限。达到上限后拒绝新注册，不淘汰终态记录。Robolectric 测试直接预置 SharedPreferences 状态，分别验证第 65 个活动任务和第 257 条保留记录被拒绝。
+- Outbox：128 条未投递报告达到上限后拒绝新报告；未投递记录不因普通保留清理或容量压力被淘汰。既有 pendingOutboundIsNeverEvictedAndFullQueueFailsExplicitly() 已验证拒绝与数量保持。
+- Inbox：512 条上限；第 513 条插入时按 created_at_ms ASC, sequence_no ASC 淘汰最旧 inbox 行。新增 SQLite/Robolectric 测试验证数量仍为 512 且最小时间戳前移一条。
+- History：100 条上限；第 101 条保存后保留最新 100 条，淘汰最旧记录。新增 SQLite/Robolectric 测试验证首尾保留边界。
+- 本节记录 Android 持久化适配器边界；Python 参考模型/共享 JSONL C09 场景尚待补齐，故 C09 整体不能在该阶段仅凭 Robolectric 测试宣告完成。Replay 缺陷修复仍须经过 PR Android Build 和完整 CI。
+- 证据边界：这些测试使用 Robolectric/SQLite/SharedPreferences，不代表厂商 ROM、真实进程崩溃或多进程并发行为；不改变远程诊断封存状态，不触发真机验收。

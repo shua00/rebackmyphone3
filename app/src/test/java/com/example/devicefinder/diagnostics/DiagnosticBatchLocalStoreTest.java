@@ -96,4 +96,21 @@ public class DiagnosticBatchLocalStoreTest {
         assertEquals(1, store.pending(10).size());
         assertEquals(0, store.received("batch-store", 10).size());
     }
+    @Test public void inboxCapacityEvictsExactlyTheOldestInboxEvent() {
+        long now = System.currentTimeMillis();
+        DiagnosticBatchEnvelope oldest = event(now);
+        assertTrue(store.acceptIncoming(oldest));
+        for (int i = 1; i <= DiagnosticBatchLocalStore.MAX_INBOX_EVENTS; i++)
+            assertTrue(store.acceptIncoming(event(now + i)));
+        try (android.database.Cursor cursor = store.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*), MIN(created_at_ms) FROM diagnostic_events WHERE direction='in'", null)) {
+            assertTrue(cursor.moveToFirst());
+            assertEquals(DiagnosticBatchLocalStore.MAX_INBOX_EVENTS, cursor.getInt(0));
+            assertEquals("oldest row is evicted; next-oldest becomes the minimum",
+                    now + 1, cursor.getLong(1));
+        }
+        assertFalse("the oldest event must no longer be present",
+                store.received("batch-store", 256).stream()
+                        .anyMatch(item -> item.eventId.equals(oldest.eventId)));
+    }
 }

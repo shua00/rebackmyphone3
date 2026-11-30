@@ -38,4 +38,29 @@ public class DiagnosticTaskReplayStoreTest {
                 1800003600000L, 1800004200000L);
         assertTrue(afterRestart.acceptOnce(reusedAfterExpiry, 1800003600100L));
     }
+    @Test public void capacityCountsBothTaskAndNonceEntriesWithoutOverflow() {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences prefs = context.getSharedPreferences(
+                "rescue2_diagnostic_task_replay_v1", Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        DiagnosticTaskReplayStore store = new DiagnosticTaskReplayStore(context);
+        long expiry = 1800000600000L;
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        for (int i = 0; i < 1022; i++) editor.putLong("task.capacity-" + i, expiry);
+        assertTrue(editor.commit());
+        assertTrue("1022 existing entries plus task+nonce must fit exactly",
+                store.acceptOnce(task("capacity-fit", "CCCCCCCCCCCCCCCCCCCCCC",
+                        1800000000000L, expiry), 1800000000100L));
+        assertEquals(1024, prefs.getAll().size());
+        prefs.edit().clear().commit();
+        editor = prefs.edit();
+        for (int i = 0; i < 1023; i++) editor.putLong("task.capacity-" + i, expiry);
+        assertTrue(editor.commit());
+        assertFalse("1023 existing entries plus two new entries must fail closed",
+                store.acceptOnce(task("capacity-over", "DDDDDDDDDDDDDDDDDDDDDD",
+                        1800000000000L, expiry), 1800000000100L));
+        assertEquals("failed admission must not exceed the configured ledger bound",
+                1023, prefs.getAll().size());
+        prefs.edit().clear().commit();
+    }
 }

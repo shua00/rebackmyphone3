@@ -110,4 +110,41 @@ public class DiagnosticTaskConsentStoreTest {
         Arrays.fill(value, c);
         return new String(value);
     }
+    @Test public void registrationRejectsAtActiveAndRetainedCapacityLimits() throws Exception {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        String prefsName = "rescue2_diagnostic_task_consent_v1";
+        android.content.SharedPreferences prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        com.example.devicefinder.Rescue2AdminTrustStore trust =
+                new com.example.devicefinder.Rescue2AdminTrustStore(context);
+        java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("EC");
+        generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        java.security.KeyPair pair = generator.generateKeyPair();
+        String fingerprint = trust.trustP256PublicKey(pair.getPublic().getEncoded());
+        long now = 1800000000100L, expiry = 1800000600000L;
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        for (int i = 0; i < 64; i++)
+            editor.putString("task." + fingerprint + ".active-" + i, "PENDING:" + expiry);
+        assertTrue(editor.commit());
+        DiagnosticTaskEnvelope activeOverflow = new DiagnosticTaskEnvelope("active-overflow",
+                fingerprint, Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
+                1800000000000L, expiry, repeat('C', 22));
+        DiagnosticTaskVerifier.Result activeVerified = verifyWith(activeOverflow, pair, trust, context, now);
+        assertFalse("the 65th active task must be rejected",
+                new DiagnosticTaskConsentStore(context).registerPending(activeVerified, now));
+        assertEquals(64, prefs.getAll().size());
+        prefs.edit().clear().commit();
+        editor = prefs.edit();
+        for (int i = 0; i < 256; i++)
+            editor.putString("task." + fingerprint + ".retained-" + i, "REJECTED:" + expiry);
+        assertTrue(editor.commit());
+        DiagnosticTaskEnvelope retainedOverflow = new DiagnosticTaskEnvelope("retained-overflow",
+                fingerprint, Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
+                1800000000000L, expiry, repeat('D', 22));
+        DiagnosticTaskVerifier.Result retainedVerified = verifyWith(retainedOverflow, pair, trust, context, now);
+        assertFalse("the 257th retained task must be rejected, not evict terminal history",
+                new DiagnosticTaskConsentStore(context).registerPending(retainedVerified, now));
+        assertEquals(256, prefs.getAll().size());
+        prefs.edit().clear().commit();
+    }
 }
