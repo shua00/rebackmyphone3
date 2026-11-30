@@ -53,3 +53,13 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 5. 完成这些场景后，再与 Java/Robolectric 共用 fixture 做 RDS-2 映射。
 
 本轮没有修改 Android 生产代码、Android 测试或旧版 `pull_logs_multi()`；没有建立网络 Transport；没有恢复远程诊断开发；没有启动真机验收。
+
+
+## 6. 首轮 CI 结果与导入路径修正
+
+- 初始完整 Python 回归 Run `46362525182`（Push）与 `46362531160`（PR）失败；专项 RDS-1 Linux/Windows Job 均成功，但完整 `unittest discover -s tests` 无法从仓库根目录导入位于 `tools/` 的模型模块。
+- 根因：测试依赖专项报告入口把 `tools/` 加入 `sys.path` 的运行环境；完整项目发现入口没有该隐含条件。归类为 `TEST_DEFECT`，不是生产代码缺陷。
+- 修正提交：`04f228ebfcd449652fed3c1f3172603f34a8a2f2`，测试显式将仓库内 `tools/` 目录加入模块搜索路径。
+- 修正后的 Push Run [46362661365](https://github.com/shua00/rebackmyphone3/actions/runs/46362661365) 已 `completed/success`：完整 Python 回归、RDS-1 Linux/Windows 专项 Job、LAN 三节点 Linux/Windows Job、Windows Socket Binding 全部成功；Android Build 因本次 Push 不涉及 Android 文件而按 path gate 跳过。
+- 同一 SHA 的 PR Run [46362669789](https://github.com/shua00/rebackmyphone3/actions/runs/46362669789) 在本记录更新时仍在执行 Android Build；因此 PR 完整 Workflow 尚未最终验收。
+- 以上只证明 Python 模型/测试和当前 CI 门禁通过；不证明 Android 诊断组件、远程 Transport、DPAPI 或真机行为通过。
