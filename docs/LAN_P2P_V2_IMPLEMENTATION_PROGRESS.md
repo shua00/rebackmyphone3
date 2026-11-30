@@ -1378,3 +1378,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 同步更新仿真说明文档。本批只增加 Python 仿真测试和文档，不修改 Android 生产代码。
 - 测试提交：`e2f089fd`；仿真说明文档提交：`a3d686af`。
 - 等待最新进度文档 HEAD 的完整 CI 后验收。
+
+
+## 2026-11-30：T4 多接收目标 Peer 级恢复预算隔离
+
+- 新增生产 SQLite/Robolectric 测试 `peerRecoveryResetsOnlyItsOwnExhaustedTargetInMultiRecipientMessage`。
+- 同一消息包含一个已 ACK 目标和两个各自耗尽 8 次预算的未 ACK 目标。
+- 只恢复目标 A 时，A 的计数重置，目标 B 仍耗尽且无法预留发送；已 ACK 目标始终保持 ACK 状态。
+- 验证 A 的恢复冷却窗口阻止重复重置；随后单独恢复 B，只有 B 获得新的发送预留。
+- 同步更新 `docs/LAN_P2P_THREE_NODE_SIMULATION.md`。本批新增的是生产 SQLite 持久化边界测试，不改 Android 生产逻辑、Python 仿真器或 CI workflow。
+- 测试提交：`65226f0d`；仿真说明文档提交：`a4debca`。
+- 等待最新进度文档 HEAD 的完整 CI（含 Robolectric、APK 构建及上传）后验收。
