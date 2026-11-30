@@ -436,5 +436,62 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertFalse(has_unique_broadcast_ingress_subnet(ap, [sta]))
 
 
+    def test_ack_reordering_path_retirement_and_dual_restart_are_isolated(self):
+        sim = reference_three_phone_topology()
+
+        # The first ACK is deliberately slower and bound to ZTE's path.
+        sim.ack_delay_ms = 5_000
+        self.assertTrue(sim.send(
+            "note8", "zte", "ack-slow-retired-path")[0])
+
+        # A later message to another peer receives an earlier ACK.
+        sim.ack_delay_ms = 100
+        self.assertTrue(sim.send(
+            "note8", "r4x", "ack-fast-independent")[0])
+        self.assertEqual(len(sim.pending_acks), 2)
+
+        # Retiring ZTE's exact path drops only its delayed ACK.
+        sim.detach_path("zte", "zte-sta")
+        self.assertEqual(len(sim.pending_acks), 1)
+        self.assertEqual(sim.pending_acks[0][3], "ack-fast-independent")
+
+        # Both endpoints of the lost ACK are restarted before the other ACK
+        # becomes due. The independent ACK must still complete on schedule.
+        sim.restart_node("note8")
+        sim.restart_node("zte")
+        sender = sim.nodes["note8"]
+        sim.advance_time(100)
+        self.assertIn("ack-fast-independent", sender.acked)
+        self.assertNotIn("ack-fast-independent", sender.outbox)
+        self.assertNotIn("ack-slow-retired-path", sender.acked)
+        self.assertIn("ack-slow-retired-path", sender.outbox)
+
+        # Passing the old ACK deadline must not resurrect the retired packet.
+        sim.advance_time(4_900)
+        self.assertNotIn("ack-slow-retired-path", sender.acked)
+        self.assertIn("ack-slow-retired-path", sender.outbox)
+
+        # Restore the exact path and retry the same ID. Receiver persistence
+        # survives restart, so this is a duplicate delivery, not a second save.
+        sim.attach_path("zte", Path(
+            "zte-sta", "192.168.1.8", "192.168.1.0/24", "router2"))
+        sim.ack_delay_ms = 500
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 0)
+        self.assertEqual(len(sim.pending_acks), 1)
+        self.assertIn(
+            "ack-slow-retired-path",
+            sim.nodes["zte"].duplicate_deliveries)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "ack-slow-retired-path"]), 1)
+
+        sim.advance_time(500)
+        self.assertIn("ack-slow-retired-path", sender.acked)
+        self.assertNotIn("ack-slow-retired-path", sender.outbox)
+        self.assertEqual(len(sim.pending_acks), 0)
+        sim.assert_invariants()
+
+
 if __name__ == "__main__":
     unittest.main()
