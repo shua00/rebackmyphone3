@@ -2060,3 +2060,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增四项分片网络场景：缺片后双端重建并只补缺片；fragment ACK+final ACK 丢失；全部 fragment ACK 到达但 final ACK 丢失时最后一片 completion probe；乱序/重复片段只重组持久化一次。
 - 新增 Android 生产原语测试 LanP2pFragmentsTest，覆盖 UTF-8/乱序、300/301 byte、256 KiB、缺片/重复/元数据错配、Base64/SHA/Unicode fail-closed。
 - T9 只修改仿真器、测试和文档，不修改 Android 生产逻辑；等待 Python Linux/Windows 与 Android testDebugUnitTest/Build CI 后再验收。
+
+
+## 2026-11-30：T9 分片模型与生产原语测试 CI 通过；T10 接收端 SQLite 适配测试（待 CI）
+
+- T9 提交 `f2c49bd0240fd3a12cb49fac03b000637c1b6255` 对应 Run `46418875565` completed/success，8/8 Job 全部成功。
+- 三节点专项 52/52：Linux Python 3.13.18 默认 total 0.029778s、execution 0.012611s、CPU 0.018526s；tracemalloc total 0.066501s、peak 778,373 bytes。Windows Python 3.13.17 默认 total 0.027420s、execution 0.010361s、CPU 0.015625s；tracemalloc total 0.081494s、peak 805,147 bytes。
+- Android `testDebugUnitTest`、`assembleDebug` 成功；APK Artifact `app-diagnostic-and-slim-apks` 为 797,770 bytes。T9 新增 LanP2pFragmentsTest 四项生产分片原语测试随 Android 单元测试执行。
+- T10 新增 LanChatStoreFragmentSessionTest，验证接收端 SQLite 分片缓存关闭/重建恢复、索引排序、重复/冲突、完整重组→Inbox commit→临时缓存清理、32 会话上限及 TTL。
+- 本批不修改 Android 生产代码；等待 Linux/Windows Python、Android 单元测试及 APK CI 完成后再验收。

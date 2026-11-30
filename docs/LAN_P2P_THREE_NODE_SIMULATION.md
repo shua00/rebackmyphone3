@@ -506,3 +506,11 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 新增 LanP2pFragmentsTest，直接测试 UTF-8 分片/乱序重组、300/301 byte 边界、256 KiB 最大消息、缺片/重复/元数据不一致、Base64 错误、SHA-256 错误和非法 Unicode。
 - Python 网络模型与 Android 分片原语测试互补：模型验证链路丢包/ACK/Outbox/重启时序；Java 测试验证真实生产分片编码与组装规则。
 - 本批不修改 Android 生产实现；测试通过不等于真实 UDP 网络分片稳定性或真机验收通过。
+
+
+## T10：Android 接收端分片 SQLite 持久化适配器验证
+
+- 新增 LanChatStoreFragmentSessionTest，直接覆盖接收端部分分片写入、Store 关闭/重建、索引顺序恢复、重复片段幂等、冲突内容/元数据拒绝、会话上限和 TTL。
+- 完整链路边界：所有片段齐备后先用生产 LanP2pFragments.assemble 重组，再提交 lan_inbox，最后删除临时分片 session；测试核对 Inbox 正文仍在且片段缓存已清理。
+- 这补足 T9 Python 模型持久层与 Android SQLite 接收端实现之间的适配证据。
+- 仍未覆盖 TrackingService 的真实 UDP Listener/Socket/Executor 全链路，也不代表厂商 ROM/OS 强杀/断电或真机网络验收。

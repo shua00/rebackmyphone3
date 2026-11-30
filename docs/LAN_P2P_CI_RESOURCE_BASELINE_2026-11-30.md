@@ -73,3 +73,12 @@ GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结�
 - Artifact `app-diagnostic-and-slim-apks`：797,822 bytes。
 - 该组样本使用同一提交、同一 45 项专项测试；Linux/Windows Runner、Python 补丁版本不同。tracemalloc 样本开销高于默认样本，不能与默认执行时间直接比较。
 - **证据边界：** process CPU 与 tracemalloc 仅是 GitHub Runner 上 Python 测试进程的测量；不是 Android App CPU/RSS/耗电，也不是实际 LAN 网络流量。模型资源计数另见三节点仿真说明。
+
+
+## 8. T9：52 项三节点分片可靠性专项样本（2026-11-30）
+
+- Run [46418875565](https://github.com/shua00/rebackmyphone3/actions/runs/46418875565)，commit `f2c49bd0240fd3a12cb49fac03b000637c1b6255)，completed/success，8/8 Job 成功；Android unit tests、assembleDebug 和 Artifact upload 均成功。
+- Linux Python 3.13.18：52/52；默认 total 0.029778s、execution 0.012611s、process CPU 0.018526s；tracemalloc total 0.066501s、peak 778,373 bytes。
+- Windows Python 3.13.17：52/52；默认 total 0.027420s、execution 0.010361s、process CPU 0.015625s；tracemalloc total 0.081494s、peak 805,147 bytes。
+- Artifact `app-diagnostic-and-slim-apks`：797,770 bytes。
+- 本样本的 Python CPU/heap 指标只代表 GitHub Runner 测试进程；Android 的真实 CPU/RSS/耗电和网络包成本仍不可得。
