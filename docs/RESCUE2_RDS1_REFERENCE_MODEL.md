@@ -270,3 +270,22 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 两个 Store 原先在清理路径直接调用 `System.currentTimeMillis()`，无法由测试固定时间；现增加包内 `TimeSource` 注入构造器，公开默认构造器仍使用系统墙钟，产品默认行为不变。
 - 新增 Robolectric/SQLite 确定性边界测试：cutoff-1 应删除，cutoff 精确相等应保留，cutoff+1 应保留；Batch 同时验证已投递 Outbox 过期删除、未投递 Outbox 不删除。History 使用 `started_at_ms` 作为保留判定字段。
 - 证据边界：注入时钟只控制 Store 的墙钟读取，不代表 `DiagnosticExecutor` 的 `System.nanoTime()` 单调耗时或外部系统时钟已被统一；真实系统时钟跳变仍按当前墙钟语义处理。待 CI 验证。
+
+
+## 17. RDS-C05 Android 适配器并发 Claim 回归修复（2026-11-30）
+
+- C05 原始并发测试提交 `0f1c29ddee07d0ab234298e597a742b0c0c2a0c9` 首轮 CI 失败，根因是测试夹具签名域分隔符写错（Java NUL 分隔符误写为双反斜线文本），归类为 `TEST_DEFECT`，不是生产代码失败。
+- 修正提交 `aefc9185eb1dde1fbf282ea726523b486f2fc8e3` 的 Push Run `46380451487`、PR Run `46380460745` 均成功，确认测试可进入目标调用链。
+- 修正后的 C05 测试在同一个已批准任务上启动两个并发 Adapter 调用；两者均先通过 APPROVED 检查并尝试进入 Probe，观察到两个 Probe 实际执行。由此确认原生产实现存在“检查 APPROVED 与开始 Probe 之间没有原子占用”的重复执行风险，归类为 `PRODUCTION_DEFECT`。
+- 修复提交 `e3f2c2372988fdc7ab0746b838f11a47f0d01906` 引入 `APPROVED -> RUNNING` 原子 Claim、完成/失败终态及取消兼容；随后提交 `3970930642802edfc189bd1c63ed733a6bb86306` 移除注册路径上的测试屏障死锁风险，并加入 SQLite Outbox 重开测试；提交 `88a2ef0aa1376f2ed2543690cfe08c71708d2ce5` 修正单赢家测试屏障计数。
+- 当前回归测试使用两个独立的 `DiagnosticTaskConsentStore` 实例并发争抢同一任务，预期只有一个调用进入 Probe，另一调用收到 `SecurityException`，最终状态为 COMPLETED。它验证的是单 Android 进程内跨 Store 实例 Claim；不证明跨 Android 进程原子性。
+- 设计边界：当前实现以静态进程锁协调 SharedPreferences 状态转换。若未来组件运行在独立 Android 进程，必须改用 SQLite 条件更新/事务或其他跨进程原子机制；不得把进程内锁描述成跨进程锁。
+- 状态：C05 修复代码已提交，最终 Android/Robolectric CI 结果待最新提交 `88a2ef0` 及其后续测试加固提交的 Actions 运行结束后补记。未启动真机验收；远程诊断仍封存；旧版 `pull_logs_multi()` 未修改。
+
+## 18. RDS-C13 Outbox 投递检查点失败与 SQLite 重开恢复（2026-11-30）
+
+- 首轮测试提交 `3fa2b140a7b1319251903796f67cb99284288c58` 使用 MemoryStore 故障注入：接收端已接受 eventId 后，发送端 markDelivered 检查点失败；重建 Coordinator 后重投，接收端返回 DUPLICATE，最终发送端标记 Delivered。Push Run `46380520647`、PR Run `46380531802` 均成功。
+- 该首轮测试只证明 Coordinator 在共享内存 Store 状态下的 at-least-once 重试/去重语义，不是持久化或真实进程崩溃恢复。
+- 后续新增 `DiagnosticBatchLocalStore` SQLite 适配器测试：发送端已把事件写入 SQLite，接收端已持久化后，注入发送端 markDelivered 检查点异常；关闭并重开 SQLite Outbox，再重试同一 eventId，接收端必须返回 DUPLICATE，最终 Outbox 清空且 Inbox 仍只有一条记录。
+- SQLite 重开测试模拟数据库对象/协调器重建，保留真实 SQLite 已提交状态；仍不等同于 OS 强杀进程、设备重启、断电或存储介质故障。
+- 代码提交 `3970930642802edfc189bd1c63ed733a6bb86306` 已包含该测试；Android/Robolectric CI 结果待最新提交运行结束后补记。远程 Transport 仍未实现，远程诊断继续封存。

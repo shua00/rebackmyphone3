@@ -181,9 +181,11 @@ public class DiagnosticTaskRunAdapterTest {
                 return Collections.singletonMap("ok", 1L);
             }
         });
-        Runnable first = adapterCall(context, verified, trust, consent, history, now + 2,
+        Runnable first = adapterCall(context, verified, trust,
+                new DiagnosticTaskConsentStore(context), history, now + 2,
                 blockingProbe, firstFailure);
-        Runnable second = adapterCall(context, verified, trust, consent, history, now + 2,
+        Runnable second = adapterCall(context, verified, trust,
+                new DiagnosticTaskConsentStore(context), history, now + 2,
                 blockingProbe, secondFailure);
         Thread one = new Thread(first, "c05-adapter-one");
         Thread two = new Thread(second, "c05-adapter-two");

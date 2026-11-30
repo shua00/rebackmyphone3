@@ -1916,3 +1916,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 为两个 SQLite Store 增加包内 `TimeSource` 注入入口；原公开构造器继续使用 `System.currentTimeMillis()`，不改变生产默认时钟来源。
 - 新增确定性 Robolectric 测试，覆盖 cutoff 前一毫秒、cutoff 精确相等、cutoff 后一毫秒，并验证 pending Outbox 不会被误删。C12 自动化结果待 CI。
 - 当前只让 SQLite 适配器清理路径可控；`DiagnosticExecutor` 的 monotonic timeout/duration 与逻辑 epoch clock 仍是不同时间域，不能混称为全链路统一时钟。
+
+
+## 2026-11-30：RDS-1 C05 原子 Claim 修复与 C13 SQLite Outbox 重开验证
+
+- 自动巡检发现：C05 原始测试首轮失败属于签名域 NUL 分隔符测试夹具错误；修正后 CI 成功，随后并发 Probe 屏障测试确定性复现同一 APPROVED 任务执行两次。
+- 已在 `DiagnosticTaskConsentStore` 增加 `RUNNING` 状态和单进程静态锁保护的 `claimApproved()`；Adapter 在启动任何 Probe 前必须完成 APPROVED→RUNNING。完成、执行异常、执行中取消分别处理为 COMPLETED、FAILED、CANCELLED。
+- 并发回归测试改为两个独立 ConsentStore 实例竞争同一已批准任务，预期一个 Probe 执行、另一调用收到 SecurityException；单赢家屏障已修正。该锁只覆盖当前单进程模型，不提供跨进程原子性。
+- 代码提交：`e3f2c2372988fdc7ab0746b838f11a47f0d01906`（首版原子 Claim）；`3970930642802edfc189bd1c63ed733a6bb86306`（修正注册路径锁边界并新增 SQLite Outbox 重开测试）；`88a2ef0aa1376f2ed2543690cfe08c71708d2ce5`（修正单赢家测试屏障）；当前文档/测试加固提交另行记录。
+- C13 批次投递检查点测试先由 MemoryStore 模型证明接收端去重，但不作为 crash recovery 结论；新增 SQLite LocalStore 关闭/重开后重试同一 eventId 的测试，验证持久化 Outbox 仍可重投且 Inbox 不重复。
+- 自动巡检时最新完整通过的 CI：C05 签名夹具修正 SHA `aefc9185` Push/PR Run `46380451487`/`46380460745` 成功；MemoryStore 批次投递 SHA `3fa2b140` Push/PR Run `46380520647`/`46380531802` 成功。新原子 Claim 与 SQLite 重开测试的 CI 仍在执行，尚不标记通过。
+- 下一步：等待最新代码/测试加固提交的 Android `testDebugUnitTest`、Debug/Release APK、Python 与跨平台任务完成；如失败立即读取 job logs 并修正。之后做 RDS-1 阶段回归并补齐 CI 证据。
+- 边界保持不变：不启动真机验收；不恢复远程诊断；不修改旧版 `pull_logs_multi()`。
