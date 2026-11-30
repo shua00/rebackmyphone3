@@ -13,6 +13,8 @@ public final class DiagnosticTaskReplayStore {
     private static final String TASK_PREFIX = "task.";
     private static final String NONCE_PREFIX = "nonce.";
     private static final int MAX_ENTRIES = 1024;
+    // SharedPreferences has no compare-and-set; protect the full ledger transaction across instances.
+    private static final Object PROCESS_LOCK = new Object();
     private final SharedPreferences preferences;
 
     public DiagnosticTaskReplayStore(Context context) {
@@ -32,6 +34,7 @@ public final class DiagnosticTaskReplayStore {
 
     /** Call only after signature, target and expiry validation have succeeded. */
     public synchronized boolean acceptOnce(DiagnosticTaskEnvelope envelope, long nowEpochMs) {
+        synchronized (PROCESS_LOCK) {
         if (envelope == null || !envelope.isValidAt(nowEpochMs)
                 || envelope.expiresAtEpochMs <= nowEpochMs) return false;
         String taskKey = TASK_PREFIX + digest(envelope.adminKeyFingerprint + "\0" + envelope.taskId);
@@ -66,6 +69,7 @@ public final class DiagnosticTaskReplayStore {
         editor.putLong(taskKey, envelope.expiresAtEpochMs);
         editor.putLong(nonceKey, envelope.expiresAtEpochMs);
         return editor.commit();
+        }
     }
 
     private static String digest(String value) {

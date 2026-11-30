@@ -35,6 +35,7 @@ public final class DiagnosticTaskConsentStore {
     }
 
     public synchronized boolean registerPending(DiagnosticTaskVerifier.Result verified, long nowEpochMs) {
+        synchronized (PROCESS_LOCK) {
             if (verified == null || !verified.accepted || !verified.replayProtected
                     || verified.envelope == null) return false;
             DiagnosticTaskEnvelope envelope = verified.envelope;
@@ -63,6 +64,7 @@ public final class DiagnosticTaskConsentStore {
             }
             editor.putString(key, encode(State.PENDING, envelope.expiresAtEpochMs));
             return editor.commit();
+        }
     }
 
     public synchronized State getState(String fingerprint, String taskId, long nowEpochMs) {

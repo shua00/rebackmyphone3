@@ -38,27 +38,36 @@ public class DiagnosticTaskReplayStoreTest {
                 1800003600000L, 1800004200000L);
         assertTrue(afterRestart.acceptOnce(reusedAfterExpiry, 1800003600100L));
     }
-    @Test public void twoStoreInstancesCanBothConsumeSameTaskFromSameSnapshot() throws Exception {
+    @Test public void concurrentStoreInstancesOnlyOneConsumesSameTask() throws Exception {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         android.content.SharedPreferences backing = context.getSharedPreferences(
                 "rescue2_diagnostic_task_replay_v1", Context.MODE_PRIVATE);
         backing.edit().clear().commit();
-        BarrierSharedPreferences barrier = new BarrierSharedPreferences(backing);
-        DiagnosticTaskReplayStore first = new DiagnosticTaskReplayStore(barrier);
-        DiagnosticTaskReplayStore second = new DiagnosticTaskReplayStore(barrier);
+        DiagnosticTaskReplayStore first = new DiagnosticTaskReplayStore(backing);
+        DiagnosticTaskReplayStore second = new DiagnosticTaskReplayStore(backing);
         DiagnosticTaskEnvelope incoming = task("cross-instance", "FFFFFFFFFFFFFFFFFFFFFF",
                 1800000000000L, 1800000600000L);
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
-            java.util.concurrent.Future<Boolean> a = pool.submit(() -> first.acceptOnce(incoming, 1800000000100L));
-            java.util.concurrent.Future<Boolean> b = pool.submit(() -> second.acceptOnce(incoming, 1800000000100L));
-            assertTrue(a.get(3, java.util.concurrent.TimeUnit.SECONDS));
-            assertTrue(b.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.Future<Boolean> a = pool.submit(() -> {
+                ready.countDown(); start.await(); return first.acceptOnce(incoming, 1800000000100L);
+            });
+            java.util.concurrent.Future<Boolean> b = pool.submit(() -> {
+                ready.countDown(); start.await(); return second.acceptOnce(incoming, 1800000000100L);
+            });
+            assertTrue(ready.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            boolean acceptedA = a.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            boolean acceptedB = b.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue("exactly one Store instance may consume a task and nonce", acceptedA != acceptedB);
+            assertEquals(2, backing.getAll().size());
         } finally {
-            pool.shutdownNow();
-            backing.edit().clear().commit();
+            start.countDown(); pool.shutdownNow(); backing.edit().clear().commit();
         }
     }
+
 
     @Test public void capacityCountsBothTaskAndNonceEntriesWithoutOverflow() {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();

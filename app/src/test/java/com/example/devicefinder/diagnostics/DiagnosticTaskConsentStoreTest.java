@@ -151,27 +151,38 @@ public class DiagnosticTaskConsentStoreTest {
         Arrays.fill(value, c);
         return new String(value);
     }
-    @Test public void twoStoreInstancesCanBothRegisterSamePendingTaskFromSameSnapshot() throws Exception {
+    @Test public void concurrentStoreInstancesOnlyOneRegistersSamePendingTask() throws Exception {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         android.content.SharedPreferences backing = context.getSharedPreferences(
                 "rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE);
         backing.edit().clear().commit();
         DiagnosticTaskVerifier.Result verified = verified(
                 task("cross-instance-register", repeat('F', 22)), 1800000000100L);
-        BarrierSharedPreferences barrier = new BarrierSharedPreferences(backing);
-        DiagnosticTaskConsentStore first = new DiagnosticTaskConsentStore(barrier);
-        DiagnosticTaskConsentStore second = new DiagnosticTaskConsentStore(barrier);
+        DiagnosticTaskConsentStore first = new DiagnosticTaskConsentStore(backing);
+        DiagnosticTaskConsentStore second = new DiagnosticTaskConsentStore(backing);
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
-            java.util.concurrent.Future<Boolean> a = pool.submit(() -> first.registerPending(verified, 1800000000100L));
-            java.util.concurrent.Future<Boolean> b = pool.submit(() -> second.registerPending(verified, 1800000000100L));
-            assertTrue(a.get(3, java.util.concurrent.TimeUnit.SECONDS));
-            assertTrue(b.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.Future<Boolean> a = pool.submit(() -> {
+                ready.countDown(); start.await(); return first.registerPending(verified, 1800000000100L);
+            });
+            java.util.concurrent.Future<Boolean> b = pool.submit(() -> {
+                ready.countDown(); start.await(); return second.registerPending(verified, 1800000000100L);
+            });
+            assertTrue(ready.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            boolean registeredA = a.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            boolean registeredB = b.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue("exactly one Store instance may register a taskId", registeredA != registeredB);
+            assertEquals(DiagnosticTaskConsentStore.State.PENDING,
+                    first.getState(verified.envelope.adminKeyFingerprint,
+                            verified.envelope.taskId, 1800000000100L));
         } finally {
-            pool.shutdownNow();
-            backing.edit().clear().commit();
+            start.countDown(); pool.shutdownNow(); backing.edit().clear().commit();
         }
     }
+
 
     @Test public void registrationRejectsAtActiveAndRetainedCapacityLimits() throws Exception {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
