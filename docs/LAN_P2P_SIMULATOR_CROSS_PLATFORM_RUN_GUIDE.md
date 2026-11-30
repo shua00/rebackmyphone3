@@ -113,9 +113,17 @@ Push Run 的 Linux/Windows `total_seconds` 分别为 0.018069s / 0.020134s；PR 
 python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py --profile-memory
 ```
 
-启用后报告 `memory_profile_enabled=true` 与 `python_peak_traced_bytes`。该值来自 Python `tracemalloc`，仅覆盖被跟踪的 Python 分配，不代表进程 RSS、JNI/native 分配、子进程或系统总内存。内存跟踪会增加开销，因此 CI 默认矩阵不启用；需要测量时应单独运行并与未启用采样的基准分开记录。
+启用后报告 `memory_profile_enabled=true` 与 `python_peak_traced_bytes`。该值来自 Python `tracemalloc`，仅覆盖被跟踪的 Python 分配，不代表进程 RSS、JNI/native 分配、子进程或系统总内存。内存跟踪会增加开销，因此默认计时步骤不启用；CI 另有独立的显式采样步骤验证该路径，结果与默认样本分开记录。
 
-## 11. 下一步
+## 11. 可选资源采样首轮 CI 结果
+
+在提交 `3338da5da01c0a1f3330d85f7c3374d75918f353` 的 Push Run `46360121483` 与 PR Run `46360127794` 中，Linux/Windows 均完成默认运行和 `--profile-memory` 运行。四个内存跟踪样本均为 38/38 通过、失败/错误/跳过为 0。Linux Python 堆峰值为 632,296 bytes，Windows 为 658,827 bytes（同一 Runner 镜像/执行批次中 Push 与 PR 结果一致）。
+
+启用内存跟踪后的进程总耗时高于默认运行，说明采样本身存在可见扰动；因此普通回归默认不启用。数值仅为该测试进程的 tracemalloc Python 堆峰值，不可解释为应用或系统 RSS。短测试下 Windows `process_cpu_seconds` 曾出现 0.0，反映计时粒度不足，不能解释为 CPU 消耗为零。
+
+截至本记录，Push/PR 的完整 Workflow 均仍等待 APK Build Job 完成；矩阵 Job 和资源采样步骤已成功，完整 Workflow 最终状态待补。
+
+## 12. 下一步
 
 1. 在用户本地 Windows/Linux 环境按统一报告命令执行，单独记录本地证据。
 2. 选择性运行 `--profile-memory`，评估测量开销及指标对定位问题的实际价值。
