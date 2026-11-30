@@ -1445,3 +1445,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 Java 交叉回归 `retiredDualRoleWorkersCannotRemoveRecoveredPathLeasesOrInstances`：同一路径 UNICAST 与 BROADCAST_INGRESS 一起退休、按新 PathVersion 恢复后，模拟旧 worker 延迟 finally，验证旧 Lease/Instance 均不能移除新一代对象，且两角色和 UNICAST 计数保持正确。
 - 测试提交：`02dac00a`；PathVersion 构造修正提交：`5eb75280`。本测试及其后续文档提交的最新 HEAD CI 尚待完成；在完整 CI 通过前不标记 T5 补测验收。
 
+### T5 Service Destroy 与排队中的 Listener 发布交叉补测
+
+- 在已通过的 `retiredDualRoleWorkersCannotRemoveRecoveredPathLeasesOrInstances` 之外，新增 `serviceDestroyRejectsPathListenerPublicationQueuedBehindServiceGate`。
+- 测试使用两个并发执行线程：先让 `closeService()` 持有 Service Write Gate 并暂停 teardown publication，再提交同一路径的 `withPathWrite()`（对应路径/Listener 发布边界）；确认该发布不能越过 Service Gate。释放 Destroy 后，排队的路径 mutation 必须返回 false，发布动作不执行。
+- 该用例专门验证 secondary Listener 在 Service Destroy 已取得关闭权后，不能通过排队的路径写操作复活；与既有“Destroy 排斥 dispatch”“关闭后拒绝 path mutation”“Destroy 前后 dispatch”测试形成交叉。
+- 本轮仍未发现新的生产代码缺陷；只增加并发回归，不修改生产逻辑。它验证的是 `LanDispatchGate` 的确定性锁语义，不等同于真实 Android Service/OEM 网络栈真机验证。
+- 测试提交：`fb81f7db`。当前文档更新后的最新 HEAD CI 尚待结束；通过前不验收本补测批次。
+
