@@ -132,3 +132,13 @@ GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结�
 - PR Artifact `app-diagnostic-and-slim-apks`：797,580 bytes，SHA-256 `736543574cede5fc3b6a2cfc8252f1856a309536bd5331306c34cbd412cbd3be`；Push Artifact 797,584 bytes，SHA-256 `8018b03d5165048c556d94c560b9ff0a8bd1c7b1fc2a694320228f7df153d880`。
 - 本批 Python 三节点专项未增加场景，仍为 57/57；T15 新增的是 Android SQLite/Robolectric 事务故障注入测试，不把它混算成 Python 专项测试数量。
 - CPU/内存指标没有新增设备级测量；APK/CI 成功不代表 Android 真机网络验收。
+
+
+## 15. T16 与 T1—T16 系统回归样本（2026-11-30）
+
+- T16 测试提交 `0bd146ef0f676effe059c1874840952ef06d462d` 对应 Push Run [46437440435](https://github.com/shua00/rebackmyphone3/actions/runs/46437440435)，8/8 Jobs 成功；Linux/Windows 三节点专项均 57/57，Android `testDebugUnitTest`、`assembleDebug`、APK 标记及上传成功。
+- 阶段文档提交 `3b557fcd04ae29377c2b832a1ee09c4cbcec6d95` 对应 Run [46443766460](https://github.com/shua00/rebackmyphone3/actions/runs/46443766460)，8/8 Jobs 成功；完整 Python 验证 606 项通过，Android Build 与 Artifact 上传成功。
+- 最新 Artifact `app-diagnostic-and-slim-apks`：797,823 bytes。
+- 606 项完整 Python 测试包含 LAN P2P、Rescue2 等独立测试集合；不得把 606 项全部计为 LAN P2P 三节点专项。LAN P2P 专项固定为 57 项。
+- T16 没有新增 Python 三节点场景；仅补充普通消息 ACK 有界发现窗口的 Android SQLite/Robolectric 测试。
+- 本次没有新增 Runner CPU/内存采样，也没有 Android 设备级 CPU、RSS、电量或网络字节遥测；这些指标继续标记为不可得。

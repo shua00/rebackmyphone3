@@ -574,3 +574,14 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - ACK 路径审查确认：普通 ACK 的新 target 只能在打开且未过期的 discovery window 中创建；fragment ACK 的临时 target 仅接受首轮片段 0..7、限制最多 64 个；后续 fragment ACK 不创建目标。
 - Push Run [46434952057](https://github.com/shua00/rebackmyphone3/actions/runs/46434952057) 与 PR Run [46434965796](https://github.com/shua00/rebackmyphone3/actions/runs/46434965796) 均 8/8 Job 成功；Android 单测与 APK 构建成功。
 - 本批只增加测试，无 Android 生产代码修改；不代表真机网络或跨进程故障验证。
+
+
+## T16 与 T1—T16 系统回归收敛（2026-11-30）
+
+- T16 普通 ACK 有界发现窗口准入测试：`ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline()`。覆盖 deadline=0 拒绝、开放窗口内正向加入 target、重复 ACK 幂等、deadline 不延长、过期窗口拒绝迟到 Peer。
+- 生产入口 `TrackingService.processAuthenticatedLanChatAck()` 在 Store 写入前验证 ingress context 与 ACK 来源；Store 层只允许开放且未过期的 discovery window 创建新 target。
+- T1—T16 针对性系统回归：Linux/Windows 三节点均 57/57；完整 Python 606 项通过；Android 单测、APK 构建和 Windows Socket Binding 均成功。完整 Python 606 项含独立 Rescue2 测试，不等于 LAN P2P 测试数。
+- CI：T16 Push Run `46437440435` 8/8；阶段文档提交 Run `46443766460` 8/8。最新 Artifact 797,823 bytes。
+- 没有新增生产缺陷、模型缺陷或测试缺陷；没有修改生产代码，也没有新增 Python 场景。
+- Secondary Worker stop 仍是 revoke → close socket → interrupt → compare-remove，Worker finally 异步收尾；当前自动化未证明 Gate/Owner/Instance/SQLite 生命周期违例。由于没有真实 Android/OEM 线程退出和 Socket 重绑证据，继续标记 INCONCLUSIVE，不擅自加 bounded join。
+- 本轮回归不覆盖真实 Android 广播方向、热点/VPN/双路由、OS 强杀/断电、TrackingService UDP 分片端到端、设备 CPU/RSS/耗电/真实网络流量；真机验收继续暂停。

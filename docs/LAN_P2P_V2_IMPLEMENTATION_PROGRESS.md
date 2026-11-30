@@ -2160,3 +2160,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批只增加一项必要 Android 持久化测试；未增加 Python 三节点场景，未修改 Android 生产代码；未发现新的 PRODUCTION_DEFECT、MODEL_DEFECT 或 TEST_DEFECT。
 - 提交：`0bd146ef0f676effe059c1874840952ef06d462d`；Push Run `46437440435` completed/success，8/8 Job 成功，包含 Linux/Windows 三节点、完整 Python、Windows Socket Binding、Rescue2 参考模型双平台及 Android Build。
 - 真机验收仍暂停；CI/Robolectric 不代表真实网络或设备级验收。
+
+
+## 2026-11-30：T1—T16 回归收敛与下一阶段交接
+
+- 当前分支：`feature/lan-p2p-v2-only`；阶段基线 HEAD：`3b557fcd04ae29377c2b832a1ee09c4cbcec6d95`。
+- T16 已完成；不再扩展无明确风险依据的测试场景。普通消息 ACK 的 deadline=0、开放窗口正向准入、重复 ACK 幂等、deadline 不延长、窗口过期拒绝均由一项 Android SQLite/Robolectric 测试覆盖。
+- T1—T16 针对性回归通过：Linux/Windows 三节点 57/57；完整 Python 606 项通过（含独立 Rescue2 参考模型，不等于 LAN P2P 测试数）；Android 单测与 APK 构建成功；Windows Socket Binding 成功。
+- 文档提交 Run `46443766460` 8/8 Jobs 成功；APK Artifact 797,823 bytes。
+- 缺陷台账当前登记：生产缺陷 2 项（均已修复并通过 SQLite/Robolectric 回归）、模型缺陷 3 项、测试缺陷 6 项、环境故障 1 项、未决观察 1 项。类别不得互相折算。
+- 未决观察 LAN-OBS-001：Secondary Worker 没有显式 bounded join。当前代码先撤销 Owner、关闭 Socket、interrupt Worker，finally 进行身份受限清理；Service Destroy 对主 ingress Worker 有 bounded join，但 Secondary stop 路径未见等价 join。自动化未证明资源/状态不变量被破坏；真实 Android/OEM Socket/线程收尾证据缺失，因此维持 INCONCLUSIVE，不在本阶段擅自修改生产代码。
+- 当前明确未验证：真实广播方向、热点/VPN/双路由设备矩阵、OS 强杀/断电、TrackingService UDP 分片端到端、设备 CPU/RSS/耗电和实际网络流量。
+- 本阶段不启动真机验收。后续优先维护缺陷修复证据与测试边界；只有出现可复现生产不变量违例才进入生产修复批次。

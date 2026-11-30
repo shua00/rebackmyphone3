@@ -2,7 +2,7 @@
 
 > 更新时间：2026-11-30  
 > 分支：feature/lan-p2p-v2-only  
-> 当前参考提交：0bd146ef0f676effe059c1874840952ef06d462d  
+> 当前参考提交：3b557fcd04ae29377c2b832a1ee09c4cbcec6d95  
 > 目的：明确 Python 三节点参考模型、Android 生产代码、Robolectric/SQLite 测试和真实设备验收之间的证据关系。不得把某一层的通过外推为其他层通过。
 
 ## 1. 分层原则
@@ -48,7 +48,7 @@
 | LanChatStoreFragmentSessionTest | 3 |
 | **合计（本次抽查文件）** | **130** |
 
-Python 三节点专项当前为 57 项（T14，Linux/Windows 均 57/57）；T1—T5 时记录的 572 项是当时完整 Python 回归集合的历史通过数，两者不可相加或混为一个覆盖率指标。
+Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 均 57/57）；最新完整 Python CI 共 606 项通过，其中包含独立 Rescue2 参考模型测试，不能把 606 全部计作 LAN P2P 测试。T1—T5 的 572 项是历史完整 Python 回归集合，不能与当前 606 项简单相加。
 
 ## 4. 明确未覆盖的关键边界
 
@@ -62,8 +62,8 @@ Python 三节点专项当前为 57 项（T14，Linux/Windows 均 57/57）；T1�
 ## 5. 下一步建议
 
 - 优先评估是否把 TrackingService 的分片接收协调逻辑抽成可测试的纯逻辑/Store 协调器，再对接真实 Socket 入口；不要为了测试而大规模重构 TrackingService。
-- 在任何生产代码修改前，先通过 T1—T13 场景找出可复现的不变量违例，再按 PRODUCTION_DEFECT / MODEL_DEFECT / TEST_DEFECT / ENVIRONMENT_FAILURE 分类。
-- 只有模型与 Android 生产适配测试均通过后，才申请真机验收；真机结论按设备、Android 版本、网络拓扑逐项记录。
+- T1—T16 当前回归基线已通过。后续生产代码修改必须先有可复现的不变量违例，再按 PRODUCTION_DEFECT / MODEL_DEFECT / TEST_DEFECT / ENVIRONMENT_FAILURE 分类；不为测试数量而增加场景。
+- 只有模型与 Android 生产适配测试均通过且用户明确授权后，才启动真机验收；真机结论按设备、Android 版本、网络拓扑逐项记录。当前仍暂停。
 
 
 ## 6. T11 多收件人分片状态对齐
@@ -118,3 +118,14 @@ Python 三节点专项当前为 57 项（T14，Linux/Windows 均 57/57）；T1�
 - Android 测试：`ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline()` 覆盖排队期拒绝、窗口内正向 admission、重复 ACK、target 唯一性、deadline 不延长及过期拒绝。
 - 本轮抽查 Android `LanChatStorePersistenceTest` 现为 30 项；本追踪矩阵抽查文件合计 130 项。此数字仅表示本文件列出的抽查集合，不等于完整 Android 测试总数。
 - 提交 `0bd146ef0f676effe059c1874840952ef06d462d`；Push Run `46437440435` 8/8 Job 成功。未修改生产代码，未增加 Python 三节点场景；CI/Robolectric 不代表真机验收。
+
+
+## 12. T1—T16 阶段回归基线（2026-11-30）
+
+- 当前代码/文档参考 HEAD：`3b557fcd04ae29377c2b832a1ee09c4cbcec6d95`；T16 测试实现提交：`0bd146ef0f676effe059c1874840952ef06d462d`。
+- T1—T16 针对性系统回归：Python 三节点 Linux 57/57、Windows 57/57；完整 Python 验证 606 项通过；Android `testDebugUnitTest` 与 `assembleDebug` 成功；Windows Socket Binding 成功。
+- 文档提交 CI Run [46443766460](https://github.com/shua00/rebackmyphone3/actions/runs/46443766460) 8/8 Jobs 成功；APK Artifact `app-diagnostic-and-slim-apks` 797,823 bytes。
+- 完整 Python 606 项包含多个独立项目验证（含 Rescue2 参考模型），不是 LAN P2P 专项测试数。LAN P2P 三节点专项仍为 57 项。
+- 选定 Android 测试文件抽查共 130 个 `@Test` 方法；不等于整个 Android 仓库测试总数。
+- 当前无新增生产缺陷；两项已确认生产缺陷均已修复并有 SQLite/Robolectric 回归证据。Secondary Worker bounded join 保留 INCONCLUSIVE。
+- 真机、OEM Socket、热点/VPN/双路由真实广播行为及设备 CPU/RSS/耗电/网络流量均未验证。
