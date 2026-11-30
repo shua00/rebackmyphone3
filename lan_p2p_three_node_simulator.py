@@ -93,7 +93,8 @@ class ThreeNodeLanSimulator:
         self.duplicate_acks: Set[Tuple[str, str]] = set()
         self.ack_delay_ms = 0
         # ACK packets already sent but not yet received are network state,
-        # independent from either endpoint's runtime object.
+        # independent from either endpoint's runtime object. ACK delivery must
+        # still pass the directed reverse-unicast ACL at arrival time.
         self.pending_acks: List[Tuple[int, str, str, str, str, str]] = []
         self.discovery_cost_ms = 1_200
         self.reuse_cost_ms = 80
@@ -319,6 +320,19 @@ class ThreeNodeLanSimulator:
                 remaining.append(packet)
                 continue
             sender = self.nodes[ack_target]
+            if not self._can_unicast(
+                    ack_source, ack_source_path_id,
+                    ack_target, ack_target_path_id):
+                self.events.append({
+                    "at": self.now_ms,
+                    "event": "ack.dropped_unicast_acl",
+                    "source": ack_source,
+                    "target": ack_target,
+                    "id": message_id,
+                    "source_path": ack_source_path_id,
+                    "target_path": ack_target_path_id,
+                })
+                continue
             if message_id in sender.acked:
                 self.events.append({"at": self.now_ms, "event": "ack.duplicate",
                                     "source": ack_source, "target": ack_target,
