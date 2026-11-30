@@ -1,0 +1,55 @@
+# Rescue2 RDS-1 参考模型首轮实现记录
+
+状态：首轮 vertical slice 已提交，等待跨平台 CI 证据  
+日期：2026-11-30  
+关联契约：[RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)  
+关联决策建议：[RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md)
+
+## 1. 本轮实现
+
+- 参考模型：`tools/rescue2_diagnostic_simulator.py`
+- JSONL fixtures：`tests/fixtures/rescue2_rds/rds1_initial.jsonl`
+- 单元测试：`tests/test_rescue2_diagnostic_simulator.py`
+- CI：`.github/workflows/build.yml` 新增独立 Linux/Windows 矩阵 Job。
+
+首轮覆盖两个确定性 vertical slice：
+1. 批次 Outbox：发送成功、markDelivered 前崩溃、重启后重发；接收端按 eventId 去重。预期两次 transport send、一个唯一 inbox event、最终 outbox 无 pending。
+2. Consent：任务注册、批准、在 expiresAt 边界读取；EXPIRED 是查询推导状态，持久化记录仍是原状态。
+
+Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟起点、事件序号连续性、atMs 单调性和事件类型；未知事件拒绝，不静默忽略。
+
+## 2. 当前模型边界
+
+本轮模型是单进程、单 Store 实例的确定性参考模型，不是完整 Android 状态机模拟器。它没有模拟：
+- 管理员签名、密钥信任、设备身份和网络 Transport；
+- SharedPreferences/SQLite 的真实并发和故障语义；
+- 多实例/多进程读改写竞态；
+- Adapter 原子 claim、lease 或目标状态（这些仍待决策）；
+- Probe worker 真实线程调度、interrupt 忽略、系统资源；
+- Android 真实历史数据库与应用生命周期。
+
+模型的 PROCESS_CRASH/PROCESS_RESTART 只验证已建模持久化状态和外部发送记录在模拟重启后保留；不是进程/磁盘故障注入的生产适配器测试。
+
+## 3. 归因规则
+
+- 当前模型已覆盖的已定义行为与生产组件不一致：先复核 fixture 和映射，再判断模型/测试/生产归因。
+- 推荐目标语义与当前实现不同：标记 `EXPECTED_GAP`，不得自动登记为 `PRODUCTION_DEFECT`。
+- 当前模型未覆盖的状态或组件：标记 `NOT_MODELED`，不做通过/失败推断。
+- 本轮固定 seed 字段已纳入 fixture schema；首批场景为确定性事件序列，暂未使用随机调度器。
+
+## 4. 测试与 CI 证据
+
+- 本地执行结果：尚未在当前提交记录中建立；以 Linux/Windows 独立 CI Job 的实际 Run 结果为准。
+- 新增 Job 名称：`Validate Rescue2 diagnostic reference model (ubuntu-latest/windows-latest)`。
+- CI 执行 `py_compile` 和统一报告入口 `tools/run_unittest_report.py`，只运行 RDS-1 专项测试集合。
+- CI 成功只证明参考模型/fixture 测试在对应 Runner 上通过，不证明 Android 生产组件、远程诊断 Transport、DPAPI 或真机行为。
+
+## 5. 下一批实施顺序
+
+1. 加入 Replay/Consent 双写失败窗口的当前行为模型场景，明确两阶段提交之间的故障点。
+2. 加入多 Store 实例并发的“风险模型”，但输出应标注当前 SharedPreferences 实现的非原子窗口，不模拟成事务。
+3. 加入 Probe timeout/ignore-interrupt 的抽象生命周期模型，明确调用返回与 worker 退出是两个独立事件；不声称 Python 模型能复现 JVM 线程中断。
+4. 加入 cancel/complete 顺序竞态和历史保存失败窗口。
+5. 完成这些场景后，再与 Java/Robolectric 共用 fixture 做 RDS-2 映射。
+
+本轮没有修改 Android 生产代码、Android 测试或旧版 `pull_logs_multi()`；没有建立网络 Transport；没有恢复远程诊断开发；没有启动真机验收。
