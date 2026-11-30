@@ -391,3 +391,32 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 新增 `discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`，与 `peerRecoveryCooldownDeadlineSurvivesStoreRestart` 配对覆盖两种重试账本。两者均验证 Store 重建、冷却期内再次耗尽、截止时间查询和到期后的新恢复轮次。
 - 生产修复提交：`ed2c01d7`（Peer 目标查询）、`3c618856`（发现阶段全局查询）；回归扩展提交：`619e94ba`、`c1562d7e`。代码提交 `c1562d7e` 对应 PR Run `46340182933` 已完整通过，含 APK Build、variant labeling 和 upload。
 
+
+
+## T5：Listener 生命周期、角色交接与 Service Destroy 竞态（2026-11-30）
+
+T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 Python 网络拓扑仿真器。原因是 Owner、Lease、Instance、Socket 和 Worker 的所有权/并发 admission 必须直接针对生产实现验证。
+
+### 已覆盖的确定性边界
+
+- 双角色路径退休与恢复：UN​​ICAST 与 BROADCAST_INGRESS 按各自角色维护资源；旧 Worker 延迟 finally 不能删除新 PathVersion 的 Lease/Instance。
+- Service Destroy 与排队路径发布：Destroy 持有 Service Write Gate 时，排队的 Path Write mutation 必须等待；Destroy 完成后 mutation 被拒绝，不得发布 Listener。
+- Owner 撤销与迟到 Attach：Owner 撤销后，Socket/Worker Thread attach 必须失败。
+- Secondary Listener 收尾：审计 revoke → close socket → interrupt worker → compare-and-remove 顺序；Worker finally 再次执行身份受限清理，Destroy 后不得安排 retry。
+- Primary/Secondary 双向交接：旧角色先撤销 Owner 并释放资源，再由新角色取得相同 UNICAST key；旧 Worker 延迟 finally 不得移除替代 Instance。
+- Service Destroy 抢占 Secondary → Primary promotion：Destroy 获胜时，排队 promotion 不得执行发布，Runtime/Registry 不得残留新 Instance/Lease。
+
+### 关键实现边界与观察项
+
+- 当前 Primary 与 Secondary 在 Runtime 中都使用 `UNICAST` role key；它们不是同一路径上的两个并行 Runtime role。Primary/Secondary 是服务调度角色，BROADCAST_INGRESS 才是独立的 Listener role。
+- Owner/Lease/Instance 的身份比较和 Gate admission 可通过确定性 Java 测试验证；这不模拟真实 Android Service 回调线程的全部调度顺序。
+- Secondary Worker stop 路径没有显式 bounded join。当前审计未发现其会越过关闭 Gate 复活 Owner、删除新 Instance 或在 Executor drain 前关闭 SQLite；但 Socket close/interrupt 后 Worker finally 仍是异步收尾。
+- 真机仍需观察阻塞 UDP receive 的退出时延、正在处理数据报时的线程收尾、Network 绑定变化、端口重绑以及 OEM 行为。
+
+### T5 验收证据
+
+- 最终交叉用例：`serviceDestroyWinsQueuedSecondaryToPrimaryHandoff`。
+- 测试异常处理修正：预先创建测试 Socket，将资源 attach/Runtime publish 保留在 Gate mutation 内；promotion 被拒绝后显式关闭测试 Socket。
+- 最新进度文档 HEAD 对应 CI Run `46348339155` 全绿：Python 572 tests、Windows Socket Binding、Android change detection、APK Build（`testDebugUnitTest` 与 `assembleDebug`）、APK variant labeling 和 upload。
+- 本批未修改生产代码；此前发现的 Outbox 恢复冷却截止查询缺陷已在 T4 独立修复并有生产 SQLite 回归，不属于 T5。
+
