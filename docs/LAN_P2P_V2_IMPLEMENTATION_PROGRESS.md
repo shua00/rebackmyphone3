@@ -1262,5 +1262,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 ### 代码提交与验收
 
 - 初始测试提交：`10a2066c`；断言修正：`1b160643`。
-- 修正后的最新 HEAD CI 尚待完成；需检查 Robolectric/Android 单元测试执行、APK 构建及制品上传。
-- CI 全绿前不宣布本批验收通过。
+- 修正提交及进度文档提交后的 HEAD：`159de33d06f97618daef5d3972c9a44b042740c1`。
+- CI Run `46327090119` 全部 jobs 成功：Python communication services、Windows Socket Binding、Android change detection、Android Build APK、APK variant labeling、APK upload 均通过。
+- 本批测试验收通过：证明单个目标达到重试上限不会阻塞同一消息的其他目标独立发送与 ACK；消息级状态在仍有可重试目标时保持 `pending`，仅当剩余未 ACK 目标均不可继续自动重试时聚合为 `retry_paused`。
+- 本批无生产代码或发送策略变更。文档验收记录提交后，仍需对最新文档 HEAD 再执行完整 CI。
