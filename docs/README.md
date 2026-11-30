@@ -1,0 +1,92 @@
+# 项目文档总索引
+
+> 本文件是仓库 `docs/` 的总目录。用于快速了解文档用途、适用范围、证据性质和推荐阅读顺序。
+>
+> **维护规则：** 新增、重命名、移动或废弃项目文档时，同一提交必须更新本索引。文档状态发生变化时也应同步更新，避免索引与实际工程状态脱节。
+>
+> **重要边界：** 文档存在不代表其中计划已经实施；设计批准不代表代码完成；CI 通过不代表真机验收通过。请以各文档标注的状态、提交和证据为准。
+
+## 1. 快速入口与推荐阅读顺序
+
+| 顺序 | 文档 | 作用 | 何时阅读 |
+|---:|---|---|---|
+| 1 | [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | 当前 LAN P2P V2 实施总路线、权威进度、阶段交接、决策与 CI 证据索引 | 接续开发、确认当前状态时优先阅读 |
+| 2 | [LAN_P2P_TODO.md](LAN_P2P_TODO.md) | 后续任务、优先级、遗留问题与验收门槛 | 安排下一批开发任务 |
+| 3 | [LAN_P2P_ACCEPTANCE_MATRIX.md](LAN_P2P_ACCEPTANCE_MATRIX.md) | 完整验收标准矩阵，约束最终验收不能遗漏或降级 | 修改功能、回归和验收前 |
+| 4 | [LAN_P2P_RELIABLE_DELIVERY_DESIGN.md](LAN_P2P_RELIABLE_DELIVERY_DESIGN.md) | LAN P2P V2 可靠消息投递架构与协议实施基线 | 理解核心通信设计 |
+| 5 | [LAN_P2P_ARCHITECTURE_DECISIONS.md](LAN_P2P_ARCHITECTURE_DECISIONS.md) | LAN P2P 方案对照、边界与关键架构决策 | 需要理解决策由来时 |
+| 6 | [AUTOMATED_SIMULATION_TESTING_GUIDE.md](AUTOMATED_SIMULATION_TESTING_GUIDE.md) | 项目级仿真测试规范、三层验证体系和 CI 纪律 | 开发/维护自动化测试 |
+| 7 | [AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md](AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md) | T1—T5 仿真试点复盘、重要问答、归因方法、资源统计和跨环境部署实践 | 复用仿真经验、建设工程资产 |
+| 8 | [LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md](LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md) | T1—T5 后的真实设备验收步骤和证据要求 | **仅在明确授权启动真机验收后**使用 |
+
+## 2. 项目级架构与跨模块规范
+
+| 文档 | 作用与边界 |
+|---|---|
+| [PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md](PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md) | 项目级低资源、事件驱动、可靠通信设计原则；适用于 Android、Python 服务、LAN P2P、Rescue2/Server2 及后续模块。属于架构原则，不是实现完成声明。 |
+| [UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md](UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md) | 统一网络感知、自适应路由、路径验证与失效恢复的项目级架构目标；按阶段实施。 |
+| [FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md](FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md) | 文件传输双模式、远程策略、授权和恢复边界的项目级产品/架构契约；覆盖 Android、Rescue2、Server2。 |
+
+## 3. LAN P2P V2 架构与实现设计
+
+| 文档 | 作用与边界 |
+|---|---|
+| [LAN_P2P_RELIABLE_DELIVERY_DESIGN.md](LAN_P2P_RELIABLE_DELIVERY_DESIGN.md) | LAN P2P V2 可靠消息投递设计基线，描述目标、非目标、协议与可靠性机制。 |
+| [LAN_P2P_ARCHITECTURE_DECISIONS.md](LAN_P2P_ARCHITECTURE_DECISIONS.md) | 记录 LAN P2P 技术方案对比、选择理由和边界，便于理解架构决策。 |
+| [LAN_P2P_V2_PERFORMANCE_AND_ADAPTER_POLICY.md](LAN_P2P_V2_PERFORMANCE_AND_ADAPTER_POLICY.md) | 多网络路径、STA/AP 适配和性能成本约束；强调复杂拓扑能力不能损害普通单路径场景。 |
+| [LAN_P2P_AP_DUAL_LISTENER_DESIGN.md](LAN_P2P_AP_DUAL_LISTENER_DESIGN.md) | OEM AP/local-interface 候选路径下双 Listener 接入设计，明确单播与广播入口职责边界。 |
+| [LAN_P2P_EVENT_DRIVEN_RECOVERY_TEST_BASELINE.md](LAN_P2P_EVENT_DRIVEN_RECOVERY_TEST_BASELINE.md) | 事件驱动恢复的测试基线与观测设计；阅读时注意文档内标注的审计快照和未执行事项。 |
+| [LAN_P2P_V2_CONTINUITY_AUDIT.md](LAN_P2P_V2_CONTINUITY_AUDIT.md) | 特定提交范围内的 V2 接续一致性审计报告；属于有明确快照边界的历史审计证据，不等同于当前 HEAD 全量审计。 |
+| [LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md](LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md) | 多 Listener 运行时审计，记录 Listener 接入、Ingress/ACK/业务分发等实现事实与审计边界。 |
+| [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | 当前实施状态、阶段结果、问题记录、提交/CI 证据及跨对话接续的首要入口。 |
+| [LAN_P2P_TODO.md](LAN_P2P_TODO.md) | 未完成事项、后续优先级与验收门槛；任务状态应随实施更新。 |
+
+## 4. 测试、仿真与验收
+
+| 文档 | 作用与边界 |
+|---|---|
+| [AUTOMATED_SIMULATION_TESTING_GUIDE.md](AUTOMATED_SIMULATION_TESTING_GUIDE.md) | 仿真测试定位、模型质量、生产代码测试映射、三层验证、CI 纪律和推广原则。 |
+| [AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md](AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md) | LAN P2P T1—T5 仿真试点复盘；沉淀模型/生产/真机边界、缺陷归因、资源测量、跨平台部署和复用经验。 |
+| [LAN_P2P_THREE_NODE_SIMULATION.md](LAN_P2P_THREE_NODE_SIMULATION.md) | 三节点确定性仿真的场景模型、运行入口、覆盖范围和已知限制；对应仓库根目录仿真器及测试文件。 |
+| [LAN_P2P_ACCEPTANCE_MATRIX.md](LAN_P2P_ACCEPTANCE_MATRIX.md) | 项目完整验收矩阵，定义必须保留的验收项目和证据门槛。 |
+| [LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md](LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md) | 真机验收计划，描述设备、网络拓扑、步骤、观测与记录要求；当前计划文档不代表真机测试已经执行。 |
+
+### 4.1 可复用工程资产模板
+
+| 文档 | 作用 |
+|---|---|
+| [engineering-assets/DEFECT_LEDGER_TEMPLATE.md](engineering-assets/DEFECT_LEDGER_TEMPLATE.md) | 缺陷分类、根因、修复、生产回归、CI/真机证据及关闭审查的统一台账模板。 |
+| [engineering-assets/SIMULATION_RESOURCE_METRICS_TEMPLATE.md](engineering-assets/SIMULATION_RESOURCE_METRICS_TEMPLATE.md) | 仿真分阶段耗时、CI 排队、CPU/内存、测试吞吐和跨环境成本的统一采集模板。 |
+
+## 5. 参考研究与逆向分析
+
+| 文档 | 作用与证据边界 |
+|---|---|
+| [IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md](IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md) | Android IPMsg APK 静态逆向分析及对 V2 的借鉴结论；应区分静态分析事实与尚未完成的动态验证。 |
+| [IPMSG_ANDROID_REFERENCE_ANALYSIS_ZH.md](IPMSG_ANDROID_REFERENCE_ANALYSIS_ZH.md) | IPMsg/Android 局域网通信机制参考研究及 V2 适配结论，说明借鉴范围和不照搬的边界。 |
+| [IPMSG_CLONE_1.1.11_REFERENCE_ANALYSIS.md](IPMSG_CLONE_1.1.11_REFERENCE_ANALYSIS.md) | IPMessenger Clone 1.1.11 APK 静态参考分析；不是运行时抓包或真机行为验证报告。 |
+
+## 6. 运行日志、诊断与历史成果
+
+| 文档 | 作用与边界 |
+|---|---|
+| [GENERAL_RUNTIME_LOG_REVIEW_TODO.md](GENERAL_RUNTIME_LOG_REVIEW_TODO.md) | 非 P2P 运行日志观察、分析和后续 TODO；登记问题不代表已经实施或验证修复，日志对应旧构建时不得直接推断当前版本。 |
+| [RESCUE2_DIAGNOSTICS_ARCHIVE.md](RESCUE2_DIAGNOSTICS_ARCHIVE.md) | Rescue2 诊断阶段成果封存记录，保留历史结论、快照和后续 TODO；封存不代表功能完成或代码已从主线移除。 |
+| [main-activity-flow.md](main-activity-flow.md) | MainActivity 首装引导流程、状态字段和防死循环机制说明，帮助理解对应 Android 页面流程。 |
+
+## 7. 文档类型与使用规则
+
+- **规范/契约**：约束后续实现与验收，例如项目级架构原则、可靠投递设计、文件传输策略、仿真测试指南。
+- **实施进度/任务**：描述当前进展和下一步，例如实施进度文档与 TODO。发生状态变化时应及时更新。
+- **审计/复盘**：只对注明的提交快照、时间范围和证据负责；不能自动代表当前代码状态。
+- **计划**：描述拟执行步骤，不代表已经执行；真机验收计划尤其如此。
+- **参考研究/归档**：保留外部参考分析或阶段成果，使用时应遵守文档自身的证据边界。
+- **模板/工程资产**：提供可复用记录格式；模板存在不代表历史数据已经补齐。
+
+## 8. 维护要求
+
+1. 新增文档必须登记：相对路径、用途、适用模块、文档类型、当前状态/证据边界。
+2. 修改文档标题、路径或职责时，必须同步更新本索引中的名称和描述。
+3. 若两份文档出现冲突，优先检查各自的日期、适用范围、基线 commit 和规范层级；不要只按文件新旧判断。
+4. 当前实施状态以 [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) 为接续入口；具体设计仍以对应专题设计/契约为准。
+5. 本索引按当前分支 `feature/lan-p2p-v2-only` 的 `docs/` 文件清单建立。后续目录结构变化必须同步维护。
