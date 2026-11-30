@@ -264,3 +264,12 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 反向 ACL 恢复后，发送端使用相同 message_id 补发；接收端按持久化账本去重，再次发出 ACK，最终清理 Outbox。
 - 自定义拓扑若预期 ACK 成功，必须显式配置反向单播 ACL。三机参考拓扑原本就是双向 ACL，因此既有多数 ACK 生命周期用例无需改变；方向性 ACL 用例则明确断言单向数据 dispatch 成功但 ACK 返回失败。
 - 新增回归覆盖：反向 ACL 从未开放、ACK 在途期间撤销、恢复后同 ID 幂等补发。ACK 的可达性按到达时网络状态判断；这是一项确定性仿真规则，不等同于真实 UDP 网络中间设备的精确过滤时序。
+
+
+## T3 组合补测：STA/AP 并行消息、选择性 ACK 丢失与局部恢复
+
+- 新增 `test_sta_ap_parallel_delivery_isolates_retired_ack_and_recovers_idempotently`，让 Note8 经 ZTE STA 路径发送、R4X 经 ZTE AP 路径发送，两条路径同时连接同一个 ZTE Peer，但具有不同广播域和精确 Path Identity。
+- 两条消息分别安排不同 ACK 到期时间；退休 ZTE AP 路径只丢弃 AP 路径上的在途 ACK，STA ACK 仍按期到达并清理 Note8 Outbox。
+- 推进至旧 AP ACK 到期时间，确认旧包不会复活，R4X Outbox 保留未确认消息。
+- 仅恢复 AP Path Identity 后，以相同 message_id 补发；ZTE 接收端识别重复消息，不重复持久化，ACK 到达后 R4X Outbox 清理。
+- 该用例将 STA/AP 路径隔离、ACK 到期排序、路径退休、选择性丢包、局部恢复和接收端幂等放入同一确定性时间线；不代表真实 Android 双接口并发或真实 UDP 切网行为已获验证。
