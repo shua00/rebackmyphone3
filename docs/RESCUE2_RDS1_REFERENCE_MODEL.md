@@ -1,6 +1,6 @@
-# Rescue2 RDS-1 参考模型首轮实现记录
+# Rescue2 RDS-1 参考模型与仿真试点实施记录
 
-状态：RDS-1 持续扩展中；C01/C03/C04/C05 已有 CI 成功证据；C07 Inbox 故障测试与 C10 报告保存/完成失败测试已提交，当前 CI 验收中  
+状态：首轮场景建设已收敛；C01—C13 场景记录、Python 参考模型与 Android Robolectric/SQLite 适配器测试已形成；C02 代码级缺陷已修复并通过自动化 CI。当前停止无边界扩展，转入试点总结、缺陷台账核对与多轮回归  
 日期：2026-11-30  
 关联契约：[RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)  
 关联决策建议：[RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md)
@@ -44,15 +44,17 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - CI 执行 `py_compile` 和统一报告入口 `tools/run_unittest_report.py`，只运行 RDS-1 专项测试集合。
 - CI 成功只证明参考模型/fixture 测试在对应 Runner 上通过，不证明 Android 生产组件、远程诊断 Transport、DPAPI 或真机行为。
 
-## 5. 下一批实施顺序
+## 5. 试点阶段收敛与当前工作顺序
 
-1. 加入 Replay/Consent 双写失败窗口的当前行为模型场景，明确两阶段提交之间的故障点。
-2. 加入多 Store 实例并发的“风险模型”，但输出应标注当前 SharedPreferences 实现的非原子窗口，不模拟成事务。
-3. 加入 Probe timeout/ignore-interrupt 的抽象生命周期模型，明确调用返回与 worker 退出是两个独立事件；不声称 Python 模型能复现 JVM 线程中断。
-4. 加入 cancel/complete 顺序竞态和历史保存失败窗口。
-5. 完成这些场景后，再与 Java/Robolectric 共用 fixture 做 RDS-2 映射。
+原始首轮计划中的 Replay/Consent、Store 并发、Probe worker、取消/完成、历史保存等场景，已在后续章节与 C01—C13 记录中逐步实现或映射到 Android Robolectric/SQLite 适配器测试。该计划保留为历史记录，不再作为当前待办。
 
-本轮没有修改 Android 生产代码、Android 测试或旧版 `pull_logs_multi()`；没有建立网络 Transport；没有恢复远程诊断开发；没有启动真机验收。
+当前工作顺序：
+1. 完成 C01—C13 场景与生产缺陷台账的逐项证据核对，区分 `PRODUCTION_DEFECT`、`TEST_DEFECT`、`MODEL_DEFECT`、`ENVIRONMENT_FAILURE`、`EXPECTED_GAP` 与 `NOT_MODELED`。
+2. 对本轮发现且决定修复的生产缺陷做集中修复审查，执行完整 Android/Python/跨平台回归；不为追求覆盖数字而继续扩建模型。
+3. 形成试点总结、复用指南和未验证风险清单。
+4. 完成后继续封存远程诊断；恢复 Transport 或真机验收必须另行取得明确授权。
+
+远程 Transport 未接通；未恢复远程诊断开发；真机验收未启动；旧版 `pull_logs_multi()` 未修改。
 
 
 ## 6. 首轮 CI 结果与导入路径修正

@@ -1,6 +1,6 @@
 # Rescue2 诊断任务仿真契约（RDS-0）
 
-状态：RDS-0 契约基线草案，供 RDS-1 参考模型和 RDS-2 生产映射使用  
+状态：RDS 仿真契约基线；当前生产实现状态与历史差异见第 11 节  
 日期：2026-11-30  
 适用分支：`feature/lan-p2p-v2-only`  
 源码核对基线：`2bf4ac58c17e3f75c0b3443e82910b46eb0c45d5`  
@@ -212,7 +212,8 @@ LocalStore 使用 eventId 全局主键（不是 batchId + eventId 复合键）�
 | RDS-C09 | outbox/inbox/history/consent/replay 达到上限及上限+1 | 接受/拒绝、清理顺序、保留项 | 不得静默丢弃 pending outbound |
 | RDS-C10 | 保存报告成功、markCompleted 失败 | 历史记录、Consent 状态、调用异常 | 两步不是事务 |
 | RDS-C11 | 进程重启后重放同一 task/event | Replay/Inbox 持久化去重结果 | Store 持久化适配器测试 |
-| RDS-C12 | SQLite 清理时钟边界与逻辑时钟偏移 | cutoff-1/精确 cutoff/cutoff+1 的实际删除结果；pending Outbox 是否保留 | 生产 Store 使用墙钟；注入时钟验证 SQLite 适配器，不等同于 Executor 单调时钟或全链路逻辑时钟 |\n| RDS-C13 | 接收端已接受 eventId，但发送端 markDelivered 检查点失败；Coordinator/SQLite Store 重建后重投 | 同 eventId 重投结果、Inbox 唯一行数、Outbox 最终状态 | MemoryStore 故障注入与 SQLite Outbox 重开分别覆盖；不等同于双端 SQLite + OS 强杀端到端崩溃测试 |
+| RDS-C12 | SQLite 清理时钟边界与逻辑时钟偏移 | cutoff-1/精确 cutoff/cutoff+1 的实际删除结果；pending Outbox 是否保留 | 生产 Store 使用墙钟；注入时钟验证 SQLite 适配器，不等同于 Executor 单调时钟或全链路逻辑时钟 |
+| RDS-C13 | 接收端已接受 eventId，但发送端 markDelivered 检查点失败；Coordinator/SQLite Store 重建后重投 | 同 eventId 重投结果、Inbox 唯一行数、Outbox 最终状态 | MemoryStore 故障注入与 SQLite Outbox 重开分别覆盖；不等同于双端 SQLite + OS 强杀端到端崩溃测试 |
 
 ### C12 适配器验证范围
 
@@ -286,7 +287,7 @@ RDS-1 采用 UTF-8 JSON Lines。每行是独立 scenario，字段固定如下：
 本文件为 RDS-0 契约基线草案。当前没有修改 Android/Python 生产逻辑、测试或 CI workflow；没有创建远程 Transport；没有恢复远程诊断开发；没有执行真机验收。
 
 
-## 10. 2026-11-30 当前生产语义与仿真证据更新
+## 11. 2026-11-30 当前生产语义与仿真证据更新
 
 本契约前文的“当前实现”描述包含 RDS-1 试点启动时的历史快照。后续实现已改变部分语义，阅读时必须以本节和对应实现/测试为准：
 
