@@ -22,6 +22,7 @@ EVENT_TYPES = frozenset({
     "PROBE_WORKER_EXIT", "EXECUTOR_RETURN",
     "REPLAY_INSTANCE_READ", "REPLAY_INSTANCE_COMMIT",
     "CONSENT_INSTANCE_READ", "CONSENT_INSTANCE_COMMIT",
+    "CONSENT_TRANSITION_READ", "CONSENT_TRANSITION_COMMIT",
     "PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT",
 })
 
@@ -176,6 +177,38 @@ class Rescue2DiagnosticReferenceModel:
                 self.replay[read["nonceKey"]] = read["expiry"]
                 self.store_results[instance] = "ACCEPTED"
                 outcome = "REPLAY_INSTANCE_ACCEPTED"
+        elif kind == "CONSENT_TRANSITION_READ":
+            instance, task_id = event.get("instance"), event.get("taskId")
+            expected, target = event.get("expectedState"), event.get("targetState")
+            if not isinstance(instance, str) or not instance or not isinstance(task_id, str):
+                raise ValueError("CONSENT_TRANSITION_READ requires instance and taskId")
+            if expected not in ("PENDING", "APPROVED") or target not in ("CANCELLED", "COMPLETED"):
+                raise ValueError("CONSENT_TRANSITION_READ requires supported state transition")
+            current = self.state(task_id)
+            self.store_reads[instance] = {
+                "kind": "CONSENT_TRANSITION", "taskId": task_id,
+                "expected": expected, "target": target,
+                "allowed": current == expected,
+            }
+            outcome = "TRANSITION_READ_EXPECTED" if current == expected else "TRANSITION_READ_REJECTED"
+        elif kind == "CONSENT_TRANSITION_COMMIT":
+            instance = event.get("instance")
+            read = self.store_reads.get(instance)
+            if read is None or read["kind"] != "CONSENT_TRANSITION":
+                outcome = "STORE_COMMIT_WITHOUT_READ"
+            elif not read["allowed"]:
+                self.store_results[instance] = "REJECTED"
+                outcome = "TRANSITION_COMMIT_REJECTED"
+            else:
+                # Model the production read-then-write transition across independent instance locks.
+                row = self.consent.get(read["taskId"])
+                if row is None:
+                    self.store_results[instance] = "REJECTED"
+                    outcome = "TRANSITION_COMMIT_MISSING_ROW"
+                else:
+                    row["state"] = read["target"]
+                    self.store_results[instance] = "ACCEPTED"
+                    outcome = "TRANSITION_COMMITTED_" + read["target"]
         elif kind == "CONSENT_INSTANCE_READ":
             instance, task_id, expiry = event.get("instance"), event.get("taskId"), event.get("expiresAtMs")
             if not isinstance(instance, str) or not instance or not isinstance(task_id, str) or not isinstance(expiry, int):
