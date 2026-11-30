@@ -638,3 +638,50 @@ Oracle 应尽可能从协议契约、产品要求和不变量推导，而不是�
 
 - 不扩张 R-02 的数据库结构。
 - 下一项转向 R-05：评估 fragment ingress 到最终 ACK 的最小生产协调边界，先做测试覆盖差距审计，不立即重构 TrackingService。
+
+---
+
+## 22. R-05 分片接收链生产协调层覆盖审计（2026-12-01）
+
+### 22.1 已确认的生产流程
+
+本轮只读审计当前 `TrackingService.java`（Blob SHA `663789cf3691a68a03d8c5694a87cf12305eca8b`）与 `LanChatStore.java`，没有修改代码。
+
+- UDP ingress 在 `handleLanRealtimePacket()` 解析 `chat.fragment`，做基本字段校验和 ingress context 检查后，将工作提交到既有 `lanChatIoExecutor`。
+- `processAuthenticatedLanChatFragment()` 首先调用 `storeIncomingFragment()`；只有 stored/duplicate/complete 结果继续处理，rejected 不发送 fragment ACK。
+- 分片持久化成功后尝试发送 fragment ACK；fragment ACK 只代表该片段已进入接收缓存，不代表完整消息已送达。
+- 随后读取 SQLite 中的 session；数量不完整则等待后续片段。数量齐全时逐项校验 receiver scope、sender、message ID、fragment count、total bytes、创建时间和 SHA-256，再调用 `LanP2pFragments.assemble()`。
+- 整体重组成功后调用 `persistIncomingLanChat()` 写入 durable Inbox。只有 Inbox commit 成功才清理 partial session 并尝试发送最终 `chat.ack`。
+- fragment ACK 与最终 chat ACK 是两个不同的确认边界；最终 ACK 发送函数还会再次验证 Dispatch Context。
+
+### 22.2 已有测试覆盖及其边界
+
+| 测试资产 | 已覆盖内容 | 没有证明的内容 |
+|---|---|---|
+| `LanP2pFragmentsTest` | UTF-8 分片/乱序重组、长度边界、缺片/重复/不一致、摘要和编码错误 | TrackingService 如何调用算法、何时 ACK |
+| `LanChatStoreFragmentSessionTest` | SQLite partial session、Store 关闭重开、读取和测试手动重组、重复片、冲突元数据、上限和 TTL | 生产接收协调方法是否按正确顺序串接 Store、Inbox 和 ACK |
+| `LanChatStorePersistenceTest` | 发送端逐目标 fragment ACK bitmap、幂等和持久化约束 | 接收端 fragment ACK 与最终 ACK 的真实协调顺序 |
+| Path Registry / Lease 测试 | 当前 Listener/Path/Generation 隔离 | fragment 接收流程跨各阶段失效时的完整行为 |
+
+因此，准确结论不是“分片没有测试”，而是：分片算法、SQLite 存储、发送端 ACK ledger 均有分段证据；**生产接收协调层缺少直接集成测试**。不能把分段测试相加后宣称完整接收链已经验证。
+
+### 22.3 本轮风险判断
+
+没有发现足以确认的生产缺陷。需要重点保护的边界是：
+
+1. Fragment cache commit 成功但 fragment ACK 发送失败，发送端重传时应幂等处理。
+2. 最后一片持久化后、Inbox commit 前中断，重启后完成探测应能再次触发重组。
+3. Inbox commit 失败时必须 withholding final chat.ack，并保留 partial cache。
+4. Inbox commit 成功但 final ACK 丢失时，重复片/完成探测应再次确认 durable Inbox，不产生重复消息。
+5. Ingress Path/Lease 在处理过程中失效时，不得从旧 Socket 发送 ACK；已持久化数据不能被错误删除。
+6. 并发重复分片不能导致重复 Inbox 或 receive key 永久占用。
+
+### 22.4 下一批最小实现方案
+
+- 只抽取生产接收协调顺序，不抽取 DatagramSocket、Network、Executor 或 Path/Lease 所有权。
+- TrackingService 继续负责 ingress、线程/队列、Dispatch Context 检查和真实 ACK 发送。
+- 新增一个很薄的 package-private 协调 seam，让生产方法与 Robolectric 测试共同调用同一段“持久化片段—加载—重组—Inbox commit—清理—最终 ACK”协调逻辑。
+- 测试使用真实 SQLite `LanChatStore`，ACK 和 Inbox 提交用可控回调注入；不引入新线程、定时轮询或 Python 场景。
+- 先覆盖正常乱序、重复片、fragment ACK 失败、Inbox 失败、final ACK 丢失后探测、stale ingress 和 Store 重开恢复；若 seam 设计不能忠实保留现有生产顺序，则停止抽取，改用更窄的测试入口。
+
+本轮交付是测试差距审计与实施边界，不是生产接收链修复或通过声明。
