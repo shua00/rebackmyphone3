@@ -411,6 +411,45 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void peerRecoveryCooldownDeadlineSurvivesStoreRestart() {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-cooldown-peer", new InetSocketAddress("192.0.2.121", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "peer-recovery-cooldown-restart", "desktop-peer", "cooldown body", 1234L, routes));
+
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("UPDATE lan_outbox_targets SET attempt_count=?,last_recovery_at_ms=0 " +
+                        "WHERE message_id=? AND peer_id=?",
+                new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                        "peer-recovery-cooldown-restart", "android-cooldown-peer"});
+        db.execSQL("UPDATE lan_outbox SET state='retry_paused' WHERE message_id=?",
+                new Object[]{"peer-recovery-cooldown-restart"});
+
+        assertTrue(store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-cooldown-peer", 120_000L) >= 1);
+        assertEquals(180_000L, store.nextPeerRecoveryEventEligibleAtMs(
+                "android-cooldown-peer", 150_000L));
+        assertEquals(180_000L, store.nextRecoveryEventEligibleAtMs(150_000L));
+
+        store.closeStore();
+        store = new LanChatStore(context);
+
+        // The cooldown is durable: recreating the Store must not turn a scheduler
+        // wakeup into an immediate second recovery epoch.
+        assertEquals(180_000L, store.nextPeerRecoveryEventEligibleAtMs(
+                "android-cooldown-peer", 179_999L));
+        assertEquals(0, store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-cooldown-peer", 179_999L));
+        assertEquals(1, store.loadTargets("peer-recovery-cooldown-restart").get(0).attemptCount);
+
+        assertTrue(store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                "android-cooldown-peer", 180_000L) >= 1);
+        assertEquals(Long.MAX_VALUE, store.nextPeerRecoveryEventEligibleAtMs(
+                "android-cooldown-peer", 180_000L));
+        assertEquals(0, store.loadTargets("peer-recovery-cooldown-restart").get(0).attemptCount);
+    }
+
+    @Test
     public void inboxCommitAndDisplayMarkerSurviveCloseAndReopen() {
         assertTrue(store.storeIncoming(
                 "android-main", "desktop-peer", "android-inbox-restart",
