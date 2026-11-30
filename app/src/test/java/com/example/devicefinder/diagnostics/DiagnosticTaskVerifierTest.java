@@ -79,7 +79,7 @@ public class DiagnosticTaskVerifierTest {
                 Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
                 1800000000000L, 1800000600000L, "BBBBBBBBBBBBBBBBBBBBBB");
         String json = task.toJson();
-        byte[] domain = "rebackmyphone3/rescue2-admin-task/v1\\0".getBytes(StandardCharsets.UTF_8);
+        byte[] domain = "rebackmyphone3/rescue2-admin-task/v1\0".getBytes(StandardCharsets.UTF_8);
         Signature signer = Signature.getInstance("SHA256withECDSA");
         signer.initSign(pair.getPrivate());
         signer.update(domain);
