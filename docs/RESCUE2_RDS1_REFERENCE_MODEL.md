@@ -1,6 +1,6 @@
 # Rescue2 RDS-1 参考模型首轮实现记录
 
-状态：RDS-1 持续扩展中；C01、C03、C04、C05 的模型/测试已有 CI 成功证据；C10 模型与 SQLite/Robolectric 测试已提交，当前 CI 验收中  
+状态：RDS-1 持续扩展中；C01/C03/C04/C05 已有 CI 成功证据；C07 Inbox 故障测试与 C10 报告保存/完成失败测试已提交，当前 CI 验收中  
 日期：2026-11-30  
 关联契约：[RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)  
 关联决策建议：[RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md)
@@ -179,7 +179,7 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 测试断言任务 A 最终 COMPLETED、任务 B 最终 CANCELLED，并验证两个顺序中两次调用都可能报告成功。
 - 该模型只针对跨实例无共享锁的当前读改写结构；同一个 Store 实例的方法级 `synchronized` 会串行化调用。它不是 Android 运行时竞态复现，不意味着推荐语义已获批准。
 - C05 当前仅有 Python 参考模型与 fixture 测试；Android/Robolectric 适配器并发验证尚未实施。生产修复需先确定线性化点及单实例/多实例支持范围。
-## 12. RDS-C10 接收端 Inbox 持久化失败与重复投递
+## 12. RDS-C07 接收端 Inbox 持久化失败与重复投递
 
 ### 12.1 生产实现核查
 
@@ -191,9 +191,9 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 ### 12.2 C10 模型与生产适配器测试
 
 - 新增事件 `RECEIVE_EVENT`，明确区分接收尝试、inbox 持久化失败、首次成功持久化与已持久化 eventId 的重复投递。
-- Fixture：`RDS-C10-receiver-inbox-persistence-failure-retry-deduplicates`。同一 eventId 的三次接收依次为：存储失败（无 inbox row、不可暴露）、重试成功（持久化并接受）、再次投递（识别重复）；唯一 inbox 记录数最终为 1。
+- Fixture：`RDS-C07-inbox-persistence-failure-retry-deduplicates`。同一 eventId 的三次接收依次为：存储失败（无 inbox row、不可暴露）、重试成功（持久化并接受）、再次投递（识别重复）；唯一 inbox 记录数最终为 1。
 - 新增 Python 测试断言失败、成功、重复三种结果和最终唯一记录数。
-- 新增 Robolectric/SQLite 适配器测试 `inboxInsertFailureRollsBackAndRetryIsDeduplicated()`：用 SQLite BEFORE INSERT trigger 注入 `RAISE(ABORT)`，断言异常向上传递、失败事务没有 inbox row；移除 trigger 后同一 envelope 重试成功，再次提交返回 false，最终只查询到一条 inbox row。测试所在提交 `032192ef487b5cc14acaaf94b3bd61003f2d3138` 的 Push Run [46369984937](https://github.com/shua00/rebackmyphone3/actions/runs/46369984937) 与 PR Run [46369991278](https://github.com/shua00/rebackmyphone3/actions/runs/46369991278) 均最终 `completed/success`，Android Build 与 Python/跨平台专项均成功。
+- 新增 Robolectric/SQLite 适配器测试 `inboxInsertFailureRollsBackAndRetryIsDeduplicated()`：用 SQLite BEFORE INSERT trigger 注入 `RAISE(ABORT)`，断言异常向上传递、失败事务没有 inbox row；移除 trigger 后同一 envelope 重试成功，再次提交返回 false，最终只查询到一条 inbox row。该测试所在提交 `032192ef487b5cc14acaaf94b3bd61003f2d3138` 的 Push Run [46369984937](https://github.com/shua00/rebackmyphone3/actions/runs/46369984937) 与 PR Run [46369991278](https://github.com/shua00/rebackmyphone3/actions/runs/46369991278) 均最终 `completed/success`，Android Build 与 Python/跨平台专项均成功。
 
 ### 12.3 证据边界与后续风险
 
@@ -201,3 +201,22 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 若数据库事务已经提交但调用方在收到成功结果前崩溃，重投应由 eventId 主键识别为 DUPLICATE；这是 SQLite 持久化与接收去重设计的预期恢复路径，仍需独立 crash-window 适配器测试时再补。
 - 当前 Transport 仍是接口注入点，没有真实网络实现；C10 不代表远程诊断回传链路已接通。
 - 本轮未修改 Android 生产代码、旧版 `pull_logs_multi()` 或远程诊断封存状态；未启动真机验收。
+## 13. RDS-C10 报告保存成功、markCompleted 失败
+
+### 13.1 生产实现核查
+
+- `DiagnosticTaskRunAdapter.execute()` 的顺序为：检查信任与 APPROVED → 执行 Probe → `DiagnosticRunRecorder.executeAndRecord()` 持久化报告 → `consentStore.markCompleted()`。
+- `DiagnosticRunHistoryStore.save()` 使用独立 SQLite 事务保存报告；Consent 状态由独立 SharedPreferences 管理，两者不是同一事务。
+- 若 `markCompleted()` 返回 false，Adapter 抛出 `IllegalStateException("Diagnostic report saved but consent state could not be completed")`；已保存的历史报告不会自动回滚。
+
+### 13.2 C10 模型与 Robolectric 验证
+
+- Fixture：`RDS-C10-report-saved-mark-completed-fails`。任务先 APPROVED，Probe 执行期间状态被取消；Probe 仍完成并保存报告，随后 markCompleted 因当前状态已是 CANCELLED 而失败。
+- Python 模型测试断言历史记录数为 1、最终 Consent 状态为 CANCELLED、完成转换结果为 `COMPLETION_REJECTED`。
+- 为测试注入自定义只读 Probe，新增包内测试 seam `executeWithProbes()`；公开生产入口仍固定使用 `DiagnosticProbeCatalog.localReadOnlyTests(context)`，没有改变正常生产 Probe 目录或执行顺序。
+- Robolectric 测试 `reportRemainsSavedWhenMarkCompletedFailsAfterConsentChangesDuringProbe()` 在 Probe 内确定性取消 Consent，随后断言 Adapter 抛出“report saved”异常、HistoryStore 中报告仍存在、Consent 最终为 CANCELLED。
+
+### 13.3 证据边界
+
+- 该测试证明当前两个持久化步骤不是原子事务，并验证报告保存后状态提交失败的可观察结果；它不模拟 SharedPreferences 磁盘写失败或进程恰在两步之间崩溃。
+- 是否需要 outbox/reconciliation 状态或可恢复完成提交属于 OPEN_DECISION；本轮没有擅自改变状态机、自动补偿或删除已保存报告。
