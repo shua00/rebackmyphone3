@@ -9,7 +9,7 @@
 
 | 分类 | 本版登记数 | 当前判断 |
 |---|---:|---|
-| `PRODUCTION_DEFECT` | 4 | T1—T16 两项恢复冷却缺陷已修复；T16 后 Listener 退避缺陷已通过 L2 回归；另发现分片完成探测无法重发最终 ACK 的缺陷，已修复并通过 L2 CI |
+| `PRODUCTION_DEFECT` | 5 | 包含 T1—T16 恢复冷却缺陷、Listener Lease 退避缺陷、分片最终 ACK 恢复缺陷，以及连续 Outbox 恢复失败固定 500ms 唤醒风险；均已按各自条目记录修复与 L2 证据 |
 | `MODEL_DEFECT` | 3 | ACK 在途事件路径身份及多收件人状态聚合问题；均已修正并有跨平台 CI 回归证据 |
 | `TEST_DEFECT` | 6 | 包括测试时间线、候选缓存、Gate API、Socket 资源构造、T6 ACL 矩阵和 T10 Store 构造器问题；均已修正并按各自证据关闭 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
@@ -332,3 +332,31 @@
 - 本批未发现生产、模型或测试缺陷；只新增必要的 Android 持久化测试，没有修改生产代码，也没有增加 Python 三节点场景。
 - Push Run `46437440435` completed/success，8/8 Job 成功；Linux/Windows 三节点、完整 Python、Windows Socket Binding、Rescue2 模型双平台和 Android Build 均成功。
 - 结论：T16 已完成。下一步为 T1—T16 有针对性的系统回归；不扩大场景数量，不把 CI 通过表述为真机通过。
+
+
+## 16. R-04 连续 Outbox 恢复失败的固定间隔唤醒风险（2026-12-01）
+
+### LAN-POSTT16-PROD-005 — 持续恢复失败时固定 500ms 重试可能形成资源放大循环
+
+- 状态：FIXED_L2_CI_PASSED
+- 主分类：`PRODUCTION_DEFECT`
+- 次级标签：`OUTBOX_RECOVERY`、`RETRY_BACKOFF`、`RESOURCE_BUDGET`
+- 风险关联：`LAN_P2P_SIMULATOR_RISK_GRAPH.md` 的 R-04（连续失败恢复唤醒子风险）。
+- 发现方式：2026-12-01 只读源码审计；属于 T1—T16 基线后的生产风险审计，不计入 T1—T16 原始缺陷统计。
+- 触发条件：LAN 路径仍可用，但 SQLite 持久化读取持续失败、恢复批处理异常或执行队列持续拒绝任务；旧逻辑每次失败后固定等待 500ms 再唤醒恢复。
+- 潜在影响：持续异常时约每秒两次触发恢复尝试，增加 CPU、SQLite 和日志压力。此风险不同于无 LAN 路径时的周期扫描；原有无路径停止/事件驱动约束仍然保留。
+- 已有防护：`lanChatRetryInFlight` 单飞、恢复事件合并、Peer 级事件、每批有界处理、无路径时不持续重试及 retry budget。此次修复补足的是“路径仍可用但恢复持续失败”的失败间隔上界。
+- 修复前最小反例：恢复任务在可用路径上执行；每批因持久化/批处理/队列异常失败；失败回调固定安排 500ms 后再次恢复；异常持续存在时重复上述序列。
+- 修复提交：
+  - 生产实现：`fd4d0be54409260810ee802bc0564414c72cded2`。
+  - Java 饱和输入回归：`0c4da120dc774e931cdffa66ee67e118c5ae9f47`。
+  - Python 源码契约修正：`4bef12fe62933472a1fb85e57c3b4b4c679448e2`。
+- 修复实现：连续失败采用有界指数退避：500ms、1s、2s、4s、8s、16s、32s，之后封顶 60s；增加单个 pending failure wake 合并标志；每个批次开始记录失败计数快照，只有批次成功且期间没有更新的失败计数时才通过 CAS 清零，避免并发失败被成功批次错误覆盖。Scheduler 不可用时保留 Handler fallback；Service 销毁时清理 pending 标志与计数。
+- 回归测试：`LanChatRetryPolicyTest` 覆盖各退避档位、60s 上限及 `Integer.MAX_VALUE` 饱和输入；Python 源码契约检查覆盖 pending wake 合并、失败计数、退避计算、fallback、清理和仅成功批次重置计数。
+- CI 证据：
+  - Run [46515546603](https://github.com/shua00/rebackmyphone3/actions/runs/46515546603)，HEAD `0c4da120dc774e931cdffa66ee67e118c5ae9f47`，8/8 Jobs success。
+  - Android `Build APK`、`Label APK variants`、`Upload APK` 全部成功；Java 单测随 Android build 执行。
+  - Python validation、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 诊断参考模型、Windows Socket Binding、Android 变更检测均成功。
+  - 中间 Run [46515256125](https://github.com/shua00/rebackmyphone3/actions/runs/46515256125) 的失败来自旧 Python 源码契约仍要求固定 delay 直接传给 Handler；属于测试契约过时，不是 Java 生产代码失败。随后 Python 契约更新 Run [46515414902](https://github.com/shua00/rebackmyphone3/actions/runs/46515414902) 成功，但该 Python-only Run 的 Android job 按路径过滤跳过；Android 生产代码的完整验证以最终 Run [46515546603](https://github.com/shua00/rebackmyphone3/actions/runs/46515546603) 为准。
+- 证据边界：达到 L2（真实 Java RetryPolicy、TrackingService 生产接线、Android 单测和 APK 构建）；同一 CI 另有 L1/L3 相关模型与主机 Socket 检查。尚无 L4 Android 平台网络或 L5 OEM 设备资源测量。
+- 结论：连续失败的固定 500ms 恢复唤醒风险已修复并通过完整必要 CI。此结论不等于所有 Outbox 调度事件风暴、真实设备 CPU/电量成本或现场网络异常均已校准；这些仍按 R-04 的剩余范围观察。
