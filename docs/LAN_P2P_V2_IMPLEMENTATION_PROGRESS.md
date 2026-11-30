@@ -1508,3 +1508,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 该用例把前两批分别验证的“角色交接 stale-finally 隔离”和“Service Destroy 拒绝排队 Path mutation”合并为一个确定性生命周期交叉场景。它仍是 Runtime/Gate 层回归，不替代真实 Android Service 回调、Network 绑定、端口重绑及 OEM 调度验证。
 - 本批未修改生产代码；未发现新的生产逻辑缺陷。测试提交：`f028edfb2a4cd061078a2786fb5b0aa29cf09084`。
 - 最新进度文档 HEAD 对应完整 CI（含 APK Build、变体标记和上传）通过前，不验收本批。
+
+
+### T5 Service Destroy 抢占角色提升测试的编译修正（等待 CI）
+
+- 测试提交 `f028edfb` 后，代码 Run `46347382698` 与当时最新进度文档 HEAD Run `46347416645` 均在 Android 单元测试编译阶段失败；Python、Windows Socket Binding、Android 变更检测均通过。
+- 编译器定位到 `LanChatListenerRuntimeTest.java:772`：在 `withPathWrites` 的 Runnable mutation 内调用声明抛出受检 `Exception` 的测试辅助方法 `socket()`，导致 `unreported exception Exception`。这是新增测试构造/编译问题，不是生产代码缺陷，也不是外部依赖故障。
+- 修正方式：将测试 DatagramSocket 的创建移到排队 mutation 外；Socket attach、Runtime Instance 安装和 Lease 发布仍严格留在 Path Write Gate mutation 内，因此 Service Destroy 获胜时发布动作仍不会执行。等待的 promotion Future 取得拒绝结果后显式关闭预创建 Socket，避免测试资源泄漏。
+- 生产代码未修改。测试修正提交：`22dcb5c3cd90e2523dfccf1c2faa6937431c98d4`、`40dc350d5656e8eea1ca49ef420aac2fe8d82cf2`。
+- 本记录提交后，以最新进度文档 HEAD 对应完整 CI（Python、Windows Socket Binding、Android 变更检测、APK Build、变体标记和上传）全部成功作为验收条件；在此之前不验收本批。
