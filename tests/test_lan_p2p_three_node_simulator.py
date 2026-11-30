@@ -535,6 +535,65 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertTrue(sim.send("r4x", "zte", "ap-path-restored")[0])
         sim.assert_invariants()
 
+    def test_sta_ap_parallel_delivery_isolates_retired_ack_and_recovers_idempotently(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("zte", Path(
+            "zte-sta", "192.168.1.8", "192.168.1.0/24", "router2"))
+        sim.attach_path("zte", Path(
+            "zte-ap", "192.168.210.1", "192.168.210.0/24", "zte-hotspot"))
+        sim.attach_path("note8", Path(
+            "note8-sta", "192.168.1.71", "192.168.1.0/24", "router2"))
+        sim.attach_path("r4x", Path(
+            "r4x-hotspot", "192.168.210.2", "192.168.210.0/24", "zte-hotspot"))
+
+        # Explicit bidirectional ACLs on two independent paths to the same peer.
+        sim.allow_unicast("note8", "note8-sta", "zte", "zte-sta")
+        sim.allow_unicast("zte", "zte-sta", "note8", "note8-sta")
+        sim.allow_unicast("r4x", "r4x-hotspot", "zte", "zte-ap")
+        sim.allow_unicast("zte", "zte-ap", "r4x", "r4x-hotspot")
+
+        # AP ACK is slower; STA ACK is faster and must remain unaffected.
+        sim.ack_delay_ms = 1_000
+        self.assertTrue(sim.send("r4x", "zte", "ap-delayed-message")[0])
+        sim.ack_delay_ms = 100
+        self.assertTrue(sim.send("note8", "zte", "sta-fast-message")[0])
+        self.assertEqual(len(sim.pending_acks), 2)
+
+        sim.detach_path("zte", "zte-ap")
+        self.assertEqual(len(sim.pending_acks), 1)
+        self.assertEqual(sim.pending_acks[0][3], "sta-fast-message")
+        sim.advance_time(100)
+
+        self.assertIn("sta-fast-message", sim.nodes["note8"].acked)
+        self.assertNotIn("sta-fast-message", sim.nodes["note8"].outbox)
+        self.assertIn("ap-delayed-message", sim.nodes["r4x"].outbox)
+        self.assertNotIn("ap-delayed-message", sim.nodes["r4x"].acked)
+        self.assertTrue(any(
+            event["event"] == "ack.dropped_path_retired"
+            and event["id"] == "ap-delayed-message"
+            for event in sim.events))
+
+        # The old AP ACK deadline cannot revive the retired packet.
+        sim.advance_time(900)
+        self.assertNotIn("ap-delayed-message", sim.nodes["r4x"].acked)
+        self.assertIn("ap-delayed-message", sim.nodes["r4x"].outbox)
+
+        # Restore only AP, retry the same ID, and complete its ACK immediately.
+        sim.attach_path("zte", Path(
+            "zte-ap", "192.168.210.1", "192.168.210.0/24", "zte-hotspot"))
+        sim.ack_delay_ms = 0
+        self.assertEqual(sim.recover_outbox("r4x", "zte"), 1)
+        self.assertIn("ap-delayed-message", sim.nodes["r4x"].acked)
+        self.assertNotIn("ap-delayed-message", sim.nodes["r4x"].outbox)
+        self.assertIn(
+            "ap-delayed-message", sim.nodes["zte"].duplicate_deliveries)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "ap-delayed-message"]), 1)
+        self.assertTrue(sim.nodes["note8"].paths)
+        sim.assert_invariants()
+
     def test_invariant_rejects_ack_without_dispatch(self):
         sim = reference_three_phone_topology()
         sim.nodes["note8"].acked.add("impossible")
