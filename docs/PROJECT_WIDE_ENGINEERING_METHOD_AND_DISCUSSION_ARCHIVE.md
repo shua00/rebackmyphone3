@@ -830,3 +830,47 @@ R-03 当前状态：`IMPLEMENTED_L2_CI_PASSED / FIELD_EVIDENCE_INCOMPLETE`，仍
 5. **CI 资源证据和设备资源证据分层。** L2 证明实现与回归行为，不能推导真实手机 CPU、耗电、SQLite 负载或网络包量。
 
 R-04 连续失败恢复唤醒子风险当前状态：`FAILURE_WAKE_BACKOFF_FIXED_L2`。更广泛的 Outbox 事件风暴、现场日志关联和真实设备资源基线仍未校准；真机验收继续暂停。
+
+
+---
+
+## 26. R-06 Secondary Listener Worker 生命周期只读审计（2026-12-01）
+
+### 26.1 审计范围与现有保护
+
+本轮只读检查了 `TrackingService` 的 secondary listener reservation、Thread start、Socket attach、Lease 注册、receive loop、finally、主动停止、路径切换和 Service Destroy；同时检查 `LanChatListenerRuntime`、`LanChatListenerInstance`、`LanPathResourceOwner` 与现有生命周期测试。未修改生产代码和测试代码。
+
+确认的主要保护：
+
+- reservation、Socket attach、Lease/Registry 注册和 Thread attach 均通过 Path Write Gate 与 Service/Path/Owner/Instance 状态协调。
+- receive loop 每轮验证 Service Epoch、Path Generation、Owner、Lease、Socket 和 Runtime Instance；receive 返回后再检查一次，避免已退休路径继续处理数据报。
+- stop 顺序为撤销 Owner/Lease → 关闭 Socket → interrupt Worker → compare-and-remove Instance。Socket close 和线程操作均在 Runtime monitor / Path Write Gate 外执行。
+- Worker finally 再次撤销并关闭资源，按对象身份移除自己；旧 Worker 的迟到 finally 不能移除替代 Instance。
+- retry 只在 Worker 非主动停止、Service 未销毁、路径仍有效且实例仍为当前实例时安排；使用有界退避。调度器拒绝任务被统一捕获。
+- Service Destroy 先关闭 Service Gate 并撤销所有路径 Owner，再关闭主/次 ingress Socket，之后停止调度器和通信 Executor。
+
+### 26.2 尚未闭合的生命周期证据
+
+Runtime 的类注释明确把 Socket close 和 thread join 留给调用方。Secondary stop 当前执行 Socket close 与 interrupt，但不 bounded join；Service Destroy 对主 Listener 有 1 秒 bounded join，却没有逐个等待 Secondary Worker。
+
+这构成的是**线程退出时延证据缺口**，不是已证实线程泄漏：
+
+- 关闭阻塞中的 DatagramSocket 通常会使 receive 退出，但当前生产类测试没有直接验证真实 receive-loop 在线程关闭后的退出时延。
+- 当前测试覆盖了 Lease/Instance 身份、Owner revoke、代际替换、primary↔secondary handoff、Service Destroy 与 queued promotion 交错；没有证明 Android/OEM Socket close 行为，也没有量化正在处理数据报时 Worker finally 的最大收尾时间。
+- 未发现旧 Worker 可以在 Lease 已撤销后继续作为有效 ingress，或通过迟到 finally 删除新 Instance 的路径。
+
+因此本轮不新增 `PRODUCTION_DEFECT`，不擅自添加 join，也不改变 Worker 生命周期实现。
+
+### 26.3 最小补证建议
+
+如果后续决定继续自动化补证，优先构造一个真实 Socket 的最小线程测试，而不是扩大模拟器拓扑：
+
+1. Worker 在真实 `DatagramSocket.receive()` 阻塞。
+2. 通过与生产一致的顺序 revoke Owner/Lease、close Socket、interrupt Worker。
+3. 使用明确的 bounded wait 断言线程退出。
+4. 在旧 Worker finally 延迟执行时安装替代 Instance，确认 compare-and-remove 不影响新实例。
+5. 再单独覆盖 Worker 已接收数据报、正处于处理阶段时 Service Destroy 的状态边界。
+
+若将来考虑 bounded join，必须先定义调用线程、是否持有 Gate/Runtime/rescueLock、端口释放顺序和最大等待预算；不能为了形式上出现 join 而引入锁内等待或拖慢 Service Destroy。
+
+R-06 当前状态：`INCONCLUSIVE / LIFECYCLE_GUARDS_PRESENT / WORKER_TERMINATION_EVIDENCE_MISSING`。本轮没有生产代码修改，没有新增 CI，也没有启动真机验收。

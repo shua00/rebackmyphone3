@@ -4,7 +4,7 @@
 > 分支：feature/lan-p2p-v2-only  
 > 文档性质：风险登记与证据导航，不是测试报告，也不是产品验收结论。  
 > 模型/测试基线：T1—T16 代码测试基线 0bd146ef0f676effe059c1874840952ef06d462d。  
-> 当前源码审计 HEAD：0c4da120dc774e931cdffa66ee67e118c5ae9f47（R-04 连续失败退避批次）；本轮文档仅记录证据，不修改生产代码。  
+> 当前源码审计 HEAD：0c4da120dc774e931cdffa66ee67e118c5ae9f47（R-06 Secondary Worker 生命周期只读审计；后续提交仅更新文档）；本轮文档仅记录证据，不修改生产代码。  
 > 当前源码抽查：TrackingService.java Blob b1daa13b10c2909815dabde1804db62ec1fdb298；LanPeerChallengeAckPolicy.java Blob b6ff3a8e29cbd7e6cbeea5b5f032ab931c8bdab2；LanChatStore.java Blob 1e042d78c55cda2ddd0a73a0bc86ac73c5dc7218。  
 > 重要边界：本图谱把已有测试证据、源码审计、现场日志线索和未知项分开登记；风险被登记不代表已经复现、修复或验证。
 
@@ -100,12 +100,21 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 证据边界：源码控制流确认 + 生产协调层/SQLite/Robolectric 自动化回归 + Android CI 构建测试达到 L2；Linux/Windows 模型与 Windows Socket 检查另有通过证据，但不提升为 Android 平台 L4。尚无 L4/L5 设备证据。
 - 下一步：R-05 不再需要重复修复或重跑同一 CI。转向 R-03：审计 challenge/ACK/route admission 的事件关联和拒绝原因可观测性；先读现有日志与生产实现，确认缺口后再决定最小改动。
 
-### R-06 — Secondary Listener Worker 收尾
+### R-06 — Secondary Listener Worker 收尾（只读审计：未确认生产缺陷）
 
-- 已有证据：同进程 Listener Runtime/Owner/Gate 生命周期测试覆盖若干替换、撤销和迟到清理顺序。
-- 缺口：尚未证明真实 Android/OEM 下阻塞 receive 的退出时延、正在处理数据报时 finally 收尾、Socket 端口重绑与 Service Destroy 交错。
-- 状态：INCONCLUSIVE。不得仅因缺少显式 bounded join 就擅自加入 join；也不得将其当成已关闭风险。
-- 下一步：保留观察；只有出现可复现线程未退出、旧 Worker 污染新资源或资源关闭竞态证据，才考虑生产修改。
+- 审计范围：`TrackingService` 的 secondary worker reservation/start/receive/finally、路径撤销、`stopSecondaryLanChatListener()`、`closeLanChatIngressSocket()`、`onDestroy()`；`LanChatListenerRuntime`、`LanChatListenerInstance`、`LanPathResourceOwner`；对应 Runtime/Path Registry 生命周期测试。
+- 已确认的防护：
+  - Worker reservation 在 Path Write Gate 内发布；Socket attach、Lease/Registry 注册和 Thread attach 分别再次验证 Service、PathVersion、Owner 与当前 Instance。
+  - Receive loop 每轮检查 stop flag、Socket 状态、Service Epoch、Path Generation、Runtime Instance 和 Lease 身份；收到数据报后再次验证当前性，旧 ingress 不会在已撤销后继续处理。
+  - `stopSecondaryLanChatListener()` 先撤销 Owner/Lease，再在 Gate/Runtime monitor 外关闭 Socket、interrupt Worker，最后按对象身份移除 Instance；保留 reservation 直到 Socket close，避免同端口替代实例过早绑定。
+  - Worker `finally` 再次撤销、关闭 Socket、compare-and-remove Instance；只有路径仍有效、实例仍是当前实例且非主动停止/Service 销毁时才安排退避重试。
+  - Worker start 前后均检查 Service/Path/Instance；Thread.start 失败会清理 reservation 并走有界 retry；调度器拒绝任务由 `scheduleLanChatTask()` 捕获，不会向外抛出未处理的 RejectedExecutionException。
+  - Service Destroy 先关闭 Service Gate 并撤销所有 Owner，再关闭主/次 ingress Socket；调度器随后 shutdownNow，旧 worker 的 finally 只能按对象身份清理，不能删除新实例。
+- 现有测试证据：`LanChatListenerRuntimeTest` 覆盖 stale Lease/Instance 不能移除替代项、双角色 worker 代际切换、撤销后禁止迟到 attach、primary↔secondary handoff、Service Destroy 与 queued promotion 交错。它们主要验证资源身份、授权和 Gate 排序，不等价于真实 receive-loop 线程退出测试。
+- 明确缺口：`LanChatListenerRuntime` 文档说明 Socket close 与 thread join 由调用方负责；当前 Secondary stop 路径关闭 Socket 并 interrupt，但不 bounded join。`onDestroy()` 对主 Listener 执行 1 秒 bounded join，却没有逐个等待 Secondary Worker。当前测试没有直接验证阻塞中的 `DatagramSocket.receive()` 在 close 后的退出时延，也没有覆盖 worker 正在处理数据报时的 shutdown 退出上界。
+- 风险判断：Socket close 通常会使阻塞 receive 退出，且代码在关闭后重新检查 Instance/Lease；但缺少 Android/OEM 运行证据和真实 worker 终止回归，不能从静态审计推断线程一定及时退出。**尚无证据证明存在实际线程泄漏或旧 Worker 污染新资源，因此不登记为 PRODUCTION_DEFECT。**
+- 状态：INCONCLUSIVE / LIFECYCLE_GUARDS_PRESENT / WORKER_TERMINATION_EVIDENCE_MISSING。
+- 下一步：先保持只读观察。若后续进入自动化补证，优先设计一个最小真实 DatagramSocket receive-loop 测试：阻塞 receive → revoke/close/interrupt → 有界等待 → 断言线程退出且旧 finally 不影响替代 Instance；另测 worker 正在处理数据报时的销毁边界。不要仅为补齐 join 形式而直接增加阻塞等待；如考虑 bounded join，必须先明确调用线程、锁边界、最大等待预算和端口释放顺序。真机/OEM 验证仍需用户明确授权。
 
 ### R-07 — 真实网络拓扑与平台差异
 
