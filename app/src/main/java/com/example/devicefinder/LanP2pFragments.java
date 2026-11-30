@@ -127,6 +127,19 @@ public final class LanP2pFragments {
         }
     }
 
+
+    /** Match a durable Inbox body against authenticated fragment-session metadata. */
+    public static boolean matchesBodyDigest(String body, int expectedBytes, String expectedSha256) {
+        if (body == null || expectedBytes < 1 || expectedBytes > MAX_MESSAGE_BYTES
+                || expectedSha256 == null || !isDigest(expectedSha256)) return false;
+        try {
+            byte[] raw = body.getBytes(StandardCharsets.UTF_8);
+            return raw.length == expectedBytes && sha256(raw).equals(expectedSha256);
+        } catch (Exception failure) {
+            return false;
+        }
+    }
+
     private static boolean isDigest(String value) {
         return value != null && value.matches("[0-9a-f]{64}");
     }

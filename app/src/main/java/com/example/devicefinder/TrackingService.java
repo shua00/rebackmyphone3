@@ -9216,74 +9216,67 @@ public class TrackingService extends Service implements LocationListener {
             String displayName, long packetReceivedAtElapsedMs, LanChatDispatchContext ingressContext) {
         final String receiverScope = "android:" + getUniqueDeviceId();
         final LanChatStore store = lanChatStore;
-        if (store == null || (ingressContext != null && !ingressContext.isCurrent())) return;
-        long startedAt = android.os.SystemClock.elapsedRealtime();
-        if (ingressContext != null && !ingressContext.isCurrent()) return;
-        String fragmentState = store.storeIncomingFragment(receiverScope, senderId,
-                messageId, fragmentIndex, fragmentCount, totalBytes, sha256,
-                createdAtMs, base64Data, System.currentTimeMillis());
-        if (!("stored".equals(fragmentState) || "duplicate".equals(fragmentState)
-                || "complete".equals(fragmentState))) {
+        if (store == null) return;
+        final long startedAt = android.os.SystemClock.elapsedRealtime();
+        LanChatFragmentReceiveCoordinator.Result result =
+                LanChatFragmentReceiveCoordinator.receive(
+                        store, receiverScope, senderId, messageId, fragmentIndex,
+                        fragmentCount, totalBytes, sha256, createdAtMs, base64Data,
+                        displayName == null || displayName.isEmpty() ? senderId : displayName,
+                        System.currentTimeMillis(),
+                        () -> ingressContext == null || ingressContext.isCurrent(),
+                        new LanChatFragmentReceiveCoordinator.AckSender() {
+                            @Override public boolean sendFragmentAck() {
+                                return sendAuthenticatedChatFragmentAck(ingressContext, socket, ackAddress, ackPort,
+                                        senderId, messageId, fragmentIndex);
+                            }
+                            @Override public boolean sendFinalAck() {
+                                return sendAuthenticatedChatAck(ingressContext, socket, ackAddress, ackPort,
+                                        senderId, messageId);
+                            }
+                        },
+                        (body, resolvedDisplayName) -> persistIncomingLanChat(
+                                senderId, messageId, body, resolvedDisplayName),
+                        new LanChatFragmentReceiveCoordinator.ReceiveGate() {
+                            @Override public boolean tryAcquire(String receiveKey) {
+                                return pendingLanChatReceives.add(receiveKey);
+                            }
+                            @Override public void release(String receiveKey) {
+                                pendingLanChatReceives.remove(receiveKey);
+                            }
+                        });
+        if (result.status == LanChatFragmentReceiveCoordinator.Status.REJECTED) {
             FileLogger.log(this, "CHAT", "P2P fragment rejected message=" + messageId
                     + " index=" + fragmentIndex + " peer=" + senderId);
             return;
         }
-
-        if (ingressContext != null && !ingressContext.isCurrent()) return;
-        boolean fragmentAckSent = sendAuthenticatedChatFragmentAck(
-                ingressContext, socket, ackAddress, ackPort, senderId, messageId, fragmentIndex);
-        List<LanChatStore.IncomingFragment> cached = store.loadIncomingFragments(
-                receiverScope, senderId, messageId, System.currentTimeMillis());
-        if (cached.size() != fragmentCount) return;
-
-        String receiveKey = senderId + ":" + messageId;
-        if (!pendingLanChatReceives.add(receiveKey)) return;
-        try {
-            ArrayList<LanP2pFragments.Fragment> ordered = new ArrayList<>(cached.size());
-            for (LanChatStore.IncomingFragment part : cached) {
-                if (!receiverScope.equals(part.receiverScope)
-                        || !senderId.equals(part.senderPeerId)
-                        || !messageId.equals(part.messageId)
-                        || part.fragmentCount != fragmentCount
-                        || part.totalBytes != totalBytes
-                        || part.createdAtMs != createdAtMs
-                        || !sha256.equals(part.sha256)) {
-                    throw new IllegalArgumentException("Fragment session metadata mismatch");
-                }
-                ordered.add(new LanP2pFragments.Fragment(part.fragmentIndex,
-                        part.fragmentCount, part.totalBytes, part.sha256, part.base64Data));
-            }
-            // assemble() enforces ordering, exact lengths, UTF-8 validity and whole SHA-256.
-            String body = LanP2pFragments.assemble(ordered);
-            if (ingressContext != null && !ingressContext.isCurrent()) return;
-            boolean stored = persistIncomingLanChat(senderId, messageId, body,
-                    displayName == null || displayName.isEmpty() ? senderId : displayName);
-            if (!stored) {
-                FileLogger.log(this, "CHAT", "P2P long message inbox commit failed message="
-                        + messageId + " peer=" + senderId + "; partial cache retained");
-                return;
-            }
-            // The durable inbox row is the delivery boundary. Partial state is disposable now.
-            boolean cacheCleared = store.deleteIncomingFragmentSession(
-                    receiverScope, senderId, messageId);
-            if (ingressContext != null && !ingressContext.isCurrent()) return;
-            boolean finalAckSent = sendAuthenticatedChatAck(
-                    ingressContext, socket, ackAddress, ackPort, senderId, messageId);
-            scheduleLanChatInboxProjection();
-            long totalMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
-            FileLogger.log(this, "CHAT", "P2P long RX durable message=" + messageId
-                    + " sender=" + senderId + " bytes=" + totalBytes
-                    + " fragments=" + fragmentCount + " fragmentAckSent=" + fragmentAckSent
-                    + " cacheCleared=" + cacheCleared + " finalAckSent=" + finalAckSent
-                    + " queueMs=" + (startedAt - packetReceivedAtElapsedMs)
-                    + " totalMs=" + totalMs);
-        } catch (Exception failure) {
-            FileLogger.log(this, "CHAT", "⚠️ P2P long message reassembly failed message="
-                    + messageId + " peer=" + senderId + " error="
-                    + failure.getClass().getSimpleName() + "; no final chat.ack sent");
-        } finally {
-            pendingLanChatReceives.remove(receiveKey);
+        if (result.status == LanChatFragmentReceiveCoordinator.Status.INBOX_COMMIT_FAILED) {
+            FileLogger.log(this, "CHAT", "P2P long message inbox commit failed message="
+                    + messageId + " peer=" + senderId + "; partial cache retained");
+            return;
         }
+        if (result.status == LanChatFragmentReceiveCoordinator.Status.PROCESSING_FAILED) {
+            FileLogger.log(this, "CHAT", "⚠️ P2P long message receive failed message="
+                    + messageId + " peer=" + senderId + " error=" + result.failureType
+                    + "; no final chat.ack sent");
+            return;
+        }
+        if (result.status != LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED
+                && result.status != LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED
+                && result.status != LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED_STALE) {
+            return;
+        }
+        // Even if the final ACK could not be sent on this ingress epoch, the durable Inbox
+        // is authoritative and the sender's completion probe can safely request it again.
+        scheduleLanChatInboxProjection();
+        long totalMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
+        FileLogger.log(this, "CHAT", "P2P long RX durable message=" + messageId
+                + " sender=" + senderId + " bytes=" + totalBytes
+                + " fragments=" + fragmentCount + " fragmentAckSent=" + result.fragmentAckSent
+                + " cacheCleared=" + result.cacheCleared + " finalAckSent=" + result.finalAckSent
+                + " duplicateDelivered=" + (result.status == LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED)
+                + " queueMs=" + (startedAt - packetReceivedAtElapsedMs)
+                + " totalMs=" + totalMs);
     }
 
     private static boolean isDatagramFromLanPath(LanNetworkPath path, DatagramPacket packet) {

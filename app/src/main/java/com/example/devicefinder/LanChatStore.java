@@ -1973,7 +1973,8 @@ public final class LanChatStore extends SQLiteOpenHelper {
      * Persist one already-authenticated fragment. The return value is deliberately
      * transport-local: stored, duplicate, complete, or rejected. It is NOT a chat.ack.
      * Callers must still reassemble, verify the whole-message digest and commit inbox
-     * before sending the final stored ACK.
+     * before sending the final stored ACK. "delivered" means an identical durable Inbox
+     * row already exists, so a lost final ACK can be repeated without recreating partial state.
      */
     public String storeIncomingFragment(String receiverScope, String senderPeerId,
             String messageId, int fragmentIndex, int fragmentCount, int totalBytes,
@@ -2008,6 +2009,26 @@ public final class LanChatStore extends SQLiteOpenHelper {
         db.beginTransaction();
         Cursor cursor = null;
         try {
+            // A completion probe may arrive after the prior receive committed Inbox and
+            // deleted its fragment session, but the sender never received the final ACK.
+            // Recognize the exact durable message before creating a new partial session.
+            cursor = db.rawQuery("SELECT body,created_at_ms FROM lan_inbox " +
+                    "WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{receiverScope, senderPeerId, messageId});
+            if (cursor.moveToFirst()) {
+                String existingBody = cursor.getString(0);
+                long existingCreatedAt = cursor.getLong(1);
+                boolean identical = existingCreatedAt == createdAtMs
+                        && LanP2pFragments.matchesBodyDigest(existingBody, totalBytes, sha256);
+                cursor.close();
+                cursor = null;
+                if (!identical) return "rejected";
+                db.setTransactionSuccessful();
+                return "delivered";
+            }
+            cursor.close();
+            cursor = null;
+
             db.delete("lan_chat_fragment_sessions", "expires_at_ms<=?",
                     new String[]{String.valueOf(nowMs)});
             cursor = db.rawQuery("SELECT fragment_count,total_bytes,sha256,created_at_ms " +
