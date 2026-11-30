@@ -2003,3 +2003,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - **C02 代码级缺陷修复与本轮仿真/自动化验收完成，可从本轮 RDS 生产缺陷修复队列中关闭。** 该关闭不延伸为真实设备、OS 故障、跨进程或 Transport 验收。
 - SQLite schema 当前为 v1，`onUpgrade()` 尚无后续版本迁移实现；未来任何 schema 变更必须补充增量迁移与升级测试。启用前仍须完成检查清单列出的真机、真实网络和安全审查。
 - 远程 Transport 继续封存，真机验收继续暂停；旧版 `pull_logs_multi()` 完整保留。
+
+
+## 2026-11-30：Rescue2 RDS 仿真试点阶段收敛与交接
+
+- RDS 试点与 LAN P2P 三节点网络仿真是两条不同工作线；本节仅记录 Rescue2 诊断模块 RDS，不得将 LAN P2P 场景数或结果混入 RDS 统计。
+- RDS-1 Python 参考模型、JSONL fixtures、Android Robolectric/SQLite 适配器测试和 Linux/Windows CI 已形成分层验证资产。C01—C13 场景目录、详细证据和边界见 `docs/RESCUE2_RDS1_REFERENCE_MODEL.md`；总总结见 `docs/RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md`。
+- C02 Replay + Consent 原子接收生产缺陷已通过 SQLite 单事务接收修复；旧 SharedPreferences 迁移、真实旧 ReplayStore key 兼容、畸形迁移回滚/重试和信任撤销时序均有自动化测试。提交 `f014a212` 的 Push Run `46398184542` 与 PR Run `46398192956` 均成功。
+- 代码级退出审查记录于 `9e16b5a`；其 PR Run `46399502714` 的 8 个任务全部成功。随后文档收敛提交 `93dcb2f`、`2828c88`、`f41982b`、`d61a0b5`、`d35040e` 已触发后续 PR 工作流；各自最终状态必须以对应 Actions Run 为准，不得沿用旧 SHA 的成功结果替代最新文档提交 CI。
+- 当前阶段策略：停止无边界增加普通仿真场景；核对生产缺陷台账与修复证据，完成集中修复回归和经验总结。若回归发现可复现的核心生产缺陷，再按证据分类补充专项测试。
+- 远程诊断 Transport 继续封存，不开放远程任务入口；真机验收继续暂停；旧版 `pull_logs_multi()` 必须完整保留。C02 关闭只代表代码级原子接收缺陷和自动化验收完成，不代表 RDS 整体启用或真实环境验收通过。
