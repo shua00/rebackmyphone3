@@ -49,15 +49,8 @@ on:
       - "tests/**"
       # Pipeline changes themselves
       - ".github/workflows/build.yml"
-  # Always validate PR updates. The Android job remains path-gated below.
-  pull_request:
-    branches:
-      - "main"
-    # Documentation-only PRs do not need Python/simulator/APK validation.
-    # Mixed documentation + source changes still trigger the workflow.
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
+  # CI runs on path-filtered branch pushes. This avoids duplicate runs for
+  # every PR synchronize event; push checks remain visible on the PR commit.
   workflow_dispatch:
 
 permissions:
