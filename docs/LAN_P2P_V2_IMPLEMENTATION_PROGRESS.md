@@ -1937,3 +1937,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - **C05 Adapter 原子 Claim**：同一已批准任务的并发 Adapter 调用现在必须先争抢 `APPROVED → RUNNING`，只有一个调用可进入 Probe。最终回归提交 `38e32d740df9729b286bf8cfd5b1500b7e3eaddb` 的 Push/PR Runs `46383046872`/`46383054598` 均成功。
 - **C13 Outbox 检查点失败**：MemoryStore 故障注入测试验证 Coordinator 的 at-least-once 重试/接收去重；SQLite 测试只验证发送端 Outbox 关闭/重开后保留并重投同一 eventId，接收端在该用例中是 MemoryStore。SQLite Inbox 关闭/重建后的持久化去重由独立测试覆盖。**尚未完成双端 SQLite + OS 强杀的端到端崩溃恢复验证。**
 - 本批自动化 CI 通过不代表真机验收、真实网络 Transport、厂商 ROM 行为或远程诊断链路通过。远程诊断继续封存；不启动真机验收；旧版 `pull_logs_multi()` 保持原样。
+
+
+## 2026-11-30：RDS-C02 SQLite 原子接收实施设计
+
+- 最新文档基线 `cec5fe301bd041c88f050d1af247809657660850` 对应 PR Run `46386409649` 已 completed/success，包含 Python、Linux/Windows 仿真、Socket Binding 和 Android Build。
+- 复核 C02 生产链路：Verifier 先将 taskId/nonce 写入 Replay SharedPreferences，随后 ConsentStore 才写入 PENDING；两者独立提交，容量满载/写入失败可留下不可恢复的半完成接收状态。
+- 新增实施前设计稿 `RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md`：规定 Replay task key、nonce key 与初始 PENDING 在同一 SQLite 事务提交/回滚；包含表约束、64/256 容量、过期语义、旧 SharedPreferences 幂等迁移、信任撤销边界、故障注入与退出门槛。
+- 本次仅新增设计与索引/决策/进度记录，**尚未修改生产存储代码**。下一小批按“先建单库存储与迁移测试，再切换 Verifier/ConsentStore”实施；不得以增加进程锁代替事务。
+- 边界：远程诊断继续封存；不启动真机验收；旧版 `pull_logs_multi()` 保持原样。

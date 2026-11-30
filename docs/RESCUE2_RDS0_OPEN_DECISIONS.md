@@ -11,7 +11,7 @@
 | ID | 主题 | 推荐默认方案 | 需要明确的边界 |
 |---|---|---|---|
 | D1 | 同一任务并发执行 | 持久化原子 claim + 有期限 lease；同一时刻最多一个有效 owner | 不承诺跨崩溃 exactly-once；只读 Probe 可在 lease 过期后重试 |
-| D2 | Replay 与 Consent 原子性 | 将“Replay 消费 + PENDING 建立”合并为一个持久化事务 | 两者不得继续依赖两个独立 SharedPreferences 文件的先后提交 |
+| D2 | Replay 与 Consent 原子性 | 将“Replay 消费 + PENDING 建立”合并为一个持久化事务 | 两者不得继续依赖两个独立 SharedPreferences 文件的先后提交；实施细化见 [C02 SQLite 接收设计](RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md) |
 | D3 | Store 跨实例/进程 | 明确只支持单 Android 应用进程；关键读改写操作由 SQLite transaction/唯一约束保证跨实例原子性 | 不支持多进程直接写同一业务状态，除非另行设计 IPC |
 | D4 | Probe 超时/取消 | 有界 worker 池 + cooperative cancellation；不合作的 worker 占用隔离槽直到退出 | 超时返回不等于线程已退出；禁止无界创建 daemon thread |
 | D5 | 取消与完成竞态 | 以持久化事务的先后顺序线性化；先成功提交者获胜 | 完成并保存报告后，迟到取消不能回滚完成 |
@@ -192,7 +192,7 @@ RDS-1 应提供两套可比较执行模式：
 | 决策 | 当前实施 | 尚未解决 |
 |---|---|---|
 | D1 任务并发执行 | Adapter 在 Probe 前执行 `APPROVED → RUNNING`；同进程跨 Store 实例由 ConsentStore 进程锁保证单赢家 | 没有 ownerToken/lease；进程崩溃后 RUNNING 无自动接管；不保证跨进程 |
-| D2 Replay + Consent 原子性 | 无 | Replay 与 PENDING 仍位于独立 SharedPreferences，C02 双写失败窗口仍存在 |
+| D2 Replay + Consent 原子性 | 已形成 SQLite 单库事务与幂等迁移实施设计；生产实现尚未开始 | Replay 与 PENDING 仍位于独立 SharedPreferences，C02 双写失败窗口仍存在 |
 | D3 Store 跨实例/进程 | Replay、Consent 关键读改写已由进程级共享锁保护；支持同一应用进程多个 Store 实例 | 尚未迁入 SQLite 条件更新/事务；跨 Android 进程不支持 |
 | D4 Probe worker | 进程级最多一个活动 Probe worker；槽位只在 worker 实际退出后释放；忙时后续 Probe 返回 `SKIPPED / WORKER_BUSY` | 不是完整 worker pool/有界队列；不能强杀永久忽略中断的 worker；进程内槽位不提供跨进程资源上限 |
 
