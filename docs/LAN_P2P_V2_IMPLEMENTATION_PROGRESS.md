@@ -1604,3 +1604,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 建立时，缺陷台账与索引提交对应的 CI Run `46357987697`、`46357999014` 尚在运行；未纳入成功样本，待完成后核实。
 - 下一步改进：为 Python 仿真和 Android Gradle/Robolectric 关键阶段增加显式计时；如需 CPU/内存峰值，必须在 CI 中增加有采样间隔和测量工具说明的资源采样步骤。
 - 本轮仅增加统计文档及索引，不修改生产代码，不启动真机验收。
+
+## 2026-11-30：三节点仿真器跨平台运行入口规范
+
+- 新增 `docs/LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md`，统一采用 Python 标准库命令 `python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v` 运行独立三节点仿真测试。
+- 明确独立仿真文件与完整 Python 测试集合的依赖边界：独立仿真文件使用标准库；完整仓库 Python 测试仍需安装对应 requirements。
+- 梳理 Windows PowerShell、Linux/macOS Shell 和 Docker 临时隔离运行方式；Docker 只提供可执行示例，尚未作为已验证交付环境。
+- 验证矩阵如实标注：GitHub Actions Linux 完整 Python 套件有 T1—T5 历史通过证据（572 tests）；GitHub Actions Windows 目前只验证 Socket Binding 专项，不代表 Windows 三节点仿真或全量 Python 套件通过；本地 Windows/Linux、macOS、Docker 均待实际执行。
+- 本轮只建立运行约定与文档，没有新增跨平台运行结果，也没有更改仿真模型或生产代码。
+- 新增指南提交：`3075bb9fb430fcf60fa798f00f4fde6641eca2fe`；已更新总索引（提交 SHA 见分支历史）。
+- 后续应在真实 Windows/Linux 环境按同一 commit 执行独立仿真命令，保存测试数、通过/失败数、Python 版本、墙钟时间和完整输出；完成后再评估是否抽取统一脚本或 CI Job。
