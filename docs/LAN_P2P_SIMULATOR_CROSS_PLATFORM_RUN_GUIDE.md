@@ -41,7 +41,7 @@ python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_thr
 
 如果当前环境使用 Python Launcher，也可先用 `py -3 --version` 确认版本，再将命令中的 `python` 替换为 `py -3`。
 
-注意：GitHub Actions 当前 Windows Job 专门运行 `test_lan_p2p_socket_binding.py`，并不等于整个三节点仿真文件已在 Windows Runner 上执行。Windows 本机执行上述仿真命令的结果应单独记录。
+注意：GitHub Actions 除 Windows Socket Binding 专项 Job 外，另有 `windows-latest` 三节点仿真矩阵 Job，已在 Push 与 PR 两条完整工作流中实际运行并通过。该证据只代表 GitHub-hosted Windows Runner，不代表用户本地 Windows 已验证。
 
 ## 4. Linux / macOS Shell
 
@@ -52,7 +52,7 @@ python3 --version
 python3 tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py
 ```
 
-当前 GitHub Actions 的 Linux Python Job 使用 `python3` 执行依赖安装、语法编译和完整 `unittest discover -s tests -v`。另新增独立矩阵 Job，在 `ubuntu-latest` 与 `windows-latest` 均使用 Python 3.13 执行同一三节点仿真文件和同一发现命令。T1—T5 历史 CI 报告过 572 项 Python 测试通过；新增矩阵 Job 的结果以对应提交 CI 为准。
+当前 GitHub Actions 的 Linux Python Job 使用 `python3` 执行依赖安装、语法编译和完整 `unittest discover -s tests -v`。独立矩阵 Job 在 `ubuntu-latest` 与 `windows-latest` 使用 Python 3.13 执行同一三节点仿真文件和统一报告入口。矩阵已在 Push/PR 两条完整工作流中通过；T1—T5 历史 CI 曾报告 572 项 Python 测试通过。
 
 ## 5. Docker（可选隔离运行）
 
@@ -97,17 +97,27 @@ docker run --rm \
 
 跨平台 CI 使用 `tools/run_unittest_report.py`，报告入口本身为可复用的 Python 标准库工具。输出行以 `TEST_REPORT_JSON=` 开头，字段包括：发现数、实际运行数、通过/失败/错误/跳过数、预期失败与意外成功数、发现耗时、执行耗时、总耗时、Python 版本、平台标识和退出码。CI 日志保留 unittest 逐项结果及机器可读摘要，便于后续采集和比较。
 
-计时边界：`discovery_seconds` 包含测试发现/加载；`execution_seconds` 包含 unittest 执行；`total_seconds` 覆盖发现与执行及报告准备。它们是测试进程内墙钟时间，不是 CPU 时间，也不代表内存峰值、网络流量或整个 GitHub Workflow 耗时。
+计时边界：`discovery_seconds` 包含测试发现/加载；`execution_seconds` 包含 unittest 执行；`total_seconds` 覆盖发现与执行及报告准备。它们是测试进程内墙钟时间。`process_cpu_seconds` 是进程 CPU 时间，不等同墙钟时间。默认不启用内存跟踪；显式增加 `--profile-memory` 后，报告 `python_peak_traced_bytes`，它只代表 tracemalloc 跟踪到的 Python 分配峰值，不是进程 RSS、原生扩展内存或系统总内存，并且会带来额外测量开销。上述指标均不代表网络流量或整个 GitHub Workflow 耗时。
 
 ## 9. 报告入口首轮实测样本
 
 新 runner 在提交 `23fcb90573dcfab1bad010a0460dff06df9881b1` 的 Push Run `46359469888` 与 PR Run `46359476067` 中均实际运行。两条 Run 的 Linux/Windows Job 都输出有效 `TEST_REPORT_JSON`，每端均发现并运行 38 项、38 项通过、失败/错误/跳过均为 0，退出码为 0。
 
-Push Run 的 Linux/Windows `total_seconds` 分别为 0.018069s / 0.020134s；PR Run 分别为 0.016758s / 0.024786s。该样本仅验证计时报告链路，测试很短且 Runner/Python 环境并非完全一致，不用于性能排名。两条完整 Workflow 的 APK Build 在本次记录时仍在运行，最终结论待补。
+Push Run 的 Linux/Windows `total_seconds` 分别为 0.018069s / 0.020134s；PR Run 分别为 0.016758s / 0.024786s。该样本仅验证计时报告链路，测试很短且 Runner/Python 环境并非完全一致，不用于性能排名。两条完整 Workflow 随后均完成且总体 `success`，APK Build 均成功。
 
-## 10. 下一步
+## 10. 可选资源指标
 
-1. 在 Linux 与 Windows 分别运行独立仿真命令，记录真实结果。
-2. 确认两端输出一致后，再将独立仿真任务拆为明确的 CI Job 或复用入口。
+报告入口默认采集低开销的 `process_cpu_seconds`（进程 CPU 时间）。如需 Python 堆分配峰值，可执行：
+
+```bash
+python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py --profile-memory
+```
+
+启用后报告 `memory_profile_enabled=true` 与 `python_peak_traced_bytes`。该值来自 Python `tracemalloc`，仅覆盖被跟踪的 Python 分配，不代表进程 RSS、JNI/native 分配、子进程或系统总内存。内存跟踪会增加开销，因此 CI 默认矩阵不启用；需要测量时应单独运行并与未启用采样的基准分开记录。
+
+## 11. 下一步
+
+1. 在用户本地 Windows/Linux 环境按统一报告命令执行，单独记录本地证据。
+2. 选择性运行 `--profile-memory`，评估测量开销及指标对定位问题的实际价值。
 3. Docker 运行应在实际执行并核对依赖、路径挂载与报告输出后，才升级为受支持环境。
-4. 后续可将统一报告格式和资源采样接入运行入口；不应为了跨平台而复制业务模型或改变模型语义。
+4. 将统一报告入口推广到第二个适合仿真的业务模块前，先核实该模块测试发现边界与依赖；不复制业务模型或改变模型语义。
