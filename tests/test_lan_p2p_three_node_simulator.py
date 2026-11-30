@@ -190,6 +190,7 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         # Reopening the reverse ACL permits an idempotent retry and ACK.
         sim.allow_unicast(
             "zte", "zte-sta", "note8", "note8-sta", True)
+        sim.ack_delay_ms = 0
         self.assertEqual(sim.recover_outbox("note8", "zte"), 1)
         self.assertIn("reverse-acl-revoked", sim.nodes["note8"].acked)
         self.assertNotIn("reverse-acl-revoked", sim.nodes["note8"].outbox)
