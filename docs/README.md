@@ -59,6 +59,7 @@
 | [engineering-assets/SIMULATION_RESOURCE_METRICS_TEMPLATE.md](engineering-assets/SIMULATION_RESOURCE_METRICS_TEMPLATE.md) | 仿真分阶段耗时、CI 排队、CPU/内存、测试吞吐和跨环境成本的统一采集模板。 |
 | [LAN_P2P_T1_T5_DEFECT_LEDGER.md](LAN_P2P_T1_T5_DEFECT_LEDGER.md) | T1—T5 第一版实际缺陷与问题台账，区分生产、模型、测试、环境和未决观察项；缺失证据明确标待补。 |
 | [LAN_P2P_CI_RESOURCE_BASELINE_2026-11-30.md](LAN_P2P_CI_RESOURCE_BASELINE_2026-11-30.md) | 首批可核实 GitHub Actions 墙钟耗时与 Artifact 大小观测；明确 Job 分段、Runner、CPU/内存等不可得指标及下一轮采集改进。 |
+| [LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md](LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md) | 三节点仿真器在 Windows、Linux/macOS 与 Docker 的统一运行命令、依赖边界和已验证/未验证环境矩阵；运行指南不等于所有平台均已实测。 |
 
 ## 5. 参考研究与逆向分析
 
