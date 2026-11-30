@@ -1247,12 +1247,20 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 - 新增生产 SQLite/Robolectric 测试 `exhaustedTargetDoesNotBlockAnotherRecipientsRetryOrAck`。
 - 同一消息固定两个接收目标：第一个目标连续预留 8 次后，第 9 次必须拒绝；第二个目标仍应能独立预留发送尝试。
-- 第二个目标成功发送并 ACK 后，验证其状态为 `acked`，第一个目标仍未 ACK 且计数保持 8。
-- 验证消息整体保持 `pending`，不能因单个目标耗尽预算而错误转成全局 `retry_paused`；部分 ACK 汇总应为 1/2。
+- 第二个目标仍可独立预留发送尝试并完成发送；在它 ACK 前，消息整体保持 `pending`，证明第一个目标耗尽不会阻塞其他目标。
+- 第二个目标 ACK 后，验证其状态为 `acked`，第一个目标仍未 ACK 且计数保持 8。
+- 当唯一剩余的未 ACK 目标也已耗尽预算时，消息级汇总状态应为 `retry_paused`。这是正确的聚合语义，不是单个目标耗尽时提前暂停整个消息；已 ACK 目标仍可被正常确认。
 - 本批只增加生产持久层回归测试，不修改 APK 生产代码或发送策略。
+
+### CI 反馈与测试预期修正
+
+- 首轮 CI Run `46326655584`：Python、Windows Socket Binding、Android 变更检测通过；Android 单元测试 383 项中仅新增测试失败。
+- 失败位置为 `LanChatStorePersistenceTest.java:223`。生产代码在最后一个有预算的目标 ACK 后，将只剩耗尽目标的消息聚合状态设为 `retry_paused`；测试错误地仍期待 `pending`。
+- 审查确认这是测试对消息级聚合状态的预期错误，不是生产重试预算隔离缺陷。修正为：ACK 前断言 `pending`，ACK 后断言 `retry_paused`；同时继续验证另一个目标在第一个目标耗尽后仍可独立发送并成功 ACK。
+- 修正提交：`1b160643`。本次仅修正测试断言，不改生产逻辑。
 
 ### 代码提交与验收
 
-- 测试提交：`10a2066c`。
-- 当前等待最新分支 HEAD 完整 CI，重点检查 Robolectric/Android 单元测试编译与执行、APK 构建及制品上传。
+- 初始测试提交：`10a2066c`；断言修正：`1b160643`。
+- 修正后的最新 HEAD CI 尚待完成；需检查 Robolectric/Android 单元测试执行、APK 构建及制品上传。
 - CI 全绿前不宣布本批验收通过。
