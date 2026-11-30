@@ -32,6 +32,15 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
         self.assertEqual("EXPIRED", result["consent"]["task-01"])
 
+    def test_replay_consumed_before_consent_store_failure_blocks_retry(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C02"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertNotIn("task-02", result["consent"])
+        self.assertIn("task:task-02", result["replayTaskKeys"])
+        self.assertIn("nonce:nonce-02", result["replayNonceKeys"])
+        self.assertEqual("REPLAY_REJECTED", result["outcomes"]["5"])
+
     def test_same_fixture_and_seed_produce_identical_trace(self):
         scenario = load_jsonl(FIXTURES / "rds1_initial.jsonl")[0]
         first = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
