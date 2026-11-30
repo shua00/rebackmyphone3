@@ -1851,3 +1851,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 Python 专项测试验证两种提交顺序的最终状态。该场景仅建模不同 Store 实例的读改写窗口；同一实例的 `synchronized` 调用会串行化。不是 Android 运行时竞态复现。
 - C05 当前未修改 Android 生产代码或 Robolectric 测试；后续需先确定状态转换线性化点及多实例支持范围，再决定是否加入真实适配器并发测试或生产修复。
 - 旧版 `pull_logs_multi()` 保持不变；远程诊断继续封存；真机验收继续暂停。
+
+## 2026-11-30：Rescue2 RDS-C10 接收端 Inbox 持久化失败与重试
+
+- 审查 `DiagnosticBatchCoordinator.receive()`：batch/participant/time 校验后调用 `Store.acceptIncoming()`；只有持久化方法正常返回才给出 ACCEPTED/DUPLICATE，存储异常向上传递。
+- 审查 `DiagnosticBatchLocalStore.acceptIncoming()`：SQLite 事务中检查 eventId、插入 inbox row，eventId 主键配合 `CONFLICT_IGNORE` 实现重复去重；`received()` 只读取已持久化 row。
+- 扩展独立 Python 参考模型事件 `RECEIVE_EVENT`，覆盖 inbox 写入失败、相同 eventId 重试成功、再次投递返回重复。新增 C10 fixture 与测试，最终唯一 inbox event 数为 1。
+- 新增 Robolectric/SQLite 测试 `inboxInsertFailureRollsBackAndRetryIsDeduplicated()`：SQLite trigger 注入 INSERT ABORT，检查异常向上传递且没有 inbox row；去掉 trigger 后同 envelope 重试成功，再次接收返回 false，最终只存在一条记录。
+- C10 只验证 SQLite 插入失败回滚与重试去重；未覆盖磁盘故障、commit 结果不确定、进程在 commit 临界点被杀或真实网络 Transport。Transport 仍为接口注入点，不代表远程诊断回传接通。
+- 代码/测试已提交，当前 Push/PR CI 正在执行；完成前不宣称 C10 通过。未修改 Android 生产代码、旧版 `pull_logs_multi()` 或远程诊断封存状态；真机验收继续暂停。
