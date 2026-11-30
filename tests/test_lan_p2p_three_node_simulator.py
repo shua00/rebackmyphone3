@@ -86,6 +86,67 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertEqual(metrics["data_dispatches"], 1)
         sim.assert_invariants()
 
+    def test_fixed_recipient_snapshot_rejects_late_device_after_sender_restart(self):
+        sim = ThreeNodeLanSimulator()
+        for peer, ip, path in (
+                ("sender", "10.0.2.1", "sender-wifi"),
+                ("peer-b", "10.0.2.2", "peer-b-wifi"),
+                ("peer-c", "10.0.2.3", "peer-c-wifi"),
+                ("late-peer", "10.0.2.4", "late-peer-wifi")):
+            sim.attach_path(peer, Path(path, ip, "10.0.2.0/24", "lan"))
+        for source, source_path, target, target_path in (
+                ("sender", "sender-wifi", "peer-b", "peer-b-wifi"),
+                ("peer-b", "peer-b-wifi", "sender", "sender-wifi"),
+                ("sender", "sender-wifi", "peer-c", "peer-c-wifi"),
+                ("peer-c", "peer-c-wifi", "sender", "sender-wifi"),
+                ("sender", "sender-wifi", "late-peer", "late-peer-wifi"),
+                ("late-peer", "late-peer-wifi", "sender", "sender-wifi")):
+            sim.allow_unicast(source, source_path, target, target_path)
+
+        self.assertTrue(sim.freeze_message_recipients(
+            "sender", "fixed-audience", {"peer-b", "peer-c"}))
+        self.assertTrue(sim.send("sender", "peer-b", "fixed-audience")[0])
+        sim.restart_node("sender")
+        self.assertEqual(
+            sim.nodes["sender"].fixed_recipients["fixed-audience"],
+            {"peer-b", "peer-c"})
+
+        # A peer discovered after message creation cannot join the old message.
+        self.assertFalse(sim.send("sender", "late-peer", "fixed-audience")[0])
+        self.assertNotIn(("late-peer", "fixed-audience"),
+                         sim.nodes["sender"].outbox_targets)
+        self.assertFalse(sim.nodes["late-peer"].durable_messages)
+
+        self.assertTrue(sim.send("sender", "peer-c", "fixed-audience")[0])
+        self.assertIn(("peer-c", "fixed-audience"),
+                      sim.nodes["sender"].acked_targets)
+        self.assertNotIn(("late-peer", "fixed-audience"),
+                         sim.nodes["sender"].acked_targets)
+        sim.assert_invariants()
+
+    def test_implicit_first_send_freezes_single_recipient(self):
+        sim = ThreeNodeLanSimulator()
+        for peer, ip, path in (
+                ("sender", "10.0.3.1", "sender-wifi"),
+                ("peer-b", "10.0.3.2", "peer-b-wifi"),
+                ("late-peer", "10.0.3.3", "late-peer-wifi")):
+            sim.attach_path(peer, Path(path, ip, "10.0.3.0/24", "lan"))
+        sim.allow_unicast("sender", "sender-wifi", "peer-b", "peer-b-wifi")
+        sim.allow_unicast("peer-b", "peer-b-wifi", "sender", "sender-wifi")
+        sim.allow_unicast("sender", "sender-wifi", "late-peer", "late-peer-wifi")
+
+        self.assertTrue(sim.send("sender", "peer-b", "implicit-audience")[0])
+        self.assertEqual(
+            sim.nodes["sender"].fixed_recipients["implicit-audience"], {"peer-b"})
+        self.assertFalse(sim.send("sender", "late-peer", "implicit-audience")[0])
+        self.assertNotIn(("late-peer", "implicit-audience"),
+                         sim.nodes["sender"].outbox_targets)
+        self.assertTrue(any(
+            event["event"] == "message.late_recipient_rejected"
+            and event["target"] == "late-peer"
+            for event in sim.events))
+        sim.assert_invariants()
+
     def test_message_ack_and_outbox_state_are_independent_per_fixed_recipient(self):
         sim = ThreeNodeLanSimulator()
         for peer, ip, path in (
@@ -100,6 +161,8 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
                 ("peer-c", "peer-c-wifi", "sender", "sender-wifi")):
             sim.allow_unicast(source, source_path, target, target_path)
 
+        self.assertTrue(sim.freeze_message_recipients(
+            "sender", "shared-short-message", {"peer-b", "peer-c"}))
         sim.dropped_acks.add(("sender", "peer-b"))
         self.assertTrue(sim.send("sender", "peer-b", "shared-short-message")[0])
         self.assertIn(("peer-b", "shared-short-message"),
@@ -142,6 +205,8 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
                 ("peer-c", "peer-c-wifi", "sender", "sender-wifi")):
             sim.allow_unicast(source, source_path, target, target_path)
 
+        self.assertTrue(sim.freeze_message_recipients(
+            "sender", "shared-message", {"peer-b", "peer-c"}))
         sim.dropped_fragments.add(("sender", "peer-b", "shared-message", 2))
         sim.dropped_fragments.add(("sender", "peer-c", "shared-message", 7))
         self.assertTrue(sim.send_fragmented(

@@ -99,3 +99,11 @@ GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结�
 - Linux Python 3.13.18：53/53；默认 total 0.022198s、execution 0.015296s、process CPU 0.021178s；tracemalloc total 0.093461s、peak 826,425 bytes。
 - Windows Python 3.13.17：53/53；默认 total 0.038144s、execution 0.018164s、process CPU 0.015625s；tracemalloc total 0.112834s、peak 853,199 bytes。
 - 上述 CPU/heap 为 GitHub Runner 测试进程指标；非 Android 设备资源测量。
+
+
+## 11. T12 普通消息多收件人隔离回归样本（2026-11-30）
+
+- Run [46423810631](https://github.com/shua00/rebackmyphone3/actions/runs/46423810631)，commit `dae331e099b5805be11094bc73c2ffb9b6b16602`，completed/success，8/8 Job 成功；Artifact `app-diagnostic-and-slim-apks` 为 797,559 bytes。
+- Linux Python 3.13.18：54/54；默认 total 0.018860s、execution 0.006669s、process CPU 0.010014s；tracemalloc total 0.036859s、peak 830,055 bytes。
+- Windows Python 3.13.17：54/54；默认 total 0.038144s、execution 0.018164s、process CPU 0.015625s；tracemalloc total 0.112834s、peak 853,199 bytes。
+- 以上指标是 GitHub Runner Python 测试进程数据，不是 Android 设备资源数据。

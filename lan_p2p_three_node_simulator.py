@@ -77,6 +77,7 @@ class Node:
     outbox_targets: Set[Tuple[str, str]] = field(default_factory=set)
     acked_targets: Set[Tuple[str, str]] = field(default_factory=set)
     dispatched_targets: Set[Tuple[str, str]] = field(default_factory=set)
+    fixed_recipients: Dict[str, Set[str]] = field(default_factory=dict)
     outgoing_fragment_counts: Dict[Tuple[str, str], int] = field(default_factory=dict)
     fragment_ack_bitmaps: Dict[Tuple[str, str], Set[int]] = field(default_factory=dict)
     incoming_fragment_counts: Dict[Tuple[str, str], int] = field(default_factory=dict)
@@ -149,6 +150,7 @@ class ThreeNodeLanSimulator:
             "outbox_targets": set(),
             "acked_targets": set(),
             "dispatched_targets": set(),
+            "fixed_recipients": {},
             "outgoing_fragment_counts": {},
             "fragment_ack_bitmaps": {},
             "incoming_fragment_counts": {},
@@ -162,6 +164,7 @@ class ThreeNodeLanSimulator:
         node.outbox_targets = state["outbox_targets"]
         node.acked_targets = state["acked_targets"]
         node.dispatched_targets = state["dispatched_targets"]
+        node.fixed_recipients = state["fixed_recipients"]
         node.outgoing_fragment_counts = state["outgoing_fragment_counts"]
         node.fragment_ack_bitmaps = state["fragment_ack_bitmaps"]
         node.incoming_fragment_counts = state["incoming_fragment_counts"]
@@ -313,6 +316,45 @@ class ThreeNodeLanSimulator:
             return route
         return None
 
+    def freeze_message_recipients(self, source: str, message_id: str,
+                                  recipients: Iterable[str]) -> bool:
+        """Freeze the fixed recipient set before the first send attempt."""
+        if not message_id:
+            raise ValueError("message_id must not be empty")
+        target_set = set(recipients)
+        if not target_set or source in target_set:
+            raise ValueError("recipient set must be non-empty and exclude the sender")
+        if any(target not in self.nodes for target in target_set):
+            raise ValueError("all fixed recipients must already exist")
+        sender = self.nodes[source]
+        existing = sender.fixed_recipients.get(message_id)
+        if existing is not None:
+            return existing == target_set
+        if message_id in sender.dispatched or message_id in sender.outbox:
+            return False
+        sender.fixed_recipients[message_id] = target_set
+        self.events.append({"at": self.now_ms, "event": "message.recipients_frozen",
+                            "source": source, "id": message_id,
+                            "recipients": sorted(target_set)})
+        return True
+
+    def _is_fixed_recipient(self, source: str, target: str,
+                            message_id: str) -> bool:
+        sender = self.nodes[source]
+        recipients = sender.fixed_recipients.get(message_id)
+        if recipients is None:
+            # Backward-compatible single-target API: the first send attempt freezes one peer.
+            recipients = {target}
+            sender.fixed_recipients[message_id] = recipients
+            self.events.append({"at": self.now_ms, "event": "message.recipients_frozen",
+                                "source": source, "id": message_id,
+                                "recipients": [target], "implicit": True})
+        if target in recipients:
+            return True
+        self.events.append({"at": self.now_ms, "event": "message.late_recipient_rejected",
+                            "source": source, "target": target, "id": message_id})
+        return False
+
     @staticmethod
     def _refresh_message_aggregates(node: Node, message_id: str) -> None:
         if any(mid == message_id for _, mid in node.outbox_targets):
@@ -361,6 +403,8 @@ class ThreeNodeLanSimulator:
             raise ValueError("message_id must not be empty")
         started = self.now_ms
         sender, receiver = self.nodes[source], self.nodes[target]
+        if not self._is_fixed_recipient(source, target, message_id):
+            return False, 0
         target_key = (target, message_id)
         if target_key in sender.acked_targets:
             return True, 0
@@ -419,6 +463,8 @@ class ThreeNodeLanSimulator:
             raise ValueError("fragment_count must be between 1 and 1024")
         started = self.now_ms
         sender, receiver = self.nodes[source], self.nodes[target]
+        if not self._is_fixed_recipient(source, target, message_id):
+            return False, 0
         key = (target, message_id)
         if key in sender.acked_targets:
             return True, 0
@@ -649,6 +695,12 @@ class ThreeNodeLanSimulator:
                 assert peer_id in self.nodes
                 assert route.target_path_id in self.nodes[peer_id].paths, (
                     "route survived retirement of its exact target path"
+                )
+            for target_key in (
+                    node.outbox_targets | node.acked_targets | node.dispatched_targets):
+                target, message_id = target_key
+                assert target in node.fixed_recipients.get(message_id, set()), (
+                    "target delivery state must belong to the immutable recipient snapshot"
                 )
             for key, fragment_count in node.outgoing_fragment_counts.items():
                 assert 1 <= fragment_count <= 1024

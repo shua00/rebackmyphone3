@@ -218,3 +218,11 @@
 - LAN-MD-002：修复提交 `12de7117c5d8bc2826ce844aa1a23d7495993c4c` 引入目标级 outbox/acked/dispatched 状态；Run `46422441815` 8/8 成功。
 - LAN-MD-003：修复提交 `9665e4e24fd28e3dc86c7eba37c3a48701614568` 将分片恢复返回值改为 target-scoped；Run `46423138448` 8/8 成功。
 - T12 新增普通消息目标隔离测试；待 CI 后补最终证据。
+
+
+## 12. T13 固定收件人快照契约
+
+- 模型层要求消息首次发送前冻结固定收件人集合；首次单目标 send 隐式冻结为 singleton。
+- 迟到设备不应获得旧 message_id 的 Outbox/dispatch/ACK 状态。
+- 快照在 Sender runtime 重建后必须保持不变。
+- 该项对齐产品约束；不是新生产缺陷。T13 CI 待验收。

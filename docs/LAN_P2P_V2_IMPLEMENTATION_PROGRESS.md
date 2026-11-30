@@ -2109,3 +2109,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 在 T11 修正分片消息 per-target 状态后，新增普通消息同 message_id 多收件人的独立回归，覆盖 ACK 丢失、另一个目标先完成、单目标 Outbox 恢复及最终聚合状态清理。
 - 目标是确保 _deliver_due_acks、recover_outbox 和 send 的 target-scoped 语义不只适用于 fragmented 消息。
 - 专项测试预计由 53 项增至 54 项；不修改 Android 生产代码。
+
+
+## 2026-11-30：T13 固定收件人快照与迟到设备隔离（实施后待 CI）
+
+- 将“消息发送后不加入迟到设备”提升为仿真器显式契约：freeze_message_recipients 在首次发送前固定目标集合；旧单目标 API 在首次 send 时隐式冻结单一目标。
+- 固定目标快照进入 Node persistence，Sender runtime 重建后保持不变；send/send_fragmented 对快照外目标拒绝，且不写入目标 Outbox/dispatch/ACK 状态。
+- 更新 T11/T12 多收件人用例，在首次发送前显式冻结 B/C 完整目标集合。
+- 新增显式快照重建后拒绝迟到设备，以及隐式单目标快照拒绝迟到设备两项回归。
+- 本批不修改 Android 生产代码；测试数预计由 54 项增至 56 项。

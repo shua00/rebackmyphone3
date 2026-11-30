@@ -536,3 +536,12 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 将 T11 target-scoped 状态扩展到非分片普通消息：同一 message_id 发给 B/C，B 的 ACK 丢失而 C 已 ACK 时，B 必须继续待发。
 - B 的恢复事件只能清理 B 的目标记录，不能覆盖或重置 C 的 ACK。
 - 验证兼容 message 级聚合视图在部分完成期间允许同时存在 acked 与 outbox；真正的完成判断以目标级集合为准。
+
+
+## T13：固定收件人快照与迟到设备隔离
+
+- 消息首次发送前可显式调用 freeze_message_recipients(source, message_id, recipients) 固定目标集合。
+- 未显式注册时，首次 send/send_fragmented 尝试隐式冻结为单一目标，保持旧单收件人调用兼容。
+- 目标集合一旦冻结，不允许后续发现的设备加入同一个 message_id；被拒绝的目标不创建 Outbox、不 dispatch、不进入 ACK 状态。
+- 固定收件人快照属于发送端持久状态，Sender runtime 重建后仍保持不变。
+- 多收件人场景必须在首次发送前显式冻结完整集合；T11/T12 测试已调整为此契约。
