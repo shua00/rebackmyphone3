@@ -82,3 +82,12 @@ GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结�
 - Windows Python 3.13.17：52/52；默认 total 0.027420s、execution 0.010361s、process CPU 0.015625s；tracemalloc total 0.081494s、peak 805,147 bytes。
 - Artifact `app-diagnostic-and-slim-apks`：797,770 bytes。
 - 本样本的 Python CPU/heap 指标只代表 GitHub Runner 测试进程；Android 的真实 CPU/RSS/耗电和网络包成本仍不可得。
+
+
+## 9. T10 接收端 SQLite 分片持久化适配回归（2026-11-30）
+
+- 初始提交 `3acdd3d70773d3cb0396559d7a4f6a094afea8d3` 的 Run `46420173782` Android Build 因测试构造器误用失败；归类 TEST_DEFECT（LAN-TST-006），不属于生产缺陷。
+- 修正提交 `a64f93024e79825b87129ae6d951cfa16c6dbe63` 的 Push Run `46420427947` 和 PR Run `46420438178` 均 completed/success；8/8 Job 成功。
+- Android `testDebugUnitTest`、`assembleDebug`、APK 变体标记和 Artifact 上传均成功；Artifact `app-diagnostic-and-slim-apks`：797,816 bytes。
+- 本次新增 SQLite fragment-session 测试覆盖 Store close/reopen、索引顺序、重复/冲突、32 会话上限、TTL 和 Inbox commit 后临时缓存清理。
+- 测试使用 Robolectric/SQLite；不等于真实 OS 强杀、设备断电、TrackingService UDP 端到端或真机网络验收。

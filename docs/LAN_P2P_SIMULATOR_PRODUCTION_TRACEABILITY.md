@@ -1,0 +1,66 @@
+# LAN P2P 仿真器与 Android 生产测试追踪矩阵
+
+> 更新时间：2026-11-30  
+> 分支：feature/lan-p2p-v2-only  
+> 当前参考提交：a64f93024e79825b87129ae6d951cfa16c6dbe63  
+> 目的：明确 Python 三节点参考模型、Android 生产代码、Robolectric/SQLite 测试和真实设备验收之间的证据关系。不得把某一层的通过外推为其他层通过。
+
+## 1. 分层原则
+
+| 层级 | 主要作用 | 可证明 | 不能证明 |
+|---|---|---|---|
+| Python 三节点仿真 | 确定性拓扑、方向性 ACL、消息/分片故障注入、Outbox/ACK 状态机 | 场景状态转换和模型不变量 | Android API、真实 UDP、路由器/OEM 行为 |
+| Android 纯逻辑/Robolectric | 生产策略、路径身份、Socket 绑定计划、Store 状态与 SQLite 事务 | 被测生产类的代码级行为 | 真实设备网络栈和系统调度 |
+| Android Build/CI | 跨平台编译、单元测试和制品生成 | 当前提交的自动化构建与测试 | 真机可用性、实际功耗、网络稳定性 |
+| 真机验收 | Android Network、热点、VPN、路由器和设备组合 | 指定设备/系统/拓扑下的现场行为 | 未测试设备/拓扑的普遍保证 |
+
+## 2. 场景到生产代码的映射
+
+| 仿真主题 | 参考模型/场景 | Android 生产实现 | 对应测试文件 | 当前证据判断 |
+|---|---|---|---|---|
+| 路径发现与路由选择 | T1/T3/T6：广播域、单向发现、路径候选、路由复用 | LanAdaptiveRouteSelector、LanChatCachedRoutePolicy、LanNetworkPath | LanAdaptiveRouteSelectorTest、LanChatCachedRoutePolicyTest、LanNetworkPathTest | 逻辑策略已测；真实发现广播方向仍需设备验证 |
+| 广播入口与 Socket 绑定 | T3/T6：AP/STA 入口、方向性可见性 | LanChatBroadcastIngressPolicy、LanSocketBinding | LanChatBroadcastIngressPolicyTest、LanSocketBindingTest、LanSocketBindingBroadcastListenerTest | 接入策略和绑定计划已测；真实网卡接收行为未测 |
+| 路径/监听器生命周期 | T3/T5：多路径独立、路径代际、监听器替换 | LanChatPathRegistry、LanChatListenerRuntime、LanPathLifecycle、LanPathResourceOwner | LanChatPathRegistryTest、LanChatListenerRuntimeTest、LanPathLifecycleTest、LanPathResourceOwnerTest | 大量同进程策略/生命周期测试；不等于 OS 进程强杀或设备重启 |
+| 并发派发与资源所有权 | T5：路径写入、服务关闭、旧 Owner 迟到 | LanDispatchGate、LanPathResourceOwner | LanDispatchGateTest、LanPathResourceOwnerTest | 同进程锁/门控逻辑已测；真实线程调度时序仍需设备日志 |
+| Outbox/ACK/重试 | T2/T4/T8：ACK 丢失、重复、恢复、固定收件人、冷却和预算 | LanChatStore、LanChatRetryPolicy、TrackingService ACK/Outbox 流程 | LanChatStorePersistenceTest、LanChatRetryPolicyTest、LanChatStoreCachedRouteTest | SQLite 状态和策略已测；TrackingService 全网络链路不是同一测试范围 |
+| 长文本分片编码/重组 | T9：缺片、重复、乱序、ACK 丢失和最终 ACK 探测 | LanP2pFragments | LanP2pFragmentsTest | UTF-8、长度边界、Base64、SHA-256、非法 Unicode 已直接测试 |
+| 接收端分片持久化 | T9/T10：部分分片持久化、运行时重建、完整后清理 | LanChatStore 的 lan_chat_fragment_sessions / lan_chat_fragments / lan_inbox | LanChatStoreFragmentSessionTest | SQLite 关闭/重开、重复/冲突、上限、TTL、Inbox 后清理已测 |
+| 现场拓扑交叉可靠性 | T8：热点/VPN方向恢复、主副路由切换、Outbox原ID | 路径注册、缓存路由、Outbox 恢复策略 | 多个策略/Store 测试与 Python 组合场景 | 参考模型交叉验证；尚非真实热点/VPN/双路由现场验收 |
+
+## 3. 已核对的代表性 Android 测试规模
+
+以下为本次追踪抽查的选定测试文件中的 @Test 方法数，不是整个仓库所有 Android 测试的总数：
+
+| 测试文件 | 测试方法数 |
+|---|---:|
+| LanAdaptiveRouteSelectorTest | 4 |
+| LanChatBroadcastIngressPolicyTest | 6 |
+| LanChatCachedRoutePolicyTest | 6 |
+| LanChatPathRegistryTest | 27 |
+| LanChatListenerRuntimeTest | 28 |
+| LanDispatchGateTest | 11 |
+| LanPathResourceOwnerTest | 2 |
+| LanSocketBindingTest | 2 |
+| LanSocketBindingBroadcastListenerTest | 2 |
+| LanChatStorePersistenceTest | 25 |
+| LanChatRetryPolicyTest | 5 |
+| LanP2pFragmentsTest | 4 |
+| LanChatStoreFragmentSessionTest | 3 |
+| **合计（本次抽查文件）** | **125** |
+
+Python 三节点专项当前为 52 项；T1—T5 时记录的 572 项是当时完整 Python 回归集合的历史通过数，两者不可相加或混为一个覆盖率指标。
+
+## 4. 明确未覆盖的关键边界
+
+1. **TrackingService 端到端分片网络链路**：当前未使用真实 DatagramSocket/Network/Executor 完整跑通 fragment ingress → SQLite partial cache → reassembly → Inbox commit → final ACK 的集成测试。T9/T10 分别验证模型、生产分片原语和 SQLite Store，不能冒充端到端集成。
+2. **真实广播方向性**：Python ACL 是注入矩阵，不模拟 Android Wi-Fi 驱动、AP 客户端隔离、路由器固件或 OEM 广播接收差异。
+3. **VPN 行为**：模型仅注入路径方向可见性；没有模拟 VpnService、V2RayNG 应用分流、系统路由表、Network.bindSocket 或端口占用。
+4. **进程/系统故障**：Python restart_node 是运行时对象替换并恢复模型持久层；SQLite Store close/reopen 是代码级重开。两者都不等于 Android OS 强杀、设备重启、断电或多进程竞争。
+5. **设备资源成本**：模型计数是逻辑操作数；Python CPU/tracemalloc 是 CI Runner 测试进程指标。当前没有 Android CPU/RSS/电量/真实网络字节的设备遥测。
+6. **真实设备矩阵**：ZTE、Note8、R4X 的热点、双路由、VPN 和路径切换仍需用户重新授权后真机验收；当前真机验收暂停。
+
+## 5. 下一步建议
+
+- 优先评估是否把 TrackingService 的分片接收协调逻辑抽成可测试的纯逻辑/Store 协调器，再对接真实 Socket 入口；不要为了测试而大规模重构 TrackingService。
+- 在任何生产代码修改前，先通过 T1—T10 场景找出可复现的不变量违例，再按 PRODUCTION_DEFECT / MODEL_DEFECT / TEST_DEFECT / ENVIRONMENT_FAILURE 分类。
+- 只有模型与 Android 生产适配测试均通过后，才申请真机验收；真机结论按设备、Android 版本、网络拓扑逐项记录。

@@ -2075,3 +2075,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 - 在 CI 结果返回前审查新增测试，发现 LanChatStore 仅公开单参数 Context 构造器；新增测试误用了不存在的二参数构造器。
 - 归类 LAN-TST-006 / TEST_DEFECT；已改用生产公开构造器，未修改生产代码。待修正提交 CI 确认。
+
+
+## 2026-11-30：T10 接收端分片 SQLite 适配测试验收与生产追踪矩阵
+
+- T10 首次提交 `3acdd3d70773d3cb0396559d7a4f6a094afea8d3` 的 Run `46420173782` 因测试误用不存在的双参数 LanChatStore 构造器，在 Android Build 编译失败；已登记 LAN-TST-006 / TEST_DEFECT。
+- 修正提交 `a64f93024e79825b87129ae6d951cfa16c6dbe63` 对应 Push Run `46420427947` completed/success，8/8 Job 成功；PR Run `46420438178` 也全部成功。Android testDebugUnitTest、assembleDebug、APK 变体标记与 Artifact 上传成功；Artifact `app-diagnostic-and-slim-apks` 为 797,816 bytes。
+- LAN-TST-006 已关闭：使用 LanChatStore(Context) 公开构造器，未修改生产代码。
+- 新增 `docs/LAN_P2P_SIMULATOR_PRODUCTION_TRACEABILITY.md`，将 T1—T10 Python 模型与 Android 生产类/测试/真机边界逐项映射；抽查 13 个 Android 测试文件，共 125 个 @Test 方法。该数值是选定文件抽查，不是全仓测试总数。
+- 追踪审查确认下一项重要缺口是 TrackingService 实际 UDP 分片接收→SQLite→重组→Inbox→最终 ACK 的集成测试；当前模型、LanP2pFragmentsTest 和 LanChatStoreFragmentSessionTest 分别覆盖不同层，不能外推为端到端集成已通过。
+- 真机验收仍暂停；不修改 TrackingService 生产逻辑，先评估最小可测试协调器边界。

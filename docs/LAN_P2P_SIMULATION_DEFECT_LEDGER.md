@@ -177,11 +177,13 @@
 
 ### LAN-TST-006 — T10 SQLite fragment-session test used a non-existent Store constructor
 
-- 状态：FIXED（CI 待验收）
+- 状态：FIXED（CI 已验收）
 - 主分类：`TEST_DEFECT`
 - 现象：新增 LanChatStoreFragmentSessionTest 最初使用了不存在的二参数 LanChatStore(Context, String) 构造器。
 - 根因：测试作者误以为 Store 暴露了数据库名注入构造器；生产类只提供 LanChatStore(Context)，并使用固定 DB_NAME。
 - 处理：改用生产公开构造器 LanChatStore(Context)，继续通过既有固定测试数据库名做清理和隔离。
 - 生产代码修改：无。
 - 发现方式：提交 `3acdd3d70773d3cb0396559d7a4f6a094afea8d3` 后的代码审查，早于 CI 结果；不将其误记为生产缺陷。
-- 修正提交与 CI：待补。
+- 修正提交：`a64f93024e79825b87129ae6d951cfa16c6dbe63`。
+- 失败证据：初始提交 `3acdd3d70773d3cb0396559d7a4f6a094afea8d3` 的 Run `46420173782` 在 Android Build 编译时报构造器参数不匹配；其他非构建任务成功。
+- 回归证据：修正提交 Run `46420427947` completed/success，8/8 Job 成功；Android testDebugUnitTest、assembleDebug、APK 标记和 Artifact 上传成功。
