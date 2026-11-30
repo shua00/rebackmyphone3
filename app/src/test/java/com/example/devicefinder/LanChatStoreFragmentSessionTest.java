@@ -34,7 +34,7 @@ public class LanChatStoreFragmentSessionTest {
     @Before public void setUp() {
         context = RuntimeEnvironment.getApplication();
         context.deleteDatabase(DB_NAME);
-        store = new LanChatStore(context, DB_NAME);
+        store = new LanChatStore(context);
     }
 
     @After public void tearDown() {
@@ -63,7 +63,7 @@ public class LanChatStoreFragmentSessionTest {
                 fragments.get(0).base64Data, now));
 
         store.closeStore();
-        store = new LanChatStore(context, DB_NAME);
+        store = new LanChatStore(context);
         List<LanChatStore.IncomingFragment> partial = store.loadIncomingFragments(
                 RECEIVER, SENDER, "fragment-reopen", now + 1);
         assertEquals(2, partial.size());

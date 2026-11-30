@@ -11,7 +11,7 @@
 |---|---:|---|
 | `PRODUCTION_DEFECT` | 2 | 两项恢复冷却截止时间查询缺陷均已修复，并有 SQLite/Robolectric 回归及 CI 证据 |
 | `MODEL_DEFECT` | 1 | ACK 在途事件路径身份建模缺口；已修正模型并补测试，详细提交/Case 证据待补 |
-| `TEST_DEFECT` | 5 | 原有四项测试问题，另加 T6 方向性广播矩阵未显式声明拒绝方向；均不得计入生产缺陷 |
+| `TEST_DEFECT` | 6 | 原有四项测试问题，另加 T6 方向性广播矩阵未显式声明拒绝方向；均不得计入生产缺陷 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
 | `INCONCLUSIVE` | 1 | Secondary Worker 缺少显式 bounded join；当前证据不足以认定生产缺陷，保留观察 |
 
@@ -173,3 +173,15 @@
 - 新增测试文件：`app/src/test/java/com/example/devicefinder/LanChatStoreFragmentSessionTest.java`。
 - 目标是验证生产 SQLite partial-fragment session 与 T9 模型的持久化假设一致；所有测试均为 Robolectric/SQLite 代码级证据。
 - 若出现失败，按生产存储缺陷与测试构造问题分别登记；不把单元测试通过表述为真实进程强杀、断电或网络链路通过。
+
+
+### LAN-TST-006 — T10 SQLite fragment-session test used a non-existent Store constructor
+
+- 状态：FIXED（CI 待验收）
+- 主分类：`TEST_DEFECT`
+- 现象：新增 LanChatStoreFragmentSessionTest 最初使用了不存在的二参数 LanChatStore(Context, String) 构造器。
+- 根因：测试作者误以为 Store 暴露了数据库名注入构造器；生产类只提供 LanChatStore(Context)，并使用固定 DB_NAME。
+- 处理：改用生产公开构造器 LanChatStore(Context)，继续通过既有固定测试数据库名做清理和隔离。
+- 生产代码修改：无。
+- 发现方式：提交 `3acdd3d70773d3cb0396559d7a4f6a094afea8d3` 后的代码审查，早于 CI 结果；不将其误记为生产缺陷。
+- 修正提交与 CI：待补。

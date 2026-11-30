@@ -2069,3 +2069,9 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Android `testDebugUnitTest`、`assembleDebug` 成功；APK Artifact `app-diagnostic-and-slim-apks` 为 797,770 bytes。T9 新增 LanP2pFragmentsTest 四项生产分片原语测试随 Android 单元测试执行。
 - T10 新增 LanChatStoreFragmentSessionTest，验证接收端 SQLite 分片缓存关闭/重建恢复、索引排序、重复/冲突、完整重组→Inbox commit→临时缓存清理、32 会话上限及 TTL。
 - 本批不修改 Android 生产代码；等待 Linux/Windows Python、Android 单元测试及 APK CI 完成后再验收。
+
+
+## 2026-11-30：T10 测试构造问题预检修正
+
+- 在 CI 结果返回前审查新增测试，发现 LanChatStore 仅公开单参数 Context 构造器；新增测试误用了不存在的二参数构造器。
+- 归类 LAN-TST-006 / TEST_DEFECT；已改用生产公开构造器，未修改生产代码。待修正提交 CI 确认。
