@@ -1856,62 +1856,6 @@ public final class LanChatStore extends SQLiteOpenHelper {
         }
     }
 
-    /** Add a newly discovered peer to all open first-discovery snapshots. */
-    /**
-     * Add a newly verified peer to every still-open first-discovery snapshot.
-     * The caller may supply an existing transaction so route activation and target
-     * admission become one atomic commit instead of two competing SQLite writer turns.
-     */
-    private boolean addDiscoveryPeerToOpenMessages(SQLiteDatabase db, String peerId, long now) {
-        Cursor c = null;
-        try {
-            c = db.rawQuery(
-                    "SELECT message_id,delivery_deadline_ms FROM lan_outbox WHERE state='discovery_pending'",
-                    null);
-            while (c.moveToNext()) {
-                String messageId = c.getString(0);
-                long deadline = c.getLong(1);
-                if (deadline <= 0L) {
-                    // A verified peer may appear while the message is still queued.
-                    // Discovery membership starts only after the first actual UDP dispatch.
-                    continue;
-                }
-                if (now >= deadline) {
-                    if (!finalizeDiscoveryMessage(db, messageId)) return false;
-                    continue;
-                }
-                ContentValues target = new ContentValues();
-                target.put("message_id", messageId);
-                target.put("peer_id", peerId);
-                target.put("status", "pending");
-                long rowId = db.insertWithOnConflict(
-                        "lan_outbox_targets", null, target, SQLiteDatabase.CONFLICT_IGNORE);
-                if (rowId < 0 && !rowExists(db, "lan_outbox_targets",
-                        "message_id=? AND peer_id=?", new String[]{messageId, peerId})) return false;
-            }
-            return true;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            if (c != null) c.close();
-        }
-    }
-
-    public boolean addDiscoveryPeerToOpenMessages(String peerId) {
-        if (peerId == null || peerId.length() == 0) return false;
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            if (!addDiscoveryPeerToOpenMessages(db, peerId, System.currentTimeMillis())) return false;
-            db.setTransactionSuccessful();
-            return true;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            db.endTransaction();
-        }
-    }
-
     private boolean finalizeDiscoveryMessage(SQLiteDatabase db, String messageId) {
         Cursor c = db.rawQuery(
                 "SELECT COUNT(*),SUM(CASE WHEN status='acked' THEN 1 ELSE 0 END) " +
@@ -2402,7 +2346,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     + "AND verified_listener_instance_id=?",
                     new String[]{peerId, ip, String.valueOf(port), String.valueOf(now),
                             pathFingerprint, String.valueOf(listenerGeneration), listenerInstanceId});
-            if (updated != 1 || !addDiscoveryPeerToOpenMessages(db, peerId, now)) return false;
+            if (updated != 1) return false;
             db.setTransactionSuccessful();
             return true;
         } catch (Exception failure) {
