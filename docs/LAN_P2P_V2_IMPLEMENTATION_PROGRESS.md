@@ -1895,3 +1895,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 提交 be31e53e56d705dae1b6540fb369f90617ead273 的 PR Run 46373703503 最终 completed/success：Python 全量、RDS-1 Linux/Windows、三节点 Linux/Windows、Windows Socket Binding、Android testDebugUnitTest、Debug/Release APK 构建和 Artifact 上传均成功。
 - 同 SHA Push Run 46373696133 的非 Android 检查成功；Android Build 因 Maven Central 对多个依赖返回 HTTP 429 Too Many Requests 而失败，归类 ENVIRONMENT_FAILURE。相同 SHA 的 PR Build 成功，因此不将 Push 的依赖仓库限流记为代码缺陷。
 - 本次 PR Build 提供了 Replay/Consent/Inbox/History 新增 Robolectric 测试的编译与执行证据；真机验收仍暂停，远程诊断仍封存。
+
+### Rescue2 RDS-C09 容量边界阶段验收（2026-11-30）
+
+- 已完成 Replay、Consent、Outbox、Inbox、History 五类容量边界审查与测试。Replay 发现并修复每个任务新增 task+nonce 两个 ledger entry 却未预留两个容量槽位的生产缺陷；其余 Store 按当前生产策略验证满载拒绝或最旧记录淘汰。
+- Android 适配器证据：提交 `be31e53e56d705dae1b6540fb369f90617ead273` 的 PR Run `46373703503` 成功，包含 `testDebugUnitTest` 与 Debug/Release APK 构建。Push Run `46373696133` 的 Android Build 因 Maven Central HTTP 429 失败，归类环境故障；同 SHA PR 成功。
+- Python 模型/JSONL 证据：提交 `47c010fd736ad1bbe44e38fdf8617a65242ebd46` 的 Push Run `46374661132` 与 PR Run `46374667475` 均成功，包含完整 Python 回归、RDS-1 Linux/Windows 和跨平台仿真；PR APK 构建也成功。
+- C09 可标记为仿真与适配器自动化验证完成。真机验收仍暂停；远程诊断仍封存；旧版 `pull_logs_multi()` 未修改。下一项按契约顺序进入 C11（进程重启后 Replay/Inbox 持久化去重），C12（SQLite 清理时钟边界）仍待后续。

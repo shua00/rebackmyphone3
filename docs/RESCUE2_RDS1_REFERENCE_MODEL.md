@@ -249,3 +249,11 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - History：100 条上限；第 101 条保存后保留最新 100 条，淘汰最旧记录。新增 SQLite/Robolectric 测试验证首尾保留边界。
 - Python 参考模型新增 CAPACITY_SEED 预置事件，并通过七条共享 JSONL C09 fixture 覆盖 Replay 两侧边界、Consent 两种满载拒绝、Outbox 满载拒绝、Inbox 最旧淘汰、History 最旧淘汰；Android Robolectric/SQLite 适配器测试分别验证真实 Store 行为。
 - 证据边界：这些测试使用 Robolectric/SQLite/SharedPreferences，不代表厂商 ROM、真实进程崩溃或多进程并发行为；不改变远程诊断封存状态，不触发真机验收。
+
+### C09 Python 参考模型与跨平台 CI 最终验收
+
+- `tools/rescue2_diagnostic_simulator.py` 新增 `CAPACITY_SEED`，用于在确定性场景中预置指定存储容量；模型同时显式执行 Replay 双 entry admission、Consent 活跃/保留容量、Outbox 满载拒绝、Inbox 最旧淘汰和 History 最新 100 条保留策略。
+- 新增七条 JSONL fixtures：`RDS-C09-replay-exact-fit`、`RDS-C09-replay-overflow`、`RDS-C09-consent-active-full`、`RDS-C09-consent-retained-full`、`RDS-C09-outbox-full`、`RDS-C09-inbox-full-evicts-oldest`、`RDS-C09-history-full-keeps-newest`。Python 测试逐项断言拒绝/接受结果、最终计数及被淘汰/保留对象。
+- 模型提交 `47c010fd736ad1bbe44e38fdf8617a65242ebd46` 的 Push Run `46374661132` 与 PR Run `46374667475` 均 `completed/success`；完整 Python 回归、RDS-1 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功，PR Build APK 与 Artifact 上传也成功。
+- Android 适配器边界测试和 Replay 修复在前一提交 `be31e53e56d705dae1b6540fb369f90617ead273` 的 PR Run `46373703503` 已通过 `testDebugUnitTest`、Debug/Release APK 构建和 Artifact 上传。相同 SHA 的 Push Run `46373696133` 因 Maven Central HTTP 429 失败，归类 `ENVIRONMENT_FAILURE`；不能覆盖同 SHA PR 成功证据。
+- 因此 C09 的参考模型/JSONL 与 Android Robolectric/SQLite 适配器两层验证均已有成功 CI 证据。此结论只针对仿真与自动化测试，不代表真机验收、真实网络或远程诊断链路通过。
