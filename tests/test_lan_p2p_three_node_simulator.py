@@ -439,6 +439,40 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertNotIn(("b", "a-lan1"), sim.nodes["a"].routes)
         sim.assert_invariants()
 
+    def test_sta_and_ap_paths_are_isolated_and_independently_recoverable(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("zte", Path(
+            "zte-sta", "192.168.1.8", "192.168.1.0/24", "router2"))
+        sim.attach_path("zte", Path(
+            "zte-ap", "192.168.210.1", "192.168.210.0/24", "zte-hotspot"))
+        sim.attach_path("note8", Path(
+            "note8-sta", "192.168.1.71", "192.168.1.0/24", "router2"))
+        sim.attach_path("r4x", Path(
+            "r4x-hotspot", "192.168.210.2", "192.168.210.0/24", "zte-hotspot"))
+        sim.allow_unicast("note8", "note8-sta", "zte", "zte-sta")
+        sim.allow_unicast("r4x", "r4x-hotspot", "zte", "zte-ap")
+
+        # STA and AP are distinct broadcast domains and must resolve to
+        # different exact path identities on the same physical peer.
+        self.assertTrue(sim.send("note8", "zte", "sta-path-message")[0])
+        self.assertTrue(sim.send("r4x", "zte", "ap-path-message")[0])
+        sta_route = sim.nodes["note8"].routes[("zte", "note8-sta")]
+        ap_route = sim.nodes["r4x"].routes[("zte", "r4x-hotspot")]
+        self.assertEqual(sta_route.target_path_id, "zte-sta")
+        self.assertEqual(ap_route.target_path_id, "zte-ap")
+
+        # Retiring the AP path must not invalidate the independent STA route.
+        sim.detach_path("zte", "zte-ap")
+        self.assertFalse(sim.send("r4x", "zte", "ap-path-unavailable")[0])
+        self.assertTrue(sim.send("note8", "zte", "sta-path-still-live")[0])
+        self.assertNotIn(("zte", "r4x-hotspot"), sim.nodes["r4x"].routes)
+
+        # Reattaching the AP identity restores only the AP-side candidate.
+        sim.attach_path("zte", Path(
+            "zte-ap", "192.168.210.1", "192.168.210.0/24", "zte-hotspot"))
+        self.assertTrue(sim.send("r4x", "zte", "ap-path-restored")[0])
+        sim.assert_invariants()
+
     def test_invariant_rejects_ack_without_dispatch(self):
         sim = reference_three_phone_topology()
         sim.nodes["note8"].acked.add("impossible")
