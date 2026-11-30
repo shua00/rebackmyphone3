@@ -179,6 +179,95 @@ public class LanChatFragmentReceiveCoordinatorTest {
         assertTrue(store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
     }
 
+    @Test public void fragmentAckSendFailureDoesNotLoseDurableFragmentAndDuplicateCanBeAcked()
+            throws Exception {
+        LanP2pFragments.Fragment part = LanP2pFragments.split(repeat('f', 301)).get(0);
+        AtomicBoolean current = new AtomicBoolean(true);
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger finalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+
+        LanChatFragmentReceiveCoordinator.Result first =
+                LanChatFragmentReceiveCoordinator.receive(
+                        store, RECEIVER, SENDER, MESSAGE, part.index, part.count,
+                        part.totalBytes, part.sha256, CREATED_AT, part.base64Data,
+                        "sender", NOW, current::get,
+                        new LanChatFragmentReceiveCoordinator.AckSender() {
+                            @Override public boolean sendFragmentAck() {
+                                fragmentAcks.incrementAndGet();
+                                return false;
+                            }
+                            @Override public boolean sendFinalAck() { finalAcks.incrementAndGet(); return false; }
+                        },
+                        (body, name) -> { inboxCommits.incrementAndGet(); return false; }, gate());
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.PARTIAL, first.status);
+        assertEquals(1, store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).size());
+        assertEquals(1, fragmentAcks.get());
+
+        LanChatFragmentReceiveCoordinator.Result retry =
+                receive(part, current, fragmentAcks, finalAcks, new AtomicBoolean(true),
+                        inboxCommits, new AtomicBoolean(true));
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.PARTIAL, retry.status);
+        assertEquals(1, store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).size());
+        assertEquals(2, fragmentAcks.get());
+        assertEquals(0, finalAcks.get());
+    }
+
+    @Test public void staleIngressAfterFragmentCommitWithholdsAckButKeepsDurableFragment()
+            throws Exception {
+        LanP2pFragments.Fragment part = LanP2pFragments.split(repeat('g', 301)).get(0);
+        AtomicInteger guardChecks = new AtomicInteger();
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger finalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+
+        LanChatFragmentReceiveCoordinator.Result stale =
+                LanChatFragmentReceiveCoordinator.receive(
+                        store, RECEIVER, SENDER, MESSAGE, part.index, part.count,
+                        part.totalBytes, part.sha256, CREATED_AT, part.base64Data,
+                        "sender", NOW,
+                        () -> guardChecks.incrementAndGet() == 1,
+                        new LanChatFragmentReceiveCoordinator.AckSender() {
+                            @Override public boolean sendFragmentAck() { fragmentAcks.incrementAndGet(); return true; }
+                            @Override public boolean sendFinalAck() { finalAcks.incrementAndGet(); return true; }
+                        },
+                        (body, name) -> { inboxCommits.incrementAndGet(); return true; }, gate());
+
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.STALE, stale.status);
+        assertEquals(0, fragmentAcks.get());
+        assertEquals(0, finalAcks.get());
+        assertEquals(0, inboxCommits.get());
+        assertEquals(1, store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).size());
+    }
+
+    @Test public void partialSessionReopenedThenFinalFragmentCompletesThroughProductionCoordinator()
+            throws Exception {
+        String body = repeat('r', 901);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        AtomicBoolean current = new AtomicBoolean(true);
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger finalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+        AtomicBoolean finalAckResult = new AtomicBoolean(true);
+        AtomicBoolean inboxCommitResult = new AtomicBoolean(true);
+
+        receive(parts.get(0), current, fragmentAcks, finalAcks, finalAckResult, inboxCommits, inboxCommitResult);
+        receive(parts.get(2), current, fragmentAcks, finalAcks, finalAckResult, inboxCommits, inboxCommitResult);
+        store.closeStore();
+        store = new LanChatStore(context);
+
+        receive(parts.get(1), current, fragmentAcks, finalAcks, finalAckResult, inboxCommits, inboxCommitResult);
+        LanChatFragmentReceiveCoordinator.Result completed =
+                receive(parts.get(3), current, fragmentAcks, finalAcks,
+                        finalAckResult, inboxCommits, inboxCommitResult);
+
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED, completed.status);
+        assertTrue(completed.finalAckSent);
+        assertEquals(1, inboxCommits.get());
+        assertEquals(1, finalAcks.get());
+        assertTrue(store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+    }
+
     @Test public void deliveredInboxDigestMismatchIsRejectedWithoutAck() throws Exception {
         String original = repeat('a', 301);
         assertTrue(store.storeIncoming(RECEIVER, SENDER, MESSAGE,
