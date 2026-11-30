@@ -123,16 +123,15 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 状态：REAL_ENVIRONMENT_GAP。
 - 下一步：先用已保存的 ZTE/Note8/R4X 日志校准模型假设；真机矩阵仍需用户明确授权后执行。
 
-### R-08 — 群聊与多目标隔离（只读审计完成，发现窗口语义需明确）
+### R-08 — 群聊与多目标隔离（目标级审计完成；路由准入误扩张已修正，CI 待验证）
 
-- 已有生产类证据：Android `LanChatStorePersistenceTest` 覆盖固定目标快照重启持久化、离线无 endpoint 目标保留、逐目标 ACK/8 次预算隔离、Peer-scoped recovery、发现窗口准入、分片 ACK 位图隔离与持久化、并发 Inbox 去重。T11—T16 模型/CI 证据按缺陷台账引用。
-- 固定目标结论：已知 Peer 在消息创建时由 SQLite 事务固定；后续 `lan_peers` 新增 Peer 不扩张既有快照。一个目标 ACK/预算/恢复不会清除或重置其他目标。
-- 语义分歧：空目标消息保留 `discovery_pending`，首次实际发送打开 10 秒窗口；窗口内 Peer route admission 会把新验证 Peer 加入仍开放消息，普通 ACK/首轮 fragment ACK 也可在窗口内创建 message-scoped target。这是 T14—T16 明确测试的设计行为，但与 T13“消息创建后收件人不可扩张”的严格表述存在边界冲突。尤其 route admission 触发的 target insert 不要求新 Peer 先证明收到该 message，因此可能在广播后把新出现的 Peer 加入旧消息。
-- 分类：`DESIGN_CONTRACT_CONFLICT / NOT_YET_CLASSIFIED_AS_PRODUCTION_DEFECT`。若严格 send-time freeze 适用于空目标消息，需先修订模型和最小反例，再决定生产改动；若接受 10 秒动态发现，需把它写成显式产品例外。不得把固定目标测试通过推广成“所有消息都冻结”。
-- 额外观察：`markAttempt()` 提交 attempt reservation 后到实际 UDP send 前，ACK 线程可能先将该目标置为 ACKed；发送线程没有再读一次目标状态，因此存在极窄的冗余数据报竞态。Inbox 幂等可避免重复显示，但缺少生产编排级 barrier 测试。分类 `BOUNDED_REDUNDANT_SEND_RACE / TEST_GAP`，未证实为消息丢失或跨目标污染。
-- 缺口：多 Android 群聊真机证据、成员显式离开/移除语义、真实网络分区与部分送达 UI 端到端验收仍缺失；不能以 SQLite/Robolectric 结果替代 L4/L5。
-- 状态：`L2_STORE_INVARIANTS_PRESENT / DISCOVERY_POLICY_CONFLICT / DEVICE_UNVERIFIED`。
-- 下一步：先确认空目标消息是否允许首次广播后的 10 秒动态成员发现；若要求严格冻结，优先修订准入规则，使旧消息的 target admission 必须绑定发送时快照或该消息的实际收件证据。另以 barrier 测试补证 ACK/dispatch 竞态。真机验收继续等待用户授权。
+- 已有生产类证据：Android `LanChatStorePersistenceTest` 覆盖固定目标快照持久化、离线目标保留、逐目标 ACK/重试预算、Peer-scoped recovery、发现窗口、分片 ACK bitmap 隔离与 Inbox 幂等。
+- 已确认并修正的边界：`markPeerRouteRegistryAdmitted()` 原先将“Peer 路由已准入”错误地同时解释为“Peer 是所有开放旧消息的收件人”，通过 `addDiscoveryPeerToOpenMessages()` 插入 target。提交 `5baecd3c4367eb48bf0977cfaba063a06359bcb8` 删除该隐式扩张；路由准入现在只更新路由提示。提交 `b730b1c5b41fee25202d0855330772d3a8b34f31` 增加/调整 Store 回归，验证路由准入本身不产生旧消息 target，而消息级 ACK 可以在窗口内建立 ACKed target。
+- 空目标消息仍有首次实际广播后的有界发现窗口；普通 authenticated message ACK 和长消息首轮 authenticated fragment ACK 仍可建立消息级 target。更强的“只有首次广播 flight 的接收者可加入，后续重试期间新加入设备不得加入”语义仍需单独定义与补证，不能将本轮修正夸大为完全 send-time freeze。
+- ACK/dispatch 窄竞态：`markAttempt()` 提交后、UDP send 前，ACK 线程可能先完成目标 ACK，发送线程仍可能多发一个数据报。分类 `BOUNDED_REDUNDANT_SEND_RACE / TEST_GAP`；暂无消息丢失或跨目标污染证据。下一步如需补证，使用生产 dispatch seam + barrier，不用压力循环。
+- 本轮 commit workflow 查询无关联 PR run，commit status 无 checks；因此本次代码修正 CI 状态为 `PENDING_CI`，不得标记通过。L4/L5 真实设备证据仍缺失。
+- 状态：`ROUTE_ADMISSION_TARGET_EXPANSION_FIXED_PENDING_CI / MESSAGE_SCOPED_DISCOVERY_REMAINS / BOUNDED_REDUNDANT_SEND_RACE_TEST_GAP / DEVICE_UNVERIFIED`。
+- 下一步：先取得本轮 Android 单测和 APK CI 结果；随后再决定是否为首个广播 flight 与后续 retry 引入更严格的成员边界。真机验收继续等待用户授权。
 
 ### R-09 — 真实设备资源基线
 
