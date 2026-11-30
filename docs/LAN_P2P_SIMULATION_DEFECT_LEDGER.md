@@ -362,60 +362,45 @@
 - 结论：连续失败的固定 500ms 恢复唤醒风险已修复并通过完整必要 CI。此结论不等于所有 Outbox 调度事件风暴、真实设备 CPU/电量成本或现场网络异常均已校准；这些仍按 R-04 的剩余范围观察。
 
 
-## 17. R-08 多目标投递与收件人生命周期只读审计（2026-12-01）
+## 17. R-08 多目标投递、收件人生命周期与 ACK/dispatch 竞态（2026-12-01）
 
-- 审计基线：`2a874df5ddc7324139c77d31b3f88841a89c097b`。
-- 范围：Android `LanChatStore`、`TrackingService` 的 Outbox 发送/ACK/恢复链、`LanChatStorePersistenceTest`，以及 T11—T16 模型/测试历史。
-- 本轮无生产代码、测试代码修改；未发现可直接定性为新 `PRODUCTION_DEFECT` 的目标级 ACK 串扰或重试预算共享缺陷。
+- 初始只读审计基线：`2a874df5ddc7324139c77d31b3f88841a89c097b`；修正前代码基线：`5e050e9aca1434efa356fa342f93067b3ab9aa2e`。
+- 本轮生产修正：`5baecd3c4367eb48bf0977cfaba063a06359bcb8`；Android Store 回归更新：`b730b1c5b41fee25202d0855330772d3a8b34f31`。
+- 变更范围仅 `LanChatStore.java` 与 `LanChatStorePersistenceTest.java`；没有改动 `TrackingService` 的 Socket/Lease/Executor 资源所有权，也没有启动真机验收。
 
-### 已由 Android 生产类测试覆盖的关键不变量
+### 已有目标级不变量
 
-1. 固定收件人消息在一个 SQLite 事务中持久化 Outbox 与 `(message_id, peer_id)` 目标行；重启后快照不随 `lan_peers` 新增项扩张。
-2. 已知离线 Peer 即使没有当前 endpoint 也保留为独立目标，重启后仍可恢复。
-3. 每个目标独立保存 status、attempt_count、last_attempt/last_sent endpoint、fragment ACK bitmap；`markAttempt`、`acknowledge` 和 peer-scoped recovery 均按 message+peer 操作。
-4. 一个目标耗尽 8 次自动发送预算，不阻塞同一消息中另一个目标继续尝试和 ACK。
-5. Peer 恢复事件只重置该 Peer 未 ACK 的目标；其他 Peer 和已 ACK 目标不被重置。
-6. 分片 ACK bitmap 按 Peer 隔离、重复 ACK 幂等，并在 Store close/reopen 后保留。
-7. Inbox 使用 receiver scope + sender Peer + message ID 唯一身份；相同 payload 的并发重复提交只形成一条 durable row，复用 ID 但 body 不同则拒绝。
+Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化、离线无 endpoint 目标保留、逐目标 ACK/重试预算、Peer-scoped recovery、分片 ACK bitmap 隔离与持久化、并发 Inbox 去重。它们是 L2 SQLite/Robolectric 证据，不等于真实多 Android 群聊。
 
-相关 Android 测试包括：
-- `knownOfflinePeersWithoutCurrentRoutesAreFrozenAndNeverExpandedAfterRestart`
-- `fixedRecipientOutboxAndAckSurviveCloseAndReopen`
-- `exhaustedTargetDoesNotBlockAnotherRecipientsRetryOrAck`
-- `peerRecoveryResetsOnlyItsOwnExhaustedTargetInMultiRecipientMessage`
-- `ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline`
-- `broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable`
-- `broadcastFragmentAckAdmissionIsBoundedAndCannotReopenFrozenMessages`
-- `concurrentIdenticalInboxDeliveriesCommitExactlyOneDurableRow`
+### 空目标发现窗口：修正路由准入与消息收件人准入混用
 
-T11—T16 既有 CI 证据仍按原台账引用；本轮只读审计没有新 CI，也不把历史 CI 等同于真机群聊验收。
+原实现的 `markPeerRouteRegistryAdmitted()` 在成功标记路由后，还调用 `addDiscoveryPeerToOpenMessages()`，把新 Peer 插入所有仍开放的空目标消息。这个动作只证明 Peer 路由已进入 Registry，并不证明该 Peer 收到某一条特定消息，因此会让路由后来出现的设备成为旧消息的重试收件人。
 
-### 需要产品语义明确的发现窗口例外
+本轮已删除 `addDiscoveryPeerToOpenMessages()`，`markPeerRouteRegistryAdmitted()` 现在只更新与 Peer、endpoint、Path Fingerprint、Listener Generation、Service Instance 完全匹配的路由准入提示，不再改变任何 Outbox target。路由认证和消息收件人准入由此分离。
 
-固定目标路径符合“消息创建时收件人集合固定”。但空目标路径不是同一契约：
+空目标消息仍保留首次实际广播打开的有界发现窗口；窗口内只有消息级 ACK 路径可创建 message-scoped target：普通 authenticated `chat.ack`，以及长消息首轮 authenticated fragment ACK。窗口关闭后拒绝迟到 ACK/fragment ACK。这里的 ACK 是针对 message ID 的接收证据，不再把单纯 route admission 当成收件人证据。后续新消息仍可使用已验证路由形成自己的目标快照。
 
-- `enqueueWithRecipientSnapshot()` 在没有已知 Peer 时保留 `discovery_pending`。
-- 首次实际发送调用 `beginOrReadDiscoveryWindow()`，打开 10 秒发现窗口。
-- 窗口内，`markPeerRouteRegistryAdmitted()` 会通过 `addDiscoveryPeerToOpenMessages()` 把新验证 Peer 加入所有仍开放的空目标消息。
-- 普通 authenticated `chat.ack` 可在窗口内为未知 Peer 建立 ACKed target；长消息首轮 fragment ACK 可建立 message-scoped target，最多 64 个。
-- 窗口到期后结算为固定状态；之后的新 Peer 不得加入。
+新增/调整 Android 回归：
+- `verifiedPeerRouteAdmissionDoesNotJoinAnAlreadyBroadcastMessage`：路由准入成功后旧消息 target 仍为空；同一 Peer 对该消息提交 ACK 后才创建 ACKed target。
+- `firstDiscoveryWindowSurvivesReopenWithoutRouteBasedRecipientAdmission`：发现窗口 deadline 在 Store 重开后保持不变，且路由信息本身不会填充 target；窗口到期后结算为 `waiting_peers`。
+- `ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline`、`broadcastFragmentAckAdmissionIsBoundedAndCannotReopenFrozenMessages` 保留消息级 ACK/fragment ACK 的有界准入保护。
 
-这套行为由 T14—T16 与 Android SQLite/Robolectric 测试明确保护，不是偶然的未测试分支。但它与 T13“消息创建后收件人不可扩张”的严格表述存在语义边界：空目标消息允许在首次发送后的 10 秒内动态扩张。尤其 `addDiscoveryPeerToOpenMessages()` 是由 Peer route admission 触发，不要求该 Peer 必须先证明自己收到这条具体消息；因此它可能把首次广播之后才出现的设备加入旧消息，并在后续 Outbox 重试时单播补送。
+**剩余语义边界**：空目标消息仍允许首次广播后的发现窗口内，通过该消息自身的 authenticated ACK/fragment ACK 识别实际接收者。若“发送时冻结”被解释为严格禁止任何首次广播之后才收到重试广播的 Peer 成为目标，则还需把首个广播 flight 与后续重试区分开，并设计消息级 flight/challenge 证据；本轮没有声称已解决这一更强语义，也没有贸然关闭首次发现和恢复能力。
 
-审计分类：`DESIGN_CONTRACT_CONFLICT / NOT_YET_CLASSIFIED_AS_PRODUCTION_DEFECT`。若产品要求所有消息严格按发送时成员冻结，则空目标发现机制与该要求不一致，应先修订设计契约和最小反例，再决定是否修改生产代码；若产品接受“首次广播的 10 秒动态发现成员”，则应把它作为显式例外写入产品语义，而不能笼统宣称所有消息都严格冻结收件人。
+### ACK 与 UDP dispatch 窄竞态
 
-### 发送与 ACK 的窄竞态观察
+`markAttempt()` 的 SQLite 事务提交 attempt reservation 后，`TrackingService` 才执行最后 Path/Route 检查并调用 UDP send。独立 ACK 处理可能在两者之间把目标置为 ACKed；发送线程没有在 datagram 前重新检查 target ACK 状态，因此可能额外发送一个冗余数据报。该竞态不会把 Peer A 的 ACK 应用到 Peer B；Inbox 幂等保护重复显示。
 
-`markAttempt()` 在 SQLite 事务中检查目标未 ACK、预算和 backoff，并记录 attempt reservation；事务提交后，`TrackingService` 再进行最后一次 Path/Route 检查并调用 UDP send。独立 ACK 线程可能在 attempt 事务提交之后、UDP send 之前把目标状态改为 ACKed；发送线程不会在 datagram 前再次读取该目标状态，因此极窄窗口内可能多发一个冗余数据报。
+分类：`BOUNDED_REDUNDANT_SEND_RACE / TEST_GAP`，不是已证实消息丢失或跨目标污染。暂不增加跨 ACK/Socket 的新锁或把 SQLite 写事务跨越 UDP send；这类改动可能扩大锁范围或阻塞接收线程。后续若要补证，应把生产 dispatch 逻辑抽出可控 seam，用 barrier 精确暂停在 attempt commit 与 datagram send 之间，注入 ACK 并断言额外发送行为。不能用纯压力循环替代确定性时序测试。
 
-- 该窗口不会让一个 Peer 的 ACK 清除其他 Peer；Inbox 的 message identity 和幂等写入可抑制重复显示。
-- 当前未找到针对这一具体交错的 Android 生产编排测试。
-- 分类为 `BOUNDED_REDUNDANT_SEND_RACE / EVIDENCE_GAP`，不是已证实消息丢失或跨目标污染缺陷；后续若优先补证，应使用可控 barrier 在 markAttempt commit 与 UDP dispatch 之间注入 ACK，断言行为并量化额外发送。
+### CI 与证据边界
 
-### R-08 当前结论
+- 本轮代码提交的 GitHub workflow 查询未返回关联 PR workflow run，commit status 也没有 check records；因此 **CI 尚未验证**，不能将本轮修正标记为通过。需要下一次 PR synchronize/CI 运行后核验 Android 单测、APK build 及必要 Python/模拟器 jobs。
+- 当前 Store 不变量保留 L2 历史证据；本轮新增测试代码尚未获得新的 L2 CI 结果。没有 L4 Android 平台网络证据或 L5 OEM 真机证据。
+- 多 Android 群聊、成员离开/显式移除、真实网络分区、部分送达 UI 与设备资源成本仍未验收；真机验收继续暂停。
 
-- 目标级持久化、独立 ACK、独立重试预算、Peer-scoped recovery、Inbox 去重：`L2_STORE_INVARIANTS_PRESENT`。
-- 空目标发现窗口：`10s_DYNAMIC_ADMISSION_POLICY`，与严格 send-time freeze 存在契约歧义。
-- 窄 ACK/dispatch 竞态：`BOUNDED_REDUNDANT_SEND_RACE / TEST_GAP`。
-- 多 Android 群聊、成员离开/显式移除、真实网络分区和 UI 部分送达体验：仍无 L4/L5 验收证据。
-- 本轮不改生产代码，不增加测试数量，不启动真机验收。
+### 当前结论
+
+- 路由准入不再能单独扩张旧消息目标：生产代码与回归已提交，CI 待验证。
+- 消息级 ACK/fragment ACK 仍提供首次发现窗口内的消息特定收件人证据；更强的“只允许首个广播 flight 的成员”语义尚未实现。
+- ACK/dispatch 窄竞态保留为有界冗余发送与确定性测试缺口，暂不扩大生产改动。
