@@ -1266,3 +1266,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run `46327090119` 全部 jobs 成功：Python communication services、Windows Socket Binding、Android change detection、Android Build APK、APK variant labeling、APK upload 均通过。
 - 本批测试验收通过：证明单个目标达到重试上限不会阻塞同一消息的其他目标独立发送与 ACK；消息级状态在仍有可重试目标时保持 `pending`，仅当剩余未 ACK 目标均不可继续自动重试时聚合为 `retry_paused`。
 - 本批无生产代码或发送策略变更。文档验收记录提交后，仍需对最新文档 HEAD 再执行完整 CI。
+
+## 2026-11-30：T2 ACK 乱序、路径退休与双端重启交叉补测
+
+- 在现有“多消息 ACK 按到期时间排序”和“选择性 ACK 丢包与双端重启”用例基础上，新增交叉测试 `test_ack_reordering_path_retirement_and_dual_restart_are_isolated`。
+- 场景：Note8→ZTE 的 ACK 延迟 5000ms；随后 Note8→R4X 的 ACK 延迟 100ms；退休 ZTE 原路径，只丢弃 ZTE ACK；同时重启 Note8 与 ZTE；先推进 100ms，R4X ACK 正常完成，再推进到旧 ZTE ACK 原到期点，确认旧 ACK 不会复活。
+- 恢复 ZTE 原路径后使用相同 message_id 补发，验证接收端去重、持久化事件仅一次、ACK 最终清除对应 Outbox，且 R4X 消息状态不受影响。
+- 代码测试提交：`0245d31ee897575d0d8eafaa0d9ca164b27fda0a`；专项文档提交：`80ea2b37e46519a6de5db6b2b2cd61133c67a662`。
+- 当前验收状态：等待最新文档 HEAD `80ea2b37e46519a6de5db6b2b2cd61133c67a662` 的完整 CI；通过前不标记本补测批次完成。
+- 边界：仍为 Python 确定性仿真，不代表 Android 真实进程崩溃、SQLite crash consistency 或真实 UDP 切网行为。
