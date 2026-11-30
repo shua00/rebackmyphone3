@@ -442,6 +442,16 @@ public class LanChatStorePersistenceTest {
                 "android-cooldown-peer", 179_999L));
         assertEquals(0, store.loadTargets("peer-recovery-cooldown-restart").get(0).attemptCount);
 
+        // Exhaust the target again during the cooldown. Its persisted recovery timestamp
+        // must still schedule the deadline even though the previous recovery reset its counter.
+        db = store.getWritableDatabase();
+        db.execSQL("UPDATE lan_outbox_targets SET attempt_count=? WHERE message_id=? AND peer_id=?",
+                new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                        "peer-recovery-cooldown-restart", "android-cooldown-peer"});
+        assertEquals(180_000L, store.nextPeerRecoveryEventEligibleAtMs(
+                "android-cooldown-peer", 179_999L));
+        assertEquals(180_000L, store.nextRecoveryEventEligibleAtMs(179_999L));
+
         assertTrue(store.resumeExhaustedRetriesForPeerRecoveryEvent(
                 "android-cooldown-peer", 180_000L) >= 1);
         assertEquals(Long.MAX_VALUE, store.nextPeerRecoveryEventEligibleAtMs(
