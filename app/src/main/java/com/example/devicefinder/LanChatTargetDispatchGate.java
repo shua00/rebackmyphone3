@@ -20,11 +20,16 @@ final class LanChatTargetDispatchGate {
     }
 
     private static final class Entry {
-        final ReentrantLock lock = new ReentrantLock();
+        // Fair ordering prevents a stream of fragment sends from indefinitely overtaking an ACK.
+        final ReentrantLock lock = new ReentrantLock(true);
         int users;
     }
 
     private final Map<String, Entry> entries = new HashMap<>();
+
+    private static String keyFor(String messageId, String peerId) {
+        return messageId.length() + ":" + messageId + peerId;
+    }
 
     <T> T runExclusive(String messageId, String peerId, Operation<T> operation)
             throws Exception {
@@ -32,7 +37,7 @@ final class LanChatTargetDispatchGate {
                 || peerId == null || peerId.isEmpty() || operation == null) {
             throw new IllegalArgumentException("messageId, peerId and operation are required");
         }
-        final String key = messageId.length() + ":" + messageId + peerId;
+        final String key = keyFor(messageId, peerId);
         final Entry entry;
         synchronized (entries) {
             Entry existing = entries.get(key);
@@ -61,6 +66,14 @@ final class LanChatTargetDispatchGate {
     int activeEntryCountForTest() {
         synchronized (entries) {
             return entries.size();
+        }
+    }
+
+    boolean hasQueuedWaitersForTest(String messageId, String peerId) {
+        if (messageId == null || peerId == null) return false;
+        synchronized (entries) {
+            Entry entry = entries.get(keyFor(messageId, peerId));
+            return entry != null && entry.lock.hasQueuedThreads();
         }
     }
 }
