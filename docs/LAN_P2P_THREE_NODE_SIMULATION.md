@@ -273,3 +273,9 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 推进至旧 AP ACK 到期时间，确认旧包不会复活，R4X Outbox 保留未确认消息。
 - 仅恢复 AP Path Identity 后，以相同 message_id 补发；ZTE 接收端识别重复消息，不重复持久化，ACK 到达后 R4X Outbox 清理。
 - 该用例将 STA/AP 路径隔离、ACK 到期排序、路径退休、选择性丢包、局部恢复和接收端幂等放入同一确定性时间线；不代表真实 Android 双接口并发或真实 UDP 切网行为已获验证。
+
+
+### 并行 ACK 时间线的测试建模注意事项
+
+- 新组合场景中，首次路由发现会推进逻辑时钟（默认每条新路由 1,200ms）；若只按 ACK delay 设置较短间隔，后续消息的路由发现可能使前一条 ACK 在第二次发送结束前就已到期。
+- 因此构造并行在途 ACK 时，必须把发现成本纳入时间线计算，先明确每次发送后的 `now_ms` 与各 ACK 的 `due_at`，再断言队列长度和到达顺序。该规则避免把已正常到达的 ACK 误判为丢失。
