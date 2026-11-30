@@ -1399,3 +1399,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 同步仿真说明文档；仅修改测试与文档，不修改 Android 生产逻辑。
 - 测试初始提交：`3def7ca2`；测试构造修正：`a676f1d5`；仿真说明文档提交：`932e13c3`。
 - 等待最新进度文档 HEAD 的完整 CI 后验收。
+
+## 2026-11-30：T4 Peer 恢复冷却跨 Store 重启持久化回归（等待 CI）
+
+- 新增生产 SQLite/Robolectric 测试 `peerRecoveryCooldownDeadlineSurvivesStoreRestart`。
+- 验证指定 Peer 的恢复事件写入 `last_recovery_at_ms` 后，关闭并重新创建 `LanChatStore`，冷却截止时间仍可由 Peer 级与全局调度查询恢复。
+- 冷却截止前重复恢复事件不得重置预算；到达截止时刻后允许下一恢复轮次，并再次验证新的预算状态。
+- 本批仅增加持久层回归测试及仿真/进度文档，不修改 Android 生产逻辑、Python 仿真器或 CI workflow。
+- 测试提交：`0f674bcb`；断言修正提交：`628ce13d`。
+- 最新代码 HEAD `628ce13d7425453afdecb2a6c4438988bead7f11` 的 push/PR CI 正在运行；必须等待该 HEAD 的完整 CI（含 APK 构建、变体标记和上传）结束后再验收。
