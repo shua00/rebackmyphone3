@@ -132,4 +132,95 @@ public class DiagnosticTaskRunAdapterTest {
         context.deleteDatabase("diagnostic_run_history.db");
     }
 
+
+    @Test public void concurrentAdapterCallsBothEnterApprovedTaskProbeBeforeCompletion() throws Exception {
+        final Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        context.deleteDatabase("diagnostic_run_history.db");
+        final Rescue2AdminTrustStore trust = new Rescue2AdminTrustStore(context);
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair pair = generator.generateKeyPair();
+        final String fingerprint = trust.trustP256PublicKey(pair.getPublic().getEncoded());
+        final long now = 1800000000300L;
+        final DiagnosticTaskEnvelope envelope = new DiagnosticTaskEnvelope("task-c05-race", fingerprint,
+                Arrays.asList("phone-c05"), Arrays.asList("android.runtime"),
+                1800000000000L, 1800000600000L, "CCCCCCCCCCCCCCCCCCCCCC");
+        String json = envelope.toJson();
+        byte[] domain = "rebackmyphone3/rescue2-admin-task/v1\\0".getBytes(StandardCharsets.UTF_8);
+        Signature signer = Signature.getInstance("SHA256withECDSA");
+        signer.initSign(pair.getPrivate());
+        signer.update(domain);
+        signer.update(json.getBytes(StandardCharsets.UTF_8));
+        DiagnosticTaskVerifier.Result verified = DiagnosticTaskVerifier.verifyAndConsume(
+                json, signer.sign(), "phone-c05", now, trust,
+                new DiagnosticTaskReplayStore(context));
+        assertTrue(verified.accepted);
+
+        final DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
+        assertTrue(consent.registerPending(verified, now));
+        assertTrue(consent.approve(fingerprint, envelope.taskId, now + 1));
+        final DiagnosticRunHistoryStore history = new DiagnosticRunHistoryStore(context);
+        final java.util.concurrent.CountDownLatch probesEntered =
+                new java.util.concurrent.CountDownLatch(2);
+        final java.util.concurrent.CountDownLatch releaseProbes =
+                new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicInteger executions =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicReference<Throwable> firstFailure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<Throwable> secondFailure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        DiagnosticExecutor.TestCase blockingProbe = new DiagnosticExecutor.TestCase(
+                "android.runtime", new DiagnosticExecutor.Probe() {
+            @Override public boolean isSupported() { return true; }
+            @Override public java.util.Map<String, Long> execute() throws Exception {
+                executions.incrementAndGet();
+                probesEntered.countDown();
+                if (!releaseProbes.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                    throw new AssertionError("test did not release concurrent probes");
+                return Collections.singletonMap("ok", 1L);
+            }
+        });
+        Runnable first = adapterCall(context, verified, trust, consent, history, now + 2,
+                blockingProbe, firstFailure);
+        Runnable second = adapterCall(context, verified, trust, consent, history, now + 2,
+                blockingProbe, secondFailure);
+        Thread one = new Thread(first, "c05-adapter-one");
+        Thread two = new Thread(second, "c05-adapter-two");
+        one.start();
+        two.start();
+        try {
+            assertTrue("both adapter calls should reach Probe before either can complete",
+                    probesEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals("the same APPROVED task was executed twice", 2, executions.get());
+        } finally {
+            releaseProbes.countDown();
+            one.join(5000);
+            two.join(5000);
+        }
+        assertFalse("first adapter thread leaked", one.isAlive());
+        assertFalse("second adapter thread leaked", two.isAlive());
+        assertEquals(2, executions.get());
+        history.close();
+        context.deleteDatabase("diagnostic_run_history.db");
+    }
+
+    private static Runnable adapterCall(final Context context,
+            final DiagnosticTaskVerifier.Result verified,
+            final Rescue2AdminTrustStore trust,
+            final DiagnosticTaskConsentStore consent,
+            final DiagnosticRunHistoryStore history, final long now,
+            final DiagnosticExecutor.TestCase probe,
+            final java.util.concurrent.atomic.AtomicReference<Throwable> failure) {
+        return new Runnable() {
+            @Override public void run() {
+                try {
+                    DiagnosticTaskRunAdapter.executeWithProbes(context, verified, trust, consent,
+                            history, now, null, null, Collections.singletonList(probe));
+                } catch (Throwable problem) {
+                    failure.compareAndSet(null, problem);
+                }
+            }
+        };
+    }
 }
