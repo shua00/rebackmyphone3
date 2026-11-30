@@ -1481,3 +1481,19 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 结论：目前没有证据表明 Secondary Worker 延迟 finally 会导致已撤销 Owner 复活、旧 Instance 删除替代实例，或 SQLite 在已接受 Executor 任务完成前关闭。SQLite 的生命周期由 Executor termination barrier 保护，而不是依赖 Secondary Thread join。
 - 保留观察项：Secondary Worker stop 路径没有显式 bounded join；Socket close/interrupt 后 Worker finally 异步完成。当前审计未证明其会访问 SQLite 或绕过已关闭的 Service/Path Gate；但在真实 Android/OEM 环境仍应关注阻塞 receive 退出和正在处理数据报时的线程收尾时延。不能将 Executor drain 等同于所有 Listener Thread 已退出。
 - 本轮为只读审计，无生产代码修改、无新增测试；结论不替代真机系统调度与网络栈验证。
+
+
+## 2026-11-30：T5 Primary/Secondary Listener 角色切换审计与确定性补测（等待 CI）
+
+- 已验收前一批文档 HEAD：Run `46345493114` 的 Python、Windows Socket Binding、Android 变更检测、APK Build、变体标记和上传全部成功。
+- 只读审计 `TrackingService` 主 Listener 的 Path Plan admission、primary socket publish/finally、`requestRescueListenerRestart()`、`reconcileLanChatSecondaryListeners()`、`stopSecondaryLanChatListener()` 与 Service Destroy。
+- **角色语义澄清**：Primary 与 Secondary 在当前 Runtime 中都以同一 `LanChatListenerKey.Role.UNICAST` 注册；两者不是两个可并行占用同一逻辑路径的 Runtime role。相同 path fingerprint 的 Instance/Lease key 因而形成互斥预约。独立的 `BROADCAST_INGRESS` 是另一类 ingress role，不应误认为 primary/secondary 的角色标识。
+- **Primary → Secondary**：新 Path Plan 发布后，旧 Primary 不会被 Secondary reconciliation 当作普通 Secondary 立即停止；Primary restart 先撤销 Owner/Lease 并关闭旧 Socket。Primary worker finally 在关闭 Socket、移除旧 Instance 后清理 active-primary 状态，再按最新 Path Plan 重新 reconcile，原路径此时才可作为 Secondary 重新预约。旧 finally 对 Runtime Lease/Instance 使用 identity compare-and-remove。
+- **Secondary → Primary**：新计划把该路径选为 primary 后，Secondary reconciliation 先执行 Owner revoke → Socket close → interrupt → Instance compare-remove；Primary 的 Runtime Instance admission 对同一路径执行同一 UNICAST key 预约，不能在旧预约仍存在时重复启动。路径身份未退休时可沿用同一 PathVersion；只有完整 Path Plan 确认路径身份消失/重建才改变 Path Generation。
+- **与 Service Destroy 并发**：Destroy 通过 Service Write Gate 先设置 `serviceDestroyed` 并撤销 Owner；Primary/Secondary 的 Path Write admission、Socket attach、Lease publish、Thread attach 和启动前复核均检查关闭状态/Owner/PathVersion。Secondary retry 还会再次检查 Service、PathVersion 和当前计划。未发现角色切换能越过已关闭 Gate 复活 Listener 的证据。
+- 新增两项 Java Runtime 确定性回归：
+  - `primaryToSecondaryHandoffReleasesSamePathOwnerBeforeReplacement`：同一 PathVersion/UN​​ICAST key 下，模拟旧 Primary 撤销、Socket 释放、Instance 退出后由 Secondary 接管；再模拟旧 Primary 延迟 finally，确认不能移除新 Secondary。
+  - `secondaryToPrimaryHandoffRejectsDelayedSecondaryFinally`：模拟 Secondary 先撤销并释放端口，再由 Primary 接管；旧 Secondary 延迟 finally 不得移除新 Primary。
+- 测试提交：`097b761c0db06c4a1f00b62c8b02f17494779aa1`。本轮未发现新的生产代码缺陷，未修改生产逻辑。
+- **限制/观察项**：这些测试验证 Runtime reservation、Owner、Lease、Socket 释放顺序和 stale-finally 身份隔离；不能代替 Android 实际 Network 绑定、同端口重绑、系统回调调度及 OEM Socket 行为。Secondary Worker 仍无显式 bounded join，继续保留真机观察。
+- 本文档更新后必须等待最新进度文档 HEAD 对应完整 CI（含 APK Build、变体标记和上传）全部成功，方可验收本批。
