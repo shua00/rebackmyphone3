@@ -115,5 +115,16 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         self.assertEqual("ACCEPTED", result["storeResults"]["cancel-B"])
 
     
+    def test_receiver_persistence_failure_is_retried_before_exposure_and_deduplicated(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C10"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual(1, result["transportSendCount"])
+        self.assertEqual(3, result["receiveAttempts"]["evt-c10"])
+        self.assertEqual("INBOX_PERSISTENCE_FAILED", result["outcomes"]["3"])
+        self.assertEqual("RECEIVE_ACCEPTED_DURABLE", result["outcomes"]["4"])
+        self.assertEqual("RECEIVE_DUPLICATE", result["outcomes"]["5"])
+        self.assertEqual(1, result["uniqueInboxEventCount"])
+
 if __name__ == "__main__":
     unittest.main()
