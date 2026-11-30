@@ -225,3 +225,12 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 恢复 ZTE 路径后以相同 message_id 补发，接收端不重复持久化，新 ACK 到达后 Outbox 清理。
 - CI Run `46325905134` 全部任务成功：Python、Windows Socket Binding、Android 变更检测、APK 构建、变体标记与制品上传。
 - 自动化场景验收通过；不代表真实 Android 进程崩溃恢复或切网 UDP 行为已验证。
+
+## T2 组合补测：ACK 乱序、路径退休与双端重启交叉隔离
+
+- 新增 test_ack_reordering_path_retirement_and_dual_restart_are_isolated，把此前分别验证的 ACK 到期排序、选择性路径退休、发送端/接收端重启和幂等补发放入同一时序。
+- 先向 ZTE 发送 5000ms 延迟 ACK 的消息，再向 R4X 发送 100ms 延迟 ACK 的独立消息；退休 ZTE 精确路径后，只允许 ZTE ACK 被丢弃，R4X ACK 保留。
+- 在 ACK 在途期间同时重启 Note8 与 ZTE；推进 100ms，验证较早到期的 R4X ACK 仍正常完成；再推进至旧 ZTE ACK 原定到期时刻，确认它不会因时间推进而复活，Note8 Outbox 仍保留该消息。
+- 恢复 ZTE 原路径身份后，以相同 message_id 补发；验证接收端持久账本去重、message.persisted 仍恰好一次，新 ACK 到达后只清理对应 Outbox。
+- 该用例补齐了“乱序 + 选择性丢包 + 双端重启 + 恢复”的交叉时序；仍是确定性模型测试，不替代真实 Android 进程崩溃、SQLite crash consistency 或 UDP 切网真机测试。
+- 测试提交：0245d31e；最终验收以本提交及随后文档提交对应的最新 HEAD 完整 CI 为准。
