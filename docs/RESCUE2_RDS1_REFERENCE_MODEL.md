@@ -164,3 +164,18 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 若要稳定复现 stale-read，需要可控的存储适配器/测试 seam，在读快照与 commit 之间设置屏障；是否引入此 seam 或改为 SQLite 原子约束，应先确认目标语义，不为测试而无必要扩大生产 API。
 - 当前推荐目标仍以 RDS-0 开放决策为准：若明确支持单进程多实例，需共享锁/单一协调器或原子存储约束；若仅支持单实例，应明确并强制实例生命周期约束。尚未批准生产修复方案。
 - 本轮未修改 Android 生产代码、Android Store 测试、CI workflow 或旧版 `pull_logs_multi()`；远程诊断仍封存；真机验收仍暂停。
+### RDS-C03 CI 结果
+
+- 模型提交 `732681db4870a8400617a138f2bc4cae95195177` 的 Push Run [46368384133](https://github.com/shua00/rebackmyphone3/actions/runs/46368384133) 与 PR Run [46368392141](https://github.com/shua00/rebackmyphone3/actions/runs/46368392141) 均成功。
+- Fixture 提交 `8b7ae5b3e8a4d56fa7dad9825a1d2635ff9ad42b` 的 Push Run [46368426272](https://github.com/shua00/rebackmyphone3/actions/runs/46368426272) 与 PR Run [46368434246](https://github.com/shua00/rebackmyphone3/actions/runs/46368434246) 均成功。
+- 测试提交 `e2dcec6cc592c583c5cfa87b7fca9779d7bdc1f2` 的 Push Run [46368458652](https://github.com/shua00/rebackmyphone3/actions/runs/46368458652) 与 PR Run [46368465904](https://github.com/shua00/rebackmyphone3/actions/runs/46368465904) 均成功，PR Build 成功。
+- 以上是参考模型和完整 CI 证据，不是 SharedPreferences 多线程运行时复现。
+
+## 11. RDS-C05 取消与完成的跨实例提交顺序
+
+- 新增事件：`CONSENT_TRANSITION_READ`、`CONSENT_TRANSITION_COMMIT`，把状态检查与状态写入分成两个可交错事件。
+- Fixture：`RDS-C05-cancel-complete-commit-order-wins`。两个任务分别模拟 CANCELLED 先提交/COMPLETED 后提交，以及 COMPLETED 先提交/CANCELLED 后提交。
+- 两个独立实例都先读取 APPROVED，因此模型允许两个操作都根据旧快照返回 ACCEPTED；最终状态由最后一次持久化提交覆盖决定。
+- 测试断言任务 A 最终 COMPLETED、任务 B 最终 CANCELLED，并验证两个顺序中两次调用都可能报告成功。
+- 该模型只针对跨实例无共享锁的当前读改写结构；同一个 Store 实例的方法级 `synchronized` 会串行化调用。它不是 Android 运行时竞态复现，不意味着推荐语义已获批准。
+- C05 当前仅有 Python 参考模型与 fixture 测试；Android/Robolectric 适配器并发验证尚未实施。生产修复需先确定线性化点及单实例/多实例支持范围。
