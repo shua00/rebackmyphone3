@@ -257,3 +257,9 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 模型提交 `47c010fd736ad1bbe44e38fdf8617a65242ebd46` 的 Push Run `46374661132` 与 PR Run `46374667475` 均 `completed/success`；完整 Python 回归、RDS-1 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功，PR Build APK 与 Artifact 上传也成功。
 - Android 适配器边界测试和 Replay 修复在前一提交 `be31e53e56d705dae1b6540fb369f90617ead273` 的 PR Run `46373703503` 已通过 `testDebugUnitTest`、Debug/Release APK 构建和 Artifact 上传。相同 SHA 的 Push Run `46373696133` 因 Maven Central HTTP 429 失败，归类 `ENVIRONMENT_FAILURE`；不能覆盖同 SHA PR 成功证据。
 - 因此 C09 的参考模型/JSONL 与 Android Robolectric/SQLite 适配器两层验证均已有成功 CI 证据。此结论只针对仿真与自动化测试，不代表真机验收、真实网络或远程诊断链路通过。
+## 16. RDS-C11 进程重启后的 Replay / Inbox 持久化去重
+
+- Replay fixture `RDS-C11-replay-persists-across-restart`：同一 taskId/nonce 首次消费成功；模拟进程崩溃与重启后再次消费必须返回 REPLAY_REJECTED，task 与 nonce 两条 ledger entry 均仍存在。
+- Inbox fixture `RDS-C11-inbox-deduplicates-after-restart`：同一 eventId 首次持久化返回 RECEIVE_ACCEPTED_DURABLE；进程重启后再次接收返回 RECEIVE_DUPLICATE，最终仍只有一条 inbox row。
+- Android Replay 适配器由现有 `persistsTaskAndNonceReplayProtectionAndPrunesExpiredEntries()` 覆盖：新建 Store 实例后，同 taskId 与同 nonce 均拒绝；Inbox 新增 SQLite/Robolectric 测试，关闭并重新创建 `DiagnosticBatchLocalStore` 后验证同 eventId 仍被拒绝且原 row 可读。
+- 证据边界：Store 实例重建/Robolectric 模拟持久化对象重建，不等同于真实 Android 进程被系统杀死、设备重启、厂商存储损坏或多进程并发。

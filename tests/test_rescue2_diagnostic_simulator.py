@@ -176,5 +176,24 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         self.assertNotIn("capacity-seed-0", history["historyRunIds"])
         self.assertIn("run-c09-new", history["historyRunIds"])
 
+    def test_c11_replay_and_inbox_deduplication_survive_process_restart(self):
+        scenarios = [x for x in load_jsonl(FIXTURES / "rds1_initial.jsonl")
+                     if x["scenarioId"].startswith("RDS-C11-")]
+        self.assertEqual(2, len(scenarios))
+        results = {scenario["scenarioId"]: Rescue2DiagnosticReferenceModel(
+            scenario["clockStartEpochMs"]).run(scenario) for scenario in scenarios}
+        replay = results["RDS-C11-replay-persists-across-restart"]
+        self.assertEqual("REPLAY_CONSUMED", replay["outcomes"]["1"])
+        self.assertEqual("REPLAY_REJECTED", replay["outcomes"]["4"])
+        self.assertEqual(2, replay["replayEntryCount"])
+        self.assertEqual(["task:task-c11"], replay["replayTaskKeys"])
+        self.assertEqual(["nonce:nonce-c11"], replay["replayNonceKeys"])
+        inbox = results["RDS-C11-inbox-deduplicates-after-restart"]
+        self.assertEqual("RECEIVE_ACCEPTED_DURABLE", inbox["outcomes"]["3"])
+        self.assertEqual("RECEIVE_DUPLICATE", inbox["outcomes"]["6"])
+        self.assertEqual(2, inbox["receiveAttempts"]["evt-c11"])
+        self.assertEqual(1, inbox["uniqueInboxEventCount"])
+        self.assertEqual(["evt-c11"], inbox["inboxEventIds"])
+
 if __name__ == "__main__":
     unittest.main()

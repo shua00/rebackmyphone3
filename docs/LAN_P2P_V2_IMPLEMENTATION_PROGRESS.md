@@ -1902,3 +1902,9 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Android 适配器证据：提交 `be31e53e56d705dae1b6540fb369f90617ead273` 的 PR Run `46373703503` 成功，包含 `testDebugUnitTest` 与 Debug/Release APK 构建。Push Run `46373696133` 的 Android Build 因 Maven Central HTTP 429 失败，归类环境故障；同 SHA PR 成功。
 - Python 模型/JSONL 证据：提交 `47c010fd736ad1bbe44e38fdf8617a65242ebd46` 的 Push Run `46374661132` 与 PR Run `46374667475` 均成功，包含完整 Python 回归、RDS-1 Linux/Windows 和跨平台仿真；PR APK 构建也成功。
 - C09 可标记为仿真与适配器自动化验证完成。真机验收仍暂停；远程诊断仍封存；旧版 `pull_logs_multi()` 未修改。下一项按契约顺序进入 C11（进程重启后 Replay/Inbox 持久化去重），C12（SQLite 清理时钟边界）仍待后续。
+### Rescue2 RDS-C11 进程重启后持久化去重场景（2026-11-30）
+
+- 新增两条 JSONL fixture：Replay taskId/nonce 在 PROCESS_CRASH + PROCESS_RESTART 后再次消费仍 REPLAY_REJECTED；Inbox eventId 在持久化接收后模拟重启，再次接收返回 RECEIVE_DUPLICATE。
+- Python 参考模型测试断言重启前后结果、ledger entry 数、Inbox 唯一记录数及 receive attempt 数。
+- Android Replay 复用现有 Robolectric Store 重建测试（同一 SharedPreferences backing store）；Inbox 新增关闭并重建 SQLite Store 后重复 eventId 仍被去重的适配器测试。
+- 本轮只增加测试、fixture 与文档；不修改生产存储策略、远程 Transport 或旧版 pull_logs_multi()；真机验收继续暂停。

@@ -113,4 +113,14 @@ public class DiagnosticBatchLocalStoreTest {
                 store.received("batch-store", 256).stream()
                         .anyMatch(item -> item.eventId.equals(oldest.eventId)));
     }
+    @Test public void inboxEventIdRemainsDeduplicatedAfterStoreRecreation() {
+        DiagnosticBatchEnvelope incoming = event(System.currentTimeMillis());
+        assertTrue(store.acceptIncoming(incoming));
+        assertEquals(1, store.received("batch-store", 10).size());
+        store.close();
+        store = new DiagnosticBatchLocalStore(context);
+        assertFalse("durably stored event must remain a duplicate after store recreation",
+                store.acceptIncoming(incoming));
+        assertEquals(1, store.received("batch-store", 10).size());
+    }
 }
