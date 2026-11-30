@@ -9,7 +9,7 @@
 
 | 分类 | 本版登记数 | 当前判断 |
 |---|---:|---|
-| `PRODUCTION_DEFECT` | 2 | 两项恢复冷却截止时间查询缺陷均已修复，并有 SQLite/Robolectric 回归及 CI 证据 |
+| `PRODUCTION_DEFECT` | 4 | T1—T16 两项恢复冷却缺陷已修复；T16 后 Listener 退避缺陷已通过 L2 回归；另发现分片完成探测无法重发最终 ACK 的缺陷，修复已提交、CI 待完成 |
 | `MODEL_DEFECT` | 3 | ACK 在途事件路径身份及多收件人状态聚合问题；均已修正并有跨平台 CI 回归证据 |
 | `TEST_DEFECT` | 6 | 包括测试时间线、候选缓存、Gate API、Socket 资源构造、T6 ACL 矩阵和 T10 Store 构造器问题；均已修正并按各自证据关闭 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
@@ -77,6 +77,37 @@
 - 回归测试：`LanChatListenerRetryBackoffTest` 覆盖首档、连续失败递增、5 分钟上限及成功就绪后重置。
 - CI：Run [46470964419](https://github.com/shua00/rebackmyphone3/actions/runs/46470964419)，8/8 Jobs success；Android Build 执行 `gradle testDebugUnitTest assembleDebug` 和 `gradle assembleRelease -PincludeDiagnostics=false`，均成功。
 - 结论：生产代码控制流缺陷已修复，并通过 L2 自动化回归；L4/L5 设备证据仍缺失。不得把本次修复外推为所有 Android/OEM 环境均已验证。
+
+
+### LAN-POSTT16-PROD-004 — 分片 Inbox 已提交且缓存清理后，最终 ACK 丢失无法通过完成探测恢复
+
+- 状态：FIXED_PENDING_CI
+- 主分类：`PRODUCTION_DEFECT`
+- 次级标签：`FRAGMENT_RECEIVE`、`DURABLE_INBOX`、`FINAL_ACK_RECOVERY`
+- 发现方式：2026-12-01 R-05 生产接收链源码审计；非 T1—T16 原始缺陷。
+- 修复前源码证据：
+  - `TrackingService.java` Blob `663789cf3691a68a03d8c5694a87cf12305eca8b`，第 9258—9271 行：Inbox commit 成功后删除 fragment session，再发送最终 `chat.ack`。
+  - `LanChatStore.java` Blob `1e042d78c55cda2ddd0a73a0bc86ac73c5dc7218`，第 1978—2086 行：无 partial session 时收到片段会创建新的 session。
+  - `TrackingService.java` 同一修复前 Blob，第 8927—8933 行：发送端在所有 fragment ACK 已确认但 final ACK 未到时，会重发最后一个 fragment 作为 completion probe。
+- 触发序列：
+  1. 接收端收齐所有片段，完成重组并成功写入 durable Inbox。
+  2. 接收端删除 partial fragment session。
+  3. 最终 `chat.ack` 因丢包/Socket 路径失效未到达发送端。
+  4. 发送端依照既有 selective-repeat 逻辑发送最后一个 fragment completion probe。
+  5. 修复前接收端没有检查对应 Inbox 是否已存在，而是为该 message_id 新建只有最后一片的 partial session；片段数量不足，直接返回，不再发送最终 ACK。
+- 根因：接收端把“partial session 已清理”误当作“完成探测无需恢复”的前提；没有把 durable Inbox 作为已完成消息的权威幂等状态用于 final ACK 重放。
+- 影响：在 Inbox 已可靠提交但最终 ACK 丢失的窗口内，发送端可能反复探测却无法获得最终 ACK，导致发送端 Outbox 长期保持未确认；接收端还会无意义地重建不完整 fragment session。
+- 修复提交：`18f05fc5377d6c485f9bf02f0cef424edc6f8322`。
+- 修复实现：
+  - `LanChatStore.storeIncomingFragment()` 在创建 partial session 前查询同一 receiver/sender/message 的 durable Inbox。
+  - 只有 Inbox 的 `created_at_ms`、UTF-8 字节长度和 SHA-256 均与本次已认证 fragment 元数据一致时，返回新状态 `delivered`；消息 ID 相同但正文摘要或创建时间不同则 fail closed 返回 `rejected`。
+  - 新增 `LanP2pFragments.matchesBodyDigest()`，避免重复实现摘要逻辑。
+  - 新增 `LanChatFragmentReceiveCoordinator`，生产 TrackingService 与 Robolectric 测试共用 fragment 持久化、ACK、重组、Inbox commit、缓存清理和 final ACK 顺序。Socket、Executor、Ingress Lease 所有权仍留在 TrackingService。
+  - 对 `delivered` completion probe，重新发送 fragment ACK 和最终 chat ACK，不重新创建 partial session、不重复写 Inbox。
+- 新增回归：`LanChatFragmentReceiveCoordinatorTest` 覆盖乱序完整接收、Inbox commit 失败后重试、final ACK 丢失后 completion probe、stale ingress；`LanChatStoreDeliveredFragmentTest` 覆盖已提交 Inbox 的相同摘要识别和冲突拒绝。
+- CI：Run [46475190574](https://github.com/shua00/rebackmyphone3/actions/runs/46475190574)，当前待完成；不得在 Job 完成前标记验证通过。
+- 证据边界：目前是源码控制流确认的生产缺陷，修复已提交；自动化测试与 CI 结果待完成，尚无 L4/L5 设备证据。
+- 结论：真实生产缺陷，不是单纯的测试覆盖缺口；修复待 CI 验证。不得与模型缺陷或环境失败混计。
 
 ## 3. 模型缺陷
 

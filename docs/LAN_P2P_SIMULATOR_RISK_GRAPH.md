@@ -38,7 +38,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 | R-02 | 多路径运行态与持久化 Peer 提示的职责边界 | 同一 Peer 在多个路径同时完成认证；Service 重建后旧路径身份失效 | 若把运行态认证状态持久化，可能错误复用旧 Lease/Generation；单行 Peer 提示只保留一个兼容候选 | 已澄清（非当前缺陷） | 多路径认证路由留在运行时 Registry；SQLite 单行仅作最新 Peer 级候选/单监听兼容提示，重启后必须重新挑战 |
 | R-03 | 发现方向成功不等于双向认证路由成立 | 收到 HELLO 并发出 ACK，但没有收到匹配挑战的 ACK 或未完成 Registry admission | 候选被误当作可用路由，消息仍不可双向发送 | 高 | 现场日志有线索；不能仅凭 HELLO RX/ACK TX 宣称认证成功 |
 | R-04 | Outbox 恢复事件/探测频率可能在异常环境中放大 | 多个网络回调、ACK timeout、Peer 恢复和 Listener 重建交叠 | 重复调度、无效探测、CPU/日志/Socket 开销上升 | 中 | 单飞、合并、目标级预算等防护已存在；真实事件风暴与设备成本未测 |
-| R-05 | Fragment 接收链路尚缺生产端到端集成证据 | DatagramSocket ingress、分片持久化、重组、Inbox commit、最终 ACK 交接 | 单个组件通过但真实协调链仍可能存在接线/生命周期缺陷 | 高 | 模型与生产原语/Store 分段有证据，完整 TrackingService 网络链未覆盖 |
+| R-05 | Inbox 已提交且缓存清理后 final ACK 丢失，completion probe 无法恢复 | final chat.ack 丢失后，发送端只重发最后一片；接收端原 partial session 已清理 | 发送端 Outbox 长期未确认，接收端重建无效 partial session | 高 | 源码控制流已确认生产缺陷；修复已提交，CI 待完成 |
 | R-06 | Secondary Listener Worker 异步退出边界未完全证明 | Socket close/interrupt 与 Worker finally、Service Destroy、资源重绑交错 | 旧 Worker 可能延迟退出或与新资源交错 | 中 | INCONCLUSIVE；现有测试未证明实际故障，也未证明 OEM 线程退出行为 |
 | R-07 | STA/AP、双路由、VPN 和客户端隔离真实行为与模型存在差距 | Android Network、VPN 分流、AP 驱动、路由器隔离/转发变化 | 路径发现不对称、错误接口发送或真实链路不可达 | 高 | L1/L2 规则覆盖部分条件；真实环境证据缺失 |
 | R-08 | 群聊/多目标语义与真实多 Android 群聊仍有距离 | 成员加入/退出/离线与消息发送并发，多个目标独立 ACK | 迟到成员收到旧消息、一个 ACK 错误清除其他目标、部分失败被误报 | 中 | per-target 与固定目标快照已有模型/SQLite 证据；多 Android 群聊真机未验收 |
@@ -81,31 +81,17 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 状态：PROTECTED_BUT_NOT_FIELD_CALIBRATED。
 - 下一步：未来出现真实问题时先增加结构化计数/事件关联，再决定是否调整调度策略；避免现在就套用固定 2/5/15/30 秒建议。
 
-### R-05 — Fragment 端到端接收链缺少生产协调层集成验证
+### R-05 — Durable Inbox 完成后 final ACK 丢失的恢复缺陷（修复待 CI）
 
-- 当前生产链路（TrackingService.java Blob SHA `663789cf3691a68a03d8c5694a87cf12305eca8b`）：
-  1. UDP ingress 在 `handleLanRealtimePacket()` 解析 `chat.fragment`，校验基本字段及 ingress context，然后提交到 `lanChatIoExecutor`（约第 8637—8665 行）。
-  2. `processAuthenticatedLanChatFragment()` 将片段写入 `LanChatStore.storeIncomingFragment()`；只接受 stored/duplicate/complete，其他状态拒绝（约第 9212—9230 行）。
-  3. 持久化成功后发送 fragment ACK；随后从 SQLite 读取当前 session，片段齐全时进行元数据逐项核对、重组和 SHA-256/UTF-8 验证（约第 9232—9257 行）。
-  4. 完整正文通过 `persistIncomingLanChat()` 写入唯一 Inbox；失败则保留部分缓存且不发最终 ACK（约第 9258—9265 行）。
-  5. Inbox 成功后清理 fragment session，再检查 ingress 是否仍有效并发送最终 `chat.ack`（约第 9266—9279 行）。最终 ACK 发送函数还会再次校验 Dispatch Context（约第 9164—9182 行）。
-- 已有分段证据：
-  - `LanP2pFragmentsTest`：UTF-8 多片乱序重组、边界、缺片/重复/不一致、Base64/摘要/Unicode 错误。
-  - `LanChatStoreFragmentSessionTest`：SQLite session 写入/关闭重开/读取/手动重组、Inbox 提交后清理、重复片幂等与冲突拒绝、Session 上限和 TTL。
-  - `LanChatStorePersistenceTest`：发送端 per-target fragment ACK bitmap、广播 ACK target 约束与持久化。
-  - `LanChatPathRegistryTest` 与相关 Dispatch Context/Lease 测试：路径和 Listener 生命周期隔离，但不是 fragment 接收全链集成。
-- 缺口不是“没有分片测试”，而是**没有一项自动化测试实际驱动生产接收协调顺序**：Ingress → fragment store → fragment ACK → load/reassemble → Inbox commit → cache cleanup → final ACK。现有 Store 测试中的“重组后写 Inbox/清缓存”由测试自行编排，不能证明 TrackingService 的生产协调代码没有接线、顺序或错误分支问题。
-- 重点风险边界：
-  1. SQLite 持久化成功但 fragment ACK 发送失败，发送端重传时是否仍能幂等推进；
-  2. 最后一片持久化后、Inbox commit 前进程/Service 中断，恢复后 completion probe 是否能再次触发重组；
-  3. Inbox commit 失败时不得发送最终 ACK，且 partial cache 必须保留；
-  4. Inbox commit 成功但最终 ACK 丢失时，重复片/完成探测必须重新确认 durable Inbox，而不能产生重复消息；
-  5. Listener/Path 在片段存储、ACK、重组、Inbox commit 之间失效时，旧 Socket 不得发送 ACK；已提交的 durable data 不得因此被错误删除；
-  6. 并发重复分片不能并行提交两条重复 Inbox 或让一个失败 worker 永久占住 receive key。
-- 状态：INTEGRATION_GAP / NO_CONFIRMED_PRODUCTION_DEFECT。源码审计未证明当前存在生产缺陷；也未证明完整生产链正确。
-- 最小实施方向（下一批，不在本轮改动 TrackingService）：先定义一个很薄的 package-private 接收协调 seam，让生产方法与 Robolectric 测试共用同一协调代码；保留 Socket/Executor/Ingress Context 的所有权在 TrackingService，不抽象网络层，不重写 Store，不引入新线程或轮询。测试使用真实 `LanChatStore` SQLite + 可控 ACK/Inbox 回调，验证关键顺序与故障点。
-- 最小回归集：正常乱序完成；重复片幂等；fragment ACK 失败后重传；Inbox commit 失败不发最终 ACK且保留缓存；Inbox commit 成功后 final ACK 丢失再探测；Ingress stale 时不在旧 Socket 上 ACK；Store 重开后最后一片触发完成恢复。
-- 成本边界：目标是一个协调 seam 和少量高价值故障点测试，不把 TrackingService 拆成大量类，不模拟真实 Android Wi-Fi 网络，不扩大 Python 三节点场景。
+- 发现链：完整 fragment set → 重组通过 → Inbox commit 成功 → partial session 删除 → final chat.ack 丢失 → 发送端 completion probe 只重发最后一片 → 接收端修复前重新创建只有最后一片的 session → session 数量不足，不能重发 final ACK。
+- 生产证据：修复前 TrackingService.java Blob `663789cf3691a68a03d8c5694a87cf12305eca8b`，第 9258—9271 行；发送端 completion probe 同 Blob 第 8927—8933 行；LanChatStore.java 修复前 Blob `1e042d78c55cda2ddd0a73a0bc86ac73c5dc7218`，第 1978—2086 行。
+- 根因：接收端没有将 durable Inbox 作为已完成消息的权威状态用于 final ACK 重放；partial session 清理后，完成探测被当成新会话的一片。
+- 修复提交：`18f05fc5377d6c485f9bf02f0cef424edc6f8322`。Store 在创建 partial session 前查询 Inbox，要求创建时间、UTF-8 字节长度和 SHA-256 完全匹配才返回 `delivered`；冲突消息拒绝。生产协调组件在 `delivered` 情况下重发 fragment ACK 与最终 chat ACK，不重建缓存、不重复写 Inbox。
+- 新增生产协调 seam：`LanChatFragmentReceiveCoordinator`；TrackingService 仍持有 Socket、Executor、Ingress Lease 和 ACK 实际发送权。
+- 新增测试：`LanChatFragmentReceiveCoordinatorTest`、`LanChatStoreDeliveredFragmentTest`；覆盖乱序完成、Inbox commit 失败、final ACK 丢失后的 completion probe、stale ingress 和冲突摘要拒绝。
+- 状态：CONFIRMED_PRODUCTION_DEFECT / FIX_SUBMITTED_CI_PENDING。详见缺陷台账 `LAN-POSTT16-PROD-004`。
+- 证据边界：源码控制流已确认；修复后 L2 测试/CI 尚待 Run 46475190574 完成；尚无 L4/L5 设备证据。
+- 下一步：等待当前唯一必要 CI 完成；若失败，先按失败日志修复，不额外触发重复工作流。CI 通过后再考虑反事实测试或下一项风险。
 
 ### R-06 — Secondary Listener Worker 收尾
 
@@ -139,7 +125,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 
 1. R-01 已完成 L2 修复与自动化回归；仍待 L4/L5 设备证据。
 2. R-02 已完成职责边界澄清：不持久化运行态多路径认证路由；后续只有真实需求要求跨 Service 保留多个候选 endpoint 时，才单独设计非授权候选表。
-3. R-05 已完成测试覆盖差距审计；下一批建立最薄生产接收协调 seam 和高价值故障点测试，避免重写整个 Service。
+3. R-05 已发现并修复 final ACK completion-probe 缺陷；当前等待 L2 CI，后续以回归结果确认修复。
 4. R-03 优先改善事件关联和拒绝原因可观测性；不改变认证不变量。
 5. R-04 先建立事件/资源基线，再决定是否调整重试频率。
 6. R-06 保留 INCONCLUSIVE，等待可复现证据。

@@ -685,3 +685,44 @@ Oracle 应尽可能从协议契约、产品要求和不变量推导，而不是�
 - 先覆盖正常乱序、重复片、fragment ACK 失败、Inbox 失败、final ACK 丢失后探测、stale ingress 和 Store 重开恢复；若 seam 设计不能忠实保留现有生产顺序，则停止抽取，改用更窄的测试入口。
 
 本轮交付是测试差距审计与实施边界，不是生产接收链修复或通过声明。
+
+---
+
+## 23. R-05 发现分片最终 ACK 丢失恢复缺陷并提交修复（2026-12-01）
+
+### 23.1 从覆盖缺口继续追踪到真实生产缺陷
+
+在逐段审计 fragment ingress、SQLite partial cache、重组、Inbox commit 和最终 ACK 后，发现一个确定的控制流缺陷：
+
+1. 接收端已收齐分片，完成整体摘要校验并成功写入 durable Inbox。
+2. 接收端随后删除 partial fragment session。
+3. 如果 final `chat.ack` 丢失，发送端现有 selective-repeat 逻辑会发出最后一个 fragment completion probe，期待接收端重复 final ACK。
+4. 修复前接收端未先检查 durable Inbox，而是把该片段当成新 session 的第一片；因为其他分片已清理，session 永远不完整，因此不会重发 final ACK。
+
+这不是“测试还不够多”的抽象担忧，而是由生产代码两端既有逻辑组合出的确定失败序列。它解释了为什么必须把控制面、持久化状态和 ACK 语义放在同一条链上审查。
+
+### 23.2 修复设计
+
+- `LanChatStore.storeIncomingFragment()` 在创建新 partial session 前，检查同一 receiver/sender/message 的 Inbox。
+- 只有创建时间、UTF-8 字节数和 SHA-256 与当前 fragment session 元数据完全一致，才返回 `delivered`；冲突摘要或创建时间必须拒绝。
+- 新增 `LanP2pFragments.matchesBodyDigest()` 复用统一 UTF-8/SHA-256 规则。
+- 新增 `LanChatFragmentReceiveCoordinator`，把生产代码与测试共享的接收协调顺序集中起来：fragment durable cache → fragment ACK → load/reassemble → Inbox commit → cache cleanup → final ACK。
+- TrackingService 仍然拥有真实 Socket、Executor、Ingress Context/Lease、pending receive gate 和 ACK 发送；没有把网络资源生命周期抽象到新组件，也没有增加线程或定时轮询。
+- 已提交修复：`18f05fc5377d6c485f9bf02f0cef424edc6f8322`。
+
+### 23.3 回归保护
+
+新增：
+- `LanChatFragmentReceiveCoordinatorTest`：乱序完整接收；Inbox commit 失败时不发 final ACK且保留缓存；final ACK 丢失后 completion probe 重发 ACK、不重建 partial session、不重复写 Inbox；stale ingress 不持久化/ACK。
+- `LanChatStoreDeliveredFragmentTest`：已提交 Inbox 的匹配摘要返回 delivered；相同 message ID 但正文摘要或创建时间冲突时拒绝。
+
+CI Run `46475190574` 正在执行，尚未完成。本条当前状态为“修复已提交、CI 待验证”，不能提前关闭。
+
+### 23.4 本轮方法收益
+
+- 风险图谱引导审查进入完整状态链，而不是只看单个 Store API。
+- 发送端 completion probe 与接收端 cache cleanup 被放在同一个因果序列里，暴露出单组件测试难以发现的问题。
+- 采用很薄的生产协调 seam，使测试验证真实生产顺序，而不是复制一套模拟实现。
+- 保留 TrackingService 的资源所有权，避免为可测试性进行大规模 Service 拆分。
+- 未增加 Python 三节点场景；这类 SQLite/ACK 协调问题应由 Android 生产代码测试覆盖。
+
