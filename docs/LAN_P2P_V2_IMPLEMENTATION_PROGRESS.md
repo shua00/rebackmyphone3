@@ -1625,3 +1625,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 工作流提交：`d21e9142d6cb9614348673721baa0ce93273e8e8`。本提交触发的 Linux/Windows 矩阵结果待 CI 完成后确认；在此之前不宣称跨平台测试通过。
 - 同步更新 `docs/LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md`，明确矩阵配置和待验证状态。
 - 本轮仅修改 CI 工作流和工程文档；未修改仿真模型、业务生产代码；未启动真机验收。
+
+### Linux/Windows 三节点仿真矩阵首轮实测结果
+
+- 工作流提交 `d21e9142d6cb9614348673721baa0ce93273e8e8` 的 Push Run [46358751930](https://github.com/shua00/rebackmyphone3/actions/runs/46358751930) 与 Pull Request Run [46358759464](https://github.com/shua00/rebackmyphone3/actions/runs/46358759464) 均实际运行新增矩阵。
+- 两条 Run 中 `Validate three-node simulator (ubuntu-latest)` 与 `Validate three-node simulator (windows-latest)` 均已 `completed/success`；两端执行同一 Python 3.13 配置、同一语法编译和 unittest discover 命令。
+- 两条 Run 中原 Windows Socket Binding 专项 Job、Linux 完整 Python Job、Android 变更检测 Job也均已通过。
+- 本次检查时，两条 Run 的 APK Build Job 仍处于 `in_progress`，因此尚不能宣布完整 workflow 最终 success；矩阵 Job 本身的成功证据独立成立。
+- 该结果是 GitHub-hosted Windows/Linux Runner 上的 CI 实测，不等于用户本地 Windows/Linux、macOS 或 Docker 已验证，也不等于真机网络验收。
+- 跨平台运行指南已更新为首轮矩阵通过状态；指南更新提交后 CI 不因 docs-only 变更触发。
