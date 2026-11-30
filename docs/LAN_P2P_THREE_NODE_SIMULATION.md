@@ -443,3 +443,34 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 这些场景是基于已观察现象构造的确定性拓扑模型，不代表已在真实热点/双路由/VPN 上重新验收。
 - VPN 影响、OEM 广播接收差异、热点客户端隔离和真实 Network/socket 绑定仍需独立场景建模或真机验证。
 - 本批不修改 Android 生产代码；模型通过不代表生产发现方向缺陷已修复。
+
+
+## T6 第二批：可复用现场拓扑与 VPN 方向性发现
+
+- 新增可复用的热点主机拓扑构造器，明确 ZTE AP、Note8/R4X 客户端的路径类型和完整方向性广播矩阵。
+- 新增 VPN 影响拓扑构造器：ZTE STA 路径标记为 wifi_sta_vpn_active；其他设备可发现 ZTE，但 ZTE 无法通过发现流程找到其他设备；客户端之间仍可互相发现。
+- Path 增加 path_kind 元数据，保留原有五参数构造兼容；发现事件记录源/目标路径类型，便于对照现场接口角色。
+- VPN 影响在本模型中是方向性发现策略注入，不模拟 VpnService、V2RayNG 路由表、应用分流、Network.bindSocket 或端口占用。
+
+## T7：确定性逻辑资源成本计数
+
+新增 metrics_snapshot()，输出模型逻辑操作计数：
+
+| 指标 | 含义 |
+|---|---|
+| route_candidates_examined | 发送时检查的缓存路由候选数 |
+| discovery_path_candidates_examined | 发现阶段检查的源路径数 |
+| broadcast_candidate_checks / broadcast_probes | 广播候选可见性检查数 / 实际模型广播探测数 |
+| unicast_checks | 单播 ACL 检查数 |
+| route_reuse_hits | 已验证路由复用次数 |
+| data_dispatches | 成功数据面 dispatch 次数 |
+| ack_packets_queued / delivered / dropped | ACK 在途队列、实际到达和丢弃数量 |
+| outbox_recovery_attempts | 显式恢复流程触发的补发尝试数 |
+
+新增资源成本回归：
+
+- 单路径首次发现后连续复用 100 次：不增加广播探测和发现路径扫描，缓存候选检查与成功 dispatch 各按发送次数增长。
+- Outbox 离线等待 60 秒：逻辑时间推进本身不产生后台补发、广播探测或数据 dispatch。
+- 四条源路径的发现成本：记录四次候选检查、一次有效广播探测和一次数据 dispatch。
+
+**测量边界：**这些是确定性模型操作计数，不是 Android CPU、RSS、耗电、真实网络包或系统后台唤醒测量。测试进程的 CPU/tracemalloc 数据仍由统一报告入口单独记录，不与设备资源指标混用。

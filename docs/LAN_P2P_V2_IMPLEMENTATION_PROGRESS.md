@@ -2032,3 +2032,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 两项失败均来自测试 ACL 前置条件：方向性广播 API 对未配置的路径对保留旧同广播域默认行为，测试仅配置正向 allow，却误将反向未配置当作 deny。
 - 归类为 TEST_DEFECT（LAN-TST-005），不是模拟器或 Android 生产缺陷。修正为单向用例显式设置反向 allowed=false，热点场景对所有 Peer 方向建立完整 allow/deny 矩阵。
 - 同步更新三节点仿真说明和 T1—T5 缺陷台账；本次不修改模型语义或 Android 生产代码。修正后的 CI 通过前，不验收 T6 第一批。
+
+
+## 2026-11-30：T6 方向性广播第一批验收与 T6/T7 第二批扩展（待 CI）
+
+- 第一批修正提交 `2f1d4e2de3f1b01af9b39fe7023228861067e89f` 的 PR Run `46414597680` 最终 completed/success，8/8 Job 全部成功；Linux/Windows 三节点仿真 41 项通过，完整 Python、Windows Socket Binding、Rescue2 模型双平台、Android Build、APK 变体标记与上传均成功。Artifact `app-diagnostic-and-slim-apks` 为 797,827 bytes。
+- LAN-TST-005 已按测试缺陷关闭：反向未配置 ACL 沿用兼容默认值，测试改为完整显式方向矩阵；未修改模拟器发现语义和 Android 生产代码。
+- 第二批增加 Path.path_kind 元数据与热点/VPN 可复用拓扑构造器；VPN 仅作为方向性发现故障注入标签，不模拟 VpnService/V2RayNG 系统路由或 socket 绑定。
+- 第二批增加模型逻辑资源计数与三项成本回归：稳定单路径 100 次复用、Outbox 60 秒 idle 不产生后台补发、四路径候选扫描计数。
+- 资源计数仅反映模型操作，不等于 Android CPU/RSS/耗电/真实网络包；统一报告入口的测试进程指标仍独立记录。
+- 本批修改范围：仿真器、专项测试、仿真说明、缺陷台账与进度文档；不修改 Android 生产代码、CI workflow 或真机验收计划。以最新 HEAD 的 CI 结果验收。

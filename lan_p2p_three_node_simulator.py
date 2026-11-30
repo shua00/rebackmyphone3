@@ -18,6 +18,7 @@ class Path:
     subnet: str
     broadcast_domain: str
     broadcast_enabled: bool = True
+    path_kind: str = "wifi_sta"
 
 
 def has_unique_broadcast_ingress_subnet(
@@ -101,6 +102,20 @@ class ThreeNodeLanSimulator:
         self.pending_acks: List[Tuple[int, str, str, str, str, str]] = []
         self.discovery_cost_ms = 1_200
         self.reuse_cost_ms = 80
+        # Deterministic logical operation counts, not device CPU/RSS/network measurements.
+        self.metrics: Dict[str, int] = {
+            "route_candidates_examined": 0,
+            "discovery_path_candidates_examined": 0,
+            "broadcast_candidate_checks": 0,
+            "broadcast_probes": 0,
+            "unicast_checks": 0,
+            "route_reuse_hits": 0,
+            "data_dispatches": 0,
+            "ack_packets_queued": 0,
+            "ack_packets_delivered": 0,
+            "ack_packets_dropped": 0,
+            "outbox_recovery_attempts": 0,
+        }
         self.events: List[dict] = []
 
     def _load_persistent_state(self, node: Node) -> None:
@@ -146,7 +161,8 @@ class ThreeNodeLanSimulator:
             raise ValueError("path identity, IP, subnet and broadcast domain are required")
         self.add_node(peer_id).paths[path.identity] = path
         self.events.append({"at": self.now_ms, "event": "path.add",
-                            "peer": peer_id, "path": path.identity})
+                            "peer": peer_id, "path": path.identity,
+                            "path_kind": path.path_kind})
 
     def detach_path(self, peer_id: str, path_id: str) -> None:
         node = self.nodes[peer_id]
@@ -172,6 +188,7 @@ class ThreeNodeLanSimulator:
             target_path_retired = (
                 ack_target == peer_id and ack_target_path_id == path_id)
             if source_path_retired or target_path_retired:
+                self.metrics["ack_packets_dropped"] += 1
                 self.events.append({
                     "at": self.now_ms,
                     "event": "ack.dropped_path_retired",
@@ -218,10 +235,12 @@ class ThreeNodeLanSimulator:
 
     def _can_unicast(self, source: str, source_path: str,
                      target: str, target_path: str) -> bool:
+        self.metrics["unicast_checks"] += 1
         return self.unicast.get((source, source_path, target, target_path), False)
 
     def _can_discover(self, source: str, source_path: Path,
                       target: str, target_path: Path) -> bool:
+        self.metrics["broadcast_candidate_checks"] += 1
         if not (source_path.broadcast_enabled and target_path.broadcast_enabled
                 and source_path.broadcast_domain == target_path.broadcast_domain):
             return False
@@ -235,13 +254,17 @@ class ThreeNodeLanSimulator:
                   target_path: Path) -> Optional[Route]:
         source_node = self.nodes[source]
         for source_path in source_node.paths.values():
+            self.metrics["discovery_path_candidates_examined"] += 1
             if not self._can_discover(source, source_path, target, target_path):
                 continue
+            self.metrics["broadcast_probes"] += 1
             self.now_ms += self.discovery_cost_ms
             self.events.append({"at": self.now_ms, "event": "peer.discovered",
                                 "source": source, "target": target,
                                 "source_path": source_path.identity,
-                                "target_path": target_path.identity})
+                                "target_path": target_path.identity,
+                                "source_path_kind": source_path.path_kind,
+                                "target_path_kind": target_path.path_kind})
             if not self._can_unicast(source, source_path.identity,
                                      target, target_path.identity):
                 continue
@@ -274,9 +297,11 @@ class ThreeNodeLanSimulator:
 
         selected: Optional[Route] = None
         for route in candidates:
+            self.metrics["route_candidates_examined"] += 1
             if self._can_unicast(source, route.path_id,
                                  target, route.target_path_id):
                 selected = route
+                self.metrics["route_reuse_hits"] += 1
                 self.now_ms += self.reuse_cost_ms
                 break
             sender.routes.pop((target, route.path_id), None)
@@ -294,6 +319,7 @@ class ThreeNodeLanSimulator:
             return False, self.now_ms - started
 
         # A successful UDP dispatch is distinct from durable persistence and ACK.
+        self.metrics["data_dispatches"] += 1
         sender.dispatched.add(message_id)
         if message_id in receiver.durable_messages:
             receiver.duplicate_deliveries.add(message_id)
@@ -315,11 +341,13 @@ class ThreeNodeLanSimulator:
                 self.pending_acks.append((
                     due_at, target, source, message_id,
                     selected.target_path_id, selected.path_id))
+                self.metrics["ack_packets_queued"] += 1
             self.events.append({"at": self.now_ms, "event": "ack.sent",
                                 "source": target, "target": source, "id": message_id,
                                 "copies": copies, "delay_ms": self.ack_delay_ms})
             self._deliver_due_acks()
         else:
+            self.metrics["ack_packets_dropped"] += 1
             self.events.append({"at": self.now_ms, "event": "ack.dropped",
                                 "source": source, "target": target, "id": message_id})
         return True, self.now_ms - started
@@ -339,6 +367,7 @@ class ThreeNodeLanSimulator:
             if not self._can_unicast(
                     ack_source, ack_source_path_id,
                     ack_target, ack_target_path_id):
+                self.metrics["ack_packets_dropped"] += 1
                 self.events.append({
                     "at": self.now_ms,
                     "event": "ack.dropped_unicast_acl",
@@ -349,6 +378,7 @@ class ThreeNodeLanSimulator:
                     "target_path": ack_target_path_id,
                 })
                 continue
+            self.metrics["ack_packets_delivered"] += 1
             if message_id in sender.acked:
                 self.events.append({"at": self.now_ms, "event": "ack.duplicate",
                                     "source": ack_source, "target": ack_target,
@@ -368,10 +398,15 @@ class ThreeNodeLanSimulator:
             if message_id in sender.acked:
                 sender.outbox.discard(message_id)
                 continue
+            self.metrics["outbox_recovery_attempts"] += 1
             dispatched, _ = self.send(source, target, message_id)
             if dispatched and message_id in sender.acked:
                 recovered += 1
         return recovered
+
+    def metrics_snapshot(self) -> Dict[str, int]:
+        """Return a copy of deterministic logical operation counters."""
+        return dict(self.metrics)
 
     def assert_invariants(self) -> None:
         for node in self.nodes.values():
@@ -416,6 +451,66 @@ class ThreeNodeLanSimulator:
                     for receiver_id, receiver in self.nodes.items()
                     if receiver_id != source_id
                 ), "sender ACK ledger cannot outrun receiver persistence/ACK"
+
+
+def reference_hotspot_asymmetric_topology() -> ThreeNodeLanSimulator:
+    """ZTE hotspot host can receive client discovery, but cannot discover clients."""
+    sim = ThreeNodeLanSimulator()
+    for peer_id in ("zte", "note8", "r4x"):
+        sim.add_node(peer_id)
+    paths = {
+        "zte": Path("zte-ap", "192.168.210.1", "192.168.210.0/24",
+                    "zte-hotspot", True, "hotspot_ap"),
+        "note8": Path("note8-hotspot", "192.168.210.2", "192.168.210.0/24",
+                      "zte-hotspot", True, "hotspot_client"),
+        "r4x": Path("r4x-hotspot", "192.168.210.3", "192.168.210.0/24",
+                    "zte-hotspot", True, "hotspot_client"),
+    }
+    for peer_id, path in paths.items():
+        sim.attach_path(peer_id, path)
+    allowed = {
+        ("note8", "zte"), ("r4x", "zte"),
+        ("note8", "r4x"), ("r4x", "note8"),
+    }
+    for source, source_path in paths.items():
+        for target, target_path in paths.items():
+            if source == target:
+                continue
+            sim.allow_unicast(source, source_path.identity, target, target_path.identity)
+            sim.allow_broadcast(
+                source, source_path.identity, target, target_path.identity,
+                (source, target) in allowed)
+    return sim
+
+
+def reference_vpn_asymmetric_topology() -> ThreeNodeLanSimulator:
+    """VPN-affected ZTE STA path is discoverable by peers but cannot discover them."""
+    sim = ThreeNodeLanSimulator()
+    for peer_id in ("zte", "note8", "r4x"):
+        sim.add_node(peer_id)
+    paths = {
+        "zte": Path("zte-sta-vpn", "192.168.1.8", "192.168.1.0/24",
+                    "router2", True, "wifi_sta_vpn_active"),
+        "note8": Path("note8-sta", "192.168.1.71", "192.168.1.0/24",
+                      "router2", True, "wifi_sta"),
+        "r4x": Path("r4x-router2", "192.168.1.42", "192.168.1.0/24",
+                    "router2", True, "wifi_sta"),
+    }
+    for peer_id, path in paths.items():
+        sim.attach_path(peer_id, path)
+    allowed = {
+        ("note8", "zte"), ("r4x", "zte"),
+        ("note8", "r4x"), ("r4x", "note8"),
+    }
+    for source, source_path in paths.items():
+        for target, target_path in paths.items():
+            if source == target:
+                continue
+            sim.allow_unicast(source, source_path.identity, target, target_path.identity)
+            sim.allow_broadcast(
+                source, source_path.identity, target, target_path.identity,
+                (source, target) in allowed)
+    return sim
 
 
 def reference_three_phone_topology() -> ThreeNodeLanSimulator:

@@ -117,8 +117,9 @@
 - 处理：在单向发现用例中显式设置反向 allowed=false；热点用例改为对所有 Peer 方向建立完整允许/拒绝矩阵。
 - 生产代码修改：无；不属于模拟器生产缺陷或 Android 生产缺陷。
 - 发现证据：提交 `b18f31f8ba56fbfd898f5323ff5a32c46de1d81e` 的 CI Run `46414194601`，Linux/Windows 三节点仿真各有 2 项新增测试失败。
-- 修正提交与 CI：待补。
-- 结论：测试前置条件问题，修正后重新执行跨平台专项回归。
+- 修正：提交 `2f1d4e2de3f1b01af9b39fe7023228861067e89f` 显式设置反向拒绝，并将热点场景改为完整方向矩阵。
+- 回归证据：Run `46414597680` completed/success；Linux/Windows 三节点仿真、完整 Python、Windows Socket Binding、Rescue2 模型双平台、Android Build、变体标记和 Artifact 上传均成功。
+- 结论：测试前置条件问题，已修正并通过跨平台专项回归。
 
 ## 5. 环境故障
 

@@ -4,11 +4,88 @@ from lan_p2p_three_node_simulator import (
     Path,
     ThreeNodeLanSimulator,
     reference_three_phone_topology,
+    reference_hotspot_asymmetric_topology,
+    reference_vpn_asymmetric_topology,
     has_unique_broadcast_ingress_subnet,
 )
 
 
 class ThreeNodeLanSimulatorTest(unittest.TestCase):
+    def test_single_path_route_reuse_has_constant_discovery_cost(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
+
+        self.assertTrue(sim.send("a", "b", "resource-warmup")[0])
+        before = sim.metrics_snapshot()
+        for index in range(100):
+            self.assertTrue(sim.send("a", "b", "resource-reuse-%d" % index)[0])
+        after = sim.metrics_snapshot()
+
+        self.assertEqual(
+            after["route_reuse_hits"] - before["route_reuse_hits"], 100)
+        self.assertEqual(
+            after["broadcast_probes"], before["broadcast_probes"])
+        self.assertEqual(
+            after["discovery_path_candidates_examined"],
+            before["discovery_path_candidates_examined"])
+        self.assertEqual(
+            after["data_dispatches"] - before["data_dispatches"], 100)
+        self.assertEqual(
+            after["route_candidates_examined"] - before["route_candidates_examined"],
+            100)
+        sim.assert_invariants()
+
+    def test_idle_outbox_window_creates_no_background_retry_or_discovery_work(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.block_broadcast("lan", "lan")
+        self.assertFalse(sim.send("a", "b", "idle-pending")[0])
+        before = sim.metrics_snapshot()
+
+        sim.advance_time(60_000)
+
+        after = sim.metrics_snapshot()
+        self.assertEqual(after["outbox_recovery_attempts"],
+                         before["outbox_recovery_attempts"])
+        self.assertEqual(after["broadcast_candidate_checks"],
+                         before["broadcast_candidate_checks"])
+        self.assertEqual(after["broadcast_probes"], before["broadcast_probes"])
+        self.assertEqual(after["data_dispatches"], before["data_dispatches"])
+        self.assertIn("idle-pending", sim.nodes["a"].outbox)
+        self.assertFalse(any(
+            event["event"] == "peer.discovered"
+            and event["at"] > before.get("last_event_at", -1)
+            for event in sim.events[-1:]))
+        sim.assert_invariants()
+
+    def test_multi_path_discovery_reports_candidate_scan_cost(self):
+        sim = ThreeNodeLanSimulator()
+        for index in range(4):
+            domain = "lan" if index == 3 else "isolated-%d" % index
+            sim.attach_path("a", Path(
+                "a-path-%d" % index, "10.%d.0.1" % index,
+                "10.%d.0.0/24" % index, domain))
+        sim.attach_path("b", Path(
+            "b-wifi", "10.3.0.2", "10.3.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-path-3", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-path-3")
+
+        self.assertTrue(sim.send("a", "b", "multi-path-scan-cost")[0])
+        metrics = sim.metrics_snapshot()
+        self.assertEqual(metrics["discovery_path_candidates_examined"], 4)
+        self.assertEqual(metrics["broadcast_candidate_checks"], 4)
+        self.assertEqual(metrics["broadcast_probes"], 1)
+        self.assertEqual(metrics["data_dispatches"], 1)
+        sim.assert_invariants()
+
     def test_first_message_discovers_and_second_reuses_verified_route(self):
         sim = reference_three_phone_topology()
         ok1, first_ms = sim.send("note8", "zte", "m-1")
@@ -123,44 +200,32 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
     def test_hotspot_clients_can_discover_each_other_but_host_cannot_discover_clients(self):
-        sim = ThreeNodeLanSimulator()
-        for peer in ("zte", "note8", "r4x"):
-            sim.add_node(peer)
-        sim.attach_path("zte", Path(
-            "zte-ap", "192.168.210.1", "192.168.210.0/24", "zte-hotspot"))
-        sim.attach_path("note8", Path(
-            "note8-hotspot", "192.168.210.2", "192.168.210.0/24", "zte-hotspot"))
-        sim.attach_path("r4x", Path(
-            "r4x-hotspot", "192.168.210.3", "192.168.210.0/24", "zte-hotspot"))
-
-        paths = {
-            "zte": "zte-ap",
-            "note8": "note8-hotspot",
-            "r4x": "r4x-hotspot",
-        }
-        for source in paths:
-            for target in paths:
-                if source != target:
-                    sim.allow_unicast(source, paths[source], target, paths[target])
-        # Specify the complete directed visibility matrix. Unlisted ACL
-        # entries intentionally retain the legacy same-domain default.
-        allowed_broadcast = {
-            ("note8", "zte"), ("r4x", "zte"),
-            ("note8", "r4x"), ("r4x", "note8"),
-        }
-        for source in paths:
-            for target in paths:
-                if source != target:
-                    sim.allow_broadcast(
-                        source, paths[source], target, paths[target],
-                        (source, target) in allowed_broadcast)
+        sim = reference_hotspot_asymmetric_topology()
 
         self.assertFalse(sim.send("zte", "note8", "hotspot-host-to-client")[0])
         self.assertTrue(sim.send("note8", "zte", "hotspot-client-to-host")[0])
         self.assertTrue(sim.send("r4x", "zte", "hotspot-second-client-to-host")[0])
         self.assertTrue(sim.send("note8", "r4x", "hotspot-client-peer")[0])
         self.assertTrue(sim.send("r4x", "note8", "hotspot-peer-reverse")[0])
+        self.assertEqual(sim.nodes["zte"].paths["zte-ap"].path_kind, "hotspot_ap")
+        self.assertEqual(
+            sim.nodes["note8"].paths["note8-hotspot"].path_kind,
+            "hotspot_client")
         self.assertIn("hotspot-host-to-client", sim.nodes["zte"].outbox)
+        sim.assert_invariants()
+
+    def test_vpn_affected_wifi_path_is_discoverable_but_cannot_discover_peers(self):
+        sim = reference_vpn_asymmetric_topology()
+
+        self.assertFalse(sim.send("zte", "note8", "vpn-zte-to-note8")[0])
+        self.assertTrue(sim.send("note8", "zte", "vpn-note8-to-zte")[0])
+        self.assertFalse(sim.send("zte", "r4x", "vpn-zte-to-r4x")[0])
+        self.assertTrue(sim.send("r4x", "zte", "vpn-r4x-to-zte")[0])
+        self.assertTrue(sim.send("note8", "r4x", "vpn-clients-peer")[0])
+        self.assertEqual(
+            sim.nodes["zte"].paths["zte-sta-vpn"].path_kind,
+            "wifi_sta_vpn_active")
+        self.assertIn("vpn-zte-to-note8", sim.nodes["zte"].outbox)
         sim.assert_invariants()
 
     def test_moving_r4x_to_primary_router_isolates_all_cross_router_directions(self):
