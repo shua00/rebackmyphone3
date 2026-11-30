@@ -1389,3 +1389,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 同步更新 `docs/LAN_P2P_THREE_NODE_SIMULATION.md`。本批新增的是生产 SQLite 持久化边界测试，不改 Android 生产逻辑、Python 仿真器或 CI workflow。
 - 测试提交：`65226f0d`；仿真说明文档提交：`a4debca`。
 - 等待最新进度文档 HEAD 的完整 CI（含 Robolectric、APK 构建及上传）后验收。
+
+
+## 2026-11-30：T4 Peer 恢复事件跨多条 Outbox 消息回归
+
+- 新增 `onePeerRecoveryEventResetsOnlyThatPeersTargetsAcrossMultipleMessages` 生产 SQLite/Robolectric 测试。
+- 同一 Peer 的恢复事件跨两条消息生效，但只重置该 Peer 尚未 ACK 的耗尽目标；另一离线 Peer 的预算不变，已 ACK 目标不能重新预留发送。
+- 验证冷却窗口阻止同一 Peer 重复重置，并验证恢复后只允许符合条件的目标预留发送。
+- 同步仿真说明文档；仅修改测试与文档，不修改 Android 生产逻辑。
+- 测试初始提交：`3def7ca2`；测试构造修正：`a676f1d5`；仿真说明文档提交：`932e13c3`。
+- 等待最新进度文档 HEAD 的完整 CI 后验收。
