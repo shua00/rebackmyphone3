@@ -144,3 +144,8 @@ B. 将 Verifier 的正式接收入口与 ConsentStore 状态读写切换到新�
 - 新增补强测试：不同 taskId 复用同一 nonce 时拒绝第二个任务且不产生第二条 Consent；旧偏好迁移遇到非法状态时失败关闭，修复源数据后可重新迁移，验证失败迁移没有提交数据或 marker。
 - 清理 ConsentStore/Adapter 测试中对 deprecated `registerPending()` 的调用，直接断言原子 Verifier 已建立 PENDING，避免继续传播旧的两步接收心智模型。
 - 尚未证明：跨 Android 进程并发、OS 强杀/断电、真实远程 Transport 接入；这些不在本轮仿真承诺内。C02 仍待 CI 验证后再决定是否关闭。
+
+
+## 2026-11-30：旧 ReplayStore 真实 key 格式迁移验证
+
+新增 Android/Robolectric 测试先调用旧 DiagnosticTaskReplayStore.acceptOnce() 生成历史 SHA-256 task/nonce key，再创建 DiagnosticTaskIntakeStore 触发迁移。测试要求两个 Replay key 均导入、旧 Consent 状态保留，且相同任务在迁移后仍被拒绝重放。该测试验证旧 Store 实际 key 生成格式与 SQLite 迁移兼容，不替代真实升级设备验收。

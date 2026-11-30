@@ -1976,3 +1976,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 补测不同 taskId 争用同一 nonce 的拒绝行为，以及旧 SharedPreferences 迁移遇到非法 Consent 状态时的事务回滚和修复后重试；测试清理旧 `registerPending()` 调用，直接检查原子接收结果。
 - CI 尚未运行；提交后必须检查 Android `testDebugUnitTest`、Debug/Release APK 与 Python/跨平台任务。C02 在 CI 通过和最终调用点复核前仍为进行中。
 - 证据边界不变：不代表跨进程、OS 强杀/断电或真实 Transport 验证；远程诊断继续封存，真机验收暂停，旧版 `pull_logs_multi()` 不变。
+
+
+## 2026-11-30：RDS-C02 旧 Replay 实际格式迁移验证与启用前清单
+
+- c15e1170 的 Push Run 46397130194 与 PR Run 46397139897 均最终 completed/success；PR 包含 Android testDebugUnitTest、Debug/Release APK、Python 与 Linux/Windows 仿真。C02 迁移失败回滚、nonce 冲突等测试通过。
+- 新增迁移兼容性测试：先由旧 DiagnosticTaskReplayStore 真实写入 task/nonce SHA-256 key，再由 SQLite IntakeStore 迁移，验证两个旧 key 均导入，旧任务 Consent 状态保留，迁移后相同任务仍被拒绝重放。该测试需本提交 CI 验证。
+- 新建 RESCUE2_RDS_ENABLEMENT_CHECKLIST.md，区分自动化验证、待验证升级兼容性、必须真机/真实网络验证、安全审查、启用配置与回滚门槛；并登记到 docs/README.md 总索引。
+- 退出边界：即使新迁移测试 CI 通过，也只证明 Robolectric/SQLite 适配器行为；不证明 OS 强杀/设备重启、厂商 ROM、磁盘故障、真实 Transport 或安全审查通过。远程诊断继续封存，真机验收暂停，旧 pull_logs_multi() 不变。

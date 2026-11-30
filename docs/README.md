@@ -78,7 +78,7 @@
 | [RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md](RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md) | Rescue2 诊断任务生命周期与批次回传的只读仿真可行性审查；明确适合建模的状态、未接通的远程 Transport、风险线索及分阶段试点边界，不代表恢复远程诊断开发。 |
 | [RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md) | Rescue2 RDS-0 仿真契约基线：冻结当前任务/同意/Probe/报告批次可观察语义，定义 JSONL 事件轨迹、故障场景、不变量和开放决策；不是远程诊断产品规格。 |
 | [RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md) | Rescue2 RDS-0 七项开放架构决策建议稿：并发 claim、Replay/Consent 原子性、Store 一致性、Probe worker 生命周期、取消竞态、时钟与 Inbox 满载策略；建议待确认，不代表已批准或已实施。 |
-| [RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md](RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md) | C02 Replay + Consent 单库事务、旧 SharedPreferences 幂等迁移、信任撤销线性化策略与故障注入验收矩阵；当前实现中，ConsentStore 已转为 SQLite 门面，仍需 CI 与调用点审计后关闭。 |
+| [RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md](RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md) | C02 Replay + Consent 单库事务、旧 SharedPreferences 迁移、信任撤销边界与故障注入验收矩阵；ConsentStore 已转为 SQLite 门面，迁移兼容测试和最终退出审查仍需完成。 |\n| [RESCUE2_RDS_ENABLEMENT_CHECKLIST.md](RESCUE2_RDS_ENABLEMENT_CHECKLIST.md) | 远程诊断未来启用前的自动化证据、真机/真实网络验证、安全审查、配置/权限/回滚门槛；清单不是启用授权，远程 Transport 当前继续封存。 |
 | [RESCUE2_RDS1_REFERENCE_MODEL.md](RESCUE2_RDS1_REFERENCE_MODEL.md) | Rescue2 RDS-1 持续扩展记录：汇总 C01—C13 场景、Python 参考模型、JSONL fixtures、Robolectric/SQLite 适配器测试、CI 证据和未验证边界；CI 通过不代表远程 Transport 或真机验收。 |
 | [main-activity-flow.md](main-activity-flow.md) | MainActivity 首装引导流程、状态字段和防死循环机制说明，帮助理解对应 Android 页面流程。 |
 

@@ -195,4 +195,25 @@ public class DiagnosticTaskIntakeStoreTest {
         recovered.close();
     }
 
+    @Test public void migratesRealLegacyReplayStoreKeysAndBlocksTheSameTask() {
+        Context context = context();
+        DiagnosticTaskEnvelope legacyTask = task("legacy-real-format", "FFFFFFFFFFFFFFFFFFFFFF");
+        DiagnosticTaskReplayStore legacyReplay = new DiagnosticTaskReplayStore(context);
+        assertTrue("legacy ReplayStore must first persist its historical key format",
+                legacyReplay.acceptOnce(legacyTask, NOW));
+        context.getSharedPreferences("rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE)
+                .edit().putString("task." + FP + "." + legacyTask.taskId,
+                        "APPROVED:" + EXPIRY).commit();
+
+        DiagnosticTaskIntakeStore migrated = new DiagnosticTaskIntakeStore(context);
+        assertEquals("legacy task and nonce digests must both be imported",
+                2, migrated.replayEntryCount());
+        assertEquals(DiagnosticTaskConsentStore.State.APPROVED,
+                migrated.getState(FP, legacyTask.taskId, NOW));
+        assertFalse("a task accepted by the old store must remain replay-protected after migration",
+                migrated.acceptOnceAndRegisterPending(legacyTask, NOW));
+        assertEquals(2, migrated.replayEntryCount());
+        assertEquals(1, migrated.consentEntryCount());
+        migrated.close();
+    }
 }
