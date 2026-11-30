@@ -369,3 +369,11 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 验证恢复后只能为第二条消息的未 ACK 返回在线目标预留发送；已 ACK 目标和仍离线目标均不能预留。
 - 再次在冷却窗口内触发同一 Peer 恢复事件，不会重复重置。
 - 此测试补齐了“恢复事件跨多条消息”的生产持久化边界；不替代真实设备网络恢复、广播发现和 UDP 端到端验证。
+
+## 2026-11-30：生产 Outbox Peer 恢复冷却持久化回归
+
+- 新增 SQLite/Robolectric 测试 `peerRecoveryCooldownDeadlineSurvivesStoreRestart`，验证 Peer 恢复事件写入的冷却时间在 `LanChatStore` 关闭并重新创建后仍然有效。
+- 首次恢复后，按 Peer 查询与全局查询均返回同一持久化可恢复时间；冷却期内再次触发恢复返回 0，不会重置预算；到达冷却截止时刻后才允许开启下一恢复轮次。
+- 本测试只验证生产 SQLite 持久化与调度截止时间，不把 Peer Retry Budget 移植进 Python 网络仿真器；仿真器仍只负责网络路径、消息和 ACK 时序模型。
+- 本批不修改生产策略或 APK 运行代码，仅增加回归测试与文档。
+
