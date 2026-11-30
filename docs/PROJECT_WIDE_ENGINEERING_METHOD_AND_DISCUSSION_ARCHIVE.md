@@ -792,3 +792,41 @@ R-03 的问题起点是 2026-11-29 双端现场日志中出现 HELLO RX / ACK TX
 R-03 当前状态：`IMPLEMENTED_L2_CI_PASSED / FIELD_EVIDENCE_INCOMPLETE`，仍作为现场可观测性风险保留，不计作生产缺陷关闭。
 
 后续在获得现场验收授权后，按 challenge ID 对齐两端 HELLO TX、ACK TX/RX、拒绝原因、超时和 route verified；若有失败，再依据具体 reason 审计 Path/Lease/Generation/Registry，不预先改动认证规则。本轮未启动真机验收。
+
+
+---
+
+## 25. R-04 连续失败恢复唤醒的有界退避与资源预算（2026-12-01）
+
+### 25.1 从固定重试间隔识别资源放大风险
+
+只读审计发现，`TrackingService.scheduleLanChatRetryAfterFailure()` 在恢复批次失败后使用固定 500ms 延迟。这个问题并非普通离线扫描：无 LAN 路径时原有调度器仍按事件驱动约束停止/不持续重试。风险发生在路径仍可用、但 SQLite 持久化读取、恢复批处理或执行队列持续异常的窗口中。
+
+如果每次失败都安排 500ms 后再次唤醒，持续异常就会形成约 2Hz 的恢复循环，反复触碰 CPU、SQLite 和日志。已有单飞、事件合并、批次上限和 retry budget 能限制并发及单批工作量，却不能代替失败间隔的退避上界。
+
+### 25.2 修复策略与并发正确性
+
+生产修复提交：`fd4d0be54409260810ee802bc0564414c72cded2`。
+
+- 连续失败延迟按 500ms、1s、2s、4s、8s、16s、32s 递增，之后封顶 60s。
+- 使用 pending failure wake 标志合并重复安排，避免多个失败回调堆积多个唤醒。
+- 每个恢复批次开始时捕获失败计数快照；批次成功后，只有计数仍等于该快照时才通过 CAS 清零。这样一个较早启动的成功批次不会覆盖它运行期间新发生的失败。
+- Scheduler 无法安排任务时保留 Handler fallback；Service 销毁时清理 pending 标志与失败计数。
+- Java RetryPolicy 测试覆盖所有档位、60s 上限和极大输入；Python 源码契约保护生产接线、唤醒合并、fallback、状态清理和“仅成功批次重置”。
+
+### 25.3 证据和中间失败归因
+
+- 最终完整 CI Run [46515546603](https://github.com/shua00/rebackmyphone3/actions/runs/46515546603)，HEAD `0c4da120dc774e931cdffa66ee67e118c5ae9f47`，8/8 Jobs success；Android Build APK、Label APK variants、Upload APK 均成功。
+- 同一 Run 的 Python validation、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型和 Windows Socket Binding 均成功。
+- Run [46515256125](https://github.com/shua00/rebackmyphone3/actions/runs/46515256125) 的失败是旧 Python 源码契约仍假设固定 delay 直接传给 Handler，属于测试契约过时；随后 Run [46515414902](https://github.com/shua00/rebackmyphone3/actions/runs/46515414902) 通过更新后的 Python 契约检查，但它是 Python-only，Android 按 path filter 跳过。只有最终 Run [46515546603](https://github.com/shua00/rebackmyphone3/actions/runs/46515546603) 用于确认 Java 生产代码和 Android 单测完整通过。
+- 证据等级为 L2；CI 的主机/模型结果不能替代 Android 平台 L4 或 OEM 真机 L5 的资源测量。
+
+### 25.4 可迁移的方法收益
+
+1. **把重试频率当作资源预算的一部分。** 除了限制并发和单批条数，还要限制持续失败时的唤醒频率与最大频率。
+2. **区分“无路径”与“有路径但恢复失败”。** 前者应等待网络事件；后者允许有界退避。不能把两种状态合并成统一周期轮询。
+3. **并发状态重置必须有因果保护。** 不能因为一个批次成功，就清除它执行期间其他回调刚写入的失败证据；快照加 CAS 将重置条件限定到正确批次。
+4. **失败归因要区分生产、测试契约与执行范围。** 旧源码契约失败、Python-only 通过、Android job 被 path filter 跳过，均不能冒充生产回归或完整 Android 验收。
+5. **CI 资源证据和设备资源证据分层。** L2 证明实现与回归行为，不能推导真实手机 CPU、耗电、SQLite 负载或网络包量。
+
+R-04 连续失败恢复唤醒子风险当前状态：`FAILURE_WAKE_BACKOFF_FIXED_L2`。更广泛的 Outbox 事件风暴、现场日志关联和真实设备资源基线仍未校准；真机验收继续暂停。
