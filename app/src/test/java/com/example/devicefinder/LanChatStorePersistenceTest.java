@@ -767,6 +767,82 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void verifiedPeerRouteAdmissionAndDiscoveryTargetJoinCommitAtomically() {
+        long now = System.currentTimeMillis();
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("INSERT INTO lan_peers(peer_id,endpoint_ip,endpoint_port,status,last_verified_at,"
+                        + "lease_expires_at,verified_path_fingerprint,verified_listener_generation,"
+                        + "verified_listener_instance_id,verified_route_admitted) "
+                        + "VALUES(?,?,?,?,?,?,?,?,?,0)",
+                new Object[]{"android-atomic-peer", "192.0.2.51", 8888, "active", now,
+                        now + 120_000L, "wifi-path-a", 9L, "service-epoch-a"});
+        assertTrue(store.enqueue(
+                "atomic-route-admission", "desktop-peer", "empty snapshot", now));
+        assertEquals(LanChatStore.DISCOVERY_WINDOW_STARTED,
+                store.beginOrReadDiscoveryWindow("atomic-route-admission"));
+
+        assertTrue(store.markPeerRouteRegistryAdmitted("android-atomic-peer", "192.0.2.51",
+                8888, now, "wifi-path-a", 9L, "service-epoch-a"));
+        Cursor route = db.rawQuery("SELECT verified_route_admitted FROM lan_peers WHERE peer_id=?",
+                new String[]{"android-atomic-peer"});
+        try {
+            assertTrue(route.moveToFirst());
+            assertEquals(1, route.getInt(0));
+        } finally {
+            route.close();
+        }
+        List<LanChatStore.Target> targets = store.loadTargets("atomic-route-admission");
+        assertEquals(1, targets.size());
+        assertEquals("android-atomic-peer", targets.get(0).peerId);
+    }
+
+    @Test
+    public void failedDiscoveryTargetInsertRollsBackVerifiedPeerRouteAdmission() {
+        long now = System.currentTimeMillis();
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("INSERT INTO lan_peers(peer_id,endpoint_ip,endpoint_port,status,last_verified_at,"
+                        + "lease_expires_at,verified_path_fingerprint,verified_listener_generation,"
+                        + "verified_listener_instance_id,verified_route_admitted) "
+                        + "VALUES(?,?,?,?,?,?,?,?,?,0)",
+                new Object[]{"android-rollback-peer", "192.0.2.52", 8888, "active", now,
+                        now + 120_000L, "wifi-path-b", 10L, "service-epoch-b"});
+        assertTrue(store.enqueue(
+                "atomic-route-rollback", "desktop-peer", "rollback snapshot", now));
+        assertEquals(LanChatStore.DISCOVERY_WINDOW_STARTED,
+                store.beginOrReadDiscoveryWindow("atomic-route-rollback"));
+        db.execSQL("CREATE TRIGGER reject_atomic_target BEFORE INSERT ON lan_outbox_targets "
+                + "WHEN NEW.message_id='atomic-route-rollback' "
+                + "BEGIN SELECT RAISE(ABORT, 'injected recipient admission failure'); END");
+
+        assertFalse(store.markPeerRouteRegistryAdmitted("android-rollback-peer", "192.0.2.52",
+                8888, now, "wifi-path-b", 10L, "service-epoch-b"));
+        Cursor route = db.rawQuery("SELECT verified_route_admitted FROM lan_peers WHERE peer_id=?",
+                new String[]{"android-rollback-peer"});
+        try {
+            assertTrue(route.moveToFirst());
+            assertEquals("route admission must roll back with failed target insert", 0, route.getInt(0));
+        } finally {
+            route.close();
+        }
+        assertEquals(0, store.loadTargets("atomic-route-rollback").size());
+
+        db.execSQL("DROP TRIGGER reject_atomic_target");
+        assertTrue(store.markPeerRouteRegistryAdmitted("android-rollback-peer", "192.0.2.52",
+                8888, now, "wifi-path-b", 10L, "service-epoch-b"));
+        route = db.rawQuery("SELECT verified_route_admitted FROM lan_peers WHERE peer_id=?",
+                new String[]{"android-rollback-peer"});
+        try {
+            assertTrue(route.moveToFirst());
+            assertEquals(1, route.getInt(0));
+        } finally {
+            route.close();
+        }
+        List<LanChatStore.Target> targets = store.loadTargets("atomic-route-rollback");
+        assertEquals(1, targets.size());
+        assertEquals("android-rollback-peer", targets.get(0).peerId);
+    }
+
+    @Test
     public void broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable() {
         assertTrue(store.enqueue(
                 "broadcast-fragment-ledger", "desktop-peer", "x".repeat(3000), 1234L));
