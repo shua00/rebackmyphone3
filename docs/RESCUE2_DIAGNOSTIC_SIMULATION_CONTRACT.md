@@ -103,7 +103,7 @@ Android `DiagnosticTaskConsentStore.State` 当前包括：
 
 `RUNNING` 已由 Adapter 原子 Claim 引入；当前没有独立 `CLAIMED`、`RETRYABLE` 状态，也没有任务级重试/lease 协议。Claim 使用同进程共享锁保护 `APPROVED → RUNNING`，不覆盖进程崩溃后的恢复，也不提供跨 Android 进程原子性。任务若在 RUNNING 时进程退出，当前没有自动 lease 回收；到期查询可显示 EXPIRED，但不会自动重置为 APPROVED。
 
-Replay 消费与 Consent 注册仍是两个独立 SharedPreferences 操作，C02 的双写失败窗口尚未解决。RDS-1 模型必须将此故障窗口与 C03/C05 已修复的同进程并发窗口分开描述。
+历史状态说明（已由后续 C02 修复）：旧版 Replay 消费与 Consent 注册曾是两个独立 SharedPreferences 操作，存在双写失败窗口。当前正式接收入口 `verifyAndRegisterPending()` 将 task Replay、nonce Replay 与初始 PENDING 放在同一 SQLite 事务中；旧 SharedPreferences 仅作为迁移来源保留。C02 自动化迁移与故障注入测试通过，但跨 Android 进程、真实设备升级、OS 强杀/断电和数据库损坏恢复仍未验证。RDS-1 应保留修复前故障轨迹作为历史基线，不得描述为当前生产行为。
 
 ## 4. Probe 执行和历史保存语义
 
@@ -202,7 +202,7 @@ LocalStore 使用 eventId 全局主键（不是 batchId + eventId 复合键）�
 | Case ID | 注入场景 | 必须观察/记录 | 归因注意 |
 |---|---|---|---|
 | RDS-C01 | 两个执行调用竞争同一 APPROVED 任务的原子 Claim | Probe 实际进入次数、状态、历史记录数 | 当前 Adapter 在 Probe 前执行 APPROVED→RUNNING；同进程多 Store 实例仅一个调用进入 Probe，回归已通过；跨进程原子性、持久化 owner/lease 与崩溃恢复仍未保证 |
-| RDS-C02 | Replay 消费成功后，Consent registerPending 被注入失败 | replay ledger、Consent 状态、同任务重投结果 | 明确验证失败窗口；不能把两个 Store 假设为事务 |
+| RDS-C02 | 修复前 Replay 已消费、Consent 注册失败；修复后在 SQLite intake 三个写入检查点注入失败 | 修复前重放失败窗口；修复后 task Replay、nonce Replay、PENDING 是否整体回滚；释放容量后能否重试；旧数据迁移后是否拒绝重放 | 修复前轨迹保留为历史缺陷基线；当前生产实现必须以单事务原子接收，Robolectric/SQLite 与 CI 已通过；不代表真实设备升级/跨进程/断电验证 |
 | RDS-C03 | 两个 ReplayStore/ConsentStore 实例并发读改写 | 最终 key/state、重复消费次数、提交结果 | 修复前模型保留 stale-read 基线；当前同进程使用进程锁，适配器测试要求单赢家；跨进程不保证 |
 | RDS-C04 | Probe 忽略 interrupt，超过 timeout 后继续运行 | API 返回时间、worker 退出时间、后续 Probe 是否被 WORKER_BUSY 跳过、活动 worker 上限 | 区分结果状态与 worker 生命周期；不能声称强制终止 worker |
 | RDS-C05 | cancel 与 Probe 正常完成同时发生 | Probe 完成、run 结果、Consent 最终状态、历史保存 | 当前同进程状态转换由共享锁线性化，先成功提交者获胜；取消若先提交，报告仍可能保存但 COMPLETED 转换失败 |
@@ -212,7 +212,7 @@ LocalStore 使用 eventId 全局主键（不是 batchId + eventId 复合键）�
 | RDS-C09 | outbox/inbox/history/consent/replay 达到上限及上限+1 | 接受/拒绝、清理顺序、保留项 | 不得静默丢弃 pending outbound |
 | RDS-C10 | 保存报告成功、markCompleted 失败 | 历史记录、Consent 状态、调用异常 | 两步不是事务 |
 | RDS-C11 | 进程重启后重放同一 task/event | Replay/Inbox 持久化去重结果 | Store 持久化适配器测试 |
-| RDS-C12 | SQLite 清理时钟边界与逻辑时钟偏移 | cutoff-1/精确 cutoff/cutoff+1 的实际删除结果；pending Outbox 是否保留 | 生产 Store 使用墙钟；通过注入时钟验证 SQLite 适配器，不等同于 Executor 单调时钟或全链路逻辑时钟 |
+| RDS-C12 | SQLite 清理时钟边界与逻辑时钟偏移 | cutoff-1/精确 cutoff/cutoff+1 的实际删除结果；pending Outbox 是否保留 | 生产 Store 使用墙钟；注入时钟验证 SQLite 适配器，不等同于 Executor 单调时钟或全链路逻辑时钟 |\n| RDS-C13 | 接收端已接受 eventId，但发送端 markDelivered 检查点失败；Coordinator/SQLite Store 重建后重投 | 同 eventId 重投结果、Inbox 唯一行数、Outbox 最终状态 | MemoryStore 故障注入与 SQLite Outbox 重开分别覆盖；不等同于双端 SQLite + OS 强杀端到端崩溃测试 |
 
 ### C12 适配器验证范围
 
@@ -284,3 +284,15 @@ RDS-1 采用 UTF-8 JSON Lines。每行是独立 scenario，字段固定如下：
 ## 12. 本阶段变更记录
 
 本文件为 RDS-0 契约基线草案。当前没有修改 Android/Python 生产逻辑、测试或 CI workflow；没有创建远程 Transport；没有恢复远程诊断开发；没有执行真机验收。
+
+
+## 10. 2026-11-30 当前生产语义与仿真证据更新
+
+本契约前文的“当前实现”描述包含 RDS-1 试点启动时的历史快照。后续实现已改变部分语义，阅读时必须以本节和对应实现/测试为准：
+
+- C02：当前 intake 由 `DiagnosticTaskIntakeStore.acceptOnceAndRegisterPending()` 在一个 SQLite 事务中写入 task Replay、nonce Replay 和 PENDING；旧 SharedPreferences 只用于首次迁移，迁移 marker 与数据写入在同一事务。旧格式 key、Consent 状态导入、重复任务拒绝、畸形迁移失败关闭均有自动化测试。
+- C03/C05：同进程多 Store 状态转换与 Adapter 单赢家 Claim 已有测试；不能推导为跨 Android 进程保证。
+- C04：单进程 Probe worker 槽位在 worker 实际退出后释放；超时返回不等于线程已停止，忽略中断的 worker 无法被强制杀死。
+- C07/C10/C11/C12/C13：Inbox 插入失败回滚与 eventId 去重、报告保存/完成提交失败、Store 重建持久化去重、SQLite 清理边界、Outbox 检查点失败后重投均有模型或适配器测试；各项证据边界见 `RESCUE2_RDS1_REFERENCE_MODEL.md`。
+- `f014a212` 的 Push Run `46398184542` 与 PR Run `46398192956` 均全绿；文档收敛提交 `9e16b5a` 的 PR Run `46399502714` 也全部 8 项成功。CI 成功仅证明对应 Runner 上的自动化测试/构建通过。
+- 远程 Transport 继续封存，真机验收暂停；旧版 `pull_logs_multi()` 保持不变。

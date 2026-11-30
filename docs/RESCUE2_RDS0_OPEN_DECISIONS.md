@@ -1,6 +1,6 @@
 # Rescue2 RDS-0 开放决策建议与验证门槛
 
-状态：工程建议稿，待项目负责人确认后转为冻结决策  
+状态：原始工程建议与实施状态记录；已实施项以本文件第 8 节及后续提交/测试证据为准，未解决的跨进程、持久化接管与启用安全事项仍保持开放  
 日期：2026-11-30  
 适用基线：`feature/lan-p2p-v2-only`，RDS-0 契约见 [RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)
 
@@ -192,7 +192,7 @@ RDS-1 应提供两套可比较执行模式：
 | 决策 | 当前实施 | 尚未解决 |
 |---|---|---|
 | D1 任务并发执行 | Adapter 在 Probe 前执行 `APPROVED → RUNNING`；同进程跨 Store 实例由 ConsentStore 进程锁保证单赢家 | 没有 ownerToken/lease；进程崩溃后 RUNNING 无自动接管；不保证跨进程 |
-| D2 Replay + Consent 原子性 | 已形成 SQLite 单库事务与幂等迁移实施设计；生产实现尚未开始 | Replay 与 PENDING 仍位于独立 SharedPreferences，C02 双写失败窗口仍存在 |
+| D2 Replay + Consent 原子性 | 已实现 SQLite 单库事务：task Replay、nonce Replay 与初始 PENDING 原子提交；ConsentStore 已迁移为 SQLite facade；旧 SharedPreferences 迁移及真实旧 key 兼容测试通过 | 跨 Android 进程端到端、真实设备升级、数据库损坏/断电恢复仍未验证；未来 schema 变更必须增加显式增量迁移 |
 | D3 Store 跨实例/进程 | Replay、Consent 关键读改写已由进程级共享锁保护；支持同一应用进程多个 Store 实例 | 尚未迁入 SQLite 条件更新/事务；跨 Android 进程不支持 |
 | D4 Probe worker | 进程级最多一个活动 Probe worker；槽位只在 worker 实际退出后释放；忙时后续 Probe 返回 `SKIPPED / WORKER_BUSY` | 不是完整 worker pool/有界队列；不能强杀永久忽略中断的 worker；进程内槽位不提供跨进程资源上限 |
 
@@ -202,3 +202,12 @@ RDS-1 应提供两套可比较执行模式：
 - C05 原子 Claim 回归提交 `38e32d740df9` 的 Push/PR Runs `46383046872`/`46383054598` 均成功。
 
 因此 D1/D3/D4 只能标记为“同进程范围内阶段性实现”，D2 仍未解决；持久化 lease、进程崩溃恢复和跨进程原子性仍是后续独立工作。
+
+
+## 9. 2026-11-30 仿真试点阶段收敛说明
+
+- RDS-1 的纯 Python 参考模型与 JSONL 场景继续作为可重复的行为模型；Robolectric/SQLite 测试负责验证 Android 适配器映射。两层证据不可互相替代。
+- C02 已完成代码级原子接收修复：SQLite 单事务覆盖 task Replay、nonce Replay 和初始 PENDING；旧 SharedPreferences 迁移有真实历史 key 兼容测试。提交 `f014a212` 的 Push Run `46398184542` 与 PR Run `46398192956` 均成功；后续文档提交 `9e16b5a` 的 PR Run `46399502714` 也已全部 8 项成功。
+- C03/C05 的并发保证只覆盖同 Android 进程内多 Store/Adapter 竞争；C04 的单 worker 槽位只覆盖单进程生命周期。没有跨进程 owner/lease、崩溃后自动接管或强制终止忽略中断 worker 的保证。
+- 原始 D1—D7 建议不能整体标记为产品架构已冻结；本节只确认已落地并有测试证据的局部实现。Transport、管理员密钥生命周期、报告安全与用户授权体验仍须独立安全审查。
+- 当前停止增加普通场景；仅当集中回归发现新的、可复现且影响安全/数据完整性的核心生产缺陷时，才追加专项测试。
