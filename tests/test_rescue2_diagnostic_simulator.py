@@ -41,6 +41,17 @@ class Rescue2DiagnosticSimulatorTests(unittest.TestCase):
         self.assertIn("nonce:nonce-02", result["replayNonceKeys"])
         self.assertEqual("REPLAY_REJECTED", result["outcomes"]["5"])
 
+    def test_interleaved_adapters_can_both_start_probes_before_completion(self):
+        scenarios = load_jsonl(FIXTURES / "rds1_initial.jsonl")
+        scenario = next(x for x in scenarios if x["scenarioId"].startswith("RDS-C01"))
+        result = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
+        self.assertEqual(2, result["probeStartCount"])
+        self.assertEqual(2, result["historySaveAttempts"])
+        self.assertEqual(1, result["uniqueHistoryRunCount"])
+        self.assertEqual(1, result["completionSuccessCount"])
+        self.assertEqual("COMPLETED", result["consent"]["task-03"])
+        self.assertEqual("COMPLETION_REJECTED", result["outcomes"]["12"])
+
     def test_same_fixture_and_seed_produce_identical_trace(self):
         scenario = load_jsonl(FIXTURES / "rds1_initial.jsonl")[0]
         first = Rescue2DiagnosticReferenceModel(scenario["clockStartEpochMs"]).run(scenario)
