@@ -1,0 +1,101 @@
+# LAN P2P 三节点仿真器跨平台运行指南（第一版）
+
+> 目标：在不依赖 Android Studio、Android 设备或真实局域网的前提下，独立运行 LAN P2P 三节点确定性仿真测试。  
+> 适用范围：`lan_p2p_three_node_simulator.py` 与 `tests/test_lan_p2p_three_node_simulator.py`。  
+> 状态：运行入口与命令约定已整理；Linux 完整 CI 有历史通过证据，Windows 本机完整仿真套件和 Docker 环境尚未实际执行验证。
+
+## 1. 运行对象与边界
+
+- 模型实现：仓库根目录 `lan_p2p_three_node_simulator.py`。
+- 场景测试：`tests/test_lan_p2p_three_node_simulator.py`。
+- 测试框架：Python 标准库 `unittest`。
+- 该独立仿真测试文件当前不要求 Android SDK、Gradle、ADB 或真实网络接口。
+- `requirements-lan-p2p.txt` 当前包含 `psutil>=5.9,<8`，用于 LAN P2P Python 测试/服务的其他部分；单独运行三节点仿真测试时，模型本身使用 Python 标准库，不需要为本文件安装额外第三方依赖。
+- 仿真器是确定性参考模型，不是 Android 网络栈、路由器、Wi-Fi STA/AP 或 UDP 物理链路模拟器。
+
+## 2. 统一运行命令
+
+所有平台优先使用同一条命令，避免为不同系统维护不同测试逻辑：
+
+```bash
+python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+```
+
+如需执行整个 Python 测试集合（不只是仿真器）：
+
+```bash
+python -m pip install -r requirements-rescue2-admin.txt -r requirements-lan-p2p.txt
+python -m unittest discover -s tests -v
+```
+
+完整测试集合涉及更多模块和依赖；不要将独立仿真测试的依赖边界套用到整个仓库。
+
+## 3. Windows PowerShell
+
+在仓库根目录执行：
+
+```powershell
+python --version
+python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+```
+
+如果当前环境使用 Python Launcher，也可先用 `py -3 --version` 确认版本，再将命令中的 `python` 替换为 `py -3`。
+
+注意：GitHub Actions 当前 Windows Job 专门运行 `test_lan_p2p_socket_binding.py`，并不等于整个三节点仿真文件已在 Windows Runner 上执行。Windows 本机执行上述仿真命令的结果应单独记录。
+
+## 4. Linux / macOS Shell
+
+在仓库根目录执行：
+
+```bash
+python3 --version
+python3 -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+```
+
+当前 GitHub Actions 的 Linux Python Job 使用 `python3` 执行依赖安装、语法编译和完整 `unittest discover -s tests -v`。T1—T5 历史 CI 报告过 572 项 Python 测试通过；该历史事实不是对任意本地 Python 版本或发行版的兼容承诺。
+
+## 5. Docker（可选隔离运行）
+
+仓库当前没有将该仿真器专用 Docker 镜像作为已验证交付物。若本机已安装 Docker，可用官方 Python 镜像做一次临时隔离运行：
+
+```bash
+docker run --rm \
+  -v "$PWD:/workspace" \
+  -w /workspace \
+  python:3.13-slim \
+  python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+```
+
+此命令只用于独立仿真测试；它不是仓库当前 CI 的等价镜像，也不验证 Docker 网络模式、真实接口绑定或容器资源限制。首次运行需要拉取镜像，因而依赖 Docker Hub 网络可达性。
+
+## 6. 当前验证矩阵
+
+| 环境 | 已有证据 | 当前结论 |
+|---|---|---|
+| GitHub Actions Linux | T1—T5 完整 Python 测试集合历史通过（572 tests） | <strong>已验证完整 Python 套件</strong> |
+| GitHub Actions Windows | Windows Socket Binding 专项测试通过 | 只验证专项测试；不代表三节点仿真文件已在 Windows 执行 |
+| 本地 Windows | 尚无本轮可核实的运行记录 | 待执行 |
+| 本地 Linux | 尚无本轮可核实的运行记录 | 待执行 |
+| macOS | 尚无本轮可核实的运行记录 | 未验证 |
+| Docker Python 镜像 | 仅提供可执行命令，尚未运行 | 未验证 |
+
+## 7. 运行记录要求
+
+每次跨平台执行至少记录：
+
+- 日期、操作系统及版本；
+- Python 版本；
+- 仓库分支与完整 commit SHA；
+- 测试命令；
+- 测试总数、通过、失败、跳过；
+- 运行墙钟时间；
+- 失败时保存完整输出、退出码和环境信息。
+
+跨平台比较时固定 commit、测试集合、Python 版本和依赖；如环境无法完全一致，应明确标记差异。不要只记录“通过”，也不要把 Windows Socket Binding 专项通过写成 Windows 全量仿真通过。
+
+## 8. 下一步
+
+1. 在 Linux 与 Windows 分别运行独立仿真命令，记录真实结果。
+2. 确认两端输出一致后，再将独立仿真任务拆为明确的 CI Job 或复用入口。
+3. Docker 运行应在实际执行并核对依赖、路径挂载与报告输出后，才升级为受支持环境。
+4. 后续可将统一报告格式和资源采样接入运行入口；不应为了跨平台而复制业务模型或改变模型语义。
