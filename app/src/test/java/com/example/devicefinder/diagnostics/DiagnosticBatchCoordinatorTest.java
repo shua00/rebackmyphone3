@@ -15,13 +15,20 @@ public class DiagnosticBatchCoordinatorTest {
         final List<DiagnosticBatchEnvelope> out = new ArrayList<>();
         final List<DiagnosticBatchEnvelope> in = new ArrayList<>();
         final Set<String> delivered = new HashSet<>();
+        boolean failNextMarkDelivered;
         @Override public void enqueue(DiagnosticBatchEnvelope e) { out.add(e); }
         @Override public List<DiagnosticBatchEnvelope> pending(int n) {
             List<DiagnosticBatchEnvelope> result = new ArrayList<>();
             for (DiagnosticBatchEnvelope e : out) if (!delivered.contains(e.eventId) && result.size() < n) result.add(e);
             return result;
         }
-        @Override public void markDelivered(String id) { delivered.add(id); }
+        @Override public void markDelivered(String id) {
+            if (failNextMarkDelivered) {
+                failNextMarkDelivered = false;
+                throw new IllegalStateException("simulated crash before delivery checkpoint");
+            }
+            delivered.add(id);
+        }
         @Override public boolean acceptIncoming(DiagnosticBatchEnvelope e) {
             for (DiagnosticBatchEnvelope old : in) if (old.eventId.equals(e.eventId)) return false;
             in.add(e); return true;
@@ -77,6 +84,41 @@ public class DiagnosticBatchCoordinatorTest {
         assertEquals(DiagnosticBatchCoordinator.ReceiveResult.Status.DUPLICATE,
                 coordinator.receive(event).status);
         assertEquals(1, coordinator.getReceivedReports(10).size());
+    }
+
+
+    @Test public void receiverDeduplicatesWhenSenderRetriesAfterDeliveryCheckpointFailure() {
+        final MemoryStore senderStore = new MemoryStore();
+        final MemoryStore receiverStore = new MemoryStore();
+        final DiagnosticBatchEnvelope event = envelope("participant-a");
+        final DiagnosticBatchCoordinator receiver = new DiagnosticBatchCoordinator(
+                "batch-1", receiverStore, null, (b, p) -> true, () -> 2000);
+        final int[] sends = {0};
+        DiagnosticBatchCoordinator firstProcess = new DiagnosticBatchCoordinator(
+                "batch-1", senderStore, e -> {
+                    sends[0]++;
+                    assertEquals(DiagnosticBatchCoordinator.ReceiveResult.Status.ACCEPTED,
+                            receiver.receive(e).status);
+                }, (b, p) -> true, () -> 2000);
+        senderStore.failNextMarkDelivered = true;
+        firstProcess.submit(event);
+        assertEquals("failed local checkpoint leaves event queued", 1,
+                senderStore.pending(10).size());
+        assertEquals("receiver committed the event before sender checkpoint failed", 1,
+                receiver.getReceivedReports(10).size());
+
+        // Recreate the sender coordinator over the same durable-store state after restart.
+        DiagnosticBatchCoordinator restartedProcess = new DiagnosticBatchCoordinator(
+                "batch-1", senderStore, e -> {
+                    sends[0]++;
+                    assertEquals(DiagnosticBatchCoordinator.ReceiveResult.Status.DUPLICATE,
+                            receiver.receive(e).status);
+                }, (b, p) -> true, () -> 2000);
+        assertEquals(1, restartedProcess.flush(10));
+        assertEquals(2, sends[0]);
+        assertTrue(senderStore.pending(10).isEmpty());
+        assertEquals("receiver exposes one report despite at-least-once delivery", 1,
+                receiver.getReceivedReports(10).size());
     }
 
     @Test public void envelopeRoundTripsAndRejectsOversizedPayload() throws Exception {
