@@ -135,3 +135,12 @@ B. 将 Verifier 的正式接收入口与 ConsentStore 状态读写切换到新�
 - 因此 C02 仍为进行中，不得标记关闭。
 
 远程诊断保持封存，真机验收保持暂停。
+
+
+## 2026-11-30：C02 正式接收链路静态审计与迁移失败回归补强
+
+- 在提交 `ee8bbcc0a13461125fefba8374eb9245bd1329f4` 的生产 Java 文件中审查 `MainActivity`、`Rescue2AdminTrustActivity`、`TrackingService` 与 diagnostics 包：未发现生产代码调用 `verifyAndConsume()`、创建 `DiagnosticTaskReplayStore` 或调用 `registerPending()`。旧 API 仍以 deprecated 形式存在，必须继续保持非生产入口；测试专门验证旧 `verifyAndConsume()` 的兼容行为不等于生产接收路径。
+- `DiagnosticTaskConsentStore` 已无 SharedPreferences 状态读写；所有状态查询和转换委托 `DiagnosticTaskIntakeStore`。初始 PENDING 只能由 `verifyAndRegisterPending()` 事务创建。
+- 新增补强测试：不同 taskId 复用同一 nonce 时拒绝第二个任务且不产生第二条 Consent；旧偏好迁移遇到非法状态时失败关闭，修复源数据后可重新迁移，验证失败迁移没有提交数据或 marker。
+- 清理 ConsentStore/Adapter 测试中对 deprecated `registerPending()` 的调用，直接断言原子 Verifier 已建立 PENDING，避免继续传播旧的两步接收心智模型。
+- 尚未证明：跨 Android 进程并发、OS 强杀/断电、真实远程 Transport 接入；这些不在本轮仿真承诺内。C02 仍待 CI 验证后再决定是否关闭。

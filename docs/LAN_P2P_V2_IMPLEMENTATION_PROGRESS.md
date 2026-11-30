@@ -1967,3 +1967,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - ConsentStore 多实例测试改为两个 SQLite facade/helper 竞争同一 PENDING→APPROVED 转换，验证只有一个状态转换成功。容量测试分别验证 64 个活动任务和 256 条保留记录的满载拒绝。
 - 代码与测试变更尚未提交，CI 尚未执行；不得提前标记 C02 关闭。还需在提交前做静态检查、检查完整调用点、核对旧 SharedPreferences 迁移与 DB 重建测试。
 - 证据边界：SQLite helper/Store 重建测试不是 OS 强杀、设备重启或断电测试；同一数据库多 helper 的 SQLite 协调不等于跨 Android 进程的全链路保证。远程 Transport 继续封存，真机验收继续暂停；旧版 `pull_logs_multi()` 未修改。
+
+
+## 2026-11-30：RDS-C02 正式调用链审计与迁移边界补测（提交前）
+
+- 静态审计生产 Java 源码（`MainActivity`、`Rescue2AdminTrustActivity`、`TrackingService`、diagnostics 包）：未发现 `verifyAndConsume()`、`new DiagnosticTaskReplayStore` 或 `registerPending()` 的生产调用点。旧 Verifier API 与 ConsentStore 兼容桥仍保留为 deprecated，但不属于正式调用链。
+- `DiagnosticTaskConsentStore` 不再直接读写 SharedPreferences；状态操作全部委托 SQLite IntakeStore。生产任务接收入口是 `verifyAndRegisterPending()`，在单个 SQLite 事务中提交 task Replay、nonce Replay 与初始 PENDING。
+- 补测不同 taskId 争用同一 nonce 的拒绝行为，以及旧 SharedPreferences 迁移遇到非法 Consent 状态时的事务回滚和修复后重试；测试清理旧 `registerPending()` 调用，直接检查原子接收结果。
+- CI 尚未运行；提交后必须检查 Android `testDebugUnitTest`、Debug/Release APK 与 Python/跨平台任务。C02 在 CI 通过和最终调用点复核前仍为进行中。
+- 证据边界不变：不代表跨进程、OS 强杀/断电或真实 Transport 验证；远程诊断继续封存，真机验收暂停，旧版 `pull_logs_multi()` 不变。

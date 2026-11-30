@@ -151,4 +151,48 @@ public class DiagnosticTaskIntakeStoreTest {
         store.close();
     }
 
+
+    @Test public void distinctTaskIdsCannotReuseTheSameNonce() {
+        Context context = context();
+        DiagnosticTaskIntakeStore store = new DiagnosticTaskIntakeStore(context);
+        DiagnosticTaskEnvelope first = task("nonce-owner", "EEEEEEEEEEEEEEEEEEEEEE");
+        DiagnosticTaskEnvelope second = task("nonce-reuse", "EEEEEEEEEEEEEEEEEEEEEE");
+        assertTrue(store.acceptOnceAndRegisterPending(first, NOW));
+        assertFalse("a different taskId must not reuse an already consumed nonce",
+                store.acceptOnceAndRegisterPending(second, NOW));
+        assertEquals(2, store.replayEntryCount());
+        assertEquals(1, store.consentEntryCount());
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING,
+                store.getState(FP, first.taskId, NOW));
+        assertNull(store.getState(FP, second.taskId, NOW));
+        store.close();
+    }
+
+    @Test public void malformedLegacyMigrationRollsBackAndCanRetryAfterRepair() {
+        Context context = context();
+        context.getSharedPreferences("rescue2_diagnostic_task_replay_v1", Context.MODE_PRIVATE)
+                .edit().putLong("task.legacy-retry", EXPIRY).putLong("nonce.legacy-retry", EXPIRY).commit();
+        SharedPreferences consent = context.getSharedPreferences(
+                "rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE);
+        consent.edit().putString("task." + FP + ".legacy-retry", "NOT_A_VALID_STATE:" + EXPIRY).commit();
+
+        try {
+            new DiagnosticTaskIntakeStore(context);
+            fail("malformed legacy state must fail migration closed");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("Malformed legacy consent state"));
+        }
+
+        // Repair the source preferences. A successful second attempt proves the failed
+        // migration did not commit replay rows or the migration-complete marker.
+        consent.edit().putString("task." + FP + ".legacy-retry",
+                "APPROVED:" + EXPIRY).commit();
+        DiagnosticTaskIntakeStore recovered = new DiagnosticTaskIntakeStore(context);
+        assertEquals(2, recovered.replayEntryCount());
+        assertEquals(1, recovered.consentEntryCount());
+        assertEquals(DiagnosticTaskConsentStore.State.APPROVED,
+                recovered.getState(FP, "legacy-retry", NOW));
+        recovered.close();
+    }
+
 }

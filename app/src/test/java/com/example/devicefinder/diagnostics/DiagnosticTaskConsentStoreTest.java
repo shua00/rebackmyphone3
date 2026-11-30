@@ -22,7 +22,7 @@ public class DiagnosticTaskConsentStoreTest {
         DiagnosticTaskVerifier.Result verified01 = verified(task("task-01", repeat('A', 22)), 1800000000100L);
         String fingerprint01 = verified01.envelope.adminKeyFingerprint;
         assertTrue(verified01.replayProtected);
-        assertTrue(store.registerPending(verified01, 1800000000100L));
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING, store.getState(verified01.envelope.adminKeyFingerprint, verified01.envelope.taskId, 1800000000100L));
         assertEquals(DiagnosticTaskConsentStore.State.PENDING,
                 store.getState(fingerprint01, "task-01", 1800000000200L));
         assertEquals(Arrays.asList("task-01"), store.pendingTaskIds(fingerprint01, 1800000000200L));
@@ -33,7 +33,7 @@ public class DiagnosticTaskConsentStoreTest {
 
         DiagnosticTaskVerifier.Result verified02 = verified(task("task-02", repeat('B', 22)), 1800000000100L);
         String fingerprint02 = verified02.envelope.adminKeyFingerprint;
-        assertTrue(store.registerPending(verified02, 1800000000100L));
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING, store.getState(verified02.envelope.adminKeyFingerprint, verified02.envelope.taskId, 1800000000100L));
         assertTrue(store.approve(fingerprint02, "task-02", 1800000000200L));
         assertTrue(store.isApproved(fingerprint02, "task-02", 1800000000300L));
         assertTrue(store.cancel(fingerprint02, "task-02", 1800000000300L));
@@ -56,7 +56,7 @@ public class DiagnosticTaskConsentStoreTest {
                 Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
                 1800000000000L, 1800000600000L, repeat('A', 22));
         DiagnosticTaskVerifier.Result firstVerified = verifyWith(first, pair, trust, context, 1800000000100L);
-        assertTrue(store.registerPending(firstVerified, 1800000000100L));
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING, store.getState(firstVerified.envelope.adminKeyFingerprint, firstVerified.envelope.taskId, 1800000000100L));
         assertEquals(DiagnosticTaskConsentStore.State.EXPIRED,
                 store.getState(fingerprint, "task-01", 1800000600000L));
 
@@ -64,7 +64,7 @@ public class DiagnosticTaskConsentStoreTest {
                 Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
                 1800000600001L, 1800001200001L, repeat('B', 22));
         DiagnosticTaskVerifier.Result secondVerified = verifyWith(second, pair, trust, context, 1800000600100L);
-        assertTrue(store.registerPending(secondVerified, 1800000600100L));
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING, store.getState(secondVerified.envelope.adminKeyFingerprint, secondVerified.envelope.taskId, 1800000600100L));
         assertEquals(DiagnosticTaskConsentStore.State.PENDING,
                 store.getState(fingerprint, "task-01", 1800000600200L));
     }

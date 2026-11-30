@@ -62,7 +62,7 @@ public class DiagnosticTaskRunAdapterTest {
         assertTrue(verified.accepted);
 
         DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
-        assertTrue(consent.registerPending(verified, 1800000000100L));
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING, consent.getState(verified.envelope.adminKeyFingerprint, verified.envelope.taskId, 1800000000100L));
         DiagnosticRunHistoryStore history = new DiagnosticRunHistoryStore(context);
         try {
             DiagnosticTaskRunAdapter.execute(context, verified, trust, consent, history,
@@ -158,7 +158,7 @@ public class DiagnosticTaskRunAdapterTest {
         assertTrue(verified.accepted);
 
         DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
-        assertTrue(consent.registerPending(verified, start));
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING, consent.getState(verified.envelope.adminKeyFingerprint, verified.envelope.taskId, start));
         assertTrue(consent.approve(fingerprint, envelope.taskId, start + 1));
         DiagnosticRunHistoryStore history = new DiagnosticRunHistoryStore(context);
         DiagnosticExecutor.TestCase cancellingProbe = new DiagnosticExecutor.TestCase(
@@ -211,7 +211,7 @@ public class DiagnosticTaskRunAdapterTest {
         assertTrue(verified.accepted);
 
         final DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
-        assertTrue(consent.registerPending(verified, now));
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING, consent.getState(verified.envelope.adminKeyFingerprint, verified.envelope.taskId, now));
         assertTrue(consent.approve(fingerprint, envelope.taskId, now + 1));
         final DiagnosticRunHistoryStore history = new DiagnosticRunHistoryStore(context);
         final java.util.concurrent.CountDownLatch probesEntered =
