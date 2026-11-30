@@ -112,7 +112,7 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 
 ### 9.1 生产实现核查
 
-以当前分支 `5af02871acd04a77ebc041c812ea43396f95355b` 的源码为审查快照：
+以 C04 修复前源码快照 `5af02871acd04a77ebc041c812ea43396f95355b` 作为风险发现基线；当前实现以本节后续修复记录为准：
 
 - 修复前，`DiagnosticExecutor.runOne()` 为每个 Probe 创建独立 `FutureTask` 和 daemon `Thread`，超时/取消后调用 `task.cancel(true)` 即返回，没有等待 worker 退出；忽略中断的 worker 可与后续 Probe 重叠。
 - 修复后增加进程级单 worker 槽位（Semaphore）。只有实际 worker 退出后才释放槽位；若槽位仍被占用，后续 Probe 不创建新线程，返回 `SKIPPED / WORKER_BUSY`。
@@ -124,6 +124,7 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - Fixture：`RDS-C04-timeout-worker-ignores-interrupt`。
 - 场景模拟两个 Probe worker 启动、调用方分别收到 TIMEOUT/CANCELLED、中断被忽略；第一个 worker 退出后仍有一个活动 worker，第二个随后独立退出。
 - 模型快照分别记录调用方返回时仍存活的 daemon worker 数，以及最终 worker 数。预期第一次 executor 返回时仍有 2 个活动 worker，之后依次降为 1 和 0。
+- **该 fixture 是修复前的历史风险模型**，用于保留“超时 worker 与后续 worker 重叠”的旧行为；引入单 worker 槽位后，它不再描述当前生产实现。
 - 本模型把“调用方返回”和“worker 退出”建模为独立事件；不模拟 JVM 调度、真实 Thread interrupt 标志或 Android 资源占用。
 
 ### 9.3 归因与后续验证
@@ -175,10 +176,10 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 
 - 新增事件：`CONSENT_TRANSITION_READ`、`CONSENT_TRANSITION_COMMIT`，把状态检查与状态写入分成两个可交错事件。
 - Fixture：`RDS-C05-cancel-complete-commit-order-wins`。两个任务分别模拟 CANCELLED 先提交/COMPLETED 后提交，以及 COMPLETED 先提交/CANCELLED 后提交。
-- 两个独立实例都先读取 APPROVED，因此模型允许两个操作都根据旧快照返回 ACCEPTED；最终状态由最后一次持久化提交覆盖决定。
+- 两个独立实例都先读取 APPROVED，因此该模型允许两个操作都根据旧快照返回 ACCEPTED；最终状态由最后一次持久化提交覆盖决定。
 - 测试断言任务 A 最终 COMPLETED、任务 B 最终 CANCELLED，并验证两个顺序中两次调用都可能报告成功。
-- 该模型只针对跨实例无共享锁的当前读改写结构；同一个 Store 实例的方法级 `synchronized` 会串行化调用。它不是 Android 运行时竞态复现，不意味着推荐语义已获批准。
-- C05 当前仅有 Python 参考模型与 fixture 测试；Android/Robolectric 适配器并发验证尚未实施。生产修复需先确定线性化点及单实例/多实例支持范围。
+- **该模型是修复前无共享锁读改写行为的历史基线**，不是当前同进程生产实现。当前 ConsentStore 的批准、取消、Claim、完成和失败转换由同一个进程级锁线性化；先取得锁并成功提交的转换获胜。
+- C05 Android/Robolectric 适配器已验证同一 APPROVED 任务只有一个并发 Adapter 调用进入 Probe；状态转换仍不提供跨 Android 进程原子性。
 ## 12. RDS-C07 接收端 Inbox 持久化失败与重复投递
 
 ### 12.1 生产实现核查

@@ -60,15 +60,17 @@ Android verifier 的顺序语义为：解析 envelope → canonical JSON 检查 
 
 ## 3. 任务同意状态机：当前实现事实
 
-Android `DiagnosticTaskConsentStore.State` 当前仅有：
+Android `DiagnosticTaskConsentStore.State` 当前包括：
 
 | 状态 | 含义 | 当前持久化/查询语义 |
 |---|---|---|
 | `PENDING` | 等待设备侧明确决定 | 持久化 |
 | `APPROVED` | 设备已批准 | 持久化 |
+| `RUNNING` | Adapter 已原子 Claim，任务执行中 | 持久化 |
 | `REJECTED` | 设备拒绝 | 持久化终态 |
 | `CANCELLED` | 设备取消 | 持久化终态 |
 | `COMPLETED` | 执行及报告保存后标记完成 | 持久化终态 |
+| `FAILED` | Probe/执行过程失败 | 持久化终态 |
 | `EXPIRED` | 当前时间已到达/超过任务到期时间 | 查询时推导；当前不会由 getState 写回 |
 
 当前允许的显式转换：
@@ -78,11 +80,12 @@ Android `DiagnosticTaskConsentStore.State` 当前仅有：
 | 不存在 | registerPending（验证成功、replayProtected、任务仍有效且容量允许） | PENDING |
 | PENDING | approve | APPROVED |
 | PENDING | reject | REJECTED |
-| PENDING | cancel | CANCELLED |
-| APPROVED | cancel | CANCELLED |
-| APPROVED | markCompleted | COMPLETED |
+| PENDING / APPROVED / RUNNING | cancel | CANCELLED |
+| APPROVED | claimApproved | RUNNING |
+| RUNNING | markCompleted | COMPLETED |
+| RUNNING | markFailed | FAILED |
 
-其余转换当前应返回失败/不改变状态。特别是 REJECTED、CANCELLED、COMPLETED 不可通过现有 API 再批准或完成。
+其余转换当前应返回失败/不改变状态。REJECTED、CANCELLED、COMPLETED、FAILED 为终态；取消与完成/失败之间由进程级共享锁串行化，先成功提交者获胜。
 
 时间语义：
 - PENDING/APPROVED 在 `expiresAt <= now` 时，`getState()` 返回 EXPIRED；
@@ -96,25 +99,28 @@ Android `DiagnosticTaskConsentStore.State` 当前仅有：
 - 任务记录由管理员 fingerprint + taskId 定位；
 - ReplayStore 上限 1,024 个有效 ledger entry（task/nonce key 各自参与计数逻辑），容量满时 fail-closed。
 
-### 3.1 当前没有定义的任务状态
+### 3.1 状态机实现边界
 
-当前没有 `RUNNING`、`CLAIMED`、`RETRYABLE` 等状态，也没有任务级重试协议。RDS-1 模型不得自行增加这些状态。并发调用是否允许、是否需要原子 claim、取消与完成竞态的胜者规则均标记为 `OPEN_DECISION`，先用屏障测试观察当前实现，再决定是否修改生产契约。
+`RUNNING` 已由 Adapter 原子 Claim 引入；当前没有独立 `CLAIMED`、`RETRYABLE` 状态，也没有任务级重试/lease 协议。Claim 使用同进程共享锁保护 `APPROVED → RUNNING`，不覆盖进程崩溃后的恢复，也不提供跨 Android 进程原子性。任务若在 RUNNING 时进程退出，当前没有自动 lease 回收；到期查询可显示 EXPIRED，但不会自动重置为 APPROVED。
+
+Replay 消费与 Consent 注册仍是两个独立 SharedPreferences 操作，C02 的双写失败窗口尚未解决。RDS-1 模型必须将此故障窗口与 C03/C05 已修复的同进程并发窗口分开描述。
 
 ## 4. Probe 执行和历史保存语义
 
 当前执行器对每个 Probe 的结果状态为：
 
 - `PASS`、`FAIL`、`SKIPPED`、`TIMEOUT`、`CANCELLED`；
-- 稳定失败码包括 `CANCELLED`、`TIMEOUT`、`NOT_APPLICABLE`、`SECURITY_REJECTED`、`IO_FAILURE`、`INTERRUPTED`、`PROBE_FAILED`；
+- 稳定失败码包括 `CANCELLED`、`TIMEOUT`、`NOT_APPLICABLE`、`SECURITY_REJECTED`、`IO_FAILURE`、`INTERRUPTED`、`PROBE_FAILED`、`WORKER_BUSY`；
 - 每个 Probe timeout 范围 1–120,000 ms；默认 5,000 ms；
 - 每个执行计划最多 128 个 case；每个 case 的 metrics 最多 32 项，值为非负整数；
 - Probe 依次执行，不并行调度；Probe 不支持时记为 SKIPPED。
 
 取消/超时语义：
 - 执行器通过 FutureTask 和 daemon worker 执行单个 Probe；
-- 超时或取消时调用 `cancel(true)`，随后立即返回 TIMEOUT/CANCELLED；
-- 当前没有 join/wait 保证 worker 已退出；忽略中断的 Probe 可能在结果返回后继续运行；
-- 外层循环仍会逐个处理后续 case；取消标志会使后续 case 快速返回 CANCELLED，而不是将整个 run 自动截断为零结果。
+- 超时或取消时调用 `cancel(true)`，随后立即返回 TIMEOUT/CANCELLED；这不保证 worker 已退出；
+- 进程级单 worker 槽位限制最多一个 Probe worker 存活；若旧 worker 忽略中断仍占用槽位，后续 case 返回 `SKIPPED / WORKER_BUSY`，不会再创建线程；
+- worker 只有实际退出后才释放槽位；若永久不退出，后续诊断会持续跳过，直到进程退出或该 worker 自行结束；
+- 外层循环继续记录后续 case；取消标志会使后续 case 快速返回 CANCELLED。
 
 历史保存语义：
 - `DiagnosticRunRecorder` 先完成执行，再调用 Store.save；保存抛错时执行调用失败；
@@ -123,7 +129,7 @@ Android `DiagnosticTaskConsentStore.State` 当前仅有：
 - HistoryStore 以 runId 幂等保存：相同 runId + 相同 JSON 可视为重复成功；相同 runId + 不同内容抛出冲突；
 - 历史最多保留 100 条，保留期 30 天；当前清理使用系统墙钟。
 
-Adapter 在开始 Probe 前检查管理员信任和 APPROVED 状态，但当前没有原子执行 claim。不能将“同一 taskId 最多一次实际 Probe 执行”写为当前实现事实。
+Adapter 在开始 Probe 前检查管理员信任和 APPROVED 状态，再调用 `claimApproved()` 执行 `APPROVED → RUNNING` 原子 Claim；同一进程内多个 Store 实例只有一个调用能进入 Probe。该锁不覆盖跨进程与进程崩溃恢复；不能将其描述为持久化 lease 或全生命周期 exactly-once。
 
 ## 5. 报告批次投递状态机
 
@@ -199,7 +205,7 @@ LocalStore 使用 eventId 全局主键（不是 batchId + eventId 复合键）�
 | RDS-C02 | Replay 消费成功后，Consent registerPending 被注入失败 | replay ledger、Consent 状态、同任务重投结果 | 明确验证失败窗口；不能把两个 Store 假设为事务 |
 | RDS-C03 | 两个 ReplayStore/ConsentStore 实例并发读改写 | 最终 key/state、重复消费次数、提交结果 | 修复前模型保留 stale-read 基线；当前同进程使用进程锁，适配器测试要求单赢家；跨进程不保证 |
 | RDS-C04 | Probe 忽略 interrupt，超过 timeout 后继续运行 | API 返回时间、worker 退出时间、后续 Probe 是否被 WORKER_BUSY 跳过、活动 worker 上限 | 区分结果状态与 worker 生命周期；不能声称强制终止 worker |
-| RDS-C05 | cancel 与 Probe 正常完成同时发生 | Probe 完成、run 结果、Consent 最终状态、历史保存 | 先记录当前胜者，不预设未定义的优先级 |
+| RDS-C05 | cancel 与 Probe 正常完成同时发生 | Probe 完成、run 结果、Consent 最终状态、历史保存 | 当前同进程状态转换由共享锁线性化，先成功提交者获胜；取消若先提交，报告仍可能保存但 COMPLETED 转换失败 |
 | RDS-C06 | Transport.send 成功后、markDelivered 前崩溃 | outbox 状态、恢复后发送次数、接收端 eventId 数 | 允许重复传输，要求 inbox 幂等 |
 | RDS-C07 | Inbox 持久化失败，随后同 eventId 重试 | 首次结果、重试结果、inbox 行数 | 不得将“发送端收到异常”误当已接受 |
 | RDS-C08 | 任务有效期边界 now=createdAt、expiresAt-1、expiresAt | verify/consent 状态 | 左闭右开 |

@@ -183,3 +183,22 @@ RDS-1 应提供两套可比较执行模式：
 - 在架构方案获确认前，不实施 SQLite 迁移、线程池重构或网络 Transport。
 
 本文件及其索引/进度记录提交后，只代表建议稿已入库，不代表这些架构决策已获批准。
+
+
+## 8. 2026-11-30 实施状态补记（非完整决策关闭）
+
+本节只记录 RDS-1 自动巡检后已经进入代码的临时/阶段性措施；不把它们等同于原推荐目标全部完成。
+
+| 决策 | 当前实施 | 尚未解决 |
+|---|---|---|
+| D1 任务并发执行 | Adapter 在 Probe 前执行 `APPROVED → RUNNING`；同进程跨 Store 实例由 ConsentStore 进程锁保证单赢家 | 没有 ownerToken/lease；进程崩溃后 RUNNING 无自动接管；不保证跨进程 |
+| D2 Replay + Consent 原子性 | 无 | Replay 与 PENDING 仍位于独立 SharedPreferences，C02 双写失败窗口仍存在 |
+| D3 Store 跨实例/进程 | Replay、Consent 关键读改写已由进程级共享锁保护；支持同一应用进程多个 Store 实例 | 尚未迁入 SQLite 条件更新/事务；跨 Android 进程不支持 |
+| D4 Probe worker | 进程级最多一个活动 Probe worker；槽位只在 worker 实际退出后释放；忙时后续 Probe 返回 `SKIPPED / WORKER_BUSY` | 不是完整 worker pool/有界队列；不能强杀永久忽略中断的 worker；进程内槽位不提供跨进程资源上限 |
+
+相关实现及自动化 CI：
+- C03 生产修复 `2fe315057f97` 与测试加固 `3c26e39fa7e5` 的 Push/PR Runs `46383626140`/`46383636857`、`46384086557`/`46384095754` 均成功。
+- C04 单 worker 槽位修复 `0a6c43b8888e` 的 Push/PR Runs `46384503375`/`46384516314` 均成功。
+- C05 原子 Claim 回归提交 `38e32d740df9` 的 Push/PR Runs `46383046872`/`46383054598` 均成功。
+
+因此 D1/D3/D4 只能标记为“同进程范围内阶段性实现”，D2 仍未解决；持久化 lease、进程崩溃恢复和跨进程原子性仍是后续独立工作。
