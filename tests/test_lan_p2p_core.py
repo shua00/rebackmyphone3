@@ -2135,7 +2135,7 @@ class LanP2PCoreTests(unittest.TestCase):
         )
         attempt_pos = send_method.index("targetAttemptAllowed = store != null")
         skip_pos = send_method.index("continue;", attempt_pos)
-        udp_pos = send_method.index("sendLanUdpPacket(peerDispatchContext, p, verifiedRoutePeerIds.contains(peerId)")
+        udp_pos = send_method.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,")
         endpoint_pos = send_method.index("lanChatPeerExecutor.execute(", udp_pos)
         self.assertNotIn("lanChatControlExecutor.execute(", send_method)
         self.assertLess(attempt_pos, skip_pos)
@@ -4538,7 +4538,7 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        udp = send.index("sendLanUdpPacket(peerDispatchContext, p, verifiedRoutePeerIds.contains(peerId)")
+        udp = send.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,")
         persist = send.index("lanChatPeerExecutor.execute(", udp)
         self.assertLess(udp, persist)
         self.assertNotIn("lanChatControlExecutor.execute(", send)
