@@ -877,5 +877,59 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
 
+    def test_restored_path_gets_fresh_route_and_outcompetes_older_cached_path(self):
+        sim = ThreeNodeLanSimulator(lease_ms=10_000)
+        for peer, path_id, ip, subnet, domain in (
+                ("a", "a-lan1", "10.1.0.1", "10.1.0.0/24", "lan1"),
+                ("a", "a-lan2", "10.2.0.1", "10.2.0.0/24", "lan2"),
+                ("b", "b-lan1", "10.1.0.2", "10.1.0.0/24", "lan1"),
+                ("b", "b-lan2", "10.2.0.2", "10.2.0.0/24", "lan2")):
+            sim.attach_path(peer, Path(path_id, ip, subnet, domain))
+        for source_path, target_path in (
+                ("a-lan1", "b-lan1"), ("a-lan2", "b-lan2")):
+            sim.allow_unicast("a", source_path, "b", target_path)
+            sim.allow_unicast("b", target_path, "a", source_path)
+
+        # Establish the older LAN1 route first. LAN2 is added to the verified
+        # candidate set later, while the old route remains valid.
+        self.assertTrue(sim.send("a", "b", "seed-old-route")[0])
+        old_route = sim.nodes["a"].routes[("b", "a-lan1")]
+        sim.advance_time(500)
+        new_route = sim._discover("a", "b", sim.nodes["b"].paths["b-lan2"])
+        self.assertIsNotNone(new_route)
+        self.assertGreater(new_route.verified_at_ms, old_route.verified_at_ms)
+
+        before = sim.now_ms
+        self.assertTrue(sim.send("a", "b", "newer-route-wins")[0])
+        self.assertEqual(sim.now_ms - before, sim.reuse_cost_ms)
+        self.assertIn(("b", "a-lan1"), sim.nodes["a"].routes)
+        self.assertIn(("b", "a-lan2"), sim.nodes["a"].routes)
+
+        # Retiring LAN2 removes only that exact cached candidate. LAN1 remains
+        # usable without discovery while the restored LAN2 endpoint is absent.
+        sim.detach_path("b", "b-lan2")
+        self.assertNotIn(("b", "a-lan2"), sim.nodes["a"].routes)
+        before = sim.now_ms
+        self.assertTrue(sim.send("a", "b", "older-route-fallback")[0])
+        self.assertEqual(sim.now_ms - before, sim.reuse_cost_ms)
+
+        # Reattach the same path identity with a changed endpoint snapshot.
+        # The old route must not silently revive; a fresh discovery creates a
+        # new lease, which then outranks the still-valid older LAN1 route.
+        sim.attach_path("b", Path(
+            "b-lan2", "10.2.0.22", "10.2.0.0/24", "lan2"))
+        restored = sim._discover("a", "b", sim.nodes["b"].paths["b-lan2"])
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored.endpoint_ip, "10.2.0.22")
+        self.assertGreater(restored.verified_at_ms, old_route.verified_at_ms)
+        before = sim.now_ms
+        self.assertTrue(sim.send("a", "b", "restored-route-wins")[0])
+        self.assertEqual(sim.now_ms - before, sim.reuse_cost_ms)
+        self.assertEqual(
+            sim.nodes["a"].routes[("b", "a-lan2")].endpoint_ip,
+            "10.2.0.22")
+        sim.assert_invariants()
+
+
 if __name__ == "__main__":
     unittest.main()
