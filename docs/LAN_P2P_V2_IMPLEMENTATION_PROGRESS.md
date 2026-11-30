@@ -1796,3 +1796,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 该场景重现 Replay taskId/nonce 成功消费、Consent PENDING 写入失败、进程重启后同任务重投被 Replay 拒绝的状态组合；这是当前分离持久化 Store 的模型风险，不等于真实 Android 存储故障已复现。
 - Push Run `46363034974` 已 `completed/success`：Linux 完整 Python 回归 578 tests、1 skipped；RDS-1 专项 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。Android Build 按 Push path gate 跳过。
 - 同 SHA PR Run `46363040863` 在记录时 Android Build 仍在执行，待最终状态补记。
+
+### RDS-C02 PR 完整 CI 最终验收
+
+- PR Run `46363040863` 对应提交 `b27874056a127fdbcdb2b3afd04bdf5243ce0009` 最终 `completed/success`；完整 Python 回归、RDS-1 专项 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding、Android Build 和 APK artifact 上传全部成功。
+- 本轮 PR Build 的成功仅为 CI 自动化构建证据，不代表真机验收。
+
+### RDS-C01 并发执行检查交错模型
+
+- 新增 Adapter 状态检查、Probe start/finish、History save、Consent complete 事件，用确定性交错表达两个调用在完成状态提交前都通过 APPROVED 检查的情况。
+- 新增 C01 fixture 与测试：模型输出两个 Probe starts、两次 History save attempt、同 runId 同内容时一条唯一历史记录、一个成功完成转换和一个失败转换。
+- 这是源码结构的抽象 interleaving 模型，不是真实 JVM 多线程屏障测试；尚不能宣称 Android 运行时竞态已复现。
+- C01 代码/fixture/测试已提交；对应 Push/PR CI 尚在运行，等待最终结果。
