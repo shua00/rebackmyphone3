@@ -1,6 +1,6 @@
 # Rescue2 RDS 仿真模拟试点总结
 
-状态：首轮仿真试点已收敛；C02 代码级缺陷修复与自动化验收完成；其余场景按本文件记录的证据边界归档。远程诊断继续封存。
+状态：首轮仿真试点、已确认生产缺陷集中修复及完整自动化回归均已收敛；远程诊断继续封存。
 日期：2026-11-30
 适用范围：Rescue2 Remote Diagnostic System（RDS）任务接收、Replay/Consent、Probe 生命周期、报告与批次回传的本地参考模型和 Android 自动化适配验证；不包括 LAN P2P 网络仿真。
 
@@ -10,8 +10,8 @@
 
 **阶段结论：**
 - Python 参考模型、JSONL 场景、Android Robolectric/SQLite 适配测试及跨平台 CI 已形成可复用的分层验证路径。
-- C02 Replay + Consent 非原子接收缺陷已迁移至 SQLite 单事务接收，旧 SharedPreferences 迁移和真实旧 Replay key 兼容有测试证据，可从本轮生产缺陷修复队列关闭。
-- 同进程并发、Probe worker 槽位、Inbox/Outbox 故障边界、报告保存与完成状态、过期和容量清理等场景已有对应模型或适配器测试；各项证据范围不相同，不能统一称为“全部真实故障已验证”。
+- 已确认的 5 项生产缺陷（C02、C03、C04、C05、C09 Replay 双 key 容量边界）均已完成集中修复，并在对应 Android 生产适配器测试中验证；根因、修复提交和证据边界见缺陷台账。
+- 测试夹具问题与 Maven Central HTTP 429 环境失败已单独归类，不计入生产缺陷；其余场景按模型/自动化证据边界归档，不能统一称为“全部真实故障已验证”。
 - 本轮不再为追求场景数量而无限扩建仿真器。后续以缺陷台账复核、集中修复回归和最终总结为主；只有集中回归发现新的、可复现且影响安全或数据完整性的核心生产缺陷，才追加专项测试。
 
 ## 2. 验证分层与证据解释
@@ -114,3 +114,35 @@ CI 成功只证明相应提交上的自动化任务与构建通过。不能将�
 - 旧版 `pull_logs_multi()` 批量日志拉取必须完整保留，不得借本模块重构修改或替换。
 - 不把 Python 模型通过说成 Android 生产实现通过；不把 Robolectric/SQLite 测试说成 OS 强杀/断电测试；不把 CI 通过说成真机/真实网络验收。
 - 不把同进程锁/SQLite helper 测试说成跨进程保证。
+
+
+## 9. 2026-11-30 集中修复与最终回归收敛补记
+
+### 9.1 已关闭的生产缺陷
+
+本轮缺陷台账已确认 5 项生产缺陷全部完成生产代码修复与自动化回归：
+
+| 缺陷 | 修复提交 | 生产回归结论 | 保留边界 |
+|---|---|---|---|
+| C02 Replay + Consent 非原子接收 | `ee8bbcc0a13461125fefba8374eb9245bd1329f4`；旧 Replay key 迁移兼容测试 `f014a2128f6178eb1a5d28d1fb3240f8d28b3930` | SQLite 单事务、失败回滚、容量拒绝后重试及旧数据迁移测试通过 | 不代表跨进程、OS 强杀、断电或数据库损坏恢复 |
+| C03 多 Store 实例竞争 | `2fe315057f97f05710b8186645412d2abb0cfd52`；测试加固 `3c26e39fa7e5b793b6a6829ace298ea3c0cd7f95` | 双 Store 实例共享存储并发屏障测试通过 | 仅同进程静态锁范围 |
+| C04 超时 Probe worker 重叠 | `0a6c43b8888ea35ff931f54bc5f0efdffebfe2ce` | worker 未退出时后续 Probe 返回 `SKIPPED / WORKER_BUSY` | 不强制终止永久忽略中断的 worker |
+| C05 APPROVED 任务重复执行 | `e3f2c2372988fdc7ab0746b838f11a47f0d01906`；测试屏障修正 `88a2ef0aa1376f2ed2543690cfe08c71708d2ce5` | 两个独立 Store/Adapter 并发 Claim 只有一个进入 Probe | 单进程；无持久化 ownerToken/lease 或跨进程接管 |
+| C09 Replay ledger 双 key 容量越界 | `be31e53e56d705dae1b6540fb369f90617ead273` | 1022/1023 双 key admission 边界测试通过 | 不代表真实磁盘满载或数据库 I/O 故障 |
+
+测试夹具问题（TD-01/TD-02）与环境失败（EF-01/EF-02）不计入以上 5 项生产缺陷。
+
+### 9.2 最终同 SHA CI
+
+- 当前收敛 SHA：`fae26c0603c191c645481c766580a8100d5365b4`。
+- PR Workflow Run [46407653100](https://github.com/shua00/rebackmyphone3/actions/runs/46407653100)：8/8 Job 全部 `success`。
+- 包含 RDS 参考模型 Linux/Windows、三节点仿真 Linux/Windows、Python、Windows Socket Binding、Android Build、APK 变体标记和 Artifact 上传。
+- Artifact：`app-diagnostic-and-slim-apks`，797,805 bytes，上传成功；该 Run 的 Artifact 当前未过期。
+- 该结果是对应 SHA 的自动化与构建证据，不是设备级、Transport 或真机验收。
+
+### 9.3 试点收敛结论
+
+- 本轮 RDS C01—C13 场景记录和 5 项生产缺陷修复闭环已完成；不再扩展普通仿真场景。
+- RDS 远程 Transport 继续封存，不开放远程任务执行入口；真机验收继续暂停。
+- 旧版 `pull_logs_multi()` 批量日志拉取完整保留，不修改、不替换。
+- 未来若要启用，必须按启用清单另行评审真实进程/设备故障、跨进程一致性、密钥与 Transport 安全、授权体验和回滚机制，并取得明确授权。
