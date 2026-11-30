@@ -1596,7 +1596,10 @@ public final class LanChatStore extends SQLiteOpenHelper {
         try {
             c = getReadableDatabase().rawQuery("SELECT status FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
                     new String[]{messageId, peerId});
-            return !c.moveToFirst() || "acked".equals(c.getString(0));
+            if (!c.moveToFirst()) return true;
+            // Only the canonical pending state authorizes another datagram. Unknown values
+            // must not be treated as pending if the row was corrupted or a future state leaks in.
+            return !"pending".equals(c.getString(0));
         } catch (Exception failure) { return true; }
         finally { if (c != null) c.close(); }
     }
@@ -1610,7 +1613,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
             c = getReadableDatabase().rawQuery(
                     "SELECT status,fragment_count,fragment_ack_bitmap FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
                     new String[]{messageId, peerId});
-            if (!c.moveToFirst() || "acked".equals(c.getString(0))) return true;
+            if (!c.moveToFirst() || !"pending".equals(c.getString(0))) return true;
             int count = c.getInt(1);
             String bitmap = c.getString(2);
             if (count < 1 || count > 1024 || fragmentIndex >= count || bitmap == null || bitmap.length() != count) return true;

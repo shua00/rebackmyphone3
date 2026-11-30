@@ -1111,6 +1111,15 @@ public class LanChatStorePersistenceTest {
                 new Object[]{"malformed-state-message", "android-malformed-state"});
         assertTrue(store.isTargetFragmentAcked("malformed-state-message", "android-malformed-state", 0));
 
+        // An unknown target status is not a sendable pending state. Both final-state and
+        // fragment-state checks must fail closed instead of interpreting it as unacked.
+        store.getWritableDatabase().execSQL(
+                "UPDATE lan_outbox_targets SET status='corrupt',fragment_ack_bitmap='00' " +
+                        "WHERE message_id=? AND peer_id=?",
+                new Object[]{"malformed-state-message", "android-malformed-state"});
+        assertTrue(store.isTargetAcked("malformed-state-message", "android-malformed-state"));
+        assertTrue(store.isTargetFragmentAcked("malformed-state-message", "android-malformed-state", 0));
+
         store.getWritableDatabase().execSQL("DROP TABLE lan_outbox_targets");
         assertTrue(store.isTargetAcked("malformed-state-message", "android-malformed-state"));
         assertTrue(store.isTargetFragmentAcked("malformed-state-message", "android-malformed-state", 0));
