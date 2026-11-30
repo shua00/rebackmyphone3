@@ -113,6 +113,34 @@ public class DiagnosticBatchLocalStoreTest {
                 store.received("batch-store", 256).stream()
                         .anyMatch(item -> item.eventId.equals(oldest.eventId)));
     }
+    @Test public void retentionUsesInjectedClockAndStrictlyKeepsExactCutoff() {
+        store.close();
+        final long retention = DiagnosticBatchLocalStore.RETENTION_MS;
+        final long now = retention * 2 + 5000L;
+        store = new DiagnosticBatchLocalStore(context, new DiagnosticBatchLocalStore.TimeSource() {
+            @Override public long now() { return now; }
+        });
+        DiagnosticBatchEnvelope expiredInbox = event(4999L);
+        DiagnosticBatchEnvelope exactInbox = event(5000L);
+        DiagnosticBatchEnvelope freshInbox = event(5001L);
+        assertTrue(store.acceptIncoming(expiredInbox));
+        assertTrue(store.acceptIncoming(exactInbox));
+        assertTrue(store.acceptIncoming(freshInbox));
+        DiagnosticBatchEnvelope expiredDelivered = event(4999L);
+        DiagnosticBatchEnvelope exactDelivered = event(5000L);
+        DiagnosticBatchEnvelope expiredPending = event(4999L);
+        store.enqueue(expiredDelivered);
+        store.markDelivered(expiredDelivered.eventId);
+        store.enqueue(exactDelivered);
+        store.markDelivered(exactDelivered.eventId);
+        store.enqueue(expiredPending);
+        assertEquals(2, store.pruneExpiredReports());
+        assertEquals(2, store.received("batch-store", 10).size());
+        assertEquals(2, store.pending(10).size());
+        assertFalse(store.pending(10).stream().anyMatch(item -> item.eventId.equals(expiredDelivered.eventId)));
+        assertTrue(store.pending(10).stream().anyMatch(item -> item.eventId.equals(expiredPending.eventId)));
+    }
+
     @Test public void inboxEventIdRemainsDeduplicatedAfterStoreRecreation() {
         DiagnosticBatchEnvelope incoming = event(System.currentTimeMillis());
         assertTrue(store.acceptIncoming(incoming));

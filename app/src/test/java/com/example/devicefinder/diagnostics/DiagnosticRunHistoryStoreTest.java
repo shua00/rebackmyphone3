@@ -73,6 +73,22 @@ public class DiagnosticRunHistoryStoreTest {
         assertNull(store.get("run-expired"));
     }
 
+    @Test public void retentionUsesInjectedClockAndKeepsExactCutoff() {
+        store.close();
+        final long retention = DiagnosticRunHistoryStore.RETENTION_MS;
+        final long now = retention * 2 + 5000L;
+        store = new DiagnosticRunHistoryStore(context, new DiagnosticRunHistoryStore.TimeSource() {
+            @Override public long now() { return now; }
+        });
+        store.save(run("history-before-cutoff", 4999L, "old"));
+        store.save(run("history-at-cutoff", 5000L, "boundary"));
+        store.save(run("history-after-cutoff", 5001L, "fresh"));
+        assertEquals(1, store.pruneExpiredReports());
+        assertNull(store.get("history-before-cutoff"));
+        assertNotNull(store.get("history-at-cutoff"));
+        assertNotNull(store.get("history-after-cutoff"));
+    }
+
     @Test public void jsonRoundTripPreservesRunAndMetrics() throws Exception {
         DiagnosticRun original = run("run-roundtrip", System.currentTimeMillis() - 1000L, "network");
         DiagnosticRun decoded = DiagnosticJsonReport.fromJson(DiagnosticJsonReport.toJson(original));
