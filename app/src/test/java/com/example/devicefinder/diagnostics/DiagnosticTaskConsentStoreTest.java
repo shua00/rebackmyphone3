@@ -158,8 +158,9 @@ public class DiagnosticTaskConsentStoreTest {
         backing.edit().clear().commit();
         DiagnosticTaskVerifier.Result verified = verified(
                 task("cross-instance-register", repeat('F', 22)), 1800000000100L);
-        DiagnosticTaskConsentStore first = new DiagnosticTaskConsentStore(backing);
-        DiagnosticTaskConsentStore second = new DiagnosticTaskConsentStore(backing);
+        BarrierSharedPreferences barrier = new BarrierSharedPreferences(backing);
+        DiagnosticTaskConsentStore first = new DiagnosticTaskConsentStore(barrier);
+        DiagnosticTaskConsentStore second = new DiagnosticTaskConsentStore(barrier);
         java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(2);
         java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);

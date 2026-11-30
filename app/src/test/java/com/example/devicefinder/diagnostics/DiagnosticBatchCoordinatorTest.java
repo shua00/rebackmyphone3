@@ -125,7 +125,7 @@ public class DiagnosticBatchCoordinatorTest {
     }
 
 
-    @Test public void sqliteOutboxSurvivesStoreReopenAndReceiverDeduplicatesRetry() {
+    @Test public void sqliteSenderOutboxSurvivesReopenAndRetriesSameEventId() {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         context.deleteDatabase("diagnostic_batch_spool.db");
         final DiagnosticBatchLocalStore senderDb = new DiagnosticBatchLocalStore(context);
@@ -167,8 +167,8 @@ public class DiagnosticBatchCoordinatorTest {
         // Close/reopen the actual SQLite outbox, preserving only its committed database state.
         senderDb.close();
         final DiagnosticBatchLocalStore reopenedSenderDb = new DiagnosticBatchLocalStore(context);
-        assertEquals("receiver inbox must survive sender outbox reopen", event.eventId,
-                receiver.getReceivedReports(10).get(0).eventId);
+        assertEquals("the already accepted receiver event remains unchanged while sender Outbox reopens",
+                1, receiver.getReceivedReports(10).size());
         DiagnosticBatchCoordinator restartedProcess = new DiagnosticBatchCoordinator(
                 "batch-1", reopenedSenderDb, e -> {
                     sends[0]++;

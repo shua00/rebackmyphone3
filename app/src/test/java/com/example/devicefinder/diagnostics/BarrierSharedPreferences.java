@@ -7,7 +7,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Test-only SharedPreferences decorator that releases two callers after both captured a snapshot. */
+/** Test-only SharedPreferences decorator that exposes concurrent stale-snapshot reads when no shared lock exists. */
 final class BarrierSharedPreferences implements SharedPreferences {
     private final SharedPreferences delegate;
     private final CountDownLatch snapshotsReady = new CountDownLatch(2);
@@ -18,8 +18,10 @@ final class BarrierSharedPreferences implements SharedPreferences {
         if (snapshotCalls.incrementAndGet() <= 2) {
             snapshotsReady.countDown();
             try {
-                if (!snapshotsReady.await(2, TimeUnit.SECONDS))
-                    throw new AssertionError("Both store instances did not reach the read barrier");
+                // A process-wide lock intentionally prevents the peer from reaching this point.
+                // Timeout lets the first locked caller proceed; an unprotected implementation lets
+                // both callers pass together with the same stale snapshot.
+                snapshotsReady.await(1, TimeUnit.SECONDS);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError(interrupted);

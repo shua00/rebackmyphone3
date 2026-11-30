@@ -35,40 +35,40 @@ public final class DiagnosticTaskReplayStore {
     /** Call only after signature, target and expiry validation have succeeded. */
     public synchronized boolean acceptOnce(DiagnosticTaskEnvelope envelope, long nowEpochMs) {
         synchronized (PROCESS_LOCK) {
-        if (envelope == null || !envelope.isValidAt(nowEpochMs)
-                || envelope.expiresAtEpochMs <= nowEpochMs) return false;
-        String taskKey = TASK_PREFIX + digest(envelope.adminKeyFingerprint + "\0" + envelope.taskId);
-        String nonceKey = NONCE_PREFIX + digest(envelope.adminKeyFingerprint + "\0" + envelope.nonce);
-        Map<String, ?> all = preferences.getAll();
-        SharedPreferences.Editor editor = preferences.edit();
-        int activeEntries = 0;
-        boolean taskAlreadySeen = false;
-        boolean nonceAlreadySeen = false;
-        for (Map.Entry<String, ?> entry : all.entrySet()) {
-            if (!(entry.getKey().startsWith(TASK_PREFIX) || entry.getKey().startsWith(NONCE_PREFIX)))
-                continue;
-            Object value = entry.getValue();
-            if (!(value instanceof Long)) return false;
-            if (((Long) value) <= nowEpochMs) {
-                editor.remove(entry.getKey());
-                continue;
+            if (envelope == null || !envelope.isValidAt(nowEpochMs)
+                    || envelope.expiresAtEpochMs <= nowEpochMs) return false;
+            String taskKey = TASK_PREFIX + digest(envelope.adminKeyFingerprint + "\0" + envelope.taskId);
+            String nonceKey = NONCE_PREFIX + digest(envelope.adminKeyFingerprint + "\0" + envelope.nonce);
+            Map<String, ?> all = preferences.getAll();
+            SharedPreferences.Editor editor = preferences.edit();
+            int activeEntries = 0;
+            boolean taskAlreadySeen = false;
+            boolean nonceAlreadySeen = false;
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
+                if (!(entry.getKey().startsWith(TASK_PREFIX) || entry.getKey().startsWith(NONCE_PREFIX)))
+                    continue;
+                Object value = entry.getValue();
+                if (!(value instanceof Long)) return false;
+                if (((Long) value) <= nowEpochMs) {
+                    editor.remove(entry.getKey());
+                    continue;
+                }
+                activeEntries++;
+                if (entry.getKey().equals(taskKey)) taskAlreadySeen = true;
+                if (entry.getKey().equals(nonceKey)) nonceAlreadySeen = true;
             }
-            activeEntries++;
-            if (entry.getKey().equals(taskKey)) taskAlreadySeen = true;
-            if (entry.getKey().equals(nonceKey)) nonceAlreadySeen = true;
-        }
-        if (taskAlreadySeen || nonceAlreadySeen) {
-            editor.commit(); // Persist pruning even when this request is a replay.
-            return false;
-        }
-        // A new task consumes two ledger entries: one task key and one nonce key.
-        if (activeEntries + 2 > MAX_ENTRIES) {
-            editor.commit();
-            return false;
-        }
-        editor.putLong(taskKey, envelope.expiresAtEpochMs);
-        editor.putLong(nonceKey, envelope.expiresAtEpochMs);
-        return editor.commit();
+            if (taskAlreadySeen || nonceAlreadySeen) {
+                editor.commit(); // Persist pruning even when this request is a replay.
+                return false;
+            }
+            // A new task consumes two ledger entries: one task key and one nonce key.
+            if (activeEntries + 2 > MAX_ENTRIES) {
+                editor.commit();
+                return false;
+            }
+            editor.putLong(taskKey, envelope.expiresAtEpochMs);
+            editor.putLong(nonceKey, envelope.expiresAtEpochMs);
+            return editor.commit();
         }
     }
 

@@ -43,8 +43,9 @@ public class DiagnosticTaskReplayStoreTest {
         android.content.SharedPreferences backing = context.getSharedPreferences(
                 "rescue2_diagnostic_task_replay_v1", Context.MODE_PRIVATE);
         backing.edit().clear().commit();
-        DiagnosticTaskReplayStore first = new DiagnosticTaskReplayStore(backing);
-        DiagnosticTaskReplayStore second = new DiagnosticTaskReplayStore(backing);
+        BarrierSharedPreferences barrier = new BarrierSharedPreferences(backing);
+        DiagnosticTaskReplayStore first = new DiagnosticTaskReplayStore(barrier);
+        DiagnosticTaskReplayStore second = new DiagnosticTaskReplayStore(barrier);
         DiagnosticTaskEnvelope incoming = task("cross-instance", "FFFFFFFFFFFFFFFFFFFFFF",
                 1800000000000L, 1800000600000L);
         java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(2);
