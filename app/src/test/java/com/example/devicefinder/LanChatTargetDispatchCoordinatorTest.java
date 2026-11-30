@@ -48,6 +48,36 @@ public class LanChatTargetDispatchCoordinatorTest {
         assertTrue(c.dispatchIfPending("m3","p1",-1,true,() -> { sent.incrementAndGet(); return true; }));
         assertEquals(2,sent.get());
     }
+    @Test public void finalAckStillBlocksCompletionProbe() throws Exception {
+        State s = new State();
+        s.finalAck.set(true);
+        LanChatTargetDispatchCoordinator c =
+                new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(), s);
+        AtomicInteger sent = new AtomicInteger();
+        assertFalse(c.dispatchIfPending("m5", "p1", -1, true,
+                () -> { sent.incrementAndGet(); return true; }));
+        assertEquals(0, sent.get());
+    }
+
+    @Test public void unreadableFragmentStateFailsClosedForThatFragment() throws Exception {
+        LanChatTargetDispatchCoordinator.TargetState unreadable =
+                new LanChatTargetDispatchCoordinator.TargetState() {
+                    @Override public boolean isTargetAcked(String messageId, String peerId) {
+                        return false;
+                    }
+                    @Override public boolean isTargetFragmentAcked(
+                            String messageId, String peerId, int fragmentIndex) {
+                        return true; // LanChatStore uses true for missing/malformed/unreadable state.
+                    }
+                };
+        LanChatTargetDispatchCoordinator c =
+                new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(), unreadable);
+        AtomicInteger sent = new AtomicInteger();
+        assertFalse(c.dispatchIfPending("m6", "p1", 3, false,
+                () -> { sent.incrementAndGet(); return true; }));
+        assertEquals(0, sent.get());
+    }
+
     @Test public void unrelatedTargetsRemainIndependent() throws Exception {
         LanChatTargetDispatchCoordinator c=new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),new State());
         CountDownLatch both=new CountDownLatch(2), release=new CountDownLatch(1);
