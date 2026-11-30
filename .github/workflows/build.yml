@@ -35,6 +35,7 @@ on:
       - "lan_p2p_socket_binding.py"
       - "lan_p2p_three_node_simulator.py"
       - "tools/run_unittest_report.py"
+      - "tools/rescue2_diagnostic_simulator.py"
       - "lan_p2p_transfer_runtime.py"
       - "lan_p2p_transfer_service.py"
       - "lan_p2p_transfer_provision.py"
@@ -143,8 +144,27 @@ jobs:
       - name: Verify optional Python heap profiling
         run: python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py --profile-memory
 
+  validate-rescue2-diagnostic-simulator:
+    name: Validate Rescue2 diagnostic reference model (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile reference model and tests
+        run: python -m py_compile tools/rescue2_diagnostic_simulator.py tests/test_rescue2_diagnostic_simulator.py
+      - name: Run Rescue2 deterministic fixtures
+        run: python tools/run_unittest_report.py --start-dir tests --pattern test_rescue2_diagnostic_simulator.py
+
   build:
-    needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator]
+    needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:
