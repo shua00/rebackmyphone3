@@ -60,6 +60,28 @@ public class DiagnosticBatchLocalStoreTest {
         }
     }
 
+
+    @Test public void inboxInsertFailureRollsBackAndRetryIsDeduplicated() {
+        DiagnosticBatchEnvelope incoming = event(System.currentTimeMillis());
+        store.getWritableDatabase().execSQL(
+                "CREATE TRIGGER fail_inbox_insert BEFORE INSERT ON diagnostic_events "
+                + "WHEN NEW.direction='in' BEGIN SELECT RAISE(ABORT, 'injected inbox write failure'); END");
+        try {
+            store.acceptIncoming(incoming);
+            fail("injected inbox persistence failure must escape receive store");
+        } catch (android.database.SQLException expected) {
+            assertTrue(expected.getMessage().contains("injected inbox write failure"));
+        }
+        assertTrue("failed transaction must not expose or retain an inbox row",
+                store.received("batch-store", 10).isEmpty());
+
+        store.getWritableDatabase().execSQL("DROP TRIGGER fail_inbox_insert");
+        assertTrue(store.acceptIncoming(incoming));
+        assertFalse("redelivery after durable insert must be deduplicated",
+                store.acceptIncoming(incoming));
+        assertEquals(1, store.received("batch-store", 10).size());
+    }
+
     @Test public void retentionDeletesOnlyInboxAndDeliveredOutbound() {
         long old = System.currentTimeMillis() - DiagnosticBatchLocalStore.RETENTION_MS - 1000;
         DiagnosticBatchEnvelope pending = event(old);
