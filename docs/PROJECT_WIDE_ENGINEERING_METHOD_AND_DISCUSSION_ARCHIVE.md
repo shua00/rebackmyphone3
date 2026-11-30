@@ -737,3 +737,58 @@ Oracle 应尽可能从协议契约、产品要求和不变量推导，而不是�
 - R-05 状态正式提升为 `FIXED_L2_CI_PASSED`。证据包括真实生产协调组件、SQLite/Robolectric 回归和 Android CI 构建/测试；不等于 Android 平台网络 L4 或 OEM 真机 L5 验收。
 - 本轮方法收益：把生产缺陷、旧测试契约过时、测试 fixture 错误和“Android job 被跳过”四类不同事实分开归因；只有最终包含 Android build 的完整 Run 才用于关闭 R-05。
 - 成本控制：没有为纯文档更新启动 CI；本节是追加式证据记录，不覆盖 23.1—23.4 的历史过程。
+
+
+---
+
+## 24. R-03 Peer Challenge 认证链可观测性最小改进（2026-12-01）
+
+### 24.1 审计结论：先区分协议安全性与现场可观测性
+
+R-03 的问题起点是 2026-11-29 双端现场日志中出现 HELLO RX / ACK TX，却没有足够证据把事件闭合到 ACK RX / route verified。该现象不能直接证明认证协议存在缺陷，也不能把单向发现成功解释为双向路由认证成功。
+
+对生产路径复核后，确认已有安全不变量应继续保留：
+
+- Peer Route 与当前 Path Identity、Socket、Listener Generation、Resource Lease 绑定。
+- 挑战响应必须关联尚未完成的 nonce 与挑战 ingress。
+- 定向挑战还要精确匹配预期 Peer ID 和 endpoint；广播挑战允许有效范围内的 Peer 响应。
+- 只有经过持久化和 Registry admission 的路由才可成为可用路由。
+- 未准入的持久化 Peer 只能作为下一轮挑战候选，不能直接作为授权路径。
+
+因此本轮把 R-03 分类为可观测性/现场证据缺口，而不是新确认的生产认证漏洞。没有放宽认证条件，也没有改变 Registry admission 顺序。
+
+### 24.2 最小实现
+
+- 新增纯逻辑 `LanPeerChallengeAckPolicy`，由生产 `TrackingService` 的 ACK 处理路径直接调用；把现有拒绝条件分类为稳定的原因枚举，便于单元测试和日志归因。
+- 对仍处于 pending 的挑战，拒绝日志按 nonce 限制为最多一条，包含短 challenge ID、reason、Peer/expected Peer、expected endpoint、Ingress Path 和 Generation。
+- HELLO TX、挑战超时和最终 route verified 日志加入相同短 challenge ID，便于跨两端日志对齐。
+- 超时日志表示挑战在窗口内没有被接受的响应；拒绝日志表示收到了响应但未满足当前准入条件。未知/过期 nonce 不逐包记录，避免异常网络下放大日志。
+- route verified 日志仍然只在原有持久化和 Registry admission 成功之后产生；诊断日志不是授权条件，也不替代任何认证校验。
+
+修改范围：
+- `app/src/main/java/com/example/devicefinder/TrackingService.java`
+- 新增 `app/src/main/java/com/example/devicefinder/LanPeerChallengeAckPolicy.java`
+- 新增 `app/src/test/java/com/example/devicefinder/LanPeerChallengeAckPolicyTest.java`
+- 更新 `tests/test_lan_chat_ingress_ownership_contract.py`
+
+### 24.3 回归与 CI 证据
+
+- Java 策略测试覆盖广播挑战接受、定向 Peer/endpoint 精确匹配、Peer 或 endpoint 不匹配、来源端口无效、空 Peer ID、本机 Peer ID、无 live ingress、nonce 不存在、challenge ingress 缺失/路径不匹配和 stale ingress。
+- Python 源码契约测试保护 TrackingService 对策略的实际调用、拒绝诊断的生命周期清理、challenge ID 关联以及拒绝原因枚举。
+- 完整 Android CI Run [46512374585](https://github.com/shua00/rebackmyphone3/actions/runs/46512374585)，提交 `ff096739e1f2c75ab5dc58dcdd02a4069d314269`：8/8 Jobs success。Android `Build APK`、`Label APK variants`、`Upload APK` 均成功，Java 策略测试随 Android 单元测试执行。
+- 后续 Python CI Run [46512453217](https://github.com/shua00/rebackmyphone3/actions/runs/46512453217)，最新 HEAD `1df38df4da389c2e7357b4ea55eb82f27d0a0dfb)：Python validation success，验证随后补充的源码契约断言。该次只改 Python 测试，Android Job 按 path filter 跳过；Android 证据来自前一个完整 Run，不能把两个 Run 混写成同一个全量运行。
+- 本轮证据达到 L2；尚无 L4 Android 平台网络测试或 L5 OEM 真机证据。
+
+### 24.4 方法收益与剩余工作
+
+本轮再次应用了几条可迁移的方法：
+
+1. **先审计不变量，再改代码。** 先确认认证与路径身份约束已经存在，避免把现场日志缺口误诊为协议安全漏洞。
+2. **把拒绝原因变成可测试的分类。** 对生产路径中的判定条件抽出纯逻辑策略，生产调用点不变成测试专用替身。
+3. **可观测性必须有资源上界。** 每个 pending nonce 最多一条拒绝日志；未知 nonce 不逐包记录；挑战结束时清理诊断状态。
+4. **跨运行验证按变更范围组合证据。** 完整 Android Run 验证 Java 生产代码与 Android 测试；后续 Python-only Run 只证明新加的 Python 契约检查，不冒充 Android 构建证据。
+5. **保留证据边界。** L2 通过不代表真实热点、VPN 分流、STA/AP、多路由或 OEM Socket 行为已验证。
+
+R-03 当前状态：`IMPLEMENTED_L2_CI_PASSED / FIELD_EVIDENCE_INCOMPLETE`，仍作为现场可观测性风险保留，不计作生产缺陷关闭。
+
+后续在获得现场验收授权后，按 challenge ID 对齐两端 HELLO TX、ACK TX/RX、拒绝原因、超时和 route verified；若有失败，再依据具体 reason 审计 Path/Lease/Generation/Registry，不预先改动认证规则。本轮未启动真机验收。
