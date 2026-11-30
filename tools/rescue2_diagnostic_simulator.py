@@ -18,6 +18,8 @@ EVENT_TYPES = frozenset({
     "OUTBOX_ENQUEUE", "FLUSH_ONE", "RECEIVE_DELIVERIES",
     "ADAPTER_CHECK_APPROVED", "PROBE_START", "PROBE_FINISH",
     "HISTORY_SAVE", "TASK_MARK_COMPLETED",
+    "PROBE_WORKER_START", "PROBE_CALL_RETURN", "PROBE_WORKER_INTERRUPT",
+    "PROBE_WORKER_EXIT", "EXECUTOR_RETURN",
     "PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT",
 })
 
@@ -98,6 +100,8 @@ class Rescue2DiagnosticReferenceModel:
         self.probe_start_count = 0
         self.history_save_attempts = 0
         self.completion_success_count = 0
+        self.probe_workers: dict[str, dict[str, Any]] = {}
+        self.executor_return_active_workers: list[int] = []
         self.outbox: dict[str, bool] = {}
         self.transport_deliveries: list[str] = []
         self.inbox: set[str] = set()
@@ -210,6 +214,46 @@ class Rescue2DiagnosticReferenceModel:
                 outcome = "COMPLETED"
             else:
                 outcome = "COMPLETION_REJECTED"
+        elif kind == "PROBE_WORKER_START":
+            worker_id, call_id = event.get("workerId"), event.get("callId")
+            if not isinstance(worker_id, str) or not worker_id or worker_id in self.probe_workers:
+                raise ValueError("PROBE_WORKER_START requires a unique workerId")
+            if not isinstance(call_id, str) or not call_id:
+                raise ValueError("PROBE_WORKER_START requires callId")
+            self.probe_workers[worker_id] = {
+                "callId": call_id, "daemon": True, "interruptRequested": False,
+                "ignoresInterrupt": bool(event.get("ignoresInterrupt", False)),
+                "exited": False,
+            }
+            outcome = "WORKER_STARTED"
+        elif kind == "PROBE_CALL_RETURN":
+            worker_id, status = event.get("workerId"), event.get("status")
+            worker = self.probe_workers.get(worker_id)
+            if worker is None or worker["exited"] or status not in ("TIMEOUT", "CANCELLED"):
+                outcome = "CALL_RETURN_REJECTED"
+            else:
+                worker["interruptRequested"] = True
+                outcome = status + "_RETURNED_INTERRUPT_REQUESTED"
+        elif kind == "PROBE_WORKER_INTERRUPT":
+            worker = self.probe_workers.get(event.get("workerId"))
+            if worker is None or worker["exited"] or not worker["interruptRequested"]:
+                outcome = "INTERRUPT_NOT_PENDING"
+            elif worker["ignoresInterrupt"]:
+                outcome = "INTERRUPT_IGNORED_WORKER_STILL_RUNNING"
+            else:
+                worker["exited"] = True
+                outcome = "INTERRUPT_OBSERVED_WORKER_EXITED"
+        elif kind == "PROBE_WORKER_EXIT":
+            worker = self.probe_workers.get(event.get("workerId"))
+            if worker is None or worker["exited"]:
+                outcome = "WORKER_EXIT_REJECTED"
+            else:
+                worker["exited"] = True
+                outcome = "WORKER_EXITED"
+        elif kind == "EXECUTOR_RETURN":
+            active = self.active_daemon_worker_count
+            self.executor_return_active_workers.append(active)
+            outcome = "EXECUTOR_RETURNED_WITH_ACTIVE_WORKERS" if active else "EXECUTOR_RETURNED_NO_ACTIVE_WORKERS"
         elif kind == "OUTBOX_ENQUEUE":
             event_id = event.get("eventId")
             if not isinstance(event_id, str) or not event_id or event_id in self.outbox:
@@ -235,7 +279,12 @@ class Rescue2DiagnosticReferenceModel:
             "pendingOutbox": self.pending_outbox_count,
             "transportSendCount": len(self.transport_deliveries),
             "uniqueInboxEventCount": len(self.inbox),
+            "activeDaemonWorkerCount": self.active_daemon_worker_count,
         })
+
+    @property
+    def active_daemon_worker_count(self) -> int:
+        return sum(1 for worker in self.probe_workers.values() if worker["daemon"] and not worker["exited"])
 
     @property
     def pending_outbox_count(self) -> int:
@@ -260,5 +309,7 @@ class Rescue2DiagnosticReferenceModel:
             "historySaveAttempts": self.history_save_attempts,
             "uniqueHistoryRunCount": len(self.history),
             "completionSuccessCount": self.completion_success_count,
+            "activeDaemonWorkerCount": self.active_daemon_worker_count,
+            "executorReturnActiveWorkers": list(self.executor_return_active_workers),
             "trace": deepcopy(self.trace),
         }
