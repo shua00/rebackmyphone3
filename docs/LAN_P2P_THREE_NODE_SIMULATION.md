@@ -326,3 +326,13 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - LAN2 也到期后，同时阻断两个广播域，验证两个过期候选均不能继续承载消息，发送失败且 Outbox 保留。
 - 恢复广播后，使用相同 message_id 重新发现并成功完成 ACK，验证新路由租约刷新、Outbox 清理及仿真不变量。
 - 本测试验证多候选路由租约按各自时间独立生效；不推断真实网络中的路由质量、自动漫游或 Android 网络栈行为。
+
+
+## T3 补充：恢复路径重新验证与旧缓存候选竞争（2026-11-30）
+
+- 新增 `test_restored_path_gets_fresh_route_and_outcompetes_older_cached_path`。
+- 先建立 LAN1 旧路由，再独立验证 LAN2，确认新候选按 `verified_at_ms` 优先于仍有效的旧候选。
+- 退休 LAN2 的目标 Path Identity 后，确认其缓存候选被精确清除，LAN1 仍可无发现回退。
+- 以相同 Path Identity 重新挂载 LAN2、但改变 endpoint IP 后，旧路由不会自动复活；必须重新发现并生成新租约。
+- 新验证的 LAN2 路由随后重新取得优先级，且缓存 endpoint 更新为新 IP；测试通过复用耗时断言验证发送使用已验证缓存，而非悄然重新发现。
+- 该场景验证的是模拟器缓存候选排序和精确路径退休/重建语义，不代表 Android 真实网络回调顺序或路由收敛时间。
