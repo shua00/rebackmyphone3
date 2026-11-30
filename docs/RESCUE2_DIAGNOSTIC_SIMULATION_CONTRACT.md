@@ -206,7 +206,14 @@ LocalStore 使用 eventId 全局主键（不是 batchId + eventId 复合键）�
 | RDS-C09 | outbox/inbox/history/consent/replay 达到上限及上限+1 | 接受/拒绝、清理顺序、保留项 | 不得静默丢弃 pending outbound |
 | RDS-C10 | 保存报告成功、markCompleted 失败 | 历史记录、Consent 状态、调用异常 | 两步不是事务 |
 | RDS-C11 | 进程重启后重放同一 task/event | Replay/Inbox 持久化去重结果 | Store 持久化适配器测试 |
-| RDS-C12 | SQLite 清理时钟边界与逻辑时钟偏移 | 实际删除记录及 cutoff | 生产 Store 当前直调系统时钟，单独标注适配器限制 |
+| RDS-C12 | SQLite 清理时钟边界与逻辑时钟偏移 | cutoff-1/精确 cutoff/cutoff+1 的实际删除结果；pending Outbox 是否保留 | 生产 Store 使用墙钟；通过注入时钟验证 SQLite 适配器，不等同于 Executor 单调时钟或全链路逻辑时钟 |
+
+### C12 适配器验证范围
+
+- Batch Store 保留期为 14 天，按 `created_at_ms < now - RETENTION_MS` 删除 Inbox 与已投递 Outbox；未投递 Outbox 必须保留。
+- Run History 保留期为 30 天，按 `started_at_ms < now - RETENTION_MS` 删除；`saved_at_ms` 不参与过期判定。
+- 两个 SQLite Store 的默认公开构造器仍使用系统墙钟。包内测试构造器允许注入固定 `TimeSource`，用于验证 cutoff 前一毫秒删除、cutoff 精确相等保留、cutoff 后一毫秒保留。
+- 该测试 seam 只控制 SQLite 清理墙钟，不统一 `DiagnosticExecutor` 的 `System.nanoTime()`，也不声称系统时钟回拨/跳变已解决。
 
 ## 9. 跨语言 JSONL Fixture 格式
 
