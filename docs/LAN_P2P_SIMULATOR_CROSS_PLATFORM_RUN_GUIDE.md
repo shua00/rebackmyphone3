@@ -121,7 +121,7 @@ python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_thr
 
 启用内存跟踪后的进程总耗时高于默认运行，说明采样本身存在可见扰动；因此普通回归默认不启用。数值仅为该测试进程的 tracemalloc Python 堆峰值，不可解释为应用或系统 RSS。短测试下 Windows `process_cpu_seconds` 曾出现 0.0，反映计时粒度不足，不能解释为 CPU 消耗为零。
 
-截至本记录，Push/PR 的完整 Workflow 均仍等待 APK Build Job 完成；矩阵 Job 和资源采样步骤已成功，完整 Workflow 最终状态待补。
+最终结果（补充核验，2026-11-30）：Push Run `46360121483` 与 PR Run `46360127794` 均已 `completed/success`，两条完整 Workflow 的 Linux/Windows 三节点仿真、默认报告、`--profile-memory`、Python 验证、Windows Socket Binding、Android 变更检测及 APK Build 全部成功。完整工作流结论与矩阵 Job 结论现已闭环。
 
 ## 12. 下一步
 
@@ -129,3 +129,19 @@ python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_thr
 2. 选择性运行 `--profile-memory`，评估测量开销及指标对定位问题的实际价值。
 3. Docker 运行应在实际执行并核对依赖、路径挂载与报告输出后，才升级为受支持环境。
 4. 将统一报告入口推广到第二个适合仿真的业务模块前，先核实该模块测试发现边界与依赖；不复制业务模型或改变模型语义。
+
+
+## 12. 完整 Workflow 最终验收补充（2026-11-30）
+
+- 重新核查提交 `3338da5da01c0a1f3330d85f7c3374d75918f353` 对应 Push Run [46360121483](https://github.com/shua00/rebackmyphone3/actions/runs/46360121483) 与 PR Run [46360127794](https://github.com/shua00/rebackmyphone3/actions/runs/46360127794)，两条均为 `completed/success`，`head_sha` 均与该提交一致。
+- 两条 Run 的 Linux/Windows 三节点仿真矩阵、默认统一报告步骤、独立 `--profile-memory` 步骤、Python 验证、Windows Socket Binding、Android 变更检测和 APK Build 全部 `completed/success`。
+- 之前记录的 APK Build `in_progress` 是检查时的中间状态，现已由最终 Run 结论取代；不再保留为当前状态。
+- 较早的资源指标提交 `8eefee8dce7cd5893b0e117c1a07b4494483ef4d` 对应 PR Run `46360022970` 也已最终 `completed/success`，包括 APK Build。
+- 该证据只覆盖 GitHub-hosted Linux/Windows Runner 与 CI APK 构建；用户本地 Windows/Linux、macOS、Docker 和 Android 真机网络验收仍未因此获得验证。
+
+## 13. 下一步
+
+1. 在用户本地 Windows/Linux 环境按统一报告命令执行，单独记录本地证据。
+2. 评估是否需要独立 RSS 采样；先审查可选依赖、跨平台采样方式、采样频率和测量扰动，不将 RSS 与 tracemalloc Python 堆峰值混为一谈。
+3. 选择第二个适合仿真的业务模块做小规模试点，复用报告与公共测试基础设施，但保持业务模型独立。
+4. macOS、Docker 仍未实测；不得把 GitHub-hosted Runner 结果外推到这些环境。
