@@ -1330,3 +1330,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
   - 同一 Peer 的 LAN1/LAN2 两条路径并发承载不同消息；退休 LAN1 只丢弃绑定 LAN1 的 ACK，LAN2 消息独立确认；恢复 LAN1 后同一 message_id 幂等补发。
 - 本批只修改 Python 测试和仿真/进度文档，不修改 Android 生产代码。待最新 HEAD CI 全部成功后验收。
 - 本批继续不覆盖真实 Android Network/socket 绑定、ARP/邻居缓存、内核路由收敛和真实 STA/AP 并发行为；这些仍留给后续真机验收。
+
+
+## 2026-11-30：T3 多路径缓存优先级与无广播切换补测
+
+- 上一批最新 HEAD `9e46d48e` 对应 Run `46332112471` 已完整通过：Python、Windows Socket Binding、Android 变更检测、APK 构建、APK 变体标记和上传全部成功。
+- 新增 `test_multiple_verified_paths_prefer_newest_and_fallback_without_rediscovery`：构造LAN1旧路由、LAN2新路由并让两者同时恢复可用，验证优先复用最近验证的LAN2；再注入LAN2 ACL失效，验证候选局部淘汰并无广播发现回退LAN1。
+- 本批测试提交 `384d713f280dce4c78396e5338958c7bea9ba864`。待最新 HEAD 完整 CI 结束后验收。
+- 当前候选策略仅按验证时间排序，不具备RTT、丢包率或吞吐质量评估；这属于明确模型边界，不将模拟器结论外推为真实网络性能结论。
