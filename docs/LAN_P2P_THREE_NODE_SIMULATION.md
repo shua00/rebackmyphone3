@@ -254,3 +254,13 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 重新挂载同一 AP path identity 后，R4X 可重新发现并恢复发送；不要求重建或扰动 STA 路径。
 - 该场景验证模型内 STA/AP 广播域与路径身份隔离，不覆盖 Android 同时持有多个 Network、WifiManager/ConnectivityManager 回调竞态、热点客户端隔离及真实 AP/STA 并发能力。
 - 测试提交：`dcdd725385e8532855ab0d74c9226a003f6a9914`；最终以最新文档 HEAD 的完整 CI 为准。
+
+
+## T3 补充：ACK 反向单播 ACL 与在途撤销
+
+- 数据消息成功单播只表示接收端收到并完成模型持久化；不能据此推断 ACK 的反向链路可达。
+- ACK 作为独立反向控制数据报，使用原数据路由的反向精确 Path Identity，并在 ACK 到达时重新检查 `_can_unicast(ack_source, ack_source_path_id, ack_target, ack_target_path_id)`。
+- 反向 ACL 未开放或 ACK 在途期间被撤销时，ACK 包被丢弃并记录 `ack.dropped_unicast_acl`；发送端保持 Outbox，不得误记 ACKed。
+- 反向 ACL 恢复后，发送端使用相同 message_id 补发；接收端按持久化账本去重，再次发出 ACK，最终清理 Outbox。
+- 自定义拓扑若预期 ACK 成功，必须显式配置反向单播 ACL。三机参考拓扑原本就是双向 ACL，因此既有多数 ACK 生命周期用例无需改变；方向性 ACL 用例则明确断言单向数据 dispatch 成功但 ACK 返回失败。
+- 新增回归覆盖：反向 ACL 从未开放、ACK 在途期间撤销、恢复后同 ID 幂等补发。ACK 的可达性按到达时网络状态判断；这是一项确定性仿真规则，不等同于真实 UDP 网络中间设备的精确过滤时序。
