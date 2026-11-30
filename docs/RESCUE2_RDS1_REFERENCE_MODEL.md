@@ -63,3 +63,12 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 修正后的 Push Run [46362661365](https://github.com/shua00/rebackmyphone3/actions/runs/46362661365) 已 `completed/success`：完整 Python 回归、RDS-1 Linux/Windows 专项 Job、LAN 三节点 Linux/Windows Job、Windows Socket Binding 全部成功；Android Build 因本次 Push 不涉及 Android 文件而按 path gate 跳过。
 - 同一 SHA 的 PR Run [46362669789](https://github.com/shua00/rebackmyphone3/actions/runs/46362669789) 在本记录更新时仍在执行 Android Build；因此 PR 完整 Workflow 尚未最终验收。
 - 以上只证明 Python 模型/测试和当前 CI 门禁通过；不证明 Android 诊断组件、远程 Transport、DPAPI 或真机行为通过。
+
+
+### 同一修正提交的 PR 完整 CI 最终验收
+
+- PR Run [46362669789](https://github.com/shua00/rebackmyphone3/actions/runs/46362669789)，head SHA `04f228ebfcd449652fed3c1f3172603f34a8a2f2`，最终 `completed/success`。
+- Linux 完整 Python 回归 `577 tests`，`OK (skipped=1)`；新增 RDS-1 专项 Linux/Windows Job 均成功。
+- LAN 三节点仿真 Linux/Windows、Windows Socket Binding、Android Build Job 均成功；Android Build 执行 `testDebugUnitTest assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false`，APK 变体标记和 Artifact 上传成功。
+- Push Run [46362661365](https://github.com/shua00/rebackmyphone3/actions/runs/46362661365) 同样 `completed/success`；其 Android Build 按 Push path gate 跳过。两种触发路径的结果需分别理解。
+- 该 CI 证明代码编译、自动化测试和 APK 构建成功；不代表 Android 真机验收、DPAPI 实测、Probe 真实运行或远程 Transport 端到端通过。
