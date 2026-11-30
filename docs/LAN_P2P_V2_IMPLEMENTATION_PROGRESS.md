@@ -1634,3 +1634,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本次检查时，两条 Run 的 APK Build Job 仍处于 `in_progress`，因此尚不能宣布完整 workflow 最终 success；矩阵 Job 本身的成功证据独立成立。
 - 该结果是 GitHub-hosted Windows/Linux Runner 上的 CI 实测，不等于用户本地 Windows/Linux、macOS 或 Docker 已验证，也不等于真机网络验收。
 - 跨平台运行指南已更新为首轮矩阵通过状态；指南更新提交后 CI 不因 docs-only 变更触发。
+
+
+## 2026-11-30：Linux/Windows 矩阵及完整 CI 工作流最终验收
+
+- 重新核查工作流提交 `d21e9142d6cb9614348673721baa0ce93273e8e8` 对应的 Push Run [46358751930](https://github.com/shua00/rebackmyphone3/actions/runs/46358751930) 与 PR Run [46358759464](https://github.com/shua00/rebackmyphone3/actions/runs/46358759464)，两条均为 `completed/success`，且 `head_sha` 与工作流提交一致。
+- 两条 Run 的 Linux 三节点仿真矩阵、Windows 三节点仿真矩阵、Linux 完整 Python 验证、Windows Socket Binding 专项验证、Android 变更检测和 APK Build 均为 `completed/success`。
+- 这是新增跨平台仿真门禁纳入完整 CI 后的首轮端到端成功证据；Build 成功不代表真机网络验收完成。
+- 同步修订跨平台运行指南，更新 GitHub Actions Linux/Windows 的验证结论；本地 Windows/Linux、macOS、Docker 仍保持未验证，不将 GitHub-hosted Runner 结果外推到这些环境。
+- 本轮仅更新工程文档；未修改生产代码、仿真模型或 CI workflow；未启动真机验收。
+- 下一步转向统一测试报告与阶段计时：先审查当前仿真测试入口和 CI 日志输出，再设计最小侵入的计数/耗时报告；资源峰值采样另行评估，不虚构历史数据。
