@@ -105,6 +105,47 @@ public class DiagnosticTaskConsentStoreTest {
         } catch (Exception failure) { throw new AssertionError(failure); }
     }
 
+
+    @Test public void replayIsConsumedWhenConsentRegistrationFailsAtCapacity() throws Exception {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        String prefsName = "rescue2_diagnostic_task_consent_v1";
+        android.content.SharedPreferences prefs = context.getSharedPreferences(
+                prefsName, Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+
+        com.example.devicefinder.Rescue2AdminTrustStore trust =
+                new com.example.devicefinder.Rescue2AdminTrustStore(context);
+        java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("EC");
+        generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        java.security.KeyPair pair = generator.generateKeyPair();
+        String fingerprint = trust.trustP256PublicKey(pair.getPublic().getEncoded());
+        long now = 1800000000100L, expiry = 1800000600000L;
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        for (int i = 0; i < 64; i++)
+            editor.putString("task." + fingerprint + ".occupied-" + i, "PENDING:" + expiry);
+        assertTrue(editor.commit());
+
+        DiagnosticTaskEnvelope incoming = new DiagnosticTaskEnvelope("capacity-window",
+                fingerprint, Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
+                1800000000000L, expiry, repeat('E', 22));
+        DiagnosticTaskVerifier.Result verified = verifyWith(incoming, pair, trust, context, now);
+        assertTrue("signature verification and replay consumption should succeed",
+                verified.accepted && verified.replayProtected);
+
+        DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
+        assertFalse("the full active-consent table must reject registration",
+                consent.registerPending(verified, now));
+        assertNull("failed registration must leave no pending task",
+                consent.getState(fingerprint, incoming.taskId, now));
+
+        DiagnosticTaskVerifier.Result retry = verifyWith(incoming, pair, trust, context, now + 1);
+        assertFalse("retry is rejected because replay was already consumed", retry.accepted);
+        assertEquals("REPLAYED_OR_UNAVAILABLE", retry.errorCode);
+        assertNull("retry still cannot recover the missing consent record",
+                consent.getState(fingerprint, incoming.taskId, now + 1));
+        prefs.edit().clear().commit();
+    }
+
     private static String repeat(char c, int count) {
         char[] value = new char[count];
         Arrays.fill(value, c);
