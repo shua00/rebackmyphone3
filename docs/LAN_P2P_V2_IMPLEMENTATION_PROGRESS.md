@@ -1319,3 +1319,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - 首轮 T3 STA/AP 并行组合测试失败（Run `46330330713`）：不是路径/ACL 逻辑错误，而是测试忽略默认路由发现成本 1,200ms；第二次发送的发现过程推进了时钟，使第一条 1,000ms 延迟 ACK 已先到期。已将 AP ACK 延迟调整到 5,000ms，并据实际 due_at 调整推进窗口，保证两条 ACK 在途时再执行路径退休。该失败作为仿真测试设计经验记录。
+
+
+## 2026-11-30：T3 广播发现故障隔离与同 Peer 多路径并发消息补测
+
+- 先检查前一批最新 HEAD `7b7c56b3eff37c965263d88108129eb9cc23ce43` 的 CI Run `46330520903`：Python、Windows Socket Binding、Android 变更检测、APK 构建、变体标记及上传全部成功，STA/AP 并行 ACK 组合批次验收通过。
+- 先前因 Maven Central HTTP 429 触发重跑的 Run `46329905834`，重跑后 build、Python、Windows Socket Binding、Android 变更检测均成功；确认属于外部依赖限流的暂时性失败。
+- 本批新增两项 T3 仿真测试：
+  - 已验证单播路由在广播发现中断期间仍可于租约有效期内复用；租约到期后广播仍不可用，则重新发现失败并保留 Outbox。
+  - 同一 Peer 的 LAN1/LAN2 两条路径并发承载不同消息；退休 LAN1 只丢弃绑定 LAN1 的 ACK，LAN2 消息独立确认；恢复 LAN1 后同一 message_id 幂等补发。
+- 本批只修改 Python 测试和仿真/进度文档，不修改 Android 生产代码。待最新 HEAD CI 全部成功后验收。
+- 本批继续不覆盖真实 Android Network/socket 绑定、ARP/邻居缓存、内核路由收敛和真实 STA/AP 并发行为；这些仍留给后续真机验收。
