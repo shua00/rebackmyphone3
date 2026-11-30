@@ -97,7 +97,7 @@ docker run --rm \
 
 跨平台 CI 使用 `tools/run_unittest_report.py`，报告入口本身为可复用的 Python 标准库工具。输出行以 `TEST_REPORT_JSON=` 开头，字段包括：发现数、实际运行数、通过/失败/错误/跳过数、预期失败与意外成功数、发现耗时、执行耗时、总耗时、Python 版本、平台标识和退出码。CI 日志保留 unittest 逐项结果及机器可读摘要，便于后续采集和比较。
 
-计时边界：`discovery_seconds` 包含测试发现/加载；`execution_seconds` 包含 unittest 执行；`total_seconds` 覆盖发现与执行及报告准备。它们是测试进程内墙钟时间。`process_cpu_seconds` 是进程 CPU 时间，不等同墙钟时间。默认不启用内存跟踪；显式增加 `--profile-memory` 后，报告 `python_peak_traced_bytes`，它只代表 tracemalloc 跟踪到的 Python 分配峰值，不是进程 RSS、原生扩展内存或系统总内存，并且会带来额外测量开销。上述指标均不代表网络流量或整个 GitHub Workflow 耗时。
+计时边界：`discovery_seconds` 包含测试发现/加载；`execution_seconds` 包含 unittest 执行；`total_seconds` 覆盖发现与执行及报告准备。它们是测试进程内墙钟时间。`process_cpu_seconds` 是进程 CPU 时间，不等同墙钟时间。默认不启用内存跟踪；CI 矩阵额外执行一次显式启用 `--profile-memory` 的验证步骤，普通计时样本仍保持不启用；手动运行时显式增加该参数后，报告 `python_peak_traced_bytes`，它只代表 tracemalloc 跟踪到的 Python 分配峰值，不是进程 RSS、原生扩展内存或系统总内存，并且会带来额外测量开销。上述指标均不代表网络流量或整个 GitHub Workflow 耗时。
 
 ## 9. 报告入口首轮实测样本
 
