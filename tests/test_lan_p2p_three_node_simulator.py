@@ -779,5 +779,53 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
 
+    def test_multiple_verified_paths_prefer_newest_and_fallback_without_rediscovery(self):
+        sim = ThreeNodeLanSimulator()
+        for peer, path_id, ip, subnet, domain in (
+                ("a", "a-lan1", "10.1.0.1", "10.1.0.0/24", "lan1"),
+                ("a", "a-lan2", "10.2.0.1", "10.2.0.0/24", "lan2"),
+                ("b", "b-lan1", "10.1.0.2", "10.1.0.0/24", "lan1"),
+                ("b", "b-lan2", "10.2.0.2", "10.2.0.0/24", "lan2")):
+            sim.attach_path(peer, Path(path_id, ip, subnet, domain))
+        for source_path, target_path in (
+                ("a-lan1", "b-lan1"), ("a-lan2", "b-lan2")):
+            sim.allow_unicast("a", source_path, "b", target_path)
+            sim.allow_unicast("b", target_path, "a", source_path)
+
+        # Establish LAN1 first, then make it unavailable so discovery verifies LAN2.
+        self.assertTrue(sim.send("a", "b", "establish-lan1")[0])
+        lan1 = sim.nodes["a"].routes[("b", "a-lan1")]
+        sim.allow_unicast("a", "a-lan1", "b", "b-lan1", False)
+        self.assertTrue(sim.send("a", "b", "establish-lan2")[0])
+        lan2 = sim.nodes["a"].routes[("b", "a-lan2")]
+        self.assertGreater(lan2.verified_at_ms, lan1.verified_at_ms)
+
+        # Restore LAN1. Both candidates are now valid; newest verification wins.
+        sim.allow_unicast("a", "a-lan1", "b", "b-lan1", True)
+        discovered_before = len([
+            event for event in sim.events if event["event"] == "peer.discovered"])
+        self.assertTrue(sim.send("a", "b", "prefer-newest-lan2")[0])
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "peer.discovered"]), discovered_before)
+        self.assertTrue(any(
+            event["event"] == "message.persisted"
+            and event["id"] == "prefer-newest-lan2" for event in sim.events))
+        self.assertEqual(
+            sim.nodes["a"].routes[("b", "a-lan2")].verified_at_ms,
+            lan2.verified_at_ms)
+
+        # If the preferred LAN2 path fails, evict it and reuse valid LAN1
+        # without triggering broadcast discovery.
+        sim.allow_unicast("a", "a-lan2", "b", "b-lan2", False)
+        self.assertTrue(sim.send("a", "b", "fallback-lan1")[0])
+        self.assertNotIn(("b", "a-lan2"), sim.nodes["a"].routes)
+        self.assertIn(("b", "a-lan1"), sim.nodes["a"].routes)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "peer.discovered"]), discovered_before)
+        sim.assert_invariants()
+
+
 if __name__ == "__main__":
     unittest.main()
