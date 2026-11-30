@@ -1614,3 +1614,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本轮只建立运行约定与文档，没有新增跨平台运行结果，也没有更改仿真模型或生产代码。
 - 新增指南提交：`3075bb9fb430fcf60fa798f00f4fde6641eca2fe`；已更新总索引（提交 SHA 见分支历史）。
 - 后续应在真实 Windows/Linux 环境按同一 commit 执行独立仿真命令，保存测试数、通过/失败数、Python 版本、墙钟时间和完整输出；完成后再评估是否抽取统一脚本或 CI Job。
+
+## 2026-11-30：新增 Linux/Windows 三节点仿真 CI 矩阵
+
+- 审查既有 `.github/workflows/build.yml` 后发现，原 Windows Job 仅执行 `test_lan_p2p_socket_binding.py`，并未运行三节点仿真回归；push 路径过滤也未单独列出根目录 `lan_p2p_three_node_simulator.py`。
+- 工作流新增 `validate-three-node-simulator` 矩阵 Job，目标环境为 `ubuntu-latest` 与 `windows-latest`，统一 Python 3.13。
+- 两个平台执行相同的模型/测试语法编译命令，以及相同测试命令：`python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v`。
+- APK Build 的 needs 增加该矩阵 Job，确保相关代码提交在新回归门禁完成前不进入 APK Build；原 Windows Socket Binding 专项测试和 Linux 完整 Python 测试保留。
+- push paths 增加 `lan_p2p_three_node_simulator.py`，确保仿真模型本身变更能够触发工作流。
+- 工作流提交：`d21e9142d6cb9614348673721baa0ce93273e8e8`。本提交触发的 Linux/Windows 矩阵结果待 CI 完成后确认；在此之前不宣称跨平台测试通过。
+- 同步更新 `docs/LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md`，明确矩阵配置和待验证状态。
+- 本轮仅修改 CI 工作流和工程文档；未修改仿真模型、业务生产代码；未启动真机验收。
