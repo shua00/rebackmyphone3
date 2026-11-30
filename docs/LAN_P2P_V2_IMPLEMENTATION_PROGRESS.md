@@ -1789,3 +1789,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - LAN 三节点仿真 Linux/Windows、Windows Socket Binding、Android Build 全部成功。PR Build 执行 `testDebugUnitTest assembleDebug`、`assembleRelease -PincludeDiagnostics=false`，APK 变体标记和 Artifact 上传成功。
 - Push Run `46362661365` 也成功，但其 Android Build 按 Push path gate 跳过；PR Run 才提供本轮 Android 构建证据。
 - 自动构建成功不等于真机验收、DPAPI、真实 Probe 或远程 Transport 端到端通过；真机验收仍暂停。
+
+### RDS-1 第二个故障场景：Replay/Consent 部分提交窗口
+
+- 新增模型事件 `REPLAY_CONSUME` 与 `CONSENT_REGISTER`，以及 fixture `RDS-C02-replay-consumed-consent-register-fails`。
+- 该场景重现 Replay taskId/nonce 成功消费、Consent PENDING 写入失败、进程重启后同任务重投被 Replay 拒绝的状态组合；这是当前分离持久化 Store 的模型风险，不等于真实 Android 存储故障已复现。
+- Push Run `46363034974` 已 `completed/success`：Linux 完整 Python 回归 578 tests、1 skipped；RDS-1 专项 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。Android Build 按 Push path gate 跳过。
+- 同 SHA PR Run `46363040863` 在记录时 Android Build 仍在执行，待最终状态补记。
