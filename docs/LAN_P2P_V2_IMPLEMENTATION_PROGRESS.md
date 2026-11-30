@@ -1838,3 +1838,16 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 Python 专项测试断言上述双实例交错结果。尚未加入 Android/Robolectric 多线程压力测试；真实 SharedPreferences 运行时发生概率与具体后果仍待验证。
 - 后续验证建议：先确定项目是否支持单进程多 Store 实例；如支持，评估共享协调锁或 SQLite 原子约束。若只支持单实例，需明确并强制实例生命周期约束。当前不擅自修改生产代码或将推荐目标写成已批准决策。
 - 本轮只修改独立参考模型、JSONL fixture、Python 测试与工程文档；未修改 Android 生产代码、Android Store 测试、CI workflow 或旧版 `pull_logs_multi()`；远程诊断仍封存；真机验收继续暂停。
+
+### RDS-C03 CI 最终验收
+
+- 模型提交 `732681db4870a8400617a138f2bc4cae95195177` 的 Push/PR Run `46368384133` / `46368392141` 均成功；fixture 提交 `8b7ae5b3e8a4d56fa7dad9825a1d2635ff9ad42b` 的 Push/PR Run `46368426272` / `46368434246` 均成功；测试提交 `e2dcec6cc592c583c5cfa87b7fca9779d7bdc1f2` 的 Push/PR Run `46368458652` / `46368465904` 均成功，PR Build 成功。
+- C03 证明的是模型与 CI 正确表达了 stale-read 交错，不证明 Android SharedPreferences 运行时已复现竞态。
+
+## 2026-11-30：Rescue2 RDS-C05 取消/完成跨实例竞态模型
+
+- 新增 `CONSENT_TRANSITION_READ` 与 `CONSENT_TRANSITION_COMMIT` 事件，分别表示从共享偏好存储读取 APPROVED 状态和写入 CANCELLED/COMPLETED 状态。
+- 新增 fixture `RDS-C05-cancel-complete-commit-order-wins`：分别模拟取消先提交、完成后提交，以及完成先提交、取消后提交；两实例均基于 APPROVED 旧快照，模型允许两个操作都报告 ACCEPTED，最终状态由最后提交决定。
+- 新增 Python 专项测试验证两种提交顺序的最终状态。该场景仅建模不同 Store 实例的读改写窗口；同一实例的 `synchronized` 调用会串行化。不是 Android 运行时竞态复现。
+- C05 当前未修改 Android 生产代码或 Robolectric 测试；后续需先确定状态转换线性化点及多实例支持范围，再决定是否加入真实适配器并发测试或生产修复。
+- 旧版 `pull_logs_multi()` 保持不变；远程诊断继续封存；真机验收继续暂停。
