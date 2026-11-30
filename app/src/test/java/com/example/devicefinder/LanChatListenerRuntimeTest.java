@@ -784,6 +784,7 @@ public class LanChatListenerRuntimeTest {
             releaseDestroy.countDown();
             destroy.get(2, TimeUnit.SECONDS);
             assertFalse(promotion.get(2, TimeUnit.SECONDS));
+            primarySocket.close();
             assertFalse(primaryPublished.get());
             assertTrue(gate.isServiceClosed());
             assertFalse(secondary.attachThread(new Thread()));
