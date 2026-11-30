@@ -47,8 +47,23 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         )
         self.assertNotIn("rescueSocketPathFingerprint", executable)
 
-        self.assertIn("if (ackIngressPath == null || ackIngressGeneration < 0L) return true;", method)
+        self.assertIn("LanPeerChallengeAckPolicy.evaluate(", method)
+        self.assertIn("ackIngressPath != null && ackIngressGeneration >= 0L", method)
+        self.assertIn("challengeIngress.matches(ackIngressPath, socket", method)
         self.assertIn("verifiedIngressContext.isCurrent()", method)
+
+
+    def test_peer_ack_rejection_diagnostics_are_correlated_and_bounded(self):
+        method = self._method(
+            "private boolean handleAuthenticatedLanPacket(",
+            "private boolean isCurrentLanChatIngress(",
+        )
+        self.assertIn("logPeerChallengeAckRejectedOnce(nonce, ackRejection.name()", method)
+        self.assertIn("peerChallengeTraceId(nonce)", method)
+        self.assertIn("P2P peer route verified challenge=", method)
+        self.assertIn("pendingPeerChallengeRejectionLogged.clear()", self.source)
+        self.assertIn("pendingPeerChallengeRejectionLogged.remove(nonce)", self.source)
+        self.assertIn("P2P peer.challenge timeout challenge=", self.source)
 
     def test_listener_context_is_captured_after_runtime_lease_publication(self):
         primary = self._method(

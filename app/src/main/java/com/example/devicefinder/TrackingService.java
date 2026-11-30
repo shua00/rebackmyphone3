@@ -440,6 +440,9 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CountDownLatch> pendingPeerChallenges =
             new java.util.concurrent.ConcurrentHashMap<>();
+    // At most one rejection diagnostic per live nonce; removed with the challenge lifecycle.
+    private final java.util.concurrent.ConcurrentHashMap<String, Boolean> pendingPeerChallengeRejectionLogged =
+            new java.util.concurrent.ConcurrentHashMap<>();
     // A challenge nonce is valid only on the exact listener path/socket epoch that sent it.
     private static final class PendingPeerChallengeIngress {
         final String pathFingerprint;
@@ -533,6 +536,7 @@ public class TrackingService extends Service implements LocationListener {
             verifiedChatPeerRouteVersions.clear();
         }
         pendingPeerChallenges.clear();
+        pendingPeerChallengeRejectionLogged.clear();
         pendingPeerChallengeIngress.clear();
         pendingPeerChallengeExpectedIds.clear();
         pendingPeerChallengeExpectedEndpoints.clear();
@@ -3309,8 +3313,12 @@ public class TrackingService extends Service implements LocationListener {
             clearPendingPeerChallenge(nonce);
             return;
         }
-        if (!scheduleLanChatTask("secondary-peer-discovery-timeout-" + nonce,
-                () -> clearPendingPeerChallenge(nonce), LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
+        if (!scheduleLanChatTask("secondary-peer-discovery-timeout-" + nonce, () -> {
+            if (pendingPeerChallenges.get(nonce) == latch) {
+                if (latch.getCount() > 0L) logPeerChallengeTimeout(nonce, "secondary-broadcast");
+                clearPendingPeerChallenge(nonce);
+            }
+        }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
             clearPendingPeerChallenge(nonce);
             return;
         }
@@ -3327,6 +3335,9 @@ public class TrackingService extends Service implements LocationListener {
                         path.broadcastAddress, port);
                 sendLanUdpPacket(dispatchContext, beacon, "SECONDARY_PEER_HELLO_" + port);
             }
+            FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge=" + peerChallengeTraceId(nonce)
+                    + " mode=secondary-broadcast path=" + dispatchContext.pathFingerprint
+                    + " generation=" + dispatchContext.listenerGeneration);
         } catch (Exception failure) {
             clearPendingPeerChallenge(nonce);
             FileLogger.logD("CHAT", "Secondary path peer discovery deferred: "
@@ -7548,11 +7559,16 @@ public class TrackingService extends Service implements LocationListener {
                 peerDiscoveryInFlight.set(false);
                 lastPeerDiscoveryAt = 0L;
             } else {
-            scheduleLanChatTask("peer-discovery-timeout", () -> {
+            if (!scheduleLanChatTask("peer-discovery-timeout", () -> {
                 if (pendingPeerChallenges.get(nonce) == peerLatch) {
+                    if (peerLatch.getCount() > 0L) logPeerChallengeTimeout(nonce, "message-discovery");
                     clearPendingPeerChallenge(nonce);
                 }
-            }, LAN_PEER_CHALLENGE_TIMEOUT_MS);
+            }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
+                clearPendingPeerChallenge(nonce);
+                peerDiscoveryInFlight.set(false);
+                lastPeerDiscoveryAt = 0L;
+            }
             final long discoveryQueuedAt = android.os.SystemClock.elapsedRealtime();
             try {
                 lanChatProbeExecutor.execute(() -> {
@@ -7597,6 +7613,11 @@ public class TrackingService extends Service implements LocationListener {
                                     + queueMs + " dispatchMs=" + dispatchMs
                                     + " socketGeneration=" + socketGeneration);
                         }
+                        FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge="
+                                + peerChallengeTraceId(nonce) + " mode=message-discovery"
+                                + " path=" + socketDispatchContext.pathFingerprint
+                                + " generation=" + socketDispatchContext.listenerGeneration
+                                + " broadcastCount=" + discoveryBroadcasts.length);
                         FileLogger.logD("CHAT", "P2P discovery broadcast dispatched cachedPeers="
                                 + verifiedChatPeers.size());
                     } catch (Exception e) {
@@ -8228,9 +8249,44 @@ public class TrackingService extends Service implements LocationListener {
         return true;
     }
 
+    private static String peerChallengeTraceId(String nonce) {
+        if (nonce == null || nonce.isEmpty()) return "none";
+        return nonce.length() <= 8 ? nonce : nonce.substring(0, 8);
+    }
+
+    private void logPeerChallengeTimeout(String nonce, String mode) {
+        PendingPeerChallengeIngress ingress = pendingPeerChallengeIngress.get(nonce);
+        String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
+        java.net.InetSocketAddress expectedEndpoint = pendingPeerChallengeExpectedEndpoints.get(nonce);
+        FileLogger.log(this, "CHAT", "P2P peer.challenge timeout challenge=" + peerChallengeTraceId(nonce)
+                + " mode=" + mode
+                + " expectedPeer=" + (expectedPeerId == null ? "any" : expectedPeerId)
+                + " expectedEndpoint=" + (expectedEndpoint == null ? "any"
+                        : expectedEndpoint.getAddress().getHostAddress() + ":" + expectedEndpoint.getPort())
+                + " path=" + (ingress == null ? "none" : ingress.pathFingerprint)
+                + " generation=" + (ingress == null ? -1L : ingress.generation));
+    }
+
+    private void logPeerChallengeAckRejectedOnce(String nonce, String reason, String peerId,
+            String ingressPath, long ingressGeneration) {
+        if (nonce == null || nonce.isEmpty()
+                || pendingPeerChallengeRejectionLogged.putIfAbsent(nonce, Boolean.TRUE) != null) return;
+        String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
+        java.net.InetSocketAddress expectedEndpoint = pendingPeerChallengeExpectedEndpoints.get(nonce);
+        FileLogger.log(this, "CHAT", "P2P peer.ack rejected reason=" + reason
+                + " challenge=" + peerChallengeTraceId(nonce)
+                + " peer=" + (peerId == null ? "" : peerId)
+                + " expectedPeer=" + (expectedPeerId == null ? "any" : expectedPeerId)
+                + " expectedEndpoint=" + (expectedEndpoint == null ? "any"
+                        : expectedEndpoint.getAddress().getHostAddress() + ":" + expectedEndpoint.getPort())
+                + " ingressPath=" + (ingressPath == null ? "none" : ingressPath)
+                + " ingressGeneration=" + ingressGeneration);
+    }
+
     private void clearPendingPeerChallenge(String nonce) {
         if (nonce == null || nonce.isEmpty()) return;
         pendingPeerChallenges.remove(nonce);
+        pendingPeerChallengeRejectionLogged.remove(nonce);
         pendingPeerChallengeIngress.remove(nonce);
         pendingPeerChallengeExpectedIds.remove(nonce);
         pendingPeerChallengeExpectedEndpoints.remove(nonce);
@@ -8286,13 +8342,23 @@ public class TrackingService extends Service implements LocationListener {
                     + e.getClass().getSimpleName() + " reason=" + e.getMessage());
             return;
         }
-        scheduleLanChatTask("peer-challenge-timeout", () -> {
+        if (!scheduleLanChatTask("peer-challenge-timeout", () -> {
             if (pendingPeerChallenges.get(nonce) == challengeLatch) {
+                if (challengeLatch.getCount() > 0L) {
+                    logPeerChallengeTimeout(nonce, expectedPeerId == null ? "broadcast" : "directed");
+                }
                 clearPendingPeerChallenge(nonce);
             }
-        }, LAN_PEER_CHALLENGE_TIMEOUT_MS);
-        FileLogger.log(this, "CHAT", "P2P peer.hello TX broadcast=" + address
-                + " ports=" + ports.length + " path=" + lanChatPathFingerprintForSocket(socket));
+        }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
+            clearPendingPeerChallenge(nonce);
+            return;
+        }
+        FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge=" + peerChallengeTraceId(nonce)
+                + " mode=" + (expectedPeerId == null ? "broadcast" : "directed")
+                + " expectedPeer=" + (expectedPeerId == null ? "any" : expectedPeerId)
+                + " broadcast=" + address + " ports=" + ports.length
+                + " path=" + dispatchContext.pathFingerprint
+                + " generation=" + dispatchContext.listenerGeneration);
     }
 
     private LanChatDispatchContext captureLanChatDispatchContext(DatagramSocket socket) {
@@ -8472,30 +8538,33 @@ public class TrackingService extends Service implements LocationListener {
                 return true;
             }
             if ("peer.ack".equals(type)) {
-                // A challenge response without a live ingress lease cannot establish a
-                // path-scoped route or promote a peer-wide endpoint.
-                if (ackIngressPath == null || ackIngressGeneration < 0L) return true;
+                // Classify every live challenge rejection so field logs distinguish an
+                // absent response from a response rejected by path, identity, or endpoint.
                 String nonce = envelope.optString("reply_nonce", "");
                 java.util.concurrent.CountDownLatch latch = pendingPeerChallenges.get(nonce);
                 PendingPeerChallengeIngress challengeIngress = pendingPeerChallengeIngress.get(nonce);
-                if (challengeIngress == null
-                        || ingressContext == null || !challengeIngress.matches(ackIngressPath, socket,
-                                ackIngressGeneration, ingressContext.lease.resourceLeaseId)
-                        || !ingressContext.isCurrent()) return true;
                 int port = packet.getPort();
                 final java.net.InetAddress peerAddress = packet.getAddress();
                 String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
                 java.net.InetSocketAddress expectedEndpoint =
                         pendingPeerChallengeExpectedEndpoints.get(nonce);
-                boolean validStandardPort = port == 8888 || port == 8887
-                        || port == 8889 || port == 8890;
-                boolean directedChallengeMatches = expectedPeerId == null
-                        ? expectedEndpoint == null
-                        : expectedPeerId.equals(senderId) && expectedEndpoint != null
-                        && expectedEndpoint.getAddress().equals(peerAddress)
-                        && expectedEndpoint.getPort() == port;
-                if (latch != null && !senderId.isEmpty() && !senderId.equals(getUniqueDeviceId())
-                        && validStandardPort && directedChallengeMatches) {
+                LanPeerChallengeAckPolicy.Rejection ackRejection = LanPeerChallengeAckPolicy.evaluate(
+                        ackIngressPath != null && ackIngressGeneration >= 0L,
+                        latch != null,
+                        challengeIngress != null,
+                        challengeIngress != null && ingressContext != null
+                                && challengeIngress.matches(ackIngressPath, socket,
+                                        ackIngressGeneration, ingressContext.lease.resourceLeaseId),
+                        ingressContext != null && ingressContext.isCurrent(),
+                        senderId, getUniqueDeviceId(), port, expectedPeerId, expectedEndpoint, peerAddress);
+                if (ackRejection != LanPeerChallengeAckPolicy.Rejection.ACCEPT) {
+                    if (latch != null) {
+                        logPeerChallengeAckRejectedOnce(nonce, ackRejection.name(), senderId,
+                                ackIngressPath, ackIngressGeneration);
+                    }
+                    return true;
+                }
+                if (latch != null) {
                     // Directed challenges are single-use; broadcast nonces remain open briefly
                     // so every peer in the bounded discovery window can be collected.
                     if (expectedPeerId != null) {
@@ -8503,6 +8572,7 @@ public class TrackingService extends Service implements LocationListener {
                         pendingPeerChallengeIngress.remove(nonce, challengeIngress);
                         pendingPeerChallengeExpectedIds.remove(nonce);
                         pendingPeerChallengeExpectedEndpoints.remove(nonce);
+                        pendingPeerChallengeRejectionLogged.remove(nonce);
                     }
                     LanChatStore store = lanChatStore;
                     if (store == null) return true;
@@ -8569,9 +8639,11 @@ public class TrackingService extends Service implements LocationListener {
                             if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
                             // Registry admission is now durable, and the same transaction has
                             // joined this verified peer to every still-open discovery snapshot.
-                            FileLogger.log(this, "CHAT", "P2P peer route verified peer=" + senderId
+                            FileLogger.log(this, "CHAT", "P2P peer route verified challenge="
+                                    + peerChallengeTraceId(nonce) + " peer=" + senderId
                                     + " endpoint=" + peerAddress.getHostAddress() + ":" + port
-                                    + " path=" + verifiedPathFingerprint);
+                                    + " path=" + verifiedPathFingerprint
+                                    + " generation=" + verifiedListenerGeneration);
                             synchronized (verifiedChatPeerRouteVersions) {
                                 verifiedChatPeerRouteVersions.put(senderId,
                                         verifiedChatPeerRouteVersionCounter.incrementAndGet());
