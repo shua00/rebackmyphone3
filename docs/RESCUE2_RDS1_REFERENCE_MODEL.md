@@ -72,3 +72,14 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - LAN 三节点仿真 Linux/Windows、Windows Socket Binding、Android Build Job 均成功；Android Build 执行 `testDebugUnitTest assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false`，APK 变体标记和 Artifact 上传成功。
 - Push Run [46362661365](https://github.com/shua00/rebackmyphone3/actions/runs/46362661365) 同样 `completed/success`；其 Android Build 按 Push path gate 跳过。两种触发路径的结果需分别理解。
 - 该 CI 证明代码编译、自动化测试和 APK 构建成功；不代表 Android 真机验收、DPAPI 实测、Probe 真实运行或远程 Transport 端到端通过。
+
+
+## 7. RDS-C02 Replay/Consent 失败窗口场景
+
+- 新增事件：`REPLAY_CONSUME`、`CONSENT_REGISTER`，模型分别记录 taskId/nonce ledger 与 PENDING consent row。
+- 新增 fixture：`RDS-C02-replay-consumed-consent-register-fails`。模拟 Replay 消费成功、Consent 持久化失败、进程重启、同一任务重投。
+- 预期可观察结果：Consent task row 不存在；Replay task/nonce key 仍存在；重投结果为 `REPLAY_REJECTED`。这忠实表达当前两个持久化 Store 分离时的失败窗口，不是对推荐单库事务目标的模拟。
+- 新增测试验证上述状态组合。当前仍是单进程抽象模型；不模拟 SharedPreferences 的真实跨实例竞态，也不证明 Android 实际存储故障已发生。
+- 最新场景代码提交：`5b742e87f0d29089dd03a6a6f000aa14ba63fa69`；fixture 提交：`977008d7b5a173db92b7fd86c86d2d524849b9ee`；测试提交：`b27874056a127fdbcdb2b3afd04bdf5243ce0009`。
+- Push Run [46363034974](https://github.com/shua00/rebackmyphone3/actions/runs/46363034974) 已 `completed/success`：Linux 完整 Python 回归 578 tests、1 skipped；RDS-1 专项 Linux/Windows Job、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。Push Android Build 按 path gate 跳过。
+- 同一 SHA 的 PR Run [46363040863](https://github.com/shua00/rebackmyphone3/actions/runs/46363040863) 在本节记录时其 Android Build 仍在执行；待完成后补记最终状态。
