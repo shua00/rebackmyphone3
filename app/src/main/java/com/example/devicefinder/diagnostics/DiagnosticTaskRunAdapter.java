@@ -20,6 +20,18 @@ public final class DiagnosticTaskRunAdapter {
             DiagnosticRunHistoryStore history,
             long nowEpochMs, DiagnosticExecutor.Cancellation cancellation,
             DiagnosticExecutor.Listener progress) throws Exception {
+        return executeWithProbes(context, verification, trustStore, consentStore, history,
+                nowEpochMs, cancellation, progress,
+                DiagnosticProbeCatalog.localReadOnlyTests(context));
+    }
+
+    /** Package-private seam for deterministic lifecycle tests; production uses the fixed catalog. */
+    static DiagnosticRun executeWithProbes(Context context, DiagnosticTaskVerifier.Result verification,
+            Rescue2AdminTrustStore trustStore, DiagnosticTaskConsentStore consentStore,
+            DiagnosticRunHistoryStore history,
+            long nowEpochMs, DiagnosticExecutor.Cancellation cancellation,
+            DiagnosticExecutor.Listener progress,
+            List<DiagnosticExecutor.TestCase> registeredProbes) throws Exception {
         if (context == null || verification == null || !verification.accepted
                 || !verification.replayProtected || verification.envelope == null
                 || trustStore == null || consentStore == null || history == null)
@@ -31,7 +43,7 @@ public final class DiagnosticTaskRunAdapter {
             throw new SecurityException("Diagnostic task has not been explicitly approved on this device");
 
         List<DiagnosticExecutor.TestCase> selected = selectRequestedProbes(
-                DiagnosticProbeCatalog.localReadOnlyTests(context), envelope.probeIds);
+                registeredProbes, envelope.probeIds);
         String runId = UUID.nameUUIDFromBytes((envelope.adminKeyFingerprint + ":"
                 + envelope.taskId).getBytes(StandardCharsets.UTF_8)).toString();
         String appVersion = "unknown";
