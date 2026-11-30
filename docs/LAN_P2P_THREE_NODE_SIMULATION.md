@@ -279,3 +279,18 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 
 - 新组合场景中，首次路由发现会推进逻辑时钟（默认每条新路由 1,200ms）；若只按 ACK delay 设置较短间隔，后续消息的路由发现可能使前一条 ACK 在第二次发送结束前就已到期。
 - 因此构造并行在途 ACK 时，必须把发现成本纳入时间线计算，先明确每次发送后的 `now_ms` 与各 ACK 的 `due_at`，再断言队列长度和到达顺序。该规则避免把已正常到达的 ACK 误判为丢失。
+
+
+## 2026-11-30：T3 已验证单播与广播发现故障隔离、同 Peer 多路径并发消息
+
+### 本批覆盖
+
+- 新增 `test_verified_unicast_route_survives_broadcast_discovery_outage_until_lease_expiry`：先完成广播发现并验证双向单播路由，再阻断广播发现。有效租约内继续使用缓存路由成功，且不产生新的发现事件；租约过期后无法重新发现，消息保留在 Outbox。
+- 新增 `test_same_peer_parallel_messages_isolate_path_retirement_and_recover_one_id`：同一对节点在 LAN1/LAN2 两个广播域分别建立路径。第一条消息经 LAN1 发出并等待 ACK；撤销 LAN1 正向 ACL 后，第二条消息经 LAN2 成功发出。退休接收端 LAN1 路径只丢弃第一条 ACK，LAN2 消息仍正常确认。恢复 LAN1 后，仅补发原 message_id，接收端去重且持久化仍恰好一次。
+- 两项测试共同验证：广播发现是路由建立/更新机制，不应被误当作已验证单播路由每次发送的前置条件；同 Peer 的不同路径和消息 ACK 应按精确路径身份隔离。
+
+### 模型边界
+
+- 广播中断仅通过仿真器的广播可达开关表达；有效路由租约期间的单播可用性由显式 ACL 控制。
+- 不模拟真实 Android 网络切换时系统是否保留 socket、内核路由、ARP/邻居缓存或 UDP 在途包；不据此推断 Wi-Fi STA/AP 的真实并发表现。
+- 本批仅增加 Python 场景回归和文档，没有修改 Android 生产代码。
