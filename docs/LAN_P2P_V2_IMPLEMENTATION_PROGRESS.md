@@ -1517,3 +1517,41 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 修正方式：将测试 DatagramSocket 的创建移到排队 mutation 外；Socket attach、Runtime Instance 安装和 Lease 发布仍严格留在 Path Write Gate mutation 内，因此 Service Destroy 获胜时发布动作仍不会执行。等待的 promotion Future 取得拒绝结果后显式关闭预创建 Socket，避免测试资源泄漏。
 - 生产代码未修改。测试修正提交：`22dcb5c3cd90e2523dfccf1c2faa6937431c98d4`、`40dc350d5656e8eea1ca49ef420aac2fe8d82cf2`。
 - 本记录提交后，以最新进度文档 HEAD 对应完整 CI（Python、Windows Socket Binding、Android 变更检测、APK Build、变体标记和上传）全部成功作为验收条件；在此之前不验收本批。
+
+
+## 2026-11-30：T5 Service Destroy 抢占角色提升交叉补测验收
+
+- 测试修正后的最新进度文档 HEAD 对应 CI Run `46348339155` 全部成功：
+  - Python 场景验证：通过（572 tests）。
+  - Windows Socket Binding：通过。
+  - Android 变更检测：通过。
+  - APK Build：通过，包含 `testDebugUnitTest` 与 `assembleDebug`。
+  - APK 变体标记：通过。
+  - APK Artifact 上传：通过（`app-diagnostic-and-slim-apks`）。
+- 测试编译问题已在提交 `22dcb5c3`、`40dc350d` 修正；生产代码未修改。
+- `serviceDestroyWinsQueuedSecondaryToPrimaryHandoff` 本批验收：Destroy 先取得 Service Gate 并撤销 Secondary Owner/资源后，排队的 Primary promotion 被拒绝；发布动作未执行，Runtime/Registry 无残留新 Instance/Lease，旧 Secondary 也不能在 Destroy 后附着 Worker。
+- T5 本轮没有发现新的生产逻辑缺陷。测试编译失败被归类为测试代码异常处理/资源构造问题；不是生产回归，也不是外部依赖故障。
+- **T5 生命周期确定性自动化补测阶段收束。** 保留真机观察项：Secondary Worker 没有显式 bounded join；真实 Android Network 绑定、UDP Socket 关闭/端口重绑、Service 回调与 OEM 调度仍需设备验收。
+
+## T1—T5 自动化验证阶段总结（2026-11-30）
+
+### 覆盖结论
+
+- T1：三节点有向通信、广播域与单播可达独立、精确路径身份及局部退休。
+- T2：首次发现与缓存复用、租约到期、ACK 延迟/丢失/重复/乱序、双端重启、接收端幂等、Outbox 恢复。
+- T3：双广播域、方向性 ACL、STA/AP 独立路径、多路径候选优先级/回退、独立租约、广播发现中断与恢复。
+- T4：断网/路径退休后的多消息选择性补发、目标级重试预算隔离、Peer 恢复事件跨目标/跨消息隔离、恢复冷却跨 Store 重启持久化。
+- T5：Listener 双角色 Owner/Lease/Instance 生命周期、旧 Worker 延迟 finally、资源迟到 Attach、Primary/Secondary 交接、Service Destroy 与排队路径发布/角色提升竞态。
+
+### 三层验收边界
+
+1. Python 场景仿真验证可控拓扑、逻辑时间、故障注入、消息/ACK事件时序和模型不变量；CI 本轮 572 tests 通过。它不能证明真实 Android 网络互通或系统调度行为。
+2. Android Java/Robolectric/SQLite/Runtime/Gate 自动化直接验证生产类的持久化、重试预算、冷却查询、资源所有权和并发 admission；CI 的 `testDebugUnitTest` 与 APK 构建通过。它仍不能完全代替设备上的真实 Socket、系统 Network 和 OEM 行为。
+3. 真机验收继续保留真实 Android UDP 双向收发、路由器/二级路由隔离、STA/AP 并存、真实网络切换与恢复、Socket 端口重绑、进程/Service 生命周期、阻塞 receive 退出及 OEM 后台调度。必须记录设备、Android 版本、网络拓扑、步骤和日志/抓包证据。
+
+### 缺陷与修正分类纪律
+
+- 生产代码问题：Peer 与 discovery 两种恢复冷却截止时间查询在重置计数后丢失资格条件，已修复并由 SQLite/Robolectric 回归验证；详见本文件前述 `LanChatStore` 缺陷记录。
+- 测试构造/编译问题：多路径时间线未计入发现成本、候选缓存前置条件构造不正确、Gate API 返回类型误用、受检异常未处理等，均按测试问题记录，不混记为生产缺陷。
+- 外部 CI 环境问题：Maven Central HTTP 429 等依赖限流单独记录，不与代码回归混淆。
+- 自动化全绿只验收当前提交覆盖的自动化范围；不自动宣告真机验收完成。
