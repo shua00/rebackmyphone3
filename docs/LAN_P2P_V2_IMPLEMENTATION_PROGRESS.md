@@ -1761,3 +1761,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 推荐目标仍为建议稿，未获项目负责人确认前不视为冻结契约；RDS-1 可先建立 current_behavior 模型并将 target_contract 作为可选对照，不修改 Android 生产代码。
 - 文档已加入 `docs/README.md`。本轮仅源码复核与文档更新；未修改生产代码、测试、CI、旧版 `pull_logs_multi()`，未恢复远程诊断开发，未启动真机验收。
 - 下一步：核验建议稿和索引；之后优先建立 RDS-1 的 JSONL schema validator 与 current_behavior 纯 Python 模型骨架，保持所有推荐目标差异显式标注 `EXPECTED_GAP`。
+
+
+## 2026-11-30：Rescue2 RDS-1 参考模型首轮 vertical slice
+
+- 复核 Python task/batch protocol 与现有测试，确认它们是 schema/serialization 层，不提供管理员验签、设备授权或网络 Transport；新模型不替代这些协议模块。
+- 新增独立纯 Python 模型 `tools/rescue2_diagnostic_simulator.py`，仅覆盖单进程/单 Store 的已知行为切片；不模拟 SharedPreferences/SQLite 并发、Android 线程中断、网络和远程任务链路。
+- 新增 JSONL fixtures `tests/fixtures/rescue2_rds/rds1_initial.jsonl`：覆盖 send 成功后 markDelivered 前崩溃重发与 eventId 接收去重，以及 Consent 到期边界查询。
+- 新增 `tests/test_rescue2_diagnostic_simulator.py`，覆盖 fixture schema、事件顺序、未知事件拒绝、固定 seed 重复轨迹、批次 at-least-once 和 EXPIRED 推导。
+- 新增独立 Linux/Windows CI Job：`Validate Rescue2 diagnostic reference model`，执行模型/测试 py_compile 与统一报告入口专项测试；workflow 同时增加模型文件 path filter，并将该 Job 纳入 build 的 needs 门槛。
+- 新增 `docs/RESCUE2_RDS1_REFERENCE_MODEL.md` 记录模型边界、归因规则和下一批场景；已更新 `docs/README.md`。
+- 当前提交尚未取得新增 CI Job 的实际 Run 结果，故不宣称测试通过；等待 Push/PR Run 完成后核对。
+- 本轮未修改 Android 生产代码、Android 测试、旧版 `pull_logs_multi()` 或网络 Transport；未恢复远程诊断开发；未启动真机验收。
