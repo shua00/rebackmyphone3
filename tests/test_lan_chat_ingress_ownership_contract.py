@@ -64,6 +64,15 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("pendingPeerChallengeRejectionLogged.clear()", self.source)
         self.assertIn("pendingPeerChallengeRejectionLogged.remove(nonce)", self.source)
         self.assertIn("P2P peer.challenge timeout challenge=", self.source)
+        policy = (ROOT / "app/src/main/java/com/example/devicefinder/LanPeerChallengeAckPolicy.java").read_text(
+            encoding="utf-8"
+        )
+        for reason in (
+            "NO_LIVE_INGRESS", "UNKNOWN_OR_EXPIRED_NONCE", "CHALLENGE_PATH_MISMATCH",
+            "STALE_INGRESS", "INVALID_SOURCE_PORT", "DIRECTED_PEER_MISMATCH",
+            "DIRECTED_ENDPOINT_MISMATCH",
+        ):
+            self.assertIn(reason, policy)
 
     def test_listener_context_is_captured_after_runtime_lease_publication(self):
         primary = self._method(
