@@ -384,3 +384,10 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 扩展回归：Store 关闭重建后，在冷却期内模拟该目标再次耗尽预算，确认 Peer 级与全局查询仍返回相同截止时间；截止前恢复事件不生效，截止时才允许重置。
 - 此问题属于生产调度查询逻辑，不是测试时钟或外部依赖故障；修正触及生产 SQLite 查询，但不改变重试上限、冷却时长或网络发送行为。
 
+## 2026-11-30：固定目标与发现阶段恢复冷却调度统一修正
+
+- 扩展审计发现相同缺陷也存在于 discovery-only Outbox：全局恢复事件会将 `retry_attempt_count` 清零，但全局 `nextRecoveryEventEligibleAtMs()` 的发现阶段分支仍要求计数达到上限，导致冷却截止时间丢失。
+- 已修正 Peer 固定目标和 discovery-only 两条查询分支：冷却截止时间以持久化恢复时间戳为准；固定目标只纳入未 ACK 且 Outbox 可投递记录，发现阶段仍只纳入无固定目标且处于可恢复状态的 Outbox。
+- 新增 `discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`，与 `peerRecoveryCooldownDeadlineSurvivesStoreRestart` 配对覆盖两种重试账本。两者均验证 Store 重建、冷却期内再次耗尽、截止时间查询和到期后的新恢复轮次。
+- 生产修复提交：`ed2c01d7`（Peer 目标查询）、`3c618856`（发现阶段全局查询）；回归扩展提交：`619e94ba`、`c1562d7e`。代码提交 `c1562d7e` 对应 PR Run `46340182933` 已完整通过，含 APK Build、variant labeling 和 upload。
+
