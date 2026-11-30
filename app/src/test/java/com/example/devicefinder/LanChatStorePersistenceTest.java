@@ -367,7 +367,7 @@ public class LanChatStorePersistenceTest {
         assertTrue(store.acknowledge("peer-event-message-1", "android-returning-peer"));
 
         SQLiteDatabase db = store.getWritableDatabase();
-        db.execSQL("UPDATE lan_outbox_targets SET attempt_count=?,last_recovery_at_ms=0",
+        db.execSQL("UPDATE lan_outbox_targets SET attempt_count=?,last_recovery_at_ms=0 WHERE status!='acked'",
                 new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS});
         db.execSQL("UPDATE lan_outbox SET state='retry_paused' WHERE message_id IN (?,?)",
                 new Object[]{"peer-event-message-1", "peer-event-message-2"});
