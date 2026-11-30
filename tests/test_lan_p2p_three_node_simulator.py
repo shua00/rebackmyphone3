@@ -147,6 +147,39 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
             for event in sim.events))
         sim.assert_invariants()
 
+    def test_bounded_discovery_window_admits_verified_peers_then_freezes_after_restart(self):
+        sim = ThreeNodeLanSimulator()
+        for peer, ip, path in (
+                ("sender", "10.0.4.1", "sender-wifi"),
+                ("peer-b", "10.0.4.2", "peer-b-wifi"),
+                ("peer-c", "10.0.4.3", "peer-c-wifi"),
+                ("late-peer", "10.0.4.4", "late-peer-wifi")):
+            sim.attach_path(peer, Path(path, ip, "10.0.4.0/24", "lan"))
+        for target, target_path in (("peer-b", "peer-b-wifi"),
+                                    ("peer-c", "peer-c-wifi"),
+                                    ("late-peer", "late-peer-wifi")):
+            sim.allow_unicast("sender", "sender-wifi", target, target_path)
+            sim.allow_unicast(target, target_path, "sender", "sender-wifi")
+
+        self.assertTrue(sim.begin_recipient_discovery_window("sender", "windowed", 100))
+        self.assertEqual(sim.nodes["sender"].fixed_recipients["windowed"], set())
+        self.assertTrue(sim.admit_discovered_recipient("sender", "windowed", "peer-b"))
+        self.assertTrue(sim.admit_discovered_recipient("sender", "windowed", "peer-b"))
+        sim.advance_time(50)
+        self.assertTrue(sim.admit_discovered_recipient("sender", "windowed", "peer-c"))
+        sim.restart_node("sender")
+        self.assertEqual(sim.nodes["sender"].fixed_recipients["windowed"],
+                         {"peer-b", "peer-c"})
+        self.assertEqual(sim.nodes["sender"].recipient_discovery_deadlines["windowed"], 100)
+
+        sim.advance_time(50)
+        self.assertFalse(sim.admit_discovered_recipient("sender", "windowed", "late-peer"))
+        self.assertFalse(sim.send("sender", "late-peer", "windowed")[0])
+        self.assertTrue(sim.send("sender", "peer-b", "windowed")[0])
+        self.assertTrue(sim.send("sender", "peer-c", "windowed")[0])
+        self.assertNotIn(("late-peer", "windowed"), sim.nodes["sender"].outbox_targets)
+        sim.assert_invariants()
+
     def test_message_ack_and_outbox_state_are_independent_per_fixed_recipient(self):
         sim = ThreeNodeLanSimulator()
         for peer, ip, path in (

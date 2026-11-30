@@ -78,6 +78,7 @@ class Node:
     acked_targets: Set[Tuple[str, str]] = field(default_factory=set)
     dispatched_targets: Set[Tuple[str, str]] = field(default_factory=set)
     fixed_recipients: Dict[str, Set[str]] = field(default_factory=dict)
+    recipient_discovery_deadlines: Dict[str, int] = field(default_factory=dict)
     outgoing_fragment_counts: Dict[Tuple[str, str], int] = field(default_factory=dict)
     fragment_ack_bitmaps: Dict[Tuple[str, str], Set[int]] = field(default_factory=dict)
     incoming_fragment_counts: Dict[Tuple[str, str], int] = field(default_factory=dict)
@@ -151,6 +152,7 @@ class ThreeNodeLanSimulator:
             "acked_targets": set(),
             "dispatched_targets": set(),
             "fixed_recipients": {},
+            "recipient_discovery_deadlines": {},
             "outgoing_fragment_counts": {},
             "fragment_ack_bitmaps": {},
             "incoming_fragment_counts": {},
@@ -165,6 +167,7 @@ class ThreeNodeLanSimulator:
         node.acked_targets = state["acked_targets"]
         node.dispatched_targets = state["dispatched_targets"]
         node.fixed_recipients = state["fixed_recipients"]
+        node.recipient_discovery_deadlines = state["recipient_discovery_deadlines"]
         node.outgoing_fragment_counts = state["outgoing_fragment_counts"]
         node.fragment_ack_bitmaps = state["fragment_ack_bitmaps"]
         node.incoming_fragment_counts = state["incoming_fragment_counts"]
@@ -336,6 +339,46 @@ class ThreeNodeLanSimulator:
         self.events.append({"at": self.now_ms, "event": "message.recipients_frozen",
                             "source": source, "id": message_id,
                             "recipients": sorted(target_set)})
+        return True
+
+    def begin_recipient_discovery_window(self, source: str, message_id: str,
+                                         duration_ms: int) -> bool:
+        """Open the bounded first-discovery window after the first broadcast dispatch."""
+        if not message_id or duration_ms <= 0:
+            raise ValueError("message_id and positive duration_ms are required")
+        sender = self.nodes[source]
+        existing = sender.fixed_recipients.get(message_id)
+        if existing is not None:
+            return (not existing and message_id in sender.recipient_discovery_deadlines
+                    and self.now_ms < sender.recipient_discovery_deadlines[message_id])
+        if message_id in sender.outbox or message_id in sender.dispatched:
+            return False
+        deadline = self.now_ms + duration_ms
+        sender.fixed_recipients[message_id] = set()
+        sender.recipient_discovery_deadlines[message_id] = deadline
+        self.events.append({"at": self.now_ms, "event": "message.discovery_window_started",
+                            "source": source, "id": message_id, "deadline": deadline})
+        return True
+
+    def admit_discovered_recipient(self, source: str, message_id: str,
+                                   target: str) -> bool:
+        """Join a verified peer only while this message's first-discovery window is open."""
+        if not message_id or source == target or target not in self.nodes:
+            return False
+        sender = self.nodes[source]
+        recipients = sender.fixed_recipients.get(message_id)
+        deadline = sender.recipient_discovery_deadlines.get(message_id)
+        if recipients is None or deadline is None:
+            return False
+        if target in recipients:
+            return True
+        if self.now_ms >= deadline:
+            self.events.append({"at": self.now_ms, "event": "message.late_recipient_rejected",
+                                "source": source, "target": target, "id": message_id})
+            return False
+        recipients.add(target)
+        self.events.append({"at": self.now_ms, "event": "message.recipient_admitted",
+                            "source": source, "target": target, "id": message_id})
         return True
 
     def _is_fixed_recipient(self, source: str, target: str,

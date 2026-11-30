@@ -699,6 +699,74 @@ public class LanChatStorePersistenceTest {
         assertEquals(0, store.loadTargets("android-restart-discovery").size());
     }
     @Test
+    public void verifiedPeersJoinOnlyTheStartedDiscoveryWindowAndWindowSurvivesReopen() {
+        assertTrue(store.enqueue(
+                "android-open-discovery", "desktop-peer", "discovery body", 1234L));
+
+        // A verified peer seen while the message is merely queued must not join yet.
+        assertTrue(store.addDiscoveryPeerToOpenMessages("android-before-start"));
+        assertEquals(0, store.loadTargets("android-open-discovery").size());
+
+        assertEquals(LanChatStore.DISCOVERY_WINDOW_STARTED,
+                store.beginOrReadDiscoveryWindow("android-open-discovery"));
+        SQLiteDatabase db = store.getWritableDatabase();
+        Cursor deadlineRow = db.rawQuery(
+                "SELECT delivery_deadline_ms FROM lan_outbox WHERE message_id=?",
+                new String[]{"android-open-discovery"});
+        long originalDeadline;
+        try {
+            assertTrue(deadlineRow.moveToFirst());
+            originalDeadline = deadlineRow.getLong(0);
+            assertTrue(originalDeadline > System.currentTimeMillis());
+        } finally {
+            deadlineRow.close();
+        }
+        assertEquals(LanChatStore.DISCOVERY_WINDOW_OPEN,
+                store.beginOrReadDiscoveryWindow("android-open-discovery"));
+        Cursor unchangedDeadline = db.rawQuery(
+                "SELECT delivery_deadline_ms FROM lan_outbox WHERE message_id=?",
+                new String[]{"android-open-discovery"});
+        try {
+            assertTrue(unchangedDeadline.moveToFirst());
+            assertEquals(originalDeadline, unchangedDeadline.getLong(0));
+        } finally {
+            unchangedDeadline.close();
+        }
+
+        assertTrue(store.addDiscoveryPeerToOpenMessages("android-during-window"));
+        assertTrue(store.addDiscoveryPeerToOpenMessages("android-during-window"));
+        assertEquals(1, store.loadTargets("android-open-discovery").size());
+        store.closeStore();
+
+        store = new LanChatStore(context);
+        List<LanChatStore.Target> restored = store.loadTargets("android-open-discovery");
+        assertEquals(1, restored.size());
+        assertEquals("android-during-window", restored.get(0).peerId);
+
+        // Expiry settles the window atomically; a later verified peer cannot join it.
+        db = store.getWritableDatabase();
+        db.execSQL("UPDATE lan_outbox SET delivery_deadline_ms=1 WHERE message_id=?",
+                new Object[]{"android-open-discovery"});
+        assertTrue(store.addDiscoveryPeerToOpenMessages("android-after-window"));
+        restored = store.loadTargets("android-open-discovery");
+        assertEquals(1, restored.size());
+        assertEquals("android-during-window", restored.get(0).peerId);
+        assertFalse(store.isDiscoveryPending("android-open-discovery"));
+    }
+
+    @Test
+    public void directKnownRecipientSnapshotDoesNotExpandWithLaterVerifiedPeers() {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-known", new InetSocketAddress("192.0.2.31", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-direct-snapshot", "desktop-peer", "known recipients", 1234L, routes));
+        assertTrue(store.addDiscoveryPeerToOpenMessages("android-late"));
+        List<LanChatStore.Target> targets = store.loadTargets("android-direct-snapshot");
+        assertEquals(1, targets.size());
+        assertEquals("android-known", targets.get(0).peerId);
+    }
+
+    @Test
     public void broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable() {
         assertTrue(store.enqueue(
                 "broadcast-fragment-ledger", "desktop-peer", "x".repeat(3000), 1234L));
