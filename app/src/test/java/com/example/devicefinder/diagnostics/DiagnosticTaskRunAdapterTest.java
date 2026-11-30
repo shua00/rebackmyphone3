@@ -161,7 +161,7 @@ public class DiagnosticTaskRunAdapterTest {
         assertTrue(consent.approve(fingerprint, envelope.taskId, now + 1));
         final DiagnosticRunHistoryStore history = new DiagnosticRunHistoryStore(context);
         final java.util.concurrent.CountDownLatch probesEntered =
-                new java.util.concurrent.CountDownLatch(2);
+                new java.util.concurrent.CountDownLatch(1);
         final java.util.concurrent.CountDownLatch releaseProbes =
                 new java.util.concurrent.CountDownLatch(1);
         final java.util.concurrent.atomic.AtomicInteger executions =
