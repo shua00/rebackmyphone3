@@ -21,7 +21,7 @@
 
 | ID | 场景 | 根因与影响 | 修复提交 | 生产回归/CI | 当前状态与边界 |
 |---|---|---|---|---|---|
-| RDS-PD-01 / C02 | Replay 已消费但 Consent PENDING 注册失败 | Replay 与 Consent 分开写入；中间失败会使任务既无 PENDING 又无法重试 | SQLite 单事务 IntakeStore；关键提交 `f014a2128f6178eb1a5d28d1fb3240f8d28b3930`，前序实现/测试提交见 RDS-1 记录 | 事务故障注入、容量拒绝后重试、task/nonce 冲突、旧 SharedPreferences 与真实旧 key 迁移、畸形迁移回滚；Push `46398184542` / PR `46398192956` 成功 | **已关闭（代码级）**。不代表跨进程、真实设备升级、OS 强杀、断电或数据库损坏恢复 |
+| RDS-PD-01 / C02 | Replay 已消费但 Consent PENDING 注册失败 | Replay 与 Consent 分开写入；中间失败会使任务既无 PENDING 又无法重试 | SQLite IntakeStore/ConsentStore 单库事务实现提交 `ee8bbcc0a13461125fefba8374eb9245bd1329f4`；真实旧 Replay key 迁移兼容测试提交 `f014a2128f6178eb1a5d28d1fb3240f8d28b3930` | 事务故障注入、容量拒绝后重试、task/nonce 冲突、旧 SharedPreferences 与真实旧 key 迁移、畸形迁移回滚；Push `46398184542` / PR `46398192956` 成功 | **已关闭（代码级）**。不代表跨进程、真实设备升级、OS 强杀、断电或数据库损坏恢复 |
 | RDS-PD-02 / C03 | 多 Store 实例 Replay/Consent 读改写竞争 | 实例级 synchronized 不共享锁；读—检查—写由多个操作组成，两个实例可能同时基于旧快照成功 | `2fe315057f97f05710b8186645412d2abb0cfd52`；测试加固 `3c26e39fa7e5b793b6a6829ace298ea3c0cd7f95` | 双 Store 实例共享底层存储并发屏障测试；Push/PR `46383626140`/`46383636857`，加固 Push/PR `46384086557`/`46384095754` 成功 | **已关闭（同进程）**。静态锁不提供跨 Android 进程原子性 |
 | RDS-PD-03 / C04 | Probe 超时后忽略 interrupt，后续 Probe 重叠启动 | 调用方超时返回并不代表 worker 退出；旧实现每次创建新线程，可能积累/重叠 | `0a6c43b8888ea35ff931f54bc5f0efdffebfe2ce` | `nextProbeIsSkippedWhileTimedOutProbeWorkerIsStillRunning()` 验证旧 worker 未退出时新 Probe 返回 `SKIPPED / WORKER_BUSY`；Push/PR `46384503375`/`46384516314` 成功 | **已关闭（线程数量限制）**。无法强制终止永久忽略中断的 worker；槽位可能一直被占用 |
 | RDS-PD-04 / C05 | 同一 APPROVED 任务被并发 Adapter 重复执行 | 检查 APPROVED 与开始 Probe 之间没有原子占用，两个调用均可能进入 Probe | `e3f2c2372988fdc7ab0746b838f11a47f0d01906`；相关测试加固 `3970930642802edfc189bd1c63ed733a6bb86306`、`88a2ef0aa1376f2ed2543690cfe08c71708d2ce5` | 两个独立 ConsentStore 实例并发 Claim，只有一个进入 Probe；最终提交 `38e32d740df9729b286bf8cfd5b1500b7e3eaddb` Push/PR `46383046872`/`46383054598` 成功 | **已关闭（单进程）**。无持久化 ownerToken/lease、跨进程接管或崩溃恢复 |
@@ -33,7 +33,8 @@
 |---|---|---|---|---|
 | RDS-TD-01 / C05 | `TEST_DEFECT` | 首轮并发测试的签名域分隔符把 Java NUL 分隔符写成双反斜线文本，导致测试无法进入目标生产调用链 | `aefc9185eb1dde1fbf282ea726523b486f2fc8e3` 修正；后续真实并发测试揭示了 RDS-PD-04 | 测试夹具错误，不计生产缺陷 |
 | RDS-TD-02 / C07 | `TEST_DEFECT` | 测试选择器误选 C10 fixture，导致场景断言错配 | 修正 fixture 选择器与 eventId；提交 `f4178320ec51a376347a410ec9f7dca59fbc84f8` 的回归通过 | 测试映射错误，不计生产缺陷 |
-| RDS-EF-01 | `ENVIRONMENT_FAILURE` | Maven Central 对 `jsr305-3.0.2.pom` 返回 HTTP 429 | 相同 SHA 的 PR 构建成功；另一次相同性质失败按环境问题处理 | 不应通过修改生产代码“修复”仓库限流 |
+| RDS-EF-01 | `ENVIRONMENT_FAILURE` | Maven Central 对 `jsr305-3.0.2.pom` 返回 HTTP 429 | 同 SHA 的 PR Run `46373703503` Android unit tests、Debug/Release 构建成功 | 不应通过修改生产代码“修复”仓库限流 |
+| RDS-EF-02 | `ENVIRONMENT_FAILURE` | `d7f1eb9` 的 PR Run `46401504092` 下载同一 Maven Central POM 返回 HTTP 429 | 仅重跑失败 Android Build Job `141789104104`，结果 success；其余任务未重跑 | 环境限流已通过重试消除，不计生产缺陷 |
 
 ## 4. 其余场景的归因结论
 
