@@ -15,7 +15,7 @@ FIXTURE_VERSION = 1
 EVENT_TYPES = frozenset({
     "TASK_REGISTER", "REPLAY_CONSUME", "CONSENT_REGISTER", "CONSENT_APPROVE",
     "CONSENT_REJECT", "CONSENT_CANCEL", "CONSENT_COMPLETE", "CLOCK_ADVANCE",
-    "OUTBOX_ENQUEUE", "FLUSH_ONE", "RECEIVE_DELIVERIES",
+    "OUTBOX_ENQUEUE", "FLUSH_ONE", "RECEIVE_DELIVERIES", "RECEIVE_EVENT",
     "ADAPTER_CHECK_APPROVED", "PROBE_START", "PROBE_FINISH",
     "HISTORY_SAVE", "TASK_MARK_COMPLETED",
     "PROBE_WORKER_START", "PROBE_CALL_RETURN", "PROBE_WORKER_INTERRUPT",
@@ -110,6 +110,8 @@ class Rescue2DiagnosticReferenceModel:
         self.outbox: dict[str, bool] = {}
         self.transport_deliveries: list[str] = []
         self.inbox: set[str] = set()
+        self.receive_attempts: dict[str, int] = {}
+        self.receive_results: dict[str, str] = {}
         self.trace: list[dict[str, Any]] = []
 
     def state(self, task_id: str) -> str | None:
@@ -355,6 +357,25 @@ class Rescue2DiagnosticReferenceModel:
                         self.outbox[pending] = True
                 elif event.get("sendResult") != "FAILURE":
                     raise ValueError("sendResult must be SUCCESS or FAILURE")
+        elif kind == "RECEIVE_EVENT":
+            event_id = event.get("eventId")
+            storage_result = event.get("storageResult", "SUCCESS")
+            if not isinstance(event_id, str) or not event_id or event_id not in self.transport_deliveries:
+                raise ValueError("RECEIVE_EVENT requires an eventId previously sent by transport")
+            if storage_result not in ("SUCCESS", "FAILURE"):
+                raise ValueError("storageResult must be SUCCESS or FAILURE")
+            self.receive_attempts[event_id] = self.receive_attempts.get(event_id, 0) + 1
+            if storage_result == "FAILURE":
+                # No inbox row is durable and nothing is exposed to the aggregator.
+                outcome = "INBOX_PERSISTENCE_FAILED"
+                self.receive_results[event_id] = outcome
+            elif event_id in self.inbox:
+                outcome = "RECEIVE_DUPLICATE"
+                self.receive_results[event_id] = outcome
+            else:
+                self.inbox.add(event_id)
+                outcome = "RECEIVE_ACCEPTED_DURABLE"
+                self.receive_results[event_id] = outcome
         elif kind == "RECEIVE_DELIVERIES":
             self.inbox.update(self.transport_deliveries)
         elif kind in ("PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT"):
@@ -393,6 +414,8 @@ class Rescue2DiagnosticReferenceModel:
             "pendingOutboxCount": self.pending_outbox_count,
             "transportSendCount": len(self.transport_deliveries),
             "uniqueInboxEventCount": len(self.inbox),
+            "receiveAttempts": dict(sorted(self.receive_attempts.items())),
+            "receiveResults": dict(sorted(self.receive_results.items())),
             "probeStartCount": self.probe_start_count,
             "historySaveAttempts": self.history_save_attempts,
             "uniqueHistoryRunCount": len(self.history),
