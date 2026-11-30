@@ -1116,4 +1116,100 @@ public class LanChatStorePersistenceTest {
         assertTrue(store.isTargetFragmentAcked("malformed-state-message", "android-malformed-state", 0));
     }
 
+
+    @Test
+    public void perTargetCoordinatorKeepsLongMessageFragmentAcksIsolatedAcrossPeers() throws Exception {
+        Map<String, InetSocketAddress> routes = new java.util.LinkedHashMap<>();
+        routes.put("android-fragment-a", new InetSocketAddress("192.0.2.46", 8888));
+        routes.put("android-fragment-b", new InetSocketAddress("192.0.2.47", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "multi-peer-fragment-race", "desktop-peer", "long fragmented body",
+                1234L, routes));
+        assertTrue(store.initializeTargetFragmentProgress(
+                "multi-peer-fragment-race", "android-fragment-a", 10));
+        assertTrue(store.initializeTargetFragmentProgress(
+                "multi-peer-fragment-race", "android-fragment-b", 10));
+
+        LanChatTargetDispatchGate gate = new LanChatTargetDispatchGate();
+        LanChatTargetDispatchCoordinator coordinator =
+                new LanChatTargetDispatchCoordinator(gate,
+                        new LanChatTargetDispatchCoordinator.TargetState() {
+                            @Override public boolean isTargetAcked(String messageId, String peerId) {
+                                return store.isTargetAcked(messageId, peerId);
+                            }
+                            @Override public boolean isTargetFragmentAcked(
+                                    String messageId, String peerId, int fragmentIndex) {
+                                return store.isTargetFragmentAcked(messageId, peerId, fragmentIndex);
+                            }
+                        });
+
+        CountDownLatch firstAEntered = new CountDownLatch(1);
+        CountDownLatch releaseA = new CountDownLatch(1);
+        CountDownLatch ackAStarted = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        java.util.concurrent.atomic.AtomicInteger sentA = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger sentB = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            Future<Boolean> firstA = workers.submit(() ->
+                    coordinator.dispatchIfPending("multi-peer-fragment-race", "android-fragment-a",
+                            0, false, () -> {
+                                firstAEntered.countDown();
+                                assertTrue(releaseA.await(5, TimeUnit.SECONDS));
+                                sentA.incrementAndGet();
+                                return true;
+                            }));
+            assertTrue(firstAEntered.await(5, TimeUnit.SECONDS));
+
+            Future<Boolean> ackA = workers.submit(() -> {
+                ackAStarted.countDown();
+                return coordinator.runExclusive("multi-peer-fragment-race", "android-fragment-a",
+                        () -> store.acknowledgeTargetFragment(
+                                "multi-peer-fragment-race", "android-fragment-a", 0));
+            });
+            assertTrue(ackAStarted.await(5, TimeUnit.SECONDS));
+            long queueDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!gate.hasQueuedWaitersForTest(
+                    "multi-peer-fragment-race", "android-fragment-a")
+                    && System.nanoTime() < queueDeadline) {
+                Thread.yield();
+            }
+            assertTrue(gate.hasQueuedWaitersForTest(
+                    "multi-peer-fragment-race", "android-fragment-a"));
+
+            // Peer B is a different target and must not wait for Peer A's in-flight datagram/ACK.
+            assertTrue(coordinator.dispatchIfPending(
+                    "multi-peer-fragment-race", "android-fragment-b", 0, false,
+                    () -> { sentB.incrementAndGet(); return true; }));
+
+            releaseA.countDown();
+            assertTrue(firstA.get(5, TimeUnit.SECONDS));
+            assertTrue(ackA.get(5, TimeUnit.SECONDS));
+
+            assertFalse(coordinator.dispatchIfPending(
+                    "multi-peer-fragment-race", "android-fragment-a", 0, false,
+                    () -> { sentA.incrementAndGet(); return true; }));
+            assertTrue(coordinator.dispatchIfPending(
+                    "multi-peer-fragment-race", "android-fragment-a", 1, false,
+                    () -> { sentA.incrementAndGet(); return true; }));
+
+            assertTrue(coordinator.runExclusive(
+                    "multi-peer-fragment-race", "android-fragment-a",
+                    () -> store.acknowledge("multi-peer-fragment-race", "android-fragment-a")));
+            assertFalse(coordinator.dispatchIfPending(
+                    "multi-peer-fragment-race", "android-fragment-a", -1, true,
+                    () -> { sentA.incrementAndGet(); return true; }));
+
+            // A's final ACK and fragment bitmap must not suppress B's remaining fragments.
+            assertTrue(coordinator.dispatchIfPending(
+                    "multi-peer-fragment-race", "android-fragment-b", 1, false,
+                    () -> { sentB.incrementAndGet(); return true; }));
+            assertEquals(2, sentA.get());
+            assertEquals(2, sentB.get());
+            assertTrue(store.isTargetAcked("multi-peer-fragment-a", "android-fragment-a") == false);
+        } finally {
+            releaseA.countDown();
+            workers.shutdownNow();
+        }
+    }
+
 }
