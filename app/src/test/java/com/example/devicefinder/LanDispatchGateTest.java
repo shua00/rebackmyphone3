@@ -318,8 +318,8 @@ public class LanDispatchGateTest {
             }));
             await(destroyPublicationEntered);
 
-            Future<Boolean> pathMutation = pool.submit(() -> gate.withPathWrite(
-                    path.identity(), () -> {
+            Future<Boolean> pathMutation = pool.submit(() -> gate.withPathWrites(
+                    Collections.singletonList(path.identity()), () -> {
                         pathPublished.set(true);
                         pathPublicationEntered.countDown();
                     }));
