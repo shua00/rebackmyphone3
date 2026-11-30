@@ -1,6 +1,6 @@
 # Rescue2 RDS-C02：SQLite 原子任务接收设计
 
-状态：实现前设计稿；尚未修改生产存储代码  
+状态：实施中；SQLite Intake Store、事务故障注入和 Verifier 原子入口已落地，正式 ConsentStore/Adapter 调用链迁移仍未完成  
 日期：2026-11-30  
 适用基线：`cec5fe301bd041c88f050d1af247809657660850`  
 关联文档：[RDS-0 开放决策](RESCUE2_RDS0_OPEN_DECISIONS.md)、[RDS-1 仿真契约](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)、[RDS-1 参考模型](RESCUE2_RDS1_REFERENCE_MODEL.md)
@@ -124,4 +124,11 @@ B. 将 Verifier 的正式接收入口与 ConsentStore 状态读写切换到新�
 - Android `testDebugUnitTest`、Debug/Release APK 和 PR 全量 CI 成功；
 - 文档明确标注 Store 重建与真实 OS 强杀的证据差异。
 
-本设计稿本身不代表生产实现已经开始或完成。远程诊断保持封存，真机验收保持暂停。
+当前实施快照（2026-11-30）：
+- 已新增 SQLite Intake Store：Replay task/nonce 与初始 PENDING 在单事务提交；含三处故障注入点、容量限制和 SharedPreferences 迁移。
+- 已新增 `verifyAndRegisterPending()`，并有签名任务原子接收/重放拒绝测试。
+- 尚未完成：`DiagnosticTaskConsentStore` 尚未改为 SQLite 状态门面；旧 `verifyAndConsume()` + `registerPending()` 仍出现在旧测试/兼容路径；Adapter 尚未整体迁移到 SQLite facade。
+- Adapter 当前增加了 Claim 后、Probe 前的二次管理员信任检查，但需要增加撤销时序测试。
+- 因此 C02 仍为进行中，不得标记关闭。
+
+远程诊断保持封存，真机验收保持暂停。

@@ -48,6 +48,12 @@ public final class DiagnosticTaskRunAdapter {
         // authoritative gate. Only one caller can move APPROVED -> RUNNING before Probe work.
         if (!consentStore.claimApproved(envelope.adminKeyFingerprint, envelope.taskId, nowEpochMs))
             throw new SecurityException("Diagnostic task is already claimed or no longer approved");
+        // Trust may be revoked after the initial check/claim. Re-read it at the execution
+        // boundary so a revoked administrator cannot start Probe work.
+        if (!trustStore.isTrusted(envelope.adminKeyFingerprint)) {
+            consentStore.markFailed(envelope.adminKeyFingerprint, envelope.taskId, nowEpochMs);
+            throw new SecurityException("Rescue2 administrator trust was revoked before Probe execution");
+        }
 
         String runId = UUID.nameUUIDFromBytes((envelope.adminKeyFingerprint + ":"
                 + envelope.taskId).getBytes(StandardCharsets.UTF_8)).toString();

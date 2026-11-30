@@ -134,4 +134,21 @@ public class DiagnosticTaskIntakeStoreTest {
                         Context.MODE_PRIVATE).getLong("task.legacy", 0));
         reopened.close();
     }
+
+    @Test public void noTimestampIntakeUsesInjectedClock() {
+        Context context = context();
+        DiagnosticTaskIntakeStore store = new DiagnosticTaskIntakeStore(context,
+                () -> NOW,
+                new DiagnosticTaskIntakeStore.FailureInjector() {
+                    @Override public void afterTaskReplayInsert() {}
+                    @Override public void afterNonceReplayInsert() {}
+                    @Override public void beforeConsentInsert() {}
+                });
+        DiagnosticTaskEnvelope incoming = task("injected-clock", "DDDDDDDDDDDDDDDDDDDDDD");
+        assertTrue(store.acceptOnceAndRegisterPending(incoming));
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING,
+                store.getState(FP, incoming.taskId, NOW));
+        store.close();
+    }
+
 }

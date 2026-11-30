@@ -1946,3 +1946,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增实施前设计稿 `RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md`：规定 Replay task key、nonce key 与初始 PENDING 在同一 SQLite 事务提交/回滚；包含表约束、64/256 容量、过期语义、旧 SharedPreferences 幂等迁移、信任撤销边界、故障注入与退出门槛。
 - 本次仅新增设计与索引/决策/进度记录，**尚未修改生产存储代码**。下一小批按“先建单库存储与迁移测试，再切换 Verifier/ConsentStore”实施；不得以增加进程锁代替事务。
 - 边界：远程诊断继续封存；不启动真机验收；旧版 `pull_logs_multi()` 保持原样。
+
+
+## 2026-11-30：RDS-C02 原子接收实现继续推进
+
+- 最新基线 HEAD：`2d900c3c12c98314bb98f43a64e0ac4f71e7f7f6`；Push Run `46390556429` 与 PR Run `46390569175` 均 completed/success。前一修正提交 `d8fc4d5` 的 Push/PR 失败由后续 `2d900c3` 修正签名域 NUL 字节后通过；不将旧失败隐藏。
+- 代码审查确认：SQLite Intake Store 已有事务式接收、唯一键、容量门槛和旧 SharedPreferences 迁移；Verifier 已有 `verifyAndRegisterPending()`。但 ConsentStore 仍直接操作 SharedPreferences，因此 C02 正式调用链尚未完成。
+- 本批加固 Adapter：在 `APPROVED → RUNNING` 原子 Claim 后、Probe 开始前再次检查管理员信任；若撤销已生效，则标记执行失败并拒绝 Probe。该代码边界仍需配套时序测试，不能仅凭静态代码标记完全验证。
+- 使用 IntakeStore 已有的注入时钟新增无显式时间参数的原子接收重载，避免 `TimeSource` 成为无效依赖；原显式 now API 保留供事件时间/确定性测试使用。
+- C02 仍未关闭：下一步将 ConsentStore 改为 SQLite facade，迁移正式状态转换/查询路径，清理旧分离式 intake 的生产调用，再补端到端状态链、信任撤销和多实例竞争测试。
+- 远程诊断继续封存；仿真完成后统一汇总生产缺陷并集中修复、多轮回归，修复后仍继续封存。真机验收暂停；旧版 `pull_logs_multi()` 保持原样。

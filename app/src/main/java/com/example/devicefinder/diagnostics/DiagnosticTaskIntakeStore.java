@@ -93,6 +93,11 @@ public final class DiagnosticTaskIntakeStore extends SQLiteOpenHelper {
      * A false result is a policy rejection (replay or capacity); SQL/fault-injection failures
      * throw and roll back every write in this transaction.
      */
+    /** Uses the injected clock for callers that do not own an explicit event timestamp. */
+    public synchronized boolean acceptOnceAndRegisterPending(DiagnosticTaskEnvelope envelope) {
+        return acceptOnceAndRegisterPending(envelope, timeSource.now());
+    }
+
     public synchronized boolean acceptOnceAndRegisterPending(DiagnosticTaskEnvelope envelope,
             long nowEpochMs) {
         if (envelope == null || !envelope.isValidAt(nowEpochMs)
