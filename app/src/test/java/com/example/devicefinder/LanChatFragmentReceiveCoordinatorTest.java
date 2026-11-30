@@ -137,7 +137,8 @@ public class LanChatFragmentReceiveCoordinatorTest {
     }
 
     @Test public void inboxCommitFailureWithholdsFinalAckAndRetainsFragmentsForRetry() throws Exception {
-        String body = repeat('q', 601);
+        // Exactly two full 300-byte fragments, so the second receive reaches Inbox commit.
+        String body = repeat('q', 600);
         List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
         AtomicBoolean current = new AtomicBoolean(true);
         AtomicInteger fragmentAcks = new AtomicInteger();
