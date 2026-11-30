@@ -12,6 +12,9 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.Collections;
 import java.util.List;
@@ -21,7 +24,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -779,7 +781,9 @@ public class LanChatStorePersistenceTest {
 
         CountDownLatch attemptCommitted = new CountDownLatch(1);
         CountDownLatch allowDatagram = new CountDownLatch(1);
-        AtomicInteger datagramsDispatched = new AtomicInteger();
+        DatagramSocket receiver = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+        DatagramSocket senderSocket = new DatagramSocket();
+        receiver.setSoTimeout(5000);
         ExecutorService sender = Executors.newSingleThreadExecutor();
         try {
             Future<Boolean> dispatch = sender.submit(() -> {
@@ -788,9 +792,11 @@ public class LanChatStorePersistenceTest {
                         "192.0.2.61:8888", "")) return false;
                 attemptCommitted.countDown();
                 if (!allowDatagram.await(5, TimeUnit.SECONDS)) return false;
-                // Deterministic stand-in for the already-reserved UDP datagram.
-                // There is currently no second durable ACK-state gate after markAttempt().
-                datagramsDispatched.incrementAndGet();
+                // Send a real loopback UDP datagram after the delayed ACK has committed.
+                byte[] payload = "already-reserved".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                DatagramPacket packet = new DatagramPacket(payload, payload.length,
+                        InetAddress.getLoopbackAddress(), receiver.getLocalPort());
+                senderSocket.send(packet);
                 return true;
             });
 
@@ -805,8 +811,10 @@ public class LanChatStorePersistenceTest {
 
             assertTrue("the reserved dispatch currently proceeds after the ACK",
                     dispatch.get(5, TimeUnit.SECONDS));
-            assertEquals("one already-reserved short-message datagram is redundant",
-                    1, datagramsDispatched.get());
+            DatagramPacket received = new DatagramPacket(new byte[64], 64);
+            receiver.receive(received);
+            assertEquals("already-reserved", new String(received.getData(), received.getOffset(),
+                    received.getLength(), java.nio.charset.StandardCharsets.UTF_8));
             List<LanChatStore.Target> targets = store.loadTargets("android-ack-dispatch-race");
             assertEquals(1, targets.size());
             assertEquals("acked", targets.get(0).status);
@@ -814,6 +822,8 @@ public class LanChatStorePersistenceTest {
         } finally {
             allowDatagram.countDown();
             sender.shutdownNow();
+            senderSocket.close();
+            receiver.close();
         }
     }
 
