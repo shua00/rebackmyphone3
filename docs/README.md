@@ -75,6 +75,7 @@
 |---|---|
 | [GENERAL_RUNTIME_LOG_REVIEW_TODO.md](GENERAL_RUNTIME_LOG_REVIEW_TODO.md) | 非 P2P 运行日志观察、分析和后续 TODO；登记问题不代表已经实施或验证修复，日志对应旧构建时不得直接推断当前版本。 |
 | [RESCUE2_DIAGNOSTICS_ARCHIVE.md](RESCUE2_DIAGNOSTICS_ARCHIVE.md) | Rescue2 诊断阶段成果封存记录，保留历史结论、快照和后续 TODO；封存不代表功能完成或代码已从主线移除。 |
+| [RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md](RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md) | Rescue2 诊断任务生命周期与批次回传的只读仿真可行性审查；明确适合建模的状态、未接通的远程 Transport、风险线索及分阶段试点边界，不代表恢复远程诊断开发。 |
 | [main-activity-flow.md](main-activity-flow.md) | MainActivity 首装引导流程、状态字段和防死循环机制说明，帮助理解对应 Android 页面流程。 |
 
 ## 7. 文档类型与使用规则
