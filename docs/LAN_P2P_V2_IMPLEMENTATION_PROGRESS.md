@@ -2126,6 +2126,16 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 三节点专项：Linux 56/56，Windows 56/56；完整 Python 验证、Windows Socket Binding、Rescue2 参考模型 Linux/Windows 验证均成功。
 - Android Build APK、APK 变体标记和 Artifact 上传成功；Artifact `app-diagnostic-and-slim-apks` 为 797,881 bytes。该构建成功是当前 CI 证据，不代表真机验收。
 - T11/T12/T13 已完成模型层目标级状态与固定收件人快照闭环；T11/T12 修复的 LAN-MD-002、LAN-MD-003 均已通过对应 CI 关闭。T13 是契约增强，不是生产缺陷修复，也未修改 Android 生产代码。
-- 下一阶段优先开展 T14：审查并补齐发送端固定收件人快照与生产 SQLite Outbox/Inbox 语义的直接追踪，尤其验证快照是否在生产消息创建/首次发送时真正冻结、持久化及在 Store 重建后保持不变。先做只读源码/测试审计，若生产已有完整约束则补直接测试；若存在真实缺口再登记生产缺陷，不能仅因 Python 模型新增契约就推断 Android 生产代码有缺陷。
+- 下一阶段优先开展 T15：对 `markPeerRouteRegistryAdmitted()` 做事务级故障注入，验证 Peer 路由 admission 与开放发现窗口 target admission 同事务提交/回滚；同时检查真实 ACK/fragment ACK 是否可能绕过 target admission 规则。
 - 之后再评估 TrackingService UDP 分片接收→SQLite→重组→Inbox→最终 ACK 的最小集成测试边界；不做大规模 TrackingService 重构。
 - 真机验收仍暂停，除非用户明确重新授权。模型测试、Android 单元测试和 CI 不能代替真实设备网络验证。
+
+
+## 2026-11-30：T14 有界首次发现窗口语义对齐（已验收）
+
+- 生产链路：`TrackingService.persistPendingLanChat()` 调用 `LanChatStore.enqueueWithRecipientSnapshot()`；首次实际 UDP dispatch 调用 `beginOrReadDiscoveryWindow()`；认证 Peer route 通过 `markPeerRouteRegistryAdmitted()` 在同一 SQLite 事务内调用 `addDiscoveryPeerToOpenMessages()`。
+- 已知 Peer 在消息创建时进入固定 target 集合；初始集合为空时，仅首次真实广播开始后、deadline 到期前验证成功的 Peer 可加入；排队阶段 deadline=0 不加入；窗口过期后 finalize 并拒绝迟到 Peer。已知 target 集合进入 pending 后不扩张。
+- Python 模型新增 `begin_recipient_discovery_window()`、`admit_discovered_recipient()`，deadline 与固定集合一同持久化，Sender runtime 重建后保持。
+- Android 新增 `verifiedPeersJoinOnlyTheStartedDiscoveryWindowAndWindowSurvivesReopen()`、`directKnownRecipientSnapshotDoesNotExpandWithLaterVerifiedPeers()` 两项 SQLite/Robolectric 测试。
+- 提交 `12e4607a82581ace4d73a2c903b808692b1e08d2`；Push Run `46432572545` 与 PR Run `46432588638` 均 8/8 成功，Linux/Windows 三节点 57/57；Android `testDebugUnitTest`、`assembleDebug`、APK 标记和 Artifact 上传成功。
+- PR Artifact：797,827 bytes，SHA-256 `447bae2240ddb2086797f8421ebca92138b42065051e3108b34d4f631fc4faae`。没有发现新生产缺陷；CI/Robolectric 不代表真机网络验收。

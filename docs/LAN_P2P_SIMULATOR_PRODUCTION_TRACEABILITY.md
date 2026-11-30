@@ -2,7 +2,7 @@
 
 > 更新时间：2026-11-30  
 > 分支：feature/lan-p2p-v2-only  
-> 当前参考提交：119b4756b20667a4d1687290c6e3fc4477c2adad  
+> 当前参考提交：12e4607a82581ace4d73a2c903b808692b1e08d2  
 > 目的：明确 Python 三节点参考模型、Android 生产代码、Robolectric/SQLite 测试和真实设备验收之间的证据关系。不得把某一层的通过外推为其他层通过。
 
 ## 1. 分层原则
@@ -42,13 +42,13 @@
 | LanPathResourceOwnerTest | 2 |
 | LanSocketBindingTest | 2 |
 | LanSocketBindingBroadcastListenerTest | 2 |
-| LanChatStorePersistenceTest | 25 |
+| LanChatStorePersistenceTest | 27 |
 | LanChatRetryPolicyTest | 5 |
 | LanP2pFragmentsTest | 4 |
 | LanChatStoreFragmentSessionTest | 3 |
-| **合计（本次抽查文件）** | **125** |
+| **合计（本次抽查文件）** | **127** |
 
-Python 三节点专项当前为 56 项（T13，Linux/Windows 均 56/56）；T1—T5 时记录的 572 项是当时完整 Python 回归集合的历史通过数，两者不可相加或混为一个覆盖率指标。
+Python 三节点专项当前为 57 项（T14，Linux/Windows 均 57/57）；T1—T5 时记录的 572 项是当时完整 Python 回归集合的历史通过数，两者不可相加或混为一个覆盖率指标。
 
 ## 4. 明确未覆盖的关键边界
 
@@ -89,5 +89,13 @@ Python 三节点专项当前为 56 项（T13，Linux/Windows 均 56/56）；T1�
 
 - T13 Python 模型将固定收件人集合写入发送端模拟持久状态；显式冻结完整收件人集合，或旧单目标 API 首次发送时隐式冻结 singleton；Sender runtime 重建后仍拒绝迟到设备。
 - T13 没有修改 Android 生产代码，因此 56/56 是模型契约回归证据，不得据此声称 Android SQLite Outbox 已新增或完成同等快照持久化实现。
-- T14 应只读核对生产消息创建、Outbox 写入、固定目标列表、Store close/reopen 和旧消息兼容路径；只有确认生产代码存在可复现缺口后，才新增生产缺陷与修复。
+- T14 已核验固定目标快照与空目标首次发现窗口语义，并补齐 Python 模型与 Android SQLite/Robolectric 直接测试；未发现新生产缺陷。T15 应对 `markPeerRouteRegistryAdmitted()` 做事务级故障注入，验证路由 admission 与发现窗口 target admission 的提交/回滚原子性。
 - 真机验收仍暂停；不以模型快照或 CI 通过替代真实设备证据。
+
+
+## 9. T14 有界首次发现窗口的生产追踪
+
+- 生产路径：`TrackingService.persistPendingLanChat()` → `LanChatStore.enqueueWithRecipientSnapshot()`；首次真实广播 dispatch → `beginOrReadDiscoveryWindow()`；认证 Peer route admission → `markPeerRouteRegistryAdmitted()` → 同事务 `addDiscoveryPeerToOpenMessages()`。
+- 已知目标在消息创建时固定；空目标路径只在首次真实广播开始后的有界窗口内接纳新验证 Peer；deadline=0 排队期间不加入；过期后 finalize 并拒绝迟到 Peer。Store close/reopen 后 deadline 与 target rows 保留。
+- Python T14 模型和 Android 两项 SQLite/Robolectric 测试已对齐该语义。Linux/Windows 57/57；Push/PR Run `46432572545`、`46432588638` 均 8/8 成功。
+- T15 继续核验 route admission 与 recipient admission 在单个 SQLite 事务中的故障回滚语义。

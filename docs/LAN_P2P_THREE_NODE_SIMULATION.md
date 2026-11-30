@@ -555,3 +555,13 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - PR Run [46424785348](https://github.com/shua00/rebackmyphone3/actions/runs/46424785348)，提交 `119b4756b20667a4d1687290c6e3fc4477c2adad`，8/8 Job 成功；Linux 56/56、Windows 56/56，完整 Python 验证与 Android Build/Artifact 上传成功。
 - Artifact `app-diagnostic-and-slim-apks`：797,881 bytes。
 - 边界：本批只修改 Python 仿真器、测试与文档，没有修改 Android 生产代码；模型运行时重建不等于真实 Android 进程强杀或设备重启。
+
+
+## T14：有界首次发现窗口与固定目标快照
+
+- 直接已知目标集合在消息创建时固定；后续发现的新 Peer 不会扩张该消息的目标集合。
+- 初始目标为空时，仅首次实际广播启动后的有界 discovery window 接纳新验证 Peer；排队阶段 deadline=0 不加入，窗口到期后拒绝迟到 Peer。
+- Python 模型新增 `begin_recipient_discovery_window()` 与 `admit_discovered_recipient()`；deadline 与 recipient snapshot 一起进入模拟持久状态，Sender runtime 重建后保持。
+- Android `LanChatStorePersistenceTest` 新增窗口内 admission/Store 重建/过期拒绝，以及直接已知目标不扩张两项 SQLite 测试。
+- PR Run [46432588638](https://github.com/shua00/rebackmyphone3/actions/runs/46432588638)，Push Run [46432572545](https://github.com/shua00/rebackmyphone3/actions/runs/46432572545)，均 8/8 Job 成功；Linux/Windows 57/57，Android 单测和 APK 构建成功。
+- 本批没有修改 Android 生产逻辑；CI 与 Robolectric 测试不代表真实 Android 网络、OS 强杀或真机验收。

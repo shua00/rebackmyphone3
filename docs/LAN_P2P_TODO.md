@@ -1,6 +1,6 @@
 # LAN P2P 后续 TODO 与验收门槛
 
-更新：2026-11-28
+更新：2026-11-30
 
 ## 网络感知落地与 #1035 回归基线（P0）
 
@@ -836,3 +836,13 @@
 - [ ] 批次 C：设计并测试 peer-scoped pending query/workset，保证 B 恢复不扫描/调度 C；保持 global recovery 的独立语义。
 - [ ] 批次 D：验证首次 HELLO/ACK 丢包后的再相遇策略、无伙伴静置资源、主 Listener 3 秒 timeout 的必要性；根据 T05/T17/T18/T19 实测决定是否保留兜底。
 - 说明：本节仅记录设计和测试基线；本轮未修改业务代码、Workflow，未运行测试/CI，未制作真机通过声明。
+
+
+## 2026-11-30 三节点仿真 T14：生产发现窗口语义对齐
+
+- [x] 审查 `LanChatStore.enqueueWithRecipientSnapshot()`、`setTargets()`、`beginOrReadDiscoveryWindow()`、`addDiscoveryPeerToOpenMessages()`、`markPeerRouteRegistryAdmitted()` 与 TrackingService 调用路径。
+- [x] 明确语义：已知目标在消息持久化时固定；初始目标为空时，仅首次真实广播开始后的有界发现窗口接纳新验证 Peer；排队阶段 deadline=0 不加入；窗口到期后拒绝迟到 Peer。
+- [x] Python 模型新增窗口与持久 deadline；Android SQLite/Robolectric 新增窗口内 admission、Store 重建、到期拒绝及直接快照不扩张测试。
+- [x] Push Run `46432572545`、PR Run `46432588638` 均 8/8 成功；Linux/Windows 三节点 57/57；Android 单测、APK 构建和上传成功。
+- [ ] T15：对 `markPeerRouteRegistryAdmitted()` 做事务故障注入，验证 Peer 路由 admission 与 recipient target admission 同事务提交/回滚，并审查 ACK/fragment ACK 是否能绕过 target admission。
+- 结论：T14 未发现生产缺陷；未修改 Android 生产逻辑，CI 不等于真机验收。
