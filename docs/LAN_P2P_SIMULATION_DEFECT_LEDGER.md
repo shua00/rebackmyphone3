@@ -9,7 +9,7 @@
 
 | 分类 | 本版登记数 | 当前判断 |
 |---|---:|---|
-| `PRODUCTION_DEFECT` | 4 | T1—T16 两项恢复冷却缺陷已修复；T16 后 Listener 退避缺陷已通过 L2 回归；另发现分片完成探测无法重发最终 ACK 的缺陷，修复已提交、CI 待完成 |
+| `PRODUCTION_DEFECT` | 4 | T1—T16 两项恢复冷却缺陷已修复；T16 后 Listener 退避缺陷已通过 L2 回归；另发现分片完成探测无法重发最终 ACK 的缺陷，已修复并通过 L2 CI |
 | `MODEL_DEFECT` | 3 | ACK 在途事件路径身份及多收件人状态聚合问题；均已修正并有跨平台 CI 回归证据 |
 | `TEST_DEFECT` | 6 | 包括测试时间线、候选缓存、Gate API、Socket 资源构造、T6 ACL 矩阵和 T10 Store 构造器问题；均已修正并按各自证据关闭 |
 | `ENVIRONMENT_FAILURE` | 1 | Maven Central HTTP 429 依赖仓库限流 |
@@ -81,7 +81,7 @@
 
 ### LAN-POSTT16-PROD-004 — 分片 Inbox 已提交且缓存清理后，最终 ACK 丢失无法通过完成探测恢复
 
-- 状态：FIXED_PENDING_CI
+- 状态：FIXED_L2_CI_PASSED
 - 主分类：`PRODUCTION_DEFECT`
 - 次级标签：`FRAGMENT_RECEIVE`、`DURABLE_INBOX`、`FINAL_ACK_RECOVERY`
 - 发现方式：2026-12-01 R-05 生产接收链源码审计；非 T1—T16 原始缺陷。
@@ -105,9 +105,10 @@
   - 新增 `LanChatFragmentReceiveCoordinator`，生产 TrackingService 与 Robolectric 测试共用 fragment 持久化、ACK、重组、Inbox commit、缓存清理和 final ACK 顺序。Socket、Executor、Ingress Lease 所有权仍留在 TrackingService。
   - 对 `delivered` completion probe，重新发送 fragment ACK 和最终 chat ACK，不重新创建 partial session、不重复写 Inbox。
 - 新增回归：`LanChatFragmentReceiveCoordinatorTest` 覆盖乱序完整接收、Inbox commit 失败后重试、final ACK 丢失后 completion probe、stale ingress；`LanChatStoreDeliveredFragmentTest` 覆盖已提交 Inbox 的相同摘要识别和冲突拒绝。
-- CI：Run [46475190574](https://github.com/shua00/rebackmyphone3/actions/runs/46475190574)，当前待完成；不得在 Job 完成前标记验证通过。
-- 证据边界：目前是源码控制流确认的生产缺陷，修复已提交；自动化测试与 CI 结果待完成，尚无 L4/L5 设备证据。
-- 结论：真实生产缺陷，不是单纯的测试覆盖缺口；修复待 CI 验证。不得与模型缺陷或环境失败混计。
+- CI：Run [46476367356](https://github.com/shua00/rebackmyphone3/actions/runs/46476367356)，8/8 Jobs success。Android 变更检测、Python validation、Linux/Windows 三节点模拟器、Windows Socket Binding、Rescue2 参考模型 Linux/Windows 均通过；Android `Build APK`、`Label APK variants`、`Upload APK` 均成功。
+- 中间 Run 归因：`46475190574` 暴露旧 Python 源码契约测试假设过时；`46475719416` 是 Python-only 检查，Android 因路径过滤跳过，不能作为 Android 验收；`46475971599` 的 Android 测试失败来自测试 fixture 只提供 2 片却声明 601 字节正文（按 300 字节/片需 3 片），属于 TEST_DEFECT，不是生产修复回归失败；将 fixture 调整为恰好 600 字节/2 片后，由 `46476367356` 完成全量必要验证。
+- 证据边界：达到 L2（真实 Android 生产代码协调层、SQLite/Robolectric 回归和 Android CI 构建/测试）；同一 Run 还通过 L1/L3 相关模拟器与主机 Socket 检查，但这些不替代 Android 网络平台证据。尚无 L4/L5 设备证据。
+- 结论：真实生产缺陷已修复，并通过 L2 自动化回归与完整必要 CI；不得外推为所有 Android/OEM 网络环境均已验证。不得与模型缺陷或环境失败混计。
 
 ## 3. 模型缺陷
 
