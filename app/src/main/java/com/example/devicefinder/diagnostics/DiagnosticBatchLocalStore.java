@@ -25,14 +25,36 @@ public final class DiagnosticBatchLocalStore extends SQLiteOpenHelper
     public DiagnosticBatchLocalStore(Context context) {
         this(context, new TimeSource() {
             @Override public long now() { return System.currentTimeMillis(); }
-        });
+        }, DB_NAME);
     }
 
     DiagnosticBatchLocalStore(Context context, TimeSource timeSource) {
-        super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
+        this(context, timeSource, DB_NAME);
+    }
+
+    /** Package-private database-name seam so tests can model independent sender/receiver devices. */
+    DiagnosticBatchLocalStore(Context context, String databaseName) {
+        this(context, new TimeSource() {
+            @Override public long now() { return System.currentTimeMillis(); }
+        }, databaseName);
+    }
+
+    private DiagnosticBatchLocalStore(Context context, TimeSource timeSource, String databaseName) {
+        super(requireContext(context), requireDatabaseName(databaseName), null, DB_VERSION);
         if (timeSource == null) throw new IllegalArgumentException("Time source is required");
         this.timeSource = timeSource;
         setWriteAheadLoggingEnabled(true);
+    }
+
+    private static Context requireContext(Context context) {
+        if (context == null) throw new IllegalArgumentException("Context is required");
+        return context.getApplicationContext();
+    }
+
+    private static String requireDatabaseName(String databaseName) {
+        if (databaseName == null || databaseName.trim().isEmpty())
+            throw new IllegalArgumentException("Database name is required");
+        return databaseName;
     }
 
     @Override public void onCreate(SQLiteDatabase db) {

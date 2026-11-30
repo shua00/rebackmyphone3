@@ -127,7 +127,8 @@ public class DiagnosticBatchCoordinatorTest {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         context.deleteDatabase("diagnostic_batch_spool.db");
         final DiagnosticBatchLocalStore senderDb = new DiagnosticBatchLocalStore(context);
-        final DiagnosticBatchLocalStore receiverDb = new DiagnosticBatchLocalStore(context);
+        final DiagnosticBatchLocalStore receiverDb =
+                new DiagnosticBatchLocalStore(context, "diagnostic_batch_receiver_spool.db");
         final DiagnosticBatchCoordinator receiver = new DiagnosticBatchCoordinator(
                 "batch-1", receiverDb, null, (b, p) -> true, () -> 2000);
         final boolean[] failCheckpoint = {true};
@@ -176,6 +177,7 @@ public class DiagnosticBatchCoordinatorTest {
         reopenedSenderDb.close();
         receiverDb.close();
         context.deleteDatabase("diagnostic_batch_spool.db");
+        context.deleteDatabase("diagnostic_batch_receiver_spool.db");
     }
 
     @Test public void envelopeRoundTripsAndRejectsOversizedPayload() throws Exception {
