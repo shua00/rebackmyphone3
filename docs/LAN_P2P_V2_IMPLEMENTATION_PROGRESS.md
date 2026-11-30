@@ -1367,3 +1367,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 仿真说明同步更新；本批仅修改 Python 测试和文档，不修改 Android 生产代码或 CI workflow。
 - 测试提交：`f9d15808`；仿真说明文档提交：`6dadbff8`。
 - 等待最新进度文档 HEAD 对应完整 CI 结束后再验收。
+
+
+## 2026-11-30：T4 多消息 Outbox 选择性恢复
+
+- 新增 `test_multi_message_outbox_recovers_selectively_after_peer_path_outage`：Note8 向 ZTE 两条消息、向 R4X 一条消息，随后退休 ZTE STA 路径。
+- 验证 ZTE 两条 ACK 被路径退休选择性丢弃，而 R4X ACK 正常完成；ZTE 两条消息仍留在 Outbox。
+- 恢复 ZTE 路径后，仅补发原有两条 message_id，接收端去重并重新 ACK；重复调用恢复返回 0。
+- 通过持久化事件计数确认 ZTE/R4X 三条消息均恰好持久化一次，最终 Outbox、pending ACK 清空，不变量通过。
+- 同步更新仿真说明文档。本批只增加 Python 仿真测试和文档，不修改 Android 生产代码。
+- 测试提交：`e2f089fd`；仿真说明文档提交：`a3d686af`。
+- 等待最新进度文档 HEAD 的完整 CI 后验收。
