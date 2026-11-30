@@ -73,6 +73,10 @@ class Node:
     dispatched: Set[str] = field(default_factory=set)
     outbox: Set[str] = field(default_factory=set)
     acked: Set[str] = field(default_factory=set)
+    outgoing_fragment_counts: Dict[Tuple[str, str], int] = field(default_factory=dict)
+    fragment_ack_bitmaps: Dict[Tuple[str, str], Set[int]] = field(default_factory=dict)
+    incoming_fragment_counts: Dict[Tuple[str, str], int] = field(default_factory=dict)
+    incoming_fragments: Dict[Tuple[str, str], Set[int]] = field(default_factory=dict)
 
 
 class ThreeNodeLanSimulator:
@@ -85,7 +89,7 @@ class ThreeNodeLanSimulator:
         self.lease_ms = lease_ms
         self.nodes: Dict[str, Node] = {}
         # Explicit simulator persistence is separate from Node runtime objects.
-        self.persistence: Dict[str, Dict[str, Set[str]]] = {}
+        self.persistence: Dict[str, Dict[str, object]] = {}
         # No implicit unicast reachability: each directed path pair is explicit.
         self.unicast: Dict[Tuple[str, str, str, str], bool] = {}
         # Broadcast reachability is directional and independent from unicast.
@@ -115,7 +119,20 @@ class ThreeNodeLanSimulator:
             "ack_packets_delivered": 0,
             "ack_packets_dropped": 0,
             "outbox_recovery_attempts": 0,
+            "fragment_dispatches": 0,
+            "fragment_retransmissions": 0,
+            "fragment_ack_packets_sent": 0,
+            "fragment_ack_packets_delivered": 0,
+            "fragment_ack_packets_dropped": 0,
+            "fragment_reassemblies": 0,
+            "fragment_completion_probes": 0,
+            "fragment_final_acks_sent": 0,
+            "fragment_final_acks_delivered": 0,
+            "fragment_final_acks_dropped": 0,
         }
+        self.dropped_fragments: Set[Tuple[str, str, str, int]] = set()
+        self.dropped_fragment_acks: Set[Tuple[str, str, str, int]] = set()
+        self.dropped_fragment_final_acks: Set[Tuple[str, str, str]] = set()
         self.events: List[dict] = []
 
     def _load_persistent_state(self, node: Node) -> None:
@@ -125,12 +142,20 @@ class ThreeNodeLanSimulator:
             "dispatched": set(),
             "outbox": set(),
             "acked": set(),
+            "outgoing_fragment_counts": {},
+            "fragment_ack_bitmaps": {},
+            "incoming_fragment_counts": {},
+            "incoming_fragments": {},
         })
         node.durable_messages = state["durable_messages"]
         node.ack_sent = state["ack_sent"]
         node.dispatched = state["dispatched"]
         node.outbox = state["outbox"]
         node.acked = state["acked"]
+        node.outgoing_fragment_counts = state["outgoing_fragment_counts"]
+        node.fragment_ack_bitmaps = state["fragment_ack_bitmaps"]
+        node.incoming_fragment_counts = state["incoming_fragment_counts"]
+        node.incoming_fragments = state["incoming_fragments"]
 
     def add_node(self, peer_id: str) -> Node:
         if not peer_id:
@@ -278,16 +303,8 @@ class ThreeNodeLanSimulator:
             return route
         return None
 
-    def send(self, source: str, target: str,
-             message_id: str) -> Tuple[bool, int]:
-        if not message_id:
-            raise ValueError("message_id must not be empty")
-        started = self.now_ms
+    def _select_route(self, source: str, target: str) -> Optional[Route]:
         sender, receiver = self.nodes[source], self.nodes[target]
-        if message_id in sender.acked:
-            return True, 0
-        sender.outbox.add(message_id)
-
         candidates = sorted(
             (route for (peer, _), route in sender.routes.items()
              if peer == target and route.expires_at_ms > self.now_ms
@@ -311,7 +328,19 @@ class ThreeNodeLanSimulator:
                 selected = self._discover(source, target, target_path)
                 if selected is not None:
                     break
+        return selected
 
+    def send(self, source: str, target: str,
+             message_id: str) -> Tuple[bool, int]:
+        if not message_id:
+            raise ValueError("message_id must not be empty")
+        started = self.now_ms
+        sender, receiver = self.nodes[source], self.nodes[target]
+        if message_id in sender.acked:
+            return True, 0
+        sender.outbox.add(message_id)
+
+        selected = self._select_route(source, target)
         if selected is None:
             self.events.append({"at": self.now_ms, "event": "outbox.pending",
                                 "source": source, "target": target,
@@ -336,8 +365,6 @@ class ThreeNodeLanSimulator:
             copies = 2 if (source, target) in self.duplicate_acks else 1
             for _ in range(copies):
                 due_at = self.now_ms + self.ack_delay_ms
-                # ACK direction is the reverse of the selected data route.
-                # Keep both exact path identities so detach_path can drop it.
                 self.pending_acks.append((
                     due_at, target, source, message_id,
                     selected.target_path_id, selected.path_id))
@@ -351,6 +378,151 @@ class ThreeNodeLanSimulator:
             self.events.append({"at": self.now_ms, "event": "ack.dropped",
                                 "source": source, "target": target, "id": message_id})
         return True, self.now_ms - started
+
+    def send_fragmented(self, source: str, target: str, message_id: str,
+                        fragment_count: int,
+                        fragment_indices: Optional[Iterable[int]] = None,
+                        order: Optional[Iterable[int]] = None,
+                        duplicate_indices: Iterable[int] = ()) -> Tuple[bool, int]:
+        """Send one logical message as durable fragments with a separate final ACK."""
+        if not message_id:
+            raise ValueError("message_id must not be empty")
+        if fragment_count < 1 or fragment_count > 1024:
+            raise ValueError("fragment_count must be between 1 and 1024")
+        started = self.now_ms
+        sender, receiver = self.nodes[source], self.nodes[target]
+        if message_id in sender.acked:
+            return True, 0
+
+        key = (target, message_id)
+        previous_count = sender.outgoing_fragment_counts.get(key)
+        if previous_count is not None and previous_count != fragment_count:
+            self.events.append({"at": self.now_ms, "event": "fragment.reject_count",
+                                "source": source, "target": target, "id": message_id})
+            return False, 0
+        sender.outgoing_fragment_counts[key] = fragment_count
+        ack_bitmap = sender.fragment_ack_bitmaps.setdefault(key, set())
+        sender.outbox.add(message_id)
+
+        selected = self._select_route(source, target)
+        if selected is None:
+            self.events.append({"at": self.now_ms, "event": "outbox.pending",
+                                "source": source, "target": target, "id": message_id})
+            return False, self.now_ms - started
+
+        receiver_key = (source, message_id)
+        receiver_count = receiver.incoming_fragment_counts.get(receiver_key)
+        if receiver_count is not None and receiver_count != fragment_count:
+            self.events.append({"at": self.now_ms, "event": "fragment.reject_count",
+                                "source": source, "target": target, "id": message_id})
+            return False, self.now_ms - started
+        receiver.incoming_fragment_counts.setdefault(receiver_key, fragment_count)
+        received_parts = receiver.incoming_fragments.setdefault(receiver_key, set())
+
+        indices = list(range(fragment_count)) if fragment_indices is None else list(fragment_indices)
+        if order is not None:
+            indices = list(order)
+        indices.extend(list(duplicate_indices))
+        if any(index < 0 or index >= fragment_count for index in indices):
+            raise ValueError("fragment index outside declared message")
+        dispatched_any = False
+        reverse_reachable = self._can_unicast(
+            target, selected.target_path_id, source, selected.path_id)
+
+        for index in indices:
+            fault_key = (source, target, message_id, index)
+            if fault_key in self.dropped_fragments:
+                self.events.append({"at": self.now_ms, "event": "fragment.dropped",
+                                    "source": source, "target": target,
+                                    "id": message_id, "index": index})
+                continue
+
+            dispatched_any = True
+            self.metrics["fragment_dispatches"] += 1
+            sender.dispatched.add(message_id)
+            if message_id in receiver.durable_messages:
+                receiver.duplicate_deliveries.add(message_id)
+                self.events.append({"at": self.now_ms, "event": "fragment.duplicate_after_complete",
+                                    "source": source, "target": target,
+                                    "id": message_id, "index": index})
+            elif index in received_parts:
+                self.events.append({"at": self.now_ms, "event": "fragment.duplicate",
+                                    "source": source, "target": target,
+                                    "id": message_id, "index": index})
+            else:
+                received_parts.add(index)
+                self.events.append({"at": self.now_ms, "event": "fragment.persisted",
+                                    "source": source, "target": target,
+                                    "id": message_id, "index": index})
+
+            self.metrics["fragment_ack_packets_sent"] += 1
+            if fault_key in self.dropped_fragment_acks or not reverse_reachable:
+                self.metrics["fragment_ack_packets_dropped"] += 1
+                self.events.append({"at": self.now_ms, "event": "fragment.ack.dropped",
+                                    "source": target, "target": source,
+                                    "id": message_id, "index": index})
+            else:
+                ack_bitmap.add(index)
+                self.metrics["fragment_ack_packets_delivered"] += 1
+                self.events.append({"at": self.now_ms, "event": "fragment.ack.received",
+                                    "source": target, "target": source,
+                                    "id": message_id, "index": index})
+
+            if message_id not in receiver.durable_messages and len(received_parts) == fragment_count:
+                receiver.durable_messages.add(message_id)
+                receiver.ack_sent.add(message_id)
+                self.metrics["fragment_reassemblies"] += 1
+                self.events.append({"at": self.now_ms, "event": "message.persisted",
+                                    "source": source, "target": target,
+                                    "id": message_id, "fragments": fragment_count})
+                receiver.incoming_fragments.pop(receiver_key, None)
+                receiver.incoming_fragment_counts.pop(receiver_key, None)
+
+            if message_id in receiver.durable_messages:
+                self.metrics["fragment_final_acks_sent"] += 1
+                final_key = (source, target, message_id)
+                if final_key in self.dropped_fragment_final_acks or not reverse_reachable:
+                    self.metrics["fragment_final_acks_dropped"] += 1
+                    self.events.append({"at": self.now_ms, "event": "fragment.final_ack.dropped",
+                                        "source": target, "target": source, "id": message_id})
+                else:
+                    self.metrics["fragment_final_acks_delivered"] += 1
+                    sender.acked.add(message_id)
+                    sender.outbox.discard(message_id)
+                    self.events.append({"at": self.now_ms, "event": "message.acked",
+                                        "source": target, "target": source, "id": message_id})
+        return dispatched_any, self.now_ms - started
+
+    def recover_fragmented(self, source: str, target: str,
+                           message_id: str) -> int:
+        """Retry only the first missing eight-fragment window, or probe completion."""
+        sender = self.nodes[source]
+        if message_id in sender.acked or message_id not in sender.outbox:
+            return 0
+        key = (target, message_id)
+        fragment_count = sender.outgoing_fragment_counts.get(key)
+        if fragment_count is None:
+            return 0
+        bitmap = sender.fragment_ack_bitmaps.setdefault(key, set())
+        missing = [index for index in range(fragment_count) if index not in bitmap]
+        if missing:
+            first_missing = missing[0]
+            window_start = (first_missing // 8) * 8
+            window_end = min(fragment_count, window_start + 8)
+            indices = [index for index in range(window_start, window_end)
+                       if index not in bitmap]
+        else:
+            indices = [fragment_count - 1]
+            self.metrics["fragment_completion_probes"] += 1
+            self.events.append({"at": self.now_ms, "event": "fragment.completion_probe",
+                                "source": source, "target": target, "id": message_id,
+                                "index": fragment_count - 1})
+
+        self.metrics["outbox_recovery_attempts"] += 1
+        self.metrics["fragment_retransmissions"] += len(indices)
+        self.send_fragmented(source, target, message_id, fragment_count,
+                             fragment_indices=indices)
+        return 1 if message_id in sender.acked else 0
 
     def _deliver_due_acks(self) -> None:
         # Delivery order follows packet due time, not enqueue order. Stable
@@ -434,6 +606,17 @@ class ThreeNodeLanSimulator:
                 assert peer_id in self.nodes
                 assert route.target_path_id in self.nodes[peer_id].paths, (
                     "route survived retirement of its exact target path"
+                )
+            for key, fragment_count in node.outgoing_fragment_counts.items():
+                assert 1 <= fragment_count <= 1024
+                bitmap = node.fragment_ack_bitmaps.get(key, set())
+                assert all(0 <= index < fragment_count for index in bitmap)
+            for key, fragment_count in node.incoming_fragment_counts.items():
+                assert 1 <= fragment_count <= 1024
+                fragments = node.incoming_fragments.get(key, set())
+                assert all(0 <= index < fragment_count for index in fragments)
+                assert len(fragments) < fragment_count, (
+                    "a fully reassembled fragment session must be cleared"
                 )
         for (due_at, ack_source, ack_target, message_id,
              ack_source_path_id, ack_target_path_id) in self.pending_acks:

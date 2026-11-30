@@ -160,3 +160,9 @@
 - 新增拓扑与可靠性场景若发现问题，先区分生产逻辑、模型语义、测试构造和环境故障；不能把模型测试失败直接计入生产缺陷。
 - T7 的资源计数属于模型逻辑操作指标；不将其解释为 Android 设备 CPU、RSS、耗电或真实网络流量。
 - T8 的 ACK 丢失、热点/VPN 方向恢复和主副路由迁移均为确定性模型场景；真实系统行为仍按真机验收计划独立判定。
+
+
+## 9. T9 分片可靠性测试问题登记
+
+- T9 首轮新增模型/生产原语测试的失败，必须分别归类为 MODEL_DEFECT、TEST_DEFECT 或 PRODUCTION_DEFECT；不得把 Python 模型正确性替代 Java 生产原语证据。
+- 生产分片 ACK bitmap 仍需由现有 LanChatStorePersistenceTest 的 SQLite/Robolectric 用例验证；新增 LanP2pFragmentsTest 只验证生产编码/重组原语，不覆盖真实 UDP Listener、Socket 绑定和设备网络。

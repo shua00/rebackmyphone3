@@ -86,6 +86,116 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertEqual(metrics["data_dispatches"], 1)
         sim.assert_invariants()
 
+    def test_fragment_loss_selectively_recovers_only_missing_index_after_node_restarts(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
+        sim.dropped_fragments.add(("a", "b", "long-loss", 3))
+
+        self.assertTrue(sim.send_fragmented("a", "b", "long-loss", 10)[0])
+        self.assertEqual(len(sim.nodes["b"].incoming_fragments[("a", "long-loss")]), 9)
+        self.assertEqual(len(sim.nodes["a"].fragment_ack_bitmaps[("b", "long-loss")]), 9)
+        self.assertIn("long-loss", sim.nodes["a"].outbox)
+        self.assertNotIn("long-loss", sim.nodes["b"].durable_messages)
+
+        # Partial receiver fragments and sender ACK bitmap are durable across runtime restart.
+        sim.restart_node("a")
+        sim.restart_node("b")
+        sim.dropped_fragments.remove(("a", "b", "long-loss", 3))
+        self.assertEqual(sim.recover_fragmented("a", "b", "long-loss"), 1)
+
+        self.assertIn("long-loss", sim.nodes["a"].acked)
+        self.assertNotIn("long-loss", sim.nodes["a"].outbox)
+        self.assertIn("long-loss", sim.nodes["b"].durable_messages)
+        self.assertNotIn(("a", "long-loss"), sim.nodes["b"].incoming_fragments)
+        self.assertEqual(sim.metrics["fragment_retransmissions"], 1)
+        self.assertEqual(sim.metrics["fragment_dispatches"], 10)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "long-loss"]), 1)
+        sim.assert_invariants()
+
+    def test_fragment_ack_loss_and_final_ack_loss_recover_same_message_id(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
+        sim.dropped_fragment_acks.add(("a", "b", "long-ack-loss", 2))
+        sim.dropped_fragment_final_acks.add(("a", "b", "long-ack-loss"))
+
+        self.assertTrue(sim.send_fragmented("a", "b", "long-ack-loss", 10)[0])
+        self.assertIn("long-ack-loss", sim.nodes["b"].durable_messages)
+        self.assertNotIn(2, sim.nodes["a"].fragment_ack_bitmaps[("b", "long-ack-loss")])
+        self.assertIn("long-ack-loss", sim.nodes["a"].outbox)
+
+        sim.dropped_fragment_acks.remove(("a", "b", "long-ack-loss", 2))
+        sim.dropped_fragment_final_acks.remove(("a", "b", "long-ack-loss"))
+        self.assertEqual(sim.recover_fragmented("a", "b", "long-ack-loss"), 1)
+        self.assertIn("long-ack-loss", sim.nodes["a"].acked)
+        self.assertIn("long-ack-loss", sim.nodes["b"].duplicate_deliveries)
+        self.assertEqual(sim.metrics["fragment_retransmissions"], 1)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "long-ack-loss"]), 1)
+        sim.assert_invariants()
+
+    def test_all_fragment_acks_without_final_ack_use_last_fragment_completion_probe(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
+        sim.dropped_fragment_final_acks.add(("a", "b", "long-final-ack"))
+
+        self.assertTrue(sim.send_fragmented("a", "b", "long-final-ack", 4)[0])
+        self.assertEqual(
+            sim.nodes["a"].fragment_ack_bitmaps[("b", "long-final-ack")],
+            {0, 1, 2, 3})
+        self.assertIn("long-final-ack", sim.nodes["a"].outbox)
+        sim.dropped_fragment_final_acks.remove(("a", "b", "long-final-ack"))
+
+        self.assertEqual(sim.recover_fragmented("a", "b", "long-final-ack"), 1)
+        self.assertIn("long-final-ack", sim.nodes["a"].acked)
+        self.assertEqual(sim.metrics["fragment_completion_probes"], 1)
+        self.assertEqual(sim.metrics["fragment_retransmissions"], 1)
+        self.assertEqual(sim.metrics["fragment_dispatches"], 5)
+        self.assertIn("long-final-ack", sim.nodes["b"].duplicate_deliveries)
+        sim.assert_invariants()
+
+    def test_out_of_order_and_duplicate_fragments_reassemble_once(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path("a-wifi", "10.0.0.1",
+                                  "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path("b-wifi", "10.0.0.2",
+                                  "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
+
+        order = [9, 2, 0, 1, 4, 3, 5, 6, 7, 8]
+        self.assertTrue(sim.send_fragmented(
+            "a", "b", "long-reordered", 10,
+            order=order, duplicate_indices=[2, 8])[0])
+        self.assertIn("long-reordered", sim.nodes["a"].acked)
+        self.assertIn("long-reordered", sim.nodes["b"].durable_messages)
+        self.assertIn("long-reordered", sim.nodes["b"].duplicate_deliveries)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "message.persisted"
+                 and event["id"] == "long-reordered"]), 1)
+        self.assertEqual(sim.metrics["fragment_dispatches"], 12)
+        sim.assert_invariants()
+
     def test_first_message_discovers_and_second_reuses_verified_route(self):
         sim = reference_three_phone_topology()
         ok1, first_ms = sim.send("note8", "zte", "m-1")

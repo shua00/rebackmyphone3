@@ -2050,3 +2050,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 每个场景均检查 Outbox、发送端 ACK、接收端持久化/重复投递账本及最终不变量；不以“send 返回成功”单独作为送达证据。
 - 三节点专项测试预计由 45 项增至 48 项。此批不修改 Android 生产代码，先完成拓扑/可靠性组合仿真，再按结果决定是否需要生产适配器专项测试。
 - 同步将缺陷台账文件名从 T1-T5 专项名整理为 LAN_P2P_SIMULATION_DEFECT_LEDGER.md，内容继续保留历史缺陷证据并纳入 T6/T7；项目文档索引同步更新。
+
+
+## 2026-11-30：T9 长文本分片可靠性模型与生产原语直接测试（待 CI）
+
+- 只读审查发现三节点模型此前只将一条逻辑消息视为一个原子数据包，没有表示 300-byte UTF-8 分片、每目标 ACK bitmap、8 片窗口选择性补发和最终消息 ACK 的分层语义。
+- 新增模型持久状态：发送端每目标 outgoing fragment count/ACK bitmap；接收端每 sender+message 的部分片段集合/fragment count；Node runtime 重建时由独立 persistence 恢复。
+- 新增故障注入：指定数据片段丢失、指定 fragment ACK 丢失、最终消息 ACK 丢失；新增乱序/重复片段输入。
+- 新增四项分片网络场景：缺片后双端重建并只补缺片；fragment ACK+final ACK 丢失；全部 fragment ACK 到达但 final ACK 丢失时最后一片 completion probe；乱序/重复片段只重组持久化一次。
+- 新增 Android 生产原语测试 LanP2pFragmentsTest，覆盖 UTF-8/乱序、300/301 byte、256 KiB、缺片/重复/元数据错配、Base64/SHA/Unicode fail-closed。
+- T9 只修改仿真器、测试和文档，不修改 Android 生产逻辑；等待 Python Linux/Windows 与 Android testDebugUnitTest/Build CI 后再验收。
