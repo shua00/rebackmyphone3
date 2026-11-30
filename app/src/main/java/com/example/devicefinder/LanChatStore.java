@@ -1589,6 +1589,36 @@ public final class LanChatStore extends SQLiteOpenHelper {
         }
     }
 
+    /** Fail closed if the durable target row is absent or unreadable. */
+    public boolean isTargetAcked(String messageId, String peerId) {
+        if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()) return true;
+        Cursor c = null;
+        try {
+            c = getReadableDatabase().rawQuery("SELECT status FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
+                    new String[]{messageId, peerId});
+            return !c.moveToFirst() || "acked".equals(c.getString(0));
+        } catch (Exception failure) { return true; }
+        finally { if (c != null) c.close(); }
+    }
+
+    /** Fail closed on a missing or malformed bitmap; completion probes bypass this check. */
+    public boolean isTargetFragmentAcked(String messageId, String peerId, int fragmentIndex) {
+        if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()
+                || fragmentIndex < 0 || fragmentIndex >= 1024) return true;
+        Cursor c = null;
+        try {
+            c = getReadableDatabase().rawQuery(
+                    "SELECT status,fragment_count,fragment_ack_bitmap FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
+                    new String[]{messageId, peerId});
+            if (!c.moveToFirst() || "acked".equals(c.getString(0))) return true;
+            int count = c.getInt(1);
+            String bitmap = c.getString(2);
+            if (count < 1 || count > 1024 || fragmentIndex >= count || bitmap == null || bitmap.length() != count) return true;
+            return bitmap.charAt(fragmentIndex) == '1';
+        } catch (Exception failure) { return true; }
+        finally { if (c != null) c.close(); }
+    }
+
     private static String repeatZeroes(int count) {
         char[] values = new char[count];
         java.util.Arrays.fill(values, '0');
