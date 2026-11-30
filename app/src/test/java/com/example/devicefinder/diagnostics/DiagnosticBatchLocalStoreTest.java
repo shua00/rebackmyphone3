@@ -116,7 +116,7 @@ public class DiagnosticBatchLocalStoreTest {
     @Test public void retentionUsesInjectedClockAndStrictlyKeepsExactCutoff() {
         store.close();
         final long retention = DiagnosticBatchLocalStore.RETENTION_MS;
-        final long now = retention * 2 + 5000L;
+        final long now = retention + 5000L;
         store = new DiagnosticBatchLocalStore(context, new DiagnosticBatchLocalStore.TimeSource() {
             @Override public long now() { return now; }
         });

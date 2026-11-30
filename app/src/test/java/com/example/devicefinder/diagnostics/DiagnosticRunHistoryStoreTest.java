@@ -76,7 +76,7 @@ public class DiagnosticRunHistoryStoreTest {
     @Test public void retentionUsesInjectedClockAndKeepsExactCutoff() {
         store.close();
         final long retention = DiagnosticRunHistoryStore.RETENTION_MS;
-        final long now = retention * 2 + 5000L;
+        final long now = retention + 5000L;
         store = new DiagnosticRunHistoryStore(context, new DiagnosticRunHistoryStore.TimeSource() {
             @Override public long now() { return now; }
         });
