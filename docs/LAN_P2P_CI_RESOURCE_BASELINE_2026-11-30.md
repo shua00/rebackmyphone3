@@ -1,0 +1,65 @@
+# LAN P2P 2026-11-30 首批 CI 耗时与资源观测基线
+
+> 建立日期：2026-11-30  
+> 分支：`feature/lan-p2p-v2-only`  
+> 性质：首批历史 CI 观测样本，不是严格性能基准或仿真器单体性能报告。样本工作负载并不完全相同，不能据此推导优化幅度。
+
+## 1. 数据来源与采集口径
+
+数据来自 GitHub Actions Workflow Run 元数据、Job 摘要和 Artifact 元数据。墙钟耗时按 `updated_at - run_started_at` 计算；由于本批 Run 的 `created_at` 与 `run_started_at` 在 API 返回精度下相同，只能记录“未观察到可分辨的排队时间”，不能断言实际排队绝对为零。
+
+GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结论，但本次可用结果没有提供各 Job 的开始/结束时间、Runner 型号或硬件规格。因此不拆算单 Job 时长，不推算 CPU/内存资源。
+
+## 2. 已观测 Run
+
+| Run ID | Commit SHA | 工作负载说明 | Run 墙钟耗时 | 结论 | Artifact |
+|---|---|---|---:|---|---:|
+| [46348339155](https://github.com/shua00/rebackmyphone3/actions/runs/46348339155) | `40dc350d5656e8eea1ca49ef420aac2fe8d82cf2` | T5 交叉补测修正后完整 CI；Python 572 tests、Windows Socket Binding、Android 单测/构建、变体标记和上传 | 2分18秒 | success | 792,156 bytes |
+| [46348911113](https://github.com/shua00/rebackmyphone3/actions/runs/46348911113) | `de0aaa1f0501cba3cf2a31b1de8e57f14a1aff58` | T1—T5 自动化阶段总结对应完整 CI；Python 572 tests 及 Android/Windows 验证 | 2分14秒 | success | 792,460 bytes |
+| [46357163351](https://github.com/shua00/rebackmyphone3/actions/runs/46357163351) | `ceaae8745cb6ad96026494cb25db64e2d4b98e0a` | 项目文档总索引提交对应 CI；完整工作流成功并上传 APK Artifact | 2分47秒 | success | 792,332 bytes |
+
+### 观测汇总
+
+- 样本数：3 个成功 Run。
+- Run 墙钟耗时：134—167 秒；样本中位数为 138 秒。
+- 三个 Artifact 均为 `app-diagnostic-and-slim-apks`，大小约 0.756 MiB（以字节数为准）。
+- 三个 Run 均包含四个主要 Job：`detect-android-changes`、`validate-windows-socket-binding`、`validate-python`、`build`；每个样本四个 Job 均成功。
+- 以上是完整 CI 工作流墙钟时间，不等于 Python 仿真执行时间、Gradle/Robolectric 执行时间，也不能把并行 Job 时间相加。
+
+## 3. 资源指标可得性
+
+| 指标 | 当前值/状态 | 说明 |
+|---|---|---|
+| Run 总墙钟时间 | 可得 | 由 Run 时间戳计算 |
+| 排队时间 | 不可精确测量 | API 返回时间精度不足；创建与开始时间相同不代表严格零排队 |
+| Job 独立墙钟时间 | 不可得 | 当前 Job 摘要未提供 start/completion 时间 |
+| Runner 型号/CPU/vCPU | 不可得 | 当前可用 Job 摘要未暴露硬件规格 |
+| 内存总量/峰值 RSS | 不可得 | 未采集 Runner 进程资源遥测 |
+| CPU 利用率/累计 CPU 时间 | 不可得 | 未采集 |
+| 磁盘读写量 | 不可得 | 未采集 |
+| Artifact 大小 | 可得 | GitHub Artifact 元数据提供字节数 |
+| 网络流量 | 不可得 | 未采集 |
+| Python 仿真单独耗时 | 不可得 | 现有 Run 元数据没有分阶段计时 |
+| Gradle/Robolectric 单独耗时 | 不可得 | 当前 Job 摘要未提供阶段耗时 |
+
+## 4. 当前能得出的结论
+
+1. 在这三个历史样本中，完整 CI 工作流成功运行时间约为 2分14秒至2分47秒。
+2. 样本间工作负载并不完全一致；尤其文档更新 Run 与 T1—T5 阶段验收 Run 不能作为同一测试集合的严格性能对比。
+3. Artifact 大小在三个样本中接近，但这只反映上传制品体积，不代表内存、CPU 或测试执行成本。
+4. 当前没有足够证据给出仿真器自身耗时、CPU/内存峰值、每分钟测试数或 CI 排队成本；这些字段必须保持“不可得”。
+
+## 5. 下一轮采集改进
+
+- 在 Python 仿真入口用单调时钟记录模型自检、场景执行、报告生成的分阶段耗时，并随测试报告输出。
+- 在 CI 中为关键步骤输出明确开始/结束时间；如需 Runner CPU/内存峰值，应显式加入资源采样步骤，记录采样间隔和测量工具。
+- 分开记录 Python 仿真、Windows Socket Binding、Android Gradle/Robolectric、APK 打包和 Artifact 上传耗时。
+- 固定相同 commit、测试集合、依赖和环境，重复运行至少数次后再计算中位数与波动。
+- 当前 Run `46357987697` 与 `46357999014` 在本基线建立时仍处于进行中，不纳入成功样本；待最终完成后再补录状态和耗时。
+
+## 6. 证据边界
+
+- 本文件只记录可由 GitHub Actions 元数据核实的事实。
+- 本文件不是对本地 Windows/Linux、Docker、独立云主机性能的推断。
+- 不以 CI 总耗时代表手机网络性能或真机用户体验。
+- 不以历史 572 项 Python 测试通过数推断生产缺陷数。
