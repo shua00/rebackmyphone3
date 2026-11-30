@@ -615,4 +615,102 @@ public class LanChatListenerRuntimeTest {
         }
     }
 
+
+    @Test public void primaryToSecondaryHandoffReleasesSamePathOwnerBeforeReplacement() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("primary-secondary-handoff");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        String fingerprint = "same-primary-secondary-path";
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanPathResourceOwner primaryOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance primary = new LanChatListenerInstance(
+                fingerprint, version, primaryOwner);
+        DatagramSocket primarySocket = socket(), secondarySocket = socket();
+        try {
+            assertTrue(runtime.installInstance(primary));
+            assertTrue(primary.attachSocket(primarySocket));
+            LanChatListenerRuntime.Lease primaryLease =
+                    runtime.register(fingerprint, primarySocket, version, primaryOwner);
+
+            // A former primary is retained until its socket has closed and its exact
+            // reservation is removed; only then may the same path become secondary.
+            primary.requestStop();
+            assertTrue(runtime.remove(primaryLease));
+            primarySocket.close();
+            assertTrue(runtime.removeInstance(primary));
+
+            LanPathResourceOwner secondaryOwner = new LanPathResourceOwner(version, lifecycle);
+            LanChatListenerInstance secondary = new LanChatListenerInstance(
+                    fingerprint, version, secondaryOwner);
+            assertTrue(runtime.installInstance(secondary));
+            assertTrue(secondary.attachSocket(secondarySocket));
+            LanChatListenerRuntime.Lease secondaryLease =
+                    runtime.register(fingerprint, secondarySocket, version, secondaryOwner);
+
+            // Delayed primary finally is identity-scoped and cannot retire the new secondary.
+            assertFalse(runtime.remove(primaryLease));
+            assertFalse(runtime.removeInstance(primary));
+            assertTrue(runtime.isCurrent(secondaryLease));
+            assertSame(secondary, runtime.getInstance(fingerprint));
+            assertSame(secondaryLease, runtime.get(fingerprint));
+            assertEquals(1, runtime.listenerCount());
+            assertEquals(1, runtime.instanceCount());
+        } finally {
+            primarySocket.close();
+            secondarySocket.close();
+        }
+    }
+
+    @Test public void secondaryToPrimaryHandoffRejectsDelayedSecondaryFinally() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("secondary-primary-handoff");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        String fingerprint = "same-secondary-primary-path";
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanPathResourceOwner secondaryOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance secondary = new LanChatListenerInstance(
+                fingerprint, version, secondaryOwner);
+        DatagramSocket secondarySocket = socket(), primarySocket = socket();
+        try {
+            assertTrue(runtime.installInstance(secondary));
+            assertTrue(secondary.attachSocket(secondarySocket));
+            LanChatListenerRuntime.Lease secondaryLease =
+                    runtime.register(fingerprint, secondarySocket, version, secondaryOwner);
+
+            // Promotion is serialized behind secondary revoke and physical socket close.
+            secondary.requestStop();
+            assertTrue(runtime.remove(secondaryLease));
+            secondarySocket.close();
+            assertTrue(runtime.removeInstance(secondary));
+
+            LanPathResourceOwner primaryOwner = new LanPathResourceOwner(version, lifecycle);
+            LanChatListenerInstance primary = new LanChatListenerInstance(
+                    fingerprint, version, primaryOwner);
+            assertTrue(runtime.installInstance(primary));
+            assertTrue(primary.attachSocket(primarySocket));
+            LanChatListenerRuntime.Lease primaryLease =
+                    runtime.register(fingerprint, primarySocket, version, primaryOwner);
+
+            // The old secondary worker's delayed finally must not remove the promoted primary.
+            assertFalse(runtime.remove(secondaryLease));
+            assertFalse(runtime.removeInstance(secondary));
+            assertTrue(runtime.isCurrent(primaryLease));
+            assertSame(primary, runtime.getInstance(fingerprint));
+            assertSame(primaryLease, runtime.get(fingerprint));
+            assertEquals(1, runtime.listenerCount());
+            assertEquals(1, runtime.instanceCount());
+        } finally {
+            secondarySocket.close();
+            primarySocket.close();
+        }
+    }
+
 }
