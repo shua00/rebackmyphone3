@@ -1824,3 +1824,17 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 该场景是生产控制流的确定性生命周期抽象，不是 JVM/Robolectric 真线程复现，不足以单独登记生产缺陷。建议后续以屏障测试验证调用返回与 worker 退出的真实先后关系，并在 finally 中确保释放阻塞线程。
 - 模型、fixture、测试和专题记录已提交；当前等待对应 Push/PR CI 最终结果，暂不宣称 C04 通过。
 - 后续补充了 `DiagnosticExecutorTest.timeoutReturnsBeforeProbeWorkerThatIgnoresInterruptExits()` Java 单元测试：使用 CountDownLatch 验证 TIMEOUT 返回时 worker 仍存活，并在 finally 释放/等待 worker 退出。该测试对应 Push Run `46367118728` 与 PR Run `46367123753`，Android Build 尚在执行，待最终结果补记。未修改 Android 生产代码、CI workflow 或旧版 `pull_logs_multi()`；未恢复远程诊断开发；真机验收继续暂停。
+
+### RDS-C04 CI 最终验收补记
+
+- Java 屏障测试提交 `88c863df686bfd528cfcc79bec0d0025f699b19e` 的 Push Run `46367118728` 与 PR Run `46367123753` 均 `completed/success`；文档提交 `3937bedea8617fdd58e21de9f95a7a684b50ed33` 的 PR Run `46367312785` 也成功。
+- C04 已具备 Python 模型、Linux/Windows 专项、Java/Robolectric worker 生命周期屏障测试及 Android Build 的 CI 成功证据；不等于真机或长期负载验收。
+
+## 2026-11-30：Rescue2 RDS-C03 跨实例 Store 读改写风险模型
+
+- 重新审查 `DiagnosticTaskReplayStore` 与 `DiagnosticTaskConsentStore`：方法级 `synchronized` 只锁各自实例；不同实例共享同名 SharedPreferences，但 `getAll/getString`、检查与 `Editor.commit()` 不构成跨实例原子事务。
+- 新增参考模型事件 `REPLAY_INSTANCE_READ/COMMIT`、`CONSENT_INSTANCE_READ/COMMIT`，显式表达两个 Store 实例都读取旧快照、再分别提交的 stale-read interleaving。
+- 新增 fixture `RDS-C03-two-store-instances-stale-read-then-commit`：Replay 两实例均可根据各自旧快照返回 ACCEPTED；Consent 两实例也均可返回 ACCEPTED，最终共享存储仍只有一个同键 task row。模型明确标记为 model-only，不表示真实线程竞态已复现。
+- 新增 Python 专项测试断言上述双实例交错结果。尚未加入 Android/Robolectric 多线程压力测试；真实 SharedPreferences 运行时发生概率与具体后果仍待验证。
+- 后续验证建议：先确定项目是否支持单进程多 Store 实例；如支持，评估共享协调锁或 SQLite 原子约束。若只支持单实例，需明确并强制实例生命周期约束。当前不擅自修改生产代码或将推荐目标写成已批准决策。
+- 本轮只修改独立参考模型、JSONL fixture、Python 测试与工程文档；未修改 Android 生产代码、Android Store 测试、CI workflow 或旧版 `pull_logs_multi()`；远程诊断仍封存；真机验收继续暂停。
