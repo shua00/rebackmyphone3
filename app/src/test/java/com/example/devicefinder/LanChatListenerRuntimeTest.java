@@ -520,4 +520,63 @@ public class LanChatListenerRuntimeTest {
         } finally { unicast.close(); broadcast.close(); }
     }
 
+    @Test public void retiredDualRoleWorkersCannotRemoveRecoveredPathLeasesOrInstances() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        String path = "dual-role-retire-recover";
+        DatagramSocket oldUnicastSocket = socket(), oldIngressSocket = socket();
+        DatagramSocket newUnicastSocket = socket(), newIngressSocket = socket();
+        try {
+            LanChatListenerRuntime.Lease oldUnicast = runtime.register(path,
+                    LanChatListenerKey.Role.UNICAST, oldUnicastSocket, 10L);
+            LanChatListenerRuntime.Lease oldIngress = runtime.register(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldIngressSocket, 11L);
+            LanChatListenerInstance oldUnicastInstance = new LanChatListenerInstance(path,
+                    LanChatListenerKey.Role.UNICAST, new LanPathVersion("dual-role-epoch",
+                            new LanPathIdentity("wlan0", "192.0.2.10/24"), 10L), 10L, null);
+            LanChatListenerInstance oldIngressInstance = new LanChatListenerInstance(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldUnicastInstance.pathVersion,
+                    11L, null);
+            assertTrue(runtime.installInstance(oldUnicastInstance));
+            assertTrue(runtime.installInstance(oldIngressInstance));
+
+            // Simulate the service's revoke-before-close ordering for both old workers.
+            oldUnicastInstance.requestStop();
+            oldIngressInstance.requestStop();
+            assertEquals(4, runtime.removePath(path));
+
+            LanChatListenerRuntime.Lease newUnicast = runtime.register(path,
+                    LanChatListenerKey.Role.UNICAST, newUnicastSocket, 20L);
+            LanChatListenerRuntime.Lease newIngress = runtime.register(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, newIngressSocket, 21L);
+            LanChatListenerInstance newUnicastInstance = new LanChatListenerInstance(path,
+                    LanChatListenerKey.Role.UNICAST, oldUnicastInstance.pathVersion, 20L, null);
+            LanChatListenerInstance newIngressInstance = new LanChatListenerInstance(path,
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldUnicastInstance.pathVersion,
+                    21L, null);
+            assertTrue(runtime.installInstance(newUnicastInstance));
+            assertTrue(runtime.installInstance(newIngressInstance));
+
+            // Delayed finally blocks from both retired workers are compare-and-remove only.
+            assertFalse(runtime.remove(oldUnicast));
+            assertFalse(runtime.remove(oldIngress));
+            assertFalse(runtime.removeInstance(oldUnicastInstance));
+            assertFalse(runtime.removeInstance(oldIngressInstance));
+
+            assertTrue(runtime.isCurrent(newUnicast));
+            assertTrue(runtime.isCurrent(newIngress));
+            assertSame(newUnicastInstance, runtime.getInstance(path));
+            assertSame(newIngressInstance,
+                    runtime.getInstance(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
+            assertEquals(2, runtime.listenerCount());
+            assertEquals(2, runtime.unicastListenerCount() + 1);
+            assertEquals(2, runtime.instanceCount());
+        } finally {
+            oldUnicastSocket.close();
+            oldIngressSocket.close();
+            newUnicastSocket.close();
+            newIngressSocket.close();
+        }
+    }
+
 }
