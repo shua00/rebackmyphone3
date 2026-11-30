@@ -1285,3 +1285,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - T3 测试提交：`8e5fccd14ab2a7bcba96f4845ffc7b6a44c6e3b3`；仿真说明文档提交：`5bb545c89534c4fd37249cb62ab18b347358023d`。
 - 当前状态：等待本进度文档提交后的最新 HEAD 完整 CI。T3 本批只增加仿真测试和文档，不修改 Android 生产逻辑。
 - 模型边界：不代表真实 Android Network/socket 绑定、Wi-Fi STA/AP 并发、系统路由优先级或漫游切换已通过真机验证。
+
+
+## 2026-11-30：T3 STA/AP 路径隔离补测
+
+- 在双广播域双路径方向性 ACL 测试之后，新增 `test_sta_and_ap_paths_are_isolated_and_independently_recoverable`。
+- ZTE 同时具有 router2 STA 与自身热点 AP 路径；Note8 仅处于 router2 广播域，R4X 仅处于 ZTE 热点广播域。分别验证两端到 ZTE 使用不同目标 path identity。
+- 退休 ZTE AP 路径只影响 R4X 的 AP 路由，Note8→ZTE 的 STA 路由继续工作；重新挂载原 AP identity 后，R4X 可独立重新发现并恢复。
+- 测试提交：`dcdd725385e8532855ab0d74c9226a003f6a9914`；仿真说明文档提交：`8611abb925359b79caa7dd76b10e06ae6982a330`。
+- 当前状态：等待后续最新 HEAD 完整 CI；本批仅新增 Python 场景测试和文档，不修改 Android 生产逻辑。
+- 模型边界：不代表 Android 多 Network socket 绑定、热点客户端隔离或 STA/AP 并发真机行为已经验证。
