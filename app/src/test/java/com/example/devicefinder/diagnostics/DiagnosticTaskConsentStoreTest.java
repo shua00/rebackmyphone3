@@ -77,12 +77,12 @@ public class DiagnosticTaskConsentStoreTest {
         signer.initSign(pair.getPrivate());
         signer.update(domain);
         signer.update(envelope.toJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        return DiagnosticTaskVerifier.verifyAndConsume(envelope.toJson(), signer.sign(),
-                "phone-a", now, trust, new DiagnosticTaskReplayStore(context));
+        return DiagnosticTaskVerifier.verifyAndRegisterPending(envelope.toJson(), signer.sign(),
+                "phone-a", now, trust, new DiagnosticTaskIntakeStore(context));
     }
 
     private DiagnosticTaskVerifier.Result verified(DiagnosticTaskEnvelope envelope, long now) {
-        // Build a test-only authenticated result through the real verifier/replay guard.
+        // Build a test-only authenticated result through the real atomic intake verifier.
         try {
             android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
             com.example.devicefinder.Rescue2AdminTrustStore trust =
@@ -100,17 +100,17 @@ public class DiagnosticTaskConsentStoreTest {
             signer.update(domain);
             signer.update(signed.toJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             byte[] signature = signer.sign();
-            return DiagnosticTaskVerifier.verifyAndConsume(signed.toJson(), signature,
-                    "phone-a", now, trust, new DiagnosticTaskReplayStore(context));
+            return DiagnosticTaskVerifier.verifyAndRegisterPending(signed.toJson(), signature,
+                    "phone-a", now, trust, new DiagnosticTaskIntakeStore(context));
         } catch (Exception failure) { throw new AssertionError(failure); }
     }
 
 
-    @Test public void replayIsConsumedWhenConsentRegistrationFailsAtCapacity() throws Exception {
+    @Test public void atomicIntakeRejectsAtCapacityWithoutConsumingReplay() throws Exception {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        context.deleteDatabase("diagnostic_task_intake.db");
         String prefsName = "rescue2_diagnostic_task_consent_v1";
-        android.content.SharedPreferences prefs = context.getSharedPreferences(
-                prefsName, Context.MODE_PRIVATE);
+        android.content.SharedPreferences prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE);
         prefs.edit().clear().commit();
 
         com.example.devicefinder.Rescue2AdminTrustStore trust =
@@ -128,22 +128,30 @@ public class DiagnosticTaskConsentStoreTest {
         DiagnosticTaskEnvelope incoming = new DiagnosticTaskEnvelope("capacity-window",
                 fingerprint, Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
                 1800000000000L, expiry, repeat('E', 22));
-        DiagnosticTaskVerifier.Result verified = verifyWith(incoming, pair, trust, context, now);
-        assertTrue("signature verification and replay consumption should succeed",
-                verified.accepted && verified.replayProtected);
+        byte[] domain = "rebackmyphone3/rescue2-admin-task/v1\0".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.security.Signature signer = java.security.Signature.getInstance("SHA256withECDSA");
+        signer.initSign(pair.getPrivate());
+        signer.update(domain);
+        signer.update(incoming.toJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] signature = signer.sign();
 
-        DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
-        assertFalse("the full active-consent table must reject registration",
-                consent.registerPending(verified, now));
-        assertNull("failed registration must leave no pending task",
-                consent.getState(fingerprint, incoming.taskId, now));
+        DiagnosticTaskIntakeStore intake = new DiagnosticTaskIntakeStore(context);
+        DiagnosticTaskVerifier.Result rejected = DiagnosticTaskVerifier.verifyAndRegisterPending(
+                incoming.toJson(), signature, "phone-a", now, trust, intake);
+        assertFalse("capacity failure must reject the entire intake", rejected.accepted);
+        assertEquals("REPLAYED_CAPACITY_OR_UNAVAILABLE", rejected.errorCode);
+        assertNull(intake.getState(fingerprint, incoming.taskId, now));
 
-        DiagnosticTaskVerifier.Result retry = verifyWith(incoming, pair, trust, context, now + 1);
-        assertFalse("retry is rejected because replay was already consumed", retry.accepted);
-        assertEquals("REPLAYED_OR_UNAVAILABLE", retry.errorCode);
-        assertNull("retry still cannot recover the missing consent record",
-                consent.getState(fingerprint, incoming.taskId, now + 1));
+        // Since neither replay identity nor consent was committed, freeing capacity permits retry.
+        intake.close();
+        context.deleteDatabase("diagnostic_task_intake.db");
         prefs.edit().clear().commit();
+        DiagnosticTaskVerifier.Result retry = DiagnosticTaskVerifier.verifyAndRegisterPending(
+                incoming.toJson(), signature, "phone-a", now + 1, trust,
+                new DiagnosticTaskIntakeStore(context));
+        assertTrue("retry after capacity is freed must succeed", retry.accepted);
+        assertEquals(DiagnosticTaskConsentStore.State.PENDING,
+                new DiagnosticTaskConsentStore(context).getState(fingerprint, incoming.taskId, now + 1));
     }
 
     private static String repeat(char c, int count) {
@@ -151,44 +159,44 @@ public class DiagnosticTaskConsentStoreTest {
         Arrays.fill(value, c);
         return new String(value);
     }
-    @Test public void concurrentStoreInstancesOnlyOneRegistersSamePendingTask() throws Exception {
+    @Test public void concurrentSqliteFacadeInstancesOnlyOneApprovesPendingTask() throws Exception {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
-        android.content.SharedPreferences backing = context.getSharedPreferences(
-                "rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE);
-        backing.edit().clear().commit();
+        context.deleteDatabase("diagnostic_task_intake.db");
         DiagnosticTaskVerifier.Result verified = verified(
                 task("cross-instance-register", repeat('F', 22)), 1800000000100L);
-        BarrierSharedPreferences barrier = new BarrierSharedPreferences(backing);
-        DiagnosticTaskConsentStore first = new DiagnosticTaskConsentStore(barrier);
-        DiagnosticTaskConsentStore second = new DiagnosticTaskConsentStore(barrier);
+        assertTrue(verified.accepted);
+        DiagnosticTaskConsentStore first = new DiagnosticTaskConsentStore(context);
+        DiagnosticTaskConsentStore second = new DiagnosticTaskConsentStore(context);
         java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(2);
         java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
             java.util.concurrent.Future<Boolean> a = pool.submit(() -> {
-                ready.countDown(); start.await(); return first.registerPending(verified, 1800000000100L);
+                ready.countDown(); start.await(); return first.approve(
+                        verified.envelope.adminKeyFingerprint, verified.envelope.taskId, 1800000000100L);
             });
             java.util.concurrent.Future<Boolean> b = pool.submit(() -> {
-                ready.countDown(); start.await(); return second.registerPending(verified, 1800000000100L);
+                ready.countDown(); start.await(); return second.approve(
+                        verified.envelope.adminKeyFingerprint, verified.envelope.taskId, 1800000000100L);
             });
             assertTrue(ready.await(3, java.util.concurrent.TimeUnit.SECONDS));
             start.countDown();
-            boolean registeredA = a.get(3, java.util.concurrent.TimeUnit.SECONDS);
-            boolean registeredB = b.get(3, java.util.concurrent.TimeUnit.SECONDS);
-            assertTrue("exactly one Store instance may register a taskId", registeredA != registeredB);
-            assertEquals(DiagnosticTaskConsentStore.State.PENDING,
+            boolean approvedA = a.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            boolean approvedB = b.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue("exactly one SQLite transition may approve a pending task", approvedA != approvedB);
+            assertEquals(DiagnosticTaskConsentStore.State.APPROVED,
                     first.getState(verified.envelope.adminKeyFingerprint,
                             verified.envelope.taskId, 1800000000100L));
         } finally {
-            start.countDown(); pool.shutdownNow(); backing.edit().clear().commit();
+            start.countDown(); pool.shutdownNow();
         }
     }
 
 
-    @Test public void registrationRejectsAtActiveAndRetainedCapacityLimits() throws Exception {
+    @Test public void atomicIntakeRejectsWhenActiveConsentCapacityIsFull() throws Exception {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
-        String prefsName = "rescue2_diagnostic_task_consent_v1";
-        android.content.SharedPreferences prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE);
+        android.content.SharedPreferences prefs = context.getSharedPreferences(
+                "rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE);
         prefs.edit().clear().commit();
         com.example.devicefinder.Rescue2AdminTrustStore trust =
                 new com.example.devicefinder.Rescue2AdminTrustStore(context);
@@ -201,25 +209,37 @@ public class DiagnosticTaskConsentStoreTest {
         for (int i = 0; i < 64; i++)
             editor.putString("task." + fingerprint + ".active-" + i, "PENDING:" + expiry);
         assertTrue(editor.commit());
-        DiagnosticTaskEnvelope activeOverflow = new DiagnosticTaskEnvelope("active-overflow",
+        DiagnosticTaskEnvelope incoming = new DiagnosticTaskEnvelope("active-overflow",
                 fingerprint, Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
                 1800000000000L, expiry, repeat('C', 22));
-        DiagnosticTaskVerifier.Result activeVerified = verifyWith(activeOverflow, pair, trust, context, now);
-        assertFalse("the 65th active task must be rejected",
-                new DiagnosticTaskConsentStore(context).registerPending(activeVerified, now));
+        DiagnosticTaskVerifier.Result result = verifyWith(incoming, pair, trust, context, now);
+        assertFalse("the 65th active task must be rejected atomically", result.accepted);
+        assertNull(new DiagnosticTaskConsentStore(context).getState(fingerprint, incoming.taskId, now));
         assertEquals(64, prefs.getAll().size());
+    }
+
+    @Test public void atomicIntakeRejectsWhenRetainedConsentCapacityIsFull() throws Exception {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences prefs = context.getSharedPreferences(
+                "rescue2_diagnostic_task_consent_v1", Context.MODE_PRIVATE);
         prefs.edit().clear().commit();
-        editor = prefs.edit();
+        com.example.devicefinder.Rescue2AdminTrustStore trust =
+                new com.example.devicefinder.Rescue2AdminTrustStore(context);
+        java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("EC");
+        generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        java.security.KeyPair pair = generator.generateKeyPair();
+        String fingerprint = trust.trustP256PublicKey(pair.getPublic().getEncoded());
+        long now = 1800000000100L, expiry = 1800000600000L;
+        android.content.SharedPreferences.Editor editor = prefs.edit();
         for (int i = 0; i < 256; i++)
             editor.putString("task." + fingerprint + ".retained-" + i, "REJECTED:" + expiry);
         assertTrue(editor.commit());
-        DiagnosticTaskEnvelope retainedOverflow = new DiagnosticTaskEnvelope("retained-overflow",
+        DiagnosticTaskEnvelope incoming = new DiagnosticTaskEnvelope("retained-overflow",
                 fingerprint, Arrays.asList("phone-a"), Arrays.asList("android.runtime"),
                 1800000000000L, expiry, repeat('D', 22));
-        DiagnosticTaskVerifier.Result retainedVerified = verifyWith(retainedOverflow, pair, trust, context, now);
-        assertFalse("the 257th retained task must be rejected, not evict terminal history",
-                new DiagnosticTaskConsentStore(context).registerPending(retainedVerified, now));
+        DiagnosticTaskVerifier.Result result = verifyWith(incoming, pair, trust, context, now);
+        assertFalse("the 257th retained task must be rejected atomically", result.accepted);
+        assertNull(new DiagnosticTaskConsentStore(context).getState(fingerprint, incoming.taskId, now));
         assertEquals(256, prefs.getAll().size());
-        prefs.edit().clear().commit();
     }
 }

@@ -1,6 +1,6 @@
 # Rescue2 RDS-C02：SQLite 原子任务接收设计
 
-状态：实施中；SQLite Intake Store、事务故障注入和 Verifier 原子入口已落地，正式 ConsentStore/Adapter 调用链迁移仍未完成  
+状态：实施中；ConsentStore 已迁移为 SQLite 状态门面，Adapter 状态操作委托 SQLite，测试接收入口已切换原子 Verifier；待 CI 验证及正式调用点审计  
 日期：2026-11-30  
 适用基线：`cec5fe301bd041c88f050d1af247809657660850`  
 关联文档：[RDS-0 开放决策](RESCUE2_RDS0_OPEN_DECISIONS.md)、[RDS-1 仿真契约](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)、[RDS-1 参考模型](RESCUE2_RDS1_REFERENCE_MODEL.md)
@@ -127,8 +127,11 @@ B. 将 Verifier 的正式接收入口与 ConsentStore 状态读写切换到新�
 当前实施快照（2026-11-30）：
 - 已新增 SQLite Intake Store：Replay task/nonce 与初始 PENDING 在单事务提交；含三处故障注入点、容量限制和 SharedPreferences 迁移。
 - 已新增 `verifyAndRegisterPending()`，并有签名任务原子接收/重放拒绝测试。
-- 尚未完成：`DiagnosticTaskConsentStore` 尚未改为 SQLite 状态门面；旧 `verifyAndConsume()` + `registerPending()` 仍出现在旧测试/兼容路径；Adapter 尚未整体迁移到 SQLite facade。
-- Adapter 当前增加了 Claim 后、Probe 前的二次管理员信任检查，但需要增加撤销时序测试。
+- 已完成本批代码迁移：`DiagnosticTaskConsentStore` 现在是 `DiagnosticTaskIntakeStore` 的 SQLite 状态门面；approve/reject/cancel/claim/markCompleted/markFailed/isApproved/getState/pendingTaskIds 均委托 SQLite 条件更新/查询。
+- `registerPending()` 已降为 `@Deprecated` 只读兼容检查：仅当原子 Intake 已创建 PENDING 时返回 true，不再创建或写入状态；不得作为正式接收入口。
+- `DiagnosticTaskRunAdapter` 的生产路径继续使用 ConsentStore facade；Claim 后、Probe 前的第二次管理员信任检查新增可控时序 seam 和撤销后不启动 Probe 的测试。
+- ConsentStore 与 Adapter 测试接收路径已改为 `verifyAndRegisterPending()`；容量测试调整为验证容量拒绝时 Replay 与 PENDING 一并不提交，释放容量后同一签名任务可重试。跨实例测试改为 SQLite 多 helper 对同一 PENDING 状态竞争 APPROVED 转换。
+- 仍需确认：全仓正式调用点不存在 `verifyAndConsume()` + `registerPending()` 组合；迁移异常/重复迁移、旧数据兼容、SQLite 多实例并发和 Android `testDebugUnitTest` 尚待 CI 实证。旧 API 在 Verifier 中仍保留 `@Deprecated`，供历史兼容测试，不得接入生产接收路径。
 - 因此 C02 仍为进行中，不得标记关闭。
 
 远程诊断保持封存，真机验收保持暂停。

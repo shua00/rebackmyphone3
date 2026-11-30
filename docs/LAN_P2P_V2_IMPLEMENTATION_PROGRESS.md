@@ -1956,3 +1956,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 使用 IntakeStore 已有的注入时钟新增无显式时间参数的原子接收重载，避免 `TimeSource` 成为无效依赖；原显式 now API 保留供事件时间/确定性测试使用。
 - C02 仍未关闭：下一步将 ConsentStore 改为 SQLite facade，迁移正式状态转换/查询路径，清理旧分离式 intake 的生产调用，再补端到端状态链、信任撤销和多实例竞争测试。
 - 远程诊断继续封存；仿真完成后统一汇总生产缺陷并集中修复、多轮回归，修复后仍继续封存。真机验收暂停；旧版 `pull_logs_multi()` 保持原样。
+
+
+## 2026-11-30：RDS-C02 ConsentStore 正式状态门面迁移（待 CI 验证）
+
+- 本批将 `DiagnosticTaskConsentStore` 改为 `DiagnosticTaskIntakeStore` 的 SQLite 状态门面；状态查询、审批、拒绝、取消、原子 Claim、完成/失败标记和待处理任务列表均委托 SQLite。
+- 旧 `registerPending()` 降为 `@Deprecated` 只读兼容检查：仅确认原子 Intake 已经创建 PENDING，不再执行任何 SharedPreferences 或 SQLite 写入。新任务只能由 `DiagnosticTaskVerifier.verifyAndRegisterPending()` 创建 task Replay、nonce Replay 和 PENDING。
+- Adapter 的执行前信任复核增加包内 `TrustCheck` 时序 seam；新增测试让管理员在 APPROVED→RUNNING Claim 后、Probe 启动前撤销信任，要求 Probe 执行次数为 0、Consent 转为 FAILED。
+- ConsentStore 与 Adapter 测试的任务接收入口已切换为 `verifyAndRegisterPending()`。原先“Replay 已提交但 Consent 满载失败”的缺陷测试改为验证原子拒绝：满载时无 Replay/Consent 半记录，释放容量后相同签名任务可成功重试。
+- ConsentStore 多实例测试改为两个 SQLite facade/helper 竞争同一 PENDING→APPROVED 转换，验证只有一个状态转换成功。容量测试分别验证 64 个活动任务和 256 条保留记录的满载拒绝。
+- 代码与测试变更尚未提交，CI 尚未执行；不得提前标记 C02 关闭。还需在提交前做静态检查、检查完整调用点、核对旧 SharedPreferences 迁移与 DB 重建测试。
+- 证据边界：SQLite helper/Store 重建测试不是 OS 强杀、设备重启或断电测试；同一数据库多 helper 的 SQLite 协调不等于跨 Android 进程的全链路保证。远程 Transport 继续封存，真机验收继续暂停；旧版 `pull_logs_multi()` 未修改。

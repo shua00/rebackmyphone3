@@ -13,6 +13,7 @@ import java.util.UUID;
 
 /** Executes only the signed task's registered read-only probes after explicit device consent. */
 public final class DiagnosticTaskRunAdapter {
+    interface TrustCheck { boolean isTrusted(String fingerprint); }
     private DiagnosticTaskRunAdapter() {}
 
     public static DiagnosticRun execute(Context context, DiagnosticTaskVerifier.Result verification,
@@ -32,12 +33,28 @@ public final class DiagnosticTaskRunAdapter {
             long nowEpochMs, DiagnosticExecutor.Cancellation cancellation,
             DiagnosticExecutor.Listener progress,
             List<DiagnosticExecutor.TestCase> registeredProbes) throws Exception {
+        if (trustStore == null) throw new SecurityException("Administrator trust store is required");
+        return executeWithTrustCheck(context, verification, trustStore, consentStore, history,
+                nowEpochMs, cancellation, progress, registeredProbes,
+                new TrustCheck() {
+                    @Override public boolean isTrusted(String fingerprint) {
+                        return trustStore.isTrusted(fingerprint);
+                    }
+                });
+    }
+
+    static DiagnosticRun executeWithTrustCheck(Context context,
+            DiagnosticTaskVerifier.Result verification, Rescue2AdminTrustStore trustStore,
+            DiagnosticTaskConsentStore consentStore, DiagnosticRunHistoryStore history,
+            long nowEpochMs, DiagnosticExecutor.Cancellation cancellation,
+            DiagnosticExecutor.Listener progress, List<DiagnosticExecutor.TestCase> registeredProbes,
+            TrustCheck trustCheck) throws Exception {
         if (context == null || verification == null || !verification.accepted
                 || !verification.replayProtected || verification.envelope == null
-                || trustStore == null || consentStore == null || history == null)
+                || trustStore == null || trustCheck == null || consentStore == null || history == null)
             throw new SecurityException("A verified task, device consent and history store are required");
         DiagnosticTaskEnvelope envelope = verification.envelope;
-        if (!trustStore.isTrusted(envelope.adminKeyFingerprint))
+        if (!trustCheck.isTrusted(envelope.adminKeyFingerprint))
             throw new SecurityException("Rescue2 administrator trust was revoked");
         if (!consentStore.isApproved(envelope.adminKeyFingerprint, envelope.taskId, nowEpochMs))
             throw new SecurityException("Diagnostic task has not been explicitly approved on this device");
@@ -50,7 +67,7 @@ public final class DiagnosticTaskRunAdapter {
             throw new SecurityException("Diagnostic task is already claimed or no longer approved");
         // Trust may be revoked after the initial check/claim. Re-read it at the execution
         // boundary so a revoked administrator cannot start Probe work.
-        if (!trustStore.isTrusted(envelope.adminKeyFingerprint)) {
+        if (!trustCheck.isTrusted(envelope.adminKeyFingerprint)) {
             consentStore.markFailed(envelope.adminKeyFingerprint, envelope.taskId, nowEpochMs);
             throw new SecurityException("Rescue2 administrator trust was revoked before Probe execution");
         }

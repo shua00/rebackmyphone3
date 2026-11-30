@@ -56,9 +56,9 @@ public class DiagnosticTaskRunAdapterTest {
         signer.update(domain);
         signer.update(json.getBytes(StandardCharsets.UTF_8));
         byte[] signature = signer.sign();
-        DiagnosticTaskVerifier.Result verified = DiagnosticTaskVerifier.verifyAndConsume(
+        DiagnosticTaskVerifier.Result verified = DiagnosticTaskVerifier.verifyAndRegisterPending(
                 json, signature, "phone-a", 1800000000100L, trust,
-                new DiagnosticTaskReplayStore(context));
+                new DiagnosticTaskIntakeStore(context));
         assertTrue(verified.accepted);
 
         DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
@@ -80,6 +80,60 @@ public class DiagnosticTaskRunAdapterTest {
                 consent.getState(fingerprint, envelope.taskId, 1800000000400L));
     }
 
+    @Test public void trustRevokedAfterClaimPreventsProbeExecution() throws Exception {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        context.deleteDatabase("diagnostic_task_intake.db");
+        Rescue2AdminTrustStore trust = new Rescue2AdminTrustStore(context);
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair pair = generator.generateKeyPair();
+        String fingerprint = trust.trustP256PublicKey(pair.getPublic().getEncoded());
+        long now = 1800000000100L;
+        DiagnosticTaskEnvelope envelope = new DiagnosticTaskEnvelope("task-trust-revoked", fingerprint,
+                Arrays.asList("phone-trust"), Arrays.asList("android.runtime"),
+                1800000000000L, 1800000600000L, "DDDDDDDDDDDDDDDDDDDDDD");
+        String json = envelope.toJson();
+        byte[] domain = "rebackmyphone3/rescue2-admin-task/v1\0".getBytes(StandardCharsets.UTF_8);
+        Signature signer = Signature.getInstance("SHA256withECDSA");
+        signer.initSign(pair.getPrivate());
+        signer.update(domain);
+        signer.update(json.getBytes(StandardCharsets.UTF_8));
+        DiagnosticTaskVerifier.Result verified = DiagnosticTaskVerifier.verifyAndRegisterPending(
+                json, signer.sign(), "phone-trust", now, trust, new DiagnosticTaskIntakeStore(context));
+        assertTrue(verified.accepted);
+
+        DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
+        assertTrue(consent.approve(fingerprint, envelope.taskId, now + 1));
+        DiagnosticRunHistoryStore history = new DiagnosticRunHistoryStore(context);
+        java.util.concurrent.atomic.AtomicInteger trustReads = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger probeExecutions = new java.util.concurrent.atomic.AtomicInteger();
+        DiagnosticExecutor.TestCase probe = new DiagnosticExecutor.TestCase(
+                "android.runtime", new DiagnosticExecutor.Probe() {
+            @Override public boolean isSupported() { return true; }
+            @Override public java.util.Map<String, Long> execute() {
+                probeExecutions.incrementAndGet();
+                return Collections.singletonMap("ok", 1L);
+            }
+        });
+        try {
+            DiagnosticTaskRunAdapter.executeWithTrustCheck(context, verified, trust, consent, history,
+                    now + 2, null, null, Collections.singletonList(probe),
+                    new DiagnosticTaskRunAdapter.TrustCheck() {
+                @Override public boolean isTrusted(String value) {
+                    return trustReads.incrementAndGet() == 1;
+                }
+            });
+            fail("revoked administrator must not start a Probe");
+        } catch (SecurityException expected) {
+            assertTrue(expected.getMessage().contains("revoked"));
+        }
+        assertEquals("initial check and post-claim check must both occur", 2, trustReads.get());
+        assertEquals("Probe must not run after trust revocation", 0, probeExecutions.get());
+        assertEquals(DiagnosticTaskConsentStore.State.FAILED,
+                consent.getState(fingerprint, envelope.taskId, now + 3));
+        history.close();
+    }
+
     @Test public void reportRemainsSavedWhenMarkCompletedFailsAfterConsentChangesDuringProbe() throws Exception {
         Context context = org.robolectric.RuntimeEnvironment.getApplication();
         context.deleteDatabase("diagnostic_run_history.db");
@@ -98,9 +152,9 @@ public class DiagnosticTaskRunAdapterTest {
         signer.initSign(pair.getPrivate());
         signer.update(domain);
         signer.update(json.getBytes(StandardCharsets.UTF_8));
-        DiagnosticTaskVerifier.Result verified = DiagnosticTaskVerifier.verifyAndConsume(
+        DiagnosticTaskVerifier.Result verified = DiagnosticTaskVerifier.verifyAndRegisterPending(
                 json, signer.sign(), "phone-c10", start, trust,
-                new DiagnosticTaskReplayStore(context));
+                new DiagnosticTaskIntakeStore(context));
         assertTrue(verified.accepted);
 
         DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
@@ -151,9 +205,9 @@ public class DiagnosticTaskRunAdapterTest {
         signer.initSign(pair.getPrivate());
         signer.update(domain);
         signer.update(json.getBytes(StandardCharsets.UTF_8));
-        DiagnosticTaskVerifier.Result verified = DiagnosticTaskVerifier.verifyAndConsume(
+        DiagnosticTaskVerifier.Result verified = DiagnosticTaskVerifier.verifyAndRegisterPending(
                 json, signer.sign(), "phone-c05", now, trust,
-                new DiagnosticTaskReplayStore(context));
+                new DiagnosticTaskIntakeStore(context));
         assertTrue(verified.accepted);
 
         final DiagnosticTaskConsentStore consent = new DiagnosticTaskConsentStore(context);
