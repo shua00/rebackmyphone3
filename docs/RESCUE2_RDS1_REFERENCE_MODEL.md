@@ -83,3 +83,19 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 最新场景代码提交：`5b742e87f0d29089dd03a6a6f000aa14ba63fa69`；fixture 提交：`977008d7b5a173db92b7fd86c86d2d524849b9ee`；测试提交：`b27874056a127fdbcdb2b3afd04bdf5243ce0009`。
 - Push Run [46363034974](https://github.com/shua00/rebackmyphone3/actions/runs/46363034974) 已 `completed/success`：Linux 完整 Python 回归 578 tests、1 skipped；RDS-1 专项 Linux/Windows Job、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。Push Android Build 按 path gate 跳过。
 - 同一 SHA 的 PR Run [46363040863](https://github.com/shua00/rebackmyphone3/actions/runs/46363040863) 在本节记录时其 Android Build 仍在执行；待完成后补记最终状态。
+
+
+### RDS-C02 的 PR 完整 CI 最终验收
+
+- PR Run [46363040863](https://github.com/shua00/rebackmyphone3/actions/runs/46363040863) 对应 `b27874056a127fdbcdb2b3afd04bdf5243ce0009`，最终 `completed/success`。
+- Linux 完整 Python 回归、RDS-1 专项 Linux/Windows、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功；Android Build 的 debug unit tests、debug APK、slim release build、APK artifact 上传均成功。
+- 该结果关闭了前一节记录的 PR Build pending 状态；不构成真机或远程诊断验收。
+
+## 8. RDS-C01 并发执行检查交错场景
+
+- 新增事件：`ADAPTER_CHECK_APPROVED`、`PROBE_START`、`PROBE_FINISH`、`HISTORY_SAVE`、`TASK_MARK_COMPLETED`。
+- 新增 fixture：`RDS-C01-two-adapters-pass-approved-check-before-completion`。通过确定性事件交错表达两个 Adapter 都先通过 APPROVED 检查，然后分别启动 Probe，之后才竞争报告保存/完成状态。
+- 该场景的目标是验证当前代码结构允许“两个调用都越过状态检查后再执行”的 interleaving；它不是 JVM 真线程/屏障测试，不能单独作为实际并发竞态已在 Android 运行时复现的证据。
+- 预期模型输出：Probe starts=2；History save attempts=2；同 runId、同内容时唯一历史记录=1；Consent 完成转换仅一个成功，第二个失败。
+- 当前代码提交：`e290ab0214764b85cacec1bed61e708cab75afa6`；fixture 提交：`1eaafc8b77ec332c78c92c6fdd6c760e65379bcd`；测试提交：`e7b1f9453303cce5136e5e1984b115072c518e01`。
+- 该场景的 Push/PR CI 正在运行，完成后补记结果；在此之前不宣称 C01 测试通过。
