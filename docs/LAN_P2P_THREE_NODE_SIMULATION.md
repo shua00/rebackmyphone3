@@ -377,3 +377,10 @@ python -m unittest tests.test_lan_p2p_three_node_simulator -v
 - 本测试只验证生产 SQLite 持久化与调度截止时间，不把 Peer Retry Budget 移植进 Python 网络仿真器；仿真器仍只负责网络路径、消息和 ACK 时序模型。
 - 本批不修改生产策略或 APK 运行代码，仅增加回归测试与文档。
 
+## 2026-11-30：Peer 恢复冷却调度查询缺陷与修正
+
+- 首轮回归 `peerRecoveryCooldownDeadlineSurvivesStoreRestart` 在 CI 暴露了真实生产逻辑缺陷：恢复事件将 `attempt_count` 清零并持久化 `last_recovery_at_ms`，但 Peer 级/全局冷却截止查询仍要求 `attempt_count>=8`，导致刚恢复的目标不再被查询到，调度器无法获知其冷却截止时间。
+- 修正 `LanChatStore.nextPeerRecoveryEventEligibleAtMs()` 与 `nextRecoveryEventEligibleAtMs()`：对于有固定目标的消息，按未 ACK 状态、持久化恢复时间和 Outbox 可投递状态查询，不再要求当前 attempt_count 仍达到上限。发现阶段无固定目标的消息仍使用独立的消息级重试计数条件。
+- 扩展回归：Store 关闭重建后，在冷却期内模拟该目标再次耗尽预算，确认 Peer 级与全局查询仍返回相同截止时间；截止前恢复事件不生效，截止时才允许重置。
+- 此问题属于生产调度查询逻辑，不是测试时钟或外部依赖故障；修正触及生产 SQLite 查询，但不改变重试上限、冷却时长或网络发送行为。
+
