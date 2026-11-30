@@ -14,8 +14,8 @@ public final class DiagnosticTaskConsentStore {
     private static final String PREFIX = "task.";
     private static final int MAX_ACTIVE_TASKS = 64;
     private static final int MAX_RETAINED_TASKS = 256;
-    // SharedPreferences has no compare-and-set. Serialize all state mutations across Store
-    // instances in this app process so task claiming is atomic for the single-process app.
+    // SharedPreferences has no compare-and-set. Serialize approval/claim/terminal transitions
+    // across Store instances in this app process; task registration remains separately audited.
     private static final Object PROCESS_LOCK = new Object();
     private final SharedPreferences preferences;
 
@@ -35,7 +35,6 @@ public final class DiagnosticTaskConsentStore {
     }
 
     public synchronized boolean registerPending(DiagnosticTaskVerifier.Result verified, long nowEpochMs) {
-        synchronized (PROCESS_LOCK) {
             if (verified == null || !verified.accepted || !verified.replayProtected
                     || verified.envelope == null) return false;
             DiagnosticTaskEnvelope envelope = verified.envelope;
@@ -64,7 +63,6 @@ public final class DiagnosticTaskConsentStore {
             }
             editor.putString(key, encode(State.PENDING, envelope.expiresAtEpochMs));
             return editor.commit();
-        }
     }
 
     public synchronized State getState(String fingerprint, String taskId, long nowEpochMs) {

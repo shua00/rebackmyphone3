@@ -1,5 +1,6 @@
 package com.example.devicefinder.diagnostics;
 
+import android.content.Context;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -119,6 +120,62 @@ public class DiagnosticBatchCoordinatorTest {
         assertTrue(senderStore.pending(10).isEmpty());
         assertEquals("receiver exposes one report despite at-least-once delivery", 1,
                 receiver.getReceivedReports(10).size());
+    }
+
+
+    @Test public void sqliteOutboxSurvivesStoreReopenAndReceiverDeduplicatesRetry() {
+        Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        context.deleteDatabase("diagnostic_batch_spool.db");
+        final DiagnosticBatchLocalStore senderDb = new DiagnosticBatchLocalStore(context);
+        final DiagnosticBatchLocalStore receiverDb = new DiagnosticBatchLocalStore(context);
+        final DiagnosticBatchCoordinator receiver = new DiagnosticBatchCoordinator(
+                "batch-1", receiverDb, null, (b, p) -> true, () -> 2000);
+        final boolean[] failCheckpoint = {true};
+        DiagnosticBatchCoordinator.Store failingSender = new DiagnosticBatchCoordinator.Store() {
+            @Override public void enqueue(DiagnosticBatchEnvelope e) { senderDb.enqueue(e); }
+            @Override public List<DiagnosticBatchEnvelope> pending(int n) { return senderDb.pending(n); }
+            @Override public void markDelivered(String id) {
+                if (failCheckpoint[0]) {
+                    failCheckpoint[0] = false;
+                    throw new IllegalStateException("simulated process loss before SQLite delivery checkpoint");
+                }
+                senderDb.markDelivered(id);
+            }
+            @Override public boolean acceptIncoming(DiagnosticBatchEnvelope e) {
+                return senderDb.acceptIncoming(e);
+            }
+            @Override public List<DiagnosticBatchEnvelope> received(String b, int n) {
+                return senderDb.received(b, n);
+            }
+        };
+        final int[] sends = {0};
+        DiagnosticBatchEnvelope event = envelope("participant-sqlite");
+        DiagnosticBatchCoordinator firstProcess = new DiagnosticBatchCoordinator(
+                "batch-1", failingSender, e -> {
+                    sends[0]++;
+                    assertEquals(DiagnosticBatchCoordinator.ReceiveResult.Status.ACCEPTED,
+                            receiver.receive(e).status);
+                }, (b, p) -> true, () -> 2000);
+        firstProcess.submit(event);
+        assertEquals(1, senderDb.pending(10).size());
+        assertEquals(1, receiver.getReceivedReports(10).size());
+
+        // Close/reopen the actual SQLite outbox, preserving only its committed database state.
+        senderDb.close();
+        final DiagnosticBatchLocalStore reopenedSenderDb = new DiagnosticBatchLocalStore(context);
+        DiagnosticBatchCoordinator restartedProcess = new DiagnosticBatchCoordinator(
+                "batch-1", reopenedSenderDb, e -> {
+                    sends[0]++;
+                    assertEquals(DiagnosticBatchCoordinator.ReceiveResult.Status.DUPLICATE,
+                            receiver.receive(e).status);
+                }, (b, p) -> true, () -> 2000);
+        assertEquals(1, restartedProcess.flush(10));
+        assertEquals(2, sends[0]);
+        assertTrue(reopenedSenderDb.pending(10).isEmpty());
+        assertEquals(1, receiver.getReceivedReports(10).size());
+        reopenedSenderDb.close();
+        receiverDb.close();
+        context.deleteDatabase("diagnostic_batch_spool.db");
     }
 
     @Test public void envelopeRoundTripsAndRejectsOversizedPayload() throws Exception {
