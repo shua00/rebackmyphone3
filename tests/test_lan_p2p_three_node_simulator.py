@@ -26,6 +26,7 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.attach_path("b", Path("b-wifi", "10.0.0.2",
                                   "10.0.0.0/24", "lan"))
         sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+        sim.allow_unicast("b", "b-wifi", "a", "a-wifi")
 
         first_ok, first_ms = sim.send("a", "b", "lease-first")
         route = sim.nodes["a"].routes[("b", "a-wifi")]
@@ -112,6 +113,7 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.attach_path("b", Path("b-ap", "10.0.0.2",
                                   "10.0.0.0/24", "lan"))
         sim.allow_unicast("a", "a-wifi", "b", "b-sta")
+        sim.allow_unicast("b", "b-sta", "a", "a-wifi")
         self.assertTrue(sim.send("a", "b", "path-bound")[0])
         route = sim.nodes["a"].routes[("b", "a-wifi")]
         self.assertEqual(route.target_path_id, "b-sta")
@@ -141,6 +143,56 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertIn("queued-1", sim.nodes["r4x"].acked)
         self.assertNotIn("queued-1", sim.nodes["r4x"].outbox)
         self.assertEqual(sim.recover_outbox("r4x", "zte"), 0)
+        sim.assert_invariants()
+
+    def test_ack_is_dropped_when_reverse_unicast_acl_is_blocked(self):
+        sim = ThreeNodeLanSimulator()
+        sim.attach_path("a", Path(
+            "a-wifi", "10.0.0.1", "10.0.0.0/24", "lan"))
+        sim.attach_path("b", Path(
+            "b-wifi", "10.0.0.2", "10.0.0.0/24", "lan"))
+        sim.allow_unicast("a", "a-wifi", "b", "b-wifi")
+
+        dispatched, _ = sim.send("a", "b", "reverse-acl-blocked-ack")
+
+        self.assertTrue(dispatched)
+        self.assertIn("reverse-acl-blocked-ack",
+                      sim.nodes["b"].durable_messages)
+        self.assertIn("reverse-acl-blocked-ack", sim.nodes["a"].outbox)
+        self.assertNotIn("reverse-acl-blocked-ack", sim.nodes["a"].acked)
+        self.assertTrue(any(
+            event["event"] == "ack.dropped_unicast_acl"
+            and event["id"] == "reverse-acl-blocked-ack"
+            for event in sim.events))
+        sim.assert_invariants()
+
+    def test_ack_in_flight_is_dropped_if_reverse_acl_is_withdrawn(self):
+        sim = reference_three_phone_topology()
+        sim.ack_delay_ms = 500
+        self.assertTrue(sim.send("note8", "zte", "reverse-acl-revoked")[0])
+        self.assertEqual(len(sim.pending_acks), 1)
+
+        # The data route remains available; only the reverse ACK direction
+        # is withdrawn before the packet reaches its destination.
+        sim.allow_unicast(
+            "zte", "zte-sta", "note8", "note8-sta", False)
+        sim.advance_time(500)
+
+        self.assertIn("reverse-acl-revoked", sim.nodes["zte"].durable_messages)
+        self.assertIn("reverse-acl-revoked", sim.nodes["note8"].outbox)
+        self.assertNotIn("reverse-acl-revoked", sim.nodes["note8"].acked)
+        self.assertFalse(sim.pending_acks)
+        self.assertTrue(any(
+            event["event"] == "ack.dropped_unicast_acl"
+            and event["id"] == "reverse-acl-revoked"
+            for event in sim.events))
+
+        # Reopening the reverse ACL permits an idempotent retry and ACK.
+        sim.allow_unicast(
+            "zte", "zte-sta", "note8", "note8-sta", True)
+        self.assertEqual(sim.recover_outbox("note8", "zte"), 1)
+        self.assertIn("reverse-acl-revoked", sim.nodes["note8"].acked)
+        self.assertNotIn("reverse-acl-revoked", sim.nodes["note8"].outbox)
         sim.assert_invariants()
 
     def test_ack_loss_separates_dispatch_persistence_ack_send_and_ack_receipt(self):
@@ -418,6 +470,13 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertTrue(sim.send("a", "b", "dual-route-primary")[0])
         primary = sim.nodes["a"].routes[("b", "a-lan1")]
         self.assertEqual(primary.target_path_id, "b-lan1")
+        # Data dispatch succeeds, but its ACK cannot return until the reverse
+        # ACL is explicitly allowed.
+        self.assertIn("dual-route-primary", sim.nodes["a"].outbox)
+        self.assertTrue(any(
+            event["event"] == "ack.dropped_unicast_acl"
+            and event["id"] == "dual-route-primary"
+            for event in sim.events))
 
         # Reachability is directional: B cannot infer its reverse route from
         # A -> B success, and discovery on LAN2 cannot cross into LAN1.
@@ -450,7 +509,9 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.attach_path("r4x", Path(
             "r4x-hotspot", "192.168.210.2", "192.168.210.0/24", "zte-hotspot"))
         sim.allow_unicast("note8", "note8-sta", "zte", "zte-sta")
+        sim.allow_unicast("zte", "zte-sta", "note8", "note8-sta")
         sim.allow_unicast("r4x", "r4x-hotspot", "zte", "zte-ap")
+        sim.allow_unicast("zte", "zte-ap", "r4x", "r4x-hotspot")
 
         # STA and AP are distinct broadcast domains and must resolve to
         # different exact path identities on the same physical peer.
