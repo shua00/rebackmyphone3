@@ -20,6 +20,8 @@ EVENT_TYPES = frozenset({
     "HISTORY_SAVE", "TASK_MARK_COMPLETED",
     "PROBE_WORKER_START", "PROBE_CALL_RETURN", "PROBE_WORKER_INTERRUPT",
     "PROBE_WORKER_EXIT", "EXECUTOR_RETURN",
+    "REPLAY_INSTANCE_READ", "REPLAY_INSTANCE_COMMIT",
+    "CONSENT_INSTANCE_READ", "CONSENT_INSTANCE_COMMIT",
     "PROCESS_CRASH", "PROCESS_RESTART", "SNAPSHOT",
 })
 
@@ -94,6 +96,8 @@ class Rescue2DiagnosticReferenceModel:
         self.now_ms = clock_start_epoch_ms
         self.consent: dict[str, dict[str, Any]] = {}
         self.replay: dict[str, int] = {}
+        self.store_reads: dict[str, dict[str, Any]] = {}
+        self.store_results: dict[str, str] = {}
         self.outcomes: dict[str, str] = {}
         self.calls: dict[str, dict[str, Any]] = {}
         self.history: dict[str, str] = {}
@@ -145,6 +149,56 @@ class Rescue2DiagnosticReferenceModel:
                 self.replay[task_key] = expiry
                 self.replay[nonce_key] = expiry
                 outcome = "REPLAY_CONSUMED"
+        elif kind == "REPLAY_INSTANCE_READ":
+            instance, task_id, nonce, expiry = (
+                event.get("instance"), event.get("taskId"), event.get("nonce"), event.get("expiresAtMs"))
+            if not all(isinstance(x, str) and x for x in (instance, task_id, nonce)) or not isinstance(expiry, int):
+                raise ValueError("REPLAY_INSTANCE_READ requires instance, taskId, nonce and expiresAtMs")
+            task_key, nonce_key = "task:" + task_id, "nonce:" + nonce
+            snapshot = {key: value for key, value in self.replay.items() if value > self.now_ms}
+            duplicate = task_key in snapshot or nonce_key in snapshot
+            self.store_reads[instance] = {
+                "kind": "REPLAY", "taskKey": task_key, "nonceKey": nonce_key,
+                "expiry": expiry, "duplicate": duplicate,
+            }
+            outcome = "REPLAY_READ_DUPLICATE" if duplicate else "REPLAY_READ_CLEAR"
+        elif kind == "REPLAY_INSTANCE_COMMIT":
+            instance = event.get("instance")
+            read = self.store_reads.get(instance)
+            if read is None or read["kind"] != "REPLAY":
+                outcome = "STORE_COMMIT_WITHOUT_READ"
+            elif read["duplicate"] or read["expiry"] <= self.now_ms:
+                self.store_results[instance] = "REJECTED"
+                outcome = "REPLAY_INSTANCE_REJECTED"
+            else:
+                # Deliberately commit the stale per-instance decision without a shared CAS.
+                self.replay[read["taskKey"]] = read["expiry"]
+                self.replay[read["nonceKey"]] = read["expiry"]
+                self.store_results[instance] = "ACCEPTED"
+                outcome = "REPLAY_INSTANCE_ACCEPTED"
+        elif kind == "CONSENT_INSTANCE_READ":
+            instance, task_id, expiry = event.get("instance"), event.get("taskId"), event.get("expiresAtMs")
+            if not isinstance(instance, str) or not instance or not isinstance(task_id, str) or not isinstance(expiry, int):
+                raise ValueError("CONSENT_INSTANCE_READ requires instance, taskId and expiresAtMs")
+            row = self.consent.get(task_id)
+            self.store_reads[instance] = {
+                "kind": "CONSENT", "taskId": task_id, "expiry": expiry,
+                "absent": row is None or row["expiresAtMs"] <= self.now_ms,
+            }
+            outcome = "CONSENT_READ_ABSENT" if self.store_reads[instance]["absent"] else "CONSENT_READ_EXISTS"
+        elif kind == "CONSENT_INSTANCE_COMMIT":
+            instance = event.get("instance")
+            read = self.store_reads.get(instance)
+            if read is None or read["kind"] != "CONSENT":
+                outcome = "STORE_COMMIT_WITHOUT_READ"
+            elif not read["absent"] or read["expiry"] <= self.now_ms:
+                self.store_results[instance] = "REJECTED"
+                outcome = "CONSENT_INSTANCE_REJECTED"
+            else:
+                # Both instances may persist PENDING after independently observing absence.
+                self.consent[read["taskId"]] = {"state": "PENDING", "expiresAtMs": read["expiry"]}
+                self.store_results[instance] = "ACCEPTED"
+                outcome = "CONSENT_INSTANCE_ACCEPTED"
         elif kind == "CONSENT_REGISTER":
             task_id, expiry = event.get("taskId"), event.get("expiresAtMs")
             if not isinstance(task_id, str) or not task_id or not isinstance(expiry, int):
@@ -301,6 +355,7 @@ class Rescue2DiagnosticReferenceModel:
             "consent": {key: self.state(key) for key in sorted(self.consent)},
             "replayTaskKeys": sorted(key for key in self.replay if key.startswith("task:")),
             "replayNonceKeys": sorted(key for key in self.replay if key.startswith("nonce:")),
+            "storeResults": dict(sorted(self.store_results.items())),
             "outcomes": dict(sorted(self.outcomes.items())),
             "pendingOutboxCount": self.pending_outbox_count,
             "transportSendCount": len(self.transport_deliveries),
