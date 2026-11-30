@@ -1,13 +1,16 @@
 import json
 from pathlib import Path
+import sys
 import unittest
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "tools"))
 
 from rescue2_diagnostic_simulator import (
     Rescue2DiagnosticReferenceModel, load_jsonl, validate_fixture,
 )
 
 
-ROOT = Path(__file__).resolve().parent
 FIXTURES = ROOT / "fixtures" / "rescue2_rds"
 
 
