@@ -34,6 +34,7 @@ on:
       - "lan_p2p_network_paths.py"
       - "lan_p2p_socket_binding.py"
       - "lan_p2p_three_node_simulator.py"
+      - "tools/run_unittest_report.py"
       - "lan_p2p_transfer_runtime.py"
       - "lan_p2p_transfer_service.py"
       - "lan_p2p_transfer_provision.py"
@@ -135,10 +136,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Compile simulator and tests
-        run: python -m py_compile lan_p2p_three_node_simulator.py tests/test_lan_p2p_three_node_simulator.py
-      - name: Run three-node simulator regression suite
-        run: python -m unittest discover -s tests -p test_lan_p2p_three_node_simulator.py -v
+      - name: Compile simulator, tests, and report runner
+        run: python -m py_compile lan_p2p_three_node_simulator.py tests/test_lan_p2p_three_node_simulator.py tools/run_unittest_report.py
+      - name: Run three-node simulator regression suite with timing report
+        run: python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py
 
   build:
     needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator]
