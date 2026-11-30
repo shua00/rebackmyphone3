@@ -47,6 +47,8 @@
 
 ## 4. 已确认的生产缺陷与修复结果
 
+逐项根因、修复提交、生产回归与边界归因见 [RDS 生产缺陷与问题归因台账](RESCUE2_RDS_DEFECT_LEDGER.md)。
+
 ### 4.1 C02：Replay 已消费但 Consent 注册失败
 
 - 修复前问题：Replay 与 Consent 分属独立 SharedPreferences 写入；Replay 成功、Consent 因容量或写入失败时，任务没有 PENDING 记录却已消耗 Replay，重试会被拒绝。
