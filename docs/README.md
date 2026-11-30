@@ -55,6 +55,7 @@
 | [AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md](AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md) | LAN P2P T1—T5 仿真试点复盘；沉淀模型/生产/真机边界、缺陷归因、资源测量、跨平台部署和复用经验。 |
 | [LAN_P2P_THREE_NODE_SIMULATION.md](LAN_P2P_THREE_NODE_SIMULATION.md) | 三节点确定性仿真的场景模型、运行入口、覆盖范围和已知限制；对应仓库根目录仿真器及测试文件。 |
 | [LAN_P2P_SIMULATOR_PRODUCTION_TRACEABILITY.md](LAN_P2P_SIMULATOR_PRODUCTION_TRACEABILITY.md) | LAN P2P Python 仿真、Android 生产类、Robolectric/SQLite 测试与真机验收之间的追踪矩阵及未覆盖边界。 |
+| [LAN_P2P_SIMULATOR_RISK_GRAPH.md](LAN_P2P_SIMULATOR_RISK_GRAPH.md) | LAN P2P 当前风险图谱：触发条件、影响、已有防护、证据层级、缺口与下一步；区分已确认缺陷和未决风险，不等同于新增测试或真机结论。 |
 | [LAN_P2P_SIMULATOR_PHASE_REVIEW_2026-11-30.md](LAN_P2P_SIMULATOR_PHASE_REVIEW_2026-11-30.md) | T1—T16 阶段复盘：覆盖成果、缺陷修复证据、未决风险、CI 结果、资源边界与下一阶段建议。 |
 | [LAN_P2P_ACCEPTANCE_MATRIX.md](LAN_P2P_ACCEPTANCE_MATRIX.md) | 项目完整验收矩阵，定义必须保留的验收项目和证据门槛。 |
 | [LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md](LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md) | 真机验收计划，描述设备、网络拓扑、步骤、观测与记录要求；当前计划文档不代表真机测试已经执行。 |

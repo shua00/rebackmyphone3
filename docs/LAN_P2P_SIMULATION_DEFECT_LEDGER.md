@@ -54,6 +54,34 @@
 - 真机验证：未执行。
 - 结论：生产缺陷，已修复并通过生产类自动化回归。
 
+
+## 2.1 T16 后只读源码审计：Listener 启动失败计数被提前清零
+
+### LAN-POSTT16-PROD-003 — Primary ingress Lease 捕获失败后退避计数失效
+
+- 状态：CONFIRMED_PENDING_FIX
+- 主分类：PRODUCTION_DEFECT
+- 次级标签：LISTENER_LIFECYCLE、LEASE、RETRY_BACKOFF
+- 发现方式：2026-12-01 只读源码复核；本条是 T1—T16 基线之后新增的审计发现，不属于 T1—T16 原始两项生产缺陷统计。
+- 源码文件：app/src/main/java/com/example/devicefinder/TrackingService.java
+- 源码 Blob SHA：51a731754c57e2af81af8400b17fa549ebed1ea3
+- 关键位置：
+  - 第 9766 行：Socket/路径发布检查通过后，立即执行 udpBindFailCount = 0。
+  - 第 9773—9777 行：随后才捕获 LanChatDispatchContext；若 Listener Lease 已 stale，则抛出 SocketException。
+  - 第 10031—10034 行：只有 BindException 分支递增 udpBindFailCount；上述 stale Lease SocketException 进入通用 Exception 分支，不增加计数。
+  - 第 10102—10103 行：重试间隔按 5000 * 3^min(udpBindFailCount, 4) 计算；由于计数已清零且失败分支不递增，该类启动失败会持续使用 5 秒首档退避，日志重连次数也无法体现连续失败。
+- 根因：将“Socket 已发布”误当作“Listener 已成功进入可接收状态”，在 Ingress Context/Lease 验证完成前重置失败计数；同时 Lease 捕获失败走通用异常路径，没有纳入统一失败计数。
+- 影响：在路径/Lease 发布后立即失效或无法捕获有效 Ingress Context 的情况下，Listener 可能反复按首档间隔重建；无法按既有指数退避逐步降频，造成不必要的 Socket bind/close、线程重启和日志噪声。
+- 证据边界：当前确认来自静态源码控制流审计，不代表已在所有 Android/OEM 设备复现；本条尚无专门的生产行为回归测试，也没有 L4/L5 设备证据。
+- 建议修复边界（尚未实施）：只有在 Socket 发布、Lease 注册、Ingress Context 捕获且 Listener 进入有效接收状态后，才重置失败计数；所有启动阶段失败统一进入失败计数/退避策略。不得为了修复而增加周期扫描或常驻线程。
+- 必需回归：
+  1. Socket 发布成功但 Ingress Context 捕获失败时，失败计数不得清零，后续重试应进入递增退避档位。
+  2. 连续 stale Lease 失败不得始终报告“第 1 次重连”或始终停留在 5 秒首档。
+  3. 完整 Listener 成功进入接收状态后，才允许清零失败计数。
+  4. 正常网络代际交接不应被错误计作真实 bind/receive 失败；原有事件驱动与低资源约束不得回退。
+- 修复提交/修复后测试/CI：待实施，不得提前填写。
+- 结论：已确认的生产代码控制流缺陷，当前未修复；纳入后续优先处理，不与 Secondary Worker 的 INCONCLUSIVE 项混为一谈。
+
 ## 3. 模型缺陷
 
 ### LAN-T2-MODEL-001 — ACK 在途事件未绑定原路径身份
