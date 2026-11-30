@@ -220,3 +220,8 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 
 - 该测试证明当前两个持久化步骤不是原子事务，并验证报告保存后状态提交失败的可观察结果；它不模拟 SharedPreferences 磁盘写失败或进程恰在两步之间崩溃。
 - 是否需要 outbox/reconciliation 状态或可恢复完成提交属于 OPEN_DECISION；本轮没有擅自改变状态机、自动补偿或删除已保存报告。
+### C07 / C10 首轮 CI 证据
+
+- 修正 C07 fixture 选择器与 eventId 后，提交 `f4178320ec51a376347a410ec9f7dca59fbc84f8` 的 Push Run [46371180145](https://github.com/shua00/rebackmyphone3/actions/runs/46371180145) `completed/success`：完整 Python 回归、RDS-1 Linux/Windows 专项、LAN 三节点 Linux/Windows、Windows Socket Binding 全部成功。Android Build 按 Push path gate 跳过。
+- 同 SHA PR Run [46371189478](https://github.com/shua00/rebackmyphone3/actions/runs/46371189478) 的 Python/跨平台任务均成功，Android Build 在本记录时仍 `in_progress`，待最终验收。
+- 此前因 C07 测试误选了 C10 fixture 而失败的 Run 属测试选择器/fixture 编号映射错误；已修正，不是生产代码缺陷。
