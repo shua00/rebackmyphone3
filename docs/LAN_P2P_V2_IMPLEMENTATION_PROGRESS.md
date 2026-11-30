@@ -1497,3 +1497,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 测试提交：`097b761c0db06c4a1f00b62c8b02f17494779aa1`。本轮未发现新的生产代码缺陷，未修改生产逻辑。
 - **限制/观察项**：这些测试验证 Runtime reservation、Owner、Lease、Socket 释放顺序和 stale-finally 身份隔离；不能代替 Android 实际 Network 绑定、同端口重绑、系统回调调度及 OEM Socket 行为。Secondary Worker 仍无显式 bounded join，继续保留真机观察。
 - 本文档更新后必须等待最新进度文档 HEAD 对应完整 CI（含 APK Build、变体标记和上传）全部成功，方可验收本批。
+
+
+### T5 Service Destroy 抢占 Secondary → Primary 角色提升交叉补测（等待 CI）
+
+- 新增 Java Runtime 回归 `serviceDestroyWinsQueuedSecondaryToPrimaryHandoff`。
+- 测试先安装 Secondary Instance、Owner、Socket 和 Runtime/Registry Lease；随后 Service Destroy 取得 Service Write Gate，先调用 `requestStop()` 撤销旧 Owner，再移除 Lease/Instance 并关闭 Socket。
+- 在 Destroy 持有 Service Gate 时提交同一路径的 Primary promotion（Path Write Gate）。Destroy 完成后，排队 promotion 必须返回 false，发布动作不得执行；Runtime、Registry 中不得残留新 Primary Instance/Lease。
+- 额外验证旧 Secondary 在 Destroy 后不能再附着新的 Worker Thread，且旧 Socket/Owner 已失效。
+- 该用例把前两批分别验证的“角色交接 stale-finally 隔离”和“Service Destroy 拒绝排队 Path mutation”合并为一个确定性生命周期交叉场景。它仍是 Runtime/Gate 层回归，不替代真实 Android Service 回调、Network 绑定、端口重绑及 OEM 调度验证。
+- 本批未修改生产代码；未发现新的生产逻辑缺陷。测试提交：`f028edfb2a4cd061078a2786fb5b0aa29cf09084`。
+- 最新进度文档 HEAD 对应完整 CI（含 APK Build、变体标记和上传）通过前，不验收本批。
