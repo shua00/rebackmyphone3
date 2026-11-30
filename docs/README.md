@@ -78,7 +78,9 @@
 | [RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md](RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md) | Rescue2 诊断任务生命周期与批次回传的只读仿真可行性审查；明确适合建模的状态、未接通的远程 Transport、风险线索及分阶段试点边界，不代表恢复远程诊断开发。 |
 | [RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md) | Rescue2 RDS 仿真契约：记录任务/同意/Probe/报告批次语义、JSONL 事件轨迹、故障场景和不变量；历史实现状态已在后续章节更新，不能将其视为远程诊断产品规格。 |
 | [RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md) | Rescue2 RDS-0 架构决策与实施状态记录：保留原始建议，并逐项记录已实施方案、CI 证据和未解决的跨进程/恢复边界；不是远程诊断启用授权。 |
-| [RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md](RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md) | C02 Replay + Consent 单库事务、旧 SharedPreferences 迁移、信任撤销边界与故障注入验收矩阵；ConsentStore 已转为 SQLite 门面，迁移兼容测试和最终退出审查仍需完成。 |\n| [RESCUE2_RDS_ENABLEMENT_CHECKLIST.md](RESCUE2_RDS_ENABLEMENT_CHECKLIST.md) | 远程诊断未来启用前的自动化证据、真机/真实网络验证、安全审查、配置/权限/回滚门槛；清单不是启用授权，远程 Transport 当前继续封存。 |\n| [RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md](RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md) | RDS 仿真试点范围、C01—C13 覆盖与生产缺陷归因、集中修复成果、CI 证据、未验证风险和停止条件的总总结；严格区分模型、Android 自动化与真机证据。 |
+| [RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md](RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md) | C02 Replay + Consent 单库事务、旧 SharedPreferences 迁移、信任撤销边界与故障注入验收矩阵；代码级缺陷修复与自动化验收已完成，真实设备/跨进程/Transport 边界仍未验证。 |
+| [RESCUE2_RDS_ENABLEMENT_CHECKLIST.md](RESCUE2_RDS_ENABLEMENT_CHECKLIST.md) | 远程诊断未来启用前的自动化证据、真机/真实网络验证、安全审查、配置/权限/回滚门槛；清单不是启用授权，远程 Transport 当前继续封存。 |
+| [RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md](RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md) | RDS 仿真试点范围、C01—C13 覆盖与生产缺陷归因、集中修复成果、CI 证据、未验证风险和停止条件的总总结；严格区分模型、Android 自动化与真机证据。 |
 | [RESCUE2_RDS1_REFERENCE_MODEL.md](RESCUE2_RDS1_REFERENCE_MODEL.md) | Rescue2 RDS-1 仿真试点实施与收尾记录：汇总 C01—C13 场景、Python 参考模型、JSONL fixtures、Robolectric/SQLite 适配器测试、CI 证据和未验证边界；本轮停止扩展，进入缺陷集中修复与回归总结。 |
 | [main-activity-flow.md](main-activity-flow.md) | MainActivity 首装引导流程、状态字段和防死循环机制说明，帮助理解对应 Android 页面流程。 |
 
