@@ -819,5 +819,63 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
 
+    def test_multiple_path_leases_expire_independently_and_rediscover_after_all_expire(self):
+        sim = ThreeNodeLanSimulator(lease_ms=3_000)
+        for peer, path_id, ip, subnet, domain in (
+                ("a", "a-lan1", "10.1.0.1", "10.1.0.0/24", "lan1"),
+                ("a", "a-lan2", "10.2.0.1", "10.2.0.0/24", "lan2"),
+                ("b", "b-lan1", "10.1.0.2", "10.1.0.0/24", "lan1"),
+                ("b", "b-lan2", "10.2.0.2", "10.2.0.0/24", "lan2")):
+            sim.attach_path(peer, Path(path_id, ip, subnet, domain))
+        for source_path, target_path in (
+                ("a-lan1", "b-lan1"), ("a-lan2", "b-lan2")):
+            sim.allow_unicast("a", source_path, "b", target_path)
+            sim.allow_unicast("b", target_path, "a", source_path)
+
+        # Seed LAN1 first, then LAN2 500ms later. Their lease deadlines differ.
+        lan1 = sim._discover("a", "b", sim.nodes["b"].paths["b-lan1"])
+        self.assertIsNotNone(lan1)
+        sim.advance_time(500)
+        lan2 = sim._discover("a", "b", sim.nodes["b"].paths["b-lan2"])
+        self.assertIsNotNone(lan2)
+        self.assertLess(lan1.expires_at_ms, lan2.expires_at_ms)
+        discovered_before = len([
+            event for event in sim.events if event["event"] == "peer.discovered"])
+
+        # At LAN1's exact expiry, LAN2 remains a valid candidate and must be
+        # reused without broadcasting or refreshing the expired LAN1 lease.
+        sim.advance_time(lan1.expires_at_ms - sim.now_ms)
+        self.assertTrue(sim.send("a", "b", "use-only-live-lease")[0])
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "peer.discovered"]), discovered_before)
+        self.assertEqual(
+            sim.nodes["a"].routes[("b", "a-lan2")].expires_at_ms,
+            lan2.expires_at_ms)
+
+        # Once LAN2 also expires, an outage prevents both stale candidates
+        # from being reused. Restoring broadcast permits a fresh discovery.
+        sim.advance_time(lan2.expires_at_ms - sim.now_ms)
+        sim.block_broadcast("lan1", "lan1")
+        sim.block_broadcast("lan2", "lan2")
+        self.assertFalse(sim.send("a", "b", "rediscover-after-all-expire")[0])
+        self.assertIn("rediscover-after-all-expire", sim.nodes["a"].outbox)
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "peer.discovered"]), discovered_before)
+
+        sim.block_broadcast("lan1", "lan1", False)
+        sim.block_broadcast("lan2", "lan2", False)
+        self.assertTrue(sim.send("a", "b", "rediscover-after-all-expire")[0])
+        self.assertEqual(
+            len([event for event in sim.events
+                 if event["event"] == "peer.discovered"]), discovered_before + 1)
+        refreshed = sim.nodes["a"].routes[("b", "a-lan1")]
+        self.assertGreater(refreshed.expires_at_ms, lan2.expires_at_ms)
+        self.assertIn("rediscover-after-all-expire", sim.nodes["a"].acked)
+        self.assertNotIn("rediscover-after-all-expire", sim.nodes["a"].outbox)
+        sim.assert_invariants()
+
+
 if __name__ == "__main__":
     unittest.main()
