@@ -3,7 +3,7 @@
 > 日期：2026-11-30  
 > 仓库：`shua00/rebackmyphone3`  
 > 分支：`feature/lan-p2p-v2-only`  
-> 参考 HEAD：`3b557fcd04ae29377c2b832a1ee09c4cbcec6d95`  
+> 代码测试基线：T16 实现提交 `0bd146ef0f676effe059c1874840952ef06d462d`；本次文档校正的父版本：`950fe32ddf23f32cdb066aec9097f9c1a5cb4956`。两者分别标识代码验证对象与文档版本，避免混用。  
 > 性质：自动化仿真与生产代码追踪阶段总结；不是设备验收报告。
 
 ## 1. 阶段结论
@@ -47,8 +47,8 @@ CI 只证明当前提交所运行的自动化任务成功，不证明真实网�
 | INCONCLUSIVE | 1 | Secondary Worker 缺少显式 bounded join，证据不足以定性 |
 
 两项生产缺陷：
-1. Peer 恢复后因 attempt counter 清零而无法查询冷却截止时间；生产修复提交前缀 `ed2c01d7`。
-2. Discovery 恢复后因 retry counter 清零而无法查询全局冷却截止时间；生产修复提交前缀 `3c618856`。
+1. Peer 恢复后因 attempt counter 清零而无法查询冷却截止时间；生产修复提交 `ed2c01d74e52c8cf2b2bc31e2e00064b4c4db6ce`，回归 `peerRecoveryCooldownDeadlineSurvivesStoreRestart`。
+2. Discovery 恢复后因 retry counter 清零而无法查询全局冷却截止时间；生产修复提交 `3c61885609c8ba7b94b9b24b8f810c98c395504c`，回归 `discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`。
 
 两项修复均有 Store 重建后的 SQLite/Robolectric 回归。缺陷分类与证据详见 `LAN_P2P_SIMULATION_DEFECT_LEDGER.md`。模型和测试问题不计入生产缺陷。
 

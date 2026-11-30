@@ -2172,3 +2172,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 未决观察 LAN-OBS-001：Secondary Worker 没有显式 bounded join。当前代码先撤销 Owner、关闭 Socket、interrupt Worker，finally 进行身份受限清理；Service Destroy 对主 ingress Worker 有 bounded join，但 Secondary stop 路径未见等价 join。自动化未证明资源/状态不变量被破坏；真实 Android/OEM Socket/线程收尾证据缺失，因此维持 INCONCLUSIVE，不在本阶段擅自修改生产代码。
 - 当前明确未验证：真实广播方向、热点/VPN/双路由设备矩阵、OS 强杀/断电、TrackingService UDP 分片端到端、设备 CPU/RSS/耗电和实际网络流量。
 - 本阶段不启动真机验收。后续优先维护缺陷修复证据与测试边界；只有出现可复现生产不变量违例才进入生产修复批次。
+
+
+## 2026-11-30：T1—T16 阶段证据追踪校正
+
+- 统一区分代码测试基线与文档版本：T16 实现提交 `0bd146ef0f676effe059c1874840952ef06d462d` 是 T1—T16 回归所对应的代码基线；`950fe32ddf23f32cdb066aec9097f9c1a5cb4956` 是本次文档校正的父版本，不再混称为当前代码 HEAD。
+- Peer 恢复冷却截止时间缺陷生产修复：`ed2c01d74e52c8cf2b2bc31e2e00064b4c4db6ce`；生产文件 `LanChatStore.java`；回归 `peerRecoveryCooldownDeadlineSurvivesStoreRestart`。
+- Discovery 恢复全局冷却截止时间缺陷生产修复：`3c61885609c8ba7b94b9b24b8f810c98c395504c`；生产文件 `LanChatStore.java`；回归 `discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`。
+- 上述两项修复均为生产代码变更，分别有 SQLite/Robolectric 回归；本次追踪校正仅修改文档，不改生产代码、测试代码或 CI workflow。
+- Secondary Worker 仍标记 `INCONCLUSIVE`。后续若要定性，需补充真实 Android/OEM 阻塞 receive 退出、网络切换期间旧/新 Worker 隔离、Socket 端口释放重绑及 Service Destroy 时无 SQLite 越界访问的可复现证据；不因缺少显式 join 单独判定缺陷。

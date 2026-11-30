@@ -19,6 +19,8 @@
 
 ## 2. 已确认生产缺陷
 
+> 两项生产修复均修改 `app/src/main/java/com/example/devicefinder/LanChatStore.java`；对应 SQLite/Robolectric 回归方法及完整修复 SHA 已列于各缺陷条目。
+
 ### LAN-T4-PROD-001 — Peer 恢复后冷却截止时间无法查询
 
 - 状态：VERIFIED
@@ -30,7 +32,7 @@
 - 发现证据：CI Run [46339125458](https://github.com/shua00/rebackmyphone3/actions/runs/46339125458)，其中 `peerRecoveryCooldownDeadlineSurvivesStoreRestart` 失败；386 tests 中 1 项失败。
 - 根因：Peer 恢复事件将目标 `attempt_count` 清零，但旧 `nextPeerRecoveryEventEligibleAtMs()` 仍要求计数达到自动重试上限，导致刚恢复目标的持久化冷却截止时间无法被调度器查询。
 - 修复：固定目标查询改为结合未 ACK 状态、`last_recovery_at_ms` 与 Outbox 可投递状态，不再依赖已被恢复流程清零的计数。
-- 修复提交：`ed2c01d7`（生产修复）；完整提交 SHA 与关联提交列表见进度文档，必要时补入本条。
+- 修复提交：`ed2c01d74e52c8cf2b2bc31e2e00064b4c4db6ce`（生产代码修复，`LanChatStore.java`）；回归：`peerRecoveryCooldownDeadlineSurvivesStoreRestart`，覆盖 Store 重建、冷却期、再次耗尽及新截止时间。
 - 回归：`peerRecoveryCooldownDeadlineSurvivesStoreRestart`，覆盖 Store 关闭重建、恢复后计数清零、冷却期内再次耗尽、截止时间查询及冷却前后恢复行为。
 - 验证：Run [46340572203](https://github.com/shua00/rebackmyphone3/actions/runs/46340572203) 对当时最新进度文档 HEAD 全部成功，包含 Python、Windows Socket Binding、Android 变更检测、APK Build、变体标记和上传。
 - 真机验证：未执行；不属于本条自动化关闭条件，但相关网络恢复行为仍受整体真机验收边界约束。
@@ -46,7 +48,7 @@
 - 首次发现日期：2026-11-30（具体首测时间待补）
 - 根因：Discovery 阶段恢复会将消息级 `retry_attempt_count` 清零，但旧 `nextRecoveryEventEligibleAtMs()` 仍依赖该计数达到上限，导致全局调度无法查询恢复后的冷却截止时间。
 - 修复：Discovery 阶段按 `last_event_retry_at_ms`、无固定目标约束和 Outbox 状态查询，不再依赖已清零的重试计数。
-- 修复提交：`3c618856`（生产修复）；完整 SHA 与关联提交列表见进度文档。
+- 修复提交：`3c61885609c8ba7b94b9b24b8f810c98c395504c`（生产代码修复，`LanChatStore.java`）；回归：`discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`，覆盖 Store 重建、冷却期、再次耗尽及新截止时间。
 - 回归：`discoveryRecoveryCooldownDeadlineSurvivesStoreRestart`；同时扩展 Peer 级/全局查询和 Store 重启后的冷却边界验证。
 - 验证：Run [46340572203](https://github.com/shua00/rebackmyphone3/actions/runs/46340572203) 全部成功。此前 Peer 缺陷首轮失败 Run [46339125458](https://github.com/shua00/rebackmyphone3/actions/runs/46339125458) 是发现同类问题的证据；不得误称该 Run 已通过。
 - 真机验证：未执行。

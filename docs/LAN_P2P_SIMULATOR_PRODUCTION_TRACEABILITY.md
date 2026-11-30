@@ -2,7 +2,7 @@
 
 > 更新时间：2026-11-30  
 > 分支：feature/lan-p2p-v2-only  
-> 当前参考提交：3b557fcd04ae29377c2b832a1ee09c4cbcec6d95  
+> T1—T16 代码测试基线：`0bd146ef0f676effe059c1874840952ef06d462d`（T16 实现提交）；阶段文档在整理前的快照提交：`950fe32ddf23f32cdb066aec9097f9c1a5cb4956`。  
 > 目的：明确 Python 三节点参考模型、Android 生产代码、Robolectric/SQLite 测试和真实设备验收之间的证据关系。不得把某一层的通过外推为其他层通过。
 
 ## 1. 分层原则
@@ -122,7 +122,7 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 
 ## 12. T1—T16 阶段回归基线（2026-11-30）
 
-- 当前代码/文档参考 HEAD：`3b557fcd04ae29377c2b832a1ee09c4cbcec6d95`；T16 测试实现提交：`0bd146ef0f676effe059c1874840952ef06d462d`。
+- 代码测试基线：T16 测试实现提交 `0bd146ef0f676effe059c1874840952ef06d462d`；T1—T16 回归结果适用于该代码基线。文档快照提交 `950fe32ddf23f32cdb066aec9097f9c1a5cb4956` 仅用于标识本次文档校正的父版本，不作为代码测试基线。
 - T1—T16 针对性系统回归：Python 三节点 Linux 57/57、Windows 57/57；完整 Python 验证 606 项通过；Android `testDebugUnitTest` 与 `assembleDebug` 成功；Windows Socket Binding 成功。
 - 文档提交 CI Run [46443766460](https://github.com/shua00/rebackmyphone3/actions/runs/46443766460) 8/8 Jobs 成功；APK Artifact `app-diagnostic-and-slim-apks` 797,823 bytes。
 - 完整 Python 606 项包含多个独立项目验证（含 Rescue2 参考模型），不是 LAN P2P 专项测试数。LAN P2P 三节点专项仍为 57 项。
