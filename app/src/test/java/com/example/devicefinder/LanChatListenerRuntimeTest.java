@@ -524,19 +524,22 @@ public class LanChatListenerRuntimeTest {
         LanChatPathRegistry registry = new LanChatPathRegistry();
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
         String path = "dual-role-retire-recover";
+        LanPathIdentity identity = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.0.2.10"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.0.2.255")).identity();
+        LanPathVersion oldVersion = new LanPathVersion("dual-role-epoch", identity, 10L);
+        LanPathVersion newVersion = new LanPathVersion("dual-role-epoch", identity, 11L);
         DatagramSocket oldUnicastSocket = socket(), oldIngressSocket = socket();
         DatagramSocket newUnicastSocket = socket(), newIngressSocket = socket();
         try {
             LanChatListenerRuntime.Lease oldUnicast = runtime.register(path,
-                    LanChatListenerKey.Role.UNICAST, oldUnicastSocket, 10L);
+                    LanChatListenerKey.Role.UNICAST, oldUnicastSocket, oldVersion);
             LanChatListenerRuntime.Lease oldIngress = runtime.register(path,
-                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldIngressSocket, 11L);
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldIngressSocket, oldVersion);
             LanChatListenerInstance oldUnicastInstance = new LanChatListenerInstance(path,
-                    LanChatListenerKey.Role.UNICAST, new LanPathVersion("dual-role-epoch",
-                            new LanPathIdentity("wlan0", "192.0.2.10/24"), 10L), 10L, null);
+                    LanChatListenerKey.Role.UNICAST, oldVersion, 10L, null);
             LanChatListenerInstance oldIngressInstance = new LanChatListenerInstance(path,
-                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldUnicastInstance.pathVersion,
-                    11L, null);
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldVersion, 11L, null);
             assertTrue(runtime.installInstance(oldUnicastInstance));
             assertTrue(runtime.installInstance(oldIngressInstance));
 
@@ -546,14 +549,13 @@ public class LanChatListenerRuntimeTest {
             assertEquals(4, runtime.removePath(path));
 
             LanChatListenerRuntime.Lease newUnicast = runtime.register(path,
-                    LanChatListenerKey.Role.UNICAST, newUnicastSocket, 20L);
+                    LanChatListenerKey.Role.UNICAST, newUnicastSocket, newVersion);
             LanChatListenerRuntime.Lease newIngress = runtime.register(path,
-                    LanChatListenerKey.Role.BROADCAST_INGRESS, newIngressSocket, 21L);
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, newIngressSocket, newVersion);
             LanChatListenerInstance newUnicastInstance = new LanChatListenerInstance(path,
-                    LanChatListenerKey.Role.UNICAST, oldUnicastInstance.pathVersion, 20L, null);
+                    LanChatListenerKey.Role.UNICAST, newVersion, 20L, null);
             LanChatListenerInstance newIngressInstance = new LanChatListenerInstance(path,
-                    LanChatListenerKey.Role.BROADCAST_INGRESS, oldUnicastInstance.pathVersion,
-                    21L, null);
+                    LanChatListenerKey.Role.BROADCAST_INGRESS, newVersion, 21L, null);
             assertTrue(runtime.installInstance(newUnicastInstance));
             assertTrue(runtime.installInstance(newIngressInstance));
 
@@ -569,7 +571,7 @@ public class LanChatListenerRuntimeTest {
             assertSame(newIngressInstance,
                     runtime.getInstance(path, LanChatListenerKey.Role.BROADCAST_INGRESS));
             assertEquals(2, runtime.listenerCount());
-            assertEquals(2, runtime.unicastListenerCount() + 1);
+            assertEquals(1, runtime.unicastListenerCount());
             assertEquals(2, runtime.instanceCount());
         } finally {
             oldUnicastSocket.close();
