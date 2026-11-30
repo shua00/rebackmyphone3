@@ -1,6 +1,6 @@
 # Rescue2 RDS-1 参考模型首轮实现记录
 
-状态：RDS-1 持续扩展中；C01 已完成 Push/PR CI，C04 场景已提交，等待本轮 CI 证据  
+状态：RDS-1 持续扩展中；C01、C04 已完成对应 Push/PR CI；C03 参考模型场景已提交，等待 CI 证据  
 日期：2026-11-30  
 关联契约：[RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md](RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md)  
 关联决策建议：[RESCUE2_RDS0_OPEN_DECISIONS.md](RESCUE2_RDS0_OPEN_DECISIONS.md)
@@ -133,3 +133,34 @@ Fixture validator 检查版本、字段集合、scenarioId、seed、逻辑时钟
 - 已补充 Java 单元测试 `timeoutReturnsBeforeProbeWorkerThatIgnoresInterruptExits()`：Probe 忽略 interrupt 并等待 CountDownLatch，断言执行结果已为 TIMEOUT 时 worker 仍未退出，再于 finally 释放屏障并等待 worker 结束。该测试对应 Push/PR Run `46367118728` / `46367123753`，两条 Android Build 尚在执行，待最终状态补记。
 - 推荐的有界 worker 池、最大并发数、排队/拒绝策略属于 RDS-0 目标建议；当前生产实现并未采用，C04 不将其当成现状。
 - 本轮未修改 Android 生产代码；新增的 Java 单元测试仅验证现有线程生命周期行为。旧版 `pull_logs_multi()` 未改动；远程诊断仍封存；真机验收仍暂停。
+
+### RDS-C04 CI 最终验收补记
+
+- Java 单元测试 `timeoutReturnsBeforeProbeWorkerThatIgnoresInterruptExits()` 所在提交 `88c863df686bfd528cfcc79bec0d0025f699b19e` 的 Push Run [46367118728](https://github.com/shua00/rebackmyphone3/actions/runs/46367118728) 与 PR Run [46367123753](https://github.com/shua00/rebackmyphone3/actions/runs/46367123753) 均最终 `completed/success`。
+- 文档更新提交 `3937bedea8617fdd58e21de9f95a7a684b50ed33` 的 PR Run [46367312785](https://github.com/shua00/rebackmyphone3/actions/runs/46367312785) 也 `completed/success`。
+- 因此 C04 Python 模型、Linux/Windows 专项、Java/Robolectric 屏障测试和 Android Build 均有 CI 成功证据；仍不等于真实 Android 设备运行时或长期负载验收。
+
+## 10. RDS-C03 ReplayStore / ConsentStore 跨实例读改写交错
+
+### 10.1 生产实现核查
+
+- `DiagnosticTaskReplayStore.acceptOnce()` 与 `DiagnosticTaskConsentStore.registerPending()` 都声明为 `synchronized`，但锁对象是各自 Store 实例；不同实例不共享 monitor。
+- 两个 Store 构造函数从 Application Context 获取同名 SharedPreferences，因此独立实例共享同一底层偏好文件。
+- ReplayStore 的 `getAll()`、逐项检查、容量判断与最终 `Editor.commit()` 是多个独立操作；ConsentStore 的 `getString()`/`getAll()` 检查与最终 `Editor.commit()` 同样不是跨实例原子 compare-and-set。
+- SharedPreferences 单次 Editor commit 的持久化不等于前置读、检查、后置写构成一个原子事务。
+
+### 10.2 C03 确定性交错模型
+
+- 新增事件：`REPLAY_INSTANCE_READ`、`REPLAY_INSTANCE_COMMIT`、`CONSENT_INSTANCE_READ`、`CONSENT_INSTANCE_COMMIT`。
+- Fixture：`RDS-C03-two-store-instances-stale-read-then-commit`。
+- Replay A/B 两实例先后读取共享存储，均观察到 taskId/nonce 未出现；随后分别提交，模型记录两个实例调用均返回 ACCEPTED。
+- Consent A/B 两实例均观察到 task row 不存在；随后分别提交 PENDING，模型记录两个实例调用均返回 ACCEPTED，最终共享存储只有一条 task row。
+- 该模型突出“两个调用都可能报告成功”与“最终存储只有一个同键记录”的区别。它不是实际 SharedPreferences 线程竞态复现，不证明真实运行中每次都会发生。
+
+### 10.3 归因与后续验证
+
+- 当前模型只证明代码结构存在非原子窗口；不能单独登记生产缺陷，也不能把此结果当成 Robolectric 多线程压力测试结论。
+- 后续若需真实适配器验证，可在 Robolectric 中创建两个 Store 实例并用 CountDownLatch 同步并发调用，重复执行不同 taskId/nonce 和同 taskId/nonce 两类用例；概率压力测试只能提供观察证据，不应替代确定性线性化测试。
+- 若要稳定复现 stale-read，需要可控的存储适配器/测试 seam，在读快照与 commit 之间设置屏障；是否引入此 seam 或改为 SQLite 原子约束，应先确认目标语义，不为测试而无必要扩大生产 API。
+- 当前推荐目标仍以 RDS-0 开放决策为准：若明确支持单进程多实例，需共享锁/单一协调器或原子存储约束；若仅支持单实例，应明确并强制实例生命周期约束。尚未批准生产修复方案。
+- 本轮未修改 Android 生产代码、Android Store 测试、CI workflow 或旧版 `pull_logs_multi()`；远程诊断仍封存；真机验收仍暂停。
