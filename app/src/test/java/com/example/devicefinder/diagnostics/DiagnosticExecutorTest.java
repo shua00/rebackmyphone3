@@ -113,6 +113,56 @@ public class DiagnosticExecutorTest {
         }
     }
 
+
+    @Test public void nextProbeStartsWhileTimedOutProbeWorkerIsStillRunning() throws Exception {
+        CountDownLatch firstWorkerStarted = new CountDownLatch(1);
+        CountDownLatch releaseFirstWorker = new CountDownLatch(1);
+        CountDownLatch firstWorkerExited = new CountDownLatch(1);
+        AtomicInteger secondObservedFirstStillRunning = new AtomicInteger();
+        DiagnosticExecutor.TestCase first = new DiagnosticExecutor.TestCase(
+                "non_cooperative_first", new DiagnosticExecutor.Probe() {
+            public boolean isSupported() { return true; }
+            public Map<String, Long> execute() {
+                firstWorkerStarted.countDown();
+                try {
+                    while (true) {
+                        try {
+                            releaseFirstWorker.await();
+                            break;
+                        } catch (InterruptedException ignored) {
+                            // Deliberately keep running after the executor times out.
+                        }
+                    }
+                    return Collections.emptyMap();
+                } finally {
+                    firstWorkerExited.countDown();
+                }
+            }
+        }, 30L);
+        DiagnosticExecutor.TestCase second = new DiagnosticExecutor.TestCase(
+                "second", new DiagnosticExecutor.Probe() {
+            public boolean isSupported() { return true; }
+            public Map<String, Long> execute() {
+                if (firstWorkerExited.getCount() == 1L)
+                    secondObservedFirstStillRunning.incrementAndGet();
+                return Collections.emptyMap();
+            }
+        }, 1000L);
+        try {
+            DiagnosticRun run = DiagnosticExecutor.execute(metadata(),
+                    Arrays.asList(first, second), 2, null, null);
+            assertTrue(firstWorkerStarted.await(1, TimeUnit.SECONDS));
+            assertEquals(DiagnosticRun.Status.TIMEOUT, run.cases.get(0).status);
+            assertEquals(DiagnosticRun.Status.PASS, run.cases.get(1).status);
+            assertEquals("the next Probe overlapped the timed-out worker",
+                    1, secondObservedFirstStillRunning.get());
+        } finally {
+            releaseFirstWorker.countDown();
+            assertTrue("first Probe worker did not exit after release",
+                    firstWorkerExited.await(2, TimeUnit.SECONDS));
+        }
+    }
+
     @Test public void exceptionsBecomeStableCodesWithoutLeakingExceptionMessages() {
         DiagnosticExecutor.TestCase timeout = new DiagnosticExecutor.TestCase(
                 "socket", new DiagnosticExecutor.Probe() {
