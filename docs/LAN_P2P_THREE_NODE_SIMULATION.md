@@ -529,3 +529,10 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - 当 Peer B 已完成 ACK、Peer C 仍待最终 ACK 时，message 级兼容聚合集合会同时包含 ACKed 和 pending 状态。
 - recover_fragmented 的返回值必须查询 (target_peer_id, message_id) 的 acked_targets，不能只查询 message_id 聚合视图。
 - 新增断言：B 已 ACK、C 最终 ACK 丢失时，C 的恢复结果必须为 0 且继续留在 Outbox；C 的最终 ACK 到达后才返回 1。
+
+
+## T12：普通消息的多收件人 ACK/Outbox 隔离
+
+- 将 T11 target-scoped 状态扩展到非分片普通消息：同一 message_id 发给 B/C，B 的 ACK 丢失而 C 已 ACK 时，B 必须继续待发。
+- B 的恢复事件只能清理 B 的目标记录，不能覆盖或重置 C 的 ACK。
+- 验证兼容 message 级聚合视图在部分完成期间允许同时存在 acked 与 outbox；真正的完成判断以目标级集合为准。

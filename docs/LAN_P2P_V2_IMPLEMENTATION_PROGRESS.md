@@ -2102,3 +2102,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 场景：Peer B 已 ACK 同一 message_id，Peer C 的最终 ACK 仍丢失；旧返回值可能将 C 的恢复误报为成功。
 - 修正为按 (target, message_id) 查询 acked_targets；扩展 T11 测试先让 C 的最终 ACK 丢失，断言恢复返回 0 且 C 仍在 Outbox，再恢复最终 ACK 后才返回 1。
 - 归类 LAN-MD-003 / MODEL_DEFECT；不涉及 Android 生产代码。待本修正提交 CI 通过后关闭。
+
+
+## 2026-11-30：T12 普通消息多收件人状态隔离（实施后待 CI）
+
+- 在 T11 修正分片消息 per-target 状态后，新增普通消息同 message_id 多收件人的独立回归，覆盖 ACK 丢失、另一个目标先完成、单目标 Outbox 恢复及最终聚合状态清理。
+- 目标是确保 _deliver_due_acks、recover_outbox 和 send 的 target-scoped 语义不只适用于 fragmented 消息。
+- 专项测试预计由 53 项增至 54 项；不修改 Android 生产代码。

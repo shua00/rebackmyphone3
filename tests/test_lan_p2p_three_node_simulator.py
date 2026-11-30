@@ -86,6 +86,48 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         self.assertEqual(metrics["data_dispatches"], 1)
         sim.assert_invariants()
 
+    def test_message_ack_and_outbox_state_are_independent_per_fixed_recipient(self):
+        sim = ThreeNodeLanSimulator()
+        for peer, ip, path in (
+                ("sender", "10.0.1.1", "sender-wifi"),
+                ("peer-b", "10.0.1.2", "peer-b-wifi"),
+                ("peer-c", "10.0.1.3", "peer-c-wifi")):
+            sim.attach_path(peer, Path(path, ip, "10.0.1.0/24", "lan"))
+        for source, source_path, target, target_path in (
+                ("sender", "sender-wifi", "peer-b", "peer-b-wifi"),
+                ("peer-b", "peer-b-wifi", "sender", "sender-wifi"),
+                ("sender", "sender-wifi", "peer-c", "peer-c-wifi"),
+                ("peer-c", "peer-c-wifi", "sender", "sender-wifi")):
+            sim.allow_unicast(source, source_path, target, target_path)
+
+        sim.dropped_acks.add(("sender", "peer-b"))
+        self.assertTrue(sim.send("sender", "peer-b", "shared-short-message")[0])
+        self.assertIn(("peer-b", "shared-short-message"),
+                      sim.nodes["sender"].outbox_targets)
+        self.assertNotIn(("peer-b", "shared-short-message"),
+                         sim.nodes["sender"].acked_targets)
+
+        self.assertTrue(sim.send("sender", "peer-c", "shared-short-message")[0])
+        sender = sim.nodes["sender"]
+        self.assertIn(("peer-c", "shared-short-message"), sender.acked_targets)
+        self.assertIn(("peer-b", "shared-short-message"), sender.outbox_targets)
+        # Aggregate compatibility views may legitimately overlap during partial delivery.
+        self.assertIn("shared-short-message", sender.acked)
+        self.assertIn("shared-short-message", sender.outbox)
+
+        sim.dropped_acks.remove(("sender", "peer-b"))
+        self.assertEqual(sim.recover_outbox("sender", "peer-b"), 1)
+        sender = sim.nodes["sender"]
+        self.assertIn(("peer-b", "shared-short-message"), sender.acked_targets)
+        self.assertIn(("peer-c", "shared-short-message"), sender.acked_targets)
+        self.assertFalse(sender.outbox_targets)
+        self.assertNotIn("shared-short-message", sender.outbox)
+        self.assertIn("shared-short-message",
+                      sim.nodes["peer-b"].durable_messages)
+        self.assertIn("shared-short-message",
+                      sim.nodes["peer-c"].durable_messages)
+        sim.assert_invariants()
+
     def test_fragment_ack_and_outbox_state_are_independent_per_fixed_recipient(self):
         sim = ThreeNodeLanSimulator()
         for peer, ip, path in (

@@ -91,3 +91,11 @@ GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结�
 - Android `testDebugUnitTest`、`assembleDebug`、APK 变体标记和 Artifact 上传均成功；Artifact `app-diagnostic-and-slim-apks`：797,816 bytes。
 - 本次新增 SQLite fragment-session 测试覆盖 Store close/reopen、索引顺序、重复/冲突、32 会话上限、TTL 和 Inbox commit 后临时缓存清理。
 - 测试使用 Robolectric/SQLite；不等于真实 OS 强杀、设备断电、TrackingService UDP 端到端或真机网络验收。
+
+
+## 10. T11 多收件人分片目标状态回归样本（2026-11-30）
+
+- Run [46423138448](https://github.com/shua00/rebackmyphone3/actions/runs/46423138448)，commit `9665e4e24fd28e3dc86c7eba37c3a48701614568`，completed/success，8/8 Job 成功；Artifact `app-diagnostic-and-slim-apks` 为 797,815 bytes。
+- Linux Python 3.13.18：53/53；默认 total 0.022198s、execution 0.015296s、process CPU 0.021178s；tracemalloc total 0.093461s、peak 826,425 bytes。
+- Windows Python 3.13.17：53/53；默认 total 0.038144s、execution 0.018164s、process CPU 0.015625s；tracemalloc total 0.112834s、peak 853,199 bytes。
+- 上述 CPU/heap 为 GitHub Runner 测试进程指标；非 Android 设备资源测量。
