@@ -44,6 +44,7 @@ public class LanChatRetryPolicyTest {
         assertEquals(32_000L, LanChatRetryPolicy.recoveryFailureRetryDelayMs(7));
         assertEquals(60_000L, LanChatRetryPolicy.recoveryFailureRetryDelayMs(8));
         assertEquals(60_000L, LanChatRetryPolicy.recoveryFailureRetryDelayMs(99));
+        assertEquals(60_000L, LanChatRetryPolicy.recoveryFailureRetryDelayMs(Integer.MAX_VALUE));
     }
 
     @Test public void pendingOutboxCapacityIsRaisedAndByteBounded() {
