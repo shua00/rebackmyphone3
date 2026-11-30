@@ -844,5 +844,6 @@
 - [x] 明确语义：已知目标在消息持久化时固定；初始目标为空时，仅首次真实广播开始后的有界发现窗口接纳新验证 Peer；排队阶段 deadline=0 不加入；窗口到期后拒绝迟到 Peer。
 - [x] Python 模型新增窗口与持久 deadline；Android SQLite/Robolectric 新增窗口内 admission、Store 重建、到期拒绝及直接快照不扩张测试。
 - [x] Push Run `46432572545`、PR Run `46432588638` 均 8/8 成功；Linux/Windows 三节点 57/57；Android 单测、APK 构建和上传成功。
-- [ ] T15：对 `markPeerRouteRegistryAdmitted()` 做事务故障注入，验证 Peer 路由 admission 与 recipient target admission 同事务提交/回滚，并审查 ACK/fragment ACK 是否能绕过 target admission。
+- [x] T15：对 `markPeerRouteRegistryAdmitted()` 做事务级故障注入，验证 Peer 路由 admission 与开放发现窗口 target admission 同事务提交/回滚；审查 ACK/fragment ACK 的目标准入边界。Push/PR Run `46434952057` / `46434965796` 均 8/8 成功，Android 单测与 APK 构建通过。
+- [ ] T16：补齐普通消息 ACK 在开放发现窗口内加入 target 的正向测试，并覆盖 deadline=0、窗口过期、重复 ACK 幂等和窗口不被 ACK 延长。
 - 结论：T14 未发现生产缺陷；未修改 Android 生产逻辑，CI 不等于真机验收。

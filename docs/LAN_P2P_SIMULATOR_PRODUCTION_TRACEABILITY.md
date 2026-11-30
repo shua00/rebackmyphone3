@@ -2,7 +2,7 @@
 
 > 更新时间：2026-11-30  
 > 分支：feature/lan-p2p-v2-only  
-> 当前参考提交：12e4607a82581ace4d73a2c903b808692b1e08d2  
+> 当前参考提交：ed326b7b8ba7f760c2879eb606e51ffc9976c28a  
 > 目的：明确 Python 三节点参考模型、Android 生产代码、Robolectric/SQLite 测试和真实设备验收之间的证据关系。不得把某一层的通过外推为其他层通过。
 
 ## 1. 分层原则
@@ -42,11 +42,11 @@
 | LanPathResourceOwnerTest | 2 |
 | LanSocketBindingTest | 2 |
 | LanSocketBindingBroadcastListenerTest | 2 |
-| LanChatStorePersistenceTest | 27 |
+| LanChatStorePersistenceTest | 29 |
 | LanChatRetryPolicyTest | 5 |
 | LanP2pFragmentsTest | 4 |
 | LanChatStoreFragmentSessionTest | 3 |
-| **合计（本次抽查文件）** | **127** |
+| **合计（本次抽查文件）** | **129** |
 
 Python 三节点专项当前为 57 项（T14，Linux/Windows 均 57/57）；T1—T5 时记录的 572 项是当时完整 Python 回归集合的历史通过数，两者不可相加或混为一个覆盖率指标。
 
@@ -98,4 +98,14 @@ Python 三节点专项当前为 57 项（T14，Linux/Windows 均 57/57）；T1�
 - 生产路径：`TrackingService.persistPendingLanChat()` → `LanChatStore.enqueueWithRecipientSnapshot()`；首次真实广播 dispatch → `beginOrReadDiscoveryWindow()`；认证 Peer route admission → `markPeerRouteRegistryAdmitted()` → 同事务 `addDiscoveryPeerToOpenMessages()`。
 - 已知目标在消息创建时固定；空目标路径只在首次真实广播开始后的有界窗口内接纳新验证 Peer；deadline=0 排队期间不加入；过期后 finalize 并拒绝迟到 Peer。Store close/reopen 后 deadline 与 target rows 保留。
 - Python T14 模型和 Android 两项 SQLite/Robolectric 测试已对齐该语义。Linux/Windows 57/57；Push/PR Run `46432572545`、`46432588638` 均 8/8 成功。
-- T15 继续核验 route admission 与 recipient admission 在单个 SQLite 事务中的故障回滚语义。
+- T15 已验证 route admission 与 recipient admission 在单个 SQLite 事务中的故障回滚语义。T16 补齐普通消息 ACK 在开放 discovery window 内创建 target 的正向测试，并验证 ACK 不延长 deadline。
+
+
+## 10. T15 路由准入与发现目标准入的事务原子性
+
+- 生产方法：`LanChatStore.markPeerRouteRegistryAdmitted()` 先更新 peer 的 `verified_route_admitted`，再调用 `addDiscoveryPeerToOpenMessages()`，两者处于同一 SQLite transaction。
+- 成功测试验证 route flag 与 `lan_outbox_targets` 同时提交；故障测试使用 SQLite trigger 拒绝 target INSERT，确认 route flag 回滚、target row 不存在；移除 trigger 后重试两者共同提交。
+- ACK 路径审查：普通 ACK 只更新已有 target，或在开放 discovery window 内创建 target；广播分片 ACK 仅允许首轮片段 0..7 在窗口内创建临时 target，并限制最多 64 个；后续 fragment ACK 只更新既有 target。
+- 新增测试：`verifiedPeerRouteAdmissionAndDiscoveryTargetJoinCommitAtomically()`、`failedDiscoveryTargetInsertRollsBackVerifiedPeerRouteAdmission()`。
+- CI：Push Run `46434952057`、PR Run `46434965796` 均 8/8 成功；Linux/Windows 57/57；Android `testDebugUnitTest`、`assembleDebug` 成功。
+- 本批只修改测试，没有修改 Android 生产逻辑；Robolectric/CI 不代表真机网络或 OS 进程故障验证。

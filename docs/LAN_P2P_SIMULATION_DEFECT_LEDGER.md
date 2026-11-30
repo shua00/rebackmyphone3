@@ -1,8 +1,8 @@
-# LAN P2P 仿真缺陷与问题台账（T1—T13）
+# LAN P2P 仿真缺陷与问题台账（T1—T15）
 
 > 建立日期：2026-11-30  
 > 适用分支：`feature/lan-p2p-v2-only`  
-> 依据：`docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、三节点仿真专题文档、生产追踪矩阵及已记录 CI 证据（更新至 T13）。  
+> 依据：`docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、三节点仿真专题文档、生产追踪矩阵及已记录 CI 证据（更新至 T15）。  
 > 说明：本台账从 T1—T5 第一版台账扩展而来，不代表历史证据已全部补齐。缺失的 Case ID、日志、具体发现时间等均标为待补证；不推测、不补造。状态按已有记录登记，后续可在补齐证据后修订。
 
 ## 1. 汇总
@@ -231,3 +231,13 @@
 - CI：PR Run `46424785348` completed/success，8/8 Job 成功；Linux/Windows 三节点专项均 56/56，完整 Python、Windows Socket Binding、Rescue2 模型双平台、Android Build、APK 标记和 Artifact 上传均成功。
 - Artifact：`app-diagnostic-and-slim-apks`，797,881 bytes。
 - 结论：T13 已验收；该契约与产品“消息创建后收件人不可扩张”约束一致，不代表 Android 生产 Outbox 已由本批新增代码修改，也不代表真机通过。
+
+
+## 14. T14/T15 发现窗口与路由准入核验（未发现新缺陷）
+
+- T14 核验空目标消息只在首次真实广播后的有界发现窗口接纳新验证 Peer；排队阶段 deadline=0 不加入，窗口过期后拒绝迟到 Peer。T14 增加 Python 模型和 Android SQLite/Robolectric 测试。
+- T15 通过 SQLite trigger 故障注入验证 `markPeerRouteRegistryAdmitted()` 中 route admission 与 discovery target admission 同事务提交/回滚；失败时两者均回滚，移除故障后重试成功。
+- ACK 准入审查：普通 ACK 不得在关闭窗口后创建新 target；广播分片 ACK 的临时 target 仅允许在开放窗口内由首轮分片 ACK 创建，并受 fragment index、端口、消息长度及 64 target 上限约束；后续 fragment ACK 只更新既有 target。
+- T14/T15 均未发现新的 PRODUCTION_DEFECT、MODEL_DEFECT 或 TEST_DEFECT；没有修改 Android 生产逻辑，不增加缺陷计数。
+- T15 Push/PR Run `46434952057` / `46434965796` 均 8/8 成功，Linux/Windows 57/57，Android 单测与 APK 构建成功。
+- 下一步 T16 补齐普通消息 ACK 在开放窗口内创建 target 的正向测试，并验证 ACK 不延长 discovery deadline。

@@ -565,3 +565,12 @@ T5 的主要验证位于 Android 生产类 Java Runtime/Gate 测试，而不是 
 - Android `LanChatStorePersistenceTest` 新增窗口内 admission/Store 重建/过期拒绝，以及直接已知目标不扩张两项 SQLite 测试。
 - PR Run [46432588638](https://github.com/shua00/rebackmyphone3/actions/runs/46432588638)，Push Run [46432572545](https://github.com/shua00/rebackmyphone3/actions/runs/46432572545)，均 8/8 Job 成功；Linux/Windows 57/57，Android 单测和 APK 构建成功。
 - 本批没有修改 Android 生产逻辑；CI 与 Robolectric 测试不代表真实 Android 网络、OS 强杀或真机验收。
+
+
+## T15：Peer 路由准入与发现窗口目标准入原子性
+
+- Android SQLite 测试验证 `markPeerRouteRegistryAdmitted()` 的 Peer route flag 与开放发现窗口 target row 同事务提交。
+- SQLite trigger 注入 target INSERT 失败后，route admission flag 与 target row 均回滚；移除 trigger 后重试，两者共同提交。
+- ACK 路径审查确认：普通 ACK 的新 target 只能在打开且未过期的 discovery window 中创建；fragment ACK 的临时 target 仅接受首轮片段 0..7、限制最多 64 个；后续 fragment ACK 不创建目标。
+- Push Run [46434952057](https://github.com/shua00/rebackmyphone3/actions/runs/46434952057) 与 PR Run [46434965796](https://github.com/shua00/rebackmyphone3/actions/runs/46434965796) 均 8/8 Job 成功；Android 单测与 APK 构建成功。
+- 本批只增加测试，无 Android 生产代码修改；不代表真机网络或跨进程故障验证。

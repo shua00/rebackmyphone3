@@ -116,3 +116,19 @@ GitHub Actions Job 摘要接口当前返回 Job 名称、Job ID、状态和结�
 - Windows Python 3.13.17：56/56；discovery 0.046988s、execution 0.044414s、total 0.100321s、process CPU 0.062500s、tracemalloc peak 882,229 bytes。
 - 两个平台均 0 failed、0 skipped；数据来自 GitHub Runner Python 测试进程，不是 Android 设备 CPU/RSS/耗电，也不是实际网络字节或广播次数。
 - Run 总墙钟时间、Job 独立时长和排队时间仍按本文件第 1—3 节的采集限制解释；不得由专项测试时间推断整条 CI 耗时。
+
+
+## 13. T14 有界首次发现窗口回归样本（2026-11-30）
+
+- Push Run [46432572545](https://github.com/shua00/rebackmyphone3/actions/runs/46432572545) 与 PR Run [46432588638](https://github.com/shua00/rebackmyphone3/actions/runs/46432588638) 均 completed/success，8/8 Job 成功；Android `testDebugUnitTest`、`assembleDebug`、APK 标记和 Artifact 上传成功。
+- PR Artifact `app-diagnostic-and-slim-apks`：797,827 bytes，SHA-256 `447bae2240ddb2086797f8421ebca92138b42065051e3108b34d4f631fc4faae`；Push Artifact 797,798 bytes，SHA-256 `4c67a3c46c7c7b901399bd346d3eb137417d6219c114886734d3bc1beb358cbb`。
+- Linux Python 3.13.18：57/57；discovery 0.004371s、execution 0.008500s、total 0.012881s、process CPU 0.011930s；memory profiling 未启用。
+- Windows Python 3.13.17：57/57；discovery 0.023279s、execution 0.020301s、total 0.043599s、process CPU 0.046875s；memory profiling 未启用。
+- 两个平台均 0 failed、0 skipped；这些是 GitHub Runner Python 测试进程指标，不是 Android 设备 CPU/RSS/耗电，也不是实际网络字节或广播次数。
+
+## 14. T15 路由准入事务回滚回归样本（2026-11-30）
+
+- Push Run [46434952057](https://github.com/shua00/rebackmyphone3/actions/runs/46434952057) 与 PR Run [46434965796](https://github.com/shua00/rebackmyphone3/actions/runs/46434965796) 均 completed/success，8/8 Job 成功；Linux/Windows 三节点 57/57，Android `testDebugUnitTest` 与 `assembleDebug` 成功。
+- PR Artifact `app-diagnostic-and-slim-apks`：797,580 bytes，SHA-256 `736543574cede5fc3b6a2cfc8252f1856a309536bd5331306c34cbd412cbd3be`；Push Artifact 797,584 bytes，SHA-256 `8018b03d5165048c556d94c560b9ff0a8bd1c7b1fc2a694320228f7df153d880`。
+- 本批 Python 三节点专项未增加场景，仍为 57/57；T15 新增的是 Android SQLite/Robolectric 事务故障注入测试，不把它混算成 Python 专项测试数量。
+- CPU/内存指标没有新增设备级测量；APK/CI 成功不代表 Android 真机网络验收。

@@ -2126,7 +2126,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 三节点专项：Linux 56/56，Windows 56/56；完整 Python 验证、Windows Socket Binding、Rescue2 参考模型 Linux/Windows 验证均成功。
 - Android Build APK、APK 变体标记和 Artifact 上传成功；Artifact `app-diagnostic-and-slim-apks` 为 797,881 bytes。该构建成功是当前 CI 证据，不代表真机验收。
 - T11/T12/T13 已完成模型层目标级状态与固定收件人快照闭环；T11/T12 修复的 LAN-MD-002、LAN-MD-003 均已通过对应 CI 关闭。T13 是契约增强，不是生产缺陷修复，也未修改 Android 生产代码。
-- 下一阶段优先开展 T15：对 `markPeerRouteRegistryAdmitted()` 做事务级故障注入，验证 Peer 路由 admission 与开放发现窗口 target admission 同事务提交/回滚；同时检查真实 ACK/fragment ACK 是否可能绕过 target admission 规则。
+- 下一阶段优先开展 T16：补齐普通消息 ACK 在开放发现窗口内加入 target 的正向测试，并覆盖 deadline=0、窗口过期、重复 ACK 幂等和窗口不被 ACK 延长。
 - 之后再评估 TrackingService UDP 分片接收→SQLite→重组→Inbox→最终 ACK 的最小集成测试边界；不做大规模 TrackingService 重构。
 - 真机验收仍暂停，除非用户明确重新授权。模型测试、Android 单元测试和 CI 不能代替真实设备网络验证。
 
@@ -2139,3 +2139,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Android 新增 `verifiedPeersJoinOnlyTheStartedDiscoveryWindowAndWindowSurvivesReopen()`、`directKnownRecipientSnapshotDoesNotExpandWithLaterVerifiedPeers()` 两项 SQLite/Robolectric 测试。
 - 提交 `12e4607a82581ace4d73a2c903b808692b1e08d2`；Push Run `46432572545` 与 PR Run `46432588638` 均 8/8 成功，Linux/Windows 三节点 57/57；Android `testDebugUnitTest`、`assembleDebug`、APK 标记和 Artifact 上传成功。
 - PR Artifact：797,827 bytes，SHA-256 `447bae2240ddb2086797f8421ebca92138b42065051e3108b34d4f631fc4faae`。没有发现新生产缺陷；CI/Robolectric 不代表真机网络验收。
+
+
+## 2026-11-30：T15 Peer 路由准入与发现窗口目标准入原子性（已验收）
+
+- 新增 `verifiedPeerRouteAdmissionAndDiscoveryTargetJoinCommitAtomically()`：验证 `markPeerRouteRegistryAdmitted()` 在开放发现窗口中同时提交 `verified_route_admitted=1` 与目标 Peer 的 `lan_outbox_targets` 行。
+- 新增 `failedDiscoveryTargetInsertRollsBackVerifiedPeerRouteAdmission()`：通过 SQLite trigger 注入 target INSERT 失败，验证 route admission 标记回滚、目标行不存在；移除 trigger 后重试，两者共同提交。
+- 审查 ACK 准入：普通 `acknowledge()` 仅能更新既有目标，或在真实打开且未过期的 discovery window 内创建目标；`admitBroadcastFragmentAckTarget()` 仅接受首轮分片索引 0..7、有效窗口、有效端口并限制最多 64 个临时目标；`acknowledgeTargetFragment()` 只更新已存在的目标行，不会自行创建目标或 Peer 信任记录。已有测试覆盖未知目标、窗口关闭和 per-peer bitmap 隔离。
+- 本批只修改 Android SQLite/Robolectric 测试，没有修改 Android 生产逻辑，也没有新增缺陷。
+- 提交 `ed326b7b8ba7f760c2879eb606e51ffc9976c28a`；Push Run `46434952057`、PR Run `46434965796` 均 completed/success，8/8 Job 成功；Linux/Windows 三节点 57/57，Android `testDebugUnitTest`、`assembleDebug`、APK 标记与 Artifact 上传成功。
+- PR Artifact：`app-diagnostic-and-slim-apks`，797,580 bytes；SHA-256 `736543574cede5fc3b6a2cfc8252f1856a309536bd5331306c34cbd412cbd3be`。
+- 下一步 T16 聚焦普通消息 ACK 在开放发现窗口内的正向 admission，以及窗口 deadline 不被 ACK 延长。
