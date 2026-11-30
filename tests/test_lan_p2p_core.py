@@ -2819,21 +2819,30 @@ class LanP2PCoreTests(unittest.TestCase):
         tracking = (
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
+        coordinator = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatTargetDispatchCoordinator.java"
+        ).read_text(encoding="utf-8")
         java_tests = (
-            repo_root / "app/src/test/java/com/example/devicefinder/LanChatStorePersistenceTest.java"
+            repo_root / "app/src/test/java/com/example/devicefinder/LanChatTargetDispatchCoordinatorTest.java"
         ).read_text(encoding="utf-8")
         reservation = tracking.index(
             'store.markAttempt(messageId, peerId, attemptedEndpoint, "");'
         )
-        dispatch = tracking.index("sendLanUdpPacket(peerDispatchContext, p,", reservation)
-        between = tracking[reservation:dispatch]
-        self.assertLess(reservation, dispatch)
-        # This records the current bounded race; it does not claim a post-reservation ACK recheck.
-        self.assertNotIn("store.isTargetAcked", between)
-        self.assertIn(
-            "ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram",
-            java_tests,
+        dispatch = tracking.index(
+            "dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,",
+            reservation,
         )
+        self.assertLess(reservation, dispatch)
+        self.assertIn("lanChatTargetDispatchCoordinator.dispatchIfPending", tracking)
+        self.assertIn("state.isTargetAcked(messageId, peerId)", coordinator)
+        self.assertIn("state.isTargetFragmentAcked(messageId, peerId, fragmentIndex)", coordinator)
+        self.assertIn("gate.runExclusive(messageId, peerId", coordinator)
+        self.assertIn("runLanChatTargetAckMutation(messageId, senderId", tracking)
+        self.assertIn("() -> store.acknowledge(messageId, senderId)", tracking)
+        self.assertIn("() -> store.acknowledgeTargetFragment(messageId, senderId, fragmentIndex)", tracking)
+        self.assertIn("ackWaitsForOnlyCurrentDatagramThenBlocksNext", java_tests)
+        self.assertIn("fragmentAckSkipsOnlyThatFragmentAndAllowsCompletionProbe", java_tests)
+        self.assertIn("unrelatedTargetsRemainIndependent", java_tests)
 
     def test_android_peer_ack_is_durable_before_route_activation_and_discovery_snapshot(self):
         repo_root = Path(__file__).resolve().parents[1]

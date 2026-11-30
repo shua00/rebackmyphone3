@@ -195,7 +195,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("context.isCurrent()", helper)
         self.assertIn("isCurrentLanChatTargetBinding(fallback", helper)
         self.assertIn("store.markAttempt(messageId, peerId, endpointKey", helper)
-        self.assertIn("sendLanUdpPacket(context, packet, \"CHAT_UNICAST_FALLBACK\")", helper)
+        self.assertIn('dispatchLanChatTargetPacket(messageId, peerId, store, context, packet, "CHAT_UNICAST_FALLBACK", -1, false)', helper)
         self.assertIn("CHAT_FRAGMENT_UNICAST_FALLBACK", helper)
         self.assertIn("store.recordSuccessfulSendEndpoint(", helper)
         self.assertIn("if (dispatched)", helper)
