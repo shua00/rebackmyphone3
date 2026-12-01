@@ -238,7 +238,7 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
-    public void destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing() throws Exception {
+    public void destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop() throws Exception {
         CountDownLatch packetEntered = new CountDownLatch(1);
         CountDownLatch allowPacketProcessing = new CountDownLatch(1);
         CountDownLatch interruptObserved = new CountDownLatch(1);
@@ -303,8 +303,23 @@ public class TrackingServiceLifecycleTest {
             worker = instance.thread();
             assertNotNull("production secondary listener must own its receive worker", worker);
 
+            Method getPeerId = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+            getPeerId.setAccessible(true);
+            String localPeerId = (String) getPeerId.invoke(service);
+            java.lang.reflect.Field secretField = TrackingService.class.getDeclaredField("RESCUE_SECRET");
+            secretField.setAccessible(true);
+            String secret = (String) secretField.get(null);
+            JSONObject envelope = LanP2pProtocol.create(
+                    "chat.message", "late-lifecycle-peer", "android", "android-main");
+            envelope.put("target_peer_id", localPeerId);
+            envelope.put("message_id", "late-destroy-" + System.nanoTime());
+            envelope.put("body", "must-not-be-accepted-after-destroy");
+            envelope.put("display_name", "Late Lifecycle Test");
+            envelope.put("created_at_ms", System.currentTimeMillis());
+            byte[] payload = LanP2pProtocol.encode(envelope, secret);
+
             sender = new DatagramSocket();
-            byte[] payload = "hold-secondary-handler".getBytes(StandardCharsets.UTF_8);
+            sender.setSoTimeout(350);
             sender.send(new DatagramPacket(payload, payload.length,
                     InetAddress.getByName("127.0.0.1"), 8888));
             assertTrue("real UDP receive loop must enter packet processing",
@@ -328,6 +343,25 @@ public class TrackingServiceLifecycleTest {
             worker.join(1500L);
             assertFalse("production secondary receive worker must exit after packet handling unwinds",
                     worker.isAlive());
+
+            java.util.concurrent.ExecutorService ioExecutor =
+                    (java.util.concurrent.ExecutorService) field(service, "lanChatIoExecutor");
+            assertTrue("Destroy must shut down the LAN IO executor before the held packet resumes",
+                    ioExecutor.isShutdown());
+            java.util.concurrent.ConcurrentHashMap<?, ?> pendingReceives =
+                    (java.util.concurrent.ConcurrentHashMap<?, ?>)
+                            field(service, "pendingLanChatV2Receives");
+            assertTrue("late authenticated packet must remove its receive reservation after rejection",
+                    pendingReceives.isEmpty());
+            try {
+                DatagramPacket ack = new DatagramPacket(new byte[LanP2pProtocol.MAX_DATAGRAM_BYTES],
+                        LanP2pProtocol.MAX_DATAGRAM_BYTES);
+                sender.receive(ack);
+                assertTrue("late authenticated packet must not receive a stored ACK after executor shutdown",
+                        false);
+            } catch (SocketTimeoutException expectedNoAckAfterDestroy) {
+                // The authenticated packet reached the real handler only after its executor was shut down.
+            }
         } finally {
             allowPacketProcessing.countDown();
             if (sender != null) sender.close();
