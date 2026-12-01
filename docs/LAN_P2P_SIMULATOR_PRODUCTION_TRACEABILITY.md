@@ -248,3 +248,37 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - **安全边界：** 不得为了提高日志可见性而放宽 nonce、Peer ID、端口、endpoint、Path/Lease/Generation 或 Registry admission 条件。日志缺口不等于认证漏洞。
 - **下一步建议：** 若用户批准实施，先设计最小诊断修正：区分 HELLO 发送尝试/成功/失败；给异步 admission 失败出口补充同一 challenge ID 与阶段原因；对广播挑战拒绝采样增加有界性说明或计数。只修改必要日志与测试，不增加线程、队列、定时器或新依赖。
 - 本节为只读审查记录；未修改生产/测试代码、未运行 CI、未执行真机验收。
+
+
+## 23. R-03：最小诊断修正实施与 CI 证据（2026-12-01）
+
+### 生产行为调整
+
+- `TrackingService.sendPeerHello()`：在创建 DatagramPacket 后、调用 guarded `sendLanUdpPacket()` 前增加尝试计数；只有调用正常返回才增加成功计数。若 `sentCount == 0`，输出带 challenge ID 的 `dispatch_failed`，清理本次 pending challenge，不安排无意义的 ACK timeout，也不输出成功 TX 事件。
+- 至少一个数据报成功时保留 challenge 和 timeout；TX 事件增加 `status=partial|sent`、`attempted`、`sent`。这些字段只反映本机 Socket dispatch 调用结果，不宣称远端收到。
+- HELLO per-port failure、HELLO creation failure、timeout scheduling failure均有 challenge ID。timeout scheduling failure使用 stage 事件，并清理 pending challenge。
+- 新增一个包内私有辅助方法 `logPeerChallengeStageFailure()`，统一记录 `challenge/stage/peer/reason/path/generation`。它覆盖 Store 不可用、Store upsert false、Registry RuntimeException、durable Registry marker false、Control Executor rejected，以及 Store/Registry/marker 前后的关键 stale Ingress 早退。
+- Directed Challenge 在 pending map 清理前保存短 challenge ID，供异步 Control Executor 失败事件继续关联。
+
+### 不变量与复杂度核对
+
+- `LanPeerChallengeAckPolicy` 和其决策顺序未改；nonce、Peer ID、来源端口、定向 endpoint、Ingress socket/path/generation/resource lease 验证未放宽。
+- Store → Path Registry → durable admission marker → peer cache/latch/recovery 的成功顺序未改。
+- 广播拒绝仍按 nonce 做一次性去重，没有新增每 Peer map 或采样状态。
+- 没有新增生产类、线程、Executor、队列、定时器、持久化字段或依赖；新增 1 个局部日志辅助方法。
+- 与实施前 HEAD `2f86ff9` 比较：TrackingService +75/-14（净增 61 行）；Python 源码契约测试 +41/-2（净增 39 行）。
+
+### 测试与 CI
+
+- 新增 Python 契约测试：`test_peer_challenge_dispatch_result_requires_successful_datagram`、`test_peer_ack_admission_failures_keep_the_challenge_correlation`；并将 Registry 失败顺序断言调整为统一 stage failure helper。
+- CI Run [46630574162](https://github.com/shua00/rebackmyphone3/actions/runs/46630574162)，HEAD `44b0665488c3eaed9d1036a8ec9f017ac37f7358`，Run conclusion success，8/8 Jobs success。
+- Python：611 tests，1 skipped；Android `testDebugUnitTest` + `assembleDebug` 成功；Slim Release `assembleRelease -PincludeDiagnostics=false` 成功；Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型、Windows Socket Binding 全部成功。
+- APK Artifact ID `15479513344`，816,894 bytes；SHA-256 `cbfd130e5f81d1bc116aa938159e9494a711059a1bda071166b8c069006d337e`。
+- 曾有前一 Run 46629579104 第一次 Android 单测运行失败于 R-06 的 `destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap` Destroy 后 bitmap 读取断言；同一 Run 的第二次 Build Job 重跑成功。包含最终 helper 命名/代码的 Run 46630574162 首次执行即成功。此现象留作 R-06 时序敏感测试观察，本批不借机扩展 R-06 范围。
+
+### 尚未证明
+
+- 没有实际 FileLogger 输出的运行时集成断言；当前新增测试验证源码契约和关键日志关联字段。
+- 没有双端真实日志的 challenge ID 端到端闭环证据。
+- 没有热点、VPN、双路由、多网卡、OEM 实机验收。
+- 因此 R-03 保持 OPEN，当前状态：`L2_SOURCE_CONTRACT_AND_CI_CONFIRMED / RUNTIME_LOG_INTEGRATION_UNPROVEN / FIELD_VALIDATION_PENDING`。
