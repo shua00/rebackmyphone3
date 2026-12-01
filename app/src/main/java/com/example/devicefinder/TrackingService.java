@@ -8288,6 +8288,7 @@ public class TrackingService extends Service implements LocationListener {
         return nonce.length() <= 8 ? nonce : nonce.substring(0, 8);
     }
 
+    /** Record a failed challenge stage without implying that route admission succeeded. */
     private void logPeerChallengeStageFailure(String challengeId, String stage, String peerId,
             String reason, String path, long generation) {
         FileLogger.logD("CHAT", "P2P peer.challenge stage_failed challenge=" + challengeId
