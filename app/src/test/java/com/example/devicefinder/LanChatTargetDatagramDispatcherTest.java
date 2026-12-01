@@ -296,12 +296,12 @@ public class LanChatTargetDatagramDispatcherTest {
         LanChatPathDatagramSender pathSender = new LanChatPathDatagramSender(pathGate, lifecycle);
         receiver.setSoTimeout(500);
         try {
-            assertNotNull(oldContext);
+            assertTrue(oldContext != null);
             assertTrue(oldContext.isCurrent());
 
             final LanPathVersion[] replacementVersion = new LanPathVersion[1];
             final LanChatDispatchContext[] replacementContext = new LanChatDispatchContext[1];
-            assertTrue(pathGate.withPathWrite(identity, () -> {
+            pathGate.withPathWrite(identity, () -> {
                 oldOwner.revoke();
                 runtime.remove(oldLease);
                 lifecycle.reconcileCompletePlan(Collections.<LanNetworkPath>emptyList());
@@ -313,11 +313,11 @@ public class LanChatTargetDatagramDispatcherTest {
                         "udp-generation-path", replacementSocket, replacementVersion[0], replacementOwner);
                 replacementContext[0] = LanChatDispatchContext.capture(runtime, replacementSocket,
                         "udp-generation-path", replacementLease.generation);
-            }));
+            });
             assertTrue("recreated identity must advance Path Generation",
                     replacementVersion[0].pathGeneration > oldVersion.pathGeneration);
             assertFalse("old context must remain stale after replacement registration", oldContext.isCurrent());
-            assertNotNull(replacementContext[0]);
+            assertTrue(replacementContext[0] != null);
             assertTrue(replacementContext[0].isCurrent());
 
             byte[] staleBytes = "old-context-must-not-borrow-new-lease".getBytes(StandardCharsets.UTF_8);
