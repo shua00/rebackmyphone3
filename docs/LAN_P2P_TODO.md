@@ -934,7 +934,7 @@
 ## 2026-12-01 R-06：真实 Secondary receive loop 交错
 
 - [x] 增加窄入口 `handleSecondaryLanRealtimePacket(...)`，默认委托原 handler；真实 Secondary receive loop 通过该入口分发，未重构 TrackingService。
-- [x] 新增 `destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing`：真实 loopback UDP 收包 + handler 屏障 + Service Destroy；验证 Owner revoke、Socket close、Lease/Instance remove、Worker interrupt，释放屏障后 Worker 退出。
+- [x] 新增 `destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop`：真实 loopback UDP 收到有效认证 `chat.message` 后在 handler 入口建立屏障；Service Destroy 先 shutdown IO Executor，释放屏障后晚到任务被拒绝、receive reservation 清理、无 ACK，Worker 退出。
 - [x] 更新 Python 静态契约，检查 receive loop → seam → 原 handler 委托链。
 - [x] CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) success；Android 单测、Debug/精简 Release APK、Python、Windows Socket、双平台模拟器和 Rescue2 参考模型通过；Artifact ID `15444421479`。
 - [x] 新增 `destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`：覆盖 Destroy 前已被接受的有效消息任务；Destroy 后继续完成 SQLite inbox commit，验证 Store 引用直到 IO Executor terminated 才清空，并确认旧 ingress Lease 阻止 ACK。
