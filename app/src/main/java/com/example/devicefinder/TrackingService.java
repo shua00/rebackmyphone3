@@ -8288,6 +8288,14 @@ public class TrackingService extends Service implements LocationListener {
         return nonce.length() <= 8 ? nonce : nonce.substring(0, 8);
     }
 
+    private void logPeerChallengeAdmissionFailure(String challengeId, String stage, String peerId,
+            String reason, String path, long generation) {
+        FileLogger.logD("CHAT", "P2P peer.ack admission failed challenge=" + challengeId
+                + " stage=" + stage + " peer=" + (peerId == null ? "" : peerId)
+                + " reason=" + reason + " path=" + (path == null ? "none" : path)
+                + " generation=" + generation);
+    }
+
     private void logPeerChallengeTimeout(String nonce, String mode) {
         PendingPeerChallengeIngress ingress = pendingPeerChallengeIngress.get(nonce);
         String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
@@ -8352,6 +8360,8 @@ public class TrackingService extends Service implements LocationListener {
             pendingPeerChallengeExpectedIds.put(nonce, expectedPeerId);
             pendingPeerChallengeExpectedEndpoints.put(nonce, expectedEndpoint);
         }
+        int attemptedCount = 0;
+        int sentCount = 0;
         try {
             JSONObject hello = LanP2pProtocol.create("peer.hello", getUniqueDeviceId(), "android", "android-main");
             hello.put("nonce", nonce);
@@ -8361,12 +8371,15 @@ public class TrackingService extends Service implements LocationListener {
             hello.put("capabilities", new JSONArray().put("chat.text").put("chat.ack"));
             byte[] bytes = LanP2pProtocol.encode(hello, RESCUE_SECRET);
             for (int port : ports) {
+                attemptedCount++;
                 try {
                     DatagramPacket packet = new DatagramPacket(bytes, bytes.length,
                             java.net.InetAddress.getByName(address), port);
                     sendLanUdpPacket(dispatchContext, packet, "PEER_BEACON_" + port);
+                    sentCount++;
                 } catch (Exception e) {
-                    FileLogger.logD("CHAT", "LAN peer beacon send failed port=" + port
+                    FileLogger.logD("CHAT", "LAN peer beacon send failed challenge="
+                            + peerChallengeTraceId(nonce) + " port=" + port
                             + " error=" + e.getClass().getSimpleName());
                 }
             }
@@ -8374,6 +8387,16 @@ public class TrackingService extends Service implements LocationListener {
             clearPendingPeerChallenge(nonce);
             FileLogger.log(this, "CHAT", "LAN peer beacon creation failed: "
                     + e.getClass().getSimpleName() + " reason=" + e.getMessage());
+            return;
+        }
+        if (sentCount == 0) {
+            FileLogger.log(this, "CHAT", "P2P peer.hello dispatch_failed challenge="
+                    + peerChallengeTraceId(nonce) + " mode="
+                    + (expectedPeerId == null ? "broadcast" : "directed")
+                    + " attempted=" + attemptedCount + " sent=0 path="
+                    + dispatchContext.pathFingerprint + " generation="
+                    + dispatchContext.listenerGeneration);
+            clearPendingPeerChallenge(nonce);
             return;
         }
         if (!scheduleLanChatTask("peer-challenge-timeout", () -> {
@@ -8388,6 +8411,8 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge=" + peerChallengeTraceId(nonce)
+                + " status=" + (sentCount < attemptedCount ? "partial" : "sent")
+                + " attempted=" + attemptedCount + " sent=" + sentCount
                 + " mode=" + (expectedPeerId == null ? "broadcast" : "directed")
                 + " expectedPeer=" + (expectedPeerId == null ? "any" : expectedPeerId)
                 + " broadcast=" + address + " ports=" + ports.length
@@ -8599,6 +8624,7 @@ public class TrackingService extends Service implements LocationListener {
                     return true;
                 }
                 if (latch != null) {
+                    final String challengeTraceId = peerChallengeTraceId(nonce);
                     // Directed challenges are single-use; broadcast nonces remain open briefly
                     // so every peer in the bounded discovery window can be collected.
                     if (expectedPeerId != null) {
@@ -8609,7 +8635,11 @@ public class TrackingService extends Service implements LocationListener {
                         pendingPeerChallengeRejectionLogged.remove(nonce);
                     }
                     LanChatStore store = lanChatStore;
-                    if (store == null) return true;
+                    if (store == null) {
+                        logPeerChallengeAdmissionFailure(challengeTraceId, "store_unavailable",
+                                senderId, "null", ackIngressPath, ackIngressGeneration);
+                        return true;
+                    }
                     final String peerType = envelope.optString("sender_peer_type", "unknown");
                     final String peerNetwork = envelope.optString("network_scope", "");
                     // Preserve the path identity of the socket that received peer.ack;
@@ -8620,7 +8650,12 @@ public class TrackingService extends Service implements LocationListener {
                     try {
                         lanChatControlExecutor.execute(() -> {
                             // The ACK may wait in this queue while its ingress path is replaced.
-                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
+                                logPeerChallengeAdmissionFailure(challengeTraceId, "ingress_before_store",
+                                        senderId, "stale_context", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
                             long controlQueueMs = android.os.SystemClock.elapsedRealtime()
                                     - packetReceivedAtElapsedMs;
                             if (controlQueueMs >= 150L) {
@@ -8631,13 +8666,19 @@ public class TrackingService extends Service implements LocationListener {
                                     peerNetwork, peerAddress.getHostAddress(), port, now, now + 120_000L,
                                     verifiedPathFingerprint, verifiedListenerGeneration, serviceInstanceId);
                             if (!persisted) {
-                                FileLogger.log(this, "CHAT", "⚠️ peer.ack 路由持久化失败，暂不启用单播 peer="
-                                        + senderId + " path=" + verifiedPathFingerprint);
+                                logPeerChallengeAdmissionFailure(challengeTraceId, "peer_store",
+                                        senderId, "write_failed", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
                                 return;
                             }
                             // The listener may be replaced while the durable peer write runs.
                             // Do not promote global peer state or release waiters for a stale epoch.
-                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
+                                logPeerChallengeAdmissionFailure(challengeTraceId, "ingress_after_store",
+                                        senderId, "stale_context", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
                             // Mirror the durable authenticated route into the path-scoped registry.
                             {
                                 try {
@@ -8650,27 +8691,39 @@ public class TrackingService extends Service implements LocationListener {
                                             verifiedAt, verifiedAt + 120_000L,
                                             socket, verifiedListenerGeneration);
                                 } catch (RuntimeException registryFailure) {
-                                    FileLogger.logD("CHAT", "verified route registry admission rejected: "
-                                            + registryFailure.getClass().getSimpleName());
+                                    logPeerChallengeAdmissionFailure(challengeTraceId, "registry",
+                                            senderId, registryFailure.getClass().getSimpleName(),
+                                            verifiedPathFingerprint, verifiedListenerGeneration);
                                     return;
                                 }
                             }
                             // The exact socket/generation was checked atomically during registry
                             // admission. Recheck before updating peer-wide compatibility hints.
-                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
+                                logPeerChallengeAdmissionFailure(challengeTraceId, "ingress_after_registry",
+                                        senderId, "stale_context", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
                             // A durable peer row is not fallback authorization until Registry
                             // has accepted this exact route. Compare-and-set the admission marker
                             // only after that in-memory path-scoped commit succeeds.
                             if (!store.markPeerRouteRegistryAdmitted(senderId,
                                     peerAddress.getHostAddress(), port, System.currentTimeMillis(),
                                     verifiedPathFingerprint, verifiedListenerGeneration, serviceInstanceId)) {
-                                FileLogger.log(this, "CHAT", "P2P route registry admitted but durable fallback marker failed peer="
-                                        + senderId + " path=" + verifiedPathFingerprint);
+                                logPeerChallengeAdmissionFailure(challengeTraceId, "registry_marker",
+                                        senderId, "cas_failed", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
                                 return;
                             }
                             // The DB CAS may itself have waited on SQLite; do not promote
                             // compatibility cache state or release waiters for a retired epoch.
-                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
+                                logPeerChallengeAdmissionFailure(challengeTraceId, "ingress_after_marker",
+                                        senderId, "stale_context", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
                             // Registry admission establishes a reusable authenticated route only.
                             // It does not add this peer to existing Outbox recipient sets; a
                             // message-scoped target requires an authenticated ACK for that message.
@@ -8690,7 +8743,9 @@ public class TrackingService extends Service implements LocationListener {
                             scheduleLanChatTask("peer-verified-retry", () -> retryPendingLanChatMessagesForPeer(senderId), 350L);
                         });
                     } catch (java.util.concurrent.RejectedExecutionException rejected) {
-                        FileLogger.log(this, "CHAT", "⚠️ peer.ack 持久化队列已满，暂不启用单播");
+                        logPeerChallengeAdmissionFailure(challengeTraceId, "control_queue",
+                                senderId, "rejected", verifiedPathFingerprint,
+                                verifiedListenerGeneration);
                     }
                 }
                 return true;
