@@ -562,13 +562,10 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 证据等级 L2（Robolectric Service lifecycle + 真实生产 Secondary receive loop + loopback UDP + authenticated protocol frame + Executor/SQLite 屏障）；不代表物理 LAN/Wi-Fi/热点/OEM 设备验收。R-06 保持 OPEN。
 
 
-### R-06：有效认证分片 Destroy / Store / ACK 交错补证（2026-12-01）
+### R-06：分片接收 Destroy 交错测试夹具修正（2026-12-01）
 
-- 新增测试 TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck：真实 Secondary Listener 接收多片有效认证 chat.fragment；分片缓存完成后发送 chat.fragment.ack，最后一片进入 Inbox commit 前由测试屏障暂停。
-- Service Destroy 后释放已接受的 lanChatIoExecutor 任务，真实 LanChatStore.storeIncoming() 成功；Store 引用直到 IO Executor terminated 后才清空；由于旧 Service Epoch/Ingress Lease 已撤销，最终 chat.ack 未发送。
-- 生产入口链：Secondary receive loop → handleSecondaryLanRealtimePacket() → 原 authenticated handler → chat.fragment → lanChatIoExecutor → LanChatFragmentReceiveCoordinator.receive() → fragment cache / assemble → persistIncomingLanChat() → LanChatStore.storeIncoming() → 当前 ingress 有效时才允许 final ACK。
-- ACK 续交链：chat.fragment.ack / chat.ack 进入 lanChatAckExecutor；已验证分片 ACK 更新目标 bitmap 后才调用 scheduleLanChatFragmentWindowAdvance()，续传进入 lanChatFragmentSendExecutor。Destroy 时这些 Executor 均 shutdown；续传入口和 Worker 再检查 Service/Ingress 状态，拒绝时持久化 ACK bitmap 保留。
-- Peer 链：peer.hello 进入 lanChatPeerExecutor，peer.ack 的路由落库进入 lanChatControlExecutor；异步任务在修改 Peer 状态/发送应答前复核 ingress context。当前未发现已确认的跨 Executor Store 生命周期缺陷。
-- 首轮测试失败是测试夹具源端口不在生产白名单（随机端口）；修正为 8887 后通过，生产代码未修改。
-- CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Artifact ID 15449692479，815,544 bytes，SHA-256 faf7a9136bbb09e2bb18308ce4c3b8ea568f6fa9c65fe8080aaa55dd310121f8。
-- 证据等级 L2（Robolectric Service lifecycle + 真实生产 Secondary receive loop + loopback UDP + authenticated multi-fragment frame + Executor/SQLite barrier）；不是物理 LAN/Wi-Fi/热点/OEM 证据。未覆盖全部 ACK/Peer Executor 组合交错，R-06 保持 OPEN。
+- 初次提交 922fbe673778cd2b1ed833a92db6be5075c9a4f1 的新测试未收到第一片 fragment ACK，CI 定位为测试发送端使用随机临时 UDP 源端口；生产分片入口只接受 8888、8887、8889、8890。
+- 修正提交 7ea9af0f417189e61e21360f75264c5f261c9593 将测试 Socket 固定到允许的 8887 端口，随后真实生产 Secondary receive loop 的多片认证分片生命周期测试通过。
+- 此项是测试夹具配置错误，不是生产协议缺陷；没有改动生产端口校验、消息处理或 ACK 策略。
+- 最终 CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Artifact ID 15449692479，815,544 bytes。
+- 当前不新增生产缺陷记录；保留 R-06 的 ACK/Peer Executor 组合交错与 OEM 生命周期边界为未覆盖风险。

@@ -140,4 +140,12 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 注入边界：`persistIncomingLanChat(..., displayName)` 仅改为 package-private 以便测试子类在真实 IO Executor 内设置屏障；默认生产实现和 SQLite 提交代码未改变。Python 静态契约同步验证该窄边界，避免将可测试性误记为生产行为变更。
 - 当前 L2 结论：完整普通消息 accepted-task drain、late-task rejection、ACK 抑制及 Store reference close ordering 已有回归证据；未覆盖所有 fragment/peer/ACK executor 级联组合、Android OEM 线程退出时延和真实网络行为。R-06 保持 OPEN，不预先增加 bounded join。
 - CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188) 8/8 Jobs success；Android `:app:testDebugUnitTest`、Debug/精简 Release APK、Python 609 项、Windows Socket、双平台模拟器及 Rescue2 参考模型通过；Artifact ID `15447868131`。
-undefined
+
+## 14. R-06：authenticated fragment receive teardown 的生产追踪
+
+- 生产入口链：Secondary Listener receive loop → handleSecondaryLanRealtimePacket() → 原 handleLanRealtimePacket() → authenticated chat.fragment 分支 → lanChatIoExecutor.execute() → processAuthenticatedLanChatFragment() → LanChatFragmentReceiveCoordinator.receive() → LanChatStore.storeIncomingFragment() → fragment ACK → 完整组装 → persistIncomingLanChat() → LanChatStore.storeIncoming() → 仅在 ingress context 仍有效时发送最终 chat.ack。
+- accepted-fragment-task 证据：TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck 使用多片有效认证 UDP 数据报；每片 fragment ACK 在分片缓存持久化后发出；最后一片在 Inbox commit 前暂停，Destroy 后释放，Inbox commit 成功，Store 引用在 IO Executor terminated 后才清空，最终 chat.ack 被撤销的 Service Epoch/Lease 阻止。
+- ACK continuation 链：入站 chat.fragment.ack 与 chat.ack 在 lanChatAckExecutor；分片 ACK bitmap 更新后才提交给 lanChatFragmentSendExecutor 做窗口推进。Destroy 时两者 shutdown，续传任务在执行前再次检查 Service/Ingress 状态；拒绝或失效时持久化 ACK bitmap 保留供恢复。
+- Peer 链：peer.hello 的持久化/应答工作在 lanChatPeerExecutor；peer.ack 的 Peer route commit 在 lanChatControlExecutor。异步任务在修改路由或回复前重新验证接收时的 ingress context。
+- onDestroy() 关闭 Service Epoch 并撤销 Path Owner，随后关闭 ingress 并 shutdown 通信 Executor；closeLanChatStoreAfterExecutors() 等所有相关 Executor terminated 后才清空 Store 引用并关闭 SQLite。
+- 当前 L2 证据覆盖已接受的有效分片任务 drain、fragment ACK 与 final ACK 分层、Destroy 后 final ACK 抑制及 Store close ordering；尚未覆盖所有 ACK/Peer Executor 组合级联交错、Android OEM 线程退出时延和物理网络行为。R-06 保持 OPEN。
