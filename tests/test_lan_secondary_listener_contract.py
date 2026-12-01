@@ -48,7 +48,10 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             start,
         )
         self.assertIn("LanChatDispatchContext.capture(lanChatListenerRuntime, socket,", start)
-        self.assertIn("handleLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext)", start)
+        self.assertIn(
+            "handleSecondaryLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext)",
+            start,
+        )
         self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", start)
         current = self._method(
             "private boolean isCurrentSecondaryLanChatListener(",

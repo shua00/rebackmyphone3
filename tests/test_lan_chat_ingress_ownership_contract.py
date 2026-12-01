@@ -27,8 +27,16 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean isSecondaryPathStillPlanned(",
         )
         self.assertIn(
-            "handleLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext)",
+            "handleSecondaryLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext)",
             method,
+        )
+        secondary_handler = self._method(
+            "void handleSecondaryLanRealtimePacket(",
+            "private static boolean isDatagramFromLanPath(",
+        )
+        self.assertIn(
+            "handleLanRealtimePacket(socket, packet, packetReceivedAtElapsedMs, ingressContext)",
+            secondary_handler,
         )
         self.assertIn("isCurrentSecondaryLanChatListener(instance, socket, lease)", method)
 
@@ -84,7 +92,10 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             primary.index("LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket"),
         )
         self.assertIn("LanChatDispatchContext.capture(lanChatListenerRuntime, socket,", self.source)
-        self.assertIn("handleLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext)", self.source)
+        self.assertIn(
+            "handleLanRealtimePacket(socket, packet, packetReceivedAtElapsedMs, ingressContext)",
+            self.source,
+        )
 
     def test_async_chat_and_fragment_ack_keep_ingress_socket_and_epoch(self):
         method = self._method(

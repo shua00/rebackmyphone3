@@ -57,10 +57,22 @@ public class TrackingServiceLifecycleTest {
     }
 
 
+    private static Field declaredField(Object target, String name) throws Exception {
+        Class<?> type = target.getClass();
+        while (type != null) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException notDeclaredHere) {
+                type = type.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
     private static Object field(Object target, String name) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(target);
+        return declaredField(target, name).get(target);
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
@@ -79,9 +91,7 @@ public class TrackingServiceLifecycleTest {
     }
 
     private static boolean booleanField(Object target, String name) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        return field.getBoolean(target);
+        return declaredField(target, name).getBoolean(target);
     }
 
     @Test
