@@ -199,3 +199,13 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - `eightFragmentFlightInterleavesAcksAndSelectivelyResendsOnlyMissingParts` 覆盖首轮 0..7 flight、flight 内 fragment 2/7 ACK 到达、同窗口重试只发送剩余 6 片、全部 bitmap ACK 后 completion probe、final ACK 后禁止 probe。
 - Run [46538930829](https://github.com/shua00/rebackmyphone3/actions/runs/46538930829) 8/8 Jobs success，Android 单测及 Debug/精简 Release APK 成功。
 - 当前 L2 已覆盖 Store + coordinator 的多 Peer 隔离和八片 flight 选择性重传；仍缺真实 DatagramSocket 网络注入及 L4/L5 真机证据。
+
+
+### R-08 风险图谱增量 — 未知目标状态与发送路径审计（2026-12-01）
+
+- 固定目标发送路径审计未发现绕过 dispatchLanChatTargetPacket() 的 Outbox 单播/分片/完成探测/备用路径/ACK-driven continuation。直接 sendLanUdpPacket() 仍用于初始发现广播、HELLO/peer ACK 控制报文及接收侧 chat ACK/fragment ACK 回复；这些不能与固定目标发送混为一谈。
+- Store 关闭顺序由服务生命周期保证：先关闭并排空发送、ACK、分片发送等相关执行器，再置空并关闭 Store。当前未证明空值分支可与活动 dispatch 并发；保留为防御性设计观察项，不升级为已触发缺陷。
+- 目标状态读取已收紧：只有 status='pending' 可通过最终状态检查或分片状态检查；未知 status 不再等价于 pending。回归测试通过 SQLite/Robolectric 验证 status='corrupt' fail closed。
+- 当前目标锁为公平 ReentrantLock(true)，每个 (messageId, peerId) 独立，活动引用归零回收；不需要再次为公平性改代码。
+- Run [46541154069](https://github.com/shua00/rebackmyphone3/actions/runs/46541154069) 8/8 Jobs success。
+- 剩余高价值证据缺口：真实 TrackingService + DatagramSocket 可控注入、真实 UDP 丢包/乱序/Socket close/Path Generation 切换；空目标首次发现窗口是否需更强 flight freeze 仍需独立契约审查；L4/L5 真机验收暂停。

@@ -1055,3 +1055,18 @@ Run `46538150170` 暴露测试末尾断言误把 messageId 与 peerId 的参数�
 CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、精简 Release APK 和 Artifact 上传成功。Artifact 813,853 bytes，ID `15435587092`。
 
 这项回归覆盖了一个完整 8-fragment flight 的选择性重传和最终 ACK 探测语义，但仍是 Store/coordinator 层测试；没有模拟真实 UDP 丢包、乱序、Socket 关闭或 Android 多路径网络。后续如需扩大测试，应先选定能增加证据价值的具体丢包/乱序时序，不为数量而穷举无意义排列。
+
+
+---
+
+## 34. R-08：从发送路径盘点到未知状态 fail-closed（2026-12-01）
+
+本轮按“先查调用面，再核生命周期，再查状态机，再做最小修复”的顺序推进，避免看到 helper 直接调用就误报绕过，也避免为理论竞态引入不必要锁。
+
+1. 对 TrackingService.sendLanUdpPacket() 全部调用点分类：固定 Peer 的 Outbox 单播、分片、完成探测、fallback、ACK-driven continuation 均通过 dispatchLanChatTargetPacket()；首次发现广播、HELLO/peer ACK 和接收侧 ACK 回复属于不同语义，不属于固定目标 dispatch 绕过。
+2. 检查 Store 生命周期而不是只看 lanChatStore == null：服务销毁时先 shutdown 并 await 发送、ACK、分片发送等执行器，全部排空后才清空引用并关闭 SQLite。故当前空值分支不是已证实并发缺陷；将其标记为防御性设计观察，避免过度修复。
+3. 直接检查锁实现与测试：当前是 ReentrantLock(true) 公平锁；目标 key 是 (messageId, peerId)，活动用户引用归零即回收；已有同目标 ACK 排队、不同目标并发、异常释放测试。纠正早期“非公平锁”过时摘要。
+4. 检查 SQLite 状态读取：原 isTargetAcked() 对所有非 acked 状态返回可发送，缺少状态值约束时会把未知值误当 pending。修复为只有 canonical pending 可发送；分片状态查询同步要求 pending。未知值、缺失/损坏/不可读状态均 fail closed。
+5. 在 targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows 中注入 status='corrupt'，断言 final target 和 fragment dispatch 均被阻止。生产代码和测试同一提交 3b5d3f664f2ecfcfd23ac2593a4fb116c9e59d2e，CI Run 46541154069 8/8 Jobs success。
+
+方法经验：调用点分类必须结合业务语义；生命周期竞争必须结合执行器 drain 顺序；“非 ACK”不自动等于“可发送”，只有明确合法状态才可授权副作用。证据仍为 L2，不得将 SQLite/Robolectric 与 CI 通过写成真实 UDP 或真机验证。R-08 保持 OPEN，下一步优先做最薄的 TrackingService/DatagramSocket injectable seam 设计评估，再决定是否实现。

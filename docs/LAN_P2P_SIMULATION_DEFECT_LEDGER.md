@@ -474,3 +474,14 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 将 0..9 bitmap 全部确认后，final chat.ack 尚未到达时 completion probe 仍可发送；最终 ACK 提交后 completion probe 被阻止。
 - CI Run [46538930829](https://github.com/shua00/rebackmyphone3/actions/runs/46538930829)，HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7`，8/8 Jobs success。Android `testDebugUnitTest`、Debug/精简 Release APK 和上传成功。Artifact `app-diagnostic-and-slim-apks`，813,853 bytes，ID `15435587092`。
 - 证据边界：这是 SQLite/Robolectric + 生产 coordinator 的确定性选择性重传测试；不等于真实 UDP 丢包/乱序注入或真机验收。
+
+
+### R-08 目标状态未知值 fail-closed 修正（2026-12-01）
+
+- 只读审查 TrackingService.sendLanUdpPacket() 全部调用点：已知 Peer 的普通单播、分片单播、completion probe、fallback 和 ACK 驱动续传均经 dispatchLanChatTargetPacket()；直接 Socket helper 调用属于首次发现广播/HELLO 或入站 ACK 回复，不是固定 Outbox 目标单播的绕行路径。
+- 审查 lanChatStore 生命周期：服务销毁时先关闭并排空发送、ACK、分片发送等执行器，再清空 Store 引用并关闭 SQLite；因此“Store 变 null”目前不是已证实可触发的并发竞态。适配器空值放行仍是可考虑收紧的防御性设计，不登记为现存缺陷。
+- 确认 LanChatTargetDispatchGate 当前使用 new ReentrantLock(true) 公平锁；按 (messageId, peerId) 隔离，等待/执行引用归零后回收。此前摘要中“非公平锁”的描述已过时。
+- 发现具体 fail-open：isTargetAcked() 曾把任意非 acked 状态都视为可发送；目标表没有状态 CHECK 约束，未知状态可能被当作 pending。现改为只有明确 pending 才允许发送；fragment 查询同样要求明确 pending，未知状态、缺失行、已 ACK、损坏位图或读取异常均阻止发送。
+- 回归测试扩展 targetDispatchStateQueriesFailClosedForMissingMalformedAndUnreadableRows，写入 status='corrupt' 并验证最终目标检查与分片检查都 fail closed。
+- 提交 3b5d3f664f2ecfcfd23ac2593a4fb116c9e59d2e；CI Run [46541154069](https://github.com/shua00/rebackmyphone3/actions/runs/46541154069)，8/8 Jobs success。Android build、APK variant labeling、upload 均成功。
+- 证据等级：该项达到 L2 SQLite/Robolectric + CI；不代表真实 DatagramSocket 注入或真机验收。R-08 继续保持 OPEN。
