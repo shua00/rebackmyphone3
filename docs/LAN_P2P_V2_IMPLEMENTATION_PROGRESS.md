@@ -2245,3 +2245,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 代码提交：`db956549ceb1921f570621eeb668e9752278c8f7`。
 - CI Run [46544902240](https://github.com/shua00/rebackmyphone3/actions/runs/46544902240)，8/8 Jobs success；Debug 单测、Debug/精简 Release APK、APK 标记和上传成功。Artifact 814,824 bytes，ID `15437912998`。
 - 当前证据等级 L2，覆盖 SQLite + 生产目标 dispatcher + 真实 UDP loopback + Path Lease / Path Gate 授权。真实 TrackingService wrapper、物理 LAN、Wi-Fi/热点切换、UDP 丢包/乱序/Socket close 和 L4/L5 真机验收仍未完成。R-08 保持 OPEN。
+
+
+## 2026-12-01：Path Datagram Sender 生产 helper 化
+
+- 新增 `LanChatPathDatagramSender`：统一执行 `LanChatDispatchContext.dispatch()`、Path Gate / Lifecycle 授权、Socket 关闭复核和实际 UDP send。
+- `TrackingService.sendLanUdpPacket()` 继续保留输入预检查、耗时统计和慢发送日志，数据报实际发送委托给 `lanChatPathDatagramSender.send(dispatchContext, packet)`。
+- loopback 集成测试调用同一生产 Path Sender 类，不再复制 context.dispatch 逻辑；仍组合真实 SQLite、目标 dispatcher、真实 UDP Socket、Path Lease / Path Gate 和 ACK 屏障。
+- Run [46545875291](https://github.com/shua00/rebackmyphone3/actions/runs/46545875291) 3 项 Python 源码契约失败，已将旧方法体断言更新为检查 Service → Path Sender 委托关系和 helper 内部 Path Gate/Socket send；A 首包回调也改为调用 Path Sender。
+- 最终代码提交：`324ce9d95533271cadc70cde6841edd58d607e68`。
+- CI Run [46546196901](https://github.com/shua00/rebackmyphone3/actions/runs/46546196901)，8/8 Jobs success；Android 单测、Debug/精简 Release APK、APK 标记和上传成功。Artifact 815,114 bytes，ID `15438663045`。
+- 证据等级 L2：真实 UDP loopback + SQLite + 生产目标 dispatcher + 生产 Path Datagram Sender + Path Lease/Path Gate。仍未运行完整 TrackingService wrapper，也未验证物理 LAN、Wi-Fi/热点切换、丢包/乱序/Socket close。R-08 保持 OPEN。

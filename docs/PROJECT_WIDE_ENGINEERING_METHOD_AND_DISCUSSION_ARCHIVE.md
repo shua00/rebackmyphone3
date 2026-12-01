@@ -1084,3 +1084,18 @@ CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Job
 - 这比前一轮增加了真实 Path Lease/Path Gate 授权证据，但仍未调用 TrackingService 私有 `sendLanUdpPacket()` wrapper，也未启动 Service 实例。loopback 不是物理 LAN，不能覆盖真实网络切换、丢包/乱序、Socket close 或 OEM 行为。
 
 工程方法：先寻找并复用已存在的成熟测试装配（本例为 `LanChatDispatchContextTest`），再决定是否提取新 seam；一个测试组合多层现有生产对象，比为测试创建平行抽象更可靠、维护成本更低。
+
+
+---
+
+## 37. R-08：将 Path Datagram Sender 作为共享生产 helper 测试（2026-12-01）
+
+为避免集成测试复制生产 Path Gate 逻辑，继续提取最薄的发送 helper：
+
+1. 新增 `LanChatPathDatagramSender`，负责校验上下文/socket、调用 `LanChatDispatchContext.dispatch(gate, lifecycle, action)`，并在授权回调中执行实际 `DatagramSocket.send()`；不创建或拥有 Socket/Lease/线程。
+2. `TrackingService.sendLanUdpPacket()` 保留原有输入预检查、耗时测量和慢发送日志，实际路径授权与数据报发送委托给 `lanChatPathDatagramSender.send()`。目标级 ACK 门闩仍由 `LanChatTargetDatagramDispatcher` 负责。
+3. loopback 测试改为调用同一个 `LanChatPathDatagramSender` helper，测试端不再手写 Path Context dispatch；真实 UDP receiver 验证数据报抵达，ACK/Peer 并发屏障仍保持。
+4. 首次 CI Run `46545875291` 中 3 项 Python 源码契约失败，原因是静态测试仍在旧的 TrackingService 方法体中查找已移动到 helper 的 `context.dispatch()` / `socket.send()`，且 A 首包测试回调尚未改为调用共享 helper。已同步修正生产边界契约、测试回调和 source-contract assertions。
+5. 最终 CI Run `46546196901` 8/8 Jobs success；Android 单测、Debug/精简 Release 构建和 APK 上传成功；Artifact 815,114 bytes，ID `15438663045`。
+
+方法经验：提取生产 helper 后，静态源码契约必须验证职责边界与调用关系，而不是固守语句所在的文件/方法；集成测试应直接调用共享生产 helper，避免在测试中复制一份“看起来相同”的实现。当前仍未启动完整 TrackingService，也没有物理 LAN 或真实网络故障注入证据。

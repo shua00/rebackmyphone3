@@ -884,3 +884,14 @@
 - [ ] 评估如何让测试调用 TrackingService 实际 `sendLanUdpPacket()` wrapper，而不引入不必要的 Service 依赖或大规模拆分。
 - [ ] 对 Path Generation 切换、ResourceOwner revoke、Socket close 与数据报 dispatch 并发增加真实 loopback 故障交错；复用现有 Lifecycle / Gate 测试能力。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。
+
+
+## 2026-12-01 R-08：共享生产 Path Datagram Sender
+
+- [x] 提取 `LanChatPathDatagramSender`，由 TrackingService 的 `sendLanUdpPacket()` 委托；保留 Context / Path Gate / Lifecycle 授权和原有日志计时。
+- [x] loopback 集成测试直接调用同一个生产 Path Sender helper，组合 SQLite、目标 ACK gate、真实 DatagramSocket 和 Path Lease。
+- [x] 更新 Python 源码契约，验证 Service → Path Sender 委托及 helper 内部实际 Path Gate/Socket send；修复 A 首包 callback 使用同一 helper。
+- [x] CI Run [46546196901](https://github.com/shua00/rebackmyphone3/actions/runs/46546196901) 8/8 Jobs success；Artifact 815,114 bytes（ID `15438663045`）。
+- [ ] 评估是否值得进一步测试完整 TrackingService 私有 logging wrapper；不得为测试引入不必要 Service 重构。
+- [ ] 在共享生产 helper 上增加 Path Generation 切换、ResourceOwner revoke、Socket close 和 UDP 丢包/乱序交错。
+- [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。

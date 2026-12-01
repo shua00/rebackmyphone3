@@ -494,3 +494,13 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 不覆盖：真实 `TrackingService` 实例与其私有 `sendLanUdpPacket()` wrapper 的执行；也不覆盖 Android Wi-Fi/热点、物理网卡变化、丢包/乱序/Socket close 或真实多路径 OEM 行为。
 - 代码提交 `db956549ceb1921f570621eeb668e9752278c8f7`；CI Run [46544902240](https://github.com/shua00/rebackmyphone3/actions/runs/46544902240)，8/8 Jobs success；Debug 单测、Debug/精简 Release APK、变体标记及上传成功。Artifact 814,824 bytes，ID `15437912998`。
 - 证据等级仍为 L2 集成证据，但已包含真实 Path Context / Path Gate 授权；R-08 继续 OPEN，不能当作真实 LAN 或真机验收。
+
+
+### R-08 提取并测试生产 Path Datagram Sender（2026-12-01）
+
+- 将 `TrackingService.sendLanUdpPacket()` 中实际路径授权与 `DatagramSocket.send()` 提取为 `LanChatPathDatagramSender`；该类持有既有 `LanDispatchGate` / `LanPathLifecycle` 引用，但不拥有 Socket、Lease、Service、线程或 retry。
+- `TrackingService.sendLanUdpPacket()` 保留输入预检查、发送耗时和日志，实际数据报动作委托给 `lanChatPathDatagramSender.send(dispatchContext, packet)`。
+- loopback 集成测试调用同一个生产 `LanChatPathDatagramSender`，不再在测试中手写/复制 `LanChatDispatchContext.dispatch()`；它与 `LanChatTargetDatagramDispatcher`、真实 `LanChatStore`、真实 UDP Socket、Path Lease / Path Gate 在同一测试时序中组合。
+- CI Run [46545875291](https://github.com/shua00/rebackmyphone3/actions/runs/46545875291) 因 3 条 Python 源码契约仍检查旧方法体位置而失败（Android Build 被跳过），不是运行时测试失败；已更新契约，检查 Service 委托、Path Sender 的 Context/Path Gate/Socket send，以及测试调用同一 helper。
+- 修正后提交 `324ce9d95533271cadc70cde6841edd58d607e68`；CI Run [46546196901](https://github.com/shua00/rebackmyphone3/actions/runs/46546196901)，8/8 Jobs success；Android 单测、Debug/精简 Release APK、变体标记和上传成功。Artifact 815,114 bytes，ID `15438663045`。
+- 证据边界：测试调用的是 TrackingService 实际使用的 Path Datagram Sender 类，但没有实例化完整 `TrackingService` 或执行其私有 logging wrapper；真实 Wi-Fi/热点/物理路径切换、丢包/乱序/Socket close 仍未覆盖。R-08 继续 OPEN。

@@ -216,3 +216,12 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 目标级 ACK gate 与 Path Gate 两层均参与同一发送时序：A 发送回调被屏障暂停时 ACK 排队；B 独立目标发送可成功；A 释放并完成首包后 ACK 落账；A 后续数据报不再抵达 loopback receiver。
 - Run [46544902240](https://github.com/shua00/rebackmyphone3/actions/runs/46544902240) 8/8 Jobs success；Artifact 814,824 bytes，ID `15437912998`。
 - 剩余缺口从“没有 Path Gate 组合证据”收窄为“尚未运行真实 TrackingService 私有 sender wrapper；尚无物理 LAN / Wi-Fi / 热点 / 路径切换 / UDP 丢包乱序和 Socket close 注入”。R-08 保持 OPEN。
+
+
+### R-08 风险图谱增量 — 生产 Path Datagram Sender 可直接测试（2026-12-01）
+
+- 新增 `LanChatPathDatagramSender`，把 `LanChatDispatchContext.dispatch()`、`LanDispatchGate` 授权、Socket close 检查与 `DatagramSocket.send()` 封装为可直接测试的生产 helper；TrackingService 私有 `sendLanUdpPacket()` 保留诊断计时/日志并委托此 helper。
+- loopback 测试现在调用与生产完全相同的 `LanChatPathDatagramSender` 实例方法，而非测试代码复制路径授权逻辑；目标 ACK dispatcher 与 Path Sender 两层生产 seam、SQLite、真实 DatagramSocket 同时参与。
+- Run [46546196901](https://github.com/shua00/rebackmyphone3/actions/runs/46546196901) 8/8 Jobs success；Artifact 815,114 bytes，ID `15438663045`。
+- Run [46545875291](https://github.com/shua00/rebackmyphone3/actions/runs/46545875291) 的 3 项 Python 失败为旧静态契约仍在检查已移动的源码语句，已同步更新并在后续 Run 全绿。
+- 剩余缺口：完整 TrackingService logging wrapper、物理 LAN / Android Wi-Fi/热点切换、Path Generation 并发撤销、UDP 丢包/乱序/Socket close 和 OEM 真机行为。R-08 保持 OPEN。
