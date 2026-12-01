@@ -432,6 +432,9 @@ public class TrackingService extends Service implements LocationListener {
     private final LanPathLifecycle lanPathLifecycle = new LanPathLifecycle(serviceInstanceId);
     // One Service Epoch owns one dispatch gate; all path mutations use its ordered Path Gates.
     private final LanDispatchGate lanDispatchGate = new LanDispatchGate(serviceInstanceId);
+    // Shared production sender used by chat dispatch and the loopback integration test.
+    private final LanChatPathDatagramSender lanChatPathDatagramSender =
+            new LanChatPathDatagramSender(lanDispatchGate, lanPathLifecycle);
     // Delivery-state coordination is per message/peer and independent of Path Generation.
     // The dispatcher is also the exact seam exercised by the real UDP loopback integration test.
     private final LanChatTargetDatagramDispatcher lanChatTargetDatagramDispatcher =
@@ -8231,23 +8234,8 @@ public class TrackingService extends Service implements LocationListener {
                 || dispatchContext.socket.isClosed()) {
             throw new java.net.SocketException("UDP socket or Lease context unavailable before send");
         }
-        final DatagramSocket socket = dispatchContext.socket;
         long sendStarted = android.os.SystemClock.elapsedRealtime();
-        boolean dispatched;
-        try {
-            dispatched = dispatchContext.dispatch(lanDispatchGate, lanPathLifecycle, () -> {
-                if (socket.isClosed()) throw new java.net.SocketException("UDP socket closed inside dispatch gate");
-                socket.send(packet);
-            });
-        } catch (java.io.IOException failure) {
-            throw failure;
-        } catch (Exception failure) {
-            java.net.SocketException wrapped = new java.net.SocketException(
-                    "LAN UDP dispatch authorization failed: " + failure.getClass().getSimpleName());
-            wrapped.initCause(failure);
-            throw wrapped;
-        }
-        if (!dispatched) throw new java.net.SocketException("LAN UDP dispatch context is stale");
+        lanChatPathDatagramSender.send(dispatchContext, packet);
         long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
         if (sendMs >= 250L) {
             FileLogger.log(this, "UDP", "P2P UDP slow dispatch kind=" + kind

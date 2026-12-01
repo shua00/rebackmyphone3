@@ -62,19 +62,6 @@ public class LanChatTargetDatagramDispatcherTest {
                 (Inet4Address) InetAddress.getByName("192.168.50.255"));
     }
 
-    private static void sendThroughPathContext(LanChatDispatchContext context,
-            LanDispatchGate pathGate, LanPathLifecycle lifecycle,
-            DatagramSocket socket, DatagramPacket packet) throws Exception {
-        if (context == null || packet == null || socket == null || socket.isClosed()) {
-            throw new java.net.SocketException("loopback path context unavailable");
-        }
-        boolean dispatched = context.dispatch(pathGate, lifecycle, () -> {
-            if (socket.isClosed()) throw new java.net.SocketException("loopback socket closed");
-            socket.send(packet);
-        });
-        if (!dispatched) throw new java.net.SocketException("loopback path lease is stale");
-    }
-
     @Test
     public void realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer() throws Exception {
         InetAddress loopback = InetAddress.getLoopbackAddress();
@@ -92,6 +79,7 @@ public class LanChatTargetDatagramDispatcherTest {
                 runtime, senderSocket, "udp-loopback-path", lease.generation);
         assertTrue(dispatchContext != null && dispatchContext.isCurrent());
         LanDispatchGate pathGate = new LanDispatchGate("udp-dispatch-epoch");
+        LanChatPathDatagramSender pathSender = new LanChatPathDatagramSender(pathGate, lifecycle);
         receiver.setSoTimeout(2500);
         String messageId = "udp-dispatch-ack-race";
         Map<String, InetSocketAddress> routes = new LinkedHashMap<>();
@@ -150,7 +138,7 @@ public class LanChatTargetDatagramDispatcherTest {
             DatagramPacket peerBPacket = new DatagramPacket(
                     peerBBytes, peerBBytes.length, loopback, receiver.getLocalPort());
             assertTrue(dispatcher.dispatchIfPending(messageId, "android-b", -1, false,
-                    () -> sendThroughPathContext(dispatchContext, pathGate, lifecycle, senderSocket, peerBPacket)));
+                    () -> pathSender.send(dispatchContext, peerBPacket)));
 
             releasePeerASend.countDown();
             assertTrue(peerASend.get(5, TimeUnit.SECONDS));
@@ -161,7 +149,7 @@ public class LanChatTargetDatagramDispatcherTest {
             DatagramPacket peerARetry = new DatagramPacket(
                     peerARetryBytes, peerARetryBytes.length, loopback, receiver.getLocalPort());
             assertFalse(dispatcher.dispatchIfPending(messageId, "android-a", -1, false,
-                    () -> sendThroughPathContext(dispatchContext, pathGate, lifecycle, senderSocket, peerARetry)));
+                    () -> pathSender.send(dispatchContext, peerARetry)));
 
             Set<String> received = new HashSet<>();
             for (int i = 0; i < 2; i++) {

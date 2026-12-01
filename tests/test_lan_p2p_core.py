@@ -2825,6 +2825,9 @@ class LanP2PCoreTests(unittest.TestCase):
         dispatcher = (
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatTargetDatagramDispatcher.java"
         ).read_text(encoding="utf-8")
+        path_sender = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatPathDatagramSender.java"
+        ).read_text(encoding="utf-8")
         java_tests = (
             repo_root / "app/src/test/java/com/example/devicefinder/LanChatTargetDispatchCoordinatorTest.java"
         ).read_text(encoding="utf-8")
@@ -2842,6 +2845,10 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending", tracking)
         self.assertIn("coordinator.dispatchIfPending", dispatcher)
         self.assertIn("coordinator.runExclusive", dispatcher)
+        self.assertIn("lanChatPathDatagramSender.send(dispatchContext, packet)", tracking)
+        self.assertIn("context.dispatch(gate, lifecycle", path_sender)
+        self.assertIn("new LanChatPathDatagramSender", udp_integration)
+        self.assertIn("pathSender.send(dispatchContext, peerAPacket)", udp_integration)
         self.assertIn("new DatagramSocket", udp_integration)
         self.assertIn("receiver.receive", udp_integration)
         self.assertIn("realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer", udp_integration)
