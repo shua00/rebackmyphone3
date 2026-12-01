@@ -12,11 +12,13 @@ import org.robolectric.annotation.Config;
 
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.SocketTimeoutException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -54,11 +56,42 @@ public class LanChatTargetDatagramDispatcherTest {
         context.deleteDatabase(DB_NAME);
     }
 
+    private static LanNetworkPath testPath() throws Exception {
+        return LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255"));
+    }
+
+    private static void sendThroughPathContext(LanChatDispatchContext context,
+            LanDispatchGate pathGate, LanPathLifecycle lifecycle,
+            DatagramSocket socket, DatagramPacket packet) throws Exception {
+        if (context == null || packet == null || socket == null || socket.isClosed()) {
+            throw new java.net.SocketException("loopback path context unavailable");
+        }
+        boolean dispatched = context.dispatch(pathGate, lifecycle, () -> {
+            if (socket.isClosed()) throw new java.net.SocketException("loopback socket closed");
+            socket.send(packet);
+        });
+        if (!dispatched) throw new java.net.SocketException("loopback path lease is stale");
+    }
+
     @Test
     public void realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer() throws Exception {
         InetAddress loopback = InetAddress.getLoopbackAddress();
         DatagramSocket receiver = new DatagramSocket(0, loopback);
-        DatagramSocket senderSocket = new DatagramSocket();
+        DatagramSocket senderSocket = new DatagramSocket(0, loopback);
+        LanPathLifecycle lifecycle = new LanPathLifecycle("udp-dispatch-epoch");
+        LanNetworkPath path = testPath();
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        LanChatListenerRuntime.Lease lease = runtime.register(
+                "udp-loopback-path", senderSocket, version, owner);
+        LanChatDispatchContext dispatchContext = LanChatDispatchContext.capture(
+                runtime, senderSocket, "udp-loopback-path", lease.generation);
+        assertTrue(dispatchContext != null && dispatchContext.isCurrent());
+        LanDispatchGate pathGate = new LanDispatchGate("udp-dispatch-epoch");
         receiver.setSoTimeout(2500);
         String messageId = "udp-dispatch-ack-race";
         Map<String, InetSocketAddress> routes = new LinkedHashMap<>();
@@ -117,7 +150,7 @@ public class LanChatTargetDatagramDispatcherTest {
             DatagramPacket peerBPacket = new DatagramPacket(
                     peerBBytes, peerBBytes.length, loopback, receiver.getLocalPort());
             assertTrue(dispatcher.dispatchIfPending(messageId, "android-b", -1, false,
-                    () -> senderSocket.send(peerBPacket)));
+                    () -> sendThroughPathContext(dispatchContext, pathGate, lifecycle, senderSocket, peerBPacket)));
 
             releasePeerASend.countDown();
             assertTrue(peerASend.get(5, TimeUnit.SECONDS));
@@ -128,7 +161,7 @@ public class LanChatTargetDatagramDispatcherTest {
             DatagramPacket peerARetry = new DatagramPacket(
                     peerARetryBytes, peerARetryBytes.length, loopback, receiver.getLocalPort());
             assertFalse(dispatcher.dispatchIfPending(messageId, "android-a", -1, false,
-                    () -> senderSocket.send(peerARetry)));
+                    () -> sendThroughPathContext(dispatchContext, pathGate, lifecycle, senderSocket, peerARetry)));
 
             Set<String> received = new HashSet<>();
             for (int i = 0; i < 2; i++) {
