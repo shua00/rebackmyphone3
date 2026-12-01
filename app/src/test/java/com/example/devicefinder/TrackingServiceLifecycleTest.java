@@ -824,11 +824,10 @@ public class TrackingServiceLifecycleTest {
             String persistedBitmap = store.loadTargetFragmentAckBitmap(messageId, senderId);
             assertNotNull("authenticated broadcast fragment ACK must create a durable target bitmap",
                     persistedBitmap);
-            assertEquals("first ACK bit must be durable before continuation submission",
-                    '1', persistedBitmap.charAt(0));
-            assertEquals("unacknowledged fragments must remain pending",
-                    fragments.size() - 1, persistedBitmap.substring(1).replace("0", "").length() == 0
-                            ? fragments.size() - 1 : -1);
+            assertTrue("first ACK bit must be durable before continuation submission",
+                    persistedBitmap.charAt(0) == '1');
+            assertTrue("all remaining fragment bits must remain pending",
+                    persistedBitmap.substring(1).matches("0+"));
 
             // The ACK executor has committed the bitmap and passed the schedule guard,
             // but the Fragment Send executor submission has not happened yet.
