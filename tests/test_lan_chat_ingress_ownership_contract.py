@@ -370,7 +370,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("verifiedIngressContext.isCurrent()", peer_ack)
         self.assertIn("store.markPeerRouteRegistryAdmitted(", peer_ack)
         self.assertLess(
-            peer_ack.index("verified route registry admission rejected:"),
+            peer_ack.index('logPeerChallengeAdmissionFailure(challengeTraceId, "registry"'),
             peer_ack.index("store.markPeerRouteRegistryAdmitted("),
         )
         self.assertLess(
