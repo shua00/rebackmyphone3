@@ -225,3 +225,11 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - Run [46546196901](https://github.com/shua00/rebackmyphone3/actions/runs/46546196901) 8/8 Jobs success；Artifact 815,114 bytes，ID `15438663045`。
 - Run [46545875291](https://github.com/shua00/rebackmyphone3/actions/runs/46545875291) 的 3 项 Python 失败为旧静态契约仍在检查已移动的源码语句，已同步更新并在后续 Run 全绿。
 - 剩余缺口：完整 TrackingService logging wrapper、物理 LAN / Android Wi-Fi/热点切换、Path Generation 并发撤销、UDP 丢包/乱序/Socket close 和 OEM 真机行为。R-08 保持 OPEN。
+
+
+### R-08 风险图谱增量 — Path Lease 撤销后不产生 UDP 数据报（2026-12-01）
+
+- 真实 loopback 集成测试在成功发送 A/B 数据报后，通过 Path Gate 写锁撤销 ResourceOwner 并移除原 Listener Lease；随后对仍 pending 的 Peer B 调用同一生产目标 dispatcher + Path Sender。
+- Path Sender 对 stale `LanChatDispatchContext` 拒绝发送，抛出 `SocketException`，loopback receiver 未收到第三个数据报。证明目标级状态通过不代表路径授权自动通过。
+- Run [46546941058](https://github.com/shua00/rebackmyphone3/actions/runs/46546941058) 8/8 Jobs success；Artifact 815,155 bytes，ID `15439595433`。
+- 仍未覆盖真实物理网络切换、Android Wi-Fi/热点事件、socket close 与网络丢包/乱序。R-08 保持 OPEN。

@@ -1099,3 +1099,17 @@ CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Job
 5. 最终 CI Run `46546196901` 8/8 Jobs success；Android 单测、Debug/精简 Release 构建和 APK 上传成功；Artifact 815,114 bytes，ID `15438663045`。
 
 方法经验：提取生产 helper 后，静态源码契约必须验证职责边界与调用关系，而不是固守语句所在的文件/方法；集成测试应直接调用共享生产 helper，避免在测试中复制一份“看起来相同”的实现。当前仍未启动完整 TrackingService，也没有物理 LAN 或真实网络故障注入证据。
+
+
+---
+
+## 38. R-08：验证 Path Lease 撤销后真实 UDP 不再发出（2026-12-01）
+
+在目标 ACK + Path Gate + UDP loopback 组合测试中增加 stale-context 故障交错：
+
+- A/B 两个目标先通过真实 loopback DatagramSocket 成功发出数据报。
+- 使用 `LanDispatchGate.withPathWrite(path.identity())` 执行 `owner.revoke()` 与 `runtime.remove(lease)`，模拟 Path Lease 的原子撤销/所有权交接。
+- 对仍处于 pending 的 Peer B 再次调用同一 `LanChatTargetDatagramDispatcher` 与 `LanChatPathDatagramSender`。目标级状态检查允许进入 sender，但 sender 的 captured context 已 stale，故抛出 `SocketException`，receiver 未收到第三个数据报。
+- CI Run `46546941058` 8/8 Jobs success；Artifact 815,155 bytes（ID `15439595433`）。
+
+该用例明确区分两个独立授权维度：目标 ACK 状态与 Path Lease/Generation 状态。即使目标仍 pending，路径资源撤销也必须在 UDP send 前阻断副作用。证据是 loopback + 真实 Path Gate/Lease 的 L2 集成，不代表物理网络切换或真机验收。

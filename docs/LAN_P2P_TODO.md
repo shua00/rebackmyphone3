@@ -895,3 +895,12 @@
 - [ ] 评估是否值得进一步测试完整 TrackingService 私有 logging wrapper；不得为测试引入不必要 Service 重构。
 - [ ] 在共享生产 helper 上增加 Path Generation 切换、ResourceOwner revoke、Socket close 和 UDP 丢包/乱序交错。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。
+
+
+## 2026-12-01 R-08：Path Lease revoke / stale context loopback
+
+- [x] 在真实 UDP loopback 集成测试中，通过 Path Gate 写锁撤销 ResourceOwner 并移除原 Listener Lease。
+- [x] 对仍 pending 的 Peer B 使用同一生产目标 dispatcher + Path Sender 继续尝试发送；stale Context 必须抛出 SocketException，receiver 不得收到第三个数据报。
+- [x] CI Run [46546941058](https://github.com/shua00/rebackmyphone3/actions/runs/46546941058) 8/8 Jobs success；Artifact 815,155 bytes（ID `15439595433`）。
+- [ ] 在相同 loopback harness 中增加 Socket close 与路径代际切换的并发交错；保持真实生产 helper，不复制实现。
+- [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。

@@ -504,3 +504,11 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - CI Run [46545875291](https://github.com/shua00/rebackmyphone3/actions/runs/46545875291) 因 3 条 Python 源码契约仍检查旧方法体位置而失败（Android Build 被跳过），不是运行时测试失败；已更新契约，检查 Service 委托、Path Sender 的 Context/Path Gate/Socket send，以及测试调用同一 helper。
 - 修正后提交 `324ce9d95533271cadc70cde6841edd58d607e68`；CI Run [46546196901](https://github.com/shua00/rebackmyphone3/actions/runs/46546196901)，8/8 Jobs success；Android 单测、Debug/精简 Release APK、变体标记和上传成功。Artifact 815,114 bytes，ID `15438663045`。
 - 证据边界：测试调用的是 TrackingService 实际使用的 Path Datagram Sender 类，但没有实例化完整 `TrackingService` 或执行其私有 logging wrapper；真实 Wi-Fi/热点/物理路径切换、丢包/乱序/Socket close 仍未覆盖。R-08 继续 OPEN。
+
+
+### R-08 Path Lease 失效后真实 UDP 数据报抑制（2026-12-01）
+
+- 在 `LanChatTargetDatagramDispatcherTest.realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer` 继续增加路径撤销场景：先通过真实 Path Sender 发出 A/B 两个 loopback 数据报；随后在 `LanDispatchGate.withPathWrite()` 内 revoke `LanPathResourceOwner` 并移除对应 `LanChatListenerRuntime.Lease`；再通过目标 dispatcher + 同一个生产 `LanChatPathDatagramSender` 尝试向仍 pending 的 Peer B 发送。
+- 生产 Path Sender 因 captured context 已失效抛出 `SocketException`，接收端未收到第三个数据报。该断言覆盖“目标状态仍允许发送，但 Path Lease 已撤销时，Path Gate 必须阻止真实 UDP 发包”。
+- CI Run [46546941058](https://github.com/shua00/rebackmyphone3/actions/runs/46546941058)，8/8 Jobs success；Android 单测、Debug/精简 Release APK、变体标记与上传成功。Artifact 815,155 bytes，ID `15439595433`。
+- 证据等级仍为 L2 loopback 集成；覆盖 ResourceOwner revoke / Lease remove 后的 stale-context 拒绝，不等同于物理网络切换或真实 Socket close/丢包/乱序。R-08 继续 OPEN。

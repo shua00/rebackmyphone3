@@ -2256,3 +2256,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 最终代码提交：`324ce9d95533271cadc70cde6841edd58d607e68`。
 - CI Run [46546196901](https://github.com/shua00/rebackmyphone3/actions/runs/46546196901)，8/8 Jobs success；Android 单测、Debug/精简 Release APK、APK 标记和上传成功。Artifact 815,114 bytes，ID `15438663045`。
 - 证据等级 L2：真实 UDP loopback + SQLite + 生产目标 dispatcher + 生产 Path Datagram Sender + Path Lease/Path Gate。仍未运行完整 TrackingService wrapper，也未验证物理 LAN、Wi-Fi/热点切换、丢包/乱序/Socket close。R-08 保持 OPEN。
+
+
+## 2026-12-01：Path Lease revoke 后的真实 UDP 抑制测试
+
+- 在 loopback 组合测试中增加 stale-context 交错：A/B 首包真实送达后，通过 `LanDispatchGate.withPathWrite()` 撤销 ResourceOwner 并移除 Listener Lease。
+- 继续使用同一目标 dispatcher 和生产 `LanChatPathDatagramSender` 对仍 pending 的 Peer B 发包，sender 必须因 Context stale 抛出 `SocketException`；receiver 未收到第三个数据报。
+- 代码提交：`ad59d0043aeaa9c2f009741c36952e11d2d519a7`。
+- CI Run [46546941058](https://github.com/shua00/rebackmyphone3/actions/runs/46546941058)，8/8 Jobs success；Android 单测、Debug/精简 Release APK、变体标记与上传成功。Artifact 815,155 bytes，ID `15439595433`。
+- 当前 L2 覆盖：目标 ACK gate、不同 Peer 并发、真实 UDP loopback、生产 Path Sender、Path Lease/Path Gate 授权和撤销后 stale-context 抑制。真实物理网络切换、Socket close、丢包/乱序和 L4/L5 真机仍未完成，R-08 保持 OPEN。
