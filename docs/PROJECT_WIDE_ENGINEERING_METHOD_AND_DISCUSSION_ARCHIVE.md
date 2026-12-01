@@ -1125,9 +1125,14 @@ CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Job
 
 本轮继续遵循“先复用生产入口、只提取最薄注入边界、不重构整个 TrackingService”的约束。
 
-- 在 `TrackingServiceLifecycleTest` 增加 `destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain`。测试创建真实 `TrackingService`，装配 Secondary Listener 的 Path Version、Resource Owner、Runtime Lease 和 loopback DatagramSocket，再通过真实 `controller.destroy()` 触发服务销毁。
+- 在 `TrackingServiceLifecycleTest` 增加 `destroyRevokesAndStopsSecondaryListenerWorker`。测试创建真实 `TrackingService`，装配 Secondary Listener 的 Path Version、Resource Owner、Runtime Lease 和 loopback DatagramSocket，再通过真实 `controller.destroy()` 触发服务销毁。
 - 断言 Owner 被撤销、Socket 关闭、Runtime Instance/Lease 被移除、Worker 收到 interrupt 并退出；生产代码没有改动。
 - CI Run `46552854642` 8/8 Jobs success；`:app:testDebugUnitTest`、Debug APK、精简 Release APK 均成功，Artifact ID `15442885277`。
 - 证据边界必须准确：Worker 是受控替身，不是完整生产 Secondary receive loop；当前测试没有证明正在处理真实数据报时的所有异步退出行为。
 - 只读审计发现 Secondary stop 会 revoke/close/interrupt/remove，但不 join Worker。Executor shutdown 后，已接受任务会被 Store drain 等待；已检查的 packet dispatch 分支对 late submission rejection 有显式处理。现阶段未证明存在 SQLite use-after-close，不应仅因没有 join 就贸然增加阻塞式 join 或改生产生命周期。
 - 下一步优先用窄测试覆盖“真实 receive loop 已进入数据报处理时 Destroy”的交错；若不能低成本装配完整生产 loop，则保留为明确风险，不以测试替身冒充生产覆盖。
+
+
+### 测试命名与证据强度保持一致（2026-12-01）
+
+生命周期测试最初使用 `BeforeStoreDrain` 后缀，但它只断言 `destroy()` 返回前受控 Worker 已退出，并未直接观测 Worker 退出与 SQLite Store drain 的严格先后关系。因此将方法名收窄为 `destroyRevokesAndStopsSecondaryListenerWorker`。这是测试命名修正，不改变测试行为或生产代码。CI Run `46555653201` 8/8 Jobs success，Android 单测、Debug/精简 Release 构建与 Artifact 上传成功（ID `15443426810`）。

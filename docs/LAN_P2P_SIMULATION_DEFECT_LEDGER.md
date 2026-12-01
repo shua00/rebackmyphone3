@@ -526,10 +526,13 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 
 ### R-08 TrackingService Secondary Listener 销毁边界（2026-12-01）
 
-- 新增测试提交：`54b801c0cab5c2dd053de92d38961ede1193e150`，测试名 `destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain`；只修改 `TrackingServiceLifecycleTest.java`，未改生产代码。
+- 新增测试提交：`54b801c0cab5c2dd053de92d38961ede1193e150`，测试名 `destroyRevokesAndStopsSecondaryListenerWorker`；只修改 `TrackingServiceLifecycleTest.java`，未改生产代码。
 - 测试通过 Robolectric 创建真实 `TrackingService` 并执行 `controller.destroy()`，验证 Secondary Listener 的 Owner 撤销、Socket 关闭、Runtime Instance/Lease 移除、Worker 收到 interrupt 并退出。
 - CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642) 8/8 Jobs success；`:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Release APK 均成功；Artifact ID `15442885277`，上传包 815,109 bytes。
 - 证据等级 L2（Robolectric Service lifecycle + 受控 Worker/真实 DatagramSocket）。Worker 是可控替身，不是完整真实 Secondary receive loop；不能据此声称覆盖数据报处理中的所有退出交错。
 - 源码审计：`onDestroy()` 先关闭 Service Epoch 并撤销 Path Owner，再关闭 Secondary Socket、interrupt Worker、移除 Runtime Instance，然后 shutdown 通信 Executor；Store 在已接受的 Executor 任务全部终止后关闭。Secondary Worker 未被 join，因此“Worker 一定先于 Store drain 退出”尚未被直接证明。
 - 已检查的 packet dispatch 分支对 Executor shutdown 的 `RejectedExecutionException` 有显式处理；已接受任务由 Executor termination 等待覆盖，销毁后被拒绝的接收/ACK工作不发成功 ACK，发送端可重试。当前未发现 Store 被关闭后仍有已接受任务访问它的证据，暂不判定生产缺陷。
 - 后续缺口：真实 Secondary receive loop 正在处理数据报时触发 Destroy 的交错，以及 Worker 是否能在 Service Destroy 返回后短暂存活。R-08 保持 OPEN；真机验收继续暂停。
+
+
+- 名称准确性修正：提交 `72e9ed0b74aedc6ddb7f2fed9c325b7f0507643f` 将测试名收窄为 `destroyRevokesAndStopsSecondaryListenerWorker`，因为测试未直接观测 Worker 与 Store drain 的先后顺序；只改测试方法名，无行为变化。CI Run [46555653201](https://github.com/shua00/rebackmyphone3/actions/runs/46555653201) 8/8 Jobs success，Android 单测与两种 APK 构建成功，Artifact ID `15443426810`。

@@ -2279,8 +2279,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 ## 2026-12-01：Secondary Listener Destroy 生命周期测试与 CI 收敛
 
-- 提交 `54b801c0cab5c2dd053de92d38961ede1193e150`：新增 `destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain`；只改 `TrackingServiceLifecycleTest.java`，生产代码零改动。
+- 提交 `54b801c0cab5c2dd053de92d38961ede1193e150`：新增 `destroyRevokesAndStopsSecondaryListenerWorker`；只改 `TrackingServiceLifecycleTest.java`，生产代码零改动。
 - 测试真实执行 Robolectric `TrackingService` Destroy 流程，验证 Secondary Owner revoke、Socket close、Runtime Instance/Lease remove、Worker interrupt 和退出。
 - CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642)：8/8 Jobs success；`:app:testDebugUnitTest`、Debug APK、精简 Release APK 构建成功；Artifact `app-diagnostic-and-slim-apks`，ID `15442885277`，815,109 bytes。
 - 只读审计：Secondary Worker 未被 join；但 Service Epoch/Owner 在 Executor shutdown 前撤销，已接受的 Executor 任务由 termination drain 等待，已检查的数据报 dispatch 对 late submission rejection 有处理。尚无证据认定 Store close race 为生产缺陷。
 - 证据等级 L2；Worker 使用受控替身，不代表完整生产 receive loop。真实数据报处理中 Destroy 的交错仍未覆盖，R-08 保持 OPEN。真机验收继续暂停。
+
+
+- 测试方法名准确性修正：`destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain` → `destroyRevokesAndStopsSecondaryListenerWorker`（提交 `72e9ed0b74aedc6ddb7f2fed9c325b7f0507643f`）；仅改测试名，不改断言、生产代码或运行行为。CI Run [46555653201](https://github.com/shua00/rebackmyphone3/actions/runs/46555653201) 8/8 Jobs success；Android 单测、Debug/精简 Release 构建及上传成功，Artifact ID `15443426810`。

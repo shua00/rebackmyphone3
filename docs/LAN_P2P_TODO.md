@@ -918,8 +918,11 @@
 
 ## 2026-12-01 R-08：Secondary Listener Destroy 生命周期
 
-- [x] 新增 `destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain`，验证真实 TrackingService Destroy 编排下 Secondary Owner revoke、Socket close、Runtime Lease/Instance remove、Worker interrupt/exit。
+- [x] 新增 `destroyRevokesAndStopsSecondaryListenerWorker`，验证真实 TrackingService Destroy 编排下 Secondary Owner revoke、Socket close、Runtime Lease/Instance remove、Worker interrupt/exit。
 - [x] CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642) 8/8 Jobs success；Android 单测、Debug APK、精简 Release APK、Artifact upload 成功；Artifact ID `15442885277`。
 - [x] 只读检查 Secondary Worker stop、Executor shutdown、Store drain 与 packet dispatch rejection；当前未证明 Store use-after-close 生产缺陷，不做无证据生产改动。
 - [ ] 在真实 Secondary receive loop 已进入数据报处理时触发 Destroy，验证 Worker finally、Lease/Owner 清理及 Store drain 交错；若需要大规模重构 TrackingService 才能测试，先记录限制，不为测试重构核心 Service。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。
+
+
+- [x] 收窄 Secondary Listener 生命周期测试名称，移除未被直接证明的 `BeforeStoreDrain` 表述；提交 `72e9ed0b`，CI Run [46555653201](https://github.com/shua00/rebackmyphone3/actions/runs/46555653201) 8/8 Jobs success，Artifact ID `15443426810`。
