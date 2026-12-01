@@ -2321,3 +2321,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 最终 CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Android 单测、Debug/精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型与 Artifact upload 全部通过。Artifact ID 15449692479，815,544 bytes，SHA-256 faf7a9136bbb09e2bb18308ce4c3b8ea568f6fa9c65fe8080aaa55dd310121f8。
 - 源码审计：fragment receive 在 lanChatIoExecutor；入站 fragment ACK 与普通 final ACK 在 lanChatAckExecutor；ACK 位图提交后通过 lanChatFragmentSendExecutor 安排窗口推进；Peer HELLO/ACK 分别走 Peer/Control Executor。各 Executor 在 Destroy 时 shutdown，Store 等所有相关 Executor terminated 后才关闭。窗口推进再次检查 Service/Ingress 状态，拒绝或失效时保留持久化位图供后续恢复。
 - 当前未发现生产 Store use-after-close、Destroy 后最终 ACK 越权或已关闭 Executor 的未捕获二次提交缺陷。未直接覆盖所有 ACK/Peer Executor 组合级联竞态，R-06 保持 OPEN；真机/OEM 验证继续暂停。
+
+
+## 2026-12-01 R-06：Fragment ACK → Fragment Send Executor 的 Destroy 交错
+
+- 生产代码增加包内窄边界 executeLanChatFragmentAdvance(Runnable)，默认仍直接调用 lanChatFragmentSendExecutor.execute(task)；不新增 Executor、线程或常驻资源。
+- 新增 TrackingServiceLifecycleTest.destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap：真实生产 Secondary Listener 接收有效认证 chat.fragment.ack；ACK Executor 先完成 SQLite fragment_ack_bitmap 更新，再进入 Fragment Send Executor 提交边界。
+- 测试在 execute 前设置屏障，执行真实 Service Destroy 关闭 Fragment Send Executor 后再释放；生产 Executor 确实抛出 RejectedExecutionException，scheduleLanChatFragmentWindowAdvance() 的 catch 清理 activeLanChatFragmentAdvances / pendingLanChatFragmentAdvances 合并键，已提交 ACK bitmap 不被回滚或改写。
+- 该测试验证的是 ACK 持久化与续传提交之间的关闭竞态；不声称已验证下一个窗口在真实 LAN 上成功发送，也不声称跨 Service 重启恢复链已完成验收。
+- Python 静态契约已调整为检查窄边界默认实现仍委托生产 Fragment Send Executor。中间 CI 曾发现静态契约仍假设调度方法内直接调用 Executor，以及测试中残留一处未导入的 assertEquals；均已修正，未涉及生产逻辑修复。
+- 最终 CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success；Android 单测、Debug APK、includeDiagnostics=false 精简 Release APK、Python 609 项、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型及 Artifact upload 全部通过。Artifact ID 15452006126，815,178 bytes，SHA-256 c583e5f552b4a13744e49b79fc88f731aae914989f32094133b2401caf2149a5。
+- 当前结论：已确认 ACK 位图在续传任务被拒绝时保留，拒绝路径释放 coalescing key；未发现生产缺陷。R-06 保持 OPEN，下一步检查持久化位图的后续窗口恢复和 Peer/Control Executor 交错。

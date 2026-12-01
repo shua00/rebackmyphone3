@@ -569,3 +569,11 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 此项是测试夹具配置错误，不是生产协议缺陷；没有改动生产端口校验、消息处理或 ACK 策略。
 - 最终 CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Artifact ID 15449692479，815,544 bytes。
 - 当前不新增生产缺陷记录；保留 R-06 的 ACK/Peer Executor 组合交错与 OEM 生命周期边界为未覆盖风险。
+
+
+### R-06：Fragment ACK 续传提交测试夹具/契约修正（2026-12-01）
+
+- 本批早期 CI 首先暴露 Python 静态契约仍要求 schedule 方法内直接调用 lanChatFragmentSendExecutor.execute()；生产代码为建立最薄测试边界而改为 executeLanChatFragmentAdvance()，默认边界仍直接委托原 Executor。Python 契约已同步验证两层关系。
+- Android 单测编译又发现新测试残留一处未导入的 assertEquals；改为 assertTrue 表达式，未修改生产行为。
+- 最终 CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success，Android 单测与两种 APK 构建均通过。
+- 以上均为测试契约/测试代码问题，不登记为生产缺陷。新测试确认 Executor 拒绝后 ACK bitmap 保留、coalescing key 清理。

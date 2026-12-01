@@ -947,3 +947,9 @@
 - [x] 分片接收生命周期证据：fragment cache admission ACK 与 whole-message delivery ACK 明确分离；Destroy 期间已接受的分片任务可完成持久化，但不能在旧 Service Epoch/Lease 撤销后发送最终 ACK。
 - [x] CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Android 单测、Debug APK、includeDiagnostics=false 精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型及 Artifact upload 全部通过；Artifact ID 15449692479，815,544 bytes，SHA-256 faf7a9136bbb09e2bb18308ce4c3b8ea568f6fa9c65fe8080aaa55dd310121f8。
 - [ ] R-06 仍需单独覆盖已接受的 fragment ACK / final ACK / Peer route Executor 任务在 Destroy 前后交错及跨 Executor 续交；本轮源码审计未发现 Store use-after-close 或销毁后继续发送的已确认生产缺陷。真机/OEM 线程退出验证继续暂停。
+
+
+- [x] 新增 destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap：真实 Secondary Listener 收到有效认证 chat.fragment.ack；ACK Executor 在 SQLite 位图提交后进入 Fragment Send Executor 提交边界；测试屏障让 Service Destroy 先关闭 Fragment Send Executor，再释放提交，确认 RejectedExecutionException 被生产 catch 处理、active/pending 合并键清理，已提交 ACK bitmap 保留。
+- [x] 新增 TrackingService.executeLanChatFragmentAdvance(Runnable) 包内窄提交边界；默认实现仍直接调用生产 lanChatFragmentSendExecutor.execute(task)，仅用于确定性生命周期交错测试；没有增加线程、队列或运行时资源。
+- [x] CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success；Android testDebugUnitTest、Debug APK、includeDiagnostics=false 精简 Release APK、Python 609 项、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型及 Artifact upload 全部通过；Artifact ID 15452006126，815,178 bytes，Artifact SHA-256 c583e5f552b4a13744e49b79fc88f731aae914989f32094133b2401caf2149a5。
+- [ ] R-06 仍需验证 ACK bitmap 后续窗口真实发送/重启恢复，以及 Peer/Control Executor 的组合交错；本批未发现生产数据丢失或错误完成缺陷。

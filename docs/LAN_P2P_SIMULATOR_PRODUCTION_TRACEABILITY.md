@@ -149,3 +149,14 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - Peer 链：peer.hello 的持久化/应答工作在 lanChatPeerExecutor；peer.ack 的 Peer route commit 在 lanChatControlExecutor。异步任务在修改路由或回复前重新验证接收时的 ingress context。
 - onDestroy() 关闭 Service Epoch 并撤销 Path Owner，随后关闭 ingress 并 shutdown 通信 Executor；closeLanChatStoreAfterExecutors() 等所有相关 Executor terminated 后才清空 Store 引用并关闭 SQLite。
 - 当前 L2 证据覆盖已接受的有效分片任务 drain、fragment ACK 与 final ACK 分层、Destroy 后 final ACK 抑制及 Store close ordering；尚未覆盖所有 ACK/Peer Executor 组合级联交错、Android OEM 线程退出时延和物理网络行为。R-06 保持 OPEN。
+
+
+## 15. R-06：Fragment ACK 到 Fragment Send Executor 的 teardown 追踪
+
+- 入站 ACK 入口：Secondary receive loop → authenticated chat.fragment.ack decode → lanChatAckExecutor.execute() → processAuthenticatedLanChatFragmentAck()。
+- ACK 持久化顺序：验证当前 ingress route/受限 discovery endpoint → runLanChatTargetAckMutation() → LanChatStore.acknowledgeTargetFragment() → SQLite fragment_ack_bitmap commit → scheduleLanChatFragmentWindowAdvance()。
+- 续传提交顺序：scheduleLanChatFragmentWindowAdvance() 校验 Service/Ingress → active/pending coalescing key → executeLanChatFragmentAdvance() → 默认生产实现 lanChatFragmentSendExecutor.execute(task)。
+- 新增确定性屏障：TrackingServiceLifecycleTest.destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap 在 ACK bitmap commit 后、Fragment Send Executor 提交前暂停；Service Destroy 关闭该 Executor 后释放，确认提交被 RejectedExecutionException 拒绝，生产 catch 清理 active/pending key，SQLite ACK bitmap 保持原值。
+- 测试边界 executeLanChatFragmentAdvance(Runnable) 只包装原 Executor.execute；生产默认实现没有额外调度层、线程或队列。测试没有证明重启后实际恢复发送或下一窗口 UDP 成功。
+- 最终 CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success；Android testDebugUnitTest、Debug APK、精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型全部通过。Artifact ID 15452006126，815,178 bytes，SHA-256 c583e5f552b4a13744e49b79fc88f731aae914989f32094133b2401caf2149a5。
+- 当前 L2 证据证明 ACK bitmap 先持久化、后续传提交被关闭拒绝时状态保留；仍需验证 Service 重建后的位图恢复/续传，以及 Peer/Control Executor 的组合交错。R-06 保持 OPEN。

@@ -272,3 +272,12 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 首轮 CI 失败原因为测试发送端使用随机临时 UDP 源端口，不符合生产分片接收端口白名单；测试发送端改用 8887 后通过。没有生产代码修复。
 - 最终 CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Artifact ID 15449692479，815,544 bytes，SHA-256 faf7a9136bbb09e2bb18308ce4c3b8ea568f6fa9c65fe8080aaa55dd310121f8。
 - 证据等级 L2；未发现 Store use-after-close 或 Destroy 后最终 ACK 越权，不登记生产缺陷。fragment ACK / Peer route Executor 的所有组合级联尚未逐一实测，R-06 保持 OPEN。
+
+
+### R-06 增量：Fragment ACK → Fragment Send Executor Destroy 交错（2026-12-01）
+
+- 新增确定性测试 destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap：真实 Secondary Listener + loopback UDP + 有效认证 chat.fragment.ack；在 ACK bitmap SQLite 提交完成、Fragment Send Executor.execute 即将发生时暂停。
+- Destroy 先关闭 Fragment Send Executor，再释放提交屏障；生产提交边界收到 RejectedExecutionException，现有 catch 清理 active/pending 合并键，持久化 bitmap 保留。
+- 生产代码只增加包内 executeLanChatFragmentAdvance(Runnable) 测试边界，默认仍直接委托原 Fragment Send Executor；没有新增运行时线程/队列。没有发现生产缺陷。
+- CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success；Artifact ID 15452006126，815,178 bytes。
+- 证据等级 L2。未覆盖下一窗口实际 UDP 发送、跨 Service 重启恢复和 Peer/Control Executor 全组合交错；R-06 保持 OPEN。
