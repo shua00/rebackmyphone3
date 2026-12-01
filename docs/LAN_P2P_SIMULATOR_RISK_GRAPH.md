@@ -43,7 +43,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 | R-05 | Inbox 已提交且缓存清理后 final ACK 丢失，completion probe 无法恢复 | final chat.ack 丢失后，发送端只重发最后一片；接收端原 partial session 已清理 | 发送端 Outbox 长期未确认，接收端重建无效 partial session | 已修复（L2） | 修复及 Android 生产协调层回归通过 Run 46476367356；L4/L5 仍未验证 |
 | R-06 | Secondary Listener Worker 异步退出边界未完全证明 | Socket close/interrupt 与 Worker finally、Service Destroy、资源重绑交错 | 旧 Worker 可能延迟退出或与新资源交错 | 中 | 已有真实生产 Secondary receive loop 的两类有效认证帧 L2 交错证据：accepted IO task 在 Destroy 后完成 SQLite commit、Store 在 Executor drain 前不清空；Destroy 后的 late submission 被拒绝、receive reservation 清理且不发 ACK。Worker 仍可能短暂晚于 Destroy 返回；未确认生产缺陷 |
 | R-07 | STA/AP、双路由、VPN 和客户端隔离真实行为与模型存在差距 | Android Network、VPN 分流、AP 驱动、路由器隔离/转发变化 | 路径发现不对称、错误接口发送或真实链路不可达 | 高 | L1/L2 规则覆盖部分条件；真实环境证据缺失 |
-| R-08 | 群聊/多目标语义与真实多 Android 群聊仍有距离 | 成员加入/退出/离线与消息发送并发，多个目标独立 ACK；ACK 与已预留数据报交错 | 迟到成员收到旧消息、一个 ACK 错误清除其他目标、冗余数据报、部分失败被误报 | 中 | 收件人准入与 route admission 已分离；目标级 ACK/dispatch、Store fail-closed、Path Gate/Lease、Socket close 与 Generation replacement 已有 L2 证据；空目标首次发现窗口契约和多 Android 真机仍未验收 |
+| R-08 | 群聊/多目标语义与真实多 Android 群聊仍有距离 | 成员加入/退出/离线与消息发送并发，多个目标独立 ACK；ACK 与已预留数据报交错 | 迟到成员收到旧消息、一个 ACK 错误清除其他目标、冗余数据报、部分失败被误报 | 中 | 收件人准入与 route admission 已分离；目标级 ACK/dispatch、固定快照与空目标发现窗口三态契约、Store fail-closed、Path Gate/Lease、Socket close 与 Generation replacement 已有 L2 证据；真实多 Android 群聊仍未验收 |
 | R-09 | 设备资源预算缺少真实基线 | 多路径、群聊规模、重试和长期后台运行叠加 | 空闲唤醒、Socket/线程、网络流量或电量超预算 | 中 | CI/模型计数不能替代 Android CPU、RSS、电量和真实流量测量 |
 
 ## 4. 风险详情与证据链
@@ -120,14 +120,14 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 状态：REAL_ENVIRONMENT_GAP。
 - 下一步：先用已保存的 ZTE/Note8/R4X 日志校准模型假设；真机矩阵仍需用户明确授权后执行。
 
-### R-08 — 群聊与多目标隔离（目标级 ACK/dispatch 已有 L2 证据；收件人窗口契约仍待澄清）
+### R-08 — 群聊与多目标隔离（目标级 ACK/dispatch 与收件人窗口契约已有 L2 证据；真实多 Android 仍待验收）
 
 - 路由准入与消息收件人准入已分离：route admission 不再扩张旧消息 target；Python rescue2.py、chat.py、server2.py 的 peer recovery 同样不再通过 route-based fan-out 添加旧消息目标。
-- 已知 Peer 的收件人快照在消息创建时固定；空目标消息仍存在有界首次发现窗口，认证 ACK/fragment ACK 可在该窗口内按消息语义建立目标。严格 send-time freeze 与首次广播窗口的产品契约仍需单独澄清。
+- 已知 Peer 的收件人快照在消息创建时固定；非空快照进入 pending，未知 Peer 的 ACK 不扩张集合。只有空快照保留 discovery_pending，并在首次实际广播后打开有界发现窗口；窗口内认证消息 ACK 可建立仅属于该消息的临时目标。该三态契约已有真实 Secondary UDP 入口 L2 测试。
 - 目标级 ACK/dispatch 协调、Store fail-closed 查询、多目标长消息 ACK 交错、八片 flight 选择性重传、生产 Path Datagram Sender、Path Lease/Path Gate、Socket close 与 Path Generation replacement 均已有 L2 自动化证据。
 - 最近完整 CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) 8/8 Jobs success；Android 单测/Debug 与精简 Release 构建、Python、Windows Socket、双平台模拟器和 Rescue2 参考模型通过。
-- 当前状态：目标级 Store/dispatch 不变量已有 L2 证据；空目标首次发现窗口的收件人准入契约仍待决；真实多 Android 群聊、热点/VPN/双路由仍未验收。
-- 下一步：先澄清首次广播 flight、后续 retry 与 ACK 准入的收件人冻结规则；不把 R-06 Service Destroy 生命周期测试归入本风险。真机验收继续暂停。
+- 当前状态：目标级 Store/dispatch 与普通 ACK 收件人三态契约均已有 L2 证据；真实多 Android 群聊、热点/VPN/双路由仍未验收。
+- 下一步：自动化收件人准入契约已覆盖；保留首次广播 flight / 后续 retry 与物理多 Android 行为的外部风险，待获准真实网络验收时验证；不把 R-06 Service Destroy 生命周期测试归入本风险。真机验收继续暂停。
 
 ### R-09 — 真实设备资源基线
 
@@ -299,3 +299,12 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 这修正了此前“普通 ACK 正向测试必须使用 site-local route 才能证明准入”的判断：本语义验证的是消息级发现 ACK，不要求先创建可信 Peer route；没有放宽 Path Registry 的 loopback 安全约束。
 - CI Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success，Android 单测、Debug/精简 Release APK、Python、Windows Socket、双平台三节点模拟器及 Rescue2 模型通过；Artifact ID `15455763058`。
 - 证据等级 L2；未覆盖物理 LAN / Wi-Fi / 热点 / VPN / OEM。R-08 保持 OPEN，不能将 loopback 结果升级为 L4/L5。
+
+
+### R-08 风险图谱增量 — 固定快照未知 Peer ACK 不扩张（2026-12-01）
+
+- 扩展真实 Secondary Listener 测试：非空快照中只有 `ordinary-chat-fixed-peer`；未列入快照的发送方通过认证普通 `chat.ack` 进入生产入口后，SQLite target 集合仍只有原 Peer，状态仍为 pending。
+- 同一生产入口测试现覆盖三种状态：固定快照拒绝未知 Peer；空快照开放发现窗口允许消息级临时 ACK target；空快照发现窗口过期后拒绝迟到 ACK。
+- 契约结论：已知 Peer 在消息创建时形成固定收件人快照；只有空快照进入首次发现窗口，窗口内的有效 ACK 可按 message_id 建立临时目标。Peer route admission 不扩张旧消息；消息级 ACK 也不升级 reusable Peer route。
+- CI Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Artifact ID `15456921876`，815,850 bytes。
+- L2 自动化契约覆盖已齐；R-08 仍因真实多 Android 群聊、物理 LAN/Wi-Fi/热点/VPN/OEM 行为未验收而保持 OPEN。当前不启动真机验收。

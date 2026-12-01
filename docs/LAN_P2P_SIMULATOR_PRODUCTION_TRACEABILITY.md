@@ -191,3 +191,14 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 根因及修复：首次 CI 测试暴露 grace 后无 route 时仍拒绝 discovery ACK 的生产缺陷；`f6e5b4c98a0b26742e2858c2806ce4d78efbb259` 允许仍开放的消息级 discovery ACK 进入 Store，同时保留窗口过期拒绝。
 - 最终 CI Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success；Android testDebugUnitTest、Debug APK、`includeDiagnostics=false` 精简 Release APK、Python、Windows Socket、双平台模拟器和 Rescue2 模型通过；Artifact ID `15455763058`，815,755 bytes。
 - 证据等级 L2：真实生产 Secondary receive loop + authenticated UDP + ACK Executor + SQLite；loopback 仍不是物理 LAN，R-08 保持 OPEN。
+
+
+## 19. R-08：固定收件人快照的普通 ACK 负向生产追踪
+
+- 在第 18 节普通 authenticated `chat.ack` 生产入口测试中，增加非空固定收件人快照场景：`enqueueWithRecipientSnapshot()` 预先冻结 Peer A；Peer B 不在快照内。
+- Peer B 通过真实 Secondary UDP Listener 发送有效 HMAC `chat.ack`，经过相同认证入口与 `lanChatAckExecutor`；`processAuthenticatedLanChatAck()` 因消息不处于 `discovery_pending` 且无 Peer B 的 route / persisted endpoint 而拒绝。
+- SQLite 断言：`lan_outbox_targets` 仍只有 Peer A，Peer A 保持 pending；没有新增 Peer B target，也没有将 Peer A 错误标记为 acked。
+- 生产状态机：非空快照插入固定 targets 后将 Outbox state 设为 pending；空快照保留 discovery_pending，首次实际广播才建立有界 deadline。因此未知 Peer 只能在空快照消息的有效发现窗口内按该 message ACK 加入。
+- 与第 18 节的开放窗口准入和过期窗口拒绝一起，形成普通 ACK 收件人准入三态的 L2 生产入口证据。
+- CI Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Artifact ID `15456921876`，815,850 bytes。
+- R-08 仍保留真实多 Android 群聊、物理 LAN/Wi-Fi/热点/VPN/OEM 验收风险；loopback L2 不升级为 L4/L5。

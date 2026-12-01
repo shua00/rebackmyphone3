@@ -2363,3 +2363,16 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 测试断言同时验证 `verifiedChatPeers` 不包含 ACK 发送方，避免将 listener Lease 存在误当成路由未提升的证据。
 - 最终 CI Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success；Android testDebugUnitTest / Debug APK / 精简 Release APK、Python、Windows Socket、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型和 Artifact upload 全通过。Artifact ID `15455763058`，815,755 bytes。
 - 证据等级 L2：真实生产 Secondary UDP 接收循环 + authenticated protocol frame + ACK Executor + SQLite 持久化；loopback 不等于物理 LAN，R-08 仍 OPEN，真机验收继续暂停。
+
+
+## 2026-12-01 R-08：固定收件人快照的生产入口负向验证
+
+- 在 `ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow` 中新增第三种场景：`enqueueWithRecipientSnapshot()` 创建一个已知 Peer 的非空固定快照；快照之外的 Peer 通过真实 Secondary UDP Listener 发送 HMAC 认证 `chat.ack`。
+- 断言：收到未知 Peer ACK 前后，`lan_outbox_targets` 始终只有原始固定 Peer，状态保持 pending。该场景走生产 authenticated packet handler 与 ACK Executor，不是 Store 直接调用。
+- 与同一方法已有的空快照开放窗口正向准入、空快照过期窗口拒绝一起，覆盖三态准入契约：
+  1. 非空已知收件人快照：固定目标集合，未知 Peer ACK 不扩张；
+  2. 空快照 + 实际开启且仍开放的首次发现窗口：有效消息 ACK 可建立仅属于该消息的临时已 ACK target；
+  3. 空快照 + 窗口已过期：迟到 ACK 不创建 target。
+- 这与 `enqueueWithRecipientSnapshot()` 的生产状态机一致：插入已知 targets 后消息进入 pending；只有没有已知目标的空快照继续保持 discovery_pending 并可开启首次发现窗口。
+- CI Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Android testDebugUnitTest、Debug/精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 模型与 Artifact upload 全部通过。Artifact ID `15456921876`，815,850 bytes。
+- 当前结论：R-08 的收件人冻结与空目标首次发现窗口契约已有 L2 生产 Secondary UDP 入口回归证据；多 Android 真实群聊与物理 LAN/Wi-Fi/热点/OEM 仍未验收，R-08 保持 OPEN。

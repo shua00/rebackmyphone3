@@ -598,3 +598,13 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - **提交：** 测试 `6448135a0a44ebb95e10266ebad27075afbd4771`；生产修复 `f6e5b4c98a0b26742e2858c2806ce4d78efbb259`。
 - **CI：** Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success；Artifact ID `15455763058`。
 - **证据等级：** L2。没有物理 LAN / OEM / L4-L5 证据；不把此项修复描述为整条 LAN P2P 已验收。
+
+
+### R-08：固定收件人快照的生产入口负向回归（2026-12-01）
+
+- **性质：** 收件人冻结不变量的新增负向回归证据，不是新生产缺陷。
+- **测试：** `TrackingServiceLifecycleTest.ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow` 新增非空快照场景：快照中只有固定 Peer A，未知 Peer B 通过真实 Secondary UDP Listener 发送有效 HMAC `chat.ack`。
+- **断言：** ACK 到达后 SQLite 目标集合仍只包含 Peer A，Peer A 状态仍为 pending；Peer B 未被添加，也没有误 ACK Peer A。
+- **三态契约：** 非空快照固定且拒绝未知 Peer；空快照开放窗口允许消息级 ACK 加入临时目标；空快照过期窗口拒绝迟到 ACK。
+- **CI：** Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Artifact ID `15456921876`。
+- **证据等级：** L2，真实生产 Secondary receive loop + authenticated UDP + ACK Executor + SQLite。真实多 Android 群聊及物理 LAN/OEM 仍未验收。

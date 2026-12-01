@@ -979,3 +979,12 @@
 - [x] CI Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success；Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` 精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型和 Artifact upload 全部通过。Artifact ID `15455763058`，815,755 bytes。
 - [ ] R-08 保持 OPEN：本批达到 L2（真实生产 Secondary receive loop + authenticated loopback UDP + ACK Executor + SQLite）的自动化证据，不代表物理 LAN / Wi-Fi / 热点 / OEM / L4-L5 验收；继续按风险图谱完成剩余语义与真实网络边界核查。
 - 注：此前“必须使用 site-local 地址才能证明普通 ACK 正向准入”的缺口判断已被本测试修正。消息级 discovery ACK 不要求先把发送方升级为可信 reusable route；测试不放宽生产 Path Registry 的 loopback 限制。
+
+
+## 2026-12-01 R-08：固定收件人快照的真实普通 ACK 入口负向验证
+
+- [x] 扩展 `TrackingServiceLifecycleTest.ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow`：在同一个真实 Secondary Listener 会话中，创建一个包含 `ordinary-chat-fixed-peer` 的非空收件人快照，再由未列入快照的 `ordinary-chat-ack-peer` 发送有效认证普通 `chat.ack`。
+- [x] 验证该消息初始只有原始固定目标；收到未知 Peer 的 ACK 后，目标集合仍只有原始目标且状态保持 `pending`，未扩张、未误 ACK。
+- [x] 与同一测试中的空快照正向准入、窗口过期拒绝组合后，真实生产入口现在覆盖三种互斥情况：空快照 + 开放窗口允许消息级准入；空快照 + 过期窗口拒绝；非空固定快照不允许未知 Peer 加入。
+- [x] CI Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Android testDebugUnitTest、Debug/精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 模型和 Artifact upload 全通过。Artifact ID `15456921876`，815,850 bytes。
+- 结论：R-08 的收件人冻结 / 首次发现窗口契约已有 L2 真实 Secondary UDP 入口证据。此结论不替代多 Android 真实群聊、物理 Wi-Fi/热点/VPN 或 OEM 验收；R-08 风险保持 OPEN。
