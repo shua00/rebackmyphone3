@@ -2298,3 +2298,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新确认边界：处理回调被人为阻塞时，Service Destroy 可以先返回而 Secondary Worker 仍存活；Worker 没有 join。释放屏障后 Worker 正常退出。
 - CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) success；Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Release APK、Python、Windows Socket、双平台模拟器及 Rescue2 参考模型全部通过。Artifact ID `15444421479`，815,470 bytes。
 - 证据等级 L2；loopback/CI 不能替代物理 LAN/Wi-Fi/热点/OEM 测试。测试数据报是无效帧，没有进入 Store 写入/ACK 分支；Store drain 与有效消息处理交错仍待验证，R-06 保持 OPEN。
+
+
+## 2026-12-01 R-06：有效 authenticated message 的 Destroy / Store / Executor 交错补证
+
+- 窄测试边界：`persistIncomingLanChat(senderId, messageId, body, displayName)` 改为包内可覆盖，默认实现仍直接执行原有 SQLite `storeIncoming()`；只为确定性控制持久化时序，不改变生产持久化策略或 `TrackingService` 架构。
+- 已接受任务测试 `destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`：通过真实生产 Secondary receive loop 收到有效认证 `chat.message`，任务进入 `lanChatIoExecutor` 后在 SQLite commit 前暂停；执行 Service Destroy 后释放任务，持久化成功。验证 Store 引用在 accepted IO task drain 期间仍有效，IO Executor 终止后才清空 Store 引用；旧 ingress Lease 已撤销，未发送 `chat.ack`。
+- 晚到任务测试 `destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop`：真实 receive loop 已收到有效认证数据报，但处理入口被屏障暂停；Service Destroy 先 shutdown IO Executor，随后释放处理屏障，原生产 handler 的任务提交被拒绝，receive reservation 被清理，未发送成功 ACK，Worker 最终退出。
+- 源码顺序复核：`onDestroy()` 先关闭 Service Epoch/撤销 Path Owner，再停止 ingress、shutdown 通信 Executor；`closeLanChatStoreAfterExecutors()` 等待相关 Executor terminated 后才清空 Store 引用并 `closeStore()`。普通消息 ACK 仅在 SQLite 持久化成功后尝试发送，且发送时重新校验 ingress context/Path Gate；销毁后的旧 Lease 无法授权 ACK。
+- 结论：两类时序均有 L2 确定性测试证据；当前未发现已接受任务 Store use-after-close、晚到任务误入已 shutdown Executor 或 Destroy 后误发成功 ACK 的生产缺陷。Secondary Worker 仍无 bounded join，且可能在处理回调被阻塞时短暂晚于 Destroy 返回；这不等于线程泄漏，不据此预先增加阻塞等待。
+- 提交：`d4de3dec92cdd1b6cdd0a9388d63f662407201b9`（有效消息 drain 测试与窄 seam）、`f27bba9a2a26fa516a691e8e81c550b93d31db81`（Python 静态契约首轮同步）、`5122bb1a9754c400411c8b7e013ee8331e563632`（静态契约修正与 seam 注释）、`b88d72030a8ae373f3b57c7d5efec79cb9ff31f0`（晚到有效认证包拒绝测试）。
+- CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188)：8/8 Jobs success；Python 609 项、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型、Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` 精简 Release APK 与 Artifact upload 全部通过。Artifact ID `15447868131`，815,456 bytes，SHA-256 `cfb6ab597de766ec736c32937fbb670e0247c0d4e0689fd273b5ffad4045fb20`。
+- 证据等级 L2；loopback/Robolectric/CI 不替代物理 LAN、Wi-Fi、热点、VPN、OEM 或真机资源验证。真机验收继续暂停。

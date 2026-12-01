@@ -129,3 +129,14 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 选定 Android 测试文件抽查共 130 个 `@Test` 方法；不等于整个 Android 仓库测试总数。
 - 当前无新增生产缺陷；两项已确认生产缺陷均已修复并有 SQLite/Robolectric 回归证据。Secondary Worker bounded join 保留 INCONCLUSIVE。
 - 真机、OEM Socket、热点/VPN/双路由真实广播行为及设备 CPU/RSS/耗电/网络流量均未验证。
+
+
+## 13. R-06：authenticated receive teardown 的生产追踪
+
+- 生产入口链：Secondary Listener receive loop → `handleSecondaryLanRealtimePacket()` 窄入口 → 原 `handleLanRealtimePacket()` → `handleAuthenticatedLanPacket()` → `chat.message` 分支 → `lanChatIoExecutor.execute()` → `persistIncomingLanChat()` → `LanChatStore.storeIncoming()` → 成功后尝试 `sendLanChatReceiveAck()` / `sendAuthenticatedChatAck()`。
+- Service teardown 链：`LanDispatchGate.closeService()` 关闭 Service Epoch 并撤销 Path Owner → ingress Socket/Listener teardown → 通信 Executor shutdown → `closeLanChatStoreAfterExecutors()` 等待相关 Executor terminated → 清空 `lanChatStore` 引用并 close SQLite。
+- accepted-task 证据：`TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck` 在 IO task 已被接受后暂停 SQLite commit；Destroy 后继续持久化成功；Store 引用直到 IO Executor terminated 才清空；旧 Lease 无法发送 ACK。
+- late-submission 证据：`TrackingServiceLifecycleTest.destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop` 在有效帧进入原 handler 前暂停；Destroy 先 shutdown IO Executor，随后 handler 的提交被拒绝，receive reservation 清理，发送端无 ACK。
+- 注入边界：`persistIncomingLanChat(..., displayName)` 仅改为 package-private 以便测试子类在真实 IO Executor 内设置屏障；默认生产实现和 SQLite 提交代码未改变。Python 静态契约同步验证该窄边界，避免将可测试性误记为生产行为变更。
+- 当前 L2 结论：完整普通消息 accepted-task drain、late-task rejection、ACK 抑制及 Store reference close ordering 已有回归证据；未覆盖所有 fragment/peer/ACK executor 级联组合、Android OEM 线程退出时延和真实网络行为。R-06 保持 OPEN，不预先增加 bounded join。
+- CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188) 8/8 Jobs success；Android `:app:testDebugUnitTest`、Debug/精简 Release APK、Python 609 项、Windows Socket、双平台模拟器及 Rescue2 参考模型通过；Artifact ID `15447868131`。

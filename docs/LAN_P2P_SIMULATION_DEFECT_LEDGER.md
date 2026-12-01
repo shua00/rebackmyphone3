@@ -549,3 +549,14 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 测试屏障修正：提交 `aa336b22f7dce528af4fc5935a4323d2c1de0fb0`，将 interrupt 通知放到捕获 `InterruptedException` 的时刻，而不是释放处理屏障之后。
 - CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) 总体 success；Python 全量测试、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型、Android `:app:testDebugUnitTest`、Debug/精简 Release 构建和 Artifact 上传全部成功。Artifact ID `15444421479`，815,470 bytes，SHA-256 `573f2471e58204a51db5dd2ae8948c0a909bf87ad1a2cfabc33dfd75a5fa1b7c`。
 - 证据等级 L2：Robolectric Service lifecycle + 真实 loopback DatagramSocket/生产 Secondary receive loop + 可控 packet-processing barrier。不是物理 LAN/Wi-Fi/热点/OEM 证据。R-06 保持 OPEN。
+
+
+### R-06：有效 authenticated chat.message 的 Destroy / Store / Executor 交错补证（2026-12-01）
+
+- 本轮是风险补证与回归，不是新增已确认生产缺陷；只增加包内可覆盖的 `persistIncomingLanChat(..., displayName)` 测试注入边界，默认仍执行原有 SQLite 持久化。
+- `destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`：真实 Secondary receive loop 接收有效认证 `chat.message`；消息任务进入 `lanChatIoExecutor` 后在 SQLite commit 前暂停。Service Destroy 后释放任务，`storeIncoming()` 返回成功；Store 引用在 IO Executor terminated 前保持，旧 ingress Lease 阻止 ACK。
+- `destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop`：有效认证数据报已由生产 receive loop 收到，但处理入口暂停至 Destroy 之后；已 shutdown 的 IO Executor 拒绝晚到提交，pending receive reservation 被移除，发送端未收到 `chat.ack`。
+- 源码交叉核对：`onDestroy()` 对所有通信 Executor 调用 shutdown；`closeLanChatStoreAfterExecutors()` 等待 Scheduler、Persist、Immediate、Send、Control、ACK、Fragment Send、Peer、Probe、IO、Maintenance 等 Executor terminated 后才清空 Store 引用并关闭 SQLite。ACK 发送还需当前 ingress context/Path Gate 授权。
+- 结果：未复现 Store use-after-close、late task 未捕获拒绝或 Destroy 后误发成功 ACK；不登记生产缺陷。Secondary Worker 仍可能在处理屏障释放前短暂晚于 Destroy 返回，尚无证据证明这会导致泄漏或污染替代 Instance。
+- CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188) 8/8 Jobs success；Android 单测、Debug/精简 Release APK、Python 609 项、Windows Socket、双平台模拟器、Rescue2 参考模型通过；Artifact ID `15447868131`，815,456 bytes，SHA-256 `cfb6ab597de766ec736c32937fbb670e0247c0d4e0689fd273b5ffad4045fb20`。
+- 证据等级 L2（Robolectric Service lifecycle + 真实生产 Secondary receive loop + loopback UDP + authenticated protocol frame + Executor/SQLite 屏障）；不代表物理 LAN/Wi-Fi/热点/OEM 设备验收。R-06 保持 OPEN。

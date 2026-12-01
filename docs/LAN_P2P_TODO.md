@@ -921,8 +921,10 @@
 - [x] 新增 `destroyRevokesAndStopsSecondaryListenerWorker`，验证真实 TrackingService Destroy 编排下 Secondary Owner revoke、Socket close、Runtime Lease/Instance remove、Worker interrupt/exit。
 - [x] CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642) 8/8 Jobs success；Android 单测、Debug APK、精简 Release APK、Artifact upload 成功；Artifact ID `15442885277`。
 - [x] 只读检查 Secondary Worker stop、Executor shutdown、Store drain 与 packet dispatch rejection；当前未证明 Store use-after-close 生产缺陷，不做无证据生产改动。
-- [x] 已通过 `destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing` 在真实生产 Secondary receive loop 收包/处理期间触发 Destroy；验证 Owner revoke、Socket close、Lease/Instance remove、Worker interrupt，释放屏障后 Worker 退出。
-- [ ] 用有效 authenticated packet 继续验证 Store 读取、Executor 已接受任务 drain、晚到任务拒绝、ACK 不误发与 SQLite close 顺序；当前无效帧测试不覆盖这些路径。
+- [x] 已通过 `destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop` 在真实生产 Secondary receive loop 收包/处理期间触发 Destroy；验证 Owner revoke、Socket close、Lease/Instance remove、Worker interrupt，释放屏障后 Worker 退出。
+- [x] `destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`：有效认证 `chat.message` 已进入生产 `lanChatIoExecutor` 并在 SQLite commit 前被屏障暂停；Destroy 后释放屏障，实际 `LanChatStore.storeIncoming()` 成功，Store 引用在 IO Executor 终止前保持，旧 ingress Lease 不允许发送 `chat.ack`。
+- [x] `destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop`：有效认证帧已由真实 Secondary receive loop 收到，但在 Destroy 后才进入原 handler；已 shutdown 的 IO Executor 拒绝晚到任务，receive reservation 清理，无成功 ACK。
+- [x] CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188) 8/8 Jobs success；Android 单测、Debug/精简 Release APK、Python 609 项、Windows Socket、双平台模拟器和 Rescue2 参考模型全部通过；Artifact ID `15447868131`，815,456 bytes。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。
 
 
@@ -935,6 +937,7 @@
 - [x] 新增 `destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing`：真实 loopback UDP 收包 + handler 屏障 + Service Destroy；验证 Owner revoke、Socket close、Lease/Instance remove、Worker interrupt，释放屏障后 Worker 退出。
 - [x] 更新 Python 静态契约，检查 receive loop → seam → 原 handler 委托链。
 - [x] CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) success；Android 单测、Debug/精简 Release APK、Python、Windows Socket、双平台模拟器和 Rescue2 参考模型通过；Artifact ID `15444421479`。
-- [ ] 用有效 authenticated packet 验证 Destroy 后的 Store 读取、Executor 拒绝、ACK 不发送与 SQLite close/drain 顺序；当前测试只使用无效帧，不能据此认定 Store race 已解决。
-- [ ] 评估 Secondary Worker 是否需要有界 join；先基于有效 packet/真实处理交错测试结果决定，不预先增加阻塞等待。
+- [x] 新增 `destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`：覆盖 Destroy 前已被接受的有效消息任务；Destroy 后继续完成 SQLite inbox commit，验证 Store 引用直到 IO Executor terminated 才清空，并确认旧 ingress Lease 阻止 ACK。
+- [x] 上述两项测试分别覆盖 accepted-task drain 与 late-submission rejection；没有发现 Store use-after-close 或销毁后误发成功 ACK 的生产缺陷。
+- [ ] 继续评估 Secondary Worker 是否需要有界 join；当前证据只确认 Worker 可在处理屏障期间短暂晚于 Destroy 返回，尚无线程泄漏或旧 Worker 污染新资源证据，不预先增加阻塞等待。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由及 L4/L5 真机验收继续暂停，等待用户明确授权。
