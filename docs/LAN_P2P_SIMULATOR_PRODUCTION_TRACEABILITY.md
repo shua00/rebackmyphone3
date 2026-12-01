@@ -179,3 +179,15 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 本批未伪造 TrackingService 普通 chat.ack 正向集成证据。现有 Secondary Listener UDP 生命周期测试使用 loopback；生产 Path Registry 明确拒绝 loopback 作为可信 Peer Route，因此不能直接把该测试的 loopback 地址登记为已验证路由。不得放宽生产 site-local/loopback 安全校验来迁就测试。
 - 剩余测试缺口：在不放宽生产地址校验的前提下，提供可控的 site-local UDP 端点/网络命名空间，或复用真实可绑定的测试网卡地址，贯通 Secondary Listener → authenticated chat.ack → 路由来源校验 → Store target admission；分别验证窗口开放与关闭两种状态。
 - 证据分级：当前 Store/Robolectric 测试与生产代码静态追踪属于 L2；本轮没有新增真实 UDP 正向 ACK 集成测试，也没有真实 LAN/OEM 验收。R-08 保持 OPEN。
+
+
+## 18. R-08：普通 authenticated chat.ack 的 Secondary UDP → SQLite 生产追踪
+
+- 生产入口链：`startSecondaryLanChatListener()` → Secondary receive loop → `handleSecondaryLanRealtimePacket()` → `handleLanRealtimePacket()` → `handleAuthenticatedLanPacket()` 的 `chat.ack` 分支 → `lanChatAckExecutor` → `processAuthenticatedLanChatAck()` → `runLanChatTargetAckMutation()` → `LanChatStore.acknowledge()` → `lan_outbox_targets`。
+- 入口校验：协议 HMAC 解码、目标 Peer ID 与本机 ID 匹配、状态必须为 `stored`、来源 UDP 端口属于 8888/8887/8889/8890；异步 ACK 任务还要求原 ingress context 仍然 current。
+- 准入规则：若存在 path-bound verified route 或允许的 persisted successful-send endpoint，按既有固定目标规则确认；否则只有该 message 自身 discovery window 仍开放时，认证 ACK 才可创建 message-scoped target。普通 ACK 不创建 reusable route，也不延长 discovery deadline。
+- route grace：首轮发现 ACK 仍给并行 `peer.ack` 一次 200ms 机会；grace 结束后重新读取 discovery state。窗口仍开则消息级 ACK 可以继续；窗口关闭或 storage check 失败则拒绝。
+- 正向/负向证据：`TrackingServiceLifecycleTest.ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow` 使用真实 Secondary Listener、loopback UDP 8887→8888、HMAC authenticated frame 与生产 ACK Executor；检查唯一 `acked` target、`verifiedChatPeers` 不包含发送方、过期窗口不创建 target。
+- 根因及修复：首次 CI 测试暴露 grace 后无 route 时仍拒绝 discovery ACK 的生产缺陷；`f6e5b4c98a0b26742e2858c2806ce4d78efbb259` 允许仍开放的消息级 discovery ACK 进入 Store，同时保留窗口过期拒绝。
+- 最终 CI Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success；Android testDebugUnitTest、Debug APK、`includeDiagnostics=false` 精简 Release APK、Python、Windows Socket、双平台模拟器和 Rescue2 模型通过；Artifact ID `15455763058`，815,755 bytes。
+- 证据等级 L2：真实生产 Secondary receive loop + authenticated UDP + ACK Executor + SQLite；loopback 仍不是物理 LAN，R-08 保持 OPEN。

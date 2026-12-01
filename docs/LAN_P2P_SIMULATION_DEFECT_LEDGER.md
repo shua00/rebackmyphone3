@@ -585,3 +585,16 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 复核生产恢复链：Listener 绑定成功后触发 Outbox recovery；统一发送路径重新读取 per-target bitmap，并按 8 片窗口跳过已确认分片。真实跨 Service UDP 续传尚未由单个集成测试证明，不能登记为完整网络闭环。
 - 复核 Peer/Control Executor：peer.hello / peer.ack 工作在修改 peer 路由、Registry 或安排 recovery 前后重新验证 ingress context；Destroy 先关闭 Service Epoch，再关闭 Executor 和 Scheduler；Store 在相关 Executor drain 后关闭。
 - 未发现新的可确认生产缺陷。loopback 被生产续传入口按地址策略拒绝属于测试拓扑限制，不是生产缺陷；不得为测试而放宽地址校验。Peer/Control 全组合竞态与 OEM 线程退出时延保留为未覆盖风险。
+
+
+### R-08：普通 chat.ack discovery-window 准入缺陷（2026-12-01）
+
+- **状态：已修复，回归测试通过。**
+- **症状：** 空收件人快照消息已经打开首次发现窗口，真实 Secondary Listener 收到有效认证普通 `chat.ack`，但 SQLite 中没有建立 message target。
+- **根因：** `processAuthenticatedLanChatAck()` 将 `discoveryAck` 只用于等待 200ms 并行 Peer route 握手；复核任务以 `allowDiscoveryGrace=false` 重新进入后，仍因缺少 reusable route / persisted send endpoint 无条件拒绝，没有把仍开放的 message discovery window 作为该消息自身的准入依据。
+- **影响：** Store 层 `LanChatStore.acknowledge()` 虽已支持在开放窗口中创建消息级临时 ACK target，但普通 `chat.ack` 的真实生产接收入口无法触达该能力；广播首次发现时普通 ACK 可能无法完成该消息的可靠送达确认。
+- **修复：** 在 route grace 后再次确认该消息的 discovery window 仍开放时，允许通过 `runLanChatTargetAckMutation()` 调用 `store.acknowledge()`；只建立该 message 的 ACK target，不创建 reusable Peer route、不延长窗口。窗口关闭时仍拒绝。
+- **回归：** `TrackingServiceLifecycleTest.ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow` 通过真实 Secondary UDP Listener + HMAC frame + ACK Executor + SQLite 验证开放窗口准入、Peer route 不提升和过期窗口拒绝。
+- **提交：** 测试 `6448135a0a44ebb95e10266ebad27075afbd4771`；生产修复 `f6e5b4c98a0b26742e2858c2806ce4d78efbb259`。
+- **CI：** Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success；Artifact ID `15455763058`。
+- **证据等级：** L2。没有物理 LAN / OEM / L4-L5 证据；不把此项修复描述为整条 LAN P2P 已验收。

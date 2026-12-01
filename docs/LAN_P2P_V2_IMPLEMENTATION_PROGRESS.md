@@ -2350,3 +2350,16 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 已有 Store 测试覆盖路由准入不创建 target、普通 ACK 在开放窗口内创建 target、窗口关闭后拒绝迟到 ACK，以及 fragment ACK 首轮受限准入。
 - 本批没有新增 TrackingService 普通 chat.ack 正向 UDP 集成测试：当前 Secondary Listener 测试使用 loopback，而生产 Route Registry 拒绝 loopback 作为可信 Peer Route。不会为测试放宽该安全约束。
 - 后续需在可绑定的 site-local 测试端点上补齐真实生产入口正向/窗口关闭拒绝测试。此项仍是 R-08 OPEN，不计作已完成。
+
+
+## 2026-12-01 R-08：普通 chat.ack 生产接收路径缺陷修复与 CI
+
+- 生产测试：`TrackingServiceLifecycleTest.ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow` 启动真实 `startSecondaryLanChatListener()`，使用 UDP 源端口 8887 向监听端口 8888 发送 HMAC 认证普通 `chat.ack`；数据报走生产 Secondary receive loop、`handleSecondaryLanRealtimePacket()`、认证分发、`lanChatAckExecutor` 和 `processAuthenticatedLanChatAck()`，最终检查 SQLite `lan_outbox_targets`。
+- 正向断言：空收件人快照 + 已开启的发现窗口 + 有效 ACK → 只为该 message 创建一个 `acked` target；`verifiedChatPeers` 不增加该发送方，说明消息级准入没有污染全局可信路由。
+- 负向断言：同一测试中的第二条消息先开启发现窗口、再将 deadline 置为过期；相同认证 ACK 不得创建 target。
+- 首轮测试提交 `6448135a0a44ebb95e10266ebad27075afbd4771` 的 CI Run `46583729749` 与断言校正提交 `da439eb688987fbd03b7e894ccb66b61edf5986a` 的 CI Run `46583796602` 均在新测试的开放窗口正向断言处失败。两次失败定位到同一生产路径行为，不是测试编译或 UDP 端口夹具错误。
+- 根因：普通 ACK 处理把开放发现窗口仅当作等待并行 `peer.ack` 建立 route 的 200ms grace 条件；grace 后即使窗口仍开放，仍无 route / persisted endpoint 就无条件拒绝，导致 Store 已实现的 message-scoped ACK 准入无法从真实生产入口到达。
+- 生产修复提交 `f6e5b4c98a0b26742e2858c2806ce4d78efbb259`：grace 后若该 message 的 discovery window 仍有效，允许执行 `store.acknowledge(messageId, senderId)`；如果窗口已关闭则继续拒绝。只写消息级 target，不写 reusable Peer route，不延长窗口，不新增线程/Executor/轮询。
+- 测试断言同时验证 `verifiedChatPeers` 不包含 ACK 发送方，避免将 listener Lease 存在误当成路由未提升的证据。
+- 最终 CI Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success；Android testDebugUnitTest / Debug APK / 精简 Release APK、Python、Windows Socket、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型和 Artifact upload 全通过。Artifact ID `15455763058`，815,755 bytes。
+- 证据等级 L2：真实生产 Secondary UDP 接收循环 + authenticated protocol frame + ACK Executor + SQLite 持久化；loopback 不等于物理 LAN，R-08 仍 OPEN，真机验收继续暂停。

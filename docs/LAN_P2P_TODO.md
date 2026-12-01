@@ -966,3 +966,16 @@
 - [ ] **保留的外部验证边界**：跨 Service 后续传的真实 UDP 发出尚未由单个端到端测试闭环；loopback 会被 advanceLanChatFragmentWindow() 的生产地址校验拒绝。Android OEM Worker 退出时延、真实 Wi-Fi/热点行为仍需未来获准的真机验收。
 
 收敛结论：R-06 的当前自动化代码审查与 L2 生命周期证据批次完成；不把上述结果表述为真实 LAN/OEM 验收，也不把尚未观察到的生产缺陷登记为已修复缺陷。
+
+
+## 2026-12-01 R-08：普通 chat.ack 真实 Secondary UDP 接收闭环
+
+- [x] 新增 `TrackingServiceLifecycleTest.ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow`：启动生产 Secondary Listener，通过 loopback UDP 8888 发送 HMAC 认证的普通 `chat.ack`，真实进入生产 authenticated packet handler、ACK Executor 与 SQLite Store。
+- [x] 开放窗口用例：空收件人快照的消息在首次发现窗口开启后收到有效 `chat.ack`，创建唯一消息级 target 并持久化为 `acked`；同时断言 `verifiedChatPeers` 不因此增加该 Peer。
+- [x] 关闭窗口用例：将第二条消息的发现 deadline 置为过期后，发送同样认证的 `chat.ack`，不创建任何 target。
+- [x] 首轮测试真实暴露生产缺陷：`processAuthenticatedLanChatAck()` 把 `discoveryAck` 仅用于 200ms 路由握手宽限；宽限复核后即使该消息发现窗口仍开放，仍因没有 reusable route / persisted endpoint 而拒绝 ACK。
+- [x] 生产修复：宽限结束后再次确认消息自己的发现窗口仍开放时，允许该条认证 ACK 进入 `store.acknowledge()`；准入范围只限该消息，不提升全局 Peer route，也不延长 deadline。窗口关闭仍拒绝。
+- [x] 代码提交：测试 `6448135a0a44ebb95e10266ebad27075afbd4771`，测试断言校正 `da439eb688987fbd03b7e894ccb66b61edf5986a`，生产修复 `f6e5b4c98a0b26742e2858c2806ce4d78efbb259`。
+- [x] CI Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success；Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` 精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型和 Artifact upload 全部通过。Artifact ID `15455763058`，815,755 bytes。
+- [ ] R-08 保持 OPEN：本批达到 L2（真实生产 Secondary receive loop + authenticated loopback UDP + ACK Executor + SQLite）的自动化证据，不代表物理 LAN / Wi-Fi / 热点 / OEM / L4-L5 验收；继续按风险图谱完成剩余语义与真实网络边界核查。
+- 注：此前“必须使用 site-local 地址才能证明普通 ACK 正向准入”的缺口判断已被本测试修正。消息级 discovery ACK 不要求先把发送方升级为可信 reusable route；测试不放宽生产 Path Registry 的 loopback 限制。

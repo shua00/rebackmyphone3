@@ -289,3 +289,13 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - R-06-B：只读追踪 peer.hello → Peer Executor、peer.ack → Control Executor → Path Registry / Peer recovery。任务在执行前后校验原 ingress context；销毁先关闭 Service Epoch，再 shutdown Peer/Control/Send/Scheduler，调度包装层在执行时再次检查 serviceDestroyed。未发现可确认的生产缺陷。
 - 不新增 Executor 全排列测试，不添加 bounded join，不为 loopback 测试放宽 advanceLanChatFragmentWindow() 的 site-local 来源限制。
 - **R-06 自动化收尾计划已收敛；风险项仍 OPEN（外部验证残余）**：尚无单个跨 Service 真实 UDP 续传闭环；Secondary Worker 在 OEM 上的实际退出时延、物理 Wi-Fi/热点行为仍需未来真机验收。L2 不等于 L4/L5。
+
+
+### R-08 风险图谱增量 — 普通 chat.ack 首次发现窗口准入（2026-12-01）
+
+- 新增真实生产入口测试 `ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow`：Secondary Listener 收到 HMAC 认证普通 `chat.ack`，经生产 ACK Executor 后落入真实 SQLite Store。
+- 测试开放窗口用例最初失败，确认生产缺陷：`processAuthenticatedLanChatAck()` 的 200ms route grace 结束后，无 reusable route / persisted endpoint 时仍拒绝 ACK，即使消息自身 discovery window 仍开放。
+- 修复后：窗口仍开放时接受该条消息的 authenticated ACK，创建 message-scoped `acked` target；不提升 `verifiedChatPeers` / reusable route；不改变 deadline。窗口过期后仍拒绝迟到 ACK。
+- 这修正了此前“普通 ACK 正向测试必须使用 site-local route 才能证明准入”的判断：本语义验证的是消息级发现 ACK，不要求先创建可信 Peer route；没有放宽 Path Registry 的 loopback 安全约束。
+- CI Run [46584247215](https://github.com/shua00/rebackmyphone3/actions/runs/46584247215) 8/8 Jobs success，Android 单测、Debug/精简 Release APK、Python、Windows Socket、双平台三节点模拟器及 Rescue2 模型通过；Artifact ID `15455763058`。
+- 证据等级 L2；未覆盖物理 LAN / Wi-Fi / 热点 / VPN / OEM。R-08 保持 OPEN，不能将 loopback 结果升级为 L4/L5。
