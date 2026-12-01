@@ -114,7 +114,7 @@ public class LanChatTargetDatagramDispatcherTest {
                     dispatcher.dispatchIfPending(messageId, "android-a", -1, false, () -> {
                         peerASendEntered.countDown();
                         assertTrue("release peer A send", releasePeerASend.await(5, TimeUnit.SECONDS));
-                        senderSocket.send(peerAPacket);
+                        pathSender.send(dispatchContext, peerAPacket);
                     }));
             assertTrue("peer A must enter the production dispatch callback",
                     peerASendEntered.await(5, TimeUnit.SECONDS));

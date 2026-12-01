@@ -143,10 +143,15 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private void sendLanUdpPacket(",
             "private void broadcastLanPeerHello(",
         )
-        self.assertIn("dispatchContext.dispatch(lanDispatchGate, lanPathLifecycle", send)
-        self.assertIn("socket.send(packet);", send)
-        self.assertLess(send.index("dispatchContext.dispatch("), send.index("socket.send(packet);"))
-        self.assertIn("if (!dispatched) throw new java.net.SocketException", send)
+        path_sender = (
+            Path(__file__).resolve().parents[1]
+            / "app/src/main/java/com/example/devicefinder/LanChatPathDatagramSender.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("lanChatPathDatagramSender.send(dispatchContext, packet)", send)
+        self.assertIn("context.dispatch(gate, lifecycle", path_sender)
+        self.assertIn("socket.send(packet);", path_sender)
+        self.assertLess(path_sender.index("context.dispatch("), path_sender.index("socket.send(packet);"))
+        self.assertIn("if (!dispatched) throw new SocketException", path_sender)
         self.assertNotIn("sendLanUdpPacket(socket,", self.source)
         self.assertNotIn("sendLanUdpPacket(peerSocket,", self.source)
 

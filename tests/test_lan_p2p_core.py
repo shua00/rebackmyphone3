@@ -4714,10 +4714,15 @@ class AndroidLanProbeIsolationTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void sendLanUdpPacket(")
-        self.assertIn("socket.send(packet)", send)
-        self.assertIn("socket.isClosed()", send)
+        path_sender = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatPathDatagramSender.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("lanChatPathDatagramSender.send(dispatchContext, packet)", send)
+        self.assertIn("socket.send(packet)", path_sender)
+        self.assertIn("socket.isClosed()", path_sender)
         self.assertIn("sendMs=", send)
         self.assertNotIn("synchronized (socket)", send)
+        self.assertNotIn("synchronized (socket)", path_sender)
 
 
 class AndroidLanAckFastPathTests(unittest.TestCase):
