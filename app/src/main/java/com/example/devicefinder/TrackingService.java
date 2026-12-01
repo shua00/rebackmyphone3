@@ -3344,9 +3344,6 @@ public class TrackingService extends Service implements LocationListener {
                 clearPendingPeerChallenge(nonce);
             }
         }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
-            logPeerChallengeAdmissionFailure(peerChallengeTraceId(nonce),
-                    "challenge_timeout_schedule", expectedPeerId, "rejected",
-                    dispatchContext.pathFingerprint, dispatchContext.listenerGeneration);
             clearPendingPeerChallenge(nonce);
             return;
         }
@@ -8411,6 +8408,9 @@ public class TrackingService extends Service implements LocationListener {
                 clearPendingPeerChallenge(nonce);
             }
         }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
+            logPeerChallengeAdmissionFailure(peerChallengeTraceId(nonce),
+                    "challenge_timeout_schedule", expectedPeerId, "rejected",
+                    dispatchContext.pathFingerprint, dispatchContext.listenerGeneration);
             clearPendingPeerChallenge(nonce);
             return;
         }
