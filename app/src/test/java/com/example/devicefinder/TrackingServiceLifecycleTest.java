@@ -511,6 +511,193 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck()
+            throws Exception {
+        CountDownLatch persistEntered = new CountDownLatch(1);
+        CountDownLatch allowPersist = new CountDownLatch(1);
+        CountDownLatch persistCompleted = new CountDownLatch(1);
+        BlockingPersistSecondaryListenerService.persistEntered = persistEntered;
+        BlockingPersistSecondaryListenerService.allowPersist = allowPersist;
+        BlockingPersistSecondaryListenerService.persistCompleted = persistCompleted;
+        BlockingPersistSecondaryListenerService.persisted = false;
+
+        ServiceController<BlockingPersistSecondaryListenerService> controller =
+                Robolectric.buildService(BlockingPersistSecondaryListenerService.class).create();
+        DatagramSocket sender = null;
+        boolean destroyed = false;
+        try {
+            BlockingPersistSecondaryListenerService service = controller.get();
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanChatListenerRuntime runtime = (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanNetworkPath secondaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "test-fragment-authenticated-destroy",
+                    (Inet4Address) InetAddress.getByName("127.0.0.1"), 8, null);
+            List<LanNetworkPath> completePlan = new ArrayList<>();
+            LanPathLifecycle.Snapshot current = lifecycle.currentSnapshot();
+            if (current != null) completePlan.addAll(current.paths());
+            completePlan.add(secondaryPath);
+            lifecycle.reconcileCompletePlan(completePlan);
+            LanPathVersion version = lifecycle.versionFor(secondaryPath.identity());
+            assertNotNull("fragment test path must have a current generation", version);
+
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            setField(service, "lanChatListenerPathPlan",
+                    planConstructor.newInstance(secondaryPath, Collections.singletonList(secondaryPath)));
+            Method startListener = TrackingService.class.getDeclaredMethod(
+                    "startSecondaryLanChatListener", LanNetworkPath.class, LanPathVersion.class);
+            startListener.setAccessible(true);
+            startListener.invoke(service, secondaryPath, version);
+
+            String fingerprint = secondaryPath.diagnosticFingerprint();
+            LanChatListenerInstance instance = null;
+            long listenerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (System.nanoTime() < listenerDeadline) {
+                instance = runtime.getInstance(fingerprint);
+                if (instance != null && instance.socket() != null
+                        && runtime.get(fingerprint) != null) break;
+                Thread.sleep(10L);
+            }
+            assertNotNull("production secondary fragment listener must be installed", instance);
+            assertNotNull("production secondary fragment listener socket must be published", instance.socket());
+            assertNotNull("production secondary fragment listener Lease must be published",
+                    runtime.get(fingerprint));
+
+            LanChatStore storeBeforeDestroy = (LanChatStore) field(service, "lanChatStore");
+            java.util.concurrent.ExecutorService ioExecutor =
+                    (java.util.concurrent.ExecutorService) field(service, "lanChatIoExecutor");
+            assertNotNull("LAN Store must be initialized", storeBeforeDestroy);
+            assertNotNull("LAN IO executor must be initialized", ioExecutor);
+
+            Method getPeerId = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+            getPeerId.setAccessible(true);
+            String localPeerId = (String) getPeerId.invoke(service);
+            Field secretField = TrackingService.class.getDeclaredField("RESCUE_SECRET");
+            secretField.setAccessible(true);
+            String secret = (String) secretField.get(null);
+            String senderId = "fragment-lifecycle-peer";
+            String messageId = "fragment-destroy-" + System.nanoTime();
+            long createdAtMs = System.currentTimeMillis();
+            String body = new String(new char[601]).replace('\0', 'f');
+            List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
+            assertTrue("test body must exercise multi-fragment receive", fragments.size() > 1);
+
+            sender = new DatagramSocket();
+            sender.setSoTimeout(2000);
+            for (int i = 0; i < fragments.size() - 1; i++) {
+                LanP2pFragments.Fragment fragment = fragments.get(i);
+                JSONObject envelope = LanP2pProtocol.create(
+                        "chat.fragment", senderId, "android", "android-main");
+                envelope.put("target_peer_id", localPeerId);
+                envelope.put("message_id", messageId);
+                envelope.put("fragment_index", fragment.index);
+                envelope.put("fragment_count", fragment.count);
+                envelope.put("total_bytes", fragment.totalBytes);
+                envelope.put("sha256", fragment.sha256);
+                envelope.put("created_at_ms", createdAtMs);
+                envelope.put("fragment_data", fragment.base64Data);
+                envelope.put("display_name", "Fragment Lifecycle Test");
+                byte[] payload = LanP2pProtocol.encode(envelope, secret);
+                sender.send(new DatagramPacket(payload, payload.length,
+                        InetAddress.getByName("127.0.0.1"), 8888));
+
+                DatagramPacket fragmentAck = new DatagramPacket(
+                        new byte[LanP2pProtocol.MAX_DATAGRAM_BYTES],
+                        LanP2pProtocol.MAX_DATAGRAM_BYTES);
+                sender.receive(fragmentAck);
+                JSONObject ack = new JSONObject(new String(fragmentAck.getData(),
+                        fragmentAck.getOffset(), fragmentAck.getLength(), StandardCharsets.UTF_8));
+                assertTrue("each durably cached fragment must receive only its fragment ACK",
+                        "chat.fragment.ack".equals(ack.optString("type", "")));
+                assertTrue("fragment ACK must identify the acknowledged index",
+                        ack.optInt("fragment_index", -1) == fragment.index);
+            }
+
+            LanP2pFragments.Fragment finalFragment = fragments.get(fragments.size() - 1);
+            JSONObject finalEnvelope = LanP2pProtocol.create(
+                    "chat.fragment", senderId, "android", "android-main");
+            finalEnvelope.put("target_peer_id", localPeerId);
+            finalEnvelope.put("message_id", messageId);
+            finalEnvelope.put("fragment_index", finalFragment.index);
+            finalEnvelope.put("fragment_count", finalFragment.count);
+            finalEnvelope.put("total_bytes", finalFragment.totalBytes);
+            finalEnvelope.put("sha256", finalFragment.sha256);
+            finalEnvelope.put("created_at_ms", createdAtMs);
+            finalEnvelope.put("fragment_data", finalFragment.base64Data);
+            finalEnvelope.put("display_name", "Fragment Lifecycle Test");
+            byte[] finalPayload = LanP2pProtocol.encode(finalEnvelope, secret);
+            sender.send(new DatagramPacket(finalPayload, finalPayload.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+
+            DatagramPacket finalFragmentAck = new DatagramPacket(
+                    new byte[LanP2pProtocol.MAX_DATAGRAM_BYTES],
+                    LanP2pProtocol.MAX_DATAGRAM_BYTES);
+            sender.receive(finalFragmentAck);
+            JSONObject fragmentAckEnvelope = new JSONObject(new String(finalFragmentAck.getData(),
+                    finalFragmentAck.getOffset(), finalFragmentAck.getLength(), StandardCharsets.UTF_8));
+            assertTrue("final fragment cache admission must be ACKed before inbox assembly completes",
+                    "chat.fragment.ack".equals(fragmentAckEnvelope.optString("type", "")));
+            assertTrue("final fragment ACK must identify the final fragment",
+                    fragmentAckEnvelope.optInt("fragment_index", -1) == finalFragment.index);
+
+            assertTrue("complete authenticated fragment set must enter the accepted Inbox commit",
+                    persistEntered.await(2L, TimeUnit.SECONDS));
+
+            // The accepted fragment task is held inside the production IO executor,
+            // after fragment ACK but before the durable whole-message Inbox commit.
+            controller.destroy();
+            destroyed = true;
+            assertTrue("Destroy must publish the closed Service Epoch",
+                    booleanField(service, "serviceDestroyed"));
+            assertSame("Store must remain available while accepted fragment IO drains",
+                    storeBeforeDestroy, field(service, "lanChatStore"));
+            assertTrue("accepted fragment IO must still be running during teardown",
+                    !ioExecutor.isTerminated());
+
+            allowPersist.countDown();
+            assertTrue("accepted fragment Inbox commit must finish after Destroy",
+                    persistCompleted.await(3L, TimeUnit.SECONDS));
+            assertTrue("complete message must commit before Store close",
+                    BlockingPersistSecondaryListenerService.persisted);
+
+            long closeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
+            while (System.nanoTime() < closeDeadline && field(service, "lanChatStore") != null) {
+                Thread.sleep(10L);
+            }
+            assertNull("Store reference clears only after accepted fragment IO drains",
+                    field(service, "lanChatStore"));
+            assertTrue("IO executor must terminate before Store reference is cleared",
+                    ioExecutor.isTerminated());
+
+            sender.setSoTimeout(350);
+            try {
+                DatagramPacket finalAck = new DatagramPacket(
+                        new byte[LanP2pProtocol.MAX_DATAGRAM_BYTES],
+                        LanP2pProtocol.MAX_DATAGRAM_BYTES);
+                sender.receive(finalAck);
+                assertTrue("final chat.ack must be suppressed after the Service Epoch and ingress Lease close",
+                        false);
+            } catch (SocketTimeoutException expectedNoFinalAckAfterDestroy) {
+                // The fragments and Inbox are durable, but the revoked ingress cannot send final delivery ACK.
+            }
+        } finally {
+            allowPersist.countDown();
+            if (sender != null) sender.close();
+            if (!destroyed) controller.destroy();
+            BlockingPersistSecondaryListenerService.persistEntered = null;
+            BlockingPersistSecondaryListenerService.allowPersist = null;
+            BlockingPersistSecondaryListenerService.persistCompleted = null;
+        }
+    }
+
+    @Test
     public void recreatedServiceGetsFreshInstanceIdentityAndLiveLifecycleState() throws Exception {
         ServiceController<TrackingService> firstController =
                 Robolectric.buildService(TrackingService.class).create();
