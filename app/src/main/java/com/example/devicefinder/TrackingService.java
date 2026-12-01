@@ -8929,6 +8929,11 @@ public class TrackingService extends Service implements LocationListener {
                 path.prefixLength, (java.net.Inet4Address) endpoint.getAddress());
     }
 
+    /** Narrow executor boundary so lifecycle tests can interleave shutdown with continuation submission. */
+    void executeLanChatFragmentAdvance(Runnable task) {
+        lanChatFragmentSendExecutor.execute(task);
+    }
+
     /**
      * Queue the next selective-repeat fragment window after an authenticated fragment ACK.
      * Duplicate ACKs coalesce while a worker is active; one follow-up pass is retained so an
@@ -8946,7 +8951,7 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         try {
-            lanChatFragmentSendExecutor.execute(() -> {
+            executeLanChatFragmentAdvance(() -> {
                 try {
                     if (ingressContext.isCurrent()) {
                         advanceLanChatFragmentWindow(messageId, peerId, sourceAddress, sourcePort,

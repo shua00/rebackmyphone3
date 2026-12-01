@@ -87,6 +87,34 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    public static class BlockingFragmentAdvanceService extends TrackingService {
+        static volatile CountDownLatch continuationExecuteEntered;
+        static volatile CountDownLatch allowContinuationExecute;
+        static volatile CountDownLatch continuationRejected;
+
+        @Override
+        void executeLanChatFragmentAdvance(Runnable task) {
+            CountDownLatch entered = continuationExecuteEntered;
+            CountDownLatch release = allowContinuationExecute;
+            CountDownLatch rejectedLatch = continuationRejected;
+            if (entered != null) entered.countDown();
+            if (release != null) {
+                try {
+                    release.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("test continuation barrier interrupted", interrupted);
+                }
+            }
+            try {
+                super.executeLanChatFragmentAdvance(task);
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                if (rejectedLatch != null) rejectedLatch.countDown();
+                throw rejected;
+            }
+        }
+    }
+
     private static Field declaredField(Object target, String name) throws Exception {
         Class<?> type = target.getClass();
         while (type != null) {
@@ -694,6 +722,141 @@ public class TrackingServiceLifecycleTest {
             BlockingPersistSecondaryListenerService.persistEntered = null;
             BlockingPersistSecondaryListenerService.allowPersist = null;
             BlockingPersistSecondaryListenerService.persistCompleted = null;
+        }
+    }
+
+    @Test
+    public void destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap()
+            throws Exception {
+        CountDownLatch continuationExecuteEntered = new CountDownLatch(1);
+        CountDownLatch allowContinuationExecute = new CountDownLatch(1);
+        CountDownLatch continuationRejected = new CountDownLatch(1);
+        BlockingFragmentAdvanceService.continuationExecuteEntered = continuationExecuteEntered;
+        BlockingFragmentAdvanceService.allowContinuationExecute = allowContinuationExecute;
+        BlockingFragmentAdvanceService.continuationRejected = continuationRejected;
+
+        ServiceController<BlockingFragmentAdvanceService> controller =
+                Robolectric.buildService(BlockingFragmentAdvanceService.class).create();
+        DatagramSocket sender = null;
+        boolean destroyed = false;
+        try {
+            BlockingFragmentAdvanceService service = controller.get();
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanChatListenerRuntime runtime = (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanNetworkPath secondaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "test-fragment-ack-destroy",
+                    (Inet4Address) InetAddress.getByName("127.0.0.1"), 8, null);
+            List<LanNetworkPath> completePlan = new ArrayList<>();
+            LanPathLifecycle.Snapshot current = lifecycle.currentSnapshot();
+            if (current != null) completePlan.addAll(current.paths());
+            completePlan.add(secondaryPath);
+            lifecycle.reconcileCompletePlan(completePlan);
+            LanPathVersion version = lifecycle.versionFor(secondaryPath.identity());
+            assertNotNull("fragment ACK test path must receive a current generation", version);
+
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            setField(service, "lanChatListenerPathPlan",
+                    planConstructor.newInstance(secondaryPath, Collections.singletonList(secondaryPath)));
+            Method startListener = TrackingService.class.getDeclaredMethod(
+                    "startSecondaryLanChatListener", LanNetworkPath.class, LanPathVersion.class);
+            startListener.setAccessible(true);
+            startListener.invoke(service, secondaryPath, version);
+
+            String fingerprint = secondaryPath.diagnosticFingerprint();
+            LanChatListenerInstance instance = null;
+            long listenerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (System.nanoTime() < listenerDeadline) {
+                instance = runtime.getInstance(fingerprint);
+                if (instance != null && instance.socket() != null
+                        && runtime.get(fingerprint) != null) break;
+                Thread.sleep(10L);
+            }
+            assertNotNull("production secondary ACK listener must be installed", instance);
+            assertNotNull("production secondary ACK listener socket must be published", instance.socket());
+            assertNotNull("production secondary ACK listener Lease must be published",
+                    runtime.get(fingerprint));
+
+            LanChatStore store = (LanChatStore) field(service, "lanChatStore");
+            assertNotNull("LAN Store must be initialized", store);
+            Method getPeerId = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+            getPeerId.setAccessible(true);
+            String localPeerId = (String) getPeerId.invoke(service);
+            Field secretField = TrackingService.class.getDeclaredField("RESCUE_SECRET");
+            secretField.setAccessible(true);
+            String secret = (String) secretField.get(null);
+            String senderId = "fragment-ack-peer";
+            String messageId = "fragment-ack-destroy-" + System.nanoTime();
+            long createdAtMs = System.currentTimeMillis();
+            String body = new String(new char[601]).replace('\0', 'a');
+            List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
+            assertTrue("ACK test message must exercise multiple fragments", fragments.size() > 1);
+            assertTrue("empty recipient snapshot must create the discovery-pending Outbox row",
+                    store.enqueueWithRecipientSnapshot(messageId, localPeerId, body,
+                            createdAtMs, Collections.emptyMap()));
+
+            android.content.ContentValues deadline = new android.content.ContentValues();
+            deadline.put("delivery_deadline_ms", System.currentTimeMillis() + 60000L);
+            assertTrue("test must open the bounded discovery ACK window",
+                    store.getWritableDatabase().update("lan_outbox", deadline,
+                            "message_id=?", new String[]{messageId}) == 1);
+
+            sender = new DatagramSocket(8887, InetAddress.getByName("127.0.0.1"));
+            JSONObject ack = LanP2pProtocol.create(
+                    "chat.fragment.ack", senderId, "android", "android-main");
+            ack.put("target_peer_id", localPeerId);
+            ack.put("message_id", messageId);
+            ack.put("fragment_index", 0);
+            ack.put("status", "received");
+            byte[] payload = LanP2pProtocol.encode(ack, secret);
+            sender.send(new DatagramPacket(payload, payload.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+
+            assertTrue("authenticated fragment ACK must persist and reach continuation submission",
+                    continuationExecuteEntered.await(3L, TimeUnit.SECONDS));
+            String persistedBitmap = store.loadTargetFragmentAckBitmap(messageId, senderId);
+            assertNotNull("authenticated broadcast fragment ACK must create a durable target bitmap",
+                    persistedBitmap);
+            assertEquals("first ACK bit must be durable before continuation submission",
+                    '1', persistedBitmap.charAt(0));
+            assertEquals("unacknowledged fragments must remain pending",
+                    fragments.size() - 1, persistedBitmap.substring(1).replace("0", "").length() == 0
+                            ? fragments.size() - 1 : -1);
+
+            // The ACK executor has committed the bitmap and passed the schedule guard,
+            // but the Fragment Send executor submission has not happened yet.
+            controller.destroy();
+            destroyed = true;
+            assertTrue("Destroy must close the Service Epoch before continuation submission",
+                    booleanField(service, "serviceDestroyed"));
+            allowContinuationExecute.countDown();
+            assertTrue("closed Fragment Send executor must reject the late continuation",
+                    continuationRejected.await(2L, TimeUnit.SECONDS));
+
+            long cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
+            java.util.Set<?> active = (java.util.Set<?>) field(service, "activeLanChatFragmentAdvances");
+            java.util.Set<?> pending = (java.util.Set<?>) field(service, "pendingLanChatFragmentAdvances");
+            while (System.nanoTime() < cleanupDeadline && (!active.isEmpty() || !pending.isEmpty())) {
+                Thread.sleep(10L);
+            }
+            assertTrue("rejected continuation must release its active coalescing key", active.isEmpty());
+            assertTrue("rejected continuation must clear its pending coalescing key", pending.isEmpty());
+            assertEquals("durable ACK bitmap remains available until Store drain completes",
+                    persistedBitmap, store.loadTargetFragmentAckBitmap(messageId, senderId));
+        } finally {
+            allowContinuationExecute.countDown();
+            if (sender != null) sender.close();
+            if (!destroyed) controller.destroy();
+            BlockingFragmentAdvanceService.continuationExecuteEntered = null;
+            BlockingFragmentAdvanceService.allowContinuationExecute = null;
+            BlockingFragmentAdvanceService.continuationRejected = null;
         }
     }
 
