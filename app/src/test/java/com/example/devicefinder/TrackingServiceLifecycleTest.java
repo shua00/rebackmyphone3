@@ -975,8 +975,8 @@ public class TrackingServiceLifecycleTest {
                     openTargets.size() == 1);
             assertTrue("the newly admitted target must be durably ACKed",
                     "acked".equals(openTargets.get(0).status));
-            assertTrue("ordinary chat.ack must not remove the listener Lease",
-                    runtime.get(fingerprint) != null);
+            assertTrue("ordinary chat.ack must not promote a reusable peer route",
+                    !((java.util.Map<?, ?>) field(service, "verifiedChatPeers")).containsKey(senderId));
 
             String closedMessageId = "ordinary-chat-ack-closed-" + System.nanoTime();
             assertTrue("second empty recipient snapshot must enqueue",
