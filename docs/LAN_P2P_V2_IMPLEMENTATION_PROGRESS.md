@@ -2283,7 +2283,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 测试真实执行 Robolectric `TrackingService` Destroy 流程，验证 Secondary Owner revoke、Socket close、Runtime Instance/Lease remove、Worker interrupt 和退出。
 - CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642)：8/8 Jobs success；`:app:testDebugUnitTest`、Debug APK、精简 Release APK 构建成功；Artifact `app-diagnostic-and-slim-apks`，ID `15442885277`，815,109 bytes。
 - 只读审计：Secondary Worker 未被 join；但 Service Epoch/Owner 在 Executor shutdown 前撤销，已接受的 Executor 任务由 termination drain 等待，已检查的数据报 dispatch 对 late submission rejection 有处理。尚无证据认定 Store close race 为生产缺陷。
-- 证据等级 L2；Worker 使用受控替身，不代表完整生产 receive loop。真实数据报处理中 Destroy 的交错仍未覆盖，R-08 保持 OPEN。真机验收继续暂停。
+- 证据等级 L2；Worker 使用受控替身，不代表完整生产 receive loop。真实生产 receive loop 的无效数据报处理交错已覆盖；有效认证消息与 Store drain 仍待验证，R-06 保持 OPEN。真机验收继续暂停。
 
 
 - 测试方法名准确性修正：`destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain` → `destroyRevokesAndStopsSecondaryListenerWorker`（提交 `72e9ed0b74aedc6ddb7f2fed9c325b7f0507643f`）；仅改测试名，不改断言、生产代码或运行行为。CI Run [46555653201](https://github.com/shua00/rebackmyphone3/actions/runs/46555653201) 8/8 Jobs success；Android 单测、Debug/精简 Release 构建及上传成功，Artifact ID `15443426810`。
@@ -2297,4 +2297,4 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新测试 `destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing`：真实启动生产 Secondary Listener、loopback UDP 8888 收包、在包处理入口建立屏障、执行真实 Service Destroy；验证 Owner revoke、Socket close、Lease/Instance remove、Worker interrupt；释放屏障后生产 receive loop 退出。
 - 新确认边界：处理回调被人为阻塞时，Service Destroy 可以先返回而 Secondary Worker 仍存活；Worker 没有 join。释放屏障后 Worker 正常退出。
 - CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) success；Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Release APK、Python、Windows Socket、双平台模拟器及 Rescue2 参考模型全部通过。Artifact ID `15444421479`，815,470 bytes。
-- 证据等级 L2；loopback/CI 不能替代物理 LAN/Wi-Fi/热点/OEM 测试。测试数据报是无效帧，没有进入 Store 写入/ACK 分支；Store drain 与有效消息处理交错仍待验证，R-08 保持 OPEN。
+- 证据等级 L2；loopback/CI 不能替代物理 LAN/Wi-Fi/热点/OEM 测试。测试数据报是无效帧，没有进入 Store 写入/ACK 分支；Store drain 与有效消息处理交错仍待验证，R-06 保持 OPEN。

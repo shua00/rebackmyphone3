@@ -1,6 +1,6 @@
 # LAN P2P 后续 TODO 与验收门槛
 
-更新：2026-11-30
+更新：2026-12-01
 
 ## 网络感知落地与 #1035 回归基线（P0）
 
@@ -913,22 +913,23 @@
 - [x] 测试编译修正：`withPathWrite()` 返回 void；断言改为既有 API。修正提交 `0fdd1c8b189db12c65424fc4f0d5e6096d94ddd4`。
 - [x] CI Run [46549826826](https://github.com/shua00/rebackmyphone3/actions/runs/46549826826)：8/8 Jobs success；Android Build、APK variant labeling、Artifact upload 全部成功。Artifact `app-diagnostic-and-slim-apks`，ID `15441405319`，815,109 bytes，SHA-256 `78957a2a248f3a29c1ae97f41fff27fe8211d2eaaff860dc8b348768f34732fe`。
 - 证据等级：L2（Android 单测/CI 中的真实 UDP loopback + 生产目标 dispatch 与 Path Sender + Path Lease/Generation/Lifecycle）。不等于真实 LAN/Wi-Fi/热点/VPN/OEM 网络验收，也不覆盖物理网络丢包/乱序。
-- 未覆盖边界：完整 TrackingService 实例及真实服务销毁/网络回调时序尚未集成验证；不因本轮测试通过而关闭 R-08。真机验收继续暂停。
+- 未覆盖边界：完整 TrackingService 私有 sender wrapper 与真实网络回调/物理网络行为尚未集成验证；不因 L2 loopback/CI 通过而关闭 R-08。真机验收继续暂停。
 
 
-## 2026-12-01 R-08：Secondary Listener Destroy 生命周期
+## 2026-12-01 R-06：Secondary Listener Destroy 生命周期
 
 - [x] 新增 `destroyRevokesAndStopsSecondaryListenerWorker`，验证真实 TrackingService Destroy 编排下 Secondary Owner revoke、Socket close、Runtime Lease/Instance remove、Worker interrupt/exit。
 - [x] CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642) 8/8 Jobs success；Android 单测、Debug APK、精简 Release APK、Artifact upload 成功；Artifact ID `15442885277`。
 - [x] 只读检查 Secondary Worker stop、Executor shutdown、Store drain 与 packet dispatch rejection；当前未证明 Store use-after-close 生产缺陷，不做无证据生产改动。
-- [ ] 在真实 Secondary receive loop 已进入数据报处理时触发 Destroy，验证 Worker finally、Lease/Owner 清理及 Store drain 交错；若需要大规模重构 TrackingService 才能测试，先记录限制，不为测试重构核心 Service。
+- [x] 已通过 `destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing` 在真实生产 Secondary receive loop 收包/处理期间触发 Destroy；验证 Owner revoke、Socket close、Lease/Instance remove、Worker interrupt，释放屏障后 Worker 退出。
+- [ ] 用有效 authenticated packet 继续验证 Store 读取、Executor 已接受任务 drain、晚到任务拒绝、ACK 不误发与 SQLite close 顺序；当前无效帧测试不覆盖这些路径。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。
 
 
 - [x] 收窄 Secondary Listener 生命周期测试名称，移除未被直接证明的 `BeforeStoreDrain` 表述；提交 `72e9ed0b`，CI Run [46555653201](https://github.com/shua00/rebackmyphone3/actions/runs/46555653201) 8/8 Jobs success，Artifact ID `15443426810`。
 
 
-## 2026-12-01 R-08：真实 Secondary receive loop 交错
+## 2026-12-01 R-06：真实 Secondary receive loop 交错
 
 - [x] 增加窄入口 `handleSecondaryLanRealtimePacket(...)`，默认委托原 handler；真实 Secondary receive loop 通过该入口分发，未重构 TrackingService。
 - [x] 新增 `destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing`：真实 loopback UDP 收包 + handler 屏障 + Service Destroy；验证 Owner revoke、Socket close、Lease/Instance remove、Worker interrupt，释放屏障后 Worker 退出。
