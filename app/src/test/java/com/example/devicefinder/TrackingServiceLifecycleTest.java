@@ -589,7 +589,7 @@ public class TrackingServiceLifecycleTest {
             List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
             assertTrue("test body must exercise multi-fragment receive", fragments.size() > 1);
 
-            sender = new DatagramSocket();
+            sender = new DatagramSocket(8887, InetAddress.getByName("127.0.0.1"));
             sender.setSoTimeout(2000);
             for (int i = 0; i < fragments.size() - 1; i++) {
                 LanP2pFragments.Fragment fragment = fragments.get(i);
