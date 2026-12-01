@@ -3344,6 +3344,9 @@ public class TrackingService extends Service implements LocationListener {
                 clearPendingPeerChallenge(nonce);
             }
         }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
+            logPeerChallengeAdmissionFailure(peerChallengeTraceId(nonce),
+                    "challenge_timeout_schedule", expectedPeerId, "rejected",
+                    dispatchContext.pathFingerprint, dispatchContext.listenerGeneration);
             clearPendingPeerChallenge(nonce);
             return;
         }
@@ -8385,7 +8388,8 @@ public class TrackingService extends Service implements LocationListener {
             }
         } catch (Exception e) {
             clearPendingPeerChallenge(nonce);
-            FileLogger.log(this, "CHAT", "LAN peer beacon creation failed: "
+            FileLogger.log(this, "CHAT", "LAN peer beacon creation failed challenge="
+                    + peerChallengeTraceId(nonce) + " error="
                     + e.getClass().getSimpleName() + " reason=" + e.getMessage());
             return;
         }
