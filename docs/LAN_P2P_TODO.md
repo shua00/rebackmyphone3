@@ -990,3 +990,11 @@
 - [x] 与同一测试中的空快照正向准入、窗口过期拒绝组合后，真实生产入口现在覆盖三种互斥情况：空快照 + 开放窗口允许消息级准入；空快照 + 过期窗口拒绝；非空固定快照不允许未知 Peer 加入。
 - [x] CI Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Android testDebugUnitTest、Debug/精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 模型和 Artifact upload 全通过。Artifact ID `15456921876`，815,850 bytes。
 - 结论：R-08 的收件人冻结 / 首次发现窗口契约已有 L2 真实 Secondary UDP 入口证据。此结论不替代多 Android 真实群聊、物理 Wi-Fi/热点/VPN 或 OEM 验收；R-08 风险保持 OPEN。
+
+## 2026-12-01 R-08 未决语义：首次广播 flight 与后续 retry
+
+- [ ] 先定产品契约：空收件人消息的临时目标，究竟允许“首次实际广播后的 discovery window 内任何有效消息 ACK”加入，还是必须严格限定为“只允许首次广播 flight 的接收者加入”。
+- [ ] 若要求 first-flight-only：设计可验证的 flight identity（例如 flight ID/nonce），定义 ACK 绑定、重放防护、重试生成规则、SQLite 持久化和旧协议兼容；不能仅依赖 fragmentIndex 0..7。
+- [ ] 若接受 window-scoped admission：将 LanChatStore.admitBroadcastFragmentAckTarget() 的注释、风险图谱和测试命名统一为“窗口内首个 8 片索引范围 ACK 准入”，不再声称已证明 ACK 来自首次实际 flight。
+- [x] 已核对当前实现边界：普通 chat.ack 可在有效 discovery window 内建立 message-scoped target；fragment ACK 的临时准入另受 0..7 索引、窗口、目标唯一性、64 个目标上限和 endpoint pinning 约束；route admission 不扩张旧消息目标。
+- [ ] 在产品契约明确前，不改协议、不扩展测试矩阵、不关闭 R-08；真机验收不能替代 flight identity 的协议语义证明。

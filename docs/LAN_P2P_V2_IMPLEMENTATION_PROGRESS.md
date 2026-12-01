@@ -2376,3 +2376,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 这与 `enqueueWithRecipientSnapshot()` 的生产状态机一致：插入已知 targets 后消息进入 pending；只有没有已知目标的空快照继续保持 discovery_pending 并可开启首次发现窗口。
 - CI Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Android testDebugUnitTest、Debug/精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 模型与 Artifact upload 全部通过。Artifact ID `15456921876`，815,850 bytes。
 - 当前结论：R-08 的收件人冻结与空目标首次发现窗口契约已有 L2 生产 Secondary UDP 入口回归证据；多 Android 真实群聊与物理 LAN/Wi-Fi/热点/OEM 仍未验收，R-08 保持 OPEN。
+
+## 2026-12-01：R-08 收件人准入与 flight identity 语义复核（docs-only）
+
+- 基线核对：分支 feature/lan-p2p-v2-only 仍为 5c5ce52f28d5cee6b61a8ae5fd676d0c9e235ba0。
+- 已复核普通 ACK、分片 ACK、发现窗口、固定快照和 route admission 的生产入口。普通 ACK 的 message-scoped admission 与 fragment ACK 的首个 8 片索引范围 admission 是两种不同规则。
+- 发现并明确记录：admitBroadcastFragmentAckTarget() 未验证 ACK 对应的实际发送 flight；fragment index 0..7 不等于 first-flight identity。当前不能证明后续 retry 才发现的 Peer 一定被排除。
+- 已把该语义差异写入生产追踪矩阵、风险图谱和 TODO；旧 T14/T15 路由准入历史条目保留为历史记录，不再作为当前实现描述。TrackingService 方法注释在当前 HEAD 仍有过时表述，暂不为纯文档批次改动 Java 文件，以免触发代码 CI；待下次相关代码修改时顺手修正。
+- 本批只修改文档，不改生产代码、协议、测试或 CI 配置。R-08 保持 OPEN；R-09 不启动；真机验收继续暂停。

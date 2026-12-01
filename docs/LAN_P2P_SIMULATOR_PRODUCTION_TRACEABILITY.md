@@ -174,7 +174,7 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 ## 17. R-08：Peer 路由准入与消息收件人准入边界复核（2026-12-01）
 
 - 复核发现两处生产注释仍沿用旧语义：将 `markPeerRouteRegistryAdmitted()` 描述为把新 Peer 加入所有开放 discovery snapshot。当前实现并无此行为；`upsertPeer()` 和 route Registry admission 只建立/提升经过认证的路由，不修改现有消息的收件人集合。
-- 已修正 `TrackingService` 与 `LanChatStore` 注释：路由准入只授权后续路由复用；消息级目标必须由该消息的有效 ACK 路径建立。
+- 历史校正：LanChatStore 的路由准入注释已表达 route/recipient 分离；但在本次基线 5c5ce52，TrackingService.initializeLanChatRecipientSnapshot() 的方法注释仍写着“newly verified peers can join it”，与实际代码不符。该源码注释尚待下次相关代码变更时顺手修正；route admission 本身不调用消息目标扩张逻辑。
 - 已有 L2 证据：`LanChatStorePersistenceTest.verifiedPeerRouteAdmissionDoesNotJoinAnAlreadyBroadcastMessage` 验证 route admission 本身不创建 target；`ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline` 验证普通消息 ACK 仅在开放窗口内创建 target，且不延长 deadline；fragment ACK 首轮准入另由 `admitBroadcastFragmentAckTarget()` 限制在首轮 0..7 片段和开放窗口内。
 - 本批未伪造 TrackingService 普通 chat.ack 正向集成证据。现有 Secondary Listener UDP 生命周期测试使用 loopback；生产 Path Registry 明确拒绝 loopback 作为可信 Peer Route，因此不能直接把该测试的 loopback 地址登记为已验证路由。不得放宽生产 site-local/loopback 安全校验来迁就测试。
 - 剩余测试缺口：在不放宽生产地址校验的前提下，提供可控的 site-local UDP 端点/网络命名空间，或复用真实可绑定的测试网卡地址，贯通 Secondary Listener → authenticated chat.ack → 路由来源校验 → Store target admission；分别验证窗口开放与关闭两种状态。
@@ -202,3 +202,15 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 与第 18 节的开放窗口准入和过期窗口拒绝一起，形成普通 ACK 收件人准入三态的 L2 生产入口证据。
 - CI Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Artifact ID `15456921876`，815,850 bytes。
 - R-08 仍保留真实多 Android 群聊、物理 LAN/Wi-Fi/热点/VPN/OEM 验收风险；loopback L2 不升级为 L4/L5。
+
+## 20. R-08：首次广播 flight 与后续 retry flight 的语义边界（2026-12-01）
+
+- 本节以分支基线 5c5ce52f28d5cee6b61a8ae5fd676d0c9e235ba0 的生产源码为准；本节是当前语义审查，不改变协议或运行行为。
+- 已知目标：消息创建时固定收件人快照；普通 ACK 不得扩张非空快照。空目标消息：首次实际发送时才启动有界 discovery window；窗口关闭后拒绝迟到 ACK。
+- 普通 chat.ack：在空快照消息的 discovery window 仍开放时，可建立仅属于该 message 的临时 target；它不是“首次广播 flight”证明。
+- 分片 ACK：LanChatStore.admitBroadcastFragmentAckTarget() 当前检查消息仍为 discovery_pending、deadline 尚未到期、分片数有效、Peer 尚无 target、扇出未超限，并要求 fragmentIndex 位于 0..7。通过后将 ACK 对应位图置位并固定该消息的 endpoint。
+- 关键限制：fragmentIndex=0..7 只能说明 ACK 指向首个 8 片窗口中的片段，不能证明 ACK 来自首次实际广播 flight。生产 ACK 帧/Store admission 当前没有可核验的 flight ID、发送回合 nonce 或等价 token；同一索引在后续 retry 中再次发送时，接收方 ACK 无法仅凭索引区分 flight。
+- 因此，当前代码可证明的是“发现窗口内、首个 8 片索引范围的有效分片 ACK 可以建立 message-scoped target”，不能把它提升为“仅首次广播 flight 收到的 ACK 可以加入，后续 retry 才发现的 Peer 绝不加入”。
+- 未决产品/协议契约：若产品目标要求严格 first-flight-only，需要先定义 flight 身份与重放/兼容规则，再评估最小协议字段和持久化变化；不能用 fragment index、ACK 到达时间或当前 discovery deadline 代替 flight identity。若接受“窗口内有效 ACK 即可加入”，则应将 Store 注释与测试名称按真实契约表述，避免误称 first-flight proof。
+- 当前决定：不改生产协议、不新增测试 seam、不扩大测试矩阵；保留为 R-08 OPEN 的独立语义风险。后续决策应先明确允许的加入条件，再决定实现或仅校正文案。
+- 关联证据：普通 ACK 三态生产入口测试与固定快照负向测试见第 18、19 节；八片 flight 选择性重传测试见风险图谱 R-08 增量记录。上述测试证明 ACK/窗口/位图行为，不证明 flight identity。
