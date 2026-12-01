@@ -3237,7 +3237,7 @@ public class TrackingService extends Service implements LocationListener {
                     long receivedAt = android.os.SystemClock.elapsedRealtime();
                     // Secondary ingress is intentionally authenticated P2P only. Do not run
                     // legacy FIND_ME_* commands twice when the same LAN broadcast reaches STA/AP.
-                    handleLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext);
+                    handleSecondaryLanRealtimePacket(socket, packet, receivedAt, secondaryIngressContext);
                 }
             } catch (Exception failure) {
                 if (!instance.isStopRequested() && !serviceDestroyed) {
@@ -9385,6 +9385,12 @@ public class TrackingService extends Service implements LocationListener {
                 + " duplicateDelivered=" + (result.status == LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED)
                 + " queueMs=" + (startedAt - packetReceivedAtElapsedMs)
                 + " totalMs=" + totalMs);
+    }
+
+    /** Narrow package-private seam for exercising the production secondary receive loop. */
+    void handleSecondaryLanRealtimePacket(DatagramSocket socket, DatagramPacket packet,
+            long packetReceivedAtElapsedMs, LanChatDispatchContext ingressContext) {
+        handleLanRealtimePacket(socket, packet, packetReceivedAtElapsedMs, ingressContext);
     }
 
     private static boolean isDatagramFromLanPath(LanNetworkPath path, DatagramPacket packet) {
