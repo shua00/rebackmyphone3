@@ -8931,7 +8931,8 @@ public class TrackingService extends Service implements LocationListener {
 
     /**
      * Keep the production executor as the default while exposing only the submission boundary
-     * needed to deterministically test ACK-to-continuation shutdown races.
+     * needed to deterministically test ACK-to-continuation shutdown races. A rejected submission
+     * must leave the already committed fragment ACK bitmap intact for the next Service instance.
      */
     void executeLanChatFragmentAdvance(Runnable task) {
         lanChatFragmentSendExecutor.execute(task);
