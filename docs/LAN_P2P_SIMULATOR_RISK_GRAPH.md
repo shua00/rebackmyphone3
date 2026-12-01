@@ -38,7 +38,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 |---|---|---|---|---|---|
 | R-01 | Primary Listener Lease 捕获失败后退避计数失效 | Socket 发布后、Ingress Context 捕获前 Lease 变 stale | 反复按首档间隔重建 Listener，资源与日志开销增加 | 已修复（L2） | 修复提交与 Android 单测/构建 CI 通过；L4/L5 仍未验证 |
 | R-02 | 多路径运行态与持久化 Peer 提示的职责边界 | 同一 Peer 在多个路径同时完成认证；Service 重建后旧路径身份失效 | 若把运行态认证状态持久化，可能错误复用旧 Lease/Generation；单行 Peer 提示只保留一个兼容候选 | 已澄清（非当前缺陷） | 多路径认证路由留在运行时 Registry；SQLite 单行仅作最新 Peer 级候选/单监听兼容提示，重启后必须重新挑战 |
-| R-03 | 发现方向成功不等于双向认证路由成立 | 收到 HELLO 并发出 ACK，但没有收到匹配挑战的 ACK 或未完成 Registry admission | 候选被误当作可用路由，消息仍不可双向发送 | 高（协议不变量保留；现场待证） | 已补充 challenge 关联、拒绝原因和超时日志；策略单测及 CI 通过 L2；热点/VPN/多网卡现场仍未验证 |
+| R-03 | 发现方向成功不等于双向认证路由成立；诊断事件链仍不完整 | 收到 HELLO/ACK，但挑战关联、异步持久化或 Registry admission 未完成 | 候选被误当作可用路由；现场故障难以区分发送失败、无响应与准入失败 | 高（协议不变量保留；现场待证） | 准入策略、nonce/Ingress 绑定、拒绝/超时/route verified 关联已有 L2 源码与策略证据；但 HELLO TX 可能在所有端口发送失败后仍记录，后续持久化/Registry/Executor 失败日志缺少 challenge ID；日志运行时集成验证和热点/VPN/多网卡现场仍缺 |
 | R-04 | Outbox 恢复事件/探测频率可能在异常环境中放大 | 多个网络回调、ACK timeout、Peer 恢复和 Listener 重建交叠 | 重复调度、无效探测、CPU/日志/Socket 开销上升 | 中 | 单飞、合并、目标级预算等防护已存在；真实事件风暴与设备成本未测 |
 | R-05 | Inbox 已提交且缓存清理后 final ACK 丢失，completion probe 无法恢复 | final chat.ack 丢失后，发送端只重发最后一片；接收端原 partial session 已清理 | 发送端 Outbox 长期未确认，接收端重建无效 partial session | 已修复（L2） | 修复及 Android 生产协调层回归通过 Run 46476367356；L4/L5 仍未验证 |
 | R-06 | Secondary Listener Worker 退出时限与 OEM 行为未证明 | Socket close/interrupt、Worker finally、Service Destroy、资源重绑交错 | Worker 短暂晚退；极端平台行为仍可能影响资源回收 | 中（外部验证残余） | L2 已覆盖普通消息、分片接收、分片 ACK continuation 的关键 Destroy 交错，以及旧 Listener/Lease/Owner 防止污染替代资源；未发现 Store use-after-close、错误 ACK 或旧实例误删新实例。Worker bounded exit 与 OEM 时延仍未证明 |
@@ -319,3 +319,16 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 进一步确认 `TrackingServiceLifecycleTest` 已覆盖普通消息 accepted-task drain / late rejection、认证分片 accepted-task drain、fragment ACK bitmap 持久化后 continuation 被 Destroy 拒绝；`LanChatListenerRuntimeTest` 已覆盖旧实例/Lease 无法移除 replacement、同一路径代际交接及独立路径隔离。
 - 因此，旧记录中“尚未覆盖分片消息全链路”及“下一步再评估是否补 fragment receive/ACK 交错”的表述已由本补充及 R-06 主节收敛。历史增量保留为当时审查快照，不应覆盖本次更新后的结论。
 - 没有运行新 CI；历史 Run 证据仍只适用于其各自提交。Worker 退出时限、OEM 行为和物理网络验证继续保持未证明。
+
+
+### R-03 诊断完整性复核（2026-12-01，只读）
+
+- 当前生产策略 `LanPeerChallengeAckPolicy.evaluate()` 在 `store.upsertPeer()` 之前执行，检查 live ingress、pending nonce、挑战 Ingress、Path/Socket/Generation/Lease 匹配、Ingress current、Peer 身份、来源端口及定向 Peer/endpoint。未发现本轮静态审查可证明的准入绕过。
+- 已有挑战事件关联：HELLO TX、pending challenge timeout、pending challenge ACK rejection、route verified 使用 `peerChallengeTraceId(nonce)`；拒绝日志按 nonce 去重。Java 策略测试覆盖广播/定向挑战、身份/端口/路径/生命周期拒绝；Python 源码契约检查生产接线和关键日志字段。
+- **缺口 A — HELLO TX 语义不精确：** `sendPeerHello()` 对每个端口的 `sendLanUdpPacket()` 失败分别捕获后继续；循环结束仍写入 `P2P peer.hello TX`，没有累计成功数据报数。因此全端口发送失败时也可能留下 TX 事件。应区分“尝试发送”与“至少一个数据报成功提交给 Socket”。
+- **缺口 B — ACK 后续失败未贯穿 challenge ID：** Control Executor 中的 Store upsert 失败、Path Registry admission 失败、`markPeerRouteRegistryAdmitted()` 失败、Control Executor rejected，以及部分 stale-context 早退路径，没有统一输出 challenge ID + 阶段结果。因而 TX/ACK 收到后不出现 route verified 时，不能仅凭当前日志稳定区分具体失败阶段。
+- **缺口 C — 广播挑战拒绝采样：** `pendingPeerChallengeRejectionLogged.putIfAbsent(nonce,...)` 对同一 nonce 只保留首个拒绝原因。它能限制日志放大，但多个不同 Peer 在同一广播挑战下被拒绝时，后续原因不可见。该行为是当前限流取舍，不应误称为完整逐 Peer 诊断。
+- **证据边界：** 当前 Java 测试验证策略决策；Python 测试是源码契约检查，断言生产代码包含关联日志字段/调用顺序。未发现实际 FileLogger 输出的运行时集成测试，也没有双端真实日志的 challenge ID 闭环验证。
+- **判断：** 这是可观测性完整度问题，不是已确认的认证安全缺陷。不要改变 nonce、Peer/endpoint、Ingress Lease/Generation 或 Registry admission 规则来修复日志问题。
+- **建议的最小后续设计（尚未授权实施）：** 统一使用已有短 challenge ID；HELLO 事件记录 attempted/succeeded datagram 计数或明确区分 TX_ATTEMPT/TX_PARTIAL/TX_FAILED；异步 admission 各失败出口记录有限状态阶段与 reason；广播挑战拒绝保留有界的每 Peer 首次拒绝摘要，或明确记录 dropped-rejection count。不得增加线程、队列、周期任务或新的日志存储系统。
+- 本轮只读；没有修改生产代码/测试代码，没有运行 CI，也没有现场验收。
