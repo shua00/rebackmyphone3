@@ -117,6 +117,8 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private void logPeerChallengeTimeout(",
         )
         self.assertIn("challenge=", helper)
+        self.assertIn("FileLogger.log(this, \"CHAT\",", helper)
+        self.assertNotIn("FileLogger.logD(", helper)
         self.assertIn("stage=", helper)
         self.assertIn("reason=", helper)
         self.assertIn("path=", helper)
