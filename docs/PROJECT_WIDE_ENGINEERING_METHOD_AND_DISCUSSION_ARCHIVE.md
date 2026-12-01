@@ -1113,3 +1113,7 @@ CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Job
 - CI Run `46546941058` 8/8 Jobs success；Artifact 815,155 bytes（ID `15439595433`）。
 
 该用例明确区分两个独立授权维度：目标 ACK 状态与 Path Lease/Generation 状态。即使目标仍 pending，路径资源撤销也必须在 UDP send 前阻断副作用。证据是 loopback + 真实 Path Gate/Lease 的 L2 集成，不代表物理网络切换或真机验收。
+
+## 2026-12-01 R-08 工程方法补充
+
+本轮优先复用生产目标 dispatch、Path Sender、Lease 和 Lifecycle，只增加最薄测试装配；不为测试而重构整个 TrackingService。

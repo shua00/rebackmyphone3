@@ -2265,3 +2265,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 代码提交：`ad59d0043aeaa9c2f009741c36952e11d2d519a7`。
 - CI Run [46546941058](https://github.com/shua00/rebackmyphone3/actions/runs/46546941058)，8/8 Jobs success；Android 单测、Debug/精简 Release APK、变体标记与上传成功。Artifact 815,155 bytes，ID `15439595433`。
 - 当前 L2 覆盖：目标 ACK gate、不同 Peer 并发、真实 UDP loopback、生产 Path Sender、Path Lease/Path Gate 授权和撤销后 stale-context 抑制。真实物理网络切换、Socket close、丢包/乱序和 L4/L5 真机仍未完成，R-08 保持 OPEN。
+
+## 2026-12-01 R-08：Socket close / Path Generation replacement loopback
+
+- [x] 新增 `socketClosedWhileTargetDispatchIsHeldFailsWithoutReportingSuccess`：目标级 dispatch 持锁期间关闭真实 loopback sender Socket，验证生产 `LanChatPathDatagramSender.send()` 抛出 `SocketException`，不报告成功、不产生接收数据报、不误改 ACK 状态。
+- [x] 新增 `oldContextCannotBorrowReplacementLeaseAfterPathGenerationChanges`：通过真实 `LanDispatchGate.withPathWrite()` 撤销旧 ResourceOwner、移除旧 Lease、退休并重建同一逻辑 Path；验证 Generation 前进、旧 Context 仍 stale、旧 Context 无法借用新 Lease，而新 Context 可以完成 loopback UDP。
+- [x] 两项测试复用 `LanChatTargetDatagramDispatcher`、`LanChatPathDatagramSender`、`LanChatDispatchContext`、`LanDispatchGate`、`LanPathLifecycle` 和真实 DatagramSocket；未改生产代码、未实例化整个 TrackingService、未引入新的授权抽象。
+- [x] 测试编译修正：`withPathWrite()` 返回 void；断言改为既有 API。修正提交 `0fdd1c8b189db12c65424fc4f0d5e6096d94ddd4`。
+- [x] CI Run [46549826826](https://github.com/shua00/rebackmyphone3/actions/runs/46549826826)：8/8 Jobs success；Android Build、APK variant labeling、Artifact upload 全部成功。Artifact `app-diagnostic-and-slim-apks`，ID `15441405319`，815,109 bytes，SHA-256 `78957a2a248f3a29c1ae97f41fff27fe8211d2eaaff860dc8b348768f34732fe`。
+- 证据等级：L2（Android 单测/CI 中的真实 UDP loopback + 生产目标 dispatch 与 Path Sender + Path Lease/Generation/Lifecycle）。不等于真实 LAN/Wi-Fi/热点/VPN/OEM 网络验收，也不覆盖物理网络丢包/乱序。
+- 未覆盖边界：完整 TrackingService 实例及真实服务销毁/网络回调时序尚未集成验证；不因本轮测试通过而关闭 R-08。真机验收继续暂停。

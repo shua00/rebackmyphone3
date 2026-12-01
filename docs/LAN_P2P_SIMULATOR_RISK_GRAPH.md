@@ -233,3 +233,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - Path Sender 对 stale `LanChatDispatchContext` 拒绝发送，抛出 `SocketException`，loopback receiver 未收到第三个数据报。证明目标级状态通过不代表路径授权自动通过。
 - Run [46546941058](https://github.com/shua00/rebackmyphone3/actions/runs/46546941058) 8/8 Jobs success；Artifact 815,155 bytes，ID `15439595433`。
 - 仍未覆盖真实物理网络切换、Android Wi-Fi/热点事件、socket close 与网络丢包/乱序。R-08 保持 OPEN。
+
+## 2026-12-01 R-08 补充记录
+
+风险图新增 Socket close 与旧 Context 跨 Generation 借用风险的 L2 验证证据；仍保留 TrackingService 生命周期及真实网络层证据缺口。
