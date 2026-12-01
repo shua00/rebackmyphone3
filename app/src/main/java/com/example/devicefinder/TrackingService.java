@@ -8929,7 +8929,10 @@ public class TrackingService extends Service implements LocationListener {
                 path.prefixLength, (java.net.Inet4Address) endpoint.getAddress());
     }
 
-    /** Narrow executor boundary so lifecycle tests can interleave shutdown with continuation submission. */
+    /**
+     * Keep the production executor as the default while exposing only the submission boundary
+     * needed to deterministically test ACK-to-continuation shutdown races.
+     */
     void executeLanChatFragmentAdvance(Runnable task) {
         lanChatFragmentSendExecutor.execute(task);
     }
