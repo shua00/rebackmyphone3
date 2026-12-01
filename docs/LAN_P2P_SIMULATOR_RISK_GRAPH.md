@@ -38,7 +38,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 |---|---|---|---|---|---|
 | R-01 | Primary Listener Lease 捕获失败后退避计数失效 | Socket 发布后、Ingress Context 捕获前 Lease 变 stale | 反复按首档间隔重建 Listener，资源与日志开销增加 | 已修复（L2） | 修复提交与 Android 单测/构建 CI 通过；L4/L5 仍未验证 |
 | R-02 | 多路径运行态与持久化 Peer 提示的职责边界 | 同一 Peer 在多个路径同时完成认证；Service 重建后旧路径身份失效 | 若把运行态认证状态持久化，可能错误复用旧 Lease/Generation；单行 Peer 提示只保留一个兼容候选 | 已澄清（非当前缺陷） | 多路径认证路由留在运行时 Registry；SQLite 单行仅作最新 Peer 级候选/单监听兼容提示，重启后必须重新挑战 |
-| R-03 | 发现方向成功不等于双向认证路由成立；诊断链已补充，运行时/现场证据仍缺 | 收到 HELLO/ACK，但挑战未完成异步持久化或 Registry admission | 候选被误当作可用路由；真实现场故障仍可能缺少运行时日志闭环 | 高（协议不变量保留；现场待证） | HELLO TX 现按实际 socket dispatch 成功数区分 failed/partial/sent；异步 admission 失败和 stale Ingress 出口统一记录 challenge/stage/reason/path/generation；拒绝去重策略不变；CI 46630574162 全部通过。实际 FileLogger 事件集成断言、双端日志闭环及热点/VPN/多网卡现场仍未验证 |
+| R-03 | 发现方向成功不等于双向认证路由成立；诊断链已补充，运行时/现场证据仍缺 | 收到 HELLO/ACK，但挑战未完成异步持久化或 Registry admission | 候选被误当作可用路由；真实现场故障仍可能缺少运行时日志闭环 | 高（协议不变量保留；现场待证） | HELLO TX 区分 failed/partial/sent；ACK 后失败阶段关联 challenge/stage/reason/path/generation；阶段失败改走 FileLogger 持久化日志 API；Robolectric 实际调用辅助方法并断言内存快照的测试已加入，待 CI。磁盘异步写入落盘、双端日志闭环及热点/VPN/多网卡现场仍未验证 |
 | R-04 | Outbox 恢复事件/探测频率可能在异常环境中放大 | 多个网络回调、ACK timeout、Peer 恢复和 Listener 重建交叠 | 重复调度、无效探测、CPU/日志/Socket 开销上升 | 中 | 单飞、合并、目标级预算等防护已存在；真实事件风暴与设备成本未测 |
 | R-05 | Inbox 已提交且缓存清理后 final ACK 丢失，completion probe 无法恢复 | final chat.ack 丢失后，发送端只重发最后一片；接收端原 partial session 已清理 | 发送端 Outbox 长期未确认，接收端重建无效 partial session | 已修复（L2） | 修复及 Android 生产协调层回归通过 Run 46476367356；L4/L5 仍未验证 |
 | R-06 | Secondary Listener Worker 退出时限与 OEM 行为未证明 | Socket close/interrupt、Worker finally、Service Destroy、资源重绑交错 | Worker 短暂晚退；极端平台行为仍可能影响资源回收 | 中（外部验证残余） | L2 已覆盖普通消息、分片接收、分片 ACK continuation 的关键 Destroy 交错，以及旧 Listener/Lease/Owner 防止污染替代资源；未发现 Store use-after-close、错误 ACK 或旧实例误删新实例。Worker bounded exit 与 OEM 时延仍未证明 |
@@ -345,3 +345,10 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - **CI 证据：** Python 611 tests passed（1 skipped）；Android `testDebugUnitTest`、`assembleDebug` 成功；`assembleRelease -PincludeDiagnostics=false` 成功；Linux/Windows 三节点模拟器、Rescue2 参考模型、Windows Socket Binding 全部成功。Artifact ID `15479513344`，816,894 bytes，SHA-256 `cbfd130e5f81d1bc116aa938159e9494a711059a1bda071166b8c069006d337e`。
 - **测试观察：** 前一轮 CI Run 46629579104 第一次 Android 单测运行中，R-06 的 `destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap` 在 Destroy 后 bitmap 读取断言失败；同一 Run 的第二次 Build Job 重跑成功。最终包含本轮最新代码的 Run 46630574162 第一次执行即全部通过。该时序敏感现象作为 R-06 测试观察保留；本批没有修改该测试或 R-06 生产代码。
 - **剩余证据边界：** 新增测试仍是 Python 源码契约断言，不是实际 FileLogger 输出的运行时集成测试；尚未证明双端真实日志的 challenge ID 闭环，也未完成热点/VPN/多网卡/OEM 现场验证。因此 R-03 不关闭，状态为 `L2_SOURCE_CONTRACT_AND_CI_CONFIRMED / RUNTIME_LOG_INTEGRATION_UNPROVEN / FIELD_VALIDATION_PENDING`。
+
+
+### R-03 持久化日志可见性补强（2026-12-01）
+
+- `logPeerChallengeStageFailure()` 已从 `FileLogger.logD()` 切换到 `FileLogger.log(this, ...)`。前者只进入 Logcat；后者同步更新现有内存快照，并把写文件任务提交给 FileLogger 既有单线程 Executor。
+- 新增 Robolectric 测试，反射调用实际 TrackingService 辅助方法，并断言唯一 challenge ID 出现在 `FileLogger.getMemoryLogs()`；Python 源码契约同时约束该辅助方法必须调用 `FileLogger.log(this, "CHAT", ...)` 且不得调用 `logD()`。
+- **证据边界：** 内存快照集成断言已加入，尚待 CI 执行；测试不等待异步文件 Executor 完成，因此不能声称 `device_log.txt` 已经由自动化测试验证落盘。真实设备 Rescue2 拉取验证、双端 challenge ID 闭环和网络拓扑现场验证仍待完成。R-03 保持 OPEN。
