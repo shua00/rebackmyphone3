@@ -38,7 +38,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 |---|---|---|---|---|---|
 | R-01 | Primary Listener Lease 捕获失败后退避计数失效 | Socket 发布后、Ingress Context 捕获前 Lease 变 stale | 反复按首档间隔重建 Listener，资源与日志开销增加 | 已修复（L2） | 修复提交与 Android 单测/构建 CI 通过；L4/L5 仍未验证 |
 | R-02 | 多路径运行态与持久化 Peer 提示的职责边界 | 同一 Peer 在多个路径同时完成认证；Service 重建后旧路径身份失效 | 若把运行态认证状态持久化，可能错误复用旧 Lease/Generation；单行 Peer 提示只保留一个兼容候选 | 已澄清（非当前缺陷） | 多路径认证路由留在运行时 Registry；SQLite 单行仅作最新 Peer 级候选/单监听兼容提示，重启后必须重新挑战 |
-| R-03 | 发现方向成功不等于双向认证路由成立；诊断事件链仍不完整 | 收到 HELLO/ACK，但挑战关联、异步持久化或 Registry admission 未完成 | 候选被误当作可用路由；现场故障难以区分发送失败、无响应与准入失败 | 高（协议不变量保留；现场待证） | 准入策略、nonce/Ingress 绑定、拒绝/超时/route verified 关联已有 L2 源码与策略证据；但 HELLO TX 可能在所有端口发送失败后仍记录，后续持久化/Registry/Executor 失败日志缺少 challenge ID；日志运行时集成验证和热点/VPN/多网卡现场仍缺 |
+| R-03 | 发现方向成功不等于双向认证路由成立；诊断链已补充，运行时/现场证据仍缺 | 收到 HELLO/ACK，但挑战未完成异步持久化或 Registry admission | 候选被误当作可用路由；真实现场故障仍可能缺少运行时日志闭环 | 高（协议不变量保留；现场待证） | HELLO TX 现按实际 socket dispatch 成功数区分 failed/partial/sent；异步 admission 失败和 stale Ingress 出口统一记录 challenge/stage/reason/path/generation；拒绝去重策略不变；CI 46630574162 全部通过。实际 FileLogger 事件集成断言、双端日志闭环及热点/VPN/多网卡现场仍未验证 |
 | R-04 | Outbox 恢复事件/探测频率可能在异常环境中放大 | 多个网络回调、ACK timeout、Peer 恢复和 Listener 重建交叠 | 重复调度、无效探测、CPU/日志/Socket 开销上升 | 中 | 单飞、合并、目标级预算等防护已存在；真实事件风暴与设备成本未测 |
 | R-05 | Inbox 已提交且缓存清理后 final ACK 丢失，completion probe 无法恢复 | final chat.ack 丢失后，发送端只重发最后一片；接收端原 partial session 已清理 | 发送端 Outbox 长期未确认，接收端重建无效 partial session | 已修复（L2） | 修复及 Android 生产协调层回归通过 Run 46476367356；L4/L5 仍未验证 |
 | R-06 | Secondary Listener Worker 退出时限与 OEM 行为未证明 | Socket close/interrupt、Worker finally、Service Destroy、资源重绑交错 | Worker 短暂晚退；极端平台行为仍可能影响资源回收 | 中（外部验证残余） | L2 已覆盖普通消息、分片接收、分片 ACK continuation 的关键 Destroy 交错，以及旧 Listener/Lease/Owner 防止污染替代资源；未发现 Store use-after-close、错误 ACK 或旧实例误删新实例。Worker bounded exit 与 OEM 时延仍未证明 |
@@ -332,3 +332,16 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - **判断：** 这是可观测性完整度问题，不是已确认的认证安全缺陷。不要改变 nonce、Peer/endpoint、Ingress Lease/Generation 或 Registry admission 规则来修复日志问题。
 - **建议的最小后续设计（尚未授权实施）：** 统一使用已有短 challenge ID；HELLO 事件记录 attempted/succeeded datagram 计数或明确区分 TX_ATTEMPT/TX_PARTIAL/TX_FAILED；异步 admission 各失败出口记录有限状态阶段与 reason；广播挑战拒绝保留有界的每 Peer 首次拒绝摘要，或明确记录 dropped-rejection count。不得增加线程、队列、周期任务或新的日志存储系统。
 - 本轮只读；没有修改生产代码/测试代码，没有运行 CI，也没有现场验收。
+
+
+### R-03 最小诊断修正实施记录（2026-12-01）
+
+- 当前实现提交：`44b0665488c3eaed9d1036a8ec9f017ac37f7358`；CI Run [46630574162](https://github.com/shua00/rebackmyphone3/actions/runs/46630574162) 全部 8 个 Jobs success。
+- `sendPeerHello()` 现在分别统计实际进入 guarded socket dispatch 的 `attemptedCount` 和正常返回的 `sentCount`。零成功时输出 `dispatch_failed` 并清理本次 pending challenge；有成功但部分失败时 TX 标记 `status=partial`；全部成功标记 `status=sent`。成功只表示本机发送调用正常返回，不表示对端已收到。
+- HELLO 单端口失败、HELLO 创建失败、超时任务调度失败均带短 challenge ID；超时调度失败也记录 stage。
+- ACK 后的 Store unavailable/write failure、异步 Control Executor rejection、Registry failure、durable Registry marker failure，以及关键阶段的 stale Ingress 早退，统一调用 `logPeerChallengeStageFailure()`，记录 challenge ID、stage、reason、Peer、Path、Generation。Directed Challenge 的短 ID 在 pending nonce 清理前捕获，避免异步任务失去关联。
+- 原有 `pendingPeerChallengeRejectionLogged` 按 nonce 去重策略保持不变；没有增加逐 Peer 拒绝状态、线程、队列、定时器、持久化字段、类或依赖。认证策略、nonce/Ingress 绑定、Peer/endpoint 校验、Registry admission 顺序均未放宽或改变。
+- **改动规模（相对 R-03 实施前 HEAD 2f86ff9）：** `TrackingService.java` +75/-14，净增 61 行；`tests/test_lan_chat_ingress_ownership_contract.py` +41/-2，净增 39 行；新增生产类 0，新增辅助方法 1，新增线程/队列/定时器/依赖均为 0。
+- **CI 证据：** Python 611 tests passed（1 skipped）；Android `testDebugUnitTest`、`assembleDebug` 成功；`assembleRelease -PincludeDiagnostics=false` 成功；Linux/Windows 三节点模拟器、Rescue2 参考模型、Windows Socket Binding 全部成功。Artifact ID `15479513344`，816,894 bytes，SHA-256 `cbfd130e5f81d1bc116aa938159e9494a711059a1bda071166b8c069006d337e`。
+- **测试观察：** 前一轮 CI Run 46629579104 第一次 Android 单测运行中，R-06 的 `destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap` 在 Destroy 后 bitmap 读取断言失败；同一 Run 的第二次 Build Job 重跑成功。最终包含本轮最新代码的 Run 46630574162 第一次执行即全部通过。该时序敏感现象作为 R-06 测试观察保留；本批没有修改该测试或 R-06 生产代码。
+- **剩余证据边界：** 新增测试仍是 Python 源码契约断言，不是实际 FileLogger 输出的运行时集成测试；尚未证明双端真实日志的 challenge ID 闭环，也未完成热点/VPN/多网卡/OEM 现场验证。因此 R-03 不关闭，状态为 `L2_SOURCE_CONTRACT_AND_CI_CONFIRMED / RUNTIME_LOG_INTEGRATION_UNPROVEN / FIELD_VALIDATION_PENDING`。
