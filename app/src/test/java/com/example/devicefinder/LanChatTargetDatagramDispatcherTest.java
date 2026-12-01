@@ -15,6 +15,7 @@ import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.SocketTimeoutException;
+import java.net.SocketException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -169,6 +170,30 @@ public class LanChatTargetDatagramDispatcherTest {
             }
             assertTrue(store.isTargetAcked(messageId, "android-a"));
             assertFalse(store.isTargetAcked(messageId, "android-b"));
+
+            // Retire the exact listener Lease under the Path Gate. The same production
+            // sender must reject the stale context before a third datagram reaches UDP.
+            pathGate.withPathWrite(path.identity(), () -> {
+                owner.revoke();
+                runtime.remove(lease);
+            });
+            byte[] stalePathBytes = "stale-path-must-not-send".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket stalePathPacket = new DatagramPacket(
+                    stalePathBytes, stalePathBytes.length, loopback, receiver.getLocalPort());
+            try {
+                dispatcher.dispatchIfPending(messageId, "android-b", -1, false,
+                        () -> pathSender.send(dispatchContext, stalePathPacket));
+                throw new AssertionError("retired Path Lease must reject UDP dispatch");
+            } catch (SocketException expected) {
+                // Path Gate / Lease validation prevented the socket send.
+            }
+            try {
+                DatagramPacket unexpected = new DatagramPacket(new byte[128], 128);
+                receiver.receive(unexpected);
+                throw new AssertionError("stale Path Lease must not emit a UDP datagram");
+            } catch (SocketTimeoutException expected) {
+                // No third datagram was emitted after Path Lease retirement.
+            }
         } finally {
             releasePeerASend.countDown();
             workers.shutdownNow();
