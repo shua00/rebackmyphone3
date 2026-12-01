@@ -978,6 +978,33 @@ public class TrackingServiceLifecycleTest {
             assertTrue("ordinary chat.ack must not promote a reusable peer route",
                     !((java.util.Map<?, ?>) field(service, "verifiedChatPeers")).containsKey(senderId));
 
+            String fixedMessageId = "ordinary-chat-ack-fixed-" + System.nanoTime();
+            assertTrue("known-recipient snapshot must enqueue its frozen target set",
+                    store.enqueueWithRecipientSnapshot(fixedMessageId, localPeerId, "fixed-window",
+                            System.currentTimeMillis(), Collections.singletonMap(
+                                    "ordinary-chat-fixed-peer",
+                                    new java.net.InetSocketAddress("192.0.2.12", 8888))));
+            List<LanChatStore.Target> fixedBefore = store.loadTargets(fixedMessageId);
+            assertTrue("fixed snapshot must contain exactly its original recipient",
+                    fixedBefore.size() == 1
+                            && "ordinary-chat-fixed-peer".equals(fixedBefore.get(0).peerId));
+
+            JSONObject outsiderAck = LanP2pProtocol.create(
+                    "chat.ack", senderId, "android", "android-main");
+            outsiderAck.put("target_peer_id", localPeerId);
+            outsiderAck.put("message_id", fixedMessageId);
+            outsiderAck.put("status", "stored");
+            byte[] outsiderPayload = LanP2pProtocol.encode(outsiderAck, secret);
+            sender.send(new DatagramPacket(outsiderPayload, outsiderPayload.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+
+            Thread.sleep(500L);
+            List<LanChatStore.Target> fixedAfter = store.loadTargets(fixedMessageId);
+            assertTrue("an authenticated ACK from an unknown peer must not expand a fixed snapshot",
+                    fixedAfter.size() == 1
+                            && "ordinary-chat-fixed-peer".equals(fixedAfter.get(0).peerId)
+                            && "pending".equals(fixedAfter.get(0).status));
+
             String closedMessageId = "ordinary-chat-ack-closed-" + System.nanoTime();
             assertTrue("second empty recipient snapshot must enqueue",
                     store.enqueueWithRecipientSnapshot(closedMessageId, localPeerId, "closed-window",
