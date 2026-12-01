@@ -882,4 +882,129 @@ public class TrackingServiceLifecycleTest {
             secondController.destroy();
         }
     }
+
+
+    @Test
+    public void ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow()
+            throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        DatagramSocket sender = null;
+        try {
+            TrackingService service = controller.get();
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanNetworkPath secondaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "test-ordinary-chat-ack",
+                    (Inet4Address) InetAddress.getByName("127.0.0.1"), 8, null);
+            List<LanNetworkPath> completePlan = new ArrayList<>();
+            LanPathLifecycle.Snapshot current = lifecycle.currentSnapshot();
+            if (current != null) completePlan.addAll(current.paths());
+            completePlan.add(secondaryPath);
+            lifecycle.reconcileCompletePlan(completePlan);
+            LanPathVersion version = lifecycle.versionFor(secondaryPath.identity());
+            assertNotNull("ordinary ACK test path must receive a current generation", version);
+
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            setField(service, "lanChatListenerPathPlan",
+                    planConstructor.newInstance(secondaryPath, Collections.singletonList(secondaryPath)));
+            Method startListener = TrackingService.class.getDeclaredMethod(
+                    "startSecondaryLanChatListener", LanNetworkPath.class, LanPathVersion.class);
+            startListener.setAccessible(true);
+            startListener.invoke(service, secondaryPath, version);
+
+            String fingerprint = secondaryPath.diagnosticFingerprint();
+            LanChatListenerInstance instance = null;
+            long listenerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (System.nanoTime() < listenerDeadline) {
+                instance = runtime.getInstance(fingerprint);
+                if (instance != null && instance.socket() != null
+                        && runtime.get(fingerprint) != null) break;
+                Thread.sleep(10L);
+            }
+            assertNotNull("production secondary listener must be installed", instance);
+            assertNotNull("production secondary listener socket must be published", instance.socket());
+            assertNotNull("production secondary listener Lease must be published",
+                    runtime.get(fingerprint));
+
+            LanChatStore store = (LanChatStore) field(service, "lanChatStore");
+            assertNotNull("LAN Store must be initialized", store);
+            Method getPeerId = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+            getPeerId.setAccessible(true);
+            String localPeerId = (String) getPeerId.invoke(service);
+            Field secretField = TrackingService.class.getDeclaredField("RESCUE_SECRET");
+            secretField.setAccessible(true);
+            String secret = (String) secretField.get(null);
+            String senderId = "ordinary-chat-ack-peer";
+            sender = new DatagramSocket(8887, InetAddress.getByName("127.0.0.1"));
+
+            String openMessageId = "ordinary-chat-ack-open-" + System.nanoTime();
+            assertTrue("empty recipient snapshot must enqueue a discovery-pending message",
+                    store.enqueueWithRecipientSnapshot(openMessageId, localPeerId, "open-window",
+                            System.currentTimeMillis(), Collections.emptyMap()));
+            assertTrue("test must open the first-discovery window",
+                    store.beginOrReadDiscoveryWindow(openMessageId)
+                            == LanChatStore.DISCOVERY_WINDOW_STARTED);
+
+            JSONObject openAck = LanP2pProtocol.create(
+                    "chat.ack", senderId, "android", "android-main");
+            openAck.put("target_peer_id", localPeerId);
+            openAck.put("message_id", openMessageId);
+            openAck.put("status", "stored");
+            byte[] openPayload = LanP2pProtocol.encode(openAck, secret);
+            sender.send(new DatagramPacket(openPayload, openPayload.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+
+            long ackDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            List<LanChatStore.Target> openTargets = Collections.emptyList();
+            while (System.nanoTime() < ackDeadline) {
+                openTargets = store.loadTargets(openMessageId);
+                if (!openTargets.isEmpty()) break;
+                Thread.sleep(10L);
+            }
+            assertTrue("authenticated ordinary chat.ack must create a message-scoped target",
+                    openTargets.size() == 1);
+            assertTrue("the newly admitted target must be durably ACKed",
+                    "acked".equals(openTargets.get(0).status));
+            assertTrue("ordinary chat.ack must not remove the listener Lease",
+                    runtime.get(fingerprint) != null);
+
+            String closedMessageId = "ordinary-chat-ack-closed-" + System.nanoTime();
+            assertTrue("second empty recipient snapshot must enqueue",
+                    store.enqueueWithRecipientSnapshot(closedMessageId, localPeerId, "closed-window",
+                            System.currentTimeMillis(), Collections.emptyMap()));
+            assertTrue("second message must open its own discovery window",
+                    store.beginOrReadDiscoveryWindow(closedMessageId)
+                            == LanChatStore.DISCOVERY_WINDOW_STARTED);
+            store.getWritableDatabase().execSQL(
+                    "UPDATE lan_outbox SET delivery_deadline_ms=1 WHERE message_id=?",
+                    new Object[]{closedMessageId});
+
+            JSONObject lateAck = LanP2pProtocol.create(
+                    "chat.ack", senderId, "android", "android-main");
+            lateAck.put("target_peer_id", localPeerId);
+            lateAck.put("message_id", closedMessageId);
+            lateAck.put("status", "stored");
+            byte[] latePayload = LanP2pProtocol.encode(lateAck, secret);
+            sender.send(new DatagramPacket(latePayload, latePayload.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+
+            Thread.sleep(500L);
+            assertTrue("late authenticated chat.ack must not create a target after window close",
+                    store.loadTargets(closedMessageId).isEmpty());
+        } finally {
+            if (sender != null) sender.close();
+            controller.destroy();
+        }
+    }
+
 }
