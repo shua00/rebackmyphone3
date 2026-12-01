@@ -42,15 +42,13 @@ public class TrackingServiceLifecycleTest {
             CountDownLatch release = allowPacketProcessing;
             CountDownLatch interrupted = interruptObserved;
             if (entered != null) entered.countDown();
-            boolean sawInterrupt = false;
             while (release != null && release.getCount() > 0L) {
                 try {
                     release.await();
                 } catch (InterruptedException expectedDuringDestroy) {
-                    sawInterrupt = true;
+                    if (interrupted != null) interrupted.countDown();
                 }
             }
-            if (sawInterrupt && interrupted != null) interrupted.countDown();
             super.handleSecondaryLanRealtimePacket(
                     socket, packet, packetReceivedAtElapsedMs, ingressContext);
         }
