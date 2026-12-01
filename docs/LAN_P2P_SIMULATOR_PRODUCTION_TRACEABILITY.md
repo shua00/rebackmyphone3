@@ -93,7 +93,9 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 真机验收仍暂停；不以模型快照或 CI 通过替代真实设备证据。
 
 
-## 9. T14 有界首次发现窗口的生产追踪
+## 9. T14 有界首次发现窗口的生产追踪（历史记录，已被后续实现取代）
+
+> 历史记录说明（2026-12-01 复核）：本节保留当时 T14/T15 的实现与测试记录，不代表当前生产实现。后续 route/recipient admission 解耦已取代本节所述的 route admission → addDiscoveryPeerToOpenMessages() 路径；当前 route admission 不扩张既有消息 target。当前规则与证据以第 17—20 节及提交 5baecd3、f6e5b4c、665863a 为准。
 
 - 生产路径：`TrackingService.persistPendingLanChat()` → `LanChatStore.enqueueWithRecipientSnapshot()`；首次真实广播 dispatch → `beginOrReadDiscoveryWindow()`；认证 Peer route admission → `markPeerRouteRegistryAdmitted()` → 同事务 `addDiscoveryPeerToOpenMessages()`。
 - 已知目标在消息创建时固定；空目标路径只在首次真实广播开始后的有界窗口内接纳新验证 Peer；deadline=0 排队期间不加入；过期后 finalize 并拒绝迟到 Peer。Store close/reopen 后 deadline 与 target rows 保留。
@@ -101,7 +103,9 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - T15 已验证 route admission 与 recipient admission 在单个 SQLite 事务中的故障回滚语义。T16 补齐普通消息 ACK 在开放 discovery window 内创建 target 的正向测试，并验证 ACK 不延长 deadline。
 
 
-## 10. T15 路由准入与发现目标准入的事务原子性
+## 10. T15 路由准入与发现目标准入的事务原子性（历史记录，已被后续实现取代）
+
+> 历史记录说明（2026-12-01 复核）：本节保留当时 T14/T15 的实现与测试记录，不代表当前生产实现。后续 route/recipient admission 解耦已取代本节所述的 route admission → addDiscoveryPeerToOpenMessages() 路径；当前 route admission 不扩张既有消息 target。当前规则与证据以第 17—20 节及提交 5baecd3、f6e5b4c、665863a 为准。
 
 - 生产方法：`LanChatStore.markPeerRouteRegistryAdmitted()` 先更新 peer 的 `verified_route_admitted`，再调用 `addDiscoveryPeerToOpenMessages()`，两者处于同一 SQLite transaction。
 - 成功测试验证 route flag 与 `lan_outbox_targets` 同时提交；故障测试使用 SQLite trigger 拒绝 target INSERT，确认 route flag 回滚、target row 不存在；移除 trigger 后重试两者共同提交。
