@@ -41,7 +41,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 | R-03 | 发现方向成功不等于双向认证路由成立 | 收到 HELLO 并发出 ACK，但没有收到匹配挑战的 ACK 或未完成 Registry admission | 候选被误当作可用路由，消息仍不可双向发送 | 高（协议不变量保留；现场待证） | 已补充 challenge 关联、拒绝原因和超时日志；策略单测及 CI 通过 L2；热点/VPN/多网卡现场仍未验证 |
 | R-04 | Outbox 恢复事件/探测频率可能在异常环境中放大 | 多个网络回调、ACK timeout、Peer 恢复和 Listener 重建交叠 | 重复调度、无效探测、CPU/日志/Socket 开销上升 | 中 | 单飞、合并、目标级预算等防护已存在；真实事件风暴与设备成本未测 |
 | R-05 | Inbox 已提交且缓存清理后 final ACK 丢失，completion probe 无法恢复 | final chat.ack 丢失后，发送端只重发最后一片；接收端原 partial session 已清理 | 发送端 Outbox 长期未确认，接收端重建无效 partial session | 已修复（L2） | 修复及 Android 生产协调层回归通过 Run 46476367356；L4/L5 仍未验证 |
-| R-06 | Secondary Listener Worker 异步退出边界未完全证明 | Socket close/interrupt 与 Worker finally、Service Destroy、资源重绑交错 | 旧 Worker 可能延迟退出或与新资源交错 | 中 | 已有真实生产 Secondary receive loop 的两类有效认证帧 L2 交错证据：accepted IO task 在 Destroy 后完成 SQLite commit、Store 在 Executor drain 前不清空；Destroy 后的 late submission 被拒绝、receive reservation 清理且不发 ACK。Worker 仍可能短暂晚于 Destroy 返回；未确认生产缺陷 |
+| R-06 | Secondary Listener Worker 退出时限与 OEM 行为未证明 | Socket close/interrupt、Worker finally、Service Destroy、资源重绑交错 | Worker 短暂晚退；极端平台行为仍可能影响资源回收 | 中（外部验证残余） | L2 已覆盖普通消息、分片接收、分片 ACK continuation 的关键 Destroy 交错，以及旧 Listener/Lease/Owner 防止污染替代资源；未发现 Store use-after-close、错误 ACK 或旧实例误删新实例。Worker bounded exit 与 OEM 时延仍未证明 |
 | R-07 | STA/AP、双路由、VPN 和客户端隔离真实行为与模型存在差距 | Android Network、VPN 分流、AP 驱动、路由器隔离/转发变化 | 路径发现不对称、错误接口发送或真实链路不可达 | 高 | L1/L2 规则覆盖部分条件；真实环境证据缺失 |
 | R-08 | 群聊/多目标语义与真实多 Android 群聊仍有距离 | 成员加入/退出/离线与消息发送并发，多个目标独立 ACK；ACK 与已预留数据报交错 | 迟到成员收到旧消息、一个 ACK 错误清除其他目标、冗余数据报、部分失败被误报 | 中 | 收件人准入与 route admission 已分离；目标级 ACK/dispatch、固定快照与空目标发现窗口三态契约、Store fail-closed、Path Gate/Lease、Socket close 与 Generation replacement 已有 L2 证据；真实多 Android 群聊仍未验收 |
 | R-09 | 设备资源预算缺少真实基线 | 多路径、群聊规模、重试和长期后台运行叠加 | 空闲唤醒、Socket/线程、网络流量或电量超预算 | 中 | CI/模型计数不能替代 Android CPU、RSS、电量和真实流量测量 |
@@ -102,16 +102,18 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 证据边界：源码控制流确认 + 生产协调层/SQLite/Robolectric 自动化回归 + Android CI 构建测试达到 L2；Linux/Windows 模型与 Windows Socket 检查另有通过证据，但不提升为 Android 平台 L4。尚无 L4/L5 设备证据。
 - 下一步：R-05 不再需要重复修复或重跑同一 CI。转向 R-03：审计 challenge/ACK/route admission 的事件关联和拒绝原因可观测性；先读现有日志与生产实现，确认缺口后再决定最小改动。
 
-### R-06 — Secondary Listener Worker 收尾（有效消息 Store drain 与 late rejection 已有 L2 证据；Worker join 边界仍开放）
+### R-06 — Secondary Listener Worker 生命周期（核心 L2 交错已覆盖；退出时限/OEM 边界仍开放）
 
 - 审计范围：secondary worker reservation/start/receive/finally、路径撤销、stop、Socket close、Service onDestroy，以及 Runtime/Path Owner 生命周期。
-- 已确认的防护：Worker/Socket/Lease/Instance 按身份发布与撤销；stop 先 revoke Owner/Lease，再 close Socket、interrupt Worker，finally 只能 compare-and-remove 自己的 Instance；Service Epoch 关闭后不再安排重试。
-- 已补充的 L2 证据一：`TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck` 使用真实生产 Secondary receive loop 和有效认证 `chat.message`；任务在 `lanChatIoExecutor` 内暂停于 SQLite commit 前，Destroy 后释放仍成功持久化；Store 引用保持到 IO Executor terminated，旧 ingress Lease 阻止 ACK。
-- 已补充的 L2 证据二：`TrackingServiceLifecycleTest.destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop` 在真实 receive loop 收到有效认证帧后、进入 handler 前暂停；Destroy 先 shutdown IO Executor，释放后晚到任务提交被拒绝、receive reservation 清理、不发成功 ACK，Worker 最终退出。
-- 边界：已验证普通完整 `chat.message` 的 accepted-task drain 与 late-submission rejection；未覆盖分片消息全链路、多个同时有效消息、所有 ACK/peer/fragment executor 的组合交错，也未验证 Android OEM 对 Socket close/interrupt 的线程退出时延。Secondary Worker 仍无 bounded join；不能据此认定线程泄漏，也不应预先增加阻塞等待。
-- 风险判断：已确认 Worker 可短暂晚于 Destroy 返回；尚无证据证明该短暂存活导致 Store use-after-close、旧 Worker 污染新资源或实际线程泄漏，不登记为已确认生产缺陷。
-- 状态：L2_RECEIVE_LOOP_DESTROY_INTERLEAVING_CONFIRMED / AUTHENTICATED_ACCEPTED_TASK_DRAIN_CONFIRMED / LATE_SUBMISSION_REJECTED_NO_ACK / NO_CONFIRMED_PRODUCTION_DEFECT。
-- 下一步：评估是否还需要单独验证 fragment receive/ACK 与多 executor 级联任务的 Destroy 交错；继续保持最薄注入边界。只有证据证明旧 Worker 延迟退出会污染替代资源或造成真实泄漏时，才考虑 bounded join。真机/OEM 验证仍需用户明确授权。
+- 已确认的生产防护：Worker/Socket/Lease/Instance 按身份发布与撤销；stop 先 revoke Owner/Lease，再 close Socket、interrupt Worker，finally 只能 compare-and-remove 自己的 Instance；Service Epoch 关闭后不再安排重试。
+- 普通消息：`destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck` 验证已接受的有效 `chat.message` 在 Destroy 后仍完成 SQLite commit，Store 引用保持到 IO Executor terminated，旧 ingress Lease 阻止 ACK；`destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop` 验证 Destroy 后晚到任务提交被拒绝、reservation 清理且不发成功 ACK。
+- 分片接收：`destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck` 验证多片有效认证分片在 Destroy 后完成 Inbox commit，Store 不提前关闭，旧 ingress Lease 阻止最终 chat.ack。
+- 分片 ACK 续传：`destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap` 验证 fragment ACK bitmap 先持久化；Destroy 关闭 Fragment Send Executor 后，迟到 continuation 被拒绝、active/pending coalescing key 清理，bitmap 保留。
+- 旧实例隔离：`LanChatListenerRuntimeTest` 覆盖 stale receive loop 无法移除同路径 replacement、旧 Lease 无法移除新 Lease、Generation handoff 不干扰健康的其他路径、Owner 撤销与 Lease 绑定。另有 Service recreation 测试确认新实例身份与 live lifecycle state 独立。
+- 结论：上述证据已覆盖此前列为待补的 fragment receive 与 Fragment Send continuation 关键交错；不应再笼统描述为“分片和多 Executor 级联未覆盖”。但这些测试不等于穷举所有 Peer/Control/ACK/Fragment executor 的所有排列，也不证明跨 Service 的真实 UDP 续传闭环。
+- 剩余边界：Worker 没有 bounded join，因而无法证明它一定在 `onDestroy()` 返回前终止；已观察到受控处理回调下 Worker 可短暂晚于 Destroy 返回。当前没有证据表明这导致 Store use-after-close、旧 Worker 污染新 Listener 或实际线程泄漏。Android OEM 对 Socket close/interrupt 的实际退出时延仍未验证。
+- 状态：`L2_CORE_DESTROY_INTERLEAVINGS_CONFIRMED / STALE_INSTANCE_ISOLATION_CONFIRMED / WORKER_EXIT_BOUND_UNPROVEN / OEM_FIELD_VALIDATION_PENDING / NO_CONFIRMED_PRODUCTION_DEFECT`。
+- 下一步：不新增 Executor 全排列测试，不预先添加 bounded join。只有发现可复现的资源污染、Store 访问越界或真实线程泄漏证据时，才重新开启生产修复评估。OEM/真机验证仍需用户明确授权。
 
 ### R-07 — 真实网络拓扑与平台差异
 
@@ -309,3 +311,11 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 契约结论：已知 Peer 在消息创建时形成固定收件人快照；只有空快照进入首次发现窗口，窗口内的有效 ACK 可按 message_id 建立临时目标。Peer route admission 不扩张旧消息；消息级 ACK 也不升级 reusable Peer route。
 - CI Run [46584899400](https://github.com/shua00/rebackmyphone3/actions/runs/46584899400) 8/8 Jobs success；Artifact ID `15456921876`，815,850 bytes。
 - L2 自动化契约覆盖已齐；R-08 仍因真实多 Android 群聊、物理 LAN/Wi-Fi/热点/VPN/OEM 行为未验收而保持 OPEN。当前不启动真机验收。
+
+
+### R-06 证据校正补充（2026-12-01）
+
+- 本轮复核分支 HEAD：`636f4bac8dcc836aa8b98470f232d222210e78e0`。本次只校正风险描述与证据导航，没有修改生产代码或测试代码。
+- 进一步确认 `TrackingServiceLifecycleTest` 已覆盖普通消息 accepted-task drain / late rejection、认证分片 accepted-task drain、fragment ACK bitmap 持久化后 continuation 被 Destroy 拒绝；`LanChatListenerRuntimeTest` 已覆盖旧实例/Lease 无法移除 replacement、同一路径代际交接及独立路径隔离。
+- 因此，旧记录中“尚未覆盖分片消息全链路”及“下一步再评估是否补 fragment receive/ACK 交错”的表述已由本补充及 R-06 主节收敛。历史增量保留为当时审查快照，不应覆盖本次更新后的结论。
+- 没有运行新 CI；历史 Run 证据仍只适用于其各自提交。Worker 退出时限、OEM 行为和物理网络验证继续保持未证明。
