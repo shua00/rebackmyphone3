@@ -14,17 +14,20 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
@@ -54,6 +57,35 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    public static class BlockingPersistSecondaryListenerService extends TrackingService {
+        static volatile CountDownLatch persistEntered;
+        static volatile CountDownLatch allowPersist;
+        static volatile CountDownLatch persistCompleted;
+        static volatile boolean persisted;
+
+        @Override
+        boolean persistIncomingLanChat(String senderId, String messageId, String body,
+                String displayName) {
+            CountDownLatch entered = persistEntered;
+            CountDownLatch release = allowPersist;
+            CountDownLatch completed = persistCompleted;
+            if (entered != null) entered.countDown();
+            while (release != null && release.getCount() > 0L) {
+                try {
+                    release.await();
+                } catch (InterruptedException unexpected) {
+                    Thread.currentThread().interrupt();
+                    if (completed != null) completed.countDown();
+                    return false;
+                }
+            }
+            boolean stored = super.persistIncomingLanChat(senderId, messageId, body, displayName);
+            persisted = stored;
+            if (completed != null) completed.countDown();
+            return stored;
+        }
+    }
 
     private static Field declaredField(Object target, String name) throws Exception {
         Class<?> type = target.getClass();
@@ -303,6 +335,144 @@ public class TrackingServiceLifecycleTest {
             BlockingSecondaryListenerService.packetEntered = null;
             BlockingSecondaryListenerService.allowPacketProcessing = null;
             BlockingSecondaryListenerService.interruptObserved = null;
+        }
+    }
+
+    @Test
+    public void destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck()
+            throws Exception {
+        CountDownLatch persistEntered = new CountDownLatch(1);
+        CountDownLatch allowPersist = new CountDownLatch(1);
+        CountDownLatch persistCompleted = new CountDownLatch(1);
+        BlockingPersistSecondaryListenerService.persistEntered = persistEntered;
+        BlockingPersistSecondaryListenerService.allowPersist = allowPersist;
+        BlockingPersistSecondaryListenerService.persistCompleted = persistCompleted;
+        BlockingPersistSecondaryListenerService.persisted = false;
+
+        ServiceController<BlockingPersistSecondaryListenerService> controller =
+                Robolectric.buildService(BlockingPersistSecondaryListenerService.class).create();
+        DatagramSocket sender = null;
+        boolean destroyed = false;
+        try {
+            BlockingPersistSecondaryListenerService service = controller.get();
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanNetworkPath secondaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "test-authenticated-destroy", (Inet4Address) InetAddress.getByName("127.0.0.1"),
+                    8, null);
+            List<LanNetworkPath> completePlan = new ArrayList<>();
+            LanPathLifecycle.Snapshot current = lifecycle.currentSnapshot();
+            if (current != null) completePlan.addAll(current.paths());
+            completePlan.add(secondaryPath);
+            lifecycle.reconcileCompletePlan(completePlan);
+            LanPathVersion version = lifecycle.versionFor(secondaryPath.identity());
+            assertNotNull("authenticated test path must have a current generation", version);
+
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(
+                            LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            setField(service, "lanChatListenerPathPlan", planConstructor.newInstance(
+                    secondaryPath, Collections.singletonList(secondaryPath)));
+
+            Method startListener = TrackingService.class.getDeclaredMethod(
+                    "startSecondaryLanChatListener", LanNetworkPath.class, LanPathVersion.class);
+            startListener.setAccessible(true);
+            startListener.invoke(service, secondaryPath, version);
+
+            String fingerprint = secondaryPath.diagnosticFingerprint();
+            LanChatListenerInstance instance = null;
+            long listenerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (System.nanoTime() < listenerDeadline) {
+                instance = runtime.getInstance(fingerprint);
+                if (instance != null && instance.socket() != null
+                        && runtime.get(fingerprint) != null) break;
+                Thread.sleep(10L);
+            }
+            assertNotNull("production secondary listener must be installed", instance);
+            assertNotNull("production secondary listener socket must be published", instance.socket());
+            assertNotNull("production secondary listener Lease must be published",
+                    runtime.get(fingerprint));
+
+            LanChatStore storeBeforeDestroy = (LanChatStore) field(service, "lanChatStore");
+            java.util.concurrent.ExecutorService ioExecutor =
+                    (java.util.concurrent.ExecutorService) field(service, "lanChatIoExecutor");
+            assertNotNull("LAN Store must be initialized", storeBeforeDestroy);
+            assertNotNull("LAN IO executor must be initialized", ioExecutor);
+
+            Method getPeerId = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+            getPeerId.setAccessible(true);
+            String localPeerId = (String) getPeerId.invoke(service);
+            java.lang.reflect.Field secretField = TrackingService.class.getDeclaredField("RESCUE_SECRET");
+            secretField.setAccessible(true);
+            String secret = (String) secretField.get(null);
+
+            JSONObject envelope = LanP2pProtocol.create(
+                    "chat.message", "lifecycle-authenticated-peer", "android", "android-main");
+            envelope.put("target_peer_id", localPeerId);
+            envelope.put("message_id", "destroy-drain-" + System.nanoTime());
+            envelope.put("body", "accepted-before-service-destroy");
+            envelope.put("display_name", "Lifecycle Test");
+            envelope.put("created_at_ms", System.currentTimeMillis());
+            byte[] payload = LanP2pProtocol.encode(envelope, secret);
+
+            sender = new DatagramSocket();
+            sender.setSoTimeout(350);
+            sender.send(new DatagramPacket(payload, payload.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+
+            assertTrue("valid authenticated chat.message must enter the accepted IO task",
+                    persistEntered.await(2L, TimeUnit.SECONDS));
+
+            // The message task is now running inside the production IO executor and is
+            // deliberately held immediately before its SQLite inbox commit.
+            controller.destroy();
+            destroyed = true;
+            assertTrue("Service Destroy must publish the closed epoch",
+                    booleanField(service, "serviceDestroyed"));
+            assertSame("Store reference must remain available while accepted IO is draining",
+                    storeBeforeDestroy, field(service, "lanChatStore"));
+            assertTrue("the accepted IO task must still be running during teardown",
+                    !ioExecutor.isTerminated());
+
+            allowPersist.countDown();
+            assertTrue("accepted message persistence must finish after Destroy",
+                    persistCompleted.await(3L, TimeUnit.SECONDS));
+            assertTrue("accepted message must commit successfully before Store close",
+                    BlockingPersistSecondaryListenerService.persisted);
+
+            long closeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
+            while (System.nanoTime() < closeDeadline && field(service, "lanChatStore") != null) {
+                Thread.sleep(10L);
+            }
+            assertNull("Store reference is cleared only after all communication executors drain",
+                    field(service, "lanChatStore"));
+            assertTrue("IO executor must be terminated before Store reference is cleared",
+                    ioExecutor.isTerminated());
+
+            try {
+                DatagramPacket ack = new DatagramPacket(new byte[LanP2pProtocol.MAX_DATAGRAM_BYTES],
+                        LanP2pProtocol.MAX_DATAGRAM_BYTES);
+                sender.receive(ack);
+                assertTrue("chat.ack must not be sent after the Service Epoch and ingress Lease close",
+                        false);
+            } catch (SocketTimeoutException expectedNoAckAfterDestroy) {
+                // Durable storage completed, but the revoked ingress context cannot ACK.
+            }
+        } finally {
+            allowPersist.countDown();
+            if (sender != null) sender.close();
+            if (!destroyed) controller.destroy();
+            BlockingPersistSecondaryListenerService.persistEntered = null;
+            BlockingPersistSecondaryListenerService.allowPersist = null;
+            BlockingPersistSecondaryListenerService.persistCompleted = null;
         }
     }
 

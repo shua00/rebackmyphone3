@@ -9547,8 +9547,8 @@ public class TrackingService extends Service implements LocationListener {
         return persistIncomingLanChat(senderId, messageId, msgContent, senderId);
     }
 
-    private boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,
-                                           String displayName) {
+    boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,
+                                    String displayName) {
         if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()) return false;
         LanChatStore store = lanChatStore;
         if (store == null) return false;
