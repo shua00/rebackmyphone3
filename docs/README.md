@@ -27,6 +27,15 @@
 | [PROJECT_WIDE_SOFTWARE_FOOTPRINT_AND_COMPLEXITY_OPTIMIZATION.md](PROJECT_WIDE_SOFTWARE_FOOTPRINT_AND_COMPLEXITY_OPTIMIZATION.md) | 跨项目可迁移的软件体积、代码规模、结构复杂度、运行资源、构建成本与维护成本持续优化规范；定义质量红线、基线/预算、每批审计、专项审计和验证闭环。属于长期方法规范，不代表优化已实施。 |
 | [PROJECT_WIDE_MINIMUM_COMPLEXITY_MODULARITY_AND_CODE_EFFICIENCY_ARCHIVE.md](PROJECT_WIDE_MINIMUM_COMPLEXITY_MODULARITY_AND_CODE_EFFICIENCY_ARCHIVE.md) | 跨项目最小必要复杂度、模块化、复用/抽象决策、状态与资源所有权、重构安全、任务前中后审查及工程资产持续改进方法；V1.0 方法基线，需经真实任务渐进验证。 |
 
+## 1.2 TrackingService 核心基座专题
+
+| 文档 | 作用与边界 |
+|---|---|
+| [TRACKING_SERVICE_STABILITY_GOVERNANCE.md](TRACKING_SERVICE_STABILITY_GOVERNANCE.md) | TrackingService 长期核心基座稳定性治理总纲：目标、不变量、阶段路线、未来功能扩展原则，以及与 LAN P2P 并行推进的边界。 |
+| [TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md) | TrackingService 单文件审计风险台账：记录风险编号、证据等级、待复核事项、根因、修复批次和验证状态；不把静态线索误记为已确认缺陷。 |
+| [TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md) | TrackingService 专题的唯一进度接续入口：基线、批次、提交、测试/CI/真机证据、成本记录和下一步。 |
+| [TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md](TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md) | TrackingService 及其内部组件的状态、线程、执行器、回调、Socket、锁、计时任务和持久化资源所有权契约；为未来功能模块提供安全接入边界。 |
+
 ## 2. 项目级架构与跨模块规范
 
 | 文档 | 作用与边界 |
