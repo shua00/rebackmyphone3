@@ -6333,7 +6333,11 @@ class AndroidLanChatFragmentWindowAdvanceTests(unittest.TestCase):
         self.assertIn("retryBudgetCharged=false", worker)
         self.assertNotIn("markAttempt(", worker)
         self.assertNotIn("lanChatTransmitLock", worker)
-        self.assertIn("lanChatFragmentSendExecutor.execute(", scheduler)
+        self.assertIn("executeLanChatFragmentAdvance(", scheduler)
+        executor_boundary = extract_java_method(source, "void executeLanChatFragmentAdvance(")
+        self.assertIn("lanChatFragmentSendExecutor.execute(", executor_boundary)
+        self.assertIn("RejectedExecutionException", scheduler)
+        self.assertIn("durable ACK bitmap retained", scheduler)
         self.assertIn("pendingLanChatFragmentAdvances", scheduler)
         self.assertIn("scheduleLanChatFragmentWindowAdvance(messageId, senderId", ack_handler)
 
