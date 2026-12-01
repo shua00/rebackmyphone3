@@ -111,9 +111,9 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "registry_marker", "ingress_after_marker", "control_queue",
         ):
             self.assertIn('"' + stage + '"', peer_ack)
-        self.assertIn("logPeerChallengeAdmissionFailure(challengeTraceId", peer_ack)
+        self.assertIn("logPeerChallengeStageFailure(challengeTraceId", peer_ack)
         helper = self._method(
-            "private void logPeerChallengeAdmissionFailure(",
+            "private void logPeerChallengeStageFailure(",
             "private void logPeerChallengeTimeout(",
         )
         self.assertIn("challenge=", helper)
@@ -366,11 +366,11 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "                                            socket, verifiedListenerGeneration)",
             peer_ack,
         )
-        self.assertIn('logPeerChallengeAdmissionFailure(challengeTraceId, "registry"', peer_ack)
+        self.assertIn('logPeerChallengeStageFailure(challengeTraceId, "registry"', peer_ack)
         self.assertIn("verifiedIngressContext.isCurrent()", peer_ack)
         self.assertIn("store.markPeerRouteRegistryAdmitted(", peer_ack)
         self.assertLess(
-            peer_ack.index('logPeerChallengeAdmissionFailure(challengeTraceId, "registry"'),
+            peer_ack.index('logPeerChallengeStageFailure(challengeTraceId, "registry"'),
             peer_ack.index("store.markPeerRouteRegistryAdmitted("),
         )
         self.assertLess(
