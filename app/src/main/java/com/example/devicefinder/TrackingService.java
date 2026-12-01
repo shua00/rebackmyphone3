@@ -8360,6 +8360,7 @@ public class TrackingService extends Service implements LocationListener {
             pendingPeerChallengeExpectedIds.put(nonce, expectedPeerId);
             pendingPeerChallengeExpectedEndpoints.put(nonce, expectedEndpoint);
         }
+        // Count only guarded socket dispatches; success does not prove peer receipt.
         int attemptedCount = 0;
         int sentCount = 0;
         try {
