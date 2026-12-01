@@ -88,7 +88,7 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
-    public void destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain() throws Exception {
+    public void destroyRevokesAndStopsSecondaryListenerWorker() throws Exception {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
         TrackingService service = controller.get();
