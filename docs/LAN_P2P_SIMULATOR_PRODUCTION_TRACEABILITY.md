@@ -233,3 +233,18 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - **仍不可证明：**所有 Peer/Control/ACK/Fragment Executor 的全排列交错、跨 Service 重启后的真实 UDP continuation 闭环、Worker 在 `onDestroy()` 返回前必定退出、Android OEM 的 Socket close/interrupt 线程退出时延，以及物理 LAN/Wi-Fi/热点行为。
 - **治理结论：**不为测试数量扩展 Executor 全排列；不预先添加 bounded join。只有新证据表明旧 Worker 造成资源污染、Store 生命周期越界或真实线程泄漏，才重新开启生产改动评估。OEM/真机验证须另行明确授权。
 - 本轮为只读审查后的 docs-only 证据校正，没有修改生产/测试代码，也没有运行新 CI；历史 CI 结果不得表述为本次提交的验证结果。
+
+
+## 22. R-03：Challenge ACK 认证与诊断事件链只读复核（2026-12-01）
+
+- **准入策略入口：** `peer.ack` 在 `handleAuthenticatedLanPacket()` 中读取 pending latch、挑战 Ingress、预期 Peer/endpoint 和当前接收 Path；调用 `LanPeerChallengeAckPolicy.evaluate()`。策略检查发生在 Peer SQLite upsert 前，涵盖 live ingress、pending nonce、challenge ingress/path 匹配、Ingress current、Peer ID、self Peer、来源端口、定向 Peer 和 endpoint 精确匹配。
+- **挑战上下文绑定：** nonce 在发送前绑定发起挑战的 `LanChatDispatchContext`；ACK 必须由对应的当前 ingress socket/path/generation/resource lease 接收。异步 Control Executor 执行前再次检查 `verifiedIngressContext.isCurrent()`。
+- **准入提交顺序：** ACK 通过策略后，Control Executor 先 `store.upsertPeer()`，再检查 Ingress current，调用 `lanChatPathRegistry.recordVerifiedPeer()`，再检查 Ingress current，调用 `store.markPeerRouteRegistryAdmitted()`，再次检查 Ingress current，最后才更新兼容缓存、释放 latch 并触发 Peer recovery。未发现本轮源码审查可证明的准入顺序绕过。
+- **已有日志关联：** `peer.hello TX`、`peer.challenge timeout`、`peer.ack rejected` 和 `peer route verified` 使用同一 nonce 派生的短 challenge ID；拒绝原因通过 `LanPeerChallengeAckPolicy.Rejection` 枚举。拒绝日志按 nonce 去重。
+- **可观测性缺口 1：** `sendPeerHello()` 对多个端口发送逐个捕获异常，但循环后无论是否至少一个数据报成功，都写 `peer.hello TX`。当前事件不能严格证明成功发送。
+- **可观测性缺口 2：** Peer SQLite upsert 失败、Path Registry admission 失败、durable admission marker 失败、Control Executor 拒绝及部分 stale-context 早退日志没有统一 challenge ID / stage / reason，事件链可能在 ACK 接收后中断。
+- **可观测性缺口 3：** 同一广播 challenge nonce 只记录第一次拒绝，避免日志放大，但会隐藏该 nonce 下其他 Peer 的拒绝原因。
+- **测试边界：** `LanPeerChallengeAckPolicyTest` 是纯策略测试；`tests/test_lan_chat_ingress_ownership_contract.py` 是源码契约测试，验证 nonce/Ingress 绑定、策略接线、日志字段和 route admission 顺序。当前没有实际 FileLogger 输出的运行时集成测试，也没有本轮新 CI。
+- **安全边界：** 不得为了提高日志可见性而放宽 nonce、Peer ID、端口、endpoint、Path/Lease/Generation 或 Registry admission 条件。日志缺口不等于认证漏洞。
+- **下一步建议：** 若用户批准实施，先设计最小诊断修正：区分 HELLO 发送尝试/成功/失败；给异步 admission 失败出口补充同一 challenge ID 与阶段原因；对广播挑战拒绝采样增加有界性说明或计数。只修改必要日志与测试，不增加线程、队列、定时器或新依赖。
+- 本节为只读审查记录；未修改生产/测试代码、未运行 CI、未执行真机验收。
