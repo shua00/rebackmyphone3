@@ -522,3 +522,14 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - [x] CI Run [46549826826](https://github.com/shua00/rebackmyphone3/actions/runs/46549826826)：8/8 Jobs success；Android Build、APK variant labeling、Artifact upload 全部成功。Artifact `app-diagnostic-and-slim-apks`，ID `15441405319`，815,109 bytes，SHA-256 `78957a2a248f3a29c1ae97f41fff27fe8211d2eaaff860dc8b348768f34732fe`。
 - 证据等级：L2（Android 单测/CI 中的真实 UDP loopback + 生产目标 dispatch 与 Path Sender + Path Lease/Generation/Lifecycle）。不等于真实 LAN/Wi-Fi/热点/VPN/OEM 网络验收，也不覆盖物理网络丢包/乱序。
 - 未覆盖边界：完整 TrackingService 实例及真实服务销毁/网络回调时序尚未集成验证；不因本轮测试通过而关闭 R-08。真机验收继续暂停。
+
+
+### R-08 TrackingService Secondary Listener 销毁边界（2026-12-01）
+
+- 新增测试提交：`54b801c0cab5c2dd053de92d38961ede1193e150`，测试名 `destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain`；只修改 `TrackingServiceLifecycleTest.java`，未改生产代码。
+- 测试通过 Robolectric 创建真实 `TrackingService` 并执行 `controller.destroy()`，验证 Secondary Listener 的 Owner 撤销、Socket 关闭、Runtime Instance/Lease 移除、Worker 收到 interrupt 并退出。
+- CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642) 8/8 Jobs success；`:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Release APK 均成功；Artifact ID `15442885277`，上传包 815,109 bytes。
+- 证据等级 L2（Robolectric Service lifecycle + 受控 Worker/真实 DatagramSocket）。Worker 是可控替身，不是完整真实 Secondary receive loop；不能据此声称覆盖数据报处理中的所有退出交错。
+- 源码审计：`onDestroy()` 先关闭 Service Epoch 并撤销 Path Owner，再关闭 Secondary Socket、interrupt Worker、移除 Runtime Instance，然后 shutdown 通信 Executor；Store 在已接受的 Executor 任务全部终止后关闭。Secondary Worker 未被 join，因此“Worker 一定先于 Store drain 退出”尚未被直接证明。
+- 已检查的 packet dispatch 分支对 Executor shutdown 的 `RejectedExecutionException` 有显式处理；已接受任务由 Executor termination 等待覆盖，销毁后被拒绝的接收/ACK工作不发成功 ACK，发送端可重试。当前未发现 Store 被关闭后仍有已接受任务访问它的证据，暂不判定生产缺陷。
+- 后续缺口：真实 Secondary receive loop 正在处理数据报时触发 Destroy 的交错，以及 Worker 是否能在 Service Destroy 返回后短暂存活。R-08 保持 OPEN；真机验收继续暂停。

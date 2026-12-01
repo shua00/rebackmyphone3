@@ -2275,3 +2275,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - [x] CI Run [46549826826](https://github.com/shua00/rebackmyphone3/actions/runs/46549826826)：8/8 Jobs success；Android Build、APK variant labeling、Artifact upload 全部成功。Artifact `app-diagnostic-and-slim-apks`，ID `15441405319`，815,109 bytes，SHA-256 `78957a2a248f3a29c1ae97f41fff27fe8211d2eaaff860dc8b348768f34732fe`。
 - 证据等级：L2（Android 单测/CI 中的真实 UDP loopback + 生产目标 dispatch 与 Path Sender + Path Lease/Generation/Lifecycle）。不等于真实 LAN/Wi-Fi/热点/VPN/OEM 网络验收，也不覆盖物理网络丢包/乱序。
 - 未覆盖边界：完整 TrackingService 实例及真实服务销毁/网络回调时序尚未集成验证；不因本轮测试通过而关闭 R-08。真机验收继续暂停。
+
+
+## 2026-12-01：Secondary Listener Destroy 生命周期测试与 CI 收敛
+
+- 提交 `54b801c0cab5c2dd053de92d38961ede1193e150`：新增 `destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain`；只改 `TrackingServiceLifecycleTest.java`，生产代码零改动。
+- 测试真实执行 Robolectric `TrackingService` Destroy 流程，验证 Secondary Owner revoke、Socket close、Runtime Instance/Lease remove、Worker interrupt 和退出。
+- CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642)：8/8 Jobs success；`:app:testDebugUnitTest`、Debug APK、精简 Release APK 构建成功；Artifact `app-diagnostic-and-slim-apks`，ID `15442885277`，815,109 bytes。
+- 只读审计：Secondary Worker 未被 join；但 Service Epoch/Owner 在 Executor shutdown 前撤销，已接受的 Executor 任务由 termination drain 等待，已检查的数据报 dispatch 对 late submission rejection 有处理。尚无证据认定 Store close race 为生产缺陷。
+- 证据等级 L2；Worker 使用受控替身，不代表完整生产 receive loop。真实数据报处理中 Destroy 的交错仍未覆盖，R-08 保持 OPEN。真机验收继续暂停。

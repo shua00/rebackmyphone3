@@ -914,3 +914,12 @@
 - [x] CI Run [46549826826](https://github.com/shua00/rebackmyphone3/actions/runs/46549826826)：8/8 Jobs success；Android Build、APK variant labeling、Artifact upload 全部成功。Artifact `app-diagnostic-and-slim-apks`，ID `15441405319`，815,109 bytes，SHA-256 `78957a2a248f3a29c1ae97f41fff27fe8211d2eaaff860dc8b348768f34732fe`。
 - 证据等级：L2（Android 单测/CI 中的真实 UDP loopback + 生产目标 dispatch 与 Path Sender + Path Lease/Generation/Lifecycle）。不等于真实 LAN/Wi-Fi/热点/VPN/OEM 网络验收，也不覆盖物理网络丢包/乱序。
 - 未覆盖边界：完整 TrackingService 实例及真实服务销毁/网络回调时序尚未集成验证；不因本轮测试通过而关闭 R-08。真机验收继续暂停。
+
+
+## 2026-12-01 R-08：Secondary Listener Destroy 生命周期
+
+- [x] 新增 `destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain`，验证真实 TrackingService Destroy 编排下 Secondary Owner revoke、Socket close、Runtime Lease/Instance remove、Worker interrupt/exit。
+- [x] CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642) 8/8 Jobs success；Android 单测、Debug APK、精简 Release APK、Artifact upload 成功；Artifact ID `15442885277`。
+- [x] 只读检查 Secondary Worker stop、Executor shutdown、Store drain 与 packet dispatch rejection；当前未证明 Store use-after-close 生产缺陷，不做无证据生产改动。
+- [ ] 在真实 Secondary receive loop 已进入数据报处理时触发 Destroy，验证 Worker finally、Lease/Owner 清理及 Store drain 交错；若需要大规模重构 TrackingService 才能测试，先记录限制，不为测试重构核心 Service。
+- [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。

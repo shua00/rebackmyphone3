@@ -237,3 +237,12 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 ## 2026-12-01 R-08 补充记录
 
 风险图新增 Socket close 与旧 Context 跨 Generation 借用风险的 L2 验证证据；仍保留 TrackingService 生命周期及真实网络层证据缺口。
+
+
+### R-08 风险图谱增量 — Secondary Listener 销毁与 Store drain（2026-12-01）
+
+- `TrackingServiceLifecycleTest.destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain` 通过真实 Service Destroy 编排验证 Secondary Owner revoke、Socket close、Runtime Lease/Instance remove、Worker interrupt/exit。
+- CI Run [46552854642](https://github.com/shua00/rebackmyphone3/actions/runs/46552854642) 8/8 Jobs success；Android 单测、Debug 与精简 Release 构建、APK Artifact upload 成功（Artifact ID `15442885277`）。
+- 风险边界：测试 Worker 是受控替身，不是生产 receive loop；生产 stop 路径没有 join Secondary Worker。Socket close/interrupt 预期唤醒 receive，但不能将预期等同于完整线程退出证明。
+- Store 关闭顺序仍是 Executor shutdown → 等待 accepted tasks drained → close SQLite。检查到的 packet dispatch 对 shutdown rejection 有显式处理；目前没有证据证明 Store 会被晚到任务访问。后续应针对真实 receive loop 正在处理数据报时的 Destroy 交错补证，而非先改生产逻辑。
+- R-08 继续 OPEN；物理 LAN/Wi-Fi/热点/OEM 验收仍未启动。
