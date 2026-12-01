@@ -93,6 +93,8 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("sentCount++", send)
         self.assertIn("if (sentCount == 0)", send)
         self.assertIn("P2P peer.hello dispatch_failed challenge=", send)
+        self.assertIn("LAN peer beacon creation failed challenge=", send)
+        self.assertIn('"challenge_timeout_schedule"', send)
         self.assertIn("clearPendingPeerChallenge(nonce)", send)
         self.assertIn('" status=" + (sentCount < attemptedCount ? "partial" : "sent")', send)
         self.assertLess(send.index("if (sentCount == 0)"), send.index("scheduleLanChatTask("))
