@@ -1,6 +1,6 @@
 # LAN P2P 仿真器与 Android 生产测试追踪矩阵
 
-> 更新时间：2026-11-30  
+> 更新时间：2026-12-01  
 > 分支：feature/lan-p2p-v2-only  
 > T1—T16 代码测试基线：`0bd146ef0f676effe059c1874840952ef06d462d`（T16 实现提交）；阶段文档在整理前的快照提交：`950fe32ddf23f32cdb066aec9097f9c1a5cb4956`。  
 > 目的：明确 Python 三节点参考模型、Android 生产代码、Robolectric/SQLite 测试和真实设备验收之间的证据关系。不得把某一层的通过外推为其他层通过。
@@ -218,3 +218,18 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 未决产品/协议契约：若产品目标要求严格 first-flight-only，需要先定义 flight 身份与重放/兼容规则，再评估最小协议字段和持久化变化；不能用 fragment index、ACK 到达时间或当前 discovery deadline 代替 flight identity。若接受“窗口内有效 ACK 即可加入”，则应将 Store 注释与测试名称按真实契约表述，避免误称 first-flight proof。
 - 当前决定：不改生产协议、不新增测试 seam、不扩大测试矩阵；保留为 R-08 OPEN 的独立语义风险。后续决策应先明确允许的加入条件，再决定实现或仅校正文案。
 - 关联证据：普通 ACK 三态生产入口测试与固定快照负向测试见第 18、19 节；八片 flight 选择性重传测试见风险图谱 R-08 增量记录。上述测试证明 ACK/窗口/位图行为，不证明 flight identity。
+
+
+## 21. R-06：生命周期交错证据校正（2026-12-01）
+
+> 本节更新 R-06 的当前证据判断。第 13—16 节保留各自形成时的历史记录；若其“尚未覆盖”描述与本节冲突，以本节的后续复核结论为准。
+
+- **普通消息 accepted-task drain：** `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`。真实生产 Secondary receive loop 收到有效认证 `chat.message`；IO task 已接受并暂停于 SQLite commit 前，Destroy 后释放仍提交成功；Store 引用保持到相关 Executor terminated，旧 ingress Lease 阻止 ACK。
+- **普通消息 late submission：** `TrackingServiceLifecycleTest.destroyRejectsLateAuthenticatedPacketFromInFlightSecondaryReceiveLoop`。有效帧已由真实 receive loop 收到，Destroy 发生在 handler 执行前；Executor shutdown 后提交被拒绝、receive reservation 清理且不发成功 ACK。
+- **认证分片接收：** `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck`。多片有效认证 UDP 分片进入生产接收路径；最后一片在 Inbox commit 前暂停，Destroy 后释放仍完成 SQLite Inbox commit；Store 不提前关闭，最终 chat.ack 被撤销的 Service Epoch/Lease 阻止。
+- **分片 ACK → Fragment Send Executor：** `TrackingServiceLifecycleTest.destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap`。ACK bitmap 在 SQLite 中提交后才尝试安排 continuation；Destroy 关闭 Fragment Send Executor 后，迟到提交被拒绝，active/pending coalescing key 被清理，已提交 bitmap 保留。
+- **旧 Listener / Lease / Owner 隔离：** `LanChatListenerRuntimeTest` 覆盖 stale receive loop 无法移除 replacement、旧 Lease 无法移除新 Lease、同一路径 Generation handoff 不影响健康路径，以及 Owner 与 Lease 的撤销关系。Service recreation 测试另验证新 Service 获得新的 instance identity。
+- **当前可证明：**上述是 L2 生产入口/运行时组件自动化证据，覆盖 R-06 的主要 Destroy 交错与旧实例隔离；没有发现 Store use-after-close、Destroy 后错误 ACK 或旧实例清理新资源的已确认生产缺陷。
+- **仍不可证明：**所有 Peer/Control/ACK/Fragment Executor 的全排列交错、跨 Service 重启后的真实 UDP continuation 闭环、Worker 在 `onDestroy()` 返回前必定退出、Android OEM 的 Socket close/interrupt 线程退出时延，以及物理 LAN/Wi-Fi/热点行为。
+- **治理结论：**不为测试数量扩展 Executor 全排列；不预先添加 bounded join。只有新证据表明旧 Worker 造成资源污染、Store 生命周期越界或真实线程泄漏，才重新开启生产改动评估。OEM/真机验证须另行明确授权。
+- 本轮为只读审查后的 docs-only 证据校正，没有修改生产/测试代码，也没有运行新 CI；历史 CI 结果不得表述为本次提交的验证结果。
