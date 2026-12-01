@@ -295,7 +295,7 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 
 ### 证据边界与后续
 
-- **自动化测试已编写，CI 尚待确认。** 本次 Robolectric 断言覆盖实际辅助方法到 FileLogger 内存快照的运行时调用链；它不等待文件 Executor 完成，也不直接证明 `device_log.txt` 已落盘。
+- **CI 已通过：** Run `46638431702`，HEAD `3eab3694192ef714e507d6ee9428720afa40faef`，8/8 Jobs success。Android Build Job 成功执行 `gradle testDebugUnitTest assembleDebug` 及 `gradle assembleRelease -PincludeDiagnostics=false`；Python 全量 unittest、Windows Socket Binding、三节点模拟器（Linux/Windows）、Rescue2 诊断模拟器（Linux/Windows）均成功。Artifact `15482377597`（816,843 bytes）。Robolectric 断言覆盖实际辅助方法到 FileLogger 内存快照的运行时调用链；它不等待文件 Executor 完成，也不直接证明 `device_log.txt` 已落盘。
 - 磁盘写入仍由现有异步 FileLogger 管线执行；后续需在设备上确认日志文件及 Rescue2 既有拉取链能看到 challenge/stage/reason/path/generation。
 - 不改变 ACK 认证策略、nonce 与 Ingress 绑定、Peer/endpoint 校验、Registry admission 顺序及拒绝去重策略。
 - 真实双端日志关联、热点/VPN/双路由/多网卡/OEM 验收仍未完成；R-03 继续保持 OPEN，不得升级为现场闭环完成。
