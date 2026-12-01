@@ -282,3 +282,20 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 没有双端真实日志的 challenge ID 端到端闭环证据。
 - 没有热点、VPN、双路由、多网卡、OEM 实机验收。
 - 因此 R-03 保持 OPEN，当前状态：`L2_SOURCE_CONTRACT_AND_CI_CONFIRMED / RUNTIME_LOG_INTEGRATION_UNPROVEN / FIELD_VALIDATION_PENDING`。
+
+
+## 24. R-03：阶段失败日志进入 FileLogger 持久化通道（2026-12-01）
+
+### 实施内容
+
+- `TrackingService.logPeerChallengeStageFailure()` 将日志调用由 `FileLogger.logD("CHAT", ...)` 改为 `FileLogger.log(this, "CHAT", ...)`。
+- 现有 `FileLogger.log()` 会同步追加内存快照，并把文件写入任务提交到现有单线程 `fileExecutor`；未新增日志设施、线程、队列、定时器、依赖或生产测试钩子。
+- 新增 Robolectric 测试：创建真实 Robolectric `TrackingService`，反射调用私有阶段失败辅助方法，使用唯一 challenge ID 验证 `FileLogger.getMemoryLogs()` 中存在对应事件。
+- Python 源码契约增加断言：辅助方法必须使用 `FileLogger.log(this, "CHAT", ...)`，且不得使用 `FileLogger.logD()`。
+
+### 证据边界与后续
+
+- **自动化测试已编写，CI 尚待确认。** 本次 Robolectric 断言覆盖实际辅助方法到 FileLogger 内存快照的运行时调用链；它不等待文件 Executor 完成，也不直接证明 `device_log.txt` 已落盘。
+- 磁盘写入仍由现有异步 FileLogger 管线执行；后续需在设备上确认日志文件及 Rescue2 既有拉取链能看到 challenge/stage/reason/path/generation。
+- 不改变 ACK 认证策略、nonce 与 Ingress 绑定、Peer/endpoint 校验、Registry admission 顺序及拒绝去重策略。
+- 真实双端日志关联、热点/VPN/双路由/多网卡/OEM 验收仍未完成；R-03 继续保持 OPEN，不得升级为现场闭环完成。
