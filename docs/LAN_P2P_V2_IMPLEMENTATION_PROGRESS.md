@@ -2287,3 +2287,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 
 
 - 测试方法名准确性修正：`destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain` → `destroyRevokesAndStopsSecondaryListenerWorker`（提交 `72e9ed0b74aedc6ddb7f2fed9c325b7f0507643f`）；仅改测试名，不改断言、生产代码或运行行为。CI Run [46555653201](https://github.com/shua00/rebackmyphone3/actions/runs/46555653201) 8/8 Jobs success；Android 单测、Debug/精简 Release 构建及上传成功，Artifact ID `15443426810`。
+
+
+## 2026-12-01：真实 Secondary receive loop 的 Destroy 交错测试
+
+- 提交 `39803b09546ee3fb0853f1bd271665a6f4ae6843`：新增包内可覆盖的 `handleSecondaryLanRealtimePacket(...)` 窄入口，默认委托原 handler；生产 Secondary receive loop 使用该入口。只做最薄测试注入，不重构 Service。
+- 提交 `02bfdea26385c1f12af315fc9e7f3c48a0eb92ab`：更新两项 Python 静态契约，使其验证新入口及原 handler 委托关系；修复测试反射 helper 对父类字段的读取。
+- 提交 `aa336b22f7dce528af4fc5935a4323d2c1de0fb0`：修正中断屏障通知时机。
+- 新测试 `destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing`：真实启动生产 Secondary Listener、loopback UDP 8888 收包、在包处理入口建立屏障、执行真实 Service Destroy；验证 Owner revoke、Socket close、Lease/Instance remove、Worker interrupt；释放屏障后生产 receive loop 退出。
+- 新确认边界：处理回调被人为阻塞时，Service Destroy 可以先返回而 Secondary Worker 仍存活；Worker 没有 join。释放屏障后 Worker 正常退出。
+- CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) success；Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Release APK、Python、Windows Socket、双平台模拟器及 Rescue2 参考模型全部通过。Artifact ID `15444421479`，815,470 bytes。
+- 证据等级 L2；loopback/CI 不能替代物理 LAN/Wi-Fi/热点/OEM 测试。测试数据报是无效帧，没有进入 Store 写入/ACK 分支；Store drain 与有效消息处理交错仍待验证，R-08 保持 OPEN。

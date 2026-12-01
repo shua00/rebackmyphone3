@@ -1136,3 +1136,19 @@ CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Job
 ### 测试命名与证据强度保持一致（2026-12-01）
 
 生命周期测试最初使用 `BeforeStoreDrain` 后缀，但它只断言 `destroy()` 返回前受控 Worker 已退出，并未直接观测 Worker 退出与 SQLite Store drain 的严格先后关系。因此将方法名收窄为 `destroyRevokesAndStopsSecondaryListenerWorker`。这是测试命名修正，不改变测试行为或生产代码。CI Run `46555653201` 8/8 Jobs success，Android 单测、Debug/精简 Release 构建与 Artifact 上传成功（ID `15443426810`）。
+
+
+---
+
+## 40. R-08：真实 Secondary receive loop 中的 Destroy/数据报处理交错（2026-12-01）
+
+本轮继续执行“复用生产入口、只提取最薄注入边界、不重构整个 TrackingService”。
+
+- `39803b09` 在 `TrackingService` 增加包内可覆盖的 `handleSecondaryLanRealtimePacket(...)` 窄入口，默认委托原 `handleLanRealtimePacket(...)`；生产 Secondary receive loop 通过它分发数据报。该 seam 不创建线程/Socket，不改变协议和默认行为。
+- 新测试 `destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing` 调用真实 `startSecondaryLanChatListener()`，真实绑定 loopback UDP 8888，发送真实 UDP 数据报。测试 Service 子类只在包处理入口设置 CountDownLatch 屏障，使 Destroy 与正在处理的数据报确定性交错。
+- Destroy 过程中验证 Owner revoke、Socket close、Runtime Lease/Instance remove、Worker interrupt。测试确认 Worker 在处理屏障仍被阻塞时可晚于 Service Destroy 返回；释放屏障后，回调委托原处理函数，生产 receive loop 正常退出。
+- `02bfdea2` 同步更新两个 Python 静态契约测试，要求 receive loop 调用新 seam 且 seam 委托原 handler；并修正测试反射 helper，使其支持 TrackingService 测试子类继承字段。
+- `aa336b22` 修正测试屏障：Worker 捕获 Destroy interrupt 时立即通知测试，随后仍等待显式 release，避免通知被错误延迟到 release 之后。
+- CI 迭代过程也归档：Run `46557391324` 暴露旧静态契约未随 seam 更新；Run `46557579239` 暴露测试屏障通知时机错误；最终 Run `46557916573` 全部成功。最终 Android 单测、Debug/精简 Release、Python、Windows Socket、双平台模拟器及 Rescue2 参考模型均通过；Artifact ID `15444421479`。
+- 证据边界：真实的是生产 receive loop、DatagramSocket、Service Destroy 编排；人为替身仅负责在 handler 入口暂停。发送的是无效帧，尚未验证有效 authenticated message 在 Destroy 后是否会读取 Store、提交已关闭 Executor、或误发 ACK。
+- 下一步不是直接增加 join，而是构造有效认证数据报，验证 Destroy 后 handler 对 Store/Executor 的 fail-closed 行为及 Store drain 的覆盖范围。若测试需要过度改造 TrackingService，则记录限制，不强行重构。

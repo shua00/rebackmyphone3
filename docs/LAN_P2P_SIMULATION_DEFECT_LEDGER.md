@@ -536,3 +536,16 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 
 
 - 名称准确性修正：提交 `72e9ed0b74aedc6ddb7f2fed9c325b7f0507643f` 将测试名收窄为 `destroyRevokesAndStopsSecondaryListenerWorker`，因为测试未直接观测 Worker 与 Store drain 的先后顺序；只改测试方法名，无行为变化。CI Run [46555653201](https://github.com/shua00/rebackmyphone3/actions/runs/46555653201) 8/8 Jobs success，Android 单测与两种 APK 构建成功，Artifact ID `15443426810`。
+
+
+### R-08：真实 Secondary receive loop 与 Destroy 中数据报处理交错（2026-12-01）
+
+- 生产测试提交：`39803b09546ee3fb0853f1bd271665a6f4ae6843`，在 `TrackingService` 增加包内可覆盖的窄入口 `handleSecondaryLanRealtimePacket(...)`，默认直接委托原 `handleLanRealtimePacket(...)`；Secondary Listener 的真实接收循环改为经该入口分发。没有改变协议处理策略，也没有重构 Service。
+- 新增测试：`TrackingServiceLifecycleTest.destroyStopsProductionSecondaryReceiveLoopDuringPacketProcessing`。通过真实 `startSecondaryLanChatListener()` 启动生产 Worker，绑定 loopback UDP 8888，发送真实 UDP 数据报；测试 Service 子类仅在包处理入口设置屏障，确保 Destroy 发生在接收循环已收到数据报、正在处理的时刻。
+- Destroy 后断言：Service 撤销 Secondary Owner、关闭真实 Socket、移除 Runtime Lease/Instance、向正在处理数据报的 Worker 发出 interrupt；处理屏障释放后，Worker 继续走原处理函数并退出真实 receive loop。
+- 该测试明确观察到：Service Destroy 可以在 Secondary Worker 的处理回调仍被人为阻塞时返回；Worker 并未被 join，释放屏障后才退出。这不是自动判定生产缺陷，但确认了“Worker 可能短暂晚于 Destroy 返回”的真实生命周期边界。
+- 数据报内容是无效帧；测试没有触发真实 authenticated message 的 Store 写入/ACK/异步持久化，因此**没有证明 SQLite Store drain 覆盖了正在处理的有效消息**。这仍是 R-08 下一项重点。
+- 静态契约同步：提交 `02bfdea26385c1f12af315fc9e7f3c48a0eb92ab` 将旧的“receive loop 直接调用处理函数”断言更新为“receive loop 调用窄入口、窄入口委托原处理函数”；同时修复测试反射 helper 对 Service 子类父类字段的读取。
+- 测试屏障修正：提交 `aa336b22f7dce528af4fc5935a4323d2c1de0fb0`，将 interrupt 通知放到捕获 `InterruptedException` 的时刻，而不是释放处理屏障之后。
+- CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) 总体 success；Python 全量测试、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型、Android `:app:testDebugUnitTest`、Debug/精简 Release 构建和 Artifact 上传全部成功。Artifact ID `15444421479`，815,470 bytes，SHA-256 `573f2471e58204a51db5dd2ae8948c0a909bf87ad1a2cfabc33dfd75a5fa1b7c`。
+- 证据等级 L2：Robolectric Service lifecycle + 真实 loopback DatagramSocket/生产 Secondary receive loop + 可控 packet-processing barrier。不是物理 LAN/Wi-Fi/热点/OEM 证据。R-08 保持 OPEN。

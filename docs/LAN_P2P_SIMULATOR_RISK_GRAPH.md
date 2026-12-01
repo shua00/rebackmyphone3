@@ -249,3 +249,13 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 
 
 - 测试名称已由 `destroyRevokesAndStopsSecondaryListenerWorkerBeforeStoreDrain` 收窄为 `destroyRevokesAndStopsSecondaryListenerWorker`，避免暗示未被直接断言的 Store drain 顺序；rename-only 提交 `72e9ed0b` 的 CI Run [46555653201](https://github.com/shua00/rebackmyphone3/actions/runs/46555653201) 8/8 Jobs success（Artifact ID `15443426810`）。
+
+
+### R-08 风险图谱增量 — 生产 Secondary receive loop 的 Destroy 交错（2026-12-01）
+
+- 通过真实 `startSecondaryLanChatListener()` 启动生产接收循环，并向 loopback UDP 8888 发送数据报；测试在包处理入口阻塞后执行真实 Service Destroy。
+- 已验证 Destroy 会 revoke Owner、close Socket、remove Runtime Lease/Instance、interrupt 正在处理数据报的 Worker；释放屏障后真实 receive loop 退出。
+- 新观察：Secondary Worker 没有 join，故当处理回调尚未返回时，Service Destroy 可以先返回，Worker 短暂存活。不能将“socket closed”误读为“线程已终止”。
+- 测试使用无效帧，未进入 authenticated packet 的 Store/ACK/异步持久化分支；因此 Store drain 与有效消息处理中 Destroy 的竞态仍未证明。
+- CI Run [46557916573](https://github.com/shua00/rebackmyphone3/actions/runs/46557916573) success，Android 单测/Debug/精简 Release、Python、Windows Socket、双平台模拟器和 Rescue2 参考模型通过；Artifact ID `15444421479`。
+- 后续重点：用有效认证帧覆盖 Destroy 后的 Store 读取、Executor 提交拒绝、ACK 不发送及 Store close 时序。先测试再决定是否需要 Worker bounded join；不要无证据加阻塞等待。
