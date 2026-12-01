@@ -351,4 +351,4 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 
 - `logPeerChallengeStageFailure()` 已从 `FileLogger.logD()` 切换到 `FileLogger.log(this, ...)`。前者只进入 Logcat；后者同步更新现有内存快照，并把写文件任务提交给 FileLogger 既有单线程 Executor。
 - 新增 Robolectric 测试，反射调用实际 TrackingService 辅助方法，并断言唯一 challenge ID 出现在 `FileLogger.getMemoryLogs()`；Python 源码契约同时约束该辅助方法必须调用 `FileLogger.log(this, "CHAT", ...)` 且不得调用 `logD()`。
-- **证据边界：** 内存快照集成断言已加入，尚待 CI 执行；测试不等待异步文件 Executor 完成，因此不能声称 `device_log.txt` 已经由自动化测试验证落盘。真实设备 Rescue2 拉取验证、双端 challenge ID 闭环和网络拓扑现场验证仍待完成。R-03 保持 OPEN。
+- **CI 证据：** Run `46638431702`（HEAD `3eab3694192ef714e507d6ee9428720afa40faef`）8/8 Jobs 成功；Build Job 执行 `gradle testDebugUnitTest assembleDebug` 与 `gradle assembleRelease -PincludeDiagnostics=false`，Python 全量 unittest、Windows Socket Binding、三节点模拟器 Linux/Windows、Rescue2 诊断模拟器 Linux/Windows 均成功。Artifact `15482377597`，816,843 bytes。**证据边界：** Robolectric 断言验证实际辅助方法到 FileLogger 内存快照；不等待异步文件 Executor，因此不证明 `device_log.txt` 已落盘。真实设备 Rescue2 拉取、双端 challenge ID 闭环和网络拓扑现场验证仍待完成。R-03 保持 OPEN。
