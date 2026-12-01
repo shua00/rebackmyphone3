@@ -82,6 +82,43 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         ):
             self.assertIn(reason, policy)
 
+    def test_peer_challenge_dispatch_result_requires_successful_datagram(self):
+        send = self._method(
+            "private void sendPeerHello(LanChatDispatchContext dispatchContext, DatagramSocket socket,",
+            "private LanChatDispatchContext captureLanChatDispatchContext(",
+        )
+        self.assertIn("int attemptedCount = 0", send)
+        self.assertIn("int sentCount = 0", send)
+        self.assertIn("attemptedCount++", send)
+        self.assertIn("sentCount++", send)
+        self.assertIn("if (sentCount == 0)", send)
+        self.assertIn("P2P peer.hello dispatch_failed challenge=", send)
+        self.assertIn("clearPendingPeerChallenge(nonce)", send)
+        self.assertIn('" status=" + (sentCount < attemptedCount ? "partial" : "sent")', send)
+        self.assertLess(send.index("if (sentCount == 0)"), send.index("scheduleLanChatTask("))
+
+    def test_peer_ack_admission_failures_keep_the_challenge_correlation(self):
+        peer_ack = self._method(
+            'if ("peer.ack".equals(type))',
+            'if ("chat.ack".equals(type))',
+        )
+        self.assertIn("final String challengeTraceId = peerChallengeTraceId(nonce)", peer_ack)
+        for stage in (
+            "store_unavailable", "ingress_before_store", "peer_store",
+            "ingress_after_store", "registry", "ingress_after_registry",
+            "registry_marker", "ingress_after_marker", "control_queue",
+        ):
+            self.assertIn('"' + stage + '"', peer_ack)
+        self.assertIn("logPeerChallengeAdmissionFailure(challengeTraceId", peer_ack)
+        helper = self._method(
+            "private void logPeerChallengeAdmissionFailure(",
+            "private void logPeerChallengeTimeout(",
+        )
+        self.assertIn("challenge=", helper)
+        self.assertIn("stage=", helper)
+        self.assertIn("reason=", helper)
+        self.assertIn("path=", helper)
+
     def test_listener_context_is_captured_after_runtime_lease_publication(self):
         primary = self._method(
             "private void startRescueListener()",
