@@ -2342,3 +2342,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - R-06-B：只读检查 peer.hello Peer Executor 与 peer.ack Control Executor。任务执行前后均复核原 ingress context；Peer route registry admission、持久化 admission 标记和 peer recovery retry 之间也有再次校验；销毁时 Service Epoch 先关闭，随后 Executor shutdown，Scheduler wrapper 会再次检查 serviceDestroyed。未发现已确认的销毁后路由提升、Store use-after-close 或销毁后补发缺陷。
 - 决策：不增加 Peer/Control Executor 全组合排列测试、不增加新生产 seam、不增加 bounded join。当前自动化剩余计划收敛完成；OEM Worker 退出时延、真实 Wi-Fi/热点及跨 Service 真实 UDP 续传仍列为外部验证边界。
 - 本轮为只读审计与文档归档，无生产代码变更；不触发 CI。R-06 风险项仍保留外部验证残余，不将 L2 证据升级为 L4/L5。
+
+
+### 2026-12-01：R-08 收件人准入注释校正与测试缺口
+
+- 复核确认 Peer route Registry admission 不会把新 Peer 加入开放 discovery window 的 Outbox target 集合；原有两处注释错误地声称会加入，已在 TrackingService / LanChatStore 中校正。
+- 已有 Store 测试覆盖路由准入不创建 target、普通 ACK 在开放窗口内创建 target、窗口关闭后拒绝迟到 ACK，以及 fragment ACK 首轮受限准入。
+- 本批没有新增 TrackingService 普通 chat.ack 正向 UDP 集成测试：当前 Secondary Listener 测试使用 loopback，而生产 Route Registry 拒绝 loopback 作为可信 Peer Route。不会为测试放宽该安全约束。
+- 后续需在可绑定的 site-local 测试端点上补齐真实生产入口正向/窗口关闭拒绝测试。此项仍是 R-08 OPEN，不计作已完成。

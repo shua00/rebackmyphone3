@@ -2315,8 +2315,9 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     "SELECT 1 FROM lan_outbox o WHERE o.message_id=lan_outbox_targets.message_id " +
                     "AND o.state NOT IN ('delivered','expired','waiting_peers'))",
                     new String[]{peerId});
-            // This row is an authenticated but not-yet-Registry-admitted hint. The ACK
-            // owner promotes it and joins open discovery snapshots only after path admission.
+            // This row is an authenticated but not-yet-Registry-admitted route hint.
+            // Promotion authorizes route reuse only; it does not admit this peer as a
+            // recipient of existing messages. Recipient admission remains message-scoped.
             db.setTransactionSuccessful();
             return true;
         } catch (Exception e) {

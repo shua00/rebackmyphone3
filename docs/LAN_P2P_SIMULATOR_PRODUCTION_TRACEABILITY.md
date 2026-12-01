@@ -169,3 +169,13 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - ACK-driven continuation path：processAuthenticatedLanChatFragmentAck() → durable bitmap commit → scheduleLanChatFragmentWindowAdvance() → Fragment Send Executor；跨 Service 重建后真实 UDP 发出仍未由单个端到端测试覆盖。advanceLanChatFragmentWindow() 拒绝 loopback / 非 site-local 来源，因此 loopback 生命周期测试不能作为该闭环证据。
 - Peer/Control path：peer.hello → lanChatPeerExecutor；peer.ack → lanChatControlExecutor → LanChatStore.upsertPeer() → LanChatPathRegistry.recordVerifiedPeer() → markPeerRouteRegistryAdmitted() → 延迟 peer recovery。关键异步阶段均重新验证接收时的 ingress context；Destroy 先关闭 Service Epoch，再关闭执行器和 Scheduler。
 - 结论：没有发现已确认的 Peer/Control 销毁后副作用或 Store 生命周期缺陷。当前是 L2 持久化与生产调用链审查证据，不代表跨 Service 真实 UDP、OEM、物理 LAN/Wi-Fi/热点验收。
+
+
+## 17. R-08：Peer 路由准入与消息收件人准入边界复核（2026-12-01）
+
+- 复核发现两处生产注释仍沿用旧语义：将 `markPeerRouteRegistryAdmitted()` 描述为把新 Peer 加入所有开放 discovery snapshot。当前实现并无此行为；`upsertPeer()` 和 route Registry admission 只建立/提升经过认证的路由，不修改现有消息的收件人集合。
+- 已修正 `TrackingService` 与 `LanChatStore` 注释：路由准入只授权后续路由复用；消息级目标必须由该消息的有效 ACK 路径建立。
+- 已有 L2 证据：`LanChatStorePersistenceTest.verifiedPeerRouteAdmissionDoesNotJoinAnAlreadyBroadcastMessage` 验证 route admission 本身不创建 target；`ordinaryAckJoinsOnlyOpenDiscoveryWindowWithoutExtendingDeadline` 验证普通消息 ACK 仅在开放窗口内创建 target，且不延长 deadline；fragment ACK 首轮准入另由 `admitBroadcastFragmentAckTarget()` 限制在首轮 0..7 片段和开放窗口内。
+- 本批未伪造 TrackingService 普通 chat.ack 正向集成证据。现有 Secondary Listener UDP 生命周期测试使用 loopback；生产 Path Registry 明确拒绝 loopback 作为可信 Peer Route，因此不能直接把该测试的 loopback 地址登记为已验证路由。不得放宽生产 site-local/loopback 安全校验来迁就测试。
+- 剩余测试缺口：在不放宽生产地址校验的前提下，提供可控的 site-local UDP 端点/网络命名空间，或复用真实可绑定的测试网卡地址，贯通 Secondary Listener → authenticated chat.ack → 路由来源校验 → Store target admission；分别验证窗口开放与关闭两种状态。
+- 证据分级：当前 Store/Robolectric 测试与生产代码静态追踪属于 L2；本轮没有新增真实 UDP 正向 ACK 集成测试，也没有真实 LAN/OEM 验收。R-08 保持 OPEN。

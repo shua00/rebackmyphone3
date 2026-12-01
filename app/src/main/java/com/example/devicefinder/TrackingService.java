@@ -8671,8 +8671,9 @@ public class TrackingService extends Service implements LocationListener {
                             // The DB CAS may itself have waited on SQLite; do not promote
                             // compatibility cache state or release waiters for a retired epoch.
                             if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) return;
-                            // Registry admission is now durable, and the same transaction has
-                            // joined this verified peer to every still-open discovery snapshot.
+                            // Registry admission establishes a reusable authenticated route only.
+                            // It does not add this peer to existing Outbox recipient sets; a
+                            // message-scoped target requires an authenticated ACK for that message.
                             FileLogger.log(this, "CHAT", "P2P peer route verified challenge="
                                     + peerChallengeTraceId(nonce) + " peer=" + senderId
                                     + " endpoint=" + peerAddress.getHostAddress() + ":" + port
