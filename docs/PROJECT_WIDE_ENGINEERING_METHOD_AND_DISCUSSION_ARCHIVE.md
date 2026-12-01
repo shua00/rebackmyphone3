@@ -1055,3 +1055,18 @@ Run `46538150170` 暴露测试末尾断言误把 messageId 与 peerId 的参数�
 CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、精简 Release APK 和 Artifact 上传成功。Artifact 813,853 bytes，ID `15435587092`。
 
 这项回归覆盖了一个完整 8-fragment flight 的选择性重传和最终 ACK 探测语义，但仍是 Store/coordinator 层测试；没有模拟真实 UDP 丢包、乱序、Socket 关闭或 Android 多路径网络。后续如需扩大测试，应先选定能增加证据价值的具体丢包/乱序时序，不为数量而穷举无意义排列。
+
+
+---
+
+## 35. R-08：生产目标 dispatch seam 与真实 UDP loopback（2026-12-01）
+
+本轮目标是让测试走生产使用的目标级 dispatch helper，并使用真实 UDP Socket 验证数据报是否真的抵达，而不是再增加只测 coordinator 回调次数的 mock。
+
+1. 将目标级 final-ACK/fragment-ACK 检查与发送 callback 提取为 `LanChatTargetDatagramDispatcher`。它只委托既有 `LanChatTargetDispatchCoordinator`，不拥有 Store、Socket、Path Gate、Path Generation、重试或线程。
+2. `TrackingService.dispatchLanChatTargetPacket()` 调用该 dispatcher；callback 仍执行原 `sendLanUdpPacket(LanChatDispatchContext, DatagramPacket, kind)`。ACK mutation helper 也改为使用 dispatcher 的 `runExclusive()`，确保发送和 ACK 使用同一个生产目标 gate。
+3. 新增真实 loopback 集成测试：SQLite 持久目标 + 生产 dispatcher + 两个 DatagramSocket。A 的发送 callback 暂停时，A ACK 进入同一目标 gate 队列；B 使用独立目标 gate 成功发包；放行 A 后 ACK 更新持久状态；A 再次 dispatch 返回 false。loopback receiver 实际收到两条数据报（A 首包、B 首包），没有收到 A 的后续包。
+4. 两次测试夹具失败均保留记录。第一次路由 endpoint 使用随机临时端口，第二次只修正 DB 清理名仍未修正端口；生产 Store 只允许 8888/8887/8889/8890，因此没有 target row 时 fail-closed 正确拒绝 callback。第三次将 route metadata 改为合法 8888，同时保留 receiver 的临时 loopback 端口，测试通过。这说明测试必须遵循生产协议约束，不能为了方便放宽生产校验。
+5. CI Run `46543929483` 8/8 Jobs success；Android unit tests、Debug/精简 Release build、APK variant labeling/upload 成功；Artifact 814,591 bytes（ID `15438231484`）。
+
+方法经验：真实 Socket 测试必须分离“协议路由元数据”和“测试接收端口”；生产输入校验失败时先审查 fixture 是否符合协议，不要为了测试放宽生产安全约束。证据等级为 L2：真实 loopback UDP + SQLite/Robolectric + 生产目标 dispatcher，但没有启动 TrackingService，也没有执行真实 Path Gate/DispatchContext 授权；不可描述为真实 LAN 或真机证据。R-08 保持 OPEN。

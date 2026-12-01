@@ -474,3 +474,14 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 将 0..9 bitmap 全部确认后，final chat.ack 尚未到达时 completion probe 仍可发送；最终 ACK 提交后 completion probe 被阻止。
 - CI Run [46538930829](https://github.com/shua00/rebackmyphone3/actions/runs/46538930829)，HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7`，8/8 Jobs success。Android `testDebugUnitTest`、Debug/精简 Release APK 和上传成功。Artifact `app-diagnostic-and-slim-apks`，813,853 bytes，ID `15435587092`。
 - 证据边界：这是 SQLite/Robolectric + 生产 coordinator 的确定性选择性重传测试；不等于真实 UDP 丢包/乱序注入或真机验收。
+
+
+### R-08 生产目标 dispatch seam + 真实 UDP loopback 集成证据（2026-12-01）
+
+- 提取极薄生产类 `LanChatTargetDatagramDispatcher`：统一承载目标级 ACK 状态检查/数据报发送回调，以及 ACK mutation 的同目标互斥入口；不接管 SQLite、Socket、Path Generation、重试策略或线程。
+- `TrackingService.dispatchLanChatTargetPacket()` 现委托给该 dispatcher；回调仍调用原 `sendLanUdpPacket(context, packet, kind)`，所以生产路径继续保留 `LanChatDispatchContext` 与既有 `LanDispatchGate/LanPathLifecycle`。ACK mutation 也委托到同一个 dispatcher 的 `runExclusive()`。
+- 新增 `LanChatTargetDatagramDispatcherTest.realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer`：真实 `DatagramSocket` loopback + SQLite/Robolectric + 生产 dispatcher；Peer A 首个数据报发送回调持有目标门闩时，A 的 ACK 确实排队；Peer B 在 A 仍被阻塞时通过独立门闩发送；放行 A 后 ACK 落账；后续 A 发送被抑制；接收端只收到 A 首包与 B 首包，没有收到 A 的重发包。
+- 测试路由元数据使用协议允许的 8888 端口，实际 loopback 接收 Socket 仍绑定随机临时端口，避免占用应用监听端口；数据库清理使用生产数据库名 `lan_p2p_delivery.db`。
+- CI 过程如实记录：Run [46543013184](https://github.com/shua00/rebackmyphone3/actions/runs/46543013184) 首轮失败；Run [46543397752](https://github.com/shua00/rebackmyphone3/actions/runs/46543397752) 修正 DB 清理名后仍失败，根因是测试夹具将临时 UDP 端口写入路由元数据，生产 Store 按协议端口白名单拒绝建立 target，fail-closed 行为正确；Run [46543929483](https://github.com/shua00/rebackmyphone3/actions/runs/46543929483) 修正路由夹具后 8/8 Jobs success。
+- 最终代码提交 `d40a7c6779921b98be6b9da0d55d3fda95353081`；Artifact `app-diagnostic-and-slim-apks`，814,591 bytes，ID `15438231484`。
+- 证据边界：当前达到 L2 真实 UDP loopback + SQLite/Robolectric + 生产目标 dispatcher；测试没有实例化真实 `TrackingService`，也没有经过真实 `LanChatDispatchContext.dispatch()` / `LanDispatchGate` / `LanPathLifecycle`，更不代表 Wi-Fi/热点/多路由或 OEM 真机验收。R-08 继续 OPEN。

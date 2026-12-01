@@ -199,3 +199,12 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - `eightFragmentFlightInterleavesAcksAndSelectivelyResendsOnlyMissingParts` 覆盖首轮 0..7 flight、flight 内 fragment 2/7 ACK 到达、同窗口重试只发送剩余 6 片、全部 bitmap ACK 后 completion probe、final ACK 后禁止 probe。
 - Run [46538930829](https://github.com/shua00/rebackmyphone3/actions/runs/46538930829) 8/8 Jobs success，Android 单测及 Debug/精简 Release APK 成功。
 - 当前 L2 已覆盖 Store + coordinator 的多 Peer 隔离和八片 flight 选择性重传；仍缺真实 DatagramSocket 网络注入及 L4/L5 真机证据。
+
+
+### R-08 风险图谱增量 — 目标 dispatcher 与真实 UDP loopback（2026-12-01）
+
+- 新增生产目标发送 seam `LanChatTargetDatagramDispatcher`；TrackingService 的固定目标数据报发送与 ACK mutation 共用该 seam。生产 sender callback 仍调用原 `sendLanUdpPacket`，Path Gate / Path Generation 所有权未转移。
+- L2 loopback 测试真实使用 DatagramSocket 收包，并与 SQLite target 状态、同目标 ACK 排队和不同 Peer 并发交错：A 的发送完成后 ACK 获得 gate，A 后续数据报被抑制；B 在 A 被阻塞期间仍可发送。
+- 测试夹具曾两轮失败：临时端口不属于生产允许的 Peer endpoint 端口，Store 因没有合法 target row 正确 fail-closed；第三轮改用协议端口 8888 作为 route metadata、临时端口作为真实 loopback 接收端后通过。不要把夹具错误记为生产故障。
+- Run [46543929483](https://github.com/shua00/rebackmyphone3/actions/runs/46543929483) 8/8 Jobs success；Artifact 814,591 bytes，ID `15438231484`。
+- 尚未覆盖真实 TrackingService 实例、`LanChatDispatchContext`、`LanDispatchGate` 与 `LanPathLifecycle` 的组合，也未覆盖真实 Wi-Fi/热点、丢包/乱序、Socket close 或 path-generation 变化。R-08 继续 OPEN。

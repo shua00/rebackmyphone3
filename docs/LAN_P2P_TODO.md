@@ -862,3 +862,15 @@
 - [ ] 如后续发现真实风险，再针对具体 UDP 丢包、乱序、Socket 关闭或路径代际切换时序增加模型/生产集成测试；不为测试数量而穷举无价值排列。
 - [ ] 继续明确空目标首次发现窗口语义：消息级 ACK/首轮 fragment ACK 接纳新 Peer 的边界，是否需要区分首次广播 flight 与后续 retry；先建立反例，不直接更改协议。
 - [ ] 真实 Android 多设备/热点/VPN/双路由验收继续暂停，等待用户单独授权。
+
+
+## 2026-12-01 R-08：真实 UDP loopback 集成证据
+
+- [x] 提取 `LanChatTargetDatagramDispatcher`，让 TrackingService 固定目标发送与 ACK mutation 共用生产目标门闩 seam；Path Gate / Path Generation 仍由原 sender callback 持有。
+- [x] 新增真实 DatagramSocket loopback + SQLite/Robolectric 集成测试，覆盖 A ACK 排队、B 独立发送、A ACK 落账后抑制后续数据报。
+- [x] 修正测试 fixture：使用生产数据库名 `lan_p2p_delivery.db`；route metadata 使用协议允许端口 8888，实际接收 socket 使用随机临时端口。
+- [x] CI Run [46543929483](https://github.com/shua00/rebackmyphone3/actions/runs/46543929483) 8/8 Jobs success；Artifact 814,591 bytes（ID `15438231484`）。
+- [ ] 为 `LanChatDispatchContext` / `LanDispatchGate` / `LanPathLifecycle` 组合提供最薄测试装配，验证同一生产路径授权逻辑；不实例化整个 TrackingService，除非确有必要。
+- [ ] 增加真实 DatagramSocket 故障交错：丢包、乱序、Socket close、Path Generation 切换/失效；按明确风险设计用例。
+- [ ] 空目标首次发现窗口的消息级 ACK/fragment ACK 接纳边界与 flight freeze 契约继续独立审查。
+- [ ] L4/L5 多设备/热点/VPN/双路由真机验收继续暂停，等待用户明确授权。

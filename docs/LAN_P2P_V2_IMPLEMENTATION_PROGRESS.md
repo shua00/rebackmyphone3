@@ -2223,3 +2223,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 使用真实 `LanChatStore` SQLite/Robolectric + 生产 `LanChatTargetDispatchCoordinator`，不是仅用 fake bitmap。
 - CI Run [46538930829](https://github.com/shua00/rebackmyphone3/actions/runs/46538930829)，HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7`，8/8 Jobs success；Android 单测、Debug/精简 Release APK 和 Artifact 上传成功。Artifact ID `15435587092`，813,853 bytes。
 - 证据边界：L2 Store/coordinator 选择性重传语义通过；真实 UDP 丢包/乱序注入、TrackingService Socket 端到端和 L4/L5 真机证据仍缺失。
+
+
+## 2026-12-01：生产目标 dispatcher + 真实 UDP loopback
+
+- 新增 `LanChatTargetDatagramDispatcher`，把目标级 final ACK/fragment ACK 检查与单个数据报发送 callback 收敛为最薄生产 seam；ACK mutation 同样通过该 dispatcher 的 `runExclusive()`。
+- `TrackingService.dispatchLanChatTargetPacket()` 已接入该生产 seam；sender callback 继续调用原 `sendLanUdpPacket(context, packet, kind)`，未改变 `LanChatDispatchContext`、`LanDispatchGate`、`LanPathLifecycle` 的所有权和语义。
+- 新增真实 UDP loopback + SQLite/Robolectric 集成测试：A 数据报在目标门闩内等待时，A ACK 排队；B 可独立发送；A 数据报结束后 ACK 落账；A 后续数据报被拒绝；接收端只收到 A 首包与 B 首包。
+- 测试 fixture 两次 CI 失败原因：先使用了不正确的 DB 文件名，后续又发现临时 UDP 端口不在 Store 的协议允许端口白名单中，未生成 target row；生产 fail-closed 行为正确。现已使用实际 DB 名 `lan_p2p_delivery.db`，路由 metadata 使用合法端口 8888，实际 loopback 接收 Socket 继续使用临时端口。
+- 最终代码提交：`d40a7c6779921b98be6b9da0d55d3fda95353081`。
+- CI Run [46543929483](https://github.com/shua00/rebackmyphone3/actions/runs/46543929483)，8/8 Jobs success；Debug 单测、Debug APK、精简 Release APK、变体标记及上传成功。Artifact 814,591 bytes，ID `15438231484`。
+- 证据等级 L2：真实 loopback DatagramSocket + SQLite/Robolectric + 生产目标 dispatcher；没有实例化 TrackingService，也未走真实 `LanChatDispatchContext.dispatch()` / Path Gate / Path Lifecycle。真实网络与 L4/L5 真机证据仍缺失，R-08 保持 OPEN。
+- 下一步：评估最薄的 `LanChatDispatchContext` / Path Gate 测试装配方式，尽量复用现有 `LanChatListenerRuntime` 与 Lease 机制，只有能提供新证据时才提取测试 seam；随后再做 UDP 丢包、乱序、Socket close 和 Path Generation 失效交错。避免大规模 Service 拆分。
