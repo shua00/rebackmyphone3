@@ -1600,7 +1600,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
         receive_method = extract_java_method(
             tracking_source,
-            "private boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,"
+            "boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,"
         )
         self.assertIn("store.storeIncoming(", receive_method)
         self.assertNotIn("editor.commit()", receive_method)
@@ -2147,8 +2147,12 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("last_attempt_endpoint", send_method)
         self.assertIn("recordTargetSendError(", send_method)
         self.assertEqual(
-            tracking.count("private boolean persistIncomingLanChat("), 2,
-            "keep exactly one compatibility overload and one display-name implementation",
+            tracking.count("private boolean persistIncomingLanChat("), 1,
+            "keep the compatibility overload private",
+        )
+        self.assertEqual(
+            tracking.count("\\n    boolean persistIncomingLanChat("), 1,
+            "keep exactly one package-private display-name persistence seam",
         )
         inbox_compat = extract_java_method(
             tracking, "private boolean persistIncomingLanChat(String senderId, String messageId, String msgContent)"
