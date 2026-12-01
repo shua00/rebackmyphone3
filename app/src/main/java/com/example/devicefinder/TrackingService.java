@@ -8371,10 +8371,10 @@ public class TrackingService extends Service implements LocationListener {
             hello.put("capabilities", new JSONArray().put("chat.text").put("chat.ack"));
             byte[] bytes = LanP2pProtocol.encode(hello, RESCUE_SECRET);
             for (int port : ports) {
-                attemptedCount++;
                 try {
                     DatagramPacket packet = new DatagramPacket(bytes, bytes.length,
                             java.net.InetAddress.getByName(address), port);
+                    attemptedCount++;
                     sendLanUdpPacket(dispatchContext, packet, "PEER_BEACON_" + port);
                     sentCount++;
                 } catch (Exception e) {
