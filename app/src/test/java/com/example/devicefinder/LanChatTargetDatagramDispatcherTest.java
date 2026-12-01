@@ -35,7 +35,7 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class LanChatTargetDatagramDispatcherTest {
-    private static final String DB_NAME = "lan_chat_udp_dispatch_test.db";
+    private static final String DB_NAME = "lan_p2p_delivery.db";
     private Context context;
     private LanChatStore store;
 
