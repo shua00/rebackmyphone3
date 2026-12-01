@@ -941,3 +941,9 @@
 - [x] 上述两项测试分别覆盖 accepted-task drain 与 late-submission rejection；没有发现 Store use-after-close 或销毁后误发成功 ACK 的生产缺陷。
 - [ ] 继续评估 Secondary Worker 是否需要有界 join；当前证据只确认 Worker 可在处理屏障期间短暂晚于 Destroy 返回，尚无线程泄漏或旧 Worker 污染新资源证据，不预先增加阻塞等待。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由及 L4/L5 真机验收继续暂停，等待用户明确授权。
+
+
+- [x] 新增 destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck：通过真实 Secondary UDP receive loop 发送多片有效认证 chat.fragment；确认每片只收到 fragment ACK；在最后一片完成重组、即将执行 Inbox SQLite commit 时暂停，Destroy 后释放，Inbox commit 成功，Store 引用直到 IO Executor terminated 才清空，旧 ingress Lease 阻止最终 chat.ack。
+- [x] 分片接收生命周期证据：fragment cache admission ACK 与 whole-message delivery ACK 明确分离；Destroy 期间已接受的分片任务可完成持久化，但不能在旧 Service Epoch/Lease 撤销后发送最终 ACK。
+- [x] CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Android 单测、Debug APK、includeDiagnostics=false 精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型及 Artifact upload 全部通过；Artifact ID 15449692479，815,544 bytes，SHA-256 faf7a9136bbb09e2bb18308ce4c3b8ea568f6fa9c65fe8080aaa55dd310121f8。
+- [ ] R-06 仍需单独覆盖已接受的 fragment ACK / final ACK / Peer route Executor 任务在 Destroy 前后交错及跨 Executor 续交；本轮源码审计未发现 Store use-after-close 或销毁后继续发送的已确认生产缺陷。真机/OEM 线程退出验证继续暂停。

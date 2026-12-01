@@ -140,3 +140,4 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 注入边界：`persistIncomingLanChat(..., displayName)` 仅改为 package-private 以便测试子类在真实 IO Executor 内设置屏障；默认生产实现和 SQLite 提交代码未改变。Python 静态契约同步验证该窄边界，避免将可测试性误记为生产行为变更。
 - 当前 L2 结论：完整普通消息 accepted-task drain、late-task rejection、ACK 抑制及 Store reference close ordering 已有回归证据；未覆盖所有 fragment/peer/ACK executor 级联组合、Android OEM 线程退出时延和真实网络行为。R-06 保持 OPEN，不预先增加 bounded join。
 - CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188) 8/8 Jobs success；Android `:app:testDebugUnitTest`、Debug/精简 Release APK、Python 609 项、Windows Socket、双平台模拟器及 Rescue2 参考模型通过；Artifact ID `15447868131`。
+undefined

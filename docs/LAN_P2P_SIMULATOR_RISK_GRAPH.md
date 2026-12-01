@@ -263,3 +263,12 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 源码关闭顺序与测试相符：Service Epoch/Path Owner revoke → ingress teardown → Executor shutdown → 等待相关 Executor terminated → Store reference clear → SQLite close。
 - CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188) 8/8 Jobs success；Android 单测/Debug/精简 Release、Python 609 项、Windows Socket、双平台模拟器与 Rescue2 参考模型通过；Artifact ID `15447868131`，815,456 bytes。
 - 当前没有发现生产 Store use-after-close 或 Destroy 后误发 ACK；R-06 仍保留 Worker bounded join/OEM 退出边界，不因 L2 证据关闭风险。
+
+
+### R-06 增量：有效认证分片的 Destroy / Store / ACK 交错（2026-12-01）
+
+- destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck 使用真实 Secondary receive loop + loopback UDP + 多片有效认证 chat.fragment，确认每片先获得 fragment ACK；最后一片在生产 Inbox commit 前暂停。
+- Destroy 后释放已接受的 IO 任务，真实 Inbox SQLite commit 成功；Store 引用保持到 IO Executor terminated 后才清空；旧 ingress Lease 阻止最终 chat.ack。因此 fragment ACK 只代表分片缓存已持久化，不代表整条消息最终送达。
+- 首轮 CI 失败原因为测试发送端使用随机临时 UDP 源端口，不符合生产分片接收端口白名单；测试发送端改用 8887 后通过。没有生产代码修复。
+- 最终 CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Artifact ID 15449692479，815,544 bytes，SHA-256 faf7a9136bbb09e2bb18308ce4c3b8ea568f6fa9c65fe8080aaa55dd310121f8。
+- 证据等级 L2；未发现 Store use-after-close 或 Destroy 后最终 ACK 越权，不登记生产缺陷。fragment ACK / Peer route Executor 的所有组合级联尚未逐一实测，R-06 保持 OPEN。

@@ -2310,3 +2310,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 提交：`d4de3dec92cdd1b6cdd0a9388d63f662407201b9`（有效消息 drain 测试与窄 seam）、`f27bba9a2a26fa516a691e8e81c550b93d31db81`（Python 静态契约首轮同步）、`5122bb1a9754c400411c8b7e013ee8331e563632`（静态契约修正与 seam 注释）、`b88d72030a8ae373f3b57c7d5efec79cb9ff31f0`（晚到有效认证包拒绝测试）。
 - CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188)：8/8 Jobs success；Python 609 项、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型、Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` 精简 Release APK 与 Artifact upload 全部通过。Artifact ID `15447868131`，815,456 bytes，SHA-256 `cfb6ab597de766ec736c32937fbb670e0247c0d4e0689fd273b5ffad4045fb20`。
 - 证据等级 L2；loopback/Robolectric/CI 不替代物理 LAN、Wi-Fi、热点、VPN、OEM 或真机资源验证。真机验收继续暂停。
+
+
+## 2026-12-01：R-06 有效认证分片接收的 Destroy / Store / ACK 交错
+
+- 提交 922fbe673778cd2b1ed833a92db6be5075c9a4f1 新增真实 Secondary receive loop 分片生命周期测试；首轮 CI 发现测试夹具使用随机 UDP 源端口，不符合生产分片入口仅接受 8888/8887/8889/8890 的校验。该失败属于测试夹具问题，不是生产缺陷。
+- 提交 7ea9af0f417189e61e21360f75264c5f261c9593 将测试发送 Socket 固定到允许的 8887 端口；未改生产代码、协议或运行策略。
+- destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck：通过真实生产 Secondary Listener 与 loopback UDP 发送多片有效认证 chat.fragment；逐片收到 chat.fragment.ack。最后一片到达后，生产 LanChatFragmentReceiveCoordinator 完成分片缓存/组装，并在 Inbox commit seam 暂停；执行 Service Destroy 后释放屏障，真实 LanChatStore.storeIncoming() 成功。
+- 测试确认 Store 引用在已接受的 IO 任务完成前保持，IO Executor terminated 后才清空；fragment ACK 已在分片缓存持久化后发送，但 Service Epoch/Path Lease 撤销后没有发送最终 chat.ack。
+- 最终 CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Android 单测、Debug/精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型与 Artifact upload 全部通过。Artifact ID 15449692479，815,544 bytes，SHA-256 faf7a9136bbb09e2bb18308ce4c3b8ea568f6fa9c65fe8080aaa55dd310121f8。
+- 源码审计：fragment receive 在 lanChatIoExecutor；入站 fragment ACK 与普通 final ACK 在 lanChatAckExecutor；ACK 位图提交后通过 lanChatFragmentSendExecutor 安排窗口推进；Peer HELLO/ACK 分别走 Peer/Control Executor。各 Executor 在 Destroy 时 shutdown，Store 等所有相关 Executor terminated 后才关闭。窗口推进再次检查 Service/Ingress 状态，拒绝或失效时保留持久化位图供后续恢复。
+- 当前未发现生产 Store use-after-close、Destroy 后最终 ACK 越权或已关闭 Executor 的未捕获二次提交缺陷。未直接覆盖所有 ACK/Peer Executor 组合级联竞态，R-06 保持 OPEN；真机/OEM 验证继续暂停。

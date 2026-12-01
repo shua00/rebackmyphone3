@@ -560,3 +560,15 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - 结果：未复现 Store use-after-close、late task 未捕获拒绝或 Destroy 后误发成功 ACK；不登记生产缺陷。Secondary Worker 仍可能在处理屏障释放前短暂晚于 Destroy 返回，尚无证据证明这会导致泄漏或污染替代 Instance。
 - CI Run [46566357188](https://github.com/shua00/rebackmyphone3/actions/runs/46566357188) 8/8 Jobs success；Android 单测、Debug/精简 Release APK、Python 609 项、Windows Socket、双平台模拟器、Rescue2 参考模型通过；Artifact ID `15447868131`，815,456 bytes，SHA-256 `cfb6ab597de766ec736c32937fbb670e0247c0d4e0689fd273b5ffad4045fb20`。
 - 证据等级 L2（Robolectric Service lifecycle + 真实生产 Secondary receive loop + loopback UDP + authenticated protocol frame + Executor/SQLite 屏障）；不代表物理 LAN/Wi-Fi/热点/OEM 设备验收。R-06 保持 OPEN。
+
+
+### R-06：有效认证分片 Destroy / Store / ACK 交错补证（2026-12-01）
+
+- 新增测试 TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck：真实 Secondary Listener 接收多片有效认证 chat.fragment；分片缓存完成后发送 chat.fragment.ack，最后一片进入 Inbox commit 前由测试屏障暂停。
+- Service Destroy 后释放已接受的 lanChatIoExecutor 任务，真实 LanChatStore.storeIncoming() 成功；Store 引用直到 IO Executor terminated 后才清空；由于旧 Service Epoch/Ingress Lease 已撤销，最终 chat.ack 未发送。
+- 生产入口链：Secondary receive loop → handleSecondaryLanRealtimePacket() → 原 authenticated handler → chat.fragment → lanChatIoExecutor → LanChatFragmentReceiveCoordinator.receive() → fragment cache / assemble → persistIncomingLanChat() → LanChatStore.storeIncoming() → 当前 ingress 有效时才允许 final ACK。
+- ACK 续交链：chat.fragment.ack / chat.ack 进入 lanChatAckExecutor；已验证分片 ACK 更新目标 bitmap 后才调用 scheduleLanChatFragmentWindowAdvance()，续传进入 lanChatFragmentSendExecutor。Destroy 时这些 Executor 均 shutdown；续传入口和 Worker 再检查 Service/Ingress 状态，拒绝时持久化 ACK bitmap 保留。
+- Peer 链：peer.hello 进入 lanChatPeerExecutor，peer.ack 的路由落库进入 lanChatControlExecutor；异步任务在修改 Peer 状态/发送应答前复核 ingress context。当前未发现已确认的跨 Executor Store 生命周期缺陷。
+- 首轮测试失败是测试夹具源端口不在生产白名单（随机端口）；修正为 8887 后通过，生产代码未修改。
+- CI Run [46570411051](https://github.com/shua00/rebackmyphone3/actions/runs/46570411051) 8/8 Jobs success；Artifact ID 15449692479，815,544 bytes，SHA-256 faf7a9136bbb09e2bb18308ce4c3b8ea568f6fa9c65fe8080aaa55dd310121f8。
+- 证据等级 L2（Robolectric Service lifecycle + 真实生产 Secondary receive loop + loopback UDP + authenticated multi-fragment frame + Executor/SQLite barrier）；不是物理 LAN/Wi-Fi/热点/OEM 证据。未覆盖全部 ACK/Peer Executor 组合交错，R-06 保持 OPEN。
