@@ -9222,17 +9222,24 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 pendingChatAckRouteRechecks.remove(recheckKey);
             }
-            long ackDecisionMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
-            FileLogger.log(this, "CHAT", "P2P ACK rejected message=" + messageId
-                    + " peer=" + senderId
-                    + " source=" + sourceAddress.getHostAddress() + ":" + sourcePort
-                    + " routeMatch=" + routeMatches
-                    + " persistedSendEndpointMatch=" + persistedEndpointMatch
-                    + " discoveryPending=" + discoveryAck
-                    + " queueMs=" + ackQueueMs
-                    + " totalMs=" + ackDecisionMs
-                    + " reason=unverified_endpoint");
-            return;
+            if (!discoveryAck) {
+                long ackDecisionMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
+                FileLogger.log(this, "CHAT", "P2P ACK rejected message=" + messageId
+                        + " peer=" + senderId
+                        + " source=" + sourceAddress.getHostAddress() + ":" + sourcePort
+                        + " routeMatch=" + routeMatches
+                        + " persistedSendEndpointMatch=" + persistedEndpointMatch
+                        + " discoveryPending=" + discoveryAck
+                        + " queueMs=" + ackQueueMs
+                        + " totalMs=" + ackDecisionMs
+                        + " reason=unverified_endpoint");
+                return;
+            }
+            // An authenticated ACK for this exact message is sufficient while its bounded
+            // first-discovery window remains open. This creates only a message-scoped target;
+            // it does not admit a reusable peer route or extend the discovery deadline.
+            FileLogger.logD("CHAT", "P2P ACK admitted by message discovery window message="
+                    + messageId + " peer=" + senderId + " queueMs=" + ackQueueMs);
         }
         // Re-read the current latch/expected set after any asynchronous route grace.
         java.util.concurrent.CountDownLatch latch = pendingChatAcks.get(messageId);
