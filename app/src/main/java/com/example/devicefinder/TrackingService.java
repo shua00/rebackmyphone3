@@ -433,18 +433,22 @@ public class TrackingService extends Service implements LocationListener {
     // One Service Epoch owns one dispatch gate; all path mutations use its ordered Path Gates.
     private final LanDispatchGate lanDispatchGate = new LanDispatchGate(serviceInstanceId);
     // Delivery-state coordination is per message/peer and independent of Path Generation.
-    private final LanChatTargetDispatchCoordinator lanChatTargetDispatchCoordinator =
-            new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
-                    new LanChatTargetDispatchCoordinator.TargetState() {
-                        @Override public boolean isTargetAcked(String messageId, String peerId) {
-                            LanChatStore currentStore = lanChatStore;
-                            return currentStore == null || currentStore.isTargetAcked(messageId, peerId);
-                        }
-                        @Override public boolean isTargetFragmentAcked(String messageId, String peerId, int fragmentIndex) {
-                            LanChatStore currentStore = lanChatStore;
-                            return currentStore == null || currentStore.isTargetFragmentAcked(messageId, peerId, fragmentIndex);
-                        }
-                    });
+    // The dispatcher is also the exact seam exercised by the real UDP loopback integration test.
+    private final LanChatTargetDatagramDispatcher lanChatTargetDatagramDispatcher =
+            new LanChatTargetDatagramDispatcher(
+                    new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
+                            new LanChatTargetDispatchCoordinator.TargetState() {
+                                @Override public boolean isTargetAcked(String messageId, String peerId) {
+                                    LanChatStore currentStore = lanChatStore;
+                                    return currentStore == null || currentStore.isTargetAcked(messageId, peerId);
+                                }
+                                @Override public boolean isTargetFragmentAcked(
+                                        String messageId, String peerId, int fragmentIndex) {
+                                    LanChatStore currentStore = lanChatStore;
+                                    return currentStore == null
+                                            || currentStore.isTargetFragmentAcked(messageId, peerId, fragmentIndex);
+                                }
+                            }));
     // Serialize system snapshot reads with lifecycle publication; startup and callbacks may race.
     private final Object lanPathReconcileLock = new Object();
     // 仅缓存经本机 challenge/response 验证的 LAN peer；网络变化时必须清空。
@@ -8198,7 +8202,7 @@ public class TrackingService extends Service implements LocationListener {
     private boolean runLanChatTargetAckMutation(String messageId, String peerId,
             LanChatTargetDispatchGate.Operation<Boolean> mutation) {
         try {
-            return lanChatTargetDispatchCoordinator.runExclusive(messageId, peerId, mutation);
+            return lanChatTargetDatagramDispatcher.runExclusive(messageId, peerId, mutation);
         } catch (Exception failure) {
             FileLogger.log(this, "CHAT", "P2P target ACK mutation failed message=" + messageId
                     + " peer=" + peerId + " reason=" + failure.getClass().getSimpleName());
@@ -8211,11 +8215,9 @@ public class TrackingService extends Service implements LocationListener {
             LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
         if (store == null || store != lanChatStore) return false;
-        return lanChatTargetDispatchCoordinator.dispatchIfPending(messageId, peerId,
-                fragmentIndex, completionProbe, () -> {
-                    sendLanUdpPacket(context, packet, kind);
-                    return true;
-                });
+        return lanChatTargetDatagramDispatcher.dispatchIfPending(
+                messageId, peerId, fragmentIndex, completionProbe,
+                () -> sendLanUdpPacket(context, packet, kind));
     }
 
     /**

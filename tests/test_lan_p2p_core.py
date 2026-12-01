@@ -2822,8 +2822,14 @@ class LanP2PCoreTests(unittest.TestCase):
         coordinator = (
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatTargetDispatchCoordinator.java"
         ).read_text(encoding="utf-8")
+        dispatcher = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatTargetDatagramDispatcher.java"
+        ).read_text(encoding="utf-8")
         java_tests = (
             repo_root / "app/src/test/java/com/example/devicefinder/LanChatTargetDispatchCoordinatorTest.java"
+        ).read_text(encoding="utf-8")
+        udp_integration = (
+            repo_root / "app/src/test/java/com/example/devicefinder/LanChatTargetDatagramDispatcherTest.java"
         ).read_text(encoding="utf-8")
         reservation = tracking.index(
             'store.markAttempt(messageId, peerId, attemptedEndpoint, "");'
@@ -2833,7 +2839,12 @@ class LanP2PCoreTests(unittest.TestCase):
             reservation,
         )
         self.assertLess(reservation, dispatch)
-        self.assertIn("lanChatTargetDispatchCoordinator.dispatchIfPending", tracking)
+        self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending", tracking)
+        self.assertIn("coordinator.dispatchIfPending", dispatcher)
+        self.assertIn("coordinator.runExclusive", dispatcher)
+        self.assertIn("new DatagramSocket", udp_integration)
+        self.assertIn("receiver.receive", udp_integration)
+        self.assertIn("realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer", udp_integration)
         self.assertIn("state.isTargetAcked(messageId, peerId)", coordinator)
         self.assertIn("state.isTargetFragmentAcked(messageId, peerId, fragmentIndex)", coordinator)
         self.assertIn("gate.runExclusive(messageId, peerId", coordinator)

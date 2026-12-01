@@ -1,0 +1,157 @@
+package com.example.devicefinder;
+
+import android.content.Context;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class LanChatTargetDatagramDispatcherTest {
+    private static final String DB_NAME = "lan_chat_udp_dispatch_test.db";
+    private Context context;
+    private LanChatStore store;
+
+    @Before
+    public void setUp() {
+        context = RuntimeEnvironment.getApplication();
+        context.deleteDatabase(DB_NAME);
+        store = new LanChatStore(context);
+    }
+
+    @After
+    public void tearDown() {
+        if (store != null) {
+            store.closeStore();
+            store = null;
+        }
+        context.deleteDatabase(DB_NAME);
+    }
+
+    @Test
+    public void realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        DatagramSocket receiver = new DatagramSocket(0, loopback);
+        DatagramSocket senderSocket = new DatagramSocket();
+        receiver.setSoTimeout(2500);
+        String messageId = "udp-dispatch-ack-race";
+        Map<String, InetSocketAddress> routes = new LinkedHashMap<>();
+        routes.put("android-a", new InetSocketAddress(loopback, receiver.getLocalPort()));
+        routes.put("android-b", new InetSocketAddress(loopback, receiver.getLocalPort()));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                messageId, "desktop-peer", "loopback integration body", 1234L, routes));
+
+        LanChatTargetDispatchGate gate = new LanChatTargetDispatchGate();
+        LanChatTargetDispatchCoordinator coordinator =
+                new LanChatTargetDispatchCoordinator(gate, new LanChatTargetDispatchCoordinator.TargetState() {
+                    @Override public boolean isTargetAcked(String id, String peerId) {
+                        return store.isTargetAcked(id, peerId);
+                    }
+                    @Override public boolean isTargetFragmentAcked(String id, String peerId, int index) {
+                        return store.isTargetFragmentAcked(id, peerId, index);
+                    }
+                });
+        LanChatTargetDatagramDispatcher dispatcher = new LanChatTargetDatagramDispatcher(coordinator);
+
+        CountDownLatch peerASendEntered = new CountDownLatch(1);
+        CountDownLatch releasePeerASend = new CountDownLatch(1);
+        CountDownLatch ackStarted = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            byte[] peerABytes = "peer-a-first".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket peerAPacket = new DatagramPacket(
+                    peerABytes, peerABytes.length, loopback, receiver.getLocalPort());
+            Future<Boolean> peerASend = workers.submit(() ->
+                    dispatcher.dispatchIfPending(messageId, "android-a", -1, false, () -> {
+                        peerASendEntered.countDown();
+                        assertTrue("release peer A send", releasePeerASend.await(5, TimeUnit.SECONDS));
+                        senderSocket.send(peerAPacket);
+                    }));
+            assertTrue("peer A must enter the production dispatch callback",
+                    peerASendEntered.await(5, TimeUnit.SECONDS));
+
+            Future<Boolean> peerAAck = workers.submit(() -> {
+                ackStarted.countDown();
+                return dispatcher.runExclusive(messageId, "android-a",
+                        () -> store.acknowledge(messageId, "android-a"));
+            });
+            assertTrue(ackStarted.await(5, TimeUnit.SECONDS));
+            long queueDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!gate.hasQueuedWaitersForTest(messageId, "android-a")
+                    && System.nanoTime() < queueDeadline) {
+                Thread.yield();
+            }
+            assertTrue("ACK must queue behind the in-flight peer A datagram",
+                    gate.hasQueuedWaitersForTest(messageId, "android-a"));
+
+            // A different target has an independent gate and must send while A is held.
+            byte[] peerBBytes = "peer-b-independent".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket peerBPacket = new DatagramPacket(
+                    peerBBytes, peerBBytes.length, loopback, receiver.getLocalPort());
+            assertTrue(dispatcher.dispatchIfPending(messageId, "android-b", -1, false,
+                    () -> senderSocket.send(peerBPacket)));
+
+            releasePeerASend.countDown();
+            assertTrue(peerASend.get(5, TimeUnit.SECONDS));
+            assertTrue(peerAAck.get(5, TimeUnit.SECONDS));
+
+            // The durable ACK has acquired the same target gate; no later A datagram may escape.
+            byte[] peerARetryBytes = "peer-a-must-not-send".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket peerARetry = new DatagramPacket(
+                    peerARetryBytes, peerARetryBytes.length, loopback, receiver.getLocalPort());
+            assertFalse(dispatcher.dispatchIfPending(messageId, "android-a", -1, false,
+                    () -> senderSocket.send(peerARetry)));
+
+            Set<String> received = new HashSet<>();
+            for (int i = 0; i < 2; i++) {
+                DatagramPacket packet = new DatagramPacket(new byte[128], 128);
+                receiver.receive(packet);
+                received.add(new String(packet.getData(), packet.getOffset(),
+                        packet.getLength(), StandardCharsets.UTF_8));
+            }
+            assertEquals(new HashSet<>(Arrays.asList("peer-a-first", "peer-b-independent")), received);
+
+            try {
+                DatagramPacket unexpected = new DatagramPacket(new byte[128], 128);
+                receiver.receive(unexpected);
+                throw new AssertionError("ACKed peer A must not emit another UDP datagram");
+            } catch (SocketTimeoutException expected) {
+                // Exactly two real UDP datagrams reached the loopback receiver.
+            }
+            assertTrue(store.isTargetAcked(messageId, "android-a"));
+            assertFalse(store.isTargetAcked(messageId, "android-b"));
+        } finally {
+            releasePeerASend.countDown();
+            workers.shutdownNow();
+            senderSocket.close();
+            receiver.close();
+        }
+    }
+}
