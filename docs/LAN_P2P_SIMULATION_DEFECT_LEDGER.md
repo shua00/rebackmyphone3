@@ -485,3 +485,12 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - CI 过程如实记录：Run [46543013184](https://github.com/shua00/rebackmyphone3/actions/runs/46543013184) 首轮失败；Run [46543397752](https://github.com/shua00/rebackmyphone3/actions/runs/46543397752) 修正 DB 清理名后仍失败，根因是测试夹具将临时 UDP 端口写入路由元数据，生产 Store 按协议端口白名单拒绝建立 target，fail-closed 行为正确；Run [46543929483](https://github.com/shua00/rebackmyphone3/actions/runs/46543929483) 修正路由夹具后 8/8 Jobs success。
 - 最终代码提交 `d40a7c6779921b98be6b9da0d55d3fda95353081`；Artifact `app-diagnostic-and-slim-apks`，814,591 bytes，ID `15438231484`。
 - 证据边界：当前达到 L2 真实 UDP loopback + SQLite/Robolectric + 生产目标 dispatcher；测试没有实例化真实 `TrackingService`，也没有经过真实 `LanChatDispatchContext.dispatch()` / `LanDispatchGate` / `LanPathLifecycle`，更不代表 Wi-Fi/热点/多路由或 OEM 真机验收。R-08 继续 OPEN。
+
+
+### R-08 loopback 测试增加真实 Path Lease / Path Gate 授权（2026-12-01）
+
+- 在既有 `LanChatTargetDatagramDispatcherTest.realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer` 中，真实 UDP 发送 callback 进一步经过 `LanChatDispatchContext.dispatch()` 和 `LanDispatchGate`；测试构造真实 `LanChatListenerRuntime.Lease`、`LanPathVersion`、`LanPathResourceOwner` 与 `LanPathLifecycle`，Socket 实际向 loopback receiver 发包。
+- 因此该测试现在同时覆盖：SQLite 目标状态、生产目标 dispatcher、同目标 ACK 等待/落账、跨 Peer 独立并发、真实 UDP 数据报抵达，以及实际 Path Lease / Path Gate 授权。
+- 不覆盖：真实 `TrackingService` 实例与其私有 `sendLanUdpPacket()` wrapper 的执行；也不覆盖 Android Wi-Fi/热点、物理网卡变化、丢包/乱序/Socket close 或真实多路径 OEM 行为。
+- 代码提交 `db956549ceb1921f570621eeb668e9752278c8f7`；CI Run [46544902240](https://github.com/shua00/rebackmyphone3/actions/runs/46544902240)，8/8 Jobs success；Debug 单测、Debug/精简 Release APK、变体标记及上传成功。Artifact 814,824 bytes，ID `15437912998`。
+- 证据等级仍为 L2 集成证据，但已包含真实 Path Context / Path Gate 授权；R-08 继续 OPEN，不能当作真实 LAN 或真机验收。

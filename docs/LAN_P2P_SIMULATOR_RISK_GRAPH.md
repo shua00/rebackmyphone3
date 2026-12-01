@@ -208,3 +208,11 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 测试夹具曾两轮失败：临时端口不属于生产允许的 Peer endpoint 端口，Store 因没有合法 target row 正确 fail-closed；第三轮改用协议端口 8888 作为 route metadata、临时端口作为真实 loopback 接收端后通过。不要把夹具错误记为生产故障。
 - Run [46543929483](https://github.com/shua00/rebackmyphone3/actions/runs/46543929483) 8/8 Jobs success；Artifact 814,591 bytes，ID `15438231484`。
 - 尚未覆盖真实 TrackingService 实例、`LanChatDispatchContext`、`LanDispatchGate` 与 `LanPathLifecycle` 的组合，也未覆盖真实 Wi-Fi/热点、丢包/乱序、Socket close 或 path-generation 变化。R-08 继续 OPEN。
+
+
+### R-08 增量 — Path Lease / Path Gate 已加入真实 loopback 时序（2026-12-01）
+
+- 真实 DatagramSocket loopback 发送现在经过实际 `LanChatDispatchContext.dispatch()`，由真实 `LanChatListenerRuntime.Lease`、`LanPathVersion`、`LanPathResourceOwner`、`LanPathLifecycle` 和 `LanDispatchGate` 授权。
+- 目标级 ACK gate 与 Path Gate 两层均参与同一发送时序：A 发送回调被屏障暂停时 ACK 排队；B 独立目标发送可成功；A 释放并完成首包后 ACK 落账；A 后续数据报不再抵达 loopback receiver。
+- Run [46544902240](https://github.com/shua00/rebackmyphone3/actions/runs/46544902240) 8/8 Jobs success；Artifact 814,824 bytes，ID `15437912998`。
+- 剩余缺口从“没有 Path Gate 组合证据”收窄为“尚未运行真实 TrackingService 私有 sender wrapper；尚无物理 LAN / Wi-Fi / 热点 / 路径切换 / UDP 丢包乱序和 Socket close 注入”。R-08 保持 OPEN。

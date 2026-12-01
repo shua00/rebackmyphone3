@@ -1070,3 +1070,17 @@ CI Run `46538930829` 对 HEAD `6f54a4317756d304deba61912012fd8bbcc69bb7` 8/8 Job
 5. CI Run `46543929483` 8/8 Jobs success；Android unit tests、Debug/精简 Release build、APK variant labeling/upload 成功；Artifact 814,591 bytes（ID `15438231484`）。
 
 方法经验：真实 Socket 测试必须分离“协议路由元数据”和“测试接收端口”；生产输入校验失败时先审查 fixture 是否符合协议，不要为了测试放宽生产安全约束。证据等级为 L2：真实 loopback UDP + SQLite/Robolectric + 生产目标 dispatcher，但没有启动 TrackingService，也没有执行真实 Path Gate/DispatchContext 授权；不可描述为真实 LAN 或真机证据。R-08 保持 OPEN。
+
+
+---
+
+## 36. R-08：将真实 Path Context / Path Gate 纳入 loopback 数据报测试（2026-12-01）
+
+在真实 UDP loopback + 目标 dispatcher 测试通过后，继续复用已有 `LanChatDispatchContextTest` 的装配方式，而不是新造 Path Gate 或重构 TrackingService。
+
+- 测试构造 `LanPathLifecycle`、当前 `LanPathVersion`、`LanPathResourceOwner`、`LanChatListenerRuntime`、实际 UDP sender Socket Lease、`LanChatDispatchContext` 和 `LanDispatchGate`。
+- 目标 dispatcher 的 sender callback 通过 `LanChatDispatchContext.dispatch()` 获取真实 Path Gate 授权，再调用真实 `DatagramSocket.send()`。A 的发送 callback 屏障、A ACK 排队、B 目标并发、A 后续发送抑制仍在同一测试中。
+- CI Run `46544902240` 8/8 Jobs success；Android unit tests、Debug/精简 Release 构建、APK 变体标记和上传成功；Artifact 814,824 bytes，ID `15437912998`。
+- 这比前一轮增加了真实 Path Lease/Path Gate 授权证据，但仍未调用 TrackingService 私有 `sendLanUdpPacket()` wrapper，也未启动 Service 实例。loopback 不是物理 LAN，不能覆盖真实网络切换、丢包/乱序、Socket close 或 OEM 行为。
+
+工程方法：先寻找并复用已存在的成熟测试装配（本例为 `LanChatDispatchContextTest`），再决定是否提取新 seam；一个测试组合多层现有生产对象，比为测试创建平行抽象更可靠、维护成本更低。

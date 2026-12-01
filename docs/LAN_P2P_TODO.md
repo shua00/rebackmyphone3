@@ -874,3 +874,13 @@
 - [ ] 增加真实 DatagramSocket 故障交错：丢包、乱序、Socket close、Path Generation 切换/失效；按明确风险设计用例。
 - [ ] 空目标首次发现窗口的消息级 ACK/fragment ACK 接纳边界与 flight freeze 契约继续独立审查。
 - [ ] L4/L5 多设备/热点/VPN/双路由真机验收继续暂停，等待用户明确授权。
+
+
+## 2026-12-01 R-08：真实 Path Gate / Path Context loopback 组合测试
+
+- [x] 将真实 `LanChatDispatchContext.dispatch()` 和 `LanDispatchGate` 加入 loopback 测试，构造真实 Path Lease / PathVersion / ResourceOwner / Lifecycle。
+- [x] 验证 A 目标发送与 ACK 同 gate 排队，B 不同目标独立发送，ACK 落账后 A 后续数据报无法通过目标 gate；接收端实际收到 A 首包和 B 首包。
+- [x] CI Run [46544902240](https://github.com/shua00/rebackmyphone3/actions/runs/46544902240) 8/8 Jobs success；Artifact 814,824 bytes（ID `15437912998`）。
+- [ ] 评估如何让测试调用 TrackingService 实际 `sendLanUdpPacket()` wrapper，而不引入不必要的 Service 依赖或大规模拆分。
+- [ ] 对 Path Generation 切换、ResourceOwner revoke、Socket close 与数据报 dispatch 并发增加真实 loopback 故障交错；复用现有 Lifecycle / Gate 测试能力。
+- [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。

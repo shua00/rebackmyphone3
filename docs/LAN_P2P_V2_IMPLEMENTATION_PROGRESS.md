@@ -2235,3 +2235,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run [46543929483](https://github.com/shua00/rebackmyphone3/actions/runs/46543929483)，8/8 Jobs success；Debug 单测、Debug APK、精简 Release APK、变体标记及上传成功。Artifact 814,591 bytes，ID `15438231484`。
 - 证据等级 L2：真实 loopback DatagramSocket + SQLite/Robolectric + 生产目标 dispatcher；没有实例化 TrackingService，也未走真实 `LanChatDispatchContext.dispatch()` / Path Gate / Path Lifecycle。真实网络与 L4/L5 真机证据仍缺失，R-08 保持 OPEN。
 - 下一步：评估最薄的 `LanChatDispatchContext` / Path Gate 测试装配方式，尽量复用现有 `LanChatListenerRuntime` 与 Lease 机制，只有能提供新证据时才提取测试 seam；随后再做 UDP 丢包、乱序、Socket close 和 Path Generation 失效交错。避免大规模 Service 拆分。
+
+
+## 2026-12-01：loopback 组合测试接入真实 Path Context / Path Gate
+
+- 在 `LanChatTargetDatagramDispatcherTest` 中加入真实 `LanChatDispatchContext.dispatch()` / `LanDispatchGate`：通过 `LanChatListenerRuntime.Lease`、`LanPathVersion`、`LanPathResourceOwner`、`LanPathLifecycle` 建立有效路径授权。
+- 测试的真实 DatagramSocket 数据报现在必须经过 Path Gate 授权后才能发出；同一时序继续覆盖 A 发送中 ACK 排队、B 独立目标发送、A ACK 落账后抑制后续数据报。
+- 未调用完整 TrackingService 实例或其私有 `sendLanUdpPacket()` wrapper；生产 TrackingService 仍使用相同 `LanChatTargetDatagramDispatcher`，并将 sender callback 交给原 `sendLanUdpPacket()`。
+- 代码提交：`db956549ceb1921f570621eeb668e9752278c8f7`。
+- CI Run [46544902240](https://github.com/shua00/rebackmyphone3/actions/runs/46544902240)，8/8 Jobs success；Debug 单测、Debug/精简 Release APK、APK 标记和上传成功。Artifact 814,824 bytes，ID `15437912998`。
+- 当前证据等级 L2，覆盖 SQLite + 生产目标 dispatcher + 真实 UDP loopback + Path Lease / Path Gate 授权。真实 TrackingService wrapper、物理 LAN、Wi-Fi/热点切换、UDP 丢包/乱序/Socket close 和 L4/L5 真机验收仍未完成。R-08 保持 OPEN。
