@@ -145,7 +145,7 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 5. R-04 连续失败恢复唤醒已完成 L2 修复；更广泛的事件风暴与真实设备资源基线仍待后续现场证据。
 6. R-06 已有有效认证消息 accepted-task drain、late submission rejection 与 ACK 抑制的 L2 证据；下一步只评估 fragment/多 executor 级联边界及 Worker 退出上界，不预先增加 bounded join。
 7. R-07、R-09 等待明确授权的真实环境验证；真机验收当前暂停。
-8. R-08 聚焦多目标收件人、ACK/dispatch 隔离与空目标首次发现窗口语义；目标级 Store/dispatch 已有 L2 证据，仍需澄清严格收件人冻结契约并等待多 Android 真机验收。
+8. R-08 的固定收件人快照、空目标首次发现窗口、普通 ACK 三态准入及 ACK/dispatch 隔离已有 L2 生产入口/loopback 证据；剩余真实多 Android 群聊与物理网络行为待获准验收.
 
 ## 6. 与其他文档的关系
 

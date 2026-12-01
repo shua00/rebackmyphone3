@@ -860,7 +860,7 @@
 - [x] 增加多目标长消息交错联合测试：`perTargetCoordinatorKeepsLongMessageFragmentAcksIsolatedAcrossPeers` 使用 SQLite/Robolectric + 生产 coordinator，覆盖两个 Peer、每目标 10 片、ACK 等待当前数据报、fragment ACK 局部跳过、final ACK/completion probe 与另一 Peer 隔离；Run `46538201678` 8/8 成功。
 - [x] 增加八片 flight 内 ACK 交错/选择性重传测试：ACK fragment 2/7 后同窗口重试只发送剩余 6 片；全部 fragment ACK 后允许 completion probe，final ACK 后禁止 probe。Run `46538930829` 8/8 成功。
 - [ ] 如后续发现真实风险，再针对具体 UDP 丢包、乱序、Socket 关闭或路径代际切换时序增加模型/生产集成测试；不为测试数量而穷举无价值排列。
-- [ ] 继续明确空目标首次发现窗口语义：消息级 ACK/首轮 fragment ACK 接纳新 Peer 的边界，是否需要区分首次广播 flight 与后续 retry；先建立反例，不直接更改协议。
+- [x] 已明确空目标首次发现窗口语义：只有空收件人快照保持 discovery_pending；首次实际广播开启有界窗口；普通 chat.ack / 首轮 fragment ACK 仅可按该消息语义建立临时目标；非空固定快照不接纳新 Peer。真实 Secondary UDP 三态回归已通过。
 - [ ] 真实 Android 多设备/热点/VPN/双路由验收继续暂停，等待用户单独授权。
 
 
@@ -870,9 +870,10 @@
 - [x] 新增真实 DatagramSocket loopback + SQLite/Robolectric 集成测试，覆盖 A ACK 排队、B 独立发送、A ACK 落账后抑制后续数据报。
 - [x] 修正测试 fixture：使用生产数据库名 `lan_p2p_delivery.db`；route metadata 使用协议允许端口 8888，实际接收 socket 使用随机临时端口。
 - [x] CI Run [46543929483](https://github.com/shua00/rebackmyphone3/actions/runs/46543929483) 8/8 Jobs success；Artifact 814,591 bytes（ID `15438231484`）。
-- [ ] 为 `LanChatDispatchContext` / `LanDispatchGate` / `LanPathLifecycle` 组合提供最薄测试装配，验证同一生产路径授权逻辑；不实例化整个 TrackingService，除非确有必要。
-- [ ] 增加真实 DatagramSocket 故障交错：丢包、乱序、Socket close、Path Generation 切换/失效；按明确风险设计用例。
-- [ ] 空目标首次发现窗口的消息级 ACK/fragment ACK 接纳边界与 flight freeze 契约继续独立审查。
+- [x] 为 `LanChatDispatchContext` / `LanDispatchGate` / `LanPathLifecycle` 组合提供最薄测试装配，验证同一生产路径授权逻辑；复用生产 Path Sender，不实例化整个 TrackingService。
+- [x] 已增加真实 DatagramSocket Socket close 与 Path Generation replacement / stale context 交错。
+- [ ] UDP 丢包、乱序注入仍未覆盖；仅在出现明确风险或模型反例时补测。
+- [x] 空目标首次发现窗口的普通消息 ACK、首轮 fragment ACK 接纳边界及固定快照 freeze 契约已完成 L2 自动化核对；真实多 Android 语义仍待获准现场验收。
 - [ ] L4/L5 多设备/热点/VPN/双路由真机验收继续暂停，等待用户明确授权。
 
 
@@ -882,7 +883,7 @@
 - [x] 验证 A 目标发送与 ACK 同 gate 排队，B 不同目标独立发送，ACK 落账后 A 后续数据报无法通过目标 gate；接收端实际收到 A 首包和 B 首包。
 - [x] CI Run [46544902240](https://github.com/shua00/rebackmyphone3/actions/runs/46544902240) 8/8 Jobs success；Artifact 814,824 bytes（ID `15437912998`）。
 - [ ] 评估如何让测试调用 TrackingService 实际 `sendLanUdpPacket()` wrapper，而不引入不必要的 Service 依赖或大规模拆分。
-- [ ] 对 Path Generation 切换、ResourceOwner revoke、Socket close 与数据报 dispatch 并发增加真实 loopback 故障交错；复用现有 Lifecycle / Gate 测试能力。
+- [x] 已对 Path Generation 切换、ResourceOwner revoke、Socket close 与数据报 dispatch 并发增加真实 loopback 故障交错；复用现有 Lifecycle / Gate 测试能力。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。
 
 
@@ -893,7 +894,8 @@
 - [x] 更新 Python 源码契约，验证 Service → Path Sender 委托及 helper 内部实际 Path Gate/Socket send；修复 A 首包 callback 使用同一 helper。
 - [x] CI Run [46546196901](https://github.com/shua00/rebackmyphone3/actions/runs/46546196901) 8/8 Jobs success；Artifact 815,114 bytes（ID `15438663045`）。
 - [ ] 评估是否值得进一步测试完整 TrackingService 私有 logging wrapper；不得为测试引入不必要 Service 重构。
-- [ ] 在共享生产 helper 上增加 Path Generation 切换、ResourceOwner revoke、Socket close 和 UDP 丢包/乱序交错。
+- [x] 已在共享生产 helper 上验证 Path Generation 切换、ResourceOwner revoke、Socket close。
+- [ ] UDP 丢包/乱序交错仍未覆盖。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。
 
 
@@ -902,7 +904,7 @@
 - [x] 在真实 UDP loopback 集成测试中，通过 Path Gate 写锁撤销 ResourceOwner 并移除原 Listener Lease。
 - [x] 对仍 pending 的 Peer B 使用同一生产目标 dispatcher + Path Sender 继续尝试发送；stale Context 必须抛出 SocketException，receiver 不得收到第三个数据报。
 - [x] CI Run [46546941058](https://github.com/shua00/rebackmyphone3/actions/runs/46546941058) 8/8 Jobs success；Artifact 815,155 bytes（ID `15439595433`）。
-- [ ] 在相同 loopback harness 中增加 Socket close 与路径代际切换的并发交错；保持真实生产 helper，不复制实现。
+- [x] 已在相同 loopback harness 中验证 Socket close 与路径代际切换的并发交错；保持真实生产 helper，不复制实现。
 - [ ] 物理 LAN / Wi-Fi / 热点 / 多路由与 L4/L5 真机验收继续暂停，等待用户明确授权。
 
 ## 2026-12-01 R-08：Socket close / Path Generation replacement loopback
