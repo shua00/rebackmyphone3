@@ -105,6 +105,13 @@
 | [RESCUE2_RDS1_REFERENCE_MODEL.md](RESCUE2_RDS1_REFERENCE_MODEL.md) | Rescue2 RDS-1 仿真试点实施与收尾记录：汇总 C01—C13 场景、Python 参考模型、JSONL fixtures、Robolectric/SQLite 适配器测试、CI 证据和未验证边界；本轮停止扩展，进入缺陷集中修复与回归总结。 |
 | [main-activity-flow.md](main-activity-flow.md) | MainActivity 首装引导流程、状态字段和防死循环机制说明，帮助理解对应 Android 页面流程。 |
 
+## 6.1 产品构想与跨轮工程知识资产
+
+| 文档 | 作用与边界 |
+|---|---|
+| [PRODUCT_IDEAS_AND_REQUIREMENTS_BACKLOG.md](PRODUCT_IDEAS_AND_REQUIREMENTS_BACKLOG.md) | 长期产品构想与需求候选池：保存零散想法、使用场景、远程任务、自动升级、网络感知、通信、多媒体、定位、设备兼容性等方向；每条记录标注状态，未核实实现情况不视为已完成，也不自动构成开发授权。 |
+| [CROSS_CONVERSATION_ENGINEERING_EXPERIENCE_ARCHIVE.md](CROSS_CONVERSATION_ENGINEERING_EXPERIENCE_ARCHIVE.md) | 跨轮对话工程经验与专业建议归档：沉淀主动工程辅助、诊断/自动化测试、版本管理、开源项目参考、厂商查找设备思路及 TR-069/1069 讨论；严格区分原对话观点、外部事实、推断和待核验事项。 |
+
 ## 7. 文档类型与使用规则
 
 - **规范/契约**：约束后续实现与验收，例如项目级架构原则、可靠投递设计、文件传输策略、仿真测试指南。
