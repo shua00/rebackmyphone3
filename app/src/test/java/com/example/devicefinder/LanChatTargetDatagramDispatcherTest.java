@@ -28,6 +28,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
@@ -201,4 +202,153 @@ public class LanChatTargetDatagramDispatcherTest {
             receiver.close();
         }
     }
+
+    @Test
+    public void socketClosedWhileTargetDispatchIsHeldFailsWithoutReportingSuccess() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        DatagramSocket receiver = new DatagramSocket(0, loopback);
+        DatagramSocket senderSocket = new DatagramSocket(0, loopback);
+        LanPathLifecycle lifecycle = new LanPathLifecycle("udp-socket-close-epoch");
+        LanNetworkPath path = testPath();
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        LanChatListenerRuntime.Lease lease = runtime.register(
+                "udp-socket-close-path", senderSocket, version, owner);
+        LanChatDispatchContext dispatchContext = LanChatDispatchContext.capture(
+                runtime, senderSocket, "udp-socket-close-path", lease.generation);
+        LanDispatchGate pathGate = new LanDispatchGate("udp-socket-close-epoch");
+        LanChatPathDatagramSender pathSender = new LanChatPathDatagramSender(pathGate, lifecycle);
+        receiver.setSoTimeout(500);
+        Map<String, InetSocketAddress> routes = new LinkedHashMap<>();
+        routes.put("android-a", new InetSocketAddress(loopback, 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "udp-socket-close-message", "desktop-peer", "socket close body", 1235L, routes));
+        LanChatTargetDispatchCoordinator coordinator =
+                new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
+                        new LanChatTargetDispatchCoordinator.TargetState() {
+                            @Override public boolean isTargetAcked(String id, String peerId) {
+                                return store.isTargetAcked(id, peerId);
+                            }
+                            @Override public boolean isTargetFragmentAcked(String id, String peerId, int index) {
+                                return store.isTargetFragmentAcked(id, peerId, index);
+                            }
+                        });
+        LanChatTargetDatagramDispatcher dispatcher = new LanChatTargetDatagramDispatcher(coordinator);
+        CountDownLatch dispatchEntered = new CountDownLatch(1);
+        CountDownLatch allowSocketSend = new CountDownLatch(1);
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            byte[] bytes = "must-not-send-after-close".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket packet = new DatagramPacket(bytes, bytes.length, loopback, receiver.getLocalPort());
+            Future<Boolean> send = worker.submit(() -> dispatcher.dispatchIfPending(
+                    "udp-socket-close-message", "android-a", -1, false, () -> {
+                        dispatchEntered.countDown();
+                        assertTrue("release after socket close",
+                                allowSocketSend.await(5, TimeUnit.SECONDS));
+                        pathSender.send(dispatchContext, packet);
+                    }));
+            assertTrue("target dispatch entered", dispatchEntered.await(5, TimeUnit.SECONDS));
+            // Close the exact leased Socket while the target gate is held but before UDP send.
+            senderSocket.close();
+            allowSocketSend.countDown();
+            try {
+                send.get(5, TimeUnit.SECONDS);
+                throw new AssertionError("closed Socket must not be reported as a successful dispatch");
+            } catch (ExecutionException expected) {
+                assertTrue("failure must be a SocketException",
+                        expected.getCause() instanceof SocketException);
+            }
+            try {
+                receiver.receive(new DatagramPacket(new byte[128], 128));
+                throw new AssertionError("closed Socket must not emit a UDP datagram");
+            } catch (SocketTimeoutException expected) {
+                // No datagram reached the receiver.
+            }
+            assertFalse(store.isTargetAcked("udp-socket-close-message", "android-a"));
+        } finally {
+            allowSocketSend.countDown();
+            worker.shutdownNow();
+            senderSocket.close();
+            receiver.close();
+        }
+    }
+
+    @Test
+    public void oldContextCannotBorrowReplacementLeaseAfterPathGenerationChanges() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        DatagramSocket receiver = new DatagramSocket(0, loopback);
+        DatagramSocket oldSocket = new DatagramSocket(0, loopback);
+        DatagramSocket replacementSocket = new DatagramSocket(0, loopback);
+        LanPathLifecycle lifecycle = new LanPathLifecycle("udp-generation-replacement-epoch");
+        LanNetworkPath path = testPath();
+        LanPathIdentity identity = path.identity();
+        LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(identity);
+        LanPathResourceOwner oldOwner = new LanPathResourceOwner(oldVersion, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        LanChatListenerRuntime.Lease oldLease = runtime.register(
+                "udp-generation-path", oldSocket, oldVersion, oldOwner);
+        LanChatDispatchContext oldContext = LanChatDispatchContext.capture(
+                runtime, oldSocket, "udp-generation-path", oldLease.generation);
+        LanDispatchGate pathGate = new LanDispatchGate("udp-generation-replacement-epoch");
+        LanChatPathDatagramSender pathSender = new LanChatPathDatagramSender(pathGate, lifecycle);
+        receiver.setSoTimeout(500);
+        try {
+            assertNotNull(oldContext);
+            assertTrue(oldContext.isCurrent());
+
+            final LanPathVersion[] replacementVersion = new LanPathVersion[1];
+            final LanChatDispatchContext[] replacementContext = new LanChatDispatchContext[1];
+            assertTrue(pathGate.withPathWrite(identity, () -> {
+                oldOwner.revoke();
+                runtime.remove(oldLease);
+                lifecycle.reconcileCompletePlan(Collections.<LanNetworkPath>emptyList());
+                replacementVersion[0] = lifecycle.reconcileCompletePlan(
+                        Collections.singletonList(path)).current.versionFor(identity);
+                LanPathResourceOwner replacementOwner =
+                        new LanPathResourceOwner(replacementVersion[0], lifecycle);
+                LanChatListenerRuntime.Lease replacementLease = runtime.register(
+                        "udp-generation-path", replacementSocket, replacementVersion[0], replacementOwner);
+                replacementContext[0] = LanChatDispatchContext.capture(runtime, replacementSocket,
+                        "udp-generation-path", replacementLease.generation);
+            }));
+            assertTrue("recreated identity must advance Path Generation",
+                    replacementVersion[0].pathGeneration > oldVersion.pathGeneration);
+            assertFalse("old context must remain stale after replacement registration", oldContext.isCurrent());
+            assertNotNull(replacementContext[0]);
+            assertTrue(replacementContext[0].isCurrent());
+
+            byte[] staleBytes = "old-context-must-not-borrow-new-lease".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket stalePacket = new DatagramPacket(
+                    staleBytes, staleBytes.length, loopback, receiver.getLocalPort());
+            try {
+                pathSender.send(oldContext, stalePacket);
+                throw new AssertionError("old Context must not dispatch through replacement Path Generation");
+            } catch (SocketException expected) {
+                // The exact captured old Lease/PathVersion is stale; replacement is not substituted.
+            }
+
+            byte[] currentBytes = "replacement-generation-valid".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket currentPacket = new DatagramPacket(
+                    currentBytes, currentBytes.length, loopback, receiver.getLocalPort());
+            pathSender.send(replacementContext[0], currentPacket);
+            DatagramPacket received = new DatagramPacket(new byte[128], 128);
+            receiver.receive(received);
+            assertEquals("replacement-generation-valid", new String(received.getData(),
+                    received.getOffset(), received.getLength(), StandardCharsets.UTF_8));
+            try {
+                receiver.receive(new DatagramPacket(new byte[128], 128));
+                throw new AssertionError("stale old Context must not emit a second datagram");
+            } catch (SocketTimeoutException expected) {
+                // Only the replacement context emitted a UDP datagram.
+            }
+        } finally {
+            oldSocket.close();
+            replacementSocket.close();
+            receiver.close();
+        }
+    }
+
 }
