@@ -17,7 +17,6 @@ import java.net.SocketTimeoutException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -63,8 +62,10 @@ public class LanChatTargetDatagramDispatcherTest {
         receiver.setSoTimeout(2500);
         String messageId = "udp-dispatch-ack-race";
         Map<String, InetSocketAddress> routes = new LinkedHashMap<>();
-        routes.put("android-a", new InetSocketAddress(loopback, receiver.getLocalPort()));
-        routes.put("android-b", new InetSocketAddress(loopback, receiver.getLocalPort()));
+        // Route metadata must use a protocol port; the real loopback receiver deliberately
+        // binds an ephemeral port so the test does not contend with the app's UDP listener.
+        routes.put("android-a", new InetSocketAddress(loopback, 8888));
+        routes.put("android-b", new InetSocketAddress(loopback, 8888));
         assertTrue(store.enqueueWithRecipientSnapshot(
                 messageId, "desktop-peer", "loopback integration body", 1234L, routes));
 
