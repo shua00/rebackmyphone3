@@ -281,3 +281,11 @@ CI 的 606 项 Python 测试包含多个独立集合，不是 606 项 LAN P2P �
 - 生产代码只增加包内 executeLanChatFragmentAdvance(Runnable) 测试边界，默认仍直接委托原 Fragment Send Executor；没有新增运行时线程/队列。没有发现生产缺陷。
 - CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success；Artifact ID 15452006126，815,178 bytes。
 - 证据等级 L2。未覆盖下一窗口实际 UDP 发送、跨 Service 重启恢复和 Peer/Control Executor 全组合交错；R-06 保持 OPEN。
+
+
+### R-06 剩余计划复核 — 自动化范围收敛（2026-12-01）
+
+- R-06-A：现有 broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable 已覆盖逐 Peer ACK bitmap 持久化及 SQLite close/reopen 恢复；生产 Listener 恢复入口安排 Outbox retry，统一发送路径重新读取 bitmap 并按 8 片窗口跳过已 ACK 分片。无需重复增加 Store 重启测试。
+- R-06-B：只读追踪 peer.hello → Peer Executor、peer.ack → Control Executor → Path Registry / Peer recovery。任务在执行前后校验原 ingress context；销毁先关闭 Service Epoch，再 shutdown Peer/Control/Send/Scheduler，调度包装层在执行时再次检查 serviceDestroyed。未发现可确认的生产缺陷。
+- 不新增 Executor 全排列测试，不添加 bounded join，不为 loopback 测试放宽 advanceLanChatFragmentWindow() 的 site-local 来源限制。
+- **R-06 自动化收尾计划已收敛；风险项仍 OPEN（外部验证残余）**：尚无单个跨 Service 真实 UDP 续传闭环；Secondary Worker 在 OEM 上的实际退出时延、物理 Wi-Fi/热点行为仍需未来真机验收。L2 不等于 L4/L5。

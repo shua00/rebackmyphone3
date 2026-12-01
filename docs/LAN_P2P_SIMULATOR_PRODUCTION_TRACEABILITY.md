@@ -160,3 +160,12 @@ Python 三节点专项当前为 57 项（T14—T16 未再扩张，Linux/Windows 
 - 测试边界 executeLanChatFragmentAdvance(Runnable) 只包装原 Executor.execute；生产默认实现没有额外调度层、线程或队列。测试没有证明重启后实际恢复发送或下一窗口 UDP 成功。
 - 最终 CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success；Android testDebugUnitTest、Debug APK、精简 Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型全部通过。Artifact ID 15452006126，815,178 bytes，SHA-256 c583e5f552b4a13744e49b79fc88f731aae914989f32094133b2401caf2149a5。
 - 当前 L2 证据证明 ACK bitmap 先持久化、后续传提交被关闭拒绝时状态保留；仍需验证 Service 重建后的位图恢复/续传，以及 Peer/Control Executor 的组合交错。R-06 保持 OPEN。
+
+
+## 16. R-06-A / R-06-B 剩余恢复与 Executor 路径复核
+
+- ACK bitmap durable recovery：LanChatStorePersistenceTest.broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable → closeStore() → 新 LanChatStore 实例打开同一数据库 → 按 Peer 读取原 bitmap。该测试已覆盖 SQLite 持久化恢复。
+- Outbox recovery path：Primary / Secondary Listener 成功绑定 → retryPendingLanChatMessages(true) → lanChatSendExecutor → transmitLocalUdpMessage() → loadTargetFragmentAckBitmap(messageId, peerId) → 选择当前 8-fragment window，跳过 bitmap 中已确认片段。生产路径已复核。
+- ACK-driven continuation path：processAuthenticatedLanChatFragmentAck() → durable bitmap commit → scheduleLanChatFragmentWindowAdvance() → Fragment Send Executor；跨 Service 重建后真实 UDP 发出仍未由单个端到端测试覆盖。advanceLanChatFragmentWindow() 拒绝 loopback / 非 site-local 来源，因此 loopback 生命周期测试不能作为该闭环证据。
+- Peer/Control path：peer.hello → lanChatPeerExecutor；peer.ack → lanChatControlExecutor → LanChatStore.upsertPeer() → LanChatPathRegistry.recordVerifiedPeer() → markPeerRouteRegistryAdmitted() → 延迟 peer recovery。关键异步阶段均重新验证接收时的 ingress context；Destroy 先关闭 Service Epoch，再关闭执行器和 Scheduler。
+- 结论：没有发现已确认的 Peer/Control 销毁后副作用或 Store 生命周期缺陷。当前是 L2 持久化与生产调用链审查证据，不代表跨 Service 真实 UDP、OEM、物理 LAN/Wi-Fi/热点验收。

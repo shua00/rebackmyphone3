@@ -953,3 +953,16 @@
 - [x] 新增 TrackingService.executeLanChatFragmentAdvance(Runnable) 包内窄提交边界；默认实现仍直接调用生产 lanChatFragmentSendExecutor.execute(task)，仅用于确定性生命周期交错测试；没有增加线程、队列或运行时资源。
 - [x] CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success；Android testDebugUnitTest、Debug APK、includeDiagnostics=false 精简 Release APK、Python 609 项、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型及 Artifact upload 全部通过；Artifact ID 15452006126，815,178 bytes，Artifact SHA-256 c583e5f552b4a13744e49b79fc88f731aae914989f32094133b2401caf2149a5。
 - [ ] R-06 仍需验证 ACK bitmap 后续窗口真实发送/重启恢复，以及 Peer/Control Executor 的组合交错；本批未发现生产数据丢失或错误完成缺陷。
+
+
+## 2026-12-01 R-06 剩余自动化计划收敛（L2）
+
+本轮对 R-06-A / R-06-B 做了只读复核，避免重复测试和为了覆盖率而重构生产服务：
+
+- [x] **R-06-A 持久化 ACK bitmap 恢复路径核对**：现有 LanChatStorePersistenceTest.broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable 已覆盖两个 Peer 的 ACK bitmap 写入、关闭 Store、重新打开同一数据库及逐 Peer 位图原样恢复；无需再增加重复的 SQLite 重启测试。
+- [x] **R-06-A 生产恢复链核对**：Primary/Secondary Listener 成功绑定后会触发 retryPendingLanChatMessages(true)；Outbox 恢复进入统一 transmitLocalUdpMessage()；生产发送路径重新读取 per-target ACK bitmap，跳过已确认分片并按原 8 片窗口选择缺失分片。
+- [x] **R-06-B Peer/Control Executor Destroy 路径只读审查**：peer.hello 在 Peer Executor 中执行前及持久化后检查 ingress context；peer.ack 在 Control Executor 中执行前、持久化后、Registry admission 后再次检查 context；Peer recovery 续交还受 serviceDestroyed、Scheduler shutdown 和 Send Executor admission 约束。未发现可确认的 Store use-after-close、销毁后路由提升或销毁后补发缺陷。
+- [x] **避免不必要的测试/生产改造**：不增加 Executor 全排列测试，不为 loopback 测试放宽 site-local 地址限制，不增加 bounded join 或常驻资源。
+- [ ] **保留的外部验证边界**：跨 Service 后续传的真实 UDP 发出尚未由单个端到端测试闭环；loopback 会被 advanceLanChatFragmentWindow() 的生产地址校验拒绝。Android OEM Worker 退出时延、真实 Wi-Fi/热点行为仍需未来获准的真机验收。
+
+收敛结论：R-06 的当前自动化代码审查与 L2 生命周期证据批次完成；不把上述结果表述为真实 LAN/OEM 验收，也不把尚未观察到的生产缺陷登记为已修复缺陷。

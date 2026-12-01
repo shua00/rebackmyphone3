@@ -2332,3 +2332,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Python 静态契约已调整为检查窄边界默认实现仍委托生产 Fragment Send Executor。中间 CI 曾发现静态契约仍假设调度方法内直接调用 Executor，以及测试中残留一处未导入的 assertEquals；均已修正，未涉及生产逻辑修复。
 - 最终 CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success；Android 单测、Debug APK、includeDiagnostics=false 精简 Release APK、Python 609 项、Windows Socket、双平台三节点模拟器、双平台 Rescue2 参考模型及 Artifact upload 全部通过。Artifact ID 15452006126，815,178 bytes，SHA-256 c583e5f552b4a13744e49b79fc88f731aae914989f32094133b2401caf2149a5。
 - 当前结论：已确认 ACK 位图在续传任务被拒绝时保留，拒绝路径释放 coalescing key；未发现生产缺陷。R-06 保持 OPEN，下一步检查持久化位图的后续窗口恢复和 Peer/Control Executor 交错。
+
+
+## 2026-12-01：R-06-A / R-06-B 剩余计划加速收敛（只读复核，无生产代码变更）
+
+- R-06-A：确认 LanChatStorePersistenceTest.broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable 已对两个 Peer 的 fragment ACK bitmap 执行 SQLite close/reopen，并验证位图恢复值保持不变；因此不重复增加同类 Store 测试。
+- 生产恢复路径追踪：Listener 成功绑定后安排 retryPendingLanChatMessages(true)；恢复任务读取持久化 Outbox 并调用统一 transmitLocalUdpMessage()；发送路径按目标重新加载 ACK bitmap，跳过已 ACK 片段，按原 8 片窗口选择性重发。
+- 真实 UDP 续传闭环仍未被单个跨 Service 测试证明。advanceLanChatFragmentWindow() 对 loopback / 非 site-local 来源有明确拒绝条件；不为测试而放宽生产安全边界。当前证据由 SQLite close/reopen 测试、生产调用链审查及既有 UDP dispatch 测试分别组成，不能合并表述为跨 Service 真实网络验收。
+- R-06-B：只读检查 peer.hello Peer Executor 与 peer.ack Control Executor。任务执行前后均复核原 ingress context；Peer route registry admission、持久化 admission 标记和 peer recovery retry 之间也有再次校验；销毁时 Service Epoch 先关闭，随后 Executor shutdown，Scheduler wrapper 会再次检查 serviceDestroyed。未发现已确认的销毁后路由提升、Store use-after-close 或销毁后补发缺陷。
+- 决策：不增加 Peer/Control Executor 全组合排列测试、不增加新生产 seam、不增加 bounded join。当前自动化剩余计划收敛完成；OEM Worker 退出时延、真实 Wi-Fi/热点及跨 Service 真实 UDP 续传仍列为外部验证边界。
+- 本轮为只读审计与文档归档，无生产代码变更；不触发 CI。R-06 风险项仍保留外部验证残余，不将 L2 证据升级为 L4/L5。

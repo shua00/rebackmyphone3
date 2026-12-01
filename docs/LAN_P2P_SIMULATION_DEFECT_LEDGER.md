@@ -577,3 +577,11 @@ Android `LanChatStorePersistenceTest` 已覆盖固定目标快照重启持久化
 - Android 单测编译又发现新测试残留一处未导入的 assertEquals；改为 assertTrue 表达式，未修改生产行为。
 - 最终 CI Run [46573259712](https://github.com/shua00/rebackmyphone3/actions/runs/46573259712) 8/8 Jobs success，Android 单测与两种 APK 构建均通过。
 - 以上均为测试契约/测试代码问题，不登记为生产缺陷。新测试确认 Executor 拒绝后 ACK bitmap 保留、coalescing key 清理。
+
+
+### R-06 剩余计划复核（2026-12-01）
+
+- 复核现有 broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable：两个 Peer 的 fragment ACK bitmap 在 Store close/reopen 后分别保持原值；该覆盖已存在，不新增重复测试。
+- 复核生产恢复链：Listener 绑定成功后触发 Outbox recovery；统一发送路径重新读取 per-target bitmap，并按 8 片窗口跳过已确认分片。真实跨 Service UDP 续传尚未由单个集成测试证明，不能登记为完整网络闭环。
+- 复核 Peer/Control Executor：peer.hello / peer.ack 工作在修改 peer 路由、Registry 或安排 recovery 前后重新验证 ingress context；Destroy 先关闭 Service Epoch，再关闭 Executor 和 Scheduler；Store 在相关 Executor drain 后关闭。
+- 未发现新的可确认生产缺陷。loopback 被生产续传入口按地址策略拒绝属于测试拓扑限制，不是生产缺陷；不得为测试而放宽地址校验。Peer/Control 全组合竞态与 OEM 线程退出时延保留为未覆盖风险。
