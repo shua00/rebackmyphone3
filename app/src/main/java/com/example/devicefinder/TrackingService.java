@@ -9547,6 +9547,7 @@ public class TrackingService extends Service implements LocationListener {
         return persistIncomingLanChat(senderId, messageId, msgContent, senderId);
     }
 
+    /** Package-private override seam for deterministic lifecycle tests; production still commits synchronously. */
     boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,
                                     String displayName) {
         if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()) return false;

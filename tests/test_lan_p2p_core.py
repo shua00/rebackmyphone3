@@ -1627,7 +1627,7 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
 
-        receive = extract_java_method(source, "private boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,")
+        receive = extract_java_method(source, "boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,")
         sqlite_commit = receive.index("store.storeIncoming(")
         self.assertIn("return stored", receive)
         self.assertNotIn("editor.commit()", receive)
@@ -2151,7 +2151,7 @@ class LanP2PCoreTests(unittest.TestCase):
             "keep the compatibility overload private",
         )
         self.assertEqual(
-            tracking.count("\\n    boolean persistIncomingLanChat("), 1,
+            tracking.count("    boolean persistIncomingLanChat("), 1,
             "keep exactly one package-private display-name persistence seam",
         )
         inbox_compat = extract_java_method(
