@@ -847,8 +847,8 @@ public class TrackingServiceLifecycleTest {
             }
             assertTrue("rejected continuation must release its active coalescing key", active.isEmpty());
             assertTrue("rejected continuation must clear its pending coalescing key", pending.isEmpty());
-            assertEquals("durable ACK bitmap remains available until Store drain completes",
-                    persistedBitmap, store.loadTargetFragmentAckBitmap(messageId, senderId));
+            assertTrue("durable ACK bitmap remains available until Store drain completes",
+                    persistedBitmap.equals(store.loadTargetFragmentAckBitmap(messageId, senderId)));
         } finally {
             allowContinuationExecute.countDown();
             if (sender != null) sender.close();
