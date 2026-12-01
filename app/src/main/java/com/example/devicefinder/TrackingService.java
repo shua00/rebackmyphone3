@@ -8288,9 +8288,9 @@ public class TrackingService extends Service implements LocationListener {
         return nonce.length() <= 8 ? nonce : nonce.substring(0, 8);
     }
 
-    private void logPeerChallengeAdmissionFailure(String challengeId, String stage, String peerId,
+    private void logPeerChallengeStageFailure(String challengeId, String stage, String peerId,
             String reason, String path, long generation) {
-        FileLogger.logD("CHAT", "P2P peer.ack admission failed challenge=" + challengeId
+        FileLogger.logD("CHAT", "P2P peer.challenge stage_failed challenge=" + challengeId
                 + " stage=" + stage + " peer=" + (peerId == null ? "" : peerId)
                 + " reason=" + reason + " path=" + (path == null ? "none" : path)
                 + " generation=" + generation);
@@ -8409,7 +8409,7 @@ public class TrackingService extends Service implements LocationListener {
                 clearPendingPeerChallenge(nonce);
             }
         }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
-            logPeerChallengeAdmissionFailure(peerChallengeTraceId(nonce),
+            logPeerChallengeStageFailure(peerChallengeTraceId(nonce),
                     "challenge_timeout_schedule", expectedPeerId, "rejected",
                     dispatchContext.pathFingerprint, dispatchContext.listenerGeneration);
             clearPendingPeerChallenge(nonce);
@@ -8641,7 +8641,7 @@ public class TrackingService extends Service implements LocationListener {
                     }
                     LanChatStore store = lanChatStore;
                     if (store == null) {
-                        logPeerChallengeAdmissionFailure(challengeTraceId, "store_unavailable",
+                        logPeerChallengeStageFailure(challengeTraceId, "store_unavailable",
                                 senderId, "null", ackIngressPath, ackIngressGeneration);
                         return true;
                     }
@@ -8656,7 +8656,7 @@ public class TrackingService extends Service implements LocationListener {
                         lanChatControlExecutor.execute(() -> {
                             // The ACK may wait in this queue while its ingress path is replaced.
                             if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
-                                logPeerChallengeAdmissionFailure(challengeTraceId, "ingress_before_store",
+                                logPeerChallengeStageFailure(challengeTraceId, "ingress_before_store",
                                         senderId, "stale_context", verifiedPathFingerprint,
                                         verifiedListenerGeneration);
                                 return;
@@ -8671,7 +8671,7 @@ public class TrackingService extends Service implements LocationListener {
                                     peerNetwork, peerAddress.getHostAddress(), port, now, now + 120_000L,
                                     verifiedPathFingerprint, verifiedListenerGeneration, serviceInstanceId);
                             if (!persisted) {
-                                logPeerChallengeAdmissionFailure(challengeTraceId, "peer_store",
+                                logPeerChallengeStageFailure(challengeTraceId, "peer_store",
                                         senderId, "write_failed", verifiedPathFingerprint,
                                         verifiedListenerGeneration);
                                 return;
@@ -8679,7 +8679,7 @@ public class TrackingService extends Service implements LocationListener {
                             // The listener may be replaced while the durable peer write runs.
                             // Do not promote global peer state or release waiters for a stale epoch.
                             if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
-                                logPeerChallengeAdmissionFailure(challengeTraceId, "ingress_after_store",
+                                logPeerChallengeStageFailure(challengeTraceId, "ingress_after_store",
                                         senderId, "stale_context", verifiedPathFingerprint,
                                         verifiedListenerGeneration);
                                 return;
@@ -8696,7 +8696,7 @@ public class TrackingService extends Service implements LocationListener {
                                             verifiedAt, verifiedAt + 120_000L,
                                             socket, verifiedListenerGeneration);
                                 } catch (RuntimeException registryFailure) {
-                                    logPeerChallengeAdmissionFailure(challengeTraceId, "registry",
+                                    logPeerChallengeStageFailure(challengeTraceId, "registry",
                                             senderId, registryFailure.getClass().getSimpleName(),
                                             verifiedPathFingerprint, verifiedListenerGeneration);
                                     return;
@@ -8705,7 +8705,7 @@ public class TrackingService extends Service implements LocationListener {
                             // The exact socket/generation was checked atomically during registry
                             // admission. Recheck before updating peer-wide compatibility hints.
                             if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
-                                logPeerChallengeAdmissionFailure(challengeTraceId, "ingress_after_registry",
+                                logPeerChallengeStageFailure(challengeTraceId, "ingress_after_registry",
                                         senderId, "stale_context", verifiedPathFingerprint,
                                         verifiedListenerGeneration);
                                 return;
@@ -8716,7 +8716,7 @@ public class TrackingService extends Service implements LocationListener {
                             if (!store.markPeerRouteRegistryAdmitted(senderId,
                                     peerAddress.getHostAddress(), port, System.currentTimeMillis(),
                                     verifiedPathFingerprint, verifiedListenerGeneration, serviceInstanceId)) {
-                                logPeerChallengeAdmissionFailure(challengeTraceId, "registry_marker",
+                                logPeerChallengeStageFailure(challengeTraceId, "registry_marker",
                                         senderId, "cas_failed", verifiedPathFingerprint,
                                         verifiedListenerGeneration);
                                 return;
@@ -8724,7 +8724,7 @@ public class TrackingService extends Service implements LocationListener {
                             // The DB CAS may itself have waited on SQLite; do not promote
                             // compatibility cache state or release waiters for a retired epoch.
                             if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
-                                logPeerChallengeAdmissionFailure(challengeTraceId, "ingress_after_marker",
+                                logPeerChallengeStageFailure(challengeTraceId, "ingress_after_marker",
                                         senderId, "stale_context", verifiedPathFingerprint,
                                         verifiedListenerGeneration);
                                 return;
@@ -8748,7 +8748,7 @@ public class TrackingService extends Service implements LocationListener {
                             scheduleLanChatTask("peer-verified-retry", () -> retryPendingLanChatMessagesForPeer(senderId), 350L);
                         });
                     } catch (java.util.concurrent.RejectedExecutionException rejected) {
-                        logPeerChallengeAdmissionFailure(challengeTraceId, "control_queue",
+                        logPeerChallengeStageFailure(challengeTraceId, "control_queue",
                                 senderId, "rejected", verifiedPathFingerprint,
                                 verifiedListenerGeneration);
                     }
