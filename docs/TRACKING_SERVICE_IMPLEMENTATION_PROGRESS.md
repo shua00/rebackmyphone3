@@ -237,3 +237,16 @@
 - TS-DB-05 是长期增长风险确认，不代表已经发生用户数据丢失。
 - TS-DB-07 的 Python Outbox 容量/TTL 候选仅在测试仓库隔离分支通过自动化 CI，独立审查待完成；生产代码未修改。Inbox 去重、Peer 身份、终态历史和 SQLite 空间策略只登记风险，不属于 DB-07。
 - 详细审计与候选策略：[TS_DB_07_RETENTION_POLICY_DESIGN.md](TS_DB_07_RETENTION_POLICY_DESIGN.md)。已纠正 Outbox 清理调用链：ChatActivity 存在用户确认的手动终态清理，不存在自动清理。
+
+
+## T0-A-01：当前 SHA 生命周期注册/销毁竞态复核（2026-12-02）
+
+- 状态：只读静态复核完成；发现两项已登记风险的当前代码证据，尚未实施修复。
+- 当前生产基线：分支 `feature/lan-p2p-v2-only`，HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。
+- 相关测试基线：`TrackingServiceLifecycleTest.java` Blob `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`。
+- TS-LC-01：NetworkCallback 成对注册、batteryMonitor 动态 Receiver 注册及多 Provider 定位监听注册，均存在与 `onDestroy()` 并发交错的窗口；其中 NetworkCallback 与 batteryMonitor 注册路径未见注册完成后的销毁复查，`startLocationUpdates()` 与 `removeUpdates(this)` 未共享注册/注销同步边界。对照：`registerLanHotspotStateReceiver()` 已实现注册后复查并在销毁竞态下立即注销。
+- TS-LC-02：`requestSingleLocationAndReport()` 创建局部 `singleListener` 和独立 60 秒 timeout Handler，均未纳入 Service 字段；`onDestroy()` 的 `removeUpdates(this)` 与 Service 主 `handler.removeCallbacksAndMessages(null)` 无法清理这组局部资源。迟到回调会尝试调用 `sendReport()`；报告 worker 入口的 `serviceDestroyed` guard 阻止销毁后继续执行实际报告工作，因此目前不推断为销毁后仍发送 HTTP。
+- 测试缺口：当前生命周期测试未覆盖 NetworkCallback、动态 Receiver、LocationListener 注册与销毁交错；E3 故障注入和 E4 真机/OEM 验证尚未执行。
+- 证据等级：E2（当前 SHA 调用链/注册与退出路径静态确认）；状态为静态竞态/清理缺口已确认，运行时复现待做。
+- 本批未修改生产 Java、测试、Manifest、构建配置或依赖；未触发代码 CI。
+- 下一步：继续 T0-A 其余项目的只读复核，重点核对 Store 关闭顺序、WifiLock 所有权、无效 LAN 路径下 Listener/Lease、日志上传与清理并发、主/次 Listener 完整链路。任何代码修复仍需单独方案和明确授权。
