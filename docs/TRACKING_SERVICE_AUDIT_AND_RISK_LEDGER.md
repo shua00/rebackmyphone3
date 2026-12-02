@@ -33,7 +33,7 @@
 | TS-LC-01 | NetworkCallback/Receiver/LocationListener 注册与 Service 销毁竞态 | 高 | E1（历史静态审计） | NEEDS_REVALIDATION | T1 |
 | TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E1 | NEEDS_REVALIDATION | T1 |
 | TS-DB-01 | LanChatStore 关闭等待未覆盖 reportExecutor 中的潜在写入 | 高 | E1；需确认真实写入调用链和关闭顺序 | NEEDS_REVALIDATION | T1 |
-| TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁 | 中 | E1；需确认引用计数、获取/释放路径 | NEEDS_REVALIDATION | T1 |
+| TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker 回归失败；W2 生命周期替身测试失败；W4 真实 executor queue 测试失败 | CONFIRMED；方案 A 已提交候选，专项验证 OPEN | T1 |
 | TS-RES-02 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
 | TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E1；历史审计定位到 stale Lease 异常路径 | NEEDS_REVALIDATION | T2 |
 | TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
@@ -96,3 +96,11 @@
 - [实施进度](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md)
 - [状态与资源所有权/生命周期契约](TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md)
 - [LAN P2P 实施总路线](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
+
+
+### TS-RES-01 专项更新（2026-12-02）
+
+- 旧生产基线上的隔离回归测试已将风险从历史静态线索提升为可复现缺陷（E3）。W1/W3 使用真实报告 worker + 本机 HTTP 阻塞端点；W9 验证 Service Destroy 与真实报告 worker 交错；W2 是受控 worker 生命周期测试；W4 使用真实 reportExecutor 队列验证 destroy 后排队任务不应执行。
+- 方案 A 已提交生产候选 `2120cefd171fde9a1e047b810c46d4a7de1d510f`，生产常规 CI Run `46810868823` 通过。该 CI 不包含专项 W1–W9 的独立证明。
+- 测试仓库隔离验证分支 `test/trackingservice-wifilock-solution-a-2120cef` 已同步候选文件，Blob SHA `64a331bb3860d9bb3133396ab9e87f6fe91f6eef` 与生产候选一致；PR #1 当前等待专项 CI 结果。
+- 状态拆分：缺陷 `CONFIRMED`；候选修复 `IMPLEMENTED`；修复验证 `OPEN / NOT VERIFIED`；真机与资源测量 `NOT RUN`。在专项回归、完整 CI 和测试质量审查通过前，不得将 TS-RES-01 标记为 `VERIFIED`。
