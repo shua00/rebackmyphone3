@@ -49,10 +49,16 @@
 - 生产候选方案 A 仅修改 TrackingService.java，生产常规 CI Run `46810868823` 8/8 Jobs success；该结果不替代 WifiLock 专项回归。
 - 测试仓库原隔离分支 `test/trackingservice-wifilock-94f7dcda` 基线 `09a711e229fd048b061f993f5e2eb769171acae7` 保留旧代码和历史失败证据：W1/W2/W3/W4/W9 失败，W5/W6/W7/W8 通过。旧分支专项测试总结果为 484 tests completed, 5 failed。
 - 已新建验证分支 `test/trackingservice-wifilock-solution-a-2120cef`，同步生产候选 TrackingService.java；验证分支文件 Blob 与生产候选均为 `64a331bb3860d9bb3133396ab9e87f6fe91f6eef`。
-- 验证分支同步提交：`a2928c53160154620adad367555e0aceed758cac`；随后补齐 CI push branch filter，配置提交 `6afca5027d927c720a68b1008280285e6b29bfe9`。
-- 隔离验证 PR：[#1](https://github.com/shua00/rebackmyphone3test/pull/1)，Draft，目标为旧隔离分支。当前可用工作流查询接口尚未返回该 push run 的可确认记录；CI 是否启动/完成及 W1–W9 结果仍为 `OPEN`，不得推断通过。
-- 当前结论：方案 A 是已提交生产分支且常规 CI 通过的候选修复，但专项 W1–W9 和验证质量审查尚未通过；不得标记为 `VERIFIED`，不得继续追加生产代码修改或同步其他代码。
-- 当前尚无本批真机验证或资源前后测量结果。
+- 验证分支同步提交：`a2928c53160154620adad367555e0aceed758cac`；CI push branch filter 配置提交：`6afca5027d927c720a68b1008280285e6b29bfe9`。
+- 初次候选 CI Run `46812999967`：attempt 1 因 4 项非 WifiLock 测试失败；W1–W9 的原失败项未再出现。attempt 2 完整通过。4 项失败包括 DiagnosticExecutor 全局 worker slot 的测试间清理竞态，以及 Service destroy 后立即读取异步关闭 Store 的 ACK bitmap 测试时序。
+- 为消除测试自身的竞态（不改变生产逻辑、不删除或放宽断言），隔离分支新增两项测试修正：`5778267986b67f5d1354c73843dd725a24f8cc7b` 等待前一 Probe worker 释放 slot；`65289303b84f140b039f1e53698c20e76eac4da3` 等待 Store drain/关闭后重新打开数据库验证 ACK bitmap 持久性。
+- 测试修正后，Run `46817690330`（中间提交）和最终 Run `46817694652`（最终 HEAD `65289303b84f140b039f1e53698c20e76eac4da3`）均为 `completed / success`，最终 Run 8/8 Jobs success；`:app:testDebugUnitTest`、Debug/Release APK、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 模型均通过。
+- 最终隔离分支 `TrackingService.java` Blob SHA 仍为 `64a331bb3860d9bb3133396ab9e87f6fe91f6eef`，与生产候选完全一致。生产候选文件未被本轮测试修正触碰。
+- 隔离验证 PR：[#1](https://github.com/shua00/rebackmyphone3test/pull/1)，仍为 Draft/Open/未合并；它用于保留隔离验证证据，不应合并到测试旧基线或误当作生产 PR。
+- 当前结论：TS-RES-01 的 W1–W9 自动化专项回归及最终完整 CI 已通过，可标记为 `VERIFIED (automated)`。首次失败记录保留；测试同步竞态已修正。真机/现场验证、Android OEM 行为验证及资源前后测量仍为 `NOT RUN`，不能宣称端到端验收完成。
+- 测试辅助线程清理仍有一项待审查：`stopStartupWorker()` 和 `LocalHttpEndpoint.close()` 目前 join 后未断言线程确已终止；本批未扩大范围修改这两处。
+- 相邻风险 TS-RES-02（报告 worker 与 Service destroy 共享 WakeLock 的提前释放）是原始基线已有问题，不属于方案 A 改动；单独登记，后续独立验证，不混入 TS-RES-01。
+- 本轮未修改生产 Java、依赖、Manifest 或构建配置；生产候选仍冻结，不追加代码，不自动合并或同步。
 
 ## 4. 下一批工作计划
 
