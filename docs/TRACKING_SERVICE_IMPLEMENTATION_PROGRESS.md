@@ -3,8 +3,8 @@
 > 建立日期：2026-12-01  
 > 本文件是 TrackingService 专题的唯一进度接续入口。每批结束、CI 结果变化、审计基线变化或准备中断前更新。  
 > 文档语言：中文；类名、方法名、协议字段、分支名、SHA、CI Run 保留原样。  
-> 当前阶段：TS-RES-02 隔离修复自动化验证已通过；差异审查完成，等待用户决定是否同步生产  
-> 当前生产代码修改授权：TS-RES-02 尚未获准同步；当前仅允许按进度持续更新专题文档。
+> 当前阶段：TS-RES-02 已同步生产；生产 CI Run `46822790859` 进行中，等待 Android build 最终结果  
+> 当前生产代码修改授权：用户已明确批准 TS-RES-02 单文件同步；该项同步已完成。其他生产代码修改仍需单独授权。
 
 ---
 
@@ -14,12 +14,12 @@
 |---|---|
 | 仓库 | `shua00/rebackmyphone3` |
 | 分支 | `feature/lan-p2p-v2-only` |
-| 建档时 HEAD | `a5b4e36be4a02fe3b1bd460252f423ba82a34566` |
+| 当前 HEAD（TS-RES-02 同步提交） | `8c181a0a10aecd97afc2b8559652a70a9b85bee9` |
 | HEAD 提交说明 | `Record R-03 full CI success` |
 | TrackingService 路径 | `app/src/main/java/com/example/devicefinder/TrackingService.java` |
-| TrackingService Blob SHA | `3cd9def09d8f63c1e46cc0df13dba9814e1c67ea` |
+| 当前 TrackingService Blob SHA | `8be30a62c67033284ff141fd04ce508866f11101` |
 | 文件行数 | 11,161（按换行分割计数） |
-| 生产代码修改 | 0 |
+| 生产代码修改 | 1 个文件、1 处 WakeLock 生命周期变更（TS-RES-02） |
 | 测试代码修改 | 0 |
 | 构建/依赖修改 | 0 |
 
@@ -79,6 +79,19 @@
 - 核对当前 `TrackingService` 中该 WakeLock 仅服务于报告 worker 路径，没有发现其他独立业务 owner，因此本修复未引入新的锁/计数器/调度器。
 - 同批修正 `DiagnosticExecutorTest` 的测试清理竞态：等待 worker 退出 latch 后，再对真实 worker thread 执行有界 join 并断言线程终止，确保执行器 wrapper 完成 slot 释放后才结束测试。未删除、跳过或放宽原有断言。
 - 测试分支 workflow push filter 仅用于触发该隔离分支 CI；没有把 TS-RES-02 修复同步到生产仓库。
+
+### TS-RES-02 生产单文件同步（2026-12-02）
+
+- 用户授权：明确同意将 TS-RES-02 单文件修复同步至生产分支。
+- 生产分支：`shua00/rebackmyphone3:feature/lan-p2p-v2-only`。
+- 同步前生产 TrackingService Blob：`64a331bb3860d9bb3133396ab9e87f6fe91f6eef`，与隔离 TS-RES-01 crosscheck 基线完全一致。
+- 来源候选：测试仓库分支 `test/trackingservice-wakelock-ts-res02-fix`，HEAD `5fc356ccdd54198c8878506b04f91d3dd9a95f96`；候选 TrackingService Blob：`8be30a62c67033284ff141fd04ce508866f11101`。
+- 生产同步提交：`8c181a0a10aecd97afc2b8559652a70a9b85bee9`；同步后生产 Blob 回读为 `8be30a62c67033284ff141fd04ce508866f11101`，与隔离候选完全一致。
+- Commit diff 核验：仅修改 `app/src/main/java/com/example/devicefinder/TrackingService.java`；仅删除 `onDestroy()` 中对报告 worker WakeLock 的释放，并添加说明注释；报告 worker acquire 与 finally release 不变。没有合并测试分支，没有带入测试文件、workflow 或依赖变更。
+- 生产 CI Run：`46822790859`（[GitHub Actions](https://github.com/shua00/rebackmyphone3/actions/runs/46822790859)），head SHA 与生产同步提交一致。
+- 当前进度：7/7 非 Android Jobs 已通过；Android `build` Job ID `143260558578` 正在运行 `Build APK`。生产 CI 尚未完成，不能标记生产验证通过。
+- 下一步：继续跟踪该 Run，检查 Android `:app:testDebugUnitTest`、Debug/Release APK 构建、lint 与 artifact 上传；若失败，先按日志定位，不扩大修复范围。CI 完成后再更新本记录和风险台账。
+- 真机/OEM 验收仍未进行；生产 CI 通过不等于现场验收通过。
 
 ### TS-RES-02 候选差异审查补充（2026-12-02）
 
