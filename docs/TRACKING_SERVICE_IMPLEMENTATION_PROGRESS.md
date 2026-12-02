@@ -293,3 +293,19 @@
   - 全部结论为 E2 静态调用链证据；T0-A 尚未执行 E3 专项故障注入或 E4 真机/OEM 验证。
 - 本批只读审计没有修改生产 Java、测试、协议、数据库 Schema、Manifest、构建配置或依赖；没有代码 CI 运行。
 - 下一步需在测试仓库隔离分支为确认风险建立确定性专项测试，先覆盖生命周期注册/销毁竞态，再按授权范围实施最小修复；随后分别验证 Listener 无意义 8 秒重排、日志快照/清理原子性、Secondary 首轮准入与 Primary 失效降级。独立审查和生产同步仍需分别完成/授权。
+
+
+## T0-B-01：TS-LC-01 / TS-LC-02 注册与销毁竞态隔离修复（2026-12-02）
+
+- 状态：测试仓库隔离候选已实现，最终 CI 通过；等待独立审查。生产代码未修改。
+- 隔离仓库/分支：`shua00/rebackmyphone3test` / `test/ts-lc-01-02-registration-destroy-race`。
+- 基线：测试分支 `feature/lan-p2p-v2-only2`，commit `481dc2cf6f9ee31afacbb7760adaeca91b30b939`。
+- 最终候选：commit `707d790b9accf0b584260e83193e8cd4055d11c4`。
+- TS-LC-01：新增实例级 registrationLock；Battery Receiver、NetworkCallback 成对注册、常规定位监听和单次定位监听均在锁内注册；onDestroy 在同一锁内发布 serviceDestroyed，后续注册入口拒绝执行，并在锁内注销 Receiver/NetworkCallback、撤销字段引用。Battery Receiver 增加重复注册保护。
+- TS-LC-02：单次定位 Listener、timeout Handler/Runnable 改为 Service 字段所有权；成功、超时、重复请求和销毁路径统一清理；服务销毁后不再由单次定位回调触发报告。
+- 测试：确定性注册临界区/销毁互斥测试；单次定位与系统回调引用清理；销毁后注册入口拒绝；既有生命周期回归。
+- 最终 CI： [Run 46878452390](https://github.com/shua00/rebackmyphone3test/actions/runs/46878452390)，Python、Android 单元测试、Debug APK、Slim Release APK 全通过。Artifact `app-diagnostic-and-slim-apks` 631,232 bytes，ID `15601671934`。
+- 证据边界：自动化验证覆盖锁串行化和资源引用清理；尚未进行 Android Framework 注册 API 故障注入、真机或 OEM 验证。
+- 独立审查尚未完成；无第二个审查账号时保持隔离候选，不合并、不生产同步。生产同步另需明确授权。
+- 下一步：等待独立审查；之后按审查意见在隔离分支修复/复测。独立审查通过并取得生产同步授权后，才同步生产并跑生产 CI/真机验收。
+- 后续专题仍分开处理：TS-LISTENER-01（8 秒无效重排）、TS-DATA-02（日志上传/清理竞态）、TS-NET-02（Secondary 首轮准入与 Primary 失效降级），不得混入本批。
