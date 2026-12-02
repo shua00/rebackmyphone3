@@ -48,7 +48,7 @@
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
 | TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
 | TS-DATA-01 | 历史记录按换行裁剪可能破坏多行长消息边界 | 中 | E1 | NEEDS_REVALIDATION | T3 |
-| TS-DATA-02 | 上传日志后删除原文件可能误删上传期间新增内容 | 高 | E1；需复核并发写入与删除实现 | NEEDS_REVALIDATION | T3 |
+| TS-DATA-02 | 上传日志后按旧路径清理可能删除上传期间新增/轮转后的活动日志 | 高 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101` 的 `uploadLog()` 先捕获 File 路径列表，上传期间不与 FileLogger 写入/轮转同步；HTTP 200 后按旧 File 路径 `delete()`。FileLogger Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb` 由独立单线程 fileExecutor 追加写入，且可将 `device_log.txt` rename 为归档文件后创建新活动文件；旧 File 对象仍指向同一路径，清理可删除新活动日志 | CONFIRMED（静态竞态；E3 并发复现待做） | T3 |
 | TS-DATA-03 | SharedPreferences 读改写并发可能覆盖消息历史 | 中 | E1 | NEEDS_REVALIDATION | T3 |
 | TS-EXEC-01 | maintenanceExecutor 中慢速配对任务可能阻塞路径维护 | 中 | E1；需测量任务时长、队列和拒绝策略 | NEEDS_REVALIDATION | T3 |
 | TS-EXEC-02 | reportExecutor 线程数/裸线程/HTTP 超时和并发边界需量化 | 中 | E1；线程池总数不能直接等同运行时线程数 | NEEDS_REVALIDATION | T3 |
@@ -197,3 +197,13 @@
 - 新确认的相邻风险 TS-LISTENER-01：`triggerRescueListener()` 在 `isListeningForRescue=true` 时安排 8 秒任务；任务执行后清除标志并再次调用 `triggerRescueListener()`，若 Listener 仍运行便再次安排。此链不检查线程/Socket 健康，也不做恢复动作；网络变化、报告失败或 6 小时心跳等任一触发源在 Listener 正常运行时即可启动持续 8 秒重排，直到 Listener 停止或 Service 销毁。该任务是单个有界调度任务反复重排，不是无限累积队列；但会造成不必要的周期唤醒，并可能与 Listener 自身指数退避重复。
 - 当前主 Listener 真实失败退避为 5 秒起、乘数 3、上限 300 秒；失败线程 finally 会撤销自身 Lease、关闭 Socket、移除 Instance 后再安排重试。Secondary Listener 同样以 PathVersion/Owner 约束并在 Socket 关闭后移除 Instance。
 - 本批只读复核未修改 Java、测试、Manifest、构建脚本或依赖；尚未对上述新发现实施修复，也未运行专项 CI/真机测试。
+
+
+### TS-DATA-02 当前 SHA 复核（2026-12-02）
+
+- 基线：生产 HEAD `44169209e447f72f27454873c5fab6810e4b7841`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；`FileLogger.java` Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb`。
+- `uploadLog()` 在独立裸线程中枚举 `device_log.txt` 与 `device_log_*.txt`，按 `File` 路径逐个读取并压缩；读取过程没有与 FileLogger 的 `fileExecutor` 建立屏障，也没有锁住活动文件/轮转。HTTP 200 且 `clearAfter=true` 时，按枚举时保存的 File 对象逐个 `delete()`。
+- `FileLogger.log()` 将写入任务提交给独立单线程 `fileExecutor`；`writeToFile()` 可能因跨日或超过 5 MiB 将 `device_log.txt` rename 为唯一归档名，再创建新的 `device_log.txt` 并继续写入。上传线程持有的旧 File 对象只保存路径名，不是稳定文件身份；上传期间发生轮转后，按旧路径删除会命中新建的活动日志。即使未轮转，上传开始后追加到活动文件的新日志也可能在成功后被一并删除。
+- 因此确认的是：`clearAfter=true` 的上传快照与清理边界不原子，可能丢失上传期间新增日志；不代表每次上传都会发生。HTTP 非 200 时不会执行该删除分支。
+- 尚未做 E3 并发故障注入，也未做真机文件系统行为验证。建议后续最小候选采用 FileLogger 单线程执行器上的“封存活动日志/建立不可变上传快照”边界，上传成功后只删除本次快照文件；不得按活动日志路径清理，也不得在本专题中顺带改日志格式或轮转策略。该方案仅为候选，尚未获代码实施授权。
+- 本次只读审计未修改 Java、测试或文件日志实现。
