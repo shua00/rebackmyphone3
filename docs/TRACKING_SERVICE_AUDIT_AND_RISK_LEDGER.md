@@ -230,3 +230,14 @@
 - 最终隔离 CI Run `46878452390` 全部成功：Python 校验、Android `testDebugUnitTest`、Debug APK、Slim Release APK 均通过；Artifact `app-diagnostic-and-slim-apks` 631,232 bytes，ID `15601671934`。
 - 证据边界：已验证 Java 锁串行化和 Service 资源清理；没有模拟 Android Framework 内部注册 API 故障，也没有真机/OEM 定位与网络回调验证。不能将隔离 CI 通过等同于生产修复完成。
 - 状态：隔离候选 CI 通过，等待独立审查。无第二个独立审查账号时保留隔离候选，不合并、不同步生产。生产同步必须另行明确授权。
+
+
+### TS-LC-01 / TS-LC-02 基线一致性校正与复验（2026-12-02）
+
+- 发现此前隔离候选 PR #3 的基线选择错误：其基于测试仓库 `feature/lan-p2p-v2-only2`（`TrackingService.java` Blob `9e2432c252b46f05c48c83aaa8319fd0174125e3`），与生产 Blob `8be30a62c67033284ff141fd04ce508866f11101` 不一致；尤其 `onDestroy()` 与 `triggerRescueListener()` 存在差异。PR #3 已关闭且未合并，其 CI 不作为生产等价候选证据。
+- 已重新建立隔离分支 `test/ts-lc-01-02-registration-destroy-race-prod-baseline`，基于测试仓库 `test/ts-db-07-python-outbox-bounds` commit `85b9472b8f121d8dd5d18b2df485c1998cf35add`；该分支基线 `TrackingService.java` Blob 与生产完全一致（`8be30a62c67033284ff141fd04ce508866f11101`）。
+- 新候选保留生产原有 `lanDispatchGate.closeService()` teardown publication：在关闭 Service dispatch gate 的 publication 内取得 `registrationLock`、发布 `serviceDestroyed` 并清理单次定位资源，再继续撤销 LAN Path Resource Owners；后续在同一锁内注销 Battery Receiver/NetworkCallback。
+- 新候选验证代码 commit：`d311be6745e7e2a7d4c260def6e462568caa6010`。CI Run `46881280116` 8/8 Jobs 全通过：Python、Windows/Linux 三节点模拟器、Windows Socket Binding、Windows/Linux Rescue2 reference model、Android 单元测试、Debug APK、Slim Release APK、Artifact 上传。
+- Artifact `app-diagnostic-and-slim-apks`：818,969 bytes，ID `15601129439`。
+- 新 Draft PR #4：<https://github.com/shua00/rebackmyphone3test/pull/4>；仍等待独立审查。无第二个审查账号时保留 Draft，不合并。
+- 生产 Java/测试代码仍未修改；生产同步仍需独立明确授权。真机/OEM Framework 回调故障注入尚未完成。
