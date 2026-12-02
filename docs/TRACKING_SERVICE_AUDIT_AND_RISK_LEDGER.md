@@ -30,8 +30,8 @@
 
 | ID | 风险主题 | 初始风险 | 当前证据 | 状态 | 建议处理顺序 |
 |---|---|---|---|---|---|
-| TS-LC-01 | NetworkCallback/Receiver/LocationListener 注册与 Service 销毁竞态 | 高 | E1（历史静态审计） | NEEDS_REVALIDATION | T1 |
-| TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E1 | NEEDS_REVALIDATION | T1 |
+| TS-LC-01 | NetworkCallback/Receiver/LocationListener 注册与 Service 销毁竞态 | 高 | E2：当前生产 HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。NetworkCallback 成对注册和 batteryMonitor 注册均缺少注册完成后的销毁复查；startLocationUpdates 多 Provider 注册与 onDestroy removeUpdates(this) 可交错。热点 Receiver 已有注册后复查/注销保护，说明此类竞态可被显式闭合。 | CONFIRMED（静态竞态；E3/E4 复现待做） | T1 |
+| TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E2：`requestSingleLocationAndReport()` 创建局部 singleListener 与独立 timeoutHandler，最长 60 秒超时任务未保存在 Service 字段；onDestroy 仅 `removeUpdates(this)`，不会移除该 listener 或该 timeoutHandler 的 callback。迟到回调可调用 sendReport；其 worker 入口的 `serviceDestroyed` guard 会阻止销毁后实际执行报告网络工作，但提交/拒绝日志路径仍可能被触发。 | CONFIRMED（静态清理缺口；运行时影响待验证） | T1 |
 | TS-DB-01 | Store 关闭等待是否遗漏 reportExecutor 数据库写入 | 低（仅保留动态边界核验） | E2：检查 sendReport()/flushPendingReports() 及 TrackingService 内 Store 直接引用，未发现 reportExecutor 报告路径访问 LanChatStore | NO CONFIRMED DEFECT (static audit)；DB-LC-01 监听线程退出/Store 关闭边界仍待动态验证 | T1/T3 |
 | TS-DB-02 | Service 销毁与延迟任务重新入队/执行器关闭竞态 | 低（动态边界待验证） | E2：核对销毁顺序、Scheduler/执行器关闭、各类任务拒绝处理及 Fragment ACK 提交拒绝后的状态清理 | NO CONFIRMED DEFECT (static audit)；Handler postDelayed 检查与提交之间窗口待动态验证 | T1 |
 | TS-DB-03 | Store 引用发布/清空、旧新 Service helper 交叠及 Listener 退出边界 | 中（边界待验证） | E2：lanChatStore 为 volatile；LAN DB 执行器/Scheduler drain 后清空引用并 close；reportExecutor 无直接 Store 引用 | NO CONFIRMED DEFECT (static audit)；DB-LC-01 listener thread join 超时后是否仍处于同步 DB 操作待动态验证 | T1 |
@@ -176,3 +176,13 @@
 - 稳定性复跑：同一 Run attempt 2 的 Android build Job `143271654336` success；`:app:testDebugUnitTest`、Debug APK、Release APK 再次成功；artifact ID `15578425041`。Run attempt 2 最终 `completed / success`。
 - 生产分支当前 HEAD `533beaa5d2f1d38b77328b887070f42c5f244441`；生产测试文件 Blob 仍为 `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`，生产 TrackingService Blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`。测试修正未同步生产，也未改生产 Java。
 - 结论：TS-TEST-01 作为测试生命周期使用错误已在隔离测试仓库修复并通过完整 CI 与 Android build 复跑，标记 `VERIFIED (isolated test-only)`。这不代表生产测试文件已经更新；如需同步测试修正，仍需单独授权。未发现 TS-RES-02 生产修复引入该问题的证据。
+
+
+### TS-LC-01 / TS-LC-02 当前 SHA 复核（2026-12-02）
+
+- 复核基线：生产分支 `feature/lan-p2p-v2-only`，HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；`TrackingServiceLifecycleTest.java` Blob `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`。
+- TS-LC-01：`registerNetworkCallback()` 在注册 default 与 Wi-Fi 两个 NetworkCallback 后没有 `serviceDestroyed` 复查；`registerBatteryMonitor()` 注册动态 Receiver 后没有销毁复查。`startLocationUpdates()` 在启动线程上连续请求多个 Provider，`onDestroy()` 的 `removeUpdates(this)` 与这些请求没有共同同步/注册后补偿。相邻的 `registerLanHotspotStateReceiver()` 已采用“注册→发布字段→检查销毁状态→必要时立即 unregister”的防竞态模式。
+- TS-LC-02：`requestSingleLocationAndReport()` 的 listener 与 60 秒 timeout Handler 均为局部对象；`onDestroy()` 清理 Service 字段 `handler`、`locationManager.removeUpdates(this)`，不能代替清理该独立 Handler 上的回调，也无法按 listener 身份注销 singleListener。listener 的位置回调和 timeout runnable 均未先检查 `serviceDestroyed`。
+- 影响边界：迟到的单次定位回调会调用 `sendReport()`；报告 worker 入口已有 `serviceDestroyed` 检查，故静态代码未证明它会在销毁后继续发起 HTTP 请求。当前确认的是系统监听/超时回调的生命周期清理缺口及销毁后的多余提交路径，不扩大为数据损坏或实际网络发送结论。
+- 测试覆盖：当前 `TrackingServiceLifecycleTest.java` 中未检索到 NetworkCallback、动态 Receiver、LocationListener、`requestLocationUpdates` 或 `removeUpdates` 的注册/注销专项测试；E3 故障注入尚未执行，E4 真机/OEM 验证未执行。
+- 本次只读审计未修改 Java、测试、Manifest、构建脚本或依赖；本台账更新仅记录证据，不代表代码修复获批。
