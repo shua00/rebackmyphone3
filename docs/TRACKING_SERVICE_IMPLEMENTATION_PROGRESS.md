@@ -3,8 +3,8 @@
 > 建立日期：2026-12-01  
 > 本文件是 TrackingService 专题的唯一进度接续入口。每批结束、CI 结果变化、审计基线变化或准备中断前更新。  
 > 文档语言：中文；类名、方法名、协议字段、分支名、SHA、CI Run 保留原样。  
-> 当前阶段：T0 基线与文档治理  
-> 当前生产代码修改授权：无；仅已批准建立专题文档体系。
+> 当前阶段：TS-RES-02 隔离修复自动化验证已通过；差异审查完成，等待用户决定是否同步生产  
+> 当前生产代码修改授权：TS-RES-02 尚未获准同步；当前仅允许按进度持续更新专题文档。
 
 ---
 
@@ -79,6 +79,16 @@
 - 核对当前 `TrackingService` 中该 WakeLock 仅服务于报告 worker 路径，没有发现其他独立业务 owner，因此本修复未引入新的锁/计数器/调度器。
 - 同批修正 `DiagnosticExecutorTest` 的测试清理竞态：等待 worker 退出 latch 后，再对真实 worker thread 执行有界 join 并断言线程终止，确保执行器 wrapper 完成 slot 释放后才结束测试。未删除、跳过或放宽原有断言。
 - 测试分支 workflow push filter 仅用于触发该隔离分支 CI；没有把 TS-RES-02 修复同步到生产仓库。
+
+### TS-RES-02 候选差异审查补充（2026-12-02）
+
+- 对比基线：`test/trackingservice-wakelock-tsres01-crosscheck`（`64539a721a4466166c407ee331e4905cbb129e3c`）；候选：`test/trackingservice-wakelock-ts-res02-fix`（`5fc356ccdd54198c8878506b04f91d3dd9a95f96`）。Compare 显示 ahead 3 commits、behind 0。
+- 实际差异仅 3 个文件：`TrackingService.java` 删除 onDestroy 中对共享 WakeLock 的释放并加所有权注释（净改动 2 additions / 1 deletion）；`DiagnosticExecutorTest.java` 增加两个真实 worker thread 的引用、join 和线程终止断言（11 additions）；workflow 仅调整隔离分支说明并加入该分支 push filter（2 additions / 2 deletions）。
+- 全量检索候选 TrackingService 中的 WakeLock 引用：Service 字段创建、报告 worker acquire、同一 worker finally release；未发现其他业务路径 acquire/release。当前 `reportInFlight` 单任务门禁保证报告 worker 不并发争用这个非引用计数 WakeLock。
+- onDestroy 对 reportExecutor 使用 `shutdown()`，允许已接受任务队列排空；worker 入口的 `serviceDestroyed` guard 阻止销毁后才启动的排队报告任务继续执行。W11 覆盖“任务确定仍在队列中时先 destroy，再释放 executor blockers”的场景。
+- DiagnosticExecutor 测试修正的顺序正确：Probe 线程先设置 AtomicReference，再 countDown started latch；清理先释放 worker、等待 Probe finally latch，再 join 实际 worker thread 并断言线程结束，避免执行器 wrapper 尚未释放全局 slot 时下一个测试开始。
+- 差异审查结论：未发现扩大生产行为范围的额外改动；TS-RES-02 核心修复与唯一 WakeLock owner 原则一致。该审查是代码差异/静态调用点审查，不替代另一位审查者的独立复核，也不替代真机验证。
+- 当前下一步：保留生产 Java 冻结；向用户提交精确同步方案并等待明确授权。若获批，只同步经过审查的 TrackingService.java 目标变更，不合并测试仓库分支，不带入测试代码和 workflow 修改；同步后必须核对生产 Blob SHA 并重新运行生产 CI。
 
 ### 最终自动化 CI 结果
 
