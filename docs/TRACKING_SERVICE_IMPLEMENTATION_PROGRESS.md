@@ -3,7 +3,7 @@
 > 建立日期：2026-12-01  
 > 本文件是 TrackingService 专题的唯一进度接续入口。每批结束、CI 结果变化、审计基线变化或准备中断前更新。  
 > 文档语言：中文；类名、方法名、协议字段、分支名、SHA、CI Run 保留原样。  
-> 当前阶段：TS-RES-02 生产 CI 已通过、待现场/OEM 验收；TS-DB-07 已收敛为 Python Outbox 容量/TTL 候选，隔离 CI 通过、独立审查待完成  
+> 当前阶段：TS-RES-02 生产 CI 已通过、待现场/OEM 验收；TS-DB-07 隔离候选 CI 通过、独立审查待完成；T0-A 当前 SHA 只读复核进行中，已确认 TS-LC-01/02 与 TS-LISTENER-01 静态风险  
 > 当前生产代码修改授权：TS-DB-07 仅授权测试仓库隔离分支验证 Python Outbox 200 条/8 MiB/7 天 TTL 候选；生产仓库代码、Inbox/Peer 清理、自动终态清理与 SQLite 维护均未获实现授权。
 
 ---
@@ -250,3 +250,16 @@
 - 证据等级：E2（当前 SHA 调用链/注册与退出路径静态确认）；状态为静态竞态/清理缺口已确认，运行时复现待做。
 - 本批未修改生产 Java、测试、Manifest、构建配置或依赖；未触发代码 CI。
 - 下一步：继续 T0-A 其余项目的只读复核，重点核对 Store 关闭顺序、WifiLock 所有权、无效 LAN 路径下 Listener/Lease、日志上传与清理并发、主/次 Listener 完整链路。任何代码修复仍需单独方案和明确授权。
+
+
+## T0-A-02～T0-A-04：Store 关闭、锁所有权与 LAN Listener/Lease 当前 SHA 复核（2026-12-02）
+
+- 状态：完成当前 SHA 静态调用链复核；未修改生产代码。
+- 基线：生产 HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。
+- T0-A-02 Store 关闭顺序：未发现 `reportExecutor` 直接访问 `LanChatStore` 的调用点。UDP authenticated ingress 中 Peer、Control、Message、Fragment、ACK 的持久化工作交给被 Store closer 等待的专用执行器；Listener 本身主要解析并提交任务。onDestroy 有界 join Listener 后关闭/排空相关执行器，Store closer 等所有相关执行器终止后再清空引用并 close。结论：当前静态调用链未确认 DB-LC-01 缺陷；Listener join 超时、队列拒绝与 Store close 的动态交错仍待故障注入。
+- T0-A-03 WifiLock/WakeLock：当前 WifiLock 仅由单飞 report worker acquire，并在同一 worker finally 中按实际 acquire 状态 release；WakeLock 同样由 report worker acquire/finally release。onDestroy 不再提前释放这两把报告锁。未发现新增 owner 或延迟释放路径；真机/OEM 行为与资源测量待做。
+- T0-A-04 sentinel/Listener/Lease：`NO_WIFI`、`ERROR`、`UNAVAILABLE` 会关闭 LAN 发送门禁；版本化 Listener 必须拥有有效 PathVersion、有效 fingerprint、已绑定 Socket 与精确 ingress Lease。Primary/Secondary Listener 在 Path Write Gate 下发布；Runtime/Registry 通过 Lease、Socket、PathVersion、ResourceOwner 身份比较注销；不完整快照保留最后完整计划。当前静态审计未确认 stale Lease 删除新 Lease 或无效 sentinel 被当作可用路径。
+- 新确认相邻风险 TS-LISTENER-01：`triggerRescueListener()` 在 Listener 已运行时安排 8 秒任务，任务清除 scheduled 标志后再次调用同一方法；Listener 仍运行就再次安排。该任务不检查 Thread/Socket 健康，也不执行恢复操作。网络变化、报告失败或 6 小时心跳等入口在 Listener 正常运行时即可启动持续 8 秒重排，直到 Listener 停止或 Service 销毁。队列只有一个待执行任务，不是无界积压，但会造成不必要的周期唤醒并与 Listener 指数退避重复。
+- 主 Listener 真实失败退避：5 秒起、乘数 3、上限 300 秒；失败线程 finally 撤销自身 Lease、关闭 Socket、移除 Instance 后再安排重试。Secondary Listener 同样受 PathVersion/Owner 约束，先关闭 Socket 再移除 Instance。
+- 证据：E2 静态调用链确认；没有新增 E3 故障注入或 E4 真机验证。本批未改 Java、测试、Manifest、构建配置或依赖；无代码 CI 运行。
+- 下一步：继续 T0-A-05 日志上传期间文件增长与 clear/delete 原子性，再做 T0-A-06 主/次 Listener 发现、首发、Peer 接入和路径降级完整链路。TS-LISTENER-01 只提出最小修复候选，未经单独授权不修改代码。
