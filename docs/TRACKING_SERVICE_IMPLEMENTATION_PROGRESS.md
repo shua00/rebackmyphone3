@@ -309,3 +309,16 @@
 - 独立审查尚未完成；无第二个审查账号时保持隔离候选，不合并、不生产同步。生产同步另需明确授权。
 - 下一步：等待独立审查；之后按审查意见在隔离分支修复/复测。独立审查通过并取得生产同步授权后，才同步生产并跑生产 CI/真机验收。
 - 后续专题仍分开处理：TS-LISTENER-01（8 秒无效重排）、TS-DATA-02（日志上传/清理竞态）、TS-NET-02（Secondary 首轮准入与 Primary 失效降级），不得混入本批。
+
+
+### T0-B-01 基线一致性校正与生产等价复验（2026-12-02）
+
+- 纠正：首个隔离分支 `test/ts-lc-01-02-registration-destroy-race` 基于测试仓库 `feature/lan-p2p-v2-only2`，其 TrackingService 与生产源码不一致；PR #3 已关闭且未合并，Run 46878452390 不作为本专题生产等价验证证据。
+- 正确隔离基线：测试仓库 `test/ts-db-07-python-outbox-bounds`，commit `85b9472b8f121d8dd5d18b2df485c1998cf35add`；基线 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101` 与生产 `feature/lan-p2p-v2-only` 完全一致。
+- 新隔离分支：`test/ts-lc-01-02-registration-destroy-race-prod-baseline`；候选验证代码 commit `d311be6745e7e2a7d4c260def6e462568caa6010`。
+- 生产 `onDestroy()` 通过 `lanDispatchGate.closeService()` 关闭 dispatch gate。新候选保留该顺序，在 teardown publication 内取得 `registrationLock`、发布销毁状态并清理单次定位资源，再撤销 LAN Path Resource Owners；后续在同一锁内注销 Battery Receiver/NetworkCallback。
+- 最终 CI：[Run 46881280116](https://github.com/shua00/rebackmyphone3test/actions/runs/46881280116)，8/8 Jobs 通过：Python、Windows/Linux 三节点模拟器、Windows Socket Binding、Windows/Linux Rescue2 reference model、Android 单元测试、Debug APK、Slim Release APK 和 Artifact 上传。
+- Artifact：`app-diagnostic-and-slim-apks`，818,969 bytes，ID `15601129439`。
+- 新 Draft PR #4：[production-equivalent TS-LC-01/02 candidate](https://github.com/shua00/rebackmyphone3test/pull/4)，等待独立审查。PR #3 已关闭且未合并。
+- 生产代码仍未修改；生产同步需独立明确授权。Android Framework 故障注入、真机/OEM 验收仍未完成。
+- 后续 TrackingService 隔离分支必须先核对 `TrackingService.java` 基线 Blob 与生产目标 SHA；不再默认使用 `feature/lan-p2p-v2-only2`。当前已验证的测试仓库生产等价源基线是 `test/ts-db-07-python-outbox-bounds` commit `85b9472...`。
