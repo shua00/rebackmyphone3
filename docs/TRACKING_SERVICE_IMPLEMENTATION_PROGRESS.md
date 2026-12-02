@@ -263,3 +263,16 @@
 - 主 Listener 真实失败退避：5 秒起、乘数 3、上限 300 秒；失败线程 finally 撤销自身 Lease、关闭 Socket、移除 Instance 后再安排重试。Secondary Listener 同样受 PathVersion/Owner 约束，先关闭 Socket 再移除 Instance。
 - 证据：E2 静态调用链确认；没有新增 E3 故障注入或 E4 真机验证。本批未改 Java、测试、Manifest、构建配置或依赖；无代码 CI 运行。
 - 下一步：继续 T0-A-05 日志上传期间文件增长与 clear/delete 原子性，再做 T0-A-06 主/次 Listener 发现、首发、Peer 接入和路径降级完整链路。TS-LISTENER-01 只提出最小修复候选，未经单独授权不修改代码。
+
+
+## T0-A-05：日志上传期间文件增长与清理并发复核（2026-12-02）
+
+- 状态：当前 SHA 静态调用链确认 TS-DATA-02；未修改代码。
+- 基线：生产 HEAD `44169209e447f72f27454873c5fab6810e4b7841`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；`FileLogger.java` Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb`。
+- `uploadLog()` 在独立裸线程中枚举日志文件并读取压缩；没有与 FileLogger 的单线程 `fileExecutor` 建立写入屏障或文件身份快照。上传 HTTP 200 且 `clearAfter=true` 后，按枚举时的旧 `File` 路径执行 `delete()`。
+- `FileLogger.writeToFile()` 由独立 `fileExecutor` 追加写入；跨日或活动文件超过 5 MiB 时，会把 `device_log.txt` rename 为唯一归档文件，再创建新的 `device_log.txt`。上传期间即使只发生追加，上传后按原活动文件路径删除也可能删除上传开始后新增的日志；若发生轮转，旧 `File` 对象仍指向 `device_log.txt` 路径，删除可能命中新建的活动文件。
+- 结论：确认 clearAfter=true 上传快照与清理不是原子操作，存在上传期间新增日志丢失窗口；并非每次上传必然发生。HTTP 非 200 不执行该清理分支。
+- 证据等级：E2 静态调用链确认；E3 并发故障注入、E4 真机文件系统验证均未执行。
+- 最小候选方向：在 FileLogger 单线程执行器上封存活动日志/建立不可变上传快照；上传成功后仅删除本次快照文件，不能按活动日志路径删除。该方案尚未获代码实施授权，不顺带改日志格式或轮转策略。
+- 本批未修改 Java、测试、FileLogger、构建配置或依赖；无代码 CI 运行。
+- 下一步：T0-A-06 主/次 Listener 的发现、首发、Peer 接入和路径降级完整链路审计。
