@@ -218,3 +218,15 @@
 - Primary 降级：`transmitLocalUdpMessage()` 先要求 `rescueSocketRef` 存在且 `hasUsableWifiLanPath()` 认定当前 Path Plan 的 Primary 已绑定。`startRescueListener()` 固定按 Path Plan Primary 启动；Primary bind 失败进入指数退避，未见按 Listener readiness 将仍可用的 Secondary 自动提升为新的 Primary。若 Primary 路径从完整 Path Set 中消失，Path Plan 可重新选择剩余路径；但“Primary 仍在 Path Set、其 Listener bind 持续失败、Secondary Listener 正常”这一状态没有独立发送降级通路。
 - 本结论为 E2 静态调用链确认，尚未在三节点模拟器或真机复现。建议后续隔离验证两组最小场景：① A 的 Secondary-only Peer 在已有消息 WINDOW 内加入，首轮消息是否经该路径到达并被准入；② Primary bind 被故障注入、Secondary 仍健康时，Outbox 是否能经 Secondary 首发/重试。不要在修复前改变 WINDOW 截止时间或旧消息准入语义。
 - 本次未修改 Java、测试、协议、数据库 Schema 或构建配置。
+
+
+### TS-LC-01 / TS-LC-02 隔离候选进展（2026-12-02）
+
+- 当前生产代码基线仍为 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；生产 Java/测试代码未修改。
+- 已在测试仓库 `shua00/rebackmyphone3test` 的隔离分支 `test/ts-lc-01-02-registration-destroy-race` 实施候选；基线提交 `481dc2cf6f9ee31afacbb7760adaeca91b30b939`，最终候选提交 `707d790b9accf0b584260e83193e8cd4055d11c4`。
+- TS-LC-01 候选以 Service 实例级 `registrationLock` 串行化 Battery Receiver、NetworkCallback 成对注册、常规 LocationListener、单次定位 Listener 注册与 Service 销毁状态发布；销毁后入口拒绝注册，并统一注销/撤销 Receiver 与 NetworkCallback 引用。
+- TS-LC-02 候选把单次定位 Listener、timeout Handler、timeout Runnable 纳入 Service 字段所有权；定位成功、60 秒超时、重复触发及 Service 销毁均走统一清理路径。
+- 自动化测试包括注册临界区持锁期间触发 onDestroy 的确定性并发测试、销毁资源引用清理测试、销毁后注册入口拒绝测试，以及既有 Service 生命周期回归。
+- 最终隔离 CI Run `46878452390` 全部成功：Python 校验、Android `testDebugUnitTest`、Debug APK、Slim Release APK 均通过；Artifact `app-diagnostic-and-slim-apks` 631,232 bytes，ID `15601671934`。
+- 证据边界：已验证 Java 锁串行化和 Service 资源清理；没有模拟 Android Framework 内部注册 API 故障，也没有真机/OEM 定位与网络回调验证。不能将隔离 CI 通过等同于生产修复完成。
+- 状态：隔离候选 CI 通过，等待独立审查。无第二个独立审查账号时保留隔离候选，不合并、不同步生产。生产同步必须另行明确授权。
