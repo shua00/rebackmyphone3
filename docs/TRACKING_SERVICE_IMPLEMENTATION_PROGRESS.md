@@ -60,6 +60,45 @@
 - 相邻风险 TS-RES-02（报告 worker 与 Service destroy 共享 WakeLock 的提前释放）是原始基线已有问题，不属于方案 A 改动；单独登记，后续独立验证，不混入 TS-RES-01。
 - 本轮未修改生产 Java、依赖、Manifest 或构建配置；生产候选仍冻结，不追加代码，不自动合并或同步。
 
+## 3A. TS-RES-02 WakeLock 生命周期隔离修复（2026-12-02）
+
+### 基线复现与交叉验证
+
+- 测试仓库：`shua00/rebackmyphone3test`；旧基线分支：`test/trackingservice-wakelock-baseline-3cd9def`。
+- 原始测试基线 HEAD：`09a711e229fd048b061f993f5e2eb769171acae7`；原始 TrackingService Blob：`3cd9def09d8f63c1e46cc0df13dba9814e1c67ea`。
+- W10/W11 测试提交：`170424bbd0f823dc5bb65814af517c09b175d792`。相对原始基线只新增隔离 workflow 分支过滤和 `TrackingServiceWifiLockTest.java` 中的测试，不改生产代码/依赖。
+- 旧基线 Run `46818936707`：Android Job 失败；W10 WifiLock 断言失败，W10 WakeLock 版本通过；W11 在 `wakeLockReacquiredAfterDestroy` 断言失败。其余五项失败与 TS-RES-01 原有 W1/W2/W3/W4/W9 缺陷相符。该证据说明 WakeLock 的 active worker 生命周期问题在原始基线已存在，并非 TS-RES-01 引入。
+- TS-RES-01 候选交叉验证分支：`test/trackingservice-wakelock-tsres01-crosscheck`；TrackingService Blob 与已验证方案 A 候选一致：`64a331bb3860d9bb3133396ab9e87f6fe91f6eef`。
+- 交叉验证 Run `46819761023` 最终失败：W10 WakeLock active worker 锁保持断言失败；W10 WifiLock 在 TS-RES-01 候选下通过；W11 在 TS-RES-01 候选下不再失败（destroy 后排队任务由既有 guard 阻止）。由此将 WakeLock active worker 缺陷独立归入 TS-RES-02。
+
+### 隔离修复实现
+
+- 修复分支：`test/trackingservice-wakelock-ts-res02-fix`。
+- 最终候选 HEAD：`5fc356ccdd54198c8878506b04f91d3dd9a95f96`。
+- `TrackingService.onDestroy()` 不再释放报告 worker 共享的 `wakeLock`；报告 worker 的 `finally` 是该锁的唯一释放点。Service teardown 不与 active worker 争抢所有权。
+- 核对当前 `TrackingService` 中该 WakeLock 仅服务于报告 worker 路径，没有发现其他独立业务 owner，因此本修复未引入新的锁/计数器/调度器。
+- 同批修正 `DiagnosticExecutorTest` 的测试清理竞态：等待 worker 退出 latch 后，再对真实 worker thread 执行有界 join 并断言线程终止，确保执行器 wrapper 完成 slot 释放后才结束测试。未删除、跳过或放宽原有断言。
+- 测试分支 workflow push filter 仅用于触发该隔离分支 CI；没有把 TS-RES-02 修复同步到生产仓库。
+
+### 最终自动化 CI 结果
+
+- Run：`46820903943`；链接：[GitHub Actions](https://github.com/shua00/rebackmyphone3test/actions/runs/46820903943)。
+- HEAD：`5fc356ccdd54198c8878506b04f91d3dd9a95f96`；结论：`completed / success`。
+- 8/8 Jobs 成功：Android build、Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 模型及 Android 变更检测。
+- Android 日志确认执行 `gradle testDebugUnitTest assembleDebug`，`:app:testDebugUnitTest` 成功；Debug APK 成功。Release APK 构建及 `lintVitalRelease` 成功。
+- APK artifact：`app-diagnostic-and-slim-apks`，Artifact ID `15575162520`，包含 diagnostic Debug 与 slim Release 两个 APK。
+- 该次 Android Job 未单独上传 JUnit XML/逐测试报告；可确认 Gradle 单元测试任务整体成功，不能从日志提取逐项耗时/逐项报告。测试任务成功意味着该任务内没有失败测试。
+- 当前结论：TS-RES-02 修复候选的自动化验证状态为 `VERIFIED (automated, isolated)`。W10/W11 测试与此前 W1–W9 回归均包含在该候选的 Android 单元测试任务中；但不将隔离测试仓库结果等同生产同步或真机验收。
+- 真机/OEM 电源管理、真实网络请求期间的系统 WakeLock 行为、后台限制与资源测量仍为 `NOT RUN`。
+- 生产分支 Java 保持冻结；TS-RES-02 尚未获准同步生产，未合并隔离 PR，也未修改生产 TrackingService.java。
+
+### 下一步
+
+1. 对隔离候选做一次独立代码差异审查，确认唯一 owner、异常/finally 释放路径及 Service destroy 后 queued worker 的退出语义。
+2. 保留原始基线失败、TS-RES-01 交叉验证失败和最终候选通过三组证据，不覆盖历史。
+3. 待独立审查通过后，再向用户提交是否同步 TS-RES-02 到生产的明确方案；未经授权不改生产 Java。
+4. 真机验收应覆盖报告 HTTP 请求阻塞期间销毁 Service、请求成功/失败/超时、排队任务、连续创建销毁及 Android OEM 后台限制。
+
 ## 4. 下一批工作计划
 
 ### T0-A：按当前 SHA 复核高优先级风险（只读）
