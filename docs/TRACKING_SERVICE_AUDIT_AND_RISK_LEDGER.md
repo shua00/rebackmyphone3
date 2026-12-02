@@ -35,7 +35,7 @@
 | TS-DB-01 | LanChatStore 关闭等待未覆盖 reportExecutor 中的潜在写入 | 高 | E1；需确认真实写入调用链和关闭顺序 | NEEDS_REVALIDATION | T1 |
 | TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker回归失败；W2 生命周期测试失败；W4 真实 executor queue 测试失败；候选 W1–W9 与最终完整 CI Run `46817694652` 全通过 | VERIFIED（自动化）；真机/资源验证待做 | T1 |
 | TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 通过，8/8 Jobs 成功 | VERIFIED（自动化：隔离 + 生产 CI）；真机/OEM/资源验证待做 | T1 |
-| TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用旧 LanChatStore helper 读取，可能与异步 Store drain/close 竞态 | 中 | E3：生产 CI Run `46822790859` attempt 1 中 475 项有 1 项在 `TrackingServiceLifecycleTest.java:850` 失败；attempt 2 不改代码重跑后 Gradle test task 通过，表明测试存在时序不稳定迹象 | NEEDS_REVALIDATION（待测试仓库独立复现，不能归因 TS-RES-02） | T1/T2 |
+| TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 已关闭测试稳定性问题；生产行为未发现缺陷证据 |
 | TS-LISTENER-01 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
 | TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E1；历史审计定位到 stale Lease 异常路径 | NEEDS_REVALIDATION | T2 |
 | TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
@@ -159,3 +159,14 @@
 - 只重跑失败 Android build Job，未改代码；attempt 2 Job `143261645166` 成功。Android `testDebugUnitTest`、Debug APK、Release APK 与 `lintVitalRelease` 均成功，APK artifact ID `15576327795`（817,745 bytes）。最终 Run attempt 2 `completed / success`，8/8 Jobs 成功。
 - Attempt 1 的失败登记为独立测试稳定性风险 TS-TEST-01；attempt 2 成功说明该测试时序不稳定迹象，不能将其当作 TS-RES-02 代码失败，也不能抹去 attempt 1 证据。
 - 当前 TS-RES-02 状态：隔离自动化验证 `VERIFIED`；生产代码 `IMPLEMENTED`；生产 CI `VERIFIED`；真机/OEM/资源验证 `NOT RUN`。TS-TEST-01 需后续在测试仓库独立处理。
+
+
+### TS-TEST-01 隔离修复验证结论（2026-12-02）
+
+- 根因：测试在 Service Destroy 后继续通过 Service 持有的旧 `LanChatStore` helper 查询 ACK bitmap；生产 `closeLanChatStoreAfterExecutors()` 会等待已接受的执行器任务排空，随后清空 Service 引用并异步关闭该 helper。测试查询与关闭线程存在竞态，不能把偶发的 helper 访问失败直接认定为生产持久化缺陷。
+- 旧测试精确基线：测试仓库分支 `test/trackingservice-ts-test-01` 提交 `9f611a6dbcfe2994e61fe2669d841e80a0d404a5`，测试文件 Blob 与生产相同为 `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`。未经修正的基线在 Run `46824976283` attempt 1、attempt 2 均通过，但日志可见 CloseGuard 警告，说明单次成功不能排除竞态。
+- 修正提交：`da66d7c17f61f1e0c11ba0542bb67625d591489e`，只改测试文件。等待 Store 引用清空且 `LanChat-Store-Close` 线程结束后，通过新建 helper 读取 ACK bitmap，验证数据跨 Store close/reopen 持久化；新 helper 在 finally 中关闭。未删除或放宽原有业务断言。
+- 完整 CI Run `46825787742` attempt 1：8/8 Jobs success，Android `:app:testDebugUnitTest`、Debug APK、slim Release APK 成功；artifact ID `15576789536`。
+- 稳定性复跑：同一 Run attempt 2 的 Android build Job `143271654336` success；`:app:testDebugUnitTest`、Debug APK、Release APK 再次成功；artifact ID `15578425041`。Run attempt 2 最终 `completed / success`。
+- 生产分支当前 HEAD `533beaa5d2f1d38b77328b887070f42c5f244441`；生产测试文件 Blob 仍为 `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`，生产 TrackingService Blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`。测试修正未同步生产，也未改生产 Java。
+- 结论：TS-TEST-01 作为测试生命周期使用错误已在隔离测试仓库修复并通过完整 CI 与 Android build 复跑，标记 `VERIFIED (isolated test-only)`。这不代表生产测试文件已经更新；如需同步测试修正，仍需单独授权。未发现 TS-RES-02 生产修复引入该问题的证据。
