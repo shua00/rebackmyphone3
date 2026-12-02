@@ -136,3 +136,13 @@
 - CI 日志未提供逐测试 JUnit 报告，但 Android 单元测试 Gradle task 整体成功，故该任务没有失败测试。该结论属于隔离候选自动化验证，不等同生产代码已同步。
 - 当前状态：TS-RES-02 = `VERIFIED (automated, isolated)`；生产同步 = `NOT AUTHORIZED / NOT DONE`；真机/OEM/后台限制/资源测量 = `NOT RUN`。
 - 后续需独立审查修复差异与 finally 所有权，并在用户明确批准后才可同步生产；不得合并测试仓库 PR 作为生产同步方式。
+
+
+### TS-RES-02 候选差异审查补充（2026-12-02）
+
+- 对比隔离分支 `test/trackingservice-wakelock-tsres01-crosscheck` → `test/trackingservice-wakelock-ts-res02-fix`：ahead 3 commits、behind 0，差异仅 3 个文件。
+- TrackingService.java 仅移除 onDestroy 对报告 worker WakeLock 的 release，保留 worker acquire 和 finally release；全文件检索未发现其他 WakeLock owner。reportInFlight 是单任务门禁，当前不存在多个报告 worker 并发 acquire 同一非引用计数锁的路径。
+- DiagnosticExecutorTest 仅补充真实 worker thread join/终止断言；worker thread 引用在 started latch 放行前写入，清理先等待 Probe finally，再 join wrapper thread，修复的目标是避免测试之间的全局 worker slot 清理竞态。
+- workflow 差异只涉及隔离分支触发范围/注释，不进入生产代码。
+- 差异审查未发现额外生产行为改动；该审查属于本轮代码差异和静态调用点复核，不替代第二审查者或真机验证。
+- TS-RES-02 当前状态维持 `VERIFIED (automated, isolated)`；代码差异审查通过；生产同步仍 `NOT AUTHORIZED / NOT DONE`；真机/OEM/资源测量仍 `NOT RUN`。
