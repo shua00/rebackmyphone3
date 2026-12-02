@@ -3,7 +3,7 @@
 > 建立日期：2026-12-01  
 > 本文件是 TrackingService 专题的唯一进度接续入口。每批结束、CI 结果变化、审计基线变化或准备中断前更新。  
 > 文档语言：中文；类名、方法名、协议字段、分支名、SHA、CI Run 保留原样。  
-> 当前阶段：TS-RES-02 生产 CI 已通过、待现场/OEM 验收；TS-DB-07 隔离候选 CI 通过、独立审查待完成；T0-A 当前 SHA 只读复核进行中，已确认 TS-LC-01/02 与 TS-LISTENER-01 静态风险  
+> 当前阶段：TS-RES-02 生产 CI 已通过、待现场/OEM 验收；TS-DB-07 隔离候选 CI 通过、独立审查待完成；T0-A 当前 SHA 六项只读静态复核完成，已确认 TS-LC-01/02、TS-LISTENER-01、TS-DATA-02、TS-NET-02，动态隔离验证待授权  
 > 当前生产代码修改授权：TS-DB-07 仅授权测试仓库隔离分支验证 Python Outbox 200 条/8 MiB/7 天 TTL 候选；生产仓库代码、Inbox/Peer 清理、自动终态清理与 SQLite 维护均未获实现授权。
 
 ---
@@ -276,3 +276,20 @@
 - 最小候选方向：在 FileLogger 单线程执行器上封存活动日志/建立不可变上传快照；上传成功后仅删除本次快照文件，不能按活动日志路径删除。该方案尚未获代码实施授权，不顺带改日志格式或轮转策略。
 - 本批未修改 Java、测试、FileLogger、构建配置或依赖；无代码 CI 运行。
 - 下一步：T0-A-06 主/次 Listener 的发现、首发、Peer 接入和路径降级完整链路审计。
+
+
+## T0-A-06：主/次 Listener 发现、首发、Peer 准入与路径降级复核（2026-12-02）
+
+- 状态：当前 SHA 静态完整链路复核完成；确认 TS-NET-02；未修改代码。
+- 基线：生产 HEAD `4235f935e38939bad075b16339009dd00bb93dd9`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；`LanChatListenerPathPlan.java` Blob `a4c927f2a7a6c3e7d1269075a67e62e6c8396454`；`LanAdaptiveRouteSelector.java` Blob `b87b4e3d60a53968ab2f5d71753f8f35a47abff7`；`LanChatStore.java` Blob `976899b9ad71e3a817455814eb155b6748e64308`。
+- 发现链：Primary 与 Secondary Listener 都会在各自路径发送 peer.hello；Peer.hello 先写 suspect presence，再通过同路径 peer.ack challenge 验证；peer.ack 的 nonce、Peer/endpoint、Ingress Lease、Resource Lease ID、Path Generation 通过校验后，才提交持久 Peer route 和 Registry route。
+- 消息准入缺口：peer.ack 路由验证只建立可复用路由，不把新 Peer 加入已创建 Outbox target。空目标消息首轮 chat.message/前 8 个分片只向 `preparedBroadcastAddress`（Primary 广播地址）发送；消息级 chat.ack 或首轮 fragment ACK 才能在 WINDOW 内建立该消息的临时 target。因此只通过 Secondary 路径完成 peer.hello/peer.ack、却未收到该消息首轮 payload 的新 Peer，无法用该消息 ACK 加入现有 Outbox。
+- 路径降级缺口：固定 target 的有效次路径 RouteBinding 可被 `LanAdaptiveRouteSelector` 选用，并可在主发送失败后最多尝试两个 fallback；但发送入口仍要求主 `rescueSocketRef` 存在且当前 Path Plan Primary 已绑定。若 Primary 仍留在 Path Set 但 Listener 持续 bind 失败、Secondary 仍健康，没有看到自动提升 Secondary 的发送降级路径。
+- 路径真正消失时，完整 Path Set reconciliation 可以重新选择剩余路径；上述缺口是 Primary Listener bind failure，而不是 Path identity 被移除。
+- 结论：TS-NET-02 E2 静态跨路径首发/降级缺口确认；三节点模拟器与真机尚未执行。后续最小场景：① Secondary-only 新 Peer 在既有消息 WINDOW 内加入；② Primary bind 故障但 Secondary 正常时验证 Outbox 是否可继续首发/补发。不得借此改变已定稿的 WINDOW 截止时间和晚加入设备准入语义。
+- T0-A 六项静态复核总览：
+  - 静态风险确认：TS-LC-01、TS-LC-02、TS-LISTENER-01、TS-DATA-02、TS-NET-02。
+  - 当前静态未确认缺陷：TS-DB-01/03（Store 关闭/Listener DB 边界）、TS-RES-01/02（WifiLock/WakeLock 所有权）、TS-NET-01（sentinel/Lease 精确身份）；相应动态/真机验证仍待做。
+  - 全部结论为 E2 静态调用链证据；T0-A 尚未执行 E3 专项故障注入或 E4 真机/OEM 验证。
+- 本批只读审计没有修改生产 Java、测试、协议、数据库 Schema、Manifest、构建配置或依赖；没有代码 CI 运行。
+- 下一步需在测试仓库隔离分支为确认风险建立确定性专项测试，先覆盖生命周期注册/销毁竞态，再按授权范围实施最小修复；随后分别验证 Listener 无意义 8 秒重排、日志快照/清理原子性、Secondary 首轮准入与 Primary 失效降级。独立审查和生产同步仍需分别完成/授权。
