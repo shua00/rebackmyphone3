@@ -193,3 +193,15 @@
 - [审计与风险台账](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md)
 - [状态与资源所有权/生命周期契约](TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md)
 - [项目文档总索引](README.md)
+
+
+### TS-TEST-01 隔离修复与自动化验证结论（2026-12-02）
+
+- 风险来源：生产 CI Run `46822790859` attempt 1 的 `TrackingServiceLifecycleTest.destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap` 在 line 850 失败；attempt 2 未改代码重跑通过。该测试在 Service Destroy 后继续通过 Service 所拥有的旧 `LanChatStore` helper 读取 ACK bitmap，而 `TrackingService.closeLanChatStoreAfterExecutors()` 会在已接受任务排空后异步清空引用并关闭该 helper。测试与异步关闭生命周期存在竞态。
+- 隔离基线：测试仓库 `shua00/rebackmyphone3test`，分支 `test/trackingservice-ts-test-01`。提交 `9f611a6dbcfe2994e61fe2669d841e80a0d404a5` 将 `TrackingServiceLifecycleTest.java` 恢复为生产当前文件的精确内容（Blob SHA `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`）；生产 `TrackingService.java` 与测试分支均为 Blob `8be30a62c67033284ff141fd04ce508866f11101`。未修改生产仓库。
+- 未修复基线验证：Run `46824976283` attempt 1、attempt 2 均通过 Android build；attempt 1 日志仍显示目标测试访问旧 helper 时的 SQLite CloseGuard 警告栈。该结果说明测试具有时序敏感性，单次重跑通过不能证明测试稳定。
+- 测试修正提交：`da66d7c17f61f1e0c11ba0542bb67625d591489e`，唯一变更文件为 `app/src/test/java/com/example/devicefinder/TrackingServiceLifecycleTest.java`。测试等待 Service 的 Store 引用清空且 `LanChat-Store-Close` 线程退出，再创建新的 `LanChatStore` helper 核验 ACK bitmap 在关闭/重开后仍持久存在，最后关闭新 helper。原有业务断言未删除或放宽；没有修改生产 Java、依赖、Manifest 或协议。
+- 修正后完整 CI：Run `46825787742` attempt 1，`completed / success`，8/8 Jobs 成功；Android `:app:testDebugUnitTest`、Debug APK 和 slim Release APK 构建均成功。Artifact ID `15576789536`。
+- 稳定性复核：同一 Run 的 attempt 2 重跑 Android build Job `143271654336` 成功；`:app:testDebugUnitTest`、Debug APK 和 Release APK 构建均成功。Run attempt 2 `completed / success`；Artifact ID `15578425041`。两次修正后 Android build 均通过。
+- 当前生产分支核验：HEAD `533beaa5d2f1d38b77328b887070f42c5f244441`；生产测试文件 Blob 仍为 `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`，生产 TrackingService Blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`。本专题没有生产代码或生产测试代码变更。
+- 结论：TS-TEST-01 已在测试仓库修正测试生命周期用法，并经修正后完整 CI + Android build 独立复跑验证通过，状态为 `VERIFIED (isolated test-only)`。不将测试修正同步到生产；生产原测试文件仍保持原样，后续若要同步测试修正需另行明确授权。TS-RES-02 生产修复范围与结论不变。
