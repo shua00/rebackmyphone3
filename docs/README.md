@@ -38,7 +38,7 @@
 | [TRACKING_SERVICE_STABILITY_GOVERNANCE.md](TRACKING_SERVICE_STABILITY_GOVERNANCE.md) | TrackingService 长期核心基座稳定性治理总纲：目标、不变量、阶段路线、未来功能扩展原则，以及与 LAN P2P 并行推进的边界。 |
 | [TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md) | TrackingService 单文件审计风险台账：记录生命周期、资源及 TS-DB-01～07 数据库风险/审计/验证状态，区分静态结论、隔离 CI 与设备证据。 |
 | [TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md) | TrackingService 专题唯一进度接续入口：含 TS-RES 生命周期专题及 TS-DB-01～07 数据库治理状态、隔离 CI 证据和下一步。 |
-| [TS-DB-06 隔离验证记录（测试仓库）](https://github.com/shua00/rebackmyphone3test/blob/test/ts-db-06-storage-pressure/docs/TS_DB_06_STORAGE_PRESSURE_VALIDATION.md) | TS-DB-06 的隔离分支验证报告；属于测试仓库证据，不是生产仓库文件，也不代表真机验收。 |
+| [TS-DB-06 隔离验证记录（测试仓库）](https://github.com/shua00/rebackmyphone3test/blob/test/ts-db-06-storage-pressure/docs/TS_DB_06_STORAGE_PRESSURE_VALIDATION.md) | TS-DB-06 Android LanChatStore 隔离压力验证报告；属于测试仓库证据，不覆盖 Python DB，不是生产仓库文件，也不代表真机验收。 |
 | [TS_DB_07_RETENTION_POLICY_DESIGN.md](TS_DB_07_RETENTION_POLICY_DESIGN.md) | TS-DB-07 Android/Python 多端 Outbox 保留、Inbox/received_chat_messages 去重墓碑、Peer 身份快照与 SQLite 空间维护的只读审计和候选策略；未授权实施。 |
 | [TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md](TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md) | TrackingService 及其内部组件的状态、线程、执行器、回调、Socket、锁、计时任务和持久化资源所有权契约；为未来功能模块提供安全接入边界。 |
 
