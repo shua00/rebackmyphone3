@@ -34,7 +34,8 @@
 | TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E1 | NEEDS_REVALIDATION | T1 |
 | TS-DB-01 | LanChatStore 关闭等待未覆盖 reportExecutor 中的潜在写入 | 高 | E1；需确认真实写入调用链和关闭顺序 | NEEDS_REVALIDATION | T1 |
 | TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker回归失败；W2 生命周期测试失败；W4 真实 executor queue 测试失败；候选 W1–W9 与最终完整 CI Run `46817694652` 全通过 | VERIFIED（自动化）；真机/资源验证待做 | T1 |
-| TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 的 Android `testDebugUnitTest` 与完整 CI 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，Blob 与隔离候选一致；生产 CI Run `46822790859` 进行中 | IMPLEMENTED（生产已同步）；隔离自动化验证通过；生产 CI 待完成；真机待做 | T1 |
+| TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 通过，8/8 Jobs 成功 | VERIFIED（自动化：隔离 + 生产 CI）；真机/OEM/资源验证待做 | T1 |
+| TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用旧 LanChatStore helper 读取，可能与异步 Store drain/close 竞态 | 中 | E3：生产 CI Run `46822790859` attempt 1 中 475 项有 1 项在 `TrackingServiceLifecycleTest.java:850` 失败；attempt 2 不改代码重跑后 Gradle test task 通过，表明测试存在时序不稳定迹象 | NEEDS_REVALIDATION（待测试仓库独立复现，不能归因 TS-RES-02） | T1/T2 |
 | TS-LISTENER-01 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
 | TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E1；历史审计定位到 stale Lease 异常路径 | NEEDS_REVALIDATION | T2 |
 | TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
@@ -154,5 +155,7 @@
 - 生产分支 `feature/lan-p2p-v2-only` 同步前 TrackingService Blob `64a331bb3860d9bb3133396ab9e87f6fe91f6eef` 与隔离 TS-RES-01 crosscheck 基线一致。
 - 同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；唯一变更文件 `app/src/main/java/com/example/devicefinder/TrackingService.java`；提交 diff 仅移除 onDestroy 的 WakeLock release 并补充注释。
 - 同步后 Blob `8be30a62c67033284ff141fd04ce508866f11101`，与隔离候选 Blob 完全一致。
-- 生产 CI Run `46822790859`（head 同步提交）目前 7/7 非 Android Jobs success；Android build Job `143260558578` 正在执行 `Build APK`，结论待定。
-- 当前 TS-RES-02 状态：隔离自动化验证 `VERIFIED`；生产代码 `IMPLEMENTED`；生产 CI `IN_PROGRESS`；真机/OEM/资源验证 `NOT RUN`。
+- 生产 CI Run `46822790859`（head 同步提交）attempt 1：7/7 非 Android Jobs 成功；Android `testDebugUnitTest` 475 项中 1 项失败，失败点为既有 `TrackingServiceLifecycleTest.java:850` 的 ACK bitmap/Store close 时序断言。
+- 只重跑失败 Android build Job，未改代码；attempt 2 Job `143261645166` 成功。Android `testDebugUnitTest`、Debug APK、Release APK 与 `lintVitalRelease` 均成功，APK artifact ID `15576327795`（817,745 bytes）。最终 Run attempt 2 `completed / success`，8/8 Jobs 成功。
+- Attempt 1 的失败登记为独立测试稳定性风险 TS-TEST-01；attempt 2 成功说明该测试时序不稳定迹象，不能将其当作 TS-RES-02 代码失败，也不能抹去 attempt 1 证据。
+- 当前 TS-RES-02 状态：隔离自动化验证 `VERIFIED`；生产代码 `IMPLEMENTED`；生产 CI `VERIFIED`；真机/OEM/资源验证 `NOT RUN`。TS-TEST-01 需后续在测试仓库独立处理。
