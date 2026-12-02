@@ -42,8 +42,8 @@
 | TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker回归失败；W2 生命周期测试失败；W4 真实 executor queue 测试失败；候选 W1–W9 与最终完整 CI Run `46817694652` 全通过 | VERIFIED（自动化）；真机/资源验证待做 | T1 |
 | TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 通过，8/8 Jobs 成功 | VERIFIED（自动化：隔离 + 生产 CI）；真机/OEM/资源验证待做 | T1 |
 | TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 隔离修正已验证；生产测试文件仍待单独授权同步 |
-| TS-LISTENER-01 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
-| TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E1；历史审计定位到 stale Lease 异常路径 | NEEDS_REVALIDATION | T2 |
+| TS-LISTENER-01 | Listener 已运行分支形成无实际健康检查的 8 秒自重排任务 | 中 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；`triggerRescueListener()` 的 alreadyListening 分支安排 8 秒任务，任务清除 scheduled 标志后再次调用同一方法；Listener 仍运行时再次安排，直到 Listener 停止或 Service 销毁。该分支不检查 Thread/socket 健康，也不执行恢复操作。调用入口包括网络变化、报告失败、6 小时心跳和启动等 | CONFIRMED（静态周期唤醒链；E3 资源/行为验证待做） | T1/T2 |
+| TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E2：当前 SHA 下 `NO_WIFI`/`ERROR`/`UNAVAILABLE` 被 `hasUsableWifiLanPath()` 拒绝；版本化 Listener 发布要求有效路径指纹和成功捕获精确 Runtime Lease；Runtime/Registry 以 Socket、PathVersion、ResourceOwner 身份比较并注销。路径快照不完整时保留最后完整计划 | NO CONFIRMED DEFECT（静态 sentinel/Lease 审计）；无路径重试及真实路径切换仍待动态验证 | T2 |
 | TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
 | TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
@@ -186,3 +186,14 @@
 - 影响边界：迟到的单次定位回调会调用 `sendReport()`；报告 worker 入口已有 `serviceDestroyed` 检查，故静态代码未证明它会在销毁后继续发起 HTTP 请求。当前确认的是系统监听/超时回调的生命周期清理缺口及销毁后的多余提交路径，不扩大为数据损坏或实际网络发送结论。
 - 测试覆盖：当前 `TrackingServiceLifecycleTest.java` 中未检索到 NetworkCallback、动态 Receiver、LocationListener、`requestLocationUpdates` 或 `removeUpdates` 的注册/注销专项测试；E3 故障注入尚未执行，E4 真机/OEM 验证未执行。
 - 本次只读审计未修改 Java、测试、Manifest、构建脚本或依赖；本台账更新仅记录证据，不代表代码修复获批。
+
+
+### T0-A-02～T0-A-04：Store 关闭、锁所有权与 LAN Listener/Lease 当前 SHA 复核（2026-12-02）
+
+- 复核基线：生产 HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。Listener 运行时相关文件：`LanChatListenerRuntime.java` Blob `0e622ca4365b0b96f082c2dde5ffa5a206b61c6d`；`LanPathResourceOwner.java` Blob `1de8c516333bacc862bfecd34d0707bf6b075936`；`LanPathLifecycle.java` Blob `d82042b0fb04b5cbba9c0160697eee7a797c158f`。
+- T0-A-02 Store 关闭：`reportExecutor` 没有直接访问 `LanChatStore` 的调用点。UDP authenticated ingress 的 Peer/Control/Message/Fragment/ACK 持久化分别提交到 `lanChatPeerExecutor`、`lanChatControlExecutor`、`lanChatIoExecutor`、`lanChatAckExecutor` 等；`onDestroy()` 对这些执行器 shutdown，Store closer 等待相关执行器终止后再清空引用并关闭 Store。Listener join 有界 1 秒，但已检查的 ingress 分支在 Listener 线程内只做解析/提交，SQLite 操作在被等待的执行器内完成；Listener 退出超时本身尚不能证明 DB 并发关闭。结论：当前静态调用链未确认 DB-LC-01 缺陷，仍需动态故障注入。
+- T0-A-03 锁所有权：`wifiLock` 仅在单飞报告 worker 中 acquire，并在同一 worker `finally` 中按 `wifiLockAcquired` 释放；`wakeLock` 也由该 worker acquire/finally release。`onDestroy()` 不再提前释放这两把报告锁。未发现新的锁 owner 或延迟释放路径；真机/OEM 电源行为与资源前后测量仍未执行。
+- T0-A-04 sentinel/Lease：`NO_WIFI`、`ERROR`、`UNAVAILABLE` 会使 LAN 发送门禁失败，协议 network scope 为空；版本化 Listener 要求当前 PathVersion、有效 fingerprint、已绑定 Socket 和精确 ingress Lease。Primary/Secondary Listener 在 Path Write Gate 下发布，ResourceOwner 与 PathVersion 绑定；Runtime/Registry 通过 Lease/Socket/Owner 身份比较删除，旧实例不能删除替换实例。完整路径快照失败时保留最后完整计划，完整空计划才退休旧路径。当前静态审计未确认 stale Lease 或无效 sentinel 被当作可用 LAN 路径的问题。
+- 新确认的相邻风险 TS-LISTENER-01：`triggerRescueListener()` 在 `isListeningForRescue=true` 时安排 8 秒任务；任务执行后清除标志并再次调用 `triggerRescueListener()`，若 Listener 仍运行便再次安排。此链不检查线程/Socket 健康，也不做恢复动作；网络变化、报告失败或 6 小时心跳等任一触发源在 Listener 正常运行时即可启动持续 8 秒重排，直到 Listener 停止或 Service 销毁。该任务是单个有界调度任务反复重排，不是无限累积队列；但会造成不必要的周期唤醒，并可能与 Listener 自身指数退避重复。
+- 当前主 Listener 真实失败退避为 5 秒起、乘数 3、上限 300 秒；失败线程 finally 会撤销自身 Lease、关闭 Socket、移除 Instance 后再安排重试。Secondary Listener 同样以 PathVersion/Owner 约束并在 Socket 关闭后移除 Instance。
+- 本批只读复核未修改 Java、测试、Manifest、构建脚本或依赖；尚未对上述新发现实施修复，也未运行专项 CI/真机测试。
