@@ -100,7 +100,7 @@
 
 ## 6. Python Outbox 容量/TTL 候选实现（仅测试仓库隔离验证）
 
-- 隔离分支：`test/ts-db-07-python-outbox-bounds`；最终分支 HEAD：`0407ba284f1cbb0d8bba663b513911610d4e5854`。
+- 隔离分支：`test/ts-db-07-python-outbox-bounds`；CI 验证代码/测试提交 HEAD：`0407ba284f1cbb0d8bba663b513911610d4e5854`；随后仅补文档后的当前分支 HEAD：`cf09dba9f6295f0e4bd36a2390ace24135cfec9e`。
 - 核心实现提交：`0ccef71650c433515dfb744b0984693502c5a4ef`；专项测试提交：`0407ba284f1cbb0d8bba663b513911610d4e5854`。
 - 候选常量：Pending 最多 200 条；正文 UTF-8 字节总量最多 8 MiB；每条消息 TTL 7 天。
 - 容量检查与 Outbox 新记录写入处于同一个 `BEGIN IMMEDIATE` 事务，按所有非 delivered/expired 行计数并累计正文 UTF-8 字节；包含 waiting_peers 等仍未终结状态。容量不足或单条正文超限时拒绝新消息，不淘汰任何 Pending。
@@ -108,7 +108,8 @@
 - 到期只将未终结记录标记为 `expired` / `terminal_reason='ttl'`；保留 Outbox 正文和 recipient target 历史，不删除记录。过期检查惰性执行于入队、启动 Schema 初始化、重试选择/尝试、发现窗口、ACK 和分片 ACK bitmap 读取路径，不新增后台线程或定时扫描。
 - 过期后禁止普通 ACK、分片 ACK、bitmap 恢复及后续分片重发复活消息；重复提交相同 message_id/内容仍幂等，不扩大原收件人快照。
 - 新增 8 个专项测试：200 条边界与并发竞争、8 MiB UTF-8 字节边界、单条超限、终态容量回收、TTL 与历史保留、过期 ACK/分片 ACK 阻断、旧库迁移、满容量幂等重试。
-- CI：Run [46854295168](https://github.com/shua00/rebackmyphone3test/actions/runs/46854295168)，最终 HEAD `0407ba284f1cbb0d8bba663b513911610d4e5854)。Python 全套 619 tests，1 skipped，其余通过；Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 reference model 均通过。Android APK build 因本批仅涉及 Python/测试文件而按 path gate 跳过，不将其记为 Android build 验证。
+- CI：Run [46854295168](https://github.com/shua00/rebackmyphone3test/actions/runs/46854295168)，验证提交 HEAD `0407ba284f1cbb0d8bba663b513911610d4e5854`。Python 全套 619 tests，1 skipped，其余通过；Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 reference model 均通过。Android APK build 因本批仅涉及 Python/测试文件而按 path gate 跳过，不将其记为 Android build 验证。
+- 审查入口：[测试仓库 Draft PR #2](https://github.com/shua00/rebackmyphone3test/pull/2)，当前 Open/Draft、mergeable；尚未合并，独立审查待完成。
 - 该实现仍是测试仓库候选；生产仓库 Python Outbox 仍未具备这些上限和 TTL，未同步任何生产代码。
 
 ## 7. 当前结论
