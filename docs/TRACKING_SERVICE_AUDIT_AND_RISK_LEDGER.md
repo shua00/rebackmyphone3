@@ -44,7 +44,7 @@
 | TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 隔离修正已验证；生产测试文件仍待单独授权同步 |
 | TS-LISTENER-01 | Listener 已运行分支形成无实际健康检查的 8 秒自重排任务 | 中 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；`triggerRescueListener()` 的 alreadyListening 分支安排 8 秒任务，任务清除 scheduled 标志后再次调用同一方法；Listener 仍运行时再次安排，直到 Listener 停止或 Service 销毁。该分支不检查 Thread/socket 健康，也不执行恢复操作。调用入口包括网络变化、报告失败、6 小时心跳和启动等 | CONFIRMED（静态周期唤醒链；E3 资源/行为验证待做） | T1/T2 |
 | TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E2：当前 SHA 下 `NO_WIFI`/`ERROR`/`UNAVAILABLE` 被 `hasUsableWifiLanPath()` 拒绝；版本化 Listener 发布要求有效路径指纹和成功捕获精确 Runtime Lease；Runtime/Registry 以 Socket、PathVersion、ResourceOwner 身份比较并注销。路径快照不完整时保留最后完整计划 | NO CONFIRMED DEFECT（静态 sentinel/Lease 审计）；无路径重试及真实路径切换仍待动态验证 | T2 |
-| TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
+| TS-NET-02 | Secondary 路径 Peer 已验证，但空目标消息首轮准入/主 Listener 故障降级仍依赖 Primary | 高 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；Secondary 只发送 peer.hello；Peer route admission 不加入已有 Outbox target；空目标消息首轮 chat.message/fragment 只广播 primary address；发送入口要求 rescueSocketRef + 当前 primary path 已绑定。固定目标的次路径 RouteBinding 可选用，但主 Listener bind 失败时不提升 Secondary | CONFIRMED（静态跨路径首发/降级缺口；E3 模拟器复现待做） | T1/T2 |
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
 | TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
 | TS-DATA-01 | 历史记录按换行裁剪可能破坏多行长消息边界 | 中 | E1 | NEEDS_REVALIDATION | T3 |
@@ -207,3 +207,14 @@
 - 因此确认的是：`clearAfter=true` 的上传快照与清理边界不原子，可能丢失上传期间新增日志；不代表每次上传都会发生。HTTP 非 200 时不会执行该删除分支。
 - 尚未做 E3 并发故障注入，也未做真机文件系统行为验证。建议后续最小候选采用 FileLogger 单线程执行器上的“封存活动日志/建立不可变上传快照”边界，上传成功后只删除本次快照文件；不得按活动日志路径清理，也不得在本专题中顺带改日志格式或轮转策略。该方案仅为候选，尚未获代码实施授权。
 - 本次只读审计未修改 Java、测试或文件日志实现。
+
+
+### TS-NET-02 当前 SHA 完整链路复核（2026-12-02）
+
+- 基线：生产 HEAD `8b1398ebad799e03e03a3477aab78127b231c4b1`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；`LanChatListenerPathPlan.java` Blob `a4c927f2a7a6c3e7d1269075a67e62e6c8396454`；`LanAdaptiveRouteSelector.java` Blob `b87b4e3d60a53968ab2f5d71753f8f35a47abff7`；`LanChatStore.java` Blob `976899b9ad71e3a817455814eb155b6748e64308`。
+- Discovery：Primary `broadcastLanPeerHello()` 使用当前主路径广播地址；每个 Secondary Listener 启动时调用 `sendSecondaryPathPeerHello()`，在各自路径广播 `peer.hello`。`peer.hello` 仅建立 suspect presence 并发起同路径挑战；`peer.ack` 经过 nonce、Peer/endpoint、Ingress Lease/Resource Lease ID、Path Generation 校验后才持久化并写入路径 Registry。
+- Message admission：`peer.ack` 成功后的代码明确说明 Registry route admission 只建立可复用认证路由，不会把 Peer 加入已创建消息的 Outbox 收件人集合。空目标消息开始发现窗口后，`transmitLocalUdpMessageInternal()` 的 `broadcasts` 仅由预先解析的 `preparedBroadcastAddress`（主路径）组成；首轮 `chat.message` 或前 8 个分片只向该广播地址发送。`LanChatStore.acknowledge()` 仅允许发现窗口内的该 message `chat.ack` 创建临时 target；`admitBroadcastFragmentAckTarget()` 仅允许发现窗口内首轮 0..7 分片的认证 fragment ACK 创建 target。
+- 由此确认跨路径首发缺口：新 Peer 若只能通过 Secondary path 收到 peer.hello 并完成 route verification，但没有收到该 message 的首轮 payload，就不会产生该 message 的 ACK/fragment ACK，也不会进入现有 Outbox target；发现窗口关闭后该消息会被结算，不能再向晚加入设备补发。固定目标已有有效次路径 RouteBinding 时，`LanAdaptiveRouteSelector` 能选择该绑定并在主发送失败后尝试最多两个 fallback；这不能弥补空目标首轮广播只发 Primary 的问题。
+- Primary 降级：`transmitLocalUdpMessage()` 先要求 `rescueSocketRef` 存在且 `hasUsableWifiLanPath()` 认定当前 Path Plan 的 Primary 已绑定。`startRescueListener()` 固定按 Path Plan Primary 启动；Primary bind 失败进入指数退避，未见按 Listener readiness 将仍可用的 Secondary 自动提升为新的 Primary。若 Primary 路径从完整 Path Set 中消失，Path Plan 可重新选择剩余路径；但“Primary 仍在 Path Set、其 Listener bind 持续失败、Secondary Listener 正常”这一状态没有独立发送降级通路。
+- 本结论为 E2 静态调用链确认，尚未在三节点模拟器或真机复现。建议后续隔离验证两组最小场景：① A 的 Secondary-only Peer 在已有消息 WINDOW 内加入，首轮消息是否经该路径到达并被准入；② Primary bind 被故障注入、Secondary 仍健康时，Outbox 是否能经 Secondary 首发/重试。不要在修复前改变 WINDOW 截止时间或旧消息准入语义。
+- 本次未修改 Java、测试、协议、数据库 Schema 或构建配置。
