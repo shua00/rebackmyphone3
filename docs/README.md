@@ -23,9 +23,13 @@
 
 | 文档 | 作用与边界 |
 |---|---|
-| [PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md](PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md) | 项目级长期工程方法体系与讨论档案：保存工程原则、设计红线、风险图谱、模型校准、证据分级、缺陷闭环及跨对话讨论；新增 R-08 多目标收件人语义、目标级 ACK/dispatch 锁范围与失败关闭证据；R-06 专门追踪 Secondary Listener Worker 与 Service Destroy 生命周期。适用于整个项目，不限于 LAN P2P。 |
+| [PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md](PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md) | 项目级长期工程方法体系与讨论档案：保存工程原则、设计红线、风险图谱、模型校准、证据分级、缺陷闭环及跨对话讨论；新增 R-08 多目标收件人语义、目标级 ACK/dispatch 锁范围、R-06 Secondary Listener 生命周期，以及第 41 节“先隔离验证、后同步生产”的项目级强制交付原则。适用于整个项目，不限于 LAN P2P。 |
 | [PROJECT_WIDE_SOFTWARE_FOOTPRINT_AND_COMPLEXITY_OPTIMIZATION.md](PROJECT_WIDE_SOFTWARE_FOOTPRINT_AND_COMPLEXITY_OPTIMIZATION.md) | 跨项目可迁移的软件体积、代码规模、结构复杂度、运行资源、构建成本与维护成本持续优化规范；定义质量红线、基线/预算、每批审计、专项审计和验证闭环。属于长期方法规范，不代表优化已实施。 |
 | [PROJECT_WIDE_MINIMUM_COMPLEXITY_MODULARITY_AND_CODE_EFFICIENCY_ARCHIVE.md](PROJECT_WIDE_MINIMUM_COMPLEXITY_MODULARITY_AND_CODE_EFFICIENCY_ARCHIVE.md) | 跨项目最小必要复杂度、模块化、复用/抽象决策、状态与资源所有权、重构安全、任务前中后审查及工程资产持续改进方法；V1.0 方法基线，需经真实任务渐进验证。 |
+
+## 1.3 项目级变更交付门禁
+
+所有生产代码修复、重构和功能变更默认遵循“冻结生产基线 → 隔离分支实施 → 专项回归 → 完整 CI → 独立审查 → 冻结验证 SHA → 授权后精确同步生产 → 生产复验 → 归档”的顺序。例外必须事先说明理由、风险和替代验证并取得明确授权。详细强制规则见 [项目级工程方法与讨论档案第 41 节](PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md#41-项目级变更交付原则先隔离验证后同步生产)。生产 CI 通过不能替代专项回归或真机验收。
 
 ## 1.2 TrackingService 核心基座专题
 
