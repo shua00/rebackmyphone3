@@ -3,7 +3,7 @@
 > 建立日期：2026-12-01  
 > 本文件是 TrackingService 专题的唯一进度接续入口。每批结束、CI 结果变化、审计基线变化或准备中断前更新。  
 > 文档语言：中文；类名、方法名、协议字段、分支名、SHA、CI Run 保留原样。  
-> 当前阶段：TS-RES-02 已同步生产；生产 CI Run `46822790859` 进行中，等待 Android build 最终结果  
+> 当前阶段：TS-RES-02 已同步生产；生产 CI Run `46822790859` attempt 2 全部通过；待现场/OEM 验收  
 > 当前生产代码修改授权：用户已明确批准 TS-RES-02 单文件同步；该项同步已完成。其他生产代码修改仍需单独授权。
 
 ---
@@ -80,6 +80,17 @@
 - 同批修正 `DiagnosticExecutorTest` 的测试清理竞态：等待 worker 退出 latch 后，再对真实 worker thread 执行有界 join 并断言线程终止，确保执行器 wrapper 完成 slot 释放后才结束测试。未删除、跳过或放宽原有断言。
 - 测试分支 workflow push filter 仅用于触发该隔离分支 CI；没有把 TS-RES-02 修复同步到生产仓库。
 
+### TS-RES-02 生产 CI 最终结果（2026-12-02）
+
+- Run：`46822790859`；最终 attempt：2；最终结论：`completed / success`；[GitHub Actions](https://github.com/shua00/rebackmyphone3/actions/runs/46822790859)。
+- Attempt 1 曾失败：Android 单元测试 475 项中 1 项失败，`TrackingServiceLifecycleTest.destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap`，断言位置 line 850。7 个非 Android Job 均成功。
+- 失败调查：该测试文件在生产分支与隔离候选 Blob SHA 完全相同（`94ad72f4fa646a98e441b3e85ad1a09fb82964c7`），不属于 TS-RES-02 单文件同步改动。失败点读取 Service destroy 期间的旧 `LanChatStore` helper，涉及异步 Store drain/close 时序；因此登记为独立测试稳定性问题，不扩大本批生产修复范围。
+- 仅重跑失败的 Android build Job（不改代码）：attempt 2 Job ID `143261645166` 成功。Android `:app:testDebugUnitTest` 成功，`assembleDebug` 成功，Release `lintVitalRelease` 与 `assembleRelease` 成功，artifact 标记和上传成功。
+- Attempt 2 的该生命周期测试仅输出 SQLite CloseGuard 资源告警栈，未作为失败测试；整个 Gradle test task 成功。日志未提供可读的逐测试汇总数量，不对通过项总数作额外推断。
+- Attempt 2 的 8/8 Jobs 全部成功。Artifact：`app-diagnostic-and-slim-apks`，ID `15576327795`，大小 817,745 bytes，包含 diagnostic Debug 与 slim Release APK。
+- 最终结论：TS-RES-02 生产同步后的自动化 CI = `VERIFIED (production CI)`。这不代表真机/OEM/后台限制验证完成。
+- 额外待办：将上述 ACK bitmap / Store close 测试时序列为 `TS-TEST-01`，后续单独在测试仓库复现和修复；未经单独批准，不夹带进入本次 TS-RES-02 单文件生产同步。
+
 ### TS-RES-02 生产单文件同步（2026-12-02）
 
 - 用户授权：明确同意将 TS-RES-02 单文件修复同步至生产分支。
@@ -113,14 +124,13 @@
 - 该次 Android Job 未单独上传 JUnit XML/逐测试报告；可确认 Gradle 单元测试任务整体成功，不能从日志提取逐项耗时/逐项报告。测试任务成功意味着该任务内没有失败测试。
 - 当前结论：TS-RES-02 修复候选的自动化验证状态为 `VERIFIED (automated, isolated)`。W10/W11 测试与此前 W1–W9 回归均包含在该候选的 Android 单元测试任务中；但不将隔离测试仓库结果等同生产同步或真机验收。
 - 真机/OEM 电源管理、真实网络请求期间的系统 WakeLock 行为、后台限制与资源测量仍为 `NOT RUN`。
-- TS-RES-02 已按用户授权单文件同步至生产，提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` 仍在运行，尚未标记生产验证通过。未合并隔离 PR，也未带入测试代码/workflow。
+- TS-RES-02 已按用户授权单文件同步至生产，提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 已 `completed / success`，8/8 Jobs 通过。未合并隔离 PR，也未带入测试代码/workflow。
 
 ### 下一步
 
-1. 跟踪生产 CI Run `46822790859`，确认 Android 单元测试、Debug/Release APK、lint 和 artifact 上传最终结果。
-2. CI 完成后更新本进度文档与风险台账，将生产状态从 `IN_PROGRESS` 更新为实际结论。
-3. 安排真机验收：报告 HTTP 请求阻塞期间销毁 Service、请求成功/失败/超时、排队任务、连续创建销毁及 Android OEM 后台限制。
-4. 生产 CI 和真机验证完成前，不将 TS-RES-02 标记为全层级完成。
+1. 安排真机验收：报告 HTTP 请求阻塞期间销毁 Service、请求成功/失败/超时、排队任务、连续创建销毁及 Android OEM 后台限制。
+2. 单独建立 TS-TEST-01 测试稳定性修复任务，在测试仓库复现 ACK bitmap 与 Store close 时序问题；生产测试代码暂不改动。
+3. 生产 CI 已通过，但真机验证完成前，不将 TS-RES-02 标记为全层级完成。
 
 ## 4. 下一批工作计划
 
