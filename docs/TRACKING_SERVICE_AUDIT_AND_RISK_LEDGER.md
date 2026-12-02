@@ -34,8 +34,8 @@
 | TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E1 | NEEDS_REVALIDATION | T1 |
 | TS-DB-01 | LanChatStore 关闭等待未覆盖 reportExecutor 中的潜在写入 | 高 | E1；需确认真实写入调用链和关闭顺序 | NEEDS_REVALIDATION | T1 |
 | TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker回归失败；W2 生命周期测试失败；W4 真实 executor queue 测试失败；候选 W1–W9 与最终完整 CI Run `46817694652` 全通过 | VERIFIED（自动化）；真机/资源验证待做 | T1 |
-| TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E2：当前候选与原始基线均存在 worker acquire/finally release 与 onDestroy release 同一 WakeLock 的路径；尚无专门并发复现测试 | CONFIRMED（静态所有权冲突）；待独立自动化验证 | T1 |
-| TS-RES-02 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
+| TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：旧基线 W10 WakeLock 并发测试失败；TS-RES-01 候选交叉验证仍失败；隔离修复候选 Run `46820903943` 的 Android `testDebugUnitTest` 与完整 CI 通过 | VERIFIED（自动化、隔离候选）；生产同步/真机验证待做 | T1 |
+| TS-LISTENER-01 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
 | TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E1；历史审计定位到 stale Lease 异常路径 | NEEDS_REVALIDATION | T2 |
 | TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
@@ -124,3 +124,15 @@
 - Service destroy 若发生在报告 worker 的定位/HTTP 操作期间，`onDestroy()` 可能提前释放 WakeLock，worker 后续网络操作不再受该锁保护；worker finally 随后可能观察到锁已释放而不再执行释放。
 - 当前证据为静态调用路径确认（E2），尚无专门并发故障注入测试或真机复现。不要直接扩大 TS-RES-01 修改范围。
 - 后续独立验证建议：真实 report worker + 阻塞 HTTP endpoint；在请求进行中触发 Service destroy；断言 WakeLock 在 worker 完成前保持持有，完成后由唯一 owner 释放。另覆盖 queued report 在 destroy 后不启动/不 acquire WakeLock。
+
+
+### TS-RES-02 自动化验证结论（2026-12-02）
+
+- 旧基线测试分支 `test/trackingservice-wakelock-baseline-3cd9def`，原始基线 HEAD `09a711e229fd048b061f993f5e2eb769171acae7`，TrackingService Blob `3cd9def09d8f63c1e46cc0df13dba9814e1c67ea`。
+- 旧基线 Run `46818936707`：W10 WifiLock 版本失败（属于 TS-RES-01）；W10 WakeLock active worker 版本通过；W11 的 destroy 后 WakeLock reacquire 断言失败。旧基线中 WakeLock active worker 断言通过，说明该特定竞争未由该测试稳定复现；但交叉验证随后证明 TS-RES-01 候选下失败，需结合交叉验证解释，不能把单次旧基线通过当作不存在缺陷。
+- TS-RES-01 候选交叉验证 Run `46819761023`：W10 WakeLock active worker 锁保持断言失败；W10 WifiLock 通过；W11 不再失败。TS-RES-02 因此独立处理 active worker WakeLock owner 冲突。
+- 隔离修复分支 `test/trackingservice-wakelock-ts-res02-fix`，HEAD `5fc356ccdd54198c8878506b04f91d3dd9a95f96`。生产候选代码改动仅在测试仓库：移除 `onDestroy()` 对报告 worker WakeLock 的释放，由报告 worker `finally` 唯一释放；同批修正 DiagnosticExecutor 测试等待真实 worker thread 完全退出后再结束清理。
+- 最终 CI Run `46820903943`：`completed / success`，8/8 Jobs 成功。Android Job 执行 `gradle testDebugUnitTest assembleDebug`，`:app:testDebugUnitTest` 成功；Debug/Release APK 构建成功，Release `lintVitalRelease` 成功；APK artifact ID `15575162520`。
+- CI 日志未提供逐测试 JUnit 报告，但 Android 单元测试 Gradle task 整体成功，故该任务没有失败测试。该结论属于隔离候选自动化验证，不等同生产代码已同步。
+- 当前状态：TS-RES-02 = `VERIFIED (automated, isolated)`；生产同步 = `NOT AUTHORIZED / NOT DONE`；真机/OEM/后台限制/资源测量 = `NOT RUN`。
+- 后续需独立审查修复差异与 finally 所有权，并在用户明确批准后才可同步生产；不得合并测试仓库 PR 作为生产同步方式。
