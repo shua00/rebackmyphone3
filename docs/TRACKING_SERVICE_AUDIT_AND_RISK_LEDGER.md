@@ -33,7 +33,8 @@
 | TS-LC-01 | NetworkCallback/Receiver/LocationListener 注册与 Service 销毁竞态 | 高 | E1（历史静态审计） | NEEDS_REVALIDATION | T1 |
 | TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E1 | NEEDS_REVALIDATION | T1 |
 | TS-DB-01 | LanChatStore 关闭等待未覆盖 reportExecutor 中的潜在写入 | 高 | E1；需确认真实写入调用链和关闭顺序 | NEEDS_REVALIDATION | T1 |
-| TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker 回归失败；W2 生命周期替身测试失败；W4 真实 executor queue 测试失败 | CONFIRMED；方案 A 已提交候选，专项验证 OPEN | T1 |
+| TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker回归失败；W2 生命周期测试失败；W4 真实 executor queue 测试失败；候选 W1–W9 与最终完整 CI Run `46817694652` 全通过 | VERIFIED（自动化）；真机/资源验证待做 | T1 |
+| TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E2：当前候选与原始基线均存在 worker acquire/finally release 与 onDestroy release 同一 WakeLock 的路径；尚无专门并发复现测试 | CONFIRMED（静态所有权冲突）；待独立自动化验证 | T1 |
 | TS-RES-02 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
 | TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E1；历史审计定位到 stale Lease 异常路径 | NEEDS_REVALIDATION | T2 |
 | TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
@@ -104,3 +105,22 @@
 - 方案 A 已提交生产候选 `2120cefd171fde9a1e047b810c46d4a7de1d510f`，生产常规 CI Run `46810868823` 通过。该 CI 不包含专项 W1–W9 的独立证明。
 - 测试仓库隔离验证分支 `test/trackingservice-wifilock-solution-a-2120cef` 已同步候选文件，Blob SHA `64a331bb3860d9bb3133396ab9e87f6fe91f6eef` 与生产候选一致；PR #1 当前等待专项 CI 结果。
 - 状态拆分：缺陷 `CONFIRMED`；候选修复 `IMPLEMENTED`；修复验证 `OPEN / NOT VERIFIED`；真机与资源测量 `NOT RUN`。在专项回归、完整 CI 和测试质量审查通过前，不得将 TS-RES-01 标记为 `VERIFIED`。
+
+
+### TS-RES-01 自动化验证结论（2026-12-02）
+
+- 旧生产基线隔离测试保留了原始失败证据：W1/W2/W3/W4/W9 失败，W5/W6/W7/W8 通过；原始基线不是通过状态。
+- 候选方案 A 的 `TrackingService.java` Blob SHA 为 `64a331bb3860d9bb3133396ab9e87f6fe91f6eef`，生产分支与隔离验证分支逐字节一致。
+- 候选首次 Run `46812999967` 的 attempt 1 有 4 项非 WifiLock 测试失败，attempt 2 通过。调查确认 DiagnosticExecutor 测试存在全局 Probe worker slot 的异步释放竞态；ACK bitmap 测试在 Store 异步关闭窗口内查询旧 helper，存在测试时序竞态。
+- 测试仓库隔离分支仅调整测试同步：在 DiagnosticExecutorTest 前等待上一 Probe worker 释放 slot；在 ACK bitmap 生命周期测试中等待 Store drain/close 完成后重新打开同一数据库核验持久化。没有删减、跳过或放宽断言，也没有改生产 DiagnosticExecutor/LanChatStore。
+- 最终候选分支 HEAD：`65289303b84f140b039f1e53698c20e76eac4da3`；最终 CI Run `46817694652`：8/8 Jobs success，`:app:testDebugUnitTest` 与 Debug/Release APK 构建成功，Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 模型均成功。中间提交 Run `46817690330` 也成功。
+- 结论：TS-RES-01 的 W1–W9 自动化回归与最终完整 CI 已通过，状态更新为 `VERIFIED (automated)`。这不代表 Android 真机、OEM 电源管理、现场网络或资源功耗已验收；这些仍为 NOT RUN。
+- PR #1 保持 Draft/Open/未合并，仅作为隔离验证审查记录。生产候选文件 SHA 未变化，禁止把测试分支 PR 合并进生产仓库。
+
+### TS-RES-02 相邻风险登记（2026-12-02）
+
+- 当前报告 worker 会获取共享 `wakeLock`，并在 worker `finally` 中释放；Service 的 `onDestroy()` 也会检查并释放同一对象。
+- 原始生产基线和方案 A 候选均存在这一所有权重叠；不是本次 WifiLock 修复引入的回归。
+- Service destroy 若发生在报告 worker 的定位/HTTP 操作期间，`onDestroy()` 可能提前释放 WakeLock，worker 后续网络操作不再受该锁保护；worker finally 随后可能观察到锁已释放而不再执行释放。
+- 当前证据为静态调用路径确认（E2），尚无专门并发故障注入测试或真机复现。不要直接扩大 TS-RES-01 修改范围。
+- 后续独立验证建议：真实 report worker + 阻塞 HTTP endpoint；在请求进行中触发 Service destroy；断言 WakeLock 在 worker 完成前保持持有，完成后由唯一 owner 释放。另覆盖 queued report 在 destroy 后不启动/不 acquire WakeLock。
