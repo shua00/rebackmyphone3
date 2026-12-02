@@ -241,3 +241,13 @@
 - Artifact `app-diagnostic-and-slim-apks`：818,969 bytes，ID `15601129439`。
 - 新 Draft PR #4：<https://github.com/shua00/rebackmyphone3test/pull/4>；仍等待独立审查。无第二个审查账号时保留 Draft，不合并。
 - 生产 Java/测试代码仍未修改；生产同步仍需独立明确授权。真机/OEM Framework 回调故障注入尚未完成。
+
+
+### TS-LISTENER-01 隔离候选进展（2026-12-02）
+
+- 已复核生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`：`triggerRescueListener()` 的 already-listening 分支确实在 8 秒后再次调用自身；Listener 仍运行则继续安排下一轮。该判断与生产代码一致。
+- 正确测试基线采用测试仓库 `test/ts-db-07-python-outbox-bounds` commit `85b9472b8f121d8dd5d18b2df485c1998cf35add`，其 TrackingService Blob 与生产一致。没有使用旧的 `feature/lan-p2p-v2-only2`。
+- 隔离候选分支：`test/ts-listener-01-noop-reschedule-prod-baseline`；候选修改 commit `73e2cea0f99722588984a440197f0cd5c1cbe7a4`。
+- 最小修改：already-listening 分支直接返回，删除无实际恢复动作的 8 秒递归重排状态；保留 Listener `finally` 中网络代际切换即时恢复和真实 bind/receive 失败指数退避。
+- Python 源码契约测试已更新；CI Run `46883571471` 的 Python、Windows/Linux 三节点模拟器、Socket Binding、Windows/Linux Rescue2 reference model 等 7 个非 Android Build jobs 已通过；Android Build APK step 仍在运行，未有最终结论。
+- 状态：隔离候选待完整 CI 结果；未创建 PR、未同步生产。若 Android Build 失败，必须读取日志并修复后复跑；不得将当前状态记为完成。
