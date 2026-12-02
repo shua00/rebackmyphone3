@@ -34,7 +34,7 @@
 | TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E1 | NEEDS_REVALIDATION | T1 |
 | TS-DB-01 | LanChatStore 关闭等待未覆盖 reportExecutor 中的潜在写入 | 高 | E1；需确认真实写入调用链和关闭顺序 | NEEDS_REVALIDATION | T1 |
 | TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker回归失败；W2 生命周期测试失败；W4 真实 executor queue 测试失败；候选 W1–W9 与最终完整 CI Run `46817694652` 全通过 | VERIFIED（自动化）；真机/资源验证待做 | T1 |
-| TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：旧基线 W10 WakeLock 并发测试失败；TS-RES-01 候选交叉验证仍失败；隔离修复候选 Run `46820903943` 的 Android `testDebugUnitTest` 与完整 CI 通过 | VERIFIED（自动化、隔离候选）；生产同步/真机验证待做 | T1 |
+| TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 的 Android `testDebugUnitTest` 与完整 CI 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，Blob 与隔离候选一致；生产 CI Run `46822790859` 进行中 | IMPLEMENTED（生产已同步）；隔离自动化验证通过；生产 CI 待完成；真机待做 | T1 |
 | TS-LISTENER-01 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
 | TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E1；历史审计定位到 stale Lease 异常路径 | NEEDS_REVALIDATION | T2 |
 | TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
@@ -134,7 +134,7 @@
 - 隔离修复分支 `test/trackingservice-wakelock-ts-res02-fix`，HEAD `5fc356ccdd54198c8878506b04f91d3dd9a95f96`。生产候选代码改动仅在测试仓库：移除 `onDestroy()` 对报告 worker WakeLock 的释放，由报告 worker `finally` 唯一释放；同批修正 DiagnosticExecutor 测试等待真实 worker thread 完全退出后再结束清理。
 - 最终 CI Run `46820903943`：`completed / success`，8/8 Jobs 成功。Android Job 执行 `gradle testDebugUnitTest assembleDebug`，`:app:testDebugUnitTest` 成功；Debug/Release APK 构建成功，Release `lintVitalRelease` 成功；APK artifact ID `15575162520`。
 - CI 日志未提供逐测试 JUnit 报告，但 Android 单元测试 Gradle task 整体成功，故该任务没有失败测试。该结论属于隔离候选自动化验证，不等同生产代码已同步。
-- 当前状态：TS-RES-02 = `VERIFIED (automated, isolated)`；生产同步 = `NOT AUTHORIZED / NOT DONE`；真机/OEM/后台限制/资源测量 = `NOT RUN`。
+- 当前状态：TS-RES-02 = `VERIFIED (automated, isolated)`；生产同步 = `IMPLEMENTED`（commit `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，单文件）；生产 CI Run `46822790859` 进行中；真机/OEM/后台限制/资源测量 = `NOT RUN`。
 - 后续需独立审查修复差异与 finally 所有权，并在用户明确批准后才可同步生产；不得合并测试仓库 PR 作为生产同步方式。
 
 
@@ -146,3 +146,13 @@
 - workflow 差异只涉及隔离分支触发范围/注释，不进入生产代码。
 - 差异审查未发现额外生产行为改动；该审查属于本轮代码差异和静态调用点复核，不替代第二审查者或真机验证。
 - TS-RES-02 当前状态维持 `VERIFIED (automated, isolated)`；代码差异审查通过；生产同步仍 `NOT AUTHORIZED / NOT DONE`；真机/OEM/资源测量仍 `NOT RUN`。
+
+
+### TS-RES-02 生产同步及 CI 跟踪（2026-12-02）
+
+- 用户已明确批准单文件同步。
+- 生产分支 `feature/lan-p2p-v2-only` 同步前 TrackingService Blob `64a331bb3860d9bb3133396ab9e87f6fe91f6eef` 与隔离 TS-RES-01 crosscheck 基线一致。
+- 同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；唯一变更文件 `app/src/main/java/com/example/devicefinder/TrackingService.java`；提交 diff 仅移除 onDestroy 的 WakeLock release 并补充注释。
+- 同步后 Blob `8be30a62c67033284ff141fd04ce508866f11101`，与隔离候选 Blob 完全一致。
+- 生产 CI Run `46822790859`（head 同步提交）目前 7/7 非 Android Jobs success；Android build Job `143260558578` 正在执行 `Build APK`，结论待定。
+- 当前 TS-RES-02 状态：隔离自动化验证 `VERIFIED`；生产代码 `IMPLEMENTED`；生产 CI `IN_PROGRESS`；真机/OEM/资源验证 `NOT RUN`。
