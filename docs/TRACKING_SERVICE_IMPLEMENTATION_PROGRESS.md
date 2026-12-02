@@ -322,3 +322,16 @@
 - 新 Draft PR #4：[production-equivalent TS-LC-01/02 candidate](https://github.com/shua00/rebackmyphone3test/pull/4)，等待独立审查。PR #3 已关闭且未合并。
 - 生产代码仍未修改；生产同步需独立明确授权。Android Framework 故障注入、真机/OEM 验收仍未完成。
 - 后续 TrackingService 隔离分支必须先核对 `TrackingService.java` 基线 Blob 与生产目标 SHA；不再默认使用 `feature/lan-p2p-v2-only2`。当前已验证的测试仓库生产等价源基线是 `test/ts-db-07-python-outbox-bounds` commit `85b9472...`。
+
+
+## T0-B-02：TS-LISTENER-01 无效 8 秒递归重排隔离验证（2026-12-02）
+
+- 状态：测试仓库生产等价基线上的最小候选已提交；CI 尚未全部完成。
+- 正确基线：`test/ts-db-07-python-outbox-bounds` commit `85b9472b8f121d8dd5d18b2df485c1998cf35add`；TrackingService Blob 与生产完全一致（`8be30a62c67033284ff141fd04ce508866f11101`）。
+- 隔离分支：`test/ts-listener-01-noop-reschedule-prod-baseline`；候选代码 commit `73e2cea0f99722588984a440197f0cd5c1cbe7a4`。
+- 根因：生产 `triggerRescueListener()` 在 Listener 已运行时安排 8 秒任务，任务清除 flag 后再次调用自身；Listener 仍运行就再次安排。该任务不检查 Thread/Socket 健康、不执行恢复动作。
+- 候选：already-listening 分支直接返回；删除 `rescueListenerRetryScheduled` 字段；保留 Listener `finally` 中真实网络代际切换即时恢复及 bind/receive 失败指数退避。
+- 新增 Python 源码契约测试：禁止 8 秒调度和递归调用，同时验证真实失败退避仍存在。
+- CI Run [46883571471](https://github.com/shua00/rebackmyphone3test/actions/runs/46883571471)：Python、Windows/Linux 三节点模拟器、Windows Socket Binding、Windows/Linux Rescue2 reference model 共 7 个非 Android Build jobs 已通过；Android Build APK step 尚在运行，未取得最终结论。
+- 不创建可合并 PR、不标记批次完成，直至 Android 单元测试、Debug/Release 构建及所有 CI jobs 完成。若失败，先读日志并在隔离分支修复/复跑。
+- 生产代码未修改；生产同步需独立明确授权。
