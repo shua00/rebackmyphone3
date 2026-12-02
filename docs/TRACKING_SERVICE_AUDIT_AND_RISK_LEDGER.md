@@ -35,7 +35,7 @@
 | TS-DB-01 | LanChatStore 关闭等待未覆盖 reportExecutor 中的潜在写入 | 高 | E1；需确认真实写入调用链和关闭顺序 | NEEDS_REVALIDATION | T1 |
 | TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker回归失败；W2 生命周期测试失败；W4 真实 executor queue 测试失败；候选 W1–W9 与最终完整 CI Run `46817694652` 全通过 | VERIFIED（自动化）；真机/资源验证待做 | T1 |
 | TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 通过，8/8 Jobs 成功 | VERIFIED（自动化：隔离 + 生产 CI）；真机/OEM/资源验证待做 | T1 |
-| TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 已关闭测试稳定性问题；生产行为未发现缺陷证据 |
+| TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 隔离修正已验证；生产测试文件仍待单独授权同步 |
 | TS-LISTENER-01 | Listener 已运行分支可能形成周期性自触发/重试 | 中 | E1；需确认 Handler 取消、健康检查和触发源 | NEEDS_REVALIDATION | T1/T2 |
 | TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E1；历史审计定位到 stale Lease 异常路径 | NEEDS_REVALIDATION | T2 |
 | TS-NET-02 | 主/次 Listener 能接收但发现广播/消息首发仍依赖主路径 | 高 | E1；需核对完整 Discovery、ACK、Fan-out 和当前多路径契约 | NEEDS_REVALIDATION | T2 |
