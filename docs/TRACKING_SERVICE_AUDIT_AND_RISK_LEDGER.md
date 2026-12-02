@@ -135,7 +135,7 @@
 - 隔离修复分支 `test/trackingservice-wakelock-ts-res02-fix`，HEAD `5fc356ccdd54198c8878506b04f91d3dd9a95f96`。生产候选代码改动仅在测试仓库：移除 `onDestroy()` 对报告 worker WakeLock 的释放，由报告 worker `finally` 唯一释放；同批修正 DiagnosticExecutor 测试等待真实 worker thread 完全退出后再结束清理。
 - 最终 CI Run `46820903943`：`completed / success`，8/8 Jobs 成功。Android Job 执行 `gradle testDebugUnitTest assembleDebug`，`:app:testDebugUnitTest` 成功；Debug/Release APK 构建成功，Release `lintVitalRelease` 成功；APK artifact ID `15575162520`。
 - CI 日志未提供逐测试 JUnit 报告，但 Android 单元测试 Gradle task 整体成功，故该任务没有失败测试。该结论属于隔离候选自动化验证，不等同生产代码已同步。
-- 当前状态：TS-RES-02 = `VERIFIED (automated, isolated)`；生产同步 = `IMPLEMENTED`（commit `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，单文件）；生产 CI Run `46822790859` 进行中；真机/OEM/后台限制/资源测量 = `NOT RUN`。
+- 当前状态：TS-RES-02 隔离候选自动化验证通过；生产同步 = `IMPLEMENTED`（commit `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，单文件）；生产 CI Run `46822790859` attempt 2 = `completed / success`（8/8 Jobs）；真机/OEM/后台限制/资源测量 = `NOT RUN`。
 - 后续需独立审查修复差异与 finally 所有权，并在用户明确批准后才可同步生产；不得合并测试仓库 PR 作为生产同步方式。
 
 
@@ -146,7 +146,7 @@
 - DiagnosticExecutorTest 仅补充真实 worker thread join/终止断言；worker thread 引用在 started latch 放行前写入，清理先等待 Probe finally，再 join wrapper thread，修复的目标是避免测试之间的全局 worker slot 清理竞态。
 - workflow 差异只涉及隔离分支触发范围/注释，不进入生产代码。
 - 差异审查未发现额外生产行为改动；该审查属于本轮代码差异和静态调用点复核，不替代第二审查者或真机验证。
-- TS-RES-02 当前状态维持 `VERIFIED (automated, isolated)`；代码差异审查通过；生产同步仍 `NOT AUTHORIZED / NOT DONE`；真机/OEM/资源测量仍 `NOT RUN`。
+- TS-RES-02 当前状态：隔离自动化验证、代码差异审查及生产 CI 均通过；生产单文件同步已完成；真机/OEM/资源测量仍 `NOT RUN`。
 
 
 ### TS-RES-02 生产同步及 CI 跟踪（2026-12-02）
