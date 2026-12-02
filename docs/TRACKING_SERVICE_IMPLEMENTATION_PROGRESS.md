@@ -43,12 +43,16 @@
 - 进度记录校正提交：`65c1d2b1759f6781d61fe9a0e5959f96027bfc82`。
 - CI：截至本次回读，未发现该提交关联的 workflow run；因此不宣称 CI 通过。未运行生产代码测试，符合 docs-only 范围。
 
-## 3. 审计工作状态
+## 3. 审计与 WifiLock 修复验证状态（2026-12-02）
 
-- 首轮 TrackingService 单文件静态审计曾覆盖约 11,161 行的分段读取，并形成风险线索。
-- 本轮已重新核对分支 HEAD 和目标文件 Blob SHA，确认当前文件 Blob 为 `3cd9def09d8f63c1e46cc0df13dba9814e1c67ea`。
-- 旧审计发现尚未逐项在该快照上重新定位，因此统一登记为 `NEEDS_REVALIDATION`，不得直接进入生产修复。
-- 当前尚无本专题新建的自动化测试、真机测试或资源测量结果。
+- TrackingService 原始审计基线 Blob：`3cd9def09d8f63c1e46cc0df13dba9814e1c67ea`；生产候选提交：`2120cefd171fde9a1e047b810c46d4a7de1d510f`；候选文件 Blob：`64a331bb3860d9bb3133396ab9e87f6fe91f6eef`。
+- 生产候选方案 A 仅修改 TrackingService.java，生产常规 CI Run `46810868823` 8/8 Jobs success；该结果不替代 WifiLock 专项回归。
+- 测试仓库原隔离分支 `test/trackingservice-wifilock-94f7dcda` 基线 `09a711e229fd048b061f993f5e2eb769171acae7` 保留旧代码和历史失败证据：W1/W2/W3/W4/W9 失败，W5/W6/W7/W8 通过。旧分支专项测试总结果为 484 tests completed, 5 failed。
+- 已新建验证分支 `test/trackingservice-wifilock-solution-a-2120cef`，同步生产候选 TrackingService.java；验证分支文件 Blob 与生产候选均为 `64a331bb3860d9bb3133396ab9e87f6fe91f6eef`。
+- 验证分支同步提交：`a2928c53160154620adad367555e0aceed758cac`；随后补齐 CI push branch filter，配置提交 `6afca5027d927c720a68b1008280285e6b29bfe9`。
+- 隔离验证 PR：[#1](https://github.com/shua00/rebackmyphone3test/pull/1)，Draft，目标为旧隔离分支。当前可用工作流查询接口尚未返回该 push run 的可确认记录；CI 是否启动/完成及 W1–W9 结果仍为 `OPEN`，不得推断通过。
+- 当前结论：方案 A 是已提交生产分支且常规 CI 通过的候选修复，但专项 W1–W9 和验证质量审查尚未通过；不得标记为 `VERIFIED`，不得继续追加生产代码修改或同步其他代码。
+- 当前尚无本批真机验证或资源前后测量结果。
 
 ## 4. 下一批工作计划
 
