@@ -69,3 +69,6 @@ Artifact：`app-diagnostic-and-slim-apks`，大小 818,969 bytes，Artifact ID `
 - 旧错误基线 PR #3 已关闭且未合并；其 CI 不作为本候选证据。
 
 下一步：保留本生产等价隔离候选，等待独立审查；审查通过并获得单独生产同步授权后，才可精确同步候选代码并运行生产 CI。随后安排真机验证。TS-LISTENER-01、TS-DATA-02、TS-NET-02 仍为独立专题。
+
+
+隔离候选 Draft PR：[#4](https://github.com/shua00/rebackmyphone3test/pull/4)。旧错误基线 PR #3 已关闭且未合并。
