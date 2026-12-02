@@ -100,7 +100,7 @@
 
 ## 6. Python Outbox 容量/TTL 候选实现（仅测试仓库隔离验证）
 
-- 隔离分支：`test/ts-db-07-python-outbox-bounds`；CI 验证代码/测试提交 HEAD：`0407ba284f1cbb0d8bba663b513911610d4e5854`；随后仅补文档后的当前分支 HEAD：`c54c87742776894c6d386d054fbb8e9a45e8ac15`。
+- 隔离分支：`test/ts-db-07-python-outbox-bounds`；CI 验证的代码/测试快照 HEAD：`0407ba284f1cbb0d8bba663b513911610d4e5854`；其后仅有文档更新，不改变已验证代码/测试内容。
 - 核心实现提交：`0ccef71650c433515dfb744b0984693502c5a4ef`；专项测试提交：`0407ba284f1cbb0d8bba663b513911610d4e5854`。
 - 候选常量：Pending 最多 200 条；正文 UTF-8 字节总量最多 8 MiB；每条消息 TTL 7 天。
 - 容量检查与 Outbox 新记录写入处于同一个 `BEGIN IMMEDIATE` 事务，按所有非 delivered/expired 行计数并累计正文 UTF-8 字节；包含 waiting_peers 等仍未终结状态。容量不足或单条正文超限时拒绝新消息，不淘汰任何 Pending。
