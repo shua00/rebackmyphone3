@@ -14,8 +14,8 @@
 |---|---|
 | 仓库 | `shua00/rebackmyphone3` |
 | 分支 | `feature/lan-p2p-v2-only` |
-| 当前 HEAD（TS-RES-02 同步提交） | `8c181a0a10aecd97afc2b8559652a70a9b85bee9` |
-| HEAD 提交说明 | `Record R-03 full CI success` |
+| TS-RES-02 生产同步提交 | `8c181a0a10aecd97afc2b8559652a70a9b85bee9` |
+| 生产同步提交说明 | `fix: preserve report WakeLock until worker completion` |
 | TrackingService 路径 | `app/src/main/java/com/example/devicefinder/TrackingService.java` |
 | 当前 TrackingService Blob SHA | `8be30a62c67033284ff141fd04ce508866f11101` |
 | 文件行数 | 11,161（按换行分割计数） |
@@ -100,8 +100,10 @@
 - 生产同步提交：`8c181a0a10aecd97afc2b8559652a70a9b85bee9`；同步后生产 Blob 回读为 `8be30a62c67033284ff141fd04ce508866f11101`，与隔离候选完全一致。
 - Commit diff 核验：仅修改 `app/src/main/java/com/example/devicefinder/TrackingService.java`；仅删除 `onDestroy()` 中对报告 worker WakeLock 的释放，并添加说明注释；报告 worker acquire 与 finally release 不变。没有合并测试分支，没有带入测试文件、workflow 或依赖变更。
 - 生产 CI Run：`46822790859`（[GitHub Actions](https://github.com/shua00/rebackmyphone3/actions/runs/46822790859)），head SHA 与生产同步提交一致。
-- 当前进度：7/7 非 Android Jobs 已通过；Android `build` Job ID `143260558578` 正在运行 `Build APK`。生产 CI 尚未完成，不能标记生产验证通过。
-- 下一步：继续跟踪该 Run，检查 Android `:app:testDebugUnitTest`、Debug/Release APK 构建、lint 与 artifact 上传；若失败，先按日志定位，不扩大修复范围。CI 完成后再更新本记录和风险台账。
+- 最终 CI：Run `46822790859` attempt 2 `completed / success`，8/8 Jobs 成功。Attempt 1 的 Android 单元测试 475 项中 1 项失败；仅重跑失败的 Android build Job 后 attempt 2 成功，未修改代码。
+- Android `:app:testDebugUnitTest`、Debug APK、Release APK、`lintVitalRelease`、artifact 标记与上传均成功。Artifact ID `15576327795`，大小 817,745 bytes。
+- Attempt 1 失败的 `TrackingServiceLifecycleTest` 断言属于独立测试时序风险 TS-TEST-01，已登记并保留失败证据；attempt 2 通过不抹除该问题。
+- 下一步：真机/OEM 验收；TS-TEST-01 在测试仓库单独复现处理，不夹带进入 TS-RES-02 生产同步。
 - 真机/OEM 验收仍未进行；生产 CI 通过不等于现场验收通过。
 
 ### TS-RES-02 候选差异审查补充（2026-12-02）
@@ -112,7 +114,7 @@
 - onDestroy 对 reportExecutor 使用 `shutdown()`，允许已接受任务队列排空；worker 入口的 `serviceDestroyed` guard 阻止销毁后才启动的排队报告任务继续执行。W11 覆盖“任务确定仍在队列中时先 destroy，再释放 executor blockers”的场景。
 - DiagnosticExecutor 测试修正的顺序正确：Probe 线程先设置 AtomicReference，再 countDown started latch；清理先释放 worker、等待 Probe finally latch，再 join 实际 worker thread 并断言线程结束，避免执行器 wrapper 尚未释放全局 slot 时下一个测试开始。
 - 差异审查结论：未发现扩大生产行为范围的额外改动；TS-RES-02 核心修复与唯一 WakeLock owner 原则一致。该审查是代码差异/静态调用点审查，不替代另一位审查者的独立复核，也不替代真机验证。
-- 当前下一步：保留生产 Java 冻结；向用户提交精确同步方案并等待明确授权。若获批，只同步经过审查的 TrackingService.java 目标变更，不合并测试仓库分支，不带入测试代码和 workflow 修改；同步后必须核对生产 Blob SHA 并重新运行生产 CI。
+- 当前下一步：生产单文件同步和生产 CI 已完成；保持本批生产 Java 变更范围不再扩大。后续真机/OEM 验收与 TS-TEST-01 测试稳定性修复分别建项处理。
 
 ### 最终自动化 CI 结果
 
