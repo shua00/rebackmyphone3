@@ -113,14 +113,14 @@
 - 该次 Android Job 未单独上传 JUnit XML/逐测试报告；可确认 Gradle 单元测试任务整体成功，不能从日志提取逐项耗时/逐项报告。测试任务成功意味着该任务内没有失败测试。
 - 当前结论：TS-RES-02 修复候选的自动化验证状态为 `VERIFIED (automated, isolated)`。W10/W11 测试与此前 W1–W9 回归均包含在该候选的 Android 单元测试任务中；但不将隔离测试仓库结果等同生产同步或真机验收。
 - 真机/OEM 电源管理、真实网络请求期间的系统 WakeLock 行为、后台限制与资源测量仍为 `NOT RUN`。
-- 生产分支 Java 保持冻结；TS-RES-02 尚未获准同步生产，未合并隔离 PR，也未修改生产 TrackingService.java。
+- TS-RES-02 已按用户授权单文件同步至生产，提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` 仍在运行，尚未标记生产验证通过。未合并隔离 PR，也未带入测试代码/workflow。
 
 ### 下一步
 
-1. 对隔离候选做一次独立代码差异审查，确认唯一 owner、异常/finally 释放路径及 Service destroy 后 queued worker 的退出语义。
-2. 保留原始基线失败、TS-RES-01 交叉验证失败和最终候选通过三组证据，不覆盖历史。
-3. 待独立审查通过后，再向用户提交是否同步 TS-RES-02 到生产的明确方案；未经授权不改生产 Java。
-4. 真机验收应覆盖报告 HTTP 请求阻塞期间销毁 Service、请求成功/失败/超时、排队任务、连续创建销毁及 Android OEM 后台限制。
+1. 跟踪生产 CI Run `46822790859`，确认 Android 单元测试、Debug/Release APK、lint 和 artifact 上传最终结果。
+2. CI 完成后更新本进度文档与风险台账，将生产状态从 `IN_PROGRESS` 更新为实际结论。
+3. 安排真机验收：报告 HTTP 请求阻塞期间销毁 Service、请求成功/失败/超时、排队任务、连续创建销毁及 Android OEM 后台限制。
+4. 生产 CI 和真机验证完成前，不将 TS-RES-02 标记为全层级完成。
 
 ## 4. 下一批工作计划
 
