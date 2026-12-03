@@ -2804,6 +2804,19 @@ public class TrackingService extends Service implements LocationListener {
     private void revokeRetiredLanPathOwnerTokens(java.util.List<LanPathVersion> retiredVersions) {
         if (retiredVersions == null || retiredVersions.isEmpty()) return;
         java.util.Set<LanPathVersion> retired = new java.util.HashSet<>(retiredVersions);
+        // Path-plan retirement revokes the primary Lease inside this Path Write transaction,
+        // before refreshLanChatListenerPathPlan() can reach requestRescueListenerRestart().
+        // Publish the Service handoff generation here first, so the receive-loop finally
+        // cannot misclassify this planned retirement as an ordinary socket failure.
+        LanChatListenerInstance activePrimary = activeLanChatListenerInstance;
+        if (activePrimary != null && activePrimary.pathVersion != null
+                && retired.contains(activePrimary.pathVersion)) {
+            synchronized (rescueLock) {
+                if (activeLanChatListenerInstance == activePrimary) {
+                    lanSocketGeneration.incrementAndGet();
+                }
+            }
+        }
         for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
             if (instance != null && retired.contains(instance.pathVersion)) {
                 instance.requestStop();
