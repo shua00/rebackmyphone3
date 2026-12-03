@@ -211,4 +211,4 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 3. STA Network-scoped wildcard socket与AP exact-address socket同端口独立绑定已通过单元/CI，不代表所有Android内核/OEM的实际广播分发行为已验证。
 4. 当前无真机证据证明原始 `Primary ingress Lease became stale after publication` 日志消失，也无功耗/空闲唤醒实测。
 
-**状态：** P0 CONFIRMED；隔离候选 IMPLEMENTED；运行时代码CI_PASSED；最新测试专用HEAD CI_PENDING；DEVICE_NOT_VERIFIED；生产同步NOT_AUTHORIZED。不得关闭或同步生产，直至完整CI、并发/路径故障注入、设备矩阵和所需审查均完成。
+**状态：** P0 CONFIRMED；隔离候选 IMPLEMENTED；运行时代码CI_PASSED；最新测试专用HEAD CI_PASSED（Run 47153347141，8/8 Jobs；Android Build按测试文件变更检测跳过）；DEVICE_NOT_VERIFIED；生产同步NOT_AUTHORIZED。不得关闭或同步生产，直至完整CI、并发/路径故障注入、设备矩阵和所需审查均完成。
