@@ -164,4 +164,11 @@ public class LanNetworkPathTest {
         vpnOverWifi.addTransportType(android.net.NetworkCapabilities.TRANSPORT_VPN);
         assertFalse(LanNetworkPath.isWifiLanNetwork(vpnOverWifi));
     }
+
+    @Test public void cellularOnlyTransportNeverQualifiesAsWifiLan() {
+        android.net.NetworkCapabilities cellularOnly =
+                new android.net.NetworkCapabilities();
+        cellularOnly.addTransportType(android.net.NetworkCapabilities.TRANSPORT_CELLULAR);
+        assertFalse(LanNetworkPath.isWifiLanNetwork(cellularOnly));
+    }
 }
