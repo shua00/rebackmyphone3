@@ -29,6 +29,14 @@
 12. 本文件与GitHub真实事实不一致时标记 `NEEDS_RECONCILIATION`，以对应GitHub事实源为准，核实后再修正总控。
 
 ## 2. 状态模型
+### 2.3 审查等级与替代机制
+
+- **A级 — 独立人员审查（首选）**：审查人不是该候选代码的主要作者，具备足够上下文与审查权限；审查范围、意见、处理结果可追溯。PR作者自审不属于A级。
+- **B级 — 受控替代审查**：没有可用A级审查人时，由助手执行结构化多视角复核，包括并发/生命周期、异常与资源释放、数据一致性/持久化、兼容性/安全边界、测试有效性及反向审查；同时复核精确代码差异、测试实现和CI证据。必须记录审查主体、候选SHA、审查范围、发现项、未覆盖项、证据边界及残余风险。B级不得标记为独立审查或A级通过。
+- **C级 — 作者自检与自动化验证**：作者检查、静态分析、单元测试和CI可作为基础证据，但不能单独替代代码审查。
+- **放行边界**：B级允许专题继续进行审计、隔离测试、Review包整理和低风险可逆工作；不自动授予生产同步权限。涉及数据丢失/损坏、持久化格式或迁移、认证授权/隐私、远程控制、安全边界、不可逆操作，或缺少关键故障场景证据的高风险变更，不能仅凭B级放行生产。应等待A级审查、补足专项验证，或由用户在充分披露残余风险后作出明确的例外决策；助手不得自行豁免。
+- **生产同步仍独立授权**：任何审查等级、CI通过、PR状态均不能代替用户对具体专题、具体候选SHA和具体生产变更范围的明确授权。
+- **状态标记**：使用 `REVIEW_A_PENDING`、`REVIEW_B_IN_PROGRESS`、`REVIEW_B_PASSED_WITH_LIMITATIONS`、`REVIEW_BLOCKED` 等明确状态；不得把“替代审查通过”简写成“独立审查通过”。
 
 ### 2.1 工作状态
 `NOT_STARTED`、`AUDITING`、`IMPLEMENTING`、`TESTING`、`BLOCKED`、`CLOSED`。
@@ -45,7 +53,7 @@
 - 当前首要工作：TS-LC-01/02和TS-LISTENER-01隔离自动化CI已通过；TS-DATA-02已获测试仓库隔离实现授权，快照/上传租约/保留清理保护候选完成，最新代码提交 `5bbb78ece24cad2773574be0612df6e6a10891cc` 对应Run `47021532733` 8/8 Jobs通过。下一步为独立审查及设备/真实HTTP故障注入；生产代码未修改。
 - 生产代码状态：本次总控建设没有修改生产代码。此前已完成的生产同步仅按下方专题记录。
 - 当前生产同步授权：TS-LC-01/02、TS-LISTENER-01、TS-DATA-02、TS-NET-02的候选代码均不得据此总控建设自动获得生产同步授权；须按专题单独取得明确授权。
-- 独立审查：目前没有可用的独立审查账号；PR作者自审不视为独立审查。需要将审查阻塞如实保留，不得自行合并Draft PR。
+- 审查机制：采用A级独立人员审查、B级多视角替代审查、C级作者自检/CI三级分级。当前没有可用独立审查账号；不得将作者自审或助手复核标记为A级。B级必须明确记录审查主体、范围、反向审查结果、证据边界和残余风险；高风险变更不得仅凭B级自动放行。
 
 ## 4. 专题总表
 
@@ -61,7 +69,7 @@
 | T0-A / TS-LC-01/02 | BLOCKED（独立审查/设备验证） | CI_PASSED：隔离候选Run `47008816846`（#74）8/8 Jobs通过；Robolectric实际Service注册-destroy确定性并发屏障测试通过；注册失败回滚/重试和定位回调顺序测试已通过 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-lc-01-02-registration-race` HEAD `cb69f75d64d3c46008871e3fd59366669c9559c5`；CI代码提交 `7d8b510c579d9e07ef627ca74c0619e922eef764`；TrackingService候选Blob `9f7bda19893962bc939ce41d22768ba260a70d33`；报告/风险台账已更新 | 独立审查账号仍缺；真机/OEM系统服务阻塞和现场网络验证未完成。旧PR #4采用另一套registrationLock候选，不得混用本候选证据 |
 | TS-LC-01/02旧候选PR | BLOCKED（独立审查） | PR候选Run `46881280116` 8/8通过 | 未审查、未合并、未同步生产 | [Draft PR #4](https://github.com/shua00/rebackmyphone3test/pull/4)，head SHA `3e62802247ff7f51f76bd5fe9d91efc51139746b`；采用 `registrationLock` | 与当前 `ServiceRegistrationGate` 候选不是同一实现；不能合并两套CI证据。PR #4保持Draft |
 | TS-LISTENER-01 | BLOCKED（独立审查/设备验证） | CI_PASSED：Run `46883571471`第二次尝试（run_attempt=2）8/8 Jobs成功；Android单测、Debug APK、Slim Release APK成功；首次失败为Robolectric Maven依赖下载 `SocketException: Connection reset`，无业务代码变更后重跑成功 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-listener-01-noop-reschedule-prod-baseline` HEAD `150d52398c34f1073310a4a1749429cbc64e52d9`；CI验证提交 `5812c70fa09e52124ce9e7ecfcf95280339b071d`；候选代码提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4`；Artifact 817,056 bytes / ID `15673318203` | 独立审查和真机/OEM Listener运行/失败恢复验证待完成；不把自动化CI通过视为生产同步或现场验收 |
-| TS-DATA-02 | TESTING（隔离候选） | E3：测试仓库Run `47026439909` completed/success，8/8 Jobs；覆盖快照封存、活动日志隔离、上传租约互斥、clearAfter=false保留、活动上传期间7天清理保护及 TrackingService 本地HTTP 200/503故障注入 | TEST_AUTHORIZED / ISOLATED_VERIFIED / REVIEW_PENDING；生产未授权同步、未修改 | 测试分支 `test/ts-data-02-log-upload-snapshot` HEAD `d97fd19979e4ed7d6a9240cebd01552b4b230f40`；代码验证SHA `5bbb78ece24cad2773574be0612df6e6a10891cc`；[隔离验证报告](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md) | 独立审查、真机/OEM文件系统与真实HTTP故障注入待完成；生产同步需另行明确授权 |
+| TS-DATA-02 | TESTING（隔离候选冻结，审查准备） | E3：测试仓库Run `47026439909` completed/success，8/8 Jobs；覆盖快照封存、活动日志隔离、上传租约互斥、保留/清理策略及 TrackingService 本地HTTP 200/503故障注入 | TEST_AUTHORIZED / ISOLATED_VERIFIED / REVIEW_PENDING；生产未授权同步、未修改 | 测试分支 `test/ts-data-02-log-upload-snapshot` HEAD `2ce701087da925984a5f008aee9a5e8f294c6b79`；代码提交 `ec2cae48ff9d6b6d0566af6a0a0fcd5add983dc5`；[隔离验证报告](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md) | 当前无A级独立审查人；先执行B级多视角反向审查并形成明确报告。真机/OEM文件系统、真实网络断连/远端中断、长时间日志增长仍待验证；生产同步另需用户明确授权 |
 | TS-NET-02 | AUDITING | STATIC_AUDIT：Secondary Listener可验证Peer，但空收件人首发只走主路径；主Listener绑定失败时次路径不提升为发送入口 | 仅静态发现；未授权生产实现 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)及TrackingService风险台账 | 先明确多路径收件人准入/发送降级语义，再建立隔离回归 |
 
 ## 5. 测试仓库开放PR快照
@@ -79,7 +87,7 @@
 
 1. TS-LC-01/02：隔离并发注册-destroy回归已通过Run `47008816846`（#74）；保留独立审查、真机/OEM验证阻塞，不同步生产。
 2. TS-LISTENER-01：Run `46883571471`第二次尝试8/8成功；记录首次失败为Robolectric Maven依赖下载连接重置，不修改业务代码；保留独立审查、真机/OEM验证阻塞。
-3. TS-DATA-02隔离候选已完成，Run `47021532733` 8/8 Jobs通过；先完成独立审查和真机/真实HTTP故障注入，不生产同步。
+3. TS-DATA-02隔离候选及本地HTTP故障注入已完成，Run `47026439909` 8/8 Jobs通过；按三级审查机制先执行B级多视角反向审查、整理Review包和残余风险，再决定是否需要外部审查/设备验证；生产同步仍需另行明确授权。
 4. 随后复核TS-NET-02的主/次Listener发现、消息准入与发送降级契约；不得把静态风险直接变成未经验证的修复。
 5. 按专题分别记录独立审查阻塞；不得自行合并PR或生产同步。
 
@@ -113,5 +121,6 @@
 ## 9. 事件记录
 
 - 初始建立事件：[2026-12-03 总控建立与职责迁移](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-001`。
+- 审查机制调整：[2026-12-03 三级审查机制与替代审查边界](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-006`。
 - TS-DATA-02隔离候选与CI结果：[2026-12-03 TS-DATA-02隔离验证](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-004`。
 - TS-DATA-02第二轮HTTP故障注入：[2026-12-03 TS-DATA-02 HTTP验证](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-005`。
