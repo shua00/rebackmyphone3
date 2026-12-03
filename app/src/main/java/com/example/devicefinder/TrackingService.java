@@ -10513,6 +10513,12 @@ public class TrackingService extends Service implements LocationListener {
         };
         synchronized (lanChatListenerRetryLock) {
             if (serviceDestroyed) return;
+            // A network event can admit a replacement between the failed worker's final
+            // rescueLock release and this scheduling call. Never leave a retry deadline
+            // behind an already-running listener; otherwise it could accelerate a later fault.
+            synchronized (rescueLock) {
+                if (isListeningForRescue || serviceDestroyed) return;
+            }
             if (pendingLanChatListenerRetry != null) {
                 handler.removeCallbacks(pendingLanChatListenerRetry);
             }

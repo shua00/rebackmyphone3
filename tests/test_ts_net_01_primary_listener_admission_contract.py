@@ -138,6 +138,8 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
         self.assertIn("pendingLanChatListenerRetry != this", retry_helper)
         self.assertIn("pendingLanChatListenerRetry = retry", retry_helper)
         self.assertIn("handler.postDelayed(retry", retry_helper)
+        self.assertIn("synchronized (rescueLock)", retry_helper)
+        self.assertIn("if (isListeningForRescue || serviceDestroyed) return;", retry_helper)
         self.assertEqual(
             self.source.count("scheduleLanChatListenerRetry(retryDelayMs);"),
             2,
