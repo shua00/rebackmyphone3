@@ -1,0 +1,96 @@
+"""Static regression contract for P0 TS-NET-01.
+
+These checks lock down ordering and event-driven admission in the production
+TrackingService source. They complement Java policy tests; they do not replace
+Android runtime, OEM hotspot, or real network-switch validation.
+"""
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICE = ROOT / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+
+
+class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = SERVICE.read_text(encoding="utf-8")
+
+    def method(self, start_marker, end_marker):
+        start = self.source.index(start_marker)
+        end = self.source.index(end_marker, start)
+        return self.source[start:end]
+
+    def test_startup_readiness_is_published_only_after_complete_path_snapshot(self):
+        refresh = self.method(
+            "private void refreshLanChatListenerPathPlan(",
+            "static boolean requiresPathOwnedPrimaryListenerRestart(",
+        )
+        self.assertIn("if (!published || update[0] == null) return;", refresh)
+        self.assertLess(
+            refresh.index("if (!published || update[0] == null) return;"),
+            refresh.index("lanChatPathPlanReady = true;"),
+        )
+        self.assertIn("if (!lanChatPathPlanReady)", self.source)
+
+    def test_no_path_returns_before_already_listening_retry_scheduler(self):
+        trigger = self.method(
+            "private void triggerRescueListener()",
+            "private void sendLocalUdpMessage(",
+        )
+        self.assertIn("!lanChatPathPlanReady", trigger)
+        self.assertIn("!hasPlannedPrimary && !legacyWifiFallback", trigger)
+        self.assertLess(
+            trigger.index("!hasPlannedPrimary && !legacyWifiFallback"),
+            trigger.index('scheduleLanChatTask("rescue-listener-retry"'),
+        )
+
+    def test_primary_admission_rejects_sentinel_before_owner_or_socket_start(self):
+        start = self.method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        self.assertIn("LanChatListenerPathAdmissionPolicy.canStart(", start)
+        self.assertLess(
+            start.index("LanChatListenerPathAdmissionPolicy.canStart("),
+            start.index("Runnable publishListenerInstance"),
+        )
+        self.assertIn("LOCAL_INTERFACE_CANDIDATE", start)
+
+    def test_multicast_lock_is_acquired_only_after_ingress_lease_capture(self):
+        start = self.method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        self.assertIn("LanChatDispatchContext.capture(", start)
+        self.assertIn("primaryIngressContext.isCurrent()", start)
+        self.assertLess(
+            start.index("LanChatDispatchContext.capture("),
+            start.index("multicastLock.acquire()"),
+        )
+
+    def test_http_report_failure_does_not_restart_udp_listener(self):
+        marker = "if (consecutiveFailures >= 1 && !serviceDestroyed)"
+        index = self.source.index(marker)
+        block = self.source[index:index + 300]
+        self.assertNotIn("triggerRescueListener()", block)
+        self.assertIn("fetchRemoteConfig()", block)
+
+    def test_hotspot_and_network_path_events_can_wake_an_absent_primary(self):
+        hotspot = self.method(
+            "private void registerLanHotspotStateReceiver()",
+            "private void registerNetworkCallback()",
+        )
+        network = self.method(
+            "private void refreshWifiLanTransport(",
+            "private void refreshLanTransferDiscoveryNow(",
+        )
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason)", hotspot)
+        self.assertIn("triggerRescueListener()", hotspot)
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason)", network)
+        self.assertIn("triggerRescueListener()", network)
+
+
+if __name__ == "__main__":
+    unittest.main()
