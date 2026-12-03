@@ -194,6 +194,8 @@ public class TrackingService extends Service implements LocationListener {
     private volatile LanNetworkPath rescueSocketBoundPath;
     // Event-driven immutable path plan; it creates no sockets, workers, timers, or probes.
     private volatile LanChatListenerPathPlan lanChatListenerPathPlan;
+    // Becomes true only after one complete LAN path snapshot (including a complete empty set) is published.
+    private volatile boolean lanChatPathPlanReady;
     private AlarmManager alarmManager;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -1564,8 +1566,12 @@ public class TrackingService extends Service implements LocationListener {
                     listening = isListeningForRescue;
                 }
                 if (!listening && !serviceDestroyed) {
-                    FileLogger.log(this, "SERVICE", "⚠️ 自愈: UDP 监听已死，重新拉起");
-                    triggerRescueListener();
+                    if (!lanChatPathPlanReady) {
+                        FileLogger.logD("SERVICE", "UDP self-heal deferred until initial LAN path plan is ready");
+                    } else {
+                        FileLogger.log(this, "SERVICE", "⚠️ 自愈: UDP 监听已死，重新拉起");
+                        triggerRescueListener();
+                    }
                 }
 
                 try {
@@ -2993,6 +2999,8 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
             if (!published || update[0] == null) return;
+            // A complete empty snapshot is also ready: it means no LAN listener should start.
+            lanChatPathPlanReady = true;
 
             // Gate locks have been released. Physical resource cleanup is deliberately outside.
             cleanupRetiredLanPathResources(update[0].retiredVersions);
@@ -3371,6 +3379,13 @@ public class TrackingService extends Service implements LocationListener {
                 ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
                 // Publish the shared path lifecycle before independent Transfer resources consume it.
                 refreshLanChatListenerPathPlan(cm, reason);
+                LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+                boolean primaryListening;
+                synchronized (rescueLock) { primaryListening = isListeningForRescue; }
+                if (lanChatPathPlanReady && currentPlan != null
+                        && currentPlan.primary() != null && !primaryListening) {
+                    triggerRescueListener();
+                }
                 refreshLanTransferTcpListener(reason);
                 String current = buildWifiLanFingerprint(cm);
                 // A transient ConnectivityManager/API failure is not evidence that the LAN
@@ -4759,7 +4774,15 @@ public class TrackingService extends Service implements LocationListener {
                         String reason = "hotspot/tethering event: " + action;
                         refreshLanChatListenerPathPlan(cm, reason);
                         // OEM hotspot interfaces may not surface as ConnectivityManager
-                        // Networks, so the broadcast must also reconcile transfer resources.
+                        // Networks. Start a newly admitted AP-only primary on this event.
+                        LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+                        boolean primaryListening;
+                        synchronized (rescueLock) { primaryListening = isListeningForRescue; }
+                        if (lanChatPathPlanReady && currentPlan != null
+                                && currentPlan.primary() != null && !primaryListening) {
+                            triggerRescueListener();
+                        }
+                        // The broadcast must also reconcile transfer resources.
                         refreshLanTransferTcpListener(reason);
                     }
                 });
@@ -6528,6 +6551,10 @@ public class TrackingService extends Service implements LocationListener {
     private void triggerRescueListener() {
         synchronized (lanPathReconcileLock) {
             if (serviceDestroyed) return;
+            if (!lanChatPathPlanReady) {
+                FileLogger.logD("UDP", "Primary Listener start deferred: LAN path plan is not ready");
+                return;
+            }
             boolean alreadyListening;
             synchronized (rescueLock) {
                 alreadyListening = isListeningForRescue;
@@ -9806,12 +9833,29 @@ public class TrackingService extends Service implements LocationListener {
                 ? null : listenerPlanSnapshot.primary();
         final boolean primaryIsLocalCandidate = plannedPrimaryPath != null
                 && plannedPrimaryPath.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE;
-        final String listenerPathFingerprint = primaryIsLocalCandidate
+        final String candidatePathFingerprint = primaryIsLocalCandidate
                 ? plannedPrimaryPath.diagnosticFingerprint()
                 : (wifiLanFingerprint == null || wifiLanFingerprint.isEmpty())
                     ? (plannedPrimaryPath == null ? wifiLanFingerprint
                             : plannedPrimaryPath.diagnosticFingerprint())
                     : wifiLanFingerprint;
+        final boolean legacyWifiFallback = plannedPrimaryPath == null
+                && Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                && hasUsableWifiLanPath();
+        if (!LanChatListenerPathAdmissionPolicy.canStart(
+                lanChatPathPlanReady, plannedPrimaryPath != null,
+                legacyWifiFallback, candidatePathFingerprint)) {
+            FileLogger.logD("UDP", "Primary Listener admission deferred: no validated LAN path"
+                    + " planReady=" + lanChatPathPlanReady
+                    + " plannedPrimary=" + (plannedPrimaryPath != null)
+                    + " fingerprint=" + (candidatePathFingerprint == null ? "null" : candidatePathFingerprint));
+            return;
+        }
+        // A sentinel is never a path identity. Pre-M legacy Wi-Fi may retain its pathless
+        // command listener, but it must not create a fake Runtime Lease or ingress context.
+        final String listenerPathFingerprint =
+                LanChatListenerPathAdmissionPolicy.isUsableFingerprint(candidatePathFingerprint)
+                        ? candidatePathFingerprint : null;
         final LanPathVersion listenerPathVersion;
         try {
             listenerPathVersion = plannedPrimaryPath == null ? null
@@ -9859,21 +9903,6 @@ public class TrackingService extends Service implements LocationListener {
             listenerInstance.requestStop();
             return;
         }
-        // Acquire outside the Gate, but under rescueLock. onDestroy's Service Write has
-        // already serialized against Path-scoped admission and will release this lock later.
-        synchronized (rescueLock) {
-            if (!serviceDestroyed && activeLanChatListenerInstance == listenerInstance
-                    && (listenerResourceOwner == null || listenerResourceOwner.isActive())
-                    && multicastLock != null && !multicastLock.isHeld()) {
-                try {
-                    multicastLock.acquire();
-                    FileLogger.log(this, "UDP", "🔓 MulticastLock 已获取");
-                } catch (Exception e) {
-                    FileLogger.log(this, "UDP", "⚠️ MulticastLock 获取失败: " + e.getMessage());
-                }
-            }
-        }
-
         Thread listenerThread = new Thread(() -> {
             DatagramSocket rescueSocket = null;
             boolean listenerFailed = false;
@@ -9971,8 +10000,29 @@ public class TrackingService extends Service implements LocationListener {
                 final LanChatDispatchContext primaryIngressContext = listenerPathFingerprint == null
                         ? null : LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket,
                                 listenerPathFingerprint, listenerIngressGeneration);
-                if (listenerPathFingerprint != null && primaryIngressContext == null) {
+                if (listenerPathFingerprint != null
+                        && (primaryIngressContext == null || !primaryIngressContext.isCurrent())) {
                     throw new java.net.SocketException("Primary ingress Lease became stale after publication");
+                }
+                // Acquire multicast reception only after the bound socket and any required
+                // ingress Lease have both been validated. Invalid/no-path attempts own no lock.
+                synchronized (rescueLock) {
+                    if (serviceDestroyed || activeLanChatListenerInstance != listenerInstance
+                            || !listenerInstance.ownsSocket(publishedSocket)
+                            || (listenerResourceOwner != null && !listenerResourceOwner.isActive())
+                            || (listenerPathVersion != null
+                                && !lanPathLifecycle.isCurrent(listenerPathVersion))
+                            || (primaryIngressContext != null && !primaryIngressContext.isCurrent())) {
+                        throw new java.net.SocketException("Primary listener ownership changed before readiness");
+                    }
+                    if (multicastLock != null && !multicastLock.isHeld()) {
+                        try {
+                            multicastLock.acquire();
+                            FileLogger.log(this, "UDP", "🔓 MulticastLock 已获取");
+                        } catch (Exception e) {
+                            FileLogger.log(this, "UDP", "⚠️ MulticastLock 获取失败: " + e.getMessage());
+                        }
+                    }
                 }
                 // A published Socket is not a ready Listener until its exact ingress Lease
                 // has been captured and validated. Only this point resets failure backoff.
