@@ -10307,6 +10307,10 @@ public class TrackingService extends Service implements LocationListener {
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
                 FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
             } finally {
+                // Snapshot the external stop intent before our own cleanup revokes the
+                // Instance. revokeLanChatListenerResource() sets stopRequested itself;
+                // reading it after that call would suppress every ordinary failure count.
+                final boolean stopRequestedBeforeCleanup = listenerInstance.isStopRequested();
                 // Invalidate this concrete listener incarnation under Path Write before
                 // unregistering routes or releasing the bound socket.
                 revokeLanChatListenerResource(listenerInstance);
@@ -10359,7 +10363,7 @@ public class TrackingService extends Service implements LocationListener {
                 // A deliberate stop or path-generation handoff is not a retryable failure.
                 // All other bind, Lease-capture, and receive-loop failures share one budget.
                 if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
-                        && !listenerInstance.isStopRequested()) {
+                        && !stopRequestedBeforeCleanup) {
                     int failureCount = lanChatListenerRetryBackoff.recordFailure();
                     FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数=" + failureCount);
                 }

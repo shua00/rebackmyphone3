@@ -87,6 +87,20 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
             start.index("multicastLock.acquire()"),
         )
 
+    def test_failure_backoff_snapshots_stop_intent_before_own_cleanup_revokes_instance(self):
+        start = self.method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        cleanup = start[start.index("} finally {"):]
+        snapshot = cleanup.index("stopRequestedBeforeCleanup = listenerInstance.isStopRequested()")
+        revoke = cleanup.index("revokeLanChatListenerResource(listenerInstance)")
+        failure_count = cleanup.index("lanChatListenerRetryBackoff.recordFailure()")
+        self.assertLess(snapshot, revoke)
+        self.assertLess(revoke, failure_count)
+        self.assertIn("&& !stopRequestedBeforeCleanup", cleanup)
+        self.assertNotIn("&& !listenerInstance.isStopRequested()", cleanup)
+
     def test_thread_start_failure_has_recovery_without_receive_loop_finally(self):
         start = self.method(
             "private void startRescueListener()",
