@@ -204,12 +204,16 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("lanDispatchGate.withPathWrites", admission)
         self.assertIn("if (serviceDestroyed) return;", admission)
         self.assertIn("if (!admissionGateOpen || !admitted.get())", admission)
-        self.assertLess(
-            admission.index("publishListenerInstance"),
-            admission.index("multicastLock.acquire()"),
-        )
-        self.assertLess(admission.index("synchronized (rescueLock)"),
-                        admission.index("multicastLock.acquire()"))
+        # Socket/Lease publication occurs in the receive worker. MulticastLock
+        # admission is intentionally later than the exact ingress Lease check.
+        self.assertIn("publishListenerInstance", admission)
+        self.assertNotIn("multicastLock.acquire()", admission)
+        lease_check = runnable_start.index("primaryIngressContext.isCurrent()")
+        lock_guard = runnable_start.index("synchronized (rescueLock)", lease_check)
+        lock_acquire = runnable_start.index("multicastLock.acquire()")
+        self.assertLess(runnable_start.index("LanChatDispatchContext.capture("), lock_acquire)
+        self.assertLess(lease_check, lock_guard)
+        self.assertLess(lock_guard, lock_acquire)
         owner_cleanup = finally_block[finally_block.index("if (ownsListener)"):finally_block.index("// A deliberate Wi-Fi path replacement")]
         self.assertIn("releaseLanMulticastLock();", owner_cleanup)
         self.assertEqual(1, finally_block.count("releaseLanMulticastLock();"))
@@ -5053,8 +5057,10 @@ class AndroidLanExplicitSocketRestartTests(unittest.TestCase):
         self.assertIn("oldSocket.close()", helper)
         self.assertLess(helper.index("retireActivePrimaryListenerForRestart"), helper.index("oldSocket.close()"))
         self.assertIn("triggerRescueListener()", helper)
-        self.assertIn('requestRescueListenerRestart("ACTION_RESTART_UDP")', source)
-        self.assertIn('requestRescueListenerRestart("restart_udp")', source)
+        # Both public restart entry points must request the explicit generation
+        # handoff; the reason string is diagnostic and the start flag is explicit.
+        self.assertIn('requestRescueListenerRestart("ACTION_RESTART_UDP", true)', source)
+        self.assertIn('requestRescueListenerRestart("restart_udp", true)', source)
         self.assertNotIn('if (rescueSocketRef != null) { try { rescueSocketRef.close(); } catch (Exception ignored) {} }', source)
         self.assertNotIn('if (rescueSocketRef != null) {\n                        try { rescueSocketRef.close(); } catch (Exception ignored) {}\n                    }', source)
 
