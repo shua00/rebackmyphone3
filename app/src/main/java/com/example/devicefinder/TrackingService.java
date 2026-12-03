@@ -804,8 +804,6 @@ public class TrackingService extends Service implements LocationListener {
                 thread.setPriority(Thread.NORM_PRIORITY);
                 return thread;
             });
-    private final java.util.concurrent.atomic.AtomicBoolean rescueListenerRetryScheduled =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
     // Failure backoff exists only for already-planned secondary paths; the stable
     // single-listener fast path never allocates retry tasks or per-path counters.
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
@@ -6580,14 +6578,8 @@ public class TrackingService extends Service implements LocationListener {
             }
 
             if (alreadyListening) {
-                // Coalesce listener recovery on the LAN scheduler, not the main Looper.
-                if (rescueListenerRetryScheduled.compareAndSet(false, true)) {
-                    boolean scheduled = scheduleLanChatTask("rescue-listener-retry", () -> {
-                        rescueListenerRetryScheduled.set(false);
-                        triggerRescueListener();
-                    }, 8000L);
-                    if (!scheduled) rescueListenerRetryScheduled.set(false);
-                }
+                // A live receive loop owns its own failure/finally handoff. Network callbacks
+                // own path changes; a trigger must not create a recurring 8-second poll.
                 return;
             }
             startRescueListener();
