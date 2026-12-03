@@ -3388,18 +3388,21 @@ public class TrackingService extends Service implements LocationListener {
                     FileLogger.logD("CHAT", "Wi-Fi LAN fingerprint unavailable; retaining verified peer routes");
                     return;
                 }
+                final boolean fingerprintUnchanged;
                 synchronized (rescueLock) {
                     String previous = wifiLanFingerprint;
-                    if (previous == null || previous.equals(current)) {
-                        wifiLanFingerprint = current;
-                        LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
-                        boolean primaryListening = isListeningForRescue;
-                        if (lanChatPathPlanReady && currentPlan != null
-                                && currentPlan.primary() != null && !primaryListening) {
-                            triggerRescueListener();
-                        }
-                        return;
+                    fingerprintUnchanged = previous == null || previous.equals(current);
+                    if (fingerprintUnchanged) wifiLanFingerprint = current;
+                }
+                if (fingerprintUnchanged) {
+                    LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+                    boolean primaryListening;
+                    synchronized (rescueLock) { primaryListening = isListeningForRescue; }
+                    if (lanChatPathPlanReady && currentPlan != null
+                            && currentPlan.primary() != null && !primaryListening) {
+                        triggerRescueListener();
                     }
+                    return;
                 }
                 final DatagramSocket oldSocket =
                         retireActivePrimaryListenerForRestart(true, current);
@@ -6552,6 +6555,15 @@ public class TrackingService extends Service implements LocationListener {
             if (serviceDestroyed) return;
             if (!lanChatPathPlanReady) {
                 FileLogger.logD("UDP", "Primary Listener start deferred: LAN path plan is not ready");
+                return;
+            }
+            LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+            boolean hasPlannedPrimary = currentPlan != null && currentPlan.primary() != null;
+            boolean legacyWifiFallback = !hasPlannedPrimary
+                    && Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    && hasUsableWifiLanPath();
+            if (!hasPlannedPrimary && !legacyWifiFallback) {
+                FileLogger.logD("UDP", "Primary Listener start deferred: no validated LAN path; waiting for network event");
                 return;
             }
             boolean alreadyListening;
