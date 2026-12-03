@@ -12,7 +12,6 @@ on:
       - "main"
       - "master"
       - "feature/lan-p2p-v2-only"
-      - "fix/p0-ts-net-01-primary-ingress-lease-20261203"
     paths:
       # Android source and build inputs
       - "app/**"
