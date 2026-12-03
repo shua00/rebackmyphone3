@@ -48,7 +48,7 @@
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
 | TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
 | TS-DATA-01 | 历史记录按换行裁剪可能破坏多行长消息边界 | 中 | E1 | NEEDS_REVALIDATION | T3 |
-| TS-DATA-02 | 上传日志快照与并发写入/保留清理 | 高 | E2：生产路径旧File引用存在误删风险；E3：隔离候选Run 47021532733，8/8 Jobs通过，覆盖不可变快照、活动日志隔离、上传租约互斥、失败/不清理保留及活动期间保留清理保护 | 生产缺陷仍CONFIRMED；隔离候选VERIFIED（独立审查/真机/真实HTTP故障注入待完成） | T3 |
+| TS-DATA-02 | 上传日志快照与并发写入/保留清理 | 高 | E2：生产路径旧File引用存在误删风险；E3：隔离候选Run 47025006964，8/8 Jobs通过，覆盖不可变快照、活动日志隔离、上传租约互斥、HTTP 200成功清理、HTTP 503失败保留、上传期间7天保留清理保护 | 生产缺陷仍CONFIRMED；隔离候选VERIFIED（独立审查/真机/OEM/真实网络断连待完成） | T3 |
 | TS-DATA-03 | SharedPreferences 读改写并发可能覆盖消息历史 | 中 | E1 | NEEDS_REVALIDATION | T3 |
 | TS-EXEC-01 | maintenanceExecutor 中慢速配对任务可能阻塞路径维护 | 中 | E1；需测量任务时长、队列和拒绝策略 | NEEDS_REVALIDATION | T3 |
 | TS-EXEC-02 | reportExecutor 线程数/裸线程/HTTP 超时和并发边界需量化 | 中 | E1；线程池总数不能直接等同运行时线程数 | NEEDS_REVALIDATION | T3 |
@@ -262,5 +262,5 @@
 - 新增 `FileLoggerUploadSnapshotTest` 四项回归：成功清理与新活动日志隔离、clearAfter=false 保留、租约互斥/释放后可重试、活动上传期间过期快照不被保留清理删除。
 - 完整 CI：Run `47021532733`，completed/success，8/8 Jobs；Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2、Android 单元测试、Debug/Slim Release APK 均通过。Artifact `app-diagnostic-and-slim-apks` 820,553 bytes，ID `15680670168`。
 - 详细测试和变更边界见测试仓库 [TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md)。
-- 证据状态：E3 隔离自动化验证通过；独立审查、真机/OEM文件系统行为、真实HTTP上传失败/断网故障注入仍未完成。生产缺陷不能因为隔离候选通过而标记为已修复。
+- 证据状态：E3 隔离自动化验证通过，已包含本地HTTP 200/503真实上传线程故障注入；独立审查、真机/OEM文件系统行为、真实网络断连/远端中途断连仍未完成。生产缺陷不能因为隔离候选通过而标记为已修复。
 - 生产分支源代码保持不变：TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；FileLogger Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb`。无生产同步、无合并、无生产CI。
