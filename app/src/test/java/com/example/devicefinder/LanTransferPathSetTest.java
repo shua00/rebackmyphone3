@@ -68,6 +68,16 @@ public class LanTransferPathSetTest {
                 Collections.<String>emptySet());
     }
 
+    @Test public void cellularOnlyOrVpnOnlyCannotCreateAnyLanPathOrPrimaryAdmission() throws Exception {
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Collections.<LanNetworkPath>emptyList(),
+                Arrays.asList(ap("rmnet_data0", "10.0.0.2"), ap("tun0", "10.8.0.2")),
+                new HashSet<>(Arrays.asList("rmnet_data0", "tun0")));
+        assertEquals(0, paths.size());
+        assertFalse(LanChatListenerPathAdmissionPolicy.canStart(
+                true, false, false, "NO_WIFI"));
+    }
+
     @Test public void acceptsCompleteEmptyPathSet() throws Exception {
         LanTransferPathSet paths = LanTransferPathSet.select(
                 Collections.<LanNetworkPath>emptyList(),
