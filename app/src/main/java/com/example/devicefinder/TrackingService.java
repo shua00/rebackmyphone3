@@ -2897,22 +2897,27 @@ public class TrackingService extends Service implements LocationListener {
      */
     private DatagramSocket retireActivePrimaryListenerForRestart(
             boolean clearBoundWifiNetwork, String nextWifiFingerprint) {
-        while (true) {
-            final LanChatListenerInstance observed;
-            synchronized (rescueLock) {
-                observed = activeLanChatListenerInstance;
+        final LanChatListenerInstance observed;
+        // Publish the handoff generation BEFORE revoking the Owner/Lease. Otherwise the
+        // receive worker can observe a stale Lease, enter finally, and misclassify the
+        // intentional path handoff as an ordinary failure while the generation is still old.
+        synchronized (rescueLock) {
+            observed = activeLanChatListenerInstance;
+            lanSocketGeneration.incrementAndGet();
+            if (nextWifiFingerprint != null) wifiLanFingerprint = nextWifiFingerprint;
+            if (clearBoundWifiNetwork) {
+                lanChatBoundWifiNetwork = null;
+                rescueSocketBoundPath = null;
             }
-            if (observed != null) revokeLanChatListenerResource(observed);
-            synchronized (rescueLock) {
-                if (activeLanChatListenerInstance != observed) continue;
-                if (nextWifiFingerprint != null) wifiLanFingerprint = nextWifiFingerprint;
-                lanSocketGeneration.incrementAndGet();
-                if (clearBoundWifiNetwork) {
-                    lanChatBoundWifiNetwork = null;
-                    rescueSocketBoundPath = null;
-                }
-                return observed != null ? observed.socket() : rescueSocketRef;
-            }
+        }
+        // Never hold rescueLock while acquiring Path Write; callers serialize restart/start
+        // transitions with lanPathReconcileLock. The generation is already visible to finally.
+        if (observed != null) revokeLanChatListenerResource(observed);
+        synchronized (rescueLock) {
+            // The old receive loop may have completed cleanup while its Owner was being
+            // revoked. Return its immutable socket reference (possibly already closed); its
+            // finally observes the advanced generation and performs the immediate handoff.
+            return observed != null ? observed.socket() : rescueSocketRef;
         }
     }
 
