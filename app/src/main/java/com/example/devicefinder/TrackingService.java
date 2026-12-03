@@ -3379,13 +3379,6 @@ public class TrackingService extends Service implements LocationListener {
                 ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
                 // Publish the shared path lifecycle before independent Transfer resources consume it.
                 refreshLanChatListenerPathPlan(cm, reason);
-                LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
-                boolean primaryListening;
-                synchronized (rescueLock) { primaryListening = isListeningForRescue; }
-                if (lanChatPathPlanReady && currentPlan != null
-                        && currentPlan.primary() != null && !primaryListening) {
-                    triggerRescueListener();
-                }
                 refreshLanTransferTcpListener(reason);
                 String current = buildWifiLanFingerprint(cm);
                 // A transient ConnectivityManager/API failure is not evidence that the LAN
@@ -3399,6 +3392,12 @@ public class TrackingService extends Service implements LocationListener {
                     String previous = wifiLanFingerprint;
                     if (previous == null || previous.equals(current)) {
                         wifiLanFingerprint = current;
+                        LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+                        boolean primaryListening = isListeningForRescue;
+                        if (lanChatPathPlanReady && currentPlan != null
+                                && currentPlan.primary() != null && !primaryListening) {
+                            triggerRescueListener();
+                        }
                         return;
                     }
                 }
