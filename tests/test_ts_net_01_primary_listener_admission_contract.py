@@ -143,8 +143,11 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
             2,
         )
         self.assertNotIn("handler.postDelayed(() ->", start)
-        destroy = self.method("public void onDestroy()", "private void parseResponse(")
-        self.assertIn("cancelLanChatListenerRetry();", destroy)
+        destroy_start = self.source.index("public void onDestroy()")
+        destroy_cancel = self.source.index("cancelLanChatListenerRetry();", destroy_start)
+        destroy_cleanup = self.source.index("closeLanTransferResources();", destroy_start)
+        self.assertLess(destroy_start, destroy_cancel)
+        self.assertLess(destroy_cancel, destroy_cleanup)
 
     def test_thread_start_failure_has_recovery_without_receive_loop_finally(self):
         start = self.method(
