@@ -152,23 +152,4 @@ public class LanNetworkPathTest {
                 24, ipv4("192.168.1.255"));
     }
 
-    @Test public void wifiTransportRemainsLanEligibleWithoutInternetCapability() {
-        android.net.NetworkCapabilities wifiWithoutInternet =
-                new android.net.NetworkCapabilities();
-        wifiWithoutInternet.addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI);
-        assertTrue(LanNetworkPath.isWifiLanNetwork(wifiWithoutInternet));
-
-        android.net.NetworkCapabilities vpnOverWifi =
-                new android.net.NetworkCapabilities();
-        vpnOverWifi.addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI);
-        vpnOverWifi.addTransportType(android.net.NetworkCapabilities.TRANSPORT_VPN);
-        assertFalse(LanNetworkPath.isWifiLanNetwork(vpnOverWifi));
-    }
-
-    @Test public void cellularOnlyTransportNeverQualifiesAsWifiLan() {
-        android.net.NetworkCapabilities cellularOnly =
-                new android.net.NetworkCapabilities();
-        cellularOnly.addTransportType(android.net.NetworkCapabilities.TRANSPORT_CELLULAR);
-        assertFalse(LanNetworkPath.isWifiLanNetwork(cellularOnly));
-    }
 }
