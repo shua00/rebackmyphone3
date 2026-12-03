@@ -51,6 +51,18 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
         self.assertNotIn("rescue-listener-retry", self.source)
         self.assertNotIn("rescueListenerRetryScheduled", self.source)
 
+    def test_handoff_generation_is_published_before_owner_lease_revocation(self):
+        retirement = self.method(
+            "private DatagramSocket retireActivePrimaryListenerForRestart(",
+            "private void requestRescueListenerRestart(",
+        )
+        self.assertLess(
+            retirement.index("lanSocketGeneration.incrementAndGet()"),
+            retirement.index("revokeLanChatListenerResource(observed)"),
+        )
+        self.assertIn("intentional path handoff", retirement)
+        self.assertIn("finally observes the advanced generation", retirement)
+
     def test_primary_admission_rejects_sentinel_before_owner_or_socket_start(self):
         start = self.method(
             "private void startRescueListener()",
