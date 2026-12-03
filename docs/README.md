@@ -2,6 +2,8 @@
 
 > 本文件是仓库 `docs/` 的总目录。用于快速了解文档用途、适用范围、证据性质和推荐阅读顺序。
 >
+> **全局治理入口：** 全项目当前状态、跨专题优先级、授权边界和跨对话恢复以 [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) 为唯一权威入口；本索引只负责文档目录。
+>
 > **维护规则：** 新增、重命名、移动或废弃项目文档时，同一提交必须更新本索引。文档状态发生变化时也应同步更新，避免索引与实际工程状态脱节。
 >
 > **重要边界：** 文档存在不代表其中计划已经实施；设计批准不代表代码完成；CI 通过不代表真机验收通过。请以各文档标注的状态、提交和证据为准。
@@ -9,8 +11,9 @@
 ## 1. 快速入口与推荐阅读顺序
 
 | 顺序 | 文档 | 作用 | 何时阅读 |
+| 0 | [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) | 全项目唯一权威当前状态、专题总表、当前任务、授权/验证/交付状态和恢复步骤 | 每次开始、恢复或切换治理任务时首先阅读 |
 |---:|---|---|---|
-| 1 | [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | 当前 LAN P2P V2 实施总路线、权威进度、阶段交接、决策与 CI 证据索引 | 接续开发、确认当前状态时优先阅读 |
+| 1 | [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | LAN P2P 专题技术路线、阶段结果、设计决策和专项 CI/测试证据；不承担全项目总控 | 阅读 LAN P2P 专题技术进展时 |
 | 2 | [LAN_P2P_TODO.md](LAN_P2P_TODO.md) | 后续任务、优先级、遗留问题与验收门槛 | 安排下一批开发任务 |
 | 3 | [LAN_P2P_ACCEPTANCE_MATRIX.md](LAN_P2P_ACCEPTANCE_MATRIX.md) | 完整验收标准矩阵，约束最终验收不能遗漏或降级 | 修改功能、回归和验收前 |
 | 4 | [LAN_P2P_RELIABLE_DELIVERY_DESIGN.md](LAN_P2P_RELIABLE_DELIVERY_DESIGN.md) | LAN P2P V2 可靠消息投递架构与协议实施基线 | 理解核心通信设计 |
@@ -37,7 +40,7 @@
 |---|---|
 | [TRACKING_SERVICE_STABILITY_GOVERNANCE.md](TRACKING_SERVICE_STABILITY_GOVERNANCE.md) | TrackingService 长期核心基座稳定性治理总纲：目标、不变量、阶段路线、未来功能扩展原则，以及与 LAN P2P 并行推进的边界。 |
 | [TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md) | TrackingService 单文件审计风险台账：记录生命周期、资源及 TS-DB-01～07 数据库风险/审计/验证状态，区分静态结论、隔离 CI 与设备证据。 |
-| [TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md) | TrackingService 专题唯一进度接续入口：含 TS-RES 生命周期专题、TS-DB-01～07 数据库治理状态、T0-A 当前 SHA 只读审计进度、隔离 CI 证据和下一步。 |
+| [TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md) | TrackingService 专题技术进度、审计过程、隔离测试证据和专题下一步；全局状态以治理总控为准。 |
 | [TS_LC_01_02_REGISTRATION_DESTROY_RACE.md](TS_LC_01_02_REGISTRATION_DESTROY_RACE.md) | TS-LC-01/02 系统回调、常规定位与单次定位监听注册/销毁竞态的测试仓库隔离候选、自动化测试、CI 证据及生产同步边界；不代表生产代码已同步或真机验收完成。 |
 | [TS-DB-06 隔离验证记录（测试仓库）](https://github.com/shua00/rebackmyphone3test/blob/test/ts-db-06-storage-pressure/docs/TS_DB_06_STORAGE_PRESSURE_VALIDATION.md) | TS-DB-06 Android LanChatStore 隔离压力验证报告；属于测试仓库证据，不覆盖 Python DB，不是生产仓库文件，也不代表真机验收。 |
 | [TS_DB_07_RETENTION_POLICY_DESIGN.md](TS_DB_07_RETENTION_POLICY_DESIGN.md) | TS-DB-07 Python Outbox 容量/TTL 专题：200 条/8 MiB/7 天 TTL 隔离候选与 CI 证据（Run 46855931048，8/8 Jobs）；当前等待 Draft PR #2 独立审查。Inbox 去重、Peer 身份、终态历史、SQLite 空间维护只登记风险，不属于本专题；生产代码未修改。 |
@@ -62,7 +65,7 @@
 | [LAN_P2P_EVENT_DRIVEN_RECOVERY_TEST_BASELINE.md](LAN_P2P_EVENT_DRIVEN_RECOVERY_TEST_BASELINE.md) | 事件驱动恢复的测试基线与观测设计；阅读时注意文档内标注的审计快照和未执行事项。 |
 | [LAN_P2P_V2_CONTINUITY_AUDIT.md](LAN_P2P_V2_CONTINUITY_AUDIT.md) | 特定提交范围内的 V2 接续一致性审计报告；属于有明确快照边界的历史审计证据，不等同于当前 HEAD 全量审计。 |
 | [LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md](LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md) | 多 Listener 运行时审计，记录 Listener 接入、Ingress/ACK/业务分发等实现事实与审计边界。 |
-| [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | 当前实施状态、阶段结果、问题记录、提交/CI 证据及跨对话接续的首要入口。 |
+| [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | LAN P2P 专题阶段结果、问题记录、提交/CI 证据；不是全项目跨对话接续入口。 |
 | [LAN_P2P_TODO.md](LAN_P2P_TODO.md) | 未完成事项、后续优先级与验收门槛；任务状态应随实施更新。 |
 
 ## 4. 测试、仿真与验收
@@ -131,7 +134,8 @@
 ## 8. 维护要求
 
 1. 新增文档必须登记：相对路径、用途、适用模块、文档类型、当前状态/证据边界。
+2. 全局当前状态与跨对话恢复统一从 `GOVERNANCE_MASTER.md` 开始；专题进度文档不得再声明自己是全项目权威状态入口。
 2. 修改文档标题、路径或职责时，必须同步更新本索引中的名称和描述。
 3. 若两份文档出现冲突，优先检查各自的日期、适用范围、基线 commit 和规范层级；不要只按文件新旧判断。
-4. 当前实施状态以 [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) 为接续入口；具体设计仍以对应专题设计/契约为准。
+4. 全项目当前实施状态以 [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) 为唯一接续入口；专题进度文档记录各自技术事实，具体设计仍以对应专题设计/契约为准。
 5. 本索引按当前分支 `feature/lan-p2p-v2-only` 的 `docs/` 文件清单建立。后续目录结构变化必须同步维护。

@@ -1,0 +1,115 @@
+# 项目治理总控（唯一权威当前状态）
+
+> 本文件是项目全局治理的唯一权威当前状态入口。治理工作源于生产仓库 `shua00/rebackmyphone3` 的 `feature/lan-p2p-v2-only`，本文件随该分支演进。
+> 本文件只维护全局快照、专题状态、当前任务、授权边界和证据指针；专题技术细节仍由专题文档承载。GitHub 分支/提交、Actions、PR 和用户明确授权是各自事实领域的原始证据。
+> **恢复规则：** 新对话或中断恢复时，先读取本文件，再按专题指针读取证据，最后重新核实远端 HEAD、Blob SHA、CI、PR 和授权；不得仅凭聊天历史推断实时状态。
+
+- 建立日期：2026-12-03
+- 权威仓库：`shua00/rebackmyphone3`
+- 权威分支：`feature/lan-p2p-v2-only`
+- 建立时生产分支基线：`7a5516856c1ac5af3d1844686b078ef26d7c705a`
+- 建立时TrackingService源文件基线 Blob：`8be30a62c67033284ff141fd04ce508866f11101`
+- 本次治理变更：仅文档；不修改生产代码、测试代码、CI workflow、PR或隔离分支。
+- 分支保护：仓库级 Rulesets 查询为空；传统 Branch Protection 查询当前返回403，故保护详情未能核实。不得将其描述为已充分保护。
+- CI路径过滤：当前生产 workflow 的 push 路径过滤未包含 `docs/**`；本次文档提交预期不触发APK构建，提交后仍需核实Actions事实。
+
+## 1. 权威规则与职责边界
+
+1. 本文件是唯一全项目当前状态入口。任何专题文档、README、聊天记录均不得与本文件竞争全局权威地位。
+2. 专题进度文档保留技术过程、设计、测试、根因和专项证据；本文件只保留专题状态摘要、当前有效候选、精确SHA、CI/PR、授权和下一步。
+3. 生产仓库记录生产实际状态、生产风险、正式同步和生产验证；测试仓库隔离分支记录候选实现与验证。测试CI通过不等于生产代码已修复或已验证。
+4. 先隔离验证，后审查，获得明确生产同步授权后才可同步；同步后必须核对生产提交/Blob SHA并执行生产CI及所需验收。
+5. 不因分支或PR仍存在就推断它是当前有效候选。每个专题只指定一个当前有效候选；其他候选必须标为历史、替代、废弃或待核实。
+6. CI结论必须绑定精确HEAD SHA和Run ID。提交SHA变化后不得沿用旧SHA的CI通过结论。
+7. 工作状态、验证状态、交付/授权状态分开记录，不得用单一“完成”掩盖证据或授权缺口。
+8. 对话中断后不声称后台仍在执行；恢复时先查询远端真实状态，核实已发生的副作用，再决定是否继续。
+9. 总控更新串行化。每次写入前重新读取分支HEAD和目标文件Blob SHA；同一批文件尽量原子提交。发生HEAD变化或写入冲突时停止并重新核对，不覆盖、不强推。
+10. 每次重要状态变化在同一逻辑交付中更新本文件和事件日志。事件采用唯一编号；中断后先检查事件编号和GitHub提交，避免重复执行。
+11. 不删除历史专题报告、隔离分支或PR来“整理状态”；清理必须单独盘点、说明依赖并取得授权。
+12. 本文件与GitHub真实事实不一致时标记 `NEEDS_RECONCILIATION`，以对应GitHub事实源为准，核实后再修正总控。
+
+## 2. 状态模型
+
+### 2.1 工作状态
+`NOT_STARTED`、`AUDITING`、`IMPLEMENTING`、`TESTING`、`BLOCKED`、`CLOSED`。
+
+### 2.2 验证状态
+`NOT_VERIFIED`、`STATIC_AUDIT`、`UNIT_TESTED`、`CI_PASSED`、`INTEGRATION_VERIFIED`、`DEVICE_VERIFIED`。这些是证据层级/状态，不表示自动线性升级；必须写明证据边界。
+
+### 2.3 交付与授权状态
+`NOT_AUTHORIZED`、`TEST_AUTHORIZED`、`ISOLATED_VERIFIED`、`REVIEW_PENDING`、`PRODUCTION_AUTHORIZED`、`PRODUCTION_SYNCED`、`PRODUCTION_VERIFIED`。授权只在用户明确表达的范围内有效。
+
+## 3. 当前全局状态（2026-12-03快照）
+
+- 治理阶段：TrackingService核心生命周期/网络路径/存储可靠性并行治理；LAN P2P V2仍持续推进。
+- 当前首要工作：完成TS-LC-01/02注册与销毁并发测试失败诊断；同时核实TS-LISTENER-01候选的Android CI失败原因，避免遗留失败状态。
+- 生产代码状态：本次总控建设没有修改生产代码。此前已完成的生产同步仅按下方专题记录。
+- 当前生产同步授权：TS-LC-01/02、TS-LISTENER-01、TS-DATA-02、TS-NET-02的候选代码均不得据此总控建设自动获得生产同步授权；须按专题单独取得明确授权。
+- 独立审查：目前没有可用的独立审查账号；PR作者自审不视为独立审查。需要将审查阻塞如实保留，不得自行合并Draft PR。
+
+## 4. 专题总表
+
+| 专题 | 工作状态 | 验证状态 | 交付/授权状态 | 当前有效候选/证据 | 当前阻塞与下一步 |
+|---|---|---|---|---|---|
+| LAN P2P V2总体 | AUDITING / IMPLEMENTING（阶段性） | 多阶段自动化CI已通过；双Android真机验收仍有未完成项 | 持续治理；具体生产代码批次按既定隔离流程授权 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)；本表不替代其中详细阶段证据 | 每批恢复时核对当前生产HEAD、专题阶段、未完成真机矩阵和CI |
+| TS-RES-01 WifiLock | CLOSED（代码批次） | 生产CI Run `46810868823`通过；隔离验证Run `46817694652` 8/8通过 | 已生产同步；真机/OEM/资源证据未完成 | 生产候选提交 `2120cefd171fde9a1e047b810c46d4a7de1d510f` | 现场/OEM和资源验证仍未执行；不要把代码批次完成等同整项生命周期验收完成 |
+| TS-RES-02 WakeLock | CLOSED（代码批次） | 生产CI Run `46822790859` 8/8通过 | 已生产同步 | 生产提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，仅TrackingService.java | 真机/OEM后台限制及资源测量未完成 |
+| TS-TEST-01 | CLOSED（隔离测试修复） | 测试仓库Run `46825787742` 8/8通过；Android Job复跑成功 | 测试仓库已验证；生产测试文件未同步 | 测试提交 `da66d7c17f61f1e0c11ba0542bb67625d591489e` | 是否同步生产测试文件需单独授权；不影响已完成的生产代码事实 |
+| TS-DB-01～05 | AUDITING（静态审计阶段完成） | STATIC_AUDIT；断电、强杀、磁盘故障等动态证据未完成 | 生产代码未因该审计修改 | TrackingService生产源Blob `8be30a62c67033284ff141fd04ce508866f11101`；风险台账见[专题进度](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md) | Inbox去重/Peer历史/终态历史与SQLite空间增长等风险保留；按证据和优先级分批处理 |
+| TS-DB-06 | CLOSED（隔离压力测试批次） | 测试仓库Run `46833148923` 8/8通过；Robolectric/Linux数据不代表真机性能 | 隔离验证完成；生产清理逻辑未同步 | 测试分支 `test/ts-db-06-storage-pressure`；报告位于测试仓库 | 真机/长期运行数据缺失；不据此增加VACUUM或常驻清理任务 |
+| TS-DB-07 | BLOCKED（独立审查） | 隔离CI Run `46855931048` 8/8通过；Python 619 tests（1 skipped），Android Debug单测/Debug APK/Slim Release APK通过 | 测试授权范围内已隔离验证；未获生产同步授权 | 测试分支 `test/ts-db-07-python-outbox-bounds` HEAD `85b9472b8f121d8dd5d18b2df485c1998cf35add`；核心候选提交 `7a8bf2e15e7bcd91daaad92d7c8755f2a30cd780`；[Draft PR #2](https://github.com/shua00/rebackmyphone3test/pull/2) | PR #2仍Draft/Open；没有独立审查人。保持不合并、不同步生产 |
+| T0-A / TS-LC-01/02 | TESTING / BLOCKED（并发销毁用例诊断） | 静态确认注册/销毁竞态；基础注册失败回滚等用例CI通过；最新并发销毁测试失败 | 测试仓库隔离分支已获专项测试/最小修复授权；生产未授权 | 当前隔离分支 `test/ts-lc-01-02-registration-race` HEAD `9a2d1064e8b2b2196da0ecdaf05e74e5b603d903`；并发测试代码SHA `c057b5cddfcef1c8fb4f43d2d6c6423e12693c75`；Run `46991777341`失败 | 失败用例 `serviceDestroyWaitsForInFlightPlatformRegistrationAndThenUnregistersBoth`：销毁线程在100ms等待窗口内返回；需区分Robolectric生命周期线程约束、屏障接线和候选实现问题，不能直接当假阳性 |
+| TS-LC-01/02旧候选PR | BLOCKED（独立审查） | PR候选Run `46881280116` 8/8通过 | 未审查、未合并、未同步生产 | [Draft PR #4](https://github.com/shua00/rebackmyphone3test/pull/4)，head SHA `3e62802247ff7f51f76bd5fe9d91efc51139746b`；采用 `registrationLock` | 与当前 `ServiceRegistrationGate` 候选不是同一实现；不能合并两套CI证据。PR #4保持Draft |
+| TS-LISTENER-01 | TESTING / BLOCKED（Android测试失败待诊断） | Run `46883571471`（head SHA `5812c70fa09e52124ce9e7ecfcf95280339b071d`）7个非Android Jobs通过，Android build失败；测试报告显示490项中1项失败，日志出现MavenArtifactFetcher `SocketException: Connection reset`，根因尚未确认 | 测试仓库隔离候选；生产未同步 | 分支 `test/ts-listener-01-noop-reschedule-prod-baseline` HEAD `7edfa8dd38923821f104cd32c8fbe6d66978c18d`；候选代码提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4` | 先定位失败测试与依赖下载错误关系，再决定重跑/修复；不得标记完成 |
+| TS-DATA-02 | AUDITING | STATIC_AUDIT：日志上传成功后按原路径删除，存在删除上传期间新增/轮转日志的风险 | 仅静态发现；未授权生产实现 | [TrackingService风险台账](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md) | 隔离设计应使用稳定文件身份/快照边界并覆盖追加、轮转并发；先设计再授权 |
+| TS-NET-02 | AUDITING | STATIC_AUDIT：Secondary Listener可验证Peer，但空收件人首发只走主路径；主Listener绑定失败时次路径不提升为发送入口 | 仅静态发现；未授权生产实现 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)及TrackingService风险台账 | 先明确多路径收件人准入/发送降级语义，再建立隔离回归 |
+
+## 5. 测试仓库开放PR快照
+
+以下是建立总控时核实的快照；恢复工作时必须重新查询，不可把它视为永久实时状态。
+
+| PR | 状态 | 专题/分支 | 备注 |
+|---|---|---|---|
+| [#1](https://github.com/shua00/rebackmyphone3test/pull/1) | Draft / Open / 未合并 | WifiLock历史隔离验证 | 对应生产候选已同步并通过生产CI；需后续确认PR作为历史验证记录还是仍需独立验收，不将其当作待同步代码 |
+| [#2](https://github.com/shua00/rebackmyphone3test/pull/2) | Draft / Open / 未合并 | TS-DB-07 | 8/8 CI通过，独立审查阻塞；不合并、不生产同步 |
+| [#4](https://github.com/shua00/rebackmyphone3test/pull/4) | Draft / Open / 未合并 | TS-LC-01/02旧候选 | 与当前隔离分支候选设计不同；不混用证据 |
+| #3 | Closed | 旧TS-LC基线候选 | 已关闭且未合并；其CI不作为当前候选证据 |
+
+## 6. 当前执行顺序
+
+1. 重新核实测试仓库 `test/ts-lc-01-02-registration-race` 当前HEAD、最新代码Blob、#73失败日志和后续提交；诊断并发销毁测试失败，不先改候选生产逻辑。
+2. 重新核实TS-LISTENER-01分支当前HEAD、Run #52失败测试报告和Gradle日志，明确网络下载错误与唯一失败测试之间的关系。
+3. 每次代码修改仍仅在已授权的测试仓库隔离范围内；专项测试、完整CI、失败修复和复跑完成后再报告。
+4. 按专题分别记录独立审查阻塞；不得自行合并PR或生产同步。
+5. 将TS-DATA-02、TS-NET-02保持为静态风险，先做设计和验证计划，不擅自扩大实现范围。
+
+## 7. 总控更新事务与中断恢复
+
+每次总控变更按以下流程执行：
+
+1. **PREPARED**：记录操作ID、目标文件、预期变更、当前分支HEAD和文件Blob SHA。
+2. **IN_PROGRESS**：重新读取最新HEAD；串行准备文件内容；同一批主控与事件日志尽量放入同一提交。
+3. **COMMITTED**：GitHub返回提交SHA；记录提交和变更文件。
+4. **VERIFIED**：重新读取分支HEAD、文件内容和Blob SHA；检查事件ID、专题状态和授权边界一致。
+5. 若中断：先查询分支HEAD、提交历史、目标文件和事件ID；已提交则补做验证，未提交才继续。HEAD变化或并发冲突时停止并重新核对，不盲目重试。
+
+### 恢复时最小步骤
+
+1. 读取本文件最新版本。
+2. 读取本文件“当前执行顺序”对应专题报告。
+3. 实时查询生产权威分支HEAD和相关测试分支HEAD。
+4. 查询精确候选SHA对应的Actions运行与PR状态。
+5. 核对用户授权是否覆盖下一步操作；没有授权就只审计/提出方案。
+6. 将已发现的状态差异先标记 `NEEDS_RECONCILIATION`，核实后更新总控与事件记录。
+
+## 8. 证据入口
+
+- LAN P2P专题技术进度：[LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
+- TrackingService专题技术进度：[TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md)
+- TrackingService风险台账：[TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md)
+- 项目文档目录：[README.md](README.md)
+- 测试仓库隔离验证与PR链接见第4、5节。详细测试报告留在测试仓库，不复制到生产仓库。
+
+## 9. 事件记录
+
+- 初始建立事件：[2026-12-03 总控建立与职责迁移](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-001`。
