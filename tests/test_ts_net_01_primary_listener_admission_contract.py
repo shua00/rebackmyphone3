@@ -34,7 +34,7 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
         )
         self.assertIn("if (!lanChatPathPlanReady)", self.source)
 
-    def test_no_path_returns_before_already_listening_retry_scheduler(self):
+    def test_no_path_returns_before_start_and_live_listener_does_not_poll(self):
         trigger = self.method(
             "private void triggerRescueListener()",
             "private void sendLocalUdpMessage(",
@@ -43,8 +43,13 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
         self.assertIn("!hasPlannedPrimary && !legacyWifiFallback", trigger)
         self.assertLess(
             trigger.index("!hasPlannedPrimary && !legacyWifiFallback"),
-            trigger.index('scheduleLanChatTask("rescue-listener-retry"'),
+            trigger.index("if (alreadyListening)"),
         )
+        already_running = trigger[trigger.index("if (alreadyListening)"):]
+        self.assertIn("return;", already_running)
+        self.assertNotIn("scheduleLanChatTask", trigger)
+        self.assertNotIn("rescue-listener-retry", self.source)
+        self.assertNotIn("rescueListenerRetryScheduled", self.source)
 
     def test_primary_admission_rejects_sentinel_before_owner_or_socket_start(self):
         start = self.method(
