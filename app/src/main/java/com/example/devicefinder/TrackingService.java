@@ -10451,7 +10451,25 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
-            throw startFailure;
+            if (!serviceDestroyed && listenerGeneration != lanSocketGeneration.get()) {
+                // A path handoff won between the final admission check and Thread.start().
+                triggerRescueListener();
+            } else if (!serviceDestroyed) {
+                // Thread.start() failed before a receive-loop existed, so no finally block
+                // can schedule recovery. Treat this as a real startup failure and back off.
+                int failureCount = lanChatListenerRetryBackoff.recordFailure();
+                long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+                FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
+                        + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
+                        + " error=" + startFailure.getClass().getSimpleName());
+                handler.postDelayed(() -> {
+                    boolean needRestart;
+                    synchronized (rescueLock) {
+                        needRestart = !isListeningForRescue && !serviceDestroyed;
+                    }
+                    if (needRestart) triggerRescueListener();
+                }, retryDelayMs);
+            }
         }
     }
 

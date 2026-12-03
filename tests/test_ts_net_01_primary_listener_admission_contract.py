@@ -87,6 +87,18 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
             start.index("multicastLock.acquire()"),
         )
 
+    def test_thread_start_failure_has_recovery_without_receive_loop_finally(self):
+        start = self.method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        failure = start[start.index("catch (RuntimeException startFailure)"):]
+        self.assertIn("listenerGeneration != lanSocketGeneration.get()", failure)
+        self.assertIn("triggerRescueListener()", failure)
+        self.assertIn("lanChatListenerRetryBackoff.recordFailure()", failure)
+        self.assertIn("handler.postDelayed", failure)
+        self.assertNotIn("throw startFailure", failure)
+
     def test_prestart_handoff_cannot_drop_the_only_primary_restart_trigger(self):
         start = self.method(
             "private void startRescueListener()",
