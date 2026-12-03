@@ -43,6 +43,7 @@ public class LanChatListenerPathAdmissionPolicyTest {
 
     @Test public void hotspotPrimaryIsAdmittedWithoutAStaWifiPath() {
         // NO_WIFI describes the missing STA path, not the absence of every local LAN path.
+        assertFalse(LanChatListenerPathAdmissionPolicy.isUsableFingerprint("NO_WIFI"));
         assertTrue(LanChatListenerPathAdmissionPolicy.canStart(
                 true, true, false,
                 "LOCAL_INTERFACE_CANDIDATE|vendor_ap|192.168.43.1/24"));
