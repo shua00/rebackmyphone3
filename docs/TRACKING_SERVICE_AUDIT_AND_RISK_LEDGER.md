@@ -48,7 +48,7 @@
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
 | TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
 | TS-DATA-01 | 历史记录按换行裁剪可能破坏多行长消息边界 | 中 | E1 | NEEDS_REVALIDATION | T3 |
-| TS-DATA-02 | 上传日志后按旧路径清理可能删除上传期间新增/轮转后的活动日志 | 高 | E2：生产TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`：`uploadLog()`（约6356行起）先用 `dir.listFiles()` 捕获 `File[] logFiles`，随后在独立线程中读取/压缩/上传；HTTP 200 且 `clearAfter=true` 时遍历旧 `File` 对象直接 `delete()`（约6440行）。`ACTION_UPLOAD_LOG` 将远程 `clear_after` 传入该参数（约1368行）；UDP `FIND_ME_UPLOAD_LOG` 也可带 `:clear`（约10188行）；HTTP `upload_log` 命令固定传 `false`（约10771行）。生产FileLogger Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb`：`writeToFile()` 由独立单线程 `fileExecutor` 执行追加写和跨日/超5MiB轮转（约77-105行）；`archiveCurrentLog()` 用 `renameTo()` 将 `device_log.txt` 改名为归档并由后续写入重新创建同名活动文件（约117-130行）；上传线程与该执行器没有共同锁、快照边界或文件代际校验。若上传期间发生轮转，旧 `File` 路径对象可能指向新建的 `device_log.txt`，成功后清理会删除上传后产生的新日志；压缩读取期间也可能与追加/轮转交错，导致上传内容不是一致快照。当前 `FileLoggerTest` 无上传并发/轮转/clearAfter回归 | CONFIRMED（E2静态调用链；E3并发故障注入待做） | T3 |
+| TS-DATA-02 | 上传日志快照与并发写入/保留清理 | 高 | E2：生产路径旧File引用存在误删风险；E3：隔离候选Run 47021532733，8/8 Jobs通过，覆盖不可变快照、活动日志隔离、上传租约互斥、失败/不清理保留及活动期间保留清理保护 | 生产缺陷仍CONFIRMED；隔离候选VERIFIED（独立审查/真机/真实HTTP故障注入待完成） | T3 |
 | TS-DATA-03 | SharedPreferences 读改写并发可能覆盖消息历史 | 中 | E1 | NEEDS_REVALIDATION | T3 |
 | TS-EXEC-01 | maintenanceExecutor 中慢速配对任务可能阻塞路径维护 | 中 | E1；需测量任务时长、队列和拒绝策略 | NEEDS_REVALIDATION | T3 |
 | TS-EXEC-02 | reportExecutor 线程数/裸线程/HTTP 超时和并发边界需量化 | 中 | E1；线程池总数不能直接等同运行时线程数 | NEEDS_REVALIDATION | T3 |
@@ -251,3 +251,16 @@
 - 最小修改：already-listening 分支直接返回，删除无实际恢复动作的 8 秒递归重排状态；保留 Listener `finally` 中网络代际切换即时恢复和真实 bind/receive 失败指数退避。
 - Python 源码契约测试已更新；CI Run `46883571471` 的 Python、Windows/Linux 三节点模拟器、Socket Binding、Windows/Linux Rescue2 reference model 等 7 个非 Android Build jobs 已通过；Android Build APK step 仍在运行，未有最终结论。
 - 状态：隔离候选待完整 CI 结果；未创建 PR、未同步生产。若 Android Build 失败，必须读取日志并修复后复跑；不得将当前状态记为完成。
+
+
+### TS-DATA-02 隔离候选验证（2026-12-03）
+
+- 用户授权范围：仅测试仓库隔离分支实施并发回归与最小修复候选；生产代码不得修改/同步/合并。
+- 测试仓库：`shua00/rebackmyphone3test`；分支 `test/ts-data-02-log-upload-snapshot`；隔离基线 `85b9472b8f121d8dd5d18b2df485c1998cf35add`。
+- 代码验证提交：`5bbb78ece24cad2773574be0612df6e6a10891cc`；最终隔离分支 HEAD（含专题文档）：`d97fd19979e4ed7d6a9240cebd01552b4b230f40`。
+- 候选实现：FileLogger 单线程执行器封存活动/归档日志为不可变快照；TrackingService 上传只读快照；成功且 clearAfter=true 只清理本次快照；上传失败或 clearAfter=false 保留快照；AtomicBoolean 租约拒绝重叠上传；活动上传期间 cleanOldLogs() 跳过上传快照，避免 7 天清理规则删除正在读取的文件。
+- 新增 `FileLoggerUploadSnapshotTest` 四项回归：成功清理与新活动日志隔离、clearAfter=false 保留、租约互斥/释放后可重试、活动上传期间过期快照不被保留清理删除。
+- 完整 CI：Run `47021532733`，completed/success，8/8 Jobs；Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2、Android 单元测试、Debug/Slim Release APK 均通过。Artifact `app-diagnostic-and-slim-apks` 820,553 bytes，ID `15680670168`。
+- 详细测试和变更边界见测试仓库 [TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md)。
+- 证据状态：E3 隔离自动化验证通过；独立审查、真机/OEM文件系统行为、真实HTTP上传失败/断网故障注入仍未完成。生产缺陷不能因为隔离候选通过而标记为已修复。
+- 生产分支源代码保持不变：TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；FileLogger Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb`。无生产同步、无合并、无生产CI。
