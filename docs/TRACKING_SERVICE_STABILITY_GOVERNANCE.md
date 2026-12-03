@@ -191,7 +191,7 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 - 隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`。
 - 运行时代码候选：`5a7a0afabcce50f48f2b5b4229b083701edfdfcd`；完整CI Run [47151526179](https://github.com/shua00/rebackmyphone3/actions/runs/47151526179) 8/8 Jobs成功。
 - 最新测试专用提交：`8a1de0e838b93f4480f299a6bb5ba7695111b9a0`；Run [47153347141](https://github.com/shua00/rebackmyphone3/actions/runs/47153347141) 8/8 Jobs completed/success，Android Build APK、变体标记和上传均成功。
-- 候选修复：先发布 Service listener generation，再撤销旧 Primary Resource Owner/Lease；删除 alreadyListening 递归8秒唤醒；补齐 worker attach/start 前发生handoff时的恢复入口。正常 bind/receive failure仍走独立退避，网络路径交接走generation handoff。
+- 候选修复：先发布 Service listener generation，再撤销旧 Primary Resource Owner/Lease；删除 alreadyListening 递归8秒唤醒；补齐 worker attach/start 前发生handoff时的恢复入口；Thread.start RuntimeException时，代际变化立即handoff，普通启动失败按 backoff 恢复。正常 bind/receive failure仍走独立退避，网络路径交接走generation handoff。
 - AP/STA策略：Wi-Fi路径判断不要求 INTERNET capability；VPN transport不作为Wi-Fi LAN path；cellular/VPN接口不作为unrepresented local candidate；有效AP候选由私有IPv4、接口、前缀、广播地址校验，歧义多候选fail-closed。STA+AP时计划保留两条独立Path Identity/Generation/Owner；AP-only时唯一有效local candidate可成为Primary。无有效LAN path时现代Android不创建Primary Listener/Lease/MulticastLock。
 
 | 网络场景 | 自动化证据 | 真实设备验收 |
