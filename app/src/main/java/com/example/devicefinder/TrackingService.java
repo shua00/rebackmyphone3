@@ -1418,7 +1418,7 @@ public class TrackingService extends Service implements LocationListener {
                 }).start();
             } else if ("ACTION_RESTART_UDP".equals(action)) {
                 FileLogger.log(this, "UDP", "🔄 收到手动重启监听指令");
-                requestRescueListenerRestart("ACTION_RESTART_UDP");
+                requestRescueListenerRestart("ACTION_RESTART_UDP", true);
             } else if ("ACTION_TEST_LOW_BATTERY".equals(action)) {
                 FileLogger.log(this, "BATTERY", "🧪 模拟低电量告警 (15%)");
                 sendReport(true, true);
@@ -2918,7 +2918,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    private void requestRescueListenerRestart(String reason) {
+    private void requestRescueListenerRestart(String reason, boolean startIfSocketAbsent) {
         synchronized (lanPathReconcileLock) {
             if (serviceDestroyed) return;
             final DatagramSocket oldSocket =
@@ -2936,9 +2936,9 @@ public class TrackingService extends Service implements LocationListener {
                             + closeError.getClass().getSimpleName());
                 }
             } else {
-                // Covers startup/bind windows where the listener owns the lifecycle flag
-                // but has not published its socket yet, as well as an already-stopped listener.
-                triggerRescueListener();
+                // Explicit restart commands may start immediately. Path-plan reconciliation
+                // defers until its caller has published the matching Wi-Fi fingerprint.
+                if (startIfSocketAbsent) triggerRescueListener();
             }
         }
     }
@@ -3013,7 +3013,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(null)) {
                     requestRescueListenerRestart(activePrimaryPathMissing
                             ? "all-lan-paths-retired: " + reason
-                            : "local-primary-path-unavailable: " + reason);
+                            : "local-primary-path-unavailable: " + reason, false);
                 }
                 reconcileLanChatSecondaryListeners(null);
                 FileLogger.logD("CHAT", "LAN chat path plan is complete but empty reason=" + reason
@@ -3030,7 +3030,7 @@ public class TrackingService extends Service implements LocationListener {
                         : activePrimaryNeedsPathOwner
                             ? "primary-path-owner-upgrade: " + reason
                             : "local-primary-path-change: " + reason;
-                requestRescueListenerRestart(restartReason);
+                requestRescueListenerRestart(restartReason, false);
             }
             FileLogger.logD("CHAT", "LAN chat path plan refreshed reason=" + reason
                     + " listenerPaths=" + nextPlan.listenerCount()
@@ -10845,7 +10845,7 @@ public class TrackingService extends Service implements LocationListener {
                     }).start();
                     return true;
                 case "restart_udp":
-                    requestRescueListenerRestart("restart_udp");
+                    requestRescueListenerRestart("restart_udp", true);
                     return true;
                 case "test_low_battery":
                     sendReport(true, true);
