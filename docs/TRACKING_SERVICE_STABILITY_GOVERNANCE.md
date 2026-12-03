@@ -3,7 +3,7 @@
 > 建立日期：2026-12-01  
 > 适用范围：Android 端 TrackingService 及其协调的基础运行能力；适用于当前功能和未来扩展  
 > 文档性质：专题治理总纲、长期架构约束与分阶段路线  
-> 当前状态：治理总纲持续维护；TS-RES-01/02 已按各自授权完成指定生产修复；TS-DB-01～04 静态审计完成、TS-DB-06 Android 隔离 CI 通过、TS-DB-05 跨端增长风险确认；TS-DB-07 Python Outbox 候选隔离 CI 通过、独立审查待完成；TS-NET-01 已升级P0并在隔离分支实现候选修复，运行时代码CI通过、最新测试专用HEAD CI通过（Run 47153347141，8/8 Jobs），真机矩阵未验证；生产未同步；Inbox/Peer/终态历史与SQLite空间策略仅登记风险，不纳入DB-07  
+> 当前状态：治理总纲持续维护；TS-RES-01/02 已按各自授权完成指定生产修复；TS-DB-01～04 静态审计完成、TS-DB-06 Android 隔离 CI 通过、TS-DB-05 跨端增长风险确认；TS-DB-07 Python Outbox 候选隔离 CI 通过、独立审查待完成；TS-NET-01 已升级P0并在隔离分支实现候选修复，最新代码/测试HEAD CI通过（Run 47155343287，8/8 Jobs），真机矩阵未验证；生产未同步；Inbox/Peer/终态历史与SQLite空间策略仅登记风险，不纳入DB-07  
 > 当前代码基线：分支 `feature/lan-p2p-v2-only`，HEAD `684d65c66b02847b0368051bcda628becfb89419`  
 > 当前目标文件：`app/src/main/java/com/example/devicefinder/TrackingService.java`，Blob SHA `8be30a62c67033284ff141fd04ce508866f11101`，11,161 行（按换行分割计数）
 
@@ -189,8 +189,7 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 **当前候选与证据（2026-12-04）：**
 
 - 隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`。
-- 运行时代码候选：`5a7a0afabcce50f48f2b5b4229b083701edfdfcd`；完整CI Run [47151526179](https://github.com/shua00/rebackmyphone3/actions/runs/47151526179) 8/8 Jobs成功。
-- 最新测试专用提交：`8a1de0e838b93f4480f299a6bb5ba7695111b9a0`；Run [47153347141](https://github.com/shua00/rebackmyphone3/actions/runs/47153347141) 8/8 Jobs completed/success，Android Build APK、变体标记和上传均成功。
+- 最新代码/测试候选：`962621834fc3b673016d4f8fa7d7ae1784bcd59a`；完整CI Run [47155343287](https://github.com/shua00/rebackmyphone3/actions/runs/47155343287)（#2936）8/8 Jobs成功，Android Build APK、变体标记和上传均成功。此前运行时代码提交Run 47151526179及cellular/VPN-only测试提交Run 47153347141亦均8/8通过。
 - 候选修复：先发布 Service listener generation，再撤销旧 Primary Resource Owner/Lease；删除 alreadyListening 递归8秒唤醒；补齐 worker attach/start 前发生handoff时的恢复入口；Thread.start RuntimeException时，代际变化立即handoff，普通启动失败按 backoff 恢复。正常 bind/receive failure仍走独立退避，网络路径交接走generation handoff。
 - AP/STA策略：Wi-Fi路径判断不要求 INTERNET capability；VPN transport不作为Wi-Fi LAN path；cellular/VPN接口不作为unrepresented local candidate；有效AP候选由私有IPv4、接口、前缀、广播地址校验，歧义多候选fail-closed。STA+AP时计划保留两条独立Path Identity/Generation/Owner；AP-only时唯一有效local candidate可成为Primary。无有效LAN path时现代Android不创建Primary Listener/Lease/MulticastLock。
 
@@ -211,4 +210,4 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 3. STA Network-scoped wildcard socket与AP exact-address socket同端口独立绑定已通过单元/CI，不代表所有Android内核/OEM的实际广播分发行为已验证。
 4. 当前无真机证据证明原始 `Primary ingress Lease became stale after publication` 日志消失，也无功耗/空闲唤醒实测。
 
-**状态：** P0 CONFIRMED；隔离候选 IMPLEMENTED；运行时代码CI_PASSED；最新测试专用HEAD CI_PASSED（Run 47153347141，8/8 Jobs；Android Build APK、变体标记和上传均成功）；DEVICE_NOT_VERIFIED；生产同步NOT_AUTHORIZED。不得关闭或同步生产，直至完整CI、并发/路径故障注入、设备矩阵和所需审查均完成。
+**状态：** P0 CONFIRMED；隔离候选 IMPLEMENTED；最新代码/测试HEAD CI_PASSED（Run 47155343287，8/8 Jobs；Android Build APK、变体标记和上传均成功）；DEVICE_NOT_VERIFIED；生产同步NOT_AUTHORIZED。不得关闭或同步生产，直至完整CI、并发/路径故障注入、设备矩阵和所需审查均完成。
