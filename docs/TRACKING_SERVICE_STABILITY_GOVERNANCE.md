@@ -3,7 +3,7 @@
 > 建立日期：2026-12-01  
 > 适用范围：Android 端 TrackingService 及其协调的基础运行能力；适用于当前功能和未来扩展  
 > 文档性质：专题治理总纲、长期架构约束与分阶段路线  
-> 当前状态：治理总纲持续维护；TS-RES-01/02 已按各自授权完成指定生产修复；TS-DB-01～04 静态审计完成、TS-DB-06 Android 隔离 CI 通过、TS-DB-05 跨端增长风险确认；TS-DB-07 Python Outbox 候选隔离 CI 通过、独立审查待完成；TS-NET-01 已升级P0并在隔离分支实现候选修复，最新代码/测试HEAD CI通过（Run 47157857663，8/8 Jobs），真机矩阵未验证；生产未同步；Inbox/Peer/终态历史与SQLite空间策略仅登记风险，不纳入DB-07  
+> 当前状态：治理总纲持续维护；TS-RES-01/02 已按各自授权完成指定生产修复；TS-DB-01～04 静态审计完成、TS-DB-06 Android 隔离 CI 通过、TS-DB-05 跨端增长风险确认；TS-DB-07 Python Outbox 候选隔离 CI 通过、独立审查待完成；TS-NET-01 已升级P0并在隔离分支实现候选修复，最新代码/测试HEAD CI通过（Run 47162411082，8/8 Jobs；Android单元测试、Debug/Slim Release APK和Artifact上传成功），真机矩阵未验证；生产未同步；Inbox/Peer/终态历史与SQLite空间策略仅登记风险，不纳入DB-07  
 > 当前代码基线：分支 `feature/lan-p2p-v2-only`，HEAD `684d65c66b02847b0368051bcda628becfb89419`  
 > 当前目标文件：`app/src/main/java/com/example/devicefinder/TrackingService.java`，Blob SHA `8be30a62c67033284ff141fd04ce508866f11101`，11,161 行（按换行分割计数）
 
@@ -189,8 +189,8 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 **当前候选与证据（2026-12-04）：**
 
 - 隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`。
-- 最新代码/测试候选：`5f0a6ed1c3e6035dd851503710488348d81c8989`；完整CI Run [47157857663](https://github.com/shua00/rebackmyphone3/actions/runs/47157857663)（#2938）8/8 Jobs成功，Android Build APK、变体标记和上传均成功。失败退避修复Run 47157031685（#2937）8/8通过；此前运行时代码及网络矩阵测试Run 47151526179、47153347141、47155343287亦均8/8通过。
-- 候选修复：先发布 Service listener generation，再撤销旧 Primary Resource Owner/Lease；路径计划撤销Owner/Lease时在同一Path Write事务内先发布Service generation；finally在自身revoke前快照外部stop intent，确保普通失败能累计backoff；删除 alreadyListening递归8秒唤醒；补齐worker attach/start及Thread.start RuntimeException时的handoff/退避恢复。正常bind/receive failure仍走独立退避，网络路径交接走generation handoff。
+- 最新代码/测试候选：`4ff5f5e036b75be0d4572013bf2fb24ebc19608d`；完整CI Run [47162411082](https://github.com/shua00/rebackmyphone3/actions/runs/47162411082)（#2941）8/8 Jobs成功，Android testDebugUnitTest、Debug APK、Slim Release APK、变体标记和上传均成功。重试调度修复的测试边界更正Run 47161784672（#2940）8/8通过；此前代码/测试Run 47157857663（#2938）、失败退避Run 47157031685（#2937）及网络矩阵Run 47151526179、47153347141、47155343287亦均8/8通过。
+- 候选修复：先发布Service listener generation再撤销旧Primary Resource Owner/Lease；路径计划撤销Owner/Lease时在同一Path Write事务内先发布Service generation；finally在自身revoke前快照外部stop intent，确保普通失败能累计backoff；删除alreadyListening递归8秒唤醒；补齐worker attach/start及Thread.start RuntimeException时的handoff/退避恢复。新增唯一可替换的Listener retry Runnable：新Listener启动取消旧任务、安排重试前检查无活动Listener、回调按Runnable身份校验、Service销毁取消，避免旧延迟任务绕过新一轮退避。正常bind/receive failure仍走独立退避，网络路径交接走generation handoff。
 - AP/STA策略：Wi-Fi路径判断不要求 INTERNET capability；VPN transport不作为Wi-Fi LAN path；cellular/VPN接口不作为unrepresented local candidate；有效AP候选由私有IPv4、接口、前缀、广播地址校验，歧义多候选fail-closed。STA+AP时计划保留两条独立Path Identity/Generation/Owner；AP-only时唯一有效local candidate可成为Primary。无有效LAN path时现代Android不创建Primary Listener/Lease/MulticastLock。
 
 | 网络场景 | 自动化证据 | 真实设备验收 |
@@ -210,4 +210,4 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 3. STA Network-scoped wildcard socket与AP exact-address socket同端口独立绑定已通过单元/CI，不代表所有Android内核/OEM的实际广播分发行为已验证。
 4. 当前无真机证据证明原始 `Primary ingress Lease became stale after publication` 日志消失，也无功耗/空闲唤醒实测。
 
-**状态：** P0 CONFIRMED；隔离候选 IMPLEMENTED；最新代码/测试HEAD CI_PASSED（Run 47157857663，8/8 Jobs；Android Build APK、变体标记和上传均成功）；DEVICE_NOT_VERIFIED；生产同步NOT_AUTHORIZED。不得关闭或同步生产，直至完整CI、并发/路径故障注入、设备矩阵和所需审查均完成。
+**状态：** P0 CONFIRMED；隔离候选 IMPLEMENTED；最新代码/测试HEAD CI_PASSED（Run 47162411082，8/8 Jobs；Android testDebugUnitTest、Debug/Slim Release APK、变体标记和上传均成功）；DEVICE_NOT_VERIFIED；生产同步NOT_AUTHORIZED。不得关闭或同步生产，直至完整CI、并发/路径故障注入、设备矩阵和所需审查均完成。
