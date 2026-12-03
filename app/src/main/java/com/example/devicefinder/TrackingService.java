@@ -10407,6 +10407,12 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            // A path handoff can retire the just-published Instance before its Thread is
+            // attached. No receive-loop finally will run in that case, so complete the
+            // event-driven handoff here instead of leaving the primary listener absent.
+            if (!serviceDestroyed && listenerGeneration != lanSocketGeneration.get()) {
+                triggerRescueListener();
+            }
             return;
         }
         boolean startAllowed;
@@ -10426,6 +10432,9 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            if (!serviceDestroyed && listenerGeneration != lanSocketGeneration.get()) {
+                triggerRescueListener();
+            }
             return;
         }
         try {
