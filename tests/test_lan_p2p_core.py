@@ -8445,3 +8445,16 @@ while True:
                         if receiver.poll() is None:
                             receiver.terminate()
                         receiver.communicate(timeout=5)
+
+
+class AndroidLanListenerTriggerCoalescingTests(unittest.TestCase):
+    def test_already_running_primary_listener_does_not_schedule_recurring_wakeup(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        trigger = extract_java_method(source, "private void triggerRescueListener()")
+        self.assertIn("if (alreadyListening)", trigger)
+        self.assertIn("if (alreadyListening) {", trigger)
+        self.assertIn("return;", trigger[trigger.index("if (alreadyListening)"):])
+        self.assertNotIn("scheduleLanChatTask", trigger)
+        self.assertNotIn("rescueListenerRetryScheduled", source)
+        self.assertNotIn("rescue-listener-retry", source)
