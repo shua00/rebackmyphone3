@@ -3436,6 +3436,13 @@ public class TrackingService extends Service implements LocationListener {
         synchronized (lanPathReconcileLock) {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             refreshLanChatListenerPathPlan(cm, "user requested device refresh");
+            LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+            boolean primaryListening;
+            synchronized (rescueLock) { primaryListening = isListeningForRescue; }
+            if (lanChatPathPlanReady && currentPlan != null
+                    && currentPlan.primary() != null && !primaryListening) {
+                triggerRescueListener();
+            }
             refreshLanTransferTcpListener("user requested device refresh");
             for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.announceNow();
             sendBroadcast(new Intent("ACTION_LAN_TRANSFER_PEERS_UPDATED").setPackage(getPackageName()));
@@ -5607,7 +5614,8 @@ public class TrackingService extends Service implements LocationListener {
                 if (overrideUrl == null) {
                     consecutiveFailures++;
                     if (consecutiveFailures >= 1 && !serviceDestroyed) {
-                        triggerRescueListener();
+                        // HTTP/report reachability is independent from local LAN UDP ingress.
+                        // Do not restart the primary LAN listener because a server request failed.
                         fetchRemoteConfig();
                     }
                 }
