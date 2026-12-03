@@ -3,7 +3,7 @@
 > 建立日期：2026-12-01  
 > 适用范围：Android 端 TrackingService 及其协调的基础运行能力；适用于当前功能和未来扩展  
 > 文档性质：专题治理总纲、长期架构约束与分阶段路线  
-> 当前状态：治理总纲持续维护；TS-RES-01/02 已按各自授权完成指定生产修复；TS-DB-01～04 静态审计完成、TS-DB-06 Android 隔离 CI 通过、TS-DB-05 跨端增长风险确认；TS-DB-07 Python Outbox 候选隔离 CI 通过、独立审查待完成；Inbox/Peer/终态历史与 SQLite 空间策略仅登记风险，不纳入 DB-07；未授权生产代码同步  
+> 当前状态：P0 TS-NET-01 Primary ingress Lease 发布失败与 UDP 监听重启循环正在优先治理；TS-RES-01/02 已按各自授权完成指定生产修复；TS-DB-01～04 静态审计完成、TS-DB-06 Android 隔离 CI 通过、TS-DB-05 跨端增长风险确认；TS-DB-07 Python Outbox 候选隔离 CI 通过、独立审查待完成；Inbox/Peer/终态历史与 SQLite 空间策略仅登记风险，不纳入 DB-07；未授权生产代码同步  
 > 当前代码基线：分支 `feature/lan-p2p-v2-only`，HEAD `684d65c66b02847b0368051bcda628becfb89419`  
 > 当前目标文件：`app/src/main/java/com/example/devicefinder/TrackingService.java`，Blob SHA `8be30a62c67033284ff141fd04ce508866f11101`，11,161 行（按换行分割计数）
 
@@ -99,7 +99,7 @@ R-08 既定约束继续有效：WINDOW 单策略；发现窗口可配置；窗�
 |---|---|---|---|
 | T0 基线与审计归档 | 固定当前分支/文件快照，盘点职责、状态、线程、回调、资源和风险 | 基线记录、风险台账、所有权图 | 文档建立中；需按当前 HEAD 复核审计 |
 | T1 生命周期与资源安全 | 处理销毁竞态、资源释放、异步任务和数据库关闭顺序 | 小批修复、针对性测试、生命周期契约 | 未开始代码修复 |
-| T2 网络感知与 LAN 基础稳定性 | 处理网络状态混淆、无 LAN 路径行为、AP/STA 与 VPN 组合问题 | 网络场景矩阵、路径回归、必要的最小修复 | 未开始代码修复 |
+| T2 网络感知与 LAN 基础稳定性 | P0修复 Primary ingress Lease stale 发布循环；随后覆盖无 LAN 路径行为、AP/STA、VPN与移动数据组合 | 事件驱动路径准入、Listener/Lease/MulticastLock所有权回归、网络场景矩阵 | P0 IMPLEMENTING；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203`，生产代码未改 |
 | T3 数据完整性与后台调度 | 处理历史记录、日志快照、任务队列、HTTP 超时/并发、SQLite 长期存储边界 | TS-DB-01～04 静态审计、TS-DB-06 隔离压力验证已完成；TS-DB-05 增长风险确认；TS-DB-07 Python Outbox 候选隔离验证通过、待独立审查；未同步生产代码 |
 | T4 安全与远程控制边界 | 盘点密钥、HTTP/TLS、重放、URL/命令输入与服务端兼容 | 安全缺陷清单、兼容迁移方案、回归 | 未开始代码修复 |
 | T5 可测试边界与渐进模块化 | 在真实修改需要下提取薄边界，降低 TrackingService 内部耦合 | 可复用组件、生产路径测试、结构记录 | 未开始 |
@@ -182,3 +182,30 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 - [最小必要复杂度、模块化与代码效率工程方法](PROJECT_WIDE_MINIMUM_COMPLEXITY_MODULARITY_AND_CODE_EFFICIENCY_ARCHIVE.md)
 - [项目级低资源、事件驱动与可靠通信设计原则](PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md)
 - [LAN P2P V2 实施总路线与交接记录](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
+
+
+## 6.2 P0：TS-NET-01 Primary ingress Lease 发布失败与重启循环
+
+**状态：CONFIRMED / IMPLEMENTING；用户已授权立即按P0在隔离分支治理。** 当前生产基线为 `feature/lan-p2p-v2-only` HEAD `74cce04635644a6e783254684bf1a93cfd835304`，TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。
+
+### 当前已确认机制
+
+当 Primary Path Plan 为空、`wifiLanFingerprint` 为非空 sentinel 时，`startRescueListener()` 仍可能创建 Listener。legacy publication 将 Socket 发布，但因 sentinel 无效而不登记 Runtime Lease；随后 capture 仍因 fingerprint 非空而执行，得到 null 并抛出 stale Lease 异常。MulticastLock 获取发生在 bind 和 Lease capture 之前，因此失败尝试仍会反复获取锁。现场日志 2026-12-03 19:05:29–19:05:54 连续记录六轮该异常与5秒重试，构成运行时证据。
+
+### P0修复原则
+
+1. Listener admission 必须要求真实有效的 LAN path identity；sentinel、空值和未完成快照不得成为 path identity。
+2. 没有有效 STA 或经过验证的 AP/local-interface candidate 时，不创建 Primary Listener/Socket，不获取 MulticastLock，不安排固定重试；等待网络/热点/路径计划事件。
+3. 合法 AP-only 候选不能被 `NO_WIFI` 一刀切屏蔽；必须继续走精确地址 bind 与 path identity/Lease 校验。
+4. 初始网络回调和 Path Plan 建立前，`selfHeal()` 不得抢跑启动 Listener；采用非阻塞 readiness gate，避免阻塞主线程或增加常驻轮询。
+5. 有效路径下 Socket、PathVersion、ResourceOwner、Runtime Lease 与 ingress context 必须形成原子一致发布；只有 capture 成功后才标记 Listener ready 并获取/维持所需资源。
+6. 路径撤销先撤销对应 Lease/Owner，再关闭旧 Socket；旧 generation 不得清理或授权新 Listener。
+7. 只有有效路径上的真实 bind/receive 故障使用有界退避；无路径等待事件。HTTP报告/上传失败不得触发UDP恢复。
+
+### P0验收门槛
+
+- 单元/确定性并发测试覆盖 sentinel、STA、AP-only、startup/selfHeal先后顺序、path出现/消失、generation handoff、stale Lease、MulticastLock时序和 retry counter。
+- 回归断言：无有效路径时 Listener/Socket/Lease/MulticastLock均不创建，且没有5秒或8秒周期唤醒；有效路径出现后仅启动一个 Listener。
+- 完整项目CI必须绑定最终候选SHA并全部通过；CI通过不替代 Android 真机网络切换验证。
+- 真机复测至少覆盖当前复现设备的无有效LAN等待、Wi-Fi恢复、热点/AP-only候选、Wi-Fi/移动数据/VPN切换；不得宣称尚未执行的矩阵已通过。
+- 当前隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`。生产分支未修改；本批结束前不得将候选代码同步生产。

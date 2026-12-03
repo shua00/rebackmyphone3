@@ -43,7 +43,7 @@
 | TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 通过，8/8 Jobs 成功 | VERIFIED（自动化：隔离 + 生产 CI）；真机/OEM/资源验证待做 | T1 |
 | TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 隔离修正已验证；生产测试文件仍待单独授权同步 |
 | TS-LISTENER-01 | Listener 已运行分支形成无实际健康检查的 8 秒自重排任务 | 中 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；`triggerRescueListener()` 的 alreadyListening 分支安排 8 秒任务，任务清除 scheduled 标志后再次调用同一方法；Listener 仍运行时再次安排，直到 Listener 停止或 Service 销毁。该分支不检查 Thread/socket 健康，也不执行恢复操作。调用入口包括网络变化、报告失败、6 小时心跳和启动等 | CONFIRMED（静态周期唤醒链；E3 资源/行为验证待做） | T1/T2 |
-| TS-NET-01 | 无可用 LAN 路径 sentinel 与 Lease 捕获/发布逻辑可能冲突 | 高 | E2：当前 SHA 下 `NO_WIFI`/`ERROR`/`UNAVAILABLE` 被 `hasUsableWifiLanPath()` 拒绝；版本化 Listener 发布要求有效路径指纹和成功捕获精确 Runtime Lease；Runtime/Registry 以 Socket、PathVersion、ResourceOwner 身份比较并注销。路径快照不完整时保留最后完整计划 | NO CONFIRMED DEFECT（静态 sentinel/Lease 审计）；无路径重试及真实路径切换仍待动态验证 | T2 |
+| TS-NET-01 | 无有效 LAN path 时 Primary ingress Lease 发布失败并触发 UDP 重启循环 | P0 / 严重 | E3：现场日志 2026-12-03 19:05:29–19:05:54 连续6轮，每轮先获取 MulticastLock，随后 `Primary ingress Lease became stale after publication`，5秒后再次启动；E2：生产 HEAD `74cce04635644a6e783254684bf1a93cfd835304` / TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`，sentinel 非空但未注册 Lease，后续仍执行 capture，形成确定失败链 | CONFIRMED（运行时症状 + 当前HEAD静态调用链）；修复与回归待完成 | T2 / P0 |
 | TS-NET-02 | Secondary 路径 Peer 已验证，但空目标消息首轮准入/主 Listener 故障降级仍依赖 Primary | 高 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；Secondary 只发送 peer.hello；Peer route admission 不加入已有 Outbox target；空目标消息首轮 chat.message/fragment 只广播 primary address；发送入口要求 rescueSocketRef + 当前 primary path 已绑定。固定目标的次路径 RouteBinding 可选用，但主 Listener bind 失败时不提升 Secondary | CONFIRMED（静态跨路径首发/降级缺口；E3 模拟器复现待做） | T1/T2 |
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
 | TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
@@ -264,3 +264,14 @@
 - 详细测试和变更边界见测试仓库 [TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md)。
 - 证据状态：E3 隔离自动化验证通过，已包含本地HTTP 200/503真实上传线程故障注入及异常路径连接disconnect清理；独立审查、真机/OEM文件系统行为、真实网络断连/远端中途断连仍未完成。生产缺陷不能因为隔离候选通过而标记为已修复。
 - 生产分支源代码保持不变：TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；FileLogger Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb`。无生产同步、无合并、无生产CI。
+
+
+### TS-NET-01 P0：Primary ingress Lease stale 循环（2026-12-03，GOV-2026-12-03-013）
+
+- **证据基线**：生产分支 `feature/lan-p2p-v2-only` HEAD `74cce04635644a6e783254684bf1a93cfd835304`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。旧记录中“静态审计未确认 stale Lease”只适用于当时证据，现已被现场日志和当前HEAD调用链推翻；保留历史记录，不再作为当前结论。
+- **当前HEAD根因链**：`startRescueListener()` 在无 Path Plan 时仍可能从 `wifiLanFingerprint` 取得非空 sentinel（`NO_WIFI`/`ERROR`/`UNAVAILABLE`）。该情形 `listenerPathVersion == null`，走 legacy publication；`publishPrimarySocket` 将 sentinel 判为无效 fingerprint，跳过 `lanChatListenerRuntime.register()`，但后续以 `listenerPathFingerprint != null` 为条件仍调用 `LanChatDispatchContext.capture()`，返回 null 并抛出 `Primary ingress Lease became stale after publication`。MulticastLock 在 Socket bind、Lease register/capture 之前获取，导致每轮失败都先获取锁。
+- **现场日志**：2026-12-03 19:05:29、19:05:34、19:05:39、19:05:44、19:05:49、19:05:54；每轮顺序均为 MulticastLock acquire → Lease stale exception → 5秒 retry。运行时症状已确认；此日志尚不能单独证明设备当时不存在有效AP候选，路径计划来源仍须结合当时网络快照核对。
+- **独立待查**：每轮日志“第1次重连”与当前代码的 `recordFailure()` / `nextDelayMs()` 计数路径存在表象不一致，需检查 `LanChatListenerRetryBackoff` 实例、`markReady()`、服务实例重建和延迟任务取消/重入；不能预设是单一原因。
+- **修复要求**：将有效路径准入前移；无有效 STA/AP path 时完全不创建 primary listener、不获取 MulticastLock、不安排固定重试；等待 Network/hotspot/path-plan 事件。允许经过严格验证的 `LOCAL_INTERFACE_CANDIDATE` AP path；不允许用“NO_WIFI即禁用UDP”掩盖热点路径。建立 startup readiness barrier，阻止 selfHeal 与初始 plan 竞争；仅真实有效路径 bind/receive 故障使用有界指数退避。HTTP报告失败与UDP恢复解耦。
+- **回归要求**：覆盖无效 sentinel、有效 STA、AP-only候选、startup/selfHeal早到、无效→有效路径事件、有效→失效撤销、快速 generation 更新、stale Lease拒绝dispatch、无路径无轮询、HTTP失败不触发UDP Listener重启；断言无路径期间 MulticastLock不获取且无5秒/8秒唤醒循环。
+- **状态**：P0 / CONFIRMED / IMPLEMENTING。隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` 已从生产HEAD `74cce04635644a6e783254684bf1a93cfd835304` 建立；生产代码未改。
