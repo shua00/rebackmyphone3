@@ -124,6 +124,28 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
         self.assertIn("&& !stopRequestedBeforeCleanup", cleanup)
         self.assertNotIn("&& !listenerInstance.isStopRequested()", cleanup)
 
+    def test_listener_retries_are_single_replaceable_and_cancelled_by_new_admission(self):
+        start = self.method(
+            "private void startRescueListener()",
+            "private void cancelLanChatListenerRetry()",
+        )
+        self.assertIn("cancelLanChatListenerRetry();", start)
+        retry_helper = self.method(
+            "private void cancelLanChatListenerRetry()",
+            "private void releaseLanMulticastLock()",
+        )
+        self.assertIn("handler.removeCallbacks(pendingLanChatListenerRetry)", retry_helper)
+        self.assertIn("pendingLanChatListenerRetry != this", retry_helper)
+        self.assertIn("pendingLanChatListenerRetry = retry", retry_helper)
+        self.assertIn("handler.postDelayed(retry", retry_helper)
+        self.assertEqual(
+            self.source.count("scheduleLanChatListenerRetry(retryDelayMs);"),
+            2,
+        )
+        self.assertNotIn("handler.postDelayed(() ->", start)
+        destroy = self.method("public void onDestroy()", "private void parseResponse(")
+        self.assertIn("cancelLanChatListenerRetry();", destroy)
+
     def test_thread_start_failure_has_recovery_without_receive_loop_finally(self):
         start = self.method(
             "private void startRescueListener()",
