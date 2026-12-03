@@ -209,5 +209,6 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 2. local-interface candidate是“未被ConnectivityManager Wi-Fi Network代表且未被cellular/VPN接口排除的唯一私有IPv4接口候选”，不是系统级tethering角色证明。多候选时拒绝准入；单候选的真实接口角色和路由可达性仍需设备验证。
 3. STA Network-scoped wildcard socket与AP exact-address socket同端口独立绑定已通过单元/CI，不代表所有Android内核/OEM的实际广播分发行为已验证。
 4. 当前无真机证据证明原始 `Primary ingress Lease became stale after publication` 日志消失，也无功耗/空闲唤醒实测。
+5. AP local candidate当前Primary/Secondary UNICAST listener均exact-address bind；专用wildcard `BROADCAST_INGRESS` binder/Policy/Role存在但没有TrackingService调用点。Android DatagramSocket API建议broadcast接收使用wildcard bind，具体地址bind只在部分实现上可接收；AP-only广播发现仍依赖OEM行为，必须接入独立receive-only role并完成真机验证。
 
 **状态：** P0 CONFIRMED；隔离候选 IMPLEMENTED；最新代码/测试HEAD CI_PASSED（Run 47164581815，8/8 Jobs；Android testDebugUnitTest、Debug/Slim Release APK、变体标记和上传均成功）；DEVICE_NOT_VERIFIED；生产同步NOT_AUTHORIZED。不得关闭或同步生产，直至完整CI、并发/路径故障注入、设备矩阵和所需审查均完成。
