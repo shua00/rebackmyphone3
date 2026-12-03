@@ -61,9 +61,20 @@ public class LanTransferPathSetTest {
         assertEquals(1, paths.size());
     }
 
+    @Test public void ambiguousUnrepresentedCandidatesDoNotDiscardValidatedWifiPath() throws Exception {
+        LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
+        LanTransferPathSet paths = LanTransferPathSet.select(Collections.singletonList(sta),
+                Arrays.asList(ap("ap0", "192.168.43.1"), ap("eth0", "192.168.44.1")),
+                Collections.<String>emptySet());
+        assertEquals(1, paths.size());
+        assertSame(sta, paths.paths().get(0));
+        assertTrue(paths.containsFingerprint(sta.diagnosticFingerprint()));
+        assertFalse(paths.containsFingerprint(ap("ap0", "192.168.43.1").diagnosticFingerprint()));
+    }
+
     @Test(expected = java.io.IOException.class)
-    public void rejectsMultipleUnrepresentedCandidates() throws Exception {
-        LanTransferPathSet.select(Collections.singletonList(wifi("wlan0", "192.168.1.20", 1)),
+    public void rejectsMultipleUnrepresentedCandidatesWhenNoVerifiedWifiPathExists() throws Exception {
+        LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
                 Arrays.asList(ap("ap0", "192.168.43.1"), ap("eth0", "192.168.44.1")),
                 Collections.<String>emptySet());
     }

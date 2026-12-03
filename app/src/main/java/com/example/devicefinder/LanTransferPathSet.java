@@ -75,8 +75,14 @@ public final class LanTransferPathSet {
             }
         }
 
-        if (eligibleCandidates.size() > 1)
-            throw new IOException("Multiple unrepresented LAN candidates; refusing ambiguous AP path");
+        if (eligibleCandidates.size() > 1) {
+            // Ambiguous unrepresented interfaces must never be guessed as an AP. However,
+            // they are optional additions: do not let that ambiguity discard already
+            // validated Android Wi-Fi paths (the ordinary STA LAN fast path).
+            if (selected.isEmpty())
+                throw new IOException("Multiple unrepresented LAN candidates; refusing ambiguous AP path");
+            eligibleCandidates.clear();
+        }
         if (eligibleCandidates.size() == 1) {
             LanNetworkPath candidate = eligibleCandidates.get(0);
             LanPathIdentity identity = candidate.identity();
