@@ -87,6 +87,23 @@ class TsNet01PrimaryListenerAdmissionContractTests(unittest.TestCase):
             start.index("multicastLock.acquire()"),
         )
 
+    def test_prestart_handoff_cannot_drop_the_only_primary_restart_trigger(self):
+        start = self.method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        attach_failure = start[
+            start.index("if (!listenerInstance.attachThread(listenerThread))"):
+            start.index("boolean startAllowed;")
+        ]
+        start_denied = start[
+            start.index("if (!startAllowed)"):
+            start.index("try {\n            listenerThread.start();")
+        ]
+        for branch in (attach_failure, start_denied):
+            self.assertIn("listenerGeneration != lanSocketGeneration.get()", branch)
+            self.assertIn("triggerRescueListener()", branch)
+
     def test_http_report_failure_does_not_restart_udp_listener(self):
         marker = "if (consecutiveFailures >= 1 && !serviceDestroyed)"
         index = self.source.index(marker)
