@@ -31,7 +31,7 @@
 
 ### 分支与代码基线
 
-- 生产权威分支：`feature/lan-p2p-v2-only`，当前 HEAD `62d296e78e743d73f3294e38b5581d4340c074da`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`（本次生产提交仅改文档，运行时代码 Blob 未变化）。
+- 生产权威分支：`feature/lan-p2p-v2-only`，当前 HEAD `494fce0d6585e410ade936081995d0fa133033a6`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`（本次生产提交仅改文档，运行时代码 Blob 未变化）。
 - 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前 HEAD `67caa3865248302f7417482986062170a0a6db35`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
 - 隔离分支相对 `3f94cfb` 的后续 76 个提交经比较仅涉及 7 份文档文件；运行时代码、测试、依赖、协议和 workflow 未变化。生产与隔离分支并非线性关系，必须区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
 - 当前 Android hello/ack 调用链审计同时核对了生产与隔离代码：TrackingService.java 中 handleAuthenticatedLanPacket()、sendPeerHello() 相关区段一致；LanChatDispatchContext、LanChatPathRegistry、LanChatStore 相关文件 Blob 也一致。该一致性只覆盖本次追踪的文件/区段，不替代全文件差异审计。
@@ -785,7 +785,7 @@ Reconciler 维护两个明确集合：
 | TrackingService 源文件 Blob | `42b94d5f778d8e567b11dfa28399823b935f502e` |
 | 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
 | 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
-| 当前下一步 | 已完成 Android hello/ack 调用链首轮追踪；继续完成 Python hello/ack、Server2 地址字段全用途追踪及跨端 Peer×Path 缺口核对 |
+| 当前下一步 | Android/Python hello/ack 首轮静态调用链已完成；继续盘点 Server2 的 source_ip、udp_source_ip、local_ip、last_valid_ip 全部引用和用途，再完成路径报告生命周期、故障注入矩阵与资源预算 |
 | 当前禁止 | 修改运行时代码；AP wildcard 接线；生产分支同步；新增轮询/退避补丁 |
 
 注意：本文提交后隔离分支 HEAD 会前移到新的文档提交。恢复时必须重新读取 HEAD；上表中的写入基线仅用于追溯，不是后续代码修改的默认父提交。
