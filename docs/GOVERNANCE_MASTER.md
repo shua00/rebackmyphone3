@@ -140,7 +140,8 @@
 - **跨端 Path Observation 结论**：Android HELLO 发送 network_scope SHA-256 hint 与 capabilities；Python 发送空 network_scope、虽发 capabilities 但不消费；Python Peer 表虽有对应列，record_peer/complete_peer_challenge 未写入。当前有 nonce/endpoint 双向挑战，但没有对等 Path Observation/Peer×Path 字段协商。
 - **新增 Transfer 退出结论**：TCP Listener 有有界 worker awaitTermination，Discovery 有 1.5 秒 worker join；Pairing Control Server 仅 shutdownNow + accept join 1.5 秒，没有 worker pool termination wait。阻塞 handler 下是否尾留待动态验证。
 - **新增 Python 退出结论**：chat.py/rescue2.py/server2.py 的 UDP listener、Dispatcher/recovery worker（以及 Server2/Rescue2 其他后台线程）均以 daemon thread 运行；未发现 SIGTERM/SIGINT/atexit/统一 stop Event 或服务调用 Dispatcher.close()。Dispatcher.close() 每 worker 默认 join 1 秒，阻塞 handler 超时后仍可能存活。实际尾留/丢队列/端口重启影响待动态验证。
-- **下一步**：阶段0正式审计报告已补充至 0.2，仍为 DRAFT / NOT EXIT。完成剩余未知项与风险排序，核对实际 systemd stop 配置（若可取得），形成阶段0终稿供用户审阅。故障注入、双端抓包、真机/OEM验证和资源测量尚未执行，不能冻结阶段1。
+- **部署边界补充**：此前设备状态/Journal 记录确认 Armbian 的 devicefinder.service 作为独立 root 进程运行 /usr/bin/python3 -u /root/server2.py，systemd 曾成功完成 stop/deactivate/start；这只证明进程级重启，不证明应用层 graceful drain。unit 文件指令尚未取得。
+- **下一步**：阶段0正式审计报告仍为 DRAFT / NOT EXIT。取得 devicefinder.service 的实际 unit 内容/有效属性，完成剩余未知项与风险排序，形成阶段0终稿供用户审阅。故障注入、双端抓包、真机/OEM验证和资源测量尚未执行，不能冻结阶段1。
 - **执行边界**：本轮只更新文档；阶段0退出前不改运行时代码、测试、依赖、协议，不接入 AP wildcard，不进行生产代码同步。
 
 ## 7. 总控更新事务与中断恢复
