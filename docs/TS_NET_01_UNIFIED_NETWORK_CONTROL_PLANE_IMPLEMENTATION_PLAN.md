@@ -32,7 +32,7 @@
 ### 分支与代码基线
 
 - 生产权威分支：`feature/lan-p2p-v2-only`，当前 HEAD `fd7161b8c3f1d1deebbf1c7b686a45d915db005b`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。
-- 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前文档 HEAD `b8f5a455de20e3f06e2bf35b85987c10bca8e21a`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
+- 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前文档 HEAD `6a4882ab4e4c966985adfc83ef80c0205ddcce8f`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
 - 两分支并非线性关系：相对审计代码基线，生产分支有 1 个独有提交，内容仅涉及治理/进度文档；隔离分支另有 39 个独有提交。审计必须同时区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
 - 隔离分支在 `3f94cfb` 之后的 `b2f8...`、`b8f5...` 为文档治理提交；本轮未修改运行时代码、测试、依赖、协议或 workflow。
 
@@ -206,6 +206,45 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 - **生产仍缺：** 候选分支新增的 Primary Listener admission/retry/handoff P0 修复；完整 Network Observation Snapshot；统一单一状态协调者；跨 Chat/Transfer Desired/Actual Resource Reconciliation；AP 真实身份证据与 wildcard ingress 安全接线；Python 对应事件与生命周期模型。
 - **隔离候选状态：** 上述 Primary Listener/PathSet 改善已在候选代码中，但不能写成生产已完成；本次专项只读审计的代码基线为 `3f94cfb8`，其后隔离提交只更新文档。
 - 后续方案写入生产分支时，必须先明确将“生产已有能力”“隔离候选已实现能力”“本专项未来待实施能力”分开列出，避免重复实现、错误宣称或把候选修复当作生产基线。
+
+
+## 0.5 状态写入权属、Callback 生命周期与测试证据审计（2026-12-04）
+
+### 现有状态并非完全没有唯一写入者：必须按状态域精确区分
+
+| 状态域 | 当前主要写入者/入口 | 现状判断 |
+|---|---|---|
+| 完整 LAN Path Snapshot + Path Generation | `refreshLanChatListenerPathPlan()` 在 `lanPathReconcileLock` 与 Path Write Gate 内调用 `LanPathLifecycle.reconcileCompletePlan()`；其余模块通过 `versionFor()/isCurrent()` 读取 | 这是一个已经相对集中的逻辑路径状态写入点，应保留为统一模型迁移基础；它目前只拥有 Path Plan，不拥有完整平台观察状态或全部资源期望集 |
+| Path Generation tombstone | `LanPathGenerationRegistry` 由 `LanPathLifecycle` 持有；移除身份时 advance/retire，重现时取已推进的 generation | 有明确单一所有权；每 Service Epoch 最多保留 1024 个身份（含 tombstone），超过后新身份 fail-closed。该硬上限有界防泄漏，但长期高频切换/大量 Network Identity 可能耗尽，需在长期 soak 测试中验证实际增长速率与恢复策略 |
+| 首选 Wi-Fi Network / fingerprint | `registerNetworkCallback()` 初始化；`refreshWifiLanTransport()` 比较和更新 fingerprint，并与主 Listener 交接 | 与 Path Snapshot 分开维护，且有多次系统读取；应在统一 Observation Snapshot 中形成同一 revision 的投影，避免交叉时间点 |
+| 默认网络代际 | `registerNetworkCallback()` 初始化 `lastPeerRouteGeneration`；`refreshPeerRoutesForNetworkChange()` 更新 | 仅代表默认网络变化，不等同 LAN Path Generation；API 23+ 默认网络切换不应自动撤销仍有效的 Wi-Fi LAN Peer |
+| Chat Listener Lease/Instance | `LanChatListenerRuntime` / `LanChatPathRegistry` 有独立同步索引；Primary 与 Secondary 的启动、撤销、finally 和 Service teardown 分别发布/移除 | 底层注册具备 compare-and-remove 和对象身份保护，但生命周期动作仍分散在 TrackingService 多个入口 |
+| Transfer TCP / Pairing / Discovery | `lanTransferTcpListeners`、`lanTransferPairingControlHosts`、`lanTransferDiscoveries` 各自 Map 与刷新/停止方法；Owner 受 Path Gate 保护 | 资源对象有独立所有权；Desired/Actual 资源集没有统一表达，Chat 与 Transfer 的资源差异由多个方法各自计算 |
+| Peer × Path Route | `peer.ack` 的已认证处理流程写入 `LanChatPathRegistry`；Listener replacement/retirement、查询过期会删除 | 认证 Route 的写入权属相对明确；过期清理有惰性语义（查询时清理），需要确认长期不活跃 Peer 的 Map 内存上界与主动清理策略 |
+| Peer-wide compatibility cache | `peer.ack` 成功提交后更新；网络路径变化全量失效；发送准备时按 120 秒 seen 时间清理 | 这是兼容提示缓存，不是多路径 Route 授权；目前和 Path Registry/SQLite Route Directory 并存，需防止后续发送入口绕过 Path Registry |
+
+### NetworkCallback 生命周期竞态（生产与候选共同存在）
+
+- 已核对生产 HEAD `fd7161b8...` 与隔离候选代码基线 `3f94cfb8...` 的 `registerNetworkCallback()` 方法完全一致；本轮候选的 Primary Listener 修复并未改变此处。
+- 注册入口至少有两个并发来源：Service startup worker（`onCreate` 启动流程）与 `selfHeal()`。后者由维护执行器运行；startup worker 并不使用同一串行器。方法本身没有注册锁，两个调用可能交错读取/写入两个 callback 字段，重复注册、覆盖引用或半成对状态需要通过并发注入验证。
+- 成对注册失败有回滚；但注册与 `onDestroy()` 取消没有共同锁/注册状态机。存在销毁先读取字段并注销，注册随后才成功的竞态；此外回调字段不是 volatile，跨线程发布/读取也没有显式 happens-before。
+- Callback 对象在注册前已赋给字段；若第二个注册失败，会尝试注销两者并清空字段，但不等待任何已进入的回调任务退出。Callback 本身只应提交带 Service Epoch 的观察事件；事件执行前还必须验证 Epoch/Coordinator 仍有效。
+- 修复方向不应是给方法简单加 `synchronized` 后继续扩大副作用：应把注册、成对提交、失败回滚、销毁、重注册纳入一个明确 Observer Registration Owner/状态机；注册操作与外部 ConnectivityManager IPC 的锁边界需避免长时间持锁，并在注册完成后进行 generation/state recheck 和补偿注销。
+
+### 测试证据覆盖与缺口
+
+- 已有较丰富 JVM 单元测试覆盖 Path Generation/Lifecycle、Listener Runtime、Route Registry、Dispatch Gate、Route Selector、Transfer PathSet、Listener Retry Policy 等纯逻辑组件。
+- 当前可见的 LAN/Network 相关测试均位于 `app/src/test/java`；未发现对应的 `app/src/androidTest` 网络观察/真实设备集成测试目录。
+- 已有测试覆盖 Path Snapshot-only change 保持 Generation、移除重现推进 Generation、tombstone 1024 上限、旧 Lease 不能移除替代 Lease、旧 Worker 不能清理新 Owner、双路径互不干扰、精确 Peer Route 认证绑定等。
+- 当前未见覆盖：NetworkCallback 注册与 onDestroy 并发；startup 与 selfHeal 同时注册；第二个 Callback 注册失败时第一回滚的时序；maintenance 队列容量耗尽后网络事件最终收敛；同一事件多模块网络快照采集次数上界；VPN+Wi-Fi capabilities 组合分类；AP event/interface evidence 绑定；API 21/22 真机 default-route 行为；STA/AP 同端口广播数据报投递。
+- 因而既有 CI 全绿只证明已写入的单元测试通过，不等于网络控制面生命周期、Android 系统回调和真实 LAN 拓扑已验收。
+
+### 本轮审计判断
+
+1. 必须避免笼统宣称“项目没有单一写入者”：Path Snapshot/Generation 已有一个相对集中的写入点；缺的是完整 Network Observation State、跨域状态一致性，以及统一 Desired/Actual Resource Reconciliation。
+2. Path Generation、Resource Owner、Route Registry 的底层实现有大量值得保留的测试和不变量；下一步应围绕它们建立控制面，不应重写这些基础组件。
+3. NetworkCallback 生命周期风险同时影响生产和隔离候选，是网络适配器生命周期 P0 入口；但阶段0仍只记录与设计测试，不做运行时代码修改。
+4. 1024 Path Identity tombstone 是显式资源上限，不能简单删除；需要长期运行/路径 churn 测试验证是否会触达上限，并设计可证明安全的 Service Epoch 回收边界。
 
 ## 1. 设计决策与不可变边界
 
