@@ -216,3 +216,6 @@
 - Dispatcher 的 close-vs-submit 存在静态竞态候选，尚未动态复现；必须通过并发故障注入确认，不得提前标记为已发生故障。
 - Android `TrackingService.onDestroy()` 已有更完整的资源撤销、Ingress 停止、Executor drain、SQLite 延后关闭和 NetworkCallback 注销链；仍需并发销毁测试验证。
 - 阶段0仍 IN_PROGRESS / NOT PASSED。下一步取得 Armbian 实际 systemd unit 与有效属性，并完成跨端停服故障注入设计；不得将 systemd 进程重启成功当作应用层 graceful shutdown 通过。
+- **测试强度细化**：Python Dispatcher 已有 ACK lane 隔离/队列上限测试，但没有 close-vs-submit 并发测试；Recovery 生命周期测试是 AST + FakeThread 结构化测试，真实 UDP 子进程测试覆盖收发而非停服 drain。
+- **Android Store closer 细化**：daemon closer 按序等待 Executor；awaitTermination 没有总超时，被中断后继续等待。长期阻塞任务可能使 closer/Store 长期保留；这是源码语义，未动态复现。不能以超时强制关闭 SQLite，须先建立 DB 使用者退出屏障。
+- 下一步需将静态审计结论转成可控 Barrier/Event 故障注入，验证 Python Dispatcher 与三服务停服、Android destroy 并发和资源最终收敛；阶段0仍未通过。

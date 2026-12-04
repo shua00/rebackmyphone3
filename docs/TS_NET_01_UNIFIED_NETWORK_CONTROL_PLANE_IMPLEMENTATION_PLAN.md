@@ -1740,3 +1740,39 @@ Reconciler 维护两个明确集合：
 - Android Service destroy 与网络回调、Transfer worker、SQLite persistence 同时发生，验证没有 stale publication、DB 提前关闭或未归属线程残留。
 
 **阶段0边界**：本节仅增加生产源码静态审计证据与待验证项；未修改运行时代码、测试、依赖、协议或 workflow；未执行动态故障注入；未接入 AP wildcard；阶段0仍 IN_PROGRESS / NOT PASSED。
+
+
+### 0.31 阶段0测试覆盖强度与 Android Store closer 等待语义补充（2026-12-04，只读）
+
+**审计基线**：生产分支 `feature/lan-p2p-v2-only`，HEAD `41ed3e48248ca34b36002d85758a4cf26a241fbc`。本节基于当前生产源码与测试文件复核；不代表执行了这些测试。
+
+**新增源码事实**
+
+1. Python `tests/test_lan_p2p_core.py` 中现有 Dispatcher 测试覆盖 ACK lane 在 Peer/Message handler 阻塞时仍能独立处理 ACK，以及有界 Message 队列满时拒绝新任务。两项都在 finally 中释放阻塞 handler 后调用 `dispatcher.close()`；没有 close-vs-submit 并发测试，也没有断言 close 返回后所有 worker 已终止、队列已清空或拒绝新任务。
+2. Python Recovery worker 现有生命周期测试通过 AST 抽取函数并使用 FakeThread/FakeLock 验证 singleton start、启动失败后重试、循环异常后的 supervisor 行为；不是实际服务 SIGTERM/KeyboardInterrupt 停服测试，也没有验证 stop signal、join、队列 drain 或 Socket/SQLite 收尾。
+3. 仓库另有真实 Python UDP listener 子进程测试，验证服务 listener 与 Dispatcher 能处理 fragment 并返回持久化 ACK；这些测试验证运行时收发路径，不等同于停止时的并发 drain/worker termination。
+4. Android `TrackingService.onDestroy()` 的现有测试主要抽取源码方法并断言关闭顺序：Service Gate 关闭、Owner 撤销、Ingress Socket 关闭、listener interrupt/join、Executor shutdown、延后 Store close。它们没有在 Android Runtime 中并发注入 NetworkCallback、阻塞任务与 Service destroy。
+5. Android `closeLanChatStoreAfterExecutors()` 创建 daemon closer，按顺序等待多个 Executor；`awaitLanExecutorTermination()` 在 `!isTerminated()` 时循环调用 5 秒 awaitTermination，捕获 InterruptedException 后继续等待，直到 Executor 真正 terminated 才返回。该等待没有总超时。故 onDestroy 不同步等待 SQLite 关闭；若某个已接受任务长期阻塞或忽略 interrupt，daemon closer 可能长期存活，Store 也会继续保持打开。这是源码可确认的等待语义，不是已复现的泄漏或数据库故障。
+6. Android 的延后 Store close 有明确的安全意图：避免已接受的持久化/通信任务使用已关闭的 SQLite。不能为追求固定关闭时间而简单改成超时后强制 close；需要先确定任务取消、DB访问屏障和进程退出的统一契约。
+
+**测试强度分层**
+
+| 范围 | 已有覆盖 | 尚缺 |
+|---|---|---|
+| Python Dispatcher | ACK lane 隔离、队列上限拒绝 | close-vs-submit、close 时 worker 启动、阻塞 handler 超时、close 后队列/worker 最终状态 |
+| Python Recovery | singleton 启动、启动失败恢复、supervisor 异常重启 | Stop Event、SIGTERM/SIGINT、worker join、停止后不再写库/发包 |
+| Python UDP 服务 | 真实 listener 子进程收发与持久化 ACK | 持续 ingress 下停服、ACK/retry 边界、端口立即重启、FD/线程收敛 |
+| Android Service destroy | 源码顺序断言、部分组件 close/join 测试 | 真正 Runtime 并发 destroy、Executor 阻塞/忽略 interrupt、closer 长期等待、DB close 安全屏障 |
+
+**新增故障注入要求**
+
+- Dispatcher：用可控 Barrier/Event 暂停 submit 在 closed 检查之后、入队之前；并发调用 close；覆盖 worker 尚未启动、刚启动、空队列退出、队列满、handler 阻塞与 close 超时。断言每个被接受任务要么被处理，要么按明确拒绝/取消策略可观测，不允许静默遗留。
+- Python 服务：分别向 chat.py、rescue2.py、server2.py 注入 SIGTERM 与 KeyboardInterrupt；在 ACK/Peer/Message handler、Recovery SQLite 操作、Server2 HTTP handler、health accept 和 Rescue2 log receiver 上设置阻塞点；记录停止时间、线程、FD、队列、最后一次 DB 写入和立即重启结果。
+- Android：在 Service destroy 同时触发 NetworkCallback、Transfer/Pairing handler 与 LAN 持久化任务；额外注入忽略 interrupt 的有限/无限阻塞任务，验证 closer 行为、SQLite 最后关闭时刻、Service 返回与进程退出的边界。任何超时策略必须保持“没有活跃 DB 使用者时才能关闭”的安全约束。
+
+**状态与边界**
+
+- 新确认的是测试覆盖范围和 Android closer 的静态等待语义；Dispatcher close-vs-submit 仍是静态竞态候选，未动态复现。
+- 没有证据证明 Android daemon closer 已在现场长期滞留、SQLite 被提前关闭、Python 消息丢失或生产服务线程/FD 泄漏。
+- 本轮未执行测试或设备命令；未修改运行时代码、测试、依赖、协议或 workflow；未触发 CI；未接入 AP wildcard。
+- 阶段0仍 `IN_PROGRESS / NOT PASSED`。必须取得真实 systemd unit/有效属性，并完成上述故障注入与资源收敛证据后，才可形成阶段0终审结论。
