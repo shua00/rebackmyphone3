@@ -900,3 +900,67 @@ Reconciler 维护两个明确集合：
 统一 Reconciler 不应复制现有“每次失败就 schedule 一条 Runnable”的方式。应由每个资源 Owner 保存一个可替换/可取消的 retry operation token 或 deadline；新 Listener 成功接管、路径 Generation 变化、资源关闭时撤销旧 token。调度器只负责唤醒到期操作，不能拥有资源状态。普通单路径无故障快路径不得创建 retry task。
 
 状态：阶段0仍 IN_PROGRESS；需要把 Secondary Retry 与 Primary Retry 的语义差异纳入最终 Writer/Owner/Timer 清单和资源预算。
+
+### 阶段 0 审计补充 0.15：异步任务与资源创建/撤销配对（2026-12-04）
+
+本节是隔离分支当前源码的静态审计记录；不代表故障已在设备上复现。
+
+#### Android：已确认的资源配对
+
+| 资源/任务 | 创建与发布 | 撤销/关闭 | 审计结论 |
+|---|---|---|---|
+| Primary Chat UDP | Primary Listener Instance/Owner 先发布；worker 创建 DatagramSocket、绑定后发布 Socket/Lease | Primary handoff 撤销 Owner/Lease；Service Destroy 先关 Gate、撤销全部 Owner，再关闭 Socket、interrupt/join worker | 复用现有 Instance + Owner + Lease + Generation；不要另建 Listener 生命周期 |
+| Secondary Chat UDP | 每 PathVersion 先 install Instance reservation；worker 创建 Socket，Owner 校验后 attach，bind 后在 Path Write Gate 下注册 Lease，再启动 receive loop | finally/路径退役/Destroy 撤销 Owner/Lease，关闭 Socket，按对象身份移除 Instance | 创建、发布、回滚、关闭配对较完整；每准入路径有一个 worker。已知缺口仍是同代际旧 retry deadline 未取消 |
+| Transfer TCP | TrackingService 创建 Owner/Listener，先放入 path-keyed Map reservation，再在 Gate 外 start/bind；Listener 内部再次检查 Owner 在 bind 前后仍 active | 路径退役先从 Map 摘除并 revoke Owner，随后 close；Service Destroy 统一 revoke 后 close；Listener close 关闭 ServerSocket、活动 Socket、Executor 并 join accept worker | 晚完成保护已在 Owner 与 Listener 内双层存在；复用当前资源 Owner，不需要第二个 token 层，但仍需屏障测试证明并发时序 |
+| Pairing Control Host | 每路径独立 Owner/Host；start 创建 transport server，bind 后再次检查 closed/Owner | close 撤销 Owner、关闭 transport、取消并清理待配对会话 | 独立 Owner/Host 边界合理；其 transport 内部线程/Socket 配对仍需纳入下一轮底层实现反向核对 |
+| Transfer Discovery | 每路径独立 Owner；start 创建 UDP Socket、bind、检查 Owner 后发布 receiver/thread 并 start | close 先标 closed/revoke Owner，再关 Socket、join worker；runLoop finally 也关闭 receiver | 有明确晚完成检查和幂等 close；周期 Beacon 属发现业务，不应误算成接口轮询 |
+| NetworkCallback pair | registerNetworkCallback() 分别创建并注册 default 与 all-Wi-Fi callback | onDestroy() 后段分别 unregister；注册失败尝试回滚两者 | 仍缺共同 Observer Registration Owner/状态机；与 GOV-013 的并发注册/Destroy 静态风险一致，不因本轮资源配对审计而降级 |
+| Hotspot Receiver | 单一 Startup 入口注册，发布字段后复查 serviceDestroyed | onDestroy unregister；若 Destroy 先发生，注册线程自行补偿 unregister | 当前比 Callback pair 完整；仍要保留 Destroy-before-return 故障注入 |
+| LanChat Scheduler / Maintenance Executor | Service 字段初始化时创建；Scheduler 为单线程 ScheduledExecutorService，Maintenance 为有界单线程 Executor | onDestroy 分别 shutdownNow；待执行的 Store closer 等待 Executor 终止 | Scheduler 的生命周期有总关闭，但其任务没有统一可撤销句柄；Secondary retry 风险见 0.14 |
+| Chat 持久化/发送/ACK/探测/IO Executors | Service 创建多个有界 Executor；各自承接明确工作车道 | onDestroy shutdown/shutdownNow；Store 在独立 closer 中等待所有相关 Executor 终止后关闭 | 队列和线程池边界存在；不能把不同协议车道合并成网络 Reconciler 资源 |
+| Startup / Listener / Store closer Threads | Startup Thread、Primary/Secondary Listener worker、Store closer、Transfer Store closer 在各自生命周期入口创建 | Startup interrupt；Listener close socket + interrupt/join；Store closer 等待 Executor/Listener drain | 这些是按需线程而非统一常驻线程池；需要测量 teardown 等待上界及异常退出路径 |
+
+#### Android：本轮重要确认与边界
+
+1. Secondary Listener 的创建顺序是 reservation → Socket attach → bind → Lease publication → ingress context capture → receive loop；每个阶段均检查 Service Destroy、PathVersion、Instance 身份或 Owner。失败 finally 会撤销 Lease/Owner、关闭 Socket、按对象身份移除 Instance。当前已知的确定性缺口仍是 retry task 身份，不是 Listener 本体没有 Owner。
+2. Transfer TCP 采用先发布 reservation、后 start/bind 的顺序，目的是让 Service/Path retirement 能找到并撤销 Owner。LanTransferTcpListener.start() 在 bind 后再次检查 Owner；如果 Destroy/retire 在 bind 期间发生，start 会失败并关闭候选 ServerSocket。Pairing Host 与 Discovery 也有 bind 后 Owner/closed 检查。
+3. onDestroy() 先关闭 Dispatch Gate 并撤销 Path Owners，然后关闭 Transfer/Chat ingress，再 shutdown Executors，延后关闭 SQLite Store，最后注销 Receiver/NetworkCallback。该顺序有意让 Store 晚于已接受任务关闭；本轮未发现证据足以将其判定为已发生的资源泄漏。
+4. NetworkCallback pair 仍是本轮明确保留的 Observer 生命周期风险：注册和注销没有共同状态机，Startup 与 Self-heal 可并发调用注册方法；必须单独做屏障测试，不能用 Hotspot Receiver 的较完整补偿流程代替。
+5. 不应把 Service Destroy 时的总撤销能力误认为每个异步任务都有可替换 operation token。当前 scheduleLanChatTask() 不保留 ScheduledFuture；任务队列中的同代际旧 Secondary retry 仍可能提前触发。
+
+#### Python：进程级资源边界
+
+| 模块/资源 | 创建与发布 | 关闭/停止 | 当前结论 |
+|---|---|---|---|
+| chat.py UDP Listener | udp_listener() 循环创建 UDP Socket，wildcard bind 0.0.0.0 后发布全局 UDP_LISTENER_SOCKET | 异常路径 finally 清空同一 Socket 的全局引用并 close，固定 sleep 后重建 | 进程级无限重试循环；没有显式 stop Event、外部 close/join 或 OS 网络事件路径协调 |
+| rescue2.py UDP Listener | 同样循环创建 wildcard UDP Socket，发布全局引用并启动恢复 Worker | finally 清空引用、close 并记录诊断，异常后固定 10 秒重试 | 与 chat.py 同类；接口枚举用于广播目标，不是 Listener 生命周期 |
+| server2.py UDP Listener | 循环创建 wildcard UDP Socket，发布全局引用并启动恢复 Worker | finally 清理全局引用并 close；异常后 5/10 秒重试 | 与前两者同类；当前属于进程级 daemon/service 生命周期 |
+| Python Outbox Recovery Worker | _start_v2_recovery_retry_worker() 用进程内 singleton flag 启动 daemon Thread；Worker 周期等待并处理 due-peer | 异常返回会清 singleton flag；正常路径预期无限运行，没有显式 stop/join API | 协议 Worker，不是网络接口观察器；约 1 秒唤醒独立计入协议资源预算 |
+| Python Transfer TCP | Host 显式 opt-in；Service 创建 TransferListenerRuntime；Runtime 创建 Server；Server 创建 accept Thread 与有界 Executor/活动连接 | Host finally service.close()；Runtime stop-then-rebind；Server close Listener/活动连接、join accept Thread、shutdown Executor | 资源配对最完整；3 秒 refresh 只属于显式启动 Host，不能据此推导 Chat/Rescue2/Server2 具备相同路径管理 |
+
+#### 本轮静态风险、未知项与禁止推断
+
+- **已确认源码事实**：Android Transfer Listener/Pairing/Discovery 的 Owner 在 bind 后仍有有效性检查；Secondary Chat Listener 有 Instance reservation 和多阶段身份校验；Python 三个主 UDP Listener 以进程级循环方式重绑。
+- **静态风险**：NetworkCallback pair 的注册/注销所有权未原子化；Secondary retry 没有 ScheduledFuture/按路径去重；Python 主 UDP Listener 与 Outbox Worker 缺少显式进程内停止接口。
+- **尚未复现**：Transfer bind 与 Destroy/Path retirement 交错导致残留资源；Secondary retry R1/B/R2 提前恢复；Callback pair 重复注册/残留。
+- **未知**：Python 主进程真实启动线程拓扑、进程管理器是否提供外部强制停止、Dispatcher 内部线程/队列关闭语义、Android 各路径 churn 下的实际线程/Socket 峰值、各 OEM 回调注册行为。
+- 不得将 daemon=True 视为完整关闭协议；它只改变进程退出时的线程行为，不等于资源有序撤销。
+- 不得把 Python 进程级重绑循环直接迁移到 Android；也不得把 Android 每 PathVersion 的 Owner 模型未经适配地复制到 Python 进程模型。
+
+#### 复用决策（本轮）
+
+- 保留 LanPathLifecycle 的唯一 Path Generation 写入权。
+- 保留 LanPathResourceOwner、Chat Listener Instance/Runtime/Lease、Transfer 各资源独立 Owner/Map，以及现有 Dispatch Gate。
+- 新控制面只补 Observation Snapshot/revision、统一 Desired/Actual 对账与异步操作结果回投；不接管各资源内部 Socket/Thread 生命周期。
+- retry token 应由对应资源 Owner 持有并可撤销；Scheduler 只负责 deadline 唤醒。
+- Python 先定义进程级 Network Observation/Listener Supervisor 契约；三个主 UDP 服务是否共用实现，需先厘清它们不同的进程托管/停止语义，不能为“统一”而强行合并。
+
+#### 阶段 0 后续必需验证
+
+1. Callback pair：Startup/Self-heal/Destroy 三方屏障交错，验证每个成功注册的 callback 恰好 unregister。
+2. Secondary retry：同 PathVersion R1 → 网络事件启动 B → B 失败排 R2 → R1 到期时不得启动第三个 Listener；再覆盖 PathGeneration 退役重加和 Destroy。
+3. Transfer TCP/Pairing/Discovery：在 bind 前、bind 中、bind 后、worker start 前后分别插入屏障，与 Owner revoke/Service Destroy 交错；断言无残留 Socket/Thread/Map reservation。
+4. Python 主 UDP：注入 bind/recv 异常、socket 外部关闭、进程停止；验证全局 Socket 引用、重试等待、恢复 Worker 与 Dispatcher 的退出/恢复语义。
+5. 资源预算必须分开记录 Android Service 常驻资源、每 PathVersion 资源、故障 retry 资源、Python 进程级 Listener、Transfer opt-in 资源、Outbox 协议 Worker、ARP 扫描与 Beacon 业务成本。
+
+状态：阶段0仍 IN_PROGRESS。本节不授权阶段1，不授权运行时代码修改、AP wildcard接入或生产同步。
