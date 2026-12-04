@@ -303,6 +303,35 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 3. 后续应由 SoftAP Adapter 产生可失效的 AP evidence，并与同一不可变 Network Snapshot 绑定；只有 evidence 完整、唯一、未过期且当前 generation 匹配时才允许创建独立 receive-only AP ingress。入站数据报必须在 decode/dispatch 前做 subnet/source 过滤，出站回复必须解析到同 Path Generation 的 UNICAST Lease。
 4. 真机验证必须包含相同 UDP 端口下的 AP exact-address unicast Listener 与 wildcard receive-only ingress 共存，以及 STA/AP 同时活动、子网重叠、AP 关闭/地址变化/Service Destroy 等场景。
 
+
+## 0.8 Peer Route 全写入/读取/发送边界审计（2026-12-04）
+
+### 认证 Route 写入链
+
+- `peer.ack` 必须匹配待处理 challenge、expected peer/endpoint（若为 directed challenge）、精确 ingress path、socket、listener generation、resource lease ID 和当前 ingress Context。
+- ACK 先进入 `lanChatControlExecutor`；执行前校验 ingress Context，写 SQLite Peer Row（包含 Path Fingerprint、Listener Generation、Service Instance），写入后再次校验 Context；随后用精确 socket/generation 原子写入 `LanChatPathRegistry`，再次校验 Context；执行 SQLite Registry-admitted CAS，再次校验 Context；最后才更新 peer-wide compatibility/member cache 并释放等待者/唤醒对应 Peer Outbox。
+- Registry Route Lease 使用 elapsed realtime，默认 120 秒；SQLite Peer Row 保存 path/generation/service epoch 与 wall-clock expiresAt，供持久化恢复/单路径兼容回退检查。两个时钟用途不同，不能直接混用。
+- Registry 的精确写入 API要求 active UNICAST Listener 和 expected Socket/Generation；另有旧式不带 Socket/Generation 的 overload，但当前 TrackingService 唯一生产写入调用使用精确 overload。后续可评估收紧 legacy API，避免新增调用绕过 exact-ingress admission。
+
+### Route 清理/失效
+
+- Listener 替换、移除或 Path retirement 通过 Runtime/Registry compare-and-remove 清理对应 path Route；旧 Lease 不能删除新 Listener/Route。
+- Route 到期目前主要在查询时惰性清理：fresh binding 查询会删除已过期/Listener不匹配的 Route；若 Peer 长期不再被查询，Route Map 条目可能留存到 Path invalidation 或后续查询。应核对 Peer 数量/路径数上界与主动过期清理策略，不能只看 120 秒 TTL 就认为 Map 自动回收。
+- Peer-wide `verifiedChatPeers`、Seen 和 route-version cache 由 peer.ack admission 后集中写入；Path/默认路由策略失效时清空，发送准备时按 120 秒 Seen 清理。该 cache 同时被用于创建消息时固定收件人快照/成员视图和 directed challenge，不应被误认为 Route Registry 的替代。
+
+### 所有发送路径的权限边界
+
+- 主发送路径通过 `LanAdaptiveRouteSelector.selectPrimaryBinding()` 获取 Path-scoped RouteBinding，并在 Dispatch 前调用 `isCurrentBinding()`；多路径 fallback 最多选择有界数量的其他独立认证 RouteBinding，且再次验证 binding/context 和目标端点。
+- 发送边界明确拒绝仅有 peer-wide 或 SQLite endpoint、没有当前 Path Registry Binding 的普通 payload。唯一持久化 Endpoint 兼容例外要求：单一当前 UNICAST Listener、精确当前 Socket/Lease、当前 Path Fingerprint/Generation、SQLite Registry-admitted 记录与同子网校验；该例外只用于严格单路径兼容。
+- `verifiedChatPeers.get()` 在当前代码只用于 peer.hello challenge 的 legacy single-listener same-route 判断；不会单独授权多路径 Chat Payload。消息收件人快照读取该 cache 是固定收件人语义，不是网络发送授权。
+- 当前检索到的 TrackingService 路由发送入口没有发现绕过 Path Registry 的多路径 payload 发送；但仍需将此结论通过静态测试/调用图锁定，避免未来新发送入口直接读取 peer-wide cache 或 SQLite endpoint。
+
+### Peer Route 审计结论
+
+1. Peer Route 的认证和发送权限边界相对成熟，是项目已有成果；统一网络控制面应消费并维护这些 Path-scoped capability，而不是重新定义认证协议。
+2. Path Registry、SQLite durable Peer Directory、peer-wide compatibility cache 是三种不同职责的状态，不可合并成单一 endpoint map。
+3. 后续仍需确认惰性过期 Route 的长期内存边界、legacy Registry API 的使用边界，以及 API 21–22 path-less fallback 与现代 Path Version 模型的明确隔离。
+
 ## 1. 设计决策与不可变边界
 
 ### 1.1 采用“统一控制面 + 平台适配器 + 独立数据面”
