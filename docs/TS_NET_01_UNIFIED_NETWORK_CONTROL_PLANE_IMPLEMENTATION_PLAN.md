@@ -290,15 +290,33 @@ Reconciler 维护两个明确集合：
 
 每次阶段交接必须更新本文“当前执行状态”表，并在同一逻辑交付中更新治理总控与事件日志。
 
-### 当前执行状态（初始）
+
+### 阶段 0 首轮审计检查点（2026-12-04）
+
+**状态：** IN_PROGRESS；以下均为当前审计基线上的静态代码事实，不代表完整阶段审计结束。
+
+已核实：
+1. `TrackingService.java` 当前为 11,336 行、Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。网络事件入口至少包括 default NetworkCallback、all-Wi-Fi NetworkCallback、`WIFI_AP_STATE_CHANGED` / `TETHER_STATE_CHANGED` Receiver；Service startup 另有初始快照/路径计划接线。
+2. 三类网络刷新任务通过 `executeCoalescedMaintenance()` 合并，底层 `maintenanceExecutor` 是单线程、队列上限 8；这是可复用的串行执行基础，但它仍是通用维护执行器，不是统一 Network State Coordinator。不同刷新类别分开合并，且 startup 等调用点存在直接调用，需继续核对完整写入者和顺序。
+3. Chat 路径计划由 `refreshLanChatListenerPathPlan()` 更新；主 Listener 仍由 `triggerRescueListener()/startRescueListener()` 管理，次 Listener 由 `reconcileLanChatSecondaryListeners()` 管理。Transfer TCP、Pairing Control Host、Discovery 分别有自己的资源映射与刷新/撤销逻辑。
+4. `refreshWifiLanTransport()` 一次网络变化会串联 Chat Path Plan、Transfer 资源刷新和 Wi-Fi fingerprint 刷新。当前代码路径会重复调用 `currentLanTransferPathSet()`、`selectWifiLanNetwork()` 和本地接口枚举；Transfer 刷新自身又分别刷新 Pairing Host、Discovery 和 TCP。单次事件可能重复获取完整 ConnectivityManager/NetworkInterface 快照，属于已确认的低资源/状态一致性审计重点；精确调用次数与所有触发入口仍需在阶段 0 完成后统一量化。
+5. AP/Tethering Receiver 只读取 action 并触发刷新，不解析 AP 状态、接口身份或 active tether interface；`LOCAL_INTERFACE_CANDIDATE` 仍只是候选，不构成 AP 证明。wildcard `BROADCAST_INGRESS` binder/role/policy 已存在，但尚未接入 TrackingService 的资源协调和接收循环。
+6. 已有 `LanPathIdentity`、`LanPathLifecycle`、`LanPathResourceOwner`、`LanDispatchGate`、Chat Runtime/Registry 等底层机制，分别覆盖路径代际、资源所有权、发送/路径写门禁和 Peer × Path 路由；应保留并在新控制面中复用。
+7. Python `lan_p2p_network_paths.py` 提供本地 IPv4 接口快照枚举，`lan_p2p_socket_binding.py` 提供 Linux/Windows 显式接口绑定；Rescue2/Server2 各自运行 UDP wildcard listener，并在启动/发现等路径枚举广播地址。尚未发现与 Android 共享的事件协调/Path Identity 生命周期模型。
+
+**尚未完成：** 完整枚举 TrackingService 所有直接状态写入与资源副作用；核对每个 Callback/Receiver/用户动作/Peer 事件/资源失败的调用链；审计所有 Retry/Backoff/定时任务；完成 Transfer 和 Python/Rescue2/Server2 的完整资源所有权图；复核 Chat/Transfer 共用 Path Lifecycle 的调用顺序、Peer Route 过期/验证入口、API 21–22 兼容路径；形成事实/推断/未知与风险排序。阶段 0 退出门槛尚未满足，禁止运行时代码修改。
+
+### 当前执行状态（阶段 0 进行中）
 
 | 字段 | 当前值 |
 |---|---|
 | 当前阶段 | 阶段 0：完整只读架构审计 |
 | 当前批次 | TS-NET-01-P0-AUDIT-01 |
-| 状态 | APPROVED / NOT_STARTED |
+| 状态 | AUDITING / IN_PROGRESS（只读审计进行中，未修改运行时代码） |
 | 隔离分支 | `fix/p0-ts-net-01-primary-ingress-lease-20261203` |
-| 写入基线 HEAD | `fef55576bc90c3365c2df9319ed11d2dba6c562a`（本计划提交前） |
+| 专项计划提交前基线 HEAD | `fef55576bc90c3365c2df9319ed11d2dba6c562a` |
+| 当前审计基线 HEAD | `b2f8a972945c4cf1735530c02e7508916edeffcd`（文档提交；运行时代码未变化） |
+| TrackingService 源文件 Blob | `42b94d5f778d8e567b11dfa28399823b935f502e` |
 | 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
 | 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
 | 当前下一步 | 只读抓取并绘制完整网络事件、状态写入、路径规划、资源启停和 Retry/Backoff 调用图 |
