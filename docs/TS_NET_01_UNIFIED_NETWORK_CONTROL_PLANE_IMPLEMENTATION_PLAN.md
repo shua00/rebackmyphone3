@@ -31,7 +31,7 @@
 
 ### 分支与代码基线
 
-- 生产权威分支：`feature/lan-p2p-v2-only`；本轮审计文档写入前的权威快照 HEAD `494fce0d6585e410ade936081995d0fa133033a6`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`（本轮生产提交仅改文档，运行时代码 Blob 未变化）。
+- 生产权威分支：`feature/lan-p2p-v2-only`；本轮审计文档写入前的权威快照 HEAD `426c0d766a7afa6e0cf34ff37937fc502684320a`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`（本轮生产提交仅改文档，运行时代码 Blob 未变化）。
 - 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前 HEAD `67caa3865248302f7417482986062170a0a6db35`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
 - 隔离分支相对 `3f94cfb` 的后续 76 个提交经比较仅涉及 7 份文档文件；运行时代码、测试、依赖、协议和 workflow 未变化。生产与隔离分支并非线性关系，必须区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
 - 当前 Android hello/ack 调用链审计同时核对了生产与隔离代码：TrackingService.java 中 handleAuthenticatedLanPacket()、sendPeerHello() 相关区段一致；LanChatDispatchContext、LanChatPathRegistry、LanChatStore 相关文件 Blob 也一致。该一致性只覆盖本次追踪的文件/区段，不替代全文件差异审计。
@@ -785,7 +785,7 @@ Reconciler 维护两个明确集合：
 | TrackingService 源文件 Blob | `42b94d5f778d8e567b11dfa28399823b935f502e` |
 | 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
 | 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
-| 当前下一步 | 已形成跨平台故障注入矩阵与资源预算门槛（仅设计，未执行）；下一步补齐 Android/Python 网络事件、状态写入、资源 Owner 与 Retry/Backoff 全量调用链，形成阶段0正式报告和未知项清单 |
+| 当前下一步 | 已完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 首轮静态调用链；下一步核验注册并发、Secondary retry 提前触发、Python 退出清理与重复 PathSet 枚举，再形成阶段0正式报告和未知项清单 |
 | 当前禁止 | 修改运行时代码；AP wildcard 接线；生产分支同步；新增轮询/退避补丁 |
 
 注意：本文提交后隔离分支 HEAD 会前移到新的文档提交。恢复时必须重新读取 HEAD；上表中的写入基线仅用于追溯，不是后续代码修改的默认父提交。
@@ -1377,3 +1377,56 @@ Reconciler 维护两个明确集合：
 7. 正式报告必须区分源码事实、静态风险、待验证推断、未知项；不能用“计划已写”替代“测试已跑”。
 
 阶段0退出后，才可在生产权威计划中冻结阶段1领域模型与 Adapter 契约；阶段1冻结前不得改运行时代码、测试、依赖、协议或接入 AP wildcard。阶段0当前仍 IN_PROGRESS，本矩阵未执行。
+
+
+
+### 阶段 0 审计补充 0.24：Android 网络事件/资源对账与 Python 运行资源生命周期（2026-12-04）
+
+本轮优先核对生产权威分支当前代码。Android 生产 TrackingService.java Blob 为 8be30a62c67033284ff141fd04ce508866f11101；Python lan_p2p_core.py / chat.py / rescue2.py / server2.py Blob 分别为 4a88d97316b09e64662001592de1b902d457549c、a52f3fec6ee8e3d13955513bd99b5cc168c4c87c、80817b4dfb5b5e39d197c0d627440f62950abaab、72b4709d5a78583af022e0e034a161dc44978d91。Python 文件与隔离只读基线 Blob 相同；Android 本节只采用生产 Blob 的已复核事实。以下未运行动态故障注入。
+
+#### 一、Android 网络事件注册与合并
+
+1. registerNetworkCallback() 注册一对观察器：默认网络观察器（Android N+ 使用 registerDefaultNetworkCallback；旧版本使用带 NET_CAPABILITY_INTERNET 的 NetworkRequest），以及仅要求 TRANSPORT_WIFI、不要求 INTERNET capability 的 all-Wi-Fi NetworkRequest。因此 Wi-Fi 无互联网仍有独立 Wi-Fi 观察入口。
+2. 默认网络 onAvailable/onLost/onCapabilitiesChanged/onLinkPropertiesChanged 触发 peer-route-refresh，并通过 Handler 以约 0.8–1.5 秒延迟合并网络上报刷新；all-Wi-Fi 对应回调触发 wifi-lan-refresh。
+3. executeCoalescedMaintenance() 对 peer-route-refresh、wifi-lan-refresh、network-refresh 分别按 taskName 合并：同一类别最多一个在途 worker，执行期间的新事件最多标记一次补跑。不同类别是不同 key，允许各自排队/执行；路径资源操作再由 lanPathReconcileLock 串行化。
+4. buildNetworkSnapshot() 是默认 Network 快照，不是完整 LAN PathSet。network_generation 签名包含 active Network、transport、local_ip、subnet_prefix、interface、gateway、has_internet 和 validated；因此 INTERNET/VALIDATED 状态改变也可能推进默认网络代数，即使 Wi-Fi LAN 端点未改变。
+5. API 23+ 的 refreshPeerRoutesForNetworkChange() 在默认网络代数变化时不会直接清空已验证 LAN peers，而交由 Wi-Fi LAN fingerprint/PathSet 判断；API 21–22 缺少 Network-bound DatagramSocket 能力，默认网络代数变化会撤销旧 peer 并重建单一 LAN listener。该旧系统差异必须单独纳入无互联网和默认路由切换测试。
+6. 注册状态目前由两个 nullable callback 字段表达，注册方法没有显式 registration lock/state enum；入口至少包括启动流程与 self-heal。未证明并发重复注册已发生，但应通过启动与自愈并发故障注入检查注册/注销交错、丢失引用、重复观察器风险。serviceDestroyed 能阻止维护任务继续执行；这不等同于已验证所有注册/注销竞态。
+
+#### 二、Android Path Snapshot 与资源 Owner 对账
+
+- currentLanTransferPathSet() 读取 ConnectivityManager.getAllNetworks() 中所有 Wi-Fi Network 的 LinkProperties/IPv4，再枚举未被 Network 表示的本机 LAN 接口候选；不完整快照会抛错，调用方保留最后一份完整计划，不用部分快照撤销旧路径。
+- refreshLanChatListenerPathPlan() 在 lanPathReconcileLock 下构造完整 PathSet；对旧/新 Path Identity 的并集取得 lanDispatchGate.withPathWrites()，在同一写事务内调用 LanPathLifecycle.reconcileCompletePlan()、撤销退休路径的 Owner/Lease，并发布对应 lanChatListenerPathPlan。Gate 释放后才做 Socket/worker 物理清理。这是已存在的原子逻辑发布边界，应复用，不再新增第二套 Path Generation 写入点。
+- Chat 主监听器仍由 Primary Listener 生命周期管理；仅计划中的非主路径创建 Secondary Listener。每个 Listener 绑定自己的 LanPathVersion、LanPathResourceOwner、Socket/Runtime Lease；STA/AP 路径资源不能跨代际借用。
+- Transfer TCP、Pairing Control Host、Discovery 分别创建独立 Resource Owner，但共享同一 LanPathVersion/Lifecycle；路径退休时先在 Path Write Gate 内撤销 Owner、从 map 脱离，之后在 Gate/map lock 外 close/停止 worker。共享逻辑 Path Generation 不意味着合并各业务资源所有权。
+- 资源读取存在重复：refreshLanTransferTcpListener() 先枚举并记录本机接口候选，再调用 Pairing Host 与 Discovery 刷新，随后 TCP 自己再次调用 currentLanTransferPathSet()；Pairing/Discovery helper 也各自重新取 PathSet。refreshWifiLanTransport() 会先刷新 Chat PathPlan，再触发 Transfer 刷新。因此一次 Wi-Fi 事件可能触发多次相互独立的系统 Network/接口快照读取。它是事件驱动而非周期扫描；是否造成可测成本或跨读取不一致尚未验证。
+- Transfer 功能关闭时，refreshLanTransferTcpListener() 在检查开关前仍先调用 logLocalLanInterfaceCandidates()，存在不必要的事件触发接口枚举候选；这是资源优化候选，不是功能故障。
+
+#### 三、Android Retry/Backoff 与 Service teardown
+
+1. Primary Listener retry 有专用 lock、唯一 pending Runnable；新 retry 替换旧 Runnable，取消时 removeCallbacks，回调执行前检查对象身份；Listener 成功启动时取消旧 retry。它具备显式替换/取消语义。
+2. Secondary Listener retry 使用单线程 ScheduledExecutorService，按 Path fingerprint 记录指数退避次数，并在执行时再次验证 PathVersion、路径仍在计划中、Runtime 中没有现存 Listener；但 scheduleLanChatTask() 不保留 ScheduledFuture，也不按 taskName 去重/取消。因此同一路径的旧延迟 retry 仍可能在后续失败 retry deadline 前触发；路径代际检查只能阻止已退休 PathVersion 的任务，不能消除同一 PathVersion 上的旧定时任务竞态。该风险是静态调度结构事实，尚未复现。
+3. onDestroy() 先关闭 Service Dispatch Gate 并撤销所有 Chat/Transfer Owners，再停止 Transfer 资源、关闭 UDP ingress、对 Primary worker 做有界 join、清理 Handler callbacks、关闭各 Executor/Scheduler，最后注销 NetworkCallbacks/Receiver。LAN SQLite Store 由 daemon closer 等待通信/维护 Executor 终止后再关闭。需动态验证 Secondary Listener 与 Transfer 内部 worker 的完整 join/退出时限；本轮不把调用 close 直接等同于所有线程均已终止。
+
+#### 四、Python/Linux 网络与资源生命周期
+
+1. chat.py、rescue2.py、server2.py 的 UDP listener 均采用 wildcard IPv4 bind（0.0.0.0），收到数据时保留 recvfrom() source endpoint，并把认证/持久化处理交给 BoundedPacketDispatcher。Socket 没有绑定到某个 NetworkInterface/本地 Path Identity；发送仍由 OS 路由选择，无法仅凭 recvfrom addr 推断回包必走同一接口。
+2. BoundedPacketDispatcher 首次 submit 时惰性启动 3 个 daemon worker（ACK、Peer、Message）；队列容量分别为 64、64、128，满队列拒绝并依赖发送方重试。公共 close() 会设置 closed 并对 worker 执行有界 join，但本轮在 chat.py/rescue2.py/server2.py 中未找到对 _V2_PACKET_DISPATCHER.close() 的调用。未见显式 graceful shutdown hook；这属于资源退出路径缺口待验证，不足以断言已经发生线程泄漏。
+3. 三个 Python 服务的 _retry_deferred_v2_peer_recoveries() 都使用 _V2_RECOVERY_WAKE_EVENT.wait(1.0)，每轮检查到期 Outbox Peer；这是每进程单个协议恢复 worker 的 1 秒定时唤醒/到期扫描，不是网卡扫描或网络可达性探测。不得把它误分类为 Network Awareness 的接口轮询，也不得因此忽略其空闲 SQLite 查询成本。
+4. rescue2.py UDP listener 启动时调用 enumerate_ipv4_paths() 生成各接口广播候选；server2.py listener 使用 limited broadcast；chat.py 独立模式启动时计算本机子网广播。以上枚举/广播发生在 listener 启动/发现阶段，当前未发现 OS 网络事件订阅或 Path Generation 状态机。
+5. UDP listener 使用 while True 重建 wildcard Socket，失败时 sleep 后重试，finally 关闭当前 Socket；本轮未发现显式 stop Event/线程 join 的服务级关闭协议。chat.py 独立模式、rescue2/server2 UDP listener 均需验证进程正常退出、端口占用、Socket close、dispatcher worker 和 recovery worker 的退出语义。
+6. Python complete_peer_challenge() 通过 nonce、Peer ID、endpoint 和 120 秒 Lease 激活 peer-wide 记录；其 Lease 不关联本机接收接口、Path Generation 或 Resource Owner。该缺口已在 0.17/0.18 及 0.22 记录，本节不重复升级为新发现。
+
+#### 五、本轮分类与下一步验证
+
+源码事实：Android 回调按类别合并；完整 PathPlan 经 Path Write Gate 发布；Chat/Transfer 各自 Owner 独立；Primary retry 可取消替换而 Secondary retry 无 Future/keyed cancellation；Python wildcard UDP listener、三车道有界 Dispatcher、1 秒协议恢复 worker、Dispatcher close 无调用点。
+
+静态风险：Android callback 注册并发状态未显式串行化；Chat/Transfer 重复读取 PathSet；同一 Secondary PathVersion 上旧 retry 任务可能提前触发；Python daemon worker 缺显式 shutdown/join 编排。
+
+待验证推断：多次 PathSet 枚举是否增加可测 CPU/唤醒/接口查询成本；callback 注册/注销是否可竞态产生重复注册或丢失引用；Secondary retry 是否能稳定复现提前触发；Python 进程退出/重启时是否存在端口占用或 worker 尾留。
+
+未知项：Android Secondary/Transfer worker 的最坏退出时限；各 Python 入口在 SIGTERM、KeyboardInterrupt、服务管理器 stop 下的关闭顺序；Linux 双网卡下 wildcard socket 的实际出站接口选择及回包对称性。
+
+确定性验证必须覆盖：Android 启动与 self-heal 并发注册、两类 NetworkCallback 同时到达、STA+AP 快速切换、Secondary Listener A retry 排队后同 PathVersion 再失败、Transfer enabled/disabled 的 PathSet 枚举计数；Python 三个入口分别执行正常退出/SIGTERM/UDP Socket close/队列积压时 close 与 join；记录线程数、Socket FD、接口枚举次数、SQLite 查询次数和稳态 CPU。
+
+状态：本轮完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 的首轮静态调用链；上述竞态和资源成本均未动态验证。阶段0仍 IN_PROGRESS。
