@@ -1526,3 +1526,80 @@ Reconciler 维护两个明确集合：
 5. 本节为阶段0静态字段追踪；没有修改协议，也没有要求现在新增字段。阶段1领域模型仍未冻结。
 
 状态：Android→Python 的 network_scope 单向 hint 被忽略、Python→Android ACK 不回传 scope/capabilities、Python peer 表相关列未被写入，均为源码可确认事实；动态双端抓包与旧版本兼容性尚未验证。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 正式审计报告初稿 0.1（2026-12-04；DRAFT / NOT EXIT）
+
+> 本节是阶段0首轮静态审计的汇总草稿，不是阶段0通过声明，不授权阶段1冻结或运行时代码修改。所有结论必须按源码事实、静态风险、待验证推断、未知项分层；测试设计已存在不等于测试已执行。
+
+#### 一、审计范围与证据基线
+
+- 权威状态：生产分支 feature/lan-p2p-v2-only；本报告和状态变更以生产 GOVERNANCE_MASTER、专项计划和事件日志为准。
+- Android 生产代码：TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101。
+- Python 生产代码：lan_p2p_core.py Blob 4a88d97316b09e64662001592de1b902d457549c；chat.py Blob a52f3fec6ee8e3d13955513bd99b5cc168c4c87c；rescue2.py Blob 80817b4dfb5b5e39d197c0d627440f62950abaab；server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91。
+- 审计方式：只读源码、既有测试清单/测试源码和文档交叉核对；未修改运行时代码、测试、依赖、协议、CI workflow；未执行设备/模拟器动态故障注入、Linux 双网卡抓包或资源测量。
+
+#### 二、已确认源码事实
+
+**A. Android 网络观察与 Path Lifecycle**
+1. TrackingService 同时注册默认 NetworkCallback 与 all-Wi-Fi NetworkCallback；Wi-Fi 观察不要求 INTERNET capability。另有热点/Tethering 广播 Receiver。
+2. 网络回调按 peer-route-refresh、wifi-lan-refresh、network-refresh 三类分别合并；每类最多一个在途 worker，并允许一次补跑。不同类别不是同一个状态协调事务。
+3. buildNetworkSnapshot() 是默认 Network Snapshot，不是完整 LAN PathSet；network_generation 的签名包含 INTERNET/VALIDATED 状态，可能在 Wi-Fi LAN endpoint 不变时推进默认网络代数。
+4. currentLanTransferPathSet() 枚举系统中全部 Wi-Fi Network 与未被 Network 表示的本地接口候选；不完整快照 fail-closed，调用方保留最后完整计划。
+5. refreshLanChatListenerPathPlan() 在 lanPathReconcileLock 下对旧/新 Path Identity 并集取得 Path Write Gate，在同一写事务内 reconcileCompletePlan、撤销退休 Owner、发布新计划；物理 close/worker 清理在 Gate 外完成。该处是现有完整 Path Snapshot/Generation 的逻辑发布边界，应保留为唯一写入口。
+6. Chat Primary/Secondary Listener、Transfer TCP、Pairing Control Host、Discovery 各自持有独立 Resource Owner；可共享同一逻辑 PathVersion，但不共享 Socket/Owner 所有权。
+7. Android HELLO/ACK 使用 HMAC、nonce、真实 endpoint、精确 ingress Context；ACK 持久化时绑定本机接收 Path Fingerprint、Listener Generation 和 Service Instance。内存 Path Registry 可区分 Peer×Path；SQLite Peer Directory 仍按 peer_id 单行，无法完整持久化同一 Peer 的多条路径。
+8. Primary Listener retry 有唯一可替换/取消 Runnable 与对象身份校验；Secondary retry 使用单线程 ScheduledExecutorService，但未保留 ScheduledFuture、未按 taskName 去重/取消。
+9. Chat/Transfer 的路径计划/资源刷新会重复读取 currentLanTransferPathSet()；一次 Wi-Fi 事件可能导致多次系统 Network/接口枚举。它是事件驱动，不是周期扫描；成本未测量。
+10. Service Destroy 先关闭 Dispatch Gate/撤销 Owners，再停止资源、关闭 ingress、关闭 Executor/Scheduler、等待 SQLite Store 的异步 drain，最后注销 NetworkCallbacks/Receiver；Secondary/Transfer 内部 worker 的最坏退出时间未测量。
+
+**B. Python/Linux 网络与资源**
+1. chat.py、rescue2.py、server2.py UDP Listener 使用 wildcard IPv4 bind 0.0.0.0；接收时记录真实 recvfrom endpoint，但 Socket 未绑定本地 NetworkInterface/Path Identity。
+2. Python 没有 OS 网络事件订阅、本地 Path Generation 或 Socket Resource Owner；rescue2 启动时枚举 IPv4 接口以生成广播地址，server2 使用 limited broadcast，chat.py 独立模式启动时计算子网广播。
+3. HELLO/ACK 使用 HMAC、nonce、Peer ID 和真实 endpoint challenge；Python Peer Directory 是 receiver_scope + peer_id 单行，challenge 完成后建立 120 秒 peer-wide Lease，不关联本地接口/Path Generation。
+4. BoundedPacketDispatcher 首次 submit 惰性启动 ACK/Peer/Message 三个 daemon workers，队列容量 64/64/128；close() 存在，但三个服务未发现调用点或显式 graceful shutdown hook。
+5. 每个 Python 服务有单一 recovery worker，使用 Event.wait(1.0) 检查到期 Outbox Peer。这是协议层恢复唤醒，不是接口扫描；空闲 SQLite 查询成本未测量。
+6. Python UDP listener 异常后 finally 关闭 Socket 并 sleep 重绑；没有发现服务级 stop Event/线程 join 的完整关闭协议。
+
+**C. Server2 地址与报告生命周期**
+1. source_ip 是 HTTP client_addr[0]，可能是代理地址；local_ip 是设备自报；udp_source_ip 是真实 UDP recvfrom 来源；last_valid_ip 是兼容字段，混合 local_ip 与历史 UDP 观察。
+2. source_ip 未进入 last_valid_ip，也未被 resolve_device_udp_route() 作为单播 endpoint；但 resolve_target_devices() 与 /api/chat_history 设备选择仍把 source_ip 与其他地址来源合并为候选。
+3. smart_send(all) 可把 udp_source_ip 作为跨网段 UDP 单播候选，但未要求新鲜双向 challenge、Peer×Path 绑定或独立 TTL。
+4. HTTP report handler 在服务端接收时重写 received_at，并按到达顺序更新 ALL_DEVICES_STATUS；未按 Android network_generation/client timestamp/source_instance 做单调保护。queue_id 幂等命中后 handler 仍继续更新运行时状态。
+5. udp_source_ip/last_valid_ip 缺独立 TTL/Path Generation；Peer Directory 的 120 秒 Lease 不约束 Server2 这两个地址缓存。
+
+**D. 跨端字段实际交换**
+1. Android HELLO 发送 network_scope SHA-256 hint 与 capabilities；network_scope 不是 Path ID/Generation 或可达证明。
+2. Python HELLO 固定发送空 network_scope；Python handler 不读取 Android 发来的 network_scope/capabilities；peer.ack 不回传两字段。
+3. Python lan_peers schema 虽有 network_scope/capabilities 列，但 record_peer()/complete_peer_challenge() 未写入，实际仍为空。
+4. 当前有设备级身份认证与双向 nonce challenge，但未形成对等、可恢复的 Path Observation/Peer×Path 字段协议；双方本地 Path Generation 不得互相复制。
+
+#### 三、静态风险（尚未动态复现）
+
+1. Android Secondary retry 旧 ScheduledTask 在同一 PathVersion 上可能早于后续失败的新 deadline 触发。
+2. Android NetworkCallback 注册状态由 nullable fields 表达，注册方法没有显式 registration lock/state enum；启动与 self-heal 都能调用注册入口，存在待验证的并发注册/注销交错风险。
+3. Chat/Transfer 多个刷新子系统独立重新采集 PathSet，可能造成重复系统调用和跨读取快照不一致；实际成本未知。
+4. Python Dispatcher worker 与 recovery worker 缺服务级 shutdown/join 编排；不能断言线程泄漏已发生，但退出/端口重启语义未闭合。
+5. Server2 旧 udp_source_ip 在 Peer Lease 过期后仍可能作为单播候选；旧 HTTP 报告可能覆盖当前网络快照。
+6. Python peer-wide Peer Directory 与 Android Peer×Path 内存上下文不对称，且 Android SQLite 同样不能持久化同一 Peer 的完整多路径集合。
+7. 单向 HELLO/ACK endpoint 观察不能推导相同本地 ingress/egress Path；Python wildcard Socket 尤其无法证明回包仍走原接收接口。
+
+#### 四、现有测试覆盖与缺口
+
+- 可复用：LanPathLifecycleTest、LanPathResourceOwnerTest、LanChatListenerRuntimeTest、TrackingServiceLifecycleTest、LanChatListenerRetryBackoffTest、BoundedPacketDispatcher 的真实并发/队列测试，以及既有三节点 simulator。
+- 局限：NetworkCallback “atomic/idempotent”测试是源码文本断言；Primary/Secondary retry 只有 backoff 数学测试；Python listener rebind 测试主要是源码结构断言；Dispatcher.close() 测试直接在测试 finally 调用，不代表服务 shutdown 会调用。
+- 缺失：NetworkCallback 并发注册竞态、Secondary retry deadline 时序、Python 三服务 SIGTERM/KeyboardInterrupt/端口重启、双网卡实际出站接口抓包、PathSet 枚举成本和线程/FD/CPU/wakeup 基线。
+- 既有测试不能替代 Android OEM/ConnectivityManager 行为、Linux 实际路由选择和真机功耗测量。
+
+#### 五、阶段0尚未满足的退出条件
+
+1. 继续完成 Android 注册/注销、热点 Receiver、Transfer/Pairing/Discovery 内部 worker 的完整生命周期与最坏退出时间核对。
+2. 完成 Python listener/dispatcher/recovery worker、Server2/Rescue2 其他服务线程与数据库资源的退出/重启边界清单。
+3. 完成 Android↔Python HELLO/ACK 与 Peer Directory 的双端字段、持久化、ACK endpoint 和路径证据矩阵。
+4. 完成 Server2 report stale/duplicate/instance/revision 与 udp_source_ip TTL 的动态测试设计及证据要求。
+5. 将故障注入矩阵拆分为现有测试可复用项、必须新增的模拟器/单元测试、必须真机/双网卡验证项。
+6. 冻结资源测量方案，记录普通单路径与 STA+AP 分层基线；不能虚构资源数值。
+7. 将全部结论分类为源码事实、静态风险、待验证推断、未知项；用户审阅并明确批准后，才能宣布阶段0通过并进入阶段1模型/Adapter契约冻结。
+
+**阶段状态：IN_PROGRESS / NOT PASSED。** 本报告是静态审计初稿，不是最终验收。未执行故障注入/资源测量；未修改代码、测试、依赖、协议或 CI；未接入 AP wildcard；未生产同步运行时代码。
