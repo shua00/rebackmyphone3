@@ -32,7 +32,7 @@
 ### 分支与代码基线
 
 - 生产权威分支：`feature/lan-p2p-v2-only`，当前 HEAD `fd7161b8c3f1d1deebbf1c7b686a45d915db005b`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。
-- 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前文档 HEAD `6a4882ab4e4c966985adfc83ef80c0205ddcce8f`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
+- 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，本节建立时的文档检查点 `6a4882ab4e4c966985adfc83ef80c0205ddcce8f`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
 - 两分支并非线性关系：相对审计代码基线，生产分支有 1 个独有提交，内容仅涉及治理/进度文档；隔离分支另有 39 个独有提交。审计必须同时区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
 - 隔离分支在 `3f94cfb` 之后的 `b2f8...`、`b8f5...` 为文档治理提交；本轮未修改运行时代码、测试、依赖、协议或 workflow。
 
@@ -245,6 +245,39 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 2. Path Generation、Resource Owner、Route Registry 的底层实现有大量值得保留的测试和不变量；下一步应围绕它们建立控制面，不应重写这些基础组件。
 3. NetworkCallback 生命周期风险同时影响生产和隔离候选，是网络适配器生命周期 P0 入口；但阶段0仍只记录与设计测试，不做运行时代码修改。
 4. 1024 Path Identity tombstone 是显式资源上限，不能简单删除；需要长期运行/路径 churn 测试验证是否会触达上限，并设计可证明安全的 Service Epoch 回收边界。
+
+
+## 0.6 Python 网络适配器与独立 Transfer Host 生命周期审计（2026-12-04）
+
+### Python 通用接口快照原语
+
+- `lan_p2p_network_paths.py` 使用可选 `psutil` 枚举 up 状态接口的 IPv4 地址、prefix、broadcast，生成不可变 `IPv4InterfacePath`；缺少 psutil 或枚举失败返回空集合。它不主动探测公网、不猜 /24，也不区分 Wi-Fi、Ethernet、USB、VPN、热点角色；没有接口事件订阅、revision、Path Identity/Generation 或变化回调。
+- `lan_p2p_socket_binding.py` 提供 fail-closed 显式接口绑定：Linux `SO_BINDTODEVICE`、Windows `IP_UNICAST_IF`，再按需要绑定源地址；不支持的平台、权限失败或接口 index 缺失均报错，不退回仅 source-address/default route。
+- 当前 `chat.py`、`rescue2.py`、`server2.py` 主 UDP Listener 均 wildcard bind（0.0.0.0）；三者只在启动/广播发送时枚举 directed broadcast。三个主进程没有调用 `bind_socket_to_path()`，因此该显式绑定原语尚未整合到 Chat/Rescue2/Server2 的主 UDP Listener/发送数据面。
+- `chat.py` 与 `rescue2.py` 的广播发送会把多个接口 broadcast address 交给未绑定接口的 UDP Socket；这并不等于每个广播包已绑定到对应接口，实际出接口由 OS 路由选择。需在 Linux/Windows 多网卡实测，不能从地址列表推断接口级投递保证。
+- 三个主 UDP Listener 在 socket bind/recv 错误后固定 sleep 重绑：chat.py 区分端口冲突10秒、其他5秒；rescue2.py 当前异常路径10秒；server2.py 端口冲突10秒、其他5秒。它们没有按接口事件/Path Generation 做精确资源重建。
+
+### Python 独立文件传输路径 Runtime（重要例外）
+
+- `lan_p2p_transfer_runtime.py` 已实现独立 `TransferListenerRuntime`：持有 `RLock`、path provider、server factory、当前 path/server 和 closed 状态；只接受唯一匹配的接口/地址，多个候选必须显式选择；相同 path key 保留原 Listener；路径变化先关闭旧 Server 再创建新 Server；无可用路径时 fail-closed 停止；关闭后禁止重启。
+- `lan_p2p_transfer_network.py` 的客户端与服务端都可使用 `bind_socket_to_path()` 精确绑定接口；Transfer TCP Server 有独立 Accept Thread、固定最大连接数和有界 Worker。
+- 该 Runtime 没有平台网络事件订阅。独立 `lan_p2p_transfer_host.py` 显式启动后默认每3秒调用 `service.refresh()`，重新枚举接口并对比 Path Key；启动失败也按相同间隔重试。此为 opt-in 文件传输主机的周期轮询，不是主 Chat/Rescue2/Server2 的网络感知，也不是系统事件驱动。
+- 该 Runtime 的资源生命周期值得保留；但它使用自己的接口路径键与定时刷新，没有与 Android `LanPathVersion/Service Epoch/Owner/Reconciliation` 等价的跨模块共享控制面。
+
+### Python 测试证据
+
+- `tests/test_lan_p2p_network_paths.py` 覆盖多网段接口枚举、过滤无效地址/down interface、无 psutil fail-closed。
+- `tests/test_lan_p2p_socket_binding.py` 覆盖 Linux/Windows 绑定选项、权限失败 fail-closed、接口 index、真实 loopback socket 行为。
+- `tests/test_lan_p2p_transfer_runtime.py` 覆盖唯一路径选择、相同路径保留、路径变化重绑、无路径停止、失败恢复、close 后禁止重启。
+- `tests/test_lan_p2p_transfer_host.py` 明确测试周期 refresh 和启动重试，当前3秒轮询是已实现行为，不是推断。
+- 未发现 Python OS netlink/Windows interface notification 的网络事件 Adapter 测试；也未发现 Chat/Rescue2/Server2 主 UDP Listener 按路径绑定和 generation handoff 的集成测试。
+
+### Python 侧结论与迁移边界
+
+1. Python 已有“接口快照 + 显式绑定 + 独立 Transfer Listener Runtime”的局部能力，尤其 Transfer Runtime 有明确 fail-closed 路径资源生命周期；不能称 Python 完全没有路径管理。
+2. 这些能力尚未覆盖 Chat/Rescue2/Server2 的主 UDP 数据面，且 Transfer Host 用3秒周期扫描维持路径变化；Python 总体仍未达到统一、事件驱动、低空闲开销的控制面。
+3. 后续应抽象共同的 Path Observation/Identity/Version/Resource Owner/Reconcile 契约，再由 Android ConnectivityManager、Linux netlink/路由事件、Windows 网络变化通知等 Adapter 实现；不要把 Android API 或 psutil 直接泄漏到共享核心。
+4. P0 先完成事件 Adapter 和统一资源状态语义；Python Transfer Host 的3秒轮询是否保留为低频 fallback，必须通过平台能力与资源测量决定，不能未经测量直接全局替换。
 
 ## 1. 设计决策与不可变边界
 
