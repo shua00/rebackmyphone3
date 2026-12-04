@@ -83,6 +83,57 @@
 
 **当前结论仅为首轮审计结论：项目已有相当数量的网络感知、路径代际和资源生命周期基础；主要缺口是观察事实重复采集、控制入口分散、跨模块缺少唯一状态协调，以及 Python 侧缺少对应生命周期模型。阶段 0 未通过前不得修改运行时代码。**
 
+
+## 0.2 资源生命周期、Peer Route、重试与兼容边界首轮审计（2026-12-04）
+
+### Transfer 资源所有权与生命周期
+
+- 文件传输功能由 `LanTransferFeature` 独立开关控制，默认关闭；未启用时不应常驻创建 Transfer Listener/Discovery。
+- 启用后每条有效 Path 可拥有独立的 TCP Listener、Pairing Control Host 和 Discovery Runtime；三者共享同一逻辑 `LanPathVersion` 语义，但各自持有独立 `LanPathResourceOwner`，不共享 Chat Lease 或业务账本。
+- `LanTransferTcpListener`：精确本地地址绑定 ServerSocket；一个 Accept Thread；最多 2 个 TCP Worker（SynchronousQueue，无排队堆积）；Owner 撤销后拒绝新会话，close 关闭 ServerSocket/活动 Socket/Worker，支持等待 Worker 终止。
+- `LanTransferPairingControlHost`：精确本地地址绑定独立 ServerSocket；独立 Accept Thread；控制 Worker 最多 2 个、队列 8；Host 关闭时先撤销 Owner，再关闭 transport、活动 Socket 和待处理配对会话。
+- `LanTransferDiscovery`：每条路径一个 wildcard UDP receive Socket 和一个阻塞接收 Thread；接收候选必须匹配当前路径子网；出站 Beacon 绑定选定路径并通过 Path Owner/Dispatch Gate；路径快照可原位更新。启用 Transfer 时每 15 秒发送一次小型 Beacon 刷新候选租约，这不是接口扫描；默认关闭时不应运行。
+- Service teardown 的现有顺序是先关闭 Service Gate 并撤销 Path Owners，再摘除资源映射，Gate/映射锁外关闭 Listener/Host/Discovery；TCP 活动 Worker 未结束时延后关闭共享 Transfer Store。该分层是可保留成果，但资源创建/更新/撤销仍由 TrackingService 多个刷新方法分别编排。
+
+### Peer Route 与认证事实
+
+- Peer Route 不只是一份 peerId→IP 缓存。主要可信路径由 `LanChatPathRegistry` 按 peer × path fingerprint 保存，并绑定具体 UNICAST Listener、Socket、Listener Generation/PathVersion；插入要求当前 ingress Socket 和 Generation 精确匹配。
+- 收到 `peer.ack` 后，控制执行器先检查原 ingress Context，持久化 Peer/Endpoint/Path Generation/Service Instance，再次检查 Context，写入 Path Registry，执行 DB Registry-admitted CAS，最后再更新 peer-wide compatibility cache 并唤醒对应 peer 的待投递工作。旧 ingress 在队列等待或 SQLite 写入期间失效时，不应升级为当前可信 Route。
+- Path Registry 的 Route Lease 为 120 秒，使用 elapsed realtime；持久化 Peer Directory/SQLite 路由记录另存 Path Fingerprint、Path Generation、Service Instance 和过期时间。peer-wide `verifiedChatPeers` / `verifiedChatPeerSeen` 是兼容/快速提示缓存，不是多路径发送授权本身。
+- 发送侧优先使用 `LanAdaptiveRouteSelector`：单 UNICAST Listener 走 O(1) peer+path 查询；多 Listener 才枚举 Fresh RouteBindings；发送边界再次检查 binding 是否仍 current。持久化旧 Endpoint 只能在严格单路径、当前 Path Generation、同子网条件下作为兼容回退，不能作为多路径授权。
+- Path 变化会清理对应 Route/挑战上下文；默认网络代际变化与真实 Wi-Fi LAN Fingerprint 变化分开处理，避免仅因蜂窝默认路由切换就无差别撤销仍可达的 Wi-Fi LAN Peer。
+- 尚需继续核对：所有 Route 写入/删除/过期入口是否都与 Path Generation 一致；旧兼容缓存是否存在绕过 Path Registry 的发送调用；Route Registry 与 SQLite 双层状态的恢复/清理是否完全幂等。
+
+### 重试、定时任务与网络观察的边界
+
+| 机制 | 当前代码事实 | 归属与审计结论 |
+|---|---|---|
+| Primary Chat Listener Retry | 单一可替换 Handler Runnable；新 Listener 启动时取消旧任务，安排时检查没有活动 Listener，回调按对象身份复核；失败退避基数 5 秒，失败后序列为 15/45/135/300 秒，上限 5 分钟 | 底层 Socket/Listener 真实失败恢复；不是网络扫描。网络代际交接立即 handoff，不进入失败退避 |
+| Secondary Listener Retry | 按路径 fingerprint 记录失败次数，5/15/45/135/300 秒退避；回调前检查 PathVersion、当前计划和实例不存在 | 路径级资源失败恢复；任务由单线程 ScheduledExecutor 执行，当前先确认代际失效会阻止旧任务副作用；任务级取消/同路径去重和延迟队列增长仍需进一步审计 |
+| Pairing Confirmation Retry | Handler 约 1 秒后重试会话状态/确认 | 配对协议状态机重试，不归网络感知控制面 |
+| Pairing COMMIT Retry | 每个 commitId 有在途去重；约 5 秒重试，直至成功或持久化 PendingCommit 过期；每次重试重新获取完整 Transfer PathSet 并查 Peer Directory | 配对协议恢复；但每轮重试重复采集网络路径，是待评估的跨层重复观察点，应改为消费统一快照并在路径变化事件时更新 |
+| Chat Outbox Retry | `LanChatRetryPolicy` 管理发现窗口、目标级尝试预算和退避；Peer 验证成功、网络恢复、ACK/存储事件触发相应工作 | 消息级可靠投递；不得并入网络重试或因网络状态重建而重置目标预算 |
+| Transfer Discovery Beacon | 功能开启时每条 Discovery Path 每 15 秒发送小 Beacon；功能默认关闭 | 候选租约刷新，不是接口扫描；必须纳入启用状态下资源/流量预算 |
+| Python Outbox Recovery Worker | chat.py、rescue2.py、server2.py 均使用 `Event.wait(1.0)`，随后查询 `list_due_outgoing_peers`；无待处理目标时也会每秒醒来检查 | 协议级到期扫描，不是网络接口感知；但属于明确的周期唤醒/数据库轮询，可能与项目“无 Outbox 自轮询”原则冲突，列为独立低资源审计项，不应交给 Network Coordinator 代管 |
+| Python UDP Listener Retry | 三端 wildcard bind/recv 错误后固定 sleep（端口冲突通常 10 秒，其他错误 5 秒）再重绑 | 资源失败恢复；缺少平台接口事件订阅和 Path Generation，因此无法在网络路径变化时按路径精确重建 |
+| Rescue2 / Server2 周期工作 | Rescue2 全网段/ARP 扫描和 periodic_probe 是用户显式菜单操作；Server2 offline_detector 每 300 秒检查设备上报时间 | 业务扫描/设备失联告警，不是 LAN 接口感知；不得把它们计入统一网络事件驱动能力 |
+
+### Network Snapshot 与 API 兼容边界
+
+- `buildNetworkSnapshot()` 是轻量“当前默认网络”业务快照，记录默认 Network 的 transport、IP、prefix、interface、gateway、Internet/Validated 和 network_generation；它不是完整多网络 LAN Path Snapshot，也不应作为 Chat/Transfer 全路径事实来源。
+- `currentLanTransferPathSet()` 是更完整的 LAN Path 采集入口，但当前 Chat、Transfer 子系统会分别调用它或 `selectWifiLanNetwork()`，没有共享一次观察结果。
+- `buildNetworkSnapshot()` 在 `NetworkCapabilities` 同时出现 Wi-Fi/VPN transport 时先检查 Wi-Fi，存在将 VPN-underlying capability 组合显示为 WIFI 的潜在分类歧义；LAN Path Selector 则明确拒绝 VPN transport。需用 Android 实际 capabilities 和 VPN 真机矩阵确认，不能仅凭静态分支宣布已发生现场误判。
+- API 21–22 不支持本项目采用的 Network-bound Socket 路径；现代 `LanTransferPathSet` / Transfer listener 仅 API 23+ 可用。Chat 保留 legacy path-less Primary Listener fallback：可在旧系统维持兼容收发，但该 Listener 不持有完整 PathVersion/ResourceOwner/Lease，不能获得现代版本化 Dispatch Context 的同等保护。
+- API 21–23 的 default-route 观察使用带 `NET_CAPABILITY_INTERNET` 的 NetworkRequest；另一个 all-Wi-Fi NetworkRequest 不要求 INTERNET capability，因此无互联网 Wi-Fi 仍有独立 Wi-Fi 事件入口。API 24+ 使用 default NetworkCallback。真实 API 21/22 设备与无互联网 Wi-Fi行为仍需测试。
+
+### 本轮审计结论
+
+1. Android 的局部事件驱动、路径代际、资源 Owner、Peer × Path RouteBinding 已达到较完整的基础设施阶段；不能称为“没有网络感知”或“完全轮询式”。
+2. 但完整控制闭环仍缺：一次事件只采集一次完整不可变快照；唯一串行状态写入者；Chat/Transfer 统一 Desired Path Set 与 Actual Resource Set；所有资源副作用都由统一 reconciliation 驱动。
+3. Transfer 已有独立 Owner 和有界 worker；Pairing/Discovery 的生命周期不能与 Chat 合并，但它们应消费同一 Path Snapshot/Version。
+4. Python 目前有本地接口快照/绑定原语和业务级 Peer HELLO/Outbox，却没有平台网络事件适配、统一路径生命周期和 Listener 资源 reconciliation；三个进程的 1 秒 Outbox 到期轮询是另一个低资源问题。
+5. 阶段 0 仍未完成；当前只是首轮资源/路由/重试盘点，尚未完成所有写入点与副作用的全调用图、测试证据核对和最终风险排序。
+
 ## 1. 设计决策与不可变边界
 
 ### 1.1 采用“统一控制面 + 平台适配器 + 独立数据面”
