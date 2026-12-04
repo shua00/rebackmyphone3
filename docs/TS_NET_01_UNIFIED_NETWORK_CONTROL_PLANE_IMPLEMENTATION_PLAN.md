@@ -1306,3 +1306,74 @@ Reconciler 维护两个明确集合：
 - HTTP source_ip 为 Cloudflare/反向代理共享地址时，目标匹配不能将多个设备合并为一个 Peer；管理台展示与发送端点必须分离。
 
 状态：Server2 地址字段的主要生命周期与乱序覆盖风险已完成首轮静态追踪；以上动态故障注入尚未执行。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.23：跨平台故障注入矩阵与资源预算门槛（2026-12-04）
+
+本节冻结阶段0应覆盖的拓扑/故障场景和资源红线。它是测试设计与验收门槛，不表示本轮已执行动态故障注入，也不授权修改测试或运行时代码。
+
+#### 一、跨平台拓扑与故障注入矩阵
+
+| 场景 | 必须覆盖的动作/方向 | 预期路径状态与行为 | 关键证据/禁止行为 |
+|---|---|---|---|
+| 普通 Router Wi-Fi，有互联网 | Android↔Android、Android↔Python、Python↔Android 双向发送/ACK | 首次发现后完成双方认证与定向验证；双方只在各自本机路径上登记 route | 记录双方 path/generation/endpoint/Lease；不得依赖 Server2 中转或额外周期扫描 |
+| Wi-Fi 已连接但无互联网 | 断开 WAN，保持同一 LAN，重复双向发现/聊天/ACK | LAN P2P 继续工作；互联网验证失败不得清除仍有效的 LAN route | 不得把 has_internet=false 等同 LAN 不可达；不得要求 HTTP/Cloudflare 在线 |
+| Android 热点 AP | 热点主机、一个或多个客户端；分别验证 AP→STA 与 STA→AP | 发现入口可 receive-only；回复/挑战必须解析同 PathVersion 的 UNICAST 能力；双向验证通过才升级 | 记录 AP ingress 与 unicast reply lease；不得把单向收到广播当成双向 route |
+| Android STA+AP 并存 | 同时保留 STA 与 SoftAP，分别建立/撤销其中一条路径 | 同一 Peer 可有独立 Peer×Path binding；STA 变化不得误清 AP binding，反之亦然 | 验证 generation/Lease 隔离；禁止跨路径借用 Socket/Owner |
+| Python/Linux 双网卡 | 两接口同时 up，交换两个子网的 HELLO/ACK，改变默认路由 | 必须能识别每次收包/出站实际使用的本机路径；不同接口不得合并成一个 peer-wide route | 抓包/Socket 绑定证据；不得只凭 wildcard recvfrom addr 推断出站接口相同 |
+| 多子网/路由器互联 | Android 与 Python 分处不同子网，分别测试可路由与不可路由 | CIDR 仅生成候选；只有特定 endpoint 双向挑战成功才能直连 | 不得按同网段、网关或 CIDR 自动提升 route；无路由时明确不可达/使用可选中继 |
+| VPN/代理/Cloudflare | 开关 VPN、HTTP Tunnel/反向代理；制造 source_ip 与 UDP endpoint 不同 | HTTP source_ip 只用于 HTTP 来源诊断；UDP route 只能来自经认证的真实 UDP endpoint 与双向验证 | 不得将 source_ip 用作 UDP 目标；不得让代理出口 IP 匹配多个设备身份 |
+| 客户端隔离 | AP/router 开启 client isolation，测试广播可见、单向 UDP、双向失败 | 单向可见保持 SUSPECT/CANDIDATE；不得建立可发送 route；允许走独立会合/中继路径 | 必须记录 challenge timeout/reject；不得把“发现设备”报告为“可互通” |
+| 非对称可达 | A→B 可达、B→A 不可达；再交换方向 | 只允许成功完成双向挑战的 Peer×Path 变为 VERIFIED；失败方向不能继承另一方向授权 | ACK 必须匹配 nonce、Peer ID、endpoint 和本机 ingress path/generation |
+| endpoint/NAT 变化 | 同一 Peer 从 endpoint A 切换到 B；旧地址仍可被发包但已失效 | B 重新挑战成功后建立新 binding；A 过期/撤销，不得继续复用旧 Lease | 记录观察时间、endpoint provenance、Lease 到期；禁止只保留 last-seen IP |
+| 网络切换/路径撤销 | STA→AP、AP→STA、Wi-Fi→蜂窝、接口 down/up、默认路由变化 | 只撤销受影响 Path 的 RouteBinding/Listener；无关路径和 Peer 保持有效 | 旧异步 retry、旧 ACK、旧 generation 必须 fail-closed；不得全局清空无关路径 |
+| Android Service/Python 进程重启 | 保持 device_id，改变 source_instance/service epoch；重放旧 nonce/旧 ACK | 旧实例 Lease/nonce 不可复用；重启后重新验证本机路径和对端 endpoint | 必须区分 device identity 与 source_instance；不得复用旧 generation/Owner |
+| Server2/Rescue2 不可用 | 停止 Server2、断开 Cloudflare、关闭 HTTP 会合点；LAN 保持 | 已验证 LAN 快路径继续收发；新发现可走本地 LAN；跨网中继不可用时明确降级 | 不得将中央服务变成 LAN P2P 硬依赖；不得每包请求 HTTP |
+| 报告乱序/重复 | 新 generation=N 先到，旧 N-1/重复 queue_id 后到；重复设备重启前报告 | 旧报告不能覆盖当前 Path Snapshot；重复报告不得刷新旧路径 Lease | 以 source_instance + revision/monotonic generation 做条件写入；不得只按 HTTP 到达时间覆盖 |
+| UDP 来源租约过期 | Peer Lease 到期但旧 udp_source_ip 仍留在状态缓存；之后尝试群发 | 过期 endpoint 不得作为可信 route；需要重新挑战或退回广播/HTTP策略 | udp_source_ip 必须有 provenance/observed_at/TTL，并与 Peer×Path Lease 联动 |
+| Server2 重启 | 重启后恢复 reports 与 Peer DB；不恢复旧内存 udp_source_ip | 历史 HTTP source_ip/local_ip 只作报告事实；不得自动恢复为已验证 UDP route | 重启后重新观察/验证；禁止将 last_valid_ip 直接提升为 route |
+
+#### 二、所有场景共同的验证不变量
+
+1. 路径状态至少区分 CANDIDATE / CHALLENGE_PENDING / VERIFIED / STALE / REVOKED；单向 HELLO、SSID、CIDR、接口 up、Socket bind 成功、HTTP 在线均不能直接进入 VERIFIED。
+2. VERIFIED 必须绑定稳定设备身份、双方本机 Path Identity/Generation、真实 UDP endpoint、challenge/ACK 关联和有效 Lease；两端各自保存自己的 Generation/Socket/Owner。
+3. 新路径验证失败不得破坏仍有效的旧路径；路径撤销只影响对应 Peer×Path binding。
+4. Chat、Transfer、Rescue2 Command 可以复用路径验证事实，但不得共享业务授权、消息收件人集合、队列或幂等账本。
+5. Server2/Rescue2 仅为可选会合点/缓存/中继；服务离线不得破坏普通 LAN 快路径。
+6. 所有负向测试都必须确认“不错误升级 route”，不能只看是否发现 Peer 或是否发出 UDP。
+
+#### 三、资源预算与普通单路径快路径红线
+
+| 资源项 | 普通单路径 LAN 快路径要求 | 多路径/复杂拓扑要求 |
+|---|---|---|
+| 常驻线程 | 不新增常驻线程；优先复用现有 Handler/Executor/BoundedPacketDispatcher | 若确需新增，必须证明不能复用现有执行器，并给出上限、退出与 join 语义 |
+| 接口扫描 | 不增加周期接口扫描；网络事件驱动，必要快照只在事件/显式操作时采集 | 扫描必须按需、节流、可取消；不得在每个 Peer/每包路径中枚举接口 |
+| UDP 广播 | 不增加常态广播频率或重复 fan-out；沿用一次性发现与有限恢复 | 首次候选发现后优先定向挑战；候选数、重试数和总包预算必须有硬上限 |
+| HTTP | 不增加每包 HTTP 或 LAN 快路径对 Server2 的依赖 | 只在会合、缓存、跨网中继或报告时使用；离线时明确降级 |
+| 挑战/重试 | 单路径只对真实候选发起必要挑战；失败使用有界退避/Lease | 按 Peer×Path 维护独立状态；不得跨路径复用 nonce、endpoint 或退避状态 |
+| 队列/内存 | 所有任务和待验证候选有界；过期项可清理；无无界增长 | 按 path/peer 分区且总容量受控；候选上限待测量确定 |
+| 数据库写入 | 不逐包写 Path Snapshot；仅状态变化、挑战完成和必要租约更新写入 | 增量更新、幂等和条件写入；不得用全表重写/每秒刷新代替事件模型 |
+| 日志 | 记录状态变化、失败阶段和关联 ID；不逐包刷屏、不记录密钥/消息正文 | 多路径日志必须带 peer/path/generation/endpoint provenance，且限频 |
+| 电量/CPU/流量 | 稳态普通 LAN 不得因协同增加可测的周期唤醒/扫描/广播 | 复杂拓扑成本必须可测量、可解释、可配置，并能在无需求时停止 |
+
+#### 四、资源测量方法与预算冻结规则
+
+- 先建立现有普通单路径基线：进程/线程数、稳态 CPU、唤醒/定时任务、UDP 包数、接口枚举次数、HTTP 请求数、内存、日志增长量。
+- 再在相同设备、相同拓扑、相同运行时长下比较候选；至少区分启动发现窗口、稳态空闲、消息发送、路径切换/恢复四个阶段。
+- 普通单路径新增常驻线程、周期接口扫描、每包 HTTP、无界广播、无界队列均为硬性拒绝项，不以平均 CPU 低为理由豁免。
+- 多路径候选上限、挑战窗口、TTL、退避参数和资源数值预算必须由基线与测量数据确定；本阶段不虚构固定数值。
+- 所有资源测量必须区分 Android 与 Python/Linux，不能用一端数据代替另一端，也不能把模拟器资源结果当成真机/OEM功耗结论。
+
+#### 五、阶段0退出门槛（尚未满足）
+
+阶段0正式报告提交前必须完成：
+1. Android 网络事件、Path Snapshot/Generation、Chat/Transfer/Pairing/Discovery Resource Owner、Retry/Backoff 全部关键调用链的事实/风险/未知清单。
+2. Python chat.py/Rescue2/Server2 UDP listener、接口枚举/绑定、Peer challenge、Transfer Host、线程/Socket/数据库资源生命周期清单。
+3. Android↔Python HELLO/ACK、ACK endpoint、Peer Directory、RouteBinding 的双端差异和最小共享事实边界。
+4. Server2 source_ip/udp_source_ip/local_ip/last_valid_ip 的用途、报告乱序、重复、设备实例重启和 TTL 处理结论。
+5. 上述拓扑/故障注入矩阵及可观测证据要求；明确哪些已有自动化测试可复用、哪些必须后续新建。
+6. 普通单路径与多路径的资源预算测量方案、硬性拒绝项和未定参数列表。
+7. 正式报告必须区分源码事实、静态风险、待验证推断、未知项；不能用“计划已写”替代“测试已跑”。
+
+阶段0退出后，才可在生产权威计划中冻结阶段1领域模型与 Adapter 契约；阶段1冻结前不得改运行时代码、测试、依赖、协议或接入 AP wildcard。阶段0当前仍 IN_PROGRESS，本矩阵未执行。
