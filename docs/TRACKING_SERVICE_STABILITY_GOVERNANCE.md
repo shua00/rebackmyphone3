@@ -212,3 +212,10 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 5. AP local candidate当前Primary/Secondary UNICAST listener均exact-address bind；专用wildcard `BROADCAST_INGRESS` binder/Policy/Role存在但没有TrackingService调用点。Android DatagramSocket API建议broadcast接收使用wildcard bind，具体地址bind只在部分实现上可接收；AP-only广播发现仍依赖OEM行为，必须接入独立receive-only role并完成真机验证。
 
 **状态：** P0 CONFIRMED；隔离候选 IMPLEMENTED；最新代码/测试HEAD CI_PASSED（Run 47164581815，8/8 Jobs；Android testDebugUnitTest、Debug/Slim Release APK、变体标记和上传均成功）；DEVICE_NOT_VERIFIED；生产同步NOT_AUTHORIZED。不得关闭或同步生产，直至完整CI、并发/路径故障注入、设备矩阵和所需审查均完成。
+
+
+## TS-NET-01 专题边界更新（2026-12-04）
+
+TS-NET-01 已从 Primary ingress Lease 局部修复升级为 LAN P2P 统一网络控制面治理。TrackingService 仍是 Android 唯一核心 Service 入口和组合根，但不再作为网络状态模型、路径规划和资源协调的全部承载点。网络适配器、统一状态协调器、Path Planner、Reconciler、Path Lifecycle/Owner/Gate 与 Chat/Transfer 数据面的职责边界和实施阶段，统一以 [TS-NET-01 专项实施计划](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md) 为执行基线。
+
+本稳定性治理文档继续约束 TrackingService 自身生命周期、回调注册/注销、执行器和基础资源所有权；不得另行建立一套与 LAN P2P 专项冲突的网络状态机。TrackingService 的网络相关改造必须服从统一网络控制面计划。当前阶段 0 只读审计未完成前，不开始新的运行时代码重构。

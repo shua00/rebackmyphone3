@@ -1,0 +1,325 @@
+# TS-NET-01：LAN P2P 统一网络控制面专项实施计划
+
+> 文档类型：专项实施计划 / 执行基线。  
+> 专题等级：P0。  
+> 当前状态：**计划已批准进入隔离分支实施；阶段 0（完整只读架构审计）待执行。**  
+> 权威状态入口：`docs/GOVERNANCE_MASTER.md`。  
+> 项目级架构原则：`docs/UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md`。  
+> 本文负责固定本专题的架构决策、阶段顺序、交付门槛和中断接续规则；不另建全局状态中心。
+
+## 0. 专题目标与问题定义
+
+本专题不是 `TrackingService.java` 单文件修补，也不是简单把现有方法拆成多个 Manager。目标是为 LAN P2P 建立一套统一、低资源、事件驱动、可扩展的网络控制面，使 Android 当前网络形态和未来适配器遵循同一套路径语义、状态生命周期和资源协调规则。
+
+需要解决的核心问题：
+
+1. 网络事实分散在多个 Callback、Receiver、接口枚举和刷新方法中，事件来源与资源操作之间缺少统一状态边界。
+2. 网络变化、路径变化、Peer 可达性变化和 Socket/Listener 资源变化容易被混为一谈，导致无关资源被重启或旧任务污染新资源。
+3. 多个调用入口可直接触发 Listener/Socket 的创建、撤销和重试，控制权分散，容易出现竞态与补丁叠加。
+4. 退避有时承担了本应由网络事件和状态协调解决的恢复职责。
+5. Android STA、SoftAP、VPN、蜂窝、Python/Linux 网卡等平台差异尚未完全通过统一契约隔离。
+6. 未来 USB、Ethernet、便携路由器、Guest、多子网、IPv6、Wi-Fi Direct 等接入不能继续依赖向核心添加网络类型特判。
+
+最终应实现：
+
+**平台适配器报告网络事实 → 统一状态模型维护路径事实 → 单一协调器计算期望路径 → Reconciler 使实际资源收敛 → Peer × Path 路由登记认证可达性 → Chat/Transfer 等数据面按各自策略使用路径。**
+
+本计划批准的是隔离分支内的专项审计、设计、实现和验证，不包含生产同步授权。
+
+## 1. 设计决策与不可变边界
+
+### 1.1 采用“统一控制面 + 平台适配器 + 独立数据面”
+
+控制面统一管理网络观察、路径状态、期望资源和资源生命周期；适配器封装 Android/Python 的网络 API 差异；Chat、Transfer、Rescue 命令等继续保留独立协议、账本、凭据和数据面。
+
+不采用：
+- 继续把网络判断、路径规划、Listener 生命周期和重试堆叠在 `TrackingService`。
+- 新增一个与 `TrackingService` 争夺 Service 生命周期或全局控制权的并列 Android Service。
+- 为每种网络复制一套完整 Listener、状态机或重试机制。
+- 为“可扩展”提前建设没有实际调用者的通用插件平台、复杂依赖注入框架或第三方运行时。
+- 以一次性重写替代可验证的渐进迁移。
+
+### 1.2 必须区分的五类对象
+
+| 对象 | 含义 | 生命周期边界 |
+|---|---|---|
+| Network Observation | 平台观察到的网络、接口、地址、路由和能力事实 | 由适配器观察和刷新 |
+| Path Identity | 本机一条逻辑通信路径的稳定身份 | 只有逻辑路径确实消失/重建时才退休 |
+| Path Snapshot | 该路径当前的地址、前缀、接口、路由和证据 | 配置变化时更新，不自动改变 Identity |
+| Peer × Path Route | 某个 Peer 在某条路径上完成身份认证和双向可达验证的路由 | 独立验证、租约、失效与恢复 |
+| Resource Instance | 具体 Socket、Listener、Worker、Lease 等运行资源 | 由唯一 Owner 管理，可独立替换 |
+
+接口存在、地址属于私有网段、子网相同、Socket bind 成功或单向收包，都不能直接证明 Peer Route 已可信。
+
+### 1.3 继续保留的生命周期不变量
+
+- `Service Epoch` 标识一次 Android Service 实例。
+- `Path Generation` 标识一个逻辑 Path Identity 的生命周期；仅完整 Path Plan 证明 Identity 消失/重建时才推进。
+- `LanPathResourceOwner` 标识具体资源实例；同一 Path Generation 下替换 Socket/Listener 也必须更换具体 Owner。
+- Snapshot-only 更新不得机械地退休 Path Generation；仅替换确实受影响的资源。
+- 旧 Generation、旧 Owner、旧异步任务不能撤销、覆盖或发布到新资源。
+- Chat 与 Transfer 共用路径身份和代际语义，但保留独立 Listener、Owner、Lease、凭据、账本和重试。
+- 任何 Gate 临界区不得执行 Socket close、bind、线程 join、阻塞等待、数据库或文件操作；资源 I/O 在 Gate 外执行，结果以带版本的完成事件回送协调器。
+- 保留现有 Lease stale、Generation-before-revoke、Owner 身份校验、Gate 锁序和延迟重试竞态修复；新架构应吸收这些成果，不得回退。
+
+### 1.4 网络可用性必须拆分
+
+至少分别表达：
+- 网络/接口是否存在；
+- 本地链路是否具备所需能力；
+- 是否具有互联网能力；
+- 指定 Peer 是否已在指定路径上完成双向认证验证；
+- 某个具体传输资源是否正在运行且健康。
+
+Wi-Fi 无互联网时 LAN 仍可工作；蜂窝有互联网不代表存在 LAN 路径；VPN 虚拟接口不能仅因私有地址就被当成 LAN；Guest/客户端隔离必须由真实 Peer 验证暴露，不得靠网段推断。
+
+## 2. 目标组件与职责边界
+
+以下是职责边界，不要求机械地一类对应一个文件；阶段 0 审计后可以调整命名和粒度，但不得改变单一状态所有权原则。
+
+| 组件/领域 | 唯一职责 | 禁止越界 |
+|---|---|---|
+| Platform Network Adapter | 订阅平台事件、刷新平台快照、提供接口绑定和错误分类 | 不直接启停业务 Listener，不决定 Peer 路由 |
+| Network Observation Store | 保存当前观察事实、来源、时间和快照版本 | 不把观察事实升级为认证路由 |
+| Network State Coordinator | 串行归并事件、更新状态版本、调用规划与协调 | 不执行阻塞 Socket 操作 |
+| Path Planner | 根据快照、策略和能力生成 Desired Path Set | 不直接创建资源 |
+| Path Reconciler | 对比 Desired/Actual Resource Set，安排幂等创建、替换、撤销 | 不拥有业务协议和持久化账本 |
+| Path Lifecycle / Gate / Owner | 保护 Path Generation、Service Epoch、发送授权和资源所有权 | 不感知 Android OEM API |
+| Peer Route Registry / Selector | 维护 Peer × Path 认证路由、租约和有界路径选择 | 不把候选路径当作可信路径 |
+| Chat / Transfer Data Plane | 各自处理协议、消息/文件账本、ACK 和可靠性 | 不自行扫描或猜测平台网络 |
+
+`TrackingService` 继续是唯一 Android 核心 Service 入口和组合根：负责装配组件、注册/注销系统回调、创建 Service Epoch、转发事件和统一销毁。它不再直接承担完整网络状态机、路径规划和全部资源决策。组件不得反向依赖 `TrackingService`。
+
+## 3. 适配器契约与网络模型
+
+### 3.1 适配器必须提供的统一事实
+
+适配器按需提供：
+- adapter kind / platform network handle；
+- 可追踪的逻辑接口身份及其可信程度；
+- interface name/index、地址、前缀、广播/组播能力、路由信息；
+- 网络 transport 与 INTERNET 等能力（能力维度必须分开）；
+- 可用于指定路径的绑定能力；
+- 观察事件及完整快照刷新能力；
+- AP 等特殊网络角色的显式证据；
+- 绑定失败、接口消失、路由不可用等结构化故障分类。
+
+动态 IP、Prefix、Broadcast、Default Route 变化属于 Snapshot；是否仍为同一 Path Identity 必须按适配器规则判定，不能用 IP 字符串直接充当稳定身份。若平台无法证明 Identity 连续，应保守退休旧路径并建立新路径，不得猜测继承。
+
+### 3.2 当前与未来适配器范围
+
+| 适配器 | 本次 P0 要求 |
+|---|---|
+| Android STA / Wi-Fi Network | 必须完整接入观察、快照、路径规划和切换 |
+| Android SoftAP | 必须建立明确 AP 身份证据；不能把普通 local-interface candidate 当 AP 证明 |
+| Android VPN / Cellular | 必须正确识别和隔离，不得误判为 LAN |
+| Python/Linux 当前网卡 | 必须定义与 Android 兼容的路径事实和 Peer Route 语义，完成 Android↔Python 验收 |
+| USB / Ethernet / 便携路由器 | 定义可接入契约；实际适配器可后续 P1 实施 |
+| Guest / 客户端隔离 / 多子网 | 通过能力和真实 Peer 验证表达；不得假设同网段可达 |
+| IPv6 / Wi-Fi Direct / Mesh | 保留适配边界；不纳入本轮 IPv4 P0 的实现范围 |
+
+不得为了抽象而把所有接口都视为可广播路径。广播/组播、单播、入站、出站、接口绑定、互联网能力必须分别建模。
+
+### 3.3 Android AP 身份证据
+
+AP 身份必须是有来源、有代际、可失效的证据，而不是候选接口猜测：
+- AP 状态事件和可获得的 AP interface identity 与完整本地接口快照关联；
+- Tethering active interface 信息只能作为辅助证据，不能单独证明 Wi-Fi AP（也可能包含 USB/Ethernet tethering）；
+- 证据需绑定 interface identity、地址/前缀、snapshot fingerprint、Service Epoch 和事件/观察版本；
+- AP 关闭、状态未知、接口缺失/不匹配、地址快照变化或代际变化时按规则失效；
+- OEM/Android 版本不能提供足够证据时必须 fail-closed，不得把任意私有 IPv4 接口开放为 wildcard ingress。
+
+AP 广播接收必须是独立 receive-only 资源角色：按 AP 子网过滤来源，只接受允许的发现帧；响应必须通过同一路径上有效的 UNICAST Lease。Wildcard ingress 与其他路径子网重叠时拒绝准入。Socket bind 成功不等于真实广播投递成功，必须做真实 UDP 广播测试。
+
+## 4. 事件驱动协调与状态收敛
+
+### 4.1 唯一状态写入者
+
+建立一个有界、串行的 Network State Coordinator（可使用单一 Handler/Executor actor，不要求额外常驻线程框架）。所有平台事件、用户触发、Peer 验证结果、资源操作完成和资源故障都提交为事件；只有协调器能发布权威网络状态与 Desired Path Set。
+
+回调不得直接调用 Listener start/stop、Socket bind/close、Path Generation retirement 或 Owner revoke。
+
+### 4.2 事件处理规则
+
+1. 平台回调优先提交“某类事实可能变化”的信号；协调器重新获取完整快照，避免将延迟或乱序的 callback payload 当作最新事实。
+2. 事件带 Service Epoch、来源、作用域和单调序号/版本；旧 Service、旧快照、旧资源完成事件不得覆盖新状态。
+3. 可以合并重复的刷新信号，但不能丢失 Service destroy、明确路径撤销和资源所有权撤销等终止语义。
+4. 状态更新和资源协调串行决策；阻塞资源操作在 Gate 外异步执行，完成后提交带 Operation ID、Path Generation、Owner Token 和 Snapshot Revision 的结果事件。
+5. 协调器处理结果前重新验证版本；过期结果只能清理自己持有的资源，不能发布到当前状态。
+6. 多事件最终态应可确定：相同最终平台快照在不同重复/乱序事件输入下，应收敛到相同 Desired/Actual 状态。
+
+### 4.3 不采用周期轮询补救事件订阅
+
+- 网络变化优先依赖平台订阅事件；用户发送、Peer HELLO/ACK、明确验证请求、资源失败等事件按需触发局部刷新。
+- 不为普通单路径常态增加周期接口扫描、周期广播、每 Peer 探测或固定间隔 Reconcile。
+- 如果某个 OEM/平台缺少可靠事件源，先记录证据与平台限制，评估低频、受限、仅在活动会话/明确需求期间启用的兜底；不得默认用高频轮询掩盖感知架构缺陷。
+- 退避只用于没有更可靠恢复事件的具体底层资源失败，且按 Resource/Path 隔离；新的网络事实事件应取消或 supersede 旧重试。
+
+## 5. Desired/Actual Reconciliation 与资源生命周期
+
+Reconciler 维护两个明确集合：
+- **Desired Path/Resource Set**：由最新有效网络状态、能力、策略和通信需求计算。
+- **Actual Resource Set**：当前真实创建且由 Owner 登记的 Socket、Listener、Worker、Lease 等。
+
+每次有效状态变化只计算差异：
+- Desired 新增：创建对应资源；
+- Desired 保留且配置未变：不触碰资源；
+- Snapshot 变化：只替换确实绑定旧地址/接口/路由的资源；
+- Desired 移除：先在正确 Gate/Path Write 内发布新代际/撤销旧 Owner，再在锁外关闭旧资源；
+- 资源本身失败：重建该资源，不把 Path Identity 误判为消失；
+- 其他路径不受影响：不得因 STA 失败关闭 AP，或因 AP 失败关闭 STA。
+
+所有操作必须幂等，并具备 operation token、generation/owner 校验、取消和完成状态。不得出现两个长期有效的控制者同时管理同一资源族。迁移时采用“单一写入者切换”：每个资源族明确旧控制入口停止写入的提交点；不允许新旧协调器长期双写或并行重试。
+
+## 6. 与 Chat、Transfer、Python、Rescue2 的边界
+
+### 6.1 Chat
+
+- 消息 ID、收件人快照、R-08 WINDOW 准入、Outbox、逐目标 ACK、去重、分片恢复和发送预算继续由 Chat 专题定义。
+- 网络控制面只提供路径和 Peer Route 事实，不改变消息创建后收件人冻结语义。
+- 一个消息目标只使用被授权的目标 Peer Route；网络增加一个晚到 Peer 不得加入已创建消息。
+- ACK 只可由符合当前路径/端点/认证上下文的接收方完成。
+
+### 6.2 Transfer
+
+- Transfer 消费共享 Path Identity/Generation/Network Snapshot，但保留自己的 Socket、Listener、Owner、凭据、传输状态、确认和恢复。
+- 网络路径可用不等于文件接收授权；网络重构不得改变 quick/secure 模式、远程策略和文件授权语义。
+- Chat 与 Transfer 不得共享同一个业务 Listener/账本来简化代码。
+
+### 6.3 Python / Rescue2 / Server2
+
+- Python/Linux 使用相同的路径身份、快照、能力、Peer × Path 认证和故障分类语义；平台采集 API 可以不同。
+- LAN 内优先 UDP，跨 LAN 或无可用 LAN Route 时按既定产品策略使用 HTTP/长连接；不能让 Android 专属类进入 Python 核心。
+- commandId/operationId 幂等账本、消息 Outbox/ACK、文件传输各自独立。
+- 本轮先统一契约并验证现有 Android↔Python 路径，不提前实现中继、Mesh 或新的跨网协议。
+
+## 7. 分阶段实施计划与退出门槛
+
+阶段必须按顺序推进。允许在阶段内拆分小批次，但不得跳过退出门槛；发现新证据可调整后续阶段，必须先更新本文并记录理由。每阶段只保留一个活动批次。
+
+| 阶段 | 名称 | 目标与主要工作 | 退出门槛 |
+|---|---|---|---|
+| 0 | 完整只读架构审计 | 固定当前隔离/生产 SHA；盘点全部事件源、快照生成、状态写入者、Path Plan、Listener/Socket/Lease 启停、Retry/Backoff、Chat/Transfer/Python 依赖；绘制真实调用图和资源所有权图；识别旧双写入口 | 每个网络事件和资源副作用均可追溯到调用点；形成事实/推断/未知清单、风险排序和迁移映射；未完成前不改运行时代码 |
+| 1 | 领域模型与契约冻结 | 定义 Observation、Path Identity、Snapshot、Capabilities、Peer Route、Desired/Actual Resource、Operation Token、版本/代际语义；定义 Android/Python Adapter 契约与状态转换表 | 纯模型可测试；覆盖 Wi-Fi无互联网、蜂窝、VPN、STA+AP、AP证据不足、Guest隔离、IP变化、Service销毁；与既有 Path Generation/Owner/Gate 无冲突；设计评审记录通过 |
+| 2 | 事件协调器与快照管线 | 建立有界串行事件入口、重复事件合并、完整快照刷新、状态版本、过期事件拒绝、Service Epoch 销毁门禁；先接入观察和纯规划，不改变资源控制权 | 确定性测试证明乱序/重复/并发事件最终状态一致；无周期扫描；事件队列有界；旧版本不能覆盖新状态；Coordinator 不执行阻塞资源操作 |
+| 3 | 路径规划与 Chat 资源 Reconciliation | 将现有 STA/已验证 LAN 路径及 Chat Listener/Socket/Lease 的创建、替换、撤销迁移到唯一 Reconciler；保留已通过的 Lease/Generation/Owner/Gate 修复；明确旧入口切断点 | 任何 Chat 资源只有一个控制者；Desired/Actual 差异测试通过；STA 地址变化、断开/恢复、Service destroy、启动竞态、旧任务迟到、资源 bind/start 失败均有确定性回归；普通单路径行为与成本不退化 |
+| 4 | SoftAP 证据与独立广播入口 | 建立 AP evidence classifier；把 AP 路径纳入统一规划；接入 receive-only BROADCAST_INGRESS、来源子网过滤、HELLO-only、同路径 UNICAST 回复 Lease；处理 STA+AP 并存和子网重叠 | 无 AP 证据时不开放 wildcard；AP 证据失效能定向撤销；STA 与 AP Owner/Generation 独立；真实 Android UDP 广播投递和设备/OEM事件有证据，不能只凭 bind 单测退出 |
+| 5 | Transfer 资源迁移 | Transfer 使用同一 Path State/Planner/Reconciler 契约，但保留独立资源和数据面；移除重复网络猜测和分散启停入口 | Chat/Transfer 不双重拥有路径状态；Transfer 资源替换、会话继续/终止、认证和恢复回归通过；Chat 资源不被 Transfer 事件误撤销 |
+| 6 | Python/Linux 适配与跨端一致性 | 定义并验证 Python 网络快照、接口事件、路径身份和 Peer Route 语义；对齐 Android 端到端认证/可达性事实；复核 Rescue2 LAN UDP / 跨 LAN HTTP 边界 | Android↔Python 双向发现、认证、消息和 ACK 在普通 LAN、无互联网 LAN、路径切换下通过；Python 不依赖 Android 概念；不改变既有账本语义 |
+| 7 | 故障收敛、旧入口清理与资源优化 | 反向审查所有旧 refresh/retry/polling/直接资源操作；删除已被唯一控制面替代的重复入口；对退避按故障域分类；测量空闲和复杂拓扑成本 | 不存在未登记的第二状态写入者；无无意义周期唤醒/扫描；退避仅用于具体资源失败；资源所有权、取消、关闭和重建全部可追溯；复杂度/资源预算有数据支持 |
+| 8 | 全量验收与关闭评审 | 运行模型、单元、生产路径集成、跨平台模拟、完整 CI 和真机矩阵；审查协议/安全/兼容性/资源指标；冻结候选 SHA | 所有 P0 场景通过或有用户明确接受的残余风险；精确 SHA CI 全通过；设备矩阵完成；审查等级、资源指标、回滚方案和生产同步授权分别记录；未授权不得同步生产 |
+
+### 阶段切换纪律
+
+- 阶段 0、1 不修改运行时代码。
+- 阶段 2 可以增加纯模型/测试和观察管线，但在明确单一写入者切换方案前，不让新旧控制器同时管理 Listener。
+- 阶段 3 起按资源族逐个切换控制权；每批一个明确旧入口退役点，不能长期双轨。
+- 阶段 4 的 AP wildcard 接入必须建立在阶段 2/3 的统一状态与资源所有权之上，不得先单独绕过 Reconciler 接线。
+- 阶段 5/6 复用共享契约，不复制 Android 的实现细节。
+- 任一阶段发现架构模型不成立、现有协议语义受损、普通路径成本增加或无法确定资源唯一所有者，立即停止该批，回到设计审查。
+
+## 8. 验证矩阵与证据层级
+
+### 8.1 必须覆盖的网络场景
+
+| 场景 | 期望结果 |
+|---|---|
+| Wi-Fi 有互联网 | LAN 发现、认证和双向通信正常 |
+| Wi-Fi 无互联网 | LAN P2P 仍可工作，不依赖 INTERNET capability |
+| 只有蜂窝 | 不误建 LAN Listener，不把蜂窝当 LAN |
+| Wi-Fi + VPN / VPN 分流 | 不把 VPN 虚拟接口误判为 LAN；底层 Wi-Fi 可用性独立判断 |
+| AP-only | 只有 AP 身份证据足够时启用相应路径/广播入口 |
+| STA + AP | 两条路径独立；一条失败不撤销另一条 |
+| DHCP/IP/Prefix 变化 | 更新 Snapshot；仅替换受影响资源，不误推进逻辑 Path Generation |
+| Guest/客户端隔离 | 接口存在不等于 Peer 可达；真实验证失败后保持候选/不可用 |
+| 多子网/多个接口 | 路径身份与子网分别建模，不因候选歧义误伤已验证路径 |
+| 网络快速切换/回切 | 旧事件、旧回调、旧资源完成任务不能污染新状态 |
+| Service 启动/销毁竞态 | 销毁后不注册、不发布、不复活任务 |
+| Listener/Socket 故障 | 只恢复具体资源；不把资源失败误判为网络消失 |
+| Android ↔ Python | 双向发现、认证、消息/ACK 和路径切换正确 |
+
+### 8.2 证据分层
+
+- 模型测试：状态机、事件乱序、Desired/Actual 差异、能力矩阵。
+- 单元测试：Android/Python 适配器映射、Generation、Owner、Gate、Policy。
+- 生产路径集成测试：真实代码路径的 Socket、Listener、Lease、消息/ACK。
+- 跨平台模拟：拓扑、丢包、断连、重复/乱序事件、资源失败与恢复。
+- 真机/OEM：AP 事件、广播投递、STA+AP、VPN、蜂窝、无互联网和设备差异。
+- CI：精确提交 SHA 对应的完整工作流。
+- 资源验收：空闲与复杂拓扑分别测量线程/执行器、定时任务、CPU、内存、唤醒、网络包、重试、RTT 和恢复时间。
+
+任何一个证据层级不得冒充另一个层级；尤其不能用“Socket bind 成功”“模拟器通过”替代真实 AP 广播或 OEM 网络事件验证。
+
+## 9. 资源与复杂度预算
+
+- 普通单路由器、单路径、无异常时：O(1) 路径使用；不因适配器扩展增加周期扫描、探测线程、常驻多 Listener 或每包接口枚举。
+- Coordinator 使用有界事件队列；合并无意义重复刷新，终止/撤销事件不可丢。
+- 不为每个网络、每个 Peer 建立常驻线程或定时器。
+- Reconcile 只处理差异；无状态变化、无资源故障、无业务需求时保持静默。
+- 所有新状态字段、线程、队列、锁、定时器和接口必须说明所有者、上限、失败策略和测试；无当前使用者的抽象不进入代码。
+- 每阶段记录代码增删、依赖、APK 体积、线程/队列、空闲 CPU/唤醒和网络流量；无法测量必须明确标记未测量，不得凭主观宣称无开销。
+
+## 10. 每批实施与回滚规则
+
+每个实现批次开始前必须记录：
+1. 当前分支、HEAD SHA、目标文件 Blob SHA；
+2. 所属阶段、唯一批次编号、目标和非目标；
+3. 真实调用链、旧入口、资源 Owner 和影响范围；
+4. 变更文件、预期复杂度/资源增量；
+5. 定向测试、历史回归、模拟器、完整 CI 和真机证据计划；
+6. 回滚方式及是否影响持久化、协议、凭据或跨端兼容。
+
+每批只处理一个紧密相关的控制面问题组。先加入测试，再切换唯一写入者，最后删除旧入口；不能先删旧路径再补测试。提交按有意义的完整批次聚合，避免每个微小改动触发一次昂贵 CI；但关键候选批次必须有精确 SHA 的完整 CI。
+
+发生失败：
+- 先分类为生产代码缺陷、模型缺陷、测试缺陷、环境/基础设施失败或预期限制；
+- 不以盲目 rerun 掩盖失败；
+- 修复后记录原失败、根因、修复提交和新 CI；
+- CI 未通过不得标记批次完成。
+
+## 11. 中断恢复与唯一接续协议
+
+任何新对话、上下文丢失或长时间中断，必须严格按以下顺序恢复：
+
+1. 先读 `docs/GOVERNANCE_MASTER.md`，确认当前唯一活动专题、授权边界和下一步。
+2. 再读本文，定位当前阶段、批次编号、退出门槛和未完成事项。
+3. 实时查询隔离分支与生产分支 HEAD；核实代码提交、文档提交、CI Run、PR 和工作区副作用。
+4. 读取本文记录的最后一次阶段交接；若提交/CI/设备事实与文档不一致，先标记 `NEEDS_RECONCILIATION`，不得继续实施。
+5. 检查事件日志是否已有同一操作 ID，防止重复写入或重复触发。
+6. 只执行本文“当前唯一下一步”列出的任务；不能根据聊天片段自行跳阶段或扩大范围。
+
+每次阶段交接必须更新本文“当前执行状态”表，并在同一逻辑交付中更新治理总控与事件日志。
+
+### 当前执行状态（初始）
+
+| 字段 | 当前值 |
+|---|---|
+| 当前阶段 | 阶段 0：完整只读架构审计 |
+| 当前批次 | TS-NET-01-P0-AUDIT-01 |
+| 状态 | APPROVED / NOT_STARTED |
+| 隔离分支 | `fix/p0-ts-net-01-primary-ingress-lease-20261203` |
+| 写入基线 HEAD | `fef55576bc90c3365c2df9319ed11d2dba6c562a`（本计划提交前） |
+| 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
+| 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
+| 当前下一步 | 只读抓取并绘制完整网络事件、状态写入、路径规划、资源启停和 Retry/Backoff 调用图 |
+| 当前禁止 | 修改运行时代码；AP wildcard 接线；生产分支同步；新增轮询/退避补丁 |
+
+注意：本文提交后隔离分支 HEAD 会前移到新的文档提交。恢复时必须重新读取 HEAD；上表中的写入基线仅用于追溯，不是后续代码修改的默认父提交。
+
+## 12. 生产与分支边界
+
+- 本计划和后续实现均在隔离分支执行；生产权威分支 `feature/lan-p2p-v2-only` 保持不动。
+- 当前隔离候选与生产分支已分叉，不能把整个隔离分支直接合并进生产。
+- 每批结束核对变更文件，确保没有未批准的生产同步、PR 合并或 workflow 修改。
+- 生产同步必须在最终候选 SHA、完整 CI、专项审查、设备证据和残余风险明确后，由用户对具体 SHA 与范围另行授权。
+- 未来适配器的设计兼容性不等于本轮实现承诺；本轮优先完成当前 Android IPv4 STA/AP、Android↔Python LAN 路径的正确性和低资源基础。
+
+## 13. 计划变更控制
+
+本计划是实施约束，不是僵化教条。只有在新代码事实、平台证据、测试结果或项目级架构原则证明原计划不可行/次优时，才可调整。调整必须：
+- 说明原决策、反证和新方案；
+- 评估协议、资源、兼容性、安全和迁移影响；
+- 更新本文及治理事件记录；
+- 保持阶段顺序与退出门槛可追溯；
+- 不得通过修改计划降低既定验收要求来“让阶段通过”。
+

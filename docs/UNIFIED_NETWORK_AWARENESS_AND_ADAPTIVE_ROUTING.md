@@ -193,3 +193,8 @@ Rescue2 每次通信按用途选择通道，而不是给设备永久贴一个“
 文件传输的产品模式、接收策略、Rescue2/Server2 远程策略、管理端冲突、离线策略和验收契约，统一见 [FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md](FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md)。
 
 文件传输模块必须消费本架构定义的网络感知与路径事实，但不得将网络可达性等同于文件接收授权；TransferPolicy 与文件数据面保持独立。默认 quick、secure 强认证、用户自主切换、Rescue2/Server2 可远程切换或强制限制，以及自动接收边界均以该专项契约为准。
+
+
+## 实施计划入口
+
+本文件定义项目级统一网络感知与自适应路由的长期架构原则，不承载具体阶段执行状态。LAN P2P 当前 P0 的唯一阶段计划、迁移顺序、退出门槛和中断恢复协议见 [TS-NET-01 统一网络控制面专项实施计划](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)。两者冲突时，项目级原则约束架构方向；专项计划负责在当前产品范围内安排实施，任何偏离必须记录依据和审查结果。
