@@ -785,7 +785,7 @@ Reconciler 维护两个明确集合：
 | TrackingService 源文件 Blob | `42b94d5f778d8e567b11dfa28399823b935f502e` |
 | 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
 | 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
-| 当前下一步 | 已完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 首轮静态调用链；下一步核验注册并发、Secondary retry 提前触发、Chat peer-wide 缓存与 Peer×Path Registry 的多路径失效差异、Python 退出清理与重复 PathSet 枚举，再形成阶段0正式报告和未知项清单 |
+| 当前下一步 | 已完成跨端 Path Observation 字段读写边界、Android Transfer/Pairing/Discovery worker 退出边界、Python 三服务 shutdown 首轮静态审计；下一步更新阶段0正式报告 0.2 和剩余未知项清单，形成终稿供用户审阅 |
 | 当前禁止 | 修改运行时代码；AP wildcard 接线；生产分支同步；新增轮询/退避补丁 |
 
 注意：本文提交后隔离分支 HEAD 会前移到新的文档提交。恢复时必须重新读取 HEAD；上表中的写入基线仅用于追溯，不是后续代码修改的默认父提交。
@@ -1431,3 +1431,276 @@ Reconciler 维护两个明确集合：
 确定性验证必须覆盖：Android 启动与 self-heal 并发注册、两类 NetworkCallback 同时到达、STA+AP 快速切换、Secondary Listener A retry 排队后同 PathVersion 再失败、Transfer enabled/disabled 的 PathSet 枚举计数；Python 三个入口分别执行正常退出/SIGTERM/UDP Socket close/队列积压时 close 与 join；记录线程数、Socket FD、接口枚举次数、SQLite 查询次数和稳态 CPU。
 
 状态：本轮完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 的首轮静态调用链；上述竞态和资源成本均未动态验证。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.25：现有测试覆盖映射与阶段0测试缺口（2026-12-04）
+
+本节只盘点生产分支现有测试，不运行、不修改测试。重点区分“纯模型/组件测试”“源码结构断言”“真实并发/进程故障注入”；测试名称或源码字符串断言不能替代动态竞态验证。
+
+#### 一、已有可复用测试
+
+| 测试 | 已覆盖 | 不能据此宣称已覆盖 |
+|---|---|---|
+| LanPathLifecycleTest.java | 快照-only 更新保留 Path Generation、Snapshot revision 前进；路径移除/重现代数递增；空计划、独立路径、重复 identity、无效计划 | Android ConnectivityManager 回调注册、PathSet 实际采集一致性、Gate 并发发布 |
+| LanPathResourceOwnerTest.java | 同一 PathVersion 下 TCP/Discovery Owner 独立撤销；Lifecycle 退休令 Owner 失效 | 真实 TCP/Discovery worker close 与 join 时限、Service Destroy 同时撤销竞态 |
+| LanChatListenerRuntimeTest.java | Listener Lease/Instance 身份、角色隔离、STA/AP 独立路径、旧 worker finally 不得删除替代者、Owner revoke 后拒绝晚到 attach、Service Destroy 与 handoff 竞争 | ScheduledExecutor 旧 retry deadline 提前触发、真实 NetworkCallback 注册/注销竞态 |
+| LanChatListenerRetryBackoffTest.java | Primary backoff 数学序列、上限、Listener ready 后重置 | Primary Handler Runnable 取消/替换时序；Secondary retry Future 去重/取消；同 PathVersion 多次失败的 deadline 竞态 |
+| TrackingServiceLifecycleTest.java | Service destroy 关闭 ingress、停止/中断 Primary/Secondary worker、拒绝晚到认证包、Drain 已接受消息/Fragment 后再关 Store、Service recreation 使用新 instance identity | ConnectivityManager callback 并发注册/注销；Transfer 内部所有 worker 最坏 join；Python 进程退出 |
+| tests/test_lan_p2p_core.py 的 BoundedPacketDispatcher 测试 | 真实启动三车道 worker；ACK lane 不被 Peer/Message 阻塞；有界队列溢出拒绝；测试 finally 中调用 dispatcher.close() | chat.py/rescue2.py/server2.py 是否在自身 shutdown 路径调用 close；SIGTERM/KeyboardInterrupt 退出 |
+| tests/test_lan_p2p_core.py 的 Python listener 测试 | 通过源码结构断言三个 UDP listener 有 while loop、bind、finally close、异常后重绑；恢复 worker 由单例标志启动 | 真实 Socket close/rebind、线程退出、端口释放和进程重启 |
+| tests/test_lan_p2p_core.py 的 NetworkCallback 测试 | 检查默认与 Wi-Fi callback 成对注册、失败回滚、self-heal 入口、onDestroy 注销条件 | 测试名虽为 atomic/idempotent，但实现是源码文本断言；未启动两个并发注册调用，也未验证 callback 注册/注销线性化 |
+| tests/test_lan_p2p_core.py 的 recovery worker 测试 | 检查三服务使用 1 秒 Event wait、due-peer 查询、单例启动和异常监督 | 真实空闲 CPU/SQLite 查询成本；并发 stop 时 worker 是否退出 |
+
+#### 二、现有测试覆盖边界
+
+1. 目前 Android 组件测试较强：Path Lifecycle、Resource Owner、Listener Runtime、Gate 和 Service Destroy 的状态/身份不变量有较多纯 JVM 测试；可复用作阶段1后续回归底座。
+2. NetworkCallback 测试集中在 tests/test_lan_p2p_core.py 的源码结构断言，没有 ConnectivityManager fake、barrier-controlled concurrent registration 或 registration lifecycle harness。测试方法名中的“atomic”不能理解为并发原子性已被实测证明。
+3. Secondary retry 的现有 LanChatListenerRetryBackoffTest 只验证退避数值；未覆盖 scheduleLanChatTask 的 ScheduledFuture 取消、按 fingerprint 去重或旧 deadline 不得提前触发。LanChatListenerRuntimeTest 的旧 Instance finally/handoff 测试不能替代 Scheduler 时序测试。
+4. Python Dispatcher 有真实并发与队列容量测试，且测试本身会 close()；服务代码调用点未发现 close()，故还缺服务级 shutdown 生命周期测试。
+5. Python UDP listener 目前的异常释放/重绑测试主要检查源码文本，不是 subprocess/socket integration；未覆盖 SIGTERM、KeyboardInterrupt、队列积压期间 shutdown、端口立即重启占用。
+6. 当前测试未测量每次 Wi-Fi callback 触发的 currentLanTransferPathSet() / enumerateLocalInterfaceCandidates() 次数，也没有普通单路径与 STA+AP 的系统调用、CPU、线程、FD 基线。
+7. 三节点 simulator 可用于协议/消息拓扑验证，但不能替代 Android ConnectivityManager/OEM callback、Linux wildcard socket 实际接口选择、真机功耗与系统级线程退出测试。
+
+#### 三、建议复用与缺失测试清单（阶段0仅定义，不实现）
+
+**优先复用：**
+- LanPathLifecycleTest + LanPathResourceOwnerTest：路径代际、独立 Owner、局部撤销。
+- LanChatListenerRuntimeTest + TrackingServiceLifecycleTest：旧 Listener/Worker 与 Service Destroy 的身份和资源竞态。
+- tests/test_lan_p2p_core.py 的 Dispatcher 测试：ACK 优先级、有界队列和 close 行为。
+- 现有 Python listener 源码契约测试：异常后 close/rebind 的静态回归。
+
+**阶段0后必须补充的测试设计：**
+1. NetworkCallbackRegistrationRaceTest：用 barrier 并发触发 startup/selfHeal 注册；验证最多一对有效 callback、失败回滚不丢引用、onDestroy 与 register 交错后零存活 callback。
+2. SecondaryRetryDeadlineRaceTest：同一 PathVersion 的 Listener A 失败排入 retry；B 成功运行；B 再失败建立新 deadline；推进虚拟时钟到旧 deadline，必须不得提前启动 C；PathVersion 退休后所有旧 retry 必须 no-op。
+3. PathSnapshotReadBudgetTest：分别统计普通单 Wi-Fi（Transfer off/on）、STA+AP、双 Wi-Fi 下每个事件的 getAllNetworks、getLinkProperties、NetworkInterface enumeration 次数；验证是否存在可合并的重复快照读取。
+4. PythonDispatcherShutdownIntegrationTest：分别启动 chat.py/rescue2.py/server2.py，注入消息队列积压与正在执行的 handler，发送 SIGTERM/KeyboardInterrupt，验证 socket FD、3 个 dispatcher workers、recovery worker 全退出并能立即重启绑定端口。
+5. PythonDualNicSocketRouteTest：双网卡接收并响应 HELLO/ACK，抓取真实出站接口与 source address；验证 wildcard socket 不会把 ingress 接口误当作 egress path binding。
+6. ResourceBudgetBaselineTest：同设备/同拓扑/同运行时长采集线程、FD、CPU、wakeups、接口枚举次数、UDP/HTTP 包数、SQLite due-peer 查询和日志增长；普通单路径与 STA+AP 分开比较。
+
+这些新增测试必须在阶段0退出、阶段1契约冻结并获得实现授权后再创建；当前不修改任何测试文件。
+
+状态：已有组件与静态结构测试可复用；NetworkCallback 并发、Secondary Scheduler 时序、Python 服务级关闭和重复 PathSet 资源测量尚无充分测试。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.26：跨端 Path Observation 字段写入/消费边界（2026-12-04）
+
+本节核对 Android 当前生产 TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101 与 Python lan_p2p_core.py Blob 4a88d97316b09e64662001592de1b902d457549c、rescue2.py Blob 80817b4dfb5b5e39d197c0d627440f62950abaab、chat.py Blob a52f3fec6ee8e3d13955513bd99b5cc168c4c87c、server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91。结论聚焦字段是否真实进入对端持久化/路由决策，不把“协议允许字段”误当作“已实现协商”。
+
+#### 一、Android 发出的 Path 相关字段
+
+- Android peer.hello 包含 nonce、listen_port、challenge_only、network_scope、capabilities。
+- network_scope 是对本机 fingerprint 做 SHA-256 得到的 sha256:... 摘要；完整 LinkProperties/Route 字符串不出现在包中。注释明确它只是 compact diagnostic/scope hint，不是 peer identity、认证或可达证明。
+- Primary hello 的 network_scope 取当前 Wi-Fi LAN fingerprint；Secondary hello 使用该 Secondary path 的 diagnostic fingerprint 生成摘要。包内没有 Android Path ID、Path Generation、Service Epoch、source_instance_id 或可供对端持久化的 endpoint observation provenance。
+- Android 收到 peer.hello 时读取 envelope.network_scope，连同真实 recvfrom IP/port、精确本机 ingress Path Fingerprint/Listener Generation 写入 LanChatStore 的 suspect observation；收到匹配 nonce 的 peer.ack 后，再以实际 ACK ingress 的本机 path fingerprint/generation/serviceInstanceId 写入 verified route。远端的 network_scope 仍只是字符串提示，不替代本机 PathVersion。
+- Android peer.hello 还发送 capabilities=["chat.text","chat.ack"]；本轮在 Android 接收处理路径中未发现对 peer capabilities 的读取/持久化/协商。peer.ack 也不回传 capabilities。
+
+#### 二、Python 发出与接收的字段
+
+- lan_p2p_core.send_startup_peer_beacon() 与 send_directed_peer_challenge() 都发送 capabilities=["chat.text","chat.ack"]，但 network_scope 固定为空字符串。
+- Python decode_packet() 对 capabilities 的类型做 schema 校验；rescue2.py/chat.py/server2.py 的 HELLO 处理器没有把 capabilities 传入 Peer Directory 或执行能力协商。
+- Python HELLO handler 从真实 recvfrom addr 获取 endpoint，调用 record_peer(..., status="suspect")，再发送 peer.ack。ACK 只含 sender identity、reply_nonce、listen_port；不含 network_scope、capabilities、Path ID 或 Generation。
+- Python complete_peer_challenge() 以 receiver_scope + nonce 验证预期 Peer ID/endpoint IP/port，再把 peer-wide endpoint 更新为 active 并设置 120 秒 Lease；它不接收本地 ingress interface、Path Identity/Generation、source_instance 或对端 Path identity。
+- Python lan_peers 表结构虽然定义 capabilities 与 network_scope 列，但 record_peer() 和 complete_peer_challenge() 的 INSERT/UPDATE 未写入这两列；当前由 schema default 留空。它们不能作为已持久化的对端能力或网络范围事实。
+- Python 对 Android HELLO 中 network_scope 的处理：协议解码允许该字段，但三个服务处理器未读取它，也未传给 record_peer()；因此 Android 发来的 scope 摘要在 Python 端被忽略。
+
+#### 三、当前跨端实际交换的内容
+
+| 信息 | Android → Python | Python → Android | 当前语义 |
+|---|---|---|---|
+| Device/Peer identity | 有 | 有 | 设备身份字段，需结合 HMAC/nonce 验证 |
+| HELLO nonce / ACK reply_nonce | 有 | 有 | 单次挑战关联 |
+| listen_port / recvfrom endpoint | 有 | 有 | 对端端口声明 + 本次真实来源观察；实际路由以验证后的 endpoint 为准 |
+| capabilities | HELLO 有 | HELLO 有 | 仅 schema/发送字段；两侧未形成持久化能力协商 |
+| network_scope | Android 发 SHA-256 hint | Python 固定空字符串 | Python 不消费、不持久化；Android 收到 Python ACK 时通常也只会得到空值 |
+| 本机 Path ID / Generation / Service Epoch | 未发送 | 未发送 | 仅本机资源授权与代际事实 |
+| Peer×Path 双方绑定、双向证据、Lease | 未作为统一字段交换 | 未作为统一字段交换 | Android 本机有更细的 path-scoped 内存/持久化上下文；Python 仍 peer-wide |
+
+#### 四、架构结论与边界
+
+1. 当前协议已有 HMAC 身份认证、nonce challenge/ACK、真实 endpoint 观察；但 network_scope 并不是双端对等的 Path Observation 协议字段，capabilities 也不是已协商能力集合。
+2. Android 的本机 Path Identity/Generation 与 Python 的本机接口身份不应要求相同，也不得把远端代数复制成本机 Generation。未来若定义跨端 Path Observation，应交换“来源设备实例 + 对端可识别的 path alias/候选 + endpoint provenance + observation revision/time + 对应挑战证据”，双方各自映射到自己的本地 Path Identity。
+3. 当前不能把 network_scope digest、SSID/CIDR、接口名或单向 recvfrom endpoint 作为 RouteBinding；它们最多是诊断/候选信息。
+4. Python schema 中 capabilities/network_scope 列目前是未使用字段，不应因字段已存在就认为实现已具备能力协商或网络范围持久化。若未来启用，必须有版本兼容、来源校验、更新/过期规则和测试。
+5. 本节为阶段0静态字段追踪；没有修改协议，也没有要求现在新增字段。阶段1领域模型仍未冻结。
+
+状态：Android→Python 的 network_scope 单向 hint 被忽略、Python→Android ACK 不回传 scope/capabilities、Python peer 表相关列未被写入，均为源码可确认事实；动态双端抓包与旧版本兼容性尚未验证。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 正式审计报告初稿 0.1（2026-12-04；DRAFT / NOT EXIT）
+
+> 本节是阶段0首轮静态审计的汇总草稿，不是阶段0通过声明，不授权阶段1冻结或运行时代码修改。所有结论必须按源码事实、静态风险、待验证推断、未知项分层；测试设计已存在不等于测试已执行。
+
+#### 一、审计范围与证据基线
+
+- 权威状态：生产分支 feature/lan-p2p-v2-only；本报告和状态变更以生产 GOVERNANCE_MASTER、专项计划和事件日志为准。
+- Android 生产代码：TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101。
+- Python 生产代码：lan_p2p_core.py Blob 4a88d97316b09e64662001592de1b902d457549c；chat.py Blob a52f3fec6ee8e3d13955513bd99b5cc168c4c87c；rescue2.py Blob 80817b4dfb5b5e39d197c0d627440f62950abaab；server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91。
+- 审计方式：只读源码、既有测试清单/测试源码和文档交叉核对；未修改运行时代码、测试、依赖、协议、CI workflow；未执行设备/模拟器动态故障注入、Linux 双网卡抓包或资源测量。
+
+#### 二、已确认源码事实
+
+**A. Android 网络观察与 Path Lifecycle**
+1. TrackingService 同时注册默认 NetworkCallback 与 all-Wi-Fi NetworkCallback；Wi-Fi 观察不要求 INTERNET capability。另有热点/Tethering 广播 Receiver。
+2. 网络回调按 peer-route-refresh、wifi-lan-refresh、network-refresh 三类分别合并；每类最多一个在途 worker，并允许一次补跑。不同类别不是同一个状态协调事务。
+3. buildNetworkSnapshot() 是默认 Network Snapshot，不是完整 LAN PathSet；network_generation 的签名包含 INTERNET/VALIDATED 状态，可能在 Wi-Fi LAN endpoint 不变时推进默认网络代数。
+4. currentLanTransferPathSet() 枚举系统中全部 Wi-Fi Network 与未被 Network 表示的本地接口候选；不完整快照 fail-closed，调用方保留最后完整计划。
+5. refreshLanChatListenerPathPlan() 在 lanPathReconcileLock 下对旧/新 Path Identity 并集取得 Path Write Gate，在同一写事务内 reconcileCompletePlan、撤销退休 Owner、发布新计划；物理 close/worker 清理在 Gate 外完成。该处是现有完整 Path Snapshot/Generation 的逻辑发布边界，应保留为唯一写入口。
+6. Chat Primary/Secondary Listener、Transfer TCP、Pairing Control Host、Discovery 各自持有独立 Resource Owner；可共享同一逻辑 PathVersion，但不共享 Socket/Owner 所有权。
+7. Android HELLO/ACK 使用 HMAC、nonce、真实 endpoint、精确 ingress Context；ACK 持久化时绑定本机接收 Path Fingerprint、Listener Generation 和 Service Instance。内存 Path Registry 可区分 Peer×Path；SQLite Peer Directory 仍按 peer_id 单行，无法完整持久化同一 Peer 的多条路径。
+8. Primary Listener retry 有唯一可替换/取消 Runnable 与对象身份校验；Secondary retry 使用单线程 ScheduledExecutorService，但未保留 ScheduledFuture、未按 taskName 去重/取消。
+9. Chat/Transfer 的路径计划/资源刷新会重复读取 currentLanTransferPathSet()；一次 Wi-Fi 事件可能导致多次系统 Network/接口枚举。它是事件驱动，不是周期扫描；成本未测量。
+10. Service Destroy 先关闭 Dispatch Gate/撤销 Owners，再停止资源、关闭 ingress、关闭 Executor/Scheduler、等待 SQLite Store 的异步 drain，最后注销 NetworkCallbacks/Receiver；Secondary/Transfer 内部 worker 的最坏退出时间未测量。
+
+**B. Python/Linux 网络与资源**
+1. chat.py、rescue2.py、server2.py UDP Listener 使用 wildcard IPv4 bind 0.0.0.0；接收时记录真实 recvfrom endpoint，但 Socket 未绑定本地 NetworkInterface/Path Identity。
+2. Python 没有 OS 网络事件订阅、本地 Path Generation 或 Socket Resource Owner；rescue2 启动时枚举 IPv4 接口以生成广播地址，server2 使用 limited broadcast，chat.py 独立模式启动时计算子网广播。
+3. HELLO/ACK 使用 HMAC、nonce、Peer ID 和真实 endpoint challenge；Python Peer Directory 是 receiver_scope + peer_id 单行，challenge 完成后建立 120 秒 peer-wide Lease，不关联本地接口/Path Generation。
+4. BoundedPacketDispatcher 首次 submit 惰性启动 ACK/Peer/Message 三个 daemon workers，队列容量 64/64/128；close() 存在，但三个服务未发现调用点或显式 graceful shutdown hook。
+5. 每个 Python 服务有单一 recovery worker，使用 Event.wait(1.0) 检查到期 Outbox Peer。这是协议层恢复唤醒，不是接口扫描；空闲 SQLite 查询成本未测量。
+6. Python UDP listener 异常后 finally 关闭 Socket 并 sleep 重绑；没有发现服务级 stop Event/线程 join 的完整关闭协议。
+
+**C. Server2 地址与报告生命周期**
+1. source_ip 是 HTTP client_addr[0]，可能是代理地址；local_ip 是设备自报；udp_source_ip 是真实 UDP recvfrom 来源；last_valid_ip 是兼容字段，混合 local_ip 与历史 UDP 观察。
+2. source_ip 未进入 last_valid_ip，也未被 resolve_device_udp_route() 作为单播 endpoint；但 resolve_target_devices() 与 /api/chat_history 设备选择仍把 source_ip 与其他地址来源合并为候选。
+3. smart_send(all) 可把 udp_source_ip 作为跨网段 UDP 单播候选，但未要求新鲜双向 challenge、Peer×Path 绑定或独立 TTL。
+4. HTTP report handler 在服务端接收时重写 received_at，并按到达顺序更新 ALL_DEVICES_STATUS；未按 Android network_generation/client timestamp/source_instance 做单调保护。queue_id 幂等命中后 handler 仍继续更新运行时状态。
+5. udp_source_ip/last_valid_ip 缺独立 TTL/Path Generation；Peer Directory 的 120 秒 Lease 不约束 Server2 这两个地址缓存。
+
+**D. 跨端字段实际交换**
+1. Android HELLO 发送 network_scope SHA-256 hint 与 capabilities；network_scope 不是 Path ID/Generation 或可达证明。
+2. Python HELLO 固定发送空 network_scope；Python handler 不读取 Android 发来的 network_scope/capabilities；peer.ack 不回传两字段。
+3. Python lan_peers schema 虽有 network_scope/capabilities 列，但 record_peer()/complete_peer_challenge() 未写入，实际仍为空。
+4. 当前有设备级身份认证与双向 nonce challenge，但未形成对等、可恢复的 Path Observation/Peer×Path 字段协议；双方本地 Path Generation 不得互相复制。
+
+#### 三、静态风险（尚未动态复现）
+
+1. Android Secondary retry 旧 ScheduledTask 在同一 PathVersion 上可能早于后续失败的新 deadline 触发。
+2. Android NetworkCallback 注册状态由 nullable fields 表达，注册方法没有显式 registration lock/state enum；启动与 self-heal 都能调用注册入口，存在待验证的并发注册/注销交错风险。
+3. Chat/Transfer 多个刷新子系统独立重新采集 PathSet，可能造成重复系统调用和跨读取快照不一致；实际成本未知。
+4. Python Dispatcher worker 与 recovery worker 缺服务级 shutdown/join 编排；不能断言线程泄漏已发生，但退出/端口重启语义未闭合。
+5. Server2 旧 udp_source_ip 在 Peer Lease 过期后仍可能作为单播候选；旧 HTTP 报告可能覆盖当前网络快照。
+6. Python peer-wide Peer Directory 与 Android Peer×Path 内存上下文不对称，且 Android SQLite 同样不能持久化同一 Peer 的完整多路径集合。
+7. 单向 HELLO/ACK endpoint 观察不能推导相同本地 ingress/egress Path；Python wildcard Socket 尤其无法证明回包仍走原接收接口。
+
+#### 四、现有测试覆盖与缺口
+
+- 可复用：LanPathLifecycleTest、LanPathResourceOwnerTest、LanChatListenerRuntimeTest、TrackingServiceLifecycleTest、LanChatListenerRetryBackoffTest、BoundedPacketDispatcher 的真实并发/队列测试，以及既有三节点 simulator。
+- 局限：NetworkCallback “atomic/idempotent”测试是源码文本断言；Primary/Secondary retry 只有 backoff 数学测试；Python listener rebind 测试主要是源码结构断言；Dispatcher.close() 测试直接在测试 finally 调用，不代表服务 shutdown 会调用。
+- 缺失：NetworkCallback 并发注册竞态、Secondary retry deadline 时序、Python 三服务 SIGTERM/KeyboardInterrupt/端口重启、双网卡实际出站接口抓包、PathSet 枚举成本和线程/FD/CPU/wakeup 基线。
+- 既有测试不能替代 Android OEM/ConnectivityManager 行为、Linux 实际路由选择和真机功耗测量。
+
+#### 五、阶段0尚未满足的退出条件
+
+1. 继续完成 Android 注册/注销、热点 Receiver、Transfer/Pairing/Discovery 内部 worker 的完整生命周期与最坏退出时间核对。
+2. 完成 Python listener/dispatcher/recovery worker、Server2/Rescue2 其他服务线程与数据库资源的退出/重启边界清单。
+3. 完成 Android↔Python HELLO/ACK 与 Peer Directory 的双端字段、持久化、ACK endpoint 和路径证据矩阵。
+4. 完成 Server2 report stale/duplicate/instance/revision 与 udp_source_ip TTL 的动态测试设计及证据要求。
+5. 将故障注入矩阵拆分为现有测试可复用项、必须新增的模拟器/单元测试、必须真机/双网卡验证项。
+6. 冻结资源测量方案，记录普通单路径与 STA+AP 分层基线；不能虚构资源数值。
+7. 将全部结论分类为源码事实、静态风险、待验证推断、未知项；用户审阅并明确批准后，才能宣布阶段0通过并进入阶段1模型/Adapter契约冻结。
+
+**阶段状态：IN_PROGRESS / NOT PASSED。** 本报告是静态审计初稿，不是最终验收。未执行故障注入/资源测量；未修改代码、测试、依赖、协议或 CI；未接入 AP wildcard；未生产同步运行时代码。
+
+
+
+#### 阶段0正式报告增补 0.2：Transfer/Pairing 与 Python 服务退出生命周期
+
+**Android Transfer**
+- TCP Listener 关闭 ServerSocket/活动 Socket、shutdownNow worker pool、accept join 最多 2 秒、worker awaitTermination 最多 2 秒；TrackingService 的 daemon Store closer 会等待 TCP worker pool 终止后再关闭 Store。
+- Discovery 撤销 Owner、关闭 DatagramSocket，worker join 最多 1.5 秒。
+- Pairing Control Server 关闭 ServerSocket/活动 Socket、shutdownNow worker pool、accept join 最多 1.5 秒，但没有 awaitTermination/逐 worker join；正在执行且忽略 interrupt 的 handler 可能在 close() 返回后仍存活。尚无动态复现。
+- Pairing Initiator 的进行中同步 exchange 依赖 connect/read timeout，不由 close() join 调用线程。
+
+**Python 服务**
+- chat.py 主线程运行 HTTPServer.serve_forever；KeyboardInterrupt 未显式 server_close。独立模式另有 UDP daemon listener。
+- rescue2.py 在 daemon thread 运行 ThreadingHTTPServer.serve_forever；退出菜单/KeyboardInterrupt 未显式 shutdown/server_close。
+- server2.py 启动 health_server、UDP listener、offline_detector、cmd_cleaner daemon threads；主线程 TCP accept loop 使用 ThreadPoolExecutor(max_workers=15) 和 BoundedSemaphore(50)。KeyboardInterrupt 只退出 accept loop，没有显式关闭 TCP Server Socket、executor、8081 health Socket 或后台 daemon workers。
+- 三服务的 UDP listener 在异常路径 finally close 当前 Socket，但没有 stop Event/join；Recovery Worker 是无限 daemon loop；BoundedPacketDispatcher.close() 存在但服务入口没有调用。close() 对每个 lane worker 默认 join 1 秒，worker 会 drain 队列，阻塞 handler 可能超时后仍存活。
+- server2 offline_detector 每 300 秒、cmd_cleaner 每 3600 秒是业务维护定时器，不是网卡扫描。仓库未找到 server2 systemd unit，真实 KillSignal/TimeoutStopSec/ExecStop 未知。
+
+**风险定性**
+- 没有证据证明生产进程退出后发生线程泄漏、FD 泄漏、SQLite 损坏或消息丢失；进程整体终止时 OS 会回收进程资源。
+- 当前缺口是应用层 graceful stop/drain/worker join 契约未闭合，特别是 Pairing Control worker、Python Dispatcher/Recovery worker 和 Server2 HTTP executor/health socket。
+- SIGTERM/SIGINT/KeyboardInterrupt、队列积压、阻塞 handler、端口立即重启、真实 systemd stop timeout 均未动态验证。阶段0仍 IN_PROGRESS / NOT PASSED。
+
+
+### 阶段 0 审计补充 0.28：Android Transfer/Pairing/Discovery worker 退出边界（2026-12-04）
+
+本节补齐正式报告初稿中标记的 Android Transfer 内部 worker 最坏退出时间。依据生产分支代码：LanTransferTcpListener.java Blob c2bf77feb26fdfe763eeffa69dc1d00e2224e6a1；LanTransferPairingControlHost.java Blob 182ae718866abad8975630c7ee38db51c299a8fd；LanTransferPairingControlTransport.java Blob deb75d98574284ad45f32968d7f2aae76ebb6f9c；LanTransferDiscovery.java Blob 00beb01009225c00db0c19e7b3e6eaa55ff4b788；TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101。
+
+#### 一、已确认的关闭顺序
+
+- TrackingService.closeLanTransferResources() 在 lanPathReconcileLock 与 lanTransferListenerLock 内仅摘除资源 map、清空共享引用；离开两把锁后才调用各 Listener/Host/Discovery 的 close()。符合“Gate/map lock 内撤销所有权，锁外执行阻塞物理清理”的原则。
+- Service Destroy 的 Service Write 已先撤销全部 Transfer Owner；各组件 close() 还会幂等 revoke 自己的 Owner。
+- LanTransferTcpListener.close()：设置 closed、revoke Owner、关闭 ServerSocket、关闭 active sockets、workers.shutdownNow()、accept thread join 最多 2 秒、worker pool awaitTermination 最多 2 秒。TrackingService 随后若 Store 仍需等待 TCP session worker，会启动 daemon closer 调用 listener.awaitTermination()，直到 worker pool 终止后再关闭 Transfer Store。
+- LanTransferDiscovery.close()：closed CAS、revoke Owner、关闭接收 DatagramSocket、worker join 最多 1.5 秒。
+- LanTransferPairingControlHost.close()：标记 closed、revoke Owner、清空 boundAddress、调用 LanTransferPairingControlTransport.Server.close()，取消/清理 pending pairing session 与临时 proof。
+- PairingControlTransport.Server.close()：closed CAS、关闭 ServerSocket、关闭活动 Socket、workers.shutdownNow()、accept thread join 最多 1.5 秒；**未调用 workers.awaitTermination()，也没有逐个 join control worker**。worker pool 有界且 daemon，但正在执行的 handler 若忽略 interrupt，close() 返回时仍可能尚未退出。
+- LanTransferPairingInitiator.close() 取消本地 session 并标记 closed；正在进行的同步 exchange 依赖底层 connect/read timeout，不由 close() 主动 join 调用线程。
+
+#### 二、静态风险与未知项
+
+1. Pairing Control Server 与 TCP Listener 的关闭强度不同：TCP Listener 有 worker pool 有界 awaitTermination；Pairing Control Server 仅 shutdownNow + accept join，没有 worker pool drain 证明。
+2. Pairing worker 可能已经进入 handler，而 socket close/interrupt 不保证应用 handler 立即终止。当前未发现已发生的泄漏或关闭后副作用；需注入一个阻塞 handler 验证 close() 返回后的 worker 存活时间及是否仍触发状态写入。
+3. Discovery 的 1.5 秒 join 与 TCP Listener 的 2 秒 join 都是有界等待；超时后 close() 返回不等于 worker 已终止。TCP Store daemon closer 另行等待 worker pool；Discovery 无对应共享数据库 Store drain 需求，但需确认广播/状态回调不在关闭后继续执行。
+4. Pairing Initiator 的网络 exchange 关闭语义依赖有限超时；需核对所有调用方是否在路径撤销后拒绝提交/继续旧 PathVersion 工作。
+
+#### 三、现有测试与缺失测试
+
+- LanTransferTcpListenerTest 覆盖具体地址 bind 与 accept loop close，但未覆盖 active session handler 阻塞时 worker pool 的退出/Store drain。
+- LanTransferDiscoveryTest 覆盖 Beacon 解析、节流、并发 claim 与 loopback UDP，但未覆盖 close() join 超时或关闭后回调。
+- LanTransferPairingControlTransportTest 覆盖 bounded envelope、身份/序号校验与 source-bound exchange；未覆盖 close() 与正在执行 handler 的并发退出。
+- LanTransferPairingControlHostTest 覆盖多路径 Host/session 隔离和 pairing 状态，但未覆盖 Control Worker Pool shutdown/drain。
+- 后续测试设计：阻塞 Pairing handler，调用 Host.close()，验证活动 Socket 关闭、accept 线程退出、worker 最终终止、无关闭后回调/状态提交；同时测试 Transfer TCP 活动 session 与 Store closer 的 drain 顺序、Discovery close 超时和 Path Owner revoke 后无继续发送。
+
+状态：Transfer TCP Listener/Discovery 有明确的有界 close/join；Pairing Control Server 缺 worker pool termination wait 是源码事实，实际尾留时长和关闭后副作用待动态注入。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.29：Python 服务级 shutdown 与 daemon worker 生命周期（2026-12-04）
+
+本节继续核对 Python 端服务启动/退出，不把 Python 解释器终止时 daemon thread 被进程整体回收误认为应用完成了有序资源关闭。依据生产 Blob：chat.py a52f3fec6ee8e3d13955513bd99b5cc168c4c87c；rescue2.py 80817b4dfb5b5e39d197c0d627440f62950abaab；server2.py 72b4709d5a78583af022e0e034a161dc44978d91；lan_p2p_core.py 4a88d97316b09e64662001592de1b902d457549c。
+
+#### 一、服务线程启动事实
+
+- chat.py 独立模式将 udp_listener() 作为 daemon thread 启动；PROXY_MODE 分支不启动本地 UDP listener。
+- rescue2.py 启动 log receiver 与 UDP listener daemon threads；UDP listener 内启动单例 recovery worker daemon thread。
+- server2.py 启动 health_server、udp_listener、offline_detector、cmd_cleaner daemon threads；UDP listener 内启动单例 recovery worker daemon thread。
+- 三个服务的 recovery worker 由 _V2_RECOVERY_WORKER_STARTED 标记防止重复启动；supervisor 捕获普通 Exception 并在意外返回后 sleep(1.0) 重启内部循环。
+- 本轮在三个服务入口未发现 signal.signal(SIGTERM/SIGINT, ...) 注册、atexit 清理钩子或统一 stop Event；server2.py 的 faulthandler SIGUSR1 注册仅用于线程栈诊断，不是 shutdown handler。
+
+#### 二、BoundedPacketDispatcher.close() 语义
+
+- close() 设置 closed Event，然后逐个 join 已启动的三个 lane worker；默认 timeout_seconds=1.0 是每个 worker 的 join 上限，不是整个 dispatcher 的总超时。
+- lane worker 在 closed 后仍会 drain 自己队列中已排队任务；若 handler 长时间阻塞或忽略退出条件，单次 join 超时后 close() 可以返回而 worker 仍存活。
+- 服务代码没有调用 _V2_PACKET_DISPATCHER.close()，因此服务进程正常 stop 时没有显式安排 dispatcher drain/close。
+- UDP listener finally 关闭当前 Socket；但 recovery worker 可能仍持有旧 UDP_LISTENER_SOCKET 引用并每秒醒来检查。没有 stop Event 时它不会因 listener loop 退出而主动终止。
+
+#### 三、HTTP Server、主线程与 Server2 业务线程池
+
+- chat.py：HTTPServer 在主线程调用 serve_forever()；KeyboardInterrupt 只打印退出信息，没有显式 shutdown()/server_close()。独立模式的 UDP listener/recovery/dispatcher workers 为 daemon threads。
+- rescue2.py：start_log_receiver() 在 daemon thread 中创建 ThreadingHTTPServer 并 serve_forever()；主菜单退出/KeyboardInterrupt 没有保留 server handle 执行 shutdown()/server_close()。UDP listener 与 recovery/dispatcher workers 同样没有服务级 stop/join。
+- server2.py：主 HTTP 服务由主线程 TCP accept loop 提供，ThreadPoolExecutor(max_workers=15) 处理请求，BoundedSemaphore(50) 限制排队/并发；KeyboardInterrupt 只 break accept loop，没有显式关闭主 TCP Socket 或 executor.shutdown()/await termination。
+- server2 health_server() 自建 8081 Socket 并无限 accept；没有 stop Event、close handle 或 join。offline_detector 每 300 秒、cmd_cleaner 每 3600 秒唤醒，是业务维护任务，不是网卡扫描；同样没有停止信号。
+- 仓库中未找到 server2 对应 systemd unit；实际部署的 KillSignal、TimeoutStopSec、ExecStop 与 Restart 策略未知。不能由源码推断 systemd stop 是否等待应用层 drain。
+
+#### 三、服务级关闭风险与未知项
+
+1. SIGTERM/KeyboardInterrupt 下主线程退出后，daemon listener/recovery/dispatcher workers 不会阻止解释器结束；这避免进程永久挂住，但不构成 SQLite 事务、队列、Socket 与日志资源的有序 drain 保证。
+2. listener 的 finally close() 只覆盖 listener Socket；未覆盖 dispatcher workers、recovery worker、Rescue2 log receiver、Server2 health/offline/cleanup daemon threads 的显式停止与 join。
+3. 端口占用/重启测试若只检查进程退出后端口释放，可能掩盖关闭前的队列丢弃或后台 handler 中断；需要分别观测 graceful stop 与 forced termination。
+4. 需要确定：主服务退出时是否应先禁止新 UDP submit、再 drain Dispatcher、关闭 Socket、通知 recovery worker、等待线程退出、最后关闭 SQLite；Server2 其他 daemon workers 是否有独立关闭顺序。
+5. 目前没有证据证明生产环境发生 SQLite 损坏、线程泄漏或命令丢失；这些是 shutdown contract 未闭合的风险，不应写成已发生故障。
+
+#### 四、后续确定性测试要求
+
+- 分别以 SIGTERM、SIGINT/KeyboardInterrupt、正常服务 stop 启动/停止 chat.py 独立模式、rescue2.py、server2.py。
+- 在停止前人为阻塞一个 ACK handler、一个 Peer handler 和一个 Message handler；验证拒绝新 submit、排空/丢弃策略、close() 返回时间、worker 存活时间、SQLite 最后一次写入和 UDP Socket FD。
+- 阻塞 recovery worker 的 SQLite 查询并停止 UDP listener；确认它收到 stop 信号后不再每秒重试、不持有已关闭 Socket、不继续修改数据库。
+- server2 还需验证 health_server/offline_detector/cmd_cleaner 的退出；rescue2 需验证 log receiver 退出；chat proxy 模式应确认不会错误启动本地 UDP listener。
+- 停止后立即重启服务，确认 UDP 8888 与其他端口无残留占用、没有旧实例继续发包/写库，记录进程内线程数与 FD。
+
+状态：Python 服务 daemon 线程启动方式、Dispatcher close 语义、未发现服务级 stop hook/close 调用点为源码事实；正常退出时的线程尾留、队列丢弃和端口重启影响尚未动态验证。阶段0仍 IN_PROGRESS。
