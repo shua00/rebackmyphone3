@@ -435,6 +435,63 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 
 本轮结论：NetworkCallback 注册/销毁竞态属于 P0 Observer 生命周期风险；Hotspot Receiver 当前有单入口的注册后销毁补偿，但仍需纳入统一 Observer Owner。阶段 0 仍未通过，不得据此直接修改运行时代码。
 
+## 0.12 Android / Python 网络状态写入权属与资源副作用调用图（2026-12-04）
+
+### Android 事件到资源副作用调用图（当前真实链路）
+
+| 入口事件 | 当前调用链 | 主要状态/资源副作用 | 当前问题 |
+|---|---|---|---|
+| Service Startup | Startup Thread → registerNetworkCallback → registerLanHotspotStateReceiver → refreshLanChatListenerPathPlan → triggerRescueListener；另提交 Transfer startup refresh | 初始化 Callback、Receiver、Chat Path Plan、Primary UDP Listener、Transfer TCP/Pairing/Discovery | Startup 直接执行与 maintenanceExecutor 并行；初始 Chat PathSet 与 Transfer PathSet 分别读取 |
+| Default NetworkCallback | onAvailable/onLost/onCapabilitiesChanged/onLinkPropertiesChanged → peer-route-refresh + Handler debounce networkRefreshRunnable | buildNetworkSnapshot、默认网络代际、Peer Route 刷新、报告队列触发 | 多个 callback 都提交独立 coalesced key；回调载荷不作为持久事实，任务应重新读取 |
+| All-Wi-Fi NetworkCallback | Wi-Fi callback → wifi-lan-refresh → refreshWifiLanTransport → refreshLanChatListenerPathPlan → refreshLanTransferTcpListener → buildWifiLanFingerprint → Primary Listener handoff / Peer invalidation | Path Plan、Path Generation、Chat/Transfer资源、wifi fingerprint、Primary Socket generation、Peer Route cache | 同一事件多轮 PathSet/Network/Interface 枚举；Chat 与 Transfer 并非消费同一个不可变快照 |
+| Hotspot/Tether Receiver | onReceive → hotspot-path-refresh → refreshLanChatListenerPathPlan → optional triggerRescueListener → refreshLanTransferTcpListener | Chat Path Plan、Primary Listener、Transfer resources | 与 Wi-Fi refresh 使用不同任务 key；Receiver 只提供“可能变化”信号，不提供 AP identity |
+| Self-heal | scheduleSelfHeal → maintenanceExecutor → selfHeal；若 Callback 字段为空则 registerNetworkCallback | Callback pair、UDP Listener、定位/报告资源 | 与 Startup 的 Callback 注册可并发；自愈不是统一网络状态重算入口 |
+| User refresh / feature action | refreshLanTransferDiscoveryNow / Transfer feature startup / Pairing COMMIT retry | 再次获取 PathSet，更新或创建 Transfer TCP、Pairing Host、Discovery | 操作入口分散；部分动作可绕开一次完整 Observation 共享 |
+| Listener failure / retry | receive-loop finally / Secondary retry scheduler → scheduleLanChatTask → Listener start/reconcile | Socket、Thread、Lease、retry counter | Secondary retry 没有每 Path 唯一 ScheduledFuture/operation token |
+
+### 状态写入权属矩阵（区分“单一写入”与“分散状态”）
+
+| 状态/对象 | 当前写入权属 | 已有保护 | 审计判断 |
+|---|---|---|---|
+| 完整 Path Snapshot / Path Generation | LanPathLifecycle.reconcileCompletePlan；由 refreshLanChatListenerPathPlan 在 lanPathReconcileLock 与 Path Write Gate 下发布 | synchronized lifecycle、完整计划校验、Service Epoch、Generation tombstone | 已有单一逻辑写入权；应保留 |
+| Chat Listener Path Plan | refreshLanChatListenerPathPlan 的 Path Write transaction | 与 Path Lifecycle 一起发布；不完整快照保留旧计划 | 接近单一发布点，但调用入口仍分散、输入快照未共享 |
+| wifiLanFingerprint | registerNetworkCallback 初始化、refreshWifiLanTransport 比较/更新、retireActivePrimaryListenerForRestart 更新 | rescueLock 对部分读写保护 | 多个写入点；应由 Coordinator 从同一 Snapshot 派生 |
+| lastPeerRouteGeneration | registerNetworkCallback 初始化、refreshPeerRoutesForNetworkChange 更新 | volatile；与 buildNetworkSnapshot 的 generation 对齐 | Peer Route 代际兼容状态，不是完整 Network State |
+| Default Network / capabilities / LinkProperties | 每次 buildNetworkSnapshot、selectWifiLanNetwork、currentLanTransferPathSet 等按需重新向 ConnectivityManager 读取 | 各方法局部错误处理 | 没有统一不可变 Observation Snapshot；同一事件可能读取不同时间点的数据 |
+| Chat Listener Socket / Thread / Lease | Primary 与 Secondary Listener Runtime/TrackingService 启停路径分别创建、发布、撤销 | LanPathResourceOwner、LanDispatchGate、Listener Registry、PathVersion、Socket generation | 资源所有权已有较强隔离；创建/回收入口仍由多个方法驱动 |
+| Transfer TCP / Pairing / Discovery | TrackingService 各自 map + lanTransferListenerLock / 各自 Owner；各 runtime 由不同 refresh 分支创建和关闭 | Path Owner、PathVersion、锁、fail-closed | 资源角色独立是正确的；缺一个统一 Desired/Actual Resource Set 对账层 |
+| Python 主 UDP Chat/Rescue2/Server2 | 各进程自己的 udp_listener 循环创建 wildcard Socket、bind、recv、finally close，再固定 sleep 重试 | 每进程独立 Socket/dispatcher/Outbox | 无网络事件 Adapter、Path Generation、Owner/Lease、统一 Reconciliation；接口枚举仅提供广播地址候选 |
+| Python Transfer Listener | TransferListenerRuntime 在自身 RLock 内选择唯一接口、保留或 stop-then-rebind | fail-closed、明确接口选择、close 后不可重启 | 具备独立资源生命周期；不等于系统级网络观察 |
+| Python Transfer Host | 显式启动后每 refresh_interval（默认 3 秒）调用 service.refresh() | 单个 Host 生命周期，错误时重试 | 轮询接口枚举，不是 OS 网络事件；是否保留需资源测量 |
+| Python Outbox due-peer Worker | chat.py/rescue2.py/server2.py 的协议恢复 Worker 定期检查 due peers（约 1 秒唤醒） | SQLite 持久化、消息/ACK/退避状态 | 属于协议投递调度，不是接口扫描；不能与网络感知轮询混为一谈 |
+
+### 资源副作用边界
+
+- Observation 阶段只能读取系统事实、生成不可变快照和事件证据；不得创建 Socket、启动 Listener、发 Beacon、创建线程或安排重试。
+- Coordinator 是唯一网络控制状态写入者；只更新期望状态、代际和待协调 revision，不执行阻塞 Socket bind/close、Thread join 或外部系统 IPC。
+- Reconciler 将 Desired Resource Set 与 Actual Resource Set 对账；创建/关闭资源在协调器外执行，完成结果携带 Service Epoch、Path Generation、operation token 回投。
+- Chat Primary、Chat Secondary、Transfer TCP、Pairing Control、Transfer Discovery 保持不同 Resource Owner；它们共享 Path Snapshot/Version，但不能共享 Socket/Lease 所有权。
+- Python 主 Chat UDP、Rescue2、Server2 应先纳入统一 Path Adapter 契约；在网络事件适配器和路径代际完成前，不得把 directed broadcast 地址列表误当成 interface-bound send 保证。
+- 协议 Outbox、ACK、Pairing COMMIT 重试仍属于各自协议状态机；统一网络控制面只负责在路径变化时触发必要的 transport reconciliation，不接管协议重试语义。
+
+### 当前证据与边界
+
+- Android 核心代码已具备 Path Lifecycle、Path Generation、Resource Owner、Dispatch Gate、Chat Listener Registry；不应推倒重做。
+- Android 完整 Network Observation Snapshot、revision/fingerprint/证据来源、Coordinator dirty revision 和统一 Desired/Actual Resource Set 尚未形成。
+- Python Transfer Runtime 是目前最明确的独立 Path Resource Runtime；Python 主 Chat UDP/Rescue2/Server2 尚未使用显式接口绑定。
+- 当前调用图来自静态源码追踪；没有把每条链路解释为已现场复现。阶段 0 仍未通过，不得提前进入运行时代码实施。
+
+### 阶段 0 必需交付
+
+1. 以每个状态字段和每类资源为粒度完成最终 Writer/Owner 表，列出所有写入方法、调用入口、锁/原子保护和 teardown 责任。
+2. 为 Android 网络事件建立单次 Observation Snapshot 采集计数测试：一次 callback burst 最终只使用一个一致快照版本驱动 Chat/Transfer/Peer Route。
+3. 为 Coordinator 建立队列饱和/事件合并故障注入：任意 callback 被合并或拒绝后，最终 dirty revision 必须被处理，系统状态必须收敛。
+4. 为资源 Reconciler 建立“创建中网络再次变化、旧 bind 晚完成、Destroy 与 close 并发、同代际重复 retry”的确定性时序测试。
+5. Python 分别验证 OS 网络变化事件、无事件环境 fallback、wildcard 主 Listener 的迁移策略和 Transfer 3 秒轮询资源成本；协议 Outbox 1 秒唤醒单独计入 CPU/唤醒预算。
+6. 形成完整资源预算：线程、Socket、Callback/Receiver、Handler 延迟任务、ScheduledFuture、接口枚举次数、UDP Beacon、CPU 唤醒频率及峰值/空闲值。
+
+阶段 0 状态：AUDITING / IN_PROGRESS。上述交付完成并经审查前，不修改运行时代码、不启用 AP wildcard、不写生产分支、不做生产同步。
+
 ## 1. 设计决策与不可变边界
 
 ### 1.1 采用“统一控制面 + 平台适配器 + 独立数据面”
