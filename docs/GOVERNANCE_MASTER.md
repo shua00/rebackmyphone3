@@ -108,6 +108,21 @@
 - 生产状态：测试修正已合并到生产权威分支并通过精确SHA的生产CI；没有修改生产运行时代码，没有新增真机验收结论。本批可关闭，不再为这两项失败追加代码修改。
 - 后续：如未来同一测试再次失败，必须基于新的失败Run与日志重新归因，不得直接复用本事件结论。
 
+
+
+## 6.3 项目级架构决策：多端路径协同属于网络感知增强（GOV-2026-12-04-022）
+
+- **权威原则位置**：生产分支 `feature/lan-p2p-v2-only` 的 [统一网络感知与自适应路由架构](UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md) §2.1.1。
+- **决策**：多端路径协同不是独立于 Network Awareness 的第二套网络系统，而是网络感知的跨设备增强；遵循“端内独立感知，端间协同增强”。
+- **端内职责**：Android、Python/Linux 各自维护本机网络观察、Path Identity/Generation、Socket/Listener、Resource Owner 和本地 Lease。
+- **端间职责**：在认证会话上增量交换候选、真实端点观察、双向验证证据、生命周期事件和有限质量事实；共享事实，不共享远端资源所有权。
+- **信任门槛**：CIDR、SSID、local_ip、HTTP 在线或单向 UDP 收包都不能单独形成可信直连 route；必须有设备身份认证、双向挑战/回包和确切 Peer×Path 绑定。
+- **Server2/Rescue2**：允许作为会合点、缓存或受控中继，不得成为普通 LAN 快路径硬依赖。
+- **业务边界**：Chat、Transfer、Command 消费共享路径事实，但保留各自协议、队列、资源 Owner、授权和幂等边界。
+- **资源边界**：普通单路径不得增加常驻线程、周期接口扫描、每包 HTTP、广播风暴或无界 fan-out。
+- **执行状态**：本决策已进入生产权威文档；TS-NET-01 阶段0实现审计仍在隔离分支进行，阶段0未通过。隔离分支报告不能自行改变生产总控状态；每次审计结论应回写生产总控/事件日志，经复核后成为项目权威记录。
+- **当前生产代码状态**：本事件只更新文档，不修改生产运行时代码、测试、依赖、协议或 CI workflow；未触发 CI。不得将本次文档决策表述为已实现或已验收。
+
 ## 7. 总控更新事务与中断恢复
 
 每次总控变更按以下流程执行：
@@ -129,6 +144,7 @@
 
 ## 8. 证据入口
 
+- 项目级网络感知与多端协同架构：[UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md](UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md)
 - LAN P2P专题技术进度：[LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
 - TrackingService专题技术进度：[TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md)
 - TrackingService风险台账：[TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md)
@@ -138,6 +154,7 @@
 ## 9. 事件记录
 
 - 初始建立事件：[2026-12-03 总控建立与职责迁移](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-001`。
+- 多端路径协同定位为网络感知增强能力：[2026-12-04 生产架构决策](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-022`。
 - TS-DATA-02 B级多视角反向审查与重试文件名缺陷修复：[2026-12-03 TS-DATA-02 B级审查](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-007`。
 - TS-DATA-02 rename失败/回滚故障注入：[2026-12-03 TS-DATA-02 rename rollback tests](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-009`。
 - TS-DATA-02 Android真机/OEM现场验证准备：[2026-12-03 TS-DATA-02现场验证计划](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-010`。
