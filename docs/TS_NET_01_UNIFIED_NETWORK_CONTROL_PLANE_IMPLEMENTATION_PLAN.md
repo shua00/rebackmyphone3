@@ -1705,3 +1705,38 @@ Reconciler 维护两个明确集合：
 - 停止后立即重启服务，确认 UDP 8888 与其他端口无残留占用、没有旧实例继续发包/写库，记录进程内线程数与 FD。
 
 状态：Python 服务 daemon 线程启动方式、Dispatcher close 语义、未发现服务级 stop hook/close 调用点为源码事实；正常退出时的线程尾留、队列丢弃和端口重启影响尚未动态验证。阶段0仍 IN_PROGRESS。
+
+
+### 0.30 Python Dispatcher 关闭竞态与服务入口停服链补充（2026-12-04，只读）
+
+**生产源码基线**：`feature/lan-p2p-v2-only`，本轮审计时 HEAD 为 `4892c65b099703d20eeaf9612e99cee154cbf139`。
+
+**源码 Blob 证据**：
+- `chat.py`：`a52f3fec6ee8e3d13955513bd99b5cc168c4c87c`
+- `rescue2.py`：`80817b4dfb5b5e39d197c0d627440f62950abaab`
+- `server2.py`：`72b4709d5a78583af022e0e034a161dc44978d91`
+- `lan_p2p_core.py`：`4a88d97316b09e64662001592de1b902d457549c`
+- Android `TrackingService.java`：`8be30a62c67033284ff141fd04ce508866f11101`
+
+**新增源码事实**：
+
+1. `BoundedPacketDispatcher.close()` 先设置 closed Event，再逐个对 worker 执行有界 join；lane worker 是 daemon 线程，退出条件为 closed 且队列为空。三个 Python 服务入口均未调用 `_V2_PACKET_DISPATCHER.close()`，服务入口也没有统一 Stop Event / SIGTERM、SIGINT graceful shutdown 编排。
+2. Dispatcher 的 `submit()` 对 closed 状态的检查、worker 启动与 `put_nowait()` 不是一个原子临界区。静态上存在 close 与 submit 交错的待验证窗口：submit 通过前置检查/worker 启动后，close 可能令 worker 在队列暂时为空时退出，而 submit 随后才入队。该项目前是**静态竞态候选**，不是已动态复现缺陷；必须增加 close-vs-submit 并发故障注入，验证是否可能留下无人消费的队列项。
+3. `chat.py` 与 `rescue2.py` 的主入口在 KeyboardInterrupt 后只打印退出信息；UDP Listener / Recovery worker / Dispatcher 没有统一 join、close 和队列 drain 编排。Rescue2 的后台接收线程以 daemon 启动。
+4. `server2.py` 主 accept loop 在 KeyboardInterrupt 后退出循环，但未显式执行 HTTP `ThreadPoolExecutor.shutdown()`；health server、UDP listener、offline detector、cmd cleaner 均为 daemon 线程，health Socket 没有与主入口统一关闭。当前不能据此断言实际发生泄漏或数据丢失。
+5. Android `TrackingService.onDestroy()` 已有明显更完整的关闭次序：先关闭路径准入并撤销 Owner，关闭 Transfer/Pairing/UDP ingress，移除 Handler 回调，shutdown 多个 Executor，再由独立 closer 等待队列终止后关闭 SQLite，并注销 NetworkCallback。仍需动态验证 closer 为 daemon、executor drain、超时/中断及 destroy 并发下的最终收敛；静态代码不能代替设备生命周期测试。
+
+**风险分级**：
+- P0 当前 Lease 故障与本节 Dispatcher 关闭候选不是同一根因，不得混为一项。
+- Python 三服务缺少应用层统一停服编排：阶段0已确认的架构缺口，建议阶段1纳入统一 Lifecycle/Stop Contract。
+- Dispatcher close-vs-submit：静态竞态候选，需故障注入后才能定级。
+- Android graceful teardown：已有实现基础，动态覆盖不足；不能简单归类为“没有关闭机制”。
+
+**故障注入要求**：
+- 并发 submit 与 close，覆盖 worker 正在启动、队列空/满、handler 阻塞、close 超时。
+- 停服时持续 UDP ingress，验证停止接收新包、已接收任务 drain、ACK/重试语义不被破坏。
+- server2 HTTP handler 阻塞时触发停服，验证 executor、accept socket、health socket 和后台线程的退出上界。
+- SIGTERM 与 KeyboardInterrupt 分别验证；systemd 的 KillSignal/TimeoutStopSec 必须以真实 unit 和有效属性为准。
+- Android Service destroy 与网络回调、Transfer worker、SQLite persistence 同时发生，验证没有 stale publication、DB 提前关闭或未归属线程残留。
+
+**阶段0边界**：本节仅增加生产源码静态审计证据与待验证项；未修改运行时代码、测试、依赖、协议或 workflow；未执行动态故障注入；未接入 AP wildcard；阶段0仍 IN_PROGRESS / NOT PASSED。
