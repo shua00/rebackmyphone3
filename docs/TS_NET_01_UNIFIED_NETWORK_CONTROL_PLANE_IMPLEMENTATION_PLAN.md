@@ -1260,3 +1260,49 @@ Reconciler 维护两个明确集合：
 - 资源/协议边界：本轮不删除旧字段、不改变 Server2 旧管理能力、不修改 UDP/HTTP 协议。后续设计应新增明确的 typed endpoint/observation/verified-route 语义，并让实际发送只消费经验证且未过期的 route；旧字段继续保留兼容展示用途，直至迁移完成。
 
 状态：Server2 四个地址字段的主要读取/写入/使用链已完成首轮静态分类；尚未完成对全部管理接口/第三方调用者的动态验证，也未做代理、多网卡、NAT endpoint 变化故障注入。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.22：Server2 路径报告乱序、Peer 租约与地址缓存生命周期（2026-12-04）
+
+本节继续追踪 0.21 中确认的地址字段生命周期。依据 server2.py 同一审计 Blob 72b4709d5a78583af022e0e034a161dc44978d91、lan_p2p_core.py Blob 4a88d97316b09e64662001592de1b902d457549c，以及 Android report.network 当前字段结构。以下是静态源码事实与结构风险，不代表已经复现设备现场故障。
+
+#### 一、HTTP 报告乱序与运行时状态覆盖
+
+- 单条和批量 report handler 都在服务端接收时重写 received_at 为当前 server time，再调用 save_report()；客户端原始 timestamp 仍可写入 reports 历史记录，但没有用它与当前 ALL_DEVICES_STATUS 的 network_generation/revision 做单调比较。
+- 数据库保存成功后，handler 从 ALL_DEVICES_STATUS 取 prev_info，保留部分 cloud_logs/udp_source_ip/last_chat，再直接以本次 item/data 覆盖 ALL_DEVICES_STATUS[dev_id]；未检查本次客户端 timestamp、Android network_generation 或 source_instance 是否比当前快照更新。
+- save_report() 的 queue_id 幂等命中分支会返回 True；HTTP handler 随后仍继续用本次请求数据更新 ALL_DEVICES_STATUS。若旧离线队列中的网络报告晚于新报告到达，旧 network.local_ip、subnet_prefix、interface_name、network_generation 等可能覆盖当前运行时状态。该覆盖链是静态可确认的，现场是否发生待动态验证。
+- 当前 reports 表有历史 timestamp/received_at 与 raw_json，但未见 source_instance_id/path_revision 的独立列，也未见按设备/实例/revision 拒绝旧快照的条件写入。
+
+#### 二、UDP 来源地址与 Peer Lease 生命周期脱节
+
+- udp_source_ip 在真实 UDP 接收处理时更新为 addr[0]，并在后续 HTTP report 合并时保留；当前它只在 ALL_DEVICES_STATUS 内存状态维护，没有 reports 独立列，也未发现显式清除或独立过期逻辑。
+- Python lan_peers Peer Lease 为 120 秒，list_known_peers()/list_known_peer_snapshot() 会按 lease_expires_at 过滤 active Peer；但 resolve_device_udp_route() 不查询 lan_peers，也不检查 Peer status/lease，只读取 ALL_DEVICES_STATUS.udp_source_ip 并做 IP 类别过滤。
+- 因此 Peer Directory Lease 过期、设备重启、NAT 映射改变或 Server2 长时间未收到新 UDP 包时，旧 udp_source_ip 仍可能被 smart_send(all) 当作跨网段单播候选。该行为不受 120 秒 Peer Lease 约束。
+- udp_source_ip 也不是 path-scoped：没有接收接口、Path ID、Socket Generation、观察时间或 challenge_id。它只能表达“最近一次运行时状态所保留的 UDP 来源地址”，不能作为长期可信 route。
+
+#### 三、last_valid_ip / source_ip 的重启与保留语义
+
+- last_valid_ip 只在 report handler 的内存合并逻辑中生成：当前设备自报 local_ip 优先，其次之前的 udp_source_ip，再其次之前 last_valid_ip；HTTP source_ip 不参与。未发现该字段的 TTL、generation 或显式撤销逻辑。
+- source_ip 作为 reports 表字段持久化 HTTP client_addr[0]，但 udp_source_ip 和 last_valid_ip 没有独立 reports 列；本轮未发现 Server2 启动时从 reports 表重建 ALL_DEVICES_STATUS 的逻辑。Server2 进程重启后，运行时地址状态需等待新的 HTTP/UDP 输入重新建立；历史 reports.source_ip 不能替代 UDP 观察。
+- 当前 Android report 的 network_generation 作为 network JSON 的一部分进入 raw_json，但 Server2 未提取并执行 generation 单调校验；没有 source_instance_id，因此无法区分同一 device_id 的不同 Android Service/进程实例。
+- Python complete_peer_challenge() 的 nonce TTL 与 Peer 120 秒 Lease 只保护 Python Peer Directory 激活；它们不会自动给 Server2 ALL_DEVICES_STATUS.udp_source_ip 添加相同的租约或 Path 生命周期。
+
+#### 四、阶段0生命周期结论与故障注入要求
+
+**已确认的静态事实**
+1. Server2 当前有两类状态：SQLite reports 历史记录/HTTP source provenance，以及内存 ALL_DEVICES_STATUS 地址提示；两者不是统一的路径状态仓库。
+2. Peer Directory 的 120 秒 Lease 与 udp_source_ip/last_valid_ip 的有效期独立。
+3. report 写入运行时快照按请求到达顺序覆盖，不按客户端 network_generation 或 timestamp 防止旧报告回退。
+4. Server2 重启不会从 reports 表自动恢复完整的 udp_source_ip/last_valid_ip 观察状态（本轮未发现重建逻辑）。
+
+**必须加入的确定性故障注入**
+- 先发送 generation=N 的新网络报告，再延迟发送 generation=N-1 的旧离线队列报告；确认旧报告不得覆盖当前路径事实。
+- 对同一 queue_id 重放旧报告；确认幂等 DB 命中不能把旧网络快照重新写成当前状态。
+- Peer 120 秒 Lease 到期但 ALL_DEVICES_STATUS.udp_source_ip 仍存在；确认它不能继续被当作已验证跨网段 route。
+- 设备重启但 device_id 不变，source_instance_id 变化；旧实例晚到报告与旧 UDP endpoint 不得覆盖新实例状态。
+- UDP source 从 endpoint A 切换到 B，之后延迟到达来自 A 的旧消息；确认 endpoint provenance/时间/挑战关联能阻止路径状态回退。
+- Server2 重启后只恢复可持久化的设备报告事实；不得把历史 source_ip/last_valid_ip 当作新鲜 UDP route。
+- HTTP source_ip 为 Cloudflare/反向代理共享地址时，目标匹配不能将多个设备合并为一个 Peer；管理台展示与发送端点必须分离。
+
+状态：Server2 地址字段的主要生命周期与乱序覆盖风险已完成首轮静态追踪；以上动态故障注入尚未执行。阶段0仍 IN_PROGRESS。
