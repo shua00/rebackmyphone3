@@ -72,7 +72,7 @@
 | TS-LC-01/02旧候选PR | BLOCKED（独立审查） | PR候选Run `46881280116` 8/8通过 | 未审查、未合并、未同步生产 | [Draft PR #4](https://github.com/shua00/rebackmyphone3test/pull/4)，head SHA `3e62802247ff7f51f76bd5fe9d91efc51139746b`；采用 `registrationLock` | 与当前 `ServiceRegistrationGate` 候选不是同一实现；不能合并两套CI证据。PR #4保持Draft |
 | TS-LISTENER-01 | BLOCKED（独立审查/设备验证） | CI_PASSED：Run `46883571471`第二次尝试（run_attempt=2）8/8 Jobs成功；Android单测、Debug APK、Slim Release APK成功；首次失败为Robolectric Maven依赖下载 `SocketException: Connection reset`，无业务代码变更后重跑成功 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-listener-01-noop-reschedule-prod-baseline` HEAD `150d52398c34f1073310a4a1749429cbc64e52d9`；CI验证提交 `5812c70fa09e52124ce9e7ecfcf95280339b071d`；候选代码提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4`；Artifact 817,056 bytes / ID `15673318203` | 独立审查和真机/OEM Listener运行/失败恢复验证待完成；不把自动化CI通过视为生产同步或现场验收 |
 | TS-DATA-02 | TESTING（隔离候选冻结；ZTE单设备现场验证完成，其他设备/网络待验证） | DEVICE_VERIFIED（范围限定：ZTE A2023BH Android 11、当前局域网；另有CI Run `47047132814` 8/8 Jobs） | TEST_AUTHORIZED / ISOLATED_VERIFIED / REVIEW_B_PASSED_WITH_LIMITATIONS / FIELD_PARTIAL / REVIEW_A_PENDING；生产未授权同步、未修改 | 测试分支 `test/ts-data-02-log-upload-snapshot` 最新文档提交 `a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e`；代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`；[隔离验证报告与现场记录](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md) | ZTE单设备已验证HTTP 503保留、真实gzip落盘、clearAfter=false保留、clearAfter=true清理已封存快照并保留新活动日志；Rescue2 0/1时间戳统计不能代表HTTP结果，需单独治理。Redmi Note 8/Redmi 4X、热点/移动数据/VPN切换、真实网络断连、长期增长及A级独立审查仍待完成；高风险日志保留/删除变更不得仅凭B级放行，生产同步需A级审查或用户明确例外决策并另行授权 |
-| TS-NET-01 | AUDITING / IN_PROGRESS（P0；阶段0完整只读审计） | E3现场日志确认 Primary ingress Lease 发布失败循环；E2源码确认旧根因链；Android/Python HELLO-ACK 首轮静态调用链完成；跨端对等 Peer×Path 尚未形成/验收 | AUDIT_ONLY / ISOLATED；阶段0退出前禁止运行时代码修改；生产同步未授权 | 生产权威计划 [TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)；生产 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；隔离代码基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`；隔离当前文档 HEAD `9ed3bf97dabe6685a63b93b35ea1ac544bfb2fdd`；事件 `GOV-2026-12-04-029` | Android/Python HELLO-ACK、Server2 地址/报告生命周期、Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 首轮静态追踪已完成；故障矩阵已设计未执行；下一步确定性核验注册并发、Secondary retry deadline、Python 退出清理与重复 PathSet 枚举成本，再形成阶段0正式报告 |
+| TS-NET-01 | AUDITING / IN_PROGRESS（P0；阶段0完整只读审计） | E3现场日志确认 Primary ingress Lease 发布失败循环；E2源码确认旧根因链；Android/Python HELLO-ACK、Server2 地址/报告生命周期、Android 网络事件/资源 Owner/Retry、Python UDP/Dispatcher 与跨端 Path Observation 字段首轮静态追踪完成；双方对等 Peer×Path 协同尚未形成/验收 | AUDIT_ONLY / ISOLATED；阶段0退出前禁止运行时代码/测试/依赖/协议修改；生产运行时代码同步未授权 | 生产权威计划 [TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)；生产 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；隔离代码基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`；事件 `GOV-2026-12-04-029` | 故障矩阵已设计未执行；NetworkCallback 并发、Secondary retry deadline、Python 服务级 shutdown/SIGTERM、重复 PathSet 成本及双端抓包尚无动态验证；下一步汇总阶段0源码事实/静态风险/待验证推断/未知项，形成正式报告初稿供用户审阅 |
 | TS-NET-02 | AUDITING | STATIC_AUDIT：Secondary Listener可验证Peer，但空收件人首发只走主路径；主Listener绑定失败时次路径不提升为发送入口 | 仅静态发现；未授权生产实现 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)及TrackingService风险台账 | 先明确多路径收件人准入/发送降级语义，再建立隔离回归 |
 
 ## 5. 测试仓库开放PR快照
@@ -125,18 +125,20 @@
 
 
 
-## 6.4 当前P0：TS-NET-01 网络感知控制面只读审计（GOV-2026-12-04-027）
+## 6.4 当前P0：TS-NET-01 网络感知控制面只读审计（GOV-2026-12-04-029）
 
 - **权威专题计划**：[TS-NET-01 统一网络控制面专项计划](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)。生产分支文档是唯一权威；隔离分支只作为审计/实现工作区。
 - **当前阶段**：阶段0完整只读审计，IN_PROGRESS。不能因为已有部分路径生命周期组件或 HELLO/ACK 握手就宣告阶段0通过。
 - **Android 首轮结论**：已有精确 Ingress Context、nonce→Socket/Path/Generation/Resource Lease 绑定、Peer×Path 内存 RouteBinding 和持久化准入 CAS；SQLite Peer Directory 仍为 peer_id 单行，不能持久化同一 Peer 的多条路径。
 - **Python 首轮结论**：chat.py/Rescue2/Server2 共用 HMAC v2/nonce challenge，使用真实 UDP recvfrom endpoint；但 Peer Directory 仍是 service-scope + peer ID 单行，wildcard socket 未绑定具体接口，无本地 Path Generation/Socket Lease/Peer×Path 持久化。
 - **跨端结论**：当前可实现设备级互通和双向 challenge，但尚未实现双方对等、可恢复的 Peer×Path 协同；这属于源码结构差距，不代表已复现现场多网卡故障。
-- **已完成的阶段0首轮工作**：Android/Python HELLO-ACK 调用链、Server2 地址字段用途与报告生命周期静态追踪；跨平台拓扑/故障注入矩阵和资源预算硬门槛已写入专项计划（尚未执行）。
-- **新增 Android 资源结论**：NetworkCallback 已按类别合并，完整 PathPlan 经 Path Write Gate 发布；Chat/Transfer/Pairing/Discovery Owner 分离。Primary retry 可替换取消，Secondary retry 未保留 ScheduledFuture，存在同一 PathVersion 旧任务提前触发的静态竞态风险，尚未复现。
-- **新增 Python 资源结论**：三车道 BoundedPacketDispatcher 有界并惰性启动，close() 存在但 chat.py/rescue2.py/server2.py 未见调用点；单进程 recovery worker 每秒唤醒检查 Outbox due Peer，不是接口扫描；UDP wildcard Socket 无本地 Path Generation/Owner。
+- **已完成的阶段0首轮工作**：Android/Python HELLO-ACK、Server2 地址字段与报告生命周期、Android NetworkCallback/PathPlan/Resource Owner/Retry、Python wildcard UDP/Dispatcher/Recovery worker、现有测试覆盖和跨端 Path Observation 字段读写边界静态追踪；跨平台故障注入矩阵、资源红线与缺失测试设计已写入专项计划，尚未执行。
+- **Android 资源结论**：NetworkCallback 按类别合并，完整 PathPlan 经 Path Write Gate 发布；Chat/Transfer/Pairing/Discovery Owner 分离。Primary retry 可替换取消，Secondary retry 未保留 ScheduledFuture，存在同一 PathVersion 旧任务提前触发的静态风险，尚未复现。Transfer 多个子系统重复读取 PathSet，成本未测量。
+- **Python 资源结论**：三车道 BoundedPacketDispatcher 有界并惰性启动，close() 存在但三个服务未见 shutdown 调用点；Recovery worker 每秒唤醒检查 Outbox due Peer，不是接口扫描；UDP wildcard Socket 无本地 Path Generation/Owner。服务级退出语义待验证。
 - **新增 Chat 多路径缓存差异**：底层 LanChatPathRegistry 可保存 Peer×Path binding，但 TrackingService 的 `verifiedChatPeers` 快速缓存仍按 Peer ID 保存单一 endpoint；Wi-Fi fingerprint 变化会全局清空该缓存，未变化路径可能需要重新发现。其可用性影响尚待动态验证。
-- **下一步**：确定性核验 NetworkCallback 注册并发、Secondary retry deadline 竞态、Chat peer-wide 缓存的多路径失效范围、Python 正常退出/SIGTERM 清理，以及 Chat/Transfer 重复 PathSet 枚举的资源成本；之后形成阶段0正式报告和未知项清单，提交用户审阅后再决定是否冻结阶段1领域模型/Adapter契约。
+- **现有测试覆盖**：PathLifecycle、ResourceOwner、ListenerRuntime、Service Destroy 和 BoundedPacketDispatcher 组件测试可复用；NetworkCallback 并发注册、Secondary retry deadline、Python 服务级 shutdown/SIGTERM、重复 PathSet 枚举预算尚无充分动态测试。专项计划 0.25 已列出后续测试设计；阶段0只读期间不修改测试。
+- **跨端 Path Observation 结论**：Android HELLO 发送 network_scope SHA-256 hint 与 capabilities；Python 发送空 network_scope、虽发 capabilities 但不消费；Python Peer 表虽有对应列，record_peer/complete_peer_challenge 未写入。当前有 nonce/endpoint 双向挑战，但没有对等 Path Observation/Peer×Path 字段协商。
+- **下一步**：汇总阶段0所有已确认源码事实、静态风险、待验证推断与未知项，形成正式报告初稿供用户审阅；NetworkCallback 并发、Secondary retry deadline、Python 服务级 shutdown/SIGTERM、PathSet 资源成本和双端抓包均未动态验证。动态注入需另行授权并具备环境后执行；用户审阅后再决定是否冻结阶段1领域模型/Adapter契约。
 - **执行边界**：本轮只更新文档；阶段0退出前不改运行时代码、测试、依赖、协议，不接入 AP wildcard，不进行生产代码同步。
 
 ## 7. 总控更新事务与中断恢复
