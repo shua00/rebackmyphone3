@@ -172,6 +172,41 @@
 - **资源风险：** Transfer 关闭时仍执行候选接口诊断枚举；Python Outbox worker 每秒唤醒属于独立的后台轮询成本。
 - 这些均是静态审计发现/风险判断，不等同于已在真机上复现的故障；必须通过计数测试、队列饱和注入和 Android 生命周期测试补齐证据。
 
+
+## 0.4 生产分支与隔离候选代码差异（2026-12-04）
+
+### 已共享、已存在于生产的基础能力
+
+以下核心文件在生产 HEAD `fd7161b8c3f1d1deebbf1c7b686a45d915db005b` 与隔离审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86` 内容完全一致：
+
+- `LanPathLifecycle.java`
+- `LanPathIdentity.java`
+- `LanPathResourceOwner.java`
+- `LanChatPathRegistry.java`
+- `LanChatListenerRuntime.java`
+- `LanNetworkPath.java`
+- `LanTransferDiscovery.java`
+- `LanTransferTcpListener.java`
+- `LanTransferPairingControlHost.java`
+
+因此生产分支已经具备 Path Identity/Generation、Owner、Chat Route Registry/Runtime、Transfer 独立资源生命周期等重要基础；不能将这些能力误称为“只在隔离分支存在”。
+
+### 隔离候选相对生产的关键代码差异
+
+GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交，生产独有 1 个提交；生产独有提交只修改治理文档。代码差异集中在：
+
+- 新增 `LanChatListenerPathAdmissionPolicy.java` 及单元测试：要求 Path Plan Ready；现代路径必须有明确有效的 Primary/Fingerprint；只有经独立验证的 API 21–22 Legacy Wi-Fi 才允许 path-less fallback。
+- `TrackingService.java`：增加唯一可替换 Primary Listener Retry Runnable、启动时取消旧 retry、Service Destroy 取消 retry；增加 Path Plan/Legacy Wi-Fi admission 检查；路径退休时先发布 Listener handoff generation，再撤销旧 Owner/Lease，避免 receive-loop finally 将计划内路径退休误判为普通失败；并完善 path-less Listener 在完整 Path Plan 恢复后的升级处理。
+- `LanTransferPathSet.java`：当已有有效 Android Wi-Fi Network Path 时，额外 unrepresented local candidates 多于一个只拒绝歧义候选，不再让候选歧义把已验证 STA Path 一并丢弃；若没有任何已验证 Network Path，多个候选仍 fail-closed。
+- `TrackingService.java` 仍保留与生产相同的 `registerNetworkCallback()`、`currentLanTransferPathSet()`、`refreshLanTransferTcpListener()`、`refreshPeerRoutesForNetworkChange()` 主体；因此候选 P0 Listener 修复没有解决本专项发现的统一观察/重复快照/单一协调缺口。
+
+### 对生产现状的正确表述
+
+- **生产已有：** Android 网络回调与热点 Receiver、路径快照/Path Lifecycle、Generation/Owner/Gate、Peer × Path Route Registry、独立 Chat/Transfer Listener 资源、单路径 O(1) Route Selector、部分事件合并和资源 teardown。
+- **生产仍缺：** 候选分支新增的 Primary Listener admission/retry/handoff P0 修复；完整 Network Observation Snapshot；统一单一状态协调者；跨 Chat/Transfer Desired/Actual Resource Reconciliation；AP 真实身份证据与 wildcard ingress 安全接线；Python 对应事件与生命周期模型。
+- **隔离候选状态：** 上述 Primary Listener/PathSet 改善已在候选代码中，但不能写成生产已完成；本次专项只读审计的代码基线为 `3f94cfb8`，其后隔离提交只更新文档。
+- 后续方案写入生产分支时，必须先明确将“生产已有能力”“隔离候选已实现能力”“本专项未来待实施能力”分开列出，避免重复实现、错误宣称或把候选修复当作生产基线。
+
 ## 1. 设计决策与不可变边界
 
 ### 1.1 采用“统一控制面 + 平台适配器 + 独立数据面”
