@@ -1209,3 +1209,54 @@ Reconciler 维护两个明确集合：
 - 当前报文缺少跨端协同所需的 instance/revision/双方路径身份/endpoint observation provenance/双方 Lease 关联；不应直接在现有 network_scope 字段上堆叠这些语义。
 
 状态：Python 三个入口及公共核心的 HELLO/ACK 静态调用链首轮完成；未执行多网卡双向抓包或故障注入；未修改运行时代码、测试、依赖或协议；阶段0仍 IN_PROGRESS。下一步继续追踪 Server2 的 source_ip、udp_source_ip、local_ip、last_valid_ip 全部引用和用途。
+
+
+
+### 阶段 0 审计补充 0.21：Server2 地址字段全用途追踪（2026-12-04）
+
+本节基于隔离分支 server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91 的全部 68 处字段命中及相关调用链。结论按“存储/诊断、设备匹配、目标选择、实际 UDP 发送、UI 展示”区分；字段同名不代表语义相同。
+
+#### 一、字段来源、持久化与生命周期
+
+| 字段 | 当前来源/写入 | 持久化 | 当前语义与限制 |
+|---|---|---|---|
+| local_ip | 设备 HTTP report 的 network.local_ip；save_report() 规范化前仅做字符串读取，写入 reports.local_ip；运行时状态同时保留 | reports 表有 local_ip | 设备自报的本机地址候选，不是 Server2 实测可达端点；可能是设备另一网卡/旧网络的地址 |
+| source_ip | HTTP handler 将 client_addr[0] 传入 save_report() 并写入 reports.source_ip / ALL_DEVICES_STATUS.source_ip | reports 表有 source_ip | HTTP 连接对端地址；Cloudflare Tunnel/反向代理场景可能是代理地址，不能当作设备 UDP endpoint |
+| udp_source_ip | UDP listener / authenticated packet handler 从真实 recvfrom addr[0] 写入 ALL_DEVICES_STATUS | 当前 reports schema 无独立 udp_source_ip 列；主要是运行时状态 | 本次 UDP 入站观察到的来源地址；不是本机路径身份，不证明反向可达，不保证 NAT 映射长期有效 |
+| last_valid_ip | HTTP report 状态合并时依次选择设备 local_ip、此前 udp_source_ip、此前 last_valid_ip；不从 source_ip 取值 | 当前主要在 ALL_DEVICES_STATUS；不是 reports 独立列 | 兼容展示/管理 IP 提示；混合了设备自报与历史 UDP 观察，未绑定来源类型、path、generation 或独立 TTL |
+
+- save_report() 对 local_ip 写入 reports.local_ip，对传入 source_ip 写入 reports.source_ip；reports 表的 network_* 字段另存 transport、interface、subnet prefix、validated 等报告信息。
+- HTTP 报告 handler 在保存成功后更新 ALL_DEVICES_STATUS：source_ip=client_addr[0]；local_ip=network.local_ip；last_valid_ip 优先采用当前 local_ip，其次此前 udp_source_ip，再其次旧 last_valid_ip。HTTP source_ip 被显式排除在 last_valid_ip 计算之外，这是正确的来源隔离。
+- UDP listener 在真实 UDP 收包处理时更新 udp_source_ip=addr[0]；HTTP report 合并时保留此前 udp_source_ip。当前未看到按 path、generation、观察时间或 TTL 清除该字段的完整机制。
+- get_local_ip() 是 Server2 自己的出口/本机地址检测，300 秒进程内缓存；它不是 Android 设备的 local_ip，也不能拿来替代设备端 Path Snapshot。
+
+#### 二、所有用途分类
+
+**1. 设备身份匹配与目标解析**
+- resolve_target_devices(target_ip) 对设备逐一构造候选集合：source_ip、udp_source_ip、network.local_ip；用户传入 IP 与任一字段相等即可匹配 device_id。
+- 该函数被 /api/control 的 HTTP_SUPPORTED_ACTIONS 目标解析调用。source_ip 若是多个设备共享的代理出口地址，单 IP 可能匹配多个 device_id；这属于静态匹配歧义风险，不代表已现场误选。
+- /api/chat_history 构造 devices_by_id 时优先使用 source_ip，其次 udp_source_ip，再其次 network.local_ip；随后把 {device_id, ip} 返回前端。buildSelectorHtml() 将 dev.ip 作为复选框 value；sendChat() 把所选 IP 列表作为 /api/control 的 target_ip；因此 HTTP source_ip 会进入聊天 UI 的目标标识/设备匹配链。活动 Android Peer 快照可覆盖部分 IP，但不保证所有设备始终有 active peer 记录。
+- 结论：source_ip 可用于 HTTP 诊断和历史来源展示，但不应与设备自报 local_ip、UDP 实测 udp_source_ip 共用一个无类型“设备地址候选集合”作为身份匹配键。
+
+**2. UDP 目标选择与实际发送**
+- resolve_device_udp_route(info, server_ip) 当前只读取 udp_source_ip；仅做 IPv4 地址类别过滤（拒绝 loopback/link-local/multicast/unspecified），返回 observed_udp_target。它不读取 source_ip/local_ip，也不检查 Peer HELLO/ACK 状态、challenge nonce、路径绑定、观察时间或 TTL。
+- /api/control 的 smart_send(target_ip=all) 对设备快照调用 resolve_device_udp_route()，把返回的 observed_udp_target 加入 remote_ips，再通过 send_udp_broadcast(cmd_prefix, ip) 对该 IP 的 UDP 8888 端口发送控制报文。代码注释说明这是跨网段尝试，但该分支只依赖“曾经真实收到 UDP 包”的地址观察。
+- 因此 udp_source_ip 虽然来源比 HTTP source_ip 可靠，但当前被提升为实际单播候选时缺少双向挑战验证与新鲜度约束；这是源码事实与结构性风险，尚未证明已经误发或造成命令失败。
+- 当 /api/control 收到显式单 IP 或 IP 列表时，smart_send() 直接把 target_ip 交给 send_udp_broadcast()；该发送入口本身不核验地址来源。它不是自动读取 source_ip，但调用方若传入代理地址，代码不会在发送边界识别其来源。
+- Chat v2 的实际消息发送走 send_server2_v2_chat_from_outbox() 与 Peer Directory/Outbox，不等同于上述通用原始 UDP 控制命令路径；不得把两条数据面混为一谈。
+
+**3. UI、状态与诊断展示**
+- /api/cmd_status 的 ip 字段按 last_valid_ip、local_ip、network.local_ip、source_ip、udp_source_ip 顺序取第一个非明显无效地址，作为状态 JSON 的展示字段；该字段不是发送授权。
+- 管理台设备表将 network.local_ip 作为主要展示值；source_ip 作为 PC 视角提示，遇到 127.0.0.1、0.0.0.0、172.16.x、172.17.x 等已知代理/容器地址时优先显示设备 local_ip。该代理过滤不是完整的代理地址识别器。
+- 设备表的 btn_ip 取 local_ip 变量；local_ip 无效时该变量会回退到 last_valid_ip 或字面值“未知”，因此不能仅凭 btn_ip 的表达式断言它一定回退为 source_ip。实际聊天选择器使用 /api/chat_history 的 devices.ip，那里 source_ip 优先级更高。
+- /api/chat_history 的设备 IP 用于 UI 目标复选框；当前活跃 Android Peer 快照会用已认证 Peer endpoint 覆盖对应 device_id 的展示 IP，但该路径仍是展示/选择输入，不应代替后端 Peer×Path 验证。
+
+#### 三、当前已存在的正确隔离与未闭合边界
+
+- 正确隔离：source_ip 没有被写入 last_valid_ip；resolve_device_udp_route() 明确不使用 HTTP source_ip；HTTP source_ip 在代码注释中被识别为可能的 Cloudflare/反向代理来源。
+- 未闭合边界：resolve_target_devices() 和 /api/chat_history 仍把 source_ip 与设备自报/UDP观察地址合并为身份匹配/选择候选；可能造成代理 IP 冲突或错误设备选择。
+- 未闭合边界：udp_source_ip 被 smart_send(all) 当作跨网段 UDP 单播候选，但未要求同一 peer 的新鲜 nonce 双向挑战、路径身份、观察时间/TTL 或失败后撤销；真实 recvfrom 只证明入站观察。
+- 未闭合边界：last_valid_ip 是兼容展示字段，来源混合且无独立 provenance/TTL；不能升级为 Peer×Path route。
+- 资源/协议边界：本轮不删除旧字段、不改变 Server2 旧管理能力、不修改 UDP/HTTP 协议。后续设计应新增明确的 typed endpoint/observation/verified-route 语义，并让实际发送只消费经验证且未过期的 route；旧字段继续保留兼容展示用途，直至迁移完成。
+
+状态：Server2 四个地址字段的主要读取/写入/使用链已完成首轮静态分类；尚未完成对全部管理接口/第三方调用者的动态验证，也未做代理、多网卡、NAT endpoint 变化故障注入。阶段0仍 IN_PROGRESS。
