@@ -1079,3 +1079,53 @@ Reconciler 维护两个明确集合：
 - 不在本阶段修改生产协议、运行时代码或生产分支；先完成字段盘点和现状差距报告。
 
 状态：阶段0仍 IN_PROGRESS。此补充扩大审计范围，不代表跨端协同协议已冻结，不授权阶段1、运行时代码修改、AP wildcard接入或生产同步。
+
+### 阶段 0 审计补充 0.18：Android 网络报告、Server2 存储与 Python 本地路径能力字段追踪（2026-12-04）
+
+本节只记录当前隔离分支代码的静态事实；字段存在不代表已经形成跨端路径协同协议。
+
+#### 一、Android 上报侧
+
+- TrackingService.buildNetworkSnapshot() 生成的报告网络对象包含 transport/network_type、local_ip、subnet_prefix、interface_name、可选 gateway_ip、has_internet、validated、network_subtype、changed_at、network_generation 等字段。
+- buildNetworkSnapshot() 的主要输入是当前 default Network 的 capabilities/link properties；它是默认网络报告快照，不等同于 Chat/Transfer 当前完整多路径 PathSet，也不代表所有 STA/AP/多 Wi-Fi 路径都已上报。
+- sendReport() 将 buildNetworkSnapshot() 放入 report 的 network 对象，再补充 wifi_ssid、wifi_bssid、wifi_rssi；报告可能附带 nearby_wifi 扫描结果，但附近 AP 扫描不是本机可用路径或 Peer 可达证明。
+- 当前报告字段没有看到跨平台统一的 source_instance_id、path_revision、endpoint_candidate 列表、Peer×Path 双向验证 Lease 或 path lifecycle event；network_generation 是 Android 本机快照代数，不应直接跨端复用。
+- 因此 Android 已有网络诊断报告和本机 PathSet 两套事实来源，但报告侧尚不能代表完整的跨端路径协同状态。
+
+#### 二、Server2 HTTP 报告落库与 UDP 观察
+
+- server2.py REPORTS_COLUMNS 已有 local_ip、source_ip、network_type、network_subtype、network_subnet_prefix、network_interface、network_transport、network_validated、network_changed_at、has_internet 等列；save_report() 对 network.subnet_prefix 做 IPv4 CIDR 规范化，接口名/transport 等字段做类型与长度限制。
+- HTTP report handler 将 client_addr[0] 作为 source_ip 传给 save_report() 并写入报告数据；代码注释明确指出 HTTP client_addr 可能是 Cloudflare Tunnel/反向代理地址，不应作为设备 last_valid_ip。
+- Server2 的 UDP Listener 在真实 UDP 接收时从 recvfrom 的 addr[0] 记录 udp_source_ip 到 ALL_DEVICES_STATUS；这是实际 UDP 接收端观察到的来源地址，和 HTTP source_ip 语义不同。
+- 本轮检查的 REPORTS_COLUMNS 中有 source_ip，但没有独立 udp_source_ip 列；udp_source_ip 目前作为运行时设备状态字段维护，不能把 reports 表中的 source_ip 当作它的持久化替代。
+- Server2 更新 last_valid_ip 时优先取设备报告的 local_ip，其次才使用此前 UDP 实测来源地址，再其次保留旧 last_valid_ip；这是一种展示/控制兼容字段，不是经双向验证的 Peer×Path RouteBinding。
+- 部分管理/目标匹配逻辑把 source_ip、udp_source_ip、network.local_ip 作为设备候选地址集合。后续必须按用途拆分：HTTP 诊断来源、设备自报地址、UDP 接收观察地址、经过双向验证的可用 route；不能将候选地址集合整体提升为可发送路由。
+
+#### 三、Python 本地路径能力
+
+- lan_p2p_network_paths.py 提供 IPv4InterfacePath（interface_name、address、prefix_length、broadcast_address）和 enumerate_ipv4_paths()；通过 psutil 读取本地接口 up 状态与 IPv4 地址，结果确定性排序；psutil 不可用或枚举失败时返回空结果，不猜测 /24。
+- 该模块是本地接口候选快照/广播目标工具，不包含 OS 网络事件订阅、Path Generation、接口变更 revision、Peer×Path 验证 Lease 或资源 Owner。
+- lan_p2p_core.py 的 v2 packet schema 支持 peer.hello、peer.ack、chat.message、chat.ack、fragment 等；peer.hello 可带 listen_port 和 capabilities，peer.ack 可带 listen_port。当前 schema 没有跨平台 Path Snapshot、双方 path identity、source_instance_id/revision、endpoint observation provenance 或 Peer×Path lease 字段。
+- Python 的 peer hello/ack 与真实 UDP recvfrom 地址可为未来协同提供认证握手基础，但仅有设备级 hello/ack 和 listen_port 并不足以描述多接口/多路径上的双向验证关系；必须核对处理器如何把 addr、sender identity、接口候选与持久化 Peer 记录绑定。
+
+#### 四、当前字段映射初判
+
+| 语义 | Android 当前来源 | Server2 当前存储/观察 | Python 当前能力 | 缺口/限制 |
+|---|---|---|---|---|
+| 本机网络类型/地址/CIDR | default Network Snapshot | reports 表 network_* / local_ip | IPv4InterfacePath 本地接口枚举 | Android 报告不是完整多路径 PathSet；Python 没有对应事件代数 |
+| 接口标识 | interface_name | network_interface | interface_name | 跨 OS 名称不可直接比较，不能当共享 Path ID |
+| 设备自报地址 | network.local_ip | local_ip | 本地 IPv4InterfacePath.address | 只能作候选，必须带来源/时间/TTL |
+| HTTP 对端来源 | Android 不直接决定 | reports.source_ip = HTTP client_addr[0] | 不适用 | 可能是代理地址，不能作为 UDP route |
+| UDP 对端观察 | Android Listener 收包路径内有实际 Socket 来源 | ALL_DEVICES_STATUS.udp_source_ip（实时状态） | recvfrom addr 可观察 | Server2 当前 reports 表无独立 udp_source_ip 列；需区分实时与持久化 |
+| 本机路径代数 | network_generation（默认网络报告）及内部 PathGeneration | 未见等价持久化列 | 未见 | 只能本机使用，不能跨端共用 |
+| Peer×Path 验证 | Android RouteBinding/Lease | 未见等价服务端持久化模型 | v2 hello/ack + Peer 记录 | 需核实/补足路径级绑定，不得用 peer-wide online 替代 |
+
+#### 五、阶段0接续审计
+
+1. 继续追踪 Android v2 hello/ack 实际报文中的 sender identity、listen_port、Ingress Context、接收 Socket/PathVersion、ACK 返回路径及 RouteBinding 写入，确认是否已有 Android↔Python 的真实 Peer×Path 验证闭环，而不是只根据 schema 推断。
+2. 追踪 Python server2/chat/rescue2 的 hello/ack 处理器如何持久化 Peer、使用 recvfrom addr、选择出站接口和发送 ACK；确认 peer record 是否仍为 peer-wide，还是已有可验证的 path-scoped binding。
+3. 追踪 Server2 report schema/状态快照/UI/命令目标解析对 local_ip、source_ip、udp_source_ip、last_valid_ip 的全部用途，形成用途分离清单；不得直接删除旧兼容字段。
+4. 明确 Android 报告 default Network 与本机完整 PathSet 的差异，设计是否需要事件驱动的增量 path report；不得为上报而额外扫描所有接口或周期 HTTP 轮询。
+5. 只有上述调用链确认后，才能冻结 Android↔Python 的最小互通字段和兼容版本策略。
+
+状态：阶段0仍 IN_PROGRESS。以上为字段级静态追踪初步结果；尚未证明完整 Android↔Python Peer×Path 协同闭环，也未授权协议或运行时代码修改。
