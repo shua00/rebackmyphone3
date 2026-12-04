@@ -359,24 +359,24 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 
 ### Maintenance 队列饱和与最终状态丢失风险
 
-- \`maintenanceExecutor\` 是单线程、容量 8 的 \`LinkedBlockingQueue\`，拒绝策略为 \`AbortPolicy\`。
-- \`executeMaintenance()\` 对非合并任务在 \`RejectedExecutionException\` 时只记录“合并本次任务”日志并返回；没有持久 pending marker、重放队列或失败回调。
-- \`executeCoalescedMaintenance()\` 在提交被拒绝时将 task state 复位为 0 并返回；代码注释称“保留后续回调重试”，但实现本身没有保证重放。只有未来再次到达的系统回调/用户事件才可能重新提交。
-- 只有 \`peer-route-refresh\`、\`wifi-lan-refresh\`、\`network-refresh\` 三类任务按 taskName 合并。\`hotspot-path-refresh\`、startup/feature-toggle/部分 transfer 和 self-heal 任务仍占用独立队列槽位；热点事件在队列满时可被直接丢弃。
+- `maintenanceExecutor` 是单线程、容量 8 的 `LinkedBlockingQueue`，拒绝策略为 `AbortPolicy`。
+- `executeMaintenance()` 对非合并任务在 `RejectedExecutionException` 时只记录“合并本次任务”日志并返回；没有持久 pending marker、重放队列或失败回调。
+- `executeCoalescedMaintenance()` 在提交被拒绝时将 task state 复位为 0 并返回；代码注释称“保留后续回调重试”，但实现本身没有保证重放。只有未来再次到达的系统回调/用户事件才可能重新提交。
+- 只有 `peer-route-refresh`、`wifi-lan-refresh`、`network-refresh` 三类任务按 taskName 合并。`hotspot-path-refresh`、startup/feature-toggle/部分 transfer 和 self-heal 任务仍占用独立队列槽位；热点事件在队列满时可被直接丢弃。
 - 这属于静态确认的背压语义缺口，不代表已经在真机上复现丢事件。当前测试树未发现针对容量 8 队列饱和、事件拒绝后最终状态必达的确定性测试。
 - 后续协调器必须保证“事件可以合并，但最终状态不可丢”：队列饱和时保留一个有界、可观察的 dirty/pending revision；工作线程恢复后必须重新读取完整快照并完成 reconciliation，而不是依赖下一次系统广播碰巧到来。
 
 ### 延迟重试调度器与旧任务残留
 
-- \`lanChatScheduler\` 由 \`Executors.newSingleThreadScheduledExecutor()\` 创建，使用单线程 ScheduledThreadPoolExecutor 默认延迟队列；该队列没有显式容量上限。
-- \`scheduleLanChatTask()\` 只返回 boolean，不保存 \`ScheduledFuture\`；调用方不能按 taskName/path fingerprint 取消或替换已排队任务。Service Destroy 时统一 \`shutdownNow()\`，但运行期间缺少任务级生命周期管理。
+- `lanChatScheduler` 由 `Executors.newSingleThreadScheduledExecutor()` 创建，使用单线程 ScheduledThreadPoolExecutor 默认延迟队列；该队列没有显式容量上限。
+- `scheduleLanChatTask()` 只返回 boolean，不保存 `ScheduledFuture`；调用方不能按 taskName/path fingerprint 取消或替换已排队任务。Service Destroy 时统一 `shutdownNow()`，但运行期间缺少任务级生命周期管理。
 - Secondary Listener Retry 按 fingerprint 累加尝试次数并检查 Service Destroy、PathVersion、当前计划和 Runtime 实例是否为空；这些检查能阻止大多数旧代际任务产生副作用，但同一 Path Generation 下没有显式 retry operation token，也没有唯一待执行任务句柄。重复失败/路径抖动时可能留下多个延迟任务；旧任务在同一代际仍有效时可能提前触发后续启动，属于静态竞态/资源积压风险，尚无确定性复现测试。
-- 必须区分：Primary Listener 已有唯一可替换 retry Runnable 的治理成果；不能把该保证泛化到 Secondary Listener 或通用 \`lanChatScheduler\` 的所有任务。
+- 必须区分：Primary Listener 已有唯一可替换 retry Runnable 的治理成果；不能把该保证泛化到 Secondary Listener 或通用 `lanChatScheduler` 的所有任务。
 - 后续需要按资源类别定义 replace/cancel/retain 语义，延迟任务携带 Service Epoch、Path Generation、operation token；旧任务只能完成自身清理，不得触发新一轮资源创建或覆盖新退避预算。
 
 ### Peer Route TTL 与惰性回收
 
-- \`LanChatPathRegistry\` 的 Route 默认租约为 120 秒，但 \`getFreshPeerRouteBindings()\`、\`getFreshPeerRouteBinding()\`、\`findCurrentPeerRouteBinding()\` 在查询时才检查并删除过期条目。
+- `LanChatPathRegistry` 的 Route 默认租约为 120 秒，但 `getFreshPeerRouteBindings()`、`getFreshPeerRouteBinding()`、`findCurrentPeerRouteBinding()` 在查询时才检查并删除过期条目。
 - 未发现按 TTL 主动扫描/清理 Route Map 的调度任务。若某 Peer 的 Route 到期后长期不再查询，且对应 Path/Listener 长期保持活动，条目可能一直保留到该 Path 被撤销或后续查询触发清理。
 - Listener 替换/移除和 Path retirement 会按 path 清理 Route，因此这不是已确认的跨 Service 永久泄漏；问题是活跃 Path 下长期不再访问的过期 Peer Route 缺少主动回收与明确数量上界。
 - 现有测试覆盖查询时过期/Listener 不可用的清理行为；未发现长期不查询、Peer 数量增长和 Path 长期存活组合下的内存/清理压力测试。
@@ -384,9 +384,9 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 
 ### Path Generation tombstone 硬上限
 
-- \`LanPathGenerationRegistry\` 每 Service Epoch 最多保留 1024 个不同 \`LanPathIdentity\`；tombstone 不淘汰是为避免旧 Generation 复活。超过上限后新 Identity 明确 fail-closed，且当前 Service Epoch 内不会自行恢复容量。
-- \`LanPathIdentity\` 以 Android Network + interfaceName 或 local-interface interfaceName 作为身份，不以 DHCP 地址变化直接创建新 Identity；因此风险来自一个 Service Epoch 内出现大量不同 Network/interface 身份或 OEM 接口身份抖动，而不是普通同接口换 IP。
-- 现有 \`LanPathGenerationRegistryTest\` 证明 1024 边界和 overflow fail-closed；未发现高 churn 长期运行、接近上限时路径替换/恢复和可观测告警的 soak 测试。
+- `LanPathGenerationRegistry` 每 Service Epoch 最多保留 1024 个不同 `LanPathIdentity`；tombstone 不淘汰是为避免旧 Generation 复活。超过上限后新 Identity 明确 fail-closed，且当前 Service Epoch 内不会自行恢复容量。
+- `LanPathIdentity` 以 Android Network + interfaceName 或 local-interface interfaceName 作为身份，不以 DHCP 地址变化直接创建新 Identity；因此风险来自一个 Service Epoch 内出现大量不同 Network/interface 身份或 OEM 接口身份抖动，而不是普通同接口换 IP。
+- 现有 `LanPathGenerationRegistryTest` 证明 1024 边界和 overflow fail-closed；未发现高 churn 长期运行、接近上限时路径替换/恢复和可观测告警的 soak 测试。
 - 该上限是有意的安全资源边界，不应简单删除或淘汰 tombstone。需要基于真实网络 churn 测量、身份稳定性和接近上限的诊断信号决定是否调整上限或 Service Epoch 生命周期。
 
 ### 本轮风险分级与测试缺口
