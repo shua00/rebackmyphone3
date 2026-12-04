@@ -964,3 +964,35 @@ Reconciler 维护两个明确集合：
 5. 资源预算必须分开记录 Android Service 常驻资源、每 PathVersion 资源、故障 retry 资源、Python 进程级 Listener、Transfer opt-in 资源、Outbox 协议 Worker、ARP 扫描与 Beacon 业务成本。
 
 状态：阶段0仍 IN_PROGRESS。本节不授权阶段1，不授权运行时代码修改、AP wildcard接入或生产同步。
+
+### 阶段 0 审计补充 0.16：Python Dispatcher 与 Pairing Transport 关闭语义（2026-12-04）
+
+#### Python BoundedPacketDispatcher
+
+- lan_p2p_core.py 的 BoundedPacketDispatcher 是惰性启动：第一次 submit 时才创建 ACK、Peer、Message 三条 daemon worker；三条队列均有界，容量默认分别为 64、64、128。
+- 类提供 close(timeout_seconds=1.0)：设置 closed Event 并逐个 join worker；worker 在 closed 且队列排空后退出。
+- chat.py、rescue2.py、server2.py 各自创建模块级 Dispatcher，但本轮在三个入口文件与共享类中均未找到 _V2_PACKET_DISPATCHER.close() 调用点。
+- 因此当前可确认的是“有关闭 API，但进程入口没有显式调用”；不能据此断言进程退出后仍有存活线程，因为这些 worker 是 daemon，进程退出会结束它们。准确风险是正常停服/模块化重启时缺少可验证的队列 drain 与 worker join 生命周期。
+- 队列容量有界，饱和时 submit 返回 False，由协议发送方重试；这是有界拒绝，不应为了网络控制面而改为无界队列。
+
+#### Python 各入口的启动/停止边界补充
+
+- chat.py 独立模式将 udp_listener 放入 daemon Thread，HTTPServer 在主线程 serve_forever；KeyboardInterrupt 路径只打印退出信息，没有显式 server.shutdown/server_close，也没有停止并 join UDP Listener 或关闭 Dispatcher。
+- rescue2.py 将日志接收与 UDP Listener 分别放入 daemon Thread，然后主线程进入交互式 main；KeyboardInterrupt 调用 sys.exit，未发现显式停止/Join 这些网络 worker 或 Dispatcher 的统一关闭路径。
+- server2.py 的完整进程托管仍需结合 start_server()、部署 service unit 和信号处理进一步核实；当前只确认 UDP Listener 自身是无限重试循环。
+- 以上属于进程级停止语义缺口，不等同于 Android Path Owner 问题。后续 Python Supervisor 应先提供 stop Event、当前 Socket close 唤醒 recv、Dispatcher drain/join、HTTP server shutdown/close（适用时）及 worker join，再考虑统一抽象。
+
+#### Android Pairing Control Transport 关闭语义补充
+
+- LanTransferPairingControlTransport.Server 使用独立 ServerSocket、Accept Thread、最多 2 个工作线程及容量 8 的有界队列；close() 设置 closed、关闭 ServerSocket 与活动 Socket、shutdownNow worker pool，并 join Accept Thread 最多 1.5 秒。
+- 与 LanTransferTcpListener 不同，Pairing Server.close() 没有 awaitTermination worker pool；活动 Socket 被关闭后，工作线程应退出，但本轮没有证明 close 返回时所有 worker 已终止。
+- 上层 PairingControlHost 会关闭 transport 并撤销 Owner；其资源逻辑所有权仍然正确。这里是关闭完成语义/可观测性差异，不应误判为 Owner 失效或已发生泄漏。
+- 需要在故障注入中分别断言“Socket 已关闭”“Accept Thread 已退出”“Worker Pool 已终止”，不可只用 close() 返回作为全部资源已排空的证据。
+
+#### 复用与实施边界
+
+- Python 直接复用 BoundedPacketDispatcher 的三车道有界队列，不重写消息分发器；只补进程 Supervisor 的生命周期调用契约。
+- Android 继续复用 PairingControlHost/Transport 的独立资源边界；若未来需要可观测 drain，应在 transport 本身暴露终止状态/等待接口，不由网络 Coordinator 越权管理其内部线程。
+- 阶段 0 必须先确定 server2.py 的 systemd/进程管理器停止契约，以及各 Python 模块是否需要支持进程内 stop/restart；不能把 daemon 线程当作正常的可重启生命周期。
+
+状态：阶段0仍 IN_PROGRESS；尚未进入运行时代码修改。
