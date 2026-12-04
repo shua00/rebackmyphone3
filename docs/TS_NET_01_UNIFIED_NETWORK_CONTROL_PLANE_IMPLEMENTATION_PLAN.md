@@ -865,3 +865,38 @@ Reconciler 维护两个明确集合：
 - 将源码事实、静态风险、待验证推断、未知项分栏，形成阶段0正式报告与独立审查清单。
 
 状态：阶段0仍 IN_PROGRESS。本节不授权阶段1，也不授权运行时代码修改。
+
+
+### 阶段 0 审计补充 0.14：Secondary Retry 调度器队列与任务身份（2026-12-04）
+
+#### 已确认的源码事实
+
+- Android 只有一个 Service 级单线程 ScheduledExecutorService：lanChatScheduler，线程名 LanChat-Scheduler。
+- 调度入口 scheduleLanChatTask() 每次直接调用 schedule()，没有保存返回的 ScheduledFuture，也没有按 taskName/path identity 建立 pending-task registry。
+- Secondary Listener 在 receive loop finally 中，如果路径仍 current 且 Instance 仍为当前实例，会调用 scheduleSecondaryLanChatListenerRetry()。
+- scheduleSecondaryLanChatListenerRetry() 以 fingerprint 维护 failure attempt，并按 5s × 3^n、最大 300s 计算延迟；调度 Runnable 捕获 PathVersion，执行时检查 Service Destroy、PathVersion、计划仍包含路径、且当前没有 Instance。
+- 新 Listener 由网络事件提前启动时，没有显式取消同一路径此前排入 scheduler 的旧 retry。旧任务执行时通常因当前 Instance 存在而 no-op；但如果新 Listener 在旧任务到期前又失败并移除 Instance，旧任务可能在新失败的退避窗口之前启动 Listener。
+- Primary Listener 的 retry 与 Secondary 不同：Primary 使用 Handler + pendingLanChatListenerRetry 单一 Runnable 身份，具备取消、替换和对象身份校验；不能把 Primary 的保护视为 Secondary 已具备同等语义。
+- lanChatScheduler 的 Executors.newSingleThreadScheduledExecutor 底层使用无界延迟任务队列；当前没有可见的队列容量上限、按路径去重或任务合并机制。
+
+#### 风险定性
+
+这是已确认的静态调度设计缺口，不是已复现故障。PathVersion 校验能阻止旧路径代际任务污染新代际，但不能阻止同一 PathVersion 内旧 retry 任务提前触发新一轮尝试。该问题与此前 Primary retry 竞态修复不同，也与 Service Destroy 后 scheduler.shutdownNow() 的总体清理不同。
+
+影响边界：主要是 Secondary Listener 故障恢复节奏与调度队列积压；当前没有证据表明它会撤销其他路径 Owner 或直接破坏 Chat/Transfer 协议状态。
+
+#### 必需的确定性故障注入
+
+1. 同一 PathVersion 的 Secondary Listener 第一次失败，排入长延迟 retry R1。
+2. 网络事件在 R1 到期前启动 Listener B。
+3. Listener B 在 R1 到期前再次失败，排入更长延迟 retry R2。
+4. 推进虚拟时钟至 R1 到期、R2 尚未到期，断言不得启动第三个 Listener。
+5. 同一 Identity 退役并重新加入（新 PathGeneration）时，旧任务必须无副作用。
+6. Service Destroy 与任务已出队/正在执行交错，断言不创建新线程/Socket。
+7. 大量路径 churn 下测量 scheduler 队列最大深度、任务数、线程数和唤醒次数；验证每个 Path Identity/Generation 最多只有一个有效 retry。
+
+#### 架构要求
+
+统一 Reconciler 不应复制现有“每次失败就 schedule 一条 Runnable”的方式。应由每个资源 Owner 保存一个可替换/可取消的 retry operation token 或 deadline；新 Listener 成功接管、路径 Generation 变化、资源关闭时撤销旧 token。调度器只负责唤醒到期操作，不能拥有资源状态。普通单路径无故障快路径不得创建 retry task。
+
+状态：阶段0仍 IN_PROGRESS；需要把 Secondary Retry 与 Primary Retry 的语义差异纳入最终 Writer/Owner/Timer 清单和资源预算。
