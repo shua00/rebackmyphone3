@@ -1431,3 +1431,53 @@ Reconciler 维护两个明确集合：
 确定性验证必须覆盖：Android 启动与 self-heal 并发注册、两类 NetworkCallback 同时到达、STA+AP 快速切换、Secondary Listener A retry 排队后同 PathVersion 再失败、Transfer enabled/disabled 的 PathSet 枚举计数；Python 三个入口分别执行正常退出/SIGTERM/UDP Socket close/队列积压时 close 与 join；记录线程数、Socket FD、接口枚举次数、SQLite 查询次数和稳态 CPU。
 
 状态：本轮完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 的首轮静态调用链；上述竞态和资源成本均未动态验证。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.25：现有测试覆盖映射与阶段0测试缺口（2026-12-04）
+
+本节只盘点生产分支现有测试，不运行、不修改测试。重点区分“纯模型/组件测试”“源码结构断言”“真实并发/进程故障注入”；测试名称或源码字符串断言不能替代动态竞态验证。
+
+#### 一、已有可复用测试
+
+| 测试 | 已覆盖 | 不能据此宣称已覆盖 |
+|---|---|---|
+| LanPathLifecycleTest.java | 快照-only 更新保留 Path Generation、Snapshot revision 前进；路径移除/重现代数递增；空计划、独立路径、重复 identity、无效计划 | Android ConnectivityManager 回调注册、PathSet 实际采集一致性、Gate 并发发布 |
+| LanPathResourceOwnerTest.java | 同一 PathVersion 下 TCP/Discovery Owner 独立撤销；Lifecycle 退休令 Owner 失效 | 真实 TCP/Discovery worker close 与 join 时限、Service Destroy 同时撤销竞态 |
+| LanChatListenerRuntimeTest.java | Listener Lease/Instance 身份、角色隔离、STA/AP 独立路径、旧 worker finally 不得删除替代者、Owner revoke 后拒绝晚到 attach、Service Destroy 与 handoff 竞争 | ScheduledExecutor 旧 retry deadline 提前触发、真实 NetworkCallback 注册/注销竞态 |
+| LanChatListenerRetryBackoffTest.java | Primary backoff 数学序列、上限、Listener ready 后重置 | Primary Handler Runnable 取消/替换时序；Secondary retry Future 去重/取消；同 PathVersion 多次失败的 deadline 竞态 |
+| TrackingServiceLifecycleTest.java | Service destroy 关闭 ingress、停止/中断 Primary/Secondary worker、拒绝晚到认证包、Drain 已接受消息/Fragment 后再关 Store、Service recreation 使用新 instance identity | ConnectivityManager callback 并发注册/注销；Transfer 内部所有 worker 最坏 join；Python 进程退出 |
+| tests/test_lan_p2p_core.py 的 BoundedPacketDispatcher 测试 | 真实启动三车道 worker；ACK lane 不被 Peer/Message 阻塞；有界队列溢出拒绝；测试 finally 中调用 dispatcher.close() | chat.py/rescue2.py/server2.py 是否在自身 shutdown 路径调用 close；SIGTERM/KeyboardInterrupt 退出 |
+| tests/test_lan_p2p_core.py 的 Python listener 测试 | 通过源码结构断言三个 UDP listener 有 while loop、bind、finally close、异常后重绑；恢复 worker 由单例标志启动 | 真实 Socket close/rebind、线程退出、端口释放和进程重启 |
+| tests/test_lan_p2p_core.py 的 NetworkCallback 测试 | 检查默认与 Wi-Fi callback 成对注册、失败回滚、self-heal 入口、onDestroy 注销条件 | 测试名虽为 atomic/idempotent，但实现是源码文本断言；未启动两个并发注册调用，也未验证 callback 注册/注销线性化 |
+| tests/test_lan_p2p_core.py 的 recovery worker 测试 | 检查三服务使用 1 秒 Event wait、due-peer 查询、单例启动和异常监督 | 真实空闲 CPU/SQLite 查询成本；并发 stop 时 worker 是否退出 |
+
+#### 二、现有测试覆盖边界
+
+1. 目前 Android 组件测试较强：Path Lifecycle、Resource Owner、Listener Runtime、Gate 和 Service Destroy 的状态/身份不变量有较多纯 JVM 测试；可复用作阶段1后续回归底座。
+2. NetworkCallback 测试集中在 tests/test_lan_p2p_core.py 的源码结构断言，没有 ConnectivityManager fake、barrier-controlled concurrent registration 或 registration lifecycle harness。测试方法名中的“atomic”不能理解为并发原子性已被实测证明。
+3. Secondary retry 的现有 LanChatListenerRetryBackoffTest 只验证退避数值；未覆盖 scheduleLanChatTask 的 ScheduledFuture 取消、按 fingerprint 去重或旧 deadline 不得提前触发。LanChatListenerRuntimeTest 的旧 Instance finally/handoff 测试不能替代 Scheduler 时序测试。
+4. Python Dispatcher 有真实并发与队列容量测试，且测试本身会 close()；服务代码调用点未发现 close()，故还缺服务级 shutdown 生命周期测试。
+5. Python UDP listener 目前的异常释放/重绑测试主要检查源码文本，不是 subprocess/socket integration；未覆盖 SIGTERM、KeyboardInterrupt、队列积压期间 shutdown、端口立即重启占用。
+6. 当前测试未测量每次 Wi-Fi callback 触发的 currentLanTransferPathSet() / enumerateLocalInterfaceCandidates() 次数，也没有普通单路径与 STA+AP 的系统调用、CPU、线程、FD 基线。
+7. 三节点 simulator 可用于协议/消息拓扑验证，但不能替代 Android ConnectivityManager/OEM callback、Linux wildcard socket 实际接口选择、真机功耗与系统级线程退出测试。
+
+#### 三、建议复用与缺失测试清单（阶段0仅定义，不实现）
+
+**优先复用：**
+- LanPathLifecycleTest + LanPathResourceOwnerTest：路径代际、独立 Owner、局部撤销。
+- LanChatListenerRuntimeTest + TrackingServiceLifecycleTest：旧 Listener/Worker 与 Service Destroy 的身份和资源竞态。
+- tests/test_lan_p2p_core.py 的 Dispatcher 测试：ACK 优先级、有界队列和 close 行为。
+- 现有 Python listener 源码契约测试：异常后 close/rebind 的静态回归。
+
+**阶段0后必须补充的测试设计：**
+1. NetworkCallbackRegistrationRaceTest：用 barrier 并发触发 startup/selfHeal 注册；验证最多一对有效 callback、失败回滚不丢引用、onDestroy 与 register 交错后零存活 callback。
+2. SecondaryRetryDeadlineRaceTest：同一 PathVersion 的 Listener A 失败排入 retry；B 成功运行；B 再失败建立新 deadline；推进虚拟时钟到旧 deadline，必须不得提前启动 C；PathVersion 退休后所有旧 retry 必须 no-op。
+3. PathSnapshotReadBudgetTest：分别统计普通单 Wi-Fi（Transfer off/on）、STA+AP、双 Wi-Fi 下每个事件的 getAllNetworks、getLinkProperties、NetworkInterface enumeration 次数；验证是否存在可合并的重复快照读取。
+4. PythonDispatcherShutdownIntegrationTest：分别启动 chat.py/rescue2.py/server2.py，注入消息队列积压与正在执行的 handler，发送 SIGTERM/KeyboardInterrupt，验证 socket FD、3 个 dispatcher workers、recovery worker 全退出并能立即重启绑定端口。
+5. PythonDualNicSocketRouteTest：双网卡接收并响应 HELLO/ACK，抓取真实出站接口与 source address；验证 wildcard socket 不会把 ingress 接口误当作 egress path binding。
+6. ResourceBudgetBaselineTest：同设备/同拓扑/同运行时长采集线程、FD、CPU、wakeups、接口枚举次数、UDP/HTTP 包数、SQLite due-peer 查询和日志增长；普通单路径与 STA+AP 分开比较。
+
+这些新增测试必须在阶段0退出、阶段1契约冻结并获得实现授权后再创建；当前不修改任何测试文件。
+
+状态：已有组件与静态结构测试可复用；NetworkCallback 并发、Secondary Scheduler 时序、Python 服务级关闭和重复 PathSet 资源测量尚无充分测试。阶段0仍 IN_PROGRESS。
