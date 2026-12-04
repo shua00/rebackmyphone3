@@ -1619,7 +1619,7 @@ Reconciler 维护两个明确集合：
 - rescue2.py 在 daemon thread 运行 ThreadingHTTPServer.serve_forever；退出菜单/KeyboardInterrupt 未显式 shutdown/server_close。
 - server2.py 启动 health_server、UDP listener、offline_detector、cmd_cleaner daemon threads；主线程 TCP accept loop 使用 ThreadPoolExecutor(max_workers=15) 和 BoundedSemaphore(50)。KeyboardInterrupt 只退出 accept loop，没有显式关闭 TCP Server Socket、executor、8081 health Socket 或后台 daemon workers。
 - 三服务的 UDP listener 在异常路径 finally close 当前 Socket，但没有 stop Event/join；Recovery Worker 是无限 daemon loop；BoundedPacketDispatcher.close() 存在但服务入口没有调用。close() 对每个 lane worker 默认 join 1 秒，worker 会 drain 队列，阻塞 handler 可能超时后仍存活。
-- server2 offline_detector 每 300 秒、cmd_cleaner 每 3600 秒是业务维护定时器，不是网卡扫描。仓库未找到 server2 systemd unit，真实 KillSignal/TimeoutStopSec/ExecStop 未知。
+- server2 offline_detector 每 300 秒、cmd_cleaner 每 3600 秒是业务维护定时器，不是网卡扫描。仓库未找到 server2 systemd unit；此前设备状态/Journal 记录确认 Armbian devicefinder.service 作为独立 root 进程运行 /usr/bin/python3 -u /root/server2.py，且一次 systemd stop/deactivate/stop/start 序列成功。该记录证明进程级重启成功，不证明应用层 graceful drain；unit 文件内容及 KillSignal/TimeoutStopSec/ExecStop/Restart 指令仍未取得。
 
 **风险定性**
 - 没有证据证明生产进程退出后发生线程泄漏、FD 泄漏、SQLite 损坏或消息丢失；进程整体终止时 OS 会回收进程资源。
@@ -1686,6 +1686,7 @@ Reconciler 维护两个明确集合：
 - server2.py：主 HTTP 服务由主线程 TCP accept loop 提供，ThreadPoolExecutor(max_workers=15) 处理请求，BoundedSemaphore(50) 限制排队/并发；KeyboardInterrupt 只 break accept loop，没有显式关闭主 TCP Socket 或 executor.shutdown()/await termination。
 - server2 health_server() 自建 8081 Socket 并无限 accept；没有 stop Event、close handle 或 join。offline_detector 每 300 秒、cmd_cleaner 每 3600 秒唤醒，是业务维护任务，不是网卡扫描；同样没有停止信号。
 - 仓库中未找到 server2 对应 systemd unit；实际部署的 KillSignal、TimeoutStopSec、ExecStop 与 Restart 策略未知。不能由源码推断 systemd stop 是否等待应用层 drain。
+- 补充部署运行时证据（来自此前设备状态/Journal 记录）：Armbian 上的 devicefinder.service 位于 /etc/systemd/system/devicefinder.service，已 loaded/enabled，作为独立进程运行 /usr/bin/python3 -u /root/server2.py（root）；此前观察到 systemd 的 Stopping → Deactivated successfully → Stopped → Started 序列并成功重启。该证据确认服务由 systemd 独立进程管理，进程级 stop/start 曾成功；但没有取得 unit 文件内容，KillSignal、TimeoutStopSec、ExecStop、Restart 等显式指令仍未知，也不能据此证明应用层 Dispatcher/HTTP worker graceful drain。
 
 #### 三、服务级关闭风险与未知项
 
