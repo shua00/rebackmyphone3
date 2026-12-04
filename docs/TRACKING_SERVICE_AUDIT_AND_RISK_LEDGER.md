@@ -1,0 +1,277 @@
+# TrackingService 单文件审计与风险台账
+
+> 建立日期：2026-12-01  
+> 审计范围：仅 `app/src/main/java/com/example/devicefinder/TrackingService.java`  
+> 基线分支：`feature/lan-p2p-v2-only`  
+> 当前复核基线 HEAD：`684d65c66b02847b0368051bcda628becfb89419`（生产分支）  
+> 当前 TrackingService Blob：`8be30a62c67033284ff141fd04ce508866f11101`  
+> 文件规模：11,161 行（按换行分割计数）  
+> 状态说明：本表将前序静态审计结论作为待复核线索登记；由于部分结论来自先前分段读取，实施前必须在上述准确快照上重新定位代码、调用链和相关测试。此台账不是对当前运行时行为的完整证明。
+
+---
+
+## 1. 证据与状态约定
+
+### 1.1 证据等级
+
+- **E0 线索**：搜索命中、命名推断、旧日志或未经复核的讨论。
+- **E1 静态定位**：在固定文件 SHA 上找到代码位置，但调用关系/触发条件未完整确认。
+- **E2 调用链确认**：已检查入口、调用链、状态条件和相关退出路径。
+- **E3 自动化复现**：有针对性测试或故障注入稳定复现。
+- **E4 设备/真实环境验证**：在注明的 Android 版本、设备、网络和构建中复现或验证。
+
+证据等级不自动代表严重程度。风险等级与证据等级分别记录。
+
+### 1.2 状态
+
+`NEEDS_REVALIDATION` 表示从前序审计继承、需要当前 HEAD 重新定位；`CONFIRMED` 表示已完成当前快照上的证据闭环；`APPROVED` 表示修复方案获批准；`IMPLEMENTED` 表示代码已提交；`VERIFIED` 表示指定验证层通过。
+
+## 2. 风险台账
+
+| ID | 风险主题 | 初始风险 | 当前证据 | 状态 | 建议处理顺序 |
+|---|---|---|---|---|---|
+| TS-LC-01 | NetworkCallback/Receiver/LocationListener 注册与 Service 销毁竞态 | 高 | E2：当前生产 HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。NetworkCallback 成对注册和 batteryMonitor 注册均缺少注册完成后的销毁复查；startLocationUpdates 多 Provider 注册与 onDestroy removeUpdates(this) 可交错。热点 Receiver 已有注册后复查/注销保护，说明此类竞态可被显式闭合。 | CONFIRMED（静态竞态；E3/E4 复现待做） | T1 |
+| TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E2：`requestSingleLocationAndReport()` 创建局部 singleListener 与独立 timeoutHandler，最长 60 秒超时任务未保存在 Service 字段；onDestroy 仅 `removeUpdates(this)`，不会移除该 listener 或该 timeoutHandler 的 callback。迟到回调可调用 sendReport；其 worker 入口的 `serviceDestroyed` guard 会阻止销毁后实际执行报告网络工作，但提交/拒绝日志路径仍可能被触发。 | CONFIRMED（静态清理缺口；运行时影响待验证） | T1 |
+| TS-DB-01 | Store 关闭等待是否遗漏 reportExecutor 数据库写入 | 低（仅保留动态边界核验） | E2：检查 sendReport()/flushPendingReports() 及 TrackingService 内 Store 直接引用，未发现 reportExecutor 报告路径访问 LanChatStore | NO CONFIRMED DEFECT (static audit)；DB-LC-01 监听线程退出/Store 关闭边界仍待动态验证 | T1/T3 |
+| TS-DB-02 | Service 销毁与延迟任务重新入队/执行器关闭竞态 | 低（动态边界待验证） | E2：核对销毁顺序、Scheduler/执行器关闭、各类任务拒绝处理及 Fragment ACK 提交拒绝后的状态清理 | NO CONFIRMED DEFECT (static audit)；Handler postDelayed 检查与提交之间窗口待动态验证 | T1 |
+| TS-DB-03 | Store 引用发布/清空、旧新 Service helper 交叠及 Listener 退出边界 | 中（边界待验证） | E2：lanChatStore 为 volatile；LAN DB 执行器/Scheduler drain 后清空引用并 close；reportExecutor 无直接 Store 引用 | NO CONFIRMED DEFECT (static audit)；DB-LC-01 listener thread join 超时后是否仍处于同步 DB 操作待动态验证 | T1 |
+| TS-DB-04 | Outbox/ACK/Inbox/Fragment SQLite 事务原子性与崩溃恢复 | 中（故障注入未做） | E2：检查 enqueue/recipient snapshot、ACK、Inbox persist-before-ACK、fragment assemble/commit/ACK 事务及幂等路径 | NO CONFIRMED DEFECT (static audit)；断电、强杀进程、磁盘写失败未验证 | T1/T3 |
+| TS-DB-05 | Android/Python Outbox、接收去重表与 Peer 历史长期增长 | 高 | E2：生产 Android Outbox 有待发送硬上限/7d TTL、终态仅手动清理；生产 Python Outbox 无行数/正文上限、无 TTL/清理；两端接收去重表无清理；Peer 历史行参与收件人快照。Python 候选已在隔离分支验证但未同步生产 | CONFIRMED (static audit)；生产跨端长期存储增长风险仍存在 | T3 |
+| TS-DB-06 | Android LanChatStore 长期运行/存储压力验证 | 中 | E3：隔离分支 Run 46833148923 completed/success，8/8 Jobs；Android Robolectric 覆盖 Outbox 600、Inbox 800、Peer 300、Fragment 32 上限/TTL；不覆盖 Python DB | VERIFIED (isolated automated CI, Android only)；生产同步、真机与 Python 压力验证未执行 | T3 |
+| TS-DB-07 | Python Outbox 容量与 TTL 边界 | 中 | E3：测试仓库隔离候选 Run 46855931048 completed/success，8/8 Jobs；Python 619 tests（1 skipped），覆盖 200 条/8 MiB/7d TTL、旧库迁移、并发容量、过期 ACK/分片 ACK 阻断；Android unit tests、Debug/Release APK 成功 | VERIFIED (isolated automated CI; independent review pending) | 完成 Draft PR #2 独立审查；生产同步需另行授权。Inbox/Peer/终态历史仅保留风险登记，不纳入 DB-07 |
+| TS-RES-01 | WifiLock 延迟释放任务可能释放后续任务持有的锁；Service Destroy 可能提前释放仍被报告 worker 使用的锁 | 高 | E3：旧基线 W1/W3/W9 真实 HTTP 报告 worker回归失败；W2 生命周期测试失败；W4 真实 executor queue 测试失败；候选 W1–W9 与最终完整 CI Run `46817694652` 全通过 | VERIFIED（自动化）；真机/资源验证待做 | T1 |
+| TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 通过，8/8 Jobs 成功 | VERIFIED（自动化：隔离 + 生产 CI）；真机/OEM/资源验证待做 | T1 |
+| TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 隔离修正已验证；生产测试文件仍待单独授权同步 |
+| TS-LISTENER-01 | Listener 已运行分支形成无实际健康检查的 8 秒自重排任务 | 中 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；`triggerRescueListener()` 的 alreadyListening 分支安排 8 秒任务，任务清除 scheduled 标志后再次调用同一方法；Listener 仍运行时再次安排，直到 Listener 停止或 Service 销毁。该分支不检查 Thread/socket 健康，也不执行恢复操作。调用入口包括网络变化、报告失败、6 小时心跳和启动等 | CONFIRMED（静态周期唤醒链；E3 资源/行为验证待做） | T1/T2 |
+| TS-NET-01 | 无有效 LAN path 时 Primary ingress Lease 发布失败并触发 UDP 重启循环 | P0 / 严重 | E3：现场日志 2026-12-03 19:05:29–19:05:54 连续6轮，每轮先获取 MulticastLock，随后 `Primary ingress Lease became stale after publication`，5秒后再次启动；E2：生产 HEAD `74cce04635644a6e783254684bf1a93cfd835304` / TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`，sentinel 非空但未注册 Lease，后续仍执行 capture，形成确定失败链 | CONFIRMED（运行时症状 + 当前HEAD静态调用链）；修复与回归待完成 | T2 / P0 |
+| TS-NET-02 | Secondary 路径 Peer 已验证，但空目标消息首轮准入/主 Listener 故障降级仍依赖 Primary | 高 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；Secondary 只发送 peer.hello；Peer route admission 不加入已有 Outbox target；空目标消息首轮 chat.message/fragment 只广播 primary address；发送入口要求 rescueSocketRef + 当前 primary path 已绑定。固定目标的次路径 RouteBinding 可选用，但主 Listener bind 失败时不提升 Secondary | CONFIRMED（静态跨路径首发/降级缺口；E3 模拟器复现待做） | T1/T2 |
+| TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
+| TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
+| TS-DATA-01 | 历史记录按换行裁剪可能破坏多行长消息边界 | 中 | E1 | NEEDS_REVALIDATION | T3 |
+| TS-DATA-02 | 上传日志快照与并发写入/保留清理 | 高 | E2：生产路径旧File引用存在误删风险；E3：隔离候选Run 47026439909，8/8 Jobs通过，覆盖不可变快照、活动日志隔离、上传租约互斥、HTTP 200成功清理、HTTP 503失败保留、上传期间7天保留清理保护 | 生产缺陷仍CONFIRMED；隔离候选VERIFIED（独立审查/真机/OEM/真实网络断连待完成） | T3 |
+| TS-DATA-03 | SharedPreferences 读改写并发可能覆盖消息历史 | 中 | E1 | NEEDS_REVALIDATION | T3 |
+| TS-EXEC-01 | maintenanceExecutor 中慢速配对任务可能阻塞路径维护 | 中 | E1；需测量任务时长、队列和拒绝策略 | NEEDS_REVALIDATION | T3 |
+| TS-EXEC-02 | reportExecutor 线程数/裸线程/HTTP 超时和并发边界需量化 | 中 | E1；线程池总数不能直接等同运行时线程数 | NEEDS_REVALIDATION | T3 |
+| TS-EXEC-03 | recentExecutions 的 200 上限可能只清理过期项而无硬容量上限 | 低/中 | E1 | NEEDS_REVALIDATION | T3 |
+| TS-SEC-01 | 客户端静态密钥/默认 HTTP 与远程服务兼容迁移风险 | 高 | E1；服务端实现不在本次单文件审计范围 | NEEDS_REVALIDATION | T4 |
+| TS-SEC-02 | UDP 控制命令缺少足够的重放防护/去重可能不一致 | 高 | E1；须按每条命令检查认证、nonce、时间窗和幂等语义 | NEEDS_REVALIDATION | T4 |
+| TS-SEC-03 | URL 校验可能过宽，目标主机/协议约束不足 | 中 | E1 | NEEDS_REVALIDATION | T4 |
+| TS-LOC-01 | coarse 精度模式下部分单次定位路径可能仍尝试更高精度 Provider | 中 | E1；不能据此推断必然获得 GPS 数据 | NEEDS_REVALIDATION | T1/T4 |
+| TS-REPORT-01 | reportInFlight 并发门禁可能使覆盖 URL 的报告被跳过且无补偿调度 | 中 | E1 | NEEDS_REVALIDATION | T3 |
+| TS-REPORT-02 | 单次报告 fallback 路径与批量路径的响应命令处理可能不一致 | 中 | E1 | NEEDS_REVALIDATION | T3 |
+| TS-UI-01 | 浮动历史窗口、告警声音恢复和延迟 Handler 任务未统一纳入销毁清理 | 中 | E1 | NEEDS_REVALIDATION | T1 |
+
+## 3. 审计边界与明确不作出的结论
+
+1. 本专题首轮审计只覆盖 TrackingService 单文件；Manifest、其他 Java 类、Server2/Rescue2、数据库 Schema、系统 OEM 行为和真实网络均不在其直接证明范围内。
+2. 不能仅凭 12 个 Executor 字段或 18 个核心线程配置就认定运行时存在 18 个常驻线程；必须区分对象创建、线程启动、任务活跃、空闲线程存活和系统实际资源。
+3. 不预设应把所有执行器合并为少数线程池。ACK、发现、消息分片、持久化和报告任务可能需要隔离；应依据队列阻塞、拒绝、延迟和资源数据判断。
+4. 不能把网络无 VALIDATED/无互联网判定为 LAN 不可用。
+5. 不能把主 Listener 失败直接等同所有 AP/STA 路径失败；也不能在没有路径验证证据时宣称备用 Listener 已能独立承担全部发现和首发。
+6. APK 内固定密钥不构成可靠秘密，但直接更换密钥可能破坏服务端兼容；安全修复必须设计迁移。
+7. 静态代码存在某个分支，不等于该分支在真实设备必然发生；需要说明触发条件和测试层级。
+8. 历史审计中的方法名、行号和判断不得直接沿用到不同 SHA；每次复核重新定位。
+
+## 4. 推荐优先级与关闭条件
+
+### P0：生命周期/数据安全类
+优先复核 TS-LC-01、TS-RES-01、TS-NET-01、TS-DATA-02；数据库线已完成 TS-DB-07 Python Outbox 候选隔离验证，当前等待独立审查；DB-LC-01（Listener 退出与 Store 关闭边界）仍单独保留动态验证。Inbox/Peer/终态历史清理不由 DB-07 自动承接。
+
+### P1：LAN 路径正确性
+复核 TS-NET-02、TS-NET-03、TS-NET-04。修复必须覆盖 Wi-Fi 有/无互联网、Wi-Fi 故障、移动数据、热点/AP、STA+AP、VPN 开/关、DHCP/IP 变化和多设备场景，并明确哪些可自动化模拟、哪些必须真机验证。
+
+### P2：后台任务、数据和安全
+复核其余 TS-DATA、TS-EXEC、TS-SEC、TS-REPORT 项。安全项若确认存在可利用的未授权控制或重放风险，应提升优先级。
+
+每项关闭必须具备：
+- 当前基线上的源码定位和完整调用链；
+- 明确触发条件、影响和根因；
+- 最小修复方案与未选方案比较；
+- 针对性测试和相关旧场景回归；
+- 完整 CI 证据；
+- 需要平台行为证明时的真机证据；
+- 复杂度/资源/兼容性影响记录。
+
+## 5. 不属于本轮单文件结论的项目
+
+以下内容应另开专题或扩大审计范围，不得混入 TrackingService 单文件风险结论：Manifest exported/permission 配置、其他类中的 SQL 拼接/日志脱敏、FileLogger 轮转实现、Android OEM 热点广播行为、服务端密钥轮换能力、完整健康/运动数据架构、第三方 SDK 合规性。
+
+---
+
+## 关联文档
+
+- [治理总纲](TRACKING_SERVICE_STABILITY_GOVERNANCE.md)
+- [实施进度](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md)
+- [状态与资源所有权/生命周期契约](TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md)
+- [LAN P2P 实施总路线](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
+
+
+### TS-RES-01 专项更新（2026-12-02）
+
+- 旧生产基线上的隔离回归测试已将风险从历史静态线索提升为可复现缺陷（E3）。W1/W3 使用真实报告 worker + 本机 HTTP 阻塞端点；W9 验证 Service Destroy 与真实报告 worker 交错；W2 是受控 worker 生命周期测试；W4 使用真实 reportExecutor 队列验证 destroy 后排队任务不应执行。
+- 方案 A 已提交生产候选 `2120cefd171fde9a1e047b810c46d4a7de1d510f`，生产常规 CI Run `46810868823` 通过。该 CI 不包含专项 W1–W9 的独立证明。
+- 测试仓库隔离验证分支 `test/trackingservice-wifilock-solution-a-2120cef` 已同步候选文件，Blob SHA `64a331bb3860d9bb3133396ab9e87f6fe91f6eef` 与生产候选一致；PR #1 当前等待专项 CI 结果。
+- 状态拆分：缺陷 `CONFIRMED`；候选修复 `IMPLEMENTED`；修复验证 `OPEN / NOT VERIFIED`；真机与资源测量 `NOT RUN`。在专项回归、完整 CI 和测试质量审查通过前，不得将 TS-RES-01 标记为 `VERIFIED`。
+
+
+### TS-RES-01 自动化验证结论（2026-12-02）
+
+- 旧生产基线隔离测试保留了原始失败证据：W1/W2/W3/W4/W9 失败，W5/W6/W7/W8 通过；原始基线不是通过状态。
+- 候选方案 A 的 `TrackingService.java` Blob SHA 为 `64a331bb3860d9bb3133396ab9e87f6fe91f6eef`，生产分支与隔离验证分支逐字节一致。
+- 候选首次 Run `46812999967` 的 attempt 1 有 4 项非 WifiLock 测试失败，attempt 2 通过。调查确认 DiagnosticExecutor 测试存在全局 Probe worker slot 的异步释放竞态；ACK bitmap 测试在 Store 异步关闭窗口内查询旧 helper，存在测试时序竞态。
+- 测试仓库隔离分支仅调整测试同步：在 DiagnosticExecutorTest 前等待上一 Probe worker 释放 slot；在 ACK bitmap 生命周期测试中等待 Store drain/close 完成后重新打开同一数据库核验持久化。没有删减、跳过或放宽断言，也没有改生产 DiagnosticExecutor/LanChatStore。
+- 最终候选分支 HEAD：`65289303b84f140b039f1e53698c20e76eac4da3`；最终 CI Run `46817694652`：8/8 Jobs success，`:app:testDebugUnitTest` 与 Debug/Release APK 构建成功，Python、Windows Socket、双平台三节点模拟器、双平台 Rescue2 模型均成功。中间提交 Run `46817690330` 也成功。
+- 结论：TS-RES-01 的 W1–W9 自动化回归与最终完整 CI 已通过，状态更新为 `VERIFIED (automated)`。这不代表 Android 真机、OEM 电源管理、现场网络或资源功耗已验收；这些仍为 NOT RUN。
+- PR #1 保持 Draft/Open/未合并，仅作为隔离验证审查记录。生产候选文件 SHA 未变化，禁止把测试分支 PR 合并进生产仓库。
+
+### TS-RES-02 相邻风险登记（2026-12-02）
+
+- 当前报告 worker 会获取共享 `wakeLock`，并在 worker `finally` 中释放；Service 的 `onDestroy()` 也会检查并释放同一对象。
+- 原始生产基线和方案 A 候选均存在这一所有权重叠；不是本次 WifiLock 修复引入的回归。
+- Service destroy 若发生在报告 worker 的定位/HTTP 操作期间，`onDestroy()` 可能提前释放 WakeLock，worker 后续网络操作不再受该锁保护；worker finally 随后可能观察到锁已释放而不再执行释放。
+- 当前证据为静态调用路径确认（E2），尚无专门并发故障注入测试或真机复现。不要直接扩大 TS-RES-01 修改范围。
+- 后续独立验证建议：真实 report worker + 阻塞 HTTP endpoint；在请求进行中触发 Service destroy；断言 WakeLock 在 worker 完成前保持持有，完成后由唯一 owner 释放。另覆盖 queued report 在 destroy 后不启动/不 acquire WakeLock。
+
+
+### TS-RES-02 自动化验证结论（2026-12-02）
+
+- 旧基线测试分支 `test/trackingservice-wakelock-baseline-3cd9def`，原始基线 HEAD `09a711e229fd048b061f993f5e2eb769171acae7`，TrackingService Blob `3cd9def09d8f63c1e46cc0df13dba9814e1c67ea`。
+- 旧基线 Run `46818936707`：W10 WifiLock 版本失败（属于 TS-RES-01）；W10 WakeLock active worker 版本通过；W11 的 destroy 后 WakeLock reacquire 断言失败。旧基线中 WakeLock active worker 断言通过，说明该特定竞争未由该测试稳定复现；但交叉验证随后证明 TS-RES-01 候选下失败，需结合交叉验证解释，不能把单次旧基线通过当作不存在缺陷。
+- TS-RES-01 候选交叉验证 Run `46819761023`：W10 WakeLock active worker 锁保持断言失败；W10 WifiLock 通过；W11 不再失败。TS-RES-02 因此独立处理 active worker WakeLock owner 冲突。
+- 隔离修复分支 `test/trackingservice-wakelock-ts-res02-fix`，HEAD `5fc356ccdd54198c8878506b04f91d3dd9a95f96`。生产候选代码改动仅在测试仓库：移除 `onDestroy()` 对报告 worker WakeLock 的释放，由报告 worker `finally` 唯一释放；同批修正 DiagnosticExecutor 测试等待真实 worker thread 完全退出后再结束清理。
+- 最终 CI Run `46820903943`：`completed / success`，8/8 Jobs 成功。Android Job 执行 `gradle testDebugUnitTest assembleDebug`，`:app:testDebugUnitTest` 成功；Debug/Release APK 构建成功，Release `lintVitalRelease` 成功；APK artifact ID `15575162520`。
+- CI 日志未提供逐测试 JUnit 报告，但 Android 单元测试 Gradle task 整体成功，故该任务没有失败测试。该结论属于隔离候选自动化验证，不等同生产代码已同步。
+- 当前状态：TS-RES-02 隔离候选自动化验证通过；生产同步 = `IMPLEMENTED`（commit `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，单文件）；生产 CI Run `46822790859` attempt 2 = `completed / success`（8/8 Jobs）；真机/OEM/后台限制/资源测量 = `NOT RUN`。
+- 后续需独立审查修复差异与 finally 所有权，并在用户明确批准后才可同步生产；不得合并测试仓库 PR 作为生产同步方式。
+
+
+### TS-RES-02 候选差异审查补充（2026-12-02）
+
+- 对比隔离分支 `test/trackingservice-wakelock-tsres01-crosscheck` → `test/trackingservice-wakelock-ts-res02-fix`：ahead 3 commits、behind 0，差异仅 3 个文件。
+- TrackingService.java 仅移除 onDestroy 对报告 worker WakeLock 的 release，保留 worker acquire 和 finally release；全文件检索未发现其他 WakeLock owner。reportInFlight 是单任务门禁，当前不存在多个报告 worker 并发 acquire 同一非引用计数锁的路径。
+- DiagnosticExecutorTest 仅补充真实 worker thread join/终止断言；worker thread 引用在 started latch 放行前写入，清理先等待 Probe finally，再 join wrapper thread，修复的目标是避免测试之间的全局 worker slot 清理竞态。
+- workflow 差异只涉及隔离分支触发范围/注释，不进入生产代码。
+- 差异审查未发现额外生产行为改动；该审查属于本轮代码差异和静态调用点复核，不替代第二审查者或真机验证。
+- TS-RES-02 当前状态：隔离自动化验证、代码差异审查及生产 CI 均通过；生产单文件同步已完成；真机/OEM/资源测量仍 `NOT RUN`。
+
+
+### TS-RES-02 生产同步及 CI 跟踪（2026-12-02）
+
+- 用户已明确批准单文件同步。
+- 生产分支 `feature/lan-p2p-v2-only` 同步前 TrackingService Blob `64a331bb3860d9bb3133396ab9e87f6fe91f6eef` 与隔离 TS-RES-01 crosscheck 基线一致。
+- 同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；唯一变更文件 `app/src/main/java/com/example/devicefinder/TrackingService.java`；提交 diff 仅移除 onDestroy 的 WakeLock release 并补充注释。
+- 同步后 Blob `8be30a62c67033284ff141fd04ce508866f11101`，与隔离候选 Blob 完全一致。
+- 生产 CI Run `46822790859`（head 同步提交）attempt 1：7/7 非 Android Jobs 成功；Android `testDebugUnitTest` 475 项中 1 项失败，失败点为既有 `TrackingServiceLifecycleTest.java:850` 的 ACK bitmap/Store close 时序断言。
+- 只重跑失败 Android build Job，未改代码；attempt 2 Job `143261645166` 成功。Android `testDebugUnitTest`、Debug APK、Release APK 与 `lintVitalRelease` 均成功，APK artifact ID `15576327795`（817,745 bytes）。最终 Run attempt 2 `completed / success`，8/8 Jobs 成功。
+- Attempt 1 的失败登记为独立测试稳定性风险 TS-TEST-01；attempt 2 成功说明该测试时序不稳定迹象，不能将其当作 TS-RES-02 代码失败，也不能抹去 attempt 1 证据。
+- 当前 TS-RES-02 状态：隔离自动化验证 `VERIFIED`；生产代码 `IMPLEMENTED`；生产 CI `VERIFIED`；真机/OEM/资源验证 `NOT RUN`。TS-TEST-01 需后续在测试仓库独立处理。
+
+
+### TS-TEST-01 隔离修复验证结论（2026-12-02）
+
+- 根因：测试在 Service Destroy 后继续通过 Service 持有的旧 `LanChatStore` helper 查询 ACK bitmap；生产 `closeLanChatStoreAfterExecutors()` 会等待已接受的执行器任务排空，随后清空 Service 引用并异步关闭该 helper。测试查询与关闭线程存在竞态，不能把偶发的 helper 访问失败直接认定为生产持久化缺陷。
+- 旧测试精确基线：测试仓库分支 `test/trackingservice-ts-test-01` 提交 `9f611a6dbcfe2994e61fe2669d841e80a0d404a5`，测试文件 Blob 与生产相同为 `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`。未经修正的基线在 Run `46824976283` attempt 1、attempt 2 均通过，但日志可见 CloseGuard 警告，说明单次成功不能排除竞态。
+- 修正提交：`da66d7c17f61f1e0c11ba0542bb67625d591489e`，只改测试文件。等待 Store 引用清空且 `LanChat-Store-Close` 线程结束后，通过新建 helper 读取 ACK bitmap，验证数据跨 Store close/reopen 持久化；新 helper 在 finally 中关闭。未删除或放宽原有业务断言。
+- 完整 CI Run `46825787742` attempt 1：8/8 Jobs success，Android `:app:testDebugUnitTest`、Debug APK、slim Release APK 成功；artifact ID `15576789536`。
+- 稳定性复跑：同一 Run attempt 2 的 Android build Job `143271654336` success；`:app:testDebugUnitTest`、Debug APK、Release APK 再次成功；artifact ID `15578425041`。Run attempt 2 最终 `completed / success`。
+- 生产分支当前 HEAD `533beaa5d2f1d38b77328b887070f42c5f244441`；生产测试文件 Blob 仍为 `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`，生产 TrackingService Blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`。测试修正未同步生产，也未改生产 Java。
+- 结论：TS-TEST-01 作为测试生命周期使用错误已在隔离测试仓库修复并通过完整 CI 与 Android build 复跑，标记 `VERIFIED (isolated test-only)`。这不代表生产测试文件已经更新；如需同步测试修正，仍需单独授权。未发现 TS-RES-02 生产修复引入该问题的证据。
+
+
+### TS-LC-01 / TS-LC-02 当前 SHA 复核（2026-12-02）
+
+- 复核基线：生产分支 `feature/lan-p2p-v2-only`，HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；`TrackingServiceLifecycleTest.java` Blob `94ad72f4fa646a98e441b3e85ad1a09fb82964c7`。
+- TS-LC-01：`registerNetworkCallback()` 在注册 default 与 Wi-Fi 两个 NetworkCallback 后没有 `serviceDestroyed` 复查；`registerBatteryMonitor()` 注册动态 Receiver 后没有销毁复查。`startLocationUpdates()` 在启动线程上连续请求多个 Provider，`onDestroy()` 的 `removeUpdates(this)` 与这些请求没有共同同步/注册后补偿。相邻的 `registerLanHotspotStateReceiver()` 已采用“注册→发布字段→检查销毁状态→必要时立即 unregister”的防竞态模式。
+- TS-LC-02：`requestSingleLocationAndReport()` 的 listener 与 60 秒 timeout Handler 均为局部对象；`onDestroy()` 清理 Service 字段 `handler`、`locationManager.removeUpdates(this)`，不能代替清理该独立 Handler 上的回调，也无法按 listener 身份注销 singleListener。listener 的位置回调和 timeout runnable 均未先检查 `serviceDestroyed`。
+- 影响边界：迟到的单次定位回调会调用 `sendReport()`；报告 worker 入口已有 `serviceDestroyed` 检查，故静态代码未证明它会在销毁后继续发起 HTTP 请求。当前确认的是系统监听/超时回调的生命周期清理缺口及销毁后的多余提交路径，不扩大为数据损坏或实际网络发送结论。
+- 测试覆盖：当前 `TrackingServiceLifecycleTest.java` 中未检索到 NetworkCallback、动态 Receiver、LocationListener、`requestLocationUpdates` 或 `removeUpdates` 的注册/注销专项测试；E3 故障注入尚未执行，E4 真机/OEM 验证未执行。
+- 本次只读审计未修改 Java、测试、Manifest、构建脚本或依赖；本台账更新仅记录证据，不代表代码修复获批。
+
+
+### T0-A-02～T0-A-04：Store 关闭、锁所有权与 LAN Listener/Lease 当前 SHA 复核（2026-12-02）
+
+- 复核基线：生产 HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。Listener 运行时相关文件：`LanChatListenerRuntime.java` Blob `0e622ca4365b0b96f082c2dde5ffa5a206b61c6d`；`LanPathResourceOwner.java` Blob `1de8c516333bacc862bfecd34d0707bf6b075936`；`LanPathLifecycle.java` Blob `d82042b0fb04b5cbba9c0160697eee7a797c158f`。
+- T0-A-02 Store 关闭：`reportExecutor` 没有直接访问 `LanChatStore` 的调用点。UDP authenticated ingress 的 Peer/Control/Message/Fragment/ACK 持久化分别提交到 `lanChatPeerExecutor`、`lanChatControlExecutor`、`lanChatIoExecutor`、`lanChatAckExecutor` 等；`onDestroy()` 对这些执行器 shutdown，Store closer 等待相关执行器终止后再清空引用并关闭 Store。Listener join 有界 1 秒，但已检查的 ingress 分支在 Listener 线程内只做解析/提交，SQLite 操作在被等待的执行器内完成；Listener 退出超时本身尚不能证明 DB 并发关闭。结论：当前静态调用链未确认 DB-LC-01 缺陷，仍需动态故障注入。
+- T0-A-03 锁所有权：`wifiLock` 仅在单飞报告 worker 中 acquire，并在同一 worker `finally` 中按 `wifiLockAcquired` 释放；`wakeLock` 也由该 worker acquire/finally release。`onDestroy()` 不再提前释放这两把报告锁。未发现新的锁 owner 或延迟释放路径；真机/OEM 电源行为与资源前后测量仍未执行。
+- T0-A-04 sentinel/Lease：`NO_WIFI`、`ERROR`、`UNAVAILABLE` 会使 LAN 发送门禁失败，协议 network scope 为空；版本化 Listener 要求当前 PathVersion、有效 fingerprint、已绑定 Socket 和精确 ingress Lease。Primary/Secondary Listener 在 Path Write Gate 下发布，ResourceOwner 与 PathVersion 绑定；Runtime/Registry 通过 Lease/Socket/Owner 身份比较删除，旧实例不能删除替换实例。完整路径快照失败时保留最后完整计划，完整空计划才退休旧路径。当前静态审计未确认 stale Lease 或无效 sentinel 被当作可用 LAN 路径的问题。
+- 新确认的相邻风险 TS-LISTENER-01：`triggerRescueListener()` 在 `isListeningForRescue=true` 时安排 8 秒任务；任务执行后清除标志并再次调用 `triggerRescueListener()`，若 Listener 仍运行便再次安排。此链不检查线程/Socket 健康，也不做恢复动作；网络变化、报告失败或 6 小时心跳等任一触发源在 Listener 正常运行时即可启动持续 8 秒重排，直到 Listener 停止或 Service 销毁。该任务是单个有界调度任务反复重排，不是无限累积队列；但会造成不必要的周期唤醒，并可能与 Listener 自身指数退避重复。
+- 当前主 Listener 真实失败退避为 5 秒起、乘数 3、上限 300 秒；失败线程 finally 会撤销自身 Lease、关闭 Socket、移除 Instance 后再安排重试。Secondary Listener 同样以 PathVersion/Owner 约束并在 Socket 关闭后移除 Instance。
+- 本批只读复核未修改 Java、测试、Manifest、构建脚本或依赖；尚未对上述新发现实施修复，也未运行专项 CI/真机测试。
+
+
+### TS-DATA-02 当前 SHA 复核（2026-12-02）
+
+- 基线：生产 HEAD `44169209e447f72f27454873c5fab6810e4b7841`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；`FileLogger.java` Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb`。
+- `uploadLog()` 在独立裸线程中枚举 `device_log.txt` 与 `device_log_*.txt`，按 `File` 路径逐个读取并压缩；读取过程没有与 FileLogger 的 `fileExecutor` 建立屏障，也没有锁住活动文件/轮转。HTTP 200 且 `clearAfter=true` 时，按枚举时保存的 File 对象逐个 `delete()`。
+- `FileLogger.log()` 将写入任务提交给独立单线程 `fileExecutor`；`writeToFile()` 可能因跨日或超过 5 MiB 将 `device_log.txt` rename 为唯一归档名，再创建新的 `device_log.txt` 并继续写入。上传线程持有的旧 File 对象只保存路径名，不是稳定文件身份；上传期间发生轮转后，按旧路径删除会命中新建的活动日志。即使未轮转，上传开始后追加到活动文件的新日志也可能在成功后被一并删除。
+- 因此确认的是：`clearAfter=true` 的上传快照与清理边界不原子，可能丢失上传期间新增日志；不代表每次上传都会发生。HTTP 非 200 时不会执行该删除分支。
+- 尚未做 E3 并发故障注入，也未做真机文件系统行为验证。建议后续最小候选采用 FileLogger 单线程执行器上的“封存活动日志/建立不可变上传快照”边界，上传成功后只删除本次快照文件；不得按活动日志路径清理，也不得在本专题中顺带改日志格式或轮转策略。该方案仅为候选，尚未获代码实施授权。
+- 本次只读审计未修改 Java、测试或文件日志实现。
+
+
+### TS-NET-02 当前 SHA 完整链路复核（2026-12-02）
+
+- 基线：生产 HEAD `8b1398ebad799e03e03a3477aab78127b231c4b1`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；`LanChatListenerPathPlan.java` Blob `a4c927f2a7a6c3e7d1269075a67e62e6c8396454`；`LanAdaptiveRouteSelector.java` Blob `b87b4e3d60a53968ab2f5d71753f8f35a47abff7`；`LanChatStore.java` Blob `976899b9ad71e3a817455814eb155b6748e64308`。
+- Discovery：Primary `broadcastLanPeerHello()` 使用当前主路径广播地址；每个 Secondary Listener 启动时调用 `sendSecondaryPathPeerHello()`，在各自路径广播 `peer.hello`。`peer.hello` 仅建立 suspect presence 并发起同路径挑战；`peer.ack` 经过 nonce、Peer/endpoint、Ingress Lease/Resource Lease ID、Path Generation 校验后才持久化并写入路径 Registry。
+- Message admission：`peer.ack` 成功后的代码明确说明 Registry route admission 只建立可复用认证路由，不会把 Peer 加入已创建消息的 Outbox 收件人集合。空目标消息开始发现窗口后，`transmitLocalUdpMessageInternal()` 的 `broadcasts` 仅由预先解析的 `preparedBroadcastAddress`（主路径）组成；首轮 `chat.message` 或前 8 个分片只向该广播地址发送。`LanChatStore.acknowledge()` 仅允许发现窗口内的该 message `chat.ack` 创建临时 target；`admitBroadcastFragmentAckTarget()` 仅允许发现窗口内首轮 0..7 分片的认证 fragment ACK 创建 target。
+- 由此确认跨路径首发缺口：新 Peer 若只能通过 Secondary path 收到 peer.hello 并完成 route verification，但没有收到该 message 的首轮 payload，就不会产生该 message 的 ACK/fragment ACK，也不会进入现有 Outbox target；发现窗口关闭后该消息会被结算，不能再向晚加入设备补发。固定目标已有有效次路径 RouteBinding 时，`LanAdaptiveRouteSelector` 能选择该绑定并在主发送失败后尝试最多两个 fallback；这不能弥补空目标首轮广播只发 Primary 的问题。
+- Primary 降级：`transmitLocalUdpMessage()` 先要求 `rescueSocketRef` 存在且 `hasUsableWifiLanPath()` 认定当前 Path Plan 的 Primary 已绑定。`startRescueListener()` 固定按 Path Plan Primary 启动；Primary bind 失败进入指数退避，未见按 Listener readiness 将仍可用的 Secondary 自动提升为新的 Primary。若 Primary 路径从完整 Path Set 中消失，Path Plan 可重新选择剩余路径；但“Primary 仍在 Path Set、其 Listener bind 持续失败、Secondary Listener 正常”这一状态没有独立发送降级通路。
+- 本结论为 E2 静态调用链确认，尚未在三节点模拟器或真机复现。建议后续隔离验证两组最小场景：① A 的 Secondary-only Peer 在已有消息 WINDOW 内加入，首轮消息是否经该路径到达并被准入；② Primary bind 被故障注入、Secondary 仍健康时，Outbox 是否能经 Secondary 首发/重试。不要在修复前改变 WINDOW 截止时间或旧消息准入语义。
+- 本次未修改 Java、测试、协议、数据库 Schema 或构建配置。
+
+
+### TS-LC-01 / TS-LC-02 隔离候选进展（2026-12-02）
+
+- 当前生产代码基线仍为 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`；生产 Java/测试代码未修改。
+- 已在测试仓库 `shua00/rebackmyphone3test` 的隔离分支 `test/ts-lc-01-02-registration-destroy-race` 实施候选；基线提交 `481dc2cf6f9ee31afacbb7760adaeca91b30b939`，最终候选提交 `707d790b9accf0b584260e83193e8cd4055d11c4`。
+- TS-LC-01 候选以 Service 实例级 `registrationLock` 串行化 Battery Receiver、NetworkCallback 成对注册、常规 LocationListener、单次定位 Listener 注册与 Service 销毁状态发布；销毁后入口拒绝注册，并统一注销/撤销 Receiver 与 NetworkCallback 引用。
+- TS-LC-02 候选把单次定位 Listener、timeout Handler、timeout Runnable 纳入 Service 字段所有权；定位成功、60 秒超时、重复触发及 Service 销毁均走统一清理路径。
+- 自动化测试包括注册临界区持锁期间触发 onDestroy 的确定性并发测试、销毁资源引用清理测试、销毁后注册入口拒绝测试，以及既有 Service 生命周期回归。
+- 最终隔离 CI Run `46878452390` 全部成功：Python 校验、Android `testDebugUnitTest`、Debug APK、Slim Release APK 均通过；Artifact `app-diagnostic-and-slim-apks` 631,232 bytes，ID `15601671934`。
+- 证据边界：已验证 Java 锁串行化和 Service 资源清理；没有模拟 Android Framework 内部注册 API 故障，也没有真机/OEM 定位与网络回调验证。不能将隔离 CI 通过等同于生产修复完成。
+- 状态：隔离候选 CI 通过，等待独立审查。无第二个独立审查账号时保留隔离候选，不合并、不同步生产。生产同步必须另行明确授权。
+
+
+### TS-LC-01 / TS-LC-02 基线一致性校正与复验（2026-12-02）
+
+- 发现此前隔离候选 PR #3 的基线选择错误：其基于测试仓库 `feature/lan-p2p-v2-only2`（`TrackingService.java` Blob `9e2432c252b46f05c48c83aaa8319fd0174125e3`），与生产 Blob `8be30a62c67033284ff141fd04ce508866f11101` 不一致；尤其 `onDestroy()` 与 `triggerRescueListener()` 存在差异。PR #3 已关闭且未合并，其 CI 不作为生产等价候选证据。
+- 已重新建立隔离分支 `test/ts-lc-01-02-registration-destroy-race-prod-baseline`，基于测试仓库 `test/ts-db-07-python-outbox-bounds` commit `85b9472b8f121d8dd5d18b2df485c1998cf35add`；该分支基线 `TrackingService.java` Blob 与生产完全一致（`8be30a62c67033284ff141fd04ce508866f11101`）。
+- 新候选保留生产原有 `lanDispatchGate.closeService()` teardown publication：在关闭 Service dispatch gate 的 publication 内取得 `registrationLock`、发布 `serviceDestroyed` 并清理单次定位资源，再继续撤销 LAN Path Resource Owners；后续在同一锁内注销 Battery Receiver/NetworkCallback。
+- 新候选验证代码 commit：`d311be6745e7e2a7d4c260def6e462568caa6010`。CI Run `46881280116` 8/8 Jobs 全通过：Python、Windows/Linux 三节点模拟器、Windows Socket Binding、Windows/Linux Rescue2 reference model、Android 单元测试、Debug APK、Slim Release APK、Artifact 上传。
+- Artifact `app-diagnostic-and-slim-apks`：818,969 bytes，ID `15601129439`。
+- 新 Draft PR #4：<https://github.com/shua00/rebackmyphone3test/pull/4>；仍等待独立审查。无第二个审查账号时保留 Draft，不合并。
+- 生产 Java/测试代码仍未修改；生产同步仍需独立明确授权。真机/OEM Framework 回调故障注入尚未完成。
+
+
+### TS-LISTENER-01 隔离候选进展（2026-12-02）
+
+- 已复核生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`：`triggerRescueListener()` 的 already-listening 分支确实在 8 秒后再次调用自身；Listener 仍运行则继续安排下一轮。该判断与生产代码一致。
+- 正确测试基线采用测试仓库 `test/ts-db-07-python-outbox-bounds` commit `85b9472b8f121d8dd5d18b2df485c1998cf35add`，其 TrackingService Blob 与生产一致。没有使用旧的 `feature/lan-p2p-v2-only2`。
+- 隔离候选分支：`test/ts-listener-01-noop-reschedule-prod-baseline`；候选修改 commit `73e2cea0f99722588984a440197f0cd5c1cbe7a4`。
+- 最小修改：already-listening 分支直接返回，删除无实际恢复动作的 8 秒递归重排状态；保留 Listener `finally` 中网络代际切换即时恢复和真实 bind/receive 失败指数退避。
+- Python 源码契约测试已更新；CI Run `46883571471` 的 Python、Windows/Linux 三节点模拟器、Socket Binding、Windows/Linux Rescue2 reference model 等 7 个非 Android Build jobs 已通过；Android Build APK step 仍在运行，未有最终结论。
+- 状态：隔离候选待完整 CI 结果；未创建 PR、未同步生产。若 Android Build 失败，必须读取日志并修复后复跑；不得将当前状态记为完成。
+
+
+### TS-DATA-02 隔离候选验证（2026-12-03）
+
+- 用户授权范围：仅测试仓库隔离分支实施并发回归与最小修复候选；生产代码不得修改/同步/合并。
+- 测试仓库：`shua00/rebackmyphone3test`；分支 `test/ts-data-02-log-upload-snapshot`；隔离基线 `85b9472b8f121d8dd5d18b2df485c1998cf35add`。
+- 代码验证提交：`5bbb78ece24cad2773574be0612df6e6a10891cc`；最终隔离分支 HEAD（含专题文档）：`d97fd19979e4ed7d6a9240cebd01552b4b230f40`。
+- 候选实现：FileLogger 单线程执行器封存活动/归档日志为不可变快照；TrackingService 上传只读快照；成功且 clearAfter=true 只清理本次快照；上传失败或 clearAfter=false 保留快照；AtomicBoolean 租约拒绝重叠上传；活动上传期间 cleanOldLogs() 跳过上传快照，避免 7 天清理规则删除正在读取的文件。
+- 新增 `FileLoggerUploadSnapshotTest` 四项回归：成功清理与新活动日志隔离、clearAfter=false 保留、租约互斥/释放后可重试、活动上传期间过期快照不被保留清理删除。
+- 完整 CI：Run `47021532733`，completed/success，8/8 Jobs；Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2、Android 单元测试、Debug/Slim Release APK 均通过。Artifact `app-diagnostic-and-slim-apks` 820,553 bytes，ID `15680670168`。
+- 详细测试和变更边界见测试仓库 [TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md)。
+- 证据状态：E3 隔离自动化验证通过，已包含本地HTTP 200/503真实上传线程故障注入及异常路径连接disconnect清理；独立审查、真机/OEM文件系统行为、真实网络断连/远端中途断连仍未完成。生产缺陷不能因为隔离候选通过而标记为已修复。
+- 生产分支源代码保持不变：TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；FileLogger Blob `7cb7dab4206e237b7c1fb2010641b267747cd4bb`。无生产同步、无合并、无生产CI。
+
+
+### TS-NET-01 P0：Primary ingress Lease stale 循环（2026-12-03，GOV-2026-12-03-013）
+
+- **证据基线**：生产分支 `feature/lan-p2p-v2-only` HEAD `74cce04635644a6e783254684bf1a93cfd835304`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。旧记录中“静态审计未确认 stale Lease”只适用于当时证据，现已被现场日志和当前HEAD调用链推翻；保留历史记录，不再作为当前结论。
+- **当前HEAD根因链**：`startRescueListener()` 在无 Path Plan 时仍可能从 `wifiLanFingerprint` 取得非空 sentinel（`NO_WIFI`/`ERROR`/`UNAVAILABLE`）。该情形 `listenerPathVersion == null`，走 legacy publication；`publishPrimarySocket` 将 sentinel 判为无效 fingerprint，跳过 `lanChatListenerRuntime.register()`，但后续以 `listenerPathFingerprint != null` 为条件仍调用 `LanChatDispatchContext.capture()`，返回 null 并抛出 `Primary ingress Lease became stale after publication`。MulticastLock 在 Socket bind、Lease register/capture 之前获取，导致每轮失败都先获取锁。
+- **现场日志**：2026-12-03 19:05:29、19:05:34、19:05:39、19:05:44、19:05:49、19:05:54；每轮顺序均为 MulticastLock acquire → Lease stale exception → 5秒 retry。运行时症状已确认；此日志尚不能单独证明设备当时不存在有效AP候选，路径计划来源仍须结合当时网络快照核对。
+- **独立待查**：每轮日志“第1次重连”与当前代码的 `recordFailure()` / `nextDelayMs()` 计数路径存在表象不一致，需检查 `LanChatListenerRetryBackoff` 实例、`markReady()`、服务实例重建和延迟任务取消/重入；不能预设是单一原因。
+- **修复要求**：将有效路径准入前移；无有效 STA/AP path 时完全不创建 primary listener、不获取 MulticastLock、不安排固定重试；等待 Network/hotspot/path-plan 事件。允许经过严格验证的 `LOCAL_INTERFACE_CANDIDATE` AP path；不允许用“NO_WIFI即禁用UDP”掩盖热点路径。建立 startup readiness barrier，阻止 selfHeal 与初始 plan 竞争；仅真实有效路径 bind/receive 故障使用有界指数退避。HTTP报告失败与UDP恢复解耦。
+- **回归要求**：覆盖无效 sentinel、有效 STA、AP-only候选、startup/selfHeal早到、无效→有效路径事件、有效→失效撤销、快速 generation 更新、stale Lease拒绝dispatch、无路径无轮询、HTTP失败不触发UDP Listener重启；断言无路径期间 MulticastLock不获取且无5秒/8秒唤醒循环。
+- **状态**：P0 / CONFIRMED / IMPLEMENTING。隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` 已从生产HEAD `74cce04635644a6e783254684bf1a93cfd835304` 建立；生产代码未改。
