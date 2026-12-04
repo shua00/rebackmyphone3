@@ -996,3 +996,86 @@ Reconciler 维护两个明确集合：
 - 阶段 0 必须先确定 server2.py 的 systemd/进程管理器停止契约，以及各 Python 模块是否需要支持进程内 stop/restart；不能把 daemon 线程当作正常的可重启生命周期。
 
 状态：阶段0仍 IN_PROGRESS；尚未进入运行时代码修改。
+
+
+### 阶段 0 审计补充 0.17：Android ↔ Python 多端路径信息协同（2026-12-04）
+
+本项将项目级《统一网络感知与自适应路由架构》中的跨平台共享感知目标，提升为 TS-NET-01 阶段0必须核查的独立工作流。目标不是建立一个依赖中心服务的统一网络进程，而是让 Android、Python 各自独立运行，同时能够安全交换路径事实、协同验证并共享验证结果。
+
+#### 一、双层架构：端内独立，端间协同
+
+**端内独立能力（任何协调端不可用时仍成立）**
+- Android 独立观察 Android Network/Capabilities/LinkProperties、Wi-Fi STA/SoftAP、接口和本地 Socket/Listener 生命周期；独立维护 Android Path Generation、Resource Owner、Chat/Transfer 资源。
+- Python/Linux 独立观察自身接口、地址、路由、Socket 和进程生命周期；独立维护自己的 Listener、Transfer Runtime、Dispatcher 与本地路径状态。
+- 任一端离线、重启、HTTP 控制服务不可达时，另一端不得因此停止本地网络感知、Listener 或已验证 LAN P2P。
+- 各端保留平台适配器，不把 Android API、Python/Linux 接口枚举或服务端轮询模型泄漏到跨平台核心。
+
+**端间协同能力（共享事实，不共享资源所有权）**
+- 通过认证的设备会话/控制通道交换网络能力、路径候选、端点观察、路径验证结果、路径失效/恢复事件和有限质量事实。
+- 对端信息用于补充本地候选与定向验证；不能直接覆盖本地 OS 观察，也不能直接创建本地 Socket/Listener。
+- 每端独立判断自己是否仍持有相应 Path/Socket/Lease；一端撤销资源不能替另一端撤销其本地资源。
+- Server2/Rescue2 可作为离线缓存、设备会合点和路径信息中继，但不是 LAN 路径真实性的权威判定者，也不是正常 LAN 快路径的必经节点。
+
+#### 二、路径协同数据模型（设计候选，阶段0先核实现有字段）
+
+跨端交换应区分以下对象，禁止把它们压成一个 online 状态或一个 IP 字段：
+1. **Device Capability**：稳定设备身份、协议版本、支持的传输/适配器类型、可接受的会话方式；不包含凭据明文。
+2. **Local Path Observation**：由某一端本地 OS 观察产生，包含本地 path fingerprint（仅本机稳定语义）、接口/传输类型、地址/CIDR、Network/接口状态、观测时间、revision。原始本地 fingerprint 不直接要求另一平台生成相同值。
+3. **Advertised Endpoint Candidate**：某设备在某路径上愿意接受验证的端点候选，包含地址/端口/传输、适用范围、产生端、观测时间和 TTL。它只是候选，不是可达证明。
+4. **Remote Endpoint Observation**：接收端真实收到 UDP/TCP 会话时观察到的对端地址/端口，记录观察者、传输类型、方向、时间与关联会话。HTTP 代理来源地址不得冒充 UDP endpoint。
+5. **Peer × Path Verification**：绑定双方设备身份、双方各自的本地路径标识、实际 endpoint、Listener/Socket generation、双向认证挑战结果、验证时间和 Lease 到期时间。验证只对这对设备、这条路径和该 generation 有效。
+6. **Path Quality Evidence**：业务自然流量产生的 RTT、ACK 成功/超时、重试、失败原因与样本窗口；样本不足时不产生质量评分。
+7. **Path Lifecycle Event**：candidate added/changed/expired、verified、degraded、unreachable、recovered 等带 revision/时间的事件，重复与乱序可幂等处理。
+
+每条跨端事实至少需要：schema_version、device_id、source_instance_id、revision、observed_at、expires_at/ttl、source、confidence/evidence_type。路径绑定还需双方身份、传输方向、path generation/lease；具体字段命名应在阶段1协议契约评审后冻结，本节不直接授权修改协议。
+
+#### 三、必须保留的信任与可达边界
+
+- local_ip、CIDR、接口名、Wi-Fi SSID/BSSID、网络类型、同网段判断，只能作为候选/诊断证据；不得直接升级为可发送 route。
+- source_ip 若来自 Cloudflare、HTTP 代理或反向代理，只能记录为控制通道来源诊断；不得作为 UDP 路由目标或设备实际 LAN 地址。
+- udp_source_ip 仅能来自真实 UDP 接收路径上的 Socket 对端观察，并必须绑定接收端、端口、传输和时间；NAT/代理下它也只代表该次观察到的外部映射，不自动证明反向可达。
+- 单向收到 hello、单向广播可见、Socket bind 成功、HTTP 在线、服务端保存了路径报告，均不能单独建立 Peer × Path verified。
+- 提升为可用直连 route 必须完成设备身份认证与双向挑战/回包，并绑定确切 path identity/generation/endpoint；Lease 过期、generation 变化或路径撤销后必须重新验证。
+- 对端上报不能要求本地盲目连接未经验证的地址；跨端路径报告必须走认证会话，按字段最小化并限制 TTL，避免将局域网地址长期暴露或复用到错误设备。
+
+#### 四、Android 与 Python 的协同闭环
+
+建议闭环为：
+
+本端 OS 事件 → 本端完整 Observation Snapshot → 本端 Path/Generation 更新 → 向认证会话发布增量事实 → 对端合并为远端候选 → 对端定向验证 → 双方交换验证结果 → 各自更新 Peer × Path Route Lease → Chat/Transfer/Command 按用途选择路径 → 实际 ACK/失败/RTT 反馈各自感知层
+
+其中：
+- 每端的 Snapshot/Path Generation 仍由本端唯一写入者维护；跨端同步只传递事实和验证证据，不直接写入对端本地 generation。
+- 同一物理网络在 Android 与 Linux 上可能表现为不同接口名、Network handle、地址或 fingerprint；跨端应建立显式 peer-path binding，而不是假定双方 fingerprint 字符串相等。
+- 一端发现新路径，可以通知对端“有候选变化”；对端需按自身接口与策略决定是否探测，不得让一次远端事件触发全接口扫描。
+- 路径变化只使相关 Peer × Path binding 失效或待验证，不应清空所有 peer 路由；路径恢复只重验受影响的 binding。
+- Chat、Transfer、Rescue2 Command 可消费同一验证事实，但保持各自协议、队列、资源 Owner、授权与幂等语义；文件传输不能因为 Chat route verified 就跳过独立文件授权/会话协商。
+
+#### 五、Server2/Rescue2 在多端协同中的定位
+
+- Server2 可接收并保存经认证的设备网络报告、设备能力、最后观察到的 endpoint、revision/TTL 和 command feedback；必须区分“设备报告的本地候选”与“Server2 实际观察到的 UDP source endpoint”。
+- Rescue2 可将已知设备的路径摘要用于管理界面、选择目标和触发定向验证；不能仅凭设备上报 CIDR 判定同 LAN。
+- 若 Android 与 Python 当前有可达认证 LAN 路径，双方应可直接协商并传输，不要求先经过 Server2；Server2 不可用不能破坏本地 LAN 快路径。
+- 跨 NAT/子网时，双方可通过主动出站认证会话或受控中继交换路径信息；广播不承担 NAT 穿透职责。没有任何可达会话/中继时必须如实标记 unreachable。
+- 服务端保存的路径信息是有 TTL 的协同缓存，不是永久路由表；设备重启、source instance 变化、revision 回退或 TTL 过期都需要重新确认。
+
+#### 六、阶段0新增审计任务与验收问题
+
+1. 盘点 Android 现有网络报告字段、上报时机、服务端数据库字段、Server2 UDP source 记录、Rescue2 读取/展示/使用路径，区分报告值、服务端观察值和双向验证值。
+2. 盘点 Python 端是否有独立本地 Path Snapshot、接口变更事件、Peer × Path 状态，以及与 Android 当前 LanNetworkPath / RouteBinding 语义的映射缺口。
+3. 追踪 Android↔Python 直连 hello/ack、ACK endpoint 校验、Transfer/Pairing/Discovery 是否共享或误用路径身份；确认当前互通是否依赖 Server2、固定端口或固定网段假设。
+4. 盘点 Server2 作为路径会合/缓存时的设备身份、revision、TTL、重启清理、旧报告覆盖和代理 source_ip 误用风险。
+5. 设计 Android↔Python 双向拓扑矩阵：普通 Router、无互联网 Wi-Fi、Android 热点、STA+AP、双网卡、多子网、VPN/代理、单向可见、客户端隔离、路径切换/恢复；逐项区分本地独立可用性和跨端协同结果。
+6. 故障注入：过期/乱序/重复路径报告、设备重启 instance 变化、对端只单向可达、NAT endpoint 改变、服务端不可用、认证会话中断、路径 generation 变化时旧验证回包晚到。
+7. 资源验收：协同信息只在事件变化或必要租约刷新时增量同步；普通单路径 LAN 快路径不增加常驻线程、周期接口扫描、广播风暴、每包 HTTP 或多路径 fan-out。
+
+#### 七、明确不允许的架构退化
+
+- 不建立“中央网络服务”作为 Android/Python 本地 LAN 通信的硬依赖。
+- 不让 Android 只负责采集、Python 只负责决策，或反过来；两端都必须具备完整的本地独立能力。
+- 不把远端 Path Snapshot 直接复制为本地 Path Snapshot，也不跨设备复用 Path Generation、Socket Lease 或 Owner token。
+- 不用 CIDR、相同 SSID、IP 可 ping、服务端 HTTP source_ip 或单向 UDP 收包替代双向认证。
+- 不因路径协同而将 Chat、Transfer、Rescue2 Command 合并为一个数据面。
+- 不在本阶段修改生产协议、运行时代码或生产分支；先完成字段盘点和现状差距报告。
+
+状态：阶段0仍 IN_PROGRESS。此补充扩大审计范围，不代表跨端协同协议已冻结，不授权阶段1、运行时代码修改、AP wildcard接入或生产同步。
