@@ -785,7 +785,7 @@ Reconciler 维护两个明确集合：
 | TrackingService 源文件 Blob | `42b94d5f778d8e567b11dfa28399823b935f502e` |
 | 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
 | 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
-| 当前下一步 | 已完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 首轮静态调用链；下一步核验注册并发、Secondary retry 提前触发、Python 退出清理与重复 PathSet 枚举，再形成阶段0正式报告和未知项清单 |
+| 当前下一步 | 已完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 首轮静态调用链；下一步核验注册并发、Secondary retry 提前触发、Chat peer-wide 缓存与 Peer×Path Registry 的多路径失效差异、Python 退出清理与重复 PathSet 枚举，再形成阶段0正式报告和未知项清单 |
 | 当前禁止 | 修改运行时代码；AP wildcard 接线；生产分支同步；新增轮询/退避补丁 |
 
 注意：本文提交后隔离分支 HEAD 会前移到新的文档提交。恢复时必须重新读取 HEAD；上表中的写入基线仅用于追溯，不是后续代码修改的默认父提交。
@@ -1400,6 +1400,7 @@ Reconciler 维护两个明确集合：
 - Chat 主监听器仍由 Primary Listener 生命周期管理；仅计划中的非主路径创建 Secondary Listener。每个 Listener 绑定自己的 LanPathVersion、LanPathResourceOwner、Socket/Runtime Lease；STA/AP 路径资源不能跨代际借用。
 - Transfer TCP、Pairing Control Host、Discovery 分别创建独立 Resource Owner，但共享同一 LanPathVersion/Lifecycle；路径退休时先在 Path Write Gate 内撤销 Owner、从 map 脱离，之后在 Gate/map lock 外 close/停止 worker。共享逻辑 Path Generation 不意味着合并各业务资源所有权。
 - 资源读取存在重复：refreshLanTransferTcpListener() 先枚举并记录本机接口候选，再调用 Pairing Host 与 Discovery 刷新，随后 TCP 自己再次调用 currentLanTransferPathSet()；Pairing/Discovery helper 也各自重新取 PathSet。refreshWifiLanTransport() 会先刷新 Chat PathPlan，再触发 Transfer 刷新。因此一次 Wi-Fi 事件可能触发多次相互独立的系统 Network/接口快照读取。它是事件驱动而非周期扫描；是否造成可测成本或跨读取不一致尚未验证。
+- Chat 路由缓存仍有 peer-wide 兼容层：`verifiedChatPeers`、`verifiedChatPeerSeen`、`verifiedChatPeerRouteVersions` 均以 sender Peer ID 为唯一 key，保存单个 endpoint/version；它不是多路径集合。底层 `LanChatPathRegistry` 已能保存 Peer×Path binding，但 `refreshWifiLanTransport()` 在 Wi-Fi fingerprint 改变时调用 `invalidateVerifiedChatPeers()`，一次清空全部 peer-wide 快速路由。因而即使另一个 PathVersion 未退休，其 Chat 快速缓存也不会被保留，需核实是否导致无关路径重新发现/短暂中断；这是静态结构差异，尚未动态复现。
 - Transfer 功能关闭时，refreshLanTransferTcpListener() 在检查开关前仍先调用 logLocalLanInterfaceCandidates()，存在不必要的事件触发接口枚举候选；这是资源优化候选，不是功能故障。
 
 #### 三、Android Retry/Backoff 与 Service teardown
