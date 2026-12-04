@@ -785,7 +785,7 @@ Reconciler 维护两个明确集合：
 | TrackingService 源文件 Blob | `42b94d5f778d8e567b11dfa28399823b935f502e` |
 | 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
 | 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
-| 当前下一步 | 已完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 首轮静态调用链；下一步核验注册并发、Secondary retry 提前触发、Chat peer-wide 缓存与 Peer×Path Registry 的多路径失效差异、Python 退出清理与重复 PathSet 枚举，再形成阶段0正式报告和未知项清单 |
+| 当前下一步 | 已完成跨端 Path Observation 字段读写边界、Android Transfer/Pairing/Discovery worker 退出边界、Python 三服务 shutdown 首轮静态审计；下一步更新阶段0正式报告 0.2 和剩余未知项清单，形成终稿供用户审阅 |
 | 当前禁止 | 修改运行时代码；AP wildcard 接线；生产分支同步；新增轮询/退避补丁 |
 
 注意：本文提交后隔离分支 HEAD 会前移到新的文档提交。恢复时必须重新读取 HEAD；上表中的写入基线仅用于追溯，不是后续代码修改的默认父提交。
@@ -1606,6 +1606,27 @@ Reconciler 维护两个明确集合：
 
 
 
+#### 阶段0正式报告增补 0.2：Transfer/Pairing 与 Python 服务退出生命周期
+
+**Android Transfer**
+- TCP Listener 关闭 ServerSocket/活动 Socket、shutdownNow worker pool、accept join 最多 2 秒、worker awaitTermination 最多 2 秒；TrackingService 的 daemon Store closer 会等待 TCP worker pool 终止后再关闭 Store。
+- Discovery 撤销 Owner、关闭 DatagramSocket，worker join 最多 1.5 秒。
+- Pairing Control Server 关闭 ServerSocket/活动 Socket、shutdownNow worker pool、accept join 最多 1.5 秒，但没有 awaitTermination/逐 worker join；正在执行且忽略 interrupt 的 handler 可能在 close() 返回后仍存活。尚无动态复现。
+- Pairing Initiator 的进行中同步 exchange 依赖 connect/read timeout，不由 close() join 调用线程。
+
+**Python 服务**
+- chat.py 主线程运行 HTTPServer.serve_forever；KeyboardInterrupt 未显式 server_close。独立模式另有 UDP daemon listener。
+- rescue2.py 在 daemon thread 运行 ThreadingHTTPServer.serve_forever；退出菜单/KeyboardInterrupt 未显式 shutdown/server_close。
+- server2.py 启动 health_server、UDP listener、offline_detector、cmd_cleaner daemon threads；主线程 TCP accept loop 使用 ThreadPoolExecutor(max_workers=15) 和 BoundedSemaphore(50)。KeyboardInterrupt 只退出 accept loop，没有显式关闭 TCP Server Socket、executor、8081 health Socket 或后台 daemon workers。
+- 三服务的 UDP listener 在异常路径 finally close 当前 Socket，但没有 stop Event/join；Recovery Worker 是无限 daemon loop；BoundedPacketDispatcher.close() 存在但服务入口没有调用。close() 对每个 lane worker 默认 join 1 秒，worker 会 drain 队列，阻塞 handler 可能超时后仍存活。
+- server2 offline_detector 每 300 秒、cmd_cleaner 每 3600 秒是业务维护定时器，不是网卡扫描。仓库未找到 server2 systemd unit，真实 KillSignal/TimeoutStopSec/ExecStop 未知。
+
+**风险定性**
+- 没有证据证明生产进程退出后发生线程泄漏、FD 泄漏、SQLite 损坏或消息丢失；进程整体终止时 OS 会回收进程资源。
+- 当前缺口是应用层 graceful stop/drain/worker join 契约未闭合，特别是 Pairing Control worker、Python Dispatcher/Recovery worker 和 Server2 HTTP executor/health socket。
+- SIGTERM/SIGINT/KeyboardInterrupt、队列积压、阻塞 handler、端口立即重启、真实 systemd stop timeout 均未动态验证。阶段0仍 IN_PROGRESS / NOT PASSED。
+
+
 ### 阶段 0 审计补充 0.28：Android Transfer/Pairing/Discovery worker 退出边界（2026-12-04）
 
 本节补齐正式报告初稿中标记的 Android Transfer 内部 worker 最坏退出时间。依据生产分支代码：LanTransferTcpListener.java Blob c2bf77feb26fdfe763eeffa69dc1d00e2224e6a1；LanTransferPairingControlHost.java Blob 182ae718866abad8975630c7ee38db51c299a8fd；LanTransferPairingControlTransport.java Blob deb75d98574284ad45f32968d7f2aae76ebb6f9c；LanTransferDiscovery.java Blob 00beb01009225c00db0c19e7b3e6eaa55ff4b788；TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101。
@@ -1657,6 +1678,14 @@ Reconciler 维护两个明确集合：
 - lane worker 在 closed 后仍会 drain 自己队列中已排队任务；若 handler 长时间阻塞或忽略退出条件，单次 join 超时后 close() 可以返回而 worker 仍存活。
 - 服务代码没有调用 _V2_PACKET_DISPATCHER.close()，因此服务进程正常 stop 时没有显式安排 dispatcher drain/close。
 - UDP listener finally 关闭当前 Socket；但 recovery worker 可能仍持有旧 UDP_LISTENER_SOCKET 引用并每秒醒来检查。没有 stop Event 时它不会因 listener loop 退出而主动终止。
+
+#### 三、HTTP Server、主线程与 Server2 业务线程池
+
+- chat.py：HTTPServer 在主线程调用 serve_forever()；KeyboardInterrupt 只打印退出信息，没有显式 shutdown()/server_close()。独立模式的 UDP listener/recovery/dispatcher workers 为 daemon threads。
+- rescue2.py：start_log_receiver() 在 daemon thread 中创建 ThreadingHTTPServer 并 serve_forever()；主菜单退出/KeyboardInterrupt 没有保留 server handle 执行 shutdown()/server_close()。UDP listener 与 recovery/dispatcher workers 同样没有服务级 stop/join。
+- server2.py：主 HTTP 服务由主线程 TCP accept loop 提供，ThreadPoolExecutor(max_workers=15) 处理请求，BoundedSemaphore(50) 限制排队/并发；KeyboardInterrupt 只 break accept loop，没有显式关闭主 TCP Socket 或 executor.shutdown()/await termination。
+- server2 health_server() 自建 8081 Socket 并无限 accept；没有 stop Event、close handle 或 join。offline_detector 每 300 秒、cmd_cleaner 每 3600 秒唤醒，是业务维护任务，不是网卡扫描；同样没有停止信号。
+- 仓库中未找到 server2 对应 systemd unit；实际部署的 KillSignal、TimeoutStopSec、ExecStop 与 Restart 策略未知。不能由源码推断 systemd stop 是否等待应用层 drain。
 
 #### 三、服务级关闭风险与未知项
 
