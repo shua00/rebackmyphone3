@@ -1481,3 +1481,48 @@ Reconciler 维护两个明确集合：
 这些新增测试必须在阶段0退出、阶段1契约冻结并获得实现授权后再创建；当前不修改任何测试文件。
 
 状态：已有组件与静态结构测试可复用；NetworkCallback 并发、Secondary Scheduler 时序、Python 服务级关闭和重复 PathSet 资源测量尚无充分测试。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.26：跨端 Path Observation 字段写入/消费边界（2026-12-04）
+
+本节核对 Android 当前生产 TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101 与 Python lan_p2p_core.py Blob 4a88d97316b09e64662001592de1b902d457549c、rescue2.py Blob 80817b4dfb5b5e39d197c0d627440f62950abaab、chat.py Blob a52f3fec6ee8e3d13955513bd99b5cc168c4c87c、server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91。结论聚焦字段是否真实进入对端持久化/路由决策，不把“协议允许字段”误当作“已实现协商”。
+
+#### 一、Android 发出的 Path 相关字段
+
+- Android peer.hello 包含 nonce、listen_port、challenge_only、network_scope、capabilities。
+- network_scope 是对本机 fingerprint 做 SHA-256 得到的 sha256:... 摘要；完整 LinkProperties/Route 字符串不出现在包中。注释明确它只是 compact diagnostic/scope hint，不是 peer identity、认证或可达证明。
+- Primary hello 的 network_scope 取当前 Wi-Fi LAN fingerprint；Secondary hello 使用该 Secondary path 的 diagnostic fingerprint 生成摘要。包内没有 Android Path ID、Path Generation、Service Epoch、source_instance_id 或可供对端持久化的 endpoint observation provenance。
+- Android 收到 peer.hello 时读取 envelope.network_scope，连同真实 recvfrom IP/port、精确本机 ingress Path Fingerprint/Listener Generation 写入 LanChatStore 的 suspect observation；收到匹配 nonce 的 peer.ack 后，再以实际 ACK ingress 的本机 path fingerprint/generation/serviceInstanceId 写入 verified route。远端的 network_scope 仍只是字符串提示，不替代本机 PathVersion。
+- Android peer.hello 还发送 capabilities=["chat.text","chat.ack"]；本轮在 Android 接收处理路径中未发现对 peer capabilities 的读取/持久化/协商。peer.ack 也不回传 capabilities。
+
+#### 二、Python 发出与接收的字段
+
+- lan_p2p_core.send_startup_peer_beacon() 与 send_directed_peer_challenge() 都发送 capabilities=["chat.text","chat.ack"]，但 network_scope 固定为空字符串。
+- Python decode_packet() 对 capabilities 的类型做 schema 校验；rescue2.py/chat.py/server2.py 的 HELLO 处理器没有把 capabilities 传入 Peer Directory 或执行能力协商。
+- Python HELLO handler 从真实 recvfrom addr 获取 endpoint，调用 record_peer(..., status="suspect")，再发送 peer.ack。ACK 只含 sender identity、reply_nonce、listen_port；不含 network_scope、capabilities、Path ID 或 Generation。
+- Python complete_peer_challenge() 以 receiver_scope + nonce 验证预期 Peer ID/endpoint IP/port，再把 peer-wide endpoint 更新为 active 并设置 120 秒 Lease；它不接收本地 ingress interface、Path Identity/Generation、source_instance 或对端 Path identity。
+- Python lan_peers 表结构虽然定义 capabilities 与 network_scope 列，但 record_peer() 和 complete_peer_challenge() 的 INSERT/UPDATE 未写入这两列；当前由 schema default 留空。它们不能作为已持久化的对端能力或网络范围事实。
+- Python 对 Android HELLO 中 network_scope 的处理：协议解码允许该字段，但三个服务处理器未读取它，也未传给 record_peer()；因此 Android 发来的 scope 摘要在 Python 端被忽略。
+
+#### 三、当前跨端实际交换的内容
+
+| 信息 | Android → Python | Python → Android | 当前语义 |
+|---|---|---|---|
+| Device/Peer identity | 有 | 有 | 设备身份字段，需结合 HMAC/nonce 验证 |
+| HELLO nonce / ACK reply_nonce | 有 | 有 | 单次挑战关联 |
+| listen_port / recvfrom endpoint | 有 | 有 | 对端端口声明 + 本次真实来源观察；实际路由以验证后的 endpoint 为准 |
+| capabilities | HELLO 有 | HELLO 有 | 仅 schema/发送字段；两侧未形成持久化能力协商 |
+| network_scope | Android 发 SHA-256 hint | Python 固定空字符串 | Python 不消费、不持久化；Android 收到 Python ACK 时通常也只会得到空值 |
+| 本机 Path ID / Generation / Service Epoch | 未发送 | 未发送 | 仅本机资源授权与代际事实 |
+| Peer×Path 双方绑定、双向证据、Lease | 未作为统一字段交换 | 未作为统一字段交换 | Android 本机有更细的 path-scoped 内存/持久化上下文；Python 仍 peer-wide |
+
+#### 四、架构结论与边界
+
+1. 当前协议已有 HMAC 身份认证、nonce challenge/ACK、真实 endpoint 观察；但 network_scope 并不是双端对等的 Path Observation 协议字段，capabilities 也不是已协商能力集合。
+2. Android 的本机 Path Identity/Generation 与 Python 的本机接口身份不应要求相同，也不得把远端代数复制成本机 Generation。未来若定义跨端 Path Observation，应交换“来源设备实例 + 对端可识别的 path alias/候选 + endpoint provenance + observation revision/time + 对应挑战证据”，双方各自映射到自己的本地 Path Identity。
+3. 当前不能把 network_scope digest、SSID/CIDR、接口名或单向 recvfrom endpoint 作为 RouteBinding；它们最多是诊断/候选信息。
+4. Python schema 中 capabilities/network_scope 列目前是未使用字段，不应因字段已存在就认为实现已具备能力协商或网络范围持久化。若未来启用，必须有版本兼容、来源校验、更新/过期规则和测试。
+5. 本节为阶段0静态字段追踪；没有修改协议，也没有要求现在新增字段。阶段1领域模型仍未冻结。
+
+状态：Android→Python 的 network_scope 单向 hint 被忽略、Python→Android ACK 不回传 scope/capabilities、Python peer 表相关列未被写入，均为源码可确认事实；动态双端抓包与旧版本兼容性尚未验证。阶段0仍 IN_PROGRESS。
