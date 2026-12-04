@@ -31,7 +31,7 @@
 
 ### 分支与代码基线
 
-- 生产权威分支：`feature/lan-p2p-v2-only`，当前 HEAD `494fce0d6585e410ade936081995d0fa133033a6`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`（本次生产提交仅改文档，运行时代码 Blob 未变化）。
+- 生产权威分支：`feature/lan-p2p-v2-only`；本轮审计文档写入前的权威快照 HEAD `494fce0d6585e410ade936081995d0fa133033a6`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`（本轮生产提交仅改文档，运行时代码 Blob 未变化）。
 - 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前 HEAD `67caa3865248302f7417482986062170a0a6db35`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
 - 隔离分支相对 `3f94cfb` 的后续 76 个提交经比较仅涉及 7 份文档文件；运行时代码、测试、依赖、协议和 workflow 未变化。生产与隔离分支并非线性关系，必须区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
 - 当前 Android hello/ack 调用链审计同时核对了生产与隔离代码：TrackingService.java 中 handleAuthenticatedLanPacket()、sendPeerHello() 相关区段一致；LanChatDispatchContext、LanChatPathRegistry、LanChatStore 相关文件 Blob 也一致。该一致性只覆盖本次追踪的文件/区段，不替代全文件差异审计。
