@@ -1603,3 +1603,36 @@ Reconciler 维护两个明确集合：
 7. 将全部结论分类为源码事实、静态风险、待验证推断、未知项；用户审阅并明确批准后，才能宣布阶段0通过并进入阶段1模型/Adapter契约冻结。
 
 **阶段状态：IN_PROGRESS / NOT PASSED。** 本报告是静态审计初稿，不是最终验收。未执行故障注入/资源测量；未修改代码、测试、依赖、协议或 CI；未接入 AP wildcard；未生产同步运行时代码。
+
+
+
+### 阶段 0 审计补充 0.28：Android Transfer/Pairing/Discovery worker 退出边界（2026-12-04）
+
+本节补齐正式报告初稿中标记的 Android Transfer 内部 worker 最坏退出时间。依据生产分支代码：LanTransferTcpListener.java Blob c2bf77feb26fdfe763eeffa69dc1d00e2224e6a1；LanTransferPairingControlHost.java Blob 182ae718866abad8975630c7ee38db51c299a8fd；LanTransferPairingControlTransport.java Blob deb75d98574284ad45f32968d7f2aae76ebb6f9c；LanTransferDiscovery.java Blob 00beb01009225c00db0c19e7b3e6eaa55ff4b788；TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101。
+
+#### 一、已确认的关闭顺序
+
+- TrackingService.closeLanTransferResources() 在 lanPathReconcileLock 与 lanTransferListenerLock 内仅摘除资源 map、清空共享引用；离开两把锁后才调用各 Listener/Host/Discovery 的 close()。符合“Gate/map lock 内撤销所有权，锁外执行阻塞物理清理”的原则。
+- Service Destroy 的 Service Write 已先撤销全部 Transfer Owner；各组件 close() 还会幂等 revoke 自己的 Owner。
+- LanTransferTcpListener.close()：设置 closed、revoke Owner、关闭 ServerSocket、关闭 active sockets、workers.shutdownNow()、accept thread join 最多 2 秒、worker pool awaitTermination 最多 2 秒。TrackingService 随后若 Store 仍需等待 TCP session worker，会启动 daemon closer 调用 listener.awaitTermination()，直到 worker pool 终止后再关闭 Transfer Store。
+- LanTransferDiscovery.close()：closed CAS、revoke Owner、关闭接收 DatagramSocket、worker join 最多 1.5 秒。
+- LanTransferPairingControlHost.close()：标记 closed、revoke Owner、清空 boundAddress、调用 LanTransferPairingControlTransport.Server.close()，取消/清理 pending pairing session 与临时 proof。
+- PairingControlTransport.Server.close()：closed CAS、关闭 ServerSocket、关闭活动 Socket、workers.shutdownNow()、accept thread join 最多 1.5 秒；**未调用 workers.awaitTermination()，也没有逐个 join control worker**。worker pool 有界且 daemon，但正在执行的 handler 若忽略 interrupt，close() 返回时仍可能尚未退出。
+- LanTransferPairingInitiator.close() 取消本地 session 并标记 closed；正在进行的同步 exchange 依赖底层 connect/read timeout，不由 close() 主动 join 调用线程。
+
+#### 二、静态风险与未知项
+
+1. Pairing Control Server 与 TCP Listener 的关闭强度不同：TCP Listener 有 worker pool 有界 awaitTermination；Pairing Control Server 仅 shutdownNow + accept join，没有 worker pool drain 证明。
+2. Pairing worker 可能已经进入 handler，而 socket close/interrupt 不保证应用 handler 立即终止。当前未发现已发生的泄漏或关闭后副作用；需注入一个阻塞 handler 验证 close() 返回后的 worker 存活时间及是否仍触发状态写入。
+3. Discovery 的 1.5 秒 join 与 TCP Listener 的 2 秒 join 都是有界等待；超时后 close() 返回不等于 worker 已终止。TCP Store daemon closer 另行等待 worker pool；Discovery 无对应共享数据库 Store drain 需求，但需确认广播/状态回调不在关闭后继续执行。
+4. Pairing Initiator 的网络 exchange 关闭语义依赖有限超时；需核对所有调用方是否在路径撤销后拒绝提交/继续旧 PathVersion 工作。
+
+#### 三、现有测试与缺失测试
+
+- LanTransferTcpListenerTest 覆盖具体地址 bind 与 accept loop close，但未覆盖 active session handler 阻塞时 worker pool 的退出/Store drain。
+- LanTransferDiscoveryTest 覆盖 Beacon 解析、节流、并发 claim 与 loopback UDP，但未覆盖 close() join 超时或关闭后回调。
+- LanTransferPairingControlTransportTest 覆盖 bounded envelope、身份/序号校验与 source-bound exchange；未覆盖 close() 与正在执行 handler 的并发退出。
+- LanTransferPairingControlHostTest 覆盖多路径 Host/session 隔离和 pairing 状态，但未覆盖 Control Worker Pool shutdown/drain。
+- 后续测试设计：阻塞 Pairing handler，调用 Host.close()，验证活动 Socket 关闭、accept 线程退出、worker 最终终止、无关闭后回调/状态提交；同时测试 Transfer TCP 活动 session 与 Store closer 的 drain 顺序、Discovery close 超时和 Path Owner revoke 后无继续发送。
+
+状态：Transfer TCP Listener/Discovery 有明确的有界 close/join；Pairing Control Server 缺 worker pool termination wait 是源码事实，实际尾留时长和关闭后副作用待动态注入。阶段0仍 IN_PROGRESS。
