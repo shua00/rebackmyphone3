@@ -807,3 +807,61 @@ Reconciler 维护两个明确集合：
 - 保持阶段顺序与退出门槛可追溯；
 - 不得通过修改计划降低既定验收要求来“让阶段通过”。
 
+
+### 阶段 0 审计补充 0.13：字段级 Writer / Resource Owner 初步清单（2026-12-04）
+
+本节是当前控制面核心字段与资源族的源码级初步清单；不是全仓库所有业务状态字段的最终穷尽清单。对未完成全局搜索/反向引用的项目明确标记待补齐，不得据此宣布阶段0通过。
+
+#### Android 控制状态字段
+
+| 状态/字段 | 当前写入者/写入点 | 当前同步与所有者 | 审计结论 |
+|---|---|---|---|
+| LanPathLifecycle.currentSnapshot / Path Generation | LanPathLifecycle.reconcileCompletePlan()；TrackingService 的 refreshLanChatListenerPathPlan() 在 lanPathReconcileLock 下调用，并经 lanDispatchGate.withPathWrites() 发布 | Lifecycle + GenerationRegistry；受 Path Write Gate 保护 | 已确认完整路径计划的单一逻辑写入点，必须保留 |
+| lanChatListenerPathPlan / lanChatPathPlanReady | refreshLanChatListenerPathPlan() 的同一 Path Write publication | TrackingService；lanPathReconcileLock + Path Write Gate | 与 Path Snapshot 同事务发布；不得拆成两个独立提交 |
+| wifiLanFingerprint | 至少 5 个写入位置：初始化/Callback 注册、retireActivePrimaryListenerForRestart()、refreshWifiLanTransport()、Listener start 快照/初始化相关路径 | rescueLock 只覆盖部分写入；字段没有独立唯一 Writer | 分散写入；需要迁移为 Observation Snapshot 派生字段或 Coordinator-owned state |
+| lastPeerRouteGeneration | registerNetworkCallback() 初始化赋值；refreshPeerRoutesForNetworkChange() 更新 | volatile 字段；TrackingService | 两个写入入口，且依赖 buildNetworkSnapshot() 即时读取；应并入带 revision 的观察/路由状态 |
+| 默认 Network / Capabilities / LinkProperties / Interface candidates | Callback 与多处刷新方法分别即时读取 ConnectivityManager、NetworkInterface | 无统一 Snapshot Owner | 同一事件可多次采集、跨时刻不一致；阶段1应定义不可变 Observation Snapshot |
+| Transfer credentials fingerprint / Listener Map | refreshLanTransferTcpListener() 更新 fingerprint，并通过 lanTransferListenerLock 修改 TCP Listener Map | TrackingService + 独立 Path Resource Owner | 资源所有权独立且有 Gate；仍缺统一 Desired/Actual Reconciliation 入口 |
+| Peer Route / verified peer maps | Peer challenge/response、网络变化失效流程、Peer Route refresh | ConcurrentHashMap + generation/version 字段；TrackingService | 协议认证状态必须继续与网络观察状态分离；具体字段全量 Writer 清单待补齐 |
+
+#### Android 资源族 Owner 与副作用
+
+| 资源族 | 创建/发布入口 | 撤销/关闭入口 | 当前边界 |
+|---|---|---|---|
+| Chat Primary UDP | startRescueListener()：先发布 Listener Instance/Owner，再由 worker 创建、绑定并发布 Socket/Lease | retireActivePrimaryListenerForRestart()、closeLanChatIngressSocket()、Service Destroy | Listener Instance + PathVersion/Owner/Lease；物理 Socket 操作在 Gate 外 |
+| Chat Secondary UDP | startSecondaryLanChatListener()：Instance reservation → worker 创建 Socket → bind → Lease 注册 | stopSecondaryLanChatListener()、cleanupRetiredLanPathResources()、Service Destroy | 每条路径独立 Instance/Owner/Generation；每路径 worker；重试任务需单独审计 |
+| Transfer TCP | refreshLanTransferTcpListener() 创建 Owner/Listener，先发布 Map reservation，再 start() | stopLanTransferTcpListener()、cleanupRetiredLanPathResources()、closeLanTransferResources() | 每 Path Identity 独立 Owner；start/bind 失败回滚；与 Chat 资源隔离 |
+| Pairing Control Host | refreshLanTransferPairingControlHost() | 对应 stop/retire 与 closeLanTransferResources() | 独立 Host Map/Owner；完整字段/线程入口表仍需反向核对 |
+| Transfer Discovery | refreshLanTransferDiscovery() | 对应 stop/retire 与 closeLanTransferResources() | 独立 Discovery Map/Owner；announce 属协议/发现副作用，不等于 Listener 生命周期 |
+| NetworkCallback pair | registerNetworkCallback() | onDestroy() unregister | 当前注册/注销缺共同 Observer Owner 与 pair 状态机；静态竞态已记 GOV-013 |
+| Hotspot Receiver | registerLanHotspotStateReceiver() | onDestroy() unregister；注册后检查 Destroy 并补偿 | 单一 Startup 注册入口，当前保护较完整 |
+
+#### Python 网络与资源 Owner
+
+| 模块 | 网络事实/路径来源 | 资源生命周期 | 定时/轮询边界 |
+|---|---|---|---|
+| chat.py UDP | get_subnet_broadcasts() → enumerate_ipv4_paths() 仅用于发送目标；接收端不绑定具体路径 | udp_listener() wildcard 0.0.0.0 bind，异常后固定 sleep 重试；socket 在 finally 关闭 | 未发现 OS 网络事件订阅或 Path Generation |
+| rescue2.py UDP | enumerate_ipv4_paths() 主要用于广播目标；本机 IP/接口辅助函数另有系统命令/文件 fallback | udp_listener() wildcard bind；异常后 sleep 重试；finally 关闭 | 未发现 Listener 路径事件协调；ARP/全网段扫描是显式设备发现业务，不应误算成接口轮询 |
+| server2.py UDP | 广播目标使用 get_subnet_broadcast()；UDP 接收端 wildcard bind | udp_listener() wildcard bind；异常后 5/10 秒 sleep 重绑；finally 关闭 | 无路径 Owner/Generation/OS 网络事件协调 |
+| Python Transfer Host/Runtime | enumerate_ipv4_paths() → select_transfer_path() | TransferListenerRuntime 的 RLock 管理单个 TCP Server；同路径保留、变化 stop-then-rebind、无路径 fail-closed | Host 默认每 3 秒 service.refresh()；仅显式 opt-in 运行 |
+| Python Outbox Worker | 消息账本 due-peer 查询 | 协议 Worker 管理消息重试，不拥有 Network Interface/Listener | 约 1 秒唤醒是协议恢复成本，不是接口枚举扫描 |
+
+#### 本轮确认的架构边界
+
+1. Android Path Lifecycle 已有单一逻辑写入权；新 Coordinator 应复用它，不创建第二套 Path Generation。
+2. wifiLanFingerprint、lastPeerRouteGeneration 和多处即时系统读取是下一阶段应收敛的网络观察状态。
+3. Chat/Transfer 资源必须保留独立 Owner；统一的是 Desired/Actual 对账和资源操作调度，不是资源本身。
+4. Python Chat/Rescue2/Server2 当前 wildcard UDP listener 与 Transfer path-bound TCP runtime 是两种不同生命周期；不能把 Transfer 的安全边界误认为主 UDP 已有路径隔离。
+5. Android 每条 Chat Secondary 路径创建独立 worker；资源预算必须以实际准入路径数、失败重试任务数和 Transfer Listener 数计算，不能只按“一个 Service”估算。
+6. Python Transfer Host 3 秒轮询仅在 opt-in host 启动时存在；Outbox 约 1 秒唤醒单独归入协议层，两者必须分别测量。
+
+#### 阶段 0 尚缺的最终证据
+
+- 对整个 TrackingService 与 Android LAN 相关类执行字段写入/读取反向审计，补齐 Pairing、Discovery、Peer Route、retry token、observer 字段全部 Writer。
+- 对所有 Executor、Handler Runnable、ScheduledFuture、Timer、Thread、Socket、ServerSocket、BroadcastReceiver、NetworkCallback 做创建/发布/取消/关闭配对表。
+- 为 Chat Secondary retry、Transfer Listener start/bind 晚完成、Service Destroy、同代 Path Generation 重复 refresh 设计可控屏障测试。
+- 从 Python chat.py、rescue2.py、server2.py 及 Transfer Host 分别统计空闲线程、socket、定时唤醒、接口枚举次数；Outbox、ARP 扫描和业务 Beacon 独立记账。
+- 在普通单 STA、STA+AP、多接口、无 LAN、快速 churn 五种基线下形成实际资源测量；当前没有可引用的完整实测数据，禁止填写推测数字。
+- 将源码事实、静态风险、待验证推断、未知项分栏，形成阶段0正式报告与独立审查清单。
+
+状态：阶段0仍 IN_PROGRESS。本节不授权阶段1，也不授权运行时代码修改。
