@@ -332,6 +332,29 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 2. Path Registry、SQLite durable Peer Directory、peer-wide compatibility cache 是三种不同职责的状态，不可合并成单一 endpoint map。
 3. 后续仍需确认惰性过期 Route 的长期内存边界、legacy Registry API 的使用边界，以及 API 21–22 path-less fallback 与现代 Path Version 模型的明确隔离。
 
+
+## 0.9 Android API 21–34 能力分层与兼容测试缺口（2026-12-04）
+
+### 工程平台范围
+
+- 当前 Android 工程 `minSdk=21`、`compileSdk=34`、`targetSdk=34`；因此 API 21–22 是正式支持范围，不可简单删除 legacy path-less Listener 兼容。
+- API 21–22：没有本项目所依赖的 `Network.bindSocket()` per-Network Socket 绑定能力；当前 Chat 只能保持单一 default-route/path-less Primary Listener，不运行现代 Network-bound secondary listener；Transfer PathSet 明确 API 23 以下 fail-closed。
+- API 23–23：可使用 `Network.bindSocket()` 和现代 Path Identity/Generation/Owner 机制；default Network 观察仍使用 INTERNET capability NetworkRequest；独立 Wi-Fi NetworkRequest 不要求 INTERNET，因此无互联网 Wi-Fi 仍可单独触发 LAN Path refresh。
+- API 24+：使用 `registerDefaultNetworkCallback()` 观察默认网络；all-Wi-Fi callback 仍单独观察 Wi-Fi Network，即使默认路由是 Cellular。
+- API 33+ Hotspot Receiver 使用 `Context.RECEIVER_NOT_EXPORTED`；旧版本使用传统 registerReceiver overload。
+
+### 发现的分类一致性风险
+
+- `LanNetworkPath.isWifiLanNetwork()` 明确采用 `WIFI && !VPN`，拒绝 VPN transport。
+- 轻量业务 `buildNetworkSnapshot()` 的 transport 分类先检查 WIFI，再检查 CELLULAR/VPN；若系统/OEM 返回 capabilities 同时带 WIFI 与 VPN transport，业务快照可能显示 WIFI，而 LAN Path Selector 会拒绝该 Network。此为静态逻辑不一致风险，是否出现取决于真实平台返回值；不能宣称已经现场误判。
+- 统一 Observation Model 必须使用一个明确的 transport classifier，区分 VPN 本身、VPN underlying networks 与真实 Wi-Fi LAN path；默认 Internet route 和本地 LAN path 必须分别建模。
+
+### API 测试矩阵缺口
+
+- 当前路径/路由单元测试主要使用 JVM/Robolectric，热点/广播 ingress 测试使用 Robolectric SDK 34；未见覆盖 API 21、22、23、24、33/34 的系统 NetworkCallback 集成测试。
+- 阶段后续必须分别验证 API 21/22 单路径 legacy 收发；API23 Network.bindSocket 与无互联网 Wi-Fi；API24+ default route 与 all-Wi-Fi callback 分离；VPN+Wi-Fi、Cellular 默认路由下仍保留 Wi-Fi LAN；API33+ Receiver flags 与热点事件可用性。
+- 真机/模拟器矩阵必须区分系统版本、厂商实现和网络拓扑，不能用一个 Robolectric SDK 34 通过结果代替全部版本。
+
 ## 1. 设计决策与不可变边界
 
 ### 1.1 采用“统一控制面 + 平台适配器 + 独立数据面”
