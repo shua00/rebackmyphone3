@@ -404,11 +404,11 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 
 ### NetworkCallback 注册入口与并发关系
 
-- Service Startup Thread 在初始化阶段直接调用 \`registerNetworkCallback()\`；Self-heal 在 \`maintenanceExecutor\` 上执行，也会在发现任一 callback 字段为空时调用同一方法。Startup 不在 maintenanceExecutor 内执行，因此两条调用路径可以并发。
-- \`registerNetworkCallback()\` 没有 Observer Registration Owner、注册锁或原子状态机。方法开头只在两个 callback 字段都非空时返回；若任一为空，就尝试注销当前字段并置空，然后重新构造并注册一对 callback。
+- Service Startup Thread 在初始化阶段直接调用 `registerNetworkCallback()`；Self-heal 在 `maintenanceExecutor` 上执行，也会在发现任一 callback 字段为空时调用同一方法。Startup 不在 maintenanceExecutor 内执行，因此两条调用路径可以并发。
+- `registerNetworkCallback()` 没有 Observer Registration Owner、注册锁或原子状态机。方法开头只在两个 callback 字段都非空时返回；若任一为空，就尝试注销当前字段并置空，然后重新构造并注册一对 callback。
 - 默认网络 callback 对象先赋给字段，再调用 ConnectivityManager 注册；注册成功后才继续创建 Wi-Fi callback 对象并注册。两个系统注册调用之间存在可被 Service Destroy 或另一注册调用交错的窗口。
 - 成对注册失败时 catch 分支会注销两个字段并置空，这覆盖“第二个 callback 注册失败”的回滚；但成功路径没有在两个注册调用结束后再次检查 serviceDestroyed，也没有在发现销毁后补偿注销。
-- \`onDestroy()\` 先通过 Dispatch Gate 设置 serviceDestroyed 并撤销 Path Owners，随后停止线程/关闭执行器，最后才读取 callback 字段并调用 unregister。注册与最终注销没有共同状态机或锁序。
+- `onDestroy()` 先通过 Dispatch Gate 设置 serviceDestroyed 并撤销 Path Owners，随后停止线程/关闭执行器，最后才读取 callback 字段并调用 unregister。注册与最终注销没有共同状态机或锁序。
 
 ### 静态竞态时序
 
@@ -421,14 +421,14 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 
 ### Hotspot Receiver 对照与销毁边界
 
-- \`registerLanHotspotStateReceiver()\` 当前只由 Startup Thread 调用；本轮没有发现 Self-heal 并发注册该 Receiver 的第二入口。
-- Receiver 注册后先发布 \`lanHotspotStateReceiver\` 字段，再检查 serviceDestroyed；若 Destroy 已先发生，则注册线程自己立即 unregister。这能补偿 Destroy 先看到 null、随后 Receiver 注册完成的窗口。
+- `registerLanHotspotStateReceiver()` 当前只由 Startup Thread 调用；本轮没有发现 Self-heal 并发注册该 Receiver 的第二入口。
+- Receiver 注册后先发布 `lanHotspotStateReceiver` 字段，再检查 serviceDestroyed；若 Destroy 已先发生，则注册线程自己立即 unregister。这能补偿 Destroy 先看到 null、随后 Receiver 注册完成的窗口。
 - Destroy 若在字段发布后执行，则可读到字段并注销；注册线程随后二次 unregister 会被异常保护吞掉。就当前单一注册入口而言，这比 NetworkCallback 注册流程完整。
 - Receiver 的 post-register 补偿不能直接替代 NetworkCallback pair owner：后者有两个系统注册动作、Startup/Self-heal 两个入口和中间部分注册状态。
 
 ### 测试证据与必需故障注入
 
-- 当前 \`TrackingServiceLifecycleTest\` 覆盖多个 Executor/ACK/Store teardown 时序；测试树未发现专门覆盖 default + all-Wi-Fi NetworkCallback 注册/注销交错的 Android 系统集成测试。
+- 当前 `TrackingServiceLifecycleTest` 覆盖多个 Executor/ACK/Store teardown 时序；测试树未发现专门覆盖 default + all-Wi-Fi NetworkCallback 注册/注销交错的 Android 系统集成测试。
 - 必须建立可控的 Observer Adapter/ConnectivityManager 测试屏障，分别在 default register 前/调用中/返回后、Wi-Fi register 前/调用中/返回后暂停；与 onDestroy、Self-heal 并发交错。
 - 断言必须覆盖：每个成功注册的 callback 最终恰好注销一次；Destroy 完成后系统中无活动 callback；两个 callback pair 的字段/真实注册状态一致；已关闭 Service Epoch 的 callback 事件不能提交状态更新；注册失败后可安全重试。
 - Hotspot Receiver 同时验证 Destroy-before-register-return、Destroy-after-field-publication 和重复注册保护。随后再在 API 21/22/23/24/33/34 与 OEM 真机矩阵验证平台行为。
