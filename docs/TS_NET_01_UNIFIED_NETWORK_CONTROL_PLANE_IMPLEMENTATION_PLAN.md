@@ -2,7 +2,7 @@
 
 > 文档类型：专项实施计划 / 执行基线。  
 > 专题等级：P0。  
-> 当前状态：**计划已批准进入隔离分支实施；阶段 0（完整只读架构审计）待执行。**  
+> 当前状态：**AUDITING / IN_PROGRESS（阶段 0 完整只读架构审计进行中；仅完成首轮证据盘点，尚未达到退出门槛）。**  
 > 权威状态入口：`docs/GOVERNANCE_MASTER.md`。  
 > 项目级架构原则：`docs/UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md`。  
 > 本文负责固定本专题的架构决策、阶段顺序、交付门槛和中断接续规则；不另建全局状态中心。
@@ -25,6 +25,63 @@
 **平台适配器报告网络事实 → 统一状态模型维护路径事实 → 单一协调器计算期望路径 → Reconciler 使实际资源收敛 → Peer × Path 路由登记认证可达性 → Chat/Transfer 等数据面按各自策略使用路径。**
 
 本计划批准的是隔离分支内的专项审计、设计、实现和验证，不包含生产同步授权。
+
+
+## 0.1 当前审计进度与代码基线（2026-12-04）
+
+### 分支与代码基线
+
+- 生产权威分支：`feature/lan-p2p-v2-only`，当前 HEAD `fd7161b8c3f1d1deebbf1c7b686a45d915db005b`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。
+- 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前文档 HEAD `b8f5a455de20e3f06e2bf35b85987c10bca8e21a`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
+- 两分支并非线性关系：相对审计代码基线，生产分支有 1 个独有提交，内容仅涉及治理/进度文档；隔离分支另有 39 个独有提交。审计必须同时区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
+- 隔离分支在 `3f94cfb` 之后的 `b2f8...`、`b8f5...` 为文档治理提交；本轮未修改运行时代码、测试、依赖、协议或 workflow。
+
+### 首轮已确认事实（阶段 0 尚未完成）
+
+**Android 网络感知基础：**
+
+- 已有 default NetworkCallback、独立 all-Wi-Fi NetworkCallback、热点/Tethering 广播 Receiver、Service startup 初始快照、发送路径校验触发刷新、用户手动刷新及 Listener 失败/恢复事件。
+- Android 7.0+ 使用 `registerDefaultNetworkCallback`；API 21–23 使用带 `NET_CAPABILITY_INTERNET` 的 NetworkRequest 作为默认网络观察兼容路径。另一个 Wi-Fi NetworkRequest 不要求 INTERNET capability，因此 Wi-Fi 无互联网仍有独立 Wi-Fi 观察入口。
+- `maintenanceExecutor` 是单线程、有界队列（8）的维护执行器；目前只有 `peer-route-refresh`、`wifi-lan-refresh`、`network-refresh` 三类任务按类别合并。它不是唯一 Network State Coordinator：其他任务仍可直接排队调用刷新/资源方法，启动路径也有直接调用。
+
+**Android 已有路径与资源生命周期能力：**
+
+- 已有不可变 `LanNetworkPath`、`LanPathIdentity`、`LanPathVersion`、`LanPathLifecycle`、`LanPathGenerationRegistry`、`LanPathResourceOwner`、`LanDispatchGate`、`LanChatListenerRuntime`、`LanChatPathRegistry` 和 `LanAdaptiveRouteSelector`。
+- 已具备 Service Epoch、Path Identity/Generation、具体 Resource Owner、Lease/Gate、Peer × Path RouteBinding 等局部生命周期和授权隔离基础；这些成果必须保留。
+- 这些组件尚未组成覆盖所有网络事件和 Chat/Transfer 资源的唯一状态协调/Desired-Actual Reconciliation 闭环。
+
+**重复观察与分散资源控制：**
+
+- `refreshWifiLanTransport()` 依次触发 Chat Path Plan、Transfer TCP/Pairing/Discovery 刷新和 Wi-Fi fingerprint 更新。
+- `refreshLanChatListenerPathPlan()` 获取 `currentLanTransferPathSet()`，并另行调用 `selectWifiLanNetwork()`。
+- `refreshLanTransferTcpListener()` 又分别调用 Pairing Host、Discovery，并自行获取路径集；Pairing Host、Discovery 各自也会获取路径集。
+- `currentLanTransferPathSet()` 遍历 `getAllNetworks()`、Capabilities、LinkProperties，再调用 `enumerateUnrepresentedLanCandidates()`；后者再次枚举 Network/Capabilities/LinkProperties 和本地 NetworkInterface。一次网络事件可导致多轮完整观察，尚待对各调用路径做精确计数。
+- Chat Primary、Secondary Listener 与 Transfer TCP、Pairing Host、Discovery 已有独立资源对象和 Owner/Lease 管理，但刷新入口和 Desired 集合仍分散在 TrackingService 多个方法中。
+
+**AP 身份与接收：**
+
+- `WIFI_AP_STATE_CHANGED` / `TETHER_STATE_CHANGED` Receiver 当前只触发刷新，不解析或发布 AP interface identity/state evidence。
+- `LOCAL_INTERFACE_CANDIDATE` 由活动、非 loopback 的 site-local IPv4 接口枚举得到；再排除已由 ConnectivityManager 表示的 Cellular/VPN 接口。它仍是候选接口，不是 Wi-Fi AP / tethering role 的证明。
+- `BROADCAST_INGRESS` Policy/Role 和 wildcard Socket Binder 已存在，但 TrackingService 尚未将其接入 Listener Reconciliation；当前候选路径的接收仍使用精确本地地址绑定，真实 AP 广播投递尚未证明。
+
+**Python / Rescue2 / Server2：**
+
+- `lan_p2p_network_paths.py` 提供可选 psutil 的 IPv4 活动接口快照（接口名、地址、前缀、显式广播地址）；`lan_p2p_socket_binding.py` 提供 Linux SO_BINDTODEVICE / Windows IP_UNICAST_IF 与源地址绑定。它们是局部采集/绑定工具，不是事件驱动状态管理器。
+- `chat.py`、`rescue2.py`、`server2.py` 的 UDP Listener 均采用 wildcard bind，并在 bind/receive 错误后固定 sleep 再重建；尚未发现接口变化订阅、Path Generation、资源 Owner 或 Desired/Actual Reconciliation。
+- Python Outbox 恢复 Worker 的定时等待/到期扫描属于消息可靠投递机制，不等同网络状态感知；Rescue2 手动 LAN 扫描/周期探测属于用户触发工具；Server2 每 5 分钟 offline detector 属于设备上报失联业务检测，不得误计为网络接口感知。
+- Python 当前缺少与 Android 一致的路径身份、网络能力、Peer × Path Route 生命周期和平台事件适配契约。
+
+### 阶段 0 尚未完成的审计项
+
+1. 完整列出 TrackingService 所有网络状态写入点、资源创建/撤销副作用和直接调用来源，形成可核对的调用图。
+2. 补齐 Transfer TCP、Pairing Host、Discovery 的线程/Socket/Owner/Lease 创建、启动、失败、关闭顺序与并发边界。
+3. 完成 Peer Route 注册、刷新、过期、失效、认证上下文与路径 generation 的状态流审计。
+4. 对 Android Listener Retry、Secondary Retry、Outbox/ACK、Pairing COMMIT、HTTP report retry、Service self-heal 分别归类，核实取消/替换/代际保护。
+5. 完成 API 21–22、API 23+、无互联网 Wi-Fi、VPN/蜂窝并存和 Android 12+ AP 事件可见性边界审计。
+6. 补齐 Python 三个进程的线程、Socket、接口快照、恢复重试和用户扫描生命周期；区分后台轮询与业务维护定时器。
+7. 形成事实/推断/未知清单、风险等级、证据位置、生产与隔离差异，以及最小侵入迁移映射。
+
+**当前结论仅为首轮审计结论：项目已有相当数量的网络感知、路径代际和资源生命周期基础；主要缺口是观察事实重复采集、控制入口分散、跨模块缺少唯一状态协调，以及 Python 侧缺少对应生命周期模型。阶段 0 未通过前不得修改运行时代码。**
 
 ## 1. 设计决策与不可变边界
 
