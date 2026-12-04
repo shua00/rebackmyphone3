@@ -134,6 +134,44 @@
 4. Python 目前有本地接口快照/绑定原语和业务级 Peer HELLO/Outbox，却没有平台网络事件适配、统一路径生命周期和 Listener 资源 reconciliation；三个进程的 1 秒 Outbox 到期轮询是另一个低资源问题。
 5. 阶段 0 仍未完成；当前只是首轮资源/路由/重试盘点，尚未完成所有写入点与副作用的全调用图、测试证据核对和最终风险排序。
 
+
+## 0.3 网络事件合并、队列背压与重复观察审计（2026-12-04）
+
+### 维护执行器不是统一协调器
+
+- `maintenanceExecutor` 为单线程、有界队列（容量 8，AbortPolicy），可以串行执行被提交的维护任务；它本身不拥有唯一 Network State，也不统一计算 Desired/Actual Resource Set。
+- 当前只有 `peer-route-refresh`、`wifi-lan-refresh`、`network-refresh` 三个 taskName 进入 `executeCoalescedMaintenance()`。同一类任务运行期间到达的多次事件最多合并为一次额外快照重算，避免无限堆积。
+- Hotspot/Tether Receiver 使用 `hotspot-path-refresh`，不在上述三类合并名单中；启动、用户刷新、部分 transfer/maintenance 入口也使用独立 taskName。因此网络事件合并并不统一。
+- 队列满时采用 AbortPolicy。普通 `executeMaintenance()` 记录拒绝日志后返回；`executeCoalescedMaintenance()` 将状态复位后也返回，没有独立持久化 pending marker 或 guaranteed replay。它依赖后续系统回调/用户动作再次触发，队列饱和时存在事件最终未被处理的风险，需要确定性队列饱和测试。
+- `registerNetworkCallback()` 成对注册 default 与 all-Wi-Fi observer，但当前生产代码未在注册完成后与 Service Destroy 使用同一注册锁做最终状态复查/补偿注销。既有风险台账 TS-LC-01 已记录该 NetworkCallback 注册与 onDestroy 交错风险；本专项必须把它纳入统一适配器生命周期审计，而不能只修 Listener。
+
+### 一次 Wi-Fi 事件的重复采集路径
+
+在 Transfer 功能启用时，当前典型链路为：
+
+1. `refreshWifiLanTransport()` 调用 Chat Path Plan。
+2. `refreshLanChatListenerPathPlan()` 调用 `currentLanTransferPathSet()`，随后另行调用 `selectWifiLanNetwork()` 选主 Wi-Fi。
+3. 同一个 `refreshWifiLanTransport()` 再调用 `refreshLanTransferTcpListener()`。
+4. Transfer TCP refresh 依次刷新 Pairing Host、Discovery、TCP Listener；这三个资源刷新各自可重新获取 `currentLanTransferPathSet()`。
+5. 最后 `buildWifiLanFingerprint()` 再调用 `selectWifiLanNetwork()`。
+6. Transfer TCP refresh 还会先无条件执行 `logLocalLanInterfaceCandidates()`，即使 Transfer 功能关闭也会枚举一次本地 NetworkInterface 并输出候选诊断。
+
+因此一次 Wi-Fi 回调不只是“刷新一次路径”：Transfer 开启时存在多次 ConnectivityManager 全量枚举、LinkProperties 读取和本地 NetworkInterface 枚举；Transfer 关闭时仍保留 Chat PathSet/主 Wi-Fi/fingerprint 多次读取，以及一次无条件接口候选诊断枚举。精确调用次数会受路径数、方法早退和 API 版本影响，阶段0需以可注入计数器/静态调用图给出分场景上界。
+
+### 与项目级低资源/事件驱动原则的对照
+
+- 设计文档要求单路径快路径不增加周期扫描、无效探测或每包枚举；当前普通单路径没有额外 Chat Secondary Listener，但网络变化事件仍存在重复完整观察，属于控制面刷新成本，不应误报为后台周期扫描。
+- Transfer Discovery 的 15 秒 Beacon 仅在用户开启默认关闭的文件传输功能时运行，属于候选租约刷新；必须在资源预算中单独测量，不能算作通用网络感知轮询。
+- Python 三端 Outbox Worker 每秒到期查询不是网络接口扫描，却与“Outbox 是可靠投递账本，不是网络探测器；无伙伴时等待事件”的项目原则存在张力。应作为 Python 协议调度的独立治理项，不能为统一网络控制面而把消息级重试吞并。
+
+### 当前风险判断
+
+- **高优先级架构缺口：** 事件入口已存在但没有单一、可恢复的网络状态协调；不同 taskName 仍各自拥有刷新/资源副作用。
+- **性能/一致性风险：** 同一事件多次读取可能在网络快速切换期间得到不同快照，造成同一批 Chat/Transfer 资源不是基于同一网络事实决策；重复枚举也增加事件风暴时 CPU/系统 IPC。
+- **可靠性风险：** 有界维护队列拒绝后没有保证重放；热点广播任务未按事件类别合并；NetworkCallback 注册/销毁交错尚未闭合。
+- **资源风险：** Transfer 关闭时仍执行候选接口诊断枚举；Python Outbox worker 每秒唤醒属于独立的后台轮询成本。
+- 这些均是静态审计发现/风险判断，不等同于已在真机上复现的故障；必须通过计数测试、队列饱和注入和 Android 生命周期测试补齐证据。
+
 ## 1. 设计决策与不可变边界
 
 ### 1.1 采用“统一控制面 + 平台适配器 + 独立数据面”
