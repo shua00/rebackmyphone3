@@ -785,7 +785,7 @@ Reconciler 维护两个明确集合：
 | TrackingService 源文件 Blob | `42b94d5f778d8e567b11dfa28399823b935f502e` |
 | 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
 | 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
-| 当前下一步 | Android/Python hello/ack 首轮静态调用链已完成；继续盘点 Server2 的 source_ip、udp_source_ip、local_ip、last_valid_ip 全部引用和用途，再完成路径报告生命周期、故障注入矩阵与资源预算 |
+| 当前下一步 | Android/Python HELLO-ACK、Server2 地址字段用途与路径报告生命周期首轮静态追踪已完成；下一步形成跨平台故障注入矩阵、验证预算与资源预算，并冻结阶段0正式退出条件 |
 | 当前禁止 | 修改运行时代码；AP wildcard 接线；生产分支同步；新增轮询/退避补丁 |
 
 注意：本文提交后隔离分支 HEAD 会前移到新的文档提交。恢复时必须重新读取 HEAD；上表中的写入基线仅用于追溯，不是后续代码修改的默认父提交。
