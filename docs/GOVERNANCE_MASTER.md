@@ -208,3 +208,11 @@
 - 修复边界：无有效 LAN path 时不发布 Primary、不获取 MulticastLock、不进行定时空转；等待 Network/热点/路径计划事件；有效 `LOCAL_INTERFACE_CANDIDATE` AP 路径必须仍可准入；startup readiness 与 selfHeal 不得在路径计划未就绪时抢跑；真实 bind/receive 失败保留有界退避；HTTP失败不得耦合 UDP恢复。
 - 必须测试：sentinel 无 Lease/Socket/MulticastLock；合法 STA 路径成功；合法 AP/local-interface candidate 在无 STA 时成功；startup/selfHeal早于初始 plan 时安全 defer；路径从无效变有效时只启动一次；path撤销与generation handoff；stale Lease不可dispatch；无路径无5秒/8秒轮询；HTTP故障不触发UDP恢复。
 - 当前状态：只完成文档升级和隔离分支创建；修复代码、测试、CI和真机复测均未完成。不得标记为已修复。
+
+
+## 6.5 TS-NET-01：Python 服务停服与 Dispatcher 生命周期补充（GOV-2026-12-04-035）
+
+- Python `chat.py`、`rescue2.py`、`server2.py` 当前没有统一 Stop Event / SIGTERM、SIGINT graceful shutdown 编排，服务入口未调用共享 `BoundedPacketDispatcher.close()`；server2 的 HTTP executor 与 health/UDP/后台 worker 也未由一个停服流程统一收敛。
+- Dispatcher 的 close-vs-submit 存在静态竞态候选，尚未动态复现；必须通过并发故障注入确认，不得提前标记为已发生故障。
+- Android `TrackingService.onDestroy()` 已有更完整的资源撤销、Ingress 停止、Executor drain、SQLite 延后关闭和 NetworkCallback 注销链；仍需并发销毁测试验证。
+- 阶段0仍 IN_PROGRESS / NOT PASSED。下一步取得 Armbian 实际 systemd unit 与有效属性，并完成跨端停服故障注入设计；不得将 systemd 进程重启成功当作应用层 graceful shutdown 通过。
