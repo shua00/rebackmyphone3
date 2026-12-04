@@ -1636,3 +1636,42 @@ Reconciler 维护两个明确集合：
 - 后续测试设计：阻塞 Pairing handler，调用 Host.close()，验证活动 Socket 关闭、accept 线程退出、worker 最终终止、无关闭后回调/状态提交；同时测试 Transfer TCP 活动 session 与 Store closer 的 drain 顺序、Discovery close 超时和 Path Owner revoke 后无继续发送。
 
 状态：Transfer TCP Listener/Discovery 有明确的有界 close/join；Pairing Control Server 缺 worker pool termination wait 是源码事实，实际尾留时长和关闭后副作用待动态注入。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.29：Python 服务级 shutdown 与 daemon worker 生命周期（2026-12-04）
+
+本节继续核对 Python 端服务启动/退出，不把 Python 解释器终止时 daemon thread 被进程整体回收误认为应用完成了有序资源关闭。依据生产 Blob：chat.py a52f3fec6ee8e3d13955513bd99b5cc168c4c87c；rescue2.py 80817b4dfb5b5e39d197c0d627440f62950abaab；server2.py 72b4709d5a78583af022e0e034a161dc44978d91；lan_p2p_core.py 4a88d97316b09e64662001592de1b902d457549c。
+
+#### 一、服务线程启动事实
+
+- chat.py 独立模式将 udp_listener() 作为 daemon thread 启动；PROXY_MODE 分支不启动本地 UDP listener。
+- rescue2.py 启动 log receiver 与 UDP listener daemon threads；UDP listener 内启动单例 recovery worker daemon thread。
+- server2.py 启动 health_server、udp_listener、offline_detector、cmd_cleaner daemon threads；UDP listener 内启动单例 recovery worker daemon thread。
+- 三个服务的 recovery worker 由 _V2_RECOVERY_WORKER_STARTED 标记防止重复启动；supervisor 捕获普通 Exception 并在意外返回后 sleep(1.0) 重启内部循环。
+- 本轮在三个服务入口未发现 signal.signal(SIGTERM/SIGINT, ...) 注册、atexit 清理钩子或统一 stop Event；server2.py 的 faulthandler SIGUSR1 注册仅用于线程栈诊断，不是 shutdown handler。
+
+#### 二、BoundedPacketDispatcher.close() 语义
+
+- close() 设置 closed Event，然后逐个 join 已启动的三个 lane worker；默认 timeout_seconds=1.0 是每个 worker 的 join 上限，不是整个 dispatcher 的总超时。
+- lane worker 在 closed 后仍会 drain 自己队列中已排队任务；若 handler 长时间阻塞或忽略退出条件，单次 join 超时后 close() 可以返回而 worker 仍存活。
+- 服务代码没有调用 _V2_PACKET_DISPATCHER.close()，因此服务进程正常 stop 时没有显式安排 dispatcher drain/close。
+- UDP listener finally 关闭当前 Socket；但 recovery worker 可能仍持有旧 UDP_LISTENER_SOCKET 引用并每秒醒来检查。没有 stop Event 时它不会因 listener loop 退出而主动终止。
+
+#### 三、服务级关闭风险与未知项
+
+1. SIGTERM/KeyboardInterrupt 下主线程退出后，daemon listener/recovery/dispatcher workers 不会阻止解释器结束；这避免进程永久挂住，但不构成 SQLite 事务、队列、Socket 与日志资源的有序 drain 保证。
+2. listener 的 finally close() 只覆盖 listener Socket；未覆盖 dispatcher workers、recovery worker、Rescue2 log receiver、Server2 health/offline/cleanup daemon threads 的显式停止与 join。
+3. 端口占用/重启测试若只检查进程退出后端口释放，可能掩盖关闭前的队列丢弃或后台 handler 中断；需要分别观测 graceful stop 与 forced termination。
+4. 需要确定：主服务退出时是否应先禁止新 UDP submit、再 drain Dispatcher、关闭 Socket、通知 recovery worker、等待线程退出、最后关闭 SQLite；Server2 其他 daemon workers 是否有独立关闭顺序。
+5. 目前没有证据证明生产环境发生 SQLite 损坏、线程泄漏或命令丢失；这些是 shutdown contract 未闭合的风险，不应写成已发生故障。
+
+#### 四、后续确定性测试要求
+
+- 分别以 SIGTERM、SIGINT/KeyboardInterrupt、正常服务 stop 启动/停止 chat.py 独立模式、rescue2.py、server2.py。
+- 在停止前人为阻塞一个 ACK handler、一个 Peer handler 和一个 Message handler；验证拒绝新 submit、排空/丢弃策略、close() 返回时间、worker 存活时间、SQLite 最后一次写入和 UDP Socket FD。
+- 阻塞 recovery worker 的 SQLite 查询并停止 UDP listener；确认它收到 stop 信号后不再每秒重试、不持有已关闭 Socket、不继续修改数据库。
+- server2 还需验证 health_server/offline_detector/cmd_cleaner 的退出；rescue2 需验证 log receiver 退出；chat proxy 模式应确认不会错误启动本地 UDP listener。
+- 停止后立即重启服务，确认 UDP 8888 与其他端口无残留占用、没有旧实例继续发包/写库，记录进程内线程数与 FD。
+
+状态：Python 服务 daemon 线程启动方式、Dispatcher close 语义、未发现服务级 stop hook/close 调用点为源码事实；正常退出时的线程尾留、队列丢弃和端口重启影响尚未动态验证。阶段0仍 IN_PROGRESS。
