@@ -72,7 +72,7 @@
 | TS-LC-01/02旧候选PR | BLOCKED（独立审查） | PR候选Run `46881280116` 8/8通过 | 未审查、未合并、未同步生产 | [Draft PR #4](https://github.com/shua00/rebackmyphone3test/pull/4)，head SHA `3e62802247ff7f51f76bd5fe9d91efc51139746b`；采用 `registrationLock` | 与当前 `ServiceRegistrationGate` 候选不是同一实现；不能合并两套CI证据。PR #4保持Draft |
 | TS-LISTENER-01 | BLOCKED（独立审查/设备验证） | CI_PASSED：Run `46883571471`第二次尝试（run_attempt=2）8/8 Jobs成功；Android单测、Debug APK、Slim Release APK成功；首次失败为Robolectric Maven依赖下载 `SocketException: Connection reset`，无业务代码变更后重跑成功 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-listener-01-noop-reschedule-prod-baseline` HEAD `150d52398c34f1073310a4a1749429cbc64e52d9`；CI验证提交 `5812c70fa09e52124ce9e7ecfcf95280339b071d`；候选代码提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4`；Artifact 817,056 bytes / ID `15673318203` | 独立审查和真机/OEM Listener运行/失败恢复验证待完成；不把自动化CI通过视为生产同步或现场验收 |
 | TS-DATA-02 | TESTING（隔离候选冻结；ZTE单设备现场验证完成，其他设备/网络待验证） | DEVICE_VERIFIED（范围限定：ZTE A2023BH Android 11、当前局域网；另有CI Run `47047132814` 8/8 Jobs） | TEST_AUTHORIZED / ISOLATED_VERIFIED / REVIEW_B_PASSED_WITH_LIMITATIONS / FIELD_PARTIAL / REVIEW_A_PENDING；生产未授权同步、未修改 | 测试分支 `test/ts-data-02-log-upload-snapshot` 最新文档提交 `a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e`；代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`；[隔离验证报告与现场记录](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md) | ZTE单设备已验证HTTP 503保留、真实gzip落盘、clearAfter=false保留、clearAfter=true清理已封存快照并保留新活动日志；Rescue2 0/1时间戳统计不能代表HTTP结果，需单独治理。Redmi Note 8/Redmi 4X、热点/移动数据/VPN切换、真实网络断连、长期增长及A级独立审查仍待完成；高风险日志保留/删除变更不得仅凭B级放行，生产同步需A级审查或用户明确例外决策并另行授权 |
-| TS-NET-01 | IMPLEMENTING（P0） | E3现场日志确认持续 Lease 发布失败；E2当前HEAD调用链确认 sentinel 被发布后捕获失败 | TEST_AUTHORIZED / ISOLATED_FIX_IN_PROGRESS；生产代码未改 | 生产基线 `74cce04635644a6e783254684bf1a93cfd835304`；TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` | 优先修复无效路径准入、MulticastLock时机、启动就绪屏障和无路径重试；覆盖有效AP候选，不得以禁用热点路径规避 |
+| TS-NET-01 | AUDITING / IN_PROGRESS（P0；阶段0完整只读审计） | E3现场日志确认 Primary ingress Lease 发布失败循环；E2源码确认旧根因链；Android/Python HELLO-ACK 首轮静态调用链完成；跨端对等 Peer×Path 尚未形成/验收 | AUDIT_ONLY / ISOLATED；阶段0退出前禁止运行时代码修改；生产同步未授权 | 生产权威计划 [TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)；生产 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；隔离代码基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`；隔离当前文档 HEAD `67caa3865248302f7417482986062170a0a6db35`；事件 `GOV-2026-12-04-023` | 继续盘点 Server2 对 source_ip/udp_source_ip/local_ip/last_valid_ip 的全部引用与用途；完成对端路径信息 TTL/乱序/重启生命周期、故障注入矩阵和资源预算；阶段0未通过前不进入阶段1/AP wildcard/运行时代码修改 |
 | TS-NET-02 | AUDITING | STATIC_AUDIT：Secondary Listener可验证Peer，但空收件人首发只走主路径；主Listener绑定失败时次路径不提升为发送入口 | 仅静态发现；未授权生产实现 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)及TrackingService风险台账 | 先明确多路径收件人准入/发送降级语义，再建立隔离回归 |
 
 ## 5. 测试仓库开放PR快照
@@ -123,6 +123,18 @@
 - **执行状态**：本决策已进入生产权威文档；TS-NET-01 阶段0实现审计仍在隔离分支进行，阶段0未通过。隔离分支报告不能自行改变生产总控状态；每次审计结论应回写生产总控/事件日志，经复核后成为项目权威记录。
 - **当前生产代码状态**：本事件只更新文档，不修改生产运行时代码、测试、依赖、协议或 CI workflow；未触发 CI。不得将本次文档决策表述为已实现或已验收。
 
+
+
+## 6.4 当前P0：TS-NET-01 网络感知控制面只读审计（GOV-2026-12-04-023）
+
+- **权威专题计划**：[TS-NET-01 统一网络控制面专项计划](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)。生产分支文档是唯一权威；隔离分支只作为审计/实现工作区。
+- **当前阶段**：阶段0完整只读审计，IN_PROGRESS。不能因为已有部分路径生命周期组件或 HELLO/ACK 握手就宣告阶段0通过。
+- **Android 首轮结论**：已有精确 Ingress Context、nonce→Socket/Path/Generation/Resource Lease 绑定、Peer×Path 内存 RouteBinding 和持久化准入 CAS；SQLite Peer Directory 仍为 peer_id 单行，不能持久化同一 Peer 的多条路径。
+- **Python 首轮结论**：chat.py/Rescue2/Server2 共用 HMAC v2/nonce challenge，使用真实 UDP recvfrom endpoint；但 Peer Directory 仍是 service-scope + peer ID 单行，wildcard socket 未绑定具体接口，无本地 Path Generation/Socket Lease/Peer×Path 持久化。
+- **跨端结论**：当前可实现设备级互通和双向 challenge，但尚未实现双方对等、可恢复的 Peer×Path 协同；这属于源码结构差距，不代表已复现现场多网卡故障。
+- **下一步**：完成 Server2 地址字段用途清单；再审计路径报告的过期、乱序、重复、设备重启/instance 变化与 TTL；最后形成拓扑故障注入矩阵、资源预算和阶段0正式退出报告。
+- **执行边界**：本轮只更新文档；阶段0退出前不改运行时代码、测试、依赖、协议，不接入 AP wildcard，不进行生产代码同步。
+
 ## 7. 总控更新事务与中断恢复
 
 每次总控变更按以下流程执行：
@@ -145,6 +157,7 @@
 ## 8. 证据入口
 
 - 项目级网络感知与多端协同架构：[UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md](UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md)
+- TS-NET-01 P0 专项权威计划：[TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)
 - LAN P2P专题技术进度：[LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
 - TrackingService专题技术进度：[TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md)
 - TrackingService风险台账：[TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md)
@@ -155,6 +168,7 @@
 
 - 初始建立事件：[2026-12-03 总控建立与职责迁移](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-001`。
 - 多端路径协同定位为网络感知增强能力：[2026-12-04 生产架构决策](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-022`。
+- TS-NET-01 Android/Python HELLO-ACK 首轮只读调用链审计：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-023`。
 - TS-DATA-02 B级多视角反向审查与重试文件名缺陷修复：[2026-12-03 TS-DATA-02 B级审查](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-007`。
 - TS-DATA-02 rename失败/回滚故障注入：[2026-12-03 TS-DATA-02 rename rollback tests](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-009`。
 - TS-DATA-02 Android真机/OEM现场验证准备：[2026-12-03 TS-DATA-02现场验证计划](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-010`。
