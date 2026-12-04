@@ -24,17 +24,17 @@
 
 **平台适配器报告网络事实 → 统一状态模型维护路径事实 → 单一协调器计算期望路径 → Reconciler 使实际资源收敛 → Peer × Path 路由登记认证可达性 → Chat/Transfer 等数据面按各自策略使用路径。**
 
-本计划批准的是隔离分支内的专项审计、设计、实现和验证，不包含生产同步授权。
+本文件是生产分支唯一权威的 TS-NET-01 专项计划；阶段审计结论、架构决策和状态以本文件及生产 GOVERNANCE_MASTER/治理事件日志为准。代码审计与隔离验证可在隔离分支执行；任何生产运行时代码同步均须另行授权。
 
 
 ## 0.1 当前审计进度与代码基线（2026-12-04）
 
 ### 分支与代码基线
 
-- 生产权威分支：`feature/lan-p2p-v2-only`，当前 HEAD `fd7161b8c3f1d1deebbf1c7b686a45d915db005b`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。
-- 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，本节建立时的文档检查点 `6a4882ab4e4c966985adfc83ef80c0205ddcce8f`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
-- 两分支并非线性关系：相对审计代码基线，生产分支有 1 个独有提交，内容仅涉及治理/进度文档；隔离分支另有 39 个独有提交。审计必须同时区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
-- 隔离分支在 `3f94cfb` 之后的 `b2f8...`、`b8f5...` 为文档治理提交；本轮未修改运行时代码、测试、依赖、协议或 workflow。
+- 生产权威分支：`feature/lan-p2p-v2-only`；本轮审计文档写入前的权威快照 HEAD `426c0d766a7afa6e0cf34ff37937fc502684320a`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`（本轮生产提交仅改文档，运行时代码 Blob 未变化）。
+- 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前 HEAD `67caa3865248302f7417482986062170a0a6db35`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
+- 隔离分支相对 `3f94cfb` 的后续 76 个提交经比较仅涉及 7 份文档文件；运行时代码、测试、依赖、协议和 workflow 未变化。生产与隔离分支并非线性关系，必须区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
+- 当前 Android hello/ack 调用链审计同时核对了生产与隔离代码：TrackingService.java 中 handleAuthenticatedLanPacket()、sendPeerHello() 相关区段一致；LanChatDispatchContext、LanChatPathRegistry、LanChatStore 相关文件 Blob 也一致。该一致性只覆盖本次追踪的文件/区段，不替代全文件差异审计。
 
 ### 首轮已确认事实（阶段 0 尚未完成）
 
@@ -781,18 +781,19 @@ Reconciler 维护两个明确集合：
 | 状态 | AUDITING / IN_PROGRESS（只读审计进行中，未修改运行时代码） |
 | 隔离分支 | `fix/p0-ts-net-01-primary-ingress-lease-20261203` |
 | 专项计划提交前基线 HEAD | `fef55576bc90c3365c2df9319ed11d2dba6c562a` |
-| 当前审计基线 HEAD | `b2f8a972945c4cf1735530c02e7508916edeffcd`（文档提交；运行时代码未变化） |
+| 当前审计基线 HEAD | `67caa3865248302f7417482986062170a0a6db35`（当前隔离分支 HEAD；相对 `3f94cfb` 的后续提交仅为文档变更，运行时代码未变化） |
 | TrackingService 源文件 Blob | `42b94d5f778d8e567b11dfa28399823b935f502e` |
 | 运行时代码/测试候选 | `3f94cfb810fa0247d84251bba218ea45ee7a3d86` |
 | 对应 CI | Run `47164581815`，8/8 Jobs 成功；只证明该代码/测试 SHA 的自动化结果 |
-| 当前下一步 | 只读抓取并绘制完整网络事件、状态写入、路径规划、资源启停和 Retry/Backoff 调用图 |
+| 当前下一步 | 已完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 首轮静态调用链；下一步核验注册并发、Secondary retry 提前触发、Chat peer-wide 缓存与 Peer×Path Registry 的多路径失效差异、Python 退出清理与重复 PathSet 枚举，再形成阶段0正式报告和未知项清单 |
 | 当前禁止 | 修改运行时代码；AP wildcard 接线；生产分支同步；新增轮询/退避补丁 |
 
 注意：本文提交后隔离分支 HEAD 会前移到新的文档提交。恢复时必须重新读取 HEAD；上表中的写入基线仅用于追溯，不是后续代码修改的默认父提交。
 
 ## 12. 生产与分支边界
 
-- 本计划和后续实现均在隔离分支执行；生产权威分支 `feature/lan-p2p-v2-only` 保持不动。
+- 本计划及项目级治理状态以生产权威分支 `feature/lan-p2p-v2-only` 为准；隔离分支只承担代码审计、试验和修复工作区职责。
+- 隔离分支中的新发现必须经过证据核实后回写生产本计划、治理总控和事件日志；隔离分支不能独立形成项目最终状态。
 - 当前隔离候选与生产分支已分叉，不能把整个隔离分支直接合并进生产。
 - 每批结束核对变更文件，确保没有未批准的生产同步、PR 合并或 workflow 修改。
 - 生产同步必须在最终候选 SHA、完整 CI、专项审查、设备证据和残余风险明确后，由用户对具体 SHA 与范围另行授权。
@@ -1129,3 +1130,304 @@ Reconciler 维护两个明确集合：
 5. 只有上述调用链确认后，才能冻结 Android↔Python 的最小互通字段和兼容版本策略。
 
 状态：阶段0仍 IN_PROGRESS。以上为字段级静态追踪初步结果；尚未证明完整 Android↔Python Peer×Path 协同闭环，也未授权协议或运行时代码修改。
+
+
+### 阶段 0 审计补充 0.19：Android v2 Peer HELLO/ACK 端到端调用链（2026-12-04）
+
+本节基于隔离分支运行时代码审计基线 3f94cfb810fa0247d84251bba218ea45ee7a3d86（TrackingService.java Blob 42b94d5f778d8e567b11dfa28399823b935f502e），并对照生产分支 TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101。本次追踪的 HELLO/ACK 关键区段一致；LanChatDispatchContext、LanChatPathRegistry、LanChatStore 相关文件 Blob 在两分支相同。
+
+#### 一、发起 HELLO 与本端路径上下文
+
+- sendPeerHello() 生成随机 nonce，并将该 nonce 绑定到 PendingPeerChallengeIngress：本地 path fingerprint、具体 DatagramSocket 对象、Listener Generation、Resource Lease ID。发送前要求 LanChatDispatchContext.isCurrent()，实际 UDP 出站还经过 sendLanUdpPacket() 的 Dispatch Context/Gate 校验。
+- HELLO 报文携带 sender_peer_id、sender_peer_type、service_id、nonce、listen_port=8888、challenge_only、network_scope、capabilities=["chat.text","chat.ack"]。主 Listener 与 Secondary Listener 的 network_scope 构造入口不同；该字段不是 source_instance_id、path revision 或跨端 Path ID。
+- 普通发现向当前路径的子网广播地址发送到 8888/8887/8889/8890；定向挑战将 nonce 额外绑定 expected peer ID 和精确 endpoint（IP+port）。listen_port 是报文能力提示，实际回包目标以接收 UDP datagram 的真实 source address/port 为准。
+- 接收循环在 Listener 建立后捕获一次 LanChatDispatchContext，包含 Service Epoch、Path Fingerprint、Listener Role、Listener Generation、Socket、Runtime Lease、PathVersion 和 Resource Owner；后续异步处理携带该不可变上下文，不在回调时猜测当前路径。
+
+#### 二、收到 HELLO：只记录观察，不立即授予可信路由
+
+- UDP 帧先经 LanP2pProtocol.decode() 的 v2/HMAC 校验。处理器拒绝空 sender、自己发来的 sender、空 nonce 和不支持的 source port。
+- peer.hello 收到时使用 packet.getAddress()/getPort() 作为真实 UDP 观察端点，先调用 LanChatStore.observePeer()。该方法把 HELLO 作为 suspect/观察事实；若 endpoint 或 network_scope 变化，会清除旧 verified 标记，不会因为单向 HELLO 自动续租。
+- 异步任务在写入前后复核原 Ingress Context。若接收角色是 BROADCAST_INGRESS，它是 receive-only；只有同一 PathVersion 下存在当前 UNICAST Lease，才可捕获独立的回复上下文。随后 peer.ack 通过同路径 UNICAST Context 回发到实际观察到的 source IP/port。
+- 普通 HELLO（challenge_only=false）在回 ACK 后，还会向该来源发起一次反向定向挑战；challenge_only HELLO 只回复 ACK，不继续挑战，避免 ping-pong。
+
+#### 三、收到 ACK：严格 nonce、路径和 endpoint 绑定后才提升路由
+
+- BROADCAST_INGRESS 只允许 peer.hello；peer.ack 必须从当前 UNICAST ingress 到达。
+- LanPeerChallengeAckPolicy 校验挑战仍在 pending、原挑战 Ingress 记录存在、ACK 当前接收上下文与原 nonce 的 path/socket/generation/resourceLeaseId 完全匹配、Ingress Context 仍 current、sender 非空且非本机、source port 合法。
+- 定向挑战还要求 sender peer ID 与 expected ID 相同，并且 ACK 的真实 source IP/port 与 expected endpoint 完全一致。广播发现 nonce 则允许多个通过共享密钥认证且持有该 nonce 的 Peer 在短窗口内分别应答；这属于多 Peer 发现语义，不是定向挑战。
+- ACK 进入控制执行器后再次检查 Ingress Context，LanChatStore.upsertPeer() 先持久化 endpoint、path fingerprint、listener generation、service instance 和 120 秒租约，但先将 verified_route_admitted=0。
+- 随后 LanChatPathRegistry.recordVerifiedPeer() 在同一 Registry 锁内检查当前 UNICAST Listener、真实 site-local IPv4 endpoint、精确 Socket 和 Generation，再写入内存 Peer×Path Route；之后 markPeerRouteRegistryAdmitted() 通过数据库条件更新将持久化提示提升为可复用状态。最后再次检查 Context，才更新 peer-wide compatibility cache、释放挑战等待者并恢复该 Peer 的 Outbox。
+- 因此 Android 端已有真实的“认证 HELLO 观察 → 反向 nonce 挑战 → 匹配 ACK → 持久化 → 精确 Listener/Path Registry 准入 → RouteBinding 可用”链路；单向 HELLO、Socket bind 成功或数据库单独写入均不足以成为可信路由。
+
+#### 四、已确认的多路径持久化差距
+
+- LanChatPathRegistry 的内存结构是 peerId → pathFingerprint → PeerRoute，可同时保留同一 Peer 的多条本机路径；每条 Route 绑定 UNICAST Listener Generation，Route Lease 120 秒，发送前可通过 RouteBinding 再验证。
+- 但 LanChatStore 的 lan_peers SQLite 表主键仍是单一 peer_id；upsertPeer() 使用 CONFLICT_REPLACE，每个 Peer 只能持久化一个 endpoint/path fingerprint/generation/service instance。不同路径的后续验证会覆盖先前持久化路径；observePeer() 也只按 peer-wide endpoint/network_scope 更新单行。
+- 这不否定内存中多 Path RouteBinding 的正确性，但意味着 Android 当前“内存多路径、持久化单路径”语义不对称：进程重启后无法从该表恢复同一 Peer 的全部已验证路径；旧路径是否仍可用需重新发现/验证。此项是源码结构事实，尚未证明造成现场消息失败。
+
+#### 五、跨端协同字段缺口与当前结论
+
+- Android HELLO/ACK 目前没有交换 source_instance_id、path revision、对端本地 Path ID、双方 Path Generation 或跨端 Peer×Path Lease ID；本地 Path Fingerprint/Generation 通过 ingress context 保留在 Android 本机，不会作为可直接复用的远端资源身份。
+- 当前报文有 network_scope 与 capabilities，但它们不足以描述双端各自的路径身份、真实端点观察来源、双向验证关联和路径生命周期 revision。
+- Android 的单端路径验证基础较完整；但跨端统一数据模型和双端对等的 Path Binding 尚未形成。尤其不能把 Android 本地 Path Fingerprint 直接要求 Python 端生成相同值。
+
+状态：Android HELLO/ACK 首轮静态调用链已完成；SQLite 多路径持久化差距已确认。未执行专门双端故障注入或真机矩阵；未修改运行时代码、测试或协议；阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.20：Python chat.py / Rescue2 / Server2 Peer HELLO/ACK 调用链（2026-12-04）
+
+本节基于隔离分支代码：chat.py Blob a52f3fec6ee8e3d13955513bd99b5cc168c4c87c、rescue2.py Blob 80817b4dfb5b5e39d197c0d627440f62950abaab、server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91、lan_p2p_core.py Blob 4a88d97316b09e64662001592de1b902d457549c。本轮只读，未修改 chat.py（继续遵守只读约束）。
+
+#### 一、三端共用的协议与处理流程
+
+- 三个 Python 进程均调用 lan_p2p_core.py 的 encode_packet()/decode_packet()，v2 envelope 通过共享 RESCUE_SECRET 的 HMAC-SHA256 认证；schema 检查 sender/target peer ID、nonce、listen_port 和 capabilities 的类型/范围。
+- chat.py、rescue2.py、server2.py 的 _handle_authenticated_v2_packet() 采用相同握手模式：收到 peer.hello 后从 recvfrom() 的 addr[0]/addr[1] 取真实 UDP source endpoint，调用 record_peer(..., status="suspect")；持久化成功后才向原 addr 回 peer.ack。普通 HELLO 再触发一个绑定 expected peer ID + IP + port 的反向 challenge_only=True HELLO，避免挑战循环。
+- 收到 peer.ack 后调用 complete_peer_challenge()；只有挑战 nonce 存在、未过期且匹配其保存的 expected peer/endpoint（若该挑战为定向挑战）时，SQLite 事务才将 Peer 状态设为 active，并消费定向 nonce。成功后唤醒该 Peer 的 Outbox 恢复工作。
+- remember_peer_challenge() 默认 TTL 5 秒（函数允许范围 1–30 秒）；定向挑战保存 expected peer ID/IP/port，启动广播挑战只保存 nonce。广播 nonce 在短 TTL 内允许多个 Peer 分别响应；定向 nonce 会被消费，阻止重放。
+
+#### 二、Python 路径事实与持久化范围
+
+- 三个进程的 UDP Listener 都是 wildcard bind（0.0.0.0）；收到的数据报能获得真实 UDP 对端 addr，但处理器没有把该包关联到接收网卡身份、接口 Path ID、Socket Generation 或 Resource Owner。
+- lan_peers 表的主键为 (receiver_scope, peer_id)；每个服务作用域内每个 Peer 只有一条 endpoint_ip/endpoint_port/lease/status 记录。record_peer() 和 complete_peer_challenge() 都更新这一条 peer-wide 行，没有 path-scoped 子表或本机 Path Generation 字段。
+- 报文携带的 network_scope、capabilities 在 schema 中允许，但 record_peer() 当前没有将它们作为可查询的路径验证维度持久化；也没有 source_instance_id、revision、endpoint observation provenance 或 Peer×Path Lease 字段。
+- send_startup_peer_beacon() 在 Listener bind 后一次性发 HELLO；chat.py/Rescue2 可枚举本机 IPv4 接口的广播地址，Server2 当前启动广播使用 limited broadcast。出站仍通过 wildcard socket 的 sendto()，没有按具体接口执行 SO_BINDTODEVICE/IP_UNICAST_IF 路径绑定。
+- 定向挑战及 ACK 回包均使用同一个 wildcard socket：ACK 回到本次 recvfrom addr；反向挑战发往观察到的 addr。这证明 Python 使用真实 UDP 收包来源，而不是 HTTP source_ip；但不能证明操作系统实际选择的出站接口与收包接口相同，也没有保存可复核的双向本机 Path Binding。
+
+#### 三、当前可确认的边界
+
+- Python 端已经具备共享密钥认证、随机 nonce、定向 peer/endpoint challenge、真实 UDP source endpoint 观察、持久化激活和 120 秒 Peer Lease；不是“没有握手”或“完全信任广播”。
+- 但 Python 的认证结果是服务作用域内 peer-wide endpoint 记录，不是 Peer×Path route。多网卡环境中同一 Peer 的新 endpoint 会覆盖旧 endpoint；当前模型不能持久化同一 Peer 的多条独立路径，也无法按本地 Path Generation 撤销单一路径。
+- wildcard socket 的出站路由由 OS 路由选择；当前代码没有把 challenge/ACK 与具体接口绑定。该点是静态结构限制/待动态验证风险，不代表已复现错误接口出站。
+- chat.py、rescue2.py、server2.py 的握手代码高度相似，公共核心在 lan_p2p_core.py；后续应优先复用该核心，而不是为三个入口分别再建一套握手状态机。
+
+#### 四、Android↔Python 当前协同结论
+
+- Android：内存层有 Peer×Path RouteBinding、精确 Ingress Socket/Generation/Lease 校验；SQLite Peer Directory 仍是 peer-wide 单行。
+- Python：Peer Directory 与 nonce challenge 均为 service-scope + peer ID 维度，没有本地 Path Identity/Generation、Socket Lease 或 Peer×Path 子表。
+- 两端目前能通过共享 v2 HMAC/nonce 机制发现对方并做双向挑战；Android 一侧可将结果绑定到本机具体 Path，Python 一侧只能记录 peer-wide endpoint。因此现状属于“设备级互通 + Android 局部路径级验证”，尚不是双方对等、可恢复的跨平台 Peer×Path 协同闭环。
+- 当前报文缺少跨端协同所需的 instance/revision/双方路径身份/endpoint observation provenance/双方 Lease 关联；不应直接在现有 network_scope 字段上堆叠这些语义。
+
+状态：Python 三个入口及公共核心的 HELLO/ACK 静态调用链首轮完成；未执行多网卡双向抓包或故障注入；未修改运行时代码、测试、依赖或协议；阶段0仍 IN_PROGRESS。下一步继续追踪 Server2 的 source_ip、udp_source_ip、local_ip、last_valid_ip 全部引用和用途。
+
+
+
+### 阶段 0 审计补充 0.21：Server2 地址字段全用途追踪（2026-12-04）
+
+本节基于隔离分支 server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91 的全部 68 处字段命中及相关调用链。结论按“存储/诊断、设备匹配、目标选择、实际 UDP 发送、UI 展示”区分；字段同名不代表语义相同。
+
+#### 一、字段来源、持久化与生命周期
+
+| 字段 | 当前来源/写入 | 持久化 | 当前语义与限制 |
+|---|---|---|---|
+| local_ip | 设备 HTTP report 的 network.local_ip；save_report() 规范化前仅做字符串读取，写入 reports.local_ip；运行时状态同时保留 | reports 表有 local_ip | 设备自报的本机地址候选，不是 Server2 实测可达端点；可能是设备另一网卡/旧网络的地址 |
+| source_ip | HTTP handler 将 client_addr[0] 传入 save_report() 并写入 reports.source_ip / ALL_DEVICES_STATUS.source_ip | reports 表有 source_ip | HTTP 连接对端地址；Cloudflare Tunnel/反向代理场景可能是代理地址，不能当作设备 UDP endpoint |
+| udp_source_ip | UDP listener / authenticated packet handler 从真实 recvfrom addr[0] 写入 ALL_DEVICES_STATUS | 当前 reports schema 无独立 udp_source_ip 列；主要是运行时状态 | 本次 UDP 入站观察到的来源地址；不是本机路径身份，不证明反向可达，不保证 NAT 映射长期有效 |
+| last_valid_ip | HTTP report 状态合并时依次选择设备 local_ip、此前 udp_source_ip、此前 last_valid_ip；不从 source_ip 取值 | 当前主要在 ALL_DEVICES_STATUS；不是 reports 独立列 | 兼容展示/管理 IP 提示；混合了设备自报与历史 UDP 观察，未绑定来源类型、path、generation 或独立 TTL |
+
+- save_report() 对 local_ip 写入 reports.local_ip，对传入 source_ip 写入 reports.source_ip；reports 表的 network_* 字段另存 transport、interface、subnet prefix、validated 等报告信息。
+- HTTP 报告 handler 在保存成功后更新 ALL_DEVICES_STATUS：source_ip=client_addr[0]；local_ip=network.local_ip；last_valid_ip 优先采用当前 local_ip，其次此前 udp_source_ip，再其次旧 last_valid_ip。HTTP source_ip 被显式排除在 last_valid_ip 计算之外，这是正确的来源隔离。
+- UDP listener 在真实 UDP 收包处理时更新 udp_source_ip=addr[0]；HTTP report 合并时保留此前 udp_source_ip。当前未看到按 path、generation、观察时间或 TTL 清除该字段的完整机制。
+- get_local_ip() 是 Server2 自己的出口/本机地址检测，300 秒进程内缓存；它不是 Android 设备的 local_ip，也不能拿来替代设备端 Path Snapshot。
+
+#### 二、所有用途分类
+
+**1. 设备身份匹配与目标解析**
+- resolve_target_devices(target_ip) 对设备逐一构造候选集合：source_ip、udp_source_ip、network.local_ip；用户传入 IP 与任一字段相等即可匹配 device_id。
+- 该函数被 /api/control 的 HTTP_SUPPORTED_ACTIONS 目标解析调用。source_ip 若是多个设备共享的代理出口地址，单 IP 可能匹配多个 device_id；这属于静态匹配歧义风险，不代表已现场误选。
+- /api/chat_history 构造 devices_by_id 时优先使用 source_ip，其次 udp_source_ip，再其次 network.local_ip；随后把 {device_id, ip} 返回前端。buildSelectorHtml() 将 dev.ip 作为复选框 value；sendChat() 把所选 IP 列表作为 /api/control 的 target_ip；因此 HTTP source_ip 会进入聊天 UI 的目标标识/设备匹配链。活动 Android Peer 快照可覆盖部分 IP，但不保证所有设备始终有 active peer 记录。
+- 结论：source_ip 可用于 HTTP 诊断和历史来源展示，但不应与设备自报 local_ip、UDP 实测 udp_source_ip 共用一个无类型“设备地址候选集合”作为身份匹配键。
+
+**2. UDP 目标选择与实际发送**
+- resolve_device_udp_route(info, server_ip) 当前只读取 udp_source_ip；仅做 IPv4 地址类别过滤（拒绝 loopback/link-local/multicast/unspecified），返回 observed_udp_target。它不读取 source_ip/local_ip，也不检查 Peer HELLO/ACK 状态、challenge nonce、路径绑定、观察时间或 TTL。
+- /api/control 的 smart_send(target_ip=all) 对设备快照调用 resolve_device_udp_route()，把返回的 observed_udp_target 加入 remote_ips，再通过 send_udp_broadcast(cmd_prefix, ip) 对该 IP 的 UDP 8888 端口发送控制报文。代码注释说明这是跨网段尝试，但该分支只依赖“曾经真实收到 UDP 包”的地址观察。
+- 因此 udp_source_ip 虽然来源比 HTTP source_ip 可靠，但当前被提升为实际单播候选时缺少双向挑战验证与新鲜度约束；这是源码事实与结构性风险，尚未证明已经误发或造成命令失败。
+- 当 /api/control 收到显式单 IP 或 IP 列表时，smart_send() 直接把 target_ip 交给 send_udp_broadcast()；该发送入口本身不核验地址来源。它不是自动读取 source_ip，但调用方若传入代理地址，代码不会在发送边界识别其来源。
+- Chat v2 的实际消息发送走 send_server2_v2_chat_from_outbox() 与 Peer Directory/Outbox，不等同于上述通用原始 UDP 控制命令路径；不得把两条数据面混为一谈。
+
+**3. UI、状态与诊断展示**
+- /api/cmd_status 的 ip 字段按 last_valid_ip、local_ip、network.local_ip、source_ip、udp_source_ip 顺序取第一个非明显无效地址，作为状态 JSON 的展示字段；该字段不是发送授权。
+- 管理台设备表将 network.local_ip 作为主要展示值；source_ip 作为 PC 视角提示，遇到 127.0.0.1、0.0.0.0、172.16.x、172.17.x 等已知代理/容器地址时优先显示设备 local_ip。该代理过滤不是完整的代理地址识别器。
+- 设备表的 btn_ip 取 local_ip 变量；local_ip 无效时该变量会回退到 last_valid_ip 或字面值“未知”，因此不能仅凭 btn_ip 的表达式断言它一定回退为 source_ip。实际聊天选择器使用 /api/chat_history 的 devices.ip，那里 source_ip 优先级更高。
+- /api/chat_history 的设备 IP 用于 UI 目标复选框；当前活跃 Android Peer 快照会用已认证 Peer endpoint 覆盖对应 device_id 的展示 IP，但该路径仍是展示/选择输入，不应代替后端 Peer×Path 验证。
+
+#### 三、当前已存在的正确隔离与未闭合边界
+
+- 正确隔离：source_ip 没有被写入 last_valid_ip；resolve_device_udp_route() 明确不使用 HTTP source_ip；HTTP source_ip 在代码注释中被识别为可能的 Cloudflare/反向代理来源。
+- 未闭合边界：resolve_target_devices() 和 /api/chat_history 仍把 source_ip 与设备自报/UDP观察地址合并为身份匹配/选择候选；可能造成代理 IP 冲突或错误设备选择。
+- 未闭合边界：udp_source_ip 被 smart_send(all) 当作跨网段 UDP 单播候选，但未要求同一 peer 的新鲜 nonce 双向挑战、路径身份、观察时间/TTL 或失败后撤销；真实 recvfrom 只证明入站观察。
+- 未闭合边界：last_valid_ip 是兼容展示字段，来源混合且无独立 provenance/TTL；不能升级为 Peer×Path route。
+- 资源/协议边界：本轮不删除旧字段、不改变 Server2 旧管理能力、不修改 UDP/HTTP 协议。后续设计应新增明确的 typed endpoint/observation/verified-route 语义，并让实际发送只消费经验证且未过期的 route；旧字段继续保留兼容展示用途，直至迁移完成。
+
+状态：Server2 四个地址字段的主要读取/写入/使用链已完成首轮静态分类；尚未完成对全部管理接口/第三方调用者的动态验证，也未做代理、多网卡、NAT endpoint 变化故障注入。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.22：Server2 路径报告乱序、Peer 租约与地址缓存生命周期（2026-12-04）
+
+本节继续追踪 0.21 中确认的地址字段生命周期。依据 server2.py 同一审计 Blob 72b4709d5a78583af022e0e034a161dc44978d91、lan_p2p_core.py Blob 4a88d97316b09e64662001592de1b902d457549c，以及 Android report.network 当前字段结构。以下是静态源码事实与结构风险，不代表已经复现设备现场故障。
+
+#### 一、HTTP 报告乱序与运行时状态覆盖
+
+- 单条和批量 report handler 都在服务端接收时重写 received_at 为当前 server time，再调用 save_report()；客户端原始 timestamp 仍可写入 reports 历史记录，但没有用它与当前 ALL_DEVICES_STATUS 的 network_generation/revision 做单调比较。
+- 数据库保存成功后，handler 从 ALL_DEVICES_STATUS 取 prev_info，保留部分 cloud_logs/udp_source_ip/last_chat，再直接以本次 item/data 覆盖 ALL_DEVICES_STATUS[dev_id]；未检查本次客户端 timestamp、Android network_generation 或 source_instance 是否比当前快照更新。
+- save_report() 的 queue_id 幂等命中分支会返回 True；HTTP handler 随后仍继续用本次请求数据更新 ALL_DEVICES_STATUS。若旧离线队列中的网络报告晚于新报告到达，旧 network.local_ip、subnet_prefix、interface_name、network_generation 等可能覆盖当前运行时状态。该覆盖链是静态可确认的，现场是否发生待动态验证。
+- 当前 reports 表有历史 timestamp/received_at 与 raw_json，但未见 source_instance_id/path_revision 的独立列，也未见按设备/实例/revision 拒绝旧快照的条件写入。
+
+#### 二、UDP 来源地址与 Peer Lease 生命周期脱节
+
+- udp_source_ip 在真实 UDP 接收处理时更新为 addr[0]，并在后续 HTTP report 合并时保留；当前它只在 ALL_DEVICES_STATUS 内存状态维护，没有 reports 独立列，也未发现显式清除或独立过期逻辑。
+- Python lan_peers Peer Lease 为 120 秒，list_known_peers()/list_known_peer_snapshot() 会按 lease_expires_at 过滤 active Peer；但 resolve_device_udp_route() 不查询 lan_peers，也不检查 Peer status/lease，只读取 ALL_DEVICES_STATUS.udp_source_ip 并做 IP 类别过滤。
+- 因此 Peer Directory Lease 过期、设备重启、NAT 映射改变或 Server2 长时间未收到新 UDP 包时，旧 udp_source_ip 仍可能被 smart_send(all) 当作跨网段单播候选。该行为不受 120 秒 Peer Lease 约束。
+- udp_source_ip 也不是 path-scoped：没有接收接口、Path ID、Socket Generation、观察时间或 challenge_id。它只能表达“最近一次运行时状态所保留的 UDP 来源地址”，不能作为长期可信 route。
+
+#### 三、last_valid_ip / source_ip 的重启与保留语义
+
+- last_valid_ip 只在 report handler 的内存合并逻辑中生成：当前设备自报 local_ip 优先，其次之前的 udp_source_ip，再其次之前 last_valid_ip；HTTP source_ip 不参与。未发现该字段的 TTL、generation 或显式撤销逻辑。
+- source_ip 作为 reports 表字段持久化 HTTP client_addr[0]，但 udp_source_ip 和 last_valid_ip 没有独立 reports 列；本轮未发现 Server2 启动时从 reports 表重建 ALL_DEVICES_STATUS 的逻辑。Server2 进程重启后，运行时地址状态需等待新的 HTTP/UDP 输入重新建立；历史 reports.source_ip 不能替代 UDP 观察。
+- 当前 Android report 的 network_generation 作为 network JSON 的一部分进入 raw_json，但 Server2 未提取并执行 generation 单调校验；没有 source_instance_id，因此无法区分同一 device_id 的不同 Android Service/进程实例。
+- Python complete_peer_challenge() 的 nonce TTL 与 Peer 120 秒 Lease 只保护 Python Peer Directory 激活；它们不会自动给 Server2 ALL_DEVICES_STATUS.udp_source_ip 添加相同的租约或 Path 生命周期。
+
+#### 四、阶段0生命周期结论与故障注入要求
+
+**已确认的静态事实**
+1. Server2 当前有两类状态：SQLite reports 历史记录/HTTP source provenance，以及内存 ALL_DEVICES_STATUS 地址提示；两者不是统一的路径状态仓库。
+2. Peer Directory 的 120 秒 Lease 与 udp_source_ip/last_valid_ip 的有效期独立。
+3. report 写入运行时快照按请求到达顺序覆盖，不按客户端 network_generation 或 timestamp 防止旧报告回退。
+4. Server2 重启不会从 reports 表自动恢复完整的 udp_source_ip/last_valid_ip 观察状态（本轮未发现重建逻辑）。
+
+**必须加入的确定性故障注入**
+- 先发送 generation=N 的新网络报告，再延迟发送 generation=N-1 的旧离线队列报告；确认旧报告不得覆盖当前路径事实。
+- 对同一 queue_id 重放旧报告；确认幂等 DB 命中不能把旧网络快照重新写成当前状态。
+- Peer 120 秒 Lease 到期但 ALL_DEVICES_STATUS.udp_source_ip 仍存在；确认它不能继续被当作已验证跨网段 route。
+- 设备重启但 device_id 不变，source_instance_id 变化；旧实例晚到报告与旧 UDP endpoint 不得覆盖新实例状态。
+- UDP source 从 endpoint A 切换到 B，之后延迟到达来自 A 的旧消息；确认 endpoint provenance/时间/挑战关联能阻止路径状态回退。
+- Server2 重启后只恢复可持久化的设备报告事实；不得把历史 source_ip/last_valid_ip 当作新鲜 UDP route。
+- HTTP source_ip 为 Cloudflare/反向代理共享地址时，目标匹配不能将多个设备合并为一个 Peer；管理台展示与发送端点必须分离。
+
+状态：Server2 地址字段的主要生命周期与乱序覆盖风险已完成首轮静态追踪；以上动态故障注入尚未执行。阶段0仍 IN_PROGRESS。
+
+
+
+### 阶段 0 审计补充 0.23：跨平台故障注入矩阵与资源预算门槛（2026-12-04）
+
+本节冻结阶段0应覆盖的拓扑/故障场景和资源红线。它是测试设计与验收门槛，不表示本轮已执行动态故障注入，也不授权修改测试或运行时代码。
+
+#### 一、跨平台拓扑与故障注入矩阵
+
+| 场景 | 必须覆盖的动作/方向 | 预期路径状态与行为 | 关键证据/禁止行为 |
+|---|---|---|---|
+| 普通 Router Wi-Fi，有互联网 | Android↔Android、Android↔Python、Python↔Android 双向发送/ACK | 首次发现后完成双方认证与定向验证；双方只在各自本机路径上登记 route | 记录双方 path/generation/endpoint/Lease；不得依赖 Server2 中转或额外周期扫描 |
+| Wi-Fi 已连接但无互联网 | 断开 WAN，保持同一 LAN，重复双向发现/聊天/ACK | LAN P2P 继续工作；互联网验证失败不得清除仍有效的 LAN route | 不得把 has_internet=false 等同 LAN 不可达；不得要求 HTTP/Cloudflare 在线 |
+| Android 热点 AP | 热点主机、一个或多个客户端；分别验证 AP→STA 与 STA→AP | 发现入口可 receive-only；回复/挑战必须解析同 PathVersion 的 UNICAST 能力；双向验证通过才升级 | 记录 AP ingress 与 unicast reply lease；不得把单向收到广播当成双向 route |
+| Android STA+AP 并存 | 同时保留 STA 与 SoftAP，分别建立/撤销其中一条路径 | 同一 Peer 可有独立 Peer×Path binding；STA 变化不得误清 AP binding，反之亦然 | 验证 generation/Lease 隔离；禁止跨路径借用 Socket/Owner |
+| Python/Linux 双网卡 | 两接口同时 up，交换两个子网的 HELLO/ACK，改变默认路由 | 必须能识别每次收包/出站实际使用的本机路径；不同接口不得合并成一个 peer-wide route | 抓包/Socket 绑定证据；不得只凭 wildcard recvfrom addr 推断出站接口相同 |
+| 多子网/路由器互联 | Android 与 Python 分处不同子网，分别测试可路由与不可路由 | CIDR 仅生成候选；只有特定 endpoint 双向挑战成功才能直连 | 不得按同网段、网关或 CIDR 自动提升 route；无路由时明确不可达/使用可选中继 |
+| VPN/代理/Cloudflare | 开关 VPN、HTTP Tunnel/反向代理；制造 source_ip 与 UDP endpoint 不同 | HTTP source_ip 只用于 HTTP 来源诊断；UDP route 只能来自经认证的真实 UDP endpoint 与双向验证 | 不得将 source_ip 用作 UDP 目标；不得让代理出口 IP 匹配多个设备身份 |
+| 客户端隔离 | AP/router 开启 client isolation，测试广播可见、单向 UDP、双向失败 | 单向可见保持 SUSPECT/CANDIDATE；不得建立可发送 route；允许走独立会合/中继路径 | 必须记录 challenge timeout/reject；不得把“发现设备”报告为“可互通” |
+| 非对称可达 | A→B 可达、B→A 不可达；再交换方向 | 只允许成功完成双向挑战的 Peer×Path 变为 VERIFIED；失败方向不能继承另一方向授权 | ACK 必须匹配 nonce、Peer ID、endpoint 和本机 ingress path/generation |
+| endpoint/NAT 变化 | 同一 Peer 从 endpoint A 切换到 B；旧地址仍可被发包但已失效 | B 重新挑战成功后建立新 binding；A 过期/撤销，不得继续复用旧 Lease | 记录观察时间、endpoint provenance、Lease 到期；禁止只保留 last-seen IP |
+| 网络切换/路径撤销 | STA→AP、AP→STA、Wi-Fi→蜂窝、接口 down/up、默认路由变化 | 只撤销受影响 Path 的 RouteBinding/Listener；无关路径和 Peer 保持有效 | 旧异步 retry、旧 ACK、旧 generation 必须 fail-closed；不得全局清空无关路径 |
+| Android Service/Python 进程重启 | 保持 device_id，改变 source_instance/service epoch；重放旧 nonce/旧 ACK | 旧实例 Lease/nonce 不可复用；重启后重新验证本机路径和对端 endpoint | 必须区分 device identity 与 source_instance；不得复用旧 generation/Owner |
+| Server2/Rescue2 不可用 | 停止 Server2、断开 Cloudflare、关闭 HTTP 会合点；LAN 保持 | 已验证 LAN 快路径继续收发；新发现可走本地 LAN；跨网中继不可用时明确降级 | 不得将中央服务变成 LAN P2P 硬依赖；不得每包请求 HTTP |
+| 报告乱序/重复 | 新 generation=N 先到，旧 N-1/重复 queue_id 后到；重复设备重启前报告 | 旧报告不能覆盖当前 Path Snapshot；重复报告不得刷新旧路径 Lease | 以 source_instance + revision/monotonic generation 做条件写入；不得只按 HTTP 到达时间覆盖 |
+| UDP 来源租约过期 | Peer Lease 到期但旧 udp_source_ip 仍留在状态缓存；之后尝试群发 | 过期 endpoint 不得作为可信 route；需要重新挑战或退回广播/HTTP策略 | udp_source_ip 必须有 provenance/observed_at/TTL，并与 Peer×Path Lease 联动 |
+| Server2 重启 | 重启后恢复 reports 与 Peer DB；不恢复旧内存 udp_source_ip | 历史 HTTP source_ip/local_ip 只作报告事实；不得自动恢复为已验证 UDP route | 重启后重新观察/验证；禁止将 last_valid_ip 直接提升为 route |
+
+#### 二、所有场景共同的验证不变量
+
+1. 路径状态至少区分 CANDIDATE / CHALLENGE_PENDING / VERIFIED / STALE / REVOKED；单向 HELLO、SSID、CIDR、接口 up、Socket bind 成功、HTTP 在线均不能直接进入 VERIFIED。
+2. VERIFIED 必须绑定稳定设备身份、双方本机 Path Identity/Generation、真实 UDP endpoint、challenge/ACK 关联和有效 Lease；两端各自保存自己的 Generation/Socket/Owner。
+3. 新路径验证失败不得破坏仍有效的旧路径；路径撤销只影响对应 Peer×Path binding。
+4. Chat、Transfer、Rescue2 Command 可以复用路径验证事实，但不得共享业务授权、消息收件人集合、队列或幂等账本。
+5. Server2/Rescue2 仅为可选会合点/缓存/中继；服务离线不得破坏普通 LAN 快路径。
+6. 所有负向测试都必须确认“不错误升级 route”，不能只看是否发现 Peer 或是否发出 UDP。
+
+#### 三、资源预算与普通单路径快路径红线
+
+| 资源项 | 普通单路径 LAN 快路径要求 | 多路径/复杂拓扑要求 |
+|---|---|---|
+| 常驻线程 | 不新增常驻线程；优先复用现有 Handler/Executor/BoundedPacketDispatcher | 若确需新增，必须证明不能复用现有执行器，并给出上限、退出与 join 语义 |
+| 接口扫描 | 不增加周期接口扫描；网络事件驱动，必要快照只在事件/显式操作时采集 | 扫描必须按需、节流、可取消；不得在每个 Peer/每包路径中枚举接口 |
+| UDP 广播 | 不增加常态广播频率或重复 fan-out；沿用一次性发现与有限恢复 | 首次候选发现后优先定向挑战；候选数、重试数和总包预算必须有硬上限 |
+| HTTP | 不增加每包 HTTP 或 LAN 快路径对 Server2 的依赖 | 只在会合、缓存、跨网中继或报告时使用；离线时明确降级 |
+| 挑战/重试 | 单路径只对真实候选发起必要挑战；失败使用有界退避/Lease | 按 Peer×Path 维护独立状态；不得跨路径复用 nonce、endpoint 或退避状态 |
+| 队列/内存 | 所有任务和待验证候选有界；过期项可清理；无无界增长 | 按 path/peer 分区且总容量受控；候选上限待测量确定 |
+| 数据库写入 | 不逐包写 Path Snapshot；仅状态变化、挑战完成和必要租约更新写入 | 增量更新、幂等和条件写入；不得用全表重写/每秒刷新代替事件模型 |
+| 日志 | 记录状态变化、失败阶段和关联 ID；不逐包刷屏、不记录密钥/消息正文 | 多路径日志必须带 peer/path/generation/endpoint provenance，且限频 |
+| 电量/CPU/流量 | 稳态普通 LAN 不得因协同增加可测的周期唤醒/扫描/广播 | 复杂拓扑成本必须可测量、可解释、可配置，并能在无需求时停止 |
+
+#### 四、资源测量方法与预算冻结规则
+
+- 先建立现有普通单路径基线：进程/线程数、稳态 CPU、唤醒/定时任务、UDP 包数、接口枚举次数、HTTP 请求数、内存、日志增长量。
+- 再在相同设备、相同拓扑、相同运行时长下比较候选；至少区分启动发现窗口、稳态空闲、消息发送、路径切换/恢复四个阶段。
+- 普通单路径新增常驻线程、周期接口扫描、每包 HTTP、无界广播、无界队列均为硬性拒绝项，不以平均 CPU 低为理由豁免。
+- 多路径候选上限、挑战窗口、TTL、退避参数和资源数值预算必须由基线与测量数据确定；本阶段不虚构固定数值。
+- 所有资源测量必须区分 Android 与 Python/Linux，不能用一端数据代替另一端，也不能把模拟器资源结果当成真机/OEM功耗结论。
+
+#### 五、阶段0退出门槛（尚未满足）
+
+阶段0正式报告提交前必须完成：
+1. Android 网络事件、Path Snapshot/Generation、Chat/Transfer/Pairing/Discovery Resource Owner、Retry/Backoff 全部关键调用链的事实/风险/未知清单。
+2. Python chat.py/Rescue2/Server2 UDP listener、接口枚举/绑定、Peer challenge、Transfer Host、线程/Socket/数据库资源生命周期清单。
+3. Android↔Python HELLO/ACK、ACK endpoint、Peer Directory、RouteBinding 的双端差异和最小共享事实边界。
+4. Server2 source_ip/udp_source_ip/local_ip/last_valid_ip 的用途、报告乱序、重复、设备实例重启和 TTL 处理结论。
+5. 上述拓扑/故障注入矩阵及可观测证据要求；明确哪些已有自动化测试可复用、哪些必须后续新建。
+6. 普通单路径与多路径的资源预算测量方案、硬性拒绝项和未定参数列表。
+7. 正式报告必须区分源码事实、静态风险、待验证推断、未知项；不能用“计划已写”替代“测试已跑”。
+
+阶段0退出后，才可在生产权威计划中冻结阶段1领域模型与 Adapter 契约；阶段1冻结前不得改运行时代码、测试、依赖、协议或接入 AP wildcard。阶段0当前仍 IN_PROGRESS，本矩阵未执行。
+
+
+
+### 阶段 0 审计补充 0.24：Android 网络事件/资源对账与 Python 运行资源生命周期（2026-12-04）
+
+本轮优先核对生产权威分支当前代码。Android 生产 TrackingService.java Blob 为 8be30a62c67033284ff141fd04ce508866f11101；Python lan_p2p_core.py / chat.py / rescue2.py / server2.py Blob 分别为 4a88d97316b09e64662001592de1b902d457549c、a52f3fec6ee8e3d13955513bd99b5cc168c4c87c、80817b4dfb5b5e39d197c0d627440f62950abaab、72b4709d5a78583af022e0e034a161dc44978d91。Python 文件与隔离只读基线 Blob 相同；Android 本节只采用生产 Blob 的已复核事实。以下未运行动态故障注入。
+
+#### 一、Android 网络事件注册与合并
+
+1. registerNetworkCallback() 注册一对观察器：默认网络观察器（Android N+ 使用 registerDefaultNetworkCallback；旧版本使用带 NET_CAPABILITY_INTERNET 的 NetworkRequest），以及仅要求 TRANSPORT_WIFI、不要求 INTERNET capability 的 all-Wi-Fi NetworkRequest。因此 Wi-Fi 无互联网仍有独立 Wi-Fi 观察入口。
+2. 默认网络 onAvailable/onLost/onCapabilitiesChanged/onLinkPropertiesChanged 触发 peer-route-refresh，并通过 Handler 以约 0.8–1.5 秒延迟合并网络上报刷新；all-Wi-Fi 对应回调触发 wifi-lan-refresh。
+3. executeCoalescedMaintenance() 对 peer-route-refresh、wifi-lan-refresh、network-refresh 分别按 taskName 合并：同一类别最多一个在途 worker，执行期间的新事件最多标记一次补跑。不同类别是不同 key，允许各自排队/执行；路径资源操作再由 lanPathReconcileLock 串行化。
+4. buildNetworkSnapshot() 是默认 Network 快照，不是完整 LAN PathSet。network_generation 签名包含 active Network、transport、local_ip、subnet_prefix、interface、gateway、has_internet 和 validated；因此 INTERNET/VALIDATED 状态改变也可能推进默认网络代数，即使 Wi-Fi LAN 端点未改变。
+5. API 23+ 的 refreshPeerRoutesForNetworkChange() 在默认网络代数变化时不会直接清空已验证 LAN peers，而交由 Wi-Fi LAN fingerprint/PathSet 判断；API 21–22 缺少 Network-bound DatagramSocket 能力，默认网络代数变化会撤销旧 peer 并重建单一 LAN listener。该旧系统差异必须单独纳入无互联网和默认路由切换测试。
+6. 注册状态目前由两个 nullable callback 字段表达，注册方法没有显式 registration lock/state enum；入口至少包括启动流程与 self-heal。未证明并发重复注册已发生，但应通过启动与自愈并发故障注入检查注册/注销交错、丢失引用、重复观察器风险。serviceDestroyed 能阻止维护任务继续执行；这不等同于已验证所有注册/注销竞态。
+
+#### 二、Android Path Snapshot 与资源 Owner 对账
+
+- currentLanTransferPathSet() 读取 ConnectivityManager.getAllNetworks() 中所有 Wi-Fi Network 的 LinkProperties/IPv4，再枚举未被 Network 表示的本机 LAN 接口候选；不完整快照会抛错，调用方保留最后一份完整计划，不用部分快照撤销旧路径。
+- refreshLanChatListenerPathPlan() 在 lanPathReconcileLock 下构造完整 PathSet；对旧/新 Path Identity 的并集取得 lanDispatchGate.withPathWrites()，在同一写事务内调用 LanPathLifecycle.reconcileCompletePlan()、撤销退休路径的 Owner/Lease，并发布对应 lanChatListenerPathPlan。Gate 释放后才做 Socket/worker 物理清理。这是已存在的原子逻辑发布边界，应复用，不再新增第二套 Path Generation 写入点。
+- Chat 主监听器仍由 Primary Listener 生命周期管理；仅计划中的非主路径创建 Secondary Listener。每个 Listener 绑定自己的 LanPathVersion、LanPathResourceOwner、Socket/Runtime Lease；STA/AP 路径资源不能跨代际借用。
+- Transfer TCP、Pairing Control Host、Discovery 分别创建独立 Resource Owner，但共享同一 LanPathVersion/Lifecycle；路径退休时先在 Path Write Gate 内撤销 Owner、从 map 脱离，之后在 Gate/map lock 外 close/停止 worker。共享逻辑 Path Generation 不意味着合并各业务资源所有权。
+- 资源读取存在重复：refreshLanTransferTcpListener() 先枚举并记录本机接口候选，再调用 Pairing Host 与 Discovery 刷新，随后 TCP 自己再次调用 currentLanTransferPathSet()；Pairing/Discovery helper 也各自重新取 PathSet。refreshWifiLanTransport() 会先刷新 Chat PathPlan，再触发 Transfer 刷新。因此一次 Wi-Fi 事件可能触发多次相互独立的系统 Network/接口快照读取。它是事件驱动而非周期扫描；是否造成可测成本或跨读取不一致尚未验证。
+- Chat 路由缓存仍有 peer-wide 兼容层：`verifiedChatPeers`、`verifiedChatPeerSeen`、`verifiedChatPeerRouteVersions` 均以 sender Peer ID 为唯一 key，保存单个 endpoint/version；它不是多路径集合。底层 `LanChatPathRegistry` 已能保存 Peer×Path binding，但 `refreshWifiLanTransport()` 在 Wi-Fi fingerprint 改变时调用 `invalidateVerifiedChatPeers()`，一次清空全部 peer-wide 快速路由。因而即使另一个 PathVersion 未退休，其 Chat 快速缓存也不会被保留，需核实是否导致无关路径重新发现/短暂中断；这是静态结构差异，尚未动态复现。
+- Transfer 功能关闭时，refreshLanTransferTcpListener() 在检查开关前仍先调用 logLocalLanInterfaceCandidates()，存在不必要的事件触发接口枚举候选；这是资源优化候选，不是功能故障。
+
+#### 三、Android Retry/Backoff 与 Service teardown
+
+1. Primary Listener retry 有专用 lock、唯一 pending Runnable；新 retry 替换旧 Runnable，取消时 removeCallbacks，回调执行前检查对象身份；Listener 成功启动时取消旧 retry。它具备显式替换/取消语义。
+2. Secondary Listener retry 使用单线程 ScheduledExecutorService，按 Path fingerprint 记录指数退避次数，并在执行时再次验证 PathVersion、路径仍在计划中、Runtime 中没有现存 Listener；但 scheduleLanChatTask() 不保留 ScheduledFuture，也不按 taskName 去重/取消。因此同一路径的旧延迟 retry 仍可能在后续失败 retry deadline 前触发；路径代际检查只能阻止已退休 PathVersion 的任务，不能消除同一 PathVersion 上的旧定时任务竞态。该风险是静态调度结构事实，尚未复现。
+3. onDestroy() 先关闭 Service Dispatch Gate 并撤销所有 Chat/Transfer Owners，再停止 Transfer 资源、关闭 UDP ingress、对 Primary worker 做有界 join、清理 Handler callbacks、关闭各 Executor/Scheduler，最后注销 NetworkCallbacks/Receiver。LAN SQLite Store 由 daemon closer 等待通信/维护 Executor 终止后再关闭。需动态验证 Secondary Listener 与 Transfer 内部 worker 的完整 join/退出时限；本轮不把调用 close 直接等同于所有线程均已终止。
+
+#### 四、Python/Linux 网络与资源生命周期
+
+1. chat.py、rescue2.py、server2.py 的 UDP listener 均采用 wildcard IPv4 bind（0.0.0.0），收到数据时保留 recvfrom() source endpoint，并把认证/持久化处理交给 BoundedPacketDispatcher。Socket 没有绑定到某个 NetworkInterface/本地 Path Identity；发送仍由 OS 路由选择，无法仅凭 recvfrom addr 推断回包必走同一接口。
+2. BoundedPacketDispatcher 首次 submit 时惰性启动 3 个 daemon worker（ACK、Peer、Message）；队列容量分别为 64、64、128，满队列拒绝并依赖发送方重试。公共 close() 会设置 closed 并对 worker 执行有界 join，但本轮在 chat.py/rescue2.py/server2.py 中未找到对 _V2_PACKET_DISPATCHER.close() 的调用。未见显式 graceful shutdown hook；这属于资源退出路径缺口待验证，不足以断言已经发生线程泄漏。
+3. 三个 Python 服务的 _retry_deferred_v2_peer_recoveries() 都使用 _V2_RECOVERY_WAKE_EVENT.wait(1.0)，每轮检查到期 Outbox Peer；这是每进程单个协议恢复 worker 的 1 秒定时唤醒/到期扫描，不是网卡扫描或网络可达性探测。不得把它误分类为 Network Awareness 的接口轮询，也不得因此忽略其空闲 SQLite 查询成本。
+4. rescue2.py UDP listener 启动时调用 enumerate_ipv4_paths() 生成各接口广播候选；server2.py listener 使用 limited broadcast；chat.py 独立模式启动时计算本机子网广播。以上枚举/广播发生在 listener 启动/发现阶段，当前未发现 OS 网络事件订阅或 Path Generation 状态机。
+5. UDP listener 使用 while True 重建 wildcard Socket，失败时 sleep 后重试，finally 关闭当前 Socket；本轮未发现显式 stop Event/线程 join 的服务级关闭协议。chat.py 独立模式、rescue2/server2 UDP listener 均需验证进程正常退出、端口占用、Socket close、dispatcher worker 和 recovery worker 的退出语义。
+6. Python complete_peer_challenge() 通过 nonce、Peer ID、endpoint 和 120 秒 Lease 激活 peer-wide 记录；其 Lease 不关联本机接收接口、Path Generation 或 Resource Owner。该缺口已在 0.17/0.18 及 0.22 记录，本节不重复升级为新发现。
+
+#### 五、本轮分类与下一步验证
+
+源码事实：Android 回调按类别合并；完整 PathPlan 经 Path Write Gate 发布；Chat/Transfer 各自 Owner 独立；Primary retry 可取消替换而 Secondary retry 无 Future/keyed cancellation；Python wildcard UDP listener、三车道有界 Dispatcher、1 秒协议恢复 worker、Dispatcher close 无调用点。
+
+静态风险：Android callback 注册并发状态未显式串行化；Chat/Transfer 重复读取 PathSet；同一 Secondary PathVersion 上旧 retry 任务可能提前触发；Python daemon worker 缺显式 shutdown/join 编排。
+
+待验证推断：多次 PathSet 枚举是否增加可测 CPU/唤醒/接口查询成本；callback 注册/注销是否可竞态产生重复注册或丢失引用；Secondary retry 是否能稳定复现提前触发；Python 进程退出/重启时是否存在端口占用或 worker 尾留。
+
+未知项：Android Secondary/Transfer worker 的最坏退出时限；各 Python 入口在 SIGTERM、KeyboardInterrupt、服务管理器 stop 下的关闭顺序；Linux 双网卡下 wildcard socket 的实际出站接口选择及回包对称性。
+
+确定性验证必须覆盖：Android 启动与 self-heal 并发注册、两类 NetworkCallback 同时到达、STA+AP 快速切换、Secondary Listener A retry 排队后同 PathVersion 再失败、Transfer enabled/disabled 的 PathSet 枚举计数；Python 三个入口分别执行正常退出/SIGTERM/UDP Socket close/队列积压时 close 与 join；记录线程数、Socket FD、接口枚举次数、SQLite 查询次数和稳态 CPU。
+
+状态：本轮完成 Android 网络事件/资源 Owner/Retry 与 Python UDP/Dispatcher/Recovery worker 的首轮静态调用链；上述竞态和资源成本均未动态验证。阶段0仍 IN_PROGRESS。
