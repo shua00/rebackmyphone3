@@ -279,6 +279,30 @@ GitHub 比较 `fd7161b8...` → `3f94cfb8...`：隔离候选领先 39 个提交�
 3. 后续应抽象共同的 Path Observation/Identity/Version/Resource Owner/Reconcile 契约，再由 Android ConnectivityManager、Linux netlink/路由事件、Windows 网络变化通知等 Adapter 实现；不要把 Android API 或 psutil 直接泄漏到共享核心。
 4. P0 先完成事件 Adapter 和统一资源状态语义；Python Transfer Host 的3秒轮询是否保留为低频 fallback，必须通过平台能力与资源测量决定，不能未经测量直接全局替换。
 
+
+## 0.7 AP 事件证据与 Broadcast Ingress 接线审计（2026-12-04）
+
+### Hotspot/Tether Observer 生命周期
+
+- `registerLanHotspotStateReceiver()` 监听 `WIFI_AP_STATE_CHANGED` 和 `TETHER_STATE_CHANGED`，但 Receiver 不解析 AP state extra、interface name 或 tether active interface；事件只触发一次新的完整 PathSet 枚举。
+- 与 NetworkCallback 不同，Receiver 注册完成后先发布 `lanHotspotStateReceiver` 字段，再检查 volatile `serviceDestroyed`；若销毁已经发生则立即 unregister。这关闭了“onDestroy 先看到 null、随后 Receiver 才完成注册”的窄窗口；onDestroy 在字段发布后则可直接看到并注销。该模式可作为 Observer Owner 的参考，但并发重复 Receiver 注册仍需检查。
+- AP 事件本身只表示“可能有热点/共享网络变化”，不是 AP 身份证明。启动时热点已开启、OEM 不发广播、接口列表与 AP 状态不同步时，当前代码不能仅凭此 Receiver 建立 AP 身份。
+
+### AP Broadcast Ingress 当前成熟度
+
+- 已有 `LanChatBroadcastIngressPolicy`：只允许 `LOCAL_INTERFACE_CANDIDATE`、有效 IPv4、prefix/broadcast 一致、候选出现在同一完整快照、与其他路径子网不重叠；接收源必须在候选子网内；协议类型只允许 `peer.hello`。
+- 已有 `LanSocketBinding.bindDatagramApBroadcastIngressSocket()`，在通过上述策略后才绑定 wildcard UDP Socket；Android Network 路径另有 Network-bound wildcard receive helper。
+- 但 policy 仍只证明“一个不重叠的本地接口候选”，不证明该接口是 Wi-Fi SoftAP。没有 AP state/interface identity evidence，也没有把 evidence 绑定到 snapshot fingerprint、Service Epoch、AP event generation 的证据对象。
+- 当前 `TrackingService` 未调用 `bindDatagramApBroadcastIngressSocket()`；`BROADCAST_INGRESS` Role/Lease/Runtime 和 `acceptsSource()` helper 已存在，但实际 receive loop 尚未按该 policy 对每个数据报执行源过滤并只允许 peer.hello。因此 wildcard ingress 不能视为已上线功能。
+- 已有 Robolectric/JVM 测试验证策略拒绝子网重叠、source subnet、frame type 和 wildcard bind 前置条件；这些测试不验证真实 Android 同端口 unicast + wildcard Socket 共存，也不验证 STA/AP 真实广播数据报投递。
+
+### 本轮判断
+
+1. AP 方案已有安全边界原语和角色化 Lease 基础，但缺“真实 AP 身份证据”和生产 receive-loop 接线两道门槛。
+2. 不得通过把所有 `LOCAL_INTERFACE_CANDIDATE` 视为 AP 来启用 wildcard；USB/Ethernet/OEM 私有接口也可能成为候选。
+3. 后续应由 SoftAP Adapter 产生可失效的 AP evidence，并与同一不可变 Network Snapshot 绑定；只有 evidence 完整、唯一、未过期且当前 generation 匹配时才允许创建独立 receive-only AP ingress。入站数据报必须在 decode/dispatch 前做 subnet/source 过滤，出站回复必须解析到同 Path Generation 的 UNICAST Lease。
+4. 真机验证必须包含相同 UDP 端口下的 AP exact-address unicast Listener 与 wildcard receive-only ingress 共存，以及 STA/AP 同时活动、子网重叠、AP 关闭/地址变化/Service Destroy 等场景。
+
 ## 1. 设计决策与不可变边界
 
 ### 1.1 采用“统一控制面 + 平台适配器 + 独立数据面”
