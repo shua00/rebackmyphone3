@@ -1793,11 +1793,14 @@ Reconciler 维护两个明确集合：
 - Actions：Build APK Run 47509156653，精确检出上述测试提交，8/8 Jobs 成功；全量 Python 615 项通过、1 项跳过；三节点模拟器 Linux/Windows 各 57 项通过；Rescue2 参考模型 Linux/Windows 各 15 项通过；Windows Socket Binding 14 项、1 项跳过；Android APK 构建成功。
 - 测试提交修正了 P0-1 屏障文件名不一致，以及 Rescue2 测试时间命名空间缺少 strftime/localtime 的 harness 缺陷。此次结果不代表生产代码已修复，也不代表生产分支 CI 或真机验收通过。
 
+
+- **P0-1b 已动态复现（2026-12-05，补充 Run 47512072715）**：测试仓库提交 `cfee3353d4660c8a43043dc63714bca644e25a59` 的 `test_p0_1b_stale_message_downgrades_nonce_verified_endpoint_all_services` 在 chat.py、rescue2.py、server2.py 三服务全部通过。测试先让 endpoint B 的 nonce challenge 完成并确认 DB 状态为 `active`，再释放旧 Message lane A；旧消息任务随后将 endpoint 覆盖回 A（127.0.0.1:8887），并把 Peer 状态从 `active` 降为 `suspect`。unittest 的 `ok` 表示“缺陷复现断言成功”，不是行为正确。故 P0-1 不再只是 endpoint freshness 问题，而是**旧 ingress 可破坏 nonce-verified active route 的地址和可信等级**。这项动态结论仅覆盖测试所构造的本机 UDP/SQLite 服务时序，不等于真实多网卡现场已复现。
+
 #### 一、动态结果与证据边界
 
 | 项目 | 动态验证范围 | 结果与准确结论 |
 |---|---|---|
-| P0-1 endpoint 回退 | chat.py、rescue2.py、server2.py；真实 UDP、跨 Peer/Message lane、SQLite | **已复现**：旧 Message lane 在消息 claim 后暂停；新 endpoint 的 HELLO 先写入；释放旧任务后，旧 endpoint 覆盖新 endpoint。证明 endpoint 最终值取决于 handler 完成顺序，而非 ingress 观察顺序。 |
+| P0-1 / P0-1b endpoint 与可信等级回退 | chat.py、rescue2.py、server2.py；真实 UDP、跨 Peer/Message lane、SQLite；P0-1b 包含 nonce challenge | **已复现**：旧 Message lane 在 claim 后暂停；新 endpoint B 的 HELLO 写入后，旧任务覆盖 B；更严格的 P0-1b 又确认 B 已通过 nonce challenge 成为 active，旧任务仍将其覆盖回 A 并降级为 suspect。三服务均复现。 |
 | P0-2 Server2 health 假就绪 | server2.py；真实 UDP Listener recvfrom 故障、真实 HTTP health 查询 | **已复现**：recvfrom 故障进入退避等待期间，health 仍返回 HTTP 200、ready=true、udp_status=listening；Listener 重新 bind 后再次 ready。仅对 Server2 health 入口成立，不扩展为 chat.py/rescue2.py 均有同类 health 接口。 |
 | P0-3 退避期间旧 Socket 发送 | chat.py、rescue2.py、server2.py v2；server2.py legacy | **已复现**：退避窗口内发送入口仍取得全局发布的旧 Socket，sendto 成功，真实 loopback receiver 收到数据；v2 包解码为 chat.message。Rescue2 虽先将 UDP_OK=false，发送入口仍只检查 Socket 引用/fd，未以该标志拒绝发送。 |
 | P0-4 旧 Dispatcher 任务跨 Listener 重建 | chat.py、rescue2.py、server2.py；真实 UDP、真实 Listener 重绑、真实 SQLite | **已复现**：旧 Listener 已提交的 Message lane 任务在新 Listener bind 后继续执行并完成两条消息的 durable claim；测试同时观察到旧任务尝试经已关闭的旧 Socket 发送 ACK。**未证明 ACK 成功送达**。 |
@@ -1838,7 +1841,7 @@ Reconciler 维护两个明确集合：
 
 #### 五、尚未动态验证的邻接风险与阶段状态
 
-- complete_peer_challenge() 的 nonce 校验会将 endpoint 写为 active；本轮 P0-1 动态测试只覆盖“新 HELLO suspect 写入后，旧 message suspect 回退”，尚未测试“新 nonce challenge 已把 endpoint B 激活后，旧 message A 是否将其覆盖并降级”。源码语义显示这是同一 record_peer() 写入边界的邻接风险，当前列为**待动态验证**。
+- **P0-1b 已从待验证转为动态确认**：新 endpoint B 完成 nonce challenge 并成为 active 后，旧 Message lane A 仍可将其 endpoint 覆盖回旧地址，并把状态降级为 suspect；chat.py、rescue2.py、server2.py 三服务均复现。
 - 本轮没有证明旧 Socket ACK 成功送达；没有覆盖多片段任务跨 Listener 世代的部分持久化/最终 claim 语义。
 - 本轮未动态验证 Android TrackingService 的同类收包/发送/Peer 状态路径；Android 已有精确 LanChatDispatchContext、Listener Generation、Resource Owner 和 Path Gate 设计，仍需对照确认所有异步副作用均传播上下文。
 - 本轮没有执行 SIGTERM/KeyboardInterrupt、Dispatcher close-vs-submit、服务级 drain、systemd 有效属性、真实双网卡出站接口、真机/OEM 和资源预算测试。
@@ -1846,7 +1849,7 @@ Reconciler 维护两个明确集合：
 
 #### 六、下一步
 
-1. 在测试隔离分支补充 P0-1b：先让新 endpoint B 完成 nonce challenge 并成为 active，再释放旧 Message lane A；验证旧 suspect 事件不能覆盖/降级 B。
-2. 审计 ACK、Fragment ACK、Fragment receive/reassembly 在 Listener Generation 变化后的持久化、发送与恢复语义；明确完整消息与未完成 fragment 的准入边界。
-3. 将 Android 生产 Ingress Context / Gate 与 Python 当前缺口逐项映射，识别两端共同契约和必须保留的平台本地生命周期差异。
+1. 在隔离测试分支补充分片跨 Listener 世代故障注入：分别覆盖 fragment ACK、分片持久化/组装、完整消息 claim 和最终 Chat ACK；区分可继续 drain 的 durable work 与必须撤销的旧 Socket/route 副作用。
+2. 验证旧 `peer.ack` challenge 跨 Listener 世代完成时，是否仍能激活/覆盖当前 route；挑战应绑定发起时的 ingress/Listener 资源上下文。
+3. 将 Android 生产 Ingress Context / Gate 与 Python 当前缺口逐项映射，特别核查 ACK/Fragment handler 是否把 Context 传递到每个异步副作用，识别共同契约与平台本地生命周期差异。
 4. 继续阶段0剩余的服务停服、真实 systemd unit、网络路径/接口证据与资源预算审计。以上完成并经用户审阅前，阶段0不退出。
