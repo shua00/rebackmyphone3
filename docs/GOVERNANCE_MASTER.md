@@ -72,7 +72,7 @@
 | TS-LC-01/02旧候选PR | BLOCKED（独立审查） | PR候选Run `46881280116` 8/8通过 | 未审查、未合并、未同步生产 | [Draft PR #4](https://github.com/shua00/rebackmyphone3test/pull/4)，head SHA `3e62802247ff7f51f76bd5fe9d91efc51139746b`；采用 `registrationLock` | 与当前 `ServiceRegistrationGate` 候选不是同一实现；不能合并两套CI证据。PR #4保持Draft |
 | TS-LISTENER-01 | BLOCKED（独立审查/设备验证） | CI_PASSED：Run `46883571471`第二次尝试（run_attempt=2）8/8 Jobs成功；Android单测、Debug APK、Slim Release APK成功；首次失败为Robolectric Maven依赖下载 `SocketException: Connection reset`，无业务代码变更后重跑成功 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-listener-01-noop-reschedule-prod-baseline` HEAD `150d52398c34f1073310a4a1749429cbc64e52d9`；CI验证提交 `5812c70fa09e52124ce9e7ecfcf95280339b071d`；候选代码提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4`；Artifact 817,056 bytes / ID `15673318203` | 独立审查和真机/OEM Listener运行/失败恢复验证待完成；不把自动化CI通过视为生产同步或现场验收 |
 | TS-DATA-02 | TESTING（隔离候选冻结；ZTE单设备现场验证完成，其他设备/网络待验证） | DEVICE_VERIFIED（范围限定：ZTE A2023BH Android 11、当前局域网；另有CI Run `47047132814` 8/8 Jobs） | TEST_AUTHORIZED / ISOLATED_VERIFIED / REVIEW_B_PASSED_WITH_LIMITATIONS / FIELD_PARTIAL / REVIEW_A_PENDING；生产未授权同步、未修改 | 测试分支 `test/ts-data-02-log-upload-snapshot` 最新文档提交 `a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e`；代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`；[隔离验证报告与现场记录](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md) | ZTE单设备已验证HTTP 503保留、真实gzip落盘、clearAfter=false保留、clearAfter=true清理已封存快照并保留新活动日志；Rescue2 0/1时间戳统计不能代表HTTP结果，需单独治理。Redmi Note 8/Redmi 4X、热点/移动数据/VPN切换、真实网络断连、长期增长及A级独立审查仍待完成；高风险日志保留/删除变更不得仅凭B级放行，生产同步需A级审查或用户明确例外决策并另行授权 |
-| TS-NET-01 | AUDITING / IN_PROGRESS（P0；阶段0完整只读审计） | E3现场日志确认 Primary ingress Lease 发布失败循环；E2源码确认旧根因链；Android/Python HELLO-ACK、Server2 地址/报告生命周期、Android 网络事件/资源 Owner/Retry、Python UDP/Dispatcher、跨端 Path Observation 字段与现有测试覆盖首轮静态追踪完成；双方对等 Peer×Path 协同尚未形成/验收 | AUDIT_ONLY / ISOLATED；阶段0退出前禁止运行时代码/测试/依赖/协议修改；生产运行时代码同步未授权 | 生产权威计划 [TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)；生产 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；隔离代码基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`；事件 `GOV-2026-12-04-033` | 阶段0正式审计报告初稿已补充至 0.2，仍不是退出报告；动态故障注入、双端抓包和资源测量尚未执行；下一步完成剩余未知项与风险排序，形成终稿供用户审阅 |
+| TS-NET-01 | AUDITING / IN_PROGRESS（P0；阶段0完整只读审计） | Android/Python HELLO-ACK、网络事件/Owner/Retry、跨端Observation、Listener/服务shutdown、旧任务与Peer endpoint覆盖首轮静态审计完成；Python旧Challenge、旧消息回写和Dispatcher close后队列继续执行已用生产函数体提取 harness 确定性复现；Android Registry admission marker边界已静态核实 | AUDIT_ONLY / ISOLATED；阶段0退出前禁止生产运行时代码、仓库测试、依赖、协议修改；生产同步未授权 | 生产基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203`；专项计划 0.30；事件 `GOV-2026-12-05-035` | Android历史endpoint/Outbox恢复发送旁路仍待穷尽；Server2 ACK检查—落账—续租竞态和真实服务Listener重建集成链未动态复现；双端抓包、资源测量及真机验证未执行；阶段0仍 NOT PASSED |
 | TS-NET-02 | AUDITING | STATIC_AUDIT：Secondary Listener可验证Peer，但空收件人首发只走主路径；主Listener绑定失败时次路径不提升为发送入口 | 仅静态发现；未授权生产实现 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)及TrackingService风险台账 | 先明确多路径收件人准入/发送降级语义，再建立隔离回归 |
 
 ## 5. 测试仓库开放PR快照
@@ -88,7 +88,7 @@
 
 ## 6. 当前执行顺序
 
-1. **P0 TS-NET-01：** 先修复 Primary ingress Lease stale 发布失败；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203`，基线 `74cce04635644a6e783254684bf1a93cfd835304`。优先级高于其他当前任务；完成定向回归和一次完整CI后再评估现场复测。生产代码未修改。
+1. **P0 TS-NET-01：** 当前按阶段0完整只读审计顺序推进，不进入阶段1、不修改生产运行时代码。最新生产基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` HEAD以远端实时查询为准。已完成Python陈旧Challenge/旧消息/Dispatcher队列行为的生产函数体提取验证；下一步穷尽Android历史endpoint与Outbox恢复发送旁路，再验证Server2 ACK三段竞态和真实Listener重建链。详见专项计划0.30、事件 `GOV-2026-12-05-035`。
 2. TS-LC-01/02：隔离并发注册-destroy回归已通过Run `47008816846`（#74）；保留独立审查、真机/OEM验证阻塞，不同步生产。
 3. TS-LISTENER-01：Run `46883571471`第二次尝试8/8成功；记录首次失败为Robolectric Maven依赖下载连接重置，不修改业务代码；保留独立审查、真机/OEM验证阻塞。
 4. TS-DATA-02隔离候选CI与rename失败/回滚恢复注入完成；最终代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`，Run `47047132814` 8/8 Jobs通过。ZTE A2023BH Android 11已完成单设备局域网日志上传/清理现场验证，详细证据见测试仓库专题报告和事件 `GOV-2026-12-03-011`；其他设备、网络类型、真实中途断连、长期增长及A级独立审查仍待完成。生产代码未修改，不合并、不生产同步。
@@ -188,6 +188,7 @@
 - TS-NET-01 Android Transfer/Pairing/Discovery worker 退出边界：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-031`。
 - TS-NET-01 Python 服务级 shutdown 与 daemon worker 生命周期：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-032`。
 - TS-NET-01 阶段0正式审计报告增补 0.2：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-033`。
+- TS-NET-01 Python陈旧任务/Peer endpoint覆盖复现与Android admission marker审计：[2026-12-05 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-05-035`。
 - TS-DATA-02 B级多视角反向审查与重试文件名缺陷修复：[2026-12-03 TS-DATA-02 B级审查](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-007`。
 - TS-DATA-02 rename失败/回滚故障注入：[2026-12-03 TS-DATA-02 rename rollback tests](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-009`。
 - TS-DATA-02 Android真机/OEM现场验证准备：[2026-12-03 TS-DATA-02现场验证计划](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-010`。
