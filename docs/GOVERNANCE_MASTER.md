@@ -88,7 +88,7 @@
 
 ## 6. 当前执行顺序
 
-1. **P0 TS-NET-01：** 当前按阶段0完整只读审计顺序推进，不进入阶段1、不修改生产运行时代码。最新生产基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` HEAD以远端实时查询为准。已完成Python陈旧Challenge/旧消息/Dispatcher队列行为的生产函数体提取验证；Android Chat历史endpoint/Outbox发送授权旁路已静态闭合；Python旧Challenge、旧消息、Dispatcher和Server2 ACK三段调用序列已有生产函数体提取级确定性复现。下一步验证真实服务Listener重建时旧队列任务的跨代处理，并继续检查Python跨lane Peer状态一致性。详见专项计划0.30–0.31、事件 `GOV-2026-12-05-035/036`。
+1. **P0 TS-NET-01：** 当前按阶段0完整只读审计顺序推进，不进入阶段1、不修改生产运行时代码。最新生产基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` HEAD以远端实时查询为准。已完成Python陈旧Challenge/旧消息/Dispatcher队列行为的生产函数体提取验证；Android Chat历史endpoint/Outbox发送授权旁路已静态闭合；Python旧Challenge、旧消息、Dispatcher和Server2 ACK三段调用序列已有生产函数体提取级确定性复现。下一步核实三服务Listener重建与Dispatcher队列的完整服务级调用链，再设计最小endpoint CAS/观察版本/旧Listener上下文门禁；不先引入全局锁或大型Coordinator。详见专项计划0.30–0.32、事件 `GOV-2026-12-05-035/037`。
 2. TS-LC-01/02：隔离并发注册-destroy回归已通过Run `47008816846`（#74）；保留独立审查、真机/OEM验证阻塞，不同步生产。
 3. TS-LISTENER-01：Run `46883571471`第二次尝试8/8成功；记录首次失败为Robolectric Maven依赖下载连接重置，不修改业务代码；保留独立审查、真机/OEM验证阻塞。
 4. TS-DATA-02隔离候选CI与rename失败/回滚恢复注入完成；最终代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`，Run `47047132814` 8/8 Jobs通过。ZTE A2023BH Android 11已完成单设备局域网日志上传/清理现场验证，详细证据见测试仓库专题报告和事件 `GOV-2026-12-03-011`；其他设备、网络类型、真实中途断连、长期增长及A级独立审查仍待完成。生产代码未修改，不合并、不生产同步。
@@ -190,6 +190,7 @@
 - TS-NET-01 阶段0正式审计报告增补 0.2：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-033`。
 - TS-NET-01 Python陈旧任务/Peer endpoint覆盖复现与Android admission marker审计：[2026-12-05 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-05-035`。
 - TS-NET-01 Android Chat历史 endpoint/Outbox恢复发送授权旁路复核：[2026-12-05 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-05-036`。
+- TS-NET-01 Python三服务跨Dispatcher lane Peer状态乱序与Server2 ACK竞态复现：[2026-12-05 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-05-037`。
 - TS-DATA-02 B级多视角反向审查与重试文件名缺陷修复：[2026-12-03 TS-DATA-02 B级审查](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-007`。
 - TS-DATA-02 rename失败/回滚故障注入：[2026-12-03 TS-DATA-02 rename rollback tests](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-009`。
 - TS-DATA-02 Android真机/OEM现场验证准备：[2026-12-03 TS-DATA-02现场验证计划](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-010`。
