@@ -223,3 +223,11 @@
 - 审计已由广泛局部排查转入收敛：允许讨论修复方向、最小边界、优缺点和验收标准，但不实施正式生产修复。阶段 0 不要求审完所有文件；当新增审计不再改变模块职责、状态权威、证据契约、修复边界或验收标准时，停止扩张审计并转入决策/终稿。
 - **TS-NET-01 当前唯一优先任务**：建立 Python 三服务真实 Listener 服务级可控 harness，验证 recvfrom 异常、退避期间并发发送、旧 Socket 撤销、新 Socket 发布、旧 Dispatcher 任务继续执行、Peer endpoint 状态和 Server2 health/readiness。完成前不并行深挖 endpoint CAS、跨端证据契约、质量数据和拓扑来源；这些保留为后续决策输入。
 - 详细范围、复现边界、禁止事项和阶段 0 退出条件以接续摘要及专项计划最新补充为准。本补充覆盖总控中较早 TS-NET-01 快照里的下一步安排；历史事件和旧快照保留作为历史记录，不再作为当前执行顺序。
+
+
+### 7.1.1 TS-NET-01 Python Listener harness 已有基础（2026-12-05 补充）
+
+- 当前唯一优先任务由“从零建立 harness”细化为“扩展隔离分支已有真实服务子进程 harness”。隔离分支 `tests/test_lan_p2p_core.py` 已有真实 chat.py/rescue2.py/server2.py Listener、Dispatcher、业务 Handler、UDP loopback、分片持久化 ACK 和进程重启测试。
+- 历史 CI run `47164581815`（head `3f94cfb810fa0247d84251bba218ea45ee7a3d86`）的 Python job 通过，624 项测试通过；现有 recv-error 测试仅为源码结构断言，不是动态故障注入。
+- 尚未覆盖的唯一优先缺口：recvfrom 注入异常与 backoff 屏障、并发调用生产发送入口、旧 Dispatcher 在 Listener 重建后继续执行、Peer endpoint 新旧覆盖、Server2 backoff 期间真实 health readiness。详细证据和推荐扩展方案见 `docs/TS_NET_01_SESSION_HANDOFF.md` 4.1 与专项计划 0.35。
+- 生产分支运行时代码 Blob 与隔离分支的 chat.py/rescue2.py/server2.py/lan_p2p_core.py 一致；隔离分支测试文件与生产基线不同，测试结论必须标明隔离分支归属。本轮没有修改测试或生产代码，没有运行 CI。
