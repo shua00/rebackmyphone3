@@ -1705,3 +1705,64 @@ Reconciler 维护两个明确集合：
 - 停止后立即重启服务，确认 UDP 8888 与其他端口无残留占用、没有旧实例继续发包/写库，记录进程内线程数与 FD。
 
 状态：Python 服务 daemon 线程启动方式、Dispatcher close 语义、未发现服务级 stop hook/close 调用点为源码事实；正常退出时的线程尾留、队列丢弃和端口重启影响尚未动态验证。阶段0仍 IN_PROGRESS。
+
+
+### 阶段 0 审计补充 0.30：Python 旧任务/Peer 状态覆盖确定性复现与 Android Registry Admission 边界（2026-12-05）
+
+本节只记录阶段 0 的只读审计与临时提取函数验证。生产权威代码基线：`426d5c89fd7e1f0c3b7599c290978bb8fe16c647`（分支 `feature/lan-p2p-v2-only`）。本轮未修改生产运行时代码、测试、依赖、协议或 CI；未执行生产分支写入。
+
+#### 一、精确证据基线
+
+| 文件 | 生产 Blob SHA | 本轮用途 |
+|---|---|---|
+| `lan_p2p_core.py` | `4a88d97316b09e64662001592de1b902d457549c` | `record_peer`、`remember_peer_challenge`、`complete_peer_challenge`、`BoundedPacketDispatcher` |
+| `server2.py` | `72b4709d5a78583af022e0e034a161dc44978d91` | Server2 `chat.ack` 检查、ACK落账与 Peer续租调用顺序 |
+| `TrackingService.java` | `8be30a62c67033284ff141fd04ce508866f11101` | Android Challenge持久化后、Registry admission前后的上下文复核 |
+| `LanChatStore.java` | `976899b9ad71e3a817455814eb155b6748e64308` | `verified_route_admitted` 标记、CAS和已知Peer快照查询 |
+| `LanChatPathRegistry.java` | `8b39a146f8e716daf65d0489be332a3a5fa27b99` | Peer×Path运行时路由与Listener代次约束 |
+| `tests/test_lan_p2p_core.py` | `db99b78a11ab56a11111214e668246cecc335294` | 现有Python测试基线盘点 |
+
+#### 二、Python Peer 状态覆盖：静态事实与确定性复现
+
+1. `remember_peer_challenge` 持久化 nonce 时绑定预期 Peer ID、远端 IP/port 与过期时间；没有绑定本地 Listener Socket、Listener Generation 或本地 Path。
+2. `complete_peer_challenge` 在 `BEGIN IMMEDIATE` 事务内验证 nonce、身份和远端 endpoint，再将该 endpoint upsert 为 `active` 并消费 nonce。事务保证 nonce读取/消费和本次激活原子化，但没有比较当前 `lan_peers` 行是否仍指向 Challenge 发起时的 endpoint。
+3. `record_peer(..., status='suspect')` 对同一 `(receiver_scope, peer_id)` 无条件更新 endpoint；endpoint变化时清零 `last_verified_at` 并降为 `suspect`。它没有“只允许当前 Listener/当前观察代次更新”的条件。
+4. 因此，SQLite 写事务串行化并不能阻止**有效但过时的 Challenge nonce**在较新的 HELLO endpoint 已提交后再次激活旧 endpoint。这不是同一事务内的脏写竞态，而是跨事件的陈旧证据覆盖。
+5. 完整聊天消息在身份校验和持久化后仍调用 `record_peer(..., 'suspect')`。旧 Listener 队列中的消息若晚于新 endpoint HELLO 处理，也可把 Peer 目录 endpoint 改回旧地址并降为 suspect。
+6. Server2 `chat.ack` 路径先调用 `peer_endpoint_matches()`，之后执行 `acknowledge_outgoing_message()`，再调用 `record_peer(..., 'active')`。检查、业务 ACK落账和 Peer续租不是同一个 SQLite事务；`record_peer` 没有预期 endpoint CAS。该检查—写入窗口目前仍是静态风险，本轮未动态注入验证。
+
+#### 三、临时提取函数验证结果（不是完整服务集成测试）
+
+验证方法：在临时目录使用独立 SQLite 数据库；从上述生产 Blob 提取并原样执行 `record_peer`、`remember_peer_challenge`、`complete_peer_challenge` 和 Dispatcher 核心方法体；仅提供标准库依赖与安全关闭辅助函数。线程交错使用 `threading.Event` 控制，不用随机 `sleep()`。该验证没有导入完整服务模块，也没有运行仓库 pytest，因此证据等级限定为“生产函数体提取验证”，不能替代完整模块/服务集成测试。
+
+| 用例 | 确定执行顺序 | 结果 | 结论 |
+|---|---|---|---|
+| PY-RACE-01 旧 Challenge 覆盖新 endpoint | 保存绑定 A 的有效 nonce → `record_peer` 提交 B endpoint/suspect → 使用旧 nonce 完成 A Challenge | 完成返回 true；最终数据库为 A endpoint、`active`、新验证时间及约 120 秒 Lease | **确定性复现**：旧 Challenge 可覆盖已观察并提交的新 endpoint |
+| PY-RACE-02 旧消息覆盖新 endpoint | `record_peer` 提交 B endpoint/suspect → 延迟执行旧消息的 `record_peer`，提交 A endpoint/suspect | 最终数据库回到 A endpoint、`suspect`、`last_verified_at=0`；旧 Lease 数值保留但因 status 非 active 不构成可用 Peer Lease | **确定性复现**：旧消息可回滚 Peer 目录 endpoint，但不会仅凭该写入恢复 active |
+| PY-DSP-01 Dispatcher close 后队列任务 | 阻塞 Worker 当前任务 → 提交第二个持有旧 Socket 引用的任务 → 调用短超时 `close()` → 释放屏障 | close返回时 Worker 仍存活；释放后两个任务都执行，第二个仍携带原旧 Socket 对象 | **确定性复现**：close 不取消已排队任务；短超时返回不代表 Worker 已终止 |
+
+补充边界：
+- PY-RACE-01 证明当前生产函数允许陈旧 nonce 在新 endpoint 之后完成；没有证明现场已经发生过该序列。
+- PY-RACE-02 证明 Peer 目录可被旧任务回写；由于最终状态为 suspect，`list_known_peers()` 的 active+未过期过滤不会把该行直接作为当前 active Peer 返回。
+- PY-DSP-01 证明 Dispatcher 自身的 close/drain 语义；服务 Listener 重建流程没有调用该 Dispatcher 的 close，旧任务是否在真实服务中跨重建继续执行，仍需按服务调用链做集成验证。
+- Server2 ACK检查—落账—续租路径尚未动态复现，不得写成已复现缺陷。
+
+#### 四、Android Challenge 持久化与 Registry admission：已确认的隔离门槛
+
+1. Android Challenge 认证结果写入 `LanChatStore` 时，将 Peer 行写为 `active`，同时显式写入 `verified_route_admitted=0`；并保存 path fingerprint、listener generation 和 listener instance ID。
+2. `TrackingService` 在持久化后复核原始 ingress context，再调用 `LanChatPathRegistry.recordVerifiedPeer(..., expectedSocket, expectedGeneration)`；Registry 在其同步区内验证 Listener Socket/Generation。
+3. Registry admission 后再次复核 ingress context；随后 `markPeerRouteRegistryAdmitted()` 通过 Peer ID、endpoint、active、Lease、path fingerprint、generation、listener instance ID 做精确条件更新，将 marker 从 0 提升为 1；CAS 后还会再次复核 ingress context。
+4. `isPeerRouteRegistryAdmitted` 的持久化查询要求 `verified_route_admitted=1`，并同时匹配 active、未过期 Lease 和完整 Listener/path 代次元组。因此，Challenge SQLite 写入后、Registry admission前失效留下的行，**不会满足该 admission 查询**。
+5. `loadKnownPeers()` 是不同用途：它无 status/Lease/admission 条件地返回稳定 Peer 成员快照，代码注释明确包含离线 Peer，且路由使用前必须重新发现。`initializeLanChatRecipientSnapshot()` 用它建立消息发现窗口内的收件人身份集合；这不能等同于获得可发送路由授权。
+6. `verifiedChatPeers` 兼容内存缓存只在 Registry admission、marker CAS 和最后一次 ingress context复核都通过后更新。Registry发送绑定另行检查当前 Listener 可用性、Lease 和 Listener Generation。
+
+尚未关闭的 Android 审计点：继续穷尽 `loadKnownPeers()` 产生的 Outbox target endpoint、历史 `last_endpoint` 和恢复发送入口，确认没有任何兼容发送分支绕过 Registry admission/当前 Listener binding；同时核对 `isPeerRouteRegistryAdmitted` 的全部调用点及对应测试。当前证据足以确认 admission marker 的设计屏障，但不提前宣称所有恢复发送调用链已闭合。
+
+#### 五、阶段 0 当前判断与下一步
+
+- 已动态复现：Python 旧 Challenge 覆盖新 endpoint；Python 旧消息任务回写旧 endpoint/suspect；Dispatcher close后仍处理已排队任务。
+- 静态确认但未动态复现：Server2业务 ACK检查与Peer续租之间的endpoint覆盖窗口；旧Socket队列任务跨真实服务Listener重建继续写库的端到端链。
+- Android静态确认：持久化 Peer 行先处于 Registry未准入状态；精确 admission查询要求 marker=1；成员快照不等于路由授权。所有历史 endpoint/恢复发送旁路仍待穷尽。
+- 本轮未修改生产运行时代码、仓库测试、依赖、协议或 CI；未运行完整仓库测试/CI；未做真机验证、双端抓包或资源测量。
+- 阶段 0 继续保持 `IN_PROGRESS / NOT PASSED`；不进入阶段 1，不冻结架构，不进行生产同步。
+- 下一步优先：完成 Android历史 endpoint/Outbox恢复发送的全调用链审计；随后为 Server2 ACK检查—落账—续租设计可控屏障复现，并验证旧 Listener任务在真实服务重建路径中的处理边界。
