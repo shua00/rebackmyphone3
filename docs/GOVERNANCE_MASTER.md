@@ -229,3 +229,4 @@
 - **测试强度细化**：Python Dispatcher 已有 ACK lane 隔离/队列上限测试，但没有 close-vs-submit 并发测试；Recovery 生命周期测试是 AST + FakeThread 结构化测试，真实 UDP 子进程测试覆盖收发而非停服 drain。
 - **Android Store closer 细化**：daemon closer 按序等待 Executor；awaitTermination 没有总超时，被中断后继续等待。长期阻塞任务可能使 closer/Store 长期保留；这是源码语义，未动态复现。不能以超时强制关闭 SQLite，须先建立 DB 使用者退出屏障。
 - 下一步需将静态审计结论转成可控 Barrier/Event 故障注入，验证 Python Dispatcher 与三服务停服、Android destroy 并发和资源最终收敛；阶段0仍未通过。
+undefined
