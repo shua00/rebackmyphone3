@@ -99,3 +99,61 @@ Harness 要尽量复用生产 Listener/Dispatcher/Handler 函数和真实服务�
 - 不擅自同步生产分支、合并 PR、修改 CI workflow 或进行不可逆操作。
 
 审计阶段可以讨论修复方向、方案优缺点、最小修复边界和验收标准；不实施正式生产修复。重要架构决策要给出反方观点、资源成本、复杂度和副作用，避免迎合式结论。
+
+
+## 4.1 现有服务级 harness 盘点与本轮证据（2026-12-05）
+
+### 现有可复用测试
+
+隔离分支的 `tests/test_lan_p2p_core.py` 已有真实服务子进程测试，不需要另建一套框架：
+
+- `PythonRealServiceUdpListenerProcessTests.test_real_service_listener_dispatches_fragments_and_returns_durable_final_ack`：对 rescue2.py/chat.py/server2.py 分别复制真实服务文件到临时目录，在独立子进程导入模块，启动真实 `udp_listener()`、真实 `BoundedPacketDispatcher` 和真实业务 Handler；使用本机 UDP 回环完成分片、持久化 ACK、进程中断与恢复。
+- `PythonRealServiceListenerRestartTests.test_listener_restart_resumes_from_durable_fragment_ack_bitmap`：验证真实服务 Listener 进程重启后按持久化分片 ACK bitmap 恢复。
+- `test_python_udp_listener_recv_errors_release_socket_and_rebind`：目前是源码结构断言，检查异常处理、finally、close、rebind；不是 recvfrom 故障注入或动态并发复现。
+
+GitHub Actions 运行 `47164581815`（2026-12-03，head `3f94cfb810fa0247d84251bba218ea45ee7a3d86`）的 `validate-python` job 成功；日志显示 `Ran 624 tests in 15.522s`，上述两个真实服务子进程测试均为 `ok`。当前隔离分支的 `tests/test_lan_p2p_core.py` Blob 与该 CI head 完全一致（`a1a6a94846a21e02adf60eb3778732f0ab9eae54`），但这只是该历史测试集在该 CI head 的成功证据，不代表本轮目标竞态已验证，也不代表当前文档 HEAD 触发过 CI。
+
+### 代码基线核对
+
+生产审计基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647` 与当前隔离分支的以下生产文件 Blob 一致：
+
+- `chat.py`: `a52f3fec6ee8e3d13955513bd99b5cc168c4c87c`
+- `rescue2.py`: `80817b4dfb5b5e39d197c0d627440f62950abaab`
+- `server2.py`: `72b4709d5a78583af022e0e034a161dc44978d91`
+- `lan_p2p_core.py`: `4a88d97316b09e64662001592de1b902d457549c`
+
+隔离分支测试文件与生产基线测试文件 Blob 不同；因此测试结论必须标明来自隔离分支，不可描述为生产分支已有测试覆盖。
+
+### 当前真实缺口
+
+现有真实服务测试覆盖正常 UDP Listener 收发、真实 Dispatcher、持久化分片和进程重启；没有动态覆盖以下完整顺序：
+
+1. 真实服务 Listener 已成功发布 Socket；
+2. 收到真实认证消息并提交 Dispatcher；让第一条任务在真实 Handler 前置屏障暂停，第二条同 lane 任务留在队列；
+3. Listener 的下一次 recvfrom 被可控故障注入；
+4. 在真实异常 backoff 屏障期间，验证全局 Socket 指针和真实业务发送入口仍读取旧 Socket；
+5. 释放 backoff，验证 finally 撤销/关闭旧 Socket并发布新 Socket；
+6. 新 Listener 发布后更新 Peer endpoint 为新地址 B，再释放旧 Dispatcher 任务，验证旧来源 A 是否覆盖 B；
+7. Server2 在 recvfrom 已失败、backoff 尚未结束时通过真实 HTTP health 端口查询 readiness。
+
+### 推荐扩展方式（尚未实施）
+
+扩展现有子进程 harness，而不是重写 Listener 或 Dispatcher：
+
+- 保留真实服务模块、真实 `udp_listener()`、真实 `BoundedPacketDispatcher`、真实业务 Handler 和真实 SQLite；
+- 在子进程入口注入一个委托真实 UDP Socket 的 ControlledSocket：`bind/sendto/fileno/close` 委托真实 Socket；只在指定的 recvfrom 次数后注入一次 OSError，并通过 Event 暂停/恢复；这样可保留真实 loopback 数据报和发送行为，同时确定性控制失败时序；
+- 只替换该服务模块的 Socket factory 入口，不全局替换标准库 socket 模块；对 `time.sleep` 使用模块级受控代理，避免污染其他线程；
+- 通过真实认证 `chat.message` 数据报进入真实 Listener 和 Dispatcher；在 Handler 前置包装器处暂停第一条任务，确保第二条任务在旧 Listener 失效时仍排队；释放时调用原始 Handler，不以伪 Handler 代替业务处理；
+- Server2 health 使用真实 TCP health listener 和真实 HTTP 请求验证；SQLite health DB 放在临时工作目录。测试端口冲突需显式检测并快速失败，不能随机改生产端口语义；
+- 真实进程终止只用于测试清理，不声称验证了 graceful shutdown。
+
+测试结果要区分：真实服务函数、真实 Socket 委托、注入层、Handler 包装屏障、真实 DB 和 HTTP health。若 ControlledSocket 无法保留必要的 OS 行为，应增加一条真实 loopback Socket 的交叉验证，而不是把假 Socket 结果升级成网络集成结论。
+
+### 服务差异与静态预期（不是动态结果）
+
+- chat.py：无独立 Listener readiness 布尔量；异常 backoff 期间全局 `UDP_LISTENER_SOCKET` 仍指向旧 Socket，finally 才清空。
+- rescue2.py：异常时先将 `UDP_OK=False`，但全局 Socket 指针仍保留到 finally；必须分别观察 `UDP_OK` 与真实发送入口是否仍使用旧 Socket。
+- server2.py：recvfrom 异常后外层 except 先 sleep，再执行 finally；`UDP_LISTENING=False` 和 Socket 指针清理均在 finally。因此 DB 正常时，backoff 期间 health 静态上仍可能返回 `ready=true` / `udp_status=listening`。
+- 三者 Dispatcher 均为模块级单例，Worker 跨 Listener Socket 重建；入队项只包含 envelope/socket/addr，无 Listener Generation/Ingress Context。
+
+本轮没有修改测试或生产代码，没有运行新的 CI 或动态故障注入。阶段 0 仍 `IN_PROGRESS / NOT PASSED`。
