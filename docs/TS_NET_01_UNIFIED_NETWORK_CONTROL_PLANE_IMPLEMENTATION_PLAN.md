@@ -1776,3 +1776,77 @@ Reconciler 维护两个明确集合：
 - 没有证据证明 Android daemon closer 已在现场长期滞留、SQLite 被提前关闭、Python 消息丢失或生产服务线程/FD 泄漏。
 - 本轮未执行测试或设备命令；未修改运行时代码、测试、依赖、协议或 workflow；未触发 CI；未接入 AP wildcard。
 - 阶段0仍 `IN_PROGRESS / NOT PASSED`。必须取得真实 systemd unit/有效属性，并完成上述故障注入与资源收敛证据后，才可形成阶段0终审结论。
+
+
+### 0.32 Python 三服务 Ingress / Listener Generation / Socket 生命周期动态故障注入（2026-12-05，只读审计）
+
+**生产权威基线**：feature/lan-p2p-v2-only，HEAD 426d5c89fd7e1f0c3b7599c290978bb8fe16c647。本轮核实 Python 运行时代码 Blob 与生产基线一致：
+- lan_p2p_core.py：4a88d97316b09e64662001592de1b902d457549c
+- chat.py：a52f3fec6ee8e3d13955513bd99b5cc168c4c87c
+- rescue2.py：80817b4dfb5b5e39d197c0d627440f62950abaab
+- server2.py：72b4709d5a78583af022e0e034a161dc44978d91
+
+**隔离动态验证证据**：
+- 测试仓库：shua00/rebackmyphone3test
+- 分支：test/ts-net-01-p0-ingress-lease-20261205
+- 测试提交：34bb10e7e04480b1ee4064d8d437170c0034a46b，仅修改 tests/test_lan_p2p_core.py
+- Actions：Build APK Run 47509156653，精确检出上述测试提交，8/8 Jobs 成功；全量 Python 615 项通过、1 项跳过；三节点模拟器 Linux/Windows 各 57 项通过；Rescue2 参考模型 Linux/Windows 各 15 项通过；Windows Socket Binding 14 项、1 项跳过；Android APK 构建成功。
+- 测试提交修正了 P0-1 屏障文件名不一致，以及 Rescue2 测试时间命名空间缺少 strftime/localtime 的 harness 缺陷。此次结果不代表生产代码已修复，也不代表生产分支 CI 或真机验收通过。
+
+#### 一、动态结果与证据边界
+
+| 项目 | 动态验证范围 | 结果与准确结论 |
+|---|---|---|
+| P0-1 endpoint 回退 | chat.py、rescue2.py、server2.py；真实 UDP、跨 Peer/Message lane、SQLite | **已复现**：旧 Message lane 在消息 claim 后暂停；新 endpoint 的 HELLO 先写入；释放旧任务后，旧 endpoint 覆盖新 endpoint。证明 endpoint 最终值取决于 handler 完成顺序，而非 ingress 观察顺序。 |
+| P0-2 Server2 health 假就绪 | server2.py；真实 UDP Listener recvfrom 故障、真实 HTTP health 查询 | **已复现**：recvfrom 故障进入退避等待期间，health 仍返回 HTTP 200、ready=true、udp_status=listening；Listener 重新 bind 后再次 ready。仅对 Server2 health 入口成立，不扩展为 chat.py/rescue2.py 均有同类 health 接口。 |
+| P0-3 退避期间旧 Socket 发送 | chat.py、rescue2.py、server2.py v2；server2.py legacy | **已复现**：退避窗口内发送入口仍取得全局发布的旧 Socket，sendto 成功，真实 loopback receiver 收到数据；v2 包解码为 chat.message。Rescue2 虽先将 UDP_OK=false，发送入口仍只检查 Socket 引用/fd，未以该标志拒绝发送。 |
+| P0-4 旧 Dispatcher 任务跨 Listener 重建 | chat.py、rescue2.py、server2.py；真实 UDP、真实 Listener 重绑、真实 SQLite | **已复现**：旧 Listener 已提交的 Message lane 任务在新 Listener bind 后继续执行并完成两条消息的 durable claim；测试同时观察到旧任务尝试经已关闭的旧 Socket 发送 ACK。**未证明 ACK 成功送达**。 |
+
+#### 二、跨服务统一因果链
+
+三个 Python 服务共用 BoundedPacketDispatcher。当前队列项只有 (envelope, sock, addr)；Dispatcher 按 ACK、Peer、Message 分 lane，每 lane 独立 worker，submit 时不捕获 Listener Generation / Socket Lease / ingress 顺序。Listener 重建不会自动替换或关闭模块级 Dispatcher。
+
+1. UDP receive loop 在单个 Listener Socket 上接收并解码数据报，将裸 Socket 与远端 endpoint 放入 Dispatcher。
+2. Peer HELLO 与 chat.message 进入不同 lane，二者没有跨 lane FIFO 保证。
+3. HELLO handler 与消息 handler 都调用共享 record_peer()。其 SQLite UPSERT 对 endpoint IP/port 直接采用当前执行 handler 的输入；没有 ingress revision、Listener Generation 或 endpoint observation CAS。
+4. 因此旧消息 handler 即使在新 HELLO 之后才执行，也能把 endpoint 写回旧值。数据库的 last_seen_at 使用处理时的 time.time()，不能还原网络接收顺序。
+5. Listener 收包失败后，三个服务都在 finally 中清理全局 Socket 引用并 close；但异常处理中的 backoff sleep 发生在 finally 之前。退避期间旧 Socket 仍可能保持发布。Server2 的 UDP_LISTENING=false 也在 finally 才执行；Rescue2 在 except 中先设 UDP_OK=false，旧 Socket 引用仍保留到 finally；chat.py 没有同等 Listener readiness 标志。
+6. 发送入口主要只检查全局 Socket 非空及 fd 有效，不检查该 Socket 是否仍属于当前 Listener 生命周期，因此退避窗口内仍可能发送。
+7. 旧 Dispatcher worker 不知道自己处理的是哪一代 Listener 的 ingress；因此它可以在 Listener 重绑后继续完成持久化，并继续尝试使用捕获的旧 Socket 回 ACK。
+
+**根因不是四个互不相关的单点 bug**，而是 Python ingress/dispatch/data-plane 缺少统一、不可变的资源世代上下文；接收状态、发送授权、任务执行资格和 Peer endpoint 写入顺序没有共享明确的生命周期边界。
+
+#### 三、服务差异（不得抹平）
+
+- chat.py：异常后先 backoff sleep，再进入 finally 清除当前全局 Socket 并关闭；没有单独的 UDP ready 布尔状态。
+- rescue2.py：异常处理先将 UDP_OK=false，再 sleep；但 UDP_LISTENER_SOCKET 直到 finally 才清空，发送函数未依赖 UDP_OK 作授权。
+- server2.py：UDP_LISTENING=false 位于 finally；health 的 ready 仅由 SQLite SELECT 1 与该布尔值组合，故退避窗口内可错误 ready。
+- 三者共用 Dispatcher 和 record_peer()，但只有 Server2 有本轮被动态验证的独立 HTTP health 行为。
+
+#### 四、统一修复约束（当前仅冻结约束，不是实现授权）
+
+1. **身份分层**：Service Epoch、Listener Generation、具体 Socket Resource Owner/Lease、逻辑 Path Generation 必须区分。Listener/Socket 重建不自动代表逻辑 Path 消失，不得机械推进 Path Generation。
+2. **Ingress Context**：数据报入队前捕获不可变上下文，至少包括 Service Epoch、Listener Generation、精确 Socket/Owner 身份、远端 endpoint、接收时单调递增的 ingress sequence/时间。若未来要做本地 Peer×Path，必须补足真实本地 ingress Path 证据；不能从 wildcard Socket + 远端 addr 猜本地接口。
+3. **任务分权**：已被当前服务接纳的完整消息可以按 Message ID 幂等完成 durable claim；但旧 Listener 任务不得因继续持有旧 Socket 就获得当前 Peer route 写权限或 ACK 发送权限。消息持久化、Peer/Path 状态更新、ACK 发送是三个独立授权点。
+4. **endpoint 单调性**：Peer route 更新必须比较接收顺序/世代与证据等级。旧 ingress 的 suspect 观察不能覆盖更新的 endpoint，也不能将更新的 nonce-verified active route 降级。不能只用 handler 执行时间或 wall-clock last_seen_at 代替 ingress 顺序。
+5. **Challenge 绑定**：nonce challenge 除 Peer ID 和 endpoint 外，还应绑定发起方当时的 ingress/Listener 资源上下文；challenge 完成后必须复核该上下文仍有效，不能让旧挑战更新新 Listener/Path 的路由状态。
+6. **Socket 退役与发送授权**：进入 backoff 时先原子撤销旧 Socket 的当前发布/发送资格，再进行物理 close 和等待；发送必须 O(1) 复核精确当前 Lease，并使“检查当前性 + 单次 sendto”与撤销互斥。不得把 DB、分片窗口、重试 sleep 或长操作放入锁内。
+7. **Readiness 契约**：Server2 必须在 Listener 接收能力失效时立即转为 degraded/not-ready，不能等 finally；区分进程 alive、DB ready、UDP bound、receive loop active。health 查询不应以一个滞后布尔值代表整个服务状态，也不应引入每次 health 请求的网络探测副作用。
+8. **Dispatcher 资源边界**：Dispatcher 生命周期与单次 Listener Socket 生命周期分离；Listener 重绑时不能简单关闭 Dispatcher 并丢弃已接纳消息。任务继续 drain 时必须保留原始 Context，并对每一种副作用分别校验。普通单路径快路径保持 O(1)，不新增常驻扫描/线程。
+9. **ACK 失败恢复**：若旧 Context 已失效，不得使用已关闭 Socket 发 ACK；优先让发送方按原 Message ID 重试，由当前有效 ingress 通过幂等 claim 返回 ACK。只有证明新 Listener 与旧 ingress 属于同一逻辑路径且发送授权有效时，才可另行论证使用当前 Socket 回 ACK。
+10. **跨端一致而不共享本地代数**：Python 应复用 Android LanChatDispatchContext 的精确绑定思想，但 Python 的 Listener Generation/Socket Owner 必须本地生成、本地校验；不得复制 Android Service Epoch、Path Generation 或 Resource Owner token，也不能让一端的状态代替另一端。
+
+#### 五、尚未动态验证的邻接风险与阶段状态
+
+- complete_peer_challenge() 的 nonce 校验会将 endpoint 写为 active；本轮 P0-1 动态测试只覆盖“新 HELLO suspect 写入后，旧 message suspect 回退”，尚未测试“新 nonce challenge 已把 endpoint B 激活后，旧 message A 是否将其覆盖并降级”。源码语义显示这是同一 record_peer() 写入边界的邻接风险，当前列为**待动态验证**。
+- 本轮没有证明旧 Socket ACK 成功送达；没有覆盖多片段任务跨 Listener 世代的部分持久化/最终 claim 语义。
+- 本轮未动态验证 Android TrackingService 的同类收包/发送/Peer 状态路径；Android 已有精确 LanChatDispatchContext、Listener Generation、Resource Owner 和 Path Gate 设计，仍需对照确认所有异步副作用均传播上下文。
+- 本轮没有执行 SIGTERM/KeyboardInterrupt、Dispatcher close-vs-submit、服务级 drain、systemd 有效属性、真实双网卡出站接口、真机/OEM 和资源预算测试。
+- **阶段0仍为 IN_PROGRESS / NOT PASSED**。本轮仅完成 Python 三服务 P0-1～P0-4 的隔离动态故障注入与生产源码静态交叉审计；不能冻结阶段1、不能修改生产运行时代码或协议。
+
+#### 六、下一步
+
+1. 在测试隔离分支补充 P0-1b：先让新 endpoint B 完成 nonce challenge 并成为 active，再释放旧 Message lane A；验证旧 suspect 事件不能覆盖/降级 B。
+2. 审计 ACK、Fragment ACK、Fragment receive/reassembly 在 Listener Generation 变化后的持久化、发送与恢复语义；明确完整消息与未完成 fragment 的准入边界。
+3. 将 Android 生产 Ingress Context / Gate 与 Python 当前缺口逐项映射，识别两端共同契约和必须保留的平台本地生命周期差异。
+4. 继续阶段0剩余的服务停服、真实 systemd unit、网络路径/接口证据与资源预算审计。以上完成并经用户审阅前，阶段0不退出。

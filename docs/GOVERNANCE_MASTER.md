@@ -131,6 +131,10 @@
 - **当前阶段**：阶段0完整只读审计，IN_PROGRESS。不能因为已有部分路径生命周期组件或 HELLO/ACK 握手就宣告阶段0通过。
 - **Android 首轮结论**：已有精确 Ingress Context、nonce→Socket/Path/Generation/Resource Lease 绑定、Peer×Path 内存 RouteBinding 和持久化准入 CAS；SQLite Peer Directory 仍为 peer_id 单行，不能持久化同一 Peer 的多条路径。
 - **Python 首轮结论**：chat.py/Rescue2/Server2 共用 HMAC v2/nonce challenge，使用真实 UDP recvfrom endpoint；但 Peer Directory 仍是 service-scope + peer ID 单行，wildcard socket 未绑定具体接口，无本地 Path Generation/Socket Lease/Peer×Path 持久化。
+
+- **最新动态证据（2026-12-05）**：测试仓库隔离分支 test/ts-net-01-p0-ingress-lease-20261205 提交 34bb10e7e04480b1ee4064d8d437170c0034a46b，Actions Run [47509156653](https://github.com/shua00/rebackmyphone3test/actions/runs/47509156653) 8/8 Jobs 成功。P0-1 endpoint 回退在 chat.py/rescue2.py/server2.py 动态复现；P0-2 Server2 health 假就绪动态复现；P0-3 三服务 v2 与 Server2 legacy 退避期间旧 Socket 发送动态复现；P0-4 三服务旧 Dispatcher 任务跨 Listener 重绑后继续持久化并尝试经旧 Socket ACK。Python 全量 615 项通过、1 项跳过。以上是隔离测试对生产源码 Blob 的动态复现，不代表生产代码已修复或生产分支 CI/真机验收通过。
+- **统一根因方向**：Python 缺少贯穿 ingress、Dispatcher、Socket 退役、Peer endpoint 写入和 ACK 的不可变 Listener/Socket 世代上下文；durable message claim、route mutation、ACK send 必须分开授权。详见专项计划 §0.32。
+- **新增待验证项**：nonce challenge 将新 endpoint 激活后，旧 Message lane 的 suspect 写入是否覆盖/降级 active route；Fragment 跨世代语义、ACK 真实送达和 Android 对照尚未完成。
 - **跨端结论**：当前可实现设备级互通和双向 challenge，但尚未实现双方对等、可恢复的 Peer×Path 协同；这属于源码结构差距，不代表已复现现场多网卡故障。
 - **已完成的阶段0首轮工作**：Android/Python HELLO-ACK、Server2 地址字段与报告生命周期、Android NetworkCallback/PathPlan/Resource Owner/Retry、Python wildcard UDP/Dispatcher/Recovery worker、现有测试覆盖和跨端 Path Observation 字段读写边界静态追踪；跨平台故障注入矩阵、资源红线与缺失测试设计已写入专项计划，尚未执行。
 - **Android 资源结论**：NetworkCallback 按类别合并，完整 PathPlan 经 Path Write Gate 发布；Chat/Transfer/Pairing/Discovery Owner 分离。Primary retry 可替换取消，Secondary retry 未保留 ScheduledFuture，存在同一 PathVersion 旧任务提前触发的静态风险，尚未复现。Transfer 多个子系统重复读取 PathSet，成本未测量。
