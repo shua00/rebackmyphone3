@@ -8656,6 +8656,23 @@ class PythonRealServiceP0IngressLeaseAuditTests(unittest.TestCase):
             raise AssertionError("timed out waiting for " + path)
 
     @staticmethod
+    def _wait_file_diagnostic(path, proc, diagnostic_paths, timeout=12):
+        try:
+            PythonRealServiceP0IngressLeaseAuditTests._wait_file(path, proc, timeout)
+        except AssertionError as exc:
+            details = [str(exc)]
+            for diagnostic_path in diagnostic_paths:
+                try:
+                    if os.path.isfile(diagnostic_path):
+                        with open(diagnostic_path, "r", encoding="utf-8", errors="replace") as stream:
+                            content = stream.read()
+                        if content:
+                            details.append("--- {} ---\\n{}".format(diagnostic_path, content[-12000:]))
+                except Exception as read_error:
+                    details.append("--- {} read failed: {} ---".format(diagnostic_path, repr(read_error)))
+            raise AssertionError("\\n".join(details)) from exc
+
+    @staticmethod
     def _peer_row(db_path, scope, peer_id):
         deadline = time.time() + 8
         while time.time() < deadline:
@@ -8779,6 +8796,68 @@ if mode == "generation":
             with open(marker + ".queued", "w") as f: f.write("queued")
         return original_submit(envelope, sock, addr)
     m._V2_PACKET_DISPATCHER.submit = tracked_submit
+
+# Rescue2-only observation hooks for P0-4. They record stage boundaries without
+# changing packet contents, dispatcher decisions, handler results or DB behavior.
+if kind == "rescue2" and mode == "generation":
+    def audit_stage(stage, **fields):
+        record = {"stage": stage, "fields": fields, "at": rt.time()}
+        with open(result + ".diag", "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, sort_keys=True) + "\\n")
+
+    original_diag_event = m._diag_event
+    def observed_diag_event(event, *a, **k):
+        audit_stage("diag_event", event=event, **k)
+        if event == "udp_listener_started":
+            with open(result + ".listener-started", "w") as stream:
+                stream.write("ready")
+        return original_diag_event(event, *a, **k)
+    m._diag_event = observed_diag_event
+
+    original_decode = m.decode_packet
+    def observed_decode(data, secret):
+        audit_stage("decode_enter")
+        try:
+            envelope = original_decode(data, secret)
+        except Exception as exc:
+            audit_stage("decode_error", error_type=type(exc).__name__, error=str(exc))
+            raise
+        audit_stage("decode_ok", packet_type=envelope.get("type") if isinstance(envelope, dict) else None)
+        return envelope
+    m.decode_packet = observed_decode
+
+    dispatcher = m._V2_PACKET_DISPATCHER
+    original_handler = dispatcher._handler
+    def observed_handler(envelope, sock, addr):
+        audit_stage("handler_enter", packet_type=envelope.get("type"), sender=envelope.get("sender_peer_id"))
+        try:
+            value = original_handler(envelope, sock, addr)
+        except Exception as exc:
+            audit_stage("handler_error", error_type=type(exc).__name__, error=str(exc))
+            raise
+        audit_stage("handler_exit", packet_type=envelope.get("type"))
+        return value
+    dispatcher._handler = observed_handler
+
+    original_claim_observer = m._claim_chat_message
+    def observed_claim(*a, **k):
+        audit_stage("claim_enter", argument_count=len(a))
+        try:
+            value = original_claim_observer(*a, **k)
+        except Exception as exc:
+            audit_stage("claim_error", error_type=type(exc).__name__, error=str(exc))
+            raise
+        audit_stage("claim_exit", persisted=bool(value))
+        return value
+    m._claim_chat_message = observed_claim
+
+    original_submit_observer = dispatcher.submit
+    def observed_submit(envelope, sock, addr):
+        audit_stage("dispatcher_submit_enter", packet_type=envelope.get("type"), sender=envelope.get("sender_peer_id"))
+        accepted = original_submit_observer(envelope, sock, addr)
+        audit_stage("dispatcher_submit_result", accepted=bool(accepted))
+        return accepted
+    dispatcher.submit = observed_submit
 
 if mode == "send":
     m.record_peer(db_path, scope, "receiver-peer", "python", "receiver",
@@ -9011,12 +9090,19 @@ while True:rt.sleep(1)
                 db=os.path.join(td,"service.sqlite3")
                 marker,release,trigger,rebound,request,result=(os.path.join(td,x) for x in
                     ("backoff","release","trigger","rebound","request","result"))
+                stdout_path=os.path.join(td,"child.stdout.log")
+                stderr_path=os.path.join(td,"child.stderr.log")
+                stdout_stream=open(stdout_path,"w",encoding="utf-8")
+                stderr_stream=open(stderr_path,"w",encoding="utf-8")
                 proc=subprocess.Popen([sys.executable,"-u","-c",child_code,service,kind,str(port),db,
                     "generation",marker,release,trigger,rebound,request,result],
-                    cwd=td,env=self._env(repo_root),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                    cwd=td,env=self._env(repo_root),stdout=stdout_stream,stderr=stderr_stream,text=True)
+                runtime_log=os.path.join(td,"rescue2_runtime.log")
+                diagnostics=[result+".diag",runtime_log,stdout_path,stderr_path]
                 a=b=c=None
                 try:
-                    self._wait_file(rebound+".initial",proc)
+                    ready_path=result+".listener-started" if kind=="rescue2" else rebound+".initial"
+                    self._wait_file_diagnostic(ready_path,proc,diagnostics,timeout=20)
                     a=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);a.bind(("127.0.0.1",8887))
                     b=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);b.bind(("127.0.0.1",8888))
                     c=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);c.bind(("127.0.0.1",8889))
@@ -9027,13 +9113,13 @@ while True:rt.sleep(1)
                             "created_at_ms":123456789,"display_name":"audit","body":mid},
                             "p0-audit-secret")
                     a.sendto(msg("peer-a","generation-a"),("127.0.0.1",port))
-                    self._wait_file(marker+".claim",proc)
+                    self._wait_file_diagnostic(marker+".claim",proc,diagnostics)
                     b.sendto(msg("peer-b","generation-b"),("127.0.0.1",port))
-                    self._wait_file(marker+".queued",proc)
+                    self._wait_file_diagnostic(marker+".queued",proc,diagnostics)
                     c.sendto(b"TRIGGER_FAIL",("127.0.0.1",port))
-                    self._wait_file(marker,proc)
+                    self._wait_file_diagnostic(marker,proc,diagnostics)
                     open(release,"w").close()
-                    self._wait_file(rebound,proc)
+                    self._wait_file_diagnostic(rebound,proc,diagnostics,timeout=20)
                     open(release+".claim","w").close()
                     deadline=time.time()+10
                     count=0
@@ -9054,4 +9140,8 @@ while True:rt.sleep(1)
                     for sock in (a,b,c):
                         if sock:sock.close()
                     if proc.poll() is None:proc.terminate()
-                    proc.communicate(timeout=5)
+                    try:
+                        proc.wait(timeout=5)
+                    finally:
+                        stdout_stream.close()
+                        stderr_stream.close()
