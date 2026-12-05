@@ -231,3 +231,12 @@
 - 历史 CI run `47164581815`（head `3f94cfb810fa0247d84251bba218ea45ee7a3d86`）的 Python job 通过，624 项测试通过；现有 recv-error 测试仅为源码结构断言，不是动态故障注入。
 - 尚未覆盖的唯一优先缺口：recvfrom 注入异常与 backoff 屏障、并发调用生产发送入口、旧 Dispatcher 在 Listener 重建后继续执行、Peer endpoint 新旧覆盖、Server2 backoff 期间真实 health readiness。详细证据和推荐扩展方案见 `docs/TS_NET_01_SESSION_HANDOFF.md` 4.1 与专项计划 0.35。
 - 生产分支运行时代码 Blob 与隔离分支的 chat.py/rescue2.py/server2.py/lan_p2p_core.py 一致；隔离分支测试文件与生产基线不同，测试结论必须标明隔离分支归属。本轮没有修改测试或生产代码，没有运行 CI。
+
+### 7.1.2 TS-NET-01 三服务 recvfrom/backoff 动态测试已通过（2026-12-05）
+
+- 隔离分支提交 0396c5b0e48eac506d16b228b38461e82fe4c692 只新增 tests/test_lan_p2p_core.py 中一个服务子进程级动态测试；真实 chat.py/rescue2.py/server2.py Listener 使用委托 OS UDP Socket，首个 recvfrom 注入一次 OSError，并以受控 sleep 暂停真实 backoff。
+- CI run 47468136002 全部 jobs 成功；validate-python 为 625 tests、OK (skipped=1)，新增测试明确通过。
+- 动态确认：三服务 backoff 期间旧 Socket 仍在全局槽位且 fd 有效；释放后 finally 关闭旧 Socket，新 Socket 重新 bind 并发布。rescue2 的 UDP_OK 在退避时为 False；server2 的 UDP_LISTENING 在退避时仍为 True；chat.py 无独立 readiness 标志。
+- 该测试没有验证生产发送入口在 backoff 期间使用旧 Socket，也没有验证 Dispatcher 旧任务、Peer endpoint A/B 覆盖或 Server2 HTTP health。health 误报仍是静态风险，不得写成动态复现。
+- 当前唯一优先任务收窄为补齐上述四项动态证据；优先复用既有真实服务子进程 harness，避免重写生产 Listener/Dispatcher/Handler。
+- 阶段 0 仍 IN_PROGRESS / NOT PASSED；生产分支和生产运行时代码保持只读。

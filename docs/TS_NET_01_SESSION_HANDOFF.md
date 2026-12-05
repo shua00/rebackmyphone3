@@ -157,3 +157,15 @@ GitHub Actions 运行 `47164581815`（2026-12-03，head `3f94cfb810fa0247d84251b
 - 三者 Dispatcher 均为模块级单例，Worker 跨 Listener Socket 重建；入队项只包含 envelope/socket/addr，无 Listener Generation/Ingress Context。
 
 本轮没有修改测试或生产代码，没有运行新的 CI 或动态故障注入。阶段 0 仍 `IN_PROGRESS / NOT PASSED`。
+
+### 4.2 本轮动态 recvfrom/backoff 注入结果（2026-12-05）
+
+隔离分支测试提交 0396c5b0e48eac506d16b228b38461e82fe4c692，仅新增 PythonRealServiceRecvFailureBackoffTests.test_real_listener_retains_old_socket_until_backoff_finishes_then_rebinds。测试对 rescue2.py/chat.py/server2.py 分别复制生产服务文件并在独立子进程导入真实模块，启动真实 udp_listener()；Socket factory 返回委托真实 OS UDP Socket 的包装对象，仅对首个 Socket 的第一次 recvfrom() 注入 OSError。模块级 sleep 代理把生产异常退避停在可控屏障，释放后观察真实 finally 和下一轮 bind。
+
+GitHub Actions run 47468136002（head 0396c5b0e48eac506d16b228b38461e82fe4c692）全部 jobs 成功；validate-python 明确显示新增测试 ok，总计 Ran 625 tests in 17.163s、OK (skipped=1)。
+
+动态证据：三服务均在 backoff 屏障期间仍发布旧 Socket，全局指针仍指向该对象；包装器 fileno() 有效且未调用 close。释放 backoff 后，旧 Socket 经生产 finally 关闭，下一轮真实 bind 成功并发布新 Socket。rescue2 在 backoff 时 UDP_OK=False；server2 在 backoff 时 UDP_LISTENING=True；chat.py 无对应 readiness 布尔量。测试替身只控制首个 recvfrom 故障与 sleep 屏障；bind/fileno/close 和后续 recvfrom 使用真实 OS Socket。
+
+仍未动态覆盖：真实生产发送入口是否在 backoff 期间使用旧 Socket；真实认证数据报进入 Dispatcher 后的 Handler 屏障及同 lane 旧任务；新 endpoint B 提交后释放旧任务 A 是否覆盖 B；Server2 真实 HTTP health 在 backoff 窗口的 ready/udp_status；graceful shutdown。进程终止只用于测试清理。
+
+因此本轮仅把“recvfrom 故障→backoff 期间旧 Socket 仍发布且未关闭→finally 关闭→新 Socket 发布”升级为三服务动态证据。旧发送入口、Dispatcher 陈旧任务、endpoint 覆盖和 HTTP health 仍未完成。阶段 0 继续 IN_PROGRESS / NOT PASSED；不进入阶段 1，不修改生产运行时代码/协议/数据库/依赖。

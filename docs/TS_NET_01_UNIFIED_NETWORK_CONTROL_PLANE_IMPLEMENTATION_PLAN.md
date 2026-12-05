@@ -1963,3 +1963,19 @@ GitHub Actions run `47164581815`（head `3f94cfb810fa0247d84251bba218ea45ee7a3d8
 - 三服务 Dispatcher 均为模块级单例，任务没有 Listener Generation/Ingress Context；Worker 可跨 Socket 重建继续处理旧任务。
 
 本节为既有测试能力盘点和新 harness 设计，不是新动态复现。没有修改测试或运行时代码，没有运行 CI；阶段 0 仍 `IN_PROGRESS / NOT PASSED`。
+
+### 阶段 0 审计补充 0.36：三服务 recvfrom/backoff Socket 生命周期动态验证（2026-12-05）
+
+隔离分支提交 0396c5b0e48eac506d16b228b38461e82fe4c692 仅修改 tests/test_lan_p2p_core.py，新增一个服务子进程级动态测试，覆盖 chat.py、rescue2.py、server2.py。测试委托真实 OS UDP Socket，仅对首个 Socket 的首个 recvfrom() 注入 OSError，并通过受控 sleep 屏障暂停真实生产退避；验证旧 Socket 在退避期间仍被发布、未关闭，释放后 finally 关闭旧 Socket并重新 bind/发布新 Socket。
+
+CI run 47468136002（head 与上述提交一致）全部 jobs 成功；validate-python 中新增测试明确 ok，共 Ran 625 tests in 17.163s，OK (skipped=1)。
+
+动态确认与服务差异：
+- 三服务：异常 backoff 期间 UDP_LISTENER_SOCKET 仍指向旧 Socket；旧 Socket 的真实 fd 仍有效；退避释放后旧 Socket 被关闭，新 Socket 成功发布。
+- rescue2：退避期间 UDP_OK=False，新 Socket 发布后恢复 True。
+- chat.py：无独立 readiness 布尔量。
+- server2：退避期间 UDP_LISTENING=True，新 Socket 发布后仍为 True。结合此前静态代码审计，health 在此窗口可能误报 ready/listening；本轮没有实际请求 HTTP health，因此不能写成 health 误报已动态复现。
+
+证据边界：没有调用真实生产发送入口，不能断言业务发送已使用旧 Socket；没有认证数据报/真实 Dispatcher 屏障，不能断言旧队列任务跨 Listener 重建执行；没有 endpoint A/B 交错，不能称为 endpoint 覆盖动态复现；没有真实 HTTP health 请求，不能称为 readiness 动态复现；也没有 graceful shutdown 证据。
+
+后续仍按顺序补齐：真实发送入口与旧 Socket；真实认证入队、Handler 前置屏障和同 lane 旧任务；endpoint B 更新后释放 A；Server2 真实 HTTP health。若这些用例需要明显扩大测试替身或复制生产逻辑，应先评估是否值得继续扩展 harness，不以测试数量为目标。阶段 0 仍 IN_PROGRESS / NOT PASSED。
