@@ -1853,3 +1853,44 @@ Reconciler 维护两个明确集合：
 2. 验证旧 `peer.ack` challenge 跨 Listener 世代完成时，是否仍能激活/覆盖当前 route；挑战应绑定发起时的 ingress/Listener 资源上下文。
 3. 将 Android 生产 Ingress Context / Gate 与 Python 当前缺口逐项映射，特别核查 ACK/Fragment handler 是否把 Context 传递到每个异步副作用，识别共同契约与平台本地生命周期差异。
 4. 继续阶段0剩余的服务停服、真实 systemd unit、网络路径/接口证据与资源预算审计。以上完成并经用户审阅前，阶段0不退出。
+
+
+### 阶段 0 审计补充 0.33：旧 Peer Challenge 跨 Listener 世代动态验证与 Android/Python 对照（2026-12-05）
+
+#### 一、P0-1c：旧 Listener 发出的 nonce challenge 可在新 Listener 激活路由
+
+- 测试仓库提交：`shua00/rebackmyphone3test`，分支 `test/ts-net-01-p0-ingress-lease-20261205`，提交 `7e17bba49f6244e597dc7cc9bd7f6b0e6dd550ec`；仅修改 `tests/test_lan_p2p_core.py`。
+- Actions Run [47513465639](https://github.com/shua00/rebackmyphone3test/actions/runs/47513465639)：workflow_dispatch，精确检出上述提交，8/8 Jobs 成功。Python 全量 617 项通过、1 项跳过；三节点模拟器 Linux/Windows 各 57 项通过；Rescue2 参考模型 Linux/Windows 各 15 项通过；Windows Socket Binding 14 项、1 项跳过；Android APK 构建成功。
+- 新测试 `test_p0_1c_old_listener_challenge_can_activate_route_after_rebind_all_services` 在 chat.py、rescue2.py、server2.py 三服务全部通过缺陷复现断言：第一代 Listener 的 nonce challenge 仍处于有效 TTL；第一代 Listener 故障并退役，第二代 Listener 完成重新 bind；随后把旧 challenge 对应的 `peer.ack` 发给第二代 Listener，数据库中该 Peer 仍被更新为 endpoint 127.0.0.1:8888、状态 `active`。
+- unittest 的 `ok` 表示“旧 challenge 跨世代仍可激活路由”的缺陷复现断言成功，不是行为正确。该测试使用真实本机 UDP Listener/SQLite 和受控文件屏障；不代表真实多网卡或设备现场已复现。
+- 该结果把 P0-1c 从静态缺失约束升级为三服务动态确认：Python challenge 仅绑定 Peer ID、endpoint、nonce 与 TTL，没有绑定发起挑战时的 Listener Generation / Socket Owner；新 Listener 接收旧 nonce 后可完成 challenge 并激活 route。
+
+#### 二、Android/Python Ingress Context 对照（静态源码审计）
+
+| 维度 | Android 生产基线 | Python 三服务生产基线 |
+|---|---|---|
+| 异步 ingress 上下文 | `LanChatDispatchContext` 绑定精确 Socket、Listener Generation、Path Version、Resource Owner | Dispatcher 项为 `(envelope, sock, addr)`，没有 Listener Generation / Socket Lease |
+| 旧 Socket ACK 发送 | Path Gate / Lease 复核后才允许发送 | 已动态确认旧任务可尝试经旧 Socket 发送 ACK |
+| Fragment 路径 | Fragment Receive Coordinator 传播 Context；分片持久化后、ACK 前复核当前 Lease | 分片处理链没有 Listener 世代授权复核；跨世代动态矩阵仍待补齐 |
+| Peer challenge | Pending challenge 保存 Socket、Listener Generation、Path Fingerprint、Resource Lease；控制队列执行前后多处复核 | challenge 记录没有 Listener Generation / Socket Owner；P0-1c 已动态确认旧 nonce 可在新 Listener 激活 route |
+| Peer route 写入 | Peer 控制操作经单线程 `lanChatControlExecutor` 串行；仍需验证 Listener revoke 与 DB commit 的并发边界 | Peer lane 与 Message lane 分离；`record_peer()` 缺少 ingress revision / generation / evidence-level 单调门禁 |
+
+**Android 结论边界**：源码中存在精确上下文和多阶段复核，且 Peer 控制队列为单线程 FIFO；这降低了旧 challenge 跨世代提交的风险，但尚不能据静态代码宣称不存在“检查后 Listener 被撤销、随后 DB commit”的竞态。Android 同类动态故障注入尚未完成。
+
+#### 三、当前 P0 证据状态更新
+
+- P0-1 / P0-1b：chat.py、rescue2.py、server2.py 的旧 Message ingress 可覆盖新 endpoint，且可将 nonce-verified active endpoint 降级为 suspect；动态确认。
+- P0-1c：三服务旧 Listener challenge 可在新 Listener bind 后被接受并激活 route；动态确认。
+- P0-2：Server2 health 在 Listener recvfrom 故障退避窗口错误报告 ready；动态确认。
+- P0-3：退避期间旧 Socket 仍可被发送入口使用；动态确认。
+- P0-4：旧 Dispatcher 任务跨 Listener 重建继续 durable claim，并尝试通过旧 Socket 发送 ACK；动态确认。ACK 成功送达未证明。
+- Fragment 分片持久化/重组/最终 claim 的跨世代细分矩阵、Android 同类动态对照、challenge 撤销与 DB commit 竞态仍未验证。
+
+#### 四、下一步
+
+1. 在隔离测试分支实现 Fragment 跨 Listener 世代故障注入，分别记录 fragment ACK、分片持久化、重组、完整消息 claim、最终 Chat ACK 和 Peer route 更新；不能把可安全 drain 的 durable work 一概取消。
+2. 对 Android 做 challenge revoke-vs-DB commit 并发故障注入，并补齐 Fragment/ACK 全链路 Context 传播验证。
+3. 汇总 Service Epoch、Listener Generation、Socket Lease、Path Generation、Ingress Sequence、Endpoint Evidence Level、ACK route eligibility 的平台本地契约，识别共同不变量与平台差异；不得直接复制两端本机代数。
+4. 继续 Python 服务级 shutdown、systemd 有效属性、真实接口路径、真机/OEM 和资源预算审计。
+
+阶段 0 仍为 IN_PROGRESS / NOT PASSED。此次仅更新审计证据和测试仓库，不构成修复授权；生产运行时代码、生产测试、依赖和协议均未修改。

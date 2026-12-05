@@ -148,6 +148,12 @@
 - **下一步**：阶段0仍为 DRAFT / NOT EXIT。先在隔离测试分支完成 P0-1b（新 endpoint 已 nonce-verified active 后，旧 Message lane 是否回退/降级），再完成 ACK/Fragment 跨 Listener 世代语义和 Android/Python Ingress Context 对照；并继续取得 devicefinder.service 实际 unit/有效属性，完成停服、双端抓包、真机/OEM、真实接口路径与资源预算证据。全部证据经用户审阅批准前，不冻结阶段1。
 - **执行边界**：本轮生产仓库仅更新权威文档；P0-1～P0-4 测试仅在测试仓库隔离分支执行。阶段0退出前不改生产运行时代码、生产测试、依赖或协议，不接入 AP wildcard，不进行生产代码同步。
 
+
+- **P0-1c 最新动态结论（2026-12-05）**：隔离测试提交 `7e17bba49f6244e597dc7cc9bd7f6b0e6dd550ec`，Actions Run [47513465639](https://github.com/shua00/rebackmyphone3test/actions/runs/47513465639) 8/8 Jobs 成功；Python 全量 617 项通过、1 项跳过。chat.py/rescue2.py/server2.py 均复现：第一代 Listener 发出的旧 nonce challenge，在 Listener 退役并由第二代重新 bind 后，仍可由新 Listener 接受并把 Peer route 激活。该测试的 `ok` 是缺陷复现成功，不是修复通过。
+- **Android/Python 对照更新**：Android 有精确 LanChatDispatchContext、challenge 绑定 Socket/Listener Generation/Path Fingerprint/Resource Lease，以及单线程 Peer 控制队列；Python 三服务缺少 Listener 世代绑定，P0-1c 已动态确认。Android Listener revoke 与 DB commit 的并发边界、Fragment 全链路动态行为仍待验证。
+- **当前阶段0下一步**：在隔离分支完成 Fragment 跨 Listener 世代故障注入；验证 Android challenge revoke-vs-DB commit 与 Fragment/ACK Context 传播；随后完成 Python shutdown/systemd、真实接口路径、真机/OEM 和资源预算审计。阶段0仍 IN_PROGRESS / NOT PASSED；不得开始阶段1，不修改生产运行时代码、生产测试、依赖或协议。
+- **本轮验证边界**：Run 47513465639 是测试仓库隔离分支 CI，不是生产分支 CI；APK 构建成功不代表本次生产源码修复或设备验收。未合并测试分支、未同步隔离代码。
+
 ## 7. 总控更新事务与中断恢复
 
 每次总控变更按以下流程执行：
