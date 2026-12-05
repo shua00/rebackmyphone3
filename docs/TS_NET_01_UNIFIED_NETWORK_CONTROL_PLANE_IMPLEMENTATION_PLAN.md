@@ -2002,3 +2002,48 @@ Reconciler 维护两个明确集合：
 5. 在上述动态证据完成前，将本项标记为 `STATIC_RACE_CANDIDATE / DYNAMIC_NOT_VERIFIED`，不升级为已动态确认缺陷，不修改生产运行时代码。
 
 阶段0继续 `IN_PROGRESS / NOT PASSED`。
+
+
+### 0.36 Outbox target status 写入/读取完整性复核（2026-12-06，只读）
+
+#### 一、状态定义与写入点
+
+生产基线 `LanChatDeliveryState` 的目标状态仅有三种：
+
+| 状态 | 字面值 | 含义 |
+|---|---|---|
+| `TARGET_PENDING` | `pending` | 收件目标已冻结，尚未预留本次发送预算 |
+| `TARGET_ATTEMPT_RESERVED` | `sent` | `markAttempt()` 已持久化预留发送预算；不表示最终 ACK |
+| `TARGET_ACKED` | `acked` | 收到并持久化经过认证的最终消息 ACK |
+
+静态枚举 `LanChatStore.java` 目标状态写入点：
+
+- 收件目标快照创建：写 `pending`。
+- 首次发现窗口内经过准入的 message-scoped ACK：写 `acked`。
+- `markAttempt()`：在 SQLite 事务中将非 `acked` 目标写为 `sent`，同时递增 `attempt_count` 并保存 `last_attempt_endpoint/last_attempt_at`。
+- `recordTargetSendError()`：只更新 `last_error`，不回退目标状态。
+- `recordSuccessfulSendEndpoint()`：只写入 `last_endpoint/last_sent_endpoint` 和清除错误，不改变目标状态；即使 ACK 已先落账，也保留真实成功发送端点证据。
+- `initializeTargetFragmentProgress()` / `acknowledgeTargetFragment()`：只更新分片数量/ACK bitmap，不把分片 ACK 提升为最终目标 ACK；`acknowledgeTargetFragment()` 对任何非最终 `acked` 状态均可更新位图。
+- `acknowledge()`：将目标状态写为 `acked`，并在事务内按已 ACK 目标数更新消息级 `delivered/pending/retry_paused` 状态。
+
+#### 二、读取与重试语义交叉核对
+
+- `allTargetsAcked()`、消息投递汇总、发现窗口结束结算均以 `status='acked'` 计数；`sent` 不会被统计为最终送达。
+- Retry / Recovery / attempt-budget 查询普遍使用 `status!='acked'` 判断未最终 ACK 的目标；因此 `sent` 仍保留重试资格和预算核算。
+- `TrackingService` 直接读取 `Target.status` 的调用点均以 `"acked".equals(status)` 区分已完成目标；`sent` 被保留为尚未完成目标。
+- `LanChatTargetDispatchCoordinator.dispatchIfPending()` 是实际发送前的状态门禁：先调用 `isTargetAcked()`，分片发送再调用 `isTargetFragmentAcked()`，随后才执行数据报发送。
+- 因此状态语义冲突的实际影响面收敛为这两个 ACK 查询方法及其 Coordinator 调用：原实现只承认 `pending` 为未 ACK，错误地将合法的预算预留状态 `sent` 当成 final ACK；其他目标计数和 retry 查询没有同样的错误判定。
+
+#### 三、隔离候选修复的范围评估
+
+- 候选修复只需调整 `isTargetAcked()` 和 `isTargetFragmentAcked()` 对已知状态的判定：`acked` 为 true；`pending/sent` 为 false 或继续读取 bitmap；未知/缺失/存储异常保持 fail-closed。
+- 目标状态字面值和数据库 schema 不变，不需要新增列或迁移；历史数据库中的 `sent` 记录本来就是既有 `markAttempt()` 写入的预算预留状态，修复后应重新具备按预算重试的资格。
+- `recordSuccessfulSendEndpoint()` 与 final ACK 可能并发：当前实现允许成功发送端点证据在 ACK 后补写，且不覆盖 `acked` 状态；该语义应保留。
+- 分片 ACK 仍只修改 bitmap；只有 `acknowledge()` 才将目标推进到 final `acked`。必须保留这个边界。
+- 本次隔离候选的真实 SQLite 测试已覆盖 `pending → sent` 后整体目标仍未 ACK、已 ACK 分片仍被抑制、未 ACK 分片可继续发送，以及最终 `acked` 后阻断后续发送；真实 Outbox sender loopback 测试另行覆盖实际数据报调用和解码。
+
+#### 四、结论与尚未完成事项
+
+- 状态写入/读取静态交叉审计没有发现第三个将 `sent` 当作最终 ACK 的同类读取点；已发现错误集中在两个门禁方法。
+- 这使隔离修复的代码改动范围较小，但不等于无需生产回归。生产修复前仍需审查真实 ACK 入队/Listener revoke 竞态（见 §0.35）、SQLite 事务并发、进程在预算预留后崩溃的恢复行为及最终 ACK 重复提交。
+- 本节是生产基线只读调用图结论；未修改生产运行时代码或生产测试，也未将隔离修复合并。

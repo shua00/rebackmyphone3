@@ -297,3 +297,14 @@
 - 可能影响 ACK bitmap/最终送达状态落账和重传次数；未证明消息正文丢失或 Inbox 回滚。
 - 当前缺少真实 TrackingService Handler + ACK Executor Barrier 的 revoke/rebind 并发测试。下一步在隔离分支构造真实 ACK 入队、旧 Lease 撤销、新 Listener 重建、worker 释放的正向与负向对照；允许 message-scoped durable ACK drain，但旧 Socket 不得继续发送。
 - 详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.35；阶段0仍未通过。
+
+
+### TS-NET-01 Outbox target 状态读写闭环复核（2026-12-06）
+
+- **状态：STATIC_CALL_GRAPH_REVIEWED / ISOLATED_FIX_CI_PASSED / PRODUCTION_NOT_FIXED。**
+- 生产状态机：`pending` = 尚未预留发送预算；`sent` = 已预留发送预算（不是最终 ACK）；`acked` = 最终消息 ACK。
+- 写入点复核：目标快照创建写 pending；`markAttempt()` 写 sent 并递增预算；发送错误和成功端点记录不改变状态；分片 ACK 只更新 bitmap；最终 `acknowledge()` 才写 acked。
+- 读取点复核：Retry/Recovery、聚合投递状态和 TrackingService Target.status 检查均以 acked 为唯一完成状态；错误集中于 `isTargetAcked()` / `isTargetFragmentAcked()` 两个门禁。
+- 隔离修复候选仅改这两个门禁，保留未知状态 fail-closed，不需要 schema 迁移；历史 sent 记录在修复后重新允许按预算重试。
+- 生产修复前仍需审查 ACK 队列与 Listener revoke 竞态、预算预留后进程崩溃恢复和 SQLite 并发。阶段0仍未通过。
+- 详细状态矩阵见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.36。
