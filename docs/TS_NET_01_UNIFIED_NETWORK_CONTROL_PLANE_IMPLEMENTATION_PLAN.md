@@ -1935,3 +1935,31 @@ Python `tests/test_lan_p2p_core.py`：
 - 当前唯一优先任务：构建 Python chat.py/rescue2.py/server2.py 真实 Listener 服务级可控 harness，覆盖 recvfrom 异常、退避期间并发发送、finally 撤销旧 Socket、新 Socket 发布、旧 Dispatcher 任务继续执行、Peer endpoint 状态及 Server2 health/readiness。该任务完成前，不并行展开 endpoint CAS、跨端证据契约、质量数据或拓扑来源的独立深挖；这些列为后续决策输入。
 - 服务级 harness 必须区分生产函数/启动路径与测试替身；函数级确定性复现不得升级称为服务集成复现。失败或无法建立时，明确阻塞原因并降低结论等级。
 - 本规则不改变阶段 0 当前状态：仍为 `IN_PROGRESS / NOT PASSED`。
+
+
+### 阶段 0 审计补充 0.35：复用现有 Python 真实服务 Listener harness，明确 recvfrom 故障注入缺口（2026-12-05）
+
+#### 现有测试能力与历史验证
+
+隔离分支 `tests/test_lan_p2p_core.py` 已有 `PythonRealServiceUdpListenerProcessTests` 和 `PythonRealServiceListenerRestartTests`。两者分别对 rescue2.py/chat.py/server2.py 启动独立真实服务子进程，调用真实 `udp_listener()`、真实 `BoundedPacketDispatcher` 和业务 Handler，使用本机 UDP 回环验证分片接收、持久化 ACK、进程中断和重启恢复。
+
+GitHub Actions run `47164581815`（head `3f94cfb810fa0247d84251bba218ea45ee7a3d86`）的 `validate-python` job 成功，日志为 `Ran 624 tests in 15.522s`；上述两个测试均通过。当前隔离分支该测试文件 Blob 与该 CI head 一致。该历史结果证明已有真实服务测试框架可复用，不证明本轮 recvfrom/backoff/旧任务竞态已复现，也不代表当前文档 HEAD 有新的 CI 结果。
+
+另有 `test_python_udp_listener_recv_errors_release_socket_and_rebind`，但它只对 Listener 源码做结构断言，不注入真实 recvfrom 故障、不控制并发时序、不验证 health。
+
+生产审计基线与隔离分支的 `chat.py`、`rescue2.py`、`server2.py`、`lan_p2p_core.py` Blob 一致；隔离分支 `tests/test_lan_p2p_core.py` 与生产基线测试 Blob 不同，测试覆盖必须明确归属隔离分支。
+
+#### 服务级故障注入需要补齐的缺口
+
+扩展既有子进程 harness，确定性覆盖：真实认证数据报经真实 Listener 入队；第一条真实业务 Handler 前置屏障阻塞、第二条同 lane 任务留队；recvfrom 故障注入后暂停真实 backoff；期间调用生产发送入口并记录旧 Socket 使用；释放 backoff 后确认旧 Socket finally 清理和新 Socket 发布；在新 endpoint B 写入后释放旧任务，确认旧来源 A 是否覆盖 B；Server2 在 backoff 窗口通过真实 HTTP health 端口查询 ready/udp_status。
+
+优先使用委托真实 UDP Socket 的 ControlledSocket：bind/sendto/fileno/close 委托 OS Socket，仅在指定 recvfrom 次数后注入一次 OSError，并由 Event 控制屏障。真实服务模块、Listener、Dispatcher、业务 Handler 和 SQLite 保持原样；仅在子进程模块边界注入 Socket factory 与受控 sleep。Handler 包装器只负责等待屏障，释放后必须调用原始 Handler。
+
+#### 服务差异
+
+- chat.py：没有独立 readiness 布尔量；异常退避期间全局 Socket 指针仍保留到 finally。
+- rescue2.py：先置 `UDP_OK=False`，但 Socket 指针仍保留到 finally；需要验证生产发送入口是否只看 Socket/fileno。
+- server2.py：recvfrom 异常后先 sleep，finally 才置 `UDP_LISTENING=False` 并清空指针；DB 正常时 health 在该窗口静态上可能误报 ready/listening。
+- 三服务 Dispatcher 均为模块级单例，任务没有 Listener Generation/Ingress Context；Worker 可跨 Socket 重建继续处理旧任务。
+
+本节为既有测试能力盘点和新 harness 设计，不是新动态复现。没有修改测试或运行时代码，没有运行 CI；阶段 0 仍 `IN_PROGRESS / NOT PASSED`。
