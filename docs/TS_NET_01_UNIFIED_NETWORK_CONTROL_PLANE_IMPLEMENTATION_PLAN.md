@@ -1900,3 +1900,27 @@ Python `tests/test_lan_p2p_core.py`：
 - **架构含义：** 不应仅给 Socket增加 Generation字段就认为问题解决。必须明确任务何时取得 ingress证据、哪些操作可在 Listener退休后继续（例如已认证消息的幂等持久化），哪些操作必须在提交 Peer当前路由状态前重新校验（例如 Challenge完成/endpoint激活）。对旧消息的内容入库与其携带的 Peer endpoint更新应分开授权。
 - 下一步优先建立一个真实服务 Listener harness：注入可控 Socket factory/recvfrom异常和屏障，覆盖“接收失败→异常退避→并发发送→finally撤销→新Socket发布→旧队列任务继续”的完整顺序；分别记录全局 Socket指针、fileno、Listener状态、队列任务、Peer行和ACK结果。先复现，再评估最小修复边界。
 - 阶段 0 仍 `IN_PROGRESS / NOT PASSED`。本轮没有修改生产运行时代码、测试、依赖、协议或CI。
+
+
+### 阶段 0 审计补充 0.34：Server2 UDP readiness 与 Listener 实际接收状态脱节（2026-12-05）
+
+#### 发现
+
+生产基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647` 的 `server2.py` 中：
+
+- `UDP_LISTENING=True` 在 bind成功后立即设置。
+- recvfrom异常进入外层 except后，先打印并 sleep 5/10秒，再执行 continue；`finally` 在 sleep之后才运行。
+- `UDP_LISTENING=False`、清空 `UDP_LISTENER_SOCKET` 和 close旧 Socket都只发生在 finally。
+- 健康检查 `:8081/health` 以 `bool(db_ok and UDP_LISTENING)` 计算 ready，并把该布尔值映射为 `udp_status=listening/not_listening`。
+
+因此，在 Listener接收循环已异常退出、正在退避等待的窗口内，health仍可能报告 `ready=true` / `udp_status=listening`。此时旧 Socket也可能仍被全局发送指针引用，但不再有接收循环读取 ACK。
+
+#### 结论与架构影响
+
+- **静态确认：** Server2 UDP readiness表示“最近一次bind成功且finally尚未执行”，不等于“当前recvfrom循环健康运行”。
+- **静态确认：** 异常退避窗口可能同时出现健康检查误报ready与旧Socket仍暴露给发送线程。
+- **未验证：** 真实部署中health误报持续时长、监控是否因此漏报、对外控制面是否依赖ready做决策，尚未动态测试。
+- 这说明网络环境/能力感知不能只读取单一 `UDP_LISTENING` 布尔量。至少要区分 Socket已创建/已绑定、接收循环运行、最近收包/错误、发送可用、ACK接收能力和Listener代次；但不要立即把这些字段都做成全局复杂状态机，应先明确health/readiness的外部契约与最小必要状态。
+- 后续服务级 harness必须包含health断言：在 recvfrom注入异常并处于退避屏障时，health不能继续把已停止的接收循环报告为正常 listening/ready。
+
+本项与 0.33 属于同一 Listener生命周期问题的外部可观察面，不代表另一个独立的网络故障根因。阶段0仍 `IN_PROGRESS / NOT PASSED`。
