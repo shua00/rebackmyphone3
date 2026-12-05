@@ -8458,3 +8458,171 @@ class AndroidLanListenerTriggerCoalescingTests(unittest.TestCase):
         self.assertNotIn("scheduleLanChatTask", trigger)
         self.assertNotIn("rescueListenerRetryScheduled", source)
         self.assertNotIn("rescue-listener-retry", source)
+
+class PythonRealServiceRecvFailureBackoffTests(unittest.TestCase):
+    """Inject one real-socket recvfrom failure and hold the production retry sleep."""
+
+    def test_real_listener_retains_old_socket_until_backoff_finishes_then_rebinds(self):
+        import json
+        import socket
+        import shutil
+
+        cases = (
+            ("rescue2.py", "rescue2", "UDP_OK", False),
+            ("chat.py", "chat.py", None, None),
+            ("server2.py", "server2", "UDP_LISTENING", True),
+        )
+        repo_root = Path(__file__).resolve().parents[1]
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONUNBUFFERED"] = "1"
+        child_code = r"""
+import importlib.util, json, os, socket as real_socket, sys, threading, time as real_time
+module_path, service_type, port, backoff_file, release_file, rebound_file = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("isolated_service", module_path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+if service_type == "rescue2":
+    module._CHAT_DEDUP_DB = os.path.join(os.path.dirname(module_path), "receiver.sqlite3")
+elif service_type == "chat.py":
+    module.CHAT_DB = os.path.join(os.path.dirname(module_path), "receiver.sqlite3")
+else:
+    module.CHAT_DEDUP_DB = os.path.join(os.path.dirname(module_path), "receiver.sqlite3")
+if service_type == "server2":
+    module.UDP_LISTEN_PORT = int(port)
+else:
+    module.UDP_PORT = int(port)
+module._start_v2_recovery_retry_worker = lambda: None
+module.send_startup_peer_beacon = lambda *args, **kwargs: False
+created = []
+class DelegatingSocket:
+    def __init__(self, real):
+        self.real = real
+        self.fail_once = len(created) == 0
+        self.closed = False
+    def recvfrom(self, size):
+        if self.fail_once:
+            self.fail_once = False
+            raise OSError("injected recvfrom failure after real bind")
+        return self.real.recvfrom(size)
+    def close(self):
+        self.closed = True
+        return self.real.close()
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+def socket_factory(*args, **kwargs):
+    wrapped = DelegatingSocket(real_socket.socket(*args, **kwargs))
+    created.append(wrapped)
+    return wrapped
+module.socket = type("SocketNamespace", (), {
+    "socket": staticmethod(socket_factory),
+    "AF_INET": real_socket.AF_INET,
+    "SOCK_DGRAM": real_socket.SOCK_DGRAM,
+    "SOL_SOCKET": real_socket.SOL_SOCKET,
+    "SO_REUSEADDR": real_socket.SO_REUSEADDR,
+    "SO_BROADCAST": real_socket.SO_BROADCAST,
+})
+def controlled_sleep(seconds):
+    if len(created) == 1 and not os.path.exists(backoff_file):
+        state = {
+            "socket_is_published": module.UDP_LISTENER_SOCKET is created[0],
+            "old_socket_closed": created[0].closed,
+            "old_socket_fileno": created[0].fileno(),
+            "service_flag": (getattr(module, "UDP_OK", None)
+                             if service_type == "rescue2" else
+                             getattr(module, "UDP_LISTENING", None)
+                             if service_type == "server2" else None),
+            "retry_delay_seconds": seconds,
+        }
+        with open(backoff_file, "w", encoding="utf-8") as stream:
+            json.dump(state, stream)
+        deadline = real_time.time() + 12
+        while not os.path.exists(release_file) and real_time.time() < deadline:
+            real_time.sleep(0.01)
+        if not os.path.exists(release_file):
+            raise RuntimeError("test did not release listener backoff")
+        return
+    real_time.sleep(min(seconds, 0.01))
+module.time = type("TimeNamespace", (), {
+    "sleep": staticmethod(controlled_sleep),
+    "time": staticmethod(real_time.time),
+})
+threading.Thread(target=module.udp_listener, daemon=True).start()
+deadline = real_time.time() + 10
+while real_time.time() < deadline and not os.path.exists(backoff_file):
+    real_time.sleep(0.01)
+if not os.path.exists(backoff_file):
+    raise RuntimeError("listener did not reach injected recvfrom backoff")
+with open(release_file, "r", encoding="utf-8") if os.path.exists(release_file) else open(os.devnull) as stream:
+    pass
+deadline = real_time.time() + 10
+while real_time.time() < deadline:
+    current = module.UDP_LISTENER_SOCKET
+    if len(created) >= 2 and current is created[1] and created[0].closed:
+        with open(rebound_file, "w", encoding="utf-8") as stream:
+            json.dump({
+                "new_socket_published": current is created[1],
+                "old_socket_closed": created[0].closed,
+                "new_socket_fileno": current.fileno(),
+                "service_flag": (getattr(module, "UDP_OK", None)
+                                 if service_type == "rescue2" else
+                                 getattr(module, "UDP_LISTENING", None)
+                                 if service_type == "server2" else None),
+            }, stream)
+        break
+    real_time.sleep(0.01)
+while True:
+    real_time.sleep(1)
+"""
+        for filename, service_type, flag_name, flag_during_backoff in cases:
+            with self.subTest(service=service_type):
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    service_copy = os.path.join(temp_dir, filename)
+                    shutil.copyfile(repo_root / filename, service_copy)
+                    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    probe.bind(("127.0.0.1", 0))
+                    port = probe.getsockname()[1]
+                    probe.close()
+                    backoff_file = os.path.join(temp_dir, "backoff.json")
+                    release_file = os.path.join(temp_dir, "release")
+                    rebound_file = os.path.join(temp_dir, "rebound.json")
+                    proc = subprocess.Popen(
+                        [sys.executable, "-u", "-c", child_code, service_copy,
+                         service_type, str(port), backoff_file, release_file,
+                         rebound_file],
+                        cwd=temp_dir, env=env, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True)
+                    try:
+                        deadline = time.time() + 12
+                        while time.time() < deadline and not os.path.exists(backoff_file):
+                            if proc.poll() is not None:
+                                out, err = proc.communicate(timeout=5)
+                                self.fail("listener harness exited before backoff: " + out + "\n" + err)
+                            time.sleep(0.02)
+                        self.assertTrue(os.path.exists(backoff_file), "listener did not enter controlled backoff")
+                        with open(backoff_file, encoding="utf-8") as stream:
+                            during = json.load(stream)
+                        self.assertTrue(during["socket_is_published"])
+                        self.assertFalse(during["old_socket_closed"])
+                        self.assertGreaterEqual(during["old_socket_fileno"], 0)
+                        if flag_name:
+                            self.assertEqual(flag_during_backoff, during["service_flag"])
+                        Path(release_file).write_text("release", encoding="utf-8")
+                        deadline = time.time() + 12
+                        while time.time() < deadline and not os.path.exists(rebound_file):
+                            if proc.poll() is not None:
+                                out, err = proc.communicate(timeout=5)
+                                self.fail("listener exited before rebind: " + out + "\n" + err)
+                            time.sleep(0.02)
+                        self.assertTrue(os.path.exists(rebound_file), "listener did not publish replacement socket")
+                        with open(rebound_file, encoding="utf-8") as stream:
+                            after = json.load(stream)
+                        self.assertTrue(after["new_socket_published"])
+                        self.assertTrue(after["old_socket_closed"])
+                        self.assertGreaterEqual(after["new_socket_fileno"], 0)
+                        if flag_name:
+                            self.assertEqual(True, after["service_flag"])
+                    finally:
+                        if proc.poll() is None:
+                            proc.terminate()
+                        proc.communicate(timeout=5)
