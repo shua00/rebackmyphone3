@@ -274,4 +274,15 @@
 - **独立待查**：每轮日志“第1次重连”与当前代码的 `recordFailure()` / `nextDelayMs()` 计数路径存在表象不一致，需检查 `LanChatListenerRetryBackoff` 实例、`markReady()`、服务实例重建和延迟任务取消/重入；不能预设是单一原因。
 - **修复要求**：将有效路径准入前移；无有效 STA/AP path 时完全不创建 primary listener、不获取 MulticastLock、不安排固定重试；等待 Network/hotspot/path-plan 事件。允许经过严格验证的 `LOCAL_INTERFACE_CANDIDATE` AP path；不允许用“NO_WIFI即禁用UDP”掩盖热点路径。建立 startup readiness barrier，阻止 selfHeal 与初始 plan 竞争；仅真实有效路径 bind/receive 故障使用有界指数退避。HTTP报告失败与UDP恢复解耦。
 - **回归要求**：覆盖无效 sentinel、有效 STA、AP-only候选、startup/selfHeal早到、无效→有效路径事件、有效→失效撤销、快速 generation 更新、stale Lease拒绝dispatch、无路径无轮询、HTTP失败不触发UDP Listener重启；断言无路径期间 MulticastLock不获取且无5秒/8秒唤醒循环。
-- **状态**：P0 / CONFIRMED / IMPLEMENTING。隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` 已从生产HEAD `74cce04635644a6e783254684bf1a93cfd835304` 建立；生产代码未改。undefined
+- **状态**：P0 / CONFIRMED / IMPLEMENTING。隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` 已从生产HEAD `74cce04635644a6e783254684bf1a93cfd835304` 建立；生产代码未改。
+
+### TS-NET-01 P0：Outbox attempt reservation 被误判为 ACK（2026-12-06）
+
+- **状态：CONFIRMED / ISOLATED_FIX_AND_CI_PASSED / PRODUCTION_NOT_FIXED。**
+- 生产基线：`feature/lan-p2p-v2-only` 运行时代码 HEAD `ed388ef825cc6001ee6cc6933ade2be92acf2dfb`；`LanChatStore.java` Blob `976899b9ad71e3a817455814eb155b6748e64308`，与审计基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647` 一致。
+- `markAttempt()` 将目标状态写为 `sent`，表示发送预算已预留；原 `isTargetAcked()` 和 `isTargetFragmentAcked()` 将其误当成 final ACK，导致发送在 UDP 调用前被阻断、未 ACK 分片被屏蔽。
+- 隔离测试仓库真实 Outbox sender 探针 Run `47574318132` / SHA `0418b488043b87721d9c90a3b815cdbd883c742b` 动态观察到 `sendCalls=0`、Socket 仍 current、目标状态 `sent`。
+- 隔离修复提交 `0e62357acaf9822d6cdb1ba62aa1cb53cb978033`；修正后的真实发送回归提交 `f11148a72c9ad3bfa1ea51c992eb74f1bcfaf1e8`；最终测试命名提交 `aa4723fe361c915c8406eee5cba8ecc360aec4e5`。Run [47580571988](https://github.com/shua00/rebackmyphone3test/actions/runs/47580571988) 精确对应最终 SHA，8/8 Jobs 成功。
+- 测试覆盖真实 SQLite 状态门禁、fragment ACK bitmap、Coordinator、真实 Outbox sender 入口和解码后的协议数据报；发送端使用 loopback relay，不是双机真实 LAN 验收。
+- 生产代码未修改、未合并隔离分支。需单独审议状态迁移/重试/恢复/ACK 的完整写入调用图后，才能制定生产修复方案。阶段0仍未通过。
+- 专项证据与 CI 详情见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.34。

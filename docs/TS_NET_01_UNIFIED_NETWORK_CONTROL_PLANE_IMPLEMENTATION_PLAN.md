@@ -1894,4 +1894,43 @@ Reconciler 维护两个明确集合：
 4. 继续 Python 服务级 shutdown、systemd 有效属性、真实接口路径、真机/OEM 和资源预算审计。
 
 阶段 0 仍为 IN_PROGRESS / NOT PASSED。此次仅更新审计证据和测试仓库，不构成修复授权；生产运行时代码、生产测试、依赖和协议均未修改。
-undefined
+
+
+### 0.34 Android Outbox target 状态门禁：attempt reservation 被误判为 final ACK（2026-12-06）
+
+#### 一、生产源码基线与状态语义
+
+- 生产权威分支：`shua00/rebackmyphone3:feature/lan-p2p-v2-only`。
+- 当前生产 HEAD（本次文档修正前）：`8a5eaf0906e6a2bf7f21c05f4121164d7eb02b93`；运行时代码基线仍为 `ed388ef825cc6001ee6cc6933ade2be92acf2dfb`。
+- 只读审计基线：`426d5c89fd7e1f0c3b7599c290978bb8fe16c647`。
+- 当前生产 `LanChatStore.java` Blob 为 `976899b9ad71e3a817455814eb155b6748e64308`，与上述审计基线 Blob 完全一致；隔离测试针对的 Android Store 逻辑与生产源码字节一致。
+- `LanChatDeliveryState` 定义：`TARGET_PENDING="pending"`、`TARGET_ATTEMPT_RESERVED="sent"`、`TARGET_ACKED="acked"`。`sent` 表示 `markAttempt()` 已持久化预留发送预算，不代表最终 ACK。
+- 生产基线 `markAttempt()` 将目标状态改为 `sent`；原 `isTargetAcked()` 仅将 `pending` 视为未 ACK，导致 `sent` 被当成最终 ACK；原 `isTargetFragmentAcked()` 也仅接受 `pending`，使 `sent` 下所有分片都被视为已 ACK。
+- 发送流程先执行 `markAttempt()`，再进入 `dispatchIfPending()` 并查询 ACK 门禁。因此目标刚预留预算，就可能在真正 UDP send 前被误判为完成。
+
+#### 二、动态证据：生产代码等价副本复现
+
+- 隔离测试仓库：`shua00/rebackmyphone3test`；分支：`test/ts-net-01-p0-ingress-lease-20261205`。
+- 首轮真实发送入口探针：Run `47574318132`，测试提交 `0418b488043b87721d9c90a3b815cdbd883c742b`。
+- Android 日志观察到 `sendCalls=0`、`socketCurrent=true`、`targetCount=1`，目标状态为 `sent`。Socket 仍是当前资源且预算已预留，但 UDP 发送函数没有被调用。
+- 动态测试使用与生产 Blob 相同的 Store 代码、真实 SQLite 和真实 Outbox sender 入口；后续修复验证的数据报经 loopback relay 转发并由接收端解码。它验证生产发送逻辑与协议数据，不是两台手机之间的真实 LAN 现场验收。
+
+#### 三、隔离修复与回归
+
+- 隔离修复提交：`0e62357acaf9822d6cdb1ba62aa1cb53cb978033`，修改测试仓库生产代码副本 `LanChatStore.java` 并新增状态门禁测试。
+- 修复后 `isTargetAcked()` 仅对 `TARGET_ACKED` 返回 true；`TARGET_PENDING` 与 `TARGET_ATTEMPT_RESERVED` 返回 false；缺失、未知状态和存储异常继续 fail-closed。
+- 修复后 `isTargetFragmentAcked()` 对 `TARGET_ACKED` 返回 true；对 `TARGET_PENDING` 与 `TARGET_ATTEMPT_RESERVED` 查询持久化 bitmap；未知状态、缺失行、非法 bitmap 和存储异常继续 fail-closed。
+- `acknowledgeTargetFragment()` 原本允许在目标 final ACK 前更新分片位图；该语义保留。已 ACK 分片仍被抑制，未 ACK 分片可继续发送。
+- 新增 `attemptReservationIsNotFinalAckAndFragmentBitmapRemainsAuthoritative`：使用真实 SQLite recipient snapshot；先 ACK 分片 0，再执行 `markAttempt()`；验证目标未 final ACK、分片 0 仍被抑制、分片 1 仍可发送；最终 ACK 后目标和后续分片发送均被关闭。
+- 首轮修复 CI Run `47579791919` 的 Android Job 失败，是因为旧发送探针仍断言 `sendCalls=0`，即旧测试仍要求缺陷行为；随后更新真实发送测试为修复后预期。
+- 修正后的回归提交：`f11148a72c9ad3bfa1ea51c992eb74f1bcfaf1e8`；测试重命名提交：`aa4723fe361c915c8406eee5cba8ecc360aec4e5`。
+- 最终 CI Run [47580571988](https://github.com/shua00/rebackmyphone3test/actions/runs/47580571988)：精确检出测试分支 HEAD `aa4723fe361c915c8406eee5cba8ecc360aec4e5`，`completed/success`，8/8 Jobs 成功；Android 单元测试、Debug APK、Slim Release APK 及其余 Python/模拟器/参考模型/Socket Binding Jobs 均成功。
+- Artifact `app-diagnostic-and-slim-apks`：817,961 bytes；SHA256 `0fc6cb01f4a5df477d9d8c83445d74ea6d1273dc905bf09de4a2f3cab1cd673b`。
+
+#### 四、结论与权限边界
+
+- **生产基线存在 P0 Outbox 状态门禁缺陷，已由静态源码与代码等价副本动态证据共同确认。** attempt reservation 与最终 ACK 是不同状态；将 `sent` 视为 ACK 会阻断正文发送，也会错误屏蔽未 ACK 分片。
+- 隔离修复与自动化回归通过，只证明候选修复在隔离代码副本中的验证结果；不能表述为生产仓库已修复。
+- 生产仓库未修改运行时代码、生产测试、依赖或协议；未将测试分支合并或同步到生产分支。运行时代码 HEAD 仍为 `ed388ef825cc6001ee6cc6933ade2be92acf2dfb`。
+- 生产修复仍需单独审议：完整核对目标状态所有写入点、重试/恢复/最终 ACK 的事务语义及旧数据库状态兼容，再确定生产提交、CI、双机验证和回滚方案。
+- 阶段0仍为 `IN_PROGRESS / NOT PASSED`；本项属于已确认的生产缺陷及隔离候选修复，不代表阶段0退出。
