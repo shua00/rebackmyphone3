@@ -88,7 +88,7 @@
 
 ## 6. 当前执行顺序
 
-1. **P0 TS-NET-01：** 当前按阶段0完整只读审计顺序推进，不进入阶段1、不修改生产运行时代码。最新生产基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` HEAD以远端实时查询为准。已完成Python陈旧Challenge/旧消息/Dispatcher队列行为的生产函数体提取验证；Android Chat历史endpoint/Outbox发送授权旁路已静态闭合；Python旧Challenge、旧消息、Dispatcher和Server2 ACK三段调用序列已有生产函数体提取级确定性复现。已完成三服务Listener真实函数与启动入口静态审计：异常退避期间旧Socket仍在全局发送指针，旧Dispatcher任务可跨新Socket代次执行，且无可见graceful shutdown闭环。下一步构建可控Socket/recvfrom异常的服务级Listener harness，再设计最小endpoint CAS/观察版本/Ingress上下文门禁。详见专项计划0.30–0.33、事件 `GOV-2026-12-05-035/038`。
+1. **P0 TS-NET-01：** 当前按阶段0完整只读审计顺序推进，不进入阶段1、不修改生产运行时代码。最新生产基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` HEAD以远端实时查询为准。已完成Python陈旧Challenge/旧消息/Dispatcher队列行为的生产函数体提取验证；Android Chat历史endpoint/Outbox发送授权旁路已静态闭合；Python旧Challenge、旧消息、Dispatcher和Server2 ACK三段调用序列已有生产函数体提取级确定性复现。已完成三服务Listener真实函数与启动入口静态审计：异常退避期间旧Socket仍在全局发送指针，旧Dispatcher任务可跨新Socket代次执行，无可见graceful shutdown闭环；Server2 health可能在recvfrom已失败的退避窗口继续报告ready/listening。下一步构建可控Socket/recvfrom异常的服务级Listener harness，再设计最小endpoint CAS/观察版本/Ingress上下文门禁。详见专项计划0.30–0.34、事件 `GOV-2026-12-05-035/039`。
 2. TS-LC-01/02：隔离并发注册-destroy回归已通过Run `47008816846`（#74）；保留独立审查、真机/OEM验证阻塞，不同步生产。
 3. TS-LISTENER-01：Run `46883571471`第二次尝试8/8成功；记录首次失败为Robolectric Maven依赖下载连接重置，不修改业务代码；保留独立审查、真机/OEM验证阻塞。
 4. TS-DATA-02隔离候选CI与rename失败/回滚恢复注入完成；最终代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`，Run `47047132814` 8/8 Jobs通过。ZTE A2023BH Android 11已完成单设备局域网日志上传/清理现场验证，详细证据见测试仓库专题报告和事件 `GOV-2026-12-03-011`；其他设备、网络类型、真实中途断连、长期增长及A级独立审查仍待完成。生产代码未修改，不合并、不生产同步。
@@ -192,6 +192,7 @@
 - TS-NET-01 Android Chat历史 endpoint/Outbox恢复发送授权旁路复核：[2026-12-05 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-05-036`。
 - TS-NET-01 Python三服务跨Dispatcher lane Peer状态乱序与Server2 ACK竞态复现：[2026-12-05 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-05-037`。
 - TS-NET-01 Python三服务Listener重建与Socket发布窗口静态审计：[2026-12-05 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-05-038`。
+- TS-NET-01 Server2 UDP readiness与Listener接收状态脱节：[2026-12-05 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-05-039`。
 - TS-DATA-02 B级多视角反向审查与重试文件名缺陷修复：[2026-12-03 TS-DATA-02 B级审查](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-007`。
 - TS-DATA-02 rename失败/回滚故障注入：[2026-12-03 TS-DATA-02 rename rollback tests](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-009`。
 - TS-DATA-02 Android真机/OEM现场验证准备：[2026-12-03 TS-DATA-02现场验证计划](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-010`。
