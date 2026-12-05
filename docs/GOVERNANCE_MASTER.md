@@ -213,3 +213,13 @@
 - 修复边界：无有效 LAN path 时不发布 Primary、不获取 MulticastLock、不进行定时空转；等待 Network/热点/路径计划事件；有效 `LOCAL_INTERFACE_CANDIDATE` AP 路径必须仍可准入；startup readiness 与 selfHeal 不得在路径计划未就绪时抢跑；真实 bind/receive 失败保留有界退避；HTTP失败不得耦合 UDP恢复。
 - 必须测试：sentinel 无 Lease/Socket/MulticastLock；合法 STA 路径成功；合法 AP/local-interface candidate 在无 STA 时成功；startup/selfHeal早于初始 plan 时安全 defer；路径从无效变有效时只启动一次；path撤销与generation handoff；stale Lease不可dispatch；无路径无5秒/8秒轮询；HTTP故障不触发UDP恢复。
 - 当前状态：只完成文档升级和隔离分支创建；修复代码、测试、CI和真机复测均未完成。不得标记为已修复。
+
+
+## 7.1 TS-NET-01 阶段 0 接续与收敛指引（2026-12-05 最新补充）
+
+- TS-NET-01 会话接续摘要：[`docs/TS_NET_01_SESSION_HANDOFF.md`](TS_NET_01_SESSION_HANDOFF.md)。新对话先重新核验生产分支和隔离分支 HEAD，再读取本总控、接续摘要、专项实施计划及当月治理事件；摘要中的 SHA 不是永久实时状态。
+- TS-NET-01 生产只读审计基线记录为 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`；隔离分支为 `fix/p0-ts-net-01-primary-ingress-lease-20261203`。本次接续文档建立时隔离 HEAD 为 `34a852d978c4f2915ebf2199216c2fc1c6e78e37`；后续文档提交会继续推进 HEAD，恢复时必须实时查询。
+- 阶段 0：`IN_PROGRESS / NOT PASSED`。仍禁止生产运行时代码/测试、协议、数据库结构、依赖修改；不进入阶段 1，不把隔离验证当作生产验收。
+- 审计已由广泛局部排查转入收敛：允许讨论修复方向、最小边界、优缺点和验收标准，但不实施正式生产修复。阶段 0 不要求审完所有文件；当新增审计不再改变模块职责、状态权威、证据契约、修复边界或验收标准时，停止扩张审计并转入决策/终稿。
+- **TS-NET-01 当前唯一优先任务**：建立 Python 三服务真实 Listener 服务级可控 harness，验证 recvfrom 异常、退避期间并发发送、旧 Socket 撤销、新 Socket 发布、旧 Dispatcher 任务继续执行、Peer endpoint 状态和 Server2 health/readiness。完成前不并行深挖 endpoint CAS、跨端证据契约、质量数据和拓扑来源；这些保留为后续决策输入。
+- 详细范围、复现边界、禁止事项和阶段 0 退出条件以接续摘要及专项计划最新补充为准。本补充覆盖总控中较早 TS-NET-01 快照里的下一步安排；历史事件和旧快照保留作为历史记录，不再作为当前执行顺序。
