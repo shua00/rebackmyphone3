@@ -1794,3 +1794,53 @@ Reconciler 维护两个明确集合：
 - **未覆盖范围：** 本结论只针对 Android LAN Chat。Transfer TCP、Pairing、Discovery各自有独立授权与路径检查，不能由 Chat结论代替；仍需按各自调用链审计。
 - **动态验证：** 本轮没有运行 Android/Robolectric测试或 CI；以上测试仅做源码覆盖核对，不记作本轮新执行通过。
 - 阶段 0 仍 `IN_PROGRESS / NOT PASSED`。下一步聚焦 Python真实服务 Listener重建与旧 Dispatcher队列任务的集成边界，以及服务级 Peer状态串行化缺口；不进入阶段 1，不修改生产代码。
+
+
+### 阶段 0 审计补充 0.32：Python 三服务跨 Dispatcher lane 状态乱序与现有测试缺口（2026-12-05）
+
+#### 一、生产调用链确认
+
+生产 Blob：`lan_p2p_core.py` `4a88d97316b09e64662001592de1b902d457549c`；`chat.py` `a52f3fec6ee8e3d13955513bd99b5cc168c4c87c`；`rescue2.py` `80817b4dfb5b5e39d197c0d627440f62950abaab`；`server2.py` `72b4709d5a78583af022e0e034a161dc44978d91`。
+
+- 三个服务分别持有一个模块级 `BoundedPacketDispatcher` 单例；UDP Listener 每次成功 bind 新 Socket 后继续使用同一 Dispatcher。
+- 收包时调用 `submit(envelope, current_listener_socket, addr)`；队列项保存原始 Socket 对象和远端地址。
+- 三条 lane 分别由独立 Worker处理：`peer.hello/peer.ack` → peer lane；`chat.ack/chat.fragment.ack` → ack lane；普通聊天消息/分片 → message lane。lane内部 FIFO，不提供跨lane的同Peer顺序。
+- 三个服务的 Listener异常退出时只关闭本轮 Socket；未发现 Listener重建调用 Dispatcher.close() 或创建新 Dispatcher实例。旧任务可继续被进程级 Worker处理。
+- 状态写入分布：HELLO → `record_peer(suspect)`；Challenge ACK → `complete_peer_challenge(active)`；完整消息/分片完成 → `record_peer(suspect)`；Server2业务 ACK → endpoint检查、Outbox ACK落账、条件性 `record_peer(active)`。这些操作没有统一的 Peer级跨lane串行化/当前Listener代次门禁。
+
+#### 二、跨lane确定性复现 PY-DSP-02
+
+使用 0.30 中的生产 `record_peer` 函数体与 Dispatcher核心方法体提取 harness；两个 Worker由 Event屏障控制：
+1. 旧 Socket收到的 A消息进入 message lane，处理在 `record_peer` 前阻塞；
+2. 新 Socket收到的 B HELLO进入 peer lane，先完成 `record_peer(B, suspect)`；
+3. 调用 Dispatcher短超时 `close()`，旧 message Worker仍存活；
+4. 释放旧消息屏障，旧任务继续调用 `record_peer(A, suspect)`。
+
+结果：B HELLO提交后数据库为 B/suspect；旧消息任务仍持有旧 Socket引用并执行，最终数据库被改回 A/suspect。结果为**确定性复现**，说明独立lane可发生跨lane状态乱序，且 Dispatcher关闭标志/短超时并不会撤销已排队或执行中的旧任务。此 harness 复现的是生产函数与调度语义组合，不是完整 chat.py/rescue2.py/server2.py 服务集成测试。
+
+#### 三、Server2业务 ACK 竞态复现 PY-RACE-03
+
+继续使用生产函数体提取 harness，按生产 `chat.ack` handler 的实际顺序设置确定性屏障：
+1. A endpoint处于 active，`peer_endpoint_matches(A)` 返回 true；
+2. 在 endpoint检查与 Outbox ACK落账之间，模拟 peer lane提交 B endpoint/suspect；
+3. 执行生产 `acknowledge_outgoing_message()`，目标 ACK成功落账；
+4. 按生产 handler的 `if active_route` 分支执行 `record_peer(A, active)`。
+
+结果：Outbox target变为 acked，但 Peer目录最终回到 A/active，覆盖了中间提交的 B endpoint。结果为**函数级确定性复现**；真实并发调度/服务运行时发生频率未测量。
+
+#### 四、现有测试覆盖核对
+
+Python `tests/test_lan_p2p_core.py`：
+- 已有 `test_directed_peer_challenge_requires_matching_nonce_identity_and_endpoint`、`test_expired_peer_challenge_cannot_activate_route`、`test_directed_peer_challenge_nonce_is_consumed_atomically_under_replay`：覆盖 nonce身份/endpoint校验、过期、同nonce并发重放只能消费一次。
+- 已有 `test_same_endpoint_hello_keeps_verified_status_but_route_change_invalidates_it`、`test_suspect_peer_is_not_an_active_unicast_route`：覆盖同endpoint观察保留状态、endpoint变化降为suspect、suspect不进入active unicast。
+- 已有 `test_bounded_packet_dispatcher_keeps_ack_lane_live_during_peer_and_message_work`、`test_bounded_packet_dispatcher_rejects_overflow_without_unbounded_queueing`：覆盖lane隔离和队列上限；未覆盖旧Socket队列项跨Listener重建、close时阻塞handler/队列drain、close返回后Worker尾留。
+- 已有 Server2 handler源码顺序测试只验证 endpoint检查、ACK落账和后续处理的静态顺序；没有在 endpoint检查与ACK落账之间注入新HELLO。
+- 本轮未运行完整pytest；上述为测试源码覆盖审查。
+
+#### 五、风险与下一步
+
+- 已确定性复现的 Python 状态覆盖路径包括：旧有效Challenge激活旧endpoint（PY-RACE-01）、旧消息回写旧endpoint/suspect（PY-RACE-02）、Dispatcher跨lane旧消息覆盖新HELLO（PY-DSP-02）、Server2旧业务ACK在新HELLO后重新激活旧endpoint（PY-RACE-03）。
+- 这些结果证明函数/调度语义允许发生，不证明现场已发生或给出发生概率。
+- 核心缺口不只是“线程竞争”：单Peer多入口状态变更没有统一的证据新旧比较/endpoint CAS/Listener上下文约束。简单给SQLite加全局锁只能串行化写入，不能拒绝过期但仍有效的旧证据；`BEGIN IMMEDIATE` 也不能解决跨事件陈旧 nonce。
+- 后续应先比较最小修复边界：Peer记录的预期endpoint CAS、Challenge与当前观察版本绑定、旧Listener任务上下文门禁、跨lane按Peer串行化是否必要；不要直接引入全局锁或大型Coordinator。修复设计前先完成各服务 Listener重建/队列关闭的真实调用链核实。
+- 阶段 0 仍 `IN_PROGRESS / NOT PASSED`；本轮未修改生产运行时代码、仓库测试、依赖、协议或CI。
