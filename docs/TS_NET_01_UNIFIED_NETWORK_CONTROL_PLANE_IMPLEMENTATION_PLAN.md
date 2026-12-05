@@ -1766,3 +1766,31 @@ Reconciler 维护两个明确集合：
 - 本轮未修改生产运行时代码、仓库测试、依赖、协议或 CI；未运行完整仓库测试/CI；未做真机验证、双端抓包或资源测量。
 - 阶段 0 继续保持 `IN_PROGRESS / NOT PASSED`；不进入阶段 1，不冻结架构，不进行生产同步。
 - 下一步优先：完成 Android历史 endpoint/Outbox恢复发送的全调用链审计；随后为 Server2 ACK检查—落账—续租设计可控屏障复现，并验证旧 Listener任务在真实服务重建路径中的处理边界。
+
+
+### 阶段 0 审计补充 0.31：Android 持久化 Peer endpoint 的全部聊天发送授权入口复核（2026-12-05）
+
+本节完成 0.30 留下的 Android Chat 路由兼容查询与 Outbox endpoint 使用范围审计。生产基线仍为 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`，只读检查。
+
+#### 一、历史 endpoint 的实际用途
+
+1. `LanChatStore.loadKnownPeers()` 读取所有 Peer 行（包含 offline/suspect/未准入记录），用途是稳定成员/收件人身份快照；`initializeLanChatRecipientSnapshot()` 用其固定消息接收人，不直接把 endpoint 当成可信发送路由。
+2. `loadTargets(messageId)` 会把 `lan_outbox_targets.last_endpoint` 解析为目标候选 endpoint。发送准备阶段若没有当前 Registry RouteBinding，可用该 endpoint 发起定向 Peer Challenge；Challenge 入口仍检查当前 Socket、目标 IP/端口和后续挑战上下文。
+3. 聊天 payload 发送优先由 `LanAdaptiveRouteSelector.selectPrimaryBinding()` 选择当前 `LanChatPathRegistry.RouteBinding`。多 Listener 情况下没有可用 Binding 时，不会因为 SQLite endpoint 存在就跨路径发送。
+4. 单 Listener 兼容发送路径必须同时满足：当前 Listener Runtime Lease/socket/generation有效；Runtime 与 Registry 都恰好只有一个 unicast Listener；path fingerprint 与当前 Path Plan 一致；`LanChatStore.hasFreshVerifiedPeerRoute()` 精确匹配 Peer、endpoint、未过期 Lease、path fingerprint、Path Generation、service instance，并要求 `verified_route_admitted=1`；endpoint还必须落在当前 Path IPv4 子网。
+5. 兼容发送边界 `isCurrentLanChatTargetBinding()` 在发送前再次复核上述当前 Listener 与持久化 admission 条件；普通 RouteBinding 则检查 Binding 和 Registry current 状态。Peer-wide `verifiedChatPeers` 只作为兼容/member cache，`hasFreshLanChatPeerRoute()` 仍以 Registry Binding 为准。
+6. ACK 的历史兼容校验使用消息级 `last_sent_endpoint` / `last_attempt_endpoint` 证据，不使用 `lan_peers.endpoint_ip` 或 `last_endpoint` 单独授权。这是特定消息 ACK 对账，不是 Peer 路由授权。
+
+#### 二、测试覆盖核对
+
+- 现有 `LanChatStoreCachedRouteTest.cachedRouteRequiresExactUnexpiredListenerEpochAndEndpoint` 已覆盖：marker 未提升前查询失败；错误 endpoint、Path Generation、service instance不能提升；精确 CAS成功后才允许查询；过期 Lease、错误 generation、错误 endpoint/port、错误 service instance均失败；后续网络 scope观察使旧缓存路由失效。
+- 现有 `LanChatPathRegistryTest` 覆盖 stale ingress generation不能注册、Listener替换/代次推进会清除旧 RouteBinding、多 STA/AP 路径互相隔离等。
+- 现有 `LanChatDispatchContextTest` 覆盖 Owner撤销后旧 ingress context不能继续 dispatch。
+- 因此，对本轮限定的 Android Chat发送调用链，已找到持久化 marker、单 Listener 兼容策略、发送前二次复核和对应单元测试；未发现 `verified_route_admitted=0` 的 Challenge残留行可直接绕过 Registry admission成为 Chat payload 路由的路径。
+
+#### 三、结论边界
+
+- **静态审计结论：** Android Chat持久化 Peer行在 Registry admission前不会获得可复用 payload route授权；未准入 endpoint只可作为定向 Challenge候选/稳定成员身份数据。单 Listener兼容发送仍有严格的当前 Path/Listener/Lease/DB marker/subnet约束。
+- **未覆盖范围：** 本结论只针对 Android LAN Chat。Transfer TCP、Pairing、Discovery各自有独立授权与路径检查，不能由 Chat结论代替；仍需按各自调用链审计。
+- **动态验证：** 本轮没有运行 Android/Robolectric测试或 CI；以上测试仅做源码覆盖核对，不记作本轮新执行通过。
+- 阶段 0 仍 `IN_PROGRESS / NOT PASSED`。下一步聚焦 Python真实服务 Listener重建与旧 Dispatcher队列任务的集成边界，以及服务级 Peer状态串行化缺口；不进入阶段 1，不修改生产代码。
