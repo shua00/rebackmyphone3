@@ -1844,3 +1844,59 @@ Python `tests/test_lan_p2p_core.py`：
 - 核心缺口不只是“线程竞争”：单Peer多入口状态变更没有统一的证据新旧比较/endpoint CAS/Listener上下文约束。简单给SQLite加全局锁只能串行化写入，不能拒绝过期但仍有效的旧证据；`BEGIN IMMEDIATE` 也不能解决跨事件陈旧 nonce。
 - 后续应先比较最小修复边界：Peer记录的预期endpoint CAS、Challenge与当前观察版本绑定、旧Listener任务上下文门禁、跨lane按Peer串行化是否必要；不要直接引入全局锁或大型Coordinator。修复设计前先完成各服务 Listener重建/队列关闭的真实调用链核实。
 - 阶段 0 仍 `IN_PROGRESS / NOT PASSED`；本轮未修改生产运行时代码、仓库测试、依赖、协议或CI。
+
+
+### 阶段 0 审计补充 0.33：Python 三服务真实 Listener 重建、Socket 发布窗口与进程退出边界（2026-12-05）
+
+生产基线：`426d5c89fd7e1f0c3b7599c290978bb8fe16c647`。本节对照 chat.py/rescue2.py/server2.py 的真实 Listener 函数和服务启动入口进行静态调用链审计；未修改代码，未运行服务集成测试。
+
+#### 一、真实 Listener 生命周期
+
+三个服务的 UDP Listener 都是独立 daemon thread，内部采用无限循环创建 Socket、bind、recvfrom、异常后延迟并重试：
+
+- chat.py：独立模式监听 UDP 8890；代理模式不启动本地 UDP Listener。bind/recv 异常后分别等待 10 秒或 5 秒，再经过 finally 清空全局 Socket 指针并 close。
+- rescue2.py：监听 UDP 8889；异常后等待 10 秒，再经过 finally 清空全局指针并 close。
+- server2.py：监听 UDP 8888；recvfrom异常抛出到外层，异常分支等待 10 秒或 5 秒后 continue；finally 清空全局指针并 close。
+- 三者只有在 finally 完成关闭后，才会进入下一轮创建新 Socket。因此同一个 Listener线程内不会在正常控制流中同时发布两个 Listener Socket；旧 Socket 的排队任务则可与新 Listener 并存，因为 Dispatcher 是模块级单例且 Worker不随 Socket重建。
+- 三者启动入口均以 daemon thread 启动 Listener；没有发现与该 Listener配套的 stop Event、join、Dispatcher.close() 或服务级 graceful shutdown 闭环。chat.py 的 KeyboardInterrupt关闭 HTTP server主循环，rescue2.py 的 KeyboardInterrupt调用 sys.exit，server2.py 将多个后台服务线程作为 daemon启动；不能将进程退出等同于 Listener/Dispatcher优雅排空。
+
+#### 二、发现新的 Socket 发布窗口风险
+
+三个 Listener 的异常等待都发生在 finally 清理之前：
+
+1. recvfrom或其他 Listener操作失败；
+2. 进入 except并 sleep（chat.py 5/10秒、rescue2.py 10秒、server2.py 5/10秒）；
+3. 这段等待期间，全局 `UDP_LISTENER_SOCKET` 仍指向旧 Socket，旧 Socket尚未 close；
+4. finally 才清空指针并关闭旧 Socket；
+5. 下一轮创建并发布新 Socket。
+
+发送/恢复线程通过全局 `UDP_LISTENER_SOCKET` 取 Socket，并检查非空/fileno；因此在 Listener接收循环已经失败、但异常退避尚未结束的窗口内，其他线程仍可能把旧 Socket 当作可发送 Socket。由于 Listener此时不再执行 recvfrom，发送端即使 sendto成功，也不能据此认定该 Socket仍具备 ACK接收能力。该窗口的实际影响取决于异常类型、操作系统 Socket行为和并发发送时机；本轮只确认静态可达，不声称已动态复现。
+
+#### 三、Dispatcher 与 Listener 的真实代次边界
+
+- 每个服务只创建一个模块级 `BoundedPacketDispatcher`；Listener每轮只将 `(envelope, sock, addr)` 提交给它。
+- 队列项不携带 Listener Generation、Socket Epoch、接收时本地路径或有效期。
+- 新 Socket bind成功后，旧 Worker仍可能处理旧 Socket入队的任务；生产 Handler没有统一的“该 Socket仍是当前 Listener”门禁。
+- `close()` 只设置 closed Event并逐个 join Worker；Worker循环条件允许 closed 后继续处理队列，直至队列为空。它是 drain/wait语义，不是取消队列任务。join timeout按每个 Worker分别应用，多个 Worker的总等待可能超过传入的 timeout_seconds。
+- `submit()` 的 closed检查、Worker启动和 queue.put_nowait不是一个与 close互斥的原子操作；若未来引入并发 close，存在检查通过后 close、随后仍 put入队的竞态。当前三个 Listener生产重建路径未调用 close，因此这是通用类的潜在生命周期风险，不是本轮已确认的服务调用事件。
+- 当前 Dispatcher不在 Listener重建时关闭，故旧任务跨代处理不是“close失败”造成，而是单例Worker本来就跨代存活。
+
+#### 四、与架构原则的对应关系
+
+| 架构原则 | 生产现状 | 影响 |
+|---|---|---|
+| Path/Listener生命周期必须约束异步任务 | 队列项无Listener代次，上下文可跨Socket重建 | 需要明确Ingress Context/Listener Epoch语义 |
+| 观察事实应具有来源与时效 | 旧任务执行时不复核接收Socket是否仍为当前代 | Peer状态写入需要证据新旧/CAS边界 |
+| 资源发布与撤销必须有清晰状态 | 异常退避期间旧Socket仍发布在全局指针 | Listener状态与Socket可发送/可接收状态不能混为一个布尔量 |
+| 事件驱动不应依赖额外常驻资源 | 每服务固定三lane Worker，跨Listener重建复用 | 优先复用现有Worker，但必须隔离任务代次；不应每次重建盲目增线程 |
+| graceful shutdown必须可验证 | Listener daemon，无配套停止/排空流程 | 服务停止/重启验收必须区分进程退出、Listener停止和队列排空 |
+
+#### 五、当前结论与下一步
+
+- **静态确认：** 三服务 Listener异常退避期间旧 Socket仍保留在全局发送指针；finally才撤销并关闭。
+- **静态确认：** 新 Listener创建后，旧 Dispatcher任务可能继续执行；没有 Listener Generation或Ingress Context门禁。
+- **静态确认：** 三服务没有可见的 Listener/Dispatcher graceful shutdown闭环。
+- **未验证：** 异常退避窗口是否在真实部署造成 ACK丢失、旧 Socket send成功但无接收、或 Peer状态覆盖；需要可控 Listener集成测试。
+- **架构含义：** 不应仅给 Socket增加 Generation字段就认为问题解决。必须明确任务何时取得 ingress证据、哪些操作可在 Listener退休后继续（例如已认证消息的幂等持久化），哪些操作必须在提交 Peer当前路由状态前重新校验（例如 Challenge完成/endpoint激活）。对旧消息的内容入库与其携带的 Peer endpoint更新应分开授权。
+- 下一步优先建立一个真实服务 Listener harness：注入可控 Socket factory/recvfrom异常和屏障，覆盖“接收失败→异常退避→并发发送→finally撤销→新Socket发布→旧队列任务继续”的完整顺序；分别记录全局 Socket指针、fileno、Listener状态、队列任务、Peer行和ACK结果。先复现，再评估最小修复边界。
+- 阶段 0 仍 `IN_PROGRESS / NOT PASSED`。本轮没有修改生产运行时代码、测试、依赖、协议或CI。
