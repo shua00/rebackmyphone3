@@ -286,3 +286,14 @@
 - 测试覆盖真实 SQLite 状态门禁、fragment ACK bitmap、Coordinator、真实 Outbox sender 入口和解码后的协议数据报；发送端使用 loopback relay，不是双机真实 LAN 验收。
 - 生产代码未修改、未合并隔离分支。需单独审议状态迁移/重试/恢复/ACK 的完整写入调用图后，才能制定生产修复方案。阶段0仍未通过。
 - 专项证据与 CI 详情见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.34。
+
+
+### TS-NET-01：Android Fragment / ACK Context 传播与 ACK 队列 revoke 竞态（2026-12-06）
+
+- **状态：STATIC_AUDIT_COMPLETE / STATIC_RACE_CANDIDATE / DYNAMIC_NOT_VERIFIED。**
+- 生产基线：`feature/lan-p2p-v2-only` 运行时代码 HEAD `ed388ef825cc6001ee6cc6933ade2be92acf2dfb`；审计基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647`。
+- Fragment 接收的 Context 传播、durable fragment store、Fragment ACK、Inbox commit、cache cleanup、final Chat ACK 和 Path Gate 发送授权已静态映射；组件测试覆盖 Coordinator、SQLite Store、Context 和 Datagram Dispatcher。
+- 入站 Fragment ACK / final Chat ACK 被排入 `lanChatAckExecutor` 后，worker 首先要求原 Context 仍 current，且在 worker 中重新查询 RouteBinding。若 ACK 已在有效 Listener 上接收、但 Listener 在 worker 执行前撤销，该 ACK 可能被丢弃。当前仅为静态控制流结论，未动态复现。
+- 可能影响 ACK bitmap/最终送达状态落账和重传次数；未证明消息正文丢失或 Inbox 回滚。
+- 当前缺少真实 TrackingService Handler + ACK Executor Barrier 的 revoke/rebind 并发测试。下一步在隔离分支构造真实 ACK 入队、旧 Lease 撤销、新 Listener 重建、worker 释放的正向与负向对照；允许 message-scoped durable ACK drain，但旧 Socket 不得继续发送。
+- 详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.35；阶段0仍未通过。

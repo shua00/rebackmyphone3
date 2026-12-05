@@ -231,3 +231,5 @@
 - 下一步需将静态审计结论转成可控 Barrier/Event 故障注入，验证 Python Dispatcher 与三服务停服、Android destroy 并发和资源最终收敛；阶段0仍未通过。
 
 - TS-NET-01 Android Outbox target 状态门禁缺陷与隔离回归：[2026-12-06 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-06-001`；详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.34。
+
+- TS-NET-01 Android Fragment / ACK Context 传播静态审计：[2026-12-06 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-06-002`；详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.35。

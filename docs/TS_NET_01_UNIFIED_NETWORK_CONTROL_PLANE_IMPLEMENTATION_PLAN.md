@@ -1934,3 +1934,71 @@ Reconciler 维护两个明确集合：
 - 生产仓库未修改运行时代码、生产测试、依赖或协议；未将测试分支合并或同步到生产分支。运行时代码 HEAD 仍为 `ed388ef825cc6001ee6cc6933ade2be92acf2dfb`。
 - 生产修复仍需单独审议：完整核对目标状态所有写入点、重试/恢复/最终 ACK 的事务语义及旧数据库状态兼容，再确定生产提交、CI、双机验证和回滚方案。
 - 阶段0仍为 `IN_PROGRESS / NOT PASSED`；本项属于已确认的生产缺陷及隔离候选修复，不代表阶段0退出。
+
+
+### 0.35 Android Fragment / ACK Ingress Context 传播与队列撤销边界（2026-12-06，只读静态审计）
+
+#### 一、生产源码基线
+
+生产分支当前运行时代码 HEAD 仍为 `ed388ef825cc6001ee6cc6933ade2be92acf2dfb`。本节核对文件 Blob 与只读基线 `426d5c89fd7e1f0c3b7599c290978bb8fe16c647` 一致：
+
+- `TrackingService.java`：`8be30a62c67033284ff141fd04ce508866f11101`
+- `LanChatFragmentReceiveCoordinator.java`：`b5c7ba71304aa8eaf3c7838b70f0b5085a84f5c7`
+- `LanChatDispatchContext.java`：`4ab22200e67a15a889d9e231933b9afc363998a3`
+- `LanChatPathDatagramSender.java`：`8ad34ea00bd2816c2b483f417d0aed2d3b88c125`
+- `LanChatFragmentReceiveCoordinatorTest.java`：`03cd45db614af010e27a05b40e9e4853452dd7e1`
+
+本节只读源码和测试；未修改运行时代码、测试、依赖、协议或 workflow。
+
+#### 二、Fragment 接收链：静态职责与授权点
+
+1. Primary / Secondary Listener 在 Socket 注册后捕获固定 `LanChatDispatchContext`；每个数据报通过对应 Context 进入 `handleLanRealtimePacket()` / `handleSecondaryLanRealtimePacket()`。Secondary 在 receive 后再次确认 Instance、Socket 和 Lease 当前；Primary 在 receive 后也检查 Listener、Socket 与 Path 生命周期。
+2. `handleAuthenticatedLanPacket()` 只接受由当前 Listener Context 进入的 path-scoped Fragment；存在路径指纹但无法捕获 Context 时拒绝入队。AP `BROADCAST_INGRESS` 是 receive-only，本轮仅允许 `peer.hello`，不会作为普通 Fragment/ACK ingress。
+3. `processAuthenticatedLanChatFragment()` 将同一 Context 传给 `LanChatFragmentReceiveCoordinator`。Coordinator 在持久化前检查 Context；分片写入 `LanChatStore.storeIncomingFragment()` 后再次检查；发送 Fragment ACK 前检查；ACK 发送通过 `sendLanUdpPacket(context,...)` → `LanChatPathDatagramSender` → `LanDispatchGate`，最终在 Gate 内复核精确 Lease/Owner。
+4. 完整分片组装后，在 Inbox commit 前复核 Context；Inbox durable commit 成功后清理分片会话，再复核 Context；只有 Context 仍有效时才发送最终 `chat.ack`。若 Inbox 已提交而 Context 随后失效，返回 `INBOX_COMMITTED_STALE`，保留 Inbox 并抑制旧 Listener ACK。该 durable-work drain 与旧 Socket 发送授权分离，方向符合既定契约。
+5. `sendAuthenticatedChatAck()` 自身检查 Context 与 Socket 身份，并通过 Path Gate 发送。`sendAuthenticatedChatFragmentAck()` 没有同样的前置身份判断，但它调用的 `sendLanUdpPacket()` 拒绝 null Context，Path Datagram Sender 也只使用捕获 Context 的 Socket 并在 Gate 内复核。因此正常调用链的实际发送仍受 Gate 保护；两者前置检查不对称属于可维护性差异，不单独定为缺陷。
+
+#### 三、入站 Fragment ACK / 最终 Chat ACK 的异步处理
+
+- `chat.fragment.ack` 与 `chat.ack` 在 `handleAuthenticatedLanPacket()` 中捕获 source endpoint、Store 和 ingress Context 后，分别提交到 `lanChatAckExecutor`。
+- `processAuthenticatedLanChatFragmentAck()` 与 `processAuthenticatedLanChatAck()` 都在 worker 开始时要求 `ingressContext != null && ingressContext.isCurrent()`；随后才执行 `findCurrentPeerRouteBinding()`、成功发送端点/尝试端点校验，并在持久化 ACK 前再次检查 Context。
+- Fragment ACK 的目标位图写入由 `runLanChatTargetAckMutation()` 串行化；写入后再排队 `scheduleLanChatFragmentWindowAdvance()`。窗口推进再次检查原 ingress Context，且每个后续 Fragment 仍经 Target Dispatch Coordinator 与 Path Gate。
+- Final Chat ACK 只有经过当前 RouteBinding、已成功发送端点或受限的 discovery window 验证，才会写入 `store.acknowledge()`；`last_attempt_endpoint` 仅作为一次短暂等待成功发送证据的线索，不直接构成 ACK 来源证明。
+
+#### 四、发现的静态竞态候选：已接收 ACK 可能因 Listener 撤销而被丢弃
+
+**静态行为链：**
+
+1. Listener receive loop 收到数据报时，先确认该 Socket/Listener/Path 仍有效，再把 `chat.fragment.ack` 或 `chat.ack` 排入 `lanChatAckExecutor`。
+2. 入队项传递了 Context 和远端 endpoint，但没有在入队前固化 ACK 所需的 RouteBinding / endpoint provenance snapshot。
+3. 若 Listener Lease 在 worker 执行前被撤销，worker 的首个 `ingressContext.isCurrent()` 检查会失败并直接 return。
+4. 即使移除该首个检查，后续 `findCurrentPeerRouteBinding()` 也会在已撤销的 Registry 上重新查询；单 Listener 兼容 endpoint fallback 还要求当前 `unicastListenerCount()==1`，Listener 撤销后可能不再成立。
+5. 因而：**数据报在有效 Listener 上已接收并入队，但 worker 执行前发生 Listener revoke 时，当前实现可能丢弃这份已接收的消息级 ACK 证据。**
+
+**风险边界：**
+
+- 这是从生产源码控制流可直接推导的静态竞态候选；本轮没有通过真实 `TrackingService` ACK Handler、真实 ACK Executor 屏障和 Listener revoke 并发注入动态复现。
+- 影响是 Fragment ACK 位图或最终 Outbox ACK 可能未及时落账，导致分片/消息重传、completion probe 和投递状态延迟；目前没有证据证明它会造成已持久化 Inbox 消息丢失。
+- 项目契约允许已认证的 Fragment ACK / Chat ACK 作为消息级持久化证据 drain，不应仅因本地 Listener 重建而机械丢弃；但旧 Listener 不得继续获得 Peer route 更新或旧 Socket 发送权限。
+- 候选设计方向：在接收线程确认 Context 当前时，生成不可变的 ingress receipt，固化必要的 endpoint / route provenance / ingress path 身份；ACK worker 可以凭该已接纳证据完成 message-scoped ACK durable mutation，但任何后续 UDP 发送仍必须重新取得当前有效的发送 Lease。不得把旧 Context 转换成新 Socket 的发送授权，也不得仅凭裸 source endpoint 重新信任 Peer。
+
+#### 五、现有测试覆盖与缺口
+
+| 测试 | 已覆盖 | 未覆盖 |
+|---|---|---|
+| `LanChatFragmentReceiveCoordinatorTest` | 乱序分片、Inbox commit 前置于最终 ACK、Inbox 失败保留分片、stale ingress 阻止 ACK、分片 ACK 失败后重试、Store reopen、重复完成探测 | 未启动真实 TrackingService Handler；AckSender 与 IngressGuard 是测试替身 |
+| `LanChatDispatchContextTest` | 精确 Socket/Path/Owner Context；Owner 撤销后旧 Context 无法通过 Gate dispatch；广播 ingress 无法借用旧/不匹配 Unicast Lease | 未验证 ACK 已入队后 Listener revoke 时的 durable ACK drain |
+| `LanChatStoreFragmentSessionTest` / `LanChatStoreDeliveredFragmentTest` | SQLite 分片持久化、重启恢复、重复/冲突分片、TTL/容量、Inbox 与缓存清理关系 | 不覆盖 TrackingService ACK 队列与 Listener 世代并发 |
+| `LanChatTargetDatagramDispatcherTest` | 真实 loopback 数据报、目标级发送与 ACK 互斥、旧 Context 不得借用替代 Lease | 不覆盖真实 Fragment ACK / Chat ACK Handler |
+
+生产基线测试目录中没有真实 `TrackingService` Fragment receive / Fragment ACK / final Chat ACK Handler 的端到端 Robolectric 并发测试。与 Peer Challenge 相比，这条链尚缺真实 Handler 注入。
+
+#### 六、阶段0后续验证要求
+
+1. 在隔离测试分支通过真实 receive loop/真实 `handleAuthenticatedLanPacket()` 将 ACK 入队，在 ACK worker 执行前用 Barrier 撤销旧 Owner/Lease 并重建同 Path Generation 的新 Listener；释放 worker，分别验证 Fragment ACK 位图与 final Chat ACK 是否按已接收证据完成 durable mutation。
+2. 同一测试必须证明旧 Socket 不会发送任何 ACK、Fragment 或后续窗口数据报；若需要继续发送，只能显式使用当前有效 Lease。
+3. 增加无效 endpoint、错误 Peer、未认证包、未成功发送 endpoint、已关闭 discovery window 等负向对照，防止“允许旧 ACK drain”扩大为任意 source endpoint 可写账本。
+4. 独立验证 Inbox commit 与 Listener revoke 竞争：Inbox commit 成功可 drain，旧 Socket final ACK 必须被 Gate 拒绝；新 Listener 收到 completion probe 后可以基于 durable Inbox 重复最终 ACK。
+5. 在上述动态证据完成前，将本项标记为 `STATIC_RACE_CANDIDATE / DYNAMIC_NOT_VERIFIED`，不升级为已动态确认缺陷，不修改生产运行时代码。
+
+阶段0继续 `IN_PROGRESS / NOT PASSED`。
