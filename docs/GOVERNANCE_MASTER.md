@@ -258,3 +258,6 @@
 
 
 - TS-NET-01 Android executing feedback commit failure 故障注入与隔离 fail-closed 修复：见 [GOV-2026-12-06-008](GOVERNANCE_EVENTS/2026-12.md) 和专项计划 §0.40.4。旧逻辑重复副作用窗口已动态复现；隔离修复要求 executing marker 持久化成功后才启动非 chat dispatch。回归 SHA `776451d842ed13c1f4b1181ed31e3e314a1a70d4` 的 CI Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 第2次尝试 8/8 Jobs success，Android unit tests/Debug APK/Slim Release 构建成功。首次 Windows Rescue2 Job 异常后定向重跑成功，首次失败原因未能判明。**仅隔离验证，生产运行时代码未修改、修复未回灌；阶段0第1批仍开放。**
+
+
+- TS-NET-01 Python HTTP command feedback / Outbox 跨进程重启恢复补充：事件 [GOV-2026-12-07-001](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.5。隔离测试覆盖 accepted feedback 先于 Outbox row 落盘后重启重对账，以及 terminal failed 跨重启阻止迟到 succeeded 错误 ACK；Run [47710217105](https://github.com/shua00/rebackmyphone3test/actions/runs/47710217105) success，Python 639 tests / 1 skipped。**仅隔离测试，生产运行时代码未修改；阶段0第1批仍开放。**
