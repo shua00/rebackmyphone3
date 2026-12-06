@@ -2287,3 +2287,13 @@ ACK worker 的规则：
 - 历史 journal 记录过 systemd “Stopping / Deactivated successfully / Stopped / Started” 的重启序列，启动日志恢复了 2 条待执行 HTTP commands，并重新启动 health 与 UDP Listener。
 - 这只能证明 systemd 曾完成一次表面正常的 stop/start 序列；没有 unit 文件内容和进程退出码/信号/耗时/强制杀进程信息，不能据此证明 Python 应用执行了有序 drain 或 dispatcher/线程/Socket 清理。
 - 尚缺 /etc/systemd/system/devicefinder.service 实际内容，尤其 ExecStart、WorkingDirectory、User、EnvironmentFile、Restart、KillSignal、TimeoutStopSec、SendSIGKILL、ExecStop/ExecStopPost。需要从部署主机读取后核对。
+
+
+##### server2 主 TCP / health 资源补充审计
+
+- start_server() 在创建 15-worker ThreadPoolExecutor 前先启动 health、UDP、offline detector、cmd cleaner 四个 daemon threads。若主 TCP bind 失败，start_server() 直接 return，没有显式停止已启动的四个后台线程；进程退出时它们作为 daemon 线程终止。
+- 主 TCP accept loop 捕获 KeyboardInterrupt 后 break，但没有显式关闭 listening socket，也没有调用 executor.shutdown(wait=...)。
+- TCP admission 使用 BoundedSemaphore(50) 限制 active + queued accepted connections，ThreadPoolExecutor(max_workers=15)；超出 50 直接 503 并关闭连接。这个上限避免无界提交，但不等同于 shutdown drain。
+- handle_client() 对初始 recv 设置 3 秒超时，后续 header/body recv 设置 10 秒超时；finally 会关闭 client_conn。该约束降低单连接永久阻塞概率，但不能证明 handler 中所有业务操作都有总时限。
+- health_server() 使用独立原生 TCP Socket，accept loop 无退出条件，连接处理完会关闭单个 client conn，但没有关闭监听 hs 的停服路径。
+- 当前结论：TCP 单连接有超时和 finally close 的局部保护；主服务 Socket、health Socket、ThreadPoolExecutor 和后台 worker 的整体关闭顺序未建立。尚未动态验证 executor 在有排队/执行请求时的退出时长。

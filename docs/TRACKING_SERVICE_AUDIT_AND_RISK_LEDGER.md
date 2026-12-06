@@ -379,3 +379,6 @@
 - 历史部署记录：Armbian /etc/systemd/system/devicefinder.service；root 执行 /usr/bin/python3 -u /root/server2.py；当时 HTTP 8080、health 8081、UDP 8888。
 - 曾见一次 systemd stop/deactivate/stop/start 序列，并恢复 2 条 HTTP pending commands；不构成应用层 drain 证据。
 - 实际 unit 文件和 SIGTERM/TimeoutStopSec/强制 kill 细节未取得，保留为 UNVERIFIED。
+
+
+- server2 TCP server 补充：BoundedSemaphore(50)+ThreadPoolExecutor(15)限制已接纳连接数；handle_client 初始读取超时3秒、后续头/体读取超时10秒且 finally 关闭 client socket。但主 listener/health socket 无显式 close，accept loop break 后无 executor.shutdown；启动后台线程后主 TCP bind 失败也无回收。整体停服 drain 未动态验证。
