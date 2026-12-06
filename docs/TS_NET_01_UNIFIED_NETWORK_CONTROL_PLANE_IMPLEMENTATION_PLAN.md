@@ -2330,3 +2330,32 @@ ACK worker 的规则：
 5. 将 OS 进程退出后端口可重新绑定，与应用执行 graceful cleanup 分开断言；前者不能作为后者证据。
 6. 固定端口/硬编码目录若阻碍安全隔离，先构造临时副本的受控配置注入层并记录差异；不得连接真实 LAN 设备、触发真实命令或触碰生产数据库。
 7. 通过代表成功复现/确认现状，不代表产品行为合格；不得为让测试通过而先改生产代码。
+
+
+#### 0.40.2 Python Outbox / HTTP fallback feedback reconciliation 与进程重启恢复（2026-12-06）
+
+本节为当前生产基线的增量审计记录。生产运行时代码保持只读；隔离测试仓库的修复不自动进入生产。
+
+**生产基线与静态发现**
+- 生产分支：`feature/lan-p2p-v2-only`；审计时 HEAD `571822ce0fe89fa82f0fb1e793e4838c89815db6`。
+- 生产 `server2.py` Blob：`72b4709d5a78583af022e0e034a161dc44978d91`；与隔离测试分支修复前 Blob 一致。
+- `process_command_feedback()` 先 upsert 持久化 `command_feedback`，再读取最终保存状态；仅保存状态为 `accepted/succeeded` 时才把 chat fallback 纳入可确认候选。
+- 原实现虽计算 `persisted_chat_acks`，但实际 ACK 循环却遍历未经状态回读筛选的 `chat_fallback_candidates`。当既有 chat feedback 为 `failed`，迟到的 `succeeded` 被终态保护逻辑拒绝覆盖时，仍可能继续确认对应 Outbox 并移除 HTTP fallback，造成 feedback 记录与 Outbox/队列状态不一致。
+- 此项是源码控制流确认的风险；本节不把隔离回归测试冒充生产运行时动态复现。
+
+**隔离修复与验证**
+- 隔离分支：`test/ts-net-01-p0-ingress-lease-20261205`。
+- 修复提交：`e60e6029ea66f2da6e82e1537298224984eb7763`；只允许从 SQLite 回读为 `accepted/succeeded` 的反馈执行 Outbox ACK，并保留对应 command_id。
+- 回归测试提交：`ecd777e68361cce47ffb102cf2298bc2c599c830`。
+- CI Run [47668543276](https://github.com/shua00/rebackmyphone3test/actions/runs/47668543276)：Python 637 passed / 1 skipped；三节点模拟器 Linux/Windows、Rescue2 参考模型 Linux/Windows、Windows Socket Binding 均通过；Android Build 按变更检测跳过。
+- 测试覆盖：旧 failed 终态不被迟到 succeeded 覆盖时，不确认 Outbox、不删除 HTTP fallback；accepted feedback 已落库但 Outbox 暂不可确认时，fallback 保留，后续重复反馈可完成 ACK 协调并回收队列。
+
+**跨进程持久化覆盖**
+- 隔离测试使用真实生产存储函数/模块副本、独立解释器、临时目录和 SQLite；发送 Outbox、Android/Python接收历史 claim、server2 HTTP command queue 均验证了 abrupt process exit 后的恢复。
+- 三服务接收端 chat claim 均验证相同 message_id + body 重复时不重复插入，message_id + 不同 body 冲突时拒绝 claim。
+- 发送端验证了固定收件人快照、attempt/backoff 状态、ACK 幂等及最终 delivered 状态。
+- 这些测试没有覆盖真实 Android↔Python 网络 E2E、手机端真实副作用、Exactly-once 或业务动作补偿。
+
+**当前裁定**
+- 生产代码仍未修改；隔离修复不得直接合并或回灌。
+- Python 三服务存储/队列的基础重启恢复证据已明显补齐；第1批仍需把 Android 命令消费的进程中断窗口与资源治理边界收口后，才能关闭。
