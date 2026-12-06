@@ -372,3 +372,10 @@
 - server2 另有 health accept、offline_detector 300秒循环、cmd_cleaner 3600秒循环；主 TCP accept break 后无显式 server close / executor shutdown。
 - 生产 Blob 与隔离 SHA/Run 见专项计划 §0.40、治理事件 GOV-2026-12-06-007。
 - 实际 systemd unit、SIGTERM/SIGINT真实子进程退出、DB关闭和消息 drain 尚未验证；不得宣称完整停服审计完成。
+
+
+#### systemd 部署证据补充（2026-12-06）
+
+- 历史部署记录：Armbian /etc/systemd/system/devicefinder.service；root 执行 /usr/bin/python3 -u /root/server2.py；当时 HTTP 8080、health 8081、UDP 8888。
+- 曾见一次 systemd stop/deactivate/stop/start 序列，并恢复 2 条 HTTP pending commands；不构成应用层 drain 证据。
+- 实际 unit 文件和 SIGTERM/TimeoutStopSec/强制 kill 细节未取得，保留为 UNVERIFIED。

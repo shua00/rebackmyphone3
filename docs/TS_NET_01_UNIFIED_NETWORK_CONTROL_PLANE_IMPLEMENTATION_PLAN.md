@@ -2278,3 +2278,12 @@ ACK worker 的规则：
 2. 核对 server2 主 TCP handler 中所有 socket/connection finally、executor 生命周期和启动部分失败路径。
 3. 取得并审计实际 Armbian devicefinder.service；仓库没有该 unit 文件，不能用推测替代。
 4. 形成跨服务停服契约：停止新 ingress → 关闭 Listener admission → 对已接纳任务作 drain/持久化边界判定 → 禁止旧 Socket 发送 → 关闭 dispatcher/workers/HTTP servers/executors → 关闭资源。具体顺序需结合消息级 durable ACK 证据，不机械取消所有任务。
+
+
+##### 已知 Armbian 部署信息补充（历史观测，不替代 unit 文件）
+
+- 2026-11-21 历史记录显示 Armbian 上的 systemd unit 路径为 /etc/systemd/system/devicefinder.service，服务 enabled/active；当时 Main PID 2063708，以 root 运行 /usr/bin/python3 -u /root/server2.py。
+- 当时服务运行端口记录：主 HTTP 192.168.1.3:8080、health 0.0.0.0:8081、UDP 0.0.0.0:8888。
+- 历史 journal 记录过 systemd “Stopping / Deactivated successfully / Stopped / Started” 的重启序列，启动日志恢复了 2 条待执行 HTTP commands，并重新启动 health 与 UDP Listener。
+- 这只能证明 systemd 曾完成一次表面正常的 stop/start 序列；没有 unit 文件内容和进程退出码/信号/耗时/强制杀进程信息，不能据此证明 Python 应用执行了有序 drain 或 dispatcher/线程/Socket 清理。
+- 尚缺 /etc/systemd/system/devicefinder.service 实际内容，尤其 ExecStart、WorkingDirectory、User、EnvironmentFile、Restart、KillSignal、TimeoutStopSec、SendSIGKILL、ExecStop/ExecStopPost。需要从部署主机读取后核对。
