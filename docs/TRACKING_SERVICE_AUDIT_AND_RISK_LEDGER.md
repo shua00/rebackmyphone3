@@ -425,3 +425,11 @@
 - 最终 SHA `553d244bbd5c6577ae4e0f3e2bad5e39d9ee5c54`，Run [47710217105](https://github.com/shua00/rebackmyphone3test/actions/runs/47710217105) success；Python 639 tests / 1 skipped，两项新增测试均通过。Android Build 因路径过滤跳过。
 - 两个中间测试提交的夹具问题已修正：新增方法最初未被 unittest discovery 收集；随后测试 payload 类型断言错误。最终提交将方法纳入测试类，并通过生产 decode helper 解析持久化 payload。Run 47710130785 的失败属于测试夹具断言失败，不是生产实现缺陷。
 - 该证据限于临时 SQLite 数据库的真实进程退出/重启，不证明设备断电级 durability、网络送达或 exactly-once。生产运行时代码未修改；阶段0第1批继续开放。
+
+
+#### Android API 21/22 LAN 路径兼容门禁（2026-12-07）
+
+- 隔离测试 SHA `f3e5d5e8ac08563203ad056e22332253db52b9c5`，Run [47710592177](https://github.com/shua00/rebackmyphone3test/actions/runs/47710592177) success；Android 日志确认 API 21、API 22 两条 `TrackingServicePreMNetworkCompatibilityTest` 用例均实际执行，`testDebugUnitTest` 与 `assembleDebug` 成功，APK artifact 上传成功。
+- 验证范围：API 21/22 不绑定 Network-bound DatagramSocket，不调用 API 23+ 的 Network Path/Transfer PathSet 枚举，使用默认路由兼容路径。
+- 仅 Robolectric 旧 API 分支验证；真实 API 21/22 设备、OEM 网络栈、无互联网 Wi-Fi、VPN/蜂窝并存、AP 广播投递和实际网络切换尚未验证。
+- 生产 `TrackingService.java` 与其他运行时代码未修改；隔离测试不等同生产构建或真机验收。阶段0第2批继续开放。
