@@ -349,3 +349,5 @@
 - 最终隔离 SHA 1e49bf0f3420abee468d1f7aa3e40f8d6dfd2c40；Run [47612142323](https://github.com/shua00/rebackmyphone3test/actions/runs/47612142323) 8/8 Jobs success。
 - 负向矩阵包含错误 HMAC、错误 endpoint、错误 Peer ID + discovery window closed；正向矩阵包含 current-context 和 revoke/rebind 后 ACK durable commit。
 - **生产状态：NOT FIXED / NOT MERGED。** 当前风险台账只记录隔离修复结果；生产移植需单独授权。真实双机 LAN、重传量化、stale Fragment Receipt 后零 UDP send 独立计数器仍待验证。
+
+- **修复范围收窄说明**：当前 Receipt 只覆盖 ingress 时已匹配精确 current RouteBinding 的 ACK。仅依赖 legacy expected/attempted endpoint 或 discovery-window/broadcast admission grace、且 ingress 时没有 RouteBinding 的 ACK，仍无 Receipt，revoke-before-worker 仍可能丢失；不得将本轮描述为所有 ACK revoke race 均已修复。详见专项计划 §0.38.1。

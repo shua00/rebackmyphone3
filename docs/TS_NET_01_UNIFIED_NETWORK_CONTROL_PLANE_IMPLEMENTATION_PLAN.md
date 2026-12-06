@@ -2190,3 +2190,20 @@ ACK worker 的规则：
 - 需进一步增加明确断言，证明 Fragment ACK Receipt 在 stale Context 下不会触发任何 UDP send；现有代码路径仍受原 Context/Path Gate 限制，但本轮未用独立 Datagram send counter 对该零发送边界作端到端量化。
 - 修复仅存在于隔离测试分支。生产 TrackingService.java、LanChatStore.java、协议、生产测试和依赖均未改动。生产移植前仍需独立审议、差异核对和授权。
 - 阶段 0其余工作包（Python 停服、systemd、真实多接口、Android OEM/API、资源预算等）仍未完成；本问题关闭不代表 TS-NET-01 阶段 0退出。
+
+
+#### 0.38.1 Receipt 覆盖范围的明确限制
+
+本轮 Receipt 只在 ingress 时存在精确 current RouteBinding 的情况下生成。若 ACK 只能依赖以下现有 worker 侧 fallback，而 ingress 时没有 RouteBinding，则不会生成 Receipt：
+
+- 单 Listener 模式下的 SQLite expected/attempted endpoint fallback；
+- 首次发现消息的 discovery window grace；
+- Fragment ACK 的 broadcast target admission grace。
+
+这些 fallback 仍要求 ACK worker 执行时原 ingress Context current。因此，**fallback-only ACK 若在 worker 执行前 Listener revoke，仍可能被丢弃**。本轮没有证明、也没有声称修复这一子场景。
+
+这是有意保持的最小边界：不在 receive thread / Path Gate 内做 SQLite 读取，也不把裸 endpoint 或开放发现窗口转换成跨 Listener 世代的通用授权。后续若要扩展，需设计可验证的 message-scoped discovery receipt（固定 message ID、绝对窗口截止时间、Peer ID、endpoint、ACK 类型及入站认证证据），并用独立 Barrier 测试证明窗口关闭前后边界。当前状态应表述为：
+
+- 已修复候选：ingress 时已匹配精确 current RouteBinding 的 Fragment ACK / Final Chat ACK。
+- 未修复/未验证：仅由 legacy endpoint / attempted endpoint / discovery grace 接纳的 ACK 跨 Listener revoke。
+- 发送授权：所有 Receipt 类型均不得继承旧 Socket 发送权；任何后续发送仍需当前 Lease。
