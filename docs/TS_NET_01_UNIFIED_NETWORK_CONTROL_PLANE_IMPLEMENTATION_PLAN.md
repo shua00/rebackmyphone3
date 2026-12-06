@@ -2138,3 +2138,55 @@ Reconciler 维护两个明确集合：
 - Artifact `app-diagnostic-and-slim-apks`：817,637 bytes；SHA256 `f4b9f9e1a362629078ef24d307ae8734fe89a09ba83aa5bda78cf97a060061ef`。
 - 该矩阵动态证明旧 Context 门禁丢失的是一份在接收时已经通过 HMAC、Peer ID、endpoint 和当前 RouteBinding 校验的 ACK 证据；同时证明正常 current-context 路径可落账，错误 HMAC / endpoint 不能落账。
 - 尚未验证错误 Peer ID（与正确 endpoint 组合）、discovery window 关闭边界、实际 Outbox 重传次数和真实双机 LAN 端到端影响。生产运行时代码未修改。
+
+
+#### 0.38 ACK ingress receipt 隔离修复与回归（2026-12-06）
+
+**结论：隔离分支修复已通过完整 CI；生产运行时代码仍未修改。**
+
+##### 修复边界
+
+测试分支在 TrackingService 中增加私有不可变 AckIngressReceipt，仅为已接收的消息级 ACK 保存一次性 provenance：
+
+- messageId、peerId、ACK 类型及 Fragment index。
+- ingress pathFingerprint、精确 DatagramSocket、Listener/Path generation、resourceLeaseId。
+- 接收端点与当时匹配的不可变 LanChatPathRegistry.RouteBinding。
+
+Receipt 仅在已认证包进入 handleAuthenticatedLanPacket() 后捕获。捕获通过 LanChatDispatchContext.dispatch(lanDispatchGate, lanPathLifecycle, ...) 在 Path Gate read-side 内完成，与 Owner/Listener revoke 的 Path Write 串行化；只做短时内存检查，不在 Gate 内执行 SQLite 或网络 I/O。RouteBinding 必须匹配当前 Peer、endpoint、Socket、generation、PathVersion 和同一个 Resource Owner。
+
+ACK worker 的规则：
+- Receipt 与当前任务的 message/Peer/endpoint/ACK type/index/Context identity 全部匹配时，即使旧 Context 已撤销，也允许执行对应的 store.acknowledgeTargetFragment() 或 store.acknowledge()。
+- 无 Receipt 时，继续要求 Context current，并沿用原有当前 RouteBinding、单 Listener legacy endpoint、discovery grace 等路径；Receipt 不放宽这些 fallback。
+- Receipt 不写 Peer Directory、不更新 Registry、不更新兼容 Peer cache、不释放 Peer challenge、不授予任何发送权限。
+- Fragment ACK 持久化后，窗口推进仍携带原 Context；旧 Context 已 stale 时，后续 UDP dispatch 继续由 Path Gate 拒绝。不能把 Receipt 转换成新 Listener 或旧 Socket 的发送 Lease。
+
+##### 动态回归矩阵
+
+真实 Robolectric TrackingService Handler、真实 SQLite、Registry、Runtime、Owner、Context、Path Gate、ACK Executor 和 Barrier：
+
+| 场景 | 结果 |
+|---|---|
+| 正确 HMAC / Peer / endpoint ACK 在旧 Listener 入队；worker 前 revoke 旧 Lease、同 Path Generation 重建新 Listener；随后释放 worker | Fragment bitmap 00→10；Final Chat target 成为 ACKed |
+| 新 Listener 始终 current 的正向对照 | Fragment / Final ACK 正常落账 |
+| 错误 HMAC | 不进入 ACK worker，不写账 |
+| 正确 HMAC + 正确 Peer ID + 错误 endpoint | Fragment bitmap 保持 00；Final ACK 不落账 |
+| 正确 HMAC + 正确 endpoint + 错误 Peer ID，固定收件人消息的 discovery window 已关闭 | 不创建错误收件人 ACK，不改变固定目标位图/Final ACK |
+
+该测试同时检查同 Path Generation replacement 保持一个 Unicast Listener。旧 Listener 的 Receipt 只用于消息级 durable ACK；未发现通过该 Receipt 借用 replacement Socket 的发送路径。
+
+##### 提交与 CI
+
+- 最终隔离测试 SHA：1e49bf0f3420abee468d1f7aa3e40f8d6dfd2c40。
+- 最终 CI Run：[47612142323](https://github.com/shua00/rebackmyphone3test/actions/runs/47612142323)，精确对应上述 SHA，completed/success，8/8 Jobs 成功。
+- Python：619 tests，1 skipped；Linux/Windows 三节点模拟器、Rescue2 参考模型、Windows Socket Binding 均通过。
+- Android：testDebugUnitTest、Debug APK、Slim Release APK 均成功。
+- Artifact app-diagnostic-and-slim-apks：820,964 bytes；SHA256 826f5e963f34c49d751350d9217a26b4d8ebe528d76c0752a104401db3c41653。
+
+##### 未验证边界 / 后续要求
+
+- 尚未量化 ACK 丢失前后真实 Outbox 重传次数、重传流量和用户可见延迟。
+- 尚未做真实双机 LAN Listener revoke/rebind + ACK 闭环；Robolectric 证明的是生产 Handler/SQLite/Registry/Path Gate 控制流，不等同真实设备网络验收。
+- 尚未覆盖 Path Generation 变化而非同 Path Generation Socket replacement 时 Receipt 的持久化行为；设计上 Receipt 仅绑定旧 PathVersion，且不授权发送。
+- 需进一步增加明确断言，证明 Fragment ACK Receipt 在 stale Context 下不会触发任何 UDP send；现有代码路径仍受原 Context/Path Gate 限制，但本轮未用独立 Datagram send counter 对该零发送边界作端到端量化。
+- 修复仅存在于隔离测试分支。生产 TrackingService.java、LanChatStore.java、协议、生产测试和依赖均未改动。生产移植前仍需独立审议、差异核对和授权。
+- 阶段 0其余工作包（Python 停服、systemd、真实多接口、Android OEM/API、资源预算等）仍未完成；本问题关闭不代表 TS-NET-01 阶段 0退出。

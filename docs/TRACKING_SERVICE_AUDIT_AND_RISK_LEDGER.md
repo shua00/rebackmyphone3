@@ -340,3 +340,12 @@
   - 正确 HMAC + 正确 Peer ID，但 source endpoint 与当前 Registry/SQLite 固定 endpoint 不一致，不写 Fragment bitmap / Final ACK。
 - 最终测试 SHA `08722327b1cb9d290b055d77e741d85b24242cb6`；CI Run [47596445684](https://github.com/shua00/rebackmyphone3test/actions/runs/47596445684) 8/8 Jobs completed/success。Artifact SHA256 `f4b9f9e1a362629078ef24d307ae8734fe89a09ba83aa5bda78cf97a060061ef`。
 - 当前已足以进入隔离分支最小修复设计/实现，但仍需覆盖错误 Peer ID 和 discovery window 关闭边界；修复后必须重新跑上述矩阵。尚未证明实际重传次数或用户可见影响。生产运行时代码未修改。
+
+
+#### TS-NET-01 ACK ingress 风险状态更新（2026-12-06）
+
+- ACK 入队后 Listener revoke 导致已验证 ACK 被丢弃：从 STATIC_RACE_CANDIDATE / DYNAMIC_NOT_VERIFIED 升级为 DYNAMICALLY_CONFIRMED；隔离分支已通过最小 Receipt 修复及完整回归。
+- 修复策略：接收时用 Path Gate read-side 原子捕获 message-scoped ingress receipt；worker 可用该证据完成 ACK durable mutation。旧 Listener 的发送能力、Peer route/cache 写入能力不随 Receipt 延续。
+- 最终隔离 SHA 1e49bf0f3420abee468d1f7aa3e40f8d6dfd2c40；Run [47612142323](https://github.com/shua00/rebackmyphone3test/actions/runs/47612142323) 8/8 Jobs success。
+- 负向矩阵包含错误 HMAC、错误 endpoint、错误 Peer ID + discovery window closed；正向矩阵包含 current-context 和 revoke/rebind 后 ACK durable commit。
+- **生产状态：NOT FIXED / NOT MERGED。** 当前风险台账只记录隔离修复结果；生产移植需单独授权。真实双机 LAN、重传量化、stale Fragment Receipt 后零 UDP send 独立计数器仍待验证。
