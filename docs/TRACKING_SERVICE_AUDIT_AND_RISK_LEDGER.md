@@ -417,3 +417,11 @@
 - 回归测试提交 `776451d842ed13c1f4b1181ed31e3e314a1a70d4`；Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 第2次尝试最终 `success`，8/8 Jobs 成功：Python 637 passed / 1 skipped，Linux/Windows 三节点模拟器与 Rescue2 参考模型、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK 和 Slim Release 构建均通过。首次 Windows Rescue2 Job 失败后定向重跑成功；首次失败日志不可取，原因未定。
 - Artifact `app-diagnostic-and-slim-apks` 为 821,238 bytes ZIP，SHA-256 `d6678291295185d9d7ca5dffb4ac49c1c599ba7f21c7cbcdcd3036d3860dea83`（ZIP 摘要，不是单个 APK 摘要）。
 - **生产 TrackingService 未修改；隔离 fail-closed 修复未回灌。** 本次只证明隔离 CI；不证明生产构建、真机行为或 exactly-once。阶段0第1批继续开放。
+
+
+#### Python HTTP feedback / Outbox 跨进程恢复补充（2026-12-07）
+
+- 隔离测试 `tests/test_ts_net_01_outbox_process_restart_recovery.py` 新增两个真实子进程边界：accepted feedback 先于 Outbox row 持久化后退出，重启后创建 Outbox 并重放 feedback，最终 ACK 与 fallback queue 清理成功；terminal failed feedback 在重启后仍阻止迟到 succeeded 将 Outbox 误标 ACK。
+- 最终 SHA `553d244bbd5c6577ae4e0f3e2bad5e39d9ee5c54`，Run [47710217105](https://github.com/shua00/rebackmyphone3test/actions/runs/47710217105) success；Python 639 tests / 1 skipped，两项新增测试均通过。Android Build 因路径过滤跳过。
+- 两个中间测试提交的夹具问题已修正：新增方法最初未被 unittest discovery 收集；随后测试 payload 类型断言错误。最终提交将方法纳入测试类，并通过生产 decode helper 解析持久化 payload。Run 47710130785 的失败属于测试夹具断言失败，不是生产实现缺陷。
+- 该证据限于临时 SQLite 数据库的真实进程退出/重启，不证明设备断电级 durability、网络送达或 exactly-once。生产运行时代码未修改；阶段0第1批继续开放。
