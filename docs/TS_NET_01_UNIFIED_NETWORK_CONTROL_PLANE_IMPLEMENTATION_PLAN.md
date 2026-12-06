@@ -2236,3 +2236,45 @@ ACK worker 的规则：
 **当前准备度判断：** 已有 Outbox 状态门禁和精确 RouteBinding ACK Receipt 两项隔离修复通过 CI；Peer Challenge TOCTOU、Python Peer endpoint 回退、Listener/Dispatcher 跨世代、Server2 Health 假就绪、退避期间旧 Socket 发送等已有动态证据。它们构成集中修复输入，但阶段 0尚未完成，且部分 ACK fallback Receipt、真实双机网络、停服/systemd、多接口、OEM/API 与资源预算仍有缺口。故当前是“具备集中修复基础”，不是“已具备生产集中修改条件”。
 
 **阶段 0下一工作包：** Python 三服务停服与资源收敛，优先审计 SIGTERM/SIGINT 生命周期、Listener stop/restart、Dispatcher close-vs-submit、排队任务 drain/拒绝、线程/Socket/DB 收敛；随后核对 systemd 实际 unit 与部署行为。保持生产运行时代码只读。
+
+
+#### 0.40 Python 三服务停服与资源收敛：第一轮静态审计 + Dispatcher 动态验证（2026-12-06）
+
+**生产只读基线：** chat.py Blob a52f3fec6ee8e3d13955513bd99b5cc168c4c87c；rescue2.py Blob 80817b4dfb5b5e39d197c0d627440f62950abaab；server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91；lan_p2p_core.py Blob 4a88d97316b09e64662001592de1b902d457549c。当前生产分支只更新文档，运行时代码未改。
+
+##### 静态证据
+
+1. 三服务 UDP Listener 均为无限重试循环，无统一 stop event、stop API 或受控 join：
+   - chat.py udp_listener()：while True，异常后 sleep 5/10 秒再重建 Socket；模块启动时 daemon=True。
+   - rescue2.py udp_listener()：while True，异常后 sleep 10 秒再重建 Socket；模块启动时 daemon=True。
+   - server2.py udp_listener()：while True，异常后 sleep 5/10 秒再重建 Socket；start_server() 中 daemon=True。
+2. 三服务都有 BoundedPacketDispatcher 模块级单例，但生产代码没有调用 _V2_PACKET_DISPATCHER.close()。三服务的 recovery retry worker 均为 daemon=True，并由 while True supervisor + while True worker loop 持续运行；没有 stop event 或受控 join。
+3. chat.py 主 HTTPServer 使用 serve_forever()；KeyboardInterrupt 分支只打印退出，没有显式 shutdown/server_close、Listener stop 或 Dispatcher close。
+4. rescue2.py 的 start_log_receiver() 创建 ThreadingHTTPServer 并 serve_forever()，没有暴露 server handle 或 stop API；main 的 KeyboardInterrupt 直接 sys.exit(0)。日志接收线程、UDP Listener、Recovery worker 均 daemon。
+5. server2.py 启动 health_server、udp_listener、offline_detector、cmd_cleaner 四个 daemon threads；health_server 的 accept loop、offline_detector 的 300 秒 sleep loop、cmd_cleaner 的 3600 秒 sleep loop均无退出条件。主 TCP accept loop 捕获 KeyboardInterrupt 后 break，但未显式 server.close()、executor.shutdown()、worker stop/join 或 UDP/health Socket close。ThreadPoolExecutor(max_workers=15) 也没有显式 shutdown。
+6. server2.py import signal，但源码中没有 signal.signal()；SIGUSR1 只注册 faulthandler 线程栈转储，不是 SIGTERM/SIGINT 有序停服处理。chat.py/rescue2.py 同样没有 signal handler 或 atexit cleanup。
+7. 仓库递归树未发现 systemd .service unit 或 systemd 配置文件；因此当前只审计了 Python 进程代码，尚未审计 Armbian 主机实际 devicefinder unit、KillSignal、TimeoutStopSec、Restart、ExecStart/WorkingDirectory/EnvironmentFile 等部署语义。
+
+##### BoundedPacketDispatcher 动态证据
+
+隔离测试分支新增测试文件 tests/test_ts_net_01_python_shutdown_audit.py，仅测试、不改生产代码：
+
+- test_close_can_finish_workers_before_an_inflight_submit_enqueues：在 submit 已通过 closed 检查和 worker 启动后、put_nowait 前注入 Barrier；close 设置 closed 并等待 worker 退出；随后释放 submit。实际 submit 返回 True，但队列残留 1 项、handler 未执行且所有 worker 已退出。证明 close-vs-submit 存在“成功接纳但无人消费”竞态。
+- test_close_timeout_can_return_while_handler_and_queued_work_remain：阻塞一个真实 dispatcher handler，再排入第二项；close(timeout_seconds=0.05)返回时 worker 仍存活、队列仍有 1 项。释放 handler 后 worker 才完成 drain。证明 close 的 timeout 是 join 等待上限，不是 drain 完成保证。
+
+测试提交 SHA：9df42d0f88a67466da8cca49ca50d15e173af91d。CI Run [47615839201](https://github.com/shua00/rebackmyphone3test/actions/runs/47615839201)，精确 SHA 匹配，completed/success；validate-python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型和 detect-android-changes 均成功；Android build 按 Python-only paths 规则 skipped。Python 621 tests，1 skipped，两个新增动态探针均执行通过。测试 ok 表示成功复现竞态/超时行为，不表示关闭语义正确。
+
+##### 风险定性与未验证边界
+
+- **DYNAMICALLY_CONFIRMED：** BoundedPacketDispatcher close-vs-submit 可出现 submit=True 但无人消费；close 可在 worker/queued work 尚未完成时返回。
+- **STATICALLY_CONFIRMED：** 三服务没有完整有序停服协议；生产没有调用 Dispatcher.close；多个 daemon worker/listener/maintenance loops 无退出条件；server2 主 TCP accept loop 没有显式资源收敛。
+- **NOT_YET_DYNAMICALLY_VERIFIED：** 真实 chat.py/rescue2.py/server2.py 子进程接收 SIGTERM/SIGINT 时各 Socket、线程、HTTP server、ThreadPoolExecutor 的实际退出时序；进程被 systemd kill 前队列任务是否 drain；SQLite WAL/checkpoint/close 行为；重启后未ACK消息恢复是否完整。
+- Dispatcher 当前 close 实现的队列语义：closed 后 worker 会继续处理已入队项目直至队列空，但 submit/close 并发缺少 admission serialization；join timeout 逐 worker等待，可能返回时仍有执行中/排队任务。模块级 dispatcher close 后不可重新 start，需在架构设计中考虑服务生命周期实例化。
+- 不能把“线程 daemon=True”当作可靠清理；它只允许解释器退出时不等待这些线程，不保证任务完成或资源有序回收。进程退出时 OS 会回收 Socket fd，但不等于应用层 ACK/持久化/HTTP graceful shutdown 已完成。
+
+##### 下一步
+
+1. 在隔离分支为三个服务构造可控 subprocess harness，分别验证 SIGTERM 与 KeyboardInterrupt/SIGINT 下 Listener、Recovery worker、health/log HTTP、主 HTTP/TCP、ThreadPoolExecutor 的退出和任务 drain。
+2. 核对 server2 主 TCP handler 中所有 socket/connection finally、executor 生命周期和启动部分失败路径。
+3. 取得并审计实际 Armbian devicefinder.service；仓库没有该 unit 文件，不能用推测替代。
+4. 形成跨服务停服契约：停止新 ingress → 关闭 Listener admission → 对已接纳任务作 drain/持久化边界判定 → 禁止旧 Socket 发送 → 关闭 dispatcher/workers/HTTP servers/executors → 关闭资源。具体顺序需结合消息级 durable ACK 证据，不机械取消所有任务。

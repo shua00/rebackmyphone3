@@ -361,3 +361,14 @@
 - ACK Receipt 只覆盖 ingress时精确 RouteBinding，legacy/discovery fallback 仍有边界；真实双机网络、OEM/API、多接口、停服/systemd、资源预算未完成。
 - 复用既有审计记录，不重跑完整审计；后续只做增量证据与回归。生产代码保持只读。
 - 下一审计工作包：Python 三服务停服与资源收敛（SIGTERM/SIGINT、Listener stop/restart、Dispatcher close-vs-submit、queued work drain/reject、线程/Socket/DB close）。
+
+
+#### Python 服务停服风险台账（2026-12-06）
+
+- chat.py / rescue2.py / server2.py：无统一 stop event/API、无显式 SIGTERM 有序停服；模块级 UDP Listener 和 recovery worker 为 daemon 长循环。
+- 三服务生产代码均未调用 BoundedPacketDispatcher.close()。
+- BoundedPacketDispatcher close-vs-submit：隔离动态测试确认可发生 submit=True 但无 worker 消费，队列残留；状态 DYNAMICALLY_CONFIRMED。
+- BoundedPacketDispatcher close timeout：隔离动态测试确认 close 可返回时仍有 active handler 和 queued item；close timeout 不代表 drain 完成。
+- server2 另有 health accept、offline_detector 300秒循环、cmd_cleaner 3600秒循环；主 TCP accept break 后无显式 server close / executor shutdown。
+- 生产 Blob 与隔离 SHA/Run 见专项计划 §0.40、治理事件 GOV-2026-12-06-007。
+- 实际 systemd unit、SIGTERM/SIGINT真实子进程退出、DB关闭和消息 drain 尚未验证；不得宣称完整停服审计完成。
