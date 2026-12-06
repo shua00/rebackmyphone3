@@ -351,3 +351,13 @@
 - **生产状态：NOT FIXED / NOT MERGED。** 当前风险台账只记录隔离修复结果；生产移植需单独授权。真实双机 LAN、重传量化、stale Fragment Receipt 后零 UDP send 独立计数器仍待验证。
 
 - **修复范围收窄说明**：当前 Receipt 只覆盖 ingress 时已匹配精确 current RouteBinding 的 ACK。仅依赖 legacy expected/attempted endpoint 或 discovery-window/broadcast admission grace、且 ingress 时没有 RouteBinding 的 ACK，仍无 Receipt，revoke-before-worker 仍可能丢失；不得将本轮描述为所有 ACK revoke race 均已修复。详见专项计划 §0.38.1。
+
+
+#### TS-NET-01 集中修复准备度与阶段0续审记录（2026-12-06）
+
+- 集中修复采用 A生命周期与资源所有权、B Ingress/身份可信度、C消息持久化/投递状态、D Listener/Readiness、E跨端集成/资源治理五批次。
+- 依赖关系：A先建立契约；B/C/D协调实施；E做跨端和资源收敛。允许一个批次覆盖多个问题，但不得丢失各问题独立证据和回归断言。
+- 已有隔离 CI 通过：Outbox sent/ACK状态门禁；精确 RouteBinding ACK Receipt。其他已动态确认项包括 Peer Challenge TOCTOU、Python endpoint 回退、Listener/Dispatcher跨世代、Server2 health假就绪、退避期间旧Socket发送。
+- ACK Receipt 只覆盖 ingress时精确 RouteBinding，legacy/discovery fallback 仍有边界；真实双机网络、OEM/API、多接口、停服/systemd、资源预算未完成。
+- 复用既有审计记录，不重跑完整审计；后续只做增量证据与回归。生产代码保持只读。
+- 下一审计工作包：Python 三服务停服与资源收敛（SIGTERM/SIGINT、Listener stop/restart、Dispatcher close-vs-submit、queued work drain/reject、线程/Socket/DB close）。

@@ -243,3 +243,5 @@
 - TS-NET-01 ACK ingress 动态矩阵（revoke/rebind、current-context 正向、错误 HMAC、错误 endpoint）：见 [2026-12-06 事件 GOV-2026-12-06-004](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.37–§0.37.2。
 
 - TS-NET-01 ACK ingress revoke/rebind 缺陷及隔离 Receipt 修复：[2026-12-06 事件 GOV-2026-12-06-005](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.37–§0.38；最终隔离 CI Run [47612142323](https://github.com/shua00/rebackmyphone3test/actions/runs/47612142323) 8/8 Jobs success。**生产代码未修改。**
+
+- TS-NET-01集中修复采用五批次 A生命周期/资源所有权、B Ingress/身份可信度、C消息持久化/投递状态、D Listener/Readiness、E跨端集成/资源治理；阶段0审计只完整建档一次，修复阶段按差异和定点证据推进。详见专项计划 §0.39、事件 GOV-2026-12-06-006。当前阶段0继续进行，生产运行时代码只读。

@@ -2207,3 +2207,32 @@ ACK worker 的规则：
 - 已修复候选：ingress 时已匹配精确 current RouteBinding 的 Fragment ACK / Final Chat ACK。
 - 未修复/未验证：仅由 legacy endpoint / attempted endpoint / discovery grace 接纳的 ACK 跨 Listener revoke。
 - 发送授权：所有 Receipt 类型均不得继承旧 Socket 发送权；任何后续发送仍需当前 Lease。
+
+
+#### 0.39 阶段 0完成后的集中修复策略（2026-12-06）
+
+用户确认：先做好记录，继续阶段 0审计。阶段 0完成后，不按发现问题的时间顺序逐个零散修生产，而是基于统一生命周期/投递授权契约组织集中修复批次；但不能把一次总 CI 当作所有修复的充分验证。
+
+**建议的集中修复批次与依赖：**
+
+| 批次 | 范围 | 主要工作 |
+|---|---|---|
+| A 生命周期与资源所有权 | Service Epoch、Listener Generation、Path Generation、Resource Owner、Socket Lease、Dispatcher | 统一资源发布、撤销、重建、任务准入和 drain |
+| B Ingress 与身份可信度 | ACK Receipt、Peer Challenge、endpoint revision、证据等级 | 防止旧任务跨世代污染路由与认证状态 |
+| C 消息持久化与投递状态 | Outbox、Fragment、Inbox、ACK bitmap、重试预算、恢复 | 区分 durable evidence、attempt reservation 与最终 ACK |
+| D 网络监听与 Readiness | UDP Listener、退避、Socket 发送资格、Health、接口切换 | 健康状态真实反映接收能力，失效 Socket 不再发送 |
+| E 跨端集成与资源治理 | Android/chat.py/rescue2.py/server2.py、CPU/线程/唤醒/扫描/流量 | 契约一致并保持简单 LAN 快路径低资源 |
+
+批次 A 是基础；B/C/D 应在 A 的契约明确后协调实施；E 做跨端和资源收敛。允许同一修复批次覆盖多个已审计问题，但每个问题必须保留独立证据和回归断言。
+
+**执行规则：**
+1. 阶段 0完成前继续只读审计和隔离验证，不把隔离分支代码自动视为生产修复。
+2. 完整审计建档只做一次。修复阶段复用原 SHA、Blob、调用链、时序和测试证据，只做差异核对、针对性验证与必要集成回归。
+3. 每项修复记录：审计证据、生产基线 SHA/Blob、涉及模块、依赖、隔离修复 SHA、定点测试、完整 CI、未验证边界、生产移植授权状态。
+4. 每批先做针对性测试，再做相关跨模块回归；批次集成后做全量 CI 和资源/设备验证。全量 CI 不能替代真实网络和 OEM 设备验收。
+5. 只有新证据推翻旧结论、代码调用链实质变化、测试发现新跨模块行为或生产基线变化，才重新打开已关闭审计项。
+6. 不为追求“统一”制造万能 Context、全局锁或无边界状态机；资源所有权、消息证据、Peer 可信度和发送授权保持职责分离。
+
+**当前准备度判断：** 已有 Outbox 状态门禁和精确 RouteBinding ACK Receipt 两项隔离修复通过 CI；Peer Challenge TOCTOU、Python Peer endpoint 回退、Listener/Dispatcher 跨世代、Server2 Health 假就绪、退避期间旧 Socket 发送等已有动态证据。它们构成集中修复输入，但阶段 0尚未完成，且部分 ACK fallback Receipt、真实双机网络、停服/systemd、多接口、OEM/API 与资源预算仍有缺口。故当前是“具备集中修复基础”，不是“已具备生产集中修改条件”。
+
+**阶段 0下一工作包：** Python 三服务停服与资源收敛，优先审计 SIGTERM/SIGINT 生命周期、Listener stop/restart、Dispatcher close-vs-submit、排队任务 drain/拒绝、线程/Socket/DB 收敛；随后核对 systemd 实际 unit 与部署行为。保持生产运行时代码只读。
