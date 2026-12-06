@@ -408,3 +408,11 @@
 - **开放风险：** `recordCommandFeedback()` 的 SharedPreferences `commit()` 失败只记日志，未阻止 dispatch。若 executing 状态写入失败且进程在副作用中途退出，accepted 与 executedIds 尚未持久化，重启后可能重复执行。当前静态确认，尚无 commit-failure 故障注入动态证据。
 - Chat 测试使用 Inbox dispatch override seam；真实 SQLite Inbox durability 由独立 Store 测试覆盖，不将 override 测试夸大为真实持久化。
 - 第1批仍未关闭；生产运行时代码未修改。
+
+
+#### Android executing marker commit failure（2026-12-06）
+
+- 隔离故障注入 Run [47670663032](https://github.com/shua00/rebackmyphone3test/actions/runs/47670663032) 动态确认：SharedPreferences command_feedback commit 被强制失败，进程在副作用完成但 executedIds 保存前中断，新 Service 对同一非 chat 命令再次 dispatch，副作用计数 1→2。
+- 隔离修复 `0c57bf5a79e4e5f498718f559b763dfb3093fb3f`：非 chat 命令在 executing marker commit 失败时 fail-closed，不启动副作用；稳定 message_id chat_msg 作为可幂等重放例外。
+- 回归测试提交 `776451d842ed13c1f4b1181ed31e3e314a1a70d4`；Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 当前仍在运行，Python 637 passed / 1 skipped，部分跨平台 Job 已通过；Windows Rescue2 Job 未完成，Android Build 尚未开始。
+- **生产 TrackingService 未修改；隔离 fail-closed 修复未回灌。** 阶段0第1批继续开放。
