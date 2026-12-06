@@ -2113,3 +2113,28 @@ Reconciler 维护两个明确集合：
 - 最终 CI Run [47596058937](https://github.com/shua00/rebackmyphone3test/actions/runs/47596058937)：精确对应最终 SHA，`completed/success`；8 个 Jobs 全部 completed/success，包含 Python、Linux/Windows 模拟器、Rescue2 参考模型、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK 和 Slim Release APK。
 - Artifact `app-diagnostic-and-slim-apks`：817,659 bytes；SHA256 `d83cb2dcdbffb2025ffd77e7b2b6c5a82f6e9f3a013431b1bc44e5d14b9f85f7`。
 - 此加强探针仍只验证 ACK durable mutation；没有验证实际 Outbox 重传次数、用户可见延迟或真实双机 LAN ACK 闭环。生产运行时代码仍未修改。
+
+
+#### 0.37.2 Endpoint provenance 负向控制与最终探针状态（2026-12-06）
+
+在 §0.37.1 的正向/认证负向控制基础上，再增加正确 HMAC 但错误 endpoint 的负向对照：
+
+- 创建固定目标，其 SQLite 期望 endpoint 和当前 Registry RouteBinding 均为 `192.168.52.30:8888`。
+- 使用正确共享密钥对同一 Peer ID 的 Fragment ACK 与 Final Chat ACK 编码，但将数据报 source endpoint 改为 `192.168.52.31:8888`。
+- 通过真实当前 Listener Handler 入队并等待真实 ACK Executor barrier。
+- 结果：Fragment bitmap 保持 `00`；Final Chat ACK target 仍未 ACK。即正确 HMAC + 正确 Peer ID 本身不足以绕过精确 endpoint provenance。
+
+至此当前真实 Handler 动态矩阵为：
+
+| 场景 | Fragment ACK | Final Chat ACK |
+|---|---|---|
+| 有效 HMAC + 正确 endpoint + Listener revoke/rebind 后 worker 执行 | 丢失，未持久化 | 丢失，未持久化 |
+| 有效 HMAC + 正确 endpoint + 当前 Listener 持续有效 | bitmap 成功写入 `10` | 成功写入 final ACK |
+| 错误 HMAC | 不进入 ACK worker | 不进入 ACK worker |
+| 正确 HMAC + 错误 endpoint | bitmap 不变 `00` | 不写 final ACK |
+
+- 最终探针提交：`08722327b1cb9d290b055d77e741d85b24242cb6`，文件仅为 `TrackingServicePeerChallengeHandlerTest.java`。
+- 最终 CI Run [47596445684](https://github.com/shua00/rebackmyphone3test/actions/runs/47596445684)：精确对应最终 SHA，`completed/success`，8/8 Jobs completed/success；Python、Linux/Windows 三节点模拟器、Rescue2 参考模型、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK 和 Slim Release APK 全部通过。
+- Artifact `app-diagnostic-and-slim-apks`：817,637 bytes；SHA256 `f4b9f9e1a362629078ef24d307ae8734fe89a09ba83aa5bda78cf97a060061ef`。
+- 该矩阵动态证明旧 Context 门禁丢失的是一份在接收时已经通过 HMAC、Peer ID、endpoint 和当前 RouteBinding 校验的 ACK 证据；同时证明正常 current-context 路径可落账，错误 HMAC / endpoint 不能落账。
+- 尚未验证错误 Peer ID（与正确 endpoint 组合）、discovery window 关闭边界、实际 Outbox 重传次数和真实双机 LAN 端到端影响。生产运行时代码未修改。

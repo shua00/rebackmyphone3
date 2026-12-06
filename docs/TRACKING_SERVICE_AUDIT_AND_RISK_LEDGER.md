@@ -328,3 +328,15 @@
 - 认证负向控制：错误 HMAC 不进入 ACK Executor 队列，不改变 final target 状态。
 - 最新测试 SHA `3a503967abbad9f54de9e74aaaa9a027b8e6f579`；Run [47596058937](https://github.com/shua00/rebackmyphone3test/actions/runs/47596058937) 8/8 Jobs completed/success。Artifact SHA256 `d83cb2dcdbffb2025ffd77e7b2b6c5a82f6e9f3a013431b1bc44e5d14b9f85f7`。
 - 尚缺正确 HMAC + 错误 endpoint / 错误 Peer ID 的负向对照；没有验证真实重传次数或双机 LAN 端到端影响。生产运行时代码未修改。
+
+
+#### TS-NET-01 ACK ingress 动态矩阵收敛（2026-12-06）
+
+- **状态：DYNAMICALLY_CONFIRMED / AUTHORIZATION CONTROLS PASSED / ISOLATED CI PASSED / PRODUCTION NOT FIXED。**
+- 已动态覆盖：
+  - 正确 HMAC、正确 Peer ID、正确 endpoint、旧 Listener 当前时成功入队；worker 执行前旧 Lease revoke + 同 Path Generation 新 Listener/RouteBinding 建立后，Fragment ACK 和 Final Chat ACK 均未落账。
+  - 新 Listener Context 始终 current 时，正确 ACK 正常落账。
+  - 错误 HMAC 不进入 ACK worker、不写账。
+  - 正确 HMAC + 正确 Peer ID，但 source endpoint 与当前 Registry/SQLite 固定 endpoint 不一致，不写 Fragment bitmap / Final ACK。
+- 最终测试 SHA `08722327b1cb9d290b055d77e741d85b24242cb6`；CI Run [47596445684](https://github.com/shua00/rebackmyphone3test/actions/runs/47596445684) 8/8 Jobs completed/success。Artifact SHA256 `f4b9f9e1a362629078ef24d307ae8734fe89a09ba83aa5bda78cf97a060061ef`。
+- 当前已足以进入隔离分支最小修复设计/实现，但仍需覆盖错误 Peer ID 和 discovery window 关闭边界；修复后必须重新跑上述矩阵。尚未证明实际重传次数或用户可见影响。生产运行时代码未修改。
