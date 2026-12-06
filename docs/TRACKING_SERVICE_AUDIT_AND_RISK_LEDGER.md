@@ -433,3 +433,12 @@
 - 验证范围：API 21/22 不绑定 Network-bound DatagramSocket，不调用 API 23+ 的 Network Path/Transfer PathSet 枚举，使用默认路由兼容路径。
 - 仅 Robolectric 旧 API 分支验证；真实 API 21/22 设备、OEM 网络栈、无互联网 Wi-Fi、VPN/蜂窝并存、AP 广播投递和实际网络切换尚未验证。
 - 生产 `TrackingService.java` 与其他运行时代码未修改；隔离测试不等同生产构建或真机验收。阶段0第2批继续开放。
+
+
+#### API 23+ NetworkCallback 与 Wi-Fi 路径观察覆盖差距（2026-12-07，静态）
+
+- `TrackingService.registerNetworkCallback()` 使用默认网络观察器（API 24+ 为 default callback；API 21–23 为 INTERNET capability request）和独立的 Wi-Fi transport observer（不要求 INTERNET），分别观察默认路径与所有 Wi-Fi 网络；事件经 maintenance executor 和 debounce 处理。
+- `LanNetworkPath.isWifiLanNetwork()` 排除 VPN transport，即使其底层承载为 Wi-Fi，也不把 VPN Network 当作直接 Wi-Fi LAN path。
+- 现有 `LanNetworkPathTest`、`LanTransferPathSelectorTest`、`TrackingServiceLifecycleTest` 固定 Robolectric SDK 34；新增隔离测试只覆盖 API 21/22 门禁。尚无 API 23/24/25 逐版本执行证据，也未找到独立 NetworkCallback 事件顺序/注册失败回滚测试。
+- 无互联网 Wi-Fi 的 NetworkRequest 配置不要求 INTERNET，但尚未动态证明真实设备在蜂窝默认网络并存时必然收到 Wi-Fi 回调或具备可用 LAN 数据路径。
+- 风险定级为验证缺口，不是已复现生产缺陷。需要 API 23/24/25 测试、可控回调事件序列，以及 ZTE Android 11、Note8 Android 15、Redmi 4X API25 真机验证；当前均未完成。
