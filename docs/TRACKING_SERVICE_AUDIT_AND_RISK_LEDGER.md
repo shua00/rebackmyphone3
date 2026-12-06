@@ -399,3 +399,12 @@
 - 隔离修复 `e60e6029ea66f2da6e82e1537298224984eb7763` 改为仅消费持久化回读候选；回归 Run [47668543276](https://github.com/shua00/rebackmyphone3test/actions/runs/47668543276) 成功，Python 637 passed / 1 skipped。
 - 隔离跨进程测试覆盖 chat.py/rescue2.py/server2.py 接收 claim 与历史恢复、server2 HTTP 命令队列恢复、Outbox attempt/ACK ledger 恢复。
 - **生产运行时代码未修改；该修复尚未进入生产分支。** 真实 Android↔Python 网络 E2E、设备副作用 exactly-once、断电级持久化和端到端恢复仍未验证。
+
+
+#### Android HTTP command interruption / restart 补充（2026-12-06）
+
+- 隔离 Robolectric Run [47669833785](https://github.com/shua00/rebackmyphone3test/actions/runs/47669833785) 成功，覆盖非 chat `executing → uncertain` 后禁止重放，以及 chat_msg 稳定 ID fallback 在服务重建后重新进入 Inbox dispatch、accepted 后再重建不重复进入 dispatch。
+- 非 chat 选择 `uncertain` 避免可能重复副作用，但自动结果确认/补偿仍未建立。
+- **开放风险：** `recordCommandFeedback()` 的 SharedPreferences `commit()` 失败只记日志，未阻止 dispatch。若 executing 状态写入失败且进程在副作用中途退出，accepted 与 executedIds 尚未持久化，重启后可能重复执行。当前静态确认，尚无 commit-failure 故障注入动态证据。
+- Chat 测试使用 Inbox dispatch override seam；真实 SQLite Inbox durability 由独立 Store 测试覆盖，不将 override 测试夸大为真实持久化。
+- 第1批仍未关闭；生产运行时代码未修改。
