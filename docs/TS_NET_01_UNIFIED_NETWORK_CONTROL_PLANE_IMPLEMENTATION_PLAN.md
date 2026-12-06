@@ -2382,3 +2382,25 @@ ACK worker 的规则：
 **阶段裁定**
 - Python 三服务持久化恢复与 Android 命令状态重建已有隔离动态证据，但执行中反馈写入失败窗口仍开放；第1批暂不关闭。
 - 生产运行时代码未修改；隔离测试/修复不自动回灌生产。
+
+
+#### 0.40.4 Android executing-feedback commit failure 故障注入与隔离 fail-closed 修复（2026-12-06）
+
+**动态复现**
+- 隔离测试提交 `afa16228b452404817a51eb7de1e4fa81bfd3888`；Run [47670663032](https://github.com/shua00/rebackmyphone3test/actions/runs/47670663032) 第2次运行成功。
+- Robolectric 故障注入让 `command_feedback_v1` 的 SharedPreferences `commit()` 返回 false，并在命令副作用已发生、`executed_cmd_ids` 持久化前抛出模拟进程中断。
+- 新 Service 实例收到同一非 chat 命令后，副作用计数由 1 增至 2；动态确认旧逻辑在 executing marker 未落盘时可能重复执行非 chat side effect。
+- 该测试不是自然设备断电实验；它是受控故障注入，证明控制流窗口。
+
+**隔离修复**
+- 隔离提交 `0c57bf5a79e4e5f498718f559b763dfb3093fb3f`：`recordCommandFeedback()` 返回持久化成功状态；非 chat 命令只有在 `executing` marker commit 成功后才允许 dispatch。失败时撤销本地 in-flight admission、记录日志并保留服务端队列等待后续重试。
+- 稳定 message_id 的 `chat_msg` 是唯一允许在 executing feedback commit 失败时继续 dispatch 的例外，因为其 Inbox claim 具备稳定身份与幂等存储语义。
+- 回归测试提交 `776451d842ed13c1f4b1181ed31e3e314a1a70d4`：断言 executing marker commit 失败时非 chat side effect 不启动；存储恢复后重试只执行一次。
+- 当前 CI Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 对应精确 SHA `776451d842ed13c1f4b1181ed31e3e314a1a70d4`：Python 637 passed / 1 skipped；Linux/Windows 三节点模拟器、Linux Rescue2 参考模型、Windows Socket Binding 已通过；Windows Rescue2 参考模型仍在运行，Android Build 尚未开始，故**完整 CI 尚未通过/收口**。
+- 前一提交 `0c57bf5...` 的 Android 测试失败是回归测试仍断言旧的重复副作用行为，与 fail-closed 修复相反；已在后续提交 `776451d...` 更新测试预期。不得把该失败描述成新修复本身失败。
+
+**边界与裁定**
+- 该 fail-closed 修复仅在隔离测试仓库；生产 `TrackingService.java` 未修改。
+- 若 SharedPreferences 无法提交 executing marker，非 chat 命令现在应拒绝开始并等待重试；这牺牲即时执行，换取不在无持久化恢复标记时启动不可安全重放的副作用。
+- Chat 例外仍需真实 Inbox durability、双通道到达和 Android↔Python 网络 E2E 证明；本次命令恢复测试中的 Inbox override seam 仅计数 dispatch。
+- 第1批仍开放，待当前精确 SHA CI 完整通过，并继续完成 Android API/OEM 与资源预算验证。
