@@ -308,3 +308,13 @@
 - 隔离修复候选仅改这两个门禁，保留未知状态 fail-closed，不需要 schema 迁移；历史 sent 记录在修复后重新允许按预算重试。
 - 生产修复前仍需审查 ACK 队列与 Listener revoke 竞态、预算预留后进程崩溃恢复和 SQLite 并发。阶段0仍未通过。
 - 详细状态矩阵见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.36。
+
+
+### TS-NET-01：已入队 ACK 跨 Listener revoke 动态缺陷（2026-12-06）
+
+- **状态：DYNAMICALLY_CONFIRMED / ISOLATED_TEST_PASSED / PRODUCTION_NOT_FIXED。**
+- 真实 TrackingService ACK Handler 通过真实协议 HMAC、真实 ACK Executor 和 SQLite 测试：有效 Fragment ACK 与 Final Chat ACK 在旧 Listener current 时接收并入队；worker 被阻塞期间撤销旧 Lease；同 Path Generation Listener 和 Peer RouteBinding 重建后，释放 worker，两个 ACK 仍未落账。
+- 已动态确认旧 ingress Context 的 worker-time current 检查会丢弃已经接收的消息级 ACK。尚未证明真实 Outbox 重传次数或用户可见影响。
+- 修复方向：入队时捕获受限的不可变 ingress receipt；只允许已验证的消息级 durable ACK mutation drain；后续 UDP 发送和 Peer route 更新仍要求当前 Lease。必须增加错误 HMAC、错误 Peer/endpoint、discovery window 关闭等负向对照。
+- 隔离测试 SHA `92174aa1c0c125ff44bcd9003aafcfea63fbe953`；CI Run [47595546360](https://github.com/shua00/rebackmyphone3test/actions/runs/47595546360) overall `completed/success`。Artifact SHA256 `ad45307e8b2ac08201c1fd380c968ba1a9b009fd432647b9b8eca2d7691cd9f3`。
+- 生产运行时代码未修改；详细证据见专项计划 §0.37。阶段0仍 `IN_PROGRESS / NOT PASSED`。

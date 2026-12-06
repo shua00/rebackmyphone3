@@ -2047,3 +2047,52 @@ Reconciler 维护两个明确集合：
 - 状态写入/读取静态交叉审计没有发现第三个将 `sent` 当作最终 ACK 的同类读取点；已发现错误集中在两个门禁方法。
 - 这使隔离修复的代码改动范围较小，但不等于无需生产回归。生产修复前仍需审查真实 ACK 入队/Listener revoke 竞态（见 §0.35）、SQLite 事务并发、进程在预算预留后崩溃的恢复行为及最终 ACK 重复提交。
 - 本节是生产基线只读调用图结论；未修改生产运行时代码或生产测试，也未将隔离修复合并。
+
+
+### 0.37 Android 已入队 Fragment ACK / Final Chat ACK 跨 Listener revoke 动态复现（2026-12-06）
+
+#### 一、测试目标与基线
+
+目标：验证一个已在有效 Listener 上接收、通过 v2 HMAC 解码并进入 ACK Executor 的 Fragment ACK / Final Chat ACK，在 worker 执行前 Listener 被撤销、同 Path Generation Listener 重建后，是否仍可作为已接收的消息级证据完成 SQLite durable ACK mutation。
+
+生产代码审计基线：`426d5c89fd7e1f0c3b7599c290978bb8fe16c647`；生产运行时代码 HEAD：`ed388ef825cc6001ee6cc6933ade2be92acf2dfb`。
+
+隔离测试仓库：`shua00/rebackmyphone3test`；分支：`test/ts-net-01-p0-ingress-lease-20261205`。
+- 测试提交 SHA：`92174aa1c0c125ff44bcd9003aafcfea63fbe953`。
+- 测试文件：`app/src/test/java/com/example/devicefinder/TrackingServicePeerChallengeHandlerTest.java`，Blob `0bcc12adb06fc6a599fc2b67d3e9c9127faaf666`。
+- 真实生产 Handler 文件 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`，与生产审计基线一致。
+- 测试方法：`authenticatedAcksQueuedOnCurrentListenerAreDroppedAfterSamePathRebind`。
+
+#### 二、动态注入时序
+
+1. Robolectric 启动真实 `TrackingService`，使用真实 `LanChatStore` SQLite、`LanChatListenerRuntime`、`LanChatPathRegistry`、`LanPathLifecycle`、`LanPathResourceOwner` 和 `LanChatDispatchContext`。
+2. 建立一个当前有效的 Unicast Listener Context，并在 Registry 中登记 Peer 的精确 endpoint + Path + Socket + Listener Generation RouteBinding。
+3. 在 SQLite 创建两个真实 Outbox target：一个初始化为两片 Fragment bitmap `00`；另一个用于最终 `chat.ack`。
+4. 阻塞真实单线程 `lanChatAckExecutor`，通过真实 `handleSecondaryLanRealtimePacket()` 接收两份使用共享密钥正确 HMAC 编码的 ACK。
+5. 检查 ACK Executor 队列中确实已有两个任务，且在 worker 被阻塞时 SQLite bitmap 仍为 `00)、final target 仍未 ACK。
+6. 通过 `LanDispatchGate.withPathWrite()` 撤销旧 Resource Owner 并移除旧 Listener Lease。
+7. 不改变 Path Generation，注册新 Socket / Owner / Lease，捕获新的有效 Context，并在 Registry 重新登记同一 Peer endpoint。
+8. 确认新 Listener Context 当前有效、同 Path Generation、Peer RouteBinding 已恢复后，释放旧 ACK worker并等待 Executor barrier。
+
+#### 三、动态观察结果
+
+- 旧 ACK worker 首先执行 `ingressContext.isCurrent()`；由于原 Listener Lease 已撤销，Context stale，两个处理函数都提前 return。
+- Fragment ACK bitmap 保持 `00`，没有写入 fragment 0 的 ACK 证据。
+- Final Chat ACK target 仍为非 `acked` 状态，未完成 `store.acknowledge()`。
+- 与此同时，新 Listener Context 仍 current，Registry 中同一 Peer 的新 RouteBinding 已存在。
+- 因而本次丢弃并非没有可用新路径，也不是未认证包或无路由来源；是 worker 对原 Listener Context 的当前性要求覆盖了已接收 ACK 的 message-scoped durable mutation。
+
+#### 四、CI 证据
+
+- Run [47595546360](https://github.com/shua00/rebackmyphone3test/actions/runs/47595546360)：`completed / success`，精确 `head_sha=92174aa1c0c125ff44bcd9003aafcfea63fbe953`，分支为隔离测试分支，事件为 push。
+- Python 服务测试、三节点模拟器 Linux/Windows、Rescue2参考模型、Windows Socket Binding 均通过；Android `testDebugUnitTest`、Debug APK、Slim Release APK 构建成功。
+- Artifact `app-diagnostic-and-slim-apks`：817,965 bytes；SHA256 `ad45307e8b2ac08201c1fd380c968ba1a9b009fd432647b9b8eca2d7691cd9f3`。
+- Android Job 日志确认 `testDebugUnitTest` 执行并成功，后续 `assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false` 均成功。
+
+#### 五、结论与边界
+
+- **原 §0.35 静态竞态候选已升级为真实 TrackingService Handler 的动态确认缺陷。** 已认证并进入真实 ACK 队列的 Fragment ACK 与 final Chat ACK，可能因 worker 执行前 Listener revoke 而未能持久化。
+- 已证明 durable ACK mutation 丢失；尚未直接验证 Outbox 后续真实重传次数、端到端投递延迟或用户可见影响。
+- 当前探针只覆盖有效 Peer RouteBinding + 正确 HMAC 的正向场景；未覆盖错误 Peer、错误 endpoint、错误 HMAC、已关闭 discovery window 等负向对照。修复不得将裸 source endpoint 或旧 Context 转换为无条件 ACK 写入权。
+- 候选修复方向：在 Listener 当前且 ACK 入队时固化不可变的 ingress receipt（至少包括经过认证的 Peer、精确 endpoint、path / listener provenance、消息 ID 和 ACK 类型/分片索引，并证明当时存在有效 RouteBinding 或符合受限 discovery-window admission）；worker 可凭该 receipt 完成 message-scoped SQLite ACK mutation。任何后续 UDP 发送、Peer route 更新或新 endpoint 信任必须重新检查当前 Lease，旧 Socket 不得复活。
+- 下一步在隔离分支增加负向对照和修复后正向回归；在其证据充分前不修改生产运行时代码。阶段0仍 `IN_PROGRESS / NOT PASSED`。
