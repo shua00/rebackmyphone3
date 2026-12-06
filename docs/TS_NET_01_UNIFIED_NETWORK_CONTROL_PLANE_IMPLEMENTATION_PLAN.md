@@ -2411,3 +2411,18 @@ ACK worker 的规则：
 - Artifact `app-diagnostic-and-slim-apks`，821,238 bytes（ZIP），GitHub artifact SHA-256 `d6678291295185d9d7ca5dffb4ac49c1c599ba7f21c7cbcdcd3036d3860dea83`；该摘要对应上传的 artifact ZIP，不是单个 APK 文件的 SHA-256。
 - Windows Rescue2 首次尝试失败后仅重跑该 Job；重跑成功。首次任务日志无法从 GitHub 下载（BlobNotFound），因此将其记为未能判明原因的 CI 执行异常，不推断为代码缺陷或确定的 runner 故障。
 - 本次为隔离分支代码/测试验证，不代表生产构建或设备现场验收；生产 `TrackingService.java` 未修改，隔离修复未回灌。第1批其余 Python 跨进程持久化恢复缺口、API/OEM 矩阵和资源预算仍未完成，阶段0不关闭。
+
+
+## 0.40.5 Python HTTP command feedback / Outbox 跨进程恢复补充（2026-12-07）
+
+**测试范围与动态证据**
+- 隔离测试文件 `tests/test_ts_net_01_outbox_process_restart_recovery.py` 增加两个真实子进程测试：`test_server2_chat_feedback_reconciliation_survives_process_restart` 与 `test_server2_terminal_failed_feedback_cannot_ack_outbox_after_restart`。
+- 第一项：进程 A 将 chat_msg `accepted` feedback 持久化后，在匹配 Outbox row 创建前以 `os._exit()` 突然退出；进程 B 重新导入隔离 `server2.py`、恢复 SQLite HTTP command queue，创建对应 Outbox row，再处理相同 feedback；验证 target 变为 `acked`、aggregate 变为 `delivered`、HTTP fallback command 从队列移除。
+- 第二项：进程 A 持久化 terminal `failed` feedback 并收到迟到 `succeeded`，随后突然退出；进程 B 重启后再次收到同一迟到成功反馈，验证 feedback 仍为 `failed`、Outbox target/aggregate 仍为 `pending`、HTTP command 仍保留。
+- 最终测试提交 `553d244bbd5c6577ae4e0f3e2bad5e39d9ee5c54`；Run [47710217105](https://github.com/shua00/rebackmyphone3test/actions/runs/47710217105) 精确 SHA 匹配，整体 `success`，Python 639 tests / 1 skipped；两项新增测试均在日志中明确显示 `... ok`。Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型、Windows Socket Binding 均通过；Android Build 因本次仅 Python 测试变更而按路径规则跳过，不能称为 Android Build 通过或失败。
+- 测试修正记录：初次提交的新增方法曾放在 `unittest.main()` 之后，未被测试发现；修正注册位置后，首次有效运行暴露测试对队列 payload 类型的错误假设（生产队列存储编码字符串），随后改为调用生产 `decode_chat_http_fallback_payload()`，最终 Run 47710217105 通过。中间 Run [47710130785](https://github.com/shua00/rebackmyphone3test/actions/runs/47710130785) 的失败是测试夹具断言错误，不是生产代码失败。
+
+**结论与边界**
+- 已验证 SQLite 已提交的 Outbox/target attempt/ACK ledger、chat.py/server2.py/rescue2.py Inbox claim/history、server2 HTTP command queue，以及 server2 chat feedback 与 Outbox ACK 的跨进程恢复/重对账路径。
+- 该测试证明受控本机临时 SQLite 文件上的进程退出/重启恢复，不证明真实设备断电、文件系统/磁盘故障、网络端到端送达或 exactly-once 副作用。
+- 本轮仅修改隔离测试；生产 `server2.py`、`chat.py`、`rescue2.py` 与 Android 运行时代码未修改。阶段0第1批仍开放，继续进行 Android API/OEM 矩阵与资源预算；尚未达到阶段0退出门槛。
