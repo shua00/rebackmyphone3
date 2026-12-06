@@ -390,3 +390,12 @@
 - rescue2.py：先启动 daemon LogReceiver，再启动 daemon UDP Listener，随后进入菜单；KeyboardInterrupt 调用 sys.exit(0)，没有暴露/关闭 LogReceiver server handle，也没有 Listener/Dispatcher stop。
 - server2.py：先启动 health/UDP/offline-detector/cmd-cleaner 四个 daemon threads，再 bind 主 TCP；bind 失败直接 return。KeyboardInterrupt 只 break accept loop，没有 server.close、executor.shutdown、Dispatcher close 或 worker join。
 - 这些是源码路径静态结论；真实子进程信号、在途请求 drain、SQLite 关闭和资源退出仍未动态验证。详见专项计划 §0.40.1。
+
+
+#### Python command feedback / Outbox reconciliation 风险补充（2026-12-06）
+
+- 生产基线 `server2.py` Blob `72b4709d5a78583af022e0e034a161dc44978d91`；生产 HEAD `571822ce0fe89fa82f0fb1e793e4838c89815db6`。
+- 静态确认：`process_command_feedback()` 已计算从 SQLite 回读为 accepted/succeeded 的 `persisted_chat_acks`，但旧 ACK 循环使用未筛选的 candidate 列表。既有 chat_msg failed 终态拒绝迟到 succeeded 覆盖时，旧路径仍可能 ACK Outbox 并删除 HTTP fallback。风险类别：反馈状态与投递状态不一致。
+- 隔离修复 `e60e6029ea66f2da6e82e1537298224984eb7763` 改为仅消费持久化回读候选；回归 Run [47668543276](https://github.com/shua00/rebackmyphone3test/actions/runs/47668543276) 成功，Python 637 passed / 1 skipped。
+- 隔离跨进程测试覆盖 chat.py/rescue2.py/server2.py 接收 claim 与历史恢复、server2 HTTP 命令队列恢复、Outbox attempt/ACK ledger 恢复。
+- **生产运行时代码未修改；该修复尚未进入生产分支。** 真实 Android↔Python 网络 E2E、设备副作用 exactly-once、断电级持久化和端到端恢复仍未验证。
