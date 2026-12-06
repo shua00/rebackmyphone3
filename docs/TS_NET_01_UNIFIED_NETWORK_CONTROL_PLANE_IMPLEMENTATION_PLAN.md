@@ -2441,3 +2441,22 @@ ACK worker 的规则：
 - 该测试不等于 API 21/22 真机网络栈验证；不证明 OEM Wi-Fi/VPN/蜂窝/AP 广播行为、无互联网 Wi-Fi 实际可达性或真实网络切换回调正确。
 - 生产运行时代码未修改；本次测试只在隔离仓库。生产权威文档记录此验证证据，不将隔离测试代码或 APK 回灌生产。
 - 阶段0第2批仍开放：继续核验 API 23+、无互联网 Wi-Fi、VPN/蜂窝并存、NetworkCallback、STA/AP/热点切换与 OEM 事件投递；第1批未关闭，资源预算批次及最终回归未完成，阶段0不关闭。
+ 
+
+## 0.40.7 API 23+ 与 NetworkCallback 覆盖差距（2026-12-07，静态审计）
+
+**当前实现结构**
+- `TrackingService.registerNetworkCallback()` 成对注册两类观察器：默认网络观察器；以及不附加 `NET_CAPABILITY_INTERNET` 条件的 `TRANSPORT_WIFI` 观察器。后者设计上允许观察无互联网 Wi-Fi，即使默认网络仍为蜂窝。
+- API 24+ 使用 `registerDefaultNetworkCallback`；API 21–23 使用带 `NET_CAPABILITY_INTERNET` 的 NetworkRequest 作为默认网络候选观察器。Wi-Fi 观察器单独请求 `TRANSPORT_WIFI`。
+- 两类观察器均处理 `onAvailable/onLost/onCapabilitiesChanged/onLinkPropertiesChanged`，将刷新任务交给 maintenance executor，并通过 Handler debounce 延迟刷新。注册任一观察器失败时尝试注销另一观察器并将两个字段置空。
+- `LanNetworkPath.isWifiLanNetwork()` 通过 transport 判断 Wi-Fi 且排除 VPN transport；不能仅因 VPN 底层网络为 Wi-Fi 就把 VPN 本身选作 LAN Network。
+
+**测试覆盖现状**
+- 生产现有 `LanNetworkPathTest`、`LanTransferPathSelectorTest` 固定 Robolectric SDK 34；覆盖 VPN transport 排除、地址筛选、热点本地接口候选和路径选择逻辑，但不覆盖 API 23 边界。
+- `TrackingServiceLifecycleTest` 也固定 SDK 34；当前检索到的测试目录没有独立的 TrackingService NetworkCallback 注册/事件序列测试类。
+- 新增隔离 `TrackingServicePreMNetworkCompatibilityTest` 覆盖 API 21/22 门禁；尚无 API 23/24/25 逐版本执行证据，也无 API 23+ 的回调顺序、并发事件、注册部分失败回滚、蜂窝默认路由与无互联网 Wi-Fi 并存事件测试。
+
+**风险/下一步**
+- “Wi-Fi request 不要求 INTERNET”是源码配置事实，不是设备已连接无互联网 AP 时回调必达或数据路径可用的动态证明。
+- API 23+ 的多路径枚举、VPN/蜂窝并存、Wi-Fi 切换与热点 STA/AP 并行仍需 Robolectric/可控 ConnectivityManager 测试和真实设备矩阵分层验证。
+- 下一步优先补 API 23、24、25 的边界测试，以及可控 NetworkCallback 事件序列测试；之后再安排 ZTE Android 11、Note8 Android 15、Redmi 4X API25 现场验证。未获得设备测试结果前，不作 OEM 行为结论。
