@@ -2426,3 +2426,18 @@ ACK worker 的规则：
 - 已验证 SQLite 已提交的 Outbox/target attempt/ACK ledger、chat.py/server2.py/rescue2.py Inbox claim/history、server2 HTTP command queue，以及 server2 chat feedback 与 Outbox ACK 的跨进程恢复/重对账路径。
 - 该测试证明受控本机临时 SQLite 文件上的进程退出/重启恢复，不证明真实设备断电、文件系统/磁盘故障、网络端到端送达或 exactly-once 副作用。
 - 本轮仅修改隔离测试；生产 `server2.py`、`chat.py`、`rescue2.py` 与 Android 运行时代码未修改。阶段0第1批仍开放，继续进行 Android API/OEM 矩阵与资源预算；尚未达到阶段0退出门槛。
+
+
+## 0.40.6 Android API 21/22 LAN 网络路径兼容门禁（2026-12-07）
+
+**隔离测试与 CI 证据**
+- 隔离分支提交 `f3e5d5e8ac08563203ad056e22332253db52b9c5` 新增 `TrackingServicePreMNetworkCompatibilityTest.java`，分别在 Robolectric API 21、API 22 执行旧 API 兼容门禁。
+- 测试覆盖：`bindSocketToWifi(DatagramSocket,int)` 在 API 21/22 返回 null、不调用 Network-bound DatagramSocket 绑定；`currentLanNetworkPath()` 与 `currentLanTransferPathSet(ConnectivityManager)` 在 API 21/22 明确拒绝 API 23+ 网络路径枚举。
+- CI Run [47710592177](https://github.com/shua00/rebackmyphone3test/actions/runs/47710592177) 精确 SHA 匹配，Run success；Android `testDebugUnitTest` 日志明确出现 `api21UsesDefaultRouteFallbackAndRejectsNetworkBoundPaths` 与 `api22UsesDefaultRouteFallbackAndRejectsNetworkBoundPaths` 两条用例，随后 `assembleDebug` 成功，APK 变体标记及上传成功。Python 639 tests / 1 skipped；Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型、Windows Socket Binding 均成功。
+- Artifact `app-diagnostic-and-slim-apks`，820,875 bytes（ZIP），GitHub digest `sha256:b9464376e19b76d6c0ed785150b5c5044c1e28adf00444c8195e7c101fe08c6e`；这是 artifact ZIP 摘要，不是单个 APK 摘要。
+
+**结论与边界**
+- API 21/22 的 Robolectric 分支门禁测试通过：旧 API 不尝试 Network-bound Socket/多路径枚举，按默认路由兼容路径降级。
+- 该测试不等于 API 21/22 真机网络栈验证；不证明 OEM Wi-Fi/VPN/蜂窝/AP 广播行为、无互联网 Wi-Fi 实际可达性或真实网络切换回调正确。
+- 生产运行时代码未修改；本次测试只在隔离仓库。生产权威文档记录此验证证据，不将隔离测试代码或 APK 回灌生产。
+- 阶段0第2批仍开放：继续核验 API 23+、无互联网 Wi-Fi、VPN/蜂窝并存、NetworkCallback、STA/AP/热点切换与 OEM 事件投递；第1批未关闭，资源预算批次及最终回归未完成，阶段0不关闭。
