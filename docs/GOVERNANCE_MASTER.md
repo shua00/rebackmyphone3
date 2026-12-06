@@ -255,3 +255,6 @@
 
 
 - TS-NET-01 Android HTTP command interruption/restart：补充见 [GOV-2026-12-06-008](GOVERNANCE_EVENTS/2026-12.md) 与专项计划 §0.40.3。隔离 Robolectric 验证非 chat executing→uncertain 禁止重放、chat_msg stable-ID fallback 可安全重新进入 Inbox dispatch；Run [47669833785](https://github.com/shua00/rebackmyphone3test/actions/runs/47669833785) Android unit tests/APK build 成功。**开放风险：** command_feedback 的 SharedPreferences commit 失败不会阻止 dispatch，副作用执行中崩溃窗口尚未故障注入验证；阶段0第1批仍开放。
+
+
+- TS-NET-01 Android executing feedback commit failure 故障注入与隔离 fail-closed 修复：见 [GOV-2026-12-06-008](GOVERNANCE_EVENTS/2026-12.md) 和专项计划 §0.40.4。故障注入动态确认旧逻辑可能重复执行非 chat side effect；隔离分支现要求 executing marker 持久化成功后才启动非 chat dispatch。当前回归 SHA `776451d842ed13c1f4b1181ed31e3e314a1a70d4` 的 CI Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 尚未完整结束。**生产运行时代码未修改。**
