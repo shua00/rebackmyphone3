@@ -327,7 +327,7 @@
 - 正向控制：相同 Handler 在新 Listener Context 始终 current 时，正确 HMAC 的 Fragment ACK 和 Final Chat ACK 均成功落账。
 - 认证负向控制：错误 HMAC 不进入 ACK Executor 队列，不改变 final target 状态。
 - 最新测试 SHA `3a503967abbad9f54de9e74aaaa9a027b8e6f579`；Run [47596058937](https://github.com/shua00/rebackmyphone3test/actions/runs/47596058937) 8/8 Jobs completed/success。Artifact SHA256 `d83cb2dcdbffb2025ffd77e7b2b6c5a82f6e9f3a013431b1bc44e5d14b9f85f7`。
-- 尚缺正确 HMAC + 错误 endpoint / 错误 Peer ID 的负向对照；没有验证真实重传次数或双机 LAN 端到端影响。生产运行时代码未修改。
+- 正确 HMAC + 错误 endpoint 的负向对照已通过；尚缺正确 HMAC + 错误 Peer ID 组合及 discovery window 关闭边界。没有验证真实重传次数或双机 LAN 端到端影响。生产运行时代码未修改。
 
 
 #### TS-NET-01 ACK ingress 动态矩阵收敛（2026-12-06）
