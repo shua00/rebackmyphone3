@@ -414,5 +414,6 @@
 
 - 隔离故障注入 Run [47670663032](https://github.com/shua00/rebackmyphone3test/actions/runs/47670663032) 动态确认：SharedPreferences command_feedback commit 被强制失败，进程在副作用完成但 executedIds 保存前中断，新 Service 对同一非 chat 命令再次 dispatch，副作用计数 1→2。
 - 隔离修复 `0c57bf5a79e4e5f498718f559b763dfb3093fb3f`：非 chat 命令在 executing marker commit 失败时 fail-closed，不启动副作用；稳定 message_id chat_msg 作为可幂等重放例外。
-- 回归测试提交 `776451d842ed13c1f4b1181ed31e3e314a1a70d4`；Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 当前仍在运行，Python 637 passed / 1 skipped，部分跨平台 Job 已通过；Windows Rescue2 Job 未完成，Android Build 尚未开始。
-- **生产 TrackingService 未修改；隔离 fail-closed 修复未回灌。** 阶段0第1批继续开放。
+- 回归测试提交 `776451d842ed13c1f4b1181ed31e3e314a1a70d4`；Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 第2次尝试最终 `success`，8/8 Jobs 成功：Python 637 passed / 1 skipped，Linux/Windows 三节点模拟器与 Rescue2 参考模型、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK 和 Slim Release 构建均通过。首次 Windows Rescue2 Job 失败后定向重跑成功；首次失败日志不可取，原因未定。
+- Artifact `app-diagnostic-and-slim-apks` 为 821,238 bytes ZIP，SHA-256 `d6678291295185d9d7ca5dffb4ac49c1c599ba7f21c7cbcdcd3036d3860dea83`（ZIP 摘要，不是单个 APK 摘要）。
+- **生产 TrackingService 未修改；隔离 fail-closed 修复未回灌。** 本次只证明隔离 CI；不证明生产构建、真机行为或 exactly-once。阶段0第1批继续开放。
