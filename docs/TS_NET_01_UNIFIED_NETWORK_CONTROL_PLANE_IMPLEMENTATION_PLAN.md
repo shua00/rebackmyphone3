@@ -2297,3 +2297,36 @@ ACK worker 的规则：
 - handle_client() 对初始 recv 设置 3 秒超时，后续 header/body recv 设置 10 秒超时；finally 会关闭 client_conn。该约束降低单连接永久阻塞概率，但不能证明 handler 中所有业务操作都有总时限。
 - health_server() 使用独立原生 TCP Socket，accept loop 无退出条件，连接处理完会关闭单个 client conn，但没有关闭监听 hs 的停服路径。
 - 当前结论：TCP 单连接有超时和 finally close 的局部保护；主服务 Socket、health Socket、ThreadPoolExecutor 和后台 worker 的整体关闭顺序未建立。尚未动态验证 executor 在有排队/执行请求时的退出时长。
+
+
+#### 0.40.1 三服务入口与停服路径逐点核对（2026-12-06）
+
+本节补充可定位的入口/退出路径；不修改运行时代码。
+
+**chat.py**
+- __main__ 约 893 行先执行 is_server2_running()；独立模式启动 daemon UDP Listener（约 908 行），随后创建 HTTPServer 并 serve_forever（约 912–914 行）。
+- KeyboardInterrupt（约 915–916 行）仅打印退出；未调用 shutdown/server_close，未显式停止 UDP Listener 或模块级 Dispatcher。代理模式虽不启动 UDP Listener，HTTPServer 同样没有显式关闭路径。
+
+**rescue2.py**
+- __main__（约 2373 行）执行诊断初始化和历史恢复，先启动 daemon LogReceiver（约 2408 行），再启动 daemon UDP Listener（约 2410 行），随后进入阻塞菜单 main()。
+- KeyboardInterrupt（约 2414–2416 行）调用 sys.exit(0)；没有显式停止 LogReceiver、UDP Listener 或 Dispatcher。LogReceiver 在 start_log_receiver() 内持有局部 server 变量（约 581–596 行），没有向 main 暴露关闭句柄。
+
+**server2.py**
+- start_server()（约 5578 行）先启动 health、UDP、offline detector、cmd cleaner 四个 daemon 线程（约 5579–5582 行），之后才创建并 bind 主 TCP Socket（约 5584–5589 行）。
+- 主 TCP bind 失败时直接 return；此前启动的四个后台线程没有 stop/join 回收路径。
+- 主 accept loop（约 5634 行）在 KeyboardInterrupt 时仅 break（约 5654–5655 行）；没有显式 server.close()、executor.shutdown()、Dispatcher close 或 worker join。
+- KeyboardInterrupt 只结束主函数控制流；后台线程是 daemon，进程最终退出时由解释器/OS 终止和回收资源，不代表应用层 drain 或持久化完成。
+
+**信号语义**
+- server2.py 注册的 SIGUSR1 用于 faulthandler 线程栈转储，不是 SIGTERM/SIGINT graceful shutdown handler。
+- 三服务当前均无统一 stop event、服务级 stop API 或统一 cleanup coordinator。
+- 以上为源码路径审计；真实 SIGTERM/SIGINT 子进程退出时序、已接纳请求是否完成、数据库关闭/恢复和端口释放仍须 subprocess 动态验证。
+
+**下一轮 subprocess harness 约束**
+1. 运行隔离测试仓库中的实际服务源码副本；监听端口、数据库、日志目录和上传目录必须位于测试专用临时环境。
+2. 对 chat/rescue2/server2 分别覆盖 SIGINT 与 SIGTERM；记录进程退出码、退出耗时、线程/Socket/HTTP server/Executor 可观测状态及日志。
+3. 对 server2 覆盖主 TCP bind 失败、有活动 TCP handler 和排队请求时停止、UDP listener 活动时停止。
+4. 对 rescue2 覆盖菜单输入中断与 LogReceiver/UDP Listener 同时运行时停止；对 chat 覆盖独立模式和代理模式。
+5. 将 OS 进程退出后端口可重新绑定，与应用执行 graceful cleanup 分开断言；前者不能作为后者证据。
+6. 固定端口/硬编码目录若阻碍安全隔离，先构造临时副本的受控配置注入层并记录差异；不得连接真实 LAN 设备、触发真实命令或触碰生产数据库。
+7. 通过代表成功复现/确认现状，不代表产品行为合格；不得为让测试通过而先改生产代码。

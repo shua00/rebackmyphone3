@@ -247,3 +247,5 @@
 - TS-NET-01集中修复采用五批次 A生命周期/资源所有权、B Ingress/身份可信度、C消息持久化/投递状态、D Listener/Readiness、E跨端集成/资源治理；阶段0审计只完整建档一次，修复阶段按差异和定点证据推进。详见专项计划 §0.39、事件 GOV-2026-12-06-006。当前阶段0继续进行，生产运行时代码只读。
 
 - TS-NET-01 Python 停服与 Dispatcher 审计：专项计划 §0.40，治理事件 GOV-2026-12-06-007。已动态确认 Dispatcher close-vs-submit 与 close timeout 边界；三服务真实信号退出和 systemd unit 仍待验证。
+
+- TS-NET-01 Python 三服务入口/退出路径增量审计：专项计划 §0.40.1。chat/rescue2/server2 的 KeyboardInterrupt 路径均缺少完整显式 cleanup；server2 后台线程先于主 TCP bind 启动。下一步为隔离 subprocess SIGINT/SIGTERM harness；生产运行时代码仍只读。

@@ -382,3 +382,11 @@
 
 
 - server2 TCP server 补充：BoundedSemaphore(50)+ThreadPoolExecutor(15)限制已接纳连接数；handle_client 初始读取超时3秒、后续头/体读取超时10秒且 finally 关闭 client socket。但主 listener/health socket 无显式 close，accept loop break 后无 executor.shutdown；启动后台线程后主 TCP bind 失败也无回收。整体停服 drain 未动态验证。
+
+
+#### Python 三服务入口/退出路径补充（2026-12-06）
+
+- chat.py：独立模式先启动 daemon UDP Listener，再启动 HTTPServer.serve_forever；KeyboardInterrupt 仅打印退出，没有 HTTPServer.shutdown/server_close、Listener stop 或 Dispatcher close。
+- rescue2.py：先启动 daemon LogReceiver，再启动 daemon UDP Listener，随后进入菜单；KeyboardInterrupt 调用 sys.exit(0)，没有暴露/关闭 LogReceiver server handle，也没有 Listener/Dispatcher stop。
+- server2.py：先启动 health/UDP/offline-detector/cmd-cleaner 四个 daemon threads，再 bind 主 TCP；bind 失败直接 return。KeyboardInterrupt 只 break accept loop，没有 server.close、executor.shutdown、Dispatcher close 或 worker join。
+- 这些是源码路径静态结论；真实子进程信号、在途请求 drain、SQLite 关闭和资源退出仍未动态验证。详见专项计划 §0.40.1。
