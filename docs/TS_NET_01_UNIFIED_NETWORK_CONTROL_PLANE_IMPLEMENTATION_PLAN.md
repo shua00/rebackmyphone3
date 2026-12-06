@@ -2396,7 +2396,7 @@ ACK worker 的规则：
 - 隔离提交 `0c57bf5a79e4e5f498718f559b763dfb3093fb3f`：`recordCommandFeedback()` 返回持久化成功状态；非 chat 命令只有在 `executing` marker commit 成功后才允许 dispatch。失败时撤销本地 in-flight admission、记录日志并保留服务端队列等待后续重试。
 - 稳定 message_id 的 `chat_msg` 是唯一允许在 executing feedback commit 失败时继续 dispatch 的例外，因为其 Inbox claim 具备稳定身份与幂等存储语义。
 - 回归测试提交 `776451d842ed13c1f4b1181ed31e3e314a1a70d4`：断言 executing marker commit 失败时非 chat side effect 不启动；存储恢复后重试只执行一次。
-- 当前 CI Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 对应精确 SHA `776451d842ed13c1f4b1181ed31e3e314a1a70d4`：Python 637 passed / 1 skipped；Linux/Windows 三节点模拟器、Linux Rescue2 参考模型、Windows Socket Binding 已通过；Windows Rescue2 参考模型仍在运行，Android Build 尚未开始，故**完整 CI 尚未通过/收口**。
+- CI Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 对应精确 SHA `776451d842ed13c1f4b1181ed31e3e314a1a70d4`：首次尝试的 Windows Rescue2 Job 状态异常（步骤仍显示 in_progress、日志下载返回 BlobNotFound，Run 最终 failure）；对该失败 Job 定向重跑后，第2次尝试 Run 以 `success` 结束，全部 8 个 Job 成功。Python 637 passed / 1 skipped；Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型、Windows Socket Binding 均通过；Android `testDebugUnitTest`、`assembleDebug`、Slim Release 构建、APK 标记及上传全部成功。
 - 前一提交 `0c57bf5...` 的 Android 测试失败是回归测试仍断言旧的重复副作用行为，与 fail-closed 修复相反；已在后续提交 `776451d...` 更新测试预期。不得把该失败描述成新修复本身失败。
 
 **边界与裁定**
@@ -2404,3 +2404,10 @@ ACK worker 的规则：
 - 若 SharedPreferences 无法提交 executing marker，非 chat 命令现在应拒绝开始并等待重试；这牺牲即时执行，换取不在无持久化恢复标记时启动不可安全重放的副作用。
 - Chat 例外仍需真实 Inbox durability、双通道到达和 Android↔Python 网络 E2E 证明；本次命令恢复测试中的 Inbox override seam 仅计数 dispatch。
 - 第1批仍开放，待当前精确 SHA CI 完整通过，并继续完成 Android API/OEM 与资源预算验证。
+
+
+**CI 收口补记（2026-12-07）**
+- Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 第2次尝试成功，精确 SHA `776451d842ed13c1f4b1181ed31e3e314a1a70d4`，8/8 Jobs success；Android unit tests、Debug APK、Slim Release APK 构建与上传均成功。
+- Artifact `app-diagnostic-and-slim-apks`，821,238 bytes（ZIP），GitHub artifact SHA-256 `d6678291295185d9d7ca5dffb4ac49c1c599ba7f21c7cbcdcd3036d3860dea83`；该摘要对应上传的 artifact ZIP，不是单个 APK 文件的 SHA-256。
+- Windows Rescue2 首次尝试失败后仅重跑该 Job；重跑成功。首次任务日志无法从 GitHub 下载（BlobNotFound），因此将其记为未能判明原因的 CI 执行异常，不推断为代码缺陷或确定的 runner 故障。
+- 本次为隔离分支代码/测试验证，不代表生产构建或设备现场验收；生产 `TrackingService.java` 未修改，隔离修复未回灌。第1批其余 Python 跨进程持久化恢复缺口、API/OEM 矩阵和资源预算仍未完成，阶段0不关闭。
