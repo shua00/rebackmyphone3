@@ -2096,3 +2096,20 @@ Reconciler 维护两个明确集合：
 - 当前探针只覆盖有效 Peer RouteBinding + 正确 HMAC 的正向场景；未覆盖错误 Peer、错误 endpoint、错误 HMAC、已关闭 discovery window 等负向对照。修复不得将裸 source endpoint 或旧 Context 转换为无条件 ACK 写入权。
 - 候选修复方向：在 Listener 当前且 ACK 入队时固化不可变的 ingress receipt（至少包括经过认证的 Peer、精确 endpoint、path / listener provenance、消息 ID 和 ACK 类型/分片索引，并证明当时存在有效 RouteBinding 或符合受限 discovery-window admission）；worker 可凭该 receipt 完成 message-scoped SQLite ACK mutation。任何后续 UDP 发送、Peer route 更新或新 endpoint 信任必须重新检查当前 Lease，旧 Socket 不得复活。
 - 下一步在隔离分支增加负向对照和修复后正向回归；在其证据充分前不修改生产运行时代码。阶段0仍 `IN_PROGRESS / NOT PASSED`。
+
+
+#### 0.37.1 ACK revoke 探针正向控制与认证负向控制（2026-12-06）
+
+为排除“ACK Handler 本身不能正常写账”或“测试只覆盖了无效输入”的解释，在原动态探针基础上增加同一真实 Handler 的控制组：
+
+- 正向控制：使用同一个新 Listener Context、同一个 Peer endpoint 和正确 HMAC，发送新的 Fragment ACK 与 Final Chat ACK；不撤销 Listener，等待真实 ACK Executor barrier。结果 Fragment bitmap 从 `00` 变为 `10`，final target 变为 ACKed。
+- 认证负向控制：对一个存在的 Outbox target 构造字段合法但使用错误共享密钥编码的 `chat.ack`。真实入口拒绝 HMAC；ACK Executor 队列长度不增加，SQLite target 保持未 ACK。
+- 因而动态矩阵现有：
+  1. 有效 HMAC + 有效 Peer RouteBinding + 旧 Listener revoke/rebind：已入队 ACK 丢失（缺陷复现）。
+  2. 有效 HMAC + 新 Listener 始终 current：Fragment / Final ACK 均正常落账（正向控制）。
+  3. 错误 HMAC：不进入 ACK durable worker，不写 final ACK（认证负向控制）。
+- 本轮仍未增加“正确 HMAC 但错误 endpoint / 错误 Peer ID”的负向控制；后续 ingress receipt 设计必须补齐，防止仅凭 HMAC 或裸 endpoint 扩大 ACK 授权。
+- 加强测试提交：`3a503967abbad9f54de9e74aaaa9a027b8e6f579`，仅修改 `TrackingServicePeerChallengeHandlerTest.java`。
+- 最终 CI Run [47596058937](https://github.com/shua00/rebackmyphone3test/actions/runs/47596058937)：精确对应最终 SHA，`completed/success`；8 个 Jobs 全部 completed/success，包含 Python、Linux/Windows 模拟器、Rescue2 参考模型、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK 和 Slim Release APK。
+- Artifact `app-diagnostic-and-slim-apks`：817,659 bytes；SHA256 `d83cb2dcdbffb2025ffd77e7b2b6c5a82f6e9f3a013431b1bc44e5d14b9f85f7`。
+- 此加强探针仍只验证 ACK durable mutation；没有验证实际 Outbox 重传次数、用户可见延迟或真实双机 LAN ACK 闭环。生产运行时代码仍未修改。

@@ -318,3 +318,13 @@
 - 修复方向：入队时捕获受限的不可变 ingress receipt；只允许已验证的消息级 durable ACK mutation drain；后续 UDP 发送和 Peer route 更新仍要求当前 Lease。必须增加错误 HMAC、错误 Peer/endpoint、discovery window 关闭等负向对照。
 - 隔离测试 SHA `92174aa1c0c125ff44bcd9003aafcfea63fbe953`；CI Run [47595546360](https://github.com/shua00/rebackmyphone3test/actions/runs/47595546360) overall `completed/success`。Artifact SHA256 `ad45307e8b2ac08201c1fd380c968ba1a9b009fd432647b9b8eca2d7691cd9f3`。
 - 生产运行时代码未修改；详细证据见专项计划 §0.37。阶段0仍 `IN_PROGRESS / NOT PASSED`。
+
+
+#### TS-NET-01 ACK ingress 动态证据补充（2026-12-06）
+
+- **动态确认缺陷并完成两类控制对照。**
+- 复现组：有效 Fragment ACK / Final Chat ACK 在旧 Listener current 时入队；旧 Listener revoke、同 Path Generation 重建新 Listener 和 RouteBinding；释放 worker 后两种 ACK 均未落账。
+- 正向控制：相同 Handler 在新 Listener Context 始终 current 时，正确 HMAC 的 Fragment ACK 和 Final Chat ACK 均成功落账。
+- 认证负向控制：错误 HMAC 不进入 ACK Executor 队列，不改变 final target 状态。
+- 最新测试 SHA `3a503967abbad9f54de9e74aaaa9a027b8e6f579`；Run [47596058937](https://github.com/shua00/rebackmyphone3test/actions/runs/47596058937) 8/8 Jobs completed/success。Artifact SHA256 `d83cb2dcdbffb2025ffd77e7b2b6c5a82f6e9f3a013431b1bc44e5d14b9f85f7`。
+- 尚缺正确 HMAC + 错误 endpoint / 错误 Peer ID 的负向对照；没有验证真实重传次数或双机 LAN 端到端影响。生产运行时代码未修改。
