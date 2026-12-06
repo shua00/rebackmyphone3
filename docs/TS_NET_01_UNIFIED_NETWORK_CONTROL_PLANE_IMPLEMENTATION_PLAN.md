@@ -2359,3 +2359,26 @@ ACK worker 的规则：
 **当前裁定**
 - 生产代码仍未修改；隔离修复不得直接合并或回灌。
 - Python 三服务存储/队列的基础重启恢复证据已明显补齐；第1批仍需把 Android 命令消费的进程中断窗口与资源治理边界收口后，才能关闭。
+
+
+#### 0.40.3 Android HTTP command interruption / restart recovery（2026-12-06）
+
+**隔离动态验证**
+- 测试文件：`app/src/test/java/com/example/devicefinder/TrackingServiceCommandRecoveryTest.java`。
+- 隔离提交：`0657eef0a98c512dc7288d6d612bcb1b984f0ea0`；第二轮重启持久性增强提交：`8a6c65218612aa59fbe8f523969bac183e36f13d`。
+- CI Run [47669833785](https://github.com/shua00/rebackmyphone3test/actions/runs/47669833785) success：Python 637 passed / 1 skipped；Linux/Windows 三节点模拟器、Rescue2 参考模型、Windows Socket Binding 通过；Android `testDebugUnitTest` + `assembleDebug` 成功。
+- Robolectric 使用两个以上 TrackingService 实例共享 SharedPreferences，模拟服务进程重建后的状态恢复。
+
+**已验证行为**
+- 非 chat 命令：持久化状态为 `executing` 时重建服务，`parseResponse()` 将其转为 `uncertain`，不再次执行 `set_cloud_log` 副作用，并持久化 executed command ID；再重建一次仍不重放。
+- chat_msg：持久化状态为 `executing` 时重建服务，稳定 message ID 的 HTTP fallback 会重新进入 Inbox dispatch seam；处理入口返回接受后写入 `accepted`。再次重建服务后，已持久化的 accepted 状态阻止再次进入 Inbox dispatch seam。
+- chat_msg 测试通过 package-private Inbox override seam 计数 dispatch 次数；本测试本身不把 seam 计数当作真实 SQLite Inbox 插入证据。真实 Inbox 存储/去重由独立 LanChatStore 测试覆盖。
+
+**仍未验证 / 风险**
+- `recordCommandFeedback()` 使用 SharedPreferences `commit()`，当返回 false 时仅记录日志，没有阻止后续命令 dispatch。若 `executing` 状态写入失败，随后设备在副作用执行期间崩溃，而 `accepted` 状态和末尾 executedIds 尚未持久化，重启后可能无法识别该命令已进入执行阶段。当前是源码可证的故障窗口，尚未通过故障注入动态确认。
+- 未动态杀进程于每一个指令副作用内部位置；未证明任意非 chat 副作用 exactly-once。非 chat 的 `uncertain` 是避免重复执行的安全选择，但意味着最终业务结果可能无法自动判定/补偿。
+- 真实 Android↔Python HTTP/UDP 端到端交互、OEM 杀进程行为、设备存储故障和断电恢复仍未覆盖。
+
+**阶段裁定**
+- Python 三服务持久化恢复与 Android 命令状态重建已有隔离动态证据，但执行中反馈写入失败窗口仍开放；第1批暂不关闭。
+- 生产运行时代码未修改；隔离测试/修复不自动回灌生产。
