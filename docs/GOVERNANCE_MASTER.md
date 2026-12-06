@@ -261,3 +261,6 @@
 
 
 - TS-NET-01 Python HTTP command feedback / Outbox 跨进程重启恢复补充：事件 [GOV-2026-12-07-001](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.5。隔离测试覆盖 accepted feedback 先于 Outbox row 落盘后重启重对账，以及 terminal failed 跨重启阻止迟到 succeeded 错误 ACK；Run [47710217105](https://github.com/shua00/rebackmyphone3test/actions/runs/47710217105) success，Python 639 tests / 1 skipped。**仅隔离测试，生产运行时代码未修改；阶段0第1批仍开放。**
+
+
+- TS-NET-01 Android API 21/22 LAN 路径兼容门禁：事件 [GOV-2026-12-07-002](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.6。隔离提交 `f3e5d5e8ac08563203ad056e22332253db52b9c5` 的 Robolectric API 21/22 两条用例在 Run [47710592177](https://github.com/shua00/rebackmyphone3test/actions/runs/47710592177) 中实际执行并通过，Android unit tests/Debug APK 构建及 artifact 上传成功。**仅验证旧 API 分支门禁，不等于真机网络栈/OEM验证；生产运行时代码未修改。** 阶段0第2批仍开放，阶段0不关闭。
