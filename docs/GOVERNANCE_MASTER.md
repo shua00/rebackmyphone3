@@ -252,3 +252,6 @@
 
 
 - TS-NET-01 Python command feedback / Outbox reconciliation 风险及隔离回归：事件 [GOV-2026-12-06-008](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.2。生产 `server2.py` 存在候选反馈未按持久化回读状态筛选的静态风险；隔离分支已修正并通过 Run [47668543276](https://github.com/shua00/rebackmyphone3test/actions/runs/47668543276)。**生产运行时代码未修改，隔离修复尚未回灌。** Python 三服务存储恢复有增量证据，Android 命令中断窗口、资源预算和跨端 E2E 仍待完成。
+
+
+- TS-NET-01 Android HTTP command interruption/restart：补充见 [GOV-2026-12-06-008](GOVERNANCE_EVENTS/2026-12.md) 与专项计划 §0.40.3。隔离 Robolectric 验证非 chat executing→uncertain 禁止重放、chat_msg stable-ID fallback 可安全重新进入 Inbox dispatch；Run [47669833785](https://github.com/shua00/rebackmyphone3test/actions/runs/47669833785) Android unit tests/APK build 成功。**开放风险：** command_feedback 的 SharedPreferences commit 失败不会阻止 dispatch，副作用执行中崩溃窗口尚未故障注入验证；阶段0第1批仍开放。
