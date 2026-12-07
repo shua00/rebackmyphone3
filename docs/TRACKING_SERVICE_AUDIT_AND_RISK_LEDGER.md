@@ -500,3 +500,15 @@
 - **CI：** Run [47746988524](https://github.com/shua00/rebackmyphone3test/actions/runs/47746988524)，最终 SHA 精确匹配，8/8 jobs success；Android testDebugUnitTest、Debug APK、Slim Release APK成功，artifact 823,789 bytes。CI日志仅按 unit-test 任务级通过记录。
 - **生命周期边界：** 若五次重试均失败且进程持续存活、没有新 Service 创建，不再定时重试，owner 保留句柄直到后续 Service 尝试或进程退出。此策略不保证永久性 framework/OEM 故障可恢复。
 - **风险状态：** 隔离应用层接管与有限重试通过 CI；生产运行时代码未修改、未回灌。真实 Android framework/OEM unregister 异常及真机资源影响未验证，不能关闭生产风险或阶段0第2批。
+
+
+#### Wi-Fi / VPN transport admission 与默认网络诊断分类（2026-12-07）
+
+- **静态路径证据：** currentLanTransferPathSet() 枚举全部 Android Networks，使用 LanNetworkPath.isWifiLanNetwork() 筛选 Wi-Fi LAN。predicate 不检查 NET_CAPABILITY_INTERNET，所以无互联网 Wi-Fi 不会仅因缺少 INTERNET capability 被拒绝；VPN transport 被明确排除，即使同一 capabilities 同时包含 Wi-Fi transport 也不准入。Cellular-only/VPN-only/Ethernet-only 不准入 Wi-Fi LAN PathSet。
+- **静态诊断风险：** buildNetworkSnapshot() 原先先判断 WIFI 再判断 CELLULAR/ETHERNET，没有 VPN 优先分支。若 active capabilities 同时含 VPN 与 Wi-Fi transport，快照可能标记 WIFI。这只是诊断 transport label 的歧义，不可推导为 LAN Path Selector 将 VPN 纳入。
+- **隔离修正：** SHA 79fd82faa8c57129867be95b3ba2290a0925b664 抽取 classifyNetworkTransport() 并令 VPN 优先；最终测试提交 SHA 88ba2d58506ba0c782d12c7d6538b01116eb8b88。该修正只影响默认网络快照诊断标签，不改网络选择、Socket 绑定或 Peer 路由。
+- **测试：** LanNetworkPathTransportMatrixTest.java 在 Robolectric SDK 23/24/25 覆盖 Wi-Fi（含无 INTERNET 策略输入）、cellular、VPN、VPN+Wi-Fi、Ethernet、未知组合；验证 VPN+Wi-Fi 的默认网络标签优先为 VPN。测试直接调用布尔 transport helper，不模拟 Android 系统真实 capabilities 生成或回调投递。
+- **CI：** Run [47751716220](https://github.com/shua00/rebackmyphone3test/actions/runs/47751716220)，最终 SHA 精确匹配，8/8 jobs success；Android unit-test、Debug APK、Slim Release APK成功，artifact ZIP 824,064 bytes。按 unit-test 任务级证据记录，日志未逐项点名测试方法。
+- **中间失败：** Runs 47750553542、47750942073 的新测试夹具分别误用 NetworkCapabilities.addTransportType() 和不存在的 NetworkCapabilities.Builder，编译失败；已改为对应用层布尔 predicate/helper 的测试，最终 CI 通过。
+- **未验证：** Android 实际 VPN/underlay capabilities 组合、VPN 分流与真实 UDP 路由、无互联网 Wi-Fi 真机可达、STA/AP 热点事件投递、OEM AP 接口枚举和切换收敛均未验证。Hotspot receiver 目前只有源码级 event-only 证据。
+- **风险状态：** 隔离分支诊断分类修正通过 CI；生产运行时代码未修改、未回灌。不得将 Robolectric 结果描述为真实 Android 网络矩阵通过；阶段0第2批继续开放。
