@@ -607,3 +607,13 @@
 - **Recipient WINDOW：** `verifiedChatPeers` 可参与 `initializeLanChatRecipientSnapshot()` 的 message-level recipient candidate；`isDiscoveryPending()` 和事务内 `setTargets()` 双重校验固定 `delivery_deadline_ms`，过期/冻结后不会新增 target。兼容 cache 更新不延长窗口、不重写已冻结 target；endpoint 本身不构成 ACK 或 payload send 授权。
 - **CI：** 最终隔离 SHA `5c3b13d6f74644dcfc789ded82f6ddfc5653c328` 的 Run [47769354472](https://github.com/shua00/rebackmyphone3test/actions/runs/47769354472) 精确匹配，8/8 Jobs success；Android unit-test、Debug/Slim Release APK及artifact上传成功；Python 639 tests / 1 skipped。
 - **边界：** 静态审计 + 隔离状态测试，不是 marker SQLite transaction 内部并发注入；生产运行时代码未修改。阶段0继续开放。
+
+
+#### Python Dispatcher close/submit/drain 与服务退出风险（2026-12-07）
+
+- **Dispatcher race：** `submit()` 的 closed check/start-workers/queue-put 非原子；可复现 close 使 Worker 全部退出后 submit 仍返回 True、队列留下 stranded item。 `close(timeout)` 只限时 join，不保证 Worker 已停止或队列 drain 完成；handler 可能在 close 返回后继续运行。
+- **服务调用：** chat.py/rescue2.py/server2.py 均创建模块级 Dispatcher，但 Listener finally 没有关闭 Dispatcher，服务代码没有任何 `_V2_PACKET_DISPATCHER.close()` 调用。
+- **退出路径：** chat.py KeyboardInterrupt 只打印；rescue2.py KeyboardInterrupt 后 sys.exit；server2.py KeyboardInterrupt 只 break HTTP accept loop。三个服务均无 SIGTERM handler/atexit 统一关闭；daemon Listener/worker 线程没有 stop event/join；server2 的 ThreadPoolExecutor/HTTP TCP socket 没有显式 shutdown/close。
+- **测试：** `tests/test_lan_p2p_core.py` 新增 submit-close stranded queue 与 close timeout worker alive 两个确定性复现。最终 SHA `4ca0ceff37334ffb4fca49ca3cde6db88b2400de` 的 Run [47770271060](https://github.com/shua00/rebackmyphone3test/actions/runs/47770271060) 7/7 执行 Jobs success；Python 641 tests / 1 skipped，两项新增测试通过；Android build 按路径过滤 skipped。
+- **systemd 现场边界：** 先前 devicefinder.service 快照为 SIGTERM、10s stop timeout、SendSIGKILL、Restart=always/3s，且对应运行旧版 v2.5.13-r1；不等于生产仓库当前 v2.5.13-r4 的部署证明。
+- **下一步：** 只在隔离分支设计/验证有序 shutdown 状态机和 SIGTERM/KeyboardInterrupt/systemd stop budget；生产运行时代码保持只读，阶段0不退出。
