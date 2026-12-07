@@ -617,3 +617,12 @@
 - **测试：** `tests/test_lan_p2p_core.py` 新增 submit-close stranded queue 与 close timeout worker alive 两个确定性复现。最终 SHA `4ca0ceff37334ffb4fca49ca3cde6db88b2400de` 的 Run [47770271060](https://github.com/shua00/rebackmyphone3test/actions/runs/47770271060) 7/7 执行 Jobs success；Python 641 tests / 1 skipped，两项新增测试通过；Android build 按路径过滤 skipped。
 - **systemd 现场边界：** 先前 devicefinder.service 快照为 SIGTERM、10s stop timeout、SendSIGKILL、Restart=always/3s，且对应运行旧版 v2.5.13-r1；不等于生产仓库当前 v2.5.13-r4 的部署证明。
 - **下一步：** 只在隔离分支设计/验证有序 shutdown 状态机和 SIGTERM/KeyboardInterrupt/systemd stop budget；生产运行时代码保持只读，阶段0不退出。
+
+
+#### Python process shutdown 状态机提案（design-only，待批准）
+
+- Dispatcher 为进程级 owner，Listener socket/receive loop 为 generation 级 owner；Listener rebind 不关闭全局 Dispatcher，process shutdown 才关闭 admission。
+- 状态建议：RUNNING → QUIESCING（停止新 ingress）→ ADMISSION_CLOSED（原子拒绝 submit）→ DRAINING（有界等待 accepted/in-flight）→ SEND_REVOKED（deadline 后禁止旧 Socket send）→ RESOURCES_CLOSED（UDP/HTTP/executor/background workers/DB）→ STOPPED（结构化报告）。
+- submit closed check、worker start、queue put 必须线性化；drain 必须返回 accepted/completed/cancelled/in-flight/queue depth/workers alive/timed out，不能以 void join 假装已排空。
+- SIGTERM 与 KeyboardInterrupt 进入同一 coordinator；signal handler 只唤醒主循环。现有 systemd stop timeout 10s，内部 deadline 候选 7.5s，须隔离压测后批准。
+- 下一阶段只先做隔离测试和设计评审，不改生产 runtime/协议/依赖；阶段0未退出。
