@@ -2537,3 +2537,27 @@ ACK worker 的规则：
 - API 23/24/25 注册失败回滚的应用层控制流已覆盖；SDK 25 注销失败时的 callback 引用丢失/注册残留风险已动态暴露。
 - 下一步应在隔离分支设计最小修复与反向回归：注销失败时保留待清理 callback 引用/状态，避免字段清空造成不可恢复的资源孤儿；还需定义后续重试和服务销毁时的处理。未完成修复前不把该风险标为关闭。
 - 真实 Android framework/OEM 注册与注销失败行为、真机资源残留仍未验证。阶段0第2批继续开放，阶段0整体不关闭。
+
+
+## 0.40.12 NetworkCallback 注销失败句柄保留与重试修复（2026-12-07）
+
+**隔离分支最小修复**
+- 隔离运行时代码提交 `aa4f42f41a4b188db060b4a548a293acb6a75958`，仅修改隔离仓库 `TrackingService.java`，生产仓库运行时代码未修改。
+- 新增 `networkCallbacksRegistered` 成对注册状态，只有默认网络 observer 与 Wi-Fi observer 均注册成功后才置为 true；不再仅凭两个字段非空就认定注册对完整。
+- 新增安全注销与成对清理 helper：注销成功或框架明确返回 `IllegalArgumentException`（callback 已不在注册集合）才清空对应字段；其他异常视为注销结果不确定，保留 callback 句柄。
+- 再次注册前先清理所有遗留句柄；任何一个句柄清理失败就阻止新一轮注册，避免重复 observer。注册失败回滚也复用同一 helper，不再无条件清空字段。
+- `onDestroy()` 复用相同清理逻辑。若注销持续失败，会保留句柄并输出明确日志；但 Service 销毁后没有 Service-owned 的后续重试点，因此不能保证系统侧注册最终被清除。这是本批明确保留的生命周期边界，不宣称完全解决。
+
+**反向回归与 CI**
+- 扩展 `TrackingServiceNetworkCallbackRegistrationRollbackTest.java`：SDK25 覆盖注销失败时保留两个不确定句柄、清理失败阻止重复注册、首次注销失败后下一次注册前清理成功并重新建立且仅保留一对 observer，以及 Service destroy 时持续注销失败的残留边界。
+- 更新 `TrackingServiceNetworkCallbackLifecycleTest.java`：API23/24/25 正常销毁且注销成功后，断言两个 callback 字段清空、成对注册状态复位。
+- 更新 Python 静态源码断言，使其检查新的注册状态与安全清理 helper，而不是旧的字段非空短路语句。
+- 中间 Run [47736417589](https://github.com/shua00/rebackmyphone3test/actions/runs/47736417589) 与 [47736462804](https://github.com/shua00/rebackmyphone3test/actions/runs/47736462804) 暴露旧 Python 源码断言未随实现更新；Run [47736870890](https://github.com/shua00/rebackmyphone3test/actions/runs/47736870890) 修复该断言后 Python 任务通过，但 Android build 因该次提交未包含 app 路径变更而按路径策略跳过；Run [47737273301](https://github.com/shua00/rebackmyphone3test/actions/runs/47737273301) 执行 Android unit test 后暴露 4 项测试预期不匹配，随后修正测试。
+- 最终隔离提交 `e4f0328db40c53975e8f466f91f13325da18fb38` 的 Run [47737670315](https://github.com/shua00/rebackmyphone3test/actions/runs/47737670315) head SHA 精确匹配，8 个 job 全部 success；Python、Linux/Windows 模拟器、Linux/Windows Rescue2 参考模型、Windows Socket Binding、Android 变更检测及 Android build 全部成功。Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功，artifact `app-diagnostic-and-slim-apks` 上传成功，ZIP 821,975 bytes。
+- CI 日志确认 Android unit-test 任务级通过，未逐项打印本批新增用例名称；因此只记任务级通过，不声称逐项日志点名。
+
+**结论与未覆盖边界**
+- 隔离实现已消除“注销异常后无条件丢弃 callback 句柄”的应用层控制流；下一次注册可先重试清理，清理失败时 fail-closed 阻止重复注册。
+- Robolectric 故障注入证明应用层句柄保留/重试/阻止重复注册控制流，不证明真实 Android framework/OEM 的注销异常一定具有相同行为。
+- 若 Service destroy 时注销持续失败，当前没有 Service 生命周期之外的重试管理器；系统侧残留是否持续及资源影响未知，仍需单独设计进程级清理 owner 或由真机证据决定是否需要更强机制。
+- 生产运行时代码未修改；隔离修复不回灌生产。阶段0第2批继续开放，阶段0整体不关闭。
