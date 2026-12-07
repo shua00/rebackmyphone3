@@ -2460,3 +2460,18 @@ ACK worker 的规则：
 - “Wi-Fi request 不要求 INTERNET”是源码配置事实，不是设备已连接无互联网 AP 时回调必达或数据路径可用的动态证明。
 - API 23+ 的多路径枚举、VPN/蜂窝并存、Wi-Fi 切换与热点 STA/AP 并行仍需 Robolectric/可控 ConnectivityManager 测试和真实设备矩阵分层验证。
 - 下一步优先补 API 23、24、25 的边界测试，以及可控 NetworkCallback 事件序列测试；之后再安排 ZTE Android 11、Note8 Android 15、Redmi 4X API25 现场验证。未获得设备测试结果前，不作 OEM 行为结论。
+
+
+## 0.40.8 API 23/24/25 边界门禁测试（2026-12-07）
+
+**隔离测试与 CI 证据**
+- 隔离测试提交 `491201b8ce8d0e7365548a1a6cc99ef7bf06bb49` 新增 `TrackingServiceApi23PlusNetworkCompatibilityTest.java`，分别以 Robolectric SDK 23、24、25 执行 API 边界测试，检查 `currentLanNetworkPath()` 与 `currentLanTransferPathSet(ConnectivityManager)` 在 API 23+ 不再走 API 23 以下拒绝门禁，并在无可用网络时 fail-closed。
+- 首次 Run [47714111337](https://github.com/shua00/rebackmyphone3test/actions/runs/47714111337) 失败，唯一 Gradle 测试失败是既有 `TrackingServicePeerChallengeHandlerTest.realOutboxSenderSendsAfterAttemptReservationAndRejectsNewPathGeneration`：测试在 UDP 发送后立即读取异步写入的 `last_sent_endpoint`，时序假设不成立。隔离测试修订提交 `ba2f36e99a7648d5e8a11649f4843586cd14ad80` 增加有上限轮询等待；未修改生产运行时代码。
+- 修订后 Run [47715936027](https://github.com/shua00/rebackmyphone3test/actions/runs/47715936027) 精确 SHA 匹配，整体 success；Android `testDebugUnitTest`、`assembleDebug` 成功，API 23/24/25 测试类编译进入测试任务。Gradle 任务整体通过，但本次日志未逐项打印这三个无标准输出用例名称，故不记录为日志逐项点名证据。7 个前置 Python、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型及 Windows Socket Binding job 全部成功。
+- Artifact `app-diagnostic-and-slim-apks`，821,291 bytes ZIP；该值为 artifact 压缩包大小，不是 APK 文件大小或摘要。
+
+**结论与边界**
+- API 23/24/25 Robolectric 测试类已纳入成功的 Android unit-test 任务；与 API 21/22 已有证据合并，API 21–25 的版本门槛分支已有自动化覆盖证据。
+- 这不证明 API 23/24/25 真机系统行为、无互联网 Wi-Fi 与蜂窝并存时回调必达、VPN/蜂窝切换、热点 STA/AP 事件投递或 OEM 网络栈行为。
+- CI 中另观察到 API21/22 测试启动后台线程 `NoSuchFieldError: SECURITY_PATCH` 与 DiagnosticTaskConsentStore SQLite `CloseGuard` 未关闭警告；不影响本次 Gradle 成功结论，但应在兼容性/资源预算批次单独调查。
+- 生产运行时代码未修改；仅同步验证证据。下一步在隔离分支补 NetworkCallback 注册/注销与事件入口测试，之后仍需三台现有设备的分层现场矩阵。阶段0第2批、第1批、资源预算和最终收口继续开放。
