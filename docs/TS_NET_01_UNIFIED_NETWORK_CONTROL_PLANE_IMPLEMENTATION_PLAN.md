@@ -2654,3 +2654,21 @@ ACK worker 的规则：
 
 **结论**
 - 本批为只读静态审计与测试覆盖差距登记，没有运行时代码修复，也没有声称真机矩阵通过。生产运行时代码保持只读；阶段0第2批继续开放，阶段0整体不关闭。
+
+
+## 0.40.17 本地网卡枚举异常 fail-closed 隔离修复（2026-12-07）
+
+**R1 修复范围**
+- 前一节 §0.40.16 登记的 R1 已在隔离分支完成最小修复：系统接口枚举遇到单个 NetworkInterface 的 `isUp()` / `isLoopback()` 检查抛出 SocketException 时，不再静默跳过并返回看似完整的候选集合，而是将异常向上抛出，使调用方无法把“状态未知”解释为“接口已消失”。
+- 隔离实现新增 package-private `InterfaceSnapshotSource` 注入边界、`InterfaceAddressSnapshot` 与 `InterfaceSnapshot` 快照记录；先采集接口状态和地址，再执行候选筛选。source 返回 null、接口身份缺失或状态检查失败均视为不完整并失败关闭；明确空快照仍可表示“完整枚举但没有候选”。返回候选列表不可变。
+- 隔离实现提交：`cfee6f27a5a54594e5e5844a271927cb4b9709bd`；最终测试提交 SHA：`e1ba927f6f7995404720be7322caf5189c00aa74`。新增 `LanNetworkInterfaceEnumerationTest.java`，覆盖正常私网 IPv4、down、loopback、空地址、link-local、非法 prefix、source整体异常、null snapshot、明确空快照、缺失接口身份和结果不可变。
+
+**CI 与产物**
+- 最终 Run [47762450842](https://github.com/shua00/rebackmyphone3test/actions/runs/47762450842) 的 head SHA 精确匹配 `e1ba927f6f7995404720be7322caf5189c00aa74`，8/8 Jobs success；Android Build APK、APK variant labeling、Upload APK 均成功，Python、Windows Socket Binding、Linux/Windows 三节点模拟器及 Rescue2 参考模型任务成功。
+- Android build job 的 Build APK 步骤成功，包含 `testDebugUnitTest`、`assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false`；artifact `app-diagnostic-and-slim-apks` 上传成功，ZIP 825,726 bytes（artifact SHA-256：`e8923d7cbd38f74b8c0ac93a6b05aedfe3de85f3540edbd0c28b554f25349f6b`）。
+
+**证据边界与未关闭风险**
+- 这是可注入快照边界的 Robolectric/CI 应用层验证；没有直接在测试中令真实 java.net.NetworkInterface.isUp() 对单个接口抛异常，而是验证 source整体失败向上冒泡与 null/不完整快照 fail-closed。系统 source 对逐接口 isUp/isLoopback 的异常采用同一向上抛路径。
+- R1 的隔离实现与测试已通过 CI；生产 `LanNetworkPath.java` 仍为 blob `c7706047a2838375d8a7800a7afcca3873b386bb`，生产 `TrackingService.java` 仍为 blob `8be30a62c67033284ff141fd04ce508866f11101`，本批没有修改生产运行时代码，也未回灌隔离修复。
+- R2 仍开放：候选身份仍可能混入 Ethernet、bridge、虚拟或 OEM 私有接口；本批没有定义或猜测接口名，也没有解决多个候选的身份/优先级。ConnectivityManager 与真实 NetworkInterface 联合快照、真实热点接口识别、UDP/Listener 收敛仍需真机验证。
+- 下一批建议针对 R2 候选身份精确性设计证据与隔离测试；ZTE Android 11、Redmi Note 8 Android 15、Redmi 4X API25 真机矩阵仍未完成。阶段0第2批继续开放，阶段0整体不关闭。
