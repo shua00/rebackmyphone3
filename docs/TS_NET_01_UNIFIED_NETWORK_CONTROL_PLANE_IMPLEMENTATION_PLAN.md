@@ -2942,3 +2942,15 @@ ACK worker 的规则：
 - **证据限制：** 测试直接验证 Store transaction gate，并非 compatibility cache → authenticated UDP handler → Store 的单一端到端竞态注入。既有 handler 测试证明 revoke 后 compatibility cache 更新不会恢复旧 Registry send authority；本节补足过期 deadline 的 Store 终态准入边界。
 - **生产边界：** 本节只记录隔离测试证据；生产 TrackingService/LanChatStore runtime、协议、SQLite schema、依赖及配置均未修改。
 - **状态：** Store deadline 子项 `ISOLATED_VERIFIED`；TS-NET-01 整体 OPEN，Stage 0 `IN_PROGRESS / DRAFT / NOT EXIT`。Stage 0 Exit 前不得开始 Framework Design Freeze；完整顺序为 `Stage 0 Exit → Framework Design Freeze → Implementation`。
+
+
+## 0.40.30 Fragment continuation 撤销后旧 Socket 发送竞态证据边界（2026-12-08）
+
+本节仅同步隔离分支审计结论，不表示生产运行时代码已修改或该风险已关闭。
+
+- 已有测试证明：已接受的 Fragment 持久化可以在 Destroy 后完成；最终 Chat ACK 在 Service Epoch / ingress Lease 撤销后被抑制；ACK bitmap 持久化后，尚未提交到 Fragment Send executor 的迟到 continuation 会被拒绝。
+- 尚无 TrackingService continuation 集成层动态测试证明：任务已通过初始 context 检查、在 Store 读取期间 Listener 被撤销后，旧 Socket 的实际 UDP send 计数仍为零。
+- 源码最终发送链由 `LanChatPathDatagramSender` / `LanDispatchGate` 重新授权；此源码证据不能替代并发注入与 loopback UDP 接收计数。
+- 隔离测试仓库发现现有 seam 不足以在 continuation 的 `loadPending()` 边界可靠插入 latch（sender 字段 final，`LanChatStore` final）。本轮不为测试而改生产运行时代码，也不接受仅检查 stale context 的弱测试。
+- 后续必须分别验证：同路径 Socket 替换、跨 Generation 替换、旧任务的 Fragment ACK 与最终 Chat ACK 发送权限隔离；不得由 Service Destroy 测试外推覆盖。
+- 证据记录：隔离仓库 `docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` §10。TS-NET-01 与 Stage 0 均未 Exit；Stage 0 Exit 后仍须先完成 Framework Design Freeze。
