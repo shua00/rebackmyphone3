@@ -2475,3 +2475,21 @@ ACK worker 的规则：
 - 这不证明 API 23/24/25 真机系统行为、无互联网 Wi-Fi 与蜂窝并存时回调必达、VPN/蜂窝切换、热点 STA/AP 事件投递或 OEM 网络栈行为。
 - CI 中另观察到 API21/22 测试启动后台线程 `NoSuchFieldError: SECURITY_PATCH` 与 DiagnosticTaskConsentStore SQLite `CloseGuard` 未关闭警告；不影响本次 Gradle 成功结论，但应在兼容性/资源预算批次单独调查。
 - 生产运行时代码未修改；仅同步验证证据。下一步在隔离分支补 NetworkCallback 注册/注销与事件入口测试，之后仍需三台现有设备的分层现场矩阵。阶段0第2批、第1批、资源预算和最终收口继续开放。
+
+
+## 0.40.9 NetworkCallback 注册、事件入口与销毁注销测试（2026-12-07）
+
+**隔离测试范围**
+- 隔离提交 `b73b76471ab33b001cb4e3e20805989bd21c73dc` 新增/修订 `TrackingServiceNetworkCallbackLifecycleTest.java`，分别在 Robolectric SDK 23、24、25 覆盖两个观察器的注册持有、四类应用回调入口（`onAvailable/onCapabilitiesChanged/onLinkPropertiesChanged/onLost`）直接调用，以及 Service 销毁时两个观察器从 ConnectivityManager 注册集合中注销。
+- 测试直接调用私有 `registerNetworkCallback()` 注册入口，避免把启动工作线程中先执行定位初始化的调度时序混入注册测试。销毁后断言两个 callback 均已从 Shadow 注册集合移除；当前生产代码保留 callback 字段引用，测试按实际行为断言引用仍指向原对象，不要求字段清空。
+- 回调入口测试传入 null Network 与非 null 的 NetworkCapabilities/LinkProperties；生产 callback 实现未解引用 Network 参数。直接调用仅验证应用回调入口，不模拟 Android framework 的 NetworkRequest 匹配或系统事件投递。
+
+**CI 证据**
+- 前三次隔离 Run [47724976328](https://github.com/shua00/rebackmyphone3test/actions/runs/47724976328)、[47725216793](https://github.com/shua00/rebackmyphone3test/actions/runs/47725216793)、[47725615517](https://github.com/shua00/rebackmyphone3test/actions/runs/47725615517) 失败均由测试夹具/断言问题导致：前两次为 Network 测试对象构造与测试启动异步时序；第三次错误要求销毁后 callback 字段置空，而生产 onDestroy 只注销、不清空字段。未据此判定生产运行时代码存在故障。
+- 最终隔离提交 `b73b76471ab33b001cb4e3e20805989bd21c73dc` 的 Run [47725934192](https://github.com/shua00/rebackmyphone3test/actions/runs/47725934192) 精确 SHA 匹配，整体 success。7 个前置 job（Python、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型、Windows Socket Binding、Android 输入变更检测）全部成功；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功，511 tests completed 且无失败，APK artifact `app-diagnostic-and-slim-apks` 上传成功，ZIP 大小 821,360 bytes。
+- 测试任务日志没有逐项打印这三个新用例名称，因此记录为测试类纳入成功的 Android unit-test 任务/任务级通过，不声称日志逐项点名确认。Artifact 大小是 ZIP 压缩包，不是 APK 单体大小或摘要。
+
+**结论与未覆盖边界**
+- API 23/24/25 Robolectric 已有默认网络与独立 Wi-Fi observer 的注册持有、应用回调入口直接调用、Service destroy 注销覆盖；结合 API 21/22 与 API 23/24/25 路径门禁证据，补齐了应用层 API 23–25 callback lifecycle 的自动化测试覆盖。
+- 仍未验证真实 Android framework 的 NetworkRequest 匹配/事件投递、无互联网 Wi-Fi 与蜂窝默认网络并存时的回调行为、VPN/蜂窝切换、STA/AP 热点事件、部分注册失败回滚、回调乱序/并发，以及 OEM 真机行为。当前不把直接 callback 调用等同于系统网络事件模拟。
+- 生产运行时代码未修改；本批次仅隔离测试与测试夹具。阶段0第2批继续开放，阶段0整体不关闭。
