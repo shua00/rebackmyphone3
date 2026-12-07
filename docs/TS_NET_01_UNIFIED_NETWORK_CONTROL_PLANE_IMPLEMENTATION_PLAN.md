@@ -2954,3 +2954,14 @@ ACK worker 的规则：
 - 隔离测试仓库发现现有 seam 不足以在 continuation 的 `loadPending()` 边界可靠插入 latch（sender 字段 final，`LanChatStore` final）。本轮不为测试而改生产运行时代码，也不接受仅检查 stale context 的弱测试。
 - 后续必须分别验证：同路径 Socket 替换、跨 Generation 替换、旧任务的 Fragment ACK 与最终 Chat ACK 发送权限隔离；不得由 Service Destroy 测试外推覆盖。
 - 证据记录：隔离仓库 `docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` §10。TS-NET-01 与 Stage 0 均未 Exit；Stage 0 Exit 后仍须先完成 Framework Design Freeze。
+
+
+## 0.40.31 Resource Owner revoke 与最终 UDP sender gate 动态证据（2026-12-08）
+
+仅同步隔离测试仓库证据；生产运行时代码未修改。
+
+- 隔离测试新增 `TrackingServiceLifecycleTest.pathOwnerRevocationWhileFinalSenderWaitsOnPathGateSuppressesUdpSend`：真实 Service secondary Listener/Socket/Lease/DispatchContext；发送线程等待 Path read gate 时撤销精确 Resource Owner，释放 gate 后生产 sender 拒绝发送，loopback UDP receiver 实收 0 个数据报。
+- 隔离代码 SHA：`cfa3723ff27ede1e51ff08c4c555bc5bef5ae89a`；CI Run [47924159684](https://github.com/shua00/rebackmyphone3test/actions/runs/47924159684) 8/8 Jobs success，Android unit tests 与 Debug/Release APK success，Python 650 tests / 1 skipped。
+- 该证据关闭“最终 sender gate 在 Resource Owner 已撤销时仍可能实际发出 UDP 包”的窄项。
+- 不代表 Fragment continuation 的 Store 读取中途撤销已完成端到端动态验证；同路径 Socket 替换、跨 Generation 替换，以及 Fragment ACK / 最终 Chat ACK 权限分离仍未关闭。详细证据边界见隔离仓库 `docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` §10–11。
+- TS-NET-01 和 Stage 0 仍 OPEN / NOT EXIT。Stage 0 Exit 后必须先完成 Framework Design Freeze，再进入 Implementation。
