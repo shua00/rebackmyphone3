@@ -533,3 +533,12 @@
 - **测试差距：** 当前 Robolectric 测试构造 LanNetworkPath 输入，未覆盖真实 ConnectivityManager 快照与 NetworkInterface 枚举的正常/异常/竞态；此前的 SDK23/25/33 Receiver 测试也只直接调用 onReceive。
 - **下一步：** 仅在隔离分支抽取可注入枚举快照边界，补充接口检查异常、down/空地址、枚举整体失败、Cellular/VPN 排除、Ethernet/虚拟接口和多候选冲突测试。无法确认完整性的快照必须保留上次完整 PathSet；测试通过后再评估最小修复。
 - **状态：** 开放审计风险；本批无运行时代码改动、无 CI 新提交；真机矩阵仍需 ZTE Android11、Note8 Android15、Redmi4X API25 验证。
+
+
+#### 本地网卡枚举不完整快照 fail-closed 修复（2026-12-07）
+
+- **隔离修复：** 最终隔离 SHA `e1ba927f6f7995404720be7322caf5189c00aa74`；实现提交 `cfee6f27a5a54594e5e5844a271927cb4b9709bd`。为 `LanNetworkPath` 增加可注入 InterfaceSnapshotSource；逐接口 up/loopback/address 快照先完整采集，状态检查 SocketException、null snapshot 或缺失接口身份均向上失败，不再把未知状态静默当作接口不存在。明确空快照与不完整快照区分，候选列表不可变。
+- **回归：** 新增 `LanNetworkInterfaceEnumerationTest.java`，覆盖正常私网地址、down、loopback、空地址、link-local、非法 prefix、source整体异常、null snapshot、明确空快照、缺失身份和不可变结果。测试的整体异常注入不是对真实 NetworkInterface.isUp() 单接口故障的直接 mock；逐接口系统采集异常由生产 source 向上传播。
+- **CI：** Run [47762450842](https://github.com/shua00/rebackmyphone3test/actions/runs/47762450842)，head SHA 精确匹配，8/8 jobs success；Android unit-test、Debug APK、Slim Release APK及artifact上传成功；Python、Windows Socket Binding、Linux/Windows模拟器、Rescue2参考模型全部通过。artifact ZIP 825,726 bytes。
+- **风险拆分：** R1（不完整枚举误当接口消失）已在隔离分支修复并通过应用层测试/CI；生产代码未修改、未回灌，生产风险不能标记关闭。R2（Ethernet/bridge/虚拟/OEM接口可能被误认作 AP 候选、多个候选导致 fail-closed 可用性下降）仍开放，本批未修复。
+- **证据边界：** 未验证真实 Android ConnectivityManager + NetworkInterface 联合枚举、OEM 热点接口识别、真实 STA/AP切换、UDP/Listener可达性；三台真机矩阵仍待执行。阶段0继续开放。
