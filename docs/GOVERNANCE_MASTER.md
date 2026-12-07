@@ -283,3 +283,6 @@
 
 
 - TS-NET-01 Android NetworkCallback 注销失败句柄保留与隔离重试修复：事件 [GOV-2026-12-07-006](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.12。隔离分支新增成对注册状态、安全注销与重试前清理；注销失败保留句柄、清理失败阻止重复注册。最终 SHA `e4f0328db40c53975e8f466f91f13325da18fb38` 的 Run [47737670315](https://github.com/shua00/rebackmyphone3test/actions/runs/47737670315) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及Python/模拟器任务通过。**生产运行时代码未修改、隔离修复未回灌。** Service destroy 时持续注销失败仍无 Service-owned 后续重试，真实 framework/OEM 行为及真机影响未验证；阶段0继续开放。
+
+
+- TS-NET-01 Service 销毁后的进程级 NetworkCallback 接管：事件 [GOV-2026-12-07-007](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.13。隔离分支将两个 callback 改为 static/WeakReference，onDestroy() 失败句柄转交进程 owner，复用主 Looper Handler 做 1s/5s/30s/120s/600s 有界重试；新 Service 注册前先清理，失败则阻止叠加 observer。最终 SHA 0b9867e5705ca4c515554f6da06a62abefdd4564 的 Run [47746988524](https://github.com/shua00/rebackmyphone3test/actions/runs/47746988524) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及Python/模拟器任务通过。**生产运行时代码未修改、隔离修复未回灌。** 永久注销失败、真机 framework/OEM 行为及资源影响未验证；阶段0继续开放。
