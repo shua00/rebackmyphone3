@@ -270,3 +270,6 @@
 
 
 - TS-NET-01 Android API 23/24/25 LAN 路径门槛测试：补充见 [GOV-2026-12-07-002](GOVERNANCE_EVENTS/2026-12.md) 与专项计划 §0.40.8。隔离测试类纳入成功的 Android `testDebugUnitTest` 任务，Run [47715936027](https://github.com/shua00/rebackmyphone3test/actions/runs/47715936027) success，Debug APK artifact 上传成功；日志未逐项打印用例名称，按任务级证据记录。**仅 Robolectric API 门槛测试，不等于真机/OEM 网络行为验证；生产运行时代码未修改。** NetworkCallback 注册/注销及事件入口测试仍待补齐，阶段0继续开放。
+
+
+- TS-NET-01 Android API 23/24/25 NetworkCallback 生命周期测试收口：事件 [GOV-2026-12-07-003](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.9。隔离测试在 Robolectric SDK 23/24/25 覆盖默认网络与 Wi-Fi observer 注册持有、应用 callback 四类入口直接调用、Service destroy 注销；最终 Run [47725934192](https://github.com/shua00/rebackmyphone3test/actions/runs/47725934192) 精确 SHA 匹配且整体 success，Android 511 tests、Debug APK、Slim Release APK 构建及 artifact 上传成功。**仅应用层/Robolectric 任务级证据，非真实 Android framework 事件投递或 OEM 真机验证；生产运行时代码未修改。** 无互联网 Wi-Fi/蜂窝并存、VPN/热点事件、注册失败回滚、回调并发及真机矩阵仍待验证；阶段0继续开放。
