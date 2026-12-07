@@ -2610,3 +2610,27 @@ ACK worker 的规则：
 - 未验证无互联网 Wi-Fi 真机发现、STA/AP 同时存在、热点启停广播投递、OEM 私有 AP 接口及本地接口枚举的可靠性。
 - WIFI_AP_STATE_CHANGED / TETHER_STATE_CHANGED 当前是 best-effort event-only refresh；Robolectric 本批没有验证系统是否投递这些广播，也没有验证热点切换后真实接口快照是否及时收敛。
 - 生产运行时代码未修改；隔离诊断分类修正未回灌。阶段0第2批继续开放，阶段0整体不关闭。
+
+
+## 0.40.15 STA/AP 热点事件与 PathSet 收敛矩阵（2026-12-07）
+
+**源码审计**
+- TrackingService 在启动线程中先注册 NetworkCallback，再注册 best-effort 动态热点 Receiver，随后以完整快照初始化 Chat Listener PathPlan、Path Lifecycle 和独立 Transfer TCP Listener。
+- Receiver 监听字符串 action `android.net.wifi.WIFI_AP_STATE_CHANGED` 与 `android.net.conn.TETHER_STATE_CHANGED`；API 33+ 使用 RECEIVER_NOT_EXPORTED，较低版本使用旧 registerReceiver 重载。注册失败不阻断 Service 启动，也不启用轮询兜底。
+- 广播触发 `refreshLanChatListenerPathPlan()` 与 `refreshLanTransferTcpListener()`，两者重新读取当前系统/接口快照；不依赖广播 extras 或硬编码 AP 接口名。
+- `currentLanTransferPathSet()` 将 ConnectivityManager 表示的 Wi-Fi Networks 与未被表示的本地 LAN 接口候选合并；任何 Wi-Fi 快照不完整时拒绝发布部分 PathSet，保留上次完整 PathPlan/Listener。完整快照中 AP 候选消失时才允许撤销 AP 路径。
+- **发现的缺陷：** `hotspot-path-refresh` 使用 executeMaintenance，但原 coalesced task allowlist 只包含 peer-route-refresh、wifi-lan-refresh、network-refresh，热点广播突发会重复入队刷新。
+  
+**隔离修正**
+- 隔离运行时代码提交 `2737118fdcaf1e7b0b8687bf6ad4cec0fd7c9185`：将 `hotspot-path-refresh` 纳入现有 executeCoalescedMaintenance 合并通道。首个事件排队一次刷新；执行期间更多事件合并为最多一次基于新快照的 rerun；不新增线程、定时器或轮询。
+- 新增 `TrackingServiceHotspotEventMatrixTest.java`：Robolectric SDK 23、25、33；在维护线程确定性阻塞时直接调用 Receiver.onReceive，验证 WIFI_AP_STATE_CHANGED 与 TETHER_STATE_CHANGED 混合突发合并为一个排队 worker + 最多一次 rerun，Service destroy 后直接到达的事件不再入队；覆盖 API 33 非导出注册代码路径。
+- 扩展 `LanTransferPathSetTest.java`：验证 STA+AP 共存、AP 消失后保留 STA、厂商自定义 AP 接口名重新出现、STA 网络切换同时保留 AP，以及 PathSet identity/fingerprint 的预期变化。
+- 最终隔离 SHA `2b0c78996de6cf1bf492bcf1b2b7fafefe4e8083`，Run [47755582691](https://github.com/shua00/rebackmyphone3test/actions/runs/47755582691) head SHA 精确匹配，8/8 jobs success；Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false 成功；Python、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型、Windows Socket Binding 全部成功。Artifact `app-diagnostic-and-slim-apks`，824,117 bytes。
+- 同一批运行时代码提交 Run [47755533981](https://github.com/shua00/rebackmyphone3test/actions/runs/47755533981) 成功；新增 Receiver 测试提交 Run [47755564058](https://github.com/shua00/rebackmyphone3test/actions/runs/47755564058) 成功；最终整合 PathSet 转换测试的 Run 47755582691 再次完整通过。
+
+**证据边界**
+- Receiver 测试直接调用应用持有的 BroadcastReceiver.onReceive；不证明 Android framework 或 OEM 实际发出、投递这两个广播，也不证明不同厂商对隐藏 action 的可见性。
+- PathSet 测试输入是已构造的 LanNetworkPath，不调用 ConnectivityManager.getAllNetworks()、NetworkInterface.getNetworkInterfaces() 或真实热点接口枚举；证明 PathSet 选择/快照逻辑，不证明系统接口快照实际完整。
+- Robolectric 不证明 STA/AP 并发时真实 UDP 广播、Socket source binding、Listener bind/unbind、真实路由可达或切换延迟。
+- 真机仍需覆盖 ZTE Android 11、Redmi Note 8 Android 15、Redmi 4X API25：热点开启/关闭/重启、STA/AP 同时运行、客户端加入/离开、默认网络变化、VPN 开关与分流、广播缺失/重复、接口延迟出现/消失；记录 action 是否收到、ifname/IP/prefix、完整 PathSet fingerprint、Listener generation、UDP 收发与资源数。
+- **生产运行时代码未修改；隔离修复未回灌。** 本批隔离 CI 通过，不等于 OEM/真机矩阵通过；阶段0第2批继续开放，阶段0整体不关闭。
