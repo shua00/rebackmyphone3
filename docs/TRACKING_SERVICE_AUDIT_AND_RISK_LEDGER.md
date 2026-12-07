@@ -542,3 +542,14 @@
 - **CI：** Run [47762450842](https://github.com/shua00/rebackmyphone3test/actions/runs/47762450842)，head SHA 精确匹配，8/8 jobs success；Android unit-test、Debug APK、Slim Release APK及artifact上传成功；Python、Windows Socket Binding、Linux/Windows模拟器、Rescue2参考模型全部通过。artifact ZIP 825,726 bytes。
 - **风险拆分：** R1（不完整枚举误当接口消失）已在隔离分支修复并通过应用层测试/CI；生产代码未修改、未回灌，生产风险不能标记关闭。R2（Ethernet/bridge/虚拟/OEM接口可能被误认作 AP 候选、多个候选导致 fail-closed 可用性下降）仍开放，本批未修复。
 - **证据边界：** 未验证真实 Android ConnectivityManager + NetworkInterface 联合枚举、OEM 热点接口识别、真实 STA/AP切换、UDP/Listener可达性；三台真机矩阵仍待执行。阶段0继续开放。
+
+
+#### R2：本地私网接口候选身份不精确（2026-12-07 进一步审计）
+
+- **生产调用链：** `currentLanTransferPathSet()` 合并 Android Wi-Fi Network 与 `enumerateUnrepresentedLanCandidates()`。后者只排除 ConnectivityManager 中明确标记为 CELLULAR/VPN 的接口；Ethernet、bridge、虚拟及 OEM 私有接口没有通用的类型排除/身份关联。候选枚举只检查 up、非 loopback、site-local IPv4；PathSet 对唯一候选不验证其真实接口角色。
+- **可推导误准入：** 唯一未表示的 `eth0` / `br0` 私网 IPv4 候选满足现有 selector 条件时会被加入 PathSet。若真实 AP 与 Ethernet/bridge 同时出现，则多个候选会令整体 PathSet 失败；因为 Wi-Fi PathSet 与本地候选在一次选择中共同构建，可能连已验证 STA 路径的本轮更新也无法发布，调用方保留旧完整快照。
+- **测试差距：** 现有 `LanTransferPathSetTest` 覆盖多候选拒绝、Cellular/VPN 显式排除、STA/AP构造快照；未覆盖单一 Ethernet/bridge 误准入，也未使用真实系统网络快照。该结论来自静态控制流，不是设备复现。
+- **平台 API 约束：** 项目 minSdk21/targetSdk34/compileSdk34；Manifest 未声明 MANAGE_WIFI_INTERFACES/TETHER_PRIVILEGED。官方 TetheringManager 的 tethered interface callback 与 TetheringInterface 为 API36；API33 WifiManager AP 类型常量不等于活动接口枚举，reportCreateInterfaceImpact 需要 MANAGE_WIFI_INTERFACES 且只预测接口创建影响；AOSP TETHER_STATE_CHANGED 的 interface-name extras 标记 @hide。官方资料： [TetheringManager callback](https://developer.android.com/reference/android/net/TetheringManager.TetheringEventCallback)、[TetheringInterface](https://developer.android.com/reference/android/net/TetheringInterface)、[WifiManager](https://developer.android.com/reference/android/net/wifi/WifiManager#reportCreateInterfaceImpact(int,boolean,java.util.concurrent.Executor,java.util.function.BiConsumer))、[AOSP ConnectivityManager](https://android.googlesource.com/platform/frameworks/base/+/20b699db64798141e981031de3a23c666cccfe5a/core/java/android/net/ConnectivityManager.java#312)。
+- **决策：** 目前没有证据证明 API21-35 普通应用可跨 OEM 稳定获得活动 Wi-Fi AP interfaceName。不得靠 eth0/br0/wlanX 白名单、私网段或热点开关+唯一候选作通用身份依据。本批不修改运行时代码，不宣称 R2 已修复。
+- **后续约束：** 引入候选来源/角色证据；未知候选只保留诊断属性，不直接准入 AP Listener/广播。将已验证 Android Wi-Fi Path 与 AP 候选歧义分层，避免无关 Ethernet/bridge 阻断 STA PathSet；旧 AP 路径仍需完整快照或最后已知良好保留门禁。真机需在 ZTE Android11/API30、Note8 Android15/API35、Redmi4X/API25 验证热点关闭/开启、STA+AP、外接 Ethernet/bridge（若支持）、切换窗口和真实 Socket 源地址。
+- **状态：** R2 审计发现已细化，修复仍待证据与设计；R1 生产风险未关闭，真机矩阵未完成，阶段0继续开放。
