@@ -2831,3 +2831,40 @@ ACK worker 的规则：
 - 当前没有进程级有序关闭协议：SIGTERM 默认终止进程，不会先通知 Python worker drain；KeyboardInterrupt 只被 main thread 局部捕获；Listener 重绑只 close Socket，不处理旧 Dispatcher 任务；Dispatcher.close 自身还存在 submit-close admission race 和 drain timeout 不可判定问题。
 - 下一步先定义并隔离验证关闭状态机：停止 Listener admission → 原子关闭 Dispatcher submit admission → 明确 drain/cancel 与超时结果 → 使旧 Socket send authorization 失效 → 等待/回收 worker → close sockets/HTTP server/ThreadPoolExecutor；再验证 SIGTERM、KeyboardInterrupt 和 systemd 10s stop budget。不得先改生产运行时代码。
 - 本批只增加隔离测试并更新文档；生产 chat.py/rescue2.py/server2.py 与 Android 运行时代码未修改、未回灌。阶段0 DRAFT / NOT EXIT。
+
+
+## 0.40.26 Python process shutdown 状态机设计提案（design-only，待批准；2026-12-07）
+
+**所有权拆分**
+- Dispatcher 是进程级 owner；UDP Listener socket/receive loop 是 Listener-generation 级 owner。Listener rebind 不应关闭全局 Dispatcher；进程 shutdown 才关闭 Dispatcher admission。
+- 每个已接收 packet 的内部 ingress envelope 应绑定 immutable Listener Context（socket identity、listener/path generation、peer/endpoint、认证结果/ACK receipt provenance）。durable persistence 可以按明确策略完成，但任何 ACK/后续 UDP send 都必须重新通过当前 socket lease/generation gate；旧任务不能仅凭保存的旧 socket 引用继续发送。
+
+**建议状态机**
+1. `RUNNING`：Listener 正常接收；Dispatcher 接受有界任务。
+2. `QUIESCING`：统一 shutdown coordinator 收到 SIGTERM 或 KeyboardInterrupt；只设置 shutdown Event，不在 signal handler 中做阻塞清理。Listener 停止接收新 datagram，不再提交新 packet；当前 socket 暂不立即关闭，以便已接受任务在 drain deadline 前完成合法 ACK。
+3. `ADMISSION_CLOSED`：Dispatcher 在同一 admission lock 内原子关闭 submit、停止 worker 创建并拒绝后续 submit。closed check、worker startup、queue insertion 必须处于同一临界区，submit 在 close 获胜后必须返回 false，不能留下 stranded queue item。
+4. `DRAINING`：等待已接受队列项和 in-flight handler，使用 monotonic deadline；任务处理中的 durable commit 可完成。当前 Listener/Socket send lease 在 deadline 前仍有效，只有当前 generation/context 可 ACK。
+5. `SEND_REVOKED`：达到 deadline 或收到升级退出请求时，撤销全部 Listener Socket send authority。剩余任务可以按明确策略完成安全的本地 durable side effect，但不能发送 ACK/UDP；超时项必须计数，不得静默宣称 drain 完成。
+6. `RESOURCES_CLOSED`：回收 Dispatcher workers；关闭 UDP sockets；chat 的 HTTPServer 执行 shutdown + server_close；server2 关闭 accept socket 并有界停止 request executor；rescue2 停止 log receiver；停止并 join health/offline/cleanup 等后台线程；最后关闭 DB handles。
+7. `STOPPED`：输出 shutdown report（accepted/completed/cancelled/in-flight/queue depth/workers alive/timed out/socket sends suppressed），状态转换幂等。
+
+**Dispatcher API 语义建议**
+- 分离 `close_admission()` 与 `drain(deadline)`；`close()` 不再是一个无法判断完成度的 void join。
+- 返回结构化 ShutdownReport，至少包括 accepted、completed、rejected_after_close、cancelled、in_flight、queue_depth、workers_alive、timed_out。
+- Worker 必须在 finally 中 `task_done()` 并更新 in-flight 计数；close/admission 竞争由单一 lock 或 condition 保证线性化。
+- close/drain 不能依赖 daemon thread 自然退出；超时后必须撤销 socket send lease，并明确报告仍存活的 worker。ThreadPoolExecutor 也不能只调用 `shutdown(wait=False)`：运行中的 non-daemon worker 仍可能阻止解释器退出；`wait=True` 又可能越过 systemd stop budget，因此 handler 必须有界/可协作取消。
+
+**信号与 systemd 预算**
+- SIGTERM handler 与 KeyboardInterrupt converge 到同一个 coordinator；handler 只 set Event/唤醒主循环，不直接 join、close DB 或做网络 IO。
+- 现有现场 `TimeoutStopUSec=10s` 下，候选内部 shutdown deadline 为 7.5s（待测/待批准），预留约 2.5s 给最终 close、report 和 systemd 余量；不得在 shutdown 路径执行重试退避或等待无限网络 IO。
+- 第二次 SIGTERM 的升级策略需明确：建议只缩短 drain deadline 并立即撤销 send authority，不跳过 durable state accounting。
+
+**隔离测试矩阵（下一阶段，不是已实现）**
+- submit 在 closed check 后、queue put 前暂停：close 获胜后 submit 必须拒绝；queue 不留 stranded item。
+- submit 获胜后 close：任务必须被 drain 或在 ShutdownReport 中明确 cancelled/timed_out。
+- handler 阻塞跨过 deadline：close 报告 in-flight/worker alive；旧 Socket send counter 必须为 0；释放 handler 后 worker 能退出。
+- Listener rebind 与 process shutdown 分别测试：rebind 不关闭 process-level Dispatcher，但旧 generation 任务不能用旧 Socket ACK；process shutdown 关闭 admission 并 drain。
+- SIGTERM、KeyboardInterrupt、第二次 SIGTERM、HTTP request in-flight、systemd 10s stop budget；三服务 chat/rescue2/server2 分别覆盖。
+
+**批准边界**
+- 本节是基于 §0.40.25 静态审计与隔离复现的设计提案，不是实现决定；没有修改任何 runtime code、协议、依赖或生产部署配置。开始实现前需用户批准状态机/超时/任务 drain 策略。阶段0仍 DRAFT / NOT EXIT。
