@@ -562,3 +562,13 @@
 - **CI：** 实现提交 `f03b81e85ca4d2392c45331fda5814a52ec7fe48` 的 Run 47764827332 首轮因既有 NetworkCallback rollback 测试启动线程竞争失败（API23 default registration failure 被 startup worker 先消费）。最终测试隔离提交 `c6c53cc13010e27e335033066efacaad1701b057` 修正为先 join startup、清理其 observer，再注入故障。Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856) head SHA 精确匹配且 8/8 jobs success；Android unit-test、Debug APK、Slim Release APK及artifact上传成功；artifact ZIP 826,201 bytes。
 - **剩余风险：** 仅能排除 ConnectivityManager 已表示的非纯 Wi-Fi interface。未表示的 Ethernet/bridge/虚拟/OEM私有接口仍可能被当作唯一 AP candidate；多 orphan candidates 仍可能使整体 PathSet 失败。没有解决 API21-35 普通应用跨 OEM AP interfaceName 的权威识别来源。
 - **生产边界：** 生产 TrackingService blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`，LanNetworkPath blob 仍为 `c7706047a2838375d8a7800a7afcca3873b386bb`；未修改生产运行时代码，未回灌隔离修复。R2 部分缓解但仍开放；真机矩阵未完成。
+
+
+#### Python Fragment 跨 Listener 世代首批动态验证（2026-12-07）
+
+- **隔离测试：** `tests/test_lan_p2p_core.py` 新增两条跨服务 subprocess 故障注入，覆盖 chat.py/rescue2.py/server2.py：
+  1. 首片段在旧 Listener generation durable store 后暂停；Listener rebind；旧 Fragment ACK 尝试 retired Socket；新 Listener 收到尾片段、重组并 exactly-once claim，发送当前 ACK，Peer endpoint 保持新端口。
+  2. 完整消息 claim 已持久化后暂停；Listener rebind；旧任务继续 drain 并尝试在 retired Socket 发送最终 Chat ACK。
+- **CI：** 最终隔离 SHA `c6c53cc13010e27e335033066efacaad1701b057` 的 Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856) 精确匹配，8/8 Jobs success；Python 日志实际执行上述两用例并通过，639 tests / 1 skipped。
+- **证据含义：** durable fragment/claim 可跨 Listener rebind 继续；旧 Fragment ACK/最终 Chat ACK 仍会尝试旧 Socket，不能因 durable side effect 成功就推导旧 Socket 发送授权有效。尚未完成 Android 对照、跨端 E2E 或 production fix。
+- **后续：** Android challenge revoke-vs-SQLite commit、Fragment/ACK Context/Lease/Generation 传播；再做跨端生命周期契约、Python shutdown/systemd、真实设备接口/OEM和资源预算。生产运行时代码未修改；阶段0未退出。
