@@ -2753,3 +2753,21 @@ ACK worker 的规则：
 - 本次只动态阻塞 `upsertPeer()` 事务；没有动态阻塞第二个 `markPeerRouteRegistryAdmitted()` 事务并在其提交期间撤销。现有 post-marker 测试是 marker 已提交后撤销，不等同于 marker commit-vs-revoke 同时发生。
 - 兼容缓存在最后一次 Context 检查后、缓存写入前撤销时仍可能被更新。当前 Registry route gate 会拒绝已撤销 Listener，但 `verifiedChatPeers` 还参与 discovery-pending recipient snapshot；需单独核对其是否严格遵守消息创建时固定的 WINDOW recipient deadline，不能只因它不是 Socket send authorization 就跳过审计。
 - 生产 `TrackingService.java` blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`；本批仅隔离测试，无生产运行时代码/测试/协议修改，无修复回灌。Android Fragment/ACK Context 全链路、marker commit 竞态、recipient snapshot 语义及跨端生命周期契约仍开放；阶段0 DRAFT / NOT EXIT。
+
+
+## 0.40.22 Android Fragment 接收端 Inbox commit-vs-Listener revoke 边界（2026-12-07）
+
+**新增 coordinator 测试**
+- 测试文件：`LanChatFragmentReceiveCoordinatorTest.java`；最终隔离 SHA `f4962358877dfc4f8b43fb4600df35fd6cd3260c`。
+- `ingressRevokedDuringInboxCommitKeepsInboxAndCompletionProbeRecoversFinalAck()`：先持久化首片段；尾片段使 coordinator 进入组装和 Inbox commit；InboxCommitter 在真实 `LanChatStore.storeIncoming()` 返回后立即令 IngressGuard 失效。结果为 `INBOX_COMMITTED_STALE`，Inbox 行保持 durable、fragment session 清理完成，但不发送 final Chat ACK。随后以 replacement Listener 的 current guard 重放 completion probe，结果 `ALREADY_DELIVERED`，final ACK 成功，Inbox commit 计数仍为 1，未重建 partial session。
+- `alreadyDeliveredProbeRevokedAfterFragmentAckWithholdsFinalAck()`：预置已提交 Inbox；completion probe 进入 delivered 分支，Fragment ACK 发送后立即撤销 Guard，coordinator 返回 `INBOX_COMMITTED_STALE`，不发送 final ACK，也不重复提交 Inbox。
+- 与已有 `staleIngressAfterFragmentCommitWithholdsAckButKeepsDurableFragment()` 合并，覆盖：片段 store 后撤销（保留 fragment、不 ACK）、Inbox commit 中撤销（保留 Inbox、不 final ACK）、delivered probe 的两段 ACK 之间撤销（只允许已发出的 fragment ACK，不发送 final ACK）。
+
+**CI**
+- 最终 SHA `f4962358877dfc4f8b43fb4600df35fd6cd3260c` 的 Run [47767702869](https://github.com/shua00/rebackmyphone3test/actions/runs/47767702869) head SHA 精确匹配，8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false`、artifact 上传成功；Python 639 tests / 1 skipped、Windows Socket Binding、Linux/Windows 三节点模拟器和 Rescue2 参考模型通过。Artifact `app-diagnostic-and-slim-apks` 为 826,184 bytes，SHA-256 `1b0feaaa56dbcf4eadd35934a9c393899f8c7d99f60384302b75dda6f6e473d4`。
+
+**证据边界与下一步**
+- 这是生产 `LanChatFragmentReceiveCoordinator` + 真实 `LanChatStore` 的 Robolectric coordinator 级测试；Guard/AckSender 使用确定性测试替身。它不等于 TrackingService 实际 DatagramSocket/Listener 的端到端真机验证。
+- 仍需核验 `AckIngressReceipt` 在实际 TrackingService 中完成 ACK 持久化后，旧 Context 驱动的 Fragment window advance / 其他 continuation 不会对 retired Socket 发生 send attempt；现有代码有多处 `isCurrent()` 门禁，但还需以实际 Socket 计数器故障注入证明。
+- 仍需动态验证 `markPeerRouteRegistryAdmitted()` 第二个 SQLite transaction 与 revoke 并发，以及兼容缓存 revoke 后更新是否会影响消息创建时固定的 WINDOW recipient snapshot。
+- 生产 `TrackingService.java` 与 `LanChatFragmentReceiveCoordinator.java` 未修改；本批仅隔离测试，无生产运行时代码/协议修改或回灌。阶段0继续 DRAFT / NOT EXIT。
