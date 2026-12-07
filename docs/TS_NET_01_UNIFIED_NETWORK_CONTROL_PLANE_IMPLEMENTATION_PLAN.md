@@ -2602,7 +2602,7 @@ ACK worker 的规则：
 - 隔离分支把 active transport label 抽为 classifyNetworkTransport(vpn,wifi,cellular,ethernet)，VPN 优先级高于底层 transport；仅修正诊断标签，不改变 LAN Path Selector、Socket binding、Path Generation 或 Peer Route。
 - 新增 LanNetworkPathTransportMatrixTest.java，Robolectric SDK 23/24/25 覆盖 Wi-Fi（含无 INTERNET 的策略输入）、cellular、VPN、VPN+Wi-Fi、Ethernet 和未知组合；并验证 VPN+Wi-Fi 的诊断标签为 VPN。
 - 测试通过布尔 transport 输入调用应用层 predicate/helper，不构造真实 Android framework NetworkCapabilities，不模拟系统默认网络选择或 callback 事件投递。
-- 最终隔离 SHA 88ba2d58506ba0c782d12c7d6538b01116eb8b88，Run [47751716220](https://github.com/shua00/rebackmyphone3test/actions/runs/47751716220) head SHA 精确匹配，8/8 jobs success；Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false 成功，artifact app-diagnostic-and-slim-apks 上传成功，ZIP 824,064 bytes。CI只提供 unit-test 任务级通过证据，日志未逐项打印本测试方法名。
+- 最终隔离 SHA d0530f52a95744f5b52fda3b1fb28025be0e8b12，Run [47752175749](https://github.com/shua00/rebackmyphone3test/actions/runs/47752175749) head SHA 精确匹配，8/8 jobs success；Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false 成功，artifact app-diagnostic-and-slim-apks 上传成功，ZIP 824,027 bytes。CI只提供 unit-test 任务级通过证据，日志未逐项打印本测试方法名。
 - 中间 Run [47750553542](https://github.com/shua00/rebackmyphone3test/actions/runs/47750553542) 与 [47750942073](https://github.com/shua00/rebackmyphone3test/actions/runs/47750942073) 因测试夹具误用 Android API 编译失败；已改为纯应用层 transport predicate/helper 测试，最终 Run 通过。
 
 **尚未覆盖与治理边界**
