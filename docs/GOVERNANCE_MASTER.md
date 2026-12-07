@@ -289,3 +289,6 @@
 
 
 - TS-NET-01 Android Wi-Fi / VPN transport admission 与默认网络诊断分类：事件 [GOV-2026-12-07-008](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.14。源码确认无 INTERNET capability 的 Wi-Fi 仍可进入 LAN PathSet，VPN transport（包括 VPN+Wi-Fi 组合）被 LAN predicate 排除；发现默认网络快照原先可能将 VPN+Wi-Fi 混合能力标成 WIFI，隔离分支改为 VPN 优先。最终 SHA d0530f52a95744f5b52fda3b1fb28025be0e8b12 的 Run [47752175749](https://github.com/shua00/rebackmyphone3test/actions/runs/47752175749) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及artifact上传成功。**测试为 Robolectric 应用层布尔 transport predicate/helper，不等于真实 NetworkCapabilities 或 Android 网络事件验证；生产运行时代码未修改、隔离修正未回灌。** VPN underlay、split tunnel、无互联网 Wi-Fi、STA/AP热点广播及OEM接口仍待真机验证；阶段0继续开放。
+
+
+- TS-NET-01 STA/AP 热点事件与 PathSet 收敛：事件 [GOV-2026-12-07-009](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.15。隔离分支修复 hotspot-path-refresh 未进入 coalesced maintenance allowlist 的问题，突发事件最多形成一次排队刷新及一次新快照 rerun；新增 SDK23/25/33 Receiver 应用层测试和 STA/AP PathSet 出现、消失、STA 切换测试。最终 SHA 2b0c78996de6cf1bf492bcf1b2b7fafefe4e8083 的 Run [47755582691](https://github.com/shua00/rebackmyphone3test/actions/runs/47755582691) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及跨平台 Python/模拟器任务通过。**Receiver 测试直接调用 onReceive，不等于 OEM 广播实际投递；PathSet 测试不等于真实接口枚举；生产运行时代码未修改、隔离修复未回灌。** 真机 STA/AP、热点广播、UDP/Listener 收敛仍待验证。
