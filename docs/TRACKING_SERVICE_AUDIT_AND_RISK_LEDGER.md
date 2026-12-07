@@ -489,3 +489,14 @@
 - **CI：** Run [47737670315](https://github.com/shua00/rebackmyphone3test/actions/runs/47737670315) head SHA 精确匹配，8/8 jobs success；Python与模拟器/Rescue2任务通过，Android `testDebugUnitTest`、Debug APK、Slim Release APK构建成功，artifact上传成功（821,975 bytes ZIP）。日志只提供测试任务级成功证据，未逐项打印新增用例名称。
 - **中间失败归因：** Run 47736417589/47736462804 为旧 Python 静态断言仍检查旧实现结构；Run 47737273301 的 Android unit-test 暴露正常销毁后字段应清空、以及 Wi-Fi observer 注销结果不确定时句柄也必须保留的测试预期问题。均已修正，最终 Run 47737670315 成功。
 - **风险状态：** 隔离分支已修复应用层句柄遗失与重试前重复注册风险；生产运行时代码仍未修改、风险尚未在生产关闭。若 `onDestroy()` 时注销持续失败，Service 销毁后没有后续 Service-owned retry，系统侧 callback 是否残留及真机资源影响未知。真实 framework/OEM 行为和 API23/24/25 真机网络矩阵仍未验证。
+
+
+#### Service 销毁后的进程级 NetworkCallback 接管（2026-12-07）
+
+- **设计依据：** Manifest 未指定独立进程，应用组件默认同进程；minSdk=21。原匿名 callback 会强引用外层 Service，不能直接由 static 队列持有。
+- **隔离修复：** SHA 0b9867e5705ca4c515554f6da06a62abefdd4564。Default/Wi-Fi callback 改为静态类，只以 WeakReference 指向 Service；进程级 owner 接管 onDestroy() 注销失败句柄，持有应用级 ConnectivityManager 与 callback，不强引用 Service。
+- **重试策略：** 复用主 Looper Handler，不创建新线程；延迟 1s/5s/30s/120s/600s，有限五次重试。后续 Service 注册前同步清理，仍失败则 fail-closed；超过重试预算仍将句柄保留至后续 Service 尝试或进程退出。
+- **回归：** 覆盖 destroy 失败句柄转交、下一 Service 注册前清理、callback static/WeakReference 结构、主 Handler 与重试预算；直接注册测试先停止异步 startup，隔离测试竞争。
+- **CI：** Run [47746988524](https://github.com/shua00/rebackmyphone3test/actions/runs/47746988524)，最终 SHA 精确匹配，8/8 jobs success；Android testDebugUnitTest、Debug APK、Slim Release APK成功，artifact 823,789 bytes。CI日志仅按 unit-test 任务级通过记录。
+- **生命周期边界：** 若五次重试均失败且进程持续存活、没有新 Service 创建，不再定时重试，owner 保留句柄直到后续 Service 尝试或进程退出。此策略不保证永久性 framework/OEM 故障可恢复。
+- **风险状态：** 隔离应用层接管与有限重试通过 CI；生产运行时代码未修改、未回灌。真实 Android framework/OEM unregister 异常及真机资源影响未验证，不能关闭生产风险或阶段0第2批。
