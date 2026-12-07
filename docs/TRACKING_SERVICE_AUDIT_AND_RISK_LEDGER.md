@@ -598,3 +598,12 @@
 - **行为：** 精确 Receipt 允许已验证的 Fragment ACK 位图和 final Chat ACK 在同 Path Generation Listener rebind 后完成 durable mutation；但旧 Context 触发的 Fragment window continuation 不得向 retired Socket 发送。
 - **CI：** 最终隔离 SHA `0eceff2eced48d152b2763466215b9603941806f` 的 Run [47768514544](https://github.com/shua00/rebackmyphone3test/actions/runs/47768514544) 精确匹配，8/8 Jobs success；Android unit-test、Debug/Slim Release APK和artifact上传成功；Python 639 tests / 1 skipped。
 - **边界：** 这是 TrackingService Robolectric 集成与 Socket 子类计数器验证，不是真机/OEM网络栈验证。marker transaction revoke race、兼容缓存对固定 WINDOW recipient snapshot 的影响仍开放；生产运行时代码未修改。
+
+
+#### Late Registry-admission marker 与固定 WINDOW recipient snapshot（2026-12-07）
+
+- **Late marker 测试：** `lateRegistryAdmissionMarkerAfterRevokeCannotAuthorizeRetiredListener()` 在 Peer row 与 Registry route 已提交后撤销 Owner/Lease，再模拟 `markPeerRouteRegistryAdmitted()` 延迟提交。即使 DB marker=1，旧 Socket send gate 和当前 Registry route lookup 仍拒绝。该测试验证提交结果的授权门禁，不是 SQLite 事务内部的并发锁注入。
+- **Same-path 语义：** 同 Path Generation 的 replacement Listener 可按既有设计复用此前已验证 route marker；Path Generation 变化拒绝旧 marker。不能把“旧 Socket 不可用”扩大解释为“同一逻辑 Path Generation 的新 Socket 也必须丢弃已验证 Peer”。
+- **Recipient WINDOW：** `verifiedChatPeers` 可参与 `initializeLanChatRecipientSnapshot()` 的 message-level recipient candidate；`isDiscoveryPending()` 和事务内 `setTargets()` 双重校验固定 `delivery_deadline_ms`，过期/冻结后不会新增 target。兼容 cache 更新不延长窗口、不重写已冻结 target；endpoint 本身不构成 ACK 或 payload send 授权。
+- **CI：** 最终隔离 SHA `5c3b13d6f74644dcfc789ded82f6ddfc5653c328` 的 Run [47769354472](https://github.com/shua00/rebackmyphone3test/actions/runs/47769354472) 精确匹配，8/8 Jobs success；Android unit-test、Debug/Slim Release APK及artifact上传成功；Python 639 tests / 1 skipped。
+- **边界：** 静态审计 + 隔离状态测试，不是 marker SQLite transaction 内部并发注入；生产运行时代码未修改。阶段0继续开放。
