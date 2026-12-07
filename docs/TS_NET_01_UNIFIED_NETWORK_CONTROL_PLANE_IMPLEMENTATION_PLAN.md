@@ -2672,3 +2672,26 @@ ACK worker 的规则：
 - R1 的隔离实现与测试已通过 CI；生产 `LanNetworkPath.java` 仍为 blob `c7706047a2838375d8a7800a7afcca3873b386bb`，生产 `TrackingService.java` 仍为 blob `8be30a62c67033284ff141fd04ce508866f11101`，本批没有修改生产运行时代码，也未回灌隔离修复。
 - R2 仍开放：候选身份仍可能混入 Ethernet、bridge、虚拟或 OEM 私有接口；本批没有定义或猜测接口名，也没有解决多个候选的身份/优先级。ConnectivityManager 与真实 NetworkInterface 联合快照、真实热点接口识别、UDP/Listener 收敛仍需真机验证。
 - 下一批建议针对 R2 候选身份精确性设计证据与隔离测试；ZTE Android 11、Redmi Note 8 Android 15、Redmi 4X API25 真机矩阵仍未完成。阶段0第2批继续开放，阶段0整体不关闭。
+
+
+## 0.40.18 AP 候选身份精确性与 Android 可用接口证据审计（2026-12-07）
+
+**生产调用链复核（只读）**
+- 生产 `TrackingService.currentLanTransferPathSet()` 先收集所有 Android Wi-Fi Network 路径，再调用 `enumerateUnrepresentedLanCandidates()` 合并本地接口候选。
+- `enumerateUnrepresentedLanCandidates()` 遍历 `ConnectivityManager.getAllNetworks()`，只把明确标记为 CELLULAR/VPN 的 interfaceName 放入排除集合；没有排除 Ethernet，也没有把其他 NetworkCapabilities 的 transport 与本地候选一一关联。
+- `LanNetworkPath.enumerateLocalInterfaceCandidates()` 仅按接口 up、非 loopback、site-local IPv4 等条件构造 `LOCAL_INTERFACE_CANDIDATE`，候选对象不携带接口类型、tethering来源或“已确认是 Wi-Fi AP”的证据。
+- `LanTransferPathSet.select()` 对唯一候选只做 kind/network/排除名/已表示接口和地址/子网及广播地址检查；若它是唯一未排除候选就会加入 PathSet。因此单个 Ethernet/bridge/虚拟接口可能被误当作 AP 候选。多个未排除候选则抛 IOException；由于调用方先构建整体 PathSet，STA Wi-Fi 路径也可能无法作为本次完整快照发布，调用方转而保留上一次完整计划。
+- 现有 `LanTransferPathSetTest.rejectsMultipleUnrepresentedCandidates()` 只证明多个候选会被拒绝；没有证明唯一 Ethernet/bridge 候选会被拒绝。静态按当前逻辑可推导，唯一 `eth0` 私网 IPv4 候选会通过同一准入分支。
+
+**Android API 可用性核对**
+- 应用 `minSdk=21`、`targetSdk=34`、`compileSdk=34`；Manifest 有 ACCESS_NETWORK_STATE/ACCESS_WIFI_STATE，但没有 `MANAGE_WIFI_INTERFACES` 或 `TETHER_PRIVILEGED`。
+- Android 公共 `TetheringManager.TetheringEventCallback.onTetheredInterfacesChanged(Set<TetheringInterface>)` 与 `TetheringInterface` 在当前官方 API 文档中标注为 API 36；不能覆盖本项目现有的 API21+ 兼容面，也不能用于当前 API25/30/35 真机矩阵。[TetheringManager callback](https://developer.android.com/reference/android/net/TetheringManager.TetheringEventCallback)；[TetheringInterface](https://developer.android.com/reference/android/net/TetheringInterface)
+- Android 13/API33 提供 `WIFI_INTERFACE_TYPE_AP` 等类型常量；但公开的 `WifiManager.reportCreateInterfaceImpact()` 是查询“若创建某类型接口会不会影响现有接口”的预测接口，要求 `MANAGE_WIFI_INTERFACES` 与 ACCESS_WIFI_STATE，并不返回当前 AP 接口名。本应用没有该权限，且该 API 语义本身也不是活动接口枚举。[WifiManager API](https://developer.android.com/reference/android/net/wifi/WifiManager#reportCreateInterfaceImpact(int,boolean,java.util.concurrent.Executor,java.util.function.BiConsumer))
+- AOSP 的 `TETHER_STATE_CHANGED` 文档确实描述了 active tether/available tether 的接口名 extras，但 action 与这些 extras 均标注 `@hide`；当前生产 Receiver 明确只用广播触发快照刷新，不读取 extras。不能把隐藏 extras 当成跨 OEM/跨版本稳定的公共 API。[AOSP ConnectivityManager.java](https://android.googlesource.com/platform/frameworks/base/+/20b699db64798141e981031de3a23c666cccfe5a/core/java/android/net/ConnectivityManager.java#312)
+
+**结论与修复约束**
+- 当前没有证据支持一个可在 API21-35、普通应用权限及多 OEM 设备上通用、可靠地识别热点 AP interfaceName 的公共 API。接口名白名单、私网网段猜测、仅凭“热点开关已开启 + 唯一候选”都不足以构成接口角色证明。
+- 本批不修改生产或隔离运行时代码，不把唯一候选的误准入用测试掩盖，也不引入接口名猜测。R2 保持开放。
+- 后续实现方向：为候选增加显式来源/角色证据（例如经验证的平台 tethering interface source 或经过设备实测的 OEM adapter）；未经确认的候选只能作为诊断信息，不可直接提升为 AP Listener/广播路径。还需把“已验证的 Android Wi-Fi Path”与“AP 候选不完整/歧义”分开处理，避免一个额外 Ethernet/bridge 候选阻断整个 STA PathSet；对于 AP 旧路径的撤销，仍须遵守完整快照/最后已知良好路径保留规则。
+- 真机取证重点：ZTE Android11/API30、Redmi Note8 Android15/API35、Redmi4X/API25，分别在热点关闭、开启、STA+AP并存、连接外部 Ethernet/USB/bridge（若设备支持）、热点切换期间采集 interface name、IPv4/prefix/broadcast、ConnectivityManager Network/Capabilities/LinkProperties、广播投递和 Socket 实际源地址。记录 OEM/Build 指纹，不推断通用接口名。
+- 阶段0第2批继续开放；R1 仍仅隔离修复，未移植生产；R2 未修复；真机矩阵未完成；阶段0整体不关闭。
