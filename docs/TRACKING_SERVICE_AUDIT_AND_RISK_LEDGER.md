@@ -512,3 +512,14 @@
 - **中间失败：** Runs 47750553542、47750942073 的新测试夹具分别误用 NetworkCapabilities.addTransportType() 和不存在的 NetworkCapabilities.Builder，编译失败；已改为对应用层布尔 predicate/helper 的测试，最终 CI 通过。
 - **未验证：** Android 实际 VPN/underlay capabilities 组合、VPN 分流与真实 UDP 路由、无互联网 Wi-Fi 真机可达、STA/AP 热点事件投递、OEM AP 接口枚举和切换收敛均未验证。Hotspot receiver 目前只有源码级 event-only 证据。
 - **风险状态：** 隔离分支诊断分类修正通过 CI；生产运行时代码未修改、未回灌。不得将 Robolectric 结果描述为真实 Android 网络矩阵通过；阶段0第2批继续开放。
+
+
+#### STA/AP 热点事件投递与 PathSet 收敛（2026-12-07）
+
+- **静态发现：** TrackingService 动态监听 WIFI_AP_STATE_CHANGED 与 TETHER_STATE_CHANGED；API33+ 使用 RECEIVER_NOT_EXPORTED，低版本使用旧注册重载。Receiver 仅触发重新枚举，不信任广播 extras。完整 PathSet 由 ConnectivityManager Wi-Fi Networks + 未表示的本地 LAN 接口候选组成；不完整快照 fail-closed 并保留最后完整 PathPlan。
+- **缺陷：** hotspot-path-refresh 原先没有进入 executeMaintenance 的 coalesced allowlist，重复热点广播会重复排队系统快照刷新。
+- **隔离修正：** SHA 2737118fdcaf1e7b0b8687bf6ad4cec0fd7c9185，将 hotspot-path-refresh 纳入既有合并通道；突发事件合并为一个排队任务及最多一次 rerun，无新线程/轮询。
+- **新增测试：** TrackingServiceHotspotEventMatrixTest SDK23/25/33，直接调用 Receiver.onReceive，验证两种 action 混合突发合并、API33 注册路径和 Service destroy 后不再入队。LanTransferPathSetTest 新增 STA/AP 共存、AP 消失/重现、STA 切换时保留 AP 的逻辑矩阵。
+- **CI：** 最终 SHA 2b0c78996de6cf1bf492bcf1b2b7fafefe4e8083，Run [47755582691](https://github.com/shua00/rebackmyphone3test/actions/runs/47755582691) 精确匹配，8/8 jobs success；Android unit-test、Debug APK、Slim Release APK及 Python/模拟器/Socket Binding 任务通过；artifact ZIP 824,117 bytes。
+- **限制：** Receiver 测试直接调用 onReceive，不证明 Android/OEM 真正广播投递；PathSet 测试使用构造路径，不执行真实系统接口枚举；未验证真实热点接口识别、UDP/Socket 可达、Listener generation 收敛及延迟。
+- **风险状态：** 隔离修复与 Robolectric/CI 通过；生产运行时代码未修改、未回灌。ZTE Android11、Note8 Android15、Redmi4X API25 真机热点切换与广播兼容性仍开放。
