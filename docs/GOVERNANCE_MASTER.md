@@ -292,3 +292,6 @@
 
 
 - TS-NET-01 STA/AP 热点事件与 PathSet 收敛：事件 [GOV-2026-12-07-009](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.15。隔离分支修复 hotspot-path-refresh 未进入 coalesced maintenance allowlist 的问题，突发事件最多形成一次排队刷新及一次新快照 rerun；新增 SDK23/25/33 Receiver 应用层测试和 STA/AP PathSet 出现、消失、STA 切换测试。最终 SHA 2b0c78996de6cf1bf492bcf1b2b7fafefe4e8083 的 Run [47755582691](https://github.com/shua00/rebackmyphone3test/actions/runs/47755582691) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及跨平台 Python/模拟器任务通过。**Receiver 测试直接调用 onReceive，不等于 OEM 广播实际投递；PathSet 测试不等于真实接口枚举；生产运行时代码未修改、隔离修复未回灌。** 真机 STA/AP、热点广播、UDP/Listener 收敛仍待验证。
+
+
+- TS-NET-01 本地网卡枚举完整性与 AP 候选误判审计：事件 [GOV-2026-12-07-010](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.16。只读对照生产/隔离源码发现：单接口 `NetworkInterface.isUp()` 异常会被静默跳过，可能把不完整枚举当成 AP 消失；本地私网接口候选未充分区分 Ethernet/bridge/虚拟/OEM 接口，多候选时 PathSet fail-closed。现有测试未直接覆盖系统 ConnectivityManager 与 NetworkInterface 枚举。**本批无运行时代码修改、无新 CI；仅记录静态风险，尚未真机复现。** 下一批在隔离分支抽取可注入枚举边界并补齐异常/混合接口测试；生产代码保持只读，阶段0继续开放。
