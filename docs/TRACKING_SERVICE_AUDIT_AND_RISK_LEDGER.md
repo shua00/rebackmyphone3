@@ -553,3 +553,12 @@
 - **决策：** 目前没有证据证明 API21-35 普通应用可跨 OEM 稳定获得活动 Wi-Fi AP interfaceName。不得靠 eth0/br0/wlanX 白名单、私网段或热点开关+唯一候选作通用身份依据。本批不修改运行时代码，不宣称 R2 已修复。
 - **后续约束：** 引入候选来源/角色证据；未知候选只保留诊断属性，不直接准入 AP Listener/广播。将已验证 Android Wi-Fi Path 与 AP 候选歧义分层，避免无关 Ethernet/bridge 阻断 STA PathSet；旧 AP 路径仍需完整快照或最后已知良好保留门禁。真机需在 ZTE Android11/API30、Note8 Android15/API35、Redmi4X/API25 验证热点关闭/开启、STA+AP、外接 Ethernet/bridge（若支持）、切换窗口和真实 Socket 源地址。
 - **状态：** R2 审计发现已细化，修复仍待证据与设计；R1 生产风险未关闭，真机矩阵未完成，阶段0继续开放。
+
+
+#### R2a：排除 ConnectivityManager 已表示的非 Wi-Fi 接口（2026-12-07）
+
+- **隔离修正：** 最终隔离 SHA `c6c53cc13010e27e335033066efacaad1701b057`。新增 transport 过滤 helper，并在 `enumerateUnrepresentedLanCandidates()` 中把已由 ConnectivityManager 表示的 CELLULAR/VPN/ETHERNET/BLUETOOTH/unknown/non-Wi-Fi Network interfaceName 加入排除集合；混合 Wi-Fi+非 Wi-Fi transport 也不会作为“纯 Wi-Fi 未表示 AP 候选”再次准入。LinkProperties/interfaceName 不完整时 fail-closed。
+- **测试：** `LanNetworkPathTransportMatrixTest` 覆盖纯 Wi-Fi 保留、Ethernet、Bluetooth、Cellular、VPN、Wi-Fi+Ethernet 与 unknown transport 排除，SDK23/24/25 matrix。它验证的是 transport helper，不模拟真实设备的 ConnectivityManager Network/LinkProperties 快照。
+- **CI：** 实现提交 `f03b81e85ca4d2392c45331fda5814a52ec7fe48` 的 Run 47764827332 首轮因既有 NetworkCallback rollback 测试启动线程竞争失败（API23 default registration failure 被 startup worker 先消费）。最终测试隔离提交 `c6c53cc13010e27e335033066efacaad1701b057` 修正为先 join startup、清理其 observer，再注入故障。Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856) head SHA 精确匹配且 8/8 jobs success；Android unit-test、Debug APK、Slim Release APK及artifact上传成功；artifact ZIP 826,201 bytes。
+- **剩余风险：** 仅能排除 ConnectivityManager 已表示的非纯 Wi-Fi interface。未表示的 Ethernet/bridge/虚拟/OEM私有接口仍可能被当作唯一 AP candidate；多 orphan candidates 仍可能使整体 PathSet 失败。没有解决 API21-35 普通应用跨 OEM AP interfaceName 的权威识别来源。
+- **生产边界：** 生产 TrackingService blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`，LanNetworkPath blob 仍为 `c7706047a2838375d8a7800a7afcca3873b386bb`；未修改生产运行时代码，未回灌隔离修复。R2 部分缓解但仍开放；真机矩阵未完成。
