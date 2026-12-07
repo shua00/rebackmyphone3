@@ -2787,3 +2787,23 @@ ACK worker 的规则：
 **未关闭边界**
 - `markPeerRouteRegistryAdmitted()` 第二个 SQLite transaction 内 revoke 竞态仍未单独动态阻塞；revoke 后兼容缓存更新与消息创建时固定 WINDOW recipient snapshot 的关系仍需审计。
 - 生产 `TrackingService.java` 未修改；本批仅测试代码，无生产运行时代码/协议修改或回灌。R2 orphan interface、真机/OEM矩阵、Python shutdown/systemd、资源预算仍开放；阶段0 DRAFT / NOT EXIT。
+
+
+## 0.40.24 Late Registry-admission marker 与 WINDOW recipient snapshot 静态安全边界（2026-12-07）
+
+**Late marker 结果**
+- 新隔离测试：`TrackingServicePeerChallengeHandlerTest.lateRegistryAdmissionMarkerAfterRevokeCannotAuthorizeRetiredListener()`，最终执行 SHA `5c3b13d6f74644dcfc789ded82f6ddfc5653c328`。
+- 测试先完成真实 `LanChatStore.upsertPeer()` 和精确当前 Listener 的 Registry admission，再撤销 Owner/移除 Lease；随后模拟延迟的 `markPeerRouteRegistryAdmitted()` SQLite CAS 在 revoke 后完成。DB 中 `verified_route_admitted=1` 可存在，但 Registry 已无当前 binding，旧 Socket 的 `isCurrentLanChatTargetBinding()` 返回 false，`hasFreshLanChatPeerRoute()` 也返回 false。说明 marker 本身不能重建已撤销 Listener 的 route/send authority。
+- 这是“marker commit 在 revoke 后完成”的确定性状态测试，不是通过 SQLite 锁真正并发阻塞 `markPeerRouteRegistryAdmitted()` 方法内部；它验证 commit 结果的下游授权门禁。相同 Path Generation 的新 Listener 可按既有 same-path replacement 规则复用此前已验证路由；Path Generation 变化则由已有测试拒绝旧 marker。
+
+**Compatibility cache 与固定 WINDOW 收件人窗口**
+- `verifiedChatPeers` 不只是显示缓存：`initializeLanChatRecipientSnapshot()` 会把其中 Peer 身份作为 message discovery-window 的候选收件人。
+- 但窗口门禁有双重检查：`LanChatStore.isDiscoveryPending()` 查询同时要求 `state='discovery_pending'` 且 `delivery_deadline_ms` 未到期；`setTargets()` 在 SQLite transaction 内重新读取 state/deadline，过期或已冻结消息执行幂等 no-op，不插入新 target。消息创建时 `enqueueWithRecipientSnapshot()` 已有 target rows 时也不会重写冻结集合。
+- 因此在 revoke 后兼容 cache 更新可能影响仍开放的 discovery window，但只是在原绝对截止时间前将一个此前已通过 nonce/Registry 验证的 Peer 身份加入消息级收件人集合；不延长窗口、不修改已冻结消息。端点仍不是 ACK 证据或 payload send 授权，实际发送需要当前 Registry binding，或严格 single-listener + current Lease + exact durable marker fallback。
+- 该结论为生产代码静态调用链审计；本批没有修改 recipient window/protocol。
+
+**CI**
+- 最终隔离 SHA `5c3b13d6f74644dcfc789ded82f6ddfc5653c328` 的 Run [47769354472](https://github.com/shua00/rebackmyphone3test/actions/runs/47769354472) head SHA 精确匹配，8/8 Jobs success；Android `testDebugUnitTest`、Debug/Slim Release APK及artifact上传成功；Python 639 tests / 1 skipped。Artifact 826,208 bytes。
+
+**边界**
+- 本批只增加隔离测试并完成静态审计；生产运行时代码未修改。R2 orphan interface、真机/OEM矩阵、Python shutdown/systemd、资源预算和正式阶段0报告仍开放；阶段0 DRAFT / NOT EXIT。
