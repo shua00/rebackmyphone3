@@ -47,7 +47,7 @@
 ### 2.3 交付与授权状态
 `NOT_AUTHORIZED`、`TEST_AUTHORIZED`、`ISOLATED_VERIFIED`、`REVIEW_PENDING`、`PRODUCTION_AUTHORIZED`、`PRODUCTION_SYNCED`、`PRODUCTION_VERIFIED`。授权只在用户明确表达的范围内有效。
 
-## 3. 当前全局状态（2026-12-03快照）
+## 3. 当前全局状态（2026-12-07更新；保留历史快照信息）
 
 - 治理阶段：TrackingService核心生命周期/网络路径/存储可靠性并行治理；LAN P2P V2仍持续推进。
 - 当前首要工作：**P0 TS-NET-01 Primary ingress Lease 发布失败及 UDP 监听反复重启**。现场日志 2026-12-03 19:05:29–19:05:54 每 5 秒重复 `Primary ingress Lease became stale after publication`，每次先获取 MulticastLock；当前生产 HEAD `74cce04635644a6e783254684bf1a93cfd835304` 的 TrackingService 调用链已确认 sentinel 非空但未注册 Lease，随后仍执行 capture 并失败。隔离修复分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` 已从该精确 HEAD 建立；生产代码尚未修改。其他已完成/待审查工作保持原记录。TS-DATA-02隔离候选最终代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a` 对应最终Run `47047132814` 8/8 Jobs通过。测试分支最新文档提交（本轮现场记录与索引）`a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e`。ZTE A2023BH Android 11已完成单设备局域网HTTP 503保留、HTTP 200真实gzip落盘、clearAfter=false保留、clearAfter=true清理快照且活动日志保留的现场验证；Rescue2 0/1统计口径与HTTP上传结果不一致，已登记为独立治理项。Redmi Note 8 Android 15、Redmi 4X API 25、热点/移动数据/VPN切换、真实中途断连、长期日志增长及A级独立审查仍待完成；生产代码未修改，B级不自动放行生产同步。
@@ -56,6 +56,10 @@
 
 - 当前生产同步授权：TS-LC-01/02、TS-LISTENER-01、TS-DATA-02、TS-NET-02的候选代码均不得据此总控建设自动获得生产同步授权；须按专题单独取得明确授权。
 - 审查机制：采用A级独立人员审查、B级多视角替代审查、C级作者自检/CI三级分级。当前没有可用独立审查账号；不得将作者自审或助手复核标记为A级。B级必须明确记录审查主体、范围、反向审查结果、证据边界和残余风险；高风险变更不得仅凭B级自动放行。
+
+
+- **2026-12-07 状态更新（GOV-2026-12-07-021）：** Python chat.py、rescue2.py、server2.py 进程退出子项已在测试仓库隔离分支通过真实子进程/loopback CI；代码 HEAD `2757688ad3d52df55fa912f688c0a8756cbab69d`，Run [47801533284](https://github.com/shua00/rebackmyphone3test/actions/runs/47801533284) attempt 2 success，Python 650 tests / 1 skipped；Android Build 按路径过滤 skipped。该结果仅为 `ISOLATED_VERIFIED`，生产运行时代码未修改、未回灌。chat/rescue2 活动 HTTP handler drain、Server2 长阻塞 Executor worker、第二次 SIGTERM、SQLite 长锁与 Armbian systemd 10 秒停止预算仍未验证。Stage 0 继续 `IN_PROGRESS / DRAFT / NOT EXIT`。
+- **当前硬门槛：** Stage 0 六条审计线满足各自 Exit 条件后，才进入 Framework Design Freeze；冻结通过后才进入 Implementation。不得把 Python 三服务退出子项通过等同 Stage 0 Exit。
 
 ## 4. 专题总表
 
@@ -72,7 +76,7 @@
 | TS-LC-01/02旧候选PR | BLOCKED（独立审查） | PR候选Run `46881280116` 8/8通过 | 未审查、未合并、未同步生产 | [Draft PR #4](https://github.com/shua00/rebackmyphone3test/pull/4)，head SHA `3e62802247ff7f51f76bd5fe9d91efc51139746b`；采用 `registrationLock` | 与当前 `ServiceRegistrationGate` 候选不是同一实现；不能合并两套CI证据。PR #4保持Draft |
 | TS-LISTENER-01 | BLOCKED（独立审查/设备验证） | CI_PASSED：Run `46883571471`第二次尝试（run_attempt=2）8/8 Jobs成功；Android单测、Debug APK、Slim Release APK成功；首次失败为Robolectric Maven依赖下载 `SocketException: Connection reset`，无业务代码变更后重跑成功 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-listener-01-noop-reschedule-prod-baseline` HEAD `150d52398c34f1073310a4a1749429cbc64e52d9`；CI验证提交 `5812c70fa09e52124ce9e7ecfcf95280339b071d`；候选代码提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4`；Artifact 817,056 bytes / ID `15673318203` | 独立审查和真机/OEM Listener运行/失败恢复验证待完成；不把自动化CI通过视为生产同步或现场验收 |
 | TS-DATA-02 | TESTING（隔离候选冻结；ZTE单设备现场验证完成，其他设备/网络待验证） | DEVICE_VERIFIED（范围限定：ZTE A2023BH Android 11、当前局域网；另有CI Run `47047132814` 8/8 Jobs） | TEST_AUTHORIZED / ISOLATED_VERIFIED / REVIEW_B_PASSED_WITH_LIMITATIONS / FIELD_PARTIAL / REVIEW_A_PENDING；生产未授权同步、未修改 | 测试分支 `test/ts-data-02-log-upload-snapshot` 最新文档提交 `a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e`；代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`；[隔离验证报告与现场记录](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md) | ZTE单设备已验证HTTP 503保留、真实gzip落盘、clearAfter=false保留、clearAfter=true清理已封存快照并保留新活动日志；Rescue2 0/1时间戳统计不能代表HTTP结果，需单独治理。Redmi Note 8/Redmi 4X、热点/移动数据/VPN切换、真实网络断连、长期增长及A级独立审查仍待完成；高风险日志保留/删除变更不得仅凭B级放行，生产同步需A级审查或用户明确例外决策并另行授权 |
-| TS-NET-01 | AUDITING / IN_PROGRESS（P0；阶段0未退出） | P0-1～P0-4、P0-1b/1c、Python Fragment 跨 Listener、Android ACK/Fragment Context 与网络路径已在隔离分支动态测试；P0-1 复现旧 Message lane 将 Peer endpoint 从新 8888 覆盖回旧 8887；P0-4 复现 chat/rescue2/server2 旧任务在 Listener rebind 后继续持久化并尝试 retired Socket ACK。Android R1（枚举异常 fail-closed）隔离验证通过；R2a 只排除 ConnectivityManager 已表示的非 Wi-Fi 接口，orphan bridge/virtual/OEM 候选仍开放。Python Dispatcher submit-close stranded queue 与 close timeout worker alive 已复现。所有结论均非生产修复 | ISOLATED_TESTED / CI_PASSED；最新 Python-only Run 47770271060：641 tests / 1 skipped，7/7 Jobs success（Android build按路径过滤 skipped）；最近 Android build Run 47769354472：8/8 Jobs success；真实设备/OEM矩阵未完成 | 隔离分支 `test/ts-net-01-p0-ingress-lease-20261205` 最新测试 SHA `4ca0ceff37334ffb4fca49ca3cde6db88b2400de`；[Python lifecycle Run 47770271060](https://github.com/shua00/rebackmyphone3test/actions/runs/47770271060)；[Android build Run 47769354472](https://github.com/shua00/rebackmyphone3test/actions/runs/47769354472)；专项计划 §0.40.17–§0.40.25；事件 GOV-011–GOV-019 | 下一步先评审 §0.40.26 Python process shutdown 状态机提案（GOV-020，design-only、待用户批准）；批准后仅在隔离分支验证 admission-stop、drain/cancel、SIGTERM/KeyboardInterrupt/systemd 10s stop budget；随后继续 Android marker transaction/WINDOW 与真机接口路径/OEM、资源预算和阶段0正式报告 |
+| TS-NET-01 | AUDITING / IN_PROGRESS（P0；阶段0未退出） | Android ACK/Fragment Context、Ingress Lease、Listener generation、跨端 Fragment/ACK 与网络路径已有多批隔离动态证据；Python Dispatcher admission/drain 与 chat.py/rescue2.py/server2.py 统一退出已通过隔离 subprocess CI。最新 Python Run 47801533284 attempt 2：650 tests / 1 skipped；Server2 活动 HTTP worker 与主/health/UDP Socket 释放测试通过。 | Python shutdown 子项 ISOLATED_VERIFIED；其余 Android/网络风险仍 OPEN；生产运行时代码未同步 | 隔离分支 `test/ts-net-01-p0-ingress-lease-20261205` 代码 HEAD `2757688ad3d52df55fa912f688c0a8756cbab69d`；[Python shutdown CI](https://github.com/shua00/rebackmyphone3test/actions/runs/47801533284)；专题计划 §0.40.21–§0.40.27；GOV-015–GOV-021 | 继续验证 `markPeerRouteRegistryAdmitted()` 第二个 SQLite transaction revoke race、compatibility cache 与固定 WINDOW recipient snapshot；补充 chat/Rescue2 活动 HTTP handler drain、Server2 长阻塞 worker、第二次 SIGTERM、systemd 10s 与真实设备/OEM网络证据。不得生产同步或宣布 TS-NET-01/Stage 0 完成 |
 | TS-NET-02 | AUDITING | STATIC_AUDIT：Secondary Listener可验证Peer，但空收件人首发只走主路径；主Listener绑定失败时次路径不提升为发送入口 | 仅静态发现；未授权生产实现 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)及TrackingService风险台账 | 先明确多路径收件人准入/发送降级语义，再建立隔离回归 |
 
 ## 5. 测试仓库开放PR快照
@@ -234,6 +238,8 @@
 - **测试强度细化**：Python Dispatcher 已有 ACK lane 隔离/队列上限测试，但没有 close-vs-submit 并发测试；Recovery 生命周期测试是 AST + FakeThread 结构化测试，真实 UDP 子进程测试覆盖收发而非停服 drain。
 - **Android Store closer 细化**：daemon closer 按序等待 Executor；awaitTermination 没有总超时，被中断后继续等待。长期阻塞任务可能使 closer/Store 长期保留；这是源码语义，未动态复现。不能以超时强制关闭 SQLite，须先建立 DB 使用者退出屏障。
 - 下一步需将静态审计结论转成可控 Barrier/Event 故障注入，验证 Python Dispatcher 与三服务停服、Android destroy 并发和资源最终收敛；阶段0仍未通过。
+- 后续状态更新见 GOV-2026-12-07-021：Python 三服务停服状态机已在隔离分支接入并通过 CI；该子项不代表 Android destroy 并发、真实 systemd 10 秒预算或 Stage 0 整体完成。
+- 最新事件：[GOV-2026-12-07-021](GOVERNANCE_EVENTS/2026-12.md)；技术细节见 [TS-NET-01 §0.40.27](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)。
 
 - TS-NET-01 Android Outbox target 状态门禁缺陷与隔离回归：[2026-12-06 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-06-001`；详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.34。
 

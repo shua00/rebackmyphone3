@@ -2868,3 +2868,37 @@ ACK worker 的规则：
 
 **批准边界**
 - 本节是基于 §0.40.25 静态审计与隔离复现的设计提案，不是实现决定；没有修改任何 runtime code、协议、依赖或生产部署配置。开始实现前需用户批准状态机/超时/任务 drain 策略。阶段0仍 DRAFT / NOT EXIT。
+
+
+## 0.40.27 Python 三服务 process shutdown 隔离接入与 CI 验证（2026-12-07）
+
+**隔离实现与范围**
+- 隔离仓库：`shua00/rebackmyphone3test`；分支：`test/ts-net-01-p0-ingress-lease-20261205`。
+- 最新代码提交：Server2 接入始于 `38c5e839a5d7f301dcd6a874f7c7cee7ea611311`，后续修正与测试收口至代码 HEAD `2757688ad3d52df55fa912f688c0a8756cbab69d`；随后提交隔离文档 `9040b9cba723806345817cb485f9d1c2b2906c01`。
+- 通用基础：`BoundedPacketDispatcher` 已有原子 admission/close、共享 deadline drain 和结构化 report；`ProcessShutdownCoordinator` 汇总 SIGTERM/KeyboardInterrupt 退出、单飞清理和 callback 超预算报告。
+- chat.py：统一 `_run_service()`；HTTP 采用 timeout + `handle_request()`；UDP Listener 与 Recovery Worker 响应 shutdown Event；Dispatcher drain 后撤销发送权限并关闭资源。
+- rescue2.py：统一 `_run_service()`；菜单 SIGTERM 通过 KeyboardInterrupt 中断阻塞 `input()`；日志 HTTP、UDP Listener、Recovery Worker 进入统一退出；覆盖正常菜单返回、SIGTERM、SIGINT。
+- server2.py：先 bind 主 TCP，再启动 health/UDP/offline detector/cmd cleaner；HTTP accept、health accept、UDP recv 使用可中断 timeout；周期任务改用 Event.wait；保留 UDP Socket 到 Dispatcher drain 后关闭；关闭活动 HTTP sockets、取消未启动 Future、等待 Executor 最多 2 秒并报告残留 worker。
+- 三服务的 Outbox 恢复发送/分片窗口推进与服务主动 UDP 发送均纳入 process send gate；Dispatcher 中已准入的 handler 允许在 drain 阶段完成合法响应。
+
+**真实子进程测试**
+- chat.py：SIGTERM 与 SIGINT/KeyboardInterrupt 的真实 HTTP/UDP Listener 退出与端口释放。
+- rescue2.py：正常菜单返回、SIGTERM、SIGINT；覆盖真实 log receiver、UDP Listener，至少一条路径实际启动 Recovery Worker 并验证退出。
+- server2.py：SIGTERM 时让真实 HTTP Executor handler 阻塞在活动 client Socket；shutdown 关闭该连接后 handler finally 执行；检查主 TCP、health TCP、UDP 端口释放，Executor Future/worker、后台线程和活动连接状态。另测主 TCP bind 失败时不启动后台线程。
+- 这批是隔离分支 subprocess/loopback 证据；不是生产同步，也不是 Armbian/systemd、Android OEM 或物理 LAN 证据。
+
+**CI**
+- Run [47801533284](https://github.com/shua00/rebackmyphone3test/actions/runs/47801533284)，head code SHA `2757688ad3d52df55fa912f688c0a8756cbab69d`。
+- attempt 1 的 Python job 有 1 项 chat.py subprocess 测试因临时 HTTP 端口冲突（Errno 98）失败；Server2 子进程测试通过。仅重跑失败 job 后 attempt 2 成功。
+- attempt 2：Python 650 tests，650 中 1 skipped；validate-python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型和 Android change detection 成功；Android Build 按路径过滤 skipped，不计作 APK 构建通过。
+
+**未关闭边界**
+- chat.py 使用同步 `HTTPServer`；若当前 HTTP handler 阻塞，主线程可能尚未回到 request loop 检查 shutdown Event。当前测试证明空闲 Listener 的 SIGTERM/SIGINT 退出，不证明慢上传/阻塞 handler 的事务级 drain。
+- rescue2.py 的 `ThreadingHTTPServer` daemon request handler 尚未证明活动上传事务在退出前全部完成。
+- Server2 Executor 在 2 秒等待后若仍有 pending Future/worker，会报告而不会强制终止；Python 无法安全强杀任意阻塞线程，non-daemon worker 仍可能延迟解释器退出。
+- Recovery Worker 的 schema 初始化在 UDP Listener 启动路径上同步执行；SQLite 长时间 writer lock 下的 stop latency 未注入。
+- 第二次 SIGTERM 的加速/强制升级策略未实现；Armbian systemd `TimeoutStopUSec=10s` 真实停止预算未测量。
+- 生产分支 `feature/lan-p2p-v2-only` 的 Python/Android runtime、协议、SQLite schema、依赖与 systemd 配置均未修改；生产同步未授权。
+- Python 三服务进程退出子项标记为 `ISOLATED_VERIFIED`，不等于 TS-NET-01 整条线完成，更不等于 Stage 0 Exit。阶段0仍 `IN_PROGRESS / DRAFT / NOT EXIT`。
+- 下一批继续核对 TS-NET-01 尚未关闭的 Android marker transaction revoke-vs-SQLite commit 与兼容缓存/WINDOW 收件人快照边界；随后按总控优先级继续真实网络/OEM和其他 Stage 0 审计线。
+
