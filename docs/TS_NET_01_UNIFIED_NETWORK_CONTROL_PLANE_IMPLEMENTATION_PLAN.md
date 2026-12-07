@@ -2514,3 +2514,26 @@ ACK worker 的规则：
 - 默认观察器先失败、Wi-Fi observer 后失败两类回滚控制流，在 API 23 与 API 24 的 Robolectric 应用层测试均通过；与 §0.40.9 的 API23/24/25 正常注册/回调入口/销毁注销测试形成互补。
 - 未覆盖 API25 单独的注册失败场景、注销本身抛异常、非 SecurityException 的其他故障类型、真实 Android framework 注册失败及 OEM 行为；无互联网 Wi-Fi/蜂窝并存、VPN/热点事件与真机网络切换仍未验证。
 - 生产运行时代码未修改；本批次仅隔离测试与测试夹具。阶段0第2批继续开放，阶段0整体不关闭。
+
+
+## 0.40.11 API25 注册失败补测与回滚注销失败边界（2026-12-07）
+
+**隔离测试扩展**
+- 扩展 `TrackingServiceNetworkCallbackRegistrationRollbackTest.java`，增加 Robolectric SDK 25 的默认网络 observer 注册失败、Wi-Fi observer 注册失败两条场景；与 SDK 23/24 的覆盖合并后，默认注册失败和第二 observer 注册失败均覆盖 API 23/24/25。
+- 新增 SDK 25 组合故障注入：默认 observer 已注册、Wi-Fi observer 注册抛出 `SecurityException`，随后回滚调用 `unregisterNetworkCallback` 也抛出 `SecurityException`。
+- 该组合场景断言：生产方法仍将 `networkCallback` 与 `wifiLanNetworkCallback` 字段置空，但 system-side Shadow callback 集合仍残留 1 个 callback。此测试是对现有行为的缺陷暴露证据，不是期望行为或验收目标。
+
+**生产代码静态缺陷**
+- `registerNetworkCallback()` 的 catch 分支对两个 `unregisterNetworkCallback()` 都采用 `catch (Exception ignored) {}`，之后无条件将两个字段置空。
+- 因此若回滚注销失败，服务丢失了可再次注销的 callback 引用；后续 `onDestroy()` 只能看到空字段，无法再尝试注销这个残留观察器。当前测试模型证明的是该控制流及残留状态，不证明真实 Android framework 在何种故障下必然留下注册，也不量化其系统资源影响。
+- 这是一个明确的静态风险 + Robolectric 故障注入证据；生产运行时代码尚未修复，且本阶段未授权直接修改生产运行时代码。
+
+**CI 证据**
+- 最终隔离提交 `d627b6d28d8306f91a522ea5305805112fed9f2a`；Run [47734868610](https://github.com/shua00/rebackmyphone3test/actions/runs/47734868610) 的 head SHA 精确匹配，最终 `completed / success`。
+- 7 个前置 job 与 Android build 共 8 个 job 全部成功；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功，artifact `app-diagnostic-and-slim-apks` 上传成功，ZIP 821,310 bytes。
+- CI 日志确认 unit-test 任务级通过，未逐项打印本测试类各用例名称；按任务级证据记录，不声称逐项日志点名。
+
+**结论与后续**
+- API 23/24/25 注册失败回滚的应用层控制流已覆盖；SDK 25 注销失败时的 callback 引用丢失/注册残留风险已动态暴露。
+- 下一步应在隔离分支设计最小修复与反向回归：注销失败时保留待清理 callback 引用/状态，避免字段清空造成不可恢复的资源孤儿；还需定义后续重试和服务销毁时的处理。未完成修复前不把该风险标为关闭。
+- 真实 Android framework/OEM 注册与注销失败行为、真机资源残留仍未验证。阶段0第2批继续开放，阶段0整体不关闭。
