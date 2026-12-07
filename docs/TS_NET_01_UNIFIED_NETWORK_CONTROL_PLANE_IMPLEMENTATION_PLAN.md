@@ -2589,3 +2589,24 @@ ACK worker 的规则：
 - Robolectric 仅证明应用层移交、弱引用、重试与阻止重复注册控制流；不证明真实 Android framework/OEM 的 unregister 异常、Handler调度或进程清理行为。
 - 尚未完成 API23/24/25 真机重复销毁/重建、注销持续失败注入的设备验证、资源残留量化。
 - 生产运行时代码未修改；隔离修复未回灌。阶段0第2批继续开放，阶段0整体不关闭。
+
+
+## 0.40.14 Android Wi-Fi / VPN transport分类矩阵（2026-12-07）
+
+**静态源码核对**
+- currentLanTransferPathSet() 遍历全部 Android Networks，仅把 LanNetworkPath.isWifiLanNetwork(capabilities) 通过的 Network 纳入 Wi-Fi LAN PathSet；该 predicate 只检查 Wi-Fi transport 且排除 VPN transport，不要求 NET_CAPABILITY_INTERNET。因此无互联网 Wi-Fi 在应用策略上仍可作为 LAN 候选，不应因无公网能力被过滤。
+- Cellular-only、VPN-only、Ethernet-only 不满足 Wi-Fi LAN predicate；同时带 Wi-Fi 与 VPN transport 的 capabilities 也被排除。
+- buildNetworkSnapshot() 原先按 Wi-Fi → Cellular → Ethernet 分类，未优先检查 VPN。若 active capabilities 同时报告 VPN 与底层 Wi-Fi transport，诊断字段可能误标为 WIFI；这属于快照展示分类歧义，不代表 currentLanTransferPathSet() 已把 VPN 当作 LAN。
+
+**隔离最小修正与回归**
+- 隔离分支把 active transport label 抽为 classifyNetworkTransport(vpn,wifi,cellular,ethernet)，VPN 优先级高于底层 transport；仅修正诊断标签，不改变 LAN Path Selector、Socket binding、Path Generation 或 Peer Route。
+- 新增 LanNetworkPathTransportMatrixTest.java，Robolectric SDK 23/24/25 覆盖 Wi-Fi（含无 INTERNET 的策略输入）、cellular、VPN、VPN+Wi-Fi、Ethernet 和未知组合；并验证 VPN+Wi-Fi 的诊断标签为 VPN。
+- 测试通过布尔 transport 输入调用应用层 predicate/helper，不构造真实 Android framework NetworkCapabilities，不模拟系统默认网络选择或 callback 事件投递。
+- 最终隔离 SHA 88ba2d58506ba0c782d12c7d6538b01116eb8b88，Run [47751716220](https://github.com/shua00/rebackmyphone3test/actions/runs/47751716220) head SHA 精确匹配，8/8 jobs success；Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false 成功，artifact app-diagnostic-and-slim-apks 上传成功，ZIP 824,064 bytes。CI只提供 unit-test 任务级通过证据，日志未逐项打印本测试方法名。
+- 中间 Run [47750553542](https://github.com/shua00/rebackmyphone3test/actions/runs/47750553542) 与 [47750942073](https://github.com/shua00/rebackmyphone3test/actions/runs/47750942073) 因测试夹具误用 Android API 编译失败；已改为纯应用层 transport predicate/helper 测试，最终 Run 通过。
+
+**尚未覆盖与治理边界**
+- 未验证 Android 实际是否会向应用暴露 VPN+Wi-Fi 混合 transport capabilities；未验证 VPN underlay、分流/排除应用、蜂窝默认网络与 Wi-Fi LAN 并存时的真实系统路由和 UDP 收发。
+- 未验证无互联网 Wi-Fi 真机发现、STA/AP 同时存在、热点启停广播投递、OEM 私有 AP 接口及本地接口枚举的可靠性。
+- WIFI_AP_STATE_CHANGED / TETHER_STATE_CHANGED 当前是 best-effort event-only refresh；Robolectric 本批没有验证系统是否投递这些广播，也没有验证热点切换后真实接口快照是否及时收敛。
+- 生产运行时代码未修改；隔离诊断分类修正未回灌。阶段0第2批继续开放，阶段0整体不关闭。
