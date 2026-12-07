@@ -471,3 +471,12 @@
 - 早期 CI [47730198556](https://github.com/shua00/rebackmyphone3test/actions/runs/47730198556) 因测试使用 Robolectric 4.12.2 不支持的注解属性而编译失败；[47730547556](https://github.com/shua00/rebackmyphone3test/actions/runs/47730547556) 与 [47730955391](https://github.com/shua00/rebackmyphone3test/actions/runs/47730955391) 因 Shadow 调用旧 API 不支持的 NetworkRequest 查询方法而在测试任务失败，均为测试夹具问题。
 - 最终隔离 SHA `5906d6354f18f679f7c40e177c34f0ceef239789` 的 Run [47731347729](https://github.com/shua00/rebackmyphone3test/actions/runs/47731347729) 精确 SHA 匹配且整体 success；7 个前置 job 全部成功，Android unit test、Debug APK、Slim Release APK 与 artifact 上传成功。CI 未逐项打印四个新用例名称，按测试任务级证据记录。
 - 生产运行时代码未修改。API25 单独失败注入、注销失败、真实系统注册失败、OEM 行为、无互联网 Wi-Fi/蜂窝并存、VPN/热点切换仍未验证；阶段0第2批继续开放。
+
+
+#### API25 NetworkCallback 注销失败导致回滚残留（2026-12-07）
+
+- **静态代码证据：** `TrackingService.registerNetworkCallback()` catch 分支忽略 `unregisterNetworkCallback()` 异常，随后无条件清空 `networkCallback` 与 `wifiLanNetworkCallback` 字段。若注销失败，服务失去可再次注销的 callback 引用；`onDestroy()` 也无法通过已清空字段重试。
+- **隔离动态证据：** 最终隔离提交 `d627b6d28d8306f91a522ea5305805112fed9f2a`，测试文件 `TrackingServiceNetworkCallbackRegistrationRollbackTest.java`。Robolectric SDK 25 注入“默认 observer 注册成功 → Wi-Fi observer 注册失败 → 回滚 unregister 失败”，观察到两个服务字段均为空，但 Shadow system-side 注册集合残留一个 callback。该结果证明应用控制流会遗失句柄；不等于真实 Android framework/OEM 在现场必然产生同样残留。
+- **API覆盖：** 默认 observer 注册失败及第二 observer 注册失败现覆盖 SDK 23/24/25。SDK25注销失败组合故障单独覆盖。
+- **CI：** Run [47734868610](https://github.com/shua00/rebackmyphone3test/actions/runs/47734868610)，head SHA 精确匹配 `d627b6d28d8306f91a522ea5305805112fed9f2a`，整体 success；7 个前置 job + Android build 全部成功，unit-test、Debug APK、Slim Release APK及artifact上传成功（ZIP 821,310 bytes）。CI日志为任务级通过，未逐项打印新用例名称。
+- **风险状态：** 生产运行时代码未修改；该问题仍是开放风险，不能因隔离测试通过而标为已修复。后续应在隔离分支设计保留待清理句柄/状态及可重试注销的最小修复，并增加反向回归；真实系统/OEM注销失败及真机资源影响尚未验证。
