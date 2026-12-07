@@ -461,3 +461,13 @@
 - 三次中间失败均定位为测试夹具/断言问题：Network 构造不合法、测试抢在启动工作线程注册前断言、错误假设 onDestroy 会清空 callback 字段。最终测试直接调用注册方法以隔离启动线程调度；destroy 后断言 callback 已注销而字段仍保留原引用。生产运行时代码未修改。
 - 证据级别：Robolectric 应用层注册/注销和直接回调入口的任务级通过；CI 日志未逐项打印三条新用例名称。直接调用不模拟系统 NetworkRequest 匹配或真实 framework 事件投递。
 - 仍未覆盖真实设备无互联网 Wi-Fi 与蜂窝默认网络并存、VPN/蜂窝切换、STA/AP 热点事件、部分注册失败回滚、回调乱序/并发及 OEM 行为。属于待验证边界，不将其记为已解决。
+
+
+
+#### Android API 23/24 NetworkCallback 成对注册失败回滚测试（2026-12-07）
+
+- 隔离测试文件 `TrackingServiceNetworkCallbackRegistrationRollbackTest.java` 使用自定义 Robolectric Shadow 在 ConnectivityManager 注册入口注入 `SecurityException`；SDK 23 覆盖 INTERNET 默认请求失败及 Wi-Fi 第二观察器失败，SDK 24 覆盖 default callback 失败及 Wi-Fi 第二观察器失败。
+- 四条场景均断言两个 callback 字段清空、注册集合无残留；Wi-Fi 第二观察器失败时验证已注册的默认观察器被注销。验证的是应用层成对注册回滚控制流，不是 Android framework/OEM 的真实注册失败。
+- 早期 CI [47730198556](https://github.com/shua00/rebackmyphone3test/actions/runs/47730198556) 因测试使用 Robolectric 4.12.2 不支持的注解属性而编译失败；[47730547556](https://github.com/shua00/rebackmyphone3test/actions/runs/47730547556) 与 [47730955391](https://github.com/shua00/rebackmyphone3test/actions/runs/47730955391) 因 Shadow 调用旧 API 不支持的 NetworkRequest 查询方法而在测试任务失败，均为测试夹具问题。
+- 最终隔离 SHA `5906d6354f18f679f7c40e177c34f0ceef239789` 的 Run [47731347729](https://github.com/shua00/rebackmyphone3test/actions/runs/47731347729) 精确 SHA 匹配且整体 success；7 个前置 job 全部成功，Android unit test、Debug APK、Slim Release APK 与 artifact 上传成功。CI 未逐项打印四个新用例名称，按测试任务级证据记录。
+- 生产运行时代码未修改。API25 单独失败注入、注销失败、真实系统注册失败、OEM 行为、无互联网 Wi-Fi/蜂窝并存、VPN/热点切换仍未验证；阶段0第2批继续开放。
