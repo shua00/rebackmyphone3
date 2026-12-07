@@ -2900,5 +2900,35 @@ ACK worker 的规则：
 - 第二次 SIGTERM 的加速/强制升级策略未实现；Armbian systemd `TimeoutStopUSec=10s` 真实停止预算未测量。
 - 生产分支 `feature/lan-p2p-v2-only` 的 Python/Android runtime、协议、SQLite schema、依赖与 systemd 配置均未修改；生产同步未授权。
 - Python 三服务进程退出子项标记为 `ISOLATED_VERIFIED`，不等于 TS-NET-01 整条线完成，更不等于 Stage 0 Exit。阶段0仍 `IN_PROGRESS / DRAFT / NOT EXIT`。
-- 下一批继续核对 TS-NET-01 尚未关闭的 Android marker transaction revoke-vs-SQLite commit 与兼容缓存/WINDOW 收件人快照边界；随后按总控优先级继续真实网络/OEM和其他 Stage 0 审计线。
+- Android marker transaction revoke-vs-SQLite commit 已由 §0.40.28 的真实 SQLite writer-lock 测试补证；下一批聚焦 compatibility cache 更新与固定 WINDOW recipient snapshot 的动态交互边界，并继续 ACK receipt/Fragment ingress 及真实网络/OEM证据。
+
+
+
+## 0.40.28 Registry-admission marker 第二 SQLite transaction 与 Listener revoke 真实锁竞争验证（2026-12-07）
+
+**测试设计修正**
+- 首版尝试在 LanChatPathRegistry monitor 上建立屏障失败：LanChatDispatchContext.isCurrent() 内部会经 LanChatListenerRuntime.isCurrent() 查询 Registry Listener；持有 Registry monitor 会先挡住 Context 前置校验，而不是只挡住 recordVerifiedPeer()。
+- 第二版尝试在 upsert 后持有 Registry monitor也失败：同一个 Context current 检查仍需进入 Registry monitor，worker 未到达目标调用。两次失败均为测试屏障设计错误，不构成产品代码失败证据；对应 commits 0b10a61、145a470 保留在隔离分支历史。
+- 最终采用真实 Store 事务隔离：先显式完成 upsertPeer() 和当前 Listener 的 recordVerifiedPeer()；第二个 SQLite connection 持有 writer transaction；独立 worker 调用真实 LanChatStore.markPeerRouteRegistryAdmitted() 并在 SQLite 写锁处等待。
+
+**真实并发序列与结果**
+1. 当前 Owner/Listener Lease 有效，peer endpoint/path/generation/service instance 已写入，Registry Route 已准入。
+2. 第二连接持有 SQLite writer lock；markPeerRouteRegistryAdmitted() 在独立 worker 内进入真实方法并受阻。
+3. 测试在 marker transaction 提交前撤销精确 LanPathResourceOwner 并移除精确 LanChatListenerRuntime.Lease。
+4. 释放 SQLite writer lock；marker CAS 在 revoke 后成功提交，DB verified_route_admitted=1。
+5. 断言旧 Registry binding 仍为空、旧 LanChatDispatchContext stale、旧 Socket 的 isCurrentLanChatTargetBinding() 返回 false。durable admission marker 不会重建已撤销 Listener 的运行时发送权限。
+
+**测试与 CI**
+- 测试：TrackingServicePeerChallengeHandlerTest.durableRegistryMarkerTransactionMayCommitAfterListenerRevokeWithoutRestoringOldRoute()。
+- 最终代码 SHA：22f70e09b3b04a73a2670016bc0b9ce6f1c6917b；后续仅文档提交至隔离分支 HEAD 33401fbc38cd54c4de81e053441de2103f25fbde。
+- Run [47834069267](https://github.com/shua00/rebackmyphone3test/actions/runs/47834069267)：全部适用 jobs success；Android testDebugUnitTest、Debug APK、Release APK success；Python 650 tests / 1 skipped；Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 参考模型 success；Android Build 本次实际执行，没有被 path filter 跳过。
+- 测试直接验证真实 LanChatStore 第二事务的锁等待/提交顺序；不是完整 peer.ack handler 在第二事务内部的端到端注入。已有 handler 测试继续覆盖 marker 后 Context stale 与 compatibility cache 更新；same-path replacement / changed-generation 语义继续由原测试覆盖。
+
+**结论与边界**
+- markPeerRouteRegistryAdmitted() 第二 SQLite transaction 的 commit-vs-revoke 竞态现已从“只模拟提交后状态”提升为“真实 SQLite writer-lock + revoke + 释放锁”的动态证据。
+- 该测试证明 marker 可作为此前已完成 Registry admission 的 durable fact 在 revoke 后落盘；它不能使旧 Listener/Socket 重新 current，也不能单独授予 send authority。
+- revoke 后 compatibility cache 更新仍只在此前已认证的 peer 身份范围内影响未关闭的 discovery window；既有静态调用链认为绝对 deadline / setTargets() transaction gate 阻止窗口关闭后新增 target。该语义仍应补一项动态 Store/window 联合测试，避免仅凭静态推导结束。
+- 隔离测试提交：0b10a61、145a470 两次屏障设计失败；最终通过提交 22f70e0。失败均为测试未到达预期同步点，不是生产运行时代码缺陷。
+- 生产 TrackingService.java、LanChatStore.java 未修改；无协议、DB schema、依赖或生产回灌。
+- Stage 0 仍 IN_PROGRESS / DRAFT / NOT EXIT；TS-NET-01 整体仍 OPEN。
 
