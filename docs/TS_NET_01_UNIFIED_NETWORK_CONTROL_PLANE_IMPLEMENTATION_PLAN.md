@@ -2634,3 +2634,23 @@ ACK worker 的规则：
 - Robolectric 不证明 STA/AP 并发时真实 UDP 广播、Socket source binding、Listener bind/unbind、真实路由可达或切换延迟。
 - 真机仍需覆盖 ZTE Android 11、Redmi Note 8 Android 15、Redmi 4X API25：热点开启/关闭/重启、STA/AP 同时运行、客户端加入/离开、默认网络变化、VPN 开关与分流、广播缺失/重复、接口延迟出现/消失；记录 action 是否收到、ifname/IP/prefix、完整 PathSet fingerprint、Listener generation、UDP 收发与资源数。
 - **生产运行时代码未修改；隔离修复未回灌。** 本批隔离 CI 通过，不等于 OEM/真机矩阵通过；阶段0第2批继续开放，阶段0整体不关闭。
+
+
+## 0.40.16 本地网卡枚举完整性与 AP 候选误判审计（2026-12-07）
+
+**生产/隔离源码对照**
+- 生产分支 `feature/lan-p2p-v2-only` 与隔离分支当前均使用相同的 `LanNetworkPath.java`（blob SHA `c7706047a2838375d8a7800a7afcca3873b386bb`）及 `LanTransferPathSet.java`（blob SHA `a4791169baf96292f8339a714f9e7cc9ef9d79c5`）。生产 `TrackingService.java` blob SHA 为 `8be30a62c67033284ff141fd04ce508866f11101`；隔离分支为 `cf72331dedff27c4d9b90d8bd3eeb777062e75b1`。本次只读核对，未修改任何运行时代码。
+- `currentLanTransferPathSet()` 先读取所有 Android Networks 中符合 Wi-Fi 且非 VPN 的 Network/LinkProperties，再合并 `NetworkInterface.getNetworkInterfaces()` 产生的本地私网 IPv4 候选；`enumerateUnrepresentedLanCandidates()` 只按 ConnectivityManager 中明确标记为 CELLULAR/VPN 的 interfaceName 排除候选。
+
+**审计发现与风险**
+- `LanNetworkPath.enumerateLocalInterfaceCandidates()` 在 `NetworkInterface.isUp()` 抛出 `SocketException` 时直接跳过该接口，没有把枚举标记为 incomplete。若该接口恰为正在切换的 AP/STA 接口，调用方可能把“无法检查”误当成“接口不存在”，随后发布不完整但看似成功的 PathSet，存在过早撤销旧 AP Listener/Path 的风险。该风险是静态控制流推断，尚未通过真实设备复现。
+- 本地接口候选按“活动、非 loopback、site-local IPv4”筛选，并未通过路由表/Network LinkProperties 完整关联来证明它是热点 AP；除 Cellular/VPN 接口外，其他未被 Wi-Fi Network 表示的私网接口（例如 Ethernet、桥接或厂商虚拟接口）也可能成为候选。若出现多个候选，PathSet 会 fail-closed 拒绝整个集合；这可避免任意选路，但可能造成 STA/AP/其他适配器并存时可用性下降。
+- 当前测试覆盖构造好的 PathSet 与 Receiver 事件合并，不直接驱动 `ConnectivityManager.getAllNetworks()`、`NetworkInterface.getNetworkInterfaces()` 或其失败/竞态；因此“Wi-Fi + 蜂窝默认网络”“VPN + Wi-Fi”“STA + AP”仍只有应用层策略/集合逻辑证据，没有真实快照枚举证据。
+
+**后续隔离验证要求**
+- 为系统接口枚举建立可注入的快照边界，分别覆盖：正常 AP 候选、接口 down、isUp 检查异常、地址列表为空、枚举返回空、枚举整体抛错、STA 已由 Android Network 表示、Cellular/VPN 接口排除、Ethernet/虚拟接口并存、多个候选歧义。
+- 任何无法检查的接口状态必须与“明确不存在/明确 down”区分；若不能证明枚举完整，应保留最后一个完整 PathSet，而不是把不完整快照当作 AP 消失。
+- 先在隔离分支完成可重复测试与 CI，再决定最小修复；不得把候选地址当作可达性或认证证明。真实 OEM 接口名、路由、Socket binding 与热点启停仍需 ZTE Android 11、Note 8 Android 15、Redmi 4X API25 真机验证。
+
+**结论**
+- 本批为只读静态审计与测试覆盖差距登记，没有运行时代码修复，也没有声称真机矩阵通过。生产运行时代码保持只读；阶段0第2批继续开放，阶段0整体不关闭。
