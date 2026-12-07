@@ -442,3 +442,13 @@
 - 现有 `LanNetworkPathTest`、`LanTransferPathSelectorTest`、`TrackingServiceLifecycleTest` 固定 Robolectric SDK 34；新增隔离测试只覆盖 API 21/22 门禁。尚无 API 23/24/25 逐版本执行证据，也未找到独立 NetworkCallback 事件顺序/注册失败回滚测试。
 - 无互联网 Wi-Fi 的 NetworkRequest 配置不要求 INTERNET，但尚未动态证明真实设备在蜂窝默认网络并存时必然收到 Wi-Fi 回调或具备可用 LAN 数据路径。
 - 风险定级为验证缺口，不是已复现生产缺陷。需要 API 23/24/25 测试、可控回调事件序列，以及 ZTE Android 11、Note8 Android 15、Redmi 4X API25 真机验证；当前均未完成。
+
+
+#### Android API 23/24/25 LAN 路径门槛测试补充（2026-12-07）
+
+- 隔离提交 `491201b8ce8d0e7365548a1a6cc99ef7bf06bb49` 新增 `TrackingServiceApi23PlusNetworkCompatibilityTest.java`，分别覆盖 Robolectric SDK 23、24、25 的 Network-bound path/transfer path API 门槛与无网络 fail-closed。
+- 首次 Run [47714111337](https://github.com/shua00/rebackmyphone3test/actions/runs/47714111337) 因既有 Outbox 测试立即读取异步 `last_sent_endpoint` 而失败；隔离测试修订提交 `ba2f36e99a7648d5e8a11649f4843586cd14ad80` 加入限时轮询，不改生产运行时代码。
+- Run [47715936027](https://github.com/shua00/rebackmyphone3test/actions/runs/47715936027) 精确 SHA 匹配且 success；Android `testDebugUnitTest`、`assembleDebug` 成功，APK artifact 上传成功，7 个前置 job 全部通过。API23/24/25 测试类已编译进入成功测试任务；日志未逐项打印用例名称，因此证据不升级为逐项日志确认。
+- Artifact `app-diagnostic-and-slim-apks` 为 821,291 bytes ZIP。该测试只验证 Robolectric API 分支门槛，不代表真实设备网络回调、无互联网 Wi-Fi、VPN/蜂窝并存或 OEM 行为。
+- CI 另见 API21/22测试启动线程 `NoSuchFieldError: SECURITY_PATCH` 和 SQLite `CloseGuard` 未关闭警告；均未使本次任务失败，后续资源/兼容性批次再定点调查。
+- 生产运行时代码未修改；阶段0第2批继续开放。
