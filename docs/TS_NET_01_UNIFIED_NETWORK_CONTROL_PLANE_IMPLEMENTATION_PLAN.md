@@ -2771,3 +2771,19 @@ ACK worker 的规则：
 - 仍需核验 `AckIngressReceipt` 在实际 TrackingService 中完成 ACK 持久化后，旧 Context 驱动的 Fragment window advance / 其他 continuation 不会对 retired Socket 发生 send attempt；现有代码有多处 `isCurrent()` 门禁，但还需以实际 Socket 计数器故障注入证明。
 - 仍需动态验证 `markPeerRouteRegistryAdmitted()` 第二个 SQLite transaction 与 revoke 并发，以及兼容缓存 revoke 后更新是否会影响消息创建时固定的 WINDOW recipient snapshot。
 - 生产 `TrackingService.java` 与 `LanChatFragmentReceiveCoordinator.java` 未修改；本批仅隔离测试，无生产运行时代码/协议修改或回灌。阶段0继续 DRAFT / NOT EXIT。
+
+
+## 0.40.23 TrackingService ACK Receipt 后续 retired Socket 发送计数器验证（2026-12-07）
+
+**隔离集成测试增强**
+- 测试：`TrackingServicePeerChallengeHandlerTest.authenticatedAcksQueuedBeforeSamePathRebindPersistWithoutOldSocketAuthority()`，最终隔离 SHA `0eceff2eced48d152b2763466215b9603941806f`。
+- 将旧 Listener Socket 替换为 `CountingDatagramSocket`；在 ACK Executor barrier 之后，再对 `lanChatFragmentSendExecutor` 排入并等待第二个 barrier，确保 ACK Receipt 触发的 Fragment window continuation 已经 drain，然后断言 `oldSocket.sendCalls == 0`。
+- 测试同时保留两个正向持久化断言：旧 Listener 收到时已精确验证并捕获 Receipt 的 Fragment ACK 位图与最终 Chat ACK，即使同 Path Generation Listener rebind 后，两个 ACK 仍可完成 message-scoped durable mutation；但后续 Fragment window continuation 必须因旧 Context/Lease 失效而不向 retired Socket 发送。
+- 这是 TrackingService 真实 handler + 真实 DatagramSocket 子类计数器的 Robolectric 集成测试，不再只依赖 coordinator 的 Guard 替身或静态检查。它证明旧 Socket send 调用次数为 0，不等于真实 Android OEM Socket/系统网络栈真机验证。
+
+**CI**
+- 最终 Run [47768514544](https://github.com/shua00/rebackmyphone3test/actions/runs/47768514544)，head SHA 精确匹配 `0eceff2eced48d152b2763466215b9603941806f`，8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false`、artifact 上传成功；Python 639 tests / 1 skipped、Windows Socket Binding、Linux/Windows 三节点模拟器与 Rescue2 参考模型通过。Artifact `app-diagnostic-and-slim-apks` 为 826,167 bytes，SHA-256 `822207abb910b9532a2b035f98dad0889e022a71e7c231348933e39aa6159b0d`。
+
+**未关闭边界**
+- `markPeerRouteRegistryAdmitted()` 第二个 SQLite transaction 内 revoke 竞态仍未单独动态阻塞；revoke 后兼容缓存更新与消息创建时固定 WINDOW recipient snapshot 的关系仍需审计。
+- 生产 `TrackingService.java` 未修改；本批仅测试代码，无生产运行时代码/协议修改或回灌。R2 orphan interface、真机/OEM矩阵、Python shutdown/systemd、资源预算仍开放；阶段0 DRAFT / NOT EXIT。
