@@ -2733,3 +2733,23 @@ ACK worker 的规则：
 - 已验证的 durable fragment/claim 可以跨 Listener 生命周期继续，但旧 Fragment ACK / 最终 Chat ACK 仍绑定旧 Socket 并在 retired Socket 上尝试发送。后续需要检查是否存在可在新 generation 安全恢复的 ACK 路径，以及旧任务的 Peer Route mutation 是否仍受到 generation/verification 门禁。
 - 下一批优先 Android challenge revoke-vs-SQLite commit 竞态与 Android Fragment/ACK Context/Lease/Generation 传播；随后统一跨端生命周期契约。Python shutdown/systemd、真机/OEM、真实接口路径和资源预算仍开放。
 - 生产 chat.py/rescue2.py/server2.py 与 Android TrackingService 运行时代码均未修改、未回灌；阶段0仍 DRAFT / NOT EXIT。
+
+
+## 0.40.21 Android peer.ack challenge 撤销-vs-SQLite upsert 竞态动态验证（2026-12-07）
+
+**隔离测试与时间窗口**
+- 新增测试位于 `TrackingServicePeerChallengeHandlerTest.peerAckRevokedDuringSqliteUpsertCommitsOnlyUnadmittedRouteHint()`，提交 SHA `8f5293e8bc3c6333e50c8943e692de231a63cebb`。
+- 测试在真实 `LanChatStore` SQLite 数据库上使用第二个连接持有 writer transaction；生产 `LanChat-Control` 线程先通过 `LanChatDispatchContext.isCurrent()` 的 pre-store gate，随后进入 `LanChatStore.upsertPeer()` 并被数据库写锁阻塞。测试此时撤销精确 `LanPathResourceOwner`、移除精确 Runtime Lease，再释放 SQLite 锁。
+- 观察结果：`upsertPeer()` 可以完成并留下 `lan_peers` 行，但 `verified_route_admitted=0`；handler 的 post-store Context 检查发现已撤销并返回，不创建 Registry PeerRoute、不更新 `verifiedChatPeers` / routeVersion、不释放 challenge latch；`hasFreshVerifiedPeerRoute()` 因 marker=0 返回 false。该行是非授权持久化提示，不等于可发送的 route binding。
+- 与已有测试合并看：
+  1. `queuedPeerAckIsRejectedBeforeStoreWhenListenerLeaseWasRevoked()`：撤销发生在控制 worker 开始前，数据库不产生 Peer 行；
+  2. 本次 `peerAckRevokedDuringSqliteUpsertCommitsOnlyUnadmittedRouteHint()`：撤销发生在 `upsertPeer` 写事务期间，允许 non-authorizing row commit，但不允许 Registry/marker/cache admission；
+  3. `realPeerAckHandlerCanPromoteCompatibilityRouteAfterLeaseRevocation()`：撤销发生在 Registry 与 durable admission marker 已提交、兼容缓存更新之前；Registry route 已不可用，`hasFreshLanChatPeerRoute()` 返回 false，但兼容提示缓存仍可能被更新。
+
+**CI**
+- 最终隔离 SHA `8f5293e8bc3c6333e50c8943e692de231a63cebb` 的 Run [47766858427](https://github.com/shua00/rebackmyphone3test/actions/runs/47766858427) head SHA 精确匹配，8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false`、变体标记和 artifact 上传成功；Python 639 tests / 1 skipped，Windows Socket Binding、Linux/Windows 三节点模拟器与 Rescue2 参考模型通过。Artifact `app-diagnostic-and-slim-apks` 为 826,198 bytes，SHA-256 `2f90424d44aa0e90244e6093899d1e003503cce10ecc2e5cdbd9840e93d73234`。
+
+**未关闭边界**
+- 本次只动态阻塞 `upsertPeer()` 事务；没有动态阻塞第二个 `markPeerRouteRegistryAdmitted()` 事务并在其提交期间撤销。现有 post-marker 测试是 marker 已提交后撤销，不等同于 marker commit-vs-revoke 同时发生。
+- 兼容缓存在最后一次 Context 检查后、缓存写入前撤销时仍可能被更新。当前 Registry route gate 会拒绝已撤销 Listener，但 `verifiedChatPeers` 还参与 discovery-pending recipient snapshot；需单独核对其是否严格遵守消息创建时固定的 WINDOW recipient deadline，不能只因它不是 Socket send authorization 就跳过审计。
+- 生产 `TrackingService.java` blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`；本批仅隔离测试，无生产运行时代码/测试/协议修改，无修复回灌。Android Fragment/ACK Context 全链路、marker commit 竞态、recipient snapshot 语义及跨端生命周期契约仍开放；阶段0 DRAFT / NOT EXIT。
