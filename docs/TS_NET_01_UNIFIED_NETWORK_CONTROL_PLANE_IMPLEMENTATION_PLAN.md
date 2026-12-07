@@ -2493,3 +2493,24 @@ ACK worker 的规则：
 - API 23/24/25 Robolectric 已有默认网络与独立 Wi-Fi observer 的注册持有、应用回调入口直接调用、Service destroy 注销覆盖；结合 API 21/22 与 API 23/24/25 路径门禁证据，补齐了应用层 API 23–25 callback lifecycle 的自动化测试覆盖。
 - 仍未验证真实 Android framework 的 NetworkRequest 匹配/事件投递、无互联网 Wi-Fi 与蜂窝默认网络并存时的回调行为、VPN/蜂窝切换、STA/AP 热点事件、部分注册失败回滚、回调乱序/并发，以及 OEM 真机行为。当前不把直接 callback 调用等同于系统网络事件模拟。
 - 生产运行时代码未修改；本批次仅隔离测试与测试夹具。阶段0第2批继续开放，阶段0整体不关闭。
+
+
+
+## 0.40.10 NetworkCallback 成对注册失败回滚测试（2026-12-07）
+
+**隔离测试范围**
+- 隔离测试文件 `TrackingServiceNetworkCallbackRegistrationRollbackTest.java`，使用自定义 Robolectric Shadow 在 ConnectivityManager 实际注册 API 入口注入 `SecurityException`，不修改生产代码。
+- Robolectric SDK 23 覆盖旧式 INTERNET NetworkRequest 默认观察器注册失败，以及默认观察器成功后 Wi-Fi observer 注册失败；SDK 24 覆盖 `registerDefaultNetworkCallback` 默认观察器失败，以及 Wi-Fi observer 注册失败。
+- 每种失败路径均断言 `networkCallback` 与 `wifiLanNetworkCallback` 字段被清空，测试 Shadow 记录的注册集合无残留；第二观察器失败场景同时验证第一观察器被回滚注销。
+- 自定义 Shadow 不调用 SDK 23/24 上不可用的 NetworkRequest transport/capability 查询方法，而按 API level 与注册调用顺序确定注入点。该方式验证应用注册/回滚控制流，不模拟 Android framework 或 OEM 的真实注册失败。
+
+**CI 证据**
+- 早期隔离 Run [47730198556](https://github.com/shua00/rebackmyphone3test/actions/runs/47730198556) 在测试编译阶段失败，原因为 Robolectric 4.12.2 的 `@Implements` 注解不支持测试最初使用的 `inheritImplementationMethods` 属性。
+- Run [47730547556](https://github.com/shua00/rebackmyphone3test/actions/runs/47730547556) 与 [47730955391](https://github.com/shua00/rebackmyphone3test/actions/runs/47730955391) 进入测试任务后出现 `NoSuchMethodError`，根因是测试 Shadow 调用了旧 API 环境不支持的 NetworkRequest 查询方法；属于测试夹具兼容性问题，不是生产注册/回滚缺陷。
+- 最终隔离提交 `5906d6354f18f679f7c40e177c34f0ceef239789` 的 Run [47731347729](https://github.com/shua00/rebackmyphone3test/actions/runs/47731347729) 精确 SHA 匹配，整体 success。7 个前置 job 全部成功；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功，artifact `app-diagnostic-and-slim-apks` 上传成功，ZIP 大小 821,382 bytes。
+- CI 日志确认 Android unit-test 任务与构建任务成功，但未逐项打印本测试类的四个用例名称，因此按测试类纳入成功任务/任务级通过记录，不升级为逐项日志点名证据。
+
+**结论与未覆盖边界**
+- 默认观察器先失败、Wi-Fi observer 后失败两类回滚控制流，在 API 23 与 API 24 的 Robolectric 应用层测试均通过；与 §0.40.9 的 API23/24/25 正常注册/回调入口/销毁注销测试形成互补。
+- 未覆盖 API25 单独的注册失败场景、注销本身抛异常、非 SecurityException 的其他故障类型、真实 Android framework 注册失败及 OEM 行为；无互联网 Wi-Fi/蜂窝并存、VPN/热点事件与真机网络切换仍未验证。
+- 生产运行时代码未修改；本批次仅隔离测试与测试夹具。阶段0第2批继续开放，阶段0整体不关闭。
