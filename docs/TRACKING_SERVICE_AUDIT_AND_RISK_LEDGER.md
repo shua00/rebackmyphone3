@@ -590,3 +590,11 @@
 - **组合覆盖：** 与已有 stale-after-fragment-store 测试一起，覆盖 fragment store 后撤销、Inbox commit 中撤销、completion probe 两段 ACK 之间撤销三个 coordinator 阶段。
 - **CI：** 最终隔离 SHA `f4962358877dfc4f8b43fb4600df35fd6cd3260c` 的 Run [47767702869](https://github.com/shua00/rebackmyphone3test/actions/runs/47767702869) 精确匹配，8/8 Jobs success；Android unit-test、Debug/Slim Release APK及artifact上传成功；Python 639 tests / 1 skipped。
 - **未完成：** coordinator 级 Guard/AckSender 替身测试不替代 TrackingService 实际 DatagramSocket/Listener 集成；旧 ACK Receipt worker 的 retired Socket send attempt 仍需实测计数器；marker commit-vs-revoke 与 compatibility cache 对 WINDOW recipient snapshot 的影响仍开放。生产运行时代码未修改。
+
+
+#### TrackingService ACK Receipt 后续 retired Socket 发送计数器（2026-12-07）
+
+- **测试增强：** `authenticatedAcksQueuedBeforeSamePathRebindPersistWithoutOldSocketAuthority()` 使用 `CountingDatagramSocket` 计数旧 Listener 的 send 调用；在 ACK Executor 和 Fragment continuation Executor 两个 barrier 都 drain 后，断言旧 Socket sendCalls 为 0。
+- **行为：** 精确 Receipt 允许已验证的 Fragment ACK 位图和 final Chat ACK 在同 Path Generation Listener rebind 后完成 durable mutation；但旧 Context 触发的 Fragment window continuation 不得向 retired Socket 发送。
+- **CI：** 最终隔离 SHA `0eceff2eced48d152b2763466215b9603941806f` 的 Run [47768514544](https://github.com/shua00/rebackmyphone3test/actions/runs/47768514544) 精确匹配，8/8 Jobs success；Android unit-test、Debug/Slim Release APK和artifact上传成功；Python 639 tests / 1 skipped。
+- **边界：** 这是 TrackingService Robolectric 集成与 Socket 子类计数器验证，不是真机/OEM网络栈验证。marker transaction revoke race、兼容缓存对固定 WINDOW recipient snapshot 的影响仍开放；生产运行时代码未修改。
