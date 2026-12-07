@@ -452,3 +452,12 @@
 - Artifact `app-diagnostic-and-slim-apks` 为 821,291 bytes ZIP。该测试只验证 Robolectric API 分支门槛，不代表真实设备网络回调、无互联网 Wi-Fi、VPN/蜂窝并存或 OEM 行为。
 - CI 另见 API21/22测试启动线程 `NoSuchFieldError: SECURITY_PATCH` 和 SQLite `CloseGuard` 未关闭警告；均未使本次任务失败，后续资源/兼容性批次再定点调查。
 - 生产运行时代码未修改；阶段0第2批继续开放。
+
+
+#### API 23/24/25 NetworkCallback 注册、事件入口与注销测试（2026-12-07）
+
+- 隔离测试提交 `b73b76471ab33b001cb4e3e20805989bd21c73dc` 的 `TrackingServiceNetworkCallbackLifecycleTest` 在 Robolectric SDK 23/24/25 覆盖默认网络与 Wi-Fi 两个 callback 的注册持有、四类 callback 应用入口直接调用、Service destroy 后从 ConnectivityManager 注册集合注销。
+- 最终 Run [47725934192](https://github.com/shua00/rebackmyphone3test/actions/runs/47725934192) 精确 SHA 匹配且整体 success；Android unit test（511 tests completed，无失败）、Debug APK、Slim Release APK 构建及 artifact 上传成功；7 个前置 job 全部成功。Artifact ZIP 为 821,360 bytes。
+- 三次中间失败均定位为测试夹具/断言问题：Network 构造不合法、测试抢在启动工作线程注册前断言、错误假设 onDestroy 会清空 callback 字段。最终测试直接调用注册方法以隔离启动线程调度；destroy 后断言 callback 已注销而字段仍保留原引用。生产运行时代码未修改。
+- 证据级别：Robolectric 应用层注册/注销和直接回调入口的任务级通过；CI 日志未逐项打印三条新用例名称。直接调用不模拟系统 NetworkRequest 匹配或真实 framework 事件投递。
+- 仍未覆盖真实设备无互联网 Wi-Fi 与蜂窝默认网络并存、VPN/蜂窝切换、STA/AP 热点事件、部分注册失败回滚、回调乱序/并发及 OEM 行为。属于待验证边界，不将其记为已解决。
