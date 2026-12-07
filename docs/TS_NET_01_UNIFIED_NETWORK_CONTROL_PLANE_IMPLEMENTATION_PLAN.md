@@ -2561,3 +2561,31 @@ ACK worker 的规则：
 - Robolectric 故障注入证明应用层句柄保留/重试/阻止重复注册控制流，不证明真实 Android framework/OEM 的注销异常一定具有相同行为。
 - 若 Service destroy 时注销持续失败，当前没有 Service 生命周期之外的重试管理器；系统侧残留是否持续及资源影响未知，仍需单独设计进程级清理 owner 或由真机证据决定是否需要更强机制。
 - 生产运行时代码未修改；隔离修复不回灌生产。阶段0第2批继续开放，阶段0整体不关闭。
+
+
+## 0.40.13 Service 销毁后的进程级 NetworkCallback 接管（2026-12-07）
+
+**架构审计结论**
+- TrackingService 在 Manifest 中未声明独立 android:process，组件默认运行于应用进程；模块 minSdk=21。
+- 原匿名 ConnectivityManager.NetworkCallback 是非静态内部类，会隐式强引用外层 TrackingService。若直接把它放入 static owner，会将已销毁 Service 连带保活，形成更严重的内存泄漏风险。
+- 因此采用静态 callback 实现，并通过 WeakReference<TrackingService> 回调仍存活的 Service；进程 owner 只持有 ConnectivityManager 与 callback 句柄，不强持有 Service。
+- 不增加线程、Executor、第三方库或周期轮询。owner 复用主 Looper Handler，属于进程内短期、有界重试控制。
+
+**隔离实现**
+- 隔离分支最终 SHA：0b9867e5705ca4c515554f6da06a62abefdd4564。
+- DefaultNetworkCallback / WifiLanNetworkCallback 改为 static nested callback class，均只持有 WeakReference<TrackingService>；Service 销毁或已回收后，回调直接 no-op。
+- 新增进程级 NetworkCallbackCleanupOwner：onDestroy() 先执行正常注销；失败句柄转交 owner，Service 自身字段随后清空。owner 使用应用级 ConnectivityManager 及静态 callback 引用，避免保留旧 Service。
+- 退避时间为 1s、5s、30s、120s、600s，共有限重试；达到重试预算后句柄仍保留在进程级队列，不再创建后台线程。后续 Service 注册时先同步尝试清理；仍失败则阻止新 observer 注册。进程退出后，进程内 callback 注册随进程生命周期终止。
+- 如果应用进程持续存活、没有新 Service 创建且五次重试均失败，owner 会保留句柄但不再定时重试；这是明确的终止边界，不声称能对永久性 framework/OEM 故障无限修复。
+
+**回归与 CI**
+- Robolectric 新增/扩展验证：destroy 失败句柄转交进程 owner；新 Service 注册前先清理旧句柄；静态 callback 只弱引用 Service；owner 使用主 Looper Handler 与固定五档重试延迟；直接注册测试隔离异步 startup 竞态。
+- 最终隔离 SHA 0b9867e5705ca4c515554f6da06a62abefdd4564，Run [47746988524](https://github.com/shua00/rebackmyphone3test/actions/runs/47746988524) head SHA 精确匹配，8/8 jobs success。Python、Linux/Windows 三节点模拟器、Linux/Windows Rescue2参考模型、Windows Socket Binding、Android变更检测及Android build全部成功。
+- Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false 成功；artifact app-diagnostic-and-slim-apks 上传成功，ZIP 823,789 bytes。
+- CI只提供 Android unit-test 任务级成功证据，未逐项打印本批新增用例名称；按任务级通过记录。
+
+**结论与限制**
+- 隔离实现补上 Service 销毁后失败句柄的进程内接管与有限重试，不引入常驻线程；新 Service 不会在旧句柄清理失败时叠加新 observer。
+- Robolectric 仅证明应用层移交、弱引用、重试与阻止重复注册控制流；不证明真实 Android framework/OEM 的 unregister 异常、Handler调度或进程清理行为。
+- 尚未完成 API23/24/25 真机重复销毁/重建、注销持续失败注入的设备验证、资源残留量化。
+- 生产运行时代码未修改；隔离修复未回灌。阶段0第2批继续开放，阶段0整体不关闭。
