@@ -480,3 +480,12 @@
 - **API覆盖：** 默认 observer 注册失败及第二 observer 注册失败现覆盖 SDK 23/24/25。SDK25注销失败组合故障单独覆盖。
 - **CI：** Run [47734868610](https://github.com/shua00/rebackmyphone3test/actions/runs/47734868610)，head SHA 精确匹配 `d627b6d28d8306f91a522ea5305805112fed9f2a`，整体 success；7 个前置 job + Android build 全部成功，unit-test、Debug APK、Slim Release APK及artifact上传成功（ZIP 821,310 bytes）。CI日志为任务级通过，未逐项打印新用例名称。
 - **风险状态：** 生产运行时代码未修改；该问题仍是开放风险，不能因隔离测试通过而标为已修复。后续应在隔离分支设计保留待清理句柄/状态及可重试注销的最小修复，并增加反向回归；真实系统/OEM注销失败及真机资源影响尚未验证。
+
+
+#### API 23/24/25 NetworkCallback 注销失败句柄保留与重试（2026-12-07）
+
+- **隔离实现：** SHA `aa4f42f41a4b188db060b4a548a293acb6a75958`。新增成对注册状态；注销成功或框架明确表示 callback 已未注册时才清空句柄；其他注销异常保留引用。每次重新注册前先清理遗留 observer，清理失败则停止注册；注册失败回滚与 `onDestroy()` 共用安全清理逻辑。
+- **隔离回归：** 最终隔离 SHA `e4f0328db40c53975e8f466f91f13325da18fb38`。覆盖 SDK25 注销失败保留句柄、清理失败阻止重复注册、首次 unregister 失败后下一次 register 成功清理旧句柄并仅建立一对新 observer、destroy 持续注销失败时保留两个句柄；API23/24/25 正常 destroy 路径验证成功注销后字段清空及注册状态复位。
+- **CI：** Run [47737670315](https://github.com/shua00/rebackmyphone3test/actions/runs/47737670315) head SHA 精确匹配，8/8 jobs success；Python与模拟器/Rescue2任务通过，Android `testDebugUnitTest`、Debug APK、Slim Release APK构建成功，artifact上传成功（821,975 bytes ZIP）。日志只提供测试任务级成功证据，未逐项打印新增用例名称。
+- **中间失败归因：** Run 47736417589/47736462804 为旧 Python 静态断言仍检查旧实现结构；Run 47737273301 的 Android unit-test 暴露正常销毁后字段应清空、以及 Wi-Fi observer 注销结果不确定时句柄也必须保留的测试预期问题。均已修正，最终 Run 47737670315 成功。
+- **风险状态：** 隔离分支已修复应用层句柄遗失与重试前重复注册风险；生产运行时代码仍未修改、风险尚未在生产关闭。若 `onDestroy()` 时注销持续失败，Service 销毁后没有后续 Service-owned retry，系统侧 callback 是否残留及真机资源影响未知。真实 framework/OEM 行为和 API23/24/25 真机网络矩阵仍未验证。
