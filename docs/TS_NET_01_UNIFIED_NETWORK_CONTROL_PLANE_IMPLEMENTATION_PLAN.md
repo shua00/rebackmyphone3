@@ -2715,3 +2715,21 @@ ACK worker 的规则：
 - API21-35 普通应用跨 OEM 活动 AP interfaceName 的通用公共来源仍未证实；不得把本次 transport 排除当成完整 R2 解决。真实热点接口、bridge/虚拟接口、路由和 Socket 源地址仍需设备矩阵验证。
 - 隔离最终 SHA `c6c53cc13010e27e335033066efacaad1701b057`；生产 `TrackingService.java` blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`，生产 `LanNetworkPath.java` blob 仍为 `c7706047a2838375d8a7800a7afcca3873b386bb`。生产运行时代码未修改、隔离修复未回灌。
 - R2 部分缓解，仍开放；R1 仍仅隔离修复未移植；真机矩阵未完成；阶段0整体不关闭。
+
+
+## 0.40.20 Python Fragment 跨 Listener 世代首批故障注入结果（2026-12-07）
+
+**隔离测试内容**
+- 测试文件：`tests/test_lan_p2p_core.py`，首批测试提交 `cd61b30f59577fd5ea0e7a4b5f7a4501dc6dcc11`；最终执行基线为隔离分支 `test/ts-net-01-p0-ingress-lease-20261205` 的 SHA `c6c53cc13010e27e335033066efacaad1701b057`。
+- `test_p0_fragment_durable_store_survives_listener_rebind_but_old_fragment_ack_is_rejected` 在 chat.py/rescue2.py/server2.py 三服务中：旧 Listener generation 接收首片段并完成 SQLite fragment store 后暂停；触发 Socket 退役与 Listener rebind；释放旧 worker，观察旧 Fragment ACK 尝试 retired Socket；随后新 Listener 收到尾片段、重组完整消息、durably claim exactly once 并发送当前 ACK。测试检查两片段持久化仍在、claim 行数为 1，旧任务未把 Peer endpoint 从新 Listener 的 8888 覆盖回旧值。
+- `test_p0_fragment_completed_claim_can_drain_but_final_ack_uses_retired_socket` 在三服务中暂停完整消息 claim 后触发 Listener rebind；claim 已提交后释放旧任务，确认旧任务仍会尝试经 retired Socket 发送最终 Chat ACK。该用例验证 durable side effect 与旧 Socket send authorization 分离；不把旧任务继续执行描述为安全授权。
+
+**CI 证据**
+- 最终 Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856)，head SHA 精确匹配 `c6c53cc13010e27e335033066efacaad1701b057`，8/8 Jobs success；Python job 日志实际打印上述两个用例均 `ok`，共 639 tests / 1 skipped。Android unit-test、Debug APK、Slim Release APK及artifact上传亦成功。
+- 此 Run 同时包含本轮 R2a transport exclusion 与 NetworkCallback 测试隔离修正；不能把整轮 CI 通过误写成生产修复。
+
+**边界与后续**
+- 这是 Python 三服务的真实 UDP/SQLite subprocess 故障注入，不是 Android 对应行为验证；不证明系统真实设备网络栈、Server2部署环境或跨端 E2E。
+- 已验证的 durable fragment/claim 可以跨 Listener 生命周期继续，但旧 Fragment ACK / 最终 Chat ACK 仍绑定旧 Socket 并在 retired Socket 上尝试发送。后续需要检查是否存在可在新 generation 安全恢复的 ACK 路径，以及旧任务的 Peer Route mutation 是否仍受到 generation/verification 门禁。
+- 下一批优先 Android challenge revoke-vs-SQLite commit 竞态与 Android Fragment/ACK Context/Lease/Generation 传播；随后统一跨端生命周期契约。Python shutdown/systemd、真机/OEM、真实接口路径和资源预算仍开放。
+- 生产 chat.py/rescue2.py/server2.py 与 Android TrackingService 运行时代码均未修改、未回灌；阶段0仍 DRAFT / NOT EXIT。
