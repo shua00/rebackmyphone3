@@ -2807,3 +2807,27 @@ ACK worker 的规则：
 
 **边界**
 - 本批只增加隔离测试并完成静态审计；生产运行时代码未修改。R2 orphan interface、真机/OEM矩阵、Python shutdown/systemd、资源预算和正式阶段0报告仍开放；阶段0 DRAFT / NOT EXIT。
+
+
+## 0.40.25 Python Dispatcher close-vs-submit/drain 与进程退出静态审计（2026-12-07）
+
+**BoundedPacketDispatcher 证据**
+- `lan_p2p_core.BoundedPacketDispatcher.submit()` 的 `_closed.is_set()` 检查、`_start_workers()` 与 queue `put_nowait()` 不在同一 admission lock 内。可发生：submit 已通过 closed 检查并启动 Worker，随后在 put 前暂停；close 设置 closed 并 join，Worker 看到空队列退出；submit 随后 put 并返回 True，留下永远无人消费的队列项。
+- `close(timeout_seconds)` 逐 Worker 做有时限 join，但不返回 drain 完成状态，也不保证 timeout 后 Worker 已退出。正在运行的 handler 可以在 close 返回后继续执行；Worker 为 daemon。Worker loop 会在 closed 后继续处理非空队列，因此如果调用者在 close 返回时关闭旧 Socket，剩余任务仍可能继续使用旧 Socket。
+- 三个服务 `chat.py`、`rescue2.py`、`server2.py` 均创建模块级 `_V2_PACKET_DISPATCHER`，Listener receive loop 调用 submit；静态检索没有发现任何服务代码调用 `_V2_PACKET_DISPATCHER.close()`。
+
+**隔离测试与 CI**
+- 新增 `test_bounded_dispatcher_submit_can_enqueue_after_close_workers_exit`：通过暂停 queue put，确定性复现 close 先让 Worker 退出、submit 后返回成功并留下 stranded item。
+- 新增 `test_bounded_dispatcher_close_timeout_returns_while_handler_is_still_running`：阻塞 Handler，证明 close 超时返回时 Worker 仍存活，只有释放 Handler 后才结束。
+- 最终隔离 SHA `4ca0ceff37334ffb4fca49ca3cde6db88b2400de` 的 Run [47770271060](https://github.com/shua00/rebackmyphone3test/actions/runs/47770271060)：7/7 实际执行 Jobs success；`validate-python` 日志两项测试均 `ok`，共 641 tests / 1 skipped；Windows Socket Binding、Linux/Windows 三节点模拟器、Rescue2参考模型成功。Android build job 按 path filter skipped（本提交只改 Python tests），不计作 Android APK 构建成功。
+
+**三个服务退出路径静态证据**
+- `chat.py`：UDP Listener 为 daemon thread、`while True`；finally 只清理当前 socket pointer 并 close UDP Socket，不停 Dispatcher。主线程 KeyboardInterrupt 只打印退出信息；未调用 HTTPServer.shutdown/server_close、Listener join 或 Dispatcher.close。无 SIGTERM handler / atexit 协调器。
+- `rescue2.py`：UDP Listener 与 log receiver 为 daemon thread；KeyboardInterrupt 分支打印并 `sys.exit(0)`，没有统一 stop event、线程 join 或 Dispatcher.close；Listener finally 只关闭当前 UDP Socket。
+- `server2.py`：health/UDP/offline detector/cmd cleaner 为 daemon thread；KeyboardInterrupt 只跳出 HTTP accept loop；本地 `ThreadPoolExecutor` 没有显式 `shutdown()`，HTTP TCP server socket 没有显式 close；UDP Listener finally 只关闭当前 UDP Socket，不关闭 Dispatcher。三个服务均未安装 `signal.signal(SIGTERM,...)` 或 `atexit.register`。
+- 先前 Armbian `devicefinder.service` 有效属性快照：ExecStart `/usr/bin/python3 -u /root/server2.py`、Restart=always、RestartSec=3s、KillSignal=15(SIGTERM)、TimeoutStopUSec=10s、SendSIGKILL=yes。该快照对应用户说明的运行旧版 Server2 v2.5.13-r1；不是当前生产仓库 Server2 v2.5.13-r4 的运行版本证明，本批不重新核验运行版本。
+
+**风险与后续约束**
+- 当前没有进程级有序关闭协议：SIGTERM 默认终止进程，不会先通知 Python worker drain；KeyboardInterrupt 只被 main thread 局部捕获；Listener 重绑只 close Socket，不处理旧 Dispatcher 任务；Dispatcher.close 自身还存在 submit-close admission race 和 drain timeout 不可判定问题。
+- 下一步先定义并隔离验证关闭状态机：停止 Listener admission → 原子关闭 Dispatcher submit admission → 明确 drain/cancel 与超时结果 → 使旧 Socket send authorization 失效 → 等待/回收 worker → close sockets/HTTP server/ThreadPoolExecutor；再验证 SIGTERM、KeyboardInterrupt 和 systemd 10s stop budget。不得先改生产运行时代码。
+- 本批只增加隔离测试并更新文档；生产 chat.py/rescue2.py/server2.py 与 Android 运行时代码未修改、未回灌。阶段0 DRAFT / NOT EXIT。
