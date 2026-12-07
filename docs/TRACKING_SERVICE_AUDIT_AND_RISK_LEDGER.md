@@ -572,3 +572,12 @@
 - **CI：** 最终隔离 SHA `c6c53cc13010e27e335033066efacaad1701b057` 的 Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856) 精确匹配，8/8 Jobs success；Python 日志实际执行上述两用例并通过，639 tests / 1 skipped。
 - **证据含义：** durable fragment/claim 可跨 Listener rebind 继续；旧 Fragment ACK/最终 Chat ACK 仍会尝试旧 Socket，不能因 durable side effect 成功就推导旧 Socket 发送授权有效。尚未完成 Android 对照、跨端 E2E 或 production fix。
 - **后续：** Android challenge revoke-vs-SQLite commit、Fragment/ACK Context/Lease/Generation 传播；再做跨端生命周期契约、Python shutdown/systemd、真实设备接口/OEM和资源预算。生产运行时代码未修改；阶段0未退出。
+
+
+#### Android peer.ack 撤销-vs-SQLite upsert 竞态（2026-12-07）
+
+- **新隔离测试：** `TrackingServicePeerChallengeHandlerTest.peerAckRevokedDuringSqliteUpsertCommitsOnlyUnadmittedRouteHint()`。使用第二个 SQLite 连接持有 writer transaction，确认生产控制线程已进入 `LanChatStore.upsertPeer()` 后撤销 Path Owner/Runtime Lease，再释放数据库锁。
+- **观察结果：** durable `lan_peers` 行可以提交，但 `verified_route_admitted=0`；post-store Context gate 阻止 Registry route、compatibility cache、routeVersion 和 challenge latch promotion。该持久行不是已授权 RouteBinding。
+- **已有窗口：** revoked-before-worker 测试确认不产生 Peer row；post-Registry+marker 测试确认撤销后 Registry route 不再可用，但兼容提示缓存仍可能更新。
+- **CI：** 最终隔离 SHA `8f5293e8bc3c6333e50c8943e692de231a63cebb` 的 Run [47766858427](https://github.com/shua00/rebackmyphone3test/actions/runs/47766858427) 精确匹配，8/8 Jobs success；Android unit-test、Debug/Slim Release APK、artifact上传成功；Python 639 tests / 1 skipped。
+- **未完成：** 未测试 revoke 与 `markPeerRouteRegistryAdmitted()` 第二个 SQLite transaction 同时发生；兼容缓存被 revoke 后仍更新的行为需核对 recipient WINDOW deadline。生产运行时代码未修改；阶段0仍未退出。
