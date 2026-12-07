@@ -2695,3 +2695,23 @@ ACK worker 的规则：
 - 后续实现方向：为候选增加显式来源/角色证据（例如经验证的平台 tethering interface source 或经过设备实测的 OEM adapter）；未经确认的候选只能作为诊断信息，不可直接提升为 AP Listener/广播路径。还需把“已验证的 Android Wi-Fi Path”与“AP 候选不完整/歧义”分开处理，避免一个额外 Ethernet/bridge 候选阻断整个 STA PathSet；对于 AP 旧路径的撤销，仍须遵守完整快照/最后已知良好路径保留规则。
 - 真机取证重点：ZTE Android11/API30、Redmi Note8 Android15/API35、Redmi4X/API25，分别在热点关闭、开启、STA+AP并存、连接外部 Ethernet/USB/bridge（若设备支持）、热点切换期间采集 interface name、IPv4/prefix/broadcast、ConnectivityManager Network/Capabilities/LinkProperties、广播投递和 Socket 实际源地址。记录 OEM/Build 指纹，不推断通用接口名。
 - 阶段0第2批继续开放；R1 仍仅隔离修复，未移植生产；R2 未修复；真机矩阵未完成；阶段0整体不关闭。
+
+
+## 0.40.19 R2a：排除 ConnectivityManager 已表示的非 Wi-Fi 接口候选（2026-12-07）
+
+**隔离修正范围**
+- 在隔离分支 `LanNetworkPath` 增加 `isExcludedLocalCandidateNetwork()` / `isExcludedLocalCandidateTransport()`；`TrackingService.enumerateUnrepresentedLanCandidates()` 对 ConnectivityManager 中非纯 Wi-Fi Network 取得 LinkProperties.interfaceName 并加入候选排除集合。
+- 现在 CELLULAR、VPN、ETHERNET、BLUETOOTH、未知/非 Wi-Fi transport，以及混合 Wi-Fi+非 Wi-Fi transport 的接口，不会再被重新分类为未表示的 AP 候选；纯 Wi-Fi Network 仍由 Android Network Path 代表，并继续由 PathSet 的 represented interface/address 去重。
+- 如果非 Wi-Fi Network 的 LinkProperties/interfaceName 不完整，则快照失败关闭，不猜测其接口身份。
+- 新增 transport matrix 断言覆盖纯 Wi-Fi保留、Ethernet、Bluetooth、Cellular、VPN、混合 Wi-Fi/Ethernet 与 unknown transport 排除；SDK23/24/25 测试任务沿用既有 matrix。
+
+**CI 与测试隔离修正**
+- 实现提交 SHA：`f03b81e85ca4d2392c45331fda5814a52ec7fe48`；首轮 Run [47764827332](https://github.com/shua00/rebackmyphone3test/actions/runs/47764827332) 的 7 个非 Android Job 通过，但 Android unit test 有 1 项失败：既有 `TrackingServiceNetworkCallbackRegistrationRollbackTest.api23DefaultRequestRegistrationFailureLeavesNoObserver` 的启动线程竞争，startup worker 可能先消耗注入失败，导致直接测试调用不再失败。不是新候选过滤断言失败。
+- 隔离测试修正提交 SHA：`c6c53cc13010e27e335033066efacaad1701b057`：测试先让 startup worker 在无故障注入下运行，设置 serviceDestroyed、interrupt 并 join，清理可能已创建的 observer，再重置计数并注入失败；避免异步 startup 与直接调用竞争。
+- 最终 Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856) 的 head SHA 精确匹配 `c6c53cc13010e27e335033066efacaad1701b057`，8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false`、变体标记与 artifact 上传成功；Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Rescue2 参考模型均成功。Artifact `app-diagnostic-and-slim-apks` 为 826,201 bytes，SHA-256 `e93dfe12b9b3fdcad6b3327718cf48f7140ae29082cdac600d7a999cbbdbe5ae`。
+
+**剩余 R2 风险与边界**
+- 这是“ConnectivityManager 已明确表示为非纯 Wi-Fi Network”的接口排除修正，不是 AP interface 角色识别。若 Ethernet/bridge/虚拟/OEM 私有接口没有出现在 `ConnectivityManager.getAllNetworks()` 中，它仍可能作为唯一未表示私网 IPv4 候选被加入 PathSet；多个 orphan candidates 仍会导致整体 PathSet fail-closed，可能阻止 STA 本轮更新发布。
+- API21-35 普通应用跨 OEM 活动 AP interfaceName 的通用公共来源仍未证实；不得把本次 transport 排除当成完整 R2 解决。真实热点接口、bridge/虚拟接口、路由和 Socket 源地址仍需设备矩阵验证。
+- 隔离最终 SHA `c6c53cc13010e27e335033066efacaad1701b057`；生产 `TrackingService.java` blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`，生产 `LanNetworkPath.java` blob 仍为 `c7706047a2838375d8a7800a7afcca3873b386bb`。生产运行时代码未修改、隔离修复未回灌。
+- R2 部分缓解，仍开放；R1 仍仅隔离修复未移植；真机矩阵未完成；阶段0整体不关闭。
