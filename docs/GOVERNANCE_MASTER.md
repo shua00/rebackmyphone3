@@ -295,3 +295,5 @@
 
 
 - TS-NET-01 本地网卡枚举完整性与 AP 候选误判审计：事件 [GOV-2026-12-07-010](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.16。只读对照生产/隔离源码发现：单接口 `NetworkInterface.isUp()` 异常会被静默跳过，可能把不完整枚举当成 AP 消失；本地私网接口候选未充分区分 Ethernet/bridge/虚拟/OEM 接口，多候选时 PathSet fail-closed。现有测试未直接覆盖系统 ConnectivityManager 与 NetworkInterface 枚举。**本批无运行时代码修改、无新 CI；仅记录静态风险，尚未真机复现。** 下一批在隔离分支抽取可注入枚举边界并补齐异常/混合接口测试；生产代码保持只读，阶段0继续开放。
+
+- TS-NET-01 本地网卡枚举不完整快照 fail-closed 隔离修复：事件 [GOV-2026-12-07-011](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.17。隔离分支通过可注入 InterfaceSnapshotSource 将逐接口状态检查异常、null/身份缺失快照视为不完整并向上失败；新增 LanNetworkInterfaceEnumerationTest。最终 SHA `e1ba927f6f7995404720be7322caf5189c00aa74` 的 Run [47762450842](https://github.com/shua00/rebackmyphone3test/actions/runs/47762450842) 精确匹配且 8/8 Jobs success，Android unit-test、Debug APK、Slim Release APK及artifact上传成功。**生产运行时代码未修改、隔离修复未回灌；R1 生产风险未关闭，R2（Ethernet/bridge/虚拟/OEM候选身份过宽）仍开放，真机矩阵未完成；阶段0继续进行。**
