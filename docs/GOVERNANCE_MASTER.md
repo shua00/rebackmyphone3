@@ -267,3 +267,6 @@
 
 
 - TS-NET-01 API 23+ NetworkCallback/无互联网 Wi-Fi 覆盖差距：补充见 [GOV-2026-12-07-002](GOVERNANCE_EVENTS/2026-12.md) 与专项计划 §0.40.7。源码配置具备独立 Wi-Fi transport observer（不要求 INTERNET）和默认网络 observer；当前测试主要固定 SDK 34，API 23/24/25 及回调事件序列未覆盖。属于验证缺口，不是已复现生产故障；真机无互联网 Wi-Fi、VPN/蜂窝并存与热点事件仍待验证。
+
+
+- TS-NET-01 Android API 23/24/25 LAN 路径门槛测试：补充见 [GOV-2026-12-07-002](GOVERNANCE_EVENTS/2026-12.md) 与专项计划 §0.40.8。隔离测试类纳入成功的 Android `testDebugUnitTest` 任务，Run [47715936027](https://github.com/shua00/rebackmyphone3test/actions/runs/47715936027) success，Debug APK artifact 上传成功；日志未逐项打印用例名称，按任务级证据记录。**仅 Robolectric API 门槛测试，不等于真机/OEM 网络行为验证；生产运行时代码未修改。** NetworkCallback 注册/注销及事件入口测试仍待补齐，阶段0继续开放。
