@@ -277,3 +277,6 @@
 
 
 - TS-NET-01 Android NetworkCallback 成对注册失败回滚验证：事件 [GOV-2026-12-07-004](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.10。隔离 Robolectric SDK 23/24 通过默认 observer 失败与 Wi-Fi observer 失败回滚测试；Run [47731347729](https://github.com/shua00/rebackmyphone3test/actions/runs/47731347729) 精确 SHA 匹配且整体 success，Android unit test、Debug APK、Slim Release APK 构建及 artifact 上传成功。**仅应用层自定义 Shadow 故障注入，不等于真实 Android framework/OEM 注册失败验证；生产运行时代码未修改。** API25 单独失败注入、真机网络矩阵仍待完成，阶段0继续开放。
+
+
+- TS-NET-01 API25 NetworkCallback 注销失败回滚残留风险：事件 [GOV-2026-12-07-005](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.11。隔离 Robolectric SDK23/24/25 注册失败回滚任务通过；SDK25 组合故障测试暴露注销异常后服务字段被清空、system-side Shadow 仍残留 callback 的句柄遗失风险。Run [47734868610](https://github.com/shua00/rebackmyphone3test/actions/runs/47734868610) 精确 SHA 匹配且整体 success。**生产运行时代码未修复；这是开放风险，真实 Android/OEM 注销失败行为未验证。**
