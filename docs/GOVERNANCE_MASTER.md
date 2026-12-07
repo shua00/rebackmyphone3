@@ -280,3 +280,6 @@
 
 
 - TS-NET-01 API25 NetworkCallback 注销失败回滚残留风险：事件 [GOV-2026-12-07-005](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.11。隔离 Robolectric SDK23/24/25 注册失败回滚任务通过；SDK25 组合故障测试暴露注销异常后服务字段被清空、system-side Shadow 仍残留 callback 的句柄遗失风险。Run [47734868610](https://github.com/shua00/rebackmyphone3test/actions/runs/47734868610) 精确 SHA 匹配且整体 success。**生产运行时代码未修复；这是开放风险，真实 Android/OEM 注销失败行为未验证。**
+
+
+- TS-NET-01 Android NetworkCallback 注销失败句柄保留与隔离重试修复：事件 [GOV-2026-12-07-006](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.12。隔离分支新增成对注册状态、安全注销与重试前清理；注销失败保留句柄、清理失败阻止重复注册。最终 SHA `e4f0328db40c53975e8f466f91f13325da18fb38` 的 Run [47737670315](https://github.com/shua00/rebackmyphone3test/actions/runs/47737670315) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及Python/模拟器任务通过。**生产运行时代码未修改、隔离修复未回灌。** Service destroy 时持续注销失败仍无 Service-owned 后续重试，真实 framework/OEM 行为及真机影响未验证；阶段0继续开放。
