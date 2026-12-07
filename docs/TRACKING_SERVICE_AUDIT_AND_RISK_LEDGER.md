@@ -581,3 +581,12 @@
 - **已有窗口：** revoked-before-worker 测试确认不产生 Peer row；post-Registry+marker 测试确认撤销后 Registry route 不再可用，但兼容提示缓存仍可能更新。
 - **CI：** 最终隔离 SHA `8f5293e8bc3c6333e50c8943e692de231a63cebb` 的 Run [47766858427](https://github.com/shua00/rebackmyphone3test/actions/runs/47766858427) 精确匹配，8/8 Jobs success；Android unit-test、Debug/Slim Release APK、artifact上传成功；Python 639 tests / 1 skipped。
 - **未完成：** 未测试 revoke 与 `markPeerRouteRegistryAdmitted()` 第二个 SQLite transaction 同时发生；兼容缓存被 revoke 后仍更新的行为需核对 recipient WINDOW deadline。生产运行时代码未修改；阶段0仍未退出。
+
+
+#### Android Fragment 接收端 Inbox commit-vs-revoke 边界（2026-12-07）
+
+- **新增测试：** `LanChatFragmentReceiveCoordinatorTest` 增加 Inbox commit 返回后立即 revoke 的用例，以及已 delivered completion probe 在 Fragment ACK 后、final Chat ACK 前 revoke 的用例。
+- **验证结果：** Inbox commit 可以保持 durable，但撤销后不发送 final Chat ACK；replacement Context completion probe 通过 `ALREADY_DELIVERED` 完成最终 ACK，Inbox 不重复提交、partial fragment session 不重建。已 delivered 分支若 Fragment ACK 后失去 Context，也必须抑制 final ACK。
+- **组合覆盖：** 与已有 stale-after-fragment-store 测试一起，覆盖 fragment store 后撤销、Inbox commit 中撤销、completion probe 两段 ACK 之间撤销三个 coordinator 阶段。
+- **CI：** 最终隔离 SHA `f4962358877dfc4f8b43fb4600df35fd6cd3260c` 的 Run [47767702869](https://github.com/shua00/rebackmyphone3test/actions/runs/47767702869) 精确匹配，8/8 Jobs success；Android unit-test、Debug/Slim Release APK及artifact上传成功；Python 639 tests / 1 skipped。
+- **未完成：** coordinator 级 Guard/AckSender 替身测试不替代 TrackingService 实际 DatagramSocket/Listener 集成；旧 ACK Receipt worker 的 retired Socket send attempt 仍需实测计数器；marker commit-vs-revoke 与 compatibility cache 对 WINDOW recipient snapshot 的影响仍开放。生产运行时代码未修改。
