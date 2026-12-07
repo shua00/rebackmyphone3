@@ -59,7 +59,7 @@
 
 
 - **2026-12-07 状态更新（GOV-2026-12-07-021）：** Python chat.py、rescue2.py、server2.py 进程退出子项已在测试仓库隔离分支通过真实子进程/loopback CI；代码 HEAD `2757688ad3d52df55fa912f688c0a8756cbab69d`，Run [47801533284](https://github.com/shua00/rebackmyphone3test/actions/runs/47801533284) attempt 2 success，Python 650 tests / 1 skipped；Android Build 按路径过滤 skipped。该结果仅为 `ISOLATED_VERIFIED`，生产运行时代码未修改、未回灌。chat/rescue2 活动 HTTP handler drain、Server2 长阻塞 Executor worker、第二次 SIGTERM、SQLite 长锁与 Armbian systemd 10 秒停止预算仍未验证。Stage 0 继续 `IN_PROGRESS / DRAFT / NOT EXIT`。
-- **当前硬门槛：** Stage 0 六条审计线满足各自 Exit 条件后，才进入 Framework Design Freeze；冻结通过后才进入 Implementation。不得把 Python 三服务退出子项通过等同 Stage 0 Exit。
+- **当前硬门槛：** `Stage 0 Exit → Framework Design Freeze → Implementation`。Stage 0 六条审计线满足各自 Exit 条件后，才进入 Framework Design Freeze；框架设计冻结通过后才进入 Implementation。不得把 Python 三服务退出子项通过等同 Stage 0 Exit。
 
 ## 4. 专题总表
 
@@ -231,13 +231,12 @@
 
 ## 6.5 TS-NET-01：Python 服务停服与 Dispatcher 生命周期补充（GOV-2026-12-04-035）
 
-- Python `chat.py`、`rescue2.py`、`server2.py` 当前没有统一 Stop Event / SIGTERM、SIGINT graceful shutdown 编排，服务入口未调用共享 `BoundedPacketDispatcher.close()`；server2 的 HTTP executor 与 health/UDP/后台 worker 也未由一个停服流程统一收敛。
-- Dispatcher 的 close-vs-submit 存在静态竞态候选，尚未动态复现；必须通过并发故障注入确认，不得提前标记为已发生故障。
-- Android `TrackingService.onDestroy()` 已有更完整的资源撤销、Ingress 停止、Executor drain、SQLite 延后关闭和 NetworkCallback 注销链；仍需并发销毁测试验证。
-- 阶段0仍 IN_PROGRESS / NOT PASSED。下一步取得 Armbian 实际 systemd unit 与有效属性，并完成跨端停服故障注入设计；不得将 systemd 进程重启成功当作应用层 graceful shutdown 通过。
-- **测试强度细化**：Python Dispatcher 已有 ACK lane 隔离/队列上限测试，但没有 close-vs-submit 并发测试；Recovery 生命周期测试是 AST + FakeThread 结构化测试，真实 UDP 子进程测试覆盖收发而非停服 drain。
-- **Android Store closer 细化**：daemon closer 按序等待 Executor；awaitTermination 没有总超时，被中断后继续等待。长期阻塞任务可能使 closer/Store 长期保留；这是源码语义，未动态复现。不能以超时强制关闭 SQLite，须先建立 DB 使用者退出屏障。
-- 下一步需将静态审计结论转成可控 Barrier/Event 故障注入，验证 Python Dispatcher 与三服务停服、Android destroy 并发和资源最终收敛；阶段0仍未通过。
+- **历史快照（2026-12-04，GOV-035 建档时）：** Python `chat.py`、`rescue2.py`、`server2.py` 没有统一 Stop Event / SIGTERM、SIGINT graceful shutdown 编排；server2 HTTP executor 与 health/UDP/后台 worker 未由统一流程收敛。该描述已由 GOV-2026-12-07-021 更新，不再代表当前隔离分支状态。
+- **Dispatcher 证据更新：** close-vs-submit stranded queue 与 close timeout worker alive 已由确定性并发故障注入动态复现；修复候选已在隔离分支通过 CI，生产分支未修改。
+- Android `TrackingService.onDestroy()` 的资源撤销、Ingress 停止、Executor drain、SQLite 延后关闭和 NetworkCallback 注销链仍需并发销毁测试及真实 Framework/OEM 验证。
+- **Python 三服务最新状态：** chat.py、rescue2.py、server2.py 已在隔离分支接入统一 Coordinator，并通过真实子进程 CI；见 GOV-2026-12-07-021 与专项计划 §0.40.27。该结果不覆盖活动 HTTP handler 的全部 drain、第二次 SIGTERM、SQLite 长锁或 systemd 10 秒现场预算。
+- **Android Store closer 边界：** daemon closer 按序等待 Executor；awaitTermination 没有总超时，被中断后继续等待。长期阻塞任务可能使 closer/Store 长期保留；不能以超时强制关闭 SQLite，须先建立 DB 使用者退出屏障。
+- Stage 0 仍 `IN_PROGRESS / DRAFT / NOT EXIT`；Python 三服务子项通过不等于 Android destroy 并发验证通过，也不等于 Stage 0 Exit。
 - 后续状态更新见 GOV-2026-12-07-021：Python 三服务停服状态机已在隔离分支接入并通过 CI；该子项不代表 Android destroy 并发、真实 systemd 10 秒预算或 Stage 0 整体完成。
 - 最新事件：[GOV-2026-12-07-021](GOVERNANCE_EVENTS/2026-12.md)；技术细节见 [TS-NET-01 §0.40.27](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)。
 
