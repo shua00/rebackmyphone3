@@ -523,3 +523,13 @@
 - **CI：** 最终 SHA 2b0c78996de6cf1bf492bcf1b2b7fafefe4e8083，Run [47755582691](https://github.com/shua00/rebackmyphone3test/actions/runs/47755582691) 精确匹配，8/8 jobs success；Android unit-test、Debug APK、Slim Release APK及 Python/模拟器/Socket Binding 任务通过；artifact ZIP 824,117 bytes。
 - **限制：** Receiver 测试直接调用 onReceive，不证明 Android/OEM 真正广播投递；PathSet 测试使用构造路径，不执行真实系统接口枚举；未验证真实热点接口识别、UDP/Socket 可达、Listener generation 收敛及延迟。
 - **风险状态：** 隔离修复与 Robolectric/CI 通过；生产运行时代码未修改、未回灌。ZTE Android11、Note8 Android15、Redmi4X API25 真机热点切换与广播兼容性仍开放。
+
+
+#### 本地网卡枚举完整性与 AP 候选误判风险（2026-12-07）
+
+- **源码对照：** 生产与隔离分支的 `LanNetworkPath.java`、`LanTransferPathSet.java` blob SHA 相同；两边均从 ConnectivityManager 收集 Wi-Fi Network，再把未被表示的本地私网 IPv4 接口候选并入 PathSet。生产运行时代码未修改。
+- **风险 R1（枚举不完整被当作接口消失）：** `enumerateLocalInterfaceCandidates()` 对单个 NetworkInterface 调用 `isUp()` 时，若抛出 SocketException 会直接 continue；没有向上报告 snapshot incomplete。热点/接口切换期间若检查异常，可能发布缺少该接口的 PathSet 并提前撤销旧路径。静态代码证据，未有真机复现。
+- **风险 R2（候选身份不够精确）：** 本地候选基于 active + 非 loopback + site-local IPv4；ConnectivityManager 排除项目前仅显式覆盖 CELLULAR/VPN。Ethernet、bridge、虚拟/厂商接口可能成为“未表示 AP 候选”；多个候选时整个 PathSet fail-closed，存在可用性冲突。候选并非可达性证明。
+- **测试差距：** 当前 Robolectric 测试构造 LanNetworkPath 输入，未覆盖真实 ConnectivityManager 快照与 NetworkInterface 枚举的正常/异常/竞态；此前的 SDK23/25/33 Receiver 测试也只直接调用 onReceive。
+- **下一步：** 仅在隔离分支抽取可注入枚举快照边界，补充接口检查异常、down/空地址、枚举整体失败、Cellular/VPN 排除、Ethernet/虚拟接口和多候选冲突测试。无法确认完整性的快照必须保留上次完整 PathSet；测试通过后再评估最小修复。
+- **状态：** 开放审计风险；本批无运行时代码改动、无 CI 新提交；真机矩阵仍需 ZTE Android11、Note8 Android15、Redmi4X API25 验证。
