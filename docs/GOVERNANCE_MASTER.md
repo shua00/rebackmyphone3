@@ -312,3 +312,6 @@
 - TS-NET-01 AP 候选身份精确性审计：事件 [GOV-2026-12-07-012](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.18。静态审计确认唯一 Ethernet/bridge/虚拟私网接口可能通过现有 local-interface candidate 准入；多个候选还可能阻止整个 PathSet（包括 STA）发布。项目 API21+ 兼容范围内尚无已证实的普通应用跨 OEM 通用 AP interfaceName 公共来源；不采用接口名猜测或隐藏 API extras。**本批只读审计，未修改运行时代码；R2 仍开放，R1 未移植生产，真机矩阵未完成，阶段0继续。**
 
 - TS-NET-01 R2a：排除 ConnectivityManager 已表示的非 Wi-Fi 接口候选：事件 [GOV-2026-12-07-013](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.19。隔离分支最终 SHA `c6c53cc13010e27e335033066efacaad1701b057` 的 Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856) 精确匹配且 8/8 Jobs success；Android unit-test、Debug/Slim Release APK、artifact上传成功。该修正仅排除 ConnectivityManager 已表示的非纯 Wi-Fi 网络接口；未表示的 bridge/虚拟/OEM接口仍可能误准入，R2 仍开放。生产运行时代码未修改，真机矩阵未完成，阶段0继续。
+
+
+- **GOV-2026-12-08-001：** WINDOW recipient deadline / Store transaction gate 动态验证。隔离 SHA `72f4c66e7e14496a5b66cedfb9fec1dcf25bd4a1` 的 Run [47916893507](https://github.com/shua00/rebackmyphone3test/actions/runs/47916893507) 8/8 Jobs success；Android testDebugUnitTest、Debug/Release APK、Python 650 tests / 1 skipped、双平台模拟器和 Rescue2 参考模型通过。只证明真实 Store transaction 在 deadline 过期后不新增 recipient、不延长 deadline；不等于完整 compatibility cache/UDP handler 端到端竞态。生产 runtime 未修改；Stage 0 继续 IN_PROGRESS / DRAFT / NOT EXIT。

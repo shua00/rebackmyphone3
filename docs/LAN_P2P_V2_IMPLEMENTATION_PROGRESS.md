@@ -2384,3 +2384,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 发现并明确记录：admitBroadcastFragmentAckTarget() 未验证 ACK 对应的实际发送 flight；fragment index 0..7 不等于 first-flight identity。当前不能证明后续 retry 才发现的 Peer 一定被排除。
 - 已把该语义差异写入生产追踪矩阵、风险图谱和 TODO；旧 T14/T15 路由准入历史条目保留为历史记录，不再作为当前实现描述。TrackingService 方法注释在当前 HEAD 仍有过时表述，暂不为纯文档批次改动 Java 文件，以免触发代码 CI；待下次相关代码修改时顺手修正。
 - 本批只修改文档，不改生产代码、协议、测试或 CI 配置。R-08 保持 OPEN；R-09 不启动；真机验收继续暂停。
+
+
+## 2026-12-08：Stage 0 仓库复核与 WINDOW deadline Store 动态证据
+
+- 生产文档权威分支 `feature/lan-p2p-v2-only` 当前 HEAD 核对为 `97288f32fa9af3f6d4ab80360a2dbf785ff48c93`；本次仅更新治理文档，不修改生产运行时代码。
+- 隔离测试仓库分支实际 HEAD 在本轮代码测试前为 `33401fbc38cd54c4de81e053441de2103f25fbde`，本轮新增测试后为 `72f4c66e7e14496a5b66cedfb9fec1dcf25bd4a1`。此前阶段报告所列 `1294327` 已过时。
+- Python 三服务进程退出治理（chat.py / rescue2.py / server2.py）均已在隔离分支接入统一 Coordinator，并通过真实子进程/loopback CI。Server2 SIGTERM 时活动 HTTP handler 的 Socket 被关闭并执行 finally；主 TCP bind 失败不启动后台线程；主 TCP、health、UDP 端口释放。该子项 `ISOLATED_VERIFIED`，不是 Armbian systemd 10 秒现场停止预算证明。
+- Android marker transaction commit-vs-revoke 已通过真实 SQLite writer-lock 动态测试（代码 SHA `22f70e0`，Run `47834069267`）。本轮进一步验证 Store recipient gate：发现窗口开放时允许已有目标集合增加候选；绝对 deadline 过期后 setTargets() 不扩张目标集合且不延长 deadline。
+- 本轮隔离提交 `72f4c66e7e14496a5b66cedfb9fec1dcf25bd4a1`，Run [47916893507](https://github.com/shua00/rebackmyphone3test/actions/runs/47916893507) 精确匹配、8/8 Jobs success；Android testDebugUnitTest、Debug/Release APK 成功；Python 650 tests / 1 skipped；双平台三节点模拟器、Rescue2参考模型、Windows Socket Binding 成功。
+- **当前证据边界：** Store 测试直接构造 SQLite discovery_pending/target/deadline 状态，不是 compatibility cache 到 UDP handler 的完整单次端到端竞态；真机 STA/AP/VPN/OEM、Termux、Armbian systemd StopTimeout、HTTP慢上传/SQLite长锁/三服务高压停止仍未验证。
+- Stage 0 仍为 `IN_PROGRESS / DRAFT / NOT EXIT`。六条审计线 TS-LC-01、TS-DB-01、TS-RES-01、TS-NET-01、TS-DATA-02、TS-NET-02 均不得因本轮通过而自动关闭；不虚报总百分比或剩余批次数。
+- 下一步继续 TS-NET-01 ACK Receipt / Fragment ingress 未关闭边界，并逐线对照总控 Exit 条件。Stage 0 正式 Exit 后，先进行 Framework Design Freeze；冻结完成后才进入 Implementation。

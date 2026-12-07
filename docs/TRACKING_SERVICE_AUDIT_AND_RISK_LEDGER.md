@@ -626,3 +626,13 @@
 - submit closed check、worker start、queue put 必须线性化；drain 必须返回 accepted/completed/cancelled/in-flight/queue depth/workers alive/timed out，不能以 void join 假装已排空。
 - SIGTERM 与 KeyboardInterrupt 进入同一 coordinator；signal handler 只唤醒主循环。现有 systemd stop timeout 10s，内部 deadline 候选 7.5s，须隔离压测后批准。
 - 下一阶段只先做隔离测试和设计评审，不改生产 runtime/协议/依赖；阶段0未退出。
+
+
+## 2026-12-08 GOV-2026-12-08-001：WINDOW recipient deadline 与 Store transaction gate 动态验证
+
+- **隔离仓库/分支：** `shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`。
+- **测试：** `LanChatStorePersistenceTest.lateCompatibilityCandidateCannotExpandExpiredDiscoveryWindow`。在真实 LanChatStore/SQLite 中构造仍开放的 discovery_pending 消息及既有目标，验证截止时间前可增加候选；deadline 过期后再次调用 setTargets() 不新增 target、不延长绝对 deadline，且以幂等 no-op 返回。
+- **CI：** 隔离提交 `72f4c66e7e14496a5b66cedfb9fec1dcf25bd4a1`；Run [47916893507](https://github.com/shua00/rebackmyphone3test/actions/runs/47916893507) 精确匹配，8/8 Jobs success。Android testDebugUnitTest、Debug/Release APK、Python 650 tests / 1 skipped、Windows Socket Binding、Linux/Windows 三节点模拟器及 Rescue2 参考模型通过。
+- **证据边界：** 这是 Store transaction gate 的动态验证，不是 compatibility cache → authenticated UDP handler → Store 的单一端到端并发注入。既有真实 handler 测试继续证明 Listener revoke 后 compatibility cache 更新不能恢复旧 Registry send authority；本测试补足过期窗口的最终持久化准入门控。
+- **生产边界：** 本事件仅同步审计证据与文档；生产 TrackingService/LanChatStore 运行时代码、协议、SQLite schema、依赖及配置未修改。
+- **状态：** 该 Store deadline 子项 `ISOLATED_VERIFIED`；TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / DRAFT / NOT EXIT`。不得进入 Framework Design Freeze；顺序保持 `Stage 0 Exit → Framework Design Freeze → Implementation`。

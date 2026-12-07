@@ -2932,3 +2932,13 @@ ACK worker 的规则：
 - 生产 TrackingService.java、LanChatStore.java 未修改；无协议、DB schema、依赖或生产回灌。
 - Stage 0 仍 IN_PROGRESS / DRAFT / NOT EXIT；TS-NET-01 整体仍 OPEN。
 
+
+
+## 0.40.29 WINDOW recipient deadline 与 Store transaction gate 动态验证（2026-12-08）
+
+- **目的：** 补齐 compatibility cache 更新可能晚于 Listener revoke 时，最终 Store 是否仍严格遵守消息创建时固定的 WINDOW 绝对截止时间的动态证据。
+- **隔离测试：** `LanChatStorePersistenceTest.lateCompatibilityCandidateCannotExpandExpiredDiscoveryWindow`。通过真实 SQLite/LanChatStore 状态构造开放 discovery_pending 消息和已有目标；deadline 前 `setTargets()` 可增加候选且不延长 deadline；deadline 过期后再次提交候选为幂等 no-op，目标集合不扩张、deadline 不变。
+- **CI：** 隔离 SHA `72f4c66e7e14496a5b66cedfb9fec1dcf25bd4a1`，Run [47916893507](https://github.com/shua00/rebackmyphone3test/actions/runs/47916893507) 精确匹配、8/8 Jobs success；Android testDebugUnitTest、Debug/Release APK、Python 650 tests / 1 skipped、双平台模拟器、Rescue2 参考模型、Windows Socket Binding 通过。
+- **证据限制：** 测试直接验证 Store transaction gate，并非 compatibility cache → authenticated UDP handler → Store 的单一端到端竞态注入。既有 handler 测试证明 revoke 后 compatibility cache 更新不会恢复旧 Registry send authority；本节补足过期 deadline 的 Store 终态准入边界。
+- **生产边界：** 本节只记录隔离测试证据；生产 TrackingService/LanChatStore runtime、协议、SQLite schema、依赖及配置均未修改。
+- **状态：** Store deadline 子项 `ISOLATED_VERIFIED`；TS-NET-01 整体 OPEN，Stage 0 `IN_PROGRESS / DRAFT / NOT EXIT`。Stage 0 Exit 前不得开始 Framework Design Freeze；完整顺序为 `Stage 0 Exit → Framework Design Freeze → Implementation`。
