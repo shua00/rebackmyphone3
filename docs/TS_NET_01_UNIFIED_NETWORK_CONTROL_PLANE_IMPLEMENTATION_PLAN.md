@@ -2989,3 +2989,54 @@ ACK worker 的规则：
 - TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck 另行证明 Destroy drain 可完成已接受 Fragment 持久化，但 Service Epoch/ingress Lease 撤销后 final chat.ack 被抑制。
 - 上述测试包含在隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2 的 Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174)；8/8 Jobs success，Android unit tests、Debug/Release APK 通过。
 - 结论：ACK Receipt 允许已接受 ACK 的消息级持久化，不恢复旧 Listener 发送权；与 §0.40.32 的 Fragment continuation final sender gate 零发送证据共同关闭本轮 ACK receipt / Fragment ingress 发送权限分离子项。生产 runtime 未修改；TS-NET-01 仍 OPEN，Stage 0 仍 IN_PROGRESS / DRAFT / NOT EXIT。
+
+
+## 阶段 0 审计补充 0.40.34：Python 三服务生产 Baseline / Candidate 真实 Listener P0 Harness（2026-12-08）
+
+### 一、源码身份与 Harness 结构
+
+本批只处理 Python `chat.py`、`rescue2.py`、`server2.py` 的服务级 Listener 复现，不扩展 Android 或 TS-NET-02。
+
+- 生产 Baseline：`shua00/rebackmyphone3` / `feature/lan-p2p-v2-only`，精确 HEAD `1570d632f6be86a7895ad95b401b49706b90c13e`。
+- 隔离 Candidate：`shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`，Harness 代码 SHA `8af86db56ac27da34b5361d8477bbb736c1de03b`。
+- Baseline fixture：测试仓库 `tests/fixtures/ts_net_01_python_baseline.json`，固定三个服务入口及其本地 Python 传递依赖 `lan_p2p_core.py`、`lan_p2p_network_paths.py`，每个文件均保留并验证 Git Blob SHA。
+- 必须同时固定 `lan_p2p_core.py`：生产 Blob `4a88d97316b09e64662001592de1b902d457549c` 与 Candidate Blob `1428a74472e6c152539a2e1c3f3d0e6cf322f373` 不同。只固定三个服务脚本会让 Baseline 从 Candidate 导入不同 Dispatcher/生命周期实现。
+- 同一 `PythonRealServiceP0IngressLeaseAuditTests` 分别对 Baseline 和 Candidate 运行；真实子进程、UDP Socket、SQLite 临时库、loopback receiver。Baseline 解包前校验源码 Blob SHA。没有 mock bind 成功，没有从可变 branch 运行 Baseline。
+
+### 二、服务级结果
+
+| 项目 | Baseline / Candidate 结果 | 结论 |
+|---|---|---|
+| P0-1 / 1b | 三服务真实 UDP/SQLite 复现旧 Message lane endpoint 覆盖；P0-1b 进一步复现旧任务将 nonce-verified active endpoint 覆盖回旧地址并降级 suspect | 已在固定生产源码快照和 Candidate 上复现 |
+| P0-1c | 三服务旧 Listener challenge nonce 可在新 Listener bind 后被接受并激活 route | 已复现；challenge 缺少 Listener Generation / Socket Owner 绑定 |
+| P0-2 | Server2 recvfrom 故障退避期间 health 仍返回 HTTP 200、ready=true、udp_status=listening | 已复现；只针对 Server2，不外推到 chat/Rescue2 |
+| P0-3 | chat/Rescue2/Server2 v2 与 Server2 legacy 在退避期间仍可使用全局旧 Socket；loopback receiver 收到消息 | 已复现；说明 Socket 发布引用仍可用，不自动证明 sendto 应被禁止 |
+| P0-4 | 旧 Dispatcher 任务在 Listener 重建后继续完成 durable claim，并尝试通过已关闭旧 Socket 发送 ACK | 已复现；ACK 成功送达未证明 |
+| P0-5 | 在三服务真实 bind 后、Recovery Worker 启动调用内部设置屏障；Socket 已发布，Rescue2 UDP_OK=false、Server2 UDP_LISTENING=false，发送入口仍可用该 Socket 向真实 loopback receiver 发送 chat.message | 已复现；Socket published 与 Listener ready 是不同状态 |
+
+P0-5 是状态语义证据，不应直接定性为产品缺陷：Socket 已经成功 bind，因此 outbound send 可能独立于 inbound receive readiness。当前发送入口主要依赖全局 Socket 引用，而不依赖 Rescue2/Server2 readiness 标志。后续框架设计必须明确是否区分 `tx_usable` 与 `rx_ready`，不能简单地把 `UDP_OK/UDP_LISTENING` 作为所有发送操作的总闸门。
+
+P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没有证明该启动异常发生后整个 backoff 期间旧 Socket 仍保持发布。P0-3 单独覆盖正常 Listener 启动后 recvfrom 失败的 backoff 窗口。
+
+### 三、CI 与证据边界
+
+- 隔离代码 SHA：`8af86db56ac27da34b5361d8477bbb736c1de03b`。
+- Run [47982257479](https://github.com/shua00/rebackmyphone3test/actions/runs/47982257479)：8 Jobs 中 7 success，Android Build 按路径过滤 skipped；Python 652 tests / 1 skipped。Baseline wrapper、P0-2、P0-3、P0-5 均通过。
+- 隔离审计报告：`docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` §14；生产治理事件：GOV-2026-12-08-005。
+- 证据是固定生产源码快照在隔离 CI 的真实 loopback/SQLite 服务级验证，不是物理 LAN、多网卡、Armbian systemd、Android OEM 或真机现场验收。
+- 本批只改隔离测试仓库 fixture/测试代码及生产治理文档；生产运行时代码、生产测试、协议、SQLite schema、依赖和 CI workflow 未修改。
+
+### 四、下一步最小修复边界讨论（尚未授权实现）
+
+1. **Peer endpoint / challenge：** Dispatcher 任务必须携带不可变 ingress context（Listener Generation、Socket Owner/Lease、endpoint/path identity）。旧任务可按既有准入规则完成已接受消息的幂等 durable claim，但不得在 generation 失效后更新 Peer endpoint/trust state，也不得激活旧 challenge。不能用“关闭整个 Dispatcher”替代该隔离，否则会丢失已准入任务的持久化进度。
+2. **ACK 发送：** durable commit 与 ACK send authority 分离。旧任务是否可以完成消息存储，与它是否仍有权使用捕获的旧 Socket 是两个独立判定；最终 send 必须对精确当前 Socket Lease/Generation 做 O(1) 校验，并使校验与单次 sendto 的授权边界可线性化。
+3. **Server2 health：** 将 process liveness、DB readiness、UDP RX readiness、UDP TX capability 分开报告。recvfrom 失败应在进入退避时立即反映 RX degraded；health 不应仅依赖在 finally 才更新的布尔值。动态健康端口测试已移除固定 8081 冲突导致的环境 skip。
+4. **Socket 发布语义：** 明确 bind 成功后的 TX 可用性是否允许先于 RX Listener 完整 ready。若允许，应暴露独立 TX/RX 状态并保证 socket lease 仍 current；若不允许，必须有明确发送门禁，而不是依赖未被发送入口读取的 readiness bool。
+5. **资源成本：** 优先复用现有 Dispatcher、generation、Socket owner/lease；每个任务附加一个小型不可变 context 与 O(1) generation check，不新增常驻线程或周期扫描。任何 gate 不得包住 SQLite、分片窗口、重试 sleep 或长耗时操作。
+
+### 五、反方观点与验收标准
+
+- 反方观点：recvfrom 失败不必然意味着 UDP Socket 的 TX 方向也失效；禁止所有发送可能降低可用性。验收必须证明“旧 Listener 退役后的 Socket 不再具备旧 ACK/路由更新权限”，不能简单把“任何 RX 错误后 sendto=0”作为唯一正确答案。
+- 反方观点：generation 检查如果放在整个 Dispatcher admission 之前，可能丢弃已合法准入且应持久化的消息；应分别定义 durable side-effect、Peer route mutation 和 network ACK 三种权限。
+- 最小验收：P0-1b/P0-1c 的旧 ingress/旧 challenge 不再覆盖或激活当前 Peer route；P0-4 允许已准入 durable claim 按策略完成，但旧 Socket ACK 发送计数必须为 0；P0-2 health 在 RX failure/backoff 明确 degraded，恢复后才 ready；P0-5 的 TX/RX 状态语义有正反向测试；所有测试在固定 Baseline 与 Candidate 上可重复，且不引入常驻轮询、额外线程或不受控资源增长。
+- **当前决策：** 以上为修复边界讨论与验收候选，不是生产实现授权。本批不修改生产运行时代码。TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / DRAFT / NOT EXIT`；Stage 0 通过后必须先进行 Framework Design Freeze，再讨论阶段 1。
