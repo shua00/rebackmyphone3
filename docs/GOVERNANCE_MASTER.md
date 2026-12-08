@@ -368,3 +368,11 @@
 - 当前 V2 与 #1035 的 endpoint fallback 差异已在 TODO 审计映射中记录；受限单 Listener fallback 要求有效认证租约、Service/Listener/Path Generation、唯一 Listener 和当前 subnet 全部匹配。
 - 当前相关代码/测试由 Run 47125149014（8/8 success，Android build success）覆盖；此后至当前生产 HEAD 仅 docs 变化。
 - 真实双 Android 普通 LAN 双向发现、消息/ACK 闭环仍未重新验收；分组 1 继续 0/6。
+
+
+## P4-12：分组 7/12 产品验收证据边界（2026-12-08）
+
+- 分组 7 当前 9/10 的代码/组件勾选不能代表产品闭环完成。配对握手、Host/Initiator 与 loopback 控制通道有 Java 自动化覆盖，但当前版本双 Android 真实 LAN 配对、双端 SAS、凭据提交/拒绝/取消、消息/文件及网络恢复闭环尚无可绑定的完整真机报告。
+- 分组 12 当前 1/8。Python 三目标固定收件人账本测试、三节点确定性仿真、Android-Python golden vectors/socketpair 分别提供账本、模型和协议字节层证据；均不能替代三台真实 Android 或 Android APK↔Python 服务的真实 LAN 双向联测。
+- LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md 仍为待执行；仿真文档明确不模拟 Android 网络栈、OEM STA/AP 和真实路由器行为。
+- 本轮只进行证据审计和文档记录，不修改生产运行时代码、测试代码、协议、schema、依赖、workflow 或 TODO checkbox。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
