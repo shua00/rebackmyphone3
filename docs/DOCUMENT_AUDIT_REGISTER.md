@@ -465,3 +465,9 @@
 - 发现 docs/LAN_P2P_THREE_NODE_SIMULATION.md 的直接模块命令使用 tests.test_lan_p2p_three_node_simulator，但仓库 tests/ 下不存在 __init__.py。为避免依赖环境中是否存在同名第三方 tests 包，已将生产与测试仓库该段命令同步为当前 build.yml 实际使用的 runner：python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py。脚本、测试文件和两个参数均存在；这是与 CI 一致的入口，未在本轮本地执行。
 - CHANGELOG.txt 在目录中明确标为截至 v8.66（2026-11-25）的历史版本日志；Guide.txt 明确标为历史源码/部署快照，含 192.168.1.123 旧测试地址/endpoint。两者不作为当前运行配置，不擅自替换历史值。Simulator Cross-Platform Run Guide 的参数/路径核验见 DOC-042。
 - 本轮只修改生产/测试文档，不修改 runtime、tests、protocol、schema、dependencies 或 workflow；未执行 ADB、短信、上传、网络切换或设备清理操作。其他专题文档正文命令/路径及日期/状态语义仍需终审，P4-19 继续 OPEN。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+## DOC-053：P4-19 双仓库分支名与权威 HEAD 实时刷新（2026-12-08）
+
+- 重新读取生产与测试仓库 Branch API，生产 7 个、测试 20 个，共 27 个分支；数量未变化。此前 P4-17 对 27 个分支 Git Tree 的完整性核验为 truncated=false；本轮只刷新分支名/HEAD，不将此前 Tree 核验描述为本轮重新执行。
+- 两个权威分支在本次登记提交前的 HEAD：生产 feature/lan-p2p-v2-only 为 804f795e737be34440b76c22919a9de4229388af；测试 test/ts-net-01-p0-ingress-lease-20261205 为 9e0352f99b7a5d746bb2425e4376eccda85b406c。测试分支 HEAD 仅为文档命令修正，不改变 P4-15/P0 Harness 的历史被测 SHA。
+- 生产 PR #1 Open、未合并，head SHA 与本次登记提交前生产权威 HEAD 一致。两个权威 HEAD 均无精确 Push Run、Check Runs=0；docs-only 未触发 CI。
+- 本轮没有重审其他 25 个分支的 compare/PR/Tree 内容，不改变既有保留/隔离/禁止合并结论。P4-19 仍待剩余命令/路径/日期状态终审；Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。

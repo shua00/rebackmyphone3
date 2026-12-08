@@ -228,3 +228,11 @@
 - 生产权威分支 `feature/lan-p2p-v2-only`：本次校准前 HEAD `b583e0b73ef00121da15cd589790d3b270965efc`；生产 PR #1 Open / 非 Draft，head SHA 与该 HEAD 一致。当前文档提交后需重新读取最新 HEAD。
 - 测试权威分支 `test/ts-net-01-p0-ingress-lease-20261205`：当前 HEAD `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`；P4-15 被测代码/测试 SHA 仍为 `0cc3a895...`，P0 服务 Harness SHA 为 `07aadce...`，对应 CI 见 DOC-037。分支 HEAD 的后续文档提交不改变历史被测代码 SHA。
 - 两仓库分支数量仍为生产 7、测试 20。§7.1–§7.9 是带日期的审计快照；操作前重新查询 GitHub。
+
+## 7.10 P4-19 双仓库分支目录实时刷新（2026-12-08）
+
+- 本轮重新读取两仓库 Branch API：生产 7 个分支、测试 20 个分支，合计 27 个；未发现分支数量变化。该轮刷新的是分支名/HEAD 列表，不重新声称对 27 个 Tree 做了本轮完整内容审计；此前 27 个 Tree 未截断的核验记录见 P4-17。
+- 本次生产登记提交前，生产权威分支 feature/lan-p2p-v2-only HEAD 为 804f795e737be34440b76c22919a9de4229388af；测试权威分支 test/ts-net-01-p0-ingress-lease-20261205 HEAD 为 9e0352f99b7a5d746bb2425e4376eccda85b406c。两者均为 docs-only 后续 HEAD，不是被测代码候选 SHA。
+- 生产 PR #1 为 Open / 未合并，head SHA 804f795e737be34440b76c22919a9de4229388af，与登记提交前生产权威 HEAD 一致，base 为 main。
+- 两个权威 HEAD 均无精确匹配 Push Workflow Run、Check Runs=0；本轮文档路径未触发 CI，不得标记 CI success。生产提交本身会再次推进生产 HEAD，后续恢复需重新读取。
+- 其他 25 个分支在本轮只刷新其分支名/HEAD，不据此重做 compare、PR 依赖或 Tree 内容审计；保留既有分类和清理禁令，任何归档/删除/合并仍需单独授权。
