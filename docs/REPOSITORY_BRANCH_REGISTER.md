@@ -200,3 +200,10 @@
 - 分支数量实时复核仍为生产 7、测试 20，共 27。§7.1–§7.2 是 P4-17 基准快照，§7.5 是本次恢复的 HEAD 快照；不要混用两者。
 - 本轮重读的两个权威分支 Git Tree 均未截断。根目录 RDS1 兼容副本的三个 `docs/` 相对链接已修正且目标存在；不再作为待修复项。
 - docs-only 变更没有触发匹配 CI；无 Push Run/Check Runs 不代表通过。完整审计边界见生产 `DOCUMENT_AUDIT_REGISTER.md` DOC-032。
+
+
+## 7.6 P4-19 GitHub 引用与 PR 实时核验（2026-12-08）
+
+- 在 10 份高引用文档中抽取 148 个唯一 GitHub URL：134 个 Actions Run（全部 completed；生产 60 success/4 failure，测试 58 success/12 failure）、7 个 PR、5 个跨仓库文件链接、2 个仓库根链接；详见生产 DOCUMENT_AUDIT_REGISTER.md DOC-033。
+- 生产 PR #1 当前 Open/非 Draft，head SHA 已更新为 `aa1d2e317ab2e8fc91890e1551cdce461b0956e2`，与生产权威分支当前 HEAD 一致；PR #2 Closed/Merged。测试 PR #1/#2/#4 Draft/Open，#3/#5 Closed/未合并；#5 PR head SHA 仍旧于测试权威分支 HEAD。
+- 本节记录本次实时 PR 快照；§7.3 的 P4-17 PR 表为历史快照，不应将旧 PR head SHA 当作当前值。非 GitHub 外链仍未全量核验。

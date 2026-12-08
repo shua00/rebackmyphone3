@@ -295,3 +295,13 @@
 - 两个当前权威 HEAD 的 Push workflow 查询均无匹配 Run，Check Runs 均为 0。docs-only 变更未触发 CI，不记录为 CI 通过。
 - P4-19 仍 OPEN：外部 GitHub/非 GitHub URL 尚未全量逐条访问；正文手工路径/命令、日期/状态一致性及最终接续入口仍待完成。本条不把索引链接抽样或相对路径扫描扩大为全部外链验收。
 - 未修改测试仓库、运行时代码、测试代码、协议、schema、依赖、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；Stage 0 Exit 后先完成 Framework Design Freeze。
+
+
+## DOC-033：P4-19 GitHub 外部引用全量抽取与可访问性核验（2026-12-08）
+
+- 本轮从 10 份高引用文档重新抽取 GitHub URL：生产 README、统一目录、治理总控、2026-12 治理事件、分支登记册、TS-NET-01 计划、TrackingService 风险台账、LAN P2P 验收矩阵、LAN P2P 专题进度、TrackingService 专题进度。得到 148 个唯一 GitHub URL：134 个 Actions Run、7 个 PR、5 个跨仓库分支文件链接、2 个仓库根链接。
+- 134 个 Actions Run 全部通过 GitHub API 单独记录或仓库运行列表找到，均为 completed；其中生产 64 个（60 success、4 failure），测试 70 个（58 success、12 failure）。失败 Run 保留为历史失败证据，不等于链接失效，也不等于当前分支失败；每个 Run 只绑定其返回的 head_sha，不能迁移为当前 HEAD 证据。
+- 7 个 PR 全部可读取：生产 #1 Open/非 Draft，head SHA 与当前生产权威 HEAD `aa1d2e317ab2e8fc91890e1551cdce461b0956e2` 精确一致；生产 #2 Closed/Merged；测试 #1/#2/#4 Draft/Open；测试 #3/#5 Closed/未合并，其中测试 #5 PR head SHA `0fc9250...` 不等于测试权威分支当前 HEAD `0e652d5...`。
+- 5 个跨仓库分支文件 URL 均已按指定分支/路径读取成功：测试仓库 TS-DB-06、TS-NET-01 shutdown 报告、TEST_EVIDENCE_REGISTER、TS-DB-06 在当前 TS-NET-01 分支的副本、TS-DATA-02 报告。两个仓库根 URL 可访问。
+- GitHub 外部引用在上述 10 份文档范围内完成抽取与可访问性核验。尚未完成所有文档的非 GitHub 外链逐条核验，以及正文中的手工文件路径/命令、日期/状态一致性和最终接续入口验收；P4-19 仍 OPEN。
+- 本轮只更新生产治理 Markdown；未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。当前生产/测试权威 HEAD 的 docs-only CI 状态见 DOC-032；没有匹配 Push Run/Check Runs 时不表述为 CI 通过。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。

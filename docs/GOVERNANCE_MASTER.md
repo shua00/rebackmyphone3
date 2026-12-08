@@ -452,7 +452,7 @@
 - 已扫描生产 61 份 Markdown、测试 54 份 Markdown，以及两边各 3 份文档型 TXT 的相对 Markdown 链接路径；唯一发现的 3 个根目录 RDS1 副本路径问题已在生产/测试两边修复，复查各 37 个链接无缺失。
 - 本地锚点扫描发现并修正生产 README 指向工程方法归档第 41 节的日期后缀缺失；其余本地锚点扫描未发现其他引用。
 - P4-18 后文档路径比较：共同路径 56（同 Blob 41、不同 Blob 15），仅生产 10、仅测试 3；全仓库共同路径 302（同 Blob 266、不同 Blob 36）。
-- 外部 GitHub 引用抽样：10 份高引用文档中提取 145 个指向两仓库的 GitHub URL；已核验 3 个测试分支文件链接、5 个代表性 Actions Run 和 PR #1–#5 状态。145 个历史 Run 尚未逐条读取，非 GitHub 外链也未逐条检查。另已核验 TODO/验收矩阵/连续性审计/RDS-0 的状态与授权边界；测试副本缺失的两条历史免责声明已补齐。尚未完成：外链全量核验、正文手工文件路径/命令与日期/状态一致性复核、最终接续入口验收。因此 P4-19 仍 OPEN，不能宣布文档治理全部完成。
+- 外部 GitHub 引用核验（更新至 DOC-033）：10 份高引用文档中抽取 148 个唯一 GitHub URL，其中 134 个 Actions Run、7 个 PR、5 个跨仓库文件链接和 2 个仓库根链接；134 个 Run 均可读取且为 completed（生产 60 success/4 failure，测试 58 success/12 failure），7 个 PR 与 5 个文件链接均已核验。非 GitHub 外链尚未全量检查。另已核验 TODO/验收矩阵/连续性审计/RDS-0 的状态与授权边界；测试副本缺失的两条历史免责声明已补齐。尚未完成：非 GitHub 外链全量核验、正文手工文件路径/命令与日期/状态一致性复核、最终接续入口验收。因此 P4-19 仍 OPEN，不能宣布文档治理全部完成。
 - 最终 compare 边界复核（恢复核验更新）：生产基准 7f429fa → 当前 HEAD 7fb3d872 为 ahead 41 / behind 0、8 个文档文件变化；测试基准 b249b99 → 当前 HEAD 0e652d5 为 ahead 12 / behind 0、12 个文档文件变化，全部为 Markdown/TXT。两边当前权威 HEAD 均无匹配 Push Run，Check Runs=0；docs-only 未触发 CI，不表述为 CI 通过。详细恢复核验见 DOCUMENT_AUDIT_REGISTER.md DOC-032。
 - Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT；Stage 0 Exit 后先完成 Framework Design Freeze。
 
