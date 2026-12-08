@@ -204,7 +204,7 @@
 
 ## DOC-024：P4-17 双仓库全部分支与 PR/CI 快照复核（2026-12-08）
 
-- 实时分支 API：生产仓库 7 个分支，测试仓库 19 个分支；现有 REPOSITORY_BRANCH_REGISTER.md 的测试分支数 20 已过时。26 个分支 Git Tree 均 truncated=false，本轮没有删除、重置或合并任何分支。
+- 实时分支 API：生产仓库 7 个分支，测试仓库 20 个分支，共 27 个分支；现有 REPOSITORY_BRANCH_REGISTER.md 记录的分支数量 7/20 仍正确，需更新的是 HEAD、compare 与 CI 快照。27 个分支 Git Tree 均 truncated=false，本轮没有删除、重置或合并任何分支。
 - 两个指定权威工作分支最新文件树：生产 feature/lan-p2p-v2-only HEAD 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86，60 Markdown + 5 TXT；测试 test/ts-net-01-p0-ingress-lease-20261205 HEAD b249b99b2ebd41f4360117477e6614497500f333，54 Markdown + 5 TXT。
 - 指定工作分支全路径比较：302 个共同文件路径，其中 261 个 Blob 相同、41 个不同；其中 20 个文档/文本文件不同 Blob。文档子集为 56 个共同路径：36 个同 Blob、20 个不同 Blob；仅生产 9 份、仅测试 3 份。差异明细见 DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md 的最新复核节。
 - 生产分支相对权威 HEAD 的 compare：feature/lan-p2p-v2-only2、archive、VPN fix 均为祖先（分别 behind 2007/1949/1302）；lifecycle fix 分支 diverged 4 ahead / 356 behind（2 个差异文件，PR #2 已合并）；P0 ingress Lease 分支 diverged 146 ahead / 354 behind（17 个差异文件，Push Run 47493794802 failure）；main diverged 3 ahead / 3190 behind（38 文件骨架，PR #1 Open）。
