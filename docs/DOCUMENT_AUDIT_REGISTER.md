@@ -213,3 +213,13 @@
 - 当前 PR 快照：生产 #1 Open、#2 Closed/Merged；测试 #1/#2/#4 Draft/Open，#3/#5 Closed/未合并。测试 PR #5 的 head SHA 0fc9250... 不等于当前 TS-NET-01 分支 HEAD b249b99...，不能用旧 PR 状态替代当前分支状态。
 - Branch API 的所有 branch protected 字段均为 false；该字段不等于已完整核实仓库 Rulesets/传统 Branch Protection。传统保护规则读取权限仍需单独确认。
 - 本次只更新生产治理 Markdown；没有同步测试仓库、修改运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox，也未执行分支清理。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## DOC-025：双仓库 README 索引链接与旧结论纠正（2026-12-08）
+
+- 生产分支 docs/README.md：检查 68 个相对链接，目标文件路径全部存在（0 个缺失）。
+- 测试分支 docs/README.md：检查 62 个相对链接，目标文件路径全部存在（0 个缺失）。
+- 测试 README 当前已经明确列出 TEST_EVIDENCE_REGISTER.md、TS_DB_06_STORAGE_PRESSURE_VALIDATION.md 和 TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md。DOC-022 中“测试 README 尚未列出 TEST_EVIDENCE_REGISTER 与 TS_DB_06”是过时结论，现以本次实时读取的 README Blob e2c184102ead2b637a494bca6c2c16d7e3218c37 为准，予以纠正。
+- 生产 README 已列出 P4-16 inventory、审计登记册、治理总控与分支登记册，但尚未列出 P4-17 实时 inventory；P4-18 应新增入口。生产 README 也不覆盖仓库根目录的 ADB_Debug_Cheatsheet.txt、CHANGELOG.txt、Guide.txt 和根目录重复 RDS1 入口；P4-18 的跨仓库目录应明确这些文件位于 docs/ 之外。
+- 两份 README 的相对链接目标路径均有效；本次没有验证所有链接的锚点是否存在，也没有扫描每一份专题文档内部的相对链接或外部 URL。P4-19 仍需执行全量内部引用验收。
+- 本条只修正审计结论与记录链接检查结果，不修改测试仓库或任何运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
