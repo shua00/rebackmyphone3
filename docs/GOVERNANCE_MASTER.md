@@ -51,7 +51,7 @@
 
 ### 3.1 当前权威快照（2026-12-08）
 
-- **生产权威分支：** `feature/lan-p2p-v2-only`，当前盘点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d`。这是生产当前状态的唯一分支依据；固定生产 Baseline `1570d632f6be86a7895ad95b401b49706b90c13e` 是 TS-NET-01 Python Harness 的历史对照快照，不是当前生产 HEAD。
+- **生产权威分支：** `feature/lan-p2p-v2-only`，本轮文档整理前盘点起点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d`。这是本轮文档整理的生产起点快照；整理后的文档提交见治理事件 GOV-2026-12-08-006/007，恢复时必须重新查询实时分支 HEAD。固定生产 Baseline `1570d632f6be86a7895ad95b401b49706b90c13e` 是 TS-NET-01 Python Harness 的历史对照快照，不是当前生产 HEAD。
 - **生产仓库 P0 候选分支：** `fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前盘点 HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`。该分支属于生产仓库，包含运行时代码/测试/workflow 差异；Push Run `47493794802` 为 failure，失败涉及测试时间替身缺少 `strftime`，不能将其当作已验收修复，也不能与测试仓库隔离 Candidate 混称。
 - **TS-NET-01 隔离验证分支：** 测试仓库 `test/ts-net-01-p0-ingress-lease-20261205`，当前盘点 HEAD `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`。其 Harness 代码提交为 `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095) 的 7 个 Jobs success、Android Build 按路径过滤 skipped；后续分支 HEAD 是审计文档更新，不得把 skipped 写成 build passed。
 - **TS-NET-01 Python Harness 结论：** 固定生产源码快照与 Candidate 使用同一服务级场景，覆盖 chat.py、rescue2.py、server2.py 的 Listener/Ingress/Lease 相关 P0-1～P0-5。它是 loopback/SQLite/真实子进程证据，不是当前生产 HEAD 的完整回归，也不是物理 LAN、Android OEM 或 Armbian systemd 验收。
