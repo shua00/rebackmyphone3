@@ -160,3 +160,14 @@
 - 生产 58 份 Markdown（docs/57 + 根目录1）；测试 54 份（docs/53 + 根目录1）。51 个同名路径中 42 个 Blob 相同、9 个 Blob 不同；生产独有7份、测试独有3份。另有3份根目录文档型 TXT，两边同 Blob。
 - 文件树未截断。清单是身份盘点，不是用途/权威性/状态审计；同 Blob 不自动代表内容正确，同名不同 Blob 不自动代表冲突。根目录与 docs/ 下的 RDS1 Reference Model 同 Blob 重复入口候选未删除。
 - DOC-021：文件树清单完成；逐份内容审计转 P4-17，统一目录转 P4-18，双仓库最终验收转 P4-19。未修改测试仓库文档、生产 runtime/tests/protocol/schema/dependencies/workflow 或 TODO checkbox。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-022：P4-17 双仓库实时文档差异复核（2026-12-08）
+
+- 重新读取 Git Tree（两边均 `truncated=false`）：生产基准 `aee7aa54add8a479ef62e94dd340d4ade2df7357`，测试基准 `b249b99b2ebd41f4360117477e6614497500f333`。生产 59 Markdown + 5 TXT；测试 54 Markdown + 5 TXT；同名路径 56（同 Blob 36、不同 Blob 20），仅生产 8、仅测试 3。精确清单见 `DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md`。
+- 已抽样核验 README 权威边界、LAN P2P progress、架构决策、RDS-0 开放决策及 Python shutdown 专题。生产/测试 README 对权威边界的表述一致；测试 README 尚未列出 `TEST_EVIDENCE_REGISTER.md` 与 `TS_DB_06_STORAGE_PRESSURE_VALIDATION.md` 的明确入口，留给 P4-18。
+- 生产与测试 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 分别记录生产 Stage 0 / TS-NET-02 复核与测试 P4-15 shutdown 候选；不得整文件覆盖或把隔离证据写成生产事实。
+- `LAN_P2P_ARCHITECTURE_DECISIONS.md` 的生产版已有历史快照适用边界声明，测试版缺少该声明；建议同步的是历史状态边界说明，不是当前状态或实施事实。
+- `RESCUE2_RDS0_OPEN_DECISIONS.md` 两版均保留 OPEN_DECISION 推荐方案，局部 C02 已实现不等于 D1-D7 全部冻结。不得将建议文本改写为已批准契约。
+- 本项为 P4-17 中间进度，不是 59 份 Markdown + 5 份 TXT 全量逐份审计完成。20 份差异文档和 11 份独有文档仍需逐份分类，历史文件内部交叉引用仍待复核。P4-18/P4-19 未开始。
+- 本轮未修改测试仓库、生产运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
