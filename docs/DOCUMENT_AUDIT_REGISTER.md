@@ -457,3 +457,11 @@
 - 其余 4 个唯一 URL 分类核验：生产 PR #1 可读取，当前状态 Open、未合并，head SHA 与生产权威分支当前 HEAD 一致；3 个 blob URL 分别指向生产分支的 docs/REPOSITORY_BRANCH_REGISTER.md、docs/DOCUMENT_CATALOG_P4-18.md、docs/DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md，均可读取。
 - 该结果只关闭上述 15 份差异文档中的 GitHub URL 去重与链接目标可达性核验；不代表链接所指历史代码、协议或测试语义已重新审计，也不代表历史 Run 成功等于当前 HEAD CI 通过。DOC-049 的 6 个上游仓库根入口可达性结论仍是独立范围，不扩大为具体源码版本审计。
 - 本轮未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox；仅追加生产审计 Markdown。P4-19 仍 OPEN，待命令/路径/日期状态一致性终审及最终接续入口验收。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+## DOC-052：P4-19 ADB action 映射与三节点仿真命令入口核验（2026-12-08）
+
+- ADB_Debug_Cheatsheet.txt 共提取 18 个唯一 TrackingService action 名称；18/18 均在当前生产 TrackingService.java 的 onStartCommand 分支中找到对应处理。当前 applicationId 为 com.example.devicefinder，与速查表组件路径一致。
+- 静态核验确认这些 action 并非全部只读：包含修改 server/config URL、触发上报/定位/心跳维护、更新运行时参数、清空消息历史、上传日志（clear_after 可触发清理）、重启 UDP Listener、播放警报，以及 ACTION_TEST_LOW_BATTERY 调用 sendLowBatterySms(15) 发送真实短信。执行前必须明确授权并核对设备/参数；本轮未执行任何 ADB 命令。
+- AndroidManifest.xml 声明 TrackingService exported=false。ADB 速查表的显式组件命令虽与 applicationId/组件名一致，但 shell UID 在目标 Android API/OEM 上能否启动该服务仍为 NOT DEVICE VERIFIED；不得把 action 存在误写成命令可运行。SECRET_CODE host 值与 Manifest 一致，shell 注入行为仍未现场验证。
+- 发现 docs/LAN_P2P_THREE_NODE_SIMULATION.md 的直接模块命令使用 tests.test_lan_p2p_three_node_simulator，但仓库 tests/ 下不存在 __init__.py。为避免依赖环境中是否存在同名第三方 tests 包，已将生产与测试仓库该段命令同步为当前 build.yml 实际使用的 runner：python tools/run_unittest_report.py --start-dir tests --pattern test_lan_p2p_three_node_simulator.py。脚本、测试文件和两个参数均存在；这是与 CI 一致的入口，未在本轮本地执行。
+- CHANGELOG.txt 在目录中明确标为截至 v8.66（2026-11-25）的历史版本日志；Guide.txt 明确标为历史源码/部署快照，含 192.168.1.123 旧测试地址/endpoint。两者不作为当前运行配置，不擅自替换历史值。Simulator Cross-Platform Run Guide 的参数/路径核验见 DOC-042。
+- 本轮只修改生产/测试文档，不修改 runtime、tests、protocol、schema、dependencies 或 workflow；未执行 ADB、短信、上传、网络切换或设备清理操作。其他专题文档正文命令/路径及日期/状态语义仍需终审，P4-19 继续 OPEN。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
