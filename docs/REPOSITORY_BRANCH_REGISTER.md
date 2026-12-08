@@ -236,3 +236,11 @@
 - 生产 PR #1 为 Open / 未合并，head SHA 804f795e737be34440b76c22919a9de4229388af，与登记提交前生产权威 HEAD 一致，base 为 main。
 - 两个权威 HEAD 均无精确匹配 Push Workflow Run、Check Runs=0；本轮文档路径未触发 CI，不得标记 CI success。生产提交本身会再次推进生产 HEAD，后续恢复需重新读取。
 - 其他 25 个分支在本轮只刷新其分支名/HEAD，不据此重做 compare、PR 依赖或 Tree 内容审计；保留既有分类和清理禁令，任何归档/删除/合并仍需单独授权。
+## 7.11 P4-19 最新双仓库权威 HEAD / 分支数快照（2026-12-08）
+
+- Branch API 本轮复核：生产 7 个、测试 20 个，共 27 个分支；未发现分支数量变化。
+- 本次登记提交前生产权威分支 feature/lan-p2p-v2-only HEAD：955eb65dbbb100f0f2958c336c14d9a3cf50cd1e。
+- 本次登记提交前测试权威分支 test/ts-net-01-p0-ingress-lease-20261205 HEAD：3a68e0d15fb72968e16d01eb7a3be28527ba8981。
+- 生产 PR #1 Open / 未合并，head 与登记提交前生产权威 HEAD 一致，base=main。
+- 两个权威 HEAD 均无精确 Push Workflow Run、Check Runs=0；本轮相关变更仅为 Markdown，未触发 CI，不表述为通过。本次登记提交将再次推进生产 HEAD，恢复时重新读取。
+- 本轮只刷新分支数和两个权威 HEAD；此前 27 个 Tree truncated=false 的完整性证据仍引用 P4-17，不声称本轮重新扫描了全部 Tree。
