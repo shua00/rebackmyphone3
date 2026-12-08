@@ -550,3 +550,11 @@
 - DOC-079 已核对 ADB_Debug_Cheatsheet 与当前 Manifest、TrackingService、DialerReceiver、PowerConnectedReceiver、SmsReceiver。TrackingService exported=false 是 ADB 命令可达性的关键边界；内部 action 存在不等于 adb shell 可调用。
 - Cheat Sheet 已增加当前版本风险说明并补齐 5678/4321 两个拨号暗号。ACTION_TEST_LOW_BATTERY 有真实短信副作用；其它清历史、上传后清日志、更新服务配置、全局网络/DND和 pm clear 命令均须视为有状态变更操作。
 - P4-19 仍 OPEN，设备版本可执行性和完整恢复步骤尚未实测/终审；Stage 0 未 Exit。
+
+
+### 3.5 server2.py 运维命令与控制面副作用核验（DOC-080，2026-12-08）
+
+- DOC-080 已静态核对 server2.py：模块文档中的 heavy_% SQL 示例会删除 reports 行并 VACUUM；自动保留策略则仅将 30/90 天超期 JSON 列置 NULL。二者不能混为一谈。
+- 控制面默认鉴权开启，但 DF_CONTROL_AUTH=0 会跳过鉴权；控制动作包含设备清理、命令队列清空/撤回。clear_cmd_queue 会丢弃待下发命令；clean_device 保留历史且待确认队列非空时拒绝删除。
+- 上传日志路由从 URL query 读取设备 token；history/messages/chat_history GET 路由片段未见 token 校验，列为待复核部署边界，不作为已确认公网漏洞结论。未执行 API/数据库操作。
+- P4-19 继续 OPEN，Stage 0 未 Exit；命令副作用与路由边界仍须完成剩余范围核验。

@@ -714,3 +714,16 @@
 - 其它高影响命令：svc wifi/data 改变设备全局网络；pm disable/enable 改变桌面入口组件状态；cmd notification set_dnd 改变勿扰模式；pm clear 删除应用私有数据和配置；/data/data 私有目录读取需要足够权限；远程 curl endpoint 仍 NOT VERIFIED。不得把命令在文档中存在当成已实测成功。
 - 本轮未执行任何 ADB、设备、短信、网络切换、清数据、curl 或 endpoint 操作。Cheat Sheet 仅增加当前版本风险说明与缺失暗号，不改运行时代码。
 - P4-19 仍 OPEN：其余命令的参数校验、逐条源码/权限映射、设备版本可执行性与完整恢复步骤仍待终审；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## DOC-080：server2.py 管理命令、数据库清理与控制面副作用核验（2026-12-08）
+
+- 审计基准：生产 `feature/lan-p2p-v2-only` HEAD `500e726a1a92674d2d6f7779ad062d7b6070317d`；静态读取根目录 `server2.py`（5663 行），重点复核模块内运维说明、数据库保留/清理函数、HTTP 命令队列持久化及 `POST /api/control`、`POST /api/upload_log` 路由。未运行服务、未连接部署主机或数据库。
+- 文件头运维说明第 147 行的 Python 一行命令会对 `track_history.db` 执行 `DELETE FROM reports WHERE device_id LIKE 'heavy_%'` 并提交，再执行 `VACUUM`；这是按设备 ID 模式永久删除报告记录的示例，不是普通压缩命令。该命令位于文档字符串，不会因服务启动自动执行；执行前必须备份数据库并核对当前工作目录/数据库路径。第 857 行注释中的周日 `VACUUM` 是外部维护建议，不是本进程自动任务。
+- 自动保留清理 `cleanup_old_reports()` 只将超过 30 天的 `raw_json` 与超过 90 天的 `nearby_wifi_json` 更新为 NULL，不删除对应 reports 行；注释明确避免在写锁内执行 VACUUM。应与上述手工 DELETE 区分。
+- `POST /api/control` 默认由 `DF_CONTROL_AUTH`（默认开启）控制鉴权；启用时检查可选 `DF_CONTROL_ALLOW_IPS` 前缀白名单及 `CONTROL_TOKEN`。若设置 `DF_CONTROL_AUTH=0`，该路由跳过这两项鉴权。未设置独立 `DF_CONTROL_TOKEN` 时，控制口令回退到设备 `AUTH_TOKEN`；源码还包含公开默认凭据常量，部署启动会输出默认口令/关闭鉴权告警。控制动作包含设备远程控制、`clean_device`、`clean_offline`、`clear_cmd_queue`、`cancel_cmd` 等，具有设备状态或待执行命令队列副作用。
+- `clean_device` 仅在目标设备无待确认命令时从当前在线状态表删除设备记录，历史数据保留；`clean_offline` 按当前 2 小时阈值筛选，存在待确认命令的设备会跳过；`clear_cmd_queue` 可清空单设备或全部设备的持久化 HTTP 待执行队列，可能使离线设备永远收不到尚未执行的指令；`cancel_cmd` 撤回单条待发命令。
+- `POST /api/upload_log` 从 query string 读取设备上报 token，校验后将上传内容写入 `UPLOAD_LOG_DIR`；token 放在 URL 查询参数中，存在被访问日志/代理日志记录的风险。当前路由片段未见独立上传文件大小/保留策略说明；HTTP 全局 body 上限为 32 MiB。此项需纳入后续安全/保留策略审查，不据此宣称已发生泄露。
+- 初步观察：`GET /api/history`、`GET /api/messages`、`GET /api/chat_history` 路由片段未见 token 校验；需结合部署网络边界和完整路由审计确认其预期暴露范围。此为待复核安全项，不在本轮修改代码。
+- 本轮仅静态审计并记录副作用；未执行 DELETE/VACUUM、未访问 endpoint、未调用控制 API、未清理队列/设备、未修改 runtime/tests/schema/workflow。
+- P4-19 仍 OPEN：还需完成剩余文档命令映射、路由/部署边界复核、日期状态和最终入口验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
