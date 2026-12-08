@@ -376,3 +376,11 @@
 - 这些命令不能作为普通只读诊断步骤。已在生产目录将风险说明补充到 ADB Cheat Sheet 的目录说明；不修改历史命令正文，不执行命令，不发短信、不上传日志、不切换设备网络、不清除设备数据。
 - 本轮完成 ADB Cheat Sheet 主要高副作用 action 的源码语义核验；其余 ADB/部署命令仍需按设备/ROM/权限/参数逐条复核。P4-19 仍 OPEN。
 - 未修改运行时代码、测试代码、协议、schema、依赖、workflow、测试仓库或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-042：P4-19 Simulator Run Guide 命令与路径核验（2026-12-08）
+
+- 生产与测试两版 `LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md` 的 9 条命令一致：Python 版本查询、`run_unittest_report.py` 指定测试、requirements 安装、unittest discover、`--profile-memory`。
+- 两仓库均存在 `tools/run_unittest_report.py`（同 Blob `1991218...`）；脚本参数解析明确支持 `--start-dir`、`--pattern`、`--profile-memory`。两仓库均存在 `requirements-rescue2-admin.txt` 与 `requirements-lan-p2p.txt`，且同 Blob。`tests/test_lan_p2p_three_node_simulator.py` 两边均存在且同 Blob `056dcb4...`。
+- 只做静态路径/参数核验，未安装依赖、未执行 Python 测试命令；实际运行结果仍以对应 CI/环境为准。此命令组无发现需要修正项。
+- 其他文档中的命令/路径仍待分批语义核验；P4-19 保持 OPEN。未修改测试仓库或任何运行时代码/测试/依赖/workflow/TODO checkbox。
