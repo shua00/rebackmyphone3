@@ -2,7 +2,7 @@
 
 > 文档类型：专项实施计划 / 执行基线。  
 > 专题等级：P0。  
-> 当前状态：**AUDITING / IN_PROGRESS（阶段 0 完整只读架构审计进行中；仅完成首轮证据盘点，尚未达到退出门槛）。**  
+> 当前状态：**AUDITING / IN_PROGRESS / NOT PASSED / NOT EXIT（阶段 0 完整只读架构审计进行中；尚未达到退出门槛）。**  
 > 权威状态入口：`docs/GOVERNANCE_MASTER.md`。  
 > 项目级架构原则：`docs/UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md`。  
 > 本文负责固定本专题的架构决策、阶段顺序、交付门槛和中断接续规则；不另建全局状态中心。
