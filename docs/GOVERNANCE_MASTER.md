@@ -352,3 +352,11 @@
 - 固定生产 Baseline `1570d632f6be86a7895ad95b401b49706b90c13e` 中五个 Python 文件的 fixture/Baseline/当前生产 Blob 全部一致；因此 P0-1/1b/1c/2/3/4/5 复现对当前生产 Python 源码具有直接关联，但没有证明修复已实施。
 - P0 Harness 只覆盖真实子进程、UDP loopback、SQLite 等服务级场景；不覆盖 #1035 双 Android 物理 LAN、STA/AP 热点、Android OEM 或 Armbian systemd。
 - 本轮只更新 Markdown。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产运行时代码、测试代码、协议、schema、依赖和 workflow 保持未修改。
+
+
+### P4-11 补充：Android P0-A 组件代码与自动化证据
+
+- 分组 2 已补充 TrackingService、LanAdaptiveRouteSelector、LanChatPathRegistry、LanChatListenerRuntime、LanPathLifecycle、LanPathGenerationRegistry、LanPathResourceOwner、LanDispatchGate 的当前 Blob 身份及相关单测文件。
+- 当前代码可证明单 Listener 快路径和多 Listener bounded fallback selector；TrackingService fallback 由主发送异常 catch 触发。尚未找到 ACK timeout 直接调用该 fallback 的证据，不能把该 TODO 项整体视为完成。
+- Run 47125149014 head 660d8ee554072b61138f6bc9e2bbd3a9a85a2488，8/8 Jobs success，Android build success；此 SHA 到当前生产 HEAD 的 compare 仅 docs 变化。
+- 真实普通路由器多设备 Android/Python 快路径、跨平台统一状态语义、Rescue2/Server2 P0-C 仍未验收。
