@@ -389,3 +389,28 @@
 - Android 候选的新增点是 transport candidate 过滤，不是跨平台公共 Path State、Failure Reason、Route Decision 契约；selector 与生产 Blob 相同。
 - Rescue2/Server2 候选虽有进程关闭和 Listener 生命周期改进，但没有证明普通管理命令使用同一 commandId/operationId 跨 UDP/HTTP/session 回退，也没有补齐热点 NAT 主动出站会话及 Android↔Rescue2 双向文件端到端验收。
 - **复用判断**：Python shutdown coordinator/真实进程测试是可独立评审的隔离候选；Android transport 分类是待修 CI 的隔离候选；两者都不应被登记为 P0-B/P0-C 已完成。生产 runtime、tests、协议、schema、依赖保持只读；TODO checkbox 不变。
+
+
+### 6.11 P4-14：Python 三服务 shutdown 候选最终完整性与残余风险审查（2026-12-08）
+
+**核对基准与 CI 身份**
+- 生产分支实时 HEAD：`7f4bfa3753d16a4f7834bf182d121b29446f0fc4`；测试分支实时 HEAD：`4ebeec03fef7b31d05b7aaff6e8d442bdb32c7fd`。
+- 测试候选 Python 源码 Blob：`lan_p2p_core.py 1428a74472e6c152539a2e1c3f3d0e6cf322f373`、`chat.py 7b7cea6f4d3eccfc671a789da2b1c2f2c72c9d42`、`rescue2.py 4cda44e7b0163402022981acfe1a709081ccba80`、`server2.py 91e8dc754a5449659dea95384025d22c17495e11`。生产对应 Blob 仍为 P4-13 表格记录的不同值；本轮再次读取生产分支确认其 Blob 未变。
+- Process-shutdown 接入提交 `2757688ad3d52df55fa912f688c0a8756cbab69d` 对应 Run `47801533284` attempt 2 success；该 Run 的 head_sha 精确匹配，8 Jobs success。
+- 后续 Python P0 Harness 提交 `07aadce80e2657de1951daeb0d9ff54adaff57b6` 对应 Run `47982911095` success，7 Jobs success、Python 652 tests / 1 skipped、Android Build skipped。比较 `2757688` 至 `07aadce`，三服务 shutdown 源码和四个 shutdown 专项测试文件未变化；后续到测试分支当前 HEAD 仅有文档变化。因此可引用该后续 Python 全套测试结果作为相同 Python shutdown 文件快照的补充回归证据，但不能称为生产 CI 或现场验收。
+- 生产分支四个 Python 文件 Blob 与测试候选不同；候选仍未同步生产。
+
+**代码审查发现**
+1. **Listener 与进程资源所有权：** Dispatcher 是进程级资源，`close_admission()` 会永久关闭当前实例；普通 Listener rebind 不应调用它。chat/Rescue2/Server2 当前将 UDP Socket 保留到 Dispatcher drain 后再关闭，方向正确；但没有覆盖“Listener 重建期间已有排队任务继续完成、旧 Listener Socket/新 Listener Socket 所有权交接”的专门服务级测试。同进程重新启动整个服务也不能复用已关闭的 Dispatcher 实例，需明确为新进程重启或显式重建 Dispatcher。
+2. **Dispatcher drain 超时：** 使用共享 monotonic deadline；超时后报告 worker/queue/in-flight 状态，但不会强制终止 handler。Coordinator 仍会继续撤销发送权限并关闭 Socket，最终报告状态字段为 STOPPED，同时另以 `timed_out` 和 Dispatcher 指标表达未完全排空。STOPPED 只能解释为关闭流程走到报告点，不能解释为所有 Worker 已退出。
+3. **Coordinator 回调与并发：** callback 同步运行，不能被 deadline 强制抢占；并发非 owner 调用等待完成事件时没有自身等待上限。一般 Exception 会记入报告，但 BaseException 不在该捕获范围内；若主线程在清理回调中被 KeyboardInterrupt/第二次 SIGTERM 打断，后续资源清理可能被跳过。
+4. **Rescue2 SIGTERM 重入风险（本轮新增）：** Rescue2 先安装 Coordinator 的 Event-only SIGTERM handler，随后覆盖为会抛出 KeyboardInterrupt、用于打断菜单 `input()` 的 handler。该 handler 在 shutdown finally 完成前仍处于注册状态；第二次 SIGTERM 可再次抛出 KeyboardInterrupt，打断 Coordinator 的 drain/revoke/close_resources 顺序。现有测试只注入单次 SIGTERM，未覆盖第二次 SIGTERM。该项为静态调用链确认的竞态风险，尚未通过动态测试复现。
+5. **启动失败回滚：** Server2 主 TCP bind/listen 失败后关闭主 Socket，且不启动后台线程；该路径有真实子进程测试。未覆盖 health/UDP Listener 自身 bind 失败、Recovery Worker schema 初始化遭 SQLite 长锁、Thread.start 中途失败等部分启动失败场景，也未证明这些失败会使服务整体启动失败并完整回滚，而不是以部分能力继续运行。
+6. **HTTP 请求与停止预算：** Server2 关闭已登记的活动客户端 Socket、取消 pending Future，并等待 Executor Future 最多 2 秒；一个阻塞于客户端 `recv()` 的 SIGTERM 测试证明 Socket-close 可释放该类 handler。另一 SIGINT 子进程测试以 15 个活动 worker 和额外连接验证 Executor 工作可延迟进程退出，但没有覆盖长时间 SQLite/文件/外部 I/O，也未断言该场景的 shutdown report 与 7.5 秒总预算。无法由客户端 Socket 关闭打断的业务调用仍可能使非 daemon Executor worker 延迟解释器退出。
+7. **chat/Rescue2 HTTP handler：** chat 使用同步 `HTTPServer.handle_request()`，请求 handler 若长期阻塞，主线程需等 handler 返回后才继续退出循环；现有测试只验证监听端口释放，没有持有中的 HTTP 请求。Rescue2 使用 `ThreadingHTTPServer` daemon request threads；关闭监听 Socket不等于等待活动日志上传事务完成，现有测试也没有在 SIGTERM 时保持上传请求活动。
+8. **Recovery Worker 测试边界：** chat 的 SIGINT/SIGTERM 子进程测试均将 Recovery Worker 启动函数替换为空函数；Rescue2 的 SIGTERM 测试也 stub 了 Recovery Worker。Rescue2 有单独 SIGINT/菜单退出测试实际启动 Worker，但不能外推为 chat/Rescue2 在 SIGTERM 与 Worker 并发运行时均已验收。
+
+**审查结论与后续验证要求**
+- Python shutdown 候选具备真实子进程、端口释放、Server2 单活动 HTTP handler 关闭及部分 Worker 生命周期自动化证据；属于可供后续独立审查的隔离候选，不是无残余风险的完整生命周期验收。
+- 当前优先补测：Rescue2 双 SIGTERM；chat/Rescue2 活动 HTTP handler + SIGTERM；chat/Rescue2 SIGTERM 下真实 Recovery Worker；Server2 health/UDP bind 失败与 SQLite 长锁启动/退出；Dispatcher drain 超时后 Socket 关闭及报告一致性；Listener rebind 时排队任务与 Socket generation 所有权；Armbian systemd StopTimeout 实测。
+- 不在本批修改隔离候选代码或测试；生产 runtime/tests/protocol/schema/dependencies/workflow 与 574 项 TODO checkbox 均保持不变。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不构成 TS-NET-01 Exit 或 Framework Design Freeze。
