@@ -392,3 +392,11 @@
 - 将统一目录 67 个条目逐项映射到 Git Tree 后，发现只有 `docs/README.md` 未列入；三个测试仓库独有报告已通过跨仓库链接列入，未发现其他缺项或多余目标。
 - 已补充 `README.md` 目录条目，目录现在 68 项，覆盖全部文档路径（目录自身不列为自身条目）；README/目录相对路径此前验证无缺失。
 - P4-19 仍待其他文档正文命令语义、日期/状态一致性和最终接续入口验收；本修正只涉及生产 Markdown，不改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。
+
+
+## DOC-044：P4-19 后 Stage 0 接续顺序冲突修正（2026-12-08）
+
+- 复核 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 文末 2026-12-08 TS-NET-02 只读审计记录，发现其“下一步先明确多路径首发/Primary-loss 语义”与用户随后明确的恢复约束不一致：P4-19 关闭后必须先完成 Python 三服务真实 Listener 服务级 Harness 后续复现；在复现和边界报告完成前，不并行扩大其他局部审计。
+- 已在专题进度文档追加更晚的接续顺序校准，保留原 TS-NET-02 审计作为历史记录，但明确将其下一步延期；GOVERNANCE_MASTER §4/§6 与 TS-NET-01 计划 §0.40.35 统一指向 Listener rebind / old Socket / queued Dispatcher generation-owner handoff、Armbian systemd StopTimeout、HTTP/SQLite 硬停止预算。
+- 现有 P0-1～P0-5 Run 47982911095 和 P4-15 shutdown Run 48027387023 不覆盖 Listener rebind 与 systemd 现场停止；不能将其当作后续缺口已关闭。
+- 仅更新生产文档，未修改测试仓库或 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。

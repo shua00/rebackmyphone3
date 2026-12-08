@@ -2419,3 +2419,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 固定 recipient 且已有 secondary RouteBinding 时，selector 可选取 secondary Listener；主路径发送异常后最多两个已验证 fallback。此路径不等于空目标首发或 primary bind failure 自动降级。
 - 现有测试覆盖 PathPlan 排序、RouteSelector fallback、Secondary 普通 chat.ack ingress；尚无 Secondary-only Peer 首发 payload、Primary bind failure + Secondary healthy 的 Outbox egress 集成测试。
 - 本轮只读审计，没有修改运行时代码、协议、SQLite schema、依赖或配置。下一步先明确多路径首发 / Primary-loss 语义，再设计隔离 characterization 与 positive-control 矩阵；不得改变 WINDOW deadline / late-recipient 准入规则。
+
+
+## 2026-12-08：P4-19 后 Stage 0 接续顺序校准（覆盖后续执行顺序，不改写历史审计）
+
+- 本文前述“TS-NET-02 当前生产多路径首发 / Primary 降级复核”是已完成的只读审计记录；其中“下一步先明确多路径首发 / Primary-loss 语义”保留为当时审计建议，不再作为 P4-19 关闭后的立即执行项。
+- **当前唯一接续顺序：** P4-19 文档治理验收关闭后，先继续 Python `chat.py` / `rescue2.py` / `server2.py` 真实 Listener 服务级 Harness 后续复现。范围限定为 Listener rebind 时旧 Socket 与已排队 Dispatcher 任务的 generation/ownership 交接、Armbian systemd 实际 SIGTERM/StopTimeout、不可结束 HTTP handler/SQLite 调用的硬停止预算。
+- 使用固定生产 Baseline 与隔离 Candidate 对照，先形成可重复服务级证据与边界报告；在此之前不并行扩大其他局部审计、不先跳到修复/设计、不修改生产 runtime/tests/protocol/schema/dependencies。
+- 已有 P0-1～P0-5 Harness Run `47982911095` 与 P4-15 shutdown Run `48027387023` 不能替代 Listener rebind / systemd 现场证据。若暂时无法访问 Armbian 设备，明确标记 NOT VERIFIED，不用 Linux 子进程 CI 代替。
+- TS-NET-02 的多路径首发 / Primary-loss characterization 暂缓至上述 Harness 复现和边界报告完成后再重新排序。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；Stage 0 Exit 后先 Framework Design Freeze，再进入 Implementation。
