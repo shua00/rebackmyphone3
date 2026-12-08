@@ -191,3 +191,37 @@
 | Stage 0 Exit | **NOT PASSED / NOT EXIT** |
 
 下一步应先完成 P0 缺陷的最小修复边界和反方审查设计，继续留在隔离分支；在 Stage 0 退出及 Framework Design Freeze 前，不进入生产实施。
+
+### 6.5 分组 2：Android P0-A 路由与 Listener 代码边界（首轮静态核验）
+
+**当前生产源码 Blob（实时读取）**
+| 文件 | 当前 Blob SHA |
+|---|---|
+| TrackingService.java | 8be30a62c67033284ff141fd04ce508866f11101 |
+| LanAdaptiveRouteSelector.java | b87b4e3d60a53968ab2f5d71753f8f35a47abff7 |
+| LanChatPathRegistry.java | 8b39a146f8e716daf65d0489be332a3a5fa27b99 |
+| LanChatListenerRuntime.java | 0e622ca4365b0b96f082c2dde5ffa5a206b61c6d |
+| LanPathLifecycle.java | d82042b0fb04b5cbba9c0160697eee7a797c158f |
+| LanPathGenerationRegistry.java | 4bbb13c67f56886aa2a912468a9be6430a5eb39e |
+| LanPathResourceOwner.java | 1de8c516333bacc862bfecd34d0707bf6b075936 |
+| LanDispatchGate.java | 722da18bbde1d4fdd003c94a5c1280a89e8eaef0 |
+
+**静态核验观察**
+- LanAdaptiveRouteSelector.selectPrimaryBinding() 对 unicastListenerCount() <= 1 直接使用 getFreshPeerRouteBinding()；多 Listener 才构造 fresh bindings 列表。符合普通单 Listener O(1) 快路径的代码意图。
+- selectFallbackBindings() 只在多 Listener 情况下生成候选，最多 MAX_FALLBACK_ROUTES = 2，且逐个复核 binding 当前有效性。
+- TrackingService 已调用 selectPrimaryBinding()，并存在 tryLanChatFallbackDispatch()；该 fallback 当前由主发送路径抛出异常的 catch 分支触发。函数注释也明确为 primary UDP send failure 后的同消息恢复。
+- **尚未发现 ACK timeout 分支调用 tryLanChatFallbackDispatch() 的证据。**因此 TODO 中“显式发送失败/ACK 超时与备用 RouteBinding 回退闭环”不能整体勾选；当前最多证明显式发送异常路径有 fallback 实现，ACK 超时驱动的切换、路径失败事实回写和重试幂等仍需单独核验。
+- LanChatListenerRuntime 的职责是 Path/Socket/Generation Lease 注册与身份化撤销；它自身明确不拥有线程和 Socket close，避免将资源创建/关闭放在 Runtime monitor 内。
+- LanPathLifecycle 管理完整逻辑路径计划与 Path Generation；LanDispatchGate 将最终授权检查与 UDP dispatch、Service/Path retirement 串行化，锁内动作限制为短小的 socket send。
+- 上述是代码静态核验，不等于真实 Android 网络接口/OEM 行为或物理 STA/AP 验收。
+
+**单测与 CI**
+- 相关测试文件 Blob：LanAdaptiveRouteSelectorTest.java f95d0405c9882fa885cf45a1be993200bea1788d；LanChatListenerRuntimeTest.java 2881c7dd2cde28a3ed825351ca6e9b0132e8dbc2；LanChatPathRegistryTest.java 767f654cf7d34f5bdafa0d33eec10c955735d3be；LanDispatchGateTest.java cb947c46dc1006efe9d0ad05c3bf8e14d3fc5534；LanPathLifecycleTest.java ad1d57fdd396904bbc06b898f61932dc2e3e7e6a；LanPathGenerationRegistryTest.java a1dd12ac9760fd23ba9dcc27c3162aa59542b3ee；LanPathResourceOwnerTest.java 0f6e5133cfaabba1bd13ae1aa8b066cfc7a20a52。
+- 最近一组覆盖当前 TrackingService 与上述代码状态的完整 Push Run：47125149014，Run head SHA 660d8ee554072b61138f6bc9e2bbd3a9a85a2488，8/8 Jobs success，包含 Android build success。
+- 从该 Run head SHA 到当前生产 HEAD 的 compare 仅含 docs 文件变更；当前运行时代码/测试树未在其后改变。此 CI 证据可以支持该代码树的自动化验证，但不代表真机验收。
+
+**分组 2 的剩余未决项**
+- P0-A：普通路由器双/多 Android/Python 快路径回归仍未完成真实跨端验收。
+- P0-B：Android/Python 对齐的 path state、route lease、failure reason、route decision 公共语义仍未形成完整可复用契约。
+- P0-C：Rescue2/Server2 网络感知复用、热点发现、跨网络指令、双向文件互传与业务账本隔离仍属于未完成目标。
+- 目前能证明的是 Android 侧若干路由/Listener 组件和自动化测试，不是整个统一 Network Awareness Control Plane 已完成。
