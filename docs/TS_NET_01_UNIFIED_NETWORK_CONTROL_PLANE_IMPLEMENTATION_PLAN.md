@@ -2419,6 +2419,10 @@ ACK worker 的规则：
 - 本次为隔离分支代码/测试验证，不代表生产构建或设备现场验收；生产 `TrackingService.java` 未修改，隔离修复未回灌。第1批其余 Python 跨进程持久化恢复缺口、API/OEM 矩阵和资源预算仍未完成，阶段0不关闭。
 
 
+## 0.40 历史验证记录的时间与“下一步”解释
+
+> 本节以下各个 0.40.x 子节均为带日期的阶段证据快照。子节内部出现的“当前状态”“下一步”“下一批”等文字，仅表示该子节记录日期时的局部工作顺序，不代表当前全局任务或当前授权。当前任务、阶段门槛和授权以生产 `GOVERNANCE_MASTER.md` 为准；本专项最新证据与后续事项以本节最后一个编号子节为准。恢复时必须重新读取实时分支 HEAD、候选 SHA 和 CI Run。
+
 ## 0.40.5 Python HTTP command feedback / Outbox 跨进程恢复补充（2026-12-07）
 
 **测试范围与动态证据**
@@ -3046,3 +3050,32 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 - 反方观点：generation 检查如果放在整个 Dispatcher admission 之前，可能丢弃已合法准入且应持久化的消息；应分别定义 durable side-effect、Peer route mutation 和 network ACK 三种权限。
 - 最小验收：P0-1b/P0-1c 的旧 ingress/旧 challenge 不再覆盖或激活当前 Peer route；P0-4 允许已准入 durable claim 按策略完成，但旧 Socket ACK 发送计数必须为 0；P0-2 health 在 RX failure/backoff 明确 degraded，恢复后才 ready；P0-5 的 TX/RX 状态语义有正反向测试；所有测试在固定 Baseline 与 Candidate 上可重复，且不引入常驻轮询、额外线程或不受控资源增长。
 - **当前决策：** 以上为修复边界讨论与验收候选，不是生产实现授权。本批不修改生产运行时代码。TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；Stage 0 通过后必须先进行 Framework Design Freeze，再讨论阶段 1。
+
+## 0.40.35 Python 三服务 shutdown P4-15 服务级故障注入与隔离修正（2026-12-08）
+
+**精确候选身份与 CI**
+- 测试仓库隔离分支：`shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`。
+- P4-15 最终代码/测试 SHA：`0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`。
+- Run [48027387023](https://github.com/shua00/rebackmyphone3test/actions/runs/48027387023) 的 head_sha 精确匹配；workflow success，7 Jobs success，Android Build skipped（路径过滤），Python 659 tests / 1 skipped。
+- 测试候选 Blob：chat.py `5ff1b05f1acebae64d0af3a2f44704e31560e8d2`；rescue2.py `1c9826f1f20eb7769cdc2897cf6a7402c7a3e217`；server2.py `c4ce7193c4b972feb6512cc56dfa371fcfa817a6`。生产对应 Blob 不同，未同步。
+
+**服务级动态结果**
+1. Rescue2 双 SIGTERM：第一次 SIGTERM 已进入 Dispatcher drain 后再发第二次；旧 handler 二次抛出 KeyboardInterrupt，子进程退出码 -2；one-shot interrupt 修正后通过。
+2. chat 活动 HTTP handler + 真实 Recovery Worker：SIGTERM 期间等待主线程中的活动 handler 正常返回；Recovery Worker join 后退出。
+3. Rescue2 活动 HTTP handler + 真实 Recovery Worker：确认 daemon request thread 会在 server_close 后被遗弃；修正为非 daemon request thread + block_on_close，活动 handler 完成后再退出；Recovery Worker join 后退出。
+4. Server2 health/UDP bind 冲突：health TCP 和 UDP 端口被外部占用时，主 TCP 服务仍运行；SIGTERM 后 health/UDP Worker 退出。
+5. Server2 SQLite EXCLUSIVE writer lock：schema 初始化阻塞 UDP startup Worker；有界 join 后 Worker 仍存活，shutdown report 修正为如实标记 timed_out。
+6. Dispatcher drain timeout + 真实 UDP Socket：in-flight handler 阻塞导致 drain 超时后，仍撤销发送并关闭真实 Socket；报告保留 timed_out=true。
+
+**结论与剩余边界**
+- P4-15 证明三服务基础 shutdown、活动 HTTP handler drain、Recovery Worker 退出、secondary bind failure 关闭和资源存活报告的隔离自动化子项通过，状态为 `ISOLATED_VERIFIED_WITH_FOLLOWUP_OPEN`。
+- SQLite lock 用例只证明 report 能识别仍存活 Worker，不代表可强制终止阻塞 SQLite 调用；Rescue2 block_on_close 和 chat 同步 HTTP handler 在请求永不结束时的硬停止上界仍未证明。
+- Listener rebind 时旧 Socket 与已排队 Dispatcher 任务的 generation/所有权交接仍未验证；不得把进程 shutdown drain 测试外推为 rebind 正确。
+- Armbian systemd 的真实 SIGTERM、KillSignal、TimeoutStopSec/StopTimeout、日志与实际退出时间仍待设备部署验证。
+- 本批只修改测试仓库隔离 runtime/tests；生产 runtime/tests/protocol/schema/dependencies/workflow 未修改。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+**下一步（当前待办）**
+1. 先为 Listener rebind / old Socket / queued Dispatcher task 建立服务级故障注入，区分 durable claim、Peer route mutation 和 ACK send authority；不得以关闭整个进程级 Dispatcher 代替路径代际隔离。
+2. 在隔离测试环境验证 Armbian systemd StopTimeout；如果暂时无法访问设备，明确标记 NOT VERIFIED，不用 Linux 子进程 CI 代替。
+3. 继续遵循 Stage 0 只读与退出门槛；本节通过不构成 TS-NET-01 Exit，不授权生产同步。Stage 0 Exit 后先 Framework Design Freeze。
+
