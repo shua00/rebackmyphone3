@@ -1,6 +1,8 @@
 # 统一网络感知与自适应路由架构
 
 状态：**项目级 P0 架构原则；分阶段实施。**
+
+> 治理门槛（2026-12-08）：当前 Stage 0 为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。Stage 0 退出前生产运行时代码、测试、协议、数据库结构和依赖保持只读；退出后先完成 Framework Design Freeze，再进入 Implementation。本文件定义架构原则，不单独授权实施。
 适用范围：Android、Python 端及未来 Rescue2 / Server2 控制面。当前 LAN P2P v2 的 IPv4 STA/AP 基础工作不因本文件而中断。macOS 不在当前范围。
 
 ## 1. 架构目标
