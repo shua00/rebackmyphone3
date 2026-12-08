@@ -1,5 +1,7 @@
 # 双仓库分支关系与归档登记册
 
+> **实时复核提示（2026-12-08）：** 本文原 §1–§6 是较早的历史快照；最新分支 HEAD、比较关系、树计数、精确 SHA Push Run 与 PR 状态以 §7 为准。测试仓库当前分支数为 19，不再是旧表中的 20。
+
 > **快照日期：** 2026-12-08（P4-15/P4-16 文档整理前的分支关系盘点快照）。以下 HEAD 与分支数是当时的起点数据；P4-15/P4-16 后生产和测试权威分支均有文档提交推进，未据此更新分支关系图。恢复时必须重新查询实时分支 HEAD、CI、PR 和分支保护；不得把表中旧 HEAD 当作当前 HEAD。
 >
 > **权威分支：** 生产仓库 `feature/lan-p2p-v2-only`；隔离验证工作分支为测试仓库 `test/ts-net-01-p0-ingress-lease-20261205`。两个仓库的 `main` 均不是当前项目工作权威分支。
@@ -124,3 +126,65 @@
 5. 不把“无 Push Run”解释为通过/失败；不把旧 SHA 的 CI 结果自动转移到当前 HEAD。
 6. 分支保护字段当前均为 false；在任何生产协作合并前，需先重新核实仓库 Rulesets/Branch Protection 权限和实际设置。
 
+
+
+## 7. P4-17 全分支实时复核（2026-12-08）
+
+> 本节为实时复核快照，取代 §1–§3 中旧 HEAD/分支数/compare 关系。所有 26 个分支的递归 Git Tree 均 truncated=false。表内文档计数为 Markdown + TXT；不是仓库总文件数。Compare 数值均以当前权威分支为 base、目标分支 HEAD 为 head。精确 SHA 的 Push Run 未找到时，不代表通过或失败。
+
+### 7.1 生产仓库（7 个分支）
+
+| 分支 | 当前 HEAD | Compare（ahead / behind；差异文件） | Markdown + TXT | 精确 HEAD Push Run | 当前分类 |
+|---|---|---|---:|---|---|
+| feature/lan-p2p-v2-only | 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86 | 权威基准 | 60 + 5 | 无匹配 Run（本轮 docs-only） | 生产权威分支；PR #1 Open |
+| archive/rescue2-diagnostics-2026-11-27 | f610cdbb9767fcce65657cbf178d79ff90b07d0b | 0 / 1949；祖先 | 9 + 4 | Run 45883687354 failure | 历史归档分支；保留失败历史 |
+| feature/lan-p2p-v2-only2 | 481dc2cf6f9ee31afacbb7760adaeca91b30b939 | 0 / 2007；祖先 | 8 + 3 | Run 45780217731 success | 历史基线；已进入权威分支祖先链 |
+| fix/ci-test-lifecycle-races-20261203 | 1244ed339ad1868095702db9e7dffc6b8c4408f6 | 4 / 356；2 文件 | 54 + 5 | 无匹配 Run | PR #2 Closed/Merged；保留待归档核查 |
+| fix/lan-p2p-vpn-path-filter | e37b2d71222409f017486196d1f2cbbb99448ecb | 0 / 1302；祖先 | 14 + 5 | Run 46119562906 failure | 历史修复分支；失败只属于该 SHA |
+| fix/p0-ts-net-01-primary-ingress-lease-20261203 | 6fec8eb5b8198e57c8f9e1939436fe4f9cd16648 | 146 / 354；17 文件 | 56 + 5 | Run 47493794802 failure | 重点隔离候选；保持只读，不合并、不同步 |
+| main | a0ae1325039e2907eccf7259dfbfc97d493a8e1b | 3 / 3190；compare API 返回 1 个 ahead-side 文件 | 1 + 3 | Run 47116748517 success | 旧默认分支；树共 38 文件；PR #1 base |
+
+### 7.2 测试仓库（19 个分支）
+
+| 分支 | 当前 HEAD | Compare（ahead / behind；差异文件） | Markdown + TXT | 精确 HEAD Push Run | 当前分类 |
+|---|---|---|---:|---|---|
+| test/ts-net-01-p0-ingress-lease-20261205 | b249b99b2ebd41f4360117477e6614497500f333 | 权威基准 | 54 + 5 | 无匹配 Run（本轮 docs-only） | 当前隔离权威分支；PR #5 已关闭但 PR head SHA 为旧值 0fc9250 |
+| archive/rescue2-diagnostics-2026-11-27 | f610cdbb9767fcce65657cbf178d79ff90b07d0b | 0 / 1810；祖先 | 9 + 4 | 无匹配 Run | 历史归档 |
+| feature/lan-p2p-v2-only | 94f7dcda038122c973c22e445f2796dd31ead849 | 0 / 344；祖先 | 50 + 5 | Run 46765399546 failure | 历史测试基线；不是生产同名分支 |
+| feature/lan-p2p-v2-only2 | 481dc2cf6f9ee31afacbb7760adaeca91b30b939 | 0 / 1868；祖先 | 8 + 3 | 无匹配 Run | 历史基线 |
+| fix/lan-p2p-vpn-path-filter | e37b2d71222409f017486196d1f2cbbb99448ecb | 0 / 1163；祖先 | 14 + 5 | 无匹配 Run | 历史修复分支 |
+| main | bcd2f66909b7ef1aebe0491cec7ffd999f03bc16 | 2 / 3051；compare API 未返回文件列表 | 1 + 3 | Run 46849601971 success | 旧默认分支；树共 38 文件 |
+| test/trackingservice-ts-test-01 | da66d7c17f61f1e0c11ba0542bb67625d591489e | 0 / 313；祖先 | 50 + 5 | Run 46825787742 success | 历史已验证分支 |
+| test/trackingservice-wakelock-baseline-3cd9def | 170424bbd0f823dc5bb65814af517c09b175d792 | 0 / 323；祖先 | 50 + 5 | Run 46818936707 failure | 失败历史基线 |
+| test/trackingservice-wakelock-ts-res02-fix | 5fc356ccdd54198c8878506b04f91d3dd9a95f96 | 0 / 317；祖先 | 50 + 5 | Run 46820903943 success | 历史已验证修复 |
+| test/trackingservice-wakelock-tsres01-crosscheck | 64539a721a4466166c407ee331e4905cbb129e3c | 0 / 320；祖先 | 50 + 5 | Run 46819761023 failure | 失败交叉验证历史分支 |
+| test/trackingservice-wifilock-94f7dcda | 09a711e229fd048b061f993f5e2eb769171acae7 | 0 / 325；祖先 | 50 + 5 | Run 46806955520 failure | 失败历史基线；Solution A 独立分叉 |
+| test/trackingservice-wifilock-solution-a-2120cef | 65289303b84f140b039f1e53698c20e76eac4da3 | 4 / 325；4 文件 | 50 + 5 | Run 46817694652 success | 独立 WifiLock 候选；PR #1 Draft/Open |
+| test/ts-data-02-log-upload-snapshot | a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e | 53 / 270；13 文件 | 53 + 5 | 无匹配 Run | 独立 TS-DATA-02 候选；Run 47047132814 对应较早代码 SHA |
+| test/ts-db-06-storage-pressure | cae82b5e15d6a8a383ca4e97aa3d41d37dc213c0 | 0 / 270；祖先 | 52 + 5 | 无匹配 Run | 历史验证分支；报告保留 |
+| test/ts-db-07-python-outbox-bounds | 85b9472b8f121d8dd5d18b2df485c1998cf35add | 14 / 270；8 文件 | 52 + 5 | 无匹配 Run | 独立 TS-DB-07 候选；PR #2 Draft/Open |
+| test/ts-lc-01-02-registration-destroy-race | 9a2d1064e8b2b2196da0ecdaf05e74e5b603d903 | 11 / 1868；5 文件 | 9 + 3 | 无匹配 Run | 历史候选；PR #3 Closed/未合并，PR head 与分支 HEAD 不同 |
+| test/ts-lc-01-02-registration-destroy-race-prod-baseline | 3e62802247ff7f51f76bd5fe9d91efc51139746b | 19 / 270；12 文件 | 53 + 5 | 无匹配 Run | registrationLock 旧候选；PR #4 Draft/Open |
+| test/ts-lc-01-02-registration-race | cb69f75d64d3c46008871e3fd59366669c9559c5 | 59 / 270；13 文件 | 52 + 5 | 无匹配 Run | ServiceRegistrationGate 候选；Run 47008816846 对应较早代码 SHA |
+| test/ts-listener-01-noop-reschedule | 481dc2cf6f9ee31afacbb7760adaeca91b30b939 | 0 / 1868；祖先 | 8 + 3 | 无匹配 Run | 历史基础分支 |
+| test/ts-listener-01-noop-reschedule-prod-baseline | 150d52398c34f1073310a4a1749429cbc64e52d9 | 19 / 270；11 文件 | 53 + 5 | 无匹配 Run | 独立 Listener 候选；Run 46883571471 对应较早代码 SHA |
+
+### 7.3 当前 PR 快照
+
+| 仓库 | PR | 当前状态 | Base ← Head | 注意事项 |
+|---|---:|---|---|---|
+| 生产 | #1 | Open / 非 Draft | main ← feature/lan-p2p-v2-only | head SHA 与生产权威 HEAD 7f429fa... 一致 |
+| 生产 | #2 | Closed / Merged | feature/lan-p2p-v2-only ← fix/ci-test-lifecycle-races-20261203 | 分支仍保留；不要因合并自动删除 |
+| 测试 | #1 | Draft / Open | test/trackingservice-wifilock-94f7dcda ← test/trackingservice-wifilock-solution-a-2120cef | 独立候选 |
+| 测试 | #2 | Draft / Open | test/ts-db-06-storage-pressure ← test/ts-db-07-python-outbox-bounds | 独立候选 |
+| 测试 | #3 | Closed / 未合并 | feature/lan-p2p-v2-only2 ← test/ts-lc-01-02-registration-destroy-race | PR head SHA 5d7477a...，不等于当前分支 HEAD 9a2d106... |
+| 测试 | #4 | Draft / Open | test/ts-db-07-python-outbox-bounds ← test/ts-lc-01-02-registration-destroy-race-prod-baseline | registrationLock 旧候选 |
+| 测试 | #5 | Closed / 未合并 | feature/lan-p2p-v2-only ← test/ts-net-01-p0-ingress-lease-20261205 | PR head SHA 0fc9250...，不等于当前隔离分支 HEAD b249b99... |
+
+### 7.4 复核结论与边界
+
+- 当前分支数为生产 7、测试 19；所有 branch API 返回的 protected 字段均为 false。该字段不能替代 Rulesets/Branch Protection 完整核验；传统 Branch Protection 读取权限仍需单独确认。
+- 精确 SHA Push workflow 结果只表示该 SHA 是否存在 push 事件 Run。当前生产/测试权威 HEAD 均无精确匹配 Push Run；文档路径过滤下这是预期结果，不应标为 CI success。
+- 表中旧 SHA 的成功/失败 Run 只属于该 SHA；对当前分支 HEAD 没有 Run 的，必须写“无精确 HEAD Push Run”，不得把旧 Run 移植为当前 HEAD 结果。
+- 分支比较显示的祖先关系、ahead/behind 与文件数用于风险分类，不自动授权删除、重置、合并或同步。保留所有分支，清理需另行授权。
+- 当前生产 P0 ingress Lease 分支仍为独立失败候选；不与测试仓库 TS-NET-01 分支混淆，不合并、不同步。
