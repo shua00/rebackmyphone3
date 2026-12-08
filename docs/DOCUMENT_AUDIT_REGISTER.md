@@ -621,3 +621,13 @@
 - 当前 PR API 快照：生产 #1 Open（head 与本次生产 HEAD 一致）、生产 #2 Merged；测试 #1/#2/#4 Open，测试 #3/#5 Closed 且未合并。PR 状态只记录 API 当前值，不代表 PR 中隔离代码已获生产验收。
 - P4-19 仍 OPEN：还需完成命令参数/权限副作用、仓库内路径与锚点语义、日期/状态一致性、剩余部署端点验证及最终接续入口验收。Stage 0 不变。
 - 本批只更新 Markdown 审计记录；未修改运行时代码、测试代码、协议、schema、依赖、workflow、TODO checkbox、分支或 PR。docs-only 提交无匹配 CI 时不称为 CI 通过。
+
+
+## DOC-071：P4-19 当前 HEAD 校准与最终入口路径复核（2026-12-08）
+
+- 实时刷新生产权威分支：`feature/lan-p2p-v2-only` HEAD `9054386dddbf19ff88619de93a953e6cefd78668`；生产 PR #1 Open，head 与该 SHA 精确一致。精确 SHA 的 Actions Runs=0、Commit Status total_count=0（state=pending），docs-only 变更无匹配 CI，不宣称通过。
+- 实时刷新测试权威分支：`test/ts-net-01-p0-ingress-lease-20261205` HEAD `b760394db83ca419047be05466fb829c3083eb38`；此前 `d7462d7...` 是其父提交/旧快照。测试 PR #1/#2/#4 Open，#3/#5 Closed 且未合并；PR head 各自指向其他分支，不能将其状态等同于当前隔离工作分支 HEAD。
+- 生产 Git Tree `truncated=false`，当前 Markdown/TXT 仍为 65 份。当前 `docs/README.md` 的 69 个本地 Markdown 链接、`docs/DOCUMENT_CATALOG_P4-18.md` 的 64 个本地 Markdown 链接均解析到当前 Git Tree 中的现存路径，无缺失目标。该检查未覆盖 65 份文档正文的全部内部链接/锚点，不替代全量复扫。
+- DOC-069/070 的 244 个 URL / 211 个 Actions Run 统计基准是 `92f5a6d...`；当前生产 HEAD `9054386...` 相比该基准新增了后续文档治理提交。需先确认这些提交是否改变 URL 引用内容，再决定是否沿用统计或重跑提取。DOC-069 的 211 个 Run 存在性核验仍是历史 API 证据；Run 存在不等于成功或提交匹配。
+- P4-19 继续 OPEN。剩余项：当前 HEAD 全量正文路径/锚点差异检查；命令参数、权限及破坏性副作用终审；日期/状态一致性；部署 endpoint `dingwei.bai001.de5.net/api/report` 仍 NOT VERIFIED；最终接续入口验收。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`，Exit 后先 Framework Design Freeze。
+- 本轮未修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox，未执行命令、设备操作或 endpoint 请求，未合并/删除分支；仅校准治理文档与审计登记。
