@@ -695,3 +695,11 @@
 - 命令审计边界：ADB Cheat Sheet 79 行实际命令已完成副作用分类；此前 18 个 TrackingService action 名称的源码映射仍是历史定点核验，当前尚未逐项重新核验所有 79 行命令、Manifest 导出权限、OEM/Android 版本可执行性与完整恢复步骤。不得将文档命令视为可直接执行。
 - P4-19 仍 OPEN：还需完成全仓库 reference-style link 使用/HTML href/手工路径的扩大扫描，完整命令源码及权限恢复映射、日期状态剩余专题复核、最终接续入口验收。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT；不启动清理、合并或生产回灌。
 - 本轮仅静态读取生产/测试文档与 GitHub Branch/PR API；未执行 ADB、设备命令、curl、endpoint、服务 action 或数据清理；未修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox。
+
+## DOC-078：重点治理文档手工路径候选与跨仓库引用分类（2026-12-08）
+
+- 审计基准：生产 HEAD 8d62fa128c1d2178c82409600e50467237d50963；对 GOVERNANCE_MASTER、DOCUMENT_AUDIT_REGISTER、REPOSITORY_BRANCH_REGISTER、LAN_P2P_V2_IMPLEMENTATION_PROGRESS、LAN_P2P_TODO、LAN_P2P_ACCEPTANCE_MATRIX、LAN_P2P_SIMULATION_DEFECT_LEDGER、TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER、GENERAL_RUNTIME_LOG_REVIEW_TODO、RESCUE2_DIAGNOSTICS_ARCHIVE、RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT、RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN 共 12 份文档做代码块外 reference-style/HTML/manual-path 静态扫描。
+- 12 份文档未发现 reference-style 定义/使用，也未发现 HTML href/src 标签；扫描出 48 个唯一手工路径候选，其中 41 个在当前生产 Git Tree 存在。其余 7 个逐项分类：3 份测试仓库独有文档（TEST_EVIDENCE_REGISTER、TS_DB_06_STORAGE_PRESSURE_VALIDATION、TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT）与 1 个测试仓库脚本（test_ts_net_01_outbox_process_restart_recovery.py）均在当前测试权威分支；TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md 属于历史测试分支 test/ts-data-02-log-upload-snapshot；tests/fixtures/rescue2_rds/rds1_initial.json 是提取器把真实 .jsonl 扩展名截断造成的误报；rescue2/chat.py 是服务名并列写法，不是实际路径，当前生产树实际文件为 rescue2.py 与 chat.py。
+- 因此本批 7 个生产 Tree 未命中候选均已解释，没有确认的真实缺失路径。此结论只适用于上述 12 份重点文档，不代表全仓库所有纯文本路径/命令参数已完成扫描。DOC-058 的历史跨仓库路径核验仍作为补充证据，测试仓库当前分支与历史分支不可混为一谈。
+- 为消除误读，已在 LAN_P2P_ACCEPTANCE_MATRIX.md 将 6 处 rescue2/chat.py、server2/rescue2/chat.py 等服务并列写法改成明确的脚本文件名列表；不改变验收语义或代码。
+- P4-19 仍 OPEN：其余文档的手工路径/命令参数、完整命令源码映射、日期状态与最终入口仍待终审。Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT。

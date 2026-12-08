@@ -538,3 +538,9 @@
 - ADB Cheat Sheet 79 行命令的风险类别见 DOC-075；仍未完成全部命令对当前源码/Manifest/权限及恢复步骤的逐项映射。部署 endpoint 仍 LEGACY_ENDPOINT / NOT_VERIFIED。
 - R-08 WINDOW 策略已定，但默认时长未定稿，创建时配置快照与绝对 deadline 尚未实现；不得将当前固定 10 秒实现表述为满足产品契约。
 - P4-19 继续 OPEN；Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT。Stage 0 Exit 后先做 Framework Design Freeze；隔离成果回灌和分支清理均后置。
+
+## 3.3 重点文档手工路径核验补充（2026-12-08）
+
+- DOC-078 对 12 份重点治理文档完成 reference-style、HTML href/src 与手工路径候选静态检查；48 个唯一手工路径候选中的 7 个未命中生产 Tree 项均已归类为测试仓库/历史分支引用、.jsonl 扩展名误报或服务名称并列写法，没有确认的真实断链。
+- 验收矩阵中服务名并列写法已统一明确为 rescue2.py、chat.py、server2.py 等实际脚本名；不改变验收标准。
+- 其余文档的手工路径、命令参数及命令源映射仍待完成；P4-19 不关闭，Stage 0 未 Exit。
