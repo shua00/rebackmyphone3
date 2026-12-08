@@ -57,6 +57,8 @@
 - **TS-NET-01 Python Harness 结论：** 固定生产源码快照与 Candidate 使用同一服务级场景，覆盖 chat.py、rescue2.py、server2.py 的 Listener/Ingress/Lease 相关 P0-1～P0-5。它是 loopback/SQLite/真实子进程证据，不是当前生产 HEAD 的完整回归，也不是物理 LAN、Android OEM 或 Armbian systemd 验收。
 - **阶段状态：** Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；六条审计线尚未全部满足退出标准。硬门槛保持 `Stage 0 Exit → Framework Design Freeze → Implementation`。
 - **当前工作范围：** 本轮先做生产/测试仓库文档状态纠偏、证据索引和分支关系盘点；不修改生产运行时代码、生产测试、协议、数据库结构、依赖，不合并或删除分支。TS-NET-01 整体仍 OPEN，Python Harness 子批完成不代表该审计线关闭。
+- **仓库分支目录：** [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) 记录双仓库 27 个分支的 HEAD 快照、关系、PR、CI 和归档分类；只作盘点，不执行清理。
+- **隔离测试证据目录：** [测试仓库 TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 记录各专题实际被测 SHA 与 Run，不覆盖生产状态或授权。
 - **恢复规则：** 本节是 2026-12-08 当前快照；下方 2026-12-07 段落保留为历史记录。恢复工作时仍须重新查询远端 HEAD、Blob SHA、CI、PR 和授权，不得把本节 SHA 当成永久实时值。
 
 - 治理阶段：TrackingService核心生命周期/网络路径/存储可靠性并行治理；LAN P2P V2仍持续推进。
