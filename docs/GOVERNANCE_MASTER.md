@@ -435,3 +435,13 @@
 - P4-17 仍未完成：两份 README 的 68/62 个相对链接目标均已核实存在，测试 README 已含 TEST_EVIDENCE_REGISTER、TS_DB_06 与 Python shutdown 报告入口；但所有专题文档内部相对链接/锚点扫描、目录入口覆盖检查及 P4-18 有限免责声明/目录同步仍待完成。P4-18、P4-19 尚未完成，不能宣布文档治理结束。
 - 本批只更新生产治理 Markdown；未修改测试仓库、运行时代码、测试代码、协议、数据库 schema、依赖、workflow 或任何 TODO checkbox。文档提交没有匹配的 Push Run 时必须记录为“未触发/未找到”，不得称 CI 通过。
 - Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT；Stage 0 Exit 后先完成 Framework Design Freeze。
+
+
+## P4-18：双仓库统一文档目录与有限免责声明同步（2026-12-08）
+
+- 已新增 DOCUMENT_CATALOG_P4-18.md，按文档名称、用途、仓库范围和权威边界整理双仓库文档，并列出根目录历史文档与依赖清单的区别。
+- 生产 README 已链接统一目录和 P4-17 实时文档清单；测试 README 已链接生产统一目录和 P4-17 清单，原有测试专属证据入口保持。
+- 测试仓库已按 P4-17 审计结论补充有限历史/安全免责声明，并修正 Simulator Cross-Platform Run Guide 重复章节编号；没有整文件镜像覆盖。
+- 目录链接验证：统一目录 67 个链接、生产 README 73 个链接、测试 README 65 个链接均无缺失目标。外部网站可用性和全部专题文档内部锚点仍待 P4-19。
+- P4-18 目录与有限免责声明整理完成；P4-19 双仓库最终验收尚未完成，不宣布文档治理整体结束。所有变更仅为 Markdown/TXT；未修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。docs-only commits 没有匹配 Push Run，不表述为 CI 通过。
+- Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT；Stage 0 Exit 后先完成 Framework Design Freeze。
