@@ -103,3 +103,11 @@
 - 分组 2 的 Android P0-A 组件与自动化测试已补充 Blob 映射；当前代码有显式发送异常 fallback，但尚无 ACK timeout 调用该 fallback 的证据，故该条仍保持未完成。
 - 当前 TrackingService/路由组件树可绑定 Run 47125149014（head 660d8ee554072b61138f6bc9e2bbd3a9a85a2488，8/8 Jobs success，Android build success）；其后到当前生产 HEAD 仅 docs 变化。
 - DOC-014 继续 `IN_PROGRESS`；没有修改 TODO checkbox、生产代码、测试代码、协议、schema、依赖或 workflow。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+### P4-11 补充：#1035 普通 LAN 回归基线（分组 1）
+
+- 核实 #1035 源码快照 ad911d29651165c991f759fb4fd5e31a9ed2e7a6 与 Push Run 45754370135，Run success 且三项 job（Python、Android 变更检测、build）成功；该 Run 不是物理设备现场证据。
+- 核实 #1035 与当前 V2 的确定代码差异：旧版允许固定目标使用持久化 endpoint payload fallback；V2 多 Listener 要求 path-scoped RouteBinding。后续已实现受限单 Listener fallback，要求有效 durable verified lease、当前 Service/Path/Listener generation、唯一 Listener 和同一 LAN subnet。
+- 当前相关代码及单测 Blob 已记录到 LAN_P2P_TODO_AUDIT_MAP.md；后续完整 CI Run 47125149014（8/8 success，Android build success）覆盖当前代码树，且其后至当前 HEAD 仅 docs 变化。
+- 双 Android #1035 行为仍须按中兴 A2023BH + Redmi Note 8 的真实 LAN 拓扑复测；分组 1 六项仍 0/6，不能把历史基线、静态差异、CI 成功合并为当前真机验收。
