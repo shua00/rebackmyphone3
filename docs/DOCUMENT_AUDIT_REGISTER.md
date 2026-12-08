@@ -471,3 +471,11 @@
 - 两个权威分支在本次登记提交前的 HEAD：生产 feature/lan-p2p-v2-only 为 804f795e737be34440b76c22919a9de4229388af；测试 test/ts-net-01-p0-ingress-lease-20261205 为 9e0352f99b7a5d746bb2425e4376eccda85b406c。测试分支 HEAD 仅为文档命令修正，不改变 P4-15/P0 Harness 的历史被测 SHA。
 - 生产 PR #1 Open、未合并，head SHA 与本次登记提交前生产权威 HEAD 一致。两个权威 HEAD 均无精确 Push Run、Check Runs=0；docs-only 未触发 CI。
 - 本轮没有重审其他 25 个分支的 compare/PR/Tree 内容，不改变既有保留/隔离/禁止合并结论。P4-19 仍待剩余命令/路径/日期状态终审；Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+## DOC-054：P4-19 R-08 WINDOW 策略决策与实现差距一致性核验（2026-12-08）
+
+- 文档冲突：生产/测试的 LAN_P2P_TODO.md 末尾仍将 WINDOW 与 FIRST_FLIGHT 作为待选产品契约；LAN_P2P_SIMULATOR_RISK_GRAPH.md 仍把缺少 flight identity 视为未决风险；LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md 的 2026-12-01 记录也保留该旧待决表述。LAN_P2P_RELIABLE_DELIVERY_DESIGN.md 与验收矩阵的旧章节仍把固定 10 秒和首次实际发送开窗写成规范口径。
+- 已按当前决策统一校准两仓库可用文档：R-08 采用 WINDOW 单策略，不实现 FIRST_FLIGHT，不新增 flight ID/nonce；窗口时长可配置，在消息创建时快照并持久化绝对 deadline，配置变更只影响新消息；窗口关闭只禁止新增 Peer，不停止已准入目标的 ACK、重试和恢复。默认时长候选 2/5/10 秒尚未定稿。历史条目保留为历史快照，不删除旧证据。
+- 当前生产代码静态核验发现明确实现差距：Android LanChatRetryPolicy.FIRST_DISCOVERY_WINDOW_MS=10,000；LanChatStore 在 beginOrReadDiscoveryWindow 首次启动发现窗口时写入 deadline，而不是消息创建时；Python lan_p2p_core.FIRST_DISCOVERY_WINDOW_MS=10,000，begin_outgoing_discovery_window 在首次实际 UDP dispatch 时使用默认值。两端当前均未在消息创建时读取可配置时长并固定持久化绝对 deadline，因此当前代码不等于已满足新决策。
+- Android finalizeDiscoveryMessage() 按 target 总数、ACK 数和剩余 retry budget 计算 settle 状态，具备区分空目标与已有目标的结构；但“窗口关闭后已准入目标的 ACK/重试/恢复继续”仍应作为显式跨端验收断言，不能仅凭该静态结构宣布动态闭环完成。
+- 已更新生产与测试仓库的架构决策、可靠投递设计、验收矩阵、TODO、风险图谱和专题进度；生产另更新 TODO 审计映射行标题，checkbox 总数/勾选数/未勾选数不变（该分组仍 5 项、1 已勾选、4 未勾选）。
+- 本轮只修改 Markdown，不改 Android/Python runtime、tests、protocol、schema、dependencies 或 workflow；未改变当前执行顺序。P4-19 关闭后仍先完成 Python Listener 服务级 Harness 后续复现与边界报告；R-08 实施另行排期。P4-19 仍 OPEN，Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
