@@ -42,7 +42,7 @@
 
 | 文档 | 作用与边界 |
 |---|---|
-| [TRACKING_SERVICE_STABILITY_GOVERNANCE.md](TRACKING_SERVICE_STABILITY_GOVERNANCE.md) | TrackingService 长期核心基座稳定性治理总纲：目标、不变量、阶段路线、未来功能扩展原则，以及与 LAN P2P 并行推进的边界。 |
+| [TRACKING_SERVICE_STABILITY_GOVERNANCE.md](TRACKING_SERVICE_STABILITY_GOVERNANCE.md) | TrackingService 长期核心基座稳定性原则与阶段路线；其中 P0 状态、阶段表和 HEAD 为历史快照，当前状态/授权以 GOVERNANCE_MASTER 为准。 |
 | [TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md) | TrackingService 单文件审计风险台账：记录生命周期、资源及 TS-DB-01～07 数据库风险/审计/验证状态，区分静态结论、隔离 CI 与设备证据。 |
 | [TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md) | TrackingService 专题技术进度、审计过程、隔离测试证据和专题下一步；全局状态以治理总控为准。 |
 | [TS_LC_01_02_REGISTRATION_DESTROY_RACE.md](TS_LC_01_02_REGISTRATION_DESTROY_RACE.md) | TS-LC-01/02 系统回调、常规定位与单次定位监听注册/销毁竞态的测试仓库隔离候选、自动化测试、CI 证据及生产同步边界；不代表生产代码已同步或真机验收完成。 |
