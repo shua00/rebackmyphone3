@@ -342,3 +342,50 @@
 | P0-C 双向文件 | Android/Python 各自存在文件传输相关组件/协议基础 | Rescue2 与 Android 真实双向产品流程、完整性/断点恢复/重启联测 |
 
 **严格结论**：P0-B 为设计原则已有、实现语义未对齐；P0-C 有既有 LAN chat、HTTP command queue 和分立传输能力，但统一网络感知/跨通道命令/热点跨网/双向文件产品闭环尚未得到验证。不得据此更改任何 TODO checkbox。
+
+
+### 6.10 P4-13：测试仓库隔离候选与生产差异核对（2026-12-08）
+
+**核对基准**
+- 生产分支：feature/lan-p2p-v2-only，HEAD `e1b673ad2fd06324654e0b1ff8c204bfef162835`。
+- 测试分支：test/ts-net-01-p0-ingress-lease-20261205，HEAD `4ebeec03fef7b31d05b7aaff6e8d442bdb32c7fd`。
+- 以下 test Blob 是隔离分支候选，不是生产实现身份；不同仓库不能只凭文件名/相同职责视为已同步。
+
+**A. Python 三服务进程生命周期候选（有实现和服务级自动化）**
+
+| 文件 | 生产 Blob | 测试候选 Blob |
+|---|---|---|
+| lan_p2p_core.py | `4a88d97316b09e64662001592de1b902d457549c` | `1428a74472e6c152539a2e1c3f3d0e6cf322f373` |
+| chat.py | `a52f3fec6ee8e3d13955513bd99b5cc168c4c87c` | `7b7cea6f4d3eccfc671a789da2b1c2f2c72c9d42` |
+| rescue2.py | `80817b4dfb5b5e39d197c0d627440f62950abaab` | `4cda44e7b0163402022981acfe1a709081ccba80` |
+| server2.py | `72b4709d5a78583af022e0e034a161dc44978d91` | `91e8dc754a5449659dea95384025d22c17495e11` |
+| lan_p2p_network_paths.py | `53dd385d5e6a3c17136449c6e2bbbbf3402b72ea` | `53dd385d5e6a3c17136449c6e2bbbbf3402b72ea` |
+
+隔离候选包括：
+- `ProcessShutdownCoordinator`：进程级幂等 shutdown 状态机、SIGTERM 请求、dispatcher admission/drain、send revoke、资源清理和有界超时报告。
+- chat.py / rescue2.py：将 HTTP/UDP Listener、恢复 Worker、菜单/服务退出纳入同一进程关闭流程。
+- server2.py：先绑定主 TCP Listener，再启动 health/UDP/maintenance worker；主端口 bind 失败不应遗留后台线程；跟踪 active HTTP socket、executor futures、UDP/health/main sockets 和 recovery worker。
+- 新增真实子进程测试：`tests/test_ts_net_01_chat_rescue2_listener_shutdown.py`（Blob `574e3a7b6f24ba91ed4101ca931bf011f13ede8f`）、`tests/test_ts_net_01_server2_bind_failure_threads.py`（`d826f42310a6135085329cd057a1f7198e58b4f1`）、`tests/test_ts_net_01_server2_sigterm_shutdown.py`（`a073a22a17e083ffc9bd00d36fbac6ef33b2a4e6`）、`tests/test_ts_net_01_server2_subprocess_shutdown.py`（`d49f66f1261275c953d98aa3bef8a3247fdad116`）。
+- 相关成功 CI：Run `47778110625`（core shutdown coordinator）、`47783287014`（chat lifecycle）、`47783852835`（Rescue2 shutdown test 调整后）、`47801533284`（Server2 shutdown/worker lifecycle）。Run `47801533284` 的 Python validation 成功；该系列 Run 是不同提交上的分项/增量验证，不应合并表述为单一的同 SHA 全矩阵 Run。Run `47782666559` 曾失败，后续测试调整后 Run `47783852835` 成功。
+- P0 Listener Harness Run `47982911095` head `07aadce80e2657de1951daeb0d9ff54adaff57b6`，7 Jobs success、Python 652 tests / 1 skipped、Android Build skipped；它验证该 Harness 快照，不是所有后续候选提交的统一验收。
+- **生产差异**：当前生产 chat.py/rescue2.py/server2.py/lan_p2p_core.py Blob 与上述隔离候选均不同；不能说生产已具备这套 shutdown coordinator。该候选属于进程资源生命周期治理，不是 P0-B 的跨平台 Path State/Lease 语义，也不解决 P0-C 命令跨通道路由。
+
+**B. Android Network transport 分类候选（有测试，最终精炼提交 CI 未通过）**
+
+| 文件 | 生产 Blob | 测试候选 Blob |
+|---|---|---|
+| LanNetworkPath.java | `c7706047a2838375d8a7800a7afcca3873b386bb` | `f38bce2604a8133b91d1a81eed612c6e453733b8` |
+| LanAdaptiveRouteSelector.java | `b87b4e3d60a53968ab2f5d71753f8f35a47abff7` | `b87b4e3d60a53968ab2f5d71753f8f35a47abff7` |
+| LanNetworkPathTransportMatrixTest.java | 生产分支不存在 | `b65847269df8d01c89693de6b3b62a1f2da0f620` |
+
+- 候选新增 `isExcludedLocalCandidateTransport/Network`：只允许纯 Wi-Fi Network 作为对应本地候选来源；排除 cellular、VPN、Ethernet、Bluetooth、混合 transport 和 unknown Network，防止把已由非 Wi-Fi Network 表示的接口误认作 AP 候选。
+- Transport matrix 测试覆盖 Wi-Fi/VPN 组合、非 Wi-Fi transport 排除及诊断标签；这是纯策略/组件测试，不证明 OEM 热点接口发现或 STA/AP 真机行为。
+- 较早快照 `cfee6f27a5a54594e5e5844a271927cb4b9709bd` 的 Run `47762430048`（含 Android build）成功；随后加入非 Wi-Fi 接口排除的最终候选提交 `f03b81e85ca4d2392c45331fda5814a52ec7fe48`，Run `47764827332` 的 Build APK 失败。当前隔离分支包含该最终候选 Blob，未找到该 Blob 后续成功的 Android build Run。不能将较早提交的绿灯转移给后续代码。
+- 该策略候选应先定位并修复 APK build failure，再重新跑完整 Android CI；在此之前仅标记为 candidate / CI NOT PASSED。
+
+**C. P0-B/P0-C 差异结论**
+
+- Python 候选虽新增 ProcessShutdownCoordinator，但 `lan_p2p_network_paths.py` 与生产 Blob 完全相同；`lan_p2p_core.py` 的 `lan_peers` 仍以 `PRIMARY KEY(receiver_scope, peer_id)` 保存 peer-wide endpoint/status/lease，没有新增 Peer×Path Identity/Generation lease。
+- Android 候选的新增点是 transport candidate 过滤，不是跨平台公共 Path State、Failure Reason、Route Decision 契约；selector 与生产 Blob 相同。
+- Rescue2/Server2 候选虽有进程关闭和 Listener 生命周期改进，但没有证明普通管理命令使用同一 commandId/operationId 跨 UDP/HTTP/session 回退，也没有补齐热点 NAT 主动出站会话及 Android↔Rescue2 双向文件端到端验收。
+- **复用判断**：Python shutdown coordinator/真实进程测试是可独立评审的隔离候选；Android transport 分类是待修 CI 的隔离候选；两者都不应被登记为 P0-B/P0-C 已完成。生产 runtime、tests、协议、schema、依赖保持只读；TODO checkbox 不变。
