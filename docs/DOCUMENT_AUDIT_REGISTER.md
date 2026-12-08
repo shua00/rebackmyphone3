@@ -152,3 +152,11 @@
 - Run `48027387023` 精确匹配候选 HEAD，整体 success；Python 659 tests / 1 skipped，Windows Socket Binding、Linux/Windows simulator/reference model jobs success，Android Build skipped。
 - 未完成边界：Listener rebind 与已排队旧 Socket task 的 generation/所有权交接；Armbian systemd StopTimeout；永不结束的 HTTP/SQLite handler 是否满足固定总退出预算。不能把本批子项通过等同 TS-NET-01 或 Stage 0 Exit。
 - DOC-020 状态：本批服务级验证记录完成；候选仍隔离，生产未同步。Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-021：P4-16 双仓库全量文档文件树盘点（2026-12-08）
+
+- 新增 `docs/DOCUMENT_INVENTORY_2026-12-08.md`，以生产分支 `b68b4ab9e2e1123b770cb770c9f83af07992206b` 和测试分支 `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1` 为精确快照，记录 Markdown 文件路径、Blob SHA、字节数及同名/独有差异。
+- 生产 58 份 Markdown（docs/57 + 根目录1）；测试 54 份（docs/53 + 根目录1）。51 个同名路径中 42 个 Blob 相同、9 个 Blob 不同；生产独有7份、测试独有3份。另有3份根目录文档型 TXT，两边同 Blob。
+- 文件树未截断。清单是身份盘点，不是用途/权威性/状态审计；同 Blob 不自动代表内容正确，同名不同 Blob 不自动代表冲突。根目录与 docs/ 下的 RDS1 Reference Model 同 Blob 重复入口候选未删除。
+- DOC-021：文件树清单完成；逐份内容审计转 P4-17，统一目录转 P4-18，双仓库最终验收转 P4-19。未修改测试仓库文档、生产 runtime/tests/protocol/schema/dependencies/workflow 或 TODO checkbox。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
