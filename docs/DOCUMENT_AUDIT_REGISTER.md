@@ -493,3 +493,10 @@
 - TS_NET_01 专项计划和治理总控旧段落曾记载 Restart=always、RestartSec=3s、KillSignal=SIGTERM、TimeoutStopUSec=10s、SendSIGKILL=yes；但治理事件 2026-12-06 明确记载当时尚未取得 unit 内容或 systemctl show 有效属性。该数值组已统一降级为 HISTORICAL_CLAIM / NOT VERIFIED，不得把 10s 当作已确认停止预算；此前 7.5s 内部 deadline 仅为未核实 10s 基础上的历史草案。
 - 已修正生产 TS_NET_01 计划、TrackingService 风险台账和治理总控中的上述过度确定表述；保留原始历史记录，但明确其证据等级。下一阶段需在 Armbian 主机重新读取 systemctl cat/show devicefinder，保存原始输出，再基于实际有效 TimeoutStopUSec 设计停止预算；不能以 Linux 子进程 CI 代替。
 - 本轮只修改 Markdown，不改 runtime/tests/protocol/schema/dependencies/workflow，也未连接或操作 Armbian 设备。P4-19 仍 OPEN；Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+## DOC-057：P4-19 66 份 Markdown/TXT 凭据模式扫描（2026-12-08）
+
+- 按生产权威分支当前 66 份 Markdown/TXT 文件清单，执行模式扫描：password/passwd/secret/token/API key/access key/authorization 的带引号赋值、PEM private-key 标记、常见 GitHub PAT 与 AWS access-key 格式；并检查 URL/文本中的认证占位符。
+- 未发现非占位的字面凭据赋值、PEM private key 标记、GitHub PAT 或 AWS access-key 格式。Guide.txt 中 AUTH_TOKEN/RESCUE_SECRET 为空值或占位符；另两处匹配是变量引用（receivedPassword = parts[1]、TOKEN = AUTH_TOKEN），不是硬编码凭据。ADB Cheat Sheet 中 your_private_secret_key 为占位符，见 DOC-039。
+- 范围边界：这是 66 份文档文本的关键词/格式模式扫描，不是完整 secret scanner；不覆盖任意高熵字符串、全部源代码、Git 历史、Actions artifacts 或外部部署主机。不能据此宣称整个仓库绝无秘密。
+- 与 DOC-056 联合结论：systemd unit 路径和进程运行信息有历史设备证据；TimeoutStopSec/TimeoutStopUSec 等有效属性没有可追溯原始输出，旧 10s 数值降级为 HISTORICAL_CLAIM / NOT VERIFIED。
+- 本轮只读扫描，没有执行任何命令、上传、短信、网络切换或设备清理；未修改 runtime/tests/protocol/schema/dependencies/workflow。P4-19 仍 OPEN，待剩余命令/手工路径语义、日期/状态一致性和最终接续入口验收。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
