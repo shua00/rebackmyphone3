@@ -500,3 +500,10 @@
 - 范围边界：这是 66 份文档文本的关键词/格式模式扫描，不是完整 secret scanner；不覆盖任意高熵字符串、全部源代码、Git 历史、Actions artifacts 或外部部署主机。不能据此宣称整个仓库绝无秘密。
 - 与 DOC-056 联合结论：systemd unit 路径和进程运行信息有历史设备证据；TimeoutStopSec/TimeoutStopUSec 等有效属性没有可追溯原始输出，旧 10s 数值降级为 HISTORICAL_CLAIM / NOT VERIFIED。
 - 本轮只读扫描，没有执行任何命令、上传、短信、网络切换或设备清理；未修改 runtime/tests/protocol/schema/dependencies/workflow。P4-19 仍 OPEN，待剩余命令/手工路径语义、日期/状态一致性和最终接续入口验收。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+## DOC-058：P4-19 全部 66 份文档的仓库路径引用核验（2026-12-08）
+
+- 对生产权威分支全部 66 份 Markdown/TXT 文档提取仓库内文件路径引用，并与当前生产 Git Tree 对照；生产仓库内引用均可解析。部分文档明确引用测试仓库/历史隔离分支文件，不能因其不在生产 Tree 就判为断链。
+- 已逐项核实所有跨仓库/测试专用路径：当前测试权威分支包含 docs/TEST_EVIDENCE_REGISTER.md、docs/TS_DB_06_STORAGE_PRESSURE_VALIDATION.md、docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md、tests/fixtures/ts_net_01_python_baseline.json、tests/test_ts_net_01_outbox_process_restart_recovery.py、tests/test_ts_net_01_chat_rescue2_listener_shutdown.py、tests/test_ts_net_01_server2_bind_failure_threads.py、tests/test_ts_net_01_server2_sigterm_shutdown.py、tests/test_ts_net_01_server2_subprocess_shutdown.py、tests/test_ts_net_01_python_shutdown_audit.py，以及两份 app/src/test/... 测试文件；历史 TS-DB-02 文档 docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md 存在于测试分支 test/ts-data-02-log-upload-snapshot。以上路径均读取成功。
+- 文档引用的 Armbian 绝对路径 `/etc/systemd/system/devicefinder.service`、`/usr/bin/python3`、`/root/server2.py` 均有历史设备证据；unit 文件内容和 systemd 有效属性仍未取得。该边界见 DOC-056。
+- 本轮路径扫描没有发现未解析的仓库文件引用；README 交叉仓库链接目标存在。此前相对 Markdown 链接/锚点扫描与目录覆盖结果见 DOC-043。此项关闭的是文件路径存在性核验，不等于对每条历史路径背后的命令行为、设备权限或运行效果完成验证。
+- 本轮只读核验，未修改测试仓库、runtime、tests、protocol、schema、dependencies 或 workflow。P4-19 仍 OPEN，待剩余命令语义/安全副作用、日期/状态一致性和最终接续入口验收。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。

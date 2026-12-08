@@ -264,3 +264,10 @@
 - 生产 PR #1 Open / 未合并，head 与本次登记提交前生产权威 HEAD 一致，base=main。
 - 两个权威 HEAD 均为 docs-only 后续状态，无精确 Push Workflow Run、Check Runs=0；没有触发 CI，不表述为通过。
 - P4-19 当前完成项与剩余边界见生产 GOVERNANCE_MASTER.md 3.1、DOCUMENT_AUDIT_REGISTER.md DOC-051～DOC-057。
+## 7.15 P4-19 全文路径核验后的双仓库快照（2026-12-08）
+
+- Branch API 最近复核分支数仍为生产 7、测试 20，共 27。
+- 本次登记提交前生产权威 HEAD：41907d10c0114bad3465b45a1cbfefdbf1f5d741；测试权威 HEAD：d7462d73185231b90ac50ae5017c3a6f98df5501。
+- 生产 PR #1 Open / 未合并，head 与本次登记提交前生产权威 HEAD 一致，base=main。
+- 两个权威 HEAD 均无精确 Push Workflow Run、Check Runs=0；仅 Markdown 变更未触发 CI，不表述为通过。
+- 文档路径存在性扫描见 DOC-058；66 份文档路径均在生产仓库或明确指定的测试仓库/历史分支中找到。
