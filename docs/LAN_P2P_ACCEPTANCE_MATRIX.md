@@ -70,7 +70,7 @@
 | S16 | 设备管理删除安全 | 在线、离线、异常设备均可删除；二次确认；明确“删除服务端记录”与“清除设备端数据/停止设备运行”的区别；默认只删除服务端记录和关联管理数据，不远程擦除或停用 | 回归+实机 |
 | S17 | 轻量性与用户控制 | 不引入不必要第三方依赖/权限/常驻线程/高频任务；不增加隐蔽追踪或绕过用户停止控制的能力；APK 约 140 KB 为历史体积参考，任何增长须说明原因，不以体积压倒可靠性 | 依赖/权限/diff 审查 |
 | S18 | 性能目标不牺牲可靠性 | LAN 快路径目标约 0.8 秒是性能目标，不是送达承诺；不得为追求时延缩短 ACK/重试窗口或牺牲持久化；记录真实延迟分布和未确认目标 | 性能测试+实机 |
-| S19 | Python 三服务持久化 ACK 超时重试 | rescue2/chat.py/server2 在 UDP 已发出但 ACK 丢失时，不得只依赖下一次握手；必须扫描有效租约的未 ACK 固定目标，使用原 message_id 有界补发；逐目标最多 8 次自动尝试并按 1.5/4/10/20/40/60 秒退避；ACK 目标立即退出；耗尽后保留 Outbox，只有 nonce challenge 验证的恢复事件可在 60 秒冷却后重开预算；schema 迁移失败不得永久丢失 worker | 自动化+CI+三服务实机 |
+| S19 | Python 三服务持久化 ACK 超时重试 | rescue2.py、chat.py、server2.py 在 UDP 已发出但 ACK 丢失时，不得只依赖下一次握手；必须扫描有效租约的未 ACK 固定目标，使用原 message_id 有界补发；逐目标最多 8 次自动尝试并按 1.5/4/10/20/40/60 秒退避；ACK 目标立即退出；耗尽后保留 Outbox，只有 nonce challenge 验证的恢复事件可在 60 秒冷却后重开预算；schema 迁移失败不得永久丢失 worker | 自动化+CI+三服务实机 |
 
 ## 3. 三种运行模式（M-A–M-C）
 
@@ -103,7 +103,7 @@
 | G04 | 设备管理回归 | 在线/离线/异常设备管理与安全删除规则符合 S16 |
 | G05 | Python 服务回归 | 三服务独立/代理模式、端口、网页和原管理功能保持 |
 | G06 | 发布回归 | v2-only 分支构建通过；不得合并 main；APK/服务版本与协议版本匹配 |
-| G07 | Python 三服务重试回归 | 分别启动 rescue2/chat.py/server2，独立数据库与端口下验证 ACK 超时 worker、有限预算、恢复冷却、schema 迁移和目标隔离；不依赖其他 Python 服务运行 | 自动化+真实进程互通+CI |
+| G07 | Python 三服务重试回归 | 分别启动 rescue2.py、chat.py、server2.py，独立数据库与端口下验证 ACK 超时 worker、有限预算、恢复冷却、schema 迁移和目标隔离；不依赖其他 Python 服务运行 | 自动化+真实进程互通+CI |
 
 ## 5. 实施状态记录（初始冻结）
 
@@ -126,7 +126,7 @@
 - 测试日期与测试人：
 - Git commit SHA / APK 版本 / Python 服务版本：
 - 设备数量、Android 版本、网络拓扑：
-- 服务运行状态（server2/rescue2/chat.py）：
+- 服务运行状态（server2.py、rescue2.py、chat.py）：
 - 前置条件与操作步骤：
 - 预期结果：
 - 实际结果：
@@ -170,10 +170,10 @@
 | SQLite 写入失败安全 | Android Outbox、Targets、Inbox、Peer 和 ACK 写入现核查 insert/update 结果；peer.hello/peer.ack 只有相关持久化成功后才启用路由或回 ACK | commit `aa85ce537f211020c969c93ec77a0141c644c451` |
 | Python 握手失败安全 | 三个 Python 服务仅在 peer 路由成功落库且 nonce 有效时回应 peer.ack | commit `623cd7bfa67f4933c719a7e7e61ab125c14bfa70` |
 | v2 同文不同消息 | 取消按 3 秒相同正文吞消息；不同 message_id 即使正文相同，也各自写入历史 | commit `aeeb91770ff50f32416ecf3bf6f468b924421a85` |
-| Python 离线成员目标快照 | server2/rescue2/chat.py 把历史已知成员纳入固定目标集合；即时 UDP 仅使用当前有效租约路由，不向过期 IP 盲目单播 | commits `8e10325aa3c66a895332e55e1e4f9be5c0486e62`、`6dcddb5cd67346fb8757e07c75408c892a3af58a` |
+| Python 离线成员目标快照 | server2.py、rescue2.py、chat.py 把历史已知成员纳入固定目标集合；即时 UDP 仅使用当前有效租约路由，不向过期 IP 盲目单播 | commits `8e10325aa3c66a895332e55e1e4f9be5c0486e62`、`6dcddb5cd67346fb8757e07c75408c892a3af58a` |
 | 网页 HTTP 与 LAN v2 统一身份 | 同一网页消息的 UDP v2 与 HTTP 兜底使用同一 message_id/sender；Android 两路进入同一 SQLite Inbox；先到的一路显示一次，后到一路只确认；stored ACK 撤销另一条队列；HTTP accepted 只有在 Inbox 持久化后才确认 Outbox | commits `fcafe8cb37c544e5345a17beb4ab89d62a677d43`、`49163306e4206d1ca52a933bbbe93f459dd8d969` |
 | HTTP 聊天中断恢复 | chat_msg 遇到 executing/uncertain/failed 后可用同一 message_id 幂等重试；其他有副作用命令保留原来的不自动重放规则；Python ACK 重复到达保持幂等 | commit `49163306e4206d1ca52a933bbbe93f459dd8d969` |
-| Python 服务启动发现 | server2/rescue2/chat.py 的 UDP 监听成功绑定后各发一次认证 HELLO，覆盖 Android 与其他服务端口；无周期扫描；server2 网页设备目标只纳入 Android peer | commit `b9af01eb2bf517864aa802eec9515d79beb8f967`；17 项单测中的启动广播模拟测试通过 |
+| Python 服务启动发现 | server2.py、rescue2.py、chat.py 的 UDP 监听成功绑定后各发一次认证 HELLO，覆盖 Android 与其他服务端口；无周期扫描；server2 网页设备目标只纳入 Android peer | commit `b9af01eb2bf517864aa802eec9515d79beb8f967`；17 项单测中的启动广播模拟测试通过 |
 | 当前累计 CI | 最新代码提交执行 17 项 Python 单元测试、Android Java 编译、Debug APK 构建和 artifact 上传，全部成功 | [Actions run 44984288925](https://github.com/shua00/rebackmyphone3/actions/runs/44984288925)，对应 commit `b9af01eb2bf517864aa802eec9515d79beb8f967` |
 | 最新 CI | Python 检查、12 项单元测试、Android Java 编译、Debug APK 构建和 artifact 上传均通过 | [Actions run 44983112090](https://github.com/shua00/rebackmyphone3/actions/runs/44983112090)，对应 commit `623cd7bfa67f4933c719a7e7e61ab125c14bfa70` |
 | 首次发现窗口与目标快照 | Python 消息写入 Outbox 时启动 5 秒窗口；Android 在本地消息持久入队后、任何网络发送前立即固定历史已知成员（包括离线成员）；仅初始目标为空时开放 5 秒窗口收集，过期后禁止扩张；相同 message_id 重放不得修改正文/发送者/目标集合；空目标永不判 delivered | Python 28 项测试覆盖窗口起点、晚到拒绝、重放不可扩张、广播多设备收集；Android代码见 commit `d404c59e69d7e4e430284c97c460fb355b943b29`；CI run [44986264043](https://github.com/shua00/rebackmyphone3/actions/runs/44986264043) 成功 |
@@ -186,7 +186,7 @@
 | Python v2 接收端 ACK 持久化语义 | 清除三个服务对固定显示名的持久化绕过；所有经认证的 v2 chat.message 都先写入各服务独立 SQLite Inbox/历史账本，再回 stored ACK；显示名仅作展示元数据 | 跨服务源代码回归用例通过；commit `ae7880caa3697d4d4846f173bad21d6f0051dc82`；CI run [44986692609](https://github.com/shua00/rebackmyphone3/actions/runs/44986692609) 成功 |
 | 消息 ID 正文冲突防护 | Android 与 Python 三服务都区分相同 message_id 的相同正文重发和不同正文冲突；相同正文才可重新 ACK，正文冲突不覆盖原记录且拒绝 stored ACK | 共享核心函数 `validate_incoming_message_claim()`；commit `c8e91015cb5dd5bd7cf343e11e48ed93185eecdf`；30 项测试通过，见 [CI run 44986833840](https://github.com/shua00/rebackmyphone3/actions/runs/44986833840) |
 | Python 首次发现窗口 ACK 对齐 | Python 三服务与 Android 一致：初始无已知目标的 discovery_pending 消息，仅在 5 秒窗口内接受标准 UDP 端口的认证 ACK 并写入该消息目标；窗口关闭或消息已有固定目标后，不允许用发现 ACK 绕过 active route 验证 | 代码提交 `f4f30840d15a87652266bd6b62eb94bfcaa1e73b`，语法修复提交 `ae36efbec2beb39f01991b7590384d31641de80a`；CI run [44987182561](https://github.com/shua00/rebackmyphone3/actions/runs/44987182561) 成功 |
-| Python 主动发送端 ACK 丢失重试 | rescue2/chat.py 对已验证固定目标只重发仍未 ACK 的原 message_id，最多 3 轮、250ms 间隔；首次无目标广播也最多 3 轮；所有重试使用已有监听 socket，不新增常驻线程；每轮批量读取路由状态，ACK 后下一轮跳过已确认设备；部分 ACK 时只重发剩余固定目标 | 34项基础重试测试见 commit `a064598c47b8d66fe550d9508acc2dbd5685c8d3` / run [44987439958](https://github.com/shua00/rebackmyphone3/actions/runs/44987439958)；双目标部分ACK只重发未确认设备新增用例见 commit `e3062da7a6e97ef75b967ae4f2b5dbd0d4202cdb` / run [44987697431](https://github.com/shua00/rebackmyphone3/actions/runs/44987697431)，成功 |
+| Python 主动发送端 ACK 丢失重试 | rescue2.py 与 chat.py 对已验证固定目标只重发仍未 ACK 的原 message_id，最多 3 轮、250ms 间隔；首次无目标广播也最多 3 轮；所有重试使用已有监听 socket，不新增常驻线程；每轮批量读取路由状态，ACK 后下一轮跳过已确认设备；部分 ACK 时只重发剩余固定目标 | 34项基础重试测试见 commit `a064598c47b8d66fe550d9508acc2dbd5685c8d3` / run [44987439958](https://github.com/shua00/rebackmyphone3/actions/runs/44987439958)；双目标部分ACK只重发未确认设备新增用例见 commit `e3062da7a6e97ef75b967ae4f2b5dbd0d4202cdb` / run [44987697431](https://github.com/shua00/rebackmyphone3/actions/runs/44987697431)，成功 |
 | 聊天窗口与留言代码边界 | 本轮通信核心改动未触碰 `ChatActivity.java`；悬浮留言接收/显示入口不在本轮改动文件中，仍须按 G01/G02 继续回归，不因 diff 未触及而宣布实机行为通过 | 对比冻结矩阵提交 `53a7ecb11901aa6f33d89e96257edad0947af317` 至本轮 HEAD 的文件清单；无 `ChatActivity.java` 变更 |
 | 最新累计 CI | 最新代码提交 `e3062da7a6e97ef75b967ae4f2b5dbd0d4202cdb` 的 Python 检查、35 项单元测试、Android Java 编译、Debug APK 构建、artifact 上传全部成功 | [Actions run 44987697431](https://github.com/shua00/rebackmyphone3/actions/runs/44987697431)；仍不代表真实多手机实机验收 |
 
