@@ -2965,3 +2965,16 @@ ACK worker 的规则：
 - 该证据关闭“最终 sender gate 在 Resource Owner 已撤销时仍可能实际发出 UDP 包”的窄项。
 - 不代表 Fragment continuation 的 Store 读取中途撤销已完成端到端动态验证；同路径 Socket 替换、跨 Generation 替换，以及 Fragment ACK / 最终 Chat ACK 权限分离仍未关闭。详细证据边界见隔离仓库 `docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` §10–11。
 - TS-NET-01 和 Stage 0 仍 OPEN / NOT EXIT。Stage 0 Exit 后必须先完成 Framework Design Freeze，再进入 Implementation。
+
+
+## 0.40.32 Fragment continuation 撤销后旧 Socket 零发送集成验证（2026-12-08）
+
+仅同步隔离测试证据；生产运行时代码保持只读。
+
+- 隔离测试：TrackingServiceLifecycleTest.fragmentContinuationBlockedAtFinalDispatchGateCannotSendAfterLeaseRevocation。真实 Service secondary Listener/Socket/Lease/Owner/DispatchContext/LanChatStore；生产 authenticated Fragment ACK processor 持久化 ACK bitmap 并调度 continuation。
+- 通过 Path Write gate 建立确定性屏障，确认 continuation 已通过初始 context 检查、完成 Store/target/bitmap 读取，并阻塞在 LanChatPathDatagramSender.send() / LanDispatchGate.dispatch()。撤销精确 Owner、移除旧 Lease、释放 gate 后，旧 Socket 保持打开但 loopback receiver 收到 0 个 Fragment 数据报。
+- 测试直接调用生产 processAuthenticatedLanChatFragmentAck()，外层 HMAC packet decode 由既有 authenticated ingress 测试覆盖；因此证据针对已认证 ACK processor 后的 continuation TOCTOU，不夸大为单测试完整 HMAC ingress 全链路。
+- 最终隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2；Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success，Android unit tests、Debug/Release APK、Python、Windows Socket Binding、Linux/Windows simulator、Rescue2 reference model success。
+- 同路径 Socket 替换及跨 Generation 替换的旧 Context 零发送、新 Context 可发送测试：SHA 61caa3cbee3a18ad3cdfced67e8f5ee9440a9e85，Run [47948420955](https://github.com/shua00/rebackmyphone3test/actions/runs/47948420955) 8/8 Jobs success。
+- 本批没有生产运行时代码、协议、schema、依赖或 workflow 修改。上述均为隔离动态证据，不代替物理 LAN/OEM 网络矩阵。
+- Fragment continuation 旧 Socket send-after-revoke 子项标记 ISOLATED_VERIFIED；TS-NET-01 仍 OPEN，Stage 0 仍 IN_PROGRESS / DRAFT / NOT EXIT。不得进入 Framework Design Freeze；顺序保持 Stage 0 Exit → Framework Design Freeze → Implementation。
