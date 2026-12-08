@@ -703,3 +703,14 @@
 - 因此本批 7 个生产 Tree 未命中候选均已解释，没有确认的真实缺失路径。此结论只适用于上述 12 份重点文档，不代表全仓库所有纯文本路径/命令参数已完成扫描。DOC-058 的历史跨仓库路径核验仍作为补充证据，测试仓库当前分支与历史分支不可混为一谈。
 - 为消除误读，已在 LAN_P2P_ACCEPTANCE_MATRIX.md 将 6 处 rescue2/chat.py、server2/rescue2/chat.py 等服务并列写法改成明确的脚本文件名列表；不改变验收语义或代码。
 - P4-19 仍 OPEN：其余文档的手工路径/命令参数、完整命令源码映射、日期状态与最终入口仍待终审。Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## DOC-079：ADB 命令与当前 Manifest/服务分发逐项核验（2026-12-08）
+
+- 审计基准：生产 HEAD b668751c94c96907b4c1442e75fdefaa88acfe40；静态读取 ADB_Debug_Cheatsheet.txt、AndroidManifest.xml、TrackingService.java、DialerReceiver.java、PowerConnectedReceiver.java、SmsReceiver.java。
+- 当前 Manifest 将 TrackingService 声明为 exported=false。Cheat Sheet 中的显式 am startservice 调用因此不能作为跨 UID adb shell 已支持接口；需目标设备/Android 版本验证是否 Permission Denial。服务分发中存在 action 分支，只能证明 App 内部可处理，不能证明 ADB 外部可达。未改变服务导出安全边界。
+- Cheat Sheet 中 20 个 ACTION 名称有 TrackingService 分发代码或相关组件映射；其中 ACTION_POWER_CONNECTED / DISCONNECTED 实际是 Manifest receiver 的系统广播 action，不是 TrackingService action。ACTION_TEST_LOW_BATTERY 会执行一次上报并调用 sendLowBatterySms(15)，是具有真实短信副作用的测试入口。ACTION_CLEAR_HISTORY 清理留言历史；ACTION_UPLOAD_LOG 的 clear_after=true 可能在上传成功后清理日志；UPDATE_SERVER/CONFIG_URL 改写服务器配置；UPDATE_RUNTIME_CONFIG 改变运行时参数。
+- DialerReceiver/Manifest 登记 6 个暗号：8866→MainActivity，7788→ChatActivity，5566→显示留言历史，9900→强制上报，5678→切换老人模式，4321→自检通知。Cheat Sheet 原先只列前 4 个，已补入后 2 个。
+- PowerConnectedReceiver 与 BootReceiver 是 exported=true 的系统接收器；但手工 am broadcast 不能保证绕过 protected broadcast 及 OS 后台限制，也不等同真实系统事件。SmsReceiver exported=true 但声明 android.permission.BROADCAST_SMS，不能假设普通 shell 调用成功。
+- 其它高影响命令：svc wifi/data 改变设备全局网络；pm disable/enable 改变桌面入口组件状态；cmd notification set_dnd 改变勿扰模式；pm clear 删除应用私有数据和配置；/data/data 私有目录读取需要足够权限；远程 curl endpoint 仍 NOT VERIFIED。不得把命令在文档中存在当成已实测成功。
+- 本轮未执行任何 ADB、设备、短信、网络切换、清数据、curl 或 endpoint 操作。Cheat Sheet 仅增加当前版本风险说明与缺失暗号，不改运行时代码。
+- P4-19 仍 OPEN：其余命令的参数校验、逐条源码/权限映射、设备版本可执行性与完整恢复步骤仍待终审；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。

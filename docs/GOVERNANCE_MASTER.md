@@ -544,3 +544,9 @@
 - DOC-078 对 12 份重点治理文档完成 reference-style、HTML href/src 与手工路径候选静态检查；48 个唯一手工路径候选中的 7 个未命中生产 Tree 项均已归类为测试仓库/历史分支引用、.jsonl 扩展名误报或服务名称并列写法，没有确认的真实断链。
 - 验收矩阵中服务名并列写法已统一明确为 rescue2.py、chat.py、server2.py 等实际脚本名；不改变验收标准。
 - 其余文档的手工路径、命令参数及命令源映射仍待完成；P4-19 不关闭，Stage 0 未 Exit。
+
+## 3.4 ADB 命令与 Manifest 可达性核验补充（2026-12-08）
+
+- DOC-079 已核对 ADB_Debug_Cheatsheet 与当前 Manifest、TrackingService、DialerReceiver、PowerConnectedReceiver、SmsReceiver。TrackingService exported=false 是 ADB 命令可达性的关键边界；内部 action 存在不等于 adb shell 可调用。
+- Cheat Sheet 已增加当前版本风险说明并补齐 5678/4321 两个拨号暗号。ACTION_TEST_LOW_BATTERY 有真实短信副作用；其它清历史、上传后清日志、更新服务配置、全局网络/DND和 pm clear 命令均须视为有状态变更操作。
+- P4-19 仍 OPEN，设备版本可执行性和完整恢复步骤尚未实测/终审；Stage 0 未 Exit。
