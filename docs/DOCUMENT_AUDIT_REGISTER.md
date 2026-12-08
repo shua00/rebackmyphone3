@@ -125,3 +125,12 @@
 - P0-B：Python IPv4 interface 枚举、peer-wide active/suspect endpoint 与 nonce challenge 已存在；但 lan_peers 以 receiver_scope+peer_id 为主键，未形成 Peer×Path Identity/Generation Lease。Android path-scoped RouteBinding 与 Python peer-wide endpoint 的粒度尚未统一。
 - P0-C：Rescue2/Server2 已有 v2 LAN chat discovery/ACK、HTTP pending command queue/TTL/feedback 等局部能力；旧管理命令 UDP 入口、HTTP command queue 与 LAN chat 的账本/身份边界不同。当前没有证据证明普通管理命令已实现同一 commandId 跨 UDP/HTTP/session 回退，也没有完整热点 NAT/跨网会话和 Android↔Rescue2 双向文件真机验收。
 - 本条是静态源码与自动化测试边界核验，不是运行时缺陷复现或生产修复验收。未修改 TODO checkbox、runtime、tests、protocol、schema、dependencies 或 workflow。
+
+
+## DOC-018：P4-13 测试仓库隔离候选与生产差异（2026-12-08）
+
+- 测试分支 HEAD：`4ebeec03fef7b31d05b7aaff6e8d442bdb32c7fd`；生产 HEAD：`e1b673ad2fd06324654e0b1ff8c204bfef162835`。
+- Python 隔离候选为 ProcessShutdownCoordinator + chat.py/rescue2.py/server2.py 进程级关闭治理及真实子进程/Socket/线程释放测试。相关 Run 47778110625、47783287014、47783852835、47801533284 分别成功；属于分项增量验证，不能称为一个统一同 SHA 全矩阵测试。生产 Python 对应 Blob 仍不同，尚未同步。
+- Android 隔离候选新增非 Wi-Fi Network transport 排除策略与 TransportMatrixTest。较早提交 Run 47762430048 build success；最终精炼提交 f03b81e85ca4d2392c45331fda5814a52ec7fe48 的 Run 47764827332 Build APK failure，当前候选未发现后续绿灯。
+- P0-B 仍缺跨 Android/Python 的 Path Identity/Generation/Lease/Failure Reason/Route Decision 公共契约；P0-C 仍缺普通管理命令同一 operation identity 跨 UDP/HTTP/session 回退与双向文件/热点跨网真机闭环。
+- 本轮只进行隔离候选比较与治理文档记录；未修改生产 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
