@@ -553,3 +553,11 @@
 - 已识别分类方向包括 Actions Run、PR、GitHub 文件/仓库、Android Developers、Android Googlesource、内网/localhost/示例占位 URL及普通外部 URL。大量 Actions Run 仍须跨组归并后逐项对照历史核验台账，不能把文档中存在链接视为该 Run 已验证。
 - P4-19 仍 OPEN。剩余硬缺口：修正括号/占位符边界并形成跨组全局唯一 URL 清单；将每个 Actions Run 与既有历史核验记录做差集，逐个核验未覆盖项；完成命令/手工路径/权限副作用/日期状态终审；完成最终接续入口验收。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 本轮只读读取生产文档，未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。此前两权威分支实时 HEAD：生产 `46d16c62756d5b071a3b513536922ee3a3ff1f09`；测试 `d7462d73185231b90ac50ae5017c3a6f98df5501`。
+
+
+## DOC-063：文档索引第一轮收缩（2026-12-08）
+
+- 将生产 `docs/README.md` 从逐项长说明改为按主题导航，保留唯一权威入口、生产/测试权威边界、专题主文档、历史快照和维护规则。
+- 索引正文由 13,447 字符缩短至 8,440 字符（减少 5,007 字符，约 37.2%）。70 个本地链接经正确处理 `../` 根目录相对路径后全部解析到当前生产 Git Tree 中的文件；Git Tree `truncated=false`。
+- 历史目录与文件树快照仍保留为历史证据，不再列入日常阅读路径。本批未删除文件，未修改测试仓库、代码、测试、协议、schema、依赖、workflow、分支、PR 或 TODO checkbox。
+- 下一批收缩对象优先核对专题文档重复与历史进度内容，特别是 IPMsg 参考研究与 TrackingService 文档群；先迁移独有证据并扫描入链，再决定是否删除旧入口。文档收缩不改变 Stage 0 / P4-19 验收状态。
