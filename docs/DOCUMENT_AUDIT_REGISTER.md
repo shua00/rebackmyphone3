@@ -649,3 +649,13 @@
 - 比较 `92f5a6d...` 至当前 HEAD 的 GitHub compare 结果为 ahead 4、仅 3 个文件发生变化：`DOCUMENT_AUDIT_REGISTER.md`、`GOVERNANCE_EVENTS/2026-12.md`、`GOVERNANCE_MASTER.md`。因此 DOC-069/070 的 244 个 URL / 211 个 Run 统计基准需要对这 3 个变更文件的新增引用重新提取；本轮没有重新计算全仓库 URL 总数，旧统计暂不作为当前 HEAD 完整全集。
 - P4-19 继续 OPEN。剩余：当前 HEAD URL 全量重提取与跨文档去重/Run 差集；完整锚点与 reference-style/HTML/manual path 复核；命令参数、权限、副作用终审；日期/状态一致性；部署 endpoint `dingwei.bai001.de5.net/api/report` 仍 NOT VERIFIED；最终入口验收。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 本轮仅静态读取生产文档，未执行命令、ADB、设备或 endpoint 操作；未修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox，也未操作 PR/分支。
+
+
+## DOC-074：P4-19 URL 增量与锚点扫描第一批（2026-12-08）
+
+- 审计基准：生产 `feature/lan-p2p-v2-only` HEAD `c9dc0f4d309a0b20c1efa33ac3b2bea5a445e972`；Git Tree `truncated=false`，Markdown/TXT 共 65 份。生产/测试分支数分别为 7/19；测试权威隔离分支 HEAD 为 `b760394db83ca419047be05466fb829c3083eb38`。
+- GitHub compare `92f5a6d29b5e0e6f4d30c4c93142d4b40d6176da..c9dc0f4d309a0b20c1efa33ac3b2bea5a445e972` 为 ahead 5、behind 0，仅 3 份文件变化：本登记册、`GOVERNANCE_EVENTS/2026-12.md`、`GOVERNANCE_MASTER.md`。逐份比较这 3 份文件在基准与当前 HEAD 的 URL 抽取结果：URL 出现次数与各文件唯一 URL 集合均无变化。因此 DOC-069 的 244 个跨文档全局唯一 URL（其中 211 个 Actions Run URL）未受这 5 个提交的 URL 内容变化影响；不据此声称重新逐项验证所有 Run 状态。
+- 锚点扫描第一批覆盖 8 份关键文档：`DOCUMENT_AUDIT_REGISTER.md`、`GOVERNANCE_EVENTS/2026-12.md`、`GOVERNANCE_MASTER.md`、`LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、`LAN_P2P_TODO.md`、`LAN_P2P_ACCEPTANCE_MATRIX.md`、`LAN_P2P_SIMULATION_DEFECT_LEDGER.md`、`TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md`。未发现仓库内相对链接 fragment；进度文档发现 7 组重复标题，GitHub 自动 slug 需按重复序号生成；Tracking Service 风险账本发现 2 个外部 fragment（Android API 与 AOSP 源码），尚未完成外部锚点有效性核验。
+- 该扫描为首批静态检查，尚未覆盖其余 57 份文档、reference-style links、HTML href、手工路径、代码块外特殊链接语法及完整 GitHub slug 规则。不能宣称全仓库锚点验收通过。
+- 状态核对：R-08 已确定 WINDOW 单策略；默认窗口时长候选 2/5/10 秒仍未定稿。当前 Android/Python 实现仍在首次实际发送时开窗且固定 10 秒，创建时配置快照与绝对 deadline 尚未实现。此差距保持 OPEN。
+- P4-19 继续 OPEN；Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。未执行命令、ADB、设备或 endpoint 操作；未修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox，未合并或删除分支。
