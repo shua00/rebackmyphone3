@@ -416,3 +416,12 @@
 - 三个目标文件均在生产权威分支存在；链接使用包含斜杠的完整 branch path，解析正确。测试 README 仍只作隔离文档导航，不覆盖生产权威状态。
 - 这是在 DOC-033 生产高引用文档 148 个 GitHub URL 核验之外，对测试 README 跨仓库入口的补充；不将其混入 DOC-033 的原统计范围。
 - 未修改测试仓库或任何运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox。P4-19 仍 OPEN。
+
+
+## DOC-047：P4-19 全文档 GitHub URL 审计范围重新界定（2026-12-08）
+
+- DOC-033 的 148 个唯一 GitHub URL 只来自 10 份高引用文档，不代表 61 份生产 Markdown、54 份测试 Markdown及根目录历史 TXT 的全部 GitHub 外链已完成核验。
+- 本轮对其余专题文档分批提取时，额外发现 upstream IPMSG/Feiq/LanChat 项目链接，以及多个更早的生产/测试 Actions Run、PR 链接。各批提取结果存在重复，尚未形成全仓库去重总表，也尚未逐条读取这些新增 Run/PR/upstream URL。
+- 因此当前可确认：DOC-033 的 134 Actions Run、7 PR、5 跨仓库文件链接、2 仓库根链接在其限定范围内已核验；DOC-046 的测试 README 三条跨仓库链接已核验。**全仓库 GitHub URL 审计仍 OPEN**，不得将 148 个计数描述成全量文档总数。
+- 下一批需对剩余专题文档 URL 做全量去重，分别分类 Actions Run / PR / blob / upstream repository，再按类别验证；历史失败 Run 需保留为失败事实，不能只检查 URL 存在性。
+- 本轮仅修正审计范围和待办，不修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
