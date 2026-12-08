@@ -234,3 +234,13 @@
 - P4-18 链接复核：统一目录 67 个链接目标均存在；生产 README 73 个链接目标、测试 README 65 个链接目标均无缺失。该扫描验证仓库内相对路径及指向两个 GitHub 仓库的已知链接目标；未验证所有外部网站可用性，也未验证所有 Markdown 锚点。
 - 本轮修改仅为 Markdown/TXT 文档；测试仓库无运行时代码/测试/协议/schema/依赖/workflow 变化，生产仓库亦无此类变化；未修改任何 TODO checkbox。所有 docs-only 提交的精确 SHA Push workflow 查询均无匹配 Run，不能称为 CI 通过。
 - P4-18 目录与有限免责声明整理已完成；P4-19 双仓库最终验收仍未完成，重点是全量专题文档内部链接/锚点、目录覆盖、文档状态日期、跨仓库引用和接续入口复核。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## DOC-027：P4-19 第一轮全量文档相对路径扫描与根目录 RDS1 修复（2026-12-08）
+
+- 已按当前两个指定工作分支的文档文件树，逐份扫描 Markdown/TXT 文档中的相对 Markdown 链接目标；生产侧覆盖全部 61 份 Markdown 与 3 份文档型 TXT，测试侧覆盖全部 54 份 Markdown 与 3 份文档型 TXT。requirements 文件属于依赖清单，不作为文档扫描对象。
+- 除根目录 RESCUE2_RDS1_REFERENCE_MODEL.md 外，未发现缺失的相对路径目标。根目录副本原有 3 个链接按 docs/ 目录解析，实际位于仓库根目录时失效；docs/ 下规范版本的 37 个链接均有效。
+- 已在生产与测试仓库的根目录 RDS1 兼容副本中，将三个目标分别修正为 docs/RESCUE2_RDS_DEFECT_LEDGER.md、docs/RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md、docs/RESCUE2_RDS0_OPEN_DECISIONS.md，并增加“根目录兼容入口、规范入口在 docs/”说明。修复后生产/测试根目录副本彼此 Blob 相同，37 个链接均无缺失；根目录副本因此不再与 docs/ 规范版本同 Blob。
+- DOC-009 记录的“根目录与 docs/ 下 RDS1 同 Blob”是当时的历史事实，现由本条更新；不得继续把两个不同用途/相对路径的副本描述为同 Blob。
+- P4-19 本轮相对路径扫描未验证 Markdown 锚点片段、所有外部网站 URL 或非 Markdown 引用语法；这些仍需单独审计。README 与统一目录的路径目标已在 DOC-025/DOC-026 记录。
+- 本轮只修改生产/测试根目录 RDS1 文档副本和生产治理登记；没有修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
