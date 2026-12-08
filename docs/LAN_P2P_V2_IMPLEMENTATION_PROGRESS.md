@@ -35,7 +35,9 @@
 长期设计原则：`docs/PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md`。
 协议和可靠投递约束：`docs/LAN_P2P_ARCHITECTURE_DECISIONS.md`、`docs/LAN_P2P_RELIABLE_DELIVERY_DESIGN.md` 及项目冻结的验收矩阵。
 
-## 2. B0-A 范围与阶段状态
+## 2. B0-A 范围与阶段状态（历史阶段状态快照）
+
+> 本节阶段表记录 A1–A5 的历史推进口径；后续 TS-NET-01、TS-NET-02 与 Stage 0 治理已继续演进。当前工作范围、授权和 Stage 0 状态必须以 `GOVERNANCE_MASTER.md` 为准，不得把本节旧阶段表当作当前下一步。
 
 B0-A 建立独立路径生命周期和原子发送授权。只有生产发送、路径退休、Service 销毁均接入 Dispatch Gate，且回归与 CI 检查通过后，B0-A 才算完成。
 
@@ -114,7 +116,9 @@ A4 完成前必须枚举所有直接 UDP send 调用，并证明每个 Chat 生�
 
 不得只迁移 HELLO/Beacon 后就宣称完成。发送侧和路径撤销侧尚未同时接入时，必须避免形成“部分发送受 Gate 保护、生命周期撤销不受保护”的半成品状态。
 
-## 4. 当前下一步执行顺序
+## 4. A4 阶段历史执行顺序快照（非当前任务入口）
+
+> 本节保留 A4-1a 至 A5 阶段当时的实施顺序，供历史追溯。A4 阶段后续已继续推进；当前待办不由本节旧列表决定。恢复工作时先读 `GOVERNANCE_MASTER.md`，再核对文末最新专题记录和实时分支 HEAD。
 
 1. 每轮开始重新读取分支 HEAD、提交历史、目标源码/测试和 CI；若 HEAD 与本文不同，先核对差异并调整计划。
 2. A4-1a：已完成 Instance/Runtime Lease/Registry Listener 共享 Owner 及单元测试；不得重复实施。
