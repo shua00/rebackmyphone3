@@ -223,3 +223,14 @@
 - 生产 README 已列出 P4-16 inventory、审计登记册、治理总控与分支登记册，但尚未列出 P4-17 实时 inventory；P4-18 应新增入口。生产 README 也不覆盖仓库根目录的 ADB_Debug_Cheatsheet.txt、CHANGELOG.txt、Guide.txt 和根目录重复 RDS1 入口；P4-18 的跨仓库目录应明确这些文件位于 docs/ 之外。
 - 两份 README 的相对链接目标路径均有效；本次没有验证所有链接的锚点是否存在，也没有扫描每一份专题文档内部的相对链接或外部 URL。P4-19 仍需执行全量内部引用验收。
 - 本条只修正审计结论与记录链接检查结果，不修改测试仓库或任何运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## DOC-026：P4-18 双仓库统一目录与历史边界同步（2026-12-08）
+
+- 新建生产仓库 DOCUMENT_CATALOG_P4-18.md，建立跨仓库文档总目录，列出 docs/ 文档名称、用途、仓库范围和权威边界，并补充根目录历史文档与 requirements 依赖清单的区别。
+- 生产 docs/README.md 已新增 P4-18 总目录和 P4-17 实时文件清单入口；测试 docs/README.md 已新增指向生产统一目录和 P4-17 文件清单的跨仓库入口。测试 README 原有 TEST_EVIDENCE_REGISTER、TS_DB_06 和 Python shutdown 报告入口均保留。
+- 测试仓库只同步了有限历史/安全免责声明和章节编号修正：ADB_Debug_Cheatsheet、CHANGELOG、Guide、main-activity-flow、LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT、LAN_P2P_ARCHITECTURE_DECISIONS、RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY；LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE 只修正重复章节编号/标题。未整文件覆盖生产/测试同名差异文档。
+- 测试版 UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING、PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE、TRACKING_SERVICE_STABILITY_GOVERNANCE 等原有镜像/历史免责声明保留，不反向把测试仓库身份写入生产权威文件。
+- P4-18 链接复核：统一目录 67 个链接目标均存在；生产 README 73 个链接目标、测试 README 65 个链接目标均无缺失。该扫描验证仓库内相对路径及指向两个 GitHub 仓库的已知链接目标；未验证所有外部网站可用性，也未验证所有 Markdown 锚点。
+- 本轮修改仅为 Markdown/TXT 文档；测试仓库无运行时代码/测试/协议/schema/依赖/workflow 变化，生产仓库亦无此类变化；未修改任何 TODO checkbox。所有 docs-only 提交的精确 SHA Push workflow 查询均无匹配 Run，不能称为 CI 通过。
+- P4-18 目录与有限免责声明整理已完成；P4-19 双仓库最终验收仍未完成，重点是全量专题文档内部链接/锚点、目录覆盖、文档状态日期、跨仓库引用和接续入口复核。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
