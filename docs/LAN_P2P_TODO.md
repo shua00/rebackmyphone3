@@ -155,7 +155,8 @@
 > **状态：暂停/封存。** 管理员身份信任组件和设计记录保留；不继续开发诊断任务远程执行。此处既有 Rescue2 不受应用层白名单限制、Root 遵循 Android 系统授权边界的约束仍然有效。
 
 - [ ] **Rescue2 超级管理员权限（不可削弱的既有能力约束）**：Rescue2 是独立 L2 超级管理端，不设置应用层权限等级、业务功能白名单或 Shell/ADB 命令白名单；保留并持续扩展既有完整救援、设备管理、任意合法 Shell/ADB 操作及临时扩展能力。管理员身份/签名只用于让设备识别并认证 Rescue2 管理端，不得反向变成限制 Rescue2 可执行功能的权限系统。
-- [x] **Android 系统能力边界约定**：Rescue2 超级管理员身份不等于自动获得 Android Root；实际操作仍受设备 UID、SELinux、沙箱、ADB 可用性和系统授权约束。普通设备已有 Root 时，Rescue2 应可按设备现有授权流程申请并使用 Root；不得伪造或绕过 Root 授权。实际 Root/ADB 远程执行通道仍待实现与真机验收。- [x] Android 核心包新增 `Rescue2AdminTrustStore`（不随 diagnostics=false 精简构建剥离）：独立保存 Rescue2 P-256 公钥、SHA-256 指纹、显式信任与持久化撤销；严格校验 secp256r1、支持公钥身份 JSON 预览/导入及域分离 ECDSA/SHA-256 detached signature 验签。该类仅认证管理端身份，不定义或收窄 Rescue2 操作权限。
+- [x] **Android 系统能力边界约定**：Rescue2 超级管理员身份不等于自动获得 Android Root；实际操作仍受设备 UID、SELinux、沙箱、ADB 可用性和系统授权约束。普通设备已有 Root 时，Rescue2 应可按设备现有授权流程申请并使用 Root；不得伪造或绕过 Root 授权。实际 Root/ADB 远程执行通道仍待实现与真机验收。
+- [x] Android 核心包新增 `Rescue2AdminTrustStore`（不随 diagnostics=false 精简构建剥离）：独立保存 Rescue2 P-256 公钥、SHA-256 指纹、显式信任与持久化撤销；严格校验 secp256r1、支持公钥身份 JSON 预览/导入及域分离 ECDSA/SHA-256 detached signature 验签。该类仅认证管理端身份，不定义或收窄 Rescue2 操作权限。
 - [x] Android 新增 `Rescue2AdminTrustActivity`：从文件选择器导入 Rescue2 公钥文件，导入前展示完整 SHA-256 指纹并要求用户明确确认；列出当前可信管理员并支持逐个二次确认撤销。通过 Chat 设置入口访问，属于核心构建，不依赖 diagnostics。
 - [x] Rescue2 新增 G 菜单：首次创建/读取独立 P-256 管理员密钥，Windows 当前用户 DPAPI 保护私钥，导出只含公钥、指纹和 schemaVersion 的 JSON；密钥路径 `%LOCALAPPDATA%\\RebackMyPhone3\\rescue2_admin.key.dpapi`。需要安装 `requirements-rescue2-admin.txt`；不读取/复用 `RESCUE_SECRET`。
 - [x] **诊断参与端隔离约定**：只读 Probe 白名单仅约束普通 Android 诊断参与端的自动诊断任务，不约束 Rescue2 管理端自身，也不限制 Rescue2 通过合法 Shell/ADB 执行其他管理任务。`DiagnosticTaskEnvelope/Verifier` 是诊断专用协议，不得用作通用 Rescue2 命令白名单。

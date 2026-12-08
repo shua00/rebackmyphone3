@@ -753,3 +753,14 @@
 - **Rescue2 状态反馈边界：** `pull_logs_multi()` 在发送拉取指令后，按本机发现设备记录中的 `last_log >= send_time` 统计“已上传”，并未在该函数内验证服务端 HTTP 落盘响应或设备端 clear-after 的最终提交结果；该数字应理解为基于本地观察到的日志活动，不是端到端上传/清理事务确认。此前 DOC-081 关于 `:clear` 设备端语义待核验仍有效。
 - 发现分级：控制台 token 可被可访问页面读取、上述 GET 业务数据路由无路由级鉴权、媒体上传无路由级鉴权、APK 下载分支关闭 TLS 证书校验，均列为**需优先评估的安全边界问题**；尚未做部署网络可达性、反向代理配置、真实上传配额或设备执行验证。不得在本轮自动修复，后续需按用户授权与风险优先级单独处理。
 - 本轮仅静态源码审计；未执行 HTTP 请求、数据库写入/删除、ADB、设备命令或 APK 下载/安装，未修改 runtime/tests/protocol/schema/dependencies/workflow。P4-19 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-083：P4-19 剩余专题文档状态/命令/路径扫描与分支登记刷新（2026-12-08）
+
+- 审计基准：生产 `feature/lan-p2p-v2-only` HEAD `3caa90ad835ce1957d93173f89a904c0766cf006`；Git Tree `truncated=false`，311 个文件，其中 60 Markdown + 5 TXT（65 份文档型文件）。本批继续复核 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、`LAN_P2P_TODO.md`、`LAN_P2P_TODO_AUDIT_MAP.md`、`TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md`、`TS_DB_07_RETENTION_POLICY_DESIGN.md`、`TS_LC_01_02_REGISTRATION_DESTROY_RACE.md`、TrackingService 三份专题文档、文档目录/清单与分支登记册。
+- **状态一致性：** TS-NET-01 专项计划当前状态仍为 AUDITING / IN_PROGRESS / NOT PASSED / NOT EXIT；其最新 §0.40.35 与治理总控一致，下一步仍是 Listener rebind/旧 Socket/排队 Dispatcher 任务 generation 交接的服务级故障注入，以及 Armbian systemd 现场 StopTimeout 核验。TS-DB-07 仍是隔离候选、Draft PR #2 待独立审查；TS-LC-01/02 文档明确属于旧 registrationLock 候选与 Draft PR #4，不得与当前 ServiceRegistrationGate 候选合并认定。TrackingService 早期实施进度和稳定性文档均有历史快照免责声明，不作为当前任务队列。
+- **历史快照边界：** `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 的较早 SHA/Run 记录仍按历史证据保留；其最新 2026-12-08 记录区分隔离验证、生产只读审计和未验证的物理网络/设备边界。TS-NET-01 计划中的旧 systemd 属性数字已在 §0.40.35 及关联风险台账降级为未经原始 `systemctl show` 输出支持的历史声明，不作为已证实部署配置。
+- **命令/路径筛查：** TS-NET-01 计划、TODO、TODO Audit Map 与 TrackingService 风险台账的非代码块命令候选主要是历史 CI 记录、测试运行入口或已明确的设备管理操作；本轮未发现可确认的缺失脚本路径。测试仓库专属的 `TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` 与 `tests/fixtures/ts_net_01_python_baseline.json` 均按明确跨仓库引用保留，不误判为生产仓库断链。三节点仿真入口以当前 `tools/run_unittest_report.py` / unittest discovery 运行指南为准，历史模块式命令不提升为当前标准。
+- **格式问题：** `LAN_P2P_TODO.md` 第 158 行原本把 Android 系统能力边界 checkbox 与 Android 核心包实现 checkbox 连写在同一行，已仅修复换行，不改变任何 checkbox 状态或技术内容。该文件共 574 项 checkbox，本轮未逐项改写或重新判定完成状态。
+- **分支登记刷新：** 实时 Branch API 仍为生产 7、测试 20。生产权威 HEAD 为 `3caa90ad835ce1957d93173f89a904c0766cf006`；测试权威隔离 HEAD 为 `b760394db83ca419047be05466fb829c3083eb38`。生产 PR #1 Open 且 head 对齐，PR #2 Merged；测试 PR #1/#2/#4 Draft/Open、#3/#5 Closed/未合并，五个 PR head 均不等于测试权威分支 HEAD。其余分支仅刷新名称与 SHA，本轮未重做全部分支 compare/独有提交/外部依赖审计，不据此授权清理。
+- P4-19 仍 OPEN：当前 65 份文件的 URL/Actions Run 全量重新提取与差集核验、完整命令参数/权限/恢复步骤终审、部署边界确认及最终入口验收尚未全部完成。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；通过后先 Framework Design Freeze。未修改 runtime/tests/protocol/schema/dependencies/workflow，未执行设备或服务操作。

@@ -279,3 +279,14 @@
 - 测试权威隔离分支 test/ts-net-01-p0-ingress-lease-20261205 HEAD：b760394db83ca419047be05466fb829c3083eb38。测试 PR #1/#2/#4 Open / Draft；#3/#5 Closed / 未合并。五个 PR head SHA 均不等于当前测试权威分支 HEAD；不能把这些 PR 当作当前隔离分支的状态或成果边界。
 - 本节只刷新两个权威分支、分支数量及指定 PR 状态；其他分支仍未在本轮重做逐分支 compare/Tree/PR 依赖审计。不得据此删除或归档任何分支。
 - 生产当前 HEAD 后续 docs-only 提交的 Push Run/Check Runs 需按新 SHA 再查；此前 docs-only 提交无匹配 CI，不表述为 CI 通过。详细文档终审状态见生产 DOCUMENT_AUDIT_REGISTER.md DOC-077。
+
+
+## 7.17 P4-19 剩余专题文档复核后的双仓库实时分支快照（2026-12-08）
+
+- Branch API 实时刷新：生产仓库 7 个分支、测试仓库 20 个分支，共 27 个。
+- 生产权威分支 `feature/lan-p2p-v2-only`：`3caa90ad835ce1957d93173f89a904c0766cf006`。
+- 测试权威隔离分支 `test/ts-net-01-p0-ingress-lease-20261205`：`b760394db83ca419047be05466fb829c3083eb38`。
+- 生产 PR #1 Open / 非 Draft，head 与本次刷新生产 HEAD 精确一致，base=main；PR #2 Closed / Merged。
+- 测试 PR #1/#2/#4 Draft/Open，#3/#5 Closed/未合并；五个 PR head 均不等于当前测试权威隔离分支 HEAD。PR 状态不能替代隔离分支状态。
+- 本次只刷新分支名称、HEAD、分支数量和五个 PR 状态；没有重新执行全部 27 个分支 compare/独有提交/文档引用/外部依赖审计，不据此授权删除、重置、合并或归档任何分支。
+- 生产 HEAD 本次为文档提交前快照；提交后需重新读取最新 HEAD 与 PR head。docs-only 是否触发 CI 以该 SHA 的实际 Workflow/Check Runs 为准，不预称 CI 通过。
