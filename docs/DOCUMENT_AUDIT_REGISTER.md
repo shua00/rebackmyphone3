@@ -348,3 +348,13 @@
 - 已有证据：P0-1～P0-5 Baseline/Candidate Harness Run `47982911095`（7 Jobs success，Android Build skipped）；P4-15 shutdown 服务级候选 Run `48027387023`（7 Jobs success，Android Build skipped）。这些不是同一候选 SHA，也不代表所有 Listener 生命周期场景完成。
 - 明确未闭合的服务级边界：Listener rebind 时旧 Socket 与已排队 Dispatcher 任务的 generation/ownership 交接；Armbian systemd 实际 SIGTERM/StopTimeout 与部署日志；不可结束 HTTP handler/SQLite 调用的硬停止预算。后续只围绕这些缺口完成可控复现、Baseline/Candidate 对照和边界记录，再讨论修复范围。
 - TS-NET-02 多路径首发/Primary-loss 审计不与该 Harness 后续并行；Stage 0 总体仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。Stage 0 Exit 后先 Framework Design Freeze，再进入 Implementation。
+
+
+## DOC-039：P4-19 关键手工路径与历史命令安全抽查（2026-12-08）
+
+- 关键路径存在性抽查通过：生产 `chat.py` / `rescue2.py` / `server2.py`；测试分支同名三服务源码、`tools/run_unittest_report.py`、`tools/rescue2_diagnostic_simulator.py`、`tests/test_rescue2_diagnostic_simulator.py`、`.github/workflows/build.yml`；生产根目录 `requirements-lan-p2p.txt`、`requirements-rescue2-admin.txt`。这些只证明路径存在，不证明旧命令/代码语义仍适用。
+- 根目录 ADB_Debug_Cheatsheet.txt、CHANGELOG.txt、Guide.txt 的两仓库副本已检查 URL/认证相关文本。AUTH_TOKEN / RESCUE_SECRET 均为空值或占位符；ADB curl 示例 token 为 `your_private_secret_key` 占位符。没有发现明显硬编码真实凭据，但这是关键词/赋值模式抽查，不是完整 secret scanning。
+- 历史命令中 `dingwei.bai001.de5.net` 仍标记 LEGACY_ENDPOINT / NOT_VERIFIED；旧局域网 IP、localhost、example.com 和 XML namespace 属历史示例/占位符。未执行任何 ADB 命令、curl POST、设备设置修改或远程 endpoint 请求。
+- 对 8 份高风险治理/诊断文档进行凭据赋值模式抽查，未发现匹配的字面凭据赋值。仍不能据此宣称全仓库没有敏感值。
+- 关键路径抽查与有限凭据检查完成；所有文档正文中的命令参数、包名/组件名、部署端口、手工路径和日期/状态仍未逐项完成语义核验。P4-19 继续 OPEN；后续只处理文档治理剩余项，不执行命令、不改生产运行时代码。
+- Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；P4-19 后接续顺序见 DOC-038。
