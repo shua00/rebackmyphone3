@@ -116,6 +116,32 @@ TS-DB-01～TS-DB-07 的风险条目、证据等级、隔离/生产边界和当�
 
 本总纲不再复制数据库专题的逐项状态表或历史 CI 数字；本文件第 6 节阶段表仍是 2026-12-02 历史规划快照，不作为当前任务队列。
 
+## 6.2 P0：TS-NET-01 Primary ingress Lease 发布失败与重启循环（2026-12-03 历史缺陷快照）
+
+**历史状态（2026-12-03）：CONFIRMED / IMPLEMENTING。** 当时用户授权仅适用于当时指定的隔离分支和批次，不构成当前生产修改授权。历史生产基线为 `feature/lan-p2p-v2-only` HEAD `74cce04635644a6e783254684bf1a93cfd835304`，TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。当前授权与阶段状态以 `GOVERNANCE_MASTER.md` 为准。
+
+### 当前已确认机制
+
+当 Primary Path Plan 为空、`wifiLanFingerprint` 为非空 sentinel 时，`startRescueListener()` 仍可能创建 Listener。legacy publication 将 Socket 发布，但因 sentinel 无效而不登记 Runtime Lease；随后 capture 仍因 fingerprint 非空而执行，得到 null 并抛出 stale Lease 异常。MulticastLock 获取发生在 bind 和 Lease capture 之前，因此失败尝试仍会反复获取锁。现场日志 2026-12-03 19:05:29–19:05:54 连续记录六轮该异常与5秒重试，构成运行时证据。
+
+### P0修复原则
+
+1. Listener admission 必须要求真实有效的 LAN path identity；sentinel、空值和未完成快照不得成为 path identity。
+2. 没有有效 STA 或经过验证的 AP/local-interface candidate 时，不创建 Primary Listener/Socket，不获取 MulticastLock，不安排固定重试；等待网络/热点/路径计划事件。
+3. 合法 AP-only 候选不能被 `NO_WIFI` 一刀切屏蔽；必须继续走精确地址 bind 与 path identity/Lease 校验。
+4. 初始网络回调和 Path Plan 建立前，`selfHeal()` 不得抢跑启动 Listener；采用非阻塞 readiness gate，避免阻塞主线程或增加常驻轮询。
+5. 有效路径下 Socket、PathVersion、ResourceOwner、Runtime Lease 与 ingress context 必须形成原子一致发布；只有 capture 成功后才标记 Listener ready 并获取/维持所需资源。
+6. 路径撤销先撤销对应 Lease/Owner，再关闭旧 Socket；旧 generation 不得清理或授权新 Listener。
+7. 只有有效路径上的真实 bind/receive 故障使用有界退避；无路径等待事件。HTTP报告/上传失败不得触发UDP恢复。
+
+### P0验收门槛
+
+- 单元/确定性并发测试覆盖 sentinel、STA、AP-only、startup/selfHeal先后顺序、path出现/消失、generation handoff、stale Lease、MulticastLock时序和 retry counter。
+- 回归断言：无有效路径时 Listener/Socket/Lease/MulticastLock均不创建，且没有5秒或8秒周期唤醒；有效路径出现后仅启动一个 Listener。
+- 完整项目CI必须绑定最终候选SHA并全部通过；CI通过不替代 Android 真机网络切换验证。
+- 真机复测至少覆盖当前复现设备的无有效LAN等待、Wi-Fi恢复、热点/AP-only候选、Wi-Fi/移动数据/VPN切换；不得宣称尚未执行的矩阵已通过。
+- 当前隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`。生产分支未修改；本批结束前不得将候选代码同步生产。
+
 ## 7. 每批任务的工程流程
 
 ### 开始前
@@ -166,30 +192,3 @@ TS-DB-01～TS-DB-07 的风险条目、证据等级、隔离/生产边界和当�
 - [最小必要复杂度、模块化与代码效率工程方法](PROJECT_WIDE_MINIMUM_COMPLEXITY_MODULARITY_AND_CODE_EFFICIENCY_ARCHIVE.md)
 - [项目级低资源、事件驱动与可靠通信设计原则](PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md)
 - [LAN P2P V2 实施总路线与交接记录](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
-
-
-## 6.2 P0：TS-NET-01 Primary ingress Lease 发布失败与重启循环（2026-12-03 历史缺陷快照）
-
-**历史状态（2026-12-03）：CONFIRMED / IMPLEMENTING。** 当时用户授权仅适用于当时指定的隔离分支和批次，不构成当前生产修改授权。历史生产基线为 `feature/lan-p2p-v2-only` HEAD `74cce04635644a6e783254684bf1a93cfd835304`，TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。当前授权与阶段状态以 `GOVERNANCE_MASTER.md` 为准。
-
-### 当前已确认机制
-
-当 Primary Path Plan 为空、`wifiLanFingerprint` 为非空 sentinel 时，`startRescueListener()` 仍可能创建 Listener。legacy publication 将 Socket 发布，但因 sentinel 无效而不登记 Runtime Lease；随后 capture 仍因 fingerprint 非空而执行，得到 null 并抛出 stale Lease 异常。MulticastLock 获取发生在 bind 和 Lease capture 之前，因此失败尝试仍会反复获取锁。现场日志 2026-12-03 19:05:29–19:05:54 连续记录六轮该异常与5秒重试，构成运行时证据。
-
-### P0修复原则
-
-1. Listener admission 必须要求真实有效的 LAN path identity；sentinel、空值和未完成快照不得成为 path identity。
-2. 没有有效 STA 或经过验证的 AP/local-interface candidate 时，不创建 Primary Listener/Socket，不获取 MulticastLock，不安排固定重试；等待网络/热点/路径计划事件。
-3. 合法 AP-only 候选不能被 `NO_WIFI` 一刀切屏蔽；必须继续走精确地址 bind 与 path identity/Lease 校验。
-4. 初始网络回调和 Path Plan 建立前，`selfHeal()` 不得抢跑启动 Listener；采用非阻塞 readiness gate，避免阻塞主线程或增加常驻轮询。
-5. 有效路径下 Socket、PathVersion、ResourceOwner、Runtime Lease 与 ingress context 必须形成原子一致发布；只有 capture 成功后才标记 Listener ready 并获取/维持所需资源。
-6. 路径撤销先撤销对应 Lease/Owner，再关闭旧 Socket；旧 generation 不得清理或授权新 Listener。
-7. 只有有效路径上的真实 bind/receive 故障使用有界退避；无路径等待事件。HTTP报告/上传失败不得触发UDP恢复。
-
-### P0验收门槛
-
-- 单元/确定性并发测试覆盖 sentinel、STA、AP-only、startup/selfHeal先后顺序、path出现/消失、generation handoff、stale Lease、MulticastLock时序和 retry counter。
-- 回归断言：无有效路径时 Listener/Socket/Lease/MulticastLock均不创建，且没有5秒或8秒周期唤醒；有效路径出现后仅启动一个 Listener。
-- 完整项目CI必须绑定最终候选SHA并全部通过；CI通过不替代 Android 真机网络切换验证。
-- 真机复测至少覆盖当前复现设备的无有效LAN等待、Wi-Fi恢复、热点/AP-only候选、Wi-Fi/移动数据/VPN切换；不得宣称尚未执行的矩阵已通过。
-- 当前隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`。生产分支未修改；本批结束前不得将候选代码同步生产。

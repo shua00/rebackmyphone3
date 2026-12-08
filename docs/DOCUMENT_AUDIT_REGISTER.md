@@ -581,5 +581,5 @@
 ## DOC-066：TrackingService 稳定性治理总纲去重（2026-12-08）
 
 - 将 `TRACKING_SERVICE_STABILITY_GOVERNANCE.md` 中重复的 TS-DB-01～07 状态表/旧 CI 数字收敛为风险台账与 TS-DB-07 专题设计的单一引用；保留长期不变量、T0–T6 历史阶段框架和 2026-12-03 P0 ingress Lease 失效机制及修复原则。
-- 将 2026-12-01 建档时的旧 HEAD/下一步计划明确降为历史，不再与治理总控争夺当前执行入口。
+- 将 2026-12-01 建档时的旧 HEAD/下一步计划明确降为历史，不再与治理总控争夺当前执行入口；并将原先误置于关联文档之后的 §6.2 P0 历史快照移回 §6 阶段路线内，恢复章节顺序。
 - 文档由 10288 字符缩短至 8799 字符，减少约 14.5%。仅修改 Markdown；不修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox 或分支/PR。docs-only 无匹配 CI 时不称为 CI 通过。
