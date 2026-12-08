@@ -486,3 +486,10 @@
 - 纠正治理总控中仍残留的 DOC-050 旧口径：测试差异文档 95 个唯一 URL 已由 DOC-051 全量分类核验，91 Run 为 89 success/2 failure、1 PR、3 blob。DOC-052 与 DOC-054 分别补充命令入口/ADB副作用和 R-08 WINDOW 决策一致性。
 - 更新 TS-NET-01 表中的测试文档 HEAD，标注 DOC-032 的旧恢复 HEAD 为历史快照，并将 P4-19 剩余工作准确限定为其余专题正文命令/路径、安全副作用、日期/状态一致性和最终接续入口验收。
 - 本轮只修改 Markdown，不改 runtime/tests/protocol/schema/dependencies/workflow。P4-19 仍 OPEN；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+## DOC-056：P4-19 Armbian systemd 手工路径与有效属性证据边界校正（2026-12-08）
+
+- 可确认的设备证据：Armbian unit 路径为 /etc/systemd/system/devicefinder.service；此前 status 显示 loaded/enabled/active；进程列表观察到 root 运行 /usr/bin/python3 -u /root/server2.py；UDP 8888 曾由该进程绑定；曾观察到 systemd Stopping → Deactivated successfully → Stopped → Started 序列。这只证明 systemd 管理和一次进程级 stop/start。
+- 不可确认的配置：unit 文件内容未取得；ExecStart 的 systemd 属性、WorkingDirectory、User、EnvironmentFile、Restart、RestartSec、KillSignal、TimeoutStopSec/TimeoutStopUSec、SendSIGKILL、ExecStop/ExecStopPost 均没有可追溯原始 unit/systemctl show 输出。进程命令行不等于 unit 文件 ExecStart 证据。
+- TS_NET_01 专项计划和治理总控旧段落曾记载 Restart=always、RestartSec=3s、KillSignal=SIGTERM、TimeoutStopUSec=10s、SendSIGKILL=yes；但治理事件 2026-12-06 明确记载当时尚未取得 unit 内容或 systemctl show 有效属性。该数值组已统一降级为 HISTORICAL_CLAIM / NOT VERIFIED，不得把 10s 当作已确认停止预算；此前 7.5s 内部 deadline 仅为未核实 10s 基础上的历史草案。
+- 已修正生产 TS_NET_01 计划、TrackingService 风险台账和治理总控中的上述过度确定表述；保留原始历史记录，但明确其证据等级。下一阶段需在 Armbian 主机重新读取 systemctl cat/show devicefinder，保存原始输出，再基于实际有效 TimeoutStopUSec 设计停止预算；不能以 Linux 子进程 CI 代替。
+- 本轮只修改 Markdown，不改 runtime/tests/protocol/schema/dependencies/workflow，也未连接或操作 Armbian 设备。P4-19 仍 OPEN；Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。

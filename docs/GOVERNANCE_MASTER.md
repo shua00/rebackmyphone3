@@ -172,8 +172,8 @@
 
 
 - **Python 生命周期历史证据（2026-12-07；后续已实施推进）：** `BoundedPacketDispatcher.submit()` 与 `close()` 的 admission 竞态及 close timeout 边界曾由 SHA `4ca0ceff37334ffb4fca49ca3cde6db88b2400de` / Run `47770271060` 动态复现。该记录是缺陷复现，不是当前未修复状态；其后统一 shutdown 状态机已在测试仓库隔离分支接入 chat.py/rescue2.py/server2.py，并由 Run `47801533284` attempt 2 验证成功。具体残余边界以测试仓库 Python shutdown 审计报告为准，生产运行时代码仍未同步。
-- **systemd 现场边界**：先前采集的 devicefinder.service 为 KillSignal=SIGTERM、TimeoutStop=10s、SendSIGKILL、Restart=always/3s，运行的是用户说明的旧版 Server2 v2.5.13-r1；不作为当前生产仓库 v2.5.13-r4 的运行版本证明，也不代表应用层 graceful drain 已实现。
-- **阶段0历史任务状态（2026-12-07）**：当时的下一步是隔离实现有序 Python shutdown 状态机。该子任务随后已完成隔离接入与子进程 CI 验收；当前不再以“定义 shutdown 状态机”为下一步。真实部署 systemd unit、10s stop budget、设备/OEM 网络矩阵及六条 Stage 0 审计线整体退出仍须单独核验。
+- **systemd 现场边界校正**：旧文档曾声称 devicefinder.service 为 KillSignal=SIGTERM、TimeoutStop=10s、SendSIGKILL、Restart=always/3s，运行的是旧版 Server2 v2.5.13-r1；但未保留 unit 文件内容或原始 systemctl show 输出，且治理事件记录这些属性未知。该数值组降级为 HISTORICAL_CLAIM / NOT VERIFIED，不作为已确认属性或当前 10 秒预算。已确认的只有 unit 路径、root 下运行 /usr/bin/python3 -u /root/server2.py 与一次 systemd stop/start 观察；应用层 graceful drain 仍未证明。
+- **阶段0历史任务状态（2026-12-07）**：当时的下一步是隔离实现有序 Python shutdown 状态机。该子任务随后已完成隔离接入与子进程 CI 验收；当前不再以“定义 shutdown 状态机”为下一步。真实部署 systemd unit 内容/有效属性、实际 stop budget、设备/OEM 网络矩阵及六条 Stage 0 审计线整体退出仍须单独核验。
 - **本轮验证边界**：Run 47770271060 是测试仓库 Python-only CI；Android build skipped 不可描述为 APK 构建通过。所有隔离测试成功均不等于生产运行时代码修复、生产CI或真机验收。
 
 ## 7. 总控更新事务与中断恢复

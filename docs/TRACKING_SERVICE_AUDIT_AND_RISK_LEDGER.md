@@ -616,7 +616,7 @@
 - **服务调用：** chat.py/rescue2.py/server2.py 均创建模块级 Dispatcher，但 Listener finally 没有关闭 Dispatcher，服务代码没有任何 `_V2_PACKET_DISPATCHER.close()` 调用。
 - **退出路径：** chat.py KeyboardInterrupt 只打印；rescue2.py KeyboardInterrupt 后 sys.exit；server2.py KeyboardInterrupt 只 break HTTP accept loop。三个服务均无 SIGTERM handler/atexit 统一关闭；daemon Listener/worker 线程没有 stop event/join；server2 的 ThreadPoolExecutor/HTTP TCP socket 没有显式 shutdown/close。
 - **测试：** `tests/test_lan_p2p_core.py` 新增 submit-close stranded queue 与 close timeout worker alive 两个确定性复现。最终 SHA `4ca0ceff37334ffb4fca49ca3cde6db88b2400de` 的 Run [47770271060](https://github.com/shua00/rebackmyphone3test/actions/runs/47770271060) 7/7 执行 Jobs success；Python 641 tests / 1 skipped，两项新增测试通过；Android build 按路径过滤 skipped。
-- **systemd 现场边界：** 先前 devicefinder.service 快照为 SIGTERM、10s stop timeout、SendSIGKILL、Restart=always/3s，且对应运行旧版 v2.5.13-r1；不等于生产仓库当前 v2.5.13-r4 的部署证明。
+- **systemd 现场边界校正：** 旧记录曾声称 devicefinder.service 为 SIGTERM、10s stop timeout、SendSIGKILL、Restart=always/3s，且对应旧版 v2.5.13-r1；但 unit 文件内容与原始 systemctl show 输出未保留，治理事件也将这些属性记为未知。该数值组降级为 HISTORICAL_CLAIM / NOT VERIFIED，不作为当前已确认部署属性。已确认的仅为 unit 路径、root 下运行的 /usr/bin/python3 -u /root/server2.py 与一次 stop/start 观察。
 - **下一步：** 只在隔离分支设计/验证有序 shutdown 状态机和 SIGTERM/KeyboardInterrupt/systemd stop budget；生产运行时代码保持只读，阶段0不退出。
 
 

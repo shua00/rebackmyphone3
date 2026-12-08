@@ -2835,7 +2835,7 @@ ACK worker 的规则：
 - `chat.py`：UDP Listener 为 daemon thread、`while True`；finally 只清理当前 socket pointer 并 close UDP Socket，不停 Dispatcher。主线程 KeyboardInterrupt 只打印退出信息；未调用 HTTPServer.shutdown/server_close、Listener join 或 Dispatcher.close。无 SIGTERM handler / atexit 协调器。
 - `rescue2.py`：UDP Listener 与 log receiver 为 daemon thread；KeyboardInterrupt 分支打印并 `sys.exit(0)`，没有统一 stop event、线程 join 或 Dispatcher.close；Listener finally 只关闭当前 UDP Socket。
 - `server2.py`：health/UDP/offline detector/cmd cleaner 为 daemon thread；KeyboardInterrupt 只跳出 HTTP accept loop；本地 `ThreadPoolExecutor` 没有显式 `shutdown()`，HTTP TCP server socket 没有显式 close；UDP Listener finally 只关闭当前 UDP Socket，不关闭 Dispatcher。三个服务均未安装 `signal.signal(SIGTERM,...)` 或 `atexit.register`。
-- 先前 Armbian `devicefinder.service` 有效属性快照：ExecStart `/usr/bin/python3 -u /root/server2.py`、Restart=always、RestartSec=3s、KillSignal=15(SIGTERM)、TimeoutStopUSec=10s、SendSIGKILL=yes。该快照对应用户说明的运行旧版 Server2 v2.5.13-r1；不是当前生产仓库 Server2 v2.5.13-r4 的运行版本证明，本批不重新核验运行版本。
+- **systemd 属性证据校正：** 旧文档曾记载一组 `devicefinder.service` 有效属性（Restart=always、RestartSec=3s、KillSignal=SIGTERM、TimeoutStopUSec=10s、SendSIGKILL=yes），并归于旧版 Server2 v2.5.13-r1；但本轮可追溯证据未包含原始 `systemctl show` 输出或 unit 文件内容，且 2026-12-06 治理事件明确记录这些属性未知。因此该组数值降级为 `HISTORICAL_CLAIM / NOT VERIFIED`，不得作为设备事实或当前 10 秒停止预算。已确认的仅是 unit 路径 `/etc/systemd/system/devicefinder.service`、此前 loaded/enabled 状态、进程命令 `/usr/bin/python3 -u /root/server2.py`（root）及曾观察到 stop/deactivate/start 序列。
 
 **风险与后续约束**
 - 当前没有进程级有序关闭协议：SIGTERM 默认终止进程，不会先通知 Python worker drain；KeyboardInterrupt 只被 main thread 局部捕获；Listener 重绑只 close Socket，不处理旧 Dispatcher 任务；Dispatcher.close 自身还存在 submit-close admission race 和 drain timeout 不可判定问题。
@@ -2866,7 +2866,7 @@ ACK worker 的规则：
 
 **信号与 systemd 预算**
 - SIGTERM handler 与 KeyboardInterrupt converge 到同一个 coordinator；handler 只 set Event/唤醒主循环，不直接 join、close DB 或做网络 IO。
-- 现有现场 `TimeoutStopUSec=10s` 下，候选内部 shutdown deadline 为 7.5s（待测/待批准），预留约 2.5s 给最终 close、report 和 systemd 余量；不得在 shutdown 路径执行重试退避或等待无限网络 IO。
+- 历史记录曾声称 `TimeoutStopUSec=10s`，但该有效属性未由可追溯原始输出核实。候选内部 shutdown deadline 只能在重新读取实际 TimeoutStopUSec 后计算；此前 7.5s/2.5s 仅是基于未核实 10s 的历史草案，不是已批准预算。不得在 shutdown 路径执行重试退避或等待无限网络 IO。
 - 第二次 SIGTERM 的升级策略需明确：建议只缩短 drain deadline 并立即撤销 send authority，不跳过 durable state accounting。
 
 **隔离测试矩阵（下一阶段，不是已实现）**
@@ -2874,7 +2874,7 @@ ACK worker 的规则：
 - submit 获胜后 close：任务必须被 drain 或在 ShutdownReport 中明确 cancelled/timed_out。
 - handler 阻塞跨过 deadline：close 报告 in-flight/worker alive；旧 Socket send counter 必须为 0；释放 handler 后 worker 能退出。
 - Listener rebind 与 process shutdown 分别测试：rebind 不关闭 process-level Dispatcher，但旧 generation 任务不能用旧 Socket ACK；process shutdown 关闭 admission 并 drain。
-- SIGTERM、KeyboardInterrupt、第二次 SIGTERM、HTTP request in-flight、systemd 10s stop budget；三服务 chat/rescue2/server2 分别覆盖。
+- SIGTERM、KeyboardInterrupt、第二次 SIGTERM、HTTP request in-flight、从实际 unit 读取的 systemd stop budget；三服务 chat/rescue2/server2 分别覆盖。
 
 **批准边界**
 - 本节是基于 §0.40.25 静态审计与隔离复现的设计提案，不是实现决定；没有修改任何 runtime code、协议、依赖或生产部署配置。开始实现前需用户批准状态机/超时/任务 drain 策略。阶段0仍 DRAFT / NOT EXIT。
@@ -2907,7 +2907,7 @@ ACK worker 的规则：
 - rescue2.py 的 `ThreadingHTTPServer` daemon request handler 尚未证明活动上传事务在退出前全部完成。
 - Server2 Executor 在 2 秒等待后若仍有 pending Future/worker，会报告而不会强制终止；Python 无法安全强杀任意阻塞线程，non-daemon worker 仍可能延迟解释器退出。
 - Recovery Worker 的 schema 初始化在 UDP Listener 启动路径上同步执行；SQLite 长时间 writer lock 下的 stop latency 未注入。
-- 第二次 SIGTERM 的加速/强制升级策略未实现；Armbian systemd `TimeoutStopUSec=10s` 真实停止预算未测量。
+- 第二次 SIGTERM 的加速/强制升级策略未实现；Armbian systemd 的有效 TimeoutStopUSec 与真实停止预算均未核实/测量，历史 10s 记录不得视为已确认。
 - 生产分支 `feature/lan-p2p-v2-only` 的 Python/Android runtime、协议、SQLite schema、依赖与 systemd 配置均未修改；生产同步未授权。
 - Python 三服务进程退出子项标记为 `ISOLATED_VERIFIED`，不等于 TS-NET-01 整条线完成，更不等于 Stage 0 Exit。阶段0仍 `IN_PROGRESS / DRAFT / NOT EXIT`。
 - Android marker transaction revoke-vs-SQLite commit 已由 §0.40.28 的真实 SQLite writer-lock 测试补证；下一批聚焦 compatibility cache 更新与固定 WINDOW recipient snapshot 的动态交互边界，并继续 ACK receipt/Fragment ingress 及真实网络/OEM证据。
