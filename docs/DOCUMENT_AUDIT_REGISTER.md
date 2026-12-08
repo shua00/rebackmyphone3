@@ -367,3 +367,12 @@
 - ADB Cheat Sheet 中 `your_private_secret_key` 是占位符；历史 `dingwei.bai001.de5.net` endpoint 仍 NOT_VERIFIED。没有执行命令、没有上传日志、没有修改设备或服务配置。
 - 已在生产文档目录中增加明确执行风险提示。该核验只覆盖上述三类 ADB action；其余 ADB/部署命令仍需逐条核对参数、权限、破坏性和目标设备，P4-19 保持 OPEN。
 - 未修改任何运行时代码、测试代码、协议、schema、依赖、workflow、测试仓库或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-041：P4-19 ADB Cheat Sheet 高副作用命令风险核验（2026-12-08）
+
+- 只读核对当前 `TrackingService.java` 的 ADB action：`ACTION_TEST_LOW_BATTERY` 会调用 `sendLowBatterySms(15)`；该方法从 `device_finder_prefs.emergency_sms_number` 读取号码并调用 `SmsManager.sendTextMessage()`，属于真实短信副作用。`ACTION_CLEAR_HISTORY` 清空 `msg_history`；`ACTION_PLAY_ALARM` 在需要时会将 RingerMode 切到 NORMAL；`ACTION_LOCATE_ONCE` 触发单次定位和报告；`ACTION_FORCE_REPORT` 触发主动报告。
+- 其他命令的明确副作用：`ACTION_UPDATE_RUNTIME_CONFIG` 修改上报间隔/精度/传感器/Wi-Fi Lock 配置；`ACTION_RESTART_UDP` 请求重启 Rescue Listener；`ACTION_UPLOAD_LOG` 上传日志且 `clear_after=true` 会请求清理；`ACTION_UPDATE_SERVER` / `ACTION_UPDATE_CONFIG_URL` 修改远程 URL；ADB `pm clear` 会清除应用数据；`svc wifi/data` 改变网络开关；`cmd notification set_dnd` 改变勿扰模式；`pm disable/enable` 改变 Launcher alias 状态。
+- 这些命令不能作为普通只读诊断步骤。已在生产目录将风险说明补充到 ADB Cheat Sheet 的目录说明；不修改历史命令正文，不执行命令，不发短信、不上传日志、不切换设备网络、不清除设备数据。
+- 本轮完成 ADB Cheat Sheet 主要高副作用 action 的源码语义核验；其余 ADB/部署命令仍需按设备/ROM/权限/参数逐条复核。P4-19 仍 OPEN。
+- 未修改运行时代码、测试代码、协议、schema、依赖、workflow、测试仓库或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
