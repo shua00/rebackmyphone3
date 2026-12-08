@@ -254,3 +254,13 @@
 - P4-18 后文档路径统计：共同文档路径 56，其中同 Blob 41、不同 Blob 15；仅生产 10、仅测试 3。全仓库共同文件路径 302，其中同 Blob 266、不同 Blob 36。
 - 本轮链接扫描仅覆盖 Markdown 相对路径和本地锚点；尚未逐条验证所有外部网站 URL、所有 GitHub Action/PR/commit 外链是否仍可访问，也未审查文档中非 Markdown 格式的手工路径/命令。P4-19 最终验收仍 OPEN。
 - 本轮只修改生产/测试文档链接和生产审计登记；未修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## DOC-029：P4-19 外部 GitHub 引用抽样核验（2026-12-08）
+
+- 在生产 README、统一目录、治理总控、治理事件、分支登记册、TS-NET-01 计划、TrackingService 风险台账、LAN P2P 验收矩阵和进度入口等 10 份高引用文档中，提取到 145 个指向 shua00 两仓库的 GitHub URL；其中大部分为历史 Actions Run 链接。
+- 测试仓库分支文件引用抽样：test/ts-db-06-storage-pressure 的 TS_DB_06 报告、test/ts-net-01-p0-ingress-lease-20261205 的 Python shutdown 报告、test/ts-data-02-log-upload-snapshot 的 TS-DATA-02 报告均在对应分支树中存在。
+- Actions Run 抽样核验：48027387023、47982911095、47770271060 均可读取且为 completed/success；47493794802 可读取且为 completed/failure；47125149014 可读取且为 completed/success，但其 head SHA 为旧提交 660d8ee...，不得解释为当前分支 CI。
+- 已知 PR #1–#5 的 API 状态已在 DOC-024/分支登记册复核；旧 PR 状态不替代当前分支 HEAD 状态。
+- 145 个 GitHub URL 中的所有历史 Actions Run 尚未逐条读取；非 GitHub 外部站点也未逐条检查。P4-19 因此仍 OPEN，不得把抽样通过描述为全部外链通过。
+- 本条只记录外链抽样和剩余验收边界，不修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
