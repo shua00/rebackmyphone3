@@ -334,3 +334,12 @@
 
 
 - **GOV-2026-12-08-003：** ACK Receipt 的消息级持久化与旧 Listener 发送权分离。真实生产 packet handler 收到 HMAC Fragment ACK 与 chat.ack，旧 Owner/Lease revoke 后 ACK worker 仍可完成两类消息级持久化，但旧 CountingDatagramSocket.sendCalls=0；同路径替代 Listener 正向控制成功。证据包含在隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2 的 Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success。生产 runtime 未修改；Stage 0 仍 OPEN / NOT EXIT。
+
+
+## P4-10 文档审计状态：LAN P2P TODO 分组映射（2026-12-08）
+
+- 已新增 `docs/LAN_P2P_TODO_AUDIT_MAP.md`，以生产 `LAN_P2P_TODO.md` 为权威审计对象，建立二级主分组/下级标题层级、checkbox 计数及 A-E 文本初判分类。
+- 当前结构口径为 65 个二级主分组、20 个下级标题节点（共 85 个标题节点）；574 项 checkbox 中 335 已勾选、239 未勾选。P4-09 曾记录的 74/65 标题分组数已在 P4-10 更正，checkbox 数量不变。
+- A-E 分类只是标题/文本初判，不是逐项源码审计结论。全部分组仍缺少逐项生产源码 Blob、隔离 Candidate SHA/CI、真机/端到端证据绑定；不得据此更改 checkbox 或授权 backlog 实施。
+- P4-10 仅修改 Markdown；生产运行时代码、测试代码、协议、数据库结构、依赖和 workflow 未修改。
+- Stage 0 状态保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。Stage 0 Exit 后必须先完成 Framework Design Freeze。
