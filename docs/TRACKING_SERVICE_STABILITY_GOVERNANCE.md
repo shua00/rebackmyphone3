@@ -3,8 +3,8 @@
 > 建立日期：2026-12-01  
 > 适用范围：Android 端 TrackingService 及其协调的基础运行能力；适用于当前功能和未来扩展  
 > 文档性质：专题治理总纲、长期架构约束与分阶段路线  
-> 当前状态：P0 TS-NET-01 Primary ingress Lease 发布失败与 UDP 监听重启循环正在优先治理；TS-RES-01/02 已按各自授权完成指定生产修复；TS-DB-01～04 静态审计完成、TS-DB-06 Android 隔离 CI 通过、TS-DB-05 跨端增长风险确认；TS-DB-07 Python Outbox 候选隔离 CI 通过、独立审查待完成；Inbox/Peer/终态历史与 SQLite 空间策略仅登记风险，不纳入 DB-07；未授权生产代码同步  
-> 当前代码基线：分支 `feature/lan-p2p-v2-only`，HEAD `684d65c66b02847b0368051bcda628becfb89419`  
+> 历史状态快照（2026-12-03）：P0 TS-NET-01 Primary ingress Lease 发布失败与 UDP 监听重启循环曾列为优先治理；TS-RES/TS-DB 各专题状态按当时授权与证据记录。该状态不代表当前优先级、Stage 0 状态或当前生产授权；当前唯一权威入口为 `GOVERNANCE_MASTER.md`。  
+> 历史代码基线：分支 `feature/lan-p2p-v2-only`，HEAD `684d65c66b02847b0368051bcda628becfb89419`（非当前 HEAD）；目标文件 Blob 为历史审计身份，恢复工作必须重新读取实时源码。  
 > 当前目标文件：`app/src/main/java/com/example/devicefinder/TrackingService.java`，Blob SHA `8be30a62c67033284ff141fd04ce508866f11101`，11,161 行（按换行分割计数）
 
 ---
@@ -93,7 +93,9 @@ R-08 既定约束继续有效：WINDOW 单策略；发现窗口可配置；窗�
 
 冲突处理：产品安全/隐私和协议契约优先于一般优化；模块专属权威设计优先于泛化建议；任何偏离必须记录理由、影响和批准状态。
 
-## 6. 分阶段路线
+## 6. 分阶段路线（2026-12-02 历史规划快照）
+
+> 本表保留当时 TrackingService T0–T6 的阶段划分及 P0/DB 专题状态。后续 Stage 0 总控与授权已由 `GOVERNANCE_MASTER.md` 接管；表内“当前状态”不作为实时项目状态。
 
 | 阶段 | 目标 | 主要产出 | 当前状态 |
 |---|---|---|---|
@@ -164,7 +166,9 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 
 风险台账、进度文档和设计契约不得混用这些状态。
 
-## 9. 本专题当前停止条件与下一步
+## 9. 本专题历史停止条件与下一步（2026-12-01 建档时）
+
+> 以下保留本文件建档时的停止条件。后续专题和治理阶段已演进，不得将下方旧 HEAD/下一步作为当前执行指令。
 
 当前仅完成专题治理方案和文档体系建立。尚未批准任何具体生产代码修复。
 
@@ -184,9 +188,9 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 - [LAN P2P V2 实施总路线与交接记录](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
 
 
-## 6.2 P0：TS-NET-01 Primary ingress Lease 发布失败与重启循环
+## 6.2 P0：TS-NET-01 Primary ingress Lease 发布失败与重启循环（2026-12-03 历史缺陷快照）
 
-**状态：CONFIRMED / IMPLEMENTING；用户已授权立即按P0在隔离分支治理。** 当前生产基线为 `feature/lan-p2p-v2-only` HEAD `74cce04635644a6e783254684bf1a93cfd835304`，TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。
+**历史状态（2026-12-03）：CONFIRMED / IMPLEMENTING。** 当时用户授权仅适用于当时指定的隔离分支和批次，不构成当前生产修改授权。历史生产基线为 `feature/lan-p2p-v2-only` HEAD `74cce04635644a6e783254684bf1a93cfd835304`，TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。当前授权与阶段状态以 `GOVERNANCE_MASTER.md` 为准。
 
 ### 当前已确认机制
 
