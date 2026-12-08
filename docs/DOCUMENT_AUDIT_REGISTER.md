@@ -659,3 +659,16 @@
 - 该扫描为首批静态检查，尚未覆盖其余 57 份文档、reference-style links、HTML href、手工路径、代码块外特殊链接语法及完整 GitHub slug 规则。不能宣称全仓库锚点验收通过。
 - 状态核对：R-08 已确定 WINDOW 单策略；默认窗口时长候选 2/5/10 秒仍未定稿。当前 Android/Python 实现仍在首次实际发送时开窗且固定 10 秒，创建时配置快照与绝对 deadline 尚未实现。此差距保持 OPEN。
 - P4-19 继续 OPEN；Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。未执行命令、ADB、设备或 endpoint 操作；未修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox，未合并或删除分支。
+
+
+## DOC-075：历史 ADB 速查表高副作用命令静态终审（2026-12-08）
+
+- 审计基准：生产 `feature/lan-p2p-v2-only` HEAD `910d8b07f92a4d23a15014f5c9d4a893608b6fa7`；只读检查根目录 `ADB_Debug_Cheatsheet.txt`（285 行、9,710 字符）。按命令行语法提取 79 行实际命令；此前 DOC-072 的 80 行是命令/ADB/action 候选行口径，二者统计口径不同。
+- **只读诊断类：** `adb devices`、`ps`、`dumpsys`、`logcat`、端口查询等主要读取设备状态；但 `dumpsys notification --noredact`、读取应用 shared_prefs XML 可能暴露通知正文、服务器地址或本地敏感配置，输出不应公开粘贴或上传。
+- **服务/应用状态变更类：** `am force-stop` 会使 App 进入 stopped 状态；手动 startservice、ACTION_RESTART_UDP、ACTION_LOCK/UNLOCK_CHAT、ACTION_UPDATE_SERVER/CONFIG_URL、ACTION_UPDATE_RUNTIME_CONFIG 会改变运行状态或持久配置。服务启动受 Android 版本、前台服务限制、Manifest exported/permission 与当前源码 action 处理器约束；文档未证明这些历史组件名/action 在当前构建均可用。
+- **数据破坏/不可逆风险：** ACTION_CLEAR_HISTORY 清除留言数据；ACTION_UPLOAD_LOG 配合 `clear_after true` 在上传成功后清空本地日志；`pm clear` 会重置应用数据、device_id 与配置。执行前必须有数据备份/恢复策略，不能当普通诊断命令。
+- **网络/系统全局状态：** `svc wifi/data disable` 会同时断开两类网络，文档提供 enable 恢复命令，但远程 ADB 连接本身可能随网络切换中断；`pm disable/enable` 有成对恢复命令；DND priority/off 会修改系统勿扰状态；模拟 BOOT_COMPLETED、POWER、SMS_RECEIVED 广播可能因系统保护权限、签名权限或 ROM 行为被拒绝，不能保证有效。
+- **上传与 endpoint：** 一键脚本 `debug_all.bat` 串行触发强制上报、定位、Wi-Fi 扫描和日志上传，具有定位/网络/数据外传副作用，不应视作无害的一键诊断。历史 curl 仍指向 `dingwei.bai001.de5.net/api/report`，token 文本为占位示例；endpoint 与凭据均未验证，禁止按示例直接执行。未发起网络请求。
+- **恢复与权限边界：** 文档包含 Wi-Fi/移动数据、DND、Launcher alias 的部分恢复命令；没有为所有 action 提供可靠回滚，尤其应用数据清空和日志清理不能保证恢复。ADB shell 的能力取决于设备授权、Android/OEM 版本与应用组件导出/权限；Root、SELinux 和平台保护权限不可由文档假定绕过。
+- 本轮未执行任何 ADB、curl、广播、服务 action、网络切换、清理、上传或设备操作；未逐项重新映射 79 条命令到当前 Manifest/源码处理器。故本项是高副作用分类终审，不是命令可执行性认证。
+- P4-19 仍 OPEN：还需完成其余文档锚点/reference-style/HTML/manual path 复核、剩余命令源映射与恢复步骤、日期/状态一致性、外部 fragment 和 endpoint 环境核验、最终入口验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
