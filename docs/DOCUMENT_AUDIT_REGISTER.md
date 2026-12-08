@@ -134,3 +134,11 @@
 - Android 隔离候选新增非 Wi-Fi Network transport 排除策略与 TransportMatrixTest。较早提交 Run 47762430048 build success；最终精炼提交 f03b81e85ca4d2392c45331fda5814a52ec7fe48 的 Run 47764827332 Build APK failure，当前候选未发现后续绿灯。
 - P0-B 仍缺跨 Android/Python 的 Path Identity/Generation/Lease/Failure Reason/Route Decision 公共契约；P0-C 仍缺普通管理命令同一 operation identity 跨 UDP/HTTP/session 回退与双向文件/热点跨网真机闭环。
 - 本轮只进行隔离候选比较与治理文档记录；未修改生产 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## DOC-019：P4-14 Python 三服务 shutdown 隔离候选完整性审查（2026-12-08）
+
+- 已复核测试分支 `ProcessShutdownCoordinator`、`BoundedPacketDispatcher`、chat.py、rescue2.py、server2.py 及四个真实子进程测试文件；并复核生产对应 Python 源码 Blob，确认生产与测试候选仍不同，生产未同步。
+- 识别并登记的关键残余风险：Rescue2 双 SIGTERM 可打断 shutdown；chat/Rescue2 活动 HTTP handler 未做 SIGTERM drain 验收；chat SIGINT/SIGTERM 与 Rescue2 SIGTERM 测试 stub Recovery Worker；Server2 仅覆盖主端口 bind 失败，未覆盖 health/UDP bind 失败及 SQLite 长锁；Dispatcher drain 超时后不能强停 handler，STOPPED 不等于全部 Worker 已退出；Listener rebind/排队任务所有权交接缺少专项测试。
+- CI 证据按 SHA 分层：`2757688ad3d52df55fa912f688c0a8756cbab69d` 对应 Run `47801533284` attempt 2 success；后续 `07aadce80e2657de1951daeb0d9ff54adaff57b6` 对应 Run `47982911095` success，且比较确认 shutdown 源码与四个专项测试文件未变。后者 Android Build skipped，不是 APK 构建成功。
+- 本项完成的是隔离候选静态/测试有效性审查，不是候选无缺陷验收、A级独立审查、生产修复或现场部署验证。测试分支保持隔离；本批只修改生产治理 Markdown。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
