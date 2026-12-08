@@ -672,3 +672,14 @@
 - **恢复与权限边界：** 文档包含 Wi-Fi/移动数据、DND、Launcher alias 的部分恢复命令；没有为所有 action 提供可靠回滚，尤其应用数据清空和日志清理不能保证恢复。ADB shell 的能力取决于设备授权、Android/OEM 版本与应用组件导出/权限；Root、SELinux 和平台保护权限不可由文档假定绕过。
 - 本轮未执行任何 ADB、curl、广播、服务 action、网络切换、清理、上传或设备操作；未逐项重新映射 79 条命令到当前 Manifest/源码处理器。故本项是高副作用分类终审，不是命令可执行性认证。
 - P4-19 仍 OPEN：还需完成其余文档锚点/reference-style/HTML/manual path 复核、剩余命令源映射与恢复步骤、日期/状态一致性、外部 fragment 和 endpoint 环境核验、最终入口验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-076：全仓库 Markdown 标题与外部 fragment 核验（2026-12-08）
+
+- 审计基准：生产 `feature/lan-p2p-v2-only` HEAD `0150be5932d42ac5ca259c5df5b842cb3a30ae3c`；Git Tree `truncated=false`，60 份 Markdown 文件全部读取并执行标题/fragment/reference-definition/HTML id 静态扫描（60/60）。
+- 未发现 Markdown 行内链接指向仓库内部相对 `#fragment` 的引用；未发现显式 HTML `<a id=...>`。扫描器识别到的 reference-style link 定义为 0；本项不等于验证所有 HTML href、纯文本路径或代码块外任意自定义链接。
+- 重复标题出现在 3 份文档：`LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 7 组、`LAN_P2P_THREE_NODE_SIMULATION.md` 2 组、`RESCUE2_RDS0_OPEN_DECISIONS.md` 4 组。重复标题本身不是损坏链接；GitHub 自动 slug 会为重复项附加序号。扫描器的 slug 计算是静态近似，不宣称覆盖 GitHub Markdown 的所有标点/HTML/重复标题渲染边界。
+- 两个唯一外部 fragment 均已核验：Android `WifiManager#reportCreateInterfaceImpact(...)` 在官方 API reference 中存在；该方法只查询接口创建影响，不实际创建接口，并要求 `MANAGE_WIFI_INTERFACES` 与 `ACCESS_WIFI_STATE`。AOSP 固定提交 `ConnectivityManager.java#312` 可访问，#312 对应 `ACTION_TETHER_STATE_CHANGED` 的注释区；其 interface-name extras 位于隐藏 API 边界。外链可访问不代表目标设备具备相应权限或 API 可用。
+- 外部核验依据：Android Developers WifiManager API reference；Google Gitiles 固定 commit `20b699db64798141e981031de3a23c666cccfe5a` 的 ConnectivityManager.java。
+- P4-19 仍 OPEN：reference-style 使用位置、HTML href、手工路径/命令参数路径、重复标题实际渲染 slug、剩余命令源码映射、日期/状态一致性、endpoint 部署核验与最终入口验收仍需闭环。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 本轮只读文档与公开官方参考页面；未执行设备/命令/endpoint 操作，未修改运行时代码、测试、协议、schema、依赖或 workflow。
