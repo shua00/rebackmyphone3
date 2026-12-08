@@ -315,3 +315,5 @@
 
 
 - **GOV-2026-12-08-001：** WINDOW recipient deadline / Store transaction gate 动态验证。隔离 SHA `72f4c66e7e14496a5b66cedfb9fec1dcf25bd4a1` 的 Run [47916893507](https://github.com/shua00/rebackmyphone3test/actions/runs/47916893507) 8/8 Jobs success；Android testDebugUnitTest、Debug/Release APK、Python 650 tests / 1 skipped、双平台模拟器和 Rescue2 参考模型通过。只证明真实 Store transaction 在 deadline 过期后不新增 recipient、不延长 deadline；不等于完整 compatibility cache/UDP handler 端到端竞态。生产 runtime 未修改；Stage 0 继续 IN_PROGRESS / DRAFT / NOT EXIT。
+
+- GOV-2026-12-08-002：Fragment continuation 在 Store 读取完成、最终 Path read gate 等待期间撤销 Owner/Lease 的动态验证。隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2，Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success；Android unit tests、Debug/Release APK、Python、双平台模拟器/Rescue2参考模型、Windows Socket Binding 通过。测试真实旧 Socket 在 revoke 后仍打开，但 UDP receiver 收到 0 个 Fragment 数据报；外层 HMAC packet decode 由既有 ingress 测试覆盖。生产运行时代码未修改；该子项 ISOLATED_VERIFIED，TS-NET-01 与 Stage 0 仍 OPEN / NOT EXIT。
