@@ -111,3 +111,11 @@
 - 核实 #1035 与当前 V2 的确定代码差异：旧版允许固定目标使用持久化 endpoint payload fallback；V2 多 Listener 要求 path-scoped RouteBinding。后续已实现受限单 Listener fallback，要求有效 durable verified lease、当前 Service/Path/Listener generation、唯一 Listener 和同一 LAN subnet。
 - 当前相关代码及单测 Blob 已记录到 LAN_P2P_TODO_AUDIT_MAP.md；后续完整 CI Run 47125149014（8/8 success，Android build success）覆盖当前代码树，且其后至当前 HEAD 仅 docs 变化。
 - 双 Android #1035 行为仍须按中兴 A2023BH + Redmi Note 8 的真实 LAN 拓扑复测；分组 1 六项仍 0/6，不能把历史基线、静态差异、CI 成功合并为当前真机验收。
+
+
+## DOC-016：P4-12 分组 7/12 验收证据分层（2026-12-08）
+
+- 分组 7：配对 Host/Initiator/Handshake 组件测试和 loopback 控制通道有自动化证据；不等于两台 Android 经真实 Wi-Fi 完成发现、双端 SAS、凭据提交、拒绝/取消及切网恢复。真机验收计划仍标记待执行；未找到与当前生产 HEAD/APK 绑定的完整双机报告。
+- 分组 12：Python 三目标 ACK 账本测试、三节点确定性仿真、Android-Python golden vectors/socketpair 均有代码/自动化证据；分别不等于真实三机、真实 Android-Python LAN 互通或进程崩溃恢复。
+- 本轮未修改 TODO checkbox；没有把模型测试、loopback 或 CI 计作真机证据。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+- 后续需补充同一 runId 关联的双端/多端日志、commit/APK、设备/API、拓扑和每方向结果；缺少现场证据时明确记为 NOT VERIFIED，而不是推定通过。
