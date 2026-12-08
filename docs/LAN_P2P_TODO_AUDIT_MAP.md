@@ -414,3 +414,31 @@
 - Python shutdown 候选具备真实子进程、端口释放、Server2 单活动 HTTP handler 关闭及部分 Worker 生命周期自动化证据；属于可供后续独立审查的隔离候选，不是无残余风险的完整生命周期验收。
 - 当前优先补测：Rescue2 双 SIGTERM；chat/Rescue2 活动 HTTP handler + SIGTERM；chat/Rescue2 SIGTERM 下真实 Recovery Worker；Server2 health/UDP bind 失败与 SQLite 长锁启动/退出；Dispatcher drain 超时后 Socket 关闭及报告一致性；Listener rebind 时排队任务与 Socket generation 所有权；Armbian systemd StopTimeout 实测。
 - 不在本批修改隔离候选代码或测试；生产 runtime/tests/protocol/schema/dependencies/workflow 与 574 项 TODO checkbox 均保持不变。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不构成 TS-NET-01 Exit 或 Framework Design Freeze。
+
+
+### 6.12 P4-15：Python 三服务 shutdown 服务级故障注入与隔离修正（2026-12-08）
+
+**核对身份**
+- 测试分支 HEAD：`0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`；生产分支基准 HEAD：`4824334e8a80edef7f869ffce1c1dcd62c64a417`。
+- 测试候选 Blob：chat.py `5ff1b05f1acebae64d0af3a2f44704e31560e8d2`；rescue2.py `1c9826f1f20eb7769cdc2897cf6a7402c7a3e217`；server2.py `c4ce7193c4b972feb6512cc56dfa371fcfa817a6`。
+- 测试文件 Blob：`test_ts_net_01_chat_rescue2_listener_shutdown.py 67491d29fc3b89ed4f0d81af039ecc7312516a3c`；`test_ts_net_01_server2_sigterm_shutdown.py 50276e86eba77d288da2075c1571108140947d74`；`test_ts_net_01_python_shutdown_audit.py bf5688d249ded3a3c00fb96ffdb47c15c698a94f`。
+- 生产对应 Blob 仍为 chat.py `a52f3fec6ee8e3d13955513bd99b5cc168c4c87c`、rescue2.py `80817b4dfb5b5e39d197c0d627440f62950abaab`、server2.py `72b4709d5a78583af022e0e034a161dc44978d91`；没有同步。
+
+**本批复现与修正**
+1. Rescue2 双 SIGTERM：真实子进程在第一次 SIGTERM 已进入 Dispatcher drain 后接收第二次 SIGTERM，旧 handler 再次抛出 KeyboardInterrupt，子进程退出码 -2，清理中断；修正为 one-shot interrupt，第二次及后续信号只置位请求。最终回归通过。
+2. chat 活动 HTTP + Recovery Worker：真实 HTTP handler 在主线程持有期间收到 SIGTERM，等待 handler 正常返回后关闭 Listener；同时启动真实 Recovery Worker 并确认 join 后不存活。
+3. Rescue2 活动 HTTP + Recovery Worker：动态确认 ThreadingHTTPServer 默认 daemon request thread 会在 server_close 后被遗弃；修正为 daemon_threads=false / block_on_close=true，server_close 等待活动请求完成。真实 Recovery Worker 在 SIGTERM 下退出。
+4. Server2 health/UDP bind 冲突：主 TCP Listener 可独立启动；health 绑定失败、UDP 绑定重试时收到 SIGTERM，后台线程退出，主端口关闭。
+5. Server2 SQLite schema lock：真实 SQLite EXCLUSIVE writer lock 阻塞 UDP startup thread；bounded join 后线程仍 alive。旧报告 timed_out=false，修正为聚合 threads_alive、活动连接、Future 和 executor worker 状态，资源仍存活时将 timed_out 置 true 并加入 errors。
+6. Dispatcher drain timeout：真实 UDP Socket + in-flight handler，drain 超时后仍执行 send revoke 与 Socket close；返回报告保留 timed_out=true，Worker 释放后完成清理。
+
+**CI**
+- Run [`48027387023`](https://github.com/shua00/rebackmyphone3test/actions/runs/48027387023) 精确 head SHA 匹配 `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`，整体 success；Python 659 tests / 1 skipped，Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 reference model jobs 成功；Android Build skipped。
+- 这是一组测试仓库隔离候选的自动化证据，不是生产 CI、APK build、真机 LAN 或 Armbian systemd 验收。
+
+**残余风险**
+- Listener rebind 时已排队旧 Socket task 与新 Listener Socket 的 generation/所有权交接尚无服务级专项测试；旧任务可能持有旧 Socket 引用。不得把本批 Dispatcher process shutdown 测试外推为 Listener rebind 正确。
+- Armbian systemd 的真实 SIGTERM、KillSignal、TimeoutStopSec/StopTimeout、日志与进程退出时间仍待设备部署验证。
+- chat 同步 HTTP handler 和 Rescue2 非 daemon handler 在请求不结束时仍可能延长 shutdown；本批只验证可释放的 held request，不证明所有阻塞业务调用均有硬上界。
+- SQLite lock 用例证明报告能标记仍存活 Worker；不证明可强制终止 SQLite 阻塞调用。
+- 本批仅修改测试仓库隔离候选代码/测试；生产 runtime/tests/protocol/schema/dependencies/workflow 和 TODO checkbox 均未修改。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
