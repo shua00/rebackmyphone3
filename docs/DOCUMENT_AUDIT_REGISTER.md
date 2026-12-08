@@ -479,3 +479,10 @@
 - Android finalizeDiscoveryMessage() 按 target 总数、ACK 数和剩余 retry budget 计算 settle 状态，具备区分空目标与已有目标的结构；但“窗口关闭后已准入目标的 ACK/重试/恢复继续”仍应作为显式跨端验收断言，不能仅凭该静态结构宣布动态闭环完成。
 - 已更新生产与测试仓库的架构决策、可靠投递设计、验收矩阵、TODO、风险图谱和专题进度；生产另更新 TODO 审计映射行标题，checkbox 总数/勾选数/未勾选数不变（该分组仍 5 项、1 已勾选、4 未勾选）。
 - 本轮只修改 Markdown，不改 Android/Python runtime、tests、protocol、schema、dependencies 或 workflow；未改变当前执行顺序。P4-19 关闭后仍先完成 Python Listener 服务级 Harness 后续复现与边界报告；R-08 实施另行排期。P4-19 仍 OPEN，Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+## DOC-055：P4-19 总控旧快照纠偏与最新分支状态核对（2026-12-08）
+
+- 重新读取 Branch API：生产 7 个、测试 20 个，共 27 个。生产权威分支本次总控提交前 HEAD 为 043aaa4cbbf191ee10eb86252f61fd329634aa5f；测试权威分支 HEAD 为 d7462d73185231b90ac50ae5017c3a6f98df5501。
+- 生产 PR #1 Open / 未合并，head 与本次总控提交前生产 HEAD 一致。生产当前 HEAD 对应 docs-only，Push Run=0、Check Runs=0；测试当前 HEAD 对应 docs-only，Push Run=0、Check Runs=0。
+- 纠正治理总控中仍残留的 DOC-050 旧口径：测试差异文档 95 个唯一 URL 已由 DOC-051 全量分类核验，91 Run 为 89 success/2 failure、1 PR、3 blob。DOC-052 与 DOC-054 分别补充命令入口/ADB副作用和 R-08 WINDOW 决策一致性。
+- 更新 TS-NET-01 表中的测试文档 HEAD，标注 DOC-032 的旧恢复 HEAD 为历史快照，并将 P4-19 剩余工作准确限定为其余专题正文命令/路径、安全副作用、日期/状态一致性和最终接续入口验收。
+- 本轮只修改 Markdown，不改 runtime/tests/protocol/schema/dependencies/workflow。P4-19 仍 OPEN；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。

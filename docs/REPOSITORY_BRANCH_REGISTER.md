@@ -244,3 +244,9 @@
 - 生产 PR #1 Open / 未合并，head 与登记提交前生产权威 HEAD 一致，base=main。
 - 两个权威 HEAD 均无精确 Push Workflow Run、Check Runs=0；本轮相关变更仅为 Markdown，未触发 CI，不表述为通过。本次登记提交将再次推进生产 HEAD，恢复时重新读取。
 - 本轮只刷新分支数和两个权威 HEAD；此前 27 个 Tree truncated=false 的完整性证据仍引用 P4-17，不声称本轮重新扫描了全部 Tree。
+## 7.12 P4-19 R-08 文档校准后的双仓库 HEAD 快照（2026-12-08）
+
+- Branch API 复核仍为生产 7、测试 20，共 27 个分支。
+- 本次总控/分支登记提交前，生产权威分支 HEAD 为 043aaa4cbbf191ee10eb86252f61fd329634aa5f；测试权威分支 HEAD 为 d7462d73185231b90ac50ae5017c3a6f98df5501。
+- 生产 PR #1 Open / 未合并，head 与本次登记提交前生产权威 HEAD 一致，base=main。
+- 两个权威 HEAD 均无精确 Push Workflow Run、Check Runs=0；本轮仅 Markdown 文档变更，未触发 CI，不表述为通过。
