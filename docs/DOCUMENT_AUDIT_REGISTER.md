@@ -100,4 +100,6 @@
 - 逐项核对五个 Python 文件的 fixture/Baseline/current-production Blob，全部匹配。当前生产源码仍与被测固定快照一致；Candidate 修复尚未同步生产。
 - P0-1/1b/1c/2/3/4/5 复现结论和边界已写入 `LAN_P2P_TODO_AUDIT_MAP.md`。P0-4 未证明 ACK 送达；P0-5 未证明启动异常后的整个 backoff 区间 Socket 仍发布。
 - 该 Harness 不覆盖 #1035 Android 双机物理 LAN、STA/AP 热点、Android OEM 或 Armbian systemd。
+- 分组 2 的 Android P0-A 组件与自动化测试已补充 Blob 映射；当前代码有显式发送异常 fallback，但尚无 ACK timeout 调用该 fallback 的证据，故该条仍保持未完成。
+- 当前 TrackingService/路由组件树可绑定 Run 47125149014（head 660d8ee554072b61138f6bc9e2bbd3a9a85a2488，8/8 Jobs success，Android build success）；其后到当前生产 HEAD 仅 docs 变化。
 - DOC-014 继续 `IN_PROGRESS`；没有修改 TODO checkbox、生产代码、测试代码、协议、schema、依赖或 workflow。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
