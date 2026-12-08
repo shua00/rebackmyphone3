@@ -187,3 +187,29 @@
 - `TS_DB_07_RETENTION_POLICY_DESIGN.md`：生产版包含 Python Outbox 候选实施及接收端风险边界的后续补充；测试版保留早期跨端只读审计/候选摘要。生产版状态仍是跨端保留策略 IN_PROGRESS，Outbox 子候选待独立审查；测试版不能把 200条/8MiB/7天候选描述成生产行为。
 - 以上 10 份文档完成内容差异的职责分类与历史状态判读；不代表已完成全部 20 份差异文档及 11 份独有文档审计。P4-17 继续处理剩余差异与独有文档、内部链接。
 - 本轮未修改测试仓库、生产运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox；Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-023：P4-17 剩余差异文档与独有文档职责核验（2026-12-08）
+
+- 本轮复核剩余 6 组差异文件：RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md、UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md、main-activity-flow.md，以及根目录 ADB_Debug_Cheatsheet.txt、CHANGELOG.txt、Guide.txt。结合 DOC-022 第二轮记录，20 个同名不同 Blob 的文档/文本文件均已完成职责和历史边界分类；不意味着每份历史内容均需同步。
+- RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md：生产版有 2026-11-30 历史快照说明，明确 §7 的 RDS-0“下一步”已由后续 RDS 专题文档承接，不是当前开发指令；测试版缺该说明。建议只补历史适用边界，不复制正文或把封存诊断模块解封。
+- UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md：测试版已正确标注“生产版本为设计权威、测试副本不授予实施授权”，生产版为架构正文权威且带 Stage 0 / Framework Design Freeze 门槛。保留测试版镜像免责声明，不反向复制测试身份声明到生产权威文件。
+- main-activity-flow.md：生产版明确该图是未绑定源码 commit/日期的流程快照，修改 MainActivity 前须重新核对源码/测试；测试版缺少该警告。建议同步免责声明，不把流程图视为当前实现证明。
+- ADB_Debug_Cheatsheet.txt：生产版标注历史调试速查表，提示命令/权限/组件名可能变化，并警告清空数据、修改系统静音等会改变设备状态；测试版缺失。建议同步安全与版本边界说明。
+- CHANGELOG.txt：生产版注明当前日志仅收录至 v8.66（2026-11-25），属于历史版本记录，不代表当前分支/APK；测试版缺少该档案说明。建议同步该说明，保留原始版本条目。
+- Guide.txt：生产版明确是历史源码/部署快照，执行前核对实时源码与部署文档，并要求 AUTH_TOKEN / RESCUE_SECRET 仅为占位符、不得写入真实密钥；测试版缺少。建议同步安全/历史说明，禁止把示例部署指令视为当前生产操作手册。
+- 仅生产存在的 9 份文档均属治理或生产权威入口：DOCUMENT_AUDIT_REGISTER、两份 inventory、GOVERNANCE_MASTER、治理事件、LAN_P2P_TODO_AUDIT_MAP、REPOSITORY_BRANCH_REGISTER、TS-LC 历史候选报告及 TS-NET-01 专项计划；不应复制到测试仓库作为生产状态来源。
+- 仅测试存在的 3 份文档均有独立用途：TEST_EVIDENCE_REGISTER.md 是隔离候选 SHA/Run 证据索引；TS_DB_06_STORAGE_PRESSURE_VALIDATION.md 是独立历史验证报告；TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md 是 P4-15 隔离服务级报告。生产 README 可跨仓库引用后者；这些文件不应被生产副本覆盖。
+- P4-17 当前完成：20 份差异文档/文本职责分类；9 份生产独有和 3 份测试独有文档用途分类。待完成：全量 Markdown 内部链接/相对路径扫描、索引入口逐项验证，以及 P4-18 的有限免责声明/目录同步。未修改任何 TODO checkbox、生产/测试运行时代码、测试代码、协议、schema、依赖或 workflow。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## DOC-024：P4-17 双仓库全部分支与 PR/CI 快照复核（2026-12-08）
+
+- 实时分支 API：生产仓库 7 个分支，测试仓库 19 个分支；现有 REPOSITORY_BRANCH_REGISTER.md 的测试分支数 20 已过时。26 个分支 Git Tree 均 truncated=false，本轮没有删除、重置或合并任何分支。
+- 两个指定权威工作分支最新文件树：生产 feature/lan-p2p-v2-only HEAD 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86，60 Markdown + 5 TXT；测试 test/ts-net-01-p0-ingress-lease-20261205 HEAD b249b99b2ebd41f4360117477e6614497500f333，54 Markdown + 5 TXT。
+- 指定工作分支全路径比较：302 个共同文件路径，其中 261 个 Blob 相同、41 个不同；其中 20 个文档/文本文件不同 Blob。文档子集为 56 个共同路径：36 个同 Blob、20 个不同 Blob；仅生产 9 份、仅测试 3 份。差异明细见 DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md 的最新复核节。
+- 生产分支相对权威 HEAD 的 compare：feature/lan-p2p-v2-only2、archive、VPN fix 均为祖先（分别 behind 2007/1949/1302）；lifecycle fix 分支 diverged 4 ahead / 356 behind（2 个差异文件，PR #2 已合并）；P0 ingress Lease 分支 diverged 146 ahead / 354 behind（17 个差异文件，Push Run 47493794802 failure）；main diverged 3 ahead / 3190 behind（38 文件骨架，PR #1 Open）。
+- 测试分支相对 TS-NET-01 权威隔离 HEAD 的 compare 已逐分支复核。独立分叉包括 TS-DATA-02（53 ahead / 270 behind，13 文件）、TS-DB-07（14 / 270，8 文件）、TS-LC registrationLock（19 / 270，12 文件）、TS-LC 当前旧分支（11 / 1868，5 文件）、TS-LC ServiceRegistrationGate（59 / 270，13 文件）、TS-LISTENER production-baseline（19 / 270，11 文件）、WifiLock Solution A（4 / 325，4 文件）；其余旧分支大多为当前隔离分支祖先。精确关系、HEAD 与树统计见 REPOSITORY_BRANCH_REGISTER.md §7。
+- 精确分支 HEAD 的 Push workflow 查询：生产权威 HEAD 7f429fa... 与测试权威 HEAD b249b99... 均无匹配 Push Run；这是文档提交/路径过滤的“无精确 SHA Push Run”，不是 CI 通过或失败。其余分支的 Run 仅作为对应旧 HEAD 的历史结果；未找到精确 HEAD Run 的分支不得推断成功或失败。
+- 当前 PR 快照：生产 #1 Open、#2 Closed/Merged；测试 #1/#2/#4 Draft/Open，#3/#5 Closed/未合并。测试 PR #5 的 head SHA 0fc9250... 不等于当前 TS-NET-01 分支 HEAD b249b99...，不能用旧 PR 状态替代当前分支状态。
+- Branch API 的所有 branch protected 字段均为 false；该字段不等于已完整核实仓库 Rulesets/传统 Branch Protection。传统保护规则读取权限仍需单独确认。
+- 本次只更新生产治理 Markdown；没有同步测试仓库、修改运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox，也未执行分支清理。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
