@@ -207,3 +207,10 @@
 - 在 10 份高引用文档中抽取 148 个唯一 GitHub URL：134 个 Actions Run（全部 completed；生产 60 success/4 failure，测试 58 success/12 failure）、7 个 PR、5 个跨仓库文件链接、2 个仓库根链接；详见生产 DOCUMENT_AUDIT_REGISTER.md DOC-033。
 - 生产 PR #1 当前 Open/非 Draft，head SHA 已更新为 `aa1d2e317ab2e8fc91890e1551cdce461b0956e2`，与生产权威分支当前 HEAD 一致；PR #2 Closed/Merged。测试 PR #1/#2/#4 Draft/Open，#3/#5 Closed/未合并；#5 PR head SHA 仍旧于测试权威分支 HEAD。
 - 本节记录本次实时 PR 快照；§7.3 的 P4-17 PR 表为历史快照，不应将旧 PR head SHA 当作当前值。非 GitHub 外链仍未全量核验。
+
+
+## 7.7 P4-19 非 GitHub 外链与 PR head 快照（2026-12-08）
+
+- 10 份高引用文档中的 4 个 Android/AOSP 文档 URL 已访问核验；内网地址示例不作为外链。其他专题文档非 GitHub URL 仍待全量扫描。
+- 生产 PR #1 在 HEAD `28561e9d8ff46c7eb33aa94072bbfa9149aca551` 时 Open / 非 Draft，head SHA 与当时权威分支 HEAD 一致；生产 PR #2 Closed/Merged。PR #1 会随分支后续提交自动推进，本文记录的是本次核验快照。
+- 详见生产 DOCUMENT_AUDIT_REGISTER.md DOC-034；P4-19 仍 OPEN。

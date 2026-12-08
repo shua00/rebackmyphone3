@@ -305,3 +305,12 @@
 - 5 个跨仓库分支文件 URL 均已按指定分支/路径读取成功：测试仓库 TS-DB-06、TS-NET-01 shutdown 报告、TEST_EVIDENCE_REGISTER、TS-DB-06 在当前 TS-NET-01 分支的副本、TS-DATA-02 报告。两个仓库根 URL 可访问。
 - GitHub 外部引用在上述 10 份文档范围内完成抽取与可访问性核验。尚未完成所有文档的非 GitHub 外链逐条核验，以及正文中的手工文件路径/命令、日期/状态一致性和最终接续入口验收；P4-19 仍 OPEN。
 - 本轮只更新生产治理 Markdown；未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。当前生产/测试权威 HEAD 的 docs-only CI 状态见 DOC-032；没有匹配 Push Run/Check Runs 时不表述为 CI 通过。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-034：P4-19 非 GitHub 外链抽样与 PR head 实时复核（2026-12-08）
+
+- 在 DOC-033 的同一组 10 份高引用文档中，提取到 4 个非 GitHub 外部文档 URL，均可访问：Android Developers 的 `TetheringManager.TetheringEventCallback`、`TetheringInterface`、`WifiManager` API reference，以及 Android Open Source Project 指定 commit 的 `ConnectivityManager.java`。其中 WifiManager 的 `reportCreateInterfaceImpact` 方法在页面中可定位；URL 的括号参数片段在 Markdown 自动链接抽取时被截断，但类页面与目标方法存在。
+- 另有一处 `http://192.168.1.21:8765` 是正文内网测试地址示例，不是外部文档链接，不作为公网可访问性目标。
+- 生产 PR #1 在生产权威分支 HEAD `28561e9d8ff46c7eb33aa94072bbfa9149aca551` 时为 Open / 非 Draft，PR head SHA 精确等于该 HEAD；生产 PR #2 Closed/Merged。此前 DOC-033 中 `aa1d2e...` 是上一轮实时快照，随后治理文档提交推进分支后，PR head 自动跟随更新。
+- 本轮非 GitHub URL 核验仅覆盖 DOC-033 所列 10 份高引用文档，不代表 115 份 Markdown/TXT 文档中的所有非 GitHub 外链均已扫描。仍需扩大到全量文档，并完成手工路径/命令、日期/状态一致性和最终接续入口验收；P4-19 保持 OPEN。
+- 本轮仅记录审计结果；不修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
