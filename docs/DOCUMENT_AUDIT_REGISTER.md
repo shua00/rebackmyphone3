@@ -340,3 +340,11 @@
 - 复核 GOVERNANCE_MASTER.md §3.1 时发现，TS-NET-01 测试隔离分支字段仍写旧 HEAD `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`，但测试仓库权威分支当前 HEAD 已为 `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`。
 - 已改为明确区分：当前分支文档 HEAD `0e652d5...`；P4-15 被测代码/测试候选 SHA `0cc3a895...`（Run 48027387023，7 Jobs success，Android Build skipped）；P0 服务 Harness 代码 SHA `07aadce...`（Run 47982911095）。不同 SHA 对应不同证据，不得互相替代。
 - 该字段更新仅修正文档快照，不修改测试仓库或候选代码；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不构成 TS-NET-01 Exit。
+
+
+## DOC-038：P4-19 关闭后的唯一接续顺序校准（2026-12-08）
+
+- 用户明确的恢复顺序为：P4-19 双仓库文档治理先完成；之后恢复 Stage 0 内的 Python `chat.py` / `rescue2.py` / `server2.py` 真实 Listener 服务级 Harness 后续验证。在该服务级复现和边界报告完成前，不并行扩大其他局部审计，不先跳到修复/设计，也不修改生产 runtime/tests/protocol/schema/dependencies。
+- 已有证据：P0-1～P0-5 Baseline/Candidate Harness Run `47982911095`（7 Jobs success，Android Build skipped）；P4-15 shutdown 服务级候选 Run `48027387023`（7 Jobs success，Android Build skipped）。这些不是同一候选 SHA，也不代表所有 Listener 生命周期场景完成。
+- 明确未闭合的服务级边界：Listener rebind 时旧 Socket 与已排队 Dispatcher 任务的 generation/ownership 交接；Armbian systemd 实际 SIGTERM/StopTimeout 与部署日志；不可结束 HTTP handler/SQLite 调用的硬停止预算。后续只围绕这些缺口完成可控复现、Baseline/Candidate 对照和边界记录，再讨论修复范围。
+- TS-NET-02 多路径首发/Primary-loss 审计不与该 Harness 后续并行；Stage 0 总体仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。Stage 0 Exit 后先 Framework Design Freeze，再进入 Implementation。

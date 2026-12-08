@@ -89,7 +89,7 @@
 | TS-LC-01/02旧候选PR | BLOCKED（独立审查） | PR候选Run `46881280116` 8/8通过 | 未审查、未合并、未同步生产 | [Draft PR #4](https://github.com/shua00/rebackmyphone3test/pull/4)，head SHA `3e62802247ff7f51f76bd5fe9d91efc51139746b`；采用 `registrationLock` | 与当前 `ServiceRegistrationGate` 候选不是同一实现；不能合并两套CI证据。PR #4保持Draft |
 | TS-LISTENER-01 | BLOCKED（独立审查/设备验证） | CI_PASSED：Run `46883571471`第二次尝试（run_attempt=2）8/8 Jobs成功；Android单测、Debug APK、Slim Release APK成功；首次失败为Robolectric Maven依赖下载 `SocketException: Connection reset`，无业务代码变更后重跑成功 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-listener-01-noop-reschedule-prod-baseline` HEAD `150d52398c34f1073310a4a1749429cbc64e52d9`；CI验证提交 `5812c70fa09e52124ce9e7ecfcf95280339b071d`；候选代码提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4`；Artifact 817,056 bytes / ID `15673318203` | 独立审查和真机/OEM Listener运行/失败恢复验证待完成；不把自动化CI通过视为生产同步或现场验收 |
 | TS-DATA-02 | TESTING（隔离候选冻结；ZTE单设备现场验证完成，其他设备/网络待验证） | DEVICE_VERIFIED（范围限定：ZTE A2023BH Android 11、当前局域网；另有CI Run `47047132814` 8/8 Jobs） | TEST_AUTHORIZED / ISOLATED_VERIFIED / REVIEW_B_PASSED_WITH_LIMITATIONS / FIELD_PARTIAL / REVIEW_A_PENDING；生产未授权同步、未修改 | 测试分支 `test/ts-data-02-log-upload-snapshot` 最新文档提交 `a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e`；代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`；[隔离验证报告与现场记录](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md) | ZTE单设备已验证HTTP 503保留、真实gzip落盘、clearAfter=false保留、clearAfter=true清理已封存快照并保留新活动日志；Rescue2 0/1时间戳统计不能代表HTTP结果，需单独治理。Redmi Note 8/Redmi 4X、热点/移动数据/VPN切换、真实网络断连、长期增长及A级独立审查仍待完成；高风险日志保留/删除变更不得仅凭B级放行，生产同步需A级审查或用户明确例外决策并另行授权 |
-| TS-NET-01 | AUDITING / IN_PROGRESS（P0；Stage 0 未退出） | Android marker/ACK Receipt/Fragment final sender gate 已有隔离动态证据；Python 三服务 P0-1～P0-5 已用固定生产 Baseline 与 Candidate 同场景复跑，覆盖 endpoint/challenge 回退、Server2 health 假就绪、旧 Socket 退避发送、旧 Dispatcher 跨 Listener 重建及 bind 后 Socket 发布窗口 | Baseline 为精确生产源码快照 loopback/SQLite 验证；Candidate 为 ISOLATED_VERIFIED；不是物理 LAN/OEM/systemd 验收；生产运行时代码未同步 | Baseline 生产 HEAD `1570d632f6be86a7895ad95b401b49706b90c13e`；隔离代码 SHA `07aadce80e2657de1951daeb0d9ff54adaff57b6`；Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095) 7 Jobs success / Android Build skipped；专项计划 §0.40.34；事件 GOV-2026-12-08-005 | Python 服务级 P0 Harness 子批完成；TS-NET-01 整体仍 OPEN。Primary ingress P0、真实多网卡/网络接口/OEM、Armbian systemd 与资源预算仍需证据；不得据此宣告 TS-NET-01 或 Stage 0 Exit |
+| TS-NET-01 | AUDITING / IN_PROGRESS（P0；Stage 0 未退出） | Android marker/ACK Receipt/Fragment final sender gate 已有隔离动态证据；Python 三服务 P0-1～P0-5 Baseline/Candidate Harness 与 P4-15 shutdown 子项均有隔离 CI；Listener rebind 代际交接仍未复现 | Baseline 为精确生产源码快照 loopback/SQLite 验证；Candidate 为 ISOLATED_VERIFIED；不是物理 LAN/OEM/systemd 验收；生产运行时代码未同步 | P0 Harness SHA `07aadce80e2657de1951daeb0d9ff54adaff57b6` / Run `47982911095`；P4-15 shutdown SHA `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1` / Run `48027387023`；当前测试分支文档 HEAD `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`；专项计划 §0.40.34–0.40.35 | P4-19 关闭后唯一接续为补 Listener rebind 旧 Socket/排队 Dispatcher generation 与 ownership 的服务级复现，并核验 Armbian systemd StopTimeout、HTTP/SQLite 硬停止预算；在复现和边界报告完成前，不并行扩审计、不先做修复/设计。TS-NET-01 整体仍 OPEN；不得宣告 Stage 0 Exit |
 | TS-NET-02 | AUDITING / STATIC_REVIEW_REFRESHED | 当前生产 Blob 已复核：Secondary Listener 只发本路径 peer.hello；空目标首发 payload 仅发 primary；Primary bind/publish 失败时 Secondary 健康不能打开 Outbox send path；固定 target 已有 secondary RouteBinding 时可单播/有界 fallback | 只读 E2 审计；未授权生产实现 | TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；LanChatListenerPathPlan `a4c927f2a7a6c3e7d1269075a67e62e6c8396454`；LanAdaptiveRouteSelector `b87b4e3d60a53968ab2f5d71753f8f35a47abff7`；事件 GOV-2026-12-08-004 | 先定义多路径首发与 Primary-loss 语义，再做隔离 characterization/positive-control 矩阵；保持 WINDOW absolute deadline 与 late-recipient 禁止规则，不实施生产修复 |
 
 ## 5. 测试仓库开放PR快照
@@ -105,11 +105,11 @@
 
 ## 6. 当前执行顺序
 
-1. **P0 TS-NET-01：** 先修复 Primary ingress Lease stale 发布失败；隔离分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203`，基线 `74cce04635644a6e783254684bf1a93cfd835304`。优先级高于其他当前任务；完成定向回归和一次完整CI后再评估现场复测。生产代码未修改。
+1. **P4-19 关闭后，先完成 TS-NET-01 Python 真实 Listener 服务级 Harness 后续复现：** 重点是 Listener rebind 时旧 Socket 与已排队 Dispatcher 任务的 generation/ownership 交接，以及 Armbian systemd 实际 SIGTERM/StopTimeout、不可结束 HTTP handler/SQLite 调用的硬停止预算。复用固定生产 Baseline 与隔离 Candidate，先形成可重复服务级证据和边界报告；在此之前不并行扩大其他局部审计，不先跳到修复/设计，不修改生产 runtime/tests/protocol/schema/dependencies。P0-1～P0-5 和 P4-15 已有的 CI 证据不能替代这些未覆盖场景。
 2. TS-LC-01/02：隔离并发注册-destroy回归已通过Run `47008816846`（#74）；保留独立审查、真机/OEM验证阻塞，不同步生产。
 3. TS-LISTENER-01：Run `46883571471`第二次尝试8/8成功；记录首次失败为Robolectric Maven依赖下载连接重置，不修改业务代码；保留独立审查、真机/OEM验证阻塞。
 4. TS-DATA-02隔离候选CI与rename失败/回滚恢复注入完成；最终代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`，Run `47047132814` 8/8 Jobs通过。ZTE A2023BH Android 11已完成单设备局域网日志上传/清理现场验证，详细证据见测试仓库专题报告和事件 `GOV-2026-12-03-011`；其他设备、网络类型、真实中途断连、长期增长及A级独立审查仍待完成。生产代码未修改，不合并、不生产同步。
-5. 随后复核TS-NET-02的主/次Listener发现、消息准入与发送降级契约；不得把静态风险直接变成未经验证的修复。
+5. TS-NET-02 的多路径首发/Primary-loss 审计暂缓；仅在上述 Python Listener Harness 服务级复现和边界报告完成后，按 Stage 0 总控重新排序，不与 Harness 后续并行。
 6. 按专题分别记录独立审查阻塞；不得自行合并PR或生产同步。
 
 
@@ -461,3 +461,6 @@
 
 
 - PR 实时快照补充：生产 PR #1 在 2026-12-08 核验时 head SHA `28561e9d8ff46c7eb33aa94072bbfa9149aca551` 与当时生产权威分支 HEAD 精确一致；该记录为审计快照，后续 docs-only 提交会同步推进分支和 PR head。详见 DOC-034。
+
+
+- **P4-19 后的接续门禁（2026-12-08）：** 仅恢复 Python `chat.py` / `rescue2.py` / `server2.py` 真实 Listener 服务级 Harness 后续复现；不并行其他局部审计，不提前修复/设计，不修改生产运行时代码或测试。具体缺口与证据见 DOCUMENT_AUDIT_REGISTER.md DOC-038。
