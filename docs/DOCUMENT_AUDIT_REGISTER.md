@@ -591,3 +591,11 @@
 - 保留该文档作为 LAN P2P 专题时间线和原始证据入口；当前状态、阶段优先级、授权与唯一接续顺序仍以 GOVERNANCE_MASTER 为准，设计契约以 ARCHITECTURE_DECISIONS / RELIABLE_DELIVERY_DESIGN / ACCEPTANCE_MATRIX 为准，仿真缺陷以 SIMULATION_DEFECT_LEDGER / SIMULATOR_RISK_GRAPH 为准。
 - 修正文档内重复的章节编号：旧“下一阶段只读审查范围”降为历史附录；A5 三节编号调整为 21–23，避免与前文 17–19 重复。仅为标题锚点整理，不移动或删除证据正文。
 - 本轮未完成全量 URL 复提取、SHA/Run 逐项核验、正文重复段落审计；P4-19 仍 OPEN。未修改运行时代码、测试代码、协议、schema、依赖、workflow、TODO checkbox、分支或 PR。
+
+## DOC-068：P4-19 当前 65 份文档 URL 首轮重新提取（2026-12-08）
+
+- 基于生产权威分支当前 Git Tree（`truncated=false`）的 65 份 Markdown/TXT 文件，已按 8 组重新读取，65/65 成功。
+- 首轮候选提取共 537 次 URL 出现；各组内部去重数分别为 111、86、35、38、58、66、0，合计 394。**394 只是组内唯一数之和，不是跨组全局唯一 URL 数**，不能作为最终全集。
+- 当前提取规则已处理常见 Markdown 链接、尖括号 URL 和 ASCII URL 字符；仍需专门修正中文/全角标点粘连、括号与方法锚点、模板占位符、非 HTTP URL 以及可能被 Markdown 包裹语法截断的边界。该首轮数字只用于校准工作量，不作为 P4-19 完成证据。
+- 尚未完成跨组全局去重、Actions Run 与 DOC-033/DOC-051 等既有核验记录的差集、未覆盖 Run 逐项核验、普通外链逐项验证，以及命令/路径/权限副作用/日期状态终审。
+- P4-19 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。本轮只读读取文档，不修改代码、测试、协议、schema、依赖、workflow、TODO checkbox、分支或 PR。
