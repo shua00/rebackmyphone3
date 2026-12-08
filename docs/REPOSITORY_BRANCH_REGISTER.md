@@ -214,3 +214,10 @@
 - 10 份高引用文档中的 4 个 Android/AOSP 文档 URL 已访问核验；内网地址示例不作为外链。其他专题文档非 GitHub URL 仍待全量扫描。
 - 生产 PR #1 在 HEAD `28561e9d8ff46c7eb33aa94072bbfa9149aca551` 时 Open / 非 Draft，head SHA 与当时权威分支 HEAD 一致；生产 PR #2 Closed/Merged。PR #1 会随分支后续提交自动推进，本文记录的是本次核验快照。
 - 详见生产 DOCUMENT_AUDIT_REGISTER.md DOC-034；P4-19 仍 OPEN。
+
+
+## 7.8 P4-19 当前工作范围与 PR/HEAD 快照（2026-12-08）
+
+- 本次更新前生产权威分支 HEAD `88f3966061a87fe0cd74331cc32c1cfe6ad27066`，P4-17 基准 compare ahead 45 / behind 0、8 个变化文件（均 Markdown）；测试权威分支 HEAD `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`，ahead 12 / behind 0、12 个变化文件（均 Markdown/TXT）。
+- 生产 PR #1 Open / 非 Draft，head SHA 与更新前生产 HEAD 精确一致；本次文档提交会同步推进分支与 PR head。生产 Push Run=0、Check Runs=0，docs-only 未触发 CI。
+- 全局状态摘要已从 P4-17 旧口径更新为 P4-17/P4-18 完成、P4-19 进行中；详细边界见 DOCUMENT_AUDIT_REGISTER.md DOC-036。§7.1–§7.7 均是各自日期的快照，不应覆盖实时 GitHub 事实。

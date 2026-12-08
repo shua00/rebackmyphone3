@@ -325,3 +325,11 @@
 - 生产 `DOCUMENT_CATALOG_P4-18.md` 已补充 Guide.txt 的旧 IP/endpoint 执行前核验警示。以上历史文件保留，不擅自替换 endpoint 或改写历史记录。
 - 本轮完成两仓库文档范围内的非 GitHub URL 抽取；正文手工路径/命令与日期/状态一致性、敏感值/命令安全复核、最终接续入口验收仍待完成，P4-19 仍 OPEN。
 - 未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-036：P4-19 全局状态摘要与历史快照冲突修正（2026-12-08）
+
+- 复核发现 GOVERNANCE_MASTER.md §3.1 的“当前工作范围”仍沿用 P4-17 进行中时的旧摘要，错误保留了“测试 README 缺少 TEST_EVIDENCE_REGISTER/TS_DB_06 入口”“P4-18/P4-19 尚待执行”等已过期文字，与文件后部 P4-18/P4-19 记录冲突。
+- 已将该段改为当前口径：P4-17 内容/职责审计完成，P4-18 目录与有限免责声明完成，P4-19 最终验收仍进行中；测试 README 已含 TEST_EVIDENCE_REGISTER、TS_DB_06 与 Python shutdown 报告入口。剩余工作为正文手工路径/命令、敏感值/命令安全、日期/状态一致性和最终接续入口验收。
+- 更新前实时生产 HEAD `88f3966061a87fe0cd74331cc32c1cfe6ad27066`，对 P4-17 基准 ahead 45 / behind 0、8 个变化文件（均 Markdown）；测试 HEAD `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`，ahead 12 / behind 0、12 个变化文件（均 Markdown/TXT）。生产 PR #1 Open，head SHA 与更新前生产 HEAD 精确一致。生产 Push Run=0、Check Runs=0；文档变更未触发 CI。
+- 本次只修正生产治理/登记 Markdown；没有修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；Stage 0 Exit 后先完成 Framework Design Freeze。
