@@ -528,3 +528,18 @@
 - 本轮同时抽取并读取了若干其他历史 Run，确认其中有生产仓库历史 push/PR Run、测试仓库 workflow_dispatch/push Run，以及其他专题分支 Run；不同分支、事件、SHA 的历史结果不得替代当前权威 HEAD 验收。本条不宣称已完成跨 66 份文档的 URL 全局去重，也不将分组唯一数相加为全局数。
 - P4-19 剩余工作仍包括：形成可复算的全仓库 URL 全局去重表；确保所有唯一 Actions Run / PR / blob / upstream / API 文档链接均按仓库与目标分类完成逐项核验；完成剩余命令/路径/日期状态终审及最终接续入口验收。P4-19 继续 OPEN，Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 本轮只追加生产审计 Markdown；未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。docs-only 提交无匹配 CI 时不标记为 CI 通过。
+
+
+## DOC-061：P4-19 非 Run 外链与 PR 状态复核补充（2026-12-08）
+
+- 本轮重新从生产权威分支当前 66 份 Markdown/TXT 文档读取 URL 引用，采用将中文句读符号纳入 URL 终止边界的提取方式。确认文档正文中的 URL 与相邻中文说明有直接粘连的情况（例如内网基础 URL 后紧接中文分号说明、Actions URL 后紧接“；HEAD”），这属于抽取器边界问题，不应把相邻说明文本误判为 URL 路径的一部分。全仓库跨组唯一 URL 集合仍需统一归并并生成可复算明细，本条不宣称全局唯一链接总数已完成。
+- 重新核验 PR API：生产 PR #1 Open、未合并，head 为当前生产权威分支；生产 PR #2 Closed/Merged。测试 PR #1、#2、#4 Open；测试 PR #3、#5 Closed 且未合并。状态均为本轮实时 API 快照，不覆盖历史文档中不同日期的状态。
+- 生产文档引用的四个测试仓库文档目标均已成功读取：
+  - `test/ts-db-06-storage-pressure:docs/TS_DB_06_STORAGE_PRESSURE_VALIDATION.md`
+  - `test/ts-net-01-p0-ingress-lease-20261205:docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md`
+  - `test/ts-net-01-p0-ingress-lease-20261205:docs/TEST_EVIDENCE_REGISTER.md`
+  - `test/ts-data-02-log-upload-snapshot:docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md`
+- 六个上游参考仓库 API 均返回可访问且未归档：`thtbee/nectarlink`、`getknit/knit`、`zyqg/feiq-android`、`zyqg/LanChat`、`blurpy/kouchat`、`shirouzu/ipmsg`。这是仓库入口存在性/元数据核验，不代表对其当前代码、协议兼容性或引用内容完成技术审查。
+- Android 官方 API 页面 `TetheringManager.TetheringEventCallback`、`TetheringInterface`、`WifiManager#reportCreateInterfaceImpact` 均可打开，且 WifiManager 页面中可定位到该方法说明。Android Googlesource 固定 commit 的 `ConnectivityManager.java` 本轮也成功打开并读取到源码正文；因此 DOC-059 中该链接的 `TOOL_UNAVAILABLE / NOT VERIFIED` 是旧工具快照，本轮状态更新为 `VERIFIED_ACCESSIBLE`。可访问性不替代 API level、权限和设备 OEM 支持验证。
+- P4-19 仍未完成：跨 66 份文档的全局 URL 去重与明细表、剩余 Actions Run 的完整状态/Job 核验、全部专题命令/手工路径/副作用/日期状态终审、最终接续入口验收仍未关闭。P4-19 保持 OPEN，Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 本轮仅追加生产 Markdown 审计记录；未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。docs-only 提交无匹配 CI 时不标记为 CI 通过。

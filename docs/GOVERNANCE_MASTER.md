@@ -503,3 +503,10 @@
 - 当前生产权威分支 66 份 Markdown/TXT 均已分组读取并提取 URL；分组唯一 URL 数不能相加作为全仓库唯一数，组间全局去重仍未完成。
 - 已新增核验一批历史 Actions Run 与 Android API / IPMSG 文件 / PR / 测试文档链接。历史失败 Run 保留并按失败 job 分类；具体 ID、数量、未验证 Googlesource 链接及内网/示例 URL 边界见 DOC-059。
 - 本次审计前生产权威 HEAD 为 0bc1461570ef3ee9e3dd61dbb55cc772361a069d；本轮仅追加 Markdown。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+### P4-19 外链与 PR 状态复核补充（DOC-061，2026-12-08）
+
+- 生产 66 份 Markdown/TXT 的 URL 提取重新核对了中文句读符号边界；跨文档全局去重和可复算明细仍未完成，不报告未经计算的全局唯一数。
+- 当前 PR 快照：生产 #1 Open、#2 Merged；测试 #1/#2/#4 Open、#3/#5 Closed 且未合并。四个跨仓库测试文档目标、六个上游参考仓库入口和四个 Android API/AOSP 文档链接本轮均已验证可访问。Google source 固定 commit 链接从此前 DOC-059 的 TOOL_UNAVAILABLE 更正为 VERIFIED_ACCESSIBLE；可访问性不代表平台 API/设备兼容性验证。
+- 详见 DOCUMENT_AUDIT_REGISTER.md DOC-061。P4-19 仍 OPEN；剩余全局 URL 去重、Actions Run 完整核验、命令/路径/日期状态终审及接续入口验收未完成。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
