@@ -1,6 +1,6 @@
 # 双仓库分支关系与归档登记册
 
-> **实时复核提示（2026-12-08）：** 本文原 §1–§6 是较早的历史快照；最新分支 HEAD、比较关系、树计数、精确 SHA Push Run 与 PR 状态以 §7 为准。测试仓库当前分支数为 19，不再是旧表中的 20。
+> **实时复核提示（2026-12-08）：** 本文原 §1–§6 是较早的历史快照；最新分支 HEAD、比较关系、树计数、精确 SHA Push Run 与 PR 状态以 §7 为准。测试仓库当前仍为 20 个分支；旧表的分支数量正确，但 HEAD、compare 与部分 CI 快照需按 §7 更新。
 
 > **快照日期：** 2026-12-08（P4-15/P4-16 文档整理前的分支关系盘点快照）。以下 HEAD 与分支数是当时的起点数据；P4-15/P4-16 后生产和测试权威分支均有文档提交推进，未据此更新分支关系图。恢复时必须重新查询实时分支 HEAD、CI、PR 和分支保护；不得把表中旧 HEAD 当作当前 HEAD。
 >
@@ -130,7 +130,7 @@
 
 ## 7. P4-17 全分支实时复核（2026-12-08）
 
-> 本节为 P4-17 分支复核快照，取代 §1–§3 中旧 HEAD/分支数/compare 关系。Compare 基准为生产权威分支 SHA 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86、测试权威分支 SHA b249b99b2ebd41f4360117477e6614497500f333；随后生产仅有本批治理 Markdown 提交，未改动分支拓扑或代码。表内 HEAD/compare 是审计时快照，不是当前实时 HEAD；恢复时重新查询。所有 26 个分支的递归 Git Tree 均 truncated=false。表内文档计数为 Markdown + TXT；不是仓库总文件数。精确 SHA 的 Push Run 未找到时，不代表通过或失败。
+> 本节为 P4-17 分支复核快照，取代 §1–§3 中旧 HEAD/分支数/compare 关系。Compare 基准为生产权威分支 SHA 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86、测试权威分支 SHA b249b99b2ebd41f4360117477e6614497500f333；随后生产仅有本批治理 Markdown 提交，未改动分支拓扑或代码。表内 HEAD/compare 是审计时快照，不是当前实时 HEAD；恢复时重新查询。全部 27 个分支的递归 Git Tree 均 truncated=false。表内文档计数为 Markdown + TXT；不是仓库总文件数。精确 SHA 的 Push Run 未找到时，不代表通过或失败。
 
 ### 7.1 生产仓库（7 个分支）
 
@@ -144,7 +144,7 @@
 | fix/p0-ts-net-01-primary-ingress-lease-20261203 | 6fec8eb5b8198e57c8f9e1939436fe4f9cd16648 | 146 / 354；17 文件 | 56 + 5 | Run 47493794802 failure | 重点隔离候选；保持只读，不合并、不同步 |
 | main | a0ae1325039e2907eccf7259dfbfc97d493a8e1b | 3 / 3190；compare API 返回 1 个 ahead-side 文件 | 1 + 3 | Run 47116748517 success | 旧默认分支；树共 38 文件；PR #1 base |
 
-### 7.2 测试仓库（19 个分支）
+### 7.2 测试仓库（20 个分支）
 
 | 分支 | 当前 HEAD | Compare（ahead / behind；差异文件） | Markdown + TXT | 精确 HEAD Push Run | 当前分类 |
 |---|---|---|---:|---|---|
@@ -183,7 +183,7 @@
 
 ### 7.4 复核结论与边界
 
-- 当前分支数为生产 7、测试 19；所有 branch API 返回的 protected 字段均为 false。该字段不能替代 Rulesets/Branch Protection 完整核验；传统 Branch Protection 读取权限仍需单独确认。
+- 当前分支数为生产 7、测试 20；所有 branch API 返回的 protected 字段均为 false。该字段不能替代 Rulesets/Branch Protection 完整核验；传统 Branch Protection 读取权限仍需单独确认。
 - 精确 SHA Push workflow 结果只表示该 SHA 是否存在 push 事件 Run。当前生产/测试权威 HEAD 均无精确匹配 Push Run；文档路径过滤下这是预期结果，不应标为 CI success。
 - 表中旧 SHA 的成功/失败 Run 只属于该 SHA；对当前分支 HEAD 没有 Run 的，必须写“无精确 HEAD Push Run”，不得把旧 Run 移植为当前 HEAD 结果。
 - 分支比较显示的祖先关系、ahead/behind 与文件数用于风险分类，不自动授权删除、重置、合并或同步。保留所有分支，清理需另行授权。
