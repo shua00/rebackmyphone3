@@ -2978,3 +2978,14 @@ ACK worker 的规则：
 - 同路径 Socket 替换及跨 Generation 替换的旧 Context 零发送、新 Context 可发送测试：SHA 61caa3cbee3a18ad3cdfced67e8f5ee9440a9e85，Run [47948420955](https://github.com/shua00/rebackmyphone3test/actions/runs/47948420955) 8/8 Jobs success。
 - 本批没有生产运行时代码、协议、schema、依赖或 workflow 修改。上述均为隔离动态证据，不代替物理 LAN/OEM 网络矩阵。
 - Fragment continuation 旧 Socket send-after-revoke 子项标记 ISOLATED_VERIFIED；TS-NET-01 仍 OPEN，Stage 0 仍 IN_PROGRESS / DRAFT / NOT EXIT。不得进入 Framework Design Freeze；顺序保持 Stage 0 Exit → Framework Design Freeze → Implementation。
+
+
+## 0.40.33 ACK Receipt 的消息级持久化与旧 Listener 发送权限分离（2026-12-08）
+
+仅同步隔离测试证据；生产运行时代码保持只读。
+
+- AckIngressReceipt.matches() 绑定 messageId、peerId、ackType、fragmentIndex、Socket、Path Fingerprint、Listener Generation、Resource Lease ID、endpoint 与 RouteBinding。Receipt 只授权已接受 ACK 的消息级持久化，不授权旧 Listener route 或 UDP send。
+- 既有 TrackingServicePeerChallengeHandlerTest.authenticatedAcksQueuedBeforeSamePathRebindPersistWithoutOldSocketAuthority 通过真实生产 packet handler 收到 HMAC Fragment ACK 与 chat.ack；两类 ACK 入队后撤销旧 Owner/Lease、注册同 Path Generation 的替代 Listener，再释放 ACK executor。Fragment bitmap 和 final target ACK 均持久化，replacement Context current，旧 CountingDatagramSocket.sendCalls=0；新 Context 正向控制成功。
+- TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck 另行证明 Destroy drain 可完成已接受 Fragment 持久化，但 Service Epoch/ingress Lease 撤销后 final chat.ack 被抑制。
+- 上述测试包含在隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2 的 Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174)；8/8 Jobs success，Android unit tests、Debug/Release APK 通过。
+- 结论：ACK Receipt 允许已接受 ACK 的消息级持久化，不恢复旧 Listener 发送权；与 §0.40.32 的 Fragment continuation final sender gate 零发送证据共同关闭本轮 ACK receipt / Fragment ingress 发送权限分离子项。生产 runtime 未修改；TS-NET-01 仍 OPEN，Stage 0 仍 IN_PROGRESS / DRAFT / NOT EXIT。
