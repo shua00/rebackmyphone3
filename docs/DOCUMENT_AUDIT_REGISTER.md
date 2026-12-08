@@ -441,3 +441,11 @@
 - 对专题文档引用的 6 个上游 GitHub 仓库入口执行 GitHub Repository API 读取：`shirouzu/ipmsg`、`zyqg/feiq-android`、`thtbee/nectarlink`、`getknit/knit`、`zyqg/LanChat`、`blurpy/kouchat`，6/6 均可读取，仓库名称与 URL 对应，无 404/权限错误。
 - 这是仓库根入口可达性核验，不等于仓库内容/协议正确性审计，也不代表文档引用的具体 branch/tag/commit/blob 内容已逐项复核。引用源码行/协议字段仍需在相关技术专题审计中验证。
 - 本轮未修改测试仓库或任何 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox；仅追加生产审计记录。P4-19 仍 OPEN。
+
+
+## DOC-050：P4-19 测试分支差异文档引用的生产历史 Run 抽样复核（2026-12-08）
+
+- 最新双仓库 Tree 比对发现同名文档 Blob 不同的路径为 15 份（此前历史快照中的 20 份已随分支更新变化，不能继续沿用旧数量）。对测试分支这 15 份差异文档抽取外链得到 95 个唯一 URL，主要为生产仓库 Actions Run 历史链接；该 95 项尚未全量核验。
+- 本轮对其中 20 个代表性 Actions Run 逐条读取 API：`45980782340`、`45981692678`、`45984239869`、`45984421449`、`45984525071`、`45986410871`、`45986436210`、`45986488456`、`45988859572`、`45989057403`、`45989092125`、`46030626544`、`46030618890`、`46031571050`、`46034311338`、`44984288925`、`44983112090`、`44986264043`、`44985996764`、`44985771503`。20/20 均为 `completed / success`；其中 4 个为 `pull_request` 事件，其余为 `push` 事件。
+- 上述结果仅表示这些历史工作流 Run 可读取且结论成功，不代表其所关联的当前生产 HEAD 或当前代码状态。其他 75 个 URL（以及其余专题文档提取到的 URL）仍待去重和核验。
+- 本轮未修改测试仓库或 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox；仅追加生产审计记录。P4-19 仍 OPEN，Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
