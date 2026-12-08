@@ -654,3 +654,34 @@
 - 既有 destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck 证明 Destroy drain 的持久化完成与 final chat.ack suppression。
 - 以上测试在隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2 的 Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success 中执行；生产运行时代码未修改。
 - ACK Receipt 持久化与旧 Listener 发送权限分离子项 ISOLATED_VERIFIED；真实 OEM/物理 LAN 多网络矩阵仍开放，TS-NET-01 / Stage 0 未 Exit。
+
+
+### TS-NET-02 当前生产 SHA 多路径首发/Primary 降级复核（2026-12-08）
+
+**当前源码身份：** 本轮重新读取生产分支文件；TrackingService.java Blob 8be30a62c67033284ff141fd04ce508866f11101，LanChatListenerPathPlan.java Blob a4c927f2a7a6c3e7d1269075a67e62e6c8396454，LanAdaptiveRouteSelector.java Blob b87b4e3d60a53968ab2f5d71753f8f35a47abff7，LanChatStore.java Blob 976899b9ad71e3a817455814eb155b6748e64308。与 2026-12-02 静态审计记录的关键运行时代码 Blob 一致；当前生产分支前移主要是治理文档提交，未发现本批涉及的运行时代码更新。
+
+**当前调用链确认（E2 静态证据）：**
+
+1. Path Plan：LanChatListenerPathPlan.from() 优先选择 ConnectivityManager 指定的 Wi-Fi Network 为 primary，其余 validated paths 进入 secondary。API 23+ 才会启动 secondary Listener；API 21–22 明确保持单路径。
+2. Secondary Listener：reconcileLanChatSecondaryListeners() 为 secondary path 创建独立 Listener/Socket/Lease；sendSecondaryPathPeerHello() 仅在对应 secondary path 的 broadcastAddress 上发送 peer.hello。它没有发送 Outbox chat.message 或首轮 Fragment 的职责。
+3. 空目标消息首发：transmitLocalUdpMessage() 先要求 rescueSocketRef 存在且未关闭，再要求 hasUsableWifiLanPath()；存在 Path Plan 时该函数只返回 isCurrentBoundPrimaryPath(plan.primary())。因此 secondary Listener 健康但 primary Listener 未成功绑定/发布时，发送入口仍 fail-closed，消息保留且不消耗发送预算。
+4. 空目标首次 payload：transmitLocalUdpMessageInternal() 对 pendingTargetIds 为空的消息，只使用预先解析的 preparedBroadcastAddress；该地址由 getWifiBroadcastAddress() 从当前 primary Path Snapshot 取得。首个 chat.message 或前 8 个 Fragment 只发往该 primary 广播地址，不遍历 secondary paths。
+5. Peer 与消息收件人分离：secondary peer.hello / peer.ack 可以建立路径级已验证 RouteBinding；但 peer.ack 本身不把 Peer 加入已创建消息的 Outbox recipient snapshot。只有 discovery WINDOW 内收到该 message 的 chat.ack 或首轮 0..7 Fragment ACK 才能创建 message-scoped temporary target。若 Secondary-only Peer 只收到 secondary peer.hello、未收到该消息首发 payload，就没有该消息 ACK，不能加入此消息 target。
+6. 固定收件人发送：有固定 target 时，LanAdaptiveRouteSelector.selectPrimaryBinding() 在多 Listener 场景可选取当前有效的 secondary RouteBinding；peerSocket/DispatchContext 可随 RouteBinding 指向 secondary Listener。主路径发送异常后，tryLanChatFallbackDispatch() 最多尝试两个已验证备用 RouteBinding。该 fallback 只在已有 primary send 入口、primary target dispatch 失败且存在 primaryBinding 时调用；不能解决 primary Listener 从未 bind/publish 的情形。
+7. 因此当前是两个不同边界：固定收件人且已有 secondary RouteBinding 时，可以走 secondary 单播；空目标首发和 primary Listener 未发布时，secondary 尚不能独立承担 Outbox egress。
+
+**现有测试覆盖：**
+
+- LanChatListenerPathPlanTest.wifiStaRemainsPrimaryAndHotspotCandidateBecomesSecondary：覆盖 STA/AP path plan 排序。
+- LanAdaptiveRouteSelectorTest.multiPathPrefersRequestedFreshPathAndBuildsFallbackOnlyOnDemand：覆盖多 Listener route 选择与有界 fallback selector。
+- TrackingServiceLifecycleTest.ordinaryChatAckUsesProductionSecondaryListenerAndRespectsDiscoveryWindow：覆盖真实 secondary Listener 接收普通 chat.ack、窗口开放时建立 message-scoped target、关闭窗口后拒绝 late ACK；不证明空目标首发 payload 被发送到 secondary。
+- TrackingServicePeerChallengeHandlerTest.samePathSocketReplacementCanReuseDurableRouteAndReserveOutboxAttempt 与 realOutboxSenderSendsAfterAttemptReservationAndRejectsNewPathGeneration：覆盖固定目标的 RouteBinding/attempt/send gate，不覆盖 primary bind failure 时的 secondary promotion。
+- 当前未发现覆盖以下端到端场景的测试：① Secondary-only Peer 在既有 WINDOW 内只经 secondary 接收首发 chat.message/Fragment；② primary bind 被故障注入而 secondary Listener 仍健康时 Outbox 可否经 secondary 首发/重试；③ 固定目标 secondary 单播的真实 Socket 正向对照与 primary failover 的完整组合。
+
+**风险结论与边界：**
+
+- R1：空目标 first-discovery 仅广播 primary；secondary-only peer 即使完成 peer.ack route verification，也可能收不到该 message payload，因而无法产生该 message ACK 并加入既有 WINDOW。
+- R2：primary bind/publish 失败时，secondary Listener 健康不能使 Outbox send path 自动降级；transmitLocalUdpMessage() 的 rescueSocketRef + hasUsableWifiLanPath(primary) 双门禁会提前返回。
+- R3：固定目标 secondary 单播/fallback 与空目标首发/primary promotion 是不同路径，不应把 selector 单元测试当作整体 failover 已验证。
+- 本结论是当前生产源码的 E2 静态调用链复核，不是三节点模拟器/真实设备复现。生产运行时代码、协议、SQLite schema、依赖与配置未修改。
+- 下一步应先明确多路径首发与 primary-loss 的语义边界，再在隔离分支建立最小 characterization/positive-control 矩阵；不在 Stage 0 审计中直接实现生产修复，也不改变已固定的 WINDOW deadline / late-recipient 规则。
