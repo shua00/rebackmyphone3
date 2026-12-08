@@ -2405,3 +2405,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 测试直接进入生产 authenticated ACK processor，外层 HMAC decode 仍由既有 ingress 测试覆盖；不夸大为单一测试完整覆盖 packet decode 到发送的全链路。
 - 同路径 Socket 替换和跨 Generation 替换测试 SHA 61caa3cbee3a18ad3cdfced67e8f5ee9440a9e85、Run [47948420955](https://github.com/shua00/rebackmyphone3test/actions/runs/47948420955) 8/8 Jobs success：旧 Context 零发送，新 Lease/Generation 正常发送。
 - 当前状态：上述三个隔离动态子项已验证；生产运行时代码未修改，物理 LAN/OEM/STA/AP/VPN 矩阵仍待验证。Stage 0 仍 IN_PROGRESS / DRAFT / NOT EXIT；六条审计线必须分别满足 Exit 条件。Stage 0 Exit 后先 Framework Design Freeze，再进入 Implementation。
+
+
+## 2026-12-08：TS-NET-02 当前生产多路径首发 / Primary 降级复核
+
+- 当前生产源码 Blob：TrackingService 8be30a62c67033284ff141fd04ce508866f11101；LanChatListenerPathPlan a4c927f2a7a6c3e7d1269075a67e62e6c8396454；LanAdaptiveRouteSelector b87b4e3d60a53968ab2f5d71753f8f35a47abff7；LanChatStore 976899b9ad71e3a817455814eb155b6748e64308。与 2026-12-02 记录的关键运行时代码 Blob 一致。
+- E2 静态结论：Secondary Listener 只广播本路径 peer.hello；空目标消息的 chat.message/首 8 个 Fragment 只发到 primary broadcastAddress。peer.ack 的 RouteBinding 不会把 Peer 加入既有消息 Outbox target，只有 WINDOW 内该消息自身的 chat.ack/首轮 Fragment ACK 才能创建 message-scoped target。
+- Primary Listener 未 bind/publish 时，transmitLocalUdpMessage() 因 rescueSocketRef 与 hasUsableWifiLanPath(primary) 门禁提前返回，即使 Secondary Listener 仍健康也不能独立承担 Outbox egress。
+- 固定 recipient 且已有 secondary RouteBinding 时，selector 可选取 secondary Listener；主路径发送异常后最多两个已验证 fallback。此路径不等于空目标首发或 primary bind failure 自动降级。
+- 现有测试覆盖 PathPlan 排序、RouteSelector fallback、Secondary 普通 chat.ack ingress；尚无 Secondary-only Peer 首发 payload、Primary bind failure + Secondary healthy 的 Outbox egress 集成测试。
+- 本轮只读审计，没有修改运行时代码、协议、SQLite schema、依赖或配置。下一步先明确多路径首发 / Primary-loss 语义，再设计隔离 characterization 与 positive-control 矩阵；不得改变 WINDOW deadline / late-recipient 准入规则。
