@@ -314,3 +314,14 @@
 - 生产 PR #1 在生产权威分支 HEAD `28561e9d8ff46c7eb33aa94072bbfa9149aca551` 时为 Open / 非 Draft，PR head SHA 精确等于该 HEAD；生产 PR #2 Closed/Merged。此前 DOC-033 中 `aa1d2e...` 是上一轮实时快照，随后治理文档提交推进分支后，PR head 自动跟随更新。
 - 本轮非 GitHub URL 核验仅覆盖 DOC-033 所列 10 份高引用文档，不代表 115 份 Markdown/TXT 文档中的所有非 GitHub 外链均已扫描。仍需扩大到全量文档，并完成手工路径/命令、日期/状态一致性和最终接续入口验收；P4-19 保持 OPEN。
 - 本轮仅记录审计结果；不修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-035：P4-19 全文档非 GitHub URL 抽取与历史命令风险标记（2026-12-08）
+
+- 已扫描生产权威分支 61 份 Markdown、测试权威分支 54 份 Markdown（测试与生产同 Blob 的文件复用相同内容结果；20 份差异文档和 3 份测试独有文档均检查测试版本），以及两仓库各 3 份根目录 TXT 历史文档。
+- 非 GitHub 文档参考链接共发现 4 个，均可访问：Android Developers `TetheringManager.TetheringEventCallback`、`TetheringInterface`、`WifiManager` API reference，以及 AOSP 指定 commit 的 `ConnectivityManager.java`。WifiManager 方法锚点 `reportCreateInterfaceImpact` 可在页面中定位。
+- 根目录 ADB_Debug_Cheatsheet.txt / CHANGELOG.txt / Guide.txt 中另有历史命令或示例 URL：`192.168.1.123`、`127.0.0.1`、`example.com`、Android XML namespace、占位电脑 IP 均为示例/本机/局域网/命名空间，不是文档外链。
+- `http://dingwei.bai001.de5.net/api/report` 出现在历史 ADB curl 命令和旧 CHANGELOG 的 defaultServerUrl 记录中。网页访问工具无法读取该 endpoint；这不足以证明域名已失效。将其归类为 **LEGACY_ENDPOINT / NOT_VERIFIED**：不执行、不作为当前部署配置，不宣称可用或已废弃；如需复用，必须由部署侧确认当前 DNS、TLS/HTTP、服务路由和认证配置。
+- 生产 `DOCUMENT_CATALOG_P4-18.md` 已补充 Guide.txt 的旧 IP/endpoint 执行前核验警示。以上历史文件保留，不擅自替换 endpoint 或改写历史记录。
+- 本轮完成两仓库文档范围内的非 GitHub URL 抽取；正文手工路径/命令与日期/状态一致性、敏感值/命令安全复核、最终接续入口验收仍待完成，P4-19 仍 OPEN。
+- 未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
