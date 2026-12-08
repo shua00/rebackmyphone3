@@ -520,3 +520,11 @@
 - 211 个 Actions Run URL 全部在生产/测试仓库的 Actions Runs API 中找到。LAN P2P 进度文档中的 199 个唯一 11 位数字标识，正确分类为 181 个 Run ID（生产 175、测试 6）和 18 个 Artifact ID；181 个 Run ID 均存在。存在性不代表成功或与当前 HEAD 对应。
 - 非 Actions URL 的逐项可访问性、锚点、内网/示例/模板地址用途、命令参数/权限副作用、日期/状态一致性和最终接续入口仍待终审；P4-19 保持 OPEN。
 - Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；通过后先完成 Framework Design Freeze。测试仓库隔离分支清理继续后置。
+
+
+### P4-19 非 Actions URL 分类与 PR 状态复核（DOC-070，2026-12-08）
+
+- 33 个非 Actions URL 分类为 8 个环境/示例/模板/namespace 地址、4 个测试专题文档目标、8 个上游 GitHub URL（6 个上游仓库）、4 个 Android/AOSP 官方参考、2 个仓库根链接及 7 个 PR 链接。4 个测试文档目标、8 个上游 GitHub URL、2 个仓库根链接本轮重新访问成功；4 个 Android/AOSP 链接沿用 DOC-061 已核验结果。
+- 内网/loopback、example.com、模板占位符和 XML namespace 不按公网网页判断失效；部署 API `dingwei.bai001.de5.net/api/report` 未主动请求，需按部署环境核验。
+- 当前 PR：生产 #1 Open 且 head 对齐当前生产 HEAD，#2 Merged；测试 #1/#2/#4 Open，#3/#5 Closed 未合并。隔离 PR 关闭/未合并不构成生产验收。
+- P4-19 仍 OPEN；命令参数/权限副作用、仓库内路径与锚点、日期/状态一致性和最终接续入口尚待终审。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。

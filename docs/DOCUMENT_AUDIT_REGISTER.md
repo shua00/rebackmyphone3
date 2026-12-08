@@ -611,3 +611,13 @@
 - 当前 33 个非 Actions URL 已分类，但本条不宣称它们全部完成逐项可访问性、锚点语义或部署有效性核验。内网地址、示例地址、模板占位符、上游项目、Android/AOSP 文档和仓库/PR 链接仍需按类别完成剩余外链终审。
 - P4-19 仍 OPEN；尚需完成普通外链逐项核验、URL 锚点/路径目标检查、命令参数与权限副作用终审、日期/状态一致性及最终接续入口验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 本批只更新审计记录；未修改运行时代码、测试代码、协议、schema、依赖、workflow、TODO checkbox、分支或 PR。docs-only 提交无匹配 CI 时不称为 CI 通过。
+
+
+## DOC-070：P4-19 非 Actions URL 分类、链接目标与 PR 状态复核（2026-12-08）
+
+- 244 个当前候选全局唯一 URL 中，211 个 Actions Run URL 已由 DOC-069 完成存在性核验；剩余 33 个按类别整理为：8 个环境/示例/模板/namespace 地址，4 个测试仓库专题文档目标，8 个上游 GitHub URL（对应 6 个上游仓库），4 个 Android/AOSP 官方参考链接，2 个仓库根链接及 7 个 PR 链接。
+- 本轮重新读取并验证 4 个测试仓库文档链接、8 个上游 GitHub URL 和 2 个仓库根链接，均可访问。4 个 Android/AOSP 链接沿用 DOC-061 已完成的可访问性核验；可访问不代表 API/设备兼容性已验证。
+- 8 个环境/示例/模板/namespace 地址不按公网网页链接判定失效：包含 RFC1918/loopback 地址、模板占位符、example.com 示例及 Android XML namespace；其中 `dingwei.bai001.de5.net/api/report` 是部署端点，未主动请求，需按部署环境单独验证。
+- 当前 PR API 快照：生产 #1 Open（head 与本次生产 HEAD 一致）、生产 #2 Merged；测试 #1/#2/#4 Open，测试 #3/#5 Closed 且未合并。PR 状态只记录 API 当前值，不代表 PR 中隔离代码已获生产验收。
+- P4-19 仍 OPEN：还需完成命令参数/权限副作用、仓库内路径与锚点语义、日期/状态一致性、剩余部署端点验证及最终接续入口验收。Stage 0 不变。
+- 本批只更新 Markdown 审计记录；未修改运行时代码、测试代码、协议、schema、依赖、workflow、TODO checkbox、分支或 PR。docs-only 提交无匹配 CI 时不称为 CI 通过。
