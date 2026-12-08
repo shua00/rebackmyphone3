@@ -464,3 +464,9 @@
 
 
 - **P4-19 后的接续门禁（2026-12-08）：** 仅恢复 Python `chat.py` / `rescue2.py` / `server2.py` 真实 Listener 服务级 Harness 后续复现；不并行其他局部审计，不提前修复/设计，不修改生产运行时代码或测试。具体缺口与证据见 DOCUMENT_AUDIT_REGISTER.md DOC-038。
+
+### P4-19 URL 核验补充（2026-12-08，DOC-051）
+
+- 测试权威分支 15 份同名差异文档的 95 个唯一 GitHub URL 已完成分类核验：91 个 Actions Run（89 success / 2 failure，均 completed），1 个生产 PR #1（Open，head 与当前生产 HEAD 一致），3 个生产 blob 文件链接（均可读取）。DOC-050 的“其余 75 个 URL”按类型拆分校正为“其余 71 个 Actions Run”；95 个唯一 URL 中另有 4 个非 Run URL。
+- 两个历史失败 Run 46545875291、46515256125 的失败均位于 Python communication services validation job；其余对应矩阵 job 成功、Android Build skipped。不得把历史 Run 统计等同于当前生产 HEAD CI。
+- 这关闭的是该 15 份差异文档的 GitHub URL 目标核验，不代表全部专题正文命令、手工路径、日期/状态语义已终审。P4-19 仍 OPEN；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。

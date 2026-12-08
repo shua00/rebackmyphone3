@@ -447,5 +447,13 @@
 
 - 最新双仓库 Tree 比对发现同名文档 Blob 不同的路径为 15 份（此前历史快照中的 20 份已随分支更新变化，不能继续沿用旧数量）。对测试分支这 15 份差异文档抽取外链得到 95 个唯一 URL，主要为生产仓库 Actions Run 历史链接；该 95 项尚未全量核验。
 - 本轮对其中 20 个代表性 Actions Run 逐条读取 API：`45980782340`、`45981692678`、`45984239869`、`45984421449`、`45984525071`、`45986410871`、`45986436210`、`45986488456`、`45988859572`、`45989057403`、`45989092125`、`46030626544`、`46030618890`、`46031571050`、`46034311338`、`44984288925`、`44983112090`、`44986264043`、`44985996764`、`44985771503`。20/20 均为 `completed / success`；其中 4 个为 `pull_request` 事件，其余为 `push` 事件。
-- 上述结果仅表示这些历史工作流 Run 可读取且结论成功，不代表其所关联的当前生产 HEAD 或当前代码状态。其他 75 个 URL（以及其余专题文档提取到的 URL）仍待去重和核验。
+- 上述结果仅表示这些历史工作流 Run 可读取且结论成功，不代表其所关联的当前生产 HEAD 或当前代码状态。该 15 份差异文档中共有 91 个唯一 Actions Run ID；20 个样本之外剩余 71 个 Run ID，已在 DOC-051 中完成逐条状态读取。另有 1 个 PR URL 与 3 个跨仓库 blob URL，分类核验见 DOC-051。
 - 本轮未修改测试仓库或 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox；仅追加生产审计记录。P4-19 仍 OPEN，Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+## DOC-051：P4-19 测试分支差异文档 GitHub URL 全量去重与核验（2026-12-08）
+
+- 在测试权威分支 test/ts-net-01-p0-ingress-lease-20261205 的 15 份同名不同 Blob 文档中重新提取 URL：共 116 次出现、95 个唯一 URL。分类为 91 个 Actions Run、1 个生产 PR、3 个生产跨仓库 blob 文件链接；URL 出现次数与唯一 URL 数量分开统计。
+- 91 个 Actions Run 均逐条读取所属仓库的 GitHub Run API：91/91 为 completed，0 个 in_progress，0 个无法读取；总体 89 个 success、2 个 failure。DOC-050 已核验的 20 个样本均成功；其余 71 个 Run ID 已完成核验。历史失败 Run 为 46545875291、46515256125，均为生产仓库 Build APK 工作流，失败 job 均为 validate-python / Validate Python communication services；其他相关模拟器/Rescue2 验证 job 成功，Android build job skipped。失败记录保留，不以其他历史成功 Run 覆盖。
+- 其余 4 个唯一 URL 分类核验：生产 PR #1 可读取，当前状态 Open、未合并，head SHA 与生产权威分支当前 HEAD 一致；3 个 blob URL 分别指向生产分支的 docs/REPOSITORY_BRANCH_REGISTER.md、docs/DOCUMENT_CATALOG_P4-18.md、docs/DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md，均可读取。
+- 该结果只关闭上述 15 份差异文档中的 GitHub URL 去重与链接目标可达性核验；不代表链接所指历史代码、协议或测试语义已重新审计，也不代表历史 Run 成功等于当前 HEAD CI 通过。DOC-049 的 6 个上游仓库根入口可达性结论仍是独立范围，不扩大为具体源码版本审计。
+- 本轮未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox；仅追加生产审计 Markdown。P4-19 仍 OPEN，待命令/路径/日期状态一致性终审及最终接续入口验收。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
