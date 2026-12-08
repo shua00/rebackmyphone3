@@ -44,8 +44,7 @@
 | [GENERAL_RUNTIME_LOG_REVIEW_TODO.md](GENERAL_RUNTIME_LOG_REVIEW_TODO.md) | 非 P2P 运行日志观察、分析和后续 TODO；登记问题不代表已经实施或验证修复，日志对应旧构建时不得直接推断当前版本。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
 | [2026-12.md](GOVERNANCE_EVENTS/2026-12.md) | 按日期记录治理决策、授权、证据和范围边界；属于事件历史，不替代 GOVERNANCE_MASTER 当前状态 | 仅生产仓库；治理/生产权威或生产专题记录，不复制到测试仓库作为状态权威。 |
 | [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) | 全项目唯一权威当前状态、专题总表、当前任务、授权/验证/交付状态和恢复步骤 | 仅生产仓库；治理/生产权威或生产专题记录，不复制到测试仓库作为状态权威。 |
-| [IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md](IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md) | Android IPMsg APK 静态逆向分析及对 V2 的借鉴结论；应区分静态分析事实与尚未完成的动态验证。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
-| [IPMSG_ANDROID_REFERENCE_ANALYSIS_ZH.md](IPMSG_ANDROID_REFERENCE_ANALYSIS_ZH.md) | IPMsg/Android 局域网通信机制参考研究及 V2 适配结论，说明借鉴范围和不照搬的边界。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
+| [IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md](IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md) | IPMsg 双 APK 静态逆向、样本证据等级、公开协议/Android 实现交叉参考、V2 适配结论及历史状态边界；不替代动态抓包或当前实现验收。 | 生产版已合并原参考研究文档；测试仓库对应副本在本批同步收敛。 |
 | [IPMSG_CLONE_1.1.11_REFERENCE_ANALYSIS.md](IPMSG_CLONE_1.1.11_REFERENCE_ANALYSIS.md) | IPMessenger Clone 1.1.11 APK 静态参考分析；不是运行时抓包或真机行为验证报告。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
 | [LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md](LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md) | 2026-11-27 多 Listener 运行时历史审计快照；后续状态以 LAN P2P 最新专题记录和生产治理总控为准，不将当时“尚未接入”描述外推为当前状态。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
 | [LAN_P2P_ACCEPTANCE_MATRIX.md](LAN_P2P_ACCEPTANCE_MATRIX.md) | 项目完整验收矩阵，定义必须保留的验收项目和证据门槛。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |

@@ -561,3 +561,11 @@
 - 索引正文由 13,447 字符缩短至 8,440 字符（减少 5,007 字符，约 37.2%）。70 个本地链接经正确处理 `../` 根目录相对路径后全部解析到当前生产 Git Tree 中的文件；Git Tree `truncated=false`。
 - 历史目录与文件树快照仍保留为历史证据，不再列入日常阅读路径。本批未删除文件，未修改测试仓库、代码、测试、协议、schema、依赖、workflow、分支、PR 或 TODO checkbox。
 - 下一批收缩对象优先核对专题文档重复与历史进度内容，特别是 IPMsg 参考研究与 TrackingService 文档群；先迁移独有证据并扫描入链，再决定是否删除旧入口。文档收缩不改变 Stage 0 / P4-19 验收状态。
+
+## DOC-064：IPMsg 研究文档三份收敛为两份（2026-12-08）
+
+- 将 `IPMSG_ANDROID_REFERENCE_ANALYSIS_ZH.md` 中独有且仍有参考价值的内容迁入 `IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md`：Clone APK SHA-256/MD5 与签名证据边界、公开协议/官方实现来源、BR_ENTRY/ANSENTRY 与 RECVMSG/READMSG 语义、Feiq Android 职责划分，以及旧版 V2 实施数字和审计清单的历史状态限定。
+- 保留 `IPMSG_CLONE_1.1.11_REFERENCE_ANALYSIS.md` 作为 DEX 深度证据；保留 `IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md` 作为综合研究入口。生产目录由 3 份收敛为 2 份；合并后综合文档 6650 字符，原两份合计 10816 字符，减少约 38.5%（按字符数）。
+- 已扫描生产权威分支全部 66 份 Markdown/TXT 文档，66/66 读取成功；旧文件路径命中 README、P4-18 目录、历史文件清单、审计登记册及治理事件。已更新当前 README、P4-18 目录和可靠投递设计的入口；历史审计/治理事件与文件树清单保留为当时快照，不改写历史。
+- 本批仅修改 Markdown 并删除已迁移的重复研究文件；不修改运行时代码、测试、协议、schema、依赖、workflow、TODO checkbox、分支策略或 PR 状态。docs-only 提交无匹配 CI 时不标记为 CI 通过。
+- 测试仓库对应文档同步收敛，确保两个权威工作分支不保留内容重复的旧入口；Stage 0、P4-19 状态不因本次文档收缩改变。
