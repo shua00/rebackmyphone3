@@ -376,3 +376,10 @@
 - 分组 12 当前 1/8。Python 三目标固定收件人账本测试、三节点确定性仿真、Android-Python golden vectors/socketpair 分别提供账本、模型和协议字节层证据；均不能替代三台真实 Android 或 Android APK↔Python 服务的真实 LAN 双向联测。
 - LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md 仍为待执行；仿真文档明确不模拟 Android 网络栈、OEM STA/AP 和真实路由器行为。
 - 本轮只进行证据审计和文档记录，不修改生产运行时代码、测试代码、协议、schema、依赖、workflow 或 TODO checkbox。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## P4-12 补充：P0-B/P0-C Python 与 Rescue2/Server2 实现边界
+
+- Python IPv4 interface enumeration、peer-wide endpoint/active lease 与 nonce challenge 已存在，但尚未形成 Android path-scoped RouteBinding/Path Generation 的跨平台等价契约；network_scope 当前写入也未提供独立 Path Identity/Generation。
+- Rescue2/Server2 的 v2 LAN chat discovery/ACK、Server2 HTTP pending command queue/TTL/feedback 是既有局部能力。它们不证明普通管理命令的同 commandId UDP/HTTP/session 回退、统一状态账本、热点 NAT 主动出站会话或双向文件互传闭环。
+- Rescue2 旧管理命令 UDP send 与 v2 chat 的 socket/协议/账本不同；Server2 chat_msg fallback 的共享 message_id 也不能外推为一般 command routing。
+- 当前判断：P0-B 设计原则已有、跨平台实现语义未对齐；P0-C 局部能力已有、统一业务路由与真机闭环未验证。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
