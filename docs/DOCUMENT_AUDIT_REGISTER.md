@@ -400,3 +400,11 @@
 - 已在专题进度文档追加更晚的接续顺序校准，保留原 TS-NET-02 审计作为历史记录，但明确将其下一步延期；GOVERNANCE_MASTER §4/§6 与 TS-NET-01 计划 §0.40.35 统一指向 Listener rebind / old Socket / queued Dispatcher generation-owner handoff、Armbian systemd StopTimeout、HTTP/SQLite 硬停止预算。
 - 现有 P0-1～P0-5 Run 47982911095 和 P4-15 shutdown Run 48027387023 不覆盖 Listener rebind 与 systemd 现场停止；不能将其当作后续缺口已关闭。
 - 仅更新生产文档，未修改测试仓库或 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-045：P4-19 ADB Shell 启动权限边界补充（2026-12-08）
+
+- 进一步核对生产 `AndroidManifest.xml`：`.TrackingService` 明确为 `android:exported="false"`；`applicationId` 为 `com.example.devicefinder`。因此 ADB Cheat Sheet 的包名/组件路径与当前源码一致、action 名称也存在，但不能仅凭代码分支存在就保证 `adb shell am startservice -n .../.TrackingService` 在所有 Android API/OEM 上可由 shell UID 启动。
+- 当前没有在真机/模拟器上执行这些命令；shell UID 对 non-exported Service 的实际启动权限、后台启动限制、Foreground Service 类型/权限要求均标记 `NOT DEVICE VERIFIED`。不能把静态源码核对说成命令已可运行。
+- Manifest 中 `.DialerReceiver` 是 exported=true，列出的 `android_secret_code` host 包含 8866/7788/5566/9900，ADB Cheat Sheet 的四个 SECRET_CODE 值与 Manifest 一致；但系统/ROM 对受保护广播的 shell 注入行为仍未现场验证。
+- 已在目录警示中补充 `TrackingService exported=false` 的限制；不修改 Manifest、不改变 Service 导出策略、不执行 ADB 命令。P4-19 保持 OPEN。

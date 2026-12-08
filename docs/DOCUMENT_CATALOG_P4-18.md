@@ -100,7 +100,7 @@
 
 | 文档 | 用途 |
 |---|---|
-| [ADB_Debug_Cheatsheet.txt](../ADB_Debug_Cheatsheet.txt) | 历史 ADB 调试命令速查表；包名/TrackingService 入口已与当前 Manifest 核对；该表包含会改服务器/配置 URL、上传/清理日志、发送真实紧急短信、清空消息历史、播放警报、触发定位/报告、修改运行时配置、重启 UDP Listener 的 Service action；还包含 `pm clear` 清应用数据、切换 Wi-Fi/移动数据、改变勿扰模式和组件状态的 ADB 命令。它不是只读命令清单，执行前必须逐项核对参数/目标并取得明确授权。 |
+| [ADB_Debug_Cheatsheet.txt](../ADB_Debug_Cheatsheet.txt) | 历史 ADB 调试命令速查表；包名/TrackingService 入口与当前 applicationId/Manifest 匹配，但 Manifest 声明 `TrackingService exported=false`，ADB shell 是否能启动该服务尚未真机验证；该表包含会改服务器/配置 URL、上传/清理日志、发送真实紧急短信、清空消息历史、播放警报、触发定位/报告、修改运行时配置、重启 UDP Listener 的 Service action；还包含 `pm clear` 清应用数据、切换 Wi-Fi/移动数据、改变勿扰模式和组件状态的 ADB 命令。它不是只读命令清单，执行前必须逐项核对参数/目标并取得明确授权。 |
 | [CHANGELOG.txt](../CHANGELOG.txt) | 历史版本变更日志，当前收录至 v8.66（2026-11-25）；不代表当前分支或 APK 版本。 |
 | [Guide.txt](../Guide.txt) | 历史源码/部署快照；含旧测试 IP 与历史 server endpoint，执行前必须核对实时源码/部署配置；密钥字段只能保留占位符，不得写入真实密钥。 |
 | [RESCUE2_RDS1_REFERENCE_MODEL.md](../RESCUE2_RDS1_REFERENCE_MODEL.md) | 仓库根目录兼容入口；为根目录解析已将 3 个相对链接改为 docs/ 前缀，因此不再与 docs/ 规范版本同 Blob。生产/测试根目录副本彼此同 Blob；规范阅读入口仍优先使用 docs/ 下文件。 |
