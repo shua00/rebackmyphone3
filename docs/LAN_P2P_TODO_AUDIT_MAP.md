@@ -299,3 +299,46 @@
 | 真机端到端 | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
 
 **结论**：分组 12 的 1/8 仍是合理的 checkbox 记录口径；不能因三节点仿真或 golden vectors 将其提升为多设备/跨端验收通过。保持原 checkbox 不变。
+
+
+### 6.9 分组 2：P0-B / P0-C Python 与 Rescue2/Server2 当前实现边界（首轮静态核验）
+
+**P0-B：跨平台网络感知语义**
+
+当前生产 Python 源码身份：
+| 文件 | Blob SHA | 当前可确认职责 |
+|---|---|---|
+| lan_p2p_network_paths.py | 53dd385d5e6a3c17136449c6e2bbbbf3402b72ea | IPv4 interface/path 枚举与 directed broadcast 地址 |
+| lan_p2p_core.py | 4a88d97316b09e64662001592de1b902d457549c | peer endpoint/active 状态、nonce challenge、消息 Outbox/ACK 等共享 Python 核心 |
+| rescue2.py | 80817b4dfb5b5e39d197c0d627440f62950abaab | Rescue2 UDP Listener、发现/聊天/旧管理命令入口 |
+| server2.py | 72b4709d5a78583af022e0e034a161dc44978d91 | Server2 UDP 发现/聊天入口、HTTP command queue 与反馈 |
+
+具体观察：
+- lan_p2p_network_paths.py 的 IPv4InterfacePath 只有 interface_name、address、prefix_length、broadcast_address；枚举器过滤无效/不可用接口并生成广播地址。它不是完整的路径生命周期模型。
+- lan_p2p_core.py 的 record_peer() 使用 lan_peers(receiver_scope, peer_id) 主键，持久化 peer endpoint、last_verified_at、lease_expires_at、status；表虽有 network_scope 字段，但当前写入路径没有填充可用于区分本地 Path Identity/Generation 的值。一个 peer 记录仍是 peer-wide endpoint 状态，不是 Peer×Path route lease。
+- Python 已有 nonce challenge、endpoint 匹配和 active/suspect 状态；这些是身份/endpoint 认证基础，不能等同于 Android path-scoped RouteBinding、Path Generation、Resource Owner 的等价实现。
+- Python tests/test_lan_p2p_network_paths.py（Blob 54f27f847b51d44e6a1c02e2ecb6322b4539aa9b）覆盖接口枚举、过滤、无 psutil fail-closed；没有覆盖跨平台统一 Path State/Lease/Failure Reason/Route Decision 状态机。
+- Python tests/test_lan_p2p_core.py（Blob db99b78a11ab56a11111214e668246cecc335294）包含大量 Android/Python源码契约与 Python服务级回归，但不构成 Android 与 Python 两套运行时共用的路径状态/租约接口。
+- 统一架构文档已定义跨平台语义原则；当前代码层仍是 Android path-scoped route 与 Python peer-wide active endpoint 两种粒度。P0-B 的公共语义、事件模型、错误分类和可复用接口尚未完成。
+
+**P0-C：Rescue2 / Server2 网络感知与业务路由**
+
+- Rescue2 已有 v2 chat UDP Listener、一次性 startup peer beacon、peer challenge、逐 peer Outbox/ACK；这些证明 LAN 聊天控制/投递能力存在，不代表 Rescue2 对每个设备消费统一的 path-aware route/session state。
+- Rescue2 的旧管理命令 send_udp() 仍创建临时 UDP Socket，向 UDP_DEVICE_PORT 发送旧命令字符串；该发送入口没有消费已认证 Peer×Path RouteBinding，也不是 P0-C 所定义的 UDP/HTTP 同 commandId 回退闭环。v2 chat 使用独立 Listener Socket 和 message_id/ACK，不应与旧管理命令混为一谈。
+- Server2 的 request_active_peer_discovery() 是用户触发/节流的认证 LAN HELLO burst；HTTP pending_commands 有持久化、按 action TTL 恢复及 command_feedback(command_id, device_id) 记录。这些是现存能力，但当前静态代码没有证明 UDP command 与 HTTP fallback 共用同一 commandId/operationId、统一 queued/sent/accepted/executing/terminal 状态、幂等执行账本及跨通道恢复。
+- Server2 chat_msg HTTP fallback 与 LAN v2 chat 共享 message identity 的既有路径属于聊天消息回退，不可外推为一般 Rescue2 管理命令跨 UDP/HTTP 路由。
+- tests/test_server2_active_peer_discovery_ui.py（Blob 3a481a94f489cbdcb63f522d6f58081661f3eef9）覆盖页面触发节流发现和按活动接口广播；这是自动化行为，不是热点 NAT/客户端隔离/跨子网出站会话真机验收。
+- 当前生产文档/测试中未找到与 P0-C 全目标相符的 Android↔Rescue2 双向 Offer/接受拒绝/分块/逐块 ACK/SHA-256/断点续传/重启恢复端到端验收报告。相关文件传输组件或协议测试不能替代完整产品联测。
+
+**证据分层与结论**
+| P0 子项 | 已有证据 | 尚缺证据/实现 |
+|---|---|---|
+| P0-B 本地 IPv4 感知 | Python IPv4 interface 枚举；Android Network/Path 组件 | Android/Python 对齐的 Path Identity/Generation、Lease、Failure Reason、Route Decision 契约 |
+| P0-B 路径认证 | Python nonce challenge/active endpoint；Android path-scoped RouteBinding | Peer×Path 双端代际、统一租约/失败事实和跨端接口 |
+| P0-B 质量反馈/回退 | Android 有限 fallback 基础；Python 有 ACK/重试账本 | ACK timeout 驱动备用 RouteBinding、RTT/成功率/失败质量事实闭环 |
+| P0-C LAN 发现/聊天 | Rescue2/Server2 v2 beacon、peer challenge、逐目标 ACK | Rescue2 统一连接状态与按业务选择已验证 path/session |
+| P0-C 命令跨网 | Server2 HTTP 持久队列/TTL/feedback；Rescue2 旧 UDP 管理命令 | 同一 commandId/operationId 跨 UDP/HTTP/session、执行幂等、TTL 与结果状态闭环 |
+| P0-C 热点/跨 NAT | 有接口广播枚举和定向发现基础 | Android 主动出站认证会话/中继会合、热点/NAT/隔离实机验证 |
+| P0-C 双向文件 | Android/Python 各自存在文件传输相关组件/协议基础 | Rescue2 与 Android 真实双向产品流程、完整性/断点恢复/重启联测 |
+
+**严格结论**：P0-B 为设计原则已有、实现语义未对齐；P0-C 有既有 LAN chat、HTTP command queue 和分立传输能力，但统一网络感知/跨通道命令/热点跨网/双向文件产品闭环尚未得到验证。不得据此更改任何 TODO checkbox。
