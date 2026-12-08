@@ -39,6 +39,7 @@
 | [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) | 双仓库专题文档状态与引用审计登记册；记录冲突、旧基线、权威边界和后续逐批审计状态；首轮并未逐段审查全部文档 | 仅生产仓库；治理/生产权威或生产专题记录，不复制到测试仓库作为状态权威。 |
 | [DOCUMENT_INVENTORY_2026-12-08.md](DOCUMENT_INVENTORY_2026-12-08.md) | P4-16 生产/测试仓库 Markdown 文件树、Blob SHA、同名差异和独有文档快照；只证明文件身份，不代表内容审计完成 | 仅生产仓库；治理/生产权威或生产专题记录，不复制到测试仓库作为状态权威。 |
 | [DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md](DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md) | P4-17 最新文件树与 Blob 差异快照；记录生产/测试工作分支文档数量、同名差异和独有文档。它证明文件身份，不替代内容审计。 | 仅生产仓库；治理/生产权威或生产专题记录，不复制到测试仓库作为状态权威。 |
+| [README.md](README.md) | `docs/` 文档索引与推荐阅读顺序；生产/测试分别维护，生产 README 指向生产治理总控，测试 README 仅作隔离文档导航。 | 两仓库均存在、同名不同 Blob；按仓库范围阅读，不整文件覆盖。 |
 | [FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md](FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md) | 文件传输双模式、远程策略、授权和恢复边界的项目级产品/架构契约；覆盖 Android、Rescue2、Server2。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
 | [GENERAL_RUNTIME_LOG_REVIEW_TODO.md](GENERAL_RUNTIME_LOG_REVIEW_TODO.md) | 非 P2P 运行日志观察、分析和后续 TODO；登记问题不代表已经实施或验证修复，日志对应旧构建时不得直接推断当前版本。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
 | [2026-12.md](GOVERNANCE_EVENTS/2026-12.md) | 按日期记录治理决策、授权、证据和范围边界；属于事件历史，不替代 GOVERNANCE_MASTER 当前状态 | 仅生产仓库；治理/生产权威或生产专题记录，不复制到测试仓库作为状态权威。 |

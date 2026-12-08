@@ -384,3 +384,11 @@
 - 两仓库均存在 `tools/run_unittest_report.py`（同 Blob `1991218...`）；脚本参数解析明确支持 `--start-dir`、`--pattern`、`--profile-memory`。两仓库均存在 `requirements-rescue2-admin.txt` 与 `requirements-lan-p2p.txt`，且同 Blob。`tests/test_lan_p2p_three_node_simulator.py` 两边均存在且同 Blob `056dcb4...`。
 - 只做静态路径/参数核验，未安装依赖、未执行 Python 测试命令；实际运行结果仍以对应 CI/环境为准。此命令组无发现需要修正项。
 - 其他文档中的命令/路径仍待分批语义核验；P4-19 保持 OPEN。未修改测试仓库或任何运行时代码/测试/依赖/workflow/TODO checkbox。
+
+
+## DOC-043：P4-19 统一目录覆盖完整性修正（2026-12-08）
+
+- 对生产 `feature/lan-p2p-v2-only` 与测试 `test/ts-net-01-p0-ingress-lease-20261205` 最新 Git Tree 做并集，生产 61 Markdown + 5 TXT，测试 54 Markdown + 5 TXT，两个 Tree 均 `truncated=false`。双仓库唯一文档路径并集 69 项，其中包含生产目录自身的 `DOCUMENT_CATALOG_P4-18.md`。
+- 将统一目录 67 个条目逐项映射到 Git Tree 后，发现只有 `docs/README.md` 未列入；三个测试仓库独有报告已通过跨仓库链接列入，未发现其他缺项或多余目标。
+- 已补充 `README.md` 目录条目，目录现在 68 项，覆盖全部文档路径（目录自身不列为自身条目）；README/目录相对路径此前验证无缺失。
+- P4-19 仍待其他文档正文命令语义、日期/状态一致性和最终接续入口验收；本修正只涉及生产 Markdown，不改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。
