@@ -2839,7 +2839,7 @@ ACK worker 的规则：
 
 **风险与后续约束**
 - 当前没有进程级有序关闭协议：SIGTERM 默认终止进程，不会先通知 Python worker drain；KeyboardInterrupt 只被 main thread 局部捕获；Listener 重绑只 close Socket，不处理旧 Dispatcher 任务；Dispatcher.close 自身还存在 submit-close admission race 和 drain timeout 不可判定问题。
-- 下一步先定义并隔离验证关闭状态机：停止 Listener admission → 原子关闭 Dispatcher submit admission → 明确 drain/cancel 与超时结果 → 使旧 Socket send authorization 失效 → 等待/回收 worker → close sockets/HTTP server/ThreadPoolExecutor；再验证 SIGTERM、KeyboardInterrupt 和 systemd 10s stop budget。不得先改生产运行时代码。
+- 下一步先定义并隔离验证关闭状态机：停止 Listener admission → 原子关闭 Dispatcher submit admission → 明确 drain/cancel 与超时结果 → 使旧 Socket send authorization 失效 → 等待/回收 worker → close sockets/HTTP server/ThreadPoolExecutor；再验证 SIGTERM、KeyboardInterrupt 和从真实 unit 有效属性读取后确定的 systemd stop budget。不得先改生产运行时代码。
 - 本批只增加隔离测试并更新文档；生产 chat.py/rescue2.py/server2.py 与 Android 运行时代码未修改、未回灌。阶段0 DRAFT / NOT EXIT。
 
 
