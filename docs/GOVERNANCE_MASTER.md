@@ -445,3 +445,13 @@
 - 目录链接验证：统一目录 67 个链接、生产 README 73 个链接、测试 README 65 个链接均无缺失目标。外部网站可用性和全部专题文档内部锚点仍待 P4-19。
 - P4-18 目录与有限免责声明整理完成；P4-19 双仓库最终验收尚未完成，不宣布文档治理整体结束。所有变更仅为 Markdown/TXT；未修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。docs-only commits 没有匹配 Push Run，不表述为 CI 通过。
 - Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT；Stage 0 Exit 后先完成 Framework Design Freeze。
+
+
+## P4-19：双仓库最终验收（进行中，2026-12-08）
+
+- 已扫描生产 61 份 Markdown、测试 54 份 Markdown，以及两边各 3 份文档型 TXT 的相对 Markdown 链接路径；唯一发现的 3 个根目录 RDS1 副本路径问题已在生产/测试两边修复，复查各 37 个链接无缺失。
+- 本地锚点扫描发现并修正生产 README 指向工程方法归档第 41 节的日期后缀缺失；其余本地锚点扫描未发现其他引用。
+- P4-18 后文档路径比较：共同路径 56（同 Blob 41、不同 Blob 15），仅生产 10、仅测试 3；全仓库共同路径 302（同 Blob 266、不同 Blob 36）。
+- 尚未完成：所有外部网站/GitHub PR、Action、commit 引用的可访问性核验；文档正文中的手工文件路径/命令与日期/状态一致性复核；最终接续入口验收。因此 P4-19 仍 OPEN，不能宣布文档治理全部完成。
+- 本批只做 Markdown/TXT 文档修正和核验；未修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。docs-only commits 未触发匹配 Push Run，不表述为 CI 通过。
+- Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT；Stage 0 Exit 后先完成 Framework Design Freeze。
