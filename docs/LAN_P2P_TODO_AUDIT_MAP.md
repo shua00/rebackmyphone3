@@ -20,7 +20,7 @@
 | 三级及更深标题节点 | 20 |
 | 全部标题节点 | 85 |
 | 含未勾选项的二级主分组 | 56 |
-| 主分组类别初判 A/B/C/D/E | 9/45/5/3/3 |
+| 主分组类别初判 A/B/C/D/E（P4-11人工复核后） | 12/44/3/3/3 |
 
 生产 TODO Blob SHA：`1834f615bb248a57feb0d860e1030289cfddc1cd`。
 
@@ -39,18 +39,18 @@
 
 | # | 二级主分组 | 项数 | 已勾选 | 未勾选 | 初判 | 下属标题节点（各节点局部统计） |
 |---:|---|---:|---:|---:|:---:|---|
-| 1 | 网络感知落地与 #1035 回归基线（P0） | 6 | 0 | 6 | C | — |
+| 1 | 网络感知落地与 #1035 回归基线（P0） | 6 | 0 | 6 | A | — |
 | 2 | 新增 P0 架构目标：统一网络感知与自适应路由 | 18 | 9 | 9 | A | — |
 | 3 | 2026-11-27 多 Listener runtime 审计结论（历史记录；当前状态见下方批次 B/C 更新） | 8 | 6 | 2 | B | — |
 | 4 | 历史估算：到首次真机验收的剩余批次（2026-11-27；已失效） | 0 | 0 | 0 | D | — |
 | 5 | 历史优先级快照：四级优先级（2026-11-27） | 0 | 0 | 0 | B | — |
 | 6 | 历史批次与验收状态快照（2026-11-26） | 0 | 0 | 0 | B | — |
-| 7 | P0 产品闭环验收 backlog：发现、配对、网络恢复与综合回归 | 10 | 9 | 1 | C | — |
+| 7 | P0 产品闭环验收 backlog：发现、配对、网络恢复与综合回归 | 10 | 9 | 1 | A | — |
 | 8 | 第 4 批：网络恢复与交互闭环 | 5 | 3 | 2 | B | — |
 | 9 | 通信安全与性能模式 | 7 | 4 | 3 | A | — |
 | 10 | P2 封存成果：真机验收诊断模块（独立、可关闭、可复用） | 14 | 7 | 7 | B | — |
 | 11 | P2 封存成果：多端诊断数据汇总通道（独立于文件传输） | 9 | 5 | 4 | B | — |
-| 12 | 多设备与跨端验收矩阵（必须独立判定） | 8 | 1 | 7 | B | — |
+| 12 | 多设备与跨端验收矩阵（必须独立判定） | 8 | 1 | 7 | A | — |
 | 13 | P2 封存成果与后续 TODO：Rescue2 超级管理权限 | 11 | 4 | 7 | E | — |
 | 14 | 长消息聊天分片发送与确认 | 11 | 7 | 4 | B | — |
 | 15 | 后续阶段 | 3 | 0 | 3 | B | — |
@@ -122,3 +122,72 @@
 - Stage 0 Exit 前生产运行时代码、生产测试、协议、数据库结构、依赖保持只读。
 - Stage 0 Exit 后先完成 Framework Design Freeze；冻结完成前不得把本 TODO 的未来功能项转为实施授权。
 - 不批量调整 checkbox；只有完成逐项证据核验并确认其语义后，才可提出具体文档修订。
+
+
+## 6. P4-11：P0 分组证据绑定（首轮，2026-12-08）
+
+### 6.1 分类人工纠偏
+
+标题关键词自动分类会把“回归基线/验收 backlog”误判成历史缺陷或历史实施。经检查具体条目性质后，人工纠正：
+- 分组 1“网络感知落地与 #1035 回归基线（P0）”：C → A。六项均为尚未完成的项目级网络感知闭环/性能/业务路由验收门槛，当前 0/6。
+- 分组 7“P0 产品闭环验收 backlog”：C → A。该组是产品闭环验收门槛，不是历史缺陷归档，当前 9/10；唯一未勾选项仍是双机真机验收。
+- 分组 12“多设备与跨端验收矩阵”：B → A。该组要求独立判定各端/模拟/真机证据，当前 1/8。
+- 主分组类别总数更新为 A/B/C/D/E = 12/44/3/3/3。该统计仍是主分组级别标签，不代表组内每个 checkbox 同质。
+
+### 6.2 Python 三服务 Listener P0 Harness：精确证据
+
+**证据身份**
+- 固定生产 Baseline commit：`1570d632f6be86a7895ad95b401b49706b90c13e`。
+- 隔离 Candidate 代码 SHA：`07aadce80e2657de1951daeb0d9ff54adaff57b6`。
+- 测试仓库隔离分支当前 HEAD（本次实时读取）：`4ebeec03fef7b31d05b7aaff6e8d442bdb32c7fd`。
+- CI Run：`47982911095`，Run 的 `head_sha` 精确等于 Candidate SHA；8 Jobs 中 7 success、1 skipped（Android Build 因路径过滤），Python 652 tests / 1 skipped。
+- Run 后隔离分支相对 Candidate 的 compare 仅含 docs 文件变更；候选代码和测试未被后续文档提交改变。
+
+**Baseline 源码身份核对**
+测试 fixture `tests/fixtures/ts_net_01_python_baseline.json` 声明固定源 commit 与五个文件 Blob。逐个重新读取生产仓库 Baseline 与当前生产分支，确认 fixture Blob = Baseline Blob = 当前生产 Blob：
+
+| 文件 | Blob SHA |
+|---|---|
+| `chat.py` | `a52f3fec6ee8e3d13955513bd99b5cc168c4c87c` |
+| `rescue2.py` | `80817b4dfb5b5e39d197c0d627440f62950abaab` |
+| `server2.py` | `72b4709d5a78583af022e0e034a161dc44978d91` |
+| `lan_p2p_core.py` | `4a88d97316b09e64662001592de1b902d457549c` |
+| `lan_p2p_network_paths.py` | `53dd385d5e6a3c17136449c6e2bbbbf3402b72ea` |
+
+因此，这组服务级复现使用的五个固定生产源码文件，当前仍与生产分支内容逐字节对应（Git Blob 一致）。这加强了“当前生产 Python 源码仍包含被复现行为”的判断；但仍不代表已实施修复。
+
+**P0 场景及结论**
+| 场景 | 服务级证据 | 严格结论 |
+|---|---|---|
+| P0-1 / 1b | 三服务真实 Listener/UDP/SQLite endpoint race | 旧 Message lane 可覆盖新 HELLO endpoint；nonce-verified endpoint 也可能被旧地址覆盖并降级 suspect |
+| P0-1c | 真实 Listener rebind challenge | 旧 Listener challenge nonce 可在新 Listener 上被接受；缺少发起挑战时的 Listener Generation 绑定 |
+| P0-2 | Server2 recvfrom 故障 + HTTP health 查询 | Listener 进入接收故障退避时 health 仍返回 200、ready=true、udp_status=listening；仅证明 Server2 |
+| P0-3 | 三服务真实 loopback receiver | Listener 退避期间发送入口仍可取得旧 Socket，receiver 收到消息 |
+| P0-4 | 真实 Listener rebind + SQLite | 旧 Dispatcher 任务可完成 durable claim，并尝试经已关闭的旧 Socket 发送 ACK；没有证明 ACK 成功送达 |
+| P0-5 | Socket 发布与 Recovery Worker 启动之间设置屏障 | Worker 启动完成前 Socket 已全局发布且可发送；没有证明启动异常后的整个 backoff 区间仍保持发布 |
+
+**当前生产关联结论**
+- P0-1/1b/1c/2/3/4/5 是服务级 loopback/SQLite 隔离证据；当前生产五个 Python 源码 Blob 与固定 Baseline 一致，因此这些复现对当前生产 Python 源码仍有直接关联。
+- 该证据不是修复验证，不是物理 LAN、多网卡、Android OEM、Armbian systemd 或真机验收。
+- 当前生产分支没有同步该 Candidate 的修复；不得把测试仓库 CI success 解释为生产通过。
+
+### 6.3 与 TODO 分组的映射和缺口
+
+- 分组 1 的六个项目级门槛当前仍 0/6。Python Harness 为“旧 endpoint/Listener generation/health-readiness/socket-dispatch 生命周期”提供了部分服务级证据，但**不覆盖 #1035 普通 LAN 双 Android 双向发现、route verified、真实消息/ACK 闭环，也不覆盖物理 STA/AP 热点**。
+- 分组 2 的 18 项当前 9/9。已勾选的 RouteBinding、Selector、Listener runtime 和 generation/owner 代码记录，不能由 Python Harness 替代 Android 证据；未勾选的 P0-A fallback、普通路由器 Android/Python 快路径回归、P0-B 跨平台语义、P0-C Rescue2/Server2 统一网络感知仍须分别核验。
+- 分组 7 的 9/10 代码/组件记录不等于双机真机产品闭环；剩余真机验收未完成。
+- 分组 12 的 1/8 不足以证明多设备、三设备或 Android-Python 物理互通；模拟器/单测/loopback 需与真机证据分开。
+- 本轮没有修改生产运行时代码、测试代码、协议、schema、依赖或 workflow；没有生产修复或生产同步授权。
+
+### 6.4 当前证据状态
+
+| 维度 | 状态 |
+|---|---|
+| 固定生产 Baseline ↔ 当前生产 Python 源码 Blob | **MATCH（5/5）** |
+| 隔离 Candidate CI | **PASS（7 success / 1 skipped）** |
+| P0 服务级动态复现 | **已覆盖 P0-1/1b/1c/2/3/4/5** |
+| 当前生产修复 | **NOT IMPLEMENTED / NOT VERIFIED** |
+| 物理 LAN / Android OEM / Armbian systemd | **NOT TESTED BY THIS HARNESS** |
+| Stage 0 Exit | **NOT PASSED / NOT EXIT** |
+
+下一步应先完成 P0 缺陷的最小修复边界和反方审查设计，继续留在隔离分支；在 Stage 0 退出及 Framework Design Freeze 前，不进入生产实施。
