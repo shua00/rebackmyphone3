@@ -3045,4 +3045,4 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 - 反方观点：recvfrom 失败不必然意味着 UDP Socket 的 TX 方向也失效；禁止所有发送可能降低可用性。验收必须证明“旧 Listener 退役后的 Socket 不再具备旧 ACK/路由更新权限”，不能简单把“任何 RX 错误后 sendto=0”作为唯一正确答案。
 - 反方观点：generation 检查如果放在整个 Dispatcher admission 之前，可能丢弃已合法准入且应持久化的消息；应分别定义 durable side-effect、Peer route mutation 和 network ACK 三种权限。
 - 最小验收：P0-1b/P0-1c 的旧 ingress/旧 challenge 不再覆盖或激活当前 Peer route；P0-4 允许已准入 durable claim 按策略完成，但旧 Socket ACK 发送计数必须为 0；P0-2 health 在 RX failure/backoff 明确 degraded，恢复后才 ready；P0-5 的 TX/RX 状态语义有正反向测试；所有测试在固定 Baseline 与 Candidate 上可重复，且不引入常驻轮询、额外线程或不受控资源增长。
-- **当前决策：** 以上为修复边界讨论与验收候选，不是生产实现授权。本批不修改生产运行时代码。TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / DRAFT / NOT EXIT`；Stage 0 通过后必须先进行 Framework Design Freeze，再讨论阶段 1。
+- **当前决策：** 以上为修复边界讨论与验收候选，不是生产实现授权。本批不修改生产运行时代码。TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；Stage 0 通过后必须先进行 Framework Design Freeze，再讨论阶段 1。
