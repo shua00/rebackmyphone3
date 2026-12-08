@@ -27,8 +27,8 @@
 | DOC-003 | 中 | 生产与测试仓库 `docs/TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md` | 原台账把 `684d65c...` 标成“当前复核 HEAD”；经直接读取 `684d65c...` 与当前生产分支的 `TrackingService.java`，两者 Blob 均为 `8be30a...`，确认单文件内容未变；同时核对了 LanChatStore、ChatActivity 及 Python Outbox 相关入口文件 Blob。测试分支当前 TrackingService/LanChatStore/Python 入口文件 Blob 则已不同 | 已将 HEAD 标为历史审计快照，补充当前生产 Blob 一致性复核；生产台账正文也明确各子审计 HEAD 均是各自时点快照。测试仓库副本已标为历史快照，并注明测试分支源文件已不同；生产台账仍不证明调用方、测试或运行时行为 | CLOSED（生产复核 + 双仓库文档标注）|
 | DOC-004 | 中 | 测试仓库 `docs/TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md`、`docs/TS_DB_07_RETENTION_POLICY_DESIGN.md` 与索引 | 测试副本保留 12-01/12-02 的旧阶段状态；曾把 TS-DB-07 整体写成只读设计，未区分 Python Outbox 子候选已通过隔离 CI | 已将测试进度文档标为历史记录，更新 TS-DB-07 子候选/整体策略状态，并修正测试 README 对两份文件的描述。生产进度文档保留其生产专题记录，当前总状态仍以治理总控为准 | CLOSED（测试文档提交 `f48f2cd`、`ce71b62`、`7c18db6`、`df4218a`、`9d57f77`、`5b89a43`）|
 | DOC-005 | 中 | 生产与测试仓库 `docs/LAN_P2P_TODO.md` | 原文 2026-12-01 更新日期及 backlog 项可能被误读为当前执行顺序/授权；各项勾选尚未逐条与 12-08 总控核对 | 已更新治理边界说明：明确其为长期 backlog，Stage 0 未退出前生产只读，退出后先 Framework Design Freeze；两仓库 README 同步澄清。各任务勾选和技术状态仍待逐项审计 | IN_PROGRESS（边界已澄清，条目审计未完成） |
-| DOC-006 | 低 | 生产 `docs/LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md` | 标题/状态对应 2026-11-27 快照，正文仍记载当时尚未接入第二 Listener；其自身有历史审计日期和快照边界，不应被解释为当前状态 | 保留为历史审计；后续核对 README 描述是否明确其快照性质，并关联较新的代码/测试证据 | REVIEW |
-| DOC-007 | 低 | 生产 `docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` | 顶部保留 2026-11-29 基线与“当前实时交接”历史措辞；文档后续章节可能包含更晚的技术记录，首屏信息容易造成误读 | 逐段核对后将顶部快照改为历史基线说明，保留原始 CI 与设备验收证据，不用旧 SHA 代表当前 HEAD | OPEN |
+| DOC-006 | 低 | 生产/测试 README 对 `LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md` 的索引描述 | 报告本身已标明 2026-11-27 历史快照，但索引描述未突出其时间边界 | 已在生产与测试 README 中标注为 2026-11-27 历史审计快照，并说明后续状态应看较新的专题记录/生产总控；保留原报告 | CLOSED |
+| DOC-007 | 低 | 生产 `docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` | 顶部 2026-11-29 基线和“当前实时交接”措辞容易被误读为当前 HEAD | 已将首部标为历史生产代码基线快照，并说明文末专题记录更新至 2026-12-08；旧 CI/SHA 保留为历史证据，当前全局状态仍以治理总控为准 | CLOSED（生产进度文档提交 `fd713e6`） |
 | DOC-008 | 已核实 | 两仓库 `docs/README.md` 与 `docs/engineering-assets/` | README 的两个模板链接均有对应文件；首轮链接扫描出现的两个“缺失”只是因为模板位于子目录 | 无需修复；递归核对已确认资源存在 | CLOSED |
 
 ## 3. 已确认一致的关键治理事实
