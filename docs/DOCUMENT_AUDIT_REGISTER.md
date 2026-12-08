@@ -583,3 +583,11 @@
 - 将 `TRACKING_SERVICE_STABILITY_GOVERNANCE.md` 中重复的 TS-DB-01～07 状态表/旧 CI 数字收敛为风险台账与 TS-DB-07 专题设计的单一引用；保留长期不变量、T0–T6 历史阶段框架和 2026-12-03 P0 ingress Lease 失效机制及修复原则。
 - 将 2026-12-01 建档时的旧 HEAD/下一步计划明确降为历史，不再与治理总控争夺当前执行入口；并将原先误置于关联文档之后的 §6.2 P0 历史快照移回 §6 阶段路线内，恢复章节顺序。
 - 文档由 10288 字符缩短至 8799 字符，减少约 14.5%。仅修改 Markdown；不修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox 或分支/PR。docs-only 无匹配 CI 时不称为 CI 通过。
+
+## DOC-067：LAN P2P 进度文档交叉映射与历史证据保留（2026-12-08）
+
+- 当前生产 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 为 173,840 字符，包含 149 个唯一 40 位提交 SHA、199 个唯一 11 位 Actions Run ID；最新专题记录延伸至 2026-12-08。其前部还包含 A1–A5、A4-3/A4-4、T1–T16、R-06/R-08 等分批历史审计和自动化证据。
+- 已与治理总控/事件、TODO、验收矩阵、可靠投递设计、连续性审计、仿真缺陷台账/风险图谱、TrackingService 风险台账及其他专题文档做交叉检索。确认存在大量重复引用，也存在仅在部分已检查文档中未命中的 SHA/Run；本轮尚未形成覆盖全部 65 份文档的可复算全局差集，因此不把“未命中”误判为“全仓库独有”，也不删除或压缩历史批次。
+- 保留该文档作为 LAN P2P 专题时间线和原始证据入口；当前状态、阶段优先级、授权与唯一接续顺序仍以 GOVERNANCE_MASTER 为准，设计契约以 ARCHITECTURE_DECISIONS / RELIABLE_DELIVERY_DESIGN / ACCEPTANCE_MATRIX 为准，仿真缺陷以 SIMULATION_DEFECT_LEDGER / SIMULATOR_RISK_GRAPH 为准。
+- 修正文档内重复的章节编号：旧“下一阶段只读审查范围”降为历史附录；A5 三节编号调整为 21–23，避免与前文 17–19 重复。仅为标题锚点整理，不移动或删除证据正文。
+- 本轮未完成全量 URL 复提取、SHA/Run 逐项核验、正文重复段落审计；P4-19 仍 OPEN。未修改运行时代码、测试代码、协议、schema、依赖、workflow、TODO checkbox、分支或 PR。

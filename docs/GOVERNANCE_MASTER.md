@@ -56,7 +56,7 @@
 - **TS-NET-01 隔离验证分支：** 测试仓库 `test/ts-net-01-p0-ingress-lease-20261205`，当前文档 HEAD 快照 `d7462d73185231b90ac50ae5017c3a6f98df5501`。P4-15 被测代码/测试候选 SHA 为 `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`，Run [48027387023](https://github.com/shua00/rebackmyphone3test/actions/runs/48027387023) 的 7 个 Jobs success、Android Build 按路径过滤 skipped；更早的 P0 服务 Harness 代码提交为 `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)。这些 SHA 对应不同被测内容，不能把后续文档 HEAD 当作代码候选 SHA，也不得把 skipped 写成 build passed。
 - **TS-NET-01 Python Harness 结论：** 固定生产源码快照与 Candidate 使用同一服务级场景，覆盖 chat.py、rescue2.py、server2.py 的 Listener/Ingress/Lease 相关 P0-1～P0-5。它是 loopback/SQLite/真实子进程证据，不是当前生产 HEAD 的完整回归，也不是物理 LAN、Android OEM 或 Armbian systemd 验收。
 - **阶段状态：** Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；六条审计线尚未全部满足退出标准。硬门槛保持 `Stage 0 Exit → Framework Design Freeze → Implementation`。
-- **当前工作范围（2026-12-08 P4-19 恢复核验）：** P4-17 双仓库文档内容/职责审计与全分支盘点已完成；P4-18 统一目录与有限免责声明整理已完成；P4-19 双仓库最终验收仍 OPEN。已完成相对路径/本地锚点扫描、统一目录 68 项与双仓库 68 个文档路径覆盖核验（DOC-043）、生产高引用文档 148 个唯一 GitHub URL 核验（DOC-033）、测试分支 15 份差异文档 95 个唯一 GitHub URL 全量分类核验（91 Run、1 PR、3 blob；DOC-051）、测试 README 跨仓库入口核验（DOC-046）、6 个上游仓库根入口可达性（DOC-049）及非 GitHub URL 抽取（4 个 Android/AOSP 文档链接可访问；历史 dingwei.bai001.de5.net 为 LEGACY_ENDPOINT / NOT_VERIFIED）。DOC-052 已核验 ADB Cheat Sheet 18 个 action 与源码映射并修正三节点仿真命令；DOC-054 校准 R-08 WINDOW 单策略与创建时 deadline 实现差距；DOC-056 将缺少原始 systemctl show/unit 内容的 10s stop timeout 记录降级为 NOT VERIFIED；DOC-057 完成 66 份 Markdown/TXT 凭据模式扫描，未发现非占位字面凭据候选（不等于完整 secret scanning）。DOC-058 已对全部 66 份文档中的仓库文件路径引用完成存在性核验，生产内路径与测试专用/历史分支路径均已解析；剩余工作聚焦命令行为/权限/安全副作用、日期/状态一致性和最终接续入口验收。最新审计登记见 DOCUMENT_AUDIT_REGISTER.md DOC-032 至 DOC-064；DOC-064 已将 IPMsg 研究文档由三份收敛为两份，当前生产/测试权威分支分别为 65/58 份 Markdown/TXT；DOC-062 的 66 份 URL 分组提取属于收缩前快照，必须按当前生产 65 份范围重新提取后才能作为 P4-19 当前链接全集；恢复时重新查询远端 HEAD、Blob SHA、CI、PR，不把历史快照当作实时值。全程不修改生产运行时代码、测试代码、协议、数据库结构或依赖，不合并或删除分支。TS-NET-01 整体仍 OPEN，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。P4-19 关闭后先完成 Python Listener 服务级 Harness 后续复现；TS-NET-02 暂缓，不并行审计，详见 DOC-038/DOC-044。
+- **当前工作范围（2026-12-08 P4-19 恢复核验）：** P4-17 双仓库文档内容/职责审计与全分支盘点已完成；P4-18 统一目录与有限免责声明整理已完成；P4-19 双仓库最终验收仍 OPEN。已完成相对路径/本地锚点扫描、统一目录 68 项与双仓库 68 个文档路径覆盖核验（DOC-043）、生产高引用文档 148 个唯一 GitHub URL 核验（DOC-033）、测试分支 15 份差异文档 95 个唯一 GitHub URL 全量分类核验（91 Run、1 PR、3 blob；DOC-051）、测试 README 跨仓库入口核验（DOC-046）、6 个上游仓库根入口可达性（DOC-049）及非 GitHub URL 抽取（4 个 Android/AOSP 文档链接可访问；历史 dingwei.bai001.de5.net 为 LEGACY_ENDPOINT / NOT_VERIFIED）。DOC-052 已核验 ADB Cheat Sheet 18 个 action 与源码映射并修正三节点仿真命令；DOC-054 校准 R-08 WINDOW 单策略与创建时 deadline 实现差距；DOC-056 将缺少原始 systemctl show/unit 内容的 10s stop timeout 记录降级为 NOT VERIFIED；DOC-057 完成 DOC-064 文档收缩前的 66 份 Markdown/TXT 凭据模式扫描，未发现非占位字面凭据候选（不等于完整 secret scanning）。DOC-058 已对 DOC-064 文档收缩前的 66 份文档中的仓库文件路径引用完成存在性核验，生产内路径与测试专用/历史分支路径均已解析；剩余工作聚焦命令行为/权限/安全副作用、日期/状态一致性和最终接续入口验收。最新审计登记见 DOCUMENT_AUDIT_REGISTER.md DOC-032 至 DOC-067；DOC-064 已将 IPMsg 研究文档由三份收敛为两份，当前生产/测试权威分支分别为 65/58 份 Markdown/TXT；DOC-062 的 66 份 URL 分组提取属于收缩前快照，必须按当前生产 65 份范围重新提取后才能作为 P4-19 当前链接全集；恢复时重新查询远端 HEAD、Blob SHA、CI、PR，不把历史快照当作实时值。全程不修改生产运行时代码、测试代码、协议、数据库结构或依赖，不合并或删除分支。TS-NET-01 整体仍 OPEN，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。P4-19 关闭后先完成 Python Listener 服务级 Harness 后续复现；TS-NET-02 暂缓，不并行审计，详见 DOC-038/DOC-044。
 - **仓库分支目录：** [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) 记录双仓库 27 个分支的 HEAD 快照、关系、PR、CI 和归档分类；只作盘点，不执行清理。
 - **隔离测试证据目录：** [测试仓库 TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 记录各专题实际被测 SHA 与 Run，不覆盖生产状态或授权。
 - **专题文档审计登记册：** [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) 记录双仓库文档冲突、旧基线、索引引用与分批修正状态；首轮为抽样/核心文档审计，不代表全部文档已逐段复核。
@@ -492,22 +492,22 @@
 - 两个权威 HEAD 的 docs-only 提交均无 Push Run、Check Runs=0；不能称为 CI 通过。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
 ### P4-19 安全与部署路径扫描补充（2026-12-08，DOC-056 / DOC-057）
 
-- 66 份 Markdown/TXT 文档的凭据模式扫描未发现非占位字面凭据、PEM 私钥标记或常见 GitHub/AWS token 格式；这是文档文本模式扫描，不是完整 secret scanning。
+- DOC-064 收缩前的 66 份 Markdown/TXT 文档凭据模式扫描未发现非占位字面凭据、PEM 私钥标记或常见 GitHub/AWS token 格式；这是当时文档文本模式扫描，不是当前 65 份范围的重跑，也不是完整 secret scanning。
 - Armbian `/etc/systemd/system/devicefinder.service` 路径、root 下 `/usr/bin/python3 -u /root/server2.py` 进程和一次 stop/start 有历史设备证据；unit 文件内容及有效 TimeoutStopSec/KillSignal 等属性没有可追溯原始输出，历史 10 秒值为 NOT VERIFIED。
 ### P4-19 文档路径引用核验补充（2026-12-08，DOC-058）
 
-- 生产分支全部 66 份 Markdown/TXT 的仓库路径引用已与 Git Tree/测试仓库目标逐项核对；所有生产内路径及明确标注的测试仓库/历史分支路径均存在。测试专用文档与测试文件不得误判为生产仓库缺失文件。
+- DOC-064 收缩前的生产分支 66 份 Markdown/TXT 仓库路径引用曾与 Git Tree/测试仓库目标逐项核对；这是收缩前历史结果，不代表当前 65 份文档范围已重新扫描。所有当时识别的生产内路径及明确标注的测试仓库/历史分支路径均存在。
 - 这只关闭路径存在性，不代表所有命令的参数、权限、副作用或设备执行结果已验证；P4-19 仍 OPEN。
 
 ### P4-19 外链核验批次补充（DOC-059，2026-12-08）
 
-- 当前生产权威分支 66 份 Markdown/TXT 均已分组读取并提取 URL；分组唯一 URL 数不能相加作为全仓库唯一数，组间全局去重仍未完成。
+- DOC-064 收缩前的生产权威分支 66 份 Markdown/TXT 曾分组读取并提取 URL；该批次是历史快照，不能代表当前 65 份文档范围。分组唯一 URL 数不能相加作为全仓库唯一数，组间全局去重仍未完成。
 - 已新增核验一批历史 Actions Run 与 Android API / IPMSG 文件 / PR / 测试文档链接。历史失败 Run 保留并按失败 job 分类；具体 ID、数量、未验证 Googlesource 链接及内网/示例 URL 边界见 DOC-059。
 - 本次审计前生产权威 HEAD 为 0bc1461570ef3ee9e3dd61dbb55cc772361a069d；本轮仅追加 Markdown。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
 
 
 ### P4-19 外链与 PR 状态复核补充（DOC-061，2026-12-08）
 
-- 生产 66 份 Markdown/TXT 的 URL 提取重新核对了中文句读符号边界；跨文档全局去重和可复算明细仍未完成，不报告未经计算的全局唯一数。
+- DOC-064 收缩前生产 66 份 Markdown/TXT 的 URL 提取曾重新核对中文句读符号边界；当前 65 份范围仍需重提取。跨文档全局去重和可复算明细未完成，不报告未经计算的全局唯一数。
 - 当前 PR 快照：生产 #1 Open、#2 Merged；测试 #1/#2/#4 Open、#3/#5 Closed 且未合并。四个跨仓库测试文档目标、六个上游参考仓库入口和四个 Android API/AOSP 文档链接本轮均已验证可访问。Google source 固定 commit 链接从此前 DOC-059 的 TOOL_UNAVAILABLE 更正为 VERIFIED_ACCESSIBLE；可访问性不代表平台 API/设备兼容性验证。
 - 详见 DOCUMENT_AUDIT_REGISTER.md DOC-061。P4-19 仍 OPEN；剩余全局 URL 去重、Actions Run 完整核验、命令/路径/日期状态终审及接续入口验收未完成。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
