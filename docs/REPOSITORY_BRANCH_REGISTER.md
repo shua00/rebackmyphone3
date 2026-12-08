@@ -250,3 +250,10 @@
 - 本次总控/分支登记提交前，生产权威分支 HEAD 为 043aaa4cbbf191ee10eb86252f61fd329634aa5f；测试权威分支 HEAD 为 d7462d73185231b90ac50ae5017c3a6f98df5501。
 - 生产 PR #1 Open / 未合并，head 与本次登记提交前生产权威 HEAD 一致，base=main。
 - 两个权威 HEAD 均无精确 Push Workflow Run、Check Runs=0；本轮仅 Markdown 文档变更，未触发 CI，不表述为通过。
+## 7.13 P4-19 文档安全/部署证据校准后的分支快照（2026-12-08）
+
+- Branch API 最新复核仍为生产 7、测试 20，共 27 个分支。
+- 本次分支登记提交前生产权威分支 HEAD：3ca8032c1ababf67cc69e1b20e0a11127e850f50；测试权威分支 HEAD：d7462d73185231b90ac50ae5017c3a6f98df5501。
+- 生产 PR #1 Open / 未合并，head 与本次登记提交前生产权威 HEAD 一致，base=main。
+- 两个权威 HEAD 均为 docs-only 后续提交，无精确 Push Workflow Run、Check Runs=0；未触发 CI，不表述为通过。
+- DOC-056 已将 systemd 10s 属性记录降级为未验证；DOC-057 完成 66 份 Markdown/TXT 凭据模式扫描。此前 27 个 Git Tree truncated=false 的完整性证据仍来自 P4-17，不代表本轮重扫所有 Tree。
