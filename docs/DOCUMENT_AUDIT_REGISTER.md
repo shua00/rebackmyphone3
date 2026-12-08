@@ -740,3 +740,16 @@
 - 设备网络切换菜单会连续关闭/恢复 Wi-Fi 与移动数据；强杀 App、清除 App 数据、权限注入、安装/卸载/冻结、录屏和全量日志拉取均会改变设备状态或收集敏感数据。操作前必须确认唯一目标设备序列号并记录恢复步骤。
 - E-8 的错误吞没与 exported=false 可达性冲突、菜单成功提示不检查 returncode，列入后续工具缺陷待处置；按治理门禁本轮不改 runtime。DOC-080 中 server2.py 的控制面、清队列与数据库清理风险继续有效。
 - P4-19 仍 OPEN；尚需将剩余 ADB 菜单逐项对照当前 Manifest/Android 版本，并核验恢复步骤、路由部署边界和最终治理入口。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-082：server2.py HTTP 路由鉴权与 Rescue2 APK 下载信任边界复核（2026-12-08）
+
+- 审计基准：生产 `feature/lan-p2p-v2-only` HEAD `4eedb182d141036375566b0f8006587ba7bece23`；生产 Git Tree `truncated=false`，65 份 Markdown/TXT（60 Markdown + 5 TXT）。只读检查根目录 `server2.py`（5663 行）HTTP handler 全部业务路由片段，以及根目录 `rescue2.py`（2417 行）APK 下载、安装、ADB 管理与远程日志函数。未访问部署 endpoint、未连接设备、未运行服务或执行命令。
+- **控制台凭据暴露链：** `GET /` / `GET /index.html` 分支未见身份校验；服务端把 `CONTROL_TOKEN` 直接替换进返回 HTML 的 `__ADMIN_TOKEN__`（约第 5490 行），前端随后以该值调用控制 API。因此，只要客户端能读取管理台页面，就能从 HTML/脚本中取得控制 token；`POST /api/control` 的 token 校验不能保护已经向同一访问者交付 token 的控制台。若配置 `DF_CONTROL_AUTH=0`，控制路由本身也跳过 token 与 IP 白名单校验。该结论是源码可达性，不等同于确认公网可访问；实际影响取决于监听端口、反向代理、Cloudflare Tunnel、防火墙与访问控制配置。
+- **未见路由级鉴权的 GET 数据端点：** `/api/logs`（上传日志文件名/大小/时间）、`/api/download_log`（读取 .log 文件内容）、`/api/cloud_logs`（设备云端日志）、`/api/cmd_status`（设备 IP、位置、电量、Wi-Fi、待执行命令摘要与反馈）、`/api/companion_status`（最多 200 条报告状态，含经纬度、SSID、媒体 URL 等）、`/api/history`（设备最近 50 条轨迹）、`/api/messages`（最近 50 条云端留言）及 `/api/chat_history`（聊天内容与设备 ID/IP）。相关响应普遍设置 `Access-Control-Allow-Origin: *`。这是明确的源码鉴权缺口和敏感数据暴露面；是否可被外部网络访问仍须核对真实部署边界，不能仅凭源码宣称公网漏洞已证实。
+- **无鉴权写入/静态读取面：** `POST /api/upload_media` 路由未见 token 校验，接收媒体体并写入 `UPLOAD_MEDIA_DIR`；全局 HTTP body 上限为 32 MiB，但本轮未发现该路由独立的配额/保留策略。配套 `GET /uploads/media/` 允许按文件名读取已存媒体，属于无鉴权静态访问路径。需评估是否应限制上传来源、单文件/总容量与保留期；不据此推断已发生滥用。
+- **已认证路由与凭据边界：** `POST /api/report`、`/api/report_batch`、`/api/message` 使用设备 `AUTH_TOKEN`；`POST /api/upload_log` 也校验设备 token，但 token 从 query string 读取，仍有访问日志/代理日志留存风险。`POST /api/control` 与 `POST /api/discovery/refresh` 在 `CONTROL_AUTH_ENABLED` 时检查可选来源 IP 前缀白名单及 `CONTROL_TOKEN`；默认开启。健康检查 `GET /health` 返回最小状态 JSON，不提供业务数据。
+- **Rescue2 下载信任边界补充：** `install_any_apk()` 的 URL 下载分支显式设置 `ssl.CERT_NONE` 且关闭 hostname 校验，再把下载结果作为 APK 安装目标；这使该分支无法验证 HTTPS 对端证书，存在下载链路被中间人替换的风险。该结论只针对 `install_any_apk` 分支；`download_and_install_apk()` 的下载代码没有此处显式关闭证书校验。两条路径均未见安装前 APK SHA-256/签名允许列表校验。不得把“HTTPS URL”误当成此分支已验证来源。
+- **Rescue2 状态反馈边界：** `pull_logs_multi()` 在发送拉取指令后，按本机发现设备记录中的 `last_log >= send_time` 统计“已上传”，并未在该函数内验证服务端 HTTP 落盘响应或设备端 clear-after 的最终提交结果；该数字应理解为基于本地观察到的日志活动，不是端到端上传/清理事务确认。此前 DOC-081 关于 `:clear` 设备端语义待核验仍有效。
+- 发现分级：控制台 token 可被可访问页面读取、上述 GET 业务数据路由无路由级鉴权、媒体上传无路由级鉴权、APK 下载分支关闭 TLS 证书校验，均列为**需优先评估的安全边界问题**；尚未做部署网络可达性、反向代理配置、真实上传配额或设备执行验证。不得在本轮自动修复，后续需按用户授权与风险优先级单独处理。
+- 本轮仅静态源码审计；未执行 HTTP 请求、数据库写入/删除、ADB、设备命令或 APK 下载/安装，未修改 runtime/tests/protocol/schema/dependencies/workflow。P4-19 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。

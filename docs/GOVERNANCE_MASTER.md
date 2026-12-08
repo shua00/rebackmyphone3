@@ -51,15 +51,15 @@
 
 ### 3.1 当前权威快照（2026-12-08）
 
-- **生产权威分支：** `feature/lan-p2p-v2-only`；P4 文档审计起点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d` 为历史基线；本轮实时核验 HEAD `9054386dddbf19ff88619de93a953e6cefd78668`（docs-only，PR #1 Open 且 head 精确对齐）。固定生产 Baseline `1570d632f6be86a7895ad95b401b49706b90c13e` 仍仅用于 TS-NET-01 Python Harness 历史对照。
+- **生产权威分支：** `feature/lan-p2p-v2-only`；P4 文档审计起点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d` 为历史基线；本轮实时核验 HEAD `4eedb182d141036375566b0f8006587ba7bece23`（本轮审计前快照，文档治理提交后需再次刷新）。固定生产 Baseline `1570d632f6be86a7895ad95b401b49706b90c13e` 仍仅用于 TS-NET-01 Python Harness 历史对照。
 - **生产仓库 P0 候选分支：** `fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前盘点 HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`。该分支属于生产仓库，包含运行时代码/测试/workflow 差异；Push Run `47493794802` 为 failure，失败涉及测试时间替身缺少 `strftime`，不能将其当作已验收修复，也不能与测试仓库隔离 Candidate 混称。
 - **TS-NET-01 隔离验证分支：** 测试仓库 `test/ts-net-01-p0-ingress-lease-20261205`，当前实时 HEAD `b760394db83ca419047be05466fb829c3083eb38`（本轮已刷新；之前 `d7462d7...` 为父提交/历史快照）。P4-15 被测代码/测试候选 SHA `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`，Run [48027387023](https://github.com/shua00/rebackmyphone3test/actions/runs/48027387023) 的 7 个 Jobs success、Android Build 按路径过滤 skipped；P0 服务 Harness 代码 SHA `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)。这些 SHA 对应不同被测内容，不能把文档 HEAD 当作代码候选 SHA，也不得把 skipped 写成 build passed。
 - **TS-NET-01 Python Harness 结论：** 固定生产源码快照与 Candidate 使用同一服务级场景，覆盖 chat.py、rescue2.py、server2.py 的 Listener/Ingress/Lease 相关 P0-1～P0-5。它是 loopback/SQLite/真实子进程证据，不是当前生产 HEAD 的完整回归，也不是物理 LAN、Android OEM 或 Armbian systemd 验收。
 - **阶段状态：** Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；六条审计线尚未全部满足退出标准。硬门槛保持 `Stage 0 Exit → Framework Design Freeze → Implementation`。
-- **当前工作范围（2026-12-08 P4-19 最终核验）：** P4-17 双仓库文档内容/职责审计与分支盘点已完成；P4-18 统一目录与有限免责声明整理已完成；P4-19 仍 OPEN。当前生产 Tree `truncated=false`，65 份 Markdown/TXT；DOC-069 在基准 HEAD `92f5a6d...` 完成 65/65 读取、509 次 URL 出现、460 个文档内唯一数合计、244 个跨文档候选全局唯一 URL（211 Actions Run + 33 其他），211 个 Run 均存在；DOC-070 分类复核 33 个非 Actions URL 与 PR 快照。上述 URL 统计基准是 `92f5a6d...`，本轮生产 HEAD 已前进到 `9054386...`，因此需确认两次后续提交是否改变 URL 文档范围，再关闭审计。当前 README 69 个、P4-18 目录 64 个本地 Markdown 链接均无缺失目标；这是入口文件路径检查，不等于 65 份文档正文的所有路径/锚点已在当前 HEAD 全量复扫。仍需完成正文路径/锚点、命令参数/权限/副作用、日期/状态一致性及最终接续入口验收。DOC-069/070 已更新审计登记；DOC-068 的 537/394 是旧提取器首轮结果，不再作为当前统计。生产 PR #1 Open 且 head 与 `9054386...` 一致；测试权威 HEAD 为 `b760394...`。P4-19 关闭后先完成 Python Listener 服务级 Harness 后续复现；TS-NET-02 暂缓。全程不修改 runtime/tests/protocol/schema/dependencies，不合并或删除分支。
+- **当前工作范围（2026-12-08 P4-19 最终核验）：** P4-17 双仓库文档内容/职责审计与分支盘点已完成；P4-18 统一目录与有限免责声明整理已完成；P4-19 仍 OPEN。当前生产 Git Tree 已刷新为 `truncated=false`、65 份 Markdown/TXT（60 Markdown + 5 TXT）。DOC-069/070 的 244 个跨文档 URL（211 Actions Run + 33 其他）仍是旧基准快照，DOC-074 仅证明当时后续三份治理文件 URL 集合未变化；当前完整 URL/Run 差集仍须以最新文档树重算/确认。相对 Markdown 路径历史扫描与重点文档锚点/手工路径批次见 DOC-073/076/078；ADB/Manifest 与 server2 运维副作用见 DOC-079/080；Rescue2 ADB 行为见 DOC-081。最新 DOC-082 扩展了 server2 HTTP 鉴权面与 Rescue2 APK 下载链审计：发现管理台页面注入控制 token、多个业务 GET 路由与媒体上传路由未见路由级鉴权，以及 install_any_apk 下载分支关闭 TLS 证书校验；这些是源码级风险发现，部署公网可达性尚未验证。剩余工作仍包括当前 HEAD 全量 URL/Run 差集、其余专题文档命令/路径/日期状态终审、部署边界和最终接续入口验收。P4-19 关闭后唯一接续仍为 Python Listener 服务级 Harness 后续复现；TS-NET-02 暂缓。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`，Exit 后先 Framework Design Freeze；隔离成果回灌和分支清理均后置。
 - **仓库分支目录：** [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) 记录双仓库 27 个分支的 HEAD 快照、关系、PR、CI 和归档分类；只作盘点，不执行清理。
 - **隔离测试证据目录：** [测试仓库 TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 记录各专题实际被测 SHA 与 Run，不覆盖生产状态或授权。
-- **专题文档审计登记册：** [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) 记录双仓库文档冲突、链接、状态语义与 P4-19 证据；当前最新条目为 DOC-070，本轮实时校准见 DOC-071。
+- **专题文档审计登记册：** [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) 记录双仓库文档冲突、链接、状态语义与 P4-19 证据；当前最新审计批次见 DOC-082（DOC-071～081 为连续补充快照）。
 - **恢复规则：** 本节是 2026-12-08 当前快照；下方 2026-12-07 段落保留为历史记录。恢复工作时仍须重新查询远端 HEAD、Blob SHA、CI、PR 和授权，不得把本节 SHA 当成永久实时值。
 
 - 治理阶段：TrackingService核心生命周期/网络路径/存储可靠性并行治理；LAN P2P V2仍持续推进。
@@ -566,3 +566,10 @@
 - rescue2.py 还提供权限/appops/Doze 修改、APK 下载安装/卸载/冻结、Root Shell 任意命令、网络开关、清数据、录屏和日志拉取；均需按有副作用管理工具对待。APK 安装前未见哈希/签名白名单验证。
 - clear_after 会向设备协议命令附加 :clear 标记，需进一步核验设备端清理条件。未执行任何设备操作。
 - P4-19 仍 OPEN，Stage 0 未 Exit。
+
+
+### 3.7 server2.py HTTP 鉴权与 Rescue2 下载链安全边界（DOC-082，2026-12-08）
+
+- 管理台页面未见身份校验，并将 `CONTROL_TOKEN` 注入 HTML；能读取页面的客户端可取得控制 token。多个设备状态/位置/日志/聊天 GET 路由与媒体上传 POST 路由未见路由级鉴权；实际公网暴露仍取决于部署网络、代理和防火墙，不能仅凭源码认定公网可访问。
+- Rescue2 `install_any_apk()` URL 下载分支关闭 TLS 证书与主机名校验后安装下载 APK；需优先评估来源认证风险。相关细节、已认证路由对照及未覆盖边界见 DOC-082。
+- 仅为静态源码审计，未执行 HTTP/ADB/设备/数据库操作或下载 APK；未修改 runtime/tests/protocol/schema/dependencies/workflow。P4-19 继续 OPEN，Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
