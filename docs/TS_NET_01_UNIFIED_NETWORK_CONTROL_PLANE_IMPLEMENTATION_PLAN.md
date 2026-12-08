@@ -27,14 +27,20 @@
 本文件是生产分支唯一权威的 TS-NET-01 专项计划；阶段审计结论、架构决策和状态以本文件及生产 GOVERNANCE_MASTER/治理事件日志为准。代码审计与隔离验证可在隔离分支执行；任何生产运行时代码同步均须另行授权。
 
 
-## 0.1 当前审计进度与代码基线（2026-12-04）
+## 0.1 当前审计状态与证据索引（2026-12-08）
 
-### 分支与代码基线
+### 当前分支与证据身份
 
-- 生产权威分支：`feature/lan-p2p-v2-only`；本轮审计文档写入前的权威快照 HEAD `426c0d766a7afa6e0cf34ff37937fc502684320a`；生产 `TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`（本轮生产提交仅改文档，运行时代码 Blob 未变化）。
-- 专项隔离分支：`fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前 HEAD `67caa3865248302f7417482986062170a0a6db35`；本轮运行时代码/测试审计基线 `3f94cfb810fa0247d84251bba218ea45ee7a3d86`，`TrackingService.java` Blob `42b94d5f778d8e567b11dfa28399823b935f502e`。
-- 隔离分支相对 `3f94cfb` 的后续 76 个提交经比较仅涉及 7 份文档文件；运行时代码、测试、依赖、协议和 workflow 未变化。生产与隔离分支并非线性关系，必须区分生产当前事实与隔离候选事实，禁止把隔离候选实现描述为已进入生产。
-- 当前 Android hello/ack 调用链审计同时核对了生产与隔离代码：TrackingService.java 中 handleAuthenticatedLanPacket()、sendPeerHello() 相关区段一致；LanChatDispatchContext、LanChatPathRegistry、LanChatStore 相关文件 Blob 也一致。该一致性只覆盖本次追踪的文件/区段，不替代全文件差异审计。
+- **生产权威分支：** `shua00/rebackmyphone3` / `feature/lan-p2p-v2-only`，当前盘点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d`。恢复时必须重新查询实时 HEAD。
+- **生产仓库 P0 候选分支：** `fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前盘点 HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`。它属于生产仓库，不是测试仓库隔离分支；当前 Push Run `47493794802` 为 failure，失败日志涉及测试时间替身缺少 `strftime`。该分支未通过本轮验收，不得据此同步或宣称修复完成。
+- **测试仓库隔离分支：** `shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`，当前盘点 HEAD `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`。
+- **Python P0 Harness 代码提交：** `07aadce80e2657de1951daeb0d9ff54adaff57b6`；Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)，7 Jobs success，Android Build skipped（路径过滤）。分支当前 HEAD `c3c9f54` 是后续文档更新，不应把该 SHA 误写成 Harness 代码 CI 的 head。
+- **固定生产 Baseline：** `1570d632f6be86a7895ad95b401b49706b90c13e`，只用于本 Harness 的精确源码对照，不是当前生产权威 HEAD。快照固定 chat.py、rescue2.py、server2.py 及其传递依赖 `lan_p2p_core.py`、`lan_p2p_network_paths.py` 的 Git Blob SHA。
+- **本批动态证据：** 同一组真实子进程、UDP Socket、SQLite 临时库和 loopback receiver 场景分别运行固定 Baseline 与 Candidate，覆盖 P0-1/1b/1c、P0-2、P0-3、P0-4、P0-5。P0-4 只证明旧任务尝试使用旧 Socket 发送 ACK，不证明 ACK 成功送达；P0-5 只证明 Worker 启动调用完成前 Socket 已发布且可发送，不外推为启动异常后整个 backoff 都保持发布。
+- **证据边界：** 这是隔离 CI 中固定生产源码快照的服务级 loopback/SQLite 证据；不等于当前生产 HEAD 全量回归、物理 LAN、多网卡、Android OEM、Armbian systemd 或真机验收。生产运行时代码未同步。
+- **当前工作顺序：** 先完成两个仓库的文档状态纠偏、证据索引与分支关系盘点；之后再逐条核实六条 Stage 0 审计线的证据和缺口。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；退出后必须先做 Framework Design Freeze。
+
+### 历史快照（2026-12-04；以下内容保留当时审计事实，不代表当前分支 HEAD）
 
 ### 首轮已确认事实（阶段 0 尚未完成）
 
