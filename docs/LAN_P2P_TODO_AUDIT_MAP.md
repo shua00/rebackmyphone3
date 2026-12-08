@@ -225,3 +225,28 @@
 - P0-B：Android/Python 对齐的 path state、route lease、failure reason、route decision 公共语义仍未形成完整可复用契约。
 - P0-C：Rescue2/Server2 网络感知复用、热点发现、跨网络指令、双向文件互传与业务账本隔离仍属于未完成目标。
 - 目前能证明的是 Android 侧若干路由/Listener 组件和自动化测试，不是整个统一 Network Awareness Control Plane 已完成。
+
+### 6.6 分组 1：#1035 普通 LAN 回归基线与受限 endpoint 兼容
+
+**历史基线身份**
+- #1035 对应源码快照 commit：ad911d29651165c991f759fb4fd5e31a9ed2e7a6。
+- 该快照对应 Push Run 45754370135，head_sha 精确为 ad911d29651165c991f759fb4fd5e31a9ed2e7a6；Run success，validate-python、detect-android-changes、build 三项成功。
+- Run 45754370135 是自动 CI/构建证据，不是手机间现场测试记录。项目既有历史记录中 #1035 有双 Android 普通 LAN 双向对讲成功的现场基线；不能把该历史结果外推为当前 V2 已通过。
+- 当前 TODO 仍要求先恢复并实测普通 LAN 双 Android 双向发现、peer.hello/peer.ack、route verified、消息与 ACK 闭环；该 6 项门槛保持 0/6。
+
+**确定的代码行为差异**
+- #1035 会在当前内存 verified route 缺失时，使用 Outbox target 持久化 endpoint 进行目标 Peer ID 绑定的认证 payload 单播，并记录实际成功发送 endpoint，供同一 messageId ACK 校验。
+- 当前 V2 不允许直接把 peer-wide SQLite endpoint 当作多路径 payload 授权；多 Listener 仍要求 path-scoped RouteBinding。
+- 后续已实现受限单 Listener 兼容策略：仅当前唯一 Listener、当前 Service/Listener/Path Generation、有效 durable verified lease、精确 endpoint、当前 LAN IPv4 subnet 全部匹配时才允许 cached endpoint fallback；每次 dispatch 边界重新校验。旧记录升级后不自动获得资格。
+- 当前生产相关 Blob：TrackingService.java 8be30a62c67033284ff141fd04ce508866f11101；LanChatCachedRoutePolicy.java fc89e4039de9adc6bd8109ba0f1b4f8cff2ad5fa；LanChatStore.java 976899b9ad71e3a817455814eb155b6748e64308。
+- 相关测试 Blob：LanChatCachedRoutePolicyTest.java 823475c7e6693e1b9355fc3ec6e10d024cad14a9；LanChatStoreCachedRouteTest.java 23db7b203748a0802fe47d97c9ca7705093c9e65。
+
+**CI 证据**
+- DB v15 受限 fallback 的历史 PR Run 46131608015 head 1419cf6ad8d2e85a6027e6cb6be20269600c88e1 为 success；它是当时的代码快照，不单独代表当前树。
+- 当前相关 Android/Python 代码树的后续完整 Push Run 47125149014 head 660d8ee554072b61138f6bc9e2bbd3a9a85a2488 为 8/8 Jobs success，Android build success；该 SHA 到当前生产 HEAD 的 compare 仅 docs 变化，故当前代码/测试树未被后续改变。
+- 这证明代码与自动化测试/构建通过，不证明 #1035 普通 LAN 双 Android 现场回归已解决。
+
+**当前判断**
+- 已有明确兼容设计和单 Listener 受限 fallback 代码，不应无条件恢复旧版 peer-wide endpoint 直投。
+- #1035 的双 Android 历史行为与当前 V2 的现场回归仍需在指定设备/拓扑上重新验收；必须记录双向发现、双向 challenge/ACK、RouteBinding、fallback 是否命中、实际成功 endpoint 和最终消息 ACK。
+- 因此分组 1 六项仍保持 0/6；不得因代码/CI 通过而批量勾选。
