@@ -383,3 +383,11 @@
 - Rescue2/Server2 的 v2 LAN chat discovery/ACK、Server2 HTTP pending command queue/TTL/feedback 是既有局部能力。它们不证明普通管理命令的同 commandId UDP/HTTP/session 回退、统一状态账本、热点 NAT 主动出站会话或双向文件互传闭环。
 - Rescue2 旧管理命令 UDP send 与 v2 chat 的 socket/协议/账本不同；Server2 chat_msg fallback 的共享 message_id 也不能外推为一般 command routing。
 - 当前判断：P0-B 设计原则已有、跨平台实现语义未对齐；P0-C 局部能力已有、统一业务路由与真机闭环未验证。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## P4-13：测试仓库隔离候选差异与复用边界（2026-12-08）
+
+- 测试仓库已存在 Python ProcessShutdownCoordinator、chat.py/rescue2.py/server2.py 进程级 shutdown 接入，以及真实子进程/Socket/Worker 释放测试；相关隔离提交分别通过增量 CI。生产分支对应源文件 Blob 不同，尚未同步。
+- Android 隔离分支存在额外的 non-Wi-Fi transport candidate 排除策略和 matrix tests；较早版本 APK 构建成功，但最终排除策略精炼提交的 Build APK 失败，不能直接复用或合并。
+- 上述候选属于进程生命周期治理和 Android transport 分类，不等于 P0-B 跨平台 path state/lease/decision 契约，也不等于 P0-C UDP/HTTP/session 统一命令路由与热点/文件真机闭环。
+- 当前测试分支的 Python peer 表仍以 receiver_scope+peer_id 为主键，network_paths 模块 Blob 与生产相同；未发现 Peer×Path Identity/Generation schema/状态机候选。
+- 生产 runtime、tests、protocol、schema、dependencies 保持只读；不改 TODO checkbox。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
