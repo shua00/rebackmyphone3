@@ -53,6 +53,7 @@
 | [PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md](PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md) | 项目级低资源、事件驱动、可靠通信设计原则；适用于 Android、Python 服务、LAN P2P、Rescue2/Server2 及后续模块。属于架构原则，不是实现完成声明。 |
 | [UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md](UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md) | 统一网络感知、自适应路由、路径验证与失效恢复的项目级架构目标；按阶段实施。 |
 | [TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md) | TS-NET-01 P0 专项权威计划：统一网络控制面审计、Android/Python 路径协同、阶段门槛与证据；阶段0仍为只读审计，不代表实现完成。 |
+| [TS-NET-01 Python 三服务隔离验证报告（测试仓库）](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md) | 测试仓库专用证据：进程退出接入与固定生产 Baseline/Candidate Listener P0 Harness；最新 Harness 代码 SHA 07aadce、Run 47982911095（7 Jobs success，Android Build skipped）。只证明隔离服务级场景，不代表当前生产 HEAD、真机或 Stage 0 已通过。 |
 | [FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md](FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md) | 文件传输双模式、远程策略、授权和恢复边界的项目级产品/架构契约；覆盖 Android、Rescue2、Server2。 |
 
 ## 3. LAN P2P V2 架构与实现设计
