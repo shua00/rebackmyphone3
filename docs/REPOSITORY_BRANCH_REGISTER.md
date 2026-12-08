@@ -1,0 +1,126 @@
+# 双仓库分支关系与归档登记册
+
+> **快照日期：** 2026-12-08。以下 HEAD 是本轮分支关系盘点的起点快照；本登记册及相关索引后续提交只修改文档。恢复时必须重新查询分支 HEAD、CI、PR 和分支保护。
+>
+> **权威分支：** 生产仓库 `feature/lan-p2p-v2-only`；隔离验证工作分支为测试仓库 `test/ts-net-01-p0-ingress-lease-20261205`。两个仓库的 `main` 均不是当前项目工作权威分支。
+>
+> **清理原则：** 本登记册只分类，不删除、不重置、不合并任何分支。任何清理操作都必须先检查 PR、CI、提交引用、专题文档和候选证据，并另行获得明确授权。
+
+## 1. 盘点摘要
+
+| 项目 | 生产仓库 | 测试仓库 |
+|---|---:|---:|
+| 分支数 | 7 | 20 |
+| 盘点起点权威 HEAD | `98642e4bfd3fa7b4b0affb55b19cf13386863e21` | `9272da89692e0699427bc60b823d4c8928a257e6` |
+| 当前权威分支 | `feature/lan-p2p-v2-only` | `test/ts-net-01-p0-ingress-lease-20261205` |
+| 分支保护字段 | 全部分支 false | 全部分支 false |
+| 保护规则核查 | Rulesets 查询为空；传统 Branch Protection 查询返回 403，详情未核实 | 本轮未发现启用的分支保护 |
+
+两个仓库的 `main` 在盘点时都只有 38 个文件；生产权威分支有 306 个文件，测试权威分支有 325 个文件。两条 main 都是明显较早的骨架状态，不应作为当前开发或合并目标。
+
+## 2. 生产仓库分支（7）
+
+仓库：[`shua00/rebackmyphone3`](https://github.com/shua00/rebackmyphone3)
+
+| 分支 | HEAD（盘点起点） | 与生产权威分支关系 | Push CI / PR | 分类与处理建议 |
+|---|---|---|---|---|
+| `feature/lan-p2p-v2-only` | `98642e4` | 当前权威分支 | 当前 HEAD 无 Push Run（本轮为文档提交） | **保留：生产权威。** 所有生产状态与授权以此分支的治理总控为准 |
+| `main` | `a0ae132` | diverged；3 commits ahead / 3053 behind；树仅 38 文件 | Run [47116748517](https://github.com/shua00/rebackmyphone3/actions/runs/47116748517) success；PR [#1](https://github.com/shua00/rebackmyphone3/pull/1) Open，head 为生产权威分支、base 为 main | **保留：旧默认分支。** `app/build.gradle` 与权威分支不同，main 缺少当前 diagnostics 可选构建配置；PR #1 不应仅凭 mergeable 状态直接合并 |
+| `feature/lan-p2p-v2-only2` | `481dc2c` | 生产权威分支祖先；无独有提交 | Run [45780217731](https://github.com/shua00/rebackmyphone3/actions/runs/45780217731) success | **历史基线。** 当前权威分支已包含其历史；保留供追溯，暂不删除 |
+| `archive/rescue2-diagnostics-2026-11-27` | `f610cdb` | 生产权威分支祖先；无独有提交 | Run [45883687354](https://github.com/shua00/rebackmyphone3/actions/runs/45883687354) failure | **历史归档。** 失败是该历史 SHA 的 CI 记录，不代表当前权威分支失败 |
+| `fix/ci-test-lifecycle-races-20261203` | `1244ed3` | diverged；4 commits ahead / 219 behind；差异报告涉及 2 个测试文件，但两个文件 Blob 与生产权威分支完全相同 | 当前分支 HEAD 无 Push Run；PR [#2](https://github.com/shua00/rebackmyphone3/pull/2) Closed / Merged | **已合并历史分支。** 文件内容已与生产权威一致；可列为后续归档候选，但先保留以完成 PR/提交引用核对 |
+| `fix/lan-p2p-vpn-path-filter` | `e37b2d7` | 生产权威分支祖先；无独有提交 | Run [46119562906](https://github.com/shua00/rebackmyphone3/actions/runs/46119562906) failure | **历史修复分支。** 当前权威分支已包含其历史；失败 Run 不应当作当前失败 |
+| `fix/p0-ts-net-01-primary-ingress-lease-20261203` | `6fec8eb` | diverged；共同祖先 `74cce04`；146 commits ahead / 217 behind；17 个差异文件，包含运行时代码、测试和 workflow | Run [47493794802](https://github.com/shua00/rebackmyphone3/actions/runs/47493794802) failure | **需修复/重点审查。** 这是生产仓库分支，不是测试仓库隔离分支；失败涉及测试时间替身缺少 `strftime`。保持只读，不合并、不删除，不把它当作已验收修复 |
+
+### 2.1 生产分支关系结论
+
+- `feature/lan-p2p-v2-only2`、archive、VPN fix 均为当前权威分支祖先；它们不是独立于权威分支的未合并候选。
+- lifecycle fix 分支虽然提交图分叉，但其 compare 报告中的两个测试文件 Blob 已与生产权威分支一致，PR #2 已合并。它可以进入后续归档候选清单，但不在本轮删除。
+- P0 ingress Lease 分支是唯一包含大规模独有生产运行时代码/测试/workflow 差异的重点分支；CI failure 尚未修复，不能合并。
+- `main` 与权威分支差异大且文件规模明显较小。PR #1 保持 Open；不建议在没有明确迁移方案时合并或重置。
+
+## 3. 测试仓库分支（20）
+
+仓库：[`shua00/rebackmyphone3test`](https://github.com/shua00/rebackmyphone3test)
+
+下表的“祖先”指分支 HEAD 是当前 TS-NET-01 隔离分支历史上的祖先，没有独有提交；“分叉”表示存在独有候选提交，不能仅按时间判断已被替代。
+
+| 分支 | HEAD（盘点起点） | 与 TS-NET-01 权威隔离分支关系 | Push CI / PR | 分类与处理建议 |
+|---|---|---|---|---|
+| `test/ts-net-01-p0-ingress-lease-20261205` | `9272da8` | 当前隔离权威分支 | 当前 HEAD 无 Push Run；Harness 代码 SHA `07aadce` 对应 Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)，7 Jobs success、Android Build skipped | **保留：当前 TS-NET-01 隔离分支。** 不等于生产验收 |
+| `test/ts-data-02-log-upload-snapshot` | `a4e74c9` | diverged；53 commits ahead / 216 behind；13 个差异文件 | 当前 HEAD 无 Push Run；代码 SHA `27d242a` 对应 Run [47047132814](https://github.com/shua00/rebackmyphone3test/actions/runs/47047132814) 8/8 success | **保留：独立专题候选。** 日志上传代码/测试仍有多设备、网络切换和现场风险 |
+| `test/ts-db-07-python-outbox-bounds` | `85b9472` | diverged；14 commits ahead / 216 behind；8 个差异文件 | 当前 HEAD 无 Push Run；代码 SHA `7a8bf2e` 对应 Run [46855931048](https://github.com/shua00/rebackmyphone3test/actions/runs/46855931048) 8/8 success；Draft PR [#2](https://github.com/shua00/rebackmyphone3test/pull/2) Open | **保留：独立专题候选。** 等待独立审查；不生产同步 |
+| `test/ts-lc-01-02-registration-race` | `cb69f75` | diverged；59 commits ahead / 216 behind；13 个差异文件 | 当前 HEAD 无 Push Run；代码 SHA `7d8b510` 对应 Run [47008816846](https://github.com/shua00/rebackmyphone3test/actions/runs/47008816846) 8/8 success | **保留：当前 TS-LC 候选。** 使用 ServiceRegistrationGate；与 registrationLock 旧候选分开 |
+| `test/ts-lc-01-02-registration-destroy-race-prod-baseline` | `3e62802` | diverged；19 commits ahead / 216 behind；12 个差异文件 | 当前 HEAD 无 Push Run；历史代码 SHA `d311be6` 对应 Run [46881280116](https://github.com/shua00/rebackmyphone3test/actions/runs/46881280116) 8/8 success；Draft PR [#4](https://github.com/shua00/rebackmyphone3test/pull/4) Open | **保留：旧 registrationLock 候选。** 与当前 ServiceRegistrationGate 实现不同，不得混用测试证据 |
+| `test/ts-lc-01-02-registration-destroy-race` | `9a2d106` | diverged；11 commits ahead / 1814 behind；5 个差异文件 | 当前 HEAD 无 Push Run；相关旧 PR [#3](https://github.com/shua00/rebackmyphone3test/pull/3) Closed / Superseded，但 PR head SHA 与当前分支 HEAD 不同 | **历史候选。** 保留以追溯 base mismatch；不可把 PR #3 状态当作当前分支完整状态 |
+| `test/ts-listener-01-noop-reschedule-prod-baseline` | `150d523` | diverged；19 commits ahead / 216 behind；11 个差异文件 | 当前 HEAD 无 Push Run；代码 SHA `5812c70` 对应 Run [46883571471](https://github.com/shua00/rebackmyphone3test/actions/runs/46883571471) attempt 2，8/8 success | **保留：独立 Listener 候选。** 真机/OEM 与独立审查仍需单独处理 |
+| `test/trackingservice-wifilock-solution-a-2120cef` | `6528930` | diverged；4 commits ahead / 271 behind；4 个差异文件 | Run [46817694652](https://github.com/shua00/rebackmyphone3test/actions/runs/46817694652) 8/8 success；Draft PR [#1](https://github.com/shua00/rebackmyphone3test/pull/1) Open | **保留：独立 WifiLock 候选/验证记录。** 与当前生产文件 Blob 不完全相同，不能仅按旧生产同步记录归档 |
+| `test/ts-db-06-storage-pressure` | `cae82b5` | 当前 TS-NET-01 分支祖先；无独有提交 | 当前 HEAD 无 Push Run；实际测试代码 SHA `e17ba9a` 对应 Run [46833148923](https://github.com/shua00/rebackmyphone3test/actions/runs/46833148923) 8/8 success；Run 后 36 个提交仅 docs 变化 | **历史已验证专题分支。** 报告和证据保留；代码历史已进入 TS-NET-01 分支祖先链 |
+| `test/trackingservice-ts-test-01` | `da66d7c` | 当前 TS-NET-01 分支祖先；无独有提交 | Run [46825787742](https://github.com/shua00/rebackmyphone3test/actions/runs/46825787742) attempt 2，8/8 success | **历史已验证测试分支。** 代码历史已进入当前隔离分支祖先链 |
+| `test/trackingservice-wakelock-ts-res02-fix` | `5fc356c` | 当前 TS-NET-01 分支祖先；无独有提交 | Run [46820903943](https://github.com/shua00/rebackmyphone3test/actions/runs/46820903943) 8/8 success | **历史已验证候选。** 保留证据，不再视为独立于当前隔离分支的未合并候选 |
+| `test/trackingservice-wakelock-baseline-3cd9def` | `170424b` | 当前 TS-NET-01 分支祖先；无独有提交 | Run [46818936707](https://github.com/shua00/rebackmyphone3test/actions/runs/46818936707) failure | **失败历史基线。** 保留失败记录，不作为成功证据 |
+| `test/trackingservice-wakelock-tsres01-crosscheck` | `64539a7` | 当前 TS-NET-01 分支祖先；无独有提交 | Run [46819761023](https://github.com/shua00/rebackmyphone3test/actions/runs/46819761023) failure | **失败交叉验证分支。** 保留失败记录，不作为成功证据 |
+| `test/trackingservice-wifilock-94f7dcda` | `09a711e` | 当前 TS-NET-01 分支祖先；无独有提交 | Run [46806955520](https://github.com/shua00/rebackmyphone3test/actions/runs/46806955520) failure | **失败历史基线。** Solution A 是另一条独立分叉候选 |
+| `test/ts-listener-01-noop-reschedule` | `481dc2c` | 当前 TS-NET-01 分支祖先；无独有提交 | 当前 HEAD 无 Push Run | **历史基础分支。** 新的 production-baseline 候选独立分叉，需保留各自证据边界 |
+| `archive/rescue2-diagnostics-2026-11-27` | `f610cdb` | 当前 TS-NET-01 分支祖先；无独有提交 | 当前 HEAD 无 Push Run | **历史归档。** 不再是独立候选 |
+| `feature/lan-p2p-v2-only`（测试仓库） | `94f7dcd` | 当前 TS-NET-01 分支祖先；无独有提交 | Run [46765399546](https://github.com/shua00/rebackmyphone3test/actions/runs/46765399546) failure | **历史基线。** 不得与生产仓库同名分支混淆 |
+| `feature/lan-p2p-v2-only2`（测试仓库） | `481dc2c` | 当前 TS-NET-01 分支祖先；无独有提交 | 当前 HEAD 无 Push Run | **历史基线。** 当前隔离分支已在其历史之后继续演进 |
+| `fix/lan-p2p-vpn-path-filter`（测试仓库） | `e37b2d7` | 当前 TS-NET-01 分支祖先；无独有提交 | 当前 HEAD 无 Push Run | **历史修复分支。** 不再是独立候选 |
+| `main`（测试仓库） | `bcd2f66` | diverged；2 commits ahead / 2997 behind；树仅 38 文件 | Run [46849601971](https://github.com/shua00/rebackmyphone3test/actions/runs/46849601971) success | **旧默认分支。** 与当前 325 文件隔离工作分支差异极大，不作为测试或生产合并目标 |
+
+## 4. PR 对照
+
+### 生产仓库
+
+| PR | 状态 | Base → Head | 分支登记结论 |
+|---|---|---|---|
+| [#1 Feature/lan p2p v2 only](https://github.com/shua00/rebackmyphone3/pull/1) | Open / 非 Draft | `main` ← `feature/lan-p2p-v2-only` | 当前权威分支到旧 main 的 PR；不应仅凭 mergeable 状态合并 |
+| [#2 Fix flaky Android lifecycle unit tests](https://github.com/shua00/rebackmyphone3/pull/2) | Closed / Merged | `feature/lan-p2p-v2-only` ← `fix/ci-test-lifecycle-races-20261203` | 变更已合并；分支保留至归档检查完成 |
+
+### 测试仓库
+
+| PR | 状态 | Base → Head | 分支登记结论 |
+|---|---|---|---|
+| [#1 WifiLock Solution A](https://github.com/shua00/rebackmyphone3test/pull/1) | Draft / Open | `test/trackingservice-wifilock-94f7dcda` ← `test/trackingservice-wifilock-solution-a-2120cef` | 独立候选；未关闭审查前保留 |
+| [#2 TS-DB-07 Outbox bounds](https://github.com/shua00/rebackmyphone3test/pull/2) | Draft / Open | `test/ts-db-06-storage-pressure` ← `test/ts-db-07-python-outbox-bounds` | 独立候选；等待审查 |
+| [#3 TS-LC 旧候选](https://github.com/shua00/rebackmyphone3test/pull/3) | Closed / 未合并 | `feature/lan-p2p-v2-only2` ← `test/ts-lc-01-02-registration-destroy-race` | 已标记 Superseded；保留分支作为历史 |
+| [#4 TS-LC registrationLock 候选](https://github.com/shua00/rebackmyphone3test/pull/4) | Draft / Open | `test/ts-db-07-python-outbox-bounds` ← `test/ts-lc-01-02-registration-destroy-race-prod-baseline` | 与当前 ServiceRegistrationGate 候选不同；不混用证据 |
+| [#5 Fragment continuation lease](https://github.com/shua00/rebackmyphone3test/pull/5) | Closed / 未合并 | `feature/lan-p2p-v2-only` ← `test/ts-net-01-p0-ingress-lease-20261205`（PR head SHA `0fc9250`） | 旧 TS-NET 候选 PR；当前隔离分支已继续演进至 `9272da8`，PR 不代表最新分支 HEAD |
+
+## 5. 清理分类与建议顺序
+
+### 保留为当前权威/独立候选
+
+- 生产：`feature/lan-p2p-v2-only`。
+- 测试：`test/ts-net-01-p0-ingress-lease-20261205`。
+- 独立专题候选：TS-DATA-02、TS-DB-07、TS-LC-01/02 当前候选、TS-LC registrationLock 历史候选、TS-LISTENER-01 production-baseline、WifiLock Solution A。
+
+### 保留为历史/归档候选（不再独立于当前隔离分支）
+
+- 生产：`feature/lan-p2p-v2-only2`、`archive/rescue2-diagnostics-2026-11-27`、`fix/lan-p2p-vpn-path-filter`。
+- 测试：archive、feature 两条、fix/vpn、TS-TEST-01、WakeLock 三分支、WifiLock baseline、TS-DB-06、旧 Listener no-op 分支。
+- 这些分支 HEAD 是当前 TS-NET-01 分支祖先；可在后续做引用/PR/文档依赖检查后，提出归档或删除方案。本次不执行清理。
+
+### 已合并/内容已同步，待归档核查
+
+- 生产 `fix/ci-test-lifecycle-races-20261203`：PR #2 已合并，两个差异测试文件 Blob 与生产权威分支相同。
+- 不因 PR merged 就立即删除分支；先检查是否有文档、工作流、外部引用依赖。
+
+### 需修复/重点审查
+
+- 生产 `fix/p0-ts-net-01-primary-ingress-lease-20261203`：146 个独有提交、17 个差异文件、Push CI failure。保持只读，先修测试 Harness/时间替身，再重新审查完整差异和 CI；不自动同步生产。
+
+### 不作为合并目标
+
+- 两个仓库的 `main`：均为 38 文件的旧骨架分支，与当前工作分支差异很大。
+- 测试仓库旧 feature 分支的失败 Run 不得当作当前生产权威分支失败。
+
+## 6. 后续清理门槛
+
+1. 先确认分支是否被 Open PR、Draft PR、Issue、Workflow、Release、文档链接或外部自动化引用。
+2. 确认当前权威分支是否完整包含该分支所需的代码/测试/文档；仅“是祖先”不自动等于可删除，仍需检查专题证据是否有独立价值。
+3. 对独立候选，明确其当前有效性、与生产代码的差异、CI 对应 SHA 和审查状态。
+4. 归档时先更新本登记册、专题 README 和证据登记册；需要删除时单独向用户说明具体分支、影响和可恢复方式并取得授权。
+5. 不把“无 Push Run”解释为通过/失败；不把旧 SHA 的 CI 结果自动转移到当前 HEAD。
+6. 分支保护字段当前均为 false；在任何生产协作合并前，需先重新核实仓库 Rulesets/Branch Protection 权限和实际设置。
+
