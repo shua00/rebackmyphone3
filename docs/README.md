@@ -17,6 +17,7 @@
 | 0 | [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) | 全项目唯一权威当前状态、专题总表、当前任务、授权/验证/交付状态和恢复步骤 | 每次开始、恢复或切换治理任务时首先阅读 |
 | 0.5 | [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) | 生产/测试两个仓库全部 27 个分支的 HEAD、共同祖先/独有提交、CI、PR、保留/历史/待修复分类；只作盘点快照，不执行分支清理 | 评估分支、PR、历史候选或归档前阅读 |
 | 0.6 | [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) | 双仓库专题文档状态与引用审计登记册；记录冲突、旧基线、权威边界和后续逐批审计状态；首轮并未逐段审查全部文档 | 核对文档状态、处理引用冲突或恢复文档治理工作时阅读 |
+| 0.65 | [DOCUMENT_CATALOG_P4-18.md](DOCUMENT_CATALOG_P4-18.md) | 双仓库统一文档总目录：按文档名、用途、仓库范围和权威边界检索生产/测试文档及根目录历史文件 | 需要跨仓库查找文档、确认用途或判断应读哪一版时阅读 |
 | 0.7 | [DOCUMENT_INVENTORY_2026-12-08.md](DOCUMENT_INVENTORY_2026-12-08.md) | P4-16 生产/测试仓库 Markdown 文件树、Blob SHA、同名差异和独有文档快照；只证明文件身份，不代表内容审计完成 | 执行 P4-17 逐份文档内容审计、P4-18 建立统一目录时阅读 |
 | 0.8 | [LAN_P2P_TODO_AUDIT_MAP.md](LAN_P2P_TODO_AUDIT_MAP.md) | 574 项 LAN P2P TODO 的 65 个主分组映射、证据层级和逐项审计状态；不改变 checkbox，也不授权 backlog 实施 | 核对 TODO 分组、Stage 0 门槛和源码/CI/真机证据时阅读 |
 | 0.9 | [GOVERNANCE_EVENTS/2026-12.md](GOVERNANCE_EVENTS/2026-12.md) | 按日期记录治理决策、授权、证据和范围边界；属于事件历史，不替代 GOVERNANCE_MASTER 当前状态 | 追溯治理决策和批次交付依据时阅读 |
