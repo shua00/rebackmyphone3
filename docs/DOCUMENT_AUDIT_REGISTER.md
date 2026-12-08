@@ -29,7 +29,7 @@
 | DOC-005 | 中 | 生产与测试仓库 `docs/LAN_P2P_TODO.md` | 原文 2026-12-01 更新日期及 backlog 项可能被误读为当前执行顺序/授权；各项勾选尚未逐条与 12-08 总控核对 | 已更新治理边界说明：明确其为长期 backlog，Stage 0 未退出前生产只读，退出后先 Framework Design Freeze；两仓库 README 同步澄清。并将 2026-11-27 的“剩余 4 批”估算、2026-11-27 优先级和 2026-11-26 批次状态明确标为历史快照。574 个 checkbox 尚未逐项按当前 SHA/CI/真机证据复核 | IN_PROGRESS（边界已澄清，条目审计未完成） |
 | DOC-006 | 低 | 生产/测试 README 对 `LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md` 的索引描述 | 报告本身已标明 2026-11-27 历史快照，但索引描述未突出其时间边界 | 已在生产与测试 README 中标注为 2026-11-27 历史审计快照，并说明后续状态应看较新的专题记录/生产总控；保留原报告 | CLOSED |
 | DOC-007 | 低 | 生产 `docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` | 顶部 2026-11-29 基线和“当前实时交接”措辞容易被误读为当前 HEAD | 已将首部标为历史生产代码基线快照，并说明文末专题记录更新至 2026-12-08；旧 CI/SHA 保留为历史证据，当前全局状态仍以治理总控为准 | CLOSED（生产进度文档提交 `fd713e6`） |
-| DOC-008 | 已核实 | 两仓库 `docs/README.md` 与 `docs/engineering-assets/` | README 的两个模板链接均有对应文件；首轮链接扫描出现的两个“缺失”只是因为模板位于子目录 | 无需修复；递归核对已确认资源存在 | CLOSED |
+| DOC-008 | 已核实 | 两仓库 `docs/README.md` 与 `docs/engineering-assets/` | README 的两个模板链接均有对应文件；首轮链接扫描出现的两个“缺失”只是因为模板位于子目录 | 无需修复；递归核对已确认资源存在 | CLOSED |\n| DOC-009 | 低 | 生产仓库根目录 `RESCUE2_RDS1_REFERENCE_MODEL.md` 与规范入口 `docs/RESCUE2_RDS1_REFERENCE_MODEL.md` | 两份 297 行副本仅第 3 行不同：根目录副本包含 RDS 缺陷台账链接，`docs/` 规范入口遗漏该链接 | 已将 `docs/` 规范入口第 3 行对齐根目录副本；两者 Blob SHA 均为 `ee2a8d0f9b83b198f52628671a0f74a72763236b`。同时核对两仓库 7 份 RDS 核心文档内容/Blob 一致 | CLOSED（提交 `e277776`） |
 
 ## 3. 已确认一致的关键治理事实
 
@@ -48,7 +48,7 @@
 - 每次修正文档前重新读取目标分支 HEAD 和文件 Blob SHA；同一批只做必要的 Markdown 文档修改，并同步更新索引/治理事件。
 - 本登记册完成不代表 Stage 0 退出，也不授权生产代码修改或隔离代码同步。
 
-## 5. 下一批审计顺序
+## 5. P4-02：RDS 文档交叉核对（2026-12-08）\n\n已核对生产与测试仓库以下 7 份 RDS 文档：`RESCUE2_RDS0_OPEN_DECISIONS.md`、`RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md`、`RESCUE2_RDS_ENABLEMENT_CHECKLIST.md`、`RESCUE2_RDS_DEFECT_LEDGER.md`、`RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md`、`RESCUE2_RDS1_REFERENCE_MODEL.md`、`RESCUE2_DIAGNOSTICS_ARCHIVE.md`。两仓库同名文件的 Blob SHA 均一致。其共同状态边界一致：C02 代码级缺陷与自动化验收已完成；远程 Transport 仍封存；跨进程/OS 强杀/断电/真实设备升级/真机及真实 Transport 未验证；检查清单不是启用授权。RDS-1 生产根目录/`docs/` 两份副本原有一行差异已修正并对齐。\n\n## 6. 下一批审计顺序
 
 1. DOC-001/002：先修复测试仓库 LAN P2P 进度文档的身份、权威边界和旧快照措辞。
 2. DOC-003/004：重核 TrackingService 风险台账与进度文档，建立旧审计线索到当前生产 Blob 的追踪关系。
