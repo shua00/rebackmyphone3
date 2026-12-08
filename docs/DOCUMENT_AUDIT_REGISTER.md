@@ -264,3 +264,14 @@
 - 已知 PR #1–#5 的 API 状态已在 DOC-024/分支登记册复核；旧 PR 状态不替代当前分支 HEAD 状态。
 - 145 个 GitHub URL 中的所有历史 Actions Run 尚未逐条读取；非 GitHub 外部站点也未逐条检查。P4-19 因此仍 OPEN，不得把抽样通过描述为全部外链通过。
 - 本条只记录外链抽样和剩余验收边界，不修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## DOC-030：P4-19 文档状态边界与测试副本免责声明复核（2026-12-08）
+
+- LAN_P2P_TODO.md 生产/测试两版均已明确：这是长期 backlog，不等于当前执行顺序或生产修改授权；[x] 不自动代表真机/端到端验收通过，[ ] 不自动构成获准执行任务。未修改任何 checkbox。
+- LAN_P2P_V2_CONTINUITY_AUDIT.md 生产版已有 2026-11-26 历史快照说明；测试版缺失。本轮只在测试副本增加同范围历史免责声明，明确“下一步”是当时建议，不是当前 backlog/授权。
+- LAN_P2P_ACCEPTANCE_MATRIX.md 生产版已有“状态条目是记录日期历史快照”的说明；测试版缺失。本轮只在测试副本补同一状态解释，未删减或降级任何验收条目。
+- RESCUE2_RDS0_OPEN_DECISIONS.md 两版均已明确 D1-D7 属架构建议，不是当前生产行为或实施授权；已实施项与未解决事项按文档第 8 节及后续证据区分。本轮不修改其决策内容。
+- LAN_P2P_V2_IMPLEMENTATION_PROGRESS、TrackingService 审计/进度、TS-DB-07 测试副本均已声明测试仓库的隔离证据职责与生产权威边界，保留其独立状态，不镜像覆盖。
+- P4-19 仍待完成外部 GitHub/非 GitHub URL 全量可访问性、文档内手工路径/命令、日期与状态一致性、最终接续入口验收；当前不能宣布全部文档治理完成。
+- 本轮只修改两份测试 Markdown 的免责声明；无 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox 变更。docs-only commits 未触发匹配 Push Run，不表述为 CI 通过。
