@@ -558,3 +558,11 @@
 - 控制面默认鉴权开启，但 DF_CONTROL_AUTH=0 会跳过鉴权；控制动作包含设备清理、命令队列清空/撤回。clear_cmd_queue 会丢弃待下发命令；clean_device 保留历史且待确认队列非空时拒绝删除。
 - 上传日志路由从 URL query 读取设备 token；history/messages/chat_history GET 路由片段未见 token 校验，列为待复核部署边界，不作为已确认公网漏洞结论。未执行 API/数据库操作。
 - P4-19 继续 OPEN，Stage 0 未 Exit；命令副作用与路由边界仍须完成剩余范围核验。
+
+
+### 3.6 rescue2.py 设备管理与 ADB 工具行为核验（DOC-081，2026-12-08）
+
+- DOC-081 发现 ADB E-8 调试菜单对 TrackingService exported=false 组件发起显式 startservice，却忽略 subprocess returncode/stderr 并无条件提示“指令已发送”；与 DOC-079 的 Manifest 可达性结论冲突，列为工具缺陷候选，未改代码。
+- rescue2.py 还提供权限/appops/Doze 修改、APK 下载安装/卸载/冻结、Root Shell 任意命令、网络开关、清数据、录屏和日志拉取；均需按有副作用管理工具对待。APK 安装前未见哈希/签名白名单验证。
+- clear_after 会向设备协议命令附加 :clear 标记，需进一步核验设备端清理条件。未执行任何设备操作。
+- P4-19 仍 OPEN，Stage 0 未 Exit。

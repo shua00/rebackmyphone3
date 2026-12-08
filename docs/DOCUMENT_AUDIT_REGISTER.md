@@ -727,3 +727,16 @@
 - 初步观察：`GET /api/history`、`GET /api/messages`、`GET /api/chat_history` 路由片段未见 token 校验；需结合部署网络边界和完整路由审计确认其预期暴露范围。此为待复核安全项，不在本轮修改代码。
 - 本轮仅静态审计并记录副作用；未执行 DELETE/VACUUM、未访问 endpoint、未调用控制 API、未清理队列/设备、未修改 runtime/tests/schema/workflow。
 - P4-19 仍 OPEN：还需完成剩余文档命令映射、路由/部署边界复核、日期状态和最终入口验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-081：rescue2.py ADB/远程日志/安装管理操作核验（2026-12-08）
+
+- 审计基准：生产 `feature/lan-p2p-v2-only` HEAD `9f4849f66fb6d3198eb227d39ca363aa12f30743`；静态读取根目录 `rescue2.py`（2417 行），重点检查 ADB 管理菜单、APK 安装/卸载、Root Shell、日志拉取和远程拉日志函数。未连接任何 Android 设备，未执行菜单或命令。
+- ADB 菜单项 E-8（源码约 2081–2084 行）通过 `adb shell am startservice -n <pkg>/.TrackingService -a ACTION_...` 发送调试 action；调用 `subprocess.run(..., capture_output=True)` 后未检查 returncode，也未输出 stderr，随后无条件打印“指令已发送”。结合 DOC-079 已核实的 Manifest `TrackingService exported=false`，该菜单不能被视为当前版本已验证可用；ADB shell 调用可能 Permission Denial，且当前实现会掩盖失败并给出成功式提示。此为明确的文档/工具行为缺陷候选，未改代码。
+- ADB 菜单 E-1 与远程陪伴菜单权限注入项会批量修改 appops、授予权限并加入 Doze 白名单；部分命令可能因 Android 版本、权限保护级别或 OEM 策略失败。E-1 仅打印成功子命令的部分信息，最终“完成”不代表全部成功；未提供统一回滚流程。
+- APK 安装菜单可从用户输入 URL 下载 APK/ZIP 后安装；部分路径使用 `adb install -r -g` 或 `-t -d`，失败分支可卸载旧包，甚至尝试 `pm disable-user --user 0` 冻结应用。工具未见安装前签名/哈希白名单验证；第三方 APK 安装和签名冲突处理均属高风险设备变更。远程下载地址与 GitHub Token 由操作者输入，必须只使用可信来源。
+- Root Shell 菜单在设备已 Root 且授权后提供交互式任意 Shell 命令执行（单条最长等待 300 秒）；这不是受限诊断接口，具备设备级高权限，应视为完全控制能力。
+- `pull_logs_multi(target_ips, temp_url, clear_after)` 会向指定设备发送 `FIND_ME_UPLOAD_LOG`，当 `clear_after=true` 时附加 `:clear` 标记；这会请求设备端按协议处理上传后清理，必须先核对接收端实现与上传成功条件，不应默认当作无损日志读取。本轮未执行该操作。
+- 设备网络切换菜单会连续关闭/恢复 Wi-Fi 与移动数据；强杀 App、清除 App 数据、权限注入、安装/卸载/冻结、录屏和全量日志拉取均会改变设备状态或收集敏感数据。操作前必须确认唯一目标设备序列号并记录恢复步骤。
+- E-8 的错误吞没与 exported=false 可达性冲突、菜单成功提示不检查 returncode，列入后续工具缺陷待处置；按治理门禁本轮不改 runtime。DOC-080 中 server2.py 的控制面、清队列与数据库清理风险继续有效。
+- P4-19 仍 OPEN；尚需将剩余 ADB 菜单逐项对照当前 Manifest/Android 版本，并核验恢复步骤、路由部署边界和最终治理入口。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
