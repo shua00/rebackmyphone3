@@ -1,21 +1,21 @@
 # LAN P2P v2 实施总路线与交接记录
 
-> 本文件仅记录 LAN P2P 专题技术路线、阶段结果、决策和专项验证证据，不是全项目治理总控。全局当前状态、跨专题优先级、授权边界和恢复入口统一以 [治理总控](GOVERNANCE_MASTER.md) 为准。专题技术事实与历史证据继续保留在本文。
+> 本文件仅记录 LAN P2P 专题技术路线、阶段结果、决策和专项验证证据，不是全项目治理总控。全局当前状态、跨专题优先级、授权边界和恢复入口统一以 [治理总控](GOVERNANCE_MASTER.md) 为准。本文首部 2026-11-29 基线为历史快照；后续专题记录更新至 2026-12-08，恢复工作时应从文末最新专题记录并结合治理总控核验。
 > 本文件记录计划与证据，不得把“设计完成”或“代码编译通过”写成“真机验收完成”。
 > 文档说明文字统一使用中文；代码符号、类名、方法名、协议字段、分支名、提交号和 CI 标识保留原样，避免翻译后失去可检索性。
 
-## 0. 当前基线（2026-11-29）
+## 0. 历史生产代码基线快照（2026-11-29；非当前状态）
 
 - 仓库：`shua00/rebackmyphone3`
 - 分支：`feature/lan-p2p-v2-only`
-- 最近一次已通过完整 CI 的代码基线：以本节末尾最新交接记录为准；历史记录中的旧 SHA 仅作追溯。
+- 最近一次已通过完整 CI 的历史代码基线：以本节历史交接记录为准；这些 SHA/Run 仅作历史追溯，不代表当前生产 HEAD。
 - 代码提交说明：`Gate transfer TCP listener replacement lifecycle`
 - 本文档提交本身可能使分支 HEAD 再前进一步；恢复工作时仍须实时读取分支 HEAD。
 - A4-1b PR CI：Run `46226240982`，最终结论 `success`。Android Build APK、Python 验证、Windows Socket Binding、Android 变更检测全部成功。
 - 最新 A4-4b1 Push CI：Run `46231233019`，最终结论 `success`；PR CI：Run `46231236330`，最终结论 `success`。两组均包含并通过 Android Build、Python 验证、Windows Socket Binding 和 Android 变更检测。
 - A4-1b Push CI：Run `46226236659`。Python 与 Windows Socket Binding 验证通过；由于该次 Push 提交仅调整 Python 契约测试，Android 构建按既有变更检测规则跳过。Android 构建成功的依据是同一最终 HEAD 对应的 PR Run `46226240982`。
 - A4-1a CI：Push Run `46225698407`、PR Run `46225701567` 均成功，所有任务通过。
-- **当前实时交接（2026-11-29）：** 当前代码 HEAD `227888588bf206a8f55b737f2e4d049abdce380b`，实现提交 `2be7ce81169fffc16250b12686e12bde9cfd3c25`，静态契约测试更新提交 `227888588bf206a8f55b737f2e4d049abdce380b`。Push CI Run `46261939715` 与 PR CI Run `46261943465` 均 `completed/success`。PR 构建通过 Python 531 项测试（1 项跳过）、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK、Release APK、APK 标记与上传。Chat 的 Android Network 广播接收、Path Snapshot 绑定一致性、广播目标快照化和 FileLogger 真实换行修复已通过自动化 CI；AP-only 未表示 Network 的广播 ingress 仍保留精确绑定以维护隔离，不能据此宣称 AP 定向广播接收已完成。双 Android Chat 发现/双向消息真机验收仍待完成。
+- **历史交接快照（2026-11-29；已过期，不代表当前状态）：** 当时生产代码 HEAD `227888588bf206a8f55b737f2e4d049abdce380b`，实现提交 `2be7ce81169fffc16250b12686e12bde9cfd3c25`，静态契约测试更新提交 `227888588bf206a8f55b737f2e4d049abdce380b`。Push CI Run `46261939715` 与 PR CI Run `46261943465` 均 `completed/success`。PR 构建通过 Python 531 项测试（1 项跳过）、Windows Socket Binding、Android `testDebugUnitTest`、Debug APK、Release APK、APK 标记与上传。Chat 的 Android Network 广播接收、Path Snapshot 绑定一致性、广播目标快照化和 FileLogger 真实换行修复已通过自动化 CI；AP-only 未表示 Network 的广播 ingress 仍保留精确绑定以维护隔离，不能据此宣称 AP 定向广播接收已完成。双 Android Chat 发现/双向消息真机验收仍待完成。
 - 当前工作区以远端分支 HEAD 为准；每个实施批次开始前仍须重新读取分支 HEAD、目标源码、测试和 CI，不能只依赖本文记录。
 - 不修改 CI workflow，不手动触发 CI。正常提交到分支后由现有流程自动触发 CI 是允许的。
 
