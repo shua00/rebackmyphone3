@@ -48,7 +48,7 @@
 - 每次修正文档前重新读取目标分支 HEAD 和文件 Blob SHA；同一批只做必要的 Markdown 文档修改，并同步更新索引/治理事件。
 - 本登记册完成不代表 Stage 0 退出，也不授权生产代码修改或隔离代码同步。
 
-## 5. P4-02：RDS 文档交叉核对（2026-12-08）\n\n已核对生产与测试仓库以下 7 份 RDS 文档：`RESCUE2_RDS0_OPEN_DECISIONS.md`、`RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md`、`RESCUE2_RDS_ENABLEMENT_CHECKLIST.md`、`RESCUE2_RDS_DEFECT_LEDGER.md`、`RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md`、`RESCUE2_RDS1_REFERENCE_MODEL.md`、`RESCUE2_DIAGNOSTICS_ARCHIVE.md`。两仓库同名文件的 Blob SHA 均一致。其共同状态边界一致：C02 代码级缺陷与自动化验收已完成；远程 Transport 仍封存；跨进程/OS 强杀/断电/真实设备升级/真机及真实 Transport 未验证；检查清单不是启用授权。RDS-1 生产根目录/`docs/` 两份副本原有一行差异已修正并对齐。\n\n## 6. 下一批审计顺序
+## 5. P4-02：RDS 文档交叉核对（2026-12-08）\n\n已核对生产与测试仓库以下 7 份 RDS 文档：`RESCUE2_RDS0_OPEN_DECISIONS.md`、`RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md`、`RESCUE2_RDS_ENABLEMENT_CHECKLIST.md`、`RESCUE2_RDS_DEFECT_LEDGER.md`、`RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md`、`RESCUE2_RDS1_REFERENCE_MODEL.md`、`RESCUE2_DIAGNOSTICS_ARCHIVE.md`。两仓库同名文件的 Blob SHA 均一致。其共同状态边界一致：C02 代码级缺陷与自动化验收已完成；远程 Transport 仍封存；跨进程/OS 强杀/断电/真实设备升级/真机及真实 Transport 未验证；检查清单不是启用授权。RDS-1 生产根目录/`docs/` 两份副本原有一行差异已修正并对齐。\n\n## 6. P4-03：仿真与生产追踪文档快照核对（2026-12-08）\n\n已核对项目级仿真规范、工程实践复盘、T1—T16 生产追踪矩阵、R-03/R-06/R-08 风险图谱、T1—T16 缺陷台账、三节点模型、阶段复盘、CI 资源历史样本和跨平台运行指南。生产/测试仓库对应的 9 份专题文档在本轮修改前 Blob SHA 均一致；本批对其中工程实践、追踪矩阵、风险图谱、缺陷台账、三节点模型的历史边界标注已同步到两仓库，复核后这 5 份 Blob SHA 仍一致。\n\n- 2026-11-30/12-01 的 T1—T16/T1—T5 记录均保留为历史试点证据，不覆盖当前 Stage 0 六条审计线。\n- 风险图谱原先“当前风险图谱/当前源码抽查”措辞容易被误读为当前全局状态，现改为 T1—T16/R-03/R-06/R-08 历史快照。\n- 生产追踪矩阵、三节点模型和缺陷台账均明确其 T1—T16 证据范围，不得外推为当前 TS-NET-01 全量验收或 Stage 0 Exit。\n- 项目级仿真规范和跨平台运行指南未发现权威边界冲突，保持原文。\n\n## 7. 下一批审计顺序
 
 1. DOC-001/002：先修复测试仓库 LAN P2P 进度文档的身份、权威边界和旧快照措辞。
 2. DOC-003/004：重核 TrackingService 风险台账与进度文档，建立旧审计线索到当前生产 Blob 的追踪关系。
