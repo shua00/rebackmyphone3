@@ -171,3 +171,19 @@
 - `RESCUE2_RDS0_OPEN_DECISIONS.md` 两版均保留 OPEN_DECISION 推荐方案，局部 C02 已实现不等于 D1-D7 全部冻结。不得将建议文本改写为已批准契约。
 - 本项为 P4-17 中间进度，不是 59 份 Markdown + 5 份 TXT 全量逐份审计完成。20 份差异文档和 11 份独有文档仍需逐份分类，历史文件内部交叉引用仍待复核。P4-18/P4-19 未开始。
 - 本轮未修改测试仓库、生产运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+### P4-17 第二轮：专题差异文档内容/权威性核验（2026-12-08）
+
+- `LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md`：生产版新增 2026-11-27 历史快照边界声明，测试版未带该说明；两边主体仍是同一历史审计，不应把“批次 B/C 正在进行”当作当前状态。可将历史状态免责声明补到测试副本。
+- `LAN_P2P_ACCEPTANCE_MATRIX.md`：两版主体验收标准和旧状态条目基本一致，差异主要是小范围文本/历史维护；矩阵本身是验收标准基线，不是实时进度入口。其旧“当前状态/下一步”应保持日期化，实时状态引用总控与 TODO Audit Map。
+- `LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md`：测试版仍有重复的“下一步”章节编号（两个 §12，后续 §13）；生产版已修正为 §12 初版建议（后续复核）、§13 完整 Workflow、§14 环境/资源、§15 RSS。建议只把编号/标题修正同步测试版，不复制生产实时状态。
+- `LAN_P2P_V2_CONTINUITY_AUDIT.md`：两版都已标为 2026-11-26 历史审计快照，但其中“下一步”仍是当时的 Rescue2 诊断协议与广播长消息任务，不能当作当前工作指令；保留历史内容，目录注明当前任务以总控为准。
+- `PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md`：两边都包含第41节“先隔离验证后同步生产”；生产与测试为近似镜像，测试版多一处历史段落文本差异。生产版是工程方法权威，测试版只能作参考副本；本轮不整文件复制。
+- `LAN_P2P_TODO.md`：两版 Blob 不同但行数/章节结构一致，历史“下一步”多处仍保留 11-27/11-28 的实施建议；这些是 backlog/历史线索，不覆盖当前 Stage 0 工作顺序。不得为文档整理改变任何 checkbox。
+- `TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md`：生产版 689 行，含 12-08 WINDOW deadline、Fragment final-send gate、ACK Receipt 与 TS-NET-02 复核；测试版 106 行，是 TS-DB-07 专题风险摘要，不是同名镜像。生产版为当前风险台账权威，禁止用测试版覆盖。
+- `TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md`：生产版是完整 T0-A/T0-B 审计过程和证据；测试版是 TS-DB-06/07 设计与隔离验证摘要。两者文档职责不同，不应镜像覆盖。
+- `TRACKING_SERVICE_STABILITY_GOVERNANCE.md`：生产版包含 12-03 TS-NET-01 历史缺陷快照及最新治理引用；测试版明确是历史参考副本。只保留测试版的历史免责声明，不把生产权威状态复制过去。
+- `TS_DB_07_RETENTION_POLICY_DESIGN.md`：生产版包含 Python Outbox 候选实施及接收端风险边界的后续补充；测试版保留早期跨端只读审计/候选摘要。生产版状态仍是跨端保留策略 IN_PROGRESS，Outbox 子候选待独立审查；测试版不能把 200条/8MiB/7天候选描述成生产行为。
+- 以上 10 份文档完成内容差异的职责分类与历史状态判读；不代表已完成全部 20 份差异文档及 11 份独有文档审计。P4-17 继续处理剩余差异与独有文档、内部链接。
+- 本轮未修改测试仓库、生产运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox；Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
