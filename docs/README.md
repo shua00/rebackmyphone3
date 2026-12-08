@@ -14,6 +14,7 @@
 
 | 顺序 | 文档 | 作用 | 何时阅读 |
 | 0 | [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) | 全项目唯一权威当前状态、专题总表、当前任务、授权/验证/交付状态和恢复步骤 | 每次开始、恢复或切换治理任务时首先阅读 |
+| 0.5 | [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) | 生产/测试两个仓库全部 27 个分支的 HEAD、共同祖先/独有提交、CI、PR、保留/历史/待修复分类；只作盘点快照，不执行分支清理 | 评估分支、PR、历史候选或归档前阅读 |
 |---:|---|---|---|
 | 1 | [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | LAN P2P 专题技术路线、阶段结果、设计决策和专项 CI/测试证据；不承担全项目总控 | 阅读 LAN P2P 专题技术进展时 |
 | 2 | [LAN_P2P_TODO.md](LAN_P2P_TODO.md) | 后续任务、优先级、遗留问题与验收门槛 | 安排下一批开发任务 |
