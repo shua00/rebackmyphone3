@@ -66,3 +66,21 @@
 - 本次不删除重复文件、不覆盖生产/测试同名差异、不修改 TODO checkbox、不改变任何运行时代码/测试/协议/schema/依赖/workflow。
 - P4-17 继续逐份审阅其余差异文档、独有文档、历史快照和内部引用；P4-18 再统一两仓库目录；P4-19 执行最终验收。
 - Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；Stage 0 Exit 后先 Framework Design Freeze。
+
+## 7. P4-17 最新实时复核（提交 7f429fa / 测试 HEAD b249b99）
+
+> 本节更新于 2026-12-08 后续审计轮次，覆盖并取代本文件 §1–§4 中的初始 P4-17 文件树统计。旧 SHA 和旧统计作为审计过程快照保留，不再作为当前基准。
+
+- 生产：shua00/rebackmyphone3 / feature/lan-p2p-v2-only / 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86；60 Markdown + 5 TXT（65 项），其中 docs/ 路径 59 项。
+- 测试：shua00/rebackmyphone3test / test/ts-net-01-p0-ingress-lease-20261205 / b249b99b2ebd41f4360117477e6614497500f333；54 Markdown + 5 TXT（59 项），其中 docs/ 路径 53 项。
+- 文档路径比较：共同路径 56；同 Blob 36；不同 Blob 20；仅生产 9；仅测试 3。仅生产清单包含本文件、DOCUMENT_AUDIT_REGISTER.md、历史 inventory、GOVERNANCE_MASTER.md、GOVERNANCE_EVENTS/2026-12.md、LAN_P2P_TODO_AUDIT_MAP.md、REPOSITORY_BRANCH_REGISTER.md、TS-LC 专题报告、TS-NET-01 专项计划。仅测试清单为 TEST_EVIDENCE_REGISTER.md、TS_DB_06_STORAGE_PRESSURE_VALIDATION.md、TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md。
+- 全仓库文件路径比较（不限文档）：共同路径 302，其中同 Blob 261、不同 Blob 41；文档差异 20 项，代码/测试/构建配置差异另有 21 项，不应混入文档同步。
+- 本轮确认的差异边界：
+  - ADB_Debug_Cheatsheet.txt：生产版含历史版本/危险设备操作提示；测试版缺失。
+  - CHANGELOG.txt：生产版明确 v8.66（2026-11-25）历史收录边界；测试版缺失。
+  - Guide.txt：生产版含历史源码快照和真实密钥不得入库的提示；测试版缺失。
+  - RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md：生产版明确旧 RDS-0 建议已由后续文档承接；测试版缺失。
+  - main-activity-flow.md：生产版明确流程图未绑定源码 SHA/日期；测试版缺失。
+  - UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md：测试版已有镜像/授权免责声明，生产版为架构权威；保留各自身份说明。
+- 以上差异只建议同步必要的历史快照/安全提示/身份免责声明；不复制生产实时状态、候选 SHA、实施进度或 TODO checkbox。
+- 两个指定分支的 Git Trees 均 truncated=false。本文件只提供文档文件身份与差异分类；同 Blob 仍不自动证明内容正确，P4-19 仍需完成内部链接和索引入口验收。
