@@ -110,27 +110,11 @@ R-08 既定约束继续有效：WINDOW 单策略；发现窗口可配置；窗�
 阶段顺序可依据经复核的风险调整，但不能跳过基线、风险说明和回归证据。发现高危安全或数据损坏风险时，可提前处理，但必须单独记录其对 LAN P2P 的影响。
 
 
-### 6.1 数据库生命周期与长期存储专项路线（TS-DB-01～TS-DB-07）
+### 6.1 数据库生命周期与长期存储专题索引
 
-| 专题 | 治理结论 | 归属阶段 | 当前状态/门槛 |
-|---|---|---|---|
-| TS-DB-01 Store 关闭等待 | reportExecutor 报告路径未发现直接 Store 访问；保留 Listener/Store 关闭边界动态核验 | T1/T3 | NO CONFIRMED DEFECT (static audit) |
-| TS-DB-02 销毁与延迟任务 | 静态未确认销毁后重新入队缺陷；Handler 窗口需故障注入 | T1 | NO CONFIRMED DEFECT (static audit) |
-| TS-DB-03 Store 引用与关闭 | 静态未确认引用发布/关闭缺陷；DB-LC-01 动态边界待测 | T1 | NO CONFIRMED DEFECT (static audit) |
-| TS-DB-04 事务原子性 | 静态未确认事务缺陷；断电/强杀/磁盘失败待注入 | T1/T3 | NO CONFIRMED DEFECT (static audit) |
-| TS-DB-05 长期存储增长 | Android Outbox 有待发送硬上限/7 天 TTL、终态仅手动清理；Python Outbox 无容量上限/TTL；两端接收去重表无清理；Peer 历史身份长期保留 | T3 | CONFIRMED (static audit) |
-| TS-DB-06 存储压力验证 | Android Robolectric 隔离 CI 通过；Python DB 与设备级长期运行未验收 | T3 | VERIFIED (isolated automated CI, Android only) |
-| TS-DB-07 Python Outbox 容量与 TTL | Python Outbox 200 条/8 MiB/7 天 TTL 候选在测试仓库隔离 CI Run 46855931048 通过（8/8 Jobs，Python 619 tests，1 skipped；Android unit tests 与 Debug/Release APK 成功） | T3 | VERIFIED (isolated automated CI; independent review pending) |
+TS-DB-01～TS-DB-07 的风险条目、证据等级、隔离/生产边界和当前状态统一登记在 [TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md) 第 2 节。TS-DB-07 的候选范围、容量/TTL 契约和独立审查边界见 [TS_DB_07_RETENTION_POLICY_DESIGN.md](TS_DB_07_RETENTION_POLICY_DESIGN.md)。
 
-**专项执行顺序：** TS-DB-07 已收敛为 Python Outbox 容量与 TTL 候选治理。测试仓库隔离候选 CI 已通过，下一步仅完成 Draft PR #2 独立审查；如发现问题，只在隔离分支修复并重跑 CI。生产同步需另行取得明确授权。Inbox 去重/迟到重放、Peer 身份、终态 Outbox 历史和 SQLite 空间维护只登记为 TS-DB-05 相关风险，不作为本专题的后续设计或实现任务。
-
-数据库治理继续保持以下不变量：Pending Outbox 不得因容量压力被驱逐；过期消息不能被迟到 ACK/分片 ACK 复活；接收端去重事实与 Peer 身份不得因本专题被清理；本专题不增加常驻线程、定时扫描或 SQLite 维护任务。
-
-TS-DB-07 当前范围、候选实现和 CI 证据详见 [TS_DB_07_RETENTION_POLICY_DESIGN.md](TS_DB_07_RETENTION_POLICY_DESIGN.md)。
-
-数据库治理必须保持以下不变量：Pending Outbox 不删除；Inbox 去重与 ACK 恢复不被破坏；Peer 身份不与短期 route lease 混为一谈；清理任务低优先级、分批、可中断，不阻塞 LAN 快速路径；保留期限由产品语义决定，不得把 Outbox 7 天 TTL 泛化到 Inbox/Peer。
-
-TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESIGN.md](TS_DB_07_RETENTION_POLICY_DESIGN.md)。
+本总纲不再复制数据库专题的逐项状态表或历史 CI 数字；本文件第 6 节阶段表仍是 2026-12-02 历史规划快照，不作为当前任务队列。
 
 ## 7. 每批任务的工程流程
 
@@ -166,13 +150,9 @@ TS-DB-07 当前只读审计与候选策略详见 [TS_DB_07_RETENTION_POLICY_DESI
 
 风险台账、进度文档和设计契约不得混用这些状态。
 
-## 9. 本专题历史停止条件与下一步（2026-12-01 建档时）
+## 9. 历史停止条件与旧接续入口（2026-12-01）
 
-> 以下保留本文件建档时的停止条件。后续专题和治理阶段已演进，不得将下方旧 HEAD/下一步作为当前执行指令。
-
-当前仅完成专题治理方案和文档体系建立。尚未批准任何具体生产代码修复。
-
-下一步应先以当前 HEAD `a5b4e36be4a02fe3b1bd460252f423ba82a34566` 为基线，逐项复核风险台账中历史审计线索，特别是生命周期销毁竞态、LanChatStore 关闭顺序、网络回调注册、无有效 LAN 路径的 Listener 行为和日志/历史数据完整性。复核后提出第一批最小修复方案，说明与当前 LAN P2P 工作的交叉影响，等待单独批准再改代码。
+建档时“先完成专题方案、再以旧 HEAD 复核风险并提出修复”的停止条件已由后续全项目治理流程取代。旧基线 `a5b4e36be4a02fe3b1bd460252f423ba82a34566` 仅保留为历史记录；不得沿用该 SHA 或本节旧计划安排当前工作。当前阶段、授权和唯一接续入口只看 [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md)。
 
 ---
 

@@ -577,3 +577,9 @@
 - 更新生产 README 与 P4-18 目录，明确进度文档是历史索引；风险台账承载详细证据，治理总控承载当前状态。测试仓库同名进度文档职责不同，本批不镜像覆盖。
 - 本批只修改 Markdown；不修改运行时代码、测试、协议、schema、依赖、workflow、分支、PR 或 TODO checkbox。docs-only 提交无匹配 CI 时不标记为 CI 通过。
 - 本次压缩是生产历史索引收敛，不改变 Stage 0、P4-19、TS-NET-01 或任何隔离候选的验收/授权状态。
+
+## DOC-066：TrackingService 稳定性治理总纲去重（2026-12-08）
+
+- 将 `TRACKING_SERVICE_STABILITY_GOVERNANCE.md` 中重复的 TS-DB-01～07 状态表/旧 CI 数字收敛为风险台账与 TS-DB-07 专题设计的单一引用；保留长期不变量、T0–T6 历史阶段框架和 2026-12-03 P0 ingress Lease 失效机制及修复原则。
+- 将 2026-12-01 建档时的旧 HEAD/下一步计划明确降为历史，不再与治理总控争夺当前执行入口。
+- 文档由 10288 字符缩短至 8799 字符，减少约 14.5%。仅修改 Markdown；不修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox 或分支/PR。docs-only 无匹配 CI 时不称为 CI 通过。
