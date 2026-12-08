@@ -631,3 +631,11 @@
 - DOC-069/070 的 244 个 URL / 211 个 Actions Run 统计基准是 `92f5a6d...`；当前生产 HEAD `9054386...` 相比该基准新增了后续文档治理提交。需先确认这些提交是否改变 URL 引用内容，再决定是否沿用统计或重跑提取。DOC-069 的 211 个 Run 存在性核验仍是历史 API 证据；Run 存在不等于成功或提交匹配。
 - P4-19 继续 OPEN。剩余项：当前 HEAD 全量正文路径/锚点差异检查；命令参数、权限及破坏性副作用终审；日期/状态一致性；部署 endpoint `dingwei.bai001.de5.net/api/report` 仍 NOT VERIFIED；最终接续入口验收。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`，Exit 后先 Framework Design Freeze。
 - 本轮未修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox，未执行命令、设备操作或 endpoint 请求，未合并/删除分支；仅校准治理文档与审计登记。
+
+
+## DOC-072：根目录历史 ADB/命令文档候选清点（2026-12-08）
+
+- 在当前生产 HEAD `f4b8204dd0370fd2a3578fe63a1b161cc15bc1a2` 对根目录三份历史文档执行命令特征清点：`ADB_Debug_Cheatsheet.txt` 285 行、9710 字符，命中 80 行命令/ADB/action 候选；`Guide.txt` 694 行、28421 字符，未命中本轮命令特征规则；`CHANGELOG.txt` 4739 行、235582 字符，命中 237 行包含 adb/python/CI 等词的历史叙述候选。
+- 80 行 ADB 候选包含只读诊断、启动/停止组件、修改运行时配置、上传/清理日志、短信触发、清空应用数据、切换 Wi-Fi/移动数据、修改 DND/Launcher alias、模拟系统广播和历史远程 curl 示例。此前 DOC-040/041/045/052 已分别核对主要高副作用 action、ADB shell 权限边界和 18 个 action 源码映射；本次特征清点不等于剩余所有参数、权限/OEM 可执行性及恢复步骤逐条审查完成。
+- `CHANGELOG.txt` 命中主要是历史 CI/代码叙述，不应把关键词命中数当作可执行命令数；本次未执行任何 ADB、curl、系统设置、短信、上传、清理或设备操作。`dingwei.bai001.de5.net/api/report` 继续为 `LEGACY_ENDPOINT / NOT_VERIFIED`。
+- P4-19 仍 OPEN；剩余正文命令语义/权限副作用、全量正文路径锚点当前 HEAD 复核、日期/状态一致性及最终接续入口验收。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。本次只做静态文档清点，不修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox 或分支策略。
