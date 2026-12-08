@@ -29,16 +29,16 @@
 
 ## 0.1 当前审计状态与证据索引（2026-12-08）
 
-### 当前分支与证据身份
+### 分支与证据身份（2026-12-08 盘点快照）
 
 - **生产权威分支：** `shua00/rebackmyphone3` / `feature/lan-p2p-v2-only`，本轮文档整理前盘点起点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d`；后续仅有文档治理提交，恢复时必须重新查询实时 HEAD。
 - **生产仓库 P0 候选分支：** `fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前盘点 HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`。它属于生产仓库，不是测试仓库隔离分支；当前 Push Run `47493794802` 为 failure，失败日志涉及测试时间替身缺少 `strftime`。该分支未通过本轮验收，不得据此同步或宣称修复完成。
 - **测试仓库隔离分支：** `shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`，本轮文档整理前盘点起点 HEAD `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`；后续仅有文档治理提交。
-- **Python P0 Harness 代码提交：** `07aadce80e2657de1951daeb0d9ff54adaff57b6`；Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)，7 Jobs success，Android Build skipped（路径过滤）。分支当前 HEAD `c3c9f54` 是后续文档更新，不应把该 SHA 误写成 Harness 代码 CI 的 head。
+- **Python P0 Harness 代码提交：** `07aadce80e2657de1951daeb0d9ff54adaff57b6`；Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)，7 Jobs success，Android Build skipped（路径过滤）。盘点快照时分支 HEAD 为 `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`，此后又有文档治理提交；该 SHA 不是 Harness 代码 CI 的 head，也不是当前实时分支 HEAD，恢复时必须重新查询。
 - **固定生产 Baseline：** `1570d632f6be86a7895ad95b401b49706b90c13e`，只用于本 Harness 的精确源码对照，不是当前生产权威 HEAD。快照固定 chat.py、rescue2.py、server2.py 及其传递依赖 `lan_p2p_core.py`、`lan_p2p_network_paths.py` 的 Git Blob SHA。
 - **本批动态证据：** 同一组真实子进程、UDP Socket、SQLite 临时库和 loopback receiver 场景分别运行固定 Baseline 与 Candidate，覆盖 P0-1/1b/1c、P0-2、P0-3、P0-4、P0-5。P0-4 只证明旧任务尝试使用旧 Socket 发送 ACK，不证明 ACK 成功送达；P0-5 只证明 Worker 启动调用完成前 Socket 已发布且可发送，不外推为启动异常后整个 backoff 都保持发布。
 - **证据边界：** 这是隔离 CI 中固定生产源码快照的服务级 loopback/SQLite 证据；不等于当前生产 HEAD 全量回归、物理 LAN、多网卡、Android OEM、Armbian systemd 或真机验收。生产运行时代码未同步。
-- **当前工作顺序：** 先完成两个仓库的文档状态纠偏、证据索引与分支关系盘点；之后再逐条核实六条 Stage 0 审计线的证据和缺口。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；退出后必须先做 Framework Design Freeze。
+- **当前工作顺序（2026-12-08 文档治理快照）：** P0–P3 双仓库权威边界、隔离证据登记和分支关系盘点已完成；P4 专题文档状态/引用审计正在分批进行，已登记 DOC-001 至 DOC-011，并按证据修正历史快照与镜像差异。下一步继续核对 TS-NET-01 专项计划、Python 进程退出报告、测试证据登记册和相关分支/Run 的引用，再逐条核实六条 Stage 0 审计线的证据和缺口。当前生产/测试分支 HEAD 以 GitHub 实时查询为准；本节仅记录 2026-12-08 盘点起点。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；退出后必须先做 Framework Design Freeze。
 
 ### 历史快照（2026-12-04；以下内容保留当时审计事实，不代表当前分支 HEAD）
 
