@@ -425,3 +425,12 @@
 - 因此当前可确认：DOC-033 的 134 Actions Run、7 PR、5 跨仓库文件链接、2 仓库根链接在其限定范围内已核验；DOC-046 的测试 README 三条跨仓库链接已核验。**全仓库 GitHub URL 审计仍 OPEN**，不得将 148 个计数描述成全量文档总数。
 - 下一批需对剩余专题文档 URL 做全量去重，分别分类 Actions Run / PR / blob / upstream repository，再按类别验证；历史失败 Run 需保留为失败事实，不能只检查 URL 存在性。
 - 本轮仅修正审计范围和待办，不修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-048：P4-19 测试仓库独有证据文档 Actions Run 复核（2026-12-08）
+
+- 本轮读取测试权威分支 `test/ts-net-01-p0-ingress-lease-20261205` 的三份测试仓库独有证据文档：`docs/TEST_EVIDENCE_REGISTER.md`、`docs/TS_DB_06_STORAGE_PRESSURE_VALIDATION.md`、`docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md`。共提取并去重 30 个 GitHub Actions Run URL，逐条读取 GitHub Run API 状态。
+- 结果：30/30 均为 `completed`；20 个 `success`、10 个 `failure`；0 个 `in_progress`、0 个无法读取。失败 ID：46765399546、46806955520、46818936707、46819761023、47779520445、47780169416、47780612728、47781928090、47782666559、47923735430。成功 ID：46817694652、46820903943、46825787742、46833148923、46855931048、46881280116、46883571471、47008816846、47047132814、47778110625、47780798949、47781137806、47783287014、47783852835、47801533284、47916893507、47924159684、47955769174、47982911095、48027387023。
+- 失败记录均保留为历史失败事实；后续成功 Run 不覆盖早期失败。Run `47982911095` 和 `48027387023` 为成功，但仅分别证明对应 Harness/P4-15 shutdown 工作流通过，不证明 Listener rebind 代际交接或 Armbian systemd 实际 StopTimeout 已验收。
+- 本统计只覆盖上述三份测试独有文档的 30 个 URL；可能与 DOC-033 的 10 份高引用文档范围存在重复，不与 DOC-033 统计直接相加。其余专题文档 URL 尚未完成全量去重及逐条读取，P4-19 仍 OPEN。
+- 未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox；仅追加生产审计记录。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
