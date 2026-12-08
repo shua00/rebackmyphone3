@@ -636,3 +636,12 @@
 - **证据边界：** 这是 Store transaction gate 的动态验证，不是 compatibility cache → authenticated UDP handler → Store 的单一端到端并发注入。既有真实 handler 测试继续证明 Listener revoke 后 compatibility cache 更新不能恢复旧 Registry send authority；本测试补足过期窗口的最终持久化准入门控。
 - **生产边界：** 本事件仅同步审计证据与文档；生产 TrackingService/LanChatStore 运行时代码、协议、SQLite schema、依赖及配置未修改。
 - **状态：** 该 Store deadline 子项 `ISOLATED_VERIFIED`；TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / DRAFT / NOT EXIT`。不得进入 Framework Design Freeze；顺序保持 `Stage 0 Exit → Framework Design Freeze → Implementation`。
+
+
+## 2026-12-08：Fragment continuation final-send gate revoke 竞态动态验证
+
+- 隔离测试 TrackingServiceLifecycleTest.fragmentContinuationBlockedAtFinalDispatchGateCannotSendAfterLeaseRevocation 使用真实 TrackingService Listener/Socket/Lease/Owner/DispatchContext 与 LanChatStore；生产 ACK processor 持久化 Fragment bitmap 并触发 continuation。
+- 测试在 Path Write gate 内等到 continuation 线程调用栈明确到达生产 LanChatPathDatagramSender.send() / LanDispatchGate.dispatch()，再撤销 Owner、移除 Lease、释放 gate。旧 Socket 未关闭，UDP receiver 实收 0 个 Fragment 数据报。
+- 最终隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2；Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success，Android unit tests、Debug/Release APK、Python、双平台 simulator/Rescue2 reference model、Windows Socket Binding success。
+- 测试从生产 processAuthenticatedLanChatFragmentAck() 入口进入；外层 HMAC decode 不在本测试内，仍由既有 authenticated ingress 测试覆盖。该证据关闭“Fragment continuation 完成 Store 读取后，Listener revoke 与最终 UDP send 之间是否可能让旧 Socket 发包”的隔离动态缺口。
+- 生产运行时代码、协议、SQLite schema、依赖与 CI workflow 未修改。物理 LAN、OEM/STA/AP/VPN 真机矩阵仍开放；TS-NET-01 与 Stage 0 均未 Exit。
