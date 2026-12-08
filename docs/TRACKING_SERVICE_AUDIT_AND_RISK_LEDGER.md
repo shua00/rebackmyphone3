@@ -3,8 +3,9 @@
 > 建立日期：2026-12-01  
 > 审计范围：仅 `app/src/main/java/com/example/devicefinder/TrackingService.java`  
 > 基线分支：`feature/lan-p2p-v2-only`  
-> 当前复核基线 HEAD：`684d65c66b02847b0368051bcda628becfb89419`（生产分支）  
-> 当前 TrackingService Blob：`8be30a62c67033284ff141fd04ce508866f11101`  
+> 审计建立时复核基线 HEAD：`684d65c66b02847b0368051bcda628becfb89419`（历史快照，非当前分支 HEAD）
+> 审计基线 TrackingService Blob：`8be30a62c67033284ff141fd04ce508866f11101`  
+> 2026-12-08 复核：生产权威分支当前同路径文件 Blob 仍为 `8be30a62c67033284ff141fd04ce508866f11101`；该单文件内容与审计基线一致，但不代表调用方、测试或运行时行为均已复核。  
 > 文件规模：11,161 行（按换行分割计数）  
 > 状态说明：本表将前序静态审计结论作为待复核线索登记；由于部分结论来自先前分段读取，实施前必须在上述准确快照上重新定位代码、调用链和相关测试。此台账不是对当前运行时行为的完整证明。
 
@@ -30,7 +31,7 @@
 
 | ID | 风险主题 | 初始风险 | 当前证据 | 状态 | 建议处理顺序 |
 |---|---|---|---|---|---|
-| TS-LC-01 | NetworkCallback/Receiver/LocationListener 注册与 Service 销毁竞态 | 高 | E2：当前生产 HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。NetworkCallback 成对注册和 batteryMonitor 注册均缺少注册完成后的销毁复查；startLocationUpdates 多 Provider 注册与 onDestroy removeUpdates(this) 可交错。热点 Receiver 已有注册后复查/注销保护，说明此类竞态可被显式闭合。 | CONFIRMED（静态竞态；E3/E4 复现待做） | T1 |
+| TS-LC-01 | NetworkCallback/Receiver/LocationListener 注册与 Service 销毁竞态 | 高 | E2：该子审计历史基线 HEAD `2953bf825ad318dd38dd0e5140c71fc47e095935`；TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`。NetworkCallback 成对注册和 batteryMonitor 注册均缺少注册完成后的销毁复查；startLocationUpdates 多 Provider 注册与 onDestroy removeUpdates(this) 可交错。热点 Receiver 已有注册后复查/注销保护，说明此类竞态可被显式闭合。 | CONFIRMED（静态竞态；E3/E4 复现待做） | T1 |
 | TS-LC-02 | 临时 LocationListener 未纳入统一销毁清理 | 中 | E2：`requestSingleLocationAndReport()` 创建局部 singleListener 与独立 timeoutHandler，最长 60 秒超时任务未保存在 Service 字段；onDestroy 仅 `removeUpdates(this)`，不会移除该 listener 或该 timeoutHandler 的 callback。迟到回调可调用 sendReport；其 worker 入口的 `serviceDestroyed` guard 会阻止销毁后实际执行报告网络工作，但提交/拒绝日志路径仍可能被触发。 | CONFIRMED（静态清理缺口；运行时影响待验证） | T1 |
 | TS-DB-01 | Store 关闭等待是否遗漏 reportExecutor 数据库写入 | 低（仅保留动态边界核验） | E2：检查 sendReport()/flushPendingReports() 及 TrackingService 内 Store 直接引用，未发现 reportExecutor 报告路径访问 LanChatStore | NO CONFIRMED DEFECT (static audit)；DB-LC-01 监听线程退出/Store 关闭边界仍待动态验证 | T1/T3 |
 | TS-DB-02 | Service 销毁与延迟任务重新入队/执行器关闭竞态 | 低（动态边界待验证） | E2：核对销毁顺序、Scheduler/执行器关闭、各类任务拒绝处理及 Fragment ACK 提交拒绝后的状态清理 | NO CONFIRMED DEFECT (static audit)；Handler postDelayed 检查与提交之间窗口待动态验证 | T1 |
@@ -43,7 +44,7 @@
 | TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 通过，8/8 Jobs 成功 | VERIFIED（自动化：隔离 + 生产 CI）；真机/OEM/资源验证待做 | T1 |
 | TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 隔离修正已验证；生产测试文件仍待单独授权同步 |
 | TS-LISTENER-01 | Listener 已运行分支形成无实际健康检查的 8 秒自重排任务 | 中 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；`triggerRescueListener()` 的 alreadyListening 分支安排 8 秒任务，任务清除 scheduled 标志后再次调用同一方法；Listener 仍运行时再次安排，直到 Listener 停止或 Service 销毁。该分支不检查 Thread/socket 健康，也不执行恢复操作。调用入口包括网络变化、报告失败、6 小时心跳和启动等 | CONFIRMED（静态周期唤醒链；E3 资源/行为验证待做） | T1/T2 |
-| TS-NET-01 | 无有效 LAN path 时 Primary ingress Lease 发布失败并触发 UDP 重启循环 | P0 / 严重 | E3：现场日志 2026-12-03 19:05:29–19:05:54 连续6轮，每轮先获取 MulticastLock，随后 `Primary ingress Lease became stale after publication`，5秒后再次启动；E2：生产 HEAD `74cce04635644a6e783254684bf1a93cfd835304` / TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`，sentinel 非空但未注册 Lease，后续仍执行 capture，形成确定失败链 | CONFIRMED（运行时症状 + 当前HEAD静态调用链）；修复与回归待完成 | T2 / P0 |
+| TS-NET-01 | 无有效 LAN path 时 Primary ingress Lease 发布失败并触发 UDP 重启循环 | P0 / 严重 | E3：现场日志 2026-12-03 19:05:29–19:05:54 连续6轮，每轮先获取 MulticastLock，随后 `Primary ingress Lease became stale after publication`，5秒后再次启动；E2：生产 HEAD `74cce04635644a6e783254684bf1a93cfd835304` / TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`，sentinel 非空但未注册 Lease，后续仍执行 capture，形成确定失败链 | CONFIRMED（运行时症状 + 该基线静态调用链）；修复与回归待完成 | T2 / P0 |
 | TS-NET-02 | Secondary 路径 Peer 已验证，但空目标消息首轮准入/主 Listener 故障降级仍依赖 Primary | 高 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；Secondary 只发送 peer.hello；Peer route admission 不加入已有 Outbox target；空目标消息首轮 chat.message/fragment 只广播 primary address；发送入口要求 rescueSocketRef + 当前 primary path 已绑定。固定目标的次路径 RouteBinding 可选用，但主 Listener bind 失败时不提升 Secondary | CONFIRMED（静态跨路径首发/降级缺口；E3 模拟器复现待做） | T1/T2 |
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
 | TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
