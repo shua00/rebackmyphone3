@@ -507,3 +507,13 @@
 - 文档引用的 Armbian 绝对路径 `/etc/systemd/system/devicefinder.service`、`/usr/bin/python3`、`/root/server2.py` 均有历史设备证据；unit 文件内容和 systemd 有效属性仍未取得。该边界见 DOC-056。
 - 本轮路径扫描没有发现未解析的仓库文件引用；README 交叉仓库链接目标存在。此前相对 Markdown 链接/锚点扫描与目录覆盖结果见 DOC-043。此项关闭的是文件路径存在性核验，不等于对每条历史路径背后的命令行为、设备权限或运行效果完成验证。
 - 本轮只读核验，未修改测试仓库、runtime、tests、protocol、schema、dependencies 或 workflow。P4-19 仍 OPEN，待剩余命令语义/安全副作用、日期/状态一致性和最终接续入口验收。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## DOC-059：P4-19 其余专题文档外链核验批次记录（2026-12-08）
+
+- 本轮以生产权威分支当前 66 份 Markdown/TXT 文件为范围，按路径分成五组读取全部文档正文并提取 URL。各组文档数为 12/12/12/12/18；组内唯一 URL 数分别为 42/127/55/46/98。该数值是各组内部去重结果，组间重复尚未合并为全仓库唯一 URL 总数，不能相加宣称全局唯一链接数。
+- 在前述提取结果中，本轮逐条读取了若干尚未在 DOC-048/DOC-051 明确覆盖的历史 Actions Run。第一组 29 个 Run 全部 completed/success。第二组 55 个 Run 全部 completed，其中 48 success、7 failure；失败 ID：46339125458、46347382698、46347416645、46515256125、46543013184、46543397752、46545875291。失败 job 分布：5 个 Build APK job 的 Build APK step 失败；2 个 validate-python job 的 Validate Python communication services step 失败；相关模拟器/Rescue2/Windows Socket job 均成功，部分 Android build 按路径过滤 skipped。
+- 第三组中跨前两组未见过的 6 个 Run 已读取：生产 47116748517、45780217731 success；生产 45883687354、46119562906 的 Build APK step failure；生产 47493794802 的 Python communication services step failure；测试 46849601971 success。第四组中新增读取 15 个 Run：9 success、6 failure；失败为测试仓库 47736417589、47736462804（Python communication services）、47737273301、47750553542、47750942073、47764827332（Build APK）。所有上述 Run 均为 completed；失败均保留为历史失败事实，不以同 SHA 或后续成功 Run 覆盖。
+- 对失败 Run 的 Jobs API 进一步读取，确认失败 job/step 如上；这仅解释历史失败发生在哪个 job，不表示相应代码缺陷当前仍存在或已被当前 HEAD 验收。
+- 非 Run 外链分类：Android Developers 的 TetheringManager.TetheringEventCallback、TetheringInterface、WifiManager#reportCreateInterfaceImpact 三个 API 页面均可打开；IPMSG prot-eng.txt、protocol.txt 两个 master 文件可读取；六个上游参考仓库根入口可达性见 DOC-049。测试仓库 PR #1/#2/#4 当前 Open，PR #3/#5 Closed 且未合并；生产 PR #2 Closed/Merged；PR #1 当前 Open 且 head 与生产权威分支一致。测试仓库三份跨仓库文档链接目标均可读取。
+- Android Googlesource ConnectivityManager.java 固定 commit 链接本轮无法由当前读取工具打开，标记为 TOOL_UNAVAILABLE / NOT VERIFIED，不把它当作有效或失效。内网 IP、localhost、示例域名/占位 URL 属于环境或示例引用，不可用公网可达性验证替代设备/配置验证。
+- 本轮完成的是分组提取和一批 Run/非 Run 目标可达性核验；组间 URL 全局去重、剩余 Actions Run 状态读取、专题文档命令/日期状态终审仍未完成。P4-19 保持 OPEN，Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox；仅追加生产治理审计文档。

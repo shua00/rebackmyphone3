@@ -497,3 +497,9 @@
 
 - 生产分支全部 66 份 Markdown/TXT 的仓库路径引用已与 Git Tree/测试仓库目标逐项核对；所有生产内路径及明确标注的测试仓库/历史分支路径均存在。测试专用文档与测试文件不得误判为生产仓库缺失文件。
 - 这只关闭路径存在性，不代表所有命令的参数、权限、副作用或设备执行结果已验证；P4-19 仍 OPEN。
+
+### P4-19 外链核验批次补充（DOC-059，2026-12-08）
+
+- 当前生产权威分支 66 份 Markdown/TXT 均已分组读取并提取 URL；分组唯一 URL 数不能相加作为全仓库唯一数，组间全局去重仍未完成。
+- 已新增核验一批历史 Actions Run 与 Android API / IPMSG 文件 / PR / 测试文档链接。历史失败 Run 保留并按失败 job 分类；具体 ID、数量、未验证 Googlesource 链接及内网/示例 URL 边界见 DOC-059。
+- 本次审计前生产权威 HEAD 为 0bc1461570ef3ee9e3dd61dbb55cc772361a069d；本轮仅追加 Markdown。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
