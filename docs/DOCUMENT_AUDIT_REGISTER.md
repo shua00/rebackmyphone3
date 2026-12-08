@@ -91,3 +91,13 @@
 - 测试仓库同名 TODO 是测试侧副本/工作记录，不作为生产状态权威；两份 Blob 不同，需另行做差异审计。
 - 不修改 TODO checkbox，不据此授权 backlog 执行。DOC-014 继续 `IN_PROGRESS`；下一批转为逐组证据映射，优先审查 A/D 类及 P0/Stage 0 相关条目。
 - 本批仅 Markdown 文档变更；Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`，Stage 0 Exit 后仍必须先完成 Framework Design Freeze。
+
+
+## 15. P4-11：P0 主分组首轮证据绑定（2026-12-08）
+
+- 对分组 1、7、12 进行条目语义人工复核，修正标题关键词误分类：三者均属于 A 类架构/验收门槛候选。主分组 A/B/C/D/E 当前为 12/44/3/3/3。
+- 对 TS-NET-01 Python 三服务 Listener P0 Harness 重新核对精确证据身份：Baseline `1570d632f6be86a7895ad95b401b49706b90c13e`；Candidate `07aadce80e2657de1951daeb0d9ff54adaff57b6`；Run `47982911095` 的 head_sha 与 Candidate 一致，7 Jobs success、Android Build skipped，Python 652 tests / 1 skipped。
+- 逐项核对五个 Python 文件的 fixture/Baseline/current-production Blob，全部匹配。当前生产源码仍与被测固定快照一致；Candidate 修复尚未同步生产。
+- P0-1/1b/1c/2/3/4/5 复现结论和边界已写入 `LAN_P2P_TODO_AUDIT_MAP.md`。P0-4 未证明 ACK 送达；P0-5 未证明启动异常后的整个 backoff 区间 Socket 仍发布。
+- 该 Harness 不覆盖 #1035 Android 双机物理 LAN、STA/AP 热点、Android OEM 或 Armbian systemd。
+- DOC-014 继续 `IN_PROGRESS`；没有修改 TODO checkbox、生产代码、测试代码、协议、schema、依赖或 workflow。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
