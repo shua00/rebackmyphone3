@@ -250,3 +250,52 @@
 - 已有明确兼容设计和单 Listener 受限 fallback 代码，不应无条件恢复旧版 peer-wide endpoint 直投。
 - #1035 的双 Android 历史行为与当前 V2 的现场回归仍需在指定设备/拓扑上重新验收；必须记录双向发现、双向 challenge/ACK、RouteBinding、fallback 是否命中、实际成功 endpoint 和最终消息 ACK。
 - 因此分组 1 六项仍保持 0/6；不得因代码/CI 通过而批量勾选。
+
+
+### 6.7 分组 7：配对、发现、网络恢复与产品闭环证据分层
+
+**TODO 语义与代码/自动化证据**
+- 分组 7 当前为 9/10；唯一未勾选项是双机真机验收。该计数只反映原清单勾选状态，不是产品验收完成度。
+- 配对代码测试存在明确证据：LanTransferPairingHandshakeTest.java（Blob a0a595e64a80b2c682bcd8b639f7f7e1bba24dfd）、LanTransferPairingControlHostTest.java（b62a3337c521614530a0dbdda9dab0a350afcdeb）、LanTransferPairingInitiatorTest.java（33aa7fe4fc7fd914e5014248360cb4b37b7f14fd）。覆盖握手身份/会话/序列校验、Host/Initiator 状态、双方确认门槛、拒绝/取消及多会话等组件行为。
+- Host/Initiator 测试使用 loopback 地址与本机控制通道；它证明本机进程内/loopback 交互，不证明两台 Android 设备经真实 Wi-Fi 的发现、SAS 人工核对、凭据提交或网络切换恢复。
+- LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md 当前明确标记“待执行”，并要求记录设备/API、APK/commit、拓扑、双端日志、消息 ID 和结果状态；本轮未找到与当前生产 HEAD/APK 精确关联的完整双机配对/恢复报告。
+
+**当前分层判断**
+| 维度 | 当前证据 | 判断 |
+|---|---|---|
+| 生产代码存在 | 配对 Host/Initiator/Handshake 等实现及相关组件测试 | 已有代码，不等于端到端通过 |
+| 自动化 | Java 组件与 loopback 控制通道测试 | 有覆盖；非物理网络 |
+| 模拟器 | 三节点模型包含发现、路由、Outbox/ACK、重启等状态场景 | 只验证模型语义 |
+| 双 Android 真机 | 当前版本双向发现、双端 SAS、提交/拒绝/取消、文件传输及切网恢复的完整记录 | NOT VERIFIED |
+| 当前产品闭环 | 同一 runId/设备版本/网络拓扑下双端证据关联 | NOT VERIFIED |
+
+**结论**：分组 7 的 9/10 不应被解释为 90% 产品验收完成；唯一开放项覆盖了多个关键真机环节。保持原 checkbox 不变。
+
+### 6.8 分组 12：多设备与跨端验收矩阵证据分层
+
+**Python 多目标自动化**
+- tests/test_lan_multi_peer_acceptance.py（Blob 2af37af025640cb52f5ea835c305b736744831f4）覆盖三固定目标扇出、逐目标 ACK、全部 ACK 才可完成、重复 ACK 幂等，以及已发送消息的收件人快照不被迟到设备扩张。
+- 这是 Python SQLite/账本级自动化；测试中的 Android peer ID 是测试数据，不代表实际连接三台 Android 手机，也不证明 Android 群聊 UI/真实三机网络存在。
+
+**三节点网络仿真**
+- lan_p2p_three_node_simulator.py 与 tests/test_lan_p2p_three_node_simulator.py（测试 Blob 056dcb4a203f3a917988f4f41b5c0851694cff6d）以 ZTE、Note8、R4X 为节点模型，覆盖六个有向方向、广播域与单播可达性分离、双路由隔离、路径撤销/恢复、Outbox/ACK 和节点运行时重建。
+- 仿真文档明确其为场景参考模型/回归预言机，不是 Android 网络栈或真实路由器模拟器；不证明 Network.bindSocket()、OEM STA/AP、路由器 NAT/客户端隔离、VPN 实际行为或 Android 进程调度。
+- 模型重建使用仿真持久状态容器，不是 SQLite 文件/真实进程 crash consistency。
+
+**Android-Python 跨语言自动化**
+- tests/test_lan_p2p_transfer_cross_language.py（Blob 2855a1514c0626cc21e2aa07d61686036dc95a3b）与 Android LanTransferFrameCodecTest 等共享 golden vectors，验证帧字节、编解码和认证派生一致性。
+- Python 测试使用 socketpair() 验证本地字节流读写；它不是 Android APK 与 Python 服务通过真实 LAN 的双向 Socket 互通测试。
+- 当前未找到同一测试批次下 Android↔Python 真实发现、配对/认证、Offer/Chunk/ACK、SHA-256、断点续传和进程重启恢复的跨端联测报告。
+
+**设备矩阵与现场证据**
+- 真机验收计划要求分别执行双机、三机、二级路由、STA/AP、恢复与 VPN 对照场景，并记录每个方向的发现/消息/ACK 结果。
+- 当前文档/自动化证据没有形成与当前生产 commit、APK 版本、设备/API、网络拓扑及双方日志绑定的完整三机或 Android-Python 真机报告。既有设备/拓扑观察可作为历史问题线索，不能冒充当前版本验收结果。
+
+| 验收层 | 双 Android | 三台 Android | Android ↔ Python |
+|---|---|---|---|
+| 单测/账本 | 有组件测试 | Python 固定目标账本有三目标用例 | 有共享协议向量 |
+| 模拟/模型 | 有相关路径模型 | 有三节点确定性仿真 | 未证明真实跨端网络 |
+| 真实 Socket/LAN | 当前版本完整双机报告未找到 | 未找到 | 未找到 |
+| 真机端到端 | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
+
+**结论**：分组 12 的 1/8 仍是合理的 checkbox 记录口径；不能因三节点仿真或 golden vectors 将其提升为多设备/跨端验收通过。保持原 checkbox 不变。
