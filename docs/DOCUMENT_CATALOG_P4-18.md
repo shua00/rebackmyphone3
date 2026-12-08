@@ -99,7 +99,7 @@
 
 | 文档 | 用途 |
 |---|---|
-| [ADB_Debug_Cheatsheet.txt](../ADB_Debug_Cheatsheet.txt) | 历史 ADB 调试命令速查表；执行前核对当前 Manifest/源码，注意清空数据和系统设置命令会改变设备状态。 |
+| [ADB_Debug_Cheatsheet.txt](../ADB_Debug_Cheatsheet.txt) | 历史 ADB 调试命令速查表；包名/TrackingService 入口已与当前 Manifest 核对，但 `ACTION_UPDATE_SERVER` 会改服务端 URL、`ACTION_UPDATE_CONFIG_URL` 会改配置 URL、`ACTION_UPLOAD_LOG` 会上传日志并可能清理；执行前必须核对参数/目标并取得明确授权。清空数据和系统设置命令同样会改变设备状态。 |
 | [CHANGELOG.txt](../CHANGELOG.txt) | 历史版本变更日志，当前收录至 v8.66（2026-11-25）；不代表当前分支或 APK 版本。 |
 | [Guide.txt](../Guide.txt) | 历史源码/部署快照；含旧测试 IP 与历史 server endpoint，执行前必须核对实时源码/部署配置；密钥字段只能保留占位符，不得写入真实密钥。 |
 | [RESCUE2_RDS1_REFERENCE_MODEL.md](../RESCUE2_RDS1_REFERENCE_MODEL.md) | 仓库根目录兼容入口；为根目录解析已将 3 个相对链接改为 docs/ 前缀，因此不再与 docs/ 规范版本同 Blob。生产/测试根目录副本彼此同 Blob；规范阅读入口仍优先使用 docs/ 下文件。 |

@@ -358,3 +358,12 @@
 - 对 8 份高风险治理/诊断文档进行凭据赋值模式抽查，未发现匹配的字面凭据赋值。仍不能据此宣称全仓库没有敏感值。
 - 关键路径抽查与有限凭据检查完成；所有文档正文中的命令参数、包名/组件名、部署端口、手工路径和日期/状态仍未逐项完成语义核验。P4-19 继续 OPEN；后续只处理文档治理剩余项，不执行命令、不改生产运行时代码。
 - Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；P4-19 后接续顺序见 DOC-038。
+
+
+## DOC-040：P4-19 ADB 调试命令语义与副作用核验（2026-12-08）
+
+- 生产当前 `app/build.gradle` 的 `applicationId` 为 `com.example.devicefinder`；Manifest 声明 `.TrackingService`。因此 ADB Cheat Sheet 中的 `com.example.devicefinder/.TrackingService` 组件路径与当前生产包名/服务组件匹配。
+- 只读检查当前 `TrackingService.java`：`ACTION_UPDATE_SERVER` 读取 `server_url` 并调用 `saveNewServerUrl()` 后触发 `sendReport()`；`ACTION_UPDATE_CONFIG_URL` 读取 `config_url` 并调用 `handleUpdateConfigUrl()`；`ACTION_UPLOAD_LOG` 读取 `temp_url` 与 `clear_after` 并调用 `uploadLog()`。这些不是无副作用诊断命令，分别会修改服务端地址、更新配置 URL、上传日志（并可能按参数清理）。
+- ADB Cheat Sheet 中 `your_private_secret_key` 是占位符；历史 `dingwei.bai001.de5.net` endpoint 仍 NOT_VERIFIED。没有执行命令、没有上传日志、没有修改设备或服务配置。
+- 已在生产文档目录中增加明确执行风险提示。该核验只覆盖上述三类 ADB action；其余 ADB/部署命令仍需逐条核对参数、权限、破坏性和目标设备，P4-19 保持 OPEN。
+- 未修改任何运行时代码、测试代码、协议、schema、依赖、workflow、测试仓库或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
