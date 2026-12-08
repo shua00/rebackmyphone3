@@ -56,7 +56,7 @@
 - **TS-NET-01 隔离验证分支：** 测试仓库 `test/ts-net-01-p0-ingress-lease-20261205`，当前盘点 HEAD `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`。其 Harness 代码提交为 `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095) 的 7 个 Jobs success、Android Build 按路径过滤 skipped；后续分支 HEAD 是审计文档更新，不得把 skipped 写成 build passed。
 - **TS-NET-01 Python Harness 结论：** 固定生产源码快照与 Candidate 使用同一服务级场景，覆盖 chat.py、rescue2.py、server2.py 的 Listener/Ingress/Lease 相关 P0-1～P0-5。它是 loopback/SQLite/真实子进程证据，不是当前生产 HEAD 的完整回归，也不是物理 LAN、Android OEM 或 Armbian systemd 验收。
 - **阶段状态：** Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；六条审计线尚未全部满足退出标准。硬门槛保持 `Stage 0 Exit → Framework Design Freeze → Implementation`。
-- **当前工作范围（2026-12-08 P4-08）：** P0–P3 双仓库权威边界、隔离证据登记和 27 个分支关系盘点已完成；P4 文档审计持续推进，DOC-001/002/003/004/006/007/008/009/010/011/012 已关闭，DOC-013 README 表格结构问题已修复，DOC-014（574 项 TODO checkbox）已完成数量结构盘点：335 已勾选、239 未勾选，分布于 74 个标题分组；逐项绑定源码/CI/真机证据仍未完成。DOC-015（TS-NET-01 计划内旧阶段“当前下一步”）继续开放。生产 `docs/` 当前 56 份 Markdown、测试 `docs/` 当前 53 份（含模板），数量以本轮树快照为准。下一步按 74 个标题分组分类 TODO，不批量改勾选；再逐节核对专项计划旧“当前下一步”文本。全程不修改生产运行时代码、生产测试、协议、数据库结构或依赖，不合并或删除分支。TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- **当前工作范围（2026-12-08 P4-14）：** P4-10 至 P4-14 已完成本轮文档结构修复、TODO 分组映射、P0 分组证据绑定、双仓库隔离候选比较及 Python 三服务 shutdown 候选残余风险审查。生产 `LAN_P2P_TODO.md` 仍为 574 项（335 已勾选、239 未勾选），65 个二级主分组及 20 个下级标题节点；逐项源码/CI/真机证据绑定尚未完成，DOC-014 继续开放。DOC-015（TS-NET-01 专项计划历史“当前下一步”文本）仍需逐节审计；DOC-019 已完成本轮隔离候选审查记录。生产/测试 `docs/` 数量仍以各自实时树为准，不沿用旧快照作为实时事实。P4-14 发现 Rescue2 双 SIGTERM 清理竞态及多项未覆盖的 HTTP/Worker/启动失败边界，均仅登记为隔离候选风险，未修改候选或生产代码。全程不修改生产运行时代码、测试代码、协议、数据库结构或依赖，不合并或删除分支。TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - **仓库分支目录：** [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) 记录双仓库 27 个分支的 HEAD 快照、关系、PR、CI 和归档分类；只作盘点，不执行清理。
 - **隔离测试证据目录：** [测试仓库 TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 记录各专题实际被测 SHA 与 Run，不覆盖生产状态或授权。
 - **专题文档审计登记册：** [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) 记录双仓库文档冲突、旧基线、索引引用与分批修正状态；首轮为抽样/核心文档审计，不代表全部文档已逐段复核。
@@ -391,3 +391,11 @@
 - 上述候选属于进程生命周期治理和 Android transport 分类，不等于 P0-B 跨平台 path state/lease/decision 契约，也不等于 P0-C UDP/HTTP/session 统一命令路由与热点/文件真机闭环。
 - 当前测试分支的 Python peer 表仍以 receiver_scope+peer_id 为主键，network_paths 模块 Blob 与生产相同；未发现 Peer×Path Identity/Generation schema/状态机候选。
 - 生产 runtime、tests、protocol、schema、dependencies 保持只读；不改 TODO checkbox。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## P4-14：Python 三服务 shutdown 隔离候选完整性审查（2026-12-08）
+
+- 测试候选代码身份与 CI：shutdown 接入 SHA `2757688ad3d52df55fa912f688c0a8756cbab69d` / Run `47801533284` attempt 2 success；后续 Python Harness SHA `07aadce80e2657de1951daeb0d9ff54adaff57b6` / Run `47982911095` success。后续 Run 的 Android Build skipped；不表述为 APK 构建通过。
+- 复核发现 Rescue2 SIGTERM handler 覆盖 Event-only handler 并抛出 KeyboardInterrupt，第二次 SIGTERM 可中断清理；chat/Rescue2 活动 HTTP handler、Recovery Worker 的 SIGTERM 并发、Server2 health/UDP bind 失败/SQLite 长锁、Listener rebind 与排队任务所有权交接仍缺测试。
+- Dispatcher drain 超时只报告、不强杀 handler；STOPPED 不代表所有 Worker 已退出。Server2 活动 Socket 关闭测试只覆盖 socket recv 阻塞，不代表任意业务 I/O 可在 7.5 秒预算内完成。
+- 本轮只更新生产治理 Markdown。生产 runtime/tests/protocol/schema/dependencies/workflow 与隔离候选均未修改；候选未获生产同步授权。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
