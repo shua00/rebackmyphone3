@@ -511,3 +511,12 @@
 - DOC-064 收缩前生产 66 份 Markdown/TXT 的 URL 提取曾重新核对中文句读符号边界；当前 65 份范围仍需重提取。跨文档全局去重和可复算明细未完成，不报告未经计算的全局唯一数。
 - 当前 PR 快照：生产 #1 Open、#2 Merged；测试 #1/#2/#4 Open、#3/#5 Closed 且未合并。四个跨仓库测试文档目标、六个上游参考仓库入口和四个 Android API/AOSP 文档链接本轮均已验证可访问。Google source 固定 commit 链接从此前 DOC-059 的 TOOL_UNAVAILABLE 更正为 VERIFIED_ACCESSIBLE；可访问性不代表平台 API/设备兼容性验证。
 - 详见 DOCUMENT_AUDIT_REGISTER.md DOC-061。P4-19 仍 OPEN；剩余全局 URL 去重、Actions Run 完整核验、命令/路径/日期状态终审及接续入口验收未完成。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+### P4-19 当前 65 份文档 URL 全局归并与 Actions Run 核验（DOC-069，2026-12-08）
+
+- 当前生产权威分支 `feature/lan-p2p-v2-only` HEAD `92f5a6d29b5e0e6f4d30c4c93142d4b40d6176da` 的未截断 Git Tree 中，65 份 Markdown/TXT 已 65/65 读取。
+- 修正提取器后得到 509 次 URL 出现、460 个文档内唯一数之和、244 个跨文档归并候选全局唯一 URL（211 个 Actions Run URL、33 个其他 URL）。旧 DOC-068 的 537/394 为旧提取器口径，已被本快照替代。
+- 211 个 Actions Run URL 全部在生产/测试仓库的 Actions Runs API 中找到。LAN P2P 进度文档中的 199 个唯一 11 位数字标识，正确分类为 181 个 Run ID（生产 175、测试 6）和 18 个 Artifact ID；181 个 Run ID 均存在。存在性不代表成功或与当前 HEAD 对应。
+- 非 Actions URL 的逐项可访问性、锚点、内网/示例/模板地址用途、命令参数/权限副作用、日期/状态一致性和最终接续入口仍待终审；P4-19 保持 OPEN。
+- Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；通过后先完成 Framework Design Freeze。测试仓库隔离分支清理继续后置。

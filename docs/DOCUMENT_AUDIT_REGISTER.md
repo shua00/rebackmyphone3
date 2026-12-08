@@ -599,3 +599,15 @@
 - 当前提取规则已处理常见 Markdown 链接、尖括号 URL 和 ASCII URL 字符；仍需专门修正中文/全角标点粘连、括号与方法锚点、模板占位符、非 HTTP URL 以及可能被 Markdown 包裹语法截断的边界。该首轮数字只用于校准工作量，不作为 P4-19 完成证据。
 - 尚未完成跨组全局去重、Actions Run 与 DOC-033/DOC-051 等既有核验记录的差集、未覆盖 Run 逐项核验、普通外链逐项验证，以及命令/路径/权限副作用/日期状态终审。
 - P4-19 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。本轮只读读取文档，不修改代码、测试、协议、schema、依赖、workflow、TODO checkbox、分支或 PR。
+
+
+## DOC-069：P4-19 当前 65 份文档 URL 全局提取与 Actions Run 存在性核验（2026-12-08）
+
+- 以生产权威分支 `feature/lan-p2p-v2-only`、HEAD `92f5a6d29b5e0e6f4d30c4c93142d4b40d6176da` 的未截断 Git Tree 为基准，65 份 Markdown/TXT 文档 65/65 读取完成。
+- 修正提取器后，当前范围提取到 509 次 URL 出现；各文档内部去重数合计 460；跨文档归并得到 244 个当前候选全局唯一 URL：其中 211 个为唯一 Actions Run URL，另有 33 个仓库/PR/外部参考/本地地址/模板示例 URL。重复量为 49 次文档内重复及 216 次跨文档重复。
+- 与 DOC-068 的首轮 537 次候选相比，本轮减少 28 个由 Markdown 结束符、中文标点、括号和方法锚点边界导致的误提取；提取规则分别处理 Markdown inline destination（括号平衡）、reference definition、autolink 和裸 HTTP(S) URL。示例/占位符和内网地址保留为候选并分类，不作为有效公网外链。
+- 211 个唯一 Actions Run URL 已按所属仓库与 GitHub Actions Runs API 对照，全部解析到现存 Run（生产/测试两仓库）；这只证明 Run 记录存在，不代表每个 Run 成功，也不代表对应提交与当前 HEAD 一致。
+- 对 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 重新分类：199 个唯一 11 位数字中，18 个是 APK/CI Artifact ID，不是 Actions Run ID；其余 181 个为 Run ID，其中生产仓库 175 个、测试仓库 6 个，均可在对应仓库 Actions Runs 列表中找到。故此前“199 个唯一 Actions Run ID”的表述应更正为“199 个唯一 11 位数字标识（181 Run ID + 18 Artifact ID）”。
+- 当前 33 个非 Actions URL 已分类，但本条不宣称它们全部完成逐项可访问性、锚点语义或部署有效性核验。内网地址、示例地址、模板占位符、上游项目、Android/AOSP 文档和仓库/PR 链接仍需按类别完成剩余外链终审。
+- P4-19 仍 OPEN；尚需完成普通外链逐项核验、URL 锚点/路径目标检查、命令参数与权限副作用终审、日期/状态一致性及最终接续入口验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 本批只更新审计记录；未修改运行时代码、测试代码、协议、schema、依赖、workflow、TODO checkbox、分支或 PR。docs-only 提交无匹配 CI 时不称为 CI 通过。
