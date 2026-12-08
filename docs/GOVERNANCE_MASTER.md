@@ -1,0 +1,582 @@
+# 项目治理总控（唯一权威当前状态）
+
+> 本文件是项目全局治理的唯一权威当前状态入口。治理工作源于生产仓库 `shua00/rebackmyphone3` 的 `feature/lan-p2p-v2-only`，本文件随该分支演进。
+> 本文件只维护全局快照、专题状态、当前任务、授权边界和证据指针；专题技术细节仍由专题文档承载。GitHub 分支/提交、Actions、PR 和用户明确授权是各自事实领域的原始证据。
+> **恢复规则：** 新对话或中断恢复时，先读取本文件，再按专题指针读取证据，最后重新核实远端 HEAD、Blob SHA、CI、PR 和授权；不得仅凭聊天历史推断实时状态。
+
+- 建立日期：2026-12-03
+- 权威仓库：`shua00/rebackmyphone3`
+- 权威分支：`feature/lan-p2p-v2-only`
+- 建立时生产分支基线：`7a5516856c1ac5af3d1844686b078ef26d7c705a`
+- 建立时TrackingService源文件基线 Blob：`8be30a62c67033284ff141fd04ce508866f11101`
+- 本次治理变更：仅文档；不修改生产代码、测试代码、CI workflow、PR或隔离分支。
+- 分支保护：仓库级 Rulesets 查询为空；传统 Branch Protection 查询当前返回403，故保护详情未能核实。不得将其描述为已充分保护。
+- CI路径过滤：当前生产 workflow 的 push 路径过滤未包含 `docs/**`；本次文档提交预期不触发APK构建，提交后仍需核实Actions事实。
+
+## 1. 权威规则与职责边界
+
+1. 本文件是唯一全项目当前状态入口。任何专题文档、README、聊天记录均不得与本文件竞争全局权威地位。
+2. 专题进度文档保留技术过程、设计、测试、根因和专项证据；本文件只保留专题状态摘要、当前有效候选、精确SHA、CI/PR、授权和下一步。
+3. 生产仓库记录生产实际状态、生产风险、正式同步和生产验证；测试仓库隔离分支记录候选实现与验证。测试CI通过不等于生产代码已修复或已验证。
+4. 先隔离验证，后审查，获得明确生产同步授权后才可同步；同步后必须核对生产提交/Blob SHA并执行生产CI及所需验收。
+5. 不因分支或PR仍存在就推断它是当前有效候选。每个专题只指定一个当前有效候选；其他候选必须标为历史、替代、废弃或待核实。
+6. CI结论必须绑定精确HEAD SHA和Run ID。提交SHA变化后不得沿用旧SHA的CI通过结论。
+7. 工作状态、验证状态、交付/授权状态分开记录，不得用单一“完成”掩盖证据或授权缺口。
+8. 对话中断后不声称后台仍在执行；恢复时先查询远端真实状态，核实已发生的副作用，再决定是否继续。
+9. 总控更新串行化。每次写入前重新读取分支HEAD和目标文件Blob SHA；同一批文件尽量原子提交。发生HEAD变化或写入冲突时停止并重新核对，不覆盖、不强推。
+10. 每次重要状态变化在同一逻辑交付中更新本文件和事件日志。事件采用唯一编号；中断后先检查事件编号和GitHub提交，避免重复执行。
+11. 不删除历史专题报告、隔离分支或PR来“整理状态”；清理必须单独盘点、说明依赖并取得授权。
+12. 本文件与GitHub真实事实不一致时标记 `NEEDS_RECONCILIATION`，以对应GitHub事实源为准，核实后再修正总控。
+
+## 2. 状态模型
+### 2.3 审查等级与替代机制
+
+- **A级 — 独立人员审查（首选）**：审查人不是该候选代码的主要作者，具备足够上下文与审查权限；审查范围、意见、处理结果可追溯。PR作者自审不属于A级。
+- **B级 — 受控替代审查**：没有可用A级审查人时，由助手执行结构化多视角复核，包括并发/生命周期、异常与资源释放、数据一致性/持久化、兼容性/安全边界、测试有效性及反向审查；同时复核精确代码差异、测试实现和CI证据。必须记录审查主体、候选SHA、审查范围、发现项、未覆盖项、证据边界及残余风险。B级不得标记为独立审查或A级通过。
+- **C级 — 作者自检与自动化验证**：作者检查、静态分析、单元测试和CI可作为基础证据，但不能单独替代代码审查。
+- **放行边界**：B级允许专题继续进行审计、隔离测试、Review包整理和低风险可逆工作；不自动授予生产同步权限。涉及数据丢失/损坏、持久化格式或迁移、认证授权/隐私、远程控制、安全边界、不可逆操作，或缺少关键故障场景证据的高风险变更，不能仅凭B级放行生产。应等待A级审查、补足专项验证，或由用户在充分披露残余风险后作出明确的例外决策；助手不得自行豁免。
+- **生产同步仍独立授权**：任何审查等级、CI通过、PR状态均不能代替用户对具体专题、具体候选SHA和具体生产变更范围的明确授权。
+- **状态标记**：使用 `REVIEW_A_PENDING`、`REVIEW_B_IN_PROGRESS`、`REVIEW_B_PASSED_WITH_LIMITATIONS`、`REVIEW_BLOCKED` 等明确状态；不得把“替代审查通过”简写成“独立审查通过”。
+
+### 2.1 工作状态
+`NOT_STARTED`、`AUDITING`、`IMPLEMENTING`、`TESTING`、`BLOCKED`、`CLOSED`。
+
+### 2.2 验证状态
+`NOT_VERIFIED`、`STATIC_AUDIT`、`UNIT_TESTED`、`CI_PASSED`、`INTEGRATION_VERIFIED`、`DEVICE_VERIFIED`。这些是证据层级/状态，不表示自动线性升级；必须写明证据边界。
+
+### 2.3 交付与授权状态
+`NOT_AUTHORIZED`、`TEST_AUTHORIZED`、`ISOLATED_VERIFIED`、`REVIEW_PENDING`、`PRODUCTION_AUTHORIZED`、`PRODUCTION_SYNCED`、`PRODUCTION_VERIFIED`。授权只在用户明确表达的范围内有效。
+
+## 3. 当前全局状态（2026-12-08更新）
+
+### 3.1 当前权威快照（2026-12-08）
+
+- **生产权威分支：** `feature/lan-p2p-v2-only`；P4 文档审计起点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d` 为历史基线；DOC-083 本轮审计前实时 HEAD `3caa90ad835ce1957d93173f89a904c0766cf006`（本轮文档提交后需再次刷新）。固定生产 Baseline `1570d632f6be86a7895ad95b401b49706b90c13e` 仍仅用于 TS-NET-01 Python Harness 历史对照。
+- **生产仓库 P0 候选分支：** `fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前盘点 HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`。该分支属于生产仓库，包含运行时代码/测试/workflow 差异；Push Run `47493794802` 为 failure，失败涉及测试时间替身缺少 `strftime`，不能将其当作已验收修复，也不能与测试仓库隔离 Candidate 混称。
+- **TS-NET-01 隔离验证分支：** 测试仓库 `test/ts-net-01-p0-ingress-lease-20261205`，当前实时 HEAD `b760394db83ca419047be05466fb829c3083eb38`（本轮已刷新；之前 `d7462d7...` 为父提交/历史快照）。P4-15 被测代码/测试候选 SHA `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`，Run [48027387023](https://github.com/shua00/rebackmyphone3test/actions/runs/48027387023) 的 7 个 Jobs success、Android Build 按路径过滤 skipped；P0 服务 Harness 代码 SHA `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)。这些 SHA 对应不同被测内容，不能把文档 HEAD 当作代码候选 SHA，也不得把 skipped 写成 build passed。
+- **TS-NET-01 Python Harness 结论：** 固定生产源码快照与 Candidate 使用同一服务级场景，覆盖 chat.py、rescue2.py、server2.py 的 Listener/Ingress/Lease 相关 P0-1～P0-5。它是 loopback/SQLite/真实子进程证据，不是当前生产 HEAD 的完整回归，也不是物理 LAN、Android OEM 或 Armbian systemd 验收。
+- **阶段状态：** Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；六条审计线尚未全部满足退出标准。硬门槛保持 `Stage 0 Exit → Framework Design Freeze → Implementation`。
+- **当前工作范围（2026-12-08 P4-19 最终核验）：** P4-17 双仓库文档内容/职责审计与分支盘点已完成；P4-18 统一目录与有限免责声明整理已完成；P4-19 仍 OPEN。当前生产 Git Tree 已刷新为 `truncated=false`、65 份 Markdown/TXT（60 Markdown + 5 TXT）。DOC-069/070 的 244 个跨文档 URL（211 Actions Run + 33 其他）仍是旧基准快照，DOC-074 仅证明当时后续三份治理文件 URL 集合未变化；当前完整 URL/Run 差集仍须以最新文档树重算/确认。相对 Markdown 路径历史扫描与重点文档锚点/手工路径批次见 DOC-073/076/078；ADB/Manifest 与 server2 运维副作用见 DOC-079/080；Rescue2 ADB 行为见 DOC-081。最新 DOC-082 扩展了 server2 HTTP 鉴权面与 Rescue2 APK 下载链审计；DOC-083 继续核对剩余专题文档状态、命令/路径候选并刷新双仓库分支登记：发现管理台页面注入控制 token、多个业务 GET 路由与媒体上传路由未见路由级鉴权，以及 install_any_apk 下载分支关闭 TLS 证书校验；这些是源码级风险发现，部署公网可达性尚未验证。剩余工作仍包括当前 HEAD 全量 URL/Run 差集、其余专题文档命令/路径/日期状态终审、部署边界和最终接续入口验收。P4-19 关闭后唯一接续仍为 Python Listener 服务级 Harness 后续复现；TS-NET-02 暂缓。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`，Exit 后先 Framework Design Freeze；隔离成果回灌和分支清理均后置。
+- **仓库分支目录：** [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) 记录双仓库 27 个分支的 HEAD 快照、关系、PR、CI 和归档分类；只作盘点，不执行清理。
+- **隔离测试证据目录：** [测试仓库 TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 记录各专题实际被测 SHA 与 Run，不覆盖生产状态或授权。
+- **专题文档审计登记册：** [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) 记录双仓库文档冲突、链接、状态语义与 P4-19 证据；当前最新审计批次见 DOC-083（DOC-071～082 为连续补充快照）。
+- **恢复规则：** 本节是 2026-12-08 当前快照；下方 2026-12-07 段落保留为历史记录。恢复工作时仍须重新查询远端 HEAD、Blob SHA、CI、PR 和授权，不得把本节 SHA 当成永久实时值。
+
+- 治理阶段：TrackingService核心生命周期/网络路径/存储可靠性并行治理；LAN P2P V2仍持续推进。
+- **历史快照（2026-12-07；已由本节 2026-12-08 当前快照 supersede）：** 当时首要工作为 P0 TS-NET-01 Primary ingress Lease 发布失败及 UDP 监听反复重启。现场日志 2026-12-03 19:05:29–19:05:54 每 5 秒重复 `Primary ingress Lease became stale after publication`，每次先获取 MulticastLock；当前生产 HEAD `74cce04635644a6e783254684bf1a93cfd835304` 的 TrackingService 调用链已确认 sentinel 非空但未注册 Lease，随后仍执行 capture 并失败。隔离修复分支 `fix/p0-ts-net-01-primary-ingress-lease-20261203` 已从该精确 HEAD 建立；生产代码尚未修改。其他已完成/待审查工作保持原记录。TS-DATA-02隔离候选最终代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a` 对应最终Run `47047132814` 8/8 Jobs通过。测试分支最新文档提交（本轮现场记录与索引）`a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e`。ZTE A2023BH Android 11已完成单设备局域网HTTP 503保留、HTTP 200真实gzip落盘、clearAfter=false保留、clearAfter=true清理快照且活动日志保留的现场验证；Rescue2 0/1统计口径与HTTP上传结果不一致，已登记为独立治理项。Redmi Note 8 Android 15、Redmi 4X API 25、热点/移动数据/VPN切换、真实中途断连、长期日志增长及A级独立审查仍待完成；生产代码未修改，B级不自动放行生产同步。
+- 生产代码状态：本次总控建设没有修改生产代码。此前已完成的生产同步仅按下方专题记录。
+- 已关闭治理批次（2026-12-03，GOV-2026-12-03-012）：GMT+8提交后间歇性Android单元测试失败，已按测试同步/生命周期清理竞态修正并合并PR #2。生产合并提交 `660d8ee554072b61138f6bc9e2bbd3a9a85a2488`；合并后生产分支Actions Run [47125149014](https://github.com/shua00/rebackmyphone3/actions/runs/47125149014) 对应精确SHA，8/8 Jobs成功，Android `testDebugUnitTest`、Debug APK和Release APK均成功。仅修改两个测试文件，无生产运行时代码变化。详见事件记录。
+
+- 当前生产同步授权：TS-LC-01/02、TS-LISTENER-01、TS-DATA-02、TS-NET-02的候选代码均不得据此总控建设自动获得生产同步授权；须按专题单独取得明确授权。
+- 审查机制：采用A级独立人员审查、B级多视角替代审查、C级作者自检/CI三级分级。当前没有可用独立审查账号；不得将作者自审或助手复核标记为A级。B级必须明确记录审查主体、范围、反向审查结果、证据边界和残余风险；高风险变更不得仅凭B级自动放行。
+
+
+- **历史状态记录（2026-12-07，GOV-2026-12-07-021）：** Python chat.py、rescue2.py、server2.py 进程退出子项已在测试仓库隔离分支通过真实子进程/loopback CI；代码 HEAD `2757688ad3d52df55fa912f688c0a8756cbab69d`，Run [47801533284](https://github.com/shua00/rebackmyphone3test/actions/runs/47801533284) attempt 2 success，Python 650 tests / 1 skipped；Android Build 按路径过滤 skipped。该结果仅为 `ISOLATED_VERIFIED`，生产运行时代码未修改、未回灌。chat/rescue2 活动 HTTP handler drain、Server2 长阻塞 Executor worker、第二次 SIGTERM、SQLite 长锁与 Armbian systemd 10 秒停止预算仍未验证。Stage 0 继续 `IN_PROGRESS / DRAFT / NOT EXIT`。
+- **当前硬门槛：** `Stage 0 Exit → Framework Design Freeze → Implementation`。Stage 0 六条审计线满足各自 Exit 条件后，才进入 Framework Design Freeze；框架设计冻结通过后才进入 Implementation。不得把 Python 三服务退出子项通过等同 Stage 0 Exit。
+
+## 4. 专题总表
+
+| 专题 | 工作状态 | 验证状态 | 交付/授权状态 | 当前有效候选/证据 | 当前阻塞与下一步 |
+|---|---|---|---|---|---|
+| LAN P2P V2总体 | AUDITING / IMPLEMENTING（阶段性） | 多阶段自动化CI已通过；双Android真机验收仍有未完成项 | 持续治理；具体生产代码批次按既定隔离流程授权 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)；本表不替代其中详细阶段证据 | 每批恢复时核对当前生产HEAD、专题阶段、未完成真机矩阵和CI |
+| TS-RES-01 WifiLock | CLOSED（代码批次） | 生产CI Run `46810868823`通过；隔离验证Run `46817694652` 8/8通过 | 已生产同步；真机/OEM/资源证据未完成 | 生产候选提交 `2120cefd171fde9a1e047b810c46d4a7de1d510f` | 现场/OEM和资源验证仍未执行；不要把代码批次完成等同整项生命周期验收完成 |
+| TS-RES-02 WakeLock | CLOSED（代码批次） | 生产CI Run `46822790859` 8/8通过 | 已生产同步 | 生产提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，仅TrackingService.java | 真机/OEM后台限制及资源测量未完成 |
+| TS-TEST-01 | CLOSED（隔离测试修复） | 测试仓库Run `46825787742` 8/8通过；Android Job复跑成功 | 测试仓库已验证；生产测试文件未同步 | 测试提交 `da66d7c17f61f1e0c11ba0542bb67625d591489e` | 是否同步生产测试文件需单独授权；不影响已完成的生产代码事实 |
+| TS-DB-01～05 | AUDITING（静态审计阶段完成） | STATIC_AUDIT；断电、强杀、磁盘故障等动态证据未完成 | 生产代码未因该审计修改 | TrackingService生产源Blob `8be30a62c67033284ff141fd04ce508866f11101`；风险台账见[专题进度](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md) | Inbox去重/Peer历史/终态历史与SQLite空间增长等风险保留；按证据和优先级分批处理 |
+| TS-DB-06 | CLOSED（隔离压力测试批次） | 测试仓库Run `46833148923` 8/8通过；Robolectric/Linux数据不代表真机性能 | 隔离验证完成；生产清理逻辑未同步 | 测试分支 `test/ts-db-06-storage-pressure`；报告位于测试仓库 | 真机/长期运行数据缺失；不据此增加VACUUM或常驻清理任务 |
+| TS-DB-07 | BLOCKED（独立审查） | 隔离CI Run `46855931048` 8/8通过；Python 619 tests（1 skipped），Android Debug单测/Debug APK/Slim Release APK通过 | 测试授权范围内已隔离验证；未获生产同步授权 | 测试分支 `test/ts-db-07-python-outbox-bounds` HEAD `85b9472b8f121d8dd5d18b2df485c1998cf35add`；核心候选提交 `7a8bf2e15e7bcd91daaad92d7c8755f2a30cd780`；[Draft PR #2](https://github.com/shua00/rebackmyphone3test/pull/2) | PR #2仍Draft/Open；没有独立审查人。保持不合并、不同步生产 |
+| T0-A / TS-LC-01/02 | BLOCKED（独立审查/设备验证） | CI_PASSED：隔离候选Run `47008816846`（#74）8/8 Jobs通过；Robolectric实际Service注册-destroy确定性并发屏障测试通过；注册失败回滚/重试和定位回调顺序测试已通过 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-lc-01-02-registration-race` HEAD `cb69f75d64d3c46008871e3fd59366669c9559c5`；CI代码提交 `7d8b510c579d9e07ef627ca74c0619e922eef764`；TrackingService候选Blob `9f7bda19893962bc939ce41d22768ba260a70d33`；报告/风险台账已更新 | 独立审查账号仍缺；真机/OEM系统服务阻塞和现场网络验证未完成。旧PR #4采用另一套registrationLock候选，不得混用本候选证据 |
+| TS-LC-01/02旧候选PR | BLOCKED（独立审查） | PR候选Run `46881280116` 8/8通过 | 未审查、未合并、未同步生产 | [Draft PR #4](https://github.com/shua00/rebackmyphone3test/pull/4)，head SHA `3e62802247ff7f51f76bd5fe9d91efc51139746b`；采用 `registrationLock` | 与当前 `ServiceRegistrationGate` 候选不是同一实现；不能合并两套CI证据。PR #4保持Draft |
+| TS-LISTENER-01 | BLOCKED（独立审查/设备验证） | CI_PASSED：Run `46883571471`第二次尝试（run_attempt=2）8/8 Jobs成功；Android单测、Debug APK、Slim Release APK成功；首次失败为Robolectric Maven依赖下载 `SocketException: Connection reset`，无业务代码变更后重跑成功 | ISOLATED_VERIFIED / REVIEW_PENDING；生产代码未同步，未获生产同步授权 | 隔离分支 `test/ts-listener-01-noop-reschedule-prod-baseline` HEAD `150d52398c34f1073310a4a1749429cbc64e52d9`；CI验证提交 `5812c70fa09e52124ce9e7ecfcf95280339b071d`；候选代码提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4`；Artifact 817,056 bytes / ID `15673318203` | 独立审查和真机/OEM Listener运行/失败恢复验证待完成；不把自动化CI通过视为生产同步或现场验收 |
+| TS-DATA-02 | TESTING（隔离候选冻结；ZTE单设备现场验证完成，其他设备/网络待验证） | DEVICE_VERIFIED（范围限定：ZTE A2023BH Android 11、当前局域网；另有CI Run `47047132814` 8/8 Jobs） | TEST_AUTHORIZED / ISOLATED_VERIFIED / REVIEW_B_PASSED_WITH_LIMITATIONS / FIELD_PARTIAL / REVIEW_A_PENDING；生产未授权同步、未修改 | 测试分支 `test/ts-data-02-log-upload-snapshot` 最新文档提交 `a4e74c9e5f53c6b0c1b7b515c117047c5d53bf1e`；代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`；[隔离验证报告与现场记录](https://github.com/shua00/rebackmyphone3test/blob/test/ts-data-02-log-upload-snapshot/docs/TS_DATA_02_LOG_UPLOAD_SNAPSHOT.md) | ZTE单设备已验证HTTP 503保留、真实gzip落盘、clearAfter=false保留、clearAfter=true清理已封存快照并保留新活动日志；Rescue2 0/1时间戳统计不能代表HTTP结果，需单独治理。Redmi Note 8/Redmi 4X、热点/移动数据/VPN切换、真实网络断连、长期增长及A级独立审查仍待完成；高风险日志保留/删除变更不得仅凭B级放行，生产同步需A级审查或用户明确例外决策并另行授权 |
+| TS-NET-01 | AUDITING / IN_PROGRESS（P0；Stage 0 未退出） | Android marker/ACK Receipt/Fragment final sender gate 已有隔离动态证据；Python 三服务 P0-1～P0-5 Baseline/Candidate Harness 与 P4-15 shutdown 子项均有隔离 CI；Listener rebind 代际交接仍未复现 | Baseline 为精确生产源码快照 loopback/SQLite 验证；Candidate 为 ISOLATED_VERIFIED；不是物理 LAN/OEM/systemd 验收；生产运行时代码未同步 | P0 Harness SHA `07aadce80e2657de1951daeb0d9ff54adaff57b6` / Run `47982911095`；P4-15 shutdown SHA `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1` / Run `48027387023`；当前测试分支文档 HEAD `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`；专项计划 §0.40.34–0.40.35 | P4-19 关闭后唯一接续为补 Listener rebind 旧 Socket/排队 Dispatcher generation 与 ownership 的服务级复现，并核验 Armbian systemd StopTimeout、HTTP/SQLite 硬停止预算；在复现和边界报告完成前，不并行扩审计、不先做修复/设计。TS-NET-01 整体仍 OPEN；不得宣告 Stage 0 Exit |
+| TS-NET-02 | AUDITING / STATIC_REVIEW_REFRESHED | 当前生产 Blob 已复核：Secondary Listener 只发本路径 peer.hello；空目标首发 payload 仅发 primary；Primary bind/publish 失败时 Secondary 健康不能打开 Outbox send path；固定 target 已有 secondary RouteBinding 时可单播/有界 fallback | 只读 E2 审计；未授权生产实现 | TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；LanChatListenerPathPlan `a4c927f2a7a6c3e7d1269075a67e62e6c8396454`；LanAdaptiveRouteSelector `b87b4e3d60a53968ab2f5d71753f8f35a47abff7`；事件 GOV-2026-12-08-004 | 先定义多路径首发与 Primary-loss 语义，再做隔离 characterization/positive-control 矩阵；保持 WINDOW absolute deadline 与 late-recipient 禁止规则，不实施生产修复 |
+
+## 5. 测试仓库开放PR快照
+
+以下是建立总控时核实的快照；恢复工作时必须重新查询，不可把它视为永久实时状态。
+
+| PR | 状态 | 专题/分支 | 备注 |
+|---|---|---|---|
+| [#1](https://github.com/shua00/rebackmyphone3test/pull/1) | Draft / Open / 未合并 | WifiLock历史隔离验证 | 对应生产候选已同步并通过生产CI；需后续确认PR作为历史验证记录还是仍需独立验收，不将其当作待同步代码 |
+| [#2](https://github.com/shua00/rebackmyphone3test/pull/2) | Draft / Open / 未合并 | TS-DB-07 | 8/8 CI通过，独立审查阻塞；不合并、不生产同步 |
+| [#4](https://github.com/shua00/rebackmyphone3test/pull/4) | Draft / Open / 未合并 | TS-LC-01/02旧候选 | 与当前隔离分支候选设计不同；不混用证据 |
+| #3 | Closed | 旧TS-LC基线候选 | 已关闭且未合并；其CI不作为当前候选证据 |
+
+## 6. 当前执行顺序
+
+1. **P4-19 关闭后，先完成 TS-NET-01 Python 真实 Listener 服务级 Harness 后续复现：** 重点是 Listener rebind 时旧 Socket 与已排队 Dispatcher 任务的 generation/ownership 交接，以及 Armbian systemd 实际 SIGTERM/StopTimeout、不可结束 HTTP handler/SQLite 调用的硬停止预算。复用固定生产 Baseline 与隔离 Candidate，先形成可重复服务级证据和边界报告；在此之前不并行扩大其他局部审计，不先跳到修复/设计，不修改生产 runtime/tests/protocol/schema/dependencies。P0-1～P0-5 和 P4-15 已有的 CI 证据不能替代这些未覆盖场景。
+2. TS-LC-01/02：隔离并发注册-destroy回归已通过Run `47008816846`（#74）；保留独立审查、真机/OEM验证阻塞，不同步生产。
+3. TS-LISTENER-01：Run `46883571471`第二次尝试8/8成功；记录首次失败为Robolectric Maven依赖下载连接重置，不修改业务代码；保留独立审查、真机/OEM验证阻塞。
+4. TS-DATA-02隔离候选CI与rename失败/回滚恢复注入完成；最终代码/测试提交 `27d242a5b2c0f29f651f38fbdf6c3b080c730b8a`，Run `47047132814` 8/8 Jobs通过。ZTE A2023BH Android 11已完成单设备局域网日志上传/清理现场验证，详细证据见测试仓库专题报告和事件 `GOV-2026-12-03-011`；其他设备、网络类型、真实中途断连、长期增长及A级独立审查仍待完成。生产代码未修改，不合并、不生产同步。
+5. TS-NET-02 的多路径首发/Primary-loss 审计暂缓；仅在上述 Python Listener Harness 服务级复现和边界报告完成后，按 Stage 0 总控重新排序，不与 Harness 后续并行。
+6. 按专题分别记录独立审查阻塞；不得自行合并PR或生产同步。
+
+
+## 6.1 已关闭治理批次：Android 单元测试同步竞态（GOV-2026-12-03-012）
+
+- 工作状态：CLOSED（本批测试稳定性修正）；验证状态：CI_PASSED；交付状态：PRODUCTION_SYNCED / PRODUCTION_VERIFIED（仅指测试代码合并及对应生产分支CI，不代表新增设备运行时验收）。
+- 原始基线：GMT+8时区格式提交 `0f83ec63ec0ff9e6fd13680e8f4bf5f66733dbd6`；此前成功CI基线Run `46822790859`（提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`）。GMT+8提交后的原始CI Run `47117098527` 首轮出现两项间歇性失败：`TrackingServiceLifecycleTest.destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap` 与 `DiagnosticExecutorTest.ioAndSecurityFailuresHaveDifferentStableCodes`；原Run重跑后通过。现有证据不支持将失败归因于时区格式修改，也没有确认生产运行时缺陷。
+- 隔离修正分支：`fix/ci-test-lifecycle-races-20261203`。提交 `cca55ae758b29622e6c5ddebb6720618ed5cb2bf` 修正ACK bitmap测试销毁后的Store句柄读取竞态：保留销毁前持久化验证、continuation拒绝和active/pending key清理断言，移除异步Store关闭期间通过旧句柄读取的断言。提交 `4887cf9a511219eea92e926daa9e530e639ebfd3` 为DiagnosticExecutor测试增加Probe sentinel屏障，确保全局Probe worker slot实际释放后再结束测试清理。
+- 隔离CI：Run [47122434183](https://github.com/shua00/rebackmyphone3/actions/runs/47122434183)，对应隔离候选及临时CI触发配置，8/8 Jobs成功；Android `testDebugUnitTest`、Debug APK和Slim Release APK成功。临时workflow分支触发项在PR最终diff前已撤销，没有进入生产合并差异。
+- PR审查与交付：[PR #2](https://github.com/shua00/rebackmyphone3/pull/2) 经最终差异审查后由用户明确同意Squash合并。合并提交 `660d8ee554072b61138f6bc9e2bbd3a9a85a2488`，标题 `test: fix flaky Android lifecycle unit tests`；与原生产基线 `0f83ec63ec0ff9e6fd13680e8f4bf5f66733dbd6` 比较，最终仅两个测试文件变化：`TrackingServiceLifecycleTest.java`（3 additions / 2 deletions）和 `DiagnosticExecutorTest.java`（27 additions），无生产Java、Gradle、协议或workflow变更。
+- 合并后生产验证：Actions Run [47125149014](https://github.com/shua00/rebackmyphone3/actions/runs/47125149014)，Run #2918，事件 `push`，分支 `feature/lan-p2p-v2-only`，head SHA 精确匹配 `660d8ee554072b61138f6bc9e2bbd3a9a85a2488`，`completed / success`，8/8 Jobs成功。Android Build Job日志明确包含 `> Task :app:testDebugUnitTest`、`> Task :app:assembleDebug`、`> Task :app:assembleRelease`，并分别以 `BUILD SUCCESSFUL` 结束；其余Python、Windows Socket Binding、Linux/Windows三节点模拟器和Rescue2 reference model Jobs均成功。
+- 归因结论：两项问题分别是测试对异步Store teardown完成条件缺少屏障，以及测试worker退出信号早于外层Probe包装器释放全局slot；修正只增强测试同步条件，不改变生产运行时行为。原始失败Run重跑通过与隔离/生产分支CI通过共同支持“间歇性测试竞态”判断，但不据此声称对所有环境已证明绝无其他问题。
+- 生产状态：测试修正已合并到生产权威分支并通过精确SHA的生产CI；没有修改生产运行时代码，没有新增真机验收结论。本批可关闭，不再为这两项失败追加代码修改。
+- 后续：如未来同一测试再次失败，必须基于新的失败Run与日志重新归因，不得直接复用本事件结论。
+
+
+
+## 6.3 项目级架构决策：多端路径协同属于网络感知增强（GOV-2026-12-04-022）
+
+- **权威原则位置**：生产分支 `feature/lan-p2p-v2-only` 的 [统一网络感知与自适应路由架构](UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md) §2.1.1。
+- **决策**：多端路径协同不是独立于 Network Awareness 的第二套网络系统，而是网络感知的跨设备增强；遵循“端内独立感知，端间协同增强”。
+- **端内职责**：Android、Python/Linux 各自维护本机网络观察、Path Identity/Generation、Socket/Listener、Resource Owner 和本地 Lease。
+- **端间职责**：在认证会话上增量交换候选、真实端点观察、双向验证证据、生命周期事件和有限质量事实；共享事实，不共享远端资源所有权。
+- **信任门槛**：CIDR、SSID、local_ip、HTTP 在线或单向 UDP 收包都不能单独形成可信直连 route；必须有设备身份认证、双向挑战/回包和确切 Peer×Path 绑定。
+- **Server2/Rescue2**：允许作为会合点、缓存或受控中继，不得成为普通 LAN 快路径硬依赖。
+- **业务边界**：Chat、Transfer、Command 消费共享路径事实，但保留各自协议、队列、资源 Owner、授权和幂等边界。
+- **资源边界**：普通单路径不得增加常驻线程、周期接口扫描、每包 HTTP、广播风暴或无界 fan-out。
+- **执行状态**：本决策已进入生产权威文档；TS-NET-01 阶段0实现审计仍在隔离分支进行，阶段0未通过。隔离分支报告不能自行改变生产总控状态；每次审计结论应回写生产总控/事件日志，经复核后成为项目权威记录。
+- **当前生产代码状态**：本事件只更新文档，不修改生产运行时代码、测试、依赖、协议或 CI workflow；未触发 CI。不得将本次文档决策表述为已实现或已验收。
+
+
+
+## 6.4 当前P0：TS-NET-01 网络感知控制面只读审计（GOV-2026-12-04-033）
+
+- **权威专题计划**：[TS-NET-01 统一网络控制面专项计划](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)。生产分支文档是唯一权威；隔离分支只作为审计/实现工作区。
+- **当前阶段**：阶段0完整只读审计，IN_PROGRESS。不能因为已有部分路径生命周期组件或 HELLO/ACK 握手就宣告阶段0通过。
+- **Android 首轮结论**：已有精确 Ingress Context、nonce→Socket/Path/Generation/Resource Lease 绑定、Peer×Path 内存 RouteBinding 和持久化准入 CAS；SQLite Peer Directory 仍为 peer_id 单行，不能持久化同一 Peer 的多条路径。
+- **Python 首轮结论**：chat.py/Rescue2/Server2 共用 HMAC v2/nonce challenge，使用真实 UDP recvfrom endpoint；但 Peer Directory 仍是 service-scope + peer ID 单行，wildcard socket 未绑定具体接口，无本地 Path Generation/Socket Lease/Peer×Path 持久化。
+
+- **最新动态证据（2026-12-05）**：测试仓库隔离分支 test/ts-net-01-p0-ingress-lease-20261205 提交 34bb10e7e04480b1ee4064d8d437170c0034a46b，Actions Run [47509156653](https://github.com/shua00/rebackmyphone3test/actions/runs/47509156653) 8/8 Jobs 成功。P0-1 endpoint 回退在 chat.py/rescue2.py/server2.py 动态复现；P0-2 Server2 health 假就绪动态复现；P0-3 三服务 v2 与 Server2 legacy 退避期间旧 Socket 发送动态复现；P0-4 三服务旧 Dispatcher 任务跨 Listener 重绑后继续持久化并尝试经旧 Socket ACK。Python 全量 615 项通过、1 项跳过。以上是隔离测试对生产源码 Blob 的动态复现，不代表生产代码已修复或生产分支 CI/真机验收通过。
+- **统一根因方向**：Python 缺少贯穿 ingress、Dispatcher、Socket 退役、Peer endpoint 写入和 ACK 的不可变 Listener/Socket 世代上下文；durable message claim、route mutation、ACK send 必须分开授权。详见专项计划 §0.32。
+- **新增待验证项**：nonce challenge 将新 endpoint 激活后，旧 Message lane 的 suspect 写入是否覆盖/降级 active route；Fragment 跨世代语义、ACK 真实送达和 Android 对照尚未完成。
+- **跨端结论**：当前可实现设备级互通和双向 challenge，但尚未实现双方对等、可恢复的 Peer×Path 协同；这属于源码结构差距，不代表已复现现场多网卡故障。
+- **已完成的阶段0首轮工作**：Android/Python HELLO-ACK、Server2 地址字段与报告生命周期、Android NetworkCallback/PathPlan/Resource Owner/Retry、Python wildcard UDP/Dispatcher/Recovery worker、现有测试覆盖和跨端 Path Observation 字段读写边界静态追踪；跨平台故障注入矩阵、资源红线与缺失测试设计已写入专项计划，尚未执行。
+- **Android 资源结论**：NetworkCallback 按类别合并，完整 PathPlan 经 Path Write Gate 发布；Chat/Transfer/Pairing/Discovery Owner 分离。Primary retry 可替换取消，Secondary retry 未保留 ScheduledFuture，存在同一 PathVersion 旧任务提前触发的静态风险，尚未复现。Transfer 多个子系统重复读取 PathSet，成本未测量。
+- **Python 资源结论**：三车道 BoundedPacketDispatcher 有界并惰性启动，close() 存在但三个服务未见 shutdown 调用点；Recovery worker 每秒唤醒检查 Outbox due Peer，不是接口扫描；UDP wildcard Socket 无本地 Path Generation/Owner。服务级退出语义待验证。
+- **Chat 多路径边界澄清**：`verifiedChatPeers` 是兼容/成员提示缓存，不是多 Listener 场景的路由授权源；`invalidateVerifiedChatPeers()` 不会直接清除仍有效的 Registry Peer×Path bindings。真正的持久化缺口是 LanChatStore 每 Peer 单行，多 Listener 发送仍要求当前 Registry binding。
+- **现有测试覆盖**：PathLifecycle、ResourceOwner、ListenerRuntime、Service Destroy 和 BoundedPacketDispatcher 组件测试可复用；NetworkCallback 并发注册、Secondary retry deadline、Python 服务级 shutdown/SIGTERM、重复 PathSet 枚举预算尚无充分动态测试。专项计划 0.25 已列出后续测试设计；阶段0只读期间不修改测试。
+- **跨端 Path Observation 结论**：Android HELLO 发送 network_scope SHA-256 hint 与 capabilities；Python 发送空 network_scope、虽发 capabilities 但不消费；Python Peer 表虽有对应列，record_peer/complete_peer_challenge 未写入。当前有 nonce/endpoint 双向挑战，但没有对等 Path Observation/Peer×Path 字段协商。
+- **新增 Transfer 退出结论**：TCP Listener 有有界 worker awaitTermination，Discovery 有 1.5 秒 worker join；Pairing Control Server 仅 shutdownNow + accept join 1.5 秒，没有 worker pool termination wait。阻塞 handler 下是否尾留待动态验证。
+- **新增 Python 退出结论**：chat.py/rescue2.py/server2.py 的 UDP listener、Dispatcher/recovery worker（以及 Server2/Rescue2 其他后台线程）均以 daemon thread 运行；未发现 SIGTERM/SIGINT/atexit/统一 stop Event 或服务调用 Dispatcher.close()。Dispatcher.close() 每 worker 默认 join 1 秒，阻塞 handler 超时后仍可能存活。实际尾留/丢队列/端口重启影响待动态验证。
+- **部署边界补充**：此前设备状态/Journal 记录确认 Armbian 的 devicefinder.service 作为独立 root 进程运行 /usr/bin/python3 -u /root/server2.py，systemd 曾成功完成 stop/deactivate/start；这只证明进程级重启，不证明应用层 graceful drain。unit 文件指令尚未取得。
+- **已完成的跨端动态证据更新（2026-12-07）**：P0-1b（新 endpoint B 已 nonce-verified active 后，旧 Message lane A 覆盖并降级 route）与 P0-1c（旧 Listener challenge nonce 在重绑后被新 Listener 接受）此前已在 chat.py/rescue2.py/server2.py 隔离 subprocess 测试中动态复现；不是修复通过。Fragment 首批跨 Listener 世代测试现已进入最终隔离 CI：Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856)，最终 head SHA `c6c53cc13010e27e335033066efacaad1701b057` 精确匹配，Python 639 tests / 1 skipped；其中 `test_p0_fragment_durable_store_survives_listener_rebind_but_old_fragment_ack_is_rejected` 与 `test_p0_fragment_completed_claim_can_drain_but_final_ack_uses_retired_socket` 均实际执行通过，覆盖 chat/rescue2/server2。前者验证首片段持久化跨 Listener rebind、当前 Listener 接收尾片段并完成 durable claim、旧 Fragment ACK 仍尝试旧已关闭 Socket；后者验证 complete-message claim 后旧任务 drain 时最终 ACK 仍走 retired Socket。该结果是隔离测试对现有生产源码行为的动态证据，不代表生产已修复。
+- **最新 Android challenge 竞态证据（2026-12-07）**：`peerAckRevokedDuringSqliteUpsertCommitsOnlyUnadmittedRouteHint()` 已在隔离分支用第二 SQLite writer connection 动态注入 revoke-vs-upsert：撤销发生于 `upsertPeer()` 写事务期间，Peer row 可提交但 `verified_route_admitted=0`，post-store Context gate 阻止 Registry/cache/latch promotion。最终 Run [47766858427](https://github.com/shua00/rebackmyphone3test/actions/runs/47766858427) 精确 SHA 匹配且 8/8 Jobs success，Python 639 tests / 1 skipped。详见专项计划 §0.40.21。
+- **最新 Android Fragment Context 证据（2026-12-07）**：`LanChatFragmentReceiveCoordinatorTest` 已增加 Inbox commit-vs-revoke 与 delivered completion probe 两段 ACK 间 revoke 的故障注入；最终隔离 SHA `f4962358877dfc4f8b43fb4600df35fd6cd3260c` 的 Run [47767702869](https://github.com/shua00/rebackmyphone3test/actions/runs/47767702869) 精确匹配且 8/8 Jobs success。结果：Inbox durable commit 可保留，但旧 Context 不发送 final ACK；replacement completion probe 可完成 final ACK且不重复 Inbox commit。详见专项计划 §0.40.22。
+- **最新 ACK Receipt Socket 证据（2026-12-07）**：`authenticatedAcksQueuedBeforeSamePathRebindPersistWithoutOldSocketAuthority()` 已使用 CountingDatagramSocket，并等待 ACK Executor 与 Fragment continuation Executor 两个 barrier drain 后断言旧 Listener Socket sendCalls=0；已验证 Receipt 允许已准入 ACK 完成 durable mutation，但旧 Context 后续发送不被授权。最终隔离 SHA `0eceff2eced48d152b2763466215b9603941806f` 的 Run [47768514544](https://github.com/shua00/rebackmyphone3test/actions/runs/47768514544) 精确匹配且 8/8 Jobs success。详见专项计划 §0.40.23。
+- **Late marker / WINDOW 审计更新（2026-12-07）**：隔离测试模拟 `markPeerRouteRegistryAdmitted()` 在 Owner/Lease revoke 后才完成，证明 DB marker 即使为 1，也不能让 retired Socket 通过 current Listener/Registry send gate；same-path replacement 仍可按既有 Path Generation 规则复用此前已验证 route。静态核验 `isDiscoveryPending()` 与事务内 `setTargets()` 双重检查绝对 deadline，compatibility cache 只能在未关闭的 discovery window 内影响 message-level recipient candidate，不延长窗口、不重写冻结目标，也不直接授权 UDP send。详见专项计划 §0.40.24。
+- **历史下一步记录（截至 2026-12-07；已被后续工作推进，不代表当前任务）：** 当时仍待 marker transaction、Fragment/ACK 剩余调用链、Python shutdown、systemd、真机矩阵和 Stage 0 报告。其后 Python 三服务 shutdown 已在隔离分支接入统一退出流程并通过子进程验收，详见测试仓库 `TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` 与 `TEST_EVIDENCE_REGISTER.md`；其余未决项仍须按当前治理总控核验，不能从此历史列表推断全部完成。
+- **执行边界**：P0-1～P0-4、Fragment 及网络矩阵动态测试只在测试仓库隔离分支执行；生产仓库仅更新权威文档。阶段0退出前不改生产运行时代码、生产测试、依赖或协议，不接入 AP wildcard，不进行生产代码同步。
+
+
+- **Python 生命周期历史证据（2026-12-07；后续已实施推进）：** `BoundedPacketDispatcher.submit()` 与 `close()` 的 admission 竞态及 close timeout 边界曾由 SHA `4ca0ceff37334ffb4fca49ca3cde6db88b2400de` / Run `47770271060` 动态复现。该记录是缺陷复现，不是当前未修复状态；其后统一 shutdown 状态机已在测试仓库隔离分支接入 chat.py/rescue2.py/server2.py，并由 Run `47801533284` attempt 2 验证成功。具体残余边界以测试仓库 Python shutdown 审计报告为准，生产运行时代码仍未同步。
+- **systemd 现场边界校正**：旧文档曾声称 devicefinder.service 为 KillSignal=SIGTERM、TimeoutStop=10s、SendSIGKILL、Restart=always/3s，运行的是旧版 Server2 v2.5.13-r1；但未保留 unit 文件内容或原始 systemctl show 输出，且治理事件记录这些属性未知。该数值组降级为 HISTORICAL_CLAIM / NOT VERIFIED，不作为已确认属性或当前 10 秒预算。已确认的只有 unit 路径、root 下运行 /usr/bin/python3 -u /root/server2.py 与一次 systemd stop/start 观察；应用层 graceful drain 仍未证明。
+- **阶段0历史任务状态（2026-12-07）**：当时的下一步是隔离实现有序 Python shutdown 状态机。该子任务随后已完成隔离接入与子进程 CI 验收；当前不再以“定义 shutdown 状态机”为下一步。真实部署 systemd unit 内容/有效属性、实际 stop budget、设备/OEM 网络矩阵及六条 Stage 0 审计线整体退出仍须单独核验。
+- **本轮验证边界**：Run 47770271060 是测试仓库 Python-only CI；Android build skipped 不可描述为 APK 构建通过。所有隔离测试成功均不等于生产运行时代码修复、生产CI或真机验收。
+
+## 7. 总控更新事务与中断恢复
+
+每次总控变更按以下流程执行：
+
+1. **PREPARED**：记录操作ID、目标文件、预期变更、当前分支HEAD和文件Blob SHA。
+2. **IN_PROGRESS**：重新读取最新HEAD；串行准备文件内容；同一批主控与事件日志尽量放入同一提交。
+3. **COMMITTED**：GitHub返回提交SHA；记录提交和变更文件。
+4. **VERIFIED**：重新读取分支HEAD、文件内容和Blob SHA；检查事件ID、专题状态和授权边界一致。
+5. 若中断：先查询分支HEAD、提交历史、目标文件和事件ID；已提交则补做验证，未提交才继续。HEAD变化或并发冲突时停止并重新核对，不盲目重试。
+
+### 恢复时最小步骤
+
+1. 读取本文件最新版本。
+2. 读取本文件“当前执行顺序”对应专题报告。
+3. 实时查询生产权威分支HEAD和相关测试分支HEAD。
+4. 查询精确候选SHA对应的Actions运行与PR状态。
+5. 核对用户授权是否覆盖下一步操作；没有授权就只审计/提出方案。
+6. 将已发现的状态差异先标记 `NEEDS_RECONCILIATION`，核实后更新总控与事件记录。
+
+## 8. 证据入口
+
+- 项目级网络感知与多端协同架构：[UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md](UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md)
+- TS-NET-01 P0 专项权威计划：[TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)
+- LAN P2P专题技术进度：[LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)
+- TrackingService 早期实施进度与历史证据索引：[TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md](TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md)；当前风险详情见 [审计与风险台账](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md)
+- TrackingService风险台账：[TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md](TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md)
+- 项目文档目录：[README.md](README.md)
+- 测试仓库隔离验证与PR链接见第4、5节。详细测试报告留在测试仓库，不复制到生产仓库。
+
+## 9. 事件记录
+
+- 初始建立事件：[2026-12-03 总控建立与职责迁移](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-001`。
+- 多端路径协同定位为网络感知增强能力：[2026-12-04 生产架构决策](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-022`。
+- TS-NET-01 Android/Python HELLO-ACK 首轮只读调用链审计：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-023`。
+- TS-NET-01 Server2 地址字段来源与发送用途首轮审计：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-024`。
+- TS-NET-01 Server2 路径报告乱序与地址缓存生命周期审计：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-025`。
+- TS-NET-01 跨平台故障注入矩阵与资源预算门槛：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-026`。
+- TS-NET-01 Android 网络事件/资源 Owner/Retry 与 Python 运行资源生命周期首轮审计：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-027`。
+- TS-NET-01 现有测试覆盖映射与缺失测试设计：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-028`。
+- TS-NET-01 Android/Python 跨端 Path Observation 字段写入/消费边界：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-029`。
+- TS-NET-01 阶段0正式审计报告初稿 0.1：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-030`。
+- TS-NET-01 Android Transfer/Pairing/Discovery worker 退出边界：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-031`。
+- TS-NET-01 Python 服务级 shutdown 与 daemon worker 生命周期：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-032`。
+- TS-NET-01 阶段0正式审计报告增补 0.2：[2026-12-04 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-04-033`。
+- TS-DATA-02 B级多视角反向审查与重试文件名缺陷修复：[2026-12-03 TS-DATA-02 B级审查](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-007`。
+- TS-DATA-02 rename失败/回滚故障注入：[2026-12-03 TS-DATA-02 rename rollback tests](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-009`。
+- TS-DATA-02 Android真机/OEM现场验证准备：[2026-12-03 TS-DATA-02现场验证计划](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-010`。
+- TS-DATA-02 ZTE A2023BH单设备现场验证：[2026-12-03 TS-DATA-02 ZTE现场验证](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-011`。
+- TS-DATA-02真实 FileLogger 写入路径回归补充：[2026-12-03 TS-DATA-02写入路径回归](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-008`。
+- 审查机制调整：[2026-12-03 三级审查机制与替代审查边界](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-006`。
+- TS-DATA-02隔离候选与CI结果：[2026-12-03 TS-DATA-02隔离验证](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-004`。
+- TS-DATA-02第二轮HTTP故障注入：[2026-12-03 TS-DATA-02 HTTP验证](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-03-005`。
+
+
+## 6.2 当前P0：TS-NET-01 Primary ingress Lease 发布失败（GOV-2026-12-03-013）
+
+- 工作状态：IMPLEMENTING；验证状态：DEVICE_LOG_CONFIRMED + STATIC_CALLCHAIN_CONFIRMED（尚未修复验证）；交付状态：TEST_AUTHORIZED / ISOLATED_FIX_IN_PROGRESS。用户已明确要求立即按P0治理。
+- 生产基线：`feature/lan-p2p-v2-only` HEAD `74cce04635644a6e783254684bf1a93cfd835304`；`TrackingService.java` Blob `8be30a62c67033284ff141fd04ce508866f11101`。隔离分支已建立：`fix/p0-ts-net-01-primary-ingress-lease-20261203`。
+- 已确认根因链：当 `lanChatListenerPathPlan` 尚无 Primary 且 `wifiLanFingerprint` 为 `NO_WIFI`/`UNAVAILABLE`/`ERROR` 时，`listenerPathFingerprint` 仍是非空 sentinel；`listenerPathVersion == null` 走 legacy publication；Socket 发布阶段因 fingerprint 无效而跳过 Runtime Lease register，但随后仅以 `listenerPathFingerprint != null` 判断仍调用 `LanChatDispatchContext.capture()`，捕获不到 Lease，抛出 `Primary ingress Lease became stale after publication`。MulticastLock 在 bind/publication/capture 成功前已获取。
+- 现场证据：2026-12-03 19:05:29、19:05:34、19:05:39、19:05:44、19:05:49、19:05:54，重复出现“MulticastLock 已获取 → Primary ingress Lease became stale after publication → 5秒后重连”。这是运行时缺陷确认，不再沿用旧 `NO CONFIRMED DEFECT` 结论。
+- 同步审查项：日志每轮都显示“第1次重连”，但当前代码 `recordFailure()` 后再读取 backoff count；必须继续检查计数对象生命周期/调度路径，不能仅凭日志推断指数退避没有实现。
+- 修复边界：无有效 LAN path 时不发布 Primary、不获取 MulticastLock、不进行定时空转；等待 Network/热点/路径计划事件；有效 `LOCAL_INTERFACE_CANDIDATE` AP 路径必须仍可准入；startup readiness 与 selfHeal 不得在路径计划未就绪时抢跑；真实 bind/receive 失败保留有界退避；HTTP失败不得耦合 UDP恢复。
+- 必须测试：sentinel 无 Lease/Socket/MulticastLock；合法 STA 路径成功；合法 AP/local-interface candidate 在无 STA 时成功；startup/selfHeal早于初始 plan 时安全 defer；路径从无效变有效时只启动一次；path撤销与generation handoff；stale Lease不可dispatch；无路径无5秒/8秒轮询；HTTP故障不触发UDP恢复。
+- 当前状态：只完成文档升级和隔离分支创建；修复代码、测试、CI和真机复测均未完成。不得标记为已修复。
+
+
+## 6.5 TS-NET-01：Python 服务停服与 Dispatcher 生命周期补充（GOV-2026-12-04-035）
+
+- **历史快照（2026-12-04，GOV-035 建档时）：** Python `chat.py`、`rescue2.py`、`server2.py` 没有统一 Stop Event / SIGTERM、SIGINT graceful shutdown 编排；server2 HTTP executor 与 health/UDP/后台 worker 未由统一流程收敛。该描述已由 GOV-2026-12-07-021 更新，不再代表当前隔离分支状态。
+- **Dispatcher 证据更新：** close-vs-submit stranded queue 与 close timeout worker alive 已由确定性并发故障注入动态复现；修复候选已在隔离分支通过 CI，生产分支未修改。
+- Android `TrackingService.onDestroy()` 的资源撤销、Ingress 停止、Executor drain、SQLite 延后关闭和 NetworkCallback 注销链仍需并发销毁测试及真实 Framework/OEM 验证。
+- **Python 三服务最新状态：** chat.py、rescue2.py、server2.py 已在隔离分支接入统一 Coordinator，并通过真实子进程 CI；见 GOV-2026-12-07-021 与专项计划 §0.40.27。该结果不覆盖活动 HTTP handler 的全部 drain、第二次 SIGTERM、SQLite 长锁或 systemd 10 秒现场预算。
+- **Android marker 最新状态：** markPeerRouteRegistryAdmitted() 第二 SQLite transaction 的真实 writer-lock / revoke 并发已在隔离分支通过，见 GOV-2026-12-07-022 与专项计划 §0.40.28；compatibility cache/WINDOW deadline 动态联合验证仍开放。
+- **Android Store closer 边界：** daemon closer 按序等待 Executor；awaitTermination 没有总超时，被中断后继续等待。长期阻塞任务可能使 closer/Store 长期保留；不能以超时强制关闭 SQLite，须先建立 DB 使用者退出屏障。
+- Stage 0 仍 `IN_PROGRESS / DRAFT / NOT EXIT`；Python 三服务子项通过不等于 Android destroy 并发验证通过，也不等于 Stage 0 Exit。
+- 后续状态更新见 GOV-2026-12-07-021 / GOV-2026-12-07-022：Python 三服务停服与 Android marker commit-vs-revoke 子项已在隔离分支通过 CI；均不代表 Android destroy 并发、真实 systemd 10 秒预算或 Stage 0 整体完成。
+- **2026-12-08 Python Baseline Harness 更新（GOV-2026-12-08-005）：** 三服务 P0-1～P0-5 现由同一真实 UDP/SQLite 测试矩阵分别运行精确生产源码快照与隔离 Candidate；生产 Baseline HEAD `1570d632f6be86a7895ad95b401b49706b90c13e`，隔离代码 SHA `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)。最终提交已修正 P0-4 用例的生产 Baseline 源码根目录，并精确命名 P0-5 发布窗口测试；详见事件 GOV-005、专项计划 §0.40.34 和隔离仓库 `TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` §14。结果仅为固定源码快照 loopback 验证，不是物理 LAN/设备验收。
+- 最新事件：[GOV-2026-12-07-022](GOVERNANCE_EVENTS/2026-12.md)；Python shutdown 见 [TS-NET-01 §0.40.27](TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md)，Android marker commit-vs-revoke 见 §0.40.28。
+
+- TS-NET-01 Android Outbox target 状态门禁缺陷与隔离回归：[2026-12-06 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-06-001`；详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.34。
+
+- TS-NET-01 Android Fragment / ACK Context 传播静态审计：[2026-12-06 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-06-002`；详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.35。
+
+- TS-NET-01 Outbox target 状态写入/读取完整性复核：[2026-12-06 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-06-003`；详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.36。
+
+- TS-NET-01 Android 已入队 Fragment / Final Chat ACK 跨 Listener revoke 动态确认：[2026-12-06 专题审计记录](GOVERNANCE_EVENTS/2026-12.md)，事件ID `GOV-2026-12-06-004`；详细证据见 `TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` §0.37。
+
+- TS-NET-01 ACK ingress 动态复现的正向/认证负向对照：见 [2026-12-06 事件 GOV-2026-12-06-004](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.37.1。
+
+- TS-NET-01 ACK ingress 动态矩阵（revoke/rebind、current-context 正向、错误 HMAC、错误 endpoint）：见 [2026-12-06 事件 GOV-2026-12-06-004](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.37–§0.37.2。
+
+- TS-NET-01 ACK ingress revoke/rebind 缺陷及隔离 Receipt 修复：[2026-12-06 事件 GOV-2026-12-06-005](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.37–§0.38；最终隔离 CI Run [47612142323](https://github.com/shua00/rebackmyphone3test/actions/runs/47612142323) 8/8 Jobs success。**生产代码未修改。**
+
+- TS-NET-01集中修复采用五批次 A生命周期/资源所有权、B Ingress/身份可信度、C消息持久化/投递状态、D Listener/Readiness、E跨端集成/资源治理；阶段0审计只完整建档一次，修复阶段按差异和定点证据推进。详见专项计划 §0.39、事件 GOV-2026-12-06-006。当前阶段0继续进行，生产运行时代码只读。
+
+- TS-NET-01 Python 停服与 Dispatcher 审计：专项计划 §0.40，治理事件 GOV-2026-12-06-007。已动态确认 Dispatcher close-vs-submit 与 close timeout 边界；三服务真实信号退出和 systemd unit 仍待验证。
+
+- TS-NET-01 Python 三服务入口/退出路径增量审计（2026-12-06 历史快照）：当时记录 chat/rescue2/server2 的退出清理缺口，并计划建立 subprocess SIGINT/SIGTERM harness。后续隔离分支已完成 shutdown 接入与子进程验收；当前状态以测试仓库 Python shutdown 审计报告及证据登记册为准，不能继续引用本条作为未实施结论。
+
+
+- TS-NET-01 Python command feedback / Outbox reconciliation 风险及隔离回归：事件 [GOV-2026-12-06-008](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.2。生产 `server2.py` 存在候选反馈未按持久化回读状态筛选的静态风险；隔离分支已修正并通过 Run [47668543276](https://github.com/shua00/rebackmyphone3test/actions/runs/47668543276)。**生产运行时代码未修改，隔离修复尚未回灌。** Python 三服务存储恢复有增量证据，Android 命令中断窗口、资源预算和跨端 E2E 仍待完成。
+
+
+- TS-NET-01 Android HTTP command interruption/restart：补充见 [GOV-2026-12-06-008](GOVERNANCE_EVENTS/2026-12.md) 与专项计划 §0.40.3。隔离 Robolectric 验证非 chat executing→uncertain 禁止重放、chat_msg stable-ID fallback 可安全重新进入 Inbox dispatch；Run [47669833785](https://github.com/shua00/rebackmyphone3test/actions/runs/47669833785) Android unit tests/APK build 成功。**开放风险：** command_feedback 的 SharedPreferences commit 失败不会阻止 dispatch，副作用执行中崩溃窗口尚未故障注入验证；阶段0第1批仍开放。
+
+
+- TS-NET-01 Android executing feedback commit failure 故障注入与隔离 fail-closed 修复：见 [GOV-2026-12-06-008](GOVERNANCE_EVENTS/2026-12.md) 和专项计划 §0.40.4。旧逻辑重复副作用窗口已动态复现；隔离修复要求 executing marker 持久化成功后才启动非 chat dispatch。回归 SHA `776451d842ed13c1f4b1181ed31e3e314a1a70d4` 的 CI Run [47671484636](https://github.com/shua00/rebackmyphone3test/actions/runs/47671484636) 第2次尝试 8/8 Jobs success，Android unit tests/Debug APK/Slim Release 构建成功。首次 Windows Rescue2 Job 异常后定向重跑成功，首次失败原因未能判明。**仅隔离验证，生产运行时代码未修改、修复未回灌；阶段0第1批仍开放。**
+
+
+- TS-NET-01 Python HTTP command feedback / Outbox 跨进程重启恢复补充：事件 [GOV-2026-12-07-001](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.5。隔离测试覆盖 accepted feedback 先于 Outbox row 落盘后重启重对账，以及 terminal failed 跨重启阻止迟到 succeeded 错误 ACK；Run [47710217105](https://github.com/shua00/rebackmyphone3test/actions/runs/47710217105) success，Python 639 tests / 1 skipped。**仅隔离测试，生产运行时代码未修改；阶段0第1批仍开放。**
+
+
+- TS-NET-01 Android API 21/22 LAN 路径兼容门禁：事件 [GOV-2026-12-07-002](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.6。隔离提交 `f3e5d5e8ac08563203ad056e22332253db52b9c5` 的 Robolectric API 21/22 两条用例在 Run [47710592177](https://github.com/shua00/rebackmyphone3test/actions/runs/47710592177) 中实际执行并通过，Android unit tests/Debug APK 构建及 artifact 上传成功。**仅验证旧 API 分支门禁，不等于真机网络栈/OEM验证；生产运行时代码未修改。** 阶段0第2批仍开放，阶段0不关闭。
+
+
+- TS-NET-01 API 23+ NetworkCallback/无互联网 Wi-Fi 覆盖差距：补充见 [GOV-2026-12-07-002](GOVERNANCE_EVENTS/2026-12.md) 与专项计划 §0.40.7。源码配置具备独立 Wi-Fi transport observer（不要求 INTERNET）和默认网络 observer；当前测试主要固定 SDK 34，API 23/24/25 及回调事件序列未覆盖。属于验证缺口，不是已复现生产故障；真机无互联网 Wi-Fi、VPN/蜂窝并存与热点事件仍待验证。
+
+
+- TS-NET-01 Android API 23/24/25 LAN 路径门槛测试：补充见 [GOV-2026-12-07-002](GOVERNANCE_EVENTS/2026-12.md) 与专项计划 §0.40.8。隔离测试类纳入成功的 Android `testDebugUnitTest` 任务，Run [47715936027](https://github.com/shua00/rebackmyphone3test/actions/runs/47715936027) success，Debug APK artifact 上传成功；日志未逐项打印用例名称，按任务级证据记录。**仅 Robolectric API 门槛测试，不等于真机/OEM 网络行为验证；生产运行时代码未修改。** NetworkCallback 注册/注销及事件入口测试仍待补齐，阶段0继续开放。
+
+
+- TS-NET-01 Android API 23/24/25 NetworkCallback 生命周期测试收口：事件 [GOV-2026-12-07-003](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.9。隔离测试在 Robolectric SDK 23/24/25 覆盖默认网络与 Wi-Fi observer 注册持有、应用 callback 四类入口直接调用、Service destroy 注销；最终 Run [47725934192](https://github.com/shua00/rebackmyphone3test/actions/runs/47725934192) 精确 SHA 匹配且整体 success，Android 511 tests、Debug APK、Slim Release APK 构建及 artifact 上传成功。**仅应用层/Robolectric 任务级证据，非真实 Android framework 事件投递或 OEM 真机验证；生产运行时代码未修改。** 无互联网 Wi-Fi/蜂窝并存、VPN/热点事件、注册失败回滚、回调并发及真机矩阵仍待验证；阶段0继续开放。
+
+
+
+- TS-NET-01 Android NetworkCallback 成对注册失败回滚验证：事件 [GOV-2026-12-07-004](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.10。隔离 Robolectric SDK 23/24 通过默认 observer 失败与 Wi-Fi observer 失败回滚测试；Run [47731347729](https://github.com/shua00/rebackmyphone3test/actions/runs/47731347729) 精确 SHA 匹配且整体 success，Android unit test、Debug APK、Slim Release APK 构建及 artifact 上传成功。**仅应用层自定义 Shadow 故障注入，不等于真实 Android framework/OEM 注册失败验证；生产运行时代码未修改。** API25 单独失败注入、真机网络矩阵仍待完成，阶段0继续开放。
+
+
+- TS-NET-01 API25 NetworkCallback 注销失败回滚残留风险：事件 [GOV-2026-12-07-005](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.11。隔离 Robolectric SDK23/24/25 注册失败回滚任务通过；SDK25 组合故障测试暴露注销异常后服务字段被清空、system-side Shadow 仍残留 callback 的句柄遗失风险。Run [47734868610](https://github.com/shua00/rebackmyphone3test/actions/runs/47734868610) 精确 SHA 匹配且整体 success。**生产运行时代码未修复；这是开放风险，真实 Android/OEM 注销失败行为未验证。**
+
+
+- TS-NET-01 Android NetworkCallback 注销失败句柄保留与隔离重试修复：事件 [GOV-2026-12-07-006](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.12。隔离分支新增成对注册状态、安全注销与重试前清理；注销失败保留句柄、清理失败阻止重复注册。最终 SHA `e4f0328db40c53975e8f466f91f13325da18fb38` 的 Run [47737670315](https://github.com/shua00/rebackmyphone3test/actions/runs/47737670315) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及Python/模拟器任务通过。**生产运行时代码未修改、隔离修复未回灌。** Service destroy 时持续注销失败仍无 Service-owned 后续重试，真实 framework/OEM 行为及真机影响未验证；阶段0继续开放。
+
+
+- TS-NET-01 Service 销毁后的进程级 NetworkCallback 接管：事件 [GOV-2026-12-07-007](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.13。隔离分支将两个 callback 改为 static/WeakReference，onDestroy() 失败句柄转交进程 owner，复用主 Looper Handler 做 1s/5s/30s/120s/600s 有界重试；新 Service 注册前先清理，失败则阻止叠加 observer。最终 SHA 0b9867e5705ca4c515554f6da06a62abefdd4564 的 Run [47746988524](https://github.com/shua00/rebackmyphone3test/actions/runs/47746988524) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及Python/模拟器任务通过。**生产运行时代码未修改、隔离修复未回灌。** 永久注销失败、真机 framework/OEM 行为及资源影响未验证；阶段0继续开放。
+
+
+- TS-NET-01 Android Wi-Fi / VPN transport admission 与默认网络诊断分类：事件 [GOV-2026-12-07-008](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.14。源码确认无 INTERNET capability 的 Wi-Fi 仍可进入 LAN PathSet，VPN transport（包括 VPN+Wi-Fi 组合）被 LAN predicate 排除；发现默认网络快照原先可能将 VPN+Wi-Fi 混合能力标成 WIFI，隔离分支改为 VPN 优先。最终 SHA d0530f52a95744f5b52fda3b1fb28025be0e8b12 的 Run [47752175749](https://github.com/shua00/rebackmyphone3test/actions/runs/47752175749) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及artifact上传成功。**测试为 Robolectric 应用层布尔 transport predicate/helper，不等于真实 NetworkCapabilities 或 Android 网络事件验证；生产运行时代码未修改、隔离修正未回灌。** VPN underlay、split tunnel、无互联网 Wi-Fi、STA/AP热点广播及OEM接口仍待真机验证；阶段0继续开放。
+
+
+- TS-NET-01 STA/AP 热点事件与 PathSet 收敛：事件 [GOV-2026-12-07-009](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.15。隔离分支修复 hotspot-path-refresh 未进入 coalesced maintenance allowlist 的问题，突发事件最多形成一次排队刷新及一次新快照 rerun；新增 SDK23/25/33 Receiver 应用层测试和 STA/AP PathSet 出现、消失、STA 切换测试。最终 SHA 2b0c78996de6cf1bf492bcf1b2b7fafefe4e8083 的 Run [47755582691](https://github.com/shua00/rebackmyphone3test/actions/runs/47755582691) 8/8 jobs success，Android unit-test、Debug APK、Slim Release APK及跨平台 Python/模拟器任务通过。**Receiver 测试直接调用 onReceive，不等于 OEM 广播实际投递；PathSet 测试不等于真实接口枚举；生产运行时代码未修改、隔离修复未回灌。** 真机 STA/AP、热点广播、UDP/Listener 收敛仍待验证。
+
+
+- TS-NET-01 本地网卡枚举完整性与 AP 候选误判审计：事件 [GOV-2026-12-07-010](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.16。只读对照生产/隔离源码发现：单接口 `NetworkInterface.isUp()` 异常会被静默跳过，可能把不完整枚举当成 AP 消失；本地私网接口候选未充分区分 Ethernet/bridge/虚拟/OEM 接口，多候选时 PathSet fail-closed。现有测试未直接覆盖系统 ConnectivityManager 与 NetworkInterface 枚举。**本批无运行时代码修改、无新 CI；仅记录静态风险，尚未真机复现。** 下一批在隔离分支抽取可注入枚举边界并补齐异常/混合接口测试；生产代码保持只读，阶段0继续开放。
+
+- TS-NET-01 本地网卡枚举不完整快照 fail-closed 隔离修复：事件 [GOV-2026-12-07-011](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.17。隔离分支通过可注入 InterfaceSnapshotSource 将逐接口状态检查异常、null/身份缺失快照视为不完整并向上失败；新增 LanNetworkInterfaceEnumerationTest。最终 SHA `e1ba927f6f7995404720be7322caf5189c00aa74` 的 Run [47762450842](https://github.com/shua00/rebackmyphone3test/actions/runs/47762450842) 精确匹配且 8/8 Jobs success，Android unit-test、Debug APK、Slim Release APK及artifact上传成功。**生产运行时代码未修改、隔离修复未回灌；R1 生产风险未关闭，R2（Ethernet/bridge/虚拟/OEM候选身份过宽）仍开放，真机矩阵未完成；阶段0继续进行。**
+
+- TS-NET-01 AP 候选身份精确性审计：事件 [GOV-2026-12-07-012](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.18。静态审计确认唯一 Ethernet/bridge/虚拟私网接口可能通过现有 local-interface candidate 准入；多个候选还可能阻止整个 PathSet（包括 STA）发布。项目 API21+ 兼容范围内尚无已证实的普通应用跨 OEM 通用 AP interfaceName 公共来源；不采用接口名猜测或隐藏 API extras。**本批只读审计，未修改运行时代码；R2 仍开放，R1 未移植生产，真机矩阵未完成，阶段0继续。**
+
+- TS-NET-01 R2a：排除 ConnectivityManager 已表示的非 Wi-Fi 接口候选：事件 [GOV-2026-12-07-013](GOVERNANCE_EVENTS/2026-12.md)，专项计划 §0.40.19。隔离分支最终 SHA `c6c53cc13010e27e335033066efacaad1701b057` 的 Run [47765609856](https://github.com/shua00/rebackmyphone3test/actions/runs/47765609856) 精确匹配且 8/8 Jobs success；Android unit-test、Debug/Slim Release APK、artifact上传成功。该修正仅排除 ConnectivityManager 已表示的非纯 Wi-Fi 网络接口；未表示的 bridge/虚拟/OEM接口仍可能误准入，R2 仍开放。生产运行时代码未修改，真机矩阵未完成，阶段0继续。
+
+
+- **GOV-2026-12-08-001：** WINDOW recipient deadline / Store transaction gate 动态验证。隔离 SHA `72f4c66e7e14496a5b66cedfb9fec1dcf25bd4a1` 的 Run [47916893507](https://github.com/shua00/rebackmyphone3test/actions/runs/47916893507) 8/8 Jobs success；Android testDebugUnitTest、Debug/Release APK、Python 650 tests / 1 skipped、双平台模拟器和 Rescue2 参考模型通过。只证明真实 Store transaction 在 deadline 过期后不新增 recipient、不延长 deadline；不等于完整 compatibility cache/UDP handler 端到端竞态。生产 runtime 未修改；Stage 0 继续 IN_PROGRESS / DRAFT / NOT EXIT。
+
+- GOV-2026-12-08-002：Fragment continuation 在 Store 读取完成、最终 Path read gate 等待期间撤销 Owner/Lease 的动态验证。隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2，Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success；Android unit tests、Debug/Release APK、Python、双平台模拟器/Rescue2参考模型、Windows Socket Binding 通过。测试真实旧 Socket 在 revoke 后仍打开，但 UDP receiver 收到 0 个 Fragment 数据报；外层 HMAC packet decode 由既有 ingress 测试覆盖。生产运行时代码未修改；该子项 ISOLATED_VERIFIED，TS-NET-01 与 Stage 0 仍 OPEN / NOT EXIT。
+
+
+- **GOV-2026-12-08-003：** ACK Receipt 的消息级持久化与旧 Listener 发送权分离。真实生产 packet handler 收到 HMAC Fragment ACK 与 chat.ack，旧 Owner/Lease revoke 后 ACK worker 仍可完成两类消息级持久化，但旧 CountingDatagramSocket.sendCalls=0；同路径替代 Listener 正向控制成功。证据包含在隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2 的 Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success。生产 runtime 未修改；Stage 0 仍 OPEN / NOT EXIT。
+
+
+## P4-10 文档审计状态：LAN P2P TODO 分组映射（2026-12-08）
+
+- 已新增 `docs/LAN_P2P_TODO_AUDIT_MAP.md`，以生产 `LAN_P2P_TODO.md` 为权威审计对象，建立二级主分组/下级标题层级、checkbox 计数及 A-E 文本初判分类。
+- 当前结构口径为 65 个二级主分组、20 个下级标题节点（共 85 个标题节点）；574 项 checkbox 中 335 已勾选、239 未勾选。P4-09 曾记录的 74/65 标题分组数已在 P4-10 更正，checkbox 数量不变。
+- A-E 分类只是标题/文本初判，不是逐项源码审计结论。全部分组仍缺少逐项生产源码 Blob、隔离 Candidate SHA/CI、真机/端到端证据绑定；不得据此更改 checkbox 或授权 backlog 实施。
+- P4-10 仅修改 Markdown；生产运行时代码、测试代码、协议、数据库结构、依赖和 workflow 未修改。
+- Stage 0 状态保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。Stage 0 Exit 后必须先完成 Framework Design Freeze。
+
+
+## P4-11：P0 TODO 分组与 Python Listener 服务级证据（2026-12-08）
+
+- 对 `LAN_P2P_TODO_AUDIT_MAP.md` 的 P0 主分组做条目语义人工复核，纠正分组 1、7、12 的标题关键词误分类；当前 A/B/C/D/E 主分组数为 12/44/3/3/3。
+- Python Listener P0 Harness 的隔离 Candidate 为 `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run `47982911095` 的 head_sha 与 Candidate 精确一致（7 Jobs success、Android Build skipped；Python 652 tests / 1 skipped）。
+- 固定生产 Baseline `1570d632f6be86a7895ad95b401b49706b90c13e` 中五个 Python 文件的 fixture/Baseline/当前生产 Blob 全部一致；因此 P0-1/1b/1c/2/3/4/5 复现对当前生产 Python 源码具有直接关联，但没有证明修复已实施。
+- P0 Harness 只覆盖真实子进程、UDP loopback、SQLite 等服务级场景；不覆盖 #1035 双 Android 物理 LAN、STA/AP 热点、Android OEM 或 Armbian systemd。
+- 本轮只更新 Markdown。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产运行时代码、测试代码、协议、schema、依赖和 workflow 保持未修改。
+
+
+### P4-11 补充：Android P0-A 组件代码与自动化证据
+
+- 分组 2 已补充 TrackingService、LanAdaptiveRouteSelector、LanChatPathRegistry、LanChatListenerRuntime、LanPathLifecycle、LanPathGenerationRegistry、LanPathResourceOwner、LanDispatchGate 的当前 Blob 身份及相关单测文件。
+- 当前代码可证明单 Listener 快路径和多 Listener bounded fallback selector；TrackingService fallback 由主发送异常 catch 触发。尚未找到 ACK timeout 直接调用该 fallback 的证据，不能把该 TODO 项整体视为完成。
+- Run 47125149014 head 660d8ee554072b61138f6bc9e2bbd3a9a85a2488，8/8 Jobs success，Android build success；此 SHA 到当前生产 HEAD 的 compare 仅 docs 变化。
+- 真实普通路由器多设备 Android/Python 快路径、跨平台统一状态语义、Rescue2/Server2 P0-C 仍未验收。
+
+
+### P4-11 补充：#1035 普通 LAN 回归基线
+
+- #1035 的 Push Run 45754370135 为成功的 CI/build 证据，不是现场双手机测试。历史双 Android 对讲成功只作为旧版行为基线。
+- 当前 V2 与 #1035 的 endpoint fallback 差异已在 TODO 审计映射中记录；受限单 Listener fallback 要求有效认证租约、Service/Listener/Path Generation、唯一 Listener 和当前 subnet 全部匹配。
+- 当前相关代码/测试由 Run 47125149014（8/8 success，Android build success）覆盖；此后至当前生产 HEAD 仅 docs 变化。
+- 真实双 Android 普通 LAN 双向发现、消息/ACK 闭环仍未重新验收；分组 1 继续 0/6。
+
+
+## P4-12：分组 7/12 产品验收证据边界（2026-12-08）
+
+- 分组 7 当前 9/10 的代码/组件勾选不能代表产品闭环完成。配对握手、Host/Initiator 与 loopback 控制通道有 Java 自动化覆盖，但当前版本双 Android 真实 LAN 配对、双端 SAS、凭据提交/拒绝/取消、消息/文件及网络恢复闭环尚无可绑定的完整真机报告。
+- 分组 12 当前 1/8。Python 三目标固定收件人账本测试、三节点确定性仿真、Android-Python golden vectors/socketpair 分别提供账本、模型和协议字节层证据；均不能替代三台真实 Android 或 Android APK↔Python 服务的真实 LAN 双向联测。
+- LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md 仍为待执行；仿真文档明确不模拟 Android 网络栈、OEM STA/AP 和真实路由器行为。
+- 本轮只进行证据审计和文档记录，不修改生产运行时代码、测试代码、协议、schema、依赖、workflow 或 TODO checkbox。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## P4-12 补充：P0-B/P0-C Python 与 Rescue2/Server2 实现边界
+
+- Python IPv4 interface enumeration、peer-wide endpoint/active lease 与 nonce challenge 已存在，但尚未形成 Android path-scoped RouteBinding/Path Generation 的跨平台等价契约；network_scope 当前写入也未提供独立 Path Identity/Generation。
+- Rescue2/Server2 的 v2 LAN chat discovery/ACK、Server2 HTTP pending command queue/TTL/feedback 是既有局部能力。它们不证明普通管理命令的同 commandId UDP/HTTP/session 回退、统一状态账本、热点 NAT 主动出站会话或双向文件互传闭环。
+- Rescue2 旧管理命令 UDP send 与 v2 chat 的 socket/协议/账本不同；Server2 chat_msg fallback 的共享 message_id 也不能外推为一般 command routing。
+- 当前判断：P0-B 设计原则已有、跨平台实现语义未对齐；P0-C 局部能力已有、统一业务路由与真机闭环未验证。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## P4-13：测试仓库隔离候选差异与复用边界（2026-12-08）
+
+- 测试仓库已存在 Python ProcessShutdownCoordinator、chat.py/rescue2.py/server2.py 进程级 shutdown 接入，以及真实子进程/Socket/Worker 释放测试；相关隔离提交分别通过增量 CI。生产分支对应源文件 Blob 不同，尚未同步。
+- Android 隔离分支存在额外的 non-Wi-Fi transport candidate 排除策略和 matrix tests；较早版本 APK 构建成功，但最终排除策略精炼提交的 Build APK 失败，不能直接复用或合并。
+- 上述候选属于进程生命周期治理和 Android transport 分类，不等于 P0-B 跨平台 path state/lease/decision 契约，也不等于 P0-C UDP/HTTP/session 统一命令路由与热点/文件真机闭环。
+- 当前测试分支的 Python peer 表仍以 receiver_scope+peer_id 为主键，network_paths 模块 Blob 与生产相同；未发现 Peer×Path Identity/Generation schema/状态机候选。
+- 生产 runtime、tests、protocol、schema、dependencies 保持只读；不改 TODO checkbox。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## P4-14：Python 三服务 shutdown 隔离候选完整性审查（2026-12-08）
+
+- 测试候选代码身份与 CI：shutdown 接入 SHA `2757688ad3d52df55fa912f688c0a8756cbab69d` / Run `47801533284` attempt 2 success；后续 Python Harness SHA `07aadce80e2657de1951daeb0d9ff54adaff57b6` / Run `47982911095` success。后续 Run 的 Android Build skipped；不表述为 APK 构建通过。
+- 复核发现 Rescue2 SIGTERM handler 覆盖 Event-only handler 并抛出 KeyboardInterrupt，第二次 SIGTERM 可中断清理；chat/Rescue2 活动 HTTP handler、Recovery Worker 的 SIGTERM 并发、Server2 health/UDP bind 失败/SQLite 长锁、Listener rebind 与排队任务所有权交接仍缺测试。
+- Dispatcher drain 超时只报告、不强杀 handler；STOPPED 不代表所有 Worker 已退出。Server2 活动 Socket 关闭测试只覆盖 socket recv 阻塞，不代表任意业务 I/O 可在 7.5 秒预算内完成。
+- 本轮只更新生产治理 Markdown。生产 runtime/tests/protocol/schema/dependencies/workflow 与隔离候选均未修改；候选未获生产同步授权。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## P4-15：Python 三服务服务级 shutdown 故障注入与隔离修正（2026-12-08）
+
+- 测试仓库隔离分支 `test/ts-net-01-p0-ingress-lease-20261205` 最终 HEAD：`0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`；生产分支基准 HEAD：`4824334e8a80edef7f869ffce1c1dcd62c64a417`。测试分支相对 P4-14 基准仅修改 3 个 Python runtime 文件和 3 个测试文件；生产对应源码 Blob 仍不同，未同步。
+- 关键候选修正：
+  - Rescue2 SIGTERM 菜单中断改为 one-shot：第一次 SIGTERM 可中断阻塞 input；后续 SIGTERM 只保留关闭请求，不再二次抛出 KeyboardInterrupt。
+  - Rescue2 ThreadingHTTPServer 关闭时等待活动请求线程完成（daemon_threads=false / block_on_close=true），避免日志上传/报告 handler 作为 daemon 线程被静默遗弃。
+  - chat.py、rescue2.py、server2.py 将 join 后仍存活的 Worker/连接反映到 shutdown report 的 timed_out/errors；Server2 对线程、HTTP executor、活动连接和剩余 Future 做统一检查。
+- 新增服务级回归覆盖：Rescue2 双 SIGTERM 在 Dispatcher drain 中发生；chat 活动 HTTP handler + 真实 Recovery Worker 的 SIGTERM；Rescue2 活动 HTTP handler + 真实 Recovery Worker 的 SIGTERM；Server2 health/UDP bind 冲突下关闭；Server2 SQLite schema writer lock 下仍存活的 UDP startup worker 必须被报告为 timed_out；Dispatcher drain timeout 后仍撤销发送并关闭真实 UDP Socket，报告保留 timeout 结果。
+- 最终 CI：Run [`48027387023`](https://github.com/shua00/rebackmyphone3test/actions/runs/48027387023)，head SHA 精确匹配 `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`，整体 success；Python 659 tests / 1 skipped，Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 reference model 均成功；Android Build 按路径过滤 skipped（不是 APK 构建成功）。
+- 故障注入红绿证据：双 SIGTERM 在旧 handler 下复现子进程退出码 -2，one-shot handler 修正后通过；Rescue2 active HTTP handler 在 daemon 线程配置下于 server_close 后仍被遗弃，改为非 daemon + block_on_close 后通过；SQLite writer lock 场景曾显示 UDP Worker 存活但 report timed_out=false，加入资源存活聚合后通过。上述缺陷均只在隔离分支修正。
+- 当前仍未验收：Listener rebind 时旧 Socket 与已排队 Dispatcher 任务的代际/所有权交接；Armbian systemd 实际 SIGTERM/StopTimeout 与部署日志；长时间不结束的 chat/Rescue2 HTTP handler 是否有可接受的硬上界。Rescue2 block_on_close 会等待活动请求结束，但本批没有证明任意客户端永不结束时仍满足固定总停止预算。SQLite lock 测试证明 report 能诚实标记 timed_out，不代表被阻塞 Worker 可被强制终止。
+- 生产 chat.py/rescue2.py/server2.py Blob 仍分别为 `a52f3fec6ee8e3d13955513bd99b5cc168c4c87c`、`80817b4dfb5b5e39d197c0d627440f62950abaab`、`72b4709d5a78583af022e0e034a161dc44978d91`；测试候选 Blob 与之不同。候选仅为 `ISOLATED_VERIFIED`，未获生产同步授权。
+- 本批没有修改生产 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox；Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不构成 TS-NET-01 Exit 或 Framework Design Freeze。
+
+
+## P4-16：生产与测试仓库全量文档文件树盘点（2026-12-08）
+
+- 新增 [DOCUMENT_INVENTORY_2026-12-08.md](DOCUMENT_INVENTORY_2026-12-08.md)，保存两仓库实时文档路径、Blob SHA、字节数、同名差异和独有文件。
+- 快照 HEAD：生产 `b68b4ab9e2e1123b770cb770c9f83af07992206b`；测试 `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`。
+- Markdown 计数：生产 58（`docs/` 57 + 根目录 1）；测试 54（`docs/` 53 + 根目录 1）。同名路径 51，其中同 Blob 42、Blob 不同 9；仅生产 7、仅测试 3。另有 3 份根目录 TXT 文档型文件两边同 Blob；requirements TXT 不计入文档数。
+- 生产根目录 `RESCUE2_RDS1_REFERENCE_MODEL.md` 与 `docs/RESCUE2_RDS1_REFERENCE_MODEL.md` 同 Blob，列为重复入口候选；未删除。
+- 文件树完整（Git tree `truncated=false`）。本批仅做文件身份盘点；不推断文档用途、不自动覆盖同名差异、不修改测试仓库或 TODO checkbox。
+- 下一批 P4-17 对 112 份 Markdown 及 3 份文档型 TXT 逐份核验用途、权威性、状态日期、适用仓库、引用和历史快照；P4-18 才据此整理统一目录。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## P4-17：双仓库专题文档内容审计与全分支盘点（2026-12-08）
+
+- P4-17 文档/分支审计比较基准：生产 feature/lan-p2p-v2-only SHA 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86；测试隔离分支 test/ts-net-01-p0-ingress-lease-20261205 SHA b249b99b2ebd41f4360117477e6614497500f333。随后生产分支仅追加本批治理 Markdown 记录；这些 SHA 是审计基准，不是本条记录提交后的当前 HEAD。恢复时必须重新查询实时 HEAD。
+- P4-17 已完成 20 份同名不同 Blob 文档/文本文件的职责与历史边界分类，并分类 9 份生产独有、3 份测试独有文档；不采用整文件镜像覆盖策略。
+- 两分支文档树：生产 60 Markdown + 5 TXT；测试 54 Markdown + 5 TXT；共同文档路径 56（同 Blob 36、不同 Blob 20），仅生产 9、仅测试 3。最新明细见 DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md。
+- 已核验双仓库全部分支：生产 7、测试 20，共 27 个；27 个 Git Tree 均未截断。分支登记册记录的分支数量 7/20 仍正确；HEAD、compare、PR/Push CI 快照已更新到 REPOSITORY_BRANCH_REGISTER.md §7。
+- P4-17 仍未完成：两份 README 的 68/62 个相对链接目标均已核实存在，测试 README 已含 TEST_EVIDENCE_REGISTER、TS_DB_06 与 Python shutdown 报告入口；但所有专题文档内部相对链接/锚点扫描、目录入口覆盖检查及 P4-18 有限免责声明/目录同步仍待完成。P4-18、P4-19 尚未完成，不能宣布文档治理结束。
+- 本批只更新生产治理 Markdown；未修改测试仓库、运行时代码、测试代码、协议、数据库 schema、依赖、workflow 或任何 TODO checkbox。文档提交没有匹配的 Push Run 时必须记录为“未触发/未找到”，不得称 CI 通过。
+- Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT；Stage 0 Exit 后先完成 Framework Design Freeze。
+
+
+## P4-18：双仓库统一文档目录与有限免责声明同步（2026-12-08）
+
+- 已新增 DOCUMENT_CATALOG_P4-18.md，按文档名称、用途、仓库范围和权威边界整理双仓库文档，并列出根目录历史文档与依赖清单的区别。
+- 生产 README 已链接统一目录和 P4-17 实时文档清单；测试 README 已链接生产统一目录和 P4-17 清单，原有测试专属证据入口保持。
+- 测试仓库已按 P4-17 审计结论补充有限历史/安全免责声明，并修正 Simulator Cross-Platform Run Guide 重复章节编号；没有整文件镜像覆盖。
+- 目录链接验证：统一目录 68 个链接、生产 README 73 个链接、测试 README 65 个链接均无缺失目标。外部网站可用性和全部专题文档内部锚点仍待 P4-19。
+- P4-18 目录与有限免责声明整理完成；P4-19 双仓库最终验收尚未完成，不宣布文档治理整体结束。所有变更仅为 Markdown/TXT；未修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。docs-only commits 没有匹配 Push Run，不表述为 CI 通过。
+- Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT；Stage 0 Exit 后先完成 Framework Design Freeze。
+
+
+## P4-19：双仓库最终验收（进行中，2026-12-08）
+
+- 已扫描生产 61 份 Markdown、测试 54 份 Markdown，以及两边各 3 份文档型 TXT 的相对 Markdown 链接路径；唯一发现的 3 个根目录 RDS1 副本路径问题已在生产/测试两边修复，复查各 37 个链接无缺失。
+- 本地锚点扫描发现并修正生产 README 指向工程方法归档第 41 节的日期后缀缺失；其余本地锚点扫描未发现其他引用。
+- P4-18 后文档路径比较：共同路径 56（同 Blob 41、不同 Blob 15），仅生产 10、仅测试 3；全仓库共同路径 302（同 Blob 266、不同 Blob 36）。
+- 外部 GitHub 引用核验：生产高引用文档 148 个唯一 GitHub URL 见 DOC-033；测试分支 15 份差异文档的 95 个唯一 URL 已在 DOC-051 全量分类核验（91 个 Actions Run：89 success/2 failure，均 completed；1 个 PR；3 个 blob）。DOC-048 的 30 个测试独有证据 Run、DOC-049 的 6 个上游仓库根入口和 DOC-050 的 20 个样本均保留各自范围，不重复相加。非 GitHub URL 抽取已覆盖生产 61 份 Markdown、测试 54 份 Markdown及两边各 3 份根目录 TXT；4 个 Android/AOSP 文档链接可访问，历史 endpoint dingwei.bai001.de5.net 仍标记 LEGACY_ENDPOINT / NOT_VERIFIED。
+- 文档范围校准（DOC-064）：IPMsg 研究文件已合并并删除重复入口，生产/测试当前权威树分别为 65/58 份 Markdown/TXT；此前 DOC-062 的 66 份 URL 分组数据仍保留为历史批次，不得直接当作当前全集。必须重新按 65 份生产文档提取、跨组去重并核对 Actions Run 差集，再继续剩余命令/路径/日期状态终审。
+- 命令/路径/安全/日期状态复核进度：DOC-052 已核验 ADB Cheat Sheet 的 18 个 TrackingService action 名称与源码映射，并将三节点仿真命令改为 build.yml 实际 runner；TrackingService exported=false 导致 ADB shell 启动兼容性仍 NOT DEVICE VERIFIED。DOC-054 校准 R-08 WINDOW 单策略并记录创建时 deadline 与当前实现的差距。DOC-056 将缺少原始 systemctl show/unit 内容的 10s stop timeout 记录降级为 NOT VERIFIED；DOC-057 已对 66 份 Markdown/TXT 做凭据模式扫描，未发现非占位字面凭据候选，但不等于完整 secret scanning。其余专题文档正文命令参数、手工路径、日期/状态一致性和最终接续入口仍待终审；P4-19 仍 OPEN。
+- 最终 compare 边界复核（更新前实时快照）：生产基准 7f429fa → HEAD 88f3966061a87fe0cd74331cc32c1cfe6ad27066 为 ahead 45 / behind 0、8 个文档文件变化；测试基准 b249b99 → HEAD 0e652d5 为 ahead 12 / behind 0、12 个文档文件变化，全部为 Markdown/TXT。生产 PR #1 Open 且 head SHA 与更新前生产 HEAD 一致。生产 Push Run=0、Check Runs=0；docs-only 未触发 CI，不表述为 CI 通过。本次治理记录提交会推进生产 HEAD，恢复时重新查询。详细见 DOCUMENT_AUDIT_REGISTER.md DOC-032 至 DOC-036。
+- Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT；Stage 0 Exit 后先完成 Framework Design Freeze。
+
+
+- 历史恢复核验快照（2026-12-08，已由 DOC-055 更新）：此前生产 HEAD `7fb3d872681c16d110b055239b636edd8f37e987`、测试 HEAD `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`；根目录 RDS1 副本三个 docs/ 相对链接在两个分支均已修复。最新分支名/HEAD、PR 和 CI 快照见 REPOSITORY_BRANCH_REGISTER.md §7.12。
+
+
+- PR 实时快照补充：生产 PR #1 在 2026-12-08 核验时 head SHA `28561e9d8ff46c7eb33aa94072bbfa9149aca551` 与当时生产权威分支 HEAD 精确一致；该记录为审计快照，后续 docs-only 提交会同步推进分支和 PR head。详见 DOC-034。
+
+
+- **P4-19 后的接续门禁（2026-12-08）：** 仅恢复 Python `chat.py` / `rescue2.py` / `server2.py` 真实 Listener 服务级 Harness 后续复现；不并行其他局部审计，不提前修复/设计，不修改生产运行时代码或测试。具体缺口与证据见 DOCUMENT_AUDIT_REGISTER.md DOC-038。
+
+### P4-19 URL 核验补充（2026-12-08，DOC-051）
+
+- 测试权威分支 15 份同名差异文档的 95 个唯一 GitHub URL 已完成分类核验：91 个 Actions Run（89 success / 2 failure，均 completed），1 个生产 PR #1（Open，head 与当前生产 HEAD 一致），3 个生产 blob 文件链接（均可读取）。DOC-050 的“其余 75 个 URL”按类型拆分校正为“其余 71 个 Actions Run”；95 个唯一 URL 中另有 4 个非 Run URL。
+- 两个历史失败 Run 46545875291、46515256125 的失败均位于 Python communication services validation job；其余对应矩阵 job 成功、Android Build skipped。不得把历史 Run 统计等同于当前生产 HEAD CI。
+- 这关闭的是该 15 份差异文档的 GitHub URL 目标核验，不代表全部专题正文命令、手工路径、日期/状态语义已终审。P4-19 仍 OPEN；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+### P4-19 命令核验补充（2026-12-08，DOC-052）
+
+- ADB Cheat Sheet 的 18 个 TrackingService action 名称均与当前源码处理分支匹配，但 TrackingService exported=false，ADB shell 启动能力未做设备验证；该表包含真实短信、历史清理、日志上传/清理、远程 URL 和运行时配置副作用，不能当作只读命令表。
+- 三节点仿真文档命令已与 build.yml 统一为 run_unittest_report.py + unittest discovery 入口；CHANGELOG/Guide 继续作为有明确历史边界的文档，不作为当前部署配置。
+- 其余命令/手工路径/日期状态一致性仍在终审，P4-19 不关闭；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+### P4-19 分支快照补充（2026-12-08，DOC-053）
+
+- Branch API 最新刷新仍为生产 7、测试 20，共 27 个分支；两个权威分支登记提交前 HEAD 分别为生产 804f795e737be34440b76c22919a9de4229388af、测试 9e0352f99b7a5d746bb2425e4376eccda85b406c。PR #1 Open，head 与生产登记前 HEAD 一致。
+- 本轮只刷新分支名/HEAD；不把此前 Tree 完整性核验冒充为本轮重跑。两个权威 HEAD docs-only 均无 Push Run/Check Runs，不能称为 CI 通过。
+### R-08 WINDOW 单策略决策校准（2026-12-08，DOC-054）
+
+- 产品策略已确定为 WINDOW 单策略，不实现 FIRST_FLIGHT；窗口时长可配置，在消息创建时固定并持久化绝对 deadline；配置变化只影响新消息；窗口关闭只禁止新增 Peer，不停止已准入目标的 ACK、重试和恢复。默认时长候选 2/5/10 秒尚未定稿。
+- 当前生产 Android/Python 仍固定 10 秒，并在首次实际发现发送时写入 deadline，尚未实现消息创建时的配置快照与绝对 deadline。该项是已记录的实现差距，不是已修复状态；当前优先级仍服从 P4-19 后的 Python Listener Harness 接续门禁。
+### P4-19 当前快照与剩余验收边界（2026-12-08，DOC-055）
+
+- Branch API 当前分支数仍为生产 7、测试 20，共 27。总控本次提交前生产权威 HEAD 为 043aaa4cbbf191ee10eb86252f61fd329634aa5f，测试权威 HEAD 为 d7462d73185231b90ac50ae5017c3a6f98df5501；生产 PR #1 Open，head 与提交前生产 HEAD 一致。
+- 95 个测试差异文档 GitHub URL 已在 DOC-051 完成全量分类核验；ADB action/三节点命令入口已在 DOC-052 定点核验；R-08 WINDOW 决策与代码实现差距已在 DOC-054 记录。其余专题正文手工路径/命令、安全副作用、日期/状态一致性及最终接续入口仍待验收，P4-19 保持 OPEN。
+- 两个权威 HEAD 的 docs-only 提交均无 Push Run、Check Runs=0；不能称为 CI 通过。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+### P4-19 安全与部署路径扫描补充（2026-12-08，DOC-056 / DOC-057）
+
+- DOC-064 收缩前的 66 份 Markdown/TXT 文档凭据模式扫描未发现非占位字面凭据、PEM 私钥标记或常见 GitHub/AWS token 格式；这是当时文档文本模式扫描，不是当前 65 份范围的重跑，也不是完整 secret scanning。
+- Armbian `/etc/systemd/system/devicefinder.service` 路径、root 下 `/usr/bin/python3 -u /root/server2.py` 进程和一次 stop/start 有历史设备证据；unit 文件内容及有效 TimeoutStopSec/KillSignal 等属性没有可追溯原始输出，历史 10 秒值为 NOT VERIFIED。
+### P4-19 文档路径引用核验补充（2026-12-08，DOC-058）
+
+- DOC-064 收缩前的生产分支 66 份 Markdown/TXT 仓库路径引用曾与 Git Tree/测试仓库目标逐项核对；这是收缩前历史结果，不代表当前 65 份文档范围已重新扫描。所有当时识别的生产内路径及明确标注的测试仓库/历史分支路径均存在。
+- 这只关闭路径存在性，不代表所有命令的参数、权限、副作用或设备执行结果已验证；P4-19 仍 OPEN。
+
+### P4-19 外链核验批次补充（DOC-059，2026-12-08）
+
+- DOC-064 收缩前的生产权威分支 66 份 Markdown/TXT 曾分组读取并提取 URL；该批次是历史快照，不能代表当前 65 份文档范围。分组唯一 URL 数不能相加作为全仓库唯一数，组间全局去重仍未完成。
+- 已新增核验一批历史 Actions Run 与 Android API / IPMSG 文件 / PR / 测试文档链接。历史失败 Run 保留并按失败 job 分类；具体 ID、数量、未验证 Googlesource 链接及内网/示例 URL 边界见 DOC-059。
+- 本次审计前生产权威 HEAD 为 0bc1461570ef3ee9e3dd61dbb55cc772361a069d；本轮仅追加 Markdown。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+### P4-19 外链与 PR 状态复核补充（DOC-061，2026-12-08）
+
+- DOC-064 收缩前生产 66 份 Markdown/TXT 的 URL 提取曾重新核对中文句读符号边界；当前 65 份范围仍需重提取。跨文档全局去重和可复算明细未完成，不报告未经计算的全局唯一数。
+- 当前 PR 快照：生产 #1 Open、#2 Merged；测试 #1/#2/#4 Open、#3/#5 Closed 且未合并。四个跨仓库测试文档目标、六个上游参考仓库入口和四个 Android API/AOSP 文档链接本轮均已验证可访问。Google source 固定 commit 链接从此前 DOC-059 的 TOOL_UNAVAILABLE 更正为 VERIFIED_ACCESSIBLE；可访问性不代表平台 API/设备兼容性验证。
+- 详见 DOCUMENT_AUDIT_REGISTER.md DOC-061。P4-19 仍 OPEN；剩余全局 URL 去重、Actions Run 完整核验、命令/路径/日期状态终审及接续入口验收未完成。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+### P4-19 当前 65 份文档 URL 全局归并与 Actions Run 核验（DOC-069，2026-12-08）
+
+- 当前生产权威分支 `feature/lan-p2p-v2-only` HEAD `92f5a6d29b5e0e6f4d30c4c93142d4b40d6176da` 的未截断 Git Tree 中，65 份 Markdown/TXT 已 65/65 读取。
+- 修正提取器后得到 509 次 URL 出现、460 个文档内唯一数之和、244 个跨文档归并候选全局唯一 URL（211 个 Actions Run URL、33 个其他 URL）。旧 DOC-068 的 537/394 为旧提取器口径，已被本快照替代。
+- 211 个 Actions Run URL 全部在生产/测试仓库的 Actions Runs API 中找到。LAN P2P 进度文档中的 199 个唯一 11 位数字标识，正确分类为 181 个 Run ID（生产 175、测试 6）和 18 个 Artifact ID；181 个 Run ID 均存在。存在性不代表成功或与当前 HEAD 对应。
+- 非 Actions URL 的逐项可访问性、锚点、内网/示例/模板地址用途、命令参数/权限副作用、日期/状态一致性和最终接续入口仍待终审；P4-19 保持 OPEN。
+- Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；通过后先完成 Framework Design Freeze。测试仓库隔离分支清理继续后置。
+
+
+### P4-19 非 Actions URL 分类与 PR 状态复核（DOC-070，2026-12-08）
+
+- 33 个非 Actions URL 分类为 8 个环境/示例/模板/namespace 地址、4 个测试专题文档目标、8 个上游 GitHub URL（6 个上游仓库）、4 个 Android/AOSP 官方参考、2 个仓库根链接及 7 个 PR 链接。4 个测试文档目标、8 个上游 GitHub URL、2 个仓库根链接本轮重新访问成功；4 个 Android/AOSP 链接沿用 DOC-061 已核验结果。
+- 内网/loopback、example.com、模板占位符和 XML namespace 不按公网网页判断失效；部署 API `dingwei.bai001.de5.net/api/report` 未主动请求，需按部署环境核验。
+- 当前 PR：生产 #1 Open 且 head 对齐当前生产 HEAD，#2 Merged；测试 #1/#2/#4 Open，#3/#5 Closed 未合并。隔离 PR 关闭/未合并不构成生产验收。
+- P4-19 仍 OPEN；命令参数/权限副作用、仓库内路径与锚点、日期/状态一致性和最终接续入口尚待终审。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## 3.2 P4-19 最新终审状态校准（2026-12-08）
+
+- 当前生产权威 HEAD：42ee618623390fb1c16ea1f1f341d8eedfd13980；当前测试权威隔离 HEAD：b760394db83ca419047be05466fb829c3083eb38。生产/测试分支数分别 7/20。PR 状态及精确 head 见 DOCUMENT_AUDIT_REGISTER.md DOC-077 与 REPOSITORY_BRANCH_REGISTER.md §7.16。
+- 当前生产文档树为 65 份 Markdown/TXT（60 Markdown + 5 TXT）。行内相对路径链接 259 个目标均存在（DOC-073）；URL 统计沿用 DOC-069 的 244 个全局唯一候选/211 个 Actions Run URL，DOC-074 已确认后续 3 份治理文档 URL 集合未变化。
+- 全仓库 60 份 Markdown 的标题/fragment/reference-definition/HTML id 静态扫描见 DOC-076；未发现内部相对 fragment 引用或显式 HTML id。此项不等于完成所有 HTML href、reference-style 使用位置、手工路径与 GitHub 实际渲染 slug 验收。
+- ADB Cheat Sheet 79 行命令的风险类别见 DOC-075；仍未完成全部命令对当前源码/Manifest/权限及恢复步骤的逐项映射。部署 endpoint 仍 LEGACY_ENDPOINT / NOT_VERIFIED。
+- R-08 WINDOW 策略已定，但默认时长未定稿，创建时配置快照与绝对 deadline 尚未实现；不得将当前固定 10 秒实现表述为满足产品契约。
+- P4-19 继续 OPEN；Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT。Stage 0 Exit 后先做 Framework Design Freeze；隔离成果回灌和分支清理均后置。
+
+## 3.3 重点文档手工路径核验补充（2026-12-08）
+
+- DOC-078 对 12 份重点治理文档完成 reference-style、HTML href/src 与手工路径候选静态检查；48 个唯一手工路径候选中的 7 个未命中生产 Tree 项均已归类为测试仓库/历史分支引用、.jsonl 扩展名误报或服务名称并列写法，没有确认的真实断链。
+- 验收矩阵中服务名并列写法已统一明确为 rescue2.py、chat.py、server2.py 等实际脚本名；不改变验收标准。
+- 其余文档的手工路径、命令参数及命令源映射仍待完成；P4-19 不关闭，Stage 0 未 Exit。
+
+## 3.4 ADB 命令与 Manifest 可达性核验补充（2026-12-08）
+
+- DOC-079 已核对 ADB_Debug_Cheatsheet 与当前 Manifest、TrackingService、DialerReceiver、PowerConnectedReceiver、SmsReceiver。TrackingService exported=false 是 ADB 命令可达性的关键边界；内部 action 存在不等于 adb shell 可调用。
+- Cheat Sheet 已增加当前版本风险说明并补齐 5678/4321 两个拨号暗号。ACTION_TEST_LOW_BATTERY 有真实短信副作用；其它清历史、上传后清日志、更新服务配置、全局网络/DND和 pm clear 命令均须视为有状态变更操作。
+- P4-19 仍 OPEN，设备版本可执行性和完整恢复步骤尚未实测/终审；Stage 0 未 Exit。
+
+
+### 3.5 server2.py 运维命令与控制面副作用核验（DOC-080，2026-12-08）
+
+- DOC-080 已静态核对 server2.py：模块文档中的 heavy_% SQL 示例会删除 reports 行并 VACUUM；自动保留策略则仅将 30/90 天超期 JSON 列置 NULL。二者不能混为一谈。
+- 控制面默认鉴权开启，但 DF_CONTROL_AUTH=0 会跳过鉴权；控制动作包含设备清理、命令队列清空/撤回。clear_cmd_queue 会丢弃待下发命令；clean_device 保留历史且待确认队列非空时拒绝删除。
+- 上传日志路由从 URL query 读取设备 token；history/messages/chat_history GET 路由片段未见 token 校验，列为待复核部署边界，不作为已确认公网漏洞结论。未执行 API/数据库操作。
+- P4-19 继续 OPEN，Stage 0 未 Exit；命令副作用与路由边界仍须完成剩余范围核验。
+
+
+### 3.6 rescue2.py 设备管理与 ADB 工具行为核验（DOC-081，2026-12-08）
+
+- DOC-081 发现 ADB E-8 调试菜单对 TrackingService exported=false 组件发起显式 startservice，却忽略 subprocess returncode/stderr 并无条件提示“指令已发送”；与 DOC-079 的 Manifest 可达性结论冲突，列为工具缺陷候选，未改代码。
+- rescue2.py 还提供权限/appops/Doze 修改、APK 下载安装/卸载/冻结、Root Shell 任意命令、网络开关、清数据、录屏和日志拉取；均需按有副作用管理工具对待。APK 安装前未见哈希/签名白名单验证。
+- clear_after 会向设备协议命令附加 :clear 标记，需进一步核验设备端清理条件。未执行任何设备操作。
+- P4-19 仍 OPEN，Stage 0 未 Exit。
+
+
+### 3.7 server2.py HTTP 鉴权与 Rescue2 下载链安全边界（DOC-082，2026-12-08）
+
+- 管理台页面未见身份校验，并将 `CONTROL_TOKEN` 注入 HTML；能读取页面的客户端可取得控制 token。多个设备状态/位置/日志/聊天 GET 路由与媒体上传 POST 路由未见路由级鉴权；实际公网暴露仍取决于部署网络、代理和防火墙，不能仅凭源码认定公网可访问。
+- Rescue2 `install_any_apk()` URL 下载分支关闭 TLS 证书与主机名校验后安装下载 APK；需优先评估来源认证风险。相关细节、已认证路由对照及未覆盖边界见 DOC-082。
+- 仅为静态源码审计，未执行 HTTP/ADB/设备/数据库操作或下载 APK；未修改 runtime/tests/protocol/schema/dependencies/workflow。P4-19 继续 OPEN，Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+### 3.8 剩余专题文档与分支快照复核（DOC-083，2026-12-08）
+
+- 双仓库 Branch API 最新刷新为生产 7 分支、测试 20 分支；生产权威 HEAD `3caa90ad835ce1957d93173f89a904c0766cf006`，测试隔离权威 HEAD `b760394db83ca419047be05466fb829c3083eb38`。生产 PR #1 Open/head 对齐、#2 Merged；测试 PR #1/#2/#4 Draft/Open、#3/#5 Closed/未合并。五个测试 PR head 均不等于当前测试权威分支 HEAD。
+- 已复核 TS-NET-01 计划最新 §0.40.35、LAN P2P TODO/审计映射、TS-DB-07、TS-LC-01/02、TrackingService 专题和文档目录。历史快照均保留其适用边界；TS-DB-07 与旧 registrationLock 候选不得误当作当前生产实现或当前 ServiceRegistrationGate 候选。
+- 修复 LAN_P2P_TODO.md 一处 checkbox 换行格式问题，不改变 574 项状态。P4-19 仍需完成当前文档树 URL/Actions Run 全量差集、命令参数/权限/恢复步骤、部署边界和最终接续入口验收；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。

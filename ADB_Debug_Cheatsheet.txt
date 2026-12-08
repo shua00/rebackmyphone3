@@ -1,7 +1,18 @@
 ================================================================================
 📱 DeviceFinder ADB 调试速查表
-版本: 2026-10-28
+版本: 2026-10-28（历史档案；当前 Manifest/源码核验补充见下方）
 用途: 通过 ADB 调试 / 模拟 / 验证 App 的各种功能
+档案说明: 历史调试速查表；ADB 命令、权限和组件名称可能随版本变化，执行前先核对当前 Manifest/源码。清空数据、修改系统静音等命令会改变设备状态，执行前确认目标设备和恢复步骤。
+================================================================================
+【当前版本核验警告｜2026-12-08】
+- 当前 Manifest 将 TrackingService 声明为 android:exported="false"。本表中的 am startservice -n .../.TrackingService 命令不是已确认可由 adb shell 跨 UID 调用的接口；外部 shell UID 可能收到 Permission Denial。必须在目标 Android 版本实测或改用 App 内受控调试入口，不要把这些命令视为当前版本保证可用。
+- ACTION 字符串在 TrackingService.onStartCommand 中存在，只证明内部分发分支存在；不代表外部 ADB 可达。实际生产服务仍应保持非导出，除非另有经过安全审查的显式调试入口。
+- ACTION_TEST_LOW_BATTERY 不只是模拟日志：当前分支会立即上报，并调用 sendLowBatterySms(15)，可能触发真实短信副作用。禁止在非隔离测试设备执行。
+- ACTION_CLEAR_HISTORY 会清除留言历史；ACTION_UPLOAD_LOG --ez clear_after true 在上传成功路径可能清理本地日志；ACTION_UPDATE_SERVER / ACTION_UPDATE_CONFIG_URL 会改变服务器或配置中心地址；ACTION_UPDATE_RUNTIME_CONFIG 会改变当前进程运行参数。执行前必须备份并准备恢复值。
+- am broadcast 模拟 BOOT_COMPLETED / ACTION_POWER_CONNECTED 等系统广播不等价于真实系统生命周期事件；受保护广播和 Android 版本策略可能拒绝 shell 伪造。SMS_RECEIVED 接收器还声明 BROADCAST_SMS 权限，不应假设 adb shell 可直接调用。
+- Manifest 的 DialerReceiver 当前登记 6 个暗号：8866、7788、5566、9900、5678、4321。本表原先只列前 4 个；后两项分别切换老人模式与触发自检通知。
+- svc wifi/data、pm disable/enable、cmd notification set_dnd 会改变整台设备网络、桌面入口或勿扰状态；pm clear 会删除应用私有数据。先确认设备序列号，并记录反向恢复命令。
+
 ================================================================================
 
 【0】前置：连接手机
@@ -114,6 +125,11 @@ adb shell am broadcast -a android.provider.Telephony.SECRET_CODE -d android_secr
 
 # 强制上报
 adb shell am broadcast -a android.provider.Telephony.SECRET_CODE -d android_secret_code://9900
+# 老人模式开关（拨号暗号 5678）
+adb shell am broadcast -a android.provider.Telephony.SECRET_CODE -d android_secret_code://5678
+
+# 触发自检通知（拨号暗号 4321）
+adb shell am broadcast -a android.provider.Telephony.SECRET_CODE -d android_secret_code://4321
 
 
 【5】日志查看
