@@ -188,3 +188,15 @@
 - 表中旧 SHA 的成功/失败 Run 只属于该 SHA；对当前分支 HEAD 没有 Run 的，必须写“无精确 HEAD Push Run”，不得把旧 Run 移植为当前 HEAD 结果。
 - 分支比较显示的祖先关系、ahead/behind 与文件数用于风险分类，不自动授权删除、重置、合并或同步。保留所有分支，清理需另行授权。
 - 当前生产 P0 ingress Lease 分支仍为独立失败候选；不与测试仓库 TS-NET-01 分支混淆，不合并、不同步。
+
+
+## 7.5 P4-19 恢复时实时 HEAD / CI 复核（2026-12-08）
+
+| 仓库 | 权威分支 | 当前 HEAD | 对 P4-17 基准 compare | Push Run / Check Runs |
+|---|---|---|---|---|
+| 生产 | `feature/lan-p2p-v2-only` | `7fb3d872681c16d110b055239b636edd8f37e987` | ahead 41 / behind 0；8 个变化文件，全部 Markdown | 无精确 SHA Push Run；Check Runs=0 |
+| 测试 | `test/ts-net-01-p0-ingress-lease-20261205` | `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c` | ahead 12 / behind 0；12 个变化文件，全部 Markdown/TXT | 无精确 SHA Push Run；Check Runs=0 |
+
+- 分支数量实时复核仍为生产 7、测试 20，共 27。§7.1–§7.2 是 P4-17 基准快照，§7.5 是本次恢复的 HEAD 快照；不要混用两者。
+- 本轮重读的两个权威分支 Git Tree 均未截断。根目录 RDS1 兼容副本的三个 `docs/` 相对链接已修正且目标存在；不再作为待修复项。
+- docs-only 变更没有触发匹配 CI；无 Push Run/Check Runs 不代表通过。完整审计边界见生产 `DOCUMENT_AUDIT_REGISTER.md` DOC-032。

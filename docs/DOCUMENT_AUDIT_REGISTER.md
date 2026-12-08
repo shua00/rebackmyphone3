@@ -284,3 +284,14 @@
 - 当前分支数量复核：生产 7、测试 20；两个权威工作分支精确 HEAD 的 Push workflow 查询均无匹配 Run。文档提交未触发 CI，不是 CI 通过。
 - Compare 文件清单确认本批没有任何 Java/Kotlin/Python 源码、测试代码、协议、schema、依赖或 workflow 文件变化；没有改动 TODO checkbox。
 - P4-19 的相对路径扫描与本地锚点修正已完成；外部 GitHub/非 GitHub URL 尚未全量逐条检查，正文手工路径/命令与日期/状态一致性和最终接续入口验收仍待完成。不得宣布文档治理整体完成。
+
+
+## DOC-032：P4-19 恢复核验与实时分支 HEAD 校准（2026-12-08）
+
+- 恢复核验时生产权威分支 `feature/lan-p2p-v2-only` HEAD 为 `7fb3d872681c16d110b055239b636edd8f37e987`；测试权威分支 `test/ts-net-01-p0-ingress-lease-20261205` HEAD 为 `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`。分支 API 当前仍为生产 7、测试 20，共 27 个；本轮再次读取的两个权威分支 Git Tree 均 `truncated=false`。
+- 重新读取生产/测试根目录 `RESCUE2_RDS1_REFERENCE_MODEL.md`：三个相对链接当前均以 `docs/` 为前缀，目标文件在两个分支均存在；`docs/` 规范版本使用同目录文件名链接。DOC-027/DOC-028 已记录根目录副本路径修正与复查；本轮不需重复修改。先前对话中“仍然失效”的说法是使用了修正前状态，现以当前 HEAD 内容为准。
+- 当前文档入口计数：生产 `docs/README.md` 73 个链接、统一目录 67 个链接；测试 `docs/README.md` 65 个链接。P4-18 已记录这些入口路径目标通过；本轮重读确认入口仍存在。测试 README 指向的 TS-DB-06、TEST_EVIDENCE_REGISTER 与 Python shutdown 报告均在目标测试分支树中。
+- 当前 compare：生产 P4-17 基准 `7f429fa3...` → `7fb3d872681c16d110b055239b636edd8f37e987` 为 ahead 41 / behind 0、8 个变化文件；测试基准 `b249b99b...` → `0e652d5f...` 为 ahead 12 / behind 0、12 个变化文件。两边变化文件均为 Markdown/TXT；没有 runtime、tests、protocol、schema、dependencies 或 workflow 变化。
+- 两个当前权威 HEAD 的 Push workflow 查询均无匹配 Run，Check Runs 均为 0。docs-only 变更未触发 CI，不记录为 CI 通过。
+- P4-19 仍 OPEN：外部 GitHub/非 GitHub URL 尚未全量逐条访问；正文手工路径/命令、日期/状态一致性及最终接续入口仍待完成。本条不把索引链接抽样或相对路径扫描扩大为全部外链验收。
+- 未修改测试仓库、运行时代码、测试代码、协议、schema、依赖、workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；Stage 0 Exit 后先完成 Framework Design Freeze。
