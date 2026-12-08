@@ -221,3 +221,10 @@
 - 本次更新前生产权威分支 HEAD `88f3966061a87fe0cd74331cc32c1cfe6ad27066`，P4-17 基准 compare ahead 45 / behind 0、8 个变化文件（均 Markdown）；测试权威分支 HEAD `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`，ahead 12 / behind 0、12 个变化文件（均 Markdown/TXT）。
 - 生产 PR #1 Open / 非 Draft，head SHA 与更新前生产 HEAD 精确一致；本次文档提交会同步推进分支与 PR head。生产 Push Run=0、Check Runs=0，docs-only 未触发 CI。
 - 全局状态摘要已从 P4-17 旧口径更新为 P4-17/P4-18 完成、P4-19 进行中；详细边界见 DOCUMENT_AUDIT_REGISTER.md DOC-036。§7.1–§7.7 均是各自日期的快照，不应覆盖实时 GitHub 事实。
+
+
+## 7.9 P4-19 双仓库权威分支实时 HEAD 校准（2026-12-08）
+
+- 生产权威分支 `feature/lan-p2p-v2-only`：本次校准前 HEAD `b583e0b73ef00121da15cd589790d3b270965efc`；生产 PR #1 Open / 非 Draft，head SHA 与该 HEAD 一致。当前文档提交后需重新读取最新 HEAD。
+- 测试权威分支 `test/ts-net-01-p0-ingress-lease-20261205`：当前 HEAD `0e652d5f43604fde1fdc48867a7bcc0c0d1b073c`；P4-15 被测代码/测试 SHA 仍为 `0cc3a895...`，P0 服务 Harness SHA 为 `07aadce...`，对应 CI 见 DOC-037。分支 HEAD 的后续文档提交不改变历史被测代码 SHA。
+- 两仓库分支数量仍为生产 7、测试 20。§7.1–§7.9 是带日期的审计快照；操作前重新查询 GitHub。
