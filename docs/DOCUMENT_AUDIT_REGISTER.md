@@ -142,3 +142,13 @@
 - 识别并登记的关键残余风险：Rescue2 双 SIGTERM 可打断 shutdown；chat/Rescue2 活动 HTTP handler 未做 SIGTERM drain 验收；chat SIGINT/SIGTERM 与 Rescue2 SIGTERM 测试 stub Recovery Worker；Server2 仅覆盖主端口 bind 失败，未覆盖 health/UDP bind 失败及 SQLite 长锁；Dispatcher drain 超时后不能强停 handler，STOPPED 不等于全部 Worker 已退出；Listener rebind/排队任务所有权交接缺少专项测试。
 - CI 证据按 SHA 分层：`2757688ad3d52df55fa912f688c0a8756cbab69d` 对应 Run `47801533284` attempt 2 success；后续 `07aadce80e2657de1951daeb0d9ff54adaff57b6` 对应 Run `47982911095` success，且比较确认 shutdown 源码与四个专项测试文件未变。后者 Android Build skipped，不是 APK 构建成功。
 - 本项完成的是隔离候选静态/测试有效性审查，不是候选无缺陷验收、A级独立审查、生产修复或现场部署验证。测试分支保持隔离；本批只修改生产治理 Markdown。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-020：P4-15 Python 三服务服务级 shutdown 故障注入与隔离修正（2026-12-08）
+
+- 测试分支最终 HEAD `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`；生产分支 P4-15 前基准 HEAD `4824334e8a80edef7f869ffce1c1dcd62c64a417`。测试分支相对 P4-14 基准只变更 chat.py/rescue2.py/server2.py 和三份服务级测试文件；生产对应 runtime Blob 不同，未同步。
+- 已在隔离分支修正并通过最终 CI：Rescue2 one-shot SIGTERM；Rescue2 HTTP server 等待活动请求线程；chat/Rescue2 shutdown report 反映 join 后仍存活 Worker；Server2 shutdown report 反映仍存活线程/连接/Future/executor worker。
+- 服务级覆盖包括：双 SIGTERM during drain；chat 活动 HTTP handler + 真实 Recovery Worker；Rescue2 活动 HTTP handler + 真实 Recovery Worker；Server2 health/UDP bind 冲突；Server2 SQLite EXCLUSIVE writer lock；Dispatcher drain timeout 后真实 UDP Socket 仍关闭。
+- Run `48027387023` 精确匹配候选 HEAD，整体 success；Python 659 tests / 1 skipped，Windows Socket Binding、Linux/Windows simulator/reference model jobs success，Android Build skipped。
+- 未完成边界：Listener rebind 与已排队旧 Socket task 的 generation/所有权交接；Armbian systemd StopTimeout；永不结束的 HTTP/SQLite handler 是否满足固定总退出预算。不能把本批子项通过等同 TS-NET-01 或 Stage 0 Exit。
+- DOC-020 状态：本批服务级验证记录完成；候选仍隔离，生产未同步。Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
