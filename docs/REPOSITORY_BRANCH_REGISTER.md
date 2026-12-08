@@ -130,7 +130,7 @@
 
 ## 7. P4-17 全分支实时复核（2026-12-08）
 
-> 本节为实时复核快照，取代 §1–§3 中旧 HEAD/分支数/compare 关系。所有 26 个分支的递归 Git Tree 均 truncated=false。表内文档计数为 Markdown + TXT；不是仓库总文件数。Compare 数值均以当前权威分支为 base、目标分支 HEAD 为 head。精确 SHA 的 Push Run 未找到时，不代表通过或失败。
+> 本节为 P4-17 分支复核快照，取代 §1–§3 中旧 HEAD/分支数/compare 关系。Compare 基准为生产权威分支 SHA 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86、测试权威分支 SHA b249b99b2ebd41f4360117477e6614497500f333；随后生产仅有本批治理 Markdown 提交，未改动分支拓扑或代码。表内 HEAD/compare 是审计时快照，不是当前实时 HEAD；恢复时重新查询。所有 26 个分支的递归 Git Tree 均 truncated=false。表内文档计数为 Markdown + TXT；不是仓库总文件数。精确 SHA 的 Push Run 未找到时，不代表通过或失败。
 
 ### 7.1 生产仓库（7 个分支）
 
