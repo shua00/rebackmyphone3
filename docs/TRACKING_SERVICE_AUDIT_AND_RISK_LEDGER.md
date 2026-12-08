@@ -645,3 +645,12 @@
 - 最终隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2；Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success，Android unit tests、Debug/Release APK、Python、双平台 simulator/Rescue2 reference model、Windows Socket Binding success。
 - 测试从生产 processAuthenticatedLanChatFragmentAck() 入口进入；外层 HMAC decode 不在本测试内，仍由既有 authenticated ingress 测试覆盖。该证据关闭“Fragment continuation 完成 Store 读取后，Listener revoke 与最终 UDP send 之间是否可能让旧 Socket 发包”的隔离动态缺口。
 - 生产运行时代码、协议、SQLite schema、依赖与 CI workflow 未修改。物理 LAN、OEM/STA/AP/VPN 真机矩阵仍开放；TS-NET-01 与 Stage 0 均未 Exit。
+
+
+## 2026-12-08：ACK Receipt 与旧 Listener UDP 发送权限分离审计
+
+- AckIngressReceipt.matches() 按 messageId、peerId、ACK type、fragmentIndex、Socket、Path、Generation、Resource Lease ID、endpoint 和 RouteBinding 精确绑定；Receipt 仅授权消息级 ACK 持久化，不授权 peer route 或 UDP send。
+- 既有 authenticatedAcksQueuedBeforeSamePathRebindPersistWithoutOldSocketAuthority 使用真实 HMAC Fragment ACK 与 chat.ack、生产 packet handler、阻塞 ACK executor 和 SQLite Store。旧 Owner/Lease revoke 后，同路径替代 Listener 可接管；释放 worker 后两类 ACK 均持久化，旧 CountingDatagramSocket.sendCalls=0，替代 Context 正向控制通过。
+- 既有 destroyDrainsAcceptedAuthenticatedFragmentBeforeClosingStoreAndSuppressesFinalAck 证明 Destroy drain 的持久化完成与 final chat.ack suppression。
+- 以上测试在隔离 SHA 0fc925052d9453de9e2514ef855e3412878734e2 的 Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success 中执行；生产运行时代码未修改。
+- ACK Receipt 持久化与旧 Listener 发送权限分离子项 ISOLATED_VERIFIED；真实 OEM/物理 LAN 多网络矩阵仍开放，TS-NET-01 / Stage 0 未 Exit。
