@@ -119,3 +119,9 @@
 - 分组 12：Python 三目标 ACK 账本测试、三节点确定性仿真、Android-Python golden vectors/socketpair 均有代码/自动化证据；分别不等于真实三机、真实 Android-Python LAN 互通或进程崩溃恢复。
 - 本轮未修改 TODO checkbox；没有把模型测试、loopback 或 CI 计作真机证据。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
 - 后续需补充同一 runId 关联的双端/多端日志、commit/APK、设备/API、拓扑和每方向结果；缺少现场证据时明确记为 NOT VERIFIED，而不是推定通过。
+
+## DOC-017：P4-12 分组 2 P0-B/P0-C 当前源码边界（2026-12-08）
+
+- P0-B：Python IPv4 interface 枚举、peer-wide active/suspect endpoint 与 nonce challenge 已存在；但 lan_peers 以 receiver_scope+peer_id 为主键，未形成 Peer×Path Identity/Generation Lease。Android path-scoped RouteBinding 与 Python peer-wide endpoint 的粒度尚未统一。
+- P0-C：Rescue2/Server2 已有 v2 LAN chat discovery/ACK、HTTP pending command queue/TTL/feedback 等局部能力；旧管理命令 UDP 入口、HTTP command queue 与 LAN chat 的账本/身份边界不同。当前没有证据证明普通管理命令已实现同一 commandId 跨 UDP/HTTP/session 回退，也没有完整热点 NAT/跨网会话和 Android↔Rescue2 双向文件真机验收。
+- 本条是静态源码与自动化测试边界核验，不是运行时缺陷复现或生产修复验收。未修改 TODO checkbox、runtime、tests、protocol、schema、dependencies 或 workflow。
