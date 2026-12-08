@@ -2998,7 +2998,7 @@ ACK worker 的规则：
 本批只处理 Python `chat.py`、`rescue2.py`、`server2.py` 的服务级 Listener 复现，不扩展 Android 或 TS-NET-02。
 
 - 生产 Baseline：`shua00/rebackmyphone3` / `feature/lan-p2p-v2-only`，精确 HEAD `1570d632f6be86a7895ad95b401b49706b90c13e`。
-- 隔离 Candidate：`shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`，Harness 代码 SHA `8af86db56ac27da34b5361d8477bbb736c1de03b`。
+- 隔离 Candidate：`shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`，Harness 代码 SHA `b21cee2498733308d36564870351de7531dcc37e`。
 - Baseline fixture：测试仓库 `tests/fixtures/ts_net_01_python_baseline.json`，固定三个服务入口及其本地 Python 传递依赖 `lan_p2p_core.py`、`lan_p2p_network_paths.py`，每个文件均保留并验证 Git Blob SHA。
 - 必须同时固定 `lan_p2p_core.py`：生产 Blob `4a88d97316b09e64662001592de1b902d457549c` 与 Candidate Blob `1428a74472e6c152539a2e1c3f3d0e6cf322f373` 不同。只固定三个服务脚本会让 Baseline 从 Candidate 导入不同 Dispatcher/生命周期实现。
 - 同一 `PythonRealServiceP0IngressLeaseAuditTests` 分别对 Baseline 和 Candidate 运行；真实子进程、UDP Socket、SQLite 临时库、loopback receiver。Baseline 解包前校验源码 Blob SHA。没有 mock bind 成功，没有从可变 branch 运行 Baseline。
@@ -3020,8 +3020,8 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 
 ### 三、CI 与证据边界
 
-- 隔离代码 SHA：`8af86db56ac27da34b5361d8477bbb736c1de03b`。
-- Run [47982257479](https://github.com/shua00/rebackmyphone3test/actions/runs/47982257479)：8 Jobs 中 7 success，Android Build 按路径过滤 skipped；Python 652 tests / 1 skipped。Baseline wrapper、P0-2、P0-3、P0-5 均通过。
+- 隔离代码 SHA：`b21cee2498733308d36564870351de7531dcc37e`。
+- Run [47982675231](https://github.com/shua00/rebackmyphone3test/actions/runs/47982675231)：8 Jobs 中 7 success，Android Build 按路径过滤 skipped；Python 652 tests / 1 skipped。Baseline wrapper、P0-2、P0-3、P0-5 均通过。最终代码提交还修正了 P0-4 用例的 `TS_NET_SOURCE_ROOT` 选择；P0-4 现在也由同一套用例真正运行固定生产 Baseline，最终 Run 中 P0-4 与 Baseline wrapper 均通过。
 - 隔离审计报告：`docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` §14；生产治理事件：GOV-2026-12-08-005。
 - 证据是固定生产源码快照在隔离 CI 的真实 loopback/SQLite 服务级验证，不是物理 LAN、多网卡、Armbian systemd、Android OEM 或真机现场验收。
 - 本批只改隔离测试仓库 fixture/测试代码及生产治理文档；生产运行时代码、生产测试、协议、SQLite schema、依赖和 CI workflow 未修改。
