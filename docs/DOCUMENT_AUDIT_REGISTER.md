@@ -244,3 +244,13 @@
 - DOC-009 记录的“根目录与 docs/ 下 RDS1 同 Blob”是当时的历史事实，现由本条更新；不得继续把两个不同用途/相对路径的副本描述为同 Blob。
 - P4-19 本轮相对路径扫描未验证 Markdown 锚点片段、所有外部网站 URL 或非 Markdown 引用语法；这些仍需单独审计。README 与统一目录的路径目标已在 DOC-025/DOC-026 记录。
 - 本轮只修改生产/测试根目录 RDS1 文档副本和生产治理登记；没有修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## DOC-028：P4-19 全文档相对路径与本地锚点扫描进度（2026-12-08）
+
+- 已对生产 61 份 Markdown、测试 54 份 Markdown，以及两边各 3 份文档型 TXT 执行相对 Markdown 链接路径扫描；两边 requirements 文件是依赖清单，不属于文档扫描范围。
+- 初扫唯一缺失路径为生产/测试根目录 RESCUE2_RDS1_REFERENCE_MODEL.md 中的 3 个 docs/ 目标；DOC-027 所述修复已应用到两个根目录副本，复查两边根目录副本各 37 个链接均为 0 缺失。其余专题文档路径扫描未发现缺失目标。
+- 本地锚点扫描发现生产 docs/README.md 有一处指向 PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md 第 41 节的锚点缺少标题日期后缀；已修正为包含 2026-12-02 的 GitHub heading slug。其余本地 Markdown 锚点引用扫描未发现其他引用。
+- P4-18 后文档路径统计：共同文档路径 56，其中同 Blob 41、不同 Blob 15；仅生产 10、仅测试 3。全仓库共同文件路径 302，其中同 Blob 266、不同 Blob 36。
+- 本轮链接扫描仅覆盖 Markdown 相对路径和本地锚点；尚未逐条验证所有外部网站 URL、所有 GitHub Action/PR/commit 外链是否仍可访问，也未审查文档中非 Markdown 格式的手工路径/命令。P4-19 最终验收仍 OPEN。
+- 本轮只修改生产/测试文档链接和生产审计登记；未修改 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。
