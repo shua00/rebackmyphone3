@@ -360,3 +360,11 @@
 - 当前代码可证明单 Listener 快路径和多 Listener bounded fallback selector；TrackingService fallback 由主发送异常 catch 触发。尚未找到 ACK timeout 直接调用该 fallback 的证据，不能把该 TODO 项整体视为完成。
 - Run 47125149014 head 660d8ee554072b61138f6bc9e2bbd3a9a85a2488，8/8 Jobs success，Android build success；此 SHA 到当前生产 HEAD 的 compare 仅 docs 变化。
 - 真实普通路由器多设备 Android/Python 快路径、跨平台统一状态语义、Rescue2/Server2 P0-C 仍未验收。
+
+
+### P4-11 补充：#1035 普通 LAN 回归基线
+
+- #1035 的 Push Run 45754370135 为成功的 CI/build 证据，不是现场双手机测试。历史双 Android 对讲成功只作为旧版行为基线。
+- 当前 V2 与 #1035 的 endpoint fallback 差异已在 TODO 审计映射中记录；受限单 Listener fallback 要求有效认证租约、Service/Listener/Path Generation、唯一 Listener 和当前 subnet 全部匹配。
+- 当前相关代码/测试由 Run 47125149014（8/8 success，Android build success）覆盖；此后至当前生产 HEAD 仅 docs 变化。
+- 真实双 Android 普通 LAN 双向发现、消息/ACK 闭环仍未重新验收；分组 1 继续 0/6。
