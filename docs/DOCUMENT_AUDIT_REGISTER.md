@@ -275,3 +275,12 @@
 - LAN_P2P_V2_IMPLEMENTATION_PROGRESS、TrackingService 审计/进度、TS-DB-07 测试副本均已声明测试仓库的隔离证据职责与生产权威边界，保留其独立状态，不镜像覆盖。
 - P4-19 仍待完成外部 GitHub/非 GitHub URL 全量可访问性、文档内手工路径/命令、日期与状态一致性、最终接续入口验收；当前不能宣布全部文档治理完成。
 - 本轮只修改两份测试 Markdown 的免责声明；无 runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox 变更。docs-only commits 未触发匹配 Push Run，不表述为 CI 通过。
+
+
+## DOC-031：P4-19 双仓库最终差异与无代码越界复核（2026-12-08）
+
+- 生产 P4-17 审计基准 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86 → 当前提交前 HEAD 4771d53f025885e368b7b76d618bf2c51f6d28e3：compare ahead 38 / behind 0，8 个变化文件，全部为 Markdown/TXT。
+- 测试 P4-17 审计基准 b249b99b2ebd41f4360117477e6614497500f333 → 当前提交前 HEAD 0e652d5f43604fde1fdc48867a7bcc0c0d1b073c：compare ahead 12 / behind 0，12 个变化文件，全部为 Markdown/TXT。
+- 当前分支数量复核：生产 7、测试 20；两个权威工作分支精确 HEAD 的 Push workflow 查询均无匹配 Run。文档提交未触发 CI，不是 CI 通过。
+- Compare 文件清单确认本批没有任何 Java/Kotlin/Python 源码、测试代码、协议、schema、依赖或 workflow 文件变化；没有改动 TODO checkbox。
+- P4-19 的相对路径扫描与本地锚点修正已完成；外部 GitHub/非 GitHub URL 尚未全量逐条检查，正文手工路径/命令与日期/状态一致性和最终接续入口验收仍待完成。不得宣布文档治理整体完成。
