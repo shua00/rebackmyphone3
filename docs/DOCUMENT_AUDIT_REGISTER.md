@@ -543,3 +543,13 @@
 - Android 官方 API 页面 `TetheringManager.TetheringEventCallback`、`TetheringInterface`、`WifiManager#reportCreateInterfaceImpact` 均可打开，且 WifiManager 页面中可定位到该方法说明。Android Googlesource 固定 commit 的 `ConnectivityManager.java` 本轮也成功打开并读取到源码正文；因此 DOC-059 中该链接的 `TOOL_UNAVAILABLE / NOT VERIFIED` 是旧工具快照，本轮状态更新为 `VERIFIED_ACCESSIBLE`。可访问性不替代 API level、权限和设备 OEM 支持验证。
 - P4-19 仍未完成：跨 66 份文档的全局 URL 去重与明细表、剩余 Actions Run 的完整状态/Job 核验、全部专题命令/手工路径/副作用/日期状态终审、最终接续入口验收仍未关闭。P4-19 保持 OPEN，Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 本轮仅追加生产 Markdown 审计记录；未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。docs-only 提交无匹配 CI 时不标记为 CI 通过。
+
+
+## DOC-062：P4-19 全量文档重读与 URL 分组提取复核（2026-12-08）
+
+- 本轮重新从生产权威分支 HEAD `46d16c62756d5b071a3b513536922ee3a3ff1f09` 读取 Git Tree，结果 `truncated=false`，Markdown/TXT 共 66 份；随后 66/66 份均成功读取正文。
+- 按 17/17/17/15 份分四组提取 URL。各组提取到的 URL 出现次数为 149/164/117/117，组内唯一数为 97/110/96/71。四组总出现次数 547，组内唯一数合计 374；**374 不是全仓库全局唯一数**，因为尚未跨组归并。此前 DOC-059/061 的旧分组结果不能与本轮结果混算。
+- 本轮提取边界排除了空白、Markdown/HTML常见分隔符和中文句读符号，并去掉末尾句读符号；仍发现需要单独处理的边界类型：URL 内部括号/签名（如 Android API 方法锚点）、模板占位符和 Markdown 包裹语法。故本轮结果是全量重读后的分组候选集合，不作为最终全局 URL 数或逐链接核验完成声明。
+- 已识别分类方向包括 Actions Run、PR、GitHub 文件/仓库、Android Developers、Android Googlesource、内网/localhost/示例占位 URL及普通外部 URL。大量 Actions Run 仍须跨组归并后逐项对照历史核验台账，不能把文档中存在链接视为该 Run 已验证。
+- P4-19 仍 OPEN。剩余硬缺口：修正括号/占位符边界并形成跨组全局唯一 URL 清单；将每个 Actions Run 与既有历史核验记录做差集，逐个核验未覆盖项；完成命令/手工路径/权限副作用/日期状态终审；完成最终接续入口验收。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 本轮只读读取生产文档，未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。此前两权威分支实时 HEAD：生产 `46d16c62756d5b071a3b513536922ee3a3ff1f09`；测试 `d7462d73185231b90ac50ae5017c3a6f98df5501`。
