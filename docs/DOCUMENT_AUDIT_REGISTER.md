@@ -639,3 +639,13 @@
 - 80 行 ADB 候选包含只读诊断、启动/停止组件、修改运行时配置、上传/清理日志、短信触发、清空应用数据、切换 Wi-Fi/移动数据、修改 DND/Launcher alias、模拟系统广播和历史远程 curl 示例。此前 DOC-040/041/045/052 已分别核对主要高副作用 action、ADB shell 权限边界和 18 个 action 源码映射；本次特征清点不等于剩余所有参数、权限/OEM 可执行性及恢复步骤逐条审查完成。
 - `CHANGELOG.txt` 命中主要是历史 CI/代码叙述，不应把关键词命中数当作可执行命令数；本次未执行任何 ADB、curl、系统设置、短信、上传、清理或设备操作。`dingwei.bai001.de5.net/api/report` 继续为 `LEGACY_ENDPOINT / NOT_VERIFIED`。
 - P4-19 仍 OPEN；剩余正文命令语义/权限副作用、全量正文路径锚点当前 HEAD 复核、日期/状态一致性及最终接续入口验收。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。本次只做静态文档清点，不修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox 或分支策略。
+
+
+## DOC-073：当前生产 HEAD 全量 Markdown 相对路径复核（2026-12-08）
+
+- 审计基准：生产 `feature/lan-p2p-v2-only` HEAD `1c6c13648eebc282d84de460e17108b4e60114b1`；Git Tree `truncated=false`，共 65 份 Markdown/TXT，65/65 文件读取成功。
+- 按 Markdown inline link / image link 语法分 8 批检查 65 份文档中的相对路径目标；共发现 259 个本地相对路径引用，全部解析到当前 Git Tree 中现存文件，缺失路径 0。该计数不含纯文本手工路径、reference-style Markdown links、HTML href、shell 命令参数路径，也不等同于锚点有效性。
+- 本轮未完成跨文档/同文档 fragment anchor 的完整 slug 规则校验；标题重复编号、中文标题、HTML id、代码块中的伪链接和 GitHub heading slug 仍需专门校验。不能将本轮“路径目标存在”扩大为“所有链接和锚点全部有效”。
+- 比较 `92f5a6d...` 至当前 HEAD 的 GitHub compare 结果为 ahead 4、仅 3 个文件发生变化：`DOCUMENT_AUDIT_REGISTER.md`、`GOVERNANCE_EVENTS/2026-12.md`、`GOVERNANCE_MASTER.md`。因此 DOC-069/070 的 244 个 URL / 211 个 Run 统计基准需要对这 3 个变更文件的新增引用重新提取；本轮没有重新计算全仓库 URL 总数，旧统计暂不作为当前 HEAD 完整全集。
+- P4-19 继续 OPEN。剩余：当前 HEAD URL 全量重提取与跨文档去重/Run 差集；完整锚点与 reference-style/HTML/manual path 复核；命令参数、权限、副作用终审；日期/状态一致性；部署 endpoint `dingwei.bai001.de5.net/api/report` 仍 NOT VERIFIED；最终入口验收。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 本轮仅静态读取生产文档，未执行命令、ADB、设备或 endpoint 操作；未修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox，也未操作 PR/分支。
