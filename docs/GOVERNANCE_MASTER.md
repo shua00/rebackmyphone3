@@ -343,3 +343,12 @@
 - A-E 分类只是标题/文本初判，不是逐项源码审计结论。全部分组仍缺少逐项生产源码 Blob、隔离 Candidate SHA/CI、真机/端到端证据绑定；不得据此更改 checkbox 或授权 backlog 实施。
 - P4-10 仅修改 Markdown；生产运行时代码、测试代码、协议、数据库结构、依赖和 workflow 未修改。
 - Stage 0 状态保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。Stage 0 Exit 后必须先完成 Framework Design Freeze。
+
+
+## P4-11：P0 TODO 分组与 Python Listener 服务级证据（2026-12-08）
+
+- 对 `LAN_P2P_TODO_AUDIT_MAP.md` 的 P0 主分组做条目语义人工复核，纠正分组 1、7、12 的标题关键词误分类；当前 A/B/C/D/E 主分组数为 12/44/3/3/3。
+- Python Listener P0 Harness 的隔离 Candidate 为 `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run `47982911095` 的 head_sha 与 Candidate 精确一致（7 Jobs success、Android Build skipped；Python 652 tests / 1 skipped）。
+- 固定生产 Baseline `1570d632f6be86a7895ad95b401b49706b90c13e` 中五个 Python 文件的 fixture/Baseline/当前生产 Blob 全部一致；因此 P0-1/1b/1c/2/3/4/5 复现对当前生产 Python 源码具有直接关联，但没有证明修复已实施。
+- P0 Harness 只覆盖真实子进程、UDP loopback、SQLite 等服务级场景；不覆盖 #1035 双 Android 物理 LAN、STA/AP 热点、Android OEM 或 Armbian systemd。
+- 本轮只更新 Markdown。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产运行时代码、测试代码、协议、schema、依赖和 workflow 保持未修改。
