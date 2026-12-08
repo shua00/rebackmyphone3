@@ -38,7 +38,7 @@
 - **固定生产 Baseline：** `1570d632f6be86a7895ad95b401b49706b90c13e`，只用于本 Harness 的精确源码对照，不是当前生产权威 HEAD。快照固定 chat.py、rescue2.py、server2.py 及其传递依赖 `lan_p2p_core.py`、`lan_p2p_network_paths.py` 的 Git Blob SHA。
 - **本批动态证据：** 同一组真实子进程、UDP Socket、SQLite 临时库和 loopback receiver 场景分别运行固定 Baseline 与 Candidate，覆盖 P0-1/1b/1c、P0-2、P0-3、P0-4、P0-5。P0-4 只证明旧任务尝试使用旧 Socket 发送 ACK，不证明 ACK 成功送达；P0-5 只证明 Worker 启动调用完成前 Socket 已发布且可发送，不外推为启动异常后整个 backoff 都保持发布。
 - **证据边界：** 这是隔离 CI 中固定生产源码快照的服务级 loopback/SQLite 证据；不等于当前生产 HEAD 全量回归、物理 LAN、多网卡、Android OEM、Armbian systemd 或真机验收。生产运行时代码未同步。
-- **当前工作顺序（2026-12-08 文档治理快照）：** P0–P3 双仓库权威边界、隔离证据登记和分支关系盘点已完成；P4 专题文档状态/引用审计正在分批进行，已登记 DOC-001 至 DOC-011，并按证据修正历史快照与镜像差异。下一步继续核对 TS-NET-01 专项计划、Python 进程退出报告、测试证据登记册和相关分支/Run 的引用，再逐条核实六条 Stage 0 审计线的证据和缺口。当前生产/测试分支 HEAD 以 GitHub 实时查询为准；本节仅记录 2026-12-08 盘点起点。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；退出后必须先做 Framework Design Freeze。
+- **当前工作顺序（2026-12-08 文档治理快照）：** P0–P3 双仓库权威边界、隔离证据登记和分支关系盘点已完成；P4 专题文档状态/引用审计正在分批进行，已登记 DOC-001 至 DOC-012，并按证据修正历史快照与镜像差异；DOC-005 的 574 项 checkbox 仍待逐条核验。TS-NET-01 Python P0 Harness 的 §0.1/§0.40.34、Python 报告 §1/§14、测试证据登记册和 GOV-2026-12-08-005 已完成初步交叉核对；下一步继续审阅本计划剩余章节、Python 报告剩余风险，再逐条核实六条 Stage 0 审计线的证据和缺口。当前生产/测试分支 HEAD 以 GitHub 实时查询为准；本节仅记录 2026-12-08 盘点起点。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；退出后必须先做 Framework Design Freeze。
 
 ### 历史快照（2026-12-04；以下内容保留当时审计事实，不代表当前分支 HEAD）
 
