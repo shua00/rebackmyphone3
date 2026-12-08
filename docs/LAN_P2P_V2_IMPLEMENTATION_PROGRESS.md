@@ -2396,3 +2396,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - **当前证据边界：** Store 测试直接构造 SQLite discovery_pending/target/deadline 状态，不是 compatibility cache 到 UDP handler 的完整单次端到端竞态；真机 STA/AP/VPN/OEM、Termux、Armbian systemd StopTimeout、HTTP慢上传/SQLite长锁/三服务高压停止仍未验证。
 - Stage 0 仍为 `IN_PROGRESS / DRAFT / NOT EXIT`。六条审计线 TS-LC-01、TS-DB-01、TS-RES-01、TS-NET-01、TS-DATA-02、TS-NET-02 均不得因本轮通过而自动关闭；不虚报总百分比或剩余批次数。
 - 下一步继续 TS-NET-01 ACK Receipt / Fragment ingress 未关闭边界，并逐线对照总控 Exit 条件。Stage 0 正式 Exit 后，先进行 Framework Design Freeze；冻结完成后才进入 Implementation。
+
+
+## 2026-12-08：Fragment continuation revoke-vs-final-send 动态证据
+
+- 隔离分支最终 SHA 0fc925052d9453de9e2514ef855e3412878734e2；CI Run [47955769174](https://github.com/shua00/rebackmyphone3test/actions/runs/47955769174) 8/8 Jobs success，Android unit tests、Debug/Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器及 Rescue2 参考模型通过。
+- 新测试在真实 TrackingService secondary Listener/Socket/Lease/Owner/DispatchContext/LanChatStore 上，触发生产 Fragment ACK processor；通过 Path Write gate 将 continuation 精确阻塞在最终 sender gate，撤销 Owner/Lease 后释放 gate，receiver 实收 0 个 UDP Fragment 数据报。
+- 测试直接进入生产 authenticated ACK processor，外层 HMAC decode 仍由既有 ingress 测试覆盖；不夸大为单一测试完整覆盖 packet decode 到发送的全链路。
+- 同路径 Socket 替换和跨 Generation 替换测试 SHA 61caa3cbee3a18ad3cdfced67e8f5ee9440a9e85、Run [47948420955](https://github.com/shua00/rebackmyphone3test/actions/runs/47948420955) 8/8 Jobs success：旧 Context 零发送，新 Lease/Generation 正常发送。
+- 当前状态：上述三个隔离动态子项已验证；生产运行时代码未修改，物理 LAN/OEM/STA/AP/VPN 矩阵仍待验证。Stage 0 仍 IN_PROGRESS / DRAFT / NOT EXIT；六条审计线必须分别满足 Exit 条件。Stage 0 Exit 后先 Framework Design Freeze，再进入 Implementation。
