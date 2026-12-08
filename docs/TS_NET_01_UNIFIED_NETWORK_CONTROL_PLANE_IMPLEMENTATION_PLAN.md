@@ -31,9 +31,9 @@
 
 ### 当前分支与证据身份
 
-- **生产权威分支：** `shua00/rebackmyphone3` / `feature/lan-p2p-v2-only`，当前盘点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d`。恢复时必须重新查询实时 HEAD。
+- **生产权威分支：** `shua00/rebackmyphone3` / `feature/lan-p2p-v2-only`，本轮文档整理前盘点起点 HEAD `0c4de89afa20662c7231c425ff1851a43cd9b94d`；后续仅有文档治理提交，恢复时必须重新查询实时 HEAD。
 - **生产仓库 P0 候选分支：** `fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前盘点 HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`。它属于生产仓库，不是测试仓库隔离分支；当前 Push Run `47493794802` 为 failure，失败日志涉及测试时间替身缺少 `strftime`。该分支未通过本轮验收，不得据此同步或宣称修复完成。
-- **测试仓库隔离分支：** `shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`，当前盘点 HEAD `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`。
+- **测试仓库隔离分支：** `shua00/rebackmyphone3test` / `test/ts-net-01-p0-ingress-lease-20261205`，本轮文档整理前盘点起点 HEAD `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`；后续仅有文档治理提交。
 - **Python P0 Harness 代码提交：** `07aadce80e2657de1951daeb0d9ff54adaff57b6`；Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095)，7 Jobs success，Android Build skipped（路径过滤）。分支当前 HEAD `c3c9f54` 是后续文档更新，不应把该 SHA 误写成 Harness 代码 CI 的 head。
 - **固定生产 Baseline：** `1570d632f6be86a7895ad95b401b49706b90c13e`，只用于本 Harness 的精确源码对照，不是当前生产权威 HEAD。快照固定 chat.py、rescue2.py、server2.py 及其传递依赖 `lan_p2p_core.py`、`lan_p2p_network_paths.py` 的 Git Blob SHA。
 - **本批动态证据：** 同一组真实子进程、UDP Socket、SQLite 临时库和 loopback receiver 场景分别运行固定 Baseline 与 Candidate，覆盖 P0-1/1b/1c、P0-2、P0-3、P0-4、P0-5。P0-4 只证明旧任务尝试使用旧 Socket 发送 ACK，不证明 ACK 成功送达；P0-5 只证明 Worker 启动调用完成前 Socket 已发布且可发送，不外推为启动异常后整个 backoff 都保持发布。
