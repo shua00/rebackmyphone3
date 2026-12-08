@@ -15,8 +15,8 @@
 | 文档路径总数（含依赖 TXT） | 65 | 59 |
 | docs/ 下 Markdown/TXT 路径（目录生成前基准） | 59 | 53 |
 
-- 同名文档路径 56：同 Blob 36，不同 Blob 20；目录生成前仅生产 9、测试独有 3。新增本目录后，当前仅生产多 1 份目录文件（总计 10），测试独有仍为 3。
-- 全仓库同路径比较：302 个共同文件路径，其中同 Blob 261、不同 Blob 41。代码/测试/构建配置差异不属于文档同步范围。
+- 同名文档路径 56：当前同 Blob 41、不同 Blob 15；仅生产 10、仅测试 3。P4-17 基准时 20 份差异文档中，P4-18 已通过有限免责声明/章节修正使其中 5 份内容 Blob 对齐。
+- 全仓库同路径比较：302 个共同文件路径，其中同 Blob 266、不同 Blob 36。代码/测试/构建配置差异不属于文档同步范围。
 - 上述统计是目录生成前的文件树基准；本目录本身新增到生产仓库后，生产当前比基准多 1 份 Markdown（当前 61 Markdown + 5 TXT，docs/ 路径 60 项），测试仍为 54 Markdown + 5 TXT（docs/ 路径 53 项）。本目录不把自身列为目录条目。
 - 生产与测试分别维护 README；生产 README 是生产仓库目录入口，测试 README 是隔离仓库目录入口。P4-17 时两边分别有 68/62 个相对链接；P4-18 接入目录后当前分别为 70/62 个相对链接，目标均存在。包含外部跨仓库链接时，当前 README 链接总数分别为 73/65。
 
@@ -102,7 +102,7 @@
 | [ADB_Debug_Cheatsheet.txt](../ADB_Debug_Cheatsheet.txt) | 历史 ADB 调试命令速查表；执行前核对当前 Manifest/源码，注意清空数据和系统设置命令会改变设备状态。 |
 | [CHANGELOG.txt](../CHANGELOG.txt) | 历史版本变更日志，当前收录至 v8.66（2026-11-25）；不代表当前分支或 APK 版本。 |
 | [Guide.txt](../Guide.txt) | 历史源码/部署快照；执行前核对实时源码与部署文档，密钥字段只能保留占位符，不得写入真实密钥。 |
-| [RESCUE2_RDS1_REFERENCE_MODEL.md](../RESCUE2_RDS1_REFERENCE_MODEL.md) | 仓库根目录历史重复入口，与 docs/RESCUE2_RDS1_REFERENCE_MODEL.md 同 Blob；规范阅读入口优先使用 docs/ 下文件。 |
+| [RESCUE2_RDS1_REFERENCE_MODEL.md](../RESCUE2_RDS1_REFERENCE_MODEL.md) | 仓库根目录兼容入口；为根目录解析已将 3 个相对链接改为 docs/ 前缀，因此不再与 docs/ 规范版本同 Blob。生产/测试根目录副本彼此同 Blob；规范阅读入口仍优先使用 docs/ 下文件。 |
 
 ## 5. 非文档依赖清单
 
