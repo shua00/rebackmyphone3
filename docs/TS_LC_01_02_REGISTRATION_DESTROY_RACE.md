@@ -1,8 +1,10 @@
 # TS-LC-01 / TS-LC-02：生产等价基线上的注册/销毁竞态隔离验证
 
+> 候选身份：本文对应旧 `registrationLock` 候选与 Draft PR #4，不是当前 `ServiceRegistrationGate` 候选。两套实现的代码 SHA、测试结果和风险不得合并；当前候选状态以生产 `GOVERNANCE_MASTER.md` 与测试 `TEST_EVIDENCE_REGISTER.md` 中的 ServiceRegistrationGate 条目为准。
+
 ## 1. 状态与基线
 
-- 状态：生产等价基线上的隔离候选已实现，完整 CI 通过；等待独立审查。
+- 状态：历史 `registrationLock` 候选在生产等价基线上隔离实现，Run 46881280116 完整 CI 通过；PR #4 仍为 Draft/Open，等待独立审查。该结果不代表当前 ServiceRegistrationGate 候选已审查或生产同步。
 - 测试仓库：`shua00/rebackmyphone3test`
 - 隔离分支：`test/ts-lc-01-02-registration-destroy-race-prod-baseline`
 - 基线分支：`test/ts-db-07-python-outbox-bounds`
