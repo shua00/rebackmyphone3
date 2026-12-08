@@ -517,3 +517,14 @@
 - 非 Run 外链分类：Android Developers 的 TetheringManager.TetheringEventCallback、TetheringInterface、WifiManager#reportCreateInterfaceImpact 三个 API 页面均可打开；IPMSG prot-eng.txt、protocol.txt 两个 master 文件可读取；六个上游参考仓库根入口可达性见 DOC-049。测试仓库 PR #1/#2/#4 当前 Open，PR #3/#5 Closed 且未合并；生产 PR #2 Closed/Merged；PR #1 当前 Open 且 head 与生产权威分支一致。测试仓库三份跨仓库文档链接目标均可读取。
 - Android Googlesource ConnectivityManager.java 固定 commit 链接本轮无法由当前读取工具打开，标记为 TOOL_UNAVAILABLE / NOT VERIFIED，不把它当作有效或失效。内网 IP、localhost、示例域名/占位 URL 属于环境或示例引用，不可用公网可达性验证替代设备/配置验证。
 - 本轮完成的是分组提取和一批 Run/非 Run 目标可达性核验；组间 URL 全局去重、剩余 Actions Run 状态读取、专题文档命令/日期状态终审仍未完成。P4-19 保持 OPEN，Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox；仅追加生产治理审计文档。
+
+
+## DOC-060：P4-19 追加历史 Actions Run 失败记录复核（2026-12-08）
+
+- 在继续读取生产权威分支 66 份 Markdown/TXT 文档引用的历史 Actions Run 时，发现 DOC-059 尚未登记的测试仓库历史失败记录。逐条读取 Run API，并对失败项读取 Jobs API，确认以下 Run 均为 completed/failure：
+  - `47710130785`：`validate-python` job 的 `Validate Python communication services` step 失败；三节点模拟器、Rescue2、Windows Socket 等相关 job 成功，Android build job skipped。
+  - `47714111337`、`47724976328`、`47725216793`、`47725615517`、`47730198556`、`47730547556`、`47730955391`：均为 `build` job 的 `Build APK` step 失败；对应 Python、三节点模拟器、Rescue2、Windows Socket 验证 job 成功。
+- 以上 8 个 Run 均来自测试仓库 `shua00/rebackmyphone3test` 的历史分支 `test/ts-net-01-p0-ingress-lease-20261205`。失败项均保留为历史失败事实；不能据此推断当前 HEAD 仍有相同问题，也不能以同分支后续成功 Run 覆盖。
+- 本轮同时抽取并读取了若干其他历史 Run，确认其中有生产仓库历史 push/PR Run、测试仓库 workflow_dispatch/push Run，以及其他专题分支 Run；不同分支、事件、SHA 的历史结果不得替代当前权威 HEAD 验收。本条不宣称已完成跨 66 份文档的 URL 全局去重，也不将分组唯一数相加为全局数。
+- P4-19 剩余工作仍包括：形成可复算的全仓库 URL 全局去重表；确保所有唯一 Actions Run / PR / blob / upstream / API 文档链接均按仓库与目标分类完成逐项核验；完成剩余命令/路径/日期状态终审及最终接续入口验收。P4-19 继续 OPEN，Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 本轮只追加生产审计 Markdown；未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox。docs-only 提交无匹配 CI 时不标记为 CI 通过。
