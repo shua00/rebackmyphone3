@@ -56,7 +56,7 @@
 - **TS-NET-01 隔离验证分支：** 测试仓库 `test/ts-net-01-p0-ingress-lease-20261205`，当前盘点 HEAD `c3c9f546c7cddf1d66b3e5f763190c9cd676f0b9`。其 Harness 代码提交为 `07aadce80e2657de1951daeb0d9ff54adaff57b6`，Run [47982911095](https://github.com/shua00/rebackmyphone3test/actions/runs/47982911095) 的 7 个 Jobs success、Android Build 按路径过滤 skipped；后续分支 HEAD 是审计文档更新，不得把 skipped 写成 build passed。
 - **TS-NET-01 Python Harness 结论：** 固定生产源码快照与 Candidate 使用同一服务级场景，覆盖 chat.py、rescue2.py、server2.py 的 Listener/Ingress/Lease 相关 P0-1～P0-5。它是 loopback/SQLite/真实子进程证据，不是当前生产 HEAD 的完整回归，也不是物理 LAN、Android OEM 或 Armbian systemd 验收。
 - **阶段状态：** Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；六条审计线尚未全部满足退出标准。硬门槛保持 `Stage 0 Exit → Framework Design Freeze → Implementation`。
-- **当前工作范围（2026-12-08 P4-15）：** P4-10 至 P4-14 的文档结构修复、TODO 分组映射、P0 证据绑定、双仓库候选比较和 Python shutdown 静态风险审查已完成；P4-15 已在测试仓库隔离分支完成服务级故障注入、两项代码修正及最终 Python 全矩阵 CI。DOC-014 逐项源码/CI/真机证据绑定仍开放；DOC-015（TS-NET-01 专项计划历史“当前下一步”文本）仍需逐节审计；DOC-020 已登记 P4-15 的修复与剩余风险。生产/测试 docs 全量逐份审计、同名差异决策、索引交叉引用和最终验收尚未完成；后续按 P4-16 至 P4-19 推进，不以本批代替全量文档收尾。P4-15 隔离候选尚未同步生产；Listener rebind/排队任务 Socket generation 所有权交接和 Armbian systemd StopTimeout 仍未验证。全程不修改生产运行时代码、测试代码、协议、数据库结构或依赖，不合并或删除分支。TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- **当前工作范围（2026-12-08 P4-16）：** P4-10 至 P4-15 已完成核心治理文档结构修复、TODO 分组证据映射、双仓库候选比较、Python shutdown 服务级故障注入及隔离修正。P4-16 已重新读取生产/测试实时文件树并建立 `DOCUMENT_INVENTORY_2026-12-08.md`：生产 58 份 Markdown（docs/57 + 根目录1），测试 54 份（docs/53 + 根目录1）；51 个同名路径中 42 个 Blob 相同、9 个不同；另有生产独有7份、测试独有3份 Markdown。清单只记录文件身份/大小，不是内容审计结论。DOC-014 逐项源码/CI/真机证据绑定仍开放；DOC-015 仍需逐节审计；DOC-021 登记 P4-16 清单完成。P4-17 将逐份核验用途、权威性、状态、历史 SHA、冲突和引用；P4-18 建立统一目录；P4-19 做最终验收。全程不修改生产运行时代码、测试代码、协议、数据库结构或依赖，不合并或删除分支。TS-NET-01 整体仍 OPEN，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - **仓库分支目录：** [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) 记录双仓库 27 个分支的 HEAD 快照、关系、PR、CI 和归档分类；只作盘点，不执行清理。
 - **隔离测试证据目录：** [测试仓库 TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 记录各专题实际被测 SHA 与 Run，不覆盖生产状态或授权。
 - **专题文档审计登记册：** [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) 记录双仓库文档冲突、旧基线、索引引用与分批修正状态；首轮为抽样/核心文档审计，不代表全部文档已逐段复核。
@@ -414,3 +414,13 @@
 - 当前仍未验收：Listener rebind 时旧 Socket 与已排队 Dispatcher 任务的代际/所有权交接；Armbian systemd 实际 SIGTERM/StopTimeout 与部署日志；长时间不结束的 chat/Rescue2 HTTP handler 是否有可接受的硬上界。Rescue2 block_on_close 会等待活动请求结束，但本批没有证明任意客户端永不结束时仍满足固定总停止预算。SQLite lock 测试证明 report 能诚实标记 timed_out，不代表被阻塞 Worker 可被强制终止。
 - 生产 chat.py/rescue2.py/server2.py Blob 仍分别为 `a52f3fec6ee8e3d13955513bd99b5cc168c4c87c`、`80817b4dfb5b5e39d197c0d627440f62950abaab`、`72b4709d5a78583af022e0e034a161dc44978d91`；测试候选 Blob 与之不同。候选仅为 `ISOLATED_VERIFIED`，未获生产同步授权。
 - 本批没有修改生产 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox；Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不构成 TS-NET-01 Exit 或 Framework Design Freeze。
+
+
+## P4-16：生产与测试仓库全量文档文件树盘点（2026-12-08）
+
+- 新增 [DOCUMENT_INVENTORY_2026-12-08.md](DOCUMENT_INVENTORY_2026-12-08.md)，保存两仓库实时文档路径、Blob SHA、字节数、同名差异和独有文件。
+- 快照 HEAD：生产 `b68b4ab9e2e1123b770cb770c9f83af07992206b`；测试 `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1`。
+- Markdown 计数：生产 58（`docs/` 57 + 根目录 1）；测试 54（`docs/` 53 + 根目录 1）。同名路径 51，其中同 Blob 42、Blob 不同 9；仅生产 7、仅测试 3。另有 3 份根目录 TXT 文档型文件两边同 Blob；requirements TXT 不计入文档数。
+- 生产根目录 `RESCUE2_RDS1_REFERENCE_MODEL.md` 与 `docs/RESCUE2_RDS1_REFERENCE_MODEL.md` 同 Blob，列为重复入口候选；未删除。
+- 文件树完整（Git tree `truncated=false`）。本批仅做文件身份盘点；不推断文档用途、不自动覆盖同名差异、不修改测试仓库或 TODO checkbox。
+- 下一批 P4-17 对 112 份 Markdown 及 3 份文档型 TXT 逐份核验用途、权威性、状态日期、适用仓库、引用和历史快照；P4-18 才据此整理统一目录。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
