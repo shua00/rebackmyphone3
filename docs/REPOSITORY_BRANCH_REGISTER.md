@@ -271,3 +271,11 @@
 - 生产 PR #1 Open / 未合并，head 与本次登记提交前生产权威 HEAD 一致，base=main。
 - 两个权威 HEAD 均无精确 Push Workflow Run、Check Runs=0；仅 Markdown 变更未触发 CI，不表述为通过。
 - 文档路径存在性扫描见 DOC-058；66 份文档路径均在生产仓库或明确指定的测试仓库/历史分支中找到。
+
+## 7.16 P4-19 最新权威 HEAD / PR / 分支数校准（2026-12-08）
+
+- Branch API 实时分支数：生产仓库 7 个、测试仓库 20 个，共 27 个。
+- 生产权威分支 feature/lan-p2p-v2-only HEAD：42ee618623390fb1c16ea1f1f341d8eedfd13980。生产 PR #1 Open / 非 Draft，head 与当前生产权威 HEAD 精确一致，base=main；PR #2 Closed / Merged。
+- 测试权威隔离分支 test/ts-net-01-p0-ingress-lease-20261205 HEAD：b760394db83ca419047be05466fb829c3083eb38。测试 PR #1/#2/#4 Open / Draft；#3/#5 Closed / 未合并。五个 PR head SHA 均不等于当前测试权威分支 HEAD；不能把这些 PR 当作当前隔离分支的状态或成果边界。
+- 本节只刷新两个权威分支、分支数量及指定 PR 状态；其他分支仍未在本轮重做逐分支 compare/Tree/PR 依赖审计。不得据此删除或归档任何分支。
+- 生产当前 HEAD 后续 docs-only 提交的 Push Run/Check Runs 需按新 SHA 再查；此前 docs-only 提交无匹配 CI，不表述为 CI 通过。详细文档终审状态见生产 DOCUMENT_AUDIT_REGISTER.md DOC-077。

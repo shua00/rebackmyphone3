@@ -528,3 +528,13 @@
 - 内网/loopback、example.com、模板占位符和 XML namespace 不按公网网页判断失效；部署 API `dingwei.bai001.de5.net/api/report` 未主动请求，需按部署环境核验。
 - 当前 PR：生产 #1 Open 且 head 对齐当前生产 HEAD，#2 Merged；测试 #1/#2/#4 Open，#3/#5 Closed 未合并。隔离 PR 关闭/未合并不构成生产验收。
 - P4-19 仍 OPEN；命令参数/权限副作用、仓库内路径与锚点、日期/状态一致性和最终接续入口尚待终审。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## 3.2 P4-19 最新终审状态校准（2026-12-08）
+
+- 当前生产权威 HEAD：42ee618623390fb1c16ea1f1f341d8eedfd13980；当前测试权威隔离 HEAD：b760394db83ca419047be05466fb829c3083eb38。生产/测试分支数分别 7/20。PR 状态及精确 head 见 DOCUMENT_AUDIT_REGISTER.md DOC-077 与 REPOSITORY_BRANCH_REGISTER.md §7.16。
+- 当前生产文档树为 65 份 Markdown/TXT（60 Markdown + 5 TXT）。行内相对路径链接 259 个目标均存在（DOC-073）；URL 统计沿用 DOC-069 的 244 个全局唯一候选/211 个 Actions Run URL，DOC-074 已确认后续 3 份治理文档 URL 集合未变化。
+- 全仓库 60 份 Markdown 的标题/fragment/reference-definition/HTML id 静态扫描见 DOC-076；未发现内部相对 fragment 引用或显式 HTML id。此项不等于完成所有 HTML href、reference-style 使用位置、手工路径与 GitHub 实际渲染 slug 验收。
+- ADB Cheat Sheet 79 行命令的风险类别见 DOC-075；仍未完成全部命令对当前源码/Manifest/权限及恢复步骤的逐项映射。部署 endpoint 仍 LEGACY_ENDPOINT / NOT_VERIFIED。
+- R-08 WINDOW 策略已定，但默认时长未定稿，创建时配置快照与绝对 deadline 尚未实现；不得将当前固定 10 秒实现表述为满足产品契约。
+- P4-19 继续 OPEN；Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT。Stage 0 Exit 后先做 Framework Design Freeze；隔离成果回灌和分支清理均后置。

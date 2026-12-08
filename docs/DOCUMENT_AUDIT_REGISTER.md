@@ -683,3 +683,15 @@
 - 外部核验依据：Android Developers WifiManager API reference；Google Gitiles 固定 commit `20b699db64798141e981031de3a23c666cccfe5a` 的 ConnectivityManager.java。
 - P4-19 仍 OPEN：reference-style 使用位置、HTML href、手工路径/命令参数路径、重复标题实际渲染 slug、剩余命令源码映射、日期/状态一致性、endpoint 部署核验与最终入口验收仍需闭环。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 本轮只读文档与公开官方参考页面；未执行设备/命令/endpoint 操作，未修改运行时代码、测试、协议、schema、依赖或 workflow。
+
+
+## DOC-077：P4-19 日期/状态一致性与实时分支快照校准（2026-12-08）
+
+- 审计基准：生产 feature/lan-p2p-v2-only HEAD 42ee618623390fb1c16ea1f1f341d8eedfd13980；测试权威隔离分支 test/ts-net-01-p0-ingress-lease-20261205 HEAD b760394db83ca419047be05466fb829c3083eb38。Branch API 分支数：生产 7、测试 20。
+- PR 实时状态：生产 #1 Open、head 与生产权威 HEAD 精确一致、base=main；生产 #2 Merged。测试 #1/#2/#4 Open，#3/#5 Closed 且未合并；这些 PR 的 head SHA 均不等于当前测试权威隔离 HEAD，不能以 PR 状态代替隔离分支状态。
+- 日期/状态交叉核对：LAN_P2P_TODO.md 与 LAN_P2P_ACCEPTANCE_MATRIX.md 对 R-08 WINDOW 单策略一致：策略已确定；默认窗口时长 2/5/10 秒候选仍未定稿；消息创建时配置快照与绝对 deadline 尚未实现；窗口关闭后已准入目标仍须继续 ACK/重试/恢复。当前生产实现固定 10 秒且首次实际发送时开窗，属于明确 OPEN 差距。治理总控与 Tracking Service 风险账本均保持 Stage 0 未 Exit；TS-NET-01 整体仍 OPEN，隔离子项已验证不等于整体验收。
+- 发现并纠正的陈旧状态表达：GOV-2026-12-08-031 将测试仓库分支数记为 19，实时 Branch API 当前为 20；本次在治理事件中补正。治理总控旧 P4-19 概览仍引用 DOC-064 收缩前 66 份文件、DOC-069 旧基准 HEAD 92f5a6d，属于历史审计快照，不应覆盖当前范围。当前生产树为 65 份 Markdown/TXT（60 Markdown + 5 TXT）；URL增量比较已证明后续变更的 3 份治理文档 URL 集合未变化，但当前锚点与命令审计记录见 DOC-074～DOC-076。
+- 分支登记文件 §7.1～§7.15 均是各自日期的历史快照；本轮新增 §7.16 作为当前权威 HEAD/PR/分支数校准。旧 HEAD 和旧分支数量不删除，以保留历史证据。
+- 命令审计边界：ADB Cheat Sheet 79 行实际命令已完成副作用分类；此前 18 个 TrackingService action 名称的源码映射仍是历史定点核验，当前尚未逐项重新核验所有 79 行命令、Manifest 导出权限、OEM/Android 版本可执行性与完整恢复步骤。不得将文档命令视为可直接执行。
+- P4-19 仍 OPEN：还需完成全仓库 reference-style link 使用/HTML href/手工路径的扩大扫描，完整命令源码及权限恢复映射、日期状态剩余专题复核、最终接续入口验收。Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT；不启动清理、合并或生产回灌。
+- 本轮仅静态读取生产/测试文档与 GitHub Branch/PR API；未执行 ADB、设备命令、curl、endpoint、服务 action 或数据清理；未修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox。
