@@ -408,3 +408,11 @@
 - 当前没有在真机/模拟器上执行这些命令；shell UID 对 non-exported Service 的实际启动权限、后台启动限制、Foreground Service 类型/权限要求均标记 `NOT DEVICE VERIFIED`。不能把静态源码核对说成命令已可运行。
 - Manifest 中 `.DialerReceiver` 是 exported=true，列出的 `android_secret_code` host 包含 8866/7788/5566/9900，ADB Cheat Sheet 的四个 SECRET_CODE 值与 Manifest 一致；但系统/ROM 对受保护广播的 shell 注入行为仍未现场验证。
 - 已在目录警示中补充 `TrackingService exported=false` 的限制；不修改 Manifest、不改变 Service 导出策略、不执行 ADB 命令。P4-19 保持 OPEN。
+
+
+## DOC-046：P4-19 测试 README 跨仓库入口复核（2026-12-08）
+
+- 重新读取测试仓库 `test/ts-net-01-p0-ingress-lease-20261205` 的 `docs/README.md`，发现 3 个跨仓库链接，均明确指向生产 `feature/lan-p2p-v2-only`：`REPOSITORY_BRANCH_REGISTER.md`、`DOCUMENT_CATALOG_P4-18.md`、`DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md`。
+- 三个目标文件均在生产权威分支存在；链接使用包含斜杠的完整 branch path，解析正确。测试 README 仍只作隔离文档导航，不覆盖生产权威状态。
+- 这是在 DOC-033 生产高引用文档 148 个 GitHub URL 核验之外，对测试 README 跨仓库入口的补充；不将其混入 DOC-033 的原统计范围。
+- 未修改测试仓库或任何运行时代码/测试/协议/schema/依赖/workflow/TODO checkbox。P4-19 仍 OPEN。
