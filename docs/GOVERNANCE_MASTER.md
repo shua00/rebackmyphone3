@@ -428,7 +428,7 @@
 
 ## P4-17：双仓库专题文档内容审计与全分支盘点（2026-12-08）
 
-- 最新权威分支 HEAD：生产 feature/lan-p2p-v2-only 当前基准 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86；测试隔离分支 test/ts-net-01-p0-ingress-lease-20261205 当前基准 b249b99b2ebd41f4360117477e6614497500f333。恢复时仍需重新查询实时 HEAD。
+- P4-17 文档/分支审计比较基准：生产 feature/lan-p2p-v2-only SHA 7f429fa3cd3fb8f6cc1a4823854528fe5657fc86；测试隔离分支 test/ts-net-01-p0-ingress-lease-20261205 SHA b249b99b2ebd41f4360117477e6614497500f333。随后生产分支仅追加本批治理 Markdown 记录；这些 SHA 是审计基准，不是本条记录提交后的当前 HEAD。恢复时必须重新查询实时 HEAD。
 - P4-17 已完成 20 份同名不同 Blob 文档/文本文件的职责与历史边界分类，并分类 9 份生产独有、3 份测试独有文档；不采用整文件镜像覆盖策略。
 - 两分支文档树：生产 60 Markdown + 5 TXT；测试 54 Markdown + 5 TXT；共同文档路径 56（同 Blob 36、不同 Blob 20），仅生产 9、仅测试 3。最新明细见 DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md。
 - 已核验双仓库全部分支：生产 7、测试 19；26 个 Git Tree 均未截断。现有分支登记册记录的测试分支数 20 已过时，实时分支关系/PR/Push CI 快照已更新到 REPOSITORY_BRANCH_REGISTER.md §7。
