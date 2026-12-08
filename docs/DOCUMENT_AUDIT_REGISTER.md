@@ -434,3 +434,10 @@
 - 失败记录均保留为历史失败事实；后续成功 Run 不覆盖早期失败。Run `47982911095` 和 `48027387023` 为成功，但仅分别证明对应 Harness/P4-15 shutdown 工作流通过，不证明 Listener rebind 代际交接或 Armbian systemd 实际 StopTimeout 已验收。
 - 本统计只覆盖上述三份测试独有文档的 30 个 URL；可能与 DOC-033 的 10 份高引用文档范围存在重复，不与 DOC-033 统计直接相加。其余专题文档 URL 尚未完成全量去重及逐条读取，P4-19 仍 OPEN。
 - 未修改测试仓库、runtime、tests、protocol、schema、dependencies、workflow 或 TODO checkbox；仅追加生产审计记录。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## DOC-049：P4-19 上游参考仓库入口可达性（2026-12-08）
+
+- 对专题文档引用的 6 个上游 GitHub 仓库入口执行 GitHub Repository API 读取：`shirouzu/ipmsg`、`zyqg/feiq-android`、`thtbee/nectarlink`、`getknit/knit`、`zyqg/LanChat`、`blurpy/kouchat`，6/6 均可读取，仓库名称与 URL 对应，无 404/权限错误。
+- 这是仓库根入口可达性核验，不等于仓库内容/协议正确性审计，也不代表文档引用的具体 branch/tag/commit/blob 内容已逐项复核。引用源码行/协议字段仍需在相关技术专题审计中验证。
+- 本轮未修改测试仓库或任何 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox；仅追加生产审计记录。P4-19 仍 OPEN。
