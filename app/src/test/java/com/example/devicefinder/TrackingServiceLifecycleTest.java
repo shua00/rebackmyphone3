@@ -1142,7 +1142,7 @@ public class TrackingServiceLifecycleTest {
         TrackingService service = controller.get();
         setField(service, "isListeningForRescue", true);
         invokePrivate(service, "triggerRescueListener");
-        assertFalse(booleanField(service, "rescueListenerRetryScheduled"));
+        assertFalse(((AtomicBoolean) field(service, "rescueListenerRetryScheduled")).get());
         controller.destroy();
     }
 
