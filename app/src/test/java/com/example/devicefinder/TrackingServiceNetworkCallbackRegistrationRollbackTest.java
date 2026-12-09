@@ -43,6 +43,7 @@ public class TrackingServiceNetworkCallbackRegistrationRollbackTest {
         static int requestRegistrationCount = 0;
         static boolean failUnregister = false;
         static int failUnregisterAttempts = 0;
+        static int unregisterCallCount = 0;
         static final Set<ConnectivityManager.NetworkCallback> callbacks = new HashSet<>();
 
         @Implementation(minSdk = 21)
@@ -70,6 +71,7 @@ public class TrackingServiceNetworkCallbackRegistrationRollbackTest {
 
         @Implementation(minSdk = 21)
         protected void unregisterNetworkCallback(ConnectivityManager.NetworkCallback callback) {
+            unregisterCallCount++;
             if (failUnregister || failUnregisterAttempts > 0) {
                 if (failUnregisterAttempts > 0) failUnregisterAttempts--;
                 throw new SecurityException("injected callback unregister failure");
@@ -85,6 +87,7 @@ public class TrackingServiceNetworkCallbackRegistrationRollbackTest {
         FailingConnectivityManagerShadow.requestRegistrationCount = 0;
         FailingConnectivityManagerShadow.failUnregister = false;
         FailingConnectivityManagerShadow.failUnregisterAttempts = 0;
+        FailingConnectivityManagerShadow.unregisterCallCount = 0;
         TrackingService.NetworkCallbackCleanupOwner.resetForTest();
     }
 
@@ -273,6 +276,8 @@ public class TrackingServiceNetworkCallbackRegistrationRollbackTest {
             FailingConnectivityManagerShadow.failUnregister = true;
             controller.destroy();
 
+            assertEquals("default and Wi-Fi unregister are attempted independently even when the default observer fails",
+                    2, FailingConnectivityManagerShadow.unregisterCallCount);
             assertNull("destroy transfers the default callback handle out of the Service",
                     field(service, "networkCallback"));
             assertNull("destroy transfers the Wi-Fi callback handle out of the Service",
