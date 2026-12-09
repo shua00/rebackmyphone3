@@ -3212,3 +3212,58 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 - 以上仍按 §0.40.38 的五项矩阵分批验证；不把 helper 返回值直接等同于最终网络可达性或已认证 Peer Route。
 - 本批只修改隔离测试仓库测试文件与 Baseline wrapper、生产权威计划文档；没有修改生产 server2.py、Android/Python runtime、生产测试、协议、schema、依赖或 CI workflow。
 - Stage 0 Exit 条件 §7 / §0.40.36 第 4 项仍未满足；TS-NET-01 保持 OPEN，Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。不得进入 Stage 1 或修改生产运行时代码。
+
+
+## §0.40.40 Server2 IP provenance / report-ordering Candidate 集中修复批次（2026-12-09）
+
+### 执行边界与源码身份
+
+本批按“先隔离测试仓库实现、固定生产 Baseline 对照、Candidate 验收，再讨论生产移植”的顺序执行。生产运行时代码仍冻结。
+
+- 生产仓库：`shua00/rebackmyphone3`
+- 生产分支当前 HEAD：`221a8b1e74d43282f7ad3aaa683f0ac46800d534`
+- 固定生产 Baseline：`1570d632f6be86a7895ad95b401b49706b90c13e`
+- 生产当前 `server2.py` Blob：`72b4709d5a78583af022e0e034a161dc44978d91`（仍与固定 Baseline 一致）
+- 隔离 Candidate 仓库：`shua00/rebackmyphone3test`
+- Candidate 分支：`candidate/ts-net-01-server2-ip-provenance-20261209`
+- Candidate HEAD：`da2e5cf9ed157c15fc65e0a4d8b79142460d4cde`
+- Candidate `server2.py` Blob：`78e2fd8d7dd0dfebe0086584367359b6832090f8`
+- Candidate 的直接修复基点：`30bbcbd45d3bdd8def8a31836f27298982a87f36`
+
+注意：Candidate 基点已包含此前独立的 Python shutdown/lifecycle Candidate 改动。后续若获准移植，只能以 `30bbcbd...da2e5cf` 的差异为本批输入，不能把 Candidate 整个 `server2.py` 覆盖到生产仓库。
+
+### Candidate 已实现的集中修复
+
+1. HTTP `source_ip` 仅保留为 HTTP TCP 对端来源记录，不再进入设备 IP 匹配、UDP 路由候选或设备 IP 展示候选。
+2. UDP 实测来源增加独立的 `udp_source_received_at`；暂定 10 分钟有效期。缺少观测时间、未来时间、过期或已标记离线时，拒绝作为 UDP 单播候选。
+3. 单条与批量 HTTP 报告共用原子状态发布函数。旧报告仍可完成持久化，但不能在较晚完成时回退在线状态。
+4. 报告排序只采用有效设备毫秒时间戳；`uptime_ms` 仅作同时间戳的次级判定。UDP-only 状态的通用 `received_at` 不再冒充设备报告时间。
+5. 秒级时间戳、无效时间戳和超过服务端接收时间 24 小时的未来时间戳不作为排序键。当前协议没有稳定 boot/instance ID；设备重启后若设备时钟回拨，旧时间戳将保守拒绝，不能据此自动确认新实例。
+6. 不修改协议、数据库 Schema、依赖、Android 运行时代码。
+
+### Candidate 验收证据
+
+- GitHub Actions Run `#323` / `48224693501`：成功。
+- Python：**677 passed / 1 skipped**。
+- 其他非 Android 检查成功；Android Build 按路径过滤 skipped。
+- 固定生产 Baseline 差分测试已纳入 Python 主测试。
+- 真实 HTTP Listener 并发乱序测试：旧请求在数据库提交后被 barrier 暂停，新请求先发布；Baseline 复现旧状态覆盖，Candidate 保留新状态。
+- 真实 `POST /api/control` Listener 测试：使用新鲜 UDP 观测时保留远端单播候选；过期且 offline 的观测在 Candidate 中不再进入远端单播，仍保留广播回退。
+- 辅助测试覆盖 HTTP source_ip / local_ip / udp_source_ip 字段隔离、UDP TTL、设备时间戳有效性、uptime 同时间戳 tie-break 和 reboot 后新时间戳。
+
+### 证据边界与尚未完成事项
+
+- /api/control 动态测试通过测试 Harness 在服务内存状态中注入 UDP 观测值；它验证真实 HTTP 控制处理与 send-target 选择，但不等同于真实 UDP Listener 收包后刷新观测时间的端到端测试。
+- HTTP 反向代理 source_ip 目前有字段/候选隔离测试，尚未在真实代理拓扑中动态复现。
+- 报告乱序的真实 HTTP 动态测试覆盖单条报告；批量报告复用同一发布 helper，当前以代码路径断言和 helper 测试覆盖，尚未单独做 batch 并发 barrier 测试。
+- reboot/uptime reset 覆盖比较规则，不代表真实 Android 重启现场验证；缺少 boot/instance ID 的限制仍存在。
+- 10 分钟 UDP 来源 TTL 是 Candidate 暂定值，仍需 Framework Design Freeze 审核，不视为最终协议/产品定案。
+- 没有 Armbian、ADB、真机或 systemd 现场证据；不得把本次 Harness 结果写成生产部署验证。
+
+### 阶段判定
+
+- Server2 IP provenance Candidate：本批 A～E 的隔离实现与当前 CI 验收通过。
+- TS-NET-01：仍为 `OPEN`。
+- Stage 0：仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 生产运行时代码：未修改；生产 `server2.py` Blob 仍为固定 Baseline。
+- 禁止进入 Stage 1，禁止把 Candidate 整体 cherry-pick/覆盖到生产分支。后续须先补齐 Stage 0 Exit 证据、完成 Framework Design Freeze，并等待用户明确授权，才可形成生产移植批次。
