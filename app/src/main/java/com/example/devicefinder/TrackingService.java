@@ -4888,178 +4888,6 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /**
-     * Remove one observer without discarding its only cleanup handle on failure.
-     * IllegalArgumentException means the framework no longer knows this callback;
-     * every other failure is treated as uncertain and the handle is retained.
-     */
-    private boolean unregisterNetworkCallbackSafely(
-            ConnectivityManager cm, ConnectivityManager.NetworkCallback callback, String label) {
-        if (callback == null) return true;
-        try {
-            cm.unregisterNetworkCallback(callback);
-            return true;
-        } catch (IllegalArgumentException alreadyUnregistered) {
-            return true;
-        } catch (Exception failure) {
-            FileLogger.log(this, "NETWORK", "⚠️ " + label + "注销失败，保留句柄等待重试: "
-                    + failure.getClass().getSimpleName());
-            return false;
-        }
-    }
-
-    /**
-     * Clear only handles whose unregister outcome is known to be clean.
-     * A false result blocks any new pair registration to avoid duplicate observers.
-     */
-    private boolean cleanupNetworkCallbacks(ConnectivityManager cm) {
-        boolean defaultClean = unregisterNetworkCallbackSafely(
-                cm, networkCallback, "默认网络 observer");
-        if (defaultClean) networkCallback = null;
-
-        boolean wifiClean = unregisterNetworkCallbackSafely(
-                cm, wifiLanNetworkCallback, "Wi-Fi observer");
-        if (wifiClean) wifiLanNetworkCallback = null;
-
-        networkCallbacksRegistered = false;
-        return defaultClean && wifiClean;
-    }
-
-    /** Static callbacks avoid retaining a destroyed Service through the framework. */
-    private static final class DefaultNetworkCallback extends ConnectivityManager.NetworkCallback {
-        private final WeakReference<TrackingService> serviceRef;
-        DefaultNetworkCallback(TrackingService service) { serviceRef = new WeakReference<>(service); }
-        @Override public void onAvailable(Network network) {
-            super.onAvailable(network);
-            TrackingService s = serviceRef.get();
-            if (s == null || s.serviceDestroyed) return;
-            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network available/switch"));
-            FileLogger.log(s, "NETWORK", "✅ 网络可用/发生切换，刷新默认网络信息");
-            s.handler.removeCallbacks(s.networkRefreshRunnable);
-            s.handler.postDelayed(s.networkRefreshRunnable, 1200L);
-            s.executeMaintenance("network-available-flush", s::flushPendingReports);
-        }
-        @Override public void onLost(Network network) {
-            super.onLost(network);
-            TrackingService s = serviceRef.get();
-            if (s == null || s.serviceDestroyed) return;
-            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network lost"));
-            FileLogger.log(s, "NETWORK", "ℹ️ 网络链路变化，重新检查当前默认网络");
-            s.handler.removeCallbacks(s.networkRefreshRunnable);
-            s.handler.postDelayed(s.networkRefreshRunnable, 1500L);
-        }
-        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
-            super.onCapabilitiesChanged(network, capabilities);
-            TrackingService s = serviceRef.get();
-            if (s == null || s.serviceDestroyed) return;
-            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network capabilities changed"));
-            s.handler.removeCallbacks(s.networkRefreshRunnable);
-            s.handler.postDelayed(s.networkRefreshRunnable, 800L);
-        }
-        @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
-            super.onLinkPropertiesChanged(network, linkProperties);
-            TrackingService s = serviceRef.get();
-            if (s == null || s.serviceDestroyed) return;
-            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("link properties changed"));
-            s.handler.removeCallbacks(s.networkRefreshRunnable);
-            s.handler.postDelayed(s.networkRefreshRunnable, 800L);
-        }
-    }
-
-    private static final class WifiLanNetworkCallback extends ConnectivityManager.NetworkCallback {
-        private final WeakReference<TrackingService> serviceRef;
-        WifiLanNetworkCallback(TrackingService service) { serviceRef = new WeakReference<>(service); }
-        @Override public void onAvailable(Network network) {
-            super.onAvailable(network);
-            TrackingService s = serviceRef.get();
-            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi available"));
-        }
-        @Override public void onLost(Network network) {
-            super.onLost(network);
-            TrackingService s = serviceRef.get();
-            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi lost"));
-        }
-        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
-            super.onCapabilitiesChanged(network, capabilities);
-            TrackingService s = serviceRef.get();
-            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi capabilities changed"));
-        }
-        @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
-            super.onLinkPropertiesChanged(network, linkProperties);
-            TrackingService s = serviceRef.get();
-            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi link properties changed"));
-        }
-    }
-
-    /** Process-scoped, bounded retry owner. It uses the main Looper, never a new thread. */
-    static final class NetworkCallbackCleanupOwner {
-        private static final Object LOCK = new Object();
-        private static final ArrayList<PendingCleanup> PENDING = new ArrayList<>();
-        private static final Handler HANDLER = new Handler(Looper.getMainLooper());
-        private static final long[] RETRY_DELAYS_MS = {1000L, 5000L, 30000L, 120000L, 600000L};
-        private static final class PendingCleanup {
-            final ConnectivityManager manager;
-            final ConnectivityManager.NetworkCallback callback;
-            int attempts;
-            Runnable retryTask;
-            PendingCleanup(ConnectivityManager manager, ConnectivityManager.NetworkCallback callback) {
-                this.manager = manager; this.callback = callback;
-            }
-        }
-        static void adopt(ConnectivityManager manager, ConnectivityManager.NetworkCallback callback) {
-            if (manager == null || callback == null) return;
-            synchronized (LOCK) {
-                for (PendingCleanup p : PENDING) if (p.callback == callback) return;
-                PendingCleanup p = new PendingCleanup(manager, callback);
-                PENDING.add(p);
-                scheduleLocked(p, RETRY_DELAYS_MS[0]);
-            }
-        }
-        static boolean retryPendingNow() {
-            synchronized (LOCK) {
-                for (int i = PENDING.size() - 1; i >= 0; i--) {
-                    PendingCleanup p = PENDING.get(i);
-                    if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
-                    p.retryTask = null;
-                    attemptLocked(p);
-                }
-                return PENDING.isEmpty();
-            }
-        }
-        private static void scheduleLocked(PendingCleanup p, long delayMs) {
-            if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
-            p.retryTask = () -> {
-                synchronized (LOCK) {
-                    p.retryTask = null;
-                    if (PENDING.contains(p)) attemptLocked(p);
-                }
-            };
-            HANDLER.postDelayed(p.retryTask, delayMs);
-        }
-        private static void attemptLocked(PendingCleanup p) {
-            try {
-                p.manager.unregisterNetworkCallback(p.callback);
-                PENDING.remove(p);
-            } catch (IllegalArgumentException alreadyUnregistered) {
-                PENDING.remove(p);
-            } catch (Exception failure) {
-                p.attempts++;
-                if (p.attempts < RETRY_DELAYS_MS.length) {
-                    scheduleLocked(p, RETRY_DELAYS_MS[p.attempts]);
-                }
-                // After the bounded retry budget, retain the handle until process exit
-                // or a later Service registration calls retryPendingNow().
-            }
-        }
-        static int pendingCountForTest() { synchronized (LOCK) { return PENDING.size(); } }
-        static void resetForTest() {
-            synchronized (LOCK) {
-                for (PendingCleanup p : PENDING) if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
-                PENDING.clear();
-            }
-        }
-    }
-
     private void registerNetworkCallback() {
         registrationGate.runIfOpen(() -> {
         ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -5352,7 +5180,179 @@ public class TrackingService extends Service implements LocationListener {
                     finishSingleLocationRequest(this);
                     if (!serviceDestroyed) sendReport(true, false);
                 }
-                @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+                /**
+     * Remove one observer without discarding its only cleanup handle on failure.
+     * IllegalArgumentException means the framework no longer knows this callback;
+     * every other failure is treated as uncertain and the handle is retained.
+     */
+    private boolean unregisterNetworkCallbackSafely(
+            ConnectivityManager cm, ConnectivityManager.NetworkCallback callback, String label) {
+        if (callback == null) return true;
+        try {
+            cm.unregisterNetworkCallback(callback);
+            return true;
+        } catch (IllegalArgumentException alreadyUnregistered) {
+            return true;
+        } catch (Exception failure) {
+            FileLogger.log(this, "NETWORK", "⚠️ " + label + "注销失败，保留句柄等待重试: "
+                    + failure.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
+     * Clear only handles whose unregister outcome is known to be clean.
+     * A false result blocks any new pair registration to avoid duplicate observers.
+     */
+    private boolean cleanupNetworkCallbacks(ConnectivityManager cm) {
+        boolean defaultClean = unregisterNetworkCallbackSafely(
+                cm, networkCallback, "默认网络 observer");
+        if (defaultClean) networkCallback = null;
+
+        boolean wifiClean = unregisterNetworkCallbackSafely(
+                cm, wifiLanNetworkCallback, "Wi-Fi observer");
+        if (wifiClean) wifiLanNetworkCallback = null;
+
+        networkCallbacksRegistered = false;
+        return defaultClean && wifiClean;
+    }
+
+    /** Static callbacks avoid retaining a destroyed Service through the framework. */
+    private static final class DefaultNetworkCallback extends ConnectivityManager.NetworkCallback {
+        private final WeakReference<TrackingService> serviceRef;
+        DefaultNetworkCallback(TrackingService service) { serviceRef = new WeakReference<>(service); }
+        @Override public void onAvailable(Network network) {
+            super.onAvailable(network);
+            TrackingService s = serviceRef.get();
+            if (s == null || s.serviceDestroyed) return;
+            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network available/switch"));
+            FileLogger.log(s, "NETWORK", "✅ 网络可用/发生切换，刷新默认网络信息");
+            s.handler.removeCallbacks(s.networkRefreshRunnable);
+            s.handler.postDelayed(s.networkRefreshRunnable, 1200L);
+            s.executeMaintenance("network-available-flush", s::flushPendingReports);
+        }
+        @Override public void onLost(Network network) {
+            super.onLost(network);
+            TrackingService s = serviceRef.get();
+            if (s == null || s.serviceDestroyed) return;
+            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network lost"));
+            FileLogger.log(s, "NETWORK", "ℹ️ 网络链路变化，重新检查当前默认网络");
+            s.handler.removeCallbacks(s.networkRefreshRunnable);
+            s.handler.postDelayed(s.networkRefreshRunnable, 1500L);
+        }
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+            super.onCapabilitiesChanged(network, capabilities);
+            TrackingService s = serviceRef.get();
+            if (s == null || s.serviceDestroyed) return;
+            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network capabilities changed"));
+            s.handler.removeCallbacks(s.networkRefreshRunnable);
+            s.handler.postDelayed(s.networkRefreshRunnable, 800L);
+        }
+        @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+            super.onLinkPropertiesChanged(network, linkProperties);
+            TrackingService s = serviceRef.get();
+            if (s == null || s.serviceDestroyed) return;
+            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("link properties changed"));
+            s.handler.removeCallbacks(s.networkRefreshRunnable);
+            s.handler.postDelayed(s.networkRefreshRunnable, 800L);
+        }
+    }
+
+    private static final class WifiLanNetworkCallback extends ConnectivityManager.NetworkCallback {
+        private final WeakReference<TrackingService> serviceRef;
+        WifiLanNetworkCallback(TrackingService service) { serviceRef = new WeakReference<>(service); }
+        @Override public void onAvailable(Network network) {
+            super.onAvailable(network);
+            TrackingService s = serviceRef.get();
+            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi available"));
+        }
+        @Override public void onLost(Network network) {
+            super.onLost(network);
+            TrackingService s = serviceRef.get();
+            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi lost"));
+        }
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+            super.onCapabilitiesChanged(network, capabilities);
+            TrackingService s = serviceRef.get();
+            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi capabilities changed"));
+        }
+        @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+            super.onLinkPropertiesChanged(network, linkProperties);
+            TrackingService s = serviceRef.get();
+            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi link properties changed"));
+        }
+    }
+
+    /** Process-scoped, bounded retry owner. It uses the main Looper, never a new thread. */
+    static final class NetworkCallbackCleanupOwner {
+        private static final Object LOCK = new Object();
+        private static final ArrayList<PendingCleanup> PENDING = new ArrayList<>();
+        private static final Handler HANDLER = new Handler(Looper.getMainLooper());
+        private static final long[] RETRY_DELAYS_MS = {1000L, 5000L, 30000L, 120000L, 600000L};
+        private static final class PendingCleanup {
+            final ConnectivityManager manager;
+            final ConnectivityManager.NetworkCallback callback;
+            int attempts;
+            Runnable retryTask;
+            PendingCleanup(ConnectivityManager manager, ConnectivityManager.NetworkCallback callback) {
+                this.manager = manager; this.callback = callback;
+            }
+        }
+        static void adopt(ConnectivityManager manager, ConnectivityManager.NetworkCallback callback) {
+            if (manager == null || callback == null) return;
+            synchronized (LOCK) {
+                for (PendingCleanup p : PENDING) if (p.callback == callback) return;
+                PendingCleanup p = new PendingCleanup(manager, callback);
+                PENDING.add(p);
+                scheduleLocked(p, RETRY_DELAYS_MS[0]);
+            }
+        }
+        static boolean retryPendingNow() {
+            synchronized (LOCK) {
+                for (int i = PENDING.size() - 1; i >= 0; i--) {
+                    PendingCleanup p = PENDING.get(i);
+                    if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
+                    p.retryTask = null;
+                    attemptLocked(p);
+                }
+                return PENDING.isEmpty();
+            }
+        }
+        private static void scheduleLocked(PendingCleanup p, long delayMs) {
+            if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
+            p.retryTask = () -> {
+                synchronized (LOCK) {
+                    p.retryTask = null;
+                    if (PENDING.contains(p)) attemptLocked(p);
+                }
+            };
+            HANDLER.postDelayed(p.retryTask, delayMs);
+        }
+        private static void attemptLocked(PendingCleanup p) {
+            try {
+                p.manager.unregisterNetworkCallback(p.callback);
+                PENDING.remove(p);
+            } catch (IllegalArgumentException alreadyUnregistered) {
+                PENDING.remove(p);
+            } catch (Exception failure) {
+                p.attempts++;
+                if (p.attempts < RETRY_DELAYS_MS.length) {
+                    scheduleLocked(p, RETRY_DELAYS_MS[p.attempts]);
+                }
+                // After the bounded retry budget, retain the handle until process exit
+                // or a later Service registration calls retryPendingNow().
+            }
+        }
+        static int pendingCountForTest() { synchronized (LOCK) { return PENDING.size(); } }
+        static void resetForTest() {
+            synchronized (LOCK) {
+                for (PendingCleanup p : PENDING) if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
+                PENDING.clear();
+            }
+        }
+    }
+
+    @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
                 @Override public void onProviderEnabled(String provider) {}
                 @Override public void onProviderDisabled(String provider) {}
             };
