@@ -2426,11 +2426,12 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("flushPendingReports()", runnable)
         self.assertIn("retryPendingLanChatMessages(true)", runnable)
 
-        callback_start = source.index("public void onAvailable(Network network)")
+        default_callback_start = source.index("private static final class DefaultNetworkCallback")
+        callback_start = source.index("public void onAvailable(Network network)", default_callback_start)
         callback_end = source.index("public void onLost(Network network)", callback_start)
         callback = source[callback_start:callback_end]
-        self.assertIn("handler.postDelayed(networkRefreshRunnable, 1200L)", callback)
-        self.assertIn('executeMaintenance("network-available-flush"', callback)
+        self.assertIn("s.handler.postDelayed(s.networkRefreshRunnable, 1200L)", callback)
+        self.assertIn('s.executeMaintenance("network-available-flush"', callback)
         self.assertNotIn("flushPendingReports();", callback)
 
 
@@ -2440,21 +2441,21 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
 
-        default_start = source.index("networkCallback = new ConnectivityManager.NetworkCallback()")
-        default_end = source.index("cm.registerDefaultNetworkCallback(networkCallback)", default_start)
+        default_start = source.index("private static final class DefaultNetworkCallback")
+        default_end = source.index("private static final class WifiLanNetworkCallback", default_start)
         default_callback = source[default_start:default_end]
-        self.assertEqual(default_callback.count('executeMaintenance("peer-route-refresh"'), 4)
+        self.assertEqual(default_callback.count('s.executeMaintenance("peer-route-refresh"'), 4)
         # Refresh calls belong inside queued Runnable lambdas, not on callback threads.
         self.assertEqual(len(re.findall(
-            r'executeMaintenance\(\s*"peer-route-refresh"\s*,\s*\(\s*\)\s*->\s*refreshPeerRoutesForNetworkChange\s*\(',
+            r's.executeMaintenance\(\s*"peer-route-refresh"\s*,\s*\(\s*\)\s*->\s*s\.refreshPeerRoutesForNetworkChange\s*\(',
             default_callback)), 4)
 
-        wifi_start = source.index("wifiLanNetworkCallback = new ConnectivityManager.NetworkCallback()")
-        wifi_end = source.index("cm.registerNetworkCallback(wifiRequest, wifiLanNetworkCallback)", wifi_start)
+        wifi_start = source.index("private static final class WifiLanNetworkCallback")
+        wifi_end = source.index("static final class NetworkCallbackCleanupOwner", wifi_start)
         wifi_callback = source[wifi_start:wifi_end]
-        self.assertEqual(wifi_callback.count('executeMaintenance("wifi-lan-refresh"'), 4)
+        self.assertEqual(wifi_callback.count('s.executeMaintenance("wifi-lan-refresh"'), 4)
         self.assertEqual(len(re.findall(
-            r'executeMaintenance\(\s*"wifi-lan-refresh"\s*,\s*\(\s*\)\s*->\s*refreshWifiLanTransport\s*\(',
+            r's.executeMaintenance\(\s*"wifi-lan-refresh"\s*,\s*\(\s*\)\s*->\s*s\.refreshWifiLanTransport\s*\(',
             wifi_callback)), 4)
 
 
