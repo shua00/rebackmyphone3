@@ -3429,3 +3429,45 @@ Candidate 相对直接修复基点的运行时代码改动集中在 `server2.py`
 ### 阶段状态
 
 本节仅增加静态事实与待验证矩阵，不关闭 R-REG-1～R-REG-4。TS-NET-01 仍为 `OPEN`，Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产运行时代码保持未修改。
+
+
+## §0.40.45 R-REG 竞态证据纠正与隔离验证设计（2026-12-09）
+
+### 当前源码身份复核
+
+- 生产分支：`feature/lan-p2p-v2-only`
+- 生产 HEAD：`ca486e3425ac8baf4e01534effcd458264431c32`
+- `TrackingService.java` Blob：`8be30a62c67033284ff141fd04ce508866f11101`
+- 当前源码不存在 `registrationLock`；`registerNetworkCallback()` 可由启动流程及 `selfHeal()` 调用，二者没有共同注册互斥。
+- 当前 `onDestroy()` 对 default callback 与 Wi-Fi callback 的 unregister 位于同一个外层 try；第一项抛异常时第二项可能被跳过。
+- 当前 `onTaskRemoved()` 本身没有 unregister NetworkCallback；先前 §0.40.44 将 TaskRemoved 描述成“注销但不清空字段”不符合本次固定 HEAD 的方法边界，撤销该具体判断。
+
+### R-REG 风险状态纠正
+
+| ID | 修订后问题 | 证据状态 |
+|---|---|---|
+| R-REG-1 | startup 注册与 selfHeal 注册并发进入，可能重复注册/互相覆盖引用 | 静态候选，待动态验证 |
+| R-REG-2 | register IPC 与 onDestroy 交错，可能在 teardown 后遗留系统注册 | 静态候选，待动态验证 |
+| R-REG-3 | onDestroy 中第一项 unregister 抛异常，可能短路第二项注销 | 控制流事实已确认；平台效果待动态验证 |
+| R-REG-4 | TaskRemoved 后 Service/NetworkCallback 的真实存活及系统重建行为 | 原“注销后字段失配”缺陷判断撤销；改为生命周期行为观察项，不计入已确认缺陷数 |
+
+### 隔离 Candidate 动态验证设计
+
+测试目标必须区分 Java 字段引用与 ConnectivityManager 的实际注册集合。不得只断言 callback 字段非 null/null。
+
+1. **R-REG-1 并发双注册**：用可控 registrar 对 default 与 Wi-Fi callback 的 register 入口分别设置 CountDownLatch；并发触发 startup 注册与 selfHeal 注册。断言最终系统注册集合恰为一对、无重复 callback、字段引用与注册集合一一对应。
+2. **R-REG-2 Destroy × register**：在 registrar 的 register 调用内部设置 barrier，先让注册进入，再启动 onDestroy；释放 barrier 后检查 onDestroy 返回时两个 callback 均未注册，且字段均已清空。另测 destroy 先发生、register 后进入时不得新增注册。
+3. **R-REG-3 unregister 独立失败**：分别注入 default unregister 抛异常、Wi-Fi unregister 抛异常；验证另一项注销仍被尝试，字段状态与真实注册集合按明确失败策略收敛，并保留可诊断错误。
+4. **R-REG-4 TaskRemoved 观察**：调用 onTaskRemoved 后检查 serviceDestroyed、两个字段、registrar 集合及重建任务。不得预设 TaskRemoved 会注销 NetworkCallback；以实际当前源码和 Robolectric 行为为准。
+
+### 测试实现约束
+
+- 优先在隔离 Candidate 为 NetworkCallback 注册/注销增加最小可注入 seam（例如 package-private registrar interface）；生产默认实现仍委托 Android ConnectivityManager。
+- 并发测试使用 CountDownLatch/CyclicBarrier，不使用 sleep 作为竞态同步手段；所有等待设定超时并在 finally 中释放 latch、销毁 Service。
+- 同一测试类分别运行固定生产 Baseline 与 Candidate；Baseline 必须复现预期竞态，Candidate 必须证明修复，不允许只跑 Candidate。
+- Robolectric 测试属于 Android framework 模拟集成证据；仍不等同于真机系统服务压力测试。
+- 历史 test/ts-lc 分支存在，但其 TrackingService Blob 与当前生产 Blob 不同；不得将历史分支的 CI/测试结果直接视为当前 HEAD 的验收证据。先同步精确生产源码基线，再建立本轮 Candidate。
+
+### 当前判定
+
+R-REG-1～R-REG-3 尚未动态复现或修复；R-REG-4 已纠正为观察项。当前仅完成测试设计和源码身份校准，不修改 Android 运行时代码，不创建生产移植批次。TS-NET-01 仍为 `OPEN`，Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
