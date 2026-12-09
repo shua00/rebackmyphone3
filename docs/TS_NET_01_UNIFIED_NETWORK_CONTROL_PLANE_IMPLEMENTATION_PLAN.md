@@ -3570,3 +3570,42 @@ R-REG-1～R-REG-3 尚未动态复现或修复；R-REG-4 已纠正为观察项。
 ### 阶段边界
 
 本批为用户明确授权的窄范围 P0 生产同步；不改变 Stage 0 六条审计线 Exit 标准，不宣称 Framework Design Freeze 已通过。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产 APK 现场闭环仍待完成。
+ 
+## §0.40.48 TS-LC、Listener、ACK Receipt 与 R-REG-3 生产同步结果（2026-12-09，GOV-2026-12-09-043）
+
+### 生产提交与变更范围
+
+- PR #4：`4207f33b1abbc41592264fd920b0e3f4724d8ff2`，生产基线为 `83fb3cf865b4b21216c08a8988676c88e9e7eaa1`。
+  - 生命周期注册/销毁统一采用 `ServiceRegistrationGate`；不再使用旧 `registrationLock` 方案。
+  - 单次定位请求字段与回调清理由独立 `singleLocationRequestLock` 保护。
+  - Listener 已存活时直接返回，不再安排无效 8 秒 retry。
+  - ACK ingress Receipt 绑定 message、peer、path fingerprint、socket、listener generation、resource lease、endpoint、ACK type、fragment index 与精确 RouteBinding。
+- PR #5：`0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`。
+  - 默认网络与 Wi-Fi NetworkCallback 独立注销；一项失败不短路另一项。
+  - 注销结果不确定时保留唯一句柄；`IllegalArgumentException` 按已注销处理。
+  - 失败句柄转交进程级 cleanup owner，使用有限 Handler 退避；新 Service 注册前先尝试清理。
+  - callback 改为静态类并弱引用 Service，避免进程级 owner 强引用已销毁 Service。
+
+### 自动化验证
+
+- PR #4 候选 Run `48333494814`、生产 Run `48334777133` 均 8/8 Jobs success。
+- PR #5 候选 Run `48338443831` 8/8 Jobs success，Android 单测、Debug APK、Release APK 均成功。
+- PR #5 生产 Run `48339240670` attempt 1 因 Maven Central HTTP 429 失败；仅重跑失败 Build Job 后 attempt 2 8/8 Jobs success。
+- PR #5 生产 Artifact：`app-diagnostic-and-slim-apks`，826,423 bytes，ID `16301918494`。
+- 当前生产 `TrackingService.java` Blob：`e66e940afc656766a2bd97d7d33f972412cba28f`。
+
+### R-REG 状态与严格边界
+
+| ID | 生产同步/自动化证据 | 尚未验证 |
+|---|---|---|
+| R-REG-1 | ServiceRegistrationGate 串行化注册；Gate in-flight/close 并发契约测试通过 | 当前生产套件尚未移植真实 startup/selfHeal 双入口 + ConnectivityManager 注册集合注入测试 |
+| R-REG-2 | teardown 前 close Gate；close 等待 in-flight 注册；销毁后注册入口拒绝测试通过 | 真实 Android Binder/ConnectivityManager IPC barrier 与 OEM 行为 |
+| R-REG-3 | API 23/24/25 Robolectric failure injection；显式断言 default unregister 抛异常时 Wi-Fi unregister 仍被调用；失败句柄保留、进程级退避和新 Service 重试通过 | 真机 Framework/OEM 的全部 unregister 异常行为 |
+| R-REG-4 | 保留为 TaskRemoved 观察项，不计为已确认缺陷 | 继续观察真实 Service/系统行为 |
+
+### ACK Receipt 与设备验收边界
+
+- ACK Receipt 的身份/路径/Lease/Generation/RouteBinding 源码契约已纳入当前生产 CI。
+- “旧 Listener 接收合法 ACK，异步 Worker 执行前 Listener 已失效”的 stale-context 精确交错尚未在当前生产候选做独立端到端动态注入测试；不得把源码契约通过描述为该动态竞态已复现。
+- 当前两批生产 APK 均未完成 ZTE ↔ Note8 双向消息闭环。下一次现场验收仅做一次 A→B、B→A 闭环，核对 messageId、Fragment、Inbox durable commit、最终 chat.ack 与 Outbox acked。
+- 本节不关闭 TS-NET-01，不改变 Stage 0 Exit 条件；TS-NET-01 仍 OPEN，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
