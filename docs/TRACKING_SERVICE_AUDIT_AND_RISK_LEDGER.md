@@ -714,3 +714,27 @@
 - TS-LC-01/02 注册与销毁竞态、TS-LISTENER-01 alreadyListening 8 秒无效重调度仍未同步生产。
 - TS-NET-02 Secondary Listener 首发/Primary-loss 降级语义仍独立开放。
 - 本批仅关闭两个代码层 P0 修复项的“生产同步 + CI”子状态，不关闭 TS-NET-01，不标记 Stage 0 Exit，也不宣称设备聊天恢复。
+ 
+### TS-LC / Listener / ACK Receipt / R-REG-3 生产同步更正（2026-12-09，GOV-2026-12-09-043）
+
+本节更新并 supersede 本台账较早记录中“TS-LC、ACK Receipt、Listener 仍未同步生产”的状态。生产权威 HEAD 为 `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`。
+
+- PR #4 `4207f33b1abbc41592264fd920b0e3f4724d8ff2`：ServiceRegistrationGate、单次定位请求状态锁、Listener no-op 8 秒重试清理、ACK ingress Receipt 已同步。
+- PR #5 `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`：NetworkCallback 独立注销、失败句柄保留、进程级有限退避重试、static callback + WeakReference 已同步。
+- PR #4 候选/生产 Run `48333494814`、`48334777133` 均 8/8 Jobs success；PR #5 候选 Run `48338443831` 8/8 success；生产 Run `48339240670` attempt 1 Maven Central HTTP 429，attempt 2 8/8 Jobs success。
+- PR #5 生产 APK Artifact `16301918494`，826,423 bytes；SHA-256 `0dff334d188c62c94075c66a37322b09a4948095f97353898a25ca625b87ff85`。
+
+#### R-REG 风险状态
+
+| ID | 当前结论 | 证据边界 |
+|---|---|---|
+| R-REG-1 | 生产注册入口由 ServiceRegistrationGate 串行化 | Gate 单测通过；真实 startup/selfHeal 双入口 ConnectivityManager 注册集合测试尚未移植到当前生产套件 |
+| R-REG-2 | teardown 前关闭 Gate，等待已进入注册动作；销毁后注册入口拒绝 | Robolectric/Gate 应用层测试通过；真实 Binder IPC barrier 与 OEM 行为未验证 |
+| R-REG-3 | 独立 unregister、失败句柄保留、进程级有限重试、新 Service 注册前重试已实现 | API 23/24/25 Robolectric failure injection 通过；显式断言第一项 unregister 失败时第二项仍会执行；真实 OEM Framework 行为未验证 |
+| R-REG-4 | TaskRemoved 观察项，不计为已确认缺陷 | 按既有边界继续观察 |
+
+#### 尚未完成的验证
+
+1. ACK ingress Receipt 的 stale-context 精确异步交错尚未独立做端到端动态注入；当前仅有源码契约和常规 Android CI。
+2. ZTE ↔ Note8 双向聊天尚未用本生产 HEAD 的 APK 完成一次闭环；必须核对 Inbox durable commit、最终 chat.ack 和 Outbox acked。
+3. TS-NET-01 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。上述生产同步不代表 Stage 0 Exit。
