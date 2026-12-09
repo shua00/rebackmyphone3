@@ -3105,3 +3105,40 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 - 该结果关闭的是 Python 三服务真实 Listener Harness 的本批隔离 shutdown/hard-stop 子项，不等于 TS-NET-01 整体完成。Stage 0 的 TrackingService 全调用图、统一 Snapshot/Desired-Actual 缺口、Transfer/Peer Route/Retry 及 API/OEM/真实 AP 广播等审计线仍需按 §7 退出门槛核实。
 - 当前状态保持：TS-NET-01 OPEN；Stage 0 IN_PROGRESS / NOT PASSED / NOT EXIT。不得进入 Stage 1 或修改生产运行时代码。Stage 0 Exit 后先完成 Framework Design Freeze，再讨论下一阶段；任何生产同步均须另行明确授权。
 - 隔离仓库 shutdown 详细证据见 docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md §16；P0 ingress/rebind 组合证据见隔离 Harness 记录及 Run #300。
+
+## 阶段 0 审计补充 0.40.37：TrackingService 网络观察器注册/销毁调用链静态核对（2026-12-09）
+
+### 一、源码身份与入口
+
+- 当前生产分支：feature/lan-p2p-v2-only；本节读取的 TrackingService.java Blob 为 8be30a62c67033284ff141fd04ce508866f11101，与既有审计快照一致。
+- 网络观察器注册入口有两个调用点：启动线程 startupThread（约 L882、L946）调用 registerNetworkCallback()；maintenanceExecutor 中的 selfHeal()（约 L1552、L1582-L1585）在任一 callback 字段为空时再次调用。
+- selfHealInFlight 只合并 selfHeal() 之间的并发，不与 startupThread 的初始注册建立共同互斥。registerNetworkCallback() 本身没有 registration lock/state enum。
+- registerLanHotspotStateReceiver() 当前仅由 startupThread 调用；函数内先检查 serviceDestroyed/字段为空，注册后发布字段，再检查 serviceDestroyed 并在销毁竞态时主动 unregister。它与 network callback 注册的并发保护并不对称。
+
+### 二、已确认的观察器语义
+
+1. 默认网络观察器：API 24+ 使用 registerDefaultNetworkCallback；API 21–23 使用带 NET_CAPABILITY_INTERNET 的 NetworkRequest。onAvailable/onLost/onCapabilitiesChanged/onLinkPropertiesChanged 触发 peer-route-refresh，并以 Handler 800–1500ms debounce 触发 network-refresh。
+2. 独立 Wi-Fi 观察器：NetworkRequest 只要求 TRANSPORT_WIFI、不要求 INTERNET capability；相同四类事件触发 wifi-lan-refresh，因此 Wi-Fi 无互联网仍有独立观察入口。
+3. 注册按一对观察器处理：如果任一半缺失，先注销现有非空半边，再重新注册；任一注册异常时 catch 中分别尝试 unregister 两边并清空字段。
+4. 热点 Receiver 监听 WIFI_AP_STATE_CHANGED 与 TETHER_STATE_CHANGED；只触发完整 PathSet 刷新，不直接解析 AP interface identity，也不依赖 OEM 私有 extras。API 33+ 使用 RECEIVER_NOT_EXPORTED。
+5. onDestroy 先关闭 Service Gate、设置 serviceDestroyed 并撤销 Path Owners；随后关闭 Transfer/Chat 资源、关闭 Executor、移除 Handler 回调，最后 unregister 两个 NetworkCallback。服务销毁后维护任务入口会检查 serviceDestroyed。
+
+### 三、静态风险与未知项（未宣称已动态复现）
+
+- **R-REG-1：启动与自愈注册并发。** startupThread 与 selfHeal maintenance worker 可并发进入 registerNetworkCallback()；函数会分别改写两个 callback 字段、注销/注册系统观察器，但没有共同锁。交错执行可能留下未被字段引用的旧 callback 注册，或使字段所指的一对与系统实际注册集合不一致。当前是由调用图和缺少互斥推导的竞态候选，尚无动态复现。
+- **R-REG-2：Service Destroy 与注册竞态。** registerNetworkCallback() 没有入口 serviceDestroyed 检查，也没有注册完成后的 serviceDestroyed 复核/unregister；onDestroy 则在 teardown 末尾读取字段并注销。若注册与销毁交错，存在注册晚于 teardown 注销的候选窗口。与热点 Receiver 的“发布后复核 serviceDestroyed”形成实现差异。尚无动态复现。
+- **R-REG-3：销毁时双 callback 注销异常短路。** onDestroy 将两个 unregister 调用放在同一个 try 块；若第一个调用抛异常，第二个不会执行。该路径需要结合 callback 实际注册状态和平台异常验证，不能直接断言发生泄漏。
+- **观察器注册失败的回滚路径已有局部保护**，但不能替代注册并发与 Service Destroy 交错验证；不建议仅凭静态代码就新增 lock 或改生命周期，因为需要先确定 startup/self-heal 调用线程、回调重入和系统注册语义。
+
+### 四、网络路径刷新调用图补充
+
+- refreshLanChatListenerPathPlan() 的直接调用来源：startupThread 初始 seed、refreshWifiLanTransport()、用户触发 refreshLanTransferDiscoveryNow()、hotspot/tethering Receiver。
+- refreshWifiLanTransport() 的调用来源：Wi-Fi NetworkCallback 四类事件，以及 send-path-validation 在发现 Wi-Fi fingerprint 不一致时排队触发。它会依次执行 Chat PathPlan reconcile、Transfer TCP/Pairing/Discovery refresh、再计算 Wi-Fi fingerprint；这不是纯读取函数，而是可能引起多业务资源副作用的协调入口。
+- refreshLanTransferTcpListener() 的调用来源：startup seed、Transfer feature toggle、credentials update、refreshWifiLanTransport()、用户刷新、hotspot/tethering Receiver。函数内部先刷新 Pairing Host 与 Discovery，再刷新 TCP Listener；它自己重新获取 currentLanTransferPathSet()。
+- 因此，普通数据发送路径的 fingerprint 校验可间接触发 Chat 与 Transfer 全路径刷新；一次 Wi-Fi 事件还可能由独立 peer-route-refresh 与 wifi-lan-refresh 两个合并 key 分别读取状态。该结构已在历史审计中标记为重复快照/多入口副作用风险；本节补齐了调用来源，不把它误称为周期扫描，也未证明现场发生性能退化。
+
+### 五、阶段状态与下一步
+
+- 本节只做生产源码静态核对，没有修改 TrackingService、Android tests、生产 runtime、协议、schema、依赖或 CI。
+- 下一步应在隔离环境为 R-REG-1/R-REG-2 建立可控注册器/Service Destroy 交错测试，验证实际注册集合和回调撤销；在证据出现前将其保持为 STATIC_RISK / NOT DYNAMICALLY VERIFIED。
+- Stage 0 正式退出仍需完成 §7 / §0.40.36 列出的完整 Android Path/Transfer/Peer Route/Retry 调用链、Android↔Python 字段差异、Server2 stale report/instance/TTL 以及资源预算测量方案；本节不改变 TS-NET-01 OPEN、Stage 0 IN_PROGRESS / NOT PASSED / NOT EXIT 的状态。不得进入 Stage 1 或修改生产运行时代码。
