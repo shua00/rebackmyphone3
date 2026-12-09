@@ -406,20 +406,34 @@ class LanP2PCoreTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[1] / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         java = source.read_text(encoding="utf-8")
         method = extract_java_method(java, "private void registerNetworkCallback()")
-        self.assertIn("if (networkCallback != null && wifiLanNetworkCallback != null) return;", method)
-        self.assertIn("cm.unregisterNetworkCallback(networkCallback)", method)
-        self.assertIn("cm.unregisterNetworkCallback(wifiLanNetworkCallback)", method)
-        self.assertIn("networkCallback = null;", method)
-        self.assertIn("wifiLanNetworkCallback = null;", method)
+        self.assertIn("if (networkCallbacksRegistered && networkCallback != null && wifiLanNetworkCallback != null) return;", method)
+        self.assertIn("NetworkCallbackCleanupOwner.retryPendingNow()", method)
+        self.assertIn("cleanupNetworkCallbacks(cm)", method)
         self.assertIn("if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;", method)
         self.assertIn("Build.VERSION.SDK_INT >= Build.VERSION_CODES.N", method)
         self.assertIn("cm.registerNetworkCallback(defaultNetworkRequest, networkCallback)", method)
-        # ServiceRegistrationGate serializes external registration with teardown.
+        # ServiceRegistrationGate serializes registration with teardown.
         self.assertIn("private final ServiceRegistrationGate registrationGate = new ServiceRegistrationGate();", java)
         self.assertIn("registrationGate.close();", java)
-        self.assertIn("if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)", java)
-        self.assertIn("if (networkCallback != null)", java)
-        self.assertIn("if (wifiLanNetworkCallback != null)", java)
+        self.assertIn("if (cleanupManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)", java)
+        self.assertIn("NetworkCallbackCleanupOwner.adopt(ownerManager, networkCallback)", java)
+        self.assertIn("NetworkCallbackCleanupOwner.adopt(ownerManager, wifiLanNetworkCallback)", java)
+        self.assertIn("private volatile boolean networkCallbacksRegistered = false;", java)
+        safe_unregister = extract_java_method(java, "private boolean unregisterNetworkCallbackSafely(")
+        self.assertIn("cm.unregisterNetworkCallback(callback)", safe_unregister)
+        self.assertIn("catch (IllegalArgumentException", safe_unregister)
+        self.assertIn("catch (Exception failure)", safe_unregister)
+        cleanup_pair = extract_java_method(java, "private boolean cleanupNetworkCallbacks(")
+        self.assertIn("if (defaultClean) networkCallback = null;", cleanup_pair)
+        self.assertIn("if (wifiClean) wifiLanNetworkCallback = null;", cleanup_pair)
+        self.assertIn("return defaultClean && wifiClean;", cleanup_pair)
+        cleanup_owner = java[java.index("static final class NetworkCallbackCleanupOwner"):
+                             java.index("private void registerNetworkCallback()")]
+        self.assertIn("RETRY_DELAYS_MS", cleanup_owner)
+        self.assertIn("HANDLER.postDelayed", cleanup_owner)
+        self.assertIn("private static final class DefaultNetworkCallback", java)
+        self.assertIn("private static final class WifiLanNetworkCallback", java)
+        self.assertIn("WeakReference<TrackingService>", java)
         for signature in (
                 "private void registerBatteryMonitor()",
                 "private void registerNetworkCallback()",
