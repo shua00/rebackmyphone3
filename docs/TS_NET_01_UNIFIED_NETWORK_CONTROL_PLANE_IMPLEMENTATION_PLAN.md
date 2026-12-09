@@ -3142,3 +3142,48 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 - 本节只做生产源码静态核对，没有修改 TrackingService、Android tests、生产 runtime、协议、schema、依赖或 CI。
 - 下一步应在隔离环境为 R-REG-1/R-REG-2 建立可控注册器/Service Destroy 交错测试，验证实际注册集合和回调撤销；在证据出现前将其保持为 STATIC_RISK / NOT DYNAMICALLY VERIFIED。
 - Stage 0 正式退出仍需完成 §7 / §0.40.36 列出的完整 Android Path/Transfer/Peer Route/Retry 调用链、Android↔Python 字段差异、Server2 stale report/instance/TTL 以及资源预算测量方案；本节不改变 TS-NET-01 OPEN、Stage 0 IN_PROGRESS / NOT PASSED / NOT EXIT 的状态。不得进入 Stage 1 或修改生产运行时代码。
+
+## 阶段 0 审计补充 0.40.38：Server2 设备 IP 来源、报告乱序与 UDP 候选 TTL 静态核对（2026-12-09）
+
+### 一、字段来源与用途
+
+本节依据生产 server2.py Blob 72b4709d5a78583af022e0e034a161dc44978d91 静态核对；没有执行 HTTP/UDP 请求或修改运行时代码。
+
+| 字段 | 当前来源/写入 | 当前用途与边界 |
+|---|---|---|
+| source_ip | HTTP handler 的 client_addr[0]；写入 reports.source_ip 和 ALL_DEVICES_STATUS | 代表 Server2 看到的 HTTP TCP 对端。经 Cloudflare/反向代理时可能是代理地址，不是设备 LAN 地址。resolve_device_udp_route() 不使用它，但 resolve_target_devices() 和 /api/cmd_status 的候选/展示仍包含它 |
+| udp_source_ip | UDP listener 收到并处理 chat.message，或 fragment 重组完成时取 addr[0]；HTTP report 更新时保留旧值 | 是实际 UDP 数据报来源观察值；resolve_device_udp_route() 只从此字段返回远端单播候选。该字段不等同于 Peer Directory 的 active RouteBinding，也不保证是当前地址 |
+| local_ip | Android report 的 network.local_ip 自报字段；save_report() 写入 reports.local_ip，HTTP 状态更新另存同名字段 | 用于设备网络信息展示和 last_valid_ip 候选；resolve_device_udp_route() 当前不直接使用它作为 UDP 单播目标 |
+| last_valid_ip | HTTP report 更新时按 local_ip、之前 udp_source_ip、之前 last_valid_ip 的顺序选取第一个非 loopback/link-local/unspecified 地址 | 是合并后的 last-known 展示字段；不是已认证 Peer 路由，且当前未见 per-device TTL 或实例代际检查 |
+| get_local_ip() cache | Server2 自己的 _detect_local_ip() 结果，进程级 TTL=300 秒 | 是 Server2 本机出口/绑定辅助地址缓存，不是设备 udp_source_ip / last_valid_ip 的 TTL |
+
+### 二、报告写入顺序与状态覆盖
+
+- Batch 与 single HTTP report handler 都在服务端接收时覆盖 data.received_at = now_ms；随后先执行 save_report()，再在 state_lock 内读取 prev_info、保留 prev_udp_ip、合并部分旧字段，最后整体替换 ALL_DEVICES_STATUS[dev_id]。
+- save_report() 的 queue_id 查重用于同一报告幂等，不构成同一设备报告的单调序列/版本门禁。数据库 reports.timestamp 使用设备 timestamp（经范围校验），但当前内存状态替换前没有按设备 timestamp、uptime_ms、boot/instance ID 或 report revision 拒绝旧报告。
+- Server2 主 HTTP 服务使用 ThreadPoolExecutor(max_workers=15)，同一设备的两个 HTTP 请求可以并发处理。若较新的报告先完成 save_report 与状态发布，较旧报告随后完成并整体替换状态，旧 network/local_ip/battery 等字段可能覆盖新状态；其 received_at 又被设置为较晚的服务端接收时间。当前属于源码可推导的乱序覆盖风险，尚未通过真实并发故障注入复现。
+- 设备 uptime_ms 会进入报告持久化数据，但当前未用于 ALL_DEVICES_STATUS 的新旧判断；本节未发现用于报告状态合并的显式 device_instance_id / boot_id / monotonic report sequence 字段。
+
+### 三、UDP 地址新鲜度与跨网发送边界
+
+- resolve_device_udp_route(info, server_ip) 只校验 udp_source_ip 是有效 IPv4（非 loopback/link-local/multicast/unspecified），不读取 received_at、offline_alerted、Peer Lease TTL 或网络代际；返回值是 observed UDP target，不是同子网 LAN target。
+- /api/control 的 smart_send() 将 observed_udp_target 放入 remote_ips，在包预算允许时对该地址执行单播；因此旧 udp_source_ip 即使长期未更新，仍可能成为跨网发送候选。
+- offline_detector 每 300 秒读取 received_at，超过业务失联阈值后设置 offline_alerted 并排队 force_report/restart_udp；当前该分支不清除 udp_source_ip，也不为该字段设置过期时间。业务离线告警与 UDP endpoint lease 是两个不同概念。
+- HTTP report 的 source_ip 明确不能替代 UDP 来源地址；但 resolve_target_devices() 与 /api/cmd_status 仍把 source_ip 放入候选/展示集合，可能把代理地址用于管理台 IP 匹配或呈现。是否产生错误设备选择需独立动态验证，不能直接等同 UDP 路由污染。
+- 目前可确认的 TTL=300 秒只作用于 Server2 自身 get_local_ip() 缓存，不能作为设备 udp_source_ip 已实现 TTL 的证据。
+
+### 四、待隔离验证的最小矩阵
+
+1. **HTTP 代理来源隔离：** 以 HTTP client_addr=proxy IP、network.local_ip=device LAN IP、既有 udp_source_ip=旧地址发报告；分别检查 reports DB、ALL_DEVICES_STATUS、resolve_target_devices()、cmd_status 展示和 resolve_device_udp_route()，确认每个字段用途没有串用。
+2. **报告乱序：** 对同一 device_id 并发提交两份不同 network/local_ip/uptime_ms 的报告，用 barrier 控制 save_report 与状态发布顺序；记录数据库写入顺序、内存状态最终值、received_at 和 queue_id 幂等结果。
+3. **设备重启/实例代际：** 先提交较高 uptime_ms，再提交 uptime_ms 重置的新实例报告；反向再释放旧实例延迟报告，观察当前是否会被旧实例覆盖。当前没有显式 instance ID/monotonic revision 门禁的静态证据需由服务级测试确认。
+4. **UDP 来源过期：** 从 UDP 地址 A 发真实认证 chat.message，推进服务端 received_at 超过 offline threshold，触发 offline_detector；在不再收到 UDP 的情况下检查 resolve_device_udp_route() 与 smart_send() 是否仍将 A 当作候选。再从新地址 B 发 UDP 消息，验证候选更新。
+5. **字段来源混合：** 分别改变 source_ip、local_ip、udp_source_ip，确认 HTTP 代理地址不会变成 UDP 单播目标，设备自报 local_ip 不会未经握手升级为可信 Peer Route。
+
+这些用例应先作为固定生产 Baseline characterization，再在隔离 Candidate 重跑；本轮不预设修复策略、不修改生产测试/运行时代码/协议/schema。任何后续修复都需先明确：展示 IP、设备选择 IP、UDP observed endpoint、已验证 Peer Route 的不同语义与各自 TTL。
+
+### 五、阶段状态
+
+- 本节关闭的是字段静态来源盘点的一部分，不是乱序/实例/TTL 动态验收。
+- Stage 0 Exit 条件 §7 / §0.40.36 第 4 项仍未满足；待隔离故障注入与双端 Peer/ACK 字段矩阵完成后，再将结论归类为源码事实、动态复现、待验证推断或未知。
+- TS-NET-01 保持 OPEN；Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。不得进入 Stage 1 或修改生产运行时代码。
