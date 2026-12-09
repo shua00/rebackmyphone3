@@ -414,8 +414,9 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;", method)
         self.assertIn("Build.VERSION.SDK_INT >= Build.VERSION_CODES.N", method)
         self.assertIn("cm.registerNetworkCallback(defaultNetworkRequest, networkCallback)", method)
-        # Registration and teardown share one Service lifecycle lock.
-        self.assertIn("synchronized (registrationLock)", java)
+        # ServiceRegistrationGate serializes external registration with teardown.
+        self.assertIn("private final ServiceRegistrationGate registrationGate = new ServiceRegistrationGate();", java)
+        self.assertIn("registrationGate.close();", java)
         self.assertIn("if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)", java)
         self.assertIn("if (networkCallback != null)", java)
         self.assertIn("if (wifiLanNetworkCallback != null)", java)
@@ -425,8 +426,10 @@ class LanP2PCoreTests(unittest.TestCase):
                 "private void startLocationUpdates()",
                 "private void requestSingleLocationAndReport()"):
             registration = extract_java_method(java, signature)
-            self.assertIn("synchronized (registrationLock)", registration)
-            self.assertIn("if (serviceDestroyed", registration)
+            self.assertIn("registrationGate.runIfOpen(() -> {", registration)
+        one_shot_registration = extract_java_method(
+                java, "private void requestSingleLocationAndReport()")
+        self.assertIn("synchronized (singleLocationRequestLock)", one_shot_registration)
 
         one_shot = extract_java_method(java, "private void requestSingleLocationAndReport()")
         self.assertIn("singleLocationListener = singleListener;", one_shot)
