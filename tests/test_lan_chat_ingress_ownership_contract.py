@@ -146,13 +146,13 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn(
             "processAuthenticatedLanChatAck(\n"
             "                            messageId, senderId, sourceAddress, sourcePort, store,\n"
-            "                            ingressContext, packetReceivedAtElapsedMs, true)",
+            "                            ingressContext, packetReceivedAtElapsedMs, true, ackReceipt)",
             method,
         )
         self.assertIn(
             "processAuthenticatedLanChatFragmentAck(\n"
             "                            messageId, senderId, sourceAddress, sourcePort, fragmentIndex,\n"
-            "                            store, ingressContext, packetReceivedAtElapsedMs, true)",
+            "                            store, ingressContext, packetReceivedAtElapsedMs, true, ackReceipt)",
             method,
         )
 
@@ -161,7 +161,8 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private void processAuthenticatedLanChatAck(",
             "private boolean sendAuthenticatedChatAck(",
         )
-        self.assertIn("ingressContext.isCurrent()", ack)
+        self.assertIn("receiptAdmitted", ack)
+        self.assertIn("!ingressContext.isCurrent() && !receiptAdmitted", ack)
         self.assertIn(
             "findCurrentPeerRouteBinding(senderId, ingressPath,\n"
             "                        ingressSocket, ingressGeneration,",
@@ -174,7 +175,8 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private void processAuthenticatedLanChatFragmentAck(",
             "private void processAuthenticatedLanChatAck(",
         )
-        self.assertIn("ingressContext.isCurrent()", fragment)
+        self.assertIn("receiptAdmitted", fragment)
+        self.assertIn("!ingressContext.isCurrent() && !receiptAdmitted", fragment)
         self.assertIn("findCurrentPeerRouteBinding(senderId, ingressPath,", fragment)
         self.assertIn("lanChatPathRegistry.unicastListenerCount() == 1", fragment)
 
