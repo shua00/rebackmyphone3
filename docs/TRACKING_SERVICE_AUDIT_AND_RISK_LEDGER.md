@@ -717,7 +717,7 @@
  
 ### TS-LC / Listener / ACK Receipt / R-REG-3 生产同步更正（2026-12-09，GOV-2026-12-09-043）
 
-本节更新并 supersede 本台账较早记录中“TS-LC、ACK Receipt、Listener 仍未同步生产”的状态。生产权威 HEAD 为 `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`。
+本节更新并 supersede 本台账较早记录中“TS-LC、ACK Receipt、Listener 仍未同步生产”的状态。本批运行时代码合并提交为 `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`；后续治理文档提交为 docs-only，不改变运行时代码。
 
 - PR #4 `4207f33b1abbc41592264fd920b0e3f4724d8ff2`：ServiceRegistrationGate、单次定位请求状态锁、Listener no-op 8 秒重试清理、ACK ingress Receipt 已同步。
 - PR #5 `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`：NetworkCallback 独立注销、失败句柄保留、进程级有限退避重试、static callback + WeakReference 已同步。
