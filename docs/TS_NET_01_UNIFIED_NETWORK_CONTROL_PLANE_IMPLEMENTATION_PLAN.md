@@ -3187,3 +3187,28 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 - 本节关闭的是字段静态来源盘点的一部分，不是乱序/实例/TTL 动态验收。
 - Stage 0 Exit 条件 §7 / §0.40.36 第 4 项仍未满足；待隔离故障注入与双端 Peer/ACK 字段矩阵完成后，再将结论归类为源码事实、动态复现、待验证推断或未知。
 - TS-NET-01 保持 OPEN；Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。不得进入 Stage 1 或修改生产运行时代码。
+
+## 阶段 0 审计补充 0.40.39：Server2 IP provenance helper Baseline / Candidate characterization（2026-12-09）
+
+### 一、精确测试身份与 CI
+
+- 隔离仓库：shua00/rebackmyphone3test / test/ts-net-01-p0-ingress-lease-20261205。
+- 新增测试文件提交：300d71c176f0bd61df3451d0b920ea0ed36f973f；Baseline wrapper 纳入提交：30bbcbd45d3bdd8def8a31836f27298982a87f36。
+- Run [48221424613](https://github.com/shua00/rebackmyphone3test/actions/runs/48221424613)（#310）对应测试文件首提交，workflow success。
+- 最终 Run [48221442636](https://github.com/shua00/rebackmyphone3test/actions/runs/48221442636)（#311）head_sha 精确匹配 30bbcbd45d3bdd8def8a31836f27298982a87f36；workflow success，Python 667 passed / 1 skipped，其他非 Android jobs success，Android Build skipped。
+- PythonProductionBaselineHarnessTests 已把 Server2IpProvenanceTests 加入固定生产 Baseline 子进程命令；该 wrapper 与 Candidate 全量套件均通过。因此以下 helper characterization 在固定生产 Baseline 和 Candidate 上均通过。
+
+### 二、已验证的当前行为
+
+1. 只有 HTTP source_ip、设备自报 local_ip、last_valid_ip 时，resolve_device_udp_route() 不把这些字段当作 UDP observed endpoint。
+2. 即使 udp_source_ip 对应的 received_at 极旧且 offline_alerted=true，resolve_device_udp_route() 仍返回该地址作为 observed UDP candidate；当前 helper 不执行 per-device TTL/freshness 检查。
+3. loopback、link-local、multicast、unspecified UDP source 地址被拒绝。
+4. 有效 udp_source_ip 即使与 Server2 本地子网不同，也作为 remote observed candidate 返回；helper 本身不做子网归属或 Peer Route lease 校验。
+
+### 三、证据边界与后续缺口
+
+- 这是 helper 级 Baseline/Candidate characterization，不是完整 HTTP report / UDP listener / /api/control 端到端动态验证。
+- 尚未验证：同一设备并发 HTTP 报告乱序后 ALL_DEVICES_STATUS 的最终覆盖；设备重启/uptime_ms reset/实例代际；offline_detector 触发后 smart_send 是否仍实际向过期 udp_source_ip 发包；resolve_target_devices() 对代理 source_ip 的误匹配；Peer Directory active/suspect/expired 状态与该管理 UDP 发送路径的关系。
+- 以上仍按 §0.40.38 的五项矩阵分批验证；不把 helper 返回值直接等同于最终网络可达性或已认证 Peer Route。
+- 本批只修改隔离测试仓库测试文件与 Baseline wrapper、生产权威计划文档；没有修改生产 server2.py、Android/Python runtime、生产测试、协议、schema、依赖或 CI workflow。
+- Stage 0 Exit 条件 §7 / §0.40.36 第 4 项仍未满足；TS-NET-01 保持 OPEN，Stage 0 保持 IN_PROGRESS / NOT PASSED / NOT EXIT。不得进入 Stage 1 或修改生产运行时代码。
