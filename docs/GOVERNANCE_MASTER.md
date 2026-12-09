@@ -604,7 +604,7 @@
  
 ## 3.11 TrackingService 生命周期、ACK Receipt 与 NetworkCallback 注销治理生产同步（2026-12-09，GOV-2026-12-09-043）
 
-- **当前生产权威 HEAD：** `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`。
+- **本批运行时代码合并提交：** `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`。其后的治理文档记录为 docs-only 提交，不改变该运行时代码基线。
 - **PR #4：** squash merge `4207f33b1abbc41592264fd920b0e3f4724d8ff2`，基于生产 HEAD `83fb3cf865b4b21216c08a8988676c88e9e7eaa1`。同步 `ServiceRegistrationGate`、单次定位请求独立状态锁与清理、Listener 已运行时停止无效 8 秒重排、path/lease/generation/route-bound ACK ingress Receipt。
 - **PR #5：** squash merge `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`，基于 PR #4 生产提交。同步独立 NetworkCallback 注销、失败句柄保留、进程级有限退避重试、静态 callback + `WeakReference<TrackingService>`，并在新 Service 注册前先尝试回收进程级遗留句柄。
 - **候选与生产 CI：**
