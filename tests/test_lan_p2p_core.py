@@ -427,8 +427,9 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("if (defaultClean) networkCallback = null;", cleanup_pair)
         self.assertIn("if (wifiClean) wifiLanNetworkCallback = null;", cleanup_pair)
         self.assertIn("return defaultClean && wifiClean;", cleanup_pair)
-        cleanup_owner = java[java.index("static final class NetworkCallbackCleanupOwner"):
-                             java.index("private void registerNetworkCallback()")]
+        cleanup_owner_start = java.index("static final class NetworkCallbackCleanupOwner")
+        cleanup_owner_end = java.index("@Override public void onStatusChanged", cleanup_owner_start)
+        cleanup_owner = java[cleanup_owner_start:cleanup_owner_end]
         self.assertIn("RETRY_DELAYS_MS", cleanup_owner)
         self.assertIn("HANDLER.postDelayed", cleanup_owner)
         self.assertIn("private static final class DefaultNetworkCallback", java)
