@@ -3342,3 +3342,52 @@ Candidate 相对直接修复基点的运行时代码改动集中在 `server2.py`
 - 生产分支当前 HEAD（本次文档提交前）：`eb2bb9808395b045734d5d66f9d8d5e7dd917eb7`。
 - 生产 `server2.py` Blob：`72b4709d5a78583af022e0e034a161dc44978d91`，仍与固定生产 Baseline 一致；生产运行时代码未修改。
 - 本批尚未移植到生产分支；不得进入 Stage 1。须先满足 Stage 0 Exit、完成 Framework Design Freeze，并取得用户明确授权。
+
+
+## §0.40.43 显式目标 UDP 路由绕过 TTL 的发现与 Candidate 修复（2026-12-09）
+
+### 发现
+
+对 Candidate 全部 `source_ip` / `udp_source_ip` / `last_valid_ip` 消费点进行逐项审计时，发现前一轮只覆盖 `target_ip=all` 的 UDP 路由验证还不充分：
+
+- `/api/control` 的 `smart_send()` 对显式字符串 IP 和 IP 列表原先直接调用 UDP send function，没有通过 `resolve_device_udp_route()`。
+- 管理台单设备按钮在缺少有效报告 `local_ip` 时，会退回 `source_ip` 显示变量；该变量优先使用历史 `last_valid_ip`。
+- 因此，陈旧 `last_valid_ip` 或设备自报 `local_ip` 可作为显式按钮目标绕过 UDP observed endpoint TTL。此前全局目标 `all` 的 TTL 测试不能覆盖该入口。
+
+### Candidate 修复
+
+隔离 Candidate 当前代码提交：`0fde76b108d156bb21d08b78140b6f14adea2674`；当前 Candidate HEAD（包含随后测试断言修正）：`3a8671523f5841ab45438fbaa6d94d00d3b0df97`。
+
+1. 新增 `resolve_explicit_udp_targets()`：先按显式 IP 选择已知设备，再把设备映射为新鲜的 UDP observed endpoint；只向该观测地址单播，不向原始 selector IP 发送。
+2. `smart_send()` 的显式字符串和 IP 列表分支均改用上述解析；`all` 分支继续使用既有 observed-route 选择。
+3. 管理台按钮拆分“用于显示的历史地址”和“可用于定向操作的目标”：按钮仅使用设备报告的 `local_ip` 作为设备选择器，或新鲜 UDP observed endpoint；没有任一可用值时禁用直接操作按钮。即使报告 `local_ip` 用于选择/HTTP 队列，UDP 发送仍只会走新鲜 observed endpoint。
+4. `last_valid_ip` 仍可作为历史/展示提示，不再作为直接 UDP 目标来源。
+
+### 新增差分验证与 CI
+
+- Helper 测试：陈旧 `last_valid_ip`、过期 UDP observation、设备自报 `local_ip` 均不能直接产生 UDP target；新鲜 observation 可按设备自报 IP 选择器映射到真实 observed endpoint。
+- 真实 `POST /api/control` 测试：显式目标为陈旧 UDP 地址且 `last_valid_ip` 同值时，Baseline 仍向该地址发送；Candidate 不产生 UDP 单播目标。
+- 管理台静态测试：单设备按钮不再回退到历史 `last_valid_ip`，缺少可用选择器时禁用。
+- Run #329：**683 tests / 1 skipped**，成功；该轮的显式目标用例尚未正确把测试参数传入 HTTP 请求，不能作为显式目标端到端证据。
+- Run #330：失败，原因是测试 Harness 对 Candidate 的预期安全行为（不发送任何 UDP 包）仍断言必须存在 UDP 发送记录文件；这是测试断言问题，不是运行时代码失败。
+- Run #331：修正 Harness，允许显式目标安全拒绝时没有 UDP 发送记录；**683 tests / 1 skipped**，全部成功；其他非 Android 检查成功，Android Build 按路径过滤 skipped。
+
+### 生产移植白名单更新
+
+显式目标路由修复属于 `server2.py` 运行时代码白名单的一部分。生产移植时必须同时移植并复核：
+
+- `resolve_explicit_udp_targets()`；
+- `smart_send()` 显式字符串 / 列表目标分支；
+- 管理台 `reported_local_ip`、`btn_ip` 和禁用状态逻辑；
+- 相应回归测试（生产测试需按生产仓库测试结构重新编写，不复制 Candidate baseline wrapper）。
+
+只移植先前 A～E 修复而漏掉本节显式目标分支，会留下 UDP TTL 绕过路径，**不得验收为完整 Server2 IP provenance 修复**。
+
+### 当前阶段与生产状态
+
+- Server2 IP provenance Candidate：显式目标路由修复与 Run #331 验收通过。
+- TS-NET-01：`OPEN`。
+- Stage 0：`IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 生产分支当前 HEAD（本次文档提交前）：`8b1cb8b99abf663c0f8733e4c6f8132fe87c290c`。
+- 生产 `server2.py` Blob：`72b4709d5a78583af022e0e034a161dc44978d91`，仍与固定生产 Baseline 一致；生产运行时代码未修改。
+- 不进入 Stage 1；仍须先满足 Stage 0 Exit、Framework Design Freeze，并取得用户明确授权。
