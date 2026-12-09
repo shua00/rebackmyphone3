@@ -264,6 +264,12 @@ public class TrackingService extends Service implements LocationListener {
     public static volatile int GLOBAL_BATTERY_LEVEL = -1;
 
     private volatile boolean serviceDestroyed = false;
+    // Serializes system callback/location registration with service teardown.
+    private final Object singleLocationRequestLock = new Object();
+    private final ServiceRegistrationGate registrationGate = new ServiceRegistrationGate();
+    private LocationListener singleLocationListener;
+    private Handler singleLocationTimeoutHandler;
+    private Runnable singleLocationTimeoutRunnable;
     // 每个进程只生成一次；进程被系统杀死后重启会得到新的 Session。
     private static final String PROCESS_SESSION_ID = java.util.UUID.randomUUID().toString();
     private static final long PROCESS_START_WALL_TIME_MS = System.currentTimeMillis();
@@ -468,6 +474,93 @@ public class TrackingService extends Service implements LocationListener {
     // At most one rejection diagnostic per live nonce; removed with the challenge lifecycle.
     private final java.util.concurrent.ConcurrentHashMap<String, Boolean> pendingPeerChallengeRejectionLogged =
             new java.util.concurrent.ConcurrentHashMap<>();
+    // Receipt capture is intentionally on the authenticated ingress thread; workers never
+    // reconstruct provenance from a replacement Listener or a peer-wide compatibility cache.
+    /**
+     * Immutable proof that an ACK was authenticated and matched the exact live route
+     * while it was received. It authorizes only message-scoped durable ACK mutation;
+     * it never authorizes peer-route changes or UDP sends after listener retirement.
+     */
+    private static final class AckIngressReceipt {
+        final String messageId;
+        final String peerId;
+        final String pathFingerprint;
+        final DatagramSocket socket;
+        final long listenerGeneration;
+        final long resourceLeaseId;
+        final java.net.InetSocketAddress endpoint;
+        final String ackType;
+        final int fragmentIndex;
+        final LanChatPathRegistry.RouteBinding routeBinding;
+
+        AckIngressReceipt(String messageId, String peerId, LanChatDispatchContext context,
+                java.net.InetSocketAddress endpoint, String ackType, int fragmentIndex,
+                LanChatPathRegistry.RouteBinding routeBinding) {
+            this.messageId = messageId;
+            this.peerId = peerId;
+            this.pathFingerprint = context.pathFingerprint;
+            this.socket = context.socket;
+            this.listenerGeneration = context.listenerGeneration;
+            this.resourceLeaseId = context.lease.resourceLeaseId;
+            this.endpoint = endpoint;
+            this.ackType = ackType;
+            this.fragmentIndex = fragmentIndex;
+            this.routeBinding = routeBinding;
+        }
+
+        boolean matches(String candidateMessageId, String candidatePeerId,
+                java.net.InetAddress address, int port, LanChatDispatchContext context,
+                String candidateAckType, int candidateFragmentIndex) {
+            if (context == null || address == null || routeBinding == null
+                    || !messageId.equals(candidateMessageId) || !peerId.equals(candidatePeerId)
+                    || !ackType.equals(candidateAckType) || fragmentIndex != candidateFragmentIndex
+                    || socket != context.socket || !pathFingerprint.equals(context.pathFingerprint)
+                    || listenerGeneration != context.listenerGeneration
+                    || resourceLeaseId != context.lease.resourceLeaseId
+                    || !endpoint.equals(new java.net.InetSocketAddress(address, port))) return false;
+            return routeBinding.listener != null && routeBinding.route != null
+                    && routeBinding.listener.socket == socket
+                    && routeBinding.listener.generation == listenerGeneration
+                    && pathFingerprint.equals(routeBinding.route.pathFingerprint)
+                    && peerId.equals(routeBinding.route.peerId)
+                    && endpoint.equals(routeBinding.route.endpoint)
+                    && (routeBinding.pathVersion == null || routeBinding.pathVersion.equals(context.pathVersion));
+        }
+    }
+
+    private AckIngressReceipt captureAckIngressReceipt(String messageId, String peerId,
+            java.net.InetAddress sourceAddress, int sourcePort, LanChatDispatchContext context,
+            String ackType, int fragmentIndex) {
+        if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()
+                || sourceAddress == null || context == null
+                || context.role != LanChatListenerKey.Role.UNICAST) return null;
+        final java.net.InetSocketAddress endpoint =
+                new java.net.InetSocketAddress(sourceAddress, sourcePort);
+        final java.util.concurrent.atomic.AtomicReference<AckIngressReceipt> captured =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            // Serialize receipt capture with Path Owner/Listener revoke. This is a short
+            // in-memory read-side admission only; no SQLite work or network I/O is done
+            // while the Path Gate is held.
+            boolean admitted = context.dispatch(lanDispatchGate, lanPathLifecycle, () -> {
+                LanChatPathRegistry.RouteBinding binding =
+                        lanChatPathRegistry.findCurrentPeerRouteBinding(peerId,
+                                context.pathFingerprint, context.socket,
+                                context.listenerGeneration, endpoint,
+                                android.os.SystemClock.elapsedRealtime());
+                if (binding == null || !binding.isCurrentAndUsable()
+                        || binding.listener.resourceOwner != context.resourceOwner
+                        || (binding.pathVersion != null
+                            && !binding.pathVersion.equals(context.pathVersion))) return;
+                captured.set(new AckIngressReceipt(messageId, peerId, context, endpoint,
+                        ackType, fragmentIndex, binding));
+            });
+            return admitted ? captured.get() : null;
+        } catch (Exception rejected) {
+            return null;
+        }
+    }
+
     // A challenge nonce is valid only on the exact listener path/socket epoch that sent it.
     private static final class PendingPeerChallengeIngress {
         final String pathFingerprint;
@@ -2168,7 +2261,9 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void registerBatteryMonitor() {
-        batteryMonitor = new BroadcastReceiver() {
+        registrationGate.runIfOpen(() -> {
+            if (serviceDestroyed || batteryMonitor != null) return;
+            batteryMonitor = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (!Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) return;
@@ -2201,7 +2296,9 @@ public class TrackingService extends Service implements LocationListener {
             registerReceiver(batteryMonitor, filter);
         } catch (Exception e) {
             FileLogger.log(this, "BATTERY", "❌ 注册电池监听失败: " + e.getMessage());
+            batteryMonitor = null;
         }
+        });
     }
 
     private void sendLowBatterySms(int percent) {
@@ -4790,6 +4887,8 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void registerNetworkCallback() {
+        registrationGate.runIfOpen(() -> {
+        if (serviceDestroyed) return;
         ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
         // Registration is a pair: default-route and all-Wi-Fi observers must both exist.
@@ -4888,6 +4987,7 @@ public class TrackingService extends Service implements LocationListener {
             wifiLanNetworkCallback = null;
             FileLogger.log(this, "NETWORK", "❌ 网络回调成对注册失败，已回滚并等待自愈重试: " + e.getMessage());
         }
+        });
     }
 
     // The debounce timer runs on the main Handler, but network IPC, offline queue
@@ -5039,6 +5139,8 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void startLocationUpdates() {
+        registrationGate.runIfOpen(() -> {
+        if (serviceDestroyed || locationManager == null) return;
         try {
             locationManager.removeUpdates(this);
             boolean gpsOn = false;
@@ -5093,6 +5195,7 @@ public class TrackingService extends Service implements LocationListener {
         } catch (Exception e) {
             FileLogger.log(this, "LOCATION", "❌ 注册定位监听失败: " + e.getMessage());
         }
+        });
     }
 
     @Override
@@ -5111,55 +5214,83 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void requestSingleLocationAndReport() {
-        final boolean[] reported = new boolean[]{false};
-        final Handler timeoutHandler = new Handler(Looper.getMainLooper());
-        final LocationListener singleListener = new LocationListener() {
-            @Override
-            public void onLocationChanged(Location location) {
-                if (location != null) {
-                    lastLocation = location;
-                    FileLogger.log(TrackingService.this, "LOCATION", "📍 单次定位成功: provider="
-                            + location.getProvider() + ", acc=" + location.getAccuracy() + "m");
+        registrationGate.runIfOpen(() -> { synchronized (singleLocationRequestLock) {
+            if (serviceDestroyed || locationManager == null) return;
+            // A repeated startup trigger replaces the previous one-shot request.
+            cancelSingleLocationRequestLocked();
+            final java.util.concurrent.atomic.AtomicBoolean reported =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            final Handler timeoutHandler = new Handler(Looper.getMainLooper());
+            final LocationListener singleListener = new LocationListener() {
+                @Override
+                public void onLocationChanged(Location location) {
+                    if (serviceDestroyed || !reported.compareAndSet(false, true)) return;
+                    if (location != null) {
+                        lastLocation = location;
+                        FileLogger.log(TrackingService.this, "LOCATION", "📍 单次定位成功: provider="
+                                + location.getProvider() + ", acc=" + location.getAccuracy() + "m");
+                    }
+                    finishSingleLocationRequest(this);
+                    if (!serviceDestroyed) sendReport(true, false);
                 }
-                if (!reported[0]) {
-                    reported[0] = true;
-                    timeoutHandler.removeCallbacksAndMessages(null);
-                    try { locationManager.removeUpdates(this); } catch (Exception ignored) {}
-                    sendReport(true, false);
-                }
-            }
-            @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
-            @Override public void onProviderEnabled(String provider) {}
-            @Override public void onProviderDisabled(String provider) {}
-        };
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
-                FileLogger.log(this, "LOCATION", "📡 已请求 FUSED_PROVIDER（单次）");
-            } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 FUSED_PROVIDER 失败（忽略）: " + e.getMessage()); }
-        }
-        try {
-            List<String> pl = locationManager.getProviders(true);
-            if (pl != null && pl.contains(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
-                FileLogger.log(this, "LOCATION", "📡 已请求 NETWORK provider（单次）");
-            }
-        } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 NETWORK 失败: " + e.getMessage()); }
-        try {
-            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
-            FileLogger.log(this, "LOCATION", "📡 已请求 GPS provider（单次）");
-        } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 GPS 失败: " + e.getMessage()); }
-
-        timeoutHandler.postDelayed(() -> {
-            if (!reported[0]) {
-                reported[0] = true;
-                try { locationManager.removeUpdates(singleListener); } catch (Exception ignored) {}
+                @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+                @Override public void onProviderEnabled(String provider) {}
+                @Override public void onProviderDisabled(String provider) {}
+            };
+            Runnable timeoutRunnable = () -> {
+                if (serviceDestroyed || !reported.compareAndSet(false, true)) return;
+                finishSingleLocationRequest(singleListener);
+                if (serviceDestroyed) return;
                 FileLogger.log(this, "LOCATION", "⚠️ 60 秒内未获取到新定位，lastLocation="
                         + (lastLocation != null ? ("旧值(lat=" + lastLocation.getLatitude() + ")") : "无"));
                 sendReport(true, false);
+            };
+            singleLocationListener = singleListener;
+            singleLocationTimeoutHandler = timeoutHandler;
+            singleLocationTimeoutRunnable = timeoutRunnable;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
+                    FileLogger.log(this, "LOCATION", "📡 已请求 FUSED_PROVIDER（单次）");
+                } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 FUSED_PROVIDER 失败（忽略）: " + e.getMessage()); }
             }
-        }, 60000);
+            try {
+                List<String> pl = locationManager.getProviders(true);
+                if (pl != null && pl.contains(LocationManager.NETWORK_PROVIDER)) {
+                    locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
+                    FileLogger.log(this, "LOCATION", "📡 已请求 NETWORK provider（单次）");
+                }
+            } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 NETWORK 失败（忽略）: " + e.getMessage()); }
+            try {
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
+                FileLogger.log(this, "LOCATION", "📡 已请求 GPS_PROVIDER（单次）");
+            } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 GPS 失败（忽略）: " + e.getMessage()); }
+            timeoutHandler.postDelayed(timeoutRunnable, 60000L);
+        } });
+    }
+
+    private void finishSingleLocationRequest(LocationListener listener) {
+        synchronized (singleLocationRequestLock) {
+            if (listener == null || singleLocationListener != listener) return;
+            cancelSingleLocationRequestLocked();
+        }
+    }
+
+    // Must be called while holding singleLocationRequestLock.
+    private void cancelSingleLocationRequestLocked() {
+        LocationListener listener = singleLocationListener;
+        Handler timeoutHandler = singleLocationTimeoutHandler;
+        Runnable timeoutRunnable = singleLocationTimeoutRunnable;
+        singleLocationListener = null;
+        singleLocationTimeoutHandler = null;
+        singleLocationTimeoutRunnable = null;
+        if (timeoutHandler != null && timeoutRunnable != null) {
+            timeoutHandler.removeCallbacks(timeoutRunnable);
+        }
+        if (locationManager != null && listener != null) {
+            try { locationManager.removeUpdates(listener); } catch (Exception ignored) {}
+        }
     }
 
     private Location acquireFreshLocation(long timeoutMs) {
@@ -6534,14 +6665,8 @@ public class TrackingService extends Service implements LocationListener {
             }
 
             if (alreadyListening) {
-                // Coalesce listener recovery on the LAN scheduler, not the main Looper.
-                if (rescueListenerRetryScheduled.compareAndSet(false, true)) {
-                    boolean scheduled = scheduleLanChatTask("rescue-listener-retry", () -> {
-                        rescueListenerRetryScheduled.set(false);
-                        triggerRescueListener();
-                    }, 8000L);
-                    if (!scheduled) rescueListenerRetryScheduled.set(false);
-                }
+                // A live listener needs no periodic retry. Its owner reports actual
+                // termination; network/path events may request a restart when stopped.
                 return;
             }
             startRescueListener();
@@ -8787,9 +8912,12 @@ public class TrackingService extends Service implements LocationListener {
                 final java.net.InetAddress sourceAddress = packet.getAddress();
                 final LanChatStore store = lanChatStore;
                 try {
+                    final AckIngressReceipt ackReceipt = captureAckIngressReceipt(
+                            messageId, senderId, sourceAddress, sourcePort, ingressContext,
+                            "chat.ack", -1);
                     lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(
                             messageId, senderId, sourceAddress, sourcePort, store,
-                            ingressContext, packetReceivedAtElapsedMs, true));
+                            ingressContext, packetReceivedAtElapsedMs, true, ackReceipt));
                 } catch (java.util.concurrent.RejectedExecutionException rejected) {
                     FileLogger.log(this, "CHAT", "⚠️ LAN ACK IO 队列已满，保留发送端待确认状态 message="
                             + messageId + " peer=" + senderId);
@@ -8811,9 +8939,12 @@ public class TrackingService extends Service implements LocationListener {
                 final java.net.InetAddress sourceAddress = packet.getAddress();
                 final LanChatStore store = lanChatStore;
                 try {
+                    final AckIngressReceipt ackReceipt = captureAckIngressReceipt(
+                            messageId, senderId, sourceAddress, sourcePort, ingressContext,
+                            "chat.fragment.ack", fragmentIndex);
                     lanChatAckExecutor.execute(() -> processAuthenticatedLanChatFragmentAck(
                             messageId, senderId, sourceAddress, sourcePort, fragmentIndex,
-                            store, ingressContext, packetReceivedAtElapsedMs, true));
+                            store, ingressContext, packetReceivedAtElapsedMs, true, ackReceipt));
                 } catch (java.util.concurrent.RejectedExecutionException rejected) {
                     FileLogger.log(this, "CHAT", "⚠️ fragment ACK IO 队列已满，保留位图待重传 message="
                             + messageId + " peer=" + senderId + " index=" + fragmentIndex);
@@ -9162,17 +9293,21 @@ public class TrackingService extends Service implements LocationListener {
     private void processAuthenticatedLanChatFragmentAck(String messageId, String senderId,
             java.net.InetAddress sourceAddress, int sourcePort, int fragmentIndex,
             LanChatStore store, LanChatDispatchContext ingressContext,
-            long packetReceivedAtElapsedMs, boolean allowEndpointGrace) {
-        if (store == null || sourceAddress == null || ingressContext == null || !ingressContext.isCurrent()) return;
+            long packetReceivedAtElapsedMs, boolean allowEndpointGrace, AckIngressReceipt ackReceipt) {
+        boolean receiptAdmitted = ackReceipt != null && ackReceipt.matches(messageId, senderId,
+                sourceAddress, sourcePort, ingressContext, "chat.fragment.ack", fragmentIndex);
+        if (store == null || sourceAddress == null || ingressContext == null
+                || (!ingressContext.isCurrent() && !receiptAdmitted)) return;
         final String ingressPath = ingressContext.pathFingerprint;
         final DatagramSocket ingressSocket = ingressContext.socket;
         final long ingressGeneration = ingressContext.listenerGeneration;
-        LanChatPathRegistry.RouteBinding routeBinding =
-                lanChatPathRegistry.findCurrentPeerRouteBinding(senderId, ingressPath,
+        LanChatPathRegistry.RouteBinding routeBinding = receiptAdmitted
+                ? ackReceipt.routeBinding
+                : lanChatPathRegistry.findCurrentPeerRouteBinding(senderId, ingressPath,
                         ingressSocket, ingressGeneration,
                         new java.net.InetSocketAddress(sourceAddress, sourcePort),
                         android.os.SystemClock.elapsedRealtime());
-        boolean routeMatches = routeBinding != null;
+        boolean routeMatches = receiptAdmitted || routeBinding != null;
         // The legacy SQLite endpoint ledger has no path key. Keep it only while exactly
         // one listener exists; once multiple ingress paths are active, require a path-bound
         // Registry route instead of allowing a peer-wide endpoint to authorize another path.
@@ -9199,7 +9334,7 @@ public class TrackingService extends Service implements LocationListener {
                         try {
                             lanChatAckExecutor.execute(() -> processAuthenticatedLanChatFragmentAck(
                                     messageId, senderId, sourceAddress, sourcePort, fragmentIndex,
-                                    store, ingressContext, packetReceivedAtElapsedMs, false));
+                                    store, ingressContext, packetReceivedAtElapsedMs, false, ackReceipt));
                         } catch (java.util.concurrent.RejectedExecutionException ignored) {
                             FileLogger.log(this, "CHAT", "fragment ACK endpoint recheck queue full message="
                                     + messageId + " peer=" + senderId);
@@ -9214,7 +9349,7 @@ public class TrackingService extends Service implements LocationListener {
                     + " reason=unverified_endpoint");
             return;
         }
-        if (!ingressContext.isCurrent()) return;
+        if (!ingressContext.isCurrent() && !receiptAdmitted) return;
         boolean saved = runLanChatTargetAckMutation(messageId, senderId,
                 () -> store.acknowledgeTargetFragment(messageId, senderId, fragmentIndex));
         if (!saved) {
@@ -9237,19 +9372,24 @@ public class TrackingService extends Service implements LocationListener {
 
     private void processAuthenticatedLanChatAck(String messageId, String senderId,
             java.net.InetAddress sourceAddress, int sourcePort, LanChatStore store,
-            LanChatDispatchContext ingressContext, long packetReceivedAtElapsedMs, boolean allowDiscoveryGrace) {
-        if (store == null || sourceAddress == null || ingressContext == null || !ingressContext.isCurrent()) return;
+            LanChatDispatchContext ingressContext, long packetReceivedAtElapsedMs, boolean allowDiscoveryGrace,
+            AckIngressReceipt ackReceipt) {
+        boolean receiptAdmitted = ackReceipt != null && ackReceipt.matches(messageId, senderId,
+                sourceAddress, sourcePort, ingressContext, "chat.ack", -1);
+        if (store == null || sourceAddress == null || ingressContext == null
+                || (!ingressContext.isCurrent() && !receiptAdmitted)) return;
         final String ingressPath = ingressContext.pathFingerprint;
         final DatagramSocket ingressSocket = ingressContext.socket;
         final long ingressGeneration = ingressContext.listenerGeneration;
         long ackQueueMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
         long ackPersistStarted = android.os.SystemClock.elapsedRealtime();
-        LanChatPathRegistry.RouteBinding routeBinding =
-                lanChatPathRegistry.findCurrentPeerRouteBinding(senderId, ingressPath,
+        LanChatPathRegistry.RouteBinding routeBinding = receiptAdmitted
+                ? ackReceipt.routeBinding
+                : lanChatPathRegistry.findCurrentPeerRouteBinding(senderId, ingressPath,
                         ingressSocket, ingressGeneration,
                         new java.net.InetSocketAddress(sourceAddress, sourcePort),
                         android.os.SystemClock.elapsedRealtime());
-        boolean routeMatches = routeBinding != null;
+        boolean routeMatches = receiptAdmitted || routeBinding != null;
         // A live authenticated route already proves this exact sender endpoint. Avoid a
         // redundant SQLite endpoint lookup on the common ACK fast path; do not label the
         // skipped persisted check as a match in diagnostics.
@@ -9287,7 +9427,7 @@ public class TrackingService extends Service implements LocationListener {
                     try {
                         lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(
                                 messageId, senderId, sourceAddress, sourcePort, store,
-                                ingressContext, packetReceivedAtElapsedMs, false));
+                                ingressContext, packetReceivedAtElapsedMs, false, ackReceipt));
                     } catch (java.util.concurrent.RejectedExecutionException rejected) {
                         FileLogger.log(this, "CHAT", "⚠️ LAN ACK 路由复核队列已满，继续保留待确认 message="
                                 + messageId + " peer=" + senderId);
@@ -9323,7 +9463,7 @@ public class TrackingService extends Service implements LocationListener {
         // Re-read the current latch/expected set after any asynchronous route grace.
         java.util.concurrent.CountDownLatch latch = pendingChatAcks.get(messageId);
         java.util.Set<String> expected = pendingChatAckPeers.get(messageId);
-        if (!ingressContext.isCurrent()) return;
+        if (!ingressContext.isCurrent() && !receiptAdmitted) return;
         boolean persistedAck = runLanChatTargetAckMutation(messageId, senderId,
                 () -> store.acknowledge(messageId, senderId));
         if (persistedAck) {
@@ -11018,11 +11158,16 @@ public class TrackingService extends Service implements LocationListener {
 
     @Override
     public void onDestroy() {
+        // Close the registration fence before any teardown work can race a new platform registration.
+        registrationGate.close();
         super.onDestroy();
         logLifecycle("SERVICE_DESTROY", "isForegroundStarted=" + isForegroundStarted);
         FileLogger.log(this, "SERVICE", "🛑 服务销毁");
         lanDispatchGate.closeService(() -> {
-            serviceDestroyed = true;
+            synchronized (singleLocationRequestLock) {
+                serviceDestroyed = true;
+                cancelSingleLocationRequestLocked();
+            }
             revokeAllLanPathResourceOwnersForService();
         });
         // Serialize with scheduleNextReport so no stale hardware alarm survives teardown.
@@ -11109,7 +11254,25 @@ public class TrackingService extends Service implements LocationListener {
         } catch (Exception ignored) {}
         activeBubbles.clear();
 
-        if (batteryMonitor != null) { try { unregisterReceiver(batteryMonitor); } catch (Exception ignored) {} }
+        {
+            if (batteryMonitor != null) {
+                try { unregisterReceiver(batteryMonitor); } catch (Exception ignored) {}
+                batteryMonitor = null;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (networkCallback != null) {
+                if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    try { cm.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) {}
+                }
+                networkCallback = null;
+            }
+            if (wifiLanNetworkCallback != null) {
+                if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    try { cm.unregisterNetworkCallback(wifiLanNetworkCallback); } catch (Exception ignored) {}
+                }
+                wifiLanNetworkCallback = null;
+            }
+        }
         if (lanHotspotStateReceiver != null) {
             try { unregisterReceiver(lanHotspotStateReceiver); } catch (Exception ignored) { }
             lanHotspotStateReceiver = null;
@@ -11121,13 +11284,6 @@ public class TrackingService extends Service implements LocationListener {
         // Its finally block is the sole release point; Service teardown must not race it.
         if (sensorManager != null && motionListener != null) sensorManager.cancelTriggerSensor(motionListener, motionSensor);
         handler.removeCallbacks(networkRefreshRunnable);
-        try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm != null && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) cm.unregisterNetworkCallback(networkCallback);
-            if (cm != null && wifiLanNetworkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                cm.unregisterNetworkCallback(wifiLanNetworkCallback);
-            }
-        } catch (Exception ignored) {}
     }
 
     // ★ 补丁3：无痕极速复活（划掉后台后 2 秒内由 AlarmManager + JobScheduler 双路拉活）
