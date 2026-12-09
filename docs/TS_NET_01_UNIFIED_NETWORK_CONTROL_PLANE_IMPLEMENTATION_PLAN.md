@@ -3079,3 +3079,29 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 2. 在隔离测试环境验证 Armbian systemd StopTimeout；如果暂时无法访问设备，明确标记 NOT VERIFIED，不用 Linux 子进程 CI 代替。
 3. 继续遵循 Stage 0 只读与退出门槛；本节通过不构成 TS-NET-01 Exit，不授权生产同步。Stage 0 Exit 后先 Framework Design Freeze。
 
+## 阶段 0 审计补充 0.40.36：Python 三服务真实 Listener Harness shutdown / hard-stop 证据收敛（2026-12-09）
+
+### 一、精确隔离候选与 CI
+
+- 生产权威分支：shua00/rebackmyphone3 / feature/lan-p2p-v2-only；本节核验时 HEAD 为 f49c7e4367acc836439ae85d94f6bd7291798bc4。本批未修改生产运行时代码、生产测试、协议、schema、依赖或 workflow。
+- 隔离测试分支：shua00/rebackmyphone3test / test/ts-net-01-p0-ingress-lease-20261205；本批最终测试代码 SHA：5bd73065267753ecbdc867d88ee4063d109eaa59。
+- Run [48219618284](https://github.com/shua00/rebackmyphone3test/actions/runs/48219618284)（#307）：chat.py / rescue2.py hard-stop Candidate 与固定生产 Baseline wrapper 通过；Python 661 passed / 1 skipped。
+- Run [48220294568](https://github.com/shua00/rebackmyphone3test/actions/runs/48220294568)（#308）：Server2 永久 SQLite schema lock Worker 探针通过；Python 662 passed / 1 skipped。
+- Run [48220504264](https://github.com/shua00/rebackmyphone3test/actions/runs/48220504264)（#309）：Server2 永久 HTTP Executor Worker 外部强制终止探针通过；Python 663 passed / 1 skipped。
+- 三轮 CI 的其余非 Android jobs 均成功；Android Build 按路径过滤 skipped。每个 Run 均对应各自精确提交，不能把 Run #309 的结果回填为此前提交的 CI。
+
+### 二、三服务 shutdown / hard-stop 证据
+
+1. **chat.py / rescue2.py：** 对真实 HTTP Listener 注入永久阻塞 Handler。Candidate SIGTERM 后仍存活，父进程模拟 supervisor 强制终止并验证进程与 TCP/UDP 端口释放；固定生产 Baseline wrapper 按其历史真实入口启动，验证 OS 默认 SIGTERM，不假设 Baseline 存在当前 _run_service()。
+2. **server2.py SQLite：** 父进程持有 SQLite BEGIN EXCLUSIVE，真实 UDP startup Listener 在 schema migration 中等待锁。SIGTERM 后 shutdown report 保留 timed_out=true 和存活 UDP Worker，main TCP / health TCP / UDP Socket 均关闭，daemon Worker 不阻止进程按有界路径退出。
+3. **server2.py Executor：** 真实 TCP accept loop 将永久阻塞 Handler 提交到 ThreadPoolExecutor；SIGTERM 后报告未完成 Executor 工作且进程仍存活；父进程执行模拟 supervisor SIGKILL，确认进程退出和 TCP/UDP 端口释放。
+4. **Listener rebind 组合：** 既有隔离提交 e67ff1bf42ba331b642103291cbe8b7565037416 / Run #300 已在 chat.py、rescue2.py、server2.py 三服务上，把旧 Message ingress、Listener rebind、新 endpoint nonce 验证和旧任务释放放在同一确定性场景中，复现旧任务将 active endpoint 覆盖回旧地址并降级 suspect。
+
+### 三、证据等级与未关闭边界
+
+- 本批是隔离 Linux CI 中真实 Python 子进程、TCP/UDP Socket、SQLite 临时库和 loopback 的服务级证据；不是物理 LAN、多网卡、Android OEM、Armbian systemd 或部署主机验收。
+- chat.py / rescue2.py hard-stop 探针同时运行固定生产 Baseline 与 Candidate；本批 Server2 SQLite lock / Executor hard-stop 新探针运行在 Candidate，不能外推为 Server2 固定 Baseline 的 shutdown 对照结论。
+- 父进程 proc.kill() 仅模拟外部 supervisor 的进程级强制终止能力；Armbian systemd 的 KillSignal、TimeoutStopSec、SendSIGKILL、实际 stop 时间、日志和进程树仍为 NOT VERIFIED，本批未连接主机。
+- 该结果关闭的是 Python 三服务真实 Listener Harness 的本批隔离 shutdown/hard-stop 子项，不等于 TS-NET-01 整体完成。Stage 0 的 TrackingService 全调用图、统一 Snapshot/Desired-Actual 缺口、Transfer/Peer Route/Retry 及 API/OEM/真实 AP 广播等审计线仍需按 §7 退出门槛核实。
+- 当前状态保持：TS-NET-01 OPEN；Stage 0 IN_PROGRESS / NOT PASSED / NOT EXIT。不得进入 Stage 1 或修改生产运行时代码。Stage 0 Exit 后先完成 Framework Design Freeze，再讨论下一阶段；任何生产同步均须另行明确授权。
+- 隔离仓库 shutdown 详细证据见 docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md §16；P0 ingress/rebind 组合证据见隔离 Harness 记录及 Run #300。
