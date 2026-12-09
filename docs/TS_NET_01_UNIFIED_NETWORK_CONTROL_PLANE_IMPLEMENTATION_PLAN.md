@@ -3471,3 +3471,60 @@ Candidate 相对直接修复基点的运行时代码改动集中在 `server2.py`
 ### 当前判定
 
 R-REG-1～R-REG-3 尚未动态复现或修复；R-REG-4 已纠正为观察项。当前仅完成测试设计和源码身份校准，不修改 Android 运行时代码，不创建生产移植批次。TS-NET-01 仍为 `OPEN`，Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## §0.40.46 R-REG-1 双注册 Baseline/Candidate 动态验证结果（2026-12-09）
+
+### 精确生产源码基线已建立
+
+- 生产分支固定文档基点：`c016d7d86c9368e07130c2deaff8f0d1fabf0bb8`
+- 生产 `TrackingService.java` Blob：`8be30a62c67033284ff141fd04ce508866f11101`
+- 测试仓库原 `feature/lan-p2p-v2-only` 的 TrackingService Blob 为 `3cd9def09d8f63c1e46cc0df13dba9814e1c67ea`，与生产不一致。
+- 对生产/测试仓库 Git tree 进行逐项比较后，Android 相关差异为 4 个文件：`TrackingService.java`、`app/build.gradle`、`TrackingServiceLifecycleTest.java`、`diagnostics/DiagnosticExecutorTest.java`；Manifest 与其他 Android 主源码依赖一致。
+- 已在测试仓库建立 `test/android-r-reg-prod-baseline-20261209`，把上述 4 个文件按生产当前 HEAD 精确同步。
+- 对齐提交：`19c401b2e49378221213e5860663cb27ffb8a3cc`；CI Run #332，HEAD `12e434c02fcf96adfa0488145aae4847e2999bde`，成功。日志确认 `testDebugUnitTest`、`assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false` 均成功。
+- 该分支只用于测试仓库 Baseline，不修改生产运行时代码。
+
+### R-REG-1 测试接缝与复现方法
+
+- 在隔离测试分支加入 package-private `NetworkCallbackRegistrar` 接口；默认实现直接委托 Android `ConnectivityManager`，测试实现记录系统侧 callback 集合。
+- 用 `CountDownLatch` 阻塞 startupThread 的第一笔 default callback 注册；再从独立线程进入真实 `selfHeal()` 方法，确认第二条生产调用路径也已进入 `registerNetworkCallback()` 后才释放第一笔注册。
+- 测试同时断言注册器集合、默认 callback 注册次数、Wi-Fi callback 注册次数和 Service 字段引用；不以字段非 null 代替系统注册集合。
+- 注册器的 attempt/finished 钩子仅用于测试同步；它们不改变默认 Android 注册行为。旧 Python 源码契约测试最初仍按直接 `cm.register...` 字面结构解析，已调整为同时验证业务方法调用 registrar 与默认 registrar 委托 ConnectivityManager；后续 Python 验证通过。
+
+### Baseline 复现结果
+
+- 分支：`test/android-r-reg-01-baseline`
+- HEAD：`e59685da71af4ec753f17677bcb38e51a6ae3c55`
+- 当前 Baseline TrackingService Blob：`b3feb370a30244a9550302782483d4d8a1d610f8`（生产源码加无行为改变的测试接缝，没有注册互斥锁）。
+- CI Run #337：失败是本轮预期的缺陷复现；Python、Windows socket binding、三节点模拟器与 Rescue2 模拟器检查均通过。
+- Android 单元测试执行 476 项，其中仅新增的 `startupAndSelfHealConcurrentRegistrationMustPublishExactlyOnePair` 失败；失败点为 default-route callback 注册次数不等于 1。第一笔注册被屏障阻塞时，startup 与 selfHeal 两条路径均已进入注册方法，故这不是旧式“手动持有 registrationLock”的假测试。
+- 该结果确认当前生产逻辑在该并发交错下会尝试重复 default callback 注册。Baseline 红灯作为缺陷证据保留，不标记为修复通过。
+
+### Candidate 修复与验收
+
+- 分支：`test/android-r-reg-01-candidate`
+- HEAD：`fe639dd870ef716516a67f7ce3bf0811c5609e34`
+- Candidate TrackingService Blob：`8abacfaf60af955341c3016c3e1c99c6a68a0ad7`
+- 修复：新增单一 `networkCallbackRegistrationLock`；完整注册检查、清理、成对注册过程在锁内执行；`serviceDestroyed` 检查也在锁内。销毁入口在 `lanDispatchGate.closeService` 中通过同一把锁发布 destroyed 状态，确保销毁等待已进入的注册结束，销毁状态发布后不再允许新注册。
+- Baseline/Candidate 使用相同测试类与相同注册器屏障。
+- CI Run #338：HEAD 与 Candidate 分支最新提交一致，成功；`testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 全部通过；Python、Windows socket binding、三节点模拟器与 Rescue2 模拟器检查全部通过。
+
+### Run #217 历史治理成果保留边界
+
+- 已重新确认 Run #217：run ID `47765609856`，验收提交 `c6c53cc13010e27e335033066efacaad1701b057`，TrackingService Blob `c2a77b1e991d16fe794e7424f643f922c7956adb`，CI 成功。
+- 该 Blob 包含独立注销处理、注销失败句柄保留、进程级有界 Handler 清理重试、静态 callback + WeakReference，以及 API 23/24/25 注册失败回滚测试；测试文件 Blob 为 `a2f13ab1ebdabb67cb8c84bcb326a6391d59663b`。
+- 这些实现与本轮生产 Blob 不同，不能假定已存在于当前生产源码。本轮 R-REG-1 Candidate 尚未回移这批治理代码；下一批须在隔离 Candidate 中逐项移植并用原有测试回归，尤其补足 R-REG-3 的独立注销失败验证。不得因 Run #217 历史通过而提前关闭当前分支的 R-REG-3。
+
+### 当前风险状态与边界
+
+| ID | 当前状态 |
+|---|---|
+| R-REG-1 | **隔离 Candidate 修复并通过 Baseline/Candidate 对照**；生产源码未修改 |
+| R-REG-2 | 待用真实注册 IPC barrier 验证 Destroy × register；尚未关闭 |
+| R-REG-3 | 当前生产控制流风险仍开放；Run #217 历史治理待回移并针对当前基线回归 |
+| R-REG-4 | 仅作为 TaskRemoved 生命周期观察项；不计为已确认缺陷 |
+
+- 生产仓库 Android 运行时代码仍冻结；本节仅更新权威计划文档。
+- 不把 R-REG-1 Candidate 的成功等同于生产修复，不创建生产移植批次。
+- TS-NET-01 仍为 `OPEN`；Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；尚未达到 Stage 1 门槛。
