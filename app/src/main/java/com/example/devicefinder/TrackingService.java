@@ -9333,7 +9333,7 @@ public class TrackingService extends Service implements LocationListener {
                         try {
                             lanChatAckExecutor.execute(() -> processAuthenticatedLanChatFragmentAck(
                                     messageId, senderId, sourceAddress, sourcePort, fragmentIndex,
-                                    store, ingressContext, packetReceivedAtElapsedMs, false));
+                                    store, ingressContext, packetReceivedAtElapsedMs, false, ackReceipt));
                         } catch (java.util.concurrent.RejectedExecutionException ignored) {
                             FileLogger.log(this, "CHAT", "fragment ACK endpoint recheck queue full message="
                                     + messageId + " peer=" + senderId);
@@ -9426,7 +9426,7 @@ public class TrackingService extends Service implements LocationListener {
                     try {
                         lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(
                                 messageId, senderId, sourceAddress, sourcePort, store,
-                                ingressContext, packetReceivedAtElapsedMs, false));
+                                ingressContext, packetReceivedAtElapsedMs, false, ackReceipt));
                     } catch (java.util.concurrent.RejectedExecutionException rejected) {
                         FileLogger.log(this, "CHAT", "⚠️ LAN ACK 路由复核队列已满，继续保留待确认 message="
                                 + messageId + " peer=" + senderId);
