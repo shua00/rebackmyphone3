@@ -6577,14 +6577,8 @@ public class TrackingService extends Service implements LocationListener {
             }
 
             if (alreadyListening) {
-                // Coalesce listener recovery on the LAN scheduler, not the main Looper.
-                if (rescueListenerRetryScheduled.compareAndSet(false, true)) {
-                    boolean scheduled = scheduleLanChatTask("rescue-listener-retry", () -> {
-                        rescueListenerRetryScheduled.set(false);
-                        triggerRescueListener();
-                    }, 8000L);
-                    if (!scheduled) rescueListenerRetryScheduled.set(false);
-                }
+                // A live listener needs no periodic retry. Its owner reports actual
+                // termination; network/path events may request a restart when stopped.
                 return;
             }
             startRescueListener();
