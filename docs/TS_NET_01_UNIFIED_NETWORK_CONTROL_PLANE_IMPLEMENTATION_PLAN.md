@@ -3226,7 +3226,7 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 - 生产当前 `server2.py` Blob：`72b4709d5a78583af022e0e034a161dc44978d91`（仍与固定 Baseline 一致）
 - 隔离 Candidate 仓库：`shua00/rebackmyphone3test`
 - Candidate 分支：`candidate/ts-net-01-server2-ip-provenance-20261209`
-- Candidate HEAD：`da2e5cf9ed157c15fc65e0a4d8b79142460d4cde`
+- Candidate HEAD：`ce41c7088d8732b33082c81885d3c868654effac`
 - Candidate `server2.py` Blob：`78e2fd8d7dd0dfebe0086584367359b6832090f8`
 - Candidate 的直接修复基点：`30bbcbd45d3bdd8def8a31836f27298982a87f36`
 
@@ -3253,7 +3253,7 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 
 ### 证据边界与尚未完成事项
 
-- /api/control 动态测试通过测试 Harness 在服务内存状态中注入 UDP 观测值；它验证真实 HTTP 控制处理与 send-target 选择，但不等同于真实 UDP Listener 收包后刷新观测时间的端到端测试。
+- /api/control 动态测试通过真实 HTTP Listener 验证 send-target 选择；另有真实 UDP Listener ingress 测试发送 authenticated chat.message，并检查 Candidate 写入 udp_source_ip 与 udp_source_received_at。UDP ingress 测试使用 loopback，验证 Listener/解码/分发/状态写入链，不等同于真实 LAN 非 loopback 拓扑或真机广播投递验证。
 - HTTP 反向代理 source_ip 目前有字段/候选隔离测试，尚未在真实代理拓扑中动态复现。
 - 报告乱序的真实 HTTP 动态测试覆盖单条报告；批量报告复用同一发布 helper，当前以代码路径断言和 helper 测试覆盖，尚未单独做 batch 并发 barrier 测试。
 - reboot/uptime reset 覆盖比较规则，不代表真实 Android 重启现场验证；缺少 boot/instance ID 的限制仍存在。
@@ -3267,3 +3267,28 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 - Stage 0：仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 生产运行时代码：未修改；生产 `server2.py` Blob 仍为固定 Baseline。
 - 禁止进入 Stage 1，禁止把 Candidate 整体 cherry-pick/覆盖到生产分支。后续须先补齐 Stage 0 Exit 证据、完成 Framework Design Freeze，并等待用户明确授权，才可形成生产移植批次。
+
+
+## §0.40.41 Candidate 真实 UDP Listener ingress 证据补充（2026-12-09）
+
+### 最新 Candidate 身份与 CI
+
+- 隔离 Candidate 分支：`candidate/ts-net-01-server2-ip-provenance-20261209`
+- Candidate HEAD：`ce41c7088d8732b33082c81885d3c868654effac`
+- Candidate `server2.py` Blob：`78e2fd8d7dd0dfebe0086584367359b6832090f8`（本次仅扩充测试，运行时代码 Blob 未变）
+- Candidate 直接修复基点：`30bbcbd45d3bdd8def8a31836f27298982a87f36`
+- GitHub Actions Run `#326` / `48225869522`：成功；Python **678 passed / 1 skipped**；其他非 Android 检查成功；Android Build 按路径过滤 skipped。
+
+### 新增真实 UDP Listener ingress 测试
+
+测试通过真实 UDP Socket 向隔离 Server2 Listener 发送 authenticated `chat.message`，由实际 packet dispatcher 执行消息处理，再读取隔离进程中的状态快照：
+
+- 固定生产 Baseline：记录 `udp_source_ip`，没有独立 `udp_source_received_at`。
+- Candidate：记录 `udp_source_ip`，同时写入正值 `udp_source_received_at`。
+- 真实 `POST /api/control` 路由选择仍由另一组 HTTP Listener 测试验证：新鲜观测可进入远端候选；11 分钟且 offline 的旧观测不再进入 Candidate 远端单播，广播回退保留。
+
+该 UDP Listener 测试使用 loopback，目标是验证真实 Listener 收包、解码、分发和状态写入链。它不证明非 loopback LAN、热点、跨路由或真机 UDP 投递成功；这些仍属于后续现场/拓扑验证范围。
+
+### 当前阶段结论
+
+Server2 IP provenance A～E Candidate 修复与隔离 CI 已通过，具备进入下一步集中差异复核的条件；这不代表生产应用授权，也不代表 TS-NET-01 Stage 0 Exit。生产运行时代码仍未修改，生产 `server2.py` Blob 仍为 `72b4709d5a78583af022e0e034a161dc44978d91`。Stage 0 继续保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；必须先完成 Stage 0 Exit 与 Framework Design Freeze，再等待用户明确授权生产移植。
