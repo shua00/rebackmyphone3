@@ -3292,3 +3292,53 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 ### 当前阶段结论
 
 Server2 IP provenance A～E Candidate 修复与隔离 CI 已通过，具备进入下一步集中差异复核的条件；这不代表生产应用授权，也不代表 TS-NET-01 Stage 0 Exit。生产运行时代码仍未修改，生产 `server2.py` Blob 仍为 `72b4709d5a78583af022e0e034a161dc44978d91`。Stage 0 继续保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；必须先完成 Stage 0 Exit 与 Framework Design Freeze，再等待用户明确授权生产移植。
+
+
+## §0.40.42 Server2 IP provenance 批量报告与代理来源动态验收、移植边界（2026-12-09）
+
+### 最新隔离 Candidate 与 CI
+
+- 隔离仓库：`shua00/rebackmyphone3test`
+- Candidate 分支：`candidate/ts-net-01-server2-ip-provenance-20261209`
+- Candidate HEAD：`168ea29bcc25d8de3f64a0b0a31c198e36fba91d`
+- Candidate `server2.py` Blob：`78e2fd8d7dd0dfebe0086584367359b6832090f8`
+- Candidate 直接修复基点：`30bbcbd45d3bdd8def8a31836f27298982a87f36`
+- Run #327：Python **679 tests / 1 skipped**，成功；其他非 Android 检查成功；Android Build 按路径过滤 skipped。
+- Run #328：Python **680 tests / 1 skipped**，成功；其他非 Android 检查成功；Android Build 按路径过滤 skipped。
+
+### 本轮新增动态证据
+
+1. **真实 HTTP report_batch 乱序**：旧批量请求在 `save_report` 成功后由 barrier 暂停；新单条 `POST /api/report` 先发布；释放旧批量请求后读取 `GET /api/cmd_status`。固定生产 Baseline 复现旧批量报告覆盖新状态；Candidate 保留新状态。测试名：`test_delayed_old_http_batch_report_cannot_overwrite_newer_live_snapshot`。
+2. **反向代理 TCP peer 来源隔离**：通过真实 loopback TCP forwarding proxy 访问 Server2 HTTP Listener，服务端观察到的 HTTP TCP peer 为 `127.0.0.1`，报告设备自报 `local_ip=192.168.1.55`。随后调用目标 IP 匹配 helper：Baseline 将代理 peer 地址匹配为设备；Candidate 不匹配。测试名：`test_http_proxy_tcp_peer_is_not_a_device_ip_match_candidate`。
+3. 两项测试均纳入固定生产 Baseline wrapper 与 Candidate 主测试；Run #328 已通过。
+
+该代理测试是隔离的 loopback TCP forwarding proxy，不等同于 Cloudflare Tunnel / 真实公网反向代理部署拓扑；它证明 HTTP TCP peer 与设备自报地址在目标匹配上不应混为一谈。
+
+### 集中差异复核与生产移植白名单
+
+Candidate 相对直接修复基点的运行时代码改动集中在 `server2.py`，涉及：
+
+- UDP observed endpoint 独立时间戳和 10 分钟 TTL helper；UDP chat ingress 在实际收包处理时写入 `udp_source_received_at`。
+- `resolve_device_udp_route()` 只接受新鲜、有效、未 offline 的 UDP observed endpoint；HTTP `source_ip` 与设备自报 `local_ip` 不得成为 UDP observed route。
+- `resolve_target_devices()` 排除 HTTP `source_ip`，只按显式设备地址字段/新鲜 UDP 观测匹配。
+- 单条和批量报告统一调用原子、单调的 `_publish_report_state()`。
+- `_normalized_report_timestamp_ms()` 只接受有效毫秒级设备报告时间戳，不把 UDP 更新的通用 `received_at` 当成报告时间；`uptime_ms` 只用于同时间戳 tie-break。
+- `/api/cmd_status` 和控制发送路径不再将 HTTP `source_ip` 作为地址候选；控制 UDP 单播通过 `resolve_device_udp_route()`，不会用陈旧 `last_valid_ip` 绕过 UDP TTL。陈旧 `last_valid_ip` 仍可能作为 UI/历史显示提示，不能被解释为可用 Peer Route lease。
+
+**生产移植时只允许按上述白名单逐段移植和重新审查 `server2.py` 的运行时代码 hunks。** 不得整体覆盖 Candidate `server2.py`，不得顺带移植 Candidate 中的 `.github/workflows/build.yml`、`tests/test_lan_p2p_core.py`、`tests/test_server2_active_peer_discovery_ui.py` 或测试 Harness 文件。测试 Harness 的基线加载/路径适配仅留在隔离仓库。
+
+### 仍需 Framework Design Freeze 的参数/语义
+
+- UDP source route TTL = 10 分钟目前是 Candidate 暂定值，须结合 Peer Route lease、UDP heartbeat 频率和移动网络切换策略统一定稿。
+- 当前协议没有稳定 boot/instance ID；设备墙钟回拨不能可靠区分 reboot 与旧报告，Candidate 对较旧时间戳采取 fail-closed，需明确产品接受度。
+- `local_ip` 仍是设备自报字段，可用于显式设备匹配/展示；它不是 UDP 观察证明，不可作为 UDP 单播可信端点。
+- HTTP 代理动态验证仅覆盖 loopback forwarding proxy；真实 Cloudflare/Armbian 部署路径尚未验证。
+
+### 当前阶段与生产状态
+
+- Server2 IP provenance A～E：Candidate 实现与 Run #328 验收通过。
+- TS-NET-01：`OPEN`。
+- Stage 0：`IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 生产分支当前 HEAD（本次文档提交前）：`eb2bb9808395b045734d5d66f9d8d5e7dd917eb7`。
+- 生产 `server2.py` Blob：`72b4709d5a78583af022e0e034a161dc44978d91`，仍与固定生产 Baseline 一致；生产运行时代码未修改。
+- 本批尚未移植到生产分支；不得进入 Stage 1。须先满足 Stage 0 Exit、完成 Framework Design Freeze，并取得用户明确授权。
