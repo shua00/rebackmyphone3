@@ -1146,4 +1146,27 @@ public class TrackingServiceLifecycleTest {
         controller.destroy();
     }
 
+
+    @Test
+    public void registrationEntrypointsAreRejectedAfterServiceDestroy() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+
+        controller.destroy();
+
+        ServiceRegistrationGate gate =
+                (ServiceRegistrationGate) field(service, "registrationGate");
+        assertTrue("destroy must close the registration gate", gate.isClosed());
+
+        invokePrivate(service, "registerBatteryMonitor");
+        invokePrivate(service, "registerNetworkCallback");
+        invokePrivate(service, "startLocationUpdates");
+        invokePrivate(service, "requestSingleLocationAndReport");
+
+        assertNull(field(service, "batteryMonitor"));
+        assertNull(field(service, "networkCallback"));
+        assertNull(field(service, "wifiLanNetworkCallback"));
+        assertNull(field(service, "singleLocationListener"));
+    }
 }
