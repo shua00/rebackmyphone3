@@ -3592,7 +3592,7 @@ R-REG-1～R-REG-3 尚未动态复现或修复；R-REG-4 已纠正为观察项。
 - PR #5 候选 Run `48338443831` 8/8 Jobs success，Android 单测、Debug APK、Release APK 均成功。
 - PR #5 生产 Run `48339240670` attempt 1 因 Maven Central HTTP 429 失败；仅重跑失败 Build Job 后 attempt 2 8/8 Jobs success。
 - PR #5 生产 Artifact：`app-diagnostic-and-slim-apks`，826,423 bytes，ID `16301918494`。
-- 当前生产 `TrackingService.java` Blob：`e66e940afc656766a2bd97d7d33f972412cba28f`。
+- 本批运行时代码合并提交：`0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`；当前 `TrackingService.java` Blob：`e66e940afc656766a2bd97d7d33f972412cba28f`。后续治理文档提交不改变该 Blob。
 
 ### R-REG 状态与严格边界
 
