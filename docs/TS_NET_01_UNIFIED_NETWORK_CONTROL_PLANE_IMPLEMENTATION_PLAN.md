@@ -3083,7 +3083,7 @@ P0-5 屏障位于 Recovery Worker 启动调用内部、异常抛出之前；没�
 
 ### 一、精确隔离候选与 CI
 
-- 生产权威分支：shua00/rebackmyphone3 / feature/lan-p2p-v2-only；本节核验时 HEAD 为 f49c7e4367acc836439ae85d94f6bd7291798bc4。本批未修改生产运行时代码、生产测试、协议、schema、依赖或 workflow。
+- 生产权威分支：shua00/rebackmyphone3 / feature/lan-p2p-v2-only；本批开始核验时 HEAD 为 f49c7e4367acc836439ae85d94f6bd7291798bc4。本节记录提交 271ec7d523605ed12dd1ab7161868c2d00501079 及后续仅校准 SHA 口径的文档提交均为 docs-only；不改变被测运行时代码与测试身份。本批未修改生产运行时代码、生产测试、协议、schema、依赖或 workflow。
 - 隔离测试分支：shua00/rebackmyphone3test / test/ts-net-01-p0-ingress-lease-20261205；本批最终测试代码 SHA：5bd73065267753ecbdc867d88ee4063d109eaa59。
 - Run [48219618284](https://github.com/shua00/rebackmyphone3test/actions/runs/48219618284)（#307）：chat.py / rescue2.py hard-stop Candidate 与固定生产 Baseline wrapper 通过；Python 661 passed / 1 skipped。
 - Run [48220294568](https://github.com/shua00/rebackmyphone3test/actions/runs/48220294568)（#308）：Server2 永久 SQLite schema lock Worker 探针通过；Python 662 passed / 1 skipped。
