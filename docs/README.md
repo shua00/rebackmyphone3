@@ -4,6 +4,9 @@
 >
 > 生产仓库 `shua00/rebackmyphone3` 保存生产事实与正式规范；测试仓库 `shua00/rebackmyphone3test` 保存隔离候选和验证证据。测试分支、PR 或 CI 通过均不代表生产已同步或获得授权。
 
+>
+> 本轮文档整理已按 DOC-084 封存；未决历史证据、P4-19 与 Stage 0 状态以 [GOVERNANCE_MASTER.md §3.9](GOVERNANCE_MASTER.md#39-文档整理收尾与证据封存2026-12-09doc-084) 为准。
+
 ## 1. 最短阅读路径
 
 1. [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md)：当前状态、优先级、阶段门槛、授权和接续入口。

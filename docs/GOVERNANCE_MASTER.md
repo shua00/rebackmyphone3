@@ -580,3 +580,15 @@
 - 双仓库 Branch API 最新刷新为生产 7 分支、测试 20 分支；生产权威 HEAD `3caa90ad835ce1957d93173f89a904c0766cf006`，测试隔离权威 HEAD `b760394db83ca419047be05466fb829c3083eb38`。生产 PR #1 Open/head 对齐、#2 Merged；测试 PR #1/#2/#4 Draft/Open、#3/#5 Closed/未合并。五个测试 PR head 均不等于当前测试权威分支 HEAD。
 - 已复核 TS-NET-01 计划最新 §0.40.35、LAN P2P TODO/审计映射、TS-DB-07、TS-LC-01/02、TrackingService 专题和文档目录。历史快照均保留其适用边界；TS-DB-07 与旧 registrationLock 候选不得误当作当前生产实现或当前 ServiceRegistrationGate 候选。
 - 修复 LAN_P2P_TODO.md 一处 checkbox 换行格式问题，不改变 574 项状态。P4-19 仍需完成当前文档树 URL/Actions Run 全量差集、命令参数/权限/恢复步骤、部署边界和最终接续入口验收；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## 3.9 文档整理收尾与证据封存（2026-12-09，DOC-084）
+
+- **本轮整理范围封口：** 以生产权威分支 feature/lan-p2p-v2-only 在本次写入前的 HEAD 024fe1b6f3cfab48393391d929b15c5a531abda9 为审计快照。该快照的生产文档范围为 65 份 Markdown/TXT（60 Markdown + 5 TXT）；本轮已完成这 65 份文档的分批读取与既有审计结果汇总，不再扩展本次文档整理范围。
+- **DOC-069 历史 URL/Run 统计：** 保留历史审计基准的 509 次 URL 出现、460 个文档内唯一数之和、244 个跨文档唯一 URL（211 个 Actions Run URL + 33 个其他 URL）作为历史结果。对话中另有 212 个 Run 的工作统计，但未取得可逐项复算的 212 项原始集合，也未恢复 DOC-069 的 211 项原始集合；两者差集标记为 UNRESOLVED / RAW BASELINE SET MISSING。不得推断差异数量或把 212 标记为当前仓库已独立验证的完整全集。
+- **提取器口径：** 本轮分批简单 URL 正则合计 531 次命中，仅作为工作量交叉检查；它与 DOC-069 四类 Markdown/URL 提取规则不同，不能替代 509，也不能用于改写 244/211。
+- **DOC-075 ADB 统计：** 保留历史快照“按命令行语法提取 79 行实际命令”的原始记载；当前固定快照速查表为 300 行、76 行以 adb 开头、75 个空白规范化去重文本模板。历史逐项清单与提取规则未保存，故标记为 PARTIALLY RECONCILED / HISTORICAL EXTRACTION RULE MISSING；76、75 与 79 不互相替代。既有静态副作用和 Manifest 可达性结论继续有效，但不构成设备可执行性认证。
+- **部署边界：** Armbian 源码监听面已确认；实际公网可达性仍为 UNKNOWN / NOT VERIFIED。本轮未连接主机、未访问 endpoint。
+- **CI 与提交边界：** 本次写入前精确分支 HEAD 为上述快照；该 SHA 的 Push/PR workflow runs 与 Commit Status 均无匹配记录（0）。不得称其 CI 通过。本文档提交属于 docs-only，提交后仍需以新 SHA 独立核实 Actions；不得从旧提交继承 CI 结论。
+- **最终状态：** 本次“两轮文档整理”范围关闭，表示本批文档整理与证据分级已封存；不表示 P4-19 验收通过。P4-19 仍 OPEN；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。未完成事项仅保留为：①如恢复原始集合，再处理 211/212 Run 差集；②如恢复历史规则/清单，再处理 79 条 ADB 同口径复算；③取得 Armbian 现场证据后再核验公网边界。以上均不再阻塞本次文档整理收尾。
+- 本次只修改治理文档与索引；不修改 runtime/tests/protocol/schema/dependencies/workflow/TODO checkbox，不修改测试仓库、PR或分支策略，不执行设备、ADB、服务、数据库或部署主机操作。

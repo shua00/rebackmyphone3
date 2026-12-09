@@ -764,3 +764,15 @@
 - **格式问题：** `LAN_P2P_TODO.md` 第 158 行原本把 Android 系统能力边界 checkbox 与 Android 核心包实现 checkbox 连写在同一行，已仅修复换行，不改变任何 checkbox 状态或技术内容。该文件共 574 项 checkbox，本轮未逐项改写或重新判定完成状态。
 - **分支登记刷新：** 实时 Branch API 仍为生产 7、测试 20。生产权威 HEAD 为 `3caa90ad835ce1957d93173f89a904c0766cf006`；测试权威隔离 HEAD 为 `b760394db83ca419047be05466fb829c3083eb38`。生产 PR #1 Open 且 head 对齐，PR #2 Merged；测试 PR #1/#2/#4 Draft/Open、#3/#5 Closed/未合并，五个 PR head 均不等于测试权威分支 HEAD。其余分支仅刷新名称与 SHA，本轮未重做全部分支 compare/独有提交/外部依赖审计，不据此授权清理。
 - P4-19 仍 OPEN：当前 65 份文件的 URL/Actions Run 全量重新提取与差集核验、完整命令参数/权限/恢复步骤终审、部署边界确认及最终入口验收尚未全部完成。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；通过后先 Framework Design Freeze。未修改 runtime/tests/protocol/schema/dependencies/workflow，未执行设备或服务操作。
+
+
+## DOC-084：P4-19 文档整理收尾与未决证据封存（2026-12-09）
+
+- **审计快照：** 生产权威分支 feature/lan-p2p-v2-only，本次写入前 HEAD 024fe1b6f3cfab48393391d929b15c5a531abda9；生产文档范围 65 份（60 Markdown + 5 TXT）。本条记录收尾快照，不声称该 SHA 是本条提交后的 HEAD。
+- **范围结果：** 65 份文档已完成本轮分批读取；已完成的目录/路径/外链、命令副作用、Manifest 可达性、日期与状态交叉核对结果保留。此次文档整理范围封口，不继续扩展或重复全文扫描。
+- **DOC-069 统计保留：** 历史四类解析规则结果为 509 次 URL 出现、460 个文档内唯一数之和、244 个跨文档唯一 URL，其中 211 个 Actions Run URL、33 个其他 URL。该结果属于历史审计记录。后续简单正则分批命中 531 次，不等价于 DOC-069 提取规则。
+- **211/212 差异：** DOC-069 的 211 项原始 Run URL 清单未找到；对话中另有 212 项工作统计，但本轮未取得可独立复算的 212 项原始集合。状态为 UNRESOLVED / RAW BASELINE SET MISSING。不计算或猜测差集，不将 212 宣称为当前完整、独立验证的集合。若未来恢复两套原始清单，再按 Run URL/ID 逐项核对。
+- **DOC-075 ADB 统计：** 历史快照记载 79 行按命令行语法提取的实际命令，但原始79项清单和提取规则未保存。当前固定快照速查表为 300 行、76 行 adb 前缀、75 个空白规范化去重模板。状态为 PARTIALLY RECONCILED / HISTORICAL EXTRACTION RULE MISSING；这些数字口径不同，不得相减推断增删。静态副作用审计不等于设备执行认证。
+- **部署边界：** 源码监听面已确认，实际公网可达性 UNKNOWN / NOT VERIFIED；因本轮明确不操作 Armbian 主机或 endpoint，保持未验证。
+- **验收边界：** 本轮文档整理收尾不关闭 P4-19。P4-19 仍 OPEN；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。本次写入前快照 SHA 的 Push/PR Runs 与 Commit Status 为 0 条匹配证据，不代表提交后的 CI 状态。
+- **本轮未修改运行时代码、测试、协议、schema、依赖、workflow、TODO checkbox、测试仓库、PR 或分支策略；未执行 ADB、设备、服务、数据库、endpoint 或 Armbian 操作。**
