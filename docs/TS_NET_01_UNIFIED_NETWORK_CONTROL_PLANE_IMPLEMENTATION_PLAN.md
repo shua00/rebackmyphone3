@@ -3391,3 +3391,41 @@ Candidate 相对直接修复基点的运行时代码改动集中在 `server2.py`
 - 生产分支当前 HEAD（本次文档提交前）：`8b1cb8b99abf663c0f8733e4c6f8132fe87c290c`。
 - 生产 `server2.py` Blob：`72b4709d5a78583af022e0e034a161dc44978d91`，仍与固定生产 Baseline 一致；生产运行时代码未修改。
 - 不进入 Stage 1；仍须先满足 Stage 0 Exit、Framework Design Freeze，并取得用户明确授权。
+
+
+## §0.40.44 TrackingService NetworkCallback 注册/销毁竞态复核补充（2026-12-09）
+
+### 当前生产源码身份
+
+- 生产分支文档基点：`28dea62cebf5fd63fd458ff8b504391d54e1b64a`
+- `TrackingService.java` Blob：`8be30a62c67033284ff141fd04ce508866f11101`
+- 本节只读核对；未修改 Android 运行时代码。
+
+### 新确认的静态事实
+
+1. `networkCallback` 与 `wifiLanNetworkCallback` 字段是普通引用字段，没有 `volatile`、专用注册锁或注册状态枚举。
+2. `registerNetworkCallback()` 可由启动线程调用，也可由 `maintenanceExecutor` 中的 `selfHeal()` 调用；`selfHealInFlight` 只合并 selfHeal 本身，不与 startupThread 注册建立互斥。
+3. 注册方法先检查两个字段是否均非 null；随后可能注销/清空部分旧引用，再创建并发布新 callback 字段，最后分别调用系统注册 API。方法入口没有 `serviceDestroyed` 检查，也没有注册成功后统一复核服务是否已销毁。
+4. startupThread 在调用前后有 `serviceDestroyed` / interrupt 检查，但检查与系统注册 IPC 之间仍存在交错窗口。
+5. `selfHeal()` 的 callback 缺失分支没有独立的 `serviceDestroyed` 条件；如果自愈任务已开始执行，可能与 Service teardown 交错。
+6. `onDestroy()` 通过 `lanDispatchGate.closeService` 先设置 `serviceDestroyed=true`，但 ConnectivityManager callback 的 unregister 位于销毁流程后段；两个 unregister 放在同一个 try 块，第一项抛异常时第二项可能被跳过，且没有将两个字段置 null。
+7. `onTaskRemoved()` 也把两个 unregister 放在同一个 try 块，且不清空字段。如果 Service 仍继续运行，字段非 null 与系统实际注册状态可能失配；是否形成可观察功能故障仍需验证。
+8. 与 NetworkCallback 不同，热点 Receiver 注册后会发布字段并检查 `serviceDestroyed`，发现 teardown 已开始时立即 unregister；它已有显式的注册后复核。
+
+### 风险分级（静态候选，未动态复现）
+
+- **R-REG-1 并发双注册**：startupThread 与 selfHeal 并发通过“字段非 null”检查，可能重复注册同类 callback，或互相注销对方刚发布的 callback。
+- **R-REG-2 Destroy 与注册交错**：Service teardown 已设置 destroyed，但已进入的注册调用仍可能在后续完成系统注册；由于没有注册后复核，可能遗留系统 callback。
+- **R-REG-3 unregister 异常短路**：第一项 unregister 抛异常时第二项不再执行；当前只能确认控制流结构，不能断言 Android 平台上必然泄漏。
+- **R-REG-4 TaskRemoved 字段/注册状态失配**：系统 callback 被注销但字段仍非 null，后续 selfHeal 可能认为观察器仍在；需确认 Service 在该生命周期路径是否继续存活以及系统行为。
+
+### 下一步隔离验证要求
+
+- 先设计可控注册器测试：控制 default callback 与 Wi-Fi callback 的 register/unregister 阻塞点，制造 startupThread × selfHeal、register × onDestroy、unregister 异常等交错。
+- 测试必须区分“字段引用集合”与“系统模拟注册集合”，断言最终注册集合为空或恰好为一对；只断言字段非 null 不足以证明注册成功。
+- 若要通过注入 seam 验证生产调用链，只能先在隔离 Candidate 分支实施；不能在 Stage 0 未通过前修改生产运行时代码。
+- 如当前 Android 工程测试框架无法运行真实 `TrackingService`，必须把模型/提取方法测试标记为 model-level/source-level，不得冒充 Android framework integration。
+
+### 阶段状态
+
+本节仅增加静态事实与待验证矩阵，不关闭 R-REG-1～R-REG-4。TS-NET-01 仍为 `OPEN`，Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产运行时代码保持未修改。
