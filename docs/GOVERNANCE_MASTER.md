@@ -601,3 +601,32 @@
 - 生产源码复核：`TrackingService.java` Blob `846487d29c5161f1bd9706cd031c8d64e6929f40`；`LanChatStore.java` Blob `64db7139718ae98e089d7b5ad41f4a6c0ca0535e`；`LanChatListenerPathFingerprintPolicy.java` Blob `d0c177f11f6518ddd3e6289303f3078000870d5b`。回归测试加入生产仓库 `LanChatTargetDatagramDispatcherTest`。
 - **验证边界：** 自动化 CI 与 APK 构建通过；尚未安装该生产基线 APK，尚无 ZTE↔Note8 双向消息、对端 Inbox durable commit、最终 chat.ack 和 Outbox 清账的设备闭环证据。不得宣称聊天已恢复。
 - 本批不包含 ACK ingress Receipt、TS-LC-01/02 注册销毁竞态、TS-LISTENER-01 无效重调度清理或 TS-NET-02 多路径首发；这些列为下一批候选，需在当前生产 HEAD 上重新对齐和回归。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+ 
+## 3.11 TrackingService 生命周期、ACK Receipt 与 NetworkCallback 注销治理生产同步（2026-12-09，GOV-2026-12-09-043）
+
+- **当前生产权威 HEAD：** `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`。
+- **PR #4：** squash merge `4207f33b1abbc41592264fd920b0e3f4724d8ff2`，基于生产 HEAD `83fb3cf865b4b21216c08a8988676c88e9e7eaa1`。同步 `ServiceRegistrationGate`、单次定位请求独立状态锁与清理、Listener 已运行时停止无效 8 秒重排、path/lease/generation/route-bound ACK ingress Receipt。
+- **PR #5：** squash merge `0bc9c7fc5ecb0a5bd6c522799a80896f882670f8`，基于 PR #4 生产提交。同步独立 NetworkCallback 注销、失败句柄保留、进程级有限退避重试、静态 callback + `WeakReference<TrackingService>`，并在新 Service 注册前先尝试回收进程级遗留句柄。
+- **候选与生产 CI：**
+  - PR #4 候选 Run `48333494814`（#2961）8/8 Jobs success；Artifact `16299757457`，823,173 bytes。
+  - PR #4 生产 Run `48334777133`（#2962）8/8 Jobs success；Artifact `16300684861`，823,219 bytes。
+  - PR #5 候选 Run `48338443831`（#2969）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Release APK 均成功；Artifact `16302279199`，826,511 bytes。
+  - PR #5 生产 Run `48339240670`（#2970）attempt 1 因 Maven Central 多个依赖返回 HTTP 429 失败；仅重跑失败 Android Build Job 后 attempt 2 completed/success，8/8 Jobs success；Artifact `16301918494`，826,423 bytes。
+- 当前生产 `TrackingService.java` Blob：`e66e940afc656766a2bd97d7d33f972412cba28f`。
+
+### 当前风险状态（应用层与平台层分开判定）
+
+| ID | 当前状态 | 未关闭边界 |
+|---|---|---|
+| R-REG-1 | 生产已使用 `ServiceRegistrationGate` 串行化注册入口；Gate 的 in-flight/close 并发契约有单测 | 当前生产套件未移植真实 startup/selfHeal 双入口的 ConnectivityManager 注册集合注入测试；Android Framework/OEM 行为未在真机复现 |
+| R-REG-2 | Gate 在 Service teardown 前关闭；关闭等待已进入的注册动作；销毁后实际注册入口拒绝测试通过 | 仍未执行真实 Android Binder/ConnectivityManager IPC barrier 的平台级复现；不宣称 OEM 级完全验证 |
+| R-REG-3 | API 23/24/25 Robolectric failure-injection 通过；分别尝试两项 unregister；失败保留句柄、进程级有限退避与新 Service 前重试通过 | 这是应用层模拟与故障注入，不代表已覆盖全部 Android Framework/OEM 异常 |
+| R-REG-4 | TaskRemoved 生命周期观察项，不计为已确认缺陷 | 保持观察，不扩大为注销缺陷 |
+
+### 其他已同步项与证据边界
+
+- **Listener：** Listener 已存活时不再周期性安排无实际恢复动作的 8 秒重试；恢复依赖明确的 owner/network/path 事件。
+- **ACK ingress Receipt：** Receipt 绑定 messageId、peerId、path fingerprint、socket、listener generation、resource lease、endpoint、ACK 类型、fragment index 与精确 RouteBinding。它只允许已认证且已准入 ACK 的消息级持久化处理，不据此放宽旧 Listener 的 UDP 发送权限。
+- **ACK Receipt 动态边界：** 当前 CI 包含源码契约检查与 Android 构建；“旧 Listener 收到 ACK 后、异步 Worker 执行前 Listener 失效”的精确 stale-context 竞态尚未在当前生产候选中单独做端到端动态注入测试，不能宣称该竞态已被真机复现。
+- **设备边界：** 两批生产 APK 均未完成 ZTE ↔ Note8 双向消息闭环。下一次现场验收只做一次必要的双向闭环，核对 messageId、Fragment、Inbox durable commit、最终 chat.ack 与 Outbox acked；CI 通过不等于聊天已恢复。
+- **阶段边界：** TS-NET-01 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；本节只记录指定治理代码同步与 CI，不表示 Stage 0 Exit 或 Framework Design Freeze 通过。
