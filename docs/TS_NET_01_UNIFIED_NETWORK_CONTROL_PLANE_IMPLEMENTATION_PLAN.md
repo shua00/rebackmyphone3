@@ -3528,3 +3528,45 @@ R-REG-1～R-REG-3 尚未动态复现或修复；R-REG-4 已纠正为观察项。
 - 生产仓库 Android 运行时代码仍冻结；本节仅更新权威计划文档。
 - 不把 R-REG-1 Candidate 的成功等同于生产修复，不创建生产移植批次。
 - TS-NET-01 仍为 `OPEN`；Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`；尚未达到 Stage 1 门槛。
+
+## §0.40.47 即时 P0 修复生产同步与构建验收（2026-12-09，GOV-2026-12-09-042）
+
+### 用户目标与范围
+
+用户明确要求优先集中应用已有治理成果，修复长期影响 LAN 聊天与正常使用的问题；测试成功后更新生产分支基线。本批只处理已确认且有现成隔离回归证据的两项 P0，不扩大到其他生命周期或协议问题：
+
+1. Outbox 将 `sent`（attempt reservation）误判为 final ACK，导致真实 UDP dispatch 被门禁阻断，未确认 Fragment 也可能被错误屏蔽。
+2. 无有效 LAN Path 时 Primary ingress 仍尝试捕获不存在的 Lease，并在失败前获取 MulticastLock、进入固定重试循环。
+
+### 生产实现与源码身份
+
+- 生产 PR [#3](https://github.com/shua00/rebackmyphone3/pull/3) 已 squash merge。
+- 新生产基线：`8b38832d68888fe81877a063ff8ea98e09d9e5fe`。
+- `TrackingService.java` Blob：`846487d29c5161f1bd9706cd031c8d64e6929f40`。
+- `LanChatStore.java` Blob：`64db7139718ae98e089d7b5ad41f4a6c0ca0535e`。
+- `LanChatListenerPathFingerprintPolicy.java` Blob：`d0c177f11f6518ddd3e6289303f3078000870d5b`。
+- Outbox gate 语义：只有 `TARGET_ACKED` 才是目标级完成；`pending` 和 `sent` 都允许读取 fragment bitmap 并发送未确认分片；未知状态/缺失行/存储异常继续 fail-closed。
+- Listener gate 语义：只有有效 path fingerprint 才进入 Primary ingress Lease capture；无有效 LAN path 时不创建依赖 Primary Lease 的 Listener、不获取 MulticastLock、不进行固定重试。
+
+### 自动化验证
+
+- 隔离候选提交：`490da0825dd59d85e8a902634f93ab44e99d81cf`；候选 CI Run [48317588774](https://github.com/shua00/rebackmyphone3/actions/runs/48317588774) completed/success，8/8 Jobs success。
+- 生产分支提交：`8b38832d68888fe81877a063ff8ea98e09d9e5fe`；生产 CI Run [48318266939](https://github.com/shua00/rebackmyphone3/actions/runs/48318266939) attempt 2 completed/success，8/8 Jobs success。
+- 生产 Run attempt 1 的唯一失败为 Maven Central 对 `jsr305:3.0.2` 返回 HTTP 429；没有修改依赖、源码或 workflow，定向重跑失败 Build Job 后成功。
+- Artifact：`app-diagnostic-and-slim-apks`，818,564 bytes，Artifact ID `16293167416`。
+
+### 设备证据与剩余验收
+
+- 2026-12-09 Note8/ZTE 旧 APK 日志的本机 messageId 在对端日志中均未找到；两端 durable Inbox 相关日志计数均为 0。日志缺少完整网卡入口/早期拒绝埋点，不能断言数据报未抵达网卡。
+- 本次生产 APK 尚未进行双机现场验证。必须验证 A→B、B→A：实际 UDP Socket send、对端消息/Fragment 接收、Inbox durable commit、最终 chat.ack、发送端 Outbox 状态 `acked`。不能只凭 peer.hello/route verified 判定通过。
+
+### 下一批既有治理成果
+
+- ACK ingress Receipt：隔离 Run `47612142323` 8/8 已通过，需以当前生产 HEAD 重新建立共同基线，复核 Receipt 与当前 RouteBinding/Lease/Generation 代码后移植。
+- TS-LC-01/02：当前权威候选应使用 `ServiceRegistrationGate` 设计，不得把旧 PR #4 的 `registrationLock` 代码与该候选混用。现有候选历史基线早于本次生产提交，必须先把当前生产 `TrackingService.java` 精确同步到隔离 Baseline，再运行同一测试组。
+- TS-LISTENER-01：候选提交 `73e2cea0f99722588984a440197f0cd5c1cbe7a4` 的变更仅 3 行新增/10 行删除，Run `46883571471` attempt 2 8/8 success；须检查其与当前 Listener path gate 的交互，再同步当前生产基线并补齐触发/不触发回归。
+- 不把上述隔离 CI 视为当前生产验证；本轮先建立生产当前 HEAD 对齐的统一候选，集中做 Baseline/Candidate 回归和完整 CI。
+
+### 阶段边界
+
+本批为用户明确授权的窄范围 P0 生产同步；不改变 Stage 0 六条审计线 Exit 标准，不宣称 Framework Design Freeze 已通过。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产 APK 现场闭环仍待完成。

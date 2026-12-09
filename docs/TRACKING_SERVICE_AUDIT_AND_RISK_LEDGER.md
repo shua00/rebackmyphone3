@@ -44,7 +44,8 @@
 | TS-RES-02 | 报告 worker 与 Service destroy 共享 WakeLock；onDestroy 可能在报告 worker 网络操作结束前释放 WakeLock | 中 | E3：隔离候选 Run `46820903943` 通过；生产单文件同步提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`；生产 CI Run `46822790859` attempt 2 通过，8/8 Jobs 成功 | VERIFIED（自动化：隔离 + 生产 CI）；真机/OEM/资源验证待做 | T1 |
 | TS-TEST-01 | ACK bitmap 生命周期测试在 Service destroy 后使用 Service 所有的旧 LanChatStore helper 读取，违反异步 Store drain/close 生命周期 | 中 | E2：代码调用链确认旧 helper 在 executor drain 后会关闭；生产 CI attempt 1 曾失败，后续基线复跑通过；测试仓库修正后完整 CI + Android build 独立复跑均通过 | VERIFIED（isolated test-only；生产测试文件未改） | 隔离修正已验证；生产测试文件仍待单独授权同步 |
 | TS-LISTENER-01 | Listener 已运行分支形成无实际健康检查的 8 秒自重排任务 | 中 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；`triggerRescueListener()` 的 alreadyListening 分支安排 8 秒任务，任务清除 scheduled 标志后再次调用同一方法；Listener 仍运行时再次安排，直到 Listener 停止或 Service 销毁。该分支不检查 Thread/socket 健康，也不执行恢复操作。调用入口包括网络变化、报告失败、6 小时心跳和启动等 | CONFIRMED（静态周期唤醒链；E3 资源/行为验证待做） | T1/T2 |
-| TS-NET-01 | 无有效 LAN path 时 Primary ingress Lease 发布失败并触发 UDP 重启循环 | P0 / 严重 | E3：现场日志 2026-12-03 19:05:29–19:05:54 连续6轮，每轮先获取 MulticastLock，随后 `Primary ingress Lease became stale after publication`，5秒后再次启动；E2：生产 HEAD `74cce04635644a6e783254684bf1a93cfd835304` / TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`，sentinel 非空但未注册 Lease，后续仍执行 capture，形成确定失败链 | CONFIRMED（运行时症状 + 该基线静态调用链）；修复与回归待完成 | T2 / P0 |
+| TS-NET-01 | 无有效 LAN path 时 Primary ingress Lease 发布失败并触发 UDP 重启循环 | P0 / 严重 | E3：2026-12-09 Note8/ZTE 日志 stale Lease 分别 263/432 次、MulticastLock 获取分别 267/443 次；E2：修复前生产调用链确认无效 sentinel 仍进入 Lease capture。 | **PRODUCTION_SYNCED / CI_PASSED；DEVICE_NOT_VERIFIED**：生产提交 `8b38832d68888fe81877a063ff8ea98e09d9e5fe`，生产 CI Run `48318266939` attempt 2 8/8 success；无有效 Path 准入策略已同步 | 等待生产 APK 双机闭环；保留其他 Listener/Path/ACK 风险，不关闭 TS-NET-01 整体 |
+| TS-NET-01-OUTBOX | Outbox `sent` attempt reservation 被误判为 final ACK，阻断 UDP payload/未确认分片 | P0 / 严重 | E3：隔离真实发送探针 `sendCalls=0`、Socket current、目标状态 `sent`；2026-12-09 Note8/ZTE 双端消息 ID 不交叉出现、Inbox durable 日志计数为 0（日志埋点不完整，不能单独断言网卡未收包）。 | **PRODUCTION_SYNCED / CI_PASSED；DEVICE_NOT_VERIFIED**：生产 `LanChatStore.java` Blob `64db7139718ae98e089d7b5ad41f4a6c0ca0535e`；生产提交 `8b38832d68888fe81877a063ff8ea98e09d9e5fe`；生产 CI Run `48318266939` attempt 2 8/8 | 安装新生产 APK 后验证真实 Socket send → 对端 Inbox durable → chat.ack → Outbox acked；失败时按 messageId/fragment/endpoint 分层定位 |
 | TS-NET-02 | Secondary 路径 Peer 已验证，但空目标消息首轮准入/主 Listener 故障降级仍依赖 Primary | 高 | E2：当前 TrackingService Blob `8be30a62c67033284ff141fd04ce508866f11101`；Secondary 只发送 peer.hello；Peer route admission 不加入已有 Outbox target；空目标消息首轮 chat.message/fragment 只广播 primary address；发送入口要求 rescueSocketRef + 当前 primary path 已绑定。固定目标的次路径 RouteBinding 可选用，但主 Listener bind 失败时不提升 Secondary | CONFIRMED（静态跨路径首发/降级缺口；E3 模拟器复现待做） | T1/T2 |
 | TS-NET-03 | 热点/AP-only 广播 ingress 的实现边界和 OEM 行为未充分验证 | 中 | E1；单文件范围不能证明外部绑定实现 | NEEDS_REVALIDATION | T2 |
 | TS-NET-04 | VPN/移动数据/无互联网 Wi-Fi/故障 Wi-Fi 等网络状态的诊断分类可能不完整 | 中 | E1；需检查快照生成和所有消费方 | NEEDS_REVALIDATION | T2 |
@@ -686,3 +687,30 @@
 - R3：固定目标 secondary 单播/fallback 与空目标首发/primary promotion 是不同路径，不应把 selector 单元测试当作整体 failover 已验证。
 - 本结论是当前生产源码的 E2 静态调用链复核，不是三节点模拟器/真实设备复现。生产运行时代码、协议、SQLite schema、依赖与配置未修改。
 - 下一步应先明确多路径首发与 primary-loss 的语义边界，再在隔离分支建立最小 characterization/positive-control 矩阵；不在 Stage 0 审计中直接实现生产修复，也不改变已固定的 WINDOW deadline / late-recipient 规则。
+
+### TS-NET-01 即时 P0 生产同步结果（2026-12-09，GOV-2026-12-09-042）
+
+#### 1. Outbox attempt reservation 不等于 final ACK
+
+- 生产修复提交：`8b38832d68888fe81877a063ff8ea98e09d9e5fe`（PR #3 squash merge）。生产 Store Blob：`64db7139718ae98e089d7b5ad41f4a6c0ca0535e`。
+- 修复语义：只有 `TARGET_ACKED` 才返回目标级完成；`TARGET_PENDING` 与 `TARGET_ATTEMPT_RESERVED` 均继续检查持久化 fragment ACK bitmap。未知状态、缺失行与存储异常仍 fail-closed。
+- 候选隔离 CI Run `48317588774`：8/8 Jobs success。生产分支 CI Run `48318266939`：attempt 1 因 Maven Central 对 `com.google.code.findbugs:jsr305:3.0.2` 返回 HTTP 429 失败；attempt 2 仅重跑失败 Build Job 后 completed/success，8/8 Jobs success。
+- 生产 Artifact：`app-diagnostic-and-slim-apks`，818,564 bytes，ID `16293167416`。
+
+#### 2. 无有效 LAN Path 时 Primary ingress Lease/MulticastLock 循环
+
+- 生产修复纳入同一提交；新增 `LanChatListenerPathFingerprintPolicy`（Blob `d0c177f11f6518ddd3e6289303f3078000870d5b`），确保 Lease publication/capture 与 MulticastLock 准入使用一致的有效路径判定。无有效 LAN path 时不再走需要 Primary Lease 的 Listener 发布路径。
+- 生产 `TrackingService.java` Blob：`846487d29c5161f1bd9706cd031c8d64e6929f40`。候选与生产 CI 均通过。
+
+#### 3. 设备日志关联与验证边界
+
+- 2026-12-09 Note8 日志统计 `Primary ingress Lease became stale` 263 次、`MulticastLock 已获取` 267 次；ZTE 分别 432 次与 443 次。两份日志中本机发送的聊天 messageId 均未在对端日志出现；两端 `P2P RX durable` 与 `P2P inbox SQLite commit` 埋点计数均为 0。
+- 该证据支持“消息未形成可见的对端持久化接收链”，但由于日志没有覆盖所有网卡接收/早期丢弃路径，不能仅凭缺少 RX 日志断言 UDP 数据报未抵达网卡。Peer Hello/Route verified 不是聊天消息 ACK。
+- **当前结论：** P0 代码修复已同步且自动化构建通过；真实双机消息恢复尚未验证。必须使用本提交构建的 APK 做 ZTE↔Note8 双向消息测试，核对 messageId、fragment、Inbox commit、final chat.ack 和 Outbox `acked`。
+
+#### 4. 未包含的独立风险
+
+- ACK ingress Receipt（旧 Listener revoke/rebind 后合法 ACK 持久化）仍是隔离验证成果，未同步生产。
+- TS-LC-01/02 注册与销毁竞态、TS-LISTENER-01 alreadyListening 8 秒无效重调度仍未同步生产。
+- TS-NET-02 Secondary Listener 首发/Primary-loss 降级语义仍独立开放。
+- 本批仅关闭两个代码层 P0 修复项的“生产同步 + CI”子状态，不关闭 TS-NET-01，不标记 Stage 0 Exit，也不宣称设备聊天恢复。
