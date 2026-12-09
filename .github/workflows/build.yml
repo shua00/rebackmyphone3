@@ -12,7 +12,6 @@ on:
       - "main"
       - "master"
       - "feature/lan-p2p-v2-only"
-      - "integration/ts-reg-03-unregister-cleanup-20261209"
       - "fix/p0-ts-net-01-no-wifi-lease-20261209"
     paths:
       # Android source and build inputs
@@ -83,10 +82,6 @@ jobs:
             else
               echo "build_apk=false" >> "$GITHUB_OUTPUT"
             fi
-            exit 0
-          fi
-          if [[ "${{ github.ref_name }}" == "integration/ts-reg-03-unregister-cleanup-20261209" ]]; then
-            echo "build_apk=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           before="${{ github.event.before }}"
