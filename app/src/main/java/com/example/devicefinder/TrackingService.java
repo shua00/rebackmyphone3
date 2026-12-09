@@ -9863,6 +9863,7 @@ public class TrackingService extends Service implements LocationListener {
         // already serialized against Path-scoped admission and will release this lock later.
         synchronized (rescueLock) {
             if (!serviceDestroyed && activeLanChatListenerInstance == listenerInstance
+                    && LanChatListenerPathFingerprintPolicy.requiresIngressLease(listenerPathFingerprint)
                     && (listenerResourceOwner == null || listenerResourceOwner.isActive())
                     && multicastLock != null && !multicastLock.isHeld()) {
                 try {
@@ -9933,11 +9934,8 @@ public class TrackingService extends Service implements LocationListener {
                                 || listenerGeneration != lanSocketGeneration.get()
                                 || activeLanChatListenerInstance != listenerInstance
                                 || !listenerInstance.ownsSocket(publishedSocket)) return;
-                        boolean validFingerprint = listenerPathFingerprint != null
-                                && !listenerPathFingerprint.isEmpty()
-                                && !"NO_WIFI".equals(listenerPathFingerprint)
-                                && !"ERROR".equals(listenerPathFingerprint)
-                                && !"UNAVAILABLE".equals(listenerPathFingerprint);
+                        boolean validFingerprint =
+                                LanChatListenerPathFingerprintPolicy.requiresIngressLease(listenerPathFingerprint);
                         if (listenerPathVersion != null && !validFingerprint) return;
                         // Register the exact Runtime/Registry resource under Path Write before
                         // exposing the volatile socket reference to other Chat send paths.
@@ -9968,10 +9966,12 @@ public class TrackingService extends Service implements LocationListener {
                 if (!registerGateOpen || !socketPublished.get()) {
                     throw new java.net.SocketException("Listener path became stale before socket publication");
                 }
-                final LanChatDispatchContext primaryIngressContext = listenerPathFingerprint == null
-                        ? null : LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket,
-                                listenerPathFingerprint, listenerIngressGeneration);
-                if (listenerPathFingerprint != null && primaryIngressContext == null) {
+                final boolean primaryIngressLeaseRequired =
+                        LanChatListenerPathFingerprintPolicy.requiresIngressLease(listenerPathFingerprint);
+                final LanChatDispatchContext primaryIngressContext = primaryIngressLeaseRequired
+                        ? LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket,
+                                listenerPathFingerprint, listenerIngressGeneration) : null;
+                if (primaryIngressLeaseRequired && primaryIngressContext == null) {
                     throw new java.net.SocketException("Primary ingress Lease became stale after publication");
                 }
                 // A published Socket is not a ready Listener until its exact ingress Lease
