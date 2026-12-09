@@ -437,6 +437,33 @@ class LanP2PCoreTests(unittest.TestCase):
         retry = extract_java_method(java, "private void triggerRescueListener()")
         self.assertIn("if (alreadyListening)", retry)
         self.assertNotIn('scheduleLanChatTask("rescue-listener-retry"', retry)
+
+        receipt = extract_java_method(java, "private AckIngressReceipt captureAckIngressReceipt(")
+        self.assertIn("context.role != LanChatListenerKey.Role.UNICAST", receipt)
+        self.assertIn("findCurrentPeerRouteBinding", receipt)
+        self.assertIn("binding.isCurrentAndUsable()", receipt)
+        self.assertIn("binding.listener.resourceOwner != context.resourceOwner", receipt)
+        self.assertIn("new AckIngressReceipt", receipt)
+
+        receipt_type = java[java.index("private static final class AckIngressReceipt"):
+                            java.index("// A challenge nonce is valid only")]
+        for field in ("messageId", "peerId", "pathFingerprint", "socket",
+                      "listenerGeneration", "resourceLeaseId", "endpoint",
+                      "ackType", "fragmentIndex", "routeBinding"):
+            self.assertIn("final ", receipt_type)
+            self.assertIn(field, receipt_type)
+        self.assertIn("routeBinding.listener.socket == socket", receipt_type)
+        self.assertIn("routeBinding.listener.generation == listenerGeneration", receipt_type)
+        self.assertIn("routeBinding.route.endpoint", receipt_type)
+
+        fragment_ack = extract_java_method(
+            java, "private void processAuthenticatedLanChatFragmentAck(")
+        chat_ack = extract_java_method(java, "private void processAuthenticatedLanChatAck(")
+        for processor in (fragment_ack, chat_ack):
+            self.assertIn("AckIngressReceipt ackReceipt", processor)
+            self.assertIn("receiptAdmitted", processor)
+            self.assertIn("!ingressContext.isCurrent() && !receiptAdmitted", processor)
+
         self.assertIn("cm.registerDefaultNetworkCallback(networkCallback)", method)
         self.assertIn("NET_CAPABILITY_INTERNET", method)
         self.assertIn("cm.registerNetworkCallback(defaultNetworkRequest, networkCallback)", method)
