@@ -587,6 +587,11 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeIngress.clear();
         pendingPeerChallengeExpectedIds.clear();
         pendingPeerChallengeExpectedEndpoints.clear();
+        for (DirectedChallengeAdmissionRegistry.Admission admission
+                : pendingPeerChallengeAdmissions.values()) {
+            directedChallengeAdmissions.release(admission);
+        }
+        pendingPeerChallengeAdmissions.clear();
         pendingPeerChallengeDispatches.clear();
         FileLogger.log(this, "CHAT", "LAN P2P peer 路由已失效，等待重新发现: " + reason);
     }
