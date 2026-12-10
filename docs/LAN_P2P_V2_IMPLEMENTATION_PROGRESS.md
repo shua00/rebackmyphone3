@@ -2560,3 +2560,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 代码提交：`3bebc9e1a120bc7557aefbd3c75c301195255414`。
 - 候选 CI Run #3005（ID `48495647214`）已启动，当前仍在运行；完成后再记录最终结果并恢复临时 workflow branch filter。
 - **验证边界：** 本次是针对已证实“历史 Endpoint 仍进入 Directed Challenge”的最小止血修复；当前尚未增加针对该 TrackingService 调度分支的专门负向回归测试，也尚未完成 N-01 至 N-10 全矩阵和真机 before/after。CI 通过不能替代这些验证；未合并生产。
+
+
+## 2026-12-10：Path Migration 后 Outbox 自动恢复模型准入通过
+
+- 隔离分支新增双端迁移测试：固定收件人消息在旧 LAN 断开时进入 Outbox；sender 与 peer 撤销旧 Path Identity，迁移到新热点 AP/client Path 和新地址；新 LAN 恢复后沿新路径重新发现、投递、接收端持久化并完成发送端 ACK。
+- 新增 `test_outbox_recovers_after_both_peers_migrate_to_new_lan_path`，约束恢复不超过一次 discovery cost、一次广播探测、一次数据分发；新增 `test_stable_path_recovery_does_not_expand_fixed_recipient_set`，保护消息创建时固定收件人集合和 WINDOW 规则。
+- CI Run #3025 / ID `48514803717`：8/8 Jobs success；Python 622 tests（skipped=1）、Android Unit Tests、Debug APK、Slim Release APK、Linux/Windows 三节点模拟器、Rescue2 模型和 Windows Socket Binding 全通过。Artifact `16388097485`，835,867 bytes，SHA-256 `aa54a1a7c3ae8d7e9ceb28f65cfb130f919db745e17f6f7cb6fdbf4b73e6079c`。
+- workflow path filter 已恢复并复核与生产分支内容一致；运行时代码和测试仍只在隔离候选分支，生产分支未改。
+- 验收边界：模型证明逻辑路径迁移和原消息恢复，不证明真实 Android OEM 网络回调、DHCP/VPN 路由行为或真机 T_recover。下一步继续验证多路径并存时单路径撤销/恢复是否影响另一条活路径，并补齐事件风暴与静置资源的量化模型指标。
