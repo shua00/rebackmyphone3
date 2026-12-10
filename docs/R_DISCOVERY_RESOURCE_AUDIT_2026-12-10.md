@@ -235,3 +235,47 @@
 - 确认 Directed Challenge 存在跨入口非原子去重窗口；优先级高于增加更多广播发现测试，因为它有明确的生产代码竞态位置。
 - 当前没有可直接复用的可控时钟 / scheduler / UDP observer seam。继续写不经过真实 Service 入口的模拟测试会制造虚假覆盖，因此本轮不添加这类测试。
 - **下一步运行时代码改动仅限隔离分支**：先增加可选依赖 seam 与 directed admission 原子准入，再落地 D-01/D-02；Path A/B 和 teardown 边界随后补齐。生产分支、生产常量与 R-08 WINDOW 均保持不变。
+
+
+## 10. 第四轮：最小修复边界与可测性准入（2026-12-10）
+
+本轮继续核对真实生产调用顺序，重点确认若修复 Directed Challenge 竞态，不能破坏 ACK/timeout 清理、Path Generation 隔离和消息重试入口已有的 per-target gate。
+
+### 10.1 生产路径的 nonce 所有权
+
+- `sendDirectedPeerChallenge(...)` 当前先调用 `pendingPeerChallengeExpectedIds.containsValue(expectedPeerId)`，随后才进入 `sendPeerHello(...)`。
+- `sendPeerHello(...)` 创建 UUID nonce 后，依次注册 latch、`PendingPeerChallengeIngress`、expected peer / endpoint，再发送数据报；成功发送后才安排 timeout。
+- Directed `peer.ack` 成功时走专门的单次清理分支，直接按 nonce 删除 latch、ingress、expected peer / endpoint 和 rejection marker；timeout、发送失败等路径则调用 `clearPendingPeerChallenge(nonce)`。
+- 因此，若增加 Peer admission token，不能只在 `sendDirectedPeerChallenge` 方法退出时释放：挑战仍在途时必须保留准入，且 ACK、timeout、发送失败、Service teardown 都必须释放同一 token。释放必须使用 `remove(key, token)` 条件删除，避免旧 nonce 的迟到清理误删新 nonce 的准入。
+- 目前 `pendingPeerChallengeDispatches` 仅代表 Probe Executor 排队阶段，不能直接改作 nonce 生命周期所有权；它在任务 finally 中释放，生命周期短于 challenge。
+
+### 10.2 建议的最小原子准入模型
+
+建议把“等待 Probe 队列的去重”与“在途 nonce 的去重”明确分成两层：
+
+1. 排队层继续保留现有 `pendingPeerChallengeDispatches`，维持消息重试入口的现有队列合并与 per-target ACK gate。
+2. 新增一个小型、纯 Java 的 directed admission registry。准入 key 至少包含 `peerId + pathFingerprint + listenerGeneration + resourceLeaseId`；不同 Path Generation 不互相阻塞。
+3. 在真正创建 directed nonce 前以 `putIfAbsent(key, nonceToken)` 原子准入。失败则不创建 latch、不写 ingress、不发 UDP。
+4. 将 key/token 与 nonce 一同绑定；ACK、timeout、发送失败和 teardown 统一按 key/token 条件释放。
+5. Broadcast discovery 不进入 directed registry，继续沿用当前 broadcast nonce 的多 Peer 收集语义。
+6. 不改变发现冷却、挑战超时、UDP 端口、消息目标快照、R-08 WINDOW 或重试退避。
+
+需要注意：key 中必须包含 Path Generation/Lease，而不能只按 peerId 全局去重，否则同一 Peer 在 STA/AP 两条路径上的合法独立挑战会互相压制；也不能只按 pathFingerprint，因为同一路径上同一 Peer 的两个入口仍会竞态。
+
+### 10.3 测试 seam 的最小范围
+
+已确认 Path/Lease 本身可由现有 API 构造，不需要改造 `LanChatDispatchContext` 或 `LanChatListenerRuntime`。Service 级 discovery 的可控时钟、scheduler 和 UDP 发送记录器目前不存在。建议先只为 discovery 增加可选依赖接口，默认实现继续委托现有系统时钟、`lanChatScheduler` 和 `sendLanUdpPacket`，测试实现可手动推进时间并记录数据报。不得把测试专用状态机复制一份代替生产入口。
+
+测试按风险分层：
+- **D-01**：可控时钟推进 0/1499/1500/2500ms，断言 broadcast nonce 创建/清理与旧 nonce 条件删除；明确记录重叠 nonce 是否属于现有预期。
+- **D-02**：两个独立入口用 CountDownLatch 同时进入 registry，断言同一 Peer + 同一 Path Generation 只有一个 nonce；不同 Peer、不同 Path Generation 各自可准入。
+- **D-03**：复用当前 Robolectric 真实 Secondary Listener 和 loopback UDP 模式，启动 A/B 两个 Listener，只撤销并重建 A，验证 B 收包、ACK ingress context 和 route binding 不受影响；A 旧 context 不得发包。
+- **R-01**：已有测试已证明 accepted task drain 后关闭 Store；新增边界只测阻塞任务仍在运行时 Store 不提前关闭，释放后最终关闭，不重复完整正常 drain 场景。
+
+### 10.4 本轮准入结论
+
+- 已从生产代码确认 Directed Challenge 的完整创建、ACK 清理、timeout 清理和发送失败清理路径。
+- 已确定不能在队列任务 finally 释放在途 admission；必须把 token 绑定到 nonce 并条件释放。
+- 已明确按 peerId 全局去重会损害多路径独立性，准入 key 必须带 Path Generation/Lease。
+- 本轮仍未修改运行时代码，也未新增伪 Characterization 测试；原因是当前 GitHub 文件接口只能整文件替换，无法在不重新提交完整 11k 行 TrackingService 的情况下安全做窄补丁。继续运行时代码工作前，应通过可进行精确补丁的本地工作树/代码执行环境，或先取得完整文件并校验哈希后再提交；不得用不完整内容覆盖生产类。
+- 隔离分支继续作为审计与测试设计分支；生产分支完全未改动。本轮没有声称 D-01/D-02/D-03 或 R-01 已通过。
