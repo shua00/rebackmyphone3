@@ -2267,6 +2267,7 @@ public class TrackingServiceLifecycleTest {
                             .append(",queued=").append(io.getQueue().size())
                             .append(",completed=").append(io.getCompletedTaskCount()).append('}');
                 }
+                System.err.println("OUTBOX_ACK_TIMEOUT_DIAGNOSTIC " + diagnostic);
                 throw new AssertionError("Production receiver did not return chat.ack;"
                         + diagnostic, timeout);
             }
