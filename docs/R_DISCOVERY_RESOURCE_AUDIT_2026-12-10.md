@@ -295,3 +295,11 @@
 新增测试 `DirectedChallengeAdmissionRegistryTest` 覆盖同 Lease 单一准入、Peer/Path Generation 隔离、并发双入口单赢家、旧 token 不误删 replacement。注意：这些是 Registry 层单元测试，不等同于真实 Service UDP 入口 D-02；D-01 时钟/nonce Characterization、D-03 双 Listener、R-01 teardown 阻塞测试仍未完成。
 
 本实现尚待 Android 单测/完整候选 CI 验证；在 CI 结果出来前不创建生产 PR、不合并生产。
+
+## 12. 第六轮：真实 Service 双入口并发测试与 CI 结果（2026-12-10）
+
+- 新增 `DirectedChallengeAdmissionServiceTest`：通过 Robolectric 启动真实 `TrackingService`，构造 loopback Path/Listener Lease/DispatchContext，并用 CountDownLatch 并发进入无 context 与显式 context 两个 `sendDirectedPeerChallenge` 入口，针对同一 Peer 断言最终仅保留一个 pending challenge 和一个 admission token。
+- GitHub Actions Run #3000（ID `48483474837`，验证提交 `d3ba52cbe6e2cc4ccf96e27095c68af0c117dc39`）8/8 Jobs success。Android `testDebugUnitTest`、Debug APK、Slim Release APK 均成功；Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型均成功。
+- APK Artifact ID `16371353514`，大小 830,714 bytes；Artifact SHA-256 `3b64611ee0d29a34465590841d3221fd64381aeea206a90596e083bac7beb69c`。
+- 为触发隔离分支 CI 临时增加的 workflow branch filter 已恢复：移除 `test/r-discovery-resource-characterization-20261210`，恢复提交 `df921e5e25440b1263bc4534104090ed11e354cd`。此为 CI 配置恢复，不影响运行时代码。
+- 本轮通过说明 Registry 与新增 Service 并发测试已通过当前 Android 单测/完整 CI；不代表 D-01 可控时钟/nonce 生命周期、D-03 Path A/B、R-01 teardown 阻塞边界完成，也不代表真机静置资源验收完成。继续保持隔离分支，不合并生产。
