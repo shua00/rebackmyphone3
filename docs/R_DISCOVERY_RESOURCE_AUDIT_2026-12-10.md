@@ -198,3 +198,40 @@
 4. teardown 中人为阻塞已接收任务时，Store closer 的等待状态和最终关闭行为。
 
 现有 Path Lifecycle 与 Dispatch Context 单测已覆盖纯逻辑隔离，现有 Service 生命周期测试覆盖正常排空；下一步只针对以上四个集成/边界场景补测。仍不改变任何协议常量、重试策略或 WINDOW 语义。
+
+
+## 9. 第三轮：生产入口原子性与测试注入点审查（2026-12-10）
+
+本轮继续只读审查隔离分支的生产代码与 Robolectric 测试基础；未修改运行时代码。
+
+### 9.1 Directed Challenge 两入口并发边界已进一步确认
+
+- 消息重试入口先对 `pendingPeerChallengeDispatches[peerId]` 执行 `putIfAbsent`，令同一 Peer 的多个排队消息合并；该 token 在 Probe Executor 任务 finally 中移除。
+- 入站普通 `peer.hello` 入口在完成认证、持久化和 `peer.ack` 回复后，直接调用 `sendDirectedPeerChallenge(replyContext, ...)`，不经过上述排队 token。
+- `sendDirectedPeerChallenge` 只执行 `pendingPeerChallengeExpectedIds.containsValue(expectedPeerId)`，随后调用 `sendPeerHello`。containsValue 与后续 nonce 注册不是一个原子操作；两个不同线程可同时观察到“不存在”，再分别创建 nonce。
+- `sendPeerHello` 在创建 nonce 后依次写入 latch、Path ingress context、expected peer / endpoint，然后发送 UDP；成功发送后才注册 2.5 秒 timeout。因而“同 Peer 去重”目前不是所有入口共享的原子准入协议。
+- `clearPendingPeerChallenge(nonce)` 按 nonce 清理 latch、ingress、expected peer / endpoint；当前没有 nonce→Peer admission token 的反向索引，也没有跨路径的统一 Peer admission owner。
+- 这构成一个可证明的并发窗口，但尚无动态测试或现场日志证明它已经造成重复挑战。不得把源码竞态直接表述为已发生的线上风暴。
+
+### 9.2 最小测试 seam 评估
+
+- `LanChatDispatchContext` 和 `LanChatListenerRuntime` 的 API 已足以构造、注册、撤销精确 Path/Lease/Owner，并验证旧 Context 失效；无需修改这两个类。
+- `TrackingServiceLifecycleTest` 已可通过 Robolectric 启动 Service、反射取得内部对象、启动真实 Secondary Listener，并向 loopback UDP socket 注入认证数据包。因此 Path B listener 的存活/收包可沿用现有测试结构。
+- 但 Service 级 Discovery 目前直接调用 `SystemClock.elapsedRealtime()`、真实 `ScheduledExecutorService`、Probe Executor 和 `sendLanUdpPacket`；没有可替换时钟、可控 scheduler 或数据报记录器。直接等待 1.5/2.5 秒会增加测试耗时与调度抖动；只测试 `LanChatRetryPolicy` 仍然无法证明 Service 级 nonce 生命周期。
+- 若要对生产发现路径做确定性 Characterization，最小可行 seam 应限定为：注入 monotonic clock、timeout scheduler 和 UDP dispatch observer/adapter；默认构造仍使用现有系统实现。测试必须实际经过 Service 的发现准入与 nonce 注册/清理代码，不能只在测试中复制状态机。
+- 该 seam 会触及运行时代码。应先单独提交、审查默认实现与调用顺序完全等价，再增加 Service 级测试；不得趁机调整冷却、超时、端口、重试或 R-08 WINDOW。
+
+### 9.3 建议的测试落地顺序
+
+1. **D-01 nonce 生命周期**：使用可控时钟推进 0、1,499、1,500、2,500ms，记录每个 nonce 的创建、发送、ACK/timeout 清理；明确验证当前设计允许的在途重叠数量及旧 nonce 清理不会误删新 nonce。
+2. **D-02 directed admission race**：用 CountDownLatch 同时释放“消息重试入口”和“入站 peer.hello 入口”，断言同一 Peer / Path Generation 最多创建一个 directed nonce；不同 Peer 与不同 Path Generation 不互相阻塞。
+3. **D-03 Path A/B integration**：启动两个真实 Secondary Listener；只撤销/重建 A，向 B 注入认证 peer.hello / peer.ack，验证 B 的 Listener、Lease、Path Version 与 route binding 保持有效，A 旧 Context 不得发送。
+4. **R-01 teardown boundary**：复用已有 accepted-message drain 测试的 CountDownLatch 模式，单独记录一个被阻塞任务期间 Store closer 尚未关闭，以及释放任务后最终关闭；不再重复正常 drain 断言。
+5. 完成后一次性运行 Android 单测和候选完整 CI；设备 CPU、线程、Wakeup、Socket 静置观测另列真机验收，不把 CI 结果当设备资源结果。
+
+### 9.4 本轮结论与准入状态
+
+- 已完成本计划要求的入口调用链、nonce 清理路径、Path/Lease API、Robolectric 注入能力审查。
+- 确认 Directed Challenge 存在跨入口非原子去重窗口；优先级高于增加更多广播发现测试，因为它有明确的生产代码竞态位置。
+- 当前没有可直接复用的可控时钟 / scheduler / UDP observer seam。继续写不经过真实 Service 入口的模拟测试会制造虚假覆盖，因此本轮不添加这类测试。
+- **下一步运行时代码改动仅限隔离分支**：先增加可选依赖 seam 与 directed admission 原子准入，再落地 D-01/D-02；Path A/B 和 teardown 边界随后补齐。生产分支、生产常量与 R-08 WINDOW 均保持不变。
