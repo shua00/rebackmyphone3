@@ -768,3 +768,16 @@ CI Run #3027 / ID `48518370667`，测试 HEAD `34e0fa3bc960e9b70a866a2392393b7b8
 workflow 临时 branch filter 已恢复；候选分支当前 HEAD 为恢复提交 `8b8f34ba5f3952645f6b97d9d4c48da6f25dd333`，workflow Blob SHA 与生产配置一致（`d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`）。生产分支未修改。
 
 验证边界：这是确定性模型中的发送端本地 Path 撤销隔离，不证明 Android 实际 STA/AP 并存时的 Socket 路由、OEM 回调交错、真机恢复时延或 idle 资源。至此模型分别覆盖目标端单 Path 撤销和发送端本地单 Path 撤销；仍需真实双端路径迁移/撤销矩阵及设备观测，不能据此关闭 R-DISCOVERY / R-RESOURCE 或宣称全设备网络适应性验收完成。
+
+
+### 20.17 ACK 在途时 Path 撤销与 Outbox 恢复（CI Run #3028 passed）
+
+新增 `test_outbox_recovers_when_path_retirement_drops_inflight_ack`，分别覆盖撤销发送端本地旧 Path 与撤销接收端旧 Path 两种交错。测试先在旧 Path 上发送消息并让接收端完成持久化，但延迟 ACK；随后建立第二条独立 LAN Path/Route，再撤销承载在途 ACK 的旧 Path。旧 ACK 必须因路径代际失效而被丢弃；Outbox 恢复必须复用幸存 Route，不新增广播探测或候选路径枚举，重新投递后接收端保持幂等去重，最终 ACK 清除发送端 Outbox。
+
+CI Run #3028 / ID `48522773989`，测试 HEAD `f9f6e50940e11122af74776f7553033e7c301be3`：8/8 Jobs success。Python 625 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests，新增测试普通运行与内存分析运行均通过；Linux/Windows Rescue2、Windows Socket Binding、Android Debug Unit Tests、Debug APK 与 Slim Release APK 全部通过。
+
+Artifact `16392272749`，ZIP 836,079 bytes。归档内 diagnostic Debug APK 502,156 bytes，SHA-256 `8e101263884a46f552c4b736d4ca0ef24b942e2a5c8ddbc60e1c448d9cd14fe3`；Slim Release APK 341,147 bytes（unsigned），SHA-256 `227155cf6007a7bc7030687f49048c114dadae8cfa9f1f1f9b1e5dbafd94e901`。Artifact archive digest：`cfadb6be937abe71b11873ec932b8ff57476ac51fe91b6a91bd0129af68af374`。
+
+workflow 临时 branch filter 已恢复；候选分支恢复提交为 `55f5c51f63751e7b76d46ba41bc5c479c0832839`，生产分支 HEAD `3f48995e857212dd42b94063f9e2e398511f8161`，生产分支未修改。候选与生产 workflow 文件需保持 Blob SHA 一致（已在本轮恢复操作中以生产原文覆盖候选）。
+
+验证边界：该测试证明模型中“接收端持久化但 ACK 在途—任一端撤销旧 Path—幸存 Route 恢复 Outbox—幂等重投—最终 ACK”的闭环，不等同于 Android 真机 ACK UDP 包、Socket 路由切换、OEM callback 时序、恢复时延或静置资源验收。R-DISCOVERY / R-RESOURCE 仍不能关闭；下一阶段应以生产代码审计和真机事件/ACK日志验证实际路径代际与 ACK ingress 绑定，而不是只增加模型用例。
