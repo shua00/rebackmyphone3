@@ -660,3 +660,12 @@
 - 这是已确认的源码竞态窗口，尚无动态测试/现场日志证明其造成线上重复挑战；不得据此宣称根因已实证。
 - Path/Lease/Owner API 与现有 Robolectric Secondary Listener 测试可复用；Discovery 生产路径缺少可控 monotonic clock、timeout scheduler 和 UDP dispatch observer。下一步只在隔离分支增加最小可选 seam，先覆盖 nonce 生命周期与跨入口 admission，再覆盖 Path A/B 和 teardown 边界。
 - 本轮未修改运行时代码、生产分支、冷却/超时常量、重试退避或 R-08 WINDOW。静态审计不等于动态 Characterization；R-DISCOVERY/R-RESOURCE 仍 OPEN。
+
+
+## 3.15 R-DISCOVERY 第四轮：nonce 所有权与原子准入边界（2026-12-10）
+
+- 最新隔离分支审计提交：`dd9b0a34172e8132e7eb7797f1362dbde9dc6e9e`；审计文档已增加 Directed Challenge 创建/ACK/timeout/失败清理的完整生命周期与最小原子准入模型。
+- 已确认不能在 Probe 队列任务 finally 释放在途 admission；排队去重 token 与 nonce 生命周期 token 必须分离。新 token 应绑定 nonce，并在 ACK、timeout、发送失败、Service teardown 时按 key/token 条件释放。
+- 准入 key 必须包含 Peer ID 与 Path Generation/Lease 标识，避免按 Peer ID 全局去重导致 STA/AP 独立路径互相压制；Broadcast nonce 不进入 Directed admission registry。
+- 当前 GitHub 文件写入接口需要整文件替换，无法安全地对 11k 行 TrackingService 做窄补丁。本轮因此只更新审计文档，未修改运行时代码或测试；不声称 D-01/D-02/D-03/R-01 已通过。
+- 隔离分支相对生产运行时代码基线 `8cfccd7c8afe91426888f027b60c6727ca1fe6c9` 为 ahead 13 / behind 0，差异仅四份文档；生产分支没有改动。下一步需要精确补丁工作树，再实现最小 seam 与原子 registry，之后执行 Android 单测和候选 CI。
