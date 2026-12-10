@@ -1893,6 +1893,7 @@ public class TrackingServiceLifecycleTest {
         assertTrue(instance.attachSocket(endpoint.socket));
         setField(endpoint.service, "rescueSocketRef", endpoint.socket);
         setField(endpoint.service, "rescueSocketBoundPath", endpoint.path);
+        setField(endpoint.service, "rescueSocketPathFingerprint", endpoint.path.snapshotFingerprint());
         setField(endpoint.service, "activeLanChatListenerInstance", instance);
         Constructor<LanChatListenerPathPlan> constructor =
                 LanChatListenerPathPlan.class.getDeclaredConstructor(LanNetworkPath.class, List.class);
@@ -2160,11 +2161,19 @@ public class TrackingServiceLifecycleTest {
             setTestDeviceId(serviceB, peerB);
 
             long now = System.currentTimeMillis();
+            long routeVerifiedAt = android.os.SystemClock.elapsedRealtime();
             LanChatPathRegistry registry =
                     (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
             registry.recordVerifiedPeer(peerB, endpointA.path.snapshotFingerprint(),
                     new java.net.InetSocketAddress(local.address, 8888),
-                    now, now + 60000L, endpointA.socket, endpointA.lease.generation);
+                    routeVerifiedAt, routeVerifiedAt + 60000L,
+                    endpointA.socket, endpointA.lease.generation);
+            assertTrue("test sender must expose a current primary Wi-Fi LAN path",
+                    (Boolean) TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath")
+                            .invoke(serviceA));
+            assertNotNull("test sender must have an exact current route binding",
+                    registry.getFreshPeerRouteBinding(peerB, endpointA.path.snapshotFingerprint(),
+                            android.os.SystemClock.elapsedRealtime()));
 
             java.util.Map<String, java.net.InetSocketAddress> fixedRecipients =
                     Collections.singletonMap(peerB,
