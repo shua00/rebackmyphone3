@@ -678,3 +678,11 @@
 - ACK、timeout、发送失败、路径撤销及 Service teardown 均释放 token；条件删除防止旧 nonce 清理新 Admission。
 - 新增 Registry 并发与 Path/Peer 隔离单测。此为第一层 Registry 单测，不代表真实 Service 入口并发 Characterization 已完成。
 - 代码目前仅在隔离分支；CI 尚未得到结果。不得创建生产 PR 或合并；冷却/超时/退避及 R-08 WINDOW 未改变。
+
+## 3.17 R-DISCOVERY 第五轮：Service 双入口并发验证通过（2026-12-10）
+
+- 隔离分支新增 `DirectedChallengeAdmissionServiceTest`，以 Robolectric 启动真实 TrackingService，并发触发两个 directed challenge 入口，断言同一 Peer/同一 Listener Lease 最终只有一个 pending nonce 和一个 Admission token。
+- GitHub Actions Run #3000（ID `48483474837`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK，以及 Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型均通过。
+- Artifact ID `16371353514`，830,714 bytes，SHA-256：`3b64611ee0d29a34465590841d3221fd64381aeea206a90596e083bac7beb69c`。
+- 临时 workflow branch filter 已恢复，恢复提交 `df921e5e25440b1263bc4534104090ed11e354cd`；隔离分支未进入生产分支。
+- 当前只关闭“同 Peer/同 Lease 跨入口并发创建重复 directed nonce”这一层测试缺口。D-01 可控时钟/nonce 生命周期、D-03 Path A/B、R-01 teardown 阻塞边界及真机静置资源测量仍 OPEN；R-DISCOVERY/R-RESOURCE 总审计不关闭。
