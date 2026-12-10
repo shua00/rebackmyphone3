@@ -2550,3 +2550,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 补充 TrackingService 静态调用链：Wi-Fi NetworkCallback 事件通过 wifi-lan-refresh 合并维护；AP/Tether 的 hotspot-path-refresh 不在合并白名单中，突发时会逐项排队，需测量但不能先断言必然重复创建 Listener。
 - Outbox 的历史 endpoint 仍可能用于 Directed Challenge；异步任务虽复核 ACK、当前 Socket 和 fresh route，并通过 Peer 级 DatagramDispatcher 排序，但没有校验该 endpoint 的 Path provenance。聊天正文缓存 fallback 则有更严格的单 Listener/当前 Generation/同子网条件。故当前缺口是“旧地址仍可被探测”，不是已有证据证明旧地址可直接发正文。
 - API 23+ 默认 Internet Network 变化不会直接清空 LAN Peer，改由 Wi-Fi LAN fingerprint 决定；这是保护仍可用 LAN 的设计，需要结合 VPN/无 Internet 准入测试验证。
+
+
+## 2026-12-10 网络恢复 P0：停止向历史 Outbox Endpoint 发 Directed Challenge
+
+- 基于 R-DISCOVERY / R-RESOURCE 审计与 rz/c1 三机现场日志，确认 Outbox 的 `last_endpoint` 只是历史投递地址；`LanChatStore.Target` 未携带该地址所属 Path Fingerprint、Listener Generation/Instance，因此不能作为当前可达证明。
+- 在隔离分支 `test/r-discovery-resource-characterization-20261210` 的 `TrackingService` 中移除“从 savedTargets.endpointIp/endpointPort 排队 Directed Challenge”的逻辑。旧 Endpoint 不再因 Outbox 重试被持续挑战；缺少当前 Route 的固定 Peer 仍保留在原 Outbox，沿当前 LAN Path 的既有 discovery 流程重新发现，只有认证后的当前 Path Route 才能用于新投递。
+- 未改变收件人快照、ACK/重试策略、R-08 WINDOW、Path Generation、Listener/Lease 生命周期或数据库 Schema；没有新增线程、定时器或轮询。
+- 代码提交：`3bebc9e1a120bc7557aefbd3c75c301195255414`。
+- 候选 CI Run #3005（ID `48495647214`）已启动，当前仍在运行；完成后再记录最终结果并恢复临时 workflow branch filter。
+- **验证边界：** 本次是针对已证实“历史 Endpoint 仍进入 Directed Challenge”的最小止血修复；当前尚未增加针对该 TrackingService 调度分支的专门负向回归测试，也尚未完成 N-01 至 N-10 全矩阵和真机 before/after。CI 通过不能替代这些验证；未合并生产。
