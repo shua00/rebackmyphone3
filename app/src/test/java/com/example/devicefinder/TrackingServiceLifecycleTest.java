@@ -1226,4 +1226,60 @@ public class TrackingServiceLifecycleTest {
     }
 
 
+    @Test
+    public void coalescedNetworkRefreshRetriesAfterMaintenanceQueueRejection() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        java.util.concurrent.ThreadPoolExecutor maintenance =
+                (java.util.concurrent.ThreadPoolExecutor) field(service, "maintenanceExecutor");
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        CountDownLatch refreshExecuted = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger refreshRuns =
+                new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            maintenance.execute(() -> {
+                blockerEntered.countDown();
+                try {
+                    releaseBlocker.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue("maintenance worker must reach the deterministic queue barrier",
+                    blockerEntered.await(2, TimeUnit.SECONDS));
+            for (int i = 0; i < 8; i++) {
+                maintenance.execute(() -> { /* fill the bounded maintenance queue */ });
+            }
+            assertEquals("test must saturate the bounded maintenance queue",
+                    8, maintenance.getQueue().size());
+
+            Method executeMaintenance = TrackingService.class.getDeclaredMethod(
+                    "executeMaintenance", String.class, Runnable.class);
+            executeMaintenance.setAccessible(true);
+            executeMaintenance.invoke(service, "hotspot-path-refresh", (Runnable) () -> {
+                refreshRuns.incrementAndGet();
+                refreshExecuted.countDown();
+            });
+            assertEquals("rejected network refresh must not create an unbounded queue entry",
+                    8, maintenance.getQueue().size());
+            assertEquals("rejected refresh must be retained as one pending retry",
+                    3, ((java.util.concurrent.atomic.AtomicInteger)
+                            ((java.util.concurrent.ConcurrentHashMap<?, ?>)
+                                    field(service, "coalescedMaintenanceStates"))
+                                    .get("hotspot-path-refresh")).get());
+
+            releaseBlocker.countDown();
+            assertTrue("rejected network refresh must run after queue capacity returns",
+                    refreshExecuted.await(3, TimeUnit.SECONDS));
+            assertEquals("one rejected burst must produce one fresh-snapshot refresh",
+                    1, refreshRuns.get());
+        } finally {
+            releaseBlocker.countDown();
+            controller.destroy();
+        }
+    }
+
+
 }
