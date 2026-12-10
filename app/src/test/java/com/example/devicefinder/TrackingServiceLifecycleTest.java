@@ -1169,4 +1169,59 @@ public class TrackingServiceLifecycleTest {
         assertNull(field(service, "wifiLanNetworkCallback"));
         assertNull(field(service, "singleLocationListener"));
     }
+    @Test
+    public void hotspotPathRefreshBurstCoalescesToOneFreshSnapshotRerun() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        java.util.concurrent.ThreadPoolExecutor maintenance =
+                (java.util.concurrent.ThreadPoolExecutor) field(service, "maintenanceExecutor");
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        AtomicBoolean blockerInterrupted = new AtomicBoolean(false);
+        try {
+            maintenance.execute(() -> {
+                blockerEntered.countDown();
+                try {
+                    releaseBlocker.await();
+                } catch (InterruptedException interrupted) {
+                    blockerInterrupted.set(true);
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue("maintenance worker must reach the deterministic queue barrier",
+                    blockerEntered.await(2, TimeUnit.SECONDS));
+
+            java.util.concurrent.atomic.AtomicInteger refreshRuns =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            CountDownLatch twoRefreshPasses = new CountDownLatch(2);
+            Runnable refreshCurrentSnapshot = () -> {
+                refreshRuns.incrementAndGet();
+                twoRefreshPasses.countDown();
+            };
+            Method executeMaintenance = TrackingService.class.getDeclaredMethod(
+                    "executeMaintenance", String.class, Runnable.class);
+            executeMaintenance.setAccessible(true);
+            executeMaintenance.invoke(service, "hotspot-path-refresh", refreshCurrentSnapshot);
+            executeMaintenance.invoke(service, "hotspot-path-refresh", refreshCurrentSnapshot);
+            executeMaintenance.invoke(service, "hotspot-path-refresh", refreshCurrentSnapshot);
+
+            assertEquals("three AP/tether events must occupy only one queued maintenance worker",
+                    1, maintenance.getQueue().size());
+            releaseBlocker.countDown();
+            assertTrue("coalescer must run the latest snapshot pass plus one rerun",
+                    twoRefreshPasses.await(2, TimeUnit.SECONDS));
+            assertEquals("additional burst events must collapse into one fresh-snapshot rerun",
+                    2, refreshRuns.get());
+            assertTrue("coalescing state must return to idle",
+                    ((java.util.concurrent.ConcurrentHashMap<?, ?>)
+                            field(service, "coalescedMaintenanceStates")).values().stream()
+                            .allMatch(value -> ((java.util.concurrent.atomic.AtomicInteger) value).get() == 0));
+        } finally {
+            releaseBlocker.countDown();
+            controller.destroy();
+        }
+    }
+
+
 }
