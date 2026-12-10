@@ -168,8 +168,14 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertLess(fingerprint_guard, listener_construction)
         self.assertIn("Listener start deferred", start_listener[fingerprint_guard:listener_construction])
 
-        refresh = body(
+        wrapper = body(
             "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,"
+        )
+        self.assertIn("preferredWifiNetwork = selectWifiLanNetwork(cm)", wrapper)
+        self.assertIn("refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork)", wrapper)
+
+        refresh = body(
+            "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,"
         )
         secondary_reconcile = refresh.index("reconcileLanChatSecondaryListeners(nextPlan);")
         primary_start = refresh.index("triggerRescueListener();", secondary_reconcile)
