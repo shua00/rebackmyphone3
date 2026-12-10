@@ -108,5 +108,40 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
             self.assertIn(required_proof, helper)
 
 
+    def test_chat_ack_ingress_receipt_and_durable_persistence_are_observable(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+        ack_start = service.index('if ("chat.ack".equals(type))')
+        ack_end = service.index('if ("chat.fragment.ack".equals(type))', ack_start)
+        ingress = service[ack_start:ack_end]
+        capture = ingress.index("captureLanChatAckIngressReceipt(")
+        rx_log = ingress.index("P2P chat.ack RX")
+        enqueue = ingress.index("lanChatAckExecutor.execute(")
+        self.assertLess(capture, rx_log)
+        self.assertLess(rx_log, enqueue)
+        self.assertIn("receiptCaptured=", ingress)
+        self.assertIn("listenerGeneration=", ingress)
+
+        process_start = service.index("private void processAuthenticatedLanChatAck(")
+        process_end = service.index("private boolean sendAuthenticatedChatAck(", process_start)
+        process = service[process_start:process_end]
+        mutation = process.index("store.acknowledge(messageId, senderId)")
+        persisted_log = process.index("P2P chat.ack persisted")
+        self.assertLess(mutation, persisted_log)
+        self.assertIn("receiptAdmitted=", process[persisted_log:])
+        self.assertIn("routeMatch=", process[persisted_log:])
+        self.assertIn("resourceLeaseId=", process[persisted_log:])
+
+        send_start = service.index("private boolean sendAuthenticatedChatAck(")
+        send_end = service.index("private boolean sendAuthenticatedChatFragmentAck(", send_start)
+        send = service[send_start:send_end]
+        packet_send = send.index('sendLanUdpPacket(dispatchContext, response, "CHAT_ACK_V2")')
+        tx_log = send.index("P2P chat.ack TX")
+        self.assertLess(packet_send, tx_log)
+        self.assertIn("listenerGeneration=", send[tx_log:])
+
+
 if __name__ == "__main__":
     unittest.main()
