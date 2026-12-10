@@ -141,4 +141,44 @@ public class DirectedChallengeAdmissionServiceTest {
             controller.destroy();
         }
     }
+    @Test
+    public void clearingOlderNonceDoesNotRemoveNewerPendingChallenge() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        try {
+            TrackingService service = controller.get();
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.ConcurrentHashMap<String, CountDownLatch> pending =
+                    (java.util.concurrent.ConcurrentHashMap<String, CountDownLatch>)
+                            field(service, "pendingPeerChallenges");
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.ConcurrentHashMap<String, String> expectedPeers =
+                    (java.util.concurrent.ConcurrentHashMap<String, String>)
+                            field(service, "pendingPeerChallengeExpectedIds");
+            CountDownLatch older = new CountDownLatch(1);
+            CountDownLatch newer = new CountDownLatch(1);
+            pending.put("nonce-older", older);
+            pending.put("nonce-newer", newer);
+            expectedPeers.put("nonce-older", "peer-older");
+            expectedPeers.put("nonce-newer", "peer-newer");
+
+            invoke(service, "clearPendingPeerChallenge",
+                    new Class<?>[]{String.class}, "nonce-older");
+
+            assertEquals("older nonce must be cleared by its exact key", false,
+                    pending.containsKey("nonce-older"));
+            assertEquals("newer in-flight nonce must remain pending", true,
+                    pending.get("nonce-newer") == newer);
+            assertEquals("newer peer expectation must remain intact", "peer-newer",
+                    expectedPeers.get("nonce-newer"));
+        } finally {
+            controller.destroy();
+        }
+    }
 }
