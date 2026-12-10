@@ -2615,3 +2615,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run #3030 / ID `48526072073`，HEAD `6389c6c4e5e5361a47f7b034e438ebd59d09aefa`：8/8 Jobs success。Python 627 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests；Linux/Windows Rescue2、Windows Socket Binding、Android Unit Tests、Debug APK、Slim Release APK 全通过。
 - Artifact `16395976078`，ZIP 837,312 bytes SHA-256 `27aba345a005fdfd3e4d856556e6413d4a72f050e68c835707785cab56868432`。Diagnostic APK 503,165 bytes SHA-256 `ec5beded4cc68b357298dec1b13f6515e9fc2925d097a9341e5c3f75dc124edf`；Slim Release APK 341,755 bytes（unsigned）SHA-256 `6bf4cdf039b07447303334fe2a811987e9e76062d6a6760408efca028b386312`。
 - workflow 已恢复且与生产 Blob SHA 一致；候选分支恢复提交 `47393010aefa104631fcc8336ad332c0bbb6aeae`，生产 HEAD `3f48995e857212dd42b94063f9e2e398511f8161` 未修改。仍需用新 diagnostic APK 在 Note8/ZTE 复测启动时序和 Listener ready/bound 证据。
+
+## 2026-12-10：#3030 主 Listener stale Dispatch 根因与修复批次
+
+- 真机 #3030 日志显示主 UDP Listener 已绑定 8888，但发送时 8888/8887/8889/8890 全部因 LAN UDP dispatch context is stale 被 Gate 拒绝，广播实际未发出。
+- 根因：主 Listener 将 wifiLanFingerprint（网络变化检测签名）当作 Path 授权指纹；LanPathResourceOwner 校验的是 LanNetworkPath.snapshotFingerprint()。两者契约不一致。
+- 同时补上 Snapshot-only 资源交接：即使 Path Generation 保持不变，只要当前 Snapshot Fingerprint 与 active primary Lease 不同，就必须重建主 Listener 资源；旧 Context 仍严格失效。
+- 本批只改隔离分支，保留 LanChatDispatchContext / matchesCurrentSnapshot 的严格检查；不改协议、WINDOW、收件人快照、重试常量或生产分支。
+- 新增回归覆盖：主 Listener 首次 Lease 指纹一致、Snapshot-only 更新时旧 Owner 失效且新资源可授权、Secondary Snapshot 变化不影响 Primary。
+- 仿真模型缺口及升级矩阵详见 R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md 第 9 节。CI 与设备验收状态以实际 Run/证据为准。
