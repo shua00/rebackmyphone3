@@ -3106,6 +3106,17 @@ public class TrackingService extends Service implements LocationListener {
                     + " secondaryCandidates=" + nextPlan.secondary().size()
                     + " pathRevision=" + update[0].current.revision());
             reconcileLanChatSecondaryListeners(nextPlan);
+            boolean listenerRunning;
+            synchronized (rescueLock) {
+                listenerRunning = isListeningForRescue;
+            }
+            // Startup self-heal can run before NetworkCallback publishes the first complete
+            // Path Plan. Once a usable plan arrives, explicitly start the primary listener;
+            // otherwise the earlier deferred start would leave the service without ingress.
+            if (!listenerRunning && activePrimary == null) {
+                FileLogger.log(this, "UDP", "LAN Path Plan ready; starting primary listener reason=" + reason);
+                triggerRescueListener();
+            }
         }
     }
 
@@ -10021,6 +10032,10 @@ public class TrackingService extends Service implements LocationListener {
                     ? (plannedPrimaryPath == null ? wifiLanFingerprint
                             : plannedPrimaryPath.diagnosticFingerprint())
                     : wifiLanFingerprint;
+        if (listenerPathFingerprint == null || listenerPathFingerprint.trim().isEmpty()) {
+            FileLogger.log(this, "UDP", "⏸ Listener start deferred: LAN Path Fingerprint is not ready");
+            return;
+        }
         final LanPathVersion listenerPathVersion;
         try {
             listenerPathVersion = plannedPrimaryPath == null ? null
