@@ -732,3 +732,5 @@
 - N-09 静态调用链基线已记录：未发现固定周期 LAN Path 扫描；接口枚举仅位于完整 Path Set 构建和 Transfer 刷新诊断路径，默认网络事件采用 debounce，Snapshot 内容未变化时 Lifecycle 不增加 revision。此项仅为静态审计，真实设备 idle 的 callback/wakeup/packet/thread/CPU 计量仍 OPEN，详见专题审计第 20.8 节。
 
 - 新增网络维护队列拒绝恢复：当有界 `maintenanceExecutor` 满导致 coalesced network refresh 被拒绝时，state 保留 pending 并复用现有 `lanChatScheduler` 做 one-shot 250ms 重投，直到有队列容量；等待期间同类事件仍合并，不增加线程或周期扫描。新增队列饱和恢复测试。CI Run #3016 / ID `48507755366` 的非 Android 7 Jobs success，Android build pending；详见专题审计第 20.9 节。
+
+- CI 迭代：Run #3016 仅 hotspot coalescing 测试的 idle-state 断言存在观察时序竞争；已在提交 `df44632a7da5e1eed158c59598212763315d6e3a` 增加有界等待。Run #3017 / ID `48508264420` 正在复验，非 Android Jobs 已通过，Android Build APK pending。
