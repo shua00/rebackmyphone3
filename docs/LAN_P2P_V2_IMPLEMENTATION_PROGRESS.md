@@ -2495,3 +2495,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Run #3000（ID `48483474837`）8/8 Jobs success；Debug APK 与 Slim Release APK 构建成功，Artifact ID `16371353514`（830,714 bytes），SHA-256 `3b64611ee0d29a34465590841d3221fd64381aeea206a90596e083bac7beb69c`。
 - 临时 CI branch filter 已恢复，恢复提交 `df921e5e25440b1263bc4534104090ed11e354cd`。
 - 本次 CI 仅证明当前测试集和构建通过，不代表 D-01/D-03/R-01 或真机资源验收完成。当前仍按“先隔离验证、后评估生产 PR”推进；生产分支未改运行时代码。
+
+
+## 2026-12-10：R-01 teardown 测试覆盖复核
+
+- 重新检查既有 `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`，确认它已经用 CountDownLatch 阻塞真实生产 IO 任务，在 Service Destroy 后断言 Store 仍可用且 IO Executor 未终止；释放任务后再验证持久化成功、Executor 终止、Store 引用清空及迟到 ACK 被抑制。
+- R-01 当前定义的阻塞任务关闭顺序已有覆盖，Run #3000 的 Android 单测通过；不再重复添加同义测试。
+- 永久阻塞任务导致 teardown 无总超时的问题仍是单独的风险候选，不能由该测试关闭。
