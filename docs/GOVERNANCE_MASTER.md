@@ -634,7 +634,7 @@
 
 ## 3.12 R-ACK / R-RETRY 候选验证结果（2026-12-10）
 
-- 隔离候选分支 `test/r-ack-receipt-race-20261210` 当前 HEAD：`d739b5dbf22d37ec01c28c4c952d2a71cdc1e0c3`；相对生产 `feature/lan-p2p-v2-only` HEAD `599b8588607cba837488679cc6e7cd25a2cc84d3` ahead 7 commits、behind 0。生产分支未修改。
+- 隔离候选分支 `test/r-ack-receipt-race-20261210` 的运行时代码/测试快照为 `d739b5dbf22d37ec01c28c4c952d2a71cdc1e0c3`；随后仅追加文档记录提交 `f854e9c`、`fc58253` 及候选快照校正提交。代码差异相对生产 `feature/lan-p2p-v2-only` HEAD `599b8588607cba837488679cc6e7cd25a2cc84d3` 为 7 个提交、behind 0；当前分支头以 PR #7 实时状态为准。生产分支未修改。
 - R-ACK Receipt 与 R-RETRY per-message/per-peer ACK/UDP 门禁已完成候选自动化验证。新增 gate 异常退出清理与同目标重新进入测试已随 PR [#6](https://github.com/shua00/rebackmyphone3/pull/6) squash 合并到隔离候选分支；PR #6 已合并，不是生产 PR。
 - 候选 CI Run [48463492687](https://github.com/shua00/rebackmyphone3/actions/runs/48463492687)（#2992）8/8 Jobs success；补充测试 CI Run [48471942727](https://github.com/shua00/rebackmyphone3/actions/runs/48471942727)（#2993）8/8 Jobs success。#2993 包含 Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器及 Linux/Windows Rescue2 模型验证；Artifact ID `16366157068`，828,150 bytes。
 - #2993 为使隔离测试分支触发既有 push-only CI，曾临时加入精确分支过滤项；验证后已恢复原工作流配置，候选工作流 Blob 为 `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。临时触发配置不保留在最终候选差异中。
