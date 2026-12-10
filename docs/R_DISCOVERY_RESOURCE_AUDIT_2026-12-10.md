@@ -588,3 +588,15 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 - 随后对 AP Snapshot 做同样的排队后变更，断言 AP 旧 Context 也不能发包。覆盖 Path A 更新不误伤 Path B，以及 STA/AP 两条独立路径各自的失效。
 - 该测试调用生产 `LanChatPathDatagramSender` 与 `LanDispatchGate`，属于真实 UDP 发送边界的集成式单元测试；它模拟 Probe Executor 的排队/释放时序，但不是完整 TrackingService 私有 `lanChatProbeExecutor` 与现场 Android NetworkCallback 的端到端测试。
 - CI Run #3013 / ID `48505891872`（HEAD `715db2137bbd2ef4ae08e3a521d5b76ca07ded46`）**8/8 Jobs success**，包括新增队列屏障测试所在的 Android `testDebugUnitTest`、Debug APK、Slim Release APK，以及全部 Python/Linux/Windows 验证。Artifact `app-diagnostic-and-slim-apks`，ID `16384325350`，831,350 bytes，SHA-256 `fcdce211f8aa127eb223f660f0d27cbc69605a0d352c00089cbb4d3ab7ddcec3`。临时 workflow branch filter 已恢复，恢复提交 `8e3e5aa12916655271082821619b94bfe9ce258d`，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`，并已复核与生产分支完全一致。
+
+
+### 20.7 N-08 AP/Tether 事件突发合并（2026-12-10）
+
+- 生产事件入口 `WIFI_AP_STATE_CHANGED` / `TETHER_STATE_CHANGED` 触发的 `hotspot-path-refresh` 此前走普通 `executeMaintenance()`，每个广播都独立排队；与 Wi-Fi Network callback 的 coalescing 行为不一致。
+- 现已将 `hotspot-path-refresh` 加入 `executeCoalescedMaintenance` 白名单。此任务只读取当前 ConnectivityManager/本地接口快照并 reconcile 当前 Chat/Transfer Listener 资源；多次广播不要求逐个重放历史状态，保留一次最新状态 rerun 即可。
+- 没有新增线程、定时器、轮询或资源常驻；复用既有 `maintenanceExecutor` 与 `coalescedMaintenanceStates`。首次事件入队后，突发事件最多标记一次 rerun；后续事件继续折叠。
+- 新增 `TrackingServiceLifecycleTest.hotspotPathRefreshBurstCoalescesToOneFreshSnapshotRerun`：先用屏障占住 maintenance worker，再连续投递三次 hotspot refresh；断言队列中只有一个 coalesced worker，释放后恰好执行两次（当前快照处理 + 一次合并 rerun），最终 coalescing state 回到 idle。
+- CI Run #3015 / ID `48506864071`，HEAD `73002d6ba84c40c3f06478eb3e6a286d40a042e9`，8/8 Jobs success，含 Android Debug Unit Tests/Debug APK/Slim Release APK 与全部 Python/Linux/Windows 验证。Artifact `app-diagnostic-and-slim-apks`，ID `16384441365`，831,544 bytes，SHA-256 `75699b2dc1f4b5414b38538e59caa39a1df729eb7e90b7840fc7620135fab652`。
+- 临时 workflow filter 已恢复，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`，已复核与生产分支完全一致。生产分支未修改。
+
+该项关闭了“AP/Tether 广播突发导致每个事件单独排队维护”的已知代码缺口；尚未证明所有 OEM 广播行为都一致，也未完成 N-08 全事件乱序/重复/延迟矩阵和 N-09 idle resource 计数。
