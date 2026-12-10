@@ -63,7 +63,7 @@
 | LanChat-Scheduler | 1 | 默认 ScheduledThreadPoolExecutor 延迟队列 |
 
 - 上表固定核心线程数合计最多 17；这是各池都曾被激活时的配置上限，不代表启动时立即创建 17 个线程，也不代表实测常驻线程数。
-- 有界普通 Executor 队列容量合计 888（不含 Scheduler）；队列任务实际内存取决于闭包捕获内容，不能把容量直接等同于内存占用。
+- 有界普通 Executor 队列容量合计 1,096（不含 Scheduler）；队列任务实际内存取决于闭包捕获内容，不能把容量直接等同于内存占用。
 - `Executors.newSingleThreadScheduledExecutor` 使用默认延迟任务队列；`scheduleLanChatTask()` 不保留返回的 ScheduledFuture，也没有按 taskName 通用取消/替换机制。Challenge timeout 等短期任务完成后可能保留到截止时间再执行 no-op；其峰值需要通过压力测试测量。
 - Service teardown 会 shutdown 各通信 Executor 与 Scheduler，并在队列终止后关闭 SQLite；此生命周期行为不等同于低负载空闲时线程自动回收。
 
