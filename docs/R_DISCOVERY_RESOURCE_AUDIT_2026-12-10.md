@@ -303,3 +303,15 @@
 - APK Artifact ID `16371353514`，大小 830,714 bytes；Artifact SHA-256 `3b64611ee0d29a34465590841d3221fd64381aeea206a90596e083bac7beb69c`。
 - 为触发隔离分支 CI 临时增加的 workflow branch filter 已恢复：移除 `test/r-discovery-resource-characterization-20261210`，恢复提交 `df921e5e25440b1263bc4534104090ed11e354cd`。此为 CI 配置恢复，不影响运行时代码。
 - 本轮通过说明 Registry 与新增 Service 并发测试已通过当前 Android 单测/完整 CI；不代表 D-01 可控时钟/nonce 生命周期、D-03 Path A/B、R-01 teardown 阻塞边界完成，也不代表真机静置资源验收完成。继续保持隔离分支，不合并生产。
+
+
+## 13. R-01 teardown 阻塞边界复核：已有测试覆盖（2026-12-10）
+
+复核 `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck` 后，确认此前将 R-01 标记为待新增测试并不准确。该测试已完整执行所需边界：
+
+- 使用 CountDownLatch 将真实 Secondary Listener 接收的认证消息阻塞在生产 IO Executor、SQLite Inbox commit 之前。
+- 调用 Service Destroy 后，断言 Service epoch 已关闭，但 Store 引用仍保持、IO Executor 尚未终止。
+- 释放阻塞后，断言消息成功持久化；随后等待并断言 Store 引用清空且 IO Executor 已终止。
+- 同时断言 Destroy 后不会再发送 ACK。
+
+因此 R-01 的“已接收任务阻塞期间 Store 不提前关闭，释放后最终关闭”已有真实 Service/Robolectric 测试覆盖，不再新增同义测试。该测试已包含在 Run #3000 的 Android `testDebugUnitTest` 成功范围内。R-01 可从待办移除；不代表所有 teardown 阻塞/永久卡死边界均已穷尽。
