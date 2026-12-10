@@ -40,7 +40,12 @@ public class DirectedChallengeAdmissionRegistryTest {
         assertEquals(1, registry.size());
         assertTrue(registry.release(first));
         assertFalse(registry.release(first));
-        assertNotNull(registry.tryAcquire("peer", context));
+        DirectedChallengeAdmissionRegistry.Admission replacement =
+                registry.tryAcquire("peer", context);
+        assertNotNull(replacement);
+        assertFalse("a stale nonce must not release its replacement", registry.release(first));
+        assertEquals(1, registry.size());
+        assertTrue(registry.release(replacement));
     }
 
     @Test public void differentPeersAndDifferentPathGenerationsRemainIndependent() throws Exception {
