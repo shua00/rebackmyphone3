@@ -625,3 +625,18 @@ N-09 后续计量必须在真实设备/可控长时测试中至少记录：
 7. 进程线程数、CPU/wakeup 及系统唤醒次数。
 
 验收窗口需覆盖无网络变化的 idle、普通 STA 稳定连接、STA+AP 同时启用三种场景；无事件时上述 Path 枚举、Snapshot revision、Listener churn 和 LAN UDP/TCP discovery traffic 应保持为零。当前状态仍为 `STATIC_REVIEW_PASS / DEVICE_MEASUREMENT_OPEN`。
+
+
+### 20.9 网络维护队列拒绝时不能丢失已观察事件（CI Run #3016 pending）
+
+进一步检查发现，`executeCoalescedMaintenance()` 原先在 `maintenanceExecutor.execute(worker)` 因有界队列满而抛出 `RejectedExecutionException` 时，会把 state 直接清零并只记录“保留后续回调重试”；代码实际上没有安排任何重试。如果之后没有新的 Network/AP 回调，已观察到的网络变化可能永远不被 reconcile。
+
+隔离候选已改为：
+- state 使用 `3` 表示该 task key 正等待一次重试；等待期间同类新事件仍折叠到同一 key，不再重复入队或创建多个 timer。
+- 复用既有 `lanChatScheduler` 安排单次 250ms 后重投；重投时 task 重新读取当前系统 Snapshot，而不是重放旧事件 payload。
+- 队列仍满时保留同一个 pending state 并安排下一次单次重试；Service teardown 时清理 state，不再调度。
+- 不新增线程、周期扫描或常驻任务；只有已观察的网络维护事件遭遇有界队列拒绝时才会启动 one-shot retry。
+
+新增 `TrackingServiceLifecycleTest.coalescedNetworkRefreshRetriesAfterMaintenanceQueueRejection`：占用唯一 maintenance worker 并填满 8 项队列，确认网络 refresh 被拒绝后 state 保留为 pending；释放 worker/队列容量后，断言 refresh 最终执行且只执行一次。
+
+CI Run #3016 / ID `48507755366` 当前非 Android 7 Jobs 全部 success；Android Build APK 仍 `in_progress`。临时 workflow filter 已恢复为生产分支原始内容，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。待 Build 结束后补记最终结果。
