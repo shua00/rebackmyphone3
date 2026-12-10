@@ -1201,12 +1201,13 @@ public class TrackingServiceLifecycleTest {
             Method executeMaintenance = TrackingService.class.getDeclaredMethod(
                     "executeMaintenance", String.class, Runnable.class);
             executeMaintenance.setAccessible(true);
+            int queuedBeforeBurst = maintenance.getQueue().size();
             executeMaintenance.invoke(service, "hotspot-path-refresh", refreshCurrentSnapshot);
             executeMaintenance.invoke(service, "hotspot-path-refresh", refreshCurrentSnapshot);
             executeMaintenance.invoke(service, "hotspot-path-refresh", refreshCurrentSnapshot);
 
-            assertEquals("three AP/tether events must occupy only one queued maintenance worker",
-                    1, maintenance.getQueue().size());
+            assertEquals("three AP/tether events must add only one queued maintenance worker",
+                    1, maintenance.getQueue().size() - queuedBeforeBurst);
             releaseBlocker.countDown();
             assertTrue("coalescer must run the latest snapshot pass plus one rerun",
                     twoRefreshPasses.await(2, TimeUnit.SECONDS));
