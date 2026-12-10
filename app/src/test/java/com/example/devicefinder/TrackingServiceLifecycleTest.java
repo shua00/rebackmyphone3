@@ -2055,6 +2055,129 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void receiverProcessRestartReplaysDuplicateMessageFromDurableInboxAndReacks()
+            throws Exception {
+        final String peerA = "android-restart-peer-a";
+        final String peerB = "android-restart-peer-b";
+        final String messageId = "receiver-restart-dedupe-" + System.nanoTime();
+        final String body = "same immutable message survives receiver process restart";
+        final String receiverDatabaseNamespace = "restart-receiver-" + System.nanoTime();
+        ServiceController<TrackingService> controllerA =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerB1 =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointA = null;
+        ServiceDatagramEndpoint endpointB1 = null;
+        ServiceDatagramEndpoint endpointB2 = null;
+        ServiceController<TrackingService> controllerB2 = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            TrackingService serviceB1 = controllerB1.get();
+            endpointA = installServiceDatagramEndpoint(
+                    serviceA, "receiver-restart-a", 8889, "restart-sender-" + System.nanoTime());
+            endpointB1 = installServiceDatagramEndpoint(
+                    serviceB1, "receiver-restart-b1", 8888, receiverDatabaseNamespace);
+            setTestDeviceId(serviceA, peerA);
+            setTestDeviceId(serviceB1, peerB);
+
+            java.util.Map<String, java.net.InetSocketAddress> fixedRecipients =
+                    Collections.singletonMap(peerB,
+                            new java.net.InetSocketAddress("127.0.0.1", 8888));
+            assertTrue(endpointA.store.enqueueWithRecipientSnapshot(messageId, peerA,
+                    body, System.currentTimeMillis(), fixedRecipients));
+            assertTrue(endpointA.store.markAttempt(messageId, peerB, "127.0.0.1:8888", ""));
+            Method packetBuilder = TrackingService.class.getDeclaredMethod(
+                    "buildAuthenticatedLanChatPacket",
+                    String.class, String.class, String.class, String.class);
+            packetBuilder.setAccessible(true);
+            byte[] messageBytes = (byte[]) packetBuilder.invoke(
+                    serviceA, peerA, peerB, messageId, body);
+
+            // First receiver process commits Inbox and emits ACK; deliberately lose that ACK.
+            endpointA.socket.send(new DatagramPacket(messageBytes, messageBytes.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            assertTrue(endpointA.store.recordSuccessfulSendEndpoint(
+                    messageId, peerB, "127.0.0.1:8888"));
+            DatagramPacket firstMessage = receiveDatagram(endpointB1.socket);
+            serviceB1.handleSecondaryLanRealtimePacket(endpointB1.socket, firstMessage,
+                    android.os.SystemClock.elapsedRealtime(), endpointB1.context);
+            DatagramPacket lostAck = receiveDatagram(endpointA.socket);
+            JSONObject firstAck = LanP2pProtocol.decode(
+                    lostAck.getData(), lostAck.getOffset(), lostAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.ack", firstAck.optString("type"));
+            assertEquals(messageId, firstAck.optString("message_id"));
+
+            android.database.Cursor firstInbox = endpointB1.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*),MAX(body) FROM lan_inbox "
+                            + "WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(firstInbox.moveToFirst());
+                assertEquals(1, firstInbox.getInt(0));
+                assertEquals(body, firstInbox.getString(1));
+            } finally {
+                firstInbox.close();
+            }
+
+            // Destroy the actual receiver Service and its SQLite helper. The next Service
+            // opens the same isolated database namespace, modeling process/service restart.
+            endpointB1.retire();
+            endpointB1 = null;
+            controllerB1.destroy();
+
+            controllerB2 = Robolectric.buildService(TrackingService.class).create();
+            TrackingService serviceB2 = controllerB2.get();
+            endpointB2 = installServiceDatagramEndpoint(
+                    serviceB2, "receiver-restart-b2", 8888, receiverDatabaseNamespace);
+            setTestDeviceId(serviceB2, peerB);
+
+            // A retries the exact packet/message ID after restart. Durable Inbox uniqueness,
+            // not the in-memory pendingReceive map, must suppress duplicate storage and re-ACK.
+            endpointA.socket.send(new DatagramPacket(messageBytes, messageBytes.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            DatagramPacket repeatedMessage = receiveDatagram(endpointB2.socket);
+            serviceB2.handleSecondaryLanRealtimePacket(endpointB2.socket, repeatedMessage,
+                    android.os.SystemClock.elapsedRealtime(), endpointB2.context);
+            DatagramPacket recoveryAck = receiveDatagram(endpointA.socket);
+            JSONObject recoveryEnvelope = LanP2pProtocol.decode(
+                    recoveryAck.getData(), recoveryAck.getOffset(), recoveryAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("restarted receiver must re-ACK the durable duplicate",
+                    "chat.ack", recoveryEnvelope.optString("type"));
+            assertEquals(messageId, recoveryEnvelope.optString("message_id"));
+            setTestDeviceId(serviceA, peerA);
+            serviceA.handleSecondaryLanRealtimePacket(endpointA.socket, recoveryAck,
+                    android.os.SystemClock.elapsedRealtime(), endpointA.context);
+            awaitTargetStatus(endpointA.store, messageId, peerB, "acked");
+
+            android.database.Cursor finalInbox = endpointB2.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*),MAX(body) FROM lan_inbox "
+                            + "WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(finalInbox.moveToFirst());
+                assertEquals("receiver restart must not duplicate the durable Inbox row",
+                        1, finalInbox.getInt(0));
+                assertEquals(body, finalInbox.getString(1));
+            } finally {
+                finalInbox.close();
+            }
+            List<LanChatStore.Target> targets = endpointA.store.loadTargets(messageId);
+            assertEquals(1, targets.size());
+            assertEquals("fixed recipient remains the original peer", peerB, targets.get(0).peerId);
+            assertEquals("acked", targets.get(0).status);
+        } finally {
+            if (endpointA != null) endpointA.retire();
+            if (endpointB1 != null) endpointB1.retire();
+            if (endpointB2 != null) endpointB2.retire();
+            if (controllerB2 != null) controllerB2.destroy();
+            controllerB1.destroy();
+            controllerA.destroy();
+        }
+    }
+
+    @Test
     public void delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget() throws Exception {
         final String localPeer = "android-stale-ack-local";
         final String remotePeer = "android-stale-ack-remote";
