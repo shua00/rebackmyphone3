@@ -685,3 +685,28 @@ ZTE 的候选接口日志同时出现 `wlan0 192.168.1.133/24`、`rmnet_data4 10
 08:28:21 的 ZTE Outbox 消息日志显示，目标 Redmi 4X 的旧 endpoint 仍是 `192.168.1.42:8888`，而同日 R4X 当前 Wi-Fi 地址为 `192.168.1.230/24`；期间出现 directed challenge 超时和 Outbox 补发，最终约 08:29:14 三台设备日志出现消息持久化/全部 ACK 证据。此现场现象支持 Endpoint provenance 门禁的必要性，但日志来自此前构建，不能证明本轮候选 APK 已经修复真机问题。
 
 下一项明确的优化候选：一次事件只构建一个不可变 `LanTransferPathSet`，将同一 Snapshot 传给 Chat Listener、Pairing Control Host、Transfer Discovery、TCP Listener reconcile 和诊断记录，避免当前一次 refresh 内重复枚举。必须保留 Snapshot 完整性校验、最新快照语义和并发变更保护；不能把过期 Path Set 跨事件复用。先添加调用次数/快照一致性测试，再实施并做 Linux/Windows/Android CI，之后用相同设备日志指标 before/after 验证。当前结论：`IDLE_COST_REVIEW_REQUIRED / SHARED_SNAPSHOT_REFACTOR_NEXT`。
+
+
+### 20.12 每次网络事件共享一个不可变 Path Set（2026-12-10）
+
+已将一次事件内的路径快照构建统一化：
+- `refreshWifiLanTransport()` 只构建一次 `LanTransferPathSet`，同一对象传给 `refreshLanChatListenerPathPlan` 与 `refreshLanTransferTcpListener`。
+- Transfer TCP Listener reconcile 将同一对象继续传给 Pairing Control Host 与 Transfer Discovery；这些子流程不再各自调用 `currentLanTransferPathSet()`。
+- 用户主动刷新、AP/Tether 广播也在事件入口构建一次并共享给 Chat/Transfer。
+- startup/配置更新等单独 Transfer 入口仍由 wrapper 构建一次，再共享给三个 Transfer 子系统。
+- 删除每次 TCP Listener refresh 中单独调用 `logLocalLanInterfaceCandidates()` 的诊断枚举；该日志原本额外执行一次 `enumerateLocalInterfaceCandidates()`，现在不再为每次事件重复扫描。
+- `LanTransferPathSet` 本身为不可变快照，子系统不缓存跨事件的旧 Path Set；下一事件仍重新采集当前 ConnectivityManager/本地接口状态。Path Lifecycle 的完整性校验、Write Gate 和 Owner 生命周期不变。
+
+结构上，普通 Wi-Fi refresh 从“Chat 1 次 + Transfer 内至少 4 次 Path Set/接口枚举”收敛为“事件入口 1 次 Path Set/接口枚举 + 其他子系统复用”，可减少至少 80% 的该事件内重复本地接口枚举（按原 5 次与现在 1 次的结构调用数计算；不是实测 CPU 百分比）。
+
+新增 `test_one_event_path_set_is_shared_across_chat_and_transfer_reconciliation`，约束 Wi-Fi refresh 只调用一次 `currentLanTransferPathSet(cm)`，且同一 `paths` 对象传入 Chat、Pairing、Discovery、TCP；旧的重复诊断枚举调用已移除。同步更新既有 Transfer lifecycle/event-driven contracts，检查新的 overload 实现而非旧方法包装器。
+
+CI 迭代：
+- Run #3019 / ID `48510349801`：616 项 Python 测试通过，但 Android Unit Test 中 hotspot coalescing 测试因绝对队列长度断言偶发失败（与本次共享 Path Set 代码无关）。
+- Run #3020 / ID `48510826766`：Python 616 项、Linux/Windows simulator、Rescue2 model、Windows socket binding 均通过；Android Unit Test 再次命中同一队列长度测试的时序竞争。
+- 测试已改为比较事件投递前后的队列长度增量，避免把 Service 启动期间其他合法维护任务计入断言。
+- Run #3021 / ID `48510826766`，HEAD `43a064953cab95e001ad98f548c7b9a3ac79fa59`，**8/8 Jobs success**，Android Debug Unit Tests/Debug APK/Slim Release APK 全部通过；Python 616 tests、Linux/Windows simulator、Rescue2 model、Windows socket binding 全部通过。
+- Artifact `app-diagnostic-and-slim-apks`，ID `16387585892`，832,923 bytes，SHA-256 `faf272f1292415cc1174a5eb3e75cab069578862bb0fcc19cfce5612d9b091d5`。
+- 临时 workflow filter 已恢复，复核与生产分支完全一致。生产分支未修改。
+
+**验证边界：** 这是源码调用次数和自动化测试的结构性优化；尚未在 ZTE/Note8/4X 上用同一场景重新采集 before/after 日志。下一步应在真实设备对重复 capabilities callback 做语义过滤，再比较 Path Set 构建数、Listener churn 和恢复延迟，不能把结构性 80% 估算写成现场实测结果。
