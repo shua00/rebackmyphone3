@@ -543,18 +543,39 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 - 临时 workflow branch filter 已恢复为生产分支当时的原始内容，Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`；恢复提交 `3149abf1999f55c5f5065d2076d73d7354d47267`。恢复提交发生在 Run #3008 完成之后，因此该 Run 验证的是候选代码及临时触发配置，不是恢复提交后的最终 HEAD。
 - 生产分支未修改；候选未合并、未获生产同步授权。
 
-### 20.5 已确认的异步 Snapshot 竞态窗口（待动态 Characterization）
+### 20.5 Snapshot-only 更新竞态：隔离候选已增加发送边界失效保护
 
-进一步复核 `LanChatDispatchContext.isCurrent()`、`refreshLanChatListenerPathPlan()`、`refreshWifiLanTransport()` 与 Probe Executor 后，风险可以具体化：
+上一版审计确认：Snapshot-only 更新保留逻辑 Path Generation；Listener Context 原先只检查 PathVersion/Lease/Owner/Generation/Service Epoch，未比较动态 Snapshot Fingerprint。因此在 Path Plan 发布后、旧 Listener 物理撤销前，旧 Context 存在短暂仍有效的可能。
 
-- `LanChatDispatchContext.isCurrent()` 验证捕获的 Listener Lease、Socket、PathVersion、ResourceOwner、Listener Generation 和 Service Epoch；它不会直接比较当前 `LanNetworkPath.snapshotFingerprint()`。
-- `LanPathVersion` 由逻辑 `LanPathIdentity` 管理。Snapshot-only 地址/Prefix/Broadcast 更新不会仅因 Snapshot 改变而必然产生新的 Path Generation。
-- 现有 `LanPathLifecycleTest.snapshotOnlyChangeKeepsPathGenerationAndAdvancesSnapshotRevision` 已明确断言：同一逻辑接口的地址/Broadcast 快照变化后，PathVersion 保持相同、Snapshot revision 增加；现有 `LanChatDispatchContextTest` 覆盖的是 Path Owner/Generation 撤销，不覆盖 Snapshot-only 更新后旧 Context 是否立即失效。
-- Wi-Fi Network callback 进入 coalesced `refreshWifiLanTransport()`。该流程先发布新的 Chat Path Plan，再计算 `buildWifiLanFingerprint()`；若选中 Wi-Fi Network、interface、LinkAddress 或 Route 变化，则随后调用 `retireActivePrimaryListenerForRestart()`，递增 Socket Generation 并撤销旧 Primary Listener。正常后续 Probe 会因 Socket/Generation 变化而退出。
-- Secondary Listener 以动态 Snapshot Fingerprint 为 key；Path Plan 发布后，`reconcileLanChatSecondaryListeners()` 会把旧 fingerprint 不在 desired 集合的 Listener 撤销并关闭。
-- 但 Path Plan 发布与 Primary Generation 递增/Secondary Lease 撤销之间不是同一个不可分割的原子动作。Probe Executor 可与维护线程并发。其队列任务只复核 Service destroyed、Primary Socket/Generation、fresh Registry route 和 durable ACK；随后 `sendDirectedPeerChallenge()` 复核旧 DispatchContext 的 `isCurrent()`。因此在“新 Snapshot 已发布、旧 Socket/Lease 尚未撤销”的窄窗口内，旧 Context 仍可能被视为 current。当前没有证据证明该窗口已在设备上造成错误 UDP 发包，但静态调用链不能排除它。
-- `hasUsableWifiLanPath()` 对 Primary 会比较当前 Plan Snapshot 与已绑定 Socket Snapshot，常规新发送会 fail closed；这并不能自动取消已经排入 Probe Executor 的旧任务。
+本轮采用的不是重复查询旧 Lease 数据库记录，而是把动态 Snapshot 纳入现有发送权限模型：
 
-因此下一步不再停留于泛化的“是否需要二次 DB 查询”，而是增加可控队列屏障 Characterization：先准入一个有效 saved-target probe 并暂停 Probe Executor；发布同一逻辑 Path 的新 Snapshot；在 Listener revoke/rebind 完成前后分别释放任务，记录是否调用 UDP sender。测试应覆盖 Primary Wi-Fi 与 Secondary/AP 两种路径，并断言 Path B 不受 Path A 更新影响。若复现窗口，优先让 Snapshot 发布与旧 Lease 的 dispatch authority 原子失效，或在真正发送边界校验 Context 对应的当前 Snapshot；不能仅重复查询旧 Lease 数据库行，因为那仍可能与旧 Context 一致。
+- `LanPathLifecycle.Snapshot` 新增按 `LanPathIdentity` 索引的 `pathSnapshotFingerprints`，由完整路径计划一次性生成并随 Snapshot 原子发布；查单一路径 fingerprint 是 Map 查询，不做接口枚举或周期扫描。
+- `LanPathLifecycle.isCurrentSnapshot(version, fingerprint)` 同时要求 PathVersion 仍 current，且该逻辑 Path 当前发布的动态 Snapshot Fingerprint 与 Listener 捕获值完全相等。
+- `LanPathResourceOwner.matchesCurrentSnapshot()` 提供轻量资格检查。
+- `LanChatDispatchContext.isCurrent()` 对 versioned lease 要求存在 ResourceOwner 且 Snapshot 匹配；没有 owner 的 versioned lease fail closed。legacy unversioned ingress 保持原兼容行为。
+- `LanChatDispatchContext.dispatch()` 在进入 Gate 前和 Gate 内实际执行 action 前均重新核验 Context。生产 UDP 由 `LanChatPathDatagramSender.send()` 通过同一个 `LanDispatchGate` 执行；完整 Path Plan 发布也在该 Gate 对受影响 Path 的 write locks 内完成。因此 Snapshot 发布与真正 UDP send 按同一 Path Gate 排序：旧 Snapshot 先失效，或者已在 Gate 内完成的发送先于新 Snapshot 发布，不再存在“新 Snapshot 已发布但旧 Context 仍可越过 Gate 发包”的窗口。
+- Path A Snapshot 更新不会修改 Path B 的 fingerprint、PathVersion 或 Listener Owner；B 仍可 dispatch。
 
-本批只关闭“Outbox 历史 Endpoint 未绑定认证 Path/Listener/Service provenance 即可进入 Directed Challenge 准入”这一入口缺口；上述 Snapshot 更新与异步发送竞态仍 OPEN。不代表 N-07 全部动态场景、全设备网络快速适应、事件 coalescing、N-01～N-10、真机恢复时延或近零资源验收完成。
+### 20.6 测试、CI 与当前边界（2026-12-10）
+
+新增/调整：
+- `1f34ca427e8c39f553f7ec15ccb446ab7a5653ca`：Snapshot fingerprint 纳入 Lifecycle Snapshot。
+- `f7ab14c5f2f20958b25f4c3309773a731589caa5`：ResourceOwner Snapshot qualification。
+- `302fa405d5dfe32ace7fbcaaed1a16e10dd0ee27`：Context current/dispatch 两阶段 Snapshot 校验。
+- `d522e89a4d4fd8bcbf062d93892c4f30f1111be1`：新增 Snapshot-only 更新后旧 Context 立即失效、Path B 仍能 dispatch 的回归。
+- `90bddb7f7e073f9143c016c442c13ea88a24d6ec`：versioned lease 缺少 ResourceOwner 时 fail closed。
+- ACK Receipt 与 Datagram Dispatcher 测试夹具修正为真实 `snapshotFingerprint()`：`80ec2fa88903ea1969a8e467c4287043fd2465ea`、`7c37471ba03f3ca224c0871b3cbba375c67806eb`。此前夹具使用稳定 Identity 或任意字符串作为动态 Path Fingerprint，导致新门禁按预期拒绝；没有放宽生产校验。
+
+最终候选 CI：
+- Run #3012 / ID `48505070831`，HEAD `7c37471ba03f3ca224c0871b3cbba375c67806eb`，**8/8 Jobs success**。
+- Android `testDebugUnitTest`、Debug APK、Slim Release APK 成功；Python、Windows Socket Binding、Rescue2 模型 Linux/Windows、三节点模拟器 Linux/Windows 成功。
+- Artifact `app-diagnostic-and-slim-apks`，ID `16382377377`，831,346 bytes，SHA-256 `40e941d91f575634f7ac4b5075ad3b66253e5bc86e071b5729938d7b9d2a20c1`。
+- 临时 workflow branch filter 已再次恢复为生产分支原始内容，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`；恢复提交 `765dcf3fbed5b202142dc68286bf99dfb4c808f9`。恢复后已复核隔离分支与生产分支 workflow 内容完全一致。
+- 生产分支未修改；候选未合并、未获生产同步授权。
+
+仍未完成：
+- 当前新增的是 Lifecycle/Context/真实 UDP sender 边界的运行时单元覆盖，不是完整 TrackingService Probe Executor 队列屏障测试；仍需分别对 Primary Wi-Fi 与 Secondary/AP 做“Probe 已入队、Snapshot 更新、任务释放”的集成级竞态验证。
+- 尚未完成 N-07 全部动态场景、N-01～N-10 全矩阵、真实 ZTE/Note8/Redmi 4X 网络迁移恢复时延及 N-09 idle resource 计数。
+- 该修复不改变扫描频率、重试/退避、Outbox 收件人集合、R-08 WINDOW、数据库 Schema、线程池配置；它只使已发布的新 Snapshot 立即撤销旧 Snapshot 的发送资格。
+
+本批已关闭“Outbox 历史 Endpoint 未绑定 Path/Listener/Service provenance 即可进入 Directed Challenge”与“Snapshot-only 更新后旧 Context 在发送边界仍有效”这两个代码级入口问题；仍不能据此宣称全设备网络快速适应或近零资源验收完成。
