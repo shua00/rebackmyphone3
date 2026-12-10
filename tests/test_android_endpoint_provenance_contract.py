@@ -30,6 +30,46 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("serviceInstanceId", queued_probe[dispatch_gate:tx_call])
         self.assertLess(dispatch_gate, tx_call)
 
+    def test_one_event_path_set_is_shared_across_chat_and_transfer_reconciliation(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+
+        def body(signature):
+            start = service.index(signature)
+            brace = service.index("{", start)
+            depth = 0
+            for index in range(brace, len(service)):
+                if service[index] == "{":
+                    depth += 1
+                elif service[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return service[brace + 1:index]
+            raise AssertionError(f"unterminated method: {signature}")
+
+        wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
+        self.assertEqual(1, wifi_refresh.count("currentLanTransferPathSet(cm)"))
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", wifi_refresh)
+        self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", wifi_refresh)
+
+        transfer = body(
+            "private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm,"
+        )
+        self.assertNotIn("currentLanTransferPathSet(", transfer)
+        self.assertIn("refreshLanTransferPairingControlHost(reason, paths)", transfer)
+        self.assertIn("refreshLanTransferDiscovery(reason, paths)", transfer)
+
+        for signature in (
+            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,",
+            "private void refreshLanTransferPairingControlHost(String reason, LanTransferPathSet paths)",
+            "private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths)",
+        ):
+            self.assertNotIn("currentLanTransferPathSet(", body(signature))
+
+        self.assertNotIn("logLocalLanInterfaceCandidates(", service)
+
     def test_saved_endpoint_challenge_is_gated_by_current_path_provenance(self):
         root = Path(__file__).resolve().parents[1]
         service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
