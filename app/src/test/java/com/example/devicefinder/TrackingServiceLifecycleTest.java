@@ -2033,23 +2033,46 @@ public class TrackingServiceLifecycleTest {
             assertFalse("retired Path context must no longer authorize ACK persistence",
                     endpoint.context.isCurrent());
             endpoint.socket.close();
+            Method captureReceipt = TrackingService.class.getDeclaredMethod(
+                    "captureLanChatAckIngressReceipt", String.class, String.class,
+                    InetAddress.class, int.class, LanChatDispatchContext.class,
+                    String.class, int.class);
+            captureReceipt.setAccessible(true);
+            Object staleReceipt = captureReceipt.invoke(service, messageId, remotePeer,
+                    InetAddress.getByName("127.0.0.1"), 8887, endpoint.context, "chat.ack", -1);
+            assertNull("retired ingress must not mint an ACK persistence receipt", staleReceipt);
+
             service.handleSecondaryLanRealtimePacket(
                     endpoint.socket, delayedAck, android.os.SystemClock.elapsedRealtime(),
                     endpoint.context);
+            Method processAck = TrackingService.class.getDeclaredMethod(
+                    "processAuthenticatedLanChatAck", String.class, String.class,
+                    InetAddress.class, int.class, LanChatStore.class,
+                    LanChatDispatchContext.class, long.class, boolean.class,
+                    LanChatAckIngressReceipt.class);
+            processAck.setAccessible(true);
+            processAck.invoke(service, messageId, remotePeer, InetAddress.getByName("127.0.0.1"),
+                    8887, endpoint.store, endpoint.context,
+                    android.os.SystemClock.elapsedRealtime(), false, null);
 
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
-            while (System.nanoTime() < deadline) {
-                List<LanChatStore.Target> targets = endpoint.store.loadTargets(messageId);
-                if (!targets.isEmpty() && "pending".equals(targets.get(0).status)) {
-                    Thread.sleep(20L);
-                    break;
-                }
+            Object ackExecutorValue = field(service, "lanChatAckExecutor");
+            assertTrue("ACK worker must be a ThreadPoolExecutor",
+                    ackExecutorValue instanceof java.util.concurrent.ThreadPoolExecutor);
+            java.util.concurrent.ThreadPoolExecutor ackExecutor =
+                    (java.util.concurrent.ThreadPoolExecutor) ackExecutorValue;
+            long idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
+            while (System.nanoTime() < idleDeadline
+                    && (ackExecutor.getActiveCount() != 0 || !ackExecutor.getQueue().isEmpty())) {
                 Thread.sleep(10L);
             }
+            assertEquals("stale ACK worker must finish before state is inspected",
+                    0, ackExecutor.getActiveCount());
+            assertTrue(ackExecutor.getQueue().isEmpty());
+
             List<LanChatStore.Target> targets = endpoint.store.loadTargets(messageId);
             assertEquals(1, targets.size());
             assertEquals(remotePeer, targets.get(0).peerId);
-            assertEquals("pending", targets.get(0).status);
+            assertEquals(LanChatDeliveryState.TARGET_ATTEMPT_RESERVED, targets.get(0).status);
         } finally {
             if (remote != null) remote.close();
             if (endpoint != null) endpoint.retire();
