@@ -37,14 +37,14 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         )
         self.assertIn("android.net.wifi.WIFI_AP_STATE_CHANGED", receiver)
         self.assertIn("android.net.conn.TETHER_STATE_CHANGED", receiver)
-        self.assertIn("refreshLanChatListenerPathPlan(cm, reason)", receiver)
-        self.assertIn("refreshLanTransferTcpListener(reason)", receiver)
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", receiver)
+        self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", receiver)
 
     def test_wifi_network_events_still_reconcile_transfer_resources(self):
         start = self.source.index("private void refreshWifiLanTransport(")
         end = self.source.index("/** User-triggered refresh;", start)
         refresh = self.source[start:end]
-        self.assertIn("refreshLanTransferTcpListener(reason)", refresh)
+        self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", refresh)
         start = self.source.index("private static final class WifiLanNetworkCallback")
         end = self.source.index("static final class NetworkCallbackCleanupOwner", start)
         callbacks = self.source[start:end]
