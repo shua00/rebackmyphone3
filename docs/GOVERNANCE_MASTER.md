@@ -650,3 +650,13 @@
 - R-DISCOVERY 初步静态观察：TrackingService 声明 `PEER_DISCOVERY_REFRESH_MS=30000`，当前调用链未见使用；实际消息发现准入使用 `LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS=1500`。固定目标中任一未 ACK target 的 `attemptCount>0` 会使 `discoveryNeeded=true`；`peerDiscoveryInFlight` 在广播数据报发送结束后即清除，而 challenge nonce 仍可存活至超时。现有 `LanChatRetryPolicyTest` 覆盖纯策略冷却函数，但未覆盖多消息/多路径下的 Service 级发现合并与资源计数。这些是待验证的风险点，不是已确认生产缺陷。
 - R-RESOURCE 后续核验范围：Probe/Peer/Send/IO Executor 队列与线程上限、调度任务合并/撤销、pending challenge 与 endpoint candidate 生命周期、每路径广播数据报数量、无伙伴静置期间 CPU/唤醒/网络流量。先读取当前实现和已有基线，不增加常驻线程或轮询。
 - 生产 CI 后的 docs-only 状态更新不改变运行时代码；本节不表示 R-DISCOVERY/R-RESOURCE 已完成，也不关闭 Stage 0 或其他未关闭审计线。
+
+
+
+## 3.14 R-DISCOVERY 第三轮审计：跨入口 Directed Challenge 竞态（2026-12-10）
+
+- 隔离分支审计文档：[R-DISCOVERY / R-RESOURCE Characterization 审计](R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md)，最新审计提交 `b985b430d3ee74bc3671f6cdfa7a73ec7792c503`。
+- 已确认消息重试入口通过 `pendingPeerChallengeDispatches.putIfAbsent(peerId, token)` 合并排队任务；但入站普通 `peer.hello` 入口直接调用 `sendDirectedPeerChallenge`，绕过该 token。后者的 `containsValue(expectedPeerId)` 与 `sendPeerHello` nonce 创建之间不是原子操作，两个入口并发时源码允许同一 Peer 创建多个 directed nonce。
+- 这是已确认的源码竞态窗口，尚无动态测试/现场日志证明其造成线上重复挑战；不得据此宣称根因已实证。
+- Path/Lease/Owner API 与现有 Robolectric Secondary Listener 测试可复用；Discovery 生产路径缺少可控 monotonic clock、timeout scheduler 和 UDP dispatch observer。下一步只在隔离分支增加最小可选 seam，先覆盖 nonce 生命周期与跨入口 admission，再覆盖 Path A/B 和 teardown 边界。
+- 本轮未修改运行时代码、生产分支、冷却/超时常量、重试退避或 R-08 WINDOW。静态审计不等于动态 Characterization；R-DISCOVERY/R-RESOURCE 仍 OPEN。
