@@ -143,5 +143,39 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("listenerGeneration=", send[tx_log:])
 
 
+    def test_primary_listener_defers_until_fingerprint_and_starts_after_plan_publication(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+
+        def body(signature):
+            start = service.index(signature)
+            brace = service.index("{", start)
+            depth = 0
+            for index in range(brace, len(service)):
+                if service[index] == "{":
+                    depth += 1
+                elif service[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return service[brace + 1:index]
+            raise AssertionError(f"unterminated method: {signature}")
+
+        start_listener = body("private void startRescueListener()")
+        fingerprint_guard = start_listener.index("if (listenerPathFingerprint == null")
+        listener_construction = start_listener.index("new LanChatListenerInstance(")
+        self.assertLess(fingerprint_guard, listener_construction)
+        self.assertIn("Listener start deferred", start_listener[fingerprint_guard:listener_construction])
+
+        refresh = body(
+            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,"
+        )
+        secondary_reconcile = refresh.index("reconcileLanChatSecondaryListeners(nextPlan);")
+        primary_start = refresh.index("triggerRescueListener();", secondary_reconcile)
+        self.assertLess(secondary_reconcile, primary_start)
+        self.assertIn("!listenerRunning && activePrimary == null", refresh[secondary_reconcile:primary_start])
+
+
 if __name__ == "__main__":
     unittest.main()
