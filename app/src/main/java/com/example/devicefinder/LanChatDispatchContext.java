@@ -73,7 +73,8 @@ public final class LanChatDispatchContext {
                 && pathFingerprint.equals(lease.pathFingerprint) && listenerGeneration == lease.generation
                 && (pathVersion == null ? serviceEpoch == null
                     : serviceEpoch != null && serviceEpoch.equals(pathVersion.serviceEpoch))
-                && (resourceOwner == null || resourceOwner.matchesCurrentSnapshot(pathFingerprint))
+                && (pathVersion == null ? resourceOwner == null
+                    : resourceOwner != null && resourceOwner.matchesCurrentSnapshot(pathFingerprint))
                 && runtime.isCurrent(lease);
     }
 
