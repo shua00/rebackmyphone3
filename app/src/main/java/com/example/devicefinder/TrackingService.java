@@ -7550,7 +7550,13 @@ public class TrackingService extends Service implements LocationListener {
                     || hasFreshLanChatPeerRoute(target.peerId)
                     || target.endpointIp == null || target.endpointIp.isEmpty()
                     || !(target.endpointPort == 8888 || target.endpointPort == 8887
-                         || target.endpointPort == 8889 || target.endpointPort == 8890)) {
+                         || target.endpointPort == 8889 || target.endpointPort == 8890)
+                    // Outbox last_endpoint is a candidate, not proof of current reachability.
+                    // Preserve same-path offline recovery only while the exact durable
+                    // Path/Listener/Service lease that verified this endpoint is still valid.
+                    || !store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
+                            target.endpointPort, now, socketDispatchContext.pathFingerprint,
+                            socketDispatchContext.listenerGeneration, serviceInstanceId)) {
                 continue;
             }
             final String challengePeerId = target.peerId;
