@@ -501,3 +501,52 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 - 不可把设备数（双机/三机）当成网络模型。测试模型应覆盖节点、接口、路径、拓扑、网络事件序列、地址变化、Listener/Lease 生命周期和 Outbox 状态；三节点只是其中一个场景。
 
 本次回退提交：`4a9260a`，恢复审计基线中同路径离线 Peer 的既有挑战逻辑。后续实施应先完成 Endpoint provenance 数据模型与迁移/兼容设计，再添加 N-07 负向/正向回归，避免再次用全局禁用行为破坏既有恢复能力。
+
+
+
+## 20. N-07 Endpoint provenance 门禁：隔离实现与证据边界（2026-12-10）
+
+### 20.1 现有持久化字段已足够，不需要新增 Schema
+
+复核隔离分支当前 `LanChatStore`：
+
+- `lan_peers` 已有 `endpoint_ip/endpoint_port`、`last_verified_at`、`lease_expires_at`、`verified_path_fingerprint`、`verified_listener_generation`、`verified_listener_instance_id`、`verified_route_admitted`。
+- `hasFreshVerifiedPeerRoute(peerId, ip, port, now, pathFingerprint, listenerGeneration, listenerInstanceId)` 同时检查 endpoint 精确匹配、active 状态、验证时间、租约未过期、Path Fingerprint、Listener Generation、Service Instance 和 Registry Admission。
+- 因此本批没有增加数据库列或迁移。Outbox Target 的 `last_endpoint` 仍只是消息投递候选；资格证明来自对应 Peer 的认证路由记录，而不是 Outbox 字段本身。
+
+### 20.2 Path Fingerprint 的准确语义
+
+- `LanNetworkPath.identity()` 是当前 Service 生命周期内的逻辑 Path Identity，包含 Path kind、Android Network（如有）和 interface name；刻意排除动态地址、Prefix、Broadcast。
+- `LanNetworkPath.snapshotFingerprint()` 包含 kind、Network、interface name、local IPv4、Prefix 和 Broadcast。
+- `diagnosticFingerprint()` 是 `snapshotFingerprint()` 的兼容别名。
+- Chat Listener 创建时以 `path.diagnosticFingerprint()` 作为 Listener `pathFingerprint`；`LanChatDispatchContext.pathFingerprint` 取自对应 Listener Lease。因此当前 `verified_path_fingerprint` 实际绑定的是动态 Path Snapshot Fingerprint，而不是稳定逻辑 Identity。PathVersion/Path Generation 则关联逻辑 Path Identity。两种标识不可混称。
+- Endpoint 资格目前由 Snapshot Fingerprint + Listener Generation + Service Instance + Lease + Registry Admission 联合限定。
+
+### 20.3 已实施的最小运行时门禁
+
+隔离提交 `687507f3ee9e73e52bb57b4a765da8649faf2775` 在 `TrackingService.transmitLocalUdpMessageInternal()` 的 Outbox saved-target Directed Challenge 准入处调用上述 helper，并且门禁位于 `pendingPeerChallengeDispatches.putIfAbsent()` 与 Probe Executor 入队之前。
+
+结果语义：
+- 同一 Snapshot、同一 Listener Generation/Instance、认证租约有效且 Registry 已 Admission：仍允许现有受控定向挑战，保留同路径离线 Peer 恢复。
+- Endpoint IP/Port 不匹配、租约过期、Path Snapshot 不同、Listener Generation 不同、Service Instance 不同或 Registry 未 Admission：不能仅凭 Outbox `last_endpoint` 发起挑战。
+- 不改变 Outbox 固定收件人、R-08 WINDOW、重试/退避常量、线程池配置或数据库 Schema。
+
+配套测试：
+- `f62a502bd0287280514cd0fe9e6058059af91236` 增加跨 Path 缓存路由不能授权当前 Path 的 Store 测试。
+- `35108464b2f9651bcc0cf5c4e0235e20217d0c77` 新增 Python 源码契约测试，检查资格门禁先于排队，并核对 Path/Listener/Service/Lease/Admission 条件。该测试是源码契约，不是 Android 运行时竞态测试。
+
+### 20.4 当前 CI 与清理状态
+
+- 候选代码/测试/临时 workflow HEAD：`5ad06dd2f0e47e8634a051847447df915b5521a1`。
+- Actions Run #3008 / ID `48502710320`：8/8 Jobs success；Android Build APK、Python、Windows Socket Binding、Rescue2 模型 Linux/Windows、三节点模拟器 Linux/Windows 均通过。
+- Artifact：`app-diagnostic-and-slim-apks`，ID `16381496438`，830,820 bytes，SHA-256 `5559287b4511d7da3c7864baea93c160bd693100f10961ef5d33b105b9e48021`。
+- 临时 workflow branch filter 已恢复为生产分支当时的原始内容，Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`；恢复提交 `3149abf1999f55c5f5065d2076d73d7354d47267`。恢复提交发生在 Run #3008 完成之后，因此该 Run 验证的是候选代码及临时触发配置，不是恢复提交后的最终 HEAD。
+- 生产分支未修改；候选未合并、未获生产同步授权。
+
+### 20.5 尚未关闭的关键边界
+
+Probe Executor 内目前再次检查 Service 是否销毁、Primary Socket/Generation 是否仍当前、Peer 是否已有 fresh Registry route，并通过 Peer 级 Dispatcher 重读 durable ACK；但异步任务没有再次调用 `hasFreshVerifiedPeerRoute()`。因此仍需确认：从准入到 Probe 实际发送期间，如果 Path Snapshot 更新但 Listener Socket/Generation 未同步替换，旧 Endpoint 是否仍可能通过旧 Context 发出挑战。
+
+这不是已证实的现场故障，也不能仅凭 PathVersion 仍有效就推断安全。下一步应沿 Snapshot-only update 的 Primary/Secondary Listener reconcile 路径做代码级确认，并用可控队列屏障测试“准入后、发送前 Snapshot 变化”的竞态；必要时在异步发送边界增加轻量、无扫描的 provenance 复核。不得以高频扫描或缩短重试间隔代替。
+
+本批只关闭“Outbox 历史 Endpoint 未绑定认证 Path/Listener/Service provenance 即可进入 Directed Challenge 准入”这一入口缺口；不代表 N-07 全部动态场景、全设备网络快速适应、事件 coalescing、N-01～N-10、真机恢复时延或近零资源验收完成。
