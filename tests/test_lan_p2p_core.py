@@ -200,7 +200,9 @@ class LanP2PCoreTests(unittest.TestCase):
         admission = listener[:listener.index("Thread listenerThread = new Thread")]
         runnable_start = listener[listener.index("Thread listenerThread = new Thread"):]
         self.assertLess(runnable_start.index("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;"),
-                        runnable_start.index("new DatagramSocket(null)"))
+                        runnable_start.index("createPrimaryListenerSocket()"))
+        socket_factory = extract_java_method(source, "DatagramSocket createPrimaryListenerSocket()")
+        self.assertIn("return new DatagramSocket(null);", socket_factory)
         self.assertIn("lanDispatchGate.withPathWrites", admission)
         self.assertIn("if (serviceDestroyed) return;", admission)
         self.assertIn("if (!admissionGateOpen || !admitted.get())", admission)
