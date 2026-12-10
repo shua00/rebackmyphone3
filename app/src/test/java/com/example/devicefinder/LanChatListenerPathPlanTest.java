@@ -148,4 +148,46 @@ public class LanChatListenerPathPlanTest {
         assertEquals(primaryVersion, updated.versionFor(primary.identity()));
         assertTrue(primaryOwner.matchesCurrentSnapshot(primaryListener.pathFingerprint));
     }
+    @Test public void primaryListenerFingerprintUsesSnapshotNotTransportChangeDigest() throws Exception {
+        LanNetworkPath primary = wifi("wlan0", "192.168.1.20", 1);
+        String transportChangeDigest = "Network{1}|wlan0|LinkProperties routes";
+        assertEquals(primary.snapshotFingerprint(),
+                LanChatListenerPathPlan.primaryListenerFingerprint(primary, transportChangeDigest));
+        assertNotEquals(transportChangeDigest,
+                LanChatListenerPathPlan.primaryListenerFingerprint(primary, transportChangeDigest));
+        assertEquals("legacy-before-plan",
+                LanChatListenerPathPlan.primaryListenerFingerprint(null, "legacy-before-plan"));
+    }
+
+    @Test public void productionPrimarySnapshotDecisionDetectsWrongLeaseFingerprint() throws Exception {
+        LanNetworkPath primary = wifi("wlan0", "192.168.1.20", 1);
+        LanPathLifecycle lifecycle = new LanPathLifecycle("primary-fingerprint-contract");
+        LanPathLifecycle.Snapshot current = lifecycle.reconcileCompletePlan(Collections.singletonList(primary)).current;
+        LanPathVersion version = current.versionFor(primary.identity());
+        LanPathResourceOwner wrongOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance wrongListener = new LanChatListenerInstance(
+                "Network{1}|wlan0|LinkProperties routes", version, 1L, wrongOwner);
+        assertTrue(LanChatListenerPathPlan.primaryListenerSnapshotIsStale(wrongListener, current));
+        LanPathResourceOwner correctOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance correctListener = new LanChatListenerInstance(
+                primary.snapshotFingerprint(), version, 2L, correctOwner);
+        assertFalse(LanChatListenerPathPlan.primaryListenerSnapshotIsStale(correctListener, current));
+    }
+
+    @Test public void productionPrimarySnapshotDecisionRetiresOnlyChangedPrimarySnapshot() throws Exception {
+        LanNetworkPath primary = wifi("wlan0", "192.168.1.20", 1);
+        LanNetworkPath secondary = wifi("wlan1", "10.0.0.20", 2);
+        LanPathLifecycle lifecycle = new LanPathLifecycle("primary-snapshot-decision");
+        LanPathLifecycle.Snapshot initial = lifecycle.reconcileCompletePlan(Arrays.asList(primary, secondary)).current;
+        LanPathVersion version = initial.versionFor(primary.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerInstance listener = new LanChatListenerInstance(primary.snapshotFingerprint(), version, 1L, owner);
+        LanNetworkPath changedSecondary = wifi("wlan1", "10.0.0.21", 2);
+        LanPathLifecycle.Snapshot secondaryChanged = lifecycle.reconcileCompletePlan(Arrays.asList(primary, changedSecondary)).current;
+        assertFalse(LanChatListenerPathPlan.primaryListenerSnapshotIsStale(listener, secondaryChanged));
+        LanNetworkPath changedPrimary = wifi("wlan0", "192.168.1.21", 1);
+        LanPathLifecycle.Snapshot primaryChanged = lifecycle.reconcileCompletePlan(Arrays.asList(changedPrimary, changedSecondary)).current;
+        assertEquals(version, primaryChanged.versionFor(changedPrimary.identity()));
+        assertTrue(LanChatListenerPathPlan.primaryListenerSnapshotIsStale(listener, primaryChanged));
+    }
 }
