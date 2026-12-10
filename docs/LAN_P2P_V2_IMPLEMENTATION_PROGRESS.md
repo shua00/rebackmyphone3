@@ -2446,3 +2446,18 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - **CI 证据：** Run [48463492687](https://github.com/shua00/rebackmyphone3/actions/runs/48463492687)（#2992）8/8 Jobs success，验证 R-ACK/R-RETRY 主体候选；Run [48471942727](https://github.com/shua00/rebackmyphone3/actions/runs/48471942727)（#2993）8/8 Jobs success，包含新增异常清理测试。#2993 的 Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型和 Android build 均成功；Android `testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Slim Release APK、标记与上传成功。Artifact `app-diagnostic-and-slim-apks`，ID `16366157068`，828,150 bytes。
 - **当前候选与生产关系：** 运行时代码/测试候选快照为 `d739b5dbf22d37ec01c28c4c952d2a71cdc1e0c3`；随后仅追加文档记录与快照校正提交，未再修改运行时代码或测试。候选相对生产 HEAD `599b8588607cba837488679cc6e7cd25a2cc84d3` 的运行时代码差异为 7 个提交、无落后提交；PR #7 当前分支头以 GitHub 实时状态为准。生产分支仍停留在 `599b8588607cba837488679cc6e7cd25a2cc84d3`，尚未合并本批。
 - **验证边界：** CI/L2 自动化证据不等于真机 ACK Listener 路径、真实 LAN 重试行为或 OEM 生命周期验收。用户此前三机日志已显示双向消息和持久化 ACK 成功，但仍有重复发现/补发与 Outbox 重复唤醒现象；本批只针对 ACK Receipt 与目标级 Retry/Probe 门禁，不调整 WINDOW 准入语义、重试常量或退避策略。下一步为生产 PR 审查与批准，不自动合并生产。
+
+
+## 2026-12-10：R-ACK / R-RETRY 生产合并与生产 CI 验收
+
+- PR [#7](https://github.com/shua00/rebackmyphone3/pull/7) 已 squash 合并至生产分支 `feature/lan-p2p-v2-only`；生产基线 SHA：`8cfccd7c8afe91426888f027b60c6727ca1fe6c9`。
+- 生产 CI Run [#2994](https://github.com/shua00/rebackmyphone3/actions/runs/48475962975) 精确匹配该 SHA，8/8 Jobs success。Android 单元测试、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型及 Artifact 上传均通过。
+- Artifact `app-diagnostic-and-slim-apks` ID `16367797173`，828,230 bytes；SHA-256：`73bae350efd39e31fbe77c1c4edc9ced011b6af25ab88737a06a4eeb3339f25f`。
+- R-ACK / R-RETRY 现在是生产代码基线，不再标记为“候选未合并”。真机此前已出现三机双向消息和持久化 ACK 成功证据，但日志仍提示重复发现/补发现象；CI 不替代后续真机观测。
+- 下一批按当前执行顺序为 R-DISCOVERY、再 R-RESOURCE。R-DISCOVERY 先做只读审计与 Service 级 characterization 设计，不调整发现冷却、挑战超时、重试常量或 R-08 WINDOW 准入语义。
+- 初步源码观察（待动态验证）：
+  - TrackingService 声明的 `PEER_DISCOVERY_REFRESH_MS=30000` 当前没有调用点；实际发现准入使用 1,500ms 冷却。
+  - 任一未 ACK 固定目标只要 `attemptCount>0`，就会将消息发送路径的 `discoveryNeeded` 置为 true。
+  - `peerDiscoveryInFlight` 在广播发送任务完成后即清除，challenge nonce 的等待生命周期可继续存在至 2,500ms 超时。
+  - 当前纯策略测试覆盖 1,500ms 冷却边界，但尚未发现覆盖多消息/多路径 Service 级广播合并、nonce 并发和探测资源上限的测试。
+- 上述观察只是风险候选，尚不能据此认定重复发现根因；下一步先补齐可重复的 characterization，再决定最小修复。R-RESOURCE 随后盘点 Executor、调度器、队列、Socket 与无伙伴静置资源。R-08 WINDOW 仍按已确定的单策略执行。
