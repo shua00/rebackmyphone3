@@ -640,3 +640,10 @@ N-09 后续计量必须在真实设备/可控长时测试中至少记录：
 新增 `TrackingServiceLifecycleTest.coalescedNetworkRefreshRetriesAfterMaintenanceQueueRejection`：占用唯一 maintenance worker 并填满 8 项队列，确认网络 refresh 被拒绝后 state 保留为 pending；释放 worker/队列容量后，断言 refresh 最终执行且只执行一次。
 
 CI Run #3016 / ID `48507755366` 当前非 Android 7 Jobs 全部 success；Android Build APK 仍 `in_progress`。临时 workflow filter 已恢复为生产分支原始内容，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。待 Build 结束后补记最终结果。
+
+
+#### 20.9.1 CI 迭代记录
+
+- Run #3016 / ID `48507755366` 编译成功，525 tests 中仅 `hotspotPathRefreshBurstCoalescesToOneFreshSnapshotRerun` 失败；失败点是测试在第二次 task 的 latch countDown 后立即读取 state，早于 worker 执行完最后的 `state.getAndSet(0)`，属于测试观察时序竞争，不是 coalescer 逻辑失败。
+- 已在 `df44632a7da5e1eed158c59598212763315d6e3a` 中增加有界等待，等 state 真正回到 idle 后再断言。
+- 修正后 Run #3017 / ID `48508264420` 正在运行；非 Android 7 Jobs success，Android Build APK 仍 in progress。临时 workflow filter 已恢复，workflow 与生产分支一致。待最终 run 完成后更新。
