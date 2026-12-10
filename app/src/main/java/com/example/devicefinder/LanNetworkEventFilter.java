@@ -45,7 +45,12 @@ public final class LanNetworkEventFilter {
     public synchronized boolean shouldRefreshForCapabilities(
             Network network, NetworkCapabilities capabilities) {
         if (network == null || capabilities == null) return true;
-        boolean current = LanNetworkPath.isWifiLanNetwork(capabilities);
+        return shouldRefreshForWifiLanMembership(
+                network, LanNetworkPath.isWifiLanNetwork(capabilities));
+    }
+
+    synchronized boolean shouldRefreshForWifiLanMembership(Network network, boolean current) {
+        if (network == null) return true;
         Boolean previous = wifiLanMembership.put(network, current);
         trim(wifiLanMembership, network);
         return previous == null ? current : previous.booleanValue() != current;
@@ -55,7 +60,11 @@ public final class LanNetworkEventFilter {
     public synchronized boolean shouldRefreshForLinkProperties(
             Network network, LinkProperties properties) {
         if (network == null || properties == null) return true;
-        String current = linkSnapshot(properties);
+        return shouldRefreshForLinkSnapshot(network, linkSnapshot(properties));
+    }
+
+    synchronized boolean shouldRefreshForLinkSnapshot(Network network, String current) {
+        if (network == null || current == null) return true;
         String previous = linkSnapshots.put(network, current);
         trim(linkSnapshots, network);
         return previous == null || !previous.equals(current);
