@@ -821,3 +821,45 @@ CI Run #3030 / ID `48526072073`，测试 HEAD `6389c6c4e5e5361a47f7b034e438ebd59
 workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631fcc8336ad332c0bbb6aeae`，生产分支 HEAD 仍为 `3f48995e857212dd42b94063f9e2e398511f8161`，两分支 workflow Blob SHA 均为 `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`，生产分支未修改。
 
 验证边界：CI 证明源码构建和静态契约通过，不能替代 Note8/ZTE 在启动自愈先于 NetworkCallback 的真实时序验证。下一轮安装 diagnostic APK 后，重点检查该异常是否消失、`LAN Path Plan ready; starting primary listener` 是否出现、随后是否出现 Listener Lease ready/UDP bound，以及消息/ACK 是否恢复。
+
+## 9. 真机 #3030 stale Dispatch 故障：代码根因与测试模型缺口（2026-12-10）
+
+### 9.1 已定位的指纹契约错误
+
+- 主 Listener 启动时，Android Network-backed Path 原先使用 wifiLanFingerprint 作为 Runtime Lease / Listener Instance 的 pathFingerprint。
+- wifiLanFingerprint 是网络变化检测签名，包含 Network、接口、LinkProperties 地址和路由；LanPathLifecycle 保存的授权指纹则是 LanNetworkPath.snapshotFingerprint()，包含 Path Kind、Network、接口、IPv4/Prefix 和 Broadcast。两者语义不同、格式也不同。
+- LanChatDispatchContext.isCurrent() 最终经 LanPathResourceOwner.matchesCurrentSnapshot() 精确比较 Lifecycle 当前 Snapshot。因此主 Listener 即使 Socket 成功绑定、Lease 可捕获，也无法取得有效发送授权；日志中的多端口 LAN UDP dispatch context is stale 与该路径吻合。
+- 修复原则：网络变化检测签名不得用作 Path Snapshot 授权凭据。完整 plannedPrimaryPath 存在时，主 Listener 必须使用 plannedPrimaryPath.snapshotFingerprint()；只有尚无完整 Path Plan 的兼容启动才可使用旧签名。
+
+### 9.2 Snapshot-only 更新的主 Listener 资源交接
+
+- Path Identity 与 Path Generation 不变时，Lifecycle 会发布新的 Snapshot；旧 Resource Owner 必须立即失去 Snapshot 授权。
+- 主 Listener 不能只检查 PathVersion 是否 current；还必须比较 active Listener 的 pathFingerprint 与当前 Lifecycle 中该 Identity 的 Snapshot Fingerprint。
+- 不匹配时只撤销/重建该主 Listener 的 Owner、Lease、Socket 和接收循环；不推进 Path Generation，不触碰其他 Path。
+- 新 Socket bind、Lease 发布和 Dispatch Context capture 必须使用同一新 Snapshot；稳定 Snapshot 不得重复重建。
+
+### 9.3 过去模型的明确漏测项
+
+此前模型分别覆盖了“Snapshot 变化使旧 Context 失效”和“路径迁移后 Outbox 可以恢复”，但没有覆盖两者之间的生产协调闭环。新增/补齐测试必须覆盖：
+
+1. 首次启动：主 Listener Lease Fingerprint 必须严格等于 Lifecycle 当前 Snapshot Fingerprint；不得把 transport-change fingerprint 混入授权。
+2. 稳定网络：重复相同 Path Plan 时不重建 Socket/Owner/Lease，不新增广播、不产生额外线程。
+3. 同一 Path Identity 的 IP、Prefix、Broadcast 或 LinkProperties Snapshot 变化：Generation 保持不变，旧 Context 不能发包，主 Listener 必须重建并使用新 Fingerprint，新 Context 可以发包。
+4. 只变化 Secondary Path：Primary Listener 不重建；未受影响 Path 的 Context 保持有效。
+5. Path Identity 真正消失：旧 Generation/Owner/Context 失效；路径重新出现取得新 Generation。
+6. Listener 绑定失败、端口占用、异步 bind 与 Snapshot 再次变化交错：旧 Listener 不能覆盖新 Lease，最终只允许最新完整 Snapshot 的资源存活。
+7. Service Epoch 变化/Service destroy 与 Listener 启动、Lease 发布、Dispatch 并发：旧 Service 不能复活或发送。
+8. PathSet 不完整、Network capabilities/link properties 暂不可用：保留最后完整 Plan，不误撤销当前资源；后续完整事件到来后必须收敛。
+9. STA、AP-only、STA+AP、多个 Wi-Fi Network、VPN+Wi-Fi、Cellular default + Wi-Fi LAN：分别验证 Path 选择、Socket bind 和授权指纹一致。
+10. Outbox：WINDOW 语义不变；路径恢复只恢复已固定/已准入目标，不扩张收件人；新 Context ready 后恢复旧消息，不依赖用户重复发送。
+
+### 9.4 仿真模型升级原则
+
+- 仿真必须驱动真实生产生命周期类/协调方法，不能只在模型里维护一套相似但独立的状态机。
+- 每个模拟节点应持有 PathSet、Lifecycle Snapshot/Generation、Listener Instance、Socket/Lease、ResourceOwner、DispatchContext、Peer Route、Outbox Target 和 ACK 状态；每次事件记录这些对象的版本与归属。
+- 将事件调度与数据平面分开：网络事件、接口快照变化、bind 完成/失败、UDP 送达/丢包、ACK 到达、Service destroy 均可确定性排序和注入；不得用 sleep 或理想化“立即成功”隐藏竞态。
+- 引入不变量断言：Lease Fingerprint == 当前 Path Snapshot；Owner 仅授权当前 Snapshot；同一路径稳定时零资源 churn；旧 Context 零发送；单路径撤销不影响其他路径；收件人快照不可扩张；网络恢复后 Outbox 自动收敛。
+- 测试结果按 MODEL_ONLY、PRODUCTION_CLASS_UNIT、ROBOLECTRIC_SERVICE_INTEGRATION、ANDROID_RUNTIME、PHYSICAL_DEVICE 分层标记。模型自测通过不得升级成生产代码验证。
+- 每次真机失败必须先转成最小可重放事件序列，再加入回归套件；仿真报告必须列出未模拟的 Android/OEM 行为与证据缺口。
+
+本节代码修复仅在隔离候选分支实施；生产分支保持不变。候选 CI 通过前不安排用户恢复真机测试。
