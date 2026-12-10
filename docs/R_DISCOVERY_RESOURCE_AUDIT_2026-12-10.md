@@ -172,3 +172,29 @@
 ### 本轮测试建设决策
 
 当前先不添加会模拟而非执行生产路径的“伪 Characterization”测试。已有 teardown drain 测试复用结论已明确；Discovery 需要最小可控依赖 seam 才能验证 nonce overlap、同一 Peer 定向去重和 Path Generation 隔离。下一步先审查现有 Path Lifecycle/Dispatch Context API 是否能提供 seam，而不改变实际运行行为；确定 seam 后再新增测试并跑 Android 单测，最后再安排单次候选完整 CI。
+
+
+## 8. Path Generation 与 Directed Challenge 去重的既有覆盖/边界（2026-12-10）
+
+### 8.1 Path Generation 隔离已有纯 Java 覆盖
+
+复核 LanPathLifecycleTest 后，原审计中的“缺少跨 Path Generation 隔离动态测试”需要收窄：已有 independentPathsRetainIndependentGenerations 测试明确验证移除 Wi-Fi Path 不会使 AP Path 的 Generation 失效；removedPathIsRetiredOnceAndReappearanceGetsHigherGeneration 验证路径重现时 generation 递增；LanChatDispatchContextTest 进一步验证 context 绑定精确 Lease、Owner 和 Path Version，Owner 撤销后旧 context 不得 dispatch。
+
+因此，逻辑层 Path Generation 隔离已有单元测试证据。尚未覆盖的是 TrackingService 多 Listener 同时运行时，某一 Path 失效/重建对另一 Path 的真实 UDP ingress、challenge nonce 和 route binding 的端到端影响。后续只补这层集成覆盖，不再重复写 Lifecycle 纯逻辑测试。
+
+### 8.2 Directed Challenge 去重的真实作用域
+
+- pendingPeerChallengeDispatches 是 peerId -> token 的并发映射，覆盖从定向 challenge 进入 Probe Executor 队列到 sendDirectedPeerChallenge 返回的时间段（7547–7551、7555–7586 行）；不同消息对同一 peer 的排队任务因此会合并。
+- sendDirectedPeerChallenge 另以 pendingPeerChallengeExpectedIds.containsValue(expectedPeerId) 检查仍在途 challenge（8317–8325 行）；该检查本身不是原子 check-and-insert，但常规消息重试入口已有前述 peerId token 去重。
+- 另有 sendPeerHello 的直接调用路径（例如 8640 行附近），不一定经过 pendingPeerChallengeDispatches。故不能只凭 ConcurrentHashMap 的存在就断言所有来源都被原子去重；需分别测试“消息重试队列入口”和“入站 peer.hello 触发入口”在并发时是否对同一 peer 创建重复 challenge。
+- pendingPeerChallengeDispatches.clear() 在 Service teardown 时执行（586 行）；nonce 的最终清理由 ACK/timeout/发送失败路径按 nonce 删除。测试必须断言旧 nonce 清理不会误删同 Peer 的新 nonce，也不能误清除另一 Path Generation 的 ingress context。
+
+### 8.3 收敛后的 Characterization 范围
+
+不再把已覆盖的逻辑列为缺口。实际缺口收敛为：
+1. 消息发现：1.5s cooldown 与 2.5s nonce timeout 交错时，生产 Service 是否创建重叠 broadcast nonce；
+2. 两个独立入口并发对同一 peer 触发定向 challenge 时，是否会重复创建 nonce；
+3. Path A 重建/撤销期间，Path B 的 listener、nonce ingress context 和 route binding 是否保持可用；
+4. teardown 中人为阻塞已接收任务时，Store closer 的等待状态和最终关闭行为。
+
+现有 Path Lifecycle 与 Dispatch Context 单测已覆盖纯逻辑隔离，现有 Service 生命周期测试覆盖正常排空；下一步只针对以上四个集成/边界场景补测。仍不改变任何协议常量、重试策略或 WINDOW 语义。
