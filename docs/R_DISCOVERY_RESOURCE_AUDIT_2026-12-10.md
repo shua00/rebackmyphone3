@@ -889,3 +889,10 @@ workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631f
 - 已把 PR head 分支加入 workflow push 白名单。Run #3031 / ID `48540660559` 已启动；截至本记录时 Python、Linux/Windows 三节点模型、Rescue2 Linux 和 Windows Socket Binding 等任务陆续成功，Rescue2 Windows 仍在执行，Android build job 尚未给出最终结果。不可记为全绿。
 - PR #9 的 base 为 `test/primary-snapshot-base-20261210`，head 为 `fix/primary-snapshot-dispatch-20261210`；后续分支 `test/r-discovery-resource-characterization-20261210` 是另一条 ref，需独立核对。
 - 下一道门禁仍是 Robolectric TrackingService 协调器闭环：触发真实 refresh/reconcile、验证旧 Socket/Lease 撤销、新 Listener 发布、Dispatch 可发包及 Outbox 原收件人自动恢复；同时补事件乱序、bind 失败、Service destroy 竞态。真机复测暂停，生产分支保持不变。
+
+### 9.8 CI 首轮失败、修正与复验（2026-12-10）
+
+- Run #3031 / `48540660559` 在非 Android 检查中通过，但 Android 单元测试编译失败；编译器明确指出新增测试有两处调用遗漏 `LanDispatchGate` 参数。这是测试源码问题，不能归因于生产代码。
+- 已修正两处调用，并将延迟旧 Owner 的撤销操作放入 Path Write Gate；修复提交 `783add6fbdec8e3d1de794e34396137a317fb95c`。
+- Run #3032 / `48541063139` 已触发，非 Android job 均通过，Android `build` job 仍在执行；最终结果未取得，不能记为通过。
+- 本次过程证明新增测试能被正式 Android 单元测试编译链执行，并在第一轮捕获了测试自身的编译错误。待 #3032 完成后仍需确认测试运行结果，不仅是编译结果。
