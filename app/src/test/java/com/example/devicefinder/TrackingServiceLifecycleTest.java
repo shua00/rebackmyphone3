@@ -7,6 +7,7 @@ import org.robolectric.android.controller.ServiceController;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import android.location.LocationListener;
+import android.net.ConnectivityManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -172,6 +173,84 @@ public class TrackingServiceLifecycleTest {
         LanChatListenerInstance pathOwned =
                 new LanChatListenerInstance("LOCAL_INTERFACE_CANDIDATE|wlan0", version);
         assertFalse(TrackingService.requiresPathOwnedPrimaryListenerRestart(pathOwned, true));
+    }
+
+    @Test
+    public void snapshotOnlyRefreshRetiresTheActualPrimaryServiceLease() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        DatagramSocket socket = null;
+        try {
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanDispatchGate gate = (LanDispatchGate) field(service, "lanDispatchGate");
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            ConnectivityManager cm =
+                    (ConnectivityManager) service.getSystemService(ConnectivityManager.class);
+            java.lang.reflect.Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", ConnectivityManager.class,
+                    String.class, LanTransferPathSet.class);
+            refresh.setAccessible(true);
+
+            LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.44.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.44.255"));
+            LanTransferPathSet initialSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(initial), Collections.emptySet());
+
+            // Mark the listener as already running so this test exercises reconciliation,
+            // not asynchronous startup/bind against Robolectric's synthetic interfaces.
+            setField(service, "isListeningForRescue", true);
+            refresh.invoke(service, cm, "test initial plan", initialSet);
+            LanPathVersion version = lifecycle.versionFor(initial.identity());
+            assertNotNull(version);
+
+            LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+            long serviceGeneration =
+                    ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get();
+            LanChatListenerInstance instance = new LanChatListenerInstance(
+                    initial.snapshotFingerprint(), version, serviceGeneration, owner);
+            socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+            assertTrue(instance.attachSocket(socket));
+            assertTrue(runtime.installInstance(instance));
+            LanChatListenerRuntime.Lease lease = runtime.register(
+                    initial.snapshotFingerprint(), socket, version, owner);
+            LanChatDispatchContext oldContext = LanChatDispatchContext.capture(
+                    runtime, socket, initial.snapshotFingerprint(), lease.generation);
+            assertNotNull(oldContext);
+            setField(service, "activeLanChatListenerInstance", instance);
+            setField(service, "rescueSocketRef", socket);
+            setField(service, "rescueSocketPathFingerprint", initial.snapshotFingerprint());
+
+            // Replaying the exact same complete snapshot must not restart the live resource.
+            refresh.invoke(service, cm, "test stable plan", initialSet);
+            assertTrue("stable snapshot must preserve the active owner", owner.isActive());
+            assertTrue("stable snapshot must preserve the bound socket", !socket.isClosed());
+            assertTrue(oldContext.isCurrent());
+            assertEquals(serviceGeneration,
+                    ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get());
+
+            LanNetworkPath changed = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.45.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.45.255"));
+            LanTransferPathSet changedSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(changed), Collections.emptySet());
+            refresh.invoke(service, cm, "test snapshot-only change", changedSet);
+
+            assertEquals("Snapshot-only update must preserve Path Generation", version,
+                    lifecycle.versionFor(changed.identity()));
+            assertFalse("service coordinator must revoke the old Resource Owner", owner.isActive());
+            assertTrue("service coordinator must close the retired primary Socket", socket.isClosed());
+            assertFalse("captured old Dispatch Context must be rejected", oldContext.isCurrent());
+            assertNull("old Lease must be removed from the production Runtime",
+                    runtime.get(initial.snapshotFingerprint()));
+            assertEquals(serviceGeneration + 1L,
+                    ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get());
+        } finally {
+            if (socket != null && !socket.isClosed()) socket.close();
+            controller.destroy();
+        }
     }
 
     @Test
