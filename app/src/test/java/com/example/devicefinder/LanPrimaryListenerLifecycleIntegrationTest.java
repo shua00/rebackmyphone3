@@ -124,6 +124,63 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
     }
 
     @Test
+    public void staleSnapshotContextEmitsNoUdpAndReplacementContextEmitsRealDatagram() throws Exception {
+        LanNetworkPath first = path("wlan0", "192.168.44.2", "192.168.44.255");
+        LanPathLifecycle lifecycle = new LanPathLifecycle("primary-udp-dispatch-epoch");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(first)).current.versionFor(first.identity());
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        LanDispatchGate gate = new LanDispatchGate("primary-udp-dispatch-epoch");
+        LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
+        DatagramSocket receiver = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        receiver.setSoTimeout(250);
+        Installed old = install(lifecycle, runtime, gate, first, version);
+        Installed replacement = null;
+        try {
+            LanNetworkPath changed = path("wlan0", "192.168.45.2", "192.168.45.255");
+            assertTrue(gate.withPathWrites(Collections.singletonList(first.identity()),
+                    () -> lifecycle.reconcileCompletePlan(Collections.singletonList(changed))));
+            assertFalse("Snapshot-only update must invalidate old dispatch context",
+                    old.context.isCurrent());
+
+            byte[] stalePayload = "stale-must-not-cross-udp".getBytes("UTF-8");
+            java.net.DatagramPacket stalePacket = new java.net.DatagramPacket(stalePayload,
+                    stalePayload.length, InetAddress.getByName("127.0.0.1"), receiver.getLocalPort());
+            boolean staleRejected = false;
+            try {
+                sender.send(old.context, stalePacket);
+            } catch (java.net.SocketException expected) {
+                staleRejected = true;
+            }
+            assertTrue("old Snapshot context must be rejected by the production UDP sender",
+                    staleRejected);
+            try {
+                receiver.receive(new java.net.DatagramPacket(new byte[128], 128));
+                fail("stale Context must not emit a real UDP datagram");
+            } catch (java.net.SocketTimeoutException expected) {
+                // No datagram reached the real loopback socket.
+            }
+
+            retire(gate, runtime, old);
+            replacement = install(lifecycle, runtime, gate, changed, version);
+            byte[] currentPayload = "current-snapshot-udp".getBytes("UTF-8");
+            java.net.DatagramPacket currentPacket = new java.net.DatagramPacket(currentPayload,
+                    currentPayload.length, InetAddress.getByName("127.0.0.1"), receiver.getLocalPort());
+            sender.send(replacement.context, currentPacket);
+
+            DatagramPacket received = new DatagramPacket(new byte[128], 128);
+            receiver.receive(received);
+            assertEquals("current Snapshot datagram must reach the real UDP receiver",
+                    new String(currentPayload, "UTF-8"),
+                    new String(received.getData(), received.getOffset(), received.getLength(), "UTF-8"));
+        } finally {
+            if (replacement != null) retire(gate, runtime, replacement);
+            else if (!old.socket.isClosed()) retire(gate, runtime, old);
+            receiver.close();
+        }
+    }
+
+    @Test
     public void repeatedStableSnapshotDoesNotChurnSocketOwnerOrLease() throws Exception {
         LanNetworkPath path = path("wlan0", "192.168.50.2", "192.168.50.255");
         LanPathLifecycle lifecycle = new LanPathLifecycle("stable-primary-epoch");
