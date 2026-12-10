@@ -3976,25 +3976,6 @@ public class TrackingService extends Service implements LocationListener {
      * list. This is diagnostic/candidate discovery only: it does not bind sockets or claim that
      * a hotspot AP interface is reachable. OEM interface names are intentionally not hard-coded.
      */
-    private void logLocalLanInterfaceCandidates(String reason) {
-        try {
-            List<LanNetworkPath> candidates = LanNetworkPath.enumerateLocalInterfaceCandidates();
-            StringBuilder summary = new StringBuilder("Local IPv4 LAN interface candidates count=")
-                    .append(candidates.size()).append(" reason=").append(reason);
-            for (LanNetworkPath candidate : candidates) {
-                summary.append(" [").append(candidate.interfaceName).append(" ")
-                        .append(candidate.localAddress.getHostAddress()).append("/")
-                        .append(candidate.prefixLength).append(" bcast=")
-                        .append(candidate.broadcastAddress == null ? "none"
-                                : candidate.broadcastAddress.getHostAddress()).append("]");
-            }
-            FileLogger.log(this, "LAN_TRANSFER", summary.toString());
-        } catch (Exception unavailable) {
-            FileLogger.logD("LAN_TRANSFER", "Local IPv4 interface enumeration unavailable: "
-                    + unavailable.getClass().getSimpleName());
-        }
-    }
-
     /**
      * Reconcile the dedicated TCP file-transfer listener against the selected LAN path.
      * A suitable Android Wi-Fi Network wins; otherwise only one complete, unrepresented
@@ -4006,8 +3987,6 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshLanTransferTcpListener(String reason) {
         if (!LanTransferFeature.isEnabled(this) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
                 || serviceDestroyed) {
-            refreshLanTransferPairingControlHost(reason, null);
-            refreshLanTransferDiscovery(reason, null);
             refreshLanTransferTcpListener(reason, null, null);
             return;
         }
