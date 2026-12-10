@@ -1513,5 +1513,83 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
 
+    def test_outbox_recovers_after_both_peers_migrate_to_new_lan_path(self):
+        sim = ThreeNodeLanSimulator(lease_ms=30_000)
+        sim.attach_path("sender", Path(
+            "sender-old-sta", "192.168.1.8", "192.168.1.0/24", "router-old"))
+        sim.attach_path("peer", Path(
+            "peer-old-sta", "192.168.1.42", "192.168.1.0/24", "router-old"))
+        self.assertTrue(sim.freeze_message_recipients(
+            "sender", "migrate-outbox-1", {"peer"}))
+        sim.block_broadcast("router-old", "router-old")
+        self.assertFalse(sim.send("sender", "peer", "migrate-outbox-1")[0])
+        self.assertIn(("peer", "migrate-outbox-1"),
+                      sim.nodes["sender"].outbox_targets)
+        self.assertNotIn(("peer", "sender-old-sta"),
+                         sim.nodes["sender"].routes)
+
+        # Both endpoints leave the old LAN. Retiring either exact path must
+        # invalidate the corresponding route/lease; IP reuse is not identity.
+        sim.detach_path("sender", "sender-old-sta")
+        sim.detach_path("peer", "peer-old-sta")
+        sim.attach_path("sender", Path(
+            "sender-new-ap", "192.168.210.1", "192.168.210.0/24",
+            "router-new", True, "hotspot_ap"))
+        sim.attach_path("peer", Path(
+            "peer-new-hotspot", "192.168.210.2", "192.168.210.0/24",
+            "router-new", True, "hotspot_client"))
+        sim.allow_unicast(
+            "sender", "sender-new-ap", "peer", "peer-new-hotspot")
+        sim.allow_unicast(
+            "peer", "peer-new-hotspot", "sender", "sender-new-ap")
+
+        before = sim.metrics_snapshot()
+        started = sim.now_ms
+        self.assertEqual(1, sim.recover_outbox("sender", "peer"))
+        elapsed = sim.now_ms - started
+        after = sim.metrics_snapshot()
+
+        self.assertLessEqual(elapsed, sim.discovery_cost_ms)
+        self.assertEqual(1, after["broadcast_probes"] - before["broadcast_probes"])
+        self.assertEqual(1, after["data_dispatches"] - before["data_dispatches"])
+        self.assertIn("migrate-outbox-1", sim.nodes["peer"].durable_messages)
+        self.assertIn(("peer", "migrate-outbox-1"),
+                      sim.nodes["sender"].acked_targets)
+        self.assertFalse(sim.nodes["sender"].routes.get(
+            ("peer", "sender-old-sta")))
+        self.assertTrue(any(
+            event["event"] == "route.verified"
+            and event["source"] == "sender"
+            and event["target"] == "peer"
+            and event["path"] == "sender-new-ap"
+            and event["target_path"] == "peer-new-hotspot"
+            for event in sim.events))
+        sim.assert_invariants()
+
+    def test_stable_path_recovery_does_not_expand_fixed_recipient_set(self):
+        sim = ThreeNodeLanSimulator()
+        for peer, ip, path in (
+                ("sender", "10.8.0.1", "sender-wifi"),
+                ("peer-b", "10.8.0.2", "peer-b-wifi"),
+                ("late-peer", "10.8.0.3", "late-peer-wifi")):
+            sim.attach_path(peer, Path(path, ip, "10.8.0.0/24", "lan"))
+        sim.allow_unicast("sender", "sender-wifi", "peer-b", "peer-b-wifi")
+        sim.allow_unicast("peer-b", "peer-b-wifi", "sender", "sender-wifi")
+        sim.allow_unicast("sender", "sender-wifi", "late-peer", "late-peer-wifi")
+        self.assertTrue(sim.freeze_message_recipients(
+            "sender", "fixed-during-recovery", {"peer-b"}))
+        sim.block_broadcast("lan", "lan")
+        self.assertFalse(sim.send("sender", "peer-b", "fixed-during-recovery")[0])
+        sim.block_broadcast("lan", "lan", False)
+        self.assertEqual(1, sim.recover_outbox("sender", "peer-b"))
+        self.assertFalse(sim.send("sender", "late-peer", "fixed-during-recovery")[0])
+        self.assertEqual({"peer-b"}, sim.nodes["sender"].fixed_recipients[
+            "fixed-during-recovery"])
+        self.assertNotIn(("late-peer", "fixed-during-recovery"),
+                         sim.nodes["sender"].outbox_targets)
+        sim.assert_invariants()
+
+
+
 if __name__ == "__main__":
     unittest.main()
