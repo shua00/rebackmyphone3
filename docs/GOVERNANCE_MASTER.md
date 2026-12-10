@@ -720,6 +720,6 @@
 - CI Run #3008 / ID `48502710320`，候选 HEAD `5ad06dd2f0e47e8634a051847447df915b5521a1`，8/8 Jobs success；APK Artifact ID `16381496438`，830,820 bytes，SHA-256 `5559287b4511d7da3c7864baea93c160bd693100f10961ef5d33b105b9e48021`。
 - 临时 workflow branch filter 已按生产分支原始内容恢复，恢复提交 `3149abf1999f55c5f5065d2076d73d7354d47267`，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。Run #3008 发生在恢复提交之前；恢复提交后的 HEAD/Actions 仍须单独核实。
 - Path Fingerprint 的实际语义已确认：Chat Listener 使用 `LanNetworkPath.diagnosticFingerprint()`，其为动态 `snapshotFingerprint()` 的兼容别名；`LanPathVersion` 另绑定稳定逻辑 `identity()`。不可把两者混写。
-- 残余风险：Probe Executor 内未再次调用 `hasFreshVerifiedPeerRoute()`。需确认 Snapshot-only 更新期间 Listener Socket/Generation 是否必然替换，并补充“排队后 Snapshot 变化、发送前”的运行时竞态测试。
+- 残余风险已收敛为异步 Snapshot 竞态：`LanChatDispatchContext.isCurrent()` 检查 Lease/PathVersion/Owner/Generation/Service Epoch，但不直接比较当前 Snapshot Fingerprint；PathVersion 按逻辑 Path Identity 管理。Wi-Fi refresh 先发布 Path Plan，再递增 Primary Socket Generation；Secondary Listener 在随后 reconcile 中撤销。两段之间存在维护线程与 Probe Executor 并发窗口，旧 Context 可能短暂仍 current。尚无现场故障证据；必须补 Primary Wi-Fi 与 Secondary/AP 的可控队列屏障测试，不能只重复查询与旧 Context 相同的 DB Lease 行。
 - 状态：`CI_PASSED / ISOLATED_CANDIDATE / REVIEW_PENDING / NOT_AUTHORIZED_FOR_PRODUCTION`。此批只修复一个 Directed Challenge 准入入口，不代表全设备网络快速适应、N-07 全矩阵、N-01～N-10、真机时延和 idle resource 验收完成。
 - 详见专题审计：[R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md](R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md) 第 20 节。
