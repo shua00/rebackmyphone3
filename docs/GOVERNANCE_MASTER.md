@@ -726,3 +726,5 @@
 
 - 新增真实 UDP 队列屏障测试 `queuedUdpProbeIsRejectedAfterSnapshotPublishWithoutAffectingOtherPath`（提交 `f73234a3eacc2c89abb435f708758130dc7cc5f2`）：分别暂停 STA/AP 路径 Probe、发布新 Snapshot 后释放任务，断言旧路径不发包、另一条未变化路径保持可用。CI Run #3013 / ID `48505891872`，8/8 Jobs success；Artifact ID `16384325350`，831,350 bytes，SHA-256 `fcdce211f8aa127eb223f660f0d27cbc69605a0d352c00089cbb4d3ab7ddcec3`。详见专题审计第 20.6.1 节。
 - 队列屏障测试后临时 workflow filter 已恢复，提交 `8e3e5aa12916655271082821619b94bfe9ce258d`；workflow 与生产分支完全一致。
+
+- N-08 AP/Tether 广播突发已纳入 coalescing：`hotspot-path-refresh` 复用既有 `executeCoalescedMaintenance`，多事件只排入一个任务并最多补跑一次最新快照。新增 `hotspotPathRefreshBurstCoalescesToOneFreshSnapshotRerun` 回归测试；CI Run #3015 / ID `48506864071` 8/8 success，Artifact ID `16384441365`，831,544 bytes，SHA-256 `75699b2dc1f4b5414b38538e59caa39a1df729eb7e90b7840fc7620135fab652`。未增加线程/定时器/轮询。详见专题审计第 20.7 节。
