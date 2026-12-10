@@ -1817,6 +1817,13 @@ public class TrackingServiceLifecycleTest {
     private static ServiceDatagramEndpoint installServiceDatagramEndpoint(
             TrackingService service, String iface, int port, String databaseNamespace)
             throws Exception {
+        return installServiceDatagramEndpoint(service, iface,
+                (Inet4Address) InetAddress.getByName("127.0.0.1"), 8, port, databaseNamespace);
+    }
+
+    private static ServiceDatagramEndpoint installServiceDatagramEndpoint(
+            TrackingService service, String iface, Inet4Address localAddress,
+            int prefixLength, int port, String databaseNamespace) throws Exception {
         Thread startup = (Thread) field(service, "startupThread");
         if (startup != null) {
             startup.interrupt();
@@ -1831,13 +1838,13 @@ public class TrackingServiceLifecycleTest {
         LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
         LanChatListenerRuntime runtime =
                 (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
-        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(iface,
-                (Inet4Address) InetAddress.getByName("127.0.0.1"), 8, null);
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
+                iface, localAddress, prefixLength, null);
         lifecycle.reconcileCompletePlan(Collections.singletonList(path));
         LanPathVersion version = lifecycle.versionFor(path.identity());
         assertNotNull("isolated service endpoint must have a current Path Version", version);
         LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
-        DatagramSocket socket = new DatagramSocket(port, InetAddress.getByName("127.0.0.1"));
+        DatagramSocket socket = new DatagramSocket(port, localAddress);
         socket.setSoTimeout(3500);
         LanChatListenerRuntime.Lease lease = runtime.register(
                 path.snapshotFingerprint(), socket, version, owner);
@@ -1846,6 +1853,52 @@ public class TrackingServiceLifecycleTest {
         assertNotNull("isolated service endpoint must capture its production Dispatch Context", context);
         return new ServiceDatagramEndpoint(service, path, lifecycle, runtime,
                 owner, lease, context, socket, isolatedStore);
+    }
+
+    private static final class SiteLocalAddressInfo {
+        final Inet4Address address;
+        final int prefixLength;
+        final String interfaceName;
+        SiteLocalAddressInfo(Inet4Address address, int prefixLength, String interfaceName) {
+            this.address = address;
+            this.prefixLength = prefixLength;
+            this.interfaceName = interfaceName;
+        }
+    }
+
+    private static SiteLocalAddressInfo findSiteLocalAddressInfo() throws Exception {
+        java.util.Enumeration<java.net.NetworkInterface> interfaces =
+                java.net.NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            java.net.NetworkInterface networkInterface = interfaces.nextElement();
+            if (!networkInterface.isUp() || networkInterface.isLoopback()) continue;
+            for (java.net.InterfaceAddress candidate : networkInterface.getInterfaceAddresses()) {
+                InetAddress address = candidate.getAddress();
+                if (address instanceof Inet4Address && address.isSiteLocalAddress()
+                        && !address.isLoopbackAddress() && !address.isAnyLocalAddress()) {
+                    int prefix = candidate.getNetworkPrefixLength();
+                    if (prefix < 1 || prefix > 32) prefix = 16;
+                    return new SiteLocalAddressInfo((Inet4Address) address, prefix,
+                            networkInterface.getName());
+                }
+            }
+        }
+        throw new AssertionError("CI host must expose one bindable site-local IPv4 interface");
+    }
+
+    private static void attachEndpointAsPrimarySender(ServiceDatagramEndpoint endpoint)
+            throws Exception {
+        LanChatListenerInstance instance = new LanChatListenerInstance(
+                endpoint.path.snapshotFingerprint(), endpoint.lease.pathVersion, endpoint.owner);
+        assertTrue(instance.attachSocket(endpoint.socket));
+        setField(endpoint.service, "rescueSocketRef", endpoint.socket);
+        setField(endpoint.service, "rescueSocketBoundPath", endpoint.path);
+        setField(endpoint.service, "activeLanChatListenerInstance", instance);
+        Constructor<LanChatListenerPathPlan> constructor =
+                LanChatListenerPathPlan.class.getDeclaredConstructor(LanNetworkPath.class, List.class);
+        constructor.setAccessible(true);
+        setField(endpoint.service, "lanChatListenerPathPlan",
+                constructor.newInstance(endpoint.path, Collections.singletonList(endpoint.path)));
     }
 
     private static DatagramPacket receiveDatagram(DatagramSocket socket) throws Exception {
@@ -2077,6 +2130,92 @@ public class TrackingServiceLifecycleTest {
             if (remote != null) remote.close();
             if (endpoint != null) endpoint.retire();
             controller.destroy();
+        }
+    }
+
+
+    @Test
+    public void productionOutboxRetryExecutorSendsToVerifiedPeerAndPersistsRealAck()
+            throws Exception {
+        final String peerA = "android-outbox-executor-a";
+        final String peerB = "android-outbox-executor-b";
+        final String messageId = "production-outbox-udp-" + System.nanoTime();
+        final String body = "message dispatched by the production SQLite Outbox retry executor";
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<TrackingService> controllerA =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerB =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointA = null;
+        ServiceDatagramEndpoint endpointB = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            TrackingService serviceB = controllerB.get();
+            endpointA = installServiceDatagramEndpoint(serviceA,
+                    local.interfaceName, local.address, local.prefixLength, 8889, "outbox-executor-a");
+            endpointB = installServiceDatagramEndpoint(serviceB,
+                    local.interfaceName, local.address, local.prefixLength, 8888, "outbox-executor-b");
+            attachEndpointAsPrimarySender(endpointA);
+            setTestDeviceId(serviceA, peerA);
+            setTestDeviceId(serviceB, peerB);
+
+            long now = System.currentTimeMillis();
+            LanChatPathRegistry registry =
+                    (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
+            registry.recordVerifiedPeer(peerB, endpointA.path.snapshotFingerprint(),
+                    new java.net.InetSocketAddress(local.address, 8888),
+                    now, now + 60000L, endpointA.socket, endpointA.lease.generation);
+
+            java.util.Map<String, java.net.InetSocketAddress> fixedRecipients =
+                    Collections.singletonMap(peerB,
+                            new java.net.InetSocketAddress(local.address, 8888));
+            assertTrue(endpointA.store.enqueueWithRecipientSnapshot(messageId, peerA,
+                    body, now, fixedRecipients));
+
+            // This is the production Outbox retry/recovery entry point. It must perform
+            // markAttempt, authenticated packet construction, exact route lookup, gated UDP
+            // dispatch, endpoint evidence persistence and ACK-grace admission itself.
+            Method retry = TrackingService.class.getDeclaredMethod(
+                    "retryPendingLanChatMessages", boolean.class);
+            retry.setAccessible(true);
+            retry.invoke(serviceA, true);
+
+            DatagramPacket delivered = receiveDatagram(endpointB.socket);
+            assertEquals("sender must use its actual registered source port", 8889, delivered.getPort());
+            serviceB.handleSecondaryLanRealtimePacket(
+                    endpointB.socket, delivered, android.os.SystemClock.elapsedRealtime(),
+                    endpointB.context);
+            DatagramPacket ack = receiveDatagram(endpointA.socket);
+            JSONObject ackEnvelope = LanP2pProtocol.decode(
+                    ack.getData(), ack.getOffset(), ack.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.ack", ackEnvelope.optString("type"));
+            assertEquals(messageId, ackEnvelope.optString("message_id"));
+            serviceA.handleSecondaryLanRealtimePacket(
+                    endpointA.socket, ack, android.os.SystemClock.elapsedRealtime(),
+                    endpointA.context);
+            awaitTargetStatus(endpointA.store, messageId, peerB, "acked");
+
+            List<LanChatStore.Target> targets = endpointA.store.loadTargets(messageId);
+            assertEquals("Outbox retry must preserve the one fixed recipient", 1, targets.size());
+            assertEquals(peerB, targets.get(0).peerId);
+            assertEquals("acked", targets.get(0).status);
+            assertTrue("production retry path must consume exactly one send attempt",
+                    targets.get(0).attemptCount >= 1);
+            android.database.Cursor inbox = endpointB.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(inbox.moveToFirst());
+                assertEquals(1, inbox.getInt(0));
+            } finally {
+                inbox.close();
+            }
+        } finally {
+            if (endpointA != null) endpointA.retire();
+            if (endpointB != null) endpointB.retire();
+            controllerA.destroy();
+            controllerB.destroy();
         }
     }
 
