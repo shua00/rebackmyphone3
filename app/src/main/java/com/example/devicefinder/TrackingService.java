@@ -10052,6 +10052,7 @@ public class TrackingService extends Service implements LocationListener {
      * Narrow socket-construction seam for deterministic Service lifecycle tests.
      * Production always returns a fresh unbound DatagramSocket; listener ownership,
      * binding policy, Lease publication and receive-loop behavior remain in this method.
+     * Keep socket creation behind this seam so lifecycle tests can release a blocked receive loop.
      */
     DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
         return new DatagramSocket(null);
