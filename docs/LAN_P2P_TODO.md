@@ -1055,7 +1055,13 @@
 - [x] 恢复临时 workflow branch filter，不再为该隔离分支常驻增加 push 触发条件。
 - [ ] D-01：可控时钟、cooldown/nonce timeout 交错与旧 nonce 清理边界。
 - [ ] D-03：Path A/B 双 Listener 独立性与旧 context 撤销边界。
-- [ ] R-01：阻塞任务期间 Store 不提前关闭、释放后最终关闭的 teardown 边界。
+- [x] R-01：已有真实 Service 阻塞任务 teardown 测试覆盖，详见下方复核。
 - [ ] 完成上述 Characterization 后，再评估隔离实现是否具备生产 PR 准入条件；真机静置资源仍单独测量。
 
 Run #3000：`48483474837`；Artifact：`16371353514`（830,714 bytes）；SHA-256：`3b64611ee0d29a34465590841d3221fd64381aeea206a90596e083bac7beb69c`。恢复 workflow filter 的提交：`df921e5e25440b1263bc4534104090ed11e354cd`。生产分支未改运行时代码。
+
+
+### R-01 覆盖复核（2026-12-10）
+
+- [x] 复用既有 `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`：真实 Service 中阻塞 accepted IO task，Destroy 后验证 Store 未提前关闭，释放后验证持久化、Executor 终止、Store 清理及 ACK 抑制。Run #3000 Android 单测已通过。
+- 注：不重复新增同义测试；永久阻塞任务导致 teardown 无总超时仍作为独立风险保留。
