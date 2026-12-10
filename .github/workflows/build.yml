@@ -13,7 +13,6 @@ on:
       - "master"
       - "feature/lan-p2p-v2-only"
       - "fix/p0-ts-net-01-no-wifi-lease-20261209"
-      - "test/r-ack-retry-gate-cleanup-20261210"
     paths:
       # Android source and build inputs
       - "app/**"
