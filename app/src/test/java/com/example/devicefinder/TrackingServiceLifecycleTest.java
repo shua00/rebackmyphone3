@@ -1626,8 +1626,12 @@ public class TrackingServiceLifecycleTest {
                 startup.join(1000L);
             }
             startLoopbackSecondaryListener(first, "test-chat-e2e-first");
-            String localPeerId = (String) TrackingService.class
-                    .getDeclaredMethod("getUniqueDeviceId").invoke(first);
+            Method getPeerId = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+            getPeerId.setAccessible(true);
+            String localPeerId = (String) getPeerId.invoke(first);
+            Field secretField = TrackingService.class.getDeclaredField("RESCUE_SECRET");
+            secretField.setAccessible(true);
+            String secret = (String) secretField.get(null);
             // The first durable delivery succeeds, but the test deliberately discards its ACK.
             JSONObject message = LanP2pProtocol.create(
                     "chat.message", senderId, "android", "android-main");
@@ -1636,7 +1640,7 @@ public class TrackingServiceLifecycleTest {
             message.put("body", body);
             message.put("display_name", "E2E Peer");
             message.put("created_at_ms", System.currentTimeMillis());
-            byte[] messageBytes = LanP2pProtocol.encode(message, "your_private_secret_key");
+            byte[] messageBytes = LanP2pProtocol.encode(message, secret);
             sender.send(new DatagramPacket(messageBytes, messageBytes.length,
                     InetAddress.getByName("127.0.0.1"), 8888));
             DatagramPacket lostAck = new DatagramPacket(new byte[LanP2pProtocol.MAX_DATAGRAM_BYTES],
@@ -1644,7 +1648,7 @@ public class TrackingServiceLifecycleTest {
             sender.receive(lostAck);
             JSONObject firstAck = LanP2pProtocol.decode(
                     lostAck.getData(), lostAck.getOffset(), lostAck.getLength(),
-                    "your_private_secret_key");
+                    secret);
             assertEquals("first attempt must produce a stored ACK", "chat.ack",
                     firstAck.optString("type"));
 
@@ -1681,7 +1685,7 @@ public class TrackingServiceLifecycleTest {
             sender.receive(recoveredAck);
             JSONObject secondAck = LanP2pProtocol.decode(
                     recoveredAck.getData(), recoveredAck.getOffset(), recoveredAck.getLength(),
-                    "your_private_secret_key");
+                    secret);
             assertEquals("retransmission after restart must receive another stored ACK",
                     "chat.ack", secondAck.optString("type"));
             assertEquals(messageId, secondAck.optString("message_id"));
@@ -1716,7 +1720,7 @@ public class TrackingServiceLifecycleTest {
             ack.put("target_peer_id", localPeerId);
             ack.put("message_id", outgoingId);
             ack.put("status", "stored");
-            byte[] ackBytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
+            byte[] ackBytes = LanP2pProtocol.encode(ack, secret);
             sender.send(new DatagramPacket(ackBytes, ackBytes.length,
                     InetAddress.getByName("127.0.0.1"), 8888));
 
