@@ -1888,10 +1888,8 @@ public class TrackingServiceLifecycleTest {
                     serviceA, "two-service-e2e-a", 8889, "sender-a");
             endpointB = installServiceDatagramEndpoint(
                     serviceB, "two-service-e2e-b", 8888, "receiver-b");
-            assertNotSame("sender and receiver must own independent SQLite helpers",
-                    endpointA.store, endpointB.store);
-            assertNotEquals("sender and receiver databases must be isolated",
-                    endpointA.store.getDatabaseName(), endpointB.store.getDatabaseName());
+            assertFalse("sender and receiver must own independent SQLite helpers",
+                    endpointA.store == endpointB.store);
 
             setTestDeviceId(serviceA, peerA);
             java.util.Map<String, java.net.InetSocketAddress> fixedRecipients =
@@ -1969,6 +1967,17 @@ public class TrackingServiceLifecycleTest {
                         1, finalInboxCount.getInt(0));
             } finally {
                 finalInboxCount.close();
+            }
+            android.database.Cursor senderMustNotSeeReceiverInbox =
+                    endpointA.store.getReadableDatabase().rawQuery(
+                            "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                            new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(senderMustNotSeeReceiverInbox.moveToFirst());
+                assertEquals("independent sender DB must not contain receiver Inbox rows",
+                        0, senderMustNotSeeReceiverInbox.getInt(0));
+            } finally {
+                senderMustNotSeeReceiverInbox.close();
             }
             List<LanChatStore.Target> finalTargets = endpointA.store.loadTargets(messageId);
             assertEquals("sender's fixed recipient snapshot must remain unchanged", 1, finalTargets.size());
