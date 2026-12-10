@@ -1965,6 +1965,10 @@ public class TrackingServiceLifecycleTest {
             byte[] messageBytes = (byte[]) packetBuilder.invoke(
                     serviceA, peerA, peerB, messageId, body);
 
+            // The production receive handler authenticates target_peer_id against the
+            // receiver's local identity, so establish B's test identity before ingress.
+            setTestDeviceId(serviceB, peerB);
+
             // A -> B: the real production packet builder emits a UDP datagram from A's
             // bound socket; B's production authenticated receive handler commits its own DB.
             endpointA.socket.send(new DatagramPacket(messageBytes, messageBytes.length,
@@ -1973,7 +1977,6 @@ public class TrackingServiceLifecycleTest {
                     messageId, peerB, "127.0.0.1:8888"));
             DatagramPacket firstMessage = receiveDatagram(endpointB.socket);
             assertEquals(8889, firstMessage.getPort());
-            setTestDeviceId(serviceB, peerB);
             serviceB.handleSecondaryLanRealtimePacket(
                     endpointB.socket, firstMessage, android.os.SystemClock.elapsedRealtime(),
                     endpointB.context);
