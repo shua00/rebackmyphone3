@@ -701,3 +701,11 @@
 - 新增真实 TrackingService/Robolectric 测试，调用生产 `clearPendingPeerChallenge` 清理旧 nonce，验证新 nonce 的 pending latch 和 Peer expectation 不受影响。
 - Run #3003（ID `48484570589`）8/8 Jobs success；Android 单测、Debug APK、Slim Release APK 及所有 Python/模拟器/Windows 校验通过。Artifact ID `16372905353`（830,723 bytes），SHA-256：`f339275baeac1f83b463e072d61db67f8dd39d7d01baa55827f54366a23e6273`。
 - 以上只关闭策略边界与按 nonce key 清理两项；Service 级可控时钟/timeout scheduler/UDP observer 及完整 0/1499/1500/2500ms 生命周期仍 OPEN。临时 workflow branch filter 已恢复；生产分支未改运行时代码。
+
+
+## 3.20 R-DISCOVERY D-03 Path A/B Context 隔离测试通过（2026-12-10）
+
+- 新增 Path A 撤销/重建时 Path B Lease 与 DispatchContext 保持的测试：A 旧 Context 失效且不能复活，B Context 可继续 dispatch，B Generation 不变。
+- Path Generation 独立性已有 `LanPathLifecycleTest` 覆盖；STA/AP 路由独立性已有 `LanChatPathRegistryTest` 覆盖，本轮不重复。
+- Run #3004（ID `48485080487`）8/8 Jobs success；Android 单测、Debug APK、Slim Release APK 与所有 Python/模拟器/Windows 校验通过。Artifact ID `16372901331`（830,504 bytes），SHA-256：`9d30c6bf6a63c7ef139bda5d286e1701417f31af4c759fa7c7f396b3617b5ccb`。
+- D-03 仍需真实双 Secondary Listener UDP 收包、nonce ingress context 与 route binding 的 Service 级组合验证；当前新增测试只关闭 Context/Lease 隔离这一层。workflow 临时 branch filter 已恢复，生产分支未改运行时代码。
