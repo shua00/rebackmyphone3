@@ -2577,3 +2577,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run #3026 / ID 48516989966：8/8 Jobs success；Python 623 tests（skipped=1）、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型、Windows Socket Binding、Android Debug Unit Tests 和 APK 构建全部通过。Artifact 16389162579，835,821 bytes，SHA-256 ec517f429d3e94eb7066b84d5883537f045d4188e8c487a20934febead41fa3d。
 - workflow 已恢复并复核与生产分支完全一致；本批代码和测试仍只在隔离候选分支，生产分支未修改。
 - 验收边界：当前只验证模型中目标端单 Path 撤销与幸存 Route 复用；发送端本地 Path 撤销、真实 STA+AP 并存、回调竞态、真机恢复时延与静置资源仍需后续验证。
+
+
+## 2026-12-10：发送端本地单 Path 撤销隔离通过（Run #3027）
+
+- 新增 `test_retiring_one_local_path_preserves_another_live_route`：sender/peer 各自同时持有两条不同广播域 LAN Path；撤销 sender 本地 `a-lan1` 后，仅对应 Route 失效，`a-lan2` 的 Route 保留。原消息通过幸存 Route 完成接收端持久化和发送端 ACK；广播探测数、候选路径枚举数不增加，Route reuse 命中增加 1。
+- CI Run #3027 / ID `48518370667`，HEAD `34e0fa3bc960e9b70a866a2392393b7b8e4ac28c`：8/8 Jobs success。Python 624 tests（skipped=1）；Linux/Windows 三节点模拟器 61 tests，新增测试普通运行与内存分析运行均通过；Linux/Windows Rescue2、Windows Socket Binding、Android Unit Tests、Debug APK、Slim Release APK 全通过。
+- Artifact `16391277621`，836,081 bytes，SHA-256 `ceb02cfe1e26300e16e5f04a0cd166731d757312663928f354be7d0b4073d6b2`。
+- 临时 workflow filter 已恢复；候选分支当前 HEAD 为 `8b8f34ba5f3952645f6b97d9d4c48da6f25dd333`，workflow 与生产配置 Blob SHA 一致。生产分支未修改。
+- 验收边界：这是模型级发送端 Path 撤销与 Route 复用证据，不代表 Android 真机 STA/AP Socket 路由、OEM 回调时序、T_recover 或 idle resource 已验收。与 Run #3026 的目标端撤销测试合并看，模型已覆盖 Path 两端各自单路径撤销；下一步应进入双端组合迁移/撤销矩阵及真实设备观测，而不是继续堆叠同义模型用例。
