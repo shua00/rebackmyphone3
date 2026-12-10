@@ -744,3 +744,5 @@
 
 
 - **2026-12-10 / N-07 Path Migration 自动恢复模型准入：** 新增双端 STA→热点 AP/client 路径迁移后原 Outbox 消息自动恢复，以及固定收件人集合不扩张两项模拟器测试。Run #3025 / `48514803717` 8/8 Jobs success；Python 622 tests（skipped=1）、Android Unit Tests、Debug/Slim Release APK、Linux/Windows simulator、Rescue2 和 Windows Socket Binding 全通过。Artifact `16388097485`（835,867 bytes），SHA-256 `aa54a1a7c3ae8d7e9ceb28f65cfb130f919db745e17f6f7cb6fdbf4b73e6079c`。隔离分支验证，生产分支未改；真机恢复时延和 OEM 网络行为仍 OPEN。详见 `R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md` 第 20.14 节。
+
+- 2026-12-10 / N-08 多路径单 Path 撤销隔离：新增双 Path Route 并存与单 Path 撤销测试；撤销一条路径后另一条 Route 保持有效，消息无额外广播发现地完成持久化和 ACK。Run #3026 / 48516989966 8/8 Jobs success；Python 623 tests（skipped=1）、Linux/Windows simulator、Rescue2、Windows Socket Binding、Android tests/APK 全通过。Artifact 16389162579（835,821 bytes），SHA-256 ec517f429d3e94eb7066b84d5883537f045d4188e8c487a20934febead41fa3d。隔离分支证据，生产未改；真机和本地发送端路径撤销仍 OPEN。详见专题审计 20.15。
