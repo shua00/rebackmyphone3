@@ -1742,4 +1742,310 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    private static final class IsolatedLanChatDatabaseContext extends android.content.ContextWrapper {
+        private final java.io.File databaseDirectory;
+        IsolatedLanChatDatabaseContext(android.content.Context base, String namespace) {
+            super(base);
+            databaseDirectory = new java.io.File(base.getCacheDir(), "lan-chat-e2e-" + namespace);
+            if (!databaseDirectory.exists() && !databaseDirectory.mkdirs()) {
+                throw new IllegalStateException("Unable to create isolated SQLite directory");
+            }
+        }
+        @Override public android.content.Context getApplicationContext() { return this; }
+        @Override public java.io.File getDatabasePath(String name) {
+            return new java.io.File(databaseDirectory, name);
+        }
+        @Override public android.database.sqlite.SQLiteDatabase openOrCreateDatabase(
+                String name, int mode, android.database.sqlite.SQLiteDatabase.CursorFactory factory) {
+            return android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(
+                    getDatabasePath(name), factory);
+        }
+        @Override public android.database.sqlite.SQLiteDatabase openOrCreateDatabase(
+                String name, int mode, android.database.sqlite.SQLiteDatabase.CursorFactory factory,
+                android.database.DatabaseErrorHandler errorHandler) {
+            return android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(
+                    getDatabasePath(name), factory, errorHandler);
+        }
+        @Override public boolean deleteDatabase(String name) {
+            java.io.File file = getDatabasePath(name);
+            boolean deleted = !file.exists() || file.delete();
+            new java.io.File(file.getPath() + "-wal").delete();
+            new java.io.File(file.getPath() + "-shm").delete();
+            return deleted;
+        }
+    }
+
+    private static final class ServiceDatagramEndpoint {
+        final TrackingService service;
+        final LanNetworkPath path;
+        final LanPathLifecycle lifecycle;
+        final LanChatListenerRuntime runtime;
+        final LanPathResourceOwner owner;
+        final LanChatListenerRuntime.Lease lease;
+        final LanChatDispatchContext context;
+        final DatagramSocket socket;
+        final LanChatStore store;
+
+        ServiceDatagramEndpoint(TrackingService service, LanNetworkPath path,
+                LanPathLifecycle lifecycle, LanChatListenerRuntime runtime,
+                LanPathResourceOwner owner, LanChatListenerRuntime.Lease lease,
+                LanChatDispatchContext context, DatagramSocket socket, LanChatStore store) {
+            this.service = service;
+            this.path = path;
+            this.lifecycle = lifecycle;
+            this.runtime = runtime;
+            this.owner = owner;
+            this.lease = lease;
+            this.context = context;
+            this.socket = socket;
+            this.store = store;
+        }
+
+        void retire() {
+            owner.revoke();
+            runtime.remove(lease);
+            if (!socket.isClosed()) socket.close();
+        }
+    }
+
+    private static void setTestDeviceId(TrackingService service, String peerId) {
+        service.getSharedPreferences("device_finder_prefs", android.content.Context.MODE_PRIVATE)
+                .edit().putString("saved_device_id", peerId).commit();
+    }
+
+    private static ServiceDatagramEndpoint installServiceDatagramEndpoint(
+            TrackingService service, String iface, int port, String databaseNamespace)
+            throws Exception {
+        Thread startup = (Thread) field(service, "startupThread");
+        if (startup != null) {
+            startup.interrupt();
+            startup.join(1000L);
+        }
+        LanChatStore previousStore = (LanChatStore) field(service, "lanChatStore");
+        if (previousStore != null) previousStore.close();
+        LanChatStore isolatedStore = new LanChatStore(
+                new IsolatedLanChatDatabaseContext(service, databaseNamespace));
+        setField(service, "lanChatStore", isolatedStore);
+
+        LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+        LanChatListenerRuntime runtime =
+                (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(iface,
+                (Inet4Address) InetAddress.getByName("127.0.0.1"), 8, null);
+        lifecycle.reconcileCompletePlan(Collections.singletonList(path));
+        LanPathVersion version = lifecycle.versionFor(path.identity());
+        assertNotNull("isolated service endpoint must have a current Path Version", version);
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        DatagramSocket socket = new DatagramSocket(port, InetAddress.getByName("127.0.0.1"));
+        socket.setSoTimeout(3500);
+        LanChatListenerRuntime.Lease lease = runtime.register(
+                path.snapshotFingerprint(), socket, version, owner);
+        LanChatDispatchContext context = LanChatDispatchContext.capture(
+                runtime, socket, path.snapshotFingerprint(), lease.generation);
+        assertNotNull("isolated service endpoint must capture its production Dispatch Context", context);
+        return new ServiceDatagramEndpoint(service, path, lifecycle, runtime,
+                owner, lease, context, socket, isolatedStore);
+    }
+
+    private static DatagramPacket receiveDatagram(DatagramSocket socket) throws Exception {
+        DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
+        socket.receive(packet);
+        return packet;
+    }
+
+    private static void awaitTargetStatus(LanChatStore store, String messageId,
+            String peerId, String expectedStatus) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+        while (System.nanoTime() < deadline) {
+            List<LanChatStore.Target> targets = store.loadTargets(messageId);
+            for (LanChatStore.Target target : targets) {
+                if (peerId.equals(target.peerId) && expectedStatus.equals(target.status)) return;
+            }
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("Outbox target did not reach status " + expectedStatus
+                + " for " + messageId + " / " + peerId);
+    }
+
+    @Test
+    public void twoServiceEndpointsCompleteChatMessageAckOverRealUdpAndIndependentSqlite()
+            throws Exception {
+        final String peerA = "android-e2e-peer-a";
+        final String peerB = "android-e2e-peer-b";
+        final String messageId = "two-service-chat-e2e-" + System.nanoTime();
+        final String body = "two independent services over real loopback UDP";
+        ServiceController<TrackingService> controllerA =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerB =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointA = null;
+        ServiceDatagramEndpoint endpointB = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            TrackingService serviceB = controllerB.get();
+            endpointA = installServiceDatagramEndpoint(
+                    serviceA, "two-service-e2e-a", 8889, "sender-a");
+            endpointB = installServiceDatagramEndpoint(
+                    serviceB, "two-service-e2e-b", 8888, "receiver-b");
+            assertNotSame("sender and receiver must own independent SQLite helpers",
+                    endpointA.store, endpointB.store);
+            assertNotEquals("sender and receiver databases must be isolated",
+                    endpointA.store.getDatabaseName(), endpointB.store.getDatabaseName());
+
+            setTestDeviceId(serviceA, peerA);
+            java.util.Map<String, java.net.InetSocketAddress> fixedRecipients =
+                    Collections.singletonMap(peerB,
+                            new java.net.InetSocketAddress("127.0.0.1", 8888));
+            assertTrue(endpointA.store.enqueueWithRecipientSnapshot(messageId, peerA,
+                    body, System.currentTimeMillis(), fixedRecipients));
+            assertTrue(endpointA.store.markAttempt(messageId, peerB, "127.0.0.1:8888", ""));
+            Method packetBuilder = TrackingService.class.getDeclaredMethod(
+                    "buildAuthenticatedLanChatPacket",
+                    String.class, String.class, String.class, String.class);
+            packetBuilder.setAccessible(true);
+            byte[] messageBytes = (byte[]) packetBuilder.invoke(
+                    serviceA, peerA, peerB, messageId, body);
+
+            // A -> B: the real production packet builder emits a UDP datagram from A's
+            // bound socket; B's production authenticated receive handler commits its own DB.
+            endpointA.socket.send(new DatagramPacket(messageBytes, messageBytes.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            assertTrue(endpointA.store.recordSuccessfulSendEndpoint(
+                    messageId, peerB, "127.0.0.1:8888"));
+            DatagramPacket firstMessage = receiveDatagram(endpointB.socket);
+            assertEquals(8889, firstMessage.getPort());
+            setTestDeviceId(serviceB, peerB);
+            serviceB.handleSecondaryLanRealtimePacket(
+                    endpointB.socket, firstMessage, android.os.SystemClock.elapsedRealtime(),
+                    endpointB.context);
+
+            // B -> A: receive and deliberately discard the first stored ACK to simulate loss.
+            DatagramPacket lostAck = receiveDatagram(endpointA.socket);
+            JSONObject lostAckEnvelope = LanP2pProtocol.decode(
+                    lostAck.getData(), lostAck.getOffset(), lostAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.ack", lostAckEnvelope.optString("type"));
+            assertEquals(messageId, lostAckEnvelope.optString("message_id"));
+
+            android.database.Cursor inboxAfterFirstDelivery =
+                    endpointB.store.getReadableDatabase().rawQuery(
+                            "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                            new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(inboxAfterFirstDelivery.moveToFirst());
+                assertEquals("receiver must commit before the first ACK is emitted",
+                        1, inboxAfterFirstDelivery.getInt(0));
+            } finally {
+                inboxAfterFirstDelivery.close();
+            }
+
+            // Retransmit the same immutable message ID. B must not create another Inbox row,
+            // but must repeat chat.ack so A can finish its own durable Outbox target.
+            endpointA.socket.send(new DatagramPacket(messageBytes, messageBytes.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            DatagramPacket repeatedMessage = receiveDatagram(endpointB.socket);
+            serviceB.handleSecondaryLanRealtimePacket(
+                    endpointB.socket, repeatedMessage, android.os.SystemClock.elapsedRealtime(),
+                    endpointB.context);
+            DatagramPacket finalAck = receiveDatagram(endpointA.socket);
+            JSONObject finalAckEnvelope = LanP2pProtocol.decode(
+                    finalAck.getData(), finalAck.getOffset(), finalAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.ack", finalAckEnvelope.optString("type"));
+            assertEquals(messageId, finalAckEnvelope.optString("message_id"));
+            setTestDeviceId(serviceA, peerA);
+            serviceA.handleSecondaryLanRealtimePacket(
+                    endpointA.socket, finalAck, android.os.SystemClock.elapsedRealtime(),
+                    endpointA.context);
+            awaitTargetStatus(endpointA.store, messageId, peerB, "acked");
+
+            android.database.Cursor finalInboxCount = endpointB.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(finalInboxCount.moveToFirst());
+                assertEquals("lost ACK retransmission must remain exactly-once in receiver SQLite",
+                        1, finalInboxCount.getInt(0));
+            } finally {
+                finalInboxCount.close();
+            }
+            List<LanChatStore.Target> finalTargets = endpointA.store.loadTargets(messageId);
+            assertEquals("sender's fixed recipient snapshot must remain unchanged", 1, finalTargets.size());
+            assertEquals(peerB, finalTargets.get(0).peerId);
+            assertEquals("acked", finalTargets.get(0).status);
+        } finally {
+            if (endpointA != null) endpointA.retire();
+            if (endpointB != null) endpointB.retire();
+            controllerA.destroy();
+            controllerB.destroy();
+        }
+    }
+
+    @Test
+    public void delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget() throws Exception {
+        final String localPeer = "android-stale-ack-local";
+        final String remotePeer = "android-stale-ack-remote";
+        final String messageId = "retired-path-ack-" + System.nanoTime();
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpoint = null;
+        DatagramSocket remote = null;
+        try {
+            TrackingService service = controller.get();
+            endpoint = installServiceDatagramEndpoint(
+                    service, "retired-path-ack-test", 8888, "retired-path");
+            setTestDeviceId(service, localPeer);
+            java.util.Map<String, java.net.InetSocketAddress> fixedRecipients =
+                    Collections.singletonMap(remotePeer,
+                            new java.net.InetSocketAddress("127.0.0.1", 8887));
+            assertTrue(endpoint.store.enqueueWithRecipientSnapshot(messageId, localPeer,
+                    "must remain pending after stale ACK", System.currentTimeMillis(), fixedRecipients));
+            assertTrue(endpoint.store.markAttempt(messageId, remotePeer, "127.0.0.1:8887", ""));
+            assertTrue(endpoint.store.recordSuccessfulSendEndpoint(
+                    messageId, remotePeer, "127.0.0.1:8887"));
+
+            remote = new DatagramSocket(8887, InetAddress.getByName("127.0.0.1"));
+            JSONObject ack = LanP2pProtocol.create(
+                    "chat.ack", remotePeer, "android", "android-main");
+            ack.put("target_peer_id", localPeer);
+            ack.put("message_id", messageId);
+            ack.put("status", "stored");
+            byte[] ackBytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
+            remote.send(new DatagramPacket(ackBytes, ackBytes.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            DatagramPacket delayedAck = receiveDatagram(endpoint.socket);
+
+            // The UDP packet was already received, but its handler is delayed until after
+            // the old Path Owner/Lease is retired. No ingress receipt may be minted now.
+            endpoint.owner.revoke();
+            endpoint.runtime.remove(endpoint.lease);
+            endpoint.lifecycle.reconcileCompletePlan(Collections.emptyList());
+            assertFalse("retired Path context must no longer authorize ACK persistence",
+                    endpoint.context.isCurrent());
+            endpoint.socket.close();
+            service.handleSecondaryLanRealtimePacket(
+                    endpoint.socket, delayedAck, android.os.SystemClock.elapsedRealtime(),
+                    endpoint.context);
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
+            while (System.nanoTime() < deadline) {
+                List<LanChatStore.Target> targets = endpoint.store.loadTargets(messageId);
+                if (!targets.isEmpty() && "pending".equals(targets.get(0).status)) {
+                    Thread.sleep(20L);
+                    break;
+                }
+                Thread.sleep(10L);
+            }
+            List<LanChatStore.Target> targets = endpoint.store.loadTargets(messageId);
+            assertEquals(1, targets.size());
+            assertEquals(remotePeer, targets.get(0).peerId);
+            assertEquals("pending", targets.get(0).status);
+        } finally {
+            if (remote != null) remote.close();
+            if (endpoint != null) endpoint.retire();
+            controller.destroy();
+        }
+    }
+
 }
