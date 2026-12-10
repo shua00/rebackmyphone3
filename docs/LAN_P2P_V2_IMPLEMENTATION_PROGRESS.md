@@ -2479,3 +2479,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 原子准入按 `peerId + pathFingerprint + listenerGeneration + resourceLeaseId` 隔离；排队层继续沿用 `pendingPeerChallengeDispatches`，在途 nonce 使用独立 registry；broadcast discovery 不纳入 directed registry。
 - 不可在 Probe 队列 finally 释放 nonce admission；否则挑战仍在途时另一个入口可再次准入。不得按 Peer ID 全局去重，避免破坏 STA/AP 路径独立性。
 - 本轮只更新文档，没有运行时代码/测试修改；尚无 D-01/D-02/D-03/R-01 动态测试结果。由于当前文件写入接口要求整文件替换，本轮不冒险覆盖 11k 行 TrackingService。下一步需取得精确补丁工作树，完成最小 seam 与原子准入实现，再一次性运行 Android 单测/候选 CI。
+
+
+## 2026-12-10：R-DISCOVERY 首个运行时代码候选
+
+- 隔离分支新增 `DirectedChallengeAdmissionRegistry`，并将它接入 TrackingService directed challenge 创建、nonce ACK/timeout/失败清理、Path invalidation 与 Service teardown。
+- 原子 key 按 Peer + Path Fingerprint + Listener Generation + PathVersion + Lease + Owner 隔离；排队层既有 `pendingPeerChallengeDispatches` 不变。
+- 新增 Registry 层单测：同 Lease 单一准入、不同 Peer/Path Generation 不互相阻塞、并发竞争仅一个赢家、旧 token 不误删替代 token。
+- 当前尚未获得 CI 结果，不能标记批次通过；Service 级双入口 UDP 测试、可控时钟、Path A/B 和 teardown 阻塞边界仍待补。
+- 所有运行时代码仅在隔离分支；生产分支未改，参数和 R-08 WINDOW 未调整。

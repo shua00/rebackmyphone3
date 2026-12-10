@@ -1035,3 +1035,14 @@
 - [ ] 实现独立 directed admission registry，并覆盖消息重试与入站 peer.hello 两入口并发、ACK/timeout 清理、旧 nonce 不误删新 nonce。
 - [ ] 完成 D-01/D-02/D-03 与 teardown 边界测试，执行 Android 单测及一次完整候选 CI。
 - 注：本轮未修改运行时代码或测试；源码竞态尚未被动态测试或现场日志证明为线上故障。生产分支、发现冷却、挑战超时、退避与 R-08 WINDOW 均未改变。
+
+
+## 2026-12-10 R-DISCOVERY 第五轮：首个原子准入实现候选
+
+- [x] 新增独立 `DirectedChallengeAdmissionRegistry`，按 Peer、Path Fingerprint、Listener Generation、PathVersion、具体 Listener Lease、Resource Owner 原子准入。
+- [x] 接入 TrackingService directed challenge 入口；nonce 创建后绑定 Admission token。
+- [x] ACK、timeout、发送失败、Path invalidation、Service teardown 均条件释放 Admission；排队层既有 token 不改变。
+- [x] 新增 Registry 单测：同 Lease 重复准入、不同 Peer/Path Generation 隔离、并发双入口单赢家、旧 token 不误删新 token。
+- [ ] Android 单测与完整 CI 仍待执行/确认。
+- [ ] D-01 可控时钟/nonce 生命周期、D-02 真实 Service 两入口并发、D-03 Path A/B、R-01 teardown 阻塞边界仍未完成。
+- 注：当前实现仅在隔离分支；CI 未通过前不合并生产。未改变发现冷却、挑战超时、退避或 R-08 WINDOW。

@@ -669,3 +669,12 @@
 - 准入 key 必须包含 Peer ID 与 Path Generation/Lease 标识，避免按 Peer ID 全局去重导致 STA/AP 独立路径互相压制；Broadcast nonce 不进入 Directed admission registry。
 - 当前 GitHub 文件写入接口需要整文件替换，无法安全地对 11k 行 TrackingService 做窄补丁。本轮因此只更新审计文档，未修改运行时代码或测试；不声称 D-01/D-02/D-03/R-01 已通过。
 - 隔离分支相对生产运行时代码基线 `8cfccd7c8afe91426888f027b60c6727ca1fe6c9` 为 ahead 13 / behind 0，差异仅四份文档；生产分支没有改动。下一步需要精确补丁工作树，再实现最小 seam 与原子 registry，之后执行 Android 单测和候选 CI。
+
+
+## 3.16 R-DISCOVERY：Directed Challenge 原子准入隔离实现（2026-12-10）
+
+- 隔离分支已新增 `DirectedChallengeAdmissionRegistry` 并接入 `TrackingService.sendDirectedPeerChallenge` 与 nonce 清理路径。
+- Admission key 绑定 Peer、Path Fingerprint、Listener Generation、PathVersion、具体 Lease 和 Resource Owner；`putIfAbsent` 原子准入，token 绑定 nonce。
+- ACK、timeout、发送失败、路径撤销及 Service teardown 均释放 token；条件删除防止旧 nonce 清理新 Admission。
+- 新增 Registry 并发与 Path/Peer 隔离单测。此为第一层 Registry 单测，不代表真实 Service 入口并发 Characterization 已完成。
+- 代码目前仅在隔离分支；CI 尚未得到结果。不得创建生产 PR 或合并；冷却/超时/退避及 R-08 WINDOW 未改变。

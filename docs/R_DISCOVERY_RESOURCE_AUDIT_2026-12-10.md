@@ -279,3 +279,19 @@
 - 已明确按 peerId 全局去重会损害多路径独立性，准入 key 必须带 Path Generation/Lease。
 - 本轮仍未修改运行时代码，也未新增伪 Characterization 测试；原因是当前 GitHub 文件接口只能整文件替换，无法在不重新提交完整 11k 行 TrackingService 的情况下安全做窄补丁。继续运行时代码工作前，应通过可进行精确补丁的本地工作树/代码执行环境，或先取得完整文件并校验哈希后再提交；不得用不完整内容覆盖生产类。
 - 隔离分支继续作为审计与测试设计分支；生产分支完全未改动。本轮没有声称 D-01/D-02/D-03 或 R-01 已通过。
+
+
+## 11. 第五轮：Directed Challenge 原子准入首个隔离实现（2026-12-10）
+
+隔离分支已新增 `DirectedChallengeAdmissionRegistry`，并接入 TrackingService 的 directed challenge 路径。
+
+实现约束：
+- Registry key 包含 Peer ID、Path Fingerprint、Listener Generation、PathVersion、具体 Listener Lease 和 Resource Owner 身份；PathVersion 使用值相等语义，Lease/Owner 使用对象身份语义。
+- `tryAcquire` 使用 ConcurrentHashMap.putIfAbsent 原子准入。同 Peer、同 Path Generation/同 Lease 的第二入口不能创建第二个 directed nonce；不同 Peer、不同 Path Generation、不同 Path/Lease 可独立准入。
+- Admission 在 `sendPeerHello` 创建 nonce 后绑定 nonce；创建失败、发送失败、timeout、ACK 成功通过 `clearPendingPeerChallenge` 或 ACK 单次消费路径释放。
+- Path invalidation 和 Service teardown 会按 Admission token 条件释放并清空映射；旧 nonce 的迟到清理不会释放新 token。
+- 原有 `pendingPeerChallengeDispatches` 仍只负责 Probe Executor 排队合并；未改发现冷却、challenge timeout、R-08 WINDOW 或重试退避。
+
+新增测试 `DirectedChallengeAdmissionRegistryTest` 覆盖同 Lease 单一准入、Peer/Path Generation 隔离、并发双入口单赢家、旧 token 不误删 replacement。注意：这些是 Registry 层单元测试，不等同于真实 Service UDP 入口 D-02；D-01 时钟/nonce Characterization、D-03 双 Listener、R-01 teardown 阻塞测试仍未完成。
+
+本实现尚待 Android 单测/完整候选 CI 验证；在 CI 结果出来前不创建生产 PR、不合并生产。
