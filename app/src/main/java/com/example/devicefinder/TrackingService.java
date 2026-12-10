@@ -175,6 +175,8 @@ public class TrackingService extends Service implements LocationListener {
     private ConnectivityManager.NetworkCallback networkCallback;
     // Observe Wi-Fi LAN separately: the default route may remain on cellular.
     private ConnectivityManager.NetworkCallback wifiLanNetworkCallback;
+    // Suppress repeated capabilities/link-properties callbacks that cannot change LAN paths.
+    private final LanNetworkEventFilter lanNetworkEventFilter = new LanNetworkEventFilter();
     private volatile boolean networkCallbacksRegistered = false;
     // OEM hotspot/AP transitions may not surface as ConnectivityManager Wi-Fi Networks.
     // This receiver is event-only: it refreshes candidate metadata, never starts workers itself.
@@ -11473,22 +11475,34 @@ public class TrackingService extends Service implements LocationListener {
         @Override public void onAvailable(Network network) {
             super.onAvailable(network);
             TrackingService s = serviceRef.get();
-            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi available"));
+            if (s != null && !s.serviceDestroyed) {
+                s.lanNetworkEventFilter.onAvailable(network);
+                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi available"));
+            }
         }
         @Override public void onLost(Network network) {
             super.onLost(network);
             TrackingService s = serviceRef.get();
-            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi lost"));
+            if (s != null && !s.serviceDestroyed) {
+                s.lanNetworkEventFilter.onLost(network);
+                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi lost"));
+            }
         }
         @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
             super.onCapabilitiesChanged(network, capabilities);
             TrackingService s = serviceRef.get();
-            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi capabilities changed"));
+            if (s != null && !s.serviceDestroyed
+                    && s.lanNetworkEventFilter.shouldRefreshForCapabilities(network, capabilities)) {
+                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi capabilities changed"));
+            }
         }
         @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
             super.onLinkPropertiesChanged(network, linkProperties);
             TrackingService s = serviceRef.get();
-            if (s != null && !s.serviceDestroyed) s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi link properties changed"));
+            if (s != null && !s.serviceDestroyed
+                    && s.lanNetworkEventFilter.shouldRefreshForLinkProperties(network, linkProperties)) {
+                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi link properties changed"));
+            }
         }
     }
 
