@@ -2190,7 +2190,39 @@ public class TrackingServiceLifecycleTest {
             retry.setAccessible(true);
             retry.invoke(serviceA, true);
 
-            DatagramPacket delivered = receiveDatagram(endpointB.socket);
+            DatagramPacket delivered;
+            try {
+                delivered = receiveDatagram(endpointB.socket);
+            } catch (SocketTimeoutException timeout) {
+                List<LanChatStore.Target> diagnosticTargets = endpointA.store.loadTargets(messageId);
+                StringBuilder diagnostic = new StringBuilder();
+                for (LanChatStore.Target target : diagnosticTargets) {
+                    diagnostic.append(" target{peer=").append(target.peerId)
+                            .append(",status=").append(target.status)
+                            .append(",attempts=").append(target.attemptCount)
+                            .append(",endpoint=").append(target.endpointIp).append(':')
+                            .append(target.endpointPort).append('}');
+                }
+                Object sendExecutorValue = field(serviceA, "lanChatSendExecutor");
+                if (sendExecutorValue instanceof java.util.concurrent.ThreadPoolExecutor) {
+                    java.util.concurrent.ThreadPoolExecutor executor =
+                            (java.util.concurrent.ThreadPoolExecutor) sendExecutorValue;
+                    diagnostic.append(" sendExecutor{active=").append(executor.getActiveCount())
+                            .append(",queued=").append(executor.getQueue().size())
+                            .append(",completed=").append(executor.getCompletedTaskCount()).append('}');
+                }
+                diagnostic.append(" senderSocket{closed=").append(endpointA.socket.isClosed())
+                        .append(",bound=").append(endpointA.socket.isBound())
+                        .append(",local=").append(endpointA.socket.getLocalSocketAddress()).append('}')
+                        .append(" receiverSocket{closed=").append(endpointB.socket.isClosed())
+                        .append(",bound=").append(endpointB.socket.isBound())
+                        .append(",local=").append(endpointB.socket.getLocalSocketAddress()).append('}')
+                        .append(" senderLeaseCurrent=").append(endpointA.runtime.isCurrent(endpointA.lease))
+                        .append(" senderContextCurrent=").append(endpointA.context.isCurrent())
+                        .append(" receiverLeaseCurrent=").append(endpointB.runtime.isCurrent(endpointB.lease));
+                throw new AssertionError("Production Outbox UDP datagram was not received; "
+                        + diagnostic, timeout);
+            }
             assertEquals("sender must use its actual registered source port", 8889, delivered.getPort());
             serviceB.handleSecondaryLanRealtimePacket(
                     endpointB.socket, delivered, android.os.SystemClock.elapsedRealtime(),
