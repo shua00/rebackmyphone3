@@ -8958,6 +8958,13 @@ public class TrackingService extends Service implements LocationListener {
                     final LanChatAckIngressReceipt ackReceipt = captureLanChatAckIngressReceipt(
                             messageId, senderId, sourceAddress, sourcePort, ingressContext,
                             "chat.ack", -1);
+                    FileLogger.logD("CHAT", "P2P chat.ack RX message=" + messageId
+                            + " peer=" + senderId
+                            + " source=" + sourceAddress.getHostAddress() + ":" + sourcePort
+                            + " path=" + (ingressContext == null ? "legacy" : ingressContext.pathFingerprint)
+                            + " listenerGeneration=" + (ingressContext == null ? -1L : ingressContext.listenerGeneration)
+                            + " resourceLeaseId=" + (ackReceipt == null ? -1L : ackReceipt.resourceLeaseId)
+                            + " receiptCaptured=" + (ackReceipt != null));
                     lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(
                             messageId, senderId, sourceAddress, sourcePort, store,
                             ingressContext, packetReceivedAtElapsedMs, true, ackReceipt));
@@ -9511,6 +9518,17 @@ public class TrackingService extends Service implements LocationListener {
         boolean persistedAck = runLanChatTargetAckMutation(messageId, senderId,
                 () -> store.acknowledge(messageId, senderId));
         if (persistedAck) {
+            long ackPersistMs = android.os.SystemClock.elapsedRealtime() - ackPersistStarted;
+            FileLogger.log(this, "CHAT", "P2P chat.ack persisted message=" + messageId
+                    + " peer=" + senderId
+                    + " receiptAdmitted=" + receiptAdmitted
+                    + " routeMatch=" + routeMatches
+                    + " persistedEndpointMatch=" + persistedEndpointMatch
+                    + " discoveryPending=" + discoveryAck
+                    + " path=" + ingressPath
+                    + " listenerGeneration=" + ingressGeneration
+                    + " resourceLeaseId=" + ingressContext.lease.resourceLeaseId
+                    + " queueMs=" + ackQueueMs + " dbMs=" + ackPersistMs);
             boolean wasExpected = expected != null && expected.remove(senderId);
             // ACK acceptance is path-scoped; do not refresh the peer-wide compatibility cache.
             boolean discoveryBroadcastAck = !wasExpected && expected != null && expected.isEmpty()
@@ -9561,6 +9579,12 @@ public class TrackingService extends Service implements LocationListener {
             byte[] bytes = LanP2pProtocol.encode(ack, RESCUE_SECRET);
             DatagramPacket response = new DatagramPacket(bytes, bytes.length, address, port);
             sendLanUdpPacket(dispatchContext, response, "CHAT_ACK_V2");
+            FileLogger.logD("CHAT", "P2P chat.ack TX message=" + messageId
+                    + " peer=" + targetPeerId
+                    + " target=" + address.getHostAddress() + ":" + port
+                    + " path=" + dispatchContext.pathFingerprint
+                    + " listenerGeneration=" + dispatchContext.listenerGeneration
+                    + " resourceLeaseId=" + dispatchContext.lease.resourceLeaseId);
             return !socket.isClosed();
         } catch (Exception e) {
             FileLogger.log(this, "CHAT", "⚠️ v2 ACK 发送失败 message=" + messageId
