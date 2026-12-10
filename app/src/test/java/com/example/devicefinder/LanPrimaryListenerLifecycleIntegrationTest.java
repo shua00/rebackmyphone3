@@ -50,11 +50,21 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
     }
 
     private static Installed install(LanPathLifecycle lifecycle, LanChatListenerRuntime runtime,
-            LanNetworkPath path, LanPathVersion version) throws Exception {
+            LanDispatchGate gate, LanNetworkPath path, LanPathVersion version) throws Exception {
         DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
-        LanChatListenerRuntime.Lease lease = runtime.register(
-                path.snapshotFingerprint(), socket, version, owner);
+        AtomicReference<LanChatListenerRuntime.Lease> registered = new AtomicReference<>();
+        boolean published = gate.withPathWrites(Collections.singletonList(path.identity()), () -> {
+            if (lifecycle.isCurrent(version)) {
+                registered.set(runtime.register(path.snapshotFingerprint(), socket, version, owner));
+            }
+        });
+        if (!published || registered.get() == null) {
+            owner.revoke();
+            socket.close();
+            throw new IllegalStateException("Path changed before Lease publication");
+        }
+        LanChatListenerRuntime.Lease lease = registered.get();
         LanChatDispatchContext context = LanChatDispatchContext.capture(
                 runtime, socket, path.snapshotFingerprint(), lease.generation);
         assertNotNull("new Snapshot must produce a capturable Lease", context);
@@ -89,7 +99,7 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
         LanPathVersion version = initial.versionFor(first.identity());
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         LanDispatchGate gate = new LanDispatchGate("primary-handoff-epoch");
-        Installed old = install(lifecycle, runtime, first, version);
+        Installed old = install(lifecycle, runtime, gate, first, version);
         assertTrue(dispatch(old.context, gate, lifecycle));
 
         LanNetworkPath changed = path("ap0", "192.168.45.2", "192.168.45.255");
@@ -121,7 +131,7 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
                 .current.versionFor(path.identity());
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         LanDispatchGate gate = new LanDispatchGate("stable-primary-epoch");
-        Installed active = install(lifecycle, runtime, path, version);
+        Installed active = install(lifecycle, runtime, gate, path, version);
         try {
             long leaseId = active.lease.resourceLeaseId;
             for (int i = 0; i < 100; i++) {
@@ -150,8 +160,8 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
         LanPathVersion secondaryVersion = initial.versionFor(secondary.identity());
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         LanDispatchGate gate = new LanDispatchGate("primary-secondary-epoch");
-        Installed activePrimary = install(lifecycle, runtime, primary, primaryVersion);
-        Installed activeSecondary = install(lifecycle, runtime, secondary, secondaryVersion);
+        Installed activePrimary = install(lifecycle, runtime, gate, primary, primaryVersion);
+        Installed activeSecondary = install(lifecycle, runtime, gate, secondary, secondaryVersion);
         try {
             LanNetworkPath changedPrimary = path("wlan0", "192.168.61.2", "192.168.61.255");
             assertTrue(gate.withPathWrites(Arrays.asList(primary.identity(), secondary.identity()),
@@ -180,7 +190,7 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
         assertTrue(gate.withPathWrites(Collections.singletonList(first.identity()),
                 () -> lifecycle.reconcileCompletePlan(Collections.singletonList(latest))));
         old.owner.revoke();
-        Installed replacement = install(lifecycle, runtime, latest, version);
+        Installed replacement = install(lifecycle, runtime, gate, latest, version);
         try {
             assertFalse("compare-and-remove must not remove a newer Lease",
                     runtime.remove(old.lease));
