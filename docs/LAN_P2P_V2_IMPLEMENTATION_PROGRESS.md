@@ -2502,3 +2502,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 重新检查既有 `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`，确认它已经用 CountDownLatch 阻塞真实生产 IO 任务，在 Service Destroy 后断言 Store 仍可用且 IO Executor 未终止；释放任务后再验证持久化成功、Executor 终止、Store 引用清空及迟到 ACK 被抑制。
 - R-01 当前定义的阻塞任务关闭顺序已有覆盖，Run #3000 的 Android 单测通过；不再重复添加同义测试。
 - 永久阻塞任务导致 teardown 无总超时的问题仍是单独的风险候选，不能由该测试关闭。
+
+
+## 2026-12-10：D-01 两项 Characterization 测试及 CI 结果
+
+- 新增 discovery cooldown 与 challenge timeout 的策略层关系测试，确认 1,500ms cooldown 可在 2,500ms nonce timeout 之前到期；明确这是策略边界测试，不替代 Service 级 scheduler 测试。
+- 新增真实 TrackingService/Robolectric 旧 nonce 清理测试，验证 `clearPendingPeerChallenge(oldNonce)` 不会移除较新 nonce 的 latch 或 Peer expectation。
+- Run #3003（ID `48484570589`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 全部通过。Artifact ID `16372905353`（830,723 bytes），SHA-256 `f339275baeac1f83b463e072d61db67f8dd39d7d01baa55827f54366a23e6273`。
+- D-01 仍需 Service 级可控时钟、timeout scheduler 和 UDP observer，覆盖完整 0/1499/1500/2500ms nonce 生命周期；生产分支未改运行时代码。
