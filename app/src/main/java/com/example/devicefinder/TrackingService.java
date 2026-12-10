@@ -3079,12 +3079,9 @@ public class TrackingService extends Service implements LocationListener {
                     && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
             // Path Generation survives Snapshot-only changes; the concrete primary
             // Listener Lease/Owner does not. Replace only this resource incarnation.
-            boolean activePrimarySnapshotStale = activePrimary != null
-                    && activePrimary.pathVersion != null
-                    && !activePrimaryPathMissing
-                    && !activePrimary.pathFingerprint.equals(
-                            update[0].current.pathSnapshotFingerprint(
-                                    activePrimary.pathVersion.pathIdentity));
+            boolean activePrimarySnapshotStale = !activePrimaryPathMissing
+                    && LanChatListenerPathPlan.primaryListenerSnapshotIsStale(
+                            activePrimary, update[0].current);
 
             if (paths.size() == 0) {
                 if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(null)) {
@@ -10036,12 +10033,9 @@ public class TrackingService extends Service implements LocationListener {
                 ? null : listenerPlanSnapshot.primary();
         final boolean primaryIsLocalCandidate = plannedPrimaryPath != null
                 && plannedPrimaryPath.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE;
-        // Lease/Dispatch authorization must use the exact fingerprint stored by
-        // LanPathLifecycle. wifiLanFingerprint is a separate transport-change detector
-        // and is never a Path Snapshot credential.
-        final String listenerPathFingerprint = plannedPrimaryPath != null
-                ? plannedPrimaryPath.snapshotFingerprint()
-                : wifiLanFingerprint;
+        // wifiLanFingerprint is a transport-change detector, not a Path Snapshot credential.
+        final String listenerPathFingerprint = LanChatListenerPathPlan.primaryListenerFingerprint(
+                plannedPrimaryPath, wifiLanFingerprint);
         if (listenerPathFingerprint == null || listenerPathFingerprint.trim().isEmpty()) {
             FileLogger.log(this, "UDP", "⏸ Listener start deferred: LAN Path Fingerprint is not ready");
             return;
