@@ -1569,4 +1569,173 @@ public class TrackingServiceLifecycleTest {
     }
 
 
+
+    private static void startLoopbackSecondaryListener(TrackingService service, String iface)
+            throws Exception {
+        LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+        LanChatListenerRuntime runtime =
+                (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(iface,
+                (Inet4Address) InetAddress.getByName("127.0.0.1"), 8, null);
+        List<LanNetworkPath> completePlan = new ArrayList<>();
+        LanPathLifecycle.Snapshot current = lifecycle.currentSnapshot();
+        if (current != null) completePlan.addAll(current.paths());
+        completePlan.add(path);
+        lifecycle.reconcileCompletePlan(completePlan);
+        LanPathVersion version = lifecycle.versionFor(path.identity());
+        assertNotNull("loopback test path must have a current generation", version);
+        Constructor<LanChatListenerPathPlan> planConstructor =
+                LanChatListenerPathPlan.class.getDeclaredConstructor(LanNetworkPath.class, List.class);
+        planConstructor.setAccessible(true);
+        setField(service, "lanChatListenerPathPlan",
+                planConstructor.newInstance(path, Collections.singletonList(path)));
+        Method startListener = TrackingService.class.getDeclaredMethod(
+                "startSecondaryLanChatListener", LanNetworkPath.class, LanPathVersion.class);
+        startListener.setAccessible(true);
+        startListener.invoke(service, path, version);
+        String fingerprint = path.diagnosticFingerprint();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+        while (System.nanoTime() < deadline) {
+            LanChatListenerInstance instance = runtime.getInstance(fingerprint);
+            if (instance != null && instance.socket() != null && runtime.get(fingerprint) != null) {
+                assertEquals("test must have exactly one unicast ingress path",
+                        1, ((LanChatPathRegistry) field(service, "lanChatPathRegistry"))
+                                .unicastListenerCount());
+                return;
+            }
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("loopback production listener did not become ready");
+    }
+
+    @Test
+    public void chatMessageLostAckSurvivesServiceRestartAndRemainsIdempotent() throws Exception {
+        final String senderId = "chat-e2e-restart-peer";
+        final String messageId = "chat-e2e-lost-ack-" + System.nanoTime();
+        final String body = "durable message survives receiver restart";
+        DatagramSocket sender = new DatagramSocket(8887, InetAddress.getByName("127.0.0.1"));
+        sender.setSoTimeout(3500);
+        ServiceController<TrackingService> firstController =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> secondController = null;
+        try {
+            TrackingService first = firstController.get();
+            Thread startup = (Thread) field(first, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+            startLoopbackSecondaryListener(first, "test-chat-e2e-first");
+            String localPeerId = (String) TrackingService.class
+                    .getDeclaredMethod("getUniqueDeviceId").invoke(first);
+            // The first durable delivery succeeds, but the test deliberately discards its ACK.
+            JSONObject message = LanP2pProtocol.create(
+                    "chat.message", senderId, "android", "android-main");
+            message.put("target_peer_id", localPeerId);
+            message.put("message_id", messageId);
+            message.put("body", body);
+            message.put("display_name", "E2E Peer");
+            message.put("created_at_ms", System.currentTimeMillis());
+            byte[] messageBytes = LanP2pProtocol.encode(message, "your_private_secret_key");
+            sender.send(new DatagramPacket(messageBytes, messageBytes.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            DatagramPacket lostAck = new DatagramPacket(new byte[LanP2pProtocol.MAX_DATAGRAM_BYTES],
+                    LanP2pProtocol.MAX_DATAGRAM_BYTES);
+            sender.receive(lostAck);
+            JSONObject firstAck = LanP2pProtocol.decode(
+                    lostAck.getData(), lostAck.getOffset(), lostAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("first attempt must produce a stored ACK", "chat.ack",
+                    firstAck.optString("type"));
+
+            LanChatStore firstStore = (LanChatStore) field(first, "lanChatStore");
+            android.database.Cursor firstCount = firstStore.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + localPeerId, senderId, messageId});
+            try {
+                assertTrue(firstCount.moveToFirst());
+                assertEquals("first receive must commit one durable Inbox row", 1, firstCount.getInt(0));
+            } finally {
+                firstCount.close();
+            }
+
+            // Simulate process/service loss after Inbox commit but before the sender records ACK.
+            firstController.destroy();
+            firstController = null;
+            secondController = Robolectric.buildService(TrackingService.class).create();
+            TrackingService second = secondController.get();
+            Thread secondStartup = (Thread) field(second, "startupThread");
+            if (secondStartup != null) {
+                secondStartup.interrupt();
+                secondStartup.join(1000L);
+            }
+            startLoopbackSecondaryListener(second, "test-chat-e2e-second");
+
+            // Same message_id is retransmitted after restart. SQLite, not the in-memory
+            // pending-receive map, must provide idempotency and allow the ACK to be repeated.
+            sender.send(new DatagramPacket(messageBytes, messageBytes.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            DatagramPacket recoveredAck = new DatagramPacket(
+                    new byte[LanP2pProtocol.MAX_DATAGRAM_BYTES],
+                    LanP2pProtocol.MAX_DATAGRAM_BYTES);
+            sender.receive(recoveredAck);
+            JSONObject secondAck = LanP2pProtocol.decode(
+                    recoveredAck.getData(), recoveredAck.getOffset(), recoveredAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("retransmission after restart must receive another stored ACK",
+                    "chat.ack", secondAck.optString("type"));
+            assertEquals(messageId, secondAck.optString("message_id"));
+            assertEquals(senderId, secondAck.optString("target_peer_id"));
+
+            LanChatStore store = (LanChatStore) field(second, "lanChatStore");
+            android.database.Cursor count = store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + localPeerId, senderId, messageId});
+            try {
+                assertTrue(count.moveToFirst());
+                assertEquals("duplicate delivery after service restart must not insert a second row",
+                        1, count.getInt(0));
+            } finally {
+                count.close();
+            }
+
+            // Exercise the production ACK ingress handler against a fixed recipient row.
+            // The endpoint is recorded as successfully sent evidence; an unrelated peer
+            // cannot be added because the recipient snapshot is already frozen.
+            String outgoingId = "chat-e2e-outgoing-" + System.nanoTime();
+            java.util.Map<String, java.net.InetSocketAddress> fixedRecipients =
+                    Collections.singletonMap(senderId,
+                            new java.net.InetSocketAddress("127.0.0.1", 8887));
+            assertTrue(store.enqueueWithRecipientSnapshot(outgoingId, localPeerId,
+                    "outgoing fixed-recipient message", System.currentTimeMillis(), fixedRecipients));
+            assertTrue(store.markAttempt(outgoingId, senderId, "127.0.0.1:8887", ""));
+            assertTrue(store.recordSuccessfulSendEndpoint(
+                    outgoingId, senderId, "127.0.0.1:8887"));
+            JSONObject ack = LanP2pProtocol.create(
+                    "chat.ack", senderId, "android", "android-main");
+            ack.put("target_peer_id", localPeerId);
+            ack.put("message_id", outgoingId);
+            ack.put("status", "stored");
+            byte[] ackBytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
+            sender.send(new DatagramPacket(ackBytes, ackBytes.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+
+            long ackDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            List<LanChatStore.Target> targets = Collections.emptyList();
+            while (System.nanoTime() < ackDeadline) {
+                targets = store.loadTargets(outgoingId);
+                if (!targets.isEmpty() && "acked".equals(targets.get(0).status)) break;
+                Thread.sleep(10L);
+            }
+            assertEquals("ACK must update the existing fixed target, not create another Peer",
+                    1, targets.size());
+            assertEquals(senderId, targets.get(0).peerId);
+            assertEquals("acked", targets.get(0).status);
+        } finally {
+            sender.close();
+            if (secondController != null) secondController.destroy();
+            if (firstController != null) firstController.destroy();
+        }
+    }
+
 }
