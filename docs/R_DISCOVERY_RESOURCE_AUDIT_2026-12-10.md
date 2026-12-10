@@ -710,3 +710,28 @@ CI 迭代：
 - 临时 workflow filter 已恢复，复核与生产分支完全一致。生产分支未修改。
 
 **验证边界：** 这是源码调用次数和自动化测试的结构性优化；尚未在 ZTE/Note8/4X 上用同一场景重新采集 before/after 日志。下一步应在真实设备对重复 capabilities callback 做语义过滤，再比较 Path Set 构建数、Listener churn 和恢复延迟，不能把结构性 80% 估算写成现场实测结果。
+
+
+### 20.13 Wi-Fi Network 语义事件过滤与 Default Network 环境补充（2026-12-10）
+
+新增 `LanNetworkEventFilter` 并接入 `WifiLanNetworkCallback`：
+- `onAvailable/onLost` 仍触发刷新，并同步建立/清除 Network 状态；
+- `onCapabilitiesChanged` 仅当 Wi-Fi LAN 成员资格改变时触发 Path Set refresh。成员资格定义复用 `LanNetworkPath.isWifiLanNetwork()`，VPN transport 不会被误认成 Wi-Fi LAN；
+- `onLinkPropertiesChanged` 只比较当前 Path Set 实际消费的字段：interfaceName、可用 IPv4 地址和 prefix。DNS、与路径无关的能力变化不再触发完整接口枚举；
+- 过滤器按 Network 缓存，最大 32 项；只用同步内存 Map，不创建线程、定时器或轮询；
+- AP/Tether 事件不经过该过滤器，仍由独立 receiver/coalescing 处理。
+
+进一步补齐 VPN/Cellular 接口排除的环境刷新入口：当 Default Network 的 `network_generation` 确认变化（API 23+）时，`refreshPeerRoutesForNetworkChange()` 将一次 `wifi-lan-refresh` 投递到同一个 coalesced maintenance key。这样 VPN/Cellular 默认网络切换后，完整 `LanTransferPathSet` 会重新读取所有 Network 的 transport/interface exclusions；若真实 Wi-Fi LAN fingerprint 未变化，现有已认证 Peer routes 和 UDP listener 保留，不会因单纯 Internet default route 变化被撤销。该事件与 Wi-Fi callback 同时到达时会合并成同一次刷新。
+
+新增测试：
+- `LanNetworkEventFilterTest` 覆盖 Wi-Fi/VPN 成员资格切换、相同能力事件过滤、LinkProperties 地址/前缀/接口变化、Network lost 清理和 32 项缓存上限；
+- `test_lan_network_event_filter_contract.py` 覆盖回调接线、只比较路径相关字段、不使用轮询/线程；
+- 默认网络 generation 变化触发完整环境刷新，但现代 API 分支不直接清除 Wi-Fi Peer 的静态契约。
+
+CI Run #3023 / ID `48512097339`：8/8 Jobs success，619 Python tests、Android Debug Unit Tests/APKs、Linux/Windows simulator、Rescue2 model、Windows socket binding 全部通过。Artifact `16386358657`，835,681 bytes，SHA-256 `b327fbd86364b2cba94ead83ff9d2cbf5ef066e8f4a84932d42acf3f17711edd`。
+
+CI Run #3024 / ID `48512686061`：8/8 Jobs success，620 Python tests、Android Debug Unit Tests/APKs、Linux/Windows simulator、Rescue2 model、Windows socket binding 全部通过。Artifact `16387097349`，835,790 bytes，SHA-256 `30b74ad70d497c10214b583ba920ae129991d2f114ac38df4bde15c63e314b30`。
+
+临时 workflow filter 已恢复并复核与生产分支一致。以上全部仅在隔离分支，生产分支未修改。
+
+**验证边界：** 事件过滤规则通过自动化测试，但真实 OEM 是否重复发送相同 capabilities/link-properties 事件，以及过滤后 ZTE/Note8/4X 的 Path Set 构建次数下降比例，仍需新 APK 真机日志验证。非默认 VPN Network 的生命周期也仍需 N-05 真机矩阵覆盖。
