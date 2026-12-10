@@ -1003,3 +1003,11 @@
 - [ ] 确定默认窗口时长；候选 2/5/10 秒尚未定稿，禁止将当前代码 10 秒写成最终默认值。
 - [ ] 窗口到期只禁止新增 Peer；已准入目标的 ACK、重试和恢复必须继续，补齐跨端正反向测试。
 - [ ] 在后续获准实施批次验证 Android 与 Python 三服务的创建时 deadline、配置变更隔离、迟到 Peer 拒绝和已准入目标续投；真实设备验收另行记录。
+
+
+### 2026-12-10 当前生产源码校正：Outbox route-refresh 空转旧嫌疑路径
+
+- 本节覆盖上方 2026-11-28 历史记录中“ACK grace 结束后立即调用 retryPendingLanChatMessages(false)”的旧代码嫌疑描述。当前生产基线 `8cfccd7c8afe91426888f027b60c6727ca1fe6c9` 的 `completeLanChatAckWindow()` 已改为设置 `lanChatRouteRefreshPending` 并调用合并的 `requestLanChatRetryPlan()`；Outbox 批次收尾对纯 route-refresh 使用持久化 Outbox cadence，不再把 ACK timeout 当作即时全局恢复事件。
+- 当前源码还通过 `lanChatRetryPlanPending` 合并 planner admission、`lanChatRetryWakeScheduled` 合并 Outbox timer，并通过 `LanChatRetryPolicy.shouldImmediatelyRetryForRecovery()` 区分真实网络/Listener/Peer 恢复事件与 ACK-timeout route refresh。
+- 因此 2026-11-28 的“ACK grace 直接触发立即全表补发”只能保留为历史问题描述，不能继续当作当前源码结论。现有纯策略测试覆盖 recovery bypass 与 route-refresh 不 bypass；但本轮只读检查尚未发现完整 TrackingService 调度交错的动态测试。该历史 TODO 暂不标记为全部关闭，待 Service 级 characterization 验证并复核日志后再决定。
+- 接续 R-DISCOVERY：重点核验多消息触发时发现广播是否仍按 1.5 秒冷却重复执行、挑战 nonce 尚未结束时是否可能再次广播、不同 Listener Path 是否被错误共用同一发现状态；不改变既有重试常量和 WINDOW 规则。
