@@ -543,10 +543,17 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 - 临时 workflow branch filter 已恢复为生产分支当时的原始内容，Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`；恢复提交 `3149abf1999f55c5f5065d2076d73d7354d47267`。恢复提交发生在 Run #3008 完成之后，因此该 Run 验证的是候选代码及临时触发配置，不是恢复提交后的最终 HEAD。
 - 生产分支未修改；候选未合并、未获生产同步授权。
 
-### 20.5 尚未关闭的关键边界
+### 20.5 已确认的异步 Snapshot 竞态窗口（待动态 Characterization）
 
-Probe Executor 内目前再次检查 Service 是否销毁、Primary Socket/Generation 是否仍当前、Peer 是否已有 fresh Registry route，并通过 Peer 级 Dispatcher 重读 durable ACK；但异步任务没有再次调用 `hasFreshVerifiedPeerRoute()`。因此仍需确认：从准入到 Probe 实际发送期间，如果 Path Snapshot 更新但 Listener Socket/Generation 未同步替换，旧 Endpoint 是否仍可能通过旧 Context 发出挑战。
+进一步复核 `LanChatDispatchContext.isCurrent()`、`refreshLanChatListenerPathPlan()`、`refreshWifiLanTransport()` 与 Probe Executor 后，风险可以具体化：
 
-这不是已证实的现场故障，也不能仅凭 PathVersion 仍有效就推断安全。下一步应沿 Snapshot-only update 的 Primary/Secondary Listener reconcile 路径做代码级确认，并用可控队列屏障测试“准入后、发送前 Snapshot 变化”的竞态；必要时在异步发送边界增加轻量、无扫描的 provenance 复核。不得以高频扫描或缩短重试间隔代替。
+- `LanChatDispatchContext.isCurrent()` 验证捕获的 Listener Lease、Socket、PathVersion、ResourceOwner、Listener Generation 和 Service Epoch；它不会直接比较当前 `LanNetworkPath.snapshotFingerprint()`。
+- `LanPathVersion` 由逻辑 `LanPathIdentity` 管理。Snapshot-only 地址/Prefix/Broadcast 更新不会仅因 Snapshot 改变而必然产生新的 Path Generation。
+- Wi-Fi Network callback 进入 coalesced `refreshWifiLanTransport()`。该流程先发布新的 Chat Path Plan，再计算 `buildWifiLanFingerprint()`；若选中 Wi-Fi Network、interface、LinkAddress 或 Route 变化，则随后调用 `retireActivePrimaryListenerForRestart()`，递增 Socket Generation 并撤销旧 Primary Listener。正常后续 Probe 会因 Socket/Generation 变化而退出。
+- Secondary Listener 以动态 Snapshot Fingerprint 为 key；Path Plan 发布后，`reconcileLanChatSecondaryListeners()` 会把旧 fingerprint 不在 desired 集合的 Listener 撤销并关闭。
+- 但 Path Plan 发布与 Primary Generation 递增/Secondary Lease 撤销之间不是同一个不可分割的原子动作。Probe Executor 可与维护线程并发。其队列任务只复核 Service destroyed、Primary Socket/Generation、fresh Registry route 和 durable ACK；随后 `sendDirectedPeerChallenge()` 复核旧 DispatchContext 的 `isCurrent()`。因此在“新 Snapshot 已发布、旧 Socket/Lease 尚未撤销”的窄窗口内，旧 Context 仍可能被视为 current。当前没有证据证明该窗口已在设备上造成错误 UDP 发包，但静态调用链不能排除它。
+- `hasUsableWifiLanPath()` 对 Primary 会比较当前 Plan Snapshot 与已绑定 Socket Snapshot，常规新发送会 fail closed；这并不能自动取消已经排入 Probe Executor 的旧任务。
 
-本批只关闭“Outbox 历史 Endpoint 未绑定认证 Path/Listener/Service provenance 即可进入 Directed Challenge 准入”这一入口缺口；不代表 N-07 全部动态场景、全设备网络快速适应、事件 coalescing、N-01～N-10、真机恢复时延或近零资源验收完成。
+因此下一步不再停留于泛化的“是否需要二次 DB 查询”，而是增加可控队列屏障 Characterization：先准入一个有效 saved-target probe 并暂停 Probe Executor；发布同一逻辑 Path 的新 Snapshot；在 Listener revoke/rebind 完成前后分别释放任务，记录是否调用 UDP sender。测试应覆盖 Primary Wi-Fi 与 Secondary/AP 两种路径，并断言 Path B 不受 Path A 更新影响。若复现窗口，优先让 Snapshot 发布与旧 Lease 的 dispatch authority 原子失效，或在真正发送边界校验 Context 对应的当前 Snapshot；不能仅重复查询旧 Lease 数据库行，因为那仍可能与旧 Context 一致。
+
+本批只关闭“Outbox 历史 Endpoint 未绑定认证 Path/Listener/Service provenance 即可进入 Directed Challenge 准入”这一入口缺口；上述 Snapshot 更新与异步发送竞态仍 OPEN。不代表 N-07 全部动态场景、全设备网络快速适应、事件 coalescing、N-01～N-10、真机恢复时延或近零资源验收完成。
