@@ -76,9 +76,9 @@ public class LanChatTargetDatagramDispatcherTest {
         LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         LanChatListenerRuntime.Lease lease = runtime.register(
-                "udp-loopback-path", senderSocket, version, owner);
+                path.snapshotFingerprint(), senderSocket, version, owner);
         LanChatDispatchContext dispatchContext = LanChatDispatchContext.capture(
-                runtime, senderSocket, "udp-loopback-path", lease.generation);
+                runtime, senderSocket, path.snapshotFingerprint(), lease.generation);
         assertTrue(dispatchContext != null && dispatchContext.isCurrent());
         LanDispatchGate pathGate = new LanDispatchGate("udp-dispatch-epoch");
         LanChatPathDatagramSender pathSender = new LanChatPathDatagramSender(pathGate, lifecycle);
@@ -215,9 +215,9 @@ public class LanChatTargetDatagramDispatcherTest {
         LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         LanChatListenerRuntime.Lease lease = runtime.register(
-                "udp-socket-close-path", senderSocket, version, owner);
+                path.snapshotFingerprint(), senderSocket, version, owner);
         LanChatDispatchContext dispatchContext = LanChatDispatchContext.capture(
-                runtime, senderSocket, "udp-socket-close-path", lease.generation);
+                runtime, senderSocket, path.snapshotFingerprint(), lease.generation);
         LanDispatchGate pathGate = new LanDispatchGate("udp-socket-close-epoch");
         LanChatPathDatagramSender pathSender = new LanChatPathDatagramSender(pathGate, lifecycle);
         receiver.setSoTimeout(500);
@@ -289,9 +289,9 @@ public class LanChatTargetDatagramDispatcherTest {
         LanPathResourceOwner oldOwner = new LanPathResourceOwner(oldVersion, lifecycle);
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         LanChatListenerRuntime.Lease oldLease = runtime.register(
-                "udp-generation-path", oldSocket, oldVersion, oldOwner);
+                path.snapshotFingerprint(), oldSocket, oldVersion, oldOwner);
         LanChatDispatchContext oldContext = LanChatDispatchContext.capture(
-                runtime, oldSocket, "udp-generation-path", oldLease.generation);
+                runtime, oldSocket, path.snapshotFingerprint(), oldLease.generation);
         LanDispatchGate pathGate = new LanDispatchGate("udp-generation-replacement-epoch");
         LanChatPathDatagramSender pathSender = new LanChatPathDatagramSender(pathGate, lifecycle);
         receiver.setSoTimeout(500);
@@ -310,9 +310,9 @@ public class LanChatTargetDatagramDispatcherTest {
                 LanPathResourceOwner replacementOwner =
                         new LanPathResourceOwner(replacementVersion[0], lifecycle);
                 LanChatListenerRuntime.Lease replacementLease = runtime.register(
-                        "udp-generation-path", replacementSocket, replacementVersion[0], replacementOwner);
+                        path.snapshotFingerprint(), replacementSocket, replacementVersion[0], replacementOwner);
                 replacementContext[0] = LanChatDispatchContext.capture(runtime, replacementSocket,
-                        "udp-generation-path", replacementLease.generation);
+                        path.snapshotFingerprint(), replacementLease.generation);
             });
             assertTrue("recreated identity must advance Path Generation",
                     replacementVersion[0].pathGeneration > oldVersion.pathGeneration);
