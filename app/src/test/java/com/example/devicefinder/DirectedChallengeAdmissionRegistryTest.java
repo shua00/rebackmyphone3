@@ -9,6 +9,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 
+// Isolated candidate: atomic nonce admission regression coverage.
 public class DirectedChallengeAdmissionRegistryTest {
     private final List<DatagramSocket> sockets = new ArrayList<>();
 
