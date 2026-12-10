@@ -1,0 +1,97 @@
+package com.example.devicefinder;
+
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+
+import java.net.Inet4Address;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Suppresses NetworkCallback notifications that cannot change the current LAN Path Set.
+ *
+ * This is a semantic event filter, not a timer or polling mechanism. It only compares the
+ * fields consumed by LanNetworkPath: Wi-Fi-vs-VPN membership, interface name, IPv4 address
+ * and prefix. DNS, validation, signal-strength and unrelated capabilities do not cause a
+ * local-interface enumeration. onAvailable/onLost remain authoritative refresh events.
+ */
+public final class LanNetworkEventFilter {
+    private static final int MAX_TRACKED_NETWORKS = 32;
+
+    private final Map<Network, Boolean> wifiLanMembership = new LinkedHashMap<>();
+    private final Map<Network, String> linkSnapshots = new LinkedHashMap<>();
+
+    public synchronized void onAvailable(Network network) {
+        if (network == null) return;
+        // The callback is registered for Wi-Fi transport. A later capabilities event can
+        // correct this to false if the Network is actually a VPN overlay.
+        wifiLanMembership.put(network, Boolean.TRUE);
+        linkSnapshots.remove(network);
+        trim(wifiLanMembership, network);
+    }
+
+    public synchronized void onLost(Network network) {
+        if (network == null) return;
+        wifiLanMembership.remove(network);
+        linkSnapshots.remove(network);
+    }
+
+    /** True only when Wi-Fi LAN membership is new or changed. */
+    public synchronized boolean shouldRefreshForCapabilities(
+            Network network, NetworkCapabilities capabilities) {
+        if (network == null || capabilities == null) return true;
+        boolean current = LanNetworkPath.isWifiLanNetwork(capabilities);
+        Boolean previous = wifiLanMembership.put(network, current);
+        trim(wifiLanMembership, network);
+        return previous == null ? current : previous.booleanValue() != current;
+    }
+
+    /** True only when the path-relevant LinkProperties snapshot is new or changed. */
+    public synchronized boolean shouldRefreshForLinkProperties(
+            Network network, LinkProperties properties) {
+        if (network == null || properties == null) return true;
+        String current = linkSnapshot(properties);
+        String previous = linkSnapshots.put(network, current);
+        trim(linkSnapshots, network);
+        return previous == null || !previous.equals(current);
+    }
+
+    private static String linkSnapshot(LinkProperties properties) {
+        List<String> addresses = new ArrayList<>();
+        List<LinkAddress> linkAddresses = properties.getLinkAddresses();
+        if (linkAddresses != null) {
+            for (LinkAddress linkAddress : linkAddresses) {
+                if (linkAddress == null || !(linkAddress.getAddress() instanceof Inet4Address))
+                    continue;
+                Inet4Address address = (Inet4Address) linkAddress.getAddress();
+                if (!LanNetworkPath.isUsableLanIpv4(address)) continue;
+                addresses.add(address.getHostAddress() + "/" + linkAddress.getPrefixLength());
+            }
+        }
+        Collections.sort(addresses);
+        return String.valueOf(properties.getInterfaceName()) + "|" + String.join(",", addresses);
+    }
+
+    private static <T> void trim(Map<Network, T> values, Network keep) {
+        while (values.size() > MAX_TRACKED_NETWORKS) {
+            Network remove = null;
+            for (Network candidate : values.keySet()) {
+                if (!candidate.equals(keep)) {
+                    remove = candidate;
+                    break;
+                }
+            }
+            if (remove == null) return;
+            values.remove(remove);
+        }
+    }
+
+    synchronized int trackedNetworkCountForTest() {
+        return Math.max(wifiLanMembership.size(), linkSnapshots.size());
+    }
+}
