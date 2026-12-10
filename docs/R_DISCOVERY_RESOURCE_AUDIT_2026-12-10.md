@@ -757,3 +757,14 @@ CI Run #3025 / ID `48514803717` 已完成，8/8 Jobs success；Python 622 tests�
 CI Run #3026 / ID 48516989966，提交 0093d7f1801682a4716da93a5d9a10f728e5d0aa：8/8 Jobs success；Python 623 tests（skipped=1），Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型、Windows Socket Binding、Android Debug Unit Tests 与 APK 构建全部通过。Artifact 16389162579，835,821 bytes，SHA-256 ec517f429d3e94eb7066b84d5883537f045d4188e8c487a20934febead41fa3d。workflow 文件已恢复并复核与生产分支 Blob SHA 一致（d5f839ee7c92e52f444fde875a4c0f3e61a0bd63）；生产分支未修改。
 
 验证边界：该测试是确定性模型证据，不证明 Android 真实路径发现/撤销时延、并发回调竞态、底层 UDP 接口绑定或真机低功耗。不能据此认定完整多路径网络适应性已验收。
+
+
+### 20.16 发送端本地单 Path 撤销与幸存 Route（CI Run #3027 passed）
+
+新增三节点模拟器测试 `test_retiring_one_local_path_preserves_another_live_route`：sender 与 peer 各自同时持有两条不同广播域 LAN Path，并已建立两条独立 Route；撤销 sender 本地 `a-lan1` 后，要求对应 Route 被撤销、`a-lan2` 对应 Route 保留。随后原消息通过幸存 Route 完成发送、接收端持久化和发送端 ACK。测试同时约束广播探测数和候选路径枚举数不增加，`route_reuse_hits` 增加 1。
+
+CI Run #3027 / ID `48518370667`，测试 HEAD `34e0fa3bc960e9b70a866a2392393b7b8e4ac28c`：8/8 Jobs success。Python 624 tests（skipped=1）；Linux/Windows 三节点模拟器 61 tests 均通过，新增测试在普通运行和内存分析运行均通过；Linux/Windows Rescue2 模型、Windows Socket Binding、Android Debug Unit Tests、Debug APK 与 Slim Release APK 全部通过。Artifact `16391277621`，836,081 bytes，SHA-256 `ceb02cfe1e26300e16e5f04a0cd166731d757312663928f354be7d0b4073d6b2`。
+
+workflow 临时 branch filter 已恢复；候选分支当前 HEAD 为恢复提交 `8b8f34ba5f3952645f6b97d9d4c48da6f25dd333`，workflow Blob SHA 与生产配置一致（`d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`）。生产分支未修改。
+
+验证边界：这是确定性模型中的发送端本地 Path 撤销隔离，不证明 Android 实际 STA/AP 并存时的 Socket 路由、OEM 回调交错、真机恢复时延或 idle 资源。至此模型分别覆盖目标端单 Path 撤销和发送端本地单 Path 撤销；仍需真实双端路径迁移/撤销矩阵及设备观测，不能据此关闭 R-DISCOVERY / R-RESOURCE 或宣称全设备网络适应性验收完成。
