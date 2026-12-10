@@ -168,7 +168,7 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
                     currentPayload.length, InetAddress.getByName("127.0.0.1"), receiver.getLocalPort());
             sender.send(replacement.context, currentPacket);
 
-            DatagramPacket received = new DatagramPacket(new byte[128], 128);
+            java.net.DatagramPacket received = new java.net.DatagramPacket(new byte[128], 128);
             receiver.receive(received);
             assertEquals("current Snapshot datagram must reach the real UDP receiver",
                     new String(currentPayload, "UTF-8"),
