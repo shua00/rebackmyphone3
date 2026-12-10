@@ -487,3 +487,17 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 - Outbox 恢复循环对每个未 ACK Target，在当前没有 fresh route 时读取 target.endpointIp/endpointPort 并排入 Directed Challenge。异步执行前重新检查 socket、fresh route 和 durable ACK，并使用 LanChatTargetDatagramDispatcher 对 ACK/Challenge 做 Peer 级排序；但这不等于验证历史 endpoint 的 Path provenance。当前 Target 未携带 path fingerprint/listener epoch，故 ACK 门禁解决不了“地址已过期但 Peer 未 ACK”的问题。
 - 发送聊天正文的兼容 fallback 比 Directed Challenge 更严格：要求单 Listener、当前 Path/Generation、当前 service instance 的 durable route 和同子网约束；多 Listener 仍要求 Path-scoped RouteBinding。因此本轮根因候选准确限定为“旧 Outbox endpoint 可继续进入定向探测”，不能扩大成“旧地址可直接发送正文”。
 - 以上是 TrackingService.java 当前隔离分支静态调用链核对；未修改代码。优先测试 N-07：先创建 Outbox target endpoint，改变 Path Snapshot/Generation，保持目标 pending，执行延迟 Probe，断言旧地址没有任何 UDP challenge；随后在新路径认证同一 Peer，断言 Probe/Chat/ACK 恢复。
+
+
+## 19. 修正：网络恢复不能简单禁用历史 Endpoint 探测
+
+2026-12-10 的第一版止血候选曾尝试完全移除基于 Outbox `last_endpoint` 的 Directed Challenge。随后现有回归测试 `test_android_known_offline_targets_are_rechallenged_at_saved_endpoint` 明确失败：同一网络路径内，已知离线 Peer 仍需要定向唤醒/挑战能力。因此，“历史地址一律禁止探测”过于粗糙，会损害同路径离线恢复，已在隔离分支回退，不进入生产。
+
+正确修复方向不是简单删除 Endpoint，而是让 Endpoint 具备路径归属和有效性语义：
+- Endpoint 必须绑定产生它的 Path Identity/Fingerprint、Path Snapshot/Generation、Listener Generation/Instance、验证时间/租约与来源（认证发现、成功投递或旧数据）。
+- 同一路径、同一代际且租约有效时，允许按现有受控策略定向挑战离线 Peer。
+- 路径 Snapshot/Generation 变化、Listener 撤销、地址/子网变化或租约过期时，旧 Endpoint 立即降级为历史提示，不可直接用于当前 Path 的挑战或正文发送；必须先在当前路径重新发现/认证。
+- 多路径设备必须按 Path 分别保存与撤销 RouteBinding；Path A 失效不得清除或污染 Path B 的有效路由。
+- 不可把设备数（双机/三机）当成网络模型。测试模型应覆盖节点、接口、路径、拓扑、网络事件序列、地址变化、Listener/Lease 生命周期和 Outbox 状态；三节点只是其中一个场景。
+
+本次回退提交：`4a9260a`，恢复审计基线中同路径离线 Peer 的既有挑战逻辑。后续实施应先完成 Endpoint provenance 数据模型与迁移/兼容设计，再添加 N-07 负向/正向回归，避免再次用全局禁用行为破坏既有恢复能力。
