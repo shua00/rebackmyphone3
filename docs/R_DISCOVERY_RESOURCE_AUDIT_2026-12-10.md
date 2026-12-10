@@ -114,3 +114,46 @@
 - 任何修复必须证明：无伙伴静置不增加持续轮询；多消息发现合并；不同 Peer/Path 故障域隔离；ACK 已完成目标不再被探测；固定收件人集合不扩张。
 - 不改变 R-08 WINDOW 单策略、目标级重试常量、现有退避参数，除非另立决策并取得明确证据。
 - 本计划完成前不宣称 R-DISCOVERY / R-RESOURCE 已关闭，不把静态检查或 CI 单测升级为真实设备资源验收。
+
+
+## 6. 第二轮源码证据与 Characterization 细化（2026-12-10）
+
+本节基于隔离分支当前 TrackingService.java（Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03，11,429 行）逐段复核；仍然只记录行为，不修改运行时代码。
+
+### 6.1 发现门闩的真实作用域
+
+- peerDiscoveryInFlight 声明于 526–527 行；消息发现准入在 7617–7620 行先通过 1,500ms 冷却，再执行 compareAndSet(false, true)。
+- challenge nonce / latch 在 7634–7637 行创建，超时任务在 7642–7647 行注册，时长为 2,500ms。
+- 广播任务在 7654 行进入 Probe Executor；其 finally 在 7706–7709 行立即释放 peerDiscoveryInFlight，并不等待 nonce 完成或超时。
+- 因此门闩的准确语义是“限制同时进行的广播发送任务”，不是“限制同时存在的未完成 discovery challenge”。在上一轮 challenge 仍有效的 2.5 秒内，冷却窗口到期后，后续消息重试仍可能准入另一 nonce。**这是源码可证明的并发窗口，不等同于已证明实际广播风暴或用户可见故障。**
+- 具体触发链：7605–7613 行遍历未 ACK 固定目标；只要 route 不 fresh，或 attemptCount > 0，即设置 discoveryNeeded。故即使 route 当前 fresh，已有发送尝试的未 ACK 目标也会请求辅助发现；随后是否广播仍受 1,500ms 冷却与发送门闩控制。
+- 每个广播目标地址依次向 8888、8887、8889、8890 发包（7675–7688 行）。实际成本计数必须按 Path Generation、nonce、端口拆分。
+
+### 6.2 可以直接落地的确定性测试矩阵
+
+在不触碰生产常量的前提下，动态测试至少应分别记录以下时间点，而不能只断言 shouldRunPeerDiscovery：
+
+1. t=0：消息 A 准入，创建 nonce-A；广播发送任务完成，释放 in-flight。
+2. t=1,499ms：消息 B 请求发现，必须被冷却挡住。
+3. t=1,500ms：消息 B 再请求；若 A 尚未收到 ACK 且未到 2,500ms 超时，当前源码允许 B 创建 nonce-B。测试应记录 pending nonce 数是否达到 2。
+4. t=2,500ms：nonce-A 超时清理；验证不会清除 nonce-B。
+5. 同一时间多消息并发：记录 Probe Executor 实际广播任务数、每个 nonce 的 hello 数据报数、调度器队列长度和目标 ACK 状态。
+6. 已 ACK 目标：重新执行辅助发现准入前，确认遍历逻辑跳过该目标；同时保留一个 pending 目标，确保测试不会错误地把整条消息视为已完成。
+
+测试应使用可控时钟/调度器和可注入的 UDP 发送记录器。若现有测试结构无法注入这些依赖，不应为了测试而先重构整个 TrackingService；先寻找最小纯 Java seam，或将此项标为需 Robolectric/仪器测试验证。
+
+### 6.3 R-RESOURCE 生命周期的进一步核对
+
+- 所有专用 ThreadPoolExecutor 在字段初始化处采用 core=max、有限 LinkedBlockingQueue、AbortPolicy；未见 allowCoreThreadTimeOut(true)。这只说明线程一旦创建后不会因空闲超时自行回收，不代表它们在未使用前就全部启动。
+- lanChatScheduler 为单线程 ScheduledExecutorService（817–822 行）。scheduleLanChatTask 在 830–840 行调用 schedule，未保存 ScheduledFuture；正常到期后由任务自身检查并清理 nonce。当前路径没有通用的 taskName 替换/取消句柄。
+- Service teardown 在 11136–11147 行对普通通信池调用 shutdown、对 Scheduler 调用 shutdownNow；随后 closeLanChatStoreAfterExecutors 依次等待相关 Executor 终止，再于 11037–11045 行关闭 SQLite。
+- 等待逻辑在 11052–11062 行循环调用 5 秒 awaitTermination，直到 isTerminated；没有总超时。若某个已接收任务永久阻塞，关闭 SQLite 的 daemon closer 也会一直等待。**这是 teardown 的待验证边界，不是已确认发生的挂起。**
+- 后续资源测试必须把“队列排空”和“执行器终止”分别计时；同时注入一个可控阻塞任务验证关闭等待行为，不能仅凭 shutdown 被调用就判定资源已回收。
+
+### 6.4 本轮结论
+
+目前有两个值得优先 Characterize 的边界：
+- Discovery：广播发送门闩在发送结束即释放，短于 challenge 生命周期的冷却允许多个 nonce 生命周期重叠。
+- Teardown：SQLite closer 等待所有执行器无限期终止，单个阻塞任务可能延长存储关闭时间。
+
+尚未证明它们已导致生产故障；本轮不改动代码、冷却/超时常量、退避参数或 R-08 WINDOW。下一步先在隔离分支补充可控时钟/调度器测试 seam 的可行性审查，并对 teardown 等待逻辑设计不依赖真机的可控阻塞测试；设备静置 CPU、唤醒与 Socket 数仍须后续真机观测。
