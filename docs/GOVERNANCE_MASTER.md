@@ -709,3 +709,17 @@
 - Path Generation 独立性已有 `LanPathLifecycleTest` 覆盖；STA/AP 路由独立性已有 `LanChatPathRegistryTest` 覆盖，本轮不重复。
 - Run #3004（ID `48485080487`）8/8 Jobs success；Android 单测、Debug APK、Slim Release APK 与所有 Python/模拟器/Windows 校验通过。Artifact ID `16372901331`（830,504 bytes），SHA-256：`9d30c6bf6a63c7ef139bda5d286e1701417f31af4c759fa7c7f396b3617b5ccb`。
 - D-03 仍需真实双 Secondary Listener UDP 收包、nonce ingress context 与 route binding 的 Service 级组合验证；当前新增测试只关闭 Context/Lease 隔离这一层。workflow 临时 branch filter 已恢复，生产分支未改运行时代码。
+
+
+
+## 3.21 R-DISCOVERY N-07 Endpoint provenance 门禁与 CI（2026-12-10）
+
+- 隔离分支：`test/r-discovery-resource-characterization-20261210`；生产分支 `feature/lan-p2p-v2-only` 未修改。
+- 候选代码提交：`687507f3ee9e73e52bb57b4a765da8649faf2775`；配套 Store 测试：`f62a502bd0287280514cd0fe9e6058059af91236`；Python 源码契约测试：`35108464b2f9651bcc0cf5c4e0235e20217d0c77`。
+- 修复边界：Outbox saved endpoint 只有在 `lan_peers` 中同一 endpoint、Path Snapshot Fingerprint、Listener Generation、Service Instance、有效 Lease 和 Registry Admission 全部匹配时，才可进入 Directed Challenge 排队；同路径有效离线 Peer 挑战仍保留。未增加 Schema、未改变重试/退避或 R-08 WINDOW。
+- CI Run #3008 / ID `48502710320`，候选 HEAD `5ad06dd2f0e47e8634a051847447df915b5521a1`，8/8 Jobs success；APK Artifact ID `16381496438`，830,820 bytes，SHA-256 `5559287b4511d7da3c7864baea93c160bd693100f10961ef5d33b105b9e48021`。
+- 临时 workflow branch filter 已按生产分支原始内容恢复，恢复提交 `3149abf1999f55c5f5065d2076d73d7354d47267`，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。Run #3008 发生在恢复提交之前；恢复提交后的 HEAD/Actions 仍须单独核实。
+- Path Fingerprint 的实际语义已确认：Chat Listener 使用 `LanNetworkPath.diagnosticFingerprint()`，其为动态 `snapshotFingerprint()` 的兼容别名；`LanPathVersion` 另绑定稳定逻辑 `identity()`。不可把两者混写。
+- 残余风险：Probe Executor 内未再次调用 `hasFreshVerifiedPeerRoute()`。需确认 Snapshot-only 更新期间 Listener Socket/Generation 是否必然替换，并补充“排队后 Snapshot 变化、发送前”的运行时竞态测试。
+- 状态：`CI_PASSED / ISOLATED_CANDIDATE / REVIEW_PENDING / NOT_AUTHORIZED_FOR_PRODUCTION`。此批只修复一个 Directed Challenge 准入入口，不代表全设备网络快速适应、N-07 全矩阵、N-01～N-10、真机时延和 idle resource 验收完成。
+- 详见专题审计：[R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md](R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md) 第 20 节。
