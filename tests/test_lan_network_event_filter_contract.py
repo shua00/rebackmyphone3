@@ -33,6 +33,20 @@ class LanNetworkEventFilterContractTests(unittest.TestCase):
         self.assertIn('refreshWifiLanTransport("Wi-Fi available")', callbacks)
         self.assertIn('refreshWifiLanTransport("Wi-Fi lost")', callbacks)
 
+    def test_default_network_generation_change_refreshes_environment_snapshot_without_peer_reset(self):
+        service = self.read("TrackingService.java")
+        refresh = self.method(service, "private void refreshPeerRoutesForNetworkChange(String reason)")
+        changed = refresh.index("generation != previous")
+        environment_refresh = refresh.index('executeMaintenance("wifi-lan-refresh"')
+        self.assertLess(changed, environment_refresh)
+        self.assertIn('refreshWifiLanTransport("default network environment changed: " + reason)',
+                      refresh[environment_refresh:])
+        modern_path = refresh[environment_refresh:refresh.index(
+            'FileLogger.logD("CHAT", "默认网络路径变化但保留 LAN peer', environment_refresh
+        )]
+        self.assertNotIn("invalidateVerifiedChatPeers", modern_path)
+        self.assertIn("Build.VERSION.SDK_INT < Build.VERSION_CODES.M", refresh[:environment_refresh])
+
     def test_filter_compares_only_path_relevant_capabilities_and_link_properties(self):
         source = self.read("LanNetworkEventFilter.java")
         capabilities = self.method(
