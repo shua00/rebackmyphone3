@@ -14,7 +14,11 @@ import org.robolectric.annotation.Config;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -85,6 +89,28 @@ public class LanChatRetryProbeAdmissionTest {
             probeExecutor.shutdownNow();
             assertTrue(probeExecutor.awaitTermination(2, TimeUnit.SECONDS));
         }
+    }
+
+    @Test public void peerRecoveryOnlySelectsMessagesWithThatPeerStillUnacked() throws Exception {
+        String messageId = "peer-recovery-scope";
+        String notePeer = "android-note8";
+        String fourXPeer = "android-4x";
+        Map<String, InetSocketAddress> targets = new HashMap<>();
+        targets.put(notePeer, new InetSocketAddress(InetAddress.getByName("192.168.60.5"), 8888));
+        targets.put(fourXPeer, new InetSocketAddress(InetAddress.getByName("192.168.60.6"), 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(messageId, "sender-peer", "body",
+                1_000L, targets));
+        assertTrue(store.acknowledge(messageId, notePeer));
+
+        assertFalse("an ACKed peer must not wake this message", store.hasUnackedTargetForAnyPeer(
+                messageId, Collections.singleton(notePeer)));
+        assertTrue("the still-unacked peer remains a valid recovery trigger",
+                store.hasUnackedTargetForAnyPeer(messageId, Collections.singleton(fourXPeer)));
+        assertTrue("one of several recovered peers may still be a fixed pending target",
+                store.hasUnackedTargetForAnyPeer(messageId,
+                        new HashSet<>(Arrays.asList(notePeer, fourXPeer))));
+        assertFalse("an unrelated peer must not wake this message",
+                store.hasUnackedTargetForAnyPeer(messageId, Collections.singleton("unrelated-peer")));
     }
 
     @Test public void unackedTargetStillAllowsOneDirectedProbeAction() throws Exception {

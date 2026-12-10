@@ -4795,6 +4795,17 @@ class AndroidLanProbeIsolationTests(unittest.TestCase):
         self.assertIn("pendingPeerChallengeDispatches.clear()", source)
         self.assertIn("if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)) return;", internal)
 
+    def test_peer_recovery_batch_is_scoped_to_unacked_fixed_targets(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        service = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        retry = extract_java_method(service, "private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        self.assertIn("boolean peerScopedBatch = !recoveryEventCaptured && !peerRecoveryEventsCaptured.isEmpty()", retry)
+        self.assertIn("store.hasUnackedTargetForAnyPeer(", retry)
+        self.assertIn("routeRefreshCaptured) lanChatRouteRefreshPending.set(true)", retry)
+        self.assertIn("public boolean hasUnackedTargetForAnyPeer(", store)
+        self.assertIn("!isTargetAcked(messageId, peerId)", store)
+
     def test_queued_peer_challenge_rechecks_durable_ack_before_probe(self):
         repo_root = Path(__file__).resolve().parents[1]
         service = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
