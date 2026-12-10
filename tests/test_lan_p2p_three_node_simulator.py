@@ -1629,6 +1629,36 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
         sim.assert_invariants()
 
 
+    def test_retiring_one_local_path_preserves_another_live_route(self):
+        sim = ThreeNodeLanSimulator(lease_ms=30_000)
+        for peer, path_id, ip, subnet, domain in (
+                ("a", "a-lan1", "10.11.0.1", "10.11.0.0/24", "lan1"),
+                ("a", "a-lan2", "10.12.0.1", "10.12.0.0/24", "lan2"),
+                ("b", "b-lan1", "10.11.0.2", "10.11.0.0/24", "lan1"),
+                ("b", "b-lan2", "10.12.0.2", "10.12.0.0/24", "lan2")):
+            sim.attach_path(peer, Path(path_id, ip, subnet, domain))
+        for source_path, target_path in (
+                ("a-lan1", "b-lan1"), ("a-lan2", "b-lan2")):
+            sim.allow_unicast("a", source_path, "b", target_path)
+            sim.allow_unicast("b", target_path, "a", source_path)
+        sim._discover("a", "b", sim.nodes["b"].paths["b-lan1"])
+        sim._discover("a", "b", sim.nodes["b"].paths["b-lan2"])
+
+        before = sim.metrics_snapshot()
+        sim.detach_path("a", "a-lan1")
+        self.assertNotIn(("b", "a-lan1"), sim.nodes["a"].routes)
+        self.assertIn(("b", "a-lan2"), sim.nodes["a"].routes)
+        self.assertTrue(sim.send("a", "b", "local-path-retired")[0])
+        after = sim.metrics_snapshot()
+        self.assertEqual(after["broadcast_probes"], before["broadcast_probes"])
+        self.assertEqual(after["discovery_path_candidates_examined"],
+                         before["discovery_path_candidates_examined"])
+        self.assertEqual(after["route_reuse_hits"] - before["route_reuse_hits"], 1)
+        self.assertIn("local-path-retired", sim.nodes["b"].durable_messages)
+        self.assertIn(("b", "local-path-retired"), sim.nodes["a"].acked_targets)
+        sim.assert_invariants()
+
+
 
 if __name__ == "__main__":
     unittest.main()
