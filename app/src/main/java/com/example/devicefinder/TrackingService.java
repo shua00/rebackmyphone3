@@ -3493,8 +3493,15 @@ public class TrackingService extends Service implements LocationListener {
         if (serviceDestroyed || !LanTransferFeature.isEnabled(this)) return;
         synchronized (lanPathReconcileLock) {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            refreshLanChatListenerPathPlan(cm, "user requested device refresh");
-            refreshLanTransferTcpListener("user requested device refresh");
+            try {
+                LanTransferPathSet paths = currentLanTransferPathSet(cm);
+                refreshLanChatListenerPathPlan(cm, "user requested device refresh", paths);
+                refreshLanTransferTcpListener("user requested device refresh", cm, paths);
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "User refresh retained current resources: "
+                        + unavailable.getClass().getSimpleName());
+                return;
+            }
             for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.announceNow();
             sendBroadcast(new Intent("ACTION_LAN_TRANSFER_PEERS_UPDATED").setPackage(getPackageName()));
         }
@@ -4880,10 +4887,16 @@ public class TrackingService extends Service implements LocationListener {
                             getSystemService(Context.CONNECTIVITY_SERVICE);
                     if (cm != null) {
                         String reason = "hotspot/tethering event: " + action;
-                        refreshLanChatListenerPathPlan(cm, reason);
-                        // OEM hotspot interfaces may not surface as ConnectivityManager
-                        // Networks, so the broadcast must also reconcile transfer resources.
-                        refreshLanTransferTcpListener(reason);
+                        try {
+                            LanTransferPathSet paths = currentLanTransferPathSet(cm);
+                            refreshLanChatListenerPathPlan(cm, reason, paths);
+                            // OEM hotspot interfaces may not surface as ConnectivityManager
+                            // Networks, so the same complete snapshot reconciles Transfer too.
+                            refreshLanTransferTcpListener(reason, cm, paths);
+                        } catch (Exception unavailable) {
+                            FileLogger.logD("CHAT", "Hotspot refresh retained last complete Path Set: "
+                                    + unavailable.getClass().getSimpleName());
+                        }
                     }
                 });
             }
