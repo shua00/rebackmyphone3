@@ -3077,6 +3077,14 @@ public class TrackingService extends Service implements LocationListener {
             boolean activePrimaryPathMissing = activePrimary != null
                     && activePrimary.pathVersion != null
                     && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
+            // Path Generation survives Snapshot-only changes; the concrete primary
+            // Listener Lease/Owner does not. Replace only this resource incarnation.
+            boolean activePrimarySnapshotStale = activePrimary != null
+                    && activePrimary.pathVersion != null
+                    && !activePrimaryPathMissing
+                    && !activePrimary.pathFingerprint.equals(
+                            update[0].current.pathSnapshotFingerprint(
+                                    activePrimary.pathVersion.pathIdentity));
 
             if (paths.size() == 0) {
                 if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(null)) {
@@ -3092,13 +3100,15 @@ public class TrackingService extends Service implements LocationListener {
 
             boolean activePrimaryNeedsPathOwner = requiresPathOwnedPrimaryListenerRestart(
                     activePrimary, nextPlan != null);
-            if (activePrimaryPathMissing || activePrimaryNeedsPathOwner
-                    || needsLocalPrimaryListenerRebind(nextPlan)) {
+            if (activePrimaryPathMissing || activePrimarySnapshotStale
+                    || activePrimaryNeedsPathOwner || needsLocalPrimaryListenerRebind(nextPlan)) {
                 String restartReason = activePrimaryPathMissing
                         ? "primary-path-identity-retired: " + reason
-                        : activePrimaryNeedsPathOwner
-                            ? "primary-path-owner-upgrade: " + reason
-                            : "local-primary-path-change: " + reason;
+                        : activePrimarySnapshotStale
+                            ? "primary-path-snapshot-changed: " + reason
+                            : activePrimaryNeedsPathOwner
+                                ? "primary-path-owner-upgrade: " + reason
+                                : "local-primary-path-change: " + reason;
                 requestRescueListenerRestart(restartReason);
             }
             FileLogger.logD("CHAT", "LAN chat path plan refreshed reason=" + reason
@@ -10026,12 +10036,12 @@ public class TrackingService extends Service implements LocationListener {
                 ? null : listenerPlanSnapshot.primary();
         final boolean primaryIsLocalCandidate = plannedPrimaryPath != null
                 && plannedPrimaryPath.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE;
-        final String listenerPathFingerprint = primaryIsLocalCandidate
-                ? plannedPrimaryPath.diagnosticFingerprint()
-                : (wifiLanFingerprint == null || wifiLanFingerprint.isEmpty())
-                    ? (plannedPrimaryPath == null ? wifiLanFingerprint
-                            : plannedPrimaryPath.diagnosticFingerprint())
-                    : wifiLanFingerprint;
+        // Lease/Dispatch authorization must use the exact fingerprint stored by
+        // LanPathLifecycle. wifiLanFingerprint is a separate transport-change detector
+        // and is never a Path Snapshot credential.
+        final String listenerPathFingerprint = plannedPrimaryPath != null
+                ? plannedPrimaryPath.snapshotFingerprint()
+                : wifiLanFingerprint;
         if (listenerPathFingerprint == null || listenerPathFingerprint.trim().isEmpty()) {
             FileLogger.log(this, "UDP", "⏸ Listener start deferred: LAN Path Fingerprint is not ready");
             return;
