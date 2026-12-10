@@ -561,10 +561,13 @@ public class TrackingService extends Service implements LocationListener {
                     }
                     return;
                 }
-                // The default Internet route can switch between cellular and Wi-Fi while
-                // the underlying Wi-Fi LAN remains reachable. On API 23+, refreshWifiLanTransport
-                // compares the actual socket-bound Wi-Fi interface/address/routes and owns
-                // LAN route invalidation and socket rebind.
+                // The default Internet route can switch between cellular/VPN and Wi-Fi while
+                // the underlying Wi-Fi LAN remains reachable. Refresh the complete environment
+                // snapshot so cellular/VPN interface exclusions and AP candidates are current.
+                // refreshWifiLanTransport compares the actual Wi-Fi LAN fingerprint; an unchanged
+                // Wi-Fi path preserves authenticated Peer routes and the existing UDP listener.
+                executeMaintenance("wifi-lan-refresh",
+                        () -> refreshWifiLanTransport("default network environment changed: " + reason));
                 FileLogger.logD("CHAT", "默认网络路径变化但保留 LAN peer；等待 Wi-Fi LAN 指纹判断，generation="
                         + previous + "->" + generation + "，回调=" + reason);
             } else {
