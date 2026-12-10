@@ -73,6 +73,7 @@ public final class LanChatDispatchContext {
                 && pathFingerprint.equals(lease.pathFingerprint) && listenerGeneration == lease.generation
                 && (pathVersion == null ? serviceEpoch == null
                     : serviceEpoch != null && serviceEpoch.equals(pathVersion.serviceEpoch))
+                && (resourceOwner == null || resourceOwner.matchesCurrentSnapshot(pathFingerprint))
                 && runtime.isCurrent(lease);
     }
 
@@ -83,10 +84,10 @@ public final class LanChatDispatchContext {
         // through an explicitly authorized UNICAST RouteBinding/Lease on the same path.
         if (role != LanChatListenerKey.Role.UNICAST
                 || gate == null || lifecycle == null || action == null
-                || pathVersion == null || resourceOwner == null) return false;
+                || pathVersion == null || resourceOwner == null || !isCurrent()) return false;
         AtomicBoolean invoked = new AtomicBoolean(false);
         boolean authorized = gate.dispatch(pathVersion, resourceOwner, lifecycle, () -> {
-            if (!runtime.isCurrent(lease)) return;
+            if (!isCurrent()) return;
             action.dispatch(); invoked.set(true);
         });
         return authorized && invoked.get();
