@@ -549,6 +549,7 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 
 - `LanChatDispatchContext.isCurrent()` 验证捕获的 Listener Lease、Socket、PathVersion、ResourceOwner、Listener Generation 和 Service Epoch；它不会直接比较当前 `LanNetworkPath.snapshotFingerprint()`。
 - `LanPathVersion` 由逻辑 `LanPathIdentity` 管理。Snapshot-only 地址/Prefix/Broadcast 更新不会仅因 Snapshot 改变而必然产生新的 Path Generation。
+- 现有 `LanPathLifecycleTest.snapshotOnlyChangeKeepsPathGenerationAndAdvancesSnapshotRevision` 已明确断言：同一逻辑接口的地址/Broadcast 快照变化后，PathVersion 保持相同、Snapshot revision 增加；现有 `LanChatDispatchContextTest` 覆盖的是 Path Owner/Generation 撤销，不覆盖 Snapshot-only 更新后旧 Context 是否立即失效。
 - Wi-Fi Network callback 进入 coalesced `refreshWifiLanTransport()`。该流程先发布新的 Chat Path Plan，再计算 `buildWifiLanFingerprint()`；若选中 Wi-Fi Network、interface、LinkAddress 或 Route 变化，则随后调用 `retireActivePrimaryListenerForRestart()`，递增 Socket Generation 并撤销旧 Primary Listener。正常后续 Probe 会因 Socket/Generation 变化而退出。
 - Secondary Listener 以动态 Snapshot Fingerprint 为 key；Path Plan 发布后，`reconcileLanChatSecondaryListeners()` 会把旧 fingerprint 不在 desired 集合的 Listener 撤销并关闭。
 - 但 Path Plan 发布与 Primary Generation 递增/Secondary Lease 撤销之间不是同一个不可分割的原子动作。Probe Executor 可与维护线程并发。其队列任务只复核 Service destroyed、Primary Socket/Generation、fresh Registry route 和 durable ACK；随后 `sendDirectedPeerChallenge()` 复核旧 DispatchContext 的 `isCurrent()`。因此在“新 Snapshot 已发布、旧 Socket/Lease 尚未撤销”的窄窗口内，旧 Context 仍可能被视为 current。当前没有证据证明该窗口已在设备上造成错误 UDP 发包，但静态调用链不能排除它。
