@@ -3005,11 +3005,22 @@ public class TrackingService extends Service implements LocationListener {
      * Only explicit LOCAL_INTERFACE_CANDIDATE secondary paths may start a separate listener.
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
+        try {
+            refreshLanChatListenerPathPlan(cm, reason, currentLanTransferPathSet(cm));
+        } catch (Exception unavailable) {
+            if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+            FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
+                    + "plan and listeners reason=" + reason
+                    + " error=" + unavailable.getClass().getSimpleName());
+        }
+    }
+
+    private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,
+            LanTransferPathSet paths) {
         synchronized (lanPathReconcileLock) {
-            final LanTransferPathSet paths;
             final LanChatListenerPathPlan nextPlan;
             try {
-                paths = currentLanTransferPathSet(cm);
+                if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
                 Network preferredWifiNetwork = selectWifiLanNetwork(cm);
                 nextPlan = paths.size() == 0 ? null
                         : LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
@@ -3430,9 +3441,12 @@ public class TrackingService extends Service implements LocationListener {
         synchronized (lanPathReconcileLock) {
             try {
                 ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-                // Publish the shared path lifecycle before independent Transfer resources consume it.
-                refreshLanChatListenerPathPlan(cm, reason);
-                refreshLanTransferTcpListener(reason);
+                final LanTransferPathSet paths = currentLanTransferPathSet(cm);
+                // Publish one complete immutable Path Set to Chat and every Transfer resource.
+                // This prevents each subsystem from independently re-enumerating local interfaces
+                // for the same Network/AP event.
+                refreshLanChatListenerPathPlan(cm, reason, paths);
+                refreshLanTransferTcpListener(reason, cm, paths);
                 String current = buildWifiLanFingerprint(cm);
                 // A transient ConnectivityManager/API failure is not evidence that the LAN
                 // changed. Preserve the last known-good fingerprint and verified routes;
