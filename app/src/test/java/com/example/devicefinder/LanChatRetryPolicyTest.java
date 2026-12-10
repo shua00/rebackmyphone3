@@ -60,7 +60,7 @@ public class LanChatRetryPolicyTest {
     }
 
     @Test public void discoveryCooldownMayExpireBeforeChallengeNonceTimeout() {
-        // This is intentional policy behavior: a later discovery may start while an
+        // D-01 policy characterization: a later discovery may start while an
         // earlier broadcast nonce is still awaiting its bounded ACK timeout.
         assertEquals(1_500L, LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS);
         assertEquals(2_500L, LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS);
