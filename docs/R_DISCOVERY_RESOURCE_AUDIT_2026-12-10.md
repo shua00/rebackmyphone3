@@ -863,3 +863,20 @@ workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631f
 - 每次真机失败必须先转成最小可重放事件序列，再加入回归套件；仿真报告必须列出未模拟的 Android/OEM 行为与证据缺口。
 
 本节代码修复仅在隔离候选分支实施；生产分支保持不变。候选 CI 通过前不安排用户恢复真机测试。
+### 9.5 对现有三节点仿真器的源码实查结论
+
+已直接检查 lan_p2p_three_node_simulator.py（42,549 字符）与 tests/test_lan_p2p_three_node_simulator.py（87,878 字符）：
+
+- 现有模型的 Path 只有 identity、ip、subnet、broadcast_domain、broadcast_enabled、path_kind；没有独立 snapshot fingerprint、Path Generation 或 Service Epoch。
+- Node 保存 paths/routes/Outbox/ACK/fragment 状态；没有 Listener Instance、Socket、Runtime Lease、Resource Owner、Dispatch Context 或 Gate 授权状态。
+- detach_path() 直接删除路径并清理关联 Route；模型没有表达“同一 Path Identity 保留 Generation、Snapshot 改变但旧 Listener Owner 失效”的生产语义。
+- 现有测试主要证明网络可达性、消息持久化、固定收件人、分片 ACK、路径撤销和 Outbox 恢复；不能测试生产主 Listener 的授权指纹契约和资源重建协调。
+- 因此现有 62 项三节点模拟测试的通过，只能证明该 Python 网络/消息参考模型内部一致，不能证明 Android Path/Listener/Dispatch 生命周期正确。
+
+### 9.6 当前候选补丁的验证边界
+
+- 已在隔离补丁分支将主 Listener 指纹选择和 Snapshot-stale 判定提取为 LanChatListenerPathPlan 的生产辅助方法，TrackingService 实际调用这两个方法。
+- 新增测试覆盖：Android Network Path 使用 snapshotFingerprint 而不是 transport-change digest；错误 Lease 指纹被判 stale；正确指纹有效；同一 Generation 下 Primary Snapshot 变化会判 stale；仅 Secondary Snapshot 变化不会判 Primary stale。
+- 这些测试直接覆盖生产使用的辅助方法，但尚未真正启动主 UDP Listener 并验证 TrackingService 协调器完成旧 Socket/Lease 撤销、新 Socket/Lease 发布和 Outbox 恢复。该生产服务级闭环仍是下一道必需门禁，不能因辅助方法测试通过就宣称修复验收完成。
+- 当前 GitHub Actions workflow 的 push 分支白名单仅包含 main、master、feature/lan-p2p-v2-only 和既有 fix/p0-ts-net-01-no-wifi-lease-20261209；本次隔离补丁分支不在白名单。workflow_dispatch 已在 YAML 中定义，但当前连接没有触发 workflow_dispatch 的写入动作。因此 PR #9 当前没有 CI Run/Status；不得记为 CI 通过。
+- 真机测试继续暂停。下一步优先补 TrackingService 主 Listener 的 Robolectric 服务级交接测试，并为隔离候选提供可运行的 CI 触发路径；在此之前不恢复三机复测。
