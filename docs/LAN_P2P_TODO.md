@@ -1089,3 +1089,11 @@ Run #3000：`48483474837`；Artifact：`16371353514`（830,714 bytes）；SHA-25
 - [ ] 无 Internet 但 Wi-Fi LAN 可用时，验证 P2P 不被“网络离线”状态误判阻断。
 - [ ] STA + AP + VPN/TUN 多接口同时存在时，验证只在合适的 LAN Path 上发现/收包，STA/AP Generation 与 Listener 隔离。
 - [ ] 使用 rz/c1 的旧构建日志作 before 基线；必须用 PR #7 合并后的新构建重跑相同拓扑，才能评估 ACK/Retry 治理的实际效果。
+
+### 新增现场回归场景（2026-12-10）
+
+- [ ] 热点地址迁移到 STA 地址后，Peer 旧 Endpoint 是否失效/降权；不允许反复向旧热点地址发 Directed Challenge。
+- [ ] Wi-Fi lost/available/capabilities changed 与 WIFI_AP_STATE_CHANGED/TETHER_STATE_CHANGED 交错时，检查 Discovery、Outbox resume、Directed Challenge 的重复触发。
+- [ ] 无 Internet 但 Wi-Fi LAN 可用时，验证 P2P 不被“网络离线”状态误判阻断。
+- [ ] STA + AP + VPN/TUN 多接口同时存在时，验证只在合适的 LAN Path 上发现/收包，STA/AP Generation 与 Listener 隔离。
+- [ ] 使用 rz/c1 的旧构建日志作 before 基线；必须用 PR #7 合并后的新构建重跑相同拓扑，才能评估 ACK/Retry 治理的实际效果。
