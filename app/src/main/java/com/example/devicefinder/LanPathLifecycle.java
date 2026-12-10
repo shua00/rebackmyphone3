@@ -18,14 +18,17 @@ public final class LanPathLifecycle {
     public static final class Snapshot {
         private final List<LanNetworkPath> paths;
         private final Map<LanPathIdentity, LanPathVersion> versions;
+        private final Map<LanPathIdentity, String> pathSnapshotFingerprints;
         private final String snapshotFingerprint;
         private final long revision;
 
         private Snapshot(List<LanNetworkPath> paths,
                 Map<LanPathIdentity, LanPathVersion> versions,
+                Map<LanPathIdentity, String> pathSnapshotFingerprints,
                 String fingerprint, long revision) {
             this.paths = Collections.unmodifiableList(new ArrayList<>(paths));
             this.versions = Collections.unmodifiableMap(new LinkedHashMap<>(versions));
+            this.pathSnapshotFingerprints = Collections.unmodifiableMap(new LinkedHashMap<>(pathSnapshotFingerprints));
             this.snapshotFingerprint = fingerprint;
             this.revision = revision;
         }
@@ -38,6 +41,9 @@ public final class LanPathLifecycle {
         }
         public boolean containsIdentity(LanPathIdentity identity) {
             return identity != null && versions.containsKey(identity);
+        }
+        public String pathSnapshotFingerprint(LanPathIdentity identity) {
+            return identity == null ? null : pathSnapshotFingerprints.get(identity);
         }
         public Map<LanPathIdentity, LanPathVersion> versions() { return versions; }
     }
@@ -101,8 +107,11 @@ public final class LanPathLifecycle {
             throw new IllegalStateException("Path Identity limit reached for this Service Epoch");
 
         Map<LanPathIdentity, LanPathVersion> nextVersions = new LinkedHashMap<>();
-        for (LanNetworkPath path : ordered)
+        Map<LanPathIdentity, String> nextPathFingerprints = new LinkedHashMap<>();
+        for (LanNetworkPath path : ordered) {
             nextVersions.put(path.identity(), generations.currentOrCreate(path.identity()));
+            nextPathFingerprints.put(path.identity(), path.snapshotFingerprint());
+        }
 
         List<LanPathVersion> retired = new ArrayList<>();
         if (previous != null) {
@@ -116,7 +125,7 @@ public final class LanPathLifecycle {
             }
         }
 
-        Snapshot next = new Snapshot(ordered, nextVersions, nextFingerprint,
+        Snapshot next = new Snapshot(ordered, nextVersions, nextPathFingerprints, nextFingerprint,
                 previous == null ? 1L : previous.revision() + 1L);
         currentSnapshot = next;
         return new Reconciliation(previous, next, retired);
@@ -131,6 +140,13 @@ public final class LanPathLifecycle {
 
     public synchronized boolean isCurrent(LanPathVersion version) {
         return generations.isCurrent(version);
+    }
+
+    /** Exact dynamic snapshot check; Path Generation alone survives snapshot-only changes. */
+    public synchronized boolean isCurrentSnapshot(LanPathVersion version, String pathFingerprint) {
+        if (version == null || pathFingerprint == null || currentSnapshot == null
+                || !generations.isCurrent(version)) return false;
+        return pathFingerprint.equals(currentSnapshot.pathSnapshotFingerprint(version.pathIdentity));
     }
 
     public String serviceEpoch() { return generations.serviceEpoch(); }
