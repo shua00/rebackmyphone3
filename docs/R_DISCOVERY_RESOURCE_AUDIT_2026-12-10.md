@@ -315,3 +315,13 @@
 - 同时断言 Destroy 后不会再发送 ACK。
 
 因此 R-01 的“已接收任务阻塞期间 Store 不提前关闭，释放后最终关闭”已有真实 Service/Robolectric 测试覆盖，不再新增同义测试。该测试已包含在 Run #3000 的 Android `testDebugUnitTest` 成功范围内。R-01 可从待办移除；不代表所有 teardown 阻塞/永久卡死边界均已穷尽。
+
+
+## 14. 第七轮：D-01 策略边界与旧 nonce 清理测试通过（2026-12-10）
+
+- `LanChatRetryPolicyTest.discoveryCooldownMayExpireBeforeChallengeNonceTimeout` 明确固定 1,500ms discovery cooldown 小于 2,500ms challenge timeout，并验证冷却到期时策略允许再次发现；该测试是策略层 Characterization，不宣称它已模拟 Service scheduler 的真实时间推进。
+- `DirectedChallengeAdmissionServiceTest.clearingOlderNonceDoesNotRemoveNewerPendingChallenge` 通过真实 Robolectric TrackingService 调用生产 `clearPendingPeerChallenge(oldNonce)`，断言旧 nonce 只清理自身 key，新 nonce 的 pending latch 和 Peer expectation 保持。
+- Run #3003（ID `48484570589`，提交 `f15dbf19e0a0ac1f25990b2ba61adbb06caa21fa`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 及所有 Python/模拟器/Windows 校验通过。
+- Artifact ID `16372905353`，830,723 bytes；SHA-256 `f339275baeac1f83b463e072d61db67f8dd39d7d01baa55827f54366a23e6273`。
+- 临时 workflow branch filter 已恢复，不再包含隔离分支。
+- D-01 仍未完全关闭：缺少 Service 级可控时钟/timeout scheduler/UDP observer，尚未在不使用真实 sleep 的条件下验证 0/1499/1500/2500ms 全部 nonce 创建、超时和异步广播完成顺序。不得将策略层测试夸大为完整 Service Characterization。生产分支未改运行时代码。
