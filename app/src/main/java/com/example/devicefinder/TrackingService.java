@@ -10048,6 +10048,15 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /**
+     * Narrow socket-construction seam for deterministic Service lifecycle tests.
+     * Production always returns a fresh unbound DatagramSocket; listener ownership,
+     * binding policy, Lease publication and receive-loop behavior remain in this method.
+     */
+    DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+        return new DatagramSocket(null);
+    }
+
     private void startRescueListener() {
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
@@ -10132,7 +10141,7 @@ public class TrackingService extends Service implements LocationListener {
                 // Thread.start() may race onDestroy() after the owner reference is published.
                 // Exit before opening/binding a socket when teardown already won that race.
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                rescueSocket = new DatagramSocket(null);
+                rescueSocket = createPrimaryListenerSocket();
                 final DatagramSocket candidateSocket = rescueSocket;
                 final java.util.concurrent.atomic.AtomicBoolean socketAttached =
                         new java.util.concurrent.atomic.AtomicBoolean(false);

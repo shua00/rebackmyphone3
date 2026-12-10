@@ -772,3 +772,9 @@
 - 新增生产类生命周期集成测试，覆盖 Snapshot-only rebind、稳定路径零资源 churn、Path A/B 隔离、延迟旧 Lease compare-and-remove。测试等级为 PRODUCTION_CLASS_INTEGRATION，不等同于 Robolectric Service 集成、Android Runtime 或真机验收。
 - Build APK workflow 仅为隔离 PR head 分支增加 push 白名单入口，Run #3031（48540660559）已触发；以最终 job 结果为准。不得将 queued/in_progress 记录为通过。
 - 不允许因该测试通过就合并生产；必须继续补 TrackingService 实际协调/Outbox 自动恢复验证，并保持 WINDOW、固定收件人集合和重试常量不变。
+
+## 2026-12-10 主 Listener 接收循环交接测试扩展
+
+- 增加可控 UDP Socket 构造 seam，生产默认仍创建真实未绑定 DatagramSocket；不替换 Listener 生命周期、绑定策略、Runtime Lease 发布或接收循环。
+- 新增 Robolectric Service 测试驱动实际主 Listener receive loop：验证 Snapshot-only 更新后旧 Socket 关闭、旧线程 finally 清理、自动启动替代 Listener、新 Snapshot Lease 发布且 Path Generation 不变。
+- 此测试仍不等价于设备 Network.bindSocket 行为；Outbox 自动恢复/原固定收件人发送结果需要下一层单独证明。真机验收继续暂停，候选分支不得合入生产。

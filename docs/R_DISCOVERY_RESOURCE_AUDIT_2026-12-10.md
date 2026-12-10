@@ -896,3 +896,11 @@ workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631f
 - 已修正两处调用，并将延迟旧 Owner 的撤销操作放入 Path Write Gate；修复提交 `783add6fbdec8e3d1de794e34396137a317fb95c`。
 - Run #3032 / `48541063139` 已触发，非 Android job 均通过，Android `build` job 仍在执行；最终结果未取得，不能记为通过。
 - 本次过程证明新增测试能被正式 Android 单元测试编译链执行，并在第一轮捕获了测试自身的编译错误。待 #3032 完成后仍需确认测试运行结果，不仅是编译结果。
+
+
+### 9.9 TrackingService 主 Listener receive-loop 交接测试（候选批次）
+
+- TrackingService.createPrimaryListenerSocket() 是窄范围构造 seam；默认实现保持真实 new DatagramSocket(null)。测试仅替换 Socket 对象，不替换 Path Plan 协调、Listener Instance admission、Path Write Gate、Owner/Runtime Lease 注册、Dispatch Context 捕获或 receive-loop finally。
+- 新增 snapshotOnlyRefreshRunsRealPrimaryListenerHandoff：Robolectric 启动真实 TrackingService；初始 Snapshot 启动第一条主 Listener 并发布 Lease；更新同一 Path Identity 的地址 Snapshot 后，旧 Socket 被关闭，receive-loop finally 自动重启 Listener；新 Socket 与新 Snapshot Lease 发布，旧 Lease 消失，Path Generation 不变。
+- 该测试比此前仅手工构造 Instance/Socket/Lease 的服务测试更接近生产执行链，准确标记为 ROBOLECTRIC_SERVICE_INTEGRATION。它仍未证明 Android OS Network binding、Outbox SQLite 固定收件人恢复或真机及时性。
+- 下一道门禁：在此可控接收循环基础上，加入真实 SQLite Outbox 消息与发送执行器，验证 Listener ready 触发恢复后仍只投递创建时固定的收件人；再补 bind 失败与连续 Snapshot 事件交错。

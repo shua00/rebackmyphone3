@@ -40,6 +40,62 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class TrackingServiceLifecycleTest {
+    /** A controllable unbound UDP socket that exercises the real primary receive loop. */
+    public static class ControlledPrimaryListenerService extends TrackingService {
+        final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        final CountDownLatch firstSocketCreated = new CountDownLatch(1);
+        final CountDownLatch secondSocketCreated = new CountDownLatch(1);
+
+        @Override
+        DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+            ControlledDatagramSocket socket = new ControlledDatagramSocket();
+            sockets.add(socket);
+            if (sockets.size() == 1) firstSocketCreated.countDown();
+            if (sockets.size() == 2) secondSocketCreated.countDown();
+            return socket;
+        }
+    }
+
+    private static final class ControlledDatagramSocket extends DatagramSocket {
+        private final CountDownLatch closed = new CountDownLatch(1);
+        private volatile boolean bound;
+        private volatile InetAddress localAddress;
+        private volatile int localPort = -1;
+
+        ControlledDatagramSocket() throws java.net.SocketException {
+            super((java.net.SocketAddress) null);
+        }
+        @Override public void bind(java.net.SocketAddress address) throws java.net.SocketException {
+            if (!(address instanceof java.net.InetSocketAddress))
+                throw new java.net.SocketException("unexpected bind address");
+            java.net.InetSocketAddress inet = (java.net.InetSocketAddress) address;
+            localAddress = inet.getAddress();
+            localPort = inet.getPort();
+            bound = true;
+        }
+        @Override public boolean isBound() { return bound; }
+        @Override public InetAddress getLocalAddress() {
+            return localAddress == null ? InetAddress.getLoopbackAddress() : localAddress;
+        }
+        @Override public int getLocalPort() { return localPort; }
+        @Override public void setReuseAddress(boolean value) {}
+        @Override public void setBroadcast(boolean value) {}
+        @Override public void setSoTimeout(int timeout) {}
+        @Override public void receive(DatagramPacket packet) throws java.io.IOException {
+            try { closed.await(); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new java.net.SocketException("controlled receive interrupted");
+            }
+            throw new java.net.SocketException("controlled socket closed");
+        }
+        @Override public void close() {
+            super.close();
+            closed.countDown();
+        }
+    }
+
     public static class BlockingSecondaryListenerService extends TrackingService {
         static volatile CountDownLatch packetEntered;
         static volatile CountDownLatch allowPacketProcessing;
@@ -249,6 +305,69 @@ public class TrackingServiceLifecycleTest {
             if (socket != null && !socket.isClosed()) socket.close();
             controller.destroy();
         }
+    }
+
+    @Test
+    public void snapshotOnlyRefreshRunsRealPrimaryListenerHandoff() throws Exception {
+        ServiceController<ControlledPrimaryListenerService> controller =
+                Robolectric.buildService(ControlledPrimaryListenerService.class).create();
+        ControlledPrimaryListenerService service = controller.get();
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            java.lang.reflect.Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, android.net.Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.44.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.44.255"));
+            LanTransferPathSet initialSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(initial), Collections.emptySet());
+            refresh.invoke(service, "controlled initial listener", initialSet, null);
+
+            assertTrue("production coordinator must create the initial listener socket",
+                    service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            ControlledDatagramSocket first = service.sockets.get(0);
+            awaitPrimaryLease(runtime, initial.snapshotFingerprint());
+            LanPathVersion originalVersion = lifecycle.versionFor(initial.identity());
+            assertNotNull(originalVersion);
+            assertTrue("first receive loop must own a bound socket", first.isBound());
+            assertFalse(first.isClosed());
+
+            LanNetworkPath changed = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.45.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.45.255"));
+            LanTransferPathSet changedSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(changed), Collections.emptySet());
+            refresh.invoke(service, "controlled snapshot-only refresh", changedSet, null);
+
+            assertTrue("old receive socket must close and unwind its receive loop", first.isClosed());
+            assertTrue("old receive-loop finally must start a replacement listener",
+                    service.secondSocketCreated.await(3, TimeUnit.SECONDS));
+            ControlledDatagramSocket second = service.sockets.get(1);
+            awaitPrimaryLease(runtime, changed.snapshotFingerprint());
+            assertNull("old Snapshot Lease must be gone", runtime.get(initial.snapshotFingerprint()));
+            assertTrue("replacement listener must publish a bound socket", second.isBound());
+            assertFalse(second.isClosed());
+            assertEquals("Snapshot-only refresh must retain logical Path Generation",
+                    originalVersion, lifecycle.versionFor(changed.identity()));
+            assertEquals("only one primary receive-loop Lease may remain", 1, runtime.listenerCount());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    private static void awaitPrimaryLease(LanChatListenerRuntime runtime, String fingerprint)
+            throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline) {
+            LanChatListenerRuntime.Lease lease = runtime.get(fingerprint);
+            if (lease != null && lease.pathFingerprint.equals(fingerprint)) return;
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("primary Listener Lease was not published for " + fingerprint);
     }
 
     @Test

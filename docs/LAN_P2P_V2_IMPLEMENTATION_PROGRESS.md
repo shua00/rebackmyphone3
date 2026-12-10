@@ -2634,3 +2634,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 生产分支未修改；PR #9 未合并；真机复测继续暂停。
 
 - CI 复验记录：Run #3031（48540660559）Android 测试编译因新增测试两处遗漏 Gate 参数失败；已修正并提交 `783add6fbdec8e3d1de794e34396137a317fb95c`。Run #3032（48541063139）非 Android jobs 已通过，Android build 尚在执行。不得将 #3031 记为通过，也不得提前宣布 #3032 成功。
+
+
+## 2026-12-10：TrackingService 主 Listener 实际接收循环交接测试
+
+- 在 TrackingService 增加 createPrimaryListenerSocket() 窄范围构造 seam；生产实现仍返回新的未绑定 DatagramSocket，绑定、Owner/Lease 注册、Dispatch Context 捕获、接收循环和 finally 交接仍由原生产方法执行。
+- TrackingServiceLifecycleTest.snapshotOnlyRefreshRunsRealPrimaryListenerHandoff 使用可控 DatagramSocket 驱动真实 Service 主 Listener 接收循环：初始 Path Plan 启动并发布 Lease；Snapshot-only 更新撤销旧 Lease、关闭旧 Socket；旧接收循环 finally 自动启动替代 Listener；新 Socket 绑定状态与新 Snapshot Lease 得到验证；Path Generation 保持不变。
+- 该测试等级为 ROBOLECTRIC_SERVICE_INTEGRATION（生产 Service 协调器 + 真实接收循环控制边界），不是 Android 系统真实 Network.bindSocket 或真机网络验收。Outbox 原消息自动恢复仍需独立的 SQLite/发送执行链验证。
+- 不改变 WINDOW、固定收件人集合、ACK 准入、重试常量；生产分支未修改，PR #9 仍隔离。
