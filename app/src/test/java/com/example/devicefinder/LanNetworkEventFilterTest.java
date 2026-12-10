@@ -53,13 +53,11 @@ public class LanNetworkEventFilterTest {
     public void lostNetworkDropsCachedStateAndNetworkTrackingIsBounded() {
         LanNetworkEventFilter filter = new LanNetworkEventFilter();
         Network network = ShadowNetwork.newInstance(103);
-        NetworkCapabilities wifi = new NetworkCapabilities();
-        wifi.addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
         filter.onAvailable(network);
-        assertFalse(filter.shouldRefreshForCapabilities(network, wifi));
+        assertFalse(filter.shouldRefreshForWifiLanMembership(network, true));
         filter.onLost(network);
         assertTrue("a newly observed network must be reconsidered after loss",
-                filter.shouldRefreshForCapabilities(network, wifi));
+                filter.shouldRefreshForWifiLanMembership(network, true));
 
         for (int i = 0; i < 48; i++) filter.onAvailable(ShadowNetwork.newInstance(200 + i));
         assertTrue("callback bookkeeping must remain bounded",
