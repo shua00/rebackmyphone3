@@ -1024,3 +1024,14 @@
 - [ ] 完成 Path A/B 真实 Listener 隔离与 teardown 阻塞边界测试；复用已有正常 drain 测试，不重复写同义测试。
 - [ ] 候选 Android 单测与完整 CI 通过后，再评估是否需要生产 PR；真机 CPU/线程/Wakeup/Socket 静置测量单独记录。
 - 注：上述是源码风险窗口与待建 Characterization，不代表已证明线上重复挑战；本轮未修改运行时代码、生产分支、冷却/超时常量、退避或 R-08 WINDOW。
+
+
+## 2026-12-10 R-DISCOVERY 第四轮：原子准入实现门槛
+
+- [x] 明确 Directed Challenge nonce 的创建、ACK、timeout、发送失败清理边界。
+- [x] 明确排队去重与在途 nonce admission 必须分层；nonce admission token 绑定 nonce，所有释放均按 key/token 条件删除。
+- [x] 明确 admission key 至少包含 Peer ID、Path fingerprint、Listener Generation、Resource Lease ID；不同 Path Generation 不互相阻塞，broadcast nonce 不进入 directed registry。
+- [ ] 在具备精确补丁工作树后增加最小可选 clock / timeout scheduler / UDP observer seam。
+- [ ] 实现独立 directed admission registry，并覆盖消息重试与入站 peer.hello 两入口并发、ACK/timeout 清理、旧 nonce 不误删新 nonce。
+- [ ] 完成 D-01/D-02/D-03 与 teardown 边界测试，执行 Android 单测及一次完整候选 CI。
+- 注：本轮未修改运行时代码或测试；源码竞态尚未被动态测试或现场日志证明为线上故障。生产分支、发现冷却、挑战超时、退避与 R-08 WINDOW 均未改变。
