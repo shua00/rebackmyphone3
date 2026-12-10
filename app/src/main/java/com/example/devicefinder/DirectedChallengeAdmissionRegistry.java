@@ -57,14 +57,14 @@ final class DirectedChallengeAdmissionRegistry {
             return listenerGeneration == that.listenerGeneration
                     && peerId.equals(that.peerId)
                     && pathFingerprint.equals(that.pathFingerprint)
-                    && pathVersion == that.pathVersion
+                    && Objects.equals(pathVersion, that.pathVersion)
                     && lease == that.lease
                     && resourceOwner == that.resourceOwner;
         }
 
         @Override public int hashCode() {
             int result = Objects.hash(peerId, pathFingerprint, listenerGeneration);
-            result = 31 * result + System.identityHashCode(pathVersion);
+            result = 31 * result + (pathVersion == null ? 0 : pathVersion.hashCode());
             result = 31 * result + System.identityHashCode(lease);
             result = 31 * result + System.identityHashCode(resourceOwner);
             return result;
