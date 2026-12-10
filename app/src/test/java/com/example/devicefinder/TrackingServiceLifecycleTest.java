@@ -371,6 +371,85 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void listenerReadyRecoveryReopensOnlyOriginalFixedOutboxRecipients() throws Exception {
+        ServiceController<ControlledPrimaryListenerService> controller =
+                Robolectric.buildService(ControlledPrimaryListenerService.class).create();
+        ControlledPrimaryListenerService service = controller.get();
+        try {
+            LanChatStore store = (LanChatStore) field(service, "lanChatStore");
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            String messageId = "listener-recovery-" + System.nanoTime();
+            java.util.Map<String, java.net.InetSocketAddress> frozenRoutes =
+                    Collections.singletonMap("android-fixed-recipient",
+                            new java.net.InetSocketAddress("192.0.2.77", 8888));
+            assertTrue("test Outbox message must persist its original recipient snapshot",
+                    store.enqueueWithRecipientSnapshot(messageId, "desktop-peer",
+                            "listener recovery body", System.currentTimeMillis(), frozenRoutes));
+            for (int attempt = 1; attempt <= LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS; attempt++) {
+                assertTrue("precondition: exhaust fixed target retry budget " + attempt,
+                        store.markAttempt(messageId, "android-fixed-recipient",
+                                "192.0.2." + (80 + attempt) + ":8888", ""));
+            }
+            assertTrue("precondition: exhausted fixed-target row is paused",
+                    store.loadPending(10).isEmpty());
+            assertEquals(LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                    store.loadTargets(messageId).get(0).attemptCount);
+
+            java.lang.reflect.Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, android.net.Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.46.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.46.255"));
+            LanTransferPathSet initialSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(initial), Collections.emptySet());
+            refresh.invoke(service, "outbox recovery initial path", initialSet, null);
+            assertTrue(service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, initial.snapshotFingerprint());
+
+            LanNetworkPath changed = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.47.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.47.255"));
+            LanTransferPathSet changedSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(changed), Collections.emptySet());
+            refresh.invoke(service, "outbox recovery after path snapshot change", changedSet, null);
+            assertTrue("replacement receive loop must start",
+                    service.secondSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, changed.snapshotFingerprint());
+            assertEquals("snapshot-only path change must not rotate Path Generation",
+                    lifecycle.versionFor(initial.identity()),
+                    lifecycle.versionFor(changed.identity()));
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+            boolean recovered = false;
+            while (System.nanoTime() < deadline) {
+                for (LanChatStore.PendingMessage pending : store.loadPending(10)) {
+                    if (messageId.equals(pending.messageId)) {
+                        recovered = true;
+                        break;
+                    }
+                }
+                if (recovered) break;
+                Thread.sleep(20L);
+            }
+            assertTrue("listener-ready recovery event must reopen the durable Outbox row",
+                    recovered);
+            List<LanChatStore.Target> targets = store.loadTargets(messageId);
+            assertEquals("recovery must not add late recipients", 1, targets.size());
+            assertEquals("android-fixed-recipient", targets.get(0).peerId);
+            assertTrue("original target must remain unacked and eligible for another route attempt",
+                    !"acked".equals(targets.get(0).status)
+                            && targets.get(0).attemptCount
+                                    < LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
     public void destroyClosesIngressAndInterruptsOwnedWorkers() throws Exception {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();

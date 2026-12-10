@@ -904,3 +904,10 @@ workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631f
 - 新增 snapshotOnlyRefreshRunsRealPrimaryListenerHandoff：Robolectric 启动真实 TrackingService；初始 Snapshot 启动第一条主 Listener 并发布 Lease；更新同一 Path Identity 的地址 Snapshot 后，旧 Socket 被关闭，receive-loop finally 自动重启 Listener；新 Socket 与新 Snapshot Lease 发布，旧 Lease 消失，Path Generation 不变。
 - 该测试比此前仅手工构造 Instance/Socket/Lease 的服务测试更接近生产执行链，准确标记为 ROBOLECTRIC_SERVICE_INTEGRATION。它仍未证明 Android OS Network binding、Outbox SQLite 固定收件人恢复或真机及时性。
 - 下一道门禁：在此可控接收循环基础上，加入真实 SQLite Outbox 消息与发送执行器，验证 Listener ready 触发恢复后仍只投递创建时固定的收件人；再补 bind 失败与连续 Snapshot 事件交错。
+
+### 9.10 Listener-ready → Outbox SQLite 恢复事件（候选批次）
+
+- 生产 Listener 在精确 ingress Lease/Dispatch Context 建立后，通过 listener-outbox-recovery 一次性任务调用 retryPendingLanChatMessages(true)。该 recovery event 会在发送执行器中调用 resumeExhaustedRetriesForRecoveryEvent()，再从 SQLite loadPending() 获取固定目标消息。
+- 新增 listenerReadyRecoveryReopensOnlyOriginalFixedOutboxRecipients：固定目标消息先达到每目标最大尝试数并进入暂停状态；真实 TrackingService Listener 启动并完成 Snapshot-only handoff 后，Listener-ready callback 使消息重新进入 pending；验证唯一原始目标保留且没有晚加入 Peer。
+- 此测试证明服务事件到 SQLite 恢复资格的闭环，不证明实际网络送达/ACK。下一层需要在受控 UDP 接收端验证 chat.message TX、接收端持久化和 chat.ack TX/RX/SQLite ACK 落账。
+- 风险边界：waiting_peers 不在 loadPending() 和全局恢复重开范围内；已过期且无固定目标的发现窗口保持终态。不要为了通过此测试放宽 WINDOW。若要满足“窗口结束后无目标消息仍可送达”，须另行评审新的准入语义与用户确认。

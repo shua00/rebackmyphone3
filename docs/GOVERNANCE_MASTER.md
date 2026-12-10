@@ -778,3 +778,9 @@
 - 增加可控 UDP Socket 构造 seam，生产默认仍创建真实未绑定 DatagramSocket；不替换 Listener 生命周期、绑定策略、Runtime Lease 发布或接收循环。
 - 新增 Robolectric Service 测试驱动实际主 Listener receive loop：验证 Snapshot-only 更新后旧 Socket 关闭、旧线程 finally 清理、自动启动替代 Listener、新 Snapshot Lease 发布且 Path Generation 不变。
 - 此测试仍不等价于设备 Network.bindSocket 行为；Outbox 自动恢复/原固定收件人发送结果需要下一层单独证明。真机验收继续暂停，候选分支不得合入生产。
+
+## 2026-12-10 Outbox 恢复事件服务级验证
+
+- 新增固定收件人 Outbox 服务级测试：在 SQLite 中预置已耗尽重试预算的消息，启动/迁移主 Listener，等待新 Lease ready 触发恢复事件，确认消息重新进入 pending 并保持原收件人集合不变。
+- 验收等级：ROBOLECTRIC_SERVICE_INTEGRATION + SQLite durable-state recovery；不等价于真实对端收到 UDP 或 ACK。
+- waiting_peers 继续遵守 WINDOW 冻结规则，不允许通过恢复事件补加迟到收件人；若产品要求无收件人消息在窗口关闭后仍可送达，必须先单独修订准入策略，不能在本修复中暗中放宽。

@@ -2642,3 +2642,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - TrackingServiceLifecycleTest.snapshotOnlyRefreshRunsRealPrimaryListenerHandoff 使用可控 DatagramSocket 驱动真实 Service 主 Listener 接收循环：初始 Path Plan 启动并发布 Lease；Snapshot-only 更新撤销旧 Lease、关闭旧 Socket；旧接收循环 finally 自动启动替代 Listener；新 Socket 绑定状态与新 Snapshot Lease 得到验证；Path Generation 保持不变。
 - 该测试等级为 ROBOLECTRIC_SERVICE_INTEGRATION（生产 Service 协调器 + 真实接收循环控制边界），不是 Android 系统真实 Network.bindSocket 或真机网络验收。Outbox 原消息自动恢复仍需独立的 SQLite/发送执行链验证。
 - 不改变 WINDOW、固定收件人集合、ACK 准入、重试常量；生产分支未修改，PR #9 仍隔离。
+
+## 2026-12-10：Listener ready → SQLite Outbox 恢复事件集成测试
+
+- 新增 listenerReadyRecoveryReopensOnlyOriginalFixedOutboxRecipients：Robolectric 启动真实 TrackingService，SQLite 创建一条固定单收件人消息并耗尽其有限重试预算；随后启动主 Listener、执行 Snapshot-only Path 更新，等待替代 Listener Lease 发布和 Listener-ready recovery callback。
+- 测试确认原消息重新进入 loadPending()，原收件人仍是唯一目标、未 ACK 状态保留且重试预算被恢复；没有把后来设备加入旧消息。
+- 该测试证明 Service Listener-ready 事件确实进入 SQLite Outbox 恢复流程并恢复固定目标的发送资格；它不声称模拟真实对端接收或 ACK 完成。真实 UDP 路由验证与对端 ACK 仍是后续独立门禁。
+- waiting_peers 的边界保持不变：发现窗口结束且无任何目标的消息仍为冻结状态，不会在恢复事件中加入迟到设备。该行为由现有 expiredDiscoveryWindowRemainsFrozenAfterCloseAndReopen 等 Store 测试保护。
