@@ -3022,11 +3022,31 @@ public class TrackingService extends Service implements LocationListener {
 
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,
             LanTransferPathSet paths) {
+        final Network preferredWifiNetwork;
+        try {
+            if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
+            preferredWifiNetwork = selectWifiLanNetwork(cm);
+        } catch (Exception unavailable) {
+            if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+            FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
+                    + "plan and listeners reason=" + reason
+                    + " error=" + unavailable.getClass().getSimpleName());
+            return;
+        }
+        refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork);
+    }
+
+    /**
+     * Reconcile an already validated immutable Path Set. The Network argument is selected by
+     * the production ConnectivityManager snapshot path; tests may supply a deterministic
+     * preferred Network without emulating Android's callback/capability enumeration.
+     */
+    private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,
+            Network preferredWifiNetwork) {
         synchronized (lanPathReconcileLock) {
             final LanChatListenerPathPlan nextPlan;
             try {
                 if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
-                Network preferredWifiNetwork = selectWifiLanNetwork(cm);
                 nextPlan = paths.size() == 0 ? null
                         : LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
             } catch (Exception unavailable) {
