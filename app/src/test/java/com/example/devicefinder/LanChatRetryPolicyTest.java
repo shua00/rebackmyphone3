@@ -20,6 +20,13 @@ public class LanChatRetryPolicyTest {
         assertEquals(false, LanChatRetryPolicy.shouldImmediatelyRetryForRecovery(false, false));
     }
 
+    @Test public void repeatedRouteRefreshRequestsRespectPeerDiscoveryCooldown() {
+        assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(10_000L, 0L, true));
+        assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(11_499L, 10_000L, true));
+        assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(11_500L, 10_000L, true));
+        assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(20_000L, 10_000L, false));
+    }
+
     @Test public void schedulerWakeDoesNotTurnIntoAnExtraDeliveryAttempt() {
         assertEquals(1_500L, LanChatRetryPolicy.outboxRetryWakeDelayMs(1, false));
         assertEquals(4_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(2, false));

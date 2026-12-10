@@ -355,8 +355,7 @@ public class TrackingService extends Service implements LocationListener {
     private static final String PREF_LAN_CHAT_QUEUE = "lan_p2p_pending_messages";
     private static final int LAN_CHAT_QUEUE_MAX = LanChatRetryPolicy.MAX_PENDING_MESSAGES;
     private static final long LAN_CHAT_DISCOVERY_WINDOW_MS = LanChatRetryPolicy.FIRST_DISCOVERY_WINDOW_MS;
-    // Keep route refresh responsive without broadcasting once per keystroke/message.
-    private static final long LAN_PEER_DISCOVERY_COOLDOWN_MS = LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS;
+    // Keep discovery nonces valid long enough for bounded persistence/ACK work to finish.
     // Keep discovery nonces valid long enough for bounded persistence/ACK work to finish.
     private static final long LAN_PEER_CHALLENGE_TIMEOUT_MS = LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS;
     private final Object lanChatQueueLock = new Object();
@@ -476,91 +475,15 @@ public class TrackingService extends Service implements LocationListener {
     // At most one rejection diagnostic per live nonce; removed with the challenge lifecycle.
     private final java.util.concurrent.ConcurrentHashMap<String, Boolean> pendingPeerChallengeRejectionLogged =
             new java.util.concurrent.ConcurrentHashMap<>();
-    // Receipt capture is intentionally on the authenticated ingress thread; workers never
-    // reconstruct provenance from a replacement Listener or a peer-wide compatibility cache.
-    /**
-     * Immutable proof that an ACK was authenticated and matched the exact live route
-     * while it was received. It authorizes only message-scoped durable ACK mutation;
-     * it never authorizes peer-route changes or UDP sends after listener retirement.
-     */
-    private static final class AckIngressReceipt {
-        final String messageId;
-        final String peerId;
-        final String pathFingerprint;
-        final DatagramSocket socket;
-        final long listenerGeneration;
-        final long resourceLeaseId;
-        final java.net.InetSocketAddress endpoint;
-        final String ackType;
-        final int fragmentIndex;
-        final LanChatPathRegistry.RouteBinding routeBinding;
-
-        AckIngressReceipt(String messageId, String peerId, LanChatDispatchContext context,
-                java.net.InetSocketAddress endpoint, String ackType, int fragmentIndex,
-                LanChatPathRegistry.RouteBinding routeBinding) {
-            this.messageId = messageId;
-            this.peerId = peerId;
-            this.pathFingerprint = context.pathFingerprint;
-            this.socket = context.socket;
-            this.listenerGeneration = context.listenerGeneration;
-            this.resourceLeaseId = context.lease.resourceLeaseId;
-            this.endpoint = endpoint;
-            this.ackType = ackType;
-            this.fragmentIndex = fragmentIndex;
-            this.routeBinding = routeBinding;
-        }
-
-        boolean matches(String candidateMessageId, String candidatePeerId,
-                java.net.InetAddress address, int port, LanChatDispatchContext context,
-                String candidateAckType, int candidateFragmentIndex) {
-            if (context == null || address == null || routeBinding == null
-                    || !messageId.equals(candidateMessageId) || !peerId.equals(candidatePeerId)
-                    || !ackType.equals(candidateAckType) || fragmentIndex != candidateFragmentIndex
-                    || socket != context.socket || !pathFingerprint.equals(context.pathFingerprint)
-                    || listenerGeneration != context.listenerGeneration
-                    || resourceLeaseId != context.lease.resourceLeaseId
-                    || !endpoint.equals(new java.net.InetSocketAddress(address, port))) return false;
-            return routeBinding.listener != null && routeBinding.route != null
-                    && routeBinding.listener.socket == socket
-                    && routeBinding.listener.generation == listenerGeneration
-                    && pathFingerprint.equals(routeBinding.route.pathFingerprint)
-                    && peerId.equals(routeBinding.route.peerId)
-                    && endpoint.equals(routeBinding.route.endpoint)
-                    && (routeBinding.pathVersion == null || routeBinding.pathVersion.equals(context.pathVersion));
-        }
-    }
-
-    private AckIngressReceipt captureAckIngressReceipt(String messageId, String peerId,
+    // Receipt capture is delegated to the package-private production seam so the
+    // exact admission/identity logic can be exercised without constructing this Service.
+    // Capture the exact live route under the path gate before handing ACK work to its executor.
+    private LanChatAckIngressReceipt captureLanChatAckIngressReceipt(String messageId, String peerId,
             java.net.InetAddress sourceAddress, int sourcePort, LanChatDispatchContext context,
             String ackType, int fragmentIndex) {
-        if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()
-                || sourceAddress == null || context == null
-                || context.role != LanChatListenerKey.Role.UNICAST) return null;
-        final java.net.InetSocketAddress endpoint =
-                new java.net.InetSocketAddress(sourceAddress, sourcePort);
-        final java.util.concurrent.atomic.AtomicReference<AckIngressReceipt> captured =
-                new java.util.concurrent.atomic.AtomicReference<>();
-        try {
-            // Serialize receipt capture with Path Owner/Listener revoke. This is a short
-            // in-memory read-side admission only; no SQLite work or network I/O is done
-            // while the Path Gate is held.
-            boolean admitted = context.dispatch(lanDispatchGate, lanPathLifecycle, () -> {
-                LanChatPathRegistry.RouteBinding binding =
-                        lanChatPathRegistry.findCurrentPeerRouteBinding(peerId,
-                                context.pathFingerprint, context.socket,
-                                context.listenerGeneration, endpoint,
-                                android.os.SystemClock.elapsedRealtime());
-                if (binding == null || !binding.isCurrentAndUsable()
-                        || binding.listener.resourceOwner != context.resourceOwner
-                        || (binding.pathVersion != null
-                            && !binding.pathVersion.equals(context.pathVersion))) return;
-                captured.set(new AckIngressReceipt(messageId, peerId, context, endpoint,
-                        ackType, fragmentIndex, binding));
-            });
-            return admitted ? captured.get() : null;
-        } catch (Exception rejected) {
-            return null;
-        }
+        return LanChatAckIngressReceipt.capture(messageId, peerId, sourceAddress, sourcePort,
+                context, ackType, fragmentIndex, lanDispatchGate, lanPathLifecycle,
+                lanChatPathRegistry, android.os.SystemClock.elapsedRealtime());
     }
 
     // A challenge nonce is valid only on the exact listener path/socket epoch that sent it.
@@ -6977,6 +6900,22 @@ public class TrackingService extends Service implements LocationListener {
                     // snapshots a bounded work set and dispatches it through the FIFO send lane.
                     // One stable snapshot per wake prevents a stalled first batch from hiding later rows.
                     List<LanChatStore.PendingMessage> pending = store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
+                    // A single-peer route response must not wake unrelated fixed recipients.
+                    boolean peerScopedBatch = !recoveryEventCaptured && !peerRecoveryEventsCaptured.isEmpty();
+                    if (peerScopedBatch) {
+                        // A verified peer may only wake messages that still need that peer.
+                        // Preserve any independent route-refresh request for the normal Outbox cadence.
+                        if (routeRefreshCaptured) lanChatRouteRefreshPending.set(true);
+                        List<LanChatStore.PendingMessage> peerPending =
+                                new ArrayList<>(pending.size());
+                        for (LanChatStore.PendingMessage candidate : pending) {
+                            if (candidate != null && store.hasUnackedTargetForAnyPeer(
+                                    candidate.messageId, peerRecoveryEventsCaptured)) {
+                                peerPending.add(candidate);
+                            }
+                        }
+                        pending = peerPending;
+                    }
                     int queuedBefore = pending.size();
                     for (int batchNo = 0; batchNo < maxBatchesPerWake && !serviceDestroyed; batchNo++) {
                         int startIndex = batchNo * batchSize;
@@ -7524,6 +7463,12 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.log(this, "CHAT", "⚠️ LAN SQLite 账本尚未就绪，消息保留待恢复");
             return;
         }
+        // The target snapshot was read before FIFO admission. If every fixed target ACKed
+        // while this send waited, stop before route lookup, challenge, or packet preparation.
+        if (store.allTargetsAcked(messageId)) {
+            scheduleLanChatMirrorCleanup(messageId);
+            return;
+        }
         long stageStartedAt = android.os.SystemClock.elapsedRealtime();
 
         // The durable recipient snapshot was loaded before FIFO admission. It is read-only;
@@ -7587,10 +7532,12 @@ public class TrackingService extends Service implements LocationListener {
 
         // Revalidate persisted endpoints off the FIFO transmit lock. A slow challenge
         // must never hold up an ordinary chat message or unrelated ACK/control traffic.
+        // savedTargets is only a snapshot; queued probes must recheck the durable ACK row.
         int directedChallenges = 0;
         for (LanChatStore.Target target : savedTargets) {
             if (!isCurrentLanChatSocket(socket, socketGeneration)) break;
             if (target == null || target.peerId == null || "acked".equals(target.status)
+                    || store.isTargetAcked(messageId, target.peerId)
                     || hasFreshLanChatPeerRoute(target.peerId)
                     || target.endpointIp == null || target.endpointIp.isEmpty()
                     || !(target.endpointPort == 8888 || target.endpointPort == 8887
@@ -7617,7 +7564,14 @@ public class TrackingService extends Service implements LocationListener {
                                 || savedAddress.isLoopbackAddress()
                                 || savedAddress.isAnyLocalAddress()) return;
                         long dispatchStartedAt = android.os.SystemClock.elapsedRealtime();
-                        sendDirectedPeerChallenge(socketDispatchContext, socket, challengePeerId, savedAddress, challengePort);
+                        // Re-read durable target state after the async queue delay. An ACK may
+                        // have arrived after savedTargets was captured and before this probe ran.
+                        // Reuse the ACK worker's per-target gate so ACK and queued probe are ordered.
+                        boolean challengeDispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
+                                messageId, challengePeerId, -1, false,
+                                () -> sendDirectedPeerChallenge(socketDispatchContext, socket,
+                                        challengePeerId, savedAddress, challengePort));
+                        if (!challengeDispatched) return;
                         long dispatchMs = android.os.SystemClock.elapsedRealtime() - dispatchStartedAt;
                         if (queueMs >= 150L || dispatchMs >= 150L) {
                             FileLogger.log(this, "CHAT", "P2P directed challenge queued message="
@@ -7649,7 +7603,8 @@ public class TrackingService extends Service implements LocationListener {
         boolean discoveryNeeded = pendingTargetIds.isEmpty();
         if (!discoveryNeeded) {
             for (LanChatStore.Target target : savedTargets) {
-                if (target == null || target.peerId == null || "acked".equals(target.status)) continue;
+                if (target == null || target.peerId == null || "acked".equals(target.status)
+                        || store.isTargetAcked(messageId, target.peerId)) continue;
                 // A missing route needs discovery immediately; an unacknowledged prior
                 // attempt also needs a route refresh in case the peer changed IP silently.
                 if (!hasFreshLanChatPeerRoute(target.peerId) || target.attemptCount > 0) {
@@ -7658,8 +7613,9 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
         }
-        boolean discoveryDue = discoveryNeeded && (lastPeerDiscoveryAt == 0L
-                || now - lastPeerDiscoveryAt >= LAN_PEER_DISCOVERY_COOLDOWN_MS);
+        // Only genuine path invalidation clears lastPeerDiscoveryAt; ACK grace cannot bypass cooldown.
+        boolean discoveryDue = LanChatRetryPolicy.shouldRunPeerDiscovery(
+                now, lastPeerDiscoveryAt, discoveryNeeded);
         boolean shouldDiscoverPeers = discoveryDue
                 && peerDiscoveryInFlight.compareAndSet(false, true);
 
@@ -7769,7 +7725,8 @@ public class TrackingService extends Service implements LocationListener {
         final String preferredChatPath = rescueSocketPathFingerprint;
         final long routeLookupNow = android.os.SystemClock.elapsedRealtime();
         for (LanChatStore.Target target : savedTargets) {
-            if (target == null || target.peerId == null || "acked".equals(target.status)) continue;
+            if (target == null || target.peerId == null || "acked".equals(target.status)
+                    || store.isTargetAcked(messageId, target.peerId)) continue;
             // The selector preserves the O(1) single-listener fast path. It only enumerates
             // peer routes when multiple listeners are actually registered; path authentication
             // and the captured socket/generation remain attached to the selected binding.
@@ -8157,7 +8114,8 @@ public class TrackingService extends Service implements LocationListener {
                 // Re-arm only if a packet was actually attempted (or no endpoint existed);
                 // a retry rejected by attempt backoff must not create a tight wake loop.
                 if (hadUdpDispatchAttempt || reachablePeerCount == 0) {
-                    lastPeerDiscoveryAt = 0L;
+                    // Keep the last discovery timestamp: a route-refresh request must not
+                    // bypass PEER_DISCOVERY_COOLDOWN_MS on every ACK-grace completion.
                     requestRouteRefresh = true;
                 }
                 FileLogger.log(this, "CHAT", "⚠️ P2P 消息仍待确认并保留本地队列: "
@@ -8859,7 +8817,7 @@ public class TrackingService extends Service implements LocationListener {
                 final java.net.InetAddress sourceAddress = packet.getAddress();
                 final LanChatStore store = lanChatStore;
                 try {
-                    final AckIngressReceipt ackReceipt = captureAckIngressReceipt(
+                    final LanChatAckIngressReceipt ackReceipt = captureLanChatAckIngressReceipt(
                             messageId, senderId, sourceAddress, sourcePort, ingressContext,
                             "chat.ack", -1);
                     lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(
@@ -8886,7 +8844,7 @@ public class TrackingService extends Service implements LocationListener {
                 final java.net.InetAddress sourceAddress = packet.getAddress();
                 final LanChatStore store = lanChatStore;
                 try {
-                    final AckIngressReceipt ackReceipt = captureAckIngressReceipt(
+                    final LanChatAckIngressReceipt ackReceipt = captureLanChatAckIngressReceipt(
                             messageId, senderId, sourceAddress, sourcePort, ingressContext,
                             "chat.fragment.ack", fragmentIndex);
                     lanChatAckExecutor.execute(() -> processAuthenticatedLanChatFragmentAck(
@@ -9237,14 +9195,15 @@ public class TrackingService extends Service implements LocationListener {
      * This grace never bypasses either routeMatches or persistedEndpointMatch.
      */
     /** Persist selective fragment ACKs only from the verified/successfully-used peer endpoint. */
+    // Both ACK workers use receipts only for message-scoped durable ACK admission.
     private void processAuthenticatedLanChatFragmentAck(String messageId, String senderId,
             java.net.InetAddress sourceAddress, int sourcePort, int fragmentIndex,
             LanChatStore store, LanChatDispatchContext ingressContext,
-            long packetReceivedAtElapsedMs, boolean allowEndpointGrace, AckIngressReceipt ackReceipt) {
+            long packetReceivedAtElapsedMs, boolean allowEndpointGrace, LanChatAckIngressReceipt ackReceipt) {
         boolean receiptAdmitted = ackReceipt != null && ackReceipt.matches(messageId, senderId,
                 sourceAddress, sourcePort, ingressContext, "chat.fragment.ack", fragmentIndex);
-        if (store == null || sourceAddress == null || ingressContext == null
-                || (!ingressContext.isCurrent() && !receiptAdmitted)) return;
+        if (!LanChatAckIngressReceipt.isPersistenceAllowed(
+                store != null, sourceAddress, ingressContext, receiptAdmitted)) return;
         final String ingressPath = ingressContext.pathFingerprint;
         final DatagramSocket ingressSocket = ingressContext.socket;
         final long ingressGeneration = ingressContext.listenerGeneration;
@@ -9320,11 +9279,11 @@ public class TrackingService extends Service implements LocationListener {
     private void processAuthenticatedLanChatAck(String messageId, String senderId,
             java.net.InetAddress sourceAddress, int sourcePort, LanChatStore store,
             LanChatDispatchContext ingressContext, long packetReceivedAtElapsedMs, boolean allowDiscoveryGrace,
-            AckIngressReceipt ackReceipt) {
+            LanChatAckIngressReceipt ackReceipt) {
         boolean receiptAdmitted = ackReceipt != null && ackReceipt.matches(messageId, senderId,
                 sourceAddress, sourcePort, ingressContext, "chat.ack", -1);
-        if (store == null || sourceAddress == null || ingressContext == null
-                || (!ingressContext.isCurrent() && !receiptAdmitted)) return;
+        if (!LanChatAckIngressReceipt.isPersistenceAllowed(
+                store != null, sourceAddress, ingressContext, receiptAdmitted)) return;
         final String ingressPath = ingressContext.pathFingerprint;
         final DatagramSocket ingressSocket = ingressContext.socket;
         final long ingressGeneration = ingressContext.listenerGeneration;

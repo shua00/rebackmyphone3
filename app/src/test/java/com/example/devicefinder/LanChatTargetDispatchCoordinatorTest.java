@@ -88,4 +88,28 @@ public class LanChatTargetDispatchCoordinatorTest {
             assertTrue(both.await(5,TimeUnit.SECONDS)); release.countDown(); assertTrue(a.get(5,TimeUnit.SECONDS)); assertTrue(b.get(5,TimeUnit.SECONDS));
         } finally { release.countDown(); pool.shutdownNow(); }
     }
+    @Test public void gateEntryIsReleasedAfterOperationThrowsAndTargetCanReenter() throws Exception {
+        LanChatTargetDispatchGate gate = new LanChatTargetDispatchGate();
+        AtomicBoolean reentered = new AtomicBoolean(false);
+        try {
+            gate.runExclusive("m7", "p1", () -> {
+                throw new IllegalStateException("simulated dispatch failure");
+            });
+            fail("the operation exception must propagate");
+        } catch (IllegalStateException expected) {
+            assertEquals("simulated dispatch failure", expected.getMessage());
+        }
+
+        assertEquals("exceptional exit must remove the inactive gate entry",
+                0, gate.activeEntryCountForTest());
+        assertEquals("the same target must remain usable after exceptional exit",
+                "recovered", gate.runExclusive("m7", "p1", () -> {
+                    reentered.set(true);
+                    return "recovered";
+                }));
+        assertTrue(reentered.get());
+        assertEquals("successful re-entry must also release its gate entry",
+                0, gate.activeEntryCountForTest());
+    }
+
 }

@@ -2435,3 +2435,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 每条消息创建时读取可配置窗口时长，固定配置值并持久化绝对 deadline；配置变更不影响已创建消息。窗口关闭只禁止新增 Peer，不停止已准入目标的 ACK、重试与恢复。
 - 默认时长候选 2/5/10 秒尚未定稿。当前生产 Android 与 Python 仍固定 10 秒，并在首次实际发现发送时写入 deadline；这与创建时快照契约不一致，尚未实现。
 - 这条记录只校准设计决策和实现缺口，不修改 runtime/protocol/schema/tests，也不改变当前优先级：P4-19 关闭后先完成 Python Listener 服务级 Harness 后续复现与边界报告，再按治理顺序重新安排 R-08 实施。R-08 仍 OPEN，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## 2026-12-10：R-ACK / R-RETRY 候选批次补充门禁异常清理测试与 CI
+
+- **隔离边界：** 本批候选分支为 `test/r-ack-receipt-race-20261210`，生产分支 `feature/lan-p2p-v2-only` 保持未修改；本记录不表示生产同步或真机验收完成。
+- **R-ACK：** 新增生产包级类 `LanChatAckIngressReceipt`，普通 ACK 与分片 ACK 继续复用统一 Receipt 捕获/身份校验；异步 Worker 统一执行持久化准入检查。测试覆盖普通/分片 ACK、Receipt 捕获后 Listener/Lease 撤销仍可完成原消息 ACK、撤销后禁止新捕获、身份不匹配和撤销竞争。
+- **R-RETRY：** 定向 Peer Challenge、普通/分片 UDP 与完成探测复用 `LanChatTargetDatagramDispatcher` 和按 `messageId + peerId` 隔离的 `LanChatTargetDispatchGate`。ACK 持久化与最终目标状态检查/UDP Dispatch 在同一目标门禁内排序；目标最终 ACK 后，排队中的 Challenge 和聊天 UDP 均被拦截。不同 Peer 不被全局锁串行化。
+- **异常清理补充测试：** PR [#6](https://github.com/shua00/rebackmyphone3/pull/6) 新增 `gateEntryIsReleasedAfterOperationThrowsAndTargetCanReenter`，验证操作抛出异常后 gate entry 数归零、同一 message/peer 可重新进入，正常退出后也释放 entry。PR #6 已 squash 合并到隔离候选分支，合并提交 `bc4cda610e74cb9ecc78e74292057fa168a58325`；PR #6 不以生产分支为目标。
+- **CI 触发原因及收尾：** 原工作流 push branch filter 未包含临时测试分支，且没有 pull_request 触发器，因此 PR #6 初始未触发 CI。为本次候选分支验证临时加入精确分支项，触发后立即从候选分支恢复原工作流配置；最终候选工作流 Blob 恢复为 `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`，未保留临时分支规则。该临时改动不属于运行时代码。
+- **CI 证据：** Run [48463492687](https://github.com/shua00/rebackmyphone3/actions/runs/48463492687)（#2992）8/8 Jobs success，验证 R-ACK/R-RETRY 主体候选；Run [48471942727](https://github.com/shua00/rebackmyphone3/actions/runs/48471942727)（#2993）8/8 Jobs success，包含新增异常清理测试。#2993 的 Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型和 Android build 均成功；Android `testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Slim Release APK、标记与上传成功。Artifact `app-diagnostic-and-slim-apks`，ID `16366157068`，828,150 bytes。
+- **当前候选与生产关系：** 运行时代码/测试候选快照为 `d739b5dbf22d37ec01c28c4c952d2a71cdc1e0c3`；随后仅追加文档记录与快照校正提交，未再修改运行时代码或测试。候选相对生产 HEAD `599b8588607cba837488679cc6e7cd25a2cc84d3` 的运行时代码差异为 7 个提交、无落后提交；PR #7 当前分支头以 GitHub 实时状态为准。生产分支仍停留在 `599b8588607cba837488679cc6e7cd25a2cc84d3`，尚未合并本批。
+- **验证边界：** CI/L2 自动化证据不等于真机 ACK Listener 路径、真实 LAN 重试行为或 OEM 生命周期验收。用户此前三机日志已显示双向消息和持久化 ACK 成功，但仍有重复发现/补发与 Outbox 重复唤醒现象；本批只针对 ACK Receipt 与目标级 Retry/Probe 门禁，不调整 WINDOW 准入语义、重试常量或退避策略。下一步为生产 PR 审查与批准，不自动合并生产。

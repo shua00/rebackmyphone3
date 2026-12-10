@@ -50,6 +50,13 @@ final class LanChatRetryPolicy {
         return globalRecoveryEvent || peerRecoveryEvent;
     }
 
+    /** Enforce the configured peer-discovery cooldown unless a real path reset set lastAt to zero. */
+    static boolean shouldRunPeerDiscovery(long nowElapsedMs, long lastDiscoveryAt,
+            boolean discoveryNeeded) {
+        return discoveryNeeded && (lastDiscoveryAt <= 0L
+                || nowElapsedMs - lastDiscoveryAt >= PEER_DISCOVERY_COOLDOWN_MS);
+    }
+
     static long outboxRetryWakeDelayMs(int minimumAttempts, boolean hasUnattemptedRouteTargets) {
         long sendRetryDelayMs = minimumAttempts == Integer.MAX_VALUE ? Long.MAX_VALUE
                 : (minimumAttempts <= 1 ? OUTBOX_RETRY_FIRST_DELAY_MS

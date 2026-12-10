@@ -1608,6 +1608,23 @@ public final class LanChatStore extends SQLiteOpenHelper {
         finally { if (c != null) c.close(); }
     }
 
+    /**
+     * True only when at least one peer in a peer-scoped recovery event is still a fixed,
+     * unacknowledged recipient of this message. Missing rows fail closed through isTargetAcked.
+     */
+    public boolean hasUnackedTargetForAnyPeer(String messageId,
+            java.util.Collection<String> peerIds) {
+        if (messageId == null || messageId.isEmpty() || peerIds == null || peerIds.isEmpty()) {
+            return false;
+        }
+        for (String peerId : peerIds) {
+            if (peerId != null && !peerId.isEmpty() && !isTargetAcked(messageId, peerId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Fail closed on a missing or malformed bitmap; completion probes bypass this check. */
     public boolean isTargetFragmentAcked(String messageId, String peerId, int fragmentIndex) {
         if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()

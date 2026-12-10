@@ -323,7 +323,8 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean hasFreshLanChatPeerRoute(",
         )
         self.assertIn("target.endpointIp == null || target.endpointIp.isEmpty()", sender)
-        self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket, challengePeerId, savedAddress, challengePort)", sender)
+        self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending(", sender)
+        self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket,", sender)
         self.assertIn("directed-challenge candidate by default", sender)
         self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", sender)
         binding_guard = self._method(
