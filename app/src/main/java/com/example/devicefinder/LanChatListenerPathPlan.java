@@ -68,6 +68,22 @@ public final class LanChatListenerPathPlan {
         return new LanChatListenerPathPlan(primary, secondary);
     }
 
+    /** Primary Lease authorization uses the Lifecycle Snapshot, never a transport-change digest. */
+    static String primaryListenerFingerprint(LanNetworkPath plannedPrimaryPath,
+            String legacyTransportFingerprint) {
+        return plannedPrimaryPath != null
+                ? plannedPrimaryPath.snapshotFingerprint()
+                : legacyTransportFingerprint;
+    }
+
+    /** Snapshot-only changes retire the concrete primary resource, not the logical Path Generation. */
+    static boolean primaryListenerSnapshotIsStale(LanChatListenerInstance active,
+            LanPathLifecycle.Snapshot current) {
+        if (active == null || active.pathVersion == null || current == null) return false;
+        String expected = current.pathSnapshotFingerprint(active.pathVersion.pathIdentity);
+        return expected != null && !expected.equals(active.pathFingerprint);
+    }
+
     public LanNetworkPath primary() { return primary; }
     public List<LanNetworkPath> secondary() { return secondary; }
     public int listenerCount() { return 1 + secondary.size(); }
