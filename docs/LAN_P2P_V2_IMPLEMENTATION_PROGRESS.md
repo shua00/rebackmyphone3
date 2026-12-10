@@ -2526,3 +2526,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 三机间多条消息最终有接收端持久化和发送端 ACK 闭环，包含 ZTE -> 4X/Note8、4X -> ZTE/Note8、Note8 -> ZTE/4X。
 - 明确异常：设备地址已切换后仍对旧热点地址 192.168.9.160 / 192.168.9.246 发起 Directed Challenge 并超时。全日志分别命中 4X 22、Note8 50、ZTE 71 条 expectedEndpoint=192.168.9.* 超时行；短窗口还有明显 Outbox/UDP/discovery 高频活动。
 - 新增重点：旧 Peer Endpoint 失效/降权；Wi-Fi 与 AP/Tether 事件交错去重；无 Internet 但 LAN 可用的判定；STA/AP/VPN 多接口隔离。详细证据见 R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md 第 16 节。
+
+
+## 2026-12-10：ZTE 多接口网络适应 P0 与旧 Endpoint 来源审计
+
+- 将 ZTE 的网络适应性单列为 P0：网络切换期间允许暂时等待，但当前 LAN 恢复后必须及时重建正确路径、淘汰旧 Endpoint 并恢复原 Outbox；不以最终送达代替适应性验收。
+- 源码确认路径 Identity 与动态 Snapshot 分离；Wi-Fi Network 回调、默认网络回调、AP/Tether 广播是不同事件入口。常规 Network refresh 有合并重跑，热点广播目前走普通维护任务，需 Characterize 突发事件下的重复路径枚举/资源协调。
+- 发现关键旧 Endpoint 来源缺口：`lan_peers` 表有 `verified_path_fingerprint` / `verified_listener_generation`，但 `LanChatStore.Target` 读取快照只带 Peer ID、状态、尝试次数和 Endpoint IP/Port；发送恢复路径可能继续挑战历史 Outbox Endpoint，而没有检查其路径来源代际。
+- 这与 c1 的旧热点地址挑战超时高度吻合，但目前仍是源码级强根因候选，不宣称已经证明全部现场超时的根因。
+- 下一步先建立 ZTE-STA/AP/STA+AP/VPN/无 Internet LAN/对端迁移/事件交错的确定性 Characterization；固定 Peer 收件人集合、R-08 WINDOW、ACK 与重试策略不变。先用测试证明旧 Endpoint 准入边界，再决定最小修复。
+- 本轮只审计和更新文档；未修改运行时代码、测试或生产分支。
