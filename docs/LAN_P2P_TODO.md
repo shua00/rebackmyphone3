@@ -1054,7 +1054,7 @@
 - [x] Android 单测、Debug APK、Slim Release APK 及完整 Run #3000（8/8 Jobs）通过。
 - [x] 恢复临时 workflow branch filter，不再为该隔离分支常驻增加 push 触发条件。
 - [ ] D-01：Service 级可控时钟/timeout scheduler 与完整 nonce 生命周期（策略关系和旧 nonce 条件清理已有局部覆盖）。
-- [ ] D-03：Path A/B 双 Listener 独立性与旧 context 撤销边界。
+- [ ] D-03：真实双 Secondary Listener UDP/nonce ingress/route binding 组合验证（Context/Lease 隔离已有局部覆盖）。
 - [x] R-01：已有真实 Service 阻塞任务 teardown 测试覆盖，详见下方复核。
 - [ ] 完成上述 Characterization 后，再评估隔离实现是否具备生产 PR 准入条件；真机静置资源仍单独测量。
 
@@ -1073,3 +1073,11 @@ Run #3000：`48483474837`；Artifact：`16371353514`（830,714 bytes）；SHA-25
 - [x] 真实 Service 清理旧 nonce 时，新 nonce 的 latch/Peer expectation 保持不变。
 - [ ] Service 级可控时钟/timeout scheduler/UDP observer，完整验证 0/1499/1500/2500ms nonce 创建、超时与异步广播完成顺序。
 - Run #3003：`48484570589`，8/8 Jobs success；Artifact `16372905353`，830,723 bytes；SHA-256 `f339275baeac1f83b463e072d61db67f8dd39d7d01baa55827f54366a23e6273`。
+
+
+### D-03 已完成的局部覆盖（2026-12-10）
+
+- [x] Path A 撤销/重建后旧 Context 失效，Path B Lease/Context 与 Generation 保持且仍可 dispatch。
+- [x] 复用既有 Path Lifecycle 独立 Generation 与 STA/AP Route 保留测试。
+- [ ] 真实双 Secondary Listener 同时运行时，撤销/重建 A 后验证 B UDP receive、nonce ingress context 与 route binding 全链路不受影响。
+- Run #3004：`48485080487`，8/8 Jobs success；Artifact `16372901331`，830,504 bytes；SHA-256 `9d30c6bf6a63c7ef139bda5d286e1701417f31af4c759fa7c7f396b3617b5ccb`。
