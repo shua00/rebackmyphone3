@@ -374,3 +374,46 @@
 5. 使用本次 c1 历史日志作为 before 样本；后续必须用包含 PR #7 的新构建重复同一网络切换矩阵，才可作 before/after 结论。
 
 本节只记录现场证据和后续测试需求；没有修改生产运行时代码，也没有改变发现冷却、challenge timeout、重试策略或 R-08 WINDOW。
+
+
+## 17. ZTE 多接口网络适应与旧 Endpoint 来源审计（2026-12-10）
+
+### P0 验收目标
+
+ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代替验收。网络变化期间允许 Outbox 暂时等待；一旦恢复到可用 LAN，设备必须及时识别当前有效路径、撤销失效资源和 Endpoint、在当前路径重新发现 Peer，并恢复原消息的投递。收件人快照、R-08 WINDOW、ACK 和目标级重试语义保持不变。
+
+覆盖 STA、AP、STA+AP、VPN 叠加、Wi-Fi 地址/前缀变化、默认网络变化、热点启停，以及无 Internet 但 LAN 可用。LAN 可用性不得依赖 Internet capability。
+
+### 本轮源码证据
+
+1. **路径身份与动态地址分离已具备基础。** `LanNetworkPath.identity()` 以路径类型、Android Network/接口名标识逻辑路径；动态 IP、Prefix、Broadcast 属于 Snapshot。地址变化不应无故推进 Path Generation。
+2. **路径快照枚举存在明确边界。** `currentLanTransferPathSet()` 收集全部 ConnectivityManager Wi-Fi Network 路径，再加入未被 Network 表示的本地接口候选；VPN/蜂窝 Network 对应接口会被排除。多个未表示候选会 fail closed，不能任意选一个。需以 ZTE 的 wlan0、wlan2、tun0 实际枚举矩阵验证候选筛选是否符合 OEM 行为。
+3. **事件入口分成三类。**
+   - `WifiLanNetworkCallback` 的 available/lost/capabilities/link-properties 事件触发 `refreshWifiLanTransport()`。
+   - 默认网络回调主要刷新默认网络快照；API 23+ 不直接把默认 Internet 网络变化等同于 LAN 路径变化。
+   - `WIFI_AP_STATE_CHANGED` / `TETHER_STATE_CHANGED` 接收器触发 `refreshLanChatListenerPathPlan()` 和 Transfer Listener 刷新。
+4. **常规网络回调有合并重跑保护。** `peer-route-refresh`、`wifi-lan-refresh`、`network-refresh` 使用 `executeCoalescedMaintenance()`；执行中再有事件会安排一次最新快照重跑。热点事件当前使用普通 `executeMaintenance("hotspot-path-refresh", ...)`，事件突发可能排入多次完整路径枚举/协调；需测量是否引起重复资源替换或发现。
+5. **STA 与 AP 的资源协调路径不同。** 完整 Path Plan 发布后，次级 Listener 按动态 Snapshot Fingerprint 对账；地址变化会使旧 Listener 退出并重新绑定。Path Identity 未消失时，Path Generation 保持不变。AP-only 主 Listener 另有地址变化重绑判定。
+6. **Peer 路由的全局兼容缓存与路径级 Registry 并存。** `refreshWifiLanTransport()` 仅在选定 Wi-Fi LAN Fingerprint 确认变化时调用 `invalidateVerifiedChatPeers()`；热点广播入口本身只刷新 Path Plan。路径级 Registry 可随 Listener/Owner 撤销对应路径路由，但必须验证全局兼容缓存和 Outbox 目标地址不会绕过路径级准入。
+7. **旧 Endpoint 探测缺少来源代际约束（重点缺口）。**
+   - `LanChatStore.Target` 只暴露 Peer ID、状态、尝试次数、Endpoint IP/Port。
+   - `lan_peers` 表虽保存 `verified_path_fingerprint`、`verified_listener_generation`，读取目标快照时没有把这些来源字段带入 `Target`。
+   - 发送恢复逻辑对未 ACK 目标读取持久化的 `target.endpointIp/endpointPort`；只要当前没有新鲜路径级 Peer Route，就可能对这个旧 Endpoint 发 Directed Challenge。
+   - 因此旧 Outbox Endpoint 可能跨 Path Snapshot/Listener Generation 继续获得挑战资格。此处不改变固定收件人集合；需要把“Peer 身份准入”与“Endpoint 当前路径有效性”分离，不能把 Outbox 保存的历史 IP 当成当前可达证明。
+8. **当前证据边界。** 上述代码说明旧 Endpoint 能进入挑战路径，并解释了 c1 现场现象的可能因果链；尚未通过可控测试证明所有旧地址超时均由该缺口导致。不得先修改重试常量或用缩短退避掩盖问题。
+
+### 下一轮确定性 Characterization
+
+- **ZTE-STA-01：** STA DHCP 地址/前缀变化，验证旧 Path Snapshot、Listener、RouteBinding 和 Outbox Endpoint 的处置；新地址恢复发现后旧地址不再被探测。
+- **ZTE-AP-02：** STA 保持不变，AP 启停与 wlan2 地址变化；验证热点事件能及时发布最新 Path Plan、旧 AP Listener/Route 退出、STA Listener/Route 不受影响。
+- **ZTE-DUAL-03：** STA+AP 同时存在，分别在两条路径发现 Peer；仅变更/撤销其中一条路径时，另一条路径持续可用。
+- **ZTE-VPN-04：** tun0 出现/消失、VPN 与 STA/AP 事件交错；VPN 不得被当成普通 LAN 候选，不能因默认路由切换误清空仍可用的 Wi-Fi LAN Route。
+- **ZTE-OFFLINE-05：** 无 Internet capability 但本地 LAN 可用；发现、Chat、ACK 必须继续工作。
+- **ZTE-RECOVERY-06：** 对端从热点网段迁移到路由器网段；固定 Peer ID 不变，旧 Endpoint 只允许作为历史诊断，不得持续占用 Probe；当前路径重新发现后恢复 Outbox。
+- **ZTE-EVENT-07：** NetworkCallback 与 AP/Tether 广播按不同顺序交错、突发重复；记录路径快照次数、Listener 创建/撤销次数、Discovery nonce、Directed Challenge、Outbox resume 次数和恢复时延。
+
+每个场景至少断言：当前路径集正确、失效 Endpoint 不再被发送、有效 Path B 不受 Path A 变化影响、无 Internet 不阻断 LAN、消息收件人集合不变、恢复后 ACK 闭环、空闲时无持续轮询。
+
+### 当前决定
+
+本轮只完成源码审计与验收定义；未修改运行时代码、测试、重试参数、R-08 WINDOW 或生产分支。下一步先给 `LanChatStore.Target` / Outbox endpoint 加上可验证的路径来源 Characterization（优先通过测试 seam，不先做数据库迁移），再决定最小运行时修复。
