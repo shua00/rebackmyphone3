@@ -2536,3 +2536,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 这与 c1 的旧热点地址挑战超时高度吻合，但目前仍是源码级强根因候选，不宣称已经证明全部现场超时的根因。
 - 下一步先建立 ZTE-STA/AP/STA+AP/VPN/无 Internet LAN/对端迁移/事件交错的确定性 Characterization；固定 Peer 收件人集合、R-08 WINDOW、ACK 与重试策略不变。先用测试证明旧 Endpoint 准入边界，再决定最小修复。
 - 本轮只审计和更新文档；未修改运行时代码、测试或生产分支。
+
+## 2026-12-10：全设备网络快速适应性列为共同 P0
+
+- 用户明确：网络变化期间消息可以等待，但回归任何可通信 LAN 后必须自动恢复；不能依赖用户重发、手动切网或等待旧地址超时。
+- 适用对象从 ZTE 扩展为所有 Android P2P 节点。ZTE 用于 STA/AP/STA+AP/VPN 复杂多接口压力测试；Note8、Redmi 4X 等设备也必须通过 Wi-Fi roam/reconnect、DHCP 地址变化、VPN、无 Internet LAN 和 Peer 跨子网迁移测试。
+- 架构审查确认：LanNetworkPath 已区分稳定 Path Identity 与动态 Snapshot；LanChatPathRegistry 有 Path-scoped Route/Listener Binding；VPN transport 有显式排除逻辑。
+- 共同缺口：LanChatStore.Target 暴露历史 Endpoint IP/Port，但没有将 Path Fingerprint、Listener Generation/Instance 与验证租约一起交给发送恢复方；历史 Endpoint 因而可能在路径变化后继续进入 Directed Challenge。c1 三机现场已观察到旧热点地址挑战超时。
+- 统一验收增加 T_detect、T_path、T_invalidate、T_discover、T_route、T_recover 六个时间点；阈值先通过现场/模拟器测量确定。
+- 新增 N-01 至 N-10 通用准入矩阵：Wi-Fi 重连/漫游、路径快照变化、AP 生命周期、双路径隔离、VPN、无 Internet LAN、Peer 跨子网迁移、事件乱序/突发、静置资源、固定收件人消息连续性。
+- 本轮只更新审计/进度文档；未改运行时代码、Schema、退避/冷却/timeout 常量、R-08 WINDOW 或生产分支。首批实现顺序：Endpoint provenance Characterization → N-01/N-02/N-07 → N-08/N-04 → 现场全矩阵。
