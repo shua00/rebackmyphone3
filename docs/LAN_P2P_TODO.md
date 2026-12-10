@@ -1046,3 +1046,16 @@
 - [ ] Android 单测与完整 CI 仍待执行/确认。
 - [ ] D-01 可控时钟/nonce 生命周期、D-02 真实 Service 两入口并发、D-03 Path A/B、R-01 teardown 阻塞边界仍未完成。
 - 注：当前实现仅在隔离分支；CI 未通过前不合并生产。未改变发现冷却、挑战超时、退避或 R-08 WINDOW。
+
+
+## 2026-12-10 R-DISCOVERY 第六轮：Service 并发测试 CI 结果
+
+- [x] 新增真实 TrackingService/Robolectric 两入口并发测试，断言同 Peer/同 Lease 只创建一个 pending challenge/admission。
+- [x] Android 单测、Debug APK、Slim Release APK 及完整 Run #3000（8/8 Jobs）通过。
+- [x] 恢复临时 workflow branch filter，不再为该隔离分支常驻增加 push 触发条件。
+- [ ] D-01：可控时钟、cooldown/nonce timeout 交错与旧 nonce 清理边界。
+- [ ] D-03：Path A/B 双 Listener 独立性与旧 context 撤销边界。
+- [ ] R-01：阻塞任务期间 Store 不提前关闭、释放后最终关闭的 teardown 边界。
+- [ ] 完成上述 Characterization 后，再评估隔离实现是否具备生产 PR 准入条件；真机静置资源仍单独测量。
+
+Run #3000：`48483474837`；Artifact：`16371353514`（830,714 bytes）；SHA-256：`3b64611ee0d29a34465590841d3221fd64381aeea206a90596e083bac7beb69c`。恢复 workflow filter 的提交：`df921e5e25440b1263bc4534104090ed11e354cd`。生产分支未改运行时代码。
