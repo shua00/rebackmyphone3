@@ -686,3 +686,10 @@
 - Artifact ID `16371353514`，830,714 bytes，SHA-256：`3b64611ee0d29a34465590841d3221fd64381aeea206a90596e083bac7beb69c`。
 - 临时 workflow branch filter 已恢复，恢复提交 `df921e5e25440b1263bc4534104090ed11e354cd`；隔离分支未进入生产分支。
 - 当前只关闭“同 Peer/同 Lease 跨入口并发创建重复 directed nonce”这一层测试缺口。D-01 可控时钟/nonce 生命周期、D-03 Path A/B、R-01 teardown 阻塞边界及真机静置资源测量仍 OPEN；R-DISCOVERY/R-RESOURCE 总审计不关闭。
+
+
+## 3.18 R-RESOURCE / R-01 teardown 阻塞边界复核（2026-12-10）
+
+- 复核既有 `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`，确认其已使用 CountDownLatch 将生产 Secondary Listener 接收的认证消息阻塞在 SQLite Inbox commit 前，并在 Service Destroy 后断言 Store 仍可用、IO Executor 未终止；释放后断言持久化完成、Executor 终止、Store 引用清空且不发送迟到 ACK。
+- 该测试已覆盖 R-01 当前定义的“accepted task 阻塞期间 Store 不提前关闭，释放后最终关闭”边界，且已在 Run #3000 Android 单测中通过。因此不新增重复测试，R-01 此项关闭。
+- 此结论不代表永久阻塞/Executor 永不退出时的全局 teardown 有界性已解决；永久阻塞仍是独立风险，不能据此声称整个 R-RESOURCE 审计完成。
