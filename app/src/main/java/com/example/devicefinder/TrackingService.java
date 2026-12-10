@@ -7539,12 +7539,71 @@ public class TrackingService extends Service implements LocationListener {
             lastPeerDiscoveryAt = 0L;
         }
 
-        // Outbox last_endpoint is historical delivery metadata, not a current route proof.
-        // N-07 guard: only current-path authenticated discovery may refresh this endpoint.
-        // Do not send Directed Challenge to it: after Wi-Fi/AP/subnet changes this can
-        // repeatedly target an address from a retired Path Generation. Missing routes are
-        // recovered by the current-path discovery below; authenticated responses establish
-        // a fresh endpoint and Path-scoped RouteBinding before any payload dispatch.
+        // Revalidate persisted endpoints off the FIFO transmit lock. A slow challenge
+        // must never hold up an ordinary chat message or unrelated ACK/control traffic.
+        // savedTargets is only a snapshot; queued probes must recheck the durable ACK row.
+        int directedChallenges = 0;
+        for (LanChatStore.Target target : savedTargets) {
+            if (!isCurrentLanChatSocket(socket, socketGeneration)) break;
+            if (target == null || target.peerId == null || "acked".equals(target.status)
+                    || store.isTargetAcked(messageId, target.peerId)
+                    || hasFreshLanChatPeerRoute(target.peerId)
+                    || target.endpointIp == null || target.endpointIp.isEmpty()
+                    || !(target.endpointPort == 8888 || target.endpointPort == 8887
+                         || target.endpointPort == 8889 || target.endpointPort == 8890)) {
+                continue;
+            }
+            final String challengePeerId = target.peerId;
+            final Object challengeDispatchToken = new Object();
+            if (pendingPeerChallengeDispatches.putIfAbsent(challengePeerId, challengeDispatchToken) != null) {
+                continue;
+            }
+            final String challengeIp = target.endpointIp;
+            final int challengePort = target.endpointPort;
+            final long challengeQueuedAt = android.os.SystemClock.elapsedRealtime();
+            try {
+                lanChatProbeExecutor.execute(() -> {
+                    try {
+                        long queueMs = android.os.SystemClock.elapsedRealtime() - challengeQueuedAt;
+                        if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)
+                                || hasFreshLanChatPeerRoute(challengePeerId)) return;
+                        java.net.InetAddress savedAddress = java.net.InetAddress.getByName(challengeIp);
+                        if (!(savedAddress instanceof java.net.Inet4Address)
+                                || !savedAddress.isSiteLocalAddress()
+                                || savedAddress.isLoopbackAddress()
+                                || savedAddress.isAnyLocalAddress()) return;
+                        long dispatchStartedAt = android.os.SystemClock.elapsedRealtime();
+                        // Re-read durable target state after the async queue delay. An ACK may
+                        // have arrived after savedTargets was captured and before this probe ran.
+                        // Reuse the ACK worker's per-target gate so ACK and queued probe are ordered.
+                        boolean challengeDispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
+                                messageId, challengePeerId, -1, false,
+                                () -> sendDirectedPeerChallenge(socketDispatchContext, socket,
+                                        challengePeerId, savedAddress, challengePort));
+                        if (!challengeDispatched) return;
+                        long dispatchMs = android.os.SystemClock.elapsedRealtime() - dispatchStartedAt;
+                        if (queueMs >= 150L || dispatchMs >= 150L) {
+                            FileLogger.log(this, "CHAT", "P2P directed challenge queued message="
+                                    + messageId + " peer=" + challengePeerId
+                                    + " queueMs=" + queueMs + " dispatchMs=" + dispatchMs);
+                        }
+                    } catch (Exception staleEndpoint) {
+                        FileLogger.logD("CHAT", "persisted peer endpoint challenge skipped peer="
+                                + challengePeerId + " reason=" + staleEndpoint.getClass().getSimpleName());
+                    } finally {
+                        pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
+                    }
+                });
+                directedChallenges++;
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
+                FileLogger.log(this, "CHAT", "P2P directed challenge queue full peer=" + challengePeerId);
+            }
+        }
+        if (directedChallenges > 0) {
+            FileLogger.log(this, "CHAT", "P2P 已排队验证已保存目标路由 count="
+                    + directedChallenges + " message=" + messageId);
+        }
 
         // Discovery is deliberately non-blocking: probe dispatch runs away from the FIFO
         // sender and peer-admission lane. The chat packet below remains ordered on the
