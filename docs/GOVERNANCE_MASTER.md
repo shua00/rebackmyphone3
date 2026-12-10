@@ -723,3 +723,6 @@
 - Snapshot-only 竞态代码级门禁已修复：Lifecycle Snapshot 按 Path Identity 保存动态 Fingerprint；Context 在进入 Gate 前和 Gate 内真实 send action 前复核；无 ResourceOwner 的 versioned lease fail closed。完整 Path Plan 发布与 UDP 发送共用 `LanDispatchGate` 的同 Path write/read lock，确保 Snapshot 发布和实际 send 排序。新增单元测试证明 Snapshot A 变化后旧 A Context 立即失效且 Path B 仍可 dispatch。残余验证：仍需 Primary Wi-Fi、Secondary/AP 的 TrackingService Probe Executor 队列屏障集成测试与真机网络迁移验证。
 - 状态：`CI_PASSED / ISOLATED_CANDIDATE / REVIEW_PENDING / NOT_AUTHORIZED_FOR_PRODUCTION`。Endpoint provenance 与 Snapshot-only 旧 Context 发送资格两个代码级入口已有隔离实现和 8/8 CI；尚不代表 TrackingService 级队列屏障、全设备网络快速适应、N-07 全矩阵、N-01～N-10、真机恢复时延或 idle resource 验收完成。
 - 详见专题审计：[R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md](R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md) 第 20 节。
+
+- 新增真实 UDP 队列屏障测试 `queuedUdpProbeIsRejectedAfterSnapshotPublishWithoutAffectingOtherPath`（提交 `f73234a3eacc2c89abb435f708758130dc7cc5f2`）：分别暂停 STA/AP 路径 Probe、发布新 Snapshot 后释放任务，断言旧路径不发包、另一条未变化路径保持可用。CI Run ID `48505891872` 的 Android build 尚在运行，其他验证 Jobs 已通过；详见专题审计第 20.6.1 节。
+- 队列屏障测试后临时 workflow filter 已恢复，提交 `8e3e5aa12916655271082821619b94bfe9ce258d`；workflow 与生产分支完全一致。
