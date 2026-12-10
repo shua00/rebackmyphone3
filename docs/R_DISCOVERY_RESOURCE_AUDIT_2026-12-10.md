@@ -579,3 +579,12 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 - 该修复不改变扫描频率、重试/退避、Outbox 收件人集合、R-08 WINDOW、数据库 Schema、线程池配置；它只使已发布的新 Snapshot 立即撤销旧 Snapshot 的发送资格。
 
 本批已关闭“Outbox 历史 Endpoint 未绑定 Path/Listener/Service provenance 即可进入 Directed Challenge”与“Snapshot-only 更新后旧 Context 在发送边界仍有效”这两个代码级入口问题；仍不能据此宣称全设备网络快速适应或近零资源验收完成。
+
+
+#### 20.6.1 STA/AP 真实 UDP 队列屏障测试（CI Run #3013 pending）
+
+- 新增 `LanChatTargetDatagramDispatcherTest.queuedUdpProbeIsRejectedAfterSnapshotPublishWithoutAffectingOtherPath`，提交 `f73234a3eacc2c89abb435f708758130dc7cc5f2`。
+- 使用真实 loopback UDP socket 与受控 Executor 队列屏障：STA（`wlan0`）Probe 入队后暂停，发布新 STA Snapshot，再释放任务，断言旧 Context 被拒绝且接收端没有数据报；同时验证未变化的 AP（`ap0`）仍可发包。
+- 随后对 AP Snapshot 做同样的排队后变更，断言 AP 旧 Context 也不能发包。覆盖 Path A 更新不误伤 Path B，以及 STA/AP 两条独立路径各自的失效。
+- 该测试调用生产 `LanChatPathDatagramSender` 与 `LanDispatchGate`，属于真实 UDP 发送边界的集成式单元测试；它模拟 Probe Executor 的排队/释放时序，但不是完整 TrackingService 私有 `lanChatProbeExecutor` 与现场 Android NetworkCallback 的端到端测试。
+- CI Run ID `48505891872`（临时触发提交 `715db2137bbd2ef4ae08e3a521d5b76ca07ded46`）当前 Android build 尚未完成；非 Android 验证 Jobs 已全部 success。临时 workflow branch filter 已恢复，恢复提交 `8e3e5aa12916655271082821619b94bfe9ce258d`，workflow Blob SHA 仍为 `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。CI 完成后补记最终结果。
