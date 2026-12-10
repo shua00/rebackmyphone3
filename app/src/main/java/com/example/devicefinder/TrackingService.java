@@ -3983,10 +3983,31 @@ public class TrackingService extends Service implements LocationListener {
      * Credentials remain encrypted by AndroidKeyStore with an explicit peer allow-list.
      */
     private void refreshLanTransferTcpListener(String reason) {
+        if (!LanTransferFeature.isEnabled(this) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || serviceDestroyed) {
+            refreshLanTransferPairingControlHost(reason, null);
+            refreshLanTransferDiscovery(reason, null);
+            refreshLanTransferTcpListener(reason, null, null);
+            return;
+        }
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        final LanTransferPathSet paths;
+        try {
+            paths = currentLanTransferPathSet(cm);
+        } catch (Exception unavailable) {
+            FileLogger.logD("LAN_TRANSFER", "Shared transfer Path Set unavailable; retaining resources reason="
+                    + reason + " error=" + unavailable.getClass().getSimpleName());
+            return;
+        }
+        refreshLanTransferTcpListener(reason, cm, paths);
+    }
+
+    /** Reconcile all Transfer resources from one immutable Path Set captured for this event. */
+    private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm,
+            LanTransferPathSet paths) {
         synchronized (lanPathReconcileLock) {
-            logLocalLanInterfaceCandidates(reason);
-            refreshLanTransferPairingControlHost(reason);
-            refreshLanTransferDiscovery(reason);
+            refreshLanTransferPairingControlHost(reason, paths);
+            refreshLanTransferDiscovery(reason, paths);
             if (!LanTransferFeature.isEnabled(this)) {
                 stopLanTransferTcpListener("file-transfer feature disabled");
                 return;
@@ -4013,8 +4034,7 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
             try {
-                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-                LanTransferPathSet paths = currentLanTransferPathSet(cm);
+                if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
                 String credentialFingerprint = transferCredentialsFingerprint(credentials);
                 java.util.List<LanNetworkPath> desiredPaths = new java.util.ArrayList<>();
                 java.util.Map<LanPathIdentity, LanPathVersion> versions = new java.util.HashMap<>();
@@ -4181,6 +4201,21 @@ public class TrackingService extends Service implements LocationListener {
      * peer credentials, because its purpose is to establish the first credential.
      */
     private void refreshLanTransferPairingControlHost(String reason) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || !LanTransferFeature.isEnabled(this) || serviceDestroyed) {
+            refreshLanTransferPairingControlHost(reason, null);
+            return;
+        }
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        try {
+            refreshLanTransferPairingControlHost(reason, currentLanTransferPathSet(cm));
+        } catch (Exception unavailable) {
+            FileLogger.logD("LAN_TRANSFER", "Pairing host Path Set unavailable reason=" + reason
+                    + " error=" + unavailable.getClass().getSimpleName());
+        }
+    }
+
+    private void refreshLanTransferPairingControlHost(String reason, LanTransferPathSet paths) {
         // Network selection and Network-bound socket routing are API 23+ capabilities.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
                 || !LanTransferFeature.isEnabled(this) || serviceDestroyed) {
@@ -4189,8 +4224,7 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            LanTransferPathSet paths = currentLanTransferPathSet(cm);
+            if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
             java.util.Map<LanPathIdentity, LanNetworkPath> desiredPaths = new java.util.LinkedHashMap<>();
             java.util.Map<LanPathIdentity, LanPathVersion> versions = new java.util.HashMap<>();
             java.util.Set<String> desiredFingerprints = new java.util.HashSet<>();
@@ -4460,12 +4494,26 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshLanTransferDiscovery(String reason) {
         if (!LanTransferFeature.isEnabled(this) || serviceDestroyed
                 || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            refreshLanTransferDiscovery(reason, null);
+            return;
+        }
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        try {
+            refreshLanTransferDiscovery(reason, currentLanTransferPathSet(cm));
+        } catch (Exception unavailable) {
+            FileLogger.logD("LAN_TRANSFER", "Discovery Path Set unavailable reason=" + reason
+                    + " error=" + unavailable.getClass().getSimpleName());
+        }
+    }
+
+    private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths) {
+        if (!LanTransferFeature.isEnabled(this) || serviceDestroyed
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             stopLanTransferDiscovery();
             return;
         }
         try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            LanTransferPathSet paths = currentLanTransferPathSet(cm);
+            if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
             synchronized (lanPathReconcileLock) {
                 if (serviceDestroyed) return;
                 java.util.Map<LanPathIdentity, LanNetworkPath> desiredPaths =
