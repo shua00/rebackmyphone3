@@ -37,6 +37,9 @@ public class LanChatStoreCachedRouteTest {
                     8888, 3_000L, "wifi-path-a", 7L, "service-instance-1"));
             assertFalse(store.hasFreshVerifiedPeerRoute("peer-1", "192.168.1.55",
                     8888, 2_000L, "wifi-path-a", 8L, "service-instance-1"));
+            assertFalse("a route verified on another path cannot authorize this path",
+                    store.hasFreshVerifiedPeerRoute("peer-1", "192.168.1.55",
+                            8888, 2_000L, "wifi-path-b", 7L, "service-instance-1"));
             assertFalse(store.hasFreshVerifiedPeerRoute("peer-1", "192.168.1.56",
                     8888, 2_000L, "wifi-path-a", 7L, "service-instance-1"));
             assertFalse(store.hasFreshVerifiedPeerRoute("peer-1", "192.168.1.55",
