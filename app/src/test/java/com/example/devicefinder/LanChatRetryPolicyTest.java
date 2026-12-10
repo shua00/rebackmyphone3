@@ -59,4 +59,24 @@ public class LanChatRetryPolicyTest {
         assertEquals(8L * 1024L * 1024L, LanChatRetryPolicy.MAX_PENDING_BODY_BYTES);
     }
 
+    @Test public void discoveryCooldownMayExpireBeforeChallengeNonceTimeout() {
+        // This is intentional policy behavior: a later discovery may start while an
+        // earlier broadcast nonce is still awaiting its bounded ACK timeout.
+        assertEquals(1_500L, LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS);
+        assertEquals(2_500L, LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS);
+        assertEquals(true, LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS
+                < LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS);
+
+        long firstDiscoveryAt = 10_000L;
+        assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(
+                firstDiscoveryAt + 1_499L, firstDiscoveryAt, true));
+        assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(
+                firstDiscoveryAt + LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS,
+                firstDiscoveryAt, true));
+        // At the second discovery's admission point, the first nonce still has
+        // 1,000ms before its timeout. This test characterizes policy only; Service
+        // nonce creation/cleanup ordering remains covered by the dedicated D-01 test.
+        assertEquals(true, firstDiscoveryAt + LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS
+                < firstDiscoveryAt + LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS);
+    }
 }
