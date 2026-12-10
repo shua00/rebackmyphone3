@@ -7614,8 +7614,20 @@ public class TrackingService extends Service implements LocationListener {
                         // Reuse the ACK worker's per-target gate so ACK and queued probe are ordered.
                         boolean challengeDispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
                                 messageId, challengePeerId, -1, false,
-                                () -> sendDirectedPeerChallenge(socketDispatchContext, socket,
-                                        challengePeerId, savedAddress, challengePort));
+                                () -> {
+                                    // The route lease may expire while this probe waits in the
+                                    // executor queue. Revalidate the exact current Snapshot,
+                                    // Listener Lease and durable admission immediately before TX.
+                                    if (!socketDispatchContext.isCurrent()
+                                            || !store.hasFreshVerifiedPeerRoute(challengePeerId,
+                                                    challengeIp, challengePort,
+                                                    System.currentTimeMillis(),
+                                                    socketDispatchContext.pathFingerprint,
+                                                    socketDispatchContext.listenerGeneration,
+                                                    serviceInstanceId)) return;
+                                    sendDirectedPeerChallenge(socketDispatchContext, socket,
+                                            challengePeerId, savedAddress, challengePort);
+                                });
                         if (!challengeDispatched) return;
                         long dispatchMs = android.os.SystemClock.elapsedRealtime() - dispatchStartedAt;
                         if (queueMs >= 150L || dispatchMs >= 150L) {
