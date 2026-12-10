@@ -478,3 +478,12 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 ### 当前决定
 
 本节把网络快速适应提升为全设备共同 P0，不再标注为 ZTE 专项。当前仍为架构审查与准入测试设计；未修改运行时代码、数据库 Schema、重试常量、R-08 WINDOW 或生产分支。下一步先实现 Endpoint provenance 的确定性测试 seam，再以 N-01/N-02/N-07 为首批准入测试，随后扩展事件交错与多路径 Listener 组合测试。
+
+### TrackingService 调用链复核补充（2026-12-10）
+
+- WifiLanNetworkCallback 的 available/lost/capabilities/link-properties 均进入 wifi-lan-refresh；executeMaintenance 对该类别使用 executeCoalescedMaintenance，执行中新增事件最多安排一次最新快照重跑。
+- AP/Tether receiver 使用 hotspot-path-refresh；该类别不在 executeMaintenance 的合并白名单内，事件突发会逐项排队。refreshLanChatListenerPathPlan 有 lanPathReconcileLock 和完整快照发布保护，但仍应 Characterize 队列积压、重复快照枚举与 Listener reconcile 次数。不能直接推断每个广播都会创建新 Listener。
+- API 23+ 默认 Network generation 变化不会直接清空 LAN Peer；代码明确等待 Wi-Fi LAN fingerprint 判定。这避免 cellular/Internet 默认路由切换误伤仍可用的 Wi-Fi LAN，但必须由 N-05/N-06 验证。
+- Outbox 恢复循环对每个未 ACK Target，在当前没有 fresh route 时读取 target.endpointIp/endpointPort 并排入 Directed Challenge。异步执行前重新检查 socket、fresh route 和 durable ACK，并使用 LanChatTargetDatagramDispatcher 对 ACK/Challenge 做 Peer 级排序；但这不等于验证历史 endpoint 的 Path provenance。当前 Target 未携带 path fingerprint/listener epoch，故 ACK 门禁解决不了“地址已过期但 Peer 未 ACK”的问题。
+- 发送聊天正文的兼容 fallback 比 Directed Challenge 更严格：要求单 Listener、当前 Path/Generation、当前 service instance 的 durable route 和同子网约束；多 Listener 仍要求 Path-scoped RouteBinding。因此本轮根因候选准确限定为“旧 Outbox endpoint 可继续进入定向探测”，不能扩大成“旧地址可直接发送正文”。
+- 以上是 TrackingService.java 当前隔离分支静态调用链核对；未修改代码。优先测试 N-07：先创建 Outbox target endpoint，改变 Path Snapshot/Generation，保持目标 pending，执行延迟 Probe，断言旧地址没有任何 UDP challenge；随后在新路径认证同一 Peer，断言 Probe/Chat/ACK 恢复。
