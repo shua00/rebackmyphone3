@@ -74,7 +74,12 @@ public final class LanNetworkEventFilter {
             }
         }
         Collections.sort(addresses);
-        return String.valueOf(properties.getInterfaceName()) + "|" + String.join(",", addresses);
+        StringBuilder joined = new StringBuilder();
+        for (String address : addresses) {
+            if (joined.length() > 0) joined.append(',');
+            joined.append(address);
+        }
+        return String.valueOf(properties.getInterfaceName()) + "|" + joined;
     }
 
     private static <T> void trim(Map<Network, T> values, Network keep) {
