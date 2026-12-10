@@ -693,3 +693,11 @@
 - 复核既有 `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`，确认其已使用 CountDownLatch 将生产 Secondary Listener 接收的认证消息阻塞在 SQLite Inbox commit 前，并在 Service Destroy 后断言 Store 仍可用、IO Executor 未终止；释放后断言持久化完成、Executor 终止、Store 引用清空且不发送迟到 ACK。
 - 该测试已覆盖 R-01 当前定义的“accepted task 阻塞期间 Store 不提前关闭，释放后最终关闭”边界，且已在 Run #3000 Android 单测中通过。因此不新增重复测试，R-01 此项关闭。
 - 此结论不代表永久阻塞/Executor 永不退出时的全局 teardown 有界性已解决；永久阻塞仍是独立风险，不能据此声称整个 R-RESOURCE 审计完成。
+
+
+## 3.19 R-DISCOVERY D-01 部分 Characterization 通过（2026-12-10）
+
+- 新增策略层测试，固定并验证 discovery cooldown 1,500ms 小于 challenge timeout 2,500ms，确认策略允许冷却到期后在前一 nonce 超时前再次准入发现。
+- 新增真实 TrackingService/Robolectric 测试，调用生产 `clearPendingPeerChallenge` 清理旧 nonce，验证新 nonce 的 pending latch 和 Peer expectation 不受影响。
+- Run #3003（ID `48484570589`）8/8 Jobs success；Android 单测、Debug APK、Slim Release APK 及所有 Python/模拟器/Windows 校验通过。Artifact ID `16372905353`（830,723 bytes），SHA-256：`f339275baeac1f83b463e072d61db67f8dd39d7d01baa55827f54366a23e6273`。
+- 以上只关闭策略边界与按 nonce key 清理两项；Service 级可控时钟/timeout scheduler/UDP observer 及完整 0/1499/1500/2500ms 生命周期仍 OPEN。临时 workflow branch filter 已恢复；生产分支未改运行时代码。
