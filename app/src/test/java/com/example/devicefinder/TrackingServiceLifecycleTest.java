@@ -2168,9 +2168,10 @@ public class TrackingServiceLifecycleTest {
                     new java.net.InetSocketAddress(local.address, 8888),
                     routeVerifiedAt, routeVerifiedAt + 60000L,
                     endpointA.socket, endpointA.lease.generation);
+            Method hasUsablePath = TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath");
+            hasUsablePath.setAccessible(true);
             assertTrue("test sender must expose a current primary Wi-Fi LAN path",
-                    (Boolean) TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath")
-                            .invoke(serviceA));
+                    (Boolean) hasUsablePath.invoke(serviceA));
             assertNotNull("test sender must have an exact current route binding",
                     registry.getFreshPeerRouteBinding(peerB, endpointA.path.snapshotFingerprint(),
                             android.os.SystemClock.elapsedRealtime()));
