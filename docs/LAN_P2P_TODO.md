@@ -1053,7 +1053,7 @@
 - [x] 新增真实 TrackingService/Robolectric 两入口并发测试，断言同 Peer/同 Lease 只创建一个 pending challenge/admission。
 - [x] Android 单测、Debug APK、Slim Release APK 及完整 Run #3000（8/8 Jobs）通过。
 - [x] 恢复临时 workflow branch filter，不再为该隔离分支常驻增加 push 触发条件。
-- [ ] D-01：可控时钟、cooldown/nonce timeout 交错与旧 nonce 清理边界。
+- [ ] D-01：Service 级可控时钟/timeout scheduler 与完整 nonce 生命周期（策略关系和旧 nonce 条件清理已有局部覆盖）。
 - [ ] D-03：Path A/B 双 Listener 独立性与旧 context 撤销边界。
 - [x] R-01：已有真实 Service 阻塞任务 teardown 测试覆盖，详见下方复核。
 - [ ] 完成上述 Characterization 后，再评估隔离实现是否具备生产 PR 准入条件；真机静置资源仍单独测量。
@@ -1065,3 +1065,11 @@ Run #3000：`48483474837`；Artifact：`16371353514`（830,714 bytes）；SHA-25
 
 - [x] 复用既有 `TrackingServiceLifecycleTest.destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck`：真实 Service 中阻塞 accepted IO task，Destroy 后验证 Store 未提前关闭，释放后验证持久化、Executor 终止、Store 清理及 ACK 抑制。Run #3000 Android 单测已通过。
 - 注：不重复新增同义测试；永久阻塞任务导致 teardown 无总超时仍作为独立风险保留。
+
+
+### D-01 已完成的局部覆盖（2026-12-10）
+
+- [x] 策略层确认 1,500ms cooldown 早于 2,500ms challenge timeout，且冷却到期可再次准入发现。
+- [x] 真实 Service 清理旧 nonce 时，新 nonce 的 latch/Peer expectation 保持不变。
+- [ ] Service 级可控时钟/timeout scheduler/UDP observer，完整验证 0/1499/1500/2500ms nonce 创建、超时与异步广播完成顺序。
+- Run #3003：`48484570589`，8/8 Jobs success；Artifact `16372905353`，830,723 bytes；SHA-256 `f339275baeac1f83b463e072d61db67f8dd39d7d01baa55827f54366a23e6273`。
