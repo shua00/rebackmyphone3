@@ -1660,5 +1660,82 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
 
 
 
+    def test_outbox_recovers_when_path_retirement_drops_inflight_ack(self):
+        # The ACK is bound to the exact path pair used for the first dispatch.
+        # Retiring either endpoint's path must drop that ACK, while a second
+        # verified path remains reusable for Outbox recovery.
+        for retired_peer, retired_path in (
+                ("a", "a-lan1"), ("b", "b-lan1")):
+            with self.subTest(retired_peer=retired_peer):
+                sim = ThreeNodeLanSimulator(lease_ms=30_000)
+                for peer, path_id, ip, subnet, domain in (
+                        ("a", "a-lan1", "10.21.0.1", "lan1"),
+                        ("b", "b-lan1", "10.21.0.2", "lan1")):
+                    sim.attach_path(peer, Path(
+                        path_id, ip, "10.21.0.0/24", subnet))
+                sim.allow_unicast("a", "a-lan1", "b", "b-lan1")
+                sim.allow_unicast("b", "b-lan1", "a", "a-lan1")
+                first_route = sim._discover(
+                    "a", "b", sim.nodes["b"].paths["b-lan1"])
+                self.assertIsNotNone(first_route)
+                self.assertTrue(sim.freeze_message_recipients(
+                    "a", "ack-path-race", {"b"}))
+
+                sim.ack_delay_ms = 5_000
+                self.assertTrue(sim.send("a", "b", "ack-path-race")[0])
+                self.assertIn("ack-path-race", sim.nodes["b"].durable_messages)
+                self.assertNotIn(("b", "ack-path-race"),
+                                 sim.nodes["a"].acked_targets)
+                self.assertEqual(len(sim.pending_acks), 1)
+
+                # Establish an independent route before retiring the path
+                # carrying the in-flight ACK.
+                sim.attach_path("a", Path(
+                    "a-lan2", "10.22.0.1", "10.22.0.0/24", "lan2"))
+                sim.attach_path("b", Path(
+                    "b-lan2", "10.22.0.2", "10.22.0.0/24", "lan2"))
+                sim.allow_unicast("a", "a-lan2", "b", "b-lan2")
+                sim.allow_unicast("b", "b-lan2", "a", "a-lan2")
+                surviving_route = sim._discover(
+                    "a", "b", sim.nodes["b"].paths["b-lan2"])
+                self.assertIsNotNone(surviving_route)
+
+                before_retire = sim.metrics_snapshot()
+                sim.detach_path(retired_peer, retired_path)
+                after_retire = sim.metrics_snapshot()
+                self.assertEqual(
+                    after_retire["ack_packets_dropped"]
+                    - before_retire["ack_packets_dropped"], 1)
+                self.assertEqual(len(sim.pending_acks), 0)
+                self.assertIn(("b", "a-lan2"), sim.nodes["a"].routes)
+
+                before_recovery = sim.metrics_snapshot()
+                self.assertEqual(sim.recover_outbox("a", "b"), 0)
+                after_recovery = sim.metrics_snapshot()
+                self.assertEqual(
+                    after_recovery["data_dispatches"]
+                    - before_recovery["data_dispatches"], 1)
+                self.assertEqual(
+                    after_recovery["route_reuse_hits"]
+                    - before_recovery["route_reuse_hits"], 1)
+                self.assertEqual(
+                    after_recovery["broadcast_probes"],
+                    before_recovery["broadcast_probes"])
+                self.assertEqual(
+                    after_recovery["discovery_path_candidates_examined"],
+                    before_recovery["discovery_path_candidates_examined"])
+                self.assertIn("ack-path-race",
+                              sim.nodes["b"].duplicate_deliveries)
+
+                sim.advance_time(sim.ack_delay_ms)
+                self.assertIn(("b", "ack-path-race"),
+                              sim.nodes["a"].acked_targets)
+                self.assertNotIn(("b", "ack-path-race"),
+                                 sim.nodes["a"].outbox_targets)
+                self.assertEqual(len(sim.nodes["b"].durable_messages), 1)
+                self.assertEqual(after_recovery["ack_packets_dropped"], 1)
+                sim.assert_invariants()
+
+
 if __name__ == "__main__":
     unittest.main()
