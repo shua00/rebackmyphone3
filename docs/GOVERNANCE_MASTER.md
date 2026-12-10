@@ -639,3 +639,14 @@
 - 候选 CI Run [48463492687](https://github.com/shua00/rebackmyphone3/actions/runs/48463492687)（#2992）8/8 Jobs success；补充测试 CI Run [48471942727](https://github.com/shua00/rebackmyphone3/actions/runs/48471942727)（#2993）8/8 Jobs success。#2993 包含 Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器及 Linux/Windows Rescue2 模型验证；Artifact ID `16366157068`，828,150 bytes。
 - #2993 为使隔离测试分支触发既有 push-only CI，曾临时加入精确分支过滤项；验证后已恢复原工作流配置，候选工作流 Blob 为 `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。临时触发配置不保留在最终候选差异中。
 - **状态边界：** 这是隔离候选与 CI 完成，不等于生产同步、生产分支 CI 或真机验收。下一步创建/审查面向生产分支的 PR；在取得明确生产合并批准前不合并。R-08 WINDOW 语义、重试常量和退避策略未改变；R-ACK/R-RETRY 以外的 R-DISCOVERY/R-RESOURCE 尚未纳入本批。
+
+
+## 3.13 R-ACK / R-RETRY 生产基线同步与 R-DISCOVERY 接续（2026-12-10）
+
+- PR [#7](https://github.com/shua00/rebackmyphone3/pull/7) 已 squash 合并到生产分支 `feature/lan-p2p-v2-only`，生产合并提交/基线为 `8cfccd7c8afe91426888f027b60c6727ca1fe6c9`。
+- 生产 Push CI Run [#2994](https://github.com/shua00/rebackmyphone3/actions/runs/48475962975) 对应 SHA 精确匹配，8/8 Jobs success；Android 单元测试、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型及 Artifact 上传全部成功。Artifact ID `16367797173`，828,230 bytes，SHA-256 `73bae350efd39e31fbe77c1c4edc9ced011b6af25ab88737a06a4eeb3339f25f`。
+- R-ACK Receipt 与 R-RETRY per-message/per-peer ACK/UDP dispatch gate 已进入生产基线；不改变 R-08 WINDOW 语义、现有目标重试常量或退避策略。该 CI 证据不替代真实 LAN/OEM 现场验收。
+- 接续优先级按当前执行决策调整为 **R-DISCOVERY → R-RESOURCE**。先做只读源码与测试缺口审计，再设计隔离 characterization；不得直接调低/提高发现冷却、挑战超时、Outbox retry 或资源常量。
+- R-DISCOVERY 初步静态观察：TrackingService 声明 `PEER_DISCOVERY_REFRESH_MS=30000`，当前调用链未见使用；实际消息发现准入使用 `LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS=1500`。固定目标中任一未 ACK target 的 `attemptCount>0` 会使 `discoveryNeeded=true`；`peerDiscoveryInFlight` 在广播数据报发送结束后即清除，而 challenge nonce 仍可存活至超时。现有 `LanChatRetryPolicyTest` 覆盖纯策略冷却函数，但未覆盖多消息/多路径下的 Service 级发现合并与资源计数。这些是待验证的风险点，不是已确认生产缺陷。
+- R-RESOURCE 后续核验范围：Probe/Peer/Send/IO Executor 队列与线程上限、调度任务合并/撤销、pending challenge 与 endpoint candidate 生命周期、每路径广播数据报数量、无伙伴静置期间 CPU/唤醒/网络流量。先读取当前实现和已有基线，不增加常驻线程或轮询。
+- 生产 CI 后的 docs-only 状态更新不改变运行时代码；本节不表示 R-DISCOVERY/R-RESOURCE 已完成，也不关闭 Stage 0 或其他未关闭审计线。
