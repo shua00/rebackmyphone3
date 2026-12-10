@@ -11140,6 +11140,13 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
         }
+        // Directed challenge admissions are nonce-scoped runtime permissions. Revoke them
+        // during teardown; durable Outbox targets survive and are revalidated by the new Service.
+        for (DirectedChallengeAdmissionRegistry.Admission admission
+                : pendingPeerChallengeAdmissions.values()) {
+            directedChallengeAdmissions.release(admission);
+        }
+        pendingPeerChallengeAdmissions.clear();
         // These peer-scoped events are process-local permissions, not durable message state.
         // The Outbox survives; a recreated service establishes fresh authenticated routes.
         lanChatPeerRecoveryEvents.clear();
