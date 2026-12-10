@@ -728,3 +728,5 @@
 - 队列屏障测试后临时 workflow filter 已恢复，提交 `8e3e5aa12916655271082821619b94bfe9ce258d`；workflow 与生产分支完全一致。
 
 - N-08 AP/Tether 广播突发已纳入 coalescing：`hotspot-path-refresh` 复用既有 `executeCoalescedMaintenance`，多事件只排入一个任务并最多补跑一次最新快照。新增 `hotspotPathRefreshBurstCoalescesToOneFreshSnapshotRerun` 回归测试；CI Run #3015 / ID `48506864071` 8/8 success，Artifact ID `16384441365`，831,544 bytes，SHA-256 `75699b2dc1f4b5414b38538e59caa39a1df729eb7e90b7840fc7620135fab652`。未增加线程/定时器/轮询。详见专题审计第 20.7 节。
+
+- N-09 静态调用链基线已记录：未发现固定周期 LAN Path 扫描；接口枚举仅位于完整 Path Set 构建和 Transfer 刷新诊断路径，默认网络事件采用 debounce，Snapshot 内容未变化时 Lifecycle 不增加 revision。此项仅为静态审计，真实设备 idle 的 callback/wakeup/packet/thread/CPU 计量仍 OPEN，详见专题审计第 20.8 节。
