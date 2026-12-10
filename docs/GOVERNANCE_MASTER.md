@@ -630,3 +630,12 @@
 - **ACK Receipt 动态边界：** 当前 CI 包含源码契约检查与 Android 构建；“旧 Listener 收到 ACK 后、异步 Worker 执行前 Listener 失效”的精确 stale-context 竞态尚未在当前生产候选中单独做端到端动态注入测试，不能宣称该竞态已被真机复现。
 - **设备边界：** 两批生产 APK 均未完成 ZTE ↔ Note8 双向消息闭环。下一次现场验收只做一次必要的双向闭环，核对 messageId、Fragment、Inbox durable commit、最终 chat.ack 与 Outbox acked；CI 通过不等于聊天已恢复。
 - **阶段边界：** TS-NET-01 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；本节只记录指定治理代码同步与 CI，不表示 Stage 0 Exit 或 Framework Design Freeze 通过。
+
+
+## 3.12 R-ACK / R-RETRY 候选验证结果（2026-12-10）
+
+- 隔离候选分支 `test/r-ack-receipt-race-20261210` 当前 HEAD：`d739b5dbf22d37ec01c28c4c952d2a71cdc1e0c3`；相对生产 `feature/lan-p2p-v2-only` HEAD `599b8588607cba837488679cc6e7cd25a2cc84d3` ahead 7 commits、behind 0。生产分支未修改。
+- R-ACK Receipt 与 R-RETRY per-message/per-peer ACK/UDP 门禁已完成候选自动化验证。新增 gate 异常退出清理与同目标重新进入测试已随 PR [#6](https://github.com/shua00/rebackmyphone3/pull/6) squash 合并到隔离候选分支；PR #6 已合并，不是生产 PR。
+- 候选 CI Run [48463492687](https://github.com/shua00/rebackmyphone3/actions/runs/48463492687)（#2992）8/8 Jobs success；补充测试 CI Run [48471942727](https://github.com/shua00/rebackmyphone3/actions/runs/48471942727)（#2993）8/8 Jobs success。#2993 包含 Android `:app:testDebugUnitTest`、Debug APK、`includeDiagnostics=false` Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器及 Linux/Windows Rescue2 模型验证；Artifact ID `16366157068`，828,150 bytes。
+- #2993 为使隔离测试分支触发既有 push-only CI，曾临时加入精确分支过滤项；验证后已恢复原工作流配置，候选工作流 Blob 为 `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。临时触发配置不保留在最终候选差异中。
+- **状态边界：** 这是隔离候选与 CI 完成，不等于生产同步、生产分支 CI 或真机验收。下一步创建/审查面向生产分支的 PR；在取得明确生产合并批准前不合并。R-08 WINDOW 语义、重试常量和退避策略未改变；R-ACK/R-RETRY 以外的 R-DISCOVERY/R-RESOURCE 尚未纳入本批。
