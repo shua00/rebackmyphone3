@@ -21,8 +21,8 @@ public class LanChatDispatchContextTest {
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         try {
-            LanChatListenerRuntime.Lease lease = runtime.register("path-A", socket, version, owner);
-            LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "path-A", lease.generation);
+            LanChatListenerRuntime.Lease lease = runtime.register(path.snapshotFingerprint(), socket, version, owner);
+            LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, path.snapshotFingerprint(), lease.generation);
             assertNotNull(context); assertSame(lease, context.lease); assertSame(owner, context.resourceOwner);
             assertSame(version, context.pathVersion); assertEquals("context-epoch-A", context.serviceEpoch);
             assertTrue(context.lease.resourceLeaseId > 0L);
@@ -39,8 +39,8 @@ public class LanChatDispatchContextTest {
         LanDispatchGate gate = new LanDispatchGate("context-epoch-B");
         DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         try {
-            LanChatListenerRuntime.Lease lease = runtime.register("path-A", socket, version, owner);
-            LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "path-A", lease.generation);
+            LanChatListenerRuntime.Lease lease = runtime.register(path.snapshotFingerprint(), socket, version, owner);
+            LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, path.snapshotFingerprint(), lease.generation);
             assertNotNull(context); AtomicBoolean sent = new AtomicBoolean(false);
             assertTrue(context.dispatch(gate, lifecycle, () -> sent.set(true))); assertTrue(sent.get());
             gate.withPathWrite(path.identity(), () -> { owner.revoke(); runtime.remove(lease); });
@@ -73,16 +73,16 @@ public class LanChatDispatchContextTest {
         DatagramSocket unicast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         DatagramSocket broadcast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         try {
-            LanChatListenerRuntime.Lease unicastLease = runtime.register("role-path",
+            LanChatListenerRuntime.Lease unicastLease = runtime.register(pathSnapshot.snapshotFingerprint(),
                     LanChatListenerKey.Role.UNICAST, unicast, version, unicastOwner);
-            LanChatListenerRuntime.Lease broadcastLease = runtime.register("role-path",
+            LanChatListenerRuntime.Lease broadcastLease = runtime.register(pathSnapshot.snapshotFingerprint(),
                     LanChatListenerKey.Role.BROADCAST_INGRESS, broadcast, version, broadcastOwner);
             LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, broadcast,
-                    "role-path", LanChatListenerKey.Role.BROADCAST_INGRESS, broadcastLease.generation);
+                    pathSnapshot.snapshotFingerprint(), LanChatListenerKey.Role.BROADCAST_INGRESS, broadcastLease.generation);
             assertNotNull(context);
             assertEquals(LanChatListenerKey.Role.BROADCAST_INGRESS, context.role);
             assertSame(broadcastLease, context.lease);
-            assertNull(LanChatDispatchContext.capture(runtime, broadcast, "role-path",
+            assertNull(LanChatDispatchContext.capture(runtime, broadcast, pathSnapshot.snapshotFingerprint(),
                     LanChatListenerKey.Role.UNICAST, broadcastLease.generation));
             assertTrue(context.isCurrent());
             assertTrue(runtime.isCurrent(unicastLease));
@@ -104,12 +104,12 @@ public class LanChatDispatchContextTest {
         DatagramSocket unicast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         DatagramSocket ingressSocket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         try {
-            LanChatListenerRuntime.Lease unicastLease = runtime.register("reply-path",
+            LanChatListenerRuntime.Lease unicastLease = runtime.register(path.snapshotFingerprint(),
                     LanChatListenerKey.Role.UNICAST, unicast, version, unicastOwner);
-            LanChatListenerRuntime.Lease ingressLease = runtime.register("reply-path",
+            LanChatListenerRuntime.Lease ingressLease = runtime.register(path.snapshotFingerprint(),
                     LanChatListenerKey.Role.BROADCAST_INGRESS, ingressSocket, version, ingressOwner);
             LanChatDispatchContext ingress = LanChatDispatchContext.capture(runtime, ingressSocket,
-                    "reply-path", LanChatListenerKey.Role.BROADCAST_INGRESS, ingressLease.generation);
+                    path.snapshotFingerprint(), LanChatListenerKey.Role.BROADCAST_INGRESS, ingressLease.generation);
             assertNotNull(ingress);
             LanChatDispatchContext reply = LanChatDispatchContext.captureUnicastReplyContext(runtime, ingress);
             assertNotNull(reply);
@@ -132,11 +132,11 @@ public class LanChatDispatchContextTest {
         DatagramSocket unicast = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         DatagramSocket ingressSocket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         try {
-            runtime.register("reply-path", LanChatListenerKey.Role.UNICAST, unicast, version, unicastOwner);
-            LanChatListenerRuntime.Lease ingressLease = runtime.register("reply-path",
+            runtime.register(path.snapshotFingerprint(), LanChatListenerKey.Role.UNICAST, unicast, version, unicastOwner);
+            LanChatListenerRuntime.Lease ingressLease = runtime.register(path.snapshotFingerprint(),
                     LanChatListenerKey.Role.BROADCAST_INGRESS, ingressSocket, version, ingressOwner);
             LanChatDispatchContext ingress = LanChatDispatchContext.capture(runtime, ingressSocket,
-                    "reply-path", LanChatListenerKey.Role.BROADCAST_INGRESS, ingressLease.generation);
+                    path.snapshotFingerprint(), LanChatListenerKey.Role.BROADCAST_INGRESS, ingressLease.generation);
             assertNotNull(ingress);
             ingressOwner.revoke();
             assertNull(LanChatDispatchContext.captureUnicastReplyContext(runtime, ingress));
@@ -160,12 +160,12 @@ public class LanChatDispatchContextTest {
         DatagramSocket socketA = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         DatagramSocket socketB = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         try {
-            LanChatListenerRuntime.Lease leaseA = runtime.register("path-A", socketA, versionA, ownerA);
-            LanChatListenerRuntime.Lease leaseB = runtime.register("path-B", socketB, versionB, ownerB);
+            LanChatListenerRuntime.Lease leaseA = runtime.register(pathA.snapshotFingerprint(), socketA, versionA, ownerA);
+            LanChatListenerRuntime.Lease leaseB = runtime.register(pathB.snapshotFingerprint(), socketB, versionB, ownerB);
             LanChatDispatchContext contextA = LanChatDispatchContext.capture(
-                    runtime, socketA, "path-A", leaseA.generation);
+                    runtime, socketA, pathA.snapshotFingerprint(), leaseA.generation);
             LanChatDispatchContext contextB = LanChatDispatchContext.capture(
-                    runtime, socketB, "path-B", leaseB.generation);
+                    runtime, socketB, pathB.snapshotFingerprint(), leaseB.generation);
             assertNotNull(contextA);
             assertNotNull(contextB);
 
