@@ -2518,3 +2518,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 复用已有 Path Lifecycle Generation 与 STA/AP 路由隔离测试，不增加重复覆盖。
 - Run #3004（ID `48485080487`）8/8 Jobs success。Artifact ID `16372901331`（830,504 bytes），SHA-256 `9d30c6bf6a63c7ef139bda5d286e1701417f31af4c759fa7c7f396b3617b5ccb`。
 - 真实双 Secondary Listener UDP + nonce ingress + route binding 的 Service 级组合验证仍待完成；生产分支未改运行时代码。
+
+## 2026-12-10 三机热点/路由器切换现场结果
+
+- tempfs/rz/c1 三台设备均为 20261209-2343-V2520，其 base CI Run #48339240670 对应 SHA 0bc9c7f，比 PR #7 生产合并 SHA 8cfccd7 早 7 个提交。因此这批日志属于 PR #7 前的现场基线，不可当作 PR #7 后的手机验收。
+- 网络变化：4X 从 ZTE 热点 192.168.9.246 转到 JRDPTSYXM/192.168.1.230；Note8 从 192.168.1.159 变为 192.168.1.32；ZTE 主 Wi-Fi 192.168.1.133 并同时出现热点接口 192.168.9.213，13:27:36 AP/Tether 状态事件后移除 wlan2。
+- 三机间多条消息最终有接收端持久化和发送端 ACK 闭环，包含 ZTE -> 4X/Note8、4X -> ZTE/Note8、Note8 -> ZTE/4X。
+- 明确异常：设备地址已切换后仍对旧热点地址 192.168.9.160 / 192.168.9.246 发起 Directed Challenge 并超时。全日志分别命中 4X 22、Note8 50、ZTE 71 条 expectedEndpoint=192.168.9.* 超时行；短窗口还有明显 Outbox/UDP/discovery 高频活动。
+- 新增重点：旧 Peer Endpoint 失效/降权；Wi-Fi 与 AP/Tether 事件交错去重；无 Internet 但 LAN 可用的判定；STA/AP/VPN 多接口隔离。详细证据见 R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md 第 16 节。
