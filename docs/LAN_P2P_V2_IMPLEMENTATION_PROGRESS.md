@@ -2595,3 +2595,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Artifact `16392272749`，ZIP 836,079 bytes。Diagnostic Debug APK 502,156 bytes，SHA-256 `8e101263884a46f552c4b736d4ca0ef24b942e2a5c8ddbc60e1c448d9cd14fe3`；Slim Release APK 341,147 bytes（unsigned），SHA-256 `227155cf6007a7bc7030687f49048c114dadae8cfa9f1f1f9b1e5dbafd94e901`。归档 digest：`cfadb6be937abe71b11873ec932b8ff57476ac51fe91b6a91bd0129af68af374`。
 - workflow filter 已恢复；候选分支当前 HEAD `55f5c51f63751e7b76d46ba41bc5c479c0832839`，生产分支 HEAD `3f48995e857212dd42b94063f9e2e398511f8161`，生产分支未修改。
 - 验收边界：这是模型级 ACK/Path/Outbox 交错闭环，不代表真机 ACK ingress、UDP Socket 路由、OEM 回调时序、T_recover 或 idle resource 已验收。下一阶段转向生产代码审计与真机日志验证。
+
+
+## 2026-12-10：ACK 收发/Receipt 文件日志与三机旧版基线审计（Run #3029）
+
+- 回看 `tempfs/rz/c1` 三机日志，全部为旧构建 `20261209-2343-V2520`：R4X 接口候选枚举 40 次（20 次 capabilities 触发），Note8 64 次（46 次），ZTE 293 次（258 次）。R4X 对 ZTE 旧地址 `192.168.1.133:8888` 有 71 次 directed challenge timeout；ZTE 对 R4X 多个旧/新 Endpoint 也有重复 timeout。旧日志仍有双向消息和固定目标全部持久化 ACK 证据，不能归结为完全断连；但没有 ACK ingress/TX 逐包文件日志。
+- 候选代码已将历史 Endpoint 定向挑战限制为当前 Path Fingerprint、Listener Generation、Service Instance 和未过期持久化证明完全匹配；同一网络事件共享一次不可变 PathSet。旧日志早于这些候选改动，不能作为其真机效果证明。
+- 本轮新增文件日志：`P2P chat.ack TX`（发送成功后）、`P2P chat.ack RX`（Receipt 捕获后、异步排队前）、`P2P chat.ack persisted`（SQLite ACK mutation 成功后），记录 message_id、peer、path、listenerGeneration、resourceLeaseId 与准入依据/耗时。只增加可观测性，不改协议、WINDOW、ACK准入或重试策略。
+- CI Run #3029 / ID `48525043608`，HEAD `e4c002bf79d894a4766d7cb5f2a57a17c1fb30e3`：8/8 Jobs success。Python 626 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests；Linux/Windows Rescue2、Windows Socket Binding、Android Unit Tests、Debug APK、Slim Release APK 全通过。
+- Artifact `16395915058`，ZIP 837,138 bytes，SHA-256 `ef2b77a0626a24123cc9de5b297602889e6936a5d575ef9108b0151d488d5889`。Diagnostic Debug APK 502,968 bytes SHA-256 `3ebd162a7f8920fb85ee939912ca963d023b58fcb19e7803221c816817c919c0`；Slim Release APK 341,659 bytes（unsigned）SHA-256 `a14a71083231515ead7478718b91c37e0671e329165706102e73f2fd11d9283f`。
+- 候选分支 workflow 恢复提交 `3ddd879d2447af98ec54cee51448e17948efe31d`；生产 HEAD `3f48995e857212dd42b94063f9e2e398511f8161` 未修改。下一轮需用 diagnostic APK 做三机同矩阵现场复测，比较枚举次数、旧 Endpoint challenge 次数，并关联 ACK TX/RX/persisted 日志；本轮 CI 不替代真机验收。
