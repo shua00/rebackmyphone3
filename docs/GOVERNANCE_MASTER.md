@@ -734,3 +734,6 @@
 - 新增网络维护队列拒绝恢复：当有界 `maintenanceExecutor` 满导致 coalesced network refresh 被拒绝时，state 保留 pending 并复用现有 `lanChatScheduler` 做 one-shot 250ms 重投，直到有队列容量；等待期间同类事件仍合并，不增加线程或周期扫描。新增队列饱和恢复测试。CI Run #3016 / ID `48507755366` 的非 Android 7 Jobs success，Android build pending；详见专题审计第 20.9 节。
 
 - CI 迭代：Run #3016 仅 hotspot coalescing 测试的 idle-state 断言存在观察时序竞争；已在提交 `df44632a7da5e1eed158c59598212763315d6e3a` 增加有界等待。Run #3017 / ID `48508264420` 正在复验，非 Android Jobs 已通过，Android Build APK pending。
+
+- Outbox saved Endpoint Probe 的 executor 发送闭包已增加二次校验：`LanChatDispatchContext.isCurrent()` + `LanChatStore.hasFreshVerifiedPeerRoute()`，防止 Endpoint 在异步排队期间 Path Snapshot/Listener/Service/Lease 失效后仍被挑战。CI Run #3018 / ID `48509210966` 8/8 success，Artifact `16385094812`，832,563 bytes，SHA-256 `9b9ef7de7ea00facdbbf664b247ebd2c5da6c8bc2589a7affcddfcb0ca20c6a7`。
+- 2026-12-10 三机日志显示 Wi-Fi capabilities changed 的候选枚举记录：R4X 10、Note8 23、ZTE 85；ZTE 当前每次 Transfer refresh 至少存在 4 次本地接口枚举/Path Set 构建，且 Wifi refresh 之前 Chat Path Plan 还会另构建一次。下批优先做一次事件一个共享不可变 Path Set 的重构，减少重复扫描，详见专题审计 20.11。该日志计数不是 callback/CPU 计量。
