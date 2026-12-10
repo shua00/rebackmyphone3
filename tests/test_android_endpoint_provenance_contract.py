@@ -9,6 +9,27 @@ import unittest
 
 
 class AndroidEndpointProvenanceContractTest(unittest.TestCase):
+    def test_queued_challenge_revalidates_exact_snapshot_and_durable_lease_before_tx(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+        start = service.index("private void transmitLocalUdpMessageInternal(")
+        end = service.index("private void sendLanUdpPacket(", start)
+        send = service[start:end]
+
+        queue_start = send.index("lanChatProbeExecutor.execute(")
+        queue_end = send.index("if (!challengeDispatched) return;", queue_start)
+        queued_probe = send[queue_start:queue_end]
+        dispatch_gate = queued_probe.index("() -> {")
+        tx_call = queued_probe.index("sendDirectedPeerChallenge(socketDispatchContext, socket,")
+        self.assertIn("socketDispatchContext.isCurrent()", queued_probe[dispatch_gate:tx_call])
+        self.assertIn("store.hasFreshVerifiedPeerRoute(challengePeerId", queued_probe[dispatch_gate:tx_call])
+        self.assertIn("socketDispatchContext.pathFingerprint", queued_probe[dispatch_gate:tx_call])
+        self.assertIn("socketDispatchContext.listenerGeneration", queued_probe[dispatch_gate:tx_call])
+        self.assertIn("serviceInstanceId", queued_probe[dispatch_gate:tx_call])
+        self.assertLess(dispatch_gate, tx_call)
+
     def test_saved_endpoint_challenge_is_gated_by_current_path_provenance(self):
         root = Path(__file__).resolve().parents[1]
         service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
