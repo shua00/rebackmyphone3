@@ -63,7 +63,7 @@ public class LanChatAckIngressReceiptTest {
             path = LanNetworkPath.localInterfaceCandidate("wlan0",
                     (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
                     (Inet4Address) InetAddress.getByName("192.168.50.255"));
-            pathKey = path.identity().stableKey();
+            pathKey = path.snapshotFingerprint();
             peerAddress = InetAddress.getByName("192.168.50.3");
             endpoint = new InetSocketAddress(peerAddress, peerPort);
             version = lifecycle.reconcileCompletePlan(Collections.singletonList(path))
