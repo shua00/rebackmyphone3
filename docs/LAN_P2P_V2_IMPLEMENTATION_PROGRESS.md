@@ -2649,3 +2649,16 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 测试确认原消息重新进入 loadPending()，原收件人仍是唯一目标、未 ACK 状态保留且重试预算被恢复；没有把后来设备加入旧消息。
 - 该测试证明 Service Listener-ready 事件确实进入 SQLite Outbox 恢复流程并恢复固定目标的发送资格；它不声称模拟真实对端接收或 ACK 完成。真实 UDP 路由验证与对端 ACK 仍是后续独立门禁。
 - waiting_peers 的边界保持不变：发现窗口结束且无任何目标的消息仍为冻结状态，不会在恢复事件中加入迟到设备。该行为由现有 expiredDiscoveryWindowRemainsFrozenAfterCloseAndReopen 等 Store 测试保护。
+
+
+## 2026-12-10：消息收发与 ACK 的双服务 UDP/SQLite 集成门禁
+
+- 新增 `chatMessageLostAckSurvivesServiceRestartAndRemainsIdempotent`：真实 TrackingService Listener 收到 authenticated `chat.message`，先提交 SQLite Inbox 再发真实 UDP `chat.ack`；模拟 ACK 丢失并销毁/重建 Service 后，以相同 `message_id` 重发，验证 Inbox 复合唯一键仍只保留一行且重复消息会重新 ACK。
+- 新增 `twoServiceEndpointsCompleteChatMessageAckOverRealUdpAndIndependentSqlite`：两个独立 Robolectric TrackingService、独立 SQLite 文件、独立 Path Lifecycle/Owner/Lease/Dispatch Context；生产 packet builder 生成消息，两个真实 loopback UDP Socket 完成 A→B 消息、B→A ACK、A 的 SQLite 固定 Outbox target 确认。第一次 ACK 被丢弃后重发同一 ID，B 仍只保留一条 Inbox 记录并再次 ACK。
+- 新增 `delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget`：先通过真实 UDP 收到 ACK 数据报，再撤销旧 Path Owner/Lease，延迟执行入站处理；旧 Context 无法取得 `LanChatAckIngressReceipt`，ACK 工作线程完成后原固定目标仍为 `TARGET_ATTEMPT_RESERVED`，不被标记为已确认。
+- Run #3046（48612591053）8/8 Jobs 成功，包含 Service restart + SQLite 幂等/重复 ACK 测试；Artifact 16437645336，SHA-256 `ca575172be58e6cefc350c9d515a714a406850a4434cea758be74b6792436bf3`。
+- Run #3047/#3048 分别捕获测试代码编译问题（缺失断言导入、SQLite 文件打开重载参数类型）；仅修正测试 harness，没有修改生产代码。
+- Run #3049（48614475374）确认双服务真实 UDP/独立 SQLite 测试通过；唯一失败为旧路径测试把未 ACK 的正确状态误判为 `pending`，实际状态是 `attempt_reserved`。已改用生产状态常量，并增加 stale receipt 为空、ACK executor 完成后状态不变的断言。
+- Run #3050（48615234206）8/8 Jobs 全部成功；Android `testDebugUnitTest`、Debug APK、Slim Release APK 成功。Artifact 16439765102，838267 bytes，SHA-256 `9d3679a86ed483d16640a8fa30941bbd73757dd82a319c0bc99df6440732498c`。
+- 证据等级：ROBOLECTRIC_SERVICE_INTEGRATION + REAL_LOOPBACK_UDP + TWO_INDEPENDENT_SQLITE_STORES。仍不等价于 Android OS Network.bindSocket、真实 Wi-Fi/热点/VPN 多网络变化或真机及时性验收；本测试中的 Outbox attempt/endpoint evidence 由 Store 测试前置，尚未覆盖生产 Outbox 发送调度器完整发送链。
+- 生产分支未修改；PR #9 未合并；真机验收仍暂停。下一道门禁是将 Path refresh/Listener-ready Outbox recovery、生产发送调度器、真实 UDP 对端 ACK 串成一个连续服务闭环，并继续检查网络变化后旧 Endpoint/Path 的淘汰与恢复。

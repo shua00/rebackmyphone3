@@ -911,3 +911,13 @@ workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631f
 - 新增 listenerReadyRecoveryReopensOnlyOriginalFixedOutboxRecipients：固定目标消息先达到每目标最大尝试数并进入暂停状态；真实 TrackingService Listener 启动并完成 Snapshot-only handoff 后，Listener-ready callback 使消息重新进入 pending；验证唯一原始目标保留且没有晚加入 Peer。
 - 此测试证明服务事件到 SQLite 恢复资格的闭环，不证明实际网络送达/ACK。下一层需要在受控 UDP 接收端验证 chat.message TX、接收端持久化和 chat.ack TX/RX/SQLite ACK 落账。
 - 风险边界：waiting_peers 不在 loadPending() 和全局恢复重开范围内；已过期且无固定目标的发现窗口保持终态。不要为了通过此测试放宽 WINDOW。若要满足“窗口结束后无目标消息仍可送达”，须另行评审新的准入语义与用户确认。
+
+
+### 9.11 双服务消息/ACK/SQLite 与旧路径 ACK 隔离（Run #3046–#3050）
+
+- `chatMessageLostAckSurvivesServiceRestartAndRemainsIdempotent`：Robolectric TrackingService 实际 UDP Listener 接收 authenticated `chat.message`；接收端 SQLite 先落 Inbox 后回 ACK。模拟 ACK 丢失并重建 Service，重发相同 `message_id`，SQLite 复合唯一键保证只有一条 Inbox 记录，接收端再次回 ACK。
+- `twoServiceEndpointsCompleteChatMessageAckOverRealUdpAndIndependentSqlite`：两个独立 TrackingService、两个独立 SQLite 文件、两组 Path Lifecycle/Owner/Lease/Dispatch Context，使用真实 loopback UDP Socket。生产 packet builder 生成 A→B 消息；B 的生产接收 handler 持久化后回 `chat.ack`；A 的生产 handler 将 ACK 写回自己的固定 Outbox target。第一次 ACK 丢弃后，A 重发同一 ID，B 不重复插入但再次 ACK，A 最终将原目标标记 acked。
+- `delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget`：先由真实 UDP Socket 收到 ACK 数据报，再撤销旧 Owner/Lease 并使 Dispatch Context stale，延迟执行处理；stale Context 无法捕获 `LanChatAckIngressReceipt`，处理完成后 Outbox target 仍保持 `TARGET_ATTEMPT_RESERVED`，未被误确认。
+- Run #3046（48612591053）8/8 成功；Run #3050（48615234206）8/8 成功。#3047/#3048 测试编译问题、#3049 状态预期错误均已在候选测试代码修正；#3050 的 Android Unit Tests、Debug APK、Slim Release APK 均通过。
+- 证据等级为 `ROBOLECTRIC_SERVICE_INTEGRATION + REAL_LOOPBACK_UDP + TWO_INDEPENDENT_SQLITE_STORES`。该证据覆盖服务协议处理与 SQLite 闭环，不等同于 Android OS Network.bindSocket 或真机网络切换。当前双服务测试仍通过 Store 前置 attempt/endpoint evidence，尚未把生产 Outbox 发送调度器与 Path refresh/Listener-ready recovery 一起纳入同一端到端用例。
+- 真机验收继续暂停。下一阶段必须补生产 Outbox 发送调度器实际发包、Path refresh 后自动恢复、旧 Endpoint 淘汰、新 Path 及时接管，以及三设备 STA/AP/VPN 网络矩阵；不得放宽 stale gate 或 WINDOW 语义。

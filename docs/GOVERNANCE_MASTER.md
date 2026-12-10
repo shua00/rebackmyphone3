@@ -784,3 +784,14 @@
 - 新增固定收件人 Outbox 服务级测试：在 SQLite 中预置已耗尽重试预算的消息，启动/迁移主 Listener，等待新 Lease ready 触发恢复事件，确认消息重新进入 pending 并保持原收件人集合不变。
 - 验收等级：ROBOLECTRIC_SERVICE_INTEGRATION + SQLite durable-state recovery；不等价于真实对端收到 UDP 或 ACK。
 - waiting_peers 继续遵守 WINDOW 冻结规则，不允许通过恢复事件补加迟到收件人；若产品要求无收件人消息在窗口关闭后仍可送达，必须先单独修订准入策略，不能在本修复中暗中放宽。
+
+
+## 2026-12-10：消息投递与 ACK 双服务集成证据（候选 PR #9）
+
+- 候选分支：`fix/primary-snapshot-dispatch-20261210`；本批未修改生产分支 `feature/lan-p2p-v2-only`，PR #9 未合并。
+- Run #3046（48612591053）8/8 Jobs 成功：覆盖接收端 SQLite 持久化、Service 重建后相同 message_id 幂等、重复消息再次 ACK。
+- Run #3050（48615234206）8/8 Jobs 成功：新增两个独立 TrackingService/独立 SQLite 的真实 loopback UDP 消息与 ACK 往返、ACK 丢失重发，以及旧 Path 迟到 ACK 拒绝；Android Unit Tests、Debug APK、Slim Release APK 均成功。Artifact 16439765102，SHA-256 `9d3679a86ed483d16640a8fa30941bbd73757dd82a319c0bc99df6440732498c`。
+- #3047/#3048 的失败来自测试代码编译问题，#3049 的唯一失败来自测试对 `attempt_reserved` 状态的错误预期；均已在 #3050 的候选提交中修正。不得把中间失败归因于生产运行时缺陷，也不得隐去测试修正过程。
+- 测试证据等级：`ROBOLECTRIC_SERVICE_INTEGRATION + REAL_LOOPBACK_UDP + TWO_INDEPENDENT_SQLITE_STORES`。这证明生产 packet builder/handler、接收端持久化、ACK 发出/接收和固定目标确认的服务级闭环；不证明 Android OS Network binding、真实 Wi-Fi/热点/VPN、多接口切换或真机及时性。
+- 当前仍未完全覆盖生产 `retryPendingLanChatMessages` 发送调度器与 Path refresh/Listener-ready recovery 在同一端到端用例中的联动；必须继续补齐，不能仅凭当前双服务 UDP 测试恢复真机验收。
+- WINDOW 固定收件人集合、窗口关闭不新增 Peer、`waiting_peers` 冻结语义和重试常量均未修改。生产同步/PR 合并仍需单独授权。
