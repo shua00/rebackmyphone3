@@ -2510,3 +2510,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增真实 TrackingService/Robolectric 旧 nonce 清理测试，验证 `clearPendingPeerChallenge(oldNonce)` 不会移除较新 nonce 的 latch 或 Peer expectation。
 - Run #3003（ID `48484570589`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 全部通过。Artifact ID `16372905353`（830,723 bytes），SHA-256 `f339275baeac1f83b463e072d61db67f8dd39d7d01baa55827f54366a23e6273`。
 - D-01 仍需 Service 级可控时钟、timeout scheduler 和 UDP observer，覆盖完整 0/1499/1500/2500ms nonce 生命周期；生产分支未改运行时代码。
+
+
+## 2026-12-10：D-03 Path A/B Context/Lease 隔离 CI 通过
+
+- 新增 Path A 撤销并重建、Path B 保持原 Generation 的 DispatchContext 测试；验证 A 旧 Context 不再可用且不会因重建复活，B Lease/Context 继续可用并可 dispatch。
+- 复用已有 Path Lifecycle Generation 与 STA/AP 路由隔离测试，不增加重复覆盖。
+- Run #3004（ID `48485080487`）8/8 Jobs success。Artifact ID `16372901331`（830,504 bytes），SHA-256 `9d30c6bf6a63c7ef139bda5d286e1701417f31af4c759fa7c7f396b3617b5ccb`。
+- 真实双 Secondary Listener UDP + nonce ingress + route binding 的 Service 级组合验证仍待完成；生产分支未改运行时代码。
