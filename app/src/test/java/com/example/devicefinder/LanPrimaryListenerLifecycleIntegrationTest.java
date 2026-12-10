@@ -179,28 +179,33 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
 
     @Test
     public void delayedOldLeaseRemovalCannotRemoveReplacementLease() throws Exception {
-        LanNetworkPath first = path("wlan0", "192.168.80.2", "192.168.80.255");
+        LanNetworkPath samePath = path("wlan0", "192.168.80.2", "192.168.80.255");
         LanPathLifecycle lifecycle = new LanPathLifecycle("late-cleanup-epoch");
-        LanPathVersion version = lifecycle.reconcileCompletePlan(Collections.singletonList(first))
-                .current.versionFor(first.identity());
+        LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(samePath)).current.versionFor(samePath.identity());
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         LanDispatchGate gate = new LanDispatchGate("late-cleanup-epoch");
-        Installed old = install(lifecycle, runtime, gate, first, version);
-        LanNetworkPath latest = path("wlan0", "192.168.82.2", "192.168.82.255");
-        assertTrue(gate.withPathWrites(Collections.singletonList(first.identity()),
-                () -> lifecycle.reconcileCompletePlan(Collections.singletonList(latest))));
-        assertTrue(gate.withPathWrites(Collections.singletonList(first.identity()), old.owner::revoke));
-        old.close();
-        Installed replacement = install(lifecycle, runtime, gate, latest, version);
+        Installed old = install(lifecycle, runtime, gate, samePath, oldVersion);
+
+        // Revoke and retire the logical generation, then recreate the same Listener Key.
+        assertTrue(gate.withPathWrites(Collections.singletonList(samePath.identity()), () -> {
+            old.owner.revoke();
+            lifecycle.reconcileCompletePlan(Collections.emptyList());
+            lifecycle.reconcileCompletePlan(Collections.singletonList(samePath));
+        }));
+        LanPathVersion newVersion = lifecycle.versionFor(samePath.identity());
+        assertNotEquals("re-added Path must receive a new generation", oldVersion, newVersion);
+        Installed replacement = install(lifecycle, runtime, gate, samePath, newVersion);
         try {
-            assertFalse("compare-and-remove must not remove a newer Lease",
+            assertNotEquals(old.lease.resourceLeaseId, replacement.lease.resourceLeaseId);
+            assertFalse("late compare-and-remove must reject the superseded Lease",
                     runtime.remove(old.lease));
-            assertSame(replacement.lease, runtime.get(latest.snapshotFingerprint()));
+            assertSame("replacement Lease must remain indexed under the same Listener Key",
+                    replacement.lease, runtime.get(samePath.snapshotFingerprint()));
             assertTrue(dispatch(replacement.context, gate, lifecycle));
             assertFalse(old.context.isCurrent());
         } finally {
-            retire(gate, runtime, old);
+            old.close();
             retire(gate, runtime, replacement);
         }
-    }
-}
+    }}
