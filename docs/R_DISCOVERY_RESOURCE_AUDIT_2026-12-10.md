@@ -805,3 +805,19 @@ workflow 临时 branch filter 已恢复；候选分支恢复提交为 `55f5c51f6
 CI Run #3029 / ID `48525043608`，测试 HEAD `e4c002bf79d894a4766d7cb5f2a57a17c1fb30e3`：8/8 Jobs success。Python 626 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests；Linux/Windows Rescue2、Windows Socket Binding、Android Debug Unit Tests、Debug APK 和 Slim Release APK 全部通过。Artifact `16395915058`，ZIP 837,138 bytes，SHA-256 `ef2b77a0626a24123cc9de5b297602889e6936a5d575ef9108b0151d488d5889`。Diagnostic Debug APK 502,968 bytes，SHA-256 `3ebd162a7f8920fb85ee939912ca963d023b58fcb19e7803221c816817c919c0`；Slim Release APK 341,659 bytes（unsigned），SHA-256 `a14a71083231515ead7478718b91c37e0671e329165706102e73f2fd11d9283f`。
 
 workflow 临时 filter 已恢复；候选分支当前 HEAD 为恢复提交 `3ddd879d2447af98ec54cee51448e17948efe31d`，生产分支 HEAD 仍为 `3f48995e857212dd42b94063f9e2e398511f8161`，生产分支未修改。验证边界：本轮只增加 ACK 观测，不证明真实 ACK 丢包、真机网络恢复时延或事件过滤后的实际枚举降幅。下一轮真机验证应安装本轮 diagnostic APK，比较同样网络切换矩阵下的接口枚举/旧 Endpoint challenge，并关联两端 `chat.ack TX → chat.ack RX → chat.ack persisted`。
+
+
+### 20.19 首次 Path Plan 发布前的主 UDP Listener 启动竞态（CI Run #3030 passed）
+
+三机旧版日志中 Note8 与 ZTE 的启动自愈记录出现 `自愈心跳异常: path fingerprint is required`。源码链路已确认异常来源：启动自愈可能在首个完整 LAN Path Plan 发布前调用 `triggerRescueListener()`；此时 `lanChatListenerPathPlan` 与 `wifiLanFingerprint` 都可能尚未就绪，`startRescueListener()` 计算出 null `listenerPathFingerprint`，随后旧兼容构造函数创建 `LanChatListenerInstance`，其 `LanChatListenerKey` 构造立即拒绝空 fingerprint。此前 `refreshLanChatListenerPathPlan` 在发布非空计划后只处理已有主 Listener 的重启/升级，没有在“主 Listener 尚未创建”时补启动，因此首次启动可能依赖另一个网络刷新路径兜底。
+
+本轮候选修复：
+1. `startRescueListener()` 在 fingerprint 为 null/空白时明确记录 deferred 并返回，不再把正常启动时序竞态当作自愈异常。
+2. 完整非空 Path Plan 已发布、Secondary Listener reconciliation 完成后，如果当前没有运行中的主 Listener 且 `activePrimary == null`，立即通过现有 `triggerRescueListener()` 启动主 Listener。此调用复用既有路径事件，不新增线程、轮询或定时器；若另一启动并发先完成，`triggerRescueListener()` 内部仍会检查运行状态。
+3. 新增静态回归契约，约束 fingerprint guard 必须早于 Listener 实例构造，并约束 Path Plan 发布后具备缺失主 Listener 的恢复启动路径。
+
+CI Run #3030 / ID `48526072073`，测试 HEAD `6389c6c4e5e5361a47f7b034e438ebd59d09aefa`：8/8 Jobs success。Python 627 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests；Linux/Windows Rescue2、Windows Socket Binding、Android Debug Unit Tests、Debug APK 与 Slim Release APK 全部通过。Artifact `16395976078`，ZIP 837,312 bytes，SHA-256 `27aba345a005fdfd3e4d856556e6413d4a72f050e68c835707785cab56868432`。Diagnostic Debug APK 503,165 bytes，SHA-256 `ec5beded4cc68b357298dec1b13f6515e9fc2925d097a9341e5c3f75dc124edf`；Slim Release APK 341,755 bytes（unsigned），SHA-256 `6bf4cdf039b07447303334fe2a811987e9e76062d6a6760408efca028b386312`。
+
+workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631fcc8336ad332c0bbb6aeae`，生产分支 HEAD 仍为 `3f48995e857212dd42b94063f9e2e398511f8161`，两分支 workflow Blob SHA 均为 `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`，生产分支未修改。
+
+验证边界：CI 证明源码构建和静态契约通过，不能替代 Note8/ZTE 在启动自愈先于 NetworkCallback 的真实时序验证。下一轮安装 diagnostic APK 后，重点检查该异常是否消失、`LAN Path Plan ready; starting primary listener` 是否出现、随后是否出现 Listener Lease ready/UDP bound，以及消息/ACK 是否恢复。
