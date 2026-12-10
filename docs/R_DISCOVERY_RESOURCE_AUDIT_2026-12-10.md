@@ -746,3 +746,14 @@ CI Run #3024 / ID `48512686061`：8/8 Jobs success，620 Python tests、Android 
 CI Run #3025 / ID `48514803717` 已完成，8/8 Jobs success；Python 622 tests（skipped=1）、Android Debug Unit Tests、Debug APK、Slim Release APK、Linux/Windows 三节点模拟器、Rescue2 模型和 Windows Socket Binding 全部通过。Artifact `16388097485`，835,867 bytes，SHA-256 `aa54a1a7c3ae8d7e9ceb28f65cfb130f919db745e17f6f7cb6fdbf4b73e6079c`。临时 workflow path filter 已恢复为生产原始内容，Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`；候选与生产 workflow 文件 Blob SHA 相同。生产分支没有修改。
 
 验证边界：这是模型级路径迁移/消息恢复准入，不是 Android 真机恢复时延证明；模型不模拟 OEM callback latency、DHCP、VPN routing 或真实 UDP 丢包。固定收件人集合保护只验证模型约束，不代表所有 Android Service 调度入口已完成端到端验收。
+
+
+### 20.15 多路径并存时单路径撤销隔离（CI Run #3026 passed）
+
+新增多路径并存回归：sender 与 peer 各自同时持有两条不同广播域的 LAN Path，分别建立两条独立 Route；撤销 peer 的其中一条 Path 后，只能撤销与该 Path Identity 对应的 Route，另一条 Path 的 Route 必须保留。随后发送新消息必须直接复用幸存 Route 完成接收端持久化和发送端 ACK，不得增加广播探测、路径候选枚举或新的发现成本。
+
+新增测试：test_retiring_one_peer_path_preserves_another_live_path_without_rediscovery，位于 tests/test_lan_p2p_three_node_simulator.py。该测试验证模型中的 Route/Path Identity 隔离和消息链路闭环；当前只覆盖目标端单 Path 撤销，发送端本地 Path 撤销、AP/STA 真实并存及 OEM callback 时序仍需后续矩阵覆盖。
+
+CI Run #3026 / ID 48516989966，提交 0093d7f1801682a4716da93a5d9a10f728e5d0aa：8/8 Jobs success；Python 623 tests（skipped=1），Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模型、Windows Socket Binding、Android Debug Unit Tests 与 APK 构建全部通过。Artifact 16389162579，835,821 bytes，SHA-256 ec517f429d3e94eb7066b84d5883537f045d4188e8c487a20934febead41fa3d。workflow 文件已恢复并复核与生产分支 Blob SHA 一致（d5f839ee7c92e52f444fde875a4c0f3e61a0bd63）；生产分支未修改。
+
+验证边界：该测试是确定性模型证据，不证明 Android 真实路径发现/撤销时延、并发回调竞态、底层 UDP 接口绑定或真机低功耗。不能据此认定完整多路径网络适应性已验收。
