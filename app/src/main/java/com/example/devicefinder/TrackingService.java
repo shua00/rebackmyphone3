@@ -472,6 +472,10 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CountDownLatch> pendingPeerChallenges =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final DirectedChallengeAdmissionRegistry directedChallengeAdmissions =
+            new DirectedChallengeAdmissionRegistry();
+    private final java.util.concurrent.ConcurrentHashMap<String, DirectedChallengeAdmissionRegistry.Admission>
+            pendingPeerChallengeAdmissions = new java.util.concurrent.ConcurrentHashMap<>();
     // At most one rejection diagnostic per live nonce; removed with the challenge lifecycle.
     private final java.util.concurrent.ConcurrentHashMap<String, Boolean> pendingPeerChallengeRejectionLogged =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -8320,9 +8324,11 @@ public class TrackingService extends Service implements LocationListener {
                 || !dispatchContext.isCurrent() || address == null
                 || expectedPeerId == null || expectedPeerId.isEmpty()
                 || !(port == 8888 || port == 8887 || port == 8889 || port == 8890)) return;
-        if (pendingPeerChallengeExpectedIds.containsValue(expectedPeerId)) return;
+        DirectedChallengeAdmissionRegistry.Admission admission =
+                directedChallengeAdmissions.tryAcquire(expectedPeerId, dispatchContext);
+        if (admission == null) return;
         sendPeerHello(dispatchContext, socket, address.getHostAddress(), new int[]{port}, true,
-                expectedPeerId, new java.net.InetSocketAddress(address, port));
+                expectedPeerId, new java.net.InetSocketAddress(address, port), admission);
     }
 
     private boolean registerPendingPeerChallengeIngress(String nonce, LanChatDispatchContext context) {
@@ -8381,6 +8387,13 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeIngress.remove(nonce);
         pendingPeerChallengeExpectedIds.remove(nonce);
         pendingPeerChallengeExpectedEndpoints.remove(nonce);
+        releasePendingPeerChallengeAdmission(nonce);
+    }
+
+    private void releasePendingPeerChallengeAdmission(String nonce) {
+        DirectedChallengeAdmissionRegistry.Admission admission =
+                pendingPeerChallengeAdmissions.remove(nonce);
+        if (admission != null) directedChallengeAdmissions.release(admission);
     }
 
     private void sendPeerHello(DatagramSocket socket, String address, int[] ports, boolean challengeOnly) {
@@ -8396,11 +8409,23 @@ public class TrackingService extends Service implements LocationListener {
     private void sendPeerHello(LanChatDispatchContext dispatchContext, DatagramSocket socket,
             String address, int[] ports, boolean challengeOnly, String expectedPeerId,
             java.net.InetSocketAddress expectedEndpoint) {
-        if (dispatchContext == null || dispatchContext.socket != socket || !dispatchContext.isCurrent()) return;
+        sendPeerHello(dispatchContext, socket, address, ports, challengeOnly,
+                expectedPeerId, expectedEndpoint, null);
+    }
+
+    private void sendPeerHello(LanChatDispatchContext dispatchContext, DatagramSocket socket,
+            String address, int[] ports, boolean challengeOnly, String expectedPeerId,
+            java.net.InetSocketAddress expectedEndpoint,
+            DirectedChallengeAdmissionRegistry.Admission admission) {
+        if (dispatchContext == null || dispatchContext.socket != socket || !dispatchContext.isCurrent()) {
+            if (admission != null) directedChallengeAdmissions.release(admission);
+            return;
+        }
         String nonce = java.util.UUID.randomUUID().toString();
         java.util.concurrent.CountDownLatch challengeLatch =
                 new java.util.concurrent.CountDownLatch(1);
         pendingPeerChallenges.put(nonce, challengeLatch);
+        if (admission != null) pendingPeerChallengeAdmissions.put(nonce, admission);
         if (!registerPendingPeerChallengeIngress(nonce, dispatchContext)) {
             clearPendingPeerChallenge(nonce);
             return;
@@ -8687,6 +8712,7 @@ public class TrackingService extends Service implements LocationListener {
                         pendingPeerChallengeExpectedIds.remove(nonce);
                         pendingPeerChallengeExpectedEndpoints.remove(nonce);
                         pendingPeerChallengeRejectionLogged.remove(nonce);
+                        releasePendingPeerChallengeAdmission(nonce);
                     }
                     LanChatStore store = lanChatStore;
                     if (store == null) {
