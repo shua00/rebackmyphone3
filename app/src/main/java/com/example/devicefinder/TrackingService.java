@@ -9515,10 +9515,11 @@ public class TrackingService extends Service implements LocationListener {
         java.util.concurrent.CountDownLatch latch = pendingChatAcks.get(messageId);
         java.util.Set<String> expected = pendingChatAckPeers.get(messageId);
         if (!ingressContext.isCurrent() && !receiptAdmitted) return;
+        long ackMutationStartedAt = android.os.SystemClock.elapsedRealtime();
         boolean persistedAck = runLanChatTargetAckMutation(messageId, senderId,
                 () -> store.acknowledge(messageId, senderId));
         if (persistedAck) {
-            long ackPersistMs = android.os.SystemClock.elapsedRealtime() - ackPersistStarted;
+            long ackPersistMs = android.os.SystemClock.elapsedRealtime() - ackMutationStartedAt;
             FileLogger.log(this, "CHAT", "P2P chat.ack persisted message=" + messageId
                     + " peer=" + senderId
                     + " receiptAdmitted=" + receiptAdmitted
@@ -9528,7 +9529,7 @@ public class TrackingService extends Service implements LocationListener {
                     + " path=" + ingressPath
                     + " listenerGeneration=" + ingressGeneration
                     + " resourceLeaseId=" + ingressContext.lease.resourceLeaseId
-                    + " queueMs=" + ackQueueMs + " dbMs=" + ackPersistMs);
+                    + " queueMs=" + ackQueueMs + " persistMs=" + ackPersistMs);
             boolean wasExpected = expected != null && expected.remove(senderId);
             // ACK acceptance is path-scoped; do not refresh the peer-wide compatibility cache.
             boolean discoveryBroadcastAck = !wasExpected && expected != null && expected.isEmpty()
