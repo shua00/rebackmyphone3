@@ -2166,8 +2166,10 @@ public class TrackingServiceLifecycleTest {
             endpointB = installServiceDatagramEndpoint(serviceB,
                     local.interfaceName, local.address, local.prefixLength, 8888, "outbox-executor-b");
             attachEndpointAsPrimarySender(endpointA);
+            // Robolectric services share the application SharedPreferences namespace.
+            // Set A before production packet construction; set B only after A's packet
+            // has been emitted, then restore A before its ACK ingress.
             setTestDeviceId(serviceA, peerA);
-            setTestDeviceId(serviceB, peerB);
 
             long now = System.currentTimeMillis();
             long routeVerifiedAt = android.os.SystemClock.elapsedRealtime();
@@ -2242,6 +2244,7 @@ public class TrackingServiceLifecycleTest {
                     + " message=" + deliveredEnvelope.optString("message_id"));
             assertEquals("production Outbox must deliver chat.message before receiver ACK",
                     "chat.message", deliveredEnvelope.optString("type"));
+            setTestDeviceId(serviceB, peerB);
             serviceB.handleSecondaryLanRealtimePacket(
                     endpointB.socket, delivered, android.os.SystemClock.elapsedRealtime(),
                     endpointB.context);
@@ -2285,6 +2288,7 @@ public class TrackingServiceLifecycleTest {
                     "your_private_secret_key");
             assertEquals("chat.ack", ackEnvelope.optString("type"));
             assertEquals(messageId, ackEnvelope.optString("message_id"));
+            setTestDeviceId(serviceA, peerA);
             serviceA.handleSecondaryLanRealtimePacket(
                     endpointA.socket, ack, android.os.SystemClock.elapsedRealtime(),
                     endpointA.context);
