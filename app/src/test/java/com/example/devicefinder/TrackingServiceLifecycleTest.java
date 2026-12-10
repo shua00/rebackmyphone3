@@ -1529,8 +1529,15 @@ public class TrackingServiceLifecycleTest {
             });
             assertTrue("maintenance worker must reach the deterministic queue barrier",
                     blockerEntered.await(2, TimeUnit.SECONDS));
-            for (int i = 0; i < 8; i++) {
-                maintenance.execute(() -> { /* fill the bounded maintenance queue */ });
+            // Service creation may already have queued startup maintenance work.
+            // Fill only the capacity that remains, and tolerate a concurrent producer
+            // winning the final slot; the blocked worker makes queue occupancy stable.
+            while (maintenance.getQueue().remainingCapacity() > 0) {
+                try {
+                    maintenance.execute(() -> { /* fill the bounded maintenance queue */ });
+                } catch (java.util.concurrent.RejectedExecutionException saturated) {
+                    break;
+                }
             }
             assertEquals("test must saturate the bounded maintenance queue",
                     8, maintenance.getQueue().size());
