@@ -781,3 +781,27 @@ Artifact `16392272749`，ZIP 836,079 bytes。归档内 diagnostic Debug APK 502,
 workflow 临时 branch filter 已恢复；候选分支恢复提交为 `55f5c51f63751e7b76d46ba41bc5c479c0832839`，生产分支 HEAD `3f48995e857212dd42b94063f9e2e398511f8161`，生产分支未修改。候选与生产 workflow 文件需保持 Blob SHA 一致（已在本轮恢复操作中以生产原文覆盖候选）。
 
 验证边界：该测试证明模型中“接收端持久化但 ACK 在途—任一端撤销旧 Path—幸存 Route 恢复 Outbox—幂等重投—最终 ACK”的闭环，不等同于 Android 真机 ACK UDP 包、Socket 路由切换、OEM callback 时序、恢复时延或静置资源验收。R-DISCOVERY / R-RESOURCE 仍不能关闭；下一阶段应以生产代码审计和真机事件/ACK日志验证实际路径代际与 ACK ingress 绑定，而不是只增加模型用例。
+
+
+### 20.18 三机旧版现场基线与 ACK 收发可观测性（Run #3029 passed）
+
+回看 `shua00/tempfs` 的 `rz/c1` 三份现场日志。三台设备均报告旧构建 `20261209-2343-V2520`，因此只作为候选修复前的现场基线，不得用于证明本轮候选代码已在真机生效。日志固定引用：R4X `Redmi_4X_17cc_20261210_132907_350975.log`（blob `2db165729105639235042cf08818f31ee0839da0`）；Note8 `Redmi_Note_8_e1ee_20261210_132907_585369.log`（blob `90e5eda739f901e1b7897b1342c7a1705e53a061`）；ZTE `ZTE_A2023BH_afba_20261210_132907_397995.log`（blob `b5b5585d4e952e30bfa1f32e575a65c818b1f548`）。对应 tempfs main 快照 `127a2bf1b77ec76c2e18efc07fc06a7d73219956`。
+
+旧版日志的可复算基线：
+- R4X：40 次接口候选枚举，其中 20 次由 Wi-Fi capabilities changed 触发；4 次 LinkProperties changed；19 次 Wi-Fi available/lost；9 次 Wi-Fi LAN socket generation advanced；93 次 directed challenge timeout，其中 71 次目标为 ZTE 旧地址 `192.168.1.133:8888`，22 次目标为 Note8 `192.168.9.160:8888`。
+- Note8：64 次接口候选枚举，其中 46 次由 capabilities changed 触发；6 次 LinkProperties changed；22 次 Wi-Fi available/lost；11 次 socket generation advanced；58 次 directed challenge timeout，其中 50 次目标为 R4X `192.168.9.246:8888`。
+- ZTE：293 次接口候选枚举，其中 258 次由 capabilities changed 触发；6 次 LinkProperties changed；35 次 Wi-Fi available/lost；13 次 socket generation advanced；123 次 directed challenge timeout，主要指向 Note8 `192.168.9.160:8888`（49 次）、R4X `192.168.1.230:8888`（33 次）、R4X `192.168.9.246:8888`（22 次）和 R4X `192.168.1.42:8888`（18 次）。
+
+这些日志也有真实成功证据：R4X/Note8/ZTE 分别出现 8/9/13 条“固定目标全部持久化 ACK”完成记录；三台分别有 26/25/22 条 `P2P RX durable message` 记录。故不是“完全不通”，而是路径变化后旧 Endpoint 重试与多路径发现仍有明显额外成本。旧日志没有 `P2P chat.ack RX/TX` 逐包记录，不能由缺少该日志推断 ACK 未发生；它只能说明当时无法从文件日志还原 ACK 的 ingress Receipt、Lease 代际和 SQLite 落账顺序。
+
+候选分支此前已具备两项针对性实现：一是同一 Wi-Fi/AP 网络事件只生成一次 `LanTransferPathSet`，交给 Chat 与 Transfer 各消费者；`test_android_endpoint_provenance_contract.py` 验证单次快照与消费者共享。二是 Outbox 历史 Endpoint 只有在精确 Path Fingerprint、Listener Generation、Service Instance 和未过期持久化证明仍匹配当前路径时，才可进入 directed challenge 队列；不允许仅凭历史 IP 发起探测。上述三机日志发生在这些候选改动之前，必须用本轮 APK 重新观测，才能判断是否消除旧地址挑战与无效枚举。
+
+本轮新增文件级 ACK 证据日志，不改协议、ACK 准入、WINDOW 或重试策略：
+1. `P2P chat.ack TX`：UDP send 成功返回后记录 message/peer/target/path/listenerGeneration/resourceLeaseId。
+2. `P2P chat.ack RX`：接收线程完成 Receipt capture 后、排队异步 ACK Worker 前记录 source/path/listenerGeneration/resourceLeaseId/receiptCaptured。
+3. `P2P chat.ack persisted`：SQLite ACK mutation 成功后记录 receiptAdmitted、routeMatch、persistedEndpointMatch、discoveryPending、path、listenerGeneration、resourceLeaseId、queueMs 和 persistMs。
+这些均使用文件日志而非仅 Logcat 的 `logD`，方便导出后关联两端同一 message_id。
+
+CI Run #3029 / ID `48525043608`，测试 HEAD `e4c002bf79d894a4766d7cb5f2a57a17c1fb30e3`：8/8 Jobs success。Python 626 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests；Linux/Windows Rescue2、Windows Socket Binding、Android Debug Unit Tests、Debug APK 和 Slim Release APK 全部通过。Artifact `16395915058`，ZIP 837,138 bytes，SHA-256 `ef2b77a0626a24123cc9de5b297602889e6936a5d575ef9108b0151d488d5889`。Diagnostic Debug APK 502,968 bytes，SHA-256 `3ebd162a7f8920fb85ee939912ca963d023b58fcb19e7803221c816817c919c0`；Slim Release APK 341,659 bytes（unsigned），SHA-256 `a14a71083231515ead7478718b91c37e0671e329165706102e73f2fd11d9283f`。
+
+workflow 临时 filter 已恢复；候选分支当前 HEAD 为恢复提交 `3ddd879d2447af98ec54cee51448e17948efe31d`，生产分支 HEAD 仍为 `3f48995e857212dd42b94063f9e2e398511f8161`，生产分支未修改。验证边界：本轮只增加 ACK 观测，不证明真实 ACK 丢包、真机网络恢复时延或事件过滤后的实际枚举降幅。下一轮真机验证应安装本轮 diagnostic APK，比较同样网络切换矩阵下的接口枚举/旧 Endpoint challenge，并关联两端 `chat.ack TX → chat.ack RX → chat.ack persisted`。
