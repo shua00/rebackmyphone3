@@ -1097,3 +1097,18 @@ Run #3000：`48483474837`；Artifact：`16371353514`（830,714 bytes）；SHA-25
 - [ ] 无 Internet 但 Wi-Fi LAN 可用时，验证 P2P 不被“网络离线”状态误判阻断。
 - [ ] STA + AP + VPN/TUN 多接口同时存在时，验证只在合适的 LAN Path 上发现/收包，STA/AP Generation 与 Listener 隔离。
 - [ ] 使用 rz/c1 的旧构建日志作 before 基线；必须用 PR #7 合并后的新构建重跑相同拓扑，才能评估 ACK/Retry 治理的实际效果。
+
+## 2026-12-10 全设备网络快速适应共同 P0
+
+- [ ] N-01 所有设备 Wi-Fi lost/available、漫游、SSID 与 DHCP 地址变化后，自动识别新路径并停止探测旧 Endpoint。
+- [ ] N-02 Path Identity 与动态 Snapshot 变化的协调测试；旧 Route 不得跨不兼容 Generation 复用。
+- [ ] N-03 支持热点的设备执行 AP 启停/地址变化；不支持的设备标记 N/A，但仍执行共同网络适应测试。
+- [ ] N-04 STA+AP 双路径同时存在时，撤销/重建一条 Path 不影响另一条 Path 的 Listener、Lease、Route、UDP receive 和 ACK。
+- [ ] N-05 VPN/TUN 启停、默认路由变化时，不把 VPN 当普通 LAN Path，也不误清理仍可用 Wi-Fi LAN Path。
+- [ ] N-06 无 Internet 但 LAN 可用时，Peer discovery、Chat、ACK 仍可用。
+- [ ] N-07 Peer ID 不变、Endpoint 跨子网迁移后，历史 Outbox Endpoint 不再获得 Directed Challenge 资格；新 Endpoint 认证后恢复投递。
+- [ ] N-08 NetworkCallback 与 AP/Tether 事件乱序/重复/突发时，路径协调收敛到最新快照，避免 Listener/Discovery 风暴。
+- [ ] N-09 无消息/无网络变化时测量 UDP、Challenge、Outbox wake、线程和 Executor 静置资源。
+- [ ] N-10 网络变化期间固定收件人集合不变；恢复后原消息完成所有原目标持久化 ACK。
+- 指标统一记录 T_detect、T_path、T_invalidate、T_discover、T_route、T_recover；阈值由模拟器与真机测量确定。
+- 适用所有 Android 节点；ZTE 是复杂多接口压力测试，不是唯一验收设备。详见 R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md 第 18 节。
