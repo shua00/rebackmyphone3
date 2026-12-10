@@ -3079,12 +3079,17 @@ public class TrackingService extends Service implements LocationListener {
                     && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
             // Path Generation survives Snapshot-only changes; the concrete primary
             // Listener Lease/Owner does not. Replace only this resource incarnation.
-            boolean activePrimarySnapshotStale = activePrimary != null
+            String activePrimaryCurrentFingerprint = activePrimary != null
                     && activePrimary.pathVersion != null
                     && !activePrimaryPathMissing
-                    && !activePrimary.pathFingerprint.equals(
-                            update[0].current.pathSnapshotFingerprint(
-                                    activePrimary.pathVersion.pathIdentity));
+                    ? update[0].current.pathSnapshotFingerprint(
+                            activePrimary.pathVersion.pathIdentity) : null;
+            boolean activePrimarySnapshotStale =
+                    LanChatListenerPathFingerprintPolicy.requiresSnapshotRebind(
+                            activePrimary != null && activePrimary.pathVersion != null,
+                            !activePrimaryPathMissing,
+                            activePrimary == null ? null : activePrimary.pathFingerprint,
+                            activePrimaryCurrentFingerprint);
 
             if (paths.size() == 0) {
                 if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(null)) {
