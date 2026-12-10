@@ -199,4 +199,57 @@ public class LanChatDispatchContextTest {
             socketB.close();
         }
     }
+    @Test public void snapshotOnlyChangeInvalidatesOldDispatchContextImmediately()
+            throws Exception {
+        LanNetworkPath firstPath = path();
+        LanNetworkPath pathB = LanNetworkPath.localInterfaceCandidate("wlan1",
+                (Inet4Address) InetAddress.getByName("192.168.60.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.60.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("snapshot-context-epoch");
+        lifecycle.reconcileCompletePlan(java.util.Arrays.asList(firstPath, pathB));
+        LanPathVersion versionA = lifecycle.versionFor(firstPath.identity());
+        LanPathVersion versionB = lifecycle.versionFor(pathB.identity());
+        LanPathResourceOwner ownerA = new LanPathResourceOwner(versionA, lifecycle);
+        LanPathResourceOwner ownerB = new LanPathResourceOwner(versionB, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket socketA = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        DatagramSocket socketB = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        try {
+            LanChatListenerRuntime.Lease leaseA = runtime.register(
+                    firstPath.snapshotFingerprint(), socketA, versionA, ownerA);
+            LanChatListenerRuntime.Lease leaseB = runtime.register(
+                    pathB.snapshotFingerprint(), socketB, versionB, ownerB);
+            LanChatDispatchContext contextA = LanChatDispatchContext.capture(runtime, socketA,
+                    firstPath.snapshotFingerprint(), leaseA.generation);
+            LanChatDispatchContext contextB = LanChatDispatchContext.capture(runtime, socketB,
+                    pathB.snapshotFingerprint(), leaseB.generation);
+            assertNotNull(contextA);
+            assertNotNull(contextB);
+            assertTrue(contextA.isCurrent());
+            assertTrue(contextB.isCurrent());
+
+            LanNetworkPath changedA = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.51.255"));
+            LanPathLifecycle.Reconciliation update = lifecycle.reconcileCompletePlan(
+                    java.util.Arrays.asList(changedA, pathB));
+            assertEquals(versionA, update.current.versionFor(changedA.identity()));
+            assertEquals(versionB, update.current.versionFor(pathB.identity()));
+            assertFalse("old Snapshot A must lose authority immediately", contextA.isCurrent());
+            assertTrue("unmodified Path B must remain current", contextB.isCurrent());
+
+            AtomicBoolean sentA = new AtomicBoolean(false);
+            assertFalse(contextA.dispatch(new LanDispatchGate("snapshot-context-epoch"),
+                    lifecycle, () -> sentA.set(true)));
+            assertFalse(sentA.get());
+            AtomicBoolean sentB = new AtomicBoolean(false);
+            assertTrue(contextB.dispatch(new LanDispatchGate("snapshot-context-epoch"),
+                    lifecycle, () -> sentB.set(true)));
+            assertTrue(sentB.get());
+        } finally {
+            socketA.close();
+            socketB.close();
+        }
+    }
+
 }
