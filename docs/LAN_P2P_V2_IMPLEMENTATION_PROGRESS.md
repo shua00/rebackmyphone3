@@ -2586,3 +2586,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Artifact `16391277621`，836,081 bytes，SHA-256 `ceb02cfe1e26300e16e5f04a0cd166731d757312663928f354be7d0b4073d6b2`。
 - 临时 workflow filter 已恢复；候选分支当前 HEAD 为 `8b8f34ba5f3952645f6b97d9d4c48da6f25dd333`，workflow 与生产配置 Blob SHA 一致。生产分支未修改。
 - 验收边界：这是模型级发送端 Path 撤销与 Route 复用证据，不代表 Android 真机 STA/AP Socket 路由、OEM 回调时序、T_recover 或 idle resource 已验收。与 Run #3026 的目标端撤销测试合并看，模型已覆盖 Path 两端各自单路径撤销；下一步应进入双端组合迁移/撤销矩阵及真实设备观测，而不是继续堆叠同义模型用例。
+
+
+## 2026-12-10：ACK 在途 Path 撤销后 Outbox 自动恢复通过（Run #3028）
+
+- 新增 `test_outbox_recovers_when_path_retirement_drops_inflight_ack`：分别撤销发送端本地旧 Path、接收端旧 Path。旧 Path 上消息先到达并持久化，ACK 延迟在途；另一路径/Route 已建立后撤销旧 Path，旧 ACK 必须被丢弃，Outbox 复用幸存 Route 恢复投递，接收端幂等去重，最终 ACK 清除 Outbox。恢复不增加广播探测和候选路径枚举。
+- CI Run #3028 / ID `48522773989`，测试 HEAD `f9f6e50940e11122af74776f7553033e7c301be3`：8/8 Jobs success。Python 625 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests，新增测试普通运行和内存分析运行均通过；Linux/Windows Rescue2、Windows Socket Binding、Android Debug Unit Tests、Debug APK、Slim Release APK 全通过。
+- Artifact `16392272749`，ZIP 836,079 bytes。Diagnostic Debug APK 502,156 bytes，SHA-256 `8e101263884a46f552c4b736d4ca0ef24b942e2a5c8ddbc60e1c448d9cd14fe3`；Slim Release APK 341,147 bytes（unsigned），SHA-256 `227155cf6007a7bc7030687f49048c114dadae8cfa9f1f1f9b1e5dbafd94e901`。归档 digest：`cfadb6be937abe71b11873ec932b8ff57476ac51fe91b6a91bd0129af68af374`。
+- workflow filter 已恢复；候选分支当前 HEAD `55f5c51f63751e7b76d46ba41bc5c479c0832839`，生产分支 HEAD `3f48995e857212dd42b94063f9e2e398511f8161`，生产分支未修改。
+- 验收边界：这是模型级 ACK/Path/Outbox 交错闭环，不代表真机 ACK ingress、UDP Socket 路由、OEM 回调时序、T_recover 或 idle resource 已验收。下一阶段转向生产代码审计与真机日志验证。
