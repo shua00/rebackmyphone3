@@ -880,3 +880,12 @@ workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631f
 - 这些测试直接覆盖生产使用的辅助方法，但尚未真正启动主 UDP Listener 并验证 TrackingService 协调器完成旧 Socket/Lease 撤销、新 Socket/Lease 发布和 Outbox 恢复。该生产服务级闭环仍是下一道必需门禁，不能因辅助方法测试通过就宣称修复验收完成。
 - 当前 GitHub Actions workflow 的 push 分支白名单仅包含 main、master、feature/lan-p2p-v2-only 和既有 fix/p0-ts-net-01-no-wifi-lease-20261209；本次隔离补丁分支不在白名单。workflow_dispatch 已在 YAML 中定义，但当前连接没有触发 workflow_dispatch 的写入动作。因此 PR #9 当前没有 CI Run/Status；不得记为 CI 通过。
 - 真机测试继续暂停。下一步优先补 TrackingService 主 Listener 的 Robolectric 服务级交接测试，并为隔离候选提供可运行的 CI 触发路径；在此之前不恢复三机复测。
+
+### 9.7 新增生产类生命周期交接测试与 CI（2026-12-10）
+
+- 在 PR head `fix/primary-snapshot-dispatch-20261210` 新增 `app/src/test/java/com/example/devicefinder/LanPrimaryListenerLifecycleIntegrationTest.java`。
+- 测试使用真实生产 Path Lifecycle、Resource Owner、Listener Runtime、Dispatch Context 与 Dispatch Gate，不再只测一个布尔策略方法；覆盖：同一 Identity/Generation 的 Snapshot-only 变化、旧 Context 失效与新 Lease 重新授权、100 次稳定快照零 Lease churn、Secondary 路径隔离、延迟旧 Lease 清理不得移除替代 Lease。
+- 该层仍不创建 Android Service，不模拟真实 NetworkCallback/Network.bindSocket/设备系统调度，也没有覆盖 SQLite Outbox；准确等级是 PRODUCTION_CLASS_INTEGRATION，而不是 ROBOLECTRIC_SERVICE_INTEGRATION。
+- 已把 PR head 分支加入 workflow push 白名单。Run #3031 / ID `48540660559` 已启动；截至本记录时 Python、Linux/Windows 三节点模型、Rescue2 Linux 和 Windows Socket Binding 等任务陆续成功，Rescue2 Windows 仍在执行，Android build job 尚未给出最终结果。不可记为全绿。
+- PR #9 的 base 为 `test/primary-snapshot-base-20261210`，head 为 `fix/primary-snapshot-dispatch-20261210`；后续分支 `test/r-discovery-resource-characterization-20261210` 是另一条 ref，需独立核对。
+- 下一道门禁仍是 Robolectric TrackingService 协调器闭环：触发真实 refresh/reconcile、验证旧 Socket/Lease 撤销、新 Listener 发布、Dispatch 可发包及 Outbox 原收件人自动恢复；同时补事件乱序、bind 失败、Service destroy 竞态。真机复测暂停，生产分支保持不变。
