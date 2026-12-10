@@ -411,4 +411,121 @@ public class LanChatTargetDatagramDispatcherTest {
         assertEquals(1, sends.get());
     }
 
+    @Test
+    public void queuedUdpProbeIsRejectedAfterSnapshotPublishWithoutAffectingOtherPath()
+            throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        DatagramSocket receiverSta = new DatagramSocket(0, loopback);
+        DatagramSocket receiverAp = new DatagramSocket(0, loopback);
+        DatagramSocket senderSta = new DatagramSocket(0, loopback);
+        DatagramSocket senderAp = new DatagramSocket(0, loopback);
+        receiverSta.setSoTimeout(350);
+        receiverAp.setSoTimeout(350);
+
+        LanNetworkPath sta = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255"));
+        LanNetworkPath ap = LanNetworkPath.localInterfaceCandidate("ap0",
+                (Inet4Address) InetAddress.getByName("192.168.43.1"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.43.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("queued-snapshot-probe-epoch");
+        lifecycle.reconcileCompletePlan(Arrays.asList(sta, ap));
+        LanPathVersion staVersion = lifecycle.versionFor(sta.identity());
+        LanPathVersion apVersion = lifecycle.versionFor(ap.identity());
+        LanPathResourceOwner staOwner = new LanPathResourceOwner(staVersion, lifecycle);
+        LanPathResourceOwner apOwner = new LanPathResourceOwner(apVersion, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        LanChatListenerRuntime.Lease staLease = runtime.register(
+                sta.snapshotFingerprint(), senderSta, staVersion, staOwner);
+        LanChatListenerRuntime.Lease apLease = runtime.register(
+                ap.snapshotFingerprint(), senderAp, apVersion, apOwner);
+        LanChatDispatchContext staContext = LanChatDispatchContext.capture(runtime, senderSta,
+                sta.snapshotFingerprint(), staLease.generation);
+        LanChatDispatchContext apContext = LanChatDispatchContext.capture(runtime, senderAp,
+                ap.snapshotFingerprint(), apLease.generation);
+        assertTrue(staContext != null && staContext.isCurrent());
+        assertTrue(apContext != null && apContext.isCurrent());
+
+        LanDispatchGate gate = new LanDispatchGate("queued-snapshot-probe-epoch");
+        LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
+        ExecutorService queuedProbe = Executors.newSingleThreadExecutor();
+        CountDownLatch staQueued = new CountDownLatch(1);
+        CountDownLatch releaseSta = new CountDownLatch(1);
+        CountDownLatch apQueued = new CountDownLatch(1);
+        CountDownLatch releaseAp = new CountDownLatch(1);
+        try {
+            DatagramPacket staPacket = new DatagramPacket(new byte[]{1}, 1,
+                    loopback, receiverSta.getLocalPort());
+            Future<Boolean> staleStaSend = queuedProbe.submit(() -> {
+                staQueued.countDown();
+                if (!releaseSta.await(2, TimeUnit.SECONDS)) {
+                    throw new AssertionError("STA queued probe release timed out");
+                }
+                try {
+                    sender.send(staContext, staPacket);
+                    return true;
+                } catch (SocketException staleContext) {
+                    return false;
+                }
+            });
+            assertTrue("STA probe must reach the queue barrier", staQueued.await(1, TimeUnit.SECONDS));
+
+            LanNetworkPath changedSta = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.51.255"));
+            gate.withPathWrite(sta.identity(), () -> lifecycle.reconcileCompletePlan(
+                    Arrays.asList(changedSta, ap)));
+            releaseSta.countDown();
+            assertFalse("queued STA probe must be rejected after new Snapshot publication",
+                    staleStaSend.get(1, TimeUnit.SECONDS));
+            try {
+                receiverSta.receive(new DatagramPacket(new byte[64], 64));
+                throw new AssertionError("stale STA Snapshot must not emit a UDP datagram");
+            } catch (SocketTimeoutException expected) { }
+
+            assertTrue("unmodified AP Path must retain dispatch authority", apContext.isCurrent());
+            DatagramPacket apPacket = new DatagramPacket(new byte[]{2}, 1,
+                    loopback, receiverAp.getLocalPort());
+            sender.send(apContext, apPacket);
+            DatagramPacket receivedAp = new DatagramPacket(new byte[64], 64);
+            receiverAp.receive(receivedAp);
+            assertEquals(2, receivedAp.getData()[0] & 0xff);
+
+            Future<Boolean> staleApSend = queuedProbe.submit(() -> {
+                apQueued.countDown();
+                if (!releaseAp.await(2, TimeUnit.SECONDS)) {
+                    throw new AssertionError("AP queued probe release timed out");
+                }
+                try {
+                    sender.send(apContext, apPacket);
+                    return true;
+                } catch (SocketException staleContext) {
+                    return false;
+                }
+            });
+            assertTrue("AP probe must reach the queue barrier", apQueued.await(1, TimeUnit.SECONDS));
+            LanNetworkPath changedAp = LanNetworkPath.localInterfaceCandidate("ap0",
+                    (Inet4Address) InetAddress.getByName("192.168.44.1"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.44.255"));
+            gate.withPathWrite(ap.identity(), () -> lifecycle.reconcileCompletePlan(
+                    Arrays.asList(changedSta, changedAp)));
+            releaseAp.countDown();
+            assertFalse("queued AP probe must be rejected after its Snapshot changes",
+                    staleApSend.get(1, TimeUnit.SECONDS));
+            try {
+                receiverAp.receive(new DatagramPacket(new byte[64], 64));
+                throw new AssertionError("stale AP Snapshot must not emit another UDP datagram");
+            } catch (SocketTimeoutException expected) { }
+        } finally {
+            releaseSta.countDown();
+            releaseAp.countDown();
+            queuedProbe.shutdownNow();
+            senderSta.close();
+            senderAp.close();
+            receiverSta.close();
+            receiverAp.close();
+        }
+    }
+
+
 }
