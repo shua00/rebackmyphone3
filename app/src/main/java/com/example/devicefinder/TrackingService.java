@@ -6900,6 +6900,7 @@ public class TrackingService extends Service implements LocationListener {
                     // snapshots a bounded work set and dispatches it through the FIFO send lane.
                     // One stable snapshot per wake prevents a stalled first batch from hiding later rows.
                     List<LanChatStore.PendingMessage> pending = store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
+                    // A single-peer route response must not wake unrelated fixed recipients.
                     boolean peerScopedBatch = !recoveryEventCaptured && !peerRecoveryEventsCaptured.isEmpty();
                     if (peerScopedBatch) {
                         // A verified peer may only wake messages that still need that peer.
