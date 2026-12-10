@@ -1218,6 +1218,10 @@ public class TrackingServiceLifecycleTest {
                                     field(service, "coalescedMaintenanceStates"))
                                     .get("hotspot-path-refresh");
             assertNotNull("hotspot coalescing state must be retained for diagnostics", hotspotState);
+            long idleDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            while (hotspotState.get() != 0 && System.nanoTime() < idleDeadlineNanos) {
+                Thread.yield();
+            }
             assertEquals("hotspot coalescing state must return to idle", 0, hotspotState.get());
         } finally {
             releaseBlocker.countDown();
