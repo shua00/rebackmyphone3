@@ -2546,3 +2546,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 统一验收增加 T_detect、T_path、T_invalidate、T_discover、T_route、T_recover 六个时间点；阈值先通过现场/模拟器测量确定。
 - 新增 N-01 至 N-10 通用准入矩阵：Wi-Fi 重连/漫游、路径快照变化、AP 生命周期、双路径隔离、VPN、无 Internet LAN、Peer 跨子网迁移、事件乱序/突发、静置资源、固定收件人消息连续性。
 - 本轮只更新审计/进度文档；未改运行时代码、Schema、退避/冷却/timeout 常量、R-08 WINDOW 或生产分支。首批实现顺序：Endpoint provenance Characterization → N-01/N-02/N-07 → N-08/N-04 → 现场全矩阵。
+
+- 补充 TrackingService 静态调用链：Wi-Fi NetworkCallback 事件通过 wifi-lan-refresh 合并维护；AP/Tether 的 hotspot-path-refresh 不在合并白名单中，突发时会逐项排队，需测量但不能先断言必然重复创建 Listener。
+- Outbox 的历史 endpoint 仍可能用于 Directed Challenge；异步任务虽复核 ACK、当前 Socket 和 fresh route，并通过 Peer 级 DatagramDispatcher 排序，但没有校验该 endpoint 的 Path provenance。聊天正文缓存 fallback 则有更严格的单 Listener/当前 Generation/同子网条件。故当前缺口是“旧地址仍可被探测”，不是已有证据证明旧地址可直接发正文。
+- API 23+ 默认 Internet Network 变化不会直接清空 LAN Peer，改由 Wi-Fi LAN fingerprint 决定；这是保护仍可用 LAN 的设计，需要结合 VPN/无 Internet 准入测试验证。
