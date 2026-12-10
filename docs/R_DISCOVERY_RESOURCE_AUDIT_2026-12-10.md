@@ -600,3 +600,28 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 - 临时 workflow filter 已恢复，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`，已复核与生产分支完全一致。生产分支未修改。
 
 该项关闭了“AP/Tether 广播突发导致每个事件单独排队维护”的已知代码缺口；尚未证明所有 OEM 广播行为都一致，也未完成 N-08 全事件乱序/重复/延迟矩阵和 N-09 idle resource 计数。
+
+
+### 20.8 N-09 idle resource：静态调用链基线（尚未完成设备计量）
+
+静态审计当前 `TrackingService`：
+
+- 未发现 `scheduleAtFixedRate` 或 `scheduleWithFixedDelay` 用于 LAN Path/Peer discovery；LAN Path 刷新由 service startup、Wi-Fi NetworkCallback、AP/Tether 广播、用户主动刷新，以及发送路径检测到 fingerprint 变化时触发。
+- `LanNetworkPath.enumerateLocalInterfaceCandidates()` 的直接调用点仅有 `currentLanTransferPathSet()` 与 `logLocalLanInterfaceCandidates()`。后者由 `refreshLanTransferTcpListener()` 调用；该刷新当前由 startup、Wi-Fi/AP 事件、文件传输配置变化和用户操作触发，不是固定周期扫描。
+- Default Network callback 的 `networkRefreshRunnable` 使用 `removeCallbacks + postDelayed` 对网络事件做短延迟 debounce；其 `buildNetworkSnapshot()` 读取当前 active Network 的 capabilities/link properties，不枚举所有本地接口。API 23+ 默认路由变化不直接清空仍可用的 Wi-Fi LAN Peer。
+- Wi-Fi、Peer Route、Network、Hotspot Path 四类可合并维护任务共用有界 `maintenanceExecutor` 与每类一个 coalescing state；AP/Tether 现已加入。
+- `TrackingService` 中存在 10 分钟 watchdog，但该循环用于报告/上报保活，不调用 LAN Path 枚举或 Listener reconcile；不可把它算作 LAN 周期扫描。
+- `LanPathLifecycle.reconcileCompletePlan()` 在整体 Snapshot Fingerprint 未变化时直接返回原 Snapshot，不增加 revision、不重新分配 Path Generation。
+
+**静态证据的边界：** 以上只能说明源码中未发现固定周期 LAN interface scan，不能证明真实设备 idle 时完全没有 NetworkCallback、系统 wakeup、UDP/TCP 流量、OEM 广播或线程唤醒。当前 CI 也不测量设备无线驱动、Android 系统回调或 Doze 行为。
+
+N-09 后续计量必须在真实设备/可控长时测试中至少记录：
+1. NetworkCallback 与 AP/Tether receiver 事件次数；
+2. coalesced maintenance enqueue/run/rerun 次数；
+3. `currentLanTransferPathSet` 与 `enumerateLocalInterfaceCandidates` 实际调用次数；
+4. Path Snapshot revision 变化次数；
+5. Listener create/revoke/close 次数；
+6. UDP/TCP 包数与字节数；
+7. 进程线程数、CPU/wakeup 及系统唤醒次数。
+
+验收窗口需覆盖无网络变化的 idle、普通 STA 稳定连接、STA+AP 同时启用三种场景；无事件时上述 Path 枚举、Snapshot revision、Listener churn 和 LAN UDP/TCP discovery traffic 应保持为零。当前状态仍为 `STATIC_REVIEW_PASS / DEVICE_MEASUREMENT_OPEN`。
