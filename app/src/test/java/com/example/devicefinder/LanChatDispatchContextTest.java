@@ -143,4 +143,60 @@ public class LanChatDispatchContextTest {
         } finally { unicast.close(); ingressSocket.close(); }
     }
 
+    @Test public void retiringAndRebuildingPathADoesNotInvalidatePathBContext() throws Exception {
+        LanNetworkPath pathA = LanNetworkPath.localInterfaceCandidate("wlan-a",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255"));
+        LanNetworkPath pathB = LanNetworkPath.localInterfaceCandidate("wlan-b",
+                (Inet4Address) InetAddress.getByName("192.168.60.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.60.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("context-path-a-b-epoch");
+        lifecycle.reconcileCompletePlan(java.util.Arrays.asList(pathA, pathB));
+        LanPathVersion versionA = lifecycle.versionFor(pathA.identity());
+        LanPathVersion versionB = lifecycle.versionFor(pathB.identity());
+        LanPathResourceOwner ownerA = new LanPathResourceOwner(versionA, lifecycle);
+        LanPathResourceOwner ownerB = new LanPathResourceOwner(versionB, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket socketA = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        DatagramSocket socketB = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        try {
+            LanChatListenerRuntime.Lease leaseA = runtime.register("path-A", socketA, versionA, ownerA);
+            LanChatListenerRuntime.Lease leaseB = runtime.register("path-B", socketB, versionB, ownerB);
+            LanChatDispatchContext contextA = LanChatDispatchContext.capture(
+                    runtime, socketA, "path-A", leaseA.generation);
+            LanChatDispatchContext contextB = LanChatDispatchContext.capture(
+                    runtime, socketB, "path-B", leaseB.generation);
+            assertNotNull(contextA);
+            assertNotNull(contextB);
+
+            LanDispatchGate gate = new LanDispatchGate("context-path-a-b-epoch");
+            assertTrue(gate.withPathWrites(java.util.Arrays.asList(pathA.identity(), pathB.identity()), () -> {
+                lifecycle.reconcileCompletePlan(java.util.Collections.singletonList(pathB));
+                ownerA.revoke();
+                runtime.remove(leaseA);
+            }));
+
+            assertFalse("retired Path A context must become stale", contextA.isCurrent());
+            assertTrue("unaffected Path B context must remain current", contextB.isCurrent());
+            assertTrue("Path B Lease must remain installed", runtime.isCurrent(leaseB));
+            AtomicBoolean pathBSent = new AtomicBoolean(false);
+            assertTrue("Path B must still dispatch after Path A retirement",
+                    contextB.dispatch(gate, lifecycle, () -> pathBSent.set(true)));
+            assertTrue(pathBSent.get());
+
+            assertTrue(gate.withPathWrites(java.util.Arrays.asList(pathA.identity(), pathB.identity()),
+                    () -> lifecycle.reconcileCompletePlan(java.util.Arrays.asList(pathA, pathB))));
+            LanPathVersion rebuiltA = lifecycle.versionFor(pathA.identity());
+            assertTrue("Path A rebuild must advance only its own generation",
+                    rebuiltA.pathGeneration > versionA.pathGeneration);
+            assertEquals("Path B generation must remain stable", versionB,
+                    lifecycle.versionFor(pathB.identity()));
+            assertFalse("old Path A context must not revive after A is rebuilt", contextA.isCurrent());
+            assertTrue("Path B context must remain current after A is rebuilt", contextB.isCurrent());
+            assertTrue(runtime.isCurrent(leaseB));
+        } finally {
+            socketA.close();
+            socketB.close();
+        }
+    }
 }
