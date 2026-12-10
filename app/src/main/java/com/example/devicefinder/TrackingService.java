@@ -8958,7 +8958,7 @@ public class TrackingService extends Service implements LocationListener {
                     final LanChatAckIngressReceipt ackReceipt = captureLanChatAckIngressReceipt(
                             messageId, senderId, sourceAddress, sourcePort, ingressContext,
                             "chat.ack", -1);
-                    FileLogger.logD("CHAT", "P2P chat.ack RX message=" + messageId
+                    FileLogger.log(this, "CHAT", "P2P chat.ack RX message=" + messageId
                             + " peer=" + senderId
                             + " source=" + sourceAddress.getHostAddress() + ":" + sourcePort
                             + " path=" + (ingressContext == null ? "legacy" : ingressContext.pathFingerprint)
@@ -9579,7 +9579,7 @@ public class TrackingService extends Service implements LocationListener {
             byte[] bytes = LanP2pProtocol.encode(ack, RESCUE_SECRET);
             DatagramPacket response = new DatagramPacket(bytes, bytes.length, address, port);
             sendLanUdpPacket(dispatchContext, response, "CHAT_ACK_V2");
-            FileLogger.logD("CHAT", "P2P chat.ack TX message=" + messageId
+            FileLogger.log(this, "CHAT", "P2P chat.ack TX message=" + messageId
                     + " peer=" + targetPeerId
                     + " target=" + address.getHostAddress() + ":" + port
                     + " path=" + dispatchContext.pathFingerprint
