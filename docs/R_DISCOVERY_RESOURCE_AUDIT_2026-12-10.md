@@ -639,11 +639,49 @@ N-09 后续计量必须在真实设备/可控长时测试中至少记录：
 
 新增 `TrackingServiceLifecycleTest.coalescedNetworkRefreshRetriesAfterMaintenanceQueueRejection`：占用唯一 maintenance worker 并填满 8 项队列，确认网络 refresh 被拒绝后 state 保留为 pending；释放 worker/队列容量后，断言 refresh 最终执行且只执行一次。
 
-CI Run #3016 / ID `48507755366` 当前非 Android 7 Jobs 全部 success；Android Build APK 仍 `in_progress`。临时 workflow filter 已恢复为生产分支原始内容，workflow Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。待 Build 结束后补记最终结果。
+CI Run #3016 / ID `48507755366` 最终失败：Android 单元测试 525 项中仅 hotspot coalescing 测试的 idle-state 断言存在时序竞争；修正后 Run #3017 / ID `48508264420` **8/8 Jobs success**，Android Debug Unit Tests/Debug APK/Slim Release APK 均通过。Artifact `16384682885`，832,254 bytes，SHA-256 `3b1ae1b6496aa818e4ae7b8d47875b0a8ae7eb8076ddaa364cfd202da21dfda8`。临时 workflow filter 已恢复，Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`，与生产分支一致。
 
 
 #### 20.9.1 CI 迭代记录
 
 - Run #3016 / ID `48507755366` 编译成功，525 tests 中仅 `hotspotPathRefreshBurstCoalescesToOneFreshSnapshotRerun` 失败；失败点是测试在第二次 task 的 latch countDown 后立即读取 state，早于 worker 执行完最后的 `state.getAndSet(0)`，属于测试观察时序竞争，不是 coalescer 逻辑失败。
 - 已在 `df44632a7da5e1eed158c59598212763315d6e3a` 中增加有界等待，等 state 真正回到 idle 后再断言。
-- 修正后 Run #3017 / ID `48508264420` 正在运行；非 Android 7 Jobs success，Android Build APK 仍 in progress。临时 workflow filter 已恢复，workflow 与生产分支一致。待最终 run 完成后更新。
+- 修正后 Run #3017 / ID `48508264420` 最终 8/8 Jobs success；Android Build APK 成功并上传 Artifact `16384682885`。
+
+
+### 20.10 Outbox 定向 Challenge 的异步排队后再次验证（2026-12-10）
+
+审计确认，首次入队前已通过 `hasFreshVerifiedPeerRoute()` 检查 Endpoint 的 Path Snapshot Fingerprint、Listener Generation、Service Instance、Endpoint IP/Port、Lease expiry 和 Registry Admission。但 Probe 进入 `lanChatProbeExecutor` 后可能等待；原异步 worker 只复查 socket generation、是否已有 fresh in-memory route 和 durable ACK，没有在真正发送边界再次核验 durable route lease。
+
+隔离候选在 per-target `dispatchIfPending()` 的发送闭包内增加二次门禁：
+- `socketDispatchContext.isCurrent()`：验证原始 Socket/Listener Lease/ResourceOwner 仍有效，且 Path Snapshot 仍是当前 Snapshot；
+- `store.hasFreshVerifiedPeerRoute()`：再次核验同一 Peer、同一 Endpoint IP/Port、同一 Path Snapshot Fingerprint、Listener Generation、Service Instance 和未过期租约；
+- 只有两项均成立才调用 `sendDirectedPeerChallenge()`。ACK 与 queued challenge 仍由原有 per-target dispatcher 排序。
+
+这不改变 Outbox、R-08 WINDOW、重试/退避、数据库 Schema、线程或扫描策略。新增 Python contract test 检查二次门禁位于 queued executor 发送调用之前；Store Java 测试已有精确 endpoint/path/listener/service/lease/admission 断言。
+
+CI Run #3018 / ID `48509210966`，HEAD `02903dd740e1da56298f5895699c4515c5024040`，**8/8 Jobs success**；Python 615 tests、Linux/Windows simulator、Rescue2 model、Windows socket binding、Android Debug Unit Tests、Debug APK、Slim Release APK 全部通过。Artifact `16385094812`，832,563 bytes，SHA-256 `9b9ef7de7ea00facdbbf664b247ebd2c5da6c8bc2589a7affcddfcb0ca20c6a7`。临时 workflow filter 已恢复，workflow 与生产分支一致。生产分支未修改。
+
+### 20.11 2026-12-10 三设备现场日志：事件和枚举负载
+
+读取 `tempfs/rz` 三份同日设备日志（R4X 07:07–08:57、Note8 06:54–08:57、ZTE 00:12–08:58）后，统计到：
+
+| 设备 | `Wi-Fi capabilities changed` 的接口候选日志 | `Local IPv4 LAN interface candidates` 总记录 |
+|---|---:|---:|
+| Redmi 4X | 10 | 16 |
+| Redmi Note 8 | 23 | 33 |
+| ZTE A2023BH | 85 | 112 |
+
+注意：这两列是日志记录数，不是 Android callback 原始计数，也不是 CPU/唤醒次数；不能直接等同于真实扫描次数。但代码调用链已确认 `refreshLanTransferTcpListener()` 每次会：
+1. 调用 `logLocalLanInterfaceCandidates()`，枚举一次本地接口；
+2. 调用 `refreshLanTransferPairingControlHost()`，内部重新构建一次 `currentLanTransferPathSet()`；
+3. 调用 `refreshLanTransferDiscovery()`，内部再次构建一次 Path Set；
+4. 自身再构建一次 `currentLanTransferPathSet()` 用于 TCP listener reconcile。
+
+而 `refreshWifiLanTransport()` 在其前面还独立调用 `refreshLanChatListenerPathPlan()`，后者也重新构建 Path Set。因此一次 Wi-Fi refresh 存在至少 5 次本地接口枚举/Path Set 构建的结构性重复（不含其他并发调用）。即使最终 Snapshot fingerprint 未变化，前面的枚举成本已经发生。这是比单纯 callback 频率更明确的可优化点。
+
+ZTE 的候选接口日志同时出现 `wlan0 192.168.1.133/24`、`rmnet_data4 10.17.66.131/29`、`tun0 10.10.14.1/30`；后两者不能被误认成 Wi-Fi LAN Path。08:23–08:29 和 08:53–08:55 存在连续多次 capabilities-changed 事件，其中部分间隔仅 2–3 秒。现有 coalescing 只能合并重叠中的维护任务，不能合并每次都在前一任务结束后才到达的连续事件。
+
+08:28:21 的 ZTE Outbox 消息日志显示，目标 Redmi 4X 的旧 endpoint 仍是 `192.168.1.42:8888`，而同日 R4X 当前 Wi-Fi 地址为 `192.168.1.230/24`；期间出现 directed challenge 超时和 Outbox 补发，最终约 08:29:14 三台设备日志出现消息持久化/全部 ACK 证据。此现场现象支持 Endpoint provenance 门禁的必要性，但日志来自此前构建，不能证明本轮候选 APK 已经修复真机问题。
+
+下一项明确的优化候选：一次事件只构建一个不可变 `LanTransferPathSet`，将同一 Snapshot 传给 Chat Listener、Pairing Control Host、Transfer Discovery、TCP Listener reconcile 和诊断记录，避免当前一次 refresh 内重复枚举。必须保留 Snapshot 完整性校验、最新快照语义和并发变更保护；不能把过期 Path Set 跨事件复用。先添加调用次数/快照一致性测试，再实施并做 Linux/Windows/Android CI，之后用相同设备日志指标 before/after 验证。当前结论：`IDLE_COST_REVIEW_REQUIRED / SHARED_SNAPSHOT_REFACTOR_NEXT`。
