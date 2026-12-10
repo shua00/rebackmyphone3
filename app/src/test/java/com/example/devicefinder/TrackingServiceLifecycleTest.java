@@ -1759,13 +1759,13 @@ public class TrackingServiceLifecycleTest {
         @Override public android.database.sqlite.SQLiteDatabase openOrCreateDatabase(
                 String name, int mode, android.database.sqlite.SQLiteDatabase.CursorFactory factory) {
             return android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(
-                    getDatabasePath(name), factory);
+                    getDatabasePath(name).getAbsolutePath(), factory);
         }
         @Override public android.database.sqlite.SQLiteDatabase openOrCreateDatabase(
                 String name, int mode, android.database.sqlite.SQLiteDatabase.CursorFactory factory,
                 android.database.DatabaseErrorHandler errorHandler) {
             return android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(
-                    getDatabasePath(name), factory, errorHandler);
+                    getDatabasePath(name).getAbsolutePath(), factory, errorHandler);
         }
         @Override public boolean deleteDatabase(String name) {
             java.io.File file = getDatabasePath(name);
