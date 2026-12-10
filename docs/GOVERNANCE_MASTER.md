@@ -724,5 +724,5 @@
 - 状态：`CI_PASSED / ISOLATED_CANDIDATE / REVIEW_PENDING / NOT_AUTHORIZED_FOR_PRODUCTION`。Endpoint provenance 与 Snapshot-only 旧 Context 发送资格两个代码级入口已有隔离实现和 8/8 CI；尚不代表 TrackingService 级队列屏障、全设备网络快速适应、N-07 全矩阵、N-01～N-10、真机恢复时延或 idle resource 验收完成。
 - 详见专题审计：[R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md](R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md) 第 20 节。
 
-- 新增真实 UDP 队列屏障测试 `queuedUdpProbeIsRejectedAfterSnapshotPublishWithoutAffectingOtherPath`（提交 `f73234a3eacc2c89abb435f708758130dc7cc5f2`）：分别暂停 STA/AP 路径 Probe、发布新 Snapshot 后释放任务，断言旧路径不发包、另一条未变化路径保持可用。CI Run ID `48505891872` 的 Android build 尚在运行，其他验证 Jobs 已通过；详见专题审计第 20.6.1 节。
+- 新增真实 UDP 队列屏障测试 `queuedUdpProbeIsRejectedAfterSnapshotPublishWithoutAffectingOtherPath`（提交 `f73234a3eacc2c89abb435f708758130dc7cc5f2`）：分别暂停 STA/AP 路径 Probe、发布新 Snapshot 后释放任务，断言旧路径不发包、另一条未变化路径保持可用。CI Run #3013 / ID `48505891872`，8/8 Jobs success；Artifact ID `16384325350`，831,350 bytes，SHA-256 `fcdce211f8aa127eb223f660f0d27cbc69605a0d352c00089cbb4d3ab7ddcec3`。详见专题审计第 20.6.1 节。
 - 队列屏障测试后临时 workflow filter 已恢复，提交 `8e3e5aa12916655271082821619b94bfe9ce258d`；workflow 与生产分支完全一致。
