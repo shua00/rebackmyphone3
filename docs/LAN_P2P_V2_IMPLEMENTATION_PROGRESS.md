@@ -2632,3 +2632,5 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 该测试属于 PRODUCTION_CLASS_INTEGRATION；它使用真实生产生命周期类，但尚未启动 Android TrackingService，不得标记为 ROBOLECTRIC_SERVICE_INTEGRATION。
 - 已将候选 PR head 分支加入 Build APK workflow push 白名单，触发 Run #3031 / 48540660559。当前状态以 Actions 实时结果为准；本记录不预判成功。
 - 生产分支未修改；PR #9 未合并；真机复测继续暂停。
+
+- CI 复验记录：Run #3031（48540660559）Android 测试编译因新增测试两处遗漏 Gate 参数失败；已修正并提交 `783add6fbdec8e3d1de794e34396137a317fb95c`。Run #3032（48541063139）非 Android jobs 已通过，Android build 尚在执行。不得将 #3031 记为通过，也不得提前宣布 #3032 成功。
