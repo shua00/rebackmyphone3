@@ -1534,9 +1534,38 @@ public class TrackingService extends Service implements LocationListener {
         try {
             maintenanceExecutor.execute(worker);
         } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            if (serviceDestroyed) {
+                state.set(0);
+            } else {
+                // Keep one pending retry for this task key. Later callbacks collapse into
+                // the same pending refresh; the retry reads current system state, not an
+                // obsolete event payload. This is a one-shot overload recovery, not polling.
+                state.set(3);
+                scheduleCoalescedMaintenanceRetry(taskName, task, state);
+            }
+        }
+    }
+
+    private void scheduleCoalescedMaintenanceRetry(String taskName, Runnable task,
+            java.util.concurrent.atomic.AtomicInteger state) {
+        if (serviceDestroyed) {
+            state.set(0);
+            return;
+        }
+        try {
+            lanChatScheduler.schedule(() -> {
+                if (serviceDestroyed) {
+                    state.set(0);
+                    return;
+                }
+                if (!state.compareAndSet(3, 0)) return;
+                executeCoalescedMaintenance(taskName, task);
+            }, 250L, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException schedulerClosed) {
             state.set(0);
             if (!serviceDestroyed) {
-                FileLogger.log(this, "SERVICE", "⚠️ 网络维护队列繁忙，保留后续回调重试: " + taskName);
+                FileLogger.log(this, "SERVICE", "⚠️ 网络维护重试调度失败 task="
+                        + taskName + " error=" + schedulerClosed.getClass().getSimpleName());
             }
         }
     }
