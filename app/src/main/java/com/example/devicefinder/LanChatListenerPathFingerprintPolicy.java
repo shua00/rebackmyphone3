@@ -10,4 +10,17 @@ final class LanChatListenerPathFingerprintPolicy {
                 && !"ERROR".equals(fingerprint)
                 && !"UNAVAILABLE".equals(fingerprint);
     }
+
+    /**
+     * A Path Generation may remain current while its immutable network snapshot changes.
+     * In that case the old Listener Lease/Resource Owner is stale and must be rebound.
+     * Missing listeners and retired generations are handled by the lifecycle coordinator.
+     */
+    static boolean requiresSnapshotRebind(boolean hasActiveListener,
+            boolean pathGenerationCurrent, String activeFingerprint,
+            String currentFingerprint) {
+        return hasActiveListener && pathGenerationCurrent
+                && activeFingerprint != null && currentFingerprint != null
+                && !activeFingerprint.equals(currentFingerprint);
+    }
 }
