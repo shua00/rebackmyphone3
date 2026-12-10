@@ -737,3 +737,5 @@
 
 - Outbox saved Endpoint Probe 的 executor 发送闭包已增加二次校验：`LanChatDispatchContext.isCurrent()` + `LanChatStore.hasFreshVerifiedPeerRoute()`，防止 Endpoint 在异步排队期间 Path Snapshot/Listener/Service/Lease 失效后仍被挑战。CI Run #3018 / ID `48509210966` 8/8 success，Artifact `16385094812`，832,563 bytes，SHA-256 `9b9ef7de7ea00facdbbf664b247ebd2c5da6c8bc2589a7affcddfcb0ca20c6a7`。
 - 2026-12-10 三机日志显示 Wi-Fi capabilities changed 的候选枚举记录：R4X 10、Note8 23、ZTE 85；ZTE 当前每次 Transfer refresh 至少存在 4 次本地接口枚举/Path Set 构建，且 Wifi refresh 之前 Chat Path Plan 还会另构建一次。下批优先做一次事件一个共享不可变 Path Set 的重构，减少重复扫描，详见专题审计 20.11。该日志计数不是 callback/CPU 计量。
+
+- 网络事件共享 Path Set 已实现：Wi-Fi、AP/Tether、用户刷新每个事件只构建一次不可变 `LanTransferPathSet`，共享给 Chat Listener、Pairing Host、Discovery、TCP Listener；删除每次 refresh 单独接口枚举的诊断调用。CI Run #3021 / ID `48510826766` 8/8 success，Python 616 tests、Android Unit Tests/APKs、Linux/Windows 模拟器和模型均通过；Artifact `16387585892`，832,923 bytes，SHA-256 `faf272f1292415cc1174a5eb3e75cab069578862bb0fcc19cfce5612d9b091d5`。详见专题审计第 20.12 节。现场 before/after 计数尚未完成。
