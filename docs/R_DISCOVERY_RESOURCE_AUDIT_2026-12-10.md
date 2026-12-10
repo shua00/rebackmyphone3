@@ -325,3 +325,13 @@
 - Artifact ID `16372905353`，830,723 bytes；SHA-256 `f339275baeac1f83b463e072d61db67f8dd39d7d01baa55827f54366a23e6273`。
 - 临时 workflow branch filter 已恢复，不再包含隔离分支。
 - D-01 仍未完全关闭：缺少 Service 级可控时钟/timeout scheduler/UDP observer，尚未在不使用真实 sleep 的条件下验证 0/1499/1500/2500ms 全部 nonce 创建、超时和异步广播完成顺序。不得将策略层测试夸大为完整 Service Characterization。生产分支未改运行时代码。
+
+
+## 15. 第八轮：Path A/B Context/Lease 隔离测试通过（2026-12-10）
+
+- 新增 `LanChatDispatchContextTest.retiringAndRebuildingPathADoesNotInvalidatePathBContext`：在同一 Service Epoch 内创建 A/B 两个 Path Generation 与独立 Listener Lease；撤销并移除 A 后，断言 A 旧 Context 失效、B Context/Lease 仍有效且可 dispatch；重新加入 A 后，断言 A Generation 递增、旧 A Context 不复活、B Generation 与 Context 保持。
+- 现有 `LanPathLifecycleTest.independentPathsRetainIndependentGenerations` 已覆盖 Generation 独立；现有 `LanChatPathRegistryTest.advancingStaGenerationPreservesIndependentApRoute`、`removingApPathPreservesStaRoute` 已覆盖另一条路径更新/移除时路由保留，因此本轮不重复构造路由测试。
+- Run #3004（ID `48485080487`，提交 `fef98d94526fad9a21820a96b51b34f85c15e3d4`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 以及 Python、Windows Socket Binding、Linux/Windows 模拟器和 Rescue2 模型均通过。
+- Artifact ID `16372901331`，830,504 bytes；SHA-256 `9d30c6bf6a63c7ef139bda5d286e1701417f31af4c759fa7c7f396b3617b5ccb`。
+- 临时 workflow branch filter 已恢复，不再包含隔离分支。
+- D-03 仍部分 OPEN：新增测试覆盖 Path Lifecycle/Lease/DispatchContext 的 A/B 隔离，不等同于两个真实 Service Secondary Listener 同时运行时的 UDP receive、nonce ingress context 和 route binding 全链路 Characterization。下一步只补真实 Listener 集成缺口，不重复已有 Path/Registry 测试。
