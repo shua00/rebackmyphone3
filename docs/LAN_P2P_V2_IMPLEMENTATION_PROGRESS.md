@@ -2605,3 +2605,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run #3029 / ID `48525043608`，HEAD `e4c002bf79d894a4766d7cb5f2a57a17c1fb30e3`：8/8 Jobs success。Python 626 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests；Linux/Windows Rescue2、Windows Socket Binding、Android Unit Tests、Debug APK、Slim Release APK 全通过。
 - Artifact `16395915058`，ZIP 837,138 bytes，SHA-256 `ef2b77a0626a24123cc9de5b297602889e6936a5d575ef9108b0151d488d5889`。Diagnostic Debug APK 502,968 bytes SHA-256 `3ebd162a7f8920fb85ee939912ca963d023b58fcb19e7803221c816817c919c0`；Slim Release APK 341,659 bytes（unsigned）SHA-256 `a14a71083231515ead7478718b91c37e0671e329165706102e73f2fd11d9283f`。
 - 候选分支 workflow 恢复提交 `3ddd879d2447af98ec54cee51448e17948efe31d`；生产 HEAD `3f48995e857212dd42b94063f9e2e398511f8161` 未修改。下一轮需用 diagnostic APK 做三机同矩阵现场复测，比较枚举次数、旧 Endpoint challenge 次数，并关联 ACK TX/RX/persisted 日志；本轮 CI 不替代真机验收。
+
+
+## 2026-12-10：首次 Path Plan 发布前的 Listener 启动竞态修复（Run #3030）
+
+- 现场旧版 Note8/ZTE 启动日志出现 `path fingerprint is required`。根因是 self-heal 可能先于 NetworkCallback/完整 Path Plan 调用 `startRescueListener()`，此时 fingerprint 为 null，传入 `LanChatListenerInstance` 后被 `LanChatListenerKey` 拒绝；且 Path Plan 首次发布后没有对“主 Listener 尚未创建”显式补启动。
+- 修复：fingerprint 未就绪时明确 defer；非空完整 Path Plan 发布并完成 secondary reconciliation 后，如果主 Listener 仍未运行且没有 active primary，则调用现有 `triggerRescueListener()` 补启动。没有新增线程、轮询或定时器。
+- 新增静态契约测试，验证 guard 先于实例构造、Path Plan 发布后缺失主 Listener 会启动。
+- CI Run #3030 / ID `48526072073`，HEAD `6389c6c4e5e5361a47f7b034e438ebd59d09aefa`：8/8 Jobs success。Python 627 tests（skipped=1）；Linux/Windows 三节点模拟器各 62 tests；Linux/Windows Rescue2、Windows Socket Binding、Android Unit Tests、Debug APK、Slim Release APK 全通过。
+- Artifact `16395976078`，ZIP 837,312 bytes SHA-256 `27aba345a005fdfd3e4d856556e6413d4a72f050e68c835707785cab56868432`。Diagnostic APK 503,165 bytes SHA-256 `ec5beded4cc68b357298dec1b13f6515e9fc2925d097a9341e5c3f75dc124edf`；Slim Release APK 341,755 bytes（unsigned）SHA-256 `6bf4cdf039b07447303334fe2a811987e9e76062d6a6760408efca028b386312`。
+- workflow 已恢复且与生产 Blob SHA 一致；候选分支恢复提交 `47393010aefa104631fcc8336ad332c0bbb6aeae`，生产 HEAD `3f48995e857212dd42b94063f9e2e398511f8161` 未修改。仍需用新 diagnostic APK 在 Note8/ZTE 复测启动时序和 Listener ready/bound 证据。
