@@ -2233,6 +2233,15 @@ public class TrackingServiceLifecycleTest {
                         + diagnostic, timeout);
             }
             assertEquals("sender must use its actual registered source port", 8889, delivered.getPort());
+            JSONObject deliveredEnvelope = LanP2pProtocol.decode(
+                    delivered.getData(), delivered.getOffset(), delivered.getLength(),
+                    "your_private_secret_key");
+            System.err.println("OUTBOX_FIRST_INGRESS type=" + deliveredEnvelope.optString("type")
+                    + " sender=" + deliveredEnvelope.optString("sender_peer_id")
+                    + " target=" + deliveredEnvelope.optString("target_peer_id")
+                    + " message=" + deliveredEnvelope.optString("message_id"));
+            assertEquals("production Outbox must deliver chat.message before receiver ACK",
+                    "chat.message", deliveredEnvelope.optString("type"));
             serviceB.handleSecondaryLanRealtimePacket(
                     endpointB.socket, delivered, android.os.SystemClock.elapsedRealtime(),
                     endpointB.context);
