@@ -2624,3 +2624,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批只改隔离分支，保留 LanChatDispatchContext / matchesCurrentSnapshot 的严格检查；不改协议、WINDOW、收件人快照、重试常量或生产分支。
 - 新增回归覆盖：主 Listener 首次 Lease 指纹一致、Snapshot-only 更新时旧 Owner 失效且新资源可授权、Secondary Snapshot 变化不影响 Primary。
 - 仿真模型缺口及升级矩阵详见 R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md 第 9 节。CI 与设备验收状态以实际 Run/证据为准。
+
+## 2026-12-10：主 Listener 生命周期交接回归（候选 PR #9）
+
+- PR head：`fix/primary-snapshot-dispatch-20261210`；base：`test/primary-snapshot-base-20261210`。不要与后续工作分支 `test/r-discovery-resource-characterization-20261210` 混为同一提交序列。
+- 新增 `LanPrimaryListenerLifecycleIntegrationTest`，直接使用生产 `LanPathLifecycle`、`LanPathResourceOwner`、`LanChatListenerRuntime`、`LanChatDispatchContext`、`LanDispatchGate`，覆盖 Snapshot-only 更新后的旧 Context 拒绝/新 Lease 授权、稳定 Snapshot 100 次协调零 Lease churn、Primary 更新不影响 Secondary、延迟旧 Lease 清理不得删除新 Lease。
+- 该测试属于 PRODUCTION_CLASS_INTEGRATION；它使用真实生产生命周期类，但尚未启动 Android TrackingService，不得标记为 ROBOLECTRIC_SERVICE_INTEGRATION。
+- 已将候选 PR head 分支加入 Build APK workflow push 白名单，触发 Run #3031 / 48540660559。当前状态以 Actions 实时结果为准；本记录不预判成功。
+- 生产分支未修改；PR #9 未合并；真机复测继续暂停。
