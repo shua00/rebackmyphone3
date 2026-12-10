@@ -31,4 +31,10 @@ public final class LanPathResourceOwner {
     public boolean matches(LanPathIdentity identity) {
         return identity != null && pathVersion.pathIdentity.equals(identity);
     }
+
+    /** Verify that this resource still belongs to the exact current dynamic path snapshot. */
+    public boolean matchesCurrentSnapshot(String pathFingerprint) {
+        return active.get() && (lifecycle == null
+                || lifecycle.isCurrentSnapshot(pathVersion, pathFingerprint));
+    }
 }
