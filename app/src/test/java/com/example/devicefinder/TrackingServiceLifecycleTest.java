@@ -186,11 +186,9 @@ public class TrackingServiceLifecycleTest {
             LanDispatchGate gate = (LanDispatchGate) field(service, "lanDispatchGate");
             LanChatListenerRuntime runtime =
                     (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
-            ConnectivityManager cm =
-                    (ConnectivityManager) service.getSystemService(ConnectivityManager.class);
             java.lang.reflect.Method refresh = TrackingService.class.getDeclaredMethod(
-                    "refreshLanChatListenerPathPlan", ConnectivityManager.class,
-                    String.class, LanTransferPathSet.class);
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, android.net.Network.class);
             refresh.setAccessible(true);
 
             LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("wlan0",
@@ -202,7 +200,7 @@ public class TrackingServiceLifecycleTest {
             // Mark the listener as already running so this test exercises reconciliation,
             // not asynchronous startup/bind against Robolectric's synthetic interfaces.
             setField(service, "isListeningForRescue", true);
-            refresh.invoke(service, cm, "test initial plan", initialSet);
+            refresh.invoke(service, "test initial plan", initialSet, null);
             LanPathVersion version = lifecycle.versionFor(initial.identity());
             assertNotNull(version);
 
@@ -224,7 +222,7 @@ public class TrackingServiceLifecycleTest {
             setField(service, "rescueSocketPathFingerprint", initial.snapshotFingerprint());
 
             // Replaying the exact same complete snapshot must not restart the live resource.
-            refresh.invoke(service, cm, "test stable plan", initialSet);
+            refresh.invoke(service, "test stable plan", initialSet, null);
             assertTrue("stable snapshot must preserve the active owner", owner.isActive());
             assertTrue("stable snapshot must preserve the bound socket", !socket.isClosed());
             assertTrue(oldContext.isCurrent());
@@ -236,7 +234,7 @@ public class TrackingServiceLifecycleTest {
                     (Inet4Address) InetAddress.getByName("192.168.45.255"));
             LanTransferPathSet changedSet = LanTransferPathSet.select(Collections.emptyList(),
                     Collections.singletonList(changed), Collections.emptySet());
-            refresh.invoke(service, cm, "test snapshot-only change", changedSet);
+            refresh.invoke(service, "test snapshot-only change", changedSet, null);
 
             assertEquals("Snapshot-only update must preserve Path Generation", version,
                     lifecycle.versionFor(changed.identity()));
