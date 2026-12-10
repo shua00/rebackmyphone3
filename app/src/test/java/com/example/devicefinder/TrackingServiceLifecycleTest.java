@@ -1809,6 +1809,12 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    private static String getUniqueDeviceIdForTest(TrackingService service) throws Exception {
+        Method method = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+        method.setAccessible(true);
+        return (String) method.invoke(service);
+    }
+
     private static void setTestDeviceId(TrackingService service, String peerId) {
         service.getSharedPreferences("device_finder_prefs", android.content.Context.MODE_PRIVATE)
                 .edit().putString("saved_device_id", peerId).commit();
@@ -2227,7 +2233,40 @@ public class TrackingServiceLifecycleTest {
             serviceB.handleSecondaryLanRealtimePacket(
                     endpointB.socket, delivered, android.os.SystemClock.elapsedRealtime(),
                     endpointB.context);
-            DatagramPacket ack = receiveDatagram(endpointA.socket);
+            DatagramPacket ack;
+            try {
+                ack = receiveDatagram(endpointA.socket);
+            } catch (SocketTimeoutException timeout) {
+                StringBuilder diagnostic = new StringBuilder();
+                diagnostic.append(" receiverDeviceId=").append(getUniqueDeviceIdForTest(serviceB))
+                        .append(" expectedReceiverId=").append(peerB)
+                        .append(" receiverContextCurrent=").append(endpointB.context.isCurrent())
+                        .append(" receiverLeaseCurrent=").append(endpointB.runtime.isCurrent(endpointB.lease))
+                        .append(" receiverSocketClosed=").append(endpointB.socket.isClosed());
+                try {
+                    android.database.Cursor inboxState = endpointB.store.getReadableDatabase().rawQuery(
+                            "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                            new String[]{"android:" + peerB, peerA, messageId});
+                    try {
+                        diagnostic.append(" durableInboxRows=")
+                                .append(inboxState.moveToFirst() ? inboxState.getInt(0) : -1);
+                    } finally {
+                        inboxState.close();
+                    }
+                } catch (Exception databaseFailure) {
+                    diagnostic.append(" inboxQueryError=").append(databaseFailure.getClass().getSimpleName());
+                }
+                Object ioValue = field(serviceB, "lanChatIoExecutor");
+                if (ioValue instanceof java.util.concurrent.ThreadPoolExecutor) {
+                    java.util.concurrent.ThreadPoolExecutor io =
+                            (java.util.concurrent.ThreadPoolExecutor) ioValue;
+                    diagnostic.append(" receiverIo{active=").append(io.getActiveCount())
+                            .append(",queued=").append(io.getQueue().size())
+                            .append(",completed=").append(io.getCompletedTaskCount()).append('}');
+                }
+                throw new AssertionError("Production receiver did not return chat.ack;"
+                        + diagnostic, timeout);
+            }
             JSONObject ackEnvelope = LanP2pProtocol.decode(
                     ack.getData(), ack.getOffset(), ack.getLength(),
                     "your_private_secret_key");
