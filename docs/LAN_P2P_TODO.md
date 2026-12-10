@@ -1011,3 +1011,16 @@
 - 当前源码还通过 `lanChatRetryPlanPending` 合并 planner admission、`lanChatRetryWakeScheduled` 合并 Outbox timer，并通过 `LanChatRetryPolicy.shouldImmediatelyRetryForRecovery()` 区分真实网络/Listener/Peer 恢复事件与 ACK-timeout route refresh。
 - 因此 2026-11-28 的“ACK grace 直接触发立即全表补发”只能保留为历史问题描述，不能继续当作当前源码结论。现有纯策略测试覆盖 recovery bypass 与 route-refresh 不 bypass；但本轮只读检查尚未发现完整 TrackingService 调度交错的动态测试。该历史 TODO 暂不标记为全部关闭，待 Service 级 characterization 验证并复核日志后再决定。
 - 接续 R-DISCOVERY：重点核验多消息触发时发现广播是否仍按 1.5 秒冷却重复执行、挑战 nonce 尚未结束时是否可能再次广播、不同 Listener Path 是否被错误共用同一发现状态；不改变既有重试常量和 WINDOW 规则。
+
+
+
+## 2026-12-10 R-DISCOVERY / R-RESOURCE 第三轮审计结果
+
+- [x] 完成消息重试与入站 `peer.hello` 两个 Directed Challenge 入口调用链审查。
+- [x] 确认消息重试入口有 `pendingPeerChallengeDispatches` 排队去重，但入站 `peer.hello` 入口绕过该 token；`containsValue` 与 nonce 注册非原子，存在跨入口并发窗口。
+- [x] 复核 Path/Lease/Owner API、现有 Robolectric Secondary Listener 测试和 nonce 清理路径，确定无需重复建设纯 Path Lifecycle/Dispatch Context 测试。
+- [ ] 增加最小可选 clock / timeout scheduler / UDP observer seam，并用真实 Service 入口 Characterize 1.5s cooldown 与 2.5s nonce timeout 交错。
+- [ ] 对消息重试与入站 `peer.hello` 并发触发同 Peer challenge 做原子准入测试；覆盖不同 Peer/Path 不互相阻塞及旧 nonce 清理不误删新 nonce。
+- [ ] 完成 Path A/B 真实 Listener 隔离与 teardown 阻塞边界测试；复用已有正常 drain 测试，不重复写同义测试。
+- [ ] 候选 Android 单测与完整 CI 通过后，再评估是否需要生产 PR；真机 CPU/线程/Wakeup/Socket 静置测量单独记录。
+- 注：上述是源码风险窗口与待建 Characterization，不代表已证明线上重复挑战；本轮未修改运行时代码、生产分支、冷却/超时常量、退避或 R-08 WINDOW。
