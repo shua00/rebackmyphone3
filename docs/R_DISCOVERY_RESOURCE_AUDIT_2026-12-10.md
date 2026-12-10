@@ -737,12 +737,12 @@ CI Run #3024 / ID `48512686061`：8/8 Jobs success，620 Python tests、Android 
 **验证边界：** 事件过滤规则通过自动化测试，但真实 OEM 是否重复发送相同 capabilities/link-properties 事件，以及过滤后 ZTE/Note8/4X 的 Path Set 构建次数下降比例，仍需新 APK 真机日志验证。非默认 VPN Network 的生命周期也仍需 N-05 真机矩阵覆盖。
 
 
-### 20.14 Path Migration 后 Outbox 自动恢复模型准入（CI Run #3025 pending）
+### 20.14 Path Migration 后 Outbox 自动恢复模型准入（CI Run #3025 passed）
 
 在既有确定性三节点参考模拟器中新增双端路径迁移场景：固定收件人消息在旧 LAN 暂不可达时进入 Outbox；sender 与 peer 分别撤销旧 Path Identity，再切换到新 STA/AP Path 和新地址。恢复新 LAN 可达后，Outbox recovery 必须通过新路径重新发现、建立 Route、完成数据发送、接收端持久化及发送端 ACK。模型约束恢复成本不超过一次 discovery cost，只允许一次广播探测和一次数据分发；另验证恢复期间固定收件人集合不扩张。
 
 新增测试：`test_outbox_recovers_after_both_peers_migrate_to_new_lan_path`、`test_stable_path_recovery_does_not_expand_fixed_recipient_set`，位于 `tests/test_lan_p2p_three_node_simulator.py`。
 
-CI Run #3025 / ID `48514803717` 已触发，当前验证运行中。临时 workflow path filter 已恢复为生产原始内容，Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`。生产分支没有修改。
+CI Run #3025 / ID `48514803717` 已完成，8/8 Jobs success；Python 622 tests（skipped=1）、Android Debug Unit Tests、Debug APK、Slim Release APK、Linux/Windows 三节点模拟器、Rescue2 模型和 Windows Socket Binding 全部通过。Artifact `16388097485`，835,867 bytes，SHA-256 `aa54a1a7c3ae8d7e9ceb28f65cfb130f919db745e17f6f7cb6fdbf4b73e6079c`。临时 workflow path filter 已恢复为生产原始内容，Blob SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`；候选与生产 workflow 文件 Blob SHA 相同。生产分支没有修改。
 
-验证边界：这是模型级路径迁移/消息恢复准入，不是 Android 真机恢复时延证明；模型不模拟 OEM callback latency、DHCP、VPN routing 或真实 UDP 丢包。
+验证边界：这是模型级路径迁移/消息恢复准入，不是 Android 真机恢复时延证明；模型不模拟 OEM callback latency、DHCP、VPN routing 或真实 UDP 丢包。固定收件人集合保护只验证模型约束，不代表所有 Android Service 调度入口已完成端到端验收。
