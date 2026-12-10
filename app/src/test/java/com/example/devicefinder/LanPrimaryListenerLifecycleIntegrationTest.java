@@ -111,7 +111,7 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
         assertFalse(dispatch(old.context, gate, lifecycle));
 
         retire(gate, runtime, old);
-        Installed replacement = install(lifecycle, runtime, changed, version);
+        Installed replacement = install(lifecycle, runtime, gate, changed, version);
         try {
             assertNotEquals("resource incarnation must change", old.lease.resourceLeaseId,
                     replacement.lease.resourceLeaseId);
@@ -185,11 +185,12 @@ public class LanPrimaryListenerLifecycleIntegrationTest {
                 .current.versionFor(first.identity());
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
         LanDispatchGate gate = new LanDispatchGate("late-cleanup-epoch");
-        Installed old = install(lifecycle, runtime, first, version);
+        Installed old = install(lifecycle, runtime, gate, first, version);
         LanNetworkPath latest = path("wlan0", "192.168.82.2", "192.168.82.255");
         assertTrue(gate.withPathWrites(Collections.singletonList(first.identity()),
                 () -> lifecycle.reconcileCompletePlan(Collections.singletonList(latest))));
-        old.owner.revoke();
+        assertTrue(gate.withPathWrites(Collections.singletonList(first.identity()), old.owner::revoke));
+        old.close();
         Installed replacement = install(lifecycle, runtime, gate, latest, version);
         try {
             assertFalse("compare-and-remove must not remove a newer Lease",
