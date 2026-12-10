@@ -89,7 +89,7 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
     def test_pairing_refresh_uses_two_phase_owner_gated_replacement(self):
         service = self.read("TrackingService.java")
         refresh = self.extract_java_method(
-            service, "private void refreshLanTransferPairingControlHost(String reason)"
+            service, "private void refreshLanTransferPairingControlHost(String reason, LanTransferPathSet paths)"
         )
         self.assertIn("lanDispatchGate.withPathWrites(retire, detachRetired)", refresh)
         self.assertIn("old.pathOwner().revoke()", refresh)
@@ -126,7 +126,7 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
     def test_discovery_refresh_uses_gated_two_phase_resource_lifecycle(self):
         service = self.read("TrackingService.java")
         refresh = self.extract_java_method(
-            service, "private void refreshLanTransferDiscovery(String reason)"
+            service, "private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths)"
         )
         self.assertEqual(refresh.count("lanDispatchGate.withPathWrites(java.util.Collections.singleton(identity)"), 2)
         self.assertIn("existing.updatePathSnapshot(path, fingerprint)", refresh)
@@ -173,8 +173,8 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
 
     def test_tracking_service_owns_discovery_lifecycle_and_feature_gate(self):
         service = self.read("TrackingService.java")
-        self.assertIn("refreshLanTransferDiscovery(reason);", service)
-        self.assertIn("private void refreshLanTransferDiscovery(String reason)", service)
+        self.assertIn("refreshLanTransferDiscovery(reason, paths);", service)
+        self.assertIn("private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths)", service)
         self.assertIn("LanTransferDiscovery discovery;", service)
         self.assertIn("discovery = new LanTransferDiscovery", service)
         self.assertIn("this::dispatchLanTransferDiscoveryBeacon", service)
