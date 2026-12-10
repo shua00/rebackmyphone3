@@ -2461,3 +2461,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
   - `peerDiscoveryInFlight` 在广播发送任务完成后即清除，challenge nonce 的等待生命周期可继续存在至 2,500ms 超时。
   - 当前纯策略测试覆盖 1,500ms 冷却边界，但尚未发现覆盖多消息/多路径 Service 级广播合并、nonce 并发和探测资源上限的测试。
 - 上述观察只是风险候选，尚不能据此认定重复发现根因；下一步先补齐可重复的 characterization，再决定最小修复。R-RESOURCE 随后盘点 Executor、调度器、队列、Socket 与无伙伴静置资源。R-08 WINDOW 仍按已确定的单策略执行。
+
+
+
+## 2026-12-10：R-DISCOVERY / R-RESOURCE 第三轮审计进度
+
+- 隔离分支 `test/r-discovery-resource-characterization-20261210` 已将 Directed Challenge 调用链进一步核实：消息重试入口有 Peer 级排队 token 去重，入站普通 `peer.hello` 入口绕过该 token；`containsValue` 检查与 nonce 创建之间存在非原子窗口。该窗口是源码事实，不代表已观测到生产重复挑战。
+- 已复核 `clearPendingPeerChallenge(nonce)` 清理 latch、Path ingress、expected Peer 与 endpoint 的路径；没有现成 nonce→admission token 反向索引。
+- 已确认 `LanChatDispatchContext` / `LanChatListenerRuntime` 可复用，现有 `TrackingServiceLifecycleTest` 可启动真实 Secondary Listener 并注入 loopback 认证 UDP。当前 Discovery 缺少可控时钟、timeout scheduler、UDP 发送观测 seam；不使用 `Thread.sleep(1500/2500)` 作为竞态测试方案。
+- 下一步候选仅在隔离分支做最小依赖 seam 与 directed admission 原子准入；先测 D-01 nonce 生命周期、D-02 双入口并发，再测 D-03 Path A/B 与 teardown 边界。一次性运行 Android 单测/候选 CI；真机静置资源仍单独验收。
+- 当前没有运行时代码或测试变更；生产分支不变。R-08 WINDOW、发现冷却、challenge timeout、重试常量与退避策略均不调整。
