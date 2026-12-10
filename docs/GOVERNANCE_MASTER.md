@@ -765,3 +765,10 @@
 - 主 Listener 首次绑定、Snapshot-only 更新、稳定快照零 churn、Secondary 隔离、Listener bind 失败交错、Service destroy 并发和 Outbox 恢复必须组成一个生产协调闭环测试集。
 - 仿真模型必须使用/驱动生产 Path Lifecycle、Listener Runtime、Owner、Lease、Dispatch Context 与 Outbox 语义；仅有独立抽象模型的通过结果只能标记 MODEL_ONLY。
 - 当前修复在隔离分支；生产分支不变。候选 CI 成功不代表 Android Runtime 或三机真机验收完成。真机复测暂停，待候选代码修复和完整 CI 通过后再恢复。
+
+## 2026-12-10 候选 PR #9 生命周期测试与 CI 准入
+
+- 候选 head `fix/primary-snapshot-dispatch-20261210` 与后续候选工作分支 `test/r-discovery-resource-characterization-20261210` 必须分别记录 SHA、CI 和测试证据，不得交叉归因。
+- 新增生产类生命周期集成测试，覆盖 Snapshot-only rebind、稳定路径零资源 churn、Path A/B 隔离、延迟旧 Lease compare-and-remove。测试等级为 PRODUCTION_CLASS_INTEGRATION，不等同于 Robolectric Service 集成、Android Runtime 或真机验收。
+- Build APK workflow 仅为隔离 PR head 分支增加 push 白名单入口，Run #3031（48540660559）已触发；以最终 job 结果为准。不得将 queued/in_progress 记录为通过。
+- 不允许因该测试通过就合并生产；必须继续补 TrackingService 实际协调/Outbox 自动恢复验证，并保持 WINDOW、固定收件人集合和重试常量不变。
