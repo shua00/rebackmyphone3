@@ -2488,3 +2488,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 新增 Registry 层单测：同 Lease 单一准入、不同 Peer/Path Generation 不互相阻塞、并发竞争仅一个赢家、旧 token 不误删替代 token。
 - 当前尚未获得 CI 结果，不能标记批次通过；Service 级双入口 UDP 测试、可控时钟、Path A/B 和 teardown 阻塞边界仍待补。
 - 所有运行时代码仅在隔离分支；生产分支未改，参数和 R-08 WINDOW 未调整。
+
+## 2026-12-10：R-DISCOVERY 第六轮 CI 验证结果
+
+- 新增真实 TrackingService/Robolectric 双入口并发测试 `DirectedChallengeAdmissionServiceTest`，与 Registry 单测一起进入 Android `testDebugUnitTest`。
+- Run #3000（ID `48483474837`）8/8 Jobs success；Debug APK 与 Slim Release APK 构建成功，Artifact ID `16371353514`（830,714 bytes），SHA-256 `3b64611ee0d29a34465590841d3221fd64381aeea206a90596e083bac7beb69c`。
+- 临时 CI branch filter 已恢复，恢复提交 `df921e5e25440b1263bc4534104090ed11e354cd`。
+- 本次 CI 仅证明当前测试集和构建通过，不代表 D-01/D-03/R-01 或真机资源验收完成。当前仍按“先隔离验证、后评估生产 PR”推进；生产分支未改运行时代码。
