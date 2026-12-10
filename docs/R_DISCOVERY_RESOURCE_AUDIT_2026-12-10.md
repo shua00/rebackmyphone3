@@ -335,3 +335,42 @@
 - Artifact ID `16372901331`，830,504 bytes；SHA-256 `9d30c6bf6a63c7ef139bda5d286e1701417f31af4c759fa7c7f396b3617b5ccb`。
 - 临时 workflow branch filter 已恢复，不再包含隔离分支。
 - D-03 仍部分 OPEN：新增测试覆盖 Path Lifecycle/Lease/DispatchContext 的 A/B 隔离，不等同于两个真实 Service Secondary Listener 同时运行时的 UDP receive、nonce ingress context 和 route binding 全链路 Characterization。下一步只补真实 Listener 集成缺口，不重复已有 Path/Registry 测试。
+
+## 16. 三机热点/路由器切换现场日志复核（2026-12-10）
+
+### 日志与构建基线
+
+- 新日志目录：https://github.com/shua00/tempfs/tree/main/rz/c1
+- 设备日志：Redmi 4X Redmi_4X_17cc_20261210_132907_350975.log；Note8 Redmi_Note_8_e1ee_20261210_132907_585369.log；ZTE ZTE_A2023BH_afba_20261210_132907_397995.log。
+- 三台设备实际安装版本均为 20261209-2343-V2520。目录 base.txt 指向生产 Run #48339240670，其 head SHA 为 0bc9c7fc5ecb0a5bd6c522799a80896f882670f8。该 SHA 相对 PR #7 生产合并 SHA 8cfccd7c8afe91426888f027b60c6727ca1fe6c9 落后 7 个提交。因此这组现场日志是 R-ACK/R-RETRY 合并前的历史基线，不能用于证明 PR #7 运行时代码已在手机上验证；它可用于比较修复前后的热点切换和旧地址残留。
+
+### 网络变化（从设备日志可直接观察）
+
+- Redmi 4X：先在 ZTE 热点 SSID“中兴天机A41 5G”、地址 192.168.9.246；13:25:15 Wi-Fi lost，13:25:16 转到“JRDPTSYXM”，地址 192.168.1.230。
+- Note8：先在“JRDPTSYXM-5G”、地址 192.168.1.159；13:27:39 报告离线，13:27:52 恢复 Wi-Fi，地址变为 192.168.1.32。
+- ZTE：主 Wi-Fi 地址 192.168.1.133，同时日志枚举热点接口 wlan2 192.168.9.213/24；13:27:36 收到 WIFI_AP_STATE_CHANGED / TETHER_STATE_CHANGED，随后候选列表移除 wlan2。
+- 4X 在地址 192.168.9.246 时，REPORT 的网络状态有“离线”，但 LAN_TRANSFER 仍记录 wlan0 地址和广播地址候选。这说明“无 Internet/REPORT 标记离线”不能直接等同于 LAN 不可用；LAN P2P 判定必须继续以本地链路和路由为准。
+
+### 消息闭环证据
+
+- ZTE -> 4X/Note8：消息 6d6fc2ee-2d5c-4b6f-953a-66090c3c4614，两接收端均有 P2P RX durable persisted=true，ZTE 记录固定目标 2/2 持久化 ACK。
+- 4X -> Note8/ZTE：消息 02b269f5-3e21-4412-9308-72b824600c4b，ZTE 与 Note8 均有持久化接收证据；4X 记录 Note8 的最终 ACK。
+- Note8 -> ZTE/4X：消息 531c8225-59a0-43b1-80be-9f15e8e5f0fc 与 9ae401b2-ad8f-48e4-9db4-4846c34df503，ZTE、4X 均有持久化接收记录，Note8 最终记录两个消息均 2/2 ACK。
+- 这证明该历史构建在这些切换场景下最终能完成多设备持久化送达；不能据此推断切换期间无丢包/无延迟，也不能验证后续 PR #7 的修复。
+
+### 新缺陷证据：旧热点 Endpoint 持续挑战
+
+- 4X 已迁至 192.168.1.230 后，仍有对 Note8 旧地址 192.168.9.160:8888 的 Directed Challenge timeout。
+- Note8 已从原热点地址 192.168.9.160 转至主网地址后，仍有对 4X 旧地址 192.168.9.246:8888 的 Directed Challenge timeout。
+- 三份日志在全日志范围分别命中旧热点地址挑战超时：4X 22 条、Note8 50 条、ZTE 71 条（按 expectedEndpoint=192.168.9.* 匹配；属于日志行计数，不等于独立故障数）。13:25-13:28 的短窗口内，4X/Note8/ZTE 分别出现约 33/128/38 条 challenge timeout；同时有大量 Outbox batch 与 UDP send 记录。
+- 结论限定为“旧 Endpoint 仍被用于定向挑战并超时”；当前证据尚不能定位具体哪个 Peer endpoint cache/route candidate 未按地址变化失效。后续需要对 Peer 的 endpoint 来源、最后观察 Path Generation、更新时间和 challenge 目标地址做关联审计。
+
+### 后续 Characterization 需求
+
+1. Peer endpoint 地址从热点网段迁移到 STA 网段后，旧 endpoint 是否被清理或降权；同一 Peer 新旧地址并存时如何选择。
+2. NetworkCallback lost/available/capabilities changed 与热点 AP/TETHER 状态事件交错时，是否重复触发 discovery、Outbox resume 和 directed challenge。
+3. 单设备无 Internet 但仍有可用 Wi-Fi LAN 时，验证发现/消息/ACK 仍正常，且 UI/内部状态不把“Internet 离线”当作“LAN 不可用”。
+4. ZTE 同时存在 wlan0 STA、wlan2 AP、tun0 VPN 时，验证 LAN path candidate 不把 tunnel 当作普通 LAN 广播路径，STA/AP 两条 Path Generation 与 Listener 独立。
+5. 使用本次 c1 历史日志作为 before 样本；后续必须用包含 PR #7 的新构建重复同一网络切换矩阵，才可作 before/after 结论。
+
+本节只记录现场证据和后续测试需求；没有修改生产运行时代码，也没有改变发现冷却、challenge timeout、重试策略或 R-08 WINDOW。
