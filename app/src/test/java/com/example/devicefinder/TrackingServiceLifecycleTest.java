@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
@@ -1178,14 +1179,12 @@ public class TrackingServiceLifecycleTest {
                 (java.util.concurrent.ThreadPoolExecutor) field(service, "maintenanceExecutor");
         CountDownLatch blockerEntered = new CountDownLatch(1);
         CountDownLatch releaseBlocker = new CountDownLatch(1);
-        AtomicBoolean blockerInterrupted = new AtomicBoolean(false);
         try {
             maintenance.execute(() -> {
                 blockerEntered.countDown();
                 try {
                     releaseBlocker.await();
                 } catch (InterruptedException interrupted) {
-                    blockerInterrupted.set(true);
                     Thread.currentThread().interrupt();
                 }
             });
@@ -1213,10 +1212,13 @@ public class TrackingServiceLifecycleTest {
                     twoRefreshPasses.await(2, TimeUnit.SECONDS));
             assertEquals("additional burst events must collapse into one fresh-snapshot rerun",
                     2, refreshRuns.get());
-            assertTrue("coalescing state must return to idle",
-                    ((java.util.concurrent.ConcurrentHashMap<?, ?>)
-                            field(service, "coalescedMaintenanceStates")).values().stream()
-                            .allMatch(value -> ((java.util.concurrent.atomic.AtomicInteger) value).get() == 0));
+            java.util.concurrent.atomic.AtomicInteger hotspotState =
+                    (java.util.concurrent.atomic.AtomicInteger)
+                            ((java.util.concurrent.ConcurrentHashMap<?, ?>)
+                                    field(service, "coalescedMaintenanceStates"))
+                                    .get("hotspot-path-refresh");
+            assertNotNull("hotspot coalescing state must be retained for diagnostics", hotspotState);
+            assertEquals("hotspot coalescing state must return to idle", 0, hotspotState.get());
         } finally {
             releaseBlocker.countDown();
             controller.destroy();
