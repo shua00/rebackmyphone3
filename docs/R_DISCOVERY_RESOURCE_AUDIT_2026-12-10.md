@@ -157,3 +157,18 @@
 - Teardown：SQLite closer 等待所有执行器无限期终止，单个阻塞任务可能延长存储关闭时间。
 
 尚未证明它们已导致生产故障；本轮不改动代码、冷却/超时常量、退避参数或 R-08 WINDOW。下一步先在隔离分支补充可控时钟/调度器测试 seam 的可行性审查，并对 teardown 等待逻辑设计不依赖真机的可控阻塞测试；设备静置 CPU、唤醒与 Socket 数仍须后续真机观测。
+
+
+## 7. 现有 Robolectric 测试复用性审查
+
+已检查现有测试，不重复建设已有覆盖：
+
+- app/src/test/java/com/example/devicefinder/TrackingServiceLifecycleTest.java 已使用 Robolectric ServiceController 和反射访问 Service 私有字段/方法；可建立合成 Path Generation、启动真实 secondary listener、通过 UDP 注入认证数据包。
+- 该文件的 destroyDrainsAcceptedAuthenticatedMessageBeforeClosingStoreAndSuppressesAck（约 408–544 行）已通过 CountDownLatch 阻塞真实 IO executor 中的持久化任务，调用 Service Destroy，再释放任务并断言 Inbox 持久化完成、Executor 终止、SQLite Store 最后关闭。故 teardown 的“已接收任务必须排空后关闭 Store”已有生产路径测试，不应重复写一份同义测试。
+- 同文件也覆盖分片 ACK 持久化、销毁时拒绝迟到认证包、Secondary Listener worker 和 Path Owner 撤销。后续 R-RESOURCE 应聚焦尚缺的“阻塞任务导致 Store closer 无期限等待”边界，以及各 Executor/Scheduler 的 queue/active/pool 观测，而不是重测已覆盖的正常 drain。
+- R-DISCOVERY 当前没有相应的 Service 级时间控制测试。现有 LanChatRetryPolicyTest 只验证 1,500ms 纯函数冷却；LanChatRetryProbeAdmissionTest 验证目标级 ACK/Probe 门禁，不能证明多 nonce 是否重叠。
+- TrackingServiceLifecycleTest 具备反射和 Robolectric 基础，但 discovery 生产路径依赖真实 ScheduledExecutorService、Probe Executor、Socket Dispatch Context 和网络广播地址。用 Thread.sleep 直接等待 1.5/2.5 秒会让测试变慢且脆弱；单测策略函数也无法覆盖生产竞态。最小可靠方案是先引入可替换的时钟/调度器与 UDP 发送记录 seam，或为 DiscoveryAdmission 单独提取纯 Java 状态协调器并保持现有调用顺序/常量不变。此类 seam 属于运行时代码变化，必须先在隔离分支做差异审查和行为等价验证，不能直接改生产分支。
+
+### 本轮测试建设决策
+
+当前先不添加会模拟而非执行生产路径的“伪 Characterization”测试。已有 teardown drain 测试复用结论已明确；Discovery 需要最小可控依赖 seam 才能验证 nonce overlap、同一 Peer 定向去重和 Path Generation 隔离。下一步先审查现有 Path Lifecycle/Dispatch Context API 是否能提供 seam，而不改变实际运行行为；确定 seam 后再新增测试并跑 Android 单测，最后再安排单次候选完整 CI。
