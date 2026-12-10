@@ -1669,10 +1669,10 @@ class ThreeNodeLanSimulatorTest(unittest.TestCase):
             with self.subTest(retired_peer=retired_peer):
                 sim = ThreeNodeLanSimulator(lease_ms=30_000)
                 for peer, path_id, ip, subnet, domain in (
-                        ("a", "a-lan1", "10.21.0.1", "lan1"),
-                        ("b", "b-lan1", "10.21.0.2", "lan1")):
+                        ("a", "a-lan1", "10.21.0.1", "10.21.0.0/24", "lan1"),
+                        ("b", "b-lan1", "10.21.0.2", "10.21.0.0/24", "lan1")):
                     sim.attach_path(peer, Path(
-                        path_id, ip, "10.21.0.0/24", subnet))
+                        path_id, ip, subnet, domain))
                 sim.allow_unicast("a", "a-lan1", "b", "b-lan1")
                 sim.allow_unicast("b", "b-lan1", "a", "a-lan1")
                 first_route = sim._discover(
