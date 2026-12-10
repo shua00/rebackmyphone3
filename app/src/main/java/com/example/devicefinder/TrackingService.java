@@ -7540,6 +7540,7 @@ public class TrackingService extends Service implements LocationListener {
         }
 
         // Outbox last_endpoint is historical delivery metadata, not a current route proof.
+        // N-07 guard: only current-path authenticated discovery may refresh this endpoint.
         // Do not send Directed Challenge to it: after Wi-Fi/AP/subnet changes this can
         // repeatedly target an address from a retired Path Generation. Missing routes are
         // recovered by the current-path discovery below; authenticated responses establish
