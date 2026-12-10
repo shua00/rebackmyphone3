@@ -417,3 +417,64 @@ ZTE 的网络适应性作为独立 P0，不以“消息最终可能送达”代�
 ### 当前决定
 
 本轮只完成源码审计与验收定义；未修改运行时代码、测试、重试参数、R-08 WINDOW 或生产分支。下一步先给 `LanChatStore.Target` / Outbox endpoint 加上可验证的路径来源 Characterization（优先通过测试 seam，不先做数据库迁移），再决定最小运行时修复。
+
+## 18. 全设备网络快速适应性：统一 P0 验收原则（2026-12-10）
+
+### 适用范围与核心原则
+
+本目标适用于所有 Android LAN P2P 节点，不限于 ZTE。ZTE 是多接口/热点/VPN 组合的高复杂度压力测试设备；Note8、Redmi 4X 及未来设备同样必须满足网络变化后的快速适应要求。
+
+网络变化期间允许消息暂时等待；当设备重新处于可通信 LAN 时，必须主动识别当前有效路径、停止使用失效路径/Endpoint、重新发现 Peer，并恢复原固定收件人的消息投递。不得依赖用户再次发送、手动切换网络或等待旧地址挑战超时。
+
+“恢复到可通信 LAN”不要求 Internet 可用。Internet capability 与本地链路可达性是不同维度。
+
+### 所有设备必须覆盖的变化类别
+
+1. Wi-Fi 断开/重连、SSID/BSSID 改变、DHCP 地址/前缀/广播地址变化。
+2. 默认 Network 改变、NetworkCallback available/lost/capabilities/link-properties 事件乱序或重复。
+3. 热点/AP 启停、STA+AP 并存、AP 地址变化（设备支持时）。
+4. VPN/TUN 出现、消失、改变默认路由或底层 Network；不得把 VPN tunnel 误当普通 LAN 广播路径。
+5. 无 Internet 但本地 Wi-Fi/LAN 可用；LAN 聊天不得因 Internet 不可用被判 offline。
+6. 对端从一个子网迁移到另一个子网；Peer ID 与消息固定收件人不变，Endpoint 必须重新验证。
+7. 一条 Path 变化/撤销时，其他仍可用 Path 的 Listener、Lease、Route 与收发能力保持。
+
+### 架构审查结论（当前隔离分支源码）
+
+- LanNetworkPath.identity() 将逻辑路径身份与动态地址快照分离；IP、Prefix、Broadcast 变化体现在 Snapshot Fingerprint。
+- LanNetworkPath.isWifiLanNetwork() 明确排除 VPN transport；接口枚举结果是 candidate，不等于可绑定或可达证明。
+- LanChatPathRegistry 按 Path Fingerprint 保存 PeerRoute，并把 Route 与精确 Listener/PathVersion 绑定；路径级撤销具备隔离基础。
+- LanChatStore.Target 当前只提供 Peer ID、状态、尝试次数和历史 Endpoint IP/Port；没有把 Endpoint 的 Path Fingerprint、Listener Generation/Instance、验证时间/租约一起暴露给恢复调用方。该模型是所有设备共同的 Endpoint provenance 风险，不是 ZTE 专属问题。
+- 必须把 Peer 身份/固定收件人资格与 Endpoint 当前可达资格分开：Outbox 的历史 endpoint 不能单独作为当前 Directed Challenge 的可用路由证明。
+- NetworkCallback、AP/Tether 广播、默认网络事件最终需要汇入统一的路径快照协调；事件去重/合并必须保留“最新快照再跑一次”的语义。
+- 当前确认的是架构能力和缺口，不等于已经证明每一种设备/OEM 都存在相同故障。旧 Endpoint 跨路径挑战在 c1 现场日志有证据；其余类别须通过确定性测试建立证据。
+
+### 验收指标
+
+对每次网络变化记录 monotonic timestamp 与关联 ID，至少测量：
+- T_detect：观察到网络/接口变化。
+- T_path：当前有效 Path Snapshot/Generation 发布完成。
+- T_invalidate：旧 Listener/Route/Endpoint 失去发送/探测资格。
+- T_discover：新有效路径首次发起有效 Peer Discovery。
+- T_route：新 Endpoint 通过认证并写入对应 Path Route。
+- T_recover：恢复首个成功 LAN 消息/ACK。
+
+报告各阶段耗时。自动化测试使用 fake clock/observer，不用 sleep 作为竞态同步。阈值须按链路类别实测确定，不凭空设定统一毫秒门槛。
+
+### 通用准入矩阵
+
+- N-01 Wi-Fi roam/reconnect：断开、重连、SSID 改变和 DHCP 地址变化后，旧 Endpoint 不再被探测，新地址自动恢复。
+- N-02 Path snapshot change：同一逻辑接口地址/Prefix/Broadcast 改变；验证 Snapshot 更新、Generation/Listener 协调，旧 Route 不跨代复用。
+- N-03 AP lifecycle：具备热点能力的设备执行 AP 开/关/地址变化；不具备者标记 N/A。
+- N-04 Dual path isolation：STA+AP 同时存在时撤销/重建 A，B 的 Listener、Lease、Route、UDP receive 和 ACK 持续有效。
+- N-05 VPN overlay：VPN 启停与默认路由切换；TUN 不作为普通 LAN Path，仍有效的 Wi-Fi LAN Path 不被误清理。
+- N-06 LAN without Internet：移除 Internet capability 但保持本地链路；发现、消息和 ACK 正常。
+- N-07 Peer subnet migration：Peer ID 不变、地址从热点子网迁移到路由器子网；历史 Endpoint 不触发重复挑战，新 Route 认证后恢复 Outbox。
+- N-08 Event permutation/burst：NetworkCallback 与 AP/Tether 事件乱序、重复、合并；最终状态收敛到真实 Path Snapshot。
+- N-09 Idle stability：无消息、无网络变化时测量 UDP、Challenge、Outbox wake、线程/Executor 活动，不允许持续空转。
+- N-10 Delivery continuity：网络变化期间不扩张/重算已冻结收件人集合；恢复后原消息到所有原目标持久化并 ACK。
+
+所有 N-01 至 N-10 均应进入通用模拟器；物理设备按能力执行适用子集，至少覆盖 ZTE、Note8、Redmi 4X 的不同 OEM/API 行为。最终验收同时满足恢复时延、旧 Endpoint 停止使用、路径隔离、消息闭环和静置资源五类指标。
+
+### 当前决定
+
+本节把网络快速适应提升为全设备共同 P0，不再标注为 ZTE 专项。当前仍为架构审查与准入测试设计；未修改运行时代码、数据库 Schema、重试常量、R-08 WINDOW 或生产分支。下一步先实现 Endpoint provenance 的确定性测试 seam，再以 N-01/N-02/N-07 为首批准入测试，随后扩展事件交错与多路径 Listener 组合测试。
