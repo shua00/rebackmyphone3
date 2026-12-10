@@ -758,3 +758,10 @@
 
 
 - 2026-12-10 / N-11 首次 Path Plan 前主 UDP Listener 启动竞态：现场旧版 Note8/ZTE 日志出现 `path fingerprint is required`；源码确认 self-heal 早于首个完整 Path Plan 时可能以 null fingerprint 构造 Listener，且 Path Plan 首次发布后缺少主 Listener 自动补启动。候选修复为 fingerprint 未就绪时 defer；完整非空 Path Plan 发布并完成 secondary reconciliation 后，若主 Listener 未运行且 active primary 为空，则复用现有 `triggerRescueListener()` 补启动，不新增轮询/线程/定时器。新增静态契约测试。CI Run #3030 / 48526072073，8/8 Jobs success；Python 627 tests（skipped=1）、Linux/Windows 模拟器各 62 tests、Linux/Windows Rescue2、Windows Socket Binding、Android Unit Tests 与 APK 构建全部通过。Artifact 16395976078（ZIP 837,312 bytes，SHA-256 27aba345a005fdfd3e4d856556e6413d4a72f050e68c835707785cab56868432）；Diagnostic APK 503,165 bytes SHA-256 ec5beded4cc68b357298dec1b13f6515e9fc2925d097a9341e5c3f75dc124edf；Slim Release APK 341,755 bytes（unsigned）SHA-256 6bf4cdf039b07447303334fe2a811987e9e76062d6a6760408efca028b386312。候选 workflow 已恢复，生产分支未修改。需真机确认启动异常消失、Path Plan ready 后 Listener Lease/UDP bound 与消息/ACK恢复；CI 不替代真机验收。
+
+## 2026-12-10 网络适应性回归门禁补充
+
+- #3030 暴露主 Listener Path 授权指纹与 Lifecycle Snapshot 指纹不一致：网络变化检测签名不得作为 Lease/Dispatch 授权指纹。
+- 主 Listener 首次绑定、Snapshot-only 更新、稳定快照零 churn、Secondary 隔离、Listener bind 失败交错、Service destroy 并发和 Outbox 恢复必须组成一个生产协调闭环测试集。
+- 仿真模型必须使用/驱动生产 Path Lifecycle、Listener Runtime、Owner、Lease、Dispatch Context 与 Outbox 语义；仅有独立抽象模型的通过结果只能标记 MODEL_ONLY。
+- 当前修复在隔离分支；生产分支不变。候选 CI 成功不代表 Android Runtime 或三机真机验收完成。真机复测暂停，待候选代码修复和完整 CI 通过后再恢复。
