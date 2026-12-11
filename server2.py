@@ -5737,23 +5737,6 @@ def start_server():
             conn, addr = server.accept()
         except socket.timeout:
             continue
-            if not _BOUNDED_SEM.acquire(blocking=False):
-                try:
-                    conn.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
-                except Exception: pass
-                try: conn.close()
-                except Exception: pass
-                continue
-            def _run(c, a):
-                try: handle_client(c, a)
-                finally: _BOUNDED_SEM.release()
-            try:
-                executor.submit(_run, conn, addr)
-            except Exception:
-                # 如果 submit 失败，必须把名额释放掉并关掉连接
-                _BOUNDED_SEM.release()
-                try: conn.close()
-                except Exception: pass
         except KeyboardInterrupt:
             _V2_STOP_EVENT.set()
             sock = UDP_LISTENER_SOCKET
@@ -5767,6 +5750,27 @@ def start_server():
                 break
             print(f"accept 异常: {e}")
             time.sleep(1)
+            continue
+
+        # A successful accept must always reach the bounded worker dispatcher.
+        if not _BOUNDED_SEM.acquire(blocking=False):
+            try:
+                conn.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            except Exception: pass
+            try: conn.close()
+            except Exception: pass
+            continue
+
+        def _run(c, a):
+            try: handle_client(c, a)
+            finally: _BOUNDED_SEM.release()
+        try:
+            executor.submit(_run, conn, addr)
+        except Exception:
+            # 如果 submit 失败，必须把名额释放掉并关掉连接
+            _BOUNDED_SEM.release()
+            try: conn.close()
+            except Exception: pass
 
 
 if __name__ == "__main__":
