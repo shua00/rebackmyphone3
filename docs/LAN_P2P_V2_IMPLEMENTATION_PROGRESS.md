@@ -2696,3 +2696,7 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 不完整 ConnectivityManager 快照仍由生产 `currentLanTransferPathSet()` fail-closed；刷新失败保留最后完整 Path/Listener 计划。真机矩阵继续暂停。
 
 - CI Run #3084 / 48701701646（候选提交 `29d1d26ac2742156b7bc18a6cc072af95ac5a899`）：8/8 Jobs 全部成功，包含 Android `testDebugUnitTest`、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器与 Rescue2 验证。Artifact `16481953770`（`app-diagnostic-and-slim-apks`，838,202 bytes），上传 ZIP SHA-256 `bec784ae23ba2fe4d1abb74f2ef5fbd53ff880f54804eb5c442469dcbfa68f77`。
+
+- 追加真实业务回调类集成用例 `TrackingServiceLifecycleTest.wifiLanNetworkCallbackWiresOrderedEventsIntoPathFilter`：通过实际 `WifiLanNetworkCallback` 回调入口注入 onAvailable、早期 LinkProperties、Capabilities 排除、新 Network available、旧 Network lost，断言 filter 的 membership/link snapshot 状态由回调本身更新。VPN 排除和 VPN LinkProperties burst 的具体分类仍由 `LanNetworkEventFilterTest` 单测覆盖；本集成测试用空 Capabilities 表示非 Wi-Fi membership，避免依赖 SDK 隐藏构造器。
+- Run #3087 / 48702812328（提交 `95c0327c5d44d463e74e4622e7110a584be3c631`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 及所有跨平台 Jobs 通过。Artifact `16482675853`，`app-diagnostic-and-slim-apks`，838,166 bytes。
+- Run #3085/#3086 是测试 harness API 编译失败，已定位并修正；不能将其作为生产代码缺陷，也不能从中继承通过结论。

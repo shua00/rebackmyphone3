@@ -818,3 +818,7 @@
 - **2026-12-11 / Android NetworkCallback 顺序 Characterization：** 隔离候选增加 `callbackOrderKeepsNewLanPathAndSuppressesUnchangedEvents`，覆盖 `onAvailable` 后早期 LinkProperties、VPN capabilities 排除、VPN LinkProperties burst 抑制、新 STA 到达与旧 STA 丢失交错，以及重复不变快照抑制。STA/AP Path Set 并存及多 STA 顺序稳定性复用既有 `LanTransferPathSetTest`。本批未修改生产 runtime；该测试是过滤器状态机的确定性 Characterization，不等价于真实 Android OS/OEM 回调或 `Network.bindSocket` 验证。真机验收仍暂停，生产分支保持冻结，Stage 0 不因本批测试通过而 Exit。
 
 - CI Run #3084 / 48701701646（候选提交 `29d1d26ac2742156b7bc18a6cc072af95ac5a899`）：8/8 Jobs 全部成功，包含 Android `testDebugUnitTest`、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器与 Rescue2 验证。Artifact `16481953770`（`app-diagnostic-and-slim-apks`，838,202 bytes），上传 ZIP SHA-256 `bec784ae23ba2fe4d1abb74f2ef5fbd53ff880f54804eb5c442469dcbfa68f77`。
+
+- 追加真实业务回调类集成用例 `TrackingServiceLifecycleTest.wifiLanNetworkCallbackWiresOrderedEventsIntoPathFilter`：通过实际 `WifiLanNetworkCallback` 回调入口注入 onAvailable、早期 LinkProperties、Capabilities 排除、新 Network available、旧 Network lost，断言 filter 的 membership/link snapshot 状态由回调本身更新。VPN 排除和 VPN LinkProperties burst 的具体分类仍由 `LanNetworkEventFilterTest` 单测覆盖；本集成测试用空 Capabilities 表示非 Wi-Fi membership，避免依赖 SDK 隐藏构造器。
+- Run #3087 / 48702812328（提交 `95c0327c5d44d463e74e4622e7110a584be3c631`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 及所有跨平台 Jobs 通过。Artifact `16482675853`，`app-diagnostic-and-slim-apks`，838,166 bytes。
+- Run #3085/#3086 是测试 harness API 编译失败，已定位并修正；不能将其作为生产代码缺陷，也不能从中继承通过结论。
