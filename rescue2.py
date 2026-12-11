@@ -505,6 +505,31 @@ def choose_targets_multi(prompt="选择目标 (编号/逗号/all/回车全选/IP
 # ===== HTTP 接收端 =====
 class LogReceiver(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in ("/health", "/ready"):
+            db_ok = False
+            try:
+                db_conn = sqlite3.connect(_CHAT_DEDUP_DB, timeout=1)
+                db_conn.execute("SELECT 1").fetchone()
+                db_conn.close()
+                db_ok = True
+            except Exception:
+                pass
+            dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+            udp_ready = bool(UDP_OK and UDP_LISTENER_SOCKET is not None and dispatcher_ready)
+            ready = bool(RECEIVER_OK and db_ok and udp_ready)
+            health = {"status": "ok" if ready else "degraded", "alive": True,
+                      "ready": ready, "db_status": "ok" if db_ok else "error",
+                      "receiver_status": "ready" if RECEIVER_OK else "not_ready",
+                      "udp_status": "ready" if udp_ready else "not_ready",
+                      "dispatcher_ready": dispatcher_ready}
+            status = 200 if self.path == "/health" or ready else 503
+            data = _json.dumps(health, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         try:
             with _state_lock: n = len(DISCOVERED_DEVICES); r = RECEIVED_REPORTS; l = RECEIVED_LOGS
             body = f"DeviceFinder receiver OK\ndevices={n}\nreports={r}\nlogs={l}\nlog_dir={os.path.abspath(LOG_DIR)}\n"
