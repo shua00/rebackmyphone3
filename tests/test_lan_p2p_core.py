@@ -8953,9 +8953,7 @@ class RecoveryWorkerListenerReadinessTests(unittest.TestCase):
         self.assertLess(missing_socket, wait)
         self.assertNotIn("next_scan_at_ms = int(time.time() * 1000) + 1000",
                          worker[missing_socket:wait + 80])
-        self.assertIn("UDP_LISTENER_SOCKET = udp_sock
-            _V2_LISTENER_READY_EVENT.set()",
-                      source)
-        self.assertIn("UDP_LISTENER_SOCKET = None
-                _V2_LISTENER_READY_EVENT.clear()",
-                      source)
+        self.assertIn("UDP_LISTENER_SOCKET = udp_sock" + "\\n" +
+                      "            _V2_LISTENER_READY_EVENT.set()", source)
+        self.assertIn("UDP_LISTENER_SOCKET = None" + "\\n" +
+                      "                _V2_LISTENER_READY_EVENT.clear()", source)
