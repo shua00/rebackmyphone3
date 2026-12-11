@@ -38,7 +38,7 @@ on:
       - "lan_p2p_three_node_simulator.py"
       - "tools/run_unittest_report.py"
       - "tools/rescue2_diagnostic_simulator.py"
-      - "tools/package_server2_deploy.py"
+      - "tools/package_server2_deploy.py"\n      - "tools/armbian_candidate_preflight.py"
       - "deploy/armbian-server2/**"
       - "lan_p2p_transfer_runtime.py"
       - "lan_p2p_transfer_service.py"
@@ -198,7 +198,7 @@ jobs:
         run: python tools/package_server2_deploy.py --source-root . --output-dir dist
       - name: Inspect archive manifest and checksum
         run: |
-          python -c "import zipfile,glob; p=glob.glob('dist/*.zip')[0]; z=zipfile.ZipFile(p); print(z.namelist()); assert len(z.namelist()) == 7"
+          python -c "import zipfile,glob; p=glob.glob('dist/*.zip')[0]; z=zipfile.ZipFile(p); print(z.namelist()); assert len(z.namelist()) == 8"
           cd dist
           sha256sum -c *.zip.sha256
       - name: Upload Armbian minimal deployment candidate
