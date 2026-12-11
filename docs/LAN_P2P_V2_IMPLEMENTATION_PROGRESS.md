@@ -3043,3 +3043,14 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 最终 Run #3169 / [48767700192](https://github.com/shua00/rebackmyphone3/actions/runs/48767700192)，HEAD `8da0abbd222af6eef8ff47862860014e19cc382a`：**8 个验证 Job 全部 success**；汇总 Android build 按路径门禁 skipped（本批无 Android source change）。Python 全量 `unittest`: **637 tests，OK，2 skipped**；Windows 原生 server2 生命周期集成 Job success；Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模拟器全部 success。
 - Windows 集成用例实际完成：候选服务子进程启动；8081 Ready 确认 DB/UDP/dispatcher；认证 HELLO → ACK → reverse nonce challenge → nonce-bound ACK；SQLite Peer Endpoint `active`；CTRL_BREAK_EVENT 退出；UDP 8887 重新绑定成功。测试在临时目录只复制 `server2.py` + 两个项目模块 `lan_p2p_core.py`、`lan_p2p_network_paths.py`，并安装 `requirements-lan-p2p.txt`（`psutil`），未依赖仓库外模块或旧数据库。
 - 结论边界：**Windows server2.py 运行门禁通过**，但不替代 Armbian Linux SIGTERM / systemd 部署验证。Armbian 当前仍运行旧 `v2.5.13-r1`，候选为 `20261122-1200-r3`；目标机安装版本门禁仍 BLOCKED，Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`。生产分支未修改；PR #9 Open / unmerged；真机验收继续暂停。
+
+
+## Armbian server2 最小部署包 — 候选构建与审查（2026-12-11）
+
+- 本批只生成可复现候选包，不部署、不覆盖 `/root/server2.py`、不修改 systemd unit、不停止/重启 Armbian 服务。
+- 运行时依赖核对：`server2.py` 导入两个项目模块 `lan_p2p_core.py`、`lan_p2p_network_paths.py`；标准库为其余直接依赖；`lan_p2p_network_paths.py` 的 `psutil` 为可选导入，但仓库运行依赖清单 `requirements-lan-p2p.txt` 当前列有 `psutil>=5.9,<8`，包保留该 requirements 文件。Python 最低版本按 PEP 604 语法定为 3.10。
+- 新增 `tools/package_server2_deploy.py`、`deploy/armbian-server2/README.md`、`tests/test_server2_deploy_package.py`。包仅含四个载荷文件：`server2.py`、`lan_p2p_core.py`、`lan_p2p_network_paths.py`、`requirements-lan-p2p.txt`；另含 `DEPLOYMENT_README.md`、`manifest.json`、`SHA256SUMS`。ZIP 固定时间戳与排序，支持同一输入可复现；manifest 记录 Build Version、Python 最低版本、每个载荷 SHA256/字节数，外部 `.sha256` 校验整个 ZIP。
+- 明确排除 `track_history.db`、`chat_dedup.sqlite3`、`uploads/`、日志、密钥、systemd unit 及其他仓库 Python 文件。注意数据路径不同：`chat_dedup.sqlite3` 按入口脚本目录定位；`track_history.db` 与 uploads 路径使用当前工作目录相对路径，故部署前必须先核对 unit 的 `WorkingDirectory`，不得假设数据库就在 `/root`。
+- README 给出 Python/依赖要求、运行路径注意事项、只读核对命令、SQLite 一致性备份要求、候选隔离运行注意事项、维护窗口切换前置条件和回滚原则。由于当前服务默认端口与正式实例冲突，尚未建立端口隔离配置，禁止在目标机并行启动候选服务。
+- `.github/workflows/build.yml` 新增 `package-server2-armbian` Job：等待 Python、Windows lifecycle、Socket Binding、Linux/Windows simulator 门禁成功后，运行包内容/可复现性测试，构建 ZIP、校验清单并上传 Actions Artifact `server2-armbian-minimal-candidate`。Run #3171（48769583836）当前进行中，结果待所有 Job 最终结论后记录。
+- 证据边界：CI Artifact 只证明候选包按清单生成并通过内容/hash/可复现性验证，不代表 Armbian 部署通过。Armbian 仍运行旧 `v2.5.13-r1`；Stage 0 目标机版本门禁 BLOCKED；生产分支冻结，PR #9 不合并，真机验收暂停。部署需另行明确授权。
