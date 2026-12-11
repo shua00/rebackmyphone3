@@ -97,4 +97,75 @@ public class TrackingServiceMaintenanceCoalescingTest {
             controller.destroy();
         }
     }
+
+    @Test
+    public void serializedSnapshotCaptureAndPublicationCannotBeOvertakenByNewerRefresh()
+            throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        Object reconcileLock = field(service, "lanPathReconcileLock");
+        assertNotNull(reconcileLock);
+
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-snapshot-race");
+        java.net.Inet4Address oldAddress =
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.70.10");
+        java.net.Inet4Address newAddress =
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.71.10");
+        LanNetworkPath oldPath = LanNetworkPath.localInterfaceCandidate("wlan0", oldAddress, 24,
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.70.255"));
+        LanNetworkPath newPath = LanNetworkPath.localInterfaceCandidate("wlan0", newAddress, 24,
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.71.255"));
+
+        CountDownLatch oldSnapshotCaptured = new CountDownLatch(1);
+        CountDownLatch releaseOldPublication = new CountDownLatch(1);
+        CountDownLatch newRefreshPublished = new CountDownLatch(1);
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<?> oldRefresh = pool.submit(() -> {
+                synchronized (reconcileLock) {
+                    oldSnapshotCaptured.countDown();
+                    try {
+                        if (!releaseOldPublication.await(5, TimeUnit.SECONDS)) {
+                            throw new AssertionError("test did not release old snapshot publication");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                    lifecycle.reconcileCompletePlan(java.util.Collections.singletonList(oldPath));
+                }
+            });
+            assertTrue(oldSnapshotCaptured.await(5, TimeUnit.SECONDS));
+
+            java.util.concurrent.Future<?> newRefresh = pool.submit(() -> {
+                synchronized (reconcileLock) {
+                    lifecycle.reconcileCompletePlan(java.util.Collections.singletonList(newPath));
+                    newRefreshPublished.countDown();
+                }
+            });
+
+            // The newer refresh cannot capture/publish while the older transaction owns
+            // the same production monitor. Once released, it publishes the latest snapshot last.
+            assertEquals(1L, newRefreshPublished.getCount());
+            releaseOldPublication.countDown();
+            oldRefresh.get(5, TimeUnit.SECONDS);
+            newRefresh.get(5, TimeUnit.SECONDS);
+            assertTrue(newRefreshPublished.await(5, TimeUnit.SECONDS));
+
+            LanPathLifecycle.Snapshot current = lifecycle.currentSnapshot();
+            assertEquals("newer snapshot must be the final published topology",
+                    newPath.snapshotFingerprint(), current.paths().get(0).snapshotFingerprint());
+            assertEquals(2L, current.revision());
+            assertEquals("same logical interface keeps its Path Generation",
+                    1L, current.versionFor(newPath.identity()).pathGeneration);
+        } finally {
+            releaseOldPublication.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+            controller.destroy();
+        }
+    }
+
 }
