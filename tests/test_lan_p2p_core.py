@@ -8937,3 +8937,25 @@ class RecoveryWorkerEventBurstBudgetTests(unittest.TestCase):
             100, base_seconds=1.0, max_seconds=15.0))
         self.assertEqual(60.0, recovery_scan_retry_delay_seconds(
             100, base_seconds=10.0, max_seconds=60.0))
+
+
+class RecoveryWorkerListenerReadinessTests(unittest.TestCase):
+    """Guard the production worker's event-driven listener availability wait."""
+
+    def test_missing_listener_waits_for_publish_event_without_timer_polling(self):
+        source = (Path(__file__).resolve().parents[1] / "server2.py").read_text(
+            encoding="utf-8")
+        worker_start = source.index("def _retry_deferred_v2_peer_recoveries():")
+        worker_end = source.index("\ndef _run_v2_recovery_retry_worker(", worker_start)
+        worker = source[worker_start:worker_end]
+        missing_socket = worker.index("if sock is None:")
+        wait = worker.index("_V2_LISTENER_READY_EVENT.wait()", missing_socket)
+        self.assertLess(missing_socket, wait)
+        self.assertNotIn("next_scan_at_ms = int(time.time() * 1000) + 1000",
+                         worker[missing_socket:wait + 80])
+        self.assertIn("UDP_LISTENER_SOCKET = udp_sock
+            _V2_LISTENER_READY_EVENT.set()",
+                      source)
+        self.assertIn("UDP_LISTENER_SOCKET = None
+                _V2_LISTENER_READY_EVENT.clear()",
+                      source)
