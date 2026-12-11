@@ -71,6 +71,8 @@ Termux 运行前强烈建议执行：termux-wake-lock
 """
 
 import socket
+import atexit
+import signal
 import time
 import sqlite3
 import uuid
@@ -128,6 +130,7 @@ LOG_PORT = 9090
 UDP_DEVICE_PORT = 8888
 UDP_PORT = 8889  # 独立监听端口，避免与 server2.py 的 8888 冲突
 UDP_LISTENER_SOCKET = None
+_V2_STOP_EVENT = threading.Event()
 UDP_CHAT_SEND_LOCK = threading.Lock()
 _V2_RECOVERY_RETRY_PEERS = set()
 _V2_FRAGMENT_WINDOW_PEERS = set()
@@ -1219,14 +1222,34 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
     on_error=_on_v2_dispatch_error)
 
 
+def _handle_process_signal(signum, frame):
+    _V2_STOP_EVENT.set()
+    sock = UDP_LISTENER_SOCKET
+    if sock is not None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    raise SystemExit(128 + int(signum))
+
+
+def _install_shutdown_handlers():
+    signal.signal(signal.SIGTERM, _handle_process_signal)
+    signal.signal(signal.SIGINT, _handle_process_signal)
+
+
+atexit.register(_V2_PACKET_DISPATCHER.close)
+
+
 def udp_listener():
     global UDP_OK, UDP_LISTENER_SOCKET
-    while True:
+    while not _V2_STOP_EVENT.is_set():
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.bind(('0.0.0.0', UDP_PORT))
+            sock.settimeout(0.5)
             if not _V2_PACKET_DISPATCHER.start():
                 raise RuntimeError("LAN packet dispatcher workers did not become ready")
             UDP_LISTENER_SOCKET = sock
@@ -1260,8 +1283,11 @@ def udp_listener():
                         subnet_broadcasts=",".join(subnet_broadcasts), beacon_sent=announced)
             print(f"{I.ok} UDP 监听已启动...")
             print(f"{I.send} rescue2 startup peer beacon sent={announced}")
-            while True:
-                data, addr = sock.recvfrom(4096)
+            while not _V2_STOP_EVENT.is_set():
+                try:
+                    data, addr = sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
                 if data[:1] == b"{":
                     try:
                         envelope = decode_packet(data, RESCUE_SECRET)
@@ -1280,6 +1306,8 @@ def udp_listener():
                         print("⚠️ rescue2 LAN packet queue full; sender retry required: " + str(packet_type))
                     continue
         except Exception as listener_error:
+            if _V2_STOP_EVENT.is_set():
+                break
             UDP_OK = False
             _diag_exception("udp_listener_failed", bind="0.0.0.0", port=UDP_PORT,
                             error_type=type(listener_error).__name__, retry_delay_seconds=10)
@@ -2373,6 +2401,7 @@ def main():
         else: print(f"{I.err} 无效输入: {choice!r}，请输入 0-8, A-G, T, X")
 
 if __name__ == "__main__":
+    _install_shutdown_handlers()
     print(f"[RS] rescue2.py Ultimate {BUILD_VERSION} (协议 v{PROTOCOL_VERSION})")
     print("\n正在启动内置服务...")
     print(f"   环境: {env_name()}")
@@ -2414,5 +2443,7 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
+        _V2_STOP_EVENT.set()
+        _V2_PACKET_DISPATCHER.close()
         print("\n手动中断退出。")
         sys.exit(0)
