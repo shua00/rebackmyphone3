@@ -3665,8 +3665,13 @@ class LanP2PCoreTests(unittest.TestCase):
             self.assertIn("_V2_RECOVERY_INFLIGHT = set()", source, filename)
             self.assertIn("def _retry_deferred_v2_peer_recoveries():", source, filename)
             self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
-            self.assertIn("list_due_outgoing_peers(", source, filename)
-            self.assertIn("list_known_peer_snapshot(", source, filename)
+            if filename == "server2.py":
+                self.assertIn("scan_recovery_peer_snapshot(", source, filename)
+                self.assertIn("due_loader = due_peer_loader or list_due_outgoing_peers", (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8"))
+                self.assertIn("known_loader = known_peer_loader or list_known_peer_snapshot", (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8"))
+            else:
+                self.assertIn("list_due_outgoing_peers(", source, filename)
+                self.assertIn("list_known_peer_snapshot(", source, filename)
             self.assertIn("def _start_v2_recovery_retry_worker():", source, filename)
             self.assertIn("if _V2_RECOVERY_WORKER_STARTED:", source, filename)
             start = source.index("def _resume_pending_v2_for_peer(")
@@ -4136,9 +4141,14 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_all_python_services_retry_ack_timeouts_with_finite_backoff(self):
         repo_root = Path(__file__).resolve().parents[1]
+        core = (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8")
         for filename in ("rescue2.py", "chat.py", "server2.py"):
             source = (repo_root / filename).read_text(encoding="utf-8")
-            self.assertIn("list_due_outgoing_peers(", source, filename)
+            if filename == "server2.py":
+                self.assertIn("scan_recovery_peer_snapshot(", source, filename)
+                self.assertIn("due_loader = due_peer_loader or list_due_outgoing_peers", core)
+            else:
+                self.assertIn("list_due_outgoing_peers(", source, filename)
             self.assertIn("recovery_event=peer_id in recovery_event_peers", source, filename)
             self.assertIn("prepare_outgoing_peer_recovery(", source, filename)
             self.assertIn("ensure_outbox_retry_schema(", source, filename)
@@ -4739,7 +4749,10 @@ sys.exit(42)
             worker_start = source.index("def _retry_deferred_v2_peer_recoveries(")
             worker_end = source.index("def _start_v2_recovery_retry_worker(", worker_start)
             worker = source[worker_start:worker_end]
-            self.assertIn("list_known_peer_snapshot(", worker, filename)
+            if filename == "server2.py":
+                self.assertIn("scan_recovery_peer_snapshot(", worker, filename)
+            else:
+                self.assertIn("list_known_peer_snapshot(", worker, filename)
             self.assertIn("recovery_event=peer_id in recovery_event_peers", worker, filename)
 
 
