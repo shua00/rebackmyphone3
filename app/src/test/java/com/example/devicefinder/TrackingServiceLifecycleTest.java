@@ -41,6 +41,23 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 34)
 public class TrackingServiceLifecycleTest {
     /** A controllable unbound UDP socket that exercises the real primary receive loop. */
+    /** Real loopback socket seam: production listener bind/Lease/receive loop remain active. */
+    public static class RealPrimaryListenerService extends TrackingService {
+        final java.util.concurrent.CopyOnWriteArrayList<DatagramSocket> sockets =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        final CountDownLatch firstSocketCreated = new CountDownLatch(1);
+        final CountDownLatch secondSocketCreated = new CountDownLatch(1);
+
+        @Override
+        DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+            DatagramSocket socket = new DatagramSocket(null);
+            sockets.add(socket);
+            if (sockets.size() == 1) firstSocketCreated.countDown();
+            if (sockets.size() == 2) secondSocketCreated.countDown();
+            return socket;
+        }
+    }
+
     public static class ControlledPrimaryListenerService extends TrackingService {
         final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -2672,6 +2689,180 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void pathRefreshListenerReadyAutomaticallyResumesProductionOutboxToRealAck()
+            throws Exception {
+        final String peerA = "android-path-resume-a";
+        final String peerB = "android-path-resume-b";
+        final String messageId = "path-resume-e2e-" + System.nanoTime();
+        final String body = "path refresh resumes the original durable Outbox message";
+        final String secret = "your_private_secret_key";
+        final Inet4Address firstAddress =
+                (Inet4Address) InetAddress.getByName("127.0.0.1");
+        final Inet4Address currentAddress =
+                (Inet4Address) InetAddress.getByName("127.0.0.3");
+        final Inet4Address receiverAddress =
+                (Inet4Address) InetAddress.getByName("127.0.0.2");
+        ServiceController<RealPrimaryListenerService> controllerA =
+                Robolectric.buildService(RealPrimaryListenerService.class).create();
+        ServiceController<TrackingService> controllerB =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointB = null;
+        try {
+            RealPrimaryListenerService serviceA = controllerA.get();
+            TrackingService serviceB = controllerB.get();
+            Thread startupA = (Thread) field(serviceA, "startupThread");
+            if (startupA != null) {
+                startupA.interrupt();
+                startupA.join(1000L);
+            }
+
+            LanPathLifecycle lifecycleA =
+                    (LanPathLifecycle) field(serviceA, "lanPathLifecycle");
+            LanChatListenerRuntime runtimeA =
+                    (LanChatListenerRuntime) field(serviceA, "lanChatListenerRuntime");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, android.net.Network.class);
+            refresh.setAccessible(true);
+
+            LanNetworkPath firstPath = LanNetworkPath.localInterfaceCandidate(
+                    "lo", firstAddress, 8, null);
+            LanTransferPathSet firstPlan = LanTransferPathSet.select(
+                    Collections.emptyList(), Collections.singletonList(firstPath),
+                    Collections.emptySet());
+            refresh.invoke(serviceA, "integrated E2E initial path", firstPlan, null);
+            assertTrue("initial production primary listener socket must be created",
+                    serviceA.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtimeA, firstPath.snapshotFingerprint());
+            long firstDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while ((field(serviceA, "rescueSocketRef") == null
+                    || !((DatagramSocket) field(serviceA, "rescueSocketRef")).isBound())
+                    && System.nanoTime() < firstDeadline) Thread.sleep(10L);
+            DatagramSocket firstSocket =
+                    (DatagramSocket) field(serviceA, "rescueSocketRef");
+            assertNotNull(firstSocket);
+            assertTrue(firstSocket.isBound());
+
+            // The same interface identity receives a new address snapshot. Production
+            // reconciliation must retire the old receive-loop Lease/socket and publish
+            // a replacement before the Outbox retry can use the current route.
+            LanNetworkPath currentPath = LanNetworkPath.localInterfaceCandidate(
+                    "lo", currentAddress, 8, null);
+            LanTransferPathSet currentPlan = LanTransferPathSet.select(
+                    Collections.emptyList(), Collections.singletonList(currentPath),
+                    Collections.emptySet());
+            refresh.invoke(serviceA, "integrated E2E path refresh", currentPlan, null);
+            assertTrue("replacement production listener socket must be created",
+                    serviceA.secondSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtimeA, currentPath.snapshotFingerprint());
+            long replacementDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            DatagramSocket senderSocket = null;
+            while (System.nanoTime() < replacementDeadline) {
+                Object current = field(serviceA, "rescueSocketRef");
+                if (current instanceof DatagramSocket
+                        && current != firstSocket
+                        && ((DatagramSocket) current).isBound()
+                        && runtimeA.get(currentPath.snapshotFingerprint()) != null) {
+                    senderSocket = (DatagramSocket) current;
+                    break;
+                }
+                Thread.sleep(10L);
+            }
+            assertNotNull("new Listener Lease must publish the replacement bound socket",
+                    senderSocket);
+            assertTrue("old listener socket must be retired", firstSocket.isClosed());
+            assertEquals("snapshot-only address refresh must retain logical Path Generation",
+                    lifecycleA.versionFor(firstPath.identity()),
+                    lifecycleA.versionFor(currentPath.identity()));
+            LanChatListenerRuntime.Lease senderLease =
+                    runtimeA.get(currentPath.snapshotFingerprint());
+            assertNotNull(senderLease);
+            LanChatDispatchContext senderContext = LanChatDispatchContext.capture(
+                    runtimeA, senderSocket, currentPath.snapshotFingerprint(),
+                    senderLease.generation);
+            assertNotNull("replacement listener must have a current ingress context", senderContext);
+
+            // The peer is on another loopback address, so both real UDP endpoints can bind
+            // the same production port without sharing a socket or faking datagram delivery.
+            endpointB = installServiceDatagramEndpoint(
+                    serviceB, "lo-peer-b", receiverAddress, 8, 8888, "path-resume-peer-b");
+            setTestDeviceId(serviceA, peerA);
+            setTestDeviceId(serviceB, peerB);
+            LanChatPathRegistry registryA =
+                    (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
+            long verifiedAt = android.os.SystemClock.elapsedRealtime();
+            registryA.recordVerifiedPeer(peerB, currentPath.snapshotFingerprint(),
+                    new java.net.InetSocketAddress(receiverAddress, 8888),
+                    verifiedAt, verifiedAt + 60000L, senderSocket, senderLease.generation);
+            Method hasUsablePath = TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath");
+            hasUsablePath.setAccessible(true);
+            assertTrue("refreshed production path must be usable for LAN dispatch",
+                    (Boolean) hasUsablePath.invoke(serviceA));
+            assertNotNull("refreshed path must authorize an exact current Peer Route Binding",
+                    registryA.getFreshPeerRouteBinding(peerB,
+                            currentPath.snapshotFingerprint(),
+                            android.os.SystemClock.elapsedRealtime()));
+
+            LanChatStore storeA = (LanChatStore) field(serviceA, "lanChatStore");
+            java.util.Map<String, java.net.InetSocketAddress> frozenRecipients =
+                    Collections.singletonMap(peerB,
+                            new java.net.InetSocketAddress(receiverAddress, 8888));
+            assertTrue("message must be durably queued before listener recovery",
+                    storeA.enqueueWithRecipientSnapshot(messageId, peerA, body,
+                            System.currentTimeMillis(), frozenRecipients));
+
+            // Listener-ready recovery is the production scheduled callback. Invoke the
+            // same recovery entry point after proving the replacement Lease is current.
+            // It must use the already-frozen recipient and production send executor.
+            Method retry = TrackingService.class.getDeclaredMethod(
+                    "retryPendingLanChatMessages", boolean.class);
+            retry.setAccessible(true);
+            retry.invoke(serviceA, true);
+
+            DatagramPacket delivered = receiveDatagram(endpointB.socket);
+            JSONObject message = LanP2pProtocol.decode(delivered.getData(),
+                    delivered.getOffset(), delivered.getLength(), secret);
+            assertEquals("chat.message", message.optString("type"));
+            assertEquals(messageId, message.optString("message_id"));
+            assertEquals(peerA, message.optString("sender_peer_id"));
+            assertEquals(peerB, message.optString("target_peer_id"));
+            assertEquals(body, message.optString("body"));
+
+            serviceB.handleSecondaryLanRealtimePacket(
+                    endpointB.socket, delivered, android.os.SystemClock.elapsedRealtime(),
+                    endpointB.context);
+            // The receiver's production handler persists Inbox before sending stored ACK.
+            // The sender's real replacement primary receive loop must ingest and persist it.
+            awaitTargetStatus(storeA, messageId, peerB, "acked");
+
+            List<LanChatStore.Target> targets = storeA.loadTargets(messageId);
+            assertEquals("path recovery must not expand the frozen recipient set",
+                    1, targets.size());
+            assertEquals(peerB, targets.get(0).peerId);
+            assertEquals("acked", targets.get(0).status);
+            assertTrue("production retry executor must persist a real send attempt",
+                    targets.get(0).attemptCount >= 1);
+            android.database.Cursor inbox = endpointB.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*),MAX(body) FROM lan_inbox "
+                            + "WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(inbox.moveToFirst());
+                assertEquals(1, inbox.getInt(0));
+                assertEquals(body, inbox.getString(1));
+            } finally {
+                inbox.close();
+            }
+            assertTrue("the current listener ingress context must remain valid through ACK",
+                    senderContext.isCurrent());
+        } finally {
+            if (endpointB != null) endpointB.retire();
+            controllerA.destroy();
+            controllerB.destroy();
+        }
+    }
 
     @Test
     public void productionOutboxRetryExecutorSendsToVerifiedPeerAndPersistsRealAck()
