@@ -692,6 +692,56 @@ def next_peer_recovery_eligible_at_ms(db_path, sender_scope, peer_id, now_ms=Non
             _safe_close(conn)
 
 
+def next_outgoing_retry_due_at_ms(db_path, sender_scope, now_ms=None):
+    """Return the next durable retry/cooldown deadline, or None when the ledger is idle."""
+    if not sender_scope:
+        return None
+    conn = None
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    retry_delay = """CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
+        WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
+        ELSE 60000 END"""
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        row = conn.execute("""SELECT MIN(next_due_at_ms) FROM (
+            SELECT CASE WHEN t.attempt_count=0 THEN ?
+                        ELSE t.last_attempt_at + """ + retry_delay + """ END AS next_due_at_ms
+            FROM lan_outbox o
+            JOIN lan_outbox_targets t ON t.message_id=o.message_id
+            LEFT JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
+            WHERE o.sender_scope=? AND o.state NOT IN ('delivered','expired','waiting_peers')
+              AND t.status!='acked' AND t.attempt_count<?
+              AND ((p.status='active' AND p.lease_expires_at>?)
+                   OR (t.fragment_count>1 AND t.last_endpoint!=''))
+            UNION ALL
+            SELECT t.last_recovery_at_ms + ? AS next_due_at_ms
+            FROM lan_outbox o
+            JOIN lan_outbox_targets t ON t.message_id=o.message_id
+            WHERE o.sender_scope=? AND o.state NOT IN ('delivered','expired','waiting_peers')
+              AND t.status!='acked' AND t.attempt_count>=?
+              AND t.last_recovery_at_ms>0
+        )""", (now, "server2", str(sender_scope), MAX_OUTBOX_TARGET_ATTEMPTS,
+                now / 1000.0, OUTBOX_RETRY_RECOVERY_COOLDOWN_MS,
+                str(sender_scope), MAX_OUTBOX_TARGET_ATTEMPTS)).fetchone()
+        return int(row[0]) if row and row[0] is not None else None
+    except Exception as exc:
+        if conn is not None:
+            _safe_rollback(conn)
+        raise LanP2PStorageError("failed to read next LAN outbox retry deadline") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def recovery_scan_wait_timeout_seconds(next_due_at_ms, now_ms=None):
+    """Convert an absolute retry deadline into an Event.wait timeout; None means idle."""
+    if next_due_at_ms is None:
+        return None
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    return max(0.0, (int(next_due_at_ms) - now) / 1000.0)
+
+
 def list_due_outgoing_peers(db_path, sender_scope, limit=500, now_ms=None):
     """Find active peers with unacked targets whose persisted backoff elapsed."""
     conn = None
