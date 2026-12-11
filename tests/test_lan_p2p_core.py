@@ -4454,6 +4454,28 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
                 self.assertNotIn(
                     'sock.sendto(raw, (pending["endpoint_ip"], target_port))', source)
 
+    def test_python_udp_listener_shutdown_uses_stop_event_sigterm_and_dispatcher_cleanup(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename, socket_name in (
+                ("chat.py", "udp_sock"),
+                ("rescue2.py", "sock"),
+                ("server2.py", "udp_sock")):
+            with self.subTest(service=filename):
+                source = (repo_root / filename).read_text(encoding="utf-8")
+                self.assertIn("import atexit", source, filename)
+                self.assertIn("import signal", source, filename)
+                self.assertIn("_V2_STOP_EVENT = threading.Event()", source, filename)
+                self.assertIn("signal.signal(signal.SIGTERM, _handle_process_signal)", source, filename)
+                self.assertIn("atexit.register(_V2_PACKET_DISPATCHER.close)", source, filename)
+                listener_start = source.index("def udp_listener():")
+                end_candidates = [source.find("\ndef ", listener_start + 1),
+                                  source.find("\nclass ", listener_start + 1)]
+                listener_ends = [end for end in end_candidates if end >= 0]
+                listener = source[listener_start:min(listener_ends)]
+                self.assertIn("while not _V2_STOP_EVENT.is_set():", listener, filename)
+                self.assertIn(socket_name + ".settimeout(0.5)", listener, filename)
+                self.assertIn("except socket.timeout:", listener, filename)
+
     def test_bounded_packet_dispatcher_explicit_start_waits_for_all_lane_workers(self):
         from lan_p2p_core import BoundedPacketDispatcher
 
