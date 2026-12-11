@@ -261,22 +261,6 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 self.assertTrue(chat_health.get("alive"))
                 self.assertFalse(chat_health.get("proxy_mode"))
 
-                # Restart the sender while one recipient is still unacknowledged.
-                # The durable outbox must survive and resume after both listeners return.
-                chat_proc.terminate()
-                chat_proc.wait(timeout=8)
-                chat_proc = subprocess.Popen(
-                    [sys.executable, str(code_dir / "chat.py")], cwd=work,
-                    env=chat_env, stdout=chat_log, stderr=subprocess.STDOUT)
-                processes.append(chat_proc)
-                restarted_chat_health = _wait_json_ready(
-                    "http://127.0.0.1:{}/health".format(chat_web), chat_proc)
-                self.assertTrue(restarted_chat_health.get("alive"))
-                self.assertFalse(restarted_chat_health.get("proxy_mode"))
-                _wait_udp_bound(chat_udp, chat_proc)
-                _wait_active_peer_routes(
-                    chat_db, "chat.py", {"server2": ("127.0.0.1", server_udp)})
-
                 rescue_proc = subprocess.Popen(
                     [sys.executable, str(code_dir / "rescue2.py")], cwd=work,
                     env=rescue_env, stdout=rescue_log, stderr=subprocess.STDOUT)
@@ -309,6 +293,123 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     rescue_db, "rescue2",
                     {"server2": ("127.0.0.1", server_udp),
                      "chat.py": ("127.0.0.1", chat_udp)})
+
+                # Create a durable partial-delivery message, then restart the sender
+                # while rescue2 is offline and its fixed recipient remains unacked.
+                rescue_proc.terminate()
+                rescue_proc.wait(timeout=8)
+                sender_restart_body = "stage0-sender-restart-{}".format(time.time_ns())
+                sender_restart_request = urllib.request.Request(
+                    "http://127.0.0.1:{}/send".format(chat_web),
+                    data=json.dumps({"sender": "Stage0Harness",
+                                     "content": sender_restart_body}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                with urllib.request.urlopen(sender_restart_request, timeout=5) as response:
+                    self.assertEqual(200, response.status)
+
+                partial_deadline = time.monotonic() + 10
+                partial_state = {}
+                while time.monotonic() < partial_deadline:
+                    connection = sqlite3.connect(code_dir / "chat_dedup.sqlite3", timeout=1)
+                    try:
+                        server_received = connection.execute(
+                            "SELECT COUNT(*) FROM received_chat_messages "
+                            "WHERE receiver_scope='server2' AND content=?",
+                            (sender_restart_body,)).fetchone()
+                    finally:
+                        connection.close()
+                    connection = sqlite3.connect(chat_db, timeout=1)
+                    try:
+                        outbox = connection.execute(
+                            "SELECT message_id,state FROM lan_outbox "
+                            "WHERE sender_scope='chat.py' AND body=?",
+                            (sender_restart_body,)).fetchone()
+                        targets = (connection.execute(
+                            "SELECT p.peer_type,t.status FROM lan_outbox_targets t "
+                            "LEFT JOIN lan_peers p ON p.receiver_scope='chat.py' AND p.peer_id=t.peer_id "
+                            "WHERE t.message_id=? ORDER BY p.peer_type",
+                            (outbox[0],)).fetchall() if outbox else [])
+                    finally:
+                        connection.close()
+                    partial_state = {
+                        "server2_received": bool(server_received and server_received[0] == 1),
+                        "outbox_state": outbox[1] if outbox else None,
+                        "targets": targets,
+                    }
+                    if (partial_state["server2_received"]
+                            and partial_state["outbox_state"] == "partial"
+                            and len(targets) == 2
+                            and sorted(status for _, status in targets) == ["acked", "sent"]):
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail("sender restart precondition was not reached: {}".format(partial_state))
+
+                chat_proc.terminate()
+                chat_proc.wait(timeout=8)
+                chat_proc = subprocess.Popen(
+                    [sys.executable, str(code_dir / "chat.py")], cwd=work,
+                    env=chat_env, stdout=chat_log, stderr=subprocess.STDOUT)
+                processes.append(chat_proc)
+                restarted_chat_health = _wait_json_ready(
+                    "http://127.0.0.1:{}/health".format(chat_web), chat_proc)
+                self.assertTrue(restarted_chat_health.get("alive"))
+                self.assertFalse(restarted_chat_health.get("proxy_mode"))
+                _wait_udp_bound(chat_udp, chat_proc)
+                _wait_active_peer_routes(
+                    chat_db, "chat.py", {"server2": ("127.0.0.1", server_udp)})
+
+                rescue_proc = subprocess.Popen(
+                    [sys.executable, str(code_dir / "rescue2.py")], cwd=work,
+                    env=rescue_env, stdout=rescue_log, stderr=subprocess.STDOUT)
+                processes.append(rescue_proc)
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    if rescue_proc.poll() is not None:
+                        raise AssertionError("rescue2 exited early after sender restart: {}".format(
+                            rescue_proc.returncode))
+                    try:
+                        with socket.create_connection(("127.0.0.1", rescue_http), timeout=0.2):
+                            break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    raise AssertionError("rescue2 listener did not return after sender restart")
+                _wait_udp_bound(rescue_udp, rescue_proc)
+                _wait_active_peer_routes(
+                    chat_db, "chat.py", {"rescue2": ("127.0.0.1", rescue_udp)})
+
+                sender_recovery_deadline = time.monotonic() + 12
+                sender_recovery_complete = False
+                while time.monotonic() < sender_recovery_deadline:
+                    connection = sqlite3.connect(rescue_db, timeout=1)
+                    try:
+                        received = connection.execute(
+                            "SELECT COUNT(*) FROM received_chat_messages "
+                            "WHERE receiver_scope='rescue2' AND content=?",
+                            (sender_restart_body,)).fetchone()
+                    finally:
+                        connection.close()
+                    connection = sqlite3.connect(chat_db, timeout=1)
+                    try:
+                        outbox = connection.execute(
+                            "SELECT message_id,state FROM lan_outbox "
+                            "WHERE sender_scope='chat.py' AND body=?",
+                            (sender_restart_body,)).fetchone()
+                        targets = (connection.execute(
+                            "SELECT status FROM lan_outbox_targets WHERE message_id=?",
+                            (outbox[0],)).fetchall() if outbox else [])
+                    finally:
+                        connection.close()
+                    if (received and received[0] == 1 and outbox
+                            and outbox[1] == "delivered" and len(targets) == 2
+                            and all(row[0] == "acked" for row in targets)):
+                        sender_recovery_complete = True
+                        break
+                    time.sleep(0.1)
+                self.assertTrue(sender_recovery_complete,
+                                "sender outbox did not auto-recover after chat.py restart")
 
                 # Exercise a real chat.py HTTP send through all three live UDP peers.
                 message_body = "stage0-three-process-{}".format(time.time_ns())
