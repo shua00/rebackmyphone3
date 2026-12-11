@@ -816,6 +816,8 @@ public class TrackingServiceLifecycleTest {
         TrackingService service = controller.get();
         LanDispatchGate gate = (LanDispatchGate) field(service, "lanDispatchGate");
         LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+        java.util.concurrent.locks.ReentrantReadWriteLock serviceLock =
+                (java.util.concurrent.locks.ReentrantReadWriteLock) field(gate, "serviceLock");
 
         LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
                 "test-destroy-path-gate",
@@ -832,9 +834,10 @@ public class TrackingServiceLifecycleTest {
 
         CountDownLatch publicationEntered = new CountDownLatch(1);
         CountDownLatch releasePublication = new CountDownLatch(1);
-        CountDownLatch destroyAttempting = new CountDownLatch(1);
+        AtomicBoolean destroyWriterObservedQueued = new AtomicBoolean(false);
         AtomicBoolean lateMutationRan = new AtomicBoolean(false);
         AtomicBoolean dispatchRan = new AtomicBoolean(false);
+        Thread destroyThread = Thread.currentThread();
 
         Thread publisher = new Thread(() -> gate.withPathWrite(path.identity(), () -> {
             publicationEntered.countDown();
@@ -851,34 +854,30 @@ public class TrackingServiceLifecycleTest {
         assertTrue("path publication must enter the real Service Dispatch Gate",
                 publicationEntered.await(2L, TimeUnit.SECONDS));
 
-        // Robolectric requires ServiceController.destroy() to run on the test/main thread.
-        // Release the held Path Write only after the synchronous destroy call is about to start.
+        // Observe the actual Service write-lock queue instead of guessing with a delay.
         Thread releaser = new Thread(() -> {
-            try {
-                if (!destroyAttempting.await(2L, TimeUnit.SECONDS)) {
-                    throw new AssertionError("destroy attempt was not signalled");
-                }
-                if (!releasePublication.await(150L, TimeUnit.MILLISECONDS)) {
-                    releasePublication.countDown();
-                }
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new AssertionError("path publication releaser interrupted", interrupted);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
+            while (!serviceLock.hasQueuedThread(destroyThread)
+                    && System.nanoTime() < deadline) {
+                Thread.yield();
             }
-        }, "test-release-path-publication-for-destroy");
+            if (!serviceLock.hasQueuedThread(destroyThread)) {
+                throw new AssertionError("Service destroy never queued behind Path publication");
+            }
+            destroyWriterObservedQueued.set(true);
+            releasePublication.countDown();
+        }, "test-release-path-publication-after-destroy-queues");
         releaser.start();
 
-        long destroyStartedAt = System.nanoTime();
-        destroyAttempting.countDown();
+        // Robolectric requires ServiceController.destroy() to run on the test/main thread.
         controller.destroy();
-        long destroyWaitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - destroyStartedAt);
 
         publisher.join(2000L);
         releaser.join(2000L);
         assertFalse("path publisher must terminate", publisher.isAlive());
         assertFalse("path releaser must terminate", releaser.isAlive());
-        assertTrue("Service destroy must wait for the in-flight Path publication",
-                destroyWaitMs >= 100L);
+        assertTrue("Service teardown must queue behind the in-flight Path publication",
+                destroyWriterObservedQueued.get());
         assertTrue("Service teardown must publish destroyed state",
                 booleanField(service, "serviceDestroyed"));
 
