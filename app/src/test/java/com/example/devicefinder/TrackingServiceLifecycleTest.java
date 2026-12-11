@@ -446,6 +446,69 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    @Test
+    public void incompletePathSnapshotRetainsListenerUntilCompleteReplacementArrives() throws Exception {
+        ServiceController<ControlledPrimaryListenerService> controller =
+                Robolectric.buildService(ControlledPrimaryListenerService.class).create();
+        ControlledPrimaryListenerService service = controller.get();
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+
+            LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.48.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.48.255"));
+            LanTransferPathSet initialSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(initial), Collections.emptySet());
+            refresh.invoke(service, "complete initial Path Set", initialSet, null);
+            assertTrue(service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            ControlledDatagramSocket first = service.sockets.get(0);
+            awaitPrimaryLease(runtime, initial.snapshotFingerprint());
+            LanPathVersion originalVersion = lifecycle.versionFor(initial.identity());
+            assertNotNull(originalVersion);
+
+            // A null Path Set represents a failed/incomplete topology observation. It must
+            // not be interpreted as an empty network or revoke the last complete Listener.
+            refresh.invoke(service, "incomplete Path Set", new Object[] { "incomplete Path Set", null, null });
+            assertFalse("incomplete snapshot must retain the current primary socket", first.isClosed());
+            assertNotNull("incomplete snapshot must retain the current primary Lease",
+                    runtime.get(initial.snapshotFingerprint()));
+            assertEquals("incomplete snapshot must not rotate Path Generation", originalVersion,
+                    lifecycle.versionFor(initial.identity()));
+            assertEquals("incomplete snapshot must not create another listener",
+                    1, service.sockets.size());
+
+            LanNetworkPath replacement = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.49.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.49.255"));
+            LanTransferPathSet completeReplacement = LanTransferPathSet.select(
+                    Collections.emptyList(), Collections.singletonList(replacement),
+                    Collections.emptySet());
+            refresh.invoke(service, "complete replacement Path Set", completeReplacement, null);
+
+            assertTrue("complete replacement must retire the old receive socket", first.isClosed());
+            assertTrue("complete replacement must start the next receive loop",
+                    service.secondSocketCreated.await(3, TimeUnit.SECONDS));
+            ControlledDatagramSocket second = service.sockets.get(1);
+            awaitPrimaryLease(runtime, replacement.snapshotFingerprint());
+            assertNull("old Snapshot Lease must be removed after complete replacement",
+                    runtime.get(initial.snapshotFingerprint()));
+            assertNotNull("new Snapshot Lease must be published",
+                    runtime.get(replacement.snapshotFingerprint()));
+            assertEquals("Snapshot-only replacement must preserve Path Generation",
+                    originalVersion, lifecycle.versionFor(replacement.identity()));
+            assertEquals("only the current Listener Lease may remain", 1, runtime.listenerCount());
+            assertFalse(second.isClosed());
+        } finally {
+            controller.destroy();
+        }
+    }
+
     private static void awaitPrimaryLease(LanChatListenerRuntime runtime, String fingerprint)
             throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
