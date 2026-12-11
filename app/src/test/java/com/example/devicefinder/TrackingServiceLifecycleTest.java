@@ -2821,7 +2821,6 @@ public class TrackingServiceLifecycleTest {
                     serviceB, local.interfaceName, localAddress, firstPrefix,
                     8889, "path-resume-peer-b");
             endpointB.socket.setSoTimeout(7000);
-            setTestDeviceId(serviceB, peerB);
             LanChatPathRegistry registryA =
                     (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
             long verifiedAt = android.os.SystemClock.elapsedRealtime();
@@ -2848,9 +2847,13 @@ public class TrackingServiceLifecycleTest {
             assertEquals(peerB, message.optString("target_peer_id"));
             assertEquals(body, message.optString("body"));
 
+            // Robolectric services share application preferences: switch identity only
+            // while B handles the inbound packet, then restore A before its ACK worker runs.
+            setTestDeviceId(serviceB, peerB);
             serviceB.handleSecondaryLanRealtimePacket(
                     endpointB.socket, delivered, android.os.SystemClock.elapsedRealtime(),
                     endpointB.context);
+            setTestDeviceId(serviceA, peerA);
             // The receiver's production handler persists Inbox before sending stored ACK.
             // The sender's real replacement primary receive loop must ingest and persist it.
             awaitTargetStatus(storeA, messageId, peerB, "acked");
