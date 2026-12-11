@@ -44,6 +44,8 @@ public class TrackingServiceLifecycleTest {
     static final class TracingDatagramSocket extends DatagramSocket {
         final java.util.concurrent.atomic.AtomicInteger receiveCount =
                 new java.util.concurrent.atomic.AtomicInteger();
+        final CountDownLatch ackIngressCaptured = new CountDownLatch(1);
+        final CountDownLatch allowAckIngress = new CountDownLatch(1);
         volatile String lastSource = "";
         volatile int lastSourcePort = -1;
         volatile int lastLength = -1;
@@ -58,6 +60,23 @@ public class TrackingServiceLifecycleTest {
             lastSource = packet.getAddress() == null ? "" : packet.getAddress().getHostAddress();
             lastSourcePort = packet.getPort();
             lastLength = packet.getLength();
+            try {
+                JSONObject envelope = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                        packet.getLength(), "your_private_secret_key");
+                if ("chat.ack".equals(envelope.optString("type"))) {
+                    ackIngressCaptured.countDown();
+                    // Robolectric Services share one application SharedPreferences file.
+                    // Hold only the real ACK ingress until the test restores sender A's ID.
+                    if (!allowAckIngress.await(5L, TimeUnit.SECONDS)) {
+                        throw new java.net.SocketTimeoutException(
+                                "test did not release authenticated ACK ingress");
+                    }
+                }
+            } catch (java.net.SocketTimeoutException timeout) {
+                throw timeout;
+            } catch (Exception notAuthenticatedChatAck) {
+                // Other authenticated packet types continue through the production loop.
+            }
         }
     }
 
@@ -2903,9 +2922,13 @@ public class TrackingServiceLifecycleTest {
                     FileLogger.getMemoryLogs().contains(ackTxMarker));
             assertEquals("receiver identity must remain B through production ACK construction",
                     peerB, getUniqueDeviceIdForTest(serviceB));
+            assertTrue("real refreshed primary listener must receive the production ACK",
+                    ((TracingDatagramSocket) senderSocket).ackIngressCaptured.await(
+                            3L, TimeUnit.SECONDS));
             setTestDeviceId(serviceA, peerA);
-            assertEquals("sender identity must be restored before ACK ingress",
+            assertEquals("sender identity must be restored before ACK handler executes",
                     peerA, getUniqueDeviceIdForTest(serviceA));
+            ((TracingDatagramSocket) senderSocket).allowAckIngress.countDown();
             // The receiver's production handler persists Inbox before sending stored ACK.
             // The sender's real replacement primary receive loop must ingest and persist it.
             long ackDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4L);
