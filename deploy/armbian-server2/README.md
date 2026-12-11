@@ -5,9 +5,11 @@
 ## 运行条件
 
 - Python **3.10 或更新版本**（网络路径模块使用 Python 3.10 类型语法）。
-- 在目标机安装 requirements-lan-p2p.txt；当前列出 psutil>=5.9,<8。即使缺少 psutil，网络接口枚举会 fail-closed，但正式部署仍按依赖清单安装。
+- 在目标机安装 requirements-lan-p2p.txt；当前列出 psutil>=5.9,<8。缺少 psutil 时接口枚举 fail-closed，不会猜测广播地址；正式部署仍应按依赖清单安装。
+- 端口可通过环境变量覆盖：DF_HTTP_PORT（默认 8080）、DF_HEALTH_PORT（默认 8081）、DF_UDP_LISTEN_PORT（默认 8887）。HTTP 与 health 端口必须不同；所有端口必须为 1–65535。未设置时保持现有默认值。
 - 入口 server2.py 必须与两个 lan_p2p_*.py 模块放在同一目录。
-- 运行目录还会使用既有 track_history.db、入口目录内的 chat_dedup.sqlite3，以及相对运行目录的 uploads/logs、uploads/media。这些是运行数据，不属于部署包。
+- 数据路径边界：track_history.db 与 uploads/logs、uploads/media 相对于进程 WorkingDirectory；chat_dedup.sqlite3 位于 server2.py 所在目录。这些是运行数据，不属于部署包。
+- **隔离候选实例时必须同时隔离代码目录和 WorkingDirectory**：例如代码放 /opt/devicefinder-candidate/code，数据目录设为 /opt/devicefinder-candidate/data；不要把候选 WorkingDirectory 指向 /root，也不要把候选脚本放到 /root。这样候选 chat_dedup.sqlite3、track_history.db 和 uploads 都不会碰生产数据。
 
 ## 部署前审查（不得跳过）
 
@@ -15,7 +17,7 @@
 2. 确认当前 service 的 ExecStart、WorkingDirectory、运行用户、环境变量和监听端口。尤其确认 track_history.db 与 chat_dedup.sqlite3 的实际位置。当前已知旧 unit 以 /usr/bin/python3 -u /root/server2.py 启动；不要假定 unit 有 WorkingDirectory。
 3. **先备份** /root/server2.py、/root/chat_dedup.sqlite3（若存在）、track_history.db（按其真实位置）、uploads/（按其真实位置）和 /etc/systemd/system/devicefinder.service。SQLite 活跃数据库应使用 SQLite backup API 或在维护窗口停止服务后备份；不要仅复制正在写入的数据库文件。
 4. 解压到独立候选目录（例如 /opt/devicefinder-candidate/），先安装依赖并验证包内 SHA256SUMS、manifest.json 与 sha256sum。不得覆盖 /root/server2.py。
-5. 在独立端口/独立数据目录运行候选实例做启动、Ready、UDP 握手和停止测试。当前代码默认端口与正式服务冲突；未完成端口隔离配置前，不允许在生产目标机同时启动候选服务，也不要擅自修改生产端口。
+5. 在独立端口/独立数据目录运行候选实例做启动、Ready、UDP 握手和停止测试。设置 DF_HTTP_PORT、DF_HEALTH_PORT 为经 ss 确认未占用的 TCP 端口；DF_UDP_LISTEN_PORT 默认 8887（当前旧服务监听 8888），仍须先确认 UDP 端口未占用。不得修改正式服务端口。
 6. 候选验证通过、备份可恢复且用户另行明确授权后，才可安排维护窗口切换。切换时保留原有数据目录、环境变量、service 用户和 unit 语义；不要用包内文件替换数据库或凭据。
 
 ## 回滚原则
