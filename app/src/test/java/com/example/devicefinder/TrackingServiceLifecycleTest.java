@@ -3782,4 +3782,76 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    public static class LeasePublicationFailurePrimaryListenerService extends TrackingService {
+        final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        final CountDownLatch socketCreated = new CountDownLatch(1);
+        final CountDownLatch cleanupComplete = new CountDownLatch(1);
+
+        @Override
+        DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+            ControlledDatagramSocket socket = new ControlledDatagramSocket();
+            sockets.add(socket);
+            socketCreated.countDown();
+            return socket;
+        }
+
+        @Override
+        void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {
+            cleanupComplete.countDown();
+        }
+    }
+
+    @Test
+    public void primarySocketClosesAndOwnerRevokesWhenLeasePublicationFailsAfterBind()
+            throws Exception {
+        ServiceController<LeasePublicationFailurePrimaryListenerService> controller =
+                Robolectric.buildService(LeasePublicationFailurePrimaryListenerService.class).create();
+        LeasePublicationFailurePrimaryListenerService service = controller.get();
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            setField(runtime, "nextResourceLeaseId", Long.MAX_VALUE);
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.58.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.58.255"));
+            LanTransferPathSet completeSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(path), Collections.emptySet());
+
+            refresh.invoke(service, "force Lease publication failure after successful bind",
+                    completeSet, null);
+            assertTrue("production primary listener must create its socket",
+                    service.socketCreated.await(3, TimeUnit.SECONDS));
+            ControlledDatagramSocket socket = service.sockets.get(0);
+            assertTrue("socket creation must be followed by successful bind", socket.isBound());
+            LanChatListenerInstance instance = runtime.getInstance(path.diagnosticFingerprint());
+            assertNotNull("receive-loop reservation must exist before Lease publication", instance);
+            LanPathResourceOwner owner = (LanPathResourceOwner) field(instance, "resourceOwner");
+            assertNotNull(owner);
+
+            assertTrue("Lease publication failure must run the production cleanup tail",
+                    service.cleanupComplete.await(5, TimeUnit.SECONDS));
+            assertTrue("the successfully bound socket must close when Lease publication fails",
+                    socket.isClosed());
+            assertFalse("failed Lease publication must revoke the exact Chat Owner", owner.isActive());
+            assertNull("failed Lease publication must not leave a Runtime Lease",
+                    runtime.get(path.diagnosticFingerprint()));
+            assertNull("failed receive-loop reservation must be removed",
+                    runtime.getInstance(path.diagnosticFingerprint()));
+            assertEquals("failed publication must leave no active Chat Lease",
+                    0, runtime.listenerCount());
+            assertNull("failed socket must not remain published as the Service socket",
+                    field(service, "rescueSocketRef"));
+            assertFalse("failed publication must clear the Service running state",
+                    (Boolean) field(service, "isListeningForRescue"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
 }
