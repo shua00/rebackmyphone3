@@ -816,3 +816,5 @@
 
 
 - **2026-12-11 / Android NetworkCallback 顺序 Characterization：** 隔离候选增加 `callbackOrderKeepsNewLanPathAndSuppressesUnchangedEvents`，覆盖 `onAvailable` 后早期 LinkProperties、VPN capabilities 排除、VPN LinkProperties burst 抑制、新 STA 到达与旧 STA 丢失交错，以及重复不变快照抑制。STA/AP Path Set 并存及多 STA 顺序稳定性复用既有 `LanTransferPathSetTest`。本批未修改生产 runtime；该测试是过滤器状态机的确定性 Characterization，不等价于真实 Android OS/OEM 回调或 `Network.bindSocket` 验证。真机验收仍暂停，生产分支保持冻结，Stage 0 不因本批测试通过而 Exit。
+
+- CI Run #3084 / 48701701646（候选提交 `29d1d26ac2742156b7bc18a6cc072af95ac5a899`）：8/8 Jobs 全部成功，包含 Android `testDebugUnitTest`、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器与 Rescue2 验证。Artifact `16481953770`（`app-diagnostic-and-slim-apks`，838,202 bytes），上传 ZIP SHA-256 `bec784ae23ba2fe4d1abb74f2ef5fbd53ff880f54804eb5c442469dcbfa68f77`。

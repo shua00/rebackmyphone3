@@ -2694,3 +2694,5 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批只增加确定性事件顺序 Characterization 与记录，不改 `TrackingService` 运行时代码。测试验证过滤器的事件决策，不冒充 Android OS 对真实 NetworkCallback、`Network.bindSocket`、OEM STA/AP/VPN 或恢复时延的验证。
 - 无变化事件的门禁以过滤器 refresh-decision 次数为界；真实系统接口枚举次数、CPU/耗电及真机恢复时延仍需 Android 设备观测。
 - 不完整 ConnectivityManager 快照仍由生产 `currentLanTransferPathSet()` fail-closed；刷新失败保留最后完整 Path/Listener 计划。真机矩阵继续暂停。
+
+- CI Run #3084 / 48701701646（候选提交 `29d1d26ac2742156b7bc18a6cc072af95ac5a899`）：8/8 Jobs 全部成功，包含 Android `testDebugUnitTest`、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器与 Rescue2 验证。Artifact `16481953770`（`app-diagnostic-and-slim-apks`，838,202 bytes），上传 ZIP SHA-256 `bec784ae23ba2fe4d1abb74f2ef5fbd53ff880f54804eb5c442469dcbfa68f77`。
