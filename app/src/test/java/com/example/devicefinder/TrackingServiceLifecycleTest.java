@@ -3829,8 +3829,11 @@ public class TrackingServiceLifecycleTest {
                     service.socketCreated.await(3, TimeUnit.SECONDS));
             ControlledDatagramSocket socket = service.sockets.get(0);
             assertTrue("socket creation must be followed by successful bind", socket.isBound());
-            LanChatListenerInstance instance = runtime.getInstance(path.diagnosticFingerprint());
-            assertNotNull("receive-loop reservation must exist before Lease publication", instance);
+            List<LanChatListenerInstance> instances = runtime.instanceSnapshot();
+            assertEquals("primary receive-loop reservation must exist before Lease publication",
+                    1, instances.size());
+            LanChatListenerInstance instance = instances.get(0);
+            String fingerprint = (String) field(instance, "pathFingerprint");
             LanPathResourceOwner owner = (LanPathResourceOwner) field(instance, "resourceOwner");
             assertNotNull(owner);
 
@@ -3840,9 +3843,9 @@ public class TrackingServiceLifecycleTest {
                     socket.isClosed());
             assertFalse("failed Lease publication must revoke the exact Chat Owner", owner.isActive());
             assertNull("failed Lease publication must not leave a Runtime Lease",
-                    runtime.get(path.diagnosticFingerprint()));
+                    runtime.get(fingerprint));
             assertNull("failed receive-loop reservation must be removed",
-                    runtime.getInstance(path.diagnosticFingerprint()));
+                    runtime.getInstance(fingerprint));
             assertEquals("failed publication must leave no active Chat Lease",
                     0, runtime.listenerCount());
             assertNull("failed socket must not remain published as the Service socket",
