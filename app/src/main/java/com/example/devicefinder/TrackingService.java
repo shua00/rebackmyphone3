@@ -2589,27 +2589,56 @@ public class TrackingService extends Service implements LocationListener {
      * AP interface. Unlike selectLanTransferPath(), this snapshot does not prefer the default
      * route: STA and hotspot AP are concurrent local paths, not mutually exclusive choices.
      */
-    private LanTransferPathSet currentLanTransferPathSet(ConnectivityManager cm)
+    /** Narrow read interface so the exact production snapshot algorithm can be tested with counters. */
+    interface LanNetworkSnapshotReader {
+        Network[] getAllNetworks();
+        NetworkCapabilities getNetworkCapabilities(Network network);
+        LinkProperties getLinkProperties(Network network);
+        Network getActiveNetwork();
+    }
+
+    private LanTransferPathSet currentLanTransferPathSet(final ConnectivityManager cm)
             throws java.io.IOException {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
             throw new java.io.IOException("LAN socket binding requires API 23+");
         if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
+        try {
+            List<LanNetworkPath> localCandidates = LanNetworkPath.enumerateLocalInterfaceCandidates();
+            return buildLanTransferPathSet(new LanNetworkSnapshotReader() {
+                @Override public Network[] getAllNetworks() { return cm.getAllNetworks(); }
+                @Override public NetworkCapabilities getNetworkCapabilities(Network network) {
+                    return cm.getNetworkCapabilities(network);
+                }
+                @Override public LinkProperties getLinkProperties(Network network) {
+                    return cm.getLinkProperties(network);
+                }
+                @Override public Network getActiveNetwork() { return cm.getActiveNetwork(); }
+            }, localCandidates);
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new java.io.IOException("Unable to enumerate concurrent LAN paths", failure);
+        }
+    }
+
+    /** The one authoritative Network enumeration and all derived selection decisions. */
+    static LanTransferPathSet buildLanTransferPathSet(LanNetworkSnapshotReader reader,
+            List<LanNetworkPath> localCandidates) throws java.io.IOException {
+        if (reader == null) throw new java.io.IOException("Network snapshot reader unavailable");
         List<LanNetworkPath> wifiPaths = new ArrayList<>();
         List<Network> wifiNetworks = new ArrayList<>();
         java.util.Map<Network, LinkProperties> wifiLinksByNetwork = new java.util.HashMap<>();
         java.util.Set<String> excludedInterfaces = new java.util.HashSet<>();
         boolean incomplete = false;
         try {
-            // One authoritative enumeration: capabilities and LinkProperties are cached and
-            // reused for primary selection, route fingerprinting and cellular/VPN exclusions.
-            for (Network network : cm.getAllNetworks()) {
-                NetworkCapabilities capabilities = cm.getNetworkCapabilities(network);
-                if (capabilities == null) {
-                    incomplete = true;
-                    continue;
-                }
+            Network[] networks = reader.getAllNetworks();
+            if (networks == null) throw new java.io.IOException("Network enumeration returned null");
+            for (Network network : networks) {
+                if (network == null) { incomplete = true; continue; }
+                NetworkCapabilities capabilities = reader.getNetworkCapabilities(network);
+                if (capabilities == null) { incomplete = true; continue; }
                 if (LanNetworkPath.isWifiLanNetwork(capabilities)) {
-                    LinkProperties links = cm.getLinkProperties(network);
+                    LinkProperties links = reader.getLinkProperties(network);
                     if (links == null || links.getInterfaceName() == null
                             || links.getInterfaceName().isEmpty() || links.getLinkAddresses() == null) {
                         incomplete = true;
@@ -2631,7 +2660,7 @@ public class TrackingService extends Service implements LocationListener {
                     if (!foundIpv4) incomplete = true;
                 } else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
                         || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                    LinkProperties links = cm.getLinkProperties(network);
+                    LinkProperties links = reader.getLinkProperties(network);
                     if (links == null || links.getInterfaceName() == null
                             || links.getInterfaceName().isEmpty()) {
                         incomplete = true;
@@ -2640,33 +2669,29 @@ public class TrackingService extends Service implements LocationListener {
                     }
                 }
             }
-            // An incomplete Network snapshot could conceal an active path or a cellular/VPN
-            // interface. Do not publish a partial Path Set or admit an unsafe local candidate.
             if (incomplete)
                 throw new java.io.IOException("Incomplete Network path snapshot; refusing partial path set");
 
-            Network active = cm.getActiveNetwork();
+            Network active = reader.getActiveNetwork();
             Network primaryWifi = selectPrimaryWifiNetwork(active, wifiNetworks);
             String routeFingerprint;
-            if (wifiNetworks.isEmpty()) {
-                routeFingerprint = "NO_WIFI";
-            } else if (primaryWifi == null) {
-                // Preserve the established fail-closed rule for multiple non-default Wi-Fi paths.
-                routeFingerprint = "UNAVAILABLE";
-            } else {
-                routeFingerprint = buildWifiLanFingerprint(primaryWifi, wifiLinksByNetwork.get(primaryWifi));
-            }
+            if (wifiNetworks.isEmpty()) routeFingerprint = "NO_WIFI";
+            else routeFingerprint = buildWifiLanFingerprint(primaryWifi,
+                    primaryWifi == null ? null : wifiLinksByNetwork.get(primaryWifi));
 
-            List<LanNetworkPath> localCandidates = new ArrayList<>();
-            for (LanNetworkPath candidate : LanNetworkPath.enumerateLocalInterfaceCandidates()) {
-                if (!excludedInterfaces.contains(candidate.interfaceName)) localCandidates.add(candidate);
+            List<LanNetworkPath> safeLocalCandidates = new ArrayList<>();
+            if (localCandidates != null) {
+                for (LanNetworkPath candidate : localCandidates) {
+                    if (candidate != null && !excludedInterfaces.contains(candidate.interfaceName))
+                        safeLocalCandidates.add(candidate);
+                }
             }
-            return LanTransferPathSet.select(wifiPaths, localCandidates, excludedInterfaces,
+            return LanTransferPathSet.select(wifiPaths, safeLocalCandidates, excludedInterfaces,
                     primaryWifi, routeFingerprint);
         } catch (java.io.IOException failure) {
             throw failure;
         } catch (Exception failure) {
-            throw new java.io.IOException("Unable to enumerate concurrent LAN paths", failure);
+            throw new java.io.IOException("Unable to build immutable Network path snapshot", failure);
         }
     }
 
