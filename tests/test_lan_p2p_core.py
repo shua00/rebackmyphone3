@@ -1,6 +1,10 @@
 import ast
 import os
+import signal
+import socket
 import subprocess
+import urllib.error
+import urllib.request
 import sys
 import sqlite3
 import threading
@@ -4475,6 +4479,100 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
                 self.assertIn("while not _V2_STOP_EVENT.is_set():", listener, filename)
                 self.assertIn(socket_name + ".settimeout(0.5)", listener, filename)
                 self.assertIn("except socket.timeout:", listener, filename)
+
+    def test_python_listener_subprocesses_reach_ready_and_exit_on_sigterm(self):
+        if os.name != "posix":
+            self.skipTest("SIGTERM subprocess harness currently runs on POSIX CI")
+        repo_root = Path(__file__).resolve().parents[1]
+        child_script = r"""
+import json
+import os
+import signal
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+service_name = sys.argv[1]
+if service_name == "chat.py":
+    import chat as service
+    service._install_shutdown_handlers()
+    threading.Thread(target=service.udp_listener, daemon=True).start()
+    http = service.HTTPServer(("127.0.0.1", service.WEB_PORT), service.RequestHandler)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    ready_url = "http://127.0.0.1:%d/ready" % service.WEB_PORT
+    udp_port = service.UDP_PORT
+elif service_name == "rescue2.py":
+    import rescue2 as service
+    service._install_shutdown_handlers()
+    threading.Thread(target=service.start_log_receiver, daemon=True).start()
+    threading.Thread(target=service.udp_listener, daemon=True).start()
+    ready_url = "http://127.0.0.1:%d/ready" % service.LOG_PORT
+    udp_port = service.UDP_PORT
+else:
+    import server2 as service
+    service._install_shutdown_handlers()
+    threading.Thread(target=service.health_server, daemon=True).start()
+    threading.Thread(target=service.udp_listener, daemon=True).start()
+    ready_url = "http://127.0.0.1:8081/health"
+    udp_port = service.UDP_LISTEN_PORT
+
+deadline = time.monotonic() + 8.0
+last_status = "not_started"
+while time.monotonic() < deadline:
+    try:
+        with urllib.request.urlopen(ready_url, timeout=0.3) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            last_status = repr(payload)
+            if payload.get("ready"):
+                break
+    except urllib.error.HTTPError as error:
+        try:
+            last_status = error.read().decode("utf-8", errors="replace")
+        except Exception:
+            last_status = str(error)
+    except Exception as error:
+        last_status = type(error).__name__ + ": " + str(error)
+    time.sleep(0.05)
+else:
+    print("Listener readiness timeout: " + last_status)
+    sys.exit(41)
+
+os.kill(os.getpid(), signal.SIGTERM)
+sys.exit(42)
+"""
+        for service_name, udp_port in (
+                ("chat.py", 8890),
+                ("rescue2.py", 8889),
+                ("server2.py", 8887)):
+            with self.subTest(service=service_name):
+                process = subprocess.Popen(
+                    [sys.executable, "-c", child_script, service_name],
+                    cwd=str(repo_root), stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True)
+                try:
+                    output, _ = process.communicate(timeout=12)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    output, _ = process.communicate()
+                    self.fail(service_name + " did not exit after SIGTERM:\n" + output)
+                self.assertEqual(143, process.returncode,
+                                 service_name + " shutdown output:\n" + output)
+                probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    probe.bind(("0.0.0.0", udp_port))
+                finally:
+                    probe.close()
+
+    def test_python_services_expose_distinct_liveness_and_readiness(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename in ("chat.py", "rescue2.py", "server2.py"):
+            with self.subTest(service=filename):
+                source = (repo_root / filename).read_text(encoding="utf-8")
+                self.assertIn('"/health"', source, filename)
+                self.assertIn('"/ready"', source, filename)
+                self.assertIn("_V2_PACKET_DISPATCHER.is_ready", source, filename)
 
     def test_bounded_packet_dispatcher_explicit_start_waits_for_all_lane_workers(self):
         from lan_p2p_core import BoundedPacketDispatcher
