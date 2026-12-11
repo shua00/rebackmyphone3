@@ -171,8 +171,19 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         wrapper = body(
             "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,"
         )
-        self.assertIn("preferredWifiNetwork = selectWifiLanNetwork(cm)", wrapper)
+        self.assertIn('"UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())', wrapper)
+        self.assertIn("preferredWifiNetwork = paths.primaryWifiNetwork()", wrapper)
+        self.assertNotIn("selectWifiLanNetwork(cm)", wrapper)
         self.assertIn("refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork)", wrapper)
+
+        path_snapshot = body("private LanTransferPathSet currentLanTransferPathSet(")
+        self.assertEqual(path_snapshot.count("cm.getAllNetworks()"), 1)
+        self.assertNotIn("enumerateUnrepresentedLanCandidates(cm)", path_snapshot)
+        self.assertIn("wifiLinksByNetwork.get(primaryWifi)", path_snapshot)
+
+        wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
+        self.assertIn("current = paths.primaryWifiRouteFingerprint()", wifi_refresh)
+        self.assertNotIn("buildWifiLanFingerprint(cm)", wifi_refresh)
 
         refresh = body(
             "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,"
