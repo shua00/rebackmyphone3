@@ -127,8 +127,10 @@ public class LanMultiNetworkLifecycleStressTest {
 
         try {
             // Initial STA + independent AP coexistence.
-            h.filter.onAvailable(oldSta);
+            assertTrue(h.filter.onAvailable(oldSta));
             h.publishCompletePathSet(Arrays.asList(oldPath, ap));
+            assertFalse("duplicate available cannot schedule another complete Path Set",
+                    h.filter.onAvailable(oldSta));
             LanPathVersion oldVersion = h.lifecycle.currentSnapshot().versionFor(oldPath.identity());
             LanPathVersion apVersion = h.lifecycle.currentSnapshot().versionFor(ap.identity());
             assertEquals(2, h.registry.listenerCount());
@@ -142,8 +144,10 @@ public class LanMultiNetworkLifecycleStressTest {
             }
 
             // New STA appears before old STA loss: retain both during overlap.
-            h.filter.onAvailable(newSta);
+            assertTrue(h.filter.onAvailable(newSta));
             h.publishCompletePathSet(Arrays.asList(oldPath, newPath, ap));
+            assertFalse("overlap duplicate available remains idempotent",
+                    h.filter.onAvailable(newSta));
             LanPathVersion newVersion = h.lifecycle.currentSnapshot().versionFor(newPath.identity());
             assertNotNull(newVersion);
             assertEquals(3, h.registry.listenerCount());
