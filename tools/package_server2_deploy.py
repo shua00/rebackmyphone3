@@ -15,7 +15,7 @@ RUNTIME_FILES = (
 )
 ARCHIVE_README = "DEPLOYMENT_README.md"
 ARCHIVE_MANIFEST = "manifest.json"
-ARCHIVE_SUMS = "SHA256SUMS"
+ARCHIVE_SUMS = "SHA256SUMS"\nPREFLIGHT_SOURCE = Path("tools/armbian_candidate_preflight.py")\nPREFLIGHT_ARCHIVE = "armbian_candidate_preflight.py"
 README_SOURCE = Path("deploy/armbian-server2/README.md")
 
 
@@ -36,7 +36,7 @@ def build_package(source_root, output_dir):
     readme_path = source_root / README_SOURCE
     if not readme_path.is_file():
         raise FileNotFoundError("deployment README missing: {}".format(readme_path))
-    readme = readme_path.read_bytes()
+    readme = readme_path.read_bytes()\n    preflight_path = source_root / PREFLIGHT_SOURCE\n    if not preflight_path.is_file():\n        raise FileNotFoundError("candidate preflight tool missing: {}".format(preflight_path))\n    preflight = preflight_path.read_bytes()
     server_text = payload["server2.py"].decode("utf-8")
     version_match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
                               server_text, re.MULTILINE)
@@ -51,7 +51,7 @@ def build_package(source_root, output_dir):
         "package_format": 1,
         "build_version": build_version,
         "python_minimum": "3.10",
-        "runtime_files": files,
+        "runtime_files": files,\n        "preflight_tool": {PREFLIGHT_ARCHIVE: preflight_info},
         "runtime_notes": [
             "SQLite runtime databases are intentionally not included.",
             "Existing track_history.db and chat_dedup.sqlite3 must be backed up and preserved.",
@@ -79,7 +79,7 @@ def build_package(source_root, output_dir):
     archive_name = "server2-{}-armbian-minimal.zip".format(build_version)
     archive_path = output_dir / archive_name
     entries = dict(payload)
-    entries[ARCHIVE_README] = readme
+    entries[ARCHIVE_README] = readme\n    entries[PREFLIGHT_ARCHIVE] = preflight
     entries[ARCHIVE_MANIFEST] = manifest_bytes
     entries[ARCHIVE_SUMS] = sums
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED,
