@@ -2359,6 +2359,230 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void senderRestartAfterAckLedgerFailureReplaysAckWithoutDuplicateInbox()
+            throws Exception {
+        final String peerA = "android-ack-restart-a";
+        final String peerB = "android-ack-restart-b";
+        final String messageId = "sender-ack-restart-" + System.nanoTime();
+        final String body = "sender must recover a stored ACK after its ledger commit fails";
+        final String senderDatabaseNamespace = "ack-restart-sender-" + System.nanoTime();
+        ServiceController<TrackingService> controllerA1 =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerA2 = null;
+        ServiceController<TrackingService> controllerB =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointA1 = null;
+        ServiceDatagramEndpoint endpointA2 = null;
+        ServiceDatagramEndpoint endpointB = null;
+        try {
+            TrackingService serviceA1 = controllerA1.get();
+            TrackingService serviceB = controllerB.get();
+            endpointA1 = installServiceDatagramEndpoint(
+                    serviceA1, "ack-restart-a1", 8889, senderDatabaseNamespace);
+            endpointB = installServiceDatagramEndpoint(
+                    serviceB, "ack-restart-b", 8888, "ack-restart-receiver");
+            setTestDeviceId(serviceA1, peerA);
+            setTestDeviceId(serviceB, peerB);
+
+            Map<String, InetSocketAddress> fixedRecipients = Collections.singletonMap(peerB,
+                    new InetSocketAddress("127.0.0.1", 8888));
+            assertTrue(endpointA1.store.enqueueWithRecipientSnapshot(messageId, peerA,
+                    body, System.currentTimeMillis(), fixedRecipients));
+            assertTrue(endpointA1.store.markAttempt(messageId, peerB, "127.0.0.1:8888", ""));
+            Method packetBuilder = TrackingService.class.getDeclaredMethod(
+                    "buildAuthenticatedLanChatPacket",
+                    String.class, String.class, String.class, String.class);
+            packetBuilder.setAccessible(true);
+            byte[] immutablePacket = (byte[]) packetBuilder.invoke(
+                    serviceA1, peerA, peerB, messageId, body);
+
+            endpointA1.socket.send(new DatagramPacket(immutablePacket, immutablePacket.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            assertTrue(endpointA1.store.recordSuccessfulSendEndpoint(
+                    messageId, peerB, "127.0.0.1:8888"));
+            DatagramPacket firstMessage = receiveDatagram(endpointB.socket);
+            serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, firstMessage,
+                    android.os.SystemClock.elapsedRealtime(), endpointB.context);
+            DatagramPacket firstAck = receiveDatagram(endpointA1.socket);
+            JSONObject firstAckEnvelope = LanP2pProtocol.decode(
+                    firstAck.getData(), firstAck.getOffset(), firstAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.ack", firstAckEnvelope.optString("type"));
+            assertEquals(messageId, firstAckEnvelope.optString("message_id"));
+
+            // Force the durable target update to fail after the ACK has reached A1.
+            // The production handler must fail closed and leave the fixed target pending.
+            endpointA1.store.getWritableDatabase().execSQL(
+                    "CREATE TRIGGER fail_ack_ledger_commit BEFORE UPDATE OF status ON lan_outbox_targets "
+                    + "WHEN OLD.message_id='" + messageId + "' "
+                    + "BEGIN SELECT RAISE(ABORT, 'injected ACK ledger failure'); END");
+            setTestDeviceId(serviceA1, peerA);
+            serviceA1.handleSecondaryLanRealtimePacket(endpointA1.socket, firstAck,
+                    android.os.SystemClock.elapsedRealtime(), endpointA1.context);
+            Thread.sleep(300L);
+            List<LanChatStore.Target> beforeRestart = endpointA1.store.loadTargets(messageId);
+            assertEquals(1, beforeRestart.size());
+            assertFalse("failed ACK ledger transaction must not confirm the target",
+                    "acked".equals(beforeRestart.get(0).status));
+
+            // Destroy sender Service and reopen the same durable Outbox namespace.
+            endpointA1.retire();
+            endpointA1 = null;
+            controllerA1.destroy();
+            controllerA1 = null;
+            controllerA2 = Robolectric.buildService(TrackingService.class).create();
+            TrackingService serviceA2 = controllerA2.get();
+            endpointA2 = installServiceDatagramEndpoint(
+                    serviceA2, "ack-restart-a2", 8889, senderDatabaseNamespace);
+            setTestDeviceId(serviceA2, peerA);
+            List<LanChatStore.Target> reopened = endpointA2.store.loadTargets(messageId);
+            assertEquals("sender restart must preserve the exact fixed recipient", 1, reopened.size());
+            assertEquals(peerB, reopened.get(0).peerId);
+            assertFalse("sender restart must not invent an ACK after failed commit",
+                    "acked".equals(reopened.get(0).status));
+
+            // Retransmit identical bytes/message_id. B's durable Inbox deduplicates and re-ACKs.
+            setTestDeviceId(serviceB, peerB);
+            endpointA2.socket.send(new DatagramPacket(immutablePacket, immutablePacket.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            DatagramPacket duplicateMessage = receiveDatagram(endpointB.socket);
+            serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, duplicateMessage,
+                    android.os.SystemClock.elapsedRealtime(), endpointB.context);
+            DatagramPacket replayedAck = receiveDatagram(endpointA2.socket);
+            JSONObject replayedEnvelope = LanP2pProtocol.decode(
+                    replayedAck.getData(), replayedAck.getOffset(), replayedAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("receiver must re-ACK the durable duplicate", "chat.ack",
+                    replayedEnvelope.optString("type"));
+            assertEquals(messageId, replayedEnvelope.optString("message_id"));
+
+            // Remove the injected failure only after the ACK is received, then run the
+            // real authenticated ACK ingress and SQLite target mutation on the new sender.
+            endpointA2.store.getWritableDatabase().execSQL("DROP TRIGGER IF EXISTS fail_ack_ledger_commit");
+            setTestDeviceId(serviceA2, peerA);
+            serviceA2.handleSecondaryLanRealtimePacket(endpointA2.socket, replayedAck,
+                    android.os.SystemClock.elapsedRealtime(), endpointA2.context);
+            awaitTargetStatus(endpointA2.store, messageId, peerB, "acked");
+
+            android.database.Cursor inbox = endpointB.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*),MAX(body) FROM lan_inbox "
+                            + "WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(inbox.moveToFirst());
+                assertEquals("ACK replay must not duplicate the receiver Inbox", 1, inbox.getInt(0));
+                assertEquals(body, inbox.getString(1));
+            } finally {
+                inbox.close();
+            }
+            List<LanChatStore.Target> finalTargets = endpointA2.store.loadTargets(messageId);
+            assertEquals(1, finalTargets.size());
+            assertEquals(peerB, finalTargets.get(0).peerId);
+            assertEquals("acked", finalTargets.get(0).status);
+        } finally {
+            if (endpointA1 != null) endpointA1.retire();
+            if (endpointA2 != null) endpointA2.retire();
+            if (endpointB != null) endpointB.retire();
+            if (controllerA2 != null) controllerA2.destroy();
+            if (controllerA1 != null) controllerA1.destroy();
+            controllerB.destroy();
+        }
+    }
+
+    @Test
+    public void inboxProjectionCommitBeforeDisplayedMarkerSurvivesRestartIdempotently()
+            throws Exception {
+        final String peerA = "android-projection-restart-peer";
+        final String peerB = "android-projection-restart-local";
+        final String messageId = "projection-commit-gap-" + System.nanoTime();
+        final String body = "history commit must not duplicate after marker failure";
+        final String receiverDatabaseNamespace = "projection-restart-" + System.nanoTime();
+        ServiceController<TrackingService> controllerB1 =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerB2 = null;
+        ServiceDatagramEndpoint endpointB1 = null;
+        ServiceDatagramEndpoint endpointB2 = null;
+        try {
+            TrackingService serviceB1 = controllerB1.get();
+            endpointB1 = installServiceDatagramEndpoint(
+                    serviceB1, "projection-restart-b1", 8888, receiverDatabaseNamespace);
+            setTestDeviceId(serviceB1, peerB);
+            assertTrue(endpointB1.store.storeIncoming("android:" + peerB, peerA, messageId,
+                    body, "Projection Peer", System.currentTimeMillis(), "12:34"));
+
+            // The trigger aborts only the SQLite displayed marker, after the production
+            // projection has successfully committed chat history and the stable-ID index.
+            endpointB1.store.getWritableDatabase().execSQL(
+                    "CREATE TRIGGER fail_inbox_display_marker BEFORE UPDATE OF displayed ON lan_inbox "
+                    + "WHEN OLD.message_id='" + messageId + "' "
+                    + "BEGIN SELECT RAISE(ABORT, 'injected displayed marker failure'); END");
+            Method projection = TrackingService.class.getDeclaredMethod("projectUndisplayedLanChatInbox");
+            projection.setAccessible(true);
+            projection.invoke(serviceB1);
+
+            android.content.SharedPreferences prefsB1 = serviceB1.getSharedPreferences(
+                    "device_finder_prefs", android.content.Context.MODE_PRIVATE);
+            String firstHistory = prefsB1.getString("chat_history", "");
+            String firstIds = prefsB1.getString("lan_chat_received_message_ids", "");
+            assertTrue("history must commit before the displayed marker update", firstHistory.contains(body));
+            assertTrue("stable ID must commit with history", firstIds.contains(peerA + ":" + messageId));
+            android.database.Cursor beforeRestart = endpointB1.store.getReadableDatabase().rawQuery(
+                    "SELECT displayed FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(beforeRestart.moveToFirst());
+                assertEquals("injected failure must leave the durable row replayable",
+                        0, beforeRestart.getInt(0));
+            } finally {
+                beforeRestart.close();
+            }
+
+            endpointB1.retire();
+            endpointB1 = null;
+            controllerB1.destroy();
+            controllerB1 = null;
+            controllerB2 = Robolectric.buildService(TrackingService.class).create();
+            TrackingService serviceB2 = controllerB2.get();
+            endpointB2 = installServiceDatagramEndpoint(
+                    serviceB2, "projection-restart-b2", 8888, receiverDatabaseNamespace);
+            setTestDeviceId(serviceB2, peerB);
+            endpointB2.store.getWritableDatabase().execSQL(
+                    "DROP TRIGGER IF EXISTS fail_inbox_display_marker");
+
+            Method replayProjection = TrackingService.class.getDeclaredMethod(
+                    "projectUndisplayedLanChatInbox");
+            replayProjection.setAccessible(true);
+            replayProjection.invoke(serviceB2);
+            android.content.SharedPreferences prefsB2 = serviceB2.getSharedPreferences(
+                    "device_finder_prefs", android.content.Context.MODE_PRIVATE);
+            assertEquals("restart must not append the already-committed history a second time",
+                    1, countOccurrences(prefsB2.getString("chat_history", ""), body));
+            assertTrue("stable message ID must survive service restart",
+                    prefsB2.getString("lan_chat_received_message_ids", "")
+                            .contains(peerA + ":" + messageId));
+            android.database.Cursor afterRestart = endpointB2.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*),MIN(displayed),MAX(body) FROM lan_inbox "
+                            + "WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(afterRestart.moveToFirst());
+                assertEquals(1, afterRestart.getInt(0));
+                assertEquals("replayed projection must finally commit displayed=1",
+                        1, afterRestart.getInt(1));
+                assertEquals(body, afterRestart.getString(2));
+            } finally {
+                afterRestart.close();
+            }
+        } finally {
+            if (endpointB1 != null) endpointB1.retire();
+            if (endpointB2 != null) endpointB2.retire();
+            if (controllerB2 != null) controllerB2.destroy();
+            if (controllerB1 != null) controllerB1.destroy();
+        }
+    }
+
     @Test
     public void delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget() throws Exception {
         final String localPeer = "android-stale-ack-local";
