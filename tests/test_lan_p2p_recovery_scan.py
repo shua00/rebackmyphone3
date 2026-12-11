@@ -15,6 +15,7 @@ from lan_p2p_core import (
     recovery_scan_retry_delay_seconds,
     classify_recovery_scan_error,
     process_recovery_work_batch,
+    supervise_recovery_worker,
 )
 
 
@@ -107,6 +108,64 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
                 due_peer_loader=Mock(side_effect=sqlite3.OperationalError("database is busy")))
         self.assertEqual(pending, {"event-peer"})
         self.assertEqual(fragments, {"fragment-peer"})
+
+    def test_worker_supervisor_restarts_after_exception_and_unexpected_return(self):
+        stop_event = __import__("threading").Event()
+        calls = []
+        errors = []
+        delays = []
+
+        def worker_loop():
+            calls.append(len(calls) + 1)
+            if len(calls) == 1:
+                raise RuntimeError("worker loop crashed")
+            if len(calls) == 3:
+                stop_event.set()
+
+        supervise_recovery_worker(
+            worker_loop, stop_event=stop_event, on_error=errors.append,
+            restart_delay_seconds=1.0, sleep_fn=delays.append)
+        self.assertEqual(calls, [1, 2, 3])
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], RuntimeError)
+        self.assertEqual(delays, [1.0, 1.0])
+
+    def test_worker_supervisor_stops_without_an_extra_restart(self):
+        stop_event = __import__("threading").Event()
+        calls = []
+        def worker_loop():
+            calls.append("run")
+            stop_event.set()
+        supervise_recovery_worker(
+            worker_loop, stop_event=stop_event, sleep_fn=lambda _: self.fail("must not sleep"))
+        self.assertEqual(calls, ["run"])
+
+    def test_recovery_batch_stress_preserves_all_items_across_repeated_failures(self):
+        total = 2500
+        attempts = {}
+        completed = set()
+        pending = ["peer-{}".format(index) for index in range(total)]
+        failure_budget = {"peer-{}".format(index): 1 for index in range(0, total, 113)}
+
+        passes = 0
+        while pending:
+            passes += 1
+            self.assertLessEqual(passes, 40)
+            def handler(peer_id):
+                attempts[peer_id] = attempts.get(peer_id, 0) + 1
+                if failure_budget.get(peer_id, 0):
+                    failure_budget[peer_id] -= 1
+                    raise OSError("injected transient worker failure")
+                completed.add(peer_id)
+            processed, deferred, error = process_recovery_work_batch(pending, handler)
+            self.assertEqual(set(processed), completed - set(deferred))
+            pending = deferred
+            if error is not None:
+                self.assertIsInstance(error, OSError)
+        self.assertEqual(len(completed), total)
+        self.assertEqual(set(attempts), {"peer-{}".format(i) for i in range(total)})
+        self.assertTrue(all(count <= 2 for count in attempts.values()))
+        self.assertGreater(passes, 1)
 
     def test_batch_failure_returns_current_and_remaining_work_for_requeue(self):
         visited = []
