@@ -16,8 +16,8 @@
 1. 先在 Armbian 只读核对 systemctl cat devicefinder.service、systemctl show -p User -p WorkingDirectory -p ExecStart devicefinder.service、python3 --version、sha256sum /root/server2.py。不要先停服务。
 2. 确认当前 service 的 ExecStart、WorkingDirectory、运行用户、环境变量和监听端口。尤其确认 track_history.db 与 chat_dedup.sqlite3 的实际位置。当前已知旧 unit 以 /usr/bin/python3 -u /root/server2.py 启动；不要假定 unit 有 WorkingDirectory。
 3. **先备份** /root/server2.py、/root/chat_dedup.sqlite3（若存在）、track_history.db（按其真实位置）、uploads/（按其真实位置）和 /etc/systemd/system/devicefinder.service。SQLite 活跃数据库应使用 SQLite backup API 或在维护窗口停止服务后备份；不要仅复制正在写入的数据库文件。
-4. 解压到独立候选目录（例如 /opt/devicefinder-candidate/），先安装依赖并验证包内 SHA256SUMS、manifest.json 与 sha256sum。不得覆盖 /root/server2.py。
-5. 先运行包内 `python3 armbian_candidate_preflight.py --code-dir /opt/devicefinder-candidate/code --data-dir /opt/devicefinder-candidate/data --http-port 18080 --health-port 18081 --udp-port 18887`。该工具只检查路径、Python/psutil 和端口是否可绑定；不创建目录、不安装依赖、不启动进程、不打开数据库。预检 PASS 后，才进入另行授权的候选启动步骤。
+4. 解压到临时暂存目录（例如 /opt/devicefinder-candidate/stage/），验证包内 SHA256SUMS、manifest.json 与 ZIP SHA-256。创建独立目录 /opt/devicefinder-candidate/code 与 /opt/devicefinder-candidate/data；只将 server2.py、lan_p2p_core.py、lan_p2p_network_paths.py、requirements-lan-p2p.txt 和 armbian_candidate_preflight.py 放入 code。不要把数据库、uploads 或旧生产文件复制到候选目录。不得覆盖 /root/server2.py。
+5. 在候选专用虚拟环境安装依赖（不要安装到系统 Python）：`python3 -m venv /opt/devicefinder-candidate/venv`，然后使用该 venv 的 pip 安装 `/opt/devicefinder-candidate/code/requirements-lan-p2p.txt`。接着运行 `/opt/devicefinder-candidate/venv/bin/python /opt/devicefinder-candidate/code/armbian_candidate_preflight.py --code-dir /opt/devicefinder-candidate/code --data-dir /opt/devicefinder-candidate/data --http-port 18080 --health-port 18081 --udp-port 18887`。该工具只检查路径、Python/psutil 和端口是否可绑定；不创建目录、不安装依赖、不启动进程、不打开数据库。预检 PASS 后，才进入另行授权的候选启动步骤。
 6. 在独立端口/独立数据目录运行候选实例做启动、Ready、UDP 握手和停止测试。设置 DF_HTTP_PORT、DF_HEALTH_PORT 为经 ss 确认未占用的 TCP 端口；DF_UDP_LISTEN_PORT 默认 8887（当前旧服务监听 8888），仍须先确认 UDP 端口未占用。不得修改正式服务端口。
 7. 候选验证通过、备份可恢复且用户另行明确授权后，才可安排维护窗口切换。切换时保留原有数据目录、环境变量、service 用户和 unit 语义；不要用包内文件替换数据库或凭据。
 
