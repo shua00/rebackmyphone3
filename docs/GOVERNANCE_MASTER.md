@@ -1146,3 +1146,11 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - 包含 manifest（build version、载荷大小及 SHA256）、SHA256SUMS、ZIP 外部 SHA256、固定时间戳可复现构建；README 规定 SQLite 一致性备份、候选隔离、维护窗口切换与回滚。当前端口尚无候选隔离机制，禁止在 Armbian 正式实例旁并行启动候选进程。
 - 新增 `package-server2-armbian` CI Job，等待全部相关验证后生成并上传 `server2-armbian-minimal-candidate` Artifact。Run #3171 / 48769583836 仍在执行，尚未记录 PASS。
 - 不部署、不覆盖 `/root/server2.py`、不改 systemd unit、不停/重启服务。Armbian 仍运行 `v2.5.13-r1`；Stage 0 目标机版本门禁 BLOCKED；生产分支冻结；PR #9 Open/unmerged；真机验收暂停。任何实际部署、端口隔离配置或 systemd 变更都需单独审查和明确授权。
+
+
+## 2026-12-11 — r4 Armbian 最小包最终构建通过；尚未部署
+
+- Run #3171 首次打包 Job 通过，但 Android 单测暴露 Service teardown 后主 Chat Listener Instance 未从 Runtime 移除；候选 `TrackingService.closeLanChatIngressSocket()` 增加按身份 compare-and-remove。Run #3172 初次修复的 Java 局部变量作用域编译失败，已修正；Run #3173 全部验证与 Android Debug/Release 构建通过。
+- 为避免包名仍使用历史 r3，`server2.py` 当前候选版本提升为 `20261211-1915-r4`。Run #3175 / [48771332841](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841)，HEAD `0112a596e51015d0e66019339dcc2a9e25ec7587`：全部验证 Jobs success，打包 Job success，Android build 按路径门禁 skipped；Python 639 tests OK（2 skipped）。Android 完整构建/单测已在 Run #3173 成功。
+- Artifact：`server2-armbian-minimal-candidate`，ID `16516812169`，大小 `113497` bytes；下载：[r4 最小部署包](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841/artifacts/16516812169)。包文件 `server2-20261211-1915-r4-armbian-minimal.zip` SHA-256 `8637daadeeeba58cb1cdda2e8b8c06806a858057ddbf79d62d2b8ab9cda733fa`。包内四个运行载荷：server2.py、lan_p2p_core.py、lan_p2p_network_paths.py、requirements-lan-p2p.txt；另含 README、manifest 和 SHA256SUMS。数据库、uploads、日志、密钥、systemd unit 不打包。
+- 当前只完成候选包生成与审计，不代表部署授权。Armbian 仍运行旧 `v2.5.13-r1`；不覆盖文件、不停止/重启服务、不改 unit。需先核对 WorkingDirectory/服务用户/环境变量和数据库位置；默认端口冲突未隔离，禁止并行启动候选服务。Stage 0 目标机门禁仍 BLOCKED；生产分支冻结；PR #9 Open/unmerged；真机验收暂停。
