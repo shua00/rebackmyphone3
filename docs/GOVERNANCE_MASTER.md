@@ -1097,3 +1097,11 @@
 - Run #3152 / `48746577556`：8/8 Jobs completed；7 success，Android build skipped by path gate；Python 633 tests passed / 1 skipped；Windows Socket Binding、Linux/Windows three-node simulator、Linux/Windows Rescue2 diagnostic simulator passed。
 - 该结果只关闭进程内 Listener→dispatcher readiness 发布窗口，不代表 Stage 0 完成。Stop Event/SIGTERM、健康/就绪统一验收、目标机 `/root/server2.py` 实际版本及真实部署 Listener 验收仍未完成；Stage 0 `IN_PROGRESS / NOT PASSED`。
 - 生产 `feature/lan-p2p-v2-only` 保持冻结；PR #9 未合并；不据此恢复 Android 真机验收或部署。
+
+
+## 2026-12-11 — Stage 0 Python Listener Stop Event / SIGTERM gate
+
+- `chat.py`、`rescue2.py`、`server2.py` 新增 `_V2_STOP_EVENT`、可退出 UDP receive loop、500ms socket timeout、SIGTERM/SIGINT handler、`atexit` dispatcher cleanup；KeyboardInterrupt 路径也触发停止并关闭分发器。
+- Run #3156 / `48747144372` 暴露两条旧 source-contract 测试仍要求 `while True`；已将断言更新为 Stop Event 循环。最终 Run #3157 / `48747286272`：8/8 Jobs completed，7 success，Android build skipped by path gate；Python 634 passed / 1 skipped，其余 Windows Socket Binding、Linux/Windows simulator 和 Rescue2 jobs 均 success。
+- Tested fix commit `8623356a2ec4e753e820d27ad5c4152dd8516ea2`；运行时代码 commits：`8f2873f5ac475fcb3bb10cb93a8574af7b614814`、`d5119ac2bc06f3cfd5629307a73e2874542679b2`、`b08f745c802a8c3d3e8a8c9382a77b81e80bf79e`。
+- 这仍是代码级/CI 契约证据；真实子进程 SIGTERM、HTTP/maintenance worker 全量退出、统一 health/readiness 和目标机部署版本尚未验收。Stage 0 `IN_PROGRESS / NOT PASSED`；生产分支冻结，PR #9 不合并，不启动真机验收。
