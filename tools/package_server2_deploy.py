@@ -13,9 +13,11 @@ RUNTIME_FILES = (
     "lan_p2p_network_paths.py",
     "requirements-lan-p2p.txt",
 )
+PREFLIGHT_SOURCE = Path("tools/armbian_candidate_preflight.py")
+PREFLIGHT_ARCHIVE = "armbian_candidate_preflight.py"
 ARCHIVE_README = "DEPLOYMENT_README.md"
 ARCHIVE_MANIFEST = "manifest.json"
-ARCHIVE_SUMS = "SHA256SUMS"\nPREFLIGHT_SOURCE = Path("tools/armbian_candidate_preflight.py")\nPREFLIGHT_ARCHIVE = "armbian_candidate_preflight.py"
+ARCHIVE_SUMS = "SHA256SUMS"
 README_SOURCE = Path("deploy/armbian-server2/README.md")
 
 
@@ -36,9 +38,14 @@ def build_package(source_root, output_dir):
     readme_path = source_root / README_SOURCE
     if not readme_path.is_file():
         raise FileNotFoundError("deployment README missing: {}".format(readme_path))
-    readme = readme_path.read_bytes()\n    preflight_path = source_root / PREFLIGHT_SOURCE\n    if not preflight_path.is_file():\n        raise FileNotFoundError("candidate preflight tool missing: {}".format(preflight_path))\n    preflight = preflight_path.read_bytes()
+    readme = readme_path.read_bytes()
+    preflight_path = source_root / PREFLIGHT_SOURCE
+    if not preflight_path.is_file():
+        raise FileNotFoundError("candidate preflight tool missing: {}".format(preflight_path))
+    preflight = preflight_path.read_bytes()
+
     server_text = payload["server2.py"].decode("utf-8")
-    version_match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
+    version_match = re.search(r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']',
                               server_text, re.MULTILINE)
     if not version_match:
         raise ValueError("server2.py BUILD_VERSION not found")
@@ -47,11 +54,13 @@ def build_package(source_root, output_dir):
         name: {"sha256": sha256_bytes(data), "size_bytes": len(data)}
         for name, data in payload.items()
     }
+    preflight_info = {"sha256": sha256_bytes(preflight), "size_bytes": len(preflight)}
     manifest = {
         "package_format": 1,
         "build_version": build_version,
         "python_minimum": "3.10",
-        "runtime_files": files,\n        "preflight_tool": {PREFLIGHT_ARCHIVE: preflight_info},
+        "runtime_files": files,
+        "preflight_tool": {PREFLIGHT_ARCHIVE: preflight_info},
         "runtime_notes": [
             "SQLite runtime databases are intentionally not included.",
             "Existing track_history.db and chat_dedup.sqlite3 must be backed up and preserved.",
@@ -59,6 +68,7 @@ def build_package(source_root, output_dir):
             "Candidate isolation supports DF_HTTP_PORT, DF_HEALTH_PORT, and DF_UDP_LISTEN_PORT overrides.",
             "Keep candidate code directory and working data directory separate from production paths.",
             "track_history.db and uploads are relative to WorkingDirectory; chat_dedup.sqlite3 is beside server2.py.",
+            "The read-only preflight tool checks paths, dependencies, and port availability; it never starts the server.",
         ],
         "isolated_validation": {
             "environment": {
@@ -73,13 +83,17 @@ def build_package(source_root, output_dir):
             }
         },
     }
-    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    sums = "".join("{}  {}\n".format(files[name]["sha256"], name)
-                   for name in RUNTIME_FILES).encode("utf-8")
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    all_checksums = {name: files[name]["sha256"] for name in RUNTIME_FILES}
+    all_checksums[PREFLIGHT_ARCHIVE] = preflight_info["sha256"]
+    sums = "".join("{}  {}\\n".format(all_checksums[name], name)
+                   for name in sorted(all_checksums)).encode("utf-8")
+
     archive_name = "server2-{}-armbian-minimal.zip".format(build_version)
     archive_path = output_dir / archive_name
     entries = dict(payload)
-    entries[ARCHIVE_README] = readme\n    entries[PREFLIGHT_ARCHIVE] = preflight
+    entries[ARCHIVE_README] = readme
+    entries[PREFLIGHT_ARCHIVE] = preflight
     entries[ARCHIVE_MANIFEST] = manifest_bytes
     entries[ARCHIVE_SUMS] = sums
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED,
@@ -91,7 +105,7 @@ def build_package(source_root, output_dir):
             archive.writestr(info, entries[name])
     archive_hash = hashlib.sha256(archive_path.read_bytes()).hexdigest()
     checksum_path = output_dir / (archive_name + ".sha256")
-    checksum_path.write_text("{}  {}\n".format(archive_hash, archive_name), encoding="ascii")
+    checksum_path.write_text("{}  {}\\n".format(archive_hash, archive_name), encoding="ascii")
     return archive_path, checksum_path, manifest
 
 
@@ -105,6 +119,7 @@ def main():
     print("sha256_file={}".format(checksum))
     print("build_version={}".format(manifest["build_version"]))
     print("runtime_files={}".format(",".join(manifest["runtime_files"])))
+    print("preflight_tool={}".format(PREFLIGHT_ARCHIVE))
     print("archive_sha256={}".format(hashlib.sha256(archive.read_bytes()).hexdigest()))
 
 
