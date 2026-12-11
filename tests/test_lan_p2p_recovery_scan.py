@@ -13,6 +13,7 @@ from lan_p2p_core import (
     record_peer,
     scan_recovery_peer_snapshot,
     recovery_scan_retry_delay_seconds,
+    classify_recovery_scan_error,
 )
 
 
@@ -64,6 +65,27 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
                 known_peer_loader=Mock(side_effect=failure))
         self.assertEqual(raised.exception.stage, "list_known_peer_snapshot")
         self.assertIs(raised.exception.__cause__, failure)
+
+    def test_failure_classification_distinguishes_transient_and_persistent_causes(self):
+        transient = LanP2PRecoveryScanError("list_due_outgoing_peers")
+        transient.__cause__ = sqlite3.OperationalError("database is locked")
+        self.assertEqual(classify_recovery_scan_error(transient), "transient")
+
+        busy = sqlite3.OperationalError("database is busy")
+        self.assertEqual(classify_recovery_scan_error(busy), "transient")
+
+        unavailable = sqlite3.OperationalError("no such table: lan_peers")
+        self.assertEqual(classify_recovery_scan_error(unavailable), "persistent")
+
+        malformed = sqlite3.ProgrammingError("incorrect number of bindings")
+        self.assertEqual(classify_recovery_scan_error(malformed), "persistent")
+
+        self.assertEqual(classify_recovery_scan_error(RuntimeError("unknown")), "unknown")
+
+    def test_persistent_failures_use_slower_bounded_retry_schedule(self):
+        delays = [recovery_scan_retry_delay_seconds(
+            n, base_seconds=10.0, max_seconds=60.0) for n in range(1, 6)]
+        self.assertEqual(delays, [10.0, 20.0, 40.0, 60.0, 60.0])
 
     def test_retry_backoff_is_exponential_and_capped(self):
         self.assertEqual(
