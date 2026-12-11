@@ -1166,3 +1166,9 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - 候选包新增 `armbian_candidate_preflight.py`：只读检查候选 code/data 目录隔离、/root 生产目录保护、运行载荷完整性、Python >=3.10、候选 venv 中 psutil 可用及 TCP/UDP 端口可绑定。只短暂 bind/release 测试端口；不创建文件/目录/数据库、不安装依赖、不启动服务。
 - 包内 README 明确候选专用 venv、独立 code/data 路径、预检命令和下一步启动授权边界。预检通过不代表服务启动成功，也不代表 Stage 0 通过。
 - 目标机实际创建目录、建立 venv、安装依赖或启动候选服务均不属于本批授权范围；在用户明确授权前，禁止执行。生产服务、数据库、uploads、systemd 和生产分支保持冻结。
+
+## 2026-12-11 — Armbian 候选只读预检最终 CI 证据
+
+- Run #3200 / [48777216825](https://github.com/shua00/rebackmyphone3/actions/runs/48777216825) 最终所有 10 Jobs success；Python 646 tests OK（2 skipped）；Armbian 预检 7 tests、包内容/可复现性 2 tests、Windows server2 lifecycle、Socket Binding、Linux/Windows 模拟器、Android build/单测/Debug/Release APK 全部通过。
+- 候选 ZIP SHA-256：`064252231911b7a86e05b4efe168eb4cb66d94b286ffcbfd5603b5a312a81865`；Artifact ID `16519832053`，大小 116638 bytes，包含只读预检工具及内部 SHA256SUMS。Artifact 外层 digest 为 `9ab8ed7c6b13ac6926aedbde8580ecafd1c9dc4d6fc44167063bf2d88768949c`。
+- 预检通过只证明隔离路径、依赖和端口门禁逻辑有效；未在 Armbian 创建目录/venv、安装依赖、运行预检或启动候选服务。实际目标机操作必须由用户另行明确授权。生产分支、正式服务、数据库、uploads 和 systemd 保持不变；Stage 0 仍 BLOCKED / NOT PASSED。
