@@ -11340,8 +11340,9 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void closeLanChatIngressSocket() {
         DatagramSocket socketToClose;
+        LanChatListenerInstance activeInstance;
         synchronized (rescueLock) {
-            LanChatListenerInstance activeInstance = activeLanChatListenerInstance;
+            activeInstance = activeLanChatListenerInstance;
             if (activeInstance != null) activeInstance.requestStop();
             socketToClose = activeInstance != null ? activeInstance.socket() : rescueSocketRef;
             if (rescueSocketRef == socketToClose) rescueSocketRef = null;
