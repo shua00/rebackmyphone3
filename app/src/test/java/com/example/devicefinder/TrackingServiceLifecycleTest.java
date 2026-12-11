@@ -2735,7 +2735,8 @@ public class TrackingServiceLifecycleTest {
                             System.currentTimeMillis(), frozenRecipients));
             for (int attempt = 1; attempt <= LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS; attempt++) {
                 assertTrue("precondition: exhaust original fixed target retry budget " + attempt,
-                        storeA.markAttempt(messageId, peerB, localAddress.getHostAddress() + ":8889", ""));
+                        storeA.markAttempt(messageId, peerB,
+                                localAddress.getHostAddress() + ":" + (8889 + attempt), ""));
             }
             assertTrue("exhausted target must wait for a Listener-ready recovery event",
                     storeA.loadPending(10).isEmpty());
@@ -2797,8 +2798,8 @@ public class TrackingServiceLifecycleTest {
                     senderLease.generation);
             assertNotNull("replacement listener must have a current ingress context", senderContext);
 
-            // The peer is on another loopback address, so both real UDP endpoints can bind
-            // the same production port without sharing a socket or faking datagram delivery.
+            // The receiver binds a distinct UDP port on the same real site-local interface;
+            // both endpoints remain independent kernel sockets with no packet fabrication.
             endpointB = installServiceDatagramEndpoint(
                     serviceB, local.interfaceName, localAddress, firstPrefix,
                     8889, "path-resume-peer-b");
