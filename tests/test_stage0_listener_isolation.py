@@ -349,6 +349,110 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 else:
                     self.fail("three-process chat delivery/ACK did not close: {}".format(delivery_state))
 
+                # Take rescue2 offline after it was a fixed recipient. The outbox must
+                # retain that target and deliver automatically after the same peer returns.
+                rescue_proc.terminate()
+                rescue_proc.wait(timeout=8)
+                recovery_body = "stage0-listener-restart-{}".format(time.time_ns())
+                recovery_request = urllib.request.Request(
+                    "http://127.0.0.1:{}/send".format(chat_web),
+                    data=json.dumps({"sender": "Stage0Harness", "content": recovery_body}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                with urllib.request.urlopen(recovery_request, timeout=5) as response:
+                    self.assertEqual(200, response.status)
+
+                pending_deadline = time.monotonic() + 8
+                pending_state = {}
+                while time.monotonic() < pending_deadline:
+                    connection = sqlite3.connect(code_dir / "chat_dedup.sqlite3", timeout=1)
+                    try:
+                        server_row = connection.execute(
+                            "SELECT COUNT(*) FROM received_chat_messages "
+                            "WHERE receiver_scope='server2' AND content=?",
+                            (recovery_body,)).fetchone()
+                    finally:
+                        connection.close()
+                    connection = sqlite3.connect(chat_db, timeout=1)
+                    try:
+                        outbox = connection.execute(
+                            "SELECT message_id,state FROM lan_outbox "
+                            "WHERE sender_scope='chat.py' AND body=?",
+                            (recovery_body,)).fetchone()
+                        targets = (connection.execute(
+                            "SELECT p.peer_type,t.status FROM lan_outbox_targets t "
+                            "LEFT JOIN lan_peers p ON p.receiver_scope='chat.py' AND p.peer_id=t.peer_id "
+                            "WHERE t.message_id=? ORDER BY p.peer_type",
+                            (outbox[0],)).fetchall() if outbox else [])
+                    finally:
+                        connection.close()
+                    pending_state = {
+                        "server2_received": bool(server_row and server_row[0] == 1),
+                        "outbox_state": outbox[1] if outbox else None,
+                        "targets": targets,
+                    }
+                    if (pending_state["server2_received"]
+                            and pending_state["outbox_state"] == "partial"
+                            and len(targets) == 2
+                            and sorted(status for _, status in targets) == ["acked", "pending"]):
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail("offline rescue2 target was not retained as pending: {}".format(pending_state))
+
+                rescue_proc = subprocess.Popen(
+                    [sys.executable, str(code_dir / "rescue2.py")], cwd=work,
+                    env=rescue_env, stdout=rescue_log, stderr=subprocess.STDOUT)
+                processes.append(rescue_proc)
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    if rescue_proc.poll() is not None:
+                        raise AssertionError("restarted rescue2 exited early: {}".format(rescue_proc.returncode))
+                    try:
+                        with socket.create_connection(("127.0.0.1", rescue_http), timeout=0.2):
+                            break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    raise AssertionError("restarted rescue2 HTTP listener did not become ready")
+                _wait_udp_bound(rescue_udp, rescue_proc)
+                _wait_active_peer_routes(
+                    chat_db, "chat.py", {"rescue2": ("127.0.0.1", rescue_udp)})
+                _wait_active_peer_routes(
+                    rescue_db, "rescue2",
+                    {"server2": ("127.0.0.1", server_udp),
+                     "chat.py": ("127.0.0.1", chat_udp)})
+
+                recovery_deadline = time.monotonic() + 12
+                recovery_complete = False
+                while time.monotonic() < recovery_deadline:
+                    connection = sqlite3.connect(rescue_db, timeout=1)
+                    try:
+                        received = connection.execute(
+                            "SELECT COUNT(*) FROM received_chat_messages "
+                            "WHERE receiver_scope='rescue2' AND content=?",
+                            (recovery_body,)).fetchone()
+                    finally:
+                        connection.close()
+                    connection = sqlite3.connect(chat_db, timeout=1)
+                    try:
+                        outbox = connection.execute(
+                            "SELECT message_id,state FROM lan_outbox "
+                            "WHERE sender_scope='chat.py' AND body=?",
+                            (recovery_body,)).fetchone()
+                        targets = (connection.execute(
+                            "SELECT status FROM lan_outbox_targets WHERE message_id=?",
+                            (outbox[0],)).fetchall() if outbox else [])
+                    finally:
+                        connection.close()
+                    if (received and received[0] == 1 and outbox and outbox[1] == "delivered"
+                            and len(targets) == 2 and all(row[0] == "acked" for row in targets)):
+                        recovery_complete = True
+                        break
+                    time.sleep(0.1)
+                self.assertTrue(recovery_complete,
+                                "outbox did not auto-recover after rescue2 restart")
+
                 self.assertTrue((code_dir / "chat_dedup.sqlite3").exists())
                 self.assertTrue((data_dir / "track_history.db").exists())
                 self.assertTrue(chat_db.exists())
