@@ -309,6 +309,8 @@ CHAT_DEDUP_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_d
 CHAT_DEDUP_LOCK = threading.Lock()
 UDP_LISTENER_SOCKET = None
 _V2_STOP_EVENT = threading.Event()
+# Set only while the primary UDP socket is published; lets recovery sleep without polling.
+_V2_LISTENER_READY_EVENT = threading.Event()
 
 _ACTIVE_PEER_DISCOVERY_LOCK = threading.Lock()
 _LAST_ACTIVE_PEER_DISCOVERY_AT = 0.0
@@ -2112,6 +2114,7 @@ def udp_listener():
             if not _V2_PACKET_DISPATCHER.start():
                 raise RuntimeError("LAN packet dispatcher workers did not become ready")
             UDP_LISTENER_SOCKET = udp_sock
+            _V2_LISTENER_READY_EVENT.set()
             _start_v2_recovery_retry_worker()
             UDP_LISTENING = True
             announced = send_startup_peer_beacon(
@@ -2163,6 +2166,7 @@ def udp_listener():
             UDP_LISTENING = False
             if UDP_LISTENER_SOCKET is udp_sock:
                 UDP_LISTENER_SOCKET = None
+                _V2_LISTENER_READY_EVENT.clear()
             try: udp_sock.close()
             except Exception: pass
 
