@@ -4178,11 +4178,15 @@ class LanP2PCoreTests(unittest.TestCase):
             supervisor_start = source.index("def _run_v2_recovery_retry_worker():")
             supervisor_end = source.index("\ndef _start_v2_recovery_retry_worker", supervisor_start)
             supervisor = source[supervisor_start:supervisor_end]
-            self.assertIn("_retry_deferred_v2_peer_recoveries()", supervisor, filename)
-            self.assertIn("except Exception as exc:", supervisor, filename)
+            if filename == "server2.py":
+                self.assertIn("supervise_recovery_worker(", supervisor, filename)
+                self.assertIn("on_error=_log_worker_error", supervisor, filename)
+            else:
+                self.assertIn("_retry_deferred_v2_peer_recoveries()", supervisor, filename)
+                self.assertIn("except Exception as exc:", supervisor, filename)
+                self.assertIn("time.sleep(1.0)", supervisor, filename)
             self.assertIn("finally:", supervisor, filename)
             self.assertIn("_V2_RECOVERY_WORKER_STARTED = False", supervisor, filename)
-            self.assertIn("time.sleep(1.0)", supervisor, filename)
 
 
 class AndroidLanNetworkScopeTests(unittest.TestCase):
