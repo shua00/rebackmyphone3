@@ -118,4 +118,51 @@ public class LanNetworkEventFilterTest {
         assertTrue("the replacement STA remains tracked after old STA loss",
                 filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.21/24"));
     }
+
+    @Test
+    public void stableNetworkEventBurstDoesNotRequestRepeatedPathSetRefreshes() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network sta = ShadowNetwork.newInstance(301);
+        filter.onAvailable(sta);
+
+        int refreshDecisions = 0;
+        if (filter.shouldRefreshForWifiLanMembership(sta, true)) refreshDecisions++;
+        if (filter.shouldRefreshForLinkSnapshot(sta, "wlan0|192.168.30.10/24")) refreshDecisions++;
+
+        // Model a long stable epoch with repeated framework capability and link callbacks.
+        for (int i = 0; i < 10000; i++) {
+            if (filter.shouldRefreshForWifiLanMembership(sta, true)) refreshDecisions++;
+            if (filter.shouldRefreshForLinkSnapshot(sta, "wlan0|192.168.30.10/24")) refreshDecisions++;
+        }
+
+        assertEquals("a stable epoch must enumerate only for its first usable link snapshot",
+                1, refreshDecisions);
+        assertEquals("stable callback bookkeeping must stay bounded",
+                1, filter.trackedNetworkCountForTest());
+    }
+
+    @Test
+    public void rapidStaOverlapAndLateLossPreserveReplacementAndOnlyAdmitRealChanges() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network oldSta = ShadowNetwork.newInstance(302);
+        Network newSta = ShadowNetwork.newInstance(303);
+        filter.onAvailable(oldSta);
+        assertTrue(filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|192.168.31.10/24"));
+
+        filter.onAvailable(newSta);
+        assertTrue(filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.32.10/24"));
+        assertFalse("repeated replacement callbacks must not churn the path set",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.32.10/24"));
+
+        // The old Network's delayed loss must not erase the replacement's cache.
+        filter.onLost(oldSta);
+        assertFalse("late old-STA loss cannot make the new STA look uninitialized",
+                filter.shouldRefreshForWifiLanMembership(newSta, true));
+        assertFalse("the replacement's unchanged link snapshot remains suppressed",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.32.10/24"));
+        assertTrue("a real replacement address change must be admitted",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.32.11/24"));
+        assertEquals(1, filter.trackedNetworkCountForTest());
+    }
+
 }
