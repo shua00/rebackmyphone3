@@ -14,6 +14,8 @@ chat.py — 局域网对讲机 Web 前端（代理/独立双模，v2-only）
 """
 
 import socket
+import atexit
+import signal
 import threading
 import datetime
 import json
@@ -29,6 +31,7 @@ WEB_PORT = 8082
 UDP_DEVICE_PORT = 8888
 UDP_PORT = 8890  # 独立监听端口，避免与 server2/rescue2 冲突
 UDP_LISTENER_SOCKET = None
+_V2_STOP_EVENT = threading.Event()
 UDP_CHAT_SEND_LOCK = threading.Lock()
 _V2_RECOVERY_RETRY_PEERS = set()
 _V2_FRAGMENT_WINDOW_PEERS = set()
@@ -735,14 +738,34 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
         "LAN packet handler failed (chat.py/" + lane + "): " + type(exc).__name__))
 
 
+def _handle_process_signal(signum, frame):
+    _V2_STOP_EVENT.set()
+    sock = UDP_LISTENER_SOCKET
+    if sock is not None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    raise SystemExit(128 + int(signum))
+
+
+def _install_shutdown_handlers():
+    signal.signal(signal.SIGTERM, _handle_process_signal)
+    signal.signal(signal.SIGINT, _handle_process_signal)
+
+
+atexit.register(_V2_PACKET_DISPATCHER.close)
+
+
 def udp_listener():
     global UDP_LISTENER_SOCKET
-    while True:
+    while not _V2_STOP_EVENT.is_set():
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         try:
             udp_sock.bind(('0.0.0.0', UDP_PORT))
+            udp_sock.settimeout(0.5)
             if not _V2_PACKET_DISPATCHER.start():
                 raise RuntimeError("LAN packet dispatcher workers did not become ready")
             UDP_LISTENER_SOCKET = udp_sock
@@ -756,9 +779,12 @@ def udp_listener():
                 db_path=CHAT_DB, receiver_scope="chat.py")
             print(f"🎧 UDP 监听已启动 (端口 {UDP_PORT})，等待对讲机消息...")
             print(f"📡 chat.py startup peer beacon sent={announced}")
-            while True:
+            while not _V2_STOP_EVENT.is_set():
                 # [B2] 1024 → 4096，避免长消息被 UDP 层截断
-                data, addr = udp_sock.recvfrom(4096)
+                try:
+                    data, addr = udp_sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
                 if data[:1] == b"{":
                     try: envelope = decode_packet(data, RESCUE_SECRET)
                     except ValueError: envelope = None
@@ -767,6 +793,8 @@ def udp_listener():
                             print("⚠️ chat.py LAN packet queue full; sender retry required: " + str(envelope.get("type")))
                         continue
         except OSError as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             if e.errno in (98, 10048) or "Address already in use" in str(e):
                 print(f"❌ UDP {UDP_PORT} 暂时被占用，10s 后重试: {e}")
                 time.sleep(10)
@@ -774,6 +802,8 @@ def udp_listener():
                 print(f"❌ UDP 监听异常，5s 后重试: {e}")
                 time.sleep(5)
         except Exception as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             print(f"❌ UDP 监听异常，5s 后重试: {e}")
             time.sleep(5)
         finally:
@@ -893,6 +923,7 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    _install_shutdown_handlers()
     PROXY_MODE = is_server2_running()
 
     print("=" * 50)
@@ -915,4 +946,6 @@ if __name__ == '__main__':
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        _V2_STOP_EVENT.set()
+        _V2_PACKET_DISPATCHER.close()
         print("\n👋 退出。")
