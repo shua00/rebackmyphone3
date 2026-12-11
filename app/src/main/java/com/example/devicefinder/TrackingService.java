@@ -4147,6 +4147,8 @@ public class TrackingService extends Service implements LocationListener {
     /** Reconcile all Transfer resources from one immutable Path Set captured for this event. */
     private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm,
             LanTransferPathSet paths) {
+        // Contract: callers that capture a Path Set for resource publication must hold
+        // lanPathReconcileLock continuously from capture through this reconciliation.
         synchronized (lanPathReconcileLock) {
             refreshLanTransferPairingControlHost(reason, paths);
             refreshLanTransferDiscovery(reason, paths);
