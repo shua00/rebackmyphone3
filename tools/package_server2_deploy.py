@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Build a minimal, reproducible Armbian server2.py deployment archive."""
+import argparse
+import hashlib
+import json
+import re
+import zipfile
+from pathlib import Path
+
+RUNTIME_FILES = (
+    "server2.py",
+    "lan_p2p_core.py",
+    "lan_p2p_network_paths.py",
+    "requirements-lan-p2p.txt",
+)
+ARCHIVE_README = "DEPLOYMENT_README.md"
+ARCHIVE_MANIFEST = "manifest.json"
+ARCHIVE_SUMS = "SHA256SUMS"
+README_SOURCE = Path("deploy/armbian-server2/README.md")
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def build_package(source_root, output_dir):
+    source_root = Path(source_root).resolve()
+    output_dir = Path(output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    payload = {}
+    for relative in RUNTIME_FILES:
+        path = source_root / relative
+        if not path.is_file():
+            raise FileNotFoundError("required runtime file missing: {}".format(relative))
+        payload[relative] = path.read_bytes()
+    readme_path = source_root / README_SOURCE
+    if not readme_path.is_file():
+        raise FileNotFoundError("deployment README missing: {}".format(readme_path))
+    readme = readme_path.read_bytes()
+    server_text = payload["server2.py"].decode("utf-8")
+    version_match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
+                              server_text, re.MULTILINE)
+    if not version_match:
+        raise ValueError("server2.py BUILD_VERSION not found")
+    build_version = version_match.group(1)
+    files = {
+        name: {"sha256": sha256_bytes(data), "size_bytes": len(data)}
+        for name, data in payload.items()
+    }
+    manifest = {
+        "package_format": 1,
+        "build_version": build_version,
+        "python_minimum": "3.10",
+        "runtime_files": files,
+        "runtime_notes": [
+            "SQLite runtime databases are intentionally not included.",
+            "Existing track_history.db and chat_dedup.sqlite3 must be backed up and preserved.",
+            "psutil is installed from requirements-lan-p2p.txt; network-path enumeration degrades closed if unavailable.",
+        ],
+    }
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    sums = "".join("{}  {}\n".format(files[name]["sha256"], name)
+                   for name in RUNTIME_FILES).encode("utf-8")
+    archive_name = "server2-{}-armbian-minimal.zip".format(build_version)
+    archive_path = output_dir / archive_name
+    entries = dict(payload)
+    entries[ARCHIVE_README] = readme
+    entries[ARCHIVE_MANIFEST] = manifest_bytes
+    entries[ARCHIVE_SUMS] = sums
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED,
+                         compresslevel=9) as archive:
+        for name in sorted(entries):
+            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, entries[name])
+    archive_hash = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    checksum_path = output_dir / (archive_name + ".sha256")
+    checksum_path.write_text("{}  {}\n".format(archive_hash, archive_name), encoding="ascii")
+    return archive_path, checksum_path, manifest
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source-root", default=".")
+    parser.add_argument("--output-dir", default="dist")
+    args = parser.parse_args()
+    archive, checksum, manifest = build_package(args.source_root, args.output_dir)
+    print("package={}".format(archive))
+    print("sha256_file={}".format(checksum))
+    print("build_version={}".format(manifest["build_version"]))
+    print("runtime_files={}".format(",".join(manifest["runtime_files"])))
+    print("archive_sha256={}".format(hashlib.sha256(archive.read_bytes()).hexdigest()))
+
+
+if __name__ == "__main__":
+    main()
