@@ -23,12 +23,21 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         self.assertNotIn("periodic LAN path reconciliation", self.source)
         self.assertNotIn("postDelayed(lanTransferPathRefreshRunnable", self.source)
 
-    def test_service_startup_seeds_transfer_resources_once(self):
-        start = self.source.index("// Seed the initial plan once;")
+    def test_service_startup_seeds_chat_listener_and_transfer_from_one_snapshot(self):
+        start = self.source.index("// Seed Chat, the primary Listener, and Transfer from one immutable startup")
         end = self.source.index("startLocationUpdates();", start)
         startup = self.source[start:end]
-        self.assertIn("lan-transfer-startup-path-refresh", startup)
-        self.assertIn('refreshLanTransferTcpListener("service startup")', startup)
+        lock = startup.index("synchronized (lanPathReconcileLock)")
+        capture = startup.index("currentLanTransferPathSet(lanCm)")
+        chat = startup.index("refreshLanChatListenerPathPlan(lanCm, \"service startup\", startupPaths)")
+        rescue = startup.index("triggerRescueListener()")
+        transfer = startup.index("refreshLanTransferTcpListener(\"service startup\", lanCm, startupPaths)")
+        self.assertLess(lock, capture)
+        self.assertLess(capture, chat)
+        self.assertLess(chat, rescue)
+        self.assertLess(rescue, transfer)
+        self.assertEqual(1, startup.count("currentLanTransferPathSet(lanCm)"))
+        self.assertNotIn("lan-transfer-startup-path-refresh", startup)
 
     def test_hotspot_and_tethering_events_refresh_chat_and_transfer_paths(self):
         receiver = self._method(

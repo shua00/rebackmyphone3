@@ -979,19 +979,32 @@ public class TrackingService extends Service implements LocationListener {
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 registerLanHotspotStateReceiver();
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                // Seed the initial plan once; the Wi-Fi fingerprint is initialized by
-                // registerNetworkCallback, so waiting for a later fingerprint change would
-                // otherwise leave the plan empty for the entire first stable network epoch.
+                // Seed Chat, the primary Listener, and Transfer from one immutable startup
+                // snapshot. Do not enqueue a second enumeration for Transfer: a callback could
+                // otherwise publish a newer topology between the two independent captures.
                 ConnectivityManager lanCm = (ConnectivityManager)
                         getSystemService(Context.CONNECTIVITY_SERVICE);
-                if (lanCm != null) refreshLanChatListenerPathPlan(lanCm, "service startup");
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                // Seed the Path Lifecycle before the first primary Listener acquires a version.
-                triggerRescueListener();
-                // Seed the independent file-transfer resources from the same initial LAN
-                // topology; later changes are reconciled by Network and hotspot events.
-                executeMaintenance("lan-transfer-startup-path-refresh",
-                        () -> refreshLanTransferTcpListener("service startup"));
+                synchronized (lanPathReconcileLock) {
+                    if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                    if (lanCm != null) {
+                        try {
+                            LanTransferPathSet startupPaths = currentLanTransferPathSet(lanCm);
+                            refreshLanChatListenerPathPlan(lanCm, "service startup", startupPaths);
+                            // Seed the Path Lifecycle before the primary Listener acquires a version.
+                            triggerRescueListener();
+                            // Reconcile all Transfer resources from exactly the same startup snapshot.
+                            refreshLanTransferTcpListener("service startup", lanCm, startupPaths);
+                        } catch (Exception unavailable) {
+                            FileLogger.logD("CHAT", "Startup LAN Path Set incomplete; retaining last complete "
+                                    + "plan and resources error="
+                                    + unavailable.getClass().getSimpleName());
+                            // A transient snapshot failure must not suppress the primary rescue listener.
+                            triggerRescueListener();
+                        }
+                    } else {
+                        triggerRescueListener();
+                    }
+                }
                 startLocationUpdates();
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 registerBatteryMonitor();
