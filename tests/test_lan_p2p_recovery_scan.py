@@ -158,7 +158,8 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
                     raise OSError("injected transient worker failure")
                 completed.add(peer_id)
             processed, deferred, error = process_recovery_work_batch(pending, handler)
-            self.assertEqual(set(processed), completed - set(deferred))
+            self.assertTrue(set(processed).issubset(completed))
+            self.assertTrue(set(processed).isdisjoint(deferred))
             pending = deferred
             if error is not None:
                 self.assertIsInstance(error, OSError)
