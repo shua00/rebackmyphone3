@@ -2980,3 +2980,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批为文档审计，不增加同义测试，不修改 Android runtime、协议、数据库、依赖、workflow 或生产分支。
 - 第六批最终 CI 仍以 Run #3147 / 48743023875（8/8 Jobs success）为准；生产 HEAD 仍为 `3f48995e857212dd42b94063f9e2e398511f8161`；PR #9 Open / unmerged；Stage 0 IN_PROGRESS / NOT PASSED；真机验收暂停。
 - 下一批唯一优先事项：按矩阵第 4 节完成 Stage 0 Python Listener Harness 的真实 Listener 验收，不提前进入 Android 真机或生产分支变更。
+
+
+## Stage 0 Listener Harness — dispatcher readiness publication gate (2026-12-11)
+
+- 本批只处理 Python Listener 的发布窗口，不触碰 Android runtime、协议、数据库 schema、依赖或生产分支。
+- `lan_p2p_core.BoundedPacketDispatcher` 增加显式 `start(timeout_seconds)` 与 `is_ready`；启动会等待 ACK、Peer、Message 三条 worker lane 均进入工作循环。`submit()` 也经过同一 readiness barrier，保持直接调用的安全性。
+- `chat.py`、`rescue2.py`、`server2.py` 在 UDP bind 后、发布 `UDP_LISTENER_SOCKET` / `UDP_OK` / `UDP_LISTENING` 前，必须先确认 dispatcher ready；启动失败进入现有 socket cleanup/rebind 路径，不会先对外宣告可接收。
+- 新增测试：dispatcher 三条 lane 显式启动/关闭状态；三个生产 UDP Listener 的 bind → dispatcher ready → socket/ready flag 发布顺序。
+- 变更提交：`e6c0d286a492f2925ea53d84a0803a48cd47fdcb`（core）、`4f20611957b4f5b35f590586c3c0831c31b76306`（chat）、`ffb0df20dd54c1844ddf1a9ffc1ba7f0311aa75f`（rescue2）、`396e842a13e09c201708e9e6e37d107176487a43`（server2）、`19afef966b59e2ed112e5cf240ba3e6704c1bdce`（tests）。
+- CI Run #3152 / `48746577556`：所有 8 个 Job 均有最终结论；7 success，Android build 按路径门禁 skipped（本批无 Android source change）。Python `py_compile` + 全量 unittest：633 passed / 1 skipped；Windows Socket Binding、Linux/Windows three-node simulator、Linux/Windows Rescue2 diagnostic simulator 均 success。
+- 证据边界：证明 Python 进程内 dispatcher worker readiness 先于 Listener 状态发布；不证明目标机实际安装版本、Linux/Armbian systemd/SIGTERM 生命周期、网络接口路由或真实设备间 LAN 传输。Stop Event/SIGTERM、统一健康/就绪和目标机安装版本核对仍未完成，Stage 0 继续 `IN_PROGRESS / NOT PASSED`。
+- 生产分支保持冻结；PR #9 仍隔离、Open、未合并；本批不授权部署或真机验收。
