@@ -1609,6 +1609,7 @@ def _retry_deferred_v2_peer_recoveries():
                 _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
                 _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
             continue
+        recovery_scan_stage = "socket_state_check"
         try:
             if sock.fileno() < 0:
                 with _V2_RECOVERY_RETRY_LOCK:
