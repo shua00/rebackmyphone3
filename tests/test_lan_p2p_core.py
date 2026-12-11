@@ -9132,6 +9132,7 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
                 "ensure_outbox_retry_schema": lambda db: True,
                 "recovery_scan_wait_timeout_seconds": wait_timeout,
                 "scan_recovery_peer_snapshot": scan,
+                "is_supported_peer_udp_port": is_supported_peer_udp_port,
                 "next_outgoing_retry_due_at_ms": next_due,
                 "process_recovery_work_batch": process_recovery_work_batch,
                 "process_recovery_work_batch_unused": None,
