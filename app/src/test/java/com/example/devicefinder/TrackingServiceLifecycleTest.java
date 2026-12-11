@@ -810,6 +810,79 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void destroyWaitsForInFlightPathPublicationAndRejectsLatePathWork() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        LanDispatchGate gate = (LanDispatchGate) field(service, "lanDispatchGate");
+        LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
+                "test-destroy-path-gate",
+                (Inet4Address) InetAddress.getByName("192.168.45.2"),
+                24,
+                (Inet4Address) InetAddress.getByName("192.168.45.255"));
+        List<LanNetworkPath> plan = new ArrayList<>();
+        LanPathLifecycle.Snapshot current = lifecycle.currentSnapshot();
+        if (current != null) plan.addAll(current.paths());
+        plan.add(path);
+        lifecycle.reconcileCompletePlan(plan);
+        LanPathVersion version = lifecycle.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+
+        CountDownLatch publicationEntered = new CountDownLatch(1);
+        CountDownLatch releasePublication = new CountDownLatch(1);
+        CountDownLatch destroyReturned = new CountDownLatch(1);
+        AtomicBoolean lateMutationRan = new AtomicBoolean(false);
+        AtomicBoolean dispatchRan = new AtomicBoolean(false);
+
+        Thread publisher = new Thread(() -> gate.withPathWrite(path.identity(), () -> {
+            publicationEntered.countDown();
+            try {
+                if (!releasePublication.await(5L, TimeUnit.SECONDS)) {
+                    throw new AssertionError("path publication release timed out");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("path publication interrupted", interrupted);
+            }
+        }), "test-path-publication-before-destroy");
+        publisher.start();
+        assertTrue("path publication must enter the real Service Dispatch Gate",
+                publicationEntered.await(2L, TimeUnit.SECONDS));
+
+        Thread destroyer = new Thread(() -> {
+            try {
+                controller.destroy();
+            } finally {
+                destroyReturned.countDown();
+            }
+        }, "test-service-destroy-waits-for-path-publication");
+        destroyer.start();
+
+        assertFalse("Service teardown must wait for the in-flight Path publication",
+                destroyReturned.await(150L, TimeUnit.MILLISECONDS));
+        assertFalse("the Service must not report destroyed before the gate drains",
+                booleanField(service, "serviceDestroyed"));
+
+        releasePublication.countDown();
+        assertTrue("Service teardown must finish after publication releases",
+                destroyReturned.await(3L, TimeUnit.SECONDS));
+        publisher.join(2000L);
+        destroyer.join(2000L);
+        assertFalse("path publisher must terminate", publisher.isAlive());
+        assertFalse("service destroyer must terminate", destroyer.isAlive());
+
+        assertTrue("Service teardown must close the Dispatch Gate", gate.isServiceClosed());
+        assertFalse("late Path publication must be rejected",
+                gate.withPathWrite(path.identity(), () -> lateMutationRan.set(true)));
+        assertFalse("late Dispatch must be rejected after Service teardown",
+                gate.dispatch(version, owner, lifecycle, () -> dispatchRan.set(true)));
+        assertFalse("rejected Path mutation must not run", lateMutationRan.get());
+        assertFalse("rejected Dispatch must not run", dispatchRan.get());
+    }
+
+    @Test
     public void destroyClosesIngressAndInterruptsOwnedWorkers() throws Exception {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
