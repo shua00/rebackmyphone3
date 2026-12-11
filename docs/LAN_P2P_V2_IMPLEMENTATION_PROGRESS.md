@@ -3002,3 +3002,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 最终 Run #3157 / `48747286272`：所有 8 个 Job 均有最终结论；7 success，Android build 按路径门禁 skipped。Python `py_compile` + 全量 unittest：634 passed / 1 skipped；Windows Socket Binding、Linux/Windows three-node simulator、Linux/Windows Rescue2 diagnostic simulator 均 success。
 - 变更提交：`8f2873f5ac475fcb3bb10cb93a8574af7b614814`（chat）、`d5119ac2bc06f3cfd5629307a73e2874542679b2`（rescue2）、`b08f745c802a8c3d3e8a8c9382a77b81e80bf79e`（server2）、`8623356a2ec4e753e820d27ad5c4152dd8516ea2`（修正后的测试）。
 - 证据边界：验证 Stop Event 驱动的 UDP 接收循环退出、SIGTERM handler/atexit 结构契约和分发器关闭入口；尚未通过真实 subprocess + SIGTERM 实测，也未证明所有 HTTP/maintenance daemon worker 都能在同一截止时间内优雅退出。下一子批将补统一 health/readiness 和真实 Listener subprocess Harness；目标机 `/root/server2.py` 版本/服务管理器仍待核对。Stage 0 继续 `IN_PROGRESS / NOT PASSED`。
+
+
+## Stage 0 Listener Harness — health/readiness + real subprocess Peer handshake (2026-12-11)
+
+- `chat.py` 新增 `/health` liveness 与 `/ready` readiness；独立模式要求 DB + UDP Listener + dispatcher ready，代理模式要求 server2 独立 8081 readiness 成功。
+- `rescue2.py` 的 HTTP Receiver 新增 `/health` 与 `/ready`，readiness 同时要求 Receiver、SQLite、UDP Listener 和 dispatcher ready。
+- `server2.py` 的业务端口区分 `/health` liveness 与 `/ready` readiness；独立 8081 `/health` readiness 现在也纳入 dispatcher worker 状态。
+- 新增 POSIX subprocess Harness：分别启动真实 `chat.py` / `rescue2.py` / `server2.py` UDP Listener 和 HTTP health endpoint；Ready 成功后从 8888 发起认证 `peer.hello`，接收服务端 `peer.ack` 与 reverse `challenge_only` HELLO，返回 nonce-bound ACK，等待 `peer_endpoint_matches()` 成功；随后发 SIGTERM，要求进程以 143 退出，并验证 UDP 监听端口可重新绑定。
+- 最终 Run #3163 / `48748210912`：8 个 Job 全部有最终结论；7 success，Android build 按路径门禁 skipped。Python 全量测试：636 passed / 1 skipped；Linux/Windows three-node simulator、Linux/Windows Rescue2 diagnostic simulator、Windows Socket Binding 均 success。此前 #3162 的纯 readiness/Stop Event subprocess Harness 也通过（636 passed / 1 skipped）。
+- 本批代码/测试提交：`a85703b6f9f1afa134d64425a50144f1f3448c01`（chat health）、`f85880a2de8965fecdee0533668dfe3a4a941620`（rescue health）、`62a4bc6c0282aa59ecf59cd6692665ee9a965169`（server2 health）、`6afeb56f43bc63b7c9e83cfd850be78e9cb499a7`（真实 Peer handshake harness）；矩阵文档 `4a54d37585ecbdaa70a11acfb1e35af32c44fb14`。
+- 版本核对发现：当前生产仓库 `server2.py` 元数据为 `BUILD_VERSION = 20261122-1200-r3`，其变更记录顶部可见 `v2.5.13-r1`；这与先前“仓库 r4”记录不一致。目标机 `/root/server2.py` 实际文件、运行 PID 对应路径和 systemd ExecStart 仍无法从仓库 CI 证明。必须用户/目标机提供文件 SHA-256、版本常量、systemd 服务信息后才能闭合部署版本门禁。
+- 结论：代码级 Stage 0 Listener Harness 的 dispatcher readiness、Peer endpoint nonce challenge、health/readiness、Stop Event/SIGTERM 和 UDP port release 均通过；Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，唯一当前外部门禁是目标机安装版本/服务入口一致性及真实部署复核。生产分支冻结，不部署、不合并、不恢复 Android 真机验收。
