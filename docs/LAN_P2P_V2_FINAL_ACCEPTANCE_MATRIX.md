@@ -29,7 +29,7 @@
 
 | 项目 | 缺失证据 | 不得作出的结论 |
 |---|---|---|
-| Stage 0 Python Listener Harness | 需要按既定范围验收真实 `chat.py` / `rescue2.py` / `server2.py` Listener：old dispatcher、publish window、Peer endpoint、health/readiness、Stop Event/SIGTERM 与安装版本/仓库版本一致性 | 不得标记 Stage 0 PASSED |
+| Stage 0 Python Listener Harness | 新增真实子进程 Harness：分别启动三个 UDP Listener，Ready endpoint 成功后执行 `peer.hello` → ACK / reverse nonce challenge → nonce-bound ACK，验证 `peer_endpoint_matches` 激活；SIGTERM 后进程退出码 143 且 UDP 端口可重新绑定。dispatcher 显式 ready barrier、health/readiness、Stop Event/SIGTERM 已由 CI 覆盖。仍缺目标机 `/root/server2.py` 实际文件/运行版本与 systemd 现场核对。 | 代码级 Harness 已通过；部署版本门禁未通过，Stage 0 仍 NOT PASSED |
 | Android OS NetworkCallback / OEM 行为 | ZTE Android 11 等真实设备上的回调交错、STA/AP/VPN 并存、热点切换与漫游证据 | 不得宣称 OEM/系统回调竞态已验证 |
 | 真实 Network.bindSocket 路由 | 在真实 Android Network 上绑定后进行跨接口收发与抓包验证 | 不得把测试 seam 通过等同于内核路由通过 |
 | 多设备真实 LAN 发现与消息 | 三手机同网段发现、HELLO/ACK、Chat、重启恢复、无 Internet 与热点场景实测 | 不得宣称真实三设备通信已恢复 |
@@ -38,14 +38,15 @@
 
 ## 4. 进入 Stage 0 的顺序门禁
 
-1. **先审 Python Listener Harness，不触碰 Android 生产运行时。** 核对仓库版本与目标机安装版本，尤其确认 `/root/server2.py` 的实际版本是否仍与仓库目标版本不一致。
-2. 在真实 Listener 上逐项验证 old dispatcher、publish window、Peer endpoint 绑定、health/readiness、启动/停止和 SIGTERM/Stop Event；每项都要有可复现输入、预期状态、日志/退出码和失败清理证据。
-3. 修复 Harness 暴露的问题并重跑完整 Stage 0；只有全部硬门禁通过，才将 Stage 0 标记 PASSED。
+1. **代码级 Python Listener Harness 已完成；部署核验仍未完成。** 候选分支现已对 `chat.py` / `rescue2.py` / `server2.py` 做真实子进程启动、Ready、Peer nonce challenge、SIGTERM 和 UDP 端口释放验收。
+2. 当前生产仓库 `server2.py` 可见元数据为 `BUILD_VERSION = 20261122-1200-r3`，文件变更记录顶部可见 `v2.5.13-r1`；这与先前记录的“仓库 r4”说法不一致。不能据此推断 `/root/server2.py` 的已安装版本。必须核对目标机文件 SHA-256、脚本版本常量、systemd ExecStart/运行 PID 对应文件。
+3. 目标机核验后，若版本不一致，先确定是否需要部署同步；未经用户授权不覆盖目标机文件。完成目标机版本/服务入口一致性证明后，才可将 Stage 0 标记 PASSED。
 4. Stage 0 通过后，再单独制定 Android 真机矩阵与现场回滚方案；必须取得用户明确授权后才能恢复真机验收或变更生产分支。
 
 ## 5. CI 与分支状态
 
 - 第六批最终验证：Run #3147 / 48743023875，8/8 Jobs success。
+- Stage 0 Listener 子批最终验证：Run #3163 / 48748210912，8 Jobs 均有最终结论，7 success、Android build skipped by path gate；Python 636 passed / 1 skipped。Run #3152 / #3157 另分别验证 dispatcher readiness barrier 与 Stop Event/SIGTERM。
 - 最终测试代码 SHA：`a358a7d203fba401a526c815edc904de86fa65c7`；Artifact：`16500410268`（842,261 bytes，所列 SHA 为 ZIP digest，不是 APK 单文件 digest）。
 - PR #9：Open、未合并；base `test/primary-snapshot-base-20261210`；候选分支仍为隔离审计/验证用途。
 - 生产分支 `feature/lan-p2p-v2-only` HEAD：`3f48995e857212dd42b94063f9e2e398511f8161`，本轮未修改。
