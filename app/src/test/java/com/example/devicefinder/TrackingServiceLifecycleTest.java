@@ -2872,7 +2872,17 @@ public class TrackingServiceLifecycleTest {
                     0, receiverIo.getActiveCount());
             assertTrue("receiver chat IO queue must be drained before restoring sender identity",
                     receiverIo.getQueue().isEmpty());
+            String ackTxMarker = "P2P chat.ack TX message=" + messageId;
+            long ackTxDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
+            while (!FileLogger.getMemoryLogs().contains(ackTxMarker)
+                    && System.nanoTime() < ackTxDeadline) Thread.sleep(10L);
+            assertTrue("receiver must log the successful production ACK send before identity restore",
+                    FileLogger.getMemoryLogs().contains(ackTxMarker));
+            assertEquals("receiver identity must remain B through production ACK construction",
+                    peerB, getUniqueDeviceIdForTest(serviceB));
             setTestDeviceId(serviceA, peerA);
+            assertEquals("sender identity must be restored before ACK ingress",
+                    peerA, getUniqueDeviceIdForTest(serviceA));
             // The receiver's production handler persists Inbox before sending stored ACK.
             // The sender's real replacement primary receive loop must ingest and persist it.
             long ackDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4L);
