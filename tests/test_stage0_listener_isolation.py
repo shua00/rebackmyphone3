@@ -6,6 +6,7 @@ connects to the default server2 endpoint and never binds production ports.
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import shutil
 import sys
@@ -76,6 +77,34 @@ def _wait_udp_bound(port, process, timeout=12):
     raise AssertionError("UDP listener did not bind port {}".format(port))
 
 
+def _wait_active_peer_routes(database, scope, expected, timeout=12):
+    deadline = time.monotonic() + timeout
+    last_rows = []
+    while time.monotonic() < deadline:
+        try:
+            connection = sqlite3.connect(database, timeout=1)
+            try:
+                last_rows = connection.execute(
+                    "SELECT peer_type,endpoint_ip,endpoint_port,status "
+                    "FROM lan_peers WHERE receiver_scope=?", (scope,)).fetchall()
+            finally:
+                connection.close()
+            active = {
+                peer_type: (endpoint_ip, endpoint_port)
+                for peer_type, endpoint_ip, endpoint_port, status in last_rows
+                if status == "active"
+            }
+            if all(active.get(peer_type) == endpoint
+                   for peer_type, endpoint in expected.items()):
+                return active
+        except sqlite3.Error:
+            pass
+        time.sleep(0.1)
+    raise AssertionError(
+        "peer routes did not become active for {}: expected={} actual={}".format(
+            scope, expected, last_rows))
+
+
 class Stage0ListenerIsolationTests(unittest.TestCase):
     def test_core_peer_challenge_accepts_configured_isolated_udp_ports(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-core-") as tmp:
@@ -140,6 +169,7 @@ assert core.complete_peer_challenge(
                 "DF_UDP_LISTEN_PORT": str(server_udp),
                 "DF_DEVICE_UDP_PORT": str(server_device_udp),
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
+                "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "DF_CONTROL_TOKEN": "stage0-isolated-test-token",
                 "PYTHONUNBUFFERED": "1",
             })
@@ -154,6 +184,7 @@ assert core.complete_peer_challenge(
                 "DF_CHAT_UDP_DEVICE_PORT": str(chat_device_udp),
                 "DF_CHAT_DB_PATH": str(chat_db),
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
+                "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "PYTHONUNBUFFERED": "1",
             })
             rescue_env = os.environ.copy()
@@ -166,6 +197,7 @@ assert core.complete_peer_challenge(
                 "DF_RESCUE_DB_PATH": str(rescue_db),
                 "DF_RESCUE_DIAG_LOG_PATH": str(work / "rescue-runtime.log"),
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
+                "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "PYTHONUNBUFFERED": "1",
             })
 
@@ -217,6 +249,19 @@ assert core.complete_peer_challenge(
                 for port, process in (
                     (server_udp, server_proc), (chat_udp, chat_proc), (rescue_udp, rescue_proc)):
                     _wait_udp_bound(port, process)
+
+                _wait_active_peer_routes(
+                    code_dir / "chat_dedup.sqlite3", "server2",
+                    {"chat.py": ("127.0.0.1", chat_udp),
+                     "rescue2": ("127.0.0.1", rescue_udp)})
+                _wait_active_peer_routes(
+                    chat_db, "chat.py",
+                    {"server2": ("127.0.0.1", server_udp),
+                     "rescue2": ("127.0.0.1", rescue_udp)})
+                _wait_active_peer_routes(
+                    rescue_db, "rescue2",
+                    {"server2": ("127.0.0.1", server_udp),
+                     "chat.py": ("127.0.0.1", chat_udp)})
 
                 self.assertTrue((code_dir / "chat_dedup.sqlite3").exists())
                 self.assertTrue((data_dir / "track_history.db").exists())

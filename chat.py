@@ -249,7 +249,11 @@ from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addre
 
 
 def get_subnet_broadcasts():
-    """Return explicit directed broadcasts from active local interfaces."""
+    """Return explicit directed broadcasts, with a deterministic harness override."""
+    configured = os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES")
+    if configured is not None:
+        return tuple(dict.fromkeys(
+            item.strip() for item in configured.split(",") if item.strip()))
     try:
         return directed_broadcast_addresses(enumerate_ipv4_paths())
     except Exception:

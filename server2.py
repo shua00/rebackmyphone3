@@ -92,6 +92,15 @@ UDP_LISTEN_PORT = _read_configured_port("DF_UDP_LISTEN_PORT", 8887)
 UDP_DEVICE_PORT = _read_configured_port("DF_DEVICE_UDP_PORT", 8888)
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "server2")
 
+
+def _lan_discovery_broadcast_addresses():
+    configured = os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES")
+    if configured is not None:
+        return tuple(dict.fromkeys(
+            item.strip() for item in configured.split(",") if item.strip()))
+    addresses = directed_broadcast_addresses(enumerate_ipv4_paths())
+    return addresses or ("255.255.255.255",)
+
 """
 ============================================================
 DeviceFinder server2.py — 全功能同步服务（终极稳健版）
@@ -335,9 +344,7 @@ def request_active_peer_discovery():
             return {"status": "not_ready", "sent": 0}
         # Use only explicit interface broadcast addresses; limited broadcast is a
         # bounded fallback when interface enumeration is unavailable.
-        addresses = directed_broadcast_addresses(enumerate_ipv4_paths())
-        if not addresses:
-            addresses = ("255.255.255.255",)
+        addresses = _lan_discovery_broadcast_addresses()
         sent = send_startup_peer_beacon(
             sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
             UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], addresses,
@@ -2130,7 +2137,7 @@ def udp_listener():
             UDP_LISTENING = True
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], ["255.255.255.255"],
+                UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], _lan_discovery_broadcast_addresses(),
                 db_path=CHAT_DEDUP_DB, receiver_scope="server2")
             print(f"🎧 UDP 监听已启动 port={UDP_LISTEN_PORT}，等待局域网对讲机消息...")
             print(f"📡 server2 startup peer beacon sent={announced}")

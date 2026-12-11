@@ -404,7 +404,11 @@ def get_all_local_ips():
 
 
 def get_subnet_broadcasts():
-    """Enumerate directed broadcasts for every active local IPv4 LAN interface."""
+    """Enumerate active-interface broadcasts, with a deterministic harness override."""
+    configured = os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES")
+    if configured is not None:
+        return list(dict.fromkeys(
+            item.strip() for item in configured.split(",") if item.strip()))
     try:
         return list(directed_broadcast_addresses(enumerate_ipv4_paths()))
     except Exception:
@@ -1318,7 +1322,7 @@ def udp_listener():
             _diag_event("udp_listener_bound", bind="0.0.0.0", port=UDP_PORT,
                         socket_fd=sock.fileno())
             try:
-                subnet_broadcasts = list(directed_broadcast_addresses(enumerate_ipv4_paths()))
+                subnet_broadcasts = list(get_subnet_broadcasts())
             except Exception as broadcast_error:
                 subnet_broadcasts = []
                 _diag_exception("udp_broadcast_address_failed", fallback="limited-broadcast",
