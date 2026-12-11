@@ -2283,3 +2283,41 @@ def build_chat_discovery_destinations(ip_addresses, own_port):
             ips.append(ip)
     return [(ip, port) for ip in ips for port in LAN_CHAT_DISCOVERY_PORTS
             if port != excluded_port]
+
+
+class LanP2PRecoveryScanError(LanP2PStorageError):
+    """A recovery scan failed at a named stage; the original error remains chained."""
+
+    def __init__(self, stage):
+        self.stage = str(stage)
+        super().__init__("LAN recovery scan failed at " + self.stage)
+
+
+def scan_recovery_peer_snapshot(db_path, sender_scope, pending_peer_ids=None,
+                                fragment_window_peers=None, socket_is_open=None,
+                                due_peer_loader=None, known_peer_loader=None):
+    """Run one deterministic recovery scan and identify the exact failing stage.
+
+    Loaders are injectable for deterministic fault tests. Defaults are resolved at
+    call time so production callers always use the current storage implementations.
+    Returns None when the listener is no longer open; otherwise returns
+    (pending_peer_ids, known_peers).
+    """
+    due_loader = due_peer_loader or list_due_outgoing_peers
+    known_loader = known_peer_loader or list_known_peer_snapshot
+    pending = set(pending_peer_ids or ())
+    fragments = set(fragment_window_peers or ())
+    stage = "socket_state_check"
+    try:
+        if socket_is_open is not None and not socket_is_open():
+            return None
+        stage = "list_due_outgoing_peers"
+        pending.update(due_loader(db_path, sender_scope, limit=500))
+        if not pending and not fragments:
+            return pending, {}
+        stage = "list_known_peer_snapshot"
+        known = {row["peer_id"]: row
+                 for row in known_loader(db_path, sender_scope, limit=500)}
+        return pending, known
+    except Exception as exc:
+        raise LanP2PRecoveryScanError(stage) from exc
