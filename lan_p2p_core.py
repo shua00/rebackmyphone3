@@ -721,7 +721,7 @@ def next_outgoing_retry_due_at_ms(db_path, sender_scope, now_ms=None):
             WHERE o.sender_scope=? AND o.state NOT IN ('delivered','expired','waiting_peers')
               AND t.status!='acked' AND t.attempt_count>=?
               AND t.last_recovery_at_ms>0
-        )""", (now, "server2", str(sender_scope), MAX_OUTBOX_TARGET_ATTEMPTS,
+        )""", (now, str(sender_scope), str(sender_scope), MAX_OUTBOX_TARGET_ATTEMPTS,
                 now / 1000.0, OUTBOX_RETRY_RECOVERY_COOLDOWN_MS,
                 str(sender_scope), MAX_OUTBOX_TARGET_ATTEMPTS)).fetchone()
         return int(row[0]) if row and row[0] is not None else None
