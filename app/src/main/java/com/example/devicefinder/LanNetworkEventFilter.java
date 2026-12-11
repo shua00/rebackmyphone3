@@ -56,15 +56,23 @@ public final class LanNetworkEventFilter {
         return previous == null ? current : previous.booleanValue() != current;
     }
 
-    /** True only when the path-relevant LinkProperties snapshot is new or changed. */
+    /**
+     * True only when a member Wi-Fi LAN Network's path-relevant LinkProperties changed.
+     * Once capabilities exclude a Network (for example a VPN overlay), its link updates
+     * cannot affect the LAN Path Set and must not trigger interface enumeration.
+     */
     public synchronized boolean shouldRefreshForLinkProperties(
             Network network, LinkProperties properties) {
-        if (network == null || properties == null) return true;
+        if (network == null) return true;
+        if (Boolean.FALSE.equals(wifiLanMembership.get(network))) return false;
+        if (properties == null) return true;
         return shouldRefreshForLinkSnapshot(network, linkSnapshot(properties));
     }
 
     synchronized boolean shouldRefreshForLinkSnapshot(Network network, String current) {
-        if (network == null || current == null) return true;
+        if (network == null) return true;
+        if (Boolean.FALSE.equals(wifiLanMembership.get(network))) return false;
+        if (current == null) return true;
         String previous = linkSnapshots.put(network, current);
         trim(linkSnapshots, network);
         return previous == null || !previous.equals(current);

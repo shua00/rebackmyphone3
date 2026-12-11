@@ -50,6 +50,23 @@ public class LanNetworkEventFilterTest {
     }
 
     @Test
+    public void vpnLinkPropertyChangesAreIgnoredUntilWifiLanMembershipReturns() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network network = ShadowNetwork.newInstance(104);
+        filter.onAvailable(network);
+        assertTrue("VPN capability transition must trigger one reconciliation",
+                filter.shouldRefreshForWifiLanMembership(network, false));
+        assertFalse("VPN LinkProperties changes cannot affect the LAN Path Set",
+                filter.shouldRefreshForLinkSnapshot(network, "tun0|10.8.0.2/24"));
+        assertFalse("repeated VPN LinkProperties changes remain suppressed",
+                filter.shouldRefreshForLinkSnapshot(network, "tun0|10.8.0.3/24"));
+        assertTrue("restoring Wi-Fi LAN membership must trigger reconciliation",
+                filter.shouldRefreshForWifiLanMembership(network, true));
+        assertTrue("the restored LAN snapshot must be considered afresh",
+                filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.1.20/24"));
+    }
+
+    @Test
     public void lostNetworkDropsCachedStateAndNetworkTrackingIsBounded() {
         LanNetworkEventFilter filter = new LanNetworkEventFilter();
         Network network = ShadowNetwork.newInstance(103);
