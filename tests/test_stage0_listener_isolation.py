@@ -294,6 +294,61 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     {"server2": ("127.0.0.1", server_udp),
                      "chat.py": ("127.0.0.1", chat_udp)})
 
+                # Exercise a real chat.py HTTP send through all three live UDP peers.
+                message_body = "stage0-three-process-{}".format(time.time_ns())
+                request = urllib.request.Request(
+                    "http://127.0.0.1:{}/send".format(chat_web),
+                    data=json.dumps({"sender": "Stage0Harness", "content": message_body}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    self.assertEqual(200, response.status)
+                    self.assertEqual("ok", json.loads(response.read().decode("utf-8"))["status"])
+
+                delivery_deadline = time.monotonic() + 12
+                delivery_state = {}
+                while time.monotonic() < delivery_deadline:
+                    delivery_state = {}
+                    for database, scope in (
+                            (code_dir / "chat_dedup.sqlite3", "server2"),
+                            (rescue_db, "rescue2")):
+                        connection = sqlite3.connect(database, timeout=1)
+                        try:
+                            row = connection.execute(
+                                "SELECT COUNT(*) FROM received_chat_messages "
+                                "WHERE receiver_scope=? AND content=?",
+                                (scope, message_body)).fetchone()
+                            delivery_state[scope] = bool(row and row[0] == 1)
+                        finally:
+                            connection.close()
+
+                    connection = sqlite3.connect(chat_db, timeout=1)
+                    try:
+                        outbox = connection.execute(
+                            "SELECT message_id,state FROM lan_outbox "
+                            "WHERE sender_scope='chat.py' AND body=?",
+                            (message_body,)).fetchone()
+                        if outbox:
+                            targets = connection.execute(
+                                "SELECT peer_id,status FROM lan_outbox_targets "
+                                "WHERE message_id=? ORDER BY peer_id",
+                                (outbox[0],)).fetchall()
+                        else:
+                            targets = []
+                        delivery_state["outbox_state"] = outbox[1] if outbox else None
+                        delivery_state["targets"] = targets
+                    finally:
+                        connection.close()
+
+                    if (delivery_state.get("server2") and delivery_state.get("rescue2")
+                            and delivery_state.get("outbox_state") == "delivered"
+                            and len(delivery_state.get("targets", [])) == 2
+                            and all(status == "acked" for _, status in delivery_state["targets"])):
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail("three-process chat delivery/ACK did not close: {}".format(delivery_state))
+
                 self.assertTrue((code_dir / "chat_dedup.sqlite3").exists())
                 self.assertTrue((data_dir / "track_history.db").exists())
                 self.assertTrue(chat_db.exists())
