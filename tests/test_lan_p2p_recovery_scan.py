@@ -1,5 +1,6 @@
 import sqlite3
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -36,7 +37,7 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
         self.assertIsNone(recovery_scan_wait_timeout_seconds(None, now_ms=1000))
 
     def test_retry_scheduler_tracks_persisted_attempt_backoff(self):
-        now = 1_800_000_000_000
+        now = int(time.time() * 1000)
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "sender-node", "scheduled-retry",
             "payload", ["peer-node"], created_at_ms=now))
@@ -56,7 +57,7 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
             recovery_scan_wait_timeout_seconds(deadline, now_ms=now + 2000), 0.0)
 
     def test_retry_scheduler_tracks_exhausted_peer_cooldown(self):
-        now = 1_800_000_000_000
+        now = int(time.time() * 1000)
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "sender-node", "scheduled-cooldown",
             "payload", ["peer-cooldown"], created_at_ms=now))
