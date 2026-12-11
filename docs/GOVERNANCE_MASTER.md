@@ -805,3 +805,11 @@
 - Artifact 16477144397，ZIP 838,197 bytes SHA-256 7e9e469408890ed0bba4721a4c597b35e570eb3cfcfecfaff7a587dbcb179464；Diagnostic APK 503,479 bytes SHA-256 70fcd5d8b96dbc8cf2acc97a32d45eae47b6646a463189defdcb283eb05c9c46；Slim unsigned APK 342,047 bytes SHA-256 4893f0a70439a8d7372f3d4e888738bacf8e3ff90fb05e6de297aa7f98ceba04。
 - 证据等级提升为 ROBOLECTRIC_SERVICE_INTEGRATION + REAL_UDP_SOCKET + SQLITE_OUTBOX_INBOX + ACK_INGRESS。仍未覆盖 Android OS Network binding、实际 Wi-Fi/热点/VPN/STA+AP/OEM callback、设备恢复时延和 idle resource。
 - PR #9 open、未合并；PR 当前 mergeable=true 不构成合并授权。生产分支 HEAD 3f48995e857212dd42b94063f9e2e398511f8161 不变。真机验收仍暂停，需在完整 PR diff 审查后单独安排。
+
+
+## 2026-12-11 Android NetworkCallback 事件过滤门禁
+
+- 候选 PR #9 新增 VPN membership 已排除后的 LinkProperties 变化抑制：已知非 Wi-Fi LAN Network 的 LinkProperties 更新不得触发 LAN Path Set 枚举；membership 恢复时仍通过 Capabilities 变化触发重协调。
+- 回归测试 vpnLinkPropertyChangesAreIgnoredUntilWifiLanMembershipReturns 与 Run #3083（48699936785）8/8 Jobs success，候选提交 344cb907cd012e51c2a6c031f44eb4a67f79e816；Artifact 16481790534，838,254 bytes。
+- 该门禁只证明事件过滤规则和现有 Android Unit Test/构建通过，不等于真实 ConnectivityManager 回调顺序、OEM 多接口行为或 Network.bindSocket 真机验证。不得据此宣称 ZTE STA/AP/VPN 适应性已验收。
+- 生产分支仍冻结，PR #9 不得在未获明确授权时合并。

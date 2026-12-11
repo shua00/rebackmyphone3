@@ -2674,3 +2674,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批只新增/调整测试 harness 与验证记录，未改生产运行时代码。测试等级：ROBOLECTRIC_SERVICE_INTEGRATION + REAL_UDP_SOCKET + SQLITE_OUTBOX_INBOX + ACK_INGRESS。不等于 Android OS Network.bindSocket、真实 Wi-Fi/热点/VPN/STA+AP/OEM callback、恢复时延或静置资源的设备验收。
 - PR #9 仍 open、未合并；base test/primary-snapshot-base-20261210，head 为隔离候选分支。PR 当前 mergeable=true 仅表示 GitHub 检测到可合并，不是授权。生产分支 HEAD 仍为 3f48995e857212dd42b94063f9e2e398511f8161，保持冻结。
 - 结论：连续服务级闭环门禁通过；下一门禁是完整 PR diff 审查与真实 Android 网络/设备验收。不得将本次 Robolectric/loopback 结果写成 ZTE STA/AP/VPN 真机验收通过。
+
+
+## 2026-12-11：VPN 排除后的 LinkProperties 无效刷新抑制（Run #3083）
+
+- Android Runtime 验证准备审查发现：WifiLanNetworkCallback 在 capabilities 事件确认某 Network 不属于 Wi-Fi LAN（例如 VPN overlay）后，后续 LinkProperties 变化仍可能触发 refreshWifiLanTransport()，导致对已排除网络做无效完整 Path Set/接口枚举。
+- 修复 LanNetworkEventFilter：若当前已知 Network 的 Wi-Fi LAN membership 为 false，则忽略其 LinkProperties 变化；membership 从 false 恢复 true 时，Capabilities 事件仍触发一次完整重协调。未知/尚未判定成员资格的 Network 保持原有 fail-safe 处理。
+- 新增 vpnLinkPropertyChangesAreIgnoredUntilWifiLanMembershipReturns，覆盖 VPN 地址连续变化被抑制、恢复 Wi-Fi LAN membership 后重新评估当前 Link Snapshot。没有新增线程、定时器、轮询、扫描，也未改 Path/Lease/ACK/Outbox。
+- CI Run #3083 / ID 48699936785，HEAD 344cb907cd012e51c2a6c031f44eb4a67f79e816：8/8 Jobs success；Android build、Python、Windows Socket Binding、Linux/Windows Rescue2 与三节点模拟器全部通过。Artifact ID 16481790534，名称 app-diagnostic-and-slim-apks，838,254 bytes。
+- 本批是候选分支的事件过滤与回归测试修正。它证明被排除 VPN 的 LinkProperties 变化不会触发 LAN 重协调；不证明 Android OEM callback 时序、Network.bindSocket、STA+AP/热点真实路径、恢复时延或 idle CPU/耗电。
+- PR #9 仍 open、未合并；生产分支 feature/lan-p2p-v2-only 未修改，HEAD 仍为 3f48995e857212dd42b94063f9e2e398511f8161。真机验收继续暂停。
