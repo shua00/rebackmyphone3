@@ -3014,3 +3014,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批代码/测试提交：`a85703b6f9f1afa134d64425a50144f1f3448c01`（chat health）、`f85880a2de8965fecdee0533668dfe3a4a941620`（rescue health）、`62a4bc6c0282aa59ecf59cd6692665ee9a965169`（server2 health）、`6afeb56f43bc63b7c9e83cfd850be78e9cb499a7`（真实 Peer handshake harness）；矩阵文档 `4a54d37585ecbdaa70a11acfb1e35af32c44fb14`。
 - 版本核对发现：当前生产仓库 `server2.py` 元数据为 `BUILD_VERSION = 20261122-1200-r3`，其变更记录顶部可见 `v2.5.13-r1`；这与先前“仓库 r4”记录不一致。目标机 `/root/server2.py` 实际文件、运行 PID 对应路径和 systemd ExecStart 仍无法从仓库 CI 证明。必须用户/目标机提供文件 SHA-256、版本常量、systemd 服务信息后才能闭合部署版本门禁。
 - 结论：代码级 Stage 0 Listener Harness 的 dispatcher readiness、Peer endpoint nonce challenge、health/readiness、Stop Event/SIGTERM 和 UDP port release 均通过；Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，唯一当前外部门禁是目标机安装版本/服务入口一致性及真实部署复核。生产分支冻结，不部署、不合并、不恢复 Android 真机验收。
+
+
+## Stage 0 target-host version gate — blocked (2026-12-11)
+
+User-provided read-only Armbian output confirms systemd `devicefinder.service` runs `/usr/bin/python3 -u /root/server2.py` (MainPID 2063708). The running script resolves to `/root/server2.py`; its SHA-256 is `fd47ee962ceaab1749b1727d645f5dcefb496c6d3943987bc0703b65e98537f5`, with header/build `20261121-0930` / `v2.5.13-r1`.
+
+Repository comparison: production `feature/lan-p2p-v2-only` and isolated candidate `fix/primary-snapshot-dispatch-20261210` both contain the v2-only `server2.py` build marker `20261122-1200-r3`; their file blobs differ from each other (candidate includes Stage 0 listener lifecycle changes). Thus the target's installed/running script is stale and is not the candidate Stage 0 implementation. The user output also confirms `/root/server2.py` and the running process resolve to the same file/hash; no alternate script path is in use.
+
+**Gate result: NOT PASSED / BLOCKED.** The in-repo Stage 0 code and Run #3163 (7 success, Android Build skipped; Python 636 passed / 1 skipped) do not validate the older deployed r1 process. Do not start Batch 1 as if Stage 0 passed; do not claim deployment parity. No deployment, service restart, or host mutation was performed by this audit. Next action requires an explicitly approved maintenance deployment of the reviewed candidate server-side files, with backup, version/hash verification, controlled service restart, and re-running the real subprocess/handshake/SIGTERM/port-release checks against the deployed version. Production Android branch remains frozen; PR #9 remains Open/unmerged.
