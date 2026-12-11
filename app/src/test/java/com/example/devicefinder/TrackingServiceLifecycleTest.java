@@ -2902,6 +2902,7 @@ public class TrackingServiceLifecycleTest {
                             .append(",queued=").append(ackExecutor.getQueue().size())
                             .append(",completed=").append(ackExecutor.getCompletedTaskCount()).append('}');
                 }
+                System.err.println("PATH_REFRESH_ACK_DIAGNOSTIC " + diagnostic);
                 throw new AssertionError(diagnostic.toString());
             }
 
