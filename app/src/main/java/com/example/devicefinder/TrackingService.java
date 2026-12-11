@@ -10059,7 +10059,7 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /** Test seam for deterministically ordering an exiting primary receive loop. */
-    void onPrimaryListenerBeforeCleanup(LanChatListenerInstance instance) {}
+    void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {}
 
     private void startRescueListener() {
         final long listenerGeneration = lanSocketGeneration.get();
@@ -10504,7 +10504,6 @@ public class TrackingService extends Service implements LocationListener {
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
                 FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
             } finally {
-                onPrimaryListenerBeforeCleanup(listenerInstance);
                 // Invalidate this concrete listener incarnation under Path Write before
                 // unregistering routes or releasing the bound socket.
                 revokeLanChatListenerResource(listenerInstance);
@@ -10553,6 +10552,11 @@ public class TrackingService extends Service implements LocationListener {
                     networkGenerationChanged = ownsListener
                             && listenerGeneration != lanSocketGeneration.get();
                 }
+
+                // Test seam after this concrete listener's Lease, socket, and owner have
+                // been retired, but before retry/handoff scheduling. A replacement may now
+                // publish without the old finally tail being able to revoke its resources.
+                onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance);
 
                 // A deliberate stop or path-generation handoff is not a retryable failure.
                 // All other bind, Lease-capture, and receive-loop failures share one budget.
