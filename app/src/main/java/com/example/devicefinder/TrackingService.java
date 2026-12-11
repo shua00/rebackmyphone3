@@ -2595,48 +2595,98 @@ public class TrackingService extends Service implements LocationListener {
             throw new java.io.IOException("LAN socket binding requires API 23+");
         if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
         List<LanNetworkPath> wifiPaths = new ArrayList<>();
+        List<Network> wifiNetworks = new ArrayList<>();
+        java.util.Map<Network, LinkProperties> wifiLinksByNetwork = new java.util.HashMap<>();
+        java.util.Set<String> excludedInterfaces = new java.util.HashSet<>();
         boolean incomplete = false;
         try {
+            // One authoritative enumeration: capabilities and LinkProperties are cached and
+            // reused for primary selection, route fingerprinting and cellular/VPN exclusions.
             for (Network network : cm.getAllNetworks()) {
                 NetworkCapabilities capabilities = cm.getNetworkCapabilities(network);
                 if (capabilities == null) {
                     incomplete = true;
                     continue;
                 }
-                if (!LanNetworkPath.isWifiLanNetwork(capabilities)) continue;
-                LinkProperties links = cm.getLinkProperties(network);
-                if (links == null || links.getInterfaceName() == null
-                        || links.getInterfaceName().isEmpty() || links.getLinkAddresses() == null) {
-                    incomplete = true;
-                    continue;
+                if (LanNetworkPath.isWifiLanNetwork(capabilities)) {
+                    LinkProperties links = cm.getLinkProperties(network);
+                    if (links == null || links.getInterfaceName() == null
+                            || links.getInterfaceName().isEmpty() || links.getLinkAddresses() == null) {
+                        incomplete = true;
+                        continue;
+                    }
+                    wifiNetworks.add(network);
+                    wifiLinksByNetwork.put(network, links);
+                    boolean foundIpv4 = false;
+                    for (LinkAddress item : links.getLinkAddresses()) {
+                        if (item == null || !(item.getAddress() instanceof java.net.Inet4Address)) continue;
+                        java.net.Inet4Address address = (java.net.Inet4Address) item.getAddress();
+                        int prefix = item.getPrefixLength();
+                        if (!LanNetworkPath.isUsableLanIpv4(address) || prefix < 1 || prefix > 32) continue;
+                        wifiPaths.add(LanNetworkPath.fromAndroidNetwork(network,
+                                links.getInterfaceName(), address, prefix,
+                                computeLanBroadcastAddress(address, prefix)));
+                        foundIpv4 = true;
+                    }
+                    if (!foundIpv4) incomplete = true;
+                } else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    LinkProperties links = cm.getLinkProperties(network);
+                    if (links == null || links.getInterfaceName() == null
+                            || links.getInterfaceName().isEmpty()) {
+                        incomplete = true;
+                    } else {
+                        excludedInterfaces.add(links.getInterfaceName());
+                    }
                 }
-                boolean foundIpv4 = false;
-                for (LinkAddress item : links.getLinkAddresses()) {
-                    if (item == null || !(item.getAddress() instanceof java.net.Inet4Address)) continue;
-                    java.net.Inet4Address address = (java.net.Inet4Address) item.getAddress();
-                    int prefix = item.getPrefixLength();
-                    if (!LanNetworkPath.isUsableLanIpv4(address) || prefix < 1 || prefix > 32) continue;
-                    wifiPaths.add(LanNetworkPath.fromAndroidNetwork(network,
-                            links.getInterfaceName(), address, prefix,
-                            computeLanBroadcastAddress(address, prefix)));
-                    foundIpv4 = true;
-                }
-                if (!foundIpv4) incomplete = true;
             }
-            // An incomplete Wi-Fi snapshot could conceal another active STA path. Do not
-            // publish a partial path set that might revoke a still-live endpoint.
+            // An incomplete Network snapshot could conceal an active path or a cellular/VPN
+            // interface. Do not publish a partial Path Set or admit an unsafe local candidate.
             if (incomplete)
-                throw new java.io.IOException("Incomplete Wi-Fi Network path snapshot; refusing partial path set");
-            List<LanNetworkPath> localCandidates = enumerateUnrepresentedLanCandidates(cm);
-            java.util.Set<String> excludedInterfaces = new java.util.HashSet<>();
-            // The enumerator already excludes cellular/VPN interfaces. The path-set selector
-            // additionally removes interfaces/addresses represented by Wi-Fi Networks.
-            return LanTransferPathSet.select(wifiPaths, localCandidates, excludedInterfaces);
+                throw new java.io.IOException("Incomplete Network path snapshot; refusing partial path set");
+
+            Network active = cm.getActiveNetwork();
+            Network primaryWifi = active != null && wifiNetworks.contains(active) ? active
+                    : wifiNetworks.size() == 1 ? wifiNetworks.get(0) : null;
+            String routeFingerprint;
+            if (wifiNetworks.isEmpty()) {
+                routeFingerprint = "NO_WIFI";
+            } else if (primaryWifi == null) {
+                // Preserve the established fail-closed rule for multiple non-default Wi-Fi paths.
+                routeFingerprint = "UNAVAILABLE";
+            } else {
+                routeFingerprint = buildWifiLanFingerprint(primaryWifi, wifiLinksByNetwork.get(primaryWifi));
+            }
+
+            List<LanNetworkPath> localCandidates = new ArrayList<>();
+            for (LanNetworkPath candidate : LanNetworkPath.enumerateLocalInterfaceCandidates()) {
+                if (!excludedInterfaces.contains(candidate.interfaceName)) localCandidates.add(candidate);
+            }
+            return LanTransferPathSet.select(wifiPaths, localCandidates, excludedInterfaces,
+                    primaryWifi, routeFingerprint);
         } catch (java.io.IOException failure) {
             throw failure;
         } catch (Exception failure) {
             throw new java.io.IOException("Unable to enumerate concurrent LAN paths", failure);
         }
+    }
+
+    private static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
+        if (selected == null) return "NO_WIFI";
+        if (links == null || links.getInterfaceName() == null || links.getInterfaceName().isEmpty()
+                || links.getLinkAddresses() == null || links.getLinkAddresses().isEmpty()) {
+            return "UNAVAILABLE";
+        }
+        List<String> addressEntries = new ArrayList<>();
+        for (LinkAddress address : links.getLinkAddresses()) addressEntries.add(address.toString());
+        java.util.Collections.sort(addressEntries);
+        List<String> routeEntries = new ArrayList<>();
+        if (links.getRoutes() != null) {
+            for (RouteInfo route : links.getRoutes()) if (route != null) routeEntries.add(route.toString());
+        }
+        java.util.Collections.sort(routeEntries);
+        return selected.toString() + '|' + links.getInterfaceName() + '|'
+                + addressEntries + '|' + routeEntries;
     }
 
     private LanNetworkPath selectLanTransferPath(ConnectivityManager cm) throws java.io.IOException {
@@ -3026,7 +3076,10 @@ public class TrackingService extends Service implements LocationListener {
             final Network preferredWifiNetwork;
             try {
                 if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
-                preferredWifiNetwork = selectWifiLanNetwork(cm);
+                if ("UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())) {
+                    throw new java.io.IOException("Primary Wi-Fi selection is ambiguous or incomplete");
+                }
+                preferredWifiNetwork = paths.primaryWifiNetwork();
             } catch (Exception unavailable) {
                 if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
                 FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
@@ -3492,7 +3545,7 @@ public class TrackingService extends Service implements LocationListener {
                 // for the same Network/AP event.
                 refreshLanChatListenerPathPlan(cm, reason, paths);
                 refreshLanTransferTcpListener(reason, cm, paths);
-                String current = buildWifiLanFingerprint(cm);
+                String current = paths.primaryWifiRouteFingerprint();
                 // A transient ConnectivityManager/API failure is not evidence that the LAN
                 // changed. Preserve the last known-good fingerprint and verified routes;
                 // a later callback will retry the comparison with a real snapshot.

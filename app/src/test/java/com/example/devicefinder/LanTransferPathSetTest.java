@@ -125,6 +125,21 @@ public class LanTransferPathSetTest {
         assertEquals(first.snapshotFingerprint(), second.snapshotFingerprint());
     }
 
+    @Test public void routeOnlyChangeUpdatesPrimaryFingerprintWithoutChangingPathSetIdentity() throws Exception {
+        LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 41);
+        LanTransferPathSet first = LanTransferPathSet.select(
+                Collections.singletonList(sta), Collections.<LanNetworkPath>emptyList(),
+                Collections.<String>emptySet(), sta.network, "network|wlan0|address|default-route-A");
+        LanTransferPathSet second = LanTransferPathSet.select(
+                Collections.singletonList(sta), Collections.<LanNetworkPath>emptyList(),
+                Collections.<String>emptySet(), sta.network, "network|wlan0|address|default-route-B");
+
+        assertEquals(first.snapshotFingerprint(), second.snapshotFingerprint());
+        assertEquals(first.paths().get(0).identity(), second.paths().get(0).identity());
+        assertEquals(sta.network, first.primaryWifiNetwork());
+        assertNotEquals(first.primaryWifiRouteFingerprint(), second.primaryWifiRouteFingerprint());
+    }
+
     @Test public void returnedPathListIsImmutable() throws Exception {
         LanTransferPathSet paths = LanTransferPathSet.select(
                 Collections.singletonList(wifi("wlan0", "192.168.1.20", 1)),
