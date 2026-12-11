@@ -2285,6 +2285,29 @@ def build_chat_discovery_destinations(ip_addresses, own_port):
             if port != excluded_port]
 
 
+def classify_recovery_scan_error(exc):
+    """Classify a recovery scan failure by whether retrying may resolve it."""
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        message = str(current).lower()
+        if isinstance(current, sqlite3.OperationalError):
+            if any(token in message for token in (
+                    "database is locked", "database is busy", "locked",
+                    "busy", "disk i/o error", "interrupted")):
+                return "transient"
+            return "persistent"
+        if isinstance(current, OSError):
+            if getattr(current, "errno", None) in (4, 11, 16, 24):
+                return "transient"
+            return "persistent"
+        if isinstance(current, (sqlite3.IntegrityError, sqlite3.ProgrammingError)):
+            return "persistent"
+        current = current.__cause__ or current.__context__
+    return "unknown"
+
+
 def recovery_scan_retry_delay_seconds(attempt, base_seconds=1.0, max_seconds=15.0):
     """Return bounded exponential delay for consecutive recovery scan failures."""
     try:
