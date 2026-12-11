@@ -481,6 +481,24 @@ def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
     conn = sqlite3.connect(db_path, timeout=10)
     try:
         conn.execute("PRAGMA busy_timeout=10000")
+        # Peer identity/lease state is a base dependency of retry scans. Initialize
+        # it here so a fresh database never relies on a later HELLO/challenge path.
+        conn.execute("""CREATE TABLE IF NOT EXISTS lan_peers (
+            receiver_scope TEXT NOT NULL,
+            peer_id TEXT NOT NULL,
+            peer_type TEXT NOT NULL DEFAULT 'unknown',
+            service_id TEXT NOT NULL DEFAULT '',
+            protocol_version INTEGER NOT NULL DEFAULT 2,
+            capabilities TEXT NOT NULL DEFAULT '',
+            network_scope TEXT NOT NULL DEFAULT '',
+            endpoint_ip TEXT NOT NULL DEFAULT '',
+            endpoint_port INTEGER NOT NULL DEFAULT 0,
+            last_seen_at REAL NOT NULL DEFAULT 0,
+            last_verified_at REAL NOT NULL DEFAULT 0,
+            lease_expires_at REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'suspect',
+            PRIMARY KEY(receiver_scope, peer_id)
+        )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS lan_outbox (
             message_id TEXT PRIMARY KEY NOT NULL,
             sender_scope TEXT NOT NULL,
