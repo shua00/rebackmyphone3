@@ -1129,3 +1129,11 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - 新增 `validate-windows-server2-lifecycle` Job，并列入 APK/build 汇总 Job 的 needs；Linux 全量 Python、Windows Socket Binding、Linux/Windows simulator jobs 保留。
 - Commits：`815f5a787b217bae61da838b66649d7aa8756082`（SIGBREAK）、`75b62d7ed6258675ce77174296f6d57e63032a62`（集成测试）、`b2183e731f893871cbc432c0f7a3e384cd99f71e`（workflow）。CI 结果尚未最终确认，不能提前记为 PASS。
 - 生产 `feature/lan-p2p-v2-only` 仍冻结；PR #9 仍 Open/unmerged；Armbian `/root/server2.py` 仍为 `v2.5.13-r1`，目标机部署版本门禁 BLOCKED。Windows 通过也只代表 Windows 运行门禁，不代表 Linux/Armbian 已部署验收或 Stage 0 总门禁通过。
+
+
+## 2026-12-11 — Windows server2.py lifecycle gate final result (Run #3169)
+
+- Run #3166 发现 Windows 默认 `cp1252` 日志编码问题；候选 server2 增加 Windows UTF-8 stdout/stderr 安全配置。Run #3167 发现主 HTTP `accept()` 无限阻塞导致 CTRL_BREAK 延迟；改为 500ms accept timeout + Stop Event。Run #3168 发现测试端 SQLite 连接未显式关闭造成 Windows 临时目录文件锁；测试补显式 close。三个失败均作为已诊断失败记录，不算通过。
+- 最终 Run #3169 / [48767700192](https://github.com/shua00/rebackmyphone3/actions/runs/48767700192)，HEAD `8da0abbd222af6eef8ff47862860014e19cc382a`：8 个验证 Job 全部 success；Android build 按路径门禁 skipped；Python 全量 637 tests OK（2 skipped）。Windows 原生 server2 生命周期、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模拟器全部 success。
+- Windows 实测闭环：干净临时目录启动候选 `server2.py` 和两个本地模块；Ready；真实 UDP peer HELLO/ACK、reverse nonce challenge、nonce-bound ACK；SQLite Peer active；CTRL_BREAK_EVENT 优雅退出；UDP 8887 端口重新绑定成功。当前已证明 Windows 运行，不代表 Armbian 部署或 Linux systemd/SIGTERM 目标机门禁。
+- Armbian 仍运行旧 `v2.5.13-r1`，仓库候选 `20261122-1200-r3`，目标机版本门禁仍 BLOCKED；Stage 0 总状态 `IN_PROGRESS / NOT PASSED`。生产分支冻结；PR #9 Open/unmerged；未授权部署或合并；真机验收暂停。
