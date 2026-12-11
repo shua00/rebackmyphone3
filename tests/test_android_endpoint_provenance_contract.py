@@ -178,8 +178,15 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
 
         path_snapshot = body("private LanTransferPathSet currentLanTransferPathSet(")
         self.assertEqual(path_snapshot.count("cm.getAllNetworks()"), 1)
+        self.assertIn("buildLanTransferPathSet(new LanNetworkSnapshotReader()", path_snapshot)
         self.assertNotIn("enumerateUnrepresentedLanCandidates(cm)", path_snapshot)
-        self.assertIn("wifiLinksByNetwork.get(primaryWifi)", path_snapshot)
+
+        snapshot_builder = body("static LanTransferPathSet buildLanTransferPathSet(")
+        self.assertEqual(snapshot_builder.count("reader.getAllNetworks()"), 1)
+        self.assertEqual(snapshot_builder.count("reader.getNetworkCapabilities(network)"), 1)
+        self.assertEqual(snapshot_builder.count("reader.getLinkProperties(network)"), 2)
+        self.assertIn("wifiLinksByNetwork.get(primaryWifi)", snapshot_builder)
+        self.assertIn("if (incomplete)", snapshot_builder)
 
         wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
         self.assertIn("current = paths.primaryWifiRouteFingerprint()", wifi_refresh)
