@@ -2992,3 +2992,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run #3152 / `48746577556`：所有 8 个 Job 均有最终结论；7 success，Android build 按路径门禁 skipped（本批无 Android source change）。Python `py_compile` + 全量 unittest：633 passed / 1 skipped；Windows Socket Binding、Linux/Windows three-node simulator、Linux/Windows Rescue2 diagnostic simulator 均 success。
 - 证据边界：证明 Python 进程内 dispatcher worker readiness 先于 Listener 状态发布；不证明目标机实际安装版本、Linux/Armbian systemd/SIGTERM 生命周期、网络接口路由或真实设备间 LAN 传输。Stop Event/SIGTERM、统一健康/就绪和目标机安装版本核对仍未完成，Stage 0 继续 `IN_PROGRESS / NOT PASSED`。
 - 生产分支保持冻结；PR #9 仍隔离、Open、未合并；本批不授权部署或真机验收。
+
+
+## Stage 0 Listener Harness — Stop Event / SIGTERM gate (2026-12-11)
+
+- 本批在三个 Python UDP Listener 引入进程级 `_V2_STOP_EVENT`；接收循环改为可退出状态，并将 Socket receive timeout 设为 500ms，使停止状态不依赖无限期阻塞的 `recvfrom()`。
+- `chat.py`、`rescue2.py`、`server2.py` 注册 SIGTERM/SIGINT 处理：设置 Stop Event、关闭当前 UDP Socket 并退出；通过 `atexit` 关闭 `BoundedPacketDispatcher`，KeyboardInterrupt 路径也设置停止状态并关闭分发器。
+- 初次 Run #3156 / `48747144372` 的 Python Job 失败，原因是两条既有 source-contract 测试仍硬编码 `while True`；实现改为 Stop Event 循环后，更新测试契约，没有发现运行时代码失败。修正提交 `8623356a2ec4e753e820d27ad5c4152dd8516ea2`。
+- 最终 Run #3157 / `48747286272`：所有 8 个 Job 均有最终结论；7 success，Android build 按路径门禁 skipped。Python `py_compile` + 全量 unittest：634 passed / 1 skipped；Windows Socket Binding、Linux/Windows three-node simulator、Linux/Windows Rescue2 diagnostic simulator 均 success。
+- 变更提交：`8f2873f5ac475fcb3bb10cb93a8574af7b614814`（chat）、`d5119ac2bc06f3cfd5629307a73e2874542679b2`（rescue2）、`b08f745c802a8c3d3e8a8c9382a77b81e80bf79e`（server2）、`8623356a2ec4e753e820d27ad5c4152dd8516ea2`（修正后的测试）。
+- 证据边界：验证 Stop Event 驱动的 UDP 接收循环退出、SIGTERM handler/atexit 结构契约和分发器关闭入口；尚未通过真实 subprocess + SIGTERM 实测，也未证明所有 HTTP/maintenance daemon worker 都能在同一截止时间内优雅退出。下一子批将补统一 health/readiness 和真实 Listener subprocess Harness；目标机 `/root/server2.py` 版本/服务管理器仍待核对。Stage 0 继续 `IN_PROGRESS / NOT PASSED`。
