@@ -1985,6 +1985,8 @@ public class TrackingServiceLifecycleTest {
             assertTrue(endpointA.store.enqueueWithRecipientSnapshot(messageId, peerA,
                     body, System.currentTimeMillis(), fixedRecipients));
             assertTrue(endpointA.store.markAttempt(messageId, peerB, "127.0.0.1:8888", ""));
+            assertTrue(endpointA.store.recordSuccessfulSendEndpoint(
+                    messageId, peerB, "127.0.0.1:8888"));
             Method packetBuilder = TrackingService.class.getDeclaredMethod(
                     "buildAuthenticatedLanChatPacket",
                     String.class, String.class, String.class, String.class);
