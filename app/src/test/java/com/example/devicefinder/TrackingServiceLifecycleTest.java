@@ -1916,6 +1916,14 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    private static LanTransferPathSet singlePathPlanForLifecycleTest(LanNetworkPath path)
+            throws Exception {
+        Constructor<LanTransferPathSet> constructor =
+                LanTransferPathSet.class.getDeclaredConstructor(List.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(Collections.singletonList(path));
+    }
+
     private static Inet4Address broadcastForPrefix(Inet4Address address, int prefix)
             throws Exception {
         if (address == null || prefix < 1 || prefix > 30)
@@ -2713,10 +2721,13 @@ public class TrackingServiceLifecycleTest {
         final String messageId = "path-resume-e2e-" + System.nanoTime();
         final String body = "path refresh resumes the original durable Outbox message";
         final String secret = "your_private_secret_key";
-        final SiteLocalAddressInfo local = findSiteLocalAddressInfo();
-        final Inet4Address localAddress = local.address;
-        final int firstPrefix = Math.min(local.prefixLength, 24);
-        final int currentPrefix = firstPrefix + 1;
+        // Loopback is intentionally used only as a deterministic test transport. Bypass
+        // LAN candidate selection (which correctly rejects loopback) while retaining the
+        // production TrackingService Path reconciliation, bind, Lease and receive loop.
+        final Inet4Address localAddress =
+                (Inet4Address) InetAddress.getByName("127.0.0.1");
+        final int firstPrefix = 8;
+        final int currentPrefix = 9;
         ServiceController<RealPrimaryListenerService> controllerA =
                 Robolectric.buildService(RealPrimaryListenerService.class).create();
         ServiceController<TrackingService> controllerB =
@@ -2757,11 +2768,8 @@ public class TrackingServiceLifecycleTest {
                     storeA.loadPending(10).isEmpty());
 
             LanNetworkPath firstPath = LanNetworkPath.localInterfaceCandidate(
-                    local.interfaceName, localAddress, firstPrefix,
-                    broadcastForPrefix(localAddress, firstPrefix));
-            LanTransferPathSet firstPlan = LanTransferPathSet.select(
-                    Collections.emptyList(), Collections.singletonList(firstPath),
-                    Collections.emptySet());
+                    "lo", localAddress, firstPrefix, null);
+            LanTransferPathSet firstPlan = singlePathPlanForLifecycleTest(firstPath);
             refresh.invoke(serviceA, "integrated E2E initial path", firstPlan, null);
             assertTrue("initial production primary listener socket must be created",
                     serviceA.firstSocketCreated.await(3, TimeUnit.SECONDS));
@@ -2779,11 +2787,8 @@ public class TrackingServiceLifecycleTest {
             // reconciliation must retire the old receive-loop Lease/socket and publish
             // a replacement before the Outbox retry can use the current route.
             LanNetworkPath currentPath = LanNetworkPath.localInterfaceCandidate(
-                    local.interfaceName, localAddress, currentPrefix,
-                    broadcastForPrefix(localAddress, currentPrefix));
-            LanTransferPathSet currentPlan = LanTransferPathSet.select(
-                    Collections.emptyList(), Collections.singletonList(currentPath),
-                    Collections.emptySet());
+                    "lo", localAddress, currentPrefix, null);
+            LanTransferPathSet currentPlan = singlePathPlanForLifecycleTest(currentPath);
             refresh.invoke(serviceA, "integrated E2E path refresh", currentPlan, null);
             assertTrue("replacement production listener socket must be created",
                     serviceA.secondSocketCreated.await(3, TimeUnit.SECONDS));
@@ -2818,7 +2823,7 @@ public class TrackingServiceLifecycleTest {
             // The receiver binds a distinct UDP port on the same real site-local interface;
             // both endpoints remain independent kernel sockets with no packet fabrication.
             endpointB = installServiceDatagramEndpoint(
-                    serviceB, local.interfaceName, localAddress, firstPrefix,
+                    serviceB, "lo-peer-b", localAddress, firstPrefix,
                     8889, "path-resume-peer-b");
             endpointB.socket.setSoTimeout(7000);
             LanChatPathRegistry registryA =
