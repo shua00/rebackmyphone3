@@ -1,4 +1,5 @@
 """Shared, dependency-free persistence primitives for LAN P2P services."""
+import os
 import queue
 import sqlite3
 import threading
@@ -17,6 +18,37 @@ MAX_PEER_ID_BYTES = 128
 MAX_DATAGRAM_BYTES = 1200
 MAX_OUTBOX_TARGET_ATTEMPTS = 8
 OUTBOX_RETRY_RECOVERY_COOLDOWN_MS = 60_000
+
+def _configured_peer_udp_ports():
+    raw = os.environ.get("DF_LAN_PEER_UDP_PORTS")
+    if raw is None:
+        raw = "8887,8888,8889,8890"
+    ports = []
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            port = int(item)
+        except ValueError as exc:
+            raise ValueError("DF_LAN_PEER_UDP_PORTS must contain integer ports") from exc
+        if not 1 <= port <= 65535:
+            raise ValueError("DF_LAN_PEER_UDP_PORTS ports must be between 1 and 65535")
+        if port not in ports:
+            ports.append(port)
+    if not ports:
+        raise ValueError("DF_LAN_PEER_UDP_PORTS must contain at least one UDP port")
+    return tuple(ports)
+
+
+LAN_CHAT_DISCOVERY_PORTS = _configured_peer_udp_ports()
+
+
+def is_supported_peer_udp_port(value):
+    try:
+        return int(value) in LAN_CHAT_DISCOVERY_PORTS
+    except (TypeError, ValueError):
+        return False
 
 
 class LanP2PStorageError(RuntimeError):
@@ -1459,7 +1491,7 @@ def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
                             service_id=""):
     """Atomically consume a directed nonce and activate only its bound peer route."""
     if (not db_path or not receiver_scope or not nonce or not peer_id
-            or not endpoint_ip or int(endpoint_port or 0) not in (8887, 8888, 8889, 8890)):
+            or not endpoint_ip or not is_supported_peer_udp_port(endpoint_port)):
         return False
     conn = None
     try:
@@ -1545,7 +1577,7 @@ def send_directed_peer_challenge(sock, db_path, receiver_scope, sender_peer_id,
     """Challenge one observed route; only its matching reply can activate it."""
     import uuid
     if (sock is None or not target_peer_id or not target_ip
-            or int(target_port or 0) not in (8887, 8888, 8889, 8890)):
+            or not is_supported_peer_udp_port(target_port)):
         return False
     nonce = uuid.uuid4().hex
     if not remember_peer_challenge(db_path, receiver_scope, nonce,
@@ -2315,9 +2347,6 @@ def load_incoming_chat_fragments(db_path, receiver_scope, sender_peer_id,
     finally:
         if conn is not None:
             _safe_close(conn)
-
-
-LAN_CHAT_DISCOVERY_PORTS = (8888, 8887, 8889, 8890)
 
 
 def build_chat_discovery_destinations(ip_addresses, own_port):

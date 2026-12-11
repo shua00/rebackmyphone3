@@ -42,6 +42,32 @@ def _wait_http(url, process, timeout=12):
 
 
 class Stage0ListenerIsolationTests(unittest.TestCase):
+    def test_core_peer_challenge_accepts_configured_isolated_udp_ports(self):
+        with tempfile.TemporaryDirectory(prefix="df-stage0-core-") as tmp:
+            port = _free_port(socket.SOCK_DGRAM)
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(ROOT)
+            env["DF_LAN_PEER_UDP_PORTS"] = str(port)
+            script = """
+import sys
+from pathlib import Path
+import lan_p2p_core as core
+db = str(Path(sys.argv[1]) / "peer.sqlite3")
+port = int(sys.argv[2])
+assert core.LAN_CHAT_DISCOVERY_PORTS == (port,)
+assert core.is_supported_peer_udp_port(port)
+assert not core.is_supported_peer_udp_port(8888)
+assert core.remember_peer_challenge(
+    db, "harness", "nonce-1", "peer-custom", "127.0.0.1", port, ttl_seconds=30)
+assert core.complete_peer_challenge(
+    db, "harness", "nonce-1", "peer-custom", "127.0.0.1", port,
+    peer_type="chat.py", service_id="harness-service")
+"""
+            result = subprocess.run(
+                [sys.executable, "-c", script, tmp, str(port)],
+                cwd=tmp, env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @unittest.skipUnless(os.name == "posix", "POSIX signal semantics required")
     def test_chat_and_rescue_listeners_use_only_isolated_ports_and_databases(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-listeners-") as tmp:
