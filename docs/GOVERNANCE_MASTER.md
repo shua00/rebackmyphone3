@@ -1119,3 +1119,13 @@
 ## 2026-12-11 — Stage 0 Armbian target version gate blocked
 
 User-provided read-only output: `devicefinder.service` executes `/usr/bin/python3 -u /root/server2.py`; running file SHA-256 `fd47ee962ceaab1749b1727d645f5dcefb496c6d3943987bc0703b65e98537f5`, build `20261121-0930`, `v2.5.13-r1`. Repository production and isolated candidate server2.py identify build `20261122-1200-r3`; candidate contains the Stage 0 dispatcher readiness and shutdown changes. Target is therefore stale and not running the tested candidate. Stage 0 remains NOT PASSED / BLOCKED pending explicitly approved deployment and revalidation. No host operation or production branch change was made. PR #9 remains Open/unmerged.
+
+
+## 2026-12-11 — Windows 原生 server2.py 生命周期门禁已加入候选 CI
+
+- 用户批准先在 Windows 运行候选最新版 `server2.py` 并带齐运行模块，再考虑 Armbian 最小部署包。本批仅修改隔离候选，不改生产分支，不操作 Armbian。
+- `server2.py` 为 Windows `SIGBREAK`（由 `CTRL_BREAK_EVENT` 触发）注册进程停止处理器；新增 Windows 原生 subprocess 集成测试，临时目录包含入口 `server2.py` 与项目模块 `lan_p2p_core.py`、`lan_p2p_network_paths.py`。
+- 验收覆盖：独立健康端口 Ready、DB/UDP/dispatcher ready、认证 UDP peer.hello/peer.ack、反向 nonce challenge、nonce-bound ACK、SQLite Endpoint active、CTRL_BREAK_EVENT 退出、UDP 8887 端口释放。
+- 新增 `validate-windows-server2-lifecycle` Job，并列入 APK/build 汇总 Job 的 needs；Linux 全量 Python、Windows Socket Binding、Linux/Windows simulator jobs 保留。
+- Commits：`815f5a787b217bae61da838b66649d7aa8756082`（SIGBREAK）、`75b62d7ed6258675ce77174296f6d57e63032a62`（集成测试）、`b2183e731f893871cbc432c0f7a3e384cd99f71e`（workflow）。CI 结果尚未最终确认，不能提前记为 PASS。
+- 生产 `feature/lan-p2p-v2-only` 仍冻结；PR #9 仍 Open/unmerged；Armbian `/root/server2.py` 仍为 `v2.5.13-r1`，目标机部署版本门禁 BLOCKED。Windows 通过也只代表 Windows 运行门禁，不代表 Linux/Armbian 已部署验收或 Stage 0 总门禁通过。
