@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import time
 import unittest
@@ -76,7 +77,7 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
 
     def test_retry_scheduler_drains_large_due_backlog_then_returns_idle(self):
         now = int(time.time() * 1000)
-        with sqlite3.connect(self.db_path) as connection:
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
             connection.executemany(
                 """INSERT INTO lan_outbox
                    (message_id,sender_scope,sender_peer_id,body,created_at_ms,state)
@@ -101,7 +102,7 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
         self.assertEqual(len(due), 300)
         self.assertLessEqual(next_outgoing_retry_due_at_ms(
             self.db_path, "server2", now_ms=now), now)
-        with sqlite3.connect(self.db_path) as connection:
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
             connection.execute(
                 "UPDATE lan_outbox_targets SET status='acked' WHERE message_id LIKE 'bulk-msg-%'")
         self.assertIsNone(next_outgoing_retry_due_at_ms(
@@ -133,7 +134,7 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
         self.assertTrue(record_peer(
             self.db_path, "server2", "peer-node", "python", "peer-node",
             "192.0.2.10", 8888, status="active"))
-        with sqlite3.connect(self.db_path) as connection:
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
             connection.execute(
                 "UPDATE lan_outbox_targets SET attempt_count=1,last_attempt_at=? "
                 "WHERE message_id=? AND peer_id=?",
@@ -150,7 +151,7 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "sender-node", "scheduled-cooldown",
             "payload", ["peer-cooldown"], created_at_ms=now))
-        with sqlite3.connect(self.db_path) as connection:
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
             connection.execute(
                 "UPDATE lan_outbox_targets SET attempt_count=8,last_recovery_at_ms=? "
                 "WHERE message_id=? AND peer_id=?",
