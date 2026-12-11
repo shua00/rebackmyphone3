@@ -3063,3 +3063,12 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 最终 Run #3175 / [48771332841](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841)，HEAD `0112a596e51015d0e66019339dcc2a9e25ec7587`：所有验证 Job 最终结论 success；`package-server2-armbian` success；本次仅 Python/server2 和文档变更，Android build 按路径门禁 skipped。Python 全量 **639 tests，OK，2 skipped**；Windows server2 子进程生命周期、Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模拟器均 success。Android 完整构建与单测已在前序 Run #3173 成功。
 - 最终候选包：`server2-20261211-1915-r4-armbian-minimal.zip`；ZIP SHA-256：`8637daadeeeba58cb1cdda2e8b8c06806a858057ddbf79d62d2b8ab9cda733fa`；Actions Artifact ID `16516812169`，上传大小 `113497` bytes，名称 `server2-armbian-minimal-candidate`。下载入口：[Run #3175 Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841/artifacts/16516812169)。包内七项：四个运行载荷文件 + `DEPLOYMENT_README.md`、`manifest.json`、`SHA256SUMS`；包内容测试与可复现性测试均通过。
 - 仍未部署：Armbian `/root/server2.py` 保持旧 `v2.5.13-r1`，没有覆盖、停机、重启或改 unit。部署前仍须只读确认现有 `WorkingDirectory`、服务用户、环境变量、数据文件实际位置；尤其 `track_history.db` 和 uploads 由 WorkingDirectory 决定，而 `chat_dedup.sqlite3` 位于脚本目录。默认端口冲突尚未隔离，禁止并行启动候选进程。Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，生产分支未改，PR #9 Open/unmerged，真机验收暂停。
+
+## 2026-12-11 — Armbian 候选 r5 端口与数据目录隔离门禁
+
+- Armbian 只读审计确认：旧服务 root、WorkingDirectory=/root、ExecStart=/usr/bin/python3 -u /root/server2.py、Python 3.12.3；生产进程监听 TCP 8080/8081、UDP 8888。/root/track_history.db 约 27MB，/root/uploads/{logs,media} 存在；/root/chat_dedup.sqlite3 不存在；psutil 未安装。
+- 候选 r4 实际 UDP 默认监听 8887，与旧服务 UDP 8888 不冲突；TCP 8080/8081 冲突。原代码缺少端口覆盖，且数据路径分别依赖 WorkingDirectory 与脚本目录，不能只隔离其中一个。
+- 候选 r5 新增 DF_HTTP_PORT、DF_HEALTH_PORT、DF_UDP_LISTEN_PORT 三个经过范围校验的端口配置；默认值保持 8080/8081/8887。HTTP 与 health 端口不得相同。
+- Windows 原生 server2 lifecycle 测试改为非生产默认 HTTP/health 端口，并把代码目录与工作数据目录分开；验证健康检查 Ready、UDP HELLO/ACK/反向 nonce challenge、chat_dedup.sqlite3 在代码目录、track_history.db 与 uploads 在 WorkingDirectory，以及优雅退出后 UDP 端口释放。
+- 部署 README 与 manifest 明确数据路径：track_history.db 和 uploads 相对 WorkingDirectory；chat_dedup.sqlite3 位于 server2.py 同目录。候选必须使用独立 code dir + 独立 data dir，不得指向 /root；生产数据库和 uploads 不复制进候选目录。
+- 本批只改候选分支和测试；不安装 psutil、不部署、不触碰 Armbian 文件/数据库/服务，不改 systemd、不重启。待 CI 全部 Jobs 最终结论后再评估隔离启动命令；Stage 0 仍未通过。
