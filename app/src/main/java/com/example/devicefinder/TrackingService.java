@@ -2610,6 +2610,11 @@ public class TrackingService extends Service implements LocationListener {
         Network getActiveNetwork();
     }
 
+    /**
+     * Capture one complete immutable LAN topology. Any caller that publishes or mutates
+     * Chat/Transfer network resources must hold lanPathReconcileLock from before this
+     * capture until every consumer has reconciled; one-shot endpoint selection is read-only.
+     */
     private LanTransferPathSet currentLanTransferPathSet(final ConnectivityManager cm)
             throws java.io.IOException {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
