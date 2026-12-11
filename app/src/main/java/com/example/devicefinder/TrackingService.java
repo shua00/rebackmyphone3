@@ -11356,6 +11356,12 @@ public class TrackingService extends Service implements LocationListener {
                         + e.getClass().getSimpleName());
             }
         }
+        // The primary receive-loop finally block normally releases this claim, but
+        // teardown must also retire it when the worker never started or has no thread.
+        // removeInstance is identity-checked, so a late worker cannot remove a replacement.
+        if (activeInstance != null) {
+            lanChatListenerRuntime.removeInstance(activeInstance);
+        }
         // Retire every secondary owner on service teardown. Each worker is marked stale
         // before its lease/socket/thread is stopped, and blocking operations occur outside
         // rescueLock and LanChatListenerRuntime's monitor.
