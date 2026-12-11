@@ -10,6 +10,9 @@ from lan_p2p_core import (
     ensure_outbox_retry_schema,
     list_due_outgoing_peers,
     list_known_peer_snapshot,
+    persist_outgoing_message,
+    next_outgoing_retry_due_at_ms,
+    recovery_scan_wait_timeout_seconds,
     record_peer,
     scan_recovery_peer_snapshot,
     recovery_scan_retry_delay_seconds,
@@ -27,6 +30,43 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp_dir.cleanup()
+
+    def test_idle_ledger_has_no_scheduled_retry_or_poll_timeout(self):
+        self.assertIsNone(next_outgoing_retry_due_at_ms(self.db_path, "server2"))
+        self.assertIsNone(recovery_scan_wait_timeout_seconds(None, now_ms=1000))
+
+    def test_retry_scheduler_tracks_persisted_attempt_backoff(self):
+        now = 1_800_000_000_000
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "sender-node", "scheduled-retry",
+            "payload", ["peer-node"], created_at_ms=now))
+        self.assertTrue(record_peer(
+            self.db_path, "server2", "peer-node", "python", "peer-node",
+            "192.0.2.10", 8888, status="active"))
+        with sqlite3.connect(self.db_path) as connection:
+            connection.execute(
+                "UPDATE lan_outbox_targets SET attempt_count=1,last_attempt_at=? "
+                "WHERE message_id=? AND peer_id=?",
+                (now, "scheduled-retry", "peer-node"))
+        deadline = next_outgoing_retry_due_at_ms(self.db_path, "server2", now_ms=now)
+        self.assertEqual(deadline, now + 1500)
+        self.assertEqual(
+            recovery_scan_wait_timeout_seconds(deadline, now_ms=now), 1.5)
+        self.assertEqual(
+            recovery_scan_wait_timeout_seconds(deadline, now_ms=now + 2000), 0.0)
+
+    def test_retry_scheduler_tracks_exhausted_peer_cooldown(self):
+        now = 1_800_000_000_000
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "sender-node", "scheduled-cooldown",
+            "payload", ["peer-cooldown"], created_at_ms=now))
+        with sqlite3.connect(self.db_path) as connection:
+            connection.execute(
+                "UPDATE lan_outbox_targets SET attempt_count=8,last_recovery_at_ms=? "
+                "WHERE message_id=? AND peer_id=?",
+                (now, "scheduled-cooldown", "peer-cooldown"))
+        deadline = next_outgoing_retry_due_at_ms(self.db_path, "server2", now_ms=now)
+        self.assertEqual(deadline, now + 60_000)
 
     def test_closed_listener_skips_database_scans(self):
         due = Mock(side_effect=AssertionError("due scan must not run"))
