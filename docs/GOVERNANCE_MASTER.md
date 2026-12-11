@@ -888,3 +888,11 @@
 - 新增 `LanMultiNetworkLifecycleStressTest`，组合生产 Filter、Path Lifecycle、Path Registry、Resource Owner 与实际绑定 DatagramSocket；覆盖 STA/AP 并存、VPN 排除、250 次 VPN LinkProperties 变化、新旧 STA 重叠与迟到 onLost、10,000 组稳定回调、快照排序不变性及完整 teardown。Harness 计数：3 次显式 Path Set 发布、3 个 Socket/Lease 创建、完整生命周期后 3 个关闭/撤销；稳定回调期只有 1 次初始有效 LinkProperties 刷新决策。计数属于测试 Harness，不是运行时真实接口枚举遥测。
 - Run #3105 曾有 1 项旧 Listener bind-failure 恢复测试即时状态断言失败（563 tests, 1 failed）；不得标记为通过。后续 #3106、#3107、#3108、#3109 均 8/8 success，失败未再复现。最终 Run #3109 精确匹配上述 SHA，Android 单测/Debug/Slim Release、Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 全部通过。Artifact ID `16488830349`，838,912 bytes，Artifact ZIP digest `sha256:ac0aaa0da4354c4593626042193e690a2892bc38c8f2fc093de8347f724623f3`。
 - **证据边界：** 不等于 Android OS/OEM 回调、真实 Network.bindSocket 路由、ZTE STA/AP/VPN 现场恢复、CPU/唤醒/耗电和接口枚举实际成本验收。Stage 0 未通过，真机验收仍暂停。PR #9 Open、未合并；生产 HEAD `3f48995e857212dd42b94063f9e2e398511f8161` 未变化。
+
+
+## 2026-12-11：Wi-Fi Callback → Production Coalescer 集成门禁
+
+- 新增 `wifiLanCallbackBurstUsesOneQueuedProductionRefreshWorker`：通过反射实例化实际 `TrackingService.WifiLanNetworkCallback`，在维护线程确定性阻塞期间注入 `onAvailable` 与重复 `onLinkPropertiesChanged`，断言实际 `wifi-lan-refresh` 生产任务只占一个队列槽，并且状态最多标记一次 fresh-snapshot rerun。
+- 该用例补足了此前热点 coalescer 测试与 Wi-Fi callback 过滤测试之间的证据断层：现在直接覆盖 Wi-Fi 回调到生产 coalescer 的接线；不声称完成真实 ConnectivityManager 接口枚举或 Android OS 网络切换验收。
+- 源码审计另确认 `refreshWifiLanTransport()` 在 `currentLanTransferPathSet()` 后仍调用 `buildWifiLanFingerprint(cm)`，会再次读取选定 Wi-Fi Network 的能力/LinkProperties。该重复读取目前保留，因为现有路径集未携带选定主路径的完整 RouteInfo 指纹；直接改用 Path Set fingerprint 会丢失 route-only 变化语义。后续应将选定主路径指纹并入同一不可变快照后再消除重复查询，不能以删掉路由检测换取表面上的单次枚举。
+- 本批不修改生产运行时代码；生产分支保持冻结，真机验收继续暂停。

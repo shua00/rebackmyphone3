@@ -2777,3 +2777,11 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - **CI 失败与闭环：** Run #3105 / 48716752206 的 Android 测试曾在 `validNetworkEventWakesPrimaryListenerAfterBindFailureWithoutPublishingFailedLease` 的 `isListeningForRescue` 即时断言失败（563 tests, 1 failed）；其余 7 Jobs 成功。不能将其改写为通过。随后回调幂等/刷新门控提交经 Runs #3106、#3107、#3108、#3109 复验，四次均 8/8 Jobs success；该时序失败未再复现。#3109 精确匹配最终测试提交。
 - **最终 CI：** Run [#3109](https://github.com/shua00/rebackmyphone3/actions/runs/48716967805) 8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器和 Linux/Windows Rescue2 均通过。Artifact `app-diagnostic-and-slim-apks` ID `16488830349`，838,912 bytes；GitHub 提供的 Artifact ZIP digest 为 `sha256:ac0aaa0da4354c4593626042193e690a2892bc38c8f2fc093de8347f724623f3`（不是单个 APK 的 SHA-256）。
 - **状态边界：** PR #9 仍 Open、未合并；生产 HEAD 仍为 `3f48995e857212dd42b94063f9e2e398511f8161`。本批只验证回调幂等与服务级路径/资源模型；不证明 Android OS/OEM 回调投递、真实 `Network.bindSocket`、ZTE STA/AP/VPN 路由、现场恢复时延或近零耗电。Stage 0 仍 IN_PROGRESS / NOT PASSED，真机验收继续暂停。
+
+
+## 2026-12-11：Wi-Fi Callback → Production Coalescer 集成门禁
+
+- 新增 `wifiLanCallbackBurstUsesOneQueuedProductionRefreshWorker`：通过反射实例化实际 `TrackingService.WifiLanNetworkCallback`，在维护线程确定性阻塞期间注入 `onAvailable` 与重复 `onLinkPropertiesChanged`，断言实际 `wifi-lan-refresh` 生产任务只占一个队列槽，并且状态最多标记一次 fresh-snapshot rerun。
+- 该用例补足了此前热点 coalescer 测试与 Wi-Fi callback 过滤测试之间的证据断层：现在直接覆盖 Wi-Fi 回调到生产 coalescer 的接线；不声称完成真实 ConnectivityManager 接口枚举或 Android OS 网络切换验收。
+- 源码审计另确认 `refreshWifiLanTransport()` 在 `currentLanTransferPathSet()` 后仍调用 `buildWifiLanFingerprint(cm)`，会再次读取选定 Wi-Fi Network 的能力/LinkProperties。该重复读取目前保留，因为现有路径集未携带选定主路径的完整 RouteInfo 指纹；直接改用 Path Set fingerprint 会丢失 route-only 变化语义。后续应将选定主路径指纹并入同一不可变快照后再消除重复查询，不能以删掉路由检测换取表面上的单次枚举。
+- 本批不修改生产运行时代码；生产分支保持冻结，真机验收继续暂停。
