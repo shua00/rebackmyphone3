@@ -41,7 +41,25 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 34)
 public class TrackingServiceLifecycleTest {
     /** A controllable unbound UDP socket that exercises the real primary receive loop. */
-    /** Real loopback socket seam: production listener bind/Lease/receive loop remain active. */
+    static final class TracingDatagramSocket extends DatagramSocket {
+        final java.util.concurrent.atomic.AtomicInteger receiveCount =
+                new java.util.concurrent.atomic.AtomicInteger();
+        volatile String lastSource = "";
+        volatile int lastSourcePort = -1;
+        volatile int lastLength = -1;
+
+        TracingDatagramSocket() throws java.net.SocketException { super(null); }
+
+        @Override public void receive(DatagramPacket packet) throws java.io.IOException {
+            super.receive(packet);
+            receiveCount.incrementAndGet();
+            lastSource = packet.getAddress() == null ? "" : packet.getAddress().getHostAddress();
+            lastSourcePort = packet.getPort();
+            lastLength = packet.getLength();
+        }
+    }
+
+    /** Real socket seam: production listener bind/Lease/receive loop remain active. */
     public static class RealPrimaryListenerService extends TrackingService {
         final java.util.concurrent.CopyOnWriteArrayList<DatagramSocket> sockets =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -50,7 +68,7 @@ public class TrackingServiceLifecycleTest {
 
         @Override
         DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
-            DatagramSocket socket = new DatagramSocket(null);
+            DatagramSocket socket = new TracingDatagramSocket();
             sockets.add(socket);
             if (sockets.size() == 1) firstSocketCreated.countDown();
             if (sockets.size() == 2) secondSocketCreated.countDown();
@@ -2916,9 +2934,17 @@ public class TrackingServiceLifecycleTest {
                         .append(senderListenerThread != null && senderListenerThread.isAlive())
                         .append(" isListening=").append(booleanField(serviceA, "isListeningForRescue"))
                         .append(" senderDeviceId=").append(getUniqueDeviceIdForTest(serviceA))
+                        .append(" firstSocketClosed=").append(firstSocket.isClosed())
                         .append(" senderSocket=").append(senderSocket.getLocalSocketAddress())
                         .append(" senderSocketClosed=").append(senderSocket.isClosed())
                         .append(" receiverSocket=").append(endpointB.socket.getLocalSocketAddress());
+                if (senderSocket instanceof TracingDatagramSocket) {
+                    TracingDatagramSocket traced = (TracingDatagramSocket) senderSocket;
+                    diagnostic.append(" receiveTrace{count=").append(traced.receiveCount.get())
+                            .append(",lastSource=").append(traced.lastSource).append(':')
+                            .append(traced.lastSourcePort).append(",lastLength=")
+                            .append(traced.lastLength).append('}');
+                }
                 if (ackValue instanceof java.util.concurrent.ThreadPoolExecutor) {
                     java.util.concurrent.ThreadPoolExecutor ackExecutor =
                             (java.util.concurrent.ThreadPoolExecutor) ackValue;
