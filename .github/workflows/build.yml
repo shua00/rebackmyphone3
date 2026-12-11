@@ -39,7 +39,7 @@ on:
       - "tools/run_unittest_report.py"
       - "tools/rescue2_diagnostic_simulator.py"
       - "tools/package_server2_deploy.py"
-      - "tools/armbian_candidate_preflight.py"\n      - "tools/armbian_candidate_preflight.py"
+      - "tools/armbian_candidate_preflight.py"
       - "deploy/armbian-server2/**"
       - "lan_p2p_transfer_runtime.py"
       - "lan_p2p_transfer_service.py"
