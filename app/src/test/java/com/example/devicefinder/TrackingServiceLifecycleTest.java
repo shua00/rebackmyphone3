@@ -3939,7 +3939,7 @@ public class TrackingServiceLifecycleTest {
         Object transferLock = field(service, "lanTransferListenerLock");
         CountDownLatch lockHeld = new CountDownLatch(1);
         CountDownLatch releaseLock = new CountDownLatch(1);
-        AtomicReference<Throwable> cleanupFailure = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Throwable> cleanupFailure = new AtomicReference<>();
         Thread lockHolder = new Thread(() -> {
             synchronized (transferLock) {
                 lockHeld.countDown();
@@ -4009,9 +4009,10 @@ public class TrackingServiceLifecycleTest {
                     discoveryMap.isEmpty());
             assertFalse("Service teardown must close TCP listener", tcp.isRunning());
             assertFalse("Service teardown must close Pairing Host", pairing.isRunning());
+            assertTrue("Service teardown must publish serviceDestroyed",
+                    (Boolean) field(service, "serviceDestroyed"));
             assertTrue("Service Dispatch Gate must reject every later path publication",
-                    !(Boolean) field(service, "serviceDestroyed") == false
-                            && ((LanDispatchGate) field(service, "lanDispatchGate")).isServiceClosed());
+                    ((LanDispatchGate) field(service, "lanDispatchGate")).isServiceClosed());
         } finally {
             releaseLock.countDown();
             if (destroyRelease != null) destroyRelease.join(1000L);
