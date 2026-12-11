@@ -14,6 +14,7 @@ from lan_p2p_core import (
     scan_recovery_peer_snapshot,
     recovery_scan_retry_delay_seconds,
     classify_recovery_scan_error,
+    process_recovery_work_batch,
 )
 
 
@@ -106,6 +107,44 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
                 due_peer_loader=Mock(side_effect=sqlite3.OperationalError("database is busy")))
         self.assertEqual(pending, {"event-peer"})
         self.assertEqual(fragments, {"fragment-peer"})
+
+    def test_batch_failure_returns_current_and_remaining_work_for_requeue(self):
+        visited = []
+        def handler(item):
+            visited.append(item)
+            if item == "peer-c":
+                raise RuntimeError("simulated send failure")
+
+        completed, deferred, error = process_recovery_work_batch(
+            ["peer-a", "peer-b", "peer-c", "peer-d", "peer-e"], handler)
+        self.assertEqual(completed, ["peer-a", "peer-b"])
+        self.assertEqual(deferred, ["peer-c", "peer-d", "peer-e"])
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual(visited, ["peer-a", "peer-b", "peer-c"])
+
+    def test_batch_success_consumes_all_items_without_requeue(self):
+        visited = []
+        completed, deferred, error = process_recovery_work_batch(
+            ["fragment-a", "fragment-b", "fragment-c"], visited.append)
+        self.assertEqual(completed, ["fragment-a", "fragment-b", "fragment-c"])
+        self.assertEqual(deferred, [])
+        self.assertIsNone(error)
+        self.assertEqual(visited, completed)
+
+    def test_batch_retry_can_complete_deferred_suffix_on_next_pass(self):
+        first_pass, deferred, first_error = process_recovery_work_batch(
+            ["peer-a", "peer-b", "peer-c"],
+            lambda item: (_ for _ in ()).throw(OSError("temporary socket error"))
+            if item == "peer-b" else None)
+        self.assertEqual(first_pass, ["peer-a"])
+        self.assertEqual(deferred, ["peer-b", "peer-c"])
+        self.assertIsInstance(first_error, OSError)
+
+        second_pass, still_deferred, second_error = process_recovery_work_batch(
+            deferred, lambda item: None)
+        self.assertEqual(second_pass, ["peer-b", "peer-c"])
+        self.assertEqual(still_deferred, [])
+        self.assertIsNone(second_error)
 
     def test_concurrent_recovery_scans_and_peer_updates_remain_consistent(self):
         self.assertTrue(record_peer(
