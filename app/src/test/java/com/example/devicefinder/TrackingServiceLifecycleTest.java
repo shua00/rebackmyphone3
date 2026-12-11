@@ -2129,6 +2129,9 @@ public class TrackingServiceLifecycleTest {
 
             endpointA.socket.send(new DatagramPacket(immutablePacket, immutablePacket.length,
                     InetAddress.getByName("127.0.0.1"), 8888));
+            assertTrue("sender must persist the successful endpoint before accepting its ACK",
+                    endpointA.store.recordSuccessfulSendEndpoint(
+                            messageId, peerB, "127.0.0.1:8888"));
             DatagramPacket firstAttempt = receiveDatagram(endpointB1.socket);
             serviceB1.handleSecondaryLanRealtimePacket(endpointB1.socket, firstAttempt,
                     android.os.SystemClock.elapsedRealtime(), endpointB1.context);
