@@ -35,6 +35,19 @@ class LanHotspotEventContractTests(unittest.TestCase):
         self.assertNotIn("startRescueListener(", method)
         self.assertNotIn("new DatagramSocket", method)
 
+    def test_hotspot_snapshot_capture_and_both_resource_publications_share_reconcile_lock(self):
+        start = self.source.index("private void registerLanHotspotStateReceiver()")
+        end = self.source.index("private void registerNetworkCallback()", start)
+        receiver = self.source[start:end]
+        lock = receiver.index("synchronized (lanPathReconcileLock)")
+        capture = receiver.index("currentLanTransferPathSet(cm)")
+        chat = receiver.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
+        transfer = receiver.index("refreshLanTransferTcpListener(reason, cm, paths)")
+        self.assertLess(lock, capture)
+        self.assertLess(capture, chat)
+        self.assertLess(chat, transfer)
+        self.assertEqual(1, receiver.count("currentLanTransferPathSet(cm)"))
+
     def test_registration_race_is_closed_and_receiver_is_unregistered(self):
         self.assertIn("if (serviceDestroyed) {", self.source)
         self.assertIn("unregisterReceiver(receiver)", self.source)

@@ -4123,21 +4123,25 @@ public class TrackingService extends Service implements LocationListener {
      * Credentials remain encrypted by AndroidKeyStore with an explicit peer allow-list.
      */
     private void refreshLanTransferTcpListener(String reason) {
-        if (!LanTransferFeature.isEnabled(this) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                || serviceDestroyed) {
-            refreshLanTransferTcpListener(reason, null, null);
-            return;
+        // Snapshot capture and every resource mutation are one transaction. Reentrant calls
+        // from the shared Chat/Transfer refresh path keep using the same immutable Path Set.
+        synchronized (lanPathReconcileLock) {
+            if (!LanTransferFeature.isEnabled(this) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || serviceDestroyed || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferTcpListener(reason, null, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            final LanTransferPathSet paths;
+            try {
+                paths = currentLanTransferPathSet(cm);
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Shared transfer Path Set unavailable; retaining resources reason="
+                        + reason + " error=" + unavailable.getClass().getSimpleName());
+                return;
+            }
+            refreshLanTransferTcpListener(reason, cm, paths);
         }
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        final LanTransferPathSet paths;
-        try {
-            paths = currentLanTransferPathSet(cm);
-        } catch (Exception unavailable) {
-            FileLogger.logD("LAN_TRANSFER", "Shared transfer Path Set unavailable; retaining resources reason="
-                    + reason + " error=" + unavailable.getClass().getSimpleName());
-            return;
-        }
-        refreshLanTransferTcpListener(reason, cm, paths);
     }
 
     /** Reconcile all Transfer resources from one immutable Path Set captured for this event. */
@@ -4339,17 +4343,20 @@ public class TrackingService extends Service implements LocationListener {
      * peer credentials, because its purpose is to establish the first credential.
      */
     private void refreshLanTransferPairingControlHost(String reason) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                || !LanTransferFeature.isEnabled(this) || serviceDestroyed) {
-            refreshLanTransferPairingControlHost(reason, null);
-            return;
-        }
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        try {
-            refreshLanTransferPairingControlHost(reason, currentLanTransferPathSet(cm));
-        } catch (Exception unavailable) {
-            FileLogger.logD("LAN_TRANSFER", "Pairing host Path Set unavailable reason=" + reason
-                    + " error=" + unavailable.getClass().getSimpleName());
+        synchronized (lanPathReconcileLock) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || !LanTransferFeature.isEnabled(this) || serviceDestroyed
+                    || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferPairingControlHost(reason, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            try {
+                refreshLanTransferPairingControlHost(reason, currentLanTransferPathSet(cm));
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Pairing host Path Set unavailable reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+            }
         }
     }
 
@@ -4630,17 +4637,20 @@ public class TrackingService extends Service implements LocationListener {
 
     /** Start/refresh file-transfer discovery independently of credentials and chat UDP state. */
     private void refreshLanTransferDiscovery(String reason) {
-        if (!LanTransferFeature.isEnabled(this) || serviceDestroyed
-                || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            refreshLanTransferDiscovery(reason, null);
-            return;
-        }
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        try {
-            refreshLanTransferDiscovery(reason, currentLanTransferPathSet(cm));
-        } catch (Exception unavailable) {
-            FileLogger.logD("LAN_TRANSFER", "Discovery Path Set unavailable reason=" + reason
-                    + " error=" + unavailable.getClass().getSimpleName());
+        synchronized (lanPathReconcileLock) {
+            if (!LanTransferFeature.isEnabled(this) || serviceDestroyed
+                    || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferDiscovery(reason, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            try {
+                refreshLanTransferDiscovery(reason, currentLanTransferPathSet(cm));
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Discovery Path Set unavailable reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+            }
         }
     }
 
@@ -5002,17 +5012,20 @@ public class TrackingService extends Service implements LocationListener {
                     if (serviceDestroyed) return;
                     ConnectivityManager cm = (ConnectivityManager)
                             getSystemService(Context.CONNECTIVITY_SERVICE);
-                    if (cm != null) {
-                        String reason = "hotspot/tethering event: " + action;
-                        try {
-                            LanTransferPathSet paths = currentLanTransferPathSet(cm);
-                            refreshLanChatListenerPathPlan(cm, reason, paths);
-                            // OEM hotspot interfaces may not surface as ConnectivityManager
-                            // Networks, so the same complete snapshot reconciles Transfer too.
-                            refreshLanTransferTcpListener(reason, cm, paths);
-                        } catch (Exception unavailable) {
-                            FileLogger.logD("CHAT", "Hotspot refresh retained last complete Path Set: "
-                                    + unavailable.getClass().getSimpleName());
+                    synchronized (lanPathReconcileLock) {
+                        if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                        if (cm != null) {
+                            String reason = "hotspot/tethering event: " + action;
+                            try {
+                                // Capture once, then reconcile Chat and Transfer from this same
+                                // immutable snapshot while holding the shared transaction lock.
+                                LanTransferPathSet paths = currentLanTransferPathSet(cm);
+                                refreshLanChatListenerPathPlan(cm, reason, paths);
+                                refreshLanTransferTcpListener(reason, cm, paths);
+                            } catch (Exception unavailable) {
+                                FileLogger.logD("CHAT", "Hotspot refresh retained last complete Path Set: "
+                                        + unavailable.getClass().getSimpleName());
+                            }
                         }
                     }
                 });
