@@ -2285,6 +2285,17 @@ def build_chat_discovery_destinations(ip_addresses, own_port):
             if port != excluded_port]
 
 
+def recovery_scan_retry_delay_seconds(attempt, base_seconds=1.0, max_seconds=15.0):
+    """Return bounded exponential delay for consecutive recovery scan failures."""
+    try:
+        retry_number = max(1, int(attempt))
+        base = max(0.1, float(base_seconds))
+        ceiling = max(base, float(max_seconds))
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+    return min(ceiling, base * (2 ** min(retry_number - 1, 20)))
+
+
 class LanP2PRecoveryScanError(LanP2PStorageError):
     """A recovery scan failed at a named stage; the original error remains chained."""
 
