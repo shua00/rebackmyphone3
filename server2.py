@@ -1617,7 +1617,9 @@ def _retry_deferred_v2_peer_recoveries():
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
                 _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
-            next_scan_at_ms = int(time.time() * 1000) + 1000
+            # Wait for publication instead of polling the database/socket state.
+            # If publication races this wait, the Event remains set.
+            _V2_LISTENER_READY_EVENT.wait()
             continue
         try:
             recovery_scan = scan_recovery_peer_snapshot(
