@@ -8957,3 +8957,245 @@ class RecoveryWorkerListenerReadinessTests(unittest.TestCase):
                       "            _V2_LISTENER_READY_EVENT.set()", source)
         self.assertIn("UDP_LISTENER_SOCKET = None" + "\n" +
                       "                _V2_LISTENER_READY_EVENT.clear()", source)
+
+
+
+class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
+    """Real SQLite/process/thread checks for the durable recovery worker contract."""
+
+    def test_sqlite_first_attempt_retry_deadline_ack_and_terminal_state(self):
+        import tempfile
+        import time
+        from lan_p2p_core import (
+            ensure_outbox_retry_schema, persist_outgoing_message,
+            record_peer, mark_outgoing_attempt, next_outgoing_retry_due_at_ms,
+            acknowledge_outgoing_message, list_due_outgoing_peers,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="lan-outbox-e2e-") as directory:
+            database = os.path.join(directory, "outbox.sqlite3")
+            self.assertTrue(ensure_outbox_retry_schema(database))
+            self.assertTrue(record_peer(
+                database, "server2", "peer-e2e", "android", "peer-e2e",
+                "127.0.0.1", 8888, status="active"))
+            self.assertTrue(persist_outgoing_message(
+                database, "server2", "server-local", "message-e2e",
+                "persist before send", ["peer-e2e"], int(time.time() * 1000)))
+            before_attempt = int(time.time() * 1000)
+            self.assertTrue(mark_outgoing_attempt(
+                database, "message-e2e", "peer-e2e", "127.0.0.1", 8888,
+                allow_fast_retry=True))
+            due_at = next_outgoing_retry_due_at_ms(database, "server2")
+            self.assertIsNotNone(due_at)
+            self.assertGreaterEqual(due_at, before_attempt + 1000)
+            self.assertTrue(acknowledge_outgoing_message(
+                database, "server2", "message-e2e", "peer-e2e"))
+            self.assertIsNone(next_outgoing_retry_due_at_ms(database, "server2"))
+            self.assertEqual([], list_due_outgoing_peers(
+                database, "server2", now_ms=int(time.time() * 1000) + 60000))
+            self.assertFalse(mark_outgoing_attempt(
+                database, "message-e2e", "peer-e2e", "127.0.0.1", 8888,
+                allow_fast_retry=True))
+
+    def test_pending_outbox_recovers_after_real_process_restart_and_ack_stays_terminal(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        import time
+        from lan_p2p_core import (
+            ensure_outbox_retry_schema, persist_outgoing_message, record_peer,
+            mark_outgoing_attempt, acknowledge_outgoing_message,
+            load_pending_outgoing_for_peer,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="lan-outbox-process-restart-") as directory:
+            database = os.path.join(directory, "shared.sqlite3")
+            self.assertTrue(ensure_outbox_retry_schema(database))
+            self.assertTrue(record_peer(
+                database, "server2", "peer-restart", "android", "peer-restart",
+                "127.0.0.1", 8888, status="active"))
+            self.assertTrue(persist_outgoing_message(
+                database, "server2", "server-local", "message-restart",
+                "durable across process boundary", ["peer-restart"],
+                int(time.time() * 1000)))
+            self.assertTrue(mark_outgoing_attempt(
+                database, "message-restart", "peer-restart",
+                "127.0.0.1", 8888, allow_fast_retry=True))
+            with sqlite3.connect(database) as connection:
+                connection.execute(
+                    "UPDATE lan_outbox_targets SET last_attempt_at=0 WHERE message_id=?",
+                    ("message-restart",))
+            script = (
+                "import json,sys; from lan_p2p_core import load_pending_outgoing_for_peer; "
+                "rows=load_pending_outgoing_for_peer(sys.argv[1],'server2','peer-restart'); "
+                "print(json.dumps([r['message_id'] for r in rows]))"
+            )
+            recovered = subprocess.check_output(
+                [sys.executable, "-c", script, database], text=True,
+                cwd=str(Path(__file__).resolve().parents[1]))
+            self.assertEqual(["message-restart"], json.loads(recovered))
+            self.assertTrue(acknowledge_outgoing_message(
+                database, "server2", "message-restart", "peer-restart"))
+            after_ack = subprocess.check_output(
+                [sys.executable, "-c", script, database], text=True,
+                cwd=str(Path(__file__).resolve().parents[1]))
+            self.assertEqual([], json.loads(after_ack))
+
+    def test_real_worker_thread_preserves_event_arriving_during_scan(self):
+        import tempfile
+        import threading
+        from lan_p2p_core import process_recovery_work_batch
+
+        class StopWorker(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory(prefix="lan-worker-thread-") as directory:
+            lock = threading.Lock()
+            wake = threading.Event()
+            listener_ready = threading.Event()
+            listener_ready.set()
+            queued = set(["peer-first"])
+            fragment_queued = set()
+            scan_entered = threading.Event()
+            release_scan = threading.Event()
+            handled = []
+            scan_count = []
+            deadline_calls = []
+
+            class FakeSocket:
+                def fileno(self):
+                    return 123
+
+            def scan(db, scope, pending, fragments, socket_is_open):
+                scan_count.append(set(pending))
+                if len(scan_count) == 1:
+                    scan_entered.set()
+                    if not release_scan.wait(3):
+                        raise AssertionError("scan barrier timed out")
+                peers = {
+                    "peer-first": {"endpoint_ip": "127.0.0.1", "endpoint_port": 8888},
+                    "peer-during-scan": {"endpoint_ip": "127.0.0.1", "endpoint_port": 8889},
+                }
+                return set(pending), peers
+
+            def wait_timeout(deadline):
+                if len(scan_count) >= 2:
+                    raise StopWorker()
+                return 0
+
+            def next_due(db, scope):
+                deadline_calls.append((db, scope))
+                return None
+
+            namespace = {
+                "time": __import__("time"),
+                "threading": threading,
+                "CHAT_DEDUP_DB": os.path.join(directory, "worker.sqlite3"),
+                "_V2_RECOVERY_SCHEMA_READY": True,
+                "_V2_RECOVERY_WAKE_EVENT": wake,
+                "_V2_LISTENER_READY_EVENT": listener_ready,
+                "_V2_RECOVERY_RETRY_LOCK": lock,
+                "_V2_RECOVERY_RETRY_PEERS": queued,
+                "_V2_FRAGMENT_WINDOW_PEERS": fragment_queued,
+                "UDP_LISTENER_SOCKET": FakeSocket(),
+                "print_lock": threading.Lock(),
+                "ensure_outbox_retry_schema": lambda db: True,
+                "recovery_scan_wait_timeout_seconds": wait_timeout,
+                "scan_recovery_peer_snapshot": scan,
+                "next_outgoing_retry_due_at_ms": next_due,
+                "process_recovery_work_batch": process_recovery_work_batch,
+                "process_recovery_work_batch_unused": None,
+                "recovery_scan_retry_delay_seconds": lambda *a, **k: 1,
+                "classify_recovery_scan_error": lambda exc: "transient",
+                "_advance_v2_fragment_windows": lambda *a, **k: None,
+                "_resume_pending_v2_for_peer": lambda sock, peer, addr, recovery_event=False:
+                    handled.append(peer),
+            }
+            source = (Path(__file__).resolve().parents[1] / "server2.py").read_text(
+                encoding="utf-8")
+            module = ast.parse(source, filename="server2.py")
+            worker_node = next(
+                node for node in module.body
+                if isinstance(node, ast.FunctionDef)
+                and node.name == "_retry_deferred_v2_peer_recoveries")
+            exec(compile(ast.Module(body=[worker_node], type_ignores=[]),
+                         "server2.py", "exec"), namespace)
+
+            def run_worker():
+                try:
+                    namespace["_retry_deferred_v2_peer_recoveries"]()
+                except StopWorker:
+                    return
+
+            worker = threading.Thread(target=run_worker, daemon=True)
+            worker.start()
+            self.assertTrue(scan_entered.wait(3), "worker never entered first scan")
+            with lock:
+                queued.add("peer-during-scan")
+                wake.set()
+            release_scan.set()
+            worker.join(timeout=3)
+            self.assertFalse(worker.is_alive(), "worker did not complete second scan")
+            self.assertEqual(
+                [{"peer-first"}, {"peer-during-scan"}], scan_count)
+            self.assertEqual(["peer-first", "peer-during-scan"], handled)
+            self.assertEqual(2, len(deadline_calls))
+
+    def test_idle_worker_waits_without_repeating_database_scans(self):
+        import tempfile
+        import threading
+
+        class StopWorker(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory(prefix="lan-worker-idle-budget-") as directory:
+            scan_calls = []
+            deadline_calls = []
+            waits = []
+            class FakeSocket:
+                def fileno(self):
+                    return 123
+            def wait_timeout(deadline):
+                if scan_calls:
+                    raise StopWorker()
+                return 0
+            def scan(db, scope, pending, fragments, socket_is_open):
+                scan_calls.append((set(pending), set(fragments)))
+                return set(), {}
+            def next_due(db, scope):
+                deadline_calls.append((db, scope))
+                return None
+            namespace = {
+                "time": __import__("time"), "threading": threading,
+                "CHAT_DEDUP_DB": os.path.join(directory, "idle.sqlite3"),
+                "_V2_RECOVERY_SCHEMA_READY": True,
+                "_V2_RECOVERY_WAKE_EVENT": threading.Event(),
+                "_V2_LISTENER_READY_EVENT": threading.Event(),
+                "_V2_RECOVERY_RETRY_LOCK": threading.Lock(),
+                "_V2_RECOVERY_RETRY_PEERS": set(),
+                "_V2_FRAGMENT_WINDOW_PEERS": set(),
+                "UDP_LISTENER_SOCKET": FakeSocket(),
+                "print_lock": threading.Lock(),
+                "ensure_outbox_retry_schema": lambda db: True,
+                "recovery_scan_wait_timeout_seconds": wait_timeout,
+                "scan_recovery_peer_snapshot": scan,
+                "next_outgoing_retry_due_at_ms": next_due,
+                "process_recovery_work_batch": __import__(
+                    "lan_p2p_core").process_recovery_work_batch,
+                "recovery_scan_retry_delay_seconds": lambda *a, **k: 1,
+                "classify_recovery_scan_error": lambda exc: "transient",
+                "_advance_v2_fragment_windows": lambda *a, **k: None,
+                "_resume_pending_v2_for_peer": lambda *a, **k: None,
+            }
+            source = (Path(__file__).resolve().parents[1] / "server2.py").read_text(
+                encoding="utf-8")
+            module = ast.parse(source, filename="server2.py")
+            node = next(n for n in module.body if isinstance(n, ast.FunctionDef)
+                        and n.name == "_retry_deferred_v2_peer_recoveries")
+            exec(compile(ast.Module(body=[node], type_ignores=[]),
+                         "server2.py", "exec"), namespace)
+            with self.assertRaises(StopWorker):
+                namespace["_retry_deferred_v2_peer_recoveries"]()
+            self.assertEqual(1, len(scan_calls))
+            self.assertEqual(1, len(deadline_calls))
