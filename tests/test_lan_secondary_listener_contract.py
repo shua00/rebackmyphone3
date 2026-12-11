@@ -170,12 +170,18 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("listenerIngressGeneration", primary)
         self.assertIn("lanPathLifecycle.versionFor(plannedPrimaryPath.identity())", primary)
 
-        startup_start = self.source.index("// Seed the initial plan once;")
+        startup_start = self.source.index(
+            "// Seed Chat, the primary Listener, and Transfer from one immutable startup"
+        )
         startup_end = self.source.index("startLocationUpdates();", startup_start)
         startup = self.source[startup_start:startup_end]
         self.assertLess(
-            startup.index("refreshLanChatListenerPathPlan(lanCm, \"service startup\")"),
+            startup.index("refreshLanChatListenerPathPlan(lanCm, \"service startup\", startupPaths)"),
             startup.index("triggerRescueListener();"),
+        )
+        self.assertLess(
+            startup.index("triggerRescueListener();"),
+            startup.index("refreshLanTransferTcpListener(\"service startup\", lanCm, startupPaths)"),
         )
 
         restart = self._method(
