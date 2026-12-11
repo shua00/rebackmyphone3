@@ -474,7 +474,7 @@ public class TrackingServiceLifecycleTest {
 
             // A null Path Set represents a failed/incomplete topology observation. It must
             // not be interpreted as an empty network or revoke the last complete Listener.
-            refresh.invoke(service, "incomplete Path Set", new Object[] { "incomplete Path Set", null, null });
+            refresh.invoke(service, "incomplete Path Set", (LanTransferPathSet) null, (Network) null);
             assertFalse("incomplete snapshot must retain the current primary socket", first.isClosed());
             assertNotNull("incomplete snapshot must retain the current primary Lease",
                     runtime.get(initial.snapshotFingerprint()));
