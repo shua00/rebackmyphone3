@@ -261,6 +261,22 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 self.assertTrue(chat_health.get("alive"))
                 self.assertFalse(chat_health.get("proxy_mode"))
 
+                # Restart the sender while one recipient is still unacknowledged.
+                # The durable outbox must survive and resume after both listeners return.
+                chat_proc.terminate()
+                chat_proc.wait(timeout=8)
+                chat_proc = subprocess.Popen(
+                    [sys.executable, str(code_dir / "chat.py")], cwd=work,
+                    env=chat_env, stdout=chat_log, stderr=subprocess.STDOUT)
+                processes.append(chat_proc)
+                restarted_chat_health = _wait_json_ready(
+                    "http://127.0.0.1:{}/health".format(chat_web), chat_proc)
+                self.assertTrue(restarted_chat_health.get("alive"))
+                self.assertFalse(restarted_chat_health.get("proxy_mode"))
+                _wait_udp_bound(chat_udp, chat_proc)
+                _wait_active_peer_routes(
+                    chat_db, "chat.py", {"server2": ("127.0.0.1", server_udp)})
+
                 rescue_proc = subprocess.Popen(
                     [sys.executable, str(code_dir / "rescue2.py")], cwd=work,
                     env=rescue_env, stdout=rescue_log, stderr=subprocess.STDOUT)
