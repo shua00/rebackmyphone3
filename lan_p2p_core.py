@@ -2285,6 +2285,21 @@ def build_chat_discovery_destinations(ip_addresses, own_port):
             if port != excluded_port]
 
 
+def supervise_recovery_worker(worker_loop, stop_event=None, on_error=None,
+                                restart_delay_seconds=1.0, sleep_fn=None):
+    """Restart a returned or failed worker loop until an optional stop is requested."""
+    sleeper = sleep_fn or time.sleep
+    while stop_event is None or not stop_event.is_set():
+        try:
+            worker_loop()
+        except Exception as exc:
+            if on_error is not None:
+                on_error(exc)
+        if stop_event is not None and stop_event.is_set():
+            break
+        sleeper(max(0.0, float(restart_delay_seconds)))
+
+
 def process_recovery_work_batch(items, handler):
     """Process a batch and return completed items plus the unprocessed suffix.
 
