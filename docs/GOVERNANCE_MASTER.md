@@ -1105,3 +1105,12 @@
 - Run #3156 / `48747144372` 暴露两条旧 source-contract 测试仍要求 `while True`；已将断言更新为 Stop Event 循环。最终 Run #3157 / `48747286272`：8/8 Jobs completed，7 success，Android build skipped by path gate；Python 634 passed / 1 skipped，其余 Windows Socket Binding、Linux/Windows simulator 和 Rescue2 jobs 均 success。
 - Tested fix commit `8623356a2ec4e753e820d27ad5c4152dd8516ea2`；运行时代码 commits：`8f2873f5ac475fcb3bb10cb93a8574af7b614814`、`d5119ac2bc06f3cfd5629307a73e2874542679b2`、`b08f745c802a8c3d3e8a8c9382a77b81e80bf79e`。
 - 这仍是代码级/CI 契约证据；真实子进程 SIGTERM、HTTP/maintenance worker 全量退出、统一 health/readiness 和目标机部署版本尚未验收。Stage 0 `IN_PROGRESS / NOT PASSED`；生产分支冻结，PR #9 不合并，不启动真机验收。
+
+
+## 2026-12-11 — Stage 0 Listener Harness: health/readiness + real Peer handshake
+
+- 三个 Python 服务已提供可区分 liveness/readiness：chat `/health` + `/ready`；rescue2 Receiver `/health` + `/ready`；server2 8080 `/health` liveness、`/ready` readiness，独立 8081 `/health` readiness 并检查 dispatcher。
+- POSIX subprocess Harness 启动三个真实 UDP Listener，等待 Ready，完成认证 `peer.hello`、服务端 `peer.ack`、reverse nonce challenge、客户端 nonce-bound ACK，验证 Peer endpoint 变为 active；SIGTERM 后要求进程 exit 143，并验证 UDP port 可重新绑定。
+- Run #3163 / `48748210912`：8/8 Jobs completed；7 success，Android build skipped by path gate；Python 636 passed / 1 skipped；Linux/Windows simulator、Rescue2 simulator、Windows Socket Binding 全部 success。
+- 当前生产仓库 `server2.py` 的 `BUILD_VERSION` 是 `20261122-1200-r3`，顶部变更记录最新可见 `v2.5.13-r1`；不能沿用此前“仓库 r4”说法。目标机 `/root/server2.py`、systemd ExecStart 与运行 PID 实际文件尚未核验，需现场 SHA-256/版本常量证据。
+- Stage 0 代码级 Listener Harness 子门禁已通过；Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，等待目标机部署版本/服务入口一致性核验。生产分支冻结；PR #9 不合并；不部署、不恢复真机验收。
