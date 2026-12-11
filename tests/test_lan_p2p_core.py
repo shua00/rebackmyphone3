@@ -8341,10 +8341,20 @@ class PythonRecoveryWorkerLifecycleTests(unittest.TestCase):
                         raise RuntimeError("transient worker failure")
                     raise KeyboardInterrupt("simulated process shutdown")
 
+                def fake_supervisor(worker_loop, on_error=None,
+                                    restart_delay_seconds=1.0):
+                    try:
+                        worker_loop()
+                    except Exception as exc:
+                        if on_error is not None:
+                            on_error(exc)
+                    worker_loop()
+
                 namespace = {
                     "_V2_RECOVERY_WORKER_STARTED": True,
                     "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
                     "_retry_deferred_v2_peer_recoveries": retry_loop,
+                    "supervise_recovery_worker": fake_supervisor,
                     "print_lock": FakeLock(),
                     "print": lambda *args, **kwargs: None,
                     "time": types.SimpleNamespace(sleep=lambda seconds: None),
