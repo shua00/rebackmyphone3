@@ -123,6 +123,22 @@ jobs:
         run: |
           python -m py_compile lan_p2p_socket_binding.py tests/test_lan_p2p_socket_binding.py
           python -m unittest discover -s tests -p test_lan_p2p_socket_binding.py -v
+  validate-windows-server2-lifecycle:
+    name: Validate server2.py process lifecycle (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install server runtime dependencies
+        run: python -m pip install -r requirements-lan-p2p.txt
+      - name: Compile server and Windows lifecycle harness
+        run: python -m py_compile server2.py lan_p2p_core.py lan_p2p_network_paths.py tests/test_server2_windows_lifecycle.py
+      - name: Run native server2 process, Ready, UDP peer handshake, and graceful-stop gate
+        run: python -m unittest discover -s tests -p test_server2_windows_lifecycle.py -v
   validate-three-node-simulator:
     name: Validate three-node simulator (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -164,7 +180,7 @@ jobs:
         run: python tools/run_unittest_report.py --start-dir tests --pattern test_rescue2_diagnostic_simulator.py
 
   build:
-    needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:
