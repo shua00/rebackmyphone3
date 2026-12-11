@@ -103,10 +103,13 @@ class Server2WindowsLifecycleTests(unittest.TestCase):
         while time.monotonic() < deadline:
             if db_path.exists():
                 try:
-                    with sqlite3.connect(str(db_path), timeout=1) as connection:
+                    connection = sqlite3.connect(str(db_path), timeout=1)
+                    try:
                         row = connection.execute(
                             "SELECT status FROM lan_peers WHERE receiver_scope=? AND peer_id=?",
                             ("server2", peer_id)).fetchone()
+                    finally:
+                        connection.close()
                     if row and row[0] == "active":
                         return
                 except sqlite3.Error:
