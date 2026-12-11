@@ -3492,10 +3492,38 @@ def handle_client(client_conn, client_addr):
                 try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 except Exception: pass
                 
-        # ===== GET /health (健康检查) =====
+        # ===== GET /health (liveness) /ready (readiness) =====
+        elif "GET /ready" in header_text:
+            try:
+                db_ok = False
+                try:
+                    db_conn = sqlite3.connect('track_history.db', timeout=1)
+                    db_conn.execute("SELECT 1").fetchone()
+                    db_conn.close()
+                    db_ok = True
+                except Exception:
+                    pass
+                dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+                ready = bool(db_ok and UDP_LISTENING and dispatcher_ready)
+                health = {"status": "ok" if ready else "degraded", "alive": True,
+                          "ready": ready, "db_status": "ok" if db_ok else "error",
+                          "udp_status": "listening" if UDP_LISTENING else "not_listening",
+                          "dispatcher_ready": dispatcher_ready}
+                resp = json.dumps(health, ensure_ascii=False).encode("utf-8")
+                status_line = b"HTTP/1.1 200 OK" if ready else b"HTTP/1.1 503 Service Unavailable"
+                client_conn.sendall(
+                    status_line + b"\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: "
+                    + str(len(resp)).encode() + b"\r\nConnection: close\r\n\r\n" + resp)
+            except Exception:
+                pass
+
         elif "GET /health" in header_text:
             try:
-                resp = b'{"status":"ok"}'
+                dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+                ready = bool(UDP_LISTENING and dispatcher_ready)
+                resp = json.dumps({"status": "alive", "alive": True, "ready": ready,
+                                   "udp_status": "listening" if UDP_LISTENING else "not_listening",
+                                   "dispatcher_ready": dispatcher_ready}).encode("utf-8")
                 client_conn.sendall(
                     f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp)
             except Exception:
@@ -5588,11 +5616,13 @@ def health_server():
                 db_ok = True
             except Exception as db_exc:
                 db_error = str(db_exc)[:160]
-            ready = bool(db_ok and UDP_LISTENING)
+            dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+            ready = bool(db_ok and UDP_LISTENING and dispatcher_ready)
             health = {"status": "ok" if ready else "degraded", "alive": True,
                       "ready": ready, "port": 8081,
                       "db_status": "ok" if db_ok else "error",
-                      "udp_status": "listening" if UDP_LISTENING else "not_listening"}
+                      "udp_status": "listening" if UDP_LISTENING else "not_listening",
+                      "dispatcher_ready": dispatcher_ready}
             if db_error:
                 health["db_error"] = db_error
             body = json.dumps(health, ensure_ascii=False).encode('utf-8')
