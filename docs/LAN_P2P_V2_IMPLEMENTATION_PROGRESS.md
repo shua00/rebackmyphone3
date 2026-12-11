@@ -3081,3 +3081,12 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 部署包测试扩展为 8 项，验证预检工具已纳入 ZIP、manifest SHA256 和 SHA256SUMS；打包 Job 增加预检测试与编译步骤。
 - README 规定先在独立暂存目录解压，再分离 code/data 目录，依赖安装到候选专用 venv，最后运行预检。预检 PASS 仅代表具备启动条件，不等于候选服务已启动或 Stage 0 通过。
 - 目标机仍未执行任何命令：没有创建候选目录/venv，没有安装 psutil，没有启动候选进程，没有修改生产文件、数据库、uploads、systemd 或服务。下一阶段的候选实例启动需要单独明确授权；本批仅完成工具、测试、文档与 CI。
+
+## 2026-12-11 — Armbian 只读预检包与全量 CI 最终通过（Run #3200）
+
+- 最终候选分支代码 HEAD（CI 取样）：`a3ff0d2df4fe703d730d4395e73eba280eba55a9`。
+- Run #3200 / [48777216825](https://github.com/shua00/rebackmyphone3/actions/runs/48777216825)：10 个 Jobs 全部有最终结论，9 success + Android build success（无 skipped）。Python 全量 646 tests，OK，2 skipped；预检专项 7 tests 通过；部署包内容/可复现性 2 tests 通过；Windows server2 lifecycle、Socket Binding、Linux/Windows 三节点与 Rescue2 模拟器均通过；Android Debug/Release build、单测和 APK 上传通过。
+- 修复过的 CI 失败均已复验：目录重叠测试先创建嵌套目录；预检 Job 安装 requirements-lan-p2p.txt 后验证 psutil；包测试从 ZIP 内 SHA256SUMS 核验预检工具，而不是误查 ZIP 外部 checksum 文件。最终 Run #3200 全部成功。
+- Artifact：`server2-armbian-minimal-candidate` ID `16519832053`，大小 116,638 bytes；ZIP `server2-20261211-ports-r5-armbian-minimal.zip` SHA-256 `064252231911b7a86e05b4efe168eb4cb66d94b286ffcbfd5603b5a312a81865`；Artifact 外层 digest `9ab8ed7c6b13ac6926aedbde8580ecafd1c9dc4d6fc44167063bf2d88768949c`。下载：[Run #3200 Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/48777216825/artifacts/16519832053)。
+- 包内 8 项：四个 server2 运行载荷 + `armbian_candidate_preflight.py` + `DEPLOYMENT_README.md` + `manifest.json` + `SHA256SUMS`。预检工具有独立 SHA256 并纳入内部校验清单。
+- 生产分支未改，PR #9 未合并。Armbian 没有创建候选目录/venv、没有安装 psutil、没有启动候选进程，没有修改 /root 生产文件、数据库、uploads、systemd 或服务。Stage 0 仍 BLOCKED / NOT PASSED；本批 CI PASS 仅证明候选工具/包和自动化验证通过。
