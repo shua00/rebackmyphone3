@@ -150,6 +150,23 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    public static class FailFirstPersistSecondaryListenerService extends TrackingService {
+        static volatile java.util.concurrent.atomic.AtomicBoolean failFirst;
+        static volatile CountDownLatch persistAttempted;
+
+        @Override
+        boolean persistIncomingLanChat(String senderId, String messageId, String body,
+                String displayName) {
+            java.util.concurrent.atomic.AtomicBoolean failure = failFirst;
+            if (failure != null && failure.compareAndSet(true, false)) {
+                CountDownLatch attempted = persistAttempted;
+                if (attempted != null) attempted.countDown();
+                return false;
+            }
+            return super.persistIncomingLanChat(senderId, messageId, body, displayName);
+        }
+    }
+
     public static class BlockingFragmentAdvanceService extends TrackingService {
         static volatile CountDownLatch continuationExecuteEntered;
         static volatile CountDownLatch allowContinuationExecute;
@@ -2061,6 +2078,130 @@ public class TrackingServiceLifecycleTest {
             if (endpointB != null) endpointB.retire();
             controllerA.destroy();
             controllerB.destroy();
+        }
+    }
+
+    @Test
+    public void inboxCommitFailureDoesNotAckAndRetryAfterReceiverRestartRecovers()
+            throws Exception {
+        final String peerA = "android-precommit-peer-a";
+        final String peerB = "android-precommit-peer-b";
+        final String messageId = "precommit-recovery-" + System.nanoTime();
+        final String body = "message must remain pending when receiver commit fails";
+        final String receiverDatabaseNamespace = "precommit-receiver-" + System.nanoTime();
+        FailFirstPersistSecondaryListenerService.failFirst =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        CountDownLatch firstPersistAttempt = new CountDownLatch(1);
+        FailFirstPersistSecondaryListenerService.persistAttempted = firstPersistAttempt;
+
+        ServiceController<TrackingService> controllerA =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<FailFirstPersistSecondaryListenerService> controllerB1 =
+                Robolectric.buildService(FailFirstPersistSecondaryListenerService.class).create();
+        ServiceDatagramEndpoint endpointA = null;
+        ServiceDatagramEndpoint endpointB1 = null;
+        ServiceDatagramEndpoint endpointB2 = null;
+        ServiceController<TrackingService> controllerB2 = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            FailFirstPersistSecondaryListenerService serviceB1 = controllerB1.get();
+            endpointA = installServiceDatagramEndpoint(
+                    serviceA, "precommit-sender", 8889, "precommit-sender-" + System.nanoTime());
+            endpointB1 = installServiceDatagramEndpoint(
+                    serviceB1, "precommit-receiver-b1", 8888, receiverDatabaseNamespace);
+            setTestDeviceId(serviceA, peerA);
+            setTestDeviceId(serviceB1, peerB);
+
+            java.util.Map<String, java.net.InetSocketAddress> fixedRecipients =
+                    Collections.singletonMap(peerB,
+                            new java.net.InetSocketAddress("127.0.0.1", 8888));
+            assertTrue(endpointA.store.enqueueWithRecipientSnapshot(messageId, peerA,
+                    body, System.currentTimeMillis(), fixedRecipients));
+            assertTrue(endpointA.store.markAttempt(messageId, peerB, "127.0.0.1:8888", ""));
+            Method packetBuilder = TrackingService.class.getDeclaredMethod(
+                    "buildAuthenticatedLanChatPacket",
+                    String.class, String.class, String.class, String.class);
+            packetBuilder.setAccessible(true);
+            byte[] immutablePacket = (byte[]) packetBuilder.invoke(
+                    serviceA, peerA, peerB, messageId, body);
+
+            endpointA.socket.send(new DatagramPacket(immutablePacket, immutablePacket.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            DatagramPacket firstAttempt = receiveDatagram(endpointB1.socket);
+            serviceB1.handleSecondaryLanRealtimePacket(endpointB1.socket, firstAttempt,
+                    android.os.SystemClock.elapsedRealtime(), endpointB1.context);
+            assertTrue("first persistence attempt must reach the injected pre-commit failure",
+                    firstPersistAttempt.await(3L, TimeUnit.SECONDS));
+
+            android.database.Cursor emptyInbox = endpointB1.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(emptyInbox.moveToFirst());
+                assertEquals("failed Inbox commit must leave no durable row", 0, emptyInbox.getInt(0));
+            } finally {
+                emptyInbox.close();
+            }
+
+            endpointA.socket.setSoTimeout(450);
+            try {
+                receiveDatagram(endpointA.socket);
+                throw new AssertionError("receiver must not ACK a message whose Inbox commit failed");
+            } catch (SocketTimeoutException expectedNoAck) {
+                // No durable Inbox commit means no stored ACK.
+            }
+
+            // Recreate the receiver against the same durable database and resend the
+            // exact immutable packet. The fixed recipient is not expanded or rewritten.
+            endpointB1.retire();
+            endpointB1 = null;
+            controllerB1.destroy();
+            controllerB2 = Robolectric.buildService(TrackingService.class).create();
+            TrackingService serviceB2 = controllerB2.get();
+            endpointB2 = installServiceDatagramEndpoint(
+                    serviceB2, "precommit-receiver-b2", 8888, receiverDatabaseNamespace);
+            setTestDeviceId(serviceB2, peerB);
+            endpointA.socket.setSoTimeout(3500);
+            endpointA.socket.send(new DatagramPacket(immutablePacket, immutablePacket.length,
+                    InetAddress.getByName("127.0.0.1"), 8888));
+            DatagramPacket retriedMessage = receiveDatagram(endpointB2.socket);
+            serviceB2.handleSecondaryLanRealtimePacket(endpointB2.socket, retriedMessage,
+                    android.os.SystemClock.elapsedRealtime(), endpointB2.context);
+            DatagramPacket storedAck = receiveDatagram(endpointA.socket);
+            JSONObject ackEnvelope = LanP2pProtocol.decode(
+                    storedAck.getData(), storedAck.getOffset(), storedAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.ack", ackEnvelope.optString("type"));
+            assertEquals(messageId, ackEnvelope.optString("message_id"));
+            setTestDeviceId(serviceA, peerA);
+            serviceA.handleSecondaryLanRealtimePacket(endpointA.socket, storedAck,
+                    android.os.SystemClock.elapsedRealtime(), endpointA.context);
+            awaitTargetStatus(endpointA.store, messageId, peerB, "acked");
+
+            android.database.Cursor recoveredInbox = endpointB2.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*),MAX(body) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(recoveredInbox.moveToFirst());
+                assertEquals("successful retry must create exactly one Inbox row",
+                        1, recoveredInbox.getInt(0));
+                assertEquals(body, recoveredInbox.getString(1));
+            } finally {
+                recoveredInbox.close();
+            }
+            List<LanChatStore.Target> targets = endpointA.store.loadTargets(messageId);
+            assertEquals("retry must preserve the original fixed recipient set", 1, targets.size());
+            assertEquals(peerB, targets.get(0).peerId);
+            assertEquals("acked", targets.get(0).status);
+        } finally {
+            if (endpointA != null) endpointA.retire();
+            if (endpointB1 != null) endpointB1.retire();
+            if (endpointB2 != null) endpointB2.retire();
+            if (controllerB2 != null) controllerB2.destroy();
+            controllerB1.destroy();
+            controllerA.destroy();
+            FailFirstPersistSecondaryListenerService.failFirst = null;
+            FailFirstPersistSecondaryListenerService.persistAttempted = null;
         }
     }
 
