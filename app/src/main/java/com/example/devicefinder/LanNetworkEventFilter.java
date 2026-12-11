@@ -26,13 +26,22 @@ public final class LanNetworkEventFilter {
     private final Map<Network, Boolean> wifiLanMembership = new LinkedHashMap<>();
     private final Map<Network, String> linkSnapshots = new LinkedHashMap<>();
 
-    public synchronized void onAvailable(Network network) {
-        if (network == null) return;
+    /**
+     * Records a newly available Wi-Fi callback Network. Repeated onAvailable notifications
+     * for the same still-member Network must not erase its LinkProperties baseline or trigger
+     * another full LAN Path Set enumeration.
+     *
+     * @return true only for a new/re-entering Network membership that needs reconciliation.
+     */
+    public synchronized boolean onAvailable(Network network) {
+        if (network == null) return false;
         // The callback is registered for Wi-Fi transport. A later capabilities event can
         // correct this to false if the Network is actually a VPN overlay.
-        wifiLanMembership.put(network, Boolean.TRUE);
-        linkSnapshots.remove(network);
+        Boolean previous = wifiLanMembership.put(network, Boolean.TRUE);
+        boolean changed = previous == null || !previous.booleanValue();
+        if (changed) linkSnapshots.remove(network);
         trim(wifiLanMembership, network);
+        return changed;
     }
 
     public synchronized void onLost(Network network) {
