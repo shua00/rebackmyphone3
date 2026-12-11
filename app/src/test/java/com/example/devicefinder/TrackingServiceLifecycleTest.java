@@ -3283,6 +3283,13 @@ public class TrackingServiceLifecycleTest {
             LanNetworkEventFilter filter = (LanNetworkEventFilter) field(service, "lanNetworkEventFilter");
             Network oldSta = ShadowNetwork.newInstance(107);
             Network newSta = ShadowNetwork.newInstance(108);
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanNetworkPath oldPath = LanNetworkPath.fromAndroidNetwork(oldSta, "wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.7.20"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.7.255"));
+            LanNetworkPath newPath = LanNetworkPath.fromAndroidNetwork(newSta, "wlan1",
+                    (Inet4Address) InetAddress.getByName("192.168.8.20"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.8.255"));
 
             onAvailable.invoke(callback, oldSta);
             assertFalse("callback onAvailable records the initial Wi-Fi membership",
@@ -3304,6 +3311,10 @@ public class TrackingServiceLifecycleTest {
                     filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|"));
 
             onAvailable.invoke(callback, newSta);
+            LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
+                    Collections.singletonList(oldPath)).current.versionFor(oldPath.identity());
+            LanPathVersion newVersion = lifecycle.reconcileCompletePlan(
+                    java.util.Arrays.asList(oldPath, newPath)).current.versionFor(newPath.identity());
             LinkProperties replacementLinks = new LinkProperties();
             replacementLinks.setInterfaceName("wlan1");
             onLinks.invoke(callback, newSta, replacementLinks);
@@ -3312,6 +3323,16 @@ public class TrackingServiceLifecycleTest {
             onLost.invoke(callback, oldSta);
             assertTrue("new STA address changes remain observable after old STA loss",
                     filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|changed"));
+            assertFalse("old STA loss must not erase the replacement Network membership",
+                    filter.shouldRefreshForWifiLanMembership(newSta, true));
+            LanPathLifecycle.Reconciliation afterOldLoss = lifecycle.reconcileCompletePlan(
+                    Collections.singletonList(newPath));
+            assertEquals("late old-STA loss retires only the old path", 1,
+                    afterOldLoss.retiredVersions.size());
+            assertEquals(oldVersion, afterOldLoss.retiredVersions.get(0));
+            assertEquals("replacement STA generation must survive old-STA loss", newVersion,
+                    afterOldLoss.current.versionFor(newPath.identity()));
+            assertTrue("replacement path remains current", lifecycle.isCurrent(newVersion));
         } finally {
             controller.destroy();
         }
