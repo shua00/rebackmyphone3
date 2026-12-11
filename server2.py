@@ -1987,6 +1987,10 @@ def send_udp_chat_from_listener(command_str, target_ip):
 
 def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
     """Send persisted server2 chat via the short packet fast path or selective fragments."""
+
+    def _wake_retry_scheduler():
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_WAKE_EVENT.set()
     sock = UDP_LISTENER_SOCKET
     if sock is None or sock.fileno() < 0:
         return 0
@@ -2029,23 +2033,29 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                         "server2", PEER_NODE_ID, RESCUE_SECRET,
                         send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
                         mark_attempt=True, allow_fast_retry=True)
+                _wake_retry_scheduler()
                 return sent
-            return send_outbox_to_active_peers(
+            sent = send_outbox_to_active_peers(
                 sock, CHAT_DEDUP_DB, "server2", message_id, packet, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
+            _wake_retry_scheduler()
+            return sent
 
         subnet = get_subnet_broadcast()
         destinations = build_chat_discovery_destinations(
             [subnet, "255.255.255.255"], UDP_LISTEN_PORT)
         if long_message:
-            return send_discovery_fragment_window(
+            sent = send_discovery_fragment_window(
                 sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
                 destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
                 RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
                 display_name="Web_Console")
-        return send_discovery_broadcast_with_retries(
-            sock, CHAT_DEDUP_DB, "server2", message_id, raw, destinations,
-            send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+        else:
+            sent = send_discovery_broadcast_with_retries(
+                sock, CHAT_DEDUP_DB, "server2", message_id, raw, destinations,
+                send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+        _wake_retry_scheduler()
+        return sent
     except Exception as e:
         with print_lock:
             print(f"⚠️ server2 v2 chat send retained in Outbox: {type(e).__name__}")
