@@ -38,6 +38,8 @@ on:
       - "lan_p2p_three_node_simulator.py"
       - "tools/run_unittest_report.py"
       - "tools/rescue2_diagnostic_simulator.py"
+      - "tools/package_server2_deploy.py"
+      - "deploy/armbian-server2/**"
       - "lan_p2p_transfer_runtime.py"
       - "lan_p2p_transfer_service.py"
       - "lan_p2p_transfer_provision.py"
@@ -179,8 +181,37 @@ jobs:
       - name: Run Rescue2 deterministic fixtures
         run: python tools/run_unittest_report.py --start-dir tests --pattern test_rescue2_diagnostic_simulator.py
 
+  package-server2-armbian:
+    name: Build and verify minimal Armbian server2 package
+    needs: [validate-python, validate-windows-server2-lifecycle, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test package contents and reproducibility
+        run: python -m unittest discover -s tests -p test_server2_deploy_package.py -v
+      - name: Build minimal deployment archive and SHA-256
+        run: python tools/package_server2_deploy.py --source-root . --output-dir dist
+      - name: Inspect archive manifest and checksum
+        run: |
+          python -c "import zipfile,glob; p=glob.glob('dist/*.zip')[0]; z=zipfile.ZipFile(p); print(z.namelist()); assert len(z.namelist()) == 7"
+          cd dist
+          sha256sum -c *.zip.sha256
+      - name: Upload Armbian minimal deployment candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: server2-armbian-minimal-candidate
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+
   build:
-    needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [package-server2-armbian, detect-android-changes, validate-python, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:
