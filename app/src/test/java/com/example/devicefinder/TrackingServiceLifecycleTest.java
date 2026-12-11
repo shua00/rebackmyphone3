@@ -3939,7 +3939,7 @@ public class TrackingServiceLifecycleTest {
         Object transferLock = field(service, "lanTransferListenerLock");
         CountDownLatch lockHeld = new CountDownLatch(1);
         CountDownLatch releaseLock = new CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicReference<Throwable> cleanupFailure = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Throwable> cleanupFailure = new java.util.concurrent.atomic.AtomicReference<>();
         Thread lockHolder = new Thread(() -> {
             synchronized (transferLock) {
                 lockHeld.countDown();
