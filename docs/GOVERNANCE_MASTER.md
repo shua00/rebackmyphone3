@@ -1160,3 +1160,9 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - 目标机只读证据：devicefinder.service 使用 root、WorkingDirectory=/root、ExecStart=/usr/bin/python3 -u /root/server2.py；Python 3.12.3；生产 TCP 8080/8081、UDP 8888 正在监听；/root/track_history.db 约 27MB，/root/uploads/logs 与 media 存在；chat_dedup.sqlite3 未找到；psutil 缺失。
 - 候选 r4 UDP 默认端口 8887 与生产 8888 不冲突，但 HTTP 8080 和 health 8081 冲突。候选代码新增 DF_HTTP_PORT / DF_HEALTH_PORT / DF_UDP_LISTEN_PORT 配置，默认值不变；候选代码目录与 WorkingDirectory 必须分别隔离，避免 chat_dedup.sqlite3、track_history.db、uploads 与生产数据混用。
 - 允许范围：候选分支代码、文档、自动化测试和 CI。禁止范围：生产分支、Armbian 安装/依赖/文件/数据库、systemd unit、服务启停、正式端口和数据迁移。Stage 0 目标机门禁继续 BLOCKED，直到用户另行授权并完成隔离验证及部署前备份审查。
+
+## 2026-12-11 — Armbian 候选启动前预检门禁
+
+- 候选包新增 `armbian_candidate_preflight.py`：只读检查候选 code/data 目录隔离、/root 生产目录保护、运行载荷完整性、Python >=3.10、候选 venv 中 psutil 可用及 TCP/UDP 端口可绑定。只短暂 bind/release 测试端口；不创建文件/目录/数据库、不安装依赖、不启动服务。
+- 包内 README 明确候选专用 venv、独立 code/data 路径、预检命令和下一步启动授权边界。预检通过不代表服务启动成功，也不代表 Stage 0 通过。
+- 目标机实际创建目录、建立 venv、安装依赖或启动候选服务均不属于本批授权范围；在用户明确授权前，禁止执行。生产服务、数据库、uploads、systemd 和生产分支保持冻结。
