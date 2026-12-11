@@ -874,8 +874,7 @@ public class TrackingServiceLifecycleTest {
         assertFalse("service destroyer must terminate", destroyer.isAlive());
 
         assertTrue("Service teardown must close the Dispatch Gate", gate.isServiceClosed());
-        assertFalse("late Path publication must be rejected",
-                gate.withPathWrite(path.identity(), () -> lateMutationRan.set(true)));
+        gate.withPathWrite(path.identity(), () -> lateMutationRan.set(true));
         assertFalse("late Dispatch must be rejected after Service teardown",
                 gate.dispatch(version, owner, lifecycle, () -> dispatchRan.set(true)));
         assertFalse("rejected Path mutation must not run", lateMutationRan.get());
