@@ -2720,3 +2720,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 当前代码审查确认：主 Listener 通过 `bindSocketToPlannedWifi` 校验 planned Network capabilities、interface、exact IPv4 address 后调用该绑定 helper；Secondary Listener 使用相同 helper。绑定异常会进入各自 Listener worker 清理路径，Socket 不发布为有效 Lease；后续恢复仍依赖有效 Network/Path 事件和既有 primary restart / secondary retry 生命周期。
 - CI Run #3090 / 48705581043：Attempt 1 的 7/8 Jobs 成功，Android 单测 557 项中有 1 项既有异步 ACK 时序用例 `delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget` 在 2 秒等待后仍检测到 ACK executor 活动；新增 Socket Binding 测试未出现在失败清单。仅重跑失败 Jobs 后 Attempt 2 全部 8/8 Jobs 成功，Android `testDebugUnitTest` + `assembleDebug` 成功，Slim `assembleRelease -PincludeDiagnostics=false` 成功。Artifact `16483952355`（`app-diagnostic-and-slim-apks`，838,878 bytes）。该复验说明失败未重现，但不把一次异步时序波动解释为已修复的 ACK 业务缺陷；需单独审计该测试的同步/等待边界。真机 Network binding、实际多网络收发、绑定失败后设备级恢复时延与 idle resource 仍未验收。
 - PR #9 仍为隔离候选；生产分支 `feature/lan-p2p-v2-only` 不修改、不合并，真机验收继续暂停。
+
+
+## 2026-12-11 Overlapping STA callback / stale onLost handoff gate
+
+- Candidate code commit: `0672218675ec0396d9ee240a71a1956db79853ec`. The TrackingService callback event-sequence test now models old STA available, replacement STA available before old STA loss, and then delayed old STA onLost. It exercises the two Android Network identities through the Path Lifecycle overlap and retirement sequence.
+- Assertions: old STA loss retires only the old path; replacement Network membership remains cached in `LanNetworkEventFilter`; replacement `LanPathVersion`/Generation remains current; the replacement is not revoked by the stale old callback. The prior test only proved that replacement LinkProperties remained observable; this closes the lifecycle-retirement assertion gap.
+- No production runtime code changed in this batch: current callback path already scopes filter state by Network identity, and `LanPathLifecycle.reconcileCompletePlan` retires only identities absent from the complete current plan. This batch strengthens regression evidence rather than adding a callback filter patch.
+- CI Run #3093 / 48707581363: completed success, 8/8 Jobs. Android `testDebugUnitTest`, Debug APK and Release APK build succeeded; Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all succeeded. Artifact `16485315063`, `app-diagnostic-and-slim-apks`, 838,874 bytes.
+- Evidence boundary: direct callback invocation + Robolectric Path Lifecycle integration does not emulate Android framework callback scheduling, real concurrent STA/AP/VPN routing, or ZTE OEM behavior. Listener bind-failure recovery timing and idle resource behavior remain device-level evidence gaps.
+- Production branch remains frozen and unchanged; PR #9 remains unmerged; field acceptance remains paused.
