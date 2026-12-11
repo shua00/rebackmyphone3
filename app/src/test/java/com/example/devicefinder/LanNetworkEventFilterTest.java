@@ -81,4 +81,41 @@ public class LanNetworkEventFilterTest {
                 filter.trackedNetworkCountForTest() <= 32);
     }
 
+
+    @Test
+    public void callbackOrderKeepsNewLanPathAndSuppressesUnchangedEvents() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network oldSta = ShadowNetwork.newInstance(105);
+        Network newSta = ShadowNetwork.newInstance(106);
+
+        // onAvailable is authoritative and can precede complete capabilities/LinkProperties.
+        filter.onAvailable(oldSta);
+        assertFalse("the initial Wi-Fi membership is already known",
+                filter.shouldRefreshForWifiLanMembership(oldSta, true));
+        assertTrue("the first usable link snapshot must be considered",
+                filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|192.168.1.20/24"));
+        assertFalse("duplicate LinkProperties must not request another enumeration",
+                filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|192.168.1.20/24"));
+
+        // A later VPN classification wins; its changing tunnel address is irrelevant to LAN.
+        assertTrue("capability classification must remove the VPN overlay",
+                filter.shouldRefreshForWifiLanMembership(oldSta, false));
+        assertFalse("VPN LinkProperties cannot cause another Path Set refresh",
+                filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|10.8.0.2/24"));
+        assertFalse("repeated VPN LinkProperties stay suppressed",
+                filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|10.8.0.3/24"));
+
+        // New STA becomes available before the old STA reports loss: overlap must be safe.
+        filter.onAvailable(newSta);
+        assertFalse("available already records the new Wi-Fi membership",
+                filter.shouldRefreshForWifiLanMembership(newSta, true));
+        assertTrue("the new STA snapshot is admitted",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.20/24"));
+        assertFalse("an unchanged new STA snapshot is suppressed",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.20/24"));
+
+        filter.onLost(oldSta);
+        assertTrue("the replacement STA remains tracked after old STA loss",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.21/24"));
+    }
 }

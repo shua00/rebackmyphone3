@@ -2684,3 +2684,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run #3083 / ID 48699936785，HEAD 344cb907cd012e51c2a6c031f44eb4a67f79e816：8/8 Jobs success；Android build、Python、Windows Socket Binding、Linux/Windows Rescue2 与三节点模拟器全部通过。Artifact ID 16481790534，名称 app-diagnostic-and-slim-apks，838,254 bytes。
 - 本批是候选分支的事件过滤与回归测试修正。它证明被排除 VPN 的 LinkProperties 变化不会触发 LAN 重协调；不证明 Android OEM callback 时序、Network.bindSocket、STA+AP/热点真实路径、恢复时延或 idle CPU/耗电。
 - PR #9 仍 open、未合并；生产分支 feature/lan-p2p-v2-only 未修改，HEAD 仍为 3f48995e857212dd42b94063f9e2e398511f8161。真机验收继续暂停。
+
+
+## 2026-12-11：Android NetworkCallback 事件顺序 Characterization
+
+- 候选分支新增 `callbackOrderKeepsNewLanPathAndSuppressesUnchangedEvents`，按 `onAvailable → LinkProperties → capabilities(VPN exclusion) → VPN LinkProperties burst → new onAvailable → new LinkProperties → old onLost` 顺序验证过滤器状态机。
+- 验证中间阶段允许首次有效快照触发评估；VPN 分类生效后，后续 VPN 地址变化被抑制；新旧 STA 重叠期间，新路径独立保留；重复不变 LinkProperties 不重复请求重协调。
+- STA + 未被 ConnectivityManager 表示的 AP 并存、多个 STA 候选顺序稳定性继续复用 `LanTransferPathSetTest` 既有测试，不重复制造同义用例。
+- 本批只增加确定性事件顺序 Characterization 与记录，不改 `TrackingService` 运行时代码。测试验证过滤器的事件决策，不冒充 Android OS 对真实 NetworkCallback、`Network.bindSocket`、OEM STA/AP/VPN 或恢复时延的验证。
+- 无变化事件的门禁以过滤器 refresh-decision 次数为界；真实系统接口枚举次数、CPU/耗电及真机恢复时延仍需 Android 设备观测。
+- 不完整 ConnectivityManager 快照仍由生产 `currentLanTransferPathSet()` fail-closed；刷新失败保留最后完整 Path/Listener 计划。真机矩阵继续暂停。

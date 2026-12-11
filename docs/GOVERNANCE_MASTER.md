@@ -813,3 +813,6 @@
 - 回归测试 vpnLinkPropertyChangesAreIgnoredUntilWifiLanMembershipReturns 与 Run #3083（48699936785）8/8 Jobs success，候选提交 344cb907cd012e51c2a6c031f44eb4a67f79e816；Artifact 16481790534，838,254 bytes。
 - 该门禁只证明事件过滤规则和现有 Android Unit Test/构建通过，不等于真实 ConnectivityManager 回调顺序、OEM 多接口行为或 Network.bindSocket 真机验证。不得据此宣称 ZTE STA/AP/VPN 适应性已验收。
 - 生产分支仍冻结，PR #9 不得在未获明确授权时合并。
+
+
+- **2026-12-11 / Android NetworkCallback 顺序 Characterization：** 隔离候选增加 `callbackOrderKeepsNewLanPathAndSuppressesUnchangedEvents`，覆盖 `onAvailable` 后早期 LinkProperties、VPN capabilities 排除、VPN LinkProperties burst 抑制、新 STA 到达与旧 STA 丢失交错，以及重复不变快照抑制。STA/AP Path Set 并存及多 STA 顺序稳定性复用既有 `LanTransferPathSetTest`。本批未修改生产 runtime；该测试是过滤器状态机的确定性 Characterization，不等价于真实 Android OS/OEM 回调或 `Network.bindSocket` 验证。真机验收仍暂停，生产分支保持冻结，Stage 0 不因本批测试通过而 Exit。
