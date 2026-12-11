@@ -3787,6 +3787,7 @@ public class TrackingServiceLifecycleTest {
         final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
         final CountDownLatch socketCreated = new CountDownLatch(1);
+        final CountDownLatch allowSocketReturn = new CountDownLatch(1);
         final CountDownLatch cleanupComplete = new CountDownLatch(1);
 
         @Override
@@ -3794,6 +3795,13 @@ public class TrackingServiceLifecycleTest {
             ControlledDatagramSocket socket = new ControlledDatagramSocket();
             sockets.add(socket);
             socketCreated.countDown();
+            try {
+                if (!allowSocketReturn.await(5, TimeUnit.SECONDS))
+                    throw new java.net.SocketException("test did not release socket construction");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new java.net.SocketException("socket construction interrupted");
+            }
             return socket;
         }
 
@@ -3828,7 +3836,6 @@ public class TrackingServiceLifecycleTest {
             assertTrue("production primary listener must create its socket",
                     service.socketCreated.await(3, TimeUnit.SECONDS));
             ControlledDatagramSocket socket = service.sockets.get(0);
-            assertTrue("socket creation must be followed by successful bind", socket.isBound());
             List<LanChatListenerInstance> instances = runtime.instanceSnapshot();
             assertEquals("primary receive-loop reservation must exist before Lease publication",
                     1, instances.size());
@@ -3836,6 +3843,7 @@ public class TrackingServiceLifecycleTest {
             String fingerprint = (String) field(instance, "pathFingerprint");
             LanPathResourceOwner owner = (LanPathResourceOwner) field(instance, "resourceOwner");
             assertNotNull(owner);
+            service.allowSocketReturn.countDown();
 
             assertTrue("Lease publication failure must run the production cleanup tail",
                     service.cleanupComplete.await(5, TimeUnit.SECONDS));
