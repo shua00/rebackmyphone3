@@ -8846,3 +8846,94 @@ class LanOutboxFreshPeerSchemaTests(unittest.TestCase):
                 ).fetchone()
             self.assertIsNotNone(table)
             self.assertEqual([], list_due_outgoing_peers(database, "server2"))
+
+
+class RecoveryWorkerEventBurstBudgetTests(unittest.TestCase):
+    """Deterministic event-burst and idle-budget checks for recovery primitives."""
+
+    def test_concurrent_duplicate_event_burst_coalesces_without_losing_peers(self):
+        from lan_p2p_core import process_recovery_work_batch
+
+        queued_peers = set()
+        queued_fragments = set()
+        queue_lock = threading.Lock()
+        producer_count = 24
+        peer_count = 800
+        barrier = threading.Barrier(producer_count)
+
+        def producer(index):
+            barrier.wait()
+            for offset in range(peer_count):
+                peer_id = "peer-{}".format(offset)
+                with queue_lock:
+                    queued_peers.add(peer_id)
+                    if (offset + index) % 7 == 0:
+                        queued_fragments.add(peer_id)
+
+        workers = [threading.Thread(target=producer, args=(i,))
+                   for i in range(producer_count)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=10)
+            self.assertFalse(worker.is_alive(), "event producer did not finish")
+
+        self.assertEqual(peer_count, len(queued_peers))
+        expected_fragments = {
+            "peer-{}".format(offset) for offset in range(peer_count)
+            if any((offset + index) % 7 == 0 for index in range(producer_count))
+        }
+        self.assertEqual(expected_fragments, queued_fragments)
+
+        handled = []
+        completed, deferred, error = process_recovery_work_batch(
+            sorted(queued_peers), handled.append)
+        self.assertIsNone(error)
+        self.assertEqual([], deferred)
+        self.assertEqual(peer_count, len(completed))
+        self.assertEqual(queued_peers, set(handled))
+
+    def test_coalesced_burst_performs_one_scan_and_empty_idle_scan_skips_peer_snapshot(self):
+        from lan_p2p_core import scan_recovery_peer_snapshot
+
+        due_calls = []
+        known_calls = []
+        burst_peers = {"peer-{}".format(i) for i in range(1200)}
+
+        def due_loader(database, scope, limit):
+            due_calls.append((database, scope, limit))
+            return []
+
+        def known_loader(database, scope, limit):
+            known_calls.append((database, scope, limit))
+            return []
+
+        result = scan_recovery_peer_snapshot(
+            ":memory:", "server2", pending_peer_ids=burst_peers,
+            due_peer_loader=due_loader, known_peer_loader=known_loader)
+        self.assertEqual(burst_peers, result[0])
+        self.assertEqual(1, len(due_calls))
+        self.assertEqual(1, len(known_calls))
+
+        due_calls.clear()
+        known_calls.clear()
+        result = scan_recovery_peer_snapshot(
+            ":memory:", "server2", pending_peer_ids=(),
+            fragment_window_peers=(), due_peer_loader=due_loader,
+            known_peer_loader=known_loader)
+        self.assertEqual((set(), {}), result)
+        self.assertEqual(1, len(due_calls))
+        self.assertEqual([], known_calls)
+
+    def test_idle_wait_is_indefinite_and_retry_backoff_is_bounded(self):
+        from lan_p2p_core import (
+            recovery_scan_wait_timeout_seconds,
+            recovery_scan_retry_delay_seconds,
+        )
+
+        self.assertIsNone(recovery_scan_wait_timeout_seconds(None))
+        self.assertEqual(0.0, recovery_scan_wait_timeout_seconds(1000, now_ms=1000))
+        self.assertEqual(15.0, recovery_scan_retry_delay_seconds(
+            100, base_seconds=1.0, max_seconds=15.0))
+        self.assertEqual(60.0, recovery_scan_retry_delay_seconds(
+            100, base_seconds=10.0, max_seconds=60.0))
