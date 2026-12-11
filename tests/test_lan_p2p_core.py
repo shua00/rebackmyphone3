@@ -3664,7 +3664,16 @@ class LanP2PCoreTests(unittest.TestCase):
             self.assertIn("_V2_RECOVERY_RETRY_PEERS = set()", source, filename)
             self.assertIn("_V2_RECOVERY_INFLIGHT = set()", source, filename)
             self.assertIn("def _retry_deferred_v2_peer_recoveries():", source, filename)
-            self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
+            if filename == "server2.py":
+                self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", source, filename)
+                self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
+                self.assertIn("next_outgoing_retry_due_at_ms", source, filename)
+            else:
+                if filename == "server2.py":
+                self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", source, filename)
+                self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
+            else:
+                self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
             if filename == "server2.py":
                 self.assertIn("scan_recovery_peer_snapshot(", source, filename)
                 self.assertIn("due_loader = due_peer_loader or list_due_outgoing_peers", (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8"))
@@ -8034,6 +8043,8 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                         "UDP_PORT": 8889,
                         "UDP_LISTEN_PORT": 8888,
                         "UDP_CHAT_SEND_LOCK": object(),
+                        "_V2_RECOVERY_RETRY_LOCK": __import__("threading").Lock(),
+                        "_V2_RECOVERY_WAKE_EVENT": __import__("threading").Event(),
                         "list_known_peer_snapshot": lambda *args, **kwargs: peer_rows,
                         "encode_packet": encode,
                         "build_authenticated_chat_fragment_packets":
@@ -8247,6 +8258,7 @@ class PythonRecoveryWorkerLifecycleTests(unittest.TestCase):
                     "_V2_RECOVERY_WORKER_STARTED": False,
                     "_V2_RECOVERY_SCHEMA_READY": False,
                     "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
+                    "_V2_RECOVERY_WAKE_EVENT": threading.Event(),
                     "ensure_outbox_retry_schema": lambda db: (_ for _ in ()).throw(
                         sqlite3.OperationalError("database is locked")),
                     "threading": types.SimpleNamespace(Thread=FakeThread),
@@ -8301,6 +8313,7 @@ class PythonRecoveryWorkerLifecycleTests(unittest.TestCase):
                     "_V2_RECOVERY_WORKER_STARTED": False,
                     "_V2_RECOVERY_SCHEMA_READY": False,
                     "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
+                    "_V2_RECOVERY_WAKE_EVENT": threading.Event(),
                     "ensure_outbox_retry_schema": lambda db: None,
                     "threading": types.SimpleNamespace(Thread=FakeThread),
                     "print_lock": FakeLock(),
