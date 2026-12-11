@@ -48,7 +48,9 @@ public class TrackingServiceLifecycleTest {
         volatile int lastSourcePort = -1;
         volatile int lastLength = -1;
 
-        TracingDatagramSocket() throws java.net.SocketException { super(null); }
+        TracingDatagramSocket() throws java.net.SocketException {
+            super((java.net.SocketAddress) null);
+        }
 
         @Override public void receive(DatagramPacket packet) throws java.io.IOException {
             super.receive(packet);
