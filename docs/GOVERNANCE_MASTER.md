@@ -1080,3 +1080,11 @@
 - Earlier Run #3145 and #3146 failures were test compilation issues (unqualified `AtomicReference` construction); fixed in the final tested commit. They are not counted as passes. Final Run #3147 is the complete green validation.
 - Evidence boundary: this is a deterministic Robolectric/service-level monitor race using production resource objects and real local UDP socket binding. It does not prove Android OS/OEM callback interleavings, kernel `Network.bindSocket` routing, ZTE STA/AP/VPN packet reachability, field recovery latency or idle power. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
 - Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open / unmerged, base `test/primary-snapshot-base-20261210`, tested code SHA `a358a7d203fba401a526c815edc904de86fa65c7`, merge base unchanged. No merge authorization is implied.
+
+
+## 2026-12-11 — LAN P2P v2 最终验收矩阵
+
+- 新增 `docs/LAN_P2P_V2_FINAL_ACCEPTANCE_MATRIX.md` 作为六批应用层生命周期/并发验证的统一验收矩阵，记录每类测试的证据等级、尚未证明的系统/设备边界及 Stage 0 进入门禁。
+- 第六批最终 Run #3147 / 48743023875 为 8/8 Jobs success；这不代表 Stage 0 或真机验收通过。
+- 生产分支保持冻结（HEAD `3f48995e857212dd42b94063f9e2e398511f8161`）；PR #9 仍 Open / unmerged；Stage 0 IN_PROGRESS / NOT PASSED；未经明确授权不得合并或启动真机验收。
+- 下一优先事项为 Python `chat.py` / `rescue2.py` / `server2.py` 真实 Listener Harness 门禁，范围按验收矩阵第 4 节执行。
