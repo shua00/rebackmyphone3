@@ -3023,3 +3023,13 @@ User-provided read-only Armbian output confirms systemd `devicefinder.service` r
 Repository comparison: production `feature/lan-p2p-v2-only` and isolated candidate `fix/primary-snapshot-dispatch-20261210` both contain the v2-only `server2.py` build marker `20261122-1200-r3`; their file blobs differ from each other (candidate includes Stage 0 listener lifecycle changes). Thus the target's installed/running script is stale and is not the candidate Stage 0 implementation. The user output also confirms `/root/server2.py` and the running process resolve to the same file/hash; no alternate script path is in use.
 
 **Gate result: NOT PASSED / BLOCKED.** The in-repo Stage 0 code and Run #3163 (7 success, Android Build skipped; Python 636 passed / 1 skipped) do not validate the older deployed r1 process. Do not start Batch 1 as if Stage 0 passed; do not claim deployment parity. No deployment, service restart, or host mutation was performed by this audit. Next action requires an explicitly approved maintenance deployment of the reviewed candidate server-side files, with backup, version/hash verification, controlled service restart, and re-running the real subprocess/handshake/SIGTERM/port-release checks against the deployed version. Production Android branch remains frozen; PR #9 remains Open/unmerged.
+
+
+## Stage 0 — Windows-native server2.py process lifecycle gate added (2026-12-11)
+
+- 本批按“先在 Windows 运行最新版 server2.py，并带上项目模块”实施；不再只做静态编译或 Socket Binding 单测。
+- `server2.py` 在 Windows 存在 `signal.SIGBREAK` 时注册同一进程停止处理器。Windows CI 使用独立进程组发送 `CTRL_BREAK_EVENT`，走 Stop Event、关闭 UDP Listener Socket、退出及 dispatcher `atexit` 清理路径；POSIX SIGTERM 行为保持不变。
+- 新增 `tests/test_server2_windows_lifecycle.py`，将候选 `server2.py`、`lan_p2p_core.py`、`lan_p2p_network_paths.py` 复制到全新临时目录启动，避免使用仓库外旧模块、旧数据库或旧部署文件。测试等待独立 8081 Ready（DB、UDP、dispatcher），从 UDP 8888 发起认证 HELLO，验证服务端 ACK、reverse nonce challenge、nonce-bound ACK 和 SQLite Peer Endpoint active，随后发送 CTRL_BREAK_EVENT 并验证进程退出及 UDP 8887 可重新绑定。
+- `.github/workflows/build.yml` 新增独立 Windows Job：安装 `requirements-lan-p2p.txt`，编译入口和依赖模块，运行上述真实子进程集成测试；总 build Job 显式依赖该门禁。现有 Linux 全量 Python 测试、Windows Socket Binding、Linux/Windows 三节点与 Rescue2 模拟器 Job 保留。
+- 候选提交：Windows SIGBREAK handler `815f5a787b217bae61da838b66649d7aa8756082`；Windows lifecycle test `75b62d7ed6258675ce77174296f6d57e63032a62`；workflow `b2183e731f893871cbc432c0f7a3e384cd99f71e`。CI 尚待最终结论，当前不得记为通过。
+- 证据边界：该测试计划验证 Windows Python 原生进程控制、实际 UDP Socket 和真实 peer nonce 握手；它不是 Armbian/Linux SIGTERM 的替代项，也不能证明目标机当前已部署候选版本。Armbian 仍运行旧 `v2.5.13-r1`，目标机版本门禁继续 BLOCKED；Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，生产分支冻结、PR #9 不合并、真机验收暂停。
