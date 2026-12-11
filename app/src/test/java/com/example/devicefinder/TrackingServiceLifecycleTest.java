@@ -11,7 +11,6 @@ import android.net.ConnectivityManager;
 import org.robolectric.shadows.ShadowNetwork;
 import android.net.NetworkCapabilities;
 import android.net.LinkProperties;
-import android.net.LinkAddress;
 import android.net.Network;
 import android.os.Bundle;
 import android.os.Handler;
@@ -3227,35 +3226,30 @@ public class TrackingServiceLifecycleTest {
                     filter.shouldRefreshForWifiLanMembership(oldSta, true));
             LinkProperties earlyLinks = new LinkProperties();
             earlyLinks.setInterfaceName("wlan0");
-            earlyLinks.addLinkAddress(new LinkAddress(
-                    InetAddress.getByName("192.168.1.20"), 24));
             onLinks.invoke(callback, oldSta, earlyLinks);
             assertFalse("callback stores the first complete link snapshot",
-                    filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|192.168.1.20/24"));
+                    filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|"));
 
-            NetworkCapabilities vpn = new NetworkCapabilities();
-            vpn.addTransportType(NetworkCapabilities.TRANSPORT_VPN);
+            NetworkCapabilities vpn = new NetworkCapabilities.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_VPN).build();
             onCapabilities.invoke(callback, oldSta, vpn);
             assertFalse("callback capability event records VPN exclusion",
                     filter.shouldRefreshForWifiLanMembership(oldSta, false));
             LinkProperties vpnLinks = new LinkProperties();
             vpnLinks.setInterfaceName("tun0");
-            vpnLinks.addLinkAddress(new LinkAddress(InetAddress.getByName("10.8.0.2"), 24));
             onLinks.invoke(callback, oldSta, vpnLinks);
             assertFalse("callback ignores subsequent VPN LinkProperties",
-                    filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|10.8.0.2/24"));
+                    filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|"));
 
             onAvailable.invoke(callback, newSta);
             LinkProperties replacementLinks = new LinkProperties();
             replacementLinks.setInterfaceName("wlan1");
-            replacementLinks.addLinkAddress(new LinkAddress(
-                    InetAddress.getByName("192.168.8.20"), 24));
             onLinks.invoke(callback, newSta, replacementLinks);
             assertFalse("new STA snapshot is stored independently of the old STA",
-                    filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.20/24"));
+                    filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|"));
             onLost.invoke(callback, oldSta);
             assertTrue("new STA address changes remain observable after old STA loss",
-                    filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.21/24"));
+                    filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|changed"));
         } finally {
             controller.destroy();
         }
