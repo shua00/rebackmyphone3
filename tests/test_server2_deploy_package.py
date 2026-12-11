@@ -45,7 +45,7 @@ class Server2DeployPackageTests(unittest.TestCase):
             expected = hashlib.sha256(archive_path.read_bytes()).hexdigest()
             checksum_text = checksum_path.read_text(encoding="ascii")
             self.assertIn(expected, checksum_text)
-            self.assertIn("armbian_candidate_preflight.py", checksum_text)
+            with zipfile.ZipFile(archive_path) as archive:\n                sums_text = archive.read("SHA256SUMS").decode("utf-8")\n            self.assertIn("armbian_candidate_preflight.py", sums_text)
 
     def test_identical_inputs_produce_identical_archives(self):
         with tempfile.TemporaryDirectory() as temp:
