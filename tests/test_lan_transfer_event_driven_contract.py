@@ -43,7 +43,7 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
     def test_all_transfer_resource_capture_wrappers_hold_the_shared_reconcile_lock(self):
         cases = (
             ("private void refreshLanTransferTcpListener(String reason)",
-             "private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm, LanTransferPathSet paths)",
+             "private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm,",
              "currentLanTransferPathSet(cm)",
              "refreshLanTransferTcpListener(reason, cm, paths)"),
             ("private void refreshLanTransferPairingControlHost(String reason)",
