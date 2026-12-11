@@ -3230,10 +3230,9 @@ public class TrackingServiceLifecycleTest {
             assertFalse("callback stores the first complete link snapshot",
                     filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|"));
 
-            NetworkCapabilities vpn = new NetworkCapabilities.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_VPN).build();
-            onCapabilities.invoke(callback, oldSta, vpn);
-            assertFalse("callback capability event records VPN exclusion",
+            NetworkCapabilities excluded = new NetworkCapabilities();
+            onCapabilities.invoke(callback, oldSta, excluded);
+            assertFalse("callback capability event records non-Wi-Fi exclusion",
                     filter.shouldRefreshForWifiLanMembership(oldSta, false));
             LinkProperties vpnLinks = new LinkProperties();
             vpnLinks.setInterfaceName("tun0");
