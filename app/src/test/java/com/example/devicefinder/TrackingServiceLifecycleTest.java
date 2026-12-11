@@ -2853,6 +2853,20 @@ public class TrackingServiceLifecycleTest {
             serviceB.handleSecondaryLanRealtimePacket(
                     endpointB.socket, delivered, android.os.SystemClock.elapsedRealtime(),
                     endpointB.context);
+            Object receiverIoValue = field(serviceB, "lanChatIoExecutor");
+            assertTrue("receiver must use the production bounded chat IO executor",
+                    receiverIoValue instanceof java.util.concurrent.ThreadPoolExecutor);
+            java.util.concurrent.ThreadPoolExecutor receiverIo =
+                    (java.util.concurrent.ThreadPoolExecutor) receiverIoValue;
+            long receiverDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (System.nanoTime() < receiverDeadline
+                    && (receiverIo.getActiveCount() != 0 || !receiverIo.getQueue().isEmpty())) {
+                Thread.sleep(10L);
+            }
+            assertEquals("receiver must finish durable Inbox and synchronous ACK dispatch",
+                    0, receiverIo.getActiveCount());
+            assertTrue("receiver chat IO queue must be drained before restoring sender identity",
+                    receiverIo.getQueue().isEmpty());
             setTestDeviceId(serviceA, peerA);
             // The receiver's production handler persists Inbox before sending stored ACK.
             // The sender's real replacement primary receive loop must ingest and persist it.
