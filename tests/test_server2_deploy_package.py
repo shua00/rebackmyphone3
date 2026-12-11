@@ -21,7 +21,8 @@ class Server2DeployPackageTests(unittest.TestCase):
             with zipfile.ZipFile(archive_path) as archive:
                 names = set(archive.namelist())
                 self.assertEqual(names, set(RUNTIME_FILES) | {
-                    "DEPLOYMENT_README.md", "manifest.json", "SHA256SUMS",\n                    "armbian_candidate_preflight.py"})
+                    "DEPLOYMENT_README.md", "manifest.json", "SHA256SUMS",
+                    "armbian_candidate_preflight.py"})
                 self.assertNotIn("track_history.db", names)
                 self.assertNotIn("chat_dedup.sqlite3", names)
                 self.assertFalse(any(name.startswith("uploads/") for name in names))
@@ -36,9 +37,15 @@ class Server2DeployPackageTests(unittest.TestCase):
                     data = archive.read(name)
                     self.assertEqual(hashlib.sha256(data).hexdigest(),
                                      packaged_manifest["runtime_files"][name]["sha256"])
-                preflight = archive.read("armbian_candidate_preflight.py")\n                self.assertEqual(\n                    hashlib.sha256(preflight).hexdigest(),\n                    packaged_manifest["preflight_tool"]["armbian_candidate_preflight.py"]["sha256"])\n                self.assertIn("回滚".encode("utf-8"), archive.read("DEPLOYMENT_README.md"))
+                preflight = archive.read("armbian_candidate_preflight.py")
+                self.assertEqual(
+                    hashlib.sha256(preflight).hexdigest(),
+                    packaged_manifest["preflight_tool"]["armbian_candidate_preflight.py"]["sha256"])
+                self.assertIn("回滚".encode("utf-8"), archive.read("DEPLOYMENT_README.md"))
             expected = hashlib.sha256(archive_path.read_bytes()).hexdigest()
-            checksum_text = checksum_path.read_text(encoding="ascii")\n            self.assertIn(expected, checksum_text)\n            self.assertIn("armbian_candidate_preflight.py", checksum_text)
+            checksum_text = checksum_path.read_text(encoding="ascii")
+            self.assertIn(expected, checksum_text)
+            self.assertIn("armbian_candidate_preflight.py", checksum_text)
 
     def test_identical_inputs_produce_identical_archives(self):
         with tempfile.TemporaryDirectory() as temp:
