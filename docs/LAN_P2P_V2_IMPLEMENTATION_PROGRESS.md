@@ -2971,3 +2971,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Earlier Run #3145 and #3146 failures were test compilation issues (unqualified `AtomicReference` construction); fixed in the final tested commit. They are not counted as passes. Final Run #3147 is the complete green validation.
 - Evidence boundary: this is a deterministic Robolectric/service-level monitor race using production resource objects and real local UDP socket binding. It does not prove Android OS/OEM callback interleavings, kernel `Network.bindSocket` routing, ZTE STA/AP/VPN packet reachability, field recovery latency or idle power. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
 - Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open / unmerged, base `test/primary-snapshot-base-20261210`, tested code SHA `a358a7d203fba401a526c815edc904de86fa65c7`, merge base unchanged. No merge authorization is implied.
+
+
+## 最终验收矩阵收敛（2026-12-11）
+
+- 新增 `docs/LAN_P2P_V2_FINAL_ACCEPTANCE_MATRIX.md`，把六批 Path Snapshot、NetworkCallback、刷新合并、单一快照发布、主 Listener 接管、Socket Binding、Dispatch/ACK/Outbox/Inbox、Transfer Owner、Service teardown 与跨平台 CI 证据收敛为矩阵。
+- 明确区分已覆盖的应用层确定性证据与未通过/未证明项目：Stage 0 Python Listener Harness、Android OS/OEM 回调、真实 Network.bindSocket 内核路由、三设备 LAN 实测、现场恢复时延、静置 CPU/唤醒/功耗。
+- 本批为文档审计，不增加同义测试，不修改 Android runtime、协议、数据库、依赖、workflow 或生产分支。
+- 第六批最终 CI 仍以 Run #3147 / 48743023875（8/8 Jobs success）为准；生产 HEAD 仍为 `3f48995e857212dd42b94063f9e2e398511f8161`；PR #9 Open / unmerged；Stage 0 IN_PROGRESS / NOT PASSED；真机验收暂停。
+- 下一批唯一优先事项：按矩阵第 4 节完成 Stage 0 Python Listener Harness 的真实 Listener 验收，不提前进入 Android 真机或生产分支变更。
