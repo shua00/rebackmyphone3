@@ -1154,3 +1154,9 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - 为避免包名仍使用历史 r3，`server2.py` 当前候选版本提升为 `20261211-1915-r4`。Run #3175 / [48771332841](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841)，HEAD `0112a596e51015d0e66019339dcc2a9e25ec7587`：全部验证 Jobs success，打包 Job success，Android build 按路径门禁 skipped；Python 639 tests OK（2 skipped）。Android 完整构建/单测已在 Run #3173 成功。
 - Artifact：`server2-armbian-minimal-candidate`，ID `16516812169`，大小 `113497` bytes；下载：[r4 最小部署包](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841/artifacts/16516812169)。包文件 `server2-20261211-1915-r4-armbian-minimal.zip` SHA-256 `8637daadeeeba58cb1cdda2e8b8c06806a858057ddbf79d62d2b8ab9cda733fa`。包内四个运行载荷：server2.py、lan_p2p_core.py、lan_p2p_network_paths.py、requirements-lan-p2p.txt；另含 README、manifest 和 SHA256SUMS。数据库、uploads、日志、密钥、systemd unit 不打包。
 - 当前只完成候选包生成与审计，不代表部署授权。Armbian 仍运行旧 `v2.5.13-r1`；不覆盖文件、不停止/重启服务、不改 unit。需先核对 WorkingDirectory/服务用户/环境变量和数据库位置；默认端口冲突未隔离，禁止并行启动候选服务。Stage 0 目标机门禁仍 BLOCKED；生产分支冻结；PR #9 Open/unmerged；真机验收暂停。
+
+## 2026-12-11 — Armbian 候选端口与数据隔离审计
+
+- 目标机只读证据：devicefinder.service 使用 root、WorkingDirectory=/root、ExecStart=/usr/bin/python3 -u /root/server2.py；Python 3.12.3；生产 TCP 8080/8081、UDP 8888 正在监听；/root/track_history.db 约 27MB，/root/uploads/logs 与 media 存在；chat_dedup.sqlite3 未找到；psutil 缺失。
+- 候选 r4 UDP 默认端口 8887 与生产 8888 不冲突，但 HTTP 8080 和 health 8081 冲突。候选代码新增 DF_HTTP_PORT / DF_HEALTH_PORT / DF_UDP_LISTEN_PORT 配置，默认值不变；候选代码目录与 WorkingDirectory 必须分别隔离，避免 chat_dedup.sqlite3、track_history.db、uploads 与生产数据混用。
+- 允许范围：候选分支代码、文档、自动化测试和 CI。禁止范围：生产分支、Armbian 安装/依赖/文件/数据库、systemd unit、服务启停、正式端口和数据迁移。Stage 0 目标机门禁继续 BLOCKED，直到用户另行授权并完成隔离验证及部署前备份审查。
