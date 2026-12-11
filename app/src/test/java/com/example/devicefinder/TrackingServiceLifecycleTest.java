@@ -2870,9 +2870,43 @@ public class TrackingServiceLifecycleTest {
             setTestDeviceId(serviceA, peerA);
             // The receiver's production handler persists Inbox before sending stored ACK.
             // The sender's real replacement primary receive loop must ingest and persist it.
-            awaitTargetStatus(storeA, messageId, peerB, "acked");
+            long ackDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4L);
+            List<LanChatStore.Target> targets = Collections.emptyList();
+            while (System.nanoTime() < ackDeadline) {
+                targets = storeA.loadTargets(messageId);
+                if (!targets.isEmpty() && "acked".equals(targets.get(0).status)) break;
+                Thread.sleep(10L);
+            }
+            if (targets.isEmpty() || !"acked".equals(targets.get(0).status)) {
+                Object ackValue = field(serviceA, "lanChatAckExecutor");
+                StringBuilder diagnostic = new StringBuilder("sender ACK not committed");
+                diagnostic.append(" targets=");
+                for (LanChatStore.Target target : targets) {
+                    diagnostic.append("{peer=").append(target.peerId)
+                            .append(",status=").append(target.status)
+                            .append(",attempts=").append(target.attemptCount)
+                            .append(",endpoint=").append(target.endpointIp).append(':')
+                            .append(target.endpointPort).append('}');
+                }
+                diagnostic.append(" senderContextCurrent=").append(senderContext.isCurrent())
+                        .append(" senderLeaseCurrent=").append(runtimeA.isCurrent(senderLease))
+                        .append(" routeCurrent=").append(registryA.getFreshPeerRouteBinding(peerB,
+                                currentPath.snapshotFingerprint(),
+                                android.os.SystemClock.elapsedRealtime()) != null)
+                        .append(" senderSocket=").append(senderSocket.getLocalSocketAddress())
+                        .append(" receiverSocket=").append(endpointB.socket.getLocalSocketAddress());
+                if (ackValue instanceof java.util.concurrent.ThreadPoolExecutor) {
+                    java.util.concurrent.ThreadPoolExecutor ackExecutor =
+                            (java.util.concurrent.ThreadPoolExecutor) ackValue;
+                    diagnostic.append(" ackExecutor{active=").append(ackExecutor.getActiveCount())
+                            .append(",queued=").append(ackExecutor.getQueue().size())
+                            .append(",completed=").append(ackExecutor.getCompletedTaskCount()).append('}');
+                }
+                throw new AssertionError(diagnostic.toString());
+            }
 
-            List<LanChatStore.Target> targets = storeA.loadTargets(messageId);
+            // Preserve the single fixed target and inspect the durable receiver Inbox.
+            targets = storeA.loadTargets(messageId);
             assertEquals("path recovery must not expand the frozen recipient set",
                     1, targets.size());
             assertEquals(peerB, targets.get(0).peerId);
