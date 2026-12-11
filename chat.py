@@ -27,9 +27,44 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # ================= 配置区 =================
-WEB_PORT = 8082
-UDP_DEVICE_PORT = 8888
-UDP_PORT = 8890  # 独立监听端口，避免与 server2/rescue2 冲突
+def _read_env_port(name, default):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return int(default)
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("{} must be an integer port".format(name)) from exc
+    if not 1 <= value <= 65535:
+        raise ValueError("{} must be between 1 and 65535".format(name))
+    return value
+
+
+def _read_env_port_value(raw, name):
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("{} contains a non-integer port".format(name)) from exc
+    if not 1 <= value <= 65535:
+        raise ValueError("{} contains a port outside 1..65535".format(name))
+    return value
+
+
+def _read_peer_ports():
+    ports = [UDP_DEVICE_PORT, UDP_PORT]
+    raw = os.environ.get("DF_LAN_PEER_UDP_PORTS", "8887,8888,8889,8890")
+    for item in raw.split(","):
+        item = item.strip()
+        if item:
+            port = _read_env_port_value(item, "DF_LAN_PEER_UDP_PORTS")
+            if port not in ports:
+                ports.append(port)
+    return tuple(ports)
+
+
+WEB_PORT = _read_env_port("DF_CHAT_WEB_PORT", 8082)
+UDP_DEVICE_PORT = _read_env_port("DF_CHAT_UDP_DEVICE_PORT", 8888)
+UDP_PORT = _read_env_port("DF_CHAT_UDP_LISTEN_PORT", 8890)
 UDP_LISTENER_SOCKET = None
 _V2_STOP_EVENT = threading.Event()
 UDP_CHAT_SEND_LOCK = threading.Lock()
@@ -44,12 +79,19 @@ _V2_RECOVERY_SCHEMA_READY = False
 
 RESCUE_SECRET = "your_private_secret_key"  # ⚠️ 必须与手机端一致
 from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
-PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_history.sqlite3"), "chat.py")
-SERVER2_URL = "http://127.0.0.1:8080"      # server2.py 的地址
+CHAT_DB = os.environ.get(
+    "DF_CHAT_DB_PATH",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_history.sqlite3"))
+PEER_NODE_ID = load_stable_peer_id(CHAT_DB, "chat.py")
+SERVER2_URL = os.environ.get("DF_CHAT_SERVER2_URL", "http://127.0.0.1:8080").rstrip("/")
+SERVER2_HEALTH_URL = os.environ.get(
+    "DF_CHAT_HEALTH_URL", SERVER2_URL.replace(":8080", ":8081"))
+CHAT_MODE = os.environ.get("DF_CHAT_MODE", "auto").strip().lower()
+if CHAT_MODE not in ("auto", "standalone", "proxy"):
+    raise ValueError("DF_CHAT_MODE must be auto, standalone, or proxy")
 # ==========================================
 
 PROXY_MODE = False          # 由启动时探测决定
-CHAT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_history.sqlite3")
 print_lock = threading.Lock()
 
 
@@ -230,7 +272,7 @@ def broadcast_chat_message(payload_str):
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     try:
         for t in targets:
-            for target_port in (UDP_DEVICE_PORT, 8887, 8889, UDP_PORT):
+            for target_port in _read_peer_ports():
                 for _ in range(3):
                     try:
                         sock.sendto(data, (t, target_port))
@@ -774,7 +816,7 @@ def udp_listener():
             subnet_broadcasts.append("255.255.255.255")
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "chat.py", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_PORT, [8888, 8887, 8889],
+                UDP_PORT, list(_read_peer_ports()),
                 list(dict.fromkeys(subnet_broadcasts)),
                 db_path=CHAT_DB, receiver_scope="chat.py")
             print(f"🎧 UDP 监听已启动 (端口 {UDP_PORT})，等待对讲机消息...")
@@ -825,7 +867,7 @@ def _runtime_health_snapshot():
     dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
     if PROXY_MODE:
         try:
-            with urllib.request.urlopen(SERVER2_URL.replace(":8080", ":8081") + "/health", timeout=1) as response:
+            with urllib.request.urlopen(SERVER2_HEALTH_URL + "/health", timeout=1) as response:
                 backend = json.loads(response.read().decode("utf-8", errors="replace"))
             udp_ready = bool(backend.get("ready"))
         except Exception:
@@ -960,7 +1002,10 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     _install_shutdown_handlers()
-    PROXY_MODE = is_server2_running()
+    PROXY_MODE = (CHAT_MODE == "proxy" or
+                   (CHAT_MODE == "auto" and is_server2_running()))
+    if CHAT_MODE == "proxy" and not is_server2_running():
+        raise RuntimeError("DF_CHAT_MODE=proxy but configured server2 endpoint is unavailable")
 
     print("=" * 50)
     if PROXY_MODE:
@@ -971,7 +1016,7 @@ if __name__ == '__main__':
         print("   提示：启动后 server2.py 若重启/掉线，本进程不会自动切换模式，需重启 chat.py")
     else:
         print("🔌 未检测到 server2.py → chat.py 进入【独立模式】")
-        print(f"   自行监听 UDP {UDP_PORT}，向 8888/8889/8890 发送子网+全局广播")
+        print(f"   自行监听 UDP {UDP_PORT}，广播目标端口: {_read_peer_ports()}")
         subnet = get_subnet_broadcast()
         print(f"   当前子网广播地址: {subnet if subnet != '255.255.255.255' else '(未检测到内网 IP，仅全局广播)'}")
         threading.Thread(target=udp_listener, daemon=True).start()

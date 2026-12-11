@@ -123,12 +123,42 @@ PACKAGE_NAME = "com.example.devicefinder"
 RESCUE_SECRET = "your_private_secret_key"
 from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
 from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, is_outgoing_discovery_pending, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
-PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "rescue2")
+def _read_env_port(name, default):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return int(default)
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("{} must be an integer port".format(name)) from exc
+    if not 1 <= value <= 65535:
+        raise ValueError("{} must be between 1 and 65535".format(name))
+    return value
+
+
+def _read_peer_ports():
+    ports = [UDP_DEVICE_PORT, UDP_PORT]
+    raw = os.environ.get("DF_LAN_PEER_UDP_PORTS", "8887,8888,8889,8890")
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            port = int(item)
+        except ValueError as exc:
+            raise ValueError("DF_LAN_PEER_UDP_PORTS contains a non-integer port") from exc
+        if not 1 <= port <= 65535:
+            raise ValueError("DF_LAN_PEER_UDP_PORTS contains a port outside 1..65535")
+        if port not in ports:
+            ports.append(port)
+    return tuple(ports)
+
+
 DEFAULT_SERVER_URL = "http://dingwei.bai001.de5.net/api/report"
 DEFAULT_CONFIG_URL = "https://your-config-url.com/config.txt"
-LOG_PORT = 9090
-UDP_DEVICE_PORT = 8888
-UDP_PORT = 8889  # 独立监听端口，避免与 server2.py 的 8888 冲突
+LOG_PORT = _read_env_port("DF_RESCUE_LOG_PORT", 9090)
+UDP_DEVICE_PORT = _read_env_port("DF_RESCUE_UDP_DEVICE_PORT", 8888)
+UDP_PORT = _read_env_port("DF_RESCUE_UDP_LISTEN_PORT", 8889)  # 独立监听端口
 UDP_LISTENER_SOCKET = None
 _V2_STOP_EVENT = threading.Event()
 UDP_CHAT_SEND_LOCK = threading.Lock()
@@ -173,12 +203,17 @@ RECEIVER_OK = False
 UDP_OK = False
 _LAST_UDP_MSG = {}
 _LAST_UDP_MSG_TTL = 10
-_CHAT_DEDUP_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3")
+_CHAT_DEDUP_DB = os.environ.get(
+    "DF_RESCUE_DB_PATH",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"))
+PEER_NODE_ID = load_stable_peer_id(_CHAT_DEDUP_DB, "rescue2")
 _CHAT_DEDUP_LOCK = threading.Lock()
 print_lock = threading.Lock()  # v2.0.2 补丁：全局打印锁，防多线程输出错乱
 
 # Bounded local diagnostics: never write packet bodies, chat content or credentials.
-_DIAG_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rescue2_runtime.log")
+_DIAG_LOG_PATH = os.environ.get(
+    "DF_RESCUE_DIAG_LOG_PATH",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "rescue2_runtime.log"))
 _DIAG_LOGGER = logging.getLogger("rescue2.runtime")
 _DIAG_LOGGER.setLevel(logging.INFO)
 _DIAG_LOGGER.propagate = False
@@ -1300,7 +1335,7 @@ def udp_listener():
                 [*subnet_broadcasts, "255.255.255.255"]))
             announced = send_startup_peer_beacon(
                 sock, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_PORT, [8888, 8887, 8890],
+                UDP_PORT, list(_read_peer_ports()),
                 subnet_broadcasts,
                 db_path=_CHAT_DEDUP_DB, receiver_scope="rescue2")
             _diag_event("udp_listener_started", bind="0.0.0.0", port=UDP_PORT,
@@ -2465,10 +2500,15 @@ if __name__ == "__main__":
     time.sleep(0.3)
     threading.Thread(target=udp_listener, daemon=True).start()
     time.sleep(0.3)
-    try:
-        main()
-    except KeyboardInterrupt:
-        _V2_STOP_EVENT.set()
-        _V2_PACKET_DISPATCHER.close()
-        print("\n手动中断退出。")
-        sys.exit(0)
+    if os.environ.get("DF_RESCUE_HEADLESS", "0").strip() == "1":
+        print("[RS] headless listener harness ready", flush=True)
+        while not _V2_STOP_EVENT.wait(0.25):
+            pass
+    else:
+        try:
+            main()
+        except KeyboardInterrupt:
+            _V2_STOP_EVENT.set()
+            _V2_PACKET_DISPATCHER.close()
+            print("\n手动中断退出。")
+            sys.exit(0)
