@@ -502,7 +502,7 @@ class LanP2PCoreTests(unittest.TestCase):
         start = source.index("def udp_listener():")
         end = source.index("\n\nclass RequestHandler", start)
         listener = source[start:end]
-        self.assertIn("while True:", listener)
+        self.assertIn("while not _V2_STOP_EVENT.is_set():", listener)
         self.assertIn("udp_sock.bind(('0.0.0.0', UDP_PORT))", listener)
         self.assertLess(listener.index("udp_sock.bind("),
                         listener.index("_start_v2_recovery_retry_worker()"))
@@ -534,7 +534,7 @@ class LanP2PCoreTests(unittest.TestCase):
             ]
             ends = [value for value in end_candidates if value >= 0]
             listener = source[start:min(ends)] if ends else source[start:]
-            self.assertIn("while True:", listener, filename)
+            self.assertIn("while not _V2_STOP_EVENT.is_set():", listener, filename)
             self.assertIn(f"{socket_name}.close()", listener, filename)
             self.assertIn("finally:", listener, filename)
             self.assertIn(f"{socket_name}.bind(", listener, filename)
