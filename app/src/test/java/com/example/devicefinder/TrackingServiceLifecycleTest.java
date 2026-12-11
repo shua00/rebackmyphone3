@@ -2698,12 +2698,10 @@ public class TrackingServiceLifecycleTest {
         final String messageId = "path-resume-e2e-" + System.nanoTime();
         final String body = "path refresh resumes the original durable Outbox message";
         final String secret = "your_private_secret_key";
-        final Inet4Address firstAddress =
-                (Inet4Address) InetAddress.getByName("127.0.0.1");
-        final Inet4Address currentAddress =
-                (Inet4Address) InetAddress.getByName("127.0.0.3");
-        final Inet4Address receiverAddress =
-                (Inet4Address) InetAddress.getByName("127.0.0.2");
+        final SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        final Inet4Address localAddress = local.address;
+        final int firstPrefix = local.prefixLength;
+        final int currentPrefix = firstPrefix == 32 ? 31 : firstPrefix + 1;
         ServiceController<RealPrimaryListenerService> controllerA =
                 Robolectric.buildService(RealPrimaryListenerService.class).create();
         ServiceController<TrackingService> controllerB =
@@ -2727,8 +2725,23 @@ public class TrackingServiceLifecycleTest {
                     LanTransferPathSet.class, android.net.Network.class);
             refresh.setAccessible(true);
 
+            setTestDeviceId(serviceA, peerA);
+            LanChatStore storeA = (LanChatStore) field(serviceA, "lanChatStore");
+            java.util.Map<String, java.net.InetSocketAddress> frozenRecipients =
+                    Collections.singletonMap(peerB,
+                            new java.net.InetSocketAddress(localAddress, 8889));
+            assertTrue("message must be durably queued before Listener readiness",
+                    storeA.enqueueWithRecipientSnapshot(messageId, peerA, body,
+                            System.currentTimeMillis(), frozenRecipients));
+            for (int attempt = 1; attempt <= LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS; attempt++) {
+                assertTrue("precondition: exhaust original fixed target retry budget " + attempt,
+                        storeA.markAttempt(messageId, peerB, localAddress.getHostAddress() + ":8889", ""));
+            }
+            assertTrue("exhausted target must wait for a Listener-ready recovery event",
+                    storeA.loadPending(10).isEmpty());
+
             LanNetworkPath firstPath = LanNetworkPath.localInterfaceCandidate(
-                    "lo", firstAddress, 8, null);
+                    local.interfaceName, localAddress, firstPrefix, null);
             LanTransferPathSet firstPlan = LanTransferPathSet.select(
                     Collections.emptyList(), Collections.singletonList(firstPath),
                     Collections.emptySet());
@@ -2749,7 +2762,7 @@ public class TrackingServiceLifecycleTest {
             // reconciliation must retire the old receive-loop Lease/socket and publish
             // a replacement before the Outbox retry can use the current route.
             LanNetworkPath currentPath = LanNetworkPath.localInterfaceCandidate(
-                    "lo", currentAddress, 8, null);
+                    local.interfaceName, localAddress, currentPrefix, null);
             LanTransferPathSet currentPlan = LanTransferPathSet.select(
                     Collections.emptyList(), Collections.singletonList(currentPath),
                     Collections.emptySet());
@@ -2787,14 +2800,15 @@ public class TrackingServiceLifecycleTest {
             // The peer is on another loopback address, so both real UDP endpoints can bind
             // the same production port without sharing a socket or faking datagram delivery.
             endpointB = installServiceDatagramEndpoint(
-                    serviceB, "lo-peer-b", receiverAddress, 8, 8888, "path-resume-peer-b");
-            setTestDeviceId(serviceA, peerA);
+                    serviceB, local.interfaceName, localAddress, firstPrefix,
+                    8889, "path-resume-peer-b");
+            endpointB.socket.setSoTimeout(7000);
             setTestDeviceId(serviceB, peerB);
             LanChatPathRegistry registryA =
                     (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
             long verifiedAt = android.os.SystemClock.elapsedRealtime();
             registryA.recordVerifiedPeer(peerB, currentPath.snapshotFingerprint(),
-                    new java.net.InetSocketAddress(receiverAddress, 8888),
+                    new java.net.InetSocketAddress(localAddress, 8889),
                     verifiedAt, verifiedAt + 60000L, senderSocket, senderLease.generation);
             Method hasUsablePath = TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath");
             hasUsablePath.setAccessible(true);
@@ -2805,22 +2819,8 @@ public class TrackingServiceLifecycleTest {
                             currentPath.snapshotFingerprint(),
                             android.os.SystemClock.elapsedRealtime()));
 
-            LanChatStore storeA = (LanChatStore) field(serviceA, "lanChatStore");
-            java.util.Map<String, java.net.InetSocketAddress> frozenRecipients =
-                    Collections.singletonMap(peerB,
-                            new java.net.InetSocketAddress(receiverAddress, 8888));
-            assertTrue("message must be durably queued before listener recovery",
-                    storeA.enqueueWithRecipientSnapshot(messageId, peerA, body,
-                            System.currentTimeMillis(), frozenRecipients));
-
-            // Listener-ready recovery is the production scheduled callback. Invoke the
-            // same recovery entry point after proving the replacement Lease is current.
-            // It must use the already-frozen recipient and production send executor.
-            Method retry = TrackingService.class.getDeclaredMethod(
-                    "retryPendingLanChatMessages", boolean.class);
-            retry.setAccessible(true);
-            retry.invoke(serviceA, true);
-
+            // No direct retry call here: only the production Listener-ready callback may
+            // reopen the exhausted target and schedule the production Outbox executor.
             DatagramPacket delivered = receiveDatagram(endpointB.socket);
             JSONObject message = LanP2pProtocol.decode(delivered.getData(),
                     delivered.getOffset(), delivered.getLength(), secret);
