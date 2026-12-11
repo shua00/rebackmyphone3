@@ -131,4 +131,38 @@ public class LanTransferDiscoveryTest {
         assertNull(LanTransferDiscovery.parseBeacon("OTHER|peer-B|38471|38473","peer-A"));
         assertNull(LanTransferDiscovery.parseBeacon("LTFD1|peer-B|38471|38473|extra","peer-A"));
     }
+
+    @Test public void closingOneUnstartedDiscoveryCannotRevokeAnotherOwnerOnSameGeneration()
+            throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.50.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("discovery-owner-isolation");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner firstOwner = new LanPathResourceOwner(version, lifecycle);
+        LanPathResourceOwner secondOwner = new LanPathResourceOwner(version, lifecycle);
+        LanTransferDiscovery.BeaconDispatcher dispatcher =
+                (pathVersion, owner, socket, packet, guard) -> { };
+        LanTransferDiscovery first = new LanTransferDiscovery(context, path, "peer-local",
+                path.localAddress, path.broadcastAddress, path.snapshotFingerprint(),
+                () -> 38471, firstOwner, dispatcher);
+        LanTransferDiscovery second = new LanTransferDiscovery(context, path, "peer-local",
+                path.localAddress, path.broadcastAddress, path.snapshotFingerprint(),
+                () -> 38471, secondOwner, dispatcher);
+        try {
+            first.close();
+            assertFalse(firstOwner.isActive());
+            assertTrue("closing one Discovery must not revoke a sibling Owner",
+                    secondOwner.isActive());
+            second.updatePathSnapshot(path, path.snapshotFingerprint() + "|route-refresh");
+            assertEquals(path.snapshotFingerprint() + "|route-refresh", second.snapshotFingerprint());
+        } finally {
+            first.close();
+            second.close();
+        }
+        assertFalse(secondOwner.isActive());
+    }
+
 }
