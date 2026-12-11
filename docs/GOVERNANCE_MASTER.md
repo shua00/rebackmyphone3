@@ -1137,3 +1137,12 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - 最终 Run #3169 / [48767700192](https://github.com/shua00/rebackmyphone3/actions/runs/48767700192)，HEAD `8da0abbd222af6eef8ff47862860014e19cc382a`：8 个验证 Job 全部 success；Android build 按路径门禁 skipped；Python 全量 637 tests OK（2 skipped）。Windows 原生 server2 生命周期、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模拟器全部 success。
 - Windows 实测闭环：干净临时目录启动候选 `server2.py` 和两个本地模块；Ready；真实 UDP peer HELLO/ACK、reverse nonce challenge、nonce-bound ACK；SQLite Peer active；CTRL_BREAK_EVENT 优雅退出；UDP 8887 端口重新绑定成功。当前已证明 Windows 运行，不代表 Armbian 部署或 Linux systemd/SIGTERM 目标机门禁。
 - Armbian 仍运行旧 `v2.5.13-r1`，仓库候选 `20261122-1200-r3`，目标机版本门禁仍 BLOCKED；Stage 0 总状态 `IN_PROGRESS / NOT PASSED`。生产分支冻结；PR #9 Open/unmerged；未授权部署或合并；真机验收暂停。
+
+
+## 2026-12-11 — Armbian 最小部署包仅构建候选，不执行部署
+
+- 用户同意先整理最小部署包并审查，不直接部署。候选分支新增打包脚本、README、包内容/hash/可复现性测试；包仅含 `server2.py`、`lan_p2p_core.py`、`lan_p2p_network_paths.py`、`requirements-lan-p2p.txt` 和审计元数据，不含任何数据库、上传文件、密钥、日志或 systemd unit。
+- 依赖要求 Python >=3.10；`psutil` 由现有 requirements 文件安装，代码对其缺失仍 fail-closed。重要路径边界：`chat_dedup.sqlite3` 位于入口脚本目录；`track_history.db`、`uploads/` 使用进程 WorkingDirectory 相对路径，目标机部署前必须读取现有 unit 确认真实位置。
+- 包含 manifest（build version、载荷大小及 SHA256）、SHA256SUMS、ZIP 外部 SHA256、固定时间戳可复现构建；README 规定 SQLite 一致性备份、候选隔离、维护窗口切换与回滚。当前端口尚无候选隔离机制，禁止在 Armbian 正式实例旁并行启动候选进程。
+- 新增 `package-server2-armbian` CI Job，等待全部相关验证后生成并上传 `server2-armbian-minimal-candidate` Artifact。Run #3171 / 48769583836 仍在执行，尚未记录 PASS。
+- 不部署、不覆盖 `/root/server2.py`、不改 systemd unit、不停/重启服务。Armbian 仍运行 `v2.5.13-r1`；Stage 0 目标机版本门禁 BLOCKED；生产分支冻结；PR #9 Open/unmerged；真机验收暂停。任何实际部署、端口隔离配置或 systemd 变更都需单独审查和明确授权。
