@@ -17,7 +17,8 @@ from unittest.mock import patch
 
 from lan_p2p_core import (LanP2PStorageError, load_stable_peer_id, record_peer,
                           load_pending_outgoing_for_peer, add_discovery_targets_for_peer,
-                          load_active_pending_targets, mark_outgoing_attempt)
+                          load_active_pending_targets, mark_outgoing_attempt,
+                          is_supported_peer_udp_port)
 
 
 import re
@@ -7911,6 +7912,7 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     db_name: "isolated-" + service + ".sqlite3",
                     lock_name: FakeLock(),
                     "LanP2PStorageError": LanP2PStorageError,
+                    "is_supported_peer_udp_port": is_supported_peer_udp_port,
                     "store_incoming_chat_fragment": store,
                     "load_incoming_chat_fragments": load,
                     "assemble_chat_fragments": lambda cached: "assembled body",
@@ -8043,6 +8045,7 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                         "UDP_DEVICE_PORT": 8888,
                         "UDP_PORT": 8889,
                         "UDP_LISTEN_PORT": 8888,
+                        "is_supported_peer_udp_port": is_supported_peer_udp_port,
                         "UDP_CHAT_SEND_LOCK": object(),
                         "_V2_RECOVERY_RETRY_LOCK": __import__("threading").Lock(),
                         "_V2_RECOVERY_WAKE_EVENT": __import__("threading").Event(),
