@@ -3033,3 +3033,13 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - `.github/workflows/build.yml` 新增独立 Windows Job：安装 `requirements-lan-p2p.txt`，编译入口和依赖模块，运行上述真实子进程集成测试；总 build Job 显式依赖该门禁。现有 Linux 全量 Python 测试、Windows Socket Binding、Linux/Windows 三节点与 Rescue2 模拟器 Job 保留。
 - 候选提交：Windows SIGBREAK handler `815f5a787b217bae61da838b66649d7aa8756082`；Windows lifecycle test `75b62d7ed6258675ce77174296f6d57e63032a62`；workflow `b2183e731f893871cbc432c0f7a3e384cd99f71e`。CI 尚待最终结论，当前不得记为通过。
 - 证据边界：该测试计划验证 Windows Python 原生进程控制、实际 UDP Socket 和真实 peer nonce 握手；它不是 Armbian/Linux SIGTERM 的替代项，也不能证明目标机当前已部署候选版本。Armbian 仍运行旧 `v2.5.13-r1`，目标机版本门禁继续 BLOCKED；Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，生产分支冻结、PR #9 不合并、真机验收暂停。
+
+
+### Windows server2 lifecycle gate — final CI result (Run #3169)
+
+- 首轮 Run #3166 暴露 Windows 默认 `cp1252` 无法编码中文/emoji，导致启动日志输出使服务在 Ready 前退出；候选 `server2.py` 增加 Windows stdout/stderr UTF-8 + `backslashreplace` 配置（提交 `93a3c3cbcbfd26e574dcb8a45c3f3fca11ac556c`）。
+- Run #3167 进一步暴露 Windows 主 HTTP `accept()` 无限阻塞，导致 `CTRL_BREAK_EVENT` 不能在验收时限内完成退出；主 accept loop 改为 500ms timeout 并检查 `_V2_STOP_EVENT`（提交 `7872e0d512ee28fd237e35df71e8132c5eac60e5`）。
+- Run #3168 证明进程退出后的测试清理仍被测试端 SQLite connection 持有文件句柄阻塞；测试改为显式 `connection.close()`（提交 `8da0abbd222af6eef8ff47862860014e19cc382a`）。上述失败均保留为诊断记录，不计入通过。
+- 最终 Run #3169 / [48767700192](https://github.com/shua00/rebackmyphone3/actions/runs/48767700192)，HEAD `8da0abbd222af6eef8ff47862860014e19cc382a`：**8 个验证 Job 全部 success**；汇总 Android build 按路径门禁 skipped（本批无 Android source change）。Python 全量 `unittest`: **637 tests，OK，2 skipped**；Windows 原生 server2 生命周期集成 Job success；Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模拟器全部 success。
+- Windows 集成用例实际完成：候选服务子进程启动；8081 Ready 确认 DB/UDP/dispatcher；认证 HELLO → ACK → reverse nonce challenge → nonce-bound ACK；SQLite Peer Endpoint `active`；CTRL_BREAK_EVENT 退出；UDP 8887 重新绑定成功。测试在临时目录只复制 `server2.py` + 两个项目模块 `lan_p2p_core.py`、`lan_p2p_network_paths.py`，并安装 `requirements-lan-p2p.txt`（`psutil`），未依赖仓库外模块或旧数据库。
+- 结论边界：**Windows server2.py 运行门禁通过**，但不替代 Armbian Linux SIGTERM / systemd 部署验证。Armbian 当前仍运行旧 `v2.5.13-r1`，候选为 `20261122-1200-r3`；目标机安装版本门禁仍 BLOCKED，Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`。生产分支未修改；PR #9 Open / unmerged；真机验收继续暂停。
