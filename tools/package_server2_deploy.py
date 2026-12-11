@@ -45,7 +45,7 @@ def build_package(source_root, output_dir):
     preflight = preflight_path.read_bytes()
 
     server_text = payload["server2.py"].decode("utf-8")
-    version_match = re.search(r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']',
+    version_match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
                               server_text, re.MULTILINE)
     if not version_match:
         raise ValueError("server2.py BUILD_VERSION not found")
@@ -83,10 +83,10 @@ def build_package(source_root, output_dir):
             }
         },
     }
-    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     all_checksums = {name: files[name]["sha256"] for name in RUNTIME_FILES}
     all_checksums[PREFLIGHT_ARCHIVE] = preflight_info["sha256"]
-    sums = "".join("{}  {}\\n".format(all_checksums[name], name)
+    sums = "".join("{}  {}\n".format(all_checksums[name], name)
                    for name in sorted(all_checksums)).encode("utf-8")
 
     archive_name = "server2-{}-armbian-minimal.zip".format(build_version)
@@ -105,7 +105,7 @@ def build_package(source_root, output_dir):
             archive.writestr(info, entries[name])
     archive_hash = hashlib.sha256(archive_path.read_bytes()).hexdigest()
     checksum_path = output_dir / (archive_name + ".sha256")
-    checksum_path.write_text("{}  {}\\n".format(archive_hash, archive_name), encoding="ascii")
+    checksum_path.write_text("{}  {}\n".format(archive_hash, archive_name), encoding="ascii")
     return archive_path, checksum_path, manifest
 
 
