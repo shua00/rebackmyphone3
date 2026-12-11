@@ -41,29 +41,33 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", receiver)
 
     def test_all_transfer_resource_capture_wrappers_hold_the_shared_reconcile_lock(self):
-        service = self.read("TrackingService.java")
         cases = (
             ("private void refreshLanTransferTcpListener(String reason)",
+             "private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm, LanTransferPathSet paths)",
              "currentLanTransferPathSet(cm)",
              "refreshLanTransferTcpListener(reason, cm, paths)"),
             ("private void refreshLanTransferPairingControlHost(String reason)",
+             "private void refreshLanTransferPairingControlHost(String reason, LanTransferPathSet paths)",
              "currentLanTransferPathSet(cm)",
              "refreshLanTransferPairingControlHost(reason, currentLanTransferPathSet(cm))"),
             ("private void refreshLanTransferDiscovery(String reason)",
+             "private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths)",
              "currentLanTransferPathSet(cm)",
              "refreshLanTransferDiscovery(reason, currentLanTransferPathSet(cm))"),
         )
-        for signature, capture, reconcile in cases:
+        for signature, next_signature, capture, reconcile in cases:
             with self.subTest(method=signature):
-                body = self.method(service, signature)
+                body = self._method(signature, next_signature)
                 lock = body.index("synchronized (lanPathReconcileLock)")
                 self.assertLess(lock, body.index(capture))
                 self.assertLess(lock, body.index(reconcile))
                 self.assertIn("lanDispatchGate.isServiceClosed()", body)
 
     def test_hotspot_captures_once_and_reconciles_chat_and_transfer_under_shared_lock(self):
-        service = self.read("TrackingService.java")
-        receiver = self.method(service, "private void registerLanHotspotStateReceiver()")
+        receiver = self._method(
+            "private void registerLanHotspotStateReceiver(",
+            "private void registerNetworkCallback("
+        )
         lock = receiver.index("synchronized (lanPathReconcileLock)")
         capture = receiver.index("currentLanTransferPathSet(cm)")
         chat = receiver.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
