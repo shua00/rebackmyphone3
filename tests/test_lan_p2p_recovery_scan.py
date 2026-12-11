@@ -1,0 +1,99 @@
+import sqlite3
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock
+
+from lan_p2p_core import (
+    LanP2PRecoveryScanError,
+    ensure_outbox_retry_schema,
+    list_due_outgoing_peers,
+    list_known_peer_snapshot,
+    record_peer,
+    scan_recovery_peer_snapshot,
+)
+
+
+class LanP2PRecoveryScanTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.temp_dir.name) / "recovery.sqlite3")
+        self.assertTrue(ensure_outbox_retry_schema(self.db_path))
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_closed_listener_skips_database_scans(self):
+        due = Mock(side_effect=AssertionError("due scan must not run"))
+        known = Mock(side_effect=AssertionError("known scan must not run"))
+        result = scan_recovery_peer_snapshot(
+            self.db_path, "server2", {"event-peer"}, {"fragment-peer"},
+            socket_is_open=lambda: False,
+            due_peer_loader=due, known_peer_loader=known)
+        self.assertIsNone(result)
+        due.assert_not_called()
+        known.assert_not_called()
+
+    def test_empty_scan_does_not_run_known_peer_query(self):
+        known = Mock(side_effect=AssertionError("unneeded known-peer query"))
+        result = scan_recovery_peer_snapshot(
+            self.db_path, "server2", socket_is_open=lambda: True,
+            due_peer_loader=lambda *args, **kwargs: [],
+            known_peer_loader=known)
+        self.assertEqual(result, (set(), {}))
+        known.assert_not_called()
+
+    def test_due_query_failure_reports_exact_stage_and_preserves_cause(self):
+        failure = sqlite3.OperationalError("database is locked")
+        with self.assertRaises(LanP2PRecoveryScanError) as raised:
+            scan_recovery_peer_snapshot(
+                self.db_path, "server2", socket_is_open=lambda: True,
+                due_peer_loader=Mock(side_effect=failure))
+        self.assertEqual(raised.exception.stage, "list_due_outgoing_peers")
+        self.assertIs(raised.exception.__cause__, failure)
+
+    def test_known_peer_query_failure_reports_exact_stage_and_preserves_cause(self):
+        failure = sqlite3.OperationalError("database is unavailable")
+        with self.assertRaises(LanP2PRecoveryScanError) as raised:
+            scan_recovery_peer_snapshot(
+                self.db_path, "server2", {"event-peer"},
+                socket_is_open=lambda: True,
+                due_peer_loader=lambda *args, **kwargs: [],
+                known_peer_loader=Mock(side_effect=failure))
+        self.assertEqual(raised.exception.stage, "list_known_peer_snapshot")
+        self.assertIs(raised.exception.__cause__, failure)
+
+    def test_concurrent_recovery_scans_and_peer_updates_remain_consistent(self):
+        self.assertTrue(record_peer(
+            self.db_path, "server2", "peer-seed", "android", "android-main",
+            "192.0.2.10", 8888, "active"))
+
+        def scan_many(_):
+            for _ in range(20):
+                pending, known = scan_recovery_peer_snapshot(
+                    self.db_path, "server2", {"peer-seed"},
+                    socket_is_open=lambda: True)
+                self.assertIn("peer-seed", pending)
+                self.assertIn("peer-seed", known)
+
+        def update_many(worker):
+            for index in range(12):
+                peer_id = "peer-{}-{}".format(worker, index)
+                self.assertTrue(record_peer(
+                    self.db_path, "server2", peer_id, "android", "android-main",
+                    "192.0.2.{}".format((index % 200) + 1), 8888, "active"))
+
+        with ThreadPoolExecutor(max_workers=7) as executor:
+            futures = [executor.submit(scan_many, index) for index in range(5)]
+            futures.extend(executor.submit(update_many, index) for index in range(2))
+            for future in futures:
+                future.result(timeout=20)
+
+        snapshot = list_known_peer_snapshot(self.db_path, "server2", limit=500)
+        self.assertGreaterEqual(len(snapshot), 25)
+        self.assertEqual(list_due_outgoing_peers(self.db_path, "server2", limit=500), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
