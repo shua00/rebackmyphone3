@@ -813,8 +813,44 @@ def udp_listener():
             except Exception: pass
 
 
+def _runtime_health_snapshot():
+    db_ok = False
+    try:
+        conn = sqlite3.connect(CHAT_DB, timeout=1)
+        conn.execute("SELECT 1").fetchone()
+        conn.close()
+        db_ok = True
+    except Exception:
+        pass
+    dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+    if PROXY_MODE:
+        try:
+            with urllib.request.urlopen(SERVER2_URL.replace(":8080", ":8081") + "/health", timeout=1) as response:
+                backend = json.loads(response.read().decode("utf-8", errors="replace"))
+            udp_ready = bool(backend.get("ready"))
+        except Exception:
+            udp_ready = False
+    else:
+        udp_ready = bool(UDP_LISTENER_SOCKET is not None and dispatcher_ready)
+    ready = bool(db_ok and udp_ready)
+    return {"status": "ok" if ready else "degraded", "alive": True,
+            "ready": ready, "db_status": "ok" if db_ok else "error",
+            "udp_status": "ready" if udp_ready else "not_ready",
+            "dispatcher_ready": dispatcher_ready, "proxy_mode": bool(PROXY_MODE)}
+
+
 class RequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in ("/health", "/ready"):
+            health = _runtime_health_snapshot()
+            status = 200 if self.path == "/health" or health["ready"] else 503
+            body = json.dumps(health, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == '/history':
             if PROXY_MODE:
                 # 代理模式：从 server2.py 拉取
