@@ -2386,8 +2386,8 @@ public class TrackingServiceLifecycleTest {
             setTestDeviceId(serviceA1, peerA);
             setTestDeviceId(serviceB, peerB);
 
-            Map<String, InetSocketAddress> fixedRecipients = Collections.singletonMap(peerB,
-                    new InetSocketAddress("127.0.0.1", 8888));
+            java.util.Map<String, java.net.InetSocketAddress> fixedRecipients = Collections.singletonMap(peerB,
+                    new java.net.InetSocketAddress("127.0.0.1", 8888));
             assertTrue(endpointA1.store.enqueueWithRecipientSnapshot(messageId, peerA,
                     body, System.currentTimeMillis(), fixedRecipients));
             assertTrue(endpointA1.store.markAttempt(messageId, peerB, "127.0.0.1:8888", ""));
