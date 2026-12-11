@@ -8803,7 +8803,7 @@ class LanOutboxFreshPeerSchemaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="lan-outbox-fresh-schema-") as directory:
             database = os.path.join(directory, "chat_dedup.sqlite3")
             self.assertTrue(ensure_outbox_retry_schema(database))
-            with sqlite3.connect(database) as connection:
+            with _sqlite_connection(database) as connection:
                 columns = {row[1] for row in connection.execute("PRAGMA table_info(lan_peers)")}
             self.assertTrue({
                 "receiver_scope", "peer_id", "peer_type", "service_id",
@@ -8819,7 +8819,7 @@ class LanOutboxFreshPeerSchemaTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="lan-outbox-legacy-schema-") as directory:
             database = os.path.join(directory, "chat_dedup.sqlite3")
-            with sqlite3.connect(database) as connection:
+            with _sqlite_connection(database) as connection:
                 connection.executescript("""
                     CREATE TABLE lan_outbox (
                         message_id TEXT PRIMARY KEY NOT NULL,
@@ -8840,7 +8840,7 @@ class LanOutboxFreshPeerSchemaTests(unittest.TestCase):
                     );
                 """)
             self.assertTrue(ensure_outbox_retry_schema(database))
-            with sqlite3.connect(database) as connection:
+            with _sqlite_connection(database) as connection:
                 table = connection.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name='lan_peers'"
                 ).fetchone()
@@ -9043,7 +9043,7 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
             self.assertTrue(mark_outgoing_attempt(
                 database, "message-restart", "peer-restart",
                 "127.0.0.1", 8888, allow_fast_retry=True))
-            with sqlite3.connect(database) as connection:
+            with _sqlite_connection(database) as connection:
                 connection.execute(
                     "UPDATE lan_outbox_targets SET last_attempt_at=0 WHERE message_id=?",
                     ("message-restart",))
