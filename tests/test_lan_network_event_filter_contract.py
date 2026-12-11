@@ -54,10 +54,10 @@ class LanNetworkEventFilterContractTests(unittest.TestCase):
             "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason)"
         )
         lock = startup_refresh.index("synchronized (lanPathReconcileLock)")
-        capture = startup_refresh.index("currentLanTransferPathSet(cm)")
-        publish = startup_refresh.index("refreshLanChatListenerPathPlan(cm, reason,")
-        self.assertLess(lock, capture)
-        self.assertLess(capture, publish)
+        capture_and_publish = startup_refresh.index(
+            "refreshLanChatListenerPathPlan(cm, reason, currentLanTransferPathSet(cm))"
+        )
+        self.assertLess(lock, capture_and_publish)
         self.assertIn("slow startup snapshot captured first could overwrite a newer callback", startup_refresh)
 
     def test_filter_compares_only_path_relevant_capabilities_and_link_properties(self):
