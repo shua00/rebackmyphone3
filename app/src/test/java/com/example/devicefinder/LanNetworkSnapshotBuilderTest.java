@@ -1,0 +1,274 @@
+package com.example.devicefinder;
+
+import static org.junit.Assert.*;
+
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowNetwork;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class LanNetworkSnapshotBuilderTest {
+    private static final class CountingReader implements TrackingService.LanNetworkSnapshotReader {
+        final Network[] networks;
+        final Map<Network, NetworkCapabilities> capabilities = new IdentityHashMap<>();
+        final Map<Network, LinkProperties> links = new IdentityHashMap<>();
+        final Map<Network, Integer> capabilityReads = new IdentityHashMap<>();
+        final Map<Network, Integer> linkReads = new IdentityHashMap<>();
+        Network active;
+        int allNetworksReads;
+        int activeReads;
+
+        CountingReader(Network... networks) { this.networks = networks; }
+
+        @Override public Network[] getAllNetworks() {
+            allNetworksReads++;
+            return networks;
+        }
+
+        @Override public NetworkCapabilities getNetworkCapabilities(Network network) {
+            increment(capabilityReads, network);
+            return capabilities.get(network);
+        }
+
+        @Override public LinkProperties getLinkProperties(Network network) {
+            increment(linkReads, network);
+            return links.get(network);
+        }
+
+        @Override public Network getActiveNetwork() {
+            activeReads++;
+            return active;
+        }
+
+        private static void increment(Map<Network, Integer> counts, Network network) {
+            counts.put(network, counts.containsKey(network) ? counts.get(network) + 1 : 1);
+        }
+
+        int capabilityReads(Network network) {
+            Integer count = capabilityReads.get(network);
+            return count == null ? 0 : count;
+        }
+
+        int linkReads(Network network) {
+            Integer count = linkReads.get(network);
+            return count == null ? 0 : count;
+        }
+
+        CountingReader capabilities(Network network, int... transports) {
+            NetworkCapabilities value = new NetworkCapabilities();
+            for (int transport : transports) value.addTransportType(transport);
+            capabilities.put(network, value);
+            return this;
+        }
+
+        CountingReader links(Network network, String iface, String address) throws Exception {
+            LinkProperties value = new LinkProperties();
+            value.setInterfaceName(iface);
+            value.addLinkAddress(new LinkAddress(InetAddress.getByName(address), 24));
+            links.put(network, value);
+            return this;
+        }
+    }
+
+    private static Network network(int id) { return ShadowNetwork.newInstance(id); }
+
+    private static LanNetworkPath candidate(String iface, String address) throws Exception {
+        Inet4Address local = (Inet4Address) InetAddress.getByName(address);
+        byte[] raw = local.getAddress();
+        raw[3] = (byte) 255;
+        return LanNetworkPath.localInterfaceCandidate(iface, local, 24,
+                (Inet4Address) InetAddress.getByAddress(raw));
+    }
+
+    @Test public void oneEnumerationReadsEachRelevantNetworkObjectExactlyOnceAndKeepsStaPlusAp() throws Exception {
+        Network sta = network(101);
+        Network cellular = network(102);
+        Network vpn = network(103);
+        Network ethernet = network(104);
+        CountingReader reader = new CountingReader(sta, cellular, vpn, ethernet)
+                .capabilities(sta, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(cellular, NetworkCapabilities.TRANSPORT_CELLULAR)
+                .capabilities(vpn, NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_VPN)
+                .capabilities(ethernet, NetworkCapabilities.TRANSPORT_ETHERNET)
+                .links(sta, "wlan0", "192.168.10.2")
+                .links(cellular, "rmnet_data0", "10.0.0.2")
+                .links(vpn, "tun0", "10.8.0.2");
+        reader.active = sta;
+
+        List<LanNetworkPath> candidates = Arrays.asList(
+                candidate("ap0", "192.168.43.1"),
+                candidate("rmnet_data0", "10.0.0.3"),
+                candidate("tun0", "10.8.0.3"));
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader, candidates);
+
+        assertEquals(1, reader.allNetworksReads);
+        for (Network item : reader.networks) assertEquals(1, reader.capabilityReads(item));
+        assertEquals(1, reader.linkReads(sta));
+        assertEquals(1, reader.linkReads(cellular));
+        assertEquals(1, reader.linkReads(vpn));
+        assertEquals("non-Wi-Fi/non-cellular/non-VPN networks need no LinkProperties read",
+                0, reader.linkReads(ethernet));
+        assertEquals(1, reader.activeReads);
+        assertEquals(sta, paths.primaryWifiNetwork());
+        assertTrue(paths.primaryWifiRouteFingerprint().contains("wlan0"));
+        assertEquals("only the STA Network and unrepresented AP candidate survive filtering",
+                2, paths.size());
+        assertTrue(paths.paths().stream().anyMatch(p -> "ap0".equals(p.interfaceName)));
+        assertFalse(paths.paths().stream().anyMatch(p -> "rmnet_data0".equals(p.interfaceName)));
+        assertFalse(paths.paths().stream().anyMatch(p -> "tun0".equals(p.interfaceName)));
+    }
+
+    @Test public void activeWifiWinsAmongMultipleStaCandidatesWithoutExtraReads() throws Exception {
+        Network first = network(111);
+        Network active = network(112);
+        CountingReader reader = new CountingReader(first, active)
+                .capabilities(first, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(active, NetworkCapabilities.TRANSPORT_WIFI)
+                .links(first, "wlan_aux", "192.168.11.2")
+                .links(active, "wlan0", "192.168.12.2");
+        reader.active = active;
+
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.<LanNetworkPath>emptyList());
+
+        assertEquals(active, paths.primaryWifiNetwork());
+        assertTrue(paths.primaryWifiRouteFingerprint().contains("wlan0"));
+        assertEquals(1, reader.allNetworksReads);
+        assertEquals(1, reader.capabilityReads(first));
+        assertEquals(1, reader.capabilityReads(active));
+        assertEquals(1, reader.linkReads(first));
+        assertEquals(1, reader.linkReads(active));
+        assertEquals(1, reader.activeReads);
+    }
+
+    @Test public void uniqueWifiFallbackWorksWhenActiveNetworkIsCellular() throws Exception {
+        Network wifi = network(121);
+        Network cellular = network(122);
+        CountingReader reader = new CountingReader(wifi, cellular)
+                .capabilities(wifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(cellular, NetworkCapabilities.TRANSPORT_CELLULAR)
+                .links(wifi, "wlan0", "192.168.20.2")
+                .links(cellular, "rmnet_data1", "10.1.0.2");
+        reader.active = cellular;
+
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.<LanNetworkPath>emptyList());
+
+        assertEquals(wifi, paths.primaryWifiNetwork());
+        assertEquals(1, reader.allNetworksReads);
+        assertEquals(1, reader.linkReads(wifi));
+        assertEquals(1, reader.linkReads(cellular));
+    }
+
+    @Test public void multipleNonDefaultWifiNetworksFailClosedAfterOneCompleteEnumeration() throws Exception {
+        Network first = network(131);
+        Network second = network(132);
+        Network cellular = network(133);
+        CountingReader reader = new CountingReader(first, second, cellular)
+                .capabilities(first, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(second, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(cellular, NetworkCapabilities.TRANSPORT_CELLULAR)
+                .links(first, "wlan0", "192.168.30.2")
+                .links(second, "wlan1", "192.168.31.2")
+                .links(cellular, "rmnet_data2", "10.2.0.2");
+        reader.active = cellular;
+
+        try {
+            TrackingService.buildLanTransferPathSet(reader,
+                    Collections.<LanNetworkPath>emptyList());
+            fail("ambiguous non-default Wi-Fi must not publish a Path Set");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("Multiple non-default Wi-Fi"));
+        }
+        assertEquals(1, reader.allNetworksReads);
+        for (Network item : reader.networks) assertEquals(1, reader.capabilityReads(item));
+        assertEquals(1, reader.linkReads(first));
+        assertEquals(1, reader.linkReads(second));
+        assertEquals(1, reader.linkReads(cellular));
+    }
+
+    @Test public void incompleteWifiLinkPropertiesRejectsWholeSnapshotWithoutPublishingPartialPaths() throws Exception {
+        Network good = network(141);
+        Network incomplete = network(142);
+        CountingReader reader = new CountingReader(good, incomplete)
+                .capabilities(good, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(incomplete, NetworkCapabilities.TRANSPORT_WIFI)
+                .links(good, "wlan0", "192.168.40.2");
+        // Deliberately omit LinkProperties for the second Wi-Fi Network.
+        try {
+            TrackingService.buildLanTransferPathSet(reader,
+                    Collections.<LanNetworkPath>emptyList());
+            fail("incomplete Wi-Fi snapshot must not publish the first Network alone");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("Incomplete Network path snapshot"));
+        }
+        assertEquals(1, reader.allNetworksReads);
+        assertEquals(1, reader.capabilityReads(good));
+        assertEquals(1, reader.capabilityReads(incomplete));
+        assertEquals(1, reader.linkReads(good));
+        assertEquals(1, reader.linkReads(incomplete));
+        assertEquals(0, reader.activeReads);
+    }
+
+    @Test public void incompleteCapabilitiesAndCellularVpnLinkPropertiesAlsoFailClosed() throws Exception {
+        Network unknown = network(151);
+        CountingReader missingCapabilities = new CountingReader(unknown);
+        try {
+            TrackingService.buildLanTransferPathSet(missingCapabilities,
+                    Collections.<LanNetworkPath>emptyList());
+            fail("null capabilities must be treated as incomplete");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("Incomplete Network path snapshot"));
+        }
+        assertEquals(1, missingCapabilities.allNetworksReads);
+        assertEquals(1, missingCapabilities.capabilityReads(unknown));
+        assertEquals(0, missingCapabilities.linkReads(unknown));
+
+        Network wifi = network(152);
+        Network vpn = network(153);
+        CountingReader missingVpnLinks = new CountingReader(wifi, vpn)
+                .capabilities(wifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(vpn, NetworkCapabilities.TRANSPORT_VPN)
+                .links(wifi, "wlan0", "192.168.50.2");
+        try {
+            TrackingService.buildLanTransferPathSet(missingVpnLinks,
+                    Collections.<LanNetworkPath>emptyList());
+            fail("missing VPN interface metadata must not admit unsafe candidates");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("Incomplete Network path snapshot"));
+        }
+        assertEquals(1, missingVpnLinks.allNetworksReads);
+        assertEquals(1, missingVpnLinks.capabilityReads(wifi));
+        assertEquals(1, missingVpnLinks.capabilityReads(vpn));
+        assertEquals(1, missingVpnLinks.linkReads(wifi));
+        assertEquals(1, missingVpnLinks.linkReads(vpn));
+    }
+
+    @Test public void noAndroidNetworksStillAllowsSingleUnrepresentedApCandidate() throws Exception {
+        CountingReader reader = new CountingReader();
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.singletonList(candidate("vendor_ap", "192.168.43.1")));
+
+        assertEquals(1, reader.allNetworksReads);
+        assertEquals(1, reader.activeReads);
+        assertNull(paths.primaryWifiNetwork());
+        assertEquals("NO_WIFI", paths.primaryWifiRouteFingerprint());
+        assertEquals(1, paths.size());
+        assertEquals("vendor_ap", paths.paths().get(0).interfaceName);
+    }
+}
