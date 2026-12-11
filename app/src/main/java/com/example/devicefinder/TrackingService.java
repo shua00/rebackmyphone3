@@ -11563,8 +11563,10 @@ public class TrackingService extends Service implements LocationListener {
             super.onAvailable(network);
             TrackingService s = serviceRef.get();
             if (s != null && !s.serviceDestroyed) {
-                s.lanNetworkEventFilter.onAvailable(network);
-                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi available"));
+                if (s.lanNetworkEventFilter.onAvailable(network)) {
+                    s.executeMaintenance("wifi-lan-refresh",
+                            () -> s.refreshWifiLanTransport("Wi-Fi available"));
+                }
             }
         }
         @Override public void onLost(Network network) {
