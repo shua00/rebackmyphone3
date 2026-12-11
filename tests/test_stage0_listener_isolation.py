@@ -394,11 +394,11 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     if (pending_state["server2_received"]
                             and pending_state["outbox_state"] == "partial"
                             and len(targets) == 2
-                            and sorted(status for _, status in targets) == ["acked", "pending"]):
+                            and sorted(status for _, status in targets) == ["acked", "sent"]):
                         break
                     time.sleep(0.1)
                 else:
-                    self.fail("offline rescue2 target was not retained as pending: {}".format(pending_state))
+                    self.fail("offline rescue2 target was not retained as unacked: {}".format(pending_state))
 
                 rescue_proc = subprocess.Popen(
                     [sys.executable, str(code_dir / "rescue2.py")], cwd=work,
