@@ -17,8 +17,8 @@ from lan_p2p_core import decode_packet, encode_packet
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVER_PORT = 8080
-HEALTH_PORT = 8081
+SERVER_PORT = 18080
+HEALTH_PORT = 18081
 SERVER_UDP_PORT = 8887
 PEER_UDP_PORT = 8888
 TEST_SECRET = "windows-ci-server2-lifecycle-secret"
@@ -98,7 +98,7 @@ class Server2WindowsLifecycleTests(unittest.TestCase):
                 answered_challenge = True
         self.assertTrue(received_ack, "server2.py did not return peer.ack for HELLO")
         self.assertTrue(answered_challenge, "server2.py did not issue a reverse nonce challenge")
-        db_path = log_path.parent / "chat_dedup.sqlite3"
+        db_path = log_path.parent / "code" / "chat_dedup.sqlite3"
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             if db_path.exists():
@@ -122,23 +122,36 @@ class Server2WindowsLifecycleTests(unittest.TestCase):
         self._assert_ports_available()
         with tempfile.TemporaryDirectory(prefix="server2-windows-ci-") as temp:
             workdir = Path(temp)
+            code_dir = workdir / "code"
+            data_dir = workdir / "data"
+            code_dir.mkdir()
+            data_dir.mkdir()
             for name in ("server2.py", "lan_p2p_core.py", "lan_p2p_network_paths.py"):
-                shutil.copy2(ROOT / name, workdir / name)
+                shutil.copy2(ROOT / name, code_dir / name)
             log_path = workdir / "server2.log"
             env = os.environ.copy()
             env.update({
                 "PYTHONUNBUFFERED": "1",
                 "DF_RESCUE_SECRET": TEST_SECRET,
                 "DF_CONTROL_AUTH": "1",
+                "DF_HTTP_PORT": str(SERVER_PORT),
+                "DF_HEALTH_PORT": str(HEALTH_PORT),
+                "DF_UDP_LISTEN_PORT": str(SERVER_UDP_PORT),
             })
             with log_path.open("w", encoding="utf-8") as log:
                 process = subprocess.Popen(
-                    [sys.executable, "-u", str(workdir / "server2.py")],
-                    cwd=str(workdir), env=env, stdout=log, stderr=subprocess.STDOUT,
+                    [sys.executable, "-u", str(code_dir / "server2.py")],
+                    cwd=str(data_dir), env=env, stdout=log, stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
                 try:
                     health = self._wait_ready(process, log_path)
                     self.assertTrue(health["dispatcher_ready"])
+                    self.assertEqual(health["port"], HEALTH_PORT)
+                    self.assertTrue((data_dir / "track_history.db").is_file())
+                    self.assertTrue((data_dir / "uploads" / "logs").is_dir())
+                    self.assertTrue((data_dir / "uploads" / "media").is_dir())
+                    self.assertTrue((code_dir / "chat_dedup.sqlite3").is_file())
+                    self.assertFalse((data_dir / "chat_dedup.sqlite3").exists())
                     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
                         peer.bind(("127.0.0.1", PEER_UDP_PORT))
                         peer.settimeout(0.5)
