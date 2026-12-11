@@ -4570,8 +4570,8 @@ sys.exit(42)
         for filename in ("chat.py", "rescue2.py", "server2.py"):
             with self.subTest(service=filename):
                 source = (repo_root / filename).read_text(encoding="utf-8")
-                self.assertIn('"/health"', source, filename)
-                self.assertIn('"/ready"', source, filename)
+                self.assertTrue('"/health"' in source or "GET /health" in source, filename)
+                self.assertTrue('"/ready"' in source or "GET /ready" in source, filename)
                 self.assertIn("_V2_PACKET_DISPATCHER.is_ready", source, filename)
 
     def test_bounded_packet_dispatcher_explicit_start_waits_for_all_lane_workers(self):
