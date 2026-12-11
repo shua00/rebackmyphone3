@@ -16,13 +16,6 @@ import java.net.InetAddress;
  * route that source/subnet directly, the connection fails rather than falling back to wildcard.
  */
 public final class LanSocketBinding {
-    interface AndroidDatagramSocketBinder {
-        void bind(Network network, DatagramSocket socket) throws IOException;
-    }
-
-    private static final AndroidDatagramSocketBinder PLATFORM_NETWORK_BINDER =
-            (network, socket) -> network.bindSocket(socket);
-
     private LanSocketBinding() { }
 
     /**
@@ -97,15 +90,6 @@ public final class LanSocketBinding {
 
     public static void bindDatagramBroadcastListenerSocket(LanNetworkPath path,
             DatagramSocket socket, int port) throws IOException {
-        bindDatagramBroadcastListenerSocket(path, socket, port, PLATFORM_NETWORK_BINDER);
-    }
-
-    /** Package-private seam: production always uses Network.bindSocket; tests verify the exact
-     * Network and ordering without pretending Robolectric emulates kernel routing. */
-    static void bindDatagramBroadcastListenerSocket(LanNetworkPath path,
-            DatagramSocket socket, int port, AndroidDatagramSocketBinder networkBinder)
-            throws IOException {
-        if (networkBinder == null) throw new IllegalArgumentException("Network binder is required");
         if (socket == null) throw new IllegalArgumentException("Socket is required");
         if (path == null) throw new IOException("LAN path is required");
         if (port < 1 || port > 65535)
@@ -117,7 +101,7 @@ public final class LanSocketBinding {
         socket.setBroadcast(true);
         if (path.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
             Network network = requireAndroidNetwork(path);
-            networkBinder.bind(network, socket);
+            network.bindSocket(socket);
             socket.bind(new java.net.InetSocketAddress(port));
             if (!socket.getLocalAddress().isAnyLocalAddress()
                     || socket.getLocalPort() != port) {
