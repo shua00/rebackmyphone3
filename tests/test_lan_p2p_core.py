@@ -4488,6 +4488,7 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -4503,6 +4504,8 @@ if service_name == "chat.py":
     threading.Thread(target=http.serve_forever, daemon=True).start()
     ready_url = "http://127.0.0.1:%d/ready" % service.WEB_PORT
     udp_port = service.UDP_PORT
+    db_path = service.CHAT_DB
+    receiver_scope = "chat.py"
 elif service_name == "rescue2.py":
     import rescue2 as service
     service._install_shutdown_handlers()
@@ -4510,6 +4513,8 @@ elif service_name == "rescue2.py":
     threading.Thread(target=service.udp_listener, daemon=True).start()
     ready_url = "http://127.0.0.1:%d/ready" % service.LOG_PORT
     udp_port = service.UDP_PORT
+    db_path = service._CHAT_DEDUP_DB
+    receiver_scope = "rescue2"
 else:
     import server2 as service
     service._install_shutdown_handlers()
@@ -4517,6 +4522,8 @@ else:
     threading.Thread(target=service.udp_listener, daemon=True).start()
     ready_url = "http://127.0.0.1:8081/health"
     udp_port = service.UDP_LISTEN_PORT
+    db_path = service.CHAT_DEDUP_DB
+    receiver_scope = "server2"
 
 deadline = time.monotonic() + 8.0
 last_status = "not_started"
@@ -4538,6 +4545,48 @@ while time.monotonic() < deadline:
 else:
     print("Listener readiness timeout: " + last_status)
     sys.exit(41)
+
+peer_id = "stage0-peer-" + service_name.replace(".py", "")
+initial_nonce = "stage0-initial-" + service_name
+client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+client.bind(("127.0.0.1", 8888))
+client.settimeout(1.0)
+hello = {"type": "peer.hello", "sender_peer_id": peer_id,
+         "sender_peer_type": "stage0-harness", "service_id": peer_id,
+         "nonce": initial_nonce, "listen_port": 8888}
+client.sendto(service.encode_packet(hello, service.RESCUE_SECRET), ("127.0.0.1", udp_port))
+initial_ack = False
+challenge_nonce = None
+deadline = time.monotonic() + 4.0
+while time.monotonic() < deadline and (not initial_ack or not challenge_nonce):
+    try:
+        raw, _ = client.recvfrom(4096)
+    except socket.timeout:
+        continue
+    packet = service.decode_packet(raw, service.RESCUE_SECRET)
+    if packet.get("type") == "peer.ack" and packet.get("reply_nonce") == initial_nonce:
+        initial_ack = True
+    elif packet.get("type") == "peer.hello" and packet.get("challenge_only"):
+        challenge_nonce = packet.get("nonce")
+if not initial_ack or not challenge_nonce:
+    print("Peer handshake response missing: ack=%r challenge=%r" % (initial_ack, bool(challenge_nonce)))
+    sys.exit(43)
+
+reply = {"type": "peer.ack", "sender_peer_id": peer_id,
+         "sender_peer_type": "stage0-harness", "service_id": peer_id,
+         "reply_nonce": challenge_nonce, "listen_port": 8888}
+client.sendto(service.encode_packet(reply, service.RESCUE_SECRET), ("127.0.0.1", udp_port))
+deadline = time.monotonic() + 3.0
+verified = False
+while time.monotonic() < deadline:
+    if service.peer_endpoint_matches(db_path, receiver_scope, peer_id, "127.0.0.1", 8888):
+        verified = True
+        break
+    time.sleep(0.05)
+client.close()
+if not verified:
+    print("Peer endpoint did not become active after nonce-bound ACK")
+    sys.exit(44)
 
 os.kill(os.getpid(), signal.SIGTERM)
 sys.exit(42)
