@@ -121,7 +121,7 @@ public class TrackingServiceLifecycleTest {
         }
 
         @Override
-        void onPrimaryListenerBeforeCleanup(LanChatListenerInstance instance) {
+        void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {
             if (delayFirstCleanup.compareAndSet(true, false)) {
                 oldFinallyEntered.countDown();
                 try { releaseOldFinally.await(10, TimeUnit.SECONDS); }
@@ -192,6 +192,19 @@ public class TrackingServiceLifecycleTest {
                 new java.util.concurrent.CopyOnWriteArrayList<>();
         final CountDownLatch firstSocketCreated = new CountDownLatch(1);
         final CountDownLatch secondSocketCreated = new CountDownLatch(1);
+        final CountDownLatch firstCleanupComplete = new CountDownLatch(1);
+        final CountDownLatch allowRetryScheduling = new CountDownLatch(1);
+
+        @Override
+        void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {
+            if (firstCleanupComplete.getCount() != 0) {
+                firstCleanupComplete.countDown();
+                try { allowRetryScheduling.await(10, TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
 
         @Override
         DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
@@ -491,29 +504,33 @@ public class TrackingServiceLifecycleTest {
             assertTrue("old socket should be closed before its delayed cleanup resumes",
                     oldSocket.isClosed());
 
-            assertFalse("replacement must not publish while the old listener still owns cleanup",
-                    service.secondSocketCreated.await(250, TimeUnit.MILLISECONDS));
-            assertSame("old Lease remains published until its owner completes cleanup", oldLease,
+            assertNull("old Lease must be retired before replacement publication",
                     runtime.get(initial.snapshotFingerprint()));
+            assertFalse("old listener owner must be cleared before the handoff seam",
+                    (Boolean) field(service, "isListeningForRescue"));
 
-            // The Service deliberately serializes primary-listener ownership: the replacement
-            // may start only after the old finally has revoked its Lease and released its port.
-            service.releaseOldFinally.countDown();
-            assertTrue("replacement listener must start after old cleanup completes",
+            // The old finally is paused after its own cleanup. Publish the replacement now;
+            // when the old finally resumes, its tail must not revoke the new Lease or socket.
+            assertTrue("replacement listener must start while old finally tail is delayed",
                     service.secondSocketCreated.await(5, TimeUnit.SECONDS));
             ControlledDatagramSocket newSocket = service.sockets.get(1);
             awaitPrimaryLease(runtime, replacement.snapshotFingerprint());
             LanChatListenerRuntime.Lease newLease = runtime.get(replacement.snapshotFingerprint());
             assertNotNull(newLease);
-            assertNull("old finally must retire the old Snapshot Lease",
-                    runtime.get(initial.snapshotFingerprint()));
+            assertTrue("replacement must publish a distinct Lease", oldLease != newLease);
             assertTrue(newSocket.isBound());
             assertFalse(newSocket.isClosed());
             assertTrue(lifecycle.isCurrent(newLease.pathVersion));
             assertEquals(1, runtime.listenerCount());
-            assertSame("replacement Lease must remain current after old cleanup", newLease,
+
+            service.releaseOldFinally.countDown();
+            Thread.sleep(100L);
+            assertNull("old finally must not resurrect its retired Snapshot Lease",
+                    runtime.get(initial.snapshotFingerprint()));
+            assertSame("new Lease identity must survive delayed old finally tail", newLease,
                     runtime.get(replacement.snapshotFingerprint()));
-            assertTrue("replacement Lease must be current", runtime.isCurrent(newLease));
+            assertTrue("new socket must remain open after old finally tail", !newSocket.isClosed());
+            assertTrue("new Lease must remain current", runtime.isCurrent(newLease));
             assertEquals("only the replacement Lease remains", 1, runtime.listenerCount());
 
             refresh.invoke(service, "stable duplicate replacement snapshot", replacementSet, null);
@@ -549,12 +566,9 @@ public class TrackingServiceLifecycleTest {
 
             refresh.invoke(service, "initial path before forced bind failure", completeSet, null);
             assertTrue(service.firstSocketCreated.await(3, TimeUnit.SECONDS));
-            long failureDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < failureDeadline
-                    && (Boolean) field(service, "isListeningForRescue")) {
-                Thread.sleep(10L);
-            }
-            assertFalse("failed listener must leave the running state", 
+            assertTrue("bind failure must complete cleanup before retry scheduling",
+                    service.firstCleanupComplete.await(5, TimeUnit.SECONDS));
+            assertFalse("failed listener must leave the running state",
                     (Boolean) field(service, "isListeningForRescue"));
             assertNull("a socket whose Network/path bind failed must never publish a Lease",
                     runtime.get(path.snapshotFingerprint()));
@@ -566,7 +580,8 @@ public class TrackingServiceLifecycleTest {
             // recovery signal. It must not wait for the pending exponential retry timer.
             refresh.invoke(service, "valid path event after listener bind failure", completeSet, null);
             assertTrue("new path event must start a replacement primary socket promptly",
-                    service.secondSocketCreated.await(3, TimeUnit.SECONDS));
+                    service.secondSocketCreated.await(5, TimeUnit.SECONDS));
+            service.allowRetryScheduling.countDown();
             awaitPrimaryLease(runtime, path.snapshotFingerprint());
             assertTrue("replacement socket must be successfully bound",
                     service.sockets.get(1).isBound());
