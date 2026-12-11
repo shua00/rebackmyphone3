@@ -2285,6 +2285,23 @@ def build_chat_discovery_destinations(ip_addresses, own_port):
             if port != excluded_port]
 
 
+def process_recovery_work_batch(items, handler):
+    """Process a batch and return completed items plus the unprocessed suffix.
+
+    A handler exception does not discard the current item or later work. The
+    caller owns requeue policy and receives the original exception unchanged.
+    """
+    completed = []
+    batch = list(items)
+    for index, item in enumerate(batch):
+        try:
+            handler(item)
+        except Exception as exc:
+            return completed, batch[index:], exc
+        completed.append(item)
+    return completed, [], None
+
+
 def classify_recovery_scan_error(exc):
     """Classify a recovery scan failure by whether retrying may resolve it."""
     seen = set()
