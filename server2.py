@@ -1974,6 +1974,12 @@ def _handle_process_signal(signum, frame):
 def _install_shutdown_handlers():
     signal.signal(signal.SIGTERM, _handle_process_signal)
     signal.signal(signal.SIGINT, _handle_process_signal)
+    # Windows service processes receive CTRL_BREAK_EVENT as SIGBREAK.
+    # Register it explicitly so CI/service shutdown follows the same cleanup
+    # path as POSIX SIGTERM instead of requiring TerminateProcess.
+    windows_break = getattr(signal, "SIGBREAK", None)
+    if windows_break is not None:
+        signal.signal(windows_break, _handle_process_signal)
 
 
 atexit.register(_V2_PACKET_DISPATCHER.close)
