@@ -3094,6 +3094,7 @@ public class TrackingService extends Service implements LocationListener {
      * Only explicit LOCAL_INTERFACE_CANDIDATE secondary paths may start a separate listener.
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
+        if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
         // Startup can race NetworkCallback refreshes. Capture and publish under the same lock;
         // otherwise a slow startup snapshot captured first could overwrite a newer callback
         // snapshot that completed while startup was waiting to publish.

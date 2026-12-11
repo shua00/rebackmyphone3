@@ -53,6 +53,8 @@ class LanNetworkEventFilterContractTests(unittest.TestCase):
             service,
             "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason)"
         )
+        self.assertTrue(startup_refresh.index("serviceDestroyed || lanDispatchGate.isServiceClosed()")
+                        < startup_refresh.index("synchronized (lanPathReconcileLock)"))
         lock = startup_refresh.index("synchronized (lanPathReconcileLock)")
         capture_and_publish = startup_refresh.index(
             "refreshLanChatListenerPathPlan(cm, reason, currentLanTransferPathSet(cm))"
