@@ -860,3 +860,12 @@
 - Artifact `16483668901`, `app-diagnostic-and-slim-apks`, 838,886 bytes; ZIP SHA-256 `09ead5211e893784fa432703af159809ac1005188a57bbcb1b0c3bffa9aec6a4`.
 - Evidence boundary: this is Robolectric/service-level recovery using a deterministic socket seam. It does not prove real Android OS Network.bindSocket routing, actual STA/AP/VPN/OEM callback delivery, device recovery latency, or idle resource stability. The separate delayed-old-Listener-finally versus replacement-Lease race still needs a dedicated test.
 - Production branch remains frozen and unchanged; PR #9 remains open and unmerged; real-device acceptance remains paused.
+
+
+## 2026-12-11 Primary Listener cleanup-tail race / event recovery gate
+
+- Candidate tested head: `d09a13b0abe687a4be1f771553478d49a8c4e0b3`. A no-op-by-default TrackingService test seam runs after the concrete Listener Lease/Socket/owner cleanup and before retry/handoff scheduling. The delayed-finally test pauses there, publishes a replacement after a fresh Path event, then resumes the old finally and verifies it cannot revoke the replacement Lease, close its Socket, or invalidate its PathVersion.
+- The deterministic bind-failure test now pauses after cleanup but before retry scheduling; a same-topology valid Path event starts the replacement Listener before timer retry. This avoids polling for a transient false running flag and makes event-vs-retry ordering explicit.
+- Earlier attempts #3097–#3100 exposed test compilation and test-ordering/synchronization assumptions. They are not production runtime failure evidence. Final Run #3101 / 48713436321 completed success, 8/8 Jobs; Android tests, Debug APK, Slim Release APK, Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed. Artifact `16487062724`, 838,899 bytes, SHA-256 `58db0a7c37c27e3c72c876b747767f00cd64d2e1e0dd7bfc7501374331a30e0f`.
+- Evidence grade: Robolectric TrackingService lifecycle + deterministic DatagramSocket seam. It does not establish Android OS/OEM callback ordering, real kernel Network.bindSocket routing, ZTE STA/AP/VPN behavior, device recovery latency, or idle resource consumption. Stage 0 is not passed by this batch; real-device acceptance remains paused.
+- Production branch `feature/lan-p2p-v2-only` remains frozen and unchanged; PR #9 remains open, isolated and unmerged. No merge authorization is implied.
