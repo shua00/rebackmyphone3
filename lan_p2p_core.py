@@ -46,6 +46,7 @@ class BoundedPacketDispatcher:
         self._message_queue = queue.Queue(maxsize=int(message_capacity))
         self._start_lock = threading.Lock()
         self._workers = []
+        self._worker_ready_events = []
         self._closed = threading.Event()
 
     def _start_workers(self):
@@ -57,19 +58,42 @@ class BoundedPacketDispatcher:
                         ("ack", self._ack_queue),
                         ("peer", self._peer_queue),
                         ("message", self._message_queue)):
+                    ready_event = threading.Event()
                     worker = threading.Thread(
                         target=self._run_lane,
-                        args=(target_queue, lane),
+                        args=(target_queue, lane, ready_event),
                         daemon=True,
                         name="lan-p2p-" + self._name + "-" + lane)
+                    self._worker_ready_events.append(ready_event)
                     self._workers.append(worker)
                     worker.start()
             return True
 
+    def start(self, timeout_seconds=2.0):
+        """Start all dispatch lanes and wait until every worker has entered its receive loop."""
+        if not self._start_workers():
+            return False
+        with self._start_lock:
+            ready_events = tuple(self._worker_ready_events)
+        deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+        for ready_event in ready_events:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0 or not ready_event.wait(remaining):
+                return False
+        return not self._closed.is_set()
+
+    @property
+    def is_ready(self):
+        if self._closed.is_set():
+            return False
+        with self._start_lock:
+            ready_events = tuple(self._worker_ready_events)
+        return len(ready_events) == 3 and all(event.is_set() for event in ready_events)
+
     def submit(self, envelope, sock, addr):
         if not isinstance(envelope, dict) or self._closed.is_set():
             return False
-        if not self._start_workers():
+        if not self.start():
             return False
         packet_type = envelope.get("type")
         if packet_type in ("chat.ack", "chat.fragment.ack"):
@@ -84,7 +108,8 @@ class BoundedPacketDispatcher:
         except queue.Full:
             return False
 
-    def _run_lane(self, target_queue, lane):
+    def _run_lane(self, target_queue, lane, ready_event):
+        ready_event.set()
         while not self._closed.is_set() or not target_queue.empty():
             try:
                 item = target_queue.get(timeout=0.1)
