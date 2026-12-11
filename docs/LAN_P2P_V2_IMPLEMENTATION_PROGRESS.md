@@ -2823,3 +2823,12 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Artifact `16492936925`, `app-diagnostic-and-slim-apks`, 842,085 bytes; Artifact ZIP digest `sha256:f71b04c9d5d6f0e666dbe77ed2c137d5a4459b94a80769a894757e1e65d6b578` (not an individual APK digest).
 - Evidence boundary: the counting fake validates the exact production snapshot algorithm and call contract, while Robolectric validates application-level behavior. It does not instrument the Android OS Binder/ConnectivityService itself, prove OEM callback timing, kernel `Network.bindSocket` routing, ZTE STA/AP/VPN packet behavior, field recovery latency, or idle CPU/wakeup/power usage.
 - Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open and unmerged, base `test/primary-snapshot-base-20261210`. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Startup snapshot capture/publication race closure (2026-12-11)
+
+- Source audit found one bypass of the shared reconciliation transaction: the service-startup overload refreshLanChatListenerPathPlan(cm, reason) captured currentLanTransferPathSet(cm) before entering lanPathReconcileLock, while NetworkCallback and user refresh paths already held that lock across capture and publication.
+- Race: startup could capture an older complete snapshot, pause; a newer callback could capture and publish the current topology; then startup could acquire the lock and publish its stale captured Path Set. LanPathLifecycle synchronized publication alone cannot detect freshness of an already-built input snapshot.
+- Fixed the startup overload so snapshot capture and delegated publication both occur under the same lanPathReconcileLock. Java monitor reentrancy preserves the existing downstream method structure; no new lock, epoch counter, Path Generation rule, or publication point was added.
+- Added a Python source-contract regression that requires the lock to precede both currentLanTransferPathSet(cm) and publication in this exact production startup entry. This verifies the structural serialization invariant; it is not an OS/OEM timing test or a claim of field callback validation.
+- This is a narrow runtime correction, so the full Android test/build workflow is required. Production branch remains frozen; PR #9 remains isolated and unmerged. Stage 0 is not passed; real-device acceptance remains paused.

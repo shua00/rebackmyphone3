@@ -3094,13 +3094,18 @@ public class TrackingService extends Service implements LocationListener {
      * Only explicit LOCAL_INTERFACE_CANDIDATE secondary paths may start a separate listener.
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
-        try {
-            refreshLanChatListenerPathPlan(cm, reason, currentLanTransferPathSet(cm));
-        } catch (Exception unavailable) {
-            if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
-            FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
-                    + "plan and listeners reason=" + reason
-                    + " error=" + unavailable.getClass().getSimpleName());
+        // Startup can race NetworkCallback refreshes. Capture and publish under the same lock;
+        // otherwise a slow startup snapshot captured first could overwrite a newer callback
+        // snapshot that completed while startup was waiting to publish.
+        synchronized (lanPathReconcileLock) {
+            try {
+                refreshLanChatListenerPathPlan(cm, reason, currentLanTransferPathSet(cm));
+            } catch (Exception unavailable) {
+                if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
+                        + "plan and listeners reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+            }
         }
     }
 
