@@ -1720,7 +1720,13 @@ def _retry_deferred_v2_peer_recoveries():
                 _V2_RECOVERY_RETRY_PEERS.update(unresolved_recovery_peers)
         # No periodic DB polling: sleep until the next persisted retry/cooldown
         # deadline, or indefinitely when the durable ledger has no pending work.
-        next_scan_at_ms = next_outgoing_retry_due_at_ms(CHAT_DEDUP_DB, "server2")
+        try:
+            next_scan_at_ms = next_outgoing_retry_due_at_ms(CHAT_DEDUP_DB, "server2")
+        except Exception as exc:
+            with print_lock:
+                print("⚠️ server2 LAN retry deadline lookup deferred: "
+                      "{}".format(type(exc).__name__))
+            next_scan_at_ms = int(time.time() * 1000) + 5000
 
 
 def _run_v2_recovery_retry_worker():
