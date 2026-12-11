@@ -3054,3 +3054,12 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - README 给出 Python/依赖要求、运行路径注意事项、只读核对命令、SQLite 一致性备份要求、候选隔离运行注意事项、维护窗口切换前置条件和回滚原则。由于当前服务默认端口与正式实例冲突，尚未建立端口隔离配置，禁止在目标机并行启动候选服务。
 - `.github/workflows/build.yml` 新增 `package-server2-armbian` Job：等待 Python、Windows lifecycle、Socket Binding、Linux/Windows simulator 门禁成功后，运行包内容/可复现性测试，构建 ZIP、校验清单并上传 Actions Artifact `server2-armbian-minimal-candidate`。Run #3171（48769583836）当前进行中，结果待所有 Job 最终结论后记录。
 - 证据边界：CI Artifact 只证明候选包按清单生成并通过内容/hash/可复现性验证，不代表 Armbian 部署通过。Armbian 仍运行旧 `v2.5.13-r1`；Stage 0 目标机版本门禁 BLOCKED；生产分支冻结，PR #9 不合并，真机验收暂停。部署需另行明确授权。
+
+
+### Armbian 最小部署包最终产物与 CI（Run #3175）
+
+- 首次完整流水线 Run #3171 的打包 Job 成功，但 Android 单元测试发现 teardown 结束后主 Chat Listener Instance 仍留在 `LanChatListenerRuntime`。修复 `closeLanChatIngressSocket()`：在 Service Destroy 已关闭发布门并停止主实例后，按对象身份 compare-and-remove 主 Instance。Run #3172 首次修复因局部变量作用域导致 Java 编译失败，随后修正声明位置；Run #3173 Android 单测、Debug/Release APK、所有 Python/Windows/Linux/Package Jobs 全部成功。
+- 为避免打包文件仍标注旧 r3，候选 `server2.py` Build Version 明确升为 `20261211-1915-r4`，更新头部修改记录；README 同步该版本。r4 仅包含已验收的 Windows UTF-8 输出、SIGBREAK 优雅停止、HTTP accept 有限等待及前述服务销毁 Instance 清理；LAN 协议版本和数据库 schema 未改。
+- 最终 Run #3175 / [48771332841](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841)，HEAD `0112a596e51015d0e66019339dcc2a9e25ec7587`：所有验证 Job 最终结论 success；`package-server2-armbian` success；本次仅 Python/server2 和文档变更，Android build 按路径门禁 skipped。Python 全量 **639 tests，OK，2 skipped**；Windows server2 子进程生命周期、Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模拟器均 success。Android 完整构建与单测已在前序 Run #3173 成功。
+- 最终候选包：`server2-20261211-1915-r4-armbian-minimal.zip`；ZIP SHA-256：`8637daadeeeba58cb1cdda2e8b8c06806a858057ddbf79d62d2b8ab9cda733fa`；Actions Artifact ID `16516812169`，上传大小 `113497` bytes，名称 `server2-armbian-minimal-candidate`。下载入口：[Run #3175 Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841/artifacts/16516812169)。包内七项：四个运行载荷文件 + `DEPLOYMENT_README.md`、`manifest.json`、`SHA256SUMS`；包内容测试与可复现性测试均通过。
+- 仍未部署：Armbian `/root/server2.py` 保持旧 `v2.5.13-r1`，没有覆盖、停机、重启或改 unit。部署前仍须只读确认现有 `WorkingDirectory`、服务用户、环境变量、数据文件实际位置；尤其 `track_history.db` 和 uploads 由 WorkingDirectory 决定，而 `chat_dedup.sqlite3` 位于脚本目录。默认端口冲突尚未隔离，禁止并行启动候选进程。Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，生产分支未改，PR #9 Open/unmerged，真机验收暂停。
