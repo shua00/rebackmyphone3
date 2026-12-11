@@ -2,13 +2,13 @@
 ============================================================
 server2.py — 全功能同步服务（v2 协议稳定版）
 ------------------------------------------------------------
-构建批次 : 20261211-P2P-r5
+构建批次 : 20261211-P2P-r6
 协议版本 : v2-only / v2.7 LAN P2P peer discovery and per-peer ACK
 最后修改 : 2026-12-11（Windows UTF-8 服务输出、CTRL_BREAK 优雅停止、HTTP accept 可中断；LAN P2P 行为保持不变）
 ------------------------------------------------------------
 本轮改动 : v2-only；custom_msg 保留独立 FIND_ME_FLOAT 悬浮留言；LAN chat_msg 使用 v2 JSON chat.message/chat.ack 和稳定 message_id，并与 HTTP 兜底共用消息身份；响应 Android peer challenge 与逐设备 ACK；SQLite 持久化稳定服务 peer ID。
 改动记录（倒序，仅列最近 3 条，更早见 CHANGELOG.txt）:
-  2026-12-11 端口隔离 r5：Windows 控制台 UTF-8 安全输出；注册 SIGBREAK 优雅停止；HTTP accept 使用有限超时响应 Stop Event；不改变协议和数据库结构。
+  2026-12-11 端口隔离 r6：修复 HTTP accept 成功后工作线程未分发；保留有界并发与优雅停止。
   2026-11-21 09:30  v2.5.13-r1 重建：服务端严格以 v2.5.12 为基线，增加网络前缀/接口/传输状态落库、command_feedback 持久化与幂等处理；修正 Cloudflare HTTP source_ip 不得作为设备 UDP 目标；兼容旧 executed_ids。
   2026-11-21 09:15  v2.5.12 设备管理整合：统一离线阈值并支持持久化自定义；设备列表增加在线/离线/异常筛选；在线/离线设备均可删除；待执行指令数直接跳转到该设备队列；删除前阻止遗留待确认指令；时间格式人类可读；保留最后有效 IP 与定位采集时间；增加删除审计。
   2026-11-21 00:45  v2.5.11 管理台细节优化：①设备维护卡片自动收起无操作项的空卡片，按钮统一网格对齐；②二级导航去除左侧竖线并提高导航字号；③云端留言与指令队列改为页面内展示，不再弹出通用模态框；④地图保留原始默认中心与缩放，进入地图不自动跳转设备位置，悬浮定位按钮仅在用户点击时定位到最近上报设备，手机端同步显示；⑤不修改 API、数据库及 Android 协议
@@ -283,7 +283,7 @@ def _restore_chat_history():
         return []
 
 # ===== 版本 =====
-BUILD_VERSION = "20261211-ports-r5"
+BUILD_VERSION = "20261211-ports-r6"
 PROTOCOL_VERSION = 2
 
 GLOBAL_DEFAULT_CONFIG = {
