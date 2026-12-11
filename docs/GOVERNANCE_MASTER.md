@@ -1020,3 +1020,13 @@
 - Final tested code HEAD: `ef72e4883dfea8da3ba48958f0eddc9795fbe50c`. Final Artifact ID `16494699685`, size 842,265 bytes; ZIP SHA-256 `4c158198d90bf05f544f8e0b4e8b6ad440ce04e14b6adf3e9b6c30177d81a660` (artifact ZIP digest, not individual APK digest).
 - This batch changes test coverage only; no production runtime code, protocol, schema, dependencies, or workflow changed. It establishes deterministic app-level monitor/coalescer/gate behavior and existing lifecycle invariants. It does not prove OEM callback delivery order, actual ZTE STA/AP/VPN packet routing, field recovery latency, or idle CPU/wakeup/power.
 - Production HEAD remains `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open / unmerged; no merge or production synchronization authorization is implied. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Batch 3 — Service teardown / Path resource publication lifecycle gate (2026-12-11)
+
+- Tested candidate code: `a99a3fdde90b6ec79ba9bc67c6e875025ebe77cb`; progress-doc commit: `55f20761ec6fe6eeb7f71562bdda0e30aec058d7`.
+- Added one service-level deterministic barrier test: `destroyWaitsForInFlightPathPublicationAndRejectsLatePathWork`. It holds the actual Service `LanDispatchGate.withPathWrite` transaction, starts `ServiceController.destroy()` on the Robolectric main/test thread, releases the write barrier from a helper thread, then verifies teardown completes, service-destroyed state is published, the gate is closed, and later Path writes / Dispatch do not execute.
+- No production runtime code, protocol, schema, dependencies, workflow or production branch changes.
+- CI history: #3133 compile error (void gate API asserted as boolean); #3134 Robolectric destroy called from a worker thread; both corrected as test-harness defects. #3135 Attempt 1 and Attempt 2 each exposed a different pre-existing timing/assertion failure in other tests; neither is claimed fixed. #3135 Attempt 3 completed **8/8 Jobs success**. Android `testDebugUnitTest`, Debug APK and Slim Release APK builds passed; all Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 jobs passed.
+- Run #3135 Artifact `16497161316`, 842,167 bytes, ZIP SHA-256 `529866f6d9faa7a0ef406aa246620c0172f7c86b10f6ddc2cc227a496527d41b`.
+- Evidence is an application-level Service/Dispatch Gate lifecycle test, not Android OS/OEM callback or real-device socket routing proof. Production HEAD remains `3f48995e857212dd42b94063f9e2e398511f8161`; PR #9 remains Open/unmerged; Stage 0 is IN_PROGRESS / NOT PASSED; field acceptance remains paused.
