@@ -3865,4 +3865,166 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void concurrentRetiredPathCleanupAndServiceDestroyRevokeAllResourceFamilies()
+            throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        LanTransferStore store = new LanTransferStore(context);
+        LanTransferFilesystem filesystem = new LanTransferFilesystem(context, store,
+                LanTransferFilesystem.DEFAULT_STAGING_QUOTA_BYTES,
+                new LanTransferFilesystem.DurableFileOps() {
+                    @Override public void syncDirectory(java.io.File directory) { }
+                    @Override public void atomicRename(java.io.File source, java.io.File target)
+                            throws java.io.IOException {
+                        if (!source.renameTo(target)) throw new java.io.IOException("rename failed");
+                    }
+                });
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.61.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.61.255"));
+        LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+        LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        lifecycle.reconcileCompletePlan(Collections.emptyList());
+        LanPathVersion currentVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+
+        LanPathResourceOwner chatOwner = new LanPathResourceOwner(currentVersion, lifecycle);
+        LanChatListenerRuntime chatRuntime =
+                (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+        DatagramSocket chatSocket = new DatagramSocket((java.net.SocketAddress) null);
+        chatSocket.bind(new java.net.InetSocketAddress(
+                InetAddress.getByName("127.0.0.1"), 0));
+        String chatFingerprint = path.snapshotFingerprint();
+        LanChatListenerInstance chatInstance =
+                new LanChatListenerInstance(chatFingerprint, currentVersion, chatOwner);
+        assertTrue(chatInstance.attachSocket(chatSocket));
+        assertTrue(chatRuntime.installInstance(chatInstance));
+        LanChatListenerRuntime.Lease chatLease =
+                chatRuntime.register(chatFingerprint, chatSocket, currentVersion, chatOwner);
+        setField(service, "activeLanChatListenerInstance", chatInstance);
+        setField(service, "rescueSocketRef", chatSocket);
+
+        LanPathResourceOwner tcpOwner = new LanPathResourceOwner(currentVersion, lifecycle);
+        LanPathResourceOwner pairingOwner = new LanPathResourceOwner(currentVersion, lifecycle);
+        LanPathResourceOwner discoveryOwner = new LanPathResourceOwner(currentVersion, lifecycle);
+        LanTransferTcpListener tcp = new LanTransferTcpListener(context, store, filesystem,
+                "service-local", ignored -> "test-transfer-secret-0123456789",
+                ignored -> true, null, tcpOwner);
+        LanTransferPairingControlHost pairing = new LanTransferPairingControlHost(
+                "service-local", new LanTransferPairingControlHost.Listener() {
+                    @Override public void onPairingRequested(String sessionId, String remotePeerId,
+                            String sas, long expiresAt) { }
+                }, pairingOwner);
+        LanTransferDiscovery discovery = new LanTransferDiscovery(context, path, "service-local",
+                path.localAddress, path.broadcastAddress, path.snapshotFingerprint(),
+                () -> 38472, discoveryOwner, (version, owner, socket, packet, guard) -> { });
+
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener> tcpMap =
+                (java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener>)
+                        field(service, "lanTransferTcpListeners");
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferPairingControlHost> pairingMap =
+                (java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferPairingControlHost>)
+                        field(service, "lanTransferPairingControlHosts");
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery> discoveryMap =
+                (java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery>)
+                        field(service, "lanTransferDiscoveries");
+        Object transferLock = field(service, "lanTransferListenerLock");
+        CountDownLatch lockHeld = new CountDownLatch(1);
+        CountDownLatch releaseLock = new CountDownLatch(1);
+        AtomicReference<Throwable> cleanupFailure = new AtomicReference<>();
+        Thread lockHolder = new Thread(() -> {
+            synchronized (transferLock) {
+                lockHeld.countDown();
+                try { releaseLock.await(); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }, "test-transfer-map-lock-holder");
+        Thread staleCleanup = new Thread(() -> {
+            try {
+                Method cleanup = TrackingService.class.getDeclaredMethod(
+                        "cleanupRetiredLanPathResources", List.class);
+                cleanup.setAccessible(true);
+                cleanup.invoke(service, Collections.singletonList(oldVersion));
+            } catch (Throwable failure) {
+                cleanupFailure.set(failure);
+            }
+        }, "test-stale-path-cleanup");
+        Thread destroyRelease = null;
+        try {
+            tcpMap.put(path.identity(), tcp);
+            pairingMap.put(path.identity(), pairing);
+            discoveryMap.put(path.identity(), discovery);
+            assertNotNull(chatLease);
+            assertTrue(chatOwner.isActive());
+            assertTrue(tcpOwner.isActive());
+            assertTrue(pairingOwner.isActive());
+            assertTrue(discoveryOwner.isActive());
+
+            lockHolder.start();
+            assertTrue("test must hold the real Service Transfer map lock",
+                    lockHeld.await(3, TimeUnit.SECONDS));
+            staleCleanup.start();
+            long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (staleCleanup.getState() != Thread.State.BLOCKED
+                    && System.nanoTime() < waitDeadline) Thread.yield();
+            assertEquals("old-generation cleanup must be queued at the real map-lock boundary",
+                    Thread.State.BLOCKED, staleCleanup.getState());
+
+            final Thread destroyThread = Thread.currentThread();
+            destroyRelease = new Thread(() -> {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+                while (destroyThread.getState() != Thread.State.BLOCKED
+                        && System.nanoTime() < deadline) Thread.yield();
+                if (destroyThread.getState() == Thread.State.BLOCKED) releaseLock.countDown();
+            }, "test-release-transfer-map-lock-after-destroy-blocks");
+            destroyRelease.start();
+            controller.destroy();
+            destroyRelease.join(3000L);
+            staleCleanup.join(3000L);
+            assertFalse("destroy-release helper must finish", destroyRelease.isAlive());
+            assertFalse("stale cleanup must finish", staleCleanup.isAlive());
+            assertNull("stale cleanup must not throw", cleanupFailure.get());
+
+            assertFalse("Service teardown must revoke Chat Owner", chatOwner.isActive());
+            assertFalse("Service teardown must revoke TCP Owner", tcpOwner.isActive());
+            assertFalse("Service teardown must revoke Pairing Owner", pairingOwner.isActive());
+            assertFalse("Service teardown must revoke Discovery Owner", discoveryOwner.isActive());
+            assertNull("Service teardown must remove Chat Lease", chatRuntime.get(chatFingerprint));
+            assertNull("Service teardown must remove Chat receive-loop reservation",
+                    chatRuntime.getInstance(chatFingerprint));
+            assertTrue("Service teardown must close the Chat UDP socket", chatSocket.isClosed());
+            assertTrue("concurrent stale cleanup plus teardown must empty TCP map", tcpMap.isEmpty());
+            assertTrue("concurrent stale cleanup plus teardown must empty Pairing map", pairingMap.isEmpty());
+            assertTrue("concurrent stale cleanup plus teardown must empty Discovery map",
+                    discoveryMap.isEmpty());
+            assertFalse("Service teardown must close TCP listener", tcp.isRunning());
+            assertFalse("Service teardown must close Pairing Host", pairing.isRunning());
+            assertTrue("Service Dispatch Gate must reject every later path publication",
+                    !(Boolean) field(service, "serviceDestroyed") == false
+                            && ((LanDispatchGate) field(service, "lanDispatchGate")).isServiceClosed());
+        } finally {
+            releaseLock.countDown();
+            if (destroyRelease != null) destroyRelease.join(1000L);
+            if (staleCleanup.isAlive()) staleCleanup.join(1000L);
+            if (lockHolder.isAlive()) lockHolder.join(1000L);
+            chatSocket.close();
+            tcp.close();
+            pairing.close();
+            discovery.close();
+            store.closeStore();
+            if (controller.get() != null && !((LanDispatchGate) field(service,
+                    "lanDispatchGate")).isServiceClosed()) controller.destroy();
+        }
+    }
+
 }
