@@ -8966,36 +8966,57 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
     def test_sqlite_first_attempt_retry_deadline_ack_and_terminal_state(self):
         import tempfile
         import time
+        import socket
         from lan_p2p_core import (
             ensure_outbox_retry_schema, persist_outgoing_message,
-            record_peer, mark_outgoing_attempt, next_outgoing_retry_due_at_ms,
+            record_peer, next_outgoing_retry_due_at_ms,
             acknowledge_outgoing_message, list_due_outgoing_peers,
+            send_outbox_to_active_peers, decode_packet,
         )
 
         with tempfile.TemporaryDirectory(prefix="lan-outbox-e2e-") as directory:
             database = os.path.join(directory, "outbox.sqlite3")
-            self.assertTrue(ensure_outbox_retry_schema(database))
-            self.assertTrue(record_peer(
-                database, "server2", "peer-e2e", "android", "peer-e2e",
-                "127.0.0.1", 8888, status="active"))
-            self.assertTrue(persist_outgoing_message(
-                database, "server2", "server-local", "message-e2e",
-                "persist before send", ["peer-e2e"], int(time.time() * 1000)))
-            before_attempt = int(time.time() * 1000)
-            self.assertTrue(mark_outgoing_attempt(
-                database, "message-e2e", "peer-e2e", "127.0.0.1", 8888,
-                allow_fast_retry=True))
-            due_at = next_outgoing_retry_due_at_ms(database, "server2")
-            self.assertIsNotNone(due_at)
-            self.assertGreaterEqual(due_at, before_attempt + 1000)
-            self.assertTrue(acknowledge_outgoing_message(
-                database, "server2", "message-e2e", "peer-e2e"))
-            self.assertIsNone(next_outgoing_retry_due_at_ms(database, "server2"))
-            self.assertEqual([], list_due_outgoing_peers(
-                database, "server2", now_ms=int(time.time() * 1000) + 60000))
-            self.assertFalse(mark_outgoing_attempt(
-                database, "message-e2e", "peer-e2e", "127.0.0.1", 8888,
-                allow_fast_retry=True))
+            receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            receiver.bind(("127.0.0.1", 0))
+            receiver.settimeout(3)
+            endpoint = receiver.getsockname()
+            try:
+                self.assertTrue(ensure_outbox_retry_schema(database))
+                self.assertTrue(record_peer(
+                    database, "server2", "peer-e2e", "android", "peer-e2e",
+                    endpoint[0], endpoint[1], status="active"))
+                self.assertTrue(persist_outgoing_message(
+                    database, "server2", "server-local", "message-e2e",
+                    "persist before first UDP send", ["peer-e2e"],
+                    int(time.time() * 1000)))
+                before_attempt = int(time.time() * 1000)
+                sent = send_outbox_to_active_peers(
+                    sender, database, "server2", "message-e2e",
+                    {"type": "chat.message", "sender_peer_id": "server-local",
+                     "message_id": "message-e2e", "body": "persist before first UDP send"},
+                    "e2e-secret", attempts=1, retry_delay_seconds=0)
+                self.assertEqual(1, sent)
+                raw, source = receiver.recvfrom(4096)
+                packet = decode_packet(raw, "e2e-secret")
+                self.assertEqual("message-e2e", packet.get("message_id"))
+                self.assertEqual("peer-e2e", packet.get("target_peer_id"))
+                due_at = next_outgoing_retry_due_at_ms(database, "server2")
+                self.assertIsNotNone(due_at)
+                self.assertGreaterEqual(due_at, before_attempt + 1000)
+                self.assertTrue(acknowledge_outgoing_message(
+                    database, "server2", "message-e2e", "peer-e2e"))
+                self.assertIsNone(next_outgoing_retry_due_at_ms(database, "server2"))
+                self.assertEqual([], list_due_outgoing_peers(
+                    database, "server2", now_ms=int(time.time() * 1000) + 60000))
+                self.assertEqual(0, send_outbox_to_active_peers(
+                    sender, database, "server2", "message-e2e",
+                    {"type": "chat.message", "sender_peer_id": "server-local",
+                     "message_id": "message-e2e", "body": "persist before first UDP send"},
+                    "e2e-secret", attempts=1, retry_delay_seconds=0))
+            finally:
+                sender.close()
+                receiver.close()
 
     def test_pending_outbox_recovers_after_real_process_restart_and_ack_stays_terminal(self):
         import json
@@ -9062,6 +9083,8 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
             handled = []
             scan_count = []
             deadline_calls = []
+            event_wake_latency_ms = []
+            event_queued_at = []
 
             class FakeSocket:
                 def fileno(self):
@@ -9073,6 +9096,9 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
                     scan_entered.set()
                     if not release_scan.wait(3):
                         raise AssertionError("scan barrier timed out")
+                elif event_queued_at:
+                    event_wake_latency_ms.append(
+                        (__import__("time").monotonic_ns() - event_queued_at[0]) / 1_000_000)
                 peers = {
                     "peer-first": {"endpoint_ip": "127.0.0.1", "endpoint_port": 8888},
                     "peer-during-scan": {"endpoint_ip": "127.0.0.1", "endpoint_port": 8889},
@@ -9133,6 +9159,7 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
             self.assertTrue(scan_entered.wait(3), "worker never entered first scan")
             with lock:
                 queued.add("peer-during-scan")
+                event_queued_at.append(__import__("time").monotonic_ns())
                 wake.set()
             release_scan.set()
             worker.join(timeout=3)
@@ -9141,6 +9168,8 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
                 [{"peer-first"}, {"peer-during-scan"}], scan_count)
             self.assertEqual(["peer-first", "peer-during-scan"], handled)
             self.assertEqual(2, len(deadline_calls))
+            self.assertEqual(1, len(event_wake_latency_ms))
+            self.assertLess(event_wake_latency_ms[0], 1000.0)
 
     def test_idle_worker_waits_without_repeating_database_scans(self):
         import tempfile
