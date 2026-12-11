@@ -39,4 +39,4 @@
     sha256sum -c SHA256SUMS
     python3 -m py_compile server2.py lan_p2p_core.py lan_p2p_network_paths.py
 
-该包仅是候选部署载荷，不代表 Armbian 已通过 Stage 0。当前目标机仍运行旧版 v2.5.13-r1；本包不得未经批准直接安装。
+该包仅是候选部署载荷，不代表 Armbian 已通过 Stage 0。当前目标机仍运行旧版 v2.5.13-r1；本候选包 Build Version 为 20261211-1915-r4，不得未经批准直接安装。
