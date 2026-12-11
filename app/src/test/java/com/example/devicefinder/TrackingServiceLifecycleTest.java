@@ -509,8 +509,11 @@ public class TrackingServiceLifecycleTest {
             assertFalse("old listener owner must be cleared before the handoff seam",
                     (Boolean) field(service, "isListeningForRescue"));
 
-            // The old finally is paused after its own cleanup. Publish the replacement now;
-            // when the old finally resumes, its tail must not revoke the new Lease or socket.
+            // The old finally is paused after its own cleanup. Deliver the current path
+            // event now that the previous listener owner is retired, then let the replacement
+            // publish while the old finally tail is delayed.
+            refresh.invoke(service, "replacement path event after old owner cleanup",
+                    replacementSet, null);
             assertTrue("replacement listener must start while old finally tail is delayed",
                     service.secondSocketCreated.await(5, TimeUnit.SECONDS));
             ControlledDatagramSocket newSocket = service.sockets.get(1);
