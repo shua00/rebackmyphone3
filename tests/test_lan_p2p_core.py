@@ -9174,30 +9174,55 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
     def test_idle_worker_waits_without_repeating_database_scans(self):
         import tempfile
         import threading
+        import sqlite3
+        from unittest import mock
+        from lan_p2p_core import (
+            ensure_outbox_retry_schema, scan_recovery_peer_snapshot,
+            next_outgoing_retry_due_at_ms, process_recovery_work_batch,
+        )
 
         class StopWorker(Exception):
             pass
 
         with tempfile.TemporaryDirectory(prefix="lan-worker-idle-budget-") as directory:
+            database = os.path.join(directory, "idle.sqlite3")
+            self.assertTrue(ensure_outbox_retry_schema(database))
             scan_calls = []
             deadline_calls = []
-            waits = []
+            wait_calls = []
+            sql_reads = []
+
             class FakeSocket:
                 def fileno(self):
                     return 123
+
             def wait_timeout(deadline):
+                wait_calls.append(deadline)
                 if scan_calls:
                     raise StopWorker()
                 return 0
+
             def scan(db, scope, pending, fragments, socket_is_open):
                 scan_calls.append((set(pending), set(fragments)))
-                return set(), {}
+                return scan_recovery_peer_snapshot(
+                    db, scope, pending, fragments,
+                    socket_is_open=socket_is_open)
+
             def next_due(db, scope):
                 deadline_calls.append((db, scope))
-                return None
+                return next_outgoing_retry_due_at_ms(db, scope)
+
+            original_connect = sqlite3.connect
+            def traced_connect(*args, **kwargs):
+                connection = original_connect(*args, **kwargs)
+                connection.set_trace_callback(
+                    lambda statement: sql_reads.append(statement)
+                    if statement.lstrip().upper().startswith("SELECT") else None)
+                return connection
+
             namespace = {
                 "time": __import__("time"), "threading": threading,
-                "CHAT_DEDUP_DB": os.path.join(directory, "idle.sqlite3"),
+                "CHAT_DEDUP_DB": database,
                 "_V2_RECOVERY_SCHEMA_READY": True,
                 "_V2_RECOVERY_WAKE_EVENT": threading.Event(),
                 "_V2_LISTENER_READY_EVENT": threading.Event(),
@@ -9210,8 +9235,7 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
                 "recovery_scan_wait_timeout_seconds": wait_timeout,
                 "scan_recovery_peer_snapshot": scan,
                 "next_outgoing_retry_due_at_ms": next_due,
-                "process_recovery_work_batch": __import__(
-                    "lan_p2p_core").process_recovery_work_batch,
+                "process_recovery_work_batch": process_recovery_work_batch,
                 "recovery_scan_retry_delay_seconds": lambda *a, **k: 1,
                 "classify_recovery_scan_error": lambda exc: "transient",
                 "_advance_v2_fragment_windows": lambda *a, **k: None,
@@ -9224,7 +9248,11 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
                         and n.name == "_retry_deferred_v2_peer_recoveries")
             exec(compile(ast.Module(body=[node], type_ignores=[]),
                          "server2.py", "exec"), namespace)
-            with self.assertRaises(StopWorker):
-                namespace["_retry_deferred_v2_peer_recoveries"]()
+            with mock.patch.object(sqlite3, "connect", side_effect=traced_connect):
+                with self.assertRaises(StopWorker):
+                    namespace["_retry_deferred_v2_peer_recoveries"]()
             self.assertEqual(1, len(scan_calls))
             self.assertEqual(1, len(deadline_calls))
+            self.assertEqual(2, len(sql_reads))
+            self.assertEqual(2, len(wait_calls))
+            self.assertFalse(any("FROM lan_peers" in statement for statement in sql_reads))
