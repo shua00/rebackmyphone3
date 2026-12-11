@@ -1114,3 +1114,8 @@
 - Run #3163 / `48748210912`：8/8 Jobs completed；7 success，Android build skipped by path gate；Python 636 passed / 1 skipped；Linux/Windows simulator、Rescue2 simulator、Windows Socket Binding 全部 success。
 - 当前生产仓库 `server2.py` 的 `BUILD_VERSION` 是 `20261122-1200-r3`，顶部变更记录最新可见 `v2.5.13-r1`；不能沿用此前“仓库 r4”说法。目标机 `/root/server2.py`、systemd ExecStart 与运行 PID 实际文件尚未核验，需现场 SHA-256/版本常量证据。
 - Stage 0 代码级 Listener Harness 子门禁已通过；Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，等待目标机部署版本/服务入口一致性核验。生产分支冻结；PR #9 不合并；不部署、不恢复真机验收。
+
+
+## 2026-12-11 — Stage 0 Armbian target version gate blocked
+
+User-provided read-only output: `devicefinder.service` executes `/usr/bin/python3 -u /root/server2.py`; running file SHA-256 `fd47ee962ceaab1749b1727d645f5dcefb496c6d3943987bc0703b65e98537f5f` (correct value: `fd47ee962ceaab1749b1727d645f5dcefb496c6d3943987bc0703b65e98537f5`), build `20261121-0930`, `v2.5.13-r1`. Repository production and isolated candidate server2.py identify build `20261122-1200-r3`; candidate contains the Stage 0 dispatcher readiness and shutdown changes. Target is therefore stale and not running the tested candidate. Stage 0 remains NOT PASSED / BLOCKED pending explicitly approved deployment and revalidation. No host operation or production branch change was made. PR #9 remains Open/unmerged.
