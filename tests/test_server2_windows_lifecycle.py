@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from lan_p2p_core import decode_packet, encode_packet
 
@@ -147,6 +147,16 @@ class Server2WindowsLifecycleTests(unittest.TestCase):
                     health = self._wait_ready(process, log_path)
                     self.assertTrue(health["dispatcher_ready"])
                     self.assertEqual(health["port"], HEALTH_PORT)
+
+                    # The business HTTP listener must dispatch accepted sockets,
+                    # independently of the dedicated health listener.
+                    request = Request(
+                        "http://127.0.0.1:{}/".format(SERVER_PORT),
+                        method="OPTIONS")
+                    with urlopen(request, timeout=3) as response:
+                        self.assertEqual(200, response.status)
+                        self.assertIn("GET", response.headers.get("Access-Control-Allow-Methods", ""))
+
                     self.assertTrue((data_dir / "track_history.db").is_file())
                     self.assertTrue((data_dir / "uploads" / "logs").is_dir())
                     self.assertTrue((data_dir / "uploads" / "media").is_dir())
