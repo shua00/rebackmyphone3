@@ -1590,6 +1590,16 @@ def _retry_deferred_v2_peer_recoveries():
     consecutive_scan_failures = 0
     next_scan_at_ms = None
     while True:
+        # A storage failure establishes a real backoff deadline. New wake events
+        # are coalesced and their queued work is retained, but cannot trigger an
+        # early database rescan. Wait remains interruptible without time.sleep().
+        while next_scan_at_ms is not None:
+            remaining = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
+            if remaining is None or remaining <= 0:
+                break
+            _V2_RECOVERY_WAKE_EVENT.wait(remaining)
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_RECOVERY_WAKE_EVENT.clear()
         wait_timeout = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
         _V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)
         # Clear while holding the same lock used by event producers, so an
@@ -1603,8 +1613,7 @@ def _retry_deferred_v2_peer_recoveries():
             except Exception as exc:
                 with print_lock:
                     print(f"⚠️ server2 LAN retry schema initialization still deferred: {type(exc).__name__}")
-                time.sleep(4)
-                next_scan_at_ms = int(time.time() * 1000)
+                next_scan_at_ms = int(time.time() * 1000) + 4000
                 continue
         with _V2_RECOVERY_RETRY_LOCK:
             recovery_event_peers = set(_V2_RECOVERY_RETRY_PEERS)
@@ -1664,10 +1673,9 @@ def _retry_deferred_v2_peer_recoveries():
                 print("ℹ️ server2 LAN recovery scan retry scheduled: "
                       "class={} attempt={} delay_seconds={:.1f}".format(
                           failure_class, consecutive_scan_failures, retry_delay))
-            # Duplicate wake events must not bypass the bounded backoff after
-            # a storage failure; the queued Peer/Fragment sets remain intact.
-            time.sleep(retry_delay)
-            next_scan_at_ms = int(time.time() * 1000)
+            # Keep the bounded backoff deadline durable in worker state. The
+            # top-of-loop wait coalesces wake events without rescanning early.
+            next_scan_at_ms = int(time.time() * 1000) + int(retry_delay * 1000)
             continue
         consecutive_scan_failures = 0
         def _advance_fragment_peer(fragment_peer_id):
