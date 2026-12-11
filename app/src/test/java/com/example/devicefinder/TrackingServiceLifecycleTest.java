@@ -439,6 +439,14 @@ public class TrackingServiceLifecycleTest {
 
             // Replaying the exact same complete snapshot must not restart the live resource.
             refresh.invoke(service, "test stable plan", initialSet, null);
+            LanChatListenerRuntime.Lease stableLease = runtime.get(initial.snapshotFingerprint());
+            assertNotNull("stable snapshot must preserve the published Lease", stableLease);
+            // Stress the complete production reconciliation entry point, not just the filter.
+            for (int i = 0; i < 1000; i++) {
+                refresh.invoke(service, "stable pressure iteration " + i, initialSet, null);
+            }
+            assertSame("identical snapshots must not replace the Listener Lease",
+                    stableLease, runtime.get(initial.snapshotFingerprint()));
             assertTrue("stable snapshot must preserve the active owner", owner.isActive());
             assertTrue("stable snapshot must preserve the bound socket", !socket.isClosed());
             assertTrue(oldContext.isCurrent());
