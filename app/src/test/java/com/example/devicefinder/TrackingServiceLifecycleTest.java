@@ -117,7 +117,7 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
-    private static final class ControlledDatagramSocket extends DatagramSocket {
+    static class ControlledDatagramSocket extends DatagramSocket {
         private final CountDownLatch closed = new CountDownLatch(1);
         private volatile boolean bound;
         private volatile InetAddress localAddress;
@@ -153,6 +153,35 @@ public class TrackingServiceLifecycleTest {
         @Override public void close() {
             super.close();
             closed.countDown();
+        }
+    }
+
+    public static class FailOnceBindPrimaryListenerService extends TrackingService {
+        final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        final CountDownLatch firstSocketCreated = new CountDownLatch(1);
+        final CountDownLatch secondSocketCreated = new CountDownLatch(1);
+
+        @Override
+        DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+            ControlledDatagramSocket socket = sockets.isEmpty()
+                    ? new FailFirstBindDatagramSocket() : new ControlledDatagramSocket();
+            sockets.add(socket);
+            if (sockets.size() == 1) firstSocketCreated.countDown();
+            if (sockets.size() == 2) secondSocketCreated.countDown();
+            return socket;
+        }
+    }
+
+    private static final class FailFirstBindDatagramSocket extends ControlledDatagramSocket {
+        private boolean failed;
+        FailFirstBindDatagramSocket() throws java.net.SocketException { super(); }
+        @Override public void bind(java.net.SocketAddress address) throws java.net.SocketException {
+            if (!failed) {
+                failed = true;
+                throw new java.net.BindException("deterministic first bind failure");
+            }
+            super.bind(address);
         }
     }
 
@@ -390,6 +419,58 @@ public class TrackingServiceLifecycleTest {
                     ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get());
         } finally {
             if (socket != null && !socket.isClosed()) socket.close();
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void validNetworkEventWakesPrimaryListenerAfterBindFailureWithoutPublishingFailedLease()
+            throws Exception {
+        ServiceController<FailOnceBindPrimaryListenerService> controller =
+                Robolectric.buildService(FailOnceBindPrimaryListenerService.class).create();
+        FailOnceBindPrimaryListenerService service = controller.get();
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanPathLifecycle lifecycle =
+                    (LanPathLifecycle) field(service, "lanPathLifecycle");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.54.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.54.255"));
+            LanTransferPathSet completeSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(path), Collections.emptySet());
+
+            refresh.invoke(service, "initial path before forced bind failure", completeSet, null);
+            assertTrue(service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            long failureDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (System.nanoTime() < failureDeadline
+                    && (Boolean) field(service, "isListeningForRescue")) {
+                Thread.sleep(10L);
+            }
+            assertFalse("failed listener must leave the running state", 
+                    (Boolean) field(service, "isListeningForRescue"));
+            assertNull("a socket whose Network/path bind failed must never publish a Lease",
+                    runtime.get(path.snapshotFingerprint()));
+            assertEquals("failed bind must not leave a Runtime Lease", 0, runtime.listenerCount());
+            assertEquals("the first socket must have been closed after bind failure",
+                    true, service.sockets.get(0).isClosed());
+
+            // A subsequent valid Network/Path event with the same complete topology is a
+            // recovery signal. It must not wait for the pending exponential retry timer.
+            refresh.invoke(service, "valid path event after listener bind failure", completeSet, null);
+            assertTrue("new path event must start a replacement primary socket promptly",
+                    service.secondSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+            assertTrue("replacement socket must be successfully bound",
+                    service.sockets.get(1).isBound());
+            assertEquals("only the replacement Listener Lease may be published",
+                    1, runtime.listenerCount());
+            assertNotNull(lifecycle.versionFor(path.identity()));
+        } finally {
             controller.destroy();
         }
     }
