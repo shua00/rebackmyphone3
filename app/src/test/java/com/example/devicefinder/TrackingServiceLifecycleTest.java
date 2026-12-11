@@ -424,6 +424,77 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void delayedOldPrimaryFinallyCannotRevokeReplacementSnapshotLease() throws Exception {
+        ServiceController<DelayedPrimaryCleanupService> controller =
+                Robolectric.buildService(DelayedPrimaryCleanupService.class).create();
+        DelayedPrimaryCleanupService service = controller.get();
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.56.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.56.255"));
+            LanTransferPathSet initialSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(initial), Collections.emptySet());
+            refresh.invoke(service, "initial primary before delayed cleanup", initialSet, null);
+            assertTrue(service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            ControlledDatagramSocket oldSocket = service.sockets.get(0);
+            awaitPrimaryLease(runtime, initial.snapshotFingerprint());
+            LanChatListenerRuntime.Lease oldLease = runtime.get(initial.snapshotFingerprint());
+            assertNotNull(oldLease);
+
+            LanNetworkPath replacement = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.57.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.57.255"));
+            LanTransferPathSet replacementSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(replacement), Collections.emptySet());
+            refresh.invoke(service, "replacement snapshot while old finally is delayed",
+                    replacementSet, null);
+            assertTrue("old listener must enter its delayed finally",
+                    service.oldFinallyEntered.await(3, TimeUnit.SECONDS));
+            assertTrue("old socket should be closed before its delayed cleanup resumes",
+                    oldSocket.isClosed());
+
+            assertTrue("replacement listener must start while old finally is paused",
+                    service.secondSocketCreated.await(3, TimeUnit.SECONDS));
+            ControlledDatagramSocket newSocket = service.sockets.get(1);
+            awaitPrimaryLease(runtime, replacement.snapshotFingerprint());
+            LanChatListenerRuntime.Lease newLease = runtime.get(replacement.snapshotFingerprint());
+            assertNotNull(newLease);
+            assertNotSame(oldLease, newLease);
+            assertTrue(newSocket.isBound());
+            assertFalse(newSocket.isClosed());
+            assertTrue(lifecycle.isCurrent(newLease.pathVersion));
+            assertEquals(2, runtime.listenerCount());
+
+            service.releaseOldFinally.countDown();
+            long cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (System.nanoTime() < cleanupDeadline
+                    && runtime.get(initial.snapshotFingerprint()) != null) Thread.sleep(10L);
+            assertNull("old finally must remove only the old Snapshot Lease",
+                    runtime.get(initial.snapshotFingerprint()));
+            assertSame("new Lease identity must survive delayed old cleanup", newLease,
+                    runtime.get(replacement.snapshotFingerprint()));
+            assertTrue("new socket must remain open after old cleanup", !newSocket.isClosed());
+            assertTrue("new Lease must remain current", runtime.isCurrent(newLease));
+            assertEquals("only the replacement Lease remains", 1, runtime.listenerCount());
+
+            refresh.invoke(service, "stable duplicate replacement snapshot", replacementSet, null);
+            Thread.sleep(150L);
+            assertEquals("stable Snapshot must not churn sockets", 2, service.sockets.size());
+            assertSame(newLease, runtime.get(replacement.snapshotFingerprint()));
+        } finally {
+            service.releaseOldFinally.countDown();
+            controller.destroy();
+        }
+    }
+
+    @Test
     public void validNetworkEventWakesPrimaryListenerAfterBindFailureWithoutPublishingFailedLease()
             throws Exception {
         ServiceController<FailOnceBindPrimaryListenerService> controller =
