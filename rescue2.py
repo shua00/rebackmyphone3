@@ -1227,6 +1227,8 @@ def udp_listener():
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.bind(('0.0.0.0', UDP_PORT))
+            if not _V2_PACKET_DISPATCHER.start():
+                raise RuntimeError("LAN packet dispatcher workers did not become ready")
             UDP_LISTENER_SOCKET = sock
             _start_v2_recovery_retry_worker()
             UDP_OK = True
