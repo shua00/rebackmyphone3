@@ -446,4 +446,73 @@ public class LanTransferPairingControlHostTest {
             host.close();
         }
     }
+
+    @Test public void failedPairingHostBindRollsBackSocketAndAllowsRetryWithSameOwner()
+            throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("ap0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.43.1"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.43.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("pairing-bind-rollback");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanTransferPairingControlHost host = new LanTransferPairingControlHost("receiver",
+                (sessionId, peerId, sas, expiresAt) -> {}, owner);
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        try (java.net.ServerSocket occupied = new java.net.ServerSocket(0, 8, loopback)) {
+            int port = occupied.getLocalPort();
+            try {
+                host.start(loopback, port);
+                fail("occupied port must reject the first host bind");
+            } catch (java.io.IOException expected) {
+                assertFalse(host.isRunning());
+                assertEquals(-1, host.getBoundPort());
+                assertNull(host.getBoundAddress());
+                assertTrue("failed bind must not revoke the path owner; retry is still valid",
+                        owner.isActive());
+            }
+            // The failed transport Server must have closed its partial socket.
+        }
+        try {
+            host.start(loopback, 0);
+            assertTrue("same host instance must be retryable after failed bind", host.isRunning());
+            assertTrue(owner.isActive());
+        } finally {
+            host.close();
+        }
+        assertFalse(owner.isActive());
+        assertFalse(host.isRunning());
+    }
+
+    @Test public void closingOnePathOwnedPairingHostCannotRevokeAnotherOwnerOnSameGeneration()
+            throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("ap0",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.43.1"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.43.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("pairing-owner-isolation");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner firstOwner = new LanPathResourceOwner(version, lifecycle);
+        LanPathResourceOwner secondOwner = new LanPathResourceOwner(version, lifecycle);
+        LanTransferPairingControlHost first = new LanTransferPairingControlHost("receiver",
+                (sessionId, peerId, sas, expiresAt) -> {}, firstOwner);
+        LanTransferPairingControlHost second = new LanTransferPairingControlHost("receiver",
+                (sessionId, peerId, sas, expiresAt) -> {}, secondOwner);
+        try {
+            first.start(InetAddress.getLoopbackAddress(), 0);
+            second.start(InetAddress.getLoopbackAddress(), 0);
+            assertNotEquals(first.getBoundPort(), second.getBoundPort());
+            first.close();
+            assertFalse(firstOwner.isActive());
+            assertTrue("same PathVersion does not make resource Owners interchangeable",
+                    secondOwner.isActive());
+            assertTrue("second host must remain bound and running", second.isRunning());
+        } finally {
+            first.close();
+            second.close();
+        }
+        assertFalse(secondOwner.isActive());
+        assertFalse(second.isRunning());
+    }
+
 }
