@@ -5669,6 +5669,9 @@ def start_server():
         return
 
     server.listen(50)
+    # A finite accept wait lets process-control signals be dispatched promptly
+    # on Windows, where a blocking Winsock accept may defer Python signal handlers.
+    server.settimeout(0.5)
     with print_lock:
         print("=" * 50)
         print(f"[SV] server2.py {BUILD_VERSION} (协议 v{PROTOCOL_VERSION})")
@@ -5711,9 +5714,11 @@ def start_server():
     _BOUNDED_SEM = threading.BoundedSemaphore(50)
     executor = ThreadPoolExecutor(max_workers=15)
 
-    while True:
+    while not _V2_STOP_EVENT.is_set():
         try:
             conn, addr = server.accept()
+        except socket.timeout:
+            continue
             if not _BOUNDED_SEM.acquire(blocking=False):
                 try:
                     conn.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
@@ -5740,6 +5745,8 @@ def start_server():
             _V2_PACKET_DISPATCHER.close()
             break
         except Exception as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             print(f"accept 异常: {e}")
             time.sleep(1)
 
