@@ -266,11 +266,18 @@ def get_subnet_broadcast():
     return targets[0] if targets else "255.255.255.255"
 
 
+def get_peer_discovery_targets():
+    """Use the explicit harness targets exclusively; retain production fallback otherwise."""
+    targets = list(get_subnet_broadcasts())
+    if os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES") is None:
+        targets.append("255.255.255.255")
+    return tuple(dict.fromkeys(targets))
+
+
 # [F1] 独立模式聊天广播：逐活动接口定向广播 + 全局广播，每目标有限重试
 def broadcast_chat_message(payload_str):
     data = payload_str.encode('utf-8')
-    targets = list(get_subnet_broadcasts())
-    targets.append("255.255.255.255")
+    targets = list(get_peer_discovery_targets())
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -350,8 +357,7 @@ def send_chat_v2(body, display_name, message_id):
                     sock, CHAT_DB, "chat.py", message_id, probe, RESCUE_SECRET,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
         else:
-            targets = list(get_subnet_broadcasts())
-            targets.append("255.255.255.255")
+            targets = list(get_peer_discovery_targets())
             destinations = build_chat_discovery_destinations(targets, UDP_PORT)
             if long_message:
                 send_discovery_fragment_window(
@@ -816,9 +822,7 @@ def udp_listener():
                 raise RuntimeError("LAN packet dispatcher workers did not become ready")
             UDP_LISTENER_SOCKET = udp_sock
             _start_v2_recovery_retry_worker()
-            subnet_broadcasts = list(get_subnet_broadcasts())
-            if os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES") is None:
-                subnet_broadcasts.append("255.255.255.255")
+            subnet_broadcasts = list(get_peer_discovery_targets())
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "chat.py", PEER_NODE_ID, RESCUE_SECRET,
                 UDP_PORT, list(_read_peer_ports()),
