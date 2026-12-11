@@ -15,6 +15,22 @@ import static org.junit.Assert.*;
 @Config(sdk = 28)
 public class LanNetworkEventFilterTest {
     @Test
+    public void repeatedAvailableDoesNotEraseKnownLinkSnapshotOrRequestAnotherRefresh() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network network = ShadowNetwork.newInstance(1050);
+        assertTrue("first available event requires one path refresh", filter.onAvailable(network));
+        assertTrue(filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.50.10/24"));
+        assertFalse("duplicate available event is idempotent", filter.onAvailable(network));
+        assertFalse("duplicate available must preserve the previous LinkProperties baseline",
+                filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.50.10/24"));
+        assertTrue("a real LinkProperties change remains visible",
+                filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.50.11/24"));
+        filter.onLost(network);
+        assertTrue("a reappearing Network requires a fresh reconciliation",
+                filter.onAvailable(network));
+    }
+
+    @Test
     public void repeatedCapabilitiesOnlyRefreshWhenWifiLanMembershipChanges() {
         LanNetworkEventFilter filter = new LanNetworkEventFilter();
         Network network = ShadowNetwork.newInstance(101);
