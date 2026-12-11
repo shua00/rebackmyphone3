@@ -26,6 +26,12 @@ class Server2DeployPackageTests(unittest.TestCase):
                 self.assertNotIn("chat_dedup.sqlite3", names)
                 self.assertFalse(any(name.startswith("uploads/") for name in names))
                 packaged_manifest = json.loads(archive.read("manifest.json"))
+                self.assertEqual(
+                    set(packaged_manifest["isolated_validation"]["environment"]),
+                    {"DF_HTTP_PORT", "DF_HEALTH_PORT", "DF_UDP_LISTEN_PORT"})
+                self.assertIn(
+                    "WorkingDirectory/track_history.db",
+                    packaged_manifest["isolated_validation"]["data_layout"]["track_history.db"])
                 for name in RUNTIME_FILES:
                     data = archive.read(name)
                     self.assertEqual(hashlib.sha256(data).hexdigest(),
