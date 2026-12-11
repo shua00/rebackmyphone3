@@ -56,7 +56,22 @@ def build_package(source_root, output_dir):
             "SQLite runtime databases are intentionally not included.",
             "Existing track_history.db and chat_dedup.sqlite3 must be backed up and preserved.",
             "psutil is installed from requirements-lan-p2p.txt; network-path enumeration degrades closed if unavailable.",
+            "Candidate isolation supports DF_HTTP_PORT, DF_HEALTH_PORT, and DF_UDP_LISTEN_PORT overrides.",
+            "Keep candidate code directory and working data directory separate from production paths.",
+            "track_history.db and uploads are relative to WorkingDirectory; chat_dedup.sqlite3 is beside server2.py.",
         ],
+        "isolated_validation": {
+            "environment": {
+                "DF_HTTP_PORT": "unused TCP port, default 8080",
+                "DF_HEALTH_PORT": "unused TCP port, default 8081",
+                "DF_UDP_LISTEN_PORT": "unused UDP port, default 8887"
+            },
+            "data_layout": {
+                "track_history.db": "WorkingDirectory/track_history.db",
+                "uploads": "WorkingDirectory/uploads/",
+                "chat_dedup.sqlite3": "directory containing server2.py/chat_dedup.sqlite3"
+            }
+        },
     }
     manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     sums = "".join("{}  {}\n".format(files[name]["sha256"], name)
