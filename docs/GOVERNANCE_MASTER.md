@@ -830,3 +830,12 @@
 - Run #3088（48704339519）因测试反射参数错误失败，并有一次 DiagnosticExecutorTest 稳定码断言失败；修复调用后 Run #3089（48704356427）8/8 Jobs success，Android 555 tests / 0 failures，Artifact 16481484920（838,115 bytes）。候选提交 9f4dc4419c7ed39180727fd6a6bab1abb85d9d95。
 - 证据等级：ROBOLECTRIC_TRACKING_SERVICE_LIFECYCLE + CONTROLLED_REAL_DATAGRAM_SOCKET + PRODUCTION_PATH_COORDINATOR。仍不等价于物理设备 Android ConnectivityManager 回调、OEM STA/AP/VPN、Network.bindSocket 绑定、真实网络恢复时延和资源消耗测量。
 - 生产分支保持冻结，PR #9 不得在未经明确授权时合并；真机验收继续暂停。
+
+
+## 2026-12-11 Android Network.bindSocket 调用契约门禁（候选验证中）
+
+- 候选提交 `1e5223755c008284f2c8ae9c5537ea10d939cbb4`：为 Android Network UDP 广播 Listener binding 增加包内测试 seam；生产默认实现仍直接执行 `plannedPath.network.bindSocket(socket)`，并在其成功后才 bind wildcard UDP port。
+- 新增确定性测试覆盖 Network 对象身份、bindSocket-before-bind 顺序、单次绑定调用，以及 Network bind 失败后不执行 wildcard/default-route fallback。该测试不是 Android kernel routing 仿真；不能作为真实 Network 流量归属证明。
+- TrackingService 主路径在 bind 前复核 Network capabilities（非 VPN Wi-Fi）、LinkProperties interface 和精确本地 IPv4 地址；Secondary Listener 也使用同一绑定 helper。失败路径不应发布 Listener Lease，Socket 由 Listener worker finally 清理。后续自动恢复仍需以新完整网络事件或既有 retry 生命周期验证。
+- Run #3090 / 48705581043 已由该候选代码提交触发；在所有 Jobs 完成前状态记为 PENDING，不得计为通过。
+- 证据边界：本门禁只能提升到应用层绑定调用契约 + fail-closed 单元测试；真实 Android Network.bindSocket、OEM STA/AP/VPN 路由、多路径收发和真机恢复时延仍未验证。生产分支冻结，PR #9 不得未经明确授权合并，真机验收继续暂停。

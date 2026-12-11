@@ -2710,3 +2710,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Run #3089 / ID 48704356427，HEAD 9f4dc4419c7ed39180727fd6a6bab1abb85d9d95：8/8 Jobs success；Android testDebugUnitTest 完成（555 tests，0 failures），Debug APK、Slim Release APK 及 Python、Windows Socket Binding、Linux/Windows Rescue2、三节点模拟器全部通过。Artifact 16481484920，app-diagnostic-and-slim-apks，838,115 bytes。
 - 本批未修改 Android 运行时代码，只新增 TrackingService 生命周期集成测试；证明 Robolectric 下生产协调器的“不完整快照保留 + 完整快照自动接管”路径。仍不证明 Android OS 实际 NetworkCallback/OEM 回调顺序、真实 Network.bindSocket、ZTE STA/AP/VPN 多链路、恢复时延或静置 CPU/耗电。
 - PR #9 仍 open、未合并；生产分支 feature/lan-p2p-v2-only HEAD 3f48995e857212dd42b94063f9e2e398511f8161 未改变；真机验收继续暂停。
+
+
+## 2026-12-11 Android Network Socket Binding 身份与失败关闭门禁
+
+- 候选提交 `1e5223755c008284f2c8ae9c5537ea10d939cbb4` 在 `LanSocketBinding.bindDatagramBroadcastListenerSocket` 增加包内测试 seam；生产默认 binder 仍直接调用传入 Path Snapshot 的 `Network.bindSocket(socket)`，随后才进行 wildcard UDP port bind。
+- 新增测试验证：传入 binder 的 Network 与 `LanNetworkPath.network` 对象身份严格相同；调用时 Socket 仍未 bind；只调用一次后才进行 wildcard port bind；若 Network bind 抛 IOException，Socket 不得继续 wildcard bind，也不得成为可发布 Listener 的已绑定资源。
+- 此测试验证应用层调用契约与 fail-closed 分支，不模拟内核 Network 路由选择，不证明真实 Wi-Fi/STA/AP/VPN 的 socket 流量实际经过指定网络。Robolectric 的 ShadowNetwork 不具备真实 Android Network.bindSocket 语义。
+- 当前代码审查确认：主 Listener 通过 `bindSocketToPlannedWifi` 校验 planned Network capabilities、interface、exact IPv4 address 后调用该绑定 helper；Secondary Listener 使用相同 helper。绑定异常会进入各自 Listener worker 清理路径，Socket 不发布为有效 Lease；后续恢复仍依赖有效 Network/Path 事件和既有 primary restart / secondary retry 生命周期。
+- 本次提交后 CI Run #3090 / 48705581043 已创建，等待完整 Jobs 与 Android 单测结果；本记录不预判通过。真机 Network binding、实际多网络收发、绑定失败后设备级恢复时延与 idle resource 仍未验收。
+- PR #9 仍为隔离候选；生产分支 `feature/lan-p2p-v2-only` 不修改、不合并，真机验收继续暂停。
