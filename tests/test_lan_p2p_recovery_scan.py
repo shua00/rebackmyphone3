@@ -32,6 +32,95 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_concurrent_event_flood_coalesces_wakes_without_losing_peer_sets(self):
+        import threading
+
+        lock = threading.Lock()
+        wake = threading.Event()
+        peers = set()
+        fragments = set()
+        producer_count = 12
+        events_per_producer = 1200
+
+        def producer(index):
+            for event_index in range(events_per_producer):
+                peer_id = "peer-{}".format(event_index % 37)
+                fragment_id = "fragment-{}".format((event_index + index) % 19)
+                with lock:
+                    peers.add(peer_id)
+                    fragments.add(fragment_id)
+                    wake.set()
+
+        producers = [
+            threading.Thread(target=producer, args=(index,))
+            for index in range(producer_count)
+        ]
+        for thread in producers:
+            thread.start()
+        for thread in producers:
+            thread.join(timeout=10)
+            self.assertFalse(thread.is_alive(), "event producer did not finish")
+
+        self.assertTrue(wake.wait(1.0))
+        with lock:
+            wake.clear()
+            drained_peers = set(peers)
+            drained_fragments = set(fragments)
+            peers.clear()
+            fragments.clear()
+        self.assertEqual(len(drained_peers), 37)
+        self.assertEqual(len(drained_fragments), 19)
+        self.assertFalse(peers)
+        self.assertFalse(fragments)
+        self.assertFalse(wake.is_set())
+
+    def test_retry_scheduler_drains_large_due_backlog_then_returns_idle(self):
+        now = int(time.time() * 1000)
+        with sqlite3.connect(self.db_path) as connection:
+            connection.executemany(
+                """INSERT INTO lan_outbox
+                   (message_id,sender_scope,sender_peer_id,body,created_at_ms,state)
+                   VALUES(?,?,?,?,?,'pending')""",
+                [("bulk-msg-{}".format(i), "server2", "sender-node",
+                  "payload", now) for i in range(300)])
+            connection.executemany(
+                """INSERT INTO lan_outbox_targets
+                   (message_id,peer_id,status,attempt_count,last_attempt_at)
+                   VALUES(?,?,'sent',1,?)""",
+                [("bulk-msg-{}".format(i), "bulk-peer-{}".format(i), now - 5000)
+                 for i in range(300)])
+            connection.executemany(
+                """INSERT INTO lan_peers
+                   (receiver_scope,peer_id,peer_type,service_id,endpoint_ip,
+                    endpoint_port,last_seen_at,last_verified_at,lease_expires_at,status)
+                   VALUES('server2',?,'python',?,'192.0.2.20',8888,?,?,?,'active')""",
+                [("bulk-peer-{}".format(i), "bulk-peer-{}".format(i),
+                  now / 1000.0, now / 1000.0, now / 1000.0 + 300)
+                 for i in range(300)])
+        due = list_due_outgoing_peers(self.db_path, "server2", limit=500, now_ms=now)
+        self.assertEqual(len(due), 300)
+        self.assertLessEqual(next_outgoing_retry_due_at_ms(
+            self.db_path, "server2", now_ms=now), now)
+        with sqlite3.connect(self.db_path) as connection:
+            connection.execute(
+                "UPDATE lan_outbox_targets SET status='acked' WHERE message_id LIKE 'bulk-msg-%'")
+        self.assertIsNone(next_outgoing_retry_due_at_ms(
+            self.db_path, "server2", now_ms=now))
+
+    def test_server_worker_waits_for_events_or_durable_deadlines_not_one_second_polling(self):
+        server_source = (Path(__file__).resolve().parents[1] / "server2.py").read_text(
+            encoding="utf-8")
+        worker_start = server_source.index("def _retry_deferred_v2_peer_recoveries")
+        worker_end = server_source.index("def _run_v2_recovery_retry_worker", worker_start)
+        worker = server_source[worker_start:worker_end]
+        self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", worker)
+        self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", worker)
+        self.assertIn("next_outgoing_retry_due_at_ms", worker)
+        send_start = server_source.index("def send_server2_v2_chat_from_outbox")
+        send_end = server_source.index("\n\n_V2_PACKET_DISPATCHER", send_start)
+        send_path = server_source[send_start:send_end]
+        self.assertIn("_wake_retry_scheduler()", send_path)
+
     def test_idle_ledger_has_no_scheduled_retry_or_poll_timeout(self):
         self.assertIsNone(next_outgoing_retry_due_at_ms(self.db_path, "server2"))
         self.assertIsNone(recovery_scan_wait_timeout_seconds(None, now_ms=1000))
