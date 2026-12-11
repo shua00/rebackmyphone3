@@ -2730,3 +2730,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - CI Run #3093 / 48707581363: completed success, 8/8 Jobs. Android `testDebugUnitTest`, Debug APK and Release APK build succeeded; Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all succeeded. Artifact `16485315063`, `app-diagnostic-and-slim-apks`, 838,874 bytes.
 - Evidence boundary: direct callback invocation + Robolectric Path Lifecycle integration does not emulate Android framework callback scheduling, real concurrent STA/AP/VPN routing, or ZTE OEM behavior. Listener bind-failure recovery timing and idle resource behavior remain device-level evidence gaps.
 - Production branch remains frozen and unchanged; PR #9 remains unmerged; field acceptance remains paused.
+
+
+## Primary Listener bind-failure event recovery gate (2026-12-11)
+
+- Candidate code commit: `217db052ae07040c1fb6e7b54f29ab37dc02cdd4`.
+- Added a TrackingService service-level recovery test with a deterministic first primary-socket bind failure. It verifies the failed listener leaves no running state and publishes no Listener Lease, closes the failed socket, then a subsequent valid Path Plan event (same topology) promptly starts a replacement socket and publishes exactly one Lease.
+- This confirms the current coordinator can use a subsequent valid network/path event to wake recovery without waiting for the exponential retry timer. No production runtime code changed in this batch; the new evidence is a regression test of the existing recovery path.
+- Run #3094 / 48708415453 completed success, 8/8 Jobs. Android `testDebugUnitTest` and `assembleDebug` completed successfully; Slim Release `assembleRelease -PincludeDiagnostics=false` completed successfully. Python (627 tests, 1 skipped), Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 jobs all passed.
+- Artifact `16483668901`, `app-diagnostic-and-slim-apks`, 838,886 bytes; ZIP SHA-256 `09ead5211e893784fa432703af159809ac1005188a57bbcb1b0c3bffa9aec6a4`.
+- Evidence boundary: this is Robolectric/service-level recovery using a deterministic socket seam. It does not prove real Android OS Network.bindSocket routing, actual STA/AP/VPN/OEM callback delivery, device recovery latency, or idle resource stability. The separate delayed-old-Listener-finally versus replacement-Lease race still needs a dedicated test.
+- Production branch remains frozen and unchanged; PR #9 remains open and unmerged; real-device acceptance remains paused.
