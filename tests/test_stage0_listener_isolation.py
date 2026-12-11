@@ -132,6 +132,37 @@ assert core.complete_peer_challenge(
                 cwd=tmp, env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_explicit_discovery_targets_are_exclusive_across_chat_send_paths(self):
+        with tempfile.TemporaryDirectory(prefix="df-stage0-broadcast-") as tmp:
+            env = os.environ.copy()
+            env.update({
+                "PYTHONPATH": str(ROOT),
+                "DF_CHAT_DB_PATH": str(Path(tmp) / "chat.sqlite3"),
+                "DF_CHAT_MODE": "standalone",
+                "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
+                "DF_LAN_PEER_UDP_PORTS": "18887,18888",
+            })
+            script = """
+import ast
+from pathlib import Path
+import chat
+assert chat.get_peer_discovery_targets() == ("127.0.0.1",)
+tree = ast.parse(Path(chat.__file__).read_text(encoding="utf-8"))
+functions = {
+    node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+}
+for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
+    calls = {
+        node.func.id for node in ast.walk(functions[name])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "get_peer_discovery_targets" in calls, name
+"""
+            result = subprocess.run(
+                [sys.executable, "-c", script], cwd=tmp, env=env,
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @unittest.skipUnless(os.name == "posix", "POSIX signal semantics required")
     def test_server2_chat_and_rescue_listeners_use_only_isolated_ports_and_databases(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-listeners-") as tmp:
