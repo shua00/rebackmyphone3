@@ -3072,3 +3072,12 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - Windows 原生 server2 lifecycle 测试改为非生产默认 HTTP/health 端口，并把代码目录与工作数据目录分开；验证健康检查 Ready、UDP HELLO/ACK/反向 nonce challenge、chat_dedup.sqlite3 在代码目录、track_history.db 与 uploads 在 WorkingDirectory，以及优雅退出后 UDP 端口释放。
 - 部署 README 与 manifest 明确数据路径：track_history.db 和 uploads 相对 WorkingDirectory；chat_dedup.sqlite3 位于 server2.py 同目录。候选必须使用独立 code dir + 独立 data dir，不得指向 /root；生产数据库和 uploads 不复制进候选目录。
 - 本批只改候选分支和测试；不安装 psutil、不部署、不触碰 Armbian 文件/数据库/服务，不改 systemd、不重启。待 CI 全部 Jobs 最终结论后再评估隔离启动命令；Stage 0 仍未通过。
+
+## 2026-12-11 — Armbian 隔离启动前只读预检工具
+
+- 本批在候选分支新增 `tools/armbian_candidate_preflight.py`，并纳入最小部署 ZIP。工具只读检查：Python >=3.10、当前 venv 可导入 psutil、code/data 目录存在且互不重叠、二者均不在生产保护目录 /root 下、四个运行载荷文件齐全、候选 TCP HTTP/health 与 UDP 端口可绑定。
+- 预检不创建目录、不安装依赖、不启动 server2、不打开或创建 SQLite、不创建 uploads；只短暂 bind/release 指定端口。默认预检端口为 TCP 18080/18081、UDP 18887；HTTP 与 health 不能相同。
+- Windows/Linux 无关的纯 Python 单元测试覆盖：路径隔离、禁止生产目录、目录重叠、缺少运行文件、TCP 端口冲突、HTTP/health 重复、只读无数据文件副作用。
+- 部署包测试扩展为 8 项，验证预检工具已纳入 ZIP、manifest SHA256 和 SHA256SUMS；打包 Job 增加预检测试与编译步骤。
+- README 规定先在独立暂存目录解压，再分离 code/data 目录，依赖安装到候选专用 venv，最后运行预检。预检 PASS 仅代表具备启动条件，不等于候选服务已启动或 Stage 0 通过。
+- 目标机仍未执行任何命令：没有创建候选目录/venv，没有安装 psutil，没有启动候选进程，没有修改生产文件、数据库、uploads、systemd 或服务。下一阶段的候选实例启动需要单独明确授权；本批仅完成工具、测试、文档与 CI。
