@@ -73,7 +73,7 @@ if os.name == "nt":
             pass
 from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
 
-from lan_p2p_core import LanP2PStorageError, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, process_recovery_work_batch, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
+from lan_p2p_core import LanP2PStorageError, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, process_recovery_work_batch, supervise_recovery_worker, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
 def _read_configured_port(env_name, default):
     """Read a validated TCP/UDP port override without changing production defaults."""
     raw = os.environ.get(env_name)
@@ -1713,16 +1713,19 @@ def _retry_deferred_v2_peer_recoveries():
 def _run_v2_recovery_retry_worker():
     """Supervise the long-lived retry loop so transient failures do not strand the worker."""
     global _V2_RECOVERY_WORKER_STARTED
+
+    def _log_worker_error(exc):
+        with print_lock:
+            print("⚠️ server2 LAN recovery worker recovered from unexpected failure: "
+                  "{}".format(type(exc).__name__))
+
     try:
-        while True:
-            try:
-                _retry_deferred_v2_peer_recoveries()
-            except Exception as exc:
-                with print_lock:
-                    print(f"⚠️ server2 LAN recovery worker recovered from unexpected failure: {type(exc).__name__}")
-            # The retry loop is expected to block forever; a return is treated as
-            # an unexpected exit and restarted after a bounded pause.
-            time.sleep(1.0)
+        # The loop normally blocks forever. A return or exception is treated as
+        # an unexpected exit and restarted after a bounded pause.
+        supervise_recovery_worker(
+            _retry_deferred_v2_peer_recoveries,
+            on_error=_log_worker_error,
+            restart_delay_seconds=1.0)
     finally:
         # BaseException / interpreter shutdown must not leave a stale singleton flag.
         with _V2_RECOVERY_RETRY_LOCK:
