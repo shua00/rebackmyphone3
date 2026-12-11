@@ -8,6 +8,11 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import android.location.LocationListener;
 import android.net.ConnectivityManager;
+import org.robolectric.shadows.ShadowNetwork;
+import android.net.NetworkCapabilities;
+import android.net.LinkProperties;
+import android.net.LinkAddress;
+import android.net.Network;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -3195,4 +3200,64 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void wifiLanNetworkCallbackWiresOrderedEventsIntoPathFilter() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        try {
+            Class<?> callbackType = Class.forName(
+                    "com.example.devicefinder.TrackingService$WifiLanNetworkCallback");
+            Constructor<?> constructor = callbackType.getDeclaredConstructor(TrackingService.class);
+            constructor.setAccessible(true);
+            Object callback = constructor.newInstance(service);
+            Method onAvailable = callbackType.getMethod("onAvailable", Network.class);
+            Method onLost = callbackType.getMethod("onLost", Network.class);
+            Method onCapabilities = callbackType.getMethod(
+                    "onCapabilitiesChanged", Network.class, NetworkCapabilities.class);
+            Method onLinks = callbackType.getMethod(
+                    "onLinkPropertiesChanged", Network.class, LinkProperties.class);
+            LanNetworkEventFilter filter = (LanNetworkEventFilter) field(service, "lanNetworkEventFilter");
+            Network oldSta = ShadowNetwork.newInstance(107);
+            Network newSta = ShadowNetwork.newInstance(108);
+
+            onAvailable.invoke(callback, oldSta);
+            assertFalse("callback onAvailable records the initial Wi-Fi membership",
+                    filter.shouldRefreshForWifiLanMembership(oldSta, true));
+            LinkProperties earlyLinks = new LinkProperties();
+            earlyLinks.setInterfaceName("wlan0");
+            earlyLinks.addLinkAddress(new LinkAddress(
+                    InetAddress.getByName("192.168.1.20"), 24));
+            onLinks.invoke(callback, oldSta, earlyLinks);
+            assertFalse("callback stores the first complete link snapshot",
+                    filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|192.168.1.20/24"));
+
+            NetworkCapabilities vpn = new NetworkCapabilities();
+            vpn.addTransportType(NetworkCapabilities.TRANSPORT_VPN);
+            onCapabilities.invoke(callback, oldSta, vpn);
+            assertFalse("callback capability event records VPN exclusion",
+                    filter.shouldRefreshForWifiLanMembership(oldSta, false));
+            LinkProperties vpnLinks = new LinkProperties();
+            vpnLinks.setInterfaceName("tun0");
+            vpnLinks.addLinkAddress(new LinkAddress(InetAddress.getByName("10.8.0.2"), 24));
+            onLinks.invoke(callback, oldSta, vpnLinks);
+            assertFalse("callback ignores subsequent VPN LinkProperties",
+                    filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|10.8.0.2/24"));
+
+            onAvailable.invoke(callback, newSta);
+            LinkProperties replacementLinks = new LinkProperties();
+            replacementLinks.setInterfaceName("wlan1");
+            replacementLinks.addLinkAddress(new LinkAddress(
+                    InetAddress.getByName("192.168.8.20"), 24));
+            onLinks.invoke(callback, newSta, replacementLinks);
+            assertFalse("new STA snapshot is stored independently of the old STA",
+                    filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.20/24"));
+            onLost.invoke(callback, oldSta);
+            assertTrue("new STA address changes remain observable after old STA loss",
+                    filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.21/24"));
+        } finally {
+            controller.destroy();
+        }
+    }
 }
