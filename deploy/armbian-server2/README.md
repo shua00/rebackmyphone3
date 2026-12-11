@@ -1,6 +1,6 @@
 # Armbian 最小部署包：server2.py
 
-本目录中的打包脚本生成可复现 ZIP。包内只包含 server2.py、lan_p2p_core.py、lan_p2p_network_paths.py、requirements-lan-p2p.txt，以及 README、运行文件 SHA-256 清单和 manifest。不会打入 SQLite 数据库、上传文件、日志、密钥、systemd unit 或仓库其他 Python 模块。
+本目录中的打包脚本生成可复现 ZIP。包内只包含 server2.py、lan_p2p_core.py、lan_p2p_network_paths.py、requirements-lan-p2p.txt，以及只读预检工具、README、运行文件 SHA-256 清单和 manifest。不会打入 SQLite 数据库、上传文件、日志、密钥、systemd unit 或仓库其他 Python 模块。
 
 ## 运行条件
 
@@ -17,8 +17,8 @@
 2. 确认当前 service 的 ExecStart、WorkingDirectory、运行用户、环境变量和监听端口。尤其确认 track_history.db 与 chat_dedup.sqlite3 的实际位置。当前已知旧 unit 以 /usr/bin/python3 -u /root/server2.py 启动；不要假定 unit 有 WorkingDirectory。
 3. **先备份** /root/server2.py、/root/chat_dedup.sqlite3（若存在）、track_history.db（按其真实位置）、uploads/（按其真实位置）和 /etc/systemd/system/devicefinder.service。SQLite 活跃数据库应使用 SQLite backup API 或在维护窗口停止服务后备份；不要仅复制正在写入的数据库文件。
 4. 解压到独立候选目录（例如 /opt/devicefinder-candidate/），先安装依赖并验证包内 SHA256SUMS、manifest.json 与 sha256sum。不得覆盖 /root/server2.py。
-5. 在独立端口/独立数据目录运行候选实例做启动、Ready、UDP 握手和停止测试。设置 DF_HTTP_PORT、DF_HEALTH_PORT 为经 ss 确认未占用的 TCP 端口；DF_UDP_LISTEN_PORT 默认 8887（当前旧服务监听 8888），仍须先确认 UDP 端口未占用。不得修改正式服务端口。
-6. 候选验证通过、备份可恢复且用户另行明确授权后，才可安排维护窗口切换。切换时保留原有数据目录、环境变量、service 用户和 unit 语义；不要用包内文件替换数据库或凭据。
+5. 先运行包内 `python3 armbian_candidate_preflight.py --code-dir /opt/devicefinder-candidate/code --data-dir /opt/devicefinder-candidate/data --http-port 18080 --health-port 18081 --udp-port 18887`。该工具只检查路径、Python/psutil 和端口是否可绑定；不创建目录、不安装依赖、不启动进程、不打开数据库。预检 PASS 后，才进入另行授权的候选启动步骤。\n6. 在独立端口/独立数据目录运行候选实例做启动、Ready、UDP 握手和停止测试。设置 DF_HTTP_PORT、DF_HEALTH_PORT 为经 ss 确认未占用的 TCP 端口；DF_UDP_LISTEN_PORT 默认 8887（当前旧服务监听 8888），仍须先确认 UDP 端口未占用。不得修改正式服务端口。
+7. 候选验证通过、备份可恢复且用户另行明确授权后，才可安排维护窗口切换。切换时保留原有数据目录、环境变量、service 用户和 unit 语义；不要用包内文件替换数据库或凭据。
 
 ## 回滚原则
 
@@ -36,7 +36,7 @@
     unzip -l dist/server2-*-armbian-minimal.zip
     sha256sum -c dist/server2-*-armbian-minimal.zip.sha256
 
-解压后在包目录执行：
+解压后在包目录执行：\n\n    python3 -m py_compile armbian_candidate_preflight.py
 
     sha256sum -c SHA256SUMS
     python3 -m py_compile server2.py lan_p2p_core.py lan_p2p_network_paths.py
