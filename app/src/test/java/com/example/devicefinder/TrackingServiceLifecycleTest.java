@@ -497,7 +497,7 @@ public class TrackingServiceLifecycleTest {
             awaitPrimaryLease(runtime, replacement.snapshotFingerprint());
             LanChatListenerRuntime.Lease newLease = runtime.get(replacement.snapshotFingerprint());
             assertNotNull(newLease);
-            assertNotSame(oldLease, newLease);
+            assertTrue("replacement must publish a distinct Lease", oldLease != newLease);
             assertTrue(newSocket.isBound());
             assertFalse(newSocket.isClosed());
             assertTrue(lifecycle.isCurrent(newLease.pathVersion));
