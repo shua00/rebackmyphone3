@@ -3681,4 +3681,105 @@ public class TrackingServiceLifecycleTest {
             controller.destroy();
         }
     }
+
+    @Test
+    public void serviceTransferMapsRetainReplacementOwnersAndTeardownAllPathResources() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        LanTransferStore store = new LanTransferStore(context);
+        LanTransferFilesystem filesystem = new LanTransferFilesystem(context, store,
+                LanTransferFilesystem.DEFAULT_STAGING_QUOTA_BYTES,
+                new LanTransferFilesystem.DurableFileOps() {
+                    @Override public void syncDirectory(java.io.File directory) { }
+                    @Override public void atomicRename(java.io.File source, java.io.File target)
+                            throws java.io.IOException {
+                        if (!source.renameTo(target)) throw new java.io.IOException("rename failed");
+                    }
+                });
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255"));
+        LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+        LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        lifecycle.reconcileCompletePlan(Collections.emptyList());
+        LanPathVersion replacementVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        assertNotEquals("remove/re-add must create a distinct Path Generation",
+                oldVersion, replacementVersion);
+
+        LanPathResourceOwner tcpOwner = new LanPathResourceOwner(replacementVersion, lifecycle);
+        LanPathResourceOwner pairingOwner = new LanPathResourceOwner(replacementVersion, lifecycle);
+        LanPathResourceOwner discoveryOwner = new LanPathResourceOwner(replacementVersion, lifecycle);
+        LanTransferTcpListener tcp = new LanTransferTcpListener(context, store, filesystem,
+                "service-local", ignored -> "test-transfer-secret-0123456789",
+                ignored -> true, null, tcpOwner);
+        LanTransferPairingControlHost pairing = new LanTransferPairingControlHost(
+                "service-local", new LanTransferPairingControlHost.Listener() {
+                    @Override public void onPairingRequested(String sessionId, String remotePeerId,
+                            String sas, long expiresAt) { }
+                }, pairingOwner);
+        LanTransferDiscovery discovery = new LanTransferDiscovery(context, path, "service-local",
+                path.localAddress, path.broadcastAddress, path.snapshotFingerprint(),
+                () -> 38471, discoveryOwner, (version, owner, socket, packet, guard) -> { });
+
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener> tcpMap =
+                (java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener>)
+                        field(service, "lanTransferTcpListeners");
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferPairingControlHost> pairingMap =
+                (java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferPairingControlHost>)
+                        field(service, "lanTransferPairingControlHosts");
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery> discoveryMap =
+                (java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery>)
+                        field(service, "lanTransferDiscoveries");
+        try {
+            tcpMap.put(path.identity(), tcp);
+            pairingMap.put(path.identity(), pairing);
+            discoveryMap.put(path.identity(), discovery);
+
+            Method cleanupRetired = TrackingService.class.getDeclaredMethod(
+                    "cleanupRetiredLanPathResources", List.class);
+            cleanupRetired.setAccessible(true);
+            cleanupRetired.invoke(service, Collections.singletonList(oldVersion));
+
+            assertSame("late retirement of an old generation must not remove replacement TCP",
+                    tcp, tcpMap.get(path.identity()));
+            assertSame("late retirement of an old generation must not remove replacement Pairing Host",
+                    pairing, pairingMap.get(path.identity()));
+            assertSame("late retirement of an old generation must not remove replacement Discovery",
+                    discovery, discoveryMap.get(path.identity()));
+            assertTrue(tcpOwner.isActive());
+            assertTrue(pairingOwner.isActive());
+            assertTrue(discoveryOwner.isActive());
+
+            Method revokeAll = TrackingService.class.getDeclaredMethod(
+                    "revokeAllLanPathResourceOwnersForService");
+            revokeAll.setAccessible(true);
+            revokeAll.invoke(service);
+            assertFalse("Service teardown must revoke TCP Owner before physical close", tcpOwner.isActive());
+            assertFalse("Service teardown must revoke Pairing Owner before physical close", pairingOwner.isActive());
+            assertFalse("Service teardown must revoke Discovery Owner before physical close", discoveryOwner.isActive());
+
+            Method closeResources = TrackingService.class.getDeclaredMethod("closeLanTransferResources");
+            closeResources.setAccessible(true);
+            closeResources.invoke(service);
+            assertTrue(tcpMap.isEmpty());
+            assertTrue(pairingMap.isEmpty());
+            assertTrue(discoveryMap.isEmpty());
+            assertFalse("TCP resource must be closed", tcp.isRunning());
+            assertFalse("Pairing Control resource must be closed", pairing.isRunning());
+        } finally {
+            tcp.close();
+            pairing.close();
+            discovery.close();
+            store.closeStore();
+            controller.destroy();
+        }
+    }
+
 }
