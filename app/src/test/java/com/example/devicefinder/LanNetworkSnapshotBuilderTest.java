@@ -17,8 +17,11 @@ import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowNetwork;
+import org.robolectric.shadows.ShadowNetworkCapabilities;
+import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -70,8 +73,8 @@ public class LanNetworkSnapshotBuilderTest {
         }
 
         CountingReader capabilities(Network network, int... transports) {
-            NetworkCapabilities value = new NetworkCapabilities();
-            for (int transport : transports) value.addTransportType(transport);
+            NetworkCapabilities value = ShadowNetworkCapabilities.newInstance();
+            for (int transport : transports) Shadows.shadowOf(value).addTransportType(transport);
             capabilities.put(network, value);
             return this;
         }
@@ -79,7 +82,9 @@ public class LanNetworkSnapshotBuilderTest {
         CountingReader links(Network network, String iface, String address) throws Exception {
             LinkProperties value = new LinkProperties();
             value.setInterfaceName(iface);
-            value.addLinkAddress(new LinkAddress(InetAddress.getByName(address), 24));
+            value.addLinkAddress(ReflectionHelpers.callConstructor(LinkAddress.class,
+                    ReflectionHelpers.ClassParameter.from(InetAddress.class, InetAddress.getByName(address)),
+                    ReflectionHelpers.ClassParameter.from(int.class, 24)));
             links.put(network, value);
             return this;
         }
