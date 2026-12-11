@@ -178,6 +178,16 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    private static int countOccurrences(String value, String needle) {
+        if (value == null || needle == null || needle.isEmpty()) return 0;
+        int count = 0;
+        int offset = 0;
+        while ((offset = value.indexOf(needle, offset)) >= 0) {
+            count++;
+            offset += needle.length();
+        }
+        return count;
+    }
     private static Field declaredField(Object target, String name) throws Exception {
         Class<?> type = target.getClass();
         while (type != null) {
@@ -2167,6 +2177,32 @@ public class TrackingServiceLifecycleTest {
             assertEquals(1, targets.size());
             assertEquals("fixed recipient remains the original peer", peerB, targets.get(0).peerId);
             assertEquals("acked", targets.get(0).status);
+
+            // Recover the legacy UI projection after the durable ACK boundary.
+            setTestDeviceId(serviceB2, peerB);
+            Method projection = TrackingService.class.getDeclaredMethod("projectUndisplayedLanChatInbox");
+            projection.setAccessible(true);
+            projection.invoke(serviceB2);
+            android.content.SharedPreferences prefs = serviceB2.getSharedPreferences(
+                    "device_finder_prefs", android.content.Context.MODE_PRIVATE);
+            String historyAfterRecovery = prefs.getString("chat_history", "");
+            assertTrue("restart projection must restore the durable message into chat history",
+                    historyAfterRecovery.contains(body));
+            assertTrue("projection must persist the stable message ID",
+                    prefs.getString("lan_chat_received_message_ids", "").contains(peerA + ":" + messageId));
+            projection.invoke(serviceB2);
+            assertEquals("replayed projection must not duplicate the visible message",
+                    1, countOccurrences(prefs.getString("chat_history", ""), body));
+            android.database.Cursor displayed = endpointB2.store.getReadableDatabase().rawQuery(
+                    "SELECT displayed FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(displayed.moveToFirst());
+                assertEquals("successful recovery projection must mark the Inbox row displayed",
+                        1, displayed.getInt(0));
+            } finally {
+                displayed.close();
+            }
         } finally {
             if (endpointA != null) endpointA.retire();
             if (endpointB1 != null) endpointB1.retire();
