@@ -74,7 +74,21 @@ if os.name == "nt":
 from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
 
 from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
-UDP_LISTEN_PORT = 8887  # server2 独立监听端口；发往 Android 的指令仍使用 8888
+def _read_configured_port(env_name, default):
+    """Read a validated TCP/UDP port override without changing production defaults."""
+    raw = os.environ.get(env_name)
+    if raw is None or not raw.strip():
+        return int(default)
+    try:
+        port = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("{} must be an integer TCP/UDP port".format(env_name)) from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("{} must be between 1 and 65535".format(env_name))
+    return port
+
+
+UDP_LISTEN_PORT = _read_configured_port("DF_UDP_LISTEN_PORT", 8887)
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "server2")
 
 """
@@ -183,7 +197,10 @@ REPORTS_EXT_MAX_BYTES = 4096      # ext_json 单条最大字节
 CLEAN_OFFLINE_THRESHOLD_MS = 2 * 3600 * 1000    # "清理全部离线设备"阈值：2 小时
 MANAGE_OFFLINE_THRESHOLD_S = CLEAN_OFFLINE_THRESHOLD_MS // 1000  # 设备管理统一离线阈值：2 小时
 
-PORT = 8080
+PORT = _read_configured_port("DF_HTTP_PORT", 8080)
+HEALTH_PORT = _read_configured_port("DF_HEALTH_PORT", 8081)
+if PORT == HEALTH_PORT:
+    raise ValueError("DF_HTTP_PORT and DF_HEALTH_PORT must be different")
 # ★ 2026-11-20 [P0] HTTP 请求边界：请求头与请求体分别限额，避免慢速/超大请求长期占用 worker。
 HTTP_MAX_HEADER_BYTES = 64 * 1024
 HTTP_MAX_BODY_BYTES = 32 * 1024 * 1024  # 媒体上传仍可用，统一上限 32MB
@@ -5605,19 +5622,19 @@ fetchDeviceTargets();
 
 
 def health_server():
-    """独立端口 8081，不受业务线程池影响。"""
+    """Independent health port, isolated from the business HTTP worker pool."""
     import socket as _s
     hs = _s.socket(_s.AF_INET, _s.SOCK_STREAM)
     hs.setsockopt(_s.SOL_SOCKET, _s.SO_REUSEADDR, 1)
     try:
-        hs.bind(('0.0.0.0', 8081))
+        hs.bind(('0.0.0.0', HEALTH_PORT))
     except Exception as e:
         with print_lock:
-            print(f"⚠️ health 端口 8081 绑定失败: {e}")
+            print(f"⚠️ health 端口 {HEALTH_PORT} 绑定失败: {e}")
         return
     hs.listen(16)
     with print_lock:
-        print("💚 health 独立端口已启动: http://0.0.0.0:8081/health")
+        print(f"💚 health 独立端口已启动: http://0.0.0.0:{HEALTH_PORT}/health")
     while True:
         conn = None
         try:
@@ -5637,7 +5654,7 @@ def health_server():
             dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
             ready = bool(db_ok and UDP_LISTENING and dispatcher_ready)
             health = {"status": "ok" if ready else "degraded", "alive": True,
-                      "ready": ready, "port": 8081,
+                      "ready": ready, "port": HEALTH_PORT,
                       "db_status": "ok" if db_ok else "error",
                       "udp_status": "listening" if UDP_LISTENING else "not_listening",
                       "dispatcher_ready": dispatcher_ready}
