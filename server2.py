@@ -42,6 +42,7 @@ server2.py — 全功能同步服务（v2 协议稳定版）
 """
 
 import socket
+import atexit
 import json
 import datetime
 import threading
@@ -278,6 +279,7 @@ LAST_MSG_INFO_TTL = 10.0
 CHAT_DEDUP_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3")
 CHAT_DEDUP_LOCK = threading.Lock()
 UDP_LISTENER_SOCKET = None
+_V2_STOP_EVENT = threading.Event()
 
 _ACTIVE_PEER_DISCOVERY_LOCK = threading.Lock()
 _LAST_ACTIVE_PEER_DISCOVERY_AT = 0.0
@@ -1958,14 +1960,34 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
         "LAN packet handler failed (server2/" + lane + "): " + type(exc).__name__))
 
 
+def _handle_process_signal(signum, frame):
+    _V2_STOP_EVENT.set()
+    sock = UDP_LISTENER_SOCKET
+    if sock is not None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    raise SystemExit(128 + int(signum))
+
+
+def _install_shutdown_handlers():
+    signal.signal(signal.SIGTERM, _handle_process_signal)
+    signal.signal(signal.SIGINT, _handle_process_signal)
+
+
+atexit.register(_V2_PACKET_DISPATCHER.close)
+
+
 def udp_listener():
     global UDP_LISTENING, UDP_LISTENER_SOCKET
-    while True:
+    while not _V2_STOP_EVENT.is_set():
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         try:
             udp_sock.bind(('0.0.0.0', UDP_LISTEN_PORT))
+            udp_sock.settimeout(0.5)
             if not _V2_PACKET_DISPATCHER.start():
                 raise RuntimeError("LAN packet dispatcher workers did not become ready")
             UDP_LISTENER_SOCKET = udp_sock
@@ -1977,10 +1999,14 @@ def udp_listener():
                 db_path=CHAT_DEDUP_DB, receiver_scope="server2")
             print(f"🎧 UDP 监听已启动 port={UDP_LISTEN_PORT}，等待局域网对讲机消息...")
             print(f"📡 server2 startup peer beacon sent={announced}")
-            while True:
+            while not _V2_STOP_EVENT.is_set():
                 try:
                     data, addr = udp_sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
                 except Exception as recv_err:
+                    if _V2_STOP_EVENT.is_set():
+                        break
                     # A failed recvfrom may indicate a closed/broken socket. Leave the
                     # receive loop so the outer handler/finally closes it and rebinds.
                     print(f"⚠️ UDP recvfrom 异常，退出当前 socket 并重新绑定: {recv_err}")
@@ -1994,6 +2020,8 @@ def udp_listener():
                             print("⚠️ server2 LAN packet queue full; sender retry required: " + str(envelope.get("type")))
                         continue
         except OSError as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             if e.errno in (98, 10048) or "Address already in use" in str(e):
                 print(f"❌ udp 8888 bind 失败: {e}，10s 后重试")
                 try: udp_sock.close()
@@ -2005,6 +2033,8 @@ def udp_listener():
                 time.sleep(5)
                 continue
         except Exception as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             print(f"❌ UDP 监听异常: {e}")
             time.sleep(5)
             continue
@@ -5578,6 +5608,7 @@ def health_server():
 
 
 def start_server():
+    _install_shutdown_handlers()
     threading.Thread(target=health_server, daemon=True).start()
     threading.Thread(target=udp_listener, daemon=True).start()
     threading.Thread(target=offline_detector, daemon=True).start()
@@ -5653,7 +5684,13 @@ def start_server():
                 _BOUNDED_SEM.release()
                 try: conn.close()
                 except Exception: pass
-        except KeyboardInterrupt: 
+        except KeyboardInterrupt:
+            _V2_STOP_EVENT.set()
+            sock = UDP_LISTENER_SOCKET
+            if sock is not None:
+                try: sock.close()
+                except OSError: pass
+            _V2_PACKET_DISPATCHER.close()
             break
         except Exception as e:
             print(f"accept 异常: {e}")
