@@ -10058,6 +10058,9 @@ public class TrackingService extends Service implements LocationListener {
         return new DatagramSocket(null);
     }
 
+    /** Test seam for deterministically ordering an exiting primary receive loop. */
+    void onPrimaryListenerBeforeCleanup(LanChatListenerInstance instance) {}
+
     private void startRescueListener() {
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
@@ -10501,6 +10504,7 @@ public class TrackingService extends Service implements LocationListener {
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
                 FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
             } finally {
+                onPrimaryListenerBeforeCleanup(listenerInstance);
                 // Invalidate this concrete listener incarnation under Path Write before
                 // unregistering routes or releasing the bound socket.
                 revokeLanChatListenerResource(listenerInstance);
