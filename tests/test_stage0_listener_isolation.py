@@ -78,6 +78,11 @@ class Stage0ListenerIsolationTests(unittest.TestCase):
                 "PYTHONUNBUFFERED": "1",
             })
 
+            protected_db_state = {}
+            for name in ("chat_history.sqlite3", "chat_dedup.sqlite3"):
+                path = ROOT / name
+                protected_db_state[name] = path.read_bytes() if path.exists() else None
+
             chat_log = (work / "chat.log").open("w+")
             rescue_log = (work / "rescue.log").open("w+")
             processes = []
@@ -112,8 +117,13 @@ class Stage0ListenerIsolationTests(unittest.TestCase):
 
                 self.assertTrue(chat_db.exists())
                 self.assertTrue(rescue_db.exists())
-                self.assertFalse((ROOT / "chat_history.sqlite3").exists())
-                self.assertFalse((ROOT / "chat_dedup.sqlite3").exists())
+                self.assertEqual(chat_db.parent, work)
+                self.assertEqual(rescue_db.parent, work)
+                for name, original in protected_db_state.items():
+                    path = ROOT / name
+                    current = path.read_bytes() if path.exists() else None
+                    self.assertEqual(current, original,
+                                     "isolated listener modified repository database {}".format(name))
             finally:
                 for process in reversed(processes):
                     if process.poll() is None:
