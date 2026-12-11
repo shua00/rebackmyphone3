@@ -879,3 +879,12 @@
 - Run #3104 completed 8/8 Jobs success. Artifact `16488621386`, 838,846 bytes, SHA-256 `32878aedcea38c605dea0d31a908aee6e4cb92bc9c805ba98322de96ef630c85`.
 - Evidence grade: Robolectric callback/filter and service-coordinator simulation. It does not measure real device CPU/energy/wakeups, Android framework callback scheduling, actual OEM STA/AP/VPN routing, or ZTE recovery latency.
 - No production runtime changes. Production branch remains frozen; PR #9 remains open/unmerged. Stage 0 and field acceptance remain not passed/paused.
+
+
+## 2026-12-11 多网络切换与资源生命周期压力门禁（PR #9 / Run #3109）
+
+- 候选最终测试 SHA：`0f383d3d1db8d9a41f829da868d69ec00435b0aa`。仅候选分支修改，生产分支保持冻结。
+- 修复回调幂等：`LanNetworkEventFilter.onAvailable` 现在仅在新 Network 或重新加入时返回 true 并清空旧 LinkProperties 基线；重复 onAvailable 返回 false。TrackingService 仅在 true 时安排 Wi-Fi LAN Path Set 刷新，避免重复可用通知导致重复刷新和清除缓存。
+- 新增 `LanMultiNetworkLifecycleStressTest`，组合生产 Filter、Path Lifecycle、Path Registry、Resource Owner 与实际绑定 DatagramSocket；覆盖 STA/AP 并存、VPN 排除、250 次 VPN LinkProperties 变化、新旧 STA 重叠与迟到 onLost、10,000 组稳定回调、快照排序不变性及完整 teardown。Harness 计数：3 次显式 Path Set 发布、3 个 Socket/Lease 创建、完整生命周期后 3 个关闭/撤销；稳定回调期只有 1 次初始有效 LinkProperties 刷新决策。计数属于测试 Harness，不是运行时真实接口枚举遥测。
+- Run #3105 曾有 1 项旧 Listener bind-failure 恢复测试即时状态断言失败（563 tests, 1 failed）；不得标记为通过。后续 #3106、#3107、#3108、#3109 均 8/8 success，失败未再复现。最终 Run #3109 精确匹配上述 SHA，Android 单测/Debug/Slim Release、Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 全部通过。Artifact ID `16488830349`，838,912 bytes，Artifact ZIP digest `sha256:ac0aaa0da4354c4593626042193e690a2892bc38c8f2fc093de8347f724623f3`。
+- **证据边界：** 不等于 Android OS/OEM 回调、真实 Network.bindSocket 路由、ZTE STA/AP/VPN 现场恢复、CPU/唤醒/耗电和接口枚举实际成本验收。Stage 0 未通过，真机验收仍暂停。PR #9 Open、未合并；生产 HEAD `3f48995e857212dd42b94063f9e2e398511f8161` 未变化。
