@@ -140,6 +140,37 @@ public class LanTransferPathSetTest {
         assertNotEquals(first.primaryWifiRouteFingerprint(), second.primaryWifiRouteFingerprint());
     }
 
+    @Test public void primaryWifiSelectionPrefersActiveThenAllowsOnlyOneFallback() throws Exception {
+        android.net.Network first = ShadowNetwork.newInstance(51);
+        android.net.Network second = ShadowNetwork.newInstance(52);
+
+        assertEquals(first, TrackingService.selectPrimaryWifiNetwork(first, Arrays.asList(first, second)));
+        assertEquals(second, TrackingService.selectPrimaryWifiNetwork(null, Collections.singletonList(second)));
+        assertNull(TrackingService.selectPrimaryWifiNetwork(null, Collections.<android.net.Network>emptyList()));
+    }
+
+    @Test public void primaryWifiSelectionRejectsAmbiguousMultipleNonDefaultNetworks() throws Exception {
+        android.net.Network first = ShadowNetwork.newInstance(61);
+        android.net.Network second = ShadowNetwork.newInstance(62);
+        try {
+            TrackingService.selectPrimaryWifiNetwork(null, Arrays.asList(first, second));
+            fail("must not choose an arbitrary non-default Wi-Fi Network");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("Multiple non-default Wi-Fi"));
+        }
+    }
+
+    @Test public void ambiguousPrimaryRouteMetadataDoesNotChooseAPath() throws Exception {
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Arrays.asList(wifi("wlan0", "192.168.1.20", 71),
+                        wifi("wlan1", "192.168.2.20", 72)),
+                Collections.<LanNetworkPath>emptyList(), Collections.<String>emptySet(),
+                null, "UNAVAILABLE");
+        assertNull(paths.primaryWifiNetwork());
+        assertEquals("UNAVAILABLE", paths.primaryWifiRouteFingerprint());
+        assertEquals(2, paths.size());
+    }
+
     @Test public void returnedPathListIsImmutable() throws Exception {
         LanTransferPathSet paths = LanTransferPathSet.select(
                 Collections.singletonList(wifi("wlan0", "192.168.1.20", 1)),

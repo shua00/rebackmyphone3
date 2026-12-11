@@ -2646,8 +2646,7 @@ public class TrackingService extends Service implements LocationListener {
                 throw new java.io.IOException("Incomplete Network path snapshot; refusing partial path set");
 
             Network active = cm.getActiveNetwork();
-            Network primaryWifi = active != null && wifiNetworks.contains(active) ? active
-                    : wifiNetworks.size() == 1 ? wifiNetworks.get(0) : null;
+            Network primaryWifi = selectPrimaryWifiNetwork(active, wifiNetworks);
             String routeFingerprint;
             if (wifiNetworks.isEmpty()) {
                 routeFingerprint = "NO_WIFI";
@@ -2669,6 +2668,16 @@ public class TrackingService extends Service implements LocationListener {
         } catch (Exception failure) {
             throw new java.io.IOException("Unable to enumerate concurrent LAN paths", failure);
         }
+    }
+
+    /** Preserve active-Wi-Fi preference and fail closed when multiple non-default paths are ambiguous. */
+    static Network selectPrimaryWifiNetwork(Network active, List<Network> wifiNetworks)
+            throws java.io.IOException {
+        if (wifiNetworks == null || wifiNetworks.isEmpty()) return null;
+        if (active != null && wifiNetworks.contains(active)) return active;
+        if (wifiNetworks.size() == 1) return wifiNetworks.get(0);
+        throw new java.io.IOException(
+                "Multiple non-default Wi-Fi networks; defer ambiguous UDP socket binding");
     }
 
     private static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
