@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import subprocess
+import shutil
 import sys
 import tempfile
 import time
@@ -41,6 +42,40 @@ def _wait_http(url, process, timeout=12):
     raise AssertionError("HTTP listener did not become ready: {}".format(last_error))
 
 
+def _wait_json_ready(url, process, timeout=15):
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise AssertionError("listener process exited early: {}".format(process.returncode))
+        try:
+            with urllib.request.urlopen(url, timeout=0.5) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+                if response.status == 200 and payload.get("ready"):
+                    return payload
+                last_error = payload
+        except Exception as exc:
+            last_error = exc
+        time.sleep(0.1)
+    raise AssertionError("JSON listener did not become ready: {}".format(last_error))
+
+
+def _wait_udp_bound(port, process, timeout=12):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise AssertionError("listener process exited early: {}".format(process.returncode))
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.bind(("0.0.0.0", port))
+            probe.close()
+        except OSError:
+            probe.close()
+            return
+        time.sleep(0.1)
+    raise AssertionError("UDP listener did not bind port {}".format(port))
+
+
 class Stage0ListenerIsolationTests(unittest.TestCase):
     def test_core_peer_challenge_accepts_configured_isolated_udp_ports(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-core-") as tmp:
@@ -69,35 +104,65 @@ assert core.complete_peer_challenge(
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal semantics required")
-    def test_chat_and_rescue_listeners_use_only_isolated_ports_and_databases(self):
+    def test_server2_chat_and_rescue_listeners_use_only_isolated_ports_and_databases(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-listeners-") as tmp:
             work = Path(tmp)
+            code_dir = work / "code"
+            data_dir = work / "data"
+            code_dir.mkdir()
+            data_dir.mkdir()
+            for name in ("server2.py", "chat.py", "rescue2.py",
+                         "lan_p2p_core.py", "lan_p2p_network_paths.py"):
+                shutil.copy2(ROOT / name, code_dir / name)
+
+            server_http = _free_port()
+            server_health = _free_port()
+            server_udp = _free_port(socket.SOCK_DGRAM)
+            server_device_udp = _free_port(socket.SOCK_DGRAM)
             chat_web = _free_port()
             chat_udp = _free_port(socket.SOCK_DGRAM)
+            chat_device_udp = _free_port(socket.SOCK_DGRAM)
             rescue_http = _free_port()
             rescue_udp = _free_port(socket.SOCK_DGRAM)
+            rescue_device_udp = _free_port(socket.SOCK_DGRAM)
             chat_db = work / "chat.sqlite3"
             rescue_db = work / "rescue.sqlite3"
-            common_ports = "{},{}".format(chat_udp, rescue_udp)
+            common_ports = ",".join(str(port) for port in (
+                server_udp, server_device_udp, chat_udp, chat_device_udp,
+                rescue_udp, rescue_device_udp))
+            python_path = str(code_dir)
 
+            server_env = os.environ.copy()
+            server_env.update({
+                "PYTHONPATH": python_path,
+                "DF_HTTP_PORT": str(server_http),
+                "DF_HEALTH_PORT": str(server_health),
+                "DF_UDP_LISTEN_PORT": str(server_udp),
+                "DF_DEVICE_UDP_PORT": str(server_device_udp),
+                "DF_LAN_PEER_UDP_PORTS": common_ports,
+                "DF_CONTROL_TOKEN": "stage0-isolated-test-token",
+                "PYTHONUNBUFFERED": "1",
+            })
             chat_env = os.environ.copy()
             chat_env.update({
-                "PYTHONPATH": str(ROOT),
+                "PYTHONPATH": python_path,
                 "DF_CHAT_MODE": "standalone",
+                "DF_CHAT_SERVER2_URL": "http://127.0.0.1:{}".format(server_http),
+                "DF_CHAT_HEALTH_URL": "http://127.0.0.1:{}/health".format(server_health),
                 "DF_CHAT_WEB_PORT": str(chat_web),
                 "DF_CHAT_UDP_LISTEN_PORT": str(chat_udp),
-                "DF_CHAT_UDP_DEVICE_PORT": str(_free_port(socket.SOCK_DGRAM)),
+                "DF_CHAT_UDP_DEVICE_PORT": str(chat_device_udp),
                 "DF_CHAT_DB_PATH": str(chat_db),
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
                 "PYTHONUNBUFFERED": "1",
             })
             rescue_env = os.environ.copy()
             rescue_env.update({
-                "PYTHONPATH": str(ROOT),
+                "PYTHONPATH": python_path,
                 "DF_RESCUE_HEADLESS": "1",
                 "DF_RESCUE_LOG_PORT": str(rescue_http),
                 "DF_RESCUE_UDP_LISTEN_PORT": str(rescue_udp),
-                "DF_RESCUE_UDP_DEVICE_PORT": str(_free_port(socket.SOCK_DGRAM)),
+                "DF_RESCUE_UDP_DEVICE_PORT": str(rescue_device_udp),
                 "DF_RESCUE_DB_PATH": str(rescue_db),
                 "DF_RESCUE_DIAG_LOG_PATH": str(work / "rescue-runtime.log"),
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
@@ -109,27 +174,35 @@ assert core.complete_peer_challenge(
                 path = ROOT / name
                 protected_db_state[name] = path.read_bytes() if path.exists() else None
 
+            server_log = (work / "server2.log").open("w+")
             chat_log = (work / "chat.log").open("w+")
             rescue_log = (work / "rescue.log").open("w+")
             processes = []
             try:
+                server_proc = subprocess.Popen(
+                    [sys.executable, str(code_dir / "server2.py")], cwd=data_dir,
+                    env=server_env, stdout=server_log, stderr=subprocess.STDOUT)
+                processes.append(server_proc)
+                server_health_body = _wait_http(
+                    "http://127.0.0.1:{}/health".format(server_health), server_proc, timeout=20)
+                self.assertEqual(200, server_health_body[0])
+                server_health_json = json.loads(server_health_body[1].decode("utf-8"))
+                self.assertTrue(server_health_json.get("ready"))
+
                 chat_proc = subprocess.Popen(
-                    [sys.executable, str(ROOT / "chat.py")], cwd=work,
+                    [sys.executable, str(code_dir / "chat.py")], cwd=work,
                     env=chat_env, stdout=chat_log, stderr=subprocess.STDOUT)
                 processes.append(chat_proc)
-                status, body = _wait_http(
+                chat_health = _wait_json_ready(
                     "http://127.0.0.1:{}/health".format(chat_web), chat_proc)
-                health = json.loads(body.decode("utf-8"))
-                self.assertEqual(status, 200)
-                self.assertTrue(health.get("alive"))
-                self.assertTrue(health.get("ready"))
-                self.assertFalse(health.get("proxy_mode"))
+                self.assertTrue(chat_health.get("alive"))
+                self.assertFalse(chat_health.get("proxy_mode"))
 
                 rescue_proc = subprocess.Popen(
-                    [sys.executable, str(ROOT / "rescue2.py")], cwd=work,
+                    [sys.executable, str(code_dir / "rescue2.py")], cwd=work,
                     env=rescue_env, stdout=rescue_log, stderr=subprocess.STDOUT)
                 processes.append(rescue_proc)
-                deadline = time.monotonic() + 12
+                deadline = time.monotonic() + 15
                 while time.monotonic() < deadline:
                     if rescue_proc.poll() is not None:
                         raise AssertionError("rescue2 exited early: {}".format(rescue_proc.returncode))
@@ -141,10 +214,18 @@ assert core.complete_peer_challenge(
                 else:
                     raise AssertionError("rescue2 HTTP log listener did not become ready")
 
+                for port, process in (
+                    (server_udp, server_proc), (chat_udp, chat_proc), (rescue_udp, rescue_proc)):
+                    _wait_udp_bound(port, process)
+
+                self.assertTrue((code_dir / "chat_dedup.sqlite3").exists())
+                self.assertTrue((data_dir / "track_history.db").exists())
                 self.assertTrue(chat_db.exists())
                 self.assertTrue(rescue_db.exists())
-                self.assertEqual(chat_db.parent, work)
-                self.assertEqual(rescue_db.parent, work)
+                for path in (code_dir / "chat_dedup.sqlite3", data_dir / "track_history.db",
+                             chat_db, rescue_db):
+                    self.assertEqual(path.parent, code_dir if path.name == "chat_dedup.sqlite3"
+                                     else data_dir if path.name == "track_history.db" else work)
                 for name, original in protected_db_state.items():
                     path = ROOT / name
                     current = path.read_bytes() if path.exists() else None
@@ -155,12 +236,14 @@ assert core.complete_peer_challenge(
                     if process.poll() is None:
                         process.terminate()
                         try:
-                            process.wait(timeout=5)
+                            process.wait(timeout=8)
                         except subprocess.TimeoutExpired:
                             process.kill()
                             process.wait(timeout=5)
+                server_log.close()
                 chat_log.close()
                 rescue_log.close()
+
 
 
 if __name__ == "__main__":
