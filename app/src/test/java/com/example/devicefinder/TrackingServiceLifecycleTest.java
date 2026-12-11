@@ -101,6 +101,37 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    public static class DelayedPrimaryCleanupService extends TrackingService {
+        final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        final CountDownLatch firstSocketCreated = new CountDownLatch(1);
+        final CountDownLatch secondSocketCreated = new CountDownLatch(1);
+        final CountDownLatch oldFinallyEntered = new CountDownLatch(1);
+        final CountDownLatch releaseOldFinally = new CountDownLatch(1);
+        private final java.util.concurrent.atomic.AtomicBoolean delayFirstCleanup =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        @Override
+        DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+            ControlledDatagramSocket socket = new ControlledDatagramSocket();
+            sockets.add(socket);
+            if (sockets.size() == 1) firstSocketCreated.countDown();
+            if (sockets.size() == 2) secondSocketCreated.countDown();
+            return socket;
+        }
+
+        @Override
+        void onPrimaryListenerBeforeCleanup(LanChatListenerInstance instance) {
+            if (delayFirstCleanup.compareAndSet(true, false)) {
+                oldFinallyEntered.countDown();
+                try { releaseOldFinally.await(3, TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
     public static class ControlledPrimaryListenerService extends TrackingService {
         final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
