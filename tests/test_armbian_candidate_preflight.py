@@ -3,7 +3,6 @@ import socket
 import tempfile
 from pathlib import Path
 import unittest
-from unittest import mock
 
 from tools.armbian_candidate_preflight import (
     run_preflight, validate_layout, validate_ports,
@@ -51,8 +50,10 @@ class ArmbianCandidatePreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             protected, code, data = self._fixture(root)
+            nested = code / "nested"
+            nested.mkdir()
             with self.assertRaisesRegex(ValueError, "non-overlapping"):
-                validate_layout(code, code / "nested", protected)
+                validate_layout(code, nested, protected)
 
     def test_rejects_missing_runtime_file(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -67,12 +68,20 @@ class ArmbianCandidatePreflightTests(unittest.TestCase):
             validate_ports(18080, 18080, 18887)
 
     def test_rejects_port_already_in_use(self):
+        def free_port(kind):
+            typ = socket.SOCK_STREAM if kind == "tcp" else socket.SOCK_DGRAM
+            with socket.socket(socket.AF_INET, typ) as sock:
+                sock.bind(("0.0.0.0", 0))
+                return sock.getsockname()[1]
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
             occupied.bind(("0.0.0.0", 0))
             occupied.listen(1)
             port = occupied.getsockname()[1]
+            health, udp = free_port("tcp"), free_port("udp")
+            while health == port:
+                health = free_port("tcp")
             with self.assertRaisesRegex(ValueError, "unavailable"):
-                validate_ports(port, 18081, 18887)
+                validate_ports(port, health, udp)
 
     def test_preflight_is_read_only_and_reports_no_start(self):
         with tempfile.TemporaryDirectory() as temp:
