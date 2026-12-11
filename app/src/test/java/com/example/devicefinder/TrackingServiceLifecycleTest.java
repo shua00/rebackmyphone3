@@ -2893,12 +2893,18 @@ public class TrackingServiceLifecycleTest {
                             .append(",endpoint=").append(target.endpointIp).append(':')
                             .append(target.endpointPort).append('}');
                 }
+                Thread senderListenerThread = (Thread) field(serviceA, "rescueListenerThread");
                 diagnostic.append(" senderContextCurrent=").append(senderContext.isCurrent())
                         .append(" senderLeaseCurrent=").append(runtimeA.isCurrent(senderLease))
                         .append(" routeCurrent=").append(registryA.getFreshPeerRouteBinding(peerB,
                                 currentPath.snapshotFingerprint(),
                                 android.os.SystemClock.elapsedRealtime()) != null)
+                        .append(" senderListenerAlive=")
+                        .append(senderListenerThread != null && senderListenerThread.isAlive())
+                        .append(" isListening=").append(booleanField(serviceA, "isListeningForRescue"))
+                        .append(" senderDeviceId=").append(getUniqueDeviceIdForTest(serviceA))
                         .append(" senderSocket=").append(senderSocket.getLocalSocketAddress())
+                        .append(" senderSocketClosed=").append(senderSocket.isClosed())
                         .append(" receiverSocket=").append(endpointB.socket.getLocalSocketAddress());
                 if (ackValue instanceof java.util.concurrent.ThreadPoolExecutor) {
                     java.util.concurrent.ThreadPoolExecutor ackExecutor =
