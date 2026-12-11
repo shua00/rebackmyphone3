@@ -119,6 +119,7 @@ public class TrackingServiceMaintenanceCoalescingTest {
 
         CountDownLatch oldSnapshotCaptured = new CountDownLatch(1);
         CountDownLatch releaseOldPublication = new CountDownLatch(1);
+        CountDownLatch newRefreshAttempting = new CountDownLatch(1);
         CountDownLatch newRefreshPublished = new CountDownLatch(1);
         java.util.concurrent.ExecutorService pool =
                 java.util.concurrent.Executors.newFixedThreadPool(2);
@@ -140,14 +141,16 @@ public class TrackingServiceMaintenanceCoalescingTest {
             assertTrue(oldSnapshotCaptured.await(5, TimeUnit.SECONDS));
 
             java.util.concurrent.Future<?> newRefresh = pool.submit(() -> {
+                newRefreshAttempting.countDown();
                 synchronized (reconcileLock) {
                     lifecycle.reconcileCompletePlan(java.util.Collections.singletonList(newPath));
                     newRefreshPublished.countDown();
                 }
             });
 
-            // The newer refresh cannot capture/publish while the older transaction owns
-            // the same production monitor. Once released, it publishes the latest snapshot last.
+            // The newer refresh has reached the lock boundary but cannot capture/publish
+            // while the older transaction owns the same production monitor.
+            assertTrue(newRefreshAttempting.await(5, TimeUnit.SECONDS));
             assertEquals(1L, newRefreshPublished.getCount());
             releaseOldPublication.countDown();
             oldRefresh.get(5, TimeUnit.SECONDS);
