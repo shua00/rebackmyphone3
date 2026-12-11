@@ -2902,6 +2902,19 @@ public class TrackingServiceLifecycleTest {
                             .append(",queued=").append(ackExecutor.getQueue().size())
                             .append(",completed=").append(ackExecutor.getCompletedTaskCount()).append('}');
                 }
+                android.database.Cursor receiverInbox = endpointB.store.getReadableDatabase().rawQuery(
+                        "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                        new String[]{"android:" + peerB, peerA, messageId});
+                try {
+                    diagnostic.append(" receiverInboxRows=")
+                            .append(receiverInbox.moveToFirst() ? receiverInbox.getInt(0) : -1);
+                } finally {
+                    receiverInbox.close();
+                }
+                String memoryLogs = FileLogger.getMemoryLogs();
+                for (String logLine : memoryLogs.split("\\n")) {
+                    if (logLine.contains(messageId)) diagnostic.append(" log{").append(logLine).append('}');
+                }
                 System.err.println("PATH_REFRESH_ACK_DIAGNOSTIC " + diagnostic);
                 throw new AssertionError(diagnostic.toString());
             }
