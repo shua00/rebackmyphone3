@@ -73,7 +73,7 @@ if os.name == "nt":
             pass
 from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
 
-from lan_p2p_core import LanP2PStorageError, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, process_recovery_work_batch, supervise_recovery_worker, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, next_outgoing_retry_due_at_ms, recovery_scan_wait_timeout_seconds, packet_service_identity_matches
+from lan_p2p_core import LAN_CHAT_DISCOVERY_PORTS, is_supported_peer_udp_port, LanP2PStorageError, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, process_recovery_work_batch, supervise_recovery_worker, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, next_outgoing_retry_due_at_ms, recovery_scan_wait_timeout_seconds, packet_service_identity_matches
 def _read_configured_port(env_name, default):
     """Read a validated TCP/UDP port override without changing production defaults."""
     raw = os.environ.get(env_name)
@@ -89,6 +89,7 @@ def _read_configured_port(env_name, default):
 
 
 UDP_LISTEN_PORT = _read_configured_port("DF_UDP_LISTEN_PORT", 8887)
+UDP_DEVICE_PORT = _read_configured_port("DF_DEVICE_UDP_PORT", 8888)
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "server2")
 
 """
@@ -339,7 +340,7 @@ def request_active_peer_discovery():
             addresses = ("255.255.255.255",)
         sent = send_startup_peer_beacon(
             sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
-            UDP_LISTEN_PORT, [8888, 8889, 8890], addresses,
+            UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], addresses,
             db_path=CHAT_DEDUP_DB, receiver_scope="server2")
         _LAST_ACTIVE_PEER_DISCOVERY_AT = now
         return {"status": "ok" if sent else "unavailable", "sent": sent}
@@ -1568,9 +1569,9 @@ def _advance_v2_fragment_windows(sock, peer_id, fallback_addr=None, retry_round=
     for row in rows:
         endpoint_ip = row.get("endpoint_ip") or ""
         endpoint_port = int(row.get("endpoint_port") or 0)
-        if (not endpoint_ip or endpoint_port not in (8887, 8888, 8889, 8890)) and fallback_addr:
+        if (not endpoint_ip or not is_supported_peer_udp_port(endpoint_port)) and fallback_addr:
             endpoint_ip, endpoint_port = fallback_addr[0], int(fallback_addr[1])
-        if not endpoint_ip or endpoint_port not in (8887, 8888, 8889, 8890):
+        if not endpoint_ip or not is_supported_peer_udp_port(endpoint_port):
             continue
         try:
             send_outgoing_fragment_window(
@@ -1708,7 +1709,7 @@ def _retry_deferred_v2_peer_recoveries():
                 target_port = int(peer.get("endpoint_port") or 0)
             except (TypeError, ValueError):
                 target_port = 0
-            if target_port not in (8887, 8888, 8889, 8890):
+            if not is_supported_peer_udp_port(target_port):
                 _advance_v2_fragment_windows(sock, peer_id, retry_round=True)
                 if peer_id in recovery_event_peers:
                     unresolved_recovery_peers.add(peer_id)
@@ -1799,7 +1800,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     if packet_type == "peer.hello":
         nonce = str(envelope.get("nonce") or "")
         if (not sender or not nonce
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         # Receipt proves inbound reachability only. Keep the route suspect until
         # our own nonce-bound challenge receives a matching peer.ack.
@@ -1842,7 +1843,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         fragment_index = envelope.get("fragment_index")
         if (target != PEER_NODE_ID or envelope.get("status") != "received"
                 or not sender or type(fragment_index) is not int
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1])
         sent_endpoint_route = outgoing_ack_endpoint_matches(
@@ -1885,7 +1886,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         target = envelope.get("target_peer_id", "*")
         message_id = str(envelope.get("message_id") or "")
         if (target not in ("*", PEER_NODE_ID) or not sender or not message_id
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         try:
             stored = store_incoming_chat_fragment(CHAT_DEDUP_DB, "server2", sender, envelope)
@@ -1995,7 +1996,7 @@ def send_udp_chat_from_listener(command_str, target_ip):
     try:
         data = command_str.encode("utf-8")
         with UDP_CHAT_SEND_LOCK:
-            sock.sendto(data, (target_ip, 8888))
+            sock.sendto(data, (target_ip, UDP_DEVICE_PORT))
         return 1
     except OSError as e:
         with print_lock:
@@ -2043,7 +2044,7 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                     if not peer or not peer.get("endpoint_ip"):
                         continue
                     port = int(peer.get("endpoint_port") or 0)
-                    if port not in (8887, 8888, 8889, 8890):
+                    if not is_supported_peer_udp_port(port):
                         continue
                     sent += send_outgoing_fragment_window(
                         sock, CHAT_DEDUP_DB, "server2", message_id, str(peer_id),
@@ -2129,7 +2130,7 @@ def udp_listener():
             UDP_LISTENING = True
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_LISTEN_PORT, [8888, 8889, 8890], ["255.255.255.255"],
+                UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], ["255.255.255.255"],
                 db_path=CHAT_DEDUP_DB, receiver_scope="server2")
             print(f"🎧 UDP 监听已启动 port={UDP_LISTEN_PORT}，等待局域网对讲机消息...")
             print(f"📡 server2 startup peer beacon sent={announced}")
@@ -2427,7 +2428,7 @@ def send_udp_broadcast(command_str, target_ip="255.255.255.255"):
         for t in targets:
             for _ in range(repeats):
                 try:
-                    sock.sendto(command_str.encode('utf-8'), (t, 8888))
+                    sock.sendto(command_str.encode('utf-8'), (t, UDP_DEVICE_PORT))
                     sent_pkts += 1
                     time.sleep(0.05)
                 except Exception: pass

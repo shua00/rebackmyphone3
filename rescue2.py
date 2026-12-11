@@ -137,7 +137,7 @@ def _read_env_port(name, default):
 
 
 def _read_peer_ports():
-    ports = [UDP_DEVICE_PORT, UDP_PORT]
+    ports = [UDP_DEVICE_PORT]
     raw = os.environ.get("DF_LAN_PEER_UDP_PORTS", "8887,8888,8889,8890")
     for item in raw.split(","):
         item = item.strip()
@@ -151,7 +151,7 @@ def _read_peer_ports():
             raise ValueError("DF_LAN_PEER_UDP_PORTS contains a port outside 1..65535")
         if port not in ports:
             ports.append(port)
-    return tuple(ports)
+    return tuple(port for port in ports if port != UDP_PORT)
 
 
 DEFAULT_SERVER_URL = "http://dingwei.bai001.de5.net/api/report"

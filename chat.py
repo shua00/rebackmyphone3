@@ -51,7 +51,7 @@ def _read_env_port_value(raw, name):
 
 
 def _read_peer_ports():
-    ports = [UDP_DEVICE_PORT, UDP_PORT]
+    ports = [UDP_DEVICE_PORT]
     raw = os.environ.get("DF_LAN_PEER_UDP_PORTS", "8887,8888,8889,8890")
     for item in raw.split(","):
         item = item.strip()
@@ -59,7 +59,7 @@ def _read_peer_ports():
             port = _read_env_port_value(item, "DF_LAN_PEER_UDP_PORTS")
             if port not in ports:
                 ports.append(port)
-    return tuple(ports)
+    return tuple(port for port in ports if port != UDP_PORT)
 
 
 WEB_PORT = _read_env_port("DF_CHAT_WEB_PORT", 8082)
