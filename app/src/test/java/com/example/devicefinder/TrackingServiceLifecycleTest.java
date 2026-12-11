@@ -1916,6 +1916,21 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    private static Inet4Address broadcastForPrefix(Inet4Address address, int prefix)
+            throws Exception {
+        if (address == null || prefix < 1 || prefix > 30)
+            throw new IllegalArgumentException("Test LAN prefix must be between /1 and /30");
+        byte[] raw = address.getAddress();
+        long value = ((raw[0] & 255L) << 24) | ((raw[1] & 255L) << 16)
+                | ((raw[2] & 255L) << 8) | (raw[3] & 255L);
+        long mask = (0xffffffffL << (32 - prefix)) & 0xffffffffL;
+        long broadcast = (value & mask) | (~mask & 0xffffffffL);
+        byte[] bytes = new byte[] {
+                (byte) (broadcast >>> 24), (byte) (broadcast >>> 16),
+                (byte) (broadcast >>> 8), (byte) broadcast };
+        return (Inet4Address) InetAddress.getByAddress(bytes);
+    }
+
     private static SiteLocalAddressInfo findSiteLocalAddressInfo() throws Exception {
         java.util.Enumeration<java.net.NetworkInterface> interfaces =
                 java.net.NetworkInterface.getNetworkInterfaces();
@@ -2700,8 +2715,8 @@ public class TrackingServiceLifecycleTest {
         final String secret = "your_private_secret_key";
         final SiteLocalAddressInfo local = findSiteLocalAddressInfo();
         final Inet4Address localAddress = local.address;
-        final int firstPrefix = local.prefixLength;
-        final int currentPrefix = firstPrefix == 32 ? 31 : firstPrefix + 1;
+        final int firstPrefix = Math.min(local.prefixLength, 24);
+        final int currentPrefix = firstPrefix + 1;
         ServiceController<RealPrimaryListenerService> controllerA =
                 Robolectric.buildService(RealPrimaryListenerService.class).create();
         ServiceController<TrackingService> controllerB =
@@ -2742,7 +2757,8 @@ public class TrackingServiceLifecycleTest {
                     storeA.loadPending(10).isEmpty());
 
             LanNetworkPath firstPath = LanNetworkPath.localInterfaceCandidate(
-                    local.interfaceName, localAddress, firstPrefix, null);
+                    local.interfaceName, localAddress, firstPrefix,
+                    broadcastForPrefix(localAddress, firstPrefix));
             LanTransferPathSet firstPlan = LanTransferPathSet.select(
                     Collections.emptyList(), Collections.singletonList(firstPath),
                     Collections.emptySet());
@@ -2763,7 +2779,8 @@ public class TrackingServiceLifecycleTest {
             // reconciliation must retire the old receive-loop Lease/socket and publish
             // a replacement before the Outbox retry can use the current route.
             LanNetworkPath currentPath = LanNetworkPath.localInterfaceCandidate(
-                    local.interfaceName, localAddress, currentPrefix, null);
+                    local.interfaceName, localAddress, currentPrefix,
+                    broadcastForPrefix(localAddress, currentPrefix));
             LanTransferPathSet currentPlan = LanTransferPathSet.select(
                     Collections.emptyList(), Collections.singletonList(currentPath),
                     Collections.emptySet());
