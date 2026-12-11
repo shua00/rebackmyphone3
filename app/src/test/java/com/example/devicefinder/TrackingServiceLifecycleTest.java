@@ -832,7 +832,7 @@ public class TrackingServiceLifecycleTest {
 
         CountDownLatch publicationEntered = new CountDownLatch(1);
         CountDownLatch releasePublication = new CountDownLatch(1);
-        CountDownLatch destroyReturned = new CountDownLatch(1);
+        CountDownLatch destroyAttempting = new CountDownLatch(1);
         AtomicBoolean lateMutationRan = new AtomicBoolean(false);
         AtomicBoolean dispatchRan = new AtomicBoolean(false);
 
@@ -851,27 +851,36 @@ public class TrackingServiceLifecycleTest {
         assertTrue("path publication must enter the real Service Dispatch Gate",
                 publicationEntered.await(2L, TimeUnit.SECONDS));
 
-        Thread destroyer = new Thread(() -> {
+        // Robolectric requires ServiceController.destroy() to run on the test/main thread.
+        // Release the held Path Write only after the synchronous destroy call is about to start.
+        Thread releaser = new Thread(() -> {
             try {
-                controller.destroy();
-            } finally {
-                destroyReturned.countDown();
+                if (!destroyAttempting.await(2L, TimeUnit.SECONDS)) {
+                    throw new AssertionError("destroy attempt was not signalled");
+                }
+                if (!releasePublication.await(150L, TimeUnit.MILLISECONDS)) {
+                    releasePublication.countDown();
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("path publication releaser interrupted", interrupted);
             }
-        }, "test-service-destroy-waits-for-path-publication");
-        destroyer.start();
+        }, "test-release-path-publication-for-destroy");
+        releaser.start();
 
-        assertFalse("Service teardown must wait for the in-flight Path publication",
-                destroyReturned.await(150L, TimeUnit.MILLISECONDS));
-        assertFalse("the Service must not report destroyed before the gate drains",
-                booleanField(service, "serviceDestroyed"));
+        long destroyStartedAt = System.nanoTime();
+        destroyAttempting.countDown();
+        controller.destroy();
+        long destroyWaitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - destroyStartedAt);
 
-        releasePublication.countDown();
-        assertTrue("Service teardown must finish after publication releases",
-                destroyReturned.await(3L, TimeUnit.SECONDS));
         publisher.join(2000L);
-        destroyer.join(2000L);
+        releaser.join(2000L);
         assertFalse("path publisher must terminate", publisher.isAlive());
-        assertFalse("service destroyer must terminate", destroyer.isAlive());
+        assertFalse("path releaser must terminate", releaser.isAlive());
+        assertTrue("Service destroy must wait for the in-flight Path publication",
+                destroyWaitMs >= 100L);
+        assertTrue("Service teardown must publish destroyed state",
+                booleanField(service, "serviceDestroyed"));
 
         assertTrue("Service teardown must close the Dispatch Gate", gate.isServiceClosed());
         gate.withPathWrite(path.identity(), () -> lateMutationRan.set(true));
