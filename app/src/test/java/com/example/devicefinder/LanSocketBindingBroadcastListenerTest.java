@@ -35,6 +35,54 @@ public class LanSocketBindingBroadcastListenerTest {
         }
     }
 
+
+    @Test public void networkBindingUsesExactPlannedNetworkBeforeWildcardBind() throws Exception {
+        android.net.Network planned = ShadowNetwork.newInstance(4243);
+        android.net.Network other = ShadowNetwork.newInstance(4244);
+        LanNetworkPath path = LanNetworkPath.fromAndroidNetwork(planned, "wlan0",
+                ip("192.168.2.20"), 24, ip("192.168.2.255"));
+        DatagramSocket socket = new DatagramSocket(null);
+        final int[] calls = {0};
+        try {
+            LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 0x6A34,
+                    (actualNetwork, candidate) -> {
+                        calls[0]++;
+                        assertSame("socket must be bound to the Network in the immutable Path",
+                                planned, actualNetwork);
+                        assertNotSame(other, actualNetwork);
+                        assertFalse("Network.bindSocket must run before local port bind", candidate.isBound());
+                    });
+            assertEquals("one exact Network binding per listener socket", 1, calls[0]);
+            assertTrue(socket.isBound());
+            assertTrue(socket.getLocalAddress().isAnyLocalAddress());
+            assertEquals(0x6A34, socket.getLocalPort());
+        } finally {
+            socket.close();
+        }
+    }
+
+    @Test public void networkBindingFailureDoesNotFallBackToWildcardListener() throws Exception {
+        android.net.Network planned = ShadowNetwork.newInstance(4245);
+        LanNetworkPath path = LanNetworkPath.fromAndroidNetwork(planned, "wlan0",
+                ip("192.168.3.20"), 24, ip("192.168.3.255"));
+        DatagramSocket socket = new DatagramSocket(null);
+        try {
+            try {
+                LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 0x6A35,
+                        (actualNetwork, candidate) -> {
+                            assertSame(planned, actualNetwork);
+                            throw new java.io.IOException("simulated Network.bindSocket failure");
+                        });
+                fail("failed Network binding must abort listener setup");
+            } catch (java.io.IOException expected) {
+                assertEquals("simulated Network.bindSocket failure", expected.getMessage());
+            }
+            assertFalse("failed Network binding must not publish a wildcard-bound socket", socket.isBound());
+        } finally {
+            socket.close();
+        }
+    }
+
     @Test public void unrepresentedApCandidateRetainsExactAddressIsolation() throws Exception {
         Inet4Address loopback = ip("127.0.0.1");
         LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("ap-test", loopback, 8, null);

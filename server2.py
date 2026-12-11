@@ -2,12 +2,13 @@
 ============================================================
 server2.py — 全功能同步服务（v2 协议稳定版）
 ------------------------------------------------------------
-构建批次 : 20261122-P2P-r3
+构建批次 : 20261211-P2P-r6
 协议版本 : v2-only / v2.7 LAN P2P peer discovery and per-peer ACK
-最后修改 : 2026-11-22（v2-only 信令；消息 ACK 闭环；跨进程重启持久化去重）
+最后修改 : 2026-12-11（Windows UTF-8 服务输出、CTRL_BREAK 优雅停止、HTTP accept 可中断；LAN P2P 行为保持不变）
 ------------------------------------------------------------
 本轮改动 : v2-only；custom_msg 保留独立 FIND_ME_FLOAT 悬浮留言；LAN chat_msg 使用 v2 JSON chat.message/chat.ack 和稳定 message_id，并与 HTTP 兜底共用消息身份；响应 Android peer challenge 与逐设备 ACK；SQLite 持久化稳定服务 peer ID。
 改动记录（倒序，仅列最近 3 条，更早见 CHANGELOG.txt）:
+  2026-12-11 端口隔离 r6：修复 HTTP accept 成功后工作线程未分发；保留有界并发与优雅停止。
   2026-11-21 09:30  v2.5.13-r1 重建：服务端严格以 v2.5.12 为基线，增加网络前缀/接口/传输状态落库、command_feedback 持久化与幂等处理；修正 Cloudflare HTTP source_ip 不得作为设备 UDP 目标；兼容旧 executed_ids。
   2026-11-21 09:15  v2.5.12 设备管理整合：统一离线阈值并支持持久化自定义；设备列表增加在线/离线/异常筛选；在线/离线设备均可删除；待执行指令数直接跳转到该设备队列；删除前阻止遗留待确认指令；时间格式人类可读；保留最后有效 IP 与定位采集时间；增加删除审计。
   2026-11-21 00:45  v2.5.11 管理台细节优化：①设备维护卡片自动收起无操作项的空卡片，按钮统一网格对齐；②二级导航去除左侧竖线并提高导航字号；③云端留言与指令队列改为页面内展示，不再弹出通用模态框；④地图保留原始默认中心与缩放，进入地图不自动跳转设备位置，悬浮定位按钮仅在用户点击时定位到最近上报设备，手机端同步显示；⑤不修改 API、数据库及 Android 协议
@@ -42,6 +43,7 @@ server2.py — 全功能同步服务（v2 协议稳定版）
 """
 
 import socket
+import atexit
 import json
 import datetime
 import threading
@@ -54,15 +56,50 @@ import re
 import html as html_lib  # ★ 2026-11-07 [P4.7 XSS]
 import faulthandler
 import signal
+import sys
 import ipaddress
 from urllib.parse import urlparse, parse_qs
 # ★ 新增ThreadPoolExecutor 补丁： 2026-11-05 13:50
 from concurrent.futures import ThreadPoolExecutor
+
+# Windows service/CI consoles commonly default to legacy code pages (for example
+# cp1252) that cannot encode the server's Chinese and emoji status messages.
+# Keep diagnostics from terminating the service on an otherwise healthy startup.
+if os.name == "nt":
+    for _console_stream in (sys.stdout, sys.stderr):
+        try:
+            _console_stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, OSError, ValueError):
+            pass
 from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
 
-from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
-UDP_LISTEN_PORT = 8887  # server2 独立监听端口；发往 Android 的指令仍使用 8888
+from lan_p2p_core import LanP2PStorageError, LAN_CHAT_DISCOVERY_PORTS, is_supported_peer_udp_port, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, process_recovery_work_batch, supervise_recovery_worker, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, next_outgoing_retry_due_at_ms, recovery_scan_wait_timeout_seconds, packet_service_identity_matches
+def _read_configured_port(env_name, default):
+    """Read a validated TCP/UDP port override without changing production defaults."""
+    raw = os.environ.get(env_name)
+    if raw is None or not raw.strip():
+        return int(default)
+    try:
+        port = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("{} must be an integer TCP/UDP port".format(env_name)) from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("{} must be between 1 and 65535".format(env_name))
+    return port
+
+
+UDP_LISTEN_PORT = _read_configured_port("DF_UDP_LISTEN_PORT", 8887)
+UDP_DEVICE_PORT = _read_configured_port("DF_DEVICE_UDP_PORT", 8888)
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "server2")
+
+
+def _lan_discovery_broadcast_addresses():
+    configured = os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES")
+    if configured is not None:
+        return tuple(dict.fromkeys(
+            item.strip() for item in configured.split(",") if item.strip()))
+    addresses = directed_broadcast_addresses(enumerate_ipv4_paths())
+    return addresses or ("255.255.255.255",)
 
 """
 ============================================================
@@ -170,7 +207,10 @@ REPORTS_EXT_MAX_BYTES = 4096      # ext_json 单条最大字节
 CLEAN_OFFLINE_THRESHOLD_MS = 2 * 3600 * 1000    # "清理全部离线设备"阈值：2 小时
 MANAGE_OFFLINE_THRESHOLD_S = CLEAN_OFFLINE_THRESHOLD_MS // 1000  # 设备管理统一离线阈值：2 小时
 
-PORT = 8080
+PORT = _read_configured_port("DF_HTTP_PORT", 8080)
+HEALTH_PORT = _read_configured_port("DF_HEALTH_PORT", 8081)
+if PORT == HEALTH_PORT:
+    raise ValueError("DF_HTTP_PORT and DF_HEALTH_PORT must be different")
 # ★ 2026-11-20 [P0] HTTP 请求边界：请求头与请求体分别限额，避免慢速/超大请求长期占用 worker。
 HTTP_MAX_HEADER_BYTES = 64 * 1024
 HTTP_MAX_BODY_BYTES = 32 * 1024 * 1024  # 媒体上传仍可用，统一上限 32MB
@@ -253,7 +293,7 @@ def _restore_chat_history():
         return []
 
 # ===== 版本 =====
-BUILD_VERSION = "20261122-1200-r3"
+BUILD_VERSION = "20261211-ports-r6"
 PROTOCOL_VERSION = 2
 
 GLOBAL_DEFAULT_CONFIG = {
@@ -278,6 +318,9 @@ LAST_MSG_INFO_TTL = 10.0
 CHAT_DEDUP_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3")
 CHAT_DEDUP_LOCK = threading.Lock()
 UDP_LISTENER_SOCKET = None
+_V2_STOP_EVENT = threading.Event()
+# Set only while the primary UDP socket is published; lets recovery sleep without polling.
+_V2_LISTENER_READY_EVENT = threading.Event()
 
 _ACTIVE_PEER_DISCOVERY_LOCK = threading.Lock()
 _LAST_ACTIVE_PEER_DISCOVERY_AT = 0.0
@@ -301,12 +344,10 @@ def request_active_peer_discovery():
             return {"status": "not_ready", "sent": 0}
         # Use only explicit interface broadcast addresses; limited broadcast is a
         # bounded fallback when interface enumeration is unavailable.
-        addresses = directed_broadcast_addresses(enumerate_ipv4_paths())
-        if not addresses:
-            addresses = ("255.255.255.255",)
+        addresses = _lan_discovery_broadcast_addresses()
         sent = send_startup_peer_beacon(
             sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
-            UDP_LISTEN_PORT, [8888, 8889, 8890], addresses,
+            UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], addresses,
             db_path=CHAT_DEDUP_DB, receiver_scope="server2")
         _LAST_ACTIVE_PEER_DISCOVERY_AT = now
         return {"status": "ok" if sent else "unavailable", "sent": sent}
@@ -1535,9 +1576,9 @@ def _advance_v2_fragment_windows(sock, peer_id, fallback_addr=None, retry_round=
     for row in rows:
         endpoint_ip = row.get("endpoint_ip") or ""
         endpoint_port = int(row.get("endpoint_port") or 0)
-        if (not endpoint_ip or endpoint_port not in (8887, 8888, 8889, 8890)) and fallback_addr:
+        if (not endpoint_ip or not is_supported_peer_udp_port(endpoint_port)) and fallback_addr:
             endpoint_ip, endpoint_port = fallback_addr[0], int(fallback_addr[1])
-        if not endpoint_ip or endpoint_port not in (8887, 8888, 8889, 8890):
+        if not endpoint_ip or not is_supported_peer_udp_port(endpoint_port):
             continue
         try:
             send_outgoing_fragment_window(
@@ -1554,9 +1595,25 @@ def _advance_v2_fragment_windows(sock, peer_id, fallback_addr=None, retry_round=
 def _retry_deferred_v2_peer_recoveries():
     """One process-wide worker handles ACK-timeout retries and deferred storage failures."""
     global _V2_RECOVERY_SCHEMA_READY
+    consecutive_scan_failures = 0
+    next_scan_at_ms = None
     while True:
-        _V2_RECOVERY_WAKE_EVENT.wait(1.0)
-        _V2_RECOVERY_WAKE_EVENT.clear()
+        # A storage failure establishes a real backoff deadline. New wake events
+        # are coalesced and their queued work is retained, but cannot trigger an
+        # early database rescan. Wait remains interruptible without time.sleep().
+        while next_scan_at_ms is not None:
+            remaining = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
+            if remaining is None or remaining <= 0:
+                break
+            _V2_RECOVERY_WAKE_EVENT.wait(remaining)
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_RECOVERY_WAKE_EVENT.clear()
+        wait_timeout = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
+        _V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)
+        # Clear while holding the same lock used by event producers, so an
+        # ACK arriving between wake-up and queue snapshot cannot be lost.
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_WAKE_EVENT.clear()
         if not _V2_RECOVERY_SCHEMA_READY:
             try:
                 ensure_outbox_retry_schema(CHAT_DEDUP_DB)
@@ -1564,7 +1621,7 @@ def _retry_deferred_v2_peer_recoveries():
             except Exception as exc:
                 with print_lock:
                     print(f"⚠️ server2 LAN retry schema initialization still deferred: {type(exc).__name__}")
-                time.sleep(4)
+                next_scan_at_ms = int(time.time() * 1000) + 4000
                 continue
         with _V2_RECOVERY_RETRY_LOCK:
             recovery_event_peers = set(_V2_RECOVERY_RETRY_PEERS)
@@ -1577,69 +1634,137 @@ def _retry_deferred_v2_peer_recoveries():
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
                 _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
+            # Wait for publication instead of polling the database/socket state.
+            # If publication races this wait, the Event remains set.
+            _V2_LISTENER_READY_EVENT.wait()
             continue
         try:
-            if sock.fileno() < 0:
+            recovery_scan = scan_recovery_peer_snapshot(
+                CHAT_DEDUP_DB, "server2", pending_peer_ids,
+                fragment_window_peers,
+                socket_is_open=lambda: sock.fileno() >= 0)
+            if recovery_scan is None:
                 with _V2_RECOVERY_RETRY_LOCK:
                     _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
                     _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
+                next_scan_at_ms = int(time.time() * 1000) + 1000
                 continue
-            pending_peer_ids.update(list_due_outgoing_peers(CHAT_DEDUP_DB, "server2", limit=500))
+            pending_peer_ids, known_peers = recovery_scan
             if not pending_peer_ids and not fragment_window_peers:
+                next_scan_at_ms = next_outgoing_retry_due_at_ms(CHAT_DEDUP_DB, "server2")
                 continue
-            known_peers = {row["peer_id"]: row for row in list_known_peer_snapshot(CHAT_DEDUP_DB, "server2", limit=500)}
         except Exception as exc:
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
                 _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
+            error_chain = []
+            cause = exc
+            seen_causes = set()
+            while cause is not None and id(cause) not in seen_causes:
+                seen_causes.add(id(cause))
+                error_chain.append("{}: {}".format(type(cause).__name__, cause))
+                cause = cause.__cause__ or cause.__context__
             with print_lock:
-                print(f"⚠️ server2 LAN recovery retry scan deferred: {type(exc).__name__}")
+                print("⚠️ server2 LAN recovery retry scan deferred: "
+                      "stage={} error_chain={}".format(
+                          getattr(exc, "stage", "recovery_scan"),
+                          " <- ".join(error_chain)))
+            consecutive_scan_failures += 1
+            failure_class = classify_recovery_scan_error(exc)
+            if failure_class == "transient":
+                retry_delay = recovery_scan_retry_delay_seconds(
+                    consecutive_scan_failures, base_seconds=1.0, max_seconds=15.0)
+            else:
+                retry_delay = recovery_scan_retry_delay_seconds(
+                    consecutive_scan_failures, base_seconds=10.0, max_seconds=60.0)
+            with print_lock:
+                print("ℹ️ server2 LAN recovery scan retry scheduled: "
+                      "class={} attempt={} delay_seconds={:.1f}".format(
+                          failure_class, consecutive_scan_failures, retry_delay))
+            # Keep the bounded backoff deadline durable in worker state. The
+            # top-of-loop wait coalesces wake events without rescanning early.
+            next_scan_at_ms = int(time.time() * 1000) + int(retry_delay * 1000)
             continue
-        for fragment_peer_id in fragment_window_peers:
+        consecutive_scan_failures = 0
+        def _advance_fragment_peer(fragment_peer_id):
             peer = known_peers.get(fragment_peer_id)
             fallback_addr = ((peer["endpoint_ip"], int(peer.get("endpoint_port") or 0))
                              if peer and peer.get("endpoint_ip") else None)
             _advance_v2_fragment_windows(sock, fragment_peer_id, fallback_addr)
+
+        completed_fragments, deferred_fragments, fragment_error = process_recovery_work_batch(
+            sorted(fragment_window_peers), _advance_fragment_peer)
+        if deferred_fragments:
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_FRAGMENT_WINDOW_PEERS.update(deferred_fragments)
+            with print_lock:
+                print("⚠️ server2 LAN fragment recovery batch deferred: "
+                      "completed={} deferred={} error={}".format(
+                          len(completed_fragments), len(deferred_fragments),
+                          type(fragment_error).__name__))
         unresolved_recovery_peers = recovery_event_peers - set(known_peers)
         with _V2_RECOVERY_RETRY_LOCK:
             _V2_RECOVERY_RETRY_PEERS.update(unresolved_recovery_peers)
-        for peer_id in pending_peer_ids:
+        def _resume_recovery_peer(peer_id):
             peer = known_peers.get(peer_id)
             if not peer or not peer.get("endpoint_ip"):
                 _advance_v2_fragment_windows(sock, peer_id, retry_round=True)
                 if peer_id in recovery_event_peers:
                     unresolved_recovery_peers.add(peer_id)
-                continue
+                return
             try:
                 target_port = int(peer.get("endpoint_port") or 0)
             except (TypeError, ValueError):
                 target_port = 0
-            if target_port not in (8887, 8888, 8889, 8890):
+            if not is_supported_peer_udp_port(target_port):
                 _advance_v2_fragment_windows(sock, peer_id, retry_round=True)
                 if peer_id in recovery_event_peers:
                     unresolved_recovery_peers.add(peer_id)
-                continue
+                return
             _resume_pending_v2_for_peer(
                 sock, peer_id, (peer["endpoint_ip"], target_port),
                 recovery_event=peer_id in recovery_event_peers)
+
+        completed_peers, deferred_peers, peer_error = process_recovery_work_batch(
+            sorted(pending_peer_ids), _resume_recovery_peer)
+        if deferred_peers:
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_RECOVERY_RETRY_PEERS.update(deferred_peers)
+            with print_lock:
+                print("⚠️ server2 LAN peer recovery batch deferred: "
+                      "completed={} deferred={} error={}".format(
+                          len(completed_peers), len(deferred_peers),
+                          type(peer_error).__name__))
         if unresolved_recovery_peers:
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.update(unresolved_recovery_peers)
+        # No periodic DB polling: sleep until the next persisted retry/cooldown
+        # deadline, or indefinitely when the durable ledger has no pending work.
+        try:
+            next_scan_at_ms = next_outgoing_retry_due_at_ms(CHAT_DEDUP_DB, "server2")
+        except Exception as exc:
+            with print_lock:
+                print("⚠️ server2 LAN retry deadline lookup deferred: "
+                      "{}".format(type(exc).__name__))
+            next_scan_at_ms = int(time.time() * 1000) + 5000
 
 
 def _run_v2_recovery_retry_worker():
     """Supervise the long-lived retry loop so transient failures do not strand the worker."""
     global _V2_RECOVERY_WORKER_STARTED
+
+    def _log_worker_error(exc):
+        with print_lock:
+            print("⚠️ server2 LAN recovery worker recovered from unexpected failure: "
+                  "{}".format(type(exc).__name__))
+
     try:
-        while True:
-            try:
-                _retry_deferred_v2_peer_recoveries()
-            except Exception as exc:
-                with print_lock:
-                    print(f"⚠️ server2 LAN recovery worker recovered from unexpected failure: {type(exc).__name__}")
-            # The retry loop is expected to block forever; a return is treated as
-            # an unexpected exit and restarted after a bounded pause.
-            time.sleep(1.0)
+        # The loop normally blocks forever. A return or exception is treated as
+        # an unexpected exit and restarted after a bounded pause.
+        supervise_recovery_worker(
+            _retry_deferred_v2_peer_recoveries,
+            on_error=_log_worker_error,
+            restart_delay_seconds=1.0)
     finally:
         # BaseException / interpreter shutdown must not leave a stale singleton flag.
         with _V2_RECOVERY_RETRY_LOCK:
@@ -1664,6 +1789,8 @@ def _start_v2_recovery_retry_worker():
                                name="lan-v2-recovery-retry")
     try:
         worker.start()
+        # One initial scan recovers durable work left by a previous process.
+        _V2_RECOVERY_WAKE_EVENT.set()
     except Exception:
         # A failed Thread.start() must not leave the singleton guard stuck true.
         with _V2_RECOVERY_RETRY_LOCK:
@@ -1680,7 +1807,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     if packet_type == "peer.hello":
         nonce = str(envelope.get("nonce") or "")
         if (not sender or not nonce
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         # Receipt proves inbound reachability only. Keep the route suspect until
         # our own nonce-bound challenge receives a matching peer.ack.
@@ -1713,7 +1840,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             # Keep the UDP receive loop free for incoming messages and ACKs.
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.add(sender)
-            _V2_RECOVERY_WAKE_EVENT.set()
+                _V2_RECOVERY_WAKE_EVENT.set()
         return
     if packet_type == "chat.fragment.ack":
         if not packet_service_identity_matches(envelope, sender):
@@ -1723,7 +1850,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         fragment_index = envelope.get("fragment_index")
         if (target != PEER_NODE_ID or envelope.get("status") != "received"
                 or not sender or type(fragment_index) is not int
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1])
         sent_endpoint_route = outgoing_ack_endpoint_matches(
@@ -1743,7 +1870,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         if bitmap is not None:
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_FRAGMENT_WINDOW_PEERS.add(sender)
-            _V2_RECOVERY_WAKE_EVENT.set()
+                _V2_RECOVERY_WAKE_EVENT.set()
         return
     if packet_type == "chat.ack":
         if not packet_service_identity_matches(envelope, sender):
@@ -1766,7 +1893,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         target = envelope.get("target_peer_id", "*")
         message_id = str(envelope.get("message_id") or "")
         if (target not in ("*", PEER_NODE_ID) or not sender or not message_id
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         try:
             stored = store_incoming_chat_fragment(CHAT_DEDUP_DB, "server2", sender, envelope)
@@ -1876,7 +2003,7 @@ def send_udp_chat_from_listener(command_str, target_ip):
     try:
         data = command_str.encode("utf-8")
         with UDP_CHAT_SEND_LOCK:
-            sock.sendto(data, (target_ip, 8888))
+            sock.sendto(data, (target_ip, UDP_DEVICE_PORT))
         return 1
     except OSError as e:
         with print_lock:
@@ -1886,6 +2013,10 @@ def send_udp_chat_from_listener(command_str, target_ip):
 
 def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
     """Send persisted server2 chat via the short packet fast path or selective fragments."""
+
+    def _wake_retry_scheduler():
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_WAKE_EVENT.set()
     sock = UDP_LISTENER_SOCKET
     if sock is None or sock.fileno() < 0:
         return 0
@@ -1920,7 +2051,7 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                     if not peer or not peer.get("endpoint_ip"):
                         continue
                     port = int(peer.get("endpoint_port") or 0)
-                    if port not in (8887, 8888, 8889, 8890):
+                    if not is_supported_peer_udp_port(port):
                         continue
                     sent += send_outgoing_fragment_window(
                         sock, CHAT_DEDUP_DB, "server2", message_id, str(peer_id),
@@ -1928,23 +2059,29 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                         "server2", PEER_NODE_ID, RESCUE_SECRET,
                         send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
                         mark_attempt=True, allow_fast_retry=True)
+                _wake_retry_scheduler()
                 return sent
-            return send_outbox_to_active_peers(
+            sent = send_outbox_to_active_peers(
                 sock, CHAT_DEDUP_DB, "server2", message_id, packet, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
+            _wake_retry_scheduler()
+            return sent
 
         subnet = get_subnet_broadcast()
         destinations = build_chat_discovery_destinations(
             [subnet, "255.255.255.255"], UDP_LISTEN_PORT)
         if long_message:
-            return send_discovery_fragment_window(
+            sent = send_discovery_fragment_window(
                 sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
                 destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
                 RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
                 display_name="Web_Console")
-        return send_discovery_broadcast_with_retries(
-            sock, CHAT_DEDUP_DB, "server2", message_id, raw, destinations,
-            send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+        else:
+            sent = send_discovery_broadcast_with_retries(
+                sock, CHAT_DEDUP_DB, "server2", message_id, raw, destinations,
+                send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+        _wake_retry_scheduler()
+        return sent
     except Exception as e:
         with print_lock:
             print(f"⚠️ server2 v2 chat send retained in Outbox: {type(e).__name__}")
@@ -1958,27 +2095,60 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
         "LAN packet handler failed (server2/" + lane + "): " + type(exc).__name__))
 
 
+def _handle_process_signal(signum, frame):
+    _V2_STOP_EVENT.set()
+    sock = UDP_LISTENER_SOCKET
+    if sock is not None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    raise SystemExit(128 + int(signum))
+
+
+def _install_shutdown_handlers():
+    signal.signal(signal.SIGTERM, _handle_process_signal)
+    signal.signal(signal.SIGINT, _handle_process_signal)
+    # Windows service processes receive CTRL_BREAK_EVENT as SIGBREAK.
+    # Register it explicitly so CI/service shutdown follows the same cleanup
+    # path as POSIX SIGTERM instead of requiring TerminateProcess.
+    windows_break = getattr(signal, "SIGBREAK", None)
+    if windows_break is not None:
+        signal.signal(windows_break, _handle_process_signal)
+
+
+atexit.register(_V2_PACKET_DISPATCHER.close)
+
+
 def udp_listener():
     global UDP_LISTENING, UDP_LISTENER_SOCKET
-    while True:
+    while not _V2_STOP_EVENT.is_set():
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         try:
             udp_sock.bind(('0.0.0.0', UDP_LISTEN_PORT))
+            udp_sock.settimeout(0.5)
+            if not _V2_PACKET_DISPATCHER.start():
+                raise RuntimeError("LAN packet dispatcher workers did not become ready")
             UDP_LISTENER_SOCKET = udp_sock
+            _V2_LISTENER_READY_EVENT.set()
             _start_v2_recovery_retry_worker()
             UDP_LISTENING = True
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_LISTEN_PORT, [8888, 8889, 8890], ["255.255.255.255"],
+                UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], _lan_discovery_broadcast_addresses(),
                 db_path=CHAT_DEDUP_DB, receiver_scope="server2")
             print(f"🎧 UDP 监听已启动 port={UDP_LISTEN_PORT}，等待局域网对讲机消息...")
             print(f"📡 server2 startup peer beacon sent={announced}")
-            while True:
+            while not _V2_STOP_EVENT.is_set():
                 try:
                     data, addr = udp_sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
                 except Exception as recv_err:
+                    if _V2_STOP_EVENT.is_set():
+                        break
                     # A failed recvfrom may indicate a closed/broken socket. Leave the
                     # receive loop so the outer handler/finally closes it and rebinds.
                     print(f"⚠️ UDP recvfrom 异常，退出当前 socket 并重新绑定: {recv_err}")
@@ -1992,6 +2162,8 @@ def udp_listener():
                             print("⚠️ server2 LAN packet queue full; sender retry required: " + str(envelope.get("type")))
                         continue
         except OSError as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             if e.errno in (98, 10048) or "Address already in use" in str(e):
                 print(f"❌ udp 8888 bind 失败: {e}，10s 后重试")
                 try: udp_sock.close()
@@ -2003,6 +2175,8 @@ def udp_listener():
                 time.sleep(5)
                 continue
         except Exception as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             print(f"❌ UDP 监听异常: {e}")
             time.sleep(5)
             continue
@@ -2010,6 +2184,7 @@ def udp_listener():
             UDP_LISTENING = False
             if UDP_LISTENER_SOCKET is udp_sock:
                 UDP_LISTENER_SOCKET = None
+                _V2_LISTENER_READY_EVENT.clear()
             try: udp_sock.close()
             except Exception: pass
 
@@ -2260,7 +2435,7 @@ def send_udp_broadcast(command_str, target_ip="255.255.255.255"):
         for t in targets:
             for _ in range(repeats):
                 try:
-                    sock.sendto(command_str.encode('utf-8'), (t, 8888))
+                    sock.sendto(command_str.encode('utf-8'), (t, UDP_DEVICE_PORT))
                     sent_pkts += 1
                     time.sleep(0.05)
                 except Exception: pass
@@ -3460,10 +3635,38 @@ def handle_client(client_conn, client_addr):
                 try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 except Exception: pass
                 
-        # ===== GET /health (健康检查) =====
+        # ===== GET /health (liveness) /ready (readiness) =====
+        elif "GET /ready" in header_text:
+            try:
+                db_ok = False
+                try:
+                    db_conn = sqlite3.connect('track_history.db', timeout=1)
+                    db_conn.execute("SELECT 1").fetchone()
+                    db_conn.close()
+                    db_ok = True
+                except Exception:
+                    pass
+                dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+                ready = bool(db_ok and UDP_LISTENING and dispatcher_ready)
+                health = {"status": "ok" if ready else "degraded", "alive": True,
+                          "ready": ready, "db_status": "ok" if db_ok else "error",
+                          "udp_status": "listening" if UDP_LISTENING else "not_listening",
+                          "dispatcher_ready": dispatcher_ready}
+                resp = json.dumps(health, ensure_ascii=False).encode("utf-8")
+                status_line = b"HTTP/1.1 200 OK" if ready else b"HTTP/1.1 503 Service Unavailable"
+                client_conn.sendall(
+                    status_line + b"\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: "
+                    + str(len(resp)).encode() + b"\r\nConnection: close\r\n\r\n" + resp)
+            except Exception:
+                pass
+
         elif "GET /health" in header_text:
             try:
-                resp = b'{"status":"ok"}'
+                dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+                ready = bool(UDP_LISTENING and dispatcher_ready)
+                resp = json.dumps({"status": "alive", "alive": True, "ready": ready,
+                                   "udp_status": "listening" if UDP_LISTENING else "not_listening",
+                                   "dispatcher_ready": dispatcher_ready}).encode("utf-8")
                 client_conn.sendall(
                     f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp)
             except Exception:
@@ -5527,19 +5730,19 @@ fetchDeviceTargets();
 
 
 def health_server():
-    """独立端口 8081，不受业务线程池影响。"""
+    """Independent health port, isolated from the business HTTP worker pool."""
     import socket as _s
     hs = _s.socket(_s.AF_INET, _s.SOCK_STREAM)
     hs.setsockopt(_s.SOL_SOCKET, _s.SO_REUSEADDR, 1)
     try:
-        hs.bind(('0.0.0.0', 8081))
+        hs.bind(('0.0.0.0', HEALTH_PORT))
     except Exception as e:
         with print_lock:
-            print(f"⚠️ health 端口 8081 绑定失败: {e}")
+            print(f"⚠️ health 端口 {HEALTH_PORT} 绑定失败: {e}")
         return
     hs.listen(16)
     with print_lock:
-        print("💚 health 独立端口已启动: http://0.0.0.0:8081/health")
+        print(f"💚 health 独立端口已启动: http://0.0.0.0:{HEALTH_PORT}/health")
     while True:
         conn = None
         try:
@@ -5556,11 +5759,13 @@ def health_server():
                 db_ok = True
             except Exception as db_exc:
                 db_error = str(db_exc)[:160]
-            ready = bool(db_ok and UDP_LISTENING)
+            dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+            ready = bool(db_ok and UDP_LISTENING and dispatcher_ready)
             health = {"status": "ok" if ready else "degraded", "alive": True,
-                      "ready": ready, "port": 8081,
+                      "ready": ready, "port": HEALTH_PORT,
                       "db_status": "ok" if db_ok else "error",
-                      "udp_status": "listening" if UDP_LISTENING else "not_listening"}
+                      "udp_status": "listening" if UDP_LISTENING else "not_listening",
+                      "dispatcher_ready": dispatcher_ready}
             if db_error:
                 health["db_error"] = db_error
             body = json.dumps(health, ensure_ascii=False).encode('utf-8')
@@ -5576,6 +5781,7 @@ def health_server():
 
 
 def start_server():
+    _install_shutdown_handlers()
     threading.Thread(target=health_server, daemon=True).start()
     threading.Thread(target=udp_listener, daemon=True).start()
     threading.Thread(target=offline_detector, daemon=True).start()
@@ -5589,6 +5795,9 @@ def start_server():
         return
 
     server.listen(50)
+    # A finite accept wait lets process-control signals be dispatched promptly
+    # on Windows, where a blocking Winsock accept may defer Python signal handlers.
+    server.settimeout(0.5)
     with print_lock:
         print("=" * 50)
         print(f"[SV] server2.py {BUILD_VERSION} (协议 v{PROTOCOL_VERSION})")
@@ -5631,31 +5840,45 @@ def start_server():
     _BOUNDED_SEM = threading.BoundedSemaphore(50)
     executor = ThreadPoolExecutor(max_workers=15)
 
-    while True:
+    while not _V2_STOP_EVENT.is_set():
         try:
             conn, addr = server.accept()
-            if not _BOUNDED_SEM.acquire(blocking=False):
-                try:
-                    conn.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
-                except Exception: pass
-                try: conn.close()
-                except Exception: pass
-                continue
-            def _run(c, a):
-                try: handle_client(c, a)
-                finally: _BOUNDED_SEM.release()
-            try:
-                executor.submit(_run, conn, addr)
-            except Exception:
-                # 如果 submit 失败，必须把名额释放掉并关掉连接
-                _BOUNDED_SEM.release()
-                try: conn.close()
-                except Exception: pass
-        except KeyboardInterrupt: 
+        except socket.timeout:
+            continue
+        except KeyboardInterrupt:
+            _V2_STOP_EVENT.set()
+            sock = UDP_LISTENER_SOCKET
+            if sock is not None:
+                try: sock.close()
+                except OSError: pass
+            _V2_PACKET_DISPATCHER.close()
             break
         except Exception as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             print(f"accept 异常: {e}")
             time.sleep(1)
+            continue
+
+        # A successful accept must always reach the bounded worker dispatcher.
+        if not _BOUNDED_SEM.acquire(blocking=False):
+            try:
+                conn.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            except Exception: pass
+            try: conn.close()
+            except Exception: pass
+            continue
+
+        def _run(c, a):
+            try: handle_client(c, a)
+            finally: _BOUNDED_SEM.release()
+        try:
+            executor.submit(_run, conn, addr)
+        except Exception:
+            # 如果 submit 失败，必须把名额释放掉并关掉连接
+            _BOUNDED_SEM.release()
+            try: conn.close()
+            except Exception: pass
 
 
 if __name__ == "__main__":

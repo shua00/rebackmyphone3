@@ -26,13 +26,22 @@ public final class LanNetworkEventFilter {
     private final Map<Network, Boolean> wifiLanMembership = new LinkedHashMap<>();
     private final Map<Network, String> linkSnapshots = new LinkedHashMap<>();
 
-    public synchronized void onAvailable(Network network) {
-        if (network == null) return;
+    /**
+     * Records a newly available Wi-Fi callback Network. Repeated onAvailable notifications
+     * for the same still-member Network must not erase its LinkProperties baseline or trigger
+     * another full LAN Path Set enumeration.
+     *
+     * @return true only for a new/re-entering Network membership that needs reconciliation.
+     */
+    public synchronized boolean onAvailable(Network network) {
+        if (network == null) return false;
         // The callback is registered for Wi-Fi transport. A later capabilities event can
         // correct this to false if the Network is actually a VPN overlay.
-        wifiLanMembership.put(network, Boolean.TRUE);
-        linkSnapshots.remove(network);
+        Boolean previous = wifiLanMembership.put(network, Boolean.TRUE);
+        boolean changed = previous == null || !previous.booleanValue();
+        if (changed) linkSnapshots.remove(network);
         trim(wifiLanMembership, network);
+        return changed;
     }
 
     public synchronized void onLost(Network network) {
@@ -56,15 +65,23 @@ public final class LanNetworkEventFilter {
         return previous == null ? current : previous.booleanValue() != current;
     }
 
-    /** True only when the path-relevant LinkProperties snapshot is new or changed. */
+    /**
+     * True only when a member Wi-Fi LAN Network's path-relevant LinkProperties changed.
+     * Once capabilities exclude a Network (for example a VPN overlay), its link updates
+     * cannot affect the LAN Path Set and must not trigger interface enumeration.
+     */
     public synchronized boolean shouldRefreshForLinkProperties(
             Network network, LinkProperties properties) {
-        if (network == null || properties == null) return true;
+        if (network == null) return true;
+        if (Boolean.FALSE.equals(wifiLanMembership.get(network))) return false;
+        if (properties == null) return true;
         return shouldRefreshForLinkSnapshot(network, linkSnapshot(properties));
     }
 
     synchronized boolean shouldRefreshForLinkSnapshot(Network network, String current) {
-        if (network == null || current == null) return true;
+        if (network == null) return true;
+        if (Boolean.FALSE.equals(wifiLanMembership.get(network))) return false;
+        if (current == null) return true;
         String previous = linkSnapshots.put(network, current);
         trim(linkSnapshots, network);
         return previous == null || !previous.equals(current);

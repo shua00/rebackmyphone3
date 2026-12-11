@@ -758,3 +758,417 @@
 
 
 - 2026-12-10 / N-11 首次 Path Plan 前主 UDP Listener 启动竞态：现场旧版 Note8/ZTE 日志出现 `path fingerprint is required`；源码确认 self-heal 早于首个完整 Path Plan 时可能以 null fingerprint 构造 Listener，且 Path Plan 首次发布后缺少主 Listener 自动补启动。候选修复为 fingerprint 未就绪时 defer；完整非空 Path Plan 发布并完成 secondary reconciliation 后，若主 Listener 未运行且 active primary 为空，则复用现有 `triggerRescueListener()` 补启动，不新增轮询/线程/定时器。新增静态契约测试。CI Run #3030 / 48526072073，8/8 Jobs success；Python 627 tests（skipped=1）、Linux/Windows 模拟器各 62 tests、Linux/Windows Rescue2、Windows Socket Binding、Android Unit Tests 与 APK 构建全部通过。Artifact 16395976078（ZIP 837,312 bytes，SHA-256 27aba345a005fdfd3e4d856556e6413d4a72f050e68c835707785cab56868432）；Diagnostic APK 503,165 bytes SHA-256 ec5beded4cc68b357298dec1b13f6515e9fc2925d097a9341e5c3f75dc124edf；Slim Release APK 341,755 bytes（unsigned）SHA-256 6bf4cdf039b07447303334fe2a811987e9e76062d6a6760408efca028b386312。候选 workflow 已恢复，生产分支未修改。需真机确认启动异常消失、Path Plan ready 后 Listener Lease/UDP bound 与消息/ACK恢复；CI 不替代真机验收。
+
+## 2026-12-10 网络适应性回归门禁补充
+
+- #3030 暴露主 Listener Path 授权指纹与 Lifecycle Snapshot 指纹不一致：网络变化检测签名不得作为 Lease/Dispatch 授权指纹。
+- 主 Listener 首次绑定、Snapshot-only 更新、稳定快照零 churn、Secondary 隔离、Listener bind 失败交错、Service destroy 并发和 Outbox 恢复必须组成一个生产协调闭环测试集。
+- 仿真模型必须使用/驱动生产 Path Lifecycle、Listener Runtime、Owner、Lease、Dispatch Context 与 Outbox 语义；仅有独立抽象模型的通过结果只能标记 MODEL_ONLY。
+- 当前修复在隔离分支；生产分支不变。候选 CI 成功不代表 Android Runtime 或三机真机验收完成。真机复测暂停，待候选代码修复和完整 CI 通过后再恢复。
+
+## 2026-12-10 候选 PR #9 生命周期测试与 CI 准入
+
+- 候选 head `fix/primary-snapshot-dispatch-20261210` 与后续候选工作分支 `test/r-discovery-resource-characterization-20261210` 必须分别记录 SHA、CI 和测试证据，不得交叉归因。
+- 新增生产类生命周期集成测试，覆盖 Snapshot-only rebind、稳定路径零资源 churn、Path A/B 隔离、延迟旧 Lease compare-and-remove。测试等级为 PRODUCTION_CLASS_INTEGRATION，不等同于 Robolectric Service 集成、Android Runtime 或真机验收。
+- Build APK workflow 仅为隔离 PR head 分支增加 push 白名单入口，Run #3031（48540660559）已触发；以最终 job 结果为准。不得将 queued/in_progress 记录为通过。
+- 不允许因该测试通过就合并生产；必须继续补 TrackingService 实际协调/Outbox 自动恢复验证，并保持 WINDOW、固定收件人集合和重试常量不变。
+
+## 2026-12-10 主 Listener 接收循环交接测试扩展
+
+- 增加可控 UDP Socket 构造 seam，生产默认仍创建真实未绑定 DatagramSocket；不替换 Listener 生命周期、绑定策略、Runtime Lease 发布或接收循环。
+- 新增 Robolectric Service 测试驱动实际主 Listener receive loop：验证 Snapshot-only 更新后旧 Socket 关闭、旧线程 finally 清理、自动启动替代 Listener、新 Snapshot Lease 发布且 Path Generation 不变。
+- 此测试仍不等价于设备 Network.bindSocket 行为；Outbox 自动恢复/原固定收件人发送结果需要下一层单独证明。真机验收继续暂停，候选分支不得合入生产。
+
+## 2026-12-10 Outbox 恢复事件服务级验证
+
+- 新增固定收件人 Outbox 服务级测试：在 SQLite 中预置已耗尽重试预算的消息，启动/迁移主 Listener，等待新 Lease ready 触发恢复事件，确认消息重新进入 pending 并保持原收件人集合不变。
+- 验收等级：ROBOLECTRIC_SERVICE_INTEGRATION + SQLite durable-state recovery；不等价于真实对端收到 UDP 或 ACK。
+- waiting_peers 继续遵守 WINDOW 冻结规则，不允许通过恢复事件补加迟到收件人；若产品要求无收件人消息在窗口关闭后仍可送达，必须先单独修订准入策略，不能在本修复中暗中放宽。
+
+
+## 2026-12-10：消息投递与 ACK 双服务集成证据（候选 PR #9）
+
+- 候选分支：`fix/primary-snapshot-dispatch-20261210`；本批未修改生产分支 `feature/lan-p2p-v2-only`，PR #9 未合并。
+- Run #3046（48612591053）8/8 Jobs 成功：覆盖接收端 SQLite 持久化、Service 重建后相同 message_id 幂等、重复消息再次 ACK。
+- Run #3050（48615234206）8/8 Jobs 成功：新增两个独立 TrackingService/独立 SQLite 的真实 loopback UDP 消息与 ACK 往返、ACK 丢失重发，以及旧 Path 迟到 ACK 拒绝；Android Unit Tests、Debug APK、Slim Release APK 均成功。Artifact 16439765102，SHA-256 `9d3679a86ed483d16640a8fa30941bbd73757dd82a319c0bc99df6440732498c`。
+- #3047/#3048 的失败来自测试代码编译问题，#3049 的唯一失败来自测试对 `attempt_reserved` 状态的错误预期；均已在 #3050 的候选提交中修正。不得把中间失败归因于生产运行时缺陷，也不得隐去测试修正过程。
+- 测试证据等级：`ROBOLECTRIC_SERVICE_INTEGRATION + REAL_LOOPBACK_UDP + TWO_INDEPENDENT_SQLITE_STORES`。这证明生产 packet builder/handler、接收端持久化、ACK 发出/接收和固定目标确认的服务级闭环；不证明 Android OS Network binding、真实 Wi-Fi/热点/VPN、多接口切换或真机及时性。
+- 当前仍未完全覆盖生产 `retryPendingLanChatMessages` 发送调度器与 Path refresh/Listener-ready recovery 在同一端到端用例中的联动；必须继续补齐，不能仅凭当前双服务 UDP 测试恢复真机验收。
+- WINDOW 固定收件人集合、窗口关闭不新增 Peer、`waiting_peers` 冻结语义和重试常量均未修改。生产同步/PR 合并仍需单独授权。
+
+ 
+## 2026-12-11：连续 Path/Listener/Outbox/UDP/ACK 门禁
+
+- Run #3082 / 48695019768，候选 HEAD c9c19d19777fe5cab8be964272dcac112cae9759，8/8 Jobs success；Android Unit Tests、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows Rescue2 与三节点模拟器全部通过。
+- pathRefreshListenerReadyAutomaticallyResumesProductionOutboxToRealAck 在同一个 Robolectric TrackingService 场景连续驱动：固定目标消息耗尽预算 → 主 Path Snapshot 更新（Path Generation 不变）→ 旧 Listener Socket/Lease 退出 → 新 Listener Socket/Lease ready → Listener-ready callback 自动恢复原 Outbox → 生产 UDP 发包 → 对端 SQLite Inbox 持久化 → 对端生产 ACK → 发送端主 Listener ingress → ACK handler 持久化原目标 acked。没有手工调用 retry 入口或伪造 UDP 消息/ACK。
+- 测试 harness 仅在 ACK 数据报已抵达发送端真实 Socket 后暂缓 handler，避免 Robolectric 两个 Service 共享 SharedPreferences 导致测试设备 ID 互相覆盖；随后恢复发送端身份并释放原生产接收循环。该同步不改变生产逻辑。
+- Artifact 16477144397，ZIP 838,197 bytes SHA-256 7e9e469408890ed0bba4721a4c597b35e570eb3cfcfecfaff7a587dbcb179464；Diagnostic APK 503,479 bytes SHA-256 70fcd5d8b96dbc8cf2acc97a32d45eae47b6646a463189defdcb283eb05c9c46；Slim unsigned APK 342,047 bytes SHA-256 4893f0a70439a8d7372f3d4e888738bacf8e3ff90fb05e6de297aa7f98ceba04。
+- 证据等级提升为 ROBOLECTRIC_SERVICE_INTEGRATION + REAL_UDP_SOCKET + SQLITE_OUTBOX_INBOX + ACK_INGRESS。仍未覆盖 Android OS Network binding、实际 Wi-Fi/热点/VPN/STA+AP/OEM callback、设备恢复时延和 idle resource。
+- PR #9 open、未合并；PR 当前 mergeable=true 不构成合并授权。生产分支 HEAD 3f48995e857212dd42b94063f9e2e398511f8161 不变。真机验收仍暂停，需在完整 PR diff 审查后单独安排。
+
+
+## 2026-12-11 Android NetworkCallback 事件过滤门禁
+
+- 候选 PR #9 新增 VPN membership 已排除后的 LinkProperties 变化抑制：已知非 Wi-Fi LAN Network 的 LinkProperties 更新不得触发 LAN Path Set 枚举；membership 恢复时仍通过 Capabilities 变化触发重协调。
+- 回归测试 vpnLinkPropertyChangesAreIgnoredUntilWifiLanMembershipReturns 与 Run #3083（48699936785）8/8 Jobs success，候选提交 344cb907cd012e51c2a6c031f44eb4a67f79e816；Artifact 16481790534，838,254 bytes。
+- 该门禁只证明事件过滤规则和现有 Android Unit Test/构建通过，不等于真实 ConnectivityManager 回调顺序、OEM 多接口行为或 Network.bindSocket 真机验证。不得据此宣称 ZTE STA/AP/VPN 适应性已验收。
+- 生产分支仍冻结，PR #9 不得在未获明确授权时合并。
+
+
+- **2026-12-11 / Android NetworkCallback 顺序 Characterization：** 隔离候选增加 `callbackOrderKeepsNewLanPathAndSuppressesUnchangedEvents`，覆盖 `onAvailable` 后早期 LinkProperties、VPN capabilities 排除、VPN LinkProperties burst 抑制、新 STA 到达与旧 STA 丢失交错，以及重复不变快照抑制。STA/AP Path Set 并存及多 STA 顺序稳定性复用既有 `LanTransferPathSetTest`。本批未修改生产 runtime；该测试是过滤器状态机的确定性 Characterization，不等价于真实 Android OS/OEM 回调或 `Network.bindSocket` 验证。真机验收仍暂停，生产分支保持冻结，Stage 0 不因本批测试通过而 Exit。
+
+- CI Run #3084 / 48701701646（候选提交 `29d1d26ac2742156b7bc18a6cc072af95ac5a899`）：8/8 Jobs 全部成功，包含 Android `testDebugUnitTest`、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows 三节点模拟器与 Rescue2 验证。Artifact `16481953770`（`app-diagnostic-and-slim-apks`，838,202 bytes），上传 ZIP SHA-256 `bec784ae23ba2fe4d1abb74f2ef5fbd53ff880f54804eb5c442469dcbfa68f77`。
+
+- 追加真实业务回调类集成用例 `TrackingServiceLifecycleTest.wifiLanNetworkCallbackWiresOrderedEventsIntoPathFilter`：通过实际 `WifiLanNetworkCallback` 回调入口注入 onAvailable、早期 LinkProperties、Capabilities 排除、新 Network available、旧 Network lost，断言 filter 的 membership/link snapshot 状态由回调本身更新。VPN 排除和 VPN LinkProperties burst 的具体分类仍由 `LanNetworkEventFilterTest` 单测覆盖；本集成测试用空 Capabilities 表示非 Wi-Fi membership，避免依赖 SDK 隐藏构造器。
+- Run #3087 / 48702812328（提交 `95c0327c5d44d463e74e4622e7110a584be3c631`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 及所有跨平台 Jobs 通过。Artifact `16482675853`，`app-diagnostic-and-slim-apks`，838,166 bytes。
+- Run #3085/#3086 是测试 harness API 编译失败，已定位并修正；不能将其作为生产代码缺陷，也不能从中继承通过结论。
+
+
+## 2026-12-11 Path Snapshot / Listener 不完整输入保留门禁
+
+- 新增 TrackingService 服务级测试 incompletePathSnapshotRetainsListenerUntilCompleteReplacementArrives：验证生产协调器在不完整 Path Set 时保留旧 Socket/Lease/Generation，不创建额外 Listener；收到完整 Snapshot 后，旧 receive-loop 退出、新 Listener 自动接管，旧 Lease 被移除，新 Lease 与当前 Snapshot 对齐，Path Generation 不变。
+- Run #3088（48704339519）因测试反射参数错误失败，并有一次 DiagnosticExecutorTest 稳定码断言失败；修复调用后 Run #3089（48704356427）8/8 Jobs success，Android 555 tests / 0 failures，Artifact 16481484920（838,115 bytes）。候选提交 9f4dc4419c7ed39180727fd6a6bab1abb85d9d95。
+- 证据等级：ROBOLECTRIC_TRACKING_SERVICE_LIFECYCLE + CONTROLLED_REAL_DATAGRAM_SOCKET + PRODUCTION_PATH_COORDINATOR。仍不等价于物理设备 Android ConnectivityManager 回调、OEM STA/AP/VPN、Network.bindSocket 绑定、真实网络恢复时延和资源消耗测量。
+- 生产分支保持冻结，PR #9 不得在未经明确授权时合并；真机验收继续暂停。
+
+
+## 2026-12-11 Android Network.bindSocket 调用契约门禁（候选验证中）
+
+- 候选提交 `1e5223755c008284f2c8ae9c5537ea10d939cbb4`：为 Android Network UDP 广播 Listener binding 增加包内测试 seam；生产默认实现仍直接执行 `plannedPath.network.bindSocket(socket)`，并在其成功后才 bind wildcard UDP port。
+- 新增确定性测试覆盖 Network 对象身份、bindSocket-before-bind 顺序、单次绑定调用，以及 Network bind 失败后不执行 wildcard/default-route fallback。该测试不是 Android kernel routing 仿真；不能作为真实 Network 流量归属证明。
+- TrackingService 主路径在 bind 前复核 Network capabilities（非 VPN Wi-Fi）、LinkProperties interface 和精确本地 IPv4 地址；Secondary Listener 也使用同一绑定 helper。失败路径不应发布 Listener Lease，Socket 由 Listener worker finally 清理。后续自动恢复仍需以新完整网络事件或既有 retry 生命周期验证。
+- Run #3090 / 48705581043：Attempt 1 有 1 项既有异步 ACK 时序测试失败（7/8 Jobs success）；仅重跑失败 Jobs 后 Attempt 2 8/8 Jobs success，Android `testDebugUnitTest`、Debug APK 与 Slim Release APK 构建全部成功。Artifact `16483952355`，`app-diagnostic-and-slim-apks`，838,878 bytes。Attempt 2 通过表示该时序失败未重现，不等于 ACK executor 2 秒等待问题已根因修复；应独立审计，不得把无关 ACK 测试改动混入本批。
+- 证据边界：本门禁只能提升到应用层绑定调用契约 + fail-closed 单元测试；真实 Android Network.bindSocket、OEM STA/AP/VPN 路由、多路径收发和真机恢复时延仍未验证。生产分支冻结，PR #9 不得未经明确授权合并，真机验收继续暂停。
+
+
+## 2026-12-11 Overlapping STA callback / stale onLost handoff gate
+
+- Candidate code commit: `0672218675ec0396d9ee240a71a1956db79853ec`. The TrackingService callback event-sequence test now models old STA available, replacement STA available before old STA loss, and then delayed old STA onLost. It exercises the two Android Network identities through the Path Lifecycle overlap and retirement sequence.
+- Assertions: old STA loss retires only the old path; replacement Network membership remains cached in `LanNetworkEventFilter`; replacement `LanPathVersion`/Generation remains current; the replacement is not revoked by the stale old callback. The prior test only proved that replacement LinkProperties remained observable; this closes the lifecycle-retirement assertion gap.
+- No production runtime code changed in this batch: current callback path already scopes filter state by Network identity, and `LanPathLifecycle.reconcileCompletePlan` retires only identities absent from the complete current plan. This batch strengthens regression evidence rather than adding a callback filter patch.
+- CI Run #3093 / 48707581363: completed success, 8/8 Jobs. Android `testDebugUnitTest`, Debug APK and Release APK build succeeded; Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all succeeded. Artifact `16485315063`, `app-diagnostic-and-slim-apks`, 838,874 bytes.
+- Evidence boundary: direct callback invocation + Robolectric Path Lifecycle integration does not emulate Android framework callback scheduling, real concurrent STA/AP/VPN routing, or ZTE OEM behavior. Listener bind-failure recovery timing and idle resource behavior remain device-level evidence gaps.
+- Production branch remains frozen and unchanged; PR #9 remains unmerged; field acceptance remains paused.
+
+
+## Primary Listener bind-failure event recovery gate (2026-12-11)
+
+- Candidate code commit: `217db052ae07040c1fb6e7b54f29ab37dc02cdd4`.
+- Added a TrackingService service-level recovery test with a deterministic first primary-socket bind failure. It verifies the failed listener leaves no running state and publishes no Listener Lease, closes the failed socket, then a subsequent valid Path Plan event (same topology) promptly starts a replacement socket and publishes exactly one Lease.
+- This confirms the current coordinator can use a subsequent valid network/path event to wake recovery without waiting for the exponential retry timer. No production runtime code changed in this batch; the new evidence is a regression test of the existing recovery path.
+- Run #3094 / 48708415453 completed success, 8/8 Jobs. Android `testDebugUnitTest` and `assembleDebug` completed successfully; Slim Release `assembleRelease -PincludeDiagnostics=false` completed successfully. Python (627 tests, 1 skipped), Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 jobs all passed.
+- Artifact `16483668901`, `app-diagnostic-and-slim-apks`, 838,886 bytes; ZIP SHA-256 `09ead5211e893784fa432703af159809ac1005188a57bbcb1b0c3bffa9aec6a4`.
+- Evidence boundary: this is Robolectric/service-level recovery using a deterministic socket seam. It does not prove real Android OS Network.bindSocket routing, actual STA/AP/VPN/OEM callback delivery, device recovery latency, or idle resource stability. The separate delayed-old-Listener-finally versus replacement-Lease race still needs a dedicated test.
+- Production branch remains frozen and unchanged; PR #9 remains open and unmerged; real-device acceptance remains paused.
+
+
+## 2026-12-11 Primary Listener cleanup-tail race / event recovery gate
+
+- Candidate tested head: `d09a13b0abe687a4be1f771553478d49a8c4e0b3`. A no-op-by-default TrackingService test seam runs after the concrete Listener Lease/Socket/owner cleanup and before retry/handoff scheduling. The delayed-finally test pauses there, publishes a replacement after a fresh Path event, then resumes the old finally and verifies it cannot revoke the replacement Lease, close its Socket, or invalidate its PathVersion.
+- The deterministic bind-failure test now pauses after cleanup but before retry scheduling; a same-topology valid Path event starts the replacement Listener before timer retry. This avoids polling for a transient false running flag and makes event-vs-retry ordering explicit.
+- Earlier attempts #3097–#3100 exposed test compilation and test-ordering/synchronization assumptions. They are not production runtime failure evidence. Final Run #3102 / 48713436321 completed success, 8/8 Jobs; Android tests, Debug APK, Slim Release APK, Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed. Artifact `16487062724`, 838,899 bytes, SHA-256 `58db0a7c37c27e3c72c876b747767f00cd64d2e1e0dd7bfc7501374331a30e0f`.
+- Evidence grade: Robolectric TrackingService lifecycle + deterministic DatagramSocket seam. It does not establish Android OS/OEM callback ordering, real kernel Network.bindSocket routing, ZTE STA/AP/VPN behavior, device recovery latency, or idle resource consumption. Stage 0 is not passed by this batch; real-device acceptance remains paused.
+- Production branch `feature/lan-p2p-v2-only` remains frozen and unchanged; PR #9 remains open, isolated and unmerged. No merge authorization is implied.
+
+
+### 2026-12-11 — Stable LAN callback and Listener resource pressure gate
+
+- Candidate test commits: callback filter stress `2205589274f6ab9bb8f1c5e78ceada43a0790060`; 1,000 repeated complete-plan reconciliations `026f16cb71d66ffdbf3efa4192a2339266c57017`.
+- Tests cover a 10,000-iteration stable callback burst, old/new STA overlap with delayed old `onLost`, and 1,000 identical calls through the production Path Plan coordinator. The stable coordinator replay preserves Listener Lease identity, resource owner, socket, dispatch context and socket generation.
+- Run #3103 / 48715488816 had 7/8 Jobs success; one existing delayed-old-finally lifecycle test failed at replacement refresh. The same test passed in the full follow-up Run #3104 / 48715693010. Record as a non-reproduced test timing failure, not as a proven runtime defect or a code fix.
+- Run #3104 completed 8/8 Jobs success. Artifact `16488621386`, 838,846 bytes, SHA-256 `32878aedcea38c605dea0d31a908aee6e4cb92bc9c805ba98322de96ef630c85`.
+- Evidence grade: Robolectric callback/filter and service-coordinator simulation. It does not measure real device CPU/energy/wakeups, Android framework callback scheduling, actual OEM STA/AP/VPN routing, or ZTE recovery latency.
+- No production runtime changes. Production branch remains frozen; PR #9 remains open/unmerged. Stage 0 and field acceptance remain not passed/paused.
+
+
+## 2026-12-11 多网络切换与资源生命周期压力门禁（PR #9 / Run #3109）
+
+- 候选最终测试 SHA：`0f383d3d1db8d9a41f829da868d69ec00435b0aa`。仅候选分支修改，生产分支保持冻结。
+- 修复回调幂等：`LanNetworkEventFilter.onAvailable` 现在仅在新 Network 或重新加入时返回 true 并清空旧 LinkProperties 基线；重复 onAvailable 返回 false。TrackingService 仅在 true 时安排 Wi-Fi LAN Path Set 刷新，避免重复可用通知导致重复刷新和清除缓存。
+- 新增 `LanMultiNetworkLifecycleStressTest`，组合生产 Filter、Path Lifecycle、Path Registry、Resource Owner 与实际绑定 DatagramSocket；覆盖 STA/AP 并存、VPN 排除、250 次 VPN LinkProperties 变化、新旧 STA 重叠与迟到 onLost、10,000 组稳定回调、快照排序不变性及完整 teardown。Harness 计数：3 次显式 Path Set 发布、3 个 Socket/Lease 创建、完整生命周期后 3 个关闭/撤销；稳定回调期只有 1 次初始有效 LinkProperties 刷新决策。计数属于测试 Harness，不是运行时真实接口枚举遥测。
+- Run #3105 曾有 1 项旧 Listener bind-failure 恢复测试即时状态断言失败（563 tests, 1 failed）；不得标记为通过。后续 #3106、#3107、#3108、#3109 均 8/8 success，失败未再复现。最终 Run #3109 精确匹配上述 SHA，Android 单测/Debug/Slim Release、Python、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 全部通过。Artifact ID `16488830349`，838,912 bytes，Artifact ZIP digest `sha256:ac0aaa0da4354c4593626042193e690a2892bc38c8f2fc093de8347f724623f3`。
+- **证据边界：** 不等于 Android OS/OEM 回调、真实 Network.bindSocket 路由、ZTE STA/AP/VPN 现场恢复、CPU/唤醒/耗电和接口枚举实际成本验收。Stage 0 未通过，真机验收仍暂停。PR #9 Open、未合并；生产 HEAD `3f48995e857212dd42b94063f9e2e398511f8161` 未变化。
+
+
+## 2026-12-11：Wi-Fi Callback → Production Coalescer 集成门禁
+
+- 新增 `wifiLanCallbackBurstUsesOneQueuedProductionRefreshWorker`：通过反射实例化实际 `TrackingService.WifiLanNetworkCallback`，在维护线程确定性阻塞期间注入 `onAvailable` 与重复 `onLinkPropertiesChanged`，断言实际 `wifi-lan-refresh` 生产任务只占一个队列槽，并且状态最多标记一次 fresh-snapshot rerun。
+- 该用例补足了此前热点 coalescer 测试与 Wi-Fi callback 过滤测试之间的证据断层：现在直接覆盖 Wi-Fi 回调到生产 coalescer 的接线；不声称完成真实 ConnectivityManager 接口枚举或 Android OS 网络切换验收。
+- 源码审计另确认 `refreshWifiLanTransport()` 在 `currentLanTransferPathSet()` 后仍调用 `buildWifiLanFingerprint(cm)`，会再次读取选定 Wi-Fi Network 的能力/LinkProperties。该重复读取目前保留，因为现有路径集未携带选定主路径的完整 RouteInfo 指纹；直接改用 Path Set fingerprint 会丢失 route-only 变化语义。后续应将选定主路径指纹并入同一不可变快照后再消除重复查询，不能以删掉路由检测换取表面上的单次枚举。
+- 本批不修改生产运行时代码；生产分支保持冻结，真机验收继续暂停。
+
+## Wi-Fi callback → production coalescer integration gate (Run #3110, 2026-12-11)
+
+- Tested code commit: `97dc288cf0916c4d8218c21d96c0f16efb1be744`.
+- Added `wifiLanCallbackBurstUsesOneQueuedProductionRefreshWorker`: instantiate the actual `TrackingService.WifiLanNetworkCallback`; hold the maintenance worker behind a deterministic latch; inject `onAvailable` plus repeated identical `onLinkPropertiesChanged`; assert the Wi-Fi callback path occupies one queued `wifi-lan-refresh` worker and records at most one fresh-snapshot rerun.
+- This closes the integration evidence gap between the callback-class filter test and the generic coalescer test: the real Wi-Fi callback class now demonstrably enters the production `wifi-lan-refresh` coalescer. It does not claim real OS callback delivery, actual ConnectivityManager enumeration counts, kernel routing, or ZTE recovery latency.
+- Run #3110 / `48719787886` Attempt 1: 7/8 Jobs success; Android build failed in the pre-existing `validNetworkEventWakesPrimaryListenerAfterBindFailureWithoutPublishingFailedLease` assertion at `TrackingServiceLifecycleTest.java:582`. The new callback-burst test was not in the failure list. This same listener-state assertion had failed in Run #3105; do not label Attempt 1 successful or claim the root cause fixed.
+- Re-ran failed jobs only. Attempt 2 completed Run #3110 with 8/8 Jobs success. Android `testDebugUnitTest` + `assembleDebug` succeeded (`BUILD SUCCESSFUL in 1m 39s`), Slim Release `assembleRelease` succeeded (`BUILD SUCCESSFUL in 15s`); Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 jobs all succeeded.
+- Artifact `16489669825`, `app-diagnostic-and-slim-apks`, 839,025 bytes; Artifact ZIP digest `sha256:c315b03ea4ae7dd46d2c4546d387545ab100495464f046f4f7a4048ee8c7d5f8` (not an individual APK digest).
+- Source audit retained one unresolved optimization: `refreshWifiLanTransport()` still re-reads the selected Wi-Fi Network for its route-sensitive fingerprint after building the full Path Set. Removing that read by substituting the current Path Set fingerprint would lose route-only change detection; safely eliminating the duplicate read requires carrying the selected primary's complete RouteInfo fingerprint inside the same immutable snapshot. No unsafe shortcut was applied in this batch.
+- No production runtime code changed in this batch. Production branch remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`; PR #9 remains open/unmerged. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Primary Wi-Fi RouteInfo captured in the shared Path Snapshot (Run #3113, 2026-12-11)
+
+- Runtime/test implementation commit: `ba140498ec726c11bcc3d6ad163475e582333827`; Python contract correction: `e2520df5ec9c003b9209c1a9dcd366b4fe61057f`; primary-selection characterization tests: `66b89411e3d9a55cba8a18f82b6c606fcda43b37`.
+- `currentLanTransferPathSet()` now performs one `getAllNetworks()` enumeration. During that pass it reads each Network's capabilities once, reads each Wi-Fi or cellular/VPN LinkProperties once, caches Wi-Fi LinkProperties, and collects cellular/VPN interface exclusions. The local-interface candidate pass reuses those exclusions rather than enumerating ConnectivityManager again.
+- Primary selection semantics are preserved and extracted into `selectPrimaryWifiNetwork()`: active Wi-Fi wins; when active is not Wi-Fi, exactly one Wi-Fi candidate is accepted; multiple non-default Wi-Fi candidates remain ambiguous and fail closed; no Wi-Fi returns no primary Network.
+- The selected primary Network and its full canonical fingerprint (Network, interface, sorted LinkAddress entries and sorted RouteInfo entries) are now immutable `LanTransferPathSet` metadata. This route fingerprint is deliberately separate from `snapshotFingerprint()`: a route-only change updates the primary route fingerprint but does not change Path Set fingerprint or Path Identity/Generation.
+- `refreshLanChatListenerPathPlan()` consumes the selected Network from the shared snapshot; `refreshWifiLanTransport()` consumes `paths.primaryWifiRouteFingerprint()`. Neither path performs a second Wi-Fi Network selection/LinkProperties/RouteInfo read for this refresh.
+- Added tests for route-only change isolation, active-Wi-Fi preference, unique-candidate fallback, ambiguous multi-Wi-Fi fail-closed behavior, and ambiguous route metadata. Updated the Python source contract to assert one `getAllNetworks()` call in the Path Set builder and snapshot reuse by the refresh/Listener wrappers.
+- CI history: Run #3111 / `48724965661` failed the old Python source-contract assertion that expected a second `selectWifiLanNetwork(cm)` call; this was a stale test expectation after the intended refactor. Run #3112 / `48725093110` passed its seven validation jobs, but Android build was skipped because that follow-up changed only the Python contract test. Run #3113 / `48725270988` then ran the full pipeline and completed with 8/8 Jobs success. Android `testDebugUnitTest` + `assembleDebug` succeeded (`BUILD SUCCESSFUL in 1m 42s`); Slim Release `assembleRelease` succeeded (`BUILD SUCCESSFUL in 18s`); Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 jobs all succeeded.
+- Artifact `16492421464`, `app-diagnostic-and-slim-apks`, 840,864 bytes; Artifact ZIP digest `sha256:729a0dd818b8d52e0fb314cf5edf7684a158fcceef8e890e6fa2171851dd84cd` (not an individual APK digest).
+- Evidence boundary: this establishes the application-level snapshot/enumeration contract and unit/build validation. It does not prove real Android OS/OEM callback delivery, actual Network.bindSocket kernel routing, ZTE STA/AP/VPN packet behavior, field recovery latency, or idle CPU/wakeup/power measurements.
+- Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open and unmerged, base `test/primary-snapshot-base-20261210`. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Counted ConnectivityManager snapshot reads and fail-closed fixtures (Run #3119, 2026-12-11)
+
+- Production/test seam commit: `1a4bd2e37b0b8aee6087b4bac9acfc26e28c1c7a`; counted snapshot fixtures: `8e008aac029ca0550b554d129687f422388e5f31`; SDK-stub compile corrections: `54506ec22c7c02462a93d1a16f88bf328365dc16` and `7e8c27ef63eb5538f1597a1e166a1ae5533798ef`; final tested head: `a18f4f26110b9f7dc318067aa7703572e4ca39f8`.
+- Extracted the production snapshot algorithm into package-visible `buildLanTransferPathSet(LanNetworkSnapshotReader, localCandidates)`. The production wrapper still uses the real `ConnectivityManager`; the narrow reader seam lets deterministic tests count each Android read without relying on Robolectric's implicit service state.
+- Added `LanNetworkSnapshotBuilderTest` with a counting fake reader. It asserts one `getAllNetworks()` call; one `getNetworkCapabilities()` call per returned Network; one `getLinkProperties()` call for each Wi-Fi or cellular/VPN Network and zero for unrelated Ethernet; one active-Network read for a complete snapshot; and no active-Network read once an incomplete snapshot is detected.
+- Scenario coverage: concurrent STA + unrepresented AP candidate; cellular/VPN interface exclusion; active Wi-Fi selection among multiple Wi-Fi Networks; unique Wi-Fi fallback while cellular is active; ambiguous non-default Wi-Fi rejection; null capabilities; missing Wi-Fi LinkProperties; missing VPN LinkProperties; Wi-Fi with no usable LAN IPv4; and no Android Networks with a single unrepresented AP candidate. Every incomplete case throws and returns no partial Path Set.
+- CI failures were analyzed and corrected rather than waived: Runs #3114 (48727079887) and #3115 (48727148856) failed the old Python source contract after the builder was extracted; #3116 (48727187087) passed after the contract was updated. Run #3117 (48727322805) exposed test-fixture use of hidden Android APIs at compile time; #3118 (48727622532) exposed one remaining hidden LinkProperties API call. The fixture was corrected to use Robolectric's supported shadow/reflection path. Final Run #3119 / [48727851266](https://github.com/shua00/rebackmyphone3/actions/runs/48727851266) completed **8/8 Jobs success**.
+- Run #3119 Android `testDebugUnitTest` + `assembleDebug` succeeded (`BUILD SUCCESSFUL in 1m 24s`); Slim Release `assembleRelease` succeeded (`BUILD SUCCESSFUL in 14s`). Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 jobs all succeeded.
+- Artifact `16492936925`, `app-diagnostic-and-slim-apks`, 842,085 bytes; Artifact ZIP digest `sha256:f71b04c9d5d6f0e666dbe77ed2c137d5a4459b94a80769a894757e1e65d6b578` (not an individual APK digest).
+- Evidence boundary: the counting fake validates the exact production snapshot algorithm and call contract, while Robolectric validates application-level behavior. It does not instrument the Android OS Binder/ConnectivityService itself, prove OEM callback timing, kernel `Network.bindSocket` routing, ZTE STA/AP/VPN packet behavior, field recovery latency, or idle CPU/wakeup/power usage.
+- Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open and unmerged, base `test/primary-snapshot-base-20261210`. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Startup snapshot capture/publication race closure (2026-12-11)
+
+- Source audit found one bypass of the shared reconciliation transaction: the service-startup overload refreshLanChatListenerPathPlan(cm, reason) captured currentLanTransferPathSet(cm) before entering lanPathReconcileLock, while NetworkCallback and user refresh paths already held that lock across capture and publication.
+- Race: startup could capture an older complete snapshot, pause; a newer callback could capture and publish the current topology; then startup could acquire the lock and publish its stale captured Path Set. LanPathLifecycle synchronized publication alone cannot detect freshness of an already-built input snapshot.
+- Fixed the startup overload so snapshot capture and delegated publication both occur under the same lanPathReconcileLock. Java monitor reentrancy preserves the existing downstream method structure; no new lock, epoch counter, Path Generation rule, or publication point was added.
+- Added a Python source-contract regression that requires the lock to precede both currentLanTransferPathSet(cm) and publication in this exact production startup entry. This verifies the structural serialization invariant; it is not an OS/OEM timing test or a claim of field callback validation.
+- This is a narrow runtime correction, so the full Android test/build workflow is required. Production branch remains frozen; PR #9 remains isolated and unmerged. Stage 0 is not passed; real-device acceptance remains paused.
+
+- CI first attempt: Run #3120 / 48728813228 had 7/8 non-build validation jobs finish, but Python failed because the new source-contract assertion incorrectly compared the nested call's textual occurrence order (the outer method invocation begins before its snapshot argument). The production change was not implicated; corrected the contract to assert that the complete capture-and-delegate expression occurs inside the lock-protected method. Android build was skipped because the prerequisite validation failed; this attempt is not counted as a pass.
+
+- Run #3121 / 48728939832 completed success for all 7 validation jobs: Python 628 tests (1 skipped), Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed. The Android build job was skipped by the workflow's push-diff optimization because this follow-up commit only changed the Python contract/docs relative to the preceding runtime commit; therefore #3121 is not the final Android build gate.
+- Added a service-closed fast guard before startup snapshot enumeration, avoiding unnecessary ConnectivityManager reads after teardown; the source contract asserts the guard precedes lock acquisition. This app-source change deliberately causes the next workflow push to include the Android build gate, so the tested runtime correction and Debug/Release compilation are verified together.
+
+
+## Startup snapshot transaction closure — final CI (Run #3122, 2026-12-11)
+
+- Final candidate code HEAD: 626fc7335e0daf34329ab157ef872c878240244b. Startup path refresh now returns before work if the service/dispatch gate is closed, then holds lanPathReconcileLock continuously across currentLanTransferPathSet(cm) and complete Path Plan publication. The nested synchronized publication is reentrant on the same monitor. No extra epoch, generation, lock, or parallel publication point was introduced.
+- Root cause was a real lock-boundary inconsistency: NetworkCallback refresh already captured and published under lanPathReconcileLock; the startup overload captured outside it and only locked during downstream publication. A stale startup Path Set could therefore overwrite a newer callback Path Set. The fix serializes both paths at the single existing transaction boundary.
+- Regression contract: test_startup_snapshot_capture_and_publication_share_reconcile_lock asserts the startup entry's service-closed guard and that the capture-and-delegate expression is inside the lock-protected method. This is a source-level structural invariant check, not a deterministic Android OS callback race simulation; no real OEM callback scheduling claim is made.
+- CI failure history: Run #3120 / 48728813228 failed one new Python assertion because the test compared nested call text positions incorrectly; Android build was skipped after that prerequisite failure. The assertion was corrected. Run #3121 / 48728939832 completed 7/7 validation jobs successfully (Python 628 tests, 1 skipped), but Android build was skipped because the push-diff optimization saw only Python/docs changes. A subsequent app-source lifecycle guard commit forced the required Android build gate.
+- Final Run #3122 / [48729102804](https://github.com/shua00/rebackmyphone3/actions/runs/48729102804) completed success, **8/8 Jobs**. Python 628 tests / 1 skipped; Windows Socket Binding; Linux/Windows three-node simulator; Linux/Windows Rescue2; Android `testDebugUnitTest`, `assembleDebug` (`BUILD SUCCESSFUL in 1m 29s`) and Slim `assembleRelease` (`BUILD SUCCESSFUL in 14s`) all passed.
+- Artifact `16493233186`, `app-diagnostic-and-slim-apks`, 841,889 bytes; Artifact ZIP SHA-256 `57017e507720dbbfac5bde0478e35c757fba1f2484b0e77ca90f962d03617b08` (ZIP digest, not individual APK SHA-256).
+- Evidence boundary: application-level startup/callback reconciliation lock ordering and Android unit/build validation are established. Real Android OS/OEM callback delivery, actual Network.bindSocket kernel routing, ZTE STA/AP/VPN packet behavior, field recovery latency, and idle CPU/wakeup/power remain unverified. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+- Production branch remains unchanged at 3f48995e857212dd42b94063f9e2e398511f8161. PR #9 remains Open, unmerged, mergeable=true, base test/primary-snapshot-base-20261210. No merge authorization is implied.
+
+
+## Follow-up audit boundary: remaining Path Set capture wrappers
+
+- Post-Run-#3122 call-site audit found additional independent snapshot-capture wrappers that also capture currentLanTransferPathSet(cm) before entering their downstream synchronized publication methods: refreshLanTransferTcpListener(reason), refreshLanTransferPairingControlHost(reason), refreshLanTransferDiscovery(reason), and the hotspot/tethering maintenance callback. The Wi-Fi callback and user-triggered shared refresh paths already hold lanPathReconcileLock around capture; the startup Chat path was fixed in this batch.
+- These wrappers are not silently treated as fixed by the startup change. The next batch must classify each callsite as read-only endpoint validation versus resource publication, then move every publication-producing capture into the same existing lock transaction (or route through one shared snapshot transaction) and add a single contract over the complete call graph. Avoid nested independent enumeration when a caller already owns the complete Path Set.
+- This finding narrows the claim for Run #3122: the startup Chat publication race is closed and fully built/tested; global serialization of every Transfer/Pairing/Discovery/Hotspot snapshot publication is still pending. Production remains frozen; PR #9 remains unmerged; Stage 0 is not passed and device acceptance remains paused.
+
+
+## Unified Path Snapshot publication transaction — implementation batch (2026-12-11)
+
+- Closed the remaining resource-publication capture gaps identified in the call-site audit. The no-argument wrappers for TCP Listener, Pairing Control Host, and Discovery now hold the existing lanPathReconcileLock from the service/feature guard through currentLanTransferPathSet(cm) and their resource reconciliation call. Teardown/disabled-feature cleanup also runs inside the same transaction, with a dispatch-gate closed check before enumeration.
+- Hotspot/tethering maintenance now acquires the same lock before snapshot capture and keeps it through both Chat Listener Plan and Transfer resource reconciliation. It captures exactly one immutable LanTransferPathSet and shares it with both subsystems.
+- Existing callers that already supply a Path Set continue using that immutable snapshot; nested synchronized calls are reentrant on the same monitor. No new lock, generation counter, or independent publication path was added.
+- Read-only endpoint-selection snapshots used by pairing initiation/commit remain outside this resource-publication transaction by design: they choose a one-shot destination and do not create/update/revoke Listener/Discovery/Pairing resources.
+- Added source-contract tests covering all three Transfer capture wrappers and hotspot single-capture / Chat+Transfer publication lock ordering. These assert structural transaction boundaries, not Android framework callback scheduling or kernel socket behavior.
+
+- Run #3123 / 48730217060 exposed two errors in the new Python test harness, not product code: the added tests called `read()`/`method()` helpers that do not exist on `LanTransferEventDrivenContractTests`. The test class provides `_method()` and its source is already cached in `self.source`; corrected the tests to use that existing helper and exact method boundaries. The validation run stopped at Python (631 tests, 2 errors, 1 skipped), so Android build did not execute. This attempt is not a pass; rerun required.
+
+- Run #3124 / 48730348020 completed failure: all six non-Python validation jobs passed, but one source-contract test used a method-boundary signature that did not match the production method's wrapped declaration line (`refreshLanTransferTcpListener` places `LanTransferPathSet paths` on the following line). The production code was not implicated. Corrected the test boundary to use the stable first-line signature prefix. Python ran 631 tests with 1 error / 1 skipped; Android build was skipped. Rerun required.
+
+- Run #3125 / 48730494033 completed success for all 7 non-build jobs. Python: 631 tests passed, 1 skipped; Linux/Windows three-node simulator, Linux/Windows Rescue2, Windows Socket Binding and Android-change detection all passed. Android build was skipped because this push changed only tests/docs relative to the preceding runtime push. Added an explicit production-method contract comment at the shared Transfer reconciliation boundary, then triggered a final app-source push to force the Android Debug/Release build gate.
+
+
+## Startup shared-snapshot completion (2026-12-11)
+
+- Final call-graph review found that startup still had two individually locked but independently captured snapshots: Chat startup used `refreshLanChatListenerPathPlan(cm, reason)` and the queued Transfer startup wrapper enumerated again. Although each publication was serialized, the initial Chat and Transfer resources could begin from different topology epochs.
+- Replaced the two startup captures with one transaction under lanPathReconcileLock: capture one `startupPaths`, reconcile Chat from it, seed the primary Rescue Listener after Path Lifecycle publication, then reconcile TCP/Pairing/Discovery Transfer resources from the exact same immutable Path Set. A failed/incomplete capture retains last-known-good plans/resources but still starts the primary Rescue Listener.
+- Removed the second queued startup refresh; later Network/hotspot events remain the source of subsequent topology reconciliation. This avoids duplicate startup enumeration and stale startup work queued behind a newer event.
+- Added a source contract asserting one capture and the lock/capture/Chat/Rescue/Transfer ordering. This is structural application-code evidence; Android OS/OEM callback delivery, actual socket routing and device behavior remain outside this test.
+- Run #3126 / 48730653952 completed success, 8/8 Jobs. Python 631 tests / 1 skipped; Android `testDebugUnitTest`, Debug `assembleDebug` (BUILD SUCCESSFUL in 1m 32s), Slim Release `assembleRelease` (BUILD SUCCESSFUL in 15s), Linux/Windows simulators, Rescue2 and Windows Socket Binding all passed. Artifact 16493524104, 842,404 bytes, ZIP SHA-256 `2e792bdcc5956f60bbb004c1bb2a1ca6a20252bbb6513d72a680bdb76108d3a4` (ZIP digest, not APK digest).
+
+- Run #3127 / 48731170319 exposed two stale source-contract expectations after startup was intentionally consolidated: the secondary-listener test and hotspot/startup test still expected the old independent Chat-only startup overload. The implementation now uses one `startupPaths` for Chat, primary Listener sequencing, and Transfer. Updated both assertions to the new shared-snapshot order. Python reported 631 tests with 1 failure, 1 error, 1 skipped; six other jobs passed; Android build was skipped by the validation dependency. This is a test expectation update, not a production-code failure; rerun required.
+
+- Run #3128 / 48731334997 completed success: all 7 non-build validation jobs passed, including Python 631 tests / 1 skipped and Linux/Windows simulator, Rescue2 and Windows Socket Binding. Android build was skipped because this push only corrected test expectations/docs after the preceding Android-source change; added a method-level production contract comment on the snapshot capture API and triggered the final Debug/Release build gate.
+
+
+## Unified snapshot publication batch — final result (Run #3129, 2026-12-11)
+
+- Tested runtime/code HEAD: `c1248a38eaae9cdaa93532dbe166249dd582d7b4`. Final Run #3129 / `48731490286` completed `success`, **8/8 Jobs**.
+- Python validation: 631 tests passed, 1 skipped. Linux/Windows three-node simulator, Linux/Windows Rescue2 reference model, Windows Socket Binding and Android-change detection all passed.
+- Android `testDebugUnitTest` passed. Debug `assembleDebug`: `BUILD SUCCESSFUL in 2m 12s`; Slim Release `assembleRelease`: `BUILD SUCCESSFUL in 19s`.
+- Artifact `16494841547`, `app-diagnostic-and-slim-apks`, 842,161 bytes; Artifact ZIP SHA-256 `558703b6b4d31a6f1732f981a69e0346b5d216a0908920b288895e5c42bbcca2` (ZIP digest, not individual APK SHA-256).
+- Final production callsite classification: resource-publishing capture paths are serialized by the one existing `lanPathReconcileLock`: service startup (one shared `startupPaths` for Chat, primary Rescue Listener ordering and Transfer), startup Chat wrapper, Wi-Fi callback refresh, user refresh, TCP Listener wrapper, Pairing Control Host wrapper, Discovery wrapper, and hotspot/tethering event. Hotspot captures once and shares the same Path Set across Chat/Transfer. Existing nested synchronized calls are reentrant; no extra lock or generation state was added.
+- Remaining `currentLanTransferPathSet(cm)` calls in pairing initiation/commit are one-shot endpoint-selection reads only; they do not publish or mutate Listener/Discovery/Pairing resources and are intentionally not serialized as resource transactions.
+- Added structural source contracts for all Transfer wrappers, hotspot single-capture sharing, and startup single-snapshot ordering. These prove source-level lock boundaries, not runtime scheduling guarantees from Android ConnectivityService/OEMs.
+- Evidence boundary: application-level publication serialization and Debug/Release build are validated. Android OS/OEM callback delivery, actual `Network.bindSocket` kernel routing, ZTE STA/AP/VPN packet reachability, recovery latency and idle CPU/wakeup/power are still unverified. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+- Production branch remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open, unmerged, base `test/primary-snapshot-base-20261210`; no merge authorization is implied.
+
+
+## Deterministic concurrency acceptance — Batch 2 (2026-12-11)
+
+- Scope: isolated candidate PR #9 only. Production branch was not changed; PR remains open/unmerged.
+- Added `TrackingServiceMaintenanceCoalescingTest`, exercising the production `executeCoalescedMaintenance` implementation through the service. A CountDownLatch holds the first in-flight Wi-Fi refresh while 1,000 duplicate callback arrivals are injected; the test proves exactly one necessary fresh-state rerun, then uses a FIFO executor barrier to assert the coalescer state returns to idle. No Thread.sleep or timing guess is used.
+- Added a second CountDownLatch barrier test against the actual per-Service `lanPathReconcileLock`: an older captured snapshot is held through its publication boundary while a newer refresh attempts the same monitor; after release, the newer complete snapshot is the final published topology. Same local-interface Path Identity retains Generation 1 while snapshot revision advances to 2. This pairs with the existing source-contract assertion that production startup captures and delegates the Path Set inside this same monitor.
+- Existing focused regression coverage was re-audited and retained: delayed old STA `onLost` removes only its own Network-keyed filter state; old Listener Lease compare-and-remove cannot delete a replacement Lease; Path Write Gate retirement waits for in-flight dispatch and invalidates the old owner; stale snapshot dispatch is rejected while replacement dispatch reaches a real loopback UDP receiver; Snapshot-only/Route metadata updates retain Path Generation; independent secondary path remains current when primary snapshot changes.
+- CI closure: Run #3130 / [48733351454](https://github.com/shua00/rebackmyphone3/actions/runs/48733351454) 8/8 success (initial coalescer test). The snapshot barrier test was then added and its latch ordering tightened in a follow-up commit; both intermediate runs #3131 / [48733851994](https://github.com/shua00/rebackmyphone3/actions/runs/48733851994) and final Run #3132 / [48733872204](https://github.com/shua00/rebackmyphone3/actions/runs/48733872204) completed **8/8 Jobs success**. Final #3132: Python 631 passed / 1 skipped; Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed; Android `testDebugUnitTest`, Debug APK (`BUILD SUCCESSFUL in 1m 26s`) and Slim Release APK (`BUILD SUCCESSFUL in 14s`) passed.
+- Final tested code HEAD: `ef72e4883dfea8da3ba48958f0eddc9795fbe50c`. Final Artifact ID `16494699685`, size 842,265 bytes; ZIP SHA-256 `4c158198d90bf05f544f8e0b4e8b6ad440ce04e14b6adf3e9b6c30177d81a660` (artifact ZIP digest, not individual APK digest).
+- This batch changes test coverage only; no production runtime code, protocol, schema, dependencies, or workflow changed. It establishes deterministic app-level monitor/coalescer/gate behavior and existing lifecycle invariants. It does not prove OEM callback delivery order, actual ZTE STA/AP/VPN packet routing, field recovery latency, or idle CPU/wakeup/power.
+- Production HEAD remains `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open / unmerged; no merge or production synchronization authorization is implied. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Batch 3 — Service teardown / Path resource publication lifecycle gate (final deterministic barrier, 2026-12-11)
+
+- Final tested candidate code: `16ad6e3a3c79b59c391736a46ed7d6660a474fd1`; progress-doc follow-up: `3b02d36b5625d1c76ffac8a269e08b881df7d6ee`.
+- Added `TrackingServiceLifecycleTest.destroyWaitsForInFlightPathPublicationAndRejectsLatePathWork`. It holds the actual Service `LanDispatchGate.withPathWrite()` transaction, runs Robolectric `ServiceController.destroy()` on the test/main thread, observes the real Service `ReentrantReadWriteLock.hasQueuedThread(destroyThread)` state, and only then releases the Path Write barrier. It verifies teardown waited, service-destroyed state was published, the gate closed, and later Path writes / Dispatch were rejected. No sleep or timer-based release is used.
+- Test-only scope; no production runtime code, protocol, schema, dependencies, workflow or production branch changes.
+- CI: #3133/#3134 were corrected test-harness defects (void API asserted as boolean; Robolectric destroy must run on main thread). #3135 Attempt 1/2 exposed different unrelated pre-existing lifecycle/diagnostic test failures; Attempt 3 passed 8/8 for the first main-thread version. The barrier was then strengthened to observe the queued Service writer. Final Run #3136 / `48737288101` completed **8/8 Jobs success**. Android `testDebugUnitTest`, Debug APK (`BUILD SUCCESSFUL in 1m 43s`), Slim Release APK (`BUILD SUCCESSFUL in 18s`), Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed.
+- Artifact `16496593745`, 842,095 bytes, ZIP SHA-256 `e67090ed156433266ceeb5aae8da53ce0ff40de0d22899064ffec0b6b9fd4be1`.
+- Evidence is application-level Service/Dispatch Gate lifecycle coverage, not Android OS/OEM callback or real-device socket routing proof. Production HEAD remains `3f48995e857212dd42b94063f9e2e398511f8161`; PR #9 remains Open/unmerged; Stage 0 is IN_PROGRESS / NOT PASSED; field acceptance remains paused.
+
+
+## Transfer resource rollback and independent Owner lifecycle gate — Batch 4 (2026-12-11)
+
+- Final tested candidate code HEAD: `5fcb83c2f1bfcd8787eed88bf335a5c9c3ba8cf7`. Scope is test-only; no production runtime code, protocol, schema, dependencies, workflow or production branch changes.
+- Added deterministic lifecycle tests for the three Transfer resource families:
+  - `LanTransferPairingControlHostTest.failedPairingHostBindRollsBackSocketAndAllowsRetryWithSameOwner`: occupy a TCP port, force the production control-host bind to fail, assert no running server/bound port/address is published and the path Owner remains active, release the occupied port, then retry the same Host instance successfully and verify close revokes its Owner.
+  - `LanTransferPairingControlHostTest.closingOnePathOwnedPairingHostCannotRevokeAnotherOwnerOnSameGeneration`: two independently owned control hosts share one PathVersion but bind distinct ports; closing one revokes only its own Owner and leaves the sibling host running.
+  - `LanTransferTcpListenerTest.closingOneTcpListenerCannotRevokeAnotherOwnerOnSamePathGeneration`: two production TCP Listener instances share one PathVersion with independent Owner tokens; closing one cannot revoke/stop the sibling listener.
+  - `LanTransferDiscoveryTest.closingOneUnstartedDiscoveryCannotRevokeAnotherOwnerOnSameGeneration`: closing one Discovery instance revokes only its Owner; a sibling instance can still update its own path snapshot.
+- CI caught an environment assumption in the first TCP test draft: the runner's first non-loopback interface address was IPv6, but the test cast it to IPv4. Runs #3138 / `48738139245` and #3139 / `48738143944` both failed only this new test with `ClassCastException` at `LanTransferTcpListenerTest.java:113`; the helper was corrected to select only `Inet4Address`. These runs are not counted as passing.
+- Run #3137 / `48738133795` (Pairing Host-only intermediate) completed 8/8 Jobs success. Final cumulative Run #3140 / [48738501212](https://github.com/shua00/rebackmyphone3/actions/runs/48738501212) completed **8/8 Jobs success** after the IPv4 test fix: Android `testDebugUnitTest` passed; Debug `assembleDebug` (`BUILD SUCCESSFUL in 1m 47s`); Slim Release `assembleRelease` (`BUILD SUCCESSFUL in 18s`); Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed.
+- Final Artifact `16498575274`, `app-diagnostic-and-slim-apks`, 842,272 bytes; Artifact ZIP digest `sha256:3f92620e7d7591b660fe5e1f83e0c09b4c82393a37a93854672f59920fa06efd` (ZIP digest, not individual APK SHA-256).
+- Evidence boundary: this batch validates component-level TCP bind rollback/retry and independent Owner lifetimes using real local TCP sockets plus Discovery Owner/snapshot state. It does not yet prove Service-level map handoff under simultaneous Chat/Transfer/Discovery events, Android OS/OEM callback delivery, kernel `Network.bindSocket` routing, ZTE STA/AP/VPN packet reachability, or real-device resource leak/power behavior.
+- Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open / unmerged, base `test/primary-snapshot-base-20261210`, head `5fcb83c2f1bfcd8787eed88bf335a5c9c3ba8cf7`, mergeable=true. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Service resource-map handoff and teardown gate — Batch 5 (2026-12-11)
+
+- Tested candidate code commit: `1715011524b2f8e6bdf0a9f485e49312893be96c`; test-only change in `TrackingServiceLifecycleTest.serviceTransferMapsRetainReplacementOwnersAndTeardownAllPathResources`. No production runtime code, protocol, schema, dependencies, workflow or production branch changes.
+- The test creates a real TrackingService and its production Path Lifecycle, then removes/re-adds the same logical Path Identity to obtain an old and replacement Path Generation. It creates production TCP Listener, Pairing Control Host and Discovery instances with separate Owners for the replacement generation and inserts them into the Service's actual resource maps.
+- It invokes the production `cleanupRetiredLanPathResources(oldVersion)` with the delayed old generation and asserts all three replacement map entries and Owners survive. It then invokes the production Service-wide Owner revocation and `closeLanTransferResources()`, asserting all three Owners are revoked, all three maps are empty, and the TCP/Pairing resources are closed.
+- Run #3141 / [48739525097](https://github.com/shua00/rebackmyphone3/actions/runs/48739525097) completed **8/8 Jobs success**. Android `testDebugUnitTest`, Debug `assembleDebug` (`BUILD SUCCESSFUL in 1m 44s`), Slim Release `assembleRelease` (`BUILD SUCCESSFUL in 17s`), Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed.
+- Artifact `16498970163`, `app-diagnostic-and-slim-apks`, 842,249 bytes; Artifact ZIP digest `sha256:a651ff433a4516c85d0271d2d379eab075afbefde2827341afaf5b6d67e2785f` (ZIP digest, not individual APK SHA-256).
+- Evidence boundary: this is a Service-level Transfer resource-map stale-generation and teardown test, using real production resource objects but not proving simultaneous OS callback races or kernel routing. Chat primary Listener bind-failure rollback, lease replacement and delayed-finally protections remain covered by their existing dedicated TrackingService lifecycle tests; this new test does not claim to insert Chat into the Transfer maps or prove one cross-family atomic transaction. Android OS/OEM callback delivery, ZTE STA/AP/VPN packet reachability, real-device resource leak/power behavior and Stage 0 remain unverified.
+- Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open / unmerged, base `test/primary-snapshot-base-20261210`, candidate code head `1715011524b2f8e6bdf0a9f485e49312893be96c`, mergeable=true. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Chat Lease publication rollback + Batch 5 cumulative verification (2026-12-11)
+
+- Added `TrackingServiceLifecycleTest.primarySocketClosesAndOwnerRevokesWhenLeasePublicationFailsAfterBind`. The test forces the production `LanChatListenerRuntime` Lease ID allocator to its exhaustion boundary, but first holds the actual primary socket-construction seam so it can capture the exact installed receive-loop instance and Owner before the worker continues. The production worker then successfully binds the socket, fails at Lease publication, and must run its real cleanup path.
+- Assertions: the bound socket is physically closed; the exact Chat Owner is revoked; no Runtime Lease or receive-loop reservation remains; no failed socket is published through `rescueSocketRef`; and the Service running flag is cleared. This complements the existing bind-failure/retry test: socket construction/bind success followed by Lease publication failure is now a distinct deterministic case.
+- Test-harness iterations: Run #3142 / `48740162257` first exposed a lookup assumption (diagnostic fingerprint did not equal the primary Listener's composite fingerprint). Run #3143 / `48740626199` then exposed a race: the failing worker could remove its reservation before the test thread inspected it. The test now blocks socket construction after reservation installation, captures the exact Owner, and only then releases the worker to bind and fail publication. These two failing runs are not counted as passing.
+- Final cumulative Run #3144 / [48740975456](https://github.com/shua00/rebackmyphone3/actions/runs/48740975456) completed **8/8 Jobs success**. Android `testDebugUnitTest`, Debug `assembleDebug` (`BUILD SUCCESSFUL in 1m 48s`), Slim Release `assembleRelease` (`BUILD SUCCESSFUL in 18s`), Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed.
+- Final tested candidate code HEAD: `38b56624864d14308dd830c163d39476b8b622b8`. Artifact `16498448299`, `app-diagnostic-and-slim-apks`, 842,261 bytes; Artifact ZIP digest `sha256:42b69819fe270458947fd46907b3b1be56fed68f0eb78caffd6fa4fad1b840a2` (ZIP digest, not individual APK SHA-256).
+- Batch 5 evidence now consists of (a) Chat primary socket bind-success / Lease-publication-failure rollback and the prior Chat bind-failure, delayed-finally and Lease replacement tests; and (b) Service-level Transfer TCP/Pairing/Discovery map stale-generation protection and whole-Service Owner revocation/map teardown. This is not a single atomic cross-family Chat/Transfer transaction under simultaneous framework callbacks. Android OS/OEM callback delivery, kernel `Network.bindSocket` routing, ZTE STA/AP/VPN packet reachability, real-device resource leak/power behavior and Stage 0 remain unverified.
+- Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open / unmerged, base `test/primary-snapshot-base-20261210`, final tested code head `38b56624864d14308dd830c163d39476b8b622b8`, mergeable=true. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+
+
+## Cross-family stale cleanup / Service teardown race gate — Batch 6 (2026-12-11)
+
+- Tested candidate code commit: `a358a7d203fba401a526c815edc904de86fa65c7`; test-only addition `TrackingServiceLifecycleTest.concurrentRetiredPathCleanupAndServiceDestroyRevokeAllResourceFamilies`. No production runtime code, protocol, schema, dependencies, workflow or production branch changes.
+- The test creates a real TrackingService and Path Lifecycle, retires/re-adds one logical Path Identity to create old/current Path Generations, then installs a real Chat Listener Runtime Lease + receive-loop Instance and real TCP Listener, Pairing Control Host and Discovery objects, each with a separate current-generation Owner.
+- It holds the actual Service Transfer map monitor, starts old-generation cleanup and proves that worker is blocked at that monitor. Service destruction is then driven while the map monitor remains held; a helper observes the destroy thread blocked at the teardown map boundary and releases the monitor. This deterministically races old-generation cleanup against Service-wide revocation and map teardown without using sleep to infer ordering.
+- Assertions after both operations finish: all four Owners are revoked; Chat Runtime Lease and Instance are removed; Chat UDP socket is closed; TCP/Pairing/Discovery maps are empty; TCP and Pairing resources are closed; `serviceDestroyed` and the closed Service Dispatch Gate reject subsequent publication.
+- CI Run #3147 / [48743023875](https://github.com/shua00/rebackmyphone3/actions/runs/48743023875) completed **8/8 Jobs success**. Android `testDebugUnitTest`, Debug `assembleDebug` (`BUILD SUCCESSFUL in 1m 41s`), Slim Release `assembleRelease` (`BUILD SUCCESSFUL in 18s`), Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed.
+- Artifact `16500410268`, `app-diagnostic-and-slim-apks`, 842,261 bytes; Artifact ZIP digest `sha256:51c26f0edd455e00c9a9d353c7e15e93d80a0ba7f44dfb085a774edfaf23fd03` (ZIP digest, not individual APK SHA-256).
+- Earlier Run #3145 and #3146 failures were test compilation issues (unqualified `AtomicReference` construction); fixed in the final tested commit. They are not counted as passes. Final Run #3147 is the complete green validation.
+- Evidence boundary: this is a deterministic Robolectric/service-level monitor race using production resource objects and real local UDP socket binding. It does not prove Android OS/OEM callback interleavings, kernel `Network.bindSocket` routing, ZTE STA/AP/VPN packet reachability, field recovery latency or idle power. Stage 0 remains IN_PROGRESS / NOT PASSED; real-device acceptance remains paused.
+- Production `feature/lan-p2p-v2-only` remains unchanged at `3f48995e857212dd42b94063f9e2e398511f8161`. PR #9 remains Open / unmerged, base `test/primary-snapshot-base-20261210`, tested code SHA `a358a7d203fba401a526c815edc904de86fa65c7`, merge base unchanged. No merge authorization is implied.
+
+
+## 2026-12-11 — LAN P2P v2 最终验收矩阵
+
+- 新增 `docs/LAN_P2P_V2_FINAL_ACCEPTANCE_MATRIX.md` 作为六批应用层生命周期/并发验证的统一验收矩阵，记录每类测试的证据等级、尚未证明的系统/设备边界及 Stage 0 进入门禁。
+- 第六批最终 Run #3147 / 48743023875 为 8/8 Jobs success；这不代表 Stage 0 或真机验收通过。
+- 生产分支保持冻结（HEAD `3f48995e857212dd42b94063f9e2e398511f8161`）；PR #9 仍 Open / unmerged；Stage 0 IN_PROGRESS / NOT PASSED；未经明确授权不得合并或启动真机验收。
+- 下一优先事项为 Python `chat.py` / `rescue2.py` / `server2.py` 真实 Listener Harness 门禁，范围按验收矩阵第 4 节执行。
+
+
+## 2026-12-11 — Stage 0 Python Listener dispatcher readiness gate
+
+- 隔离候选 PR #9 新增 `BoundedPacketDispatcher.start()/is_ready` readiness barrier；`chat.py`、`rescue2.py`、`server2.py` 均在发布 UDP socket/ready 状态前等待三条 dispatch lane 就绪。对应测试覆盖 worker ready/close 和三个 Listener 的发布顺序。
+- Commits：`e6c0d286a492f2925ea53d84a0803a48cd47fdcb`、`4f20611957b4f5b35f590586c3c0831c31b76306`、`ffb0df20dd54c1844ddf1a9ffc1ba7f0311aa75f`、`396e842a13e09c201708e9e6e37d107176487a43`、`19afef966b59e2ed112e5cf240ba3e6704c1bdce`。
+- Run #3152 / `48746577556`：8/8 Jobs completed；7 success，Android build skipped by path gate；Python 633 tests passed / 1 skipped；Windows Socket Binding、Linux/Windows three-node simulator、Linux/Windows Rescue2 diagnostic simulator passed。
+- 该结果只关闭进程内 Listener→dispatcher readiness 发布窗口，不代表 Stage 0 完成。Stop Event/SIGTERM、健康/就绪统一验收、目标机 `/root/server2.py` 实际版本及真实部署 Listener 验收仍未完成；Stage 0 `IN_PROGRESS / NOT PASSED`。
+- 生产 `feature/lan-p2p-v2-only` 保持冻结；PR #9 未合并；不据此恢复 Android 真机验收或部署。
+
+
+## 2026-12-11 — Stage 0 Python Listener Stop Event / SIGTERM gate
+
+- `chat.py`、`rescue2.py`、`server2.py` 新增 `_V2_STOP_EVENT`、可退出 UDP receive loop、500ms socket timeout、SIGTERM/SIGINT handler、`atexit` dispatcher cleanup；KeyboardInterrupt 路径也触发停止并关闭分发器。
+- Run #3156 / `48747144372` 暴露两条旧 source-contract 测试仍要求 `while True`；已将断言更新为 Stop Event 循环。最终 Run #3157 / `48747286272`：8/8 Jobs completed，7 success，Android build skipped by path gate；Python 634 passed / 1 skipped，其余 Windows Socket Binding、Linux/Windows simulator 和 Rescue2 jobs 均 success。
+- Tested fix commit `8623356a2ec4e753e820d27ad5c4152dd8516ea2`；运行时代码 commits：`8f2873f5ac475fcb3bb10cb93a8574af7b614814`、`d5119ac2bc06f3cfd5629307a73e2874542679b2`、`b08f745c802a8c3d3e8a8c9382a77b81e80bf79e`。
+- 这仍是代码级/CI 契约证据；真实子进程 SIGTERM、HTTP/maintenance worker 全量退出、统一 health/readiness 和目标机部署版本尚未验收。Stage 0 `IN_PROGRESS / NOT PASSED`；生产分支冻结，PR #9 不合并，不启动真机验收。
+
+
+## 2026-12-11 — Stage 0 Listener Harness: health/readiness + real Peer handshake
+
+- 三个 Python 服务已提供可区分 liveness/readiness：chat `/health` + `/ready`；rescue2 Receiver `/health` + `/ready`；server2 8080 `/health` liveness、`/ready` readiness，独立 8081 `/health` readiness 并检查 dispatcher。
+- POSIX subprocess Harness 启动三个真实 UDP Listener，等待 Ready，完成认证 `peer.hello`、服务端 `peer.ack`、reverse nonce challenge、客户端 nonce-bound ACK，验证 Peer endpoint 变为 active；SIGTERM 后要求进程 exit 143，并验证 UDP port 可重新绑定。
+- Run #3163 / `48748210912`：8/8 Jobs completed；7 success，Android build skipped by path gate；Python 636 passed / 1 skipped；Linux/Windows simulator、Rescue2 simulator、Windows Socket Binding 全部 success。
+- 当前生产仓库 `server2.py` 的 `BUILD_VERSION` 是 `20261122-1200-r3`，顶部变更记录最新可见 `v2.5.13-r1`；不能沿用此前“仓库 r4”说法。目标机 `/root/server2.py`、systemd ExecStart 与运行 PID 实际文件尚未核验，需现场 SHA-256/版本常量证据。
+- Stage 0 代码级 Listener Harness 子门禁已通过；Stage 0 总状态仍 `IN_PROGRESS / NOT PASSED`，等待目标机部署版本/服务入口一致性核验。生产分支冻结；PR #9 不合并；不部署、不恢复真机验收。
+
+
+## 2026-12-11 — Stage 0 Armbian target version gate blocked
+
+User-provided read-only output: `devicefinder.service` executes `/usr/bin/python3 -u /root/server2.py`; running file SHA-256 `fd47ee962ceaab1749b1727d645f5dcefb496c6d3943987bc0703b65e98537f5`, build `20261121-0930`, `v2.5.13-r1`. Repository production and isolated candidate server2.py identify build `20261122-1200-r3`; candidate contains the Stage 0 dispatcher readiness and shutdown changes. Target is therefore stale and not running the tested candidate. Stage 0 remains NOT PASSED / BLOCKED pending explicitly approved deployment and revalidation. No host operation or production branch change was made. PR #9 remains Open/unmerged.
+
+
+## 2026-12-11 — Windows 原生 server2.py 生命周期门禁已加入候选 CI
+
+- 用户批准先在 Windows 运行候选最新版 `server2.py` 并带齐运行模块，再考虑 Armbian 最小部署包。本批仅修改隔离候选，不改生产分支，不操作 Armbian。
+- `server2.py` 为 Windows `SIGBREAK`（由 `CTRL_BREAK_EVENT` 触发）注册进程停止处理器；新增 Windows 原生 subprocess 集成测试，临时目录包含入口 `server2.py` 与项目模块 `lan_p2p_core.py`、`lan_p2p_network_paths.py`。
+- 验收覆盖：独立健康端口 Ready、DB/UDP/dispatcher ready、认证 UDP peer.hello/peer.ack、反向 nonce challenge、nonce-bound ACK、SQLite Endpoint active、CTRL_BREAK_EVENT 退出、UDP 8887 端口释放。
+- 新增 `validate-windows-server2-lifecycle` Job，并列入 APK/build 汇总 Job 的 needs；Linux 全量 Python、Windows Socket Binding、Linux/Windows simulator jobs 保留。
+- Commits：`815f5a787b217bae61da838b66649d7aa8756082`（SIGBREAK）、`75b62d7ed6258675ce77174296f6d57e63032a62`（集成测试）、`b2183e731f893871cbc432c0f7a3e384cd99f71e`（workflow）。CI 结果尚未最终确认，不能提前记为 PASS。
+- 生产 `feature/lan-p2p-v2-only` 仍冻结；PR #9 仍 Open/unmerged；Armbian `/root/server2.py` 仍为 `v2.5.13-r1`，目标机部署版本门禁 BLOCKED。Windows 通过也只代表 Windows 运行门禁，不代表 Linux/Armbian 已部署验收或 Stage 0 总门禁通过。
+
+
+## 2026-12-11 — Windows server2.py lifecycle gate final result (Run #3169)
+
+- Run #3166 发现 Windows 默认 `cp1252` 日志编码问题；候选 server2 增加 Windows UTF-8 stdout/stderr 安全配置。Run #3167 发现主 HTTP `accept()` 无限阻塞导致 CTRL_BREAK 延迟；改为 500ms accept timeout + Stop Event。Run #3168 发现测试端 SQLite 连接未显式关闭造成 Windows 临时目录文件锁；测试补显式 close。三个失败均作为已诊断失败记录，不算通过。
+- 最终 Run #3169 / [48767700192](https://github.com/shua00/rebackmyphone3/actions/runs/48767700192)，HEAD `8da0abbd222af6eef8ff47862860014e19cc382a`：8 个验证 Job 全部 success；Android build 按路径门禁 skipped；Python 全量 637 tests OK（2 skipped）。Windows 原生 server2 生命周期、Windows Socket Binding、Linux/Windows 三节点模拟器、Linux/Windows Rescue2 模拟器全部 success。
+- Windows 实测闭环：干净临时目录启动候选 `server2.py` 和两个本地模块；Ready；真实 UDP peer HELLO/ACK、reverse nonce challenge、nonce-bound ACK；SQLite Peer active；CTRL_BREAK_EVENT 优雅退出；UDP 8887 端口重新绑定成功。当前已证明 Windows 运行，不代表 Armbian 部署或 Linux systemd/SIGTERM 目标机门禁。
+- Armbian 仍运行旧 `v2.5.13-r1`，仓库候选 `20261122-1200-r3`，目标机版本门禁仍 BLOCKED；Stage 0 总状态 `IN_PROGRESS / NOT PASSED`。生产分支冻结；PR #9 Open/unmerged；未授权部署或合并；真机验收暂停。
+
+
+## 2026-12-11 — Armbian 最小部署包仅构建候选，不执行部署
+
+- 用户同意先整理最小部署包并审查，不直接部署。候选分支新增打包脚本、README、包内容/hash/可复现性测试；包仅含 `server2.py`、`lan_p2p_core.py`、`lan_p2p_network_paths.py`、`requirements-lan-p2p.txt` 和审计元数据，不含任何数据库、上传文件、密钥、日志或 systemd unit。
+- 依赖要求 Python >=3.10；`psutil` 由现有 requirements 文件安装，代码对其缺失仍 fail-closed。重要路径边界：`chat_dedup.sqlite3` 位于入口脚本目录；`track_history.db`、`uploads/` 使用进程 WorkingDirectory 相对路径，目标机部署前必须读取现有 unit 确认真实位置。
+- 包含 manifest（build version、载荷大小及 SHA256）、SHA256SUMS、ZIP 外部 SHA256、固定时间戳可复现构建；README 规定 SQLite 一致性备份、候选隔离、维护窗口切换与回滚。当前端口尚无候选隔离机制，禁止在 Armbian 正式实例旁并行启动候选进程。
+- 新增 `package-server2-armbian` CI Job，等待全部相关验证后生成并上传 `server2-armbian-minimal-candidate` Artifact。Run #3171 / 48769583836 仍在执行，尚未记录 PASS。
+- 不部署、不覆盖 `/root/server2.py`、不改 systemd unit、不停/重启服务。Armbian 仍运行 `v2.5.13-r1`；Stage 0 目标机版本门禁 BLOCKED；生产分支冻结；PR #9 Open/unmerged；真机验收暂停。任何实际部署、端口隔离配置或 systemd 变更都需单独审查和明确授权。
+
+
+## 2026-12-11 — r4 Armbian 最小包最终构建通过；尚未部署
+
+- Run #3171 首次打包 Job 通过，但 Android 单测暴露 Service teardown 后主 Chat Listener Instance 未从 Runtime 移除；候选 `TrackingService.closeLanChatIngressSocket()` 增加按身份 compare-and-remove。Run #3172 初次修复的 Java 局部变量作用域编译失败，已修正；Run #3173 全部验证与 Android Debug/Release 构建通过。
+- 为避免包名仍使用历史 r3，`server2.py` 当前候选版本提升为 `20261211-1915-r4`。Run #3175 / [48771332841](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841)，HEAD `0112a596e51015d0e66019339dcc2a9e25ec7587`：全部验证 Jobs success，打包 Job success，Android build 按路径门禁 skipped；Python 639 tests OK（2 skipped）。Android 完整构建/单测已在 Run #3173 成功。
+- Artifact：`server2-armbian-minimal-candidate`，ID `16516812169`，大小 `113497` bytes；下载：[r4 最小部署包](https://github.com/shua00/rebackmyphone3/actions/runs/48771332841/artifacts/16516812169)。包文件 `server2-20261211-1915-r4-armbian-minimal.zip` SHA-256 `8637daadeeeba58cb1cdda2e8b8c06806a858057ddbf79d62d2b8ab9cda733fa`。包内四个运行载荷：server2.py、lan_p2p_core.py、lan_p2p_network_paths.py、requirements-lan-p2p.txt；另含 README、manifest 和 SHA256SUMS。数据库、uploads、日志、密钥、systemd unit 不打包。
+- 当前只完成候选包生成与审计，不代表部署授权。Armbian 仍运行旧 `v2.5.13-r1`；不覆盖文件、不停止/重启服务、不改 unit。需先核对 WorkingDirectory/服务用户/环境变量和数据库位置；默认端口冲突未隔离，禁止并行启动候选服务。Stage 0 目标机门禁仍 BLOCKED；生产分支冻结；PR #9 Open/unmerged；真机验收暂停。
+
+## 2026-12-11 — Armbian 候选端口与数据隔离审计
+
+- 目标机只读证据：devicefinder.service 使用 root、WorkingDirectory=/root、ExecStart=/usr/bin/python3 -u /root/server2.py；Python 3.12.3；生产 TCP 8080/8081、UDP 8888 正在监听；/root/track_history.db 约 27MB，/root/uploads/logs 与 media 存在；chat_dedup.sqlite3 未找到；psutil 缺失。
+- 候选 r4 UDP 默认端口 8887 与生产 8888 不冲突，但 HTTP 8080 和 health 8081 冲突。候选代码新增 DF_HTTP_PORT / DF_HEALTH_PORT / DF_UDP_LISTEN_PORT 配置，默认值不变；候选代码目录与 WorkingDirectory 必须分别隔离，避免 chat_dedup.sqlite3、track_history.db、uploads 与生产数据混用。
+- 允许范围：候选分支代码、文档、自动化测试和 CI。禁止范围：生产分支、Armbian 安装/依赖/文件/数据库、systemd unit、服务启停、正式端口和数据迁移。Stage 0 目标机门禁继续 BLOCKED，直到用户另行授权并完成隔离验证及部署前备份审查。
+
+## 2026-12-11 — Armbian 候选启动前预检门禁
+
+- 候选包新增 `armbian_candidate_preflight.py`：只读检查候选 code/data 目录隔离、/root 生产目录保护、运行载荷完整性、Python >=3.10、候选 venv 中 psutil 可用及 TCP/UDP 端口可绑定。只短暂 bind/release 测试端口；不创建文件/目录/数据库、不安装依赖、不启动服务。
+- 包内 README 明确候选专用 venv、独立 code/data 路径、预检命令和下一步启动授权边界。预检通过不代表服务启动成功，也不代表 Stage 0 通过。
+- 目标机实际创建目录、建立 venv、安装依赖或启动候选服务均不属于本批授权范围；在用户明确授权前，禁止执行。生产服务、数据库、uploads、systemd 和生产分支保持冻结。
+
+## 2026-12-11 — Armbian 候选只读预检最终 CI 证据
+
+- Run #3200 / [48777216825](https://github.com/shua00/rebackmyphone3/actions/runs/48777216825) 最终所有 10 Jobs success；Python 646 tests OK（2 skipped）；Armbian 预检 7 tests、包内容/可复现性 2 tests、Windows server2 lifecycle、Socket Binding、Linux/Windows 模拟器、Android build/单测/Debug/Release APK 全部通过。
+- 候选 ZIP SHA-256：`064252231911b7a86e05b4efe168eb4cb66d94b286ffcbfd5603b5a312a81865`；Artifact ID `16519832053`，大小 116638 bytes，包含只读预检工具及内部 SHA256SUMS。Artifact 外层 digest 为 `9ab8ed7c6b13ac6926aedbde8580ecafd1c9dc4d6fc44167063bf2d88768949c`。
+- 预检通过只证明隔离路径、依赖和端口门禁逻辑有效；未在 Armbian 创建目录/venv、安装依赖、运行预检或启动候选服务。实际目标机操作必须由用户另行明确授权。生产分支、正式服务、数据库、uploads 和 systemd 保持不变；Stage 0 仍 BLOCKED / NOT PASSED。

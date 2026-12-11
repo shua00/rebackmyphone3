@@ -1,0 +1,174 @@
+package com.example.devicefinder;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Deterministic concurrency coverage for the production per-key maintenance coalescer. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class TrackingServiceMaintenanceCoalescingTest {
+
+    private static Object field(Object target, String name) throws Exception {
+        Field field = TrackingService.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    @Test
+    public void callbackBurstDuringRefreshProducesOnlyOneNecessaryRerun() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        CountDownLatch firstRunEntered = new CountDownLatch(1);
+        CountDownLatch releaseFirstRun = new CountDownLatch(1);
+        CountDownLatch rerunEntered = new CountDownLatch(1);
+        CountDownLatch executorDrained = new CountDownLatch(1);
+        AtomicInteger executions = new AtomicInteger();
+
+        Method execute = TrackingService.class.getDeclaredMethod(
+                "executeCoalescedMaintenance", String.class, Runnable.class);
+        execute.setAccessible(true);
+        ExecutorService maintenance = (ExecutorService) field(service, "maintenanceExecutor");
+        assertNotNull(maintenance);
+
+        Runnable refresh = () -> {
+            int run = executions.incrementAndGet();
+            if (run == 1) {
+                firstRunEntered.countDown();
+                try {
+                    if (!releaseFirstRun.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("test did not release first refresh");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            } else if (run == 2) {
+                rerunEntered.countDown();
+            }
+        };
+
+        try {
+            execute.invoke(service, "wifi-lan-refresh", refresh);
+            assertTrue("first refresh must enter before the callback burst",
+                    firstRunEntered.await(5, TimeUnit.SECONDS));
+
+            // All callbacks arrive while the same refresh is running. They may request
+            // one fresh-state rerun, but must not enqueue one task per callback.
+            for (int i = 0; i < 1000; i++) {
+                execute.invoke(service, "wifi-lan-refresh", refresh);
+            }
+
+            releaseFirstRun.countDown();
+            assertTrue("one necessary rerun must execute after the in-flight refresh",
+                    rerunEntered.await(5, TimeUnit.SECONDS));
+
+            // A FIFO barrier proves the worker has returned and its state has been settled.
+            maintenance.execute(executorDrained::countDown);
+            assertTrue("maintenance executor must drain the refresh before the barrier",
+                    executorDrained.await(5, TimeUnit.SECONDS));
+
+            assertEquals("a thousand callback arrivals collapse to the initial pass plus one rerun",
+                    2, executions.get());
+            java.util.concurrent.ConcurrentHashMap<?, ?> stateMap =
+                    (java.util.concurrent.ConcurrentHashMap<?, ?>)
+                            field(service, "coalescedMaintenanceStates");
+            java.util.concurrent.atomic.AtomicInteger state =
+                    (java.util.concurrent.atomic.AtomicInteger) stateMap.get("wifi-lan-refresh");
+            assertNotNull(state);
+            assertEquals("coalescer returns to idle after the bounded rerun", 0, state.get());
+        } finally {
+            releaseFirstRun.countDown();
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void serializedSnapshotCaptureAndPublicationCannotBeOvertakenByNewerRefresh()
+            throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        Object reconcileLock = field(service, "lanPathReconcileLock");
+        assertNotNull(reconcileLock);
+
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-snapshot-race");
+        java.net.Inet4Address oldAddress =
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.70.10");
+        java.net.Inet4Address newAddress =
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.71.10");
+        LanNetworkPath oldPath = LanNetworkPath.localInterfaceCandidate("wlan0", oldAddress, 24,
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.70.255"));
+        LanNetworkPath newPath = LanNetworkPath.localInterfaceCandidate("wlan0", newAddress, 24,
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.71.255"));
+
+        CountDownLatch oldSnapshotCaptured = new CountDownLatch(1);
+        CountDownLatch releaseOldPublication = new CountDownLatch(1);
+        CountDownLatch newRefreshAttempting = new CountDownLatch(1);
+        CountDownLatch newRefreshPublished = new CountDownLatch(1);
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<?> oldRefresh = pool.submit(() -> {
+                synchronized (reconcileLock) {
+                    oldSnapshotCaptured.countDown();
+                    try {
+                        if (!releaseOldPublication.await(5, TimeUnit.SECONDS)) {
+                            throw new AssertionError("test did not release old snapshot publication");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                    lifecycle.reconcileCompletePlan(java.util.Collections.singletonList(oldPath));
+                }
+            });
+            assertTrue(oldSnapshotCaptured.await(5, TimeUnit.SECONDS));
+
+            java.util.concurrent.Future<?> newRefresh = pool.submit(() -> {
+                newRefreshAttempting.countDown();
+                synchronized (reconcileLock) {
+                    lifecycle.reconcileCompletePlan(java.util.Collections.singletonList(newPath));
+                    newRefreshPublished.countDown();
+                }
+            });
+
+            // The newer refresh has reached the lock boundary but cannot capture/publish
+            // while the older transaction owns the same production monitor.
+            assertTrue(newRefreshAttempting.await(5, TimeUnit.SECONDS));
+            assertEquals(1L, newRefreshPublished.getCount());
+            releaseOldPublication.countDown();
+            oldRefresh.get(5, TimeUnit.SECONDS);
+            newRefresh.get(5, TimeUnit.SECONDS);
+            assertTrue(newRefreshPublished.await(5, TimeUnit.SECONDS));
+
+            LanPathLifecycle.Snapshot current = lifecycle.currentSnapshot();
+            assertEquals("newer snapshot must be the final published topology",
+                    newPath.snapshotFingerprint(), current.paths().get(0).snapshotFingerprint());
+            assertEquals(2L, current.revision());
+            assertEquals("same logical interface keeps its Path Generation",
+                    1L, current.versionFor(newPath.identity()).pathGeneration);
+        } finally {
+            releaseOldPublication.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+            controller.destroy();
+        }
+    }
+
+}

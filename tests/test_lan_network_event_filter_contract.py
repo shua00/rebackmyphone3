@@ -47,6 +47,21 @@ class LanNetworkEventFilterContractTests(unittest.TestCase):
         self.assertNotIn("invalidateVerifiedChatPeers", modern_path)
         self.assertIn("Build.VERSION.SDK_INT < Build.VERSION_CODES.M", refresh[:environment_refresh])
 
+    def test_startup_snapshot_capture_and_publication_share_reconcile_lock(self):
+        service = self.read("TrackingService.java")
+        startup_refresh = self.method(
+            service,
+            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason)"
+        )
+        self.assertTrue(startup_refresh.index("serviceDestroyed || lanDispatchGate.isServiceClosed()")
+                        < startup_refresh.index("synchronized (lanPathReconcileLock)"))
+        lock = startup_refresh.index("synchronized (lanPathReconcileLock)")
+        capture_and_publish = startup_refresh.index(
+            "refreshLanChatListenerPathPlan(cm, reason, currentLanTransferPathSet(cm))"
+        )
+        self.assertLess(lock, capture_and_publish)
+        self.assertIn("slow startup snapshot captured first could overwrite a newer callback", startup_refresh)
+
     def test_filter_compares_only_path_relevant_capabilities_and_link_properties(self):
         source = self.read("LanNetworkEventFilter.java")
         capabilities = self.method(

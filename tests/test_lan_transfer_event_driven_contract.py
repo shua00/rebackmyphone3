@@ -23,12 +23,21 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         self.assertNotIn("periodic LAN path reconciliation", self.source)
         self.assertNotIn("postDelayed(lanTransferPathRefreshRunnable", self.source)
 
-    def test_service_startup_seeds_transfer_resources_once(self):
-        start = self.source.index("// Seed the initial plan once;")
+    def test_service_startup_seeds_chat_listener_and_transfer_from_one_snapshot(self):
+        start = self.source.index("// Seed Chat, the primary Listener, and Transfer from one immutable startup")
         end = self.source.index("startLocationUpdates();", start)
         startup = self.source[start:end]
-        self.assertIn("lan-transfer-startup-path-refresh", startup)
-        self.assertIn('refreshLanTransferTcpListener("service startup")', startup)
+        lock = startup.index("synchronized (lanPathReconcileLock)")
+        capture = startup.index("currentLanTransferPathSet(lanCm)")
+        chat = startup.index("refreshLanChatListenerPathPlan(lanCm, \"service startup\", startupPaths)")
+        rescue = startup.index("triggerRescueListener()")
+        transfer = startup.index("refreshLanTransferTcpListener(\"service startup\", lanCm, startupPaths)")
+        self.assertLess(lock, capture)
+        self.assertLess(capture, chat)
+        self.assertLess(chat, rescue)
+        self.assertLess(rescue, transfer)
+        self.assertEqual(1, startup.count("currentLanTransferPathSet(lanCm)"))
+        self.assertNotIn("lan-transfer-startup-path-refresh", startup)
 
     def test_hotspot_and_tethering_events_refresh_chat_and_transfer_paths(self):
         receiver = self._method(
@@ -39,6 +48,43 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         self.assertIn("android.net.conn.TETHER_STATE_CHANGED", receiver)
         self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", receiver)
         self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", receiver)
+
+    def test_all_transfer_resource_capture_wrappers_hold_the_shared_reconcile_lock(self):
+        cases = (
+            ("private void refreshLanTransferTcpListener(String reason)",
+             "private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm,",
+             "currentLanTransferPathSet(cm)",
+             "refreshLanTransferTcpListener(reason, cm, paths)"),
+            ("private void refreshLanTransferPairingControlHost(String reason)",
+             "private void refreshLanTransferPairingControlHost(String reason, LanTransferPathSet paths)",
+             "currentLanTransferPathSet(cm)",
+             "refreshLanTransferPairingControlHost(reason, currentLanTransferPathSet(cm))"),
+            ("private void refreshLanTransferDiscovery(String reason)",
+             "private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths)",
+             "currentLanTransferPathSet(cm)",
+             "refreshLanTransferDiscovery(reason, currentLanTransferPathSet(cm))"),
+        )
+        for signature, next_signature, capture, reconcile in cases:
+            with self.subTest(method=signature):
+                body = self._method(signature, next_signature)
+                lock = body.index("synchronized (lanPathReconcileLock)")
+                self.assertLess(lock, body.index(capture))
+                self.assertLess(lock, body.index(reconcile))
+                self.assertIn("lanDispatchGate.isServiceClosed()", body)
+
+    def test_hotspot_captures_once_and_reconciles_chat_and_transfer_under_shared_lock(self):
+        receiver = self._method(
+            "private void registerLanHotspotStateReceiver(",
+            "private void registerNetworkCallback("
+        )
+        lock = receiver.index("synchronized (lanPathReconcileLock)")
+        capture = receiver.index("currentLanTransferPathSet(cm)")
+        chat = receiver.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
+        transfer = receiver.index("refreshLanTransferTcpListener(reason, cm, paths)")
+        self.assertLess(lock, capture)
+        self.assertLess(capture, chat)
+        self.assertLess(chat, transfer)
+        self.assertEqual(1, receiver.count("currentLanTransferPathSet(cm)"))
 
     def test_wifi_network_events_still_reconcile_transfer_resources(self):
         start = self.source.index("private void refreshWifiLanTransport(")

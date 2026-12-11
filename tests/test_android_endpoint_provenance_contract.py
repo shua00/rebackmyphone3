@@ -168,8 +168,32 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertLess(fingerprint_guard, listener_construction)
         self.assertIn("Listener start deferred", start_listener[fingerprint_guard:listener_construction])
 
-        refresh = body(
+        wrapper = body(
             "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,"
+        )
+        self.assertIn('"UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())', wrapper)
+        self.assertIn("preferredWifiNetwork = paths.primaryWifiNetwork()", wrapper)
+        self.assertNotIn("selectWifiLanNetwork(cm)", wrapper)
+        self.assertIn("refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork)", wrapper)
+
+        path_snapshot = body("private LanTransferPathSet currentLanTransferPathSet(")
+        self.assertEqual(path_snapshot.count("cm.getAllNetworks()"), 1)
+        self.assertIn("buildLanTransferPathSet(new LanNetworkSnapshotReader()", path_snapshot)
+        self.assertNotIn("enumerateUnrepresentedLanCandidates(cm)", path_snapshot)
+
+        snapshot_builder = body("static LanTransferPathSet buildLanTransferPathSet(")
+        self.assertEqual(snapshot_builder.count("reader.getAllNetworks()"), 1)
+        self.assertEqual(snapshot_builder.count("reader.getNetworkCapabilities(network)"), 1)
+        self.assertEqual(snapshot_builder.count("reader.getLinkProperties(network)"), 2)
+        self.assertIn("wifiLinksByNetwork.get(primaryWifi)", snapshot_builder)
+        self.assertIn("if (incomplete)", snapshot_builder)
+
+        wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
+        self.assertIn("current = paths.primaryWifiRouteFingerprint()", wifi_refresh)
+        self.assertNotIn("buildWifiLanFingerprint(cm)", wifi_refresh)
+
+        refresh = body(
+            "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,"
         )
         secondary_reconcile = refresh.index("reconcileLanChatSecondaryListeners(nextPlan);")
         primary_start = refresh.index("triggerRescueListener();", secondary_reconcile)

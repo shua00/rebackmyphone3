@@ -15,6 +15,22 @@ import static org.junit.Assert.*;
 @Config(sdk = 28)
 public class LanNetworkEventFilterTest {
     @Test
+    public void repeatedAvailableDoesNotEraseKnownLinkSnapshotOrRequestAnotherRefresh() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network network = ShadowNetwork.newInstance(1050);
+        assertTrue("first available event requires one path refresh", filter.onAvailable(network));
+        assertTrue(filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.50.10/24"));
+        assertFalse("duplicate available event is idempotent", filter.onAvailable(network));
+        assertFalse("duplicate available must preserve the previous LinkProperties baseline",
+                filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.50.10/24"));
+        assertTrue("a real LinkProperties change remains visible",
+                filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.50.11/24"));
+        filter.onLost(network);
+        assertTrue("a reappearing Network requires a fresh reconciliation",
+                filter.onAvailable(network));
+    }
+
+    @Test
     public void repeatedCapabilitiesOnlyRefreshWhenWifiLanMembershipChanges() {
         LanNetworkEventFilter filter = new LanNetworkEventFilter();
         Network network = ShadowNetwork.newInstance(101);
@@ -50,6 +66,23 @@ public class LanNetworkEventFilterTest {
     }
 
     @Test
+    public void vpnLinkPropertyChangesAreIgnoredUntilWifiLanMembershipReturns() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network network = ShadowNetwork.newInstance(104);
+        filter.onAvailable(network);
+        assertTrue("VPN capability transition must trigger one reconciliation",
+                filter.shouldRefreshForWifiLanMembership(network, false));
+        assertFalse("VPN LinkProperties changes cannot affect the LAN Path Set",
+                filter.shouldRefreshForLinkSnapshot(network, "tun0|10.8.0.2/24"));
+        assertFalse("repeated VPN LinkProperties changes remain suppressed",
+                filter.shouldRefreshForLinkSnapshot(network, "tun0|10.8.0.3/24"));
+        assertTrue("restoring Wi-Fi LAN membership must trigger reconciliation",
+                filter.shouldRefreshForWifiLanMembership(network, true));
+        assertTrue("the restored LAN snapshot must be considered afresh",
+                filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.1.20/24"));
+    }
+
+    @Test
     public void lostNetworkDropsCachedStateAndNetworkTrackingIsBounded() {
         LanNetworkEventFilter filter = new LanNetworkEventFilter();
         Network network = ShadowNetwork.newInstance(103);
@@ -62,6 +95,90 @@ public class LanNetworkEventFilterTest {
         for (int i = 0; i < 48; i++) filter.onAvailable(ShadowNetwork.newInstance(200 + i));
         assertTrue("callback bookkeeping must remain bounded",
                 filter.trackedNetworkCountForTest() <= 32);
+    }
+
+
+    @Test
+    public void callbackOrderKeepsNewLanPathAndSuppressesUnchangedEvents() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network oldSta = ShadowNetwork.newInstance(105);
+        Network newSta = ShadowNetwork.newInstance(106);
+
+        // onAvailable is authoritative and can precede complete capabilities/LinkProperties.
+        filter.onAvailable(oldSta);
+        assertFalse("the initial Wi-Fi membership is already known",
+                filter.shouldRefreshForWifiLanMembership(oldSta, true));
+        assertTrue("the first usable link snapshot must be considered",
+                filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|192.168.1.20/24"));
+        assertFalse("duplicate LinkProperties must not request another enumeration",
+                filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|192.168.1.20/24"));
+
+        // A later VPN classification wins; its changing tunnel address is irrelevant to LAN.
+        assertTrue("capability classification must remove the VPN overlay",
+                filter.shouldRefreshForWifiLanMembership(oldSta, false));
+        assertFalse("VPN LinkProperties cannot cause another Path Set refresh",
+                filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|10.8.0.2/24"));
+        assertFalse("repeated VPN LinkProperties stay suppressed",
+                filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|10.8.0.3/24"));
+
+        // New STA becomes available before the old STA reports loss: overlap must be safe.
+        filter.onAvailable(newSta);
+        assertFalse("available already records the new Wi-Fi membership",
+                filter.shouldRefreshForWifiLanMembership(newSta, true));
+        assertTrue("the new STA snapshot is admitted",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.20/24"));
+        assertFalse("an unchanged new STA snapshot is suppressed",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.20/24"));
+
+        filter.onLost(oldSta);
+        assertTrue("the replacement STA remains tracked after old STA loss",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.8.21/24"));
+    }
+
+    @Test
+    public void stableNetworkEventBurstDoesNotRequestRepeatedPathSetRefreshes() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network sta = ShadowNetwork.newInstance(301);
+        filter.onAvailable(sta);
+
+        int refreshDecisions = 0;
+        if (filter.shouldRefreshForWifiLanMembership(sta, true)) refreshDecisions++;
+        if (filter.shouldRefreshForLinkSnapshot(sta, "wlan0|192.168.30.10/24")) refreshDecisions++;
+
+        // Model a long stable epoch with repeated framework capability and link callbacks.
+        for (int i = 0; i < 10000; i++) {
+            if (filter.shouldRefreshForWifiLanMembership(sta, true)) refreshDecisions++;
+            if (filter.shouldRefreshForLinkSnapshot(sta, "wlan0|192.168.30.10/24")) refreshDecisions++;
+        }
+
+        assertEquals("a stable epoch must enumerate only for its first usable link snapshot",
+                1, refreshDecisions);
+        assertEquals("stable callback bookkeeping must stay bounded",
+                1, filter.trackedNetworkCountForTest());
+    }
+
+    @Test
+    public void rapidStaOverlapAndLateLossPreserveReplacementAndOnlyAdmitRealChanges() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network oldSta = ShadowNetwork.newInstance(302);
+        Network newSta = ShadowNetwork.newInstance(303);
+        filter.onAvailable(oldSta);
+        assertTrue(filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|192.168.31.10/24"));
+
+        filter.onAvailable(newSta);
+        assertTrue(filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.32.10/24"));
+        assertFalse("repeated replacement callbacks must not churn the path set",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.32.10/24"));
+
+        // The old Network's delayed loss must not erase the replacement's cache.
+        filter.onLost(oldSta);
+        assertFalse("late old-STA loss cannot make the new STA look uninitialized",
+                filter.shouldRefreshForWifiLanMembership(newSta, true));
+        assertFalse("the replacement's unchanged link snapshot remains suppressed",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.32.10/24"));
+        assertTrue("a real replacement address change must be admitted",
+                filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|192.168.32.11/24"));
+        assertEquals(1, filter.trackedNetworkCountForTest());
     }
 
 }

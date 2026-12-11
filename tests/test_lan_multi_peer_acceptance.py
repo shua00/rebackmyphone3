@@ -5,6 +5,7 @@ claim that an Android multi-device group-chat UI or a live three-phone session
 already exists; those remain separate integration/physical-device gates.
 """
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,7 +25,7 @@ class MultiPeerDeliveryAcceptanceTests(unittest.TestCase):
         load_stable_peer_id(self.db_path, "server2")
 
     def _state_and_targets(self, message_id):
-        with sqlite3.connect(self.db_path) as connection:
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
             state = connection.execute(
                 "SELECT state FROM lan_outbox WHERE message_id=?", (message_id,)
             ).fetchone()[0]

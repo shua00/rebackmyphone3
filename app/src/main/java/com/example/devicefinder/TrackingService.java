@@ -979,19 +979,32 @@ public class TrackingService extends Service implements LocationListener {
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 registerLanHotspotStateReceiver();
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                // Seed the initial plan once; the Wi-Fi fingerprint is initialized by
-                // registerNetworkCallback, so waiting for a later fingerprint change would
-                // otherwise leave the plan empty for the entire first stable network epoch.
+                // Seed Chat, the primary Listener, and Transfer from one immutable startup
+                // snapshot. Do not enqueue a second enumeration for Transfer: a callback could
+                // otherwise publish a newer topology between the two independent captures.
                 ConnectivityManager lanCm = (ConnectivityManager)
                         getSystemService(Context.CONNECTIVITY_SERVICE);
-                if (lanCm != null) refreshLanChatListenerPathPlan(lanCm, "service startup");
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                // Seed the Path Lifecycle before the first primary Listener acquires a version.
-                triggerRescueListener();
-                // Seed the independent file-transfer resources from the same initial LAN
-                // topology; later changes are reconciled by Network and hotspot events.
-                executeMaintenance("lan-transfer-startup-path-refresh",
-                        () -> refreshLanTransferTcpListener("service startup"));
+                synchronized (lanPathReconcileLock) {
+                    if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                    if (lanCm != null) {
+                        try {
+                            LanTransferPathSet startupPaths = currentLanTransferPathSet(lanCm);
+                            refreshLanChatListenerPathPlan(lanCm, "service startup", startupPaths);
+                            // Seed the Path Lifecycle before the primary Listener acquires a version.
+                            triggerRescueListener();
+                            // Reconcile all Transfer resources from exactly the same startup snapshot.
+                            refreshLanTransferTcpListener("service startup", lanCm, startupPaths);
+                        } catch (Exception unavailable) {
+                            FileLogger.logD("CHAT", "Startup LAN Path Set incomplete; retaining last complete "
+                                    + "plan and resources error="
+                                    + unavailable.getClass().getSimpleName());
+                            // A transient snapshot failure must not suppress the primary rescue listener.
+                            triggerRescueListener();
+                        }
+                    } else {
+                        triggerRescueListener();
+                    }
+                }
                 startLocationUpdates();
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 registerBatteryMonitor();
@@ -2589,54 +2602,143 @@ public class TrackingService extends Service implements LocationListener {
      * AP interface. Unlike selectLanTransferPath(), this snapshot does not prefer the default
      * route: STA and hotspot AP are concurrent local paths, not mutually exclusive choices.
      */
-    private LanTransferPathSet currentLanTransferPathSet(ConnectivityManager cm)
+    /** Narrow read interface so the exact production snapshot algorithm can be tested with counters. */
+    interface LanNetworkSnapshotReader {
+        Network[] getAllNetworks();
+        NetworkCapabilities getNetworkCapabilities(Network network);
+        LinkProperties getLinkProperties(Network network);
+        Network getActiveNetwork();
+    }
+
+    /**
+     * Capture one complete immutable LAN topology. Any caller that publishes or mutates
+     * Chat/Transfer network resources must hold lanPathReconcileLock from before this
+     * capture until every consumer has reconciled; one-shot endpoint selection is read-only.
+     */
+    private LanTransferPathSet currentLanTransferPathSet(final ConnectivityManager cm)
             throws java.io.IOException {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
             throw new java.io.IOException("LAN socket binding requires API 23+");
         if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
-        List<LanNetworkPath> wifiPaths = new ArrayList<>();
-        boolean incomplete = false;
         try {
-            for (Network network : cm.getAllNetworks()) {
-                NetworkCapabilities capabilities = cm.getNetworkCapabilities(network);
-                if (capabilities == null) {
-                    incomplete = true;
-                    continue;
+            List<LanNetworkPath> localCandidates = LanNetworkPath.enumerateLocalInterfaceCandidates();
+            return buildLanTransferPathSet(new LanNetworkSnapshotReader() {
+                @Override public Network[] getAllNetworks() { return cm.getAllNetworks(); }
+                @Override public NetworkCapabilities getNetworkCapabilities(Network network) {
+                    return cm.getNetworkCapabilities(network);
                 }
-                if (!LanNetworkPath.isWifiLanNetwork(capabilities)) continue;
-                LinkProperties links = cm.getLinkProperties(network);
-                if (links == null || links.getInterfaceName() == null
-                        || links.getInterfaceName().isEmpty() || links.getLinkAddresses() == null) {
-                    incomplete = true;
-                    continue;
+                @Override public LinkProperties getLinkProperties(Network network) {
+                    return cm.getLinkProperties(network);
                 }
-                boolean foundIpv4 = false;
-                for (LinkAddress item : links.getLinkAddresses()) {
-                    if (item == null || !(item.getAddress() instanceof java.net.Inet4Address)) continue;
-                    java.net.Inet4Address address = (java.net.Inet4Address) item.getAddress();
-                    int prefix = item.getPrefixLength();
-                    if (!LanNetworkPath.isUsableLanIpv4(address) || prefix < 1 || prefix > 32) continue;
-                    wifiPaths.add(LanNetworkPath.fromAndroidNetwork(network,
-                            links.getInterfaceName(), address, prefix,
-                            computeLanBroadcastAddress(address, prefix)));
-                    foundIpv4 = true;
-                }
-                if (!foundIpv4) incomplete = true;
-            }
-            // An incomplete Wi-Fi snapshot could conceal another active STA path. Do not
-            // publish a partial path set that might revoke a still-live endpoint.
-            if (incomplete)
-                throw new java.io.IOException("Incomplete Wi-Fi Network path snapshot; refusing partial path set");
-            List<LanNetworkPath> localCandidates = enumerateUnrepresentedLanCandidates(cm);
-            java.util.Set<String> excludedInterfaces = new java.util.HashSet<>();
-            // The enumerator already excludes cellular/VPN interfaces. The path-set selector
-            // additionally removes interfaces/addresses represented by Wi-Fi Networks.
-            return LanTransferPathSet.select(wifiPaths, localCandidates, excludedInterfaces);
+                @Override public Network getActiveNetwork() { return cm.getActiveNetwork(); }
+            }, localCandidates);
         } catch (java.io.IOException failure) {
             throw failure;
         } catch (Exception failure) {
             throw new java.io.IOException("Unable to enumerate concurrent LAN paths", failure);
         }
+    }
+
+    /** The one authoritative Network enumeration and all derived selection decisions. */
+    static LanTransferPathSet buildLanTransferPathSet(LanNetworkSnapshotReader reader,
+            List<LanNetworkPath> localCandidates) throws java.io.IOException {
+        if (reader == null) throw new java.io.IOException("Network snapshot reader unavailable");
+        List<LanNetworkPath> wifiPaths = new ArrayList<>();
+        List<Network> wifiNetworks = new ArrayList<>();
+        java.util.Map<Network, LinkProperties> wifiLinksByNetwork = new java.util.HashMap<>();
+        java.util.Set<String> excludedInterfaces = new java.util.HashSet<>();
+        boolean incomplete = false;
+        try {
+            Network[] networks = reader.getAllNetworks();
+            if (networks == null) throw new java.io.IOException("Network enumeration returned null");
+            for (Network network : networks) {
+                if (network == null) { incomplete = true; continue; }
+                NetworkCapabilities capabilities = reader.getNetworkCapabilities(network);
+                if (capabilities == null) { incomplete = true; continue; }
+                if (LanNetworkPath.isWifiLanNetwork(capabilities)) {
+                    LinkProperties links = reader.getLinkProperties(network);
+                    if (links == null || links.getInterfaceName() == null
+                            || links.getInterfaceName().isEmpty() || links.getLinkAddresses() == null) {
+                        incomplete = true;
+                        continue;
+                    }
+                    wifiNetworks.add(network);
+                    wifiLinksByNetwork.put(network, links);
+                    boolean foundIpv4 = false;
+                    for (LinkAddress item : links.getLinkAddresses()) {
+                        if (item == null || !(item.getAddress() instanceof java.net.Inet4Address)) continue;
+                        java.net.Inet4Address address = (java.net.Inet4Address) item.getAddress();
+                        int prefix = item.getPrefixLength();
+                        if (!LanNetworkPath.isUsableLanIpv4(address) || prefix < 1 || prefix > 32) continue;
+                        wifiPaths.add(LanNetworkPath.fromAndroidNetwork(network,
+                                links.getInterfaceName(), address, prefix,
+                                computeLanBroadcastAddress(address, prefix)));
+                        foundIpv4 = true;
+                    }
+                    if (!foundIpv4) incomplete = true;
+                } else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    LinkProperties links = reader.getLinkProperties(network);
+                    if (links == null || links.getInterfaceName() == null
+                            || links.getInterfaceName().isEmpty()) {
+                        incomplete = true;
+                    } else {
+                        excludedInterfaces.add(links.getInterfaceName());
+                    }
+                }
+            }
+            if (incomplete)
+                throw new java.io.IOException("Incomplete Network path snapshot; refusing partial path set");
+
+            Network active = reader.getActiveNetwork();
+            Network primaryWifi = selectPrimaryWifiNetwork(active, wifiNetworks);
+            String routeFingerprint;
+            if (wifiNetworks.isEmpty()) routeFingerprint = "NO_WIFI";
+            else routeFingerprint = buildWifiLanFingerprint(primaryWifi,
+                    primaryWifi == null ? null : wifiLinksByNetwork.get(primaryWifi));
+
+            List<LanNetworkPath> safeLocalCandidates = new ArrayList<>();
+            if (localCandidates != null) {
+                for (LanNetworkPath candidate : localCandidates) {
+                    if (candidate != null && !excludedInterfaces.contains(candidate.interfaceName))
+                        safeLocalCandidates.add(candidate);
+                }
+            }
+            return LanTransferPathSet.select(wifiPaths, safeLocalCandidates, excludedInterfaces,
+                    primaryWifi, routeFingerprint);
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new java.io.IOException("Unable to build immutable Network path snapshot", failure);
+        }
+    }
+
+    /** Preserve active-Wi-Fi preference and fail closed when multiple non-default paths are ambiguous. */
+    static Network selectPrimaryWifiNetwork(Network active, List<Network> wifiNetworks)
+            throws java.io.IOException {
+        if (wifiNetworks == null || wifiNetworks.isEmpty()) return null;
+        if (active != null && wifiNetworks.contains(active)) return active;
+        if (wifiNetworks.size() == 1) return wifiNetworks.get(0);
+        throw new java.io.IOException(
+                "Multiple non-default Wi-Fi networks; defer ambiguous UDP socket binding");
+    }
+
+    private static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
+        if (selected == null) return "NO_WIFI";
+        if (links == null || links.getInterfaceName() == null || links.getInterfaceName().isEmpty()
+                || links.getLinkAddresses() == null || links.getLinkAddresses().isEmpty()) {
+            return "UNAVAILABLE";
+        }
+        List<String> addressEntries = new ArrayList<>();
+        for (LinkAddress address : links.getLinkAddresses()) addressEntries.add(address.toString());
+        java.util.Collections.sort(addressEntries);
+        List<String> routeEntries = new ArrayList<>();
+        if (links.getRoutes() != null) {
+            for (RouteInfo route : links.getRoutes()) if (route != null) routeEntries.add(route.toString());
+        }
+        java.util.Collections.sort(routeEntries);
+        return selected.toString() + '|' + links.getInterfaceName() + '|'
+                + addressEntries + '|' + routeEntries;
     }
 
     private LanNetworkPath selectLanTransferPath(ConnectivityManager cm) throws java.io.IOException {
@@ -3010,23 +3112,54 @@ public class TrackingService extends Service implements LocationListener {
      * Only explicit LOCAL_INTERFACE_CANDIDATE secondary paths may start a separate listener.
      */
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason) {
-        try {
-            refreshLanChatListenerPathPlan(cm, reason, currentLanTransferPathSet(cm));
-        } catch (Exception unavailable) {
-            if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
-            FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
-                    + "plan and listeners reason=" + reason
-                    + " error=" + unavailable.getClass().getSimpleName());
+        if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+        // Startup can race NetworkCallback refreshes. Capture and publish under the same lock;
+        // otherwise a slow startup snapshot captured first could overwrite a newer callback
+        // snapshot that completed while startup was waiting to publish.
+        synchronized (lanPathReconcileLock) {
+            try {
+                refreshLanChatListenerPathPlan(cm, reason, currentLanTransferPathSet(cm));
+            } catch (Exception unavailable) {
+                if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
+                        + "plan and listeners reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+            }
         }
     }
 
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,
             LanTransferPathSet paths) {
         synchronized (lanPathReconcileLock) {
+            final Network preferredWifiNetwork;
+            try {
+                if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
+                if ("UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())) {
+                    throw new java.io.IOException("Primary Wi-Fi selection is ambiguous or incomplete");
+                }
+                preferredWifiNetwork = paths.primaryWifiNetwork();
+            } catch (Exception unavailable) {
+                if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                FileLogger.logD("CHAT", "LAN chat path snapshot incomplete; retaining last complete "
+                        + "plan and listeners reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+                return;
+            }
+            refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork);
+        }
+    }
+
+    /**
+     * Reconcile an already validated immutable Path Set. The Network argument is selected by
+     * the production ConnectivityManager snapshot path; tests may supply a deterministic
+     * preferred Network without emulating Android's callback/capability enumeration.
+     */
+    private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,
+            Network preferredWifiNetwork) {
+        synchronized (lanPathReconcileLock) {
             final LanChatListenerPathPlan nextPlan;
             try {
                 if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
-                Network preferredWifiNetwork = selectWifiLanNetwork(cm);
                 nextPlan = paths.size() == 0 ? null
                         : LanChatListenerPathPlan.from(paths, preferredWifiNetwork);
             } catch (Exception unavailable) {
@@ -3077,6 +3210,11 @@ public class TrackingService extends Service implements LocationListener {
             boolean activePrimaryPathMissing = activePrimary != null
                     && activePrimary.pathVersion != null
                     && !lanPathLifecycle.isCurrent(activePrimary.pathVersion);
+            // Path Generation survives Snapshot-only changes; the concrete primary
+            // Listener Lease/Owner does not. Replace only this resource incarnation.
+            boolean activePrimarySnapshotStale = !activePrimaryPathMissing
+                    && LanChatListenerPathPlan.primaryListenerSnapshotIsStale(
+                            activePrimary, update[0].current);
 
             if (paths.size() == 0) {
                 if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(null)) {
@@ -3092,13 +3230,15 @@ public class TrackingService extends Service implements LocationListener {
 
             boolean activePrimaryNeedsPathOwner = requiresPathOwnedPrimaryListenerRestart(
                     activePrimary, nextPlan != null);
-            if (activePrimaryPathMissing || activePrimaryNeedsPathOwner
-                    || needsLocalPrimaryListenerRebind(nextPlan)) {
+            if (activePrimaryPathMissing || activePrimarySnapshotStale
+                    || activePrimaryNeedsPathOwner || needsLocalPrimaryListenerRebind(nextPlan)) {
                 String restartReason = activePrimaryPathMissing
                         ? "primary-path-identity-retired: " + reason
-                        : activePrimaryNeedsPathOwner
-                            ? "primary-path-owner-upgrade: " + reason
-                            : "local-primary-path-change: " + reason;
+                        : activePrimarySnapshotStale
+                            ? "primary-path-snapshot-changed: " + reason
+                            : activePrimaryNeedsPathOwner
+                                ? "primary-path-owner-upgrade: " + reason
+                                : "local-primary-path-change: " + reason;
                 requestRescueListenerRestart(restartReason);
             }
             FileLogger.logD("CHAT", "LAN chat path plan refreshed reason=" + reason
@@ -3463,7 +3603,7 @@ public class TrackingService extends Service implements LocationListener {
                 // for the same Network/AP event.
                 refreshLanChatListenerPathPlan(cm, reason, paths);
                 refreshLanTransferTcpListener(reason, cm, paths);
-                String current = buildWifiLanFingerprint(cm);
+                String current = paths.primaryWifiRouteFingerprint();
                 // A transient ConnectivityManager/API failure is not evidence that the LAN
                 // changed. Preserve the last known-good fingerprint and verified routes;
                 // a later callback will retry the comparison with a real snapshot.
@@ -4001,26 +4141,32 @@ public class TrackingService extends Service implements LocationListener {
      * Credentials remain encrypted by AndroidKeyStore with an explicit peer allow-list.
      */
     private void refreshLanTransferTcpListener(String reason) {
-        if (!LanTransferFeature.isEnabled(this) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                || serviceDestroyed) {
-            refreshLanTransferTcpListener(reason, null, null);
-            return;
+        // Snapshot capture and every resource mutation are one transaction. Reentrant calls
+        // from the shared Chat/Transfer refresh path keep using the same immutable Path Set.
+        synchronized (lanPathReconcileLock) {
+            if (!LanTransferFeature.isEnabled(this) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || serviceDestroyed || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferTcpListener(reason, null, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            final LanTransferPathSet paths;
+            try {
+                paths = currentLanTransferPathSet(cm);
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Shared transfer Path Set unavailable; retaining resources reason="
+                        + reason + " error=" + unavailable.getClass().getSimpleName());
+                return;
+            }
+            refreshLanTransferTcpListener(reason, cm, paths);
         }
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        final LanTransferPathSet paths;
-        try {
-            paths = currentLanTransferPathSet(cm);
-        } catch (Exception unavailable) {
-            FileLogger.logD("LAN_TRANSFER", "Shared transfer Path Set unavailable; retaining resources reason="
-                    + reason + " error=" + unavailable.getClass().getSimpleName());
-            return;
-        }
-        refreshLanTransferTcpListener(reason, cm, paths);
     }
 
     /** Reconcile all Transfer resources from one immutable Path Set captured for this event. */
     private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm,
             LanTransferPathSet paths) {
+        // Contract: callers that capture a Path Set for resource publication must hold
+        // lanPathReconcileLock continuously from capture through this reconciliation.
         synchronized (lanPathReconcileLock) {
             refreshLanTransferPairingControlHost(reason, paths);
             refreshLanTransferDiscovery(reason, paths);
@@ -4217,17 +4363,20 @@ public class TrackingService extends Service implements LocationListener {
      * peer credentials, because its purpose is to establish the first credential.
      */
     private void refreshLanTransferPairingControlHost(String reason) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                || !LanTransferFeature.isEnabled(this) || serviceDestroyed) {
-            refreshLanTransferPairingControlHost(reason, null);
-            return;
-        }
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        try {
-            refreshLanTransferPairingControlHost(reason, currentLanTransferPathSet(cm));
-        } catch (Exception unavailable) {
-            FileLogger.logD("LAN_TRANSFER", "Pairing host Path Set unavailable reason=" + reason
-                    + " error=" + unavailable.getClass().getSimpleName());
+        synchronized (lanPathReconcileLock) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || !LanTransferFeature.isEnabled(this) || serviceDestroyed
+                    || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferPairingControlHost(reason, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            try {
+                refreshLanTransferPairingControlHost(reason, currentLanTransferPathSet(cm));
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Pairing host Path Set unavailable reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+            }
         }
     }
 
@@ -4508,17 +4657,20 @@ public class TrackingService extends Service implements LocationListener {
 
     /** Start/refresh file-transfer discovery independently of credentials and chat UDP state. */
     private void refreshLanTransferDiscovery(String reason) {
-        if (!LanTransferFeature.isEnabled(this) || serviceDestroyed
-                || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            refreshLanTransferDiscovery(reason, null);
-            return;
-        }
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        try {
-            refreshLanTransferDiscovery(reason, currentLanTransferPathSet(cm));
-        } catch (Exception unavailable) {
-            FileLogger.logD("LAN_TRANSFER", "Discovery Path Set unavailable reason=" + reason
-                    + " error=" + unavailable.getClass().getSimpleName());
+        synchronized (lanPathReconcileLock) {
+            if (!LanTransferFeature.isEnabled(this) || serviceDestroyed
+                    || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferDiscovery(reason, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            try {
+                refreshLanTransferDiscovery(reason, currentLanTransferPathSet(cm));
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Discovery Path Set unavailable reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+            }
         }
     }
 
@@ -4880,17 +5032,20 @@ public class TrackingService extends Service implements LocationListener {
                     if (serviceDestroyed) return;
                     ConnectivityManager cm = (ConnectivityManager)
                             getSystemService(Context.CONNECTIVITY_SERVICE);
-                    if (cm != null) {
-                        String reason = "hotspot/tethering event: " + action;
-                        try {
-                            LanTransferPathSet paths = currentLanTransferPathSet(cm);
-                            refreshLanChatListenerPathPlan(cm, reason, paths);
-                            // OEM hotspot interfaces may not surface as ConnectivityManager
-                            // Networks, so the same complete snapshot reconciles Transfer too.
-                            refreshLanTransferTcpListener(reason, cm, paths);
-                        } catch (Exception unavailable) {
-                            FileLogger.logD("CHAT", "Hotspot refresh retained last complete Path Set: "
-                                    + unavailable.getClass().getSimpleName());
+                    synchronized (lanPathReconcileLock) {
+                        if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                        if (cm != null) {
+                            String reason = "hotspot/tethering event: " + action;
+                            try {
+                                // Capture once, then reconcile Chat and Transfer from this same
+                                // immutable snapshot while holding the shared transaction lock.
+                                LanTransferPathSet paths = currentLanTransferPathSet(cm);
+                                refreshLanChatListenerPathPlan(cm, reason, paths);
+                                refreshLanTransferTcpListener(reason, cm, paths);
+                            } catch (Exception unavailable) {
+                                FileLogger.logD("CHAT", "Hotspot refresh retained last complete Path Set: "
+                                        + unavailable.getClass().getSimpleName());
+                            }
                         }
                     }
                 });
@@ -10019,6 +10174,19 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /**
+     * Narrow socket-construction seam for deterministic Service lifecycle tests.
+     * Production always returns a fresh unbound DatagramSocket; listener ownership,
+     * binding policy, Lease publication and receive-loop behavior remain in this method.
+     * Keep socket creation behind this seam so lifecycle tests can release a blocked receive loop.
+     */
+    DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+        return new DatagramSocket(null);
+    }
+
+    /** Test seam for deterministically ordering an exiting primary receive loop. */
+    void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {}
+
     private void startRescueListener() {
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
@@ -10026,12 +10194,9 @@ public class TrackingService extends Service implements LocationListener {
                 ? null : listenerPlanSnapshot.primary();
         final boolean primaryIsLocalCandidate = plannedPrimaryPath != null
                 && plannedPrimaryPath.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE;
-        final String listenerPathFingerprint = primaryIsLocalCandidate
-                ? plannedPrimaryPath.diagnosticFingerprint()
-                : (wifiLanFingerprint == null || wifiLanFingerprint.isEmpty())
-                    ? (plannedPrimaryPath == null ? wifiLanFingerprint
-                            : plannedPrimaryPath.diagnosticFingerprint())
-                    : wifiLanFingerprint;
+        // wifiLanFingerprint is a transport-change detector, not a Path Snapshot credential.
+        final String listenerPathFingerprint = LanChatListenerPathPlan.primaryListenerFingerprint(
+                plannedPrimaryPath, wifiLanFingerprint);
         if (listenerPathFingerprint == null || listenerPathFingerprint.trim().isEmpty()) {
             FileLogger.log(this, "UDP", "⏸ Listener start deferred: LAN Path Fingerprint is not ready");
             return;
@@ -10106,7 +10271,7 @@ public class TrackingService extends Service implements LocationListener {
                 // Thread.start() may race onDestroy() after the owner reference is published.
                 // Exit before opening/binding a socket when teardown already won that race.
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                rescueSocket = new DatagramSocket(null);
+                rescueSocket = createPrimaryListenerSocket();
                 final DatagramSocket candidateSocket = rescueSocket;
                 final java.util.concurrent.atomic.AtomicBoolean socketAttached =
                         new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -10513,6 +10678,11 @@ public class TrackingService extends Service implements LocationListener {
                     networkGenerationChanged = ownsListener
                             && listenerGeneration != lanSocketGeneration.get();
                 }
+
+                // Test seam after this concrete listener's Lease, socket, and owner have
+                // been retired, but before retry/handoff scheduling. A replacement may now
+                // publish without the old finally tail being able to revoke its resources.
+                onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance);
 
                 // A deliberate stop or path-generation handoff is not a retryable failure.
                 // All other bind, Lease-capture, and receive-loop failures share one budget.
@@ -11170,8 +11340,9 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void closeLanChatIngressSocket() {
         DatagramSocket socketToClose;
+        LanChatListenerInstance activeInstance;
         synchronized (rescueLock) {
-            LanChatListenerInstance activeInstance = activeLanChatListenerInstance;
+            activeInstance = activeLanChatListenerInstance;
             if (activeInstance != null) activeInstance.requestStop();
             socketToClose = activeInstance != null ? activeInstance.socket() : rescueSocketRef;
             if (rescueSocketRef == socketToClose) rescueSocketRef = null;
@@ -11185,6 +11356,12 @@ public class TrackingService extends Service implements LocationListener {
                 FileLogger.log(this, "SERVICE", "⚠️ close rescueSocket 失败: "
                         + e.getClass().getSimpleName());
             }
+        }
+        // The primary receive-loop finally block normally releases this claim, but
+        // teardown must also retire it when the worker never started or has no thread.
+        // removeInstance is identity-checked, so a late worker cannot remove a replacement.
+        if (activeInstance != null) {
+            lanChatListenerRuntime.removeInstance(activeInstance);
         }
         // Retire every secondary owner on service teardown. Each worker is marked stale
         // before its lease/socket/thread is stopped, and blocking operations occur outside
@@ -11519,8 +11696,10 @@ public class TrackingService extends Service implements LocationListener {
             super.onAvailable(network);
             TrackingService s = serviceRef.get();
             if (s != null && !s.serviceDestroyed) {
-                s.lanNetworkEventFilter.onAvailable(network);
-                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi available"));
+                if (s.lanNetworkEventFilter.onAvailable(network)) {
+                    s.executeMaintenance("wifi-lan-refresh",
+                            () -> s.refreshWifiLanTransport("Wi-Fi available"));
+                }
             }
         }
         @Override public void onLost(Network network) {

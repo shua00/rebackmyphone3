@@ -14,6 +14,8 @@ chat.py — 局域网对讲机 Web 前端（代理/独立双模，v2-only）
 """
 
 import socket
+import atexit
+import signal
 import threading
 import datetime
 import json
@@ -25,10 +27,46 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # ================= 配置区 =================
-WEB_PORT = 8082
-UDP_DEVICE_PORT = 8888
-UDP_PORT = 8890  # 独立监听端口，避免与 server2/rescue2 冲突
+def _read_env_port(name, default):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return int(default)
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("{} must be an integer port".format(name)) from exc
+    if not 1 <= value <= 65535:
+        raise ValueError("{} must be between 1 and 65535".format(name))
+    return value
+
+
+def _read_env_port_value(raw, name):
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("{} contains a non-integer port".format(name)) from exc
+    if not 1 <= value <= 65535:
+        raise ValueError("{} contains a port outside 1..65535".format(name))
+    return value
+
+
+def _read_peer_ports():
+    ports = [UDP_DEVICE_PORT]
+    raw = os.environ.get("DF_LAN_PEER_UDP_PORTS", "8887,8888,8889,8890")
+    for item in raw.split(","):
+        item = item.strip()
+        if item:
+            port = _read_env_port_value(item, "DF_LAN_PEER_UDP_PORTS")
+            if port not in ports:
+                ports.append(port)
+    return tuple(port for port in ports if port != UDP_PORT)
+
+
+WEB_PORT = _read_env_port("DF_CHAT_WEB_PORT", 8082)
+UDP_DEVICE_PORT = _read_env_port("DF_CHAT_UDP_DEVICE_PORT", 8888)
+UDP_PORT = _read_env_port("DF_CHAT_UDP_LISTEN_PORT", 8890)
 UDP_LISTENER_SOCKET = None
+_V2_STOP_EVENT = threading.Event()
 UDP_CHAT_SEND_LOCK = threading.Lock()
 _V2_RECOVERY_RETRY_PEERS = set()
 _V2_FRAGMENT_WINDOW_PEERS = set()
@@ -40,13 +78,20 @@ _V2_RECOVERY_SCHEMA_READY = False
 
 
 RESCUE_SECRET = "your_private_secret_key"  # ⚠️ 必须与手机端一致
-from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
-PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_history.sqlite3"), "chat.py")
-SERVER2_URL = "http://127.0.0.1:8080"      # server2.py 的地址
+from lan_p2p_core import LanP2PStorageError, is_supported_peer_udp_port, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
+CHAT_DB = os.environ.get(
+    "DF_CHAT_DB_PATH",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_history.sqlite3"))
+PEER_NODE_ID = load_stable_peer_id(CHAT_DB, "chat.py")
+SERVER2_URL = os.environ.get("DF_CHAT_SERVER2_URL", "http://127.0.0.1:8080").rstrip("/")
+SERVER2_HEALTH_URL = os.environ.get(
+    "DF_CHAT_HEALTH_URL", SERVER2_URL.replace(":8080", ":8081"))
+CHAT_MODE = os.environ.get("DF_CHAT_MODE", "auto").strip().lower()
+if CHAT_MODE not in ("auto", "standalone", "proxy"):
+    raise ValueError("DF_CHAT_MODE must be auto, standalone, or proxy")
 # ==========================================
 
 PROXY_MODE = False          # 由启动时探测决定
-CHAT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_history.sqlite3")
 print_lock = threading.Lock()
 
 
@@ -204,7 +249,11 @@ from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addre
 
 
 def get_subnet_broadcasts():
-    """Return explicit directed broadcasts from active local interfaces."""
+    """Return explicit directed broadcasts, with a deterministic harness override."""
+    configured = os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES")
+    if configured is not None:
+        return tuple(dict.fromkeys(
+            item.strip() for item in configured.split(",") if item.strip()))
     try:
         return directed_broadcast_addresses(enumerate_ipv4_paths())
     except Exception:
@@ -217,17 +266,24 @@ def get_subnet_broadcast():
     return targets[0] if targets else "255.255.255.255"
 
 
+def get_peer_discovery_targets():
+    """Use the explicit harness targets exclusively; retain production fallback otherwise."""
+    targets = list(get_subnet_broadcasts())
+    if os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES") is None:
+        targets.append("255.255.255.255")
+    return tuple(dict.fromkeys(targets))
+
+
 # [F1] 独立模式聊天广播：逐活动接口定向广播 + 全局广播，每目标有限重试
 def broadcast_chat_message(payload_str):
     data = payload_str.encode('utf-8')
-    targets = list(get_subnet_broadcasts())
-    targets.append("255.255.255.255")
+    targets = list(get_peer_discovery_targets())
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     try:
         for t in targets:
-            for target_port in (UDP_DEVICE_PORT, 8887, 8889, UDP_PORT):
+            for target_port in _read_peer_ports():
                 for _ in range(3):
                     try:
                         sock.sendto(data, (t, target_port))
@@ -288,7 +344,7 @@ def send_chat_v2(body, display_name, message_id):
                 for peer in peer_snapshot:
                     endpoint_ip = peer.get("endpoint_ip") or ""
                     endpoint_port = int(peer.get("endpoint_port") or UDP_DEVICE_PORT)
-                    if endpoint_ip and endpoint_port in (8887, 8888, 8889, 8890):
+                    if endpoint_ip and is_supported_peer_udp_port(endpoint_port):
                         send_outgoing_fragment_window(
                             sock, CHAT_DB, "chat.py", message_id, peer["peer_id"],
                             body, created, (endpoint_ip, endpoint_port), PEER_NODE_ID,
@@ -301,8 +357,7 @@ def send_chat_v2(body, display_name, message_id):
                     sock, CHAT_DB, "chat.py", message_id, probe, RESCUE_SECRET,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
         else:
-            targets = list(get_subnet_broadcasts())
-            targets.append("255.255.255.255")
+            targets = list(get_peer_discovery_targets())
             destinations = build_chat_discovery_destinations(targets, UDP_PORT)
             if long_message:
                 send_discovery_fragment_window(
@@ -425,9 +480,9 @@ def _advance_v2_fragment_windows(sock, peer_id, fallback_addr=None, retry_round=
     for row in rows:
         endpoint_ip = row.get("endpoint_ip") or ""
         endpoint_port = int(row.get("endpoint_port") or 0)
-        if (not endpoint_ip or endpoint_port not in (8887, 8888, 8889, 8890)) and fallback_addr:
+        if (not endpoint_ip or not is_supported_peer_udp_port(endpoint_port)) and fallback_addr:
             endpoint_ip, endpoint_port = fallback_addr[0], int(fallback_addr[1])
-        if not endpoint_ip or endpoint_port not in (8887, 8888, 8889, 8890):
+        if not endpoint_ip or not is_supported_peer_udp_port(endpoint_port):
             continue
         try:
             send_outgoing_fragment_window(
@@ -504,7 +559,7 @@ def _retry_deferred_v2_peer_recoveries():
                 target_port = int(peer.get("endpoint_port") or 0)
             except (TypeError, ValueError):
                 target_port = 0
-            if target_port not in (8887, 8888, 8889, 8890):
+            if not is_supported_peer_udp_port(target_port):
                 _advance_v2_fragment_windows(sock, peer_id, retry_round=True)
                 if peer_id in recovery_event_peers:
                     unresolved_recovery_peers.add(peer_id)
@@ -570,7 +625,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     if packet_type == "peer.hello":
         nonce = str(envelope.get("nonce") or "")
         if (not sender or not nonce
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         # Receipt proves inbound reachability only. Keep the route suspect until
         # our own nonce-bound challenge receives a matching peer.ack.
@@ -613,7 +668,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         fragment_index = envelope.get("fragment_index")
         if (target != PEER_NODE_ID or envelope.get("status") != "received"
                 or not sender or type(fragment_index) is not int
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         active_route = peer_endpoint_matches(CHAT_DB, "chat.py", sender, addr[0], addr[1])
         sent_endpoint_route = outgoing_ack_endpoint_matches(
@@ -650,7 +705,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         target = envelope.get("target_peer_id", "*")
         message_id = str(envelope.get("message_id") or "")
         if (target not in ("*", PEER_NODE_ID) or not sender or not message_id
-                or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+                or not is_supported_peer_udp_port(addr[1])):
             return
         try:
             stored = store_incoming_chat_fragment(CHAT_DB, "chat.py", sender, envelope)
@@ -735,28 +790,52 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
         "LAN packet handler failed (chat.py/" + lane + "): " + type(exc).__name__))
 
 
+def _handle_process_signal(signum, frame):
+    _V2_STOP_EVENT.set()
+    sock = UDP_LISTENER_SOCKET
+    if sock is not None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    raise SystemExit(128 + int(signum))
+
+
+def _install_shutdown_handlers():
+    signal.signal(signal.SIGTERM, _handle_process_signal)
+    signal.signal(signal.SIGINT, _handle_process_signal)
+
+
+atexit.register(_V2_PACKET_DISPATCHER.close)
+
+
 def udp_listener():
     global UDP_LISTENER_SOCKET
-    while True:
+    while not _V2_STOP_EVENT.is_set():
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         try:
             udp_sock.bind(('0.0.0.0', UDP_PORT))
+            udp_sock.settimeout(0.5)
+            if not _V2_PACKET_DISPATCHER.start():
+                raise RuntimeError("LAN packet dispatcher workers did not become ready")
             UDP_LISTENER_SOCKET = udp_sock
             _start_v2_recovery_retry_worker()
-            subnet_broadcasts = list(get_subnet_broadcasts())
-            subnet_broadcasts.append("255.255.255.255")
+            subnet_broadcasts = list(get_peer_discovery_targets())
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "chat.py", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_PORT, [8888, 8887, 8889],
+                UDP_PORT, list(_read_peer_ports()),
                 list(dict.fromkeys(subnet_broadcasts)),
                 db_path=CHAT_DB, receiver_scope="chat.py")
             print(f"🎧 UDP 监听已启动 (端口 {UDP_PORT})，等待对讲机消息...")
             print(f"📡 chat.py startup peer beacon sent={announced}")
-            while True:
+            while not _V2_STOP_EVENT.is_set():
                 # [B2] 1024 → 4096，避免长消息被 UDP 层截断
-                data, addr = udp_sock.recvfrom(4096)
+                try:
+                    data, addr = udp_sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
                 if data[:1] == b"{":
                     try: envelope = decode_packet(data, RESCUE_SECRET)
                     except ValueError: envelope = None
@@ -765,6 +844,8 @@ def udp_listener():
                             print("⚠️ chat.py LAN packet queue full; sender retry required: " + str(envelope.get("type")))
                         continue
         except OSError as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             if e.errno in (98, 10048) or "Address already in use" in str(e):
                 print(f"❌ UDP {UDP_PORT} 暂时被占用，10s 后重试: {e}")
                 time.sleep(10)
@@ -772,6 +853,8 @@ def udp_listener():
                 print(f"❌ UDP 监听异常，5s 后重试: {e}")
                 time.sleep(5)
         except Exception as e:
+            if _V2_STOP_EVENT.is_set():
+                break
             print(f"❌ UDP 监听异常，5s 后重试: {e}")
             time.sleep(5)
         finally:
@@ -781,8 +864,44 @@ def udp_listener():
             except Exception: pass
 
 
+def _runtime_health_snapshot():
+    db_ok = False
+    try:
+        conn = sqlite3.connect(CHAT_DB, timeout=1)
+        conn.execute("SELECT 1").fetchone()
+        conn.close()
+        db_ok = True
+    except Exception:
+        pass
+    dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+    if PROXY_MODE:
+        try:
+            with urllib.request.urlopen(SERVER2_HEALTH_URL + "/health", timeout=1) as response:
+                backend = json.loads(response.read().decode("utf-8", errors="replace"))
+            udp_ready = bool(backend.get("ready"))
+        except Exception:
+            udp_ready = False
+    else:
+        udp_ready = bool(UDP_LISTENER_SOCKET is not None and dispatcher_ready)
+    ready = bool(db_ok and udp_ready)
+    return {"status": "ok" if ready else "degraded", "alive": True,
+            "ready": ready, "db_status": "ok" if db_ok else "error",
+            "udp_status": "ready" if udp_ready else "not_ready",
+            "dispatcher_ready": dispatcher_ready, "proxy_mode": bool(PROXY_MODE)}
+
+
 class RequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in ("/health", "/ready"):
+            health = _runtime_health_snapshot()
+            status = 200 if self.path == "/health" or health["ready"] else 503
+            body = json.dumps(health, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == '/history':
             if PROXY_MODE:
                 # 代理模式：从 server2.py 拉取
@@ -891,7 +1010,11 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    PROXY_MODE = is_server2_running()
+    _install_shutdown_handlers()
+    PROXY_MODE = (CHAT_MODE == "proxy" or
+                   (CHAT_MODE == "auto" and is_server2_running()))
+    if CHAT_MODE == "proxy" and not is_server2_running():
+        raise RuntimeError("DF_CHAT_MODE=proxy but configured server2 endpoint is unavailable")
 
     print("=" * 50)
     if PROXY_MODE:
@@ -902,7 +1025,7 @@ if __name__ == '__main__':
         print("   提示：启动后 server2.py 若重启/掉线，本进程不会自动切换模式，需重启 chat.py")
     else:
         print("🔌 未检测到 server2.py → chat.py 进入【独立模式】")
-        print(f"   自行监听 UDP {UDP_PORT}，向 8888/8889/8890 发送子网+全局广播")
+        print(f"   自行监听 UDP {UDP_PORT}，广播目标端口: {_read_peer_ports()}")
         subnet = get_subnet_broadcast()
         print(f"   当前子网广播地址: {subnet if subnet != '255.255.255.255' else '(未检测到内网 IP，仅全局广播)'}")
         threading.Thread(target=udp_listener, daemon=True).start()
@@ -913,4 +1036,6 @@ if __name__ == '__main__':
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        _V2_STOP_EVENT.set()
+        _V2_PACKET_DISPATCHER.close()
         print("\n👋 退出。")

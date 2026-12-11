@@ -1,5 +1,6 @@
 package com.example.devicefinder;
 
+import android.net.Network;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,8 +20,11 @@ import java.util.Set;
 public final class LanTransferPathSet {
     private final List<LanNetworkPath> paths;
     private final String fingerprint;
+    private final Network primaryWifiNetwork;
+    private final String primaryWifiRouteFingerprint;
 
-    private LanTransferPathSet(List<LanNetworkPath> paths) {
+    private LanTransferPathSet(List<LanNetworkPath> paths, Network primaryWifiNetwork,
+            String primaryWifiRouteFingerprint) {
         this.paths = Collections.unmodifiableList(new ArrayList<>(paths));
         StringBuilder value = new StringBuilder();
         for (LanNetworkPath path : paths) {
@@ -28,6 +32,9 @@ public final class LanTransferPathSet {
             value.append(path.snapshotFingerprint());
         }
         this.fingerprint = value.toString();
+        this.primaryWifiNetwork = primaryWifiNetwork;
+        this.primaryWifiRouteFingerprint = primaryWifiRouteFingerprint == null
+                || primaryWifiRouteFingerprint.isEmpty() ? "UNAVAILABLE" : primaryWifiRouteFingerprint;
     }
 
     /**
@@ -41,6 +48,32 @@ public final class LanTransferPathSet {
     public static LanTransferPathSet select(List<LanNetworkPath> androidNetworkPaths,
             List<LanNetworkPath> localCandidates, Set<String> excludedInterfaces)
             throws IOException {
+        return select(androidNetworkPaths, localCandidates, excludedInterfaces, null, "NO_WIFI");
+    }
+
+    /** Build the same immutable path set together with its selected primary Wi-Fi route view. */
+    public static LanTransferPathSet select(List<LanNetworkPath> androidNetworkPaths,
+            List<LanNetworkPath> localCandidates, Set<String> excludedInterfaces,
+            Network primaryWifiNetwork, String primaryWifiRouteFingerprint)
+            throws IOException {
+        if (primaryWifiNetwork != null) {
+            boolean represented = false;
+            if (androidNetworkPaths != null) {
+                for (LanNetworkPath path : androidNetworkPaths) {
+                    if (path != null && primaryWifiNetwork.equals(path.network)
+                            && path.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
+                        represented = true;
+                        break;
+                    }
+                }
+            }
+            if (!represented) throw new IOException("Primary Wi-Fi Network is absent from the Path Set");
+            if (primaryWifiRouteFingerprint == null || primaryWifiRouteFingerprint.isEmpty()
+                    || "NO_WIFI".equals(primaryWifiRouteFingerprint)
+                    || "UNAVAILABLE".equals(primaryWifiRouteFingerprint)) {
+                throw new IOException("Selected primary Wi-Fi route snapshot is incomplete");
+            }
+        }
         Map<LanPathIdentity, LanNetworkPath> selected = new LinkedHashMap<>();
         Set<String> representedInterfaces = new HashSet<>();
         Set<String> representedAddresses = new HashSet<>();
@@ -92,7 +125,7 @@ public final class LanTransferPathSet {
             return identityOrder != 0 ? identityOrder
                     : left.snapshotFingerprint().compareTo(right.snapshotFingerprint());
         });
-        return new LanTransferPathSet(ordered);
+        return new LanTransferPathSet(ordered, primaryWifiNetwork, primaryWifiRouteFingerprint);
     }
 
     private static boolean samePath(LanNetworkPath left, LanNetworkPath right) {
@@ -110,6 +143,15 @@ public final class LanTransferPathSet {
     public int size() { return paths.size(); }
     /** Snapshot-set fingerprint; changes when any member path configuration changes. */
     public String snapshotFingerprint() { return fingerprint; }
+
+    /** Selected socket-bound Wi-Fi Network from this same enumeration, or null when absent/ambiguous. */
+    public Network primaryWifiNetwork() { return primaryWifiNetwork; }
+
+    /**
+     * Full selected Wi-Fi LinkProperties fingerprint. Deliberately separate from the Path Set
+     * fingerprint so route-only changes can rebind the primary socket without changing Path Identity.
+     */
+    public String primaryWifiRouteFingerprint() { return primaryWifiRouteFingerprint; }
 
     /** Compatibility alias for existing reconciliation code. */
     @Deprecated

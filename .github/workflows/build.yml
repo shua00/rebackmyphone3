@@ -13,6 +13,7 @@ on:
       - "master"
       - "feature/lan-p2p-v2-only"
       - "fix/p0-ts-net-01-no-wifi-lease-20261209"
+      - "fix/primary-snapshot-dispatch-20261210"
     paths:
       # Android source and build inputs
       - "app/**"
@@ -37,6 +38,9 @@ on:
       - "lan_p2p_three_node_simulator.py"
       - "tools/run_unittest_report.py"
       - "tools/rescue2_diagnostic_simulator.py"
+      - "tools/package_server2_deploy.py"
+      - "tools/armbian_candidate_preflight.py"
+      - "deploy/armbian-server2/**"
       - "lan_p2p_transfer_runtime.py"
       - "lan_p2p_transfer_service.py"
       - "lan_p2p_transfer_provision.py"
@@ -122,6 +126,22 @@ jobs:
         run: |
           python -m py_compile lan_p2p_socket_binding.py tests/test_lan_p2p_socket_binding.py
           python -m unittest discover -s tests -p test_lan_p2p_socket_binding.py -v
+  validate-windows-server2-lifecycle:
+    name: Validate server2.py process lifecycle (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install server runtime dependencies
+        run: python -m pip install -r requirements-lan-p2p.txt
+      - name: Compile server and Windows lifecycle harness
+        run: python -m py_compile server2.py lan_p2p_core.py lan_p2p_network_paths.py tests/test_server2_windows_lifecycle.py
+      - name: Run native server2 process, Ready, UDP peer handshake, and graceful-stop gate
+        run: python -m unittest discover -s tests -p test_server2_windows_lifecycle.py -v
   validate-three-node-simulator:
     name: Validate three-node simulator (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -162,8 +182,43 @@ jobs:
       - name: Run Rescue2 deterministic fixtures
         run: python tools/run_unittest_report.py --start-dir tests --pattern test_rescue2_diagnostic_simulator.py
 
+  package-server2-armbian:
+    name: Build and verify minimal Armbian server2 package
+    needs: [validate-python, validate-windows-server2-lifecycle, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install isolated server runtime dependency for preflight validation
+        run: python -m pip install -r requirements-lan-p2p.txt
+      - name: Compile and test read-only Armbian preflight
+        run: |
+          python -m py_compile tools/armbian_candidate_preflight.py tests/test_armbian_candidate_preflight.py
+          python -m unittest discover -s tests -p test_armbian_candidate_preflight.py -v
+      - name: Test package contents and reproducibility
+        run: python -m unittest discover -s tests -p test_server2_deploy_package.py -v
+      - name: Build minimal deployment archive and SHA-256
+        run: python tools/package_server2_deploy.py --source-root . --output-dir dist
+      - name: Inspect archive manifest and checksum
+        run: |
+          python -c "import zipfile,glob; p=glob.glob('dist/*.zip')[0]; z=zipfile.ZipFile(p); print(z.namelist()); assert len(z.namelist()) == 8"
+          cd dist
+          sha256sum -c *.zip.sha256
+      - name: Upload Armbian minimal deployment candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: server2-armbian-minimal-candidate
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+
   build:
-    needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [package-server2-armbian, detect-android-changes, validate-python, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:

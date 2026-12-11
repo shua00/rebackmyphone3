@@ -1,4 +1,5 @@
 """Shared, dependency-free persistence primitives for LAN P2P services."""
+import os
 import queue
 import sqlite3
 import threading
@@ -17,6 +18,37 @@ MAX_PEER_ID_BYTES = 128
 MAX_DATAGRAM_BYTES = 1200
 MAX_OUTBOX_TARGET_ATTEMPTS = 8
 OUTBOX_RETRY_RECOVERY_COOLDOWN_MS = 60_000
+
+def _configured_peer_udp_ports():
+    raw = os.environ.get("DF_LAN_PEER_UDP_PORTS")
+    if raw is None:
+        raw = "8887,8888,8889,8890"
+    ports = []
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            port = int(item)
+        except ValueError as exc:
+            raise ValueError("DF_LAN_PEER_UDP_PORTS must contain integer ports") from exc
+        if not 1 <= port <= 65535:
+            raise ValueError("DF_LAN_PEER_UDP_PORTS ports must be between 1 and 65535")
+        if port not in ports:
+            ports.append(port)
+    if not ports:
+        raise ValueError("DF_LAN_PEER_UDP_PORTS must contain at least one UDP port")
+    return tuple(ports)
+
+
+LAN_CHAT_DISCOVERY_PORTS = _configured_peer_udp_ports()
+
+
+def is_supported_peer_udp_port(value):
+    try:
+        return int(value) in LAN_CHAT_DISCOVERY_PORTS
+    except (TypeError, ValueError):
+        return False
 
 
 class LanP2PStorageError(RuntimeError):
@@ -46,6 +78,7 @@ class BoundedPacketDispatcher:
         self._message_queue = queue.Queue(maxsize=int(message_capacity))
         self._start_lock = threading.Lock()
         self._workers = []
+        self._worker_ready_events = []
         self._closed = threading.Event()
 
     def _start_workers(self):
@@ -57,19 +90,42 @@ class BoundedPacketDispatcher:
                         ("ack", self._ack_queue),
                         ("peer", self._peer_queue),
                         ("message", self._message_queue)):
+                    ready_event = threading.Event()
                     worker = threading.Thread(
                         target=self._run_lane,
-                        args=(target_queue, lane),
+                        args=(target_queue, lane, ready_event),
                         daemon=True,
                         name="lan-p2p-" + self._name + "-" + lane)
+                    self._worker_ready_events.append(ready_event)
                     self._workers.append(worker)
                     worker.start()
             return True
 
+    def start(self, timeout_seconds=2.0):
+        """Start all dispatch lanes and wait until every worker has entered its receive loop."""
+        if not self._start_workers():
+            return False
+        with self._start_lock:
+            ready_events = tuple(self._worker_ready_events)
+        deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+        for ready_event in ready_events:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0 or not ready_event.wait(remaining):
+                return False
+        return not self._closed.is_set()
+
+    @property
+    def is_ready(self):
+        if self._closed.is_set():
+            return False
+        with self._start_lock:
+            ready_events = tuple(self._worker_ready_events)
+        return len(ready_events) == 3 and all(event.is_set() for event in ready_events)
+
     def submit(self, envelope, sock, addr):
         if not isinstance(envelope, dict) or self._closed.is_set():
             return False
-        if not self._start_workers():
+        if not self.start():
             return False
         packet_type = envelope.get("type")
         if packet_type in ("chat.ack", "chat.fragment.ack"):
@@ -84,7 +140,8 @@ class BoundedPacketDispatcher:
         except queue.Full:
             return False
 
-    def _run_lane(self, target_queue, lane):
+    def _run_lane(self, target_queue, lane, ready_event):
+        ready_event.set()
         while not self._closed.is_set() or not target_queue.empty():
             try:
                 item = target_queue.get(timeout=0.1)
@@ -537,6 +594,24 @@ def ensure_outbox_retry_schema(db_path):
     try:
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
+        # Peer identity/lease state is a base dependency of retry scans. Initialize
+        # it here so a fresh database never relies on a later HELLO/challenge path.
+        conn.execute("""CREATE TABLE IF NOT EXISTS lan_peers (
+            receiver_scope TEXT NOT NULL,
+            peer_id TEXT NOT NULL,
+            peer_type TEXT NOT NULL DEFAULT 'unknown',
+            service_id TEXT NOT NULL DEFAULT '',
+            protocol_version INTEGER NOT NULL DEFAULT 2,
+            capabilities TEXT NOT NULL DEFAULT '',
+            network_scope TEXT NOT NULL DEFAULT '',
+            endpoint_ip TEXT NOT NULL DEFAULT '',
+            endpoint_port INTEGER NOT NULL DEFAULT 0,
+            last_seen_at REAL NOT NULL DEFAULT 0,
+            last_verified_at REAL NOT NULL DEFAULT 0,
+            lease_expires_at REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'suspect',
+            PRIMARY KEY(receiver_scope, peer_id)
+        )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS lan_outbox (
             message_id TEXT PRIMARY KEY NOT NULL, sender_scope TEXT NOT NULL,
             sender_peer_id TEXT NOT NULL, message_type TEXT NOT NULL DEFAULT 'chat',
@@ -647,6 +722,56 @@ def next_peer_recovery_eligible_at_ms(db_path, sender_scope, peer_id, now_ms=Non
     finally:
         if conn is not None:
             _safe_close(conn)
+
+
+def next_outgoing_retry_due_at_ms(db_path, sender_scope, now_ms=None):
+    """Return the next durable retry/cooldown deadline, or None when the ledger is idle."""
+    if not sender_scope:
+        return None
+    conn = None
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    retry_delay = """CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
+        WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
+        ELSE 60000 END"""
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        row = conn.execute("""SELECT MIN(next_due_at_ms) FROM (
+            SELECT CASE WHEN t.attempt_count=0 THEN ?
+                        ELSE t.last_attempt_at + """ + retry_delay + """ END AS next_due_at_ms
+            FROM lan_outbox o
+            JOIN lan_outbox_targets t ON t.message_id=o.message_id
+            LEFT JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
+            WHERE o.sender_scope=? AND o.state NOT IN ('delivered','expired','waiting_peers')
+              AND t.status!='acked' AND t.attempt_count<?
+              AND ((p.status='active' AND p.lease_expires_at>?)
+                   OR (t.fragment_count>1 AND t.last_endpoint!=''))
+            UNION ALL
+            SELECT t.last_recovery_at_ms + ? AS next_due_at_ms
+            FROM lan_outbox o
+            JOIN lan_outbox_targets t ON t.message_id=o.message_id
+            WHERE o.sender_scope=? AND o.state NOT IN ('delivered','expired','waiting_peers')
+              AND t.status!='acked' AND t.attempt_count>=?
+              AND t.last_recovery_at_ms>0
+        )""", (now, str(sender_scope), str(sender_scope), MAX_OUTBOX_TARGET_ATTEMPTS,
+                now / 1000.0, OUTBOX_RETRY_RECOVERY_COOLDOWN_MS,
+                str(sender_scope), MAX_OUTBOX_TARGET_ATTEMPTS)).fetchone()
+        return int(row[0]) if row and row[0] is not None else None
+    except Exception as exc:
+        if conn is not None:
+            _safe_rollback(conn)
+        raise LanP2PStorageError("failed to read next LAN outbox retry deadline") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def recovery_scan_wait_timeout_seconds(next_due_at_ms, now_ms=None):
+    """Convert an absolute retry deadline into an Event.wait timeout; None means idle."""
+    if next_due_at_ms is None:
+        return None
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    return max(0.0, (int(next_due_at_ms) - now) / 1000.0)
 
 
 def list_due_outgoing_peers(db_path, sender_scope, limit=500, now_ms=None):
@@ -1366,7 +1491,7 @@ def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
                             service_id=""):
     """Atomically consume a directed nonce and activate only its bound peer route."""
     if (not db_path or not receiver_scope or not nonce or not peer_id
-            or not endpoint_ip or int(endpoint_port or 0) not in (8887, 8888, 8889, 8890)):
+            or not endpoint_ip or not is_supported_peer_udp_port(endpoint_port)):
         return False
     conn = None
     try:
@@ -1452,7 +1577,7 @@ def send_directed_peer_challenge(sock, db_path, receiver_scope, sender_peer_id,
     """Challenge one observed route; only its matching reply can activate it."""
     import uuid
     if (sock is None or not target_peer_id or not target_ip
-            or int(target_port or 0) not in (8887, 8888, 8889, 8890)):
+            or not is_supported_peer_udp_port(target_port)):
         return False
     nonce = uuid.uuid4().hex
     if not remember_peer_challenge(db_path, receiver_scope, nonce,
@@ -2224,9 +2349,6 @@ def load_incoming_chat_fragments(db_path, receiver_scope, sender_peer_id,
             _safe_close(conn)
 
 
-LAN_CHAT_DISCOVERY_PORTS = (8888, 8887, 8889, 8890)
-
-
 def build_chat_discovery_destinations(ip_addresses, own_port):
     """Build deduplicated discovery destinations for every other LAN chat listener."""
     try:
@@ -2240,3 +2362,107 @@ def build_chat_discovery_destinations(ip_addresses, own_port):
             ips.append(ip)
     return [(ip, port) for ip in ips for port in LAN_CHAT_DISCOVERY_PORTS
             if port != excluded_port]
+
+
+def supervise_recovery_worker(worker_loop, stop_event=None, on_error=None,
+                                restart_delay_seconds=1.0, sleep_fn=None):
+    """Restart a returned or failed worker loop until an optional stop is requested."""
+    sleeper = sleep_fn or time.sleep
+    while stop_event is None or not stop_event.is_set():
+        try:
+            worker_loop()
+        except Exception as exc:
+            if on_error is not None:
+                on_error(exc)
+        if stop_event is not None and stop_event.is_set():
+            break
+        sleeper(max(0.0, float(restart_delay_seconds)))
+
+
+def process_recovery_work_batch(items, handler):
+    """Process a batch and return completed items plus the unprocessed suffix.
+
+    A handler exception does not discard the current item or later work. The
+    caller owns requeue policy and receives the original exception unchanged.
+    """
+    completed = []
+    batch = list(items)
+    for index, item in enumerate(batch):
+        try:
+            handler(item)
+        except Exception as exc:
+            return completed, batch[index:], exc
+        completed.append(item)
+    return completed, [], None
+
+
+def classify_recovery_scan_error(exc):
+    """Classify a recovery scan failure by whether retrying may resolve it."""
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        message = str(current).lower()
+        if isinstance(current, sqlite3.OperationalError):
+            if any(token in message for token in (
+                    "database is locked", "database is busy", "locked",
+                    "busy", "disk i/o error", "interrupted")):
+                return "transient"
+            return "persistent"
+        if isinstance(current, OSError):
+            if getattr(current, "errno", None) in (4, 11, 16, 24):
+                return "transient"
+            return "persistent"
+        if isinstance(current, (sqlite3.IntegrityError, sqlite3.ProgrammingError)):
+            return "persistent"
+        current = current.__cause__ or current.__context__
+    return "unknown"
+
+
+def recovery_scan_retry_delay_seconds(attempt, base_seconds=1.0, max_seconds=15.0):
+    """Return bounded exponential delay for consecutive recovery scan failures."""
+    try:
+        retry_number = max(1, int(attempt))
+        base = max(0.1, float(base_seconds))
+        ceiling = max(base, float(max_seconds))
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+    return min(ceiling, base * (2 ** min(retry_number - 1, 20)))
+
+
+class LanP2PRecoveryScanError(LanP2PStorageError):
+    """A recovery scan failed at a named stage; the original error remains chained."""
+
+    def __init__(self, stage):
+        self.stage = str(stage)
+        super().__init__("LAN recovery scan failed at " + self.stage)
+
+
+def scan_recovery_peer_snapshot(db_path, sender_scope, pending_peer_ids=None,
+                                fragment_window_peers=None, socket_is_open=None,
+                                due_peer_loader=None, known_peer_loader=None):
+    """Run one deterministic recovery scan and identify the exact failing stage.
+
+    Loaders are injectable for deterministic fault tests. Defaults are resolved at
+    call time so production callers always use the current storage implementations.
+    Returns None when the listener is no longer open; otherwise returns
+    (pending_peer_ids, known_peers).
+    """
+    due_loader = due_peer_loader or list_due_outgoing_peers
+    known_loader = known_peer_loader or list_known_peer_snapshot
+    pending = set(pending_peer_ids or ())
+    fragments = set(fragment_window_peers or ())
+    stage = "socket_state_check"
+    try:
+        if socket_is_open is not None and not socket_is_open():
+            return None
+        stage = "list_due_outgoing_peers"
+        pending.update(due_loader(db_path, sender_scope, limit=500))
+        if not pending and not fragments:
+            return pending, {}
+        stage = "list_known_peer_snapshot"
+        known = {row["peer_id"]: row
+                 for row in known_loader(db_path, sender_scope, limit=500)}
+        return pending, known
+    except Exception as exc:
+        raise LanP2PRecoveryScanError(stage) from exc

@@ -821,3 +821,103 @@ CI Run #3030 / ID `48526072073`，测试 HEAD `6389c6c4e5e5361a47f7b034e438ebd59
 workflow 临时 filter 已恢复；候选分支恢复提交 `47393010aefa104631fcc8336ad332c0bbb6aeae`，生产分支 HEAD 仍为 `3f48995e857212dd42b94063f9e2e398511f8161`，两分支 workflow Blob SHA 均为 `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63`，生产分支未修改。
 
 验证边界：CI 证明源码构建和静态契约通过，不能替代 Note8/ZTE 在启动自愈先于 NetworkCallback 的真实时序验证。下一轮安装 diagnostic APK 后，重点检查该异常是否消失、`LAN Path Plan ready; starting primary listener` 是否出现、随后是否出现 Listener Lease ready/UDP bound，以及消息/ACK 是否恢复。
+
+## 9. 真机 #3030 stale Dispatch 故障：代码根因与测试模型缺口（2026-12-10）
+
+### 9.1 已定位的指纹契约错误
+
+- 主 Listener 启动时，Android Network-backed Path 原先使用 wifiLanFingerprint 作为 Runtime Lease / Listener Instance 的 pathFingerprint。
+- wifiLanFingerprint 是网络变化检测签名，包含 Network、接口、LinkProperties 地址和路由；LanPathLifecycle 保存的授权指纹则是 LanNetworkPath.snapshotFingerprint()，包含 Path Kind、Network、接口、IPv4/Prefix 和 Broadcast。两者语义不同、格式也不同。
+- LanChatDispatchContext.isCurrent() 最终经 LanPathResourceOwner.matchesCurrentSnapshot() 精确比较 Lifecycle 当前 Snapshot。因此主 Listener 即使 Socket 成功绑定、Lease 可捕获，也无法取得有效发送授权；日志中的多端口 LAN UDP dispatch context is stale 与该路径吻合。
+- 修复原则：网络变化检测签名不得用作 Path Snapshot 授权凭据。完整 plannedPrimaryPath 存在时，主 Listener 必须使用 plannedPrimaryPath.snapshotFingerprint()；只有尚无完整 Path Plan 的兼容启动才可使用旧签名。
+
+### 9.2 Snapshot-only 更新的主 Listener 资源交接
+
+- Path Identity 与 Path Generation 不变时，Lifecycle 会发布新的 Snapshot；旧 Resource Owner 必须立即失去 Snapshot 授权。
+- 主 Listener 不能只检查 PathVersion 是否 current；还必须比较 active Listener 的 pathFingerprint 与当前 Lifecycle 中该 Identity 的 Snapshot Fingerprint。
+- 不匹配时只撤销/重建该主 Listener 的 Owner、Lease、Socket 和接收循环；不推进 Path Generation，不触碰其他 Path。
+- 新 Socket bind、Lease 发布和 Dispatch Context capture 必须使用同一新 Snapshot；稳定 Snapshot 不得重复重建。
+
+### 9.3 过去模型的明确漏测项
+
+此前模型分别覆盖了“Snapshot 变化使旧 Context 失效”和“路径迁移后 Outbox 可以恢复”，但没有覆盖两者之间的生产协调闭环。新增/补齐测试必须覆盖：
+
+1. 首次启动：主 Listener Lease Fingerprint 必须严格等于 Lifecycle 当前 Snapshot Fingerprint；不得把 transport-change fingerprint 混入授权。
+2. 稳定网络：重复相同 Path Plan 时不重建 Socket/Owner/Lease，不新增广播、不产生额外线程。
+3. 同一 Path Identity 的 IP、Prefix、Broadcast 或 LinkProperties Snapshot 变化：Generation 保持不变，旧 Context 不能发包，主 Listener 必须重建并使用新 Fingerprint，新 Context 可以发包。
+4. 只变化 Secondary Path：Primary Listener 不重建；未受影响 Path 的 Context 保持有效。
+5. Path Identity 真正消失：旧 Generation/Owner/Context 失效；路径重新出现取得新 Generation。
+6. Listener 绑定失败、端口占用、异步 bind 与 Snapshot 再次变化交错：旧 Listener 不能覆盖新 Lease，最终只允许最新完整 Snapshot 的资源存活。
+7. Service Epoch 变化/Service destroy 与 Listener 启动、Lease 发布、Dispatch 并发：旧 Service 不能复活或发送。
+8. PathSet 不完整、Network capabilities/link properties 暂不可用：保留最后完整 Plan，不误撤销当前资源；后续完整事件到来后必须收敛。
+9. STA、AP-only、STA+AP、多个 Wi-Fi Network、VPN+Wi-Fi、Cellular default + Wi-Fi LAN：分别验证 Path 选择、Socket bind 和授权指纹一致。
+10. Outbox：WINDOW 语义不变；路径恢复只恢复已固定/已准入目标，不扩张收件人；新 Context ready 后恢复旧消息，不依赖用户重复发送。
+
+### 9.4 仿真模型升级原则
+
+- 仿真必须驱动真实生产生命周期类/协调方法，不能只在模型里维护一套相似但独立的状态机。
+- 每个模拟节点应持有 PathSet、Lifecycle Snapshot/Generation、Listener Instance、Socket/Lease、ResourceOwner、DispatchContext、Peer Route、Outbox Target 和 ACK 状态；每次事件记录这些对象的版本与归属。
+- 将事件调度与数据平面分开：网络事件、接口快照变化、bind 完成/失败、UDP 送达/丢包、ACK 到达、Service destroy 均可确定性排序和注入；不得用 sleep 或理想化“立即成功”隐藏竞态。
+- 引入不变量断言：Lease Fingerprint == 当前 Path Snapshot；Owner 仅授权当前 Snapshot；同一路径稳定时零资源 churn；旧 Context 零发送；单路径撤销不影响其他路径；收件人快照不可扩张；网络恢复后 Outbox 自动收敛。
+- 测试结果按 MODEL_ONLY、PRODUCTION_CLASS_UNIT、ROBOLECTRIC_SERVICE_INTEGRATION、ANDROID_RUNTIME、PHYSICAL_DEVICE 分层标记。模型自测通过不得升级成生产代码验证。
+- 每次真机失败必须先转成最小可重放事件序列，再加入回归套件；仿真报告必须列出未模拟的 Android/OEM 行为与证据缺口。
+
+本节代码修复仅在隔离候选分支实施；生产分支保持不变。候选 CI 通过前不安排用户恢复真机测试。
+### 9.5 对现有三节点仿真器的源码实查结论
+
+已直接检查 lan_p2p_three_node_simulator.py（42,549 字符）与 tests/test_lan_p2p_three_node_simulator.py（87,878 字符）：
+
+- 现有模型的 Path 只有 identity、ip、subnet、broadcast_domain、broadcast_enabled、path_kind；没有独立 snapshot fingerprint、Path Generation 或 Service Epoch。
+- Node 保存 paths/routes/Outbox/ACK/fragment 状态；没有 Listener Instance、Socket、Runtime Lease、Resource Owner、Dispatch Context 或 Gate 授权状态。
+- detach_path() 直接删除路径并清理关联 Route；模型没有表达“同一 Path Identity 保留 Generation、Snapshot 改变但旧 Listener Owner 失效”的生产语义。
+- 现有测试主要证明网络可达性、消息持久化、固定收件人、分片 ACK、路径撤销和 Outbox 恢复；不能测试生产主 Listener 的授权指纹契约和资源重建协调。
+- 因此现有 62 项三节点模拟测试的通过，只能证明该 Python 网络/消息参考模型内部一致，不能证明 Android Path/Listener/Dispatch 生命周期正确。
+
+### 9.6 当前候选补丁的验证边界
+
+- 已在隔离补丁分支将主 Listener 指纹选择和 Snapshot-stale 判定提取为 LanChatListenerPathPlan 的生产辅助方法，TrackingService 实际调用这两个方法。
+- 新增测试覆盖：Android Network Path 使用 snapshotFingerprint 而不是 transport-change digest；错误 Lease 指纹被判 stale；正确指纹有效；同一 Generation 下 Primary Snapshot 变化会判 stale；仅 Secondary Snapshot 变化不会判 Primary stale。
+- 这些测试直接覆盖生产使用的辅助方法，但尚未真正启动主 UDP Listener 并验证 TrackingService 协调器完成旧 Socket/Lease 撤销、新 Socket/Lease 发布和 Outbox 恢复。该生产服务级闭环仍是下一道必需门禁，不能因辅助方法测试通过就宣称修复验收完成。
+- 当前 GitHub Actions workflow 的 push 分支白名单仅包含 main、master、feature/lan-p2p-v2-only 和既有 fix/p0-ts-net-01-no-wifi-lease-20261209；本次隔离补丁分支不在白名单。workflow_dispatch 已在 YAML 中定义，但当前连接没有触发 workflow_dispatch 的写入动作。因此 PR #9 当前没有 CI Run/Status；不得记为 CI 通过。
+- 真机测试继续暂停。下一步优先补 TrackingService 主 Listener 的 Robolectric 服务级交接测试，并为隔离候选提供可运行的 CI 触发路径；在此之前不恢复三机复测。
+
+### 9.7 新增生产类生命周期交接测试与 CI（2026-12-10）
+
+- 在 PR head `fix/primary-snapshot-dispatch-20261210` 新增 `app/src/test/java/com/example/devicefinder/LanPrimaryListenerLifecycleIntegrationTest.java`。
+- 测试使用真实生产 Path Lifecycle、Resource Owner、Listener Runtime、Dispatch Context 与 Dispatch Gate，不再只测一个布尔策略方法；覆盖：同一 Identity/Generation 的 Snapshot-only 变化、旧 Context 失效与新 Lease 重新授权、100 次稳定快照零 Lease churn、Secondary 路径隔离、延迟旧 Lease 清理不得移除替代 Lease。
+- 该层仍不创建 Android Service，不模拟真实 NetworkCallback/Network.bindSocket/设备系统调度，也没有覆盖 SQLite Outbox；准确等级是 PRODUCTION_CLASS_INTEGRATION，而不是 ROBOLECTRIC_SERVICE_INTEGRATION。
+- 已把 PR head 分支加入 workflow push 白名单。Run #3031 / ID `48540660559` 已启动；截至本记录时 Python、Linux/Windows 三节点模型、Rescue2 Linux 和 Windows Socket Binding 等任务陆续成功，Rescue2 Windows 仍在执行，Android build job 尚未给出最终结果。不可记为全绿。
+- PR #9 的 base 为 `test/primary-snapshot-base-20261210`，head 为 `fix/primary-snapshot-dispatch-20261210`；后续分支 `test/r-discovery-resource-characterization-20261210` 是另一条 ref，需独立核对。
+- 下一道门禁仍是 Robolectric TrackingService 协调器闭环：触发真实 refresh/reconcile、验证旧 Socket/Lease 撤销、新 Listener 发布、Dispatch 可发包及 Outbox 原收件人自动恢复；同时补事件乱序、bind 失败、Service destroy 竞态。真机复测暂停，生产分支保持不变。
+
+### 9.8 CI 首轮失败、修正与复验（2026-12-10）
+
+- Run #3031 / `48540660559` 在非 Android 检查中通过，但 Android 单元测试编译失败；编译器明确指出新增测试有两处调用遗漏 `LanDispatchGate` 参数。这是测试源码问题，不能归因于生产代码。
+- 已修正两处调用，并将延迟旧 Owner 的撤销操作放入 Path Write Gate；修复提交 `783add6fbdec8e3d1de794e34396137a317fb95c`。
+- Run #3032 / `48541063139` 已触发，非 Android job 均通过，Android `build` job 仍在执行；最终结果未取得，不能记为通过。
+- 本次过程证明新增测试能被正式 Android 单元测试编译链执行，并在第一轮捕获了测试自身的编译错误。待 #3032 完成后仍需确认测试运行结果，不仅是编译结果。
+
+
+### 9.9 TrackingService 主 Listener receive-loop 交接测试（候选批次）
+
+- TrackingService.createPrimaryListenerSocket() 是窄范围构造 seam；默认实现保持真实 new DatagramSocket(null)。测试仅替换 Socket 对象，不替换 Path Plan 协调、Listener Instance admission、Path Write Gate、Owner/Runtime Lease 注册、Dispatch Context 捕获或 receive-loop finally。
+- 新增 snapshotOnlyRefreshRunsRealPrimaryListenerHandoff：Robolectric 启动真实 TrackingService；初始 Snapshot 启动第一条主 Listener 并发布 Lease；更新同一 Path Identity 的地址 Snapshot 后，旧 Socket 被关闭，receive-loop finally 自动重启 Listener；新 Socket 与新 Snapshot Lease 发布，旧 Lease 消失，Path Generation 不变。
+- 该测试比此前仅手工构造 Instance/Socket/Lease 的服务测试更接近生产执行链，准确标记为 ROBOLECTRIC_SERVICE_INTEGRATION。它仍未证明 Android OS Network binding、Outbox SQLite 固定收件人恢复或真机及时性。
+- 下一道门禁：在此可控接收循环基础上，加入真实 SQLite Outbox 消息与发送执行器，验证 Listener ready 触发恢复后仍只投递创建时固定的收件人；再补 bind 失败与连续 Snapshot 事件交错。
+
+### 9.10 Listener-ready → Outbox SQLite 恢复事件（候选批次）
+
+- 生产 Listener 在精确 ingress Lease/Dispatch Context 建立后，通过 listener-outbox-recovery 一次性任务调用 retryPendingLanChatMessages(true)。该 recovery event 会在发送执行器中调用 resumeExhaustedRetriesForRecoveryEvent()，再从 SQLite loadPending() 获取固定目标消息。
+- 新增 listenerReadyRecoveryReopensOnlyOriginalFixedOutboxRecipients：固定目标消息先达到每目标最大尝试数并进入暂停状态；真实 TrackingService Listener 启动并完成 Snapshot-only handoff 后，Listener-ready callback 使消息重新进入 pending；验证唯一原始目标保留且没有晚加入 Peer。
+- 此测试证明服务事件到 SQLite 恢复资格的闭环，不证明实际网络送达/ACK。下一层需要在受控 UDP 接收端验证 chat.message TX、接收端持久化和 chat.ack TX/RX/SQLite ACK 落账。
+- 风险边界：waiting_peers 不在 loadPending() 和全局恢复重开范围内；已过期且无固定目标的发现窗口保持终态。不要为了通过此测试放宽 WINDOW。若要满足“窗口结束后无目标消息仍可送达”，须另行评审新的准入语义与用户确认。
+
+
+### 9.11 双服务消息/ACK/SQLite 与旧路径 ACK 隔离（Run #3046–#3050）
+
+- `chatMessageLostAckSurvivesServiceRestartAndRemainsIdempotent`：Robolectric TrackingService 实际 UDP Listener 接收 authenticated `chat.message`；接收端 SQLite 先落 Inbox 后回 ACK。模拟 ACK 丢失并重建 Service，重发相同 `message_id`，SQLite 复合唯一键保证只有一条 Inbox 记录，接收端再次回 ACK。
+- `twoServiceEndpointsCompleteChatMessageAckOverRealUdpAndIndependentSqlite`：两个独立 TrackingService、两个独立 SQLite 文件、两组 Path Lifecycle/Owner/Lease/Dispatch Context，使用真实 loopback UDP Socket。生产 packet builder 生成 A→B 消息；B 的生产接收 handler 持久化后回 `chat.ack`；A 的生产 handler 将 ACK 写回自己的固定 Outbox target。第一次 ACK 丢弃后，A 重发同一 ID，B 不重复插入但再次 ACK，A 最终将原目标标记 acked。
+- `delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget`：先由真实 UDP Socket 收到 ACK 数据报，再撤销旧 Owner/Lease 并使 Dispatch Context stale，延迟执行处理；stale Context 无法捕获 `LanChatAckIngressReceipt`，处理完成后 Outbox target 仍保持 `TARGET_ATTEMPT_RESERVED`，未被误确认。
+- Run #3046（48612591053）8/8 成功；Run #3050（48615234206）8/8 成功。#3047/#3048 测试编译问题、#3049 状态预期错误均已在候选测试代码修正；#3050 的 Android Unit Tests、Debug APK、Slim Release APK 均通过。
+- 证据等级为 `ROBOLECTRIC_SERVICE_INTEGRATION + REAL_LOOPBACK_UDP + TWO_INDEPENDENT_SQLITE_STORES`。该证据覆盖服务协议处理与 SQLite 闭环，不等同于 Android OS Network.bindSocket 或真机网络切换。当前双服务测试仍通过 Store 前置 attempt/endpoint evidence，尚未把生产 Outbox 发送调度器与 Path refresh/Listener-ready recovery 一起纳入同一端到端用例。
+- 真机验收继续暂停。下一阶段必须补生产 Outbox 发送调度器实际发包、Path refresh 后自动恢复、旧 Endpoint 淘汰、新 Path 及时接管，以及三设备 STA/AP/VPN 网络矩阵；不得放宽 stale gate 或 WINDOW 语义。
