@@ -817,7 +817,8 @@ def udp_listener():
             UDP_LISTENER_SOCKET = udp_sock
             _start_v2_recovery_retry_worker()
             subnet_broadcasts = list(get_subnet_broadcasts())
-            subnet_broadcasts.append("255.255.255.255")
+            if os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES") is None:
+                subnet_broadcasts.append("255.255.255.255")
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "chat.py", PEER_NODE_ID, RESCUE_SECRET,
                 UDP_PORT, list(_read_peer_ports()),

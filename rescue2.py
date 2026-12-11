@@ -1335,8 +1335,9 @@ def udp_listener():
                 except Exception as broadcast_error:
                     _diag_exception("udp_broadcast_fallback_failed",
                                     error_type=type(broadcast_error).__name__)
-            subnet_broadcasts = list(dict.fromkeys(
-                [*subnet_broadcasts, "255.255.255.255"]))
+            if os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES") is None:
+                subnet_broadcasts.append("255.255.255.255")
+            subnet_broadcasts = list(dict.fromkeys(subnet_broadcasts))
             announced = send_startup_peer_beacon(
                 sock, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                 UDP_PORT, list(_read_peer_ports()),
