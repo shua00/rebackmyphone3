@@ -12,6 +12,7 @@ from lan_p2p_core import (
     list_known_peer_snapshot,
     record_peer,
     scan_recovery_peer_snapshot,
+    recovery_scan_retry_delay_seconds,
 )
 
 
@@ -63,6 +64,26 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
                 known_peer_loader=Mock(side_effect=failure))
         self.assertEqual(raised.exception.stage, "list_known_peer_snapshot")
         self.assertIs(raised.exception.__cause__, failure)
+
+    def test_retry_backoff_is_exponential_and_capped(self):
+        self.assertEqual(
+            [recovery_scan_retry_delay_seconds(n) for n in range(1, 7)],
+            [1.0, 2.0, 4.0, 8.0, 15.0, 15.0])
+        self.assertEqual(recovery_scan_retry_delay_seconds(1, base_seconds=0.2), 0.2)
+        self.assertEqual(recovery_scan_retry_delay_seconds(5, base_seconds=0.2), 3.2)
+        self.assertEqual(recovery_scan_retry_delay_seconds(0), 1.0)
+        self.assertEqual(recovery_scan_retry_delay_seconds("invalid"), 1.0)
+
+    def test_scan_failure_does_not_mutate_caller_owned_pending_sets(self):
+        pending = {"event-peer"}
+        fragments = {"fragment-peer"}
+        with self.assertRaises(LanP2PRecoveryScanError):
+            scan_recovery_peer_snapshot(
+                self.db_path, "server2", pending, fragments,
+                socket_is_open=lambda: True,
+                due_peer_loader=Mock(side_effect=sqlite3.OperationalError("database is busy")))
+        self.assertEqual(pending, {"event-peer"})
+        self.assertEqual(fragments, {"fragment-peer"})
 
     def test_concurrent_recovery_scans_and_peer_updates_remain_consistent(self):
         self.assertTrue(record_peer(
