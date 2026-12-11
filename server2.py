@@ -1615,8 +1615,8 @@ def _retry_deferred_v2_peer_recoveries():
                     _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
                     _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
                 continue
-        recovery_scan_stage = "list_due_outgoing_peers"
         try:
+            recovery_scan_stage = "list_due_outgoing_peers"
             pending_peer_ids.update(list_due_outgoing_peers(CHAT_DEDUP_DB, "server2", limit=500))
             if not pending_peer_ids and not fragment_window_peers:
                 continue
