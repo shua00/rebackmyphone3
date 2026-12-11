@@ -4454,6 +4454,43 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
                 self.assertNotIn(
                     'sock.sendto(raw, (pending["endpoint_ip"], target_port))', source)
 
+    def test_bounded_packet_dispatcher_explicit_start_waits_for_all_lane_workers(self):
+        from lan_p2p_core import BoundedPacketDispatcher
+
+        dispatcher = BoundedPacketDispatcher(lambda envelope, sock, addr: None, "test-ready")
+        try:
+            self.assertFalse(dispatcher.is_ready)
+            self.assertTrue(dispatcher.start(timeout_seconds=1.0))
+            self.assertTrue(dispatcher.is_ready)
+            self.assertEqual(3, len(dispatcher._workers))
+            self.assertTrue(all(worker.is_alive() for worker in dispatcher._workers))
+        finally:
+            dispatcher.close()
+        self.assertFalse(dispatcher.is_ready)
+
+    def test_python_udp_listeners_start_dispatcher_before_publishing_bound_socket(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename, socket_name in (
+                ("chat.py", "udp_sock"),
+                ("rescue2.py", "sock"),
+                ("server2.py", "udp_sock")):
+            with self.subTest(service=filename):
+                source = (repo_root / filename).read_text(encoding="utf-8")
+                listener_start = source.index("def udp_listener():")
+                end_candidates = [source.find("\ndef ", listener_start + 1),
+                                  source.find("\nclass ", listener_start + 1)]
+                listener_ends = [end for end in end_candidates if end >= 0]
+                listener = source[listener_start:min(listener_ends)]
+                bind = listener.index(socket_name + ".bind(")
+                dispatcher_ready = listener.index("_V2_PACKET_DISPATCHER.start()")
+                socket_publish = listener.index("UDP_LISTENER_SOCKET = " + socket_name)
+                self.assertLess(bind, dispatcher_ready, filename)
+                self.assertLess(dispatcher_ready, socket_publish, filename)
+                if filename == "rescue2.py":
+                    self.assertLess(dispatcher_ready, listener.index("UDP_OK = True"), filename)
+                elif filename == "server2.py":
+                    self.assertLess(dispatcher_ready, listener.index("UDP_LISTENING = True"), filename)
+
     def test_bounded_packet_dispatcher_keeps_ack_lane_live_during_peer_and_message_work(self):
         from lan_p2p_core import BoundedPacketDispatcher
         message_started = threading.Event()
