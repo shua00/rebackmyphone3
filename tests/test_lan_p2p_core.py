@@ -8751,3 +8751,57 @@ while True:
                         if receiver.poll() is None:
                             receiver.terminate()
                         receiver.communicate(timeout=5)
+
+
+
+class LanOutboxFreshPeerSchemaTests(unittest.TestCase):
+    def test_fresh_retry_schema_creates_peer_table_before_due_scan(self):
+        import tempfile
+        from lan_p2p_core import ensure_outbox_retry_schema, list_due_outgoing_peers
+
+        with tempfile.TemporaryDirectory(prefix="lan-outbox-fresh-schema-") as directory:
+            database = os.path.join(directory, "chat_dedup.sqlite3")
+            self.assertTrue(ensure_outbox_retry_schema(database))
+            with sqlite3.connect(database) as connection:
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(lan_peers)")}
+            self.assertTrue({
+                "receiver_scope", "peer_id", "peer_type", "service_id",
+                "protocol_version", "capabilities", "network_scope",
+                "endpoint_ip", "endpoint_port", "last_seen_at",
+                "last_verified_at", "lease_expires_at", "status",
+            }.issubset(columns))
+            self.assertEqual([], list_due_outgoing_peers(database, "server2"))
+
+    def test_existing_retry_ledger_migrates_missing_peer_table(self):
+        import tempfile
+        from lan_p2p_core import ensure_outbox_retry_schema, list_due_outgoing_peers
+
+        with tempfile.TemporaryDirectory(prefix="lan-outbox-legacy-schema-") as directory:
+            database = os.path.join(directory, "chat_dedup.sqlite3")
+            with sqlite3.connect(database) as connection:
+                connection.executescript("""
+                    CREATE TABLE lan_outbox (
+                        message_id TEXT PRIMARY KEY NOT NULL,
+                        sender_scope TEXT NOT NULL,
+                        sender_peer_id TEXT NOT NULL,
+                        message_type TEXT NOT NULL DEFAULT 'chat',
+                        body TEXT NOT NULL,
+                        created_at_ms INTEGER NOT NULL,
+                        protocol_version INTEGER NOT NULL DEFAULT 2,
+                        state TEXT NOT NULL DEFAULT 'discovery_pending',
+                        delivery_deadline_ms INTEGER NOT NULL DEFAULT 0
+                    );
+                    CREATE TABLE lan_outbox_targets (
+                        message_id TEXT NOT NULL,
+                        peer_id TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        PRIMARY KEY(message_id, peer_id)
+                    );
+                """)
+            self.assertTrue(ensure_outbox_retry_schema(database))
+            with sqlite3.connect(database) as connection:
+                table = connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='lan_peers'"
+                ).fetchone()
+            self.assertIsNotNone(table)
+            self.assertEqual([], list_due_outgoing_peers(database, "server2"))
