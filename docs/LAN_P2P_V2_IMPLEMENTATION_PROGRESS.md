@@ -2700,3 +2700,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 追加真实业务回调类集成用例 `TrackingServiceLifecycleTest.wifiLanNetworkCallbackWiresOrderedEventsIntoPathFilter`：通过实际 `WifiLanNetworkCallback` 回调入口注入 onAvailable、早期 LinkProperties、Capabilities 排除、新 Network available、旧 Network lost，断言 filter 的 membership/link snapshot 状态由回调本身更新。VPN 排除和 VPN LinkProperties burst 的具体分类仍由 `LanNetworkEventFilterTest` 单测覆盖；本集成测试用空 Capabilities 表示非 Wi-Fi membership，避免依赖 SDK 隐藏构造器。
 - Run #3087 / 48702812328（提交 `95c0327c5d44d463e74e4622e7110a584be3c631`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 及所有跨平台 Jobs 通过。Artifact `16482675853`，`app-diagnostic-and-slim-apks`，838,166 bytes。
 - Run #3085/#3086 是测试 harness API 编译失败，已定位并修正；不能将其作为生产代码缺陷，也不能从中继承通过结论。
+
+
+## 2026-12-11：不完整 Path Snapshot 保留 Listener 与完整快照自动接管（Run #3089）
+
+- 在 TrackingServiceLifecycleTest 新增 incompletePathSnapshotRetainsListenerUntilCompleteReplacementArrives，直接调用生产 refreshLanChatListenerPathPlan(String, LanTransferPathSet, Network) 协调器：先发布完整 Path Set 并启动主 Listener receive-loop/Socket/Lease；再注入 null/incomplete Path Set，验证旧 Socket 未关闭、旧 Lease 仍存在、Path Generation 不变且没有新 Listener；最后发布同一 Path Identity 的完整新 Snapshot，验证旧 Socket 退出、receive-loop finally 自动启动新 Listener、新 Lease 发布、旧 Lease 删除、Generation 不变且只有一个 Listener Lease。
+- 该用例使用 Robolectric TrackingService + 真实 DatagramSocket 绑定/接收循环（受控 Socket 子类仅控制阻塞接收和记录创建），不是只测 PathLifecycle 布尔状态。它证明协调器遇到不完整输入时保留最后完整资源，并在完整新输入到达后完成 Snapshot-only 资源交接。
+- 首次提交 Run #3088 / ID 48704339519 失败：新增测试的反射调用参数传递错误导致该测试抛 IllegalArgumentException；当次测试集另有 DiagnosticExecutorTest.ioAndSecurityFailuresHaveDifferentStableCodes 失败。修正反射调用后提交 9f4dc4419c7ed39180727fd6a6bab1abb85d9d95。
+- Run #3089 / ID 48704356427，HEAD 9f4dc4419c7ed39180727fd6a6bab1abb85d9d95：8/8 Jobs success；Android testDebugUnitTest 完成（555 tests，0 failures），Debug APK、Slim Release APK 及 Python、Windows Socket Binding、Linux/Windows Rescue2、三节点模拟器全部通过。Artifact 16481484920，app-diagnostic-and-slim-apks，838,115 bytes。
+- 本批未修改 Android 运行时代码，只新增 TrackingService 生命周期集成测试；证明 Robolectric 下生产协调器的“不完整快照保留 + 完整快照自动接管”路径。仍不证明 Android OS 实际 NetworkCallback/OEM 回调顺序、真实 Network.bindSocket、ZTE STA/AP/VPN 多链路、恢复时延或静置 CPU/耗电。
+- PR #9 仍 open、未合并；生产分支 feature/lan-p2p-v2-only HEAD 3f48995e857212dd42b94063f9e2e398511f8161 未改变；真机验收继续暂停。

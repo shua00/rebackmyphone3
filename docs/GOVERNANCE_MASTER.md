@@ -822,3 +822,11 @@
 - 追加真实业务回调类集成用例 `TrackingServiceLifecycleTest.wifiLanNetworkCallbackWiresOrderedEventsIntoPathFilter`：通过实际 `WifiLanNetworkCallback` 回调入口注入 onAvailable、早期 LinkProperties、Capabilities 排除、新 Network available、旧 Network lost，断言 filter 的 membership/link snapshot 状态由回调本身更新。VPN 排除和 VPN LinkProperties burst 的具体分类仍由 `LanNetworkEventFilterTest` 单测覆盖；本集成测试用空 Capabilities 表示非 Wi-Fi membership，避免依赖 SDK 隐藏构造器。
 - Run #3087 / 48702812328（提交 `95c0327c5d44d463e74e4622e7110a584be3c631`）8/8 Jobs success；Android `testDebugUnitTest`、Debug APK、Slim Release APK 及所有跨平台 Jobs 通过。Artifact `16482675853`，`app-diagnostic-and-slim-apks`，838,166 bytes。
 - Run #3085/#3086 是测试 harness API 编译失败，已定位并修正；不能将其作为生产代码缺陷，也不能从中继承通过结论。
+
+
+## 2026-12-11 Path Snapshot / Listener 不完整输入保留门禁
+
+- 新增 TrackingService 服务级测试 incompletePathSnapshotRetainsListenerUntilCompleteReplacementArrives：验证生产协调器在不完整 Path Set 时保留旧 Socket/Lease/Generation，不创建额外 Listener；收到完整 Snapshot 后，旧 receive-loop 退出、新 Listener 自动接管，旧 Lease 被移除，新 Lease 与当前 Snapshot 对齐，Path Generation 不变。
+- Run #3088（48704339519）因测试反射参数错误失败，并有一次 DiagnosticExecutorTest 稳定码断言失败；修复调用后 Run #3089（48704356427）8/8 Jobs success，Android 555 tests / 0 failures，Artifact 16481484920（838,115 bytes）。候选提交 9f4dc4419c7ed39180727fd6a6bab1abb85d9d95。
+- 证据等级：ROBOLECTRIC_TRACKING_SERVICE_LIFECYCLE + CONTROLLED_REAL_DATAGRAM_SOCKET + PRODUCTION_PATH_COORDINATOR。仍不等价于物理设备 Android ConnectivityManager 回调、OEM STA/AP/VPN、Network.bindSocket 绑定、真实网络恢复时延和资源消耗测量。
+- 生产分支保持冻结，PR #9 不得在未经明确授权时合并；真机验收继续暂停。
