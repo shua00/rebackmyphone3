@@ -1615,16 +1615,28 @@ def _retry_deferred_v2_peer_recoveries():
                     _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
                     _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
                 continue
+        recovery_scan_stage = "list_due_outgoing_peers"
+        try:
             pending_peer_ids.update(list_due_outgoing_peers(CHAT_DEDUP_DB, "server2", limit=500))
             if not pending_peer_ids and not fragment_window_peers:
                 continue
+            recovery_scan_stage = "list_known_peer_snapshot"
             known_peers = {row["peer_id"]: row for row in list_known_peer_snapshot(CHAT_DEDUP_DB, "server2", limit=500)}
         except Exception as exc:
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
                 _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
+            error_chain = []
+            cause = exc
+            seen_causes = set()
+            while cause is not None and id(cause) not in seen_causes:
+                seen_causes.add(id(cause))
+                error_chain.append("{}: {}".format(type(cause).__name__, cause))
+                cause = cause.__cause__ or cause.__context__
             with print_lock:
-                print(f"⚠️ server2 LAN recovery retry scan deferred: {type(exc).__name__}")
+                print("⚠️ server2 LAN recovery retry scan deferred: "
+                      "stage={} error_chain={}".format(
+                          recovery_scan_stage, " <- ".join(error_chain)))
             continue
         for fragment_peer_id in fragment_window_peers:
             peer = known_peers.get(fragment_peer_id)
