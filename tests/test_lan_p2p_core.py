@@ -8,6 +8,11 @@ import urllib.request
 import sys
 import sqlite3
 import threading
+import tracemalloc
+
+# Temporary allocation tracing to identify CI-only sqlite3 connection leaks.
+if not tracemalloc.is_tracing():
+    tracemalloc.start(25)
 import time
 import tempfile
 import unittest
