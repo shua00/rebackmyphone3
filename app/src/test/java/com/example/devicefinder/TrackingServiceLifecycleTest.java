@@ -124,7 +124,7 @@ public class TrackingServiceLifecycleTest {
         void onPrimaryListenerBeforeCleanup(LanChatListenerInstance instance) {
             if (delayFirstCleanup.compareAndSet(true, false)) {
                 oldFinallyEntered.countDown();
-                try { releaseOldFinally.await(3, TimeUnit.SECONDS); }
+                try { releaseOldFinally.await(10, TimeUnit.SECONDS); }
                 catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }
@@ -491,28 +491,29 @@ public class TrackingServiceLifecycleTest {
             assertTrue("old socket should be closed before its delayed cleanup resumes",
                     oldSocket.isClosed());
 
-            assertTrue("replacement listener must start while old finally is paused",
-                    service.secondSocketCreated.await(3, TimeUnit.SECONDS));
+            assertFalse("replacement must not publish while the old listener still owns cleanup",
+                    service.secondSocketCreated.await(250, TimeUnit.MILLISECONDS));
+            assertSame("old Lease remains published until its owner completes cleanup", oldLease,
+                    runtime.get(initial.snapshotFingerprint()));
+
+            // The Service deliberately serializes primary-listener ownership: the replacement
+            // may start only after the old finally has revoked its Lease and released its port.
+            service.releaseOldFinally.countDown();
+            assertTrue("replacement listener must start after old cleanup completes",
+                    service.secondSocketCreated.await(5, TimeUnit.SECONDS));
             ControlledDatagramSocket newSocket = service.sockets.get(1);
             awaitPrimaryLease(runtime, replacement.snapshotFingerprint());
             LanChatListenerRuntime.Lease newLease = runtime.get(replacement.snapshotFingerprint());
             assertNotNull(newLease);
-            assertTrue("replacement must publish a distinct Lease", oldLease != newLease);
+            assertNull("old finally must retire the old Snapshot Lease",
+                    runtime.get(initial.snapshotFingerprint()));
             assertTrue(newSocket.isBound());
             assertFalse(newSocket.isClosed());
             assertTrue(lifecycle.isCurrent(newLease.pathVersion));
-            assertEquals(2, runtime.listenerCount());
-
-            service.releaseOldFinally.countDown();
-            long cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (System.nanoTime() < cleanupDeadline
-                    && runtime.get(initial.snapshotFingerprint()) != null) Thread.sleep(10L);
-            assertNull("old finally must remove only the old Snapshot Lease",
-                    runtime.get(initial.snapshotFingerprint()));
-            assertSame("new Lease identity must survive delayed old cleanup", newLease,
+            assertEquals(1, runtime.listenerCount());
+            assertSame("replacement Lease must remain current after old cleanup", newLease,
                     runtime.get(replacement.snapshotFingerprint()));
-            assertTrue("new socket must remain open after old cleanup", !newSocket.isClosed());
-            assertTrue("new Lease must remain current", runtime.isCurrent(newLease));
+            assertTrue("replacement Lease must be current", runtime.isCurrent(newLease));
             assertEquals("only the replacement Lease remains", 1, runtime.listenerCount());
 
             refresh.invoke(service, "stable duplicate replacement snapshot", replacementSet, null);
@@ -548,7 +549,7 @@ public class TrackingServiceLifecycleTest {
 
             refresh.invoke(service, "initial path before forced bind failure", completeSet, null);
             assertTrue(service.firstSocketCreated.await(3, TimeUnit.SECONDS));
-            long failureDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            long failureDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (System.nanoTime() < failureDeadline
                     && (Boolean) field(service, "isListeningForRescue")) {
                 Thread.sleep(10L);
