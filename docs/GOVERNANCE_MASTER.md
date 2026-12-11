@@ -795,3 +795,13 @@
 - 测试证据等级：`ROBOLECTRIC_SERVICE_INTEGRATION + REAL_LOOPBACK_UDP + TWO_INDEPENDENT_SQLITE_STORES`。这证明生产 packet builder/handler、接收端持久化、ACK 发出/接收和固定目标确认的服务级闭环；不证明 Android OS Network binding、真实 Wi-Fi/热点/VPN、多接口切换或真机及时性。
 - 当前仍未完全覆盖生产 `retryPendingLanChatMessages` 发送调度器与 Path refresh/Listener-ready recovery 在同一端到端用例中的联动；必须继续补齐，不能仅凭当前双服务 UDP 测试恢复真机验收。
 - WINDOW 固定收件人集合、窗口关闭不新增 Peer、`waiting_peers` 冻结语义和重试常量均未修改。生产同步/PR 合并仍需单独授权。
+
+ 
+## 2026-12-11：连续 Path/Listener/Outbox/UDP/ACK 门禁
+
+- Run #3082 / 48695019768，候选 HEAD c9c19d19777fe5cab8be964272dcac112cae9759，8/8 Jobs success；Android Unit Tests、Debug APK、Slim Release APK、Python、Windows Socket Binding、Linux/Windows Rescue2 与三节点模拟器全部通过。
+- pathRefreshListenerReadyAutomaticallyResumesProductionOutboxToRealAck 在同一个 Robolectric TrackingService 场景连续驱动：固定目标消息耗尽预算 → 主 Path Snapshot 更新（Path Generation 不变）→ 旧 Listener Socket/Lease 退出 → 新 Listener Socket/Lease ready → Listener-ready callback 自动恢复原 Outbox → 生产 UDP 发包 → 对端 SQLite Inbox 持久化 → 对端生产 ACK → 发送端主 Listener ingress → ACK handler 持久化原目标 acked。没有手工调用 retry 入口或伪造 UDP 消息/ACK。
+- 测试 harness 仅在 ACK 数据报已抵达发送端真实 Socket 后暂缓 handler，避免 Robolectric 两个 Service 共享 SharedPreferences 导致测试设备 ID 互相覆盖；随后恢复发送端身份并释放原生产接收循环。该同步不改变生产逻辑。
+- Artifact 16477144397，ZIP 838,197 bytes SHA-256 7e9e469408890ed0bba4721a4c597b35e570eb3cfcfecfaff7a587dbcb179464；Diagnostic APK 503,479 bytes SHA-256 70fcd5d8b96dbc8cf2acc97a32d45eae47b6646a463189defdcb283eb05c9c46；Slim unsigned APK 342,047 bytes SHA-256 4893f0a70439a8d7372f3d4e888738bacf8e3ff90fb05e6de297aa7f98ceba04。
+- 证据等级提升为 ROBOLECTRIC_SERVICE_INTEGRATION + REAL_UDP_SOCKET + SQLITE_OUTBOX_INBOX + ACK_INGRESS。仍未覆盖 Android OS Network binding、实际 Wi-Fi/热点/VPN/STA+AP/OEM callback、设备恢复时延和 idle resource。
+- PR #9 open、未合并；PR 当前 mergeable=true 不构成合并授权。生产分支 HEAD 3f48995e857212dd42b94063f9e2e398511f8161 不变。真机验收仍暂停，需在完整 PR diff 审查后单独安排。

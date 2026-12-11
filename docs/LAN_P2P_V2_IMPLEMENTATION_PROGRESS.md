@@ -2662,3 +2662,15 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Run #3050（48615234206）8/8 Jobs 全部成功；Android `testDebugUnitTest`、Debug APK、Slim Release APK 成功。Artifact 16439765102，838267 bytes，SHA-256 `9d3679a86ed483d16640a8fa30941bbd73757dd82a319c0bc99df6440732498c`。
 - 证据等级：ROBOLECTRIC_SERVICE_INTEGRATION + REAL_LOOPBACK_UDP + TWO_INDEPENDENT_SQLITE_STORES。仍不等价于 Android OS Network.bindSocket、真实 Wi-Fi/热点/VPN 多网络变化或真机及时性验收；本测试中的 Outbox attempt/endpoint evidence 由 Store 测试前置，尚未覆盖生产 Outbox 发送调度器完整发送链。
 - 生产分支未修改；PR #9 未合并；真机验收仍暂停。下一道门禁是将 Path refresh/Listener-ready Outbox recovery、生产发送调度器、真实 UDP 对端 ACK 串成一个连续服务闭环，并继续检查网络变化后旧 Endpoint/Path 的淘汰与恢复。
+
+ 
+## 2026-12-11：Path → Listener → Outbox → UDP → ACK 连续服务闭环
+
+- 新增 pathRefreshListenerReadyAutomaticallyResumesProductionOutboxToRealAck，将此前分散的 Path Snapshot 更新、主 Listener 接收循环、Outbox 恢复、真实 UDP 发送、接收端 Inbox 持久化和发送端 ACK 落账串入同一个 Robolectric TrackingService 测试。
+- 测试先在 SQLite 创建固定单收件人消息并耗尽重试预算；再启动真实主 Listener，更新同一 Path Identity 的 Snapshot（Generation 保持不变），验证旧 Socket/Lease 退出、新 Socket/Lease 发布；Listener-ready recovery callback 自动恢复原 Outbox，不手工调用 retry 入口；生产发送器通过真实 UDP 将原消息发给第二个 Service；接收端先提交 Inbox 再发 ACK；发送端真实主 Listener 收到 ACK 后由生产 ACK handler 将原目标标记 acked。验证 Inbox 仅一行、body 一致、固定收件人仍唯一。
+- Robolectric 的两个 Service 共享同一应用 SharedPreferences。测试在真实 ACK 已到达发送端 Socket 后暂缓 ACK handler，切回发送端测试身份，再释放生产接收循环；这是测试隔离同步，不是生产 ACK 逻辑替代，也没有手工构造或注入 ACK 数据报。
+- Run #3082 / ID 48695019768，HEAD c9c19d19777fe5cab8be964272dcac112cae9759，8/8 Jobs success，Android testDebugUnitTest、Debug APK、Slim Release APK 和 Python/Windows/Linux/三节点/Rescue2 检查全部成功。
+- Artifact ID 16477144397，ZIP 838,197 bytes，SHA-256 7e9e469408890ed0bba4721a4c597b35e570eb3cfcfecfaff7a587dbcb179464；Diagnostic Debug APK 503,479 bytes，SHA-256 70fcd5d8b96dbc8cf2acc97a32d45eae47b6646a463189defdcb283eb05c9c46；Slim Release APK 342,047 bytes（unsigned），SHA-256 4893f0a70439a8d7372f3d4e888738bacf8e3ff90fb05e6de297aa7f98ceba04。
+- 本批只新增/调整测试 harness 与验证记录，未改生产运行时代码。测试等级：ROBOLECTRIC_SERVICE_INTEGRATION + REAL_UDP_SOCKET + SQLITE_OUTBOX_INBOX + ACK_INGRESS。不等于 Android OS Network.bindSocket、真实 Wi-Fi/热点/VPN/STA+AP/OEM callback、恢复时延或静置资源的设备验收。
+- PR #9 仍 open、未合并；base test/primary-snapshot-base-20261210，head 为隔离候选分支。PR 当前 mergeable=true 仅表示 GitHub 检测到可合并，不是授权。生产分支 HEAD 仍为 3f48995e857212dd42b94063f9e2e398511f8161，保持冻结。
+- 结论：连续服务级闭环门禁通过；下一门禁是完整 PR diff 审查与真实 Android 网络/设备验收。不得将本次 Robolectric/loopback 结果写成 ZTE STA/AP/VPN 真机验收通过。

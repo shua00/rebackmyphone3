@@ -63,7 +63,7 @@
 | [LAN_P2P_TODO.md](LAN_P2P_TODO.md) | 未完成事项、后续优先级与验收门槛；任务状态应随实施更新。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
 | [LAN_P2P_TODO_AUDIT_MAP.md](LAN_P2P_TODO_AUDIT_MAP.md) | 574 项 LAN P2P TODO 的 65 个主分组映射、证据层级和逐项审计状态；不改变 checkbox，也不授权 backlog 实施 | 仅生产仓库；治理/生产权威或生产专题记录，不复制到测试仓库作为状态权威。 |
 | [LAN_P2P_V2_CONTINUITY_AUDIT.md](LAN_P2P_V2_CONTINUITY_AUDIT.md) | 特定提交范围内的 V2 接续一致性审计报告；属于有明确快照边界的历史审计证据，不等同于当前 HEAD 全量审计。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
-| [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | LAN P2P 专题阶段结果、问题记录、提交/CI 证据；包含候选 PR #9 的双服务真实 UDP/独立 SQLite/ACK 丢失重发与旧 Path ACK 隔离证据；不是全项目跨对话接续入口。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
+| [LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md) | LAN P2P 专题阶段结果、问题记录、提交/CI 证据；包含候选 PR #9 的双服务 UDP/独立 SQLite、ACK 丢失重发、旧 Path ACK 隔离，以及 Path→Listener→Outbox→UDP→ACK 连续服务闭环（Run #3082）证据；不是全项目跨对话接续入口。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
 | [R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md](R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md) | R-Discovery 网络发现资源审计快照；记录 Path Snapshot/Listener/Dispatch/Outbox 恢复证据、服务级 UDP/SQLite 集成门禁和仍未达到真机准入的缺口。 | 仅生产仓库；治理/生产权威或生产专题记录，不复制到测试仓库作为状态权威。 |
 | [LAN_P2P_V2_PERFORMANCE_AND_ADAPTER_POLICY.md](LAN_P2P_V2_PERFORMANCE_AND_ADAPTER_POLICY.md) | 多网络路径、STA/AP 适配和性能成本约束；强调复杂拓扑能力不能损害普通单路径场景。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
 | [PRODUCT_IDEAS_AND_REQUIREMENTS_BACKLOG.md](PRODUCT_IDEAS_AND_REQUIREMENTS_BACKLOG.md) | 长期产品构想与需求候选池：保存零散想法、使用场景、远程任务、自动升级、网络感知、通信、多媒体、定位、设备兼容性等方向；每条记录标注状态，未核实实现情况不视为已完成，也不自动构成开发授权。 | 两仓库均存在；同名不同 Blob 时按文档职责区分，不整文件覆盖。 |
