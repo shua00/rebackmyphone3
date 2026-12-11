@@ -73,7 +73,7 @@ if os.name == "nt":
             pass
 from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
 
-from lan_p2p_core import LanP2PStorageError, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
+from lan_p2p_core import LanP2PStorageError, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
 def _read_configured_port(env_name, default):
     """Read a validated TCP/UDP port override without changing production defaults."""
     raw = os.environ.get(env_name)
@@ -1640,11 +1640,17 @@ def _retry_deferred_v2_peer_recoveries():
                           getattr(exc, "stage", "recovery_scan"),
                           " <- ".join(error_chain)))
             consecutive_scan_failures += 1
-            retry_delay = recovery_scan_retry_delay_seconds(consecutive_scan_failures)
+            failure_class = classify_recovery_scan_error(exc)
+            if failure_class == "transient":
+                retry_delay = recovery_scan_retry_delay_seconds(
+                    consecutive_scan_failures, base_seconds=1.0, max_seconds=15.0)
+            else:
+                retry_delay = recovery_scan_retry_delay_seconds(
+                    consecutive_scan_failures, base_seconds=10.0, max_seconds=60.0)
             with print_lock:
                 print("ℹ️ server2 LAN recovery scan retry scheduled: "
-                      "attempt={} delay_seconds={:.1f}".format(
-                          consecutive_scan_failures, retry_delay))
+                      "class={} attempt={} delay_seconds={:.1f}".format(
+                          failure_class, consecutive_scan_failures, retry_delay))
             # Duplicate wake events must not bypass the bounded backoff after
             # a storage failure; the queued Peer/Fragment sets remain intact.
             time.sleep(retry_delay)
