@@ -3669,10 +3669,6 @@ class LanP2PCoreTests(unittest.TestCase):
                 self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
                 self.assertIn("next_outgoing_retry_due_at_ms", source, filename)
             else:
-                if filename == "server2.py":
-                self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", source, filename)
-                self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
-            else:
                 self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
             if filename == "server2.py":
                 self.assertIn("scan_recovery_peer_snapshot(", source, filename)
