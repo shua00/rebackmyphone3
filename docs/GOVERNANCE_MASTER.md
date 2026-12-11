@@ -1088,3 +1088,12 @@
 - 第六批最终 Run #3147 / 48743023875 为 8/8 Jobs success；这不代表 Stage 0 或真机验收通过。
 - 生产分支保持冻结（HEAD `3f48995e857212dd42b94063f9e2e398511f8161`）；PR #9 仍 Open / unmerged；Stage 0 IN_PROGRESS / NOT PASSED；未经明确授权不得合并或启动真机验收。
 - 下一优先事项为 Python `chat.py` / `rescue2.py` / `server2.py` 真实 Listener Harness 门禁，范围按验收矩阵第 4 节执行。
+
+
+## 2026-12-11 — Stage 0 Python Listener dispatcher readiness gate
+
+- 隔离候选 PR #9 新增 `BoundedPacketDispatcher.start()/is_ready` readiness barrier；`chat.py`、`rescue2.py`、`server2.py` 均在发布 UDP socket/ready 状态前等待三条 dispatch lane 就绪。对应测试覆盖 worker ready/close 和三个 Listener 的发布顺序。
+- Commits：`e6c0d286a492f2925ea53d84a0803a48cd47fdcb`、`4f20611957b4f5b35f590586c3c0831c31b76306`、`ffb0df20dd54c1844ddf1a9ffc1ba7f0311aa75f`、`396e842a13e09c201708e9e6e37d107176487a43`、`19afef966b59e2ed112e5cf240ba3e6704c1bdce`。
+- Run #3152 / `48746577556`：8/8 Jobs completed；7 success，Android build skipped by path gate；Python 633 tests passed / 1 skipped；Windows Socket Binding、Linux/Windows three-node simulator、Linux/Windows Rescue2 diagnostic simulator passed。
+- 该结果只关闭进程内 Listener→dispatcher readiness 发布窗口，不代表 Stage 0 完成。Stop Event/SIGTERM、健康/就绪统一验收、目标机 `/root/server2.py` 实际版本及真实部署 Listener 验收仍未完成；Stage 0 `IN_PROGRESS / NOT PASSED`。
+- 生产 `feature/lan-p2p-v2-only` 保持冻结；PR #9 未合并；不据此恢复 Android 真机验收或部署。
