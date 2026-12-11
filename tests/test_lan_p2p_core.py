@@ -100,7 +100,7 @@ def extract_python_function(source, name):
     if node is None:
         raise AssertionError("Python function not found: " + name)
     lines = source.splitlines()
-    return "\\n".join(lines[node.lineno - 1:node.end_lineno])
+    return "\n".join(lines[node.lineno - 1:node.end_lineno])
 
 
 
@@ -5917,7 +5917,7 @@ class LanP2POutboxProcessRestartTests(unittest.TestCase):
             capture_output=True, text=True, timeout=20)
         if result.returncode:
             raise AssertionError(
-                "subprocess failed: " + result.stderr + "\\nstdout: " + result.stdout)
+                "subprocess failed: " + result.stderr + "\nstdout: " + result.stdout)
         return result
 
     def test_failed_discovery_dispatch_rearms_after_process_restart(self):
@@ -8546,7 +8546,7 @@ while True:
                                         self.assertTrue(
                                             "STORE_RESULT:" in receiver_stdout,
                                             "listener exited before durable fragment storage: " +
-                                            receiver_stdout + "\\n" + receiver_stderr)
+                                            receiver_stdout + "\n" + receiver_stderr)
                                         os.remove(ready)
                                         receiver = subprocess.Popen(
                                             [sys.executable, "-u", "-c", receiver_code, service_copy,
@@ -8953,7 +8953,7 @@ class RecoveryWorkerListenerReadinessTests(unittest.TestCase):
         self.assertLess(missing_socket, wait)
         self.assertNotIn("next_scan_at_ms = int(time.time() * 1000) + 1000",
                          worker[missing_socket:wait + 80])
-        self.assertIn("UDP_LISTENER_SOCKET = udp_sock" + "\\n" +
+        self.assertIn("UDP_LISTENER_SOCKET = udp_sock" + "\n" +
                       "            _V2_LISTENER_READY_EVENT.set()", source)
-        self.assertIn("UDP_LISTENER_SOCKET = None" + "\\n" +
+        self.assertIn("UDP_LISTENER_SOCKET = None" + "\n" +
                       "                _V2_LISTENER_READY_EVENT.clear()", source)
