@@ -869,3 +869,13 @@
 - Earlier attempts #3097–#3100 exposed test compilation and test-ordering/synchronization assumptions. They are not production runtime failure evidence. Final Run #3102 / 48713436321 completed success, 8/8 Jobs; Android tests, Debug APK, Slim Release APK, Python, Windows Socket Binding, Linux/Windows three-node simulator and Linux/Windows Rescue2 all passed. Artifact `16487062724`, 838,899 bytes, SHA-256 `58db0a7c37c27e3c72c876b747767f00cd64d2e1e0dd7bfc7501374331a30e0f`.
 - Evidence grade: Robolectric TrackingService lifecycle + deterministic DatagramSocket seam. It does not establish Android OS/OEM callback ordering, real kernel Network.bindSocket routing, ZTE STA/AP/VPN behavior, device recovery latency, or idle resource consumption. Stage 0 is not passed by this batch; real-device acceptance remains paused.
 - Production branch `feature/lan-p2p-v2-only` remains frozen and unchanged; PR #9 remains open, isolated and unmerged. No merge authorization is implied.
+
+
+### 2026-12-11 — Stable LAN callback and Listener resource pressure gate
+
+- Candidate test commits: callback filter stress `2205589274f6ab9bb8f1c5e78ceada43a0790060`; 1,000 repeated complete-plan reconciliations `026f16cb71d66ffdbf3efa4192a2339266c57017`.
+- Tests cover a 10,000-iteration stable callback burst, old/new STA overlap with delayed old `onLost`, and 1,000 identical calls through the production Path Plan coordinator. The stable coordinator replay preserves Listener Lease identity, resource owner, socket, dispatch context and socket generation.
+- Run #3103 / 48715488816 had 7/8 Jobs success; one existing delayed-old-finally lifecycle test failed at replacement refresh. The same test passed in the full follow-up Run #3104 / 48715693010. Record as a non-reproduced test timing failure, not as a proven runtime defect or a code fix.
+- Run #3104 completed 8/8 Jobs success. Artifact `16488621386`, 838,846 bytes, SHA-256 `32878aedcea38c605dea0d31a908aee6e4cb92bc9c805ba98322de96ef630c85`.
+- Evidence grade: Robolectric callback/filter and service-coordinator simulation. It does not measure real device CPU/energy/wakeups, Android framework callback scheduling, actual OEM STA/AP/VPN routing, or ZTE recovery latency.
+- No production runtime changes. Production branch remains frozen; PR #9 remains open/unmerged. Stage 0 and field acceptance remain not passed/paused.
