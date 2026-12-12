@@ -1309,7 +1309,7 @@ public class TrackingServiceLifecycleTest {
             envelope.put("created_at_ms", System.currentTimeMillis());
             byte[] payload = LanP2pProtocol.encode(envelope, secret);
 
-            sender = new DatagramSocket();
+            sender = new DatagramSocket(8887, InetAddress.getByName("127.0.0.1"));
             sender.setSoTimeout(350);
             sender.send(new DatagramPacket(payload, payload.length,
                     InetAddress.getByName("127.0.0.1"), 8888));
