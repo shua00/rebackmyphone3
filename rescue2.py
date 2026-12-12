@@ -1180,6 +1180,49 @@ def send_chat_v2(body, target_ips):
     try:
         broadcast_bytes = encode_packet(probe, RESCUE_SECRET)
         long_message = False
+        if target_ids:
+            for peer_id in target_ids:
+                targeted = dict(probe)
+                targeted["target_peer_id"] = peer_id
+                encode_packet(targeted, RESCUE_SECRET)
+        else:
+            budget = dict(probe)
+            budget["target_peer_id"] = max_peer_id_budget_probe()
+            encode_packet(budget, RESCUE_SECRET)
+    except ValueError:
+        try:
+            if target_ids:
+                for peer_id in target_ids:
+                    build_authenticated_chat_fragment_packets(
+                        message_id, peer_id, body, created, PEER_NODE_ID, "rescue2",
+                        PEER_NODE_ID, RESCUE_SECRET, "PC_Terminal")
+            else:
+                build_authenticated_chat_fragment_packets(
+                    message_id, max_peer_id_budget_probe(), body, created,
+                    PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET, "PC_Terminal")
+            broadcast_bytes = None
+            long_message = True
+        except ValueError as exc:
+            _diag_event("chat_send_packet_encode_failed", logging.WARNING,
+                        message_id=message_id, error_type=type(exc).__name__)
+            print("⚠️ 对讲消息超过长消息支持上限，未发送。")
+            return False
+    if not persist_outgoing_message(
+            _CHAT_DEDUP_DB, "rescue2", PEER_NODE_ID, message_id, body, target_ids,
+            created, allow_discovery=broadcast_all):
+        _diag_event("chat_send_persist_failed", logging.ERROR, message_id=message_id,
+                    target_peer_count=len(target_ids))
+        print("⚠️ 对讲消息无法写入持久化队列，已阻止发送。")
+        return False
+    _diag_event("chat_send_persisted", message_id=message_id,
+                target_peer_count=len(target_ids))
+    sock = UDP_LISTENER_SOCKET
+    if sock is None or sock.fileno() < 0:
+        _diag_event("chat_send_waiting_for_listener", logging.WARNING,
+                    message_id=message_id, listener_available=False)
+        print("⚠️ rescue2 UDP 监听尚未就绪，消息已保存，等待设备重新发现后补发。")
+        return False
+    try:
         if broadcast_all:
             # Start the bounded GROUPCAST window before any known peer can ACK.
             subnet_broadcasts = get_subnet_broadcasts()
