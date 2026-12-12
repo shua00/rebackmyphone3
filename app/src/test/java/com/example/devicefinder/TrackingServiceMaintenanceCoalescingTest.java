@@ -58,11 +58,10 @@ public class TrackingServiceMaintenanceCoalescingTest {
         assertFalse("resolver changes must alter the default-network key",
                 first.equals(dnsChanged));
 
-        android.net.NetworkCapabilities vpn = new android.net.NetworkCapabilities();
-        vpn.addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI);
-        vpn.addTransportType(android.net.NetworkCapabilities.TRANSPORT_VPN);
         assertEquals("VPN must not be misclassified as direct Wi-Fi",
-                "VPN", TrackingService.transportForCapabilities(vpn));
+                "VPN", TrackingService.transportForCapabilities(true, true, false, false));
+        assertEquals("Wi-Fi remains the direct transport when no VPN is present",
+                "WIFI", TrackingService.transportForCapabilities(false, true, false, false));
     }
 
     @Test
