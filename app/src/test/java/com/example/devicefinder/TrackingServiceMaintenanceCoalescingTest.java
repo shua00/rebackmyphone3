@@ -67,10 +67,15 @@ public class TrackingServiceMaintenanceCoalescingTest {
 
     @Test
     public void networkRefreshOnlyTreatsANewEffectiveGenerationAsAChange() {
-        assertTrue(TrackingService.isNetworkRefreshGenerationChanged(-1L, 7L));
+        assertFalse("first observation establishes a baseline, not a transition",
+                TrackingService.isNetworkRefreshGenerationChanged(-1L, 7L));
+        assertTrue("first observation is still recognized for startup recovery",
+                TrackingService.isInitialNetworkRefreshGeneration(-1L, 7L));
         assertFalse(TrackingService.isNetworkRefreshGenerationChanged(7L, 7L));
         assertTrue(TrackingService.isNetworkRefreshGenerationChanged(7L, 8L));
         assertFalse(TrackingService.isNetworkRefreshGenerationChanged(7L, -1L));
+        assertFalse(TrackingService.isInitialNetworkRefreshGeneration(7L, 8L));
+        assertFalse(TrackingService.isInitialNetworkRefreshGeneration(-1L, -1L));
     }
 
     @Test
