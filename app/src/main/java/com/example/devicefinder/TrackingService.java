@@ -558,6 +558,10 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshPeerRoutesForNetworkChange(String reason) {
         try {
             JSONObject snapshot = buildNetworkSnapshot();
+            if (!isNetworkSnapshotComplete(snapshot)) {
+                FileLogger.logD("CHAT", "默认网络快照不完整，保留当前 Peer/Path 状态等待下一次系统事件");
+                return;
+            }
             long generation = snapshot.optLong("network_generation", -1L);
             long previous = lastPeerRouteGeneration;
             lastPeerRouteGeneration = generation;
@@ -1887,6 +1891,10 @@ public class TrackingService extends Service implements LocationListener {
 
     static boolean isInitialNetworkRefreshGeneration(long previous, long current) {
         return previous < 0L && current >= 0L;
+    }
+
+    static boolean isNetworkSnapshotComplete(JSONObject snapshot) {
+        return snapshot != null && snapshot.optInt("snapshot_complete", 0) == 1;
     }
 
     /** VPN is the active logical transport even when its underlay is Wi-Fi or cellular. */
@@ -5530,6 +5538,10 @@ public class TrackingService extends Service implements LocationListener {
     private final Runnable networkRefreshRunnable = () -> executeMaintenance("network-refresh", () -> {
         try {
             JSONObject snapshot = buildNetworkSnapshot();
+            if (!isNetworkSnapshotComplete(snapshot)) {
+                FileLogger.logD("NETWORK", "默认网络快照不完整，本次不推进 Generation 或执行恢复");
+                return;
+            }
             long currentGeneration = snapshot.optLong("network_generation", -1L);
             long previousGeneration = lastNetworkRefreshGeneration;
             boolean changed = isNetworkRefreshGenerationChanged(previousGeneration, currentGeneration);
@@ -5593,6 +5605,7 @@ public class TrackingService extends Service implements LocationListener {
             Network active = null;
             NetworkCapabilities caps = null;
             LinkProperties links = null;
+            NetworkInfo legacyInfo = cm == null ? null : cm.getActiveNetworkInfo();
             if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 active = cm.getActiveNetwork();
                 if (active != null) {
@@ -5603,13 +5616,10 @@ public class TrackingService extends Service implements LocationListener {
             String transport = "OFFLINE";
             if (caps != null) {
                 transport = transportForCapabilities(caps);
-            } else if (cm != null) {
-                NetworkInfo ni = cm.getActiveNetworkInfo();
-                if (ni != null && ni.isConnected()) {
-                    if (ni.getType() == ConnectivityManager.TYPE_WIFI) transport = "WIFI";
-                    else if (ni.getType() == ConnectivityManager.TYPE_MOBILE) transport = "MOBILE";
-                    else transport = "OTHER";
-                }
+            } else if (legacyInfo != null && legacyInfo.isConnected()) {
+                if (legacyInfo.getType() == ConnectivityManager.TYPE_WIFI) transport = "WIFI";
+                else if (legacyInfo.getType() == ConnectivityManager.TYPE_MOBILE) transport = "MOBILE";
+                else transport = "OTHER";
             }
             String localIp = "";
             String subnetPrefix = "";
@@ -5657,10 +5667,27 @@ public class TrackingService extends Service implements LocationListener {
             out.put("validated", validated ? 1 : 0);
             out.put("network_subtype", "MOBILE".equals(transport) ? "cellular" : transport.toLowerCase(java.util.Locale.US));
             String networkIdentity = active != null ? active.toString() : "";
+            String legacyWifiIdentity = "";
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M && "WIFI".equals(transport)) {
-                String legacyWifiIdentity = buildLegacyWifiRouteIdentity();
+                legacyWifiIdentity = buildLegacyWifiRouteIdentity();
                 if (!legacyWifiIdentity.isEmpty()) networkIdentity = legacyWifiIdentity;
             }
+            // Never publish a generation from a partial system snapshot. On API 23+ an
+            // active Network needs both capabilities and LinkProperties; on API 21-22 a
+            // connected legacy network needs its route identity (Wi-Fi) or local address.
+            boolean snapshotComplete;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                snapshotComplete = active == null
+                        ? legacyInfo == null || !legacyInfo.isConnected()
+                        : caps != null && links != null;
+            } else if (legacyInfo == null || !legacyInfo.isConnected()) {
+                snapshotComplete = true;
+            } else if ("WIFI".equals(transport)) {
+                snapshotComplete = !legacyWifiIdentity.isEmpty();
+            } else {
+                snapshotComplete = !localIp.isEmpty();
+            }
+            out.put("snapshot_complete", snapshotComplete ? 1 : 0);
             // Compare the full default-network link/routing configuration, not only the
             // first IPv4 address and default gateway. DNS/proxy and secondary routes can change
             // real connectivity while the visible IPv4 tuple remains identical.
@@ -5670,7 +5697,7 @@ public class TrackingService extends Service implements LocationListener {
                     + "|" + interfaceName + "|" + gatewayIp + "|" + hasInternet + "|" + validated
                     + "|" + capabilitiesFingerprint + "|" + linkFingerprint;
             synchronized (NETWORK_STATE_LOCK) {
-                if (!signature.equals(lastNetworkSignature)) {
+                if (snapshotComplete && !signature.equals(lastNetworkSignature)) {
                     lastNetworkSignature = signature;
                     lastNetworkChangedAt = System.currentTimeMillis();
                     networkGeneration++;
@@ -5680,7 +5707,11 @@ public class TrackingService extends Service implements LocationListener {
                 out.put("network_generation", networkGeneration);
             }
         } catch (Exception e) {
-            try { out.put("transport", "UNKNOWN"); out.put("network_type", "UNKNOWN"); } catch (Exception ignored) {}
+            try {
+                out.put("transport", "UNKNOWN");
+                out.put("network_type", "UNKNOWN");
+                out.put("snapshot_complete", 0);
+            } catch (Exception ignored) {}
             FileLogger.log(this, "NETWORK", "⚠️ 构建网络快照失败: " + e.getMessage());
         }
         return out;
