@@ -376,6 +376,34 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void startupReadyBelongsToItsServiceInstanceAndIsClearedOnDestroy() throws Exception {
+        TrackingService first = new TrackingService();
+        TrackingService second = new TrackingService();
+        Field readyField = declaredField(first, "startupReady");
+
+        assertFalse("startup READY must be instance-scoped, not process-global",
+                java.lang.reflect.Modifier.isStatic(readyField.getModifiers()));
+        setField(first, "startupReady", true);
+        assertTrue("first Service instance should retain its own READY state",
+                booleanField(first, "startupReady"));
+        assertFalse("a separate Service instance must not inherit another instance's READY state",
+                booleanField(second, "startupReady"));
+
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService active = controller.get();
+        Thread startup = (Thread) field(active, "startupThread");
+        if (startup != null) {
+            startup.interrupt();
+            startup.join(1000L);
+        }
+        setField(active, "startupReady", true);
+        controller.destroy();
+        assertFalse("destroyed Service must not remain READY",
+                booleanField(active, "startupReady"));
+    }
+
+    @Test
     public void recoveredCompletePathPlanUpgradesLegacyPrimaryListenerOwnership() {
         LanChatListenerInstance legacy =
                 new LanChatListenerInstance("wifi:legacy-primary", 1L);
