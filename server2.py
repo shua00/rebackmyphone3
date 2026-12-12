@@ -2064,9 +2064,9 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                         send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
                         mark_attempt=True, allow_fast_retry=True)
                 if stored.get("state") == "discovery_pending":
-                    subnet = get_subnet_broadcast()
                     destinations = build_chat_discovery_destinations(
-                        [subnet, "255.255.255.255"], UDP_LISTEN_PORT)
+                        list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"],
+                        UDP_LISTEN_PORT)
                     sent += send_discovery_fragment_window(
                         sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
                         destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
@@ -2078,18 +2078,18 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                 sock, CHAT_DEDUP_DB, "server2", message_id, packet, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
             if stored.get("state") == "discovery_pending":
-                subnet = get_subnet_broadcast()
                 destinations = build_chat_discovery_destinations(
-                    [subnet, "255.255.255.255"], UDP_LISTEN_PORT)
+                    list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"],
+                    UDP_LISTEN_PORT)
                 sent += send_discovery_broadcast_with_retries(
                     sock, CHAT_DEDUP_DB, "server2", message_id, raw, destinations,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
             _wake_retry_scheduler()
             return sent
 
-        subnet = get_subnet_broadcast()
         destinations = build_chat_discovery_destinations(
-            [subnet, "255.255.255.255"], UDP_LISTEN_PORT)
+            list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"],
+            UDP_LISTEN_PORT)
         if long_message:
             sent = send_discovery_fragment_window(
                 sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
