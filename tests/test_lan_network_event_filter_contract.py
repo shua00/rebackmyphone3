@@ -71,11 +71,11 @@ class LanNetworkEventFilterContractTests(unittest.TestCase):
         self.assertIn("LanNetworkPath.isWifiLanNetwork(capabilities)", capabilities)
         link_snapshot = self.method(source, "private static String linkSnapshot(")
         self.assertIn("properties.getInterfaceName()", link_snapshot)
-        self.assertIn("address.getHostAddress()", link_snapshot)
-        self.assertIn("linkAddress.getPrefixLength()", link_snapshot)
-        self.assertIn("LanNetworkPath.isUsableLanIpv4(address)", link_snapshot)
+        self.assertIn("properties.getLinkAddresses()", link_snapshot)
+        self.assertIn("linkAddress.toString()", link_snapshot)
+        self.assertIn("properties.getRoutes()", link_snapshot)
+        self.assertIn("route.toString()", link_snapshot)
         self.assertNotIn("getDnsServers()", link_snapshot)
-        self.assertNotIn("getRoutes()", link_snapshot)
 
     def test_filter_is_bounded_and_does_not_create_polling_or_workers(self):
         source = self.read("LanNetworkEventFilter.java")
