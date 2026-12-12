@@ -558,7 +558,7 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshPeerRoutesForNetworkChange(String reason) {
         try {
             JSONObject snapshot = buildNetworkSnapshot();
-            if (!isNetworkSnapshotComplete(snapshot)) {
+            if (!NetworkSnapshotSupport.isNetworkSnapshotComplete(snapshot)) {
                 FileLogger.logD("CHAT", "默认网络快照不完整，保留当前 Peer/Path 状态等待下一次系统事件");
                 return;
             }
@@ -1886,97 +1886,6 @@ public class TrackingService extends Service implements LocationListener {
 
     private void scheduleSelfHeal(String source) {
         executeMaintenance("self-heal:" + source, this::selfHeal);
-    }
-
-    static boolean isNetworkRefreshGenerationChanged(long previous, long current) {
-        return previous >= 0L && current >= 0L && current != previous;
-    }
-
-    static boolean isInitialNetworkRefreshGeneration(long previous, long current) {
-        return previous < 0L && current >= 0L;
-    }
-
-    static boolean isNetworkSnapshotComplete(JSONObject snapshot) {
-        return snapshot != null && snapshot.optInt("snapshot_complete", 0) == 1;
-    }
-
-    static boolean shouldPublishNetworkSnapshot(
-            long captureSequence, long latestSequence, boolean snapshotComplete) {
-        return snapshotComplete && captureSequence == latestSequence;
-    }
-
-    /** VPN is the active logical transport even when its underlay is Wi-Fi or cellular. */
-    static String transportForCapabilities(NetworkCapabilities capabilities) {
-        if (capabilities == null) return "UNKNOWN";
-        return transportForCapabilities(
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
-    }
-
-    static String transportForCapabilities(
-            boolean vpn, boolean wifi, boolean cellular, boolean ethernet) {
-        if (vpn) return "VPN";
-        if (wifi) return "WIFI";
-        if (cellular) return "MOBILE";
-        if (ethernet) return "ETHERNET";
-        return "OTHER";
-    }
-
-    /** Stable, order-independent key for default-network routing and resolver configuration. */
-    static String buildNetworkLinkFingerprint(LinkProperties links) {
-        if (links == null) return "UNAVAILABLE";
-        List<String> addresses = new ArrayList<>();
-        if (links.getLinkAddresses() != null) {
-            for (android.net.LinkAddress address : links.getLinkAddresses()) {
-                if (address != null) addresses.add(address.toString());
-            }
-        }
-        List<String> routes = new ArrayList<>();
-        if (links.getRoutes() != null) {
-            for (RouteInfo route : links.getRoutes()) {
-                if (route != null) routes.add(route.toString());
-            }
-        }
-        List<String> dns = new ArrayList<>();
-        if (links.getDnsServers() != null) {
-            for (java.net.InetAddress server : links.getDnsServers()) {
-                if (server != null) dns.add(server.getHostAddress());
-            }
-        }
-        String proxy = links.getHttpProxy() == null ? "" : links.getHttpProxy().toString();
-        return buildNetworkLinkFingerprint(links.getInterfaceName(), addresses, routes, dns,
-                links.getDomains(), links.getMtu(), proxy);
-    }
-
-    static String buildNetworkLinkFingerprint(String interfaceName, List<String> addresses,
-            List<String> routes, List<String> dns, String domains, int mtu, String proxy) {
-        List<String> sortedAddresses = new ArrayList<>(addresses == null
-                ? java.util.Collections.<String>emptyList() : addresses);
-        List<String> sortedRoutes = new ArrayList<>(routes == null
-                ? java.util.Collections.<String>emptyList() : routes);
-        List<String> sortedDns = new ArrayList<>(dns == null
-                ? java.util.Collections.<String>emptyList() : dns);
-        java.util.Collections.sort(sortedAddresses);
-        java.util.Collections.sort(sortedRoutes);
-        java.util.Collections.sort(sortedDns);
-        return String.valueOf(interfaceName) + "|addr=" + sortedAddresses
-                + "|routes=" + sortedRoutes + "|dns=" + sortedDns
-                + "|domains=" + String.valueOf(domains)
-                + "|mtu=" + mtu + "|proxy=" + String.valueOf(proxy);
-    }
-
-    private static String buildNetworkCapabilitiesFingerprint(NetworkCapabilities capabilities) {
-        if (capabilities == null) return "UNAVAILABLE";
-        return "wifi=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                + "|cell=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                + "|ethernet=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                + "|vpn=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                + "|internet=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                + "|validated=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                + "|captive=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-                + "|notMetered=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
     }
 
     static boolean shouldRepairNetworkCallbacks(
@@ -5555,14 +5464,14 @@ public class TrackingService extends Service implements LocationListener {
     private final Runnable networkRefreshRunnable = () -> executeMaintenance("network-refresh", () -> {
         try {
             JSONObject snapshot = buildNetworkSnapshot();
-            if (!isNetworkSnapshotComplete(snapshot)) {
+            if (!NetworkSnapshotSupport.isNetworkSnapshotComplete(snapshot)) {
                 FileLogger.logD("NETWORK", "默认网络快照不完整，本次不推进 Generation 或执行恢复");
                 return;
             }
             long currentGeneration = snapshot.optLong("network_generation", -1L);
             long previousGeneration = lastNetworkRefreshGeneration;
-            boolean changed = isNetworkRefreshGenerationChanged(previousGeneration, currentGeneration);
-            boolean initial = isInitialNetworkRefreshGeneration(previousGeneration, currentGeneration);
+            boolean changed = NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(previousGeneration, currentGeneration);
+            boolean initial = NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(previousGeneration, currentGeneration);
             if (currentGeneration >= 0L) lastNetworkRefreshGeneration = currentGeneration;
             String state = snapshot.optString("transport", "UNKNOWN");
             if (changed) {
@@ -5633,7 +5542,7 @@ public class TrackingService extends Service implements LocationListener {
             }
             String transport = "OFFLINE";
             if (caps != null) {
-                transport = transportForCapabilities(caps);
+                transport = NetworkSnapshotSupport.transportForCapabilities(caps);
             } else if (legacyInfo != null && legacyInfo.isConnected()) {
                 if (legacyInfo.getType() == ConnectivityManager.TYPE_WIFI) transport = "WIFI";
                 else if (legacyInfo.getType() == ConnectivityManager.TYPE_MOBILE) transport = "MOBILE";
@@ -5713,13 +5622,13 @@ public class TrackingService extends Service implements LocationListener {
             // Compare the full default-network link/routing configuration, not only the
             // first IPv4 address and default gateway. DNS/proxy and secondary routes can change
             // real connectivity while the visible IPv4 tuple remains identical.
-            String linkFingerprint = buildNetworkLinkFingerprint(links);
-            String capabilitiesFingerprint = buildNetworkCapabilitiesFingerprint(caps);
+            String linkFingerprint = NetworkSnapshotSupport.buildNetworkLinkFingerprint(links);
+            String capabilitiesFingerprint = NetworkSnapshotSupport.buildNetworkCapabilitiesFingerprint(caps);
             String signature = networkIdentity + "|" + transport + "|" + localIp + "|" + subnetPrefix
                     + "|" + interfaceName + "|" + gatewayIp + "|" + hasInternet + "|" + validated
                     + "|" + capabilitiesFingerprint + "|" + linkFingerprint;
             synchronized (NETWORK_STATE_LOCK) {
-                boolean publishable = shouldPublishNetworkSnapshot(captureSequence,
+                boolean publishable = NetworkSnapshotSupport.shouldPublishNetworkSnapshot(captureSequence,
                         NETWORK_SNAPSHOT_SEQUENCE.get(), snapshotComplete);
                 if (publishable && !signature.equals(lastNetworkSignature)) {
                     lastNetworkSignature = signature;
