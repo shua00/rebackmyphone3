@@ -819,24 +819,21 @@ def _retry_deferred_v2_peer_recoveries():
     while not _V2_STOP_EVENT.is_set():
         # After a storage failure, preserve queued events but do not rescan before
         # the bounded backoff deadline. In normal idle state, None means wait forever.
+        woke_for_new_work = False
         while next_scan_at_ms is not None:
             remaining = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
             if remaining is None or remaining <= 0:
                 break
-            # A new ACK/fragment ACK/peer challenge is stronger evidence than the
-            # previously calculated retry deadline. Consume the wake and rescan now;
-            # do not clear it and then continue sleeping until the stale deadline.
+            # A new ACK/fragment ACK/peer-challenge event invalidates the old
+            # deadline. Reconcile immediately; do not re-enter an indefinite wait.
             woke_for_new_work = _V2_RECOVERY_WAKE_EVENT.wait(remaining)
-            with _V2_RECOVERY_RETRY_LOCK:
-                _V2_RECOVERY_WAKE_EVENT.clear()
-            if _V2_STOP_EVENT.is_set():
-                return
             if woke_for_new_work:
                 next_scan_at_ms = None
                 break
-        wait_timeout = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
-        _V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)
-        # Clear under the producer lock so an ACK arriving around the queue snapshot
+        if not woke_for_new_work:
+            wait_timeout = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
+            _V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)
+        # Clear under the producer lock so an event racing the queue snapshot
         # cannot be lost between Event.clear() and draining the peer sets.
         with _V2_RECOVERY_RETRY_LOCK:
             _V2_RECOVERY_WAKE_EVENT.clear()
