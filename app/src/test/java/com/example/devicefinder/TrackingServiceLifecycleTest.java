@@ -362,6 +362,12 @@ public class TrackingServiceLifecycleTest {
         return field.get(null);
     }
 
+    private static Object trackingField(TrackingService service, String name) throws Exception {
+        Field field = TrackingService.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(service);
+    }
+
     private static void setStaticField(Class<?> type, String name, Object value) throws Exception {
         Field field = type.getDeclaredField(name);
         field.setAccessible(true);
@@ -4317,11 +4323,11 @@ public class TrackingServiceLifecycleTest {
             stage.setAccessible(true);
             stage.invoke(oldService, "READY");
 
-            assertEquals("RUNNING", field(oldService, "startupOutcome"));
-            assertEquals("NETWORK_OBSERVERS", field(oldService, "startupStage"));
+            assertEquals("RUNNING", trackingField(oldService, "startupOutcome"));
+            assertEquals("NETWORK_OBSERVERS", trackingField(oldService, "startupStage"));
             assertFalse("a stale instance must not own the active startup record",
                     TrackingService.isStartupStateOwner(
-                            (String) field(oldService, "serviceInstanceId"), "replacement-instance"));
+                            (String) trackingField(oldService, "serviceInstanceId"), "replacement-instance"));
         } finally {
             setStaticField(TrackingService.class, "activeStartupServiceInstanceId", previousOwner);
         }
@@ -4342,7 +4348,7 @@ public class TrackingServiceLifecycleTest {
             start.setAccessible(true);
             start.invoke(oldService);
             assertNull("a stale Service must not create a replacement initialization worker",
-                    field(oldService, "startupThread"));
+                    trackingField(oldService, "startupThread"));
         } finally {
             setStaticField(TrackingService.class, "activeStartupServiceInstanceId", previousOwner);
         }
