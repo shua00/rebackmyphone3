@@ -2317,7 +2317,8 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("if target_ids:", rescue_sender)
         self.assertIn("attempts=1", rescue_sender)
         self.assertNotIn("selected_peers", rescue_sender)
-        self.assertIn("elif broadcast_all:", rescue_sender)
+        self.assertIn("if broadcast_all:", rescue_sender)
+        self.assertIn("allow_discovery=broadcast_all", rescue_sender)
         self.assertIn("send_discovery_broadcast_with_retries(", rescue_sender)
 
         chat = (repo_root / "chat.py").read_text(encoding="utf-8")
@@ -8073,8 +8074,8 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                             raise ValueError("packet too large")
                         return b"short-packet"
 
-                    def persist(*args):
-                        calls.append(("persist", args))
+                    def persist(*args, **kwargs):
+                        calls.append(("persist", args, kwargs))
                         return True
 
                     def send_fragments(*args, **kwargs):
