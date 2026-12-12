@@ -8985,9 +8985,9 @@ class RecoveryWorkerEventBurstBudgetTests(unittest.TestCase):
 
 
 class RecoveryWorkerListenerReadinessTests(unittest.TestCase):
-    """Guard the production worker's event-driven listener availability wait."""
+    """Guard event-driven listener readiness and idle shutdown for Python services."""
 
-    def test_missing_listener_waits_for_publish_event_without_timer_polling(self):
+    def test_missing_server2_listener_waits_for_publish_event_without_timer_polling(self):
         source = (Path(__file__).resolve().parents[1] / "server2.py").read_text(
             encoding="utf-8")
         worker_start = source.index("def _retry_deferred_v2_peer_recoveries():")
@@ -9003,6 +9003,24 @@ class RecoveryWorkerListenerReadinessTests(unittest.TestCase):
         self.assertIn("UDP_LISTENER_SOCKET = None" + "\n" +
                       "                _V2_LISTENER_READY_EVENT.clear()", source)
 
+    def test_chat_listener_publication_and_shutdown_wake_idle_recovery_worker(self):
+        source = (Path(__file__).resolve().parents[1] / "chat.py").read_text(
+            encoding="utf-8")
+        worker_start = source.index("def _retry_deferred_v2_peer_recoveries():")
+        worker_end = source.index("\ndef _run_v2_recovery_retry_worker(", worker_start)
+        worker = source[worker_start:worker_end]
+        self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", worker)
+        self.assertIn('next_outgoing_retry_due_at_ms(CHAT_DB, "chat.py")', worker)
+        self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", worker)
+        listener_start = source.index("def udp_listener():")
+        listener_end = source.index("\ndef _runtime_health_snapshot(", listener_start)
+        listener = source[listener_start:listener_end]
+        self.assertIn("UDP_LISTENER_SOCKET = udp_sock", listener)
+        self.assertIn("_V2_RECOVERY_WAKE_EVENT.set()", listener)
+        signal_start = source.index("def _handle_process_signal(")
+        signal_end = source.index("\ndef _install_shutdown_handlers(", signal_start)
+        self.assertIn("_V2_STOP_EVENT.set()", source[signal_start:signal_end])
+        self.assertIn("_V2_RECOVERY_WAKE_EVENT.set()", source[signal_start:signal_end])
 
 
 class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
