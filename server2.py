@@ -404,7 +404,8 @@ def _server2_interface_snapshot():
             "interface": path.interface_name,
             "address": path.address,
             "prefix": path.prefix_length,
-            "broadcast": path.broadcast_address
+            "broadcast": path.broadcast_address,
+            "interface_flags": path.interface_flags
         } for path in enumerate_ipv4_paths()]
     except Exception as exc:
         return [{"error": type(exc).__name__}]  # ★ 升级：RLock 防止意外嵌套导致死锁
@@ -2211,7 +2212,7 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
         discovery_pending = stored.get("state") == "discovery_pending"
         needs_discovery_destinations = bool(discovery_pending or not fixed_target_ids)
         if needs_discovery_destinations:
-            discovery_addresses = list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"]
+            discovery_addresses = list(_lan_discovery_broadcast_addresses())
             discovery_destinations = build_chat_discovery_destinations(
                 discovery_addresses, UDP_LISTEN_PORT)
             destination_labels = ["{}:{}".format(ip, port) for ip, port in discovery_destinations]
