@@ -94,8 +94,10 @@ class Server2MixedRecipientDiscoveryTests(unittest.TestCase):
         self.assertIn("send_outbox_to_active_peers(", source)
         self.assertIn("send_discovery_broadcast_with_retries(", source)
         self.assertIn("send_discovery_fragment_window(", source)
-        self.assertIn("or is_outgoing_discovery_pending(", source)
-        self.assertGreaterEqual(source.count("list(_lan_discovery_broadcast_addresses())"), 3)
+        self.assertIn('discovery_pending = is_outgoing_discovery_pending(', source)
+        self.assertIn('(active_route or sent_endpoint_route or discovery_pending)', source)
+        self.assertIn("discovery_destinations", source)
+        self.assertIn("_server2_interface_snapshot()", source)
 
 
 if __name__ == "__main__":

@@ -2037,9 +2037,16 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         try:
             stored = store_incoming_chat_fragment(CHAT_DEDUP_DB, "server2", sender, envelope)
         except LanP2PStorageError as exc:
+            _diag_event("chat_fragment_rx", message_id=message_id, peer_id=sender,
+                        source_ip=addr[0], source_port=int(addr[1]),
+                        status="persistence_error", error_type=type(exc).__name__)
             with print_lock:
                 print(f"⚠️ server2 fragment persistence failed: {type(exc).__name__}")
             return
+        _diag_event("chat_fragment_rx", message_id=message_id, peer_id=sender,
+                    source_ip=addr[0], source_port=int(addr[1]), status=stored,
+                    fragment_index=envelope.get("fragment_index"),
+                    fragment_count=envelope.get("fragment_count"))
         if stored == "rejected":
             return
         fragment_index = int(envelope.get("fragment_index", -1))
@@ -2050,7 +2057,14 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         if stored != "complete_duplicate":
             try:
                 sock.sendto(encode_packet(fragment_ack, RESCUE_SECRET), addr)
-            except OSError:
+                _diag_event("chat_fragment_ack_tx", message_id=message_id, peer_id=sender,
+                            fragment_index=fragment_index, destination_ip=addr[0],
+                            destination_port=int(addr[1]), status="sent")
+            except OSError as ack_error:
+                _diag_event("chat_fragment_ack_tx", message_id=message_id, peer_id=sender,
+                            fragment_index=fragment_index, destination_ip=addr[0],
+                            destination_port=int(addr[1]), status="failed",
+                            error_type=type(ack_error).__name__)
                 return
         cached = load_incoming_chat_fragments(CHAT_DEDUP_DB, "server2", sender, message_id)
         if not cached or len(cached) != int(envelope.get("fragment_count", -1)):
@@ -2063,7 +2077,12 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         claim_result = _claim_chat_message(sender, message_id, body)
         if claim_result is None:
+            _diag_event("chat_message_reassembled", message_id=message_id, peer_id=sender,
+                        source_ip=addr[0], source_port=int(addr[1]), persisted=False)
             return
+        _diag_event("chat_message_reassembled", message_id=message_id, peer_id=sender,
+                    source_ip=addr[0], source_port=int(addr[1]), persisted=True,
+                    duplicate=not bool(claim_result))
         record_peer(CHAT_DEDUP_DB, "server2", sender,
                     envelope.get("sender_peer_type", "unknown"),
                     envelope.get("service_id", ""), addr[0], addr[1], "suspect")
@@ -2072,7 +2091,12 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                      "target_peer_id": sender, "message_id": message_id, "status": "stored"}
         try:
             sock.sendto(encode_packet(final_ack, RESCUE_SECRET), addr)
-        except OSError:
+            _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
+                        destination_ip=addr[0], destination_port=int(addr[1]), status="sent")
+        except OSError as ack_error:
+            _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
+                        destination_ip=addr[0], destination_port=int(addr[1]), status="failed",
+                        error_type=type(ack_error).__name__)
             return
         if not claim_result:
             return
@@ -2106,14 +2130,25 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     # Display names are presentation metadata, never sender identity or a persistence bypass.
     claim_result = _claim_chat_message(sender, message_id, body)
     if claim_result is None:
+        _diag_event("chat_message_rx", message_id=message_id, peer_id=sender,
+                    source_ip=addr[0], source_port=int(addr[1]), persisted=False)
         return
+    _diag_event("chat_message_rx", message_id=message_id, peer_id=sender,
+                source_ip=addr[0], source_port=int(addr[1]), persisted=True,
+                duplicate=not bool(claim_result))
     record_peer(CHAT_DEDUP_DB, "server2", sender, envelope.get("sender_peer_type", "unknown"),
                 envelope.get("service_id", ""), addr[0], addr[1], "suspect")
     ack_packet = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                   "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
                   "target_peer_id": sender, "message_id": message_id, "status": "stored"}
-    try: sock.sendto(encode_packet(ack_packet, RESCUE_SECRET), addr)
-    except OSError: pass
+    try:
+        sock.sendto(encode_packet(ack_packet, RESCUE_SECRET), addr)
+        _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
+                    destination_ip=addr[0], destination_port=int(addr[1]), status="sent")
+    except OSError as ack_error:
+        _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
+                    destination_ip=addr[0], destination_port=int(addr[1]), status="failed",
+                    error_type=type(ack_error).__name__)
     if not claim_result:
         return
     now_ms = int(datetime.datetime.now().timestamp() * 1000)
@@ -2170,10 +2205,23 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
         body = stored["body"]
         created = stored["created_at_ms"]
         discovery_pending = stored.get("state") == "discovery_pending"
-        discovery_addresses = list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"]
-        discovery_destinations = build_chat_discovery_destinations(
-            discovery_addresses, UDP_LISTEN_PORT)
-        destination_labels = ["{}:{}".format(ip, port) for ip, port in discovery_destinations]
+        needs_discovery_destinations = bool(discovery_pending or not fixed_target_ids)
+        if needs_discovery_destinations:
+            discovery_addresses = list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"]
+            discovery_destinations = build_chat_discovery_destinations(
+                discovery_addresses, UDP_LISTEN_PORT)
+            destination_labels = ["{}:{}".format(ip, port) for ip, port in discovery_destinations]
+            interface_snapshot = _server2_interface_snapshot()
+        else:
+            discovery_addresses = []
+            discovery_destinations = []
+            destination_labels = []
+            interface_snapshot = []
+        _diag_event("chat_dispatch_begin", message_id=message_id,
+                    fixed_target_ids=list(fixed_target_ids or []),
+                    outbox_state=stored.get("state"), discovery_window=discovery_pending,
+                    long_message=bool(stored.get("is_long") or envelope.get("_outbox_long")),
+                    destinations=destination_labels, interfaces=interface_snapshot)
         packet = dict(envelope)
         packet.pop("_outbox_long", None)
         packet["body"] = body
@@ -2203,20 +2251,14 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                         "server2", PEER_NODE_ID, RESCUE_SECRET,
                         send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
                         mark_attempt=True, allow_fast_retry=True)
-                if stored.get("state") == "discovery_pending":
-                    destinations = build_chat_discovery_destinations(
-                        list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"],
-                        UDP_LISTEN_PORT)
-                    discovery_sent = 0
-                    if discovery_pending:
-                        discovery_sent = send_discovery_fragment_window(
-                            sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
-                            discovery_destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
-                            RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
-                            display_name="Web_Console")
+                discovery_sent = 0
+                if discovery_pending:
+                    discovery_sent = send_discovery_fragment_window(
+                        sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
+                        discovery_destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
+                        RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
+                        display_name="Web_Console")
                     sent += discovery_sent
-                else:
-                    discovery_sent = 0
                 _diag_event("chat_dispatch_result", message_id=message_id,
                             fixed_target_ids=list(fixed_target_ids),
                             outbox_state=stored.get("state"), long_message=True,
