@@ -46,6 +46,21 @@ class Server2DiagnosticLoggingTest(unittest.TestCase):
                 logger.removeHandler(handler)
                 handler.close()
 
+    def test_discovery_uses_explicit_interface_broadcasts_without_global_fanout(self):
+        paths = (
+            IPv4InterfacePath("Wi-Fi", "192.168.1.178", 24, "192.168.1.255"),
+        )
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(server2, "enumerate_ipv4_paths", return_value=paths):
+                self.assertEqual(("192.168.1.255",),
+                    server2._lan_discovery_broadcast_addresses())
+
+    def test_discovery_uses_limited_broadcast_only_when_no_interface_broadcast_exists(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(server2, "enumerate_ipv4_paths", return_value=()):
+                self.assertEqual(("255.255.255.255",),
+                    server2._lan_discovery_broadcast_addresses())
+
     def test_interface_snapshot_preserves_each_active_ipv4_path(self):
         paths = (
             IPv4InterfacePath("Wi-Fi", "192.168.1.178", 24, "192.168.1.255"),
