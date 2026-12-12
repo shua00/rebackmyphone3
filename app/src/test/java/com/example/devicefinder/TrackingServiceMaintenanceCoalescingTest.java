@@ -30,6 +30,14 @@ public class TrackingServiceMaintenanceCoalescingTest {
     }
 
     @Test
+    public void networkRefreshOnlyTreatsANewEffectiveGenerationAsAChange() {
+        assertTrue(TrackingService.isNetworkRefreshGenerationChanged(-1L, 7L));
+        assertFalse(TrackingService.isNetworkRefreshGenerationChanged(7L, 7L));
+        assertTrue(TrackingService.isNetworkRefreshGenerationChanged(7L, 8L));
+        assertFalse(TrackingService.isNetworkRefreshGenerationChanged(7L, -1L));
+    }
+
+    @Test
     public void callbackBurstDuringRefreshProducesOnlyOneNecessaryRerun() throws Exception {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
