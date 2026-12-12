@@ -339,15 +339,20 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    private static final class PendingLanChatReceive {
+    static final class PendingLanChatReceive {
         static final int MAX_ACK_TARGETS = 8;
+        final String body;
         final java.util.List<PendingLanChatAckTarget> ackTargets = new java.util.ArrayList<>();
         boolean completed;
         boolean stored;
 
-        /** Caller holds this receive object's monitor. */
-        boolean addAckTarget(PendingLanChatAckTarget candidate) {
-            if (completed || candidate == null) return false;
+        PendingLanChatReceive(String body) {
+            this.body = body == null ? "" : body;
+        }
+
+        /** Caller holds this receive object's monitor. A Message ID cannot change payload. */
+        boolean addAckTarget(String candidateBody, PendingLanChatAckTarget candidate) {
+            if (completed || candidate == null || !body.equals(candidateBody)) return false;
             for (PendingLanChatAckTarget existing : ackTargets) {
                 if (existing.socket == candidate.socket
                         && existing.generation == candidate.generation
@@ -9534,16 +9539,27 @@ public class TrackingService extends Service implements LocationListener {
                 final PendingLanChatAckTarget ackTarget = new PendingLanChatAckTarget(
                         socket, packet.getAddress(), packet.getPort(),
                         listenerPathFingerprint, listenerGeneration, ingressContext);
-                final PendingLanChatReceive candidate = new PendingLanChatReceive();
+                final PendingLanChatReceive candidate = new PendingLanChatReceive(body);
                 PendingLanChatReceive receive = pendingLanChatV2Receives.putIfAbsent(
                         receiveKey, candidate);
                 final boolean ownsReceive = receive == null;
                 if (ownsReceive) receive = candidate;
                 final PendingLanChatReceive pendingReceive = receive;
                 boolean ackAlreadyCommitted;
+                boolean samePayload;
                 synchronized (pendingReceive) {
+                    samePayload = pendingReceive.body.equals(body);
                     ackAlreadyCommitted = pendingReceive.completed && pendingReceive.stored;
-                    if (!pendingReceive.completed) pendingReceive.addAckTarget(ackTarget);
+                    if (samePayload && !pendingReceive.completed) {
+                        pendingReceive.addAckTarget(body, ackTarget);
+                    }
+                }
+                if (!samePayload) {
+                    // Same sender/message ID with different content is a protocol conflict,
+                    // not a duplicate path delivery. Never ACK the conflicting ingress.
+                    FileLogger.log(this, "CHAT", "P2P RX rejected message identity conflict message="
+                            + messageId + " sender=" + senderId);
+                    return true;
                 }
                 if (!ownsReceive) {
                     // If the durable commit completed while this duplicate was arriving,

@@ -1392,3 +1392,13 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 
 - 最终 CI：Actions Run `48986273162`（Run #3441），对应代码提交 `b73fd934e50e097b79109c4ff675403348d3ff18`，结论 `success`；全部 10 个 jobs 成功，包括 Android build、Python、Windows socket binding、Rescue2 Windows/Ubuntu、server2 Windows lifecycle、三节点模拟器 Windows/Ubuntu、Armbian package。
 - CI 地址：https://github.com/shua00/rebackmyphone3/actions/runs/48986273162
+
+
+## GOV-2026-12-12-RECEIVE-IDENTITY-01 — 普通消息跨路径重复接收的内容身份校验
+
+- 候选基线：`test/trackingservice-network-snapshot-extraction-20261212` @ `71a488bc76c5b5d79407962d5e61e7c794e85df7`；本批核验生产权威分支 `feature/lan-p2p-v2-only` HEAD 为 `a16a473c39485874e2ed3d4dc9026cf82307ea64`，生产分支未修改。
+- 审计发现：普通 `chat.message` 接收按 `senderId + messageId` 合并并发/多路径接收，但原 `PendingLanChatReceive` 只记录 ACK ingress，不保存/比较首个消息正文。首个 worker 持久化期间，若相同 sender/message ID 的第二条路径送来不同正文，该 ingress 会被加入 ACK fan-out；只要首条正文成功提交，冲突正文也可能收到 `chat.ack`。这违反消息身份不可变和 ACK 必须对应已持久化相同内容的原则。
+- 修复范围：候选 `TrackingService.PendingLanChatReceive` 固定首次接收正文；只有正文完全一致的重复副本才可加入 ACK ingress 列表。相同身份、不同正文被拒绝且不进入 ACK fan-out；不改变协议字段、Message ID、数据库 schema、重试预算、线程数或运行时依赖。
+- 回归测试：新增 `LanChatPendingReceiveTest`，覆盖冲突正文不能加入 ACK fan-out，以及相同正文跨两条当前路径可共享一次持久化并分别 ACK。测试直接覆盖生产接收去重状态对象；未模拟真实 Android 网络路径/Socket 路由，也不替代真机端到端验收。
+- 审查状态：B级多视角复核进行中；生产同步未授权，候选隔离验证。
+- 本批 CI：待候选提交对应 Actions 完成后补录；Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不得升级状态。
