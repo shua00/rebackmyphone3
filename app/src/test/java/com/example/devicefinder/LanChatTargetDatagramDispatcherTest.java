@@ -383,8 +383,12 @@ public class LanChatTargetDatagramDispatcherTest {
         LanChatListenerRuntime.Lease fallbackLease = runtime.register(
                 fallbackPath.snapshotFingerprint(), fallbackSocket, fallbackVersion, fallbackOwner);
         long now = android.os.SystemClock.elapsedRealtime();
-        InetSocketAddress primaryEndpoint = new InetSocketAddress(loopback, 8888);
-        InetSocketAddress fallbackEndpoint = new InetSocketAddress(loopback, 8888);
+        // Route endpoints model authenticated LAN peers; loopback is used only by the
+        // actual UDP receiver below because registry admission correctly rejects loopback.
+        InetSocketAddress primaryEndpoint = new InetSocketAddress(
+                InetAddress.getByName("192.168.50.3"), 8888);
+        InetSocketAddress fallbackEndpoint = new InetSocketAddress(
+                InetAddress.getByName("192.168.43.2"), 8888);
         registry.recordVerifiedPeer("peer-two-path", primaryPath.snapshotFingerprint(),
                 primaryEndpoint, now, now + 60000L);
         registry.recordVerifiedPeer("peer-two-path", fallbackPath.snapshotFingerprint(),
