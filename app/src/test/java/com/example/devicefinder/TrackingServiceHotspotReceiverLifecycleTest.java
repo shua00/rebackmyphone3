@@ -37,6 +37,14 @@ public class TrackingServiceHotspotReceiverLifecycleTest {
             startup.join(5000L);
             if (startup.isAlive()) throw new AssertionError("startup worker did not stop");
         }
+        // Remove any receiver the startup worker may have installed before the test took control.
+        BroadcastReceiver existing = (BroadcastReceiver) field(service, "lanHotspotStateReceiver");
+        if (existing != null) {
+            try { service.unregisterReceiver(existing); } catch (IllegalArgumentException ignored) { }
+            Field receiverField = TrackingService.class.getDeclaredField("lanHotspotStateReceiver");
+            receiverField.setAccessible(true);
+            receiverField.set(service, null);
+        }
         // Keep the instance logically live while independently testing the closed gate.
         destroyed.setBoolean(service, false);
     }
