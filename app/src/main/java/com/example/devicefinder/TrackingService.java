@@ -230,6 +230,7 @@ public class TrackingService extends Service implements LocationListener {
     private static volatile int consecutiveFailures = 0;
     // Listener ownership is per Service instance; an old instance must not block a recreated one.
     // rescueLock remains process-wide only to serialize socket publication/revocation across instances.
+    private static final long PRIMARY_LISTENER_STARTUP_GRACE_MS = 15_000L;
     private volatile boolean isListeningForRescue = false;
     private volatile Thread rescueListenerThread = null;
     // Identity token ties the single-listener worker/socket to one immutable generation.
@@ -922,6 +923,14 @@ public class TrackingService extends Service implements LocationListener {
             throw new IllegalStateException(
                     "Default-network and Wi-Fi network observers are not both registered");
         }
+    }
+
+    /** A published owner is not unhealthy while its receive loop is still binding its socket/Lease. */
+    private boolean isPrimaryLanListenerStarting() {
+        if (serviceDestroyed || !isListeningForRescue) return false;
+        LanChatListenerInstance instance = activeLanChatListenerInstance;
+        return instance != null && instance.isStartingWithinGracePeriod(System.nanoTime(),
+                TimeUnit.MILLISECONDS.toNanos(PRIMARY_LISTENER_STARTUP_GRACE_MS));
     }
 
     /** Verify concrete primary ingress resources; the running flag alone is not health. */
@@ -1716,8 +1725,10 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
                 boolean hasPrimaryLanPath = currentPlan != null && currentPlan.primary() != null;
+                boolean primaryListenerStarting = isPrimaryLanListenerStarting();
                 if (shouldRepairPrimaryLanListener(
-                        hasPrimaryLanPath, isPrimaryLanListenerHealthy())) {
+                        hasPrimaryLanPath, isPrimaryLanListenerHealthy())
+                        && !primaryListenerStarting) {
                     FileLogger.log(this, "SERVICE",
                             "⚠️ 自愈: LAN Path 存在但 primary Listener 的 Socket/Thread/Lease/Generation 不健康，请求重建");
                     requestRescueListenerRestart("self-heal: primary listener unhealthy");
@@ -3552,6 +3563,9 @@ public class TrackingService extends Service implements LocationListener {
                                 fingerprint, lease.generation);
                 if (secondaryIngressContext == null) {
                     throw new java.net.SocketException("Secondary ingress Lease became stale after publication");
+                }
+                if (!instance.markIngressReady()) {
+                    throw new java.net.SocketException("Secondary listener instance stopped before READY");
                 }
 
                 FileLogger.log(this, "CHAT", "Secondary LAN listener bound exact path="
@@ -10472,6 +10486,10 @@ public class TrackingService extends Service implements LocationListener {
                                 listenerPathFingerprint, listenerIngressGeneration) : null;
                 if (primaryIngressLeaseRequired && primaryIngressContext == null) {
                     throw new java.net.SocketException("Primary ingress Lease became stale after publication");
+                }
+                // End the bounded STARTING window only after the exact ingress Lease is valid.
+                if (!listenerInstance.markIngressReady()) {
+                    throw new java.net.SocketException("Primary listener instance stopped before READY");
                 }
                 // A published Socket is not a ready Listener until its exact ingress Lease
                 // has been captured and validated. Only this point resets failure backoff.
