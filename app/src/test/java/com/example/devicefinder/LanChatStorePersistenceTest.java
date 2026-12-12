@@ -1292,4 +1292,68 @@ public class LanChatStorePersistenceTest {
         assertEquals(1, probes.get());
     }
 
+
+    @Test
+    public void ordinaryInboxDuplicateSurvivesStoreRestartAndConflictingPayloadIsRejected() {
+        String receiverScope = "android:receive-durable";
+        String senderPeer = "android-durable-sender";
+        String messageId = "ordinary-cross-path-restart";
+        String body = "one durable ordinary message";
+
+        assertTrue(store.storeIncoming(receiverScope, senderPeer, messageId,
+                body, "sender", 1_000L, "12:00"));
+        assertEquals(1, store.loadUndisplayedIncoming(receiverScope, 10).size());
+
+        store.closeStore();
+        store = new LanChatStore(context);
+
+        assertTrue("same authenticated message identity and body must be idempotent after restart",
+                store.storeIncoming(receiverScope, senderPeer, messageId,
+                        body, "sender-on-second-path", 2_000L, "12:01"));
+        assertFalse("same sender/message identity with a different body is a conflict",
+                store.storeIncoming(receiverScope, senderPeer, messageId,
+                        "conflicting body", "sender", 2_000L, "12:01"));
+        assertEquals("duplicate or conflicting ingress must not create another Inbox row",
+                1, store.loadUndisplayedIncoming(receiverScope, 10).size());
+
+        assertTrue("the same message identity from another sender is independent",
+                store.storeIncoming(receiverScope, "android-other-sender", messageId,
+                        body, "other sender", 2_000L, "12:01"));
+        assertEquals(2, store.loadUndisplayedIncoming(receiverScope, 10).size());
+        assertTrue("the same sender/message identity in another receiver scope is independent",
+                store.storeIncoming("android:other-receiver", senderPeer, messageId,
+                        body, "sender", 2_000L, "12:01"));
+        assertEquals(1, store.loadUndisplayedIncoming("android:other-receiver", 10).size());
+    }
+
+    @Test
+    public void concurrentOrdinaryCrossPathCopiesCommitOneDurableInboxRow() throws Exception {
+        String receiverScope = "android:receive-concurrent";
+        String senderPeer = "android-concurrent-sender";
+        String messageId = "ordinary-cross-path-concurrent";
+        String body = "concurrent duplicate body";
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<Boolean> pathA = workers.submit(() -> {
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                return store.storeIncoming(receiverScope, senderPeer, messageId,
+                        body, "sender", 1_000L, "12:00");
+            });
+            Future<Boolean> pathB = workers.submit(() -> {
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                return store.storeIncoming(receiverScope, senderPeer, messageId,
+                        body, "sender", 1_000L, "12:00");
+            });
+            start.countDown();
+            assertTrue(pathA.get(5, TimeUnit.SECONDS));
+            assertTrue(pathB.get(5, TimeUnit.SECONDS));
+            assertEquals("both authenticated ingress copies may be ACK-eligible",
+                    1, store.loadUndisplayedIncoming(receiverScope, 10).size());
+        } finally {
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
 }
