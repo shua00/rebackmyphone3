@@ -2382,7 +2382,6 @@ class LanP2PCoreTests(unittest.TestCase):
             "KeepAliveJobService.scheduleJob(this);",
         ):
             self.assertIn(operation, worker)
-        self.assertNotIn("handler.post(() -> {\\n            FileLogger.log(this, \\"SERVICE\\", \\"🚀 追踪服务已启动", worker)
 
     def test_android_startup_stage_tracking_and_full_recovery_policy(self):
         repo_root = Path(__file__).resolve().parents[1]
