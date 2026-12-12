@@ -269,7 +269,8 @@ public class TrackingService extends Service implements LocationListener {
 
     private volatile boolean serviceDestroyed = false;
     // True only after the one-shot startup worker reaches successful completion.
-    private static volatile boolean startupReady = false;
+    private volatile boolean startupReady = false;
+    private final Object startupStateLock = new Object();
     // Serializes system callback/location registration with service teardown.
     private final Object singleLocationRequestLock = new Object();
     private final ServiceRegistrationGate registrationGate = new ServiceRegistrationGate();
@@ -889,6 +890,12 @@ public class TrackingService extends Service implements LocationListener {
                         + (detail == null || detail.isEmpty() ? "" : " " + detail));
     }
 
+    private void publishStartupReady(boolean ready) {
+        synchronized (startupStateLock) {
+            startupReady = ready && !serviceDestroyed;
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -1038,11 +1045,11 @@ public class TrackingService extends Service implements LocationListener {
                 KeepAliveJobService.scheduleJob(this);
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 startWatchdog();
-                startupReady = true;
+                publishStartupReady(true);
                 FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
                         + (SystemClock.elapsedRealtime() - startupStartedAt));
             } catch (Exception e) {
-                startupReady = false;
+                publishStartupReady(false);
                 FileLogger.log(this, "SERVICE", "后台启动初始化异常: "
                         + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
@@ -11456,6 +11463,8 @@ public class TrackingService extends Service implements LocationListener {
             }
             revokeAllLanPathResourceOwnersForService();
         });
+        // A destroyed Service instance must never continue to report startup READY.
+        publishStartupReady(false);
         // Serialize with scheduleNextReport so no stale hardware alarm survives teardown.
         synchronized (alarmScheduleLock) {
             handler.removeCallbacks(inMemoryReportRunnable);
