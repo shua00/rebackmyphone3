@@ -2023,7 +2023,8 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
         discovery_pending = is_outgoing_discovery_pending(CHAT_DEDUP_DB, "server2", message_id)
         accepted = bool(target == PEER_NODE_ID and envelope.get("status") == "stored"
-                        and sender and (active_route or sent_endpoint_route or discovery_pending))
+                        and sender and is_supported_peer_udp_port(addr[1])
+                        and (active_route or sent_endpoint_route or discovery_pending))
         _diag_event("chat_ack_rx", message_id=message_id, peer_id=sender,
                     source_ip=addr[0], source_port=int(addr[1]),
                     active_route=active_route, sent_endpoint_route=sent_endpoint_route,
