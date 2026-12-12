@@ -5668,7 +5668,10 @@ public class TrackingService extends Service implements LocationListener {
                     }
                 }
             }
-            if (localIp.isEmpty()) {
+            // API 23+ has the active Network's authoritative LinkProperties. Never fill
+            // an IPv4 hole from an unrelated interface (for example Wi-Fi under a VPN).
+            // Only API 21-22 need the legacy process-wide address fallback.
+            if (localIp.isEmpty() && Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
                 String fallbackIp = DeviceInfoUtils.getLocalIpAddress();
                 if (fallbackIp != null && !fallbackIp.isEmpty()) localIp = fallbackIp;
             }
