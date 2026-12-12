@@ -4096,4 +4096,30 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void selfHealRetriesNetworkObserverPairWhenRegistrationFlagIsFalseEvenIfHandlesRemain()
+            throws Exception {
+        assertTrue("uncertain retained callback handles must not suppress registration retry",
+                TrackingService.shouldRepairNetworkCallbacks(false, true, true));
+        assertTrue("missing default observer must trigger pair repair",
+                TrackingService.shouldRepairNetworkCallbacks(true, false, true));
+        assertTrue("missing Wi-Fi observer must trigger pair repair",
+                TrackingService.shouldRepairNetworkCallbacks(true, true, false));
+        assertFalse("a fully registered observer pair must not be needlessly replaced",
+                TrackingService.shouldRepairNetworkCallbacks(true, true, true));
+    }
+
+    @Test
+    public void selfHealRepairsConcretePrimaryListenerOnlyWhenLanPathExists()
+            throws Exception {
+        assertTrue("a present LAN path with dead socket/thread/lease/generation must be repaired",
+                TrackingService.shouldRepairPrimaryLanListener(true, false));
+        assertFalse("a healthy primary listener must not be restarted",
+                TrackingService.shouldRepairPrimaryLanListener(true, true));
+        assertFalse("absence of LAN path is not a global Service failure",
+                TrackingService.shouldRepairPrimaryLanListener(false, false));
+    }
+
+
 }
