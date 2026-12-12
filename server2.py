@@ -2238,24 +2238,8 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
 
         if fixed_target_ids:
             if long_message:
-                active_targets = {
-                    row["peer_id"]: row
-                    for row in load_active_pending_targets(CHAT_DEDUP_DB, "server2", message_id)
-                }
-                sent = 0
-                for peer_id in fixed_target_ids:
-                    peer = active_targets.get(str(peer_id))
-                    if not peer or not peer.get("endpoint_ip"):
-                        continue
-                    port = int(peer.get("endpoint_port") or 0)
-                    if not is_supported_peer_udp_port(port):
-                        continue
-                    sent += send_outgoing_fragment_window(
-                        sock, CHAT_DEDUP_DB, "server2", message_id, str(peer_id),
-                        body, created, (peer["endpoint_ip"], port), PEER_NODE_ID,
-                        "server2", PEER_NODE_ID, RESCUE_SECRET,
-                        send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
-                        mark_attempt=True, allow_fast_retry=True)
+                # Open the GROUPCAST admission window before fixed-target ACKs can
+                # change the aggregate state from discovery_pending.
                 discovery_sent = 0
                 if discovery_pending:
                     discovery_sent = send_discovery_fragment_window(
@@ -2263,25 +2247,42 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                         discovery_destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
                         RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
                         display_name="Web_Console")
-                    sent += discovery_sent
+                active_targets = {
+                    row["peer_id"]: row
+                    for row in load_active_pending_targets(CHAT_DEDUP_DB, "server2", message_id)
+                }
+                fixed_sent = 0
+                for peer_id in fixed_target_ids:
+                    peer = active_targets.get(str(peer_id))
+                    if not peer or not peer.get("endpoint_ip"):
+                        continue
+                    port = int(peer.get("endpoint_port") or 0)
+                    if not is_supported_peer_udp_port(port):
+                        continue
+                    fixed_sent += send_outgoing_fragment_window(
+                        sock, CHAT_DEDUP_DB, "server2", message_id, str(peer_id),
+                        body, created, (peer["endpoint_ip"], port), PEER_NODE_ID,
+                        "server2", PEER_NODE_ID, RESCUE_SECRET,
+                        send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
+                        mark_attempt=True, allow_fast_retry=True)
+                sent = fixed_sent + discovery_sent
                 _diag_event("chat_dispatch_result", message_id=message_id,
                             fixed_target_ids=list(fixed_target_ids),
                             outbox_state=stored.get("state"), long_message=True,
-                            fixed_unicast_sent=sent - discovery_sent,
+                            fixed_unicast_sent=fixed_sent,
                             discovery_sent=discovery_sent,
                             destinations=destination_labels if discovery_pending else [])
                 _wake_retry_scheduler()
                 return sent
-            sent = send_outbox_to_active_peers(
-                sock, CHAT_DEDUP_DB, "server2", message_id, packet, RESCUE_SECRET,
-                send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
-            fixed_sent = sent
             discovery_sent = 0
             if discovery_pending:
                 discovery_sent = send_discovery_broadcast_with_retries(
                     sock, CHAT_DEDUP_DB, "server2", message_id, raw, discovery_destinations,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
-                sent += discovery_sent
+            fixed_sent = send_outbox_to_active_peers(
+                sock, CHAT_DEDUP_DB, "server2", message_id, packet, RESCUE_SECRET,
+                send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
+            sent = fixed_sent + discovery_sent
             _diag_event("chat_dispatch_result", message_id=message_id,
                         fixed_target_ids=list(fixed_target_ids),
                         outbox_state=stored.get("state"), long_message=False,
