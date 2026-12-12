@@ -95,6 +95,7 @@ class Server2MixedRecipientDiscoveryTests(unittest.TestCase):
         self.assertIn("send_discovery_broadcast_with_retries(", source)
         self.assertIn("send_discovery_fragment_window(", source)
         self.assertIn("or is_outgoing_discovery_pending(", source)
+        self.assertGreaterEqual(source.count("list(_lan_discovery_broadcast_addresses())"), 3)
 
 
 if __name__ == "__main__":
