@@ -8335,6 +8335,8 @@ class PythonRecoveryWorkerLifecycleTests(unittest.TestCase):
                 start()
                 self.assertEqual(1, FakeThread.starts)
                 self.assertTrue(namespace["_V2_RECOVERY_WORKER_STARTED"])
+                self.assertTrue(namespace["_V2_RECOVERY_WAKE_EVENT"].is_set(),
+                                "worker start must trigger one recovery scan after restart")
                 self.assertFalse(namespace["_V2_RECOVERY_SCHEMA_READY"])
 
     def test_worker_start_failure_releases_singleton_guard_for_all_services(self):
