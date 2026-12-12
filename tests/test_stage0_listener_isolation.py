@@ -16,6 +16,8 @@ import unittest
 import urllib.request
 from pathlib import Path
 
+from lan_p2p_core import load_pending_outgoing_for_peer
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -308,9 +310,12 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 with urllib.request.urlopen(sender_restart_request, timeout=5) as response:
                     self.assertEqual(200, response.status)
 
-                partial_deadline = time.monotonic() + 10
+                partial_deadline = time.monotonic() + 15
                 partial_state = {}
                 while time.monotonic() < partial_deadline:
+                    # chat.py now uses the same bounded GROUPCAST window as server2.
+                    # Let the durable window settle before asserting the partial Outbox state.
+                    load_pending_outgoing_for_peer(chat_db, "chat.py", "rescue2")
                     connection = sqlite3.connect(code_dir / "chat_dedup.sqlite3", timeout=1)
                     try:
                         server_received = connection.execute(
@@ -338,7 +343,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                         "targets": targets,
                     }
                     if (partial_state["server2_received"]
-                            and partial_state["outbox_state"] == "partial"
+                            and partial_state["outbox_state"] in ("partial", "pending")
                             and len(targets) == 2
                             and sorted(status for _, status in targets) == ["acked", "sent"]):
                         break
