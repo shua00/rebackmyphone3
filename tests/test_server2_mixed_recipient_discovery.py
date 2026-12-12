@@ -90,7 +90,8 @@ class Server2MixedRecipientDiscoveryTests(unittest.TestCase):
             'allow_discovery=(target_ip in ("all", "255.255.255.255") or not target_ip)',
             source,
         )
-        self.assertIn('if stored.get("state") == "discovery_pending":', source)
+        self.assertIn('discovery_pending = stored.get("state") == "discovery_pending"', source)
+        self.assertIn("if discovery_pending:", source)
         self.assertIn("send_outbox_to_active_peers(", source)
         self.assertIn("send_discovery_broadcast_with_retries(", source)
         self.assertIn("send_discovery_fragment_window(", source)

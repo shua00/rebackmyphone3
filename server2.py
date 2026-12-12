@@ -2217,11 +2217,6 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
             discovery_destinations = []
             destination_labels = []
             interface_snapshot = []
-        _diag_event("chat_dispatch_begin", message_id=message_id,
-                    fixed_target_ids=list(fixed_target_ids or []),
-                    outbox_state=stored.get("state"), discovery_window=discovery_pending,
-                    long_message=bool(stored.get("is_long") or envelope.get("_outbox_long")),
-                    destinations=destination_labels, interfaces=interface_snapshot)
         packet = dict(envelope)
         packet.pop("_outbox_long", None)
         packet["body"] = body
@@ -2230,6 +2225,11 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
             long_message = False
         except ValueError:
             long_message = True
+        _diag_event("chat_dispatch_begin", message_id=message_id,
+                    fixed_target_ids=list(fixed_target_ids or []),
+                    outbox_state=stored.get("state"), discovery_window=discovery_pending,
+                    long_message=long_message, destinations=destination_labels,
+                    interfaces=interface_snapshot)
 
         if fixed_target_ids:
             if long_message:
