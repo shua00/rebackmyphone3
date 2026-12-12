@@ -1248,3 +1248,29 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - 候选分支继续作为唯一实验实施面；生产 runtime 未修改、未合并、未部署。
 - Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 
+## 2026-12-12 — server2 首次入站阶段诊断补齐（候选）
+
+在上一节广播/接收链路核查后，确认 `server2.udp_listener()` 与 Rescue2 的入站可观测性不一致：Rescue2 已记录 v2 数据报接收、认证/解码拒绝、认证通过和分发队列满；server2 原先对解码失败静默丢弃，对成功解码和队列满也缺少结构化事件。该缺口会使“数据报是否抵达 server2”无法从 server2 诊断事件中直接判断。
+
+### 本次最小改动
+
+- `server2.py` 收到 JSON v2 候选数据报后记录 `udp_v2_datagram_received`，字段仅包含来源 IP/端口、字节数和监听端口。
+- 解码/认证失败记录 `udp_v2_packet_rejected` 与异常类型，不记录原始数据或密钥。
+- 解码/认证成功记录 `udp_v2_packet_authenticated` 与 packet type。
+- 有界分发队列拒绝时记录 `udp_v2_dispatch_queue_full`。
+- 既有 decode → dispatcher → handler 处理顺序、协议、端口、重试、recipient ledger 和 socket 行为均不改变。
+- 新增源码回归检查，防止这些入站阶段事件被意外移除。
+
+### 证据解释
+
+- `udp_v2_datagram_received` 证明数据报已到达 server2 的 UDP socket。
+- `udp_v2_packet_authenticated` 证明数据报通过当前协议解码/认证；不等于业务处理成功或消息已持久化。
+- `udp_v2_dispatch_queue_full` 证明包抵达并通过认证，但未能进入分发队列。
+- 本次仍无法从 `recvfrom()` 得到本地入站接口索引；不能据此宣称已解决多网卡 ingress-path 识别或 R4X 首轮漏收。
+
+### 状态
+
+- 代码仅在候选分支；生产 runtime 未修改、未合并、未部署。
+- 等待本提交 CI；CI 通过只证明源码/测试契约，不替代多设备真机复测。
+- Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
