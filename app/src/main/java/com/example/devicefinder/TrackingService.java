@@ -9521,9 +9521,12 @@ public class TrackingService extends Service implements LocationListener {
                 String messageId = envelope.optString("message_id", "");
                 String targetId = envelope.optString("target_peer_id", "");
                 String body = envelope.optString("body", "");
+                int sourcePort = packet.getPort();
                 if (senderId.isEmpty() || senderId.equals(getUniqueDeviceId())
                         || messageId.isEmpty()
-                        || !(targetId.equals("*") || targetId.equals(getUniqueDeviceId()))) return true;
+                        || !(targetId.equals("*") || targetId.equals(getUniqueDeviceId()))
+                        || !(sourcePort == 8888 || sourcePort == 8887
+                             || sourcePort == 8889 || sourcePort == 8890)) return true;
                 String receiveKey = senderId + ":" + messageId;
                 if (listenerPathFingerprint != null && ingressContext == null) return true;
                 final PendingLanChatAckTarget ackTarget = new PendingLanChatAckTarget(
