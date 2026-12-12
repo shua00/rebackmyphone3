@@ -558,7 +558,7 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshPeerRoutesForNetworkChange(String reason) {
         try {
             JSONObject snapshot = buildNetworkSnapshot();
-            if (!NetworkSnapshotSupport.isNetworkSnapshotComplete(snapshot)) {
+            if (!NetworkSnapshotProvider.isNetworkSnapshotComplete(snapshot)) {
                 FileLogger.logD("CHAT", "默认网络快照不完整，保留当前 Peer/Path 状态等待下一次系统事件");
                 return;
             }
@@ -5464,14 +5464,14 @@ public class TrackingService extends Service implements LocationListener {
     private final Runnable networkRefreshRunnable = () -> executeMaintenance("network-refresh", () -> {
         try {
             JSONObject snapshot = buildNetworkSnapshot();
-            if (!NetworkSnapshotSupport.isNetworkSnapshotComplete(snapshot)) {
+            if (!NetworkSnapshotProvider.isNetworkSnapshotComplete(snapshot)) {
                 FileLogger.logD("NETWORK", "默认网络快照不完整，本次不推进 Generation 或执行恢复");
                 return;
             }
             long currentGeneration = snapshot.optLong("network_generation", -1L);
             long previousGeneration = lastNetworkRefreshGeneration;
-            boolean changed = NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(previousGeneration, currentGeneration);
-            boolean initial = NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(previousGeneration, currentGeneration);
+            boolean changed = NetworkSnapshotProvider.isNetworkRefreshGenerationChanged(previousGeneration, currentGeneration);
+            boolean initial = NetworkSnapshotProvider.isInitialNetworkRefreshGeneration(previousGeneration, currentGeneration);
             if (currentGeneration >= 0L) lastNetworkRefreshGeneration = currentGeneration;
             String state = snapshot.optString("transport", "UNKNOWN");
             if (changed) {
