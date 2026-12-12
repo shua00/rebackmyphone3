@@ -1715,9 +1715,15 @@ def _retry_deferred_v2_peer_recoveries():
             remaining = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
             if remaining is None or remaining <= 0:
                 break
-            _V2_RECOVERY_WAKE_EVENT.wait(remaining)
+            # A newly received ACK/fragment ACK/peer challenge invalidates the
+            # old wait decision. Reconcile immediately instead of sleeping to
+            # the previous retry deadline.
+            woke_for_new_work = _V2_RECOVERY_WAKE_EVENT.wait(remaining)
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_WAKE_EVENT.clear()
+            if woke_for_new_work:
+                next_scan_at_ms = None
+                break
         wait_timeout = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
         _V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)
         # Clear while holding the same lock used by event producers, so an
