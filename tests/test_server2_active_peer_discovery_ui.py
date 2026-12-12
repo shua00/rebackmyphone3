@@ -34,6 +34,11 @@ class Server2ActivePeerDiscoveryUiTests(unittest.TestCase):
         self.assertIn("subnet_broadcasts = get_subnet_broadcasts()", source)
         self.assertIn('"255.255.255.255"', source)
 
+    def test_rescue2_groupcast_uses_limited_broadcast_only_as_empty_interface_fallback(self):
+        source = RESCUE2.read_text(encoding="utf-8")
+        self.assertIn('(subnet_broadcasts or ["255.255.255.255"])', source)
+        self.assertNotIn('[*subnet_broadcasts, "255.255.255.255"]', source)
+
     def test_batch_reports_inherit_current_app_version_metadata(self):
         source = SERVER.read_text(encoding="utf-8")
         self.assertIn('batch_build_version = batch_data.get("build_version")', source)
