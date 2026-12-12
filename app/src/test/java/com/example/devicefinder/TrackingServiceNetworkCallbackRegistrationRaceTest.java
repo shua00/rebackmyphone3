@@ -66,6 +66,12 @@ public class TrackingServiceNetworkCallbackRegistrationRaceTest {
 
         ConnectivityManager manager = service.getSystemService(ConnectivityManager.class);
         ShadowConnectivityManager shadow = Shadows.shadowOf(manager);
+        Method cleanup = TrackingService.class.getDeclaredMethod(
+                "cleanupNetworkCallbacks", ConnectivityManager.class);
+        cleanup.setAccessible(true);
+        cleanup.invoke(service, manager);
+        assertEquals("startup's initial observer pair must be removed before the race",
+                0, shadow.getNetworkCallbacks().size());
         Method register = TrackingService.class.getDeclaredMethod("registerNetworkCallback");
         register.setAccessible(true);
 
