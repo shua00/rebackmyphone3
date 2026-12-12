@@ -2,9 +2,9 @@
 ============================================================
 server2.py — 全功能同步服务（v2 协议稳定版）
 ------------------------------------------------------------
-构建批次 : 20261211-P2P-r6
+构建批次 : 20261212-P2P-r7
 协议版本 : v2-only / v2.7 LAN P2P peer discovery and per-peer ACK
-最后修改 : 2026-12-11（Windows UTF-8 服务输出、CTRL_BREAK 优雅停止、HTTP accept 可中断；LAN P2P 行为保持不变）
+最后修改 : 2026-12-12（增加有界轮转诊断日志与多接口/逐目标 ACK 证据；保留控制台输出和 v2 协议）
 ------------------------------------------------------------
 本轮改动 : v2-only；custom_msg 保留独立 FIND_ME_FLOAT 悬浮留言；LAN chat_msg 使用 v2 JSON chat.message/chat.ack 和稳定 message_id，并与 HTTP 兜底共用消息身份；响应 Android peer challenge 与逐设备 ACK；SQLite 持久化稳定服务 peer ID。
 改动记录（倒序，仅列最近 3 条，更早见 CHANGELOG.txt）:
@@ -44,6 +44,8 @@ server2.py — 全功能同步服务（v2 协议稳定版）
 
 import socket
 import atexit
+import logging
+from logging.handlers import RotatingFileHandler
 import json
 import datetime
 import threading
@@ -293,7 +295,7 @@ def _restore_chat_history():
         return []
 
 # ===== 版本 =====
-BUILD_VERSION = "20261211-ports-r6"
+BUILD_VERSION = "20261212-ports-r7"
 PROTOCOL_VERSION = 2
 
 GLOBAL_DEFAULT_CONFIG = {
@@ -307,7 +309,101 @@ GLOBAL_DEFAULT_CONFIG = {
 ALL_DEVICES_STATUS = {}
 CHAT_MESSAGES = []
 print_lock = threading.Lock()
-state_lock = threading.RLock()  # ★ 升级：RLock 防止意外嵌套导致死锁
+state_lock = threading.RLock()
+
+SERVER2_DIAG_LOGGER = logging.getLogger("devicefinder.server2.diag")
+_SERVER2_DIAG_LOG_LOCK = threading.Lock()
+_SERVER2_DIAG_LOG_MAX_BYTES = 4 * 1024 * 1024
+_SERVER2_DIAG_LOG_BACKUP_COUNT = 4
+_SERVER2_DIAG_SENSITIVE_KEYS = (
+    "body", "content", "payload", "secret", "token", "password",
+    "nonce", "auth", "raw_packet", "envelope"
+)
+
+
+def _sanitize_server2_diag_value(value):
+    if isinstance(value, dict):
+        return {
+            str(key): _sanitize_server2_diag_value(item)
+            for key, item in value.items()
+            if not any(marker in str(key).lower() for marker in _SERVER2_DIAG_SENSITIVE_KEYS)
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_server2_diag_value(item) for item in value]
+    if isinstance(value, str):
+        return value if len(value) <= 512 else value[:512] + "…"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)[:512]
+
+
+def _format_server2_diag_event(event, fields):
+    safe_fields = {
+        str(key): _sanitize_server2_diag_value(value)
+        for key, value in fields.items()
+        if not any(marker in str(key).lower() for marker in _SERVER2_DIAG_SENSITIVE_KEYS)
+    }
+    return "{} {}".format(str(event), json.dumps(
+        safe_fields, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str))
+
+
+def _build_server2_diag_handler(path, max_bytes=_SERVER2_DIAG_LOG_MAX_BYTES,
+                                backup_count=_SERVER2_DIAG_LOG_BACKUP_COUNT):
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    handler = RotatingFileHandler(
+        path, maxBytes=int(max_bytes), backupCount=int(backup_count),
+        encoding="utf-8", delay=True)
+    handler.setFormatter(logging.Formatter(
+        "%(asctime)s | %(levelname)s | %(message)s"))
+    return handler
+
+
+def _configure_server2_diag_logger(path=None, force=False):
+    with _SERVER2_DIAG_LOG_LOCK:
+        if SERVER2_DIAG_LOGGER.handlers and not force:
+            return SERVER2_DIAG_LOGGER
+        if force:
+            for old_handler in list(SERVER2_DIAG_LOGGER.handlers):
+                SERVER2_DIAG_LOGGER.removeHandler(old_handler)
+                try:
+                    old_handler.close()
+                except Exception:
+                    pass
+        configured_path = path or os.environ.get("DF_SERVER2_DIAG_LOG_PATH")
+        if not configured_path:
+            configured_path = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "server2_runtime.log")
+        try:
+            SERVER2_DIAG_LOGGER.addHandler(_build_server2_diag_handler(configured_path))
+            SERVER2_DIAG_LOGGER.setLevel(logging.INFO)
+            SERVER2_DIAG_LOGGER.propagate = False
+        except Exception as exc:
+            with print_lock:
+                print("⚠️ server2 diagnostic file logger unavailable: " + type(exc).__name__)
+        return SERVER2_DIAG_LOGGER
+
+
+def _diag_event(event, **fields):
+    try:
+        if not SERVER2_DIAG_LOGGER.handlers:
+            _configure_server2_diag_logger()
+        SERVER2_DIAG_LOGGER.info("%s", _format_server2_diag_event(event, fields))
+    except Exception:
+        # Diagnostics must never take down the UDP/HTTP service.
+        return
+
+
+def _server2_interface_snapshot():
+    try:
+        return [{
+            "interface": path.interface_name,
+            "address": path.address,
+            "prefix": path.prefix_length,
+            "broadcast": path.broadcast_address
+        } for path in enumerate_ipv4_paths()]
+    except Exception as exc:
+        return [{"error": type(exc).__name__}]  # ★ 升级：RLock 防止意外嵌套导致死锁
 
 # ★★★ 新增：数据库写锁，防止高并发写入时 SQLite 锁死 2026-11-05 14:30★★★
 db_write_lock = threading.Lock()
@@ -333,9 +429,12 @@ def request_active_peer_discovery():
     with _ACTIVE_PEER_DISCOVERY_LOCK:
         now = time.monotonic()
         if now - _LAST_ACTIVE_PEER_DISCOVERY_AT < _ACTIVE_PEER_DISCOVERY_COOLDOWN_S:
+            _diag_event("active_peer_discovery", status="throttled",
+                        cooldown_seconds=_ACTIVE_PEER_DISCOVERY_COOLDOWN_S)
             return {"status": "throttled", "sent": 0}
         sock = UDP_LISTENER_SOCKET
         if sock is None:
+            _diag_event("active_peer_discovery", status="not_ready", reason="socket_missing")
             return {"status": "not_ready", "sent": 0}
         try:
             if sock.fileno() < 0:
@@ -350,6 +449,10 @@ def request_active_peer_discovery():
             UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], addresses,
             db_path=CHAT_DEDUP_DB, receiver_scope="server2")
         _LAST_ACTIVE_PEER_DISCOVERY_AT = now
+        _diag_event("active_peer_discovery", status="ok" if sent else "unavailable",
+                    sent=sent, broadcast_addresses=list(addresses),
+                    interfaces=_server2_interface_snapshot(),
+                    destination_ports=[port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT])
         return {"status": "ok" if sent else "unavailable", "sent": sent}
 UDP_CHAT_SEND_LOCK = threading.Lock()
 _V2_RECOVERY_RETRY_PEERS = set()
@@ -1808,6 +1911,8 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     display_sender = str(envelope.get("display_name") or sender)
     if packet_type == "peer.hello":
         nonce = str(envelope.get("nonce") or "")
+        _diag_event("peer_hello_rx", peer_id=sender, source_ip=addr[0],
+                    source_port=int(addr[1]), challenge_only=bool(envelope.get("challenge_only", False)))
         if (not sender or not nonce
                 or not is_supported_peer_udp_port(addr[1])):
             return
@@ -1816,6 +1921,8 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         if not record_peer(CHAT_DEDUP_DB, "server2", sender,
                            envelope.get("sender_peer_type", "unknown"),
                            envelope.get("service_id", ""), addr[0], addr[1], "suspect"):
+            _diag_event("peer_hello_rejected", peer_id=sender, source_ip=addr[0],
+                        source_port=int(addr[1]), reason="peer_persistence_failed")
             print(f"⚠️ server2 peer HELLO persistence failed; withholding peer.ack")
             return
         reply = {"type": "peer.ack", "sender_peer_id": PEER_NODE_ID,
@@ -1823,22 +1930,32 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                  "reply_nonce": nonce, "listen_port": UDP_LISTEN_PORT}
         try:
             sock.sendto(encode_packet(reply, RESCUE_SECRET), addr)
-        except OSError:
+            _diag_event("peer_ack_tx", peer_id=sender, destination_ip=addr[0],
+                        destination_port=int(addr[1]), status="sent")
+        except OSError as send_error:
+            _diag_event("peer_ack_tx", peer_id=sender, destination_ip=addr[0],
+                        destination_port=int(addr[1]), status="failed",
+                        error_type=type(send_error).__name__)
             return
         # Normal HELLO triggers a reverse challenge. challenge_only receives only
         # the response; it must not activate the source endpoint on this side.
         if not envelope.get("challenge_only", False):
-            send_directed_peer_challenge(
+            challenge_sent = send_directed_peer_challenge(
                 sock, CHAT_DEDUP_DB, "server2", PEER_NODE_ID, "server2",
                 PEER_NODE_ID, RESCUE_SECRET, UDP_LISTEN_PORT,
                 sender, addr[0], addr[1])
+            _diag_event("peer_challenge_tx", peer_id=sender, destination_ip=addr[0],
+                        destination_port=int(addr[1]), sent=bool(challenge_sent))
         return
     if packet_type == "peer.ack":
         reply_nonce = str(envelope.get("reply_nonce") or "")
-        if reply_nonce and complete_peer_challenge(
+        verified = bool(reply_nonce and complete_peer_challenge(
                 CHAT_DEDUP_DB, "server2", reply_nonce, sender, addr[0], addr[1],
                 envelope.get("sender_peer_type", "unknown"),
-                envelope.get("service_id", "")):
+                envelope.get("service_id", "")))
+        _diag_event("peer_ack_rx", peer_id=sender, source_ip=addr[0],
+                    source_port=int(addr[1]), route_verified=verified)
+        if verified:
             # Keep the UDP receive loop free for incoming messages and ACKs.
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.add(sender)
@@ -1859,7 +1976,15 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
         discovery_flight = fragment_index < 8 and is_outgoing_discovery_pending(
             CHAT_DEDUP_DB, "server2", message_id)
-        if not (active_route or sent_endpoint_route or discovery_flight):
+        accepted = bool(target == PEER_NODE_ID and envelope.get("status") == "received"
+                        and sender and type(fragment_index) is int
+                        and is_supported_peer_udp_port(addr[1])
+                        and (active_route or sent_endpoint_route or discovery_flight))
+        _diag_event("chat_fragment_ack_rx", message_id=message_id, peer_id=sender,
+                    fragment_index=fragment_index, source_ip=addr[0], source_port=int(addr[1]),
+                    active_route=active_route, sent_endpoint_route=sent_endpoint_route,
+                    discovery_window=discovery_flight, accepted=accepted)
+        if not accepted:
             return
         try:
             bitmap = record_outgoing_fragment_ack(
@@ -1870,6 +1995,8 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                 print(f"⚠️ server2 fragment ACK persistence failed: {type(exc).__name__}")
             return
         if bitmap is not None:
+            _diag_event("chat_fragment_ack_persisted", message_id=message_id, peer_id=sender,
+                        fragment_index=fragment_index, acknowledged_fragments=bitmap.count("1"))
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_FRAGMENT_WINDOW_PEERS.add(sender)
                 _V2_RECOVERY_WAKE_EVENT.set()
@@ -1882,11 +2009,19 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1])
         sent_endpoint_route = outgoing_ack_endpoint_matches(
             CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
-        if (target == PEER_NODE_ID and envelope.get("status") == "stored"
-                and sender and (active_route or sent_endpoint_route
-                                or is_outgoing_discovery_pending(
-                                    CHAT_DEDUP_DB, "server2", message_id))):
-            if acknowledge_outgoing_message(CHAT_DEDUP_DB, "server2", message_id, sender):
+        discovery_pending = is_outgoing_discovery_pending(CHAT_DEDUP_DB, "server2", message_id)
+        accepted = bool(target == PEER_NODE_ID and envelope.get("status") == "stored"
+                        and sender and (active_route or sent_endpoint_route or discovery_pending))
+        _diag_event("chat_ack_rx", message_id=message_id, peer_id=sender,
+                    source_ip=addr[0], source_port=int(addr[1]),
+                    active_route=active_route, sent_endpoint_route=sent_endpoint_route,
+                    discovery_window=discovery_pending, accepted=accepted)
+        if accepted:
+            persisted = acknowledge_outgoing_message(CHAT_DEDUP_DB, "server2", message_id, sender)
+            _diag_event("chat_ack_persisted", message_id=message_id, peer_id=sender,
+                        persisted=bool(persisted), active_route=active_route,
+                        discovery_window=discovery_pending)
+            if persisted:
                 if active_route:
                     record_peer(CHAT_DEDUP_DB, "server2", sender, "android", "android-main",
                                 addr[0], addr[1], "active")
@@ -2034,6 +2169,11 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
             return 0
         body = stored["body"]
         created = stored["created_at_ms"]
+        discovery_pending = stored.get("state") == "discovery_pending"
+        discovery_addresses = list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"]
+        discovery_destinations = build_chat_discovery_destinations(
+            discovery_addresses, UDP_LISTEN_PORT)
+        destination_labels = ["{}:{}".format(ip, port) for ip, port in discovery_destinations]
         packet = dict(envelope)
         packet.pop("_outbox_long", None)
         packet["body"] = body
@@ -2067,42 +2207,60 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                     destinations = build_chat_discovery_destinations(
                         list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"],
                         UDP_LISTEN_PORT)
-                    sent += send_discovery_fragment_window(
-                        sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
-                        destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
-                        RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
-                        display_name="Web_Console")
+                    discovery_sent = 0
+                    if discovery_pending:
+                        discovery_sent = send_discovery_fragment_window(
+                            sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
+                            discovery_destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
+                            RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
+                            display_name="Web_Console")
+                    sent += discovery_sent
+                else:
+                    discovery_sent = 0
+                _diag_event("chat_dispatch_result", message_id=message_id,
+                            fixed_target_ids=list(fixed_target_ids),
+                            outbox_state=stored.get("state"), long_message=True,
+                            fixed_unicast_sent=sent - discovery_sent,
+                            discovery_sent=discovery_sent,
+                            destinations=destination_labels if discovery_pending else [])
                 _wake_retry_scheduler()
                 return sent
             sent = send_outbox_to_active_peers(
                 sock, CHAT_DEDUP_DB, "server2", message_id, packet, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
-            if stored.get("state") == "discovery_pending":
-                destinations = build_chat_discovery_destinations(
-                    list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"],
-                    UDP_LISTEN_PORT)
-                sent += send_discovery_broadcast_with_retries(
-                    sock, CHAT_DEDUP_DB, "server2", message_id, raw, destinations,
+            fixed_sent = sent
+            discovery_sent = 0
+            if discovery_pending:
+                discovery_sent = send_discovery_broadcast_with_retries(
+                    sock, CHAT_DEDUP_DB, "server2", message_id, raw, discovery_destinations,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+                sent += discovery_sent
+            _diag_event("chat_dispatch_result", message_id=message_id,
+                        fixed_target_ids=list(fixed_target_ids),
+                        outbox_state=stored.get("state"), long_message=False,
+                        fixed_unicast_sent=fixed_sent, discovery_sent=discovery_sent,
+                        destinations=destination_labels if discovery_pending else [])
             _wake_retry_scheduler()
             return sent
 
-        destinations = build_chat_discovery_destinations(
-            list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"],
-            UDP_LISTEN_PORT)
         if long_message:
             sent = send_discovery_fragment_window(
                 sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
-                destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
+                discovery_destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
                 RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
                 display_name="Web_Console")
         else:
             sent = send_discovery_broadcast_with_retries(
-                sock, CHAT_DEDUP_DB, "server2", message_id, raw, destinations,
+                sock, CHAT_DEDUP_DB, "server2", message_id, raw, discovery_destinations,
                 send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+        _diag_event("chat_dispatch_result", message_id=message_id, fixed_target_ids=[],
+                    outbox_state=stored.get("state"), long_message=long_message,
+                    fixed_unicast_sent=0, discovery_sent=sent,
+                    destinations=destination_labels)
         _wake_retry_scheduler()
         return sent
     except Exception as e:
+        _diag_event("chat_dispatch_error", error_type=type(e).__name__)
         with print_lock:
             print(f"⚠️ server2 v2 chat send retained in Outbox: {type(e).__name__}")
         return 0
@@ -2155,10 +2313,17 @@ def udp_listener():
             _V2_LISTENER_READY_EVENT.set()
             _start_v2_recovery_retry_worker()
             UDP_LISTENING = True
+            broadcast_addresses = _lan_discovery_broadcast_addresses()
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], _lan_discovery_broadcast_addresses(),
+                UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], broadcast_addresses,
                 db_path=CHAT_DEDUP_DB, receiver_scope="server2")
+            _diag_event("udp_listener_ready", build_version=BUILD_VERSION,
+                        bind_address="0.0.0.0", listen_port=UDP_LISTEN_PORT,
+                        route_probe_ip=get_local_ip(),
+                        interfaces=_server2_interface_snapshot(),
+                        broadcast_addresses=list(broadcast_addresses),
+                        startup_beacon_sent=announced)
             print(f"🎧 UDP 监听已启动 port={UDP_LISTEN_PORT}，等待局域网对讲机消息...")
             print(f"📡 server2 startup peer beacon sent={announced}")
             while not _V2_STOP_EVENT.is_set():

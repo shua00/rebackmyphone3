@@ -19,7 +19,9 @@ final class LanChatRetryPolicy {
     static final int MAX_AUTOMATIC_RETRY_ATTEMPTS = 8;
     static final long RETRY_RECOVERY_EVENT_COOLDOWN_MS = 60_000L;
 
-    static final long PEER_DISCOVERY_COOLDOWN_MS = 1_500L;
+    // One bounded refresh per route age/window; network/Listener events still reset it immediately.
+    static final long PEER_DISCOVERY_COOLDOWN_MS = 30_000L;
+    static final long PEER_ROUTE_REFRESH_MS = 30_000L;
     static final long PEER_CHALLENGE_TIMEOUT_MS = 2_500L;
 
     // Outbox wake cadence and bounded work per wake. Keep these separate from per-target
@@ -37,7 +39,7 @@ final class LanChatRetryPolicy {
         return Math.min(RECOVERY_FAILURE_RETRY_MAX_DELAY_MS,
                 RECOVERY_FAILURE_RETRY_DELAY_MS << shift);
     }
-    static final long UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 5_000L;
+    static final long UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 30_000L;
     static final int RETRY_BATCH_SIZE = 3;
     static final int MAX_RETRY_BATCHES_PER_WAKE = 3;
 
@@ -55,6 +57,19 @@ final class LanChatRetryPolicy {
             boolean discoveryNeeded) {
         return discoveryNeeded && (lastDiscoveryAt <= 0L
                 || nowElapsedMs - lastDiscoveryAt >= PEER_DISCOVERY_COOLDOWN_MS);
+    }
+
+    /**
+     * A failed delivery attempt does not justify another broadcast every Outbox wake.
+     * Probe immediately when no current route exists; otherwise refresh only after the
+     * verified Peer×Path route itself has aged past the bounded refresh interval.
+     */
+    static boolean shouldProbePeerRoute(boolean routeFresh, long routeVerifiedAtElapsedMs,
+            int attemptCount, long nowElapsedMs) {
+        if (!routeFresh) return true;
+        if (attemptCount <= 0) return false;
+        return routeVerifiedAtElapsedMs <= 0L
+                || nowElapsedMs - routeVerifiedAtElapsedMs >= PEER_ROUTE_REFRESH_MS;
     }
 
     static long outboxRetryWakeDelayMs(int minimumAttempts, boolean hasUnattemptedRouteTargets) {

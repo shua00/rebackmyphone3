@@ -22,9 +22,18 @@ public class LanChatRetryPolicyTest {
 
     @Test public void repeatedRouteRefreshRequestsRespectPeerDiscoveryCooldown() {
         assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(10_000L, 0L, true));
-        assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(11_499L, 10_000L, true));
-        assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(11_500L, 10_000L, true));
-        assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(20_000L, 10_000L, false));
+        assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(39_999L, 10_000L, true));
+        assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(40_000L, 10_000L, true));
+        assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(40_000L, 10_000L, false));
+    }
+
+    @Test public void freshPeerPathIsNotProbedOnEveryUnackedMessageRetry() {
+        long now = 90_000L;
+        assertEquals(true, LanChatRetryPolicy.shouldProbePeerRoute(false, 0L, 0, now));
+        assertEquals(false, LanChatRetryPolicy.shouldProbePeerRoute(true, now, 0, now));
+        assertEquals(false, LanChatRetryPolicy.shouldProbePeerRoute(true, now - 29_999L, 1, now));
+        assertEquals(true, LanChatRetryPolicy.shouldProbePeerRoute(true, now - 30_000L, 1, now));
+        assertEquals(true, LanChatRetryPolicy.shouldProbePeerRoute(true, 0L, 1, now));
     }
 
     @Test public void schedulerWakeDoesNotTurnIntoAnExtraDeliveryAttempt() {
@@ -37,7 +46,7 @@ public class LanChatRetryPolicyTest {
     @Test public void unattemptedRouteProbeRemainsResponsiveWithoutResettingRetryBudget() {
         assertEquals(1_500L, LanChatRetryPolicy.outboxRetryWakeDelayMs(1, true));
         assertEquals(4_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(2, true));
-        assertEquals(5_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(Integer.MAX_VALUE, true));
+        assertEquals(30_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(Integer.MAX_VALUE, true));
         assertEquals(Long.MAX_VALUE, LanChatRetryPolicy.outboxRetryWakeDelayMs(Integer.MAX_VALUE, false));
     }
     @Test public void repeatedRecoveryFailuresUseBoundedExponentialBackoff() {
@@ -59,24 +68,18 @@ public class LanChatRetryPolicyTest {
         assertEquals(8L * 1024L * 1024L, LanChatRetryPolicy.MAX_PENDING_BODY_BYTES);
     }
 
-    @Test public void discoveryCooldownMayExpireBeforeChallengeNonceTimeout() {
-        // D-01 policy characterization: a later discovery may start while an
-        // earlier broadcast nonce is still awaiting its bounded ACK timeout.
-        assertEquals(1_500L, LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS);
+    @Test public void discoveryCooldownOutlivesChallengeNonceTimeout() {
+        assertEquals(30_000L, LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS);
+        assertEquals(30_000L, LanChatRetryPolicy.PEER_ROUTE_REFRESH_MS);
         assertEquals(2_500L, LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS);
         assertEquals(true, LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS
-                < LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS);
+                > LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS);
 
         long firstDiscoveryAt = 10_000L;
         assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(
-                firstDiscoveryAt + 1_499L, firstDiscoveryAt, true));
+                firstDiscoveryAt + 29_999L, firstDiscoveryAt, true));
         assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(
                 firstDiscoveryAt + LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS,
                 firstDiscoveryAt, true));
-        // At the second discovery's admission point, the first nonce still has
-        // 1,000ms before its timeout. This test characterizes policy only; Service
-        // nonce creation/cleanup ordering remains covered by the dedicated D-01 test.
-        assertEquals(true, firstDiscoveryAt + LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS
-                < firstDiscoveryAt + LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS);
     }
 }

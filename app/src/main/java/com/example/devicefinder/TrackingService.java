@@ -544,9 +544,8 @@ public class TrackingService extends Service implements LocationListener {
     // Deduplicate directed challenges while they wait in the peer executor queue.
     private final java.util.concurrent.ConcurrentHashMap<String, Object> pendingPeerChallengeDispatches =
             new java.util.concurrent.ConcurrentHashMap<>();
-    // 有效 peer 存在时也定期重新发现，纳入后来上线/加入局域网的设备。
+    // Monotonic timestamp for the shared primary-Path discovery probe cooldown.
     private volatile long lastPeerDiscoveryAt = 0L;
-    private static final long PEER_DISCOVERY_REFRESH_MS = 30_000L;
     // 多条消息并发到达时只允许一个线程执行广播发现，避免重复探测和额外等待。
     private final java.util.concurrent.atomic.AtomicBoolean peerDiscoveryInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -8179,22 +8178,33 @@ public class TrackingService extends Service implements LocationListener {
         // sender and peer-admission lane. The chat packet below remains ordered on the
         // transmit lane; authenticated discovery ACK grace and durable recipient snapshots
         // continue to govern any newly learned peer.
+        final long discoveryNowElapsed = android.os.SystemClock.elapsedRealtime();
         boolean discoveryNeeded = pendingTargetIds.isEmpty();
         if (!discoveryNeeded) {
             for (LanChatStore.Target target : savedTargets) {
                 if (target == null || target.peerId == null || "acked".equals(target.status)
                         || store.isTargetAcked(messageId, target.peerId)) continue;
-                // A missing route needs discovery immediately; an unacknowledged prior
-                // attempt also needs a route refresh in case the peer changed IP silently.
-                if (!hasFreshLanChatPeerRoute(target.peerId) || target.attemptCount > 0) {
+                // A missing route probes immediately. A route that was just verified does
+                // not trigger another HELLO merely because its message ACK is still pending.
+                // Silent endpoint changes are covered by a low-frequency Peer×Path refresh.
+                LanChatPathRegistry.RouteBinding routeBinding =
+                        LanAdaptiveRouteSelector.selectPrimaryBinding(
+                                lanChatPathRegistry, target.peerId, rescueSocketPathFingerprint,
+                                discoveryNowElapsed);
+                boolean routeFresh = routeBinding != null
+                        && lanChatPathRegistry.isCurrentBinding(routeBinding);
+                long routeVerifiedAt = routeBinding == null
+                        ? 0L : routeBinding.route.verifiedAtMs;
+                if (LanChatRetryPolicy.shouldProbePeerRoute(routeFresh, routeVerifiedAt,
+                        target.attemptCount, discoveryNowElapsed)) {
                     discoveryNeeded = true;
                     break;
                 }
             }
         }
-        // Only genuine path invalidation clears lastPeerDiscoveryAt; ACK grace cannot bypass cooldown.
+        // Only genuine path invalidation clears this monotonic cooldown; ACK grace cannot bypass it.
         boolean discoveryDue = LanChatRetryPolicy.shouldRunPeerDiscovery(
-                now, lastPeerDiscoveryAt, discoveryNeeded);
+                discoveryNowElapsed, lastPeerDiscoveryAt, discoveryNeeded);
         boolean shouldDiscoverPeers = discoveryDue
                 && peerDiscoveryInFlight.compareAndSet(false, true);
 
@@ -8209,7 +8219,7 @@ public class TrackingService extends Service implements LocationListener {
                 ? new String[]{preparedBroadcastAddress} : new String[0];
 
         if (shouldDiscoverPeers) {
-            lastPeerDiscoveryAt = now;
+            lastPeerDiscoveryAt = discoveryNowElapsed;
             String nonce = java.util.UUID.randomUUID().toString();
             java.util.concurrent.CountDownLatch peerLatch = new java.util.concurrent.CountDownLatch(1);
             pendingPeerChallenges.put(nonce, peerLatch);
@@ -9858,7 +9868,7 @@ public class TrackingService extends Service implements LocationListener {
                     pendingChatAckRouteRechecks.remove(key);
                 }
             }
-            FileLogger.logD("CHAT", "P2P fragment ACK rejected message=" + messageId
+            FileLogger.log(this, "CHAT", "P2P fragment ACK rejected message=" + messageId
                     + " peer=" + senderId + " index=" + fragmentIndex
                     + " reason=unverified_endpoint");
             return;
@@ -9876,7 +9886,7 @@ public class TrackingService extends Service implements LocationListener {
         if (bitmap != null) for (int i = 0; i < bitmap.length(); i++) {
             if (bitmap.charAt(i) == '1') acked++;
         }
-        FileLogger.logD("CHAT", "P2P fragment ACK persisted message=" + messageId
+        FileLogger.log(this, "CHAT", "P2P fragment ACK persisted message=" + messageId
                 + " peer=" + senderId + " index=" + fragmentIndex
                 + " acked=" + acked + "/" + (bitmap == null ? 0 : bitmap.length())
                 + " finalDelivery=false");
@@ -9971,7 +9981,7 @@ public class TrackingService extends Service implements LocationListener {
             // An authenticated ACK for this exact message is sufficient while its bounded
             // first-discovery window remains open. This creates only a message-scoped target;
             // it does not admit a reusable peer route or extend the discovery deadline.
-            FileLogger.logD("CHAT", "P2P ACK admitted by message discovery window message="
+            FileLogger.log(this, "CHAT", "P2P ACK admitted by message discovery window message="
                     + messageId + " peer=" + senderId + " queueMs=" + ackQueueMs);
         }
         // Re-read the current latch/expected set after any asynchronous route grace.
