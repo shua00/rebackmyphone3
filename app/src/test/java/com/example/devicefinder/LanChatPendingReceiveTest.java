@@ -58,4 +58,25 @@ public class LanChatPendingReceiveTest {
                     2, pending.ackTargets.size());
         }
     }
+
+    @Test public void completedReceiveDoesNotCollectLateAckTargetsAsPendingWork()
+            throws Exception {
+        try (DatagramSocket socket = new DatagramSocket()) {
+            TrackingService.PendingLanChatReceive pending =
+                    new TrackingService.PendingLanChatReceive("durable payload");
+            TrackingService.PendingLanChatAckTarget first =
+                    new TrackingService.PendingLanChatAckTarget(socket,
+                            InetAddress.getByName("192.168.50.3"), 8888,
+                            "path-a", 1L, null);
+            TrackingService.PendingLanChatAckTarget late =
+                    new TrackingService.PendingLanChatAckTarget(socket,
+                            InetAddress.getByName("192.168.43.3"), 8888,
+                            "path-b", 2L, null);
+            assertTrue(pending.addAckTarget("durable payload", first));
+            pending.completed = true;
+            assertFalse(pending.addAckTarget("durable payload", late));
+            assertEquals("completed receive uses immediate ACK handling, not late fan-out",
+                    1, pending.ackTargets.size());
+        }
+    }
 }
