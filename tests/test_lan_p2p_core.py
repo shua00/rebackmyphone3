@@ -3710,11 +3710,14 @@ class LanP2PCoreTests(unittest.TestCase):
             self.assertIn("_V2_RECOVERY_RETRY_PEERS = set()", source, filename)
             self.assertIn("_V2_RECOVERY_INFLIGHT = set()", source, filename)
             self.assertIn("def _retry_deferred_v2_peer_recoveries():", source, filename)
-            if filename == "server2.py":
+            if filename in ("rescue2.py", "server2.py"):
                 self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", source, filename)
                 self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
                 self.assertIn("next_outgoing_retry_due_at_ms", source, filename)
             else:
+                # chat.py has not yet migrated to the deadline-driven worker;
+                # keep its legacy contract explicit rather than requiring it
+                # to match the already-migrated Rescue2/server2 workers.
                 self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
             if filename == "server2.py":
                 self.assertIn("scan_recovery_peer_snapshot(", source, filename)
