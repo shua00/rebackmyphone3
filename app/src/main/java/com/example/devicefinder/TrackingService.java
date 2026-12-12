@@ -1673,6 +1673,15 @@ public class TrackingService extends Service implements LocationListener {
         executeMaintenance("self-heal:" + source, this::selfHeal);
     }
 
+    static boolean shouldRepairNetworkCallbacks(
+            boolean registered, boolean hasDefaultObserver, boolean hasWifiObserver) {
+        return !registered || !hasDefaultObserver || !hasWifiObserver;
+    }
+
+    static boolean shouldRepairPrimaryLanListener(boolean hasPrimaryLanPath, boolean healthy) {
+        return hasPrimaryLanPath && !healthy;
+    }
+
     private void selfHeal() {
         // 多路唤醒并发到达时合并正在执行的自愈检查；不拦截后续独立唤醒。
         if (!selfHealInFlight.compareAndSet(false, true)) {
@@ -1687,8 +1696,17 @@ public class TrackingService extends Service implements LocationListener {
                 synchronized (rescueLock) {
                     listening = isListeningForRescue;
                 }
-                if (!listening && !serviceDestroyed) {
-                    FileLogger.log(this, "SERVICE", "⚠️ 自愈: UDP 监听已死，重新拉起");
+                LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+                boolean hasPrimaryLanPath = currentPlan != null && currentPlan.primary() != null;
+                if (shouldRepairPrimaryLanListener(
+                        hasPrimaryLanPath, isPrimaryLanListenerHealthy())) {
+                    FileLogger.log(this, "SERVICE",
+                            "⚠️ 自愈: LAN Path 存在但 primary Listener 的 Socket/Thread/Lease/Generation 不健康，请求重建");
+                    requestRescueListenerRestart("self-heal: primary listener unhealthy");
+                } else if (!hasPrimaryLanPath && !listening && !serviceDestroyed) {
+                    // Preserve the path-less compatibility recovery when no complete LAN
+                    // Path Plan is available; an absent LAN is not a global Service failure.
+                    FileLogger.log(this, "SERVICE", "⚠️ 自愈: 尚无可用 LAN Path 且监听未运行，触发兼容恢复");
                     triggerRescueListener();
                 }
 
@@ -1703,9 +1721,11 @@ public class TrackingService extends Service implements LocationListener {
                     try { startLocationUpdates(); } catch (Exception ignored) {}
                 }
 
-                if ((networkCallback == null || wifiLanNetworkCallback == null)
+                if (shouldRepairNetworkCallbacks(networkCallbacksRegistered,
+                        networkCallback != null, wifiLanNetworkCallback != null)
                         && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    FileLogger.log(this, "SERVICE", "⚠️ 自愈: networkCallback 为空，重新注册");
+                    FileLogger.log(this, "SERVICE",
+                            "⚠️ 自愈: 网络 observer 未完整注册（含注册状态标记），重新尝试成对注册");
                     registerNetworkCallback();
                 }
 
