@@ -4254,4 +4254,67 @@ public class TrackingServiceLifecycleTest {
         assertEquals("", failure.get(second));
     }
 
+
+    @Test
+    public void startupRecoveryDecisionMatrixCoversB01ThroughB11() {
+        // B01-B04: only terminal incomplete startup outcomes are retryable.
+        assertTrue(TrackingService.shouldRetryStartupInitialization(false, false, false, "FAILED"));
+        assertTrue(TrackingService.shouldRetryStartupInitialization(false, false, false, "INTERRUPTED"));
+        assertTrue(TrackingService.shouldRetryStartupInitialization(false, false, false, "ABORTED"));
+        // B05-B11: no duplicate, premature, or invalid retry.
+        assertFalse(TrackingService.shouldRetryStartupInitialization(true, false, false, "READY"));
+        assertFalse(TrackingService.shouldRetryStartupInitialization(false, true, false, "FAILED"));
+        assertFalse(TrackingService.shouldRetryStartupInitialization(false, false, true, "FAILED"));
+        assertFalse(TrackingService.shouldRetryStartupInitialization(false, false, false, "RUNNING"));
+        assertFalse(TrackingService.shouldRetryStartupInitialization(false, false, false, "NOT_STARTED"));
+        assertFalse(TrackingService.shouldRetryStartupInitialization(false, false, false, "UNKNOWN"));
+        assertFalse(TrackingService.shouldRetryStartupInitialization(false, false, false, ""));
+        assertFalse(TrackingService.shouldRetryStartupInitialization(false, false, false, null));
+    }
+
+    @Test
+    public void startupStateOwnershipRejectsLateOlderInstanceWrites() throws Exception {
+        TrackingService oldService = new TrackingService();
+        setField(oldService, "startupOutcome", "RUNNING");
+        setField(oldService, "startupStage", "NETWORK_OBSERVERS");
+        setStaticField(TrackingService.class, "activeStartupServiceInstanceId", "replacement-instance");
+
+        Method terminal = TrackingService.class.getDeclaredMethod(
+                "recordStartupTerminal", String.class, String.class);
+        terminal.setAccessible(true);
+        terminal.invoke(oldService, "FAILED", "late exception from old worker");
+
+        assertEquals("RUNNING", field(oldService, "startupOutcome"));
+        assertEquals("NETWORK_OBSERVERS", field(oldService, "startupStage"));
+        assertFalse("a stale instance must not own the active startup record",
+                TrackingService.isStartupStateOwner(
+                        (String) field(oldService, "serviceInstanceId"), "replacement-instance"));
+    }
+
+    @Test
+    public void staleServiceCannotPublishReadyOrStartAnotherWorker() throws Exception {
+        TrackingService oldService = new TrackingService();
+        setStaticField(TrackingService.class, "activeStartupServiceInstanceId", "replacement-instance");
+
+        Method publish = TrackingService.class.getDeclaredMethod("publishStartupReady", boolean.class);
+        publish.setAccessible(true);
+        publish.invoke(oldService, true);
+        assertFalse("a stale Service must not publish READY", booleanField(oldService, "startupReady"));
+
+        Method start = TrackingService.class.getDeclaredMethod("startStartupInitializationWorker");
+        start.setAccessible(true);
+        start.invoke(oldService);
+        assertNull("a stale Service must not create a replacement initialization worker",
+                field(oldService, "startupThread"));
+    }
+
+    @Test
+    public void startupStateOwnerMustBeExactNonEmptyInstanceId() {
+        assertTrue(TrackingService.isStartupStateOwner("instance-A", "instance-A"));
+        assertFalse(TrackingService.isStartupStateOwner("instance-A", "instance-B"));
+        assertFalse(TrackingService.isStartupStateOwner("", ""));
+        assertFalse(TrackingService.isStartupStateOwner(null, "instance-B"));
+        assertFalse(TrackingService.isStartupStateOwner("instance-A", null));
+    }
+
 }
