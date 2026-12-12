@@ -5694,7 +5694,9 @@ public class TrackingService extends Service implements LocationListener {
             // active Network needs both capabilities and LinkProperties; on API 21-22 a
             // connected legacy network needs its route identity (Wi-Fi) or local address.
             boolean snapshotComplete;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (cm == null) {
+                snapshotComplete = false;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 snapshotComplete = active == null
                         ? legacyInfo == null || !legacyInfo.isConnected()
                         : caps != null && links != null;
