@@ -1413,3 +1413,20 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - 该批只增加测试，不修改 Android/Python runtime、协议、数据库 Schema、依赖或 workflow。现有普通消息路径仍以 SQLite Inbox 成功提交作为 ACK 准入边界；此前 GOV-2026-12-12-RECEIVE-IDENTITY-01 已修复内存 pending receive 对不同正文的 ACK fan-out 问题。
 - CI：Actions Run [#3446](https://github.com/shua00/rebackmyphone3/actions/runs/49038210981)，Run ID `49038210981`，对应代码 SHA `5eeaee56daf1bb86cd9c7210706feea151826109`，completed/success，10/10 Jobs 成功。Android `testDebugUnitTest`、Debug APK、Slim Release APK 构建成功；Python、Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian package 均成功。Artifact：APK `app-diagnostic-and-slim-apks` 858,025 bytes / ID `16644505485`；Armbian `server2-armbian-minimal-candidate` 123,259 bytes / ID `16643787891`。
 - 证据边界：CI 证明上述 JVM/Robolectric/SQLite 持久化回归及构建通过，不证明两台真实 Android 设备的多网卡数据报可达、ACK 回程或 UI 现场时序；无真机测试。本批不升级 Stage 0，仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+## 2026-12-13 候选批次：分片 Inbox 提交后路径撤销与备用路径最终 ACK 恢复
+
+- 候选代码 SHA：`6d22883b07470377942947efb41ee942fc0a4408`；分支 `test/trackingservice-network-snapshot-extraction-20261212`。
+- 生产权威分支 `feature/lan-p2p-v2-only` 本批复核 HEAD 为 `a16a473c39485874e2ed3d4dc9026cf82307ea64`，未修改生产代码。
+- 新增 `LanChatFragmentReceiveCoordinatorTest.pathRetiredImmediatelyAfterInboxCommitUsesSecondPathCompletionProbe`，确定性模拟如下竞态：
+  1. Path A 已接收分片并完成完整 Inbox 持久化；
+  2. Inbox commit 成功、分片会话清理完成后，Path A 的 ingress guard 失效；
+  3. 协调器返回 `INBOX_COMMITTED_STALE`，不允许已撤销路径发送最终 `chat.ack`；
+  4. Path B 收到同一消息的完成探测，基于持久化 delivered 状态返回 `ALREADY_DELIVERED` 并发送最终 ACK；
+  5. Inbox commit 总数仍为 1，分片会话不重建，Path A 不发送最终 ACK。
+- 该测试锁定的是“持久化提交成功但 ACK 前路径撤销”的恢复语义。实现没有放宽旧 Listener Lease，也没有让 ACK receipt 获得网络回复权限；恢复依靠另一条当前 ingress 的正常完成探测。
+- 本批仅增加 Robolectric 测试，无 Android/Python runtime、协议、数据库 Schema、依赖或 workflow 修改。
+- CI：Actions Run [#3448](https://github.com/shua00/rebackmyphone3/actions/runs/49042587014)，Run ID `49042587014`，精确对应代码 SHA `6d22883b07470377942947efb41ee942fc0a4408`，completed/success，10/10 Jobs success。Android `testDebugUnitTest`、Debug/Slim Release APK、Python、Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian package 全部通过。
+- Artifacts：APK `app-diagnostic-and-slim-apks` 858,029 bytes / ID `16645244191`；Armbian `server2-armbian-minimal-candidate` 123,259 bytes / ID `16646096727`。
+- CI 过程审计：中间代码提交 `55b2b3674020ac4dc2c0db6556c4f3f16e2524f6` 的 Run #3447 曾因测试误用了不存在的 Store 查询方法而编译失败；已在最终候选提交 `6d22883b` 改为现有的 `loadUndisplayedIncoming` 查询，并由 Run #3448 全量验证通过。该失败不涉及生产代码或运行时行为。
+- 证据边界：此为真实生产协调器 + Robolectric/SQLite 的确定性时序回归，不是两台实体 Android 设备的无线网络测试；未证明 STA/AP/VPN 的物理可达性或 ACK 空口回程。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不授权生产同步。
