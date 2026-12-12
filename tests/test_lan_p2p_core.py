@@ -4222,9 +4222,14 @@ class LanP2PCoreTests(unittest.TestCase):
             supervisor_start = source.index("def _run_v2_recovery_retry_worker():")
             supervisor_end = source.index("\ndef _start_v2_recovery_retry_worker", supervisor_start)
             supervisor = source[supervisor_start:supervisor_end]
-            self.assertIn("supervise_recovery_worker(", supervisor, filename)
-            self.assertIn("on_error=_log_worker_error", supervisor, filename)
-            self.assertIn("stop_event=_V2_STOP_EVENT", supervisor, filename)
+            if filename in ("server2.py", "chat.py"):
+                self.assertIn("supervise_recovery_worker(", supervisor, filename)
+                self.assertIn("on_error=_log_worker_error", supervisor, filename)
+                self.assertIn("stop_event=_V2_STOP_EVENT", supervisor, filename)
+            else:
+                self.assertIn("_retry_deferred_v2_peer_recoveries()", supervisor, filename)
+                self.assertIn("except Exception as exc:", supervisor, filename)
+                self.assertIn("time.sleep(1.0)", supervisor, filename)
             self.assertIn("finally:", supervisor, filename)
             self.assertIn("_V2_RECOVERY_WORKER_STARTED = False", supervisor, filename)
 
@@ -8410,7 +8415,7 @@ class PythonRecoveryWorkerLifecycleTests(unittest.TestCase):
 
                 namespace = {
                     "_V2_RECOVERY_WORKER_STARTED": True,
-                    "_V2_STOP_EVENT": types.SimpleNamespace(is_set=lambda: False),
+                    "_V2_STOP_EVENT": types.SimpleNamespace(is_set=lambda: False, wait=lambda seconds: False),
                     "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
                     "_retry_deferred_v2_peer_recoveries": retry_loop,
                     "supervise_recovery_worker": fake_supervisor,
