@@ -960,7 +960,8 @@ def get_target_protocol(dev_id):
         return int(v) if isinstance(v, (int, str)) and str(v).isdigit() else 1
 
 
-def _build_version_aware_commands(target_devs, action_name, payload, message_id=None):
+def _build_version_aware_commands(target_devs, action_name, payload, message_id=None,
+                                 allow_discovery=False):
     """Build v2-only LAN packets; a caller may share message_id with the HTTP fallback."""
     if action_name == "custom_msg":
         return [f"FIND_ME_FLOAT:{RESCUE_SECRET}:{payload}"]
@@ -1009,7 +1010,8 @@ def _build_version_aware_commands(target_devs, action_name, payload, message_id=
                 print(f"⚠️ Web chat UDP path unavailable; retain HTTP fallback: {e}")
             return []
         if not persist_outgoing_message(CHAT_DEDUP_DB, "server2", PEER_NODE_ID,
-                                        message_id, str(payload), target_devs, created_at_ms):
+                                        message_id, str(payload), target_devs, created_at_ms,
+                                        allow_discovery=allow_discovery):
             with print_lock:
                 print("⚠️ Web chat P2P outbox persistence failed; retain HTTP fallback only")
             return []
@@ -1881,7 +1883,9 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         sent_endpoint_route = outgoing_ack_endpoint_matches(
             CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
         if (target == PEER_NODE_ID and envelope.get("status") == "stored"
-                and sender and (active_route or sent_endpoint_route)):
+                and sender and (active_route or sent_endpoint_route
+                                or is_outgoing_discovery_pending(
+                                    CHAT_DEDUP_DB, "server2", message_id))):
             if acknowledge_outgoing_message(CHAT_DEDUP_DB, "server2", message_id, sender):
                 if active_route:
                     record_peer(CHAT_DEDUP_DB, "server2", sender, "android", "android-main",
@@ -2059,11 +2063,27 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
                         "server2", PEER_NODE_ID, RESCUE_SECRET,
                         send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
                         mark_attempt=True, allow_fast_retry=True)
+                if stored.get("state") == "discovery_pending":
+                    subnet = get_subnet_broadcast()
+                    destinations = build_chat_discovery_destinations(
+                        [subnet, "255.255.255.255"], UDP_LISTEN_PORT)
+                    sent += send_discovery_fragment_window(
+                        sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
+                        destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
+                        RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
+                        display_name="Web_Console")
                 _wake_retry_scheduler()
                 return sent
             sent = send_outbox_to_active_peers(
                 sock, CHAT_DEDUP_DB, "server2", message_id, packet, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
+            if stored.get("state") == "discovery_pending":
+                subnet = get_subnet_broadcast()
+                destinations = build_chat_discovery_destinations(
+                    [subnet, "255.255.255.255"], UDP_LISTEN_PORT)
+                sent += send_discovery_broadcast_with_retries(
+                    sock, CHAT_DEDUP_DB, "server2", message_id, raw, destinations,
+                    send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
             _wake_retry_scheduler()
             return sent
 
@@ -3373,7 +3393,8 @@ def handle_client(client_conn, client_addr):
                     # Try the durable P2P Outbox first; a failure or >1200-byte packet does not
                     # disable the existing authenticated HTTP fallback.
                     chat_packets = _build_version_aware_commands(
-                        target_devs, "chat_msg", payload, message_id=chat_message_id)
+                        target_devs, "chat_msg", payload, message_id=chat_message_id,
+                        allow_discovery=(target_ip in ("all", "255.255.255.255") or not target_ip))
 
                     fallback_queued_count = 0
                     for dev_id in target_devs:
