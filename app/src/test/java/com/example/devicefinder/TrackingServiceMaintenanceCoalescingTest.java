@@ -37,40 +37,40 @@ public class TrackingServiceMaintenanceCoalescingTest {
         java.util.List<String> routes = java.util.Arrays.asList(
                 "0.0.0.0/0 via 192.168.40.1", "192.168.40.0/24");
         java.util.List<String> dns = java.util.Collections.singletonList("192.168.40.1");
-        String first = TrackingService.NetworkSnapshotSupport.buildNetworkLinkFingerprint(
+        String first = NetworkSnapshotSupport.buildNetworkLinkFingerprint(
                 "wlan0", addresses, routes, dns, "local", 1500, "");
-        String sameDifferentOrder = TrackingService.NetworkSnapshotSupport.buildNetworkLinkFingerprint(
+        String sameDifferentOrder = NetworkSnapshotSupport.buildNetworkLinkFingerprint(
                 "wlan0", java.util.Arrays.asList(addresses.get(1), addresses.get(0)),
                 java.util.Arrays.asList(routes.get(1), routes.get(0)), dns, "local", 1500, "");
         assertEquals("identical LinkProperties in different enumeration order must have the same key",
                 first, sameDifferentOrder);
 
-        String routeChanged = TrackingService.NetworkSnapshotSupport.buildNetworkLinkFingerprint(
+        String routeChanged = NetworkSnapshotSupport.buildNetworkLinkFingerprint(
                 "wlan0", addresses,
                 java.util.Arrays.asList("0.0.0.0/0 via 192.168.40.254", routes.get(1)),
                 dns, "local", 1500, "");
         assertFalse("a secondary/default route change must alter the default-network key",
                 first.equals(routeChanged));
 
-        String dnsChanged = TrackingService.NetworkSnapshotSupport.buildNetworkLinkFingerprint(
+        String dnsChanged = NetworkSnapshotSupport.buildNetworkLinkFingerprint(
                 "wlan0", addresses, routes, java.util.Arrays.asList("1.1.1.1"),
                 "local", 1500, "");
         assertFalse("resolver changes must alter the default-network key",
                 first.equals(dnsChanged));
 
         assertEquals("VPN must not be misclassified as direct Wi-Fi",
-                "VPN", TrackingService.NetworkSnapshotSupport.transportForCapabilities(true, true, false, false));
+                "VPN", NetworkSnapshotSupport.transportForCapabilities(true, true, false, false));
         assertEquals("Wi-Fi remains the direct transport when no VPN is present",
-                "WIFI", TrackingService.NetworkSnapshotSupport.transportForCapabilities(false, true, false, false));
+                "WIFI", NetworkSnapshotSupport.transportForCapabilities(false, true, false, false));
     }
 
     @Test
     public void staleConcurrentNetworkSnapshotCannotPublishOverNewerCapture() {
-        assertTrue(TrackingService.NetworkSnapshotSupport.shouldPublishNetworkSnapshot(12L, 12L, true));
+        assertTrue(NetworkSnapshotSupport.shouldPublishNetworkSnapshot(12L, 12L, true));
         assertFalse("older capture must not overwrite a newer capture",
-                TrackingService.NetworkSnapshotSupport.shouldPublishNetworkSnapshot(11L, 12L, true));
+                NetworkSnapshotSupport.shouldPublishNetworkSnapshot(11L, 12L, true));
         assertFalse("incomplete latest capture must not publish",
-                TrackingService.NetworkSnapshotSupport.shouldPublishNetworkSnapshot(12L, 12L, false));
+                NetworkSnapshotSupport.shouldPublishNetworkSnapshot(12L, 12L, false));
     }
 
     @Test
@@ -81,23 +81,23 @@ public class TrackingServiceMaintenanceCoalescingTest {
         incomplete.put("snapshot_complete", 0);
         org.json.JSONObject missing = new org.json.JSONObject();
 
-        assertTrue(TrackingService.NetworkSnapshotSupport.isNetworkSnapshotComplete(complete));
-        assertFalse(TrackingService.NetworkSnapshotSupport.isNetworkSnapshotComplete(incomplete));
-        assertFalse(TrackingService.NetworkSnapshotSupport.isNetworkSnapshotComplete(missing));
-        assertFalse(TrackingService.NetworkSnapshotSupport.isNetworkSnapshotComplete(null));
+        assertTrue(NetworkSnapshotSupport.isNetworkSnapshotComplete(complete));
+        assertFalse(NetworkSnapshotSupport.isNetworkSnapshotComplete(incomplete));
+        assertFalse(NetworkSnapshotSupport.isNetworkSnapshotComplete(missing));
+        assertFalse(NetworkSnapshotSupport.isNetworkSnapshotComplete(null));
     }
 
     @Test
     public void networkRefreshOnlyTreatsANewEffectiveGenerationAsAChange() {
         assertFalse("first observation establishes a baseline, not a transition",
-                TrackingService.NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(-1L, 7L));
+                NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(-1L, 7L));
         assertTrue("first observation is still recognized for startup recovery",
-                TrackingService.NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(-1L, 7L));
-        assertFalse(TrackingService.NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, 7L));
-        assertTrue(TrackingService.NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, 8L));
-        assertFalse(TrackingService.NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, -1L));
-        assertFalse(TrackingService.NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(7L, 8L));
-        assertFalse(TrackingService.NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(-1L, -1L));
+                NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(-1L, 7L));
+        assertFalse(NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, 7L));
+        assertTrue(NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, 8L));
+        assertFalse(NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, -1L));
+        assertFalse(NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(7L, 8L));
+        assertFalse(NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(-1L, -1L));
     }
 
     @Test
