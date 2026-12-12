@@ -406,14 +406,14 @@ public class TrackingServiceLifecycleTest {
     @Test
     public void startupReadyRequiresSuccessfulForegroundPromotion() throws Exception {
         TrackingService service = new TrackingService();
-        java.lang.reflect.Method publish = TrackingService.class.getDeclaredMethod(
-                "publishStartupReadyAfterForegroundCheck");
-        publish.setAccessible(true);
+        java.lang.reflect.Method requireForeground = TrackingService.class.getDeclaredMethod(
+                "requireForegroundPromotionForStartupReady");
+        requireForeground.setAccessible(true);
 
         setField(service, "isForegroundStarted", false);
         try {
-            publish.invoke(service);
-            fail("READY must not publish when both foreground promotion attempts failed");
+            requireForeground.invoke(service);
+            fail("startup must stop before watchdog/READY when both foreground promotion attempts failed");
         } catch (java.lang.reflect.InvocationTargetException expected) {
             assertTrue(expected.getCause() instanceof IllegalStateException);
         }
@@ -421,8 +421,8 @@ public class TrackingServiceLifecycleTest {
                 booleanField(service, "startupReady"));
 
         setField(service, "isForegroundStarted", true);
-        publish.invoke(service);
-        assertTrue("successful foreground promotion permits READY publication",
+        requireForeground.invoke(service);
+        assertFalse("the prerequisite check itself must not publish READY",
                 booleanField(service, "startupReady"));
     }
 
