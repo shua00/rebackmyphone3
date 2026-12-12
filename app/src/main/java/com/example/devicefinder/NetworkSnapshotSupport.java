@@ -6,7 +6,6 @@ import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
 import org.json.JSONObject;
 
-import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
@@ -99,7 +98,7 @@ final class NetworkSnapshotSupport {
                 + "|mtu=" + mtu + "|proxy=" + String.valueOf(proxy);
     }
 
-    private static String buildNetworkCapabilitiesFingerprint(NetworkCapabilities capabilities) {
+    static String buildNetworkCapabilitiesFingerprint(NetworkCapabilities capabilities) {
         if (capabilities == null) return "UNAVAILABLE";
         return "wifi=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                 + "|cell=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
