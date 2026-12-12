@@ -970,8 +970,14 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /** Test seam for deterministic stage-failure injection; production implementation is a no-op. */
+    void onStartupStageTransition(String stage) {
+        // Intentionally empty. Tests may override to inject a failure at a named boundary.
+    }
+
     /** Persist only stage transitions; no timer, polling, or periodic disk writes. */
     private void recordStartupStage(String stage) {
+        boolean changed = false;
         synchronized (startupStateLock) {
             if (serviceDestroyed || !ownsStartupState()
                     || stage == null || stage.equals(startupStage)) return;
@@ -979,7 +985,9 @@ public class TrackingService extends Service implements LocationListener {
             startupOutcome = "RUNNING";
             startupFailure = "";
             persistStartupStateLocked();
+            changed = true;
         }
+        if (changed) onStartupStageTransition(stage);
     }
 
     private void recordStartupTerminal(String outcome, String detail) {
