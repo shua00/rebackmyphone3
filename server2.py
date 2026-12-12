@@ -75,7 +75,7 @@ if os.name == "nt":
             pass
 from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
 
-from lan_p2p_core import LanP2PStorageError, LAN_CHAT_DISCOVERY_PORTS, is_supported_peer_udp_port, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, process_recovery_work_batch, supervise_recovery_worker, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, next_outgoing_retry_due_at_ms, recovery_scan_wait_timeout_seconds, packet_service_identity_matches
+from lan_p2p_core import LanP2PStorageError, LAN_CHAT_DISCOVERY_PORTS, is_supported_peer_udp_port, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, process_recovery_work_batch, supervise_recovery_worker, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, load_active_pending_targets, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, next_outgoing_retry_due_at_ms, recovery_scan_wait_timeout_seconds, packet_service_identity_matches
 def _read_configured_port(env_name, default):
     """Read a validated TCP/UDP port override without changing production defaults."""
     raw = os.environ.get(env_name)
@@ -2238,13 +2238,13 @@ def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
 
         if fixed_target_ids:
             if long_message:
-                peer_snapshot = {
+                active_targets = {
                     row["peer_id"]: row
-                    for row in list_known_peer_snapshot(CHAT_DEDUP_DB, "server2", limit=500)
+                    for row in load_active_pending_targets(CHAT_DEDUP_DB, "server2", message_id)
                 }
                 sent = 0
                 for peer_id in fixed_target_ids:
-                    peer = peer_snapshot.get(str(peer_id))
+                    peer = active_targets.get(str(peer_id))
                     if not peer or not peer.get("endpoint_ip"):
                         continue
                     port = int(peer.get("endpoint_port") or 0)
