@@ -787,3 +787,50 @@
 7. 分别验证 Presence ACK、Peer Challenge ACK、chat.ack；不得混用。CI 不替代真实 LAN/OEM 和 Stage 0 验收。
 
 **状态边界**：本节为协议方向和架构原则记录，不代表 Presence 消息、数据库 schema、UI 或运行时代码已实现；生产 runtime 继续冻结，Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## 3.18 设备 Presence 与网络环境双维事件驱动协同原则（2026-12-12）
+
+本节在 3.14 的独立自治、3.16 的 Peer/Route 边界和 3.17 的 Presence 原则上，补充“设备状态 + 网络环境”双维协同模型。目标不是增加常驻扫描，而是让各节点在必要事件发生时，及时感知协同设备状态及其网络可达环境，并向已知节点提供可验证、可合并的增量。
+
+### 双维状态模型
+
+1. **设备维度（Device/Service Presence）**：描述稳定 Peer 身份、服务 incarnation、单调 sequence、主体 online/going_offline/graceful_offline，以及观察者记录的 unreachable/stale。Listener 是否 READY、服务是否存活、Peer 是否完成认证分别保留证据，不压成单一 online 布尔值。
+2. **网络维度（Network/Path Environment）**：描述本节点当前观察到的网络与 Path 集合，包括 Path 新增/可用/降级/丢失、网络能力变化、接口/地址前缀变化、网络 scope 变化、Path Generation，以及观测时间。多网络、多接口、VPN、热点/AP、STA+AP 和默认网络切换必须允许并存。
+3. **两维关联但不混同**：设备在线不代表任一特定 Path 可用；某条 Path 丢失不代表整台设备离线。只有在所有可用 Path 均失效且达到相应证据/有效期条件时，才形成设备不可达观察。Graceful Offline 是主体明确退出，不得由网络断开推断。
+4. **主体事实与观察事实分离**：Self Device/Path State 由主体自身事件产生；Observed Device/Path Reachability 由 observer 基于实际收发、挑战、Lease 和 Path 证据产生。第三方观察必须保留 observer、证据类型、observed_at 和 expires_at，不得覆盖主体自述或直接授权 endpoint。
+
+### 事件驱动与快照差异
+
+- 事件源优先包括 Android ConnectivityManager 的 onAvailable/onLost/onCapabilitiesChanged/onLinkPropertiesChanged、Listener READY/REVOKED、Path 快照发布/撤销、Peer Challenge 成功/失败、服务启动/正常停止；Python 端包括接口快照差异、监听器启动/停止、socket 收发/绑定失败、Peer Challenge/Lease 状态变化及可用的操作系统网络事件。
+- 每个端先在本地形成完整、不可变或一致读取的 Network/Path Snapshot，再与上一有效快照比较；只传播有意义的差异（新增、恢复、能力/地址/Scope 改变、丢失），不直接转发每个底层回调。
+- 同一网络变化可能同时触发默认网络与 Wi-Fi/接口回调；必须通过快照 generation、内容指纹和短时事件合并实现幂等。重复回调、无实质差异的 capabilities 更新不得重复重建 Listener、清空仍有效 Peer Route 或重复群发状态。
+- Android 已有默认网络回调、独立 Wi-Fi 回调、Network Snapshot、Wi-Fi LAN Fingerprint 和 Path Generation；后续应复用并核实它们的完整差异传播，不另造第二套网络监听器。Python 的接口枚举是快照能力，不等于已有 OS 网络事件订阅；若平台确需补充事件适配，必须按平台独立、按需启用，不得以每秒轮询替代。
+- 只有在事件缺失、快照不完整或状态长期不确定时，才执行有界定向核验/摘要对账；无活跃 Peer、无变化且无待办时不得持续扫描、轮询或广播。
+
+### 网络环境协同与路由安全
+
+- 网络增量至少表达 subject Peer、incarnation、sequence、snapshot generation、Path identity/fingerprint、Path 状态、能力/Scope 摘要、observed_at、有效期和来源；消息必须有版本与大小上限，允许合并覆盖过时中间状态。
+- 优先向当前有效且已验证的 Peer×Path 定向单播；未知节点才使用现有有界发现机制。不可达节点进入有界、可合并的待发送控制队列，恢复后发送最新快照摘要/差异。
+- 网络接口地址、广播地址、SSID、网关或第三方报告的 IP 只能作为有范围、有限期的环境观察/候选线索；不得因为 Presence/Network Notice 到达就写成已验证 Route。新 endpoint 仍须经过本地 nonce-bound Peer Challenge、当前 Listener Lease 与 Path Generation 校验。
+- 对外传播遵循最小必要信息：不无差别广播完整接口清单、SSID、网关或设备本地网络隐私；仅向确有协同需要的已知节点提供必要的 Path/Scope 摘要。具体地址只在协议确有必要、目标和有效期明确时传递，并始终不等于路由授权。
+- 一台设备存在多条 Path 时，按 Peer×Path 记录可达性；Wi-Fi 丢失而热点/AP 仍可用，应通告 Wi-Fi Path lost 与剩余 Path 状态，不得通告整机 offline。默认 Internet 网络切换但 LAN Path 指纹未变时，不应无故撤销有效 LAN Peer Route。
+- Presence ACK、Network Notice ACK、Peer Challenge ACK、chat.ack 语义独立；环境消息接收确认不证明 Path 可用，只有本地实际挑战/收发证据可更新相应 Route 状态。
+
+### 最小实施顺序与验收
+
+1. 先完成跨端消息契约：区分 Self Presence、Observed Presence、Self Path Snapshot/Delta、Observed Path Reachability；定义 incarnation/sequence/generation、有效期、去重、合并、兼容和大小限制。不得把所有字段塞进一个含糊的 online 消息。
+2. 复用 Android 已有 NetworkCallback 与 Path Snapshot；核对 Python server2/Rescue2 的接口快照、Listener、挑战和错误事件。server2、Rescue2、Android 各自独立维护快照、队列和调度，不共享进程内状态。
+3. 先实现单跳定向传播与接收端状态聚合，再实现离线队列恢复；多跳只传播有限 hop/TTL 的增量，后续单独验收。
+4. 测试设备事件与网络事件交错：设备在线但单 Path 丢失、默认网络切换但 LAN Path 不变、Wi-Fi/VPN/Cellular 并存、STA+AP、热点切换、同网关漫游、接口地址变化、Listener 重建、网络抖动、重复/乱序/迟到/过期快照、进程崩溃及恢复。
+5. 资源验收必须证明：无变化静置时无高频扫描/广播/轮询；同一变化只产生一次有效快照发布和有界增量；多 Path 不产生重复 Peer 身份；单 Path 失效不导致整机离线；Presence/Network Notice 不续 Lease、不激活旧 Route；恢复后无需用户手动重发即可同步最新状态。
+
+### 当前源码核查记录（只读）
+
+- 候选 test/trackingservice-network-snapshot-extraction-20261212 HEAD e0e4a1f7b46e09bb47a313fa5ff2534f518637f8 已有 Android 默认网络与 Wi-Fi 独立回调、Network Snapshot、Wi-Fi LAN Fingerprint、Path Generation 和 Path×Peer 管理基础；当前回调分别触发路由刷新与 Wi-Fi LAN 刷新，后续需核实同一变化的快照幂等、差异合并及跨端增量传播。
+- 候选 Python lan_p2p_network_paths.py 可枚举 active/up IPv4 接口的 address/prefix/broadcast/interface flags；server2 与 Rescue2 均引用该模块。该能力只提供本地快照，不代表 Python 已有操作系统网络事件订阅。
+- 候选 lan_p2p_core.py 的 v2 编解码器当前只允许 peer.hello、peer.ack 和 chat.* 类型；尚无 Presence/Network Notice 类型与持久化队列契约。新增消息必须同步审查编码白名单、字段 schema、接收分派、数据库/恢复和 Android 对应解析，不能只扩展发送端。
+- 当前 Rescue2 恢复 worker 仍有 Event.wait(1.0) 空闲唤醒问题；网络/Presence 协同不得复用该轮询行为或再增加常驻轮询线程。Rescue2 启动广播目的地址的全局广播回退问题仍按 3.16 记录处理。
+- 本次只读核查未证明现场网络变化与某一条具体消息失败存在直接因果；接口/Path 的真实可达性仍需挑战、收发及设备日志证据，不按 IP 段、接口名或单条日志臆断。
+
+**状态边界**：本节只记录架构原则与源码核查结果，不表示双维 Presence/Network 协议或运行时代码已实现；生产 runtime、协议、schema、依赖、workflow、PR/合并和部署均未改变。生产分支只接受本治理文档更新；候选继续用于后续测试契约与实现。Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。
