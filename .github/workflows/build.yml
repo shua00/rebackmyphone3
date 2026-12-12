@@ -17,6 +17,7 @@ on:
       - "fix/dialer-recovery-selfcheck-20261212"
       - "test/startup-ready-instance-isolation-20261212"
       - "test/init-b01-b12-fault-injection-20261212"
+      - "test/network-refresh-idempotency-20261212"
     paths:
       # Android source and build inputs
       - "app/**"
