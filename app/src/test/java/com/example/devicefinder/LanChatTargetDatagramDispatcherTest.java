@@ -352,6 +352,120 @@ public class LanChatTargetDatagramDispatcherTest {
     }
 
 
+
+    @Test
+    public void failedPrimaryPathFallsBackToSecondAuthenticatedPathExactlyOnce() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        DatagramSocket receiver = new DatagramSocket(0, loopback);
+        DatagramSocket primarySocket = new DatagramSocket(0, loopback);
+        DatagramSocket fallbackSocket = new DatagramSocket(0, loopback);
+        receiver.setSoTimeout(1800);
+
+        LanNetworkPath primaryPath = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255"));
+        LanNetworkPath fallbackPath = LanNetworkPath.localInterfaceCandidate("ap0",
+                (Inet4Address) InetAddress.getByName("192.168.43.1"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.43.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("two-path-fallback-epoch");
+        LanPathVersion primaryVersion = lifecycle.reconcileCompletePlan(
+                Arrays.asList(primaryPath, fallbackPath)).current.versionFor(primaryPath.identity());
+        LanPathVersion fallbackVersion = lifecycle.currentSnapshot().versionFor(fallbackPath.identity());
+        LanPathResourceOwner primaryOwner = new LanPathResourceOwner(primaryVersion, lifecycle);
+        LanPathResourceOwner fallbackOwner = new LanPathResourceOwner(fallbackVersion, lifecycle);
+
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanChatListenerRuntime.Lease primaryLease = runtime.register(
+                primaryPath.snapshotFingerprint(), primarySocket, primaryVersion, primaryOwner);
+        LanChatListenerRuntime.Lease fallbackLease = runtime.register(
+                fallbackPath.snapshotFingerprint(), fallbackSocket, fallbackVersion, fallbackOwner);
+        long now = android.os.SystemClock.elapsedRealtime();
+        InetSocketAddress primaryEndpoint = new InetSocketAddress(loopback, 8888);
+        InetSocketAddress fallbackEndpoint = new InetSocketAddress(loopback, 8888);
+        registry.recordVerifiedPeer("peer-two-path", primaryPath.snapshotFingerprint(),
+                primaryEndpoint, now, now + 60000L);
+        registry.recordVerifiedPeer("peer-two-path", fallbackPath.snapshotFingerprint(),
+                fallbackEndpoint, now + 1L, now + 60000L);
+
+        LanChatPathRegistry.RouteBinding primaryBinding =
+                LanAdaptiveRouteSelector.selectPrimaryBinding(registry, "peer-two-path",
+                        primaryPath.snapshotFingerprint(), now + 2L);
+        assertNotNull(primaryBinding);
+        assertEquals(primaryPath.snapshotFingerprint(), primaryBinding.route.pathFingerprint);
+        LanChatDispatchContext primaryContext = LanChatDispatchContext.capture(runtime,
+                primarySocket, primaryPath.snapshotFingerprint(), primaryLease.generation);
+        LanChatDispatchContext fallbackContext = LanChatDispatchContext.capture(runtime,
+                fallbackSocket, fallbackPath.snapshotFingerprint(), fallbackLease.generation);
+        assertNotNull(primaryContext);
+        assertNotNull(fallbackContext);
+
+        LanDispatchGate pathGate = new LanDispatchGate("two-path-fallback-epoch");
+        LanChatPathDatagramSender sender = new LanChatPathDatagramSender(pathGate, lifecycle);
+        String messageId = "two-path-fallback-message";
+        Map<String, InetSocketAddress> routes = new LinkedHashMap<>();
+        routes.put("peer-two-path", primaryEndpoint);
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                messageId, "desktop-peer", "fallback-delivery", 2234L, routes));
+        LanChatTargetDispatchCoordinator coordinator =
+                new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
+                        new LanChatTargetDispatchCoordinator.TargetState() {
+                            @Override public boolean isTargetAcked(String id, String peerId) {
+                                return store.isTargetAcked(id, peerId);
+                            }
+                            @Override public boolean isTargetFragmentAcked(String id, String peerId, int index) {
+                                return store.isTargetFragmentAcked(id, peerId, index);
+                            }
+                        });
+        LanChatTargetDatagramDispatcher dispatcher = new LanChatTargetDatagramDispatcher(coordinator);
+        try {
+            // Capture a valid primary context, then simulate its socket failing before send.
+            primarySocket.close();
+            try {
+                dispatcher.dispatchIfPending(messageId, "peer-two-path", -1, false, () ->
+                        sender.send(primaryContext, new DatagramPacket(
+                                "primary-must-fail".getBytes(StandardCharsets.UTF_8),
+                                "primary-must-fail".length(), loopback, receiver.getLocalPort())));
+                fail("closed primary socket must not dispatch");
+            } catch (SocketException expected) {
+                // The primary failure activates the bounded fallback plan below.
+            }
+
+            java.util.List<LanChatPathRegistry.RouteBinding> fallbackBindings =
+                    LanAdaptiveRouteSelector.selectFallbackBindings(registry, "peer-two-path",
+                            primaryBinding, null, now + 3L, 2);
+            assertEquals(1, fallbackBindings.size());
+            assertEquals(fallbackPath.snapshotFingerprint(),
+                    fallbackBindings.get(0).route.pathFingerprint);
+            assertTrue(registry.isCurrentBinding(fallbackBindings.get(0)));
+            assertTrue(dispatcher.dispatchIfPending(messageId, "peer-two-path", -1, false, () ->
+                    sender.send(fallbackContext, new DatagramPacket(
+                            "fallback-once".getBytes(StandardCharsets.UTF_8),
+                            "fallback-once".length(), loopback, receiver.getLocalPort()))));
+
+            DatagramPacket received = new DatagramPacket(new byte[128], 128);
+            receiver.receive(received);
+            assertEquals("fallback-once", new String(received.getData(), received.getOffset(),
+                    received.getLength(), StandardCharsets.UTF_8));
+            assertTrue(store.acknowledge(messageId, "peer-two-path"));
+            assertFalse(dispatcher.dispatchIfPending(messageId, "peer-two-path", -1, false, () -> {
+                fail("ACKed fallback target must not dispatch again");
+            }));
+            try {
+                receiver.receive(new DatagramPacket(new byte[128], 128));
+                fail("fallback must emit exactly one datagram");
+            } catch (SocketTimeoutException expected) {
+                // No duplicate fallback send.
+            }
+            assertTrue(store.isTargetAcked(messageId, "peer-two-path"));
+        } finally {
+            primarySocket.close();
+            fallbackSocket.close();
+            receiver.close();
+        }
+    }
+
+
     @Test
     public void attemptReservationIsNotFinalAckAndFragmentBitmapRemainsAuthoritative() throws Exception {
         InetAddress loopback = InetAddress.getLoopbackAddress();
