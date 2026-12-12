@@ -1207,8 +1207,9 @@ def send_chat_v2(body, target_ips):
                         message_id=message_id, error_type=type(exc).__name__)
             print("⚠️ 对讲消息超过长消息支持上限，未发送。")
             return False
-    if not persist_outgoing_message(_CHAT_DEDUP_DB, "rescue2", PEER_NODE_ID,
-                                    message_id, body, target_ids, created):
+    if not persist_outgoing_message(
+            _CHAT_DEDUP_DB, "rescue2", PEER_NODE_ID, message_id, body, target_ids,
+            created, allow_discovery=broadcast_all):
         _diag_event("chat_send_persist_failed", logging.ERROR, message_id=message_id,
                     target_peer_count=len(target_ids))
         print("⚠️ 对讲消息无法写入持久化队列，已阻止发送。")
@@ -1248,7 +1249,9 @@ def send_chat_v2(body, target_ips):
                 send_outbox_to_active_peers(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, probe, RESCUE_SECRET,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
-        elif broadcast_all:
+        if broadcast_all:
+            # GROUPCAST keeps the immutable known-recipient snapshot and also
+            # opens the message-scoped discovery window for not-yet-known peers.
             subnet_broadcasts = get_subnet_broadcasts()
             destinations = build_chat_discovery_destinations(
                 (subnet_broadcasts or ["255.255.255.255"]), UDP_PORT)
