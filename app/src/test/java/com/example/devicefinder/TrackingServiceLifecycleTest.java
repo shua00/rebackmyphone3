@@ -4290,6 +4290,9 @@ public class TrackingServiceLifecycleTest {
                     "recordStartupTerminal", String.class, String.class);
             terminal.setAccessible(true);
             terminal.invoke(oldService, "FAILED", "late exception from old worker");
+            Method stage = TrackingService.class.getDeclaredMethod("recordStartupStage", String.class);
+            stage.setAccessible(true);
+            stage.invoke(oldService, "READY");
 
             assertEquals("RUNNING", field(oldService, "startupOutcome"));
             assertEquals("NETWORK_OBSERVERS", field(oldService, "startupStage"));
