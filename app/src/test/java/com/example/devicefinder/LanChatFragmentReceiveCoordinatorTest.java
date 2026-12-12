@@ -342,4 +342,110 @@ public class LanChatFragmentReceiveCoordinatorTest {
         for (int i = 0; i < count; i++) out.append(value);
         return out.toString();
     }
+
+    @Test public void pathRetiredImmediatelyAfterInboxCommitUsesSecondPathCompletionProbe()
+            throws Exception {
+        String body = repeat('z', 601);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        assertTrue(parts.size() > 1);
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger pathAFinalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+
+        // Path A establishes the partial reassembly session while its Lease is current.
+        for (int i = 0; i < parts.size() - 1; i++) {
+            LanP2pFragments.Fragment part = parts.get(i);
+            LanChatFragmentReceiveCoordinator.Result partial =
+                    LanChatFragmentReceiveCoordinator.receive(
+                            store, RECEIVER, SENDER, MESSAGE, part.index, part.count,
+                            part.totalBytes, part.sha256, CREATED_AT, part.base64Data,
+                            "sender", NOW, () -> true,
+                            new LanChatFragmentReceiveCoordinator.AckSender() {
+                                @Override public boolean sendFragmentAck() {
+                                    fragmentAcks.incrementAndGet();
+                                    return true;
+                                }
+                                @Override public boolean sendFinalAck() {
+                                    pathAFinalAcks.incrementAndGet();
+                                    return true;
+                                }
+                            },
+                            (assembled, name) -> {
+                                inboxCommits.incrementAndGet();
+                                return store.storeIncoming(RECEIVER, SENDER, MESSAGE,
+                                        assembled, name, CREATED_AT, "12:00");
+                            }, gate());
+            assertEquals(LanChatFragmentReceiveCoordinator.Status.PARTIAL, partial.status);
+        }
+
+        // Path A is retired only after the Inbox commit has succeeded and the fragment
+        // session has been cleared. The coordinator must withhold its final ACK.
+        AtomicInteger pathACurrentChecks = new AtomicInteger();
+        LanP2pFragments.Fragment finalPart = parts.get(parts.size() - 1);
+        LanChatFragmentReceiveCoordinator.Result staleAfterCommit =
+                LanChatFragmentReceiveCoordinator.receive(
+                        store, RECEIVER, SENDER, MESSAGE, finalPart.index, finalPart.count,
+                        finalPart.totalBytes, finalPart.sha256, CREATED_AT, finalPart.base64Data,
+                        "sender", NOW, () -> pathACurrentChecks.incrementAndGet() < 5,
+                        new LanChatFragmentReceiveCoordinator.AckSender() {
+                            @Override public boolean sendFragmentAck() {
+                                fragmentAcks.incrementAndGet();
+                                return true;
+                            }
+                            @Override public boolean sendFinalAck() {
+                                pathAFinalAcks.incrementAndGet();
+                                return true;
+                            }
+                        },
+                        (assembled, name) -> {
+                            inboxCommits.incrementAndGet();
+                            return store.storeIncoming(RECEIVER, SENDER, MESSAGE,
+                                    assembled, name, CREATED_AT, "12:00");
+                        }, gate());
+
+        assertEquals("retirement after durable commit is distinct from a failed commit",
+                LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED_STALE,
+                staleAfterCommit.status);
+        assertTrue(staleAfterCommit.cacheCleared);
+        assertFalse(staleAfterCommit.finalAckSent);
+        assertEquals(1, inboxCommits.get());
+        assertEquals(0, pathAFinalAcks.get());
+        assertTrue("durable Inbox row survives retirement",
+                store.hasIncomingMessage(RECEIVER, SENDER, MESSAGE));
+        assertTrue("partial session is already cleared after successful Inbox commit",
+                store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+
+        // A completion probe arriving on a different current path must use the durable
+        // delivered marker, not recreate fragments or commit a second Inbox row.
+        AtomicInteger pathBFragmentAcks = new AtomicInteger();
+        AtomicInteger pathBFinalAcks = new AtomicInteger();
+        LanChatFragmentReceiveCoordinator.Result pathB =
+                LanChatFragmentReceiveCoordinator.receive(
+                        store, RECEIVER, SENDER, MESSAGE, finalPart.index, finalPart.count,
+                        finalPart.totalBytes, finalPart.sha256, CREATED_AT, finalPart.base64Data,
+                        "sender", NOW, () -> true,
+                        new LanChatFragmentReceiveCoordinator.AckSender() {
+                            @Override public boolean sendFragmentAck() {
+                                pathBFragmentAcks.incrementAndGet();
+                                return true;
+                            }
+                            @Override public boolean sendFinalAck() {
+                                pathBFinalAcks.incrementAndGet();
+                                return true;
+                            }
+                        },
+                        (assembled, name) -> {
+                            inboxCommits.incrementAndGet();
+                            return store.storeIncoming(RECEIVER, SENDER, MESSAGE,
+                                    assembled, name, CREATED_AT, "12:00");
+                        }, gate());
+
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED, pathB.status);
+        assertTrue(pathB.finalAckSent);
+        assertEquals(1, pathBFragmentAcks.get());
+        assertEquals(1, pathBFinalAcks.get());
+        assertEquals("path B re-ACK must not re-enter Inbox commit", 1, inboxCommits.get());
+        assertTrue(store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+    }
+
 }
