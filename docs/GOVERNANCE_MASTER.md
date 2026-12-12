@@ -1220,3 +1220,31 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - Candidate code/test commit: `5745450d71294fc8e3b719c509b38a6d56f2c0d5`. Final [Run #48969869037](https://github.com/shua00/rebackmyphone3/actions/runs/48969869037) completed successfully: Python full suite 699 tests, `OK (skipped=2)`; Windows Socket Binding, server2 Windows lifecycle, Rescue2 Windows/Ubuntu, three-node simulator Windows/Ubuntu, and Armbian package validation all passed. Android build was skipped by the existing path gate because no Android source changed.
 - Candidate-only. No Android runtime, wire format, database schema, dependency, production branch, merge, or deployment was changed. Production branch remains frozen at its separately verified head. This fixes the ACK admission mismatch, not the previously observed radio/broadcast delivery failure: a successful ACK ledger does not prove that every first-discovery broadcast reached every device. Physical ZTE/Note8/R4X validation and per-interface packet-receipt evidence remain necessary.
 - Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`. CI green is not Stage 0 exit evidence.
+
+## 2026-12-12 — 首次投递广播/接收链路源码核查（未确认漏收根因）
+
+本轮在候选分支对 `server2.py`、`rescue2.py`、`chat.py`、`lan_p2p_core.py` 和 Android `TrackingService` / `LanSocketBinding` / `LanChatPathDatagramSender` 做了交叉核查。结论是源码中存在多接口广播设计，不能把 R4X 首轮未收消息直接归因为“只向主网卡发送”。
+
+### 已核实的代码事实
+
+- Python 公共接口枚举模块 `lan_p2p_network_paths.py` 获取活动 IPv4 接口快照，过滤 loopback、link-local 和 point-to-point；`directed_broadcast_addresses()` 只返回接口明确提供的 broadcast 地址，不猜测 /24。
+- `server2.py` 的首次发现目标来自全部接口 directed broadcast；没有可用地址时回退到全局广播。群发目的端口由 `build_chat_discovery_destinations()` 展开为其他 LAN P2P 服务端口。
+- `rescue2.py` 的 v2 `broadcast_all` 路径同样使用全部接口广播地址；兼容函数 `get_subnet_broadcast()` 只返回首个地址，但不应把这个兼容函数误认为 v2 群发主路径。
+- `chat.py` 的 v2 群发使用 `get_subnet_broadcasts()` 产生接口定向广播，并额外附加 `255.255.255.255`；再通过公共目的地址构造函数展开服务端口。
+- Python `server2` / `Rescue2` UDP listener 绑定 `0.0.0.0`。现有接收代码使用 `recvfrom()`，没有取得入站本地接口索引/地址；接口快照只能说明候选接口，不能说明某个数据报实际由哪条本地路径接收。
+- Android 主路径 HELLO 使用与当前主 listener 对应的广播地址和 socket；次路径 listener 使用自己的 path、socket、generation 和 lease 发送 HELLO。发送经过 `LanChatPathDatagramSender` 的 Path/Lease dispatch gate。
+- Android 主/次路径均有按源 IPv4 是否落在对应 path 子网内的入站过滤；这属于路径隔离规则，不能仅凭源码认定为缺陷，需结合实际源地址和命中日志判断。
+
+### 本轮结论与限制
+
+- 未发现足以证明“首次群发漏收”的单一确定性源码 bug，因此本轮不做猜测性广播改写，也不改 Android runtime 或生产分支。
+- Python `sendto()` 成功计数不等于目标设备收到；服务端 `recvfrom()` 记录到远端地址也不能确定本地入站网卡。
+- 用户提供的现场现象仍只支持：R4X 首次群发未收到、主动发消息后被 server2 识别、后续群发可收到。它不能单独证明是广播目标、AP 隔离、监听器、认证还是回程 ACK 问题。
+- 下一步必须把同一 message_id 的阶段证据串起来：发送端每个目标的 sendto 成功/异常 → 接收端 listener 收包 → 解码/认证结果 → chat.message 持久化结果 → chat.ack 发出/返回。Python 入站接口元数据应先评估 Windows、Ubuntu、Armbian 兼容性，再决定采用 ancillary data 还是 per-interface socket；不能先强制迁移到单一实现。
+
+### 状态
+
+- 本轮为源码核查与证据边界固定，不构成首次投递问题修复。
+- 候选分支继续作为唯一实验实施面；生产 runtime 未修改、未合并、未部署。
+- Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
