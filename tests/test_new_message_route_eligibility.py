@@ -1,0 +1,90 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from lan_p2p_core import (
+    persist_outgoing_message,
+    record_peer,
+    send_outbox_to_active_peers,
+)
+
+
+class _RecordingSocket:
+    def __init__(self):
+        self.sent = []
+
+    def sendto(self, payload, destination):
+        self.sent.append((bytes(payload), destination))
+        return len(payload)
+
+
+class NewMessageRouteEligibilityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.temp.name) / "chat.sqlite3")
+        self.sock = _RecordingSocket()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _persist_message(self, message_id, peer_id):
+        self.assertTrue(record_peer(
+            self.db_path, "server2", peer_id, "android", "android-main",
+            "192.168.10.20", 8888, status="active"))
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "server2-node", message_id,
+            "hello", [peer_id], created_at_ms=1_800_000_000_000))
+
+    def test_new_message_dispatch_requires_active_unexpired_peer_lease(self):
+        self._persist_message("active-message", "peer-active")
+        self._persist_message("expired-message", "peer-expired")
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE lan_peers SET lease_expires_at=0 "
+                "WHERE receiver_scope='server2' AND peer_id='peer-expired'")
+
+        packet = {
+            "type": "chat.message",
+            "sender_peer_id": "server2-node",
+            "sender_peer_type": "server2",
+            "service_id": "server2-node",
+            "target_peer_id": "*",
+            "message_id": "active-message",
+            "created_at_ms": 1_800_000_000_000,
+            "display_name": "server2",
+            "body": "hello",
+        }
+        self.assertEqual(1, send_outbox_to_active_peers(
+            self.sock, self.db_path, "server2", "active-message",
+            packet, "test-secret", attempts=1))
+        self.assertEqual(1, len(self.sock.sent))
+        self.assertEqual(("192.168.10.20", 8888), self.sock.sent[0][1])
+
+        packet["message_id"] = "expired-message"
+        self.assertEqual(0, send_outbox_to_active_peers(
+            self.sock, self.db_path, "server2", "expired-message",
+            packet, "test-secret", attempts=1))
+        self.assertEqual(1, len(self.sock.sent))
+
+    def test_all_python_long_message_first_dispatch_paths_require_active_routes(self):
+        root = Path(__file__).resolve().parents[1]
+        cases = (
+            ("server2.py", "send_server2_v2_chat_from_outbox"),
+            ("rescue2.py", "send_chat_v2"),
+            ("chat.py", "send_chat_v2"),
+        )
+        import ast
+        for filename, function_name in cases:
+            source = (root / filename).read_text(encoding="utf-8")
+            module = ast.parse(source, filename=filename)
+            node = next(item for item in module.body
+                        if isinstance(item, ast.FunctionDef)
+                        and item.name == function_name)
+            body = ast.get_source_segment(source, node)
+            self.assertIn("load_active_pending_targets", body, filename)
+            self.assertNotIn("for peer in peer_snapshot", body, filename)
+
+
+if __name__ == "__main__":
+    unittest.main()
