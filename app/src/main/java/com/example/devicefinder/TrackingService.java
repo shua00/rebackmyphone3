@@ -279,6 +279,10 @@ public class TrackingService extends Service implements LocationListener {
     private static final String PREF_STARTUP_FAILURE = "startup_failure_v1";
     private static final String PREF_STARTUP_UPDATED_AT = "startup_updated_at_v1";
     private static final String PREF_STARTUP_INSTANCE = "startup_instance_v1";
+    private static final String PREF_STARTUP_PREVIOUS_STAGE = "startup_previous_stage_v1";
+    private static final String PREF_STARTUP_PREVIOUS_OUTCOME = "startup_previous_outcome_v1";
+    private static final String PREF_STARTUP_PREVIOUS_FAILURE = "startup_previous_failure_v1";
+    private static final String PREF_STARTUP_PREVIOUS_UPDATED_AT = "startup_previous_updated_at_v1";
     private final Object startupStateLock = new Object();
     // Serializes system callback/location registration with service teardown.
     private final Object singleLocationRequestLock = new Object();
@@ -899,6 +903,35 @@ public class TrackingService extends Service implements LocationListener {
                         + (detail == null || detail.isEmpty() ? "" : " " + detail));
     }
 
+    /** Preserve a prior Service instance's unfinished startup before publishing this instance. */
+    private void archivePreviousStartupState() {
+        try {
+            SharedPreferences prefs = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            String previousInstance = prefs.getString(PREF_STARTUP_INSTANCE, "");
+            String previousOutcome = prefs.getString(PREF_STARTUP_OUTCOME, "");
+            if (previousInstance.isEmpty() || serviceInstanceId.equals(previousInstance)
+                    || previousOutcome.isEmpty() || "NOT_STARTED".equals(previousOutcome)
+                    || "READY".equals(previousOutcome)) return;
+            String archivedOutcome = "RUNNING".equals(previousOutcome)
+                    ? "INTERRUPTED" : previousOutcome;
+            String archivedFailure = prefs.getString(PREF_STARTUP_FAILURE, "");
+            if ("RUNNING".equals(previousOutcome)) {
+                archivedFailure = "Previous Service instance ended before READY";
+            }
+            prefs.edit()
+                    .putString(PREF_STARTUP_PREVIOUS_STAGE,
+                            prefs.getString(PREF_STARTUP_STAGE, "UNKNOWN"))
+                    .putString(PREF_STARTUP_PREVIOUS_OUTCOME, archivedOutcome)
+                    .putString(PREF_STARTUP_PREVIOUS_FAILURE, archivedFailure)
+                    .putLong(PREF_STARTUP_PREVIOUS_UPDATED_AT,
+                            prefs.getLong(PREF_STARTUP_UPDATED_AT, 0L))
+                    .apply();
+        } catch (Exception archiveFailure) {
+            FileLogger.logD("SERVICE", "Previous startup diagnostic archive unavailable: "
+                    + archiveFailure.getClass().getSimpleName());
+        }
+    }
+
     private void persistStartupStateLocked() {
         try {
             android.content.SharedPreferences.Editor editor =
@@ -1210,6 +1243,7 @@ public class TrackingService extends Service implements LocationListener {
     @Override
     public void onCreate() {
         super.onCreate();
+        archivePreviousStartupState();
         startupReady = false;
         recordStartupStage("SERVICE_CREATED");
         // Foreground promotion is the only startup operation kept synchronous:
@@ -2279,6 +2313,19 @@ public class TrackingService extends Service implements LocationListener {
             if (!startupFailure.isEmpty()) {
                 sb.append("初始化异常：").append(startupFailure).append("\n");
             }
+            try {
+                SharedPreferences startupPrefs =
+                        getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                String previousOutcome = startupPrefs.getString(PREF_STARTUP_PREVIOUS_OUTCOME, "");
+                if (!previousOutcome.isEmpty()) {
+                    sb.append("上次初始化：")
+                            .append(startupPrefs.getString(PREF_STARTUP_PREVIOUS_STAGE, "UNKNOWN"))
+                            .append(" / ").append(previousOutcome).append("\n");
+                    String previousFailure =
+                            startupPrefs.getString(PREF_STARTUP_PREVIOUS_FAILURE, "");
+                    if (!previousFailure.isEmpty()) sb.append("上次异常：").append(previousFailure).append("\n");
+                }
+            } catch (Exception ignored) {}
             sb.append("网络事件监听：").append(networkCallbacksRegistered
                     && networkCallback != null && wifiLanNetworkCallback != null
                     ? "✅ 默认网络 + Wi-Fi observer" : "⚠️ 未完整注册").append("\n");
