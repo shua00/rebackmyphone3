@@ -119,4 +119,25 @@ public class LanChatListenerInstanceTest {
         assertFalse(owner.isActive());
     }
 
+
+    @Test public void ingressReadyEndsTheBoundedStartupGraceAndStopBlocksLateReady() {
+        LanChatListenerInstance instance = new LanChatListenerInstance("sta|192.168.1.2/24", 12L);
+        long now = System.nanoTime();
+        long grace = java.util.concurrent.TimeUnit.SECONDS.toNanos(15L);
+        assertTrue("new listener instance must be treated as starting inside its grace window",
+                instance.isStartingWithinGracePeriod(now, grace));
+        assertFalse("a listener that exceeds the bounded startup grace must become repairable",
+                instance.isStartingWithinGracePeriod(now + grace + 1L, grace));
+        assertTrue("only the exact live instance may publish ingress readiness",
+                instance.markIngressReady());
+        assertTrue(instance.isIngressReady());
+        assertFalse("READY instance must no longer be classified as STARTING",
+                instance.isStartingWithinGracePeriod(System.nanoTime(), grace));
+        instance.requestStop();
+        assertFalse("stopped listener cannot remain ingress READY", instance.isIngressReady());
+        assertFalse("stopped listener cannot be classified as STARTING",
+                instance.isStartingWithinGracePeriod(System.nanoTime(), grace));
+        assertFalse("stopped listener cannot publish late READY", instance.markIngressReady());
+    }
+
 }
