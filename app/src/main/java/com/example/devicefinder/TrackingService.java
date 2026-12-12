@@ -656,6 +656,9 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     // 网络快照状态仅用于标识本机网络路径代数；不作为 UDP 可达性的证明。
     private static final Object NETWORK_STATE_LOCK = new Object();
+    // Latest-started capture wins; a slow stale binder snapshot must never overwrite a newer one.
+    private static final java.util.concurrent.atomic.AtomicLong NETWORK_SNAPSHOT_SEQUENCE =
+            new java.util.concurrent.atomic.AtomicLong();
     private static volatile String lastNetworkSignature = "";
     private static volatile long lastNetworkChangedAt = 0L;
     private static volatile long networkGeneration = 0L;
@@ -1895,6 +1898,11 @@ public class TrackingService extends Service implements LocationListener {
 
     static boolean isNetworkSnapshotComplete(JSONObject snapshot) {
         return snapshot != null && snapshot.optInt("snapshot_complete", 0) == 1;
+    }
+
+    static boolean shouldPublishNetworkSnapshot(
+            long captureSequence, long latestSequence, boolean snapshotComplete) {
+        return snapshotComplete && captureSequence == latestSequence;
     }
 
     /** VPN is the active logical transport even when its underlay is Wi-Fi or cellular. */
@@ -5609,6 +5617,7 @@ public class TrackingService extends Service implements LocationListener {
 
     private JSONObject buildNetworkSnapshot() {
         JSONObject out = new JSONObject();
+        long captureSequence = NETWORK_SNAPSHOT_SEQUENCE.incrementAndGet();
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             Network active = null;
@@ -5696,7 +5705,6 @@ public class TrackingService extends Service implements LocationListener {
             } else {
                 snapshotComplete = !localIp.isEmpty();
             }
-            out.put("snapshot_complete", snapshotComplete ? 1 : 0);
             // Compare the full default-network link/routing configuration, not only the
             // first IPv4 address and default gateway. DNS/proxy and secondary routes can change
             // real connectivity while the visible IPv4 tuple remains identical.
@@ -5706,12 +5714,15 @@ public class TrackingService extends Service implements LocationListener {
                     + "|" + interfaceName + "|" + gatewayIp + "|" + hasInternet + "|" + validated
                     + "|" + capabilitiesFingerprint + "|" + linkFingerprint;
             synchronized (NETWORK_STATE_LOCK) {
-                if (snapshotComplete && !signature.equals(lastNetworkSignature)) {
+                boolean publishable = shouldPublishNetworkSnapshot(captureSequence,
+                        NETWORK_SNAPSHOT_SEQUENCE.get(), snapshotComplete);
+                if (publishable && !signature.equals(lastNetworkSignature)) {
                     lastNetworkSignature = signature;
                     lastNetworkChangedAt = System.currentTimeMillis();
                     networkGeneration++;
                     if (networkGeneration <= 0L) networkGeneration = 1L;
                 }
+                out.put("snapshot_complete", publishable ? 1 : 0);
                 out.put("changed_at", lastNetworkChangedAt);
                 out.put("network_generation", networkGeneration);
             }
