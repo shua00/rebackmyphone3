@@ -125,15 +125,17 @@ class NewMessageRouteEligibilityTests(unittest.TestCase):
         rescue_start = rescue.index("def send_chat_v2")
         rescue_end = rescue.index("\n\n_V2_PACKET_DISPATCHER", rescue_start)
         rescue_sender = rescue[rescue_start:rescue_end]
-        self.assertLess(rescue_sender.index("if broadcast_all:"), rescue_sender.index("if target_ids:"))
+        rescue_dispatch = rescue_sender[rescue_sender.index("sock = UDP_LISTENER_SOCKET"):]
+        self.assertLess(rescue_dispatch.index("if broadcast_all:"), rescue_dispatch.index("if target_ids:"))
 
         standalone = (root / "chat.py").read_text(encoding="utf-8")
         chat_start = standalone.index("def send_chat_v2")
         chat_end = standalone.index("\n\n# UDP 监听线程", chat_start)
         chat_sender = standalone[chat_start:chat_end]
+        chat_dispatch = chat_sender[chat_sender.index("sock = UDP_LISTENER_SOCKET"):]
         self.assertLess(
-            chat_sender.index("targets = list(get_peer_discovery_targets())"),
-            chat_sender.index("if target_ids:"),
+            chat_dispatch.index("targets = list(get_peer_discovery_targets())"),
+            chat_dispatch.index("if target_ids:"),
         )
 
 
