@@ -307,6 +307,39 @@ def send_chat_v2(body, display_name, message_id):
     try:
         broadcast_bytes = encode_packet(probe, RESCUE_SECRET)
         long_message = False
+        if target_ids:
+            for peer_id in target_ids:
+                targeted = dict(probe)
+                targeted["target_peer_id"] = peer_id
+                encode_packet(targeted, RESCUE_SECRET)
+        else:
+            budget = dict(probe)
+            budget["target_peer_id"] = max_peer_id_budget_probe()
+            encode_packet(budget, RESCUE_SECRET)
+    except ValueError:
+        try:
+            if target_ids:
+                for peer_id in target_ids:
+                    build_authenticated_chat_fragment_packets(
+                        message_id, peer_id, body, created, PEER_NODE_ID, "chat.py",
+                        PEER_NODE_ID, RESCUE_SECRET, display_name)
+            else:
+                build_authenticated_chat_fragment_packets(
+                    message_id, max_peer_id_budget_probe(), body, created,
+                    PEER_NODE_ID, "chat.py", PEER_NODE_ID, RESCUE_SECRET, display_name)
+            broadcast_bytes = None
+            long_message = True
+        except ValueError:
+            return False
+    if not persist_outgoing_message(
+            CHAT_DB, "chat.py", PEER_NODE_ID, message_id, body, target_ids,
+            created, allow_discovery=True):
+        return False
+    sock = UDP_LISTENER_SOCKET
+    if sock is None or sock.fileno() < 0:
+        print("⚠️ chat.py UDP listener not ready; message is persisted for retry after peer discovery.")
+        return True
+    try:
         # Standalone chat.py's all-known-peers action is GROUPCAST. Open its
         # message-scoped discovery window before fixed-target ACKs can change state.
         targets = list(get_peer_discovery_targets())
