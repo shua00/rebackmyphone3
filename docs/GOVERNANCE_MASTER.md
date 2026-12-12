@@ -1402,3 +1402,14 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - 回归测试：新增 `LanChatPendingReceiveTest`，覆盖冲突正文不能加入 ACK fan-out，以及相同正文跨两条当前路径可共享一次持久化并分别 ACK。测试直接覆盖生产接收去重状态对象；未模拟真实 Android 网络路径/Socket 路由，也不替代真机端到端验收。
 - 审查状态：B级多视角复核进行中；生产同步未授权，候选隔离验证。
 - 本批 CI：待候选提交对应 Actions 完成后补录；Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不得升级状态。
+
+## 2026-12-13 候选批次：普通消息 Inbox 跨路径/重启幂等性回归
+
+- 候选分支：`test/trackingservice-network-snapshot-extraction-20261212`；本批代码/测试提交 `5eeaee56daf1bb86cd9c7210706feea151826109`。
+- 生产权威分支 `feature/lan-p2p-v2-only` HEAD 复核为 `a16a473c39485874e2ed3d4dc9026cf82307ea64`，本批未修改生产分支。
+- 在 `LanChatStorePersistenceTest` 新增两项回归：
+  1. 普通消息 Inbox 提交后关闭并重新打开 Store；相同 receiver scope + sender peer + message ID + body 的第二路径重复包仍幂等成功，冲突正文拒绝，Inbox 不重复；不同 sender 或 receiver scope 不互相覆盖。
+  2. 两个并发 ingress 同时提交相同普通消息，均可得到幂等成功结果，但持久化 Inbox 仅一条。
+- 该批只增加测试，不修改 Android/Python runtime、协议、数据库 Schema、依赖或 workflow。现有普通消息路径仍以 SQLite Inbox 成功提交作为 ACK 准入边界；此前 GOV-2026-12-12-RECEIVE-IDENTITY-01 已修复内存 pending receive 对不同正文的 ACK fan-out 问题。
+- CI：Actions Run [#3446](https://github.com/shua00/rebackmyphone3/actions/runs/49038210981)，Run ID `49038210981`，对应代码 SHA `5eeaee56daf1bb86cd9c7210706feea151826109`，completed/success，10/10 Jobs 成功。Android `testDebugUnitTest`、Debug APK、Slim Release APK 构建成功；Python、Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian package 均成功。Artifact：APK `app-diagnostic-and-slim-apks` 858,025 bytes / ID `16644505485`；Armbian `server2-armbian-minimal-candidate` 123,259 bytes / ID `16643787891`。
+- 证据边界：CI 证明上述 JVM/Robolectric/SQLite 持久化回归及构建通过，不证明两台真实 Android 设备的多网卡数据报可达、ACK 回程或 UI 现场时序；无真机测试。本批不升级 Stage 0，仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
