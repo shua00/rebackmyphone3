@@ -740,3 +740,50 @@
 - 当前生产分支 `feature/lan-p2p-v2-only` HEAD：`5389795f148796c77397fa2d1acabae75fa0c313`。
 - 当前隔离候选 `test/trackingservice-network-snapshot-extraction-20261212` HEAD：`e0e4a1f7b46e09bb47a313fa5ff2534f518637f8`。相对生产分支 ahead 636 / behind 3；核对落后的 3 个提交（`3545665`、`b2fa1fb`、`5389795`）均只修改本治理文档，没有发现候选缺失的生产 runtime 提交。候选仍不是生产权威状态，后续修复须基于明确的候选/生产基线管理。
 - 本节为 docs-only 权威记录；不修改生产 runtime、协议、数据库 schema、依赖、workflow、PR、合并或部署。
+
+## 3.17 多端 Presence 主动通告与快速协同原则（2026-12-12）
+
+本节确立 Android TrackingService、server2、Rescue2 及其他兼容节点之间的在线/离线状态协同方向。Presence 是协议层状态传播能力；各端内部仍独立自治，不建立中心化在线状态服务。
+
+### 目标与基本模型
+
+- 每个节点独立感知本地 Listener、Path、Peer Challenge、消息 ACK 和服务生命周期事件；将本节点自身状态及其观察到的 Peer 状态及时提供给已知节点。
+- 状态传播采用“本地感知 → 主动定向通告 → 接收端验证并更新 → 必要的增量转发 → 断连恢复后补同步”。
+- 已知且当前可达的 Peer 优先通过已验证 Route 单播；未知节点才使用现有有界发现机制。不得为每次状态变化触发全网扫描或无差别广播。
+- Android、server2、Rescue2 分别维护自己的 Presence、Peer/Path、发送队列和恢复调度；只共享版本化协议语义，不共享数据库内部状态、线程或运行时依赖。
+
+### 状态必须区分“主体自述”与“观察者观察”
+
+1. **Self Presence（主体自述）**：设备报告自身 online、going_offline 或 graceful_offline；状态必须绑定稳定 peer_id、进程/服务 incarnation（启动世代）和单调递增 sequence。新 incarnation 开始后旧 incarnation 的迟到状态不得覆盖新状态。
+2. **Observed Presence（观察者观察）**：节点报告自己在何时、通过何种已验证证据观察到某 Peer online、unreachable 或 lease_expired。必须携带 observer_peer_id、subject_peer_id、observed_at、证据类型和有效期。第三方观察仅是状态证据，不等于主体自述，也不授权接收方使用该观察者提供的旧 endpoint。
+3. **Graceful Offline 与 Unreachable 不同**：正常退出可发送明确离线通告；断电、崩溃、断网等不能保证发送离线消息。Lease 过期或探测失败只能形成 unreachable/stale 观察，不能伪装成主体明确离线。
+4. **聚合状态保留来源与置信度**：接收端按主体 incarnation/sequence 去重，并分别保存主体自述和不同 observer 的观察。较旧 sequence、较旧 incarnation 或过期观察不得覆盖更新证据。UI 可呈现在线、离线（明确退出）、不可达/状态过期、未知等状态，避免把不同证据压成一个布尔值。
+
+### 传播、确认与恢复
+
+- Presence 变化应在本地状态完成必要验证后尽快触发；对当前有效且已知的 Peer×Path 定向发送。不得因 Presence 收发直接激活 Peer Route 或续期 Peer Lease。
+- Presence 采用轻量、可版本化、可批量合并的控制消息；需要明确消息 ID、subject incarnation、sequence、observer、产生时间、有效期、传播来源/跳数预算和协议版本。
+- 接收端确认的是 Presence 消息已接收/持久化，不代表 subject 当前可达，也不代表聊天消息已送达。Presence ACK 与 chat.ack、peer challenge ACK 的语义必须分开。
+- 转发只传播尚未见过且仍有效的增量；记录来源、sequence 与有限 hop/TTL，避免环路和重复泛洪。优先传播状态摘要/差异，不反复发送完整设备目录。
+- 对当前不可达的已知 Peer，将状态增量放入有界、可合并的持久化控制队列；恢复后按最新状态补发，过期或被新 sequence 覆盖的中间状态可合并丢弃。
+- 启动、网络/Path 变化、Listener READY、Peer Route 重新验证、服务恢复等事件触发快速增量同步；长时间断连后进行一次有界摘要对账。静置时不得持续轮询或高频广播。
+
+### 路由与安全边界
+
+- Presence 描述“谁在何时观察到谁的什么状态”；Peer Identity、Peer Lease、Path Generation、Listener Lease、Route Binding 仍分别管理。
+- 收到主体 online 通告或第三方 online 观察，不得直接把报文中的 IP/port 写成已验证 Route。新 endpoint 必须通过现有 nonce-bound challenge 和当前 Listener/Path 世代校验。
+- Presence 消息不能续期 Peer Lease；普通 HELLO、Presence ACK、第三方观察和聊天内容均不得替代认证挑战。
+- 旧 incarnation、重复 sequence、乱序消息、重放、伪造主体、过期观察和跨 scope 消息必须有拒绝/隔离测试。
+- Presence 控制流与聊天 Outbox/Fragment/ACK 分离，不能占用或改变消息级投递窗口，也不能因聊天重试触发 Presence 风暴。
+
+### 最小实施与验收顺序
+
+1. 先定义跨端 Presence 消息契约与状态聚合规则，确认 Android、server2、Rescue2 均可独立产生、接收、持久化和恢复；不先增加高频心跳。
+2. 实现主体自身状态通告：Listener/Path READY 后 online；正常停止前 graceful_offline；网络变化时发布 Path/可达性变化，但不把单一路径断开误报为整台设备离线。
+3. 实现观察者状态增量：认证挑战成功、Lease 过期、路径失效等事件形成带证据的观察记录；区分 unreachable 与 explicit offline。
+4. 实现定向传播、ACK、合并队列和恢复摘要对账；先单跳，再验证有限多跳转发与环路抑制。
+5. 连接 UI 设备列表：展示主体状态、观察者、更新时间和可信度；离线身份保留，但不可作为发送 Route。
+6. 测试 Android-only、Python-only、Android↔Android、Android↔server2、Android↔Rescue2、server2↔Rescue2；覆盖启动/退出、突然断网、进程崩溃、网络切换、乱序/重复/迟到、节点暂时离线后恢复、三节点以上传播、队列合并、无伙伴静置资源占用。
+7. 分别验证 Presence ACK、Peer Challenge ACK、chat.ack；不得混用。CI 不替代真实 LAN/OEM 和 Stage 0 验收。
+
+**状态边界**：本节为协议方向和架构原则记录，不代表 Presence 消息、数据库 schema、UI 或运行时代码已实现；生产 runtime 继续冻结，Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
