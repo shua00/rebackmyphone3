@@ -45,6 +45,21 @@ class LanNetworkPathEnumerationTests(unittest.TestCase):
         self.assertEqual(("p2p",), tuple(p.interface_name for p in paths))
         self.assertEqual((), directed_broadcast_addresses(paths))
 
+    def test_excludes_point_to_point_tunnel_even_if_adapter_reports_broadcast(self):
+        psutil = self.fake_psutil({
+            "Wi-Fi": [SimpleNamespace(family=2, address="192.168.1.178",
+                netmask="255.255.255.0", broadcast="192.168.1.255")],
+            "V2Ray-TUN": [SimpleNamespace(family=2, address="172.20.112.1",
+                netmask="255.255.240.0", broadcast="172.20.127.255")],
+        }, stats={
+            "Wi-Fi": SimpleNamespace(isup=True, flags="up,broadcast,running,multicast"),
+            "V2Ray-TUN": SimpleNamespace(isup=True, flags="up,pointopoint,running"),
+        })
+        paths = enumerate_ipv4_paths(psutil)
+        self.assertEqual(("Wi-Fi",), tuple(p.interface_name for p in paths))
+        self.assertEqual(("192.168.1.255",), directed_broadcast_addresses(paths))
+        self.assertIn("broadcast", paths[0].interface_flags)
+
     def test_missing_psutil_fails_closed(self):
         self.assertEqual((), enumerate_ipv4_paths(object()))
 
