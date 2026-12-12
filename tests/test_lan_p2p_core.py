@@ -1817,7 +1817,7 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
         start = source.index('if ("chat.message".equals(type))')
-        end = source.index("\\n        } catch (Exception e)", start)
+        end = source.index("\n        } catch (Exception e)", start)
         handler = source[start:end]
         self.assertIn("int sourcePort = packet.getPort()", handler)
         for port in (8888, 8887, 8889, 8890):
