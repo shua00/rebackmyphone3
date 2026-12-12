@@ -36,6 +36,19 @@ public class LanChatRetryPolicyTest {
         assertEquals(true, LanChatRetryPolicy.shouldProbePeerRoute(true, 0L, 1, now));
     }
 
+    @Test public void maximumPendingRetryCountDoesNotBypassFreshPeerRoute() {
+        long now = 120_000L;
+        assertEquals(false, LanChatRetryPolicy.shouldProbePeerRoute(
+                true, now - 1L, LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS, now));
+        assertEquals(false, LanChatRetryPolicy.shouldProbePeerRoute(
+                true, now - 29_999L, LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS, now));
+        assertEquals(true, LanChatRetryPolicy.shouldProbePeerRoute(
+                true, now - LanChatRetryPolicy.PEER_ROUTE_REFRESH_MS,
+                LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS, now));
+        assertEquals(true, LanChatRetryPolicy.shouldProbePeerRoute(
+                false, now, LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS, now));
+    }
+
     @Test public void pathInvalidationAllowsImmediateDiscoveryAfterCooldownReset() {
         long lastProbe = 50_000L;
         long now = lastProbe + 1_000L;
