@@ -1245,7 +1245,7 @@ def send_chat_v2(body, target_ips):
         elif broadcast_all:
             subnet_broadcasts = get_subnet_broadcasts()
             destinations = build_chat_discovery_destinations(
-                [*subnet_broadcasts, "255.255.255.255"], UDP_PORT)
+                (subnet_broadcasts or ["255.255.255.255"]), UDP_PORT)
             if long_message:
                 send_discovery_fragment_window(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, body, created,
