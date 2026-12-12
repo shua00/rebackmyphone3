@@ -680,7 +680,7 @@
 ### 已确认的 Android 问题
 
 1. **消息重试会重复触发全局发现**：`TrackingService.transmitLocalUdpMessage()` 将未 ACK 目标的 `attemptCount > 0` 直接视为 `discoveryNeeded`，即使该 Peer 已有 Fresh Route。当前 `PEER_DISCOVERY_COOLDOWN_MS=1.5s`、挑战超时 2.5s、无路由 Outbox 唤醒上限 5s；`PEER_DISCOVERY_REFRESH_MS=30s` 已声明但未使用。12/12 日志中 ZTE/Note8/R4X 分别记录到 37/20/14 次 `mode=message-discovery` HELLO，且同一消息在部分 ACK 期间反复刷新路由。应将消息投递重试与 Peer×Path 探测预算分离；网络/Listener/Peer 真实事件快速触发，静默等待只做低频有界补盲。
-2. **主动 HELLO 目前只从主 Path 广播**：`broadcastLanPeerHello()` 使用 `rescueSocketRef` 和 `getWifiBroadcastAddress()` 的 primary path；`LanChatListenerPathPlan` 虽维护 secondary paths/listeners，但当前 `TrackingService` 的主动 HELLO 调用点没有逐 secondary path 广播。STA/AP、多接口场景需按当前有效 Path 逐路径发送，不得把某个接口的地址套用到另一接口；旧 Path/Lease 必须继续受现有 generation/lease gate 约束。
+2. **主动 HELLO 已按 Path READY 发送，需保留并补足验证**：primary listener READY 后通过 `listener-peer-beacon` 调用 `broadcastLanPeerHello()`；secondary listener 在 `startSecondaryLanChatListener()` 完成精确 Path/Lease 注册并 READY 后调用 `sendSecondaryPathPeerHello()`，使用该 Path 自己的 socket、广播地址和 `network_scope`。因此“secondary Path 缺少主动发现”不是当前代码缺陷，不应重复实现。12/12 三机日志主要只证明单 Path；后续测试需显式覆盖 STA+AP/多 Network 的每条 Path READY 后各发送一次 HELLO、旧 Lease 不发送、Path 替换后只由新 Lease 发送。
 3. **Android 群聊与 Python 群发语义不同**：Android `enqueueWithRecipientSnapshot()` 有已知目标时将消息固定为 `pending`，聊天正文只对固定目标单播；只有收件人为空才在首次发现窗口广播正文。Python server2 的 `allow_discovery=True` 则保留固定目标并同时允许有限窗口内的新 Peer 加入。Android 的固定目标保护仍须保留；若 Android ChatActivity 的“全体对讲”要与 Python all-groupcast 对齐，应显式区分 groupcast/discovery-enabled 与 direct/fixed 模式，不能只把状态改回 `discovery_pending` 而不处理正文广播、ACK 准入和窗口结算。
 4. **ACK 诊断仍有文件日志缺口**：Android `FileLogger.logD()` 只写 Logcat；部分 fragment ACK 持久化/拒绝、发现窗口 ACK 准入和 ACK grace 复核仍走 DEBUG。保留现有高频 DEBUG 降噪策略，只将关键状态转移和拒绝原因补入文件日志，不把每个 UDP 包写入文件。
 
