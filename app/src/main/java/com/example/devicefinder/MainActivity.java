@@ -78,6 +78,9 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIFICATION = 101;
     private static final int REQ_BG_LOCATION = 102;
 
+    public static final String EXTRA_RECOVERY_MODE = "com.example.devicefinder.EXTRA_RECOVERY_MODE";
+    private boolean recoveryMode = false;
+    private boolean recoveryFlowStarted = false;
     private boolean serviceStarted = false;
     private boolean alarmAsked = false;
     private int permissionRetryCount = 0;
@@ -102,7 +105,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         long createStartedAt = android.os.SystemClock.elapsedRealtime();
         super.onCreate(savedInstanceState);
-        FileLogger.log(this, "MAIN", "权限引导 Activity 创建，pid=" + android.os.Process.myPid());
+        recoveryMode = getIntent() != null && getIntent().getBooleanExtra(EXTRA_RECOVERY_MODE, false);
+        FileLogger.log(this, "MAIN", "权限引导 Activity 创建，pid=" + android.os.Process.myPid()
+                + " recoveryMode=" + recoveryMode);
         mainHandler.post(() -> {
             long elapsed = android.os.SystemClock.elapsedRealtime() - createStartedAt;
             if (elapsed >= 500L) FileLogger.log(this, "MAIN", "Activity 首帧回调耗时 elapsedMs=" + elapsed);
@@ -225,6 +230,15 @@ public class MainActivity extends Activity {
                 FileLogger.log(this, "ACCESSIBILITY", "⚠️ 从设置返回但未开启无障碍");
                 finishWithToast("✅ 设置完成，无障碍未开启", Toast.LENGTH_LONG);
             }
+            return;
+        }
+
+        // 8866 reuses the existing Device Admin and Accessibility guides,
+        // while skipping the full first-install permission/onboarding chain.
+        if (recoveryMode && !recoveryFlowStarted) {
+            recoveryFlowStarted = true;
+            FileLogger.log(this, "RECOVERY", "8866 恢复检查开始");
+            checkDeviceAdmin();
             return;
         }
 

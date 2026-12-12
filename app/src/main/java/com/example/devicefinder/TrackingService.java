@@ -268,6 +268,8 @@ public class TrackingService extends Service implements LocationListener {
     public static volatile int GLOBAL_BATTERY_LEVEL = -1;
 
     private volatile boolean serviceDestroyed = false;
+    // True only after the one-shot startup worker reaches successful completion.
+    private static volatile boolean startupReady = false;
     // Serializes system callback/location registration with service teardown.
     private final Object singleLocationRequestLock = new Object();
     private final ServiceRegistrationGate registrationGate = new ServiceRegistrationGate();
@@ -890,6 +892,7 @@ public class TrackingService extends Service implements LocationListener {
     @Override
     public void onCreate() {
         super.onCreate();
+        startupReady = false;
         // Foreground promotion is the only startup operation kept synchronous:
         // Android requires it immediately after startForegroundService().
         startForegroundNotification();
@@ -1035,9 +1038,11 @@ public class TrackingService extends Service implements LocationListener {
                 KeepAliveJobService.scheduleJob(this);
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 startWatchdog();
+                startupReady = true;
                 FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
                         + (SystemClock.elapsedRealtime() - startupStartedAt));
             } catch (Exception e) {
+                startupReady = false;
                 FileLogger.log(this, "SERVICE", "后台启动初始化异常: "
                         + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
@@ -2058,6 +2063,26 @@ public class TrackingService extends Service implements LocationListener {
             StringBuilder sb = new StringBuilder();
             sb.append("[TS] 版本：").append(BuildInfo.BUILD_VERSION)
               .append("（协议 v").append(BuildInfo.PROTOCOL_VERSION).append("）\n");
+            sb.append("服务初始化：").append(startupReady ? "✅ READY" : "⚠️ 未就绪/初始化中").append("\n");
+            sb.append("LAN Listener运行标记：").append(isListeningForRescue ? "✅" : "❌").append("\n");
+            try {
+                DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+                boolean admin = dpm != null && dpm.isAdminActive(
+                        new ComponentName(this, MyDeviceAdminReceiver.class));
+                sb.append("设备管理：").append(admin ? "✅ 已激活" : "❌ 未激活").append("\n");
+            } catch (Exception ignored) {}
+            try {
+                String service = getPackageName() + "/" + MyAccessibilityService.class.getCanonicalName();
+                String enabled = Settings.Secure.getString(
+                        getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                boolean accessibility = false;
+                if (enabled != null) {
+                    for (String item : enabled.split(":")) {
+                        if (service.equalsIgnoreCase(item)) { accessibility = true; break; }
+                    }
+                }
+                sb.append("无障碍：").append(accessibility ? "✅ 已启用" : "❌ 未启用").append("\n");
+            } catch (Exception ignored) {}
             sb.append("老人模式：").append(isElderMode() ? "👴 已开启" : "🕶️ 无痕").append("\n");
             try {
                 boolean loc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
