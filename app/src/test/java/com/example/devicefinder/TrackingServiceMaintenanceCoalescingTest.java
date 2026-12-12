@@ -31,37 +31,32 @@ public class TrackingServiceMaintenanceCoalescingTest {
     }
 
     @Test
-    public void defaultNetworkFingerprintDetectsRouteDnsAndVpnChangesWithoutOrderNoise()
-            throws Exception {
-        android.net.LinkProperties first = new android.net.LinkProperties();
-        first.setInterfaceName("wlan0");
-        first.addLinkAddress(new android.net.LinkAddress(
-                java.net.InetAddress.getByName("192.168.40.10"), 24));
-        first.addLinkAddress(new android.net.LinkAddress(
-                java.net.InetAddress.getByName("2001:db8:40::10"), 64));
-        first.addRoute(new android.net.RouteInfo(new android.net.IpPrefix("0.0.0.0/0"),
-                java.net.InetAddress.getByName("192.168.40.1"), "wlan0"));
-        first.addRoute(new android.net.RouteInfo(new android.net.IpPrefix("192.168.40.0/24"),
-                null, "wlan0"));
-        first.addDnsServer(java.net.InetAddress.getByName("192.168.40.1"));
+    public void defaultNetworkFingerprintDetectsRouteDnsAndVpnChangesWithoutOrderNoise() {
+        java.util.List<String> addresses = java.util.Arrays.asList(
+                "192.168.40.10/24", "2001:db8:40::10/64");
+        java.util.List<String> routes = java.util.Arrays.asList(
+                "0.0.0.0/0 via 192.168.40.1", "192.168.40.0/24");
+        java.util.List<String> dns = java.util.Collections.singletonList("192.168.40.1");
+        String first = TrackingService.buildNetworkLinkFingerprint(
+                "wlan0", addresses, routes, dns, "local", 1500, "");
+        String sameDifferentOrder = TrackingService.buildNetworkLinkFingerprint(
+                "wlan0", java.util.Arrays.asList(addresses.get(1), addresses.get(0)),
+                java.util.Arrays.asList(routes.get(1), routes.get(0)), dns, "local", 1500, "");
+        assertEquals("identical LinkProperties in different enumeration order must have the same key",
+                first, sameDifferentOrder);
 
-        android.net.LinkProperties same = new android.net.LinkProperties(first);
-        assertEquals("identical complete LinkProperties must have the same key",
-                TrackingService.buildNetworkLinkFingerprint(first),
-                TrackingService.buildNetworkLinkFingerprint(same));
+        String routeChanged = TrackingService.buildNetworkLinkFingerprint(
+                "wlan0", addresses,
+                java.util.Arrays.asList("0.0.0.0/0 via 192.168.40.254", routes.get(1)),
+                dns, "local", 1500, "");
+        assertFalse("a secondary/default route change must alter the default-network key",
+                first.equals(routeChanged));
 
-        android.net.LinkProperties routeChanged = new android.net.LinkProperties(first);
-        routeChanged.addRoute(new android.net.RouteInfo(new android.net.IpPrefix("10.40.0.0/16"),
-                java.net.InetAddress.getByName("192.168.40.254"), "wlan0"));
-        assertFalse("a secondary route change must alter the default-network key",
-                TrackingService.buildNetworkLinkFingerprint(first).equals(
-                        TrackingService.buildNetworkLinkFingerprint(routeChanged)));
-
-        android.net.LinkProperties dnsChanged = new android.net.LinkProperties(first);
-        dnsChanged.addDnsServer(java.net.InetAddress.getByName("1.1.1.1"));
+        String dnsChanged = TrackingService.buildNetworkLinkFingerprint(
+                "wlan0", addresses, routes, java.util.Arrays.asList("1.1.1.1"),
+                "local", 1500, "");
         assertFalse("resolver changes must alter the default-network key",
-                TrackingService.buildNetworkLinkFingerprint(first).equals(
-                        TrackingService.buildNetworkLinkFingerprint(dnsChanged)));
+                first.equals(dnsChanged));
 
         android.net.NetworkCapabilities vpn = new android.net.NetworkCapabilities();
         vpn.addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI);
