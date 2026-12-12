@@ -71,7 +71,8 @@ public class LanNetworkEventFilterTest {
                 filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.50.10/24"));
         assertTrue("a real LinkProperties change remains visible",
                 filter.shouldRefreshForLinkSnapshot(network, "wlan0|192.168.50.11/24"));
-        filter.onLost(network);
+        assertTrue("the first loss retires this observed Network", filter.onLost(network));
+        assertFalse("a duplicate loss must not request another reconciliation", filter.onLost(network));
         assertTrue("a reappearing Network requires a fresh reconciliation",
                 filter.onAvailable(network));
     }
