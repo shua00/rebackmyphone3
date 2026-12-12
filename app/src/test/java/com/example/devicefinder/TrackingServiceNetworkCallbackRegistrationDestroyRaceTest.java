@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -150,45 +151,31 @@ public class TrackingServiceNetworkCallbackRegistrationDestroyRaceTest {
         assertTrue("registration must enter ConnectivityManager",
                 entered.await(3, TimeUnit.SECONDS));
 
-        CountDownLatch destroyReturned = new CountDownLatch(1);
-        AtomicReference<Throwable> destroyFailure = new AtomicReference<>();
-        Thread destroy = new Thread(() -> {
-            try {
-                service.onDestroy();
-            } catch (Throwable failure) {
-                destroyFailure.set(failure);
-            } finally {
-                destroyReturned.countDown();
+        Thread lifecycleThread = Thread.currentThread();
+        AtomicBoolean destroyReachedGate = new AtomicBoolean(false);
+        Thread releaseAfterGateObservation = new Thread(() -> {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (System.nanoTime() < deadline) {
+                if (isBlockedInsideRegistrationGate(lifecycleThread)) {
+                    destroyReachedGate.set(true);
+                    break;
+                }
+                Thread.yield();
             }
-        }, "tracking-service-destroy-race");
-        destroy.start();
-
-        long gateWaitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        boolean destroyReachedGate = false;
-        while (System.nanoTime() < gateWaitDeadline && destroy.isAlive()) {
-            if (isBlockedInsideRegistrationGate(destroy)) {
-                destroyReachedGate = true;
-                break;
-            }
-            Thread.yield();
-        }
-        try {
-            assertTrue("onDestroy must be blocked specifically in ServiceRegistrationGate.close()",
-                    destroyReachedGate);
-            assertEquals("destroy cannot return while registration owns the gate", 1L,
-                    destroyReturned.getCount());
-        } finally {
             release.countDown();
-        }
+        }, "release-after-registration-gate-observation");
+        releaseAfterGateObservation.start();
+
+        // Robolectric lifecycle callbacks run on the test/main thread, as Android does.
+        service.onDestroy();
+        releaseAfterGateObservation.join(5000L);
         registration.join(5000L);
-        destroy.join(5000L);
 
         assertFalse("registration thread must finish", registration.isAlive());
-        assertFalse("destroy thread must finish", destroy.isAlive());
+        assertFalse("gate observer thread must finish", releaseAfterGateObservation.isAlive());
+        assertTrue("onDestroy must be blocked specifically in ServiceRegistrationGate.close()",
+                destroyReachedGate.get());
         assertEquals("registration must not fail", null, registrationFailure.get());
-        assertEquals("destroy must not fail", null, destroyFailure.get());
-        assertTrue("destroy must complete after registration is released",
-                destroyReturned.getCount() == 0L);
         assertEquals("all framework callbacks must be removed after teardown", 0,
                 BlockingConnectivityManagerShadow.callbacks.size());
         assertEquals("default callback handle must be cleared", null,
