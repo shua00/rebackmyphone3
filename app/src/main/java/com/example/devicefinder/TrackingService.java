@@ -901,11 +901,10 @@ public class TrackingService extends Service implements LocationListener {
      * notification helper catches platform failures and tries a fallback, so the
      * startup worker must verify its published outcome instead of assuming success.
      */
-    private void publishStartupReadyAfterForegroundCheck() {
+    private void requireForegroundPromotionForStartupReady() {
         if (!isForegroundStarted) {
             throw new IllegalStateException("Foreground service promotion did not succeed");
         }
-        publishStartupReady(true);
     }
 
     /** Verify concrete primary ingress resources; the running flag alone is not health. */
@@ -1081,8 +1080,9 @@ public class TrackingService extends Service implements LocationListener {
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 KeepAliveJobService.scheduleJob(this);
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                requireForegroundPromotionForStartupReady();
                 startWatchdog();
-                publishStartupReadyAfterForegroundCheck();
+                publishStartupReady(true);
                 FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
                         + (SystemClock.elapsedRealtime() - startupStartedAt));
             } catch (Exception e) {
