@@ -896,6 +896,43 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /**
+     * Foreground promotion is a hard prerequisite for Service READY. The existing
+     * notification helper catches platform failures and tries a fallback, so the
+     * startup worker must verify its published outcome instead of assuming success.
+     */
+    private void publishStartupReadyAfterForegroundCheck() {
+        if (!isForegroundStarted) {
+            throw new IllegalStateException("Foreground service promotion did not succeed");
+        }
+        publishStartupReady(true);
+    }
+
+    /** Verify concrete primary ingress resources; the running flag alone is not health. */
+    private boolean isPrimaryLanListenerHealthy() {
+        if (serviceDestroyed || !isListeningForRescue) return false;
+        LanChatListenerInstance instance = activeLanChatListenerInstance;
+        DatagramSocket socket = rescueSocketRef;
+        Thread thread = rescueListenerThread;
+        if (instance == null || socket == null || socket.isClosed() || !socket.isBound()
+                || thread == null || !thread.isAlive() || !instance.owns(socket, thread)) {
+            return false;
+        }
+        String fingerprint = rescueSocketPathFingerprint;
+        if (fingerprint == null || fingerprint.trim().isEmpty()) return false;
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(fingerprint);
+        if (lease == null || lease.socket != socket || !lanChatListenerRuntime.isCurrent(lease)) {
+            return false;
+        }
+        return lease.pathVersion == null || lanPathLifecycle.isCurrent(lease.pathVersion);
+    }
+
+    private String getLanListenerSelfCheckStatus() {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        if (plan == null || plan.primary() == null) return "不可用（无有效 LAN Path）";
+        return isPrimaryLanListenerHealthy() ? "✅ READY" : "⚠️ 未就绪";
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -1045,7 +1082,7 @@ public class TrackingService extends Service implements LocationListener {
                 KeepAliveJobService.scheduleJob(this);
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 startWatchdog();
-                publishStartupReady(true);
+                publishStartupReadyAfterForegroundCheck();
                 FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
                         + (SystemClock.elapsedRealtime() - startupStartedAt));
             } catch (Exception e) {
@@ -2071,7 +2108,10 @@ public class TrackingService extends Service implements LocationListener {
             sb.append("[TS] 版本：").append(BuildInfo.BUILD_VERSION)
               .append("（协议 v").append(BuildInfo.PROTOCOL_VERSION).append("）\n");
             sb.append("服务初始化：").append(startupReady ? "✅ READY" : "⚠️ 未就绪/初始化中").append("\n");
-            sb.append("LAN Listener运行标记：").append(isListeningForRescue ? "✅" : "❌").append("\n");
+            sb.append("网络事件监听：").append(networkCallbacksRegistered
+                    && networkCallback != null && wifiLanNetworkCallback != null
+                    ? "✅ 默认网络 + Wi-Fi observer" : "⚠️ 未完整注册").append("\n");
+            sb.append("LAN Listener：").append(getLanListenerSelfCheckStatus()).append("\n");
             try {
                 DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
                 boolean admin = dpm != null && dpm.isAdminActive(
