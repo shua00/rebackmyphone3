@@ -1578,6 +1578,20 @@ class LanP2PCoreTests(unittest.TestCase):
                 range(2)))
         self.assertEqual(sum(1 for result in results if result), 1)
 
+    def test_server2_udp_ingress_emits_receive_auth_and_queue_diagnostics(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index("def udp_listener():")
+        end = source.index("\ndef offline_detector():", start)
+        listener = source[start:end]
+        self.assertIn('"udp_v2_datagram_received"', listener)
+        self.assertIn('"udp_v2_packet_rejected"', listener)
+        self.assertIn('"udp_v2_packet_authenticated"', listener)
+        self.assertIn('"udp_v2_dispatch_queue_full"', listener)
+        self.assertIn("source_ip=addr[0]", listener)
+        self.assertIn("source_port=addr[1]", listener)
+        self.assertNotIn("data.decode(", listener)
+
     def test_python_chat_ack_admits_first_discovery_peers_consistently(self):
         repo_root = Path(__file__).resolve().parents[1]
         for filename in ("rescue2.py", "chat.py", "server2.py"):
