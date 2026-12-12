@@ -391,10 +391,13 @@ public class TrackingServiceLifecycleTest {
     public static class StartupStageFaultInjectionService extends TrackingService {
         volatile String failAtStage;
         final CountDownLatch injectedFailure = new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicBoolean failOnlyOnce =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
 
         @Override
         void onStartupStageTransition(String stage) {
-            if (stage != null && stage.equals(failAtStage)) {
+            if (stage != null && stage.equals(failAtStage)
+                    && failOnlyOnce.compareAndSet(true, false)) {
                 injectedFailure.countDown();
                 throw new IllegalStateException("injected startup failure at " + stage);
             }
@@ -4376,6 +4379,16 @@ public class TrackingServiceLifecycleTest {
                 TrackingService.shouldRetryStartupInitialization(
                         false, worker != null && worker.isAlive(), false,
                         (String) field(service, "startupOutcome")));
+
+        Method retry = TrackingService.class.getDeclaredMethod("retryFailedStartupInitialization");
+        retry.setAccessible(true);
+        assertTrue("the next self-heal wake must start the complete initialization again",
+                (Boolean) retry.invoke(service));
+        Thread retryWorker = (Thread) field(service, "startupThread");
+        assertNotNull(retryWorker);
+        assertNotSame("recovery must create a new worker only after the failed worker exits",
+                worker, retryWorker);
+        if (retryWorker != null) retryWorker.join(10000L);
         controller.destroy();
     }
 
