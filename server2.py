@@ -2155,9 +2155,11 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                   "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
                   "target_peer_id": sender, "message_id": message_id, "status": "stored"}
     try:
-        sock.sendto(encode_packet(ack_packet, RESCUE_SECRET), addr)
+        ack_bytes = encode_packet(ack_packet, RESCUE_SECRET)
+        ack_sent = sock.sendto(ack_bytes, addr)
         _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
-                    destination_ip=addr[0], destination_port=int(addr[1]), status="sent")
+                    destination_ip=addr[0], destination_port=int(addr[1]),
+                    bytes=ack_sent, status="sent")
     except OSError as ack_error:
         _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
                     destination_ip=addr[0], destination_port=int(addr[1]), status="failed",
