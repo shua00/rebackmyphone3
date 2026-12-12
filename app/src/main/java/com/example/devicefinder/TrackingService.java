@@ -9521,6 +9521,8 @@ public class TrackingService extends Service implements LocationListener {
                 String messageId = envelope.optString("message_id", "");
                 String targetId = envelope.optString("target_peer_id", "");
                 String body = envelope.optString("body", "");
+                // Match the service-port allowlist used by ACK/fragment/handshake ingress;
+                // authenticated chat frames must not turn arbitrary UDP ports into reply targets.
                 int sourcePort = packet.getPort();
                 if (senderId.isEmpty() || senderId.equals(getUniqueDeviceId())
                         || messageId.isEmpty()
