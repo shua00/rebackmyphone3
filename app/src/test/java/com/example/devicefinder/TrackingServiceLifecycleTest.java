@@ -413,7 +413,7 @@ public class TrackingServiceLifecycleTest {
         setField(service, "isForegroundStarted", false);
         try {
             requireForeground.invoke(service);
-            fail("startup must stop before watchdog/READY when both foreground promotion attempts failed");
+            assertTrue("startup must stop before watchdog/READY when both foreground promotion attempts failed", false);
         } catch (java.lang.reflect.InvocationTargetException expected) {
             assertTrue(expected.getCause() instanceof IllegalStateException);
         }
