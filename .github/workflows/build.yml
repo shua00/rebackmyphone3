@@ -18,6 +18,7 @@ on:
       - "test/startup-ready-instance-isolation-20261212"
       - "test/init-b01-b12-fault-injection-20261212"
       - "test/network-refresh-idempotency-20261212"
+      - "test/trackingservice-network-snapshot-extraction-20261212"
     paths:
       # Android source and build inputs
       - "app/**"
