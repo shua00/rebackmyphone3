@@ -1354,3 +1354,24 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 下一批优先补齐确定性多路径集成测试：两个独立 Path/Listener/Lease、同一 Peer 在两条路径各有认证 RouteBinding；验证主路径失败后仅一次切换到备用路径、旧路径 generation/lease 在队列等待期间撤销时不得发送、ACK 只能收敛对应 message/peer、重复数据报仍只持久化一次。若现有测试 seam 无法覆盖真实 fallback 编排，再评估最小抽取；不先引入新 Manager、线程或扫描器。
 
 Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不替代 Android 多设备实测。
+
+
+## 2026-12-12 — 双路径主失败→备用路径 UDP 集成回归测试（候选）
+
+### 实施内容
+
+在 app/src/test/java/com/example/devicefinder/LanChatTargetDatagramDispatcherTest.java 新增 failedPrimaryPathFallsBackToSecondAuthenticatedPathExactlyOnce。测试建立两个独立 LanNetworkPath、Path Version、ResourceOwner、UN​​ICAST Listener Lease 和同一 Peer 的两条认证 RouteBinding；先选定 STA 主路径，再关闭其精确 socket 模拟主路径发送失败，之后调用受限 fallback selector，使用备用路径的原始 DispatchContext 发出真实 loopback UDP 数据报。收到唯一备用数据报后持久化该 Peer ACK，并验证 ACK 后目标 gate 阻止再次发送。
+
+### 验证结果
+
+最终候选代码提交：965c6d61d04579415ba727d2eea8015f9bdaeb0b。GitHub Actions Run 48981704745 全部成功（build、Python、Windows socket binding、Windows/Ubuntu Rescue2、Windows/Ubuntu three-node simulator、Armbian package）。Run 链接：https://github.com/shua00/rebackmyphone3/actions/runs/48981704745。
+
+测试实现过程中先后修正了测试自身问题：缺少 JUnit assertNotNull/fail 静态导入；随后发现 LanChatPathRegistry.recordVerifiedPeer 按契约拒绝 loopback 路由地址，改为合法 site-local LAN endpoint，loopback 只用于真实 UDP receiver。最终完整 CI 通过。此前失败 Run 48980826272 与 48981184440 是新增测试代码/fixture 的失败，不是运行时回归；不得把它们记作通过。
+
+### 证据边界
+
+本测试证明：在两个有效认证路径已存在、主路径 socket 在发送前失效的确定性条件下，fallback selector 能选出另一条路径，精确备用 Lease 能发出 UDP 数据报，ACK 持久化后目标 gate 不再重复发送。它组合验证 selector、Lease/DispatchContext、path-authorized sender、target ACK gate 与 SQLite recipient state。
+
+本测试没有直接调用 TrackingService 私有 tryLanChatFallbackDispatch 编排方法，也没有覆盖 Android 内核对两个真实 Network 的 socket 路由绑定、实际 AP 广播可达性、ACK 从另一接口回程或三台真机的网络丢包。因而不能据此宣称现场 R4X 漏收已经修复，也不能替代真实设备测试。下一批应继续验证 fallback 编排中 attempt reservation、endpoint 去重、fragment bitmap 与路径撤销竞态，并补齐消息接收端重复数据报只持久化一次的组合测试。
+
+本批只新增测试，无生产运行代码、协议、数据库 schema、依赖或生产分支修改。生产分支 HEAD 仍保持 a16a473c39485874e2ed3d4dc9026cf82307ea64。Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。
