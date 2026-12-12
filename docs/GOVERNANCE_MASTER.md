@@ -1389,3 +1389,6 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - 该测试锁定现有数据库主键及摘要校验带来的幂等语义，防止未来路径隔离改造误把 Path 当成消息身份。
 - 证据边界：这是接收协调器与 SQLite 持久化的 Robolectric 回归测试；两个 ingress 由测试守卫模拟，不代表两台真实 Android 设备经 STA/AP/VPN 双网完成端到端送达。最终仍需设备日志关联验证 ACK 返回与路径实际可达性。
 - 本批 CI 结果待精确提交 SHA 对应的 Actions 完成后补录；不得引用前一批 CI 代替本批验证。
+
+- 最终 CI：Actions Run `48986273162`（Run #3441），对应代码提交 `b73fd934e50e097b79109c4ff675403348d3ff18`，结论 `success`；全部 10 个 jobs 成功，包括 Android build、Python、Windows socket binding、Rescue2 Windows/Ubuntu、server2 Windows lifecycle、三节点模拟器 Windows/Ubuntu、Armbian package。
+- CI 地址：https://github.com/shua00/rebackmyphone3/actions/runs/48986273162
