@@ -704,3 +704,39 @@
 - 以上 CI 不等于 12/12 问题已修复，不等于真实多接口/OEM 验收，也不代表 Stage 0 通过。
 
 **下一批修复方向**：Android Peer×Path 探测预算与事件重试、primary/secondary Path 主动发现、显式 groupcast 混合收件人语义、Android 关键 ACK 文件日志；Python/server2 有界文件日志与多接口目的地址/ACK 诊断。先补齐针对性测试，再集中跑完整 CI；生产 runtime 继续冻结。
+
+
+## 3.16 Peer Lease、身份目录与可发送路由边界审计（2026-12-12）
+
+本节为候选源码只读审计结果与后续验收契约；不表示运行时代码已修复。
+
+### 已核实的核心语义
+
+1. **身份记录不等于在线路由**：`list_known_peer_snapshot()` 返回 scope 内历史 Peer，包含 Lease 过期记录；`list_known_peers()` 才限制为 status=active 且 lease_expires_at>now。历史快照可用于身份目录、离线展示和固定收件人身份，不可直接授权新消息发送。
+2. **普通 HELLO 不得续期**：`record_peer(... status="suspect")` 对已认证同 endpoint 不应延长 Lease；只有匹配 receiver_scope、nonce、peer_id、IP、port 且未过期的 `complete_peer_challenge()` 才能把对应 Route 激活并将 Lease 续至当前窗口。此认证边界及现有测试必须保留。
+3. **消息级固定 endpoint 是受限例外，不是 Peer 在线证明**：已发送消息的 endpoint/ACK 证据可在该消息有限投递窗口内用于分片补发；新消息、普通固定目标初发和新的 Outbox 目标必须使用当前有效路由。新 Path 验证成功后，应优先切换到新 endpoint；旧 endpoint 不得因历史快照而重新成为当前 Route。不得用一刀切禁用所有分片补发的方式破坏现有 ACK 窗口语义。
+4. **服务 scope 独立**：server2 与 rescue2 即使共享 SQLite，也必须分别维护挑战、Peer Lease、Outbox 和恢复调度状态；不得取消 receiver_scope 隔离，也不得要求一方进程存活才能续期另一方的 Peer。
+
+### 本次候选源码发现的待修复项
+
+1. **Rescue2 恢复线程空闲唤醒过密**：候选 `rescue2.py::_retry_deferred_v2_peer_recoveries()` 使用 `Event.wait(1.0)`，空闲时仍约每秒醒来并继续下一轮；这与 server2 已采用的“事件唤醒 + 持久化 retry deadline + 无任务无限等待”模式不一致。应独立实现同等调度契约，不共享 server2 运行时线程或状态。
+2. **历史快照被用于发送路径**：候选 `send_outbox_to_active_peers()` / `load_pending_fixed_targets()` 的当前实现允许从历史 Peer 记录取 endpoint，即使 Peer Lease suspect/expired；Rescue2 的恢复 worker 也以历史快照构造 endpoint。需把“新消息当前路由资格”与“已有消息有界、消息级 endpoint 证据”拆开，并增加过期、新 Path 替换、ACK 证据和投递截止时间测试。
+3. **长消息与普通消息需统一门禁**：server2 的长消息 dispatch、Rescue2 的固定目标发送和 fragment recovery 都要遵循同一协议语义；不得只修短消息 helper 或 UI。
+4. **Rescue2 启动广播仍有全局广播追加**：当前候选 `rescue2.py::udp_listener()` 在接口广播列表生成后，只要 `DF_LAN_DISCOVERY_BROADCAST_ADDRESSES` 未设置就追加 `255.255.255.255`，即使已有有效接口定向广播。这与“存在接口定向广播时不额外全局泛洪、无有效接口广播时才回退”的原则不一致；此前候选测试主要覆盖 server2，未充分覆盖 Rescue2 启动 beacon 和聊天发现目的地址，必须补齐。
+5. **实时列表与离线身份目录分离**：server2 `GET /api/chat_history` 目前只把 active 且 Lease 未过期的 LAN Android Peer 加入 devices；因此纯 LAN 发现的设备 Lease 过期后会从实时列表消失。后续可保留离线身份/状态供 UI 展示，但 offline 设备不得携带可直接 dispatch 的旧 IP；选择离线收件人后的发送语义必须明确，不能静默回退到旧地址。
+6. **群发选择需按在线资格而非历史地址推断**：Rescue2 `send_chat_v2()` 当前从历史 Peer snapshot 生成群发 target_ids；应核对 UI 选择、已知在线收件人、未知 Peer discovery window 与离线身份展示的边界。身份保留不能扩大新消息的收件人准入或使用旧 endpoint。
+
+### 下一批实施与验收约束
+
+- server2、Rescue2 分别独立实现低频 nonce-bound 定向 Lease renew；优先复用各自现有单例恢复 worker，以最近验证时间/下一次到期时间计算 one-shot deadline。无活跃 Peer 时不扫描、不广播、不创建额外常驻线程。
+- renew 仅针对当前已验证且仍有效的 Peer×Path；endpoint/Path 改变后重新 challenge；challenge 超时不得续期；普通 HELLO、消息到达和未认证 ACK 不得延长 Peer Lease。
+- 为身份目录增加清晰的 online/offline/stale 展示语义时，发送层必须再次校验当前有效 Route；UI 的离线身份不得将 stale IP 传给发送器。
+- 新消息只对有效 Lease Route 直接发送；已有消息的 pinned endpoint 只在有限投递窗口及已有消息级证据范围内允许补发。新 Route 验证成功后替换旧 pinned endpoint；旧 Path/endpoint 不可无限期复活。
+- 测试覆盖 Android↔Android、Android↔server2、Android↔Rescue2、server2↔Rescue2 的独立运行与互通；覆盖 Lease renew、nonce replay/错 IP/错端口/超时、同 endpoint HELLO 不续期、Path 改变重新验证、过期 Peer 不用于新消息、消息级分片补发窗口、空闲 worker 无轮询、scope 隔离、接口定向广播和 limited-broadcast fallback。
+- CI 通过只证明自动化契约；仍需真机/真实 LAN 复核群发、双向消息、列表保留与网络切换。Stage 0 继续为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+### 分支与证据边界
+
+- 当前生产分支 `feature/lan-p2p-v2-only` HEAD：`5389795f148796c77397fa2d1acabae75fa0c313`。
+- 当前隔离候选 `test/trackingservice-network-snapshot-extraction-20261212` HEAD：`e0e4a1f7b46e09bb47a313fa5ff2534f518637f8`。相对生产分支 ahead 636 / behind 3；核对落后的 3 个提交（`3545665`、`b2fa1fb`、`5389795`）均只修改本治理文档，没有发现候选缺失的生产 runtime 提交。候选仍不是生产权威状态，后续修复须基于明确的候选/生产基线管理。
+- 本节为 docs-only 权威记录；不修改生产 runtime、协议、数据库 schema、依赖、workflow、PR、合并或部署。
