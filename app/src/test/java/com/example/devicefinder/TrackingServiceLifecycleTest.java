@@ -356,6 +356,12 @@ public class TrackingServiceLifecycleTest {
         return declaredField(target, name).get(target);
     }
 
+    private static Object staticField(Class<?> type, String name) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(null);
+    }
+
     private static void setStaticField(Class<?> type, String name, Object value) throws Exception {
         Field field = type.getDeclaredField(name);
         field.setAccessible(true);
@@ -4283,7 +4289,7 @@ public class TrackingServiceLifecycleTest {
         TrackingService oldService = new TrackingService();
         setField(oldService, "startupOutcome", "RUNNING");
         setField(oldService, "startupStage", "NETWORK_OBSERVERS");
-        String previousOwner = (String) field(TrackingService.class, "activeStartupServiceInstanceId");
+        String previousOwner = (String) staticField(TrackingService.class, "activeStartupServiceInstanceId");
         try {
             setStaticField(TrackingService.class, "activeStartupServiceInstanceId", "replacement-instance");
             Method terminal = TrackingService.class.getDeclaredMethod(
@@ -4307,7 +4313,7 @@ public class TrackingServiceLifecycleTest {
     @Test
     public void staleServiceCannotPublishReadyOrStartAnotherWorker() throws Exception {
         TrackingService oldService = new TrackingService();
-        String previousOwner = (String) field(TrackingService.class, "activeStartupServiceInstanceId");
+        String previousOwner = (String) staticField(TrackingService.class, "activeStartupServiceInstanceId");
         try {
             setStaticField(TrackingService.class, "activeStartupServiceInstanceId", "replacement-instance");
             Method publish = TrackingService.class.getDeclaredMethod("publishStartupReady", boolean.class);
