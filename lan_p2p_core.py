@@ -1920,14 +1920,17 @@ def send_outgoing_packet(sock, packet_bytes, destination, db_path, sender_scope,
 def send_outbox_to_active_peers(sock, db_path, sender_scope, message_id,
                                 packet_template, secret, send_lock=None,
                                 attempts=3, retry_delay_seconds=0.25):
-    """Send to all fixed targets with persisted endpoints, even if their lease is suspect or expired."""
+    """Send fixed targets only through currently active, unexpired Peer routes."""
     if sock is None or not db_path or not sender_scope or not message_id:
         return 0
     max_attempts = max(1, min(3, int(attempts)))
     delay = max(0.0, min(1.0, float(retry_delay_seconds)))
     sent_total = 0
     for attempt in range(max_attempts):
-        targets = load_pending_fixed_targets(db_path, sender_scope, message_id)
+        # A newly dispatched message may use only a currently active, unexpired
+        # Peer route. Historical endpoint retries belong to the recovery path and
+        # must not be smuggled into this first-dispatch helper.
+        targets = load_active_pending_targets(db_path, sender_scope, message_id)
         if not targets:
             break
         for target in targets:
@@ -1950,7 +1953,7 @@ def send_outbox_to_active_peers(sock, db_path, sender_scope, message_id,
                 continue
         if attempt + 1 < max_attempts and delay > 0:
             # Recheck once per round: do not sleep/retry when every target ACKed.
-            if load_pending_fixed_targets(db_path, sender_scope, message_id):
+            if load_active_pending_targets(db_path, sender_scope, message_id):
                 time.sleep(delay)
     return sent_total
 
