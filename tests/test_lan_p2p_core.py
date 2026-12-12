@@ -8112,6 +8112,7 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                             lambda targets, port: [(target, port) for target in targets],
                         "get_subnet_broadcast": lambda: "10.20.30.255",
                         "get_subnet_broadcasts": lambda: ["10.20.30.255"],
+                        "get_peer_discovery_targets": lambda: ["10.20.30.255"],
                         "max_peer_id_budget_probe": lambda: "budget-peer",
                         "time": time,
                         "uuid": uuid,
@@ -8163,8 +8164,11 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                         self.assertEqual(scope, persisted[1])
                     if is_long:
                         fragment_calls = [c for c in calls if c[0] == "fragments"]
-                        self.assertEqual(1, len(fragment_calls))
-                        args, kwargs = fragment_calls[0][1], fragment_calls[0][2]
+                        expected_fragment_calls = 2 if scope == "chat.py" else 1
+                        self.assertEqual(expected_fragment_calls, len(fragment_calls))
+                        # chat.py GROUPCAST dispatches discovery first; the last
+                        # fragment call is the fixed-recipient unicast path.
+                        args, kwargs = fragment_calls[-1][1], fragment_calls[-1][2]
                         if function_name == "send_server2_v2_chat_from_outbox":
                             self.assertEqual("server-message", args[3],
                                              "server2 must resume the original Outbox message ID")
