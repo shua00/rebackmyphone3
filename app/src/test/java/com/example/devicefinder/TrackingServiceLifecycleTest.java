@@ -356,6 +356,12 @@ public class TrackingServiceLifecycleTest {
         return declaredField(target, name).get(target);
     }
 
+    private static void setStaticField(Class<?> type, String name, Object value) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(null, value);
+    }
+
     private static void setField(Object target, String name, Object value) throws Exception {
         Class<?> type = target.getClass();
         while (type != null) {
@@ -4277,35 +4283,43 @@ public class TrackingServiceLifecycleTest {
         TrackingService oldService = new TrackingService();
         setField(oldService, "startupOutcome", "RUNNING");
         setField(oldService, "startupStage", "NETWORK_OBSERVERS");
-        setStaticField(TrackingService.class, "activeStartupServiceInstanceId", "replacement-instance");
+        String previousOwner = (String) field(TrackingService.class, "activeStartupServiceInstanceId");
+        try {
+            setStaticField(TrackingService.class, "activeStartupServiceInstanceId", "replacement-instance");
+            Method terminal = TrackingService.class.getDeclaredMethod(
+                    "recordStartupTerminal", String.class, String.class);
+            terminal.setAccessible(true);
+            terminal.invoke(oldService, "FAILED", "late exception from old worker");
 
-        Method terminal = TrackingService.class.getDeclaredMethod(
-                "recordStartupTerminal", String.class, String.class);
-        terminal.setAccessible(true);
-        terminal.invoke(oldService, "FAILED", "late exception from old worker");
-
-        assertEquals("RUNNING", field(oldService, "startupOutcome"));
-        assertEquals("NETWORK_OBSERVERS", field(oldService, "startupStage"));
-        assertFalse("a stale instance must not own the active startup record",
-                TrackingService.isStartupStateOwner(
-                        (String) field(oldService, "serviceInstanceId"), "replacement-instance"));
+            assertEquals("RUNNING", field(oldService, "startupOutcome"));
+            assertEquals("NETWORK_OBSERVERS", field(oldService, "startupStage"));
+            assertFalse("a stale instance must not own the active startup record",
+                    TrackingService.isStartupStateOwner(
+                            (String) field(oldService, "serviceInstanceId"), "replacement-instance"));
+        } finally {
+            setStaticField(TrackingService.class, "activeStartupServiceInstanceId", previousOwner);
+        }
     }
 
     @Test
     public void staleServiceCannotPublishReadyOrStartAnotherWorker() throws Exception {
         TrackingService oldService = new TrackingService();
-        setStaticField(TrackingService.class, "activeStartupServiceInstanceId", "replacement-instance");
+        String previousOwner = (String) field(TrackingService.class, "activeStartupServiceInstanceId");
+        try {
+            setStaticField(TrackingService.class, "activeStartupServiceInstanceId", "replacement-instance");
+            Method publish = TrackingService.class.getDeclaredMethod("publishStartupReady", boolean.class);
+            publish.setAccessible(true);
+            publish.invoke(oldService, true);
+            assertFalse("a stale Service must not publish READY", booleanField(oldService, "startupReady"));
 
-        Method publish = TrackingService.class.getDeclaredMethod("publishStartupReady", boolean.class);
-        publish.setAccessible(true);
-        publish.invoke(oldService, true);
-        assertFalse("a stale Service must not publish READY", booleanField(oldService, "startupReady"));
-
-        Method start = TrackingService.class.getDeclaredMethod("startStartupInitializationWorker");
-        start.setAccessible(true);
-        start.invoke(oldService);
-        assertNull("a stale Service must not create a replacement initialization worker",
-                field(oldService, "startupThread"));
+            Method start = TrackingService.class.getDeclaredMethod("startStartupInitializationWorker");
+            start.setAccessible(true);
+            start.invoke(oldService);
+            assertNull("a stale Service must not create a replacement initialization worker",
+                    field(oldService, "startupThread"));
+        } finally {
+            setStaticField(TrackingService.class, "activeStartupServiceInstanceId", previousOwner);
+        }
     }
 
     @Test
