@@ -4122,4 +4122,18 @@ public class TrackingServiceLifecycleTest {
     }
 
 
+
+    @Test
+    public void startupReadyRequiresBothRegisteredNetworkObservers() {
+        assertTrue("READY requires successful registration of the complete observer pair",
+                TrackingService.areNetworkObserversReady(true, true, true));
+        assertFalse("a failed registration flag must block READY",
+                TrackingService.areNetworkObserversReady(false, true, true));
+        assertFalse("missing default-network observer must block READY",
+                TrackingService.areNetworkObserversReady(true, false, true));
+        assertFalse("missing Wi-Fi observer must block READY",
+                TrackingService.areNetworkObserversReady(true, true, false));
+    }
+
+
 }
