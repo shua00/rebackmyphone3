@@ -15,49 +15,32 @@ import static org.junit.Assert.*;
 @Config(sdk = 28)
 public class LanNetworkEventFilterTest {
     @Test
-    public void routeOnlyAndAddressChangesAreDetectedButExactLinkPropertiesAreDeduplicated()
-            throws Exception {
+    public void routeOnlyAndAddressChangesAreDetectedButExactLinkPropertiesAreDeduplicated() {
         LanNetworkEventFilter filter = new LanNetworkEventFilter();
         Network network = ShadowNetwork.newInstance(401);
 
-        android.net.LinkProperties first = linkProperties(
-                "wlan0", "192.168.40.10", "192.168.40.1", "2001:db8:40::10");
-        android.net.LinkProperties same = linkProperties(
-                "wlan0", "192.168.40.10", "192.168.40.1", "2001:db8:40::10");
-        android.net.LinkProperties gatewayChanged = linkProperties(
-                "wlan0", "192.168.40.10", "192.168.40.254", "2001:db8:40::10");
-        android.net.LinkProperties addressChanged = linkProperties(
-                "wlan0", "192.168.40.11", "192.168.40.254", "2001:db8:40::10");
-        android.net.LinkProperties ipv6Changed = linkProperties(
-                "wlan0", "192.168.40.11", "192.168.40.254", "2001:db8:40::11");
+        String first = "wlan0|[192.168.40.10/24, 2001:db8:40::10/64]"
+                + "|[0.0.0.0/0 via 192.168.40.1, 192.168.40.0/24]";
+        String same = "wlan0|[192.168.40.10/24, 2001:db8:40::10/64]"
+                + "|[0.0.0.0/0 via 192.168.40.1, 192.168.40.0/24]";
+        String gatewayChanged = "wlan0|[192.168.40.10/24, 2001:db8:40::10/64]"
+                + "|[0.0.0.0/0 via 192.168.40.254, 192.168.40.0/24]";
+        String addressChanged = "wlan0|[192.168.40.11/24, 2001:db8:40::10/64]"
+                + "|[0.0.0.0/0 via 192.168.40.254, 192.168.40.0/24]";
+        String ipv6Changed = "wlan0|[192.168.40.11/24, 2001:db8:40::11/64]"
+                + "|[0.0.0.0/0 via 192.168.40.254, 192.168.40.0/24]";
 
-        assertTrue(filter.shouldRefreshForLinkProperties(network, first));
+        assertTrue(filter.shouldRefreshForLinkSnapshot(network, first));
         assertFalse("same interface, all addresses and routes must be deduplicated",
-                filter.shouldRefreshForLinkProperties(network, same));
+                filter.shouldRefreshForLinkSnapshot(network, same));
         assertTrue("gateway/default-route change must be visible even when IPv4 is unchanged",
-                filter.shouldRefreshForLinkProperties(network, gatewayChanged));
+                filter.shouldRefreshForLinkSnapshot(network, gatewayChanged));
         assertTrue("IPv4 address change must be visible",
-                filter.shouldRefreshForLinkProperties(network, addressChanged));
+                filter.shouldRefreshForLinkSnapshot(network, addressChanged));
         assertTrue("LinkProperties address set must not silently ignore IPv6 changes",
-                filter.shouldRefreshForLinkProperties(network, ipv6Changed));
+                filter.shouldRefreshForLinkSnapshot(network, ipv6Changed));
         assertFalse("identical final snapshot remains idempotent",
-                filter.shouldRefreshForLinkProperties(network, ipv6Changed));
-    }
-
-    private static android.net.LinkProperties linkProperties(
-            String iface, String ipv4, String gateway, String ipv6) throws Exception {
-        android.net.LinkProperties properties = new android.net.LinkProperties();
-        properties.setInterfaceName(iface);
-        properties.addLinkAddress(new android.net.LinkAddress(
-                java.net.InetAddress.getByName(ipv4), 24));
-        properties.addLinkAddress(new android.net.LinkAddress(
-                java.net.InetAddress.getByName(ipv6), 64));
-        properties.addRoute(new android.net.RouteInfo(
-                new android.net.IpPrefix("0.0.0.0/0"),
-                java.net.InetAddress.getByName(gateway), iface));
-        properties.addRoute(new android.net.RouteInfo(
-                new android.net.IpPrefix("192.168.40.0/24"), null, iface));
-        return properties;
+                filter.shouldRefreshForLinkSnapshot(network, ipv6Changed));
     }
 
     @Test
