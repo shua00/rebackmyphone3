@@ -37,40 +37,40 @@ public class TrackingServiceMaintenanceCoalescingTest {
         java.util.List<String> routes = java.util.Arrays.asList(
                 "0.0.0.0/0 via 192.168.40.1", "192.168.40.0/24");
         java.util.List<String> dns = java.util.Collections.singletonList("192.168.40.1");
-        String first = NetworkSnapshotSupport.buildNetworkLinkFingerprint(
+        String first = NetworkSnapshotProvider.buildNetworkLinkFingerprint(
                 "wlan0", addresses, routes, dns, "local", 1500, "");
-        String sameDifferentOrder = NetworkSnapshotSupport.buildNetworkLinkFingerprint(
+        String sameDifferentOrder = NetworkSnapshotProvider.buildNetworkLinkFingerprint(
                 "wlan0", java.util.Arrays.asList(addresses.get(1), addresses.get(0)),
                 java.util.Arrays.asList(routes.get(1), routes.get(0)), dns, "local", 1500, "");
         assertEquals("identical LinkProperties in different enumeration order must have the same key",
                 first, sameDifferentOrder);
 
-        String routeChanged = NetworkSnapshotSupport.buildNetworkLinkFingerprint(
+        String routeChanged = NetworkSnapshotProvider.buildNetworkLinkFingerprint(
                 "wlan0", addresses,
                 java.util.Arrays.asList("0.0.0.0/0 via 192.168.40.254", routes.get(1)),
                 dns, "local", 1500, "");
         assertFalse("a secondary/default route change must alter the default-network key",
                 first.equals(routeChanged));
 
-        String dnsChanged = NetworkSnapshotSupport.buildNetworkLinkFingerprint(
+        String dnsChanged = NetworkSnapshotProvider.buildNetworkLinkFingerprint(
                 "wlan0", addresses, routes, java.util.Arrays.asList("1.1.1.1"),
                 "local", 1500, "");
         assertFalse("resolver changes must alter the default-network key",
                 first.equals(dnsChanged));
 
         assertEquals("VPN must not be misclassified as direct Wi-Fi",
-                "VPN", NetworkSnapshotSupport.transportForCapabilities(true, true, false, false));
+                "VPN", NetworkSnapshotProvider.transportForCapabilities(true, true, false, false));
         assertEquals("Wi-Fi remains the direct transport when no VPN is present",
-                "WIFI", NetworkSnapshotSupport.transportForCapabilities(false, true, false, false));
+                "WIFI", NetworkSnapshotProvider.transportForCapabilities(false, true, false, false));
     }
 
     @Test
     public void staleConcurrentNetworkSnapshotCannotPublishOverNewerCapture() {
-        assertTrue(NetworkSnapshotSupport.shouldPublishNetworkSnapshot(12L, 12L, true));
+        assertTrue(NetworkSnapshotProvider.shouldPublishNetworkSnapshot(12L, 12L, true));
         assertFalse("older capture must not overwrite a newer capture",
-                NetworkSnapshotSupport.shouldPublishNetworkSnapshot(11L, 12L, true));
+                NetworkSnapshotProvider.shouldPublishNetworkSnapshot(11L, 12L, true));
         assertFalse("incomplete latest capture must not publish",
-                NetworkSnapshotSupport.shouldPublishNetworkSnapshot(12L, 12L, false));
+                NetworkSnapshotProvider.shouldPublishNetworkSnapshot(12L, 12L, false));
     }
 
     @Test
@@ -81,23 +81,23 @@ public class TrackingServiceMaintenanceCoalescingTest {
         incomplete.put("snapshot_complete", 0);
         org.json.JSONObject missing = new org.json.JSONObject();
 
-        assertTrue(NetworkSnapshotSupport.isNetworkSnapshotComplete(complete));
-        assertFalse(NetworkSnapshotSupport.isNetworkSnapshotComplete(incomplete));
-        assertFalse(NetworkSnapshotSupport.isNetworkSnapshotComplete(missing));
-        assertFalse(NetworkSnapshotSupport.isNetworkSnapshotComplete(null));
+        assertTrue(NetworkSnapshotProvider.isNetworkSnapshotComplete(complete));
+        assertFalse(NetworkSnapshotProvider.isNetworkSnapshotComplete(incomplete));
+        assertFalse(NetworkSnapshotProvider.isNetworkSnapshotComplete(missing));
+        assertFalse(NetworkSnapshotProvider.isNetworkSnapshotComplete(null));
     }
 
     @Test
     public void networkRefreshOnlyTreatsANewEffectiveGenerationAsAChange() {
         assertFalse("first observation establishes a baseline, not a transition",
-                NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(-1L, 7L));
+                NetworkSnapshotProvider.isNetworkRefreshGenerationChanged(-1L, 7L));
         assertTrue("first observation is still recognized for startup recovery",
-                NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(-1L, 7L));
-        assertFalse(NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, 7L));
-        assertTrue(NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, 8L));
-        assertFalse(NetworkSnapshotSupport.isNetworkRefreshGenerationChanged(7L, -1L));
-        assertFalse(NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(7L, 8L));
-        assertFalse(NetworkSnapshotSupport.isInitialNetworkRefreshGeneration(-1L, -1L));
+                NetworkSnapshotProvider.isInitialNetworkRefreshGeneration(-1L, 7L));
+        assertFalse(NetworkSnapshotProvider.isNetworkRefreshGenerationChanged(7L, 7L));
+        assertTrue(NetworkSnapshotProvider.isNetworkRefreshGenerationChanged(7L, 8L));
+        assertFalse(NetworkSnapshotProvider.isNetworkRefreshGenerationChanged(7L, -1L));
+        assertFalse(NetworkSnapshotProvider.isInitialNetworkRefreshGeneration(7L, 8L));
+        assertFalse(NetworkSnapshotProvider.isInitialNetworkRefreshGeneration(-1L, -1L));
     }
 
     @Test
@@ -242,4 +242,22 @@ public class TrackingServiceMaintenanceCoalescingTest {
         }
     }
 
+
+    @Test
+    public void networkSnapshotValueKeepsCapturedFactsAndPublicationBoundarySeparate() {
+        NetworkSnapshotProvider.Snapshot snapshot = new NetworkSnapshotProvider.Snapshot(
+                "VPN", "192.168.44.8", "192.168.44.8/24", "wlan0", "192.168.44.1",
+                true, true, true, "vpn", "active-net|vpn|link-config");
+
+        assertEquals("VPN", snapshot.getTransport());
+        assertEquals("192.168.44.8", snapshot.getLocalIp());
+        assertEquals("192.168.44.8/24", snapshot.getSubnetPrefix());
+        assertEquals("wlan0", snapshot.getInterfaceName());
+        assertEquals("192.168.44.1", snapshot.getGatewayIp());
+        assertTrue(snapshot.hasInternet());
+        assertTrue(snapshot.isValidated());
+        assertTrue(snapshot.isComplete());
+        assertEquals("vpn", snapshot.getNetworkSubtype());
+        assertEquals("active-net|vpn|link-config", snapshot.getSignature());
+    }
 }

@@ -5528,118 +5528,36 @@ public class TrackingService extends Service implements LocationListener {
         JSONObject out = new JSONObject();
         long captureSequence = NETWORK_SNAPSHOT_SEQUENCE.incrementAndGet();
         try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            Network active = null;
-            NetworkCapabilities caps = null;
-            LinkProperties links = null;
-            NetworkInfo legacyInfo = cm == null ? null : cm.getActiveNetworkInfo();
-            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                active = cm.getActiveNetwork();
-                if (active != null) {
-                    caps = cm.getNetworkCapabilities(active);
-                    links = cm.getLinkProperties(active);
-                }
-            }
-            String transport = "OFFLINE";
-            if (caps != null) {
-                transport = NetworkSnapshotSupport.transportForCapabilities(caps);
-            } else if (legacyInfo != null && legacyInfo.isConnected()) {
-                if (legacyInfo.getType() == ConnectivityManager.TYPE_WIFI) transport = "WIFI";
-                else if (legacyInfo.getType() == ConnectivityManager.TYPE_MOBILE) transport = "MOBILE";
-                else transport = "OTHER";
-            }
-            String localIp = "";
-            String subnetPrefix = "";
-            String interfaceName = "";
-            String gatewayIp = "";
-            if (links != null) {
-                interfaceName = links.getInterfaceName() != null ? links.getInterfaceName() : "";
-                try {
-                    List<RouteInfo> routes = links.getRoutes();
-                    if (routes != null) {
-                        for (RouteInfo route : routes) {
-                            if (route != null && route.isDefaultRoute() && route.getGateway() instanceof Inet4Address) {
-                                gatewayIp = route.getGateway().getHostAddress();
-                                if (gatewayIp != null && !gatewayIp.isEmpty()) break;
-                            }
-                        }
-                    }
-                } catch (Exception ignored) {}
-                List<LinkAddress> addresses = links.getLinkAddresses();
-                if (addresses != null) {
-                    for (LinkAddress la : addresses) {
-                        if (la == null || !(la.getAddress() instanceof Inet4Address)) continue;
-                        String candidate = la.getAddress().getHostAddress();
-                        if (candidate == null || candidate.startsWith("127.") || candidate.startsWith("169.254.")) continue;
-                        localIp = candidate;
-                        subnetPrefix = candidate + "/" + la.getPrefixLength();
-                        break;
-                    }
-                }
-            }
-            // API 23+ has the active Network's authoritative LinkProperties. Never fill
-            // an IPv4 hole from an unrelated interface (for example Wi-Fi under a VPN).
-            // Only API 21-22 need the legacy process-wide address fallback.
-            if (localIp.isEmpty() && Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                String fallbackIp = DeviceInfoUtils.getLocalIpAddress();
-                if (fallbackIp != null && !fallbackIp.isEmpty()) localIp = fallbackIp;
-            }
-            boolean hasInternet = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-            boolean validated = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && caps != null
-                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-            out.put("transport", transport);
-            out.put("network_type", transport);
-            out.put("local_ip", localIp);
-            out.put("subnet_prefix", subnetPrefix);
-            out.put("interface_name", interfaceName);
-            if (!gatewayIp.isEmpty()) out.put("gateway_ip", gatewayIp);
-            out.put("has_internet", hasInternet ? 1 : 0);
-            out.put("validated", validated ? 1 : 0);
-            out.put("network_subtype", "MOBILE".equals(transport) ? "cellular" : transport.toLowerCase(java.util.Locale.US));
-            String networkIdentity = active != null ? active.toString() : "";
-            String legacyWifiIdentity = "";
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M && "WIFI".equals(transport)) {
-                legacyWifiIdentity = buildLegacyWifiRouteIdentity();
-                if (!legacyWifiIdentity.isEmpty()) networkIdentity = legacyWifiIdentity;
-            }
-            // Never publish a generation from a partial system snapshot. On API 23+ an
-            // active Network needs both capabilities and LinkProperties; on API 21-22 a
-            // connected legacy network needs its route identity (Wi-Fi) or local address.
-            boolean snapshotComplete;
-            if (cm == null) {
-                snapshotComplete = false;
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                snapshotComplete = active == null
-                        ? legacyInfo == null || !legacyInfo.isConnected()
-                        : caps != null && links != null;
-            } else if (legacyInfo == null || !legacyInfo.isConnected()) {
-                snapshotComplete = true;
-            } else if ("WIFI".equals(transport)) {
-                snapshotComplete = !legacyWifiIdentity.isEmpty();
-            } else {
-                snapshotComplete = !localIp.isEmpty();
-            }
-            // Compare the full default-network link/routing configuration, not only the
-            // first IPv4 address and default gateway. DNS/proxy and secondary routes can change
-            // real connectivity while the visible IPv4 tuple remains identical.
-            String linkFingerprint = NetworkSnapshotSupport.buildNetworkLinkFingerprint(links);
-            String capabilitiesFingerprint = NetworkSnapshotSupport.buildNetworkCapabilitiesFingerprint(caps);
-            String signature = networkIdentity + "|" + transport + "|" + localIp + "|" + subnetPrefix
-                    + "|" + interfaceName + "|" + gatewayIp + "|" + hasInternet + "|" + validated
-                    + "|" + capabilitiesFingerprint + "|" + linkFingerprint;
+            NetworkSnapshotProvider.Snapshot snapshot = NetworkSnapshotProvider.capture(this);
+            boolean publishable;
+            long changedAt;
+            long generation;
             synchronized (NETWORK_STATE_LOCK) {
-                boolean publishable = NetworkSnapshotSupport.shouldPublishNetworkSnapshot(captureSequence,
-                        NETWORK_SNAPSHOT_SEQUENCE.get(), snapshotComplete);
-                if (publishable && !signature.equals(lastNetworkSignature)) {
-                    lastNetworkSignature = signature;
+                publishable = NetworkSnapshotProvider.shouldPublishNetworkSnapshot(
+                        captureSequence, NETWORK_SNAPSHOT_SEQUENCE.get(), snapshot.isComplete());
+                if (publishable && !snapshot.getSignature().equals(lastNetworkSignature)) {
+                    lastNetworkSignature = snapshot.getSignature();
                     lastNetworkChangedAt = System.currentTimeMillis();
                     networkGeneration++;
                     if (networkGeneration <= 0L) networkGeneration = 1L;
                 }
-                out.put("snapshot_complete", publishable ? 1 : 0);
-                out.put("changed_at", lastNetworkChangedAt);
-                out.put("network_generation", networkGeneration);
+                changedAt = lastNetworkChangedAt;
+                generation = networkGeneration;
             }
+            // Keep the existing JSON contract for consumers while the captured facts
+            // and their completeness/signature live in an immutable value object.
+            out.put("transport", snapshot.getTransport());
+            out.put("network_type", snapshot.getTransport());
+            out.put("local_ip", snapshot.getLocalIp());
+            out.put("subnet_prefix", snapshot.getSubnetPrefix());
+            out.put("interface_name", snapshot.getInterfaceName());
+            if (!snapshot.getGatewayIp().isEmpty()) out.put("gateway_ip", snapshot.getGatewayIp());
+            out.put("has_internet", snapshot.hasInternet() ? 1 : 0);
+            out.put("validated", snapshot.isValidated() ? 1 : 0);
+            out.put("network_subtype", snapshot.getNetworkSubtype());
+            out.put("snapshot_complete", publishable ? 1 : 0);
+            out.put("changed_at", changedAt);
+            out.put("network_generation", generation);
         } catch (Exception e) {
             try {
                 out.put("transport", "UNKNOWN");
