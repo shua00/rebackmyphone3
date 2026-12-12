@@ -2364,15 +2364,13 @@ class LanP2PCoreTests(unittest.TestCase):
         source = (
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
-        start = source.index("public void onCreate()")
-        end = source.index("private void startWatchdog()", start)
-        startup = source[start:end]
+        create = extract_java_method(source, "public void onCreate()")
+        worker = extract_java_method(source, "private void startStartupInitializationWorker()")
 
         # Foreground promotion remains synchronous to satisfy Android's FGS deadline.
-        self.assertIn("startForegroundNotification();", startup)
-        worker_start = startup.index('new Thread(() ->')
-        self.assertGreater(worker_start, startup.index("startForegroundNotification();"))
-        worker = startup[worker_start:]
+        self.assertIn("startForegroundNotification();", create)
+        self.assertIn("startStartupInitializationWorker();", create)
+        self.assertIn("new Thread(() ->", worker)
         for operation in (
             "logStartupSelfCheck();",
             "handleIconVisibility(true);",
@@ -2384,7 +2382,7 @@ class LanP2PCoreTests(unittest.TestCase):
             "KeepAliveJobService.scheduleJob(this);",
         ):
             self.assertIn(operation, worker)
-        self.assertNotIn("handler.post(() -> {\n            FileLogger.log(this, \"SERVICE\", \"🚀 追踪服务已启动", startup)
+        self.assertNotIn("handler.post(() -> {\\n            FileLogger.log(this, \\"SERVICE\\", \\"🚀 追踪服务已启动", worker)
 
     def test_android_location_callbacks_stay_on_main_looper_after_worker_registration(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -5144,16 +5142,18 @@ class AndroidLanStoreLifecycleTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         create = extract_java_method(source, "public void onCreate()")
+        worker = extract_java_method(source, "private void startStartupInitializationWorker()")
         destroy = extract_java_method(source, "public void onDestroy()")
         self.assertIn("private volatile Thread startupThread", source)
-        self.assertIn("startupThread = new Thread(", create)
-        self.assertIn("startupThread.start()", create)
+        self.assertIn("startStartupInitializationWorker();", create)
+        self.assertIn("startupThread = worker", worker)
+        self.assertIn("worker.start()", worker)
         self.assertIn("startupThread.interrupt()", destroy)
         self.assertIn("startupThread = null", destroy)
         self.assertGreaterEqual(
-            create.count("Thread.currentThread().isInterrupted()"), 8
+            worker.count("Thread.currentThread().isInterrupted()"), 8
         )
-        self.assertIn("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;", create)
+        self.assertIn("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;", worker)
 
     def test_service_destroy_drains_communication_executors_before_closing_sqlite(self):
         repo_root = Path(__file__).resolve().parents[1]
