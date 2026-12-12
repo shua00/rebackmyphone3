@@ -65,6 +65,15 @@ public class TrackingServiceMaintenanceCoalescingTest {
     }
 
     @Test
+    public void staleConcurrentNetworkSnapshotCannotPublishOverNewerCapture() {
+        assertTrue(TrackingService.shouldPublishNetworkSnapshot(12L, 12L, true));
+        assertFalse("older capture must not overwrite a newer capture",
+                TrackingService.shouldPublishNetworkSnapshot(11L, 12L, true));
+        assertFalse("incomplete latest capture must not publish",
+                TrackingService.shouldPublishNetworkSnapshot(12L, 12L, false));
+    }
+
+    @Test
     public void incompleteNetworkSnapshotCannotAuthorizeGenerationProcessing() throws Exception {
         org.json.JSONObject complete = new org.json.JSONObject();
         complete.put("snapshot_complete", 1);
