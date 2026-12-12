@@ -287,6 +287,56 @@ public class LanChatFragmentReceiveCoordinatorTest {
         assertEquals(0, inboxCommits.get());
     }
 
+    @Test public void sameMessageArrivingOnSecondPathReusesInboxAndReturnsFinalAck() throws Exception {
+        String body = repeat('m', 601);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        AtomicBoolean pathAIngress = new AtomicBoolean(true);
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger finalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+        AtomicBoolean finalAckResult = new AtomicBoolean(true);
+        AtomicBoolean inboxCommitResult = new AtomicBoolean(true);
+
+        for (LanP2pFragments.Fragment part : parts) {
+            receive(part, pathAIngress, fragmentAcks, finalAcks,
+                    finalAckResult, inboxCommits, inboxCommitResult);
+        }
+        assertEquals("path A commits the message exactly once", 1, inboxCommits.get());
+        assertEquals(1, finalAcks.get());
+
+        // A different current ingress path receives a duplicate completion probe.
+        AtomicInteger pathBFragmentAcks = new AtomicInteger();
+        AtomicInteger pathBFinalAcks = new AtomicInteger();
+        LanP2pFragments.Fragment probePart = parts.get(parts.size() - 1);
+        LanChatFragmentReceiveCoordinator.Result pathB = LanChatFragmentReceiveCoordinator.receive(
+                store, RECEIVER, SENDER, MESSAGE, probePart.index, probePart.count,
+                probePart.totalBytes, probePart.sha256, CREATED_AT, probePart.base64Data,
+                "sender", NOW, () -> true,
+                new LanChatFragmentReceiveCoordinator.AckSender() {
+                    @Override public boolean sendFragmentAck() {
+                        pathBFragmentAcks.incrementAndGet();
+                        return true;
+                    }
+                    @Override public boolean sendFinalAck() {
+                        pathBFinalAcks.incrementAndGet();
+                        return true;
+                    }
+                },
+                (duplicateBody, name) -> {
+                    inboxCommits.incrementAndGet();
+                    return store.storeIncoming(RECEIVER, SENDER, MESSAGE,
+                            duplicateBody, name, CREATED_AT, "12:00");
+                }, gate());
+
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED, pathB.status);
+        assertTrue("the second current path can return the final ACK", pathB.finalAckSent);
+        assertEquals(1, pathBFragmentAcks.get());
+        assertEquals(1, pathBFinalAcks.get());
+        assertEquals("cross-path duplicate must not commit a second inbox row", 1, inboxCommits.get());
+        assertTrue("cross-path completion probe must not recreate fragments",
+                store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder out = new StringBuilder(count);
         for (int i = 0; i < count; i++) out.append(value);
