@@ -1837,8 +1837,10 @@ class LanP2PCoreTests(unittest.TestCase):
         handler = source[start:end]
 
         claim = handler.index("pendingLanChatV2Receives.putIfAbsent(")
-        ack_target = handler.index("pendingReceive.addAckTarget(ackTarget)", claim)
-        duplicate_branch = handler.index("if (!ownsReceive)", ack_target)
+        same_payload = handler.index("samePayload = pendingReceive.body.equals(body)", claim)
+        ack_target = handler.index("pendingReceive.addAckTarget(body, ackTarget)", same_payload)
+        conflict_rejection = handler.index("if (!samePayload)", ack_target)
+        duplicate_branch = handler.index("if (!ownsReceive)", conflict_rejection)
         dispatch = handler.index("lanChatIoExecutor.execute", duplicate_branch)
         persist = handler.index("persistIncomingLanChat(", dispatch)
         ack = handler.index("sendLanChatReceiveAck(", persist)
@@ -1846,8 +1848,12 @@ class LanP2PCoreTests(unittest.TestCase):
         rejected = handler.index("catch (java.util.concurrent.RejectedExecutionException", cleanup)
         rejected_cleanup = handler.index("pendingLanChatV2Receives.remove(receiveKey, pendingReceive)", rejected)
 
-        self.assertLess(claim, ack_target)
-        self.assertLess(ack_target, duplicate_branch)
+        self.assertLess(claim, same_payload)
+        self.assertLess(same_payload, ack_target)
+        self.assertLess(ack_target, conflict_rejection)
+        self.assertLess(conflict_rejection, duplicate_branch)
+        self.assertIn("if (samePayload && !pendingReceive.completed)", handler)
+        self.assertIn("P2P RX rejected message identity conflict", handler)
         self.assertLess(duplicate_branch, dispatch)
         self.assertLess(dispatch, persist)
         self.assertLess(persist, ack)
