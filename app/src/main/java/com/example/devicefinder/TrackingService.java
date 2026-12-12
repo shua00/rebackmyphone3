@@ -1885,6 +1885,59 @@ public class TrackingService extends Service implements LocationListener {
         return current >= 0L && (previous < 0L || current != previous);
     }
 
+    /** VPN is the active logical transport even when its underlay is Wi-Fi or cellular. */
+    static String transportForCapabilities(NetworkCapabilities capabilities) {
+        if (capabilities == null) return "UNKNOWN";
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return "VPN";
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "WIFI";
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "MOBILE";
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "ETHERNET";
+        return "OTHER";
+    }
+
+    /** Stable, order-independent key for default-network routing and resolver configuration. */
+    static String buildNetworkLinkFingerprint(LinkProperties links) {
+        if (links == null) return "UNAVAILABLE";
+        List<String> addresses = new ArrayList<>();
+        if (links.getLinkAddresses() != null) {
+            for (android.net.LinkAddress address : links.getLinkAddresses()) {
+                if (address != null) addresses.add(address.toString());
+            }
+        }
+        java.util.Collections.sort(addresses);
+        List<String> routes = new ArrayList<>();
+        if (links.getRoutes() != null) {
+            for (RouteInfo route : links.getRoutes()) {
+                if (route != null) routes.add(route.toString());
+            }
+        }
+        java.util.Collections.sort(routes);
+        List<String> dns = new ArrayList<>();
+        if (links.getDnsServers() != null) {
+            for (java.net.InetAddress server : links.getDnsServers()) {
+                if (server != null) dns.add(server.getHostAddress());
+            }
+        }
+        java.util.Collections.sort(dns);
+        String proxy = links.getHttpProxy() == null ? "" : links.getHttpProxy().toString();
+        return String.valueOf(links.getInterfaceName()) + "|addr=" + addresses
+                + "|routes=" + routes + "|dns=" + dns
+                + "|domains=" + String.valueOf(links.getDomains())
+                + "|mtu=" + links.getMtu() + "|proxy=" + proxy;
+    }
+
+    private static String buildNetworkCapabilitiesFingerprint(NetworkCapabilities capabilities) {
+        if (capabilities == null) return "UNAVAILABLE";
+        return "wifi=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                + "|cell=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                + "|ethernet=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                + "|vpn=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                + "|internet=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                + "|validated=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                + "|captive=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+                + "|notMetered=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+    }
+
     static boolean shouldRepairNetworkCallbacks(
             boolean registered, boolean hasDefaultObserver, boolean hasWifiObserver) {
         return !registered || !hasDefaultObserver || !hasWifiObserver;
@@ -5528,10 +5581,7 @@ public class TrackingService extends Service implements LocationListener {
             }
             String transport = "OFFLINE";
             if (caps != null) {
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) transport = "WIFI";
-                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) transport = "MOBILE";
-                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) transport = "ETHERNET";
-                else transport = "OTHER";
+                transport = transportForCapabilities(caps);
             } else if (cm != null) {
                 NetworkInfo ni = cm.getActiveNetworkInfo();
                 if (ni != null && ni.isConnected()) {
@@ -5590,8 +5640,14 @@ public class TrackingService extends Service implements LocationListener {
                 String legacyWifiIdentity = buildLegacyWifiRouteIdentity();
                 if (!legacyWifiIdentity.isEmpty()) networkIdentity = legacyWifiIdentity;
             }
-            String signature = networkIdentity + "|" + transport + "|" + localIp + "|" + subnetPrefix + "|" + interfaceName
-                    + "|" + gatewayIp + "|" + hasInternet + "|" + validated;
+            // Compare the full default-network link/routing configuration, not only the
+            // first IPv4 address and default gateway. DNS/proxy and secondary routes can change
+            // real connectivity while the visible IPv4 tuple remains identical.
+            String linkFingerprint = buildNetworkLinkFingerprint(links);
+            String capabilitiesFingerprint = buildNetworkCapabilitiesFingerprint(caps);
+            String signature = networkIdentity + "|" + transport + "|" + localIp + "|" + subnetPrefix
+                    + "|" + interfaceName + "|" + gatewayIp + "|" + hasInternet + "|" + validated
+                    + "|" + capabilitiesFingerprint + "|" + linkFingerprint;
             synchronized (NETWORK_STATE_LOCK) {
                 if (!signature.equals(lastNetworkSignature)) {
                     lastNetworkSignature = signature;
