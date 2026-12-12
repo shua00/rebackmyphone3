@@ -1117,12 +1117,16 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         active_route = peer_endpoint_matches(_CHAT_DEDUP_DB, "rescue2", sender, addr[0], addr[1])
         sent_endpoint_route = outgoing_ack_endpoint_matches(
             _CHAT_DEDUP_DB, "rescue2", message_id, sender, addr[0], addr[1])
+        discovery_pending = is_outgoing_discovery_pending(
+            _CHAT_DEDUP_DB, "rescue2", message_id)
         ack_accepted = (target == PEER_NODE_ID and envelope.get("status") == "stored"
-                        and sender and (active_route or sent_endpoint_route))
+                        and sender and is_supported_peer_udp_port(addr[1])
+                        and (active_route or sent_endpoint_route or discovery_pending))
         _diag_event("chat_ack_received", peer_id=sender, message_id=message_id,
                     status=envelope.get("status", "unknown"),
                     active_route=bool(active_route), sent_endpoint_route=bool(sent_endpoint_route),
-                    accepted=bool(ack_accepted), source_ip=addr[0], source_port=addr[1])
+                    discovery_window=bool(discovery_pending), accepted=bool(ack_accepted),
+                    source_ip=addr[0], source_port=addr[1])
         if ack_accepted:
             acknowledged = acknowledge_outgoing_message(
                 _CHAT_DEDUP_DB, "rescue2", message_id, sender)
