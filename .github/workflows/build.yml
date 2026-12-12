@@ -14,6 +14,7 @@ on:
       - "feature/lan-p2p-v2-only"
       - "fix/p0-ts-net-01-no-wifi-lease-20261209"
       - "fix/primary-snapshot-dispatch-20261210"
+      - "fix/dialer-recovery-selfcheck-20261212"
     paths:
       # Android source and build inputs
       - "app/**"

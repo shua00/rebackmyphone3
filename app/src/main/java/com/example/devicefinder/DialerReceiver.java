@@ -32,12 +32,7 @@ public class DialerReceiver extends BroadcastReceiver {
         if (host == null) return;
 
         switch (host) {
-            case "8866": {
-                Intent recovery = new Intent(context, MainActivity.class);
-                recovery.putExtra(MainActivity.EXTRA_RECOVERY_MODE, true);
-                launchActivity(context, recovery, "应用恢复");
-                break;
-            }
+            case "8866": launchActivity(context, new Intent(context, MainActivity.class), "主界面"); break;
             case "7788": launchActivity(context, new Intent(context, ChatActivity.class), "对讲机"); break;
             case "5566": showHistoryViaService(context); break;
             case "9900": forceReportViaService(context); break;
