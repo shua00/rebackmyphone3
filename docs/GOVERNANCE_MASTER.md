@@ -1182,3 +1182,7 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - Test-contract update commit `35df044b6146451d152470b7491136436a29d911`: assertions now verify the shared `scan_recovery_peer_snapshot()` / deadline contract instead of requiring inline legacy queries; the extracted worker test namespace supplies the real Stop Event dependency.
 - The production-process restart integration test remains the decisive gate: it must prove fragment ACKs advance the remaining windows and the durable target reaches ACKed after process restart. Do not mark this batch PASS until the new CI completes successfully.
 - Scope remains candidate-only. Production branch/runtime, protocol, schema, dependencies, and deployment remain unchanged. Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`; Android is not validated by this Python recovery batch.
+
+
+- Follow-up review caught a second-order control-flow defect in the first wake fix: after consuming an event, setting the local deadline to `None` and falling through to `Event.wait(None)` would re-enter an indefinite wait. The final candidate correction explicitly skips the second wait when the deadline wait was interrupted by new work.
+- Final worker control-flow commits: Rescue2 `4c2b623695ec3a2c199ff7445cf1246ba1a33c6c`; server2 `c89cf7d2bdc6f0b81c9136dff5ca9275951b1b65`. These supersede the earlier first-pass wake commits recorded above. CI for the final candidate HEAD is pending; only that run can close this batch.
