@@ -410,8 +410,8 @@ public class LanChatFragmentReceiveCoordinatorTest {
         assertFalse(staleAfterCommit.finalAckSent);
         assertEquals(1, inboxCommits.get());
         assertEquals(0, pathAFinalAcks.get());
-        assertTrue("durable Inbox row survives retirement",
-                store.hasIncomingMessage(RECEIVER, SENDER, MESSAGE));
+        assertEquals("durable Inbox row survives retirement", 1,
+                store.loadUndisplayedIncoming(RECEIVER, 10).size());
         assertTrue("partial session is already cleared after successful Inbox commit",
                 store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
 
