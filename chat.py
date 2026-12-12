@@ -331,8 +331,9 @@ def send_chat_v2(body, display_name, message_id):
             long_message = True
         except ValueError:
             return False
-    if not persist_outgoing_message(CHAT_DB, "chat.py", PEER_NODE_ID,
-                                    message_id, body, target_ids, created):
+    if not persist_outgoing_message(
+            CHAT_DB, "chat.py", PEER_NODE_ID, message_id, body, target_ids,
+            created, allow_discovery=True):
         return False
     sock = UDP_LISTENER_SOCKET
     if sock is None or sock.fileno() < 0:
@@ -363,19 +364,21 @@ def send_chat_v2(body, display_name, message_id):
                 send_outbox_to_active_peers(
                     sock, CHAT_DB, "chat.py", message_id, probe, RESCUE_SECRET,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
+        # Standalone chat.py's all-known-peers action is GROUPCAST: keep the
+        # immutable known-recipient snapshot and also allow new peers to join only
+        # through this message's bounded discovery window.
+        targets = list(get_peer_discovery_targets())
+        destinations = build_chat_discovery_destinations(targets, UDP_PORT)
+        if long_message:
+            send_discovery_fragment_window(
+                sock, CHAT_DB, "chat.py", message_id, body, created,
+                destinations, PEER_NODE_ID, "chat.py", PEER_NODE_ID,
+                RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
+                display_name=display_name)
         else:
-            targets = list(get_peer_discovery_targets())
-            destinations = build_chat_discovery_destinations(targets, UDP_PORT)
-            if long_message:
-                send_discovery_fragment_window(
-                    sock, CHAT_DB, "chat.py", message_id, body, created,
-                    destinations, PEER_NODE_ID, "chat.py", PEER_NODE_ID,
-                    RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
-                    display_name=display_name)
-            else:
-                send_discovery_broadcast_with_retries(
-                    sock, CHAT_DB, "chat.py", message_id, broadcast_bytes, destinations,
-                    send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+            send_discovery_broadcast_with_retries(
+                sock, CHAT_DB, "chat.py", message_id, broadcast_bytes, destinations,
+                send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
         return True
     except Exception as e:
         print(f"⚠️ chat.py LAN send failed; message remains pending: {type(e).__name__}")
