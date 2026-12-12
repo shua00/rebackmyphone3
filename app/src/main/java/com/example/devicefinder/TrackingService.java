@@ -11722,12 +11722,14 @@ public class TrackingService extends Service implements LocationListener {
     public void onDestroy() {
         // Close the registration fence before any teardown work can race a new platform registration.
         registrationGate.close();
+        // Fence late framework callbacks immediately. The later location-request lock still
+        // serializes cancellation with an already-entered one-shot request.
+        serviceDestroyed = true;
         super.onDestroy();
         logLifecycle("SERVICE_DESTROY", "isForegroundStarted=" + isForegroundStarted);
         FileLogger.log(this, "SERVICE", "🛑 服务销毁");
         lanDispatchGate.closeService(() -> {
             synchronized (singleLocationRequestLock) {
-                serviceDestroyed = true;
                 cancelSingleLocationRequestLocked();
             }
             revokeAllLanPathResourceOwnersForService();
