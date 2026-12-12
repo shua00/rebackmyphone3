@@ -1296,6 +1296,6 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 
 ### 状态
 
-- 候选分支代码与测试等待 CI；生产 runtime 未修改、未合并、未部署。
+- 候选代码/测试 SHA `544f884e874dce7ca2524293f91e995a088f45de` 的 Run [#48974778135](https://github.com/shua00/rebackmyphone3/actions/runs/48974778135) 最终成功：Python 702 tests / 2 skipped；Rescue2 Windows/Ubuntu、三节点模拟 Windows/Ubuntu、Windows Socket Binding、server2 Windows lifecycle、Armbian package validation 全部通过；Android build 按路径规则跳过（本批无 Android 源码改动）。随后仅文档提交更新为当前候选 HEAD `ad0af2e968f8d6cb6be80f07bbe15a29c19840a8`。生产 runtime 未修改、未合并、未部署。
 - Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 
