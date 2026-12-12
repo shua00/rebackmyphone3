@@ -1595,6 +1595,62 @@ class LanP2PCoreTests(unittest.TestCase):
                 self.assertNotIn("discovery_ack", handler)
 
 
+    def test_python_services_admit_only_authenticated_ack_inside_discovery_window(self):
+        import ast
+        repo_root = Path(__file__).resolve().parents[1]
+        cases = (
+            ("chat.py", "CHAT_DB"),
+            ("rescue2.py", "_CHAT_DEDUP_DB"),
+            ("server2.py", "CHAT_DEDUP_DB"),
+        )
+        for filename, db_name in cases:
+            with self.subTest(service=filename):
+                source = (repo_root / filename).read_text(encoding="utf-8")
+                module = ast.parse(source, filename=filename)
+                handler_node = next(
+                    node for node in module.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "_handle_authenticated_v2_packet")
+                ack_calls = []
+                discovery_open = [True]
+                supported_port = [True]
+                namespace = {
+                    "PEER_NODE_ID": "local-peer",
+                    db_name: "isolated-test.sqlite3",
+                    "packet_service_identity_matches": lambda packet, sender: True,
+                    "peer_endpoint_matches": lambda *args: False,
+                    "outgoing_ack_endpoint_matches": lambda *args: False,
+                    "is_outgoing_discovery_pending": lambda *args: discovery_open[0],
+                    "is_supported_peer_udp_port": lambda port: supported_port[0],
+                    "acknowledge_outgoing_message": lambda *args: ack_calls.append(args) or True,
+                    "_diag_event": lambda *args, **kwargs: None,
+                }
+                exec(compile(ast.Module(body=[handler_node], type_ignores=[]),
+                             filename, "exec"), namespace)
+                packet = {
+                    "type": "chat.ack",
+                    "sender_peer_id": "new-peer",
+                    "sender_peer_type": "android",
+                    "service_id": "android-main",
+                    "target_peer_id": "local-peer",
+                    "message_id": "first-groupcast-message",
+                    "status": "stored",
+                }
+                handler = namespace["_handle_authenticated_v2_packet"]
+                handler(packet, object(), ("192.168.1.44", 8888))
+                self.assertEqual(1, len(ack_calls), filename)
+                self.assertEqual("first-groupcast-message", ack_calls[0][2], filename)
+                ack_calls.clear()
+
+                supported_port[0] = False
+                handler(packet, object(), ("192.168.1.44", 9999))
+                self.assertEqual([], ack_calls, filename)
+
+                supported_port[0] = True
+                discovery_open[0] = False
+                handler(packet, object(), ("192.168.1.44", 8888))
+                self.assertEqual([], ack_calls, filename)
+
     def test_peer_challenge_rejects_unregistered_udp_service_ports(self):
         from lan_p2p_core import remember_peer_challenge, complete_peer_challenge
         self.assertTrue(remember_peer_challenge(
