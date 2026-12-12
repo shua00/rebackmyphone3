@@ -1375,3 +1375,17 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 本测试没有直接调用 TrackingService 私有 tryLanChatFallbackDispatch 编排方法，也没有覆盖 Android 内核对两个真实 Network 的 socket 路由绑定、实际 AP 广播可达性、ACK 从另一接口回程或三台真机的网络丢包。因而不能据此宣称现场 R4X 漏收已经修复，也不能替代真实设备测试。下一批应继续验证 fallback 编排中 attempt reservation、endpoint 去重、fragment bitmap 与路径撤销竞态，并补齐消息接收端重复数据报只持久化一次的组合测试。
 
 本批只新增测试，无生产运行代码、协议、数据库 schema、依赖或生产分支修改。生产分支 HEAD 仍保持 a16a473c39485874e2ed3d4dc9026cf82307ea64。Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## 2026-12-12 候选批次：跨路径重复完成探测的入箱幂等性
+
+- 候选分支：`test/trackingservice-network-snapshot-extraction-20261212`
+- 测试提交：`b73fd934e50e097b79109c4ff675403348d3ff18`
+- 生产分支仍冻结；本批没有修改生产分支，也没有修改 Android/Python 运行时代码、协议字段、数据库 Schema 或依赖。
+- 在 `LanChatFragmentReceiveCoordinatorTest` 增加 `sameMessageArrivingOnSecondPathReusesInboxAndReturnsFinalAck`：
+  1. 路径 A 完整接收同一分片消息，确认只提交一次 Inbox 并发出最终 ACK；
+  2. 模拟路径 B 的独立有效 ingress 收到同一消息的最后分片/完成探测；
+  3. 验证路径 B 得到 `ALREADY_DELIVERED`，可重新发送最终 ACK；
+  4. 验证 Inbox commit 仍为一次，且不会重建已清理的分片会话。
+- 该测试锁定现有数据库主键及摘要校验带来的幂等语义，防止未来路径隔离改造误把 Path 当成消息身份。
+- 证据边界：这是接收协调器与 SQLite 持久化的 Robolectric 回归测试；两个 ingress 由测试守卫模拟，不代表两台真实 Android 设备经 STA/AP/VPN 双网完成端到端送达。最终仍需设备日志关联验证 ACK 返回与路径实际可达性。
+- 本批 CI 结果待精确提交 SHA 对应的 Actions 完成后补录；不得引用前一批 CI 代替本批验证。
