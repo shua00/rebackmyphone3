@@ -2384,6 +2384,37 @@ class LanP2PCoreTests(unittest.TestCase):
             self.assertIn(operation, worker)
         self.assertNotIn("handler.post(() -> {\\n            FileLogger.log(this, \\"SERVICE\\", \\"🚀 追踪服务已启动", worker)
 
+    def test_android_startup_stage_tracking_and_full_recovery_policy(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        persist = extract_java_method(source, "private void persistStartupStateLocked()")
+        stage = extract_java_method(source, "private void recordStartupStage(")
+        terminal = extract_java_method(source, "private void recordStartupTerminal(")
+        worker = extract_java_method(source, "private void startStartupInitializationWorker()")
+        retry = extract_java_method(source, "private boolean retryFailedStartupInitialization()")
+        heal = extract_java_method(source, "private void selfHeal()")
+
+        for key in (
+            "PREF_STARTUP_STAGE", "PREF_STARTUP_OUTCOME", "PREF_STARTUP_FAILURE",
+            "PREF_STARTUP_UPDATED_AT", "PREF_STARTUP_INSTANCE",
+        ):
+            self.assertIn(key, persist)
+        self.assertIn("stage.equals(startupStage)", stage)
+        self.assertIn('startupOutcome = "RUNNING"', stage)
+        self.assertIn('startupOutcome = outcome', terminal)
+        self.assertIn("finally", worker)
+        self.assertIn('"INTERRUPTED"', worker)
+        self.assertIn('"ABORTED"', worker)
+        self.assertIn('"FAILED"', worker)
+        self.assertIn("shouldRetryStartupInitialization", retry)
+        self.assertIn("retryFailedStartupInitialization()", heal)
+        # Re-running the full pipeline must not replace a potentially held lock instance.
+        self.assertIn("pm != null && wakeLock == null", worker)
+        self.assertIn("if (wifiLock == null)", worker)
+        self.assertIn("if (multicastLock == null)", worker)
+
     def test_android_location_callbacks_stay_on_main_looper_after_worker_registration(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (
