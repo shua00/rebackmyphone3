@@ -4195,11 +4195,9 @@ class LanP2PCoreTests(unittest.TestCase):
         core = (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8")
         for filename in ("rescue2.py", "chat.py", "server2.py"):
             source = (repo_root / filename).read_text(encoding="utf-8")
-            if filename == "server2.py":
-                self.assertIn("scan_recovery_peer_snapshot(", source, filename)
-                self.assertIn("due_loader = due_peer_loader or list_due_outgoing_peers", core)
-            else:
-                self.assertIn("list_due_outgoing_peers(", source, filename)
+            self.assertIn("scan_recovery_peer_snapshot(", source, filename)
+            self.assertIn("due_loader = due_peer_loader or list_due_outgoing_peers", core)
+            self.assertIn("next_outgoing_retry_due_at_ms(", source, filename)
             self.assertIn("recovery_event=peer_id in recovery_event_peers", source, filename)
             self.assertIn("prepare_outgoing_peer_recovery(", source, filename)
             self.assertIn("ensure_outbox_retry_schema(", source, filename)
@@ -4809,10 +4807,8 @@ sys.exit(42)
             worker_start = source.index("def _retry_deferred_v2_peer_recoveries(")
             worker_end = source.index("def _start_v2_recovery_retry_worker(", worker_start)
             worker = source[worker_start:worker_end]
-            if filename == "server2.py":
-                self.assertIn("scan_recovery_peer_snapshot(", worker, filename)
-            else:
-                self.assertIn("list_known_peer_snapshot(", worker, filename)
+            self.assertIn("scan_recovery_peer_snapshot(", worker, filename)
+            self.assertIn("list_known_peer_snapshot", source, filename)
             self.assertIn("recovery_event=peer_id in recovery_event_peers", worker, filename)
 
 
@@ -8429,6 +8425,7 @@ class PythonRecoveryWorkerLifecycleTests(unittest.TestCase):
 
                 namespace = {
                     "_V2_RECOVERY_WORKER_STARTED": True,
+                    "_V2_STOP_EVENT": types.SimpleNamespace(is_set=lambda: False),
                     "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
                     "_retry_deferred_v2_peer_recoveries": retry_loop,
                     "supervise_recovery_worker": fake_supervisor,
