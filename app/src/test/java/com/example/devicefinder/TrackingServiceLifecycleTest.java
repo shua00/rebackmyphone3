@@ -4170,4 +4170,26 @@ public class TrackingServiceLifecycleTest {
     }
 
 
+
+    @Test
+    public void selfHealRecognizesPublishedListenerThatIsStillStarting() throws Exception {
+        TrackingService service = new TrackingService();
+        LanChatListenerInstance instance =
+                new LanChatListenerInstance("sta|192.168.61.2/24", 0L);
+        setField(service, "isListeningForRescue", true);
+        setField(service, "activeLanChatListenerInstance", instance);
+        Method starting = TrackingService.class.getDeclaredMethod("isPrimaryLanListenerStarting");
+        starting.setAccessible(true);
+
+        assertTrue("published owner without a socket/Lease must remain STARTING during grace",
+                (Boolean) starting.invoke(service));
+        assertTrue("the receive loop may publish READY only once its ingress Lease is valid",
+                instance.markIngressReady());
+        assertFalse("a READY Listener must be evaluated by concrete Socket/Thread/Lease health",
+                (Boolean) starting.invoke(service));
+        instance.requestStop();
+        assertFalse("a stopped Listener must never suppress self-heal",
+                (Boolean) starting.invoke(service));
+    }
+
 }
