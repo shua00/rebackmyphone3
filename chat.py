@@ -24,6 +24,8 @@ import uuid
 import urllib.request
 import os
 import sqlite3
+import logging
+from logging.handlers import RotatingFileHandler
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # ================= 配置区 =================
@@ -93,6 +95,48 @@ if CHAT_MODE not in ("auto", "standalone", "proxy"):
 
 PROXY_MODE = False          # 由启动时探测决定
 print_lock = threading.Lock()
+
+# Bounded, privacy-safe diagnostics for standalone chat.py operation.
+_DIAG_LOG_PATH = os.environ.get(
+    "DF_CHAT_DIAG_LOG_PATH",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_runtime.log"))
+_DIAG_LOGGER = logging.getLogger("chat.runtime")
+_DIAG_LOGGER.setLevel(logging.INFO)
+_DIAG_LOGGER.propagate = False
+if not _DIAG_LOGGER.handlers:
+    try:
+        _diag_handler = RotatingFileHandler(
+            _DIAG_LOG_PATH, maxBytes=4 * 1024 * 1024,
+            backupCount=4, encoding="utf-8")
+    except OSError:
+        _diag_handler = logging.StreamHandler()
+    _diag_handler.setFormatter(logging.Formatter(
+        "%(asctime)s %(levelname)s [%(threadName)s] %(message)s"))
+    _DIAG_LOGGER.addHandler(_diag_handler)
+
+_DIAG_ALLOWED_FIELDS = frozenset((
+    "peer_id", "message_id", "source_ip", "source_port",
+    "destination_ip", "destination_port", "bytes", "listen_port",
+    "packet_type", "status", "is_new", "accepted", "persisted",
+    "active_route", "sent_endpoint_route", "discovery_window",
+    "acknowledged", "error_type", "lane"
+))
+
+
+def _diag_event(event, level=logging.INFO, **fields):
+    """Emit bounded structured events; only explicitly safe metadata is retained."""
+    safe_fields = []
+    for key, value in sorted(fields.items()):
+        if key not in _DIAG_ALLOWED_FIELDS:
+            continue
+        rendered = str(value).replace("\\n", " ").replace("\\r", " ")[:160]
+        safe_fields.append("{}={}".format(key, rendered))
+    try:
+        suffix = " " + " ".join(safe_fields) if safe_fields else ""
+        _DIAG_LOGGER.log(level, "%s%s", str(event)[:80], suffix)
+    except Exception:
+        # Diagnostics must never take down the listener or message handler.
+        return
 
 
 def _claim_chat_message(sender, message_id, content):
@@ -786,10 +830,18 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             CHAT_DB, "chat.py", message_id, sender, addr[0], addr[1])
         discovery_pending = is_outgoing_discovery_pending(
             CHAT_DB, "chat.py", message_id)
-        if (target == PEER_NODE_ID and envelope.get("status") == "stored"
-                and sender and is_supported_peer_udp_port(addr[1])
-                and (active_route or sent_endpoint_route or discovery_pending)):
-            acknowledge_outgoing_message(CHAT_DB, "chat.py", message_id, sender)
+        accepted = bool(target == PEER_NODE_ID and envelope.get("status") == "stored"
+                        and sender and is_supported_peer_udp_port(addr[1])
+                        and (active_route or sent_endpoint_route or discovery_pending))
+        _diag_event("chat_ack_received", peer_id=sender, message_id=message_id,
+                    source_ip=addr[0], source_port=addr[1], accepted=accepted,
+                    active_route=active_route, sent_endpoint_route=sent_endpoint_route,
+                    discovery_window=discovery_pending)
+        if accepted:
+            acknowledged = acknowledge_outgoing_message(
+                CHAT_DB, "chat.py", message_id, sender)
+            _diag_event("chat_ack_persisted", peer_id=sender, message_id=message_id,
+                        acknowledged=bool(acknowledged))
         return
     if packet_type == "chat.fragment":
         target = envelope.get("target_peer_id", "*")
@@ -856,15 +908,30 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     # Display names are presentation metadata, never sender identity or a persistence bypass.
     claim_result = _claim_chat_message(sender, message_id, body)
     if claim_result is None:
+        _diag_event("chat_message_persist_rejected", logging.WARNING,
+                    peer_id=sender, message_id=message_id,
+                    source_ip=addr[0], source_port=addr[1])
         return
+    _diag_event("chat_message_persisted", peer_id=sender, message_id=message_id,
+                is_new=bool(claim_result), source_ip=addr[0], source_port=addr[1])
     record_peer(CHAT_DB, "chat.py", sender, envelope.get("sender_peer_type", "unknown"),
                 envelope.get("service_id", ""), addr[0], addr[1], "suspect")
     ack_packet = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                   "sender_peer_type": "chat.py", "service_id": PEER_NODE_ID,
                   "target_peer_id": sender, "message_id": message_id, "status": "stored"}
-    try: sock.sendto(encode_packet(ack_packet, RESCUE_SECRET), addr)
-    except OSError: pass
+    try:
+        ack_bytes = encode_packet(ack_packet, RESCUE_SECRET)
+        ack_sent = sock.sendto(ack_bytes, addr)
+        _diag_event("chat_ack_sent", peer_id=sender, message_id=message_id,
+                    bytes=ack_sent, destination_ip=addr[0], destination_port=addr[1])
+    except OSError as ack_error:
+        _diag_event("chat_ack_send_failed", logging.WARNING,
+                    peer_id=sender, message_id=message_id,
+                    destination_ip=addr[0], destination_port=addr[1],
+                    error_type=type(ack_error).__name__)
     if not claim_result:
+        _diag_event("chat_duplicate_message_suppressed", peer_id=sender,
+                    message_id=message_id)
         return
     ts = datetime.datetime.now().strftime("%H:%M:%S")
     with print_lock:
@@ -929,11 +996,26 @@ def udp_listener():
                 except socket.timeout:
                     continue
                 if data[:1] == b"{":
-                    try: envelope = decode_packet(data, RESCUE_SECRET)
-                    except ValueError: envelope = None
+                    _diag_event("udp_v2_packet_received", source_ip=addr[0],
+                                source_port=addr[1], bytes=len(data), listen_port=UDP_PORT)
+                    try:
+                        envelope = decode_packet(data, RESCUE_SECRET)
+                    except ValueError as decode_error:
+                        _diag_event("udp_v2_packet_rejected", logging.WARNING,
+                                    source_ip=addr[0], source_port=addr[1],
+                                    bytes=len(data), listen_port=UDP_PORT,
+                                    error_type=type(decode_error).__name__)
+                        envelope = None
                     if envelope is not None:
+                        packet_type = envelope.get("type", "unknown")
+                        _diag_event("udp_v2_packet_authenticated", source_ip=addr[0],
+                                    source_port=addr[1], bytes=len(data),
+                                    listen_port=UDP_PORT, packet_type=packet_type)
                         if not _V2_PACKET_DISPATCHER.submit(envelope, udp_sock, addr):
-                            print("⚠️ chat.py LAN packet queue full; sender retry required: " + str(envelope.get("type")))
+                            _diag_event("udp_v2_dispatch_queue_full", logging.WARNING,
+                                        source_ip=addr[0], source_port=addr[1],
+                                        listen_port=UDP_PORT, packet_type=packet_type)
+                            print("⚠️ chat.py LAN packet queue full; sender retry required: " + str(packet_type))
                         continue
         except OSError as e:
             if _V2_STOP_EVENT.is_set():
