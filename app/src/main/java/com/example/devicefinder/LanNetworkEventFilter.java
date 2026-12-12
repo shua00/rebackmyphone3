@@ -44,10 +44,11 @@ public final class LanNetworkEventFilter {
         return changed;
     }
 
-    public synchronized void onLost(Network network) {
-        if (network == null) return;
-        wifiLanMembership.remove(network);
-        linkSnapshots.remove(network);
+    public synchronized boolean onLost(Network network) {
+        if (network == null) return false;
+        boolean known = wifiLanMembership.remove(network) != null;
+        known |= linkSnapshots.remove(network) != null;
+        return known;
     }
 
     /** True only when Wi-Fi LAN membership is new or changed. */
@@ -88,24 +89,25 @@ public final class LanNetworkEventFilter {
     }
 
     private static String linkSnapshot(LinkProperties properties) {
+        // Keep this semantic key aligned with TrackingService.buildWifiLanFingerprint():
+        // route-only changes can require a socket rebind even when IPv4/interface stay stable.
         List<String> addresses = new ArrayList<>();
         List<LinkAddress> linkAddresses = properties.getLinkAddresses();
         if (linkAddresses != null) {
             for (LinkAddress linkAddress : linkAddresses) {
-                if (linkAddress == null || !(linkAddress.getAddress() instanceof Inet4Address))
-                    continue;
-                Inet4Address address = (Inet4Address) linkAddress.getAddress();
-                if (!LanNetworkPath.isUsableLanIpv4(address)) continue;
-                addresses.add(address.getHostAddress() + "/" + linkAddress.getPrefixLength());
+                if (linkAddress != null) addresses.add(linkAddress.toString());
             }
         }
         Collections.sort(addresses);
-        StringBuilder joined = new StringBuilder();
-        for (String address : addresses) {
-            if (joined.length() > 0) joined.append(',');
-            joined.append(address);
+        List<String> routes = new ArrayList<>();
+        List<android.net.RouteInfo> linkRoutes = properties.getRoutes();
+        if (linkRoutes != null) {
+            for (android.net.RouteInfo route : linkRoutes) {
+                if (route != null) routes.add(route.toString());
+            }
         }
-        return String.valueOf(properties.getInterfaceName()) + "|" + joined;
+        Collections.sort(routes);
+        return String.valueOf(properties.getInterfaceName()) + "|" + addresses + "|" + routes;
     }
 
     private static <T> void trim(Map<Network, T> values, Network keep) {
