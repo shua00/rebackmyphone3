@@ -1274,3 +1274,28 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - 等待本提交 CI；CI 通过只证明源码/测试契约，不替代多设备真机复测。
 - Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 
+## 2026-12-12 — chat.py 首次消息投递阶段诊断对齐（候选）
+
+本轮继续补齐 Python 三服务首次投递证据链，发现 `chat.py` 虽然有持久化收件与 ACK 逻辑，但没有与 Rescue2/server2 等价的结构化文件诊断；其 UDP listener 对 JSON v2 数据报的解码失败、认证成功和队列满也缺少可关联事件。这使 chat.py 独立运行时无法仅凭自身日志判断数据报是否抵达、是否认证、是否持久化或 ACK 是否发出。
+
+### 本轮最小改动
+
+- `chat.py` 新增独立 `chat_runtime.log`，使用 RotatingFileHandler，4 MiB × 4 份轮转；支持 `DF_CHAT_DIAG_LOG_PATH` 覆盖路径。
+- 日志字段采用 allowlist，仅保留 peer/message ID、源/目的 endpoint、包类型、字节数、阶段状态和错误类型；不记录 body/content、原始数据、认证字段或密钥。
+- Listener 新增 `udp_v2_packet_received`、`udp_v2_packet_rejected`、`udp_v2_packet_authenticated`、`udp_v2_dispatch_queue_full`。
+- 收件链新增 `chat_message_persist_rejected` / `chat_message_persisted`、`chat_ack_sent` / `chat_ack_send_failed`、`chat_duplicate_message_suppressed`。
+- ACK 回程新增 `chat_ack_received` 和 `chat_ack_persisted`，明确记录 route/discovery-window 准入依据。
+- server2 普通消息 ACK TX 记录实际 `sendto()` 返回字节数，与 Rescue2 对齐。
+- 新增源码契约测试覆盖诊断轮转、隐私 allowlist、收发阶段事件和 ACK 实际发送字节数。
+
+### 解释边界
+
+- `udp_v2_packet_received` 证明本地 socket 收到数据报；`udp_v2_packet_authenticated` 证明 HMAC/协议解码通过；`chat_message_persisted` 证明 durable claim 已提交；`chat_ack_sent` 只证明本地 socket 的 `sendto()` 返回字节数，不证明对端收到 ACK。
+- 诊断不改变消息协议、Peer 身份、收件人快照、持久化语义、重试预算或网络发送路径。
+- 这批不修改 Android runtime；不证明 R4X 首发广播漏收或 Android↔Android 消息问题已解决。
+
+### 状态
+
+- 候选分支代码与测试等待 CI；生产 runtime 未修改、未合并、未部署。
+- Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
