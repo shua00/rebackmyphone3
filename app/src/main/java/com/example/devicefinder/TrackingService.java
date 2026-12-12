@@ -1904,26 +1904,38 @@ public class TrackingService extends Service implements LocationListener {
                 if (address != null) addresses.add(address.toString());
             }
         }
-        java.util.Collections.sort(addresses);
         List<String> routes = new ArrayList<>();
         if (links.getRoutes() != null) {
             for (RouteInfo route : links.getRoutes()) {
                 if (route != null) routes.add(route.toString());
             }
         }
-        java.util.Collections.sort(routes);
         List<String> dns = new ArrayList<>();
         if (links.getDnsServers() != null) {
             for (java.net.InetAddress server : links.getDnsServers()) {
                 if (server != null) dns.add(server.getHostAddress());
             }
         }
-        java.util.Collections.sort(dns);
         String proxy = links.getHttpProxy() == null ? "" : links.getHttpProxy().toString();
-        return String.valueOf(links.getInterfaceName()) + "|addr=" + addresses
-                + "|routes=" + routes + "|dns=" + dns
-                + "|domains=" + String.valueOf(links.getDomains())
-                + "|mtu=" + links.getMtu() + "|proxy=" + proxy;
+        return buildNetworkLinkFingerprint(links.getInterfaceName(), addresses, routes, dns,
+                links.getDomains(), links.getMtu(), proxy);
+    }
+
+    static String buildNetworkLinkFingerprint(String interfaceName, List<String> addresses,
+            List<String> routes, List<String> dns, String domains, int mtu, String proxy) {
+        List<String> sortedAddresses = new ArrayList<>(addresses == null
+                ? java.util.Collections.<String>emptyList() : addresses);
+        List<String> sortedRoutes = new ArrayList<>(routes == null
+                ? java.util.Collections.<String>emptyList() : routes);
+        List<String> sortedDns = new ArrayList<>(dns == null
+                ? java.util.Collections.<String>emptyList() : dns);
+        java.util.Collections.sort(sortedAddresses);
+        java.util.Collections.sort(sortedRoutes);
+        java.util.Collections.sort(sortedDns);
+        return String.valueOf(interfaceName) + "|addr=" + sortedAddresses
+                + "|routes=" + sortedRoutes + "|dns=" + sortedDns
+                + "|domains=" + String.valueOf(domains)
+                + "|mtu=" + mtu + "|proxy=" + String.valueOf(proxy);
     }
 
     private static String buildNetworkCapabilitiesFingerprint(NetworkCapabilities capabilities) {
