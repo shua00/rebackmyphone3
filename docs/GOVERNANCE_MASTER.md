@@ -984,3 +984,32 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 ### 恢复入口
 
 从候选 HEAD `9dd2a3ca722819f0bd00943fc5ada35935d7cbad` 与 Run #3402 继续；先完成 Android 批次 B 的测试契约，再处理 Python 多接口/恢复调度，不重复已通过的 Python 新消息资格与 GROUPCAST 顺序审计。生产 runtime 不动，Stage 0 状态不变。
+
+
+## 3.23 Android 发现决策候选验证与诊断原因记录（2026-12-12）
+
+### 精确验证基线
+
+- 本次写入前生产权威分支 HEAD：`0e1793af88e15a8ebe4c6f1eba9a45fe990bba97`；生产 runtime 仍冻结。
+- 当前隔离候选分支 `test/trackingservice-network-snapshot-extraction-20261212` HEAD：`16b5d593dc71b4e847730d8b65b0334a5c781e69`。
+- 候选 Actions Run [48960227879](https://github.com/shua00/rebackmyphone3/actions/runs/48960227879) completed/success，所有 Jobs success：Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功；Python 696 tests passed / 2 skipped；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟 Windows/Ubuntu、Armbian minimal package 均成功。
+- Android Build 首次尝试遇 Maven Central HTTP 429；只重跑失败的 Android Build Job 后通过。没有更改依赖、仓库或构建配置。上传 Artifact ZIP digest：`d682efe91032c115a2067f4336075298cef7a5b3a961bbfbccadf807cb072354`（这是 ZIP digest，不是 APK 文件 SHA256）。
+
+### Android 发现治理核实结果
+
+- 生产当前 `TrackingService.java` 仍存在旧判断：未 ACK 的目标只要 `attemptCount > 0` 就可能请求 Peer discovery，即使已有新鲜 Peer Route。
+- 隔离候选已使用 `LanChatRetryPolicy.shouldProbePeerRoute(routeFresh, verifiedAt, attemptCount, now)`：无当前有效 Route 时可立即探测；已有 Route 时，不因单纯 ACK pending/消息重试次数增加而重复广播；只有 Route 验证年龄达到 30 秒 refresh 门槛时才进行有界 refresh。Path/Listener/Generation 真正失效仍可立即恢复。
+- 本轮增加最大自动消息重试次数下仍保护新鲜 Route 的边界测试；Android 单测与 Debug/Release 构建通过。
+- 候选 TrackingService 的 `mode=message-discovery` 日志增加 `reason`、`routeAgeMs`、`retryAttempts`，原因分类为 `empty-recipient`、`route-missing`、`route-refresh-aged`。目的是用下一轮现场日志区分正常发现、Route 老化刷新与异常重复探测，不把 HELLO 数量直接当成根因。
+
+### 验证范围与限制
+
+- 当前只证明候选源码可编译、Android 单测通过及跨端自动化回归通过；没有安装到 ZTE/Note8/R4X，没有新的现场 HELLO/ACK 日志，也没有证明 12/12 现场的重复 HELLO 和 Android 互发问题已解决。
+- 生产代码仍是旧版本；候选不整体合并。候选 Android 修改仍需在真机验证日志中的 reason 分布、实际 ACK 延迟和网络变化行为。
+- Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+### 下一步
+
+- 使用候选 APK 对 ZTE、Note8、R4X 做双向互发与 ACK 验证；按日志 `reason` 统计发现来源，确认新鲜 Route 上的 ACK pending 不再导致 HELLO 重复。
+- 若仍有大量 `route-refresh-aged`，再评估 30 秒门槛和质量证据；若是 `route-missing`，沿 Path/Listener/Generation 失效链定位；若是 `empty-recipient`，核对群发收件人快照与发现窗口。不要先提高 cooldown 或删除发现能力。
+- 后续 Python 多接口 Path 归属、Rescue2 空闲 worker 和三手机现场矩阵继续按 3.21/3.22 顺序推进。
