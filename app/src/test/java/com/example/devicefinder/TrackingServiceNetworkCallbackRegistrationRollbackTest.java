@@ -226,7 +226,8 @@ public class TrackingServiceNetworkCallbackRegistrationRollbackTest {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
         TrackingService service = controller.get();
-        try {
+
+        disableStartupForDirectRegistrationTest(service);        try {
             Method register = TrackingService.class.getDeclaredMethod("registerNetworkCallback");
             register.setAccessible(true);
             register.invoke(service);
