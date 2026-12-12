@@ -427,9 +427,13 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     self.assertEqual(200, response.status)
                     self.assertEqual("ok", json.loads(response.read().decode("utf-8"))["status"])
 
-                delivery_deadline = time.monotonic() + 12
+                delivery_deadline = time.monotonic() + 15
                 delivery_state = {}
                 while time.monotonic() < delivery_deadline:
+                    # GROUPCAST remains discovery-pending until its first bounded
+                    # admission window closes, even when every known peer ACKed.
+                    load_pending_outgoing_for_peer(chat_db, "chat.py", "server2")
+                    load_pending_outgoing_for_peer(chat_db, "chat.py", "rescue2")
                     delivery_state = {}
                     for database, scope in (
                             (code_dir / "chat_dedup.sqlite3", "server2"),
