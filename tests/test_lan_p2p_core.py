@@ -3719,10 +3719,11 @@ class LanP2PCoreTests(unittest.TestCase):
                 # keep its legacy contract explicit rather than requiring it
                 # to match the already-migrated Rescue2/server2 workers.
                 self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
-            if filename == "server2.py":
+            if filename in ("rescue2.py", "server2.py"):
                 self.assertIn("scan_recovery_peer_snapshot(", source, filename)
-                self.assertIn("due_loader = due_peer_loader or list_due_outgoing_peers", (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8"))
-                self.assertIn("known_loader = known_peer_loader or list_known_peer_snapshot", (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8"))
+                core_source = (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8")
+                self.assertIn("due_loader = due_peer_loader or list_due_outgoing_peers", core_source)
+                self.assertIn("known_loader = known_peer_loader or list_known_peer_snapshot", core_source)
             else:
                 self.assertIn("list_due_outgoing_peers(", source, filename)
                 self.assertIn("list_known_peer_snapshot(", source, filename)
