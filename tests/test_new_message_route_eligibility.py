@@ -89,7 +89,21 @@ class NewMessageRouteEligibilityTests(unittest.TestCase):
                 or "for peer_id in fixed_target_ids" in body,
                 filename,
             )
-            self.assertNotIn("for peer in peer_snapshot:\\n", body, filename)
+            self.assertNotIn("for peer in peer_snapshot:", body, filename)
+
+    def test_python_groupcast_keeps_known_targets_and_opens_bounded_discovery(self):
+        root = Path(__file__).resolve().parents[1]
+        rescue = (root / "rescue2.py").read_text(encoding="utf-8")
+        self.assertIn("created, allow_discovery=broadcast_all", rescue)
+        self.assertIn("if broadcast_all:", rescue)
+        self.assertIn("send_discovery_broadcast_with_retries(", rescue)
+        self.assertIn("send_discovery_fragment_window(", rescue)
+
+        standalone = (root / "chat.py").read_text(encoding="utf-8")
+        self.assertIn("created, allow_discovery=True", standalone)
+        self.assertIn("targets = list(get_peer_discovery_targets())", standalone)
+        self.assertIn("send_discovery_broadcast_with_retries(", standalone)
+        self.assertIn("send_discovery_fragment_window(", standalone)
 
 
 if __name__ == "__main__":
