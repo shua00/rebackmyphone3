@@ -96,7 +96,7 @@ class NewMessageRouteEligibilityTests(unittest.TestCase):
         rescue = (root / "rescue2.py").read_text(encoding="utf-8")
         self.assertIn("created, allow_discovery=broadcast_all", rescue)
         self.assertIn("if broadcast_all:", rescue)
-        self.assertIn("elif selected_ips and not target_ids:", rescue)
+        self.assertIn("elif selected_ips and not broadcast_all:", rescue)
         self.assertIn("send_discovery_broadcast_with_retries(", rescue)
         self.assertIn("send_discovery_fragment_window(", rescue)
 
