@@ -31,6 +31,46 @@ public class TrackingServiceMaintenanceCoalescingTest {
     }
 
     @Test
+    public void defaultNetworkFingerprintDetectsRouteDnsAndVpnChangesWithoutOrderNoise()
+            throws Exception {
+        android.net.LinkProperties first = new android.net.LinkProperties();
+        first.setInterfaceName("wlan0");
+        first.addLinkAddress(new android.net.LinkAddress(
+                java.net.InetAddress.getByName("192.168.40.10"), 24));
+        first.addLinkAddress(new android.net.LinkAddress(
+                java.net.InetAddress.getByName("2001:db8:40::10"), 64));
+        first.addRoute(new android.net.RouteInfo(new android.net.IpPrefix("0.0.0.0/0"),
+                java.net.InetAddress.getByName("192.168.40.1"), "wlan0"));
+        first.addRoute(new android.net.RouteInfo(new android.net.IpPrefix("192.168.40.0/24"),
+                null, "wlan0"));
+        first.addDnsServer(java.net.InetAddress.getByName("192.168.40.1"));
+
+        android.net.LinkProperties same = new android.net.LinkProperties(first);
+        assertEquals("identical complete LinkProperties must have the same key",
+                TrackingService.buildNetworkLinkFingerprint(first),
+                TrackingService.buildNetworkLinkFingerprint(same));
+
+        android.net.LinkProperties routeChanged = new android.net.LinkProperties(first);
+        routeChanged.addRoute(new android.net.RouteInfo(new android.net.IpPrefix("10.40.0.0/16"),
+                java.net.InetAddress.getByName("192.168.40.254"), "wlan0"));
+        assertFalse("a secondary route change must alter the default-network key",
+                TrackingService.buildNetworkLinkFingerprint(first).equals(
+                        TrackingService.buildNetworkLinkFingerprint(routeChanged)));
+
+        android.net.LinkProperties dnsChanged = new android.net.LinkProperties(first);
+        dnsChanged.addDnsServer(java.net.InetAddress.getByName("1.1.1.1"));
+        assertFalse("resolver changes must alter the default-network key",
+                TrackingService.buildNetworkLinkFingerprint(first).equals(
+                        TrackingService.buildNetworkLinkFingerprint(dnsChanged)));
+
+        android.net.NetworkCapabilities vpn = new android.net.NetworkCapabilities();
+        vpn.addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+        vpn.addTransportType(android.net.NetworkCapabilities.TRANSPORT_VPN);
+        assertEquals("VPN must not be misclassified as direct Wi-Fi",
+                "VPN", TrackingService.transportForCapabilities(vpn));
+    }
+
+    @Test
     public void networkRefreshOnlyTreatsANewEffectiveGenerationAsAChange() {
         assertTrue(TrackingService.isNetworkRefreshGenerationChanged(-1L, 7L));
         assertFalse(TrackingService.isNetworkRefreshGenerationChanged(7L, 7L));
