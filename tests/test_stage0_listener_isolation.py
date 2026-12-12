@@ -327,7 +327,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     connection = sqlite3.connect(chat_db, timeout=1)
                     try:
                         outbox = connection.execute(
-                            "SELECT message_id,state FROM lan_outbox "
+                            "SELECT message_id,state,delivery_deadline_ms FROM lan_outbox "
                             "WHERE sender_scope='chat.py' AND body=?",
                             (sender_restart_body,)).fetchone()
                         targets = (connection.execute(
@@ -340,6 +340,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     partial_state = {
                         "server2_received": bool(server_received and server_received[0] == 1),
                         "outbox_state": outbox[1] if outbox else None,
+                        "discovery_deadline_ms": outbox[2] if outbox else None,
                         "targets": targets,
                     }
                     if (partial_state["server2_received"]
