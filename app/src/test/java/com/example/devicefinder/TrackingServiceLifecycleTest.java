@@ -3860,6 +3860,18 @@ public class TrackingServiceLifecycleTest {
 
         @Override
         DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+            final LanChatListenerInstance active;
+            try {
+                active = (LanChatListenerInstance) field(this, "activeLanChatListenerInstance");
+            } catch (Exception failure) {
+                throw new java.net.SocketException("cannot inspect active listener test owner");
+            }
+            // onCreate may start a path-less compatibility listener before this test publishes
+            // its explicit Path Plan. Let that real startup finish normally; only the target
+            // PathVersion-bound incarnation participates in this test's latches/assertions.
+            if (active == null || active.pathVersion == null) {
+                return new ControlledDatagramSocket();
+            }
             ControlledDatagramSocket socket = new ControlledDatagramSocket();
             sockets.add(socket);
             socketCreated.countDown();
@@ -3875,7 +3887,7 @@ public class TrackingServiceLifecycleTest {
 
         @Override
         void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {
-            cleanupComplete.countDown();
+            if (instance != null && instance.pathVersion != null) cleanupComplete.countDown();
         }
     }
 
