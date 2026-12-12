@@ -1264,9 +1264,9 @@ def send_chat_v2(body, target_ips):
                 send_discovery_broadcast_with_retries(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, broadcast_bytes, destinations,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
-        elif selected_ips:
+        elif selected_ips and not target_ids:
             # A specifically requested IP with no known peer identity is a directed
-            # first-discovery probe, never a subnet-wide fallback.
+            # first-discovery probe, never a fallback to a historical endpoint.
             destinations = build_chat_discovery_destinations(
                 [ip for ip in selected_ips if ip != "255.255.255.255"], UDP_PORT)
             if long_message:
