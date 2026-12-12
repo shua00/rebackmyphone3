@@ -1172,3 +1172,13 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - Run #3200 / [48777216825](https://github.com/shua00/rebackmyphone3/actions/runs/48777216825) 最终所有 10 Jobs success；Python 646 tests OK（2 skipped）；Armbian 预检 7 tests、包内容/可复现性 2 tests、Windows server2 lifecycle、Socket Binding、Linux/Windows 模拟器、Android build/单测/Debug/Release APK 全部通过。
 - 候选 ZIP SHA-256：`064252231911b7a86e05b4efe168eb4cb66d94b286ffcbfd5603b5a312a81865`；Artifact ID `16519832053`，大小 116638 bytes，包含只读预检工具及内部 SHA256SUMS。Artifact 外层 digest 为 `9ab8ed7c6b13ac6926aedbde8580ecafd1c9dc4d6fc44167063bf2d88768949c`。
 - 预检通过只证明隔离路径、依赖和端口门禁逻辑有效；未在 Armbian 创建目录/venv、安装依赖、运行预检或启动候选服务。实际目标机操作必须由用户另行明确授权。生产分支、正式服务、数据库、uploads 和 systemd 保持不变；Stage 0 仍 BLOCKED / NOT PASSED。
+
+
+## 2026-12-12 — Recovery worker event wake / persisted retry deadline race
+
+- Run #3406 / `48961143041` exposed a real Rescue2 process-restart recovery failure: a long Outbox message remained `sent` rather than reaching `acked`. The same run also exposed stale source-contract assertions and a worker lifecycle test harness missing `_V2_STOP_EVENT`.
+- Root-cause code review found that Rescue2 and server2 entered a nested wait while a persisted retry deadline existed. If a new ACK, fragment ACK, or peer-challenge event woke that wait, the worker cleared the event but continued waiting against the old deadline. Thus newly available work could be delayed by a stale timer instead of triggering immediate reconciliation. This violates the event-driven contract even though the event itself was not lost from the durable ledger.
+- Candidate fixes: Rescue2 commit `b8238a016fc915dcb4084bbd093584904be3a3d6`; server2 commit `60e7b2ddb3cff9eb0be7b9dabf068faf234d5c51`. A wake caused by new work now invalidates the old local deadline and proceeds directly to a fresh durable scan. The persisted retry deadline remains the fallback when no new event arrives; idle still waits indefinitely.
+- Test-contract update commit `35df044b6146451d152470b7491136436a29d911`: assertions now verify the shared `scan_recovery_peer_snapshot()` / deadline contract instead of requiring inline legacy queries; the extracted worker test namespace supplies the real Stop Event dependency.
+- The production-process restart integration test remains the decisive gate: it must prove fragment ACKs advance the remaining windows and the durable target reaches ACKed after process restart. Do not mark this batch PASS until the new CI completes successfully.
+- Scope remains candidate-only. Production branch/runtime, protocol, schema, dependencies, and deployment remain unchanged. Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`; Android is not validated by this Python recovery batch.
