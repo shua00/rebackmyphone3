@@ -84,6 +84,11 @@ class Server2MixedRecipientDiscoveryTests(unittest.TestCase):
             self.assertTrue(acknowledge_outgoing_message(
                 self.db_path, "server2", "individual", "known-r4x"))
 
+    def test_groupcast_does_not_append_global_broadcast_when_interface_paths_exist(self):
+        source = (ROOT / "server2.py").read_text(encoding="utf-8")
+        self.assertIn('discovery_addresses = list(_lan_discovery_broadcast_addresses())', source)
+        self.assertNotIn('list(_lan_discovery_broadcast_addresses()) + ["255.255.255.255"]', source)
+
     def test_server2_groupcast_dispatches_fixed_and_bounded_discovery_paths(self):
         source = (ROOT / "server2.py").read_text(encoding="utf-8")
         self.assertIn(
