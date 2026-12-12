@@ -3745,7 +3745,7 @@ public class TrackingServiceLifecycleTest {
             earlyLinks.setInterfaceName("wlan0");
             onLinks.invoke(callback, oldSta, earlyLinks);
             assertFalse("callback stores the first complete link snapshot",
-                    filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|"));
+                    filter.shouldRefreshForLinkSnapshot(oldSta, "wlan0|[]|[]"));
 
             NetworkCapabilities excluded = new NetworkCapabilities();
             onCapabilities.invoke(callback, oldSta, excluded);
@@ -3755,7 +3755,7 @@ public class TrackingServiceLifecycleTest {
             vpnLinks.setInterfaceName("tun0");
             onLinks.invoke(callback, oldSta, vpnLinks);
             assertFalse("callback ignores subsequent VPN LinkProperties",
-                    filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|"));
+                    filter.shouldRefreshForLinkSnapshot(oldSta, "tun0|[]|[]"));
 
             onAvailable.invoke(callback, newSta);
             LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
@@ -3766,7 +3766,7 @@ public class TrackingServiceLifecycleTest {
             replacementLinks.setInterfaceName("wlan1");
             onLinks.invoke(callback, newSta, replacementLinks);
             assertFalse("new STA snapshot is stored independently of the old STA",
-                    filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|"));
+                    filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|[]|[]"));
             onLost.invoke(callback, oldSta);
             assertTrue("new STA address changes remain observable after old STA loss",
                     filter.shouldRefreshForLinkSnapshot(newSta, "wlan1|changed"));
