@@ -501,7 +501,8 @@ def validate_incoming_message_claim(conn, insert_rowcount, receiver_scope,
 
 
 def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
-                             body, target_peer_ids, created_at_ms=None):
+                             body, target_peer_ids, created_at_ms=None,
+                             allow_discovery=False):
     """Atomically persist a Python-originated chat message and its fixed recipient snapshot."""
     if not sender_scope or not is_valid_peer_id(sender_peer_id) or not message_id or body is None:
         return False
@@ -575,7 +576,7 @@ def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
              protocol_version,state,delivery_deadline_ms)
             VALUES(?,?,?,'chat',?,?,2,?,?)""",
             (message_id, sender_scope, sender_peer_id, str(body), now_ms,
-             "pending" if targets else "discovery_pending", discovery_deadline_ms))
+             "discovery_pending" if (not targets or allow_discovery) else "pending", discovery_deadline_ms))
         for peer_id in targets:
             conn.execute("""INSERT INTO lan_outbox_targets
                 (message_id,peer_id,status) VALUES(?,?,'pending')""", (message_id, peer_id))
