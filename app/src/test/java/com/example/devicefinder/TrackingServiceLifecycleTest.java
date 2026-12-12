@@ -4229,4 +4229,29 @@ public class TrackingServiceLifecycleTest {
                         false, false, false, "RUNNING"));
     }
 
+    @Test
+    public void startupDiagnosticsAreScopedToTheServiceInstance() throws Exception {
+        java.lang.reflect.Field stage = TrackingService.class.getDeclaredField("startupStage");
+        java.lang.reflect.Field outcome = TrackingService.class.getDeclaredField("startupOutcome");
+        java.lang.reflect.Field failure = TrackingService.class.getDeclaredField("startupFailure");
+        assertFalse("startup stage must not leak between Service instances",
+                java.lang.reflect.Modifier.isStatic(stage.getModifiers()));
+        assertFalse("startup outcome must not leak between Service instances",
+                java.lang.reflect.Modifier.isStatic(outcome.getModifiers()));
+        assertFalse("startup failure detail must not leak between Service instances",
+                java.lang.reflect.Modifier.isStatic(failure.getModifiers()));
+
+        TrackingService first = new TrackingService();
+        TrackingService second = new TrackingService();
+        stage.setAccessible(true);
+        outcome.setAccessible(true);
+        failure.setAccessible(true);
+        stage.set(first, "NETWORK_OBSERVERS");
+        outcome.set(first, "FAILED");
+        failure.set(first, "registration rejected");
+        assertEquals("NOT_STARTED", stage.get(second));
+        assertEquals("NOT_STARTED", outcome.get(second));
+        assertEquals("", failure.get(second));
+    }
+
 }
