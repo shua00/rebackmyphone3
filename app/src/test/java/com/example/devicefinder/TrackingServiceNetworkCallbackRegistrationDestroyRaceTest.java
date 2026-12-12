@@ -11,7 +11,6 @@ import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
@@ -106,6 +105,15 @@ public class TrackingServiceNetworkCallbackRegistrationDestroyRaceTest {
         destroyed.setBoolean(service, false);
     }
 
+    private static boolean isBlockedInsideRegistrationGate(Thread thread) {
+        if (thread.getState() != Thread.State.BLOCKED) return false;
+        for (StackTraceElement frame : thread.getStackTrace()) {
+            if ("com.example.devicefinder.ServiceRegistrationGate".equals(frame.getClassName())
+                    && "close".equals(frame.getMethodName())) return true;
+        }
+        return false;
+    }
+
     @Test
     public void destroyWaitsForInFlightFrameworkRegistrationThenRemovesBothCallbacks()
             throws Exception {
@@ -155,10 +163,23 @@ public class TrackingServiceNetworkCallbackRegistrationDestroyRaceTest {
         }, "tracking-service-destroy-race");
         destroy.start();
 
-        assertFalse("onDestroy must not pass the registration gate while framework registration is blocked",
-                destroyReturned.await(150, TimeUnit.MILLISECONDS));
-
-        release.countDown();
+        long gateWaitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        boolean destroyReachedGate = false;
+        while (System.nanoTime() < gateWaitDeadline && destroy.isAlive()) {
+            if (isBlockedInsideRegistrationGate(destroy)) {
+                destroyReachedGate = true;
+                break;
+            }
+            Thread.yield();
+        }
+        try {
+            assertTrue("onDestroy must be blocked specifically in ServiceRegistrationGate.close()",
+                    destroyReachedGate);
+            assertEquals("destroy cannot return while registration owns the gate", 1L,
+                    destroyReturned.getCount());
+        } finally {
+            release.countDown();
+        }
         registration.join(5000L);
         destroy.join(5000L);
 
