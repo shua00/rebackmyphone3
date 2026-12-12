@@ -106,6 +106,36 @@ class NewMessageRouteEligibilityTests(unittest.TestCase):
         self.assertIn("send_discovery_broadcast_with_retries(", standalone)
         self.assertIn("send_discovery_fragment_window(", standalone)
 
+    def test_groupcast_discovery_dispatch_precedes_fixed_target_unicast(self):
+        root = Path(__file__).resolve().parents[1]
+        server = (root / "server2.py").read_text(encoding="utf-8")
+        server_start = server.index("def send_server2_v2_chat_from_outbox")
+        server_end = server.index("\\n\\n_V2_PACKET_DISPATCHER", server_start)
+        server_sender = server[server_start:server_end]
+        self.assertLess(
+            server_sender.index("send_discovery_broadcast_with_retries("),
+            server_sender.index("send_outbox_to_active_peers("),
+        )
+        self.assertLess(
+            server_sender.index("send_discovery_fragment_window("),
+            server_sender.index("load_active_pending_targets("),
+        )
+
+        rescue = (root / "rescue2.py").read_text(encoding="utf-8")
+        rescue_start = rescue.index("def send_chat_v2")
+        rescue_end = rescue.index("\\n\\n_V2_PACKET_DISPATCHER", rescue_start)
+        rescue_sender = rescue[rescue_start:rescue_end]
+        self.assertLess(rescue_sender.index("if broadcast_all:"), rescue_sender.index("if target_ids:"))
+
+        standalone = (root / "chat.py").read_text(encoding="utf-8")
+        chat_start = standalone.index("def send_chat_v2")
+        chat_end = standalone.index("\\n\\n# UDP 监听线程", chat_start)
+        chat_sender = standalone[chat_start:chat_end]
+        self.assertLess(
+            chat_sender.index("targets = list(get_peer_discovery_targets())"),
+            chat_sender.index("if target_ids:"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
