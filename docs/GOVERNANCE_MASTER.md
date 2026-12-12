@@ -671,3 +671,36 @@
 **本轮应用范围**：12/12 三机日志中的部分 ACK、重复 message-discovery、Android↔Android 互发可靠性；server2 群发首次遗漏未登记在线设备；Android↔server2 Peer 认证/列表更新/ACK；多网卡/VPN/热点路径判定；Android 与 server2 关键文件日志。先沿调用链核实已有机制和真实根因，再按根因成组做隔离候选修复；不得重复实现已有 mixed-recipient discovery/window，也不得只修 Python 或只修 Android。
 
 **状态边界**：本节为架构原则与验收约束记录，不代表本轮问题已修复或 Stage 0 已通过。本次仅更新生产权威治理文档；生产 runtime、测试代码、协议、数据库 schema、依赖、workflow、PR/合并和部署均未因此改变。Stage 0 仍按既有门禁执行。
+
+
+## 3.15 2026-12-12 跨端发现与投递审计结果（候选未合并）
+
+本节记录已核实的源码与 12/12 三机现场证据；是审计结论，不代表已修复。
+
+### 已确认的 Android 问题
+
+1. **消息重试会重复触发全局发现**：`TrackingService.transmitLocalUdpMessage()` 将未 ACK 目标的 `attemptCount > 0` 直接视为 `discoveryNeeded`，即使该 Peer 已有 Fresh Route。当前 `PEER_DISCOVERY_COOLDOWN_MS=1.5s`、挑战超时 2.5s、无路由 Outbox 唤醒上限 5s；`PEER_DISCOVERY_REFRESH_MS=30s` 已声明但未使用。12/12 日志中 ZTE/Note8/R4X 分别记录到 37/20/14 次 `mode=message-discovery` HELLO，且同一消息在部分 ACK 期间反复刷新路由。应将消息投递重试与 Peer×Path 探测预算分离；网络/Listener/Peer 真实事件快速触发，静默等待只做低频有界补盲。
+2. **主动 HELLO 目前只从主 Path 广播**：`broadcastLanPeerHello()` 使用 `rescueSocketRef` 和 `getWifiBroadcastAddress()` 的 primary path；`LanChatListenerPathPlan` 虽维护 secondary paths/listeners，但当前 `TrackingService` 的主动 HELLO 调用点没有逐 secondary path 广播。STA/AP、多接口场景需按当前有效 Path 逐路径发送，不得把某个接口的地址套用到另一接口；旧 Path/Lease 必须继续受现有 generation/lease gate 约束。
+3. **Android 群聊与 Python 群发语义不同**：Android `enqueueWithRecipientSnapshot()` 有已知目标时将消息固定为 `pending`，聊天正文只对固定目标单播；只有收件人为空才在首次发现窗口广播正文。Python server2 的 `allow_discovery=True` 则保留固定目标并同时允许有限窗口内的新 Peer 加入。Android 的固定目标保护仍须保留；若 Android ChatActivity 的“全体对讲”要与 Python all-groupcast 对齐，应显式区分 groupcast/discovery-enabled 与 direct/fixed 模式，不能只把状态改回 `discovery_pending` 而不处理正文广播、ACK 准入和窗口结算。
+4. **ACK 诊断仍有文件日志缺口**：Android `FileLogger.logD()` 只写 Logcat；部分 fragment ACK 持久化/拒绝、发现窗口 ACK 准入和 ACK grace 复核仍走 DEBUG。保留现有高频 DEBUG 降噪策略，只将关键状态转移和拒绝原因补入文件日志，不把每个 UDP 包写入文件。
+
+### 已确认的 Python/server2 状态与未决现场原因
+
+1. server2 的混合收件人能力已存在：`allow_discovery=True`、首次真实 UDP dispatch 开窗、窗口内未知 Peer 的认证 `chat.ack` 准入、窗口外迟到 ACK 拒绝均有实现和测试；不得重复造同一机制。
+2. 候选已包含活动 IPv4 接口广播地址枚举（`enumerate_ipv4_paths()` / `directed_broadcast_addresses()`）和 server2 chat discovery 使用这些地址的提交。若 psutil/接口信息不可用，路径模块明确返回空集合，调用方才使用 limited-broadcast fallback；现场需记录每个接口的 up/IP/prefix/broadcast、最终 destinations、每个 sendto 结果和 ACK 回执。
+3. 12/12 Android 日志中 ZTE/Note8 收到 server2 来源 `192.168.1.178:8887` 的 HELLO，R4X 文件中未见 server2 HELLO/ACK；这与 R4X 首次群发未收到、主动发消息后才成为已知 Peer 的现象相符，但尚不能单凭终端日志区分广播未到达、监听未接收或 ACK 未回程。rescue2 曾观察到 `172.20.112.1` 来源，不足以证明它是错误网卡；不能未经接口/路由证据修改默认路由选择。
+4. 用户运行版本标签 `20261211-ports-r6` 与候选源码标签一致，但没有现场 server2 文件哈希/commit 身份，不能据此证明运行文件包含候选的活动接口广播修正。
+5. **server2 当前无持久化文件日志初始化**（无 FileHandler/RotatingFileHandler）；控制台输出不能替代可追溯的消息、收件人快照、广播 destinations、认证和逐目标 ACK 记录。rescue2 已有独立文件日志，不应再要求用户提供不存在的 `server2_runtime.log`；应在 server2 候选中新增有界轮转日志并保留控制台输出。
+
+### Wi-Fi 扫描证据分类
+
+12/12 的 `WIFI | 扫描` 记录与 `REPORT` 触发时间吻合；源码调用来自 `DeviceInfoUtils.scanNearbyWifi()`，用于上报 nearby Wi-Fi、显式手动扫描或远程 `scan_wifi` 指令，不是 LAN P2P HELLO/Peer 发现。Note8 的部分 `startScan` 失败后读取系统缓存。不得把这类报告采集扫描误判成 P2P 发现风暴；是否增加缓存/冷却需单独评估上报数据新鲜度。
+
+### 候选与 CI 证据边界
+
+- 候选分支：`test/trackingservice-network-snapshot-extraction-20261212`，审计时 HEAD 为 `d3417f687cb8f0cc9a4a963409e191248536c237`；生产分支当时 HEAD 为 `35456653652ed1393296a50a1b9165606bef7717`。候选仅作审计/修复验证，不具生产权威性。
+- Android 源码最后变更基线 `6221b8474220b467a5c3b60e5a87e804a80f7527` 的 Run #3354 成功，Android build 与其余 9 个 jobs 均成功；Artifact `16600666016`（APK ZIP，SHA-256 `50e2052dd6e8fbd1fb5c9c6340b4165f9936b4e5b3ea0fdb1a7c6ed237aab71a`）。
+- 候选 Python 后续提交 HEAD `d3417f6` 的 Run #3360 成功，Python 684 tests / 2 skipped，Windows server2 lifecycle、Windows socket binding、三节点 simulator、Rescue2 和 Armbian package jobs 成功；Android build 因本轮提交不含 Android 路径而按 workflow 规则跳过。此前 Run #3358 的 2 个失败是旧静态测试仍要求 ACK 仅限 active/sent endpoint；后续提交更新了测试契约，允许处于有效 discovery window 的认证 ACK。
+- 以上 CI 不等于 12/12 问题已修复，不等于真实多接口/OEM 验收，也不代表 Stage 0 通过。
+
+**下一批修复方向**：Android Peer×Path 探测预算与事件重试、primary/secondary Path 主动发现、显式 groupcast 混合收件人语义、Android 关键 ACK 文件日志；Python/server2 有界文件日志与多接口目的地址/ACK 诊断。先补齐针对性测试，再集中跑完整 CI；生产 runtime 继续冻结。
