@@ -271,6 +271,14 @@ public class TrackingService extends Service implements LocationListener {
     private volatile boolean serviceDestroyed = false;
     // True only after the one-shot startup worker reaches successful completion.
     private volatile boolean startupReady = false;
+    private volatile String startupStage = "NOT_STARTED";
+    private volatile String startupOutcome = "NOT_STARTED";
+    private volatile String startupFailure = "";
+    private static final String PREF_STARTUP_STAGE = "startup_stage_v1";
+    private static final String PREF_STARTUP_OUTCOME = "startup_outcome_v1";
+    private static final String PREF_STARTUP_FAILURE = "startup_failure_v1";
+    private static final String PREF_STARTUP_UPDATED_AT = "startup_updated_at_v1";
+    private static final String PREF_STARTUP_INSTANCE = "startup_instance_v1";
     private final Object startupStateLock = new Object();
     // Serializes system callback/location registration with service teardown.
     private final Object singleLocationRequestLock = new Object();
@@ -891,6 +899,239 @@ public class TrackingService extends Service implements LocationListener {
                         + (detail == null || detail.isEmpty() ? "" : " " + detail));
     }
 
+    private void persistStartupStateLocked() {
+        try {
+            getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                    .putString(PREF_STARTUP_STAGE, startupStage)
+                    .putString(PREF_STARTUP_OUTCOME, startupOutcome)
+                    .putString(PREF_STARTUP_FAILURE, startupFailure)
+                    .putLong(PREF_STARTUP_UPDATED_AT, System.currentTimeMillis())
+                    .putString(PREF_STARTUP_INSTANCE, serviceInstanceId)
+                    .apply();
+        } catch (Exception persistenceFailure) {
+            FileLogger.logD("SERVICE", "Startup diagnostic state persistence unavailable: "
+                    + persistenceFailure.getClass().getSimpleName());
+        }
+    }
+
+    /** Persist only stage transitions; no timer, polling, or periodic disk writes. */
+    private void recordStartupStage(String stage) {
+        synchronized (startupStateLock) {
+            if (serviceDestroyed || stage == null || stage.equals(startupStage)) return;
+            startupStage = stage;
+            startupOutcome = "RUNNING";
+            startupFailure = "";
+            persistStartupStateLocked();
+        }
+    }
+
+    private void recordStartupTerminal(String outcome, String detail) {
+        synchronized (startupStateLock) {
+            if ("DESTROYED".equals(startupOutcome) && !"DESTROYED".equals(outcome)) return;
+            startupOutcome = outcome;
+            startupFailure = detail == null ? "" : detail.substring(0, Math.min(256, detail.length()));
+            persistStartupStateLocked();
+        }
+    }
+
+    static boolean shouldRetryStartupInitialization(boolean ready, boolean workerAlive,
+            boolean destroyed, String outcome) {
+        return !ready && !workerAlive && !destroyed
+                && ("FAILED".equals(outcome) || "INTERRUPTED".equals(outcome)
+                    || "ABORTED".equals(outcome));
+    }
+
+    private void startStartupInitializationWorker() {
+        synchronized (startupStateLock) {
+            if (serviceDestroyed || (startupThread != null && startupThread.isAlive())) return;
+            startupReady = false;
+            startupStage = "WORKER_START";
+            startupOutcome = "RUNNING";
+            startupFailure = "";
+            persistStartupStateLocked();
+            Thread worker = new Thread(() -> {
+            long startupStartedAt = SystemClock.elapsedRealtime();
+            try {
+                FileLogger.log(this, "SERVICE", "🚀 后台启动初始化开始");
+                recordStartupStage("SELF_CHECK");
+                logStartupSelfCheck();
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+
+                recordStartupStage("POWER_WIFI_LOCKS");
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null && wakeLock == null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeviceFinder::WakeLock");
+                    wakeLock.setReferenceCounted(false);
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                WifiManager wifiManager = (WifiManager) getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                if (wifiManager != null) {
+                    if (wifiLock == null) {
+                        wifiLock = wifiManager.createWifiLock(
+                                WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DeviceFinder::WifiLock");
+                        wifiLock.setReferenceCounted(false);
+                    }
+                    if (multicastLock == null) {
+                        multicastLock = wifiManager.createMulticastLock("DeviceFinder::Multicast");
+                        multicastLock.setReferenceCounted(false);
+                    }
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("ALARM_AND_JOB_SCHEDULERS");
+                alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (alarmManager != null) {
+                    scheduleKeepAliveJob();
+                    scheduleHeartbeatAlarm();
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                Intent reportIntent = new Intent(this, TrackingService.class);
+                reportIntent.setAction("ACTION_ALARM_TRIGGER");
+                int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                        ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                        : PendingIntent.FLAG_UPDATE_CURRENT;
+                // Keep the existing foreground-service PendingIntent behavior on API 26+.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    alarmPendingIntent = PendingIntent.getForegroundService(this, 1001, reportIntent, flags);
+                } else {
+                    alarmPendingIntent = PendingIntent.getService(this, 1001, reportIntent, flags);
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("SENSOR_DISCOVERY");
+                sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+                if (sensorManager != null) {
+                    motionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("ICON_VISIBILITY");
+                handleIconVisibility(true);
+
+                // SensorManager is kept on the main Looper; these calls are quick and
+                // are posted only after the worker has created the sensor references.
+                handler.post(() -> {
+                    if (!serviceDestroyed) toggleMotionSensor(true);
+                });
+
+                // Location registration and ConnectivityManager IPC run off the UI thread.
+                // Location callbacks are explicitly delivered on the main Looper.
+                recordStartupStage("SINGLE_LOCATION_REQUEST");
+                requestSingleLocationAndReport();
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("NETWORK_OBSERVERS");
+                registerNetworkCallback();
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("HOTSPOT_OBSERVER");
+                registerLanHotspotStateReceiver();
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                // Seed Chat, the primary Listener, and Transfer from one immutable startup
+                // snapshot. Do not enqueue a second enumeration for Transfer: a callback could
+                // otherwise publish a newer topology between the two independent captures.
+                recordStartupStage("LAN_PATH_AND_LISTENER");
+                ConnectivityManager lanCm = (ConnectivityManager)
+                        getSystemService(Context.CONNECTIVITY_SERVICE);
+                synchronized (lanPathReconcileLock) {
+                    if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                    if (lanCm != null) {
+                        try {
+                            LanTransferPathSet startupPaths = currentLanTransferPathSet(lanCm);
+                            refreshLanChatListenerPathPlan(lanCm, "service startup", startupPaths);
+                            // Seed the Path Lifecycle before the primary Listener acquires a version.
+                            triggerRescueListener();
+                            // Reconcile all Transfer resources from exactly the same startup snapshot.
+                            refreshLanTransferTcpListener("service startup", lanCm, startupPaths);
+                        } catch (Exception unavailable) {
+                            FileLogger.logD("CHAT", "Startup LAN Path Set incomplete; retaining last complete "
+                                    + "plan and resources error="
+                                    + unavailable.getClass().getSimpleName());
+                            // A transient snapshot failure must not suppress the primary rescue listener.
+                            triggerRescueListener();
+                        }
+                    } else {
+                        triggerRescueListener();
+                    }
+                }
+                recordStartupStage("LOCATION_UPDATES");
+                startLocationUpdates();
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("BATTERY_MONITOR");
+                registerBatteryMonitor();
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                if (alarmManager == null) {
+                    alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                    if (alarmManager != null) {
+                        scheduleKeepAliveJob();
+                        scheduleHeartbeatAlarm();
+                        FileLogger.log(this, "ALARM", "启动阶段补建保活与长心跳闹钟");
+                    }
+                }
+
+                // File/network queue flushing is delegated to the existing report executor.
+                handler.postDelayed(() -> {
+                    if (serviceDestroyed) return;
+                    try {
+                        reportExecutor.execute(() -> {
+                            if (!serviceDestroyed) flushPendingReports();
+                        });
+                    } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                        FileLogger.log(this, "REPORT", "启动补发任务队列繁忙，保留离线队列等待下次触发");
+                    }
+                }, 5000L);
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("FINAL_KEEPALIVE_JOB");
+                KeepAliveJobService.scheduleJob(this);
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("READY_GATES");
+                requireForegroundPromotionForStartupReady();
+                requireNetworkObserversForStartupReady();
+                startWatchdog();
+                publishStartupReady(true);
+                recordStartupStage("READY");
+                recordStartupTerminal("READY", "");
+                FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
+                        + (SystemClock.elapsedRealtime() - startupStartedAt));
+            } catch (Exception e) {
+                publishStartupReady(false);
+                recordStartupTerminal("FAILED", e.getClass().getSimpleName() + ": " + e.getMessage());
+                FileLogger.log(this, "SERVICE", "后台启动初始化异常: "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage());
+            } finally {
+                if (serviceDestroyed) {
+                    recordStartupTerminal("DESTROYED", "Service destroyed during startup");
+                } else if (startupReady) {
+                    recordStartupTerminal("READY", "");
+                } else if (Thread.currentThread().isInterrupted()) {
+                    recordStartupTerminal("INTERRUPTED", "Startup worker interrupted at " + startupStage);
+                } else if ("RUNNING".equals(startupOutcome)) {
+                    recordStartupTerminal("ABORTED", "Startup worker exited before READY at " + startupStage);
+                }
+            }
+            }, "TrackingService-Startup");
+            startupThread = worker;
+            worker.setPriority(Thread.NORM_PRIORITY - 1);
+            worker.start();
+        }
+    }
+
+    private boolean retryFailedStartupInitialization() {
+        synchronized (startupStateLock) {
+            boolean alive = startupThread != null && startupThread.isAlive();
+            if (!shouldRetryStartupInitialization(startupReady, alive, serviceDestroyed,
+                    startupOutcome)) return false;
+            FileLogger.log(this, "SERVICE", "检测到完整初始化未完成，按原初始化顺序启动一次恢复重试"
+                    + " stage=" + startupStage + " outcome=" + startupOutcome);
+            startStartupInitializationWorker();
+            return startupThread != null && startupThread.isAlive();
+        }
+    }
+
     private void publishStartupReady(boolean ready) {
         synchronized (startupStateLock) {
             startupReady = ready && !serviceDestroyed;
@@ -962,6 +1203,7 @@ public class TrackingService extends Service implements LocationListener {
     public void onCreate() {
         super.onCreate();
         startupReady = false;
+        recordStartupStage("SERVICE_CREATED");
         // Foreground promotion is the only startup operation kept synchronous:
         // Android requires it immediately after startForegroundService().
         startForegroundNotification();
@@ -983,143 +1225,8 @@ public class TrackingService extends Service implements LocationListener {
         // ran provider queries, network registration, package-manager changes and
         // scheduler IPC on the UI thread. Keep the UI responsive with one bounded,
         // one-shot worker. No periodic startup thread or polling is introduced.
-        startupThread = new Thread(() -> {
-            long startupStartedAt = SystemClock.elapsedRealtime();
-            try {
-                FileLogger.log(this, "SERVICE", "🚀 后台启动初始化开始");
-                logStartupSelfCheck();
+        startStartupInitializationWorker();
 
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-
-                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-                if (pm != null) {
-                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeviceFinder::WakeLock");
-                    wakeLock.setReferenceCounted(false);
-                }
-
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                WifiManager wifiManager = (WifiManager) getApplicationContext()
-                        .getSystemService(Context.WIFI_SERVICE);
-                if (wifiManager != null) {
-                    wifiLock = wifiManager.createWifiLock(
-                            WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DeviceFinder::WifiLock");
-                    wifiLock.setReferenceCounted(false);
-                    multicastLock = wifiManager.createMulticastLock("DeviceFinder::Multicast");
-                    multicastLock.setReferenceCounted(false);
-                }
-
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-                if (alarmManager != null) {
-                    scheduleKeepAliveJob();
-                    scheduleHeartbeatAlarm();
-                }
-
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                Intent reportIntent = new Intent(this, TrackingService.class);
-                reportIntent.setAction("ACTION_ALARM_TRIGGER");
-                int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                        ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                        : PendingIntent.FLAG_UPDATE_CURRENT;
-                // Keep the existing foreground-service PendingIntent behavior on API 26+.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    alarmPendingIntent = PendingIntent.getForegroundService(this, 1001, reportIntent, flags);
-                } else {
-                    alarmPendingIntent = PendingIntent.getService(this, 1001, reportIntent, flags);
-                }
-
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
-                if (sensorManager != null) {
-                    motionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
-                }
-
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                handleIconVisibility(true);
-
-                // SensorManager is kept on the main Looper; these calls are quick and
-                // are posted only after the worker has created the sensor references.
-                handler.post(() -> {
-                    if (!serviceDestroyed) toggleMotionSensor(true);
-                });
-
-                // Location registration and ConnectivityManager IPC run off the UI thread.
-                // Location callbacks are explicitly delivered on the main Looper.
-                requestSingleLocationAndReport();
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                registerNetworkCallback();
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                registerLanHotspotStateReceiver();
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                // Seed Chat, the primary Listener, and Transfer from one immutable startup
-                // snapshot. Do not enqueue a second enumeration for Transfer: a callback could
-                // otherwise publish a newer topology between the two independent captures.
-                ConnectivityManager lanCm = (ConnectivityManager)
-                        getSystemService(Context.CONNECTIVITY_SERVICE);
-                synchronized (lanPathReconcileLock) {
-                    if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
-                    if (lanCm != null) {
-                        try {
-                            LanTransferPathSet startupPaths = currentLanTransferPathSet(lanCm);
-                            refreshLanChatListenerPathPlan(lanCm, "service startup", startupPaths);
-                            // Seed the Path Lifecycle before the primary Listener acquires a version.
-                            triggerRescueListener();
-                            // Reconcile all Transfer resources from exactly the same startup snapshot.
-                            refreshLanTransferTcpListener("service startup", lanCm, startupPaths);
-                        } catch (Exception unavailable) {
-                            FileLogger.logD("CHAT", "Startup LAN Path Set incomplete; retaining last complete "
-                                    + "plan and resources error="
-                                    + unavailable.getClass().getSimpleName());
-                            // A transient snapshot failure must not suppress the primary rescue listener.
-                            triggerRescueListener();
-                        }
-                    } else {
-                        triggerRescueListener();
-                    }
-                }
-                startLocationUpdates();
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                registerBatteryMonitor();
-
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                if (alarmManager == null) {
-                    alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-                    if (alarmManager != null) {
-                        scheduleKeepAliveJob();
-                        scheduleHeartbeatAlarm();
-                        FileLogger.log(this, "ALARM", "启动阶段补建保活与长心跳闹钟");
-                    }
-                }
-
-                // File/network queue flushing is delegated to the existing report executor.
-                handler.postDelayed(() -> {
-                    if (serviceDestroyed) return;
-                    try {
-                        reportExecutor.execute(() -> {
-                            if (!serviceDestroyed) flushPendingReports();
-                        });
-                    } catch (java.util.concurrent.RejectedExecutionException rejected) {
-                        FileLogger.log(this, "REPORT", "启动补发任务队列繁忙，保留离线队列等待下次触发");
-                    }
-                }, 5000L);
-
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                KeepAliveJobService.scheduleJob(this);
-                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
-                requireForegroundPromotionForStartupReady();
-                requireNetworkObserversForStartupReady();
-                startWatchdog();
-                publishStartupReady(true);
-                FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
-                        + (SystemClock.elapsedRealtime() - startupStartedAt));
-            } catch (Exception e) {
-                publishStartupReady(false);
-                FileLogger.log(this, "SERVICE", "后台启动初始化异常: "
-                        + e.getClass().getSimpleName() + ": " + e.getMessage());
-            }
-        }, "TrackingService-Startup");
-        startupThread.setPriority(Thread.NORM_PRIORITY - 1);
-        startupThread.start();
     }
 
     private void startWatchdog() {
@@ -1716,6 +1823,9 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         try {
+            if (!startupReady && retryFailedStartupInitialization()) {
+                return;
+            }
             try {
                 try { startForegroundNotification(); } catch (Exception ignored) {}
 
@@ -11561,6 +11671,7 @@ public class TrackingService extends Service implements LocationListener {
         });
         // A destroyed Service instance must never continue to report startup READY.
         publishStartupReady(false);
+        recordStartupTerminal("DESTROYED", "Service onDestroy");
         // Serialize with scheduleNextReport so no stale hardware alarm survives teardown.
         synchronized (alarmScheduleLock) {
             handler.removeCallbacks(inMemoryReportRunnable);
