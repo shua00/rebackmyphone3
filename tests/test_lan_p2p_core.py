@@ -7690,7 +7690,10 @@ else:
                 self.assertEqual("sent", target_state[0], target_state)
                 self.assertEqual(1, target_state[1], target_state)
                 self.assertGreater(target_state[2], 8, target_state)
-                self.assertEqual("0" * target_state[2], target_state[3], target_state)
+                # The first GROUPCAST discovery flight may already have received
+                # fragment zero from a live peer before the sender process exits.
+                self.assertEqual("1" + ("0" * (target_state[2] - 1)),
+                                 target_state[3], target_state)
 
                 resumed = subprocess.run(
                     [sys.executable, "-u", "-c", sender_code, sender_copy, db_path,
