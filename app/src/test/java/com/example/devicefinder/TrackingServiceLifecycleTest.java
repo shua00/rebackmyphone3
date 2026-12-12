@@ -4392,8 +4392,8 @@ public class TrackingServiceLifecycleTest {
                 (Boolean) retry.invoke(service));
         Thread retryWorker = (Thread) field(service, "startupThread");
         assertNotNull(retryWorker);
-        assertNotSame("recovery must create a new worker only after the failed worker exits",
-                worker, retryWorker);
+        assertTrue("recovery must create a new worker only after the failed worker exits",
+                worker != retryWorker);
         if (retryWorker != null) retryWorker.join(10000L);
         controller.destroy();
     }
