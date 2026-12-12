@@ -20,6 +20,8 @@ public final class LanChatListenerInstance {
     private DatagramSocket socket;
     private Thread thread;
     private boolean stopRequested;
+    private boolean ingressReady;
+    private final long startupStartedAtNanos = System.nanoTime();
 
     /** Legacy compatibility constructor. */
     @Deprecated
@@ -129,6 +131,28 @@ public final class LanChatListenerInstance {
         // Instance, Runtime Lease and Registry Listener share this exact resource token.
         // Revoke it before socket teardown so every captured route binding becomes stale.
         if (resourceOwner != null) resourceOwner.revoke();
+    }
+
+    /** Mark the exact receive loop ready only after its socket and ingress Lease are valid. */
+    public synchronized boolean markIngressReady() {
+        if (stopRequested || ingressReady) return false;
+        ingressReady = true;
+        return true;
+    }
+
+    /**
+     * True only while this incarnation is still starting and remains inside the bounded
+     * self-heal grace window. The caller supplies nanoTime so the boundary is deterministic
+     * in tests and does not create a timer or background worker.
+     */
+    public synchronized boolean isStartingWithinGracePeriod(long nowNanos, long graceNanos) {
+        long ageNanos = nowNanos - startupStartedAtNanos;
+        return !stopRequested && !ingressReady && graceNanos > 0L
+                && ageNanos >= 0L && ageNanos < graceNanos;
+    }
+
+    public synchronized boolean isIngressReady() {
+        return ingressReady && !stopRequested;
     }
 
     public synchronized boolean isStopRequested() {
