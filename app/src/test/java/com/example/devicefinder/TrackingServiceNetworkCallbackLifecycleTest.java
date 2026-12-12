@@ -94,6 +94,61 @@ public class TrackingServiceNetworkCallbackLifecycleTest {
     }
 
     @Test
+    @Config(sdk = 25)
+    public void callbacksFromDestroyedServiceCannotAffectReplacementService() throws Exception {
+        ServiceController<TrackingService> oldController =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService oldService = oldController.get();
+        Method register = TrackingService.class.getDeclaredMethod("registerNetworkCallback");
+        register.setAccessible(true);
+        register.invoke(oldService);
+
+        ConnectivityManager.NetworkCallback oldDefault =
+                (ConnectivityManager.NetworkCallback) field(oldService, "networkCallback");
+        ConnectivityManager.NetworkCallback oldWifi =
+                (ConnectivityManager.NetworkCallback) field(oldService, "wifiLanNetworkCallback");
+        assertNotNull(oldDefault);
+        assertNotNull(oldWifi);
+        oldController.destroy();
+        assertTrue("destroy must fence callbacks before returning",
+                (Boolean) field(oldService, "serviceDestroyed"));
+
+        ServiceController<TrackingService> newController =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService newService = newController.get();
+        try {
+            register.invoke(newService);
+            ConnectivityManager.NetworkCallback newDefault =
+                    (ConnectivityManager.NetworkCallback) field(newService, "networkCallback");
+            ConnectivityManager.NetworkCallback newWifi =
+                    (ConnectivityManager.NetworkCallback) field(newService, "wifiLanNetworkCallback");
+            assertNotNull(newDefault);
+            assertNotNull(newWifi);
+
+            // Deliver every callback shape after the replacement has registered its own pair.
+            oldDefault.onAvailable(null);
+            oldDefault.onLost(null);
+            oldDefault.onCapabilitiesChanged(null, new NetworkCapabilities());
+            oldDefault.onLinkPropertiesChanged(null, new LinkProperties());
+            oldWifi.onAvailable(null);
+            oldWifi.onLost(null);
+            oldWifi.onCapabilitiesChanged(null, new NetworkCapabilities());
+            oldWifi.onLinkPropertiesChanged(null, new LinkProperties());
+
+            assertTrue("late default callbacks must leave replacement handle unchanged",
+                    newDefault == field(newService, "networkCallback"));
+            assertTrue("late Wi-Fi callbacks must leave replacement handle unchanged",
+                    newWifi == field(newService, "wifiLanNetworkCallback"));
+            ShadowConnectivityManager shadow = Shadows.shadowOf(
+                    newService.getSystemService(ConnectivityManager.class));
+            assertEquals("only the replacement Service callback pair may remain registered",
+                    2, shadow.getNetworkCallbacks().size());
+        } finally {
+            newController.destroy();
+        }
+    }
+
+    @Test
     @Config(sdk = 23)
     public void api23RegistersDispatchesAndUnregistersBothObservers() throws Exception {
         assertCallbacksAreOwnedAndRevoked();
