@@ -950,3 +950,37 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 验证：已有候选 Run #3371 仅为 Python/模拟/服务检查通过；Android build skipped；现场设备验证未完成。
 - 授权：仅允许在既有隔离候选范围开展源码、测试和候选修改；不构成生产 runtime 同步授权。
 - 恢复入口：先核实本文件最新 SHA、生产/候选 HEAD、当前 Actions Run，再从批次 A 的调用点审计和测试契约继续；禁止重复已完成审计或扩大到无关 INIT/Dialer 工作。
+
+
+## 3.22 候选实施进展：新消息路由资格与 GROUPCAST 首发顺序（2026-12-12）
+
+### 当前精确基线
+
+- 本次写入前生产权威分支 HEAD：`23ff713e8b7312e81650935e9d5040d5d0a0c9a3`；本次仍只更新生产治理文档，不同步 runtime。
+- 当前隔离候选分支 `test/trackingservice-network-snapshot-extraction-20261212` HEAD：`9dd2a3ca722819f0bd00943fc5ada35935d7cbad`。
+- 候选 Actions Run [48959802700](https://github.com/shua00/rebackmyphone3/actions/runs/48959802700) completed/success：Python **696 tests passed / 2 skipped**；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟 Windows/Ubuntu、Armbian minimal package 均 success。Android change detection success，但 Android build skipped（本批未修改 Android 源码）。
+
+### 已实施的候选改动
+
+1. **新消息发送资格收紧**：Python `send_outbox_to_active_peers` 首发路径改用 `load_active_pending_targets`，只向当前 active 且 Lease 未过期的 Peer 路由发送；历史 Peer 快照继续用于保留身份/固定收件人，不再直接授权新消息单播。
+2. **长消息同等约束**：server2、Rescue2、独立 chat.py 的长消息分片首发均先取得当前有效目标路由，再进行单播分片；不再绕过短消息资格检查直接使用历史快照 endpoint。
+3. **GROUPCAST 语义补齐**：Rescue2 的全体群发与独立 chat.py 的 all-known-peers 发送均保留创建时的固定收件人快照，同时允许本消息在明确的发现窗口内接纳新 Peer；DIRECT 的已知目标不因历史 endpoint 自动回退。
+4. **修复 ACK/发现窗口竞态**：server2、Rescue2、chat.py 均先启动并发送本消息的有界 GROUPCAST 发现流，再向已知有效路由单播。避免已知 Peer 的快速 ACK 在发现窗口打开前改变 Outbox 状态，使未知 Peer 错过首轮群发。消息 ID、逐 Peer ACK、去重与固定收件人语义保持不变。
+5. **窗口状态语义**：GROUPCAST 即使已知 Peer 全部 ACK，也可在有界发现窗口关闭前保持 `discovery_pending`；窗口到期后才统一结算为 delivered/pending/waiting_peers。测试按这一持久化窗口语义验证，不把“已知目标 ACK”误当成发现窗口已结束。
+
+### 验证边界
+
+- Run #3402 的 Python 全套测试为 696 passed、2 skipped；Stage 0 listener isolation 的自动化集成测试包含在其中并通过。
+- 这不是 Android 构建证据，不是 ZTE/Note8/R4X 真机互发/群发证据，也不是现场网络切换和静置资源验收。
+- Stage 0 仍保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产 runtime 仍冻结。不得将候选 CI 通过表述为现场问题全部解决。
+
+### 尚未完成的工作
+
+- **Android 批次 B**：对照已有 `LanChatRetryPolicy`、Peer×Path Registry 与 TrackingService 真实调用链，验证 ACK pending 是否仍导致多余 `message-discovery` HELLO；增加 Service 级时序测试。当前候选没有 Android runtime 改动。
+- **Python 批次 C/D**：继续核实每接口广播目的地址、发送/接收/认证/准入/ACK 分阶段诊断；解决入站 UDP 数据包本地 Path 归属的可移植方案；处理 Rescue2 空闲 worker 每秒唤醒与广播 fallback 边界。
+- **现场验收**：ZTE、Note8、R4X 双向互发、首轮群发与 ACK、Rescue2/server2 独立运行及并存、Wi-Fi/VPN/热点/切网恢复、静置资源。
+- 候选分支仍是隔离验证载体，差异范围大且含其他既有变更；不得整体合并。只审查本批目标文件和精确提交范围。
+
+### 恢复入口
+
+从候选 HEAD `9dd2a3ca722819f0bd00943fc5ada35935d7cbad` 与 Run #3402 继续；先完成 Android 批次 B 的测试契约，再处理 Python 多接口/恢复调度，不重复已通过的 Python 新消息资格与 GROUPCAST 顺序审计。生产 runtime 不动，Stage 0 状态不变。
