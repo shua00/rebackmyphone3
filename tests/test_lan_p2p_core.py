@@ -1623,6 +1623,7 @@ class LanP2PCoreTests(unittest.TestCase):
                     "is_outgoing_discovery_pending": lambda *args: discovery_open[0],
                     "is_supported_peer_udp_port": lambda port: supported_port[0],
                     "acknowledge_outgoing_message": lambda *args: ack_calls.append(args) or True,
+                    "_remove_chat_fallback_for_message": lambda *args: True,
                     "_diag_event": lambda *args, **kwargs: None,
                 }
                 exec(compile(ast.Module(body=[handler_node], type_ignores=[]),
