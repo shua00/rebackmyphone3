@@ -283,6 +283,9 @@ public class TrackingService extends Service implements LocationListener {
     private static final String PREF_STARTUP_PREVIOUS_OUTCOME = "startup_previous_outcome_v1";
     private static final String PREF_STARTUP_PREVIOUS_FAILURE = "startup_previous_failure_v1";
     private static final String PREF_STARTUP_PREVIOUS_UPDATED_AT = "startup_previous_updated_at_v1";
+    // The newest live Service owns the persisted startup record. A late worker from an
+    // older instance may finish cleanup, but must never overwrite the replacement's state.
+    private static volatile String activeStartupServiceInstanceId = "";
     private final Object startupStateLock = new Object();
     // Serializes system callback/location registration with service teardown.
     private final Object singleLocationRequestLock = new Object();
@@ -932,8 +935,22 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    static boolean isStartupStateOwner(String writerInstanceId, String activeInstanceId) {
+        return writerInstanceId != null && !writerInstanceId.isEmpty()
+                && writerInstanceId.equals(activeInstanceId);
+    }
+
+    private boolean ownsStartupState() {
+        return isStartupStateOwner(serviceInstanceId, activeStartupServiceInstanceId);
+    }
+
     private void persistStartupStateLocked() {
         try {
+            if (!ownsStartupState()) {
+                FileLogger.logD("SERVICE", "Skip stale startup diagnostic write instance="
+                        + serviceInstanceId);
+                return;
+            }
             android.content.SharedPreferences.Editor editor =
                     getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
                             .putString(PREF_STARTUP_STAGE, startupStage)
@@ -956,7 +973,8 @@ public class TrackingService extends Service implements LocationListener {
     /** Persist only stage transitions; no timer, polling, or periodic disk writes. */
     private void recordStartupStage(String stage) {
         synchronized (startupStateLock) {
-            if (serviceDestroyed || stage == null || stage.equals(startupStage)) return;
+            if (serviceDestroyed || !ownsStartupState()
+                    || stage == null || stage.equals(startupStage)) return;
             startupStage = stage;
             startupOutcome = "RUNNING";
             startupFailure = "";
@@ -966,7 +984,8 @@ public class TrackingService extends Service implements LocationListener {
 
     private void recordStartupTerminal(String outcome, String detail) {
         synchronized (startupStateLock) {
-            if ("DESTROYED".equals(startupOutcome) && !"DESTROYED".equals(outcome)) return;
+            if (!ownsStartupState()
+                    || ("DESTROYED".equals(startupOutcome) && !"DESTROYED".equals(outcome))) return;
             startupOutcome = outcome;
             startupFailure = detail == null ? "" : detail.substring(0, Math.min(256, detail.length()));
             persistStartupStateLocked();
@@ -982,7 +1001,8 @@ public class TrackingService extends Service implements LocationListener {
 
     private void startStartupInitializationWorker() {
         synchronized (startupStateLock) {
-            if (serviceDestroyed || (startupThread != null && startupThread.isAlive())) return;
+            if (serviceDestroyed || !ownsStartupState()
+                    || (startupThread != null && startupThread.isAlive())) return;
             startupReady = false;
             startupStage = "WORKER_START";
             startupOutcome = "RUNNING";
@@ -1175,6 +1195,7 @@ public class TrackingService extends Service implements LocationListener {
 
     private void publishStartupReady(boolean ready) {
         synchronized (startupStateLock) {
+            if (!ownsStartupState()) return;
             startupReady = ready && !serviceDestroyed;
         }
     }
@@ -1243,6 +1264,7 @@ public class TrackingService extends Service implements LocationListener {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeStartupServiceInstanceId = serviceInstanceId;
         archivePreviousStartupState();
         startupReady = false;
         recordStartupStage("SERVICE_CREATED");
