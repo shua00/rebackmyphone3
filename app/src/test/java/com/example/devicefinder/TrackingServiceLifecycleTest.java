@@ -4204,4 +4204,29 @@ public class TrackingServiceLifecycleTest {
                 (Boolean) starting.invoke(service));
     }
 
+    @Test
+    public void startupRecoveryRetriesOnlyTerminalIncompleteInitialization() {
+        assertTrue("a failed startup with no live worker must retry the full initialization",
+                TrackingService.shouldRetryStartupInitialization(
+                        false, false, false, "FAILED"));
+        assertTrue("an interrupted startup with no live worker must retry the full initialization",
+                TrackingService.shouldRetryStartupInitialization(
+                        false, false, false, "INTERRUPTED"));
+        assertTrue("an early-exit startup must retry the full initialization",
+                TrackingService.shouldRetryStartupInitialization(
+                        false, false, false, "ABORTED"));
+        assertFalse("a live startup worker must never be duplicated",
+                TrackingService.shouldRetryStartupInitialization(
+                        false, true, false, "FAILED"));
+        assertFalse("READY must not start another initialization pass",
+                TrackingService.shouldRetryStartupInitialization(
+                        true, false, false, "READY"));
+        assertFalse("a destroyed Service must never restart its initialization",
+                TrackingService.shouldRetryStartupInitialization(
+                        false, false, true, "FAILED"));
+        assertFalse("a still-running startup is not a terminal recovery candidate",
+                TrackingService.shouldRetryStartupInitialization(
+                        false, false, false, "RUNNING"));
+    }
+
 }
