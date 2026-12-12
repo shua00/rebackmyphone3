@@ -4136,4 +4136,38 @@ public class TrackingServiceLifecycleTest {
     }
 
 
+
+    @Test
+    public void startupReadyNetworkObserverGateRejectsPartialOrUnregisteredPair() throws Exception {
+        TrackingService service = new TrackingService();
+        java.lang.reflect.Method requireNetwork = TrackingService.class.getDeclaredMethod(
+                "requireNetworkObserversForStartupReady");
+        requireNetwork.setAccessible(true);
+
+        setField(service, "networkCallbacksRegistered", false);
+        setField(service, "networkCallback", new ConnectivityManager.NetworkCallback());
+        setField(service, "wifiLanNetworkCallback", new ConnectivityManager.NetworkCallback());
+        try {
+            requireNetwork.invoke(service);
+            assertTrue("registration flag false must reject READY even when handles remain", false);
+        } catch (java.lang.reflect.InvocationTargetException expected) {
+            assertTrue(expected.getCause() instanceof IllegalStateException);
+        }
+
+        setField(service, "networkCallbacksRegistered", true);
+        setField(service, "wifiLanNetworkCallback", null);
+        try {
+            requireNetwork.invoke(service);
+            assertTrue("missing Wi-Fi observer must reject READY", false);
+        } catch (java.lang.reflect.InvocationTargetException expected) {
+            assertTrue(expected.getCause() instanceof IllegalStateException);
+        }
+
+        setField(service, "wifiLanNetworkCallback", new ConnectivityManager.NetworkCallback());
+        requireNetwork.invoke(service);
+        assertFalse("checking observer readiness must not itself publish READY",
+                booleanField(service, "startupReady"));
+    }
+
+
 }
