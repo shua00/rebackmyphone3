@@ -823,11 +823,17 @@ def _retry_deferred_v2_peer_recoveries():
             remaining = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
             if remaining is None or remaining <= 0:
                 break
-            _V2_RECOVERY_WAKE_EVENT.wait(remaining)
+            # A new ACK/fragment ACK/peer challenge is stronger evidence than the
+            # previously calculated retry deadline. Consume the wake and rescan now;
+            # do not clear it and then continue sleeping until the stale deadline.
+            woke_for_new_work = _V2_RECOVERY_WAKE_EVENT.wait(remaining)
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_WAKE_EVENT.clear()
             if _V2_STOP_EVENT.is_set():
                 return
+            if woke_for_new_work:
+                next_scan_at_ms = None
+                break
         wait_timeout = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
         _V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)
         # Clear under the producer lock so an ACK arriving around the queue snapshot
