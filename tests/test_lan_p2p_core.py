@@ -1811,6 +1811,22 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("return false", ack[failure_catch:])
 
 
+    def test_android_chat_message_ingress_restricts_supported_lan_service_ports(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = source.index('if ("chat.message".equals(type))')
+        end = source.index("\\n        } catch (Exception e)", start)
+        handler = source[start:end]
+        self.assertIn("int sourcePort = packet.getPort()", handler)
+        for port in (8888, 8887, 8889, 8890):
+            self.assertIn("sourcePort == " + str(port), handler)
+        self.assertIn("|| !(sourcePort == 8888 || sourcePort == 8887", handler)
+        self.assertLess(handler.index("sourcePort == 8888"),
+                        handler.index("pendingLanChatV2Receives.putIfAbsent("))
+
+
     def test_android_inflight_duplicate_receive_is_coalesced_and_rejection_is_retryable(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (
