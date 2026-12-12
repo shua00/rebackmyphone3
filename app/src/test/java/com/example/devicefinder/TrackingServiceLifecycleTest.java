@@ -404,6 +404,46 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void startupReadyRequiresSuccessfulForegroundPromotion() throws Exception {
+        TrackingService service = new TrackingService();
+        java.lang.reflect.Method publish = TrackingService.class.getDeclaredMethod(
+                "publishStartupReadyAfterForegroundCheck");
+        publish.setAccessible(true);
+
+        setField(service, "isForegroundStarted", false);
+        try {
+            publish.invoke(service);
+            fail("READY must not publish when both foreground promotion attempts failed");
+        } catch (java.lang.reflect.InvocationTargetException expected) {
+            assertTrue(expected.getCause() instanceof IllegalStateException);
+        }
+        assertFalse("failed foreground promotion must leave Service not READY",
+                booleanField(service, "startupReady"));
+
+        setField(service, "isForegroundStarted", true);
+        publish.invoke(service);
+        assertTrue("successful foreground promotion permits READY publication",
+                booleanField(service, "startupReady"));
+    }
+
+    @Test
+    public void listenerSelfCheckDoesNotTrustTheRunningFlagAlone() throws Exception {
+        TrackingService service = new TrackingService();
+        setField(service, "isListeningForRescue", true);
+        java.lang.reflect.Method healthy = TrackingService.class.getDeclaredMethod(
+                "isPrimaryLanListenerHealthy");
+        healthy.setAccessible(true);
+        assertFalse("running flag without a live socket/thread/Lease is not healthy",
+                (Boolean) healthy.invoke(service));
+
+        java.lang.reflect.Method status = TrackingService.class.getDeclaredMethod(
+                "getLanListenerSelfCheckStatus");
+        status.setAccessible(true);
+        assertEquals("no valid LAN Path must be reported as unavailable, not READY",
+                "不可用（无有效 LAN Path）", status.invoke(service));
+    }
+
+    @Test
     public void recoveredCompletePathPlanUpgradesLegacyPrimaryListenerOwnership() {
         LanChatListenerInstance legacy =
                 new LanChatListenerInstance("wifi:legacy-primary", 1L);
