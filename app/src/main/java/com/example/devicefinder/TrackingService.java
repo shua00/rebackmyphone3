@@ -1882,7 +1882,11 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     static boolean isNetworkRefreshGenerationChanged(long previous, long current) {
-        return current >= 0L && (previous < 0L || current != previous);
+        return previous >= 0L && current >= 0L && current != previous;
+    }
+
+    static boolean isInitialNetworkRefreshGeneration(long previous, long current) {
+        return previous < 0L && current >= 0L;
     }
 
     /** VPN is the active logical transport even when its underlay is Wi-Fi or cellular. */
@@ -5529,6 +5533,7 @@ public class TrackingService extends Service implements LocationListener {
             long currentGeneration = snapshot.optLong("network_generation", -1L);
             long previousGeneration = lastNetworkRefreshGeneration;
             boolean changed = isNetworkRefreshGenerationChanged(previousGeneration, currentGeneration);
+            boolean initial = isInitialNetworkRefreshGeneration(previousGeneration, currentGeneration);
             if (currentGeneration >= 0L) lastNetworkRefreshGeneration = currentGeneration;
             String state = snapshot.optString("transport", "UNKNOWN");
             if (changed) {
@@ -5537,12 +5542,16 @@ public class TrackingService extends Service implements LocationListener {
                         + " | 前缀=" + snapshot.optString("subnet_prefix", "-")
                         + " | generation=" + currentGeneration);
                 sendReport(true, false);
-                if ("WIFI".equals(state) || "ETHERNET".equals(state)) {
-                    flushPendingReports();
-                    triggerRescueListener();
-                    // Only a new effective network generation is a recovery event.
-                    retryPendingLanChatMessages(true);
-                }
+            } else if (initial) {
+                FileLogger.logD("NETWORK", "网络状态基线建立: " + state
+                        + " generation=" + currentGeneration);
+            }
+            if ((changed || initial) && ("WIFI".equals(state) || "ETHERNET".equals(state))) {
+                flushPendingReports();
+                if (changed) triggerRescueListener();
+                // Initial baseline preserves startup recovery; only an actual change is logged
+                // and reported as a network transition.
+                retryPendingLanChatMessages(true);
             }
         } catch (Exception e) {
             FileLogger.log(TrackingService.this, "NETWORK", "⚠️ 刷新网络状态失败: " + e.getMessage());
