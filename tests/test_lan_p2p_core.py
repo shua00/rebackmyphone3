@@ -1578,7 +1578,7 @@ class LanP2PCoreTests(unittest.TestCase):
                 range(2)))
         self.assertEqual(sum(1 for result in results if result), 1)
 
-    def test_python_chat_ack_requires_verified_peer_route_in_all_services(self):
+    def test_python_chat_ack_admits_first_discovery_peers_consistently(self):
         repo_root = Path(__file__).resolve().parents[1]
         for filename in ("rescue2.py", "chat.py", "server2.py"):
             with self.subTest(service=filename):
@@ -1588,12 +1588,12 @@ class LanP2PCoreTests(unittest.TestCase):
                 handler = source[start:end]
                 self.assertIn("active_route = peer_endpoint_matches(", handler)
                 self.assertIn("sent_endpoint_route = outgoing_ack_endpoint_matches(", handler)
-                self.assertIn("active_route or sent_endpoint_route", handler)
-                if filename == "server2.py":
-                    self.assertIn("is_outgoing_discovery_pending(", handler)
-                else:
-                    self.assertNotIn("is_outgoing_discovery_pending(", handler)
+                self.assertIn("is_outgoing_discovery_pending(", handler)
+                self.assertIn("active_route or sent_endpoint_route or discovery_pending", handler)
+                self.assertIn("is_supported_peer_udp_port(addr[1])", handler)
+                self.assertIn('envelope.get("status") == "stored"', handler)
                 self.assertNotIn("discovery_ack", handler)
+
 
     def test_peer_challenge_rejects_unregistered_udp_service_ports(self):
         from lan_p2p_core import remember_peer_challenge, complete_peer_challenge
