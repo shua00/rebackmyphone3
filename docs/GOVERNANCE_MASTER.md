@@ -650,3 +650,24 @@
 - R-DISCOVERY 初步静态观察：TrackingService 声明 `PEER_DISCOVERY_REFRESH_MS=30000`，当前调用链未见使用；实际消息发现准入使用 `LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS=1500`。固定目标中任一未 ACK target 的 `attemptCount>0` 会使 `discoveryNeeded=true`；`peerDiscoveryInFlight` 在广播数据报发送结束后即清除，而 challenge nonce 仍可存活至超时。现有 `LanChatRetryPolicyTest` 覆盖纯策略冷却函数，但未覆盖多消息/多路径下的 Service 级发现合并与资源计数。这些是待验证的风险点，不是已确认生产缺陷。
 - R-RESOURCE 后续核验范围：Probe/Peer/Send/IO Executor 队列与线程上限、调度任务合并/撤销、pending challenge 与 endpoint candidate 生命周期、每路径广播数据报数量、无伙伴静置期间 CPU/唤醒/网络流量。先读取当前实现和已有基线，不增加常驻线程或轮询。
 - 生产 CI 后的 docs-only 状态更新不改变运行时代码；本节不表示 R-DISCOVERY/R-RESOURCE 已完成，也不关闭 Stage 0 或其他未关闭审计线。
+
+
+
+## 3.14 Android / Python 独立自治、协议协同与主动/被动发现原则（2026-12-12）
+
+本节为 Android、Python、server2/rescue2 与 LAN P2P 跨端治理的共同架构约束；适用于后续设计、实现、测试和审查。它约束协议语义与依赖边界，不要求两端采用相同内部实现。
+
+1. **双端独立自治（Independent Operation）**：Android 与 Python 各自必须具备独立的节点发现、Peer/Path 状态维护、消息发送/接收、逐目标 ACK、持久化和故障恢复能力。任一端离线、重启、升级或暂时不可达，不得使另一端的端内通信能力失效。
+2. **协议协同、实现解耦（Protocol Interoperability without Runtime Dependency）**：跨端只通过公开、稳定、版本化的协议语义协作；不得要求 Android 读取 Python 内部数据库/类/线程/服务状态，也不得要求 Python 依赖 Android Service、内部状态或生命周期。不得以“统一实现”为由引入跨语言运行时依赖或单点服务依赖。
+3. **主动发现 + 被动发现互补（Active + Passive Discovery）**：
+   - 主动发现用于启动、明确网络/Path 变化、Listener 恢复、路由缺失和低频补盲；必须有界、可合并、按 Peer×Path 控制，不允许每条消息独立制造广播或扫描。
+   - 被动发现从经过协议校验的 HELLO/ACK、认证挑战、消息与 ACK 等真实入站流量学习 Peer/Path 事实；必须校验身份、nonce/挑战、来源路径及当前代际，不能把任意 UDP 来源或单纯 IP 变化当成可信 Peer。
+   - 两类发现更新同一端内的 Peer/Path 权威状态，不能产生两套互相覆盖的身份/路由账本。被动发现不能保证静默节点可见，因此保留低频、有限主动补盲。
+4. **发现与投递分离（Discovery != Delivery）**：发现成功不代表消息送达；ACK 只证明对应消息/目标在协议定义范围内完成确认，不证明 Peer 永久在线。固定收件人快照、有限 Discovery Window、新 Peer 准入、逐目标 ACK、Outbox 持久化/恢复必须各自有明确状态和时序边界。
+5. **路径与身份分离（Identity != Endpoint）**：设备身份不由 IP、SSID、网关或接口地址定义；Peer 可有多个 Path。Path Generation、Listener Lease、Route Binding 和 Peer Identity 不得混为一个状态。旧代际、过期 Lease 或未经验证 endpoint 不得覆盖/授权当前路径。
+6. **事件驱动与低资源（Event-driven / Bounded Resource）**：网络/Listener/认证/ACK 等真实事件优先触发状态更新和恢复；无伙伴静置时不得持续高频扫描、轮询或广播。消息重试调度、发现探测预算、认证挑战生命周期分别计量，调度唤醒不等于发送尝试，发送尝试不等于发现探测。
+7. **跨端验收与证据边界**：分别验证 Android-only、Python-only、Android↔Android、Android↔Python/server2；覆盖双向消息、三节点群发、混合已知/未知 Peer、发现窗口内外准入、部分/迟到/重复 ACK、Outbox 恢复、路径切换与旧 endpoint 淘汰、服务重启及一端离线。CI/模拟器通过不得替代真实 LAN/OEM/部署验收。
+
+**本轮应用范围**：12/12 三机日志中的部分 ACK、重复 message-discovery、Android↔Android 互发可靠性；server2 群发首次遗漏未登记在线设备；Android↔server2 Peer 认证/列表更新/ACK；多网卡/VPN/热点路径判定；Android 与 server2 关键文件日志。先沿调用链核实已有机制和真实根因，再按根因成组做隔离候选修复；不得重复实现已有 mixed-recipient discovery/window，也不得只修 Python 或只修 Android。
+
+**状态边界**：本节为架构原则与验收约束记录，不代表本轮问题已修复或 Stage 0 已通过。本次仅更新生产权威治理文档；生产 runtime、测试代码、协议、数据库 schema、依赖、workflow、PR/合并和部署均未因此改变。Stage 0 仍按既有门禁执行。
