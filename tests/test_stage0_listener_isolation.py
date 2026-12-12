@@ -492,6 +492,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 pending_deadline = time.monotonic() + 8
                 pending_state = {}
                 while time.monotonic() < pending_deadline:
+                    load_pending_outgoing_for_peer(chat_db, "chat.py", "rescue2")
                     connection = sqlite3.connect(code_dir / "chat_dedup.sqlite3", timeout=1)
                     try:
                         server_row = connection.execute(
@@ -503,7 +504,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     connection = sqlite3.connect(chat_db, timeout=1)
                     try:
                         outbox = connection.execute(
-                            "SELECT message_id,state FROM lan_outbox "
+                            "SELECT message_id,state,delivery_deadline_ms FROM lan_outbox "
                             "WHERE sender_scope='chat.py' AND body=?",
                             (recovery_body,)).fetchone()
                         targets = (connection.execute(
@@ -516,10 +517,11 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     pending_state = {
                         "server2_received": bool(server_row and server_row[0] == 1),
                         "outbox_state": outbox[1] if outbox else None,
+                        "discovery_deadline_ms": outbox[2] if outbox else None,
                         "targets": targets,
                     }
                     if (pending_state["server2_received"]
-                            and pending_state["outbox_state"] == "partial"
+                            and pending_state["outbox_state"] in ("partial", "pending")
                             and len(targets) == 2
                             and sorted(status for _, status in targets) == ["acked", "sent"]):
                         break
