@@ -66,6 +66,20 @@ public class TrackingServiceMaintenanceCoalescingTest {
     }
 
     @Test
+    public void incompleteNetworkSnapshotCannotAuthorizeGenerationProcessing() throws Exception {
+        org.json.JSONObject complete = new org.json.JSONObject();
+        complete.put("snapshot_complete", 1);
+        org.json.JSONObject incomplete = new org.json.JSONObject();
+        incomplete.put("snapshot_complete", 0);
+        org.json.JSONObject missing = new org.json.JSONObject();
+
+        assertTrue(TrackingService.isNetworkSnapshotComplete(complete));
+        assertFalse(TrackingService.isNetworkSnapshotComplete(incomplete));
+        assertFalse(TrackingService.isNetworkSnapshotComplete(missing));
+        assertFalse(TrackingService.isNetworkSnapshotComplete(null));
+    }
+
+    @Test
     public void networkRefreshOnlyTreatsANewEffectiveGenerationAsAChange() {
         assertFalse("first observation establishes a baseline, not a transition",
                 TrackingService.isNetworkRefreshGenerationChanged(-1L, 7L));
