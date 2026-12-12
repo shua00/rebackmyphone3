@@ -901,13 +901,19 @@ public class TrackingService extends Service implements LocationListener {
 
     private void persistStartupStateLocked() {
         try {
-            getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
-                    .putString(PREF_STARTUP_STAGE, startupStage)
-                    .putString(PREF_STARTUP_OUTCOME, startupOutcome)
-                    .putString(PREF_STARTUP_FAILURE, startupFailure)
-                    .putLong(PREF_STARTUP_UPDATED_AT, System.currentTimeMillis())
-                    .putString(PREF_STARTUP_INSTANCE, serviceInstanceId)
-                    .apply();
+            android.content.SharedPreferences.Editor editor =
+                    getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                            .putString(PREF_STARTUP_STAGE, startupStage)
+                            .putString(PREF_STARTUP_OUTCOME, startupOutcome)
+                            .putString(PREF_STARTUP_FAILURE, startupFailure)
+                            .putLong(PREF_STARTUP_UPDATED_AT, System.currentTimeMillis())
+                            .putString(PREF_STARTUP_INSTANCE, serviceInstanceId);
+            // Stage changes are committed from the background startup worker before it
+            // advances; the initial onCreate marker remains non-blocking on the main thread.
+            if (Looper.myLooper() == Looper.getMainLooper()) editor.apply();
+            else if (!editor.commit()) {
+                FileLogger.logD("SERVICE", "Startup diagnostic state commit returned false");
+            }
         } catch (Exception persistenceFailure) {
             FileLogger.logD("SERVICE", "Startup diagnostic state persistence unavailable: "
                     + persistenceFailure.getClass().getSimpleName());
@@ -1127,6 +1133,8 @@ public class TrackingService extends Service implements LocationListener {
                     startupOutcome)) return false;
             FileLogger.log(this, "SERVICE", "检测到完整初始化未完成，按原初始化顺序启动一次恢复重试"
                     + " stage=" + startupStage + " outcome=" + startupOutcome);
+            // Retry foreground promotion as well; the initial onCreate attempt may have failed.
+            try { startForegroundNotification(); } catch (Exception ignored) {}
             startStartupInitializationWorker();
             return startupThread != null && startupThread.isAlive();
         }
