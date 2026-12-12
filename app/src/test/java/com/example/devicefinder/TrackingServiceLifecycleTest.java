@@ -387,6 +387,20 @@ public class TrackingServiceLifecycleTest {
         return declaredField(target, name).getBoolean(target);
     }
 
+
+    public static class StartupStageFaultInjectionService extends TrackingService {
+        volatile String failAtStage;
+        final CountDownLatch injectedFailure = new CountDownLatch(1);
+
+        @Override
+        void onStartupStageTransition(String stage) {
+            if (stage != null && stage.equals(failAtStage)) {
+                injectedFailure.countDown();
+                throw new IllegalStateException("injected startup failure at " + stage);
+            }
+        }
+    }
+
     @Test
     public void startupReadyBelongsToItsServiceInstanceAndIsClearedOnDestroy() throws Exception {
         TrackingService first = new TrackingService();
@@ -4338,6 +4352,31 @@ public class TrackingServiceLifecycleTest {
         assertFalse(TrackingService.isStartupStateOwner("", ""));
         assertFalse(TrackingService.isStartupStateOwner(null, "instance-B"));
         assertFalse(TrackingService.isStartupStateOwner("instance-A", null));
+    }
+
+
+    @Test
+    public void injectedStartupStageFailureIsPersistedAndRetryable() throws Exception {
+        ServiceController<StartupStageFaultInjectionService> controller =
+                Robolectric.buildService(StartupStageFaultInjectionService.class);
+        StartupStageFaultInjectionService service = controller.get();
+        service.failAtStage = "NETWORK_OBSERVERS";
+        controller.create();
+
+        assertTrue("the selected startup stage must be reached",
+                service.injectedFailure.await(5L, TimeUnit.SECONDS));
+        Thread worker = (Thread) field(service, "startupThread");
+        if (worker != null) worker.join(5000L);
+
+        assertEquals("NETWORK_OBSERVERS", field(service, "startupStage"));
+        assertEquals("FAILED", field(service, "startupOutcome"));
+        assertFalse("a failed initialization must not publish READY",
+                booleanField(service, "startupReady"));
+        assertTrue("a terminal failure with no live worker must be eligible for full retry",
+                TrackingService.shouldRetryStartupInitialization(
+                        false, worker != null && worker.isAlive(), false,
+                        (String) field(service, "startupOutcome")));
+        controller.destroy();
     }
 
 }
