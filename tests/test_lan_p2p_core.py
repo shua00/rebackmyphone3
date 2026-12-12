@@ -6767,6 +6767,43 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
 
 
 
+class PythonChatDeliveryDiagnosticsTests(unittest.TestCase):
+    def test_chat_py_has_bounded_privacy_safe_ingress_and_delivery_diagnostics(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "chat.py").read_text(encoding="utf-8")
+        ast.parse(source)
+        self.assertIn("RotatingFileHandler", source)
+        self.assertIn("maxBytes=4 * 1024 * 1024", source)
+        self.assertIn("backupCount=4", source)
+        self.assertIn("chat_runtime.log", source)
+        self.assertIn("_DIAG_ALLOWED_FIELDS", source)
+        self.assertIn('"message_id"', source[source.index("_DIAG_ALLOWED_FIELDS"):source.index("def _diag_event(")])
+        self.assertIn("udp_v2_packet_received", source)
+        self.assertIn("udp_v2_packet_rejected", source)
+        self.assertIn("udp_v2_packet_authenticated", source)
+        self.assertIn("udp_v2_dispatch_queue_full", source)
+        self.assertIn("chat_message_persisted", source)
+        self.assertIn("chat_message_persist_rejected", source)
+        self.assertIn("chat_ack_sent", source)
+        self.assertIn("chat_ack_send_failed", source)
+        self.assertIn("chat_ack_received", source)
+        self.assertIn("chat_ack_persisted", source)
+        diag = source[source.index("def _diag_event("):source.index("def _claim_chat_message(")]
+        self.assertNotIn("body", diag)
+        self.assertNotIn("content", diag)
+        self.assertIn("if key not in _DIAG_ALLOWED_FIELDS", diag)
+
+    def test_server2_chat_ack_tx_records_actual_sendto_byte_count(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index('    if packet_type != "chat.message":')
+        end = source.index("\n\ndef send_udp_chat_from_listener", start)
+        handler = source[start:end]
+        self.assertIn("ack_bytes = encode_packet(ack_packet, RESCUE_SECRET)", handler)
+        self.assertIn("ack_sent = sock.sendto(ack_bytes, addr)", handler)
+        self.assertIn("bytes=ack_sent", handler)
+
+
 class AndroidLanChatFragmentWindowAdvanceTests(unittest.TestCase):
     def test_fragment_ack_advances_next_window_without_retry_budget_or_fifo_lock(self):
         repo_root = Path(__file__).resolve().parents[1]
