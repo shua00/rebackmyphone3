@@ -8098,6 +8098,7 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                         "_V2_RECOVERY_RETRY_LOCK": __import__("threading").Lock(),
                         "_V2_RECOVERY_WAKE_EVENT": __import__("threading").Event(),
                         "list_known_peer_snapshot": lambda *args, **kwargs: peer_rows,
+                        "load_active_pending_targets": lambda *args, **kwargs: peer_rows,
                         "encode_packet": encode,
                         "build_authenticated_chat_fragment_packets":
                             lambda *args, **kwargs: [{"type": "chat.fragment"}],
