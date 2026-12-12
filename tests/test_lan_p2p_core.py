@@ -4225,7 +4225,9 @@ class LanP2PCoreTests(unittest.TestCase):
             if filename in ("server2.py", "chat.py"):
                 self.assertIn("supervise_recovery_worker(", supervisor, filename)
                 self.assertIn("on_error=_log_worker_error", supervisor, filename)
-                self.assertIn("stop_event=_V2_STOP_EVENT", supervisor, filename)
+                if filename == "chat.py":
+                    self.assertIn("stop_event=_V2_STOP_EVENT", supervisor, filename)
+                    self.assertIn("sleep_fn=_V2_STOP_EVENT.wait", supervisor, filename)
             else:
                 self.assertIn("_retry_deferred_v2_peer_recoveries()", supervisor, filename)
                 self.assertIn("except Exception as exc:", supervisor, filename)
