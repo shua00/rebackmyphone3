@@ -2388,6 +2388,8 @@ class LanP2PCoreTests(unittest.TestCase):
         source = (
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
+        create = extract_java_method(source, "public void onCreate()")
+        archive = extract_java_method(source, "private void archivePreviousStartupState()")
         persist = extract_java_method(source, "private void persistStartupStateLocked()")
         stage = extract_java_method(source, "private void recordStartupStage(")
         terminal = extract_java_method(source, "private void recordStartupTerminal(")
@@ -2400,6 +2402,12 @@ class LanP2PCoreTests(unittest.TestCase):
             "PREF_STARTUP_UPDATED_AT", "PREF_STARTUP_INSTANCE",
         ):
             self.assertIn(key, persist)
+        self.assertLess(create.index("archivePreviousStartupState();"),
+                        create.index('recordStartupStage("SERVICE_CREATED")'))
+        self.assertIn('"RUNNING".equals(previousOutcome)', archive)
+        self.assertIn('"INTERRUPTED"', archive)
+        self.assertIn("PREF_STARTUP_PREVIOUS_STAGE", archive)
+        self.assertIn("PREF_STARTUP_PREVIOUS_OUTCOME", archive)
         self.assertIn("stage.equals(startupStage)", stage)
         self.assertIn('startupOutcome = "RUNNING"', stage)
         self.assertIn('startupOutcome = outcome', terminal)
