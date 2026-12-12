@@ -1900,10 +1900,19 @@ public class TrackingService extends Service implements LocationListener {
     /** VPN is the active logical transport even when its underlay is Wi-Fi or cellular. */
     static String transportForCapabilities(NetworkCapabilities capabilities) {
         if (capabilities == null) return "UNKNOWN";
-        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return "VPN";
-        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "WIFI";
-        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "MOBILE";
-        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "ETHERNET";
+        return transportForCapabilities(
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+    }
+
+    static String transportForCapabilities(
+            boolean vpn, boolean wifi, boolean cellular, boolean ethernet) {
+        if (vpn) return "VPN";
+        if (wifi) return "WIFI";
+        if (cellular) return "MOBILE";
+        if (ethernet) return "ETHERNET";
         return "OTHER";
     }
 
