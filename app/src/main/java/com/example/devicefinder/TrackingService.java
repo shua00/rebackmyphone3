@@ -552,6 +552,8 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.atomic.AtomicBoolean(false);
     // 与 buildNetworkSnapshot 的关键路径代数对齐；普通 capabilities/link 回调不应清空有效 peer。
     private volatile long lastPeerRouteGeneration = -1L;
+    // Independent consumer cursor: other snapshot readers may advance the process-wide generation.
+    private volatile long lastNetworkRefreshGeneration = -1L;
 
     private void refreshPeerRoutesForNetworkChange(String reason) {
         try {
@@ -1877,6 +1879,10 @@ public class TrackingService extends Service implements LocationListener {
 
     private void scheduleSelfHeal(String source) {
         executeMaintenance("self-heal:" + source, this::selfHeal);
+    }
+
+    static boolean isNetworkRefreshGenerationChanged(long previous, long current) {
+        return current >= 0L && (previous < 0L || current != previous);
     }
 
     static boolean shouldRepairNetworkCallbacks(
@@ -5416,6 +5422,9 @@ public class TrackingService extends Service implements LocationListener {
         }
         try {
             lastPeerRouteGeneration = buildNetworkSnapshot().optLong("network_generation", -1L);
+            // First callback after (re)registration is one recovery opportunity. Keep this
+            // cursor separate because peer-route refresh and diagnostics also read snapshots.
+            lastNetworkRefreshGeneration = -1L;
             wifiLanFingerprint = buildWifiLanFingerprint(cm);
             networkCallback = new DefaultNetworkCallback(this);
             // Android 7.0+ 可直接观察默认网络；Android 5/6 使用 INTERNET 请求回调
@@ -5451,19 +5460,24 @@ public class TrackingService extends Service implements LocationListener {
     // flush and LAN recovery are maintenance work and must not run on the UI thread.
     private final Runnable networkRefreshRunnable = () -> executeMaintenance("network-refresh", () -> {
         try {
-            long previousChangedAt = lastNetworkChangedAt;
             JSONObject snapshot = buildNetworkSnapshot();
-            boolean changed = snapshot.optLong("changed_at", 0L) != previousChangedAt;
+            long currentGeneration = snapshot.optLong("network_generation", -1L);
+            long previousGeneration = lastNetworkRefreshGeneration;
+            boolean changed = isNetworkRefreshGenerationChanged(previousGeneration, currentGeneration);
+            if (currentGeneration >= 0L) lastNetworkRefreshGeneration = currentGeneration;
             String state = snapshot.optString("transport", "UNKNOWN");
-            String ip = snapshot.optString("local_ip", "");
-            FileLogger.log(TrackingService.this, "NETWORK", "网络状态更新: " + state + " | IP=" + ip
-                    + " | 前缀=" + snapshot.optString("subnet_prefix", "-"));
-            if (changed) sendReport(true, false);
-            if ("WIFI".equals(state) || "ETHERNET".equals(state)) {
-                flushPendingReports();
-                if (changed) triggerRescueListener();
-                // 首次启动、网络回调重建或服务重启也要恢复待确认消息，不只依赖指纹变化。
-                retryPendingLanChatMessages(true);
+            if (changed) {
+                String ip = snapshot.optString("local_ip", "");
+                FileLogger.log(TrackingService.this, "NETWORK", "网络有效状态变化: " + state + " | IP=" + ip
+                        + " | 前缀=" + snapshot.optString("subnet_prefix", "-")
+                        + " | generation=" + currentGeneration);
+                sendReport(true, false);
+                if ("WIFI".equals(state) || "ETHERNET".equals(state)) {
+                    flushPendingReports();
+                    triggerRescueListener();
+                    // Only a new effective network generation is a recovery event.
+                    retryPendingLanChatMessages(true);
+                }
             }
         } catch (Exception e) {
             FileLogger.log(TrackingService.this, "NETWORK", "⚠️ 刷新网络状态失败: " + e.getMessage());
