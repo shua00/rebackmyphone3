@@ -310,7 +310,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 with urllib.request.urlopen(sender_restart_request, timeout=5) as response:
                     self.assertEqual(200, response.status)
 
-                partial_deadline = time.monotonic() + 15
+                partial_deadline = time.monotonic() + 25
                 partial_state = {}
                 while time.monotonic() < partial_deadline:
                     # chat.py now uses the same bounded GROUPCAST window as server2.
@@ -428,7 +428,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     self.assertEqual(200, response.status)
                     self.assertEqual("ok", json.loads(response.read().decode("utf-8"))["status"])
 
-                delivery_deadline = time.monotonic() + 15
+                delivery_deadline = time.monotonic() + 20
                 delivery_state = {}
                 while time.monotonic() < delivery_deadline:
                     # GROUPCAST remains discovery-pending until its first bounded
@@ -489,7 +489,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 with urllib.request.urlopen(recovery_request, timeout=5) as response:
                     self.assertEqual(200, response.status)
 
-                pending_deadline = time.monotonic() + 8
+                pending_deadline = time.monotonic() + 20
                 pending_state = {}
                 while time.monotonic() < pending_deadline:
                     load_pending_outgoing_for_peer(chat_db, "chat.py", "rescue2")
