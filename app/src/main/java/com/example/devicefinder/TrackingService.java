@@ -907,6 +907,23 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    static boolean areNetworkObserversReady(
+            boolean registered, boolean defaultObserverPresent, boolean wifiObserverPresent) {
+        return registered && defaultObserverPresent && wifiObserverPresent;
+    }
+
+    /**
+     * Network change observation is a core startup capability: READY must not be published
+     * when either observer failed to register. Recovery remains delegated to selfHeal().
+     */
+    private void requireNetworkObserversForStartupReady() {
+        if (!areNetworkObserversReady(networkCallbacksRegistered,
+                networkCallback != null, wifiLanNetworkCallback != null)) {
+            throw new IllegalStateException(
+                    "Default-network and Wi-Fi network observers are not both registered");
+        }
+    }
+
     /** Verify concrete primary ingress resources; the running flag alone is not health. */
     private boolean isPrimaryLanListenerHealthy() {
         if (serviceDestroyed || !isListeningForRescue) return false;
@@ -1081,6 +1098,7 @@ public class TrackingService extends Service implements LocationListener {
                 KeepAliveJobService.scheduleJob(this);
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 requireForegroundPromotionForStartupReady();
+                requireNetworkObserversForStartupReady();
                 startWatchdog();
                 publishStartupReady(true);
                 FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
