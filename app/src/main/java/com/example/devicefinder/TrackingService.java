@@ -8179,6 +8179,9 @@ public class TrackingService extends Service implements LocationListener {
         // transmit lane; authenticated discovery ACK grace and durable recipient snapshots
         // continue to govern any newly learned peer.
         final long discoveryNowElapsed = android.os.SystemClock.elapsedRealtime();
+        String discoveryReason = pendingTargetIds.isEmpty() ? "empty-recipient" : "none";
+        long discoveryRouteAgeMs = -1L;
+        int discoveryAttemptCount = 0;
         boolean discoveryNeeded = pendingTargetIds.isEmpty();
         if (!discoveryNeeded) {
             for (LanChatStore.Target target : savedTargets) {
@@ -8198,6 +8201,10 @@ public class TrackingService extends Service implements LocationListener {
                 if (LanChatRetryPolicy.shouldProbePeerRoute(routeFresh, routeVerifiedAt,
                         target.attemptCount, discoveryNowElapsed)) {
                     discoveryNeeded = true;
+                    discoveryReason = routeFresh ? "route-refresh-aged" : "route-missing";
+                    discoveryRouteAgeMs = routeVerifiedAt > 0L
+                            ? Math.max(0L, discoveryNowElapsed - routeVerifiedAt) : -1L;
+                    discoveryAttemptCount = target.attemptCount;
                     break;
                 }
             }
@@ -8239,6 +8246,9 @@ public class TrackingService extends Service implements LocationListener {
                 lastPeerDiscoveryAt = 0L;
             }
             final long discoveryQueuedAt = android.os.SystemClock.elapsedRealtime();
+            final String discoveryReasonForLog = discoveryReason;
+            final long discoveryRouteAgeMsForLog = discoveryRouteAgeMs;
+            final int discoveryAttemptCountForLog = discoveryAttemptCount;
             try {
                 lanChatProbeExecutor.execute(() -> {
                     long dispatchStartedAt = android.os.SystemClock.elapsedRealtime();
@@ -8284,6 +8294,9 @@ public class TrackingService extends Service implements LocationListener {
                         }
                         FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge="
                                 + peerChallengeTraceId(nonce) + " mode=message-discovery"
+                                + " reason=" + discoveryReasonForLog
+                                + " routeAgeMs=" + discoveryRouteAgeMsForLog
+                                + " retryAttempts=" + discoveryAttemptCountForLog
                                 + " path=" + socketDispatchContext.pathFingerprint
                                 + " generation=" + socketDispatchContext.listenerGeneration
                                 + " broadcastCount=" + discoveryBroadcasts.length);
