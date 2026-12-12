@@ -2267,6 +2267,10 @@ public class TrackingService extends Service implements LocationListener {
             sb.append("[TS] 版本：").append(BuildInfo.BUILD_VERSION)
               .append("（协议 v").append(BuildInfo.PROTOCOL_VERSION).append("）\n");
             sb.append("服务初始化：").append(startupReady ? "✅ READY" : "⚠️ 未就绪/初始化中").append("\n");
+            sb.append("初始化阶段：").append(startupStage).append(" / ").append(startupOutcome).append("\n");
+            if (!startupFailure.isEmpty()) {
+                sb.append("初始化异常：").append(startupFailure).append("\n");
+            }
             sb.append("网络事件监听：").append(networkCallbacksRegistered
                     && networkCallback != null && wifiLanNetworkCallback != null
                     ? "✅ 默认网络 + Wi-Fi observer" : "⚠️ 未完整注册").append("\n");
