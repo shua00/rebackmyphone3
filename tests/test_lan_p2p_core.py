@@ -3648,7 +3648,10 @@ class LanP2PCoreTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         method = extract_java_method(source, "private void selfHeal()")
-        self.assertIn("(networkCallback == null || wifiLanNetworkCallback == null)", method)
+        self.assertIn("shouldRepairNetworkCallbacks(networkCallbacksRegistered", method)
+        self.assertIn("networkCallback != null, wifiLanNetworkCallback != null", method)
+        self.assertIn("shouldRepairPrimaryLanListener(", method)
+        self.assertIn("isPrimaryLanListenerHealthy()", method)
         self.assertIn("Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP", method)
         register = extract_java_method(source, "private void registerNetworkCallback()")
         self.assertIn("Build.VERSION_CODES.N", register)
