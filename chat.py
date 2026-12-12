@@ -341,7 +341,14 @@ def send_chat_v2(body, display_name, message_id):
     try:
         if target_ids:
             if long_message:
-                for peer in peer_snapshot:
+                active_targets = {
+                    peer["peer_id"]: peer
+                    for peer in load_active_pending_targets(CHAT_DB, "chat.py", message_id)
+                }
+                for peer_id in target_ids:
+                    peer = active_targets.get(peer_id)
+                    if not peer:
+                        continue
                     endpoint_ip = peer.get("endpoint_ip") or ""
                     endpoint_port = int(peer.get("endpoint_port") or UDP_DEVICE_PORT)
                     if endpoint_ip and is_supported_peer_udp_port(endpoint_port):
