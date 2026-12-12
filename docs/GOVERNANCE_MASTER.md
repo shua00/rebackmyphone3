@@ -1316,3 +1316,41 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 - Android build job executed: `testDebugUnitTest` and APK build passed; the earlier #48978393235 failure was the expected lifecycle fixture mismatch caused by the newly enforced source-port allowlist, corrected in the fixture (no runtime rollback).
 - Windows Socket Binding, server2 Windows lifecycle, Rescue2 Windows/Ubuntu, three-node simulator Windows/Ubuntu, and Armbian package validation all passed.
 - Production branch remains `a16a473c39485874e2ed3d4dc9026cf82307ea64`; no production merge/deploy. No ZTE/Note8/R4X physical-device run occurred. Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`.
+
+
+## 2026-12-12 — Android 多路径发送/接收与路由恢复审计（候选）
+
+### 本轮审计范围
+
+沿上一轮接收入口审计继续追踪 Android 固定收件人与首次群发路径：TrackingService Outbox → Peer×Path 路由选择 → 目标 ACK gate → LanChatDispatchContext → LanChatPathDatagramSender → UDP socket；同时核对 Listener Runtime、Path Lifecycle、广播入口角色及现有多路径测试。未把 Python 的 sendto() 成功或 Android 本地 socket 发送成功解释为对端已收到。
+
+### 已核实的实现事实
+
+- 固定收件人的主路由由 LanAdaptiveRouteSelector.selectPrimaryBinding() 选择。单 UNICAST listener 保持 O(1) 路径查询；多 listener 时只从仍有效的认证 Peer×Path RouteBinding 中选择。显式 preferred path 有效时优先，否则按最近验证时间排序。
+- 路由绑定同时携带精确 Listener、socket、listener generation 和 Path Version。发包前还要通过 LanChatDispatchContext、LanDispatchGate、LanPathLifecycle 与共享 LanPathResourceOwner 复核；过期上下文不能通过重新按路径名查找而借用新 socket。
+- 目标级 LanChatTargetDatagramDispatcher 将持久化 ACK 状态检查与单次数据报发送串行化，避免 ACK 已提交后排队中的同目标重发继续发出；不同 Peer 使用独立目标 gate，不互相阻塞。
+- 多路径 fallback 不是每条消息常态广播：仅在已有主路径失败恢复分支中，最多选择两个其他有效认证路径；再次检查绑定和 endpoint，并按不同 endpoint 记账。当前选择器没有路径质量评分模型，只有 preferred-path 与最近认证时间策略，不应描述为已具备 RTT/丢包率驱动的智能择优。
+- BROADCAST_INGRESS 是接收专用角色。其 dispatch context 明确拒绝直接发送；需要回复时必须取得同 Path Generation、同 Service Epoch 的 UNICAST Lease。不能把广播接收 socket 当作聊天 payload 的发送授权。
+- LanChatPathRegistry 的 RouteBinding 绑定具体 Listener 对象与 Route 对象；Listener 替换、Lease 撤销或 Path Generation 失效后，旧 binding 不会自动指向新资源。
+- 首次群发的空收件人广播与固定收件人单播是不同路径。固定收件人即使执行辅助发现，也不能把普通发现成功当成收件人确认；收件人 ledger 仍须遵守受限发现窗口及 ACK 语义。
+
+### 现有测试覆盖与缺口
+
+- LanAdaptiveRouteSelectorTest 已覆盖单路径 O(1) 快路径、多路径 preferred-path 优先、无 preferred 时最近认证路由优先、最多两个 fallback，以及 ingress-only listener 不计入 UNICAST 数量。
+- LanChatTargetDatagramDispatcherTest 已使用真实 loopback UDP 验证目标 ACK gate 与数据报发送的串行化、不同 Peer 的独立性、ACK 后阻止重发、Lease 撤销后拒绝旧 dispatch，以及 socket 关闭时不虚报发送成功。
+- LanChatListenerRuntimeTest 已覆盖路径独立撤销、同路径资源替换、旧 Lease 不得移除新 Lease、一个路径恢复不影响另一健康路径，以及多角色 Lease 隔离。
+- 这些测试是确定性 JVM/Robolectric/loopback 证据，不模拟 Android 多个真实 Network 的内核路由、AP 隔离、不同网卡实际广播可达性，也不能证明 ZTE/Note8/R4X 现场的某个数据报确实到达。
+- 当前仍缺少一条完整的多路径现场/模拟证据链：同一 message_id 在路径 A 发送、路径 A 无 ACK/失败、路径 B fallback 发送、接收端持久化、ACK 从有效 ingress 返回、发送端 ledger 收敛；并且要覆盖路径 A 在 fallback 排队期间被替换的竞态。
+
+### 本轮结论与处置
+
+- 本轮没有发现足以证明 Android 主/次路径选择或旧 Lease 复用存在确定性 runtime bug 的证据。现有代码的路径授权和目标 ACK gate 边界是明确的；不做猜测性全网卡广播、放宽 ingress 过滤或无条件跨路径发送。
+- 当前 fallback 是主路径发送失败后的有限恢复，并非对本地 send 成功但目标未收到的实时确认。若主路径 UDP send 成功但数据报在链路中丢失，仍需依赖 ACK/重试时序；不能把 send 成功当成接收成功。
+- 未发现能从源码单独解释 R4X 首轮群发漏收、Android↔Android 偶发延迟或 server2 列表迟显的单一根因。仍需同一 message_id 的发送路径、接收路径、持久化和 ACK 回程关联日志。
+- 本轮为审计与证据归档，无 Android/Python runtime、协议、数据库、依赖或生产分支修改；不触发 Android 重建。候选分支保持实验边界，生产 HEAD 不变。
+
+### 下一步验收重点
+
+下一批优先补齐确定性多路径集成测试：两个独立 Path/Listener/Lease、同一 Peer 在两条路径各有认证 RouteBinding；验证主路径失败后仅一次切换到备用路径、旧路径 generation/lease 在队列等待期间撤销时不得发送、ACK 只能收敛对应 message/peer、重复数据报仍只持久化一次。若现有测试 seam 无法覆盖真实 fallback 编排，再评估最小抽取；不先引入新 Manager、线程或扫描器。
+
+Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不替代 Android 多设备实测。
