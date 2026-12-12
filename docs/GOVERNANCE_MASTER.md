@@ -1186,3 +1186,8 @@ User-provided read-only output: `devicefinder.service` executes `/usr/bin/python
 
 - Follow-up review caught a second-order control-flow defect in the first wake fix: after consuming an event, setting the local deadline to `None` and falling through to `Event.wait(None)` would re-enter an indefinite wait. The final candidate correction explicitly skips the second wait when the deadline wait was interrupted by new work.
 - Final worker control-flow commits: Rescue2 `4c2b623695ec3a2c199ff7445cf1246ba1a33c6c`; server2 `c89cf7d2bdc6f0b81c9136dff5ca9275951b1b65`. These supersede the earlier first-pass wake commits recorded above. CI for the final candidate HEAD is pending; only that run can close this batch.
+
+
+- Run #3411 / `48962522485` verified the production-process restart scenario and the persisted Outbox end-to-end recovery test, but the full Python job still failed on test-harness scope: the server2 worker AST harness omitted `_V2_STOP_EVENT`; source-contract tests incorrectly applied the migrated shared-scan contract to legacy `chat.py`; the real-worker barrier test consequently never reached its first scan. These are test harness/contract issues, not evidence that the process-restart recovery fix failed.
+- Corrective test commit `03325beb31a3a62a70ef1d24db1a10f3ca702d92`: inject Stop Event into server2 worker harnesses and scope the shared event-driven scan assertions to the two migrated workers (Rescue2/server2), while explicitly retaining chat.py's current legacy contract. This does not claim chat.py has been migrated; its 1-second worker remains a separately tracked resource-governance gap.
+- Next gate is the full CI for the updated candidate HEAD. The batch is not PASS until that run completes green.
