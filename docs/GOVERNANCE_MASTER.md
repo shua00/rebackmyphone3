@@ -905,3 +905,48 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 多端独立运行：即使其他进程不存在，本端仍能发现、验证并使用本地有效路径。
 
 **实施判断**：优先做候选池与活动路由分层、验证预算/退避、主备切换和滞回；不以新增复杂评分框架或全量多路径探测作为完成标准。所有改造必须证明比现有方案更少的无效探测、更高的通信成功率和不低于原有的稳定性。生产 runtime、协议、schema、依赖、workflow、PR/合并和部署不因本节改变；候选实施，Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## 3.21 LAN P2P / TrackingService 联合治理实施批次（2026-12-12）
+
+### 当前事实快照
+
+- 生产权威分支 `feature/lan-p2p-v2-only` 写入前 HEAD：`2d8a24c8b90a6e7dc9aca28d9b806e840cc3acd2`；本批生产 runtime 保持冻结。
+- 当前隔离候选：`test/trackingservice-network-snapshot-extraction-20261212`，HEAD `e0e4a1f7b46e09bb47a313fa5ff2534f518637f8`。
+- 候选 Actions Run [48953826655](https://github.com/shua00/rebackmyphone3/actions/runs/48953826655) completed/success：Python、Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟 Windows/Ubuntu、Armbian minimal package 等 9 个 Jobs success；Android build Job 为 skipped。该 Run 不是 Android 本轮构建证据，也不是现场验收。
+- 候选相对生产分支 compare 状态为 diverged，merge-base `3f48995e857212dd42b94063f9e2e398511f8161`，ahead 636 / behind 8；差异涉及大量既有 runtime/test/docs/workflow 文件，并包含 DialerReceiver 等非 LAN 变更。不得直接合并或把该候选整体视为本批最小差异；后续只按明确文件/提交范围审查和验证，保留其现有 CI 证据的精确 SHA 边界。
+
+### 本批目标
+
+在不降低既有定位、keep-alive、聊天持久化、ACK、悬浮留言隔离和服务自治能力的前提下，集中解决现场已反馈的 Android 互发/重复发现、三设备发现与 server2 群发漏收、Python 目标资格和恢复调度问题。Android、server2、Rescue2 必须各自独立可运行；协同只提升发现速度和路径信息，不构成启动或通信依赖。
+
+### 已固定的对象与资格边界
+
+1. Peer Directory：稳定设备/服务身份及其状态，不直接授权网络发送。
+2. Endpoint Candidate Pool：来源、Path、scope、generation、观测时间和有效期明确的候选线索，不直接授权新消息。
+3. Verified/Active Routes：必须绑定当前本地 Path、Listener/Socket、Generation、Peer Challenge/Lease 与真实收发证据；活动/备用集合有界。
+4. Message Recipient Snapshot：消息创建时冻结目标身份；DIRECT 不扩张；GROUPCAST 仅在明确、持久化且有界的发现准入窗口内接纳新成员。网络变化不得静默改变已创建消息的收件人。
+5. 新消息只使用当前有效路由；已有消息仅按该消息自身的尝试端点证据、目标状态和有限恢复窗口补发。历史 endpoint 不能因存在于 Peer 快照而自动成为新消息的发送授权。
+
+### 实施顺序与验收门禁
+
+- **批次 A — 资格与收件人契约（优先）**：先补 Android/Python 测试，覆盖新消息 vs 已有消息、active Lease vs suspect/expired Lease、DIRECT vs GROUPCAST、窗口到期、ACK 与目标快照不可变；确认 Python `send_outbox_to_active_peers` / `load_pending_fixed_targets` 的所有调用点，确保旧消息恢复语义保留而新消息不借历史 endpoint 获得资格。
+- **批次 B — Android 发现与消息重试解耦**：围绕现有 `LanChatRetryPolicy`、Peer×Path Registry、Challenge 单飞和 30 秒 refresh/cooldown，增加 Service 级测试，验证有效 Route 上的 ACK 超时不会触发重复广播；只在 Route 缺失、Path/Listener 真变化或有界 refresh 到期时挑战。不得仅凭源码日志数量推断根因已修复。
+- **批次 C — Python 多接口发现与群发可观测性**：核实 server2/Rescue2 每个有效接口广播地址、目的端口、send 结果和接收/认证/准入/ACK 阶段；明确 limited broadcast 仅在接口广播集合为空时 fallback。为 R4X 首轮漏收构造可区分 TX、网络到达、Listener RX、认证、收件人准入、ACK 回程的测试/诊断。
+- **批次 D — 恢复资源与 Path 归属**：修复 Rescue2 空闲 worker 每秒唤醒；核实 Python 多接口入站 Path 归属的可移植方案，不以源 IP 猜本地接口；复用现有 Android NetworkCallback/Snapshot/Path Generation，不另建轮询或评分框架。
+- **批次 E — 联合回归**：统一跑 Android 单测/Debug+Slim Release 构建、Python 全套测试、Windows Socket Binding、server2/Rescue2 生命周期、三节点模拟、Armbian package；再安排 ZTE/Note8/R4X 双向互发、群发、网络切换和静置资源现场矩阵。
+
+### 复杂度与回归护栏
+
+- 不新增第三方依赖；不增加每 Peer/Endpoint 线程、定时器或周期扫描；事件合并、单飞 Challenge、持久化 deadline、退避和有限备用路由优先。
+- 不先引入 Presence/Network Notice 新协议或黑盒评分；现有 HELLO/Challenge/ACK/Outbox 语义稳定后再单独评估。
+- 不因单 Path 失效清空 Peer 身份或仍有效的其他 Path；新候选不扰动成功路径。
+- 保留消息去重、逐目标 ACK、消息级 pinned endpoint 有限补发、悬浮留言独立通道及现有 UI/定位/keep-alive。
+- 任何候选 CI 通过都不能替代真机证据；Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+### 当前工作状态
+
+- 工作：`AUDITING → IMPLEMENTING`（候选隔离范围）；本条是实施路线与门禁，不宣称代码修复完成。
+- 验证：已有候选 Run #3371 仅为 Python/模拟/服务检查通过；Android build skipped；现场设备验证未完成。
+- 授权：仅允许在既有隔离候选范围开展源码、测试和候选修改；不构成生产 runtime 同步授权。
+- 恢复入口：先核实本文件最新 SHA、生产/候选 HEAD、当前 Actions Run，再从批次 A 的调用点审计和测试契约继续；禁止重复已完成审计或扩大到无关 INIT/Dialer 工作。
