@@ -16,9 +16,11 @@ import java.util.Map;
  * Suppresses NetworkCallback notifications that cannot change the current LAN Path Set.
  *
  * This is a semantic event filter, not a timer or polling mechanism. It only compares the
- * fields consumed by LanNetworkPath: Wi-Fi-vs-VPN membership, interface name, IPv4 address
- * and prefix. DNS, validation, signal-strength and unrelated capabilities do not cause a
- * local-interface enumeration. onAvailable/onLost remain authoritative refresh events.
+ * Wi-Fi-vs-VPN membership and the complete LinkProperties inputs used by LAN path/socket
+ * reconciliation: interface name, all link addresses and all routes. Route-only changes can
+ * require rebinding even when the local IPv4 address is unchanged. DNS, validation,
+ * signal-strength and unrelated capabilities do not cause local-interface enumeration.
+ * onAvailable/onLost remain authoritative membership events.
  */
 public final class LanNetworkEventFilter {
     private static final int MAX_TRACKED_NETWORKS = 32;
