@@ -15,6 +15,52 @@ import static org.junit.Assert.*;
 @Config(sdk = 28)
 public class LanNetworkEventFilterTest {
     @Test
+    public void routeOnlyAndAddressChangesAreDetectedButExactLinkPropertiesAreDeduplicated()
+            throws Exception {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network network = ShadowNetwork.newInstance(401);
+
+        android.net.LinkProperties first = linkProperties(
+                "wlan0", "192.168.40.10", "192.168.40.1", "2001:db8:40::10");
+        android.net.LinkProperties same = linkProperties(
+                "wlan0", "192.168.40.10", "192.168.40.1", "2001:db8:40::10");
+        android.net.LinkProperties gatewayChanged = linkProperties(
+                "wlan0", "192.168.40.10", "192.168.40.254", "2001:db8:40::10");
+        android.net.LinkProperties addressChanged = linkProperties(
+                "wlan0", "192.168.40.11", "192.168.40.254", "2001:db8:40::10");
+        android.net.LinkProperties ipv6Changed = linkProperties(
+                "wlan0", "192.168.40.11", "192.168.40.254", "2001:db8:40::11");
+
+        assertTrue(filter.shouldRefreshForLinkProperties(network, first));
+        assertFalse("same interface, all addresses and routes must be deduplicated",
+                filter.shouldRefreshForLinkProperties(network, same));
+        assertTrue("gateway/default-route change must be visible even when IPv4 is unchanged",
+                filter.shouldRefreshForLinkProperties(network, gatewayChanged));
+        assertTrue("IPv4 address change must be visible",
+                filter.shouldRefreshForLinkProperties(network, addressChanged));
+        assertTrue("LinkProperties address set must not silently ignore IPv6 changes",
+                filter.shouldRefreshForLinkProperties(network, ipv6Changed));
+        assertFalse("identical final snapshot remains idempotent",
+                filter.shouldRefreshForLinkProperties(network, ipv6Changed));
+    }
+
+    private static android.net.LinkProperties linkProperties(
+            String iface, String ipv4, String gateway, String ipv6) throws Exception {
+        android.net.LinkProperties properties = new android.net.LinkProperties();
+        properties.setInterfaceName(iface);
+        properties.addLinkAddress(new android.net.LinkAddress(
+                java.net.InetAddress.getByName(ipv4), 24));
+        properties.addLinkAddress(new android.net.LinkAddress(
+                java.net.InetAddress.getByName(ipv6), 64));
+        properties.addRoute(new android.net.RouteInfo(
+                new android.net.IpPrefix("0.0.0.0/0"),
+                java.net.InetAddress.getByName(gateway), iface));
+        properties.addRoute(new android.net.RouteInfo(
+                new android.net.IpPrefix("192.168.40.0/24"), null, iface));
+        return properties;
+    }
+
+    @Test
     public void repeatedAvailableDoesNotEraseKnownLinkSnapshotOrRequestAnotherRefresh() {
         LanNetworkEventFilter filter = new LanNetworkEventFilter();
         Network network = ShadowNetwork.newInstance(1050);
