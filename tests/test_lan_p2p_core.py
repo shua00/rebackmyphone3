@@ -1588,9 +1588,12 @@ class LanP2PCoreTests(unittest.TestCase):
                 handler = source[start:end]
                 self.assertIn("active_route = peer_endpoint_matches(", handler)
                 self.assertIn("sent_endpoint_route = outgoing_ack_endpoint_matches(", handler)
-                self.assertIn("and sender and (active_route or sent_endpoint_route))", handler)
+                self.assertIn("active_route or sent_endpoint_route", handler)
+                if filename == "server2.py":
+                    self.assertIn("is_outgoing_discovery_pending(", handler)
+                else:
+                    self.assertNotIn("is_outgoing_discovery_pending(", handler)
                 self.assertNotIn("discovery_ack", handler)
-                self.assertNotIn("is_outgoing_discovery_pending(", handler)
 
     def test_peer_challenge_rejects_unregistered_udp_service_ports(self):
         from lan_p2p_core import remember_peer_challenge, complete_peer_challenge
@@ -3196,7 +3199,8 @@ class LanP2PCoreTests(unittest.TestCase):
         cleanup = handler.index("_remove_chat_fallback_for_message(")
         self.assertLess(route, persist)
         self.assertLess(persist, cleanup)
-        self.assertIn("(active_route or sent_endpoint_route)", handler)
+        self.assertIn("active_route or sent_endpoint_route", handler)
+        self.assertIn("is_outgoing_discovery_pending(", handler)
         self.assertIn("if active_route:", handler)
         self.assertIn('envelope.get("status") == "stored"', handler)
 
