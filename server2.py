@@ -2395,11 +2395,27 @@ def udp_listener():
                     raise
                 # Decode/authenticate here; durable handling runs on bounded lanes.
                 if data[:1] == b"{":
-                    try: envelope = decode_packet(data, RESCUE_SECRET)
-                    except ValueError: envelope = None
+                    _diag_event("udp_v2_datagram_received", source_ip=addr[0],
+                                source_port=addr[1], bytes=len(data),
+                                listen_port=UDP_LISTEN_PORT)
+                    try:
+                        envelope = decode_packet(data, RESCUE_SECRET)
+                    except ValueError as decode_error:
+                        _diag_event("udp_v2_packet_rejected", logging.WARNING,
+                                    source_ip=addr[0], source_port=addr[1],
+                                    bytes=len(data), listen_port=UDP_LISTEN_PORT,
+                                    error_type=type(decode_error).__name__)
+                        envelope = None
                     if envelope is not None:
+                        packet_type = envelope.get("type", "unknown")
+                        _diag_event("udp_v2_packet_authenticated", source_ip=addr[0],
+                                    source_port=addr[1], bytes=len(data),
+                                    listen_port=UDP_LISTEN_PORT, packet_type=packet_type)
                         if not _V2_PACKET_DISPATCHER.submit(envelope, udp_sock, addr):
-                            print("⚠️ server2 LAN packet queue full; sender retry required: " + str(envelope.get("type")))
+                            _diag_event("udp_v2_dispatch_queue_full", logging.WARNING,
+                                        source_ip=addr[0], source_port=addr[1],
+                                        listen_port=UDP_LISTEN_PORT, packet_type=packet_type)
+                            print("⚠️ server2 LAN packet queue full; sender retry required: " + str(packet_type))
                         continue
         except OSError as e:
             if _V2_STOP_EVENT.is_set():
