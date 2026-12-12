@@ -9,11 +9,13 @@ import static org.junit.Assert.assertTrue;
 
 import android.net.ConnectivityManager;
 import android.net.NetworkRequest;
+import android.os.Looper;
 
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
+import org.robolectric.Shadows;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.RobolectricTestRunner;
@@ -25,6 +27,7 @@ import org.robolectric.shadows.ShadowConnectivityManager;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashSet;
+import java.util.concurrent.TimeUnit;
 import java.util.Set;
 
 /**
@@ -331,6 +334,40 @@ public class TrackingServiceNetworkCallbackRegistrationRollbackTest {
             assertNotNull(field(nextService, "wifiLanNetworkCallback"));
         } finally {
             nextController.destroy();
+        }
+    }
+
+    @Test
+    @Config(sdk = 25, shadows = FailingConnectivityManagerShadow.class)
+    public void processOwnerAutomaticallyRetriesUnregisterOnMainLooper() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        disableStartupForDirectRegistrationTest(service);
+        try {
+            Method register = TrackingService.class.getDeclaredMethod("registerNetworkCallback");
+            register.setAccessible(true);
+            register.invoke(service);
+            assertEquals("both observers should be registered before teardown", 2,
+                    FailingConnectivityManagerShadow.callbacks.size());
+
+            // The default observer fails once; the Wi-Fi observer is still cleaned independently.
+            FailingConnectivityManagerShadow.failUnregisterAttempts = 1;
+            controller.destroy();
+
+            assertEquals("uncertain default handle transfers to process owner", 1,
+                    TrackingService.NetworkCallbackCleanupOwner.pendingCountForTest());
+            assertEquals("only the failed default callback remains in framework model", 1,
+                    FailingConnectivityManagerShadow.callbacks.size());
+
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(1000L, TimeUnit.MILLISECONDS);
+
+            assertEquals("scheduled process-owner retry must release the retained handle", 0,
+                    TrackingService.NetworkCallbackCleanupOwner.pendingCountForTest());
+            assertEquals("successful retry must remove the stale framework callback", 0,
+                    FailingConnectivityManagerShadow.callbacks.size());
+        } finally {
+            controller.destroy();
         }
     }
 
