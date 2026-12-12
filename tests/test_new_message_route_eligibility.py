@@ -83,7 +83,7 @@ class NewMessageRouteEligibilityTests(unittest.TestCase):
                         and item.name == function_name)
             body = ast.get_source_segment(source, node)
             self.assertIn("load_active_pending_targets", body, filename)
-            self.assertNotIn("for peer in peer_snapshot", body, filename)
+            self.assertIn("for peer_id in target_ids", body, filename)
 
 
 if __name__ == "__main__":
