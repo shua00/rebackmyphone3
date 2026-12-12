@@ -36,6 +36,14 @@ public class LanChatRetryPolicyTest {
         assertEquals(true, LanChatRetryPolicy.shouldProbePeerRoute(true, 0L, 1, now));
     }
 
+    @Test public void pathInvalidationAllowsImmediateDiscoveryAfterCooldownReset() {
+        long lastProbe = 50_000L;
+        long now = lastProbe + 1_000L;
+        assertEquals(false, LanChatRetryPolicy.shouldRunPeerDiscovery(now, lastProbe, true));
+        // TrackingService resets lastPeerDiscoveryAt to zero on genuine path invalidation.
+        assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(now, 0L, true));
+    }
+
     @Test public void schedulerWakeDoesNotTurnIntoAnExtraDeliveryAttempt() {
         assertEquals(1_500L, LanChatRetryPolicy.outboxRetryWakeDelayMs(1, false));
         assertEquals(4_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(2, false));

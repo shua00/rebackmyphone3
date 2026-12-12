@@ -396,6 +396,10 @@ def _diag_event(event, **fields):
 
 def _server2_interface_snapshot():
     try:
+        __import__("psutil")
+    except ImportError:
+        return [{"error": "psutil_unavailable"}]
+    try:
         return [{
             "interface": path.interface_name,
             "address": path.address,
@@ -2362,7 +2366,6 @@ def udp_listener():
                 db_path=CHAT_DEDUP_DB, receiver_scope="server2")
             _diag_event("udp_listener_ready", build_version=BUILD_VERSION,
                         bind_address="0.0.0.0", listen_port=UDP_LISTEN_PORT,
-                        route_probe_ip=get_local_ip(),
                         interfaces=_server2_interface_snapshot(),
                         broadcast_addresses=list(broadcast_addresses),
                         startup_beacon_sent=announced)
