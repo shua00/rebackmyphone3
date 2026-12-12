@@ -320,7 +320,7 @@ public class TrackingService extends Service implements LocationListener {
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     // A single durable inbox commit may satisfy duplicate deliveries received on several paths.
     // Keep each ingress socket/path lease so every still-current path can receive its own ACK.
-    private static final class PendingLanChatAckTarget {
+    static final class PendingLanChatAckTarget {
         final DatagramSocket socket;
         final java.net.InetAddress address;
         final int port;
