@@ -5384,20 +5384,20 @@ public class TrackingService extends Service implements LocationListener {
             }
         };
         try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-            } else {
-                registerReceiver(receiver, filter);
+            // Publish the receiver handle inside the same registration fence as the framework
+            // call. onDestroy closes this fence before reading the handle for unregistration.
+            registrationGate.runIfOpen(() -> {
+                if (serviceDestroyed || lanHotspotStateReceiver != null) return;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    registerReceiver(receiver, filter);
+                }
+                lanHotspotStateReceiver = receiver;
+            });
+            if (lanHotspotStateReceiver == receiver) {
+                FileLogger.logD("CHAT", "Hotspot/tethering event observer registered (best-effort)");
             }
-            lanHotspotStateReceiver = receiver;
-            if (serviceDestroyed) {
-                // Close the narrow startup-vs-onDestroy race: teardown may have observed
-                // a null field immediately before this registration was published.
-                try { unregisterReceiver(receiver); } catch (Exception ignored) { }
-                lanHotspotStateReceiver = null;
-                return;
-            }
-            FileLogger.logD("CHAT", "Hotspot/tethering event observer registered (best-effort)");
         } catch (Exception registrationFailure) {
             // Not all OEMs expose these broadcasts to ordinary applications. Do not
             // fail service startup or introduce a polling fallback when registration fails.
