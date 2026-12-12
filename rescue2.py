@@ -1226,8 +1226,14 @@ def send_chat_v2(body, target_ips):
             # Fixed identities remain immutable; long messages use the same per-target
             # selective ACK bitmap and bounded 8-fragment flight as Android.
             if long_message:
-                for peer in peer_snapshot:
-                    if peer["peer_id"] not in target_ids:
+                active_targets = {
+                    peer["peer_id"]: peer
+                    for peer in load_active_pending_targets(
+                        _CHAT_DEDUP_DB, "rescue2", message_id)
+                }
+                for peer_id in target_ids:
+                    peer = active_targets.get(peer_id)
+                    if not peer:
                         continue
                     endpoint_ip = peer.get("endpoint_ip") or ""
                     endpoint_port = int(peer.get("endpoint_port") or UDP_DEVICE_PORT)
