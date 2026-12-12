@@ -122,6 +122,31 @@ class LanP2PRecoveryScanTests(unittest.TestCase):
         send_path = server_source[send_start:send_end]
         self.assertIn("_wake_retry_scheduler()", send_path)
 
+    def test_rescue2_worker_waits_for_events_or_durable_deadlines_not_one_second_polling(self):
+        rescue_source = (Path(__file__).resolve().parents[1] / "rescue2.py").read_text(
+            encoding="utf-8")
+        worker_start = rescue_source.index("def _retry_deferred_v2_peer_recoveries")
+        worker_end = rescue_source.index("def _run_v2_recovery_retry_worker", worker_start)
+        worker = rescue_source[worker_start:worker_end]
+        self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", worker)
+        self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", worker)
+        self.assertNotIn("time.sleep(4)", worker)
+        self.assertIn("next_outgoing_retry_due_at_ms", worker)
+        self.assertIn("recovery_scan_wait_timeout_seconds", worker)
+        self.assertIn("scan_recovery_peer_snapshot", worker)
+        self.assertIn("process_recovery_work_batch", worker)
+        self.assertIn("while not _V2_STOP_EVENT.is_set()", worker)
+
+        signal_start = rescue_source.index("def _handle_process_signal")
+        signal_end = rescue_source.index("def _install_shutdown_handlers", signal_start)
+        self.assertIn("_V2_RECOVERY_WAKE_EVENT.set()", rescue_source[signal_start:signal_end])
+
+        listener_start = rescue_source.index("def udp_listener")
+        listener_end = rescue_source.index("def ", listener_start + 10)
+        listener = rescue_source[listener_start:listener_end]
+        publish = listener.index("UDP_LISTENER_SOCKET = sock")
+        self.assertIn("_V2_RECOVERY_WAKE_EVENT.set()", listener[publish:publish + 180])
+
     def test_idle_ledger_has_no_scheduled_retry_or_poll_timeout(self):
         self.assertIsNone(next_outgoing_retry_due_at_ms(self.db_path, "server2"))
         self.assertIsNone(recovery_scan_wait_timeout_seconds(None, now_ms=1000))
