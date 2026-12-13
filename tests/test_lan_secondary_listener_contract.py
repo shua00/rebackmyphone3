@@ -410,10 +410,11 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("path.broadcastAddress", hello)
         self.assertIn("isCurrentSecondaryLanChatListener(instance, socket, lease)", hello)
         self.assertIn("sendLanUdpPacket(dispatchContext, beacon", hello)
-        # The AP ingress wildcard is deliberately not substituted for the existing
-        # exact-address listener until its separate receive-only lifecycle is proven.
+        # AP broadcast ingress is a separate receive-only role; normal HELLO dispatch
+        # and all replies still use the exact path's UNICAST socket and Lease.
         self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888)", self.source)
-        self.assertNotIn("bindDatagramApBroadcastIngressSocket(path", self.source)
+        self.assertIn("startSecondaryLanChatBroadcastIngressListener", self.source)
+        self.assertIn("captureUnicastReplyContext", self.source)
 
     def test_disjoint_ap_candidates_get_independent_exact_address_listener_lifecycles(self):
         transfer_paths = (ROOT / "app/src/main/java/com/example/devicefinder/LanTransferPathSet.java").read_text(encoding="utf-8")
@@ -428,27 +429,34 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertIn("for (LanNetworkPath path : plan.secondary())", reconcile)
         self.assertIn("desired.put(path.diagnosticFingerprint(), path)", reconcile)
-        self.assertIn("for (LanNetworkPath path : desired.values())", reconcile)
+        self.assertIn("for (LanNetworkPath path : plan.secondary())", reconcile)
+        self.assertIn("for (LanNetworkPath path : completePaths)", reconcile)
         self.assertIn("startSecondaryLanChatListener(path, version)", reconcile)
+        self.assertIn("startSecondaryLanChatBroadcastIngressListener(path, version, ingressPort, completePaths)", reconcile)
 
         start = self._method(
             "private void startSecondaryLanChatListener(",
             "private boolean isSecondaryPathStillPlanned(",
         )
         self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888)", start)
-        self.assertNotIn("bindDatagramApBroadcastIngressSocket(", self.source)
+        self.assertIn("bindDatagramApBroadcastIngressSocket(", self.source)
 
-    def test_ap_wildcard_ingress_remains_policy_gated_and_is_not_a_second_8888_listener(self):
+    def test_ap_wildcard_ingress_uses_unique_alternate_ports_and_never_shares_8888(self):
         binding = (ROOT / "app/src/main/java/com/example/devicefinder/LanSocketBinding.java").read_text(encoding="utf-8")
         policy = (ROOT / "app/src/main/java/com/example/devicefinder/LanChatBroadcastIngressPolicy.java").read_text(encoding="utf-8")
         self.assertIn("LanChatBroadcastIngressPolicy.canOpenWildcardIngress(path, completeActivePaths)", binding)
         self.assertIn("socket.bind(new java.net.InetSocketAddress(port))", binding)
         self.assertIn("boolean acceptsSource(", policy)
         self.assertIn('return "peer.hello".equals(frameType)', policy)
-        # TrackingService keeps one exact-bound UNICAST socket per path on UDP/8888.
-        # A second wildcard socket on the same port is not enabled until Android/OEM
-        # port-sharing and packet-delivery semantics can be established.
-        self.assertNotIn("bindDatagramApBroadcastIngressSocket(", self.source)
+        # UDP/8888 remains owned by UNICAST; wildcard ingress gets an exclusive
+        # alternate HELLO port and replies through the same path's UNICAST Lease.
+        self.assertIn("bindDatagramApBroadcastIngressSocket(", self.source)
+        self.assertIn("LanChatBroadcastIngressPortPolicy.assignPorts(completePaths)", self.source)
+        self.assertIn("LanChatBroadcastIngressPolicy.acceptsSource(path, packet.getAddress())", self.source)
+        self.assertIn("handleSecondaryLanRealtimePacket(socket, packet, receivedAt, ingressContext)", self.source)
+        self.assertIn("captureUnicastReplyContext", self.source)
+        self.assertIn("setReuseAddress(false)", binding)
+        self.assertNotIn("bindDatagramApBroadcastIngressSocket(path, socket, 8888", self.source)
         self.assertIn("LanChatListenerKey.Role.BROADCAST_INGRESS", self.source)
 
 
