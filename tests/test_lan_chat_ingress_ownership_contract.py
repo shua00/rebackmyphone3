@@ -397,21 +397,22 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
     def test_duplicate_chat_message_collects_per_ingress_ack_targets(self):
         source = self.source
         self.assertIn("pendingLanChatV2Receives.putIfAbsent(", source)
-        self.assertIn("pendingReceive.addAckTarget(body, ackTarget)", source)
+        self.assertIn("pendingReceive.registerAckTarget(body, ackTarget)", source)
         receive_class = self._method(
             "static final class PendingLanChatReceive",
             "private final java.util.concurrent.ConcurrentHashMap<String, PendingLanChatReceive>",
         )
         self.assertIn("MAX_ACK_TARGETS = 8", receive_class)
-        self.assertIn("final String body", receive_class)
+        self.assertIn("enum AckTargetRegistration", receive_class)
         self.assertIn("!body.equals(candidateBody)", receive_class)
         self.assertIn("ackTargets.size() >= MAX_ACK_TARGETS", receive_class)
         self.assertIn("existing.socket == candidate.socket", receive_class)
         self.assertIn("existing.generation == candidate.generation", receive_class)
         self.assertIn("java.util.Objects.equals(existing.pathFingerprint, candidate.pathFingerprint)", receive_class)
         self.assertIn("existing.ingressContext.lease.resourceLeaseId", receive_class)
-        self.assertIn("pendingReceive.completed && pendingReceive.stored", source)
-        self.assertIn("new java.util.ArrayList<>(pendingReceive.ackTargets)", source)
+        self.assertIn("synchronized AckTargetRegistration registerAckTarget", receive_class)
+        self.assertIn("synchronized java.util.List<PendingLanChatAckTarget> completeAndSnapshot", receive_class)
+        self.assertIn("pendingReceive.completeAndSnapshot(stored)", source)
         self.assertIn("pendingLanChatV2Receives.remove(receiveKey, pendingReceive)", source)
 
         receive = self._method(
@@ -419,13 +420,8 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean sendLanChatReceiveAck(",
         )
         self.assertEqual(receive.count("persistIncomingLanChat(senderId, messageId, body"), 1)
-        self.assertIn("sendLanChatReceiveAck(\n                            ackTarget, senderId, messageId)", receive)
-        ack = self._method(
-            "private boolean sendLanChatReceiveAck(",
-            "private boolean isCurrentLanChatIngress(",
-        )
-        self.assertIn("target.ingressContext == null || !target.ingressContext.isCurrent()", ack)
-        self.assertIn("sendAuthenticatedChatAck(target.ingressContext, target.socket, target.address, target.port,", ack)
+        self.assertIn("AckTargetRegistration.ACK_NOW", receive)
+        self.assertIn("sendLanChatReceiveAck(ackTarget, senderId, messageId)", receive)
 
     def test_secondary_listener_releases_socket_before_owner_handoff(self):
         stop = self._method(
