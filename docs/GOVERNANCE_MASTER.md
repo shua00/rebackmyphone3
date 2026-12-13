@@ -1430,3 +1430,12 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - Artifacts：APK `app-diagnostic-and-slim-apks` 858,029 bytes / ID `16645244191`；Armbian `server2-armbian-minimal-candidate` 123,259 bytes / ID `16646096727`。
 - CI 过程审计：中间代码提交 `55b2b3674020ac4dc2c0db6556c4f3f16e2524f6` 的 Run #3447 曾因测试误用了不存在的 Store 查询方法而编译失败；已在最终候选提交 `6d22883b` 改为现有的 `loadUndisplayedIncoming` 查询，并由 Run #3448 全量验证通过。该失败不涉及生产代码或运行时行为。
 - 证据边界：此为真实生产协调器 + Robolectric/SQLite 的确定性时序回归，不是两台实体 Android 设备的无线网络测试；未证明 STA/AP/VPN 的物理可达性或 ACK 空口回程。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`，不授权生产同步。
+
+
+## 2026-12-13 普通消息 ACK 恢复审计（GOV-2026-12-13-RECEIVE-ORDINARY-03）
+
+- 候选分支：`test/trackingservice-network-snapshot-extraction-20261212`；候选代码 SHA `6d22883b07470377942947efb41ee942fc0a4408`；TrackingService Blob `b5c7ba71304aa8eaf3c7838b70f0b5085a84f5c7`。
+- 普通消息 ACK 恢复静态审计完成：对象锁协调 ACK target 登记与完成状态快照；Inbox 持久化后 ACK 失败可由对端重传经幂等持久化重新 ACK；发送前校验精确 ingress context；不同正文冲突拒绝；ACK target 有 8 项上限。
+- 未发现确定 runtime 缺陷，本轮不改 runtime、不增加组件/线程。动态并发屏障测试仍待实施；本轮不是 CI 或真机证据。
+- 生产权威分支未修改；生产同步未授权。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 事件详情：`GOV-2026-12-13-RECEIVE-ORDINARY-03`。
