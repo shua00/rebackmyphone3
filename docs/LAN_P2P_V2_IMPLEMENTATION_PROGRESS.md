@@ -3104,3 +3104,16 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 既有 TrackingService 真实 loopback UDP 回归仍作为补充证据：`pathRefreshListenerReadyAutomaticallyResumesProductionOutboxToRealAck` 覆盖生产 Listener-ready 回调、Outbox 调度、UDP 发送、接收端 Inbox 持久化、真实 ACK ingress 与 Outbox ACK；`delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget` 覆盖 Lease/Path 撤销后迟到 ACK 不得确认 Outbox。
 - **证据边界必须保留：**新增 Path A/B 双库用例仍以 coordinator + latch 模拟路径失效/备用 completion probe，最终 ACK ledger 更新通过 store API 模型调用；它本身不等于真实 TrackingService 立即备用路径选择的 UDP 端到端测试。真实 loopback 测试覆盖的是 Listener-ready 恢复和 ACK ingress，不应误写成已直接执行 `tryLanChatFallbackDispatch()` 的 Path A→Path B 故障切换测试。三机 ZTE/Note8/R4X 真机矩阵尚未执行。
 - 第4批自动化回归与完整 CI 收敛完成；真机验收仍独立待执行。Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`，生产 runtime 冻结不变。
+
+
+### 第4批补充：真实 TrackingService 备用路径分发入口与 UDP 回归（Run #3469）
+
+- 在前述双库持久化测试之外，新增 `TrackingServiceLifecycleTest.productionFallbackDispatchUsesSecondVerifiedListenerAfterPrimarySendFailure`，直接反射调用生产私有入口 `tryLanChatFallbackDispatch()`，不是用测试回调替代生产发送函数。
+- 测试创建同一 Service 内两个不同 Path Identity、两个独立 Listener Lease / Resource Owner / DatagramSocket，并为同一 Peer 建立 Path A、Path B 两条分别验证的 RouteBinding；Outbox recipient snapshot 固定为 Path A endpoint，先持久化 Path A 失败的 attempt reservation。
+- 生产 fallback 方法从当前 Route Registry 选择 Path B，捕获 Path B 的 Dispatch Context，经过既有 `LanChatTargetDatagramDispatcher` / Path Gate / UDP sender 发送实际 DatagramSocket 数据。测试从 Path B 对端真实 socket 收到原始 payload，并验证源端口属于 Path B；Path A 对端超时无数据。
+- 验证发送成功后 `last_endpoint/last_sent_endpoint` 指向 Path B，可通过 `matchesExpectedAckEndpoint()` 验证精确 ACK endpoint；随后 revoke/remove Path A Lease，Path B RouteBinding 和 Dispatch Context 仍然 current，证明 Path 撤销是路径级别而非 Peer 级联清空。
+- 测试使用协议允许的固定 LAN peer ports 8887/8888；曾先使用随机 ephemeral peer port，导致 `enqueueWithRecipientSnapshot()` 按协议端口白名单不纳入 recipient snapshot，已修正。另修正断言理解：`loadTargets()` 展示的是最近一次 endpoint（last_endpoint），不是冻结的初始 recipient endpoint。
+- 最终 Run #3469 / [49051436951](https://github.com/shua00/rebackmyphone3/actions/runs/49051436951)，SHA `4babe0c38165640f7eb87b2d44eced0121526dbc`，completed/success，10/10 Jobs success：Android `testDebugUnitTest`、Debug/Release APK；Python 703 tests / 2 skipped；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian 最小包验证全部通过。
+- Artifacts：Android `app-diagnostic-and-slim-apks` ID `16648948726`，859,470 bytes，SHA-256 `d180a4193edc3392ab11afd2f99bf7d17b0401df40ccd357e81d503e6fd809ad`；Armbian `server2-armbian-minimal-candidate` ID `16649443638`，123,259 bytes，SHA-256 `91f9aeca498dad857e7e981ebba3e378df9592ed15cb0afc645689da4c6bb5bb`。
+- 证据边界更新：生产 `tryLanChatFallbackDispatch()` 现已由双路径真实 socket/RouteBinding 测试直接覆盖，实际 Path B UDP 分发与 Path A 撤销隔离通过；但本测试仍显式调用 fallback 私有入口，并预先记录 Path A 失败 reservation，不等于从真实主路径 socket.send IOException 开始、由其调用点自动触发 fallback 的整条时序端到端测试。新测试也未把接收端 ACK 返回链与该次 Path B UDP 同一个用例串联；ACK ingress/Outbox 收敛由前述真实 loopback ACK 测试和双库 durable-ledger 回归分别覆盖。三机真机矩阵仍待执行。
+- 因此第4批自动化集成回归达到代码/CI完成门槛；不把未覆盖的自动触发时序或真机行为写成已通过。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产 HEAD `a16a473c39485874e2ed3d4dc9026cf82307ea64` 未变，生产 runtime 冻结。
