@@ -386,11 +386,14 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             'if ("peer.ack".equals(type))',
             'if ("chat.ack".equals(type))',
         )
-        self.assertIn(
-            "verifiedAt, verifiedAt + 120_000L,\n"
-            "                                            socket, verifiedListenerGeneration)",
-            peer_ack,
-        )
+        self.assertIn("admitVerifiedPeerRouteForCurrentIngress(", peer_ack)
+        admission = self.source[
+            self.source.index("boolean admitVerifiedPeerRouteForCurrentIngress("):
+            self.source.index("private boolean isCurrentLanChatIngress(")
+        ]
+        self.assertIn("lanChatPathRegistry.recordVerifiedPeer(", admission)
+        self.assertIn("expectedSocket", admission)
+        self.assertIn("expectedGeneration", admission)
         self.assertIn('logPeerChallengeStageFailure(challengeTraceId, "registry"', peer_ack)
         self.assertIn("verifiedIngressContext.isCurrent()", peer_ack)
         self.assertIn("store.markPeerRouteRegistryAdmitted(", peer_ack)
