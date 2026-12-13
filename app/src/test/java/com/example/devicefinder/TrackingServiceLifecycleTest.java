@@ -3535,7 +3535,18 @@ public class TrackingServiceLifecycleTest {
 
             primaryOwner = new LanPathResourceOwner(primaryVersion, lifecycle);
             fallbackOwner = new LanPathResourceOwner(fallbackVersion, lifecycle);
-            primaryListener = new DatagramSocket(0, local.address);
+            final java.util.concurrent.atomic.AtomicInteger primarySendCount =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            primaryListener = new DatagramSocket(0, local.address) {
+                @Override public void send(DatagramPacket packet) throws java.io.IOException {
+                    if (primarySendCount.incrementAndGet() == 2) {
+                        close();
+                        throw new java.net.SocketException(
+                                "injected primary socket failure after fragment zero");
+                    }
+                    super.send(packet);
+                }
+            };
             fallbackListener = new DatagramSocket(0, local.address);
             // Durable recipient snapshots accept only the protocol's supported LAN ports.
             primaryRemote = new DatagramSocket(8887, local.address);
@@ -3595,27 +3606,25 @@ public class TrackingServiceLifecycleTest {
                     "fragment-1".getBytes(StandardCharsets.UTF_8),
                     "fragment-2".getBytes(StandardCharsets.UTF_8));
             assertTrue(isolatedStore.initializeTargetFragmentProgress(messageId, remotePeer, fragments.size()));
-            Method fragmentDispatch = TrackingService.class.getDeclaredMethod(
-                    "dispatchLanChatTargetPacket", String.class, String.class, LanChatStore.class,
-                    LanChatDispatchContext.class, DatagramPacket.class, String.class, int.class, boolean.class);
-            fragmentDispatch.setAccessible(true);
-            boolean firstFragmentSent = (Boolean) fragmentDispatch.invoke(service, messageId, remotePeer,
-                    isolatedStore, primaryContext,
-                    new DatagramPacket(fragments.get(0), fragments.get(0).length,
-                            primaryEndpoint.getAddress(), primaryEndpoint.getPort()),
-                    "CHAT_FRAGMENT_UNICAST_VERIFIED", 0, false);
-            assertTrue(firstFragmentSent);
-            receiveDatagram(primaryRemote);
-            primaryListener.close();
-            assertFalse(primaryContext.isCurrent());
-            assertFalse(primaryBinding.isCurrentAndUsable());
-            Method recovery = TrackingService.class.getDeclaredMethod(
-                    "handleLanChatPrimaryDispatchFailure", String.class, String.class,
-                    LanChatPathRegistry.RouteBinding.class, byte[].class, List.class, LanChatStore.class, Exception.class);
-            recovery.setAccessible(true);
-            boolean recovered = (Boolean) recovery.invoke(service, messageId, remotePeer, primaryBinding,
-                    null, fragments, isolatedStore, new java.net.SocketException("mid-window failure"));
-            assertTrue(recovered);
+            Method fragmentWindow = TrackingService.class.getDeclaredMethod(
+                    "dispatchLanChatPrimaryFragmentWindowWithFallback",
+                    String.class, String.class, LanChatPathRegistry.RouteBinding.class, List.class,
+                    LanChatStore.class, LanChatDispatchContext.class, DatagramSocket.class,
+                    long.class, String.class);
+            fragmentWindow.setAccessible(true);
+            boolean recovered = (Boolean) fragmentWindow.invoke(service, messageId, remotePeer,
+                    primaryBinding, fragments, isolatedStore, primaryContext,
+                    primaryListener, ((java.util.concurrent.atomic.AtomicLong)
+                            field(service, "lanSocketGeneration")).get(),
+                    "CHAT_FRAGMENT_UNICAST_VERIFIED");
+            assertTrue("the production fragment loop must catch the real second-send failure and enter Path B",
+                    recovered);
+            assertArrayEquals(fragments.get(0), Arrays.copyOfRange(
+                    receiveDatagram(primaryRemote).getData(), 0, fragments.get(0).length));
+            assertFalse("Path A context must be invalid after injected socket failure",
+                    primaryContext.isCurrent());
+            assertFalse("Path A route must be unusable after injected socket failure",
+                    primaryBinding.isCurrentAndUsable());
             for (int i = 0; i < fragments.size(); i++) {
                 DatagramPacket received = receiveDatagram(fallbackRemote);
                 assertArrayEquals(fragments.get(i), Arrays.copyOfRange(received.getData(),
