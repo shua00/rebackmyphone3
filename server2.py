@@ -47,6 +47,7 @@ import atexit
 import logging
 from logging.handlers import RotatingFileHandler
 import json
+import hashlib
 import datetime
 import threading
 import time
@@ -297,6 +298,39 @@ def _restore_chat_history():
 # ===== 版本 =====
 BUILD_VERSION = "20261212-ports-r7"
 PROTOCOL_VERSION = 2
+
+COMPONENT = "SV"
+RUNTIME_INSTANCE_ID = uuid.uuid4().hex
+CONFIG_FINGERPRINT_INPUT = {
+    "http_port": PORT,
+    "health_port": HEALTH_PORT,
+    "udp_listen_port": UDP_LISTEN_PORT,
+    "udp_device_port": UDP_DEVICE_PORT,
+    "peer_discovery_ports": list(LAN_CHAT_DISCOVERY_PORTS),
+}
+
+
+def _build_identity_fields():
+    config_fingerprint = hashlib.sha256(
+        _json.dumps(CONFIG_FINGERPRINT_INPUT, sort_keys=True,
+                    separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    git_commit = os.environ.get("DF_GIT_COMMIT", "unavailable").strip() or "unavailable"
+    if git_commit != "unavailable" and not re.fullmatch(r"[0-9a-fA-F]{7,40}", git_commit):
+        git_commit = "unavailable"
+    build_dirty = os.environ.get("DF_BUILD_DIRTY", "unavailable").strip().lower()
+    if build_dirty not in ("true", "false", "unavailable"):
+        build_dirty = "unavailable"
+    return {
+        "component": COMPONENT,
+        "build_version": BUILD_VERSION,
+        "protocol_version": PROTOCOL_VERSION,
+        "git_commit": git_commit,
+        "build_time_gmt8": os.environ.get("DF_BUILD_TIME_GMT8", "unavailable").strip() or "unavailable",
+        "build_dirty": build_dirty,
+        "runtime_instance_id": RUNTIME_INSTANCE_ID,
+        "config_fingerprint": config_fingerprint,
+    }
 
 GLOBAL_DEFAULT_CONFIG = {
     "report_interval_seconds": 1800,
@@ -6041,6 +6075,9 @@ def health_server():
 
 def start_server():
     _install_shutdown_handlers()
+    _diag_event("server2_startup", **_build_identity_fields(),
+                pid=os.getpid(), http_port=PORT, health_port=HEALTH_PORT,
+                udp_listen_port=UDP_LISTEN_PORT)
     threading.Thread(target=health_server, daemon=True).start()
     threading.Thread(target=udp_listener, daemon=True).start()
     threading.Thread(target=offline_detector, daemon=True).start()
