@@ -58,8 +58,10 @@ public class LanChatRetryPolicyTest {
     }
 
     @Test public void broadcastDiscoveryTimeoutAllowsOnlyTwoFastRetriesForStillPendingRecipients() {
+        // One peer ACK may release the broadcast latch while other fixed recipients remain pending.
         assertEquals(true, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(0, true));
         assertEquals(true, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(1, true));
+        // Once all recipients are ACKed, or the two fast retries are consumed, stop probing.
         assertEquals(false, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(2, true));
         assertEquals(false, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(0, false));
         assertEquals(250L, LanChatRetryPolicy.peerDiscoveryTimeoutRetryDelayMs(1));
