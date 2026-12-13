@@ -3483,6 +3483,169 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void productionFallbackDispatchUsesSecondVerifiedListenerAfterPrimarySendFailure()
+            throws Exception {
+        final String localPeer = "android-fallback-dispatch-local";
+        final String remotePeer = "android-fallback-dispatch-remote";
+        final String messageId = "fallback-dispatch-" + System.nanoTime();
+        final String body = "same durable message must move to verified Path B";
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        LanChatStore isolatedStore = null;
+        DatagramSocket primaryListener = null;
+        DatagramSocket fallbackListener = null;
+        DatagramSocket primaryRemote = null;
+        DatagramSocket fallbackRemote = null;
+        LanPathResourceOwner primaryOwner = null;
+        LanPathResourceOwner fallbackOwner = null;
+        LanChatListenerRuntime.Lease primaryLease = null;
+        LanChatListenerRuntime.Lease fallbackLease = null;
+        try {
+            TrackingService service = controller.get();
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+            LanChatStore previousStore = (LanChatStore) field(service, "lanChatStore");
+            if (previousStore != null) previousStore.close();
+            isolatedStore = new LanChatStore(
+                    new IsolatedLanChatDatabaseContext(service, "path-fallback-dispatch"));
+            setField(service, "lanChatStore", isolatedStore);
+            setTestDeviceId(service, localPeer);
+
+            LanPathLifecycle lifecycle =
+                    (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanChatPathRegistry registry =
+                    (LanChatPathRegistry) field(service, "lanChatPathRegistry");
+            LanNetworkPath primaryPath = LanNetworkPath.localInterfaceCandidate(
+                    local.interfaceName + "-primary", local.address, local.prefixLength, null);
+            LanNetworkPath fallbackPath = LanNetworkPath.localInterfaceCandidate(
+                    local.interfaceName + "-fallback", local.address, local.prefixLength, null);
+            lifecycle.reconcileCompletePlan(java.util.Arrays.asList(primaryPath, fallbackPath));
+            LanPathVersion primaryVersion = lifecycle.versionFor(primaryPath.identity());
+            LanPathVersion fallbackVersion = lifecycle.versionFor(fallbackPath.identity());
+            assertNotNull(primaryVersion);
+            assertNotNull(fallbackVersion);
+
+            primaryOwner = new LanPathResourceOwner(primaryVersion, lifecycle);
+            fallbackOwner = new LanPathResourceOwner(fallbackVersion, lifecycle);
+            primaryListener = new DatagramSocket(0, local.address);
+            fallbackListener = new DatagramSocket(0, local.address);
+            primaryRemote = new DatagramSocket(0, local.address);
+            fallbackRemote = new DatagramSocket(0, local.address);
+            primaryRemote.setSoTimeout(150);
+            fallbackRemote.setSoTimeout(3000);
+
+            primaryLease = runtime.register(primaryPath.snapshotFingerprint(),
+                    primaryListener, primaryVersion, primaryOwner);
+            fallbackLease = runtime.register(fallbackPath.snapshotFingerprint(),
+                    fallbackListener, fallbackVersion, fallbackOwner);
+            assertEquals("both independently owned unicast listeners must be live",
+                    2, runtime.unicastListenerCount());
+            LanChatDispatchContext fallbackContext = LanChatDispatchContext.capture(
+                    runtime, fallbackListener, fallbackPath.snapshotFingerprint(),
+                    fallbackLease.generation);
+            assertNotNull(fallbackContext);
+            assertTrue(fallbackContext.isCurrent());
+
+            long verifiedAt = android.os.SystemClock.elapsedRealtime();
+            java.net.InetSocketAddress primaryEndpoint =
+                    new java.net.InetSocketAddress(local.address, primaryRemote.getLocalPort());
+            java.net.InetSocketAddress fallbackEndpoint =
+                    new java.net.InetSocketAddress(local.address, fallbackRemote.getLocalPort());
+            registry.recordVerifiedPeer(remotePeer, primaryPath.snapshotFingerprint(),
+                    primaryEndpoint, verifiedAt, verifiedAt + 60000L,
+                    primaryListener, primaryLease.generation);
+            registry.recordVerifiedPeer(remotePeer, fallbackPath.snapshotFingerprint(),
+                    fallbackEndpoint, verifiedAt, verifiedAt + 60000L,
+                    fallbackListener, fallbackLease.generation);
+            LanChatPathRegistry.RouteBinding primaryBinding =
+                    registry.getFreshPeerRouteBinding(remotePeer,
+                            primaryPath.snapshotFingerprint(), verifiedAt + 1L);
+            assertNotNull("Path A must be the exact primary route that failed", primaryBinding);
+            assertNotNull("Path B must remain an independently verified route",
+                    registry.getFreshPeerRouteBinding(remotePeer,
+                            fallbackPath.snapshotFingerprint(), verifiedAt + 1L));
+
+            setField(service, "rescueSocketRef", primaryListener);
+            setField(service, "rescueSocketPathFingerprint", primaryPath.snapshotFingerprint());
+            java.util.Map<String, java.net.InetSocketAddress> recipients =
+                    Collections.singletonMap(remotePeer, primaryEndpoint);
+            assertTrue(isolatedStore.enqueueWithRecipientSnapshot(messageId, localPeer,
+                    body, System.currentTimeMillis(), recipients));
+            assertTrue("Path A failure must already have one durable endpoint reservation",
+                    isolatedStore.markAttempt(messageId, remotePeer,
+                            primaryEndpoint.getAddress().getHostAddress() + ":"
+                                    + primaryEndpoint.getPort(), "primary-path-send-failed"));
+
+            byte[] immutableMessage = body.getBytes(StandardCharsets.UTF_8);
+            Method fallbackDispatch = TrackingService.class.getDeclaredMethod(
+                    "tryLanChatFallbackDispatch", String.class, String.class,
+                    LanChatPathRegistry.RouteBinding.class, byte[].class,
+                    List.class, LanChatStore.class);
+            fallbackDispatch.setAccessible(true);
+            boolean dispatched = (Boolean) fallbackDispatch.invoke(service, messageId,
+                    remotePeer, primaryBinding, immutableMessage, null, isolatedStore);
+            assertTrue("production fallback scheduler must dispatch over verified Path B", dispatched);
+
+            DatagramPacket received = receiveDatagram(fallbackRemote);
+            assertEquals(body, new String(received.getData(), received.getOffset(),
+                    received.getLength(), StandardCharsets.UTF_8));
+            assertEquals("fallback UDP source must be Path B's bound listener",
+                    fallbackListener.getLocalPort(), received.getPort());
+            try {
+                receiveDatagram(primaryRemote);
+                throw new AssertionError("Path A endpoint must not receive the fallback datagram");
+            } catch (SocketTimeoutException expected) {
+                // Only Path B is allowed to receive the fallback dispatch.
+            }
+
+            List<LanChatStore.Target> targets = isolatedStore.loadTargets(messageId);
+            assertEquals(1, targets.size());
+            assertEquals(remotePeer, targets.get(0).peerId);
+            assertEquals(local.address.getHostAddress(), targets.get(0).endpointIp);
+            assertEquals(fallbackRemote.getLocalPort(), targets.get(0).endpointPort);
+            assertTrue("Path B's exact ingress epoch must remain current after Path A is retired",
+                    fallbackContext.isCurrent());
+
+            primaryOwner.revoke();
+            assertTrue(runtime.remove(primaryLease));
+            primaryLease = null;
+            primaryListener.close();
+            primaryListener = null;
+            assertEquals(1, runtime.unicastListenerCount());
+            assertNotNull("retiring Path A must not revoke Path B's verified route",
+                    registry.getFreshPeerRouteBinding(remotePeer,
+                            fallbackPath.snapshotFingerprint(),
+                            android.os.SystemClock.elapsedRealtime()));
+            assertTrue(fallbackContext.isCurrent());
+        } finally {
+            if (primaryOwner != null) primaryOwner.revoke();
+            if (fallbackOwner != null) fallbackOwner.revoke();
+            if (primaryLease != null) {
+                LanChatListenerRuntime runtime =
+                        (LanChatListenerRuntime) field(controller.get(), "lanChatListenerRuntime");
+                runtime.remove(primaryLease);
+            }
+            if (fallbackLease != null) {
+                LanChatListenerRuntime runtime =
+                        (LanChatListenerRuntime) field(controller.get(), "lanChatListenerRuntime");
+                runtime.remove(fallbackLease);
+            }
+            if (primaryListener != null && !primaryListener.isClosed()) primaryListener.close();
+            if (fallbackListener != null && !fallbackListener.isClosed()) fallbackListener.close();
+            if (primaryRemote != null) primaryRemote.close();
+            if (fallbackRemote != null) fallbackRemote.close();
+            if (isolatedStore != null) isolatedStore.close();
+            controller.destroy();
+        }
+    }
+
+    @Test
     public void productionOutboxRetryExecutorSendsToVerifiedPeerAndPersistsRealAck()
             throws Exception {
         final String peerA = "android-outbox-executor-a";
