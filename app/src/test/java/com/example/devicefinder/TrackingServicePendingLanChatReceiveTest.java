@@ -109,4 +109,14 @@ public class TrackingServicePendingLanChatReceiveTest {
         assertEquals("same socket/path lease is coalesced", 1, receive.completeAndSnapshot(true).size());
     }
 
+    @Test public void conflictingPayloadCannotJoinPendingIngressSnapshot() throws Exception {
+        TrackingService.PendingLanChatReceive receive = new TrackingService.PendingLanChatReceive("payload");
+        assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.QUEUED,
+                receive.registerAckTarget("payload", target(11)));
+        assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.REJECTED,
+                receive.registerAckTarget("conflicting body", target(12)));
+        assertEquals("conflicting ingress is excluded from the durable ACK snapshot",
+                1, receive.completeAndSnapshot(true).size());
+    }
+
 }
