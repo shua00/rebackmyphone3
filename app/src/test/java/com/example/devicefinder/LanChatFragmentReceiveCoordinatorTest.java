@@ -342,7 +342,7 @@ public class LanChatFragmentReceiveCoordinatorTest {
             throws Exception {
         String body = repeat('p', 601);
         List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
-        String outboxId = "path-a-to-b-e2e";
+        String outboxId = MESSAGE;
         java.util.Map<String, java.net.InetSocketAddress> routes =
                 java.util.Collections.singletonMap("android-sender",
                         new java.net.InetSocketAddress("192.0.2.44", 8888));
