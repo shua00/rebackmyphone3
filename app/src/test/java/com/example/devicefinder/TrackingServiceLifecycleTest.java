@@ -3547,9 +3547,14 @@ public class TrackingServiceLifecycleTest {
                     fallbackListener, fallbackVersion, fallbackOwner);
             assertEquals("both independently owned unicast listeners must be live",
                     2, runtime.unicastListenerCount());
+            LanChatDispatchContext primaryContext = LanChatDispatchContext.capture(
+                    runtime, primaryListener, primaryPath.snapshotFingerprint(),
+                    primaryLease.generation);
             LanChatDispatchContext fallbackContext = LanChatDispatchContext.capture(
                     runtime, fallbackListener, fallbackPath.snapshotFingerprint(),
                     fallbackLease.generation);
+            assertNotNull(primaryContext);
+            assertTrue(primaryContext.isCurrent());
             assertNotNull(fallbackContext);
             assertTrue(fallbackContext.isCurrent());
 
@@ -3584,14 +3589,37 @@ public class TrackingServiceLifecycleTest {
                                     + primaryEndpoint.getPort(), "primary-path-send-failed"));
 
             byte[] immutableMessage = body.getBytes(StandardCharsets.UTF_8);
-            Method fallbackDispatch = TrackingService.class.getDeclaredMethod(
-                    "tryLanChatFallbackDispatch", String.class, String.class,
+            // Exercise the real primary datagram dispatch first. Closing its socket after
+            // capturing the valid Lease context forces the production send boundary to fail.
+            primaryListener.close();
+            Method primaryDispatch = TrackingService.class.getDeclaredMethod(
+                    "dispatchLanChatTargetPacket", String.class, String.class,
+                    LanChatStore.class, LanChatDispatchContext.class, DatagramPacket.class,
+                    String.class, int.class, boolean.class);
+            primaryDispatch.setAccessible(true);
+            Exception primaryFailure;
+            try {
+                primaryDispatch.invoke(service, messageId, remotePeer, isolatedStore,
+                        primaryContext, new DatagramPacket(immutableMessage, immutableMessage.length,
+                                primaryEndpoint.getAddress(), primaryEndpoint.getPort()),
+                        "CHAT_UNICAST_VERIFIED", -1, false);
+                throw new AssertionError("closed primary Path A socket must fail its real UDP dispatch");
+            } catch (java.lang.reflect.InvocationTargetException expected) {
+                assertTrue("primary UDP failure must be an IOException",
+                        expected.getCause() instanceof java.io.IOException);
+                primaryFailure = (Exception) expected.getCause();
+            }
+
+            // This is the same production recovery boundary now called by the send-loop catch.
+            Method recovery = TrackingService.class.getDeclaredMethod(
+                    "handleLanChatPrimaryDispatchFailure", String.class, String.class,
                     LanChatPathRegistry.RouteBinding.class, byte[].class,
-                    List.class, LanChatStore.class);
-            fallbackDispatch.setAccessible(true);
-            boolean dispatched = (Boolean) fallbackDispatch.invoke(service, messageId,
-                    remotePeer, primaryBinding, immutableMessage, null, isolatedStore);
-            assertTrue("production fallback scheduler must dispatch over verified Path B", dispatched);
+                    List.class, LanChatStore.class, Exception.class);
+            recovery.setAccessible(true);
+            boolean dispatched = (Boolean) recovery.invoke(service, messageId, remotePeer,
+                    primaryBinding, immutableMessage, null, isolatedStore, primaryFailure);
+            assertTrue("production primary-failure handler must automatically dispatch over verified Path B",
+                    dispatched);
 
             DatagramPacket received = receiveDatagram(fallbackRemote);
             assertEquals(body, new String(received.getData(), received.getOffset(),
