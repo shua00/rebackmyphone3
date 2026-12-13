@@ -3,6 +3,9 @@ import hashlib
 import json
 import os
 import re
+import runpy
+import shutil
+import tempfile
 import unittest
 from unittest import mock
 
@@ -113,6 +116,50 @@ class BuildIdentityContractTests(unittest.TestCase):
         self.assertEqual(identity["git_commit"], "unavailable")
         self.assertEqual(identity["build_time_gmt8"], "unavailable")
         self.assertEqual(identity["build_dirty"], "unavailable")
+
+    def test_python_services_emit_startup_identity_events(self):
+        with tempfile.TemporaryDirectory() as temp_root:
+            env = {
+                "DF_GIT_COMMIT": "b" * 40,
+                "DF_BUILD_TIME_GMT8": "2026-12-13T15:30:00+08:00",
+                "DF_BUILD_DIRTY": "false",
+                "DF_RESCUE_DB_PATH": os.path.join(temp_root, "rescue.sqlite"),
+                "DF_RESCUE_DIAG_LOG_PATH": os.path.join(temp_root, "rescue.log"),
+                "DF_CHAT_DB_PATH": os.path.join(temp_root, "chat.sqlite"),
+                "DF_CHAT_DIAG_LOG_PATH": os.path.join(temp_root, "chat.log"),
+                "DF_SERVER2_DIAG_LOG_PATH": os.path.join(temp_root, "server2.log"),
+            }
+            previous_cwd = os.getcwd()
+            if ROOT not in __import__("sys").path:
+                __import__("sys").path.insert(0, ROOT)
+            try:
+                os.chdir(temp_root)
+                with mock.patch.dict(os.environ, env):
+                    for filename, event_name in (
+                        ("rescue2.py", "rescue2_startup"),
+                        ("server2.py", "server2_startup"),
+                        ("chat.py", "chat_startup"),
+                    ):
+                        local_copy = os.path.join(temp_root, filename)
+                        shutil.copyfile(os.path.join(ROOT, filename), local_copy)
+                        namespace = runpy.run_path(local_copy)
+                        namespace["_diag_event"](
+                            event_name, **namespace["_build_identity_fields"]()
+                        )
+            finally:
+                os.chdir(previous_cwd)
+            for log_name, component in (
+                ("rescue.log", "RS"),
+                ("server2.log", "SV"),
+                ("chat.log", "CH"),
+            ):
+                with open(os.path.join(temp_root, log_name), "r", encoding="utf-8") as stream:
+                    log_text = stream.read()
+                self.assertIn(component, log_text)
+                self.assertIn("b" * 40, log_text)
+                self.assertIn("2026-12-13T15:30:00+08:00", log_text)
+                self.assertIn("runtime_instance_id", log_text)
+                self.assertIn("config_fingerprint", log_text)
 
     def test_android_build_identity_is_injected_and_logged(self):
         gradle = self.read("app/build.gradle")
