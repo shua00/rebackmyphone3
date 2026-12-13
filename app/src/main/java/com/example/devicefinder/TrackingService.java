@@ -191,6 +191,9 @@ public class TrackingService extends Service implements LocationListener {
     // Shared across every chat ingress path: legacy UDP commands must not execute once per listener.
     private final LanUdpCommandDeduplicator lanUdpCommandDeduplicator =
             new LanUdpCommandDeduplicator();
+    // One peer may send the same HELLO to both UDP/8888 and a receive-only AP ingress port.
+    private final LanPeerHelloDeduplicator lanPeerHelloDeduplicator =
+            new LanPeerHelloDeduplicator();
     private volatile String rescueSocketPathFingerprint;
     // Exact Network that owns the currently published UDP listener socket.
     private volatile Network lanChatBoundWifiNetwork;
@@ -887,6 +890,9 @@ public class TrackingService extends Service implements LocationListener {
     // single-listener fast path never allocates retry tasks or per-path counters.
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
             secondaryListenerRetryAttempts = new java.util.concurrent.ConcurrentHashMap<>();
+    // A path-scoped wildcard ingress uses a unique alternate HELLO port, never UDP/8888.
+    private final java.util.concurrent.ConcurrentHashMap<String, Integer>
+            apBroadcastIngressPorts = new java.util.concurrent.ConcurrentHashMap<>();
 
     private boolean scheduleLanChatTask(String taskName, Runnable task, long delayMs) {
         if (serviceDestroyed || task == null) return false;
@@ -3678,12 +3684,23 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void reconcileLanChatSecondaryListeners(LanChatListenerPathPlan plan) {
         final java.util.Map<String, LanNetworkPath> desired = new java.util.HashMap<>();
-        // API 21-22 cannot bind a DatagramSocket to a secondary Android Network.
-        // Keep the legacy transport single-path there; never create a misleading worker
-        // that would actually send/receive through the default route.
+        final java.util.List<LanNetworkPath> completePaths = new java.util.ArrayList<>();
+        if (plan != null) {
+            completePaths.add(plan.primary());
+            completePaths.addAll(plan.secondary());
+        }
+        final java.util.Map<String, Integer> ingressPorts =
+                LanChatBroadcastIngressPortPolicy.assignPorts(completePaths);
+
+        // Android 6+ can bind a secondary Network socket. Local AP candidates retain their
+        // exact-address UNICAST listener, plus a separate source-filtered wildcard HELLO
+        // ingress on a unique alternate port. The primary AP candidate also gets ingress.
         if (!serviceDestroyed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && plan != null) {
             for (LanNetworkPath path : plan.secondary()) {
-                if (path != null) {
+                if (path != null) desired.put(path.diagnosticFingerprint(), path);
+            }
+            for (LanNetworkPath path : completePaths) {
+                if (path != null && ingressPorts.containsKey(path.diagnosticFingerprint())) {
                     desired.put(path.diagnosticFingerprint(), path);
                 }
             }
@@ -3693,12 +3710,20 @@ public class TrackingService extends Service implements LocationListener {
             boolean current = instance.pathVersion != null
                     ? lanPathLifecycle.isCurrent(instance.pathVersion)
                     : instance.generation == lanSocketGeneration.get();
-            if (!current || !desired.containsKey(instance.pathFingerprint)) {
+            Integer desiredIngressPort = ingressPorts.get(instance.pathFingerprint);
+            Integer activeIngressPort = apBroadcastIngressPorts.get(instance.pathFingerprint);
+            boolean ingressPortChanged = instance.role == LanChatListenerKey.Role.BROADCAST_INGRESS
+                    && (desiredIngressPort == null || !desiredIngressPort.equals(activeIngressPort));
+            if (!current || !desired.containsKey(instance.pathFingerprint) || ingressPortChanged) {
                 stopSecondaryLanChatListener(instance);
             }
         }
-        if (serviceDestroyed) return;
-        for (LanNetworkPath path : desired.values()) {
+        if (serviceDestroyed || plan == null
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+
+        // Keep the existing path-scoped UNICAST listeners for all secondary paths.
+        for (LanNetworkPath path : plan.secondary()) {
+            if (path == null) continue;
             final LanPathVersion version;
             try {
                 version = lanPathLifecycle.versionFor(path.identity());
@@ -3709,6 +3734,25 @@ public class TrackingService extends Service implements LocationListener {
                 continue;
             }
             startSecondaryLanChatListener(path, version);
+        }
+
+        // Wildcard AP ingress is receive-only and never binds UDP/8888. It accepts only
+        // authenticated peer.hello frames from the candidate subnet and replies through
+        // that same path's separately owned UNICAST Lease.
+        for (LanNetworkPath path : completePaths) {
+            if (path == null) continue;
+            Integer ingressPort = ingressPorts.get(path.diagnosticFingerprint());
+            if (ingressPort == null) continue;
+            final LanPathVersion version;
+            try {
+                version = lanPathLifecycle.versionFor(path.identity());
+                if (version == null) continue;
+            } catch (IllegalStateException exhausted) {
+                FileLogger.logD("CHAT", "AP broadcast ingress admission rejected by bounded generation registry: "
+                        + path.interfaceName);
+                continue;
+            }
+            startSecondaryLanChatBroadcastIngressListener(path, version, ingressPort, completePaths);
         }
     }
 
