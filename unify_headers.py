@@ -51,6 +51,7 @@ import sys
 import re
 import shutil
 import argparse
+import tempfile
 
 # ============================ 配置区 ============================
 TARGET_BUILD_BATCH     = "20261111-2000"
@@ -68,69 +69,69 @@ BACKUP_DIR             = ".header_backup"
 #                或"最后修改"之后、"分隔线"之前（single）
 FILES_CONFIG = {
     # ===== Java —— 关键大文件（list 风格）=====
-    "TrackingService.java": {
+    "app/src/main/java/com/example/devicefinder/TrackingService.java": {
         "kind": "java", "style": "list",
         "title": "TrackingService.java — 全内核高并发后台同步与常驻常活引擎",
         "extra_meta": ["运行功耗 : 极轻量级 (深度适配低内存设备)"],
     },
-    "MainActivity.java": {
+    "app/src/main/java/com/example/devicefinder/MainActivity.java": {
         "kind": "java", "style": "list",
         "title": "MainActivity.java — 智能化多重引导与权限强力对抗中心",
         "extra_meta": ["兼容标准 : Android 6.0 (M) -> Android 14 (U) 全适配"],
     },
-    "ChatActivity.java": {
+    "app/src/main/java/com/example/devicefinder/ChatActivity.java": {
         "kind": "java", "style": "list",
         "title": "ChatActivity.java — 局域网聊天界面（LAN 对讲机 UI）",
     },
 
     # ===== Java —— 小工具类（single 风格）=====
-    "BootReceiver.java": {
+    "app/src/main/java/com/example/devicefinder/BootReceiver.java": {
         "kind": "java", "style": "single",
         "title": "BootReceiver.java — 开机自启入口（FGS 主通道 + JobScheduler 兜底）",
     },
-    "SmsReceiver.java": {
+    "app/src/main/java/com/example/devicefinder/SmsReceiver.java": {
         "kind": "java", "style": "single",
         "title": "SmsReceiver.java — 短信指令接收器（abortBroadcast + goAsync）",
     },
-    "MyAccessibilityService.java": {
+    "app/src/main/java/com/example/devicefinder/MyAccessibilityService.java": {
         "kind": "java", "style": "single",
         "title": "MyAccessibilityService.java — 无障碍保活外壳（不监听屏幕内容）",
     },
-    "LauncherIconUtils.java": {
+    "app/src/main/java/com/example/devicefinder/LauncherIconUtils.java": {
         "kind": "java", "style": "single",
         "title": "LauncherIconUtils.java — 桌面图标显示/隐藏统一入口",
     },
-    "FileLogger.java": {
+    "app/src/main/java/com/example/devicefinder/FileLogger.java": {
         "kind": "java", "style": "single",
         "title": "FileLogger.java — 单线程写文件 + 跨天轮转 + 内存快照",
         # 示例：未来若想加自定义元数据，打开下面这行即可
         # "extra_meta": ["线程模型 : 单线程 ExecutorService 串行写盘"],
     },
-    "KeepAliveJobService.java": {
+    "app/src/main/java/com/example/devicefinder/KeepAliveJobService.java": {
         "kind": "java", "style": "single",
         "title": "KeepAliveJobService.java — JobScheduler 周期保活",
     },
-    "DeviceInfoUtils.java": {
+    "app/src/main/java/com/example/devicefinder/DeviceInfoUtils.java": {
         "kind": "java", "style": "single",
         "title": "DeviceInfoUtils.java — 电量 / WiFi / IP / 热点采集",
     },
-    "DialerReceiver.java": {
+    "app/src/main/java/com/example/devicefinder/DialerReceiver.java": {
         "kind": "java", "style": "single",
         "title": "DialerReceiver.java — 拨号盘暗号入口",
     },
-    "PowerConnectedReceiver.java": {
+    "app/src/main/java/com/example/devicefinder/PowerConnectedReceiver.java": {
         "kind": "java", "style": "single",
         "title": "PowerConnectedReceiver.java — 充电恢复兜底广播",
     },
-    "LegacyNetworkReceiver.java": {
+    "app/src/main/java/com/example/devicefinder/LegacyNetworkReceiver.java": {
         "kind": "java", "style": "single",
         "title": "LegacyNetworkReceiver.java — 低版本网络恢复广播",
     },
-    "MyDeviceAdminReceiver.java": {
+    "app/src/main/java/com/example/devicefinder/MyDeviceAdminReceiver.java": {
         "kind": "java", "style": "single",
         "title": "MyDeviceAdminReceiver.java — 设备管理器空壳",
     },
-    "BuildInfo.java": {
+    "app/src/main/java/com/example/devicefinder/BuildInfo.java": {
         "kind": "java", "style": "single",
         "title": "BuildInfo.java — 版本唯一来源（协议版本 + 手动标签）",
     },
@@ -154,25 +155,25 @@ FILES_CONFIG = {
     },
 
     # ===== XML —— 关键文件（修改记录段落）=====
-    "AndroidManifest.xml": {
+    "app/src/main/AndroidManifest.xml": {
         "kind": "xml", "style": "xml_modify_log",
         "title": "AndroidManifest.xml — 应用清单与组件声明",
     },
-    "activity_chat.xml": {
+    "app/src/main/res/layout/activity_chat.xml": {
         "kind": "xml", "style": "single",
         "title": "activity_chat.xml — 对讲机界面布局（ScrollView + 输入栏）",
     },
-    "accessibility_service_config.xml": {
+    "app/src/main/res/xml/accessibility_service_config.xml": {
         "kind": "xml", "style": "single",
         "title": "accessibility_service_config.xml — 无障碍配置（只保活，不抓屏）",
     },
-    "device_admin.xml": {
+    "app/src/main/res/xml/device_admin.xml": {
         "kind": "xml", "style": "single",
         "title": "device_admin.xml — 设备管理器策略声明",
     },
 
     # ===== YAML —— GitHub Actions（行注释 # 风格）=====
-    "build.yml": {
+    ".github/workflows/build.yml": {
         "kind": "yml", "style": "single",
         "title": "build.yml — GitHub Actions 构建流水线（JDK 17 + Gradle 8.4）",
     },
@@ -605,152 +606,91 @@ def process_file(path, cfg):
     if new_content == content:
         return ("unchanged", None)
 
-    if newline == "\r\n":
-        new_content = new_content.replace("\n", "\r\n")
-
+    normalized = new_content.replace("\r\n", "\n").replace("\r", "\n")
+    new_content = normalized.replace("\n", newline)
     return (status, new_content)
 
 
 # ==================== 主流程 ====================
 
+def _safe_relative_path(value):
+    if not value or os.path.isabs(value): raise ValueError('restore path must be relative')
+    normalized = value.replace('\\\\', '/')
+    parts = normalized.split('/')
+    if any(part in ('', '.', '..') for part in parts): raise ValueError('unsafe path segment')
+    return '/'.join(parts)
+
+def _atomic_write(path, data, mode=None):
+    parent = os.path.dirname(path) or '.'
+    os.makedirs(parent, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix='.unify_headers_', dir=parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream: stream.write(data); stream.flush(); os.fsync(stream.fileno())
+        if mode is not None: os.chmod(temp_path, mode)
+        os.replace(temp_path, path)
+    except Exception:
+        try: os.unlink(temp_path)
+        except OSError: pass
+        raise
+
 def main():
-    parser = argparse.ArgumentParser(description="一键统一项目头部注释（双层架构）")
-    parser.add_argument("--root", default=".", help="项目根目录")
-    parser.add_argument("--dry-run", action="store_true", help="仅预览")
-    parser.add_argument("--restore", metavar="FILE",
-                        help="从 .header_backup/ 恢复指定文件（如 TrackingService.java）")
+    parser = argparse.ArgumentParser(description='一键统一项目头部注释')
+    parser.add_argument('--root', default='.', help='项目根目录')
+    parser.add_argument('--dry-run', action='store_true', help='仅预览')
+    parser.add_argument('--restore', metavar='REPO_RELATIVE_PATH', help='按仓库相对路径精确恢复')
     args = parser.parse_args()
-
-    root = os.path.abspath(args.root)
-
-    # ---- 恢复模式 ----
+    root = os.path.realpath(os.path.abspath(args.root))
     if args.restore:
-        matches = []
-        for dirpath, dirnames, filenames in os.walk(os.path.join(root, BACKUP_DIR)):
-            for fn in filenames:
-                if fn == args.restore:
-                    matches.append(os.path.join(dirpath, fn))
-        if not matches:
-            print(f"✗ 备份中未找到 {args.restore}，请检查 .header_backup/ 目录")
-            sys.exit(1)
-        for backup_path in matches:
-            rel = os.path.relpath(backup_path, os.path.join(root, BACKUP_DIR))
-            target = os.path.join(root, rel)
-            shutil.copy2(backup_path, target)
-            print(f"✓ 已恢复 {rel}")
+        try:
+            rel = _safe_relative_path(args.restore)
+            backup = os.path.join(root, BACKUP_DIR, *rel.split('/'))
+            target = os.path.join(root, *rel.split('/'))
+            if os.path.commonpath([root, os.path.realpath(target)]) != root: raise ValueError('target escapes root')
+            if not os.path.isfile(backup) or not os.path.isfile(target): raise FileNotFoundError('exact backup or target missing')
+            if args.dry_run: print('DRY-RUN restore: ' + rel)
+            else:
+                with open(backup, 'rb') as stream: data = stream.read()
+                _atomic_write(target, data, os.stat(backup).st_mode & 0o777)
+                print('restored ' + rel)
+        except Exception as exc: print('restore failed: ' + str(exc)); sys.exit(1)
         sys.exit(0)
 
-    mode = "DRY-RUN（仅预览）" if args.dry_run else "执行"
+    plans, failures = [], []
+    for rel, cfg in FILES_CONFIG.items():
+        try:
+            rel = _safe_relative_path(rel)
+            path = os.path.join(root, *rel.split('/'))
+            if os.path.commonpath([root, os.path.realpath(path)]) != root or os.path.islink(path): raise ValueError('unsafe target')
+            if not os.path.isfile(path): raise FileNotFoundError('configured path missing')
+            status, content = process_file(path, cfg)
+            backup = os.path.join(root, BACKUP_DIR, *rel.split('/'))
+            if status != 'unchanged' and os.path.lexists(backup): raise FileExistsError('backup exists; refusing overwrite')
+            plans.append((rel, path, backup, status, content))
+        except Exception as exc: failures.append((rel, str(exc)))
+    if failures:
+        for rel, reason in failures: print('FAIL ' + rel + ': ' + reason)
+        print('Preflight failed; no source files changed.'); sys.exit(1)
 
-    print("=" * 64)
-    print("  unify_headers.py（双层架构 v3）")
-    print("=" * 64)
-    print(f"  项目根目录  : {root}")
-    print(f"  构建批次    : {TARGET_BUILD_BATCH}")
-    print(f"  协议版本    : {TARGET_PROTOCOL}")
-    print(f"  新条目      : {TARGET_CHANGE_TIME}  {TARGET_CHANGE_SUMMARY}")
-    print(f"  历史上限    : {MAX_HISTORY}")
-    print(f"  模式        : {mode}")
-    print("=" * 64)
-    print()
+    if args.dry_run:
+        for rel, path, backup, status, content in plans: print(rel + ': ' + status)
+        print('DRY-RUN: no files or backups written.'); return
 
-    if not args.dry_run:
-        os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
+    try:
+        for rel, path, backup, status, content in plans:
+            if status == 'unchanged': continue
+            os.makedirs(os.path.dirname(backup), exist_ok=True)
+            with open(path, 'rb') as source: original = source.read()
+            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'wb') as stream: stream.write(original); stream.flush(); os.fsync(stream.fileno())
+            shutil.copystat(path, backup)
+    except Exception as exc: print('Backup failed; sources unchanged: ' + str(exc)); sys.exit(1)
 
-    stats = {"changed": 0, "migrated": 0, "added": 0,
-             "unchanged": 0, "skip": 0, "fail": 0}
-    found_names = set()
-    migrated_files = []
+    try:
+        for rel, path, backup, status, content in plans:
+            if status == 'unchanged': continue
+            _atomic_write(path, content.encode('utf-8'), os.stat(path).st_mode & 0o777)
+            print('updated ' + rel + ': ' + status)
+    except Exception as exc: print('write failed: ' + str(exc)); sys.exit(1)
 
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        for fn in filenames:
-            if fn not in FILES_CONFIG:
-                continue
-            found_names.add(fn)
-            path = os.path.join(dirpath, fn)
-            rel = os.path.relpath(path, root)
-            try:
-                status, new_content = process_file(path, FILES_CONFIG[fn])
-            except Exception as e:
-                print(f"  ✗ {rel}\n      处理失败: {e}")
-                stats["fail"] += 1
-                continue
-
-            if status == "unchanged":
-                print(f"  · {rel}   (无需修改)")
-                stats["unchanged"] += 1
-            elif status == "skip":
-                print(f"  ? {rel}   (跳过)")
-                stats["skip"] += 1
-            else:
-                tag = {"changed": "更新", "migrated": "迁移(双层)",
-                       "added": "新增"}[status]
-                if args.dry_run:
-                    print(f"  ✓ {rel}   (预览: {tag})")
-                    preview_lines = new_content.splitlines()[:14]
-                    for line in preview_lines:
-                        print(f"      | {line}")
-                else:
-                    backup_path = os.path.join(root, BACKUP_DIR, rel)
-                    os.makedirs(os.path.dirname(backup_path), exist_ok=True)
-                    shutil.copy2(path, backup_path)
-                    with open(path, "w", encoding="utf-8", newline="") as f:
-                        f.write(new_content)
-                    print(f"  ✓ {rel}   ({tag})")
-                stats[status] += 1
-                if status == "migrated":
-                    migrated_files.append(rel)
-
-    missing = [fn for fn in FILES_CONFIG if fn not in found_names]
-    print()
-    print("-" * 64)
-    print(f"  统计: 更新 {stats['changed']} | 迁移 {stats['migrated']} "
-          f"| 新增 {stats['added']} | 无变化 {stats['unchanged']} "
-          f"| 跳过 {stats['skip']} | 失败 {stats['fail']}")
-    if missing:
-        print(f"  未找到以下文件（请确认路径或调整 FILES_CONFIG）:")
-        for fn in missing:
-            print(f"    - {fn}")
-    if not args.dry_run and (stats["changed"] + stats["migrated"] + stats["added"]) > 0:
-        print(f"  备份目录: {os.path.join(root, BACKUP_DIR)}")
-    print("-" * 64)
-    print()
-
-    if migrated_files and not args.dry_run:
-        print("=" * 64)
-        print("  ⚠️  以下文件已完成【双层迁移】，请手动做一次清理：")
-        print("=" * 64)
-        print()
-        print("  第二块（详细说明层）是原混合型头部原样保留，其中可能仍含旧")
-        print("  元数据行（如 \"构建版本 : 20261107-2311\"）。请打开以下文件，")
-        print("  在第二块中手动删除这些已过时的元数据行，只保留正文：")
-        print()
-        for rel in migrated_files:
-            print(f"    · {rel}")
-        print()
-        print("  需要删除的行模式（Java 示例）：")
-        print("      *  构建版本 : 20261107-2311 (...)")
-        print("      *  协议版本 : v2 (...)")
-        print("      *  最后修改 : 2026-11-07")
-        print()
-        print("  第二块开头的 \"/* ============...\" 分隔线也建议精简为一行说明：")
-        print("      /*  【架构加固说明 / ADB 运维手册 / ...】")
-        print()
-        print("  ★ 只想快速恢复原文件？运行：")
-        for rel in migrated_files:
-            fn = os.path.basename(rel)
-            print(f"      python unify_headers.py --restore {fn}")
-        print()
-
-    if not args.dry_run and (stats["changed"] + stats["added"]) > 0:
-        print("提示（本脚本不动代码字面量，以下需手动处理）:")
-        print("  · 若 rescue2.py / server2.py 头部第一块写入 3 版本名（历史遗留），")
-        print("    脚本会按 FILES_CONFIG 中的 title 刷成 2 版本名。")
-        print()
-
-    sys.exit(0 if stats["fail"] == 0 else 1)
-
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
