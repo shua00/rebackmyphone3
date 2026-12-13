@@ -81,7 +81,7 @@ class PythonComponentPackageTests(unittest.TestCase):
             root.mkdir()
             self.make_repo(root)
             (root / "chat.py").write_text("print('no version')\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "does not match build identity"):
+            with self.assertRaisesRegex(ValueError, "BUILD_VERSION not found"):
                 build_component_package(root, Path(temp) / "dist", "CH",
                                         build_time_gmt8=FIXED_TIME)
 
