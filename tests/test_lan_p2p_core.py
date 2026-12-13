@@ -1837,22 +1837,20 @@ class LanP2PCoreTests(unittest.TestCase):
         handler = source[start:end]
 
         claim = handler.index("pendingLanChatV2Receives.putIfAbsent(")
-        same_payload = handler.index("samePayload = pendingReceive.body.equals(body)", claim)
-        ack_target = handler.index("pendingReceive.addAckTarget(body, ackTarget)", same_payload)
-        conflict_rejection = handler.index("if (!samePayload)", ack_target)
-        duplicate_branch = handler.index("if (!ownsReceive)", conflict_rejection)
+        conflict_rejection = handler.index("if (!pendingReceive.body.equals(body))", claim)
+        ack_target = handler.index("pendingReceive.registerAckTarget(body, ackTarget)", conflict_rejection)
+        duplicate_branch = handler.index("if (!ownsReceive)", ack_target)
         dispatch = handler.index("lanChatIoExecutor.execute", duplicate_branch)
         persist = handler.index("persistIncomingLanChat(", dispatch)
-        ack = handler.index("sendLanChatReceiveAck(", persist)
+        ack = handler.index("sendLanChatReceiveAck(", ack_target)
         cleanup = handler.index("pendingLanChatV2Receives.remove(receiveKey, pendingReceive)", persist)
         rejected = handler.index("catch (java.util.concurrent.RejectedExecutionException", cleanup)
         rejected_cleanup = handler.index("pendingLanChatV2Receives.remove(receiveKey, pendingReceive)", rejected)
 
-        self.assertLess(claim, same_payload)
-        self.assertLess(same_payload, ack_target)
-        self.assertLess(ack_target, conflict_rejection)
-        self.assertLess(conflict_rejection, duplicate_branch)
-        self.assertIn("if (samePayload && !pendingReceive.completed)", handler)
+        self.assertLess(claim, conflict_rejection)
+        self.assertLess(conflict_rejection, ack_target)
+        self.assertLess(ack_target, duplicate_branch)
+        self.assertIn("AckTargetRegistration.ACK_NOW", handler[duplicate_branch:dispatch])
         self.assertIn("P2P RX rejected message identity conflict", handler)
         self.assertLess(duplicate_branch, dispatch)
         self.assertLess(dispatch, persist)
@@ -1861,7 +1859,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertLess(rejected, rejected_cleanup)
         self.assertIn("return true", handler[duplicate_branch:dispatch])
         self.assertIn("if (stored)", handler[persist:cleanup])
-        self.assertIn("new java.util.ArrayList<>(pendingReceive.ackTargets)", handler[persist:cleanup])
+        self.assertIn("pendingReceive.completeAndSnapshot(stored)", handler[persist:cleanup])
 
 
     def test_android_discovery_ack_store_rejects_empty_peer_identity(self):
