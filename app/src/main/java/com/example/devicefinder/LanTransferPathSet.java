@@ -38,12 +38,14 @@ public final class LanTransferPathSet {
     }
 
     /**
-     * Build a path set from all verified Android Wi-Fi Network paths and at most one
-     * unrepresented local-interface candidate (normally an OEM hotspot AP).
+     * Build a path set from all verified Android Wi-Fi Network paths and every safely
+     * distinguishable unrepresented local-interface candidate (normally OEM hotspot/AP
+     * interfaces). Candidate paths are admitted only when their subnets are disjoint from
+     * every already selected path and from one another. This preserves exact-address
+     * listener isolation and prevents ambiguous same-subnet egress/ingress selection.
      *
      * Interfaces already represented by Android Networks, or explicitly classified as
      * cellular/VPN by the caller, are never admitted as local-interface candidates.
-     * Multiple unrepresented candidates remain ambiguous and fail closed.
      */
     public static LanTransferPathSet select(List<LanNetworkPath> androidNetworkPaths,
             List<LanNetworkPath> localCandidates, Set<String> excludedInterfaces)
@@ -91,7 +93,7 @@ public final class LanTransferPathSet {
             }
         }
 
-        List<LanNetworkPath> eligibleCandidates = new ArrayList<>();
+        Map<LanPathIdentity, LanNetworkPath> eligibleByIdentity = new LinkedHashMap<>();
         if (localCandidates != null) {
             for (LanNetworkPath candidate : localCandidates) {
                 if (candidate == null
@@ -104,14 +106,36 @@ public final class LanTransferPathSet {
                     continue;
                 // Reuse the existing strict subnet/broadcast validation for AP candidates.
                 LanTransferPathSelector.select(null, Collections.singletonList(candidate));
-                eligibleCandidates.add(candidate);
+                LanPathIdentity identity = candidate.identity();
+                LanNetworkPath duplicate = eligibleByIdentity.put(identity, candidate);
+                if (duplicate != null && !samePath(duplicate, candidate))
+                    throw new IOException("Conflicting local LAN snapshots share one path identity");
             }
         }
 
-        if (eligibleCandidates.size() > 1)
-            throw new IOException("Multiple unrepresented LAN candidates; refusing ambiguous AP path");
-        if (eligibleCandidates.size() == 1) {
-            LanNetworkPath candidate = eligibleCandidates.get(0);
+        // Exact-address sockets keep interfaces separate, but they cannot make overlapping
+        // IPv4 subnets unambiguous for return routing. Fail closed only for the conflicting
+        // candidate; never discard already verified Android Network paths.
+        List<LanNetworkPath> eligibleCandidates = new ArrayList<>(eligibleByIdentity.values());
+        for (int i = 0; i < eligibleCandidates.size(); i++) {
+            LanNetworkPath candidate = eligibleCandidates.get(i);
+            for (LanNetworkPath active : selected.values()) {
+                if (LanTransferIpv4Subnet.overlaps(candidate.localAddress, candidate.prefixLength,
+                        active.localAddress, active.prefixLength)) {
+                    throw new IOException("Unrepresented LAN candidate overlaps an active path: "
+                            + candidate.interfaceName + " with " + active.interfaceName);
+                }
+            }
+            for (int j = i + 1; j < eligibleCandidates.size(); j++) {
+                LanNetworkPath other = eligibleCandidates.get(j);
+                if (LanTransferIpv4Subnet.overlaps(candidate.localAddress, candidate.prefixLength,
+                        other.localAddress, other.prefixLength)) {
+                    throw new IOException("Unrepresented LAN candidates have overlapping subnets: "
+                            + candidate.interfaceName + " and " + other.interfaceName);
+                }
+            }
+        }
+        for (LanNetworkPath candidate : eligibleCandidates) {
             LanPathIdentity identity = candidate.identity();
             LanNetworkPath previous = selected.put(identity, candidate);
             if (previous != null && !samePath(previous, candidate))
