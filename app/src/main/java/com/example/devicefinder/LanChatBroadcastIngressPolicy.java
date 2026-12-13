@@ -21,9 +21,14 @@ public final class LanChatBroadcastIngressPolicy {
 
     /** Source IPv4 must be inside the exact candidate subnet; unknown source is rejected. */
     public static boolean acceptsSource(LanNetworkPath candidate, java.net.InetAddress source) {
-        return candidate != null && source instanceof java.net.Inet4Address
-                && LanTransferIpv4Subnet.contains(candidate.localAddress, candidate.prefixLength,
-                        (java.net.Inet4Address) source);
+        if (candidate == null || !(source instanceof java.net.Inet4Address)) return false;
+        java.net.Inet4Address sourceIpv4 = (java.net.Inet4Address) source;
+        return LanNetworkPath.isUsableLanIpv4(sourceIpv4)
+                && !candidate.localAddress.equals(sourceIpv4)
+                && (candidate.broadcastAddress == null
+                    || !candidate.broadcastAddress.equals(sourceIpv4))
+                && LanTransferIpv4Subnet.contains(candidate.localAddress,
+                        candidate.prefixLength, sourceIpv4);
     }
 
     public static boolean canOpenWildcardIngress(LanNetworkPath candidate,
