@@ -9668,7 +9668,7 @@ public class TrackingService extends Service implements LocationListener {
             // general authenticated-packet entry point.
             if (ingressContext != null
                     && ingressContext.role == LanChatListenerKey.Role.BROADCAST_INGRESS
-                    && !"peer.hello".equals(type)) return true;
+                    && !LanChatBroadcastIngressPolicy.allowsFrameType(type)) return true;
             String senderId = envelope.optString("sender_peer_id", "");
             String serviceId = envelope.optString("service_id", "");
             long now = System.currentTimeMillis();
@@ -9679,10 +9679,19 @@ public class TrackingService extends Service implements LocationListener {
             final long ackIngressGeneration = ingressContext == null ? -1L : ingressContext.listenerGeneration;
             if ("peer.hello".equals(type)) {
                 int sourcePort = packet.getPort();
+                final String helloNonce = envelope.optString("nonce", "");
                 if (senderId.isEmpty() || senderId.equals(getUniqueDeviceId())
-                        || envelope.optString("nonce", "").isEmpty()
+                        || helloNonce.isEmpty()
                         || !(sourcePort == 8888 || sourcePort == 8887
                              || sourcePort == 8889 || sourcePort == 8890)) return true;
+                String helloDedupPath = listenerPathFingerprint == null
+                        ? "legacy" : listenerPathFingerprint;
+                if (!lanPeerHelloDeduplicator.shouldAccept(
+                        senderId, helloNonce, helloDedupPath, packetReceivedAtElapsedMs)) {
+                    FileLogger.logD("CHAT", "P2P duplicate peer.hello suppressed peer="
+                            + senderId + " path=" + helloDedupPath);
+                    return true;
+                }
                 final java.net.InetAddress peerAddress = packet.getAddress();
                 JSONObject reply = LanP2pProtocol.create("peer.ack", getUniqueDeviceId(),
                         "android", "android-main");
