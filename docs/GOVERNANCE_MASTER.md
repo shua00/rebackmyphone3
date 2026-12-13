@@ -1152,3 +1152,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 最终 RS/CH 包候选 HEAD 18cd10fd36e9cdbd7841e4c64be01c010e0cd7dd；Run #3558 / 49087003186：10 jobs success，APK job 按路径门禁 skipped；Python 729 passed / 2 skipped。
 - 最终 RS ZIP SHA256 a7ca4b2a969ae5e09d9b8e52bd4ba940adb99806678a711e32cb81c16b05db1f（Artifact 16664083730）；CH ZIP SHA256 6c44c51fc357b7878e1eea23f6c4ee2be8551b1ae4fee03070d3e48388f99aaf（Artifact 16664851611）。
 - 复验明确 RS 最小包不包含 Windows DPAPI 管理员身份 helper / cryptography，因此此可选功能在该包中不可用。现场部署未做，候选不合入生产；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，runtime 冻结。
+
+
+## 3.34 RS / CH 临时目录启动验收（Batch 5E，2026-12-13）
+
+- 候选分支 fix/rs-ch-minimal-packages-20261213，HEAD d6da312fadd9bab9fa4c7d2179cf32de69b2ad22。RS 与 CH 最小包分别在全新临时目录中启动，使用独立 DB、日志和端口。
+- RS HTTP /ready 通过；CH 强制 standalone 并将 SV endpoint 指向不可用端口，/ready 仍通过且 proxy_mode=false；两个服务均记录 build_identity_status=verified。
+- SIGTERM 后进程退出，TCP listener 不再接受连接，UDP socket 可重新绑定。Run #3561 / 49088120286：10 jobs success，Android APK job skipped；Python 729 passed / 2 skipped；RS/CH startup/ready/identity/shutdown 和 Armbian SV package job 均成功。
+- RS/CH ZIP 与 Artifact SHA256、构建时间及下载入口见 docs/PYTHON_SERVICE_BUILD_IDENTITY.md §8。Run #3560 首次失败是 TCP TIME_WAIT 检查误判，修正探测后 Run #3561 通过。
+- 本批只验证 Ubuntu CI 临时目录；Windows PC、Termux、Armbian 现场部署仍待验证。未部署、迁移数据库或重启服务；候选未合入生产，runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
