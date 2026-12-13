@@ -57,6 +57,16 @@ public class LanChatRetryPolicyTest {
         assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(now, 0L, true));
     }
 
+    @Test public void broadcastDiscoveryTimeoutAllowsOnlyTwoFastRetriesForStillPendingRecipients() {
+        assertEquals(true, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(0, true));
+        assertEquals(true, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(1, true));
+        assertEquals(false, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(2, true));
+        assertEquals(false, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(0, false));
+        assertEquals(250L, LanChatRetryPolicy.peerDiscoveryTimeoutRetryDelayMs(1));
+        assertEquals(750L, LanChatRetryPolicy.peerDiscoveryTimeoutRetryDelayMs(2));
+        assertEquals(2, LanChatRetryPolicy.MAX_PEER_DISCOVERY_TIMEOUT_RETRIES_PER_MESSAGE);
+    }
+
     @Test public void schedulerWakeDoesNotTurnIntoAnExtraDeliveryAttempt() {
         assertEquals(1_500L, LanChatRetryPolicy.outboxRetryWakeDelayMs(1, false));
         assertEquals(4_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(2, false));
