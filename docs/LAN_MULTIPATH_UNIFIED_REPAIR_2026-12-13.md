@@ -12,10 +12,14 @@ Field evidence: `tempfs/rz/1213/3573`, with focus on 2026-12-13 23:28:50 onward.
 
 ### Topology
 
-- ZTE A2023BH: connected to SSID `402` during the test window, with a brief observed transition between `192.168.1.6` and `192.168.1.70`.
-- Redmi Note 8: `192.168.1.103`, SSID `CMCC-gyw1106-5G`.
-- Redmi 4X: `192.168.1.42`; the device log records the `192.168.1.0/24` path.
-- The observed successful HELLO/ACK and chat delivery across these SSIDs proves this specific cross-SSID topology was reachable. It does not prove that every time/window or every L2 configuration is transparent.
+- Intended test topology, as reported by the user: ZTE A2023BH on SSID `402`; Redmi Note 8 and Redmi 4X on `CMCC-gyw1106`.
+- ZTE's own log does not show a stable 402 attachment through the message-delivery window:
+  - 23:28:59 reports SSID `CMCC-gyw1106`, IP `192.168.1.70`, while the default network is MOBILE.
+  - 23:29:23 reports SSID `402`, IP `192.168.1.6`, Network handle `140`.
+  - 23:29:27-23:29:29 reports a new Network handle `141`, IP `192.168.1.70`; at 23:29:29 the SSID is again `CMCC-gyw1106`.
+  - The key ZTE message-discovery and chat events beginning at 23:29:57 use `192.168.1.70` on Network handle `141`.
+- Note8 reports `192.168.1.103` on `CMCC-gyw1106`; 4X reports `192.168.1.42` on the `192.168.1.0/24` path.
+- Therefore, the successful later HELLO/ACK and chat delivery do **not** prove stable 402-to-CMCC cross-SSID reachability. The ZTE may already have returned to CMCC before those messages. Cross-SSID acceptance remains open until a stable attachment interval is evidenced.
 
 ### Correlated message evidence
 
@@ -73,10 +77,11 @@ This is intended to shorten the interval in which a responsive peer masks other 
    - Validate route recovery and delivery independently per recipient; do not use final aggregate 3/3 as proof of first-attempt immediacy.
 
 2. **AP ingress lifecycle**
-   - Existing AP candidates currently use exact-address UNICAST listener instances with their own PathVersion, resource owner, socket, and Lease.
-   - `LanChatBroadcastIngressPolicy` and the BROADCAST_INGRESS role exist, but no wildcard ingress role is activated in TrackingService.
-   - Do not add a second wildcard UDP/8888 socket until Android/OEM SO_REUSEADDR/SO_REUSEPORT and packet-delivery behavior is demonstrated. A second socket must not silently steal unicast ACK delivery or bypass same-path UNICAST reply ownership.
-   - Determine whether the existing exact-address listener receives directed broadcasts on supported OEM devices; add a safe runtime lifecycle only if evidence requires it.
+   - AP candidates retain exact-address UNICAST listener instances on UDP/8888 for chat and ACK ownership.
+   - The unified candidate now activates a separate receive-only wildcard BROADCAST_INGRESS role on a unique alternate HELLO destination port (8887, 8889, or 8890); it never shares UDP/8888.
+   - Port assignment is deterministic and capped at three candidates. Each socket has exclusive port binding, source-subnet filtering, and a strict `peer.hello` frame allowlist.
+   - Replies and directed challenges are resolved through the same path's independently owned UNICAST Lease. Duplicate HELLOs arriving through both ingress roles are suppressed per peer/nonce/path.
+   - Runtime activation is implemented in this candidate but still requires CI and supported-device packet-delivery validation; it is not yet OEM field-accepted.
 
 3. **Peer×Path persistence and network convergence**
    - Keep the in-memory Peer×Path Registry as the only send authorization; SQLite's one-row-per-peer record remains a compatibility hint.
@@ -85,9 +90,9 @@ This is intended to shorten the interval in which a responsive peer masks other 
    - Investigate repeated LinkProperties-driven listener replacement separately from real SSID/address changes. A real Wi-Fi transition must still retire the old path; an unchanged path must retain its current listener and routes.
 
 4. **402 / CMCC-gyw1106 acceptance**
-   - Current logs prove successful cross-SSID HELLO, ACK, and chat delivery for this run.
-   - Still require evidence of prompt first-window discovery in both directions, current-generation Peer×Path route admission, and delivery to every fixed recipient without waiting for recipient-originated chat.
-   - Do not infer full L2 transparency from the matching `192.168.1.0/24` addresses or gateway alone.
+   - Current logs prove eventual three-device HELLO/ACK and chat delivery on the observed `192.168.1.0/24` runtime path, but do not prove that ZTE remained on SSID `402` during the successful delivery window.
+   - Require a stable 402 attachment interval, then evidence of prompt first-window discovery in both directions, current-generation Peer×Path route admission, and delivery to every fixed recipient without waiting for recipient-originated chat.
+   - Do not infer full L2 transparency from matching `192.168.1.0/24` addresses, a common gateway, or a later successful message.
 
 ## Acceptance gates
 
