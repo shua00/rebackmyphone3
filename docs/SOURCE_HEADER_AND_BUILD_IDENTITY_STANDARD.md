@@ -202,3 +202,11 @@ Python 服务仍可单独启动、升级、回滚。它们无需彼此导入版�
 - 尚未完成 RS / SV / CH 在目标 Windows、Termux、Armbian 环境中的实际启动日志核对；未注入上述 DF_BUILD_* 环境变量的部署会如实显示 unavailable。
 - 尚未完成 Android 真机与 PC 服务的独立部署验证、旧版本兼容验证和现场证据关联。
 - 生产权威分支仅允许本规范/治理状态的文档更新；候选运行时代码尚未合入、未部署。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+### 9.5 失败修复与最终候选 CI（Run #3532）
+
+- Run #3531 在新增的实际启动日志测试中发现 chat.py 的 _build_identity_fields() 使用 re.fullmatch()，但文件缺少 import re。这是可复现的运行时 NameError，不是测试假失败。
+- 候选分支已在 Commit 5b8925250353e11003a61cdd8f68030deee667d0 补齐 import re；新增 smoke test 分别加载 RS/SV/CH 模块，写入各自诊断日志，并验证组件、Commit、GMT+8 构建时间、runtime_instance_id 与 config_fingerprint。
+- Run #3532（ID 49081154444）完整 success。Python 全量测试 722 passed / 2 skipped；Python source-header 只读审计成功；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian 最小包全部成功。Android Build 按路径门禁 skipped（该提交只修复 Python chat.py 和测试，没有 Android 构建输入变更）。
+- 本轮没有刷新任何源码文件头，也没有创建 .header_backup；没有部署 RS/SV/CH 或 Android APK。生产 runtime 仍冻结。
