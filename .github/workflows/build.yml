@@ -264,27 +264,40 @@ jobs:
           set -euo pipefail
           DEBUG_APK=app/build/outputs/apk/diagnostic/rebackmyphone3-diagnostic-debug.apk
           SLIM_APK=app/build/outputs/apk/slim/rebackmyphone3-slim-release-unsigned.apk
-          BUILD_CONFIG=app/build/generated/source/buildConfig/debug/com/example/devicefinder/BuildConfig.java
-          test -f "$BUILD_CONFIG"
-          GIT_COMMIT="$(git rev-parse HEAD)"
-          GIT_DIRTY="$(if [[ -z "$(git status --porcelain)" ]]; then echo false; else echo true; fi)"
-          BUILD_TIME_GMT8="$(sed -n 's/.*BUILD_TIME_GMT8 = "\([^"]*\)".*/\1/p' "$BUILD_CONFIG")"
-          AUTO_BUILD_VERSION="$(sed -n 's/.*AUTO_BUILD_VERSION = "\([^"]*\)".*/\1/p' "$BUILD_CONFIG")"
-          CONFIG_FINGERPRINT="$(sed -n 's/.*CONFIG_FINGERPRINT = "\([^"]*\)".*/\1/p' "$BUILD_CONFIG")"
-          test -n "$BUILD_TIME_GMT8"
-          test -n "$AUTO_BUILD_VERSION"
-          test -n "$CONFIG_FINGERPRINT"
+          DEBUG_CONFIG=app/build/generated/source/buildConfig/debug/com/example/devicefinder/BuildConfig.java
+          SLIM_CONFIG=app/build/generated/source/buildConfig/release/com/example/devicefinder/BuildConfig.java
+          test -f "$DEBUG_CONFIG"
+          test -f "$SLIM_CONFIG"
+          extract_field() {
+            local file="$1"
+            local field="$2"
+            grep -F "$field = " "$file" | sed -E 's/.* = "([^"]*)".*/\1/'
+          }
           {
-            echo "component=TS"
-            printf 'build_version=%s-V2520\n' "$AUTO_BUILD_VERSION"
-            echo "protocol_version=2"
-            echo "git_commit=$GIT_COMMIT"
-            echo "build_time_gmt8=$BUILD_TIME_GMT8"
-            echo "build_dirty=$GIT_DIRTY"
-            echo "config_fingerprint=$CONFIG_FINGERPRINT"
+            echo "repository=$GITHUB_REPOSITORY"
+            echo "branch=$GITHUB_REF_NAME"
+            echo "commit=$GITHUB_SHA"
+            echo "diagnostic_component=TS"
+            echo "diagnostic_protocol_version=2"
+            printf 'diagnostic_build_version=%s-V2520\n' "$(extract_field "$DEBUG_CONFIG" AUTO_BUILD_VERSION)"
+            echo "diagnostic_git_commit=$(extract_field "$DEBUG_CONFIG" GIT_COMMIT)"
+            echo "diagnostic_build_dirty=$(extract_field "$DEBUG_CONFIG" BUILD_DIRTY)"
+            echo "diagnostic_build_time_gmt8=$(extract_field "$DEBUG_CONFIG" BUILD_TIME_GMT8)"
+            echo "diagnostic_config_fingerprint=$(extract_field "$DEBUG_CONFIG" CONFIG_FINGERPRINT)"
             echo "diagnostic_apk_sha256=$(sha256sum "$DEBUG_APK" | cut -d ' ' -f 1)"
+            echo "slim_component=TS"
+            echo "slim_protocol_version=2"
+            printf 'slim_build_version=%s-V2520\n' "$(extract_field "$SLIM_CONFIG" AUTO_BUILD_VERSION)"
+            echo "slim_git_commit=$(extract_field "$SLIM_CONFIG" GIT_COMMIT)"
+            echo "slim_build_dirty=$(extract_field "$SLIM_CONFIG" BUILD_DIRTY)"
+            echo "slim_build_time_gmt8=$(extract_field "$SLIM_CONFIG" BUILD_TIME_GMT8)"
+            echo "slim_config_fingerprint=$(extract_field "$SLIM_CONFIG" CONFIG_FINGERPRINT)"
             echo "slim_apk_sha256=$(sha256sum "$SLIM_APK" | cut -d ' ' -f 1)"
           } | tee app/build/outputs/apk/build-identity.txt
+          test "$(extract_field "$DEBUG_CONFIG" GIT_COMMIT)" = "$GITHUB_SHA"
+          test "$(extract_field "$SLIM_CONFIG" GIT_COMMIT)" = "$GITHUB_SHA"
+          test "$(extract_field "$DEBUG_CONFIG" BUILD_DIRTY)" = "false"
+          test "$(extract_field "$SLIM_CONFIG" BUILD_DIRTY)" = "false"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -292,4 +305,5 @@ jobs:
           path: |
             app/build/outputs/apk/diagnostic/*.apk
             app/build/outputs/apk/slim/*.apk
+            app/build/outputs/apk/build-identity.txt
           app/build/outputs/apk/build-identity.txt
