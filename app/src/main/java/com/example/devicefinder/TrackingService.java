@@ -9488,37 +9488,65 @@ public class TrackingService extends Service implements LocationListener {
                             // A durable peer row is not fallback authorization until Registry
                             // has accepted this exact route. Compare-and-set the admission marker
                             // only after that in-memory path-scoped commit succeeds.
-                            if (!store.markPeerRouteRegistryAdmitted(senderId,
-                                    peerAddress.getHostAddress(), port, System.currentTimeMillis(),
-                                    verifiedPathFingerprint, verifiedListenerGeneration, serviceInstanceId)) {
-                                logPeerChallengeStageFailure(challengeTraceId, "registry_marker",
-                                        senderId, "cas_failed", verifiedPathFingerprint,
-                                        verifiedListenerGeneration);
-                                return;
+                            // The durable peer row is a one-row-per-Peer compatibility hint;
+                            // a concurrent peer.hello on another endpoint may supersede it after
+                            // the exact path-scoped Registry admission. A failed marker CAS must
+                            // not discard a still-current authenticated Peer×Path route.
+                            boolean registryMarkerCommitted = store.markPeerRouteRegistryAdmitted(
+                                    senderId, peerAddress.getHostAddress(), port,
+                                    System.currentTimeMillis(), verifiedPathFingerprint,
+                                    verifiedListenerGeneration, serviceInstanceId);
+                            if (!registryMarkerCommitted) {
+                                FileLogger.logD("CHAT", "P2P peer route compatibility marker superseded; "
+                                        + "retaining exact path-scoped route peer=" + senderId
+                                        + " path=" + verifiedPathFingerprint
+                                        + " generation=" + verifiedListenerGeneration);
                             }
-                            // The DB CAS may itself have waited on SQLite; do not promote
-                            // compatibility cache state or release waiters for a retired epoch.
-                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
+                            boolean ingressStillCurrent = verifiedIngressContext != null
+                                    && verifiedIngressContext.isCurrent();
+                            if (!ingressStillCurrent) {
                                 logPeerChallengeStageFailure(challengeTraceId, "ingress_after_marker",
                                         senderId, "stale_context", verifiedPathFingerprint,
                                         verifiedListenerGeneration);
                                 return;
                             }
+                            LanChatPathRegistry.RouteBinding committedBinding =
+                                    lanChatPathRegistry.findCurrentPeerRouteBinding(senderId,
+                                            verifiedPathFingerprint, socket, verifiedListenerGeneration,
+                                            new java.net.InetSocketAddress(peerAddress, port),
+                                            android.os.SystemClock.elapsedRealtime());
+                            boolean pathRouteStillCurrent = committedBinding != null
+                                    && committedBinding.isCurrentAndUsable()
+                                    && lanChatPathRegistry.isCurrentBinding(committedBinding);
+                            if (!LanPeerRouteAdmissionPolicy.shouldReleaseChallengeWaiter(
+                                    ingressStillCurrent, pathRouteStillCurrent)) {
+                                logPeerChallengeStageFailure(challengeTraceId, "registry_after_marker",
+                                        senderId, "path_route_no_longer_current",
+                                        verifiedPathFingerprint, verifiedListenerGeneration);
+                                return;
+                            }
+                            // The peer-wide cache may only mirror the exact durable row whose
+                            // Registry-admitted marker committed. It is never required for the
+                            // in-memory path-scoped route or its challenge waiter.
+                            if (LanPeerRouteAdmissionPolicy.shouldPromoteCompatibilityCache(
+                                    registryMarkerCommitted)) {
+                                synchronized (verifiedChatPeerRouteVersions) {
+                                    verifiedChatPeerRouteVersions.put(senderId,
+                                            verifiedChatPeerRouteVersionCounter.incrementAndGet());
+                                    verifiedChatPeers.put(senderId,
+                                            new java.net.InetSocketAddress(peerAddress, port));
+                                    verifiedChatPeerSeen.put(senderId, System.currentTimeMillis());
+                                }
+                            }
                             // Registry admission establishes a reusable authenticated route only.
                             // It does not add this peer to existing Outbox recipient sets; a
-                            // message-scoped target requires an authenticated ACK for that message.
+                            // message-scoped target still requires an authenticated ACK for that message.
                             FileLogger.log(this, "CHAT", "P2P peer route verified challenge="
                                     + peerChallengeTraceId(nonce) + " peer=" + senderId
                                     + " endpoint=" + peerAddress.getHostAddress() + ":" + port
                                     + " path=" + verifiedPathFingerprint
-                                    + " generation=" + verifiedListenerGeneration);
-                            synchronized (verifiedChatPeerRouteVersions) {
-                                verifiedChatPeerRouteVersions.put(senderId,
-                                        verifiedChatPeerRouteVersionCounter.incrementAndGet());
-                                verifiedChatPeers.put(senderId,
-                                        new java.net.InetSocketAddress(peerAddress, port));
-                                verifiedChatPeerSeen.put(senderId, System.currentTimeMillis());
-                            }
+                                    + " generation=" + verifiedListenerGeneration
+                                    + " compatibilityMarker=" + (registryMarkerCommitted ? "committed" : "superseded"));
                             latch.countDown();
                             scheduleLanChatTask("peer-verified-retry", () -> retryPendingLanChatMessagesForPeer(senderId), 350L);
                         });

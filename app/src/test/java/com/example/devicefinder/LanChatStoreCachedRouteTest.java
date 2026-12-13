@@ -57,4 +57,40 @@ public class LanChatStoreCachedRouteTest {
             store.closeStore();
         }
     }
+
+    @Test public void observePeerCanSupersedeDurableMarkerWithoutRevokingPathScopedRoute()
+            throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        LanChatStore store = new LanChatStore(context);
+        java.net.DatagramSocket socket = new java.net.DatagramSocket(
+                0, java.net.InetAddress.getByName("127.0.0.1"));
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        String path = "sta|wlan0|192.168.1.20/24";
+        try {
+            registry.registerListener(path, socket, 7L);
+            java.net.InetSocketAddress endpoint =
+                    new java.net.InetSocketAddress("192.168.1.55", 8888);
+            registry.recordVerifiedPeer("peer-race", path, endpoint,
+                    1_000L, 3_000L, socket, 7L);
+            assertTrue(store.upsertPeer("peer-race", "android", "android-main", "scope-a",
+                    "192.168.1.55", 8888, 1_000L, 3_000L, path, 7L, "service-instance"));
+
+            // Deterministically interleave the separate peer.hello observer between
+            // upsertPeer() and the subsequent Registry-admission marker CAS.
+            assertTrue(store.observePeer("peer-race", "android", "android-main", "scope-b",
+                    "192.168.43.2", 8888, 1_100L, 4_000L));
+            assertFalse(store.markPeerRouteRegistryAdmitted("peer-race", "192.168.1.55",
+                    8888, 1_200L, path, 7L, "service-instance"));
+
+            LanChatPathRegistry.RouteBinding binding =
+                    registry.getFreshPeerRouteBinding("peer-race", path, 1_300L);
+            assertNotNull("the durable one-row hint race must not revoke the exact path route", binding);
+            assertTrue(registry.isCurrentBinding(binding));
+            assertEquals(endpoint, binding.route.endpoint);
+        } finally {
+            socket.close();
+            registry.invalidatePath(path);
+            store.closeStore();
+        }
+    }
 }
