@@ -337,6 +337,93 @@ public class LanChatFragmentReceiveCoordinatorTest {
                 store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
     }
 
+
+    @Test public void pathAFinalAckLostThenPathBCompletionProbeConvergesInboxAndOutbox()
+            throws Exception {
+        String body = repeat('p', 601);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        String outboxId = "path-a-to-b-e2e";
+        java.util.Map<String, java.net.InetSocketAddress> routes =
+                java.util.Collections.singletonMap("android-sender",
+                        new java.net.InetSocketAddress("192.0.2.44", 8888));
+        assertTrue("sender Outbox must be durable before Path A send",
+                store.enqueueWithRecipientSnapshot(outboxId, "desktop-peer", body,
+                        CREATED_AT, routes));
+        assertTrue(store.markAttempt(outboxId, "android-sender", "192.0.2.44:8888", ""));
+        assertTrue(store.recordSuccessfulSendEndpoint(
+                outboxId, "android-sender", "192.0.2.44:8888"));
+
+        AtomicBoolean pathACurrent = new AtomicBoolean(true);
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger pathAFinalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+        AtomicBoolean finalAckTransport = new AtomicBoolean(false); // Path A ACK is lost.
+        for (LanP2pFragments.Fragment part : parts) {
+            receive(part, pathACurrent, fragmentAcks, pathAFinalAcks,
+                    finalAckTransport, inboxCommits, new AtomicBoolean(true));
+        }
+        assertEquals("receiver Inbox commits exactly once despite lost ACK", 1, inboxCommits.get());
+        assertFalse("Path A final ACK did not reach sender", finalAckTransport.get());
+        assertFalse("sender Outbox remains pending until durable ACK", store.allTargetsAcked(outboxId));
+
+        // Path A is revoked while Path B's completion probe is already queued.
+        pathACurrent.set(false);
+        CountDownLatch pathBQueued = new CountDownLatch(1);
+        CountDownLatch releasePathB = new CountDownLatch(1);
+        AtomicInteger pathBFragmentAcks = new AtomicInteger();
+        AtomicInteger pathBFinalAcks = new AtomicInteger();
+        LanP2pFragments.Fragment probe = parts.get(parts.size() - 1);
+        java.util.concurrent.ExecutorService worker =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Future<LanChatFragmentReceiveCoordinator.Result> future =
+                    worker.submit(() -> {
+                        pathBQueued.countDown();
+                        if (!releasePathB.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                            throw new AssertionError("Path B probe was not released");
+                        }
+                        return LanChatFragmentReceiveCoordinator.receive(
+                                store, RECEIVER, SENDER, MESSAGE, probe.index, probe.count,
+                                probe.totalBytes, probe.sha256, CREATED_AT, probe.base64Data,
+                                "sender", NOW, () -> true,
+                                new LanChatFragmentReceiveCoordinator.AckSender() {
+                                    @Override public boolean sendFragmentAck() {
+                                        pathBFragmentAcks.incrementAndGet();
+                                        return true;
+                                    }
+                                    @Override public boolean sendFinalAck() {
+                                        pathBFinalAcks.incrementAndGet();
+                                        return true;
+                                    }
+                                },
+                                (duplicateBody, name) -> {
+                                    inboxCommits.incrementAndGet();
+                                    return store.storeIncoming(RECEIVER, SENDER, MESSAGE,
+                                            duplicateBody, name, CREATED_AT, "12:00");
+                                }, gate());
+                    });
+            assertTrue(pathBQueued.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            releasePathB.countDown();
+            LanChatFragmentReceiveCoordinator.Result pathB =
+                    future.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED, pathB.status);
+            assertTrue(pathB.finalAckSent);
+            assertEquals(1, pathBFragmentAcks.get());
+            assertEquals(1, pathBFinalAcks.get());
+            assertEquals("Path B must reuse the durable Inbox row", 1, inboxCommits.get());
+
+            // Model the authenticated chat.ack arriving on Path B and persist it in Outbox.
+            assertTrue(store.acknowledge(outboxId, "android-sender"));
+            assertTrue(store.allTargetsAcked(outboxId));
+            assertEquals(0, store.loadPending(10).size());
+            assertEquals(1, store.loadUndisplayedIncoming(RECEIVER, 10).size());
+        } finally {
+            releasePathB.countDown();
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder out = new StringBuilder(count);
         for (int i = 0; i < count; i++) out.append(value);
