@@ -19,6 +19,7 @@ class HeaderSafetyTests(unittest.TestCase):
         unify_headers.TARGET_BUILD_BATCH = "TEST-BATCH"
         unify_headers.TARGET_CHANGE_TIME = "2026-12-13 09:00 +08:00"
         unify_headers.TARGET_CHANGE_SUMMARY = "test fixture"
+
     def test_crlf_input_never_generates_crcrlf(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "Example.java")
@@ -89,9 +90,11 @@ class HeaderSafetyTests(unittest.TestCase):
             with open(backup, "wb") as stream:
                 stream.write(b"original")
             with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", root,
-                                                  "--restore", rel, "--apply"]):
+                                                  "--restore", rel]):
                 with contextlib.redirect_stdout(io.StringIO()):
-                    unify_headers.main()
+                    with self.assertRaises(SystemExit) as raised:
+                        unify_headers.main()
+            self.assertEqual(raised.exception.code, 0)
             with open(target, "rb") as stream:
                 self.assertEqual(stream.read(), b"original")
 
