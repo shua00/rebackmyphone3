@@ -29,11 +29,40 @@ public class LanAdaptiveRouteSelectorTest {
             assertNotNull(selected);
             assertSame(sta, selected.listener.socket);
             assertTrue(registry.isCurrentBinding(selected));
-            assertNull(LanAdaptiveRouteSelector.selectPrimaryBinding(
-                    registry, "peer", "unrelated-path", NOW + 1));
+            LanChatPathRegistry.RouteBinding soleLivePath =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(
+                            registry, "peer", "unrelated-path", NOW + 1);
+            assertNotNull(soleLivePath);
+            assertEquals(path, soleLivePath.route.pathFingerprint);
+            assertSame(sta, soleLivePath.listener.socket);
             assertTrue(LanAdaptiveRouteSelector.selectFallbackBindings(
                     registry, "peer", selected, path, NOW + 1, 2).isEmpty());
         } finally { sta.close(); }
+    }
+
+    @Test public void soleSecondaryPathRemainsSelectableAfterPrimaryRetires() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket sta = socket(), ap = socket();
+        String staPath = "sta|wlan0|192.168.1.20/24";
+        String apPath = "ap|ap0|192.168.43.1/24";
+        try {
+            registry.registerListener(staPath, sta, 11L);
+            registry.registerListener(apPath, ap, 12L);
+            registry.recordVerifiedPeer("peer", staPath,
+                    endpoint("192.168.1.31"), NOW, NOW + 1000L);
+            registry.recordVerifiedPeer("peer", apPath,
+                    endpoint("192.168.43.2"), NOW + 1L, NOW + 1001L);
+
+            assertTrue(registry.removeListener(staPath, sta, 11L));
+            assertEquals(1, registry.unicastListenerCount());
+            LanChatPathRegistry.RouteBinding selected =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(
+                            registry, "peer", staPath, NOW + 2L);
+            assertNotNull(selected);
+            assertEquals(apPath, selected.route.pathFingerprint);
+            assertSame(ap, selected.listener.socket);
+            assertTrue(registry.isCurrentBinding(selected));
+        } finally { sta.close(); ap.close(); }
     }
 
     @Test public void multiPathPrefersRequestedFreshPathAndBuildsFallbackOnlyOnDemand()
