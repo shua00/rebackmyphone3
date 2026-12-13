@@ -3117,3 +3117,16 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - Artifacts：Android `app-diagnostic-and-slim-apks` ID `16648948726`，859,470 bytes，SHA-256 `d180a4193edc3392ab11afd2f99bf7d17b0401df40ccd357e81d503e6fd809ad`；Armbian `server2-armbian-minimal-candidate` ID `16649443638`，123,259 bytes，SHA-256 `91f9aeca498dad857e7e981ebba3e378df9592ed15cb0afc645689da4c6bb5bb`。
 - 证据边界更新：生产 `tryLanChatFallbackDispatch()` 现已由双路径真实 socket/RouteBinding 测试直接覆盖，实际 Path B UDP 分发与 Path A 撤销隔离通过；但本测试仍显式调用 fallback 私有入口，并预先记录 Path A 失败 reservation，不等于从真实主路径 socket.send IOException 开始、由其调用点自动触发 fallback 的整条时序端到端测试。新测试也未把接收端 ACK 返回链与该次 Path B UDP 同一个用例串联；ACK ingress/Outbox 收敛由前述真实 loopback ACK 测试和双库 durable-ledger 回归分别覆盖。三机真机矩阵仍待执行。
 - 因此第4批自动化集成回归达到代码/CI完成门槛；不把未覆盖的自动触发时序或真机行为写成已通过。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产 HEAD `a16a473c39485874e2ed3d4dc9026cf82307ea64` 未变，生产 runtime 冻结。
+
+
+### 第4批后续：主路径真实 UDP 失败进入生产恢复边界（Run #3474）
+
+- 将原先发送循环 `catch` 中的备用路径调度与失败记账收敛到单一生产方法 `handleLanChatPrimaryDispatchFailure()`。生产发送循环的异常分支现在调用该方法；方法负责调用 `tryLanChatFallbackDispatch()`，并在备用未接管时记录目标发送错误。
+- 新增/更新 `TrackingServiceLifecycleTest.productionFallbackDispatchUsesSecondVerifiedListenerAfterPrimarySendFailure`：先建立 Path A / Path B 两套独立 Listener Lease、Resource Owner、RouteBinding 和真实 UDP Socket；Path A 收件端口为协议允许的 8887，Path B 为 8888；Outbox 先持久化 Path A 的 recipient snapshot 与失败 attempt。
+- 测试捕获 Path A 的真实 `LanChatDispatchContext` 后关闭 Path A Socket，并断言 context 和 RouteBinding 失效；随后通过生产 `dispatchLanChatTargetPacket()` 入口执行主路径发送，真实抛出 IOException/SocketException。测试把该异常交给生产 `handleLanChatPrimaryDispatchFailure()` 恢复边界；该边界自行选择 Path B 并通过生产 dispatcher / UDP sender 发出同一消息。
+- 独立 Path B UDP Socket 实际收到原始消息字节，源端口等于 Path B listener；Path A 对端没有收到数据。成功发送后 Outbox 最近成功 endpoint 与精确 ACK endpoint 指向 Path B；撤销 Path A 后 Path B 的 RouteBinding/Dispatch Context 仍有效。
+- Python 源码契约测试同步调整：ACK grace 不触发即时备用发送；发送循环必须委托给 primary-failure recovery boundary；该 boundary 必须承担 fallback dispatch 和失败记账。最终 Python 703 tests / 2 skipped。
+- 静态源码契约确认生产发送循环的异常分支委托 `handleLanChatPrimaryDispatchFailure()`；动态 loopback 测试确认主路径真实 UDP dispatch 失败后，该生产恢复边界可以完成 Path B 发送。注意：动态测试通过反射分别触发主路径 dispatch 与恢复边界，没有运行整个 `transmitLocalUdpMessageInternal()` 方法的完整外围准备/ACK-grace 时序；所以它证明的是实际发送失败与生产恢复处理能力，并由静态契约补上 catch-to-handler 连线证据，不宣称整条 Outbox 主流程端到端已在单一测试中自动运行。
+- 最终 CI Run #3474 / [49052845546](https://github.com/shua00/rebackmyphone3/actions/runs/49052845546)，SHA `617750e9f4449b513ca18160459c9f5ae30ceee7`，completed/success，10/10 Jobs success。Android Gradle `testDebugUnitTest assembleDebug` 成功；Python 703 tests / 2 skipped；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian 最小包全部成功。
+- Artifacts：Android `app-diagnostic-and-slim-apks` ID `16650586294`，859,659 bytes，SHA-256 `c4df765e4467621fc7979bf064e273a33a2450a95582b36d04a58beadfa449ff`；Armbian `server2-armbian-minimal-candidate` ID `16650207058`，123,259 bytes，SHA-256 `864bd511b2abc240598c380f63e8f771845fa6100f7c2c6afee75987b8ee92b4`。
+- 生产权威分支 HEAD `a16a473c39485874e2ed3d4dc9026cf82307ea64` 未变化；没有合并或部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；真机三设备验证仍待执行。
