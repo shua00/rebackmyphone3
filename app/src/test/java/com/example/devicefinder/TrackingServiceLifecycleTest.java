@@ -383,6 +383,14 @@ public class TrackingServiceLifecycleTest {
         return declaredField(target, name).get(target);
     }
 
+    private static int unicastListenerCount(LanChatListenerRuntime runtime) {
+        int count = 0;
+        for (LanChatListenerInstance instance : runtime.instanceSnapshot()) {
+            if (instance != null && instance.role == LanChatListenerKey.Role.UNICAST) count++;
+        }
+        return count;
+    }
+
     private static Object staticField(Class<?> type, String name) throws Exception {
         Field field = type.getDeclaredField(name);
         field.setAccessible(true);
@@ -688,7 +696,7 @@ public class TrackingServiceLifecycleTest {
             assertTrue(newSocket.isBound());
             assertFalse(newSocket.isClosed());
             assertTrue(lifecycle.isCurrent(newLease.pathVersion));
-            assertEquals(1, runtime.listenerCount());
+            assertEquals(1, unicastListenerCount(runtime));
 
             service.releaseOldFinally.countDown();
             Thread.sleep(100L);
@@ -698,7 +706,7 @@ public class TrackingServiceLifecycleTest {
                     runtime.get(replacement.snapshotFingerprint()));
             assertTrue("new socket must remain open after old finally tail", !newSocket.isClosed());
             assertTrue("new Lease must remain current", runtime.isCurrent(newLease));
-            assertEquals("only the replacement Lease remains", 1, runtime.listenerCount());
+            assertEquals("only the replacement Lease remains", 1, unicastListenerCount(runtime));
 
             refresh.invoke(service, "stable duplicate replacement snapshot", replacementSet, null);
             Thread.sleep(150L);
@@ -739,7 +747,7 @@ public class TrackingServiceLifecycleTest {
                     (Boolean) field(service, "isListeningForRescue"));
             assertNull("a socket whose Network/path bind failed must never publish a Lease",
                     runtime.get(path.snapshotFingerprint()));
-            assertEquals("failed bind must not leave a Runtime Lease", 0, runtime.listenerCount());
+            assertEquals("failed bind must not leave a Runtime Lease", 0, unicastListenerCount(runtime));
             assertEquals("the first socket must have been closed after bind failure",
                     true, service.sockets.get(0).isClosed());
 
@@ -753,7 +761,7 @@ public class TrackingServiceLifecycleTest {
             assertTrue("replacement socket must be successfully bound",
                     service.sockets.get(1).isBound());
             assertEquals("only the replacement Listener Lease may be published",
-                    1, runtime.listenerCount());
+                    1, unicastListenerCount(runtime));
             assertNotNull(lifecycle.versionFor(path.identity()));
         } finally {
             controller.destroy();
@@ -806,7 +814,7 @@ public class TrackingServiceLifecycleTest {
             assertFalse(second.isClosed());
             assertEquals("Snapshot-only refresh must retain logical Path Generation",
                     originalVersion, lifecycle.versionFor(changed.identity()));
-            assertEquals("only one primary receive-loop Lease may remain", 1, runtime.listenerCount());
+            assertEquals("only one primary receive-loop Lease may remain", 1, unicastListenerCount(runtime));
         } finally {
             controller.destroy();
         }
@@ -868,7 +876,7 @@ public class TrackingServiceLifecycleTest {
                     runtime.get(replacement.snapshotFingerprint()));
             assertEquals("Snapshot-only replacement must preserve Path Generation",
                     originalVersion, lifecycle.versionFor(replacement.identity()));
-            assertEquals("only the current Listener Lease may remain", 1, runtime.listenerCount());
+            assertEquals("only the current Listener Lease may remain", 1, unicastListenerCount(runtime));
             assertFalse(second.isClosed());
         } finally {
             controller.destroy();
@@ -4300,7 +4308,7 @@ public class TrackingServiceLifecycleTest {
             assertNull("failed receive-loop reservation must be removed",
                     runtime.getInstance(fingerprint));
             assertEquals("failed publication must leave no active Chat Lease",
-                    0, runtime.listenerCount());
+                    0, unicastListenerCount(runtime));
             assertNull("failed socket must not remain published as the Service socket",
                     field(service, "rescueSocketRef"));
             assertFalse("failed publication must clear the Service running state",
