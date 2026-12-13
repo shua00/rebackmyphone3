@@ -2306,7 +2306,7 @@ class LanP2PCoreTests(unittest.TestCase):
         )
         attempt_pos = send_method.index("targetAttemptAllowed = store != null")
         skip_pos = send_method.index("continue;", attempt_pos)
-        udp_pos = send_method.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,")
+        udp_pos = send_method.index("dispatchLanChatPrimaryTargetWithFallback(")
         endpoint_pos = send_method.index("lanChatPeerExecutor.execute(", udp_pos)
         self.assertNotIn("lanChatControlExecutor.execute(", send_method)
         self.assertLess(attempt_pos, skip_pos)
@@ -3067,10 +3067,14 @@ class LanP2PCoreTests(unittest.TestCase):
             'store.markAttempt(messageId, peerId, attemptedEndpoint, "");'
         )
         dispatch = tracking.index(
-            "dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,",
+            "dispatchLanChatPrimaryFragmentWindowWithFallback(",
             reservation,
         )
         self.assertLess(reservation, dispatch)
+        fragment_window = extract_java_method(
+            tracking, "private boolean dispatchLanChatPrimaryFragmentWindowWithFallback("
+        )
+        self.assertIn("dispatchLanChatTargetPacket(", fragment_window)
         self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending", tracking)
         self.assertIn("coordinator.dispatchIfPending", dispatcher)
         self.assertIn("coordinator.runExclusive", dispatcher)
@@ -5013,7 +5017,7 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        udp = send.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,")
+        udp = send.index("dispatchLanChatPrimaryTargetWithFallback(")
         persist = send.index("lanChatPeerExecutor.execute(", udp)
         self.assertLess(udp, persist)
         self.assertNotIn("lanChatControlExecutor.execute(", send)
@@ -6754,15 +6758,19 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         self.assertIn("preparedPeerFragmentPackets", sender)
         self.assertIn("initializeTargetFragmentProgress(", sender)
         self.assertIn("loadTargetFragmentAckBitmap(", sender)
-        self.assertIn("(firstMissing / 8) * 8", sender)
-        self.assertIn("windowStart + 8", sender)
-        self.assertIn("bitmap.charAt(i) == '1'", sender)
+        fragment_window = extract_java_method(
+            source, "private boolean dispatchLanChatPrimaryFragmentWindowWithFallback("
+        )
+        self.assertIn("(firstMissing / 8) * 8", fragment_window)
+        self.assertIn("windowStart + 8", fragment_window)
+        self.assertIn("bitmap.charAt(i) == '1'", fragment_window)
         # The retry planner must preserve the same fixed 8-fragment flight boundary.
         for first_missing in (0, 1, 7, 8, 9, 15, 16, 255, 256, 873):
             aligned_start = (first_missing // 8) * 8
             self.assertLessEqual(first_missing - aligned_start, 7)
             self.assertLessEqual(min(1024, aligned_start + 8) - aligned_start, 8)
-        self.assertIn("CHAT_FRAGMENT_COMPLETION_PROBE", sender)
+        self.assertIn("dispatchLanChatPrimaryFragmentWindowWithFallback(", sender)
+        self.assertIn("CHAT_FRAGMENT_COMPLETION_PROBE", fragment_window)
         self.assertIn("LanP2pFragments.split(body)", builder)
         self.assertIn("LanP2pProtocol.MAX_DATAGRAM_BYTES", builder)
         self.assertIn('"chat.fragment.ack".equals(type)', handler)
@@ -6777,7 +6785,8 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         self.assertIn("sendAuthenticatedChatAck(", receiver)
         self.assertIn('"delivered".equals(state)', pipeline)
         self.assertIn("acks.sendFinalAck()", pipeline)
-        self.assertIn("CHAT_FRAGMENT_COMPLETION_PROBE", sender)
+        self.assertIn("dispatchLanChatPrimaryFragmentWindowWithFallback(", sender)
+        self.assertIn("CHAT_FRAGMENT_COMPLETION_PROBE", fragment_window)
 
     def test_rescue2_has_bounded_rotating_file_diagnostics_and_traceback_hooks(self):
         repo_root = Path(__file__).resolve().parents[1]
