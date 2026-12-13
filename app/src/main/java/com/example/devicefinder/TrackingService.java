@@ -9497,7 +9497,7 @@ public class TrackingService extends Service implements LocationListener {
                                     System.currentTimeMillis(), verifiedPathFingerprint,
                                     verifiedListenerGeneration, serviceInstanceId);
                             if (!registryMarkerCommitted) {
-                                FileLogger.logD("CHAT", "P2P peer route compatibility marker superseded; "
+                                FileLogger.logD("CHAT", "P2P peer route compatibility marker not committed; "
                                         + "retaining exact path-scoped route peer=" + senderId
                                         + " path=" + verifiedPathFingerprint
                                         + " generation=" + verifiedListenerGeneration);
@@ -9546,7 +9546,7 @@ public class TrackingService extends Service implements LocationListener {
                                     + " endpoint=" + peerAddress.getHostAddress() + ":" + port
                                     + " path=" + verifiedPathFingerprint
                                     + " generation=" + verifiedListenerGeneration
-                                    + " compatibilityMarker=" + (registryMarkerCommitted ? "committed" : "superseded"));
+                                    + " compatibilityMarker=" + (registryMarkerCommitted ? "committed" : "not-committed"));
                             latch.countDown();
                             scheduleLanChatTask("peer-verified-retry", () -> retryPendingLanChatMessagesForPeer(senderId), 350L);
                         });

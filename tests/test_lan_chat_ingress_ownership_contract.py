@@ -116,7 +116,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("shouldPromoteCompatibilityCache", peer_ack)
         self.assertIn("latch.countDown()", peer_ack)
         self.assertIn('scheduleLanChatTask("peer-verified-retry"', peer_ack)
-        self.assertIn("compatibility marker superseded", peer_ack)
+        self.assertIn("compatibility marker not committed", peer_ack)
         helper = self._method(
             "private void logPeerChallengeStageFailure(",
             "private void logPeerChallengeTimeout(",
