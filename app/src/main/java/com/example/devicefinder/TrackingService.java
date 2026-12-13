@@ -10274,7 +10274,7 @@ public class TrackingService extends Service implements LocationListener {
                                         senderId, messageId);
                             }
                         },
-                        (body, resolvedDisplayName) -> persistIncomingLanChat(
+                        (body, resolvedDisplayName) -> persistIncomingLanChatWithSenderTimestamp(
                                 senderId, messageId, body, resolvedDisplayName, createdAtMs),
                         new LanChatFragmentReceiveCoordinator.ReceiveGate() {
                             @Override public boolean tryAcquire(String receiveKey) {
@@ -10481,8 +10481,21 @@ public class TrackingService extends Service implements LocationListener {
     /** Package-private override seam for deterministic lifecycle tests; production still commits synchronously. */
     boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,
                                     String displayName) {
-        return persistIncomingLanChat(senderId, messageId, msgContent,
-                displayName, System.currentTimeMillis());
+        if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()) return false;
+        LanChatStore store = lanChatStore;
+        if (store == null) return false;
+        long inboxNow = System.currentTimeMillis();
+        String displayTime = new java.text.SimpleDateFormat(
+                "HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(inboxNow));
+        long persistStarted = android.os.SystemClock.elapsedRealtime();
+        boolean stored = store.storeIncoming("android:" + getUniqueDeviceId(),
+                senderId, messageId, msgContent, displayName, inboxNow, displayTime);
+        long persistMs = android.os.SystemClock.elapsedRealtime() - persistStarted;
+        if (persistMs >= 50L || !stored) {
+            FileLogger.log(this, "CHAT", "P2P inbox SQLite commit message=" + messageId
+                    + " dbMs=" + persistMs + " stored=" + stored);
+        }
+        return stored;
     }
 
     /**
@@ -10490,8 +10503,8 @@ public class TrackingService extends Service implements LocationListener {
      * storeIncomingFragment uses that timestamp with the body digest to recognize late
      * duplicates/completion probes after the fragment cache has been cleared.
      */
-    boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,
-                                    String displayName, long createdAtMs) {
+    boolean persistIncomingLanChatWithSenderTimestamp(String senderId, String messageId,
+            String msgContent, String displayName, long createdAtMs) {
         if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()
                 || createdAtMs <= 0L) return false;
         LanChatStore store = lanChatStore;
