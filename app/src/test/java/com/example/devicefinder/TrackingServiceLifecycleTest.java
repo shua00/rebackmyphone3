@@ -678,8 +678,19 @@ public class TrackingServiceLifecycleTest {
 
             assertNull("old Lease must be retired before replacement publication",
                     runtime.get(initial.snapshotFingerprint()));
-            assertFalse("old listener owner must be cleared before the handoff seam",
-                    (Boolean) field(service, "isListeningForRescue"));
+            LanChatListenerInstance activeAfterOldCleanup =
+                    (LanChatListenerInstance) field(service, "activeLanChatListenerInstance");
+            assertTrue("old listener owner must be cleared before the handoff seam",
+                    activeAfterOldCleanup != oldLease.instance);
+            if (activeAfterOldCleanup == null) {
+                assertFalse("no replacement owner means the listener-running flag must be clear",
+                        (Boolean) field(service, "isListeningForRescue"));
+            } else {
+                assertNotNull("any concurrently admitted replacement must be path-owned",
+                        activeAfterOldCleanup.pathVersion);
+                assertEquals("a new owner may only belong to the replacement Path",
+                        replacement.identity(), activeAfterOldCleanup.pathVersion.pathIdentity);
+            }
 
             // The old finally is paused after its own cleanup. Deliver the current path
             // event now that the previous listener owner is retired, then let the replacement
