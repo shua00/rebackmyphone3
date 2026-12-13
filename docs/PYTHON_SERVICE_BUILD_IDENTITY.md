@@ -117,3 +117,18 @@ GitHub Actions Run #3556，Run ID 49086702054，HEAD 68fbbff1767b6690e71161d025c
 ### 7.3 验收边界
 
 本批完成自动化构建与归档完整性校验，不代表 Termux / Windows 现场部署或服务启动验收。未安装包、未迁移数据库、未启动/停止/重启现有服务；未更改 RS/CH/SV 运行端口、数据库 schema 或服务逻辑。RS 与 SV 的历史 chat_dedup.sqlite3 同目录共享关系仍需单独设计迁移；SV 数据根目录问题不属于本批。候选包不合入生产，生产 runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+### 7.4 最终候选说明修订与复验（2026-12-13）
+
+为避免误解，RS 最小包 README 明确说明：本包排除了 rescue2_admin_identity.py 与 cryptography，因此 Windows DPAPI 管理员身份能力也不属于该最小包；不能仅凭宿主机是 Windows 就假定此可选能力可用。该说明和断言已在候选分支更新，并完成完整复验。
+
+最终候选 HEAD：18cd10fd36e9cdbd7841e4c64be01c010e0cd7dd。Run #3558 / 49087003186：10 jobs success，Android APK build 按路径门禁 skipped；Python 729 passed / 2 skipped；RS/CH 包测试、构建、精确文件集、校验和上传通过。
+
+最终 RS ZIP SHA256：a7ca4b2a969ae5e09d9b8e52bd4ba940adb99806678a711e32cb81c16b05db1f；Artifact ID 16664083730；Artifact ZIP digest 7fc9647402bacf43dba24c8fdeab83389a76171f74a03a49ed37a471112ab0e5。
+最终 CH ZIP SHA256：6c44c51fc357b7878e1eea23f6c4ee2be8551b1ae4fee03070d3e48388f99aaf；Artifact ID 16664851611；Artifact ZIP digest 4ae49511da2c474204734e20a8527f8ad860408ffbf2648d2467be346590d845。
+两包 build_dirty=false，build_time_gmt8=2026-12-13T16:27:02+08:00。最终下载入口：
+- RS：https://github.com/shua00/rebackmyphone3/actions/runs/49087003186/artifacts/16664083730
+- CH：https://github.com/shua00/rebackmyphone3/actions/runs/49087003186/artifacts/16664851611
+
+本节 §7.2 的 Run #3556 是先前成功候选；最终交付引用以本节 Run #3558 / HEAD 18cd10fd 为准。
