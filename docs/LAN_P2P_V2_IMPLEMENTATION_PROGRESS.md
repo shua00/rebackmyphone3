@@ -3090,3 +3090,17 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - Artifact：`server2-armbian-minimal-candidate` ID `16519832053`，大小 116,638 bytes；ZIP `server2-20261211-ports-r5-armbian-minimal.zip` SHA-256 `064252231911b7a86e05b4efe168eb4cb66d94b286ffcbfd5603b5a312a81865`；Artifact 外层 digest `9ab8ed7c6b13ac6926aedbde8580ecafd1c9dc4d6fc44167063bf2d88768949c`。下载：[Run #3200 Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/48777216825/artifacts/16519832053)。
 - 包内 8 项：四个 server2 运行载荷 + `armbian_candidate_preflight.py` + `DEPLOYMENT_README.md` + `manifest.json` + `SHA256SUMS`。预检工具有独立 SHA256 并纳入内部校验清单。
 - 生产分支未改，PR #9 未合并。Armbian 没有创建候选目录/venv、没有安装 psutil、没有启动候选进程，没有修改 /root 生产文件、数据库、uploads、systemd 或服务。Stage 0 仍 BLOCKED / NOT PASSED；本批 CI PASS 仅证明候选工具/包和自动化验证通过。
+
+
+## 2026-12-13 — 第4批集成回归收敛：Path A/B 独立持久层与 CI 验收
+
+- 候选分支：`test/trackingservice-network-snapshot-extraction-20261212`；最终代码 HEAD：`4f4b9608d2a94a67c3b2573b2bc51ce332d5d350`。生产权威分支 HEAD 复核为 `a16a473c39485874e2ed3d4dc9026cf82307ea64`，本批未修改生产分支、未合并、未部署。
+- 审计发现 `LanChatFragmentReceiveCoordinatorTest` 原先虽然在 setUp/tearDown 中删除名为 `lan_chat_fragment_coordinator_test.db` 的测试库，但 `LanChatStore(Context)` 始终打开正式库名 `lan_p2p_delivery.db`；因此原夹具实际没有隔离。新增包内可见的 `LanChatStore(Context, String)` 测试构造入口，生产构造函数仍委托正式常量 DB_NAME，不改变生产调用行为。
+- 将该测试类初始创建与 Store 关闭后重建均指向同一专用测试 DB；Path A/B 回归另建 `lan_chat_sender_ledger_test.db`，发送端 Outbox 与接收端 Inbox 使用两个独立 SQLite 文件。
+- 新回归 `pathAFinalAckLostThenPathBCompletionProbeConvergesIndependentLedgers` 覆盖：发送端预先持久化 Outbox 与 recipient snapshot；Path A 接收并提交 Inbox、模拟 final ACK 丢失；发送端仍 pending；Path A 失效后，Path B completion probe 在 latch 控制下排队并执行；接收端返回 ALREADY_DELIVERED，不重复提交 Inbox；随后测试通过发送端 store 的 authenticated-ACK ledger mutation model 收敛 Outbox。
+- 首轮隔离修复使既有 `partialSessionReopenedThenFinalFragmentCompletesThroughProductionCoordinator` 暴露重开 Store 仍使用默认库名的问题。已修正重开路径使用同一 DB_NAME；这是测试夹具数据库选择错误，不是生产数据路径缺陷。另一次 Android build 首次受 Maven Central HTTP 429 限流影响；随后 Run #3463 的候选 Store 构造修复 CI 成功，最终 Run #3465 全部成功。
+- 最终 CI：Run #3465 / [49050184488](https://github.com/shua00/rebackmyphone3/actions/runs/49050184488)，commit `4f4b9608d2a94a67c3b2573b2bc51ce332d5d350`，completed/success，10/10 Jobs success：Android `testDebugUnitTest`、Debug APK、Release APK；Python 703 tests / 2 skipped；Windows Socket Binding；server2 Windows lifecycle；Rescue2 Windows/Ubuntu；三节点模拟器 Windows/Ubuntu；Armbian 最小包构建/内容/可复现性检查。
+- Artifacts：`app-diagnostic-and-slim-apks` ID `16649670722`，859,458 bytes，外层 SHA-256 `335abb5d62172851e43145b30be5facd5f496cdd07391ce79d206c2757d6e83e`；`server2-armbian-minimal-candidate` ID `16649356447`，123,259 bytes，外层 SHA-256 `bbd1fa572ea7bf18e2f83959cc429294ffb93b1ce0831446bdad418b02604a1a`。
+- 既有 TrackingService 真实 loopback UDP 回归仍作为补充证据：`pathRefreshListenerReadyAutomaticallyResumesProductionOutboxToRealAck` 覆盖生产 Listener-ready 回调、Outbox 调度、UDP 发送、接收端 Inbox 持久化、真实 ACK ingress 与 Outbox ACK；`delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget` 覆盖 Lease/Path 撤销后迟到 ACK 不得确认 Outbox。
+- **证据边界必须保留：**新增 Path A/B 双库用例仍以 coordinator + latch 模拟路径失效/备用 completion probe，最终 ACK ledger 更新通过 store API 模型调用；它本身不等于真实 TrackingService 立即备用路径选择的 UDP 端到端测试。真实 loopback 测试覆盖的是 Listener-ready 恢复和 ACK ingress，不应误写成已直接执行 `tryLanChatFallbackDispatch()` 的 Path A→Path B 故障切换测试。三机 ZTE/Note8/R4X 真机矩阵尚未执行。
+- 第4批自动化回归与完整 CI 收敛完成；真机验收仍独立待执行。Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`，生产 runtime 冻结不变。
