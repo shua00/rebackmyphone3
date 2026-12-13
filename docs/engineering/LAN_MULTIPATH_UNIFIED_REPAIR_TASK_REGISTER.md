@@ -18,7 +18,7 @@
 | A1 | 审计群发发现入口、完整 Path Plan 来源、主/次路径任务生成及发送授权 | 调用链与缺口已明确；后续按 A2/A3 落地并服务级验证 | 已完成（审计） |
 | A2 | 完整 Path Plan 上有界并发 HELLO 调度 | 每条有效路径独立使用自己的 Lease/Socket/广播地址；有界、去重、超时；不借用主 Socket | 已完成（实现+服务级调度测试+完整 CI） |
 | A3 | HELLO→ACK→Challenge→Registry→群发目标服务级闭环 | 认证必须绑定当前 nonce/ingress Lease/Socket/Generation；当前 Peer×Path Route 才能授权群发；路径失败隔离 | 已完成（服务级 admission/dispatch 测试+完整 CI） |
-| A4 | 发现任务与路径撤销/重建竞态 | 旧 Generation 任务失效；旧异步结果不能发布 Route 或清理新资源 | 未开始 |
+| A4 | 发现任务与路径撤销/重建竞态 | 旧 Generation 任务失效；旧异步结果不能发布 Route 或清理新资源 | 已完成（同指纹计划替换竞态+路径移除重建服务级测试+完整 CI） |
 
 ## B. Secondary Listener 与 AP wildcard ingress
 
@@ -37,6 +37,19 @@
 | C2 | 服务重启后的重新认证 | 持久化 endpoint/peer 不能直接授予发送权；当前路径重新验证后才建立 Route | 未开始 |
 | C3 | VPN/MOBILE/default Network 变化 | 不因默认网络切换无条件撤销仍有效的 Wi-Fi LAN Path；仅受影响路径撤销 | 未开始 |
 | C4 | 多候选路径逐条验证与 Generation 隔离 | 候选独立成功/失败；单路径变化不影响其他路径；旧 Generation 不恢复为可发送 Route | 未开始 |
+
+
+
+## A4 完成说明
+
+- **发现任务去重竞态已修复：** 旧逻辑使用 Path Fingerprint + Plan 诊断指纹作为 pending key。两个不同的不可变 Plan 实例在拓扑指纹相同时会碰撞：旧任务仍排队时，新 Plan 的同路径任务被误判为重复；旧任务执行时又因 Plan 实例已替换而退出，造成新一代路径没有发现任务。
+- **Plan 实例身份独立化：** `LanChatListenerPathPlan` 增加单调递增的进程内 `instanceToken`。发现任务 key 改为 Path Fingerprint + Plan instance token；旧任务的 finally 只移除自己的 token，不能释放或覆盖新 Plan 的 pending 状态。该 token 仅用于本进程任务身份/去重，不进入协议、不作为 Peer 身份或路径授权。
+- **确定性队列竞态测试：** 扩展 `TrackingServiceSecondaryDiscoverySchedulingTest`，先占满两个 probe worker，再分别排入旧/新 Plan 的同路径发现任务。两 Plan 的诊断指纹相同，但新任务仍能独立排队；释放旧 worker 后，旧任务只清理旧 token，新任务 pending 状态保持；最后两任务都在没有 Listener 资源时安全退出。没有增加轮询、无限队列或额外线程。
+- **路径移除/重建与旧异步结果测试：** 新增 `TrackingServicePathGenerationRaceTest`。同一 Path Identity 被完整移除再重新加入后，Generation 必须递增；旧 Owner 失效，旧 ACK 无法向 Registry 提交 Route；旧 Lease/Instance 的延迟 compare-and-remove 不能删除新一代 Listener；新一代 ACK 仍可正常建立当前 Route 并成为群发路由。
+- **沿用既有所有权边界：** `LanChatListenerRuntime.remove(Lease)` 和 `removeInstance(instance)` 继续按对象身份 compare-and-remove；路径撤销时的 Path Version、Service Epoch、Listener Lease、Socket 和 Resource Owner 校验保持原有严格条件。未放宽发送授权，也未让旧任务转用新 Plan 资源。
+- **完整 CI：** Run #3637（`49178024038`）在提交 `718a6819d493d07f03752841dc76d81882dfe45e` 上 `completed / success`，10/10 jobs 成功；包含 Python、Windows Socket/生命周期、三节点模拟器、Armbian package，以及 Android 单元测试和 Debug/Release APK 构建。
+- 本批仅修改测试分支；未合并生产、未部署、未安装 APK、未改真机数据，也未安排真机测试。CI 成功不等于 AP/STA 真机现场验收；A/B/C 其他未完成批次状态不变。
+
 
 
 ## A3 完成说明
