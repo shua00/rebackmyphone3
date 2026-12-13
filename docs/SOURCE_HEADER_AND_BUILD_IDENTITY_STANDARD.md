@@ -224,3 +224,17 @@ Python 服务仍可单独启动、升级、回滚。它们无需彼此导入版�
 - 同次 CI 因 workflow 文件变化也执行 Android 构建，Debug / Slim Release 均成功。Artifact ID 16663602718；Debug 20261213-1555-V2520，SHA-256 a1466c3422c4fb6e7c28b04b73245fe2a54988eef65fe7b5908dfdfbe23bda46；Slim 20261213-1556-V2520，SHA-256 d2a5cac7547e4b82fc61f3a55c3a4dbc73d26dab58182a611d31ff0a8412f4d1。两者均绑定同一候选 Commit、build_dirty=false；本次 Android 构建不是 Python 运行时验证。
 - Batch 5A 只证明候选代码和 Armbian SV 包的自动化构建/测试；没有在 Armbian、Windows 或 Termux 现场部署，没有启动/升级现有 PC 服务，也没有验证 RS/CH 独立部署包。Windows/Termux 的清单生成和启动入口仍待 Batch 5B；真机与现场部署门禁仍未完成。
 - 本批没有修改生产 runtime。候选代码未合入、未部署；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
+
+
+
+### 9.7 Windows / Termux 构建身份生成器（Batch 5B，2026-12-13）
+
+- 隔离候选分支 fix/source-identity-header-safety-20261213；候选 HEAD：6a927db839ac344a77f39b84e5241a68294ed364。
+- 新增 tools/generate_build_identity.py，供 Windows、Termux 和普通 Git 工作区生成同一 schema 的 build_identity.json。生成器读取当前 Git HEAD、GMT+8 时间、完整工作树 dirty 状态，并逐一提取 RS/SV/CH 的独立 BUILD_VERSION、源文件路径和 SHA-256。
+- 生成器验证 GITHUB_SHA（若存在）必须与工作区 HEAD 完全相等；拒绝非 Git 工作区、无效 Commit 或非 +08:00 时间；写入采用同目录临时文件、fsync 和原子替换。dirty 检测排除生成器自身输出文件，避免重复运行把自身输出误判为源码修改；生成文件加入 .gitignore。
+- Armbian package builder 已改为复用该生成器，不再维护第二份组件版本/源码哈希提取逻辑。Windows workflow 新增 generator 专项测试；Ubuntu 与 Windows 均执行临时 Git 仓库、干净/dirty、单组件版本更新、Commit mismatch 和时间格式测试。
+- 候选 Run #3554（ID 49085054851）完整 success，HEAD 6a927db839ac344a77f39b84e5241a68294ed364。Python 全量测试 726 passed / 2 skipped；Windows build identity generator 3/3 passed；Windows server2 lifecycle、Socket Binding、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian package 测试/构建/校验全部成功；Android Debug/Slim 构建也成功。
+- Armbian SV 包：Build Version 20261212-ports-r7；Commit 6a927db839ac344a77f39b84e5241a68294ed364；build_time_gmt8 2026-12-13T16:05:07+08:00；build_dirty=false；包内 ZIP SHA-256 f63df9cfdbbd7b2c6ff6737893027e0b05f5a97ad6334738b18f909f8e1a9746；Artifact ID 16663808515；Artifact ZIP digest bfd541d5cdfbc06dd62c1df3cc371695ce81223106fac91cf38a39da373a6e69。
+- Android 同次构建：Artifact ID 16663927188；Debug 20261213-1605-V2520，SHA-256 11fc22a95735f9f24dcd5e548502c098a0dff527d326ee3dcca6a67113c99dee；Slim 20261213-1607-V2520，SHA-256 e24fa940fe7b2f28c2b84c65aba85e00c70d90c03fccd2c1c66ecf7402aa05f2；两者 Commit 一致且 build_dirty=false。
+- 已有 Windows 自动化证明生成器在 Windows Git/Python 环境可用；Termux 尚未进行真实设备执行或部署。没有部署到 Windows/Termux/Armbian，没有重启 PC 服务，也没有 RS/CH 独立包的现场验证。Termux 现场运行、目录权限和设备实际 Git/Python 版本仍需核对。
+- Batch 5B 仅完成通用清单生成、Windows/Ubuntu 自动化和 Armbian SV 包复用；生产 runtime 未修改，候选未合入、未部署。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
