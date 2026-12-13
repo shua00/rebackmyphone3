@@ -645,7 +645,10 @@ def main():
             rel = _safe_relative_path(args.restore)
             backup = os.path.join(root, BACKUP_DIR, *rel.split('/'))
             target = os.path.join(root, *rel.split('/'))
+            backup_root = os.path.realpath(os.path.join(root, BACKUP_DIR))
             if os.path.commonpath([root, os.path.realpath(target)]) != root: raise ValueError('target escapes root')
+            if os.path.commonpath([backup_root, os.path.realpath(backup)]) != backup_root: raise ValueError('backup escapes backup root')
+            if os.path.islink(target) or os.path.islink(backup): raise ValueError('symlink restore path rejected')
             if not os.path.isfile(backup) or not os.path.isfile(target): raise FileNotFoundError('exact backup or target missing')
             if args.dry_run: print('DRY-RUN restore: ' + rel)
             else:
@@ -675,6 +678,7 @@ def main():
         for rel, path, backup, status, content in plans: print(rel + ': ' + status)
         print('DRY-RUN: no files or backups written.'); return
 
+    created_backups = []
     try:
         for rel, path, backup, status, content in plans:
             if status == 'unchanged': continue
@@ -683,7 +687,12 @@ def main():
             fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, 'wb') as stream: stream.write(original); stream.flush(); os.fsync(stream.fileno())
             shutil.copystat(path, backup)
-    except Exception as exc: print('Backup failed; sources unchanged: ' + str(exc)); sys.exit(1)
+            created_backups.append(backup)
+    except Exception as exc:
+        for backup in created_backups:
+            try: os.unlink(backup)
+            except OSError: pass
+        print('Backup failed; sources unchanged: ' + str(exc)); sys.exit(1)
 
     try:
         for rel, path, backup, status, content in plans:
