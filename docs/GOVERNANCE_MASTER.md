@@ -1103,3 +1103,15 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - Run #3531 曾由实际启动日志测试发现 chat.py 缺少 re 导入；候选已修复，测试覆盖 RS/SV/CH 模块加载及身份日志输出。
 - Run #3532（ID 49081154444）完整成功：Python 722 tests / 2 skipped；头部工具只读审计、Windows Socket Binding、server2 生命周期、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian 最小包均成功。Android Build 按路径门禁 skipped，原因是本提交未改动 Android 构建输入。
 - 源码文件头未批量刷新，未部署候选服务，未生成新 APK。生产权威分支仅更新治理文档；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
+
+
+
+## 3.29 Python 构建身份清单与独立组件版本（2026-12-13）
+
+- 生产权威分支本次仅更新治理文档；写入前 HEAD 为 c6d96785fbe2bfdc22588d9e7d87f7ea8b1aa23d。候选实现位于隔离分支 fix/source-identity-header-safety-20261213，HEAD fa7d90ce87bcaccc674827302475bbf78a8db4ca。
+- 保留 RS、SV、CH 各自独立 BUILD_VERSION、协议版本与发布节奏；共享的是同一源码构建的 Git commit、GMT+8 build time、dirty 状态，不是组件版本号。
+- 候选新增 build_identity.py 与 build_identity.json：逐组件登记版本、源码文件名和 SHA-256；运行时核对清单、组件版本及实际源码哈希，并输出 build_identity_status=verified/unavailable/invalid。
+- Armbian SV 候选包包含共享读取模块与身份清单；SHA256SUMS 覆盖两者。没有修改数据库、协议、第三方依赖或生产服务配置。
+- 候选 Run #3547（49084142740）完整 success：Python 723 tests / 2 skipped；Windows server2 生命周期、Stage 0 三服务隔离监听、Socket Binding、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian package、Android Debug/Slim 构建全部成功。Armbian Artifact 16663288238；Android Artifact 16663602718。详细 SHA256 和身份字段见 SOURCE_HEADER_AND_BUILD_IDENTITY_STANDARD.md §9.6。
+- Batch 5A 仅完成候选自动化闭环；Windows/Termux 清单生成与部署入口、RS/CH 独立交付包、Armbian/Windows/Termux 现场启动核对仍未完成。没有部署或重启 PC 服务，没有候选服务现场运行证据。
+- 候选未合入、未部署；生产 runtime 继续冻结。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。下一步为 Batch 5B：补齐 Windows/Termux 的构建身份生成与独立组件启动/交付流程，再进行隔离现场验证。
