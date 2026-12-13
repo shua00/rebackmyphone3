@@ -3930,6 +3930,33 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /** One bounded authenticated discovery beacon on the newly activated secondary path. */
+    /**
+     * Repeat bounded discovery on every currently planned secondary path for each message
+     * discovery window. Listener startup beacons alone are insufficient: peers may join an AP
+     * after the listener is ready. Each path uses its own current UNICAST Lease and socket.
+     */
+    private int sendCurrentSecondaryPathPeerHellos() {
+        final LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        if (serviceDestroyed || plan == null || plan.secondary().isEmpty()) return 0;
+        int dispatched = 0;
+        for (LanNetworkPath path : plan.secondary()) {
+            if (serviceDestroyed || path == null) continue;
+            final String fingerprint = path.diagnosticFingerprint();
+            if (fingerprint == null || fingerprint.isEmpty()
+                    || !isSecondaryPathStillPlanned(fingerprint)) continue;
+            final LanChatListenerInstance instance =
+                    lanChatListenerRuntime.getInstance(fingerprint, LanChatListenerKey.Role.UNICAST);
+            final LanChatListenerRuntime.Lease lease =
+                    lanChatListenerRuntime.get(fingerprint, LanChatListenerKey.Role.UNICAST);
+            final DatagramSocket pathSocket = instance == null ? null : instance.socket();
+            if (instance == null || lease == null || pathSocket == null
+                    || !isCurrentSecondaryLanChatListener(instance, pathSocket, lease)) continue;
+            sendSecondaryPathPeerHello(instance, pathSocket, lease, path);
+            dispatched++;
+        }
+        return dispatched;
+    }
+
     private void sendSecondaryPathPeerHello(LanChatListenerInstance instance,
             DatagramSocket socket, LanChatListenerRuntime.Lease lease, LanNetworkPath path) {
         if (path.broadcastAddress == null
@@ -8361,6 +8388,11 @@ public class TrackingService extends Service implements LocationListener {
                                 }
                             }
                         }
+                        // Also discover on each live secondary path. This is per-message,
+                        // bounded by the immutable current Path Plan, and never borrows the
+                        // primary socket or its Lease for another interface.
+                        int secondaryDiscoveryPathCount = isCurrentLanChatSocket(socket, socketGeneration)
+                                ? sendCurrentSecondaryPathPeerHellos() : 0;
                         long queueMs = dispatchStartedAt - discoveryQueuedAt;
                         long dispatchMs = android.os.SystemClock.elapsedRealtime() - dispatchStartedAt;
                         if (queueMs >= 150L || dispatchMs >= 150L) {
@@ -8375,7 +8407,8 @@ public class TrackingService extends Service implements LocationListener {
                                 + " retryAttempts=" + discoveryAttemptCountForLog
                                 + " path=" + socketDispatchContext.pathFingerprint
                                 + " generation=" + socketDispatchContext.listenerGeneration
-                                + " broadcastCount=" + discoveryBroadcasts.length);
+                                + " broadcastCount=" + discoveryBroadcasts.length
+                                + " secondaryPathCount=" + secondaryDiscoveryPathCount);
                         FileLogger.logD("CHAT", "P2P discovery broadcast dispatched cachedPeers="
                                 + verifiedChatPeers.size());
                     } catch (Exception e) {
