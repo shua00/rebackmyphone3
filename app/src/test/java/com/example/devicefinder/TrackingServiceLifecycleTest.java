@@ -3630,6 +3630,9 @@ public class TrackingServiceLifecycleTest {
             assertTrue("successful UDP send must persist Path B as the exact ACK endpoint",
                     isolatedStore.matchesExpectedAckEndpoint(messageId, remotePeer,
                             local.address.getHostAddress(), fallbackRemote.getLocalPort()));
+            assertFalse("failed Path A attempt must never become ACK endpoint evidence",
+                    isolatedStore.matchesExpectedAckEndpoint(messageId, remotePeer,
+                            local.address.getHostAddress(), primaryRemote.getLocalPort()));
             assertTrue("Path B's exact ingress epoch must remain current after Path A is retired",
                     fallbackContext.isCurrent());
 
