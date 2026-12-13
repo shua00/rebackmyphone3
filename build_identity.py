@@ -47,7 +47,7 @@ def load_build_identity(component, build_version, protocol_version, source_path,
         dirty = manifest["build_dirty"]
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("invalid commit")
-        if not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\+08:00", build_time):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00", build_time):
             raise ValueError("invalid GMT+8 build time")
         if dirty not in (True, False):
             raise ValueError("invalid dirty flag")
