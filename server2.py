@@ -49,6 +49,7 @@ from logging.handlers import RotatingFileHandler
 import json
 _json = json
 import hashlib
+from build_identity import load_build_identity
 import datetime
 import threading
 import time
@@ -316,22 +317,11 @@ def _build_identity_fields():
         _json.dumps(CONFIG_FINGERPRINT_INPUT, sort_keys=True,
                     separators=(",", ":")).encode("utf-8")
     ).hexdigest()[:16]
-    git_commit = os.environ.get("DF_GIT_COMMIT", "unavailable").strip() or "unavailable"
-    if git_commit != "unavailable" and not re.fullmatch(r"[0-9a-fA-F]{7,40}", git_commit):
-        git_commit = "unavailable"
-    build_dirty = os.environ.get("DF_BUILD_DIRTY", "unavailable").strip().lower()
-    if build_dirty not in ("true", "false", "unavailable"):
-        build_dirty = "unavailable"
-    return {
-        "component": COMPONENT,
-        "build_version": BUILD_VERSION,
-        "protocol_version": PROTOCOL_VERSION,
-        "git_commit": git_commit,
-        "build_time_gmt8": os.environ.get("DF_BUILD_TIME_GMT8", "unavailable").strip() or "unavailable",
-        "build_dirty": build_dirty,
-        "runtime_instance_id": RUNTIME_INSTANCE_ID,
-        "config_fingerprint": config_fingerprint,
-    }
+    return load_build_identity(
+        COMPONENT, BUILD_VERSION, PROTOCOL_VERSION, __file__,
+        RUNTIME_INSTANCE_ID, config_fingerprint
+    )
+
 
 GLOBAL_DEFAULT_CONFIG = {
     "report_interval_seconds": 1800,
