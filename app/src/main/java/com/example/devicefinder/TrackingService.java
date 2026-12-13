@@ -10499,9 +10499,10 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /**
-     * Fragment delivery must retain the sender's immutable creation timestamp in Inbox.
-     * storeIncomingFragment uses that timestamp with the body digest to recognize late
-     * duplicates/completion probes after the fragment cache has been cleared.
+     * Fragment delivery must retain the sender's immutable creation timestamp in Inbox;
+     * never substitute the receiver's inboxNow value for this protocol identity field.
+     * storeIncomingFragment uses the sender timestamp with the body digest to recognize
+     * late duplicates/completion probes after the fragment cache has been cleared.
      */
     boolean persistIncomingLanChatWithSenderTimestamp(String senderId, String messageId,
             String msgContent, String displayName, long createdAtMs) {
