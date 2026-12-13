@@ -18,31 +18,35 @@ class HeaderSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "Example.java")
             with open(path, "wb") as stream:
-                stream.write(b"package example;\\r\\nclass Example {}\\r\\n")
+                stream.write(b"package example;\r\nclass Example {}\r\n")
             status, output = unify_headers.process_file(
                 path, {"kind": "java", "style": "single", "title": "Example"}
             )
             self.assertEqual(status, "added")
             encoded = output.encode("utf-8")
-            self.assertNotIn(b"\\r\\r\\n", encoded)
-            self.assertIn(b"\\r\\n", encoded)
-            self.assertNotIn(b"\\n", encoded.replace(b"\\r\\n", b""))
+            self.assertNotIn(b"\r\r\n", encoded)
+            self.assertIn(b"\r\n", encoded)
+            self.assertNotIn(b"\n", encoded.replace(b"\r\n", b""))
 
     def test_lf_input_stays_lf(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "Example.java")
             with open(path, "wb") as stream:
-                stream.write(b"package example;\\nclass Example {}\\n")
+                stream.write(b"package example;\nclass Example {}\n")
             _, output = unify_headers.process_file(
                 path, {"kind": "java", "style": "single", "title": "Example"}
             )
-            self.assertNotIn("\\r", output)
+            self.assertNotIn("\r", output)
+
+    def test_config_uses_repository_relative_paths(self):
+        self.assertIn('app/src/main/java/com/example/devicefinder/TrackingService.java', unify_headers.FILES_CONFIG)
+        self.assertNotIn('TrackingService.java', unify_headers.FILES_CONFIG)
 
     def test_restore_requires_exact_relative_path(self):
         with self.assertRaises(ValueError):
             unify_headers._safe_relative_path("../TrackingService.java")
         with self.assertRaises(ValueError):
-            unify_headers._safe_relative_path("C:\\\\temp\\\\TrackingService.java")
+            unify_headers._safe_relative_path("C:\\temp\\TrackingService.java")
         self.assertEqual(
             unify_headers._safe_relative_path("app/src/A.java"),
             "app/src/A.java"
@@ -97,7 +101,7 @@ class HeaderSafetyTests(unittest.TestCase):
             backup = os.path.join(root, unify_headers.BACKUP_DIR, rel)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             os.makedirs(os.path.dirname(backup), exist_ok=True)
-            original = b"package example;\\nclass Example {}\\n"
+            original = b"package example;\nclass Example {}\n"
             with open(target, "wb") as stream:
                 stream.write(original)
             with open(backup, "wb") as stream:
