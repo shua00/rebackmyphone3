@@ -47,6 +47,7 @@ import atexit
 import logging
 from logging.handlers import RotatingFileHandler
 import json
+_json = json
 import hashlib
 import datetime
 import threading
