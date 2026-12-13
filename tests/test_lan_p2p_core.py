@@ -5526,8 +5526,13 @@ class AndroidLanExplicitSocketRestartTests(unittest.TestCase):
     def test_manual_restart_actions_use_generation_handoff_not_failure_backoff(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
-        helper = extract_java_method(source, "private void requestRescueListenerRestart(")
+        entry = extract_java_method(source, "private void requestRescueListenerRestart(String reason)")
+        self.assertIn("requestRescueListenerRestart(reason, null)", entry)
+        helper = extract_java_method(
+            source, "private void requestRescueListenerRestart(String reason, String nextWifiFingerprint)")
         self.assertIn("retireActivePrimaryListenerForRestart(true, null)", helper)
+        self.assertIn("active.isStopRequested()", helper)
+        self.assertIn("wifiLanFingerprint = nextWifiFingerprint", helper)
         retirement = extract_java_method(source, "private DatagramSocket retireActivePrimaryListenerForRestart(")
         self.assertIn("lanSocketGeneration.incrementAndGet()", retirement)
         self.assertIn("synchronized (rescueLock)", retirement)
