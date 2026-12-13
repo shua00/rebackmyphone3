@@ -572,6 +572,10 @@ public class TrackingService extends Service implements LocationListener {
     // 多条消息并发到达时只允许一个线程执行广播发现，避免重复探测和额外等待。
     private final java.util.concurrent.atomic.AtomicBoolean peerDiscoveryInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Prevent duplicate queued HELLO work for the same captured path generation.
+    private final java.util.Set<String> pendingSecondaryDiscoveryPaths =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     // 与 buildNetworkSnapshot 的关键路径代数对齐；普通 capabilities/link 回调不应清空有效 peer。
     private volatile long lastPeerRouteGeneration = -1L;
     // Independent consumer cursor: other snapshot readers may advance the process-wide generation.
@@ -858,7 +862,7 @@ public class TrackingService extends Service implements LocationListener {
     // A slow UDP probe must not stall processing of the peer.ack that restores a route.
     private final java.util.concurrent.ExecutorService lanChatProbeExecutor =
             new ThreadPoolExecutor(
-                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    2, 2, 0L, TimeUnit.MILLISECONDS,
                     new LinkedBlockingQueue<>(64),
                     runnable -> {
                         Thread thread = new Thread(runnable, "LanChat-Probe");
@@ -4236,26 +4240,41 @@ public class TrackingService extends Service implements LocationListener {
      * discovery window. Listener startup beacons alone are insufficient: peers may join an AP
      * after the listener is ready. Each path uses its own current UNICAST Lease and socket.
      */
-    private int sendCurrentSecondaryPathPeerHellos() {
-        final LanChatListenerPathPlan plan = lanChatListenerPathPlan;
-        if (serviceDestroyed || plan == null || plan.secondary().isEmpty()) return 0;
-        int dispatched = 0;
-        for (LanNetworkPath path : plan.secondary()) {
-            if (serviceDestroyed || path == null) continue;
+    private int scheduleSecondaryPathPeerHellos(final LanChatListenerPathPlan capturedPlan) {
+        if (serviceDestroyed || capturedPlan == null || capturedPlan.secondary().isEmpty()) return 0;
+        int queued = 0;
+        for (final LanNetworkPath path : capturedPlan.secondary()) {
+            if (path == null || serviceDestroyed) continue;
             final String fingerprint = path.diagnosticFingerprint();
-            if (fingerprint == null || fingerprint.isEmpty()
-                    || !isSecondaryPathStillPlanned(fingerprint)) continue;
-            final LanChatListenerInstance instance =
-                    lanChatListenerRuntime.getInstance(fingerprint, LanChatListenerKey.Role.UNICAST);
-            final LanChatListenerRuntime.Lease lease =
-                    lanChatListenerRuntime.get(fingerprint, LanChatListenerKey.Role.UNICAST);
-            final DatagramSocket pathSocket = instance == null ? null : instance.socket();
-            if (instance == null || lease == null || pathSocket == null
-                    || !isCurrentSecondaryLanChatListener(instance, pathSocket, lease)) continue;
-            sendSecondaryPathPeerHello(instance, pathSocket, lease, path);
-            dispatched++;
+            if (fingerprint == null || fingerprint.isEmpty()) continue;
+            final String taskKey = fingerprint + "|" + capturedPlan.diagnosticFingerprint();
+            if (!pendingSecondaryDiscoveryPaths.add(taskKey)) continue;
+            try {
+                lanChatProbeExecutor.execute(() -> {
+                    try {
+                        // A queued task may run after reconciliation. Never retarget it to a
+                        // newer plan: only the exact captured plan and its current Lease may send.
+                        if (serviceDestroyed || lanChatListenerPathPlan != capturedPlan
+                                || !isSecondaryPathStillPlanned(fingerprint)) return;
+                        LanChatListenerInstance instance = lanChatListenerRuntime.getInstance(
+                                fingerprint, LanChatListenerKey.Role.UNICAST);
+                        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(
+                                fingerprint, LanChatListenerKey.Role.UNICAST);
+                        DatagramSocket pathSocket = instance == null ? null : instance.socket();
+                        if (instance == null || lease == null || pathSocket == null
+                                || !isCurrentSecondaryLanChatListener(instance, pathSocket, lease)) return;
+                        sendSecondaryPathPeerHello(instance, pathSocket, lease, path);
+                    } finally {
+                        pendingSecondaryDiscoveryPaths.remove(taskKey);
+                    }
+                });
+                queued++;
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                pendingSecondaryDiscoveryPaths.remove(taskKey);
+                FileLogger.logD("CHAT", "Secondary path discovery queue full path=" + fingerprint);
+            }
         }
-        return dispatched;
+        return queued;
     }
 
     private void sendSecondaryPathPeerHello(LanChatListenerInstance instance,
@@ -8631,6 +8650,11 @@ public class TrackingService extends Service implements LocationListener {
 
         if (shouldDiscoverPeers) {
             lastPeerDiscoveryAt = discoveryNowElapsed;
+            // Capture one immutable complete plan for this discovery window. Secondary path
+            // work is queued independently before primary ingress registration or broadcast;
+            // failure of the primary socket/address must not suppress healthy secondary paths.
+            final LanChatListenerPathPlan discoveryPathPlan = lanChatListenerPathPlan;
+            final int secondaryDiscoveryQueued = scheduleSecondaryPathPeerHellos(discoveryPathPlan);
             String nonce = java.util.UUID.randomUUID().toString();
             java.util.concurrent.CountDownLatch peerLatch = new java.util.concurrent.CountDownLatch(1);
             pendingPeerChallenges.put(nonce, peerLatch);
@@ -8690,11 +8714,10 @@ public class TrackingService extends Service implements LocationListener {
                                 }
                             }
                         }
-                        // Also discover on each live secondary path. This is per-message,
-                        // bounded by the immutable current Path Plan, and never borrows the
-                        // primary socket or its Lease for another interface.
-                        int secondaryDiscoveryPathCount = isCurrentLanChatSocket(socket, socketGeneration)
-                                ? sendCurrentSecondaryPathPeerHellos() : 0;
+                        // Secondary path work was queued from the captured immutable plan
+                        // before this primary-only worker started. It is not gated by primary
+                        // Socket health, broadcast lookup, or primary send exceptions.
+                        int secondaryDiscoveryPathCount = secondaryDiscoveryQueued;
                         long queueMs = dispatchStartedAt - discoveryQueuedAt;
                         long dispatchMs = android.os.SystemClock.elapsedRealtime() - dispatchStartedAt;
                         if (queueMs >= 150L || dispatchMs >= 150L) {
