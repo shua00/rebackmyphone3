@@ -1074,3 +1074,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - Run #3496 证明候选源码、Android 单测/Debug/Slim Release 构建及跨端自动化回归通过；不证明该 CAS 竞争已在 ZTE/Note8/R4X 真机复现或现场问题全部消失。
 - 当前生产 runtime 未修改，候选不整体合并；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 下一步以最终候选 APK 做真实 STA/AP/多网卡切换与 Peer 路由恢复验证；同时补齐 PC `server2` runtime log，与 Android/Rescue2 按 messageId、source endpoint、ACK 发送/接收时间线对齐，区分发送重试、ACK 丢失与 Path 变化。
+
+
+## 3.26 源码头部与构建身份规范（2026-12-13）
+
+- 新增专题规范：`docs/SOURCE_HEADER_AND_BUILD_IDENTITY_STANDARD.md`（ENG-SOURCE-IDENTITY-01）。明确 Source / Component-Version / Build / Runtime / Test Evidence 五类身份边界。
+- 保留 `unify_headers.py` 双层头部、`extra_meta`、有限历史、备份恢复；保留 `BuildInfo.java` 的协议版本/人工标签职责及 Gradle GMT+8 构建时间生成；保留 RS/SV 独立版本与组件日志前缀。
+- 登记组件简称：TS、BI、RS、SV、CH；架构职责简称：LH、RG、DG、AR。简称仅用于工程索引和日志，不替代正式类名、路径或协议字段。
+- 已识别待改进项：头部配置从 basename 迁移为仓库相对路径；静态全局时间不得冒充文件真实修改时间；工具需具备只读审计、显式写入、dry-run、幂等、路径精确备份/恢复和 fail-closed；Android/RS/SV/CH 逐步统一构建身份字段。
+- 实施顺序固定为：只读路径清单与工具审计 → 头部工具最小改造 → Gradle/Android 与 Python 构建身份 → CI/证据绑定 → 独立运行及真机验证。
+- 本规范记录不等于源码工具改造授权；本次未修改 runtime、tests、protocol、schema、dependencies、workflow 或部署。生产 runtime 继续冻结；后续实施在隔离候选范围，逐批测试并完成 CI。
