@@ -3,10 +3,7 @@
 import argparse
 import hashlib
 import json
-import os
 import re
-import subprocess
-from datetime import datetime, timedelta, timezone
 import zipfile
 from pathlib import Path
 
@@ -34,7 +31,8 @@ def sha256_bytes(data):
 def build_package(source_root, output_dir):
     source_root = Path(source_root).resolve()
     output_dir = Path(output_dir).resolve()
-    build_identity = generate_build_identity(\n        source_root, output_path=source_root / "build_identity.json")
+    build_identity = generate_build_identity(
+        source_root, output_path=source_root / "build_identity.json")
     output_dir.mkdir(parents=True, exist_ok=True)
     payload = {}
     for relative in RUNTIME_FILES:
