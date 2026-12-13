@@ -3112,7 +3112,7 @@ class LanP2PCoreTests(unittest.TestCase):
             service, "boolean admitVerifiedPeerRouteForCurrentIngress("
         )
         self.assertIn("lanChatPathRegistry.recordVerifiedPeer(", admission)
-        self.assertIn("expectedSocket", admission)
+        self.assertIn("DatagramSocket socket", admission)
         admitted = handler.index("store.markPeerRouteRegistryAdmitted(")
         route = handler.index("verifiedChatPeers.put(senderId")
         release = handler.index("latch.countDown()")
