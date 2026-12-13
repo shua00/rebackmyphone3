@@ -12,7 +12,7 @@ final class LanPeerHelloDeduplicator {
     static final long WINDOW_MS = 5_000L;
     static final int MAX_ENTRIES = 256;
 
-    private final LinkedHashMap<String, Long> seen = new LinkedHashMap<>();
+    private final LinkedHashMap<String, Long> seen = new LinkedHashMap<>(16, 0.75f, true);
 
     synchronized boolean shouldAccept(String peerId, String nonce, String pathFingerprint,
             long nowElapsedMs) {
@@ -28,7 +28,11 @@ final class LanPeerHelloDeduplicator {
         }
         String key = peerId + "|" + pathFingerprint + "|" + nonce;
         Long previous = seen.get(key);
-        if (previous != null && nowElapsedMs - previous < WINDOW_MS) return false;
+        if (previous != null && nowElapsedMs - previous < WINDOW_MS) {
+            // Touch the entry so expiry follows the latest duplicate, not its first copy.
+            seen.put(key, nowElapsedMs);
+            return false;
+        }
         seen.put(key, nowElapsedMs);
         while (seen.size() > MAX_ENTRIES) {
             Iterator<String> eldest = seen.keySet().iterator();
