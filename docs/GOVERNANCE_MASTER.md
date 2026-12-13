@@ -1439,3 +1439,13 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - 未发现确定 runtime 缺陷，本轮不改 runtime、不增加组件/线程。动态并发屏障测试仍待实施；本轮不是 CI 或真机证据。
 - 生产权威分支未修改；生产同步未授权。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 事件详情：`GOV-2026-12-13-RECEIVE-ORDINARY-03`。
+
+
+## 2026-12-13 普通消息 ACK target 原子准入（GOV-2026-12-13-RECEIVE-ORDINARY-04）
+
+- 候选分支 `test/trackingservice-network-snapshot-extraction-20261212`；runtime `d787d2433f3d37e663efcf514ca85915839538cc`；测试 `3bf9b1172dabbe35876083f98c978e5305c4f072`。
+- `PendingLanChatReceive` 现将 ACK target 登记与 durable completion snapshot 收敛为同步原子方法；明确 `QUEUED / ACK_NOW / REJECTED` 三种结果，覆盖待提交、已持久化、持久化失败、8-target 上限和正文冲突。
+- 新增五项并发/边界单元测试。Push Run #3450 completed/success（1/1），但仅执行 `assembleDebug`；没有执行 `testDebugUnitTest`，所以测试尚未被 CI 执行。APK Artifact ID `16646488818`。
+- 本批不改生产分支。生产 TrackingService Blob `b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03`、生产总控 Blob `279b5585542a99dd1cfaeaec4c518ddc94f73c02` 经复核未变。
+- 证据等级：主源码编译/Debug APK 构建通过；新增单元测试等待 testDebugUnitTest 与完整 CI；没有真机验证。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 事件详见 `GOV-2026-12-13-RECEIVE-ORDINARY-04`。
