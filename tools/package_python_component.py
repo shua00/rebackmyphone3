@@ -25,7 +25,7 @@ README_NAME = "DEPLOYMENT_README.md"
 MANIFEST_NAME = "manifest.json"
 CHECKSUMS_NAME = "SHA256SUMS"
 BUILD_VERSION_PATTERN = re.compile(
-    r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']', re.MULTILINE
+    r"^BUILD_VERSION\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]", re.MULTILINE
 )
 
 
@@ -117,10 +117,7 @@ included; back up and preserve existing data separately.
     entries["build_identity.json"] = identity_bytes
     entries[README_NAME] = readme
     entries[MANIFEST_NAME] = _json_bytes(manifest)
-    checksums = {
-        name: _sha256(data)
-        for name, data in entries.items()
-    }
+    checksums = {name: _sha256(data) for name, data in entries.items()}
     entries[CHECKSUMS_NAME] = "".join(
         "{}  {}\\n".format(checksums[name], name) for name in sorted(checksums)
     ).encode("ascii")
