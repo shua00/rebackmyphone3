@@ -599,10 +599,34 @@ public class TrackingServiceLifecycleTest {
                     runtime.get(initial.snapshotFingerprint()));
             assertEquals(serviceGeneration + 1L,
                     ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get());
+
+            // A second complete Path Plan may arrive before the old receive loop's finally
+            // block clears activeLanChatListenerInstance. It must not retire the same
+            // already-stopped Listener incarnation or advance the Service generation again.
+            refresh.invoke(service, "duplicate snapshot-only callback", changedSet, null);
+            assertEquals("duplicate refresh must be idempotent while old Listener is exiting",
+                    serviceGeneration + 1L,
+                    ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get());
         } finally {
             if (socket != null && !socket.isClosed()) socket.close();
             controller.destroy();
         }
+    }
+
+    @Test
+    public void wifiFingerprintRefreshDoesNotRepeatPathPlanPrimaryRetirement() {
+        assertFalse("a generation transition during Path Plan reconciliation already retired the primary",
+                TrackingService.shouldRestartPrimaryForWifiFingerprintChange(
+                        "wifi-before", "wifi-after", 7L, 8L));
+        assertTrue("route-only fingerprint changes still require a primary rebind when Path Plan did not",
+                TrackingService.shouldRestartPrimaryForWifiFingerprintChange(
+                        "wifi-before", "wifi-after", 7L, 7L));
+        assertFalse("first fingerprint observation only seeds the comparison cursor",
+                TrackingService.shouldRestartPrimaryForWifiFingerprintChange(
+                        null, "wifi-after", 7L, 7L));
+        assertFalse("incomplete fingerprints must not retire a verified primary",
+                TrackingService.shouldRestartPrimaryForWifiFingerprintChange(
+                        "wifi-before", "UNAVAILABLE", 7L, 7L));
     }
 
     @Test
