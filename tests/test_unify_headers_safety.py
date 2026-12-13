@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import sys
 import tempfile
@@ -109,11 +110,13 @@ class HeaderSafetyTests(unittest.TestCase):
             with open(backup, "wb") as stream:
                 stream.write(b"older-backup")
             cfg = {"kind": "java", "style": "single", "title": "Example"}
+            with open(os.path.join(root, "changes.json"), "w", encoding="utf-8") as stream:
+                json.dump({rel: {"change_time": "2026-12-13 09:00 +08:00",
+                                 "change_summary": "test fixture"}}, stream)
             with mock.patch.dict(unify_headers.FILES_CONFIG, {rel: cfg}, clear=True):
                 with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", root, "--apply",
                                                   "--build-batch", "TEST-BATCH",
-                                                  "--change-time", "2026-12-13 09:00 +08:00",
-                                                  "--change-summary", "test fixture"]):
+                                                  "--change-manifest", "changes.json"]):
                     with contextlib.redirect_stdout(io.StringIO()):
                         with self.assertRaises(SystemExit) as raised:
                             unify_headers.main()
@@ -148,17 +151,56 @@ class HeaderSafetyTests(unittest.TestCase):
                     unify_headers.main()
         self.assertEqual(raised.exception.code, 2)
 
-    def test_change_time_requires_explicit_gmt8_offset(self):
+    def test_manifest_rejects_non_gmt8_time_and_unknown_paths(self):
         with tempfile.TemporaryDirectory() as root:
-            with mock.patch.object(sys, "argv", [
-                "unify_headers.py", "--dry-run", "--root", root,
-                "--build-batch", "TEST", "--change-time", "2026-12-13 09:00 +00:00",
-                "--change-summary", "test"
-            ]):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    with self.assertRaises(SystemExit) as raised:
+            manifest = os.path.join(root, "changes.json")
+            with open(manifest, "w", encoding="utf-8") as stream:
+                json.dump({"src/A.java": {
+                    "change_time": "2026-12-13 09:00 +00:00",
+                    "change_summary": "invalid timezone"
+                }}, stream)
+            with mock.patch.dict(unify_headers.FILES_CONFIG, {
+                "src/A.java": {"kind": "java", "style": "single", "title": "A"}
+            }, clear=True):
+                with self.assertRaises(ValueError):
+                    unify_headers._load_change_manifest(root, "changes.json")
+            with open(manifest, "w", encoding="utf-8") as stream:
+                json.dump({"src/Unknown.java": {
+                    "change_time": "2026-12-13 09:00 +08:00",
+                    "change_summary": "unknown target"
+                }}, stream)
+            with mock.patch.dict(unify_headers.FILES_CONFIG, {
+                "src/A.java": {"kind": "java", "style": "single", "title": "A"}
+            }, clear=True):
+                with self.assertRaises(ValueError):
+                    unify_headers._load_change_manifest(root, "changes.json")
+
+    def test_manifest_only_updates_selected_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            rel_a, rel_b = "src/A.java", "src/B.java"
+            for rel in (rel_a, rel_b):
+                path = os.path.join(root, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as stream:
+                    stream.write("package example;\\nclass " + rel[-6] + " {}\\n")
+            with open(os.path.join(root, "changes.json"), "w", encoding="utf-8") as stream:
+                json.dump({rel_a: {"change_time": "2026-12-13 09:00 +08:00",
+                                   "change_summary": "only A changed"}}, stream)
+            config = {
+                rel_a: {"kind": "java", "style": "single", "title": "A"},
+                rel_b: {"kind": "java", "style": "single", "title": "B"},
+            }
+            with mock.patch.dict(unify_headers.FILES_CONFIG, config, clear=True):
+                with mock.patch.object(sys, "argv", [
+                    "unify_headers.py", "--root", root, "--dry-run",
+                    "--build-batch", "TEST-BATCH", "--change-manifest", "changes.json"
+                ]):
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
                         unify_headers.main()
-            self.assertEqual(raised.exception.code, 2)
+            self.assertIn(rel_a + ": added", output.getvalue())
+            self.assertIn(rel_b + ": unchanged (not selected in manifest)", output.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(root, unify_headers.BACKUP_DIR)))
 
     def test_history_parser_preserves_gmt8_offset(self):
         header = """/*
