@@ -19,6 +19,7 @@ import signal
 import threading
 import datetime
 import json
+import re
 _json = json
 import hashlib
 import time                                      # [F1] 子网广播重试间隔需要
