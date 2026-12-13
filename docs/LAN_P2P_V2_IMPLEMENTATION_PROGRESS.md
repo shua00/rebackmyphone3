@@ -3130,3 +3130,15 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 最终 CI Run #3474 / [49052845546](https://github.com/shua00/rebackmyphone3/actions/runs/49052845546)，SHA `617750e9f4449b513ca18160459c9f5ae30ceee7`，completed/success，10/10 Jobs success。Android Gradle `testDebugUnitTest assembleDebug` 成功；Python 703 tests / 2 skipped；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian 最小包全部成功。
 - Artifacts：Android `app-diagnostic-and-slim-apks` ID `16650586294`，859,659 bytes，SHA-256 `c4df765e4467621fc7979bf064e273a33a2450a95582b36d04a58beadfa449ff`；Armbian `server2-armbian-minimal-candidate` ID `16650207058`，123,259 bytes，SHA-256 `864bd511b2abc240598c380f63e8f771845fa6100f7c2c6afee75987b8ee92b4`。
 - 生产权威分支 HEAD `a16a473c39485874e2ed3d4dc9026cf82307ea64` 未变化；没有合并或部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；真机三设备验证仍待执行。
+
+
+### 第4批自动触发闭环补充：主路径发送包装器直接执行备用接管（Run #3479）
+
+- 在 `TrackingService` 中新增 `dispatchLanChatPrimaryTargetWithFallback()`，并让普通未分片单播发送分支实际调用该生产包装器。包装器先调用生产 `dispatchLanChatTargetPacket()`；主路径抛出异常时自动调用 `handleLanChatPrimaryDispatchFailure()`，不再依赖调用者/测试手动补调恢复方法。
+- 恢复边界成功发送 Path B 后返回“主路径未发送”，使发送循环跳过 Path A 成功端点记账；Path B 的 `recordSuccessfulSendEndpoint()` 仍由备用分发自身写入。发送循环在主路径调用前设置 `hadUdpDispatchAttempt`，因此主路径失败但备用接管仍计入真实 UDP 尝试，ACK grace / 后续有界重试不会误判成没有发送。
+- 更新真实 loopback 测试：不再反射调用 `handleLanChatPrimaryDispatchFailure()` 或 `tryLanChatFallbackDispatch()`；只调用生产 `dispatchLanChatPrimaryTargetWithFallback()`。测试先捕获 Path A Context，再关闭 Path A Socket，确认 Path A Context 与 RouteBinding 均失效；包装器在实际主路径 UDP dispatch 抛错后自动恢复至 Path B。
+- 测试实际收到 Path B 原始 UDP payload，验证源端口为 Path B listener，Path A 对端超时；Outbox 最近成功 endpoint / ACK endpoint 仅指向 Path B，明确断言失败的 Path A attempt 不能成为 ACK endpoint；撤销 Path A 后 Path B Context/Route 仍 current。
+- 证据范围：动态自动包装器测试针对普通未分片单播。分片窗口仍沿用外层发送异常 catch → `handleLanChatPrimaryDispatchFailure()` → fallback 的路径，尚未以相同的真实 Socket 故障包装器测试独立覆盖分片主路径每个 fragment 的失败位置；不把普通消息测试外推为分片路径全覆盖。
+- 最终完整 CI Run #3479 / [49053450090](https://github.com/shua00/rebackmyphone3/actions/runs/49053450090)，SHA `b4dd942efbe9295f3f463c3fe322d3ace24665d2`，completed/success，10/10 Jobs success。Android `testDebugUnitTest assembleDebug` 成功；Python 703 tests / 2 skipped；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian 最小包全部成功。
+- Artifacts：Android `app-diagnostic-and-slim-apks` ID `16650263455`，860,018 bytes，SHA-256 `790b9accd3a22f26fbd4bd94c9f467d04c0dcfb6b69d288f52bfa498819118b7`；Armbian `server2-armbian-minimal-candidate` ID `16649823777`，123,259 bytes，SHA-256 `0a7f07fa341213e7c0aa1c70a4324a11bb27bc5f6ca97cb7d093c51cc1db09dc`。
+- 生产权威分支 HEAD `a16a473c39485874e2ed3d4dc9026cf82307ea64` 未变化；未合并、未部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；ZTE / Note8 / R4X 真机验证仍待执行。
