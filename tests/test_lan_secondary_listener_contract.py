@@ -441,6 +441,37 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888)", start)
         self.assertIn("bindDatagramApBroadcastIngressSocket(", self.source)
 
+    def test_ap_ingress_waits_for_same_path_unicast_lease_ready(self):
+        reconcile = self._method(
+            "private void reconcileLanChatSecondaryListeners(",
+            "private void stopSecondaryLanChatListener(",
+        )
+        self.assertIn("isPathUnicastListenerReady(path)", reconcile)
+        ready = self._method(
+            "private boolean isPathUnicastListenerReady(",
+            "private void startSecondaryLanChatBroadcastIngressListener(",
+        )
+        self.assertIn("instance.isIngressReady()", ready)
+        self.assertIn("lease.pathVersion.equals(instance.pathVersion)", ready)
+        self.assertIn("lanChatListenerRuntime.isCurrent(lease)", ready)
+
+        primary = self._method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        self.assertLess(
+            primary.index("listenerInstance.markIngressReady()"),
+            primary.index("reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)"),
+        )
+        secondary = self._method(
+            "private void startSecondaryLanChatListener(",
+            "private boolean isSecondaryPathStillPlanned(",
+        )
+        self.assertLess(
+            secondary.index("instance.markIngressReady()"),
+            secondary.index("reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)"),
+        )
+
     def test_ap_wildcard_ingress_uses_unique_alternate_ports_and_never_shares_8888(self):
         binding = (ROOT / "app/src/main/java/com/example/devicefinder/LanSocketBinding.java").read_text(encoding="utf-8")
         policy = (ROOT / "app/src/main/java/com/example/devicefinder/LanChatBroadcastIngressPolicy.java").read_text(encoding="utf-8")
