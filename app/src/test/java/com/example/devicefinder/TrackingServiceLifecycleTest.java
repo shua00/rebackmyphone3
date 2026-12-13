@@ -3535,8 +3535,9 @@ public class TrackingServiceLifecycleTest {
             fallbackOwner = new LanPathResourceOwner(fallbackVersion, lifecycle);
             primaryListener = new DatagramSocket(0, local.address);
             fallbackListener = new DatagramSocket(0, local.address);
-            primaryRemote = new DatagramSocket(0, local.address);
-            fallbackRemote = new DatagramSocket(0, local.address);
+            // Durable recipient snapshots accept only the protocol's supported LAN ports.
+            primaryRemote = new DatagramSocket(8887, local.address);
+            fallbackRemote = new DatagramSocket(8888, local.address);
             primaryRemote.setSoTimeout(150);
             fallbackRemote.setSoTimeout(3000);
 
