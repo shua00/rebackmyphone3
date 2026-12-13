@@ -85,8 +85,9 @@ may be reduced. This archive intentionally does not vendor third-party wheels.
 
 Set DF_CHAT_MODE=standalone when deploying CH independently. RS optional
 device-management commands (adb, ip, arp, aapt/aapt2) are not bundled.
-Windows DPAPI administrator identity support is not part of the Termux base
-package. Runtime databases, logs, uploads, credentials, and user data are not
+The RS archive excludes rescue2_admin_identity.py and cryptography, so its
+Windows DPAPI administrator identity feature is unavailable in this package.
+Runtime databases, logs, uploads, credentials, and user data are not
 included; back up and preserve existing data separately.
 """.format(component=component, version=build_version).encode("utf-8")
 
@@ -110,7 +111,7 @@ included; back up and preserve existing data separately.
         "component_notes": (
             ["Set DF_CHAT_MODE=standalone for independent CH deployment."]
             if component == "CH" else
-            ["ADB/ip/arp/aapt and Windows DPAPI administrator identity are optional capabilities."]
+            ["ADB/ip/arp/aapt are not bundled; the Windows DPAPI administrator identity helper is excluded from this minimal archive."]
         ),
     }
     entries = dict(payload)
