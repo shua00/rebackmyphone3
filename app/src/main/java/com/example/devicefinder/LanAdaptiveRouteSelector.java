@@ -24,7 +24,10 @@ public final class LanAdaptiveRouteSelector {
 
         // Keep the common ordinary-router path allocation-free beyond the returned binding.
         if (registry.unicastListenerCount() <= 1) {
-            return registry.getFreshPeerRouteBinding(peerId, preferredPath, nowElapsedMs);
+            LanChatPathRegistry.RouteBinding preferred =
+                    registry.getFreshPeerRouteBinding(peerId, preferredPath, nowElapsedMs);
+            return preferred != null ? preferred
+                    : registry.getOnlyFreshPeerRouteBinding(peerId, nowElapsedMs);
         }
 
         List<LanChatPathRegistry.RouteBinding> bindings =
