@@ -84,10 +84,12 @@ This is intended to shorten the interval in which a responsive peer masks other 
    - Runtime activation is implemented in this candidate but still requires CI and supported-device packet-delivery validation; it is not yet OEM field-accepted.
 
 3. **Peer×Path persistence and network convergence**
-   - Keep the in-memory Peer×Path Registry as the only send authorization; SQLite's one-row-per-peer record remains a compatibility hint.
-   - Add restart/re-discovery tests proving stale persisted endpoints never become send-authorized without a fresh authenticated challenge on a current Listener Lease.
-   - Add tests for default MOBILE/VPN changes that leave the Wi-Fi LAN path intact, and for one path being retired without revoking unrelated Peer×Path routes.
-   - Investigate repeated LinkProperties-driven listener replacement separately from real SSID/address changes. A real Wi-Fi transition must still retire the old path; an unchanged path must retain its current listener and routes.
+   - The candidate retains the in-memory Peer×Path Registry as the only send authorization; SQLite's one-row-per-peer record remains a compatibility hint.
+   - Existing tests already cover exact service epoch, listener generation, path fingerprint, endpoint, and expiry for cached-route admission (`LanChatStoreCachedRouteTest`); restart does not expand a frozen recipient snapshot from late-joining peers (`LanChatStorePersistenceTest`).
+   - Existing Registry tests cover concurrent STA/AP routes for one peer, stale listener replacement, one-path retirement preserving the other path, and independent listener roles (`LanChatPathRegistryTest`).
+   - Existing network/lifecycle tests cover VPN callback filtering, stable event bursts, late-loss ordering, path snapshot revisions, and generation changes after path retirement (`LanNetworkEventFilterTest`, `LanPathLifecycleTest`, `LanMultiNetworkLifecycleStressTest`).
+   - Service logic on API 23+ deliberately treats default MOBILE/VPN changes as an environment refresh; only a changed Wi-Fi LAN fingerprint retires the LAN path. API 21-22 retains the single-default-route restriction.
+   - Remaining gap: add/retain a direct service-level regression that drives a default-network MOBILE/VPN transition while asserting the exact Wi-Fi Listener Lease and Peer×Path routes remain current, then verify a real Wi-Fi path change retires only that path. The field logs' `.6` to `.70` transition must not be mistaken for an unchanged path.
 
 4. **402 / CMCC-gyw1106 acceptance**
    - Current logs prove eventual three-device HELLO/ACK and chat delivery on the observed `192.168.1.0/24` runtime path, but do not prove that ZTE remained on SSID `402` during the successful delivery window.
