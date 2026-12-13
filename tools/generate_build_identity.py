@@ -16,11 +16,11 @@ COMPONENT_SOURCES = (
     ("CH", "chat.py"),
 )
 _BUILD_TIME_PATTERN = re.compile(
-    r"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\+08:00$"
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$"
 )
 _COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 _VERSION_PATTERN = re.compile(
-    r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']', re.MULTILINE
+    r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']', re.MULTILINE
 )
 
 
@@ -101,7 +101,7 @@ def generate_build_identity(source_root, output_path=None, build_time_gmt8=None,
 def write_build_identity(manifest, output_path):
     path = Path(output_path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    data = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     descriptor, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp",
                                                dir=str(path.parent))
     try:
