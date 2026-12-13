@@ -378,6 +378,43 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertNotIn("stopSecondaryLanChatListener(instance)", restart)
 
+    def test_each_message_discovery_uses_each_current_secondary_path_lease(self):
+        helper = self._method(
+            "private int sendCurrentSecondaryPathPeerHellos()",
+            "private void sendSecondaryPathPeerHello(",
+        )
+        self.assertIn("lanChatListenerPathPlan", helper)
+        self.assertIn("plan.secondary()", helper)
+        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint, LanChatListenerKey.Role.UNICAST)", helper)
+        self.assertIn("lanChatListenerRuntime.get(fingerprint, LanChatListenerKey.Role.UNICAST)", helper)
+        self.assertIn("instance.socket()", helper)
+        self.assertIn("isCurrentSecondaryLanChatListener(instance, pathSocket, lease)", helper)
+        self.assertIn("sendSecondaryPathPeerHello(instance, pathSocket, lease, path)", helper)
+        self.assertIn("isSecondaryPathStillPlanned(fingerprint)", helper)
+
+        discovery_start = self.source.index("final String[] discoveryBroadcasts")
+        discovery_end = self.source.index("long queueMs = dispatchStartedAt", discovery_start)
+        discovery = self.source[discovery_start:discovery_end]
+        self.assertIn("sendCurrentSecondaryPathPeerHellos()", discovery)
+        self.assertIn("isCurrentLanChatSocket(socket, socketGeneration)", discovery)
+        self.assertIn("secondaryDiscoveryPathCount", discovery)
+        self.assertIn('"secondaryPathCount=" + secondaryDiscoveryPathCount', discovery)
+
+    def test_per_message_secondary_discovery_preserves_exact_path_challenge_context(self):
+        hello = self._method(
+            "private void sendSecondaryPathPeerHello(",
+            "private void refreshWifiLanTransport(",
+        )
+        self.assertIn("LanChatDispatchContext.capture(", hello)
+        self.assertIn("registerPendingPeerChallengeIngress(nonce, dispatchContext)", hello)
+        self.assertIn("path.broadcastAddress", hello)
+        self.assertIn("isCurrentSecondaryLanChatListener(instance, socket, lease)", hello)
+        self.assertIn("sendLanUdpPacket(dispatchContext, beacon", hello)
+        # The AP ingress wildcard is deliberately not substituted for the existing
+        # exact-address listener until its separate receive-only lifecycle is proven.
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888)", self.source)
+        self.assertNotIn("bindDatagramApBroadcastIngressSocket(path", self.source)
+
 
 if __name__ == "__main__":
     unittest.main()
