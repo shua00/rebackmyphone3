@@ -258,3 +258,11 @@ Python 服务仍可单独启动、升级、回滚。它们无需彼此导入版�
 - CH 独立包要求 DF_CHAT_MODE=standalone。psutil 作为可选/推荐依赖不 vendoring；Termux 基础包不包含 Windows DPAPI 组件或第三方 ADB 工具。数据库、日志、uploads、密钥均不进入包。
 - Run #3556 / 49086702054：10 jobs success，APK job 按路径门禁 skipped；Python 729 passed / 2 skipped；RS/CH 包内容、哈希、可重复性和上传成功。RS ZIP SHA256 7ead35297dc41cd9f75a44efb00c8d3ff4a45ed1bfd7a791f73bde633d5ca7e7，Artifact 16664214047；CH ZIP SHA256 6fd5ab8214b6e871c8bc8a33a506b1945b5c28622f2ad466b021d44e47ebb69b，Artifact 16664986141。
 - 仅生成候选包并完成 CI；未安装、部署或切换现有服务，不等同现场验收。候选未合入，生产 runtime 冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。详情见 docs/PYTHON_SERVICE_BUILD_IDENTITY.md §7。
+
+
+### 9.10 RS / CH 包最终候选复验与能力边界澄清（2026-12-13）
+
+- 最终候选 HEAD 18cd10fd36e9cdbd7841e4c64be01c010e0cd7dd；Run #3558 / 49087003186：10 jobs success，Android APK build 按路径门禁 skipped；Python 729 passed / 2 skipped；RS/CH 包精确文件集、SHA256 和 artifact 上传通过。
+- README 已澄清 RS 最小包不包含 rescue2_admin_identity.py 和 cryptography，因此 Windows DPAPI 管理员身份功能在此包中不可用（不仅仅是 Termux 不可用）。
+- 最终 RS ZIP SHA256 a7ca4b2a969ae5e09d9b8e52bd4ba940adb99806678a711e32cb81c16b05db1f，Artifact 16664083730；最终 CH ZIP SHA256 6c44c51fc357b7878e1eea23f6c4ee2be8551b1ae4fee03070d3e48388f99aaf，Artifact 16664851611。Artifact digests 分别为 7fc9647402bacf43dba24c8fdeab83389a76171f74a03a49ed37a471112ab0e5 和 4ae49511da2c474204734e20a8527f8ad860408ffbf2648d2467be346590d845。
+- 该复验只刷新候选包说明和测试；不构成现场安装/运行验收，生产 runtime 仍冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
