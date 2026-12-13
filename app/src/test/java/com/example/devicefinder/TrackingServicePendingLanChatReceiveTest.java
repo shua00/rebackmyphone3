@@ -2,12 +2,14 @@ package com.example.devicefinder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.net.InetAddress;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
@@ -48,18 +50,25 @@ public class TrackingServicePendingLanChatReceiveTest {
                 receive.registerAckTarget("payload", target(1)));
         CountDownLatch completionPublished = new CountDownLatch(1);
         CountDownLatch duplicateFinished = new CountDownLatch(1);
-        final List<TrackingService.PendingLanChatAckTarget>[] snapshot = new List[1];
+        AtomicReference<List<TrackingService.PendingLanChatAckTarget>> snapshot =
+                new AtomicReference<>();
+        AtomicReference<Throwable> threadFailure = new AtomicReference<>();
         Thread completer = new Thread(() -> {
-            snapshot[0] = receive.completeAndSnapshot(true);
-            completionPublished.countDown();
+            try {
+                snapshot.set(receive.completeAndSnapshot(true));
+            } catch (Throwable failure) {
+                threadFailure.compareAndSet(null, failure);
+            } finally {
+                completionPublished.countDown();
+            }
         });
         Thread duplicate = new Thread(() -> {
             try {
                 assertTrue(completionPublished.await(2, TimeUnit.SECONDS));
                 assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.ACK_NOW,
                         receive.registerAckTarget("payload", target(2)));
-            } catch (Exception failure) {
-                throw new AssertionError(failure);
+            } catch (Throwable failure) {
+                threadFailure.compareAndSet(null, failure);
             } finally {
                 duplicateFinished.countDown();
             }
@@ -69,7 +78,8 @@ public class TrackingServicePendingLanChatReceiveTest {
         assertTrue(duplicateFinished.await(3, TimeUnit.SECONDS));
         completer.join(1000);
         duplicate.join(1000);
-        assertEquals(1, snapshot[0].size());
+        assertNull(threadFailure.get());
+        assertEquals(1, snapshot.get().size());
         assertTrue(receive.completed);
         assertTrue(receive.stored);
     }
