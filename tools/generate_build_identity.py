@@ -64,7 +64,7 @@ def generate_build_identity(source_root, output_path=None, build_time_gmt8=None,
     head = _git_output(root, "rev-parse", "HEAD").lower()
     if not _COMMIT_PATTERN.fullmatch(head):
         raise ValueError("source_root must be inside a Git worktree with a full HEAD commit")
-    requested_commit = (expected_commit or os.environ.get("GITHUB_SHA", "")).strip().lower()
+    requested_commit = (expected_commit if expected_commit is not None else os.environ.get("GITHUB_SHA", "")).strip().lower()
     if requested_commit and requested_commit != head:
         raise ValueError("GITHUB_SHA does not match source_root HEAD")
     commit = requested_commit or head
