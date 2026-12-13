@@ -538,8 +538,8 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         retry_start = self.source.index("private void scheduleApBroadcastIngressRetry(")
         retry_end = self.source.index("\n    }", retry_start)
         retry = self.source[retry_start:retry_end]
-        self.assertIn("Math.min(300_000L", retry)
-        self.assertIn("5_000L * Math.pow(3", retry)
+        self.assertIn("long delayMs = (long) Math.min(", retry)
+        self.assertIn("300_000L, 5_000L * Math.pow(3", retry)
         self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", retry)
         self.assertIn("isApBroadcastIngressStillPlanned(fingerprint, ingressPort)", retry)
 
