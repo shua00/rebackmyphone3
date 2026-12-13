@@ -234,7 +234,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
     def test_ack_timeout_does_not_claim_immediate_alternate_path_dispatch(self):
         completion = self._method(
             "private void completeLanChatAckWindow(",
-            "private boolean tryLanChatFallbackDispatch(",
+            "private boolean handleLanChatPrimaryDispatchFailure(",
         )
         self.assertNotIn("tryLanChatFallbackDispatch(", completion)
         self.assertIn("requestLanChatRetryPlan()", completion)
@@ -260,11 +260,18 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("if (dispatched)", helper)
         self.assertIn("P2P fallback partial window", helper)
 
+        recovery = self._method(
+            "private boolean handleLanChatPrimaryDispatchFailure(",
+            "private boolean tryLanChatFallbackDispatch(",
+        )
+        self.assertIn("tryLanChatFallbackDispatch(", recovery)
+        self.assertIn("recordTargetSendError(", recovery)
+
         sender = self._method(
             "private void transmitLocalUdpMessageInternal(",
             "private boolean hasFreshLanChatPeerRoute(",
         )
-        self.assertIn("tryLanChatFallbackDispatch(", sender)
+        self.assertIn("handleLanChatPrimaryDispatchFailure(", sender)
         self.assertIn("routeBinding != null", sender)
 
     def test_peer_challenge_nonce_is_bound_to_egress_listener_epoch(self):
