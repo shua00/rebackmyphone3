@@ -3592,6 +3592,10 @@ public class TrackingServiceLifecycleTest {
             // Exercise the real primary datagram dispatch first. Closing its socket after
             // capturing the valid Lease context forces the production send boundary to fail.
             primaryListener.close();
+            assertFalse("closed Path A socket must invalidate its captured Lease context",
+                    primaryContext.isCurrent());
+            assertFalse("closed Path A listener must no longer be a usable route binding",
+                    primaryBinding.isCurrentAndUsable());
             Method primaryDispatch = TrackingService.class.getDeclaredMethod(
                     "dispatchLanChatTargetPacket", String.class, String.class,
                     LanChatStore.class, LanChatDispatchContext.class, DatagramPacket.class,
