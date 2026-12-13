@@ -28,10 +28,11 @@ public class LanChatPendingReceiveTest {
                             InetAddress.getByName("192.168.43.3"), 8888,
                             "path-b", 2L, null);
 
-            assertTrue("the first payload may register its ingress for ACK",
-                    pending.addAckTarget("original payload", pathA));
-            assertFalse("a conflicting body under the same sender/message ID is rejected",
-                    pending.addAckTarget("different payload", pathB));
+            assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.QUEUED,
+                    pending.registerAckTarget("original payload", pathA));
+            assertEquals("a conflicting body under the same sender/message ID is rejected",
+                    TrackingService.PendingLanChatReceive.AckTargetRegistration.REJECTED,
+                    pending.registerAckTarget("different payload", pathB));
             assertEquals("conflicting ingress must never enter the ACK fan-out",
                     1, pending.ackTargets.size());
             assertSame(pathA, pending.ackTargets.get(0));
@@ -52,8 +53,10 @@ public class LanChatPendingReceiveTest {
                             InetAddress.getByName("192.168.43.3"), 8888,
                             "path-b", 2L, null);
 
-            assertTrue(pending.addAckTarget("same payload", pathA));
-            assertTrue(pending.addAckTarget("same payload", pathB));
+            assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.QUEUED,
+                    pending.registerAckTarget("same payload", pathA));
+            assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.QUEUED,
+                    pending.registerAckTarget("same payload", pathB));
             assertEquals("identical cross-path copies share one inbox commit and two ACK routes",
                     2, pending.ackTargets.size());
         }
@@ -72,11 +75,15 @@ public class LanChatPendingReceiveTest {
                     new TrackingService.PendingLanChatAckTarget(socket,
                             InetAddress.getByName("192.168.43.3"), 8888,
                             "path-b", 2L, null);
-            assertTrue(pending.addAckTarget("durable payload", first));
-            pending.completed = true;
-            assertFalse(pending.addAckTarget("durable payload", late));
+            assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.QUEUED,
+                    pending.registerAckTarget("durable payload", first));
+            java.util.List<TrackingService.PendingLanChatAckTarget> snapshot =
+                    pending.completeAndSnapshot(true);
             assertEquals("completed receive uses immediate ACK handling, not late fan-out",
-                    1, pending.ackTargets.size());
+                    TrackingService.PendingLanChatReceive.AckTargetRegistration.ACK_NOW,
+                    pending.registerAckTarget("durable payload", late));
+            assertEquals(1, snapshot.size());
+            assertEquals(1, pending.ackTargets.size());
         }
     }
 }
