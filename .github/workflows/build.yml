@@ -306,4 +306,3 @@ jobs:
             app/build/outputs/apk/diagnostic/*.apk
             app/build/outputs/apk/slim/*.apk
             app/build/outputs/apk/build-identity.txt
-          app/build/outputs/apk/build-identity.txt
