@@ -392,8 +392,8 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             self.source.index("private boolean isCurrentLanChatIngress(")
         ]
         self.assertIn("lanChatPathRegistry.recordVerifiedPeer(", admission)
-        self.assertIn("expectedSocket", admission)
-        self.assertIn("expectedGeneration", admission)
+        self.assertIn("DatagramSocket socket", admission)
+        self.assertIn("long generation", admission)
         self.assertIn('logPeerChallengeStageFailure(challengeTraceId, "registry"', peer_ack)
         self.assertIn("verifiedIngressContext.isCurrent()", peer_ack)
         self.assertIn("store.markPeerRouteRegistryAdmitted(", peer_ack)
