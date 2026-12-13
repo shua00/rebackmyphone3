@@ -415,6 +415,42 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888)", self.source)
         self.assertNotIn("bindDatagramApBroadcastIngressSocket(path", self.source)
 
+    def test_disjoint_ap_candidates_get_independent_exact_address_listener_lifecycles(self):
+        transfer_paths = (ROOT / "app/src/main/java/com/example/devicefinder/LanTransferPathSet.java").read_text(encoding="utf-8")
+        self.assertIn("eligibleCandidates", transfer_paths)
+        self.assertIn("LanTransferIpv4Subnet.overlaps(candidate.localAddress", transfer_paths)
+        self.assertIn("Unrepresented LAN candidate overlaps an active path", transfer_paths)
+        self.assertIn("Unrepresented LAN candidates have overlapping subnets", transfer_paths)
+
+        reconcile = self._method(
+            "private void reconcileLanChatSecondaryListeners(",
+            "private void stopSecondaryLanChatListener(",
+        )
+        self.assertIn("for (LanNetworkPath path : plan.secondary())", reconcile)
+        self.assertIn("desired.put(path.diagnosticFingerprint(), path)", reconcile)
+        self.assertIn("for (LanNetworkPath path : desired.values())", reconcile)
+        self.assertIn("startSecondaryLanChatListener(path, version)", reconcile)
+
+        start = self._method(
+            "private void startSecondaryLanChatListener(",
+            "private boolean isSecondaryPathStillPlanned(",
+        )
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888)", start)
+        self.assertNotIn("bindDatagramApBroadcastIngressSocket(", self.source)
+
+    def test_ap_wildcard_ingress_remains_policy_gated_and_is_not_a_second_8888_listener(self):
+        binding = (ROOT / "app/src/main/java/com/example/devicefinder/LanSocketBinding.java").read_text(encoding="utf-8")
+        policy = (ROOT / "app/src/main/java/com/example/devicefinder/LanChatBroadcastIngressPolicy.java").read_text(encoding="utf-8")
+        self.assertIn("LanChatBroadcastIngressPolicy.canOpenWildcardIngress(path, completeActivePaths)", binding)
+        self.assertIn("socket.bind(new java.net.InetSocketAddress(port))", binding)
+        self.assertIn("LanChatBroadcastIngressPolicy.acceptsSource", policy)
+        self.assertIn('return "peer.hello".equals(frameType)', policy)
+        # TrackingService keeps one exact-bound UNICAST socket per path on UDP/8888.
+        # A second wildcard socket on the same port is not enabled until Android/OEM
+        # port-sharing and packet-delivery semantics can be established.
+        self.assertNotIn("bindDatagramApBroadcastIngressSocket(", self.source)
+        self.assertIn("LanChatListenerKey.Role.BROADCAST_INGRESS", self.source)
+
 
 if __name__ == "__main__":
     unittest.main()
