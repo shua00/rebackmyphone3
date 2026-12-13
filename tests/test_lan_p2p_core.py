@@ -2316,7 +2316,12 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("endpointStore.recordSuccessfulSendEndpoint(", send_method)
         self.assertIn("if (!endpointPersisted)", send_method)
         self.assertIn("last_attempt_endpoint", send_method)
-        self.assertIn("recordTargetSendError(", send_method)
+        recovery_method = extract_java_method(
+            tracking, "private boolean handleLanChatPrimaryDispatchFailure("
+        )
+        self.assertIn("recordTargetSendError(", recovery_method)
+        self.assertIn("tryLanChatFallbackDispatch(", recovery_method)
+        self.assertIn("handleLanChatPrimaryDispatchFailure(", send_method)
         self.assertEqual(
             tracking.count("private boolean persistIncomingLanChat("), 1,
             "keep the compatibility overload private",
