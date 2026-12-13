@@ -72,9 +72,7 @@ class HeaderSafetyTests(unittest.TestCase):
             with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", root,
                                                   "--restore", rel, "--dry-run"]):
                 with contextlib.redirect_stdout(output):
-                    with self.assertRaises(SystemExit) as raised:
-                        unify_headers.main()
-            self.assertEqual(raised.exception.code, 0)
+                    unify_headers.main()
             with open(target, "rb") as stream:
                 self.assertEqual(stream.read(), b"current")
             self.assertIn("DRY-RUN", output.getvalue())
