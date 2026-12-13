@@ -90,6 +90,7 @@ public class LanChatBroadcastIngressPolicyTest {
                     Arrays.asList(ap, sta));
             assertTrue(socket.getLocalAddress().isAnyLocalAddress());
             assertEquals(port, socket.getLocalPort());
+            assertFalse("alternate ingress ports must not be shared", socket.getReuseAddress());
         } finally { socket.close(); }
 
         java.net.DatagramSocket rejected = new java.net.DatagramSocket(null);
