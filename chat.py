@@ -19,6 +19,7 @@ import signal
 import threading
 import datetime
 import json
+import hashlib
 import time                                      # [F1] 子网广播重试间隔需要
 import uuid
 import urllib.request
@@ -91,6 +92,41 @@ SERVER2_HEALTH_URL = os.environ.get(
 CHAT_MODE = os.environ.get("DF_CHAT_MODE", "auto").strip().lower()
 if CHAT_MODE not in ("auto", "standalone", "proxy"):
     raise ValueError("DF_CHAT_MODE must be auto, standalone, or proxy")
+
+BUILD_VERSION = "20261122-P2P-r2"
+PROTOCOL_VERSION = 2
+COMPONENT = "CH"
+RUNTIME_INSTANCE_ID = uuid.uuid4().hex
+CONFIG_FINGERPRINT_INPUT = {
+    "web_port": WEB_PORT,
+    "udp_listen_port": UDP_PORT,
+    "udp_device_port": UDP_DEVICE_PORT,
+    "mode": CHAT_MODE,
+    "peer_ports": list(_read_peer_ports()),
+}
+
+
+def _build_identity_fields():
+    config_fingerprint = hashlib.sha256(
+        _json.dumps(CONFIG_FINGERPRINT_INPUT, sort_keys=True,
+                    separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    git_commit = os.environ.get("DF_GIT_COMMIT", "unavailable").strip() or "unavailable"
+    if git_commit != "unavailable" and not re.fullmatch(r"[0-9a-fA-F]{7,40}", git_commit):
+        git_commit = "unavailable"
+    build_dirty = os.environ.get("DF_BUILD_DIRTY", "unavailable").strip().lower()
+    if build_dirty not in ("true", "false", "unavailable"):
+        build_dirty = "unavailable"
+    return {
+        "component": COMPONENT,
+        "build_version": BUILD_VERSION,
+        "protocol_version": PROTOCOL_VERSION,
+        "git_commit": git_commit,
+        "build_time_gmt8": os.environ.get("DF_BUILD_TIME_GMT8", "unavailable").strip() or "unavailable",
+        "build_dirty": build_dirty,
+        "runtime_instance_id": RUNTIME_INSTANCE_ID,
+        "config_fingerprint": config_fingerprint,
+    }
 # ==========================================
 
 PROXY_MODE = False          # 由启动时探测决定
@@ -119,7 +155,10 @@ _DIAG_ALLOWED_FIELDS = frozenset((
     "destination_ip", "destination_port", "bytes", "listen_port",
     "packet_type", "status", "is_new", "accepted", "persisted",
     "active_route", "sent_endpoint_route", "discovery_window",
-    "acknowledged", "error_type", "lane"
+    "acknowledged", "error_type", "lane", "component", "build_version",
+    "protocol_version", "git_commit", "build_time_gmt8", "build_dirty",
+    "runtime_instance_id", "config_fingerprint", "pid", "mode",
+    "proxy_mode", "web_port", "udp_listen_port"
 ))
 
 
@@ -1189,6 +1228,9 @@ if __name__ == '__main__':
                    (CHAT_MODE == "auto" and is_server2_running()))
     if CHAT_MODE == "proxy" and not is_server2_running():
         raise RuntimeError("DF_CHAT_MODE=proxy but configured server2 endpoint is unavailable")
+    _diag_event("chat_startup", **_build_identity_fields(),
+                pid=os.getpid(), mode=CHAT_MODE, proxy_mode=PROXY_MODE,
+                web_port=WEB_PORT, udp_listen_port=UDP_PORT)
 
     print("=" * 50)
     if PROXY_MODE:
