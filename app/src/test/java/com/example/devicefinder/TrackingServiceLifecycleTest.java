@@ -265,6 +265,17 @@ public class TrackingServiceLifecycleTest {
         @Override
         boolean persistIncomingLanChat(String senderId, String messageId, String body,
                 String displayName) {
+            return persistWithBarrier(senderId, messageId, body, displayName, -1L);
+        }
+
+        @Override
+        boolean persistIncomingLanChat(String senderId, String messageId, String body,
+                String displayName, long createdAtMs) {
+            return persistWithBarrier(senderId, messageId, body, displayName, createdAtMs);
+        }
+
+        private boolean persistWithBarrier(String senderId, String messageId, String body,
+                String displayName, long createdAtMs) {
             CountDownLatch entered = persistEntered;
             CountDownLatch release = allowPersist;
             CountDownLatch completed = persistCompleted;
@@ -278,7 +289,9 @@ public class TrackingServiceLifecycleTest {
                     return false;
                 }
             }
-            boolean stored = super.persistIncomingLanChat(senderId, messageId, body, displayName);
+            boolean stored = createdAtMs > 0L
+                    ? super.persistIncomingLanChat(senderId, messageId, body, displayName, createdAtMs)
+                    : super.persistIncomingLanChat(senderId, messageId, body, displayName);
             persisted = stored;
             if (completed != null) completed.countDown();
             return stored;
@@ -289,16 +302,28 @@ public class TrackingServiceLifecycleTest {
         static volatile java.util.concurrent.atomic.AtomicBoolean failFirst;
         static volatile CountDownLatch persistAttempted;
 
-        @Override
-        boolean persistIncomingLanChat(String senderId, String messageId, String body,
-                String displayName) {
+        private boolean shouldFailFirstPersist() {
             java.util.concurrent.atomic.AtomicBoolean failure = failFirst;
             if (failure != null && failure.compareAndSet(true, false)) {
                 CountDownLatch attempted = persistAttempted;
                 if (attempted != null) attempted.countDown();
-                return false;
+                return true;
             }
-            return super.persistIncomingLanChat(senderId, messageId, body, displayName);
+            return false;
+        }
+
+        @Override
+        boolean persistIncomingLanChat(String senderId, String messageId, String body,
+                String displayName) {
+            return !shouldFailFirstPersist()
+                    && super.persistIncomingLanChat(senderId, messageId, body, displayName);
+        }
+
+        @Override
+        boolean persistIncomingLanChat(String senderId, String messageId, String body,
+                String displayName, long createdAtMs) {
+            return !shouldFailFirstPersist()
+                    && super.persistIncomingLanChat(senderId, messageId, body, displayName, createdAtMs);
         }
     }
 
@@ -1361,6 +1386,74 @@ public class TrackingServiceLifecycleTest {
             BlockingPersistSecondaryListenerService.persistEntered = null;
             BlockingPersistSecondaryListenerService.allowPersist = null;
             BlockingPersistSecondaryListenerService.persistCompleted = null;
+        }
+    }
+
+    @Test
+    public void fragmentInboxCommitPreservesSenderTimestampForLateDuplicateAndCompletionProbe()
+            throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        try {
+            TrackingService service = controller.get();
+            LanChatStore store = (LanChatStore) field(service, "lanChatStore");
+            assertNotNull("LAN Store must be initialized", store);
+            String localPeerId = getUniqueDeviceIdForTest(service);
+            String senderId = "fragment-replay-sender";
+            String messageId = "fragment-replay-" + System.nanoTime();
+            long senderCreatedAtMs = System.currentTimeMillis() - 5_000L;
+            String body = new String(new char[8700]).replace('\0', 'r');
+            List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
+            assertEquals("regression must use the same 29-fragment size as field evidence",
+                    29, fragments.size());
+
+            assertTrue("fragment Inbox commit must persist the sender's stable timestamp",
+                    service.persistIncomingLanChat(senderId, messageId, body,
+                            "Fragment Replay Sender", senderCreatedAtMs));
+
+            LanP2pFragments.Fragment probe = fragments.get(fragments.size() - 1);
+            java.util.concurrent.atomic.AtomicInteger fragmentAcks =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger finalAcks =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger inboxCommits =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            LanChatFragmentReceiveCoordinator.Result replay =
+                    LanChatFragmentReceiveCoordinator.receive(
+                            store, "android:" + localPeerId, senderId, messageId,
+                            probe.index, probe.count, probe.totalBytes, probe.sha256,
+                            senderCreatedAtMs, probe.base64Data, "Fragment Replay Sender",
+                            System.currentTimeMillis(), () -> true,
+                            new LanChatFragmentReceiveCoordinator.AckSender() {
+                                @Override public boolean sendFragmentAck() {
+                                    fragmentAcks.incrementAndGet();
+                                    return true;
+                                }
+                                @Override public boolean sendFinalAck() {
+                                    finalAcks.incrementAndGet();
+                                    return true;
+                                }
+                            },
+                            (duplicateBody, displayName) -> {
+                                inboxCommits.incrementAndGet();
+                                return false;
+                            },
+                            new LanChatFragmentReceiveCoordinator.ReceiveGate() {
+                                @Override public boolean tryAcquire(String key) { return true; }
+                                @Override public void release(String key) { }
+                            });
+
+            assertEquals("late duplicate must resolve against the durable Inbox row",
+                    LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED, replay.status);
+            assertTrue("completion probe must repeat final chat.ack", replay.finalAckSent);
+            assertEquals(1, fragmentAcks.get());
+            assertEquals(1, finalAcks.get());
+            assertEquals("replay must not commit a second Inbox row", 0, inboxCommits.get());
+            assertTrue("late duplicate must not recreate a partial fragment session",
+                    store.loadIncomingFragments("android:" + localPeerId, senderId,
+                            messageId, System.currentTimeMillis()).isEmpty());
+        } finally {
+            controller.destroy();
         }
     }
 
