@@ -639,6 +639,10 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeIngress.clear();
         pendingPeerChallengeExpectedIds.clear();
         pendingPeerChallengeExpectedEndpoints.clear();
+        // A new Path/Listener generation starts a fresh bounded discovery burst for
+        // still-pending messages; never carry an exhausted old-path retry budget forward.
+        peerDiscoveryTimeoutRetryCounts.clear();
+        lastPeerDiscoveryAt = 0L;
         for (DirectedChallengeAdmissionRegistry.Admission admission
                 : pendingPeerChallengeAdmissions.values()) {
             directedChallengeAdmissions.release(admission);
