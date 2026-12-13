@@ -61,11 +61,39 @@ public class LanTransferPathSetTest {
         assertEquals(1, paths.size());
     }
 
-    @Test(expected = java.io.IOException.class)
-    public void rejectsMultipleUnrepresentedCandidates() throws Exception {
-        LanTransferPathSet.select(Collections.singletonList(wifi("wlan0", "192.168.1.20", 1)),
-                Arrays.asList(ap("ap0", "192.168.43.1"), ap("eth0", "192.168.44.1")),
-                Collections.<String>emptySet());
+    @Test public void admitsMultipleDisjointUnrepresentedCandidates() throws Exception {
+        LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
+        LanNetworkPath hotspot = ap("ap0", "192.168.43.1");
+        LanNetworkPath ethernet = ap("eth0", "192.168.44.1");
+        LanTransferPathSet paths = LanTransferPathSet.select(Collections.singletonList(sta),
+                Arrays.asList(hotspot, ethernet), Collections.<String>emptySet());
+        assertEquals(3, paths.size());
+        assertTrue(paths.containsFingerprint(hotspot.diagnosticFingerprint()));
+        assertTrue(paths.containsFingerprint(ethernet.diagnosticFingerprint()));
+    }
+
+    @Test public void rejectsOverlappingUnrepresentedCandidates() throws Exception {
+        LanNetworkPath first = ap("ap0", "192.168.43.1");
+        LanNetworkPath overlapping = ap("eth0", "192.168.43.2");
+        try {
+            LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
+                    Arrays.asList(first, overlapping), Collections.<String>emptySet());
+            fail("overlapping candidate subnets cannot be independently routed");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("overlapping subnets"));
+        }
+    }
+
+    @Test public void rejectsCandidateOverlappingAnAndroidNetworkPath() throws Exception {
+        LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
+        try {
+            LanTransferPathSet.select(Collections.singletonList(sta),
+                    Collections.singletonList(ap("ap0", "192.168.1.99")),
+                    Collections.<String>emptySet());
+            fail("candidate sharing an active path subnet must not be admitted");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("overlaps an active path"));
+        }
     }
 
     @Test public void acceptsCompleteEmptyPathSet() throws Exception {
