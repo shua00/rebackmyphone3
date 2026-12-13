@@ -24,10 +24,21 @@
 
 | 批次 | 任务 | 验收标准 | 状态 |
 |---|---|---|---|
-| B1 | Socket 创建/接口绑定测试 seam 审计与设计 | 可注入创建、绑定、失败；生产默认仍绑定精确 Network/接口，不弱化安全约束 | 未开始 |
-| B2 | 服务级 ingress 收包闭环 | wildcard ingress 仅接收认证 peer.hello；持久化成功后通过同 Path Version 的 UNICAST Lease 回复 ACK/Challenge | 未开始 |
-| B3 | stop、worker finally、owner revoke 并发竞态 | 旧实例 compare-and-remove；旧 finally 不删除新实例/端口/Lease | 未开始 |
-| B4 | BindException 与重试恢复策略 | 端口占用、瞬时绑定失败、路径撤销分类明确；恢复有界且可测试 | 未开始 |
+| B1 | Socket 创建/接口绑定测试 seam 审计与设计 | 可注入创建、绑定、失败；生产默认仍绑定精确 Network/接口，不弱化安全约束 | 已完成（Network binder seam + 精确绑定/失败关闭测试） |
+| B2 | 服务级 ingress 收包闭环 | wildcard ingress 仅接收认证 peer.hello；持久化成功后通过同 Path Version 的 UNICAST Lease 回复 ACK/Challenge | 已完成（服务级非 HELLO 拦截 + 同 Path Version UNICAST 回复 Lease 测试） |
+| B3 | stop、worker finally、owner revoke 并发竞态 | 旧实例 compare-and-remove；旧 finally 不删除新实例/端口/Lease | 已完成（Owner revoke、Socket close、Instance compare-remove 顺序与旧代隔离测试） |
+| B4 | BindException 与重试恢复策略 | 端口占用、瞬时绑定失败、路径撤销分类明确；恢复有界且可测试 | 已完成（BindException 进入有界指数退避，不永久禁用 AP ingress retry） |
+
+
+## B1–B4 完成说明
+
+- **B1 Socket seam 与 fail-closed：** `LanSocketBinding` 已提供 package-private `AndroidDatagramSocketBinder` 注入 seam；生产入口仍固定使用真实 `Network.bindSocket`。`LanSocketBindingBroadcastListenerTest` 验证绑定的是 Path Snapshot 中精确 Network、Network bind 先于 wildcard port bind，Network bind 失败时不继续绑定；AP candidate 保持 exact-address UNICAST，独立 wildcard ingress 必须先通过完整路径快照策略。
+- **B2 服务级 ingress 收包边界：** `TrackingService.handleSecondaryLanRealtimePacket()` 是生产 secondary receive-loop 使用的 package-private seam。`handleAuthenticatedLanPacket()` 对 `BROADCAST_INGRESS` 强制 `LanChatBroadcastIngressPolicy.allowsFrameType(type)`，只允许 `peer.hello`；其他 authenticated chat/ACK frame 在入队、持久化和 ACK 前被拒绝。新增 `TrackingServiceSecondaryIngressIntegrationTest`，经真实服务 packet handler 输入已认证 `chat.message`，断言没有创建 pending receive 或 Peer Route。已有 `LanChatDispatchContextTest.broadcastIngressResolvesOnlySamePathVersionUnicastReplyLease` 验证回复必须取得相同 Path Version 的 UNICAST Lease；`captureUnicastReplyContext` 不把 wildcard ingress Lease 转成发送权限。
+- **B3 生命周期并发边界：** `LanChatListenerInstance` 的 Socket/Thread attach 受 stop/Owner active 检查；`requestStop()` 先 revoke 共享 Resource Owner。`LanChatListenerRuntime.remove()` 与 `removeInstance()` 按 Lease/Instance 对象身份 compare-and-remove。服务 stop 和 worker finally 均先撤销 Owner/Lease，再 close Socket，最后移除 Instance；AP ingress 端口使用 fingerprint + 端口值 compare-remove，旧 finally 不可释放不同端口的新分配。已有 Runtime/Instance/PathGeneration tests 与 A4 延迟旧清理测试共同覆盖。
+- **B4 绑定失败恢复：** Secondary UNICAST bind/receive 失败仍只在 Path Version、Owner 和计划仍 current 时调度重试。修正 AP wildcard ingress 的 `BindException` 处理：之前它将 `retryAllowed=false`，使端口暂时占用后不会自动恢复；现在同样进入 AP ingress 专属指数退避，5 秒起步、三级增长、最大 300 秒，任务执行前重新校验 Service/Path Version、Ingress Port 与计划，路径撤销时不重试。成功 READY 后清除失败计数。
+- **新增服务级测试：** `TrackingServiceSecondaryIngressIntegrationTest` 验证 AP wildcard ingress 的生产 handler 对非 HELLO authenticated frame fail-closed；新增 Python contract assertions 覆盖同 Path Version UNICAST 回复、teardown 顺序、compare-and-remove 和 BindException retry；原有 Java tests 覆盖精确 Network binder、绑定失败关闭、Owner revoke、Lease/Instance 替换及退役后上下文失效。
+- **验收边界：** B 的代码/服务级模拟与完整 CI 不证明所有 OEM hotspot 驱动都能实际投递 wildcard 广播；仍需将来按用户明确安排的真机现场验收确认 AP 广播可达性。没有放宽源地址、帧类型、路径 Generation 或发送 Lease 校验。
+- 本批只修改测试分支；未合并生产、未部署、未安装 APK、未改真机数据，也未安排真机测试。
 
 ## C. SQLite 兼容语义与网络事件收敛
 
