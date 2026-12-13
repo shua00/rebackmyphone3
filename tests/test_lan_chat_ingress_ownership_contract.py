@@ -99,7 +99,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn('" status=" + (sentCount < attemptedCount ? "partial" : "sent")', send)
         self.assertLess(send.index("if (sentCount == 0)"), send.index("scheduleLanChatTask("))
 
-    def test_peer_ack_admission_failures_keep_the_challenge_correlation(self):
+    def test_peer_ack_commit_separates_path_route_from_peer_compatibility_marker(self):
         peer_ack = self._method(
             'if ("peer.ack".equals(type))',
             'if ("chat.ack".equals(type))',
@@ -108,16 +108,21 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         for stage in (
             "store_unavailable", "ingress_before_store", "peer_store",
             "ingress_after_store", "registry", "ingress_after_registry",
-            "registry_marker", "ingress_after_marker", "control_queue",
+            "ingress_after_marker", "registry_after_marker", "control_queue",
         ):
             self.assertIn('"' + stage + '"', peer_ack)
-        self.assertIn("logPeerChallengeStageFailure(challengeTraceId", peer_ack)
+        self.assertIn("boolean registryMarkerCommitted = store.markPeerRouteRegistryAdmitted", peer_ack)
+        self.assertIn("shouldReleaseChallengeWaiter", peer_ack)
+        self.assertIn("shouldPromoteCompatibilityCache", peer_ack)
+        self.assertIn("latch.countDown()", peer_ack)
+        self.assertIn('scheduleLanChatTask("peer-verified-retry"', peer_ack)
+        self.assertIn("compatibility marker superseded", peer_ack)
         helper = self._method(
             "private void logPeerChallengeStageFailure(",
             "private void logPeerChallengeTimeout(",
         )
         self.assertIn("challenge=", helper)
-        self.assertIn("FileLogger.log(this, \"CHAT\",", helper)
+        self.assertIn('FileLogger.log(this, "CHAT",', helper)
         self.assertNotIn("FileLogger.logD(", helper)
         self.assertIn("stage=", helper)
         self.assertIn("reason=", helper)
