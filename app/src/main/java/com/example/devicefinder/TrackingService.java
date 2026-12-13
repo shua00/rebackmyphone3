@@ -3437,8 +3437,30 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void requestRescueListenerRestart(String reason) {
+        requestRescueListenerRestart(reason, null);
+    }
+
+    private void requestRescueListenerRestart(String reason, String nextWifiFingerprint) {
         synchronized (lanPathReconcileLock) {
             if (serviceDestroyed) return;
+            if (nextWifiFingerprint != null
+                    && !"ERROR".equals(nextWifiFingerprint)
+                    && !"UNAVAILABLE".equals(nextWifiFingerprint)) {
+                synchronized (rescueLock) {
+                    wifiLanFingerprint = nextWifiFingerprint;
+                }
+            }
+            synchronized (rescueLock) {
+                LanChatListenerInstance active = activeLanChatListenerInstance;
+                if (active != null && active.isStopRequested()
+                        && active.generation != lanSocketGeneration.get()) {
+                    // The exact active Instance is already retired. The old receive-loop
+                    // finally block will hand off to the latest published Path Plan.
+                    FileLogger.logD("UDP", "合并重复 primary Listener restart request reason=" + reason
+                            + " generation=" + lanSocketGeneration.get());
+                    return;
+                }
+            }
             final DatagramSocket oldSocket =
                     retireActivePrimaryListenerForRestart(true, null);
             final long generation = lanSocketGeneration.get();
@@ -3576,7 +3598,8 @@ public class TrackingService extends Service implements LocationListener {
                 if (activePrimaryPathMissing || needsLocalPrimaryListenerRebind(null)) {
                     requestRescueListenerRestart(activePrimaryPathMissing
                             ? "all-lan-paths-retired: " + reason
-                            : "local-primary-path-unavailable: " + reason);
+                            : "local-primary-path-unavailable: " + reason,
+                            paths.primaryWifiRouteFingerprint());
                 }
                 reconcileLanChatSecondaryListeners(null);
                 FileLogger.logD("CHAT", "LAN chat path plan is complete but empty reason=" + reason
@@ -3595,7 +3618,8 @@ public class TrackingService extends Service implements LocationListener {
                             : activePrimaryNeedsPathOwner
                                 ? "primary-path-owner-upgrade: " + reason
                                 : "local-primary-path-change: " + reason;
-                requestRescueListenerRestart(restartReason);
+                requestRescueListenerRestart(restartReason,
+                        paths.primaryWifiRouteFingerprint());
             }
             FileLogger.logD("CHAT", "LAN chat path plan refreshed reason=" + reason
                     + " listenerPaths=" + nextPlan.listenerCount()
