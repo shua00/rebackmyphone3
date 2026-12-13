@@ -1,9 +1,11 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 from tools.package_python_component import build_component_package
@@ -13,6 +15,13 @@ COMMON = ("build_identity.py", "lan_p2p_core.py", "lan_p2p_network_paths.py")
 
 
 class PythonComponentPackageTests(unittest.TestCase):
+    def setUp(self):
+        self.github_sha_patcher = mock.patch.dict(os.environ, {"GITHUB_SHA": ""})
+        self.github_sha_patcher.start()
+
+    def tearDown(self):
+        self.github_sha_patcher.stop()
+
     def make_repo(self, root):
         root = Path(root)
         sources = {
