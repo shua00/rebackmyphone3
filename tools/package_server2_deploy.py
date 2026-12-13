@@ -60,7 +60,7 @@ def _component_identity(source_root):
         commit = "unavailable"
     status = _git_output(source_root, "status", "--porcelain", "--untracked-files=no")
     dirty = bool(status)
-    build_time = datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+    build_time = (os.environ.get("DF_BUILD_TIME_GMT8", "").strip()\n                  or datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds"))
     return {
         "schema_version": 1,
         "git_commit": commit,
