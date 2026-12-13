@@ -1145,3 +1145,10 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 两个包分别只包含自身服务脚本、build_identity.py、lan_p2p_core.py、lan_p2p_network_paths.py、匹配的 build_identity.json、DEPLOYMENT_README.md、manifest.json、SHA256SUMS；不包含另一服务、数据库、日志、上传数据、密钥或外部工具。CH 说明明确要求 DF_CHAT_MODE=standalone。
 - Run #3556 / 49086702054：10 jobs success，Android APK job 按路径门禁 skipped；Python 729 passed / 2 skipped；RS/CH 包精确文件集、hash 校验、可重复构建与 artifact 上传通过。RS ZIP SHA256 7ead35297dc41cd9f75a44efb00c8d3ff4a45ed1bfd7a791f73bde633d5ca7e7（Artifact 16664214047）；CH ZIP SHA256 6fd5ab8214b6e871c8bc8a33a506b1945b5c28622f2ad466b021d44e47ebb69b（Artifact 16664986141）。
 - 本批未安装/部署/切换服务，未迁移任何数据库，未修改服务运行逻辑或端口。候选包不合入生产；现场 Termux/Windows 验收未做。RS/SV 历史 dedup 数据共享迁移及 SV 数据根目录另行处理。Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 冻结。
+
+
+## 3.33 Batch 5D 最终候选复验（2026-12-13）
+
+- 最终 RS/CH 包候选 HEAD 18cd10fd36e9cdbd7841e4c64be01c010e0cd7dd；Run #3558 / 49087003186：10 jobs success，APK job 按路径门禁 skipped；Python 729 passed / 2 skipped。
+- 最终 RS ZIP SHA256 a7ca4b2a969ae5e09d9b8e52bd4ba940adb99806678a711e32cb81c16b05db1f（Artifact 16664083730）；CH ZIP SHA256 6c44c51fc357b7878e1eea23f6c4ee2be8551b1ae4fee03070d3e48388f99aaf（Artifact 16664851611）。
+- 复验明确 RS 最小包不包含 Windows DPAPI 管理员身份 helper / cryptography，因此此可选功能在该包中不可用。现场部署未做，候选不合入生产；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，runtime 冻结。
