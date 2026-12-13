@@ -132,3 +132,34 @@ GitHub Actions Run #3556，Run ID 49086702054，HEAD 68fbbff1767b6690e71161d025c
 - CH：https://github.com/shua00/rebackmyphone3/actions/runs/49087003186/artifacts/16664851611
 
 本节 §7.2 的 Run #3556 是先前成功候选；最终交付引用以本节 Run #3558 / HEAD 18cd10fd 为准。
+
+
+## 8. RS / CH 隔离临时目录启动验收（Batch 5E，2026-12-13）
+
+候选分支：fix/rs-ch-minimal-packages-20261213；最终测试 HEAD：d6da312fadd9bab9fa4c7d2179cf32de69b2ad22。
+
+### 8.1 验收覆盖
+
+- CI 从当前候选 Commit 分别生成 RS / CH ZIP，并解压到两个全新的临时目录；两者使用各自独立的 TCP/UDP 端口、SQLite 文件、诊断日志和工作目录。
+- RS 通过 DF_RESCUE_HEADLESS=1 启动真实 rescue2.py listener；HTTP /ready 必须 ready=true，独立 UDP listener 与 dispatcher 必须就绪。
+- CH 固定 DF_CHAT_MODE=standalone，并将 server2 URL 指向不可用的 127.0.0.1:1；/ready 必须 ready=true 且 proxy_mode=false，证明该独立包启动不依赖 SV。
+- 两个进程启动日志都必须包含 build_identity_status=verified；测试核对临时数据库和诊断日志确实在各自临时目录中生成。
+- 分别发送 SIGTERM 并等待进程退出；TCP 通过 connect_ex 确认不再有 listener，UDP 通过重新 bind 确认端口释放。测试不连接、不停止、不重启现有用户服务，也不访问现有数据库目录。
+
+### 8.2 CI 证据与产物
+
+Run #3561 / 49088120286，候选 HEAD d6da312fadd9bab9fa4c7d2179cf32de69b2ad22：10 个 job success，Android APK build 按路径门禁 skipped；Python 全量 729 passed / 2 skipped。RS、CH 的隔离启动、Ready、身份 verified、优雅退出和端口释放均通过；Armbian SV 包任务也成功。
+
+构建时间 2026-12-13T16:39:35+08:00，build_dirty=false。
+- RS 版本 20261126-1445；ZIP SHA256 69104867c28c0f67fca92c051d9ec2cb3a370f55d925cc2a7185c03581270945；Artifact ID 16665515975；Artifact ZIP digest 91c2b381a568db83d77c7b9604baa571ca26989cd35c1f039629232e6f8be124。
+- CH 版本 20261122-P2P-r2；ZIP SHA256 d645c38d9ff3079dc1f9f006aa142a3f4d5dc58051dcd56c423a13636ed70694；Artifact ID 16664934101；Artifact ZIP digest 3a0f8a3e19333f30569a3d4ec15a899f4f42d0cc4efa25525a84a34646a4e09c。
+
+下载入口：
+- RS：https://github.com/shua00/rebackmyphone3/actions/runs/49088120286/artifacts/16665515975
+- CH：https://github.com/shua00/rebackmyphone3/actions/runs/49088120286/artifacts/16664934101
+
+### 8.3 测试修正与边界
+
+Run #3560 的第一次尝试暴露了验收脚本的 TCP 检查误判：HTTP 请求刚结束时，TIME_WAIT 可能使 bind() 失败，即使 listener 已关闭。该次失败不是服务运行故障。脚本随后改为 TCP connect_ex 探测 listener、UDP 重新 bind 检查 socket 释放；Run #3561 最终通过。
+
+本批证明的是 GitHub Ubuntu runner 中临时目录的真实进程启动/Ready/退出，不等于 Windows PC、Termux 或 Armbian 现场部署验收。未安装候选包到任何现有服务目录，未迁移数据库，未触碰生产进程。候选未合入；生产 runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
