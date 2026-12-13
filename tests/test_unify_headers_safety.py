@@ -182,7 +182,7 @@ class HeaderSafetyTests(unittest.TestCase):
                 path = os.path.join(root, rel)
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w", encoding="utf-8") as stream:
-                    stream.write("package example;\\nclass " + rel[-6] + " {}\\n")
+                    stream.write("package example;\\nclass " + rel.split("/")[-1][0] + " {}\\n")
             with open(os.path.join(root, "changes.json"), "w", encoding="utf-8") as stream:
                 json.dump({rel_a: {"change_time": "2026-12-13 09:00 +08:00",
                                    "change_summary": "only A changed"}}, stream)
