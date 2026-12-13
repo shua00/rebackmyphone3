@@ -341,6 +341,8 @@ public class TrackingService extends Service implements LocationListener {
 
     static final class PendingLanChatReceive {
         static final int MAX_ACK_TARGETS = 8;
+        enum AckTargetRegistration { QUEUED, ACK_NOW, REJECTED }
+
         final String body;
         final java.util.List<PendingLanChatAckTarget> ackTargets = new java.util.ArrayList<>();
         boolean completed;
@@ -350,9 +352,11 @@ public class TrackingService extends Service implements LocationListener {
             this.body = body == null ? "" : body;
         }
 
-        /** Caller holds this receive object's monitor. A Message ID cannot change payload. */
-        boolean addAckTarget(String candidateBody, PendingLanChatAckTarget candidate) {
-            if (completed || candidate == null || !body.equals(candidateBody)) return false;
+        /** Atomically decide whether this ingress joins the pending ACK snapshot or ACKs now. */
+        synchronized AckTargetRegistration registerAckTarget(
+                String candidateBody, PendingLanChatAckTarget candidate) {
+            if (candidate == null || !body.equals(candidateBody)) return AckTargetRegistration.REJECTED;
+            if (completed) return stored ? AckTargetRegistration.ACK_NOW : AckTargetRegistration.REJECTED;
             for (PendingLanChatAckTarget existing : ackTargets) {
                 if (existing.socket == candidate.socket
                         && existing.generation == candidate.generation
@@ -363,12 +367,19 @@ public class TrackingService extends Service implements LocationListener {
                         && existing.port == candidate.port
                         && existing.address.equals(candidate.address)
                         && java.util.Objects.equals(existing.pathFingerprint, candidate.pathFingerprint)) {
-                    return true;
+                    return AckTargetRegistration.QUEUED;
                 }
             }
-            if (ackTargets.size() >= MAX_ACK_TARGETS) return false;
+            if (ackTargets.size() >= MAX_ACK_TARGETS) return AckTargetRegistration.REJECTED;
             ackTargets.add(candidate);
-            return true;
+            return AckTargetRegistration.QUEUED;
+        }
+
+        /** Publish the durable result and freeze the ACK target set under the same monitor. */
+        synchronized java.util.List<PendingLanChatAckTarget> completeAndSnapshot(boolean didStore) {
+            stored = didStore;
+            completed = true;
+            return new java.util.ArrayList<>(ackTargets);
         }
     }
 
@@ -9545,27 +9556,25 @@ public class TrackingService extends Service implements LocationListener {
                 final boolean ownsReceive = receive == null;
                 if (ownsReceive) receive = candidate;
                 final PendingLanChatReceive pendingReceive = receive;
-                boolean ackAlreadyCommitted;
-                boolean samePayload;
-                synchronized (pendingReceive) {
-                    samePayload = pendingReceive.body.equals(body);
-                    ackAlreadyCommitted = pendingReceive.completed && pendingReceive.stored;
-                    if (samePayload && !pendingReceive.completed) {
-                        pendingReceive.addAckTarget(body, ackTarget);
-                    }
-                }
-                if (!samePayload) {
+                if (!pendingReceive.body.equals(body)) {
                     // Same sender/message ID with different content is a protocol conflict,
                     // not a duplicate path delivery. Never ACK the conflicting ingress.
                     FileLogger.log(this, "CHAT", "P2P RX rejected message identity conflict message="
                             + messageId + " sender=" + senderId);
                     return true;
                 }
+                PendingLanChatReceive.AckTargetRegistration registration =
+                        pendingReceive.registerAckTarget(body, ackTarget);
                 if (!ownsReceive) {
-                    // If the durable commit completed while this duplicate was arriving,
-                    // ACK this ingress now; otherwise the owning worker will ACK it.
-                    if (ackAlreadyCommitted) sendLanChatReceiveAck(
-                            ackTarget, senderId, messageId);
+                    // Registration and completion share one monitor: a duplicate is either
+                    // in the worker snapshot or observes the durable commit and ACKs itself.
+                    if (registration == PendingLanChatReceive.AckTargetRegistration.ACK_NOW) {
+                        sendLanChatReceiveAck(ackTarget, senderId, messageId);
+                    }
+                    return true;
+                }
+                if (registration != PendingLanChatReceive.AckTargetRegistration.QUEUED) {
+                    pendingLanChatV2Receives.remove(receiveKey, pendingReceive);
                     return true;
                 }
                 try {
@@ -9583,12 +9592,8 @@ public class TrackingService extends Service implements LocationListener {
                                         + " durableTotalMs=" + receiveTotalMs
                                         + " stored=" + stored);
                             }
-                            java.util.List<PendingLanChatAckTarget> ackTargets;
-                            synchronized (pendingReceive) {
-                                pendingReceive.stored = stored;
-                                pendingReceive.completed = true;
-                                ackTargets = new java.util.ArrayList<>(pendingReceive.ackTargets);
-                            }
+                            java.util.List<PendingLanChatAckTarget> ackTargets =
+                                    pendingReceive.completeAndSnapshot(stored);
                             if (stored) {
                                 int ackCount = 0;
                                 for (PendingLanChatAckTarget target : ackTargets) {
