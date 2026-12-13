@@ -2,6 +2,7 @@ package com.example.devicefinder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Field;
@@ -151,6 +152,8 @@ public class TrackingServiceSecondaryDiscoverySchedulingTest {
         LanChatListenerPathPlan replacement = LanChatListenerPathPlan.from(paths, primary.network);
 
         assertEquals(captured.diagnosticFingerprint(), replacement.diagnosticFingerprint());
+        assertNotEquals("equal topology fingerprints still require distinct task identities",
+                captured.instanceToken(), replacement.instanceToken());
         assertTrue(captured.isSamePlanInstance(captured));
         assertFalse("queued work must not silently retarget a replacement plan",
                 captured.isSamePlanInstance(replacement));
