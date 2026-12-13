@@ -8570,26 +8570,13 @@ public class TrackingService extends Service implements LocationListener {
                                 // Bounded selective-repeat window. Already ACKed fragments are
                                 // skipped; when all are ACKed, resend the final fragment as a
                                 // completion probe until the whole-message chat.ack arrives.
-                                for (int i = windowStart; i < windowEnd; i++) {
-                                    if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)) break;
-                                    if (bitmap.charAt(i) == '1') continue;
-                                    byte[] fragmentPacket = peerFragments.get(i);
-                                    DatagramPacket p = new DatagramPacket(fragmentPacket,
-                                            fragmentPacket.length, peer.getAddress(), peer.getPort());
-                                    boolean fragmentDispatched = dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,
-                                            verifiedRoutePeerIds.contains(peerId) ? "CHAT_FRAGMENT_UNICAST_VERIFIED" : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT", i, false);
-                                    dispatchedAny |= fragmentDispatched;
-                                    if (fragmentDispatched) hadUdpDispatchAttempt.set(true);
-                                }
-                                if (!dispatchedAny && firstMissing < 0) {
-                                    byte[] finalProbe = peerFragments.get(peerFragments.size() - 1);
-                                    DatagramPacket p = new DatagramPacket(finalProbe, finalProbe.length,
-                                            peer.getAddress(), peer.getPort());
-                                    if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer))
-                                        throw new java.net.SocketException("stale LAN route binding");
-                                    dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
-                                    if (dispatchedAny) hadUdpDispatchAttempt.set(true);
-                                }
+                                dispatchedAny = dispatchLanChatPrimaryFragmentWindowWithFallback(
+                                        messageId, peerId, routeBinding, peerFragments, store,
+                                        peerDispatchContext, socket, socketGeneration,
+                                        verifiedRoutePeerIds.contains(peerId)
+                                                ? "CHAT_FRAGMENT_UNICAST_VERIFIED"
+                                                : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT");
+                                if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                                 FileLogger.logD("CHAT", "P2P fragment window message=" + messageId
                                         + " peer=" + peerId + " start=" + windowStart
                                         + " end=" + windowEnd + " count=" + peerFragments.size()
@@ -8906,6 +8893,60 @@ public class TrackingService extends Service implements LocationListener {
      * A false return means the primary path did not send; fallback success has already
      * persisted its own exact endpoint and must not be overwritten by the primary endpoint.
      */
+    /**
+     * Dispatch one bounded primary fragment window. A socket/Lease failure at any
+     * fragment transfers the still-unacknowledged durable window to a verified Path B.
+     * The catch is deliberately inside this production boundary so tests exercise the
+     * same automatic failure transition as the live fragment send loop.
+     */
+    private boolean dispatchLanChatPrimaryFragmentWindowWithFallback(
+            String messageId, String peerId,
+            LanChatPathRegistry.RouteBinding primaryBinding,
+            java.util.List<byte[]> peerFragments, LanChatStore store,
+            LanChatDispatchContext primaryContext, DatagramSocket primarySocket,
+            long primarySocketGeneration, String kind) {
+        boolean dispatchedAny = false;
+        try {
+            if (store == null || peerFragments == null || peerFragments.isEmpty()) return false;
+            String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
+            if (bitmap == null || bitmap.length() != peerFragments.size()) return false;
+            int firstMissing = bitmap.indexOf('0');
+            int windowStart = firstMissing >= 0
+                    ? (firstMissing / 8) * 8 : peerFragments.size() - 1;
+            int windowEnd = Math.min(peerFragments.size(), windowStart + 8);
+            for (int i = windowStart; i < windowEnd; i++) {
+                if (bitmap.charAt(i) == '1') continue;
+                if (!isCurrentLanChatTargetBinding(primaryBinding, primarySocket,
+                        primarySocketGeneration, peerId, primaryBinding.route.endpoint)) {
+                    throw new java.net.SocketException("stale primary fragment route binding");
+                }
+                byte[] bytes = peerFragments.get(i);
+                DatagramPacket packet = new DatagramPacket(bytes, bytes.length,
+                        primaryBinding.route.endpoint.getAddress(),
+                        primaryBinding.route.endpoint.getPort());
+                dispatchedAny |= dispatchLanChatTargetPacket(messageId, peerId, store,
+                        primaryContext, packet, kind, i, false);
+            }
+            if (!dispatchedAny && firstMissing < 0) {
+                byte[] bytes = peerFragments.get(peerFragments.size() - 1);
+                DatagramPacket probe = new DatagramPacket(bytes, bytes.length,
+                        primaryBinding.route.endpoint.getAddress(),
+                        primaryBinding.route.endpoint.getPort());
+                if (!isCurrentLanChatTargetBinding(primaryBinding, primarySocket,
+                        primarySocketGeneration, peerId, primaryBinding.route.endpoint)) {
+                    throw new java.net.SocketException("stale primary completion-probe binding");
+                }
+                dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store,
+                        primaryContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+            }
+            return dispatchedAny;
+        } catch (Exception failure) {
+            boolean fallback = handleLanChatPrimaryDispatchFailure(messageId, peerId,
+                    primaryBinding, null, peerFragments, store, failure);
+            return fallback || dispatchedAny;
+        }
+    }
+
     private boolean dispatchLanChatPrimaryTargetWithFallback(String messageId, String peerId,
             LanChatStore store, LanChatDispatchContext primaryContext, DatagramPacket packet,
             String kind, LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
