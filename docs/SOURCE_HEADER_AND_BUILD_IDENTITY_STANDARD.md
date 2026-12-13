@@ -249,3 +249,12 @@ Python 服务仍可单独启动、升级、回滚。它们无需彼此导入版�
 - SV：TCP 8080/8081、UDP listener 8887、设备目标 UDP 8888；主业务 DB track_history.db 和 uploads/* 相对当前工作目录，P2P DB chat_dedup.sqlite3 在脚本目录。当前尚无统一 SV 数据根目录配置，打包器不得移动代码后假定数据自动迁移。
 - RS 与 SV 在同一目录部署时默认共享同一个 chat_dedup.sqlite3 文件；分目录包会改变默认共享关系。拆分必须明确数据保留/迁移方案，不得静默创建空库。
 - 仅完成静态审计与治理文档记录；未生成 RS/CH 包、未修改运行代码/依赖/端口/DB schema/workflow，未部署、未重启服务。现场验证与 Stage 0 门禁仍未通过；生产 runtime 继续冻结。详细矩阵见 docs/PYTHON_SERVICE_BUILD_IDENTITY.md §5–6。
+
+
+### 9.9 RS / CH 最小独立包生成与 CI 证据（Batch 5D，2026-12-13）
+
+- 候选分支 fix/rs-ch-minimal-packages-20261213，CI HEAD 68fbbff1767b6690e71161d025cc48ac96414ced；新增 tools/package_python_component.py 与 tests/test_python_component_package.py，workflow 增加 RS/CH 独立包 job。
+- RS、CH 包分别只带对应服务脚本、build_identity.py、lan_p2p_core.py、lan_p2p_network_paths.py、build_identity.json、部署说明、manifest、SHA256SUMS。manifest 绑定独立版本、构建身份与逐文件 hash；内部 SHA256SUMS 和外部 ZIP sidecar 均由 CI 校验。ZIP 条目固定排序和时间戳。
+- CH 独立包要求 DF_CHAT_MODE=standalone。psutil 作为可选/推荐依赖不 vendoring；Termux 基础包不包含 Windows DPAPI 组件或第三方 ADB 工具。数据库、日志、uploads、密钥均不进入包。
+- Run #3556 / 49086702054：10 jobs success，APK job 按路径门禁 skipped；Python 729 passed / 2 skipped；RS/CH 包内容、哈希、可重复性和上传成功。RS ZIP SHA256 7ead35297dc41cd9f75a44efb00c8d3ff4a45ed1bfd7a791f73bde633d5ca7e7，Artifact 16664214047；CH ZIP SHA256 6fd5ab8214b6e871c8bc8a33a506b1945b5c28622f2ad466b021d44e47ebb69b，Artifact 16664986141。
+- 仅生成候选包并完成 CI；未安装、部署或切换现有服务，不等同现场验收。候选未合入，生产 runtime 冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。详情见 docs/PYTHON_SERVICE_BUILD_IDENTITY.md §7。
