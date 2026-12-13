@@ -9945,23 +9945,17 @@ public class TrackingService extends Service implements LocationListener {
                                         verifiedListenerGeneration);
                                 return;
                             }
-                            // Mirror the durable authenticated route into the path-scoped registry.
-                            {
-                                try {
-                                    // Registry leases and ACK freshness use elapsed realtime,
-                                    // never wall-clock time (which can jump after clock sync).
-                                    long verifiedAt = android.os.SystemClock.elapsedRealtime();
-                                    lanChatPathRegistry.recordVerifiedPeer(senderId,
-                                            verifiedPathFingerprint,
-                                            new java.net.InetSocketAddress(peerAddress, port),
-                                            verifiedAt, verifiedAt + 120_000L,
-                                            socket, verifiedListenerGeneration);
-                                } catch (RuntimeException registryFailure) {
-                                    logPeerChallengeStageFailure(challengeTraceId, "registry",
-                                            senderId, registryFailure.getClass().getSimpleName(),
-                                            verifiedPathFingerprint, verifiedListenerGeneration);
-                                    return;
-                                }
+                            // Commit only against the exact ACK ingress socket/path epoch.
+                            long verifiedAt = android.os.SystemClock.elapsedRealtime();
+                            if (!admitVerifiedPeerRouteForCurrentIngress(senderId,
+                                    verifiedPathFingerprint,
+                                    new java.net.InetSocketAddress(peerAddress, port),
+                                    socket, verifiedListenerGeneration,
+                                    verifiedAt, verifiedAt + 120_000L)) {
+                                logPeerChallengeStageFailure(challengeTraceId, "registry",
+                                        senderId, "route_admission_rejected",
+                                        verifiedPathFingerprint, verifiedListenerGeneration);
+                                return;
                             }
                             // The exact socket/generation was checked atomically during registry
                             // admission. Recheck before updating peer-wide compatibility hints.
@@ -10232,6 +10226,30 @@ public class TrackingService extends Service implements LocationListener {
                 && (target.ingressContext == null || !target.ingressContext.isCurrent())) return false;
         return sendAuthenticatedChatAck(target.ingressContext, target.socket, target.address, target.port,
                 senderPeerId, messageId);
+    }
+
+    /**
+     * Service-level commit boundary for an authenticated peer.challenge response.
+     * The caller has already accepted the HMAC envelope and matched its nonce, identity,
+     * endpoint and captured ingress context. Bind the route to that exact listener epoch
+     * and verify the same binding remains current before reporting admission success.
+     */
+    boolean admitVerifiedPeerRouteForCurrentIngress(String peerId, String path,
+            java.net.InetSocketAddress endpoint, DatagramSocket socket, long generation,
+            long verifiedAtElapsedMs, long expiresAtElapsedMs) {
+        if (!isCurrentLanChatIngress(path, socket, generation)) return false;
+        try {
+            lanChatPathRegistry.recordVerifiedPeer(peerId, path, endpoint,
+                    verifiedAtElapsedMs, expiresAtElapsedMs, socket, generation);
+        } catch (RuntimeException rejected) {
+            return false;
+        }
+        if (!isCurrentLanChatIngress(path, socket, generation)) return false;
+        LanChatPathRegistry.RouteBinding binding =
+                lanChatPathRegistry.findCurrentPeerRouteBinding(peerId, path, socket,
+                        generation, endpoint, android.os.SystemClock.elapsedRealtime());
+        return binding != null && binding.isCurrentAndUsable()
+                && lanChatPathRegistry.isCurrentBinding(binding);
     }
 
     private boolean isCurrentLanChatIngress(String path, DatagramSocket socket, long generation) {
