@@ -13,11 +13,18 @@ import java.util.List;
  * remains an unrepresented local LAN candidate whose exact-address bind must succeed.
  */
 public final class LanChatListenerPathPlan {
+    private static final java.util.concurrent.atomic.AtomicLong NEXT_INSTANCE_TOKEN =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    private final long instanceToken;
     private final LanNetworkPath primary;
     private final List<LanNetworkPath> secondary;
     private final String fingerprint;
 
     private LanChatListenerPathPlan(LanNetworkPath primary, List<LanNetworkPath> secondary) {
+        long token = NEXT_INSTANCE_TOKEN.incrementAndGet();
+        if (token <= 0L) throw new IllegalStateException("Path Plan instance token space exhausted");
+        this.instanceToken = token;
         this.primary = primary;
         this.secondary = Collections.unmodifiableList(new ArrayList<>(secondary));
         StringBuilder key = new StringBuilder(primary.snapshotFingerprint());
@@ -88,6 +95,9 @@ public final class LanChatListenerPathPlan {
     boolean isSamePlanInstance(LanChatListenerPathPlan candidate) {
         return this == candidate;
     }
+
+    /** Unique process-local identity used only to scope in-flight work de-duplication. */
+    long instanceToken() { return instanceToken; }
 
     public LanNetworkPath primary() { return primary; }
     public List<LanNetworkPath> secondary() { return secondary; }

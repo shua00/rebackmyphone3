@@ -4247,7 +4247,10 @@ public class TrackingService extends Service implements LocationListener {
             if (path == null || serviceDestroyed) continue;
             final String fingerprint = path.diagnosticFingerprint();
             if (fingerprint == null || fingerprint.isEmpty()) continue;
-            final String taskKey = fingerprint + "|" + capturedPlan.diagnosticFingerprint();
+            // Diagnostic fingerprints can be identical across distinct Plan instances.
+            // Keep their in-flight de-duplication tokens separate so a stale queued task
+            // cannot suppress discovery scheduled for the replacement snapshot.
+            final String taskKey = fingerprint + "|plan=" + capturedPlan.instanceToken();
             if (!pendingSecondaryDiscoveryPaths.add(taskKey)) continue;
             try {
                 lanChatProbeExecutor.execute(() -> {

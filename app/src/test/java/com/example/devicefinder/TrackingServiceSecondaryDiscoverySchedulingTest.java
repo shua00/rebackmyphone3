@@ -78,6 +78,67 @@ public class TrackingServiceSecondaryDiscoverySchedulingTest {
     }
 
     @Test
+    public void replacementPlanCanQueueWhileOldSameFingerprintTaskIsStillPending()
+            throws Exception {
+        TrackingService service = new TrackingService();
+        ExecutorService executor = (ExecutorService) getField(service, "lanChatProbeExecutor");
+        CountDownLatch blockersStarted = new CountDownLatch(2);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch releaseSecond = new CountDownLatch(1);
+        executor.execute(() -> {
+            blockersStarted.countDown();
+            try { releaseFirst.await(3, TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        });
+        executor.execute(() -> {
+            blockersStarted.countDown();
+            try { releaseSecond.await(3, TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        });
+        assertTrue("both bounded probe workers must be held before discovery is queued",
+                blockersStarted.await(2, TimeUnit.SECONDS));
+
+        LanNetworkPath primary = wifi("wlan0", "192.168.1.20", 121);
+        LanNetworkPath secondary = wifi("wlan1", "10.10.0.20", 122);
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Arrays.asList(primary, secondary), Collections.<LanNetworkPath>emptyList(),
+                Collections.<String>emptySet());
+        LanChatListenerPathPlan oldPlan = LanChatListenerPathPlan.from(paths, primary.network);
+        LanChatListenerPathPlan replacement = LanChatListenerPathPlan.from(paths, primary.network);
+        assertEquals(oldPlan.diagnosticFingerprint(), replacement.diagnosticFingerprint());
+        setField(service, "lanChatListenerPathPlan", oldPlan);
+
+        Method schedule = TrackingService.class.getDeclaredMethod(
+                "scheduleSecondaryPathPeerHellos", LanChatListenerPathPlan.class);
+        schedule.setAccessible(true);
+        assertEquals(1, ((Integer) schedule.invoke(service, oldPlan)).intValue());
+
+        @SuppressWarnings("unchecked")
+        Set<String> pending = (Set<String>) getField(service, "pendingSecondaryDiscoveryPaths");
+        assertEquals("old plan owns one pending token", 1, pending.size());
+
+        setField(service, "lanChatListenerPathPlan", replacement);
+        assertEquals("replacement plan must not be suppressed by the old same-fingerprint task",
+                1, ((Integer) schedule.invoke(service, replacement)).intValue());
+        assertEquals("both plan instances retain independent in-flight tokens", 2, pending.size());
+
+        try {
+            releaseFirst.countDown();
+            long oldTaskDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (pending.size() != 1 && System.nanoTime() < oldTaskDeadline) Thread.yield();
+            assertEquals("old task finally must remove only its own token", 1, pending.size());
+        } finally {
+            releaseSecond.countDown();
+        }
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (!pending.isEmpty() && System.nanoTime() < deadline) Thread.yield();
+        assertTrue("both stale/current tasks must exit without listener resources", pending.isEmpty());
+        executor.shutdownNow();
+        assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
+    }
+
+    @Test
     public void capturedPlanIdentityRejectsReplacementEvenWhenTopologyFingerprintMatches()
             throws Exception {
         LanNetworkPath primary = wifi("wlan0", "192.168.1.20", 111);
