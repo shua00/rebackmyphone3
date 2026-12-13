@@ -398,7 +398,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("sendCurrentSecondaryPathPeerHellos()", discovery)
         self.assertIn("isCurrentLanChatSocket(socket, socketGeneration)", discovery)
         self.assertIn("secondaryDiscoveryPathCount", discovery)
-        self.assertIn('"secondaryPathCount=" + secondaryDiscoveryPathCount', self.source)
+        self.assertIn('+ " secondaryPathCount=" + secondaryDiscoveryPathCount', self.source)
 
     def test_per_message_secondary_discovery_preserves_exact_path_challenge_context(self):
         hello = self._method(
