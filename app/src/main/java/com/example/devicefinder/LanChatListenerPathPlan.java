@@ -84,6 +84,11 @@ public final class LanChatListenerPathPlan {
         return expected != null && !expected.equals(active.pathFingerprint);
     }
 
+    /** True only for the exact immutable plan object captured by a discovery window. */
+    boolean isSamePlanInstance(LanChatListenerPathPlan candidate) {
+        return this == candidate;
+    }
+
     public LanNetworkPath primary() { return primary; }
     public List<LanNetworkPath> secondary() { return secondary; }
     public int listenerCount() { return 1 + secondary.size(); }
