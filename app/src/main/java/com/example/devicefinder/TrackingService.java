@@ -9684,14 +9684,8 @@ public class TrackingService extends Service implements LocationListener {
                         || helloNonce.isEmpty()
                         || !(sourcePort == 8888 || sourcePort == 8887
                              || sourcePort == 8889 || sourcePort == 8890)) return true;
-                String helloDedupPath = listenerPathFingerprint == null
+                final String helloDedupPath = listenerPathFingerprint == null
                         ? "legacy" : listenerPathFingerprint;
-                if (!lanPeerHelloDeduplicator.shouldAccept(
-                        senderId, helloNonce, helloDedupPath, packetReceivedAtElapsedMs)) {
-                    FileLogger.logD("CHAT", "P2P duplicate peer.hello suppressed peer="
-                            + senderId + " path=" + helloDedupPath);
-                    return true;
-                }
                 final java.net.InetAddress peerAddress = packet.getAddress();
                 JSONObject reply = LanP2pProtocol.create("peer.ack", getUniqueDeviceId(),
                         "android", "android-main");
@@ -9730,6 +9724,14 @@ public class TrackingService extends Service implements LocationListener {
                             // ingress remains compatible only when no path identity exists.
                             if (helloIngressPath != null
                                     && (helloIngressContext == null || !helloIngressContext.isCurrent())) return;
+                            // Deduplicate only after the exact ingress Lease is known current;
+                            // a stale listener must not reserve the nonce against a replacement.
+                            if (!lanPeerHelloDeduplicator.shouldAccept(
+                                    senderId, helloNonce, helloDedupPath, packetReceivedAtElapsedMs)) {
+                                FileLogger.logD("CHAT", "P2P duplicate peer.hello suppressed peer="
+                                        + senderId + " path=" + helloDedupPath);
+                                return;
+                            }
                             if (!store.observePeer(senderId, peerType, serviceId, peerNetwork,
                                     peerIp, sourcePort, now, now + 120_000L)) {
                                 FileLogger.log(this, "CHAT", "⚠️ peer HELLO 持久化未确认，不发送 peer.ack peer="
