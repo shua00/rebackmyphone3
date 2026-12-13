@@ -48,6 +48,7 @@ on:
       - "tools/rescue2_diagnostic_simulator.py"
       - "tools/package_server2_deploy.py"
       - "tools/package_python_component.py"
+      - "tools/test_rs_ch_isolated_startup.py"
       - "tools/generate_build_identity.py"
       - "tools/armbian_candidate_preflight.py"
       - "deploy/armbian-server2/**"
@@ -253,6 +254,10 @@ jobs:
         run: |
           python tools/package_python_component.py --component RS --source-root . --output-dir dist/rs
           python tools/package_python_component.py --component CH --source-root . --output-dir dist/ch
+      - name: Run isolated RS and CH startup, identity, health, and shutdown acceptance
+        run: |
+          python -m py_compile tools/test_rs_ch_isolated_startup.py
+          python tools/test_rs_ch_isolated_startup.py --source-root . --rs-archive "$(echo dist/rs/*.zip)" --ch-archive "$(echo dist/ch/*.zip)"
       - name: Verify exact archive contents and sidecar checksums
         run: |
           python - <<'PY'
