@@ -91,9 +91,7 @@ class HeaderSafetyTests(unittest.TestCase):
             with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", root,
                                                   "--restore", rel, "--apply"]):
                 with contextlib.redirect_stdout(io.StringIO()):
-                    with self.assertRaises(SystemExit) as raised:
-                        unify_headers.main()
-            self.assertEqual(raised.exception.code, 0)
+                    unify_headers.main()
             with open(target, "rb") as stream:
                 self.assertEqual(stream.read(), b"original")
 
@@ -160,6 +158,15 @@ class HeaderSafetyTests(unittest.TestCase):
                     with self.assertRaises(SystemExit) as raised:
                         unify_headers.main()
             self.assertEqual(raised.exception.code, 2)
+
+    def test_history_parser_preserves_gmt8_offset(self):
+        header = """/*
+改动记录（倒序）:
+  2026-12-13 09:00 +08:00 显式时区测试
+*/"""
+        entries = unify_headers.extract_history_entries(header, "java")
+        self.assertEqual(entries[0][0], "2026-12-13 09:00 +08:00")
+        self.assertEqual(entries[0][1], "显式时区测试")
 
 
 if __name__ == "__main__":
