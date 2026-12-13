@@ -33,10 +33,8 @@
 
   用法 :
     python unify_headers.py --audit --root .   # 默认只读结构审计
-    python unify_headers.py --dry-run --root . --build-batch BATCH
-      --change-time "2026-12-13 09:00 +08:00" --change-summary "真实变更摘要"
-    python unify_headers.py --apply --root . --build-batch BATCH
-      --change-time "2026-12-13 09:00 +08:00" --change-summary "真实变更摘要"
+    python unify_headers.py --dry-run --root . --build-batch BATCH --change-manifest manifest.json
+    python unify_headers.py --apply --root . --build-batch BATCH --change-manifest manifest.json
     python unify_headers.py --restore FILE --dry-run
     python unify_headers.py --restore FILE --apply
 
@@ -52,6 +50,7 @@ import re
 import shutil
 import argparse
 import tempfile
+import json
 
 # ============================ 配置区 ============================
 TARGET_BUILD_BATCH     = None  # 必须由每次计划操作显式提供
@@ -639,6 +638,56 @@ def _safe_relative_path(value):
     if any(part in ('', '.', '..') for part in parts): raise ValueError('unsafe path segment')
     return '/'.join(parts)
 
+
+def _load_change_manifest(root, manifest_value):
+    """Load explicit per-file source-change metadata; never apply one date to every file."""
+    rel = _safe_relative_path(manifest_value)
+    path = os.path.join(root, *rel.split('/'))
+    if os.path.commonpath([root, os.path.realpath(path)]) != root or os.path.islink(path):
+        raise ValueError('unsafe change manifest path')
+    if not os.path.isfile(path):
+        raise FileNotFoundError('change manifest missing')
+
+    def reject_duplicate_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('duplicate manifest path: ' + str(key))
+            result[key] = value
+        return result
+
+    with open(path, "r", encoding="utf-8") as stream:
+        data = json.load(stream, object_pairs_hook=reject_duplicate_keys)
+    if not isinstance(data, dict) or not data:
+        raise ValueError('change manifest must be a non-empty JSON object')
+
+    allowed = set(FILES_CONFIG)
+    normalized = {}
+    for raw_path, entry in data.items():
+        target_rel = _safe_relative_path(raw_path)
+        if target_rel not in allowed:
+            raise ValueError('manifest path is not a configured target: ' + target_rel)
+        if target_rel in normalized:
+            raise ValueError('duplicate normalized manifest path: ' + target_rel)
+        if not isinstance(entry, dict) or set(entry) != {"change_time", "change_summary"}:
+            raise ValueError('each manifest entry must contain only change_time and change_summary: ' + target_rel)
+        change_time = str(entry.get("change_time") or "").strip()
+        change_summary = str(entry.get("change_summary") or "").strip()
+        try:
+            parsed_time = __import__('datetime').datetime.strptime(change_time, '%Y-%m-%d %H:%M %z')
+        except ValueError:
+            raise ValueError('invalid change_time for ' + target_rel + '; expected YYYY-MM-DD HH:MM +08:00')
+        if parsed_time.strftime('%z') != '+0800':
+            raise ValueError('change_time must use GMT+8 (+08:00): ' + target_rel)
+        if not change_summary:
+            raise ValueError('empty change_summary for ' + target_rel)
+        normalized[target_rel] = {
+            "change_time": change_time,
+            "change_summary": change_summary,
+        }
+    return normalized
+
+
 def _atomic_write(path, data, mode=None):
     parent = os.path.dirname(path) or '.'
     os.makedirs(parent, exist_ok=True)
@@ -661,8 +710,7 @@ def main():
     mode.add_argument('--dry-run', action='store_true', help='预览计划，不写文件')
     mode.add_argument('--apply', action='store_true', help='显式执行写入/恢复')
     parser.add_argument('--build-batch', help='显式构建批次标识')
-    parser.add_argument('--change-time', help='真实源码变更时间，格式 YYYY-MM-DD HH:MM +08:00')
-    parser.add_argument('--change-summary', help='本批真实变更摘要')
+    parser.add_argument('--change-manifest', help='每文件真实变更时间与摘要的 JSON 清单（仓库相对路径）')
     parser.add_argument('--restore', metavar='REPO_RELATIVE_PATH', help='按仓库相对路径精确恢复')
     args = parser.parse_args()
     root = os.path.realpath(os.path.abspath(args.root))
@@ -704,20 +752,15 @@ def main():
 
     missing = [name for name, value in (
         ('--build-batch', args.build_batch),
-        ('--change-time', args.change_time),
-        ('--change-summary', args.change_summary),
+        ('--change-manifest', args.change_manifest),
     ) if not value or not value.strip()]
     if missing:
         parser.error('planned dry-run/apply requires explicit ' + ', '.join(missing))
     try:
-        parsed_time = __import__('datetime').datetime.strptime(args.change_time, '%Y-%m-%d %H:%M %z')
-        if parsed_time.strftime('%z') != '+0800':
-            parser.error('--change-time must use GMT+8 (+08:00)')
-    except ValueError:
-        parser.error('--change-time must match YYYY-MM-DD HH:MM +08:00')
+        change_manifest = _load_change_manifest(root, args.change_manifest)
+    except Exception as exc:
+        parser.error('invalid --change-manifest: ' + str(exc))
     TARGET_BUILD_BATCH = args.build_batch.strip()
-    TARGET_CHANGE_TIME = args.change_time.strip()
-    TARGET_CHANGE_SUMMARY = args.change_summary.strip()
 
     plans, failures = [], []
     for rel, cfg in FILES_CONFIG.items():
@@ -726,6 +769,11 @@ def main():
             path = os.path.join(root, *rel.split('/'))
             if os.path.commonpath([root, os.path.realpath(path)]) != root or os.path.islink(path): raise ValueError('unsafe target')
             if not os.path.isfile(path): raise FileNotFoundError('configured path missing')
+            if rel not in change_manifest:
+                plans.append((rel, path, None, 'unchanged', None))
+                continue
+            TARGET_CHANGE_TIME = change_manifest[rel]["change_time"]
+            TARGET_CHANGE_SUMMARY = change_manifest[rel]["change_summary"]
             status, content = process_file(path, cfg)
             backup = os.path.join(root, BACKUP_DIR, *rel.split('/'))
             if status != 'unchanged' and os.path.lexists(backup): raise FileExistsError('backup exists; refusing overwrite')
@@ -736,7 +784,9 @@ def main():
         print('Preflight failed; no source files changed.'); sys.exit(1)
 
     if args.dry_run:
-        for rel, path, backup, status, content in plans: print(rel + ': ' + status)
+        for rel, path, backup, status, content in plans:
+            suffix = '' if rel in change_manifest else ' (not selected in manifest)'
+            print(rel + ': ' + status + suffix)
         print('DRY-RUN: no files or backups written.'); return
 
     created_backups = []
