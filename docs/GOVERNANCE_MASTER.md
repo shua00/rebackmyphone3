@@ -1095,3 +1095,11 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 候选 Run #3530（HEAD e9420117c5cfce9af27e608e56b28cff7d2b770c）完整成功：Python 721 tests / 2 skipped；跨平台 Socket、server2、Rescue2、三节点与 Armbian 任务成功。Android Build 因该提交未触及 Android 输入而按路径门禁跳过；Android 构建证据见 Run #3525。
 - Batch 5 仍待完成：Windows/Termux/Armbian 服务实际启动身份日志核对、Android 真机运行身份日志、独立部署和旧版本兼容验证。没有 DF_BUILD_* 环境注入的 Python 进程会明确显示 unavailable。
 - 不得将候选 CI 通过视为真机验收或生产合入。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT；生产 runtime 继续冻结。
+
+
+## 3.28 源码身份候选最终 CI 更新（2026-12-13）
+
+- 候选分支最新已验证提交：5b8925250353e11003a61cdd8f68030deee667d0（fix/source-identity-header-safety-20261213）。
+- Run #3531 曾由实际启动日志测试发现 chat.py 缺少 re 导入；候选已修复，测试覆盖 RS/SV/CH 模块加载及身份日志输出。
+- Run #3532（ID 49081154444）完整成功：Python 722 tests / 2 skipped；头部工具只读审计、Windows Socket Binding、server2 生命周期、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian 最小包均成功。Android Build 按路径门禁 skipped，原因是本提交未改动 Android 构建输入。
+- 源码文件头未批量刷新，未部署候选服务，未生成新 APK。生产权威分支仅更新治理文档；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
