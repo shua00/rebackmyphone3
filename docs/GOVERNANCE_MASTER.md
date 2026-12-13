@@ -1127,3 +1127,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 新增 docs/PYTHON_SERVICE_BUILD_IDENTITY.md，记录 Windows/Termux 生成命令、独立组件升级规则、日志状态含义及部署安全边界。
 - Windows Git/Python 自动化已验证；Termux 仍未在真实 Android/Termux 设备上运行，Armbian/Windows/Termux 现场部署也未执行；未启动、重启或更新现有 PC 服务。
 - Batch 5B 候选自动化完成，不代表现场部署验收。候选未合入、未部署；生产 runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。下一步是 Termux 真实环境只读核对及独立候选目录验证，再验证 RS/CH 的独立交付方式。
+
+
+## 3.31 RS / CH / SV 依赖闭包与独立打包边界（Batch 5C，2026-12-13）
+
+- 本次只登记静态审计结果；候选分支 fix/source-identity-header-safety-20261213 HEAD 6a927db839ac344a77f39b84e5241a68294ed364。生产 runtime、workflow、依赖、端口、数据库 schema 和服务进程均未修改。
+- 三服务的最小源码闭包：目标服务脚本 + build_identity.py + 配套 build_identity.json + lan_p2p_core.py + lan_p2p_network_paths.py。LAN 核心模块为标准库实现；源码 Python 基线为 3.10+。
+- psutil 为网卡/广播枚举软依赖，缺失时服务仍可启动但多接口广播能力降级。RS 的 ADB/ip/arp/aapt 是可选运维工具；管理员身份模块依赖 cryptography 和 Windows DPAPI，不进入 Termux 基础包。
+- CH 独立部署须显式 DF_CHAT_MODE=standalone；默认 auto 会在启动时探测 SV，proxy 模式依赖 SV HTTP/health。端口、DB、日志、数据目录矩阵和独立打包约束见 docs/PYTHON_SERVICE_BUILD_IDENTITY.md §5–6。
+- 已识别数据拆分风险：RS 与 SV 同目录时默认共用 chat_dedup.sqlite3；分目录包会改变共享关系。SV 的 track_history.db 与 uploads/* 依赖当前工作目录，P2P DB 固定脚本目录，尚无统一数据根目录配置。安装器实施前必须定义保留/迁移策略。
+- 本批没有创建 RS/CH 安装包或安装器，没有执行部署/服务重启；没有完成 Termux/Windows/Armbian 现场验证。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
