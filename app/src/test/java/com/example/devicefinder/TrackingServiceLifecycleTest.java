@@ -269,7 +269,7 @@ public class TrackingServiceLifecycleTest {
         }
 
         @Override
-        boolean persistIncomingLanChat(String senderId, String messageId, String body,
+        boolean persistIncomingLanChatWithSenderTimestamp(String senderId, String messageId, String body,
                 String displayName, long createdAtMs) {
             return persistWithBarrier(senderId, messageId, body, displayName, createdAtMs);
         }
@@ -290,7 +290,7 @@ public class TrackingServiceLifecycleTest {
                 }
             }
             boolean stored = createdAtMs > 0L
-                    ? super.persistIncomingLanChat(senderId, messageId, body, displayName, createdAtMs)
+                    ? super.persistIncomingLanChatWithSenderTimestamp(senderId, messageId, body, displayName, createdAtMs)
                     : super.persistIncomingLanChat(senderId, messageId, body, displayName);
             persisted = stored;
             if (completed != null) completed.countDown();
@@ -320,10 +320,10 @@ public class TrackingServiceLifecycleTest {
         }
 
         @Override
-        boolean persistIncomingLanChat(String senderId, String messageId, String body,
+        boolean persistIncomingLanChatWithSenderTimestamp(String senderId, String messageId, String body,
                 String displayName, long createdAtMs) {
             return !shouldFailFirstPersist()
-                    && super.persistIncomingLanChat(senderId, messageId, body, displayName, createdAtMs);
+                    && super.persistIncomingLanChatWithSenderTimestamp(senderId, messageId, body, displayName, createdAtMs);
         }
     }
 
@@ -1408,7 +1408,7 @@ public class TrackingServiceLifecycleTest {
                     29, fragments.size());
 
             assertTrue("fragment Inbox commit must persist the sender's stable timestamp",
-                    service.persistIncomingLanChat(senderId, messageId, body,
+                    service.persistIncomingLanChatWithSenderTimestamp(senderId, messageId, body,
                             "Fragment Replay Sender", senderCreatedAtMs));
 
             LanP2pFragments.Fragment probe = fragments.get(fragments.size() - 1);
