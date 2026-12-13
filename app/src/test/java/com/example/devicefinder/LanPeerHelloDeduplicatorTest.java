@@ -29,14 +29,14 @@ public class LanPeerHelloDeduplicatorTest {
         assertTrue(deduplicator.shouldAccept("peer-a", "nonce-a", "path-a", 100L));
         assertTrue(deduplicator.shouldAccept("peer-b", "nonce-b", "path-a", 200L));
         assertFalse(deduplicator.shouldAccept("peer-a", "nonce-a", "path-a", 4_000L));
+        assertFalse("touched peer entry remains suppressed",
+                deduplicator.shouldAccept("peer-a", "nonce-a", "path-a", 4_500L));
         assertTrue("untouched peer entry expires from its original timestamp",
                 deduplicator.shouldAccept("peer-b", "nonce-b", "path-a",
                         200L + LanPeerHelloDeduplicator.WINDOW_MS));
-        assertFalse("touched peer entry remains suppressed",
-                deduplicator.shouldAccept("peer-a", "nonce-a", "path-a", 4_500L));
-        assertTrue("touched entry expires after the last duplicate",
+        assertTrue("touched entry expires after the latest duplicate",
                 deduplicator.shouldAccept("peer-a", "nonce-a", "path-a",
-                        4_000L + LanPeerHelloDeduplicator.WINDOW_MS));
+                        4_500L + LanPeerHelloDeduplicator.WINDOW_MS));
     }
 
     @Test public void rejectsIncompleteIdentityAndBoundsMemory() {
