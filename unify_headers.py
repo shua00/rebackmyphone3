@@ -33,9 +33,9 @@
 
   用法 :
     python unify_headers.py --audit --root .   # 默认只读结构审计
-    python unify_headers.py --dry-run --root . --build-batch BATCH \
+    python unify_headers.py --dry-run --root . --build-batch BATCH
       --change-time "2026-12-13 09:00 +08:00" --change-summary "真实变更摘要"
-    python unify_headers.py --apply --root . --build-batch BATCH \
+    python unify_headers.py --apply --root . --build-batch BATCH
       --change-time "2026-12-13 09:00 +08:00" --change-summary "真实变更摘要"
     python unify_headers.py --restore FILE --dry-run
     python unify_headers.py --restore FILE --apply
@@ -296,7 +296,7 @@ def extract_history_entries(header_text, kind):
                 s = line.strip()
                 if s.startswith("=") or s == "-->" or s == "*/" or s == '"""':
                     break
-                m_date = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?), s)
+                m_date = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)$', s)
                 if m_date:
                     if current_time:
                         entries.append((current_time, "；".join(current_items)))
@@ -313,99 +313,13 @@ def extract_history_entries(header_text, kind):
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+), s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
-    # 兼容旧格式（无独立改动记录段落时）
     if not entries:
         m = re.search(
             r'(?:最后修改|构建版本)\s*[:：]\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?|\d{8}-\d{4})',
-            header_text
-        )
-        if m:
-            raw = m.group(1).strip()
-            if re.match(r'^\d{8}-\d{4}$', raw):
-                raw = f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]} {raw[9:11]}:{raw[11:13]}"
-            entries.append((raw, "（历史，摘要见 CHANGELOG.txt）"))
-    return entries
-
-, s)
-                if m_date:
-                    if current_time:
-                        entries.append((current_time, "；".join(current_items)))
-                    current_time = m_date.group(1)
-                    current_items = []
-                elif s.startswith("-") and current_time:
-                    item = s.lstrip("-").strip()
-                    if item:
-                        current_items.append(item)
-            if current_time:
-                entries.append((current_time, "；".join(current_items)))
-        else:
-            for line in section.split("\n"):
-                s = re.sub(r'^[\s\*#]+', '', line).strip()
-                if not s or s.startswith("=") or s in ("*/", '"""'):
-                    continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
-                if m:
-                    entries.append((m.group(1).strip(), m.group(2).strip()))
-
-    # 兼容旧格式（无独立改动记录段落时）
-    if not entries:
-        m = re.search(
-            r'(?:最后修改|构建版本)\s*[:：]\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|\d{8}-\d{4})',
-            header_text
-        )
-        if m:
-            raw = m.group(1).strip()
-            if re.match(r'^\d{8}-\d{4}$', raw):
-                raw = f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]} {raw[9:11]}:{raw[11:13]}"
-            entries.append((raw, "（历史，摘要见 CHANGELOG.txt）"))
-    return entries
-
-, s)
-                if m:
-                    entries.append((m.group(1).strip(), m.group(2).strip()))
-
-    # 兼容旧格式（无独立改动记录段落时）
-    if not entries:
-        m = re.search(
-            r'(?:最后修改|构建版本)\s*[:：]\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|\d{8}-\d{4})',
-            header_text
-        )
-        if m:
-            raw = m.group(1).strip()
-            if re.match(r'^\d{8}-\d{4}$', raw):
-                raw = f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]} {raw[9:11]}:{raw[11:13]}"
-            entries.append((raw, "（历史，摘要见 CHANGELOG.txt）"))
-    return entries
-
-, s)
-                if m_date:
-                    if current_time:
-                        entries.append((current_time, "；".join(current_items)))
-                    current_time = m_date.group(1)
-                    current_items = []
-                elif s.startswith("-") and current_time:
-                    item = s.lstrip("-").strip()
-                    if item:
-                        current_items.append(item)
-            if current_time:
-                entries.append((current_time, "；".join(current_items)))
-        else:
-            for line in section.split("\n"):
-                s = re.sub(r'^[\s\*#]+', '', line).strip()
-                if not s or s.startswith("=") or s in ("*/", '"""'):
-                    continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
-                if m:
-                    entries.append((m.group(1).strip(), m.group(2).strip()))
-
-    # 兼容旧格式（无独立改动记录段落时）
-    if not entries:
-        m = re.search(
-            r'(?:最后修改|构建版本)\s*[:：]\s*(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|\d{8}-\d{4})',
             header_text
         )
         if m:
