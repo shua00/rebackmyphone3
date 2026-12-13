@@ -1359,6 +1359,14 @@ public class TrackingService extends Service implements LocationListener {
         logLifecycle("STARTUP_SELF_CHECK", "build=" + BuildInfo.BUILD_VERSION);
         FileLogger.log(this, "SERVICE", "[TS] 版本: " + BuildInfo.BUILD_VERSION
                 + " (协议 v" + BuildInfo.PROTOCOL_VERSION + ")");
+        FileLogger.log(this, "SERVICE", "[TS] build_identity component=" + BuildInfo.COMPONENT
+                + " build_version=" + BuildInfo.BUILD_VERSION
+                + " protocol_version=" + BuildInfo.PROTOCOL_VERSION
+                + " git_commit=" + BuildInfo.GIT_COMMIT
+                + " build_time_gmt8=" + BuildInfo.BUILD_TIME_GMT8
+                + " build_dirty=" + BuildInfo.BUILD_DIRTY
+                + " runtime_instance_id=" + serviceInstanceId
+                + " config_fingerprint=" + BuildInfo.CONFIG_FINGERPRINT);
         String rom = Build.DISPLAY != null ? Build.DISPLAY : "unknown";
             FileLogger.log(this, "SERVICE", "设备: " + Build.MANUFACTURER + " " + Build.MODEL
                     + " | Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
