@@ -86,7 +86,9 @@ public final class LanSocketBinding {
         if (!LanChatBroadcastIngressPolicy.canOpenWildcardIngress(path, completeActivePaths))
             throw new IOException("AP wildcard ingress is ambiguous or path snapshot is incomplete");
 
-        socket.setReuseAddress(true);
+        // This is a dedicated alternate-port ingress. Refuse port sharing so a second
+        // process/socket cannot nondeterministically receive or steal authenticated HELLOs.
+        socket.setReuseAddress(false);
         socket.setBroadcast(true);
         socket.bind(new java.net.InetSocketAddress(port));
         if (!socket.getLocalAddress().isAnyLocalAddress() || socket.getLocalPort() != port) {
