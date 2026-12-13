@@ -238,3 +238,14 @@ Python 服务仍可单独启动、升级、回滚。它们无需彼此导入版�
 - Android 同次构建：Artifact ID 16663927188；Debug 20261213-1605-V2520，SHA-256 11fc22a95735f9f24dcd5e548502c098a0dff527d326ee3dcca6a67113c99dee；Slim 20261213-1607-V2520，SHA-256 e24fa940fe7b2f28c2b84c65aba85e00c70d90c03fccd2c1c66ecf7402aa05f2；两者 Commit 一致且 build_dirty=false。
 - 已有 Windows 自动化证明生成器在 Windows Git/Python 环境可用；Termux 尚未进行真实设备执行或部署。没有部署到 Windows/Termux/Armbian，没有重启 PC 服务，也没有 RS/CH 独立包的现场验证。Termux 现场运行、目录权限和设备实际 Git/Python 版本仍需核对。
 - Batch 5B 仅完成通用清单生成、Windows/Ubuntu 自动化和 Armbian SV 包复用；生产 runtime 未修改，候选未合入、未部署。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
+
+
+### 9.8 RS / CH / SV 依赖闭包与数据边界审计（Batch 5C，2026-12-13）
+
+- 静态审计候选分支 fix/source-identity-header-safety-20261213，HEAD 6a927db839ac344a77f39b84e5241a68294ed364。共同运行文件闭包为目标服务脚本 + build_identity.py + 配套 build_identity.json + lan_p2p_core.py + lan_p2p_network_paths.py；LAN P2P 核心模块仅使用 Python 标准库，不需要另外两个服务进程。
+- 确认 Python 3.10+ 语法基线。psutil 是接口/广播能力的软依赖，不是服务 import/start 的硬依赖；缺失时网卡枚举为空，发现能力不能视为等价。
+- RS：TCP 9090、UDP listener 8889、设备目标 UDP 8888；DB 默认脚本目录 chat_dedup.sqlite3，可由 DF_RESCUE_DB_PATH 覆盖；诊断日志可配置；received_logs/ 相对当前工作目录。ADB/ip/arp/aapt 为交互式运维可选工具。管理员身份模块只在菜单路径动态加载，cryptography + Windows DPAPI 仅 Windows 专属，Termux 不纳入基础依赖。
+- CH：TCP Web 8082、独立 UDP listener 8890、设备目标 UDP 8888；DB 默认脚本目录 chat_history.sqlite3，诊断日志可配置。standalone 不依赖 SV；proxy 依赖 SV HTTP/health；默认 auto 会启动时探测并固定模式。独立部署必须显式 DF_CHAT_MODE=standalone。
+- SV：TCP 8080/8081、UDP listener 8887、设备目标 UDP 8888；主业务 DB track_history.db 和 uploads/* 相对当前工作目录，P2P DB chat_dedup.sqlite3 在脚本目录。当前尚无统一 SV 数据根目录配置，打包器不得移动代码后假定数据自动迁移。
+- RS 与 SV 在同一目录部署时默认共享同一个 chat_dedup.sqlite3 文件；分目录包会改变默认共享关系。拆分必须明确数据保留/迁移方案，不得静默创建空库。
+- 仅完成静态审计与治理文档记录；未生成 RS/CH 包、未修改运行代码/依赖/端口/DB schema/workflow，未部署、未重启服务。现场验证与 Stage 0 门禁仍未通过；生产 runtime 继续冻结。详细矩阵见 docs/PYTHON_SERVICE_BUILD_IDENTITY.md §5–6。
