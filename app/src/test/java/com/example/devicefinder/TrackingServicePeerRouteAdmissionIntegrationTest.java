@@ -58,6 +58,7 @@ public class TrackingServicePeerRouteAdmissionIntegrationTest {
             assertNotNull("a secondary-only authenticated peer is eligible for group dispatch", target);
             assertEquals(secondaryPath, target.route.pathFingerprint);
             assertSame(secondary, target.listener.socket);
+            assertTrue(target.isCurrentAndUsable());
             assertTrue(registry.isCurrentBinding(target));
         } finally {
             secondary.close();
