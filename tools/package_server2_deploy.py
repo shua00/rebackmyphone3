@@ -7,7 +7,10 @@ import re
 import zipfile
 from pathlib import Path
 
-from tools.generate_build_identity import generate_build_identity
+try:
+    from .generate_build_identity import generate_build_identity
+except ImportError:
+    from generate_build_identity import generate_build_identity
 
 RUNTIME_FILES = (
     "server2.py",
