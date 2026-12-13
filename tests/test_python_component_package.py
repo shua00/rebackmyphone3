@@ -61,6 +61,17 @@ class PythonComponentPackageTests(unittest.TestCase):
                 self.assertNotIn("track_history.db", data)
                 self.assertNotIn("chat_dedup.sqlite3", data)
                 self.assertTrue(checksum.is_file())
+                checksum_lines = data["SHA256SUMS"].decode("ascii").splitlines()
+                listed = {}
+                for line in checksum_lines:
+                    digest, name = line.split("  ", 1)
+                    listed[name] = digest
+                self.assertEqual(set(listed), expected - {"SHA256SUMS"})
+                for name, digest in listed.items():
+                    self.assertEqual(hashlib.sha256(data[name]).hexdigest(), digest)
+                repeat_archive, _, _ = build_component_package(
+                    root, output, component, build_time_gmt8=FIXED_TIME)
+                self.assertEqual(archive.read_bytes(), repeat_archive.read_bytes())
 
     def test_rejects_unknown_component_and_missing_runtime_file(self):
         with tempfile.TemporaryDirectory() as temp:
