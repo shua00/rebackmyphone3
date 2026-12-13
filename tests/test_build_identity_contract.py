@@ -30,7 +30,7 @@ class BuildIdentityContractTests(unittest.TestCase):
                 continue
             source = open(source_path, "rb").read()
             source_text = source.decode("utf-8")
-            match = re.search(r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']',
+            match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
                               source_text, re.MULTILINE)
             self.assertIsNotNone(match, filename)
             components[component] = {
@@ -79,12 +79,13 @@ class BuildIdentityContractTests(unittest.TestCase):
     def test_component_versions_remain_independent(self):
         versions = {}
         for filename, component in COMPONENTS:
-            match = re.search(r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']',
+            match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
                               self.read(filename), re.MULTILINE)
             self.assertIsNotNone(match)
             versions[component] = match.group(1)
         self.assertEqual(set(versions), {"RS", "SV", "CH"})
         self.assertEqual(len(versions), 3)
+        self.assertEqual(len(set(versions.values())), 3)
 
     def test_python_identity_fields_are_manifest_verified(self):
         with tempfile.TemporaryDirectory() as temp_root:
