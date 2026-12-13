@@ -79,6 +79,7 @@ import uuid
 import sys
 import json as _json
 import gzip
+import hashlib
 import os
 import re
 import subprocess
@@ -159,6 +160,38 @@ DEFAULT_CONFIG_URL = "https://your-config-url.com/config.txt"
 LOG_PORT = _read_env_port("DF_RESCUE_LOG_PORT", 9090)
 UDP_DEVICE_PORT = _read_env_port("DF_RESCUE_UDP_DEVICE_PORT", 8888)
 UDP_PORT = _read_env_port("DF_RESCUE_UDP_LISTEN_PORT", 8889)  # 独立监听端口
+
+COMPONENT = "RS"
+RUNTIME_INSTANCE_ID = uuid.uuid4().hex
+CONFIG_FINGERPRINT_INPUT = {
+    "log_port": LOG_PORT,
+    "udp_device_port": UDP_DEVICE_PORT,
+    "udp_listen_port": UDP_PORT,
+    "peer_ports": list(_read_peer_ports()),
+}
+
+
+def _build_identity_fields():
+    config_fingerprint = hashlib.sha256(
+        _json.dumps(CONFIG_FINGERPRINT_INPUT, sort_keys=True,
+                    separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    git_commit = os.environ.get("DF_GIT_COMMIT", "unavailable").strip() or "unavailable"
+    if git_commit != "unavailable" and not re.fullmatch(r"[0-9a-fA-F]{7,40}", git_commit):
+        git_commit = "unavailable"
+    build_dirty = os.environ.get("DF_BUILD_DIRTY", "unavailable").strip().lower()
+    if build_dirty not in ("true", "false", "unavailable"):
+        build_dirty = "unavailable"
+    return {
+        "component": COMPONENT,
+        "build_version": BUILD_VERSION,
+        "protocol_version": PROTOCOL_VERSION,
+        "git_commit": git_commit,
+        "build_time_gmt8": os.environ.get("DF_BUILD_TIME_GMT8", "unavailable").strip() or "unavailable",
+        "build_dirty": build_dirty,
+        "runtime_instance_id": RUNTIME_INSTANCE_ID,
+        "config_fingerprint": config_fingerprint,
+    }
 UDP_LISTENER_SOCKET = None
 _V2_STOP_EVENT = threading.Event()
 UDP_CHAT_SEND_LOCK = threading.Lock()
@@ -2563,9 +2596,9 @@ if __name__ == "__main__":
     print(f"   环境: {env_name()}")
     print(f"   本机 IP: {get_local_ip()}")
     print(f"   运行日志: {_DIAG_LOG_PATH}")
-    _diag_event("rescue2_startup", build_version=BUILD_VERSION,
-                protocol_version=PROTOCOL_VERSION, environment=env_name(),
-                local_ip=get_local_ip(), pid=os.getpid(), log_path=_DIAG_LOG_PATH)
+    _diag_event("rescue2_startup", **_build_identity_fields(),
+                environment=env_name(), local_ip=get_local_ip(),
+                pid=os.getpid(), log_path=_DIAG_LOG_PATH)
     restored_chat = _restore_chat_history()
     if restored_chat:
         print(f"\n{I.chat} 已恢复最近 {len(restored_chat)} 条本机对讲记录：")
