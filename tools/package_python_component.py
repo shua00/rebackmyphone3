@@ -25,7 +25,7 @@ README_NAME = "DEPLOYMENT_README.md"
 MANIFEST_NAME = "manifest.json"
 CHECKSUMS_NAME = "SHA256SUMS"
 BUILD_VERSION_PATTERN = re.compile(
-    r"^BUILD_VERSION\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]", re.MULTILINE
+    r"^BUILD_VERSION\s*=\s*['\"]([^'\"]+)['\"]", re.MULTILINE
 )
 
 
@@ -34,7 +34,7 @@ def _sha256(data):
 
 
 def _json_bytes(value):
-    return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
 def build_component_package(source_root, output_dir, component, build_time_gmt8=None):
@@ -119,7 +119,7 @@ included; back up and preserve existing data separately.
     entries[MANIFEST_NAME] = _json_bytes(manifest)
     checksums = {name: _sha256(data) for name, data in entries.items()}
     entries[CHECKSUMS_NAME] = "".join(
-        "{}  {}\\n".format(checksums[name], name) for name in sorted(checksums)
+        "{}  {}\n".format(checksums[name], name) for name in sorted(checksums)
     ).encode("ascii")
 
     output.mkdir(parents=True, exist_ok=True)
@@ -136,7 +136,7 @@ included; back up and preserve existing data separately.
 
     archive_hash = _sha256(archive_path.read_bytes())
     checksum_path = output / (archive_name + ".sha256")
-    checksum_path.write_text("{}  {}\\n".format(archive_hash, archive_name),
+    checksum_path.write_text("{}  {}\n".format(archive_hash, archive_name),
                              encoding="ascii")
     return archive_path, checksum_path, manifest
 
