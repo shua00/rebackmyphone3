@@ -3142,3 +3142,19 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 最终完整 CI Run #3479 / [49053450090](https://github.com/shua00/rebackmyphone3/actions/runs/49053450090)，SHA `b4dd942efbe9295f3f463c3fe322d3ace24665d2`，completed/success，10/10 Jobs success。Android `testDebugUnitTest assembleDebug` 成功；Python 703 tests / 2 skipped；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian 最小包全部成功。
 - Artifacts：Android `app-diagnostic-and-slim-apks` ID `16650263455`，860,018 bytes，SHA-256 `790b9accd3a22f26fbd4bd94c9f467d04c0dcfb6b69d288f52bfa498819118b7`；Armbian `server2-armbian-minimal-candidate` ID `16649823777`，123,259 bytes，SHA-256 `0a7f07fa341213e7c0aa1c70a4324a11bb27bc5f6ca97cb7d093c51cc1db09dc`。
 - 生产权威分支 HEAD `a16a473c39485874e2ed3d4dc9026cf82307ea64` 未变化；未合并、未部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；ZTE / Note8 / R4X 真机验证仍待执行。
+
+
+### 第4批自动接管：分片窗口真实主路径故障与 Path B 接管（Run #3490）
+
+- 候选分支：`test/trackingservice-network-snapshot-extraction-20261212`；代码提交：`63ca62854b52124c56b621f09e301c670c2662d3`。本批从普通单播自动包装器已验证的候选基线继续。
+- 将固定目标分片窗口收敛为生产方法 `dispatchLanChatPrimaryFragmentWindowWithFallback()`，真实发送循环调用该方法。方法逐片执行生产 `dispatchLanChatTargetPacket()`；任一主路径发送异常会在该窗口边界自动调用 `handleLanChatPrimaryDispatchFailure()`，由既有 fallback selector 选择仍有效且已验证的 Path B。
+- 修正关键记账语义：Path A 已部分发包但随后失败时，发送尝试仍计入 `hadUdpDispatchAttempt`；窗口 helper 返回“Path A 未完成”，避免外层把 Path A 的失败 endpoint 记为最近成功 endpoint。Path B 成功后由 fallback 自己持久化精确 endpoint，不能被 Path A 覆盖。
+- 新测试 `productionFragmentWindowFallsBackAfterPartialPrimarySend` 使用真实 DatagramSocket 子类：第一个未确认分片真实发送成功，第二次 send 关闭 Path A socket 并抛出 SocketException；测试不手动调用恢复 handler。Path B 的真实远端 socket 收到未确认分片，源端口与 Path B listener 一致；Path A 关闭后 Context/RouteBinding 失效，Path B Context/RouteBinding 保持有效。
+- 测试预先把 durable fragment ACK bitmap 设置为 `100`。Path A 与 Path B 均遵循固定 8-fragment window 和 ACK bitmap：已确认 fragment 0 被跳过；Path A 在 fragment 1 发出后、fragment 2 发送时故障，Path B 只接管仍未确认的 fragment 1/2。Outbox 最近成功 endpoint 与 ACK endpoint 精确指向 Path B；Path A endpoint 不被认可为 ACK evidence。
+- 生产发送循环对 fragment window 的异常处理由新 helper 承担；Python 源码契约测试同步迁移到新边界，覆盖调用顺序、ACK 位图窗口边界、完成探测、实际 datagram dispatch 和端点记账。Python 验证通过。
+- 独立既有真实 loopback 测试 `productionOutboxRetryExecutorSendsToVerifiedPeerAndPersistsRealAck` 继续覆盖真实接收端 Inbox 持久化、`chat.ack` 回程与 Outbox target 变为 `acked`。注意：它与本次分片 Path A→Path B 注入测试是两项互补测试；本批没有声称同一用例已把分片故障、fragment ACK 回程、最终 chat.ack 和 Outbox 完成全部串成单一端到端链。
+- 最新完整 CI：Run #3490 / [49057555345](https://github.com/shua00/rebackmyphone3/actions/runs/49057555345)，head SHA `63ca62854b52124c56b621f09e301c670c2662d3`，completed/success，10/10 Jobs success。Android `testDebugUnitTest`、Debug APK、Slim Release APK 成功；Python communication services、Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian 最小包均成功。
+- Artifacts：Android `app-diagnostic-and-slim-apks` ID `16651489256`，858,913 bytes，SHA-256 `caddd02ca9b38d15f25fd1446cc86fd9e0b990be6b620a251e2151b668e75afb`；Armbian `server2-armbian-minimal-candidate` ID `16652611286`，123,259 bytes。
+- 与此前 Run #3483 的 Maven Central HTTP 429 区分：Run #3483 重跑后通过；Run #3488 Python 契约通过但 Android build 因本次 push 仅涉及 Python 测试文件而按 workflow 条件 skipped，不能作为 Android 验证；Run #3490 因 Android 测试文件更新而实际执行 Android build，所有 10 个 Jobs 均成功。
+- 对比基线 `eac37608819b8862185360a68f482321de060ae4`，候选代码范围仅 `TrackingService.java`、`TrackingServiceLifecycleTest.java`、`tests/test_lan_p2p_core.py` 三个文件；无协议、依赖、CI workflow 或 Python runtime 变更。
+- 生产权威分支复核 HEAD 仍为 `a16a473c39485874e2ed3d4dc9026cf82307ea64`；生产 runtime 未修改，未合并、未部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。本批自动化候选验证 CLOSED；真实设备、多网络和三机矩阵仍未通过，不能以 CI 替代。
