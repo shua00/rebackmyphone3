@@ -8570,13 +8570,16 @@ public class TrackingService extends Service implements LocationListener {
                                 // Bounded selective-repeat window. Already ACKed fragments are
                                 // skipped; when all are ACKed, resend the final fragment as a
                                 // completion probe until the whole-message chat.ack arrives.
+                                // A primary failure may have emitted a partial window before
+                                // Path B takes over. Count the attempted dispatch, but never let
+                                // this loop persist Path A as the successful endpoint after fallback.
+                                hadUdpDispatchAttempt.set(true);
                                 dispatchedAny = dispatchLanChatPrimaryFragmentWindowWithFallback(
                                         messageId, peerId, routeBinding, peerFragments, store,
                                         peerDispatchContext, socket, socketGeneration,
                                         verifiedRoutePeerIds.contains(peerId)
                                                 ? "CHAT_FRAGMENT_UNICAST_VERIFIED"
                                                 : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT");
-                                if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                                 FileLogger.logD("CHAT", "P2P fragment window message=" + messageId
                                         + " peer=" + peerId + " start=" + windowStart
                                         + " end=" + windowEnd + " count=" + peerFragments.size()
@@ -8941,9 +8944,11 @@ public class TrackingService extends Service implements LocationListener {
             }
             return dispatchedAny;
         } catch (Exception failure) {
-            boolean fallback = handleLanChatPrimaryDispatchFailure(messageId, peerId,
+            handleLanChatPrimaryDispatchFailure(messageId, peerId,
                     primaryBinding, null, peerFragments, store, failure);
-            return fallback || dispatchedAny;
+            // A successful fallback persists its own endpoint. Returning false prevents
+            // the caller from overwriting it with the failed Path A endpoint.
+            return false;
         }
     }
 
