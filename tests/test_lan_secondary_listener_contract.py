@@ -378,26 +378,31 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertNotIn("stopSecondaryLanChatListener(instance)", restart)
 
-    def test_each_message_discovery_uses_each_current_secondary_path_lease(self):
+    def test_each_message_discovery_queues_each_captured_secondary_path_lease_independently(self):
         helper = self._method(
-            "private int sendCurrentSecondaryPathPeerHellos()",
+            "private int scheduleSecondaryPathPeerHellos(",
             "private void sendSecondaryPathPeerHello(",
         )
-        self.assertIn("lanChatListenerPathPlan", helper)
-        self.assertIn("plan.secondary()", helper)
-        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint, LanChatListenerKey.Role.UNICAST)", helper)
-        self.assertIn("lanChatListenerRuntime.get(fingerprint, LanChatListenerKey.Role.UNICAST)", helper)
+        self.assertIn("capturedPlan.secondary()", helper)
+        self.assertIn("lanChatProbeExecutor.execute", helper)
+        self.assertIn("pendingSecondaryDiscoveryPaths.add(taskKey)", helper)
+        self.assertIn("capturedPlan.isSamePlanInstance(lanChatListenerPathPlan)", helper)
+        self.assertIn("lanChatListenerRuntime.getInstance(", helper)
+        self.assertIn("lanChatListenerRuntime.get(", helper)
         self.assertIn("instance.socket()", helper)
         self.assertIn("isCurrentSecondaryLanChatListener(instance, pathSocket, lease)", helper)
         self.assertIn("sendSecondaryPathPeerHello(instance, pathSocket, lease, path)", helper)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", helper)
+        self.assertIn("RejectedExecutionException", helper)
 
-        discovery_start = self.source.index("final String[] discoveryBroadcasts")
-        discovery_end = self.source.index("long queueMs = dispatchStartedAt", discovery_start)
+        discovery_start = self.source.index("if (shouldDiscoverPeers)")
+        discovery_end = self.source.index("final String[] discoveryBroadcasts", discovery_start)
         discovery = self.source[discovery_start:discovery_end]
-        self.assertIn("sendCurrentSecondaryPathPeerHellos()", discovery)
-        self.assertIn("isCurrentLanChatSocket(socket, socketGeneration)", discovery)
-        self.assertIn("secondaryDiscoveryPathCount", discovery)
+        schedule_at = discovery.index("scheduleSecondaryPathPeerHellos(discoveryPathPlan)")
+        primary_ingress_at = discovery.index("registerPendingPeerChallengeIngress(nonce, socketDispatchContext)")
+        self.assertLess(schedule_at, primary_ingress_at)
+        self.assertIn("final LanChatListenerPathPlan discoveryPathPlan = lanChatListenerPathPlan", discovery)
+        self.assertIn("secondaryDiscoveryQueued", self.source)
         self.assertIn('+ " secondaryPathCount=" + secondaryDiscoveryPathCount', self.source)
 
     def test_per_message_secondary_discovery_preserves_exact_path_challenge_context(self):
