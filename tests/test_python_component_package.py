@@ -69,6 +69,9 @@ class PythonComponentPackageTests(unittest.TestCase):
                 self.assertNotIn("chat.py" if component == "RS" else "rescue2.py", data)
                 self.assertNotIn("track_history.db", data)
                 self.assertNotIn("chat_dedup.sqlite3", data)
+                if component == "RS":
+                    readme = data["DEPLOYMENT_README.md"].decode("utf-8")
+                    self.assertIn("Windows DPAPI administrator identity feature is unavailable", readme)
                 self.assertTrue(checksum.is_file())
                 checksum_lines = data["SHA256SUMS"].decode("ascii").splitlines()
                 listed = {}
