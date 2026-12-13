@@ -69,6 +69,8 @@ public class LanChatBroadcastIngressPolicyTest {
         LanNetworkPath ap = candidate("192.168.210.67", 24);
         assertTrue(LanChatBroadcastIngressPolicy.acceptsSource(ap, ipv4("192.168.210.99")));
         assertFalse(LanChatBroadcastIngressPolicy.acceptsSource(ap, ipv4("192.168.1.8")));
+        assertFalse(LanChatBroadcastIngressPolicy.acceptsSource(ap, ipv4("192.168.210.67")));
+        assertFalse(LanChatBroadcastIngressPolicy.acceptsSource(ap, ipv4("192.168.210.255")));
         assertFalse(LanChatBroadcastIngressPolicy.acceptsSource(ap, null));
         assertTrue(LanChatBroadcastIngressPolicy.allowsFrameType("peer.hello"));
         assertFalse(LanChatBroadcastIngressPolicy.allowsFrameType("peer.ack"));
