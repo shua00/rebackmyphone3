@@ -147,7 +147,13 @@ public final class LanChatStore extends SQLiteOpenHelper {
     }
 
     public LanChatStore(Context context) {
-        super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
+        this(context, DB_NAME);
+    }
+
+    // Package-private database-name seam keeps independent sender/receiver ledgers isolated
+    // in deterministic tests. Production callers continue to use the single canonical DB.
+    LanChatStore(Context context, String databaseName) {
+        super(context.getApplicationContext(), databaseName, null, DB_VERSION);
         setWriteAheadLoggingEnabled(true);
     }
 
