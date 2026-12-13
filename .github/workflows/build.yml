@@ -24,6 +24,7 @@ on:
       - "test/lan-multipath-acceptance-b-20261213"
       - "test/lan-multipath-runtime-c-20261213"
       - "test/lan-ap-path-admission-d-20261213"
+      - "test/lan-multipath-unified-repair-20261213"
     paths:
       # Android source and build inputs
       - "app/**"
