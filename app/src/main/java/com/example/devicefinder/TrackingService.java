@@ -8541,9 +8541,14 @@ public class TrackingService extends Service implements LocationListener {
                                         peer.getAddress(), peer.getPort());
                                 if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer))
                                     throw new java.net.SocketException("stale LAN route binding");
-                                dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,
-                                        verifiedRoutePeerIds.contains(peerId) ? "CHAT_UNICAST_VERIFIED" : "CHAT_UNICAST_CACHED_ENDPOINT", -1, false);
-                                if (dispatchedAny) hadUdpDispatchAttempt.set(true);
+                                // Mark the attempt before dispatch: a failed Path A send followed by
+                                // a successful Path B fallback is still a real UDP attempt for ACK grace.
+                                hadUdpDispatchAttempt.set(true);
+                                dispatchedAny = dispatchLanChatPrimaryTargetWithFallback(
+                                        messageId, peerId, store, peerDispatchContext, p,
+                                        verifiedRoutePeerIds.contains(peerId)
+                                                ? "CHAT_UNICAST_VERIFIED" : "CHAT_UNICAST_CACHED_ENDPOINT",
+                                        routeBinding, peerData, peerFragments);
                             } else {
                                 String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
                                 if (bitmap == null || bitmap.length() != peerFragments.size()) {
@@ -8895,6 +8900,26 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /** Serialize one target-state decision with exactly one datagram; retain the Path Gate. */
+    /**
+     * Dispatch one ordinary primary-path datagram and automatically transfer the same
+     * durable message to the verified fallback path if the primary socket/Lease fails.
+     * A false return means the primary path did not send; fallback success has already
+     * persisted its own exact endpoint and must not be overwritten by the primary endpoint.
+     */
+    private boolean dispatchLanChatPrimaryTargetWithFallback(String messageId, String peerId,
+            LanChatStore store, LanChatDispatchContext primaryContext, DatagramPacket packet,
+            String kind, LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
+            java.util.List<byte[]> peerFragments) {
+        try {
+            return dispatchLanChatTargetPacket(messageId, peerId, store, primaryContext,
+                    packet, kind, -1, false);
+        } catch (Exception failure) {
+            handleLanChatPrimaryDispatchFailure(
+                    messageId, peerId, primaryBinding, peerData, peerFragments, store, failure);
+            return false;
+        }
+    }
+
     private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
             LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
