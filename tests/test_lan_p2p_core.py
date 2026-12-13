@@ -3107,7 +3107,12 @@ class LanP2PCoreTests(unittest.TestCase):
         # Persist an unadmitted hint, then admit the exact path in Registry. Route admission
         # must not also mutate any message recipient snapshot.
         persist = handler.index("store.upsertPeer(")
-        registry = handler.index("lanChatPathRegistry.recordVerifiedPeer(")
+        registry = handler.index("admitVerifiedPeerRouteForCurrentIngress(")
+        admission = extract_java_method(
+            service, "boolean admitVerifiedPeerRouteForCurrentIngress("
+        )
+        self.assertIn("lanChatPathRegistry.recordVerifiedPeer(", admission)
+        self.assertIn("expectedSocket", admission)
         admitted = handler.index("store.markPeerRouteRegistryAdmitted(")
         route = handler.index("verifiedChatPeers.put(senderId")
         release = handler.index("latch.countDown()")
