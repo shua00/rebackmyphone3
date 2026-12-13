@@ -56,6 +56,8 @@ public class TrackingServiceSecondaryDiscoverySchedulingTest {
                 Collections.<LanNetworkPath>emptyList(), Collections.<String>emptySet());
         LanChatListenerPathPlan captured = LanChatListenerPathPlan.from(paths, primary.network);
         setField(service, "lanChatListenerPathPlan", captured);
+        assertEquals("the discovery window owns the exact captured immutable plan",
+                captured, getField(service, "lanChatListenerPathPlan"));
 
         // No primary Listener Socket/Lease is installed on this Service instance.
         Method schedule = TrackingService.class.getDeclaredMethod(
