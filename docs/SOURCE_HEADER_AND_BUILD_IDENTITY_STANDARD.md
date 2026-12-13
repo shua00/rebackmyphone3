@@ -210,3 +210,17 @@ Python 服务仍可单独启动、升级、回滚。它们无需彼此导入版�
 - 候选分支已在 Commit 5b8925250353e11003a61cdd8f68030deee667d0 补齐 import re；新增 smoke test 分别加载 RS/SV/CH 模块，写入各自诊断日志，并验证组件、Commit、GMT+8 构建时间、runtime_instance_id 与 config_fingerprint。
 - Run #3532（ID 49081154444）完整 success。Python 全量测试 722 passed / 2 skipped；Python source-header 只读审计成功；Windows Socket Binding、server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian 最小包全部成功。Android Build 按路径门禁 skipped（该提交只修复 Python chat.py 和测试，没有 Android 构建输入变更）。
 - 本轮没有刷新任何源码文件头，也没有创建 .header_backup；没有部署 RS/SV/CH 或 Android APK。生产 runtime 仍冻结。
+
+
+### 9.6 Python 共享构建清单与独立组件版本（Batch 5A，2026-12-13）
+
+- 隔离候选分支 fix/source-identity-header-safety-20261213；候选 HEAD：fa7d90ce87bcaccc674827302475bbf78a8db4ca。
+- 保留 RS / SV / CH 各自独立的 BUILD_VERSION、协议版本和发布节奏；统一构建身份不合并组件版本。清单以 components.RS/SV/CH 分别记录每个组件的版本、源码文件名和 SHA-256。
+- 新增共享读取模块 build_identity.py。三个服务的启动身份函数通过该模块读取 build_identity.json；清单包含 schema_version、Git commit、GMT+8 构建时间、dirty 状态及逐组件版本/源码哈希。运行时校验清单格式、Commit、时间、dirty 类型、组件版本和当前服务源码 SHA-256。
+- 运行状态增加 build_identity_status：verified 表示清单和当前组件源码匹配；清单缺失输出 unavailable；清单损坏或版本/哈希不匹配输出 invalid。可用 DF_BUILD_IDENTITY_PATH 指定清单路径；默认读取服务脚本同目录的 build_identity.json。
+- Armbian SV 最小包增加 build_identity.py 与 build_identity.json，SHA256SUMS 覆盖共享读取模块和身份清单；manifest 同时保留独立 RS/SV/CH 版本与源码哈希。数据库、上传目录、日志和密钥仍不进入包。
+- 候选 Run #3547（ID 49084142740）完整 success，候选 Commit fa7d90ce87bcaccc674827302475bbf78a8db4ca。Python 全量测试 723 passed / 2 skipped；只读头部审计、Windows server2 Ready/UDP 握手/优雅停止、Stage 0 三服务隔离监听、Windows Socket Binding、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian 包测试/构建/校验均通过。
+- Armbian 包：Build Version 20261212-ports-r7；Git Commit 与候选 HEAD 一致；build_time_gmt8 2026-12-13T15:54:38+08:00；build_dirty=false；ZIP 内包 SHA-256 7d4761928989eb9b8c94c6a250ee426a37d29f5b1a7364bdb1c75c0b84477e1d；CI Artifact ID 16663288238（Artifact ZIP digest 92d8b85d05ab1738b0166c2520dc08c62a1a9fad9eb1024e6f1ca7951953ba32）。
+- 同次 CI 因 workflow 文件变化也执行 Android 构建，Debug / Slim Release 均成功。Artifact ID 16663602718；Debug 20261213-1555-V2520，SHA-256 a1466c3422c4fb6e7c28b04b73245fe2a54988eef65fe7b5908dfdfbe23bda46；Slim 20261213-1556-V2520，SHA-256 d2a5cac7547e4b82fc61f3a55c3a4dbc73d26dab58182a611d31ff0a8412f4d1。两者均绑定同一候选 Commit、build_dirty=false；本次 Android 构建不是 Python 运行时验证。
+- Batch 5A 只证明候选代码和 Armbian SV 包的自动化构建/测试；没有在 Armbian、Windows 或 Termux 现场部署，没有启动/升级现有 PC 服务，也没有验证 RS/CH 独立部署包。Windows/Termux 的清单生成和启动入口仍待 Batch 5B；真机与现场部署门禁仍未完成。
+- 本批没有修改生产 runtime。候选代码未合入、未部署；Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
