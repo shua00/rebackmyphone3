@@ -190,4 +190,46 @@ public class LanChatListenerPathPlanTest {
         assertEquals(version, primaryChanged.versionFor(changedPrimary.identity()));
         assertTrue(LanChatListenerPathPlan.primaryListenerSnapshotIsStale(listener, primaryChanged));
     }
+
+    @Test public void sameSubnetAndroidNetworksRemainIndependentForCrossSsidLan() throws Exception {
+        // SSID is intentionally absent from LanNetworkPath identity. Two Android Network
+        // handles on the same IPv4 subnet must remain distinct paths rather than being
+        // collapsed or rejected merely because their addressing overlaps.
+        LanNetworkPath cmcc = LanNetworkPath.fromAndroidNetwork(
+                ShadowNetwork.newInstance(81), "wlan0", ip("192.168.1.70"), 24,
+                ip("192.168.1.255"));
+        LanNetworkPath gatewayWifi = LanNetworkPath.fromAndroidNetwork(
+                ShadowNetwork.newInstance(82), "wlan1", ip("192.168.1.102"), 24,
+                ip("192.168.1.255"));
+
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Arrays.asList(cmcc, gatewayWifi), Collections.<LanNetworkPath>emptyList(),
+                Collections.<String>emptySet());
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, gatewayWifi.network);
+
+        assertEquals(2, paths.size());
+        assertNotEquals(cmcc.identity(), gatewayWifi.identity());
+        assertSame(gatewayWifi, plan.primary());
+        assertEquals(1, plan.secondary().size());
+        assertSame(cmcc, plan.secondary().get(0));
+        assertEquals(2, plan.listenerCount());
+    }
+
+    @Test public void everyRepresentedSecondaryNetworkIsRetainedInListenerPlan() throws Exception {
+        LanNetworkPath primary = wifi("wlan0", "192.168.1.20", 91);
+        LanNetworkPath secondaryA = wifi("wlan1", "10.10.0.20", 92);
+        LanNetworkPath secondaryB = wifi("wlan2", "172.20.0.20", 93);
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Arrays.asList(primary, secondaryA, secondaryB),
+                Collections.<LanNetworkPath>emptyList(), Collections.<String>emptySet());
+
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, primary.network);
+
+        assertSame(primary, plan.primary());
+        assertEquals(2, plan.secondary().size());
+        assertTrue(plan.secondary().contains(secondaryA));
+        assertTrue(plan.secondary().contains(secondaryB));
+        assertEquals(3, plan.listenerCount());
+    }
+
 }
