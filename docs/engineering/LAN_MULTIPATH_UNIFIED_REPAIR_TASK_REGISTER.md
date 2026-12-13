@@ -17,7 +17,7 @@
 |---|---|---|---|
 | A1 | 审计群发发现入口、完整 Path Plan 来源、主/次路径任务生成及发送授权 | 调用链与缺口已明确；后续按 A2/A3 落地并服务级验证 | 已完成（审计） |
 | A2 | 完整 Path Plan 上有界并发 HELLO 调度 | 每条有效路径独立使用自己的 Lease/Socket/广播地址；有界、去重、超时；不借用主 Socket | 已完成（实现+服务级调度测试+完整 CI） |
-| A3 | HELLO→ACK→Challenge→Registry→群发目标服务级闭环 | 新 Peer 可由任一路径认证；仅验证路径进入目标集；失败路径不清空已验证路径 | 未开始 |
+| A3 | HELLO→ACK→Challenge→Registry→群发目标服务级闭环 | 认证必须绑定当前 nonce/ingress Lease/Socket/Generation；当前 Peer×Path Route 才能授权群发；路径失败隔离 | 已完成（服务级 admission/dispatch 测试+完整 CI） |
 | A4 | 发现任务与路径撤销/重建竞态 | 旧 Generation 任务失效；旧异步结果不能发布 Route 或清理新资源 | 未开始 |
 
 ## B. Secondary Listener 与 AP wildcard ingress
@@ -37,6 +37,20 @@
 | C2 | 服务重启后的重新认证 | 持久化 endpoint/peer 不能直接授予发送权；当前路径重新验证后才建立 Route | 未开始 |
 | C3 | VPN/MOBILE/default Network 变化 | 不因默认网络切换无条件撤销仍有效的 Wi-Fi LAN Path；仅受影响路径撤销 | 未开始 |
 | C4 | 多候选路径逐条验证与 Generation 隔离 | 候选独立成功/失败；单路径变化不影响其他路径；旧 Generation 不恢复为可发送 Route | 未开始 |
+
+
+## A3 完成说明
+
+- **协议边界已确认：** 对本机 HELLO 的 peer.ack 是 challenge response，不是无条件的“发现即可信”。只有匹配仍有效的 pending nonce，并通过 LanPeerChallengeAckPolicy 的 ingress path、captured socket/generation/resource lease、Peer ID、source port 及定向 endpoint 校验，才进入异步持久化和 Route admission。
+- **HELLO 接收端保持 suspect/verified 分离：** peer.hello 先经 observePeer() 持久化为观察记录；只有精确 ingress Lease 仍 current，且同一路径存在可回复的 UNICAST Lease，才发送 peer.ack。BROADCAST_INGRESS 不获得发送权限，也不借用主路径 Socket。
+- **唯一服务级 Route 提交边界：** TrackingService.admitVerifiedPeerRouteForCurrentIngress() 在 ACK 持久化后，先校验精确 Path/Socket/Generation 当前性，再调用 LanChatPathRegistry.recordVerifiedPeer()，随后重新校验 Listener epoch，并按 Peer + Path + Socket + Generation + Endpoint 取回 current binding。任何阶段失效都不返回 admission success。
+- **群发路由读取统一：** resolveCurrentPeerRouteForDispatch() 现在被 route freshness 检查、固定目标路由解析和 hasFreshLanChatPeerRoute() 共用。群发 payload 的多 Listener 路径只使用 Registry 中当前已验证的 Peer×Path binding；SQLite lan_peers 单 Peer 行仍是兼容提示，不是多路径权威状态或多 Listener 发送授权。原有单 Listener fallback 仍受精确 Generation、Listener 数量和 subnet 校验限制。
+- **多路径隔离：** 同一 Peer 可在 STA/AP 各自保存独立 Route；撤销 AP 不清除 STA；旧 Socket/Generation 的延迟 ACK 不能覆盖替代 Listener 的 Route。路径绑定失败只拒绝该路径，不以 Peer-wide cache 或数据库兼容行补发。
+- **消息收件人语义保持分离：** peer challenge 成功只建立可复用 Peer×Path Route，不会把新 Peer 追加入已存在的 Outbox recipient snapshot。首次发现窗口内的消息级目标仍须由该消息的 authenticated chat.ack / 分片 ACK 进入持久化目标账本，避免把“路由已验证”误当成“该消息已投递/应追加目标”。
+- **新增 TrackingServicePeerRouteAdmissionIntegrationTest：** 覆盖 secondary-only Route 可成为群发 dispatch binding、同一 Peer 的 STA/AP 双路保留、撤销单路不影响另一路、旧 Listener Generation ACK 拒绝、无 outstanding challenge 的 ACK 不建 Route；并断言未认证前不能解析出可发送目标。现有 LanPeerChallengeAckPolicyTest、LanChatPathRegistryTest 与 Python 源码契约测试共同覆盖 nonce/ingress admission 顺序及多路径注册语义。
+- **完整 CI：** Run #3633（49175946895）在提交 9b195c279ea2e9f83952e568dd22af8340e39b0b 上 completed / success，10/10 jobs 成功，包含 Python、Windows Socket/生命周期、三节点模拟器、Armbian package、Android 单元测试及 Debug/Release APK 构建。后续任务登记/测试同步提交会再次触发完整 CI。
+- 本批仅修改测试分支；未合并生产、未部署、未安装 APK、未改真机数据，也未安排真机测试。CI 通过不等于 AP/STA 真机现场验收；A4、B、C 仍保持未开始。
+
 
 ## 已有证据归档（不等于主线完成）
 

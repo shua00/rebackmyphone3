@@ -51,6 +51,8 @@ public class TrackingServicePeerRouteAdmissionIntegrationTest {
             assertTrue(service.admitVerifiedPeerRouteForCurrentIngress(
                     "peer-secondary", secondaryPath, peer, secondary, 41L,
                     NOW, NOW + 120_000L));
+            assertEquals("secondary-only authentication creates exactly one path route", 1,
+                    registry.getFreshPeerRoutes("peer-secondary", NOW + 1L).size());
 
             LanChatPathRegistry.RouteBinding target =
                     service.resolveCurrentPeerRouteForDispatch(
