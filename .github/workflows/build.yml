@@ -153,6 +153,10 @@ jobs:
         run: python -m py_compile server2.py lan_p2p_core.py lan_p2p_network_paths.py tests/test_server2_windows_lifecycle.py
       - name: Run native server2 process, Ready, UDP peer handshake, and graceful-stop gate
         run: python -m unittest discover -s tests -p test_server2_windows_lifecycle.py -v
+      - name: Validate Python build identity generator (Windows)
+        run: |
+          python -m py_compile tools/generate_build_identity.py tests/test_generate_build_identity.py
+          python -m unittest discover -s tests -p test_generate_build_identity.py -v
   validate-three-node-simulator:
     name: Validate three-node simulator (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
