@@ -3,7 +3,10 @@ package com.example.devicefinder;
 import java.util.List;
 
 /**
- * Fail-closed admission policy for wildcard ingress on an unrepresented AP interface.
+ * Fail-closed admission policy for receive-only wildcard HELLO ingress on an unrepresented AP interface.
+ * The wildcard socket uses a unique alternate HELLO destination port (never UDP/8888), filters
+ * source IPv4 to this exact candidate subnet, and admits only peer.hello. Every response and
+ * directed challenge must use the same path's separately owned UNICAST Lease.
  * Android Network-backed paths use Network.bindSocket and do not use this policy.
  */
 public final class LanChatBroadcastIngressPolicy {
