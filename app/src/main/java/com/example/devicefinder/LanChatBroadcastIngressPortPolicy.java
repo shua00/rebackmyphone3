@@ -31,6 +31,18 @@ final class LanChatBroadcastIngressPortPolicy {
             }
         }
         Collections.sort(candidates, Comparator.comparing(LanNetworkPath::diagnosticFingerprint));
+        // The complete plan is ordered primary-first. Preserve ingress for an AP-only
+        // primary even when more than three disjoint candidates compete for alternate ports.
+        if (!completeActivePaths.isEmpty() && completeActivePaths.get(0) != null) {
+            String primaryFingerprint = completeActivePaths.get(0).diagnosticFingerprint();
+            for (int i = 0; i < candidates.size(); i++) {
+                if (primaryFingerprint.equals(candidates.get(i).diagnosticFingerprint())) {
+                    LanNetworkPath primary = candidates.remove(i);
+                    candidates.add(0, primary);
+                    break;
+                }
+            }
+        }
         Map<String, Integer> assigned = new LinkedHashMap<>();
         int count = Math.min(candidates.size(), ALTERNATE_HELLO_PORTS.length);
         for (int i = 0; i < count; i++) {
