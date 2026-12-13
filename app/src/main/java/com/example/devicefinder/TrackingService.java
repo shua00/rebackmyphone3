@@ -4108,7 +4108,7 @@ public class TrackingService extends Service implements LocationListener {
                             + " error=" + failure.getClass().getSimpleName());
                 }
             } finally {
-                boolean retry = retryAllowed && !instance.isStopRequested() && !serviceDestroyed
+                boolean retry = !instance.isStopRequested() && !serviceDestroyed
                         && lanChatListenerRuntime.getInstance(fingerprint, role) == instance
                         && lanPathLifecycle.isCurrent(pathVersion)
                         && isApBroadcastIngressStillPlanned(fingerprint, ingressPort);
