@@ -10250,6 +10250,15 @@ public class TrackingService extends Service implements LocationListener {
                 && lanChatPathRegistry.isCurrentBinding(binding);
     }
 
+    /** Resolve only a current authenticated Peer×Path route for chat dispatch. */
+    LanChatPathRegistry.RouteBinding resolveCurrentPeerRouteForDispatch(
+            String peerId, String preferredPath, long nowElapsedMs) {
+        if (peerId == null || peerId.trim().isEmpty()) return null;
+        LanChatPathRegistry.RouteBinding binding = LanAdaptiveRouteSelector.selectPrimaryBinding(
+                lanChatPathRegistry, peerId, preferredPath, nowElapsedMs);
+        return binding != null && lanChatPathRegistry.isCurrentBinding(binding) ? binding : null;
+    }
+
     private boolean isCurrentLanChatIngress(String path, DatagramSocket socket, long generation) {
         if (serviceDestroyed || path == null || path.isEmpty()
                 || socket == null || generation < 0L || socket.isClosed()) return false;
