@@ -21,7 +21,7 @@ class GenerateBuildIdentityTests(unittest.TestCase):
             ("chat.py", "20261122-P2P-r2"),
         ):
             (root / filename).write_text(
-                'BUILD_VERSION = "{}"\\n'.format(version), encoding="utf-8")
+                'BUILD_VERSION = "{}"\n'.format(version), encoding="utf-8")
         subprocess.run(["git", "-C", str(root), "init"], check=True,
                        stdout=subprocess.DEVNULL)
         subprocess.run(["git", "-C", str(root), "config", "user.email", "ci@example.invalid"],
@@ -64,7 +64,7 @@ class GenerateBuildIdentityTests(unittest.TestCase):
                 root, output_path=root / "build_identity.json",
                 build_time_gmt8=FIXED_TIME, expected_commit="")
             (root / "chat.py").write_text(
-                'BUILD_VERSION = "20261213-chat-r3"\\n', encoding="utf-8")
+                'BUILD_VERSION = "20261213-chat-r3"\n', encoding="utf-8")
             updated = generate_build_identity(
                 root, output_path=root / "build_identity.json",
                 build_time_gmt8=FIXED_TIME, expected_commit="")
