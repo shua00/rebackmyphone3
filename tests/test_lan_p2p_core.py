@@ -2322,6 +2322,12 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("recordTargetSendError(", recovery_method)
         self.assertIn("tryLanChatFallbackDispatch(", recovery_method)
         self.assertIn("handleLanChatPrimaryDispatchFailure(", send_method)
+        self.assertIn("dispatchLanChatPrimaryTargetWithFallback(", send_method)
+        automatic_dispatch = extract_java_method(
+            tracking, "private boolean dispatchLanChatPrimaryTargetWithFallback("
+        )
+        self.assertIn("dispatchLanChatTargetPacket(", automatic_dispatch)
+        self.assertIn("handleLanChatPrimaryDispatchFailure(", automatic_dispatch)
         self.assertEqual(
             tracking.count("private boolean persistIncomingLanChat("), 1,
             "keep the compatibility overload private",
