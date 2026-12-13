@@ -1161,3 +1161,15 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - SIGTERM 后进程退出，TCP listener 不再接受连接，UDP socket 可重新绑定。Run #3561 / 49088120286：10 jobs success，Android APK job skipped；Python 729 passed / 2 skipped；RS/CH startup/ready/identity/shutdown 和 Armbian SV package job 均成功。
 - RS/CH ZIP 与 Artifact SHA256、构建时间及下载入口见 docs/PYTHON_SERVICE_BUILD_IDENTITY.md §8。Run #3560 首次失败是 TCP TIME_WAIT 检查误判，修正探测后 Run #3561 通过。
 - 本批只验证 Ubuntu CI 临时目录；Windows PC、Termux、Armbian 现场部署仍待验证。未部署、迁移数据库或重启服务；候选未合入生产，runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## 3.35 端点网络认知与跨路由通信演进方向（2026-12-13）
+
+- 已将跨路由通信、端点网络知识、拓扑认知、可组合通信方法和网络模型补丁的讨论收敛并纳入 [统一网络感知与自适应路由架构 §9](UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md#9-端点网络知识拓扑认知与模型适应后续架构方向)；该专题文档是设计细节的唯一承载处，不另建平行架构文档。
+- 保留的原则：网络环境采用多来源、带时效的事实描述；Peer Identity、Network Position、Endpoint Capability、Path Reachability 分离；通信方法按条件组合；路径可达性必须由指定 Peer×Path 上的认证双向验证证明；已验证 LAN 快路径优先；知识/策略层不得绕过现有 Registry、Lifecycle、Generation、Lease、Dispatch Gate 与业务可靠性边界。
+- 对“常见网络模型”的修正：不建立互斥的固定模型枚举。网络模型库仅作为可重叠拓扑模式和识别规则，不能由 SSID、IP、CIDR、接口名或单次探测结果推断可达。
+- 对“智能选择”的修正：初期采用确定性、可解释的规则与真实观测；样本不足时不做复杂加权评分，不引入在线机器学习。
+- 对“快速学习”的修正：Network Model Patch 仅是受控、版本化、可验证、可回滚的知识/策略增量；不下载执行任意代码，不改变身份认证、Listener 生命周期、ACK/Outbox 或路径授权。
+- 跨子网直连、主动出站会合、UDP NAT 穿透、协同桥接和服务器中继均列为后续研究能力；必须分别验证网络前置条件、安全授权、隐私、资源/费用和失败边界，不承诺 NAT 打洞普遍成功。
+- 当前优先级不变：当前 LAN P2P v2 普通 LAN、STA/AP、多路径生命周期和真机稳定性收敛优先；新方向不阻塞现有 P0，不授权生产运行时代码、协议、数据库、依赖或部署变更。
+- 本次仅更新架构原则和治理索引；无代码修改、无 CI、无真机测试。后续如进入设计冻结或实施，须遵守 Stage 0 → Framework Design Freeze → Implementation 门槛，并另行明确阶段授权。
