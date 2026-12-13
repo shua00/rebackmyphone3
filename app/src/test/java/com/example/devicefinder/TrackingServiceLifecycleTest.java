@@ -599,6 +599,8 @@ public class TrackingServiceLifecycleTest {
                     runtime.get(initial.snapshotFingerprint()));
             assertEquals(serviceGeneration + 1L,
                     ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get());
+            assertEquals("Path Plan restart must advance the Wi-Fi fingerprint cursor",
+                    changedSet.primaryWifiRouteFingerprint(), field(service, "wifiLanFingerprint"));
 
             // A second complete Path Plan may arrive before the old receive loop's finally
             // block clears activeLanChatListenerInstance. It must not retire the same
