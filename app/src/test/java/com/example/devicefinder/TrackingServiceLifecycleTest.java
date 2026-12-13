@@ -3619,6 +3619,8 @@ public class TrackingServiceLifecycleTest {
                     "CHAT_FRAGMENT_UNICAST_VERIFIED");
             assertFalse("Path A must not be reported as the successful primary dispatch after fallback",
                     recovered);
+            assertEquals("the real primary socket must send fragment zero then fail on fragment one",
+                    2, primarySendCount.get());
             assertArrayEquals(fragments.get(0), Arrays.copyOfRange(
                     receiveDatagram(primaryRemote).getData(), 0, fragments.get(0).length));
             assertFalse("Path A context must be invalid after injected socket failure",
