@@ -3770,7 +3770,13 @@ public class TrackingService extends Service implements LocationListener {
         Thread worker = instance.thread();
         if (worker != null && worker != Thread.currentThread()) worker.interrupt();
         lanChatListenerRuntime.removeInstance(instance);
-        secondaryListenerRetryAttempts.remove(instance.pathFingerprint);
+        if (instance.role == LanChatListenerKey.Role.BROADCAST_INGRESS) {
+            apBroadcastIngressPorts.remove(instance.pathFingerprint);
+            secondaryListenerRetryAttempts.remove(
+                    instance.pathFingerprint + "#BROADCAST_INGRESS");
+        } else {
+            secondaryListenerRetryAttempts.remove(instance.pathFingerprint);
+        }
     }
 
     private boolean isCurrentSecondaryLanChatListener(LanChatListenerInstance instance,
