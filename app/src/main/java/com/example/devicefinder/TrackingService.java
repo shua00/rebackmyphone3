@@ -3413,6 +3413,18 @@ public class TrackingService extends Service implements LocationListener {
             if (observed != null) revokeLanChatListenerResource(observed);
             synchronized (rescueLock) {
                 if (activeLanChatListenerInstance != observed) continue;
+                // A prior request may already have stopped this exact Instance and advanced
+                // the Service generation while its receive-loop finally block is still pending.
+                // Repeated callbacks must not advance the same retirement a second time.
+                if (observed != null && observed.isStopRequested()
+                        && observed.generation != lanSocketGeneration.get()) {
+                    if (nextWifiFingerprint != null) wifiLanFingerprint = nextWifiFingerprint;
+                    if (clearBoundWifiNetwork) {
+                        lanChatBoundWifiNetwork = null;
+                        rescueSocketBoundPath = null;
+                    }
+                    return observed.socket();
+                }
                 if (nextWifiFingerprint != null) wifiLanFingerprint = nextWifiFingerprint;
                 lanSocketGeneration.incrementAndGet();
                 if (clearBoundWifiNetwork) {
@@ -3940,6 +3952,14 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    static boolean shouldRestartPrimaryForWifiFingerprintChange(String previous,
+            String current, long generationBeforePathPlan, long generationAfterPathPlan) {
+        if (previous == null || current == null
+                || "ERROR".equals(current) || "UNAVAILABLE".equals(current)) return false;
+        return !previous.equals(current)
+                && generationBeforePathPlan == generationAfterPathPlan;
+    }
+
     private void refreshWifiLanTransport(String reason) {
         synchronized (lanPathReconcileLock) {
             try {
@@ -3947,7 +3967,10 @@ public class TrackingService extends Service implements LocationListener {
                 final LanTransferPathSet paths = currentLanTransferPathSet(cm);
                 // Publish one complete immutable Path Set to Chat and every Transfer resource.
                 // This prevents each subsystem from independently re-enumerating local interfaces
-                // for the same Network/AP event.
+                // for the same Network/AP event. Remember whether Chat already retired the primary
+                // Listener for this exact refresh so the Wi-Fi fingerprint check below does not
+                // retire the same resource incarnation a second time.
+                final long primaryGenerationBeforePathPlan = lanSocketGeneration.get();
                 refreshLanChatListenerPathPlan(cm, reason, paths);
                 refreshLanTransferTcpListener(reason, cm, paths);
                 String current = paths.primaryWifiRouteFingerprint();
@@ -3961,6 +3984,14 @@ public class TrackingService extends Service implements LocationListener {
                 synchronized (rescueLock) {
                     String previous = wifiLanFingerprint;
                     if (previous == null || previous.equals(current)) {
+                        wifiLanFingerprint = current;
+                        return;
+                    }
+                    if (!shouldRestartPrimaryForWifiFingerprintChange(previous, current,
+                            primaryGenerationBeforePathPlan, lanSocketGeneration.get())) {
+                        // Path Plan reconciliation already retired/replaced the primary for
+                        // this same snapshot. Keep the fingerprint cursor current and do not
+                        // perform a second Service-generation transition.
                         wifiLanFingerprint = current;
                         return;
                     }
