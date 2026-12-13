@@ -272,6 +272,14 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean hasFreshLanChatPeerRoute(",
         )
         self.assertIn("handleLanChatPrimaryDispatchFailure(", sender)
+        self.assertIn("dispatchLanChatPrimaryTargetWithFallback(", sender)
+        automatic_dispatch = self._method(
+            "private boolean dispatchLanChatPrimaryTargetWithFallback(",
+            "private boolean dispatchLanChatTargetPacket(",
+        )
+        self.assertIn("dispatchLanChatTargetPacket(", automatic_dispatch)
+        self.assertIn("handleLanChatPrimaryDispatchFailure(", automatic_dispatch)
+        self.assertIn("return false;", automatic_dispatch)
         self.assertIn("routeBinding != null", sender)
 
     def test_peer_challenge_nonce_is_bound_to_egress_listener_epoch(self):
