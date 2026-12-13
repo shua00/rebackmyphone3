@@ -148,7 +148,7 @@ _DIAG_ALLOWED_FIELDS = frozenset((
     "packet_type", "status", "is_new", "accepted", "persisted",
     "active_route", "sent_endpoint_route", "discovery_window",
     "acknowledged", "error_type", "lane", "component", "build_version",
-    "protocol_version", "git_commit", "build_time_gmt8", "build_dirty",
+    "protocol_version", "git_commit", "build_time_gmt8", "build_dirty", "build_identity_status",
     "runtime_instance_id", "config_fingerprint", "pid", "mode",
     "proxy_mode", "web_port", "udp_listen_port"
 ))
