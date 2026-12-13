@@ -266,3 +266,15 @@ Python 服务仍可单独启动、升级、回滚。它们无需彼此导入版�
 - README 已澄清 RS 最小包不包含 rescue2_admin_identity.py 和 cryptography，因此 Windows DPAPI 管理员身份功能在此包中不可用（不仅仅是 Termux 不可用）。
 - 最终 RS ZIP SHA256 a7ca4b2a969ae5e09d9b8e52bd4ba940adb99806678a711e32cb81c16b05db1f，Artifact 16664083730；最终 CH ZIP SHA256 6c44c51fc357b7878e1eea23f6c4ee2be8551b1ae4fee03070d3e48388f99aaf，Artifact 16664851611。Artifact digests 分别为 7fc9647402bacf43dba24c8fdeab83389a76171f74a03a49ed37a471112ab0e5 和 4ae49511da2c474204734e20a8527f8ad860408ffbf2648d2467be346590d845。
 - 该复验只刷新候选包说明和测试；不构成现场安装/运行验收，生产 runtime 仍冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+
+### 9.11 RS / CH 临时目录启动与身份/端口退出验收（Batch 5E，2026-12-13）
+
+- 候选分支 fix/rs-ch-minimal-packages-20261213，最终 HEAD d6da312fadd9bab9fa4c7d2179cf32de69b2ad22。新增工具化临时目录验收：解压 RS/CH 最小包到分离目录，使用隔离 TCP/UDP 端口、DB 与诊断日志启动实际服务进程。
+- RS headless listener 必须通过 HTTP /ready；CH 强制 DF_CHAT_MODE=standalone，将 SV URL 指向不可用地址，仍须 Ready 且 proxy_mode=false。两者诊断日志均要求 build_identity_status=verified。
+- 退出门禁：SIGTERM 后进程退出；TCP connect_ex 不再连接成功，UDP 端口可重新 bind。测试只操作临时目录，不触碰现有服务和数据。
+- Run #3561 / 49088120286：10 jobs success，Android APK job 按路径门禁 skipped；Python 729 passed / 2 skipped；RS/CH isolated startup/ready/verified/shutdown 全通过，Armbian SV package job 也成功。
+- RS ZIP SHA256 69104867c28c0f67fca92c051d9ec2cb3a370f55d925cc2a7185c03581270945，Artifact 16665515975，Artifact digest 91c2b381a568db83d77c7b9604baa571ca26989cd35c1f039629232e6f8be124。CH ZIP SHA256 d645c38d9ff3079dc1f9f006aa142a3f4d5dc58051dcd56c423a13636ed70694，Artifact 16664934101，Artifact digest 3a0f8a3e19333f30569a3d4ec15a899f4f42d0cc4efa25525a84a34646a4e09c。
+- 构建时间 2026-12-13T16:39:35+08:00，build_dirty=false。Run #3560 首次失败是测试脚本将 TCP TIME_WAIT 误判为 listener 未释放；改为 connect_ex 探测后，Run #3561 通过。
+- 此证据仅覆盖 Ubuntu CI 的临时目录实际进程启动与关闭，不代表 Windows/Termux/Armbian 现场部署。未安装/迁移/重启任何现有服务，候选未合入，生产 runtime 冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
