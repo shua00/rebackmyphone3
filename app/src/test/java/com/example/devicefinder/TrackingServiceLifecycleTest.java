@@ -3597,33 +3597,17 @@ public class TrackingServiceLifecycleTest {
             assertFalse("closed Path A listener must no longer be a usable route binding",
                     primaryBinding.isCurrentAndUsable());
             Method primaryDispatch = TrackingService.class.getDeclaredMethod(
-                    "dispatchLanChatTargetPacket", String.class, String.class,
+                    "dispatchLanChatPrimaryTargetWithFallback", String.class, String.class,
                     LanChatStore.class, LanChatDispatchContext.class, DatagramPacket.class,
-                    String.class, int.class, boolean.class);
+                    String.class, LanChatPathRegistry.RouteBinding.class, byte[].class, List.class);
             primaryDispatch.setAccessible(true);
-            Exception primaryFailure;
-            try {
-                primaryDispatch.invoke(service, messageId, remotePeer, isolatedStore,
-                        primaryContext, new DatagramPacket(immutableMessage, immutableMessage.length,
-                                primaryEndpoint.getAddress(), primaryEndpoint.getPort()),
-                        "CHAT_UNICAST_VERIFIED", -1, false);
-                throw new AssertionError("closed primary Path A socket must fail its real UDP dispatch");
-            } catch (java.lang.reflect.InvocationTargetException expected) {
-                assertTrue("primary UDP failure must be an IOException",
-                        expected.getCause() instanceof java.io.IOException);
-                primaryFailure = (Exception) expected.getCause();
-            }
-
-            // This is the same production recovery boundary now called by the send-loop catch.
-            Method recovery = TrackingService.class.getDeclaredMethod(
-                    "handleLanChatPrimaryDispatchFailure", String.class, String.class,
-                    LanChatPathRegistry.RouteBinding.class, byte[].class,
-                    List.class, LanChatStore.class, Exception.class);
-            recovery.setAccessible(true);
-            boolean dispatched = (Boolean) recovery.invoke(service, messageId, remotePeer,
-                    primaryBinding, immutableMessage, null, isolatedStore, primaryFailure);
-            assertTrue("production primary-failure handler must automatically dispatch over verified Path B",
-                    dispatched);
+            boolean primaryPathSent = (Boolean) primaryDispatch.invoke(service,
+                    messageId, remotePeer, isolatedStore, primaryContext,
+                    new DatagramPacket(immutableMessage, immutableMessage.length,
+                            primaryEndpoint.getAddress(), primaryEndpoint.getPort()),
+                    "CHAT_UNICAST_VERIFIED", primaryBinding, immutableMessage, null);
+            assertFalse("closed Path A must fail primary dispatch; fallback recovery is automatic",
+                    primaryPathSent);
 
             DatagramPacket received = receiveDatagram(fallbackRemote);
             assertEquals(body, new String(received.getData(), received.getOffset(),
