@@ -1137,3 +1137,11 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - CH 独立部署须显式 DF_CHAT_MODE=standalone；默认 auto 会在启动时探测 SV，proxy 模式依赖 SV HTTP/health。端口、DB、日志、数据目录矩阵和独立打包约束见 docs/PYTHON_SERVICE_BUILD_IDENTITY.md §5–6。
 - 已识别数据拆分风险：RS 与 SV 同目录时默认共用 chat_dedup.sqlite3；分目录包会改变共享关系。SV 的 track_history.db 与 uploads/* 依赖当前工作目录，P2P DB 固定脚本目录，尚无统一数据根目录配置。安装器实施前必须定义保留/迁移策略。
 - 本批没有创建 RS/CH 安装包或安装器，没有执行部署/服务重启；没有完成 Termux/Windows/Armbian 现场验证。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
+
+
+## 3.32 RS / CH 最小独立包自动化完成（Batch 5D，2026-12-13）
+
+- 候选分支 fix/rs-ch-minimal-packages-20261213，CI HEAD 68fbbff1767b6690e71161d025cc48ac96414ced。新增 RS/CH 通用包生成器、包完整性/可重复性测试和独立 CI job。
+- 两个包分别只包含自身服务脚本、build_identity.py、lan_p2p_core.py、lan_p2p_network_paths.py、匹配的 build_identity.json、DEPLOYMENT_README.md、manifest.json、SHA256SUMS；不包含另一服务、数据库、日志、上传数据、密钥或外部工具。CH 说明明确要求 DF_CHAT_MODE=standalone。
+- Run #3556 / 49086702054：10 jobs success，Android APK job 按路径门禁 skipped；Python 729 passed / 2 skipped；RS/CH 包精确文件集、hash 校验、可重复构建与 artifact 上传通过。RS ZIP SHA256 7ead35297dc41cd9f75a44efb00c8d3ff4a45ed1bfd7a791f73bde633d5ca7e7（Artifact 16664214047）；CH ZIP SHA256 6fd5ab8214b6e871c8bc8a33a506b1945b5c28622f2ad466b021d44e47ebb69b（Artifact 16664986141）。
+- 本批未安装/部署/切换服务，未迁移任何数据库，未修改服务运行逻辑或端口。候选包不合入生产；现场 Termux/Windows 验收未做。RS/SV 历史 dedup 数据共享迁移及 SV 数据根目录另行处理。Stage 0 继续 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 冻结。
