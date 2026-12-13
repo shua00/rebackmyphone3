@@ -46,6 +46,7 @@ on:
       - "unify_headers.py"
       - "tools/rescue2_diagnostic_simulator.py"
       - "tools/package_server2_deploy.py"
+      - "tools/package_python_component.py"
       - "tools/generate_build_identity.py"
       - "tools/armbian_candidate_preflight.py"
       - "deploy/armbian-server2/**"
@@ -232,8 +233,54 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+  package-rs-ch:
+    name: Build and verify minimal RS and CH packages
+    needs: [validate-python]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile and test package builder
+        run: |
+          python -m py_compile tools/package_python_component.py tests/test_python_component_package.py
+          python -m unittest discover -s tests -p test_python_component_package.py -v
+      - name: Build isolated RS and CH archives
+        run: |
+          python tools/package_python_component.py --component RS --source-root . --output-dir dist/rs
+          python tools/package_python_component.py --component CH --source-root . --output-dir dist/ch
+      - name: Verify exact archive contents and sidecar checksums
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          expected = {'build_identity.json', 'build_identity.py', 'DEPLOYMENT_README.md', 'lan_p2p_core.py', 'lan_p2p_network_paths.py', 'manifest.json', 'SHA256SUMS'}
+          for component, source in (('rs', 'rescue2.py'), ('ch', 'chat.py')):
+              paths = glob.glob(f'dist/{component}/*.zip')
+              assert len(paths) == 1, paths
+              with zipfile.ZipFile(paths[0]) as archive:
+                  names = set(archive.namelist())
+                  assert names == expected | {source}, (component, sorted(names))
+          PY
+          (cd dist/rs && sha256sum -c *.zip.sha256)
+          (cd dist/ch && sha256sum -c *.zip.sha256)
+      - name: Upload RS minimal package
+        uses: actions/upload-artifact@v4
+        with:
+          name: rescue2-rs-minimal-candidate
+          path: dist/rs/*
+          if-no-files-found: error
+      - name: Upload CH minimal package
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-ch-minimal-candidate
+          path: dist/ch/*
+          if-no-files-found: error
+
   build:
-    needs: [package-server2-armbian, detect-android-changes, validate-python, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [package-server2-armbian, package-rs-ch, detect-android-changes, validate-python, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:
