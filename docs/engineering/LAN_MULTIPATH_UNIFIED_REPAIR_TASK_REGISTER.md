@@ -15,7 +15,7 @@
 
 | 批次 | 任务 | 验收标准 | 状态 |
 |---|---|---|---|
-| A1 | 审计群发发现入口、完整 Path Plan 来源、主/次路径任务生成及发送授权 | 画清调用链；识别路径遗漏、主路径耦合、Lease/Generation 边界；形成可测试缺口 | 进行中 |
+| A1 | 审计群发发现入口、完整 Path Plan 来源、主/次路径任务生成及发送授权 | 调用链与缺口已明确；后续按 A2/A3 落地并服务级验证 | 已完成（审计） |
 | A2 | 完整 Path Plan 上有界并发 HELLO 调度 | 每条有效路径独立使用自己的 Lease/Socket/广播地址；有界、去重、超时；不借用主 Socket | 未开始 |
 | A3 | HELLO→ACK→Challenge→Registry→群发目标服务级闭环 | 新 Peer 可由任一路径认证；仅验证路径进入目标集；失败路径不清空已验证路径 | 未开始 |
 | A4 | 发现任务与路径撤销/重建竞态 | 旧 Generation 任务失效；旧异步结果不能发布 Route 或清理新资源 | 未开始 |
@@ -48,13 +48,18 @@
 
 ## A1 初始审计观察（待本批次补齐）
 
-- 群发发现路径存在主 Listener 的广播发送与 `sendCurrentSecondaryPathPeerHellos()` 次路径发现两个入口；次路径使用自己的 Listener Lease、Socket、Path Fingerprint/Generation。
-- 次路径发现按当前路径计划遍历实例，需进一步确认计划快照与每次群发的原子一致性，以及主路径与次路径是否都覆盖完整有效路径集合。
-- `reconcileLanChatSecondaryListeners()` 基于 `plan.primary()+plan.secondary()` 生成完整路径集；次路径 UNICAST listener 和 wildcard ingress 是分开的资源角色。
-- A1 仍需核对群发调度入口何时捕获 Path Plan、任务执行时是否重新验证计划/Lease、主广播失败是否会短路次路径；在这些点核实前不把 A1 标记完成。
+- 群发消息的发现由 `shouldDiscoverPeers` 受 `LanChatRetryPolicy.shouldRunPeerDiscovery(...)` 和 `peerDiscoveryInFlight` 限流；任务进入 `lanChatProbeExecutor`，先验证主 Listener Socket/Generation，再执行主广播和次路径发现。
+- 主路径广播地址目前来自 `preparedBroadcastAddress` 或 `getWifiBroadcastAddress()`，并以主 Listener 的 `socketDispatchContext` 发送；这是主路径发现，不代表完整 Path Plan。
+- 次路径通过 `sendCurrentSecondaryPathPeerHellos()` 读取 volatile `lanChatListenerPathPlan` 的 `secondary()`，逐条查找 `BROADCAST_INGRESS` 之外的 `UNICAST` Instance/Lease/Socket，并验证 `isCurrentSecondaryLanChatListener()` 后发送；每条路径使用自己的 Path Fingerprint/Generation、dispatch context 和 nonce。
+- `refreshLanChatListenerPathPlan()` 在 `lanPathReconcileLock` 下构造 `LanChatListenerPathPlan`，再在 `LanDispatchGate.withPathWrites(affected)` 内与 `LanPathLifecycle.reconcileCompletePlan()` 一起发布；不完整快照保留上一次完整计划。`reconcileLanChatSecondaryListeners()` 从 primary + secondary 完整列表安排次路径 Listener 和独立 wildcard ingress。
+- 已确认的调度缺口：群发发现 worker 在入口处要求主 Socket 仍 current；若主 Listener 在任务执行前失效，即使某个次路径 Lease 仍有效，该轮次也直接返回，次路径 HELLO 不会执行。此行为需在 A2/A4 明确是否允许“主路径失效但次路径独立可用”的发现。
+- 另一个验证缺口：次路径计划在 worker 内重新读取，非群发时捕获的同一 Path Plan 快照；虽然逐路径重新验证 Instance/Lease/Generation 可阻止旧资源发送，但尚无 TrackingService 测试证明一次发现窗口只消费同一完整计划，且每条有效路径恰好得到独立发现任务。
+- 主广播地址解析或主广播外层异常发生在次路径调用之前；异常会进入外层 catch，导致该轮次跳过次路径发现。每个端口的 send 异常虽单独捕获，但主广播准备阶段异常仍可能短路次路径。这是 A2 的明确修复/测试目标。
+- `reconcileLanChatSecondaryListeners()` 基于 `plan.primary()+plan.secondary()` 生成完整路径集；次路径 UNICAST listener 和 wildcard ingress 是分开的资源角色。已有组件级 Lease/Generation 保护，但尚无 A3 的服务级握手闭环。
+- A1 结论：完整 Path Plan 已存在并发布；次路径 HELLO 已实现，但调度仍被主 Listener 健康状态及主广播准备/异常路径耦合，且发现任务未捕获单一计划快照。A1 审计完成；不把现状判为 A 主线完成。
 
 ## 批次执行记录
 
 | 批次 | 提交 | CI | 结论 |
 |---|---|---|---|
-| A1 | 待完成 | 待完成 | 审计进行中 |
+| A1 | 5a533333（任务登记）及本次审计更新 | 基线 Run 49141824367：10/10 success；本次仅文档更新未产生 workflow run | 审计完成；发现主 Listener/主广播短路次路径的耦合，转 A2 修复 |
