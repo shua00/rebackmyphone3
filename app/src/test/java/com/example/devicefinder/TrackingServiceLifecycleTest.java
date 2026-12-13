@@ -663,6 +663,9 @@ public class TrackingServiceLifecycleTest {
             awaitPrimaryLease(runtime, initial.snapshotFingerprint());
             LanChatListenerRuntime.Lease oldLease = runtime.get(initial.snapshotFingerprint());
             assertNotNull(oldLease);
+            LanChatListenerInstance oldInstance =
+                    (LanChatListenerInstance) field(service, "activeLanChatListenerInstance");
+            assertNotNull(oldInstance);
 
             LanNetworkPath replacement = LanNetworkPath.localInterfaceCandidate("wlan0",
                     (Inet4Address) InetAddress.getByName("192.168.57.2"), 24,
@@ -681,7 +684,7 @@ public class TrackingServiceLifecycleTest {
             LanChatListenerInstance activeAfterOldCleanup =
                     (LanChatListenerInstance) field(service, "activeLanChatListenerInstance");
             assertTrue("old listener owner must be cleared before the handoff seam",
-                    activeAfterOldCleanup != oldLease.instance);
+                    activeAfterOldCleanup != oldInstance);
             if (activeAfterOldCleanup == null) {
                 assertFalse("no replacement owner means the listener-running flag must be clear",
                         (Boolean) field(service, "isListeningForRescue"));
