@@ -58,6 +58,7 @@ on:
       - "requirements-rescue2-admin.txt"
       - "chat.py"
       - "server2.py"
+      - "build_identity.py"
       - "tests/**"
       # Pipeline changes themselves
       - ".github/workflows/build.yml"
@@ -214,7 +215,7 @@ jobs:
         run: python tools/package_server2_deploy.py --source-root . --output-dir dist
       - name: Inspect archive manifest and checksum
         run: |
-          python -c "import zipfile,glob; p=glob.glob('dist/*.zip')[0]; z=zipfile.ZipFile(p); print(z.namelist()); assert len(z.namelist()) == 8"
+          python -c "import zipfile,glob; p=glob.glob('dist/*.zip')[0]; z=zipfile.ZipFile(p); names=set(z.namelist()); expected={'DEPLOYMENT_README.md','SHA256SUMS','armbian_candidate_preflight.py','build_identity.json','build_identity.py','lan_p2p_core.py','lan_p2p_network_paths.py','manifest.json','requirements-lan-p2p.txt','server2.py'}; print(sorted(names)); assert names == expected"
           cd dist
           sha256sum -c *.zip.sha256
       - name: Upload Armbian minimal deployment candidate
