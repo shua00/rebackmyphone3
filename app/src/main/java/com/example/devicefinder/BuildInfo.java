@@ -22,5 +22,11 @@ public final class BuildInfo {
 
     public static final String BUILD_VERSION = BuildConfig.AUTO_BUILD_VERSION + CUSTOM_TAG;
 
+    public static final String COMPONENT = "TS";
+    public static final String GIT_COMMIT = BuildConfig.GIT_COMMIT;
+    public static final String BUILD_DIRTY = BuildConfig.BUILD_DIRTY;
+    public static final String BUILD_TIME_GMT8 = BuildConfig.BUILD_TIME_GMT8;
+    public static final String CONFIG_FINGERPRINT = BuildConfig.CONFIG_FINGERPRINT;
+
     private BuildInfo() {}
 }
