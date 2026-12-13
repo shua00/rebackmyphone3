@@ -45,6 +45,9 @@ public class TrackingServicePeerRouteAdmissionIntegrationTest {
             registry.registerListener(secondaryPath, secondary, 41L);
             InetSocketAddress peer = endpoint("192.168.43.22", 8888);
 
+            assertNull("an observed or unknown peer has no send authority before challenge admission",
+                    service.resolveCurrentPeerRouteForDispatch(
+                            "peer-secondary", "primary-not-present", NOW));
             assertTrue(service.admitVerifiedPeerRouteForCurrentIngress(
                     "peer-secondary", secondaryPath, peer, secondary, 41L,
                     NOW, NOW + 120_000L));
