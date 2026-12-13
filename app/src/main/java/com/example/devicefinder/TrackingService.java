@@ -3950,6 +3950,206 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /**
+     * Start one receive-only wildcard ingress for a validated unrepresented AP path.
+     * It uses an alternate HELLO destination port; UDP/8888 remains exclusively owned
+     * by the path's UNICAST listener for chat payloads and ACKs.
+     */
+    private void startSecondaryLanChatBroadcastIngressListener(final LanNetworkPath path,
+            final LanPathVersion pathVersion, final int ingressPort,
+            final java.util.List<LanNetworkPath> completeActivePaths) {
+        if (path == null || pathVersion == null || completeActivePaths == null
+                || serviceDestroyed || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || !lanPathLifecycle.isCurrent(pathVersion)
+                || !serviceInstanceId.equals(pathVersion.serviceEpoch)
+                || !path.identity().equals(pathVersion.pathIdentity)
+                || !LanChatBroadcastIngressPolicy.canOpenWildcardIngress(path, completeActivePaths)
+                || !LanChatBroadcastIngressPortPolicy.isReservedIngressPort(ingressPort)) return;
+        final String fingerprint = path.diagnosticFingerprint();
+        final LanChatListenerKey.Role role = LanChatListenerKey.Role.BROADCAST_INGRESS;
+        if (fingerprint == null || fingerprint.isEmpty()
+                || lanChatListenerRuntime.getInstance(fingerprint, role) != null
+                || apBroadcastIngressPorts.containsKey(fingerprint)) return;
+
+        final LanPathResourceOwner resourceOwner =
+                new LanPathResourceOwner(pathVersion, lanPathLifecycle);
+        final LanChatListenerInstance instance =
+                new LanChatListenerInstance(fingerprint, role, pathVersion,
+                        pathVersion.pathGeneration, resourceOwner);
+        final java.util.concurrent.atomic.AtomicBoolean installed =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        boolean installGateOpen = lanDispatchGate.withPathWrites(
+                java.util.Collections.singletonList(path.identity()), () -> {
+                    if (serviceDestroyed || !lanPathLifecycle.isCurrent(pathVersion)
+                            || !isApBroadcastIngressStillPlanned(fingerprint, ingressPort)
+                            || lanChatListenerRuntime.getInstance(fingerprint, role) != null) return;
+                    if (!lanChatListenerRuntime.installInstance(instance)) return;
+                    Integer previousPort = apBroadcastIngressPorts.putIfAbsent(fingerprint, ingressPort);
+                    if (previousPort == null || previousPort == ingressPort) {
+                        installed.set(true);
+                    } else {
+                        lanChatListenerRuntime.removeInstance(instance);
+                    }
+                });
+        if (!installGateOpen || !installed.get()) {
+            instance.requestStop();
+            return;
+        }
+
+        final java.util.List<LanNetworkPath> completePaths =
+                java.util.Collections.unmodifiableList(new java.util.ArrayList<>(completeActivePaths));
+        Thread worker = new Thread(() -> {
+            DatagramSocket socket = null;
+            boolean retryAllowed = true;
+            try {
+                if (serviceDestroyed || instance.isStopRequested()
+                        || Thread.currentThread().isInterrupted()) return;
+                socket = new DatagramSocket(null);
+                final DatagramSocket candidateSocket = socket;
+                final java.util.concurrent.atomic.AtomicBoolean attached =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                boolean attachGateOpen = lanDispatchGate.withPathWrites(
+                        java.util.Collections.singletonList(path.identity()), () -> {
+                            if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
+                                    && lanChatListenerRuntime.getInstance(fingerprint, role) == instance) {
+                                attached.set(instance.attachSocket(candidateSocket));
+                            }
+                        });
+                if (!attachGateOpen || !attached.get()) {
+                    throw new java.net.SocketException("AP ingress instance no longer accepts socket");
+                }
+
+                LanSocketBinding.bindDatagramApBroadcastIngressSocket(
+                        path, socket, ingressPort, completePaths);
+                final java.util.concurrent.atomic.AtomicReference<LanChatListenerRuntime.Lease> registered =
+                        new java.util.concurrent.atomic.AtomicReference<>();
+                boolean registerGateOpen = lanDispatchGate.withPathWrites(
+                        java.util.Collections.singletonList(path.identity()), () -> {
+                            if (serviceDestroyed || instance.isStopRequested()
+                                    || !lanPathLifecycle.isCurrent(pathVersion)
+                                    || lanChatListenerRuntime.getInstance(fingerprint, role) != instance
+                                    || !isApBroadcastIngressStillPlanned(fingerprint, ingressPort)) return;
+                            registered.set(lanChatListenerRuntime.register(
+                                    fingerprint, role, candidateSocket, pathVersion, instance.resourceOwner));
+                        });
+                if (!registerGateOpen || registered.get() == null) {
+                    throw new java.net.SocketException("AP broadcast ingress became stale during bind");
+                }
+                LanChatListenerRuntime.Lease lease = registered.get();
+                final LanChatDispatchContext ingressContext = LanChatDispatchContext.capture(
+                        lanChatListenerRuntime, socket, fingerprint, role, lease.generation);
+                if (ingressContext == null) {
+                    throw new java.net.SocketException("AP broadcast ingress Lease became stale after publication");
+                }
+                if (!instance.markIngressReady()) {
+                    throw new java.net.SocketException("AP broadcast ingress stopped before READY");
+                }
+                secondaryListenerRetryAttempts.remove(fingerprint + "#BROADCAST_INGRESS");
+                FileLogger.log(this, "CHAT", "AP broadcast ingress bound path=" + fingerprint
+                        + " role=BROADCAST_INGRESS port=" + ingressPort
+                        + " replyRole=UNICAST");
+                byte[] buffer = new byte[4096];
+                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                while (isCurrentSecondaryLanChatListener(instance, socket, lease)
+                        && isApBroadcastIngressStillPlanned(fingerprint, ingressPort)) {
+                    packet.setLength(buffer.length);
+                    socket.receive(packet);
+                    if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
+                    if (!LanChatBroadcastIngressPolicy.acceptsSource(path, packet.getAddress())) continue;
+                    long receivedAt = android.os.SystemClock.elapsedRealtime();
+                    handleSecondaryLanRealtimePacket(socket, packet, receivedAt, ingressContext);
+                }
+            } catch (Exception failure) {
+                if (failure instanceof java.net.BindException) retryAllowed = false;
+                if (!instance.isStopRequested() && !serviceDestroyed) {
+                    FileLogger.log(this, "CHAT", "AP broadcast ingress unavailable path="
+                            + fingerprint + " port=" + ingressPort
+                            + " error=" + failure.getClass().getSimpleName());
+                }
+            } finally {
+                boolean retry = retryAllowed && !instance.isStopRequested() && !serviceDestroyed
+                        && lanChatListenerRuntime.getInstance(fingerprint, role) == instance
+                        && lanPathLifecycle.isCurrent(pathVersion)
+                        && isApBroadcastIngressStillPlanned(fingerprint, ingressPort);
+                revokeLanChatListenerResource(instance);
+                if (socket != null && !socket.isClosed()) {
+                    try { socket.close(); } catch (Exception ignored) { }
+                }
+                lanChatListenerRuntime.removeInstance(instance);
+                apBroadcastIngressPorts.remove(fingerprint, Integer.valueOf(ingressPort));
+                if (retry) scheduleApBroadcastIngressRetry(
+                        path, fingerprint, pathVersion, ingressPort, completePaths);
+            }
+        }, "LAN-UDP-AP-Ingress-" + serviceInstanceId);
+
+        final java.util.concurrent.atomic.AtomicBoolean threadAttached =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        boolean attachThreadGateOpen = lanDispatchGate.withPathWrites(
+                java.util.Collections.singletonList(path.identity()), () -> {
+                    if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
+                            && lanChatListenerRuntime.getInstance(fingerprint, role) == instance) {
+                        threadAttached.set(instance.attachThread(worker));
+                    }
+                });
+        if (!attachThreadGateOpen || !threadAttached.get()) {
+            revokeLanChatListenerResource(instance);
+            lanChatListenerRuntime.removeInstance(instance);
+            apBroadcastIngressPorts.remove(fingerprint, Integer.valueOf(ingressPort));
+            return;
+        }
+        if (serviceDestroyed || !lanPathLifecycle.isCurrent(pathVersion)
+                || lanChatListenerRuntime.getInstance(fingerprint, role) != instance) {
+            revokeLanChatListenerResource(instance);
+            lanChatListenerRuntime.removeInstance(instance);
+            apBroadcastIngressPorts.remove(fingerprint, Integer.valueOf(ingressPort));
+            return;
+        }
+        try {
+            worker.start();
+        } catch (RuntimeException startFailure) {
+            revokeLanChatListenerResource(instance);
+            lanChatListenerRuntime.removeInstance(instance);
+            apBroadcastIngressPorts.remove(fingerprint, Integer.valueOf(ingressPort));
+            FileLogger.log(this, "CHAT", "AP broadcast ingress worker could not start path="
+                    + fingerprint + " error=" + startFailure.getClass().getSimpleName());
+            scheduleApBroadcastIngressRetry(path, fingerprint, pathVersion, ingressPort, completePaths);
+        }
+    }
+
+    private boolean isApBroadcastIngressStillPlanned(String fingerprint, int ingressPort) {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        if (plan == null || fingerprint == null) return false;
+        java.util.List<LanNetworkPath> paths = new java.util.ArrayList<>();
+        paths.add(plan.primary());
+        paths.addAll(plan.secondary());
+        Integer planned = LanChatBroadcastIngressPortPolicy.assignPorts(paths).get(fingerprint);
+        return planned != null && planned == ingressPort;
+    }
+
+    private void scheduleApBroadcastIngressRetry(LanNetworkPath path, String fingerprint,
+            LanPathVersion pathVersion, int ingressPort,
+            java.util.List<LanNetworkPath> completePaths) {
+        if (path == null || fingerprint == null || pathVersion == null || serviceDestroyed
+                || !lanPathLifecycle.isCurrent(pathVersion)
+                || !isApBroadcastIngressStillPlanned(fingerprint, ingressPort)) return;
+        final String retryKey = fingerprint + "#BROADCAST_INGRESS";
+        java.util.concurrent.atomic.AtomicInteger attempts =
+                secondaryListenerRetryAttempts.computeIfAbsent(
+                        retryKey, ignored -> new java.util.concurrent.atomic.AtomicInteger());
+        int attempt = attempts.incrementAndGet();
+        long delayMs = (long) Math.min(
+                300_000L, 5_000L * Math.pow(3, Math.min(attempt - 1, 4)));
+        scheduleLanChatTask("ap-broadcast-ingress-retry-" + fingerprint, () -> {
+            if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
+                    && lanChatListenerRuntime.getInstance(
+                            fingerprint, LanChatListenerKey.Role.BROADCAST_INGRESS) == null
+                    && isApBroadcastIngressStillPlanned(fingerprint, ingressPort)) {
+                startSecondaryLanChatBroadcastIngressListener(
+                        path, pathVersion, ingressPort, completePaths);
+            }
+        }, delayMs);
+    }
+
     private void scheduleSecondaryLanChatListenerRetry(
             LanNetworkPath path, String fingerprint, LanPathVersion pathVersion) {
         if (path == null || fingerprint == null || pathVersion == null || serviceDestroyed
