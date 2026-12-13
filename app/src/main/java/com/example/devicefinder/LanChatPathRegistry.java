@@ -247,6 +247,23 @@ public final class LanChatPathRegistry {
     }
 
     /**
+     * Resolve the sole live unicast path without allocating a route list. This is important
+     * when a preferred/primary path has just retired but one independently owned STA/AP path
+     * remains. The returned route is still bound to that exact listener epoch.
+     */
+    public synchronized RouteBinding getOnlyFreshPeerRouteBinding(String peer, long now) {
+        if (peer == null || peer.trim().isEmpty()) return null;
+        LanChatListenerKey onlyKey = null;
+        for (LanChatListenerKey key : listeners.keySet()) {
+            if (key.role != LanChatListenerKey.Role.UNICAST) continue;
+            if (onlyKey != null) return null;
+            onlyKey = key;
+        }
+        return onlyKey == null ? null
+                : getFreshPeerRouteBinding(peer, onlyKey.pathFingerprint, now);
+    }
+
+    /**
      * Capture each fresh authenticated route together with the exact listener/socket epoch.
      * This is the preferred send-side API: callers must not re-resolve a listener by path
      * after obtaining a route, because a listener replacement could otherwise cross epochs.
