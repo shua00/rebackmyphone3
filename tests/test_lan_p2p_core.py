@@ -5451,7 +5451,7 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertLess(lock, call)
         self.assertNotIn("InetAddress.getByName(target.endpointIp)", send)
         self.assertNotIn("preparedCachedEndpoints", source)
-        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", internal)
+        self.assertIn("resolveCurrentPeerRouteForDispatch(", internal)
         self.assertIn("target.endpointIp", internal)
         self.assertIn("lanChatProbeExecutor.execute(", internal)
         resolve = internal.index("InetAddress.getByName(challengeIp)")
