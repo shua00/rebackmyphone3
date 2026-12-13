@@ -4254,7 +4254,7 @@ public class TrackingService extends Service implements LocationListener {
                     try {
                         // A queued task may run after reconciliation. Never retarget it to a
                         // newer plan: only the exact captured plan and its current Lease may send.
-                        if (serviceDestroyed || lanChatListenerPathPlan != capturedPlan
+                        if (serviceDestroyed || !capturedPlan.isSamePlanInstance(lanChatListenerPathPlan)
                                 || !isSecondaryPathStillPlanned(fingerprint)) return;
                         LanChatListenerInstance instance = lanChatListenerRuntime.getInstance(
                                 fingerprint, LanChatListenerKey.Role.UNICAST);
