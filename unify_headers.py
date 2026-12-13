@@ -296,7 +296,7 @@ def extract_history_entries(header_text, kind):
                 s = line.strip()
                 if s.startswith("=") or s == "-->" or s == "*/" or s == '"""':
                     break
-                m_date = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)
+                m_date = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)$', s)
                 if m_date:
                     if current_time:
                         entries.append((current_time, "；".join(current_items)))
@@ -313,7 +313,7 @@ def extract_history_entries(header_text, kind):
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -781,7 +781,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -1700,7 +1700,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -2168,7 +2168,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+), s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -2636,7 +2636,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -3555,7 +3555,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -4474,7 +4474,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -5393,7 +5393,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -5861,7 +5861,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+), s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -6329,7 +6329,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
@@ -7248,7 +7248,7 @@ if __name__ == '__main__':
                 s = re.sub(r'^[\s\*#]+', '', line).strip()
                 if not s or s.startswith("=") or s in ("*/", '"""'):
                     continue
-                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+(.+)$', s)
+                m = re.match(r'^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?:\s+[+-]\d{2}:\d{2})?)?)\s+(.+)$', s)
                 if m:
                     entries.append((m.group(1).strip(), m.group(2).strip()))
 
