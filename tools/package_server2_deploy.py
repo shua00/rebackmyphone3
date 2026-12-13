@@ -59,8 +59,9 @@ def _component_identity(source_root):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         commit = "unavailable"
     status = _git_output(source_root, "status", "--porcelain", "--untracked-files=no")
+    build_time = (os.environ.get("DF_BUILD_TIME_GMT8", "").strip()
+                  or datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds"))
     dirty = bool(status)
-    build_time = (os.environ.get("DF_BUILD_TIME_GMT8", "").strip()\n                  or datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds"))
     return {
         "schema_version": 1,
         "git_commit": commit,
