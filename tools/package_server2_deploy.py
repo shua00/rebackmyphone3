@@ -45,7 +45,7 @@ def _component_identity(source_root):
                                 ("CH", "chat.py")):
         source = (source_root / filename).read_bytes()
         text = source.decode("utf-8")
-        match = re.search(r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']',
+        match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
                           text, re.MULTILINE)
         if not match:
             raise ValueError("{} BUILD_VERSION not found".format(filename))
@@ -89,7 +89,7 @@ def build_package(source_root, output_dir):
     if not preflight_path.is_file():
         raise FileNotFoundError("candidate preflight tool missing: {}".format(preflight_path))
     preflight = preflight_path.read_bytes()
-    build_identity_bytes = (json.dumps(build_identity, ensure_ascii=False, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    build_identity_bytes = (json.dumps(build_identity, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
     server_text = payload["server2.py"].decode("utf-8")
     version_match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
