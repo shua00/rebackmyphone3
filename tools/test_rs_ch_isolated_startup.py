@@ -45,9 +45,18 @@ def _wait_ready(url, process, log_path, timeout=20):
 
 
 def _assert_port_released(port, kind):
-    sock_type = socket.SOCK_STREAM if kind == "tcp" else socket.SOCK_DGRAM
-    with socket.socket(socket.AF_INET, sock_type) as sock:
-        sock.bind(("127.0.0.1", port))
+    if kind == "tcp":
+        # A recently closed HTTP connection can remain in TIME_WAIT and make
+        # bind() fail even though no listener exists. Probe the listener instead.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.5)
+            result = sock.connect_ex(("127.0.0.1", port))
+            if result == 0:
+                raise AssertionError("TCP listener still accepts connections on {}".format(port))
+        return
+    # UDP has no connection/TIME_WAIT state; successful bind proves release.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("0.0.0.0", port))
 
 
 def _run_component(component, archive_path, root):
