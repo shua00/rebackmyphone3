@@ -1173,3 +1173,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 跨子网直连、主动出站会合、UDP NAT 穿透、协同桥接和服务器中继均列为后续研究能力；必须分别验证网络前置条件、安全授权、隐私、资源/费用和失败边界，不承诺 NAT 打洞普遍成功。
 - 当前优先级不变：当前 LAN P2P v2 普通 LAN、STA/AP、多路径生命周期和真机稳定性收敛优先；新方向不阻塞现有 P0，不授权生产运行时代码、协议、数据库、依赖或部署变更。
 - 本次仅更新架构原则和治理索引；无代码修改、无 CI、无真机测试。后续如进入设计冻结或实施，须遵守 Stage 0 → Framework Design Freeze → Implementation 门槛，并另行明确阶段授权。
+
+
+## 3.36 LAN P2P 三设备统一基准测试与机制价值台账（2026-12-13）
+
+- 新增 [LAN_P2P_THREE_DEVICE_BASELINE_AND_MECHANISM_VALUE_LEDGER.md](LAN_P2P_THREE_DEVICE_BASELINE_AND_MECHANISM_VALUE_LEDGER.md)，作为研发价值审计后的执行方案和机制价值台账唯一承载文档；不另建平行总控。
+- 统一 A/B/C 三设备（ZTE A2023BH / Redmi Note 8 / Redmi 4X）Baseline/Candidate 测试流程，覆盖三节点发现、六个有向消息方向、普通/8700-byte 长消息、逐目标群发、无 Internet Wi-Fi、热点、网络断开恢复、AP/地址变化、VPN、空闲资源与 24 小时稳定性。
+- 明确 Baseline/Candidate 必须固定 commit、APK SHA-256、设备和网络条件；每场景最低重复次数、指标定义、硬性失败、相对退化判定和证据包格式。禁止清库、清队列、重装掩盖问题；PC 服务若参与必须使用隔离进程/目录/端口/数据库。
+- 机制台账按 KEEP、KEEP / SIMPLIFY、VALIDATE、DEFER、REJECT 分类；当前保留 Peer Identity、Peer×Path、Generation、Lease/Owner、Dispatch Gate、ACK/Inbox/Outbox 核心机制；NetworkCallback/Snapshot、Listener churn、Discovery 负载、Secondary-only egress、Python 旧版兼容性列为需要验证；跨子网/NAT/Relay/在线学习暂缓。
+- 当前状态：PLAN READY / FIELD BASELINE NOT RUN / NO CODE CHANGE AUTHORIZED。文档建立不代表三设备测试已执行，也不代表任何候选安装、生产合并或部署授权。
