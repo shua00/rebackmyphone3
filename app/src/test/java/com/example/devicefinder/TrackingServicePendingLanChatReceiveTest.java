@@ -100,4 +100,13 @@ public class TrackingServicePendingLanChatReceiveTest {
                 receive.registerAckTarget("payload", target(2)));
         assertFalse(receive.stored);
     }
+    @Test public void duplicateSameIngressDoesNotConsumeAnotherAckTargetSlot() throws Exception {
+        TrackingService.PendingLanChatReceive receive = new TrackingService.PendingLanChatReceive("payload");
+        assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.QUEUED,
+                receive.registerAckTarget("payload", target(7)));
+        assertEquals(TrackingService.PendingLanChatReceive.AckTargetRegistration.QUEUED,
+                receive.registerAckTarget("payload", target(7)));
+        assertEquals("same socket/path lease is coalesced", 1, receive.completeAndSnapshot(true).size());
+    }
+
 }
