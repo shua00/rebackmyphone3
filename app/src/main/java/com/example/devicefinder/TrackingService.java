@@ -3900,6 +3900,8 @@ public class TrackingService extends Service implements LocationListener {
                 if (!instance.markIngressReady()) {
                     throw new java.net.SocketException("Secondary listener instance stopped before READY");
                 }
+                // Start receive-only AP ingress only after its same-path UNICAST reply Lease is READY.
+                reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
 
                 FileLogger.log(this, "CHAT", "Secondary LAN listener bound exact path="
                         + path.diagnosticFingerprint() + " port=8888");
@@ -3968,6 +3970,19 @@ public class TrackingService extends Service implements LocationListener {
                     + fingerprint + " error=" + startFailure.getClass().getSimpleName());
             scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion);
         }
+    }
+
+    private boolean isPathUnicastListenerReady(LanNetworkPath path) {
+        if (path == null) return false;
+        String fingerprint = path.diagnosticFingerprint();
+        LanChatListenerInstance instance = lanChatListenerRuntime.getInstance(
+                fingerprint, LanChatListenerKey.Role.UNICAST);
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(
+                fingerprint, LanChatListenerKey.Role.UNICAST);
+        return instance != null && instance.isIngressReady() && lease != null
+                && lease.pathVersion != null && lease.pathVersion.equals(instance.pathVersion)
+                && lanChatListenerRuntime.isCurrent(lease)
+                && lanPathLifecycle.isCurrent(lease.pathVersion);
     }
 
     /**
@@ -4142,8 +4157,16 @@ public class TrackingService extends Service implements LocationListener {
         java.util.List<LanNetworkPath> paths = new java.util.ArrayList<>();
         paths.add(plan.primary());
         paths.addAll(plan.secondary());
+        LanNetworkPath candidate = null;
+        for (LanNetworkPath path : paths) {
+            if (path != null && fingerprint.equals(path.diagnosticFingerprint())) {
+                candidate = path;
+                break;
+            }
+        }
         Integer planned = LanChatBroadcastIngressPortPolicy.assignPorts(paths).get(fingerprint);
-        return planned != null && planned == ingressPort;
+        return candidate != null && planned != null && planned == ingressPort
+                && isPathUnicastListenerReady(candidate);
     }
 
     private void scheduleApBroadcastIngressRetry(LanNetworkPath path, String fingerprint,
@@ -11292,6 +11315,8 @@ public class TrackingService extends Service implements LocationListener {
                 // A published Socket is not a ready Listener until its exact ingress Lease
                 // has been captured and validated. Only this point resets failure backoff.
                 lanChatListenerRetryBackoff.markReady();
+                // AP wildcard ingress may start only after this exact-path UNICAST Lease is READY.
+                reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
                 FileLogger.log(this, "UDP", "✅ 监听已绑定 8888");
                 // Announce and resume queued work only after the receive-side Lease is valid.
                 scheduleLanChatTask("listener-peer-beacon", this::broadcastLanPeerHello, 300L);
