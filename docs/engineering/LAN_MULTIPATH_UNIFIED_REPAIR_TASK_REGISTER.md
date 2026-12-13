@@ -16,7 +16,7 @@
 | 批次 | 任务 | 验收标准 | 状态 |
 |---|---|---|---|
 | A1 | 审计群发发现入口、完整 Path Plan 来源、主/次路径任务生成及发送授权 | 调用链与缺口已明确；后续按 A2/A3 落地并服务级验证 | 已完成（审计） |
-| A2 | 完整 Path Plan 上有界并发 HELLO 调度 | 每条有效路径独立使用自己的 Lease/Socket/广播地址；有界、去重、超时；不借用主 Socket | 未开始 |
+| A2 | 完整 Path Plan 上有界并发 HELLO 调度 | 每条有效路径独立使用自己的 Lease/Socket/广播地址；有界、去重、超时；不借用主 Socket | 已完成（实现+服务级调度测试+完整 CI） |
 | A3 | HELLO→ACK→Challenge→Registry→群发目标服务级闭环 | 新 Peer 可由任一路径认证；仅验证路径进入目标集；失败路径不清空已验证路径 | 未开始 |
 | A4 | 发现任务与路径撤销/重建竞态 | 旧 Generation 任务失效；旧异步结果不能发布 Route 或清理新资源 | 未开始 |
 
@@ -63,3 +63,15 @@
 | 批次 | 提交 | CI | 结论 |
 |---|---|---|---|
 | A1 | 5a533333（任务登记）及本次审计更新 | 基线 Run 49141824367：10/10 success；本次仅文档更新未产生 workflow run | 审计完成；发现主 Listener/主广播短路次路径的耦合，转 A2 修复 |
+| A2 | 525d360a / e5852e2a / fc0c24e8 / 7501956c / 70fb6738 | Run 49148207557：10/10 jobs completed/success | 完成；次路径独立有界调度，不再受主路径 Listener/广播准备/发送异常短路；未做真机验收 |
+
+
+## A2 完成说明
+
+- `TrackingService` 在发现窗口开始时捕获同一个不可变 `LanChatListenerPathPlan`，并在主路径 challenge ingress 注册及主广播 worker 之前，逐条为 secondary path 提交独立任务。
+- 次路径任务使用各自 UNICAST Listener、Socket、Lease、广播地址和独立 nonce；不借用主 Socket。执行器为 2 个工作线程、64 项有界队列；按 Path Fingerprint + 捕获计划指纹去重。
+- Worker 执行前要求捕获计划仍是当前计划实例，并重新校验路径仍在计划中、Listener Instance/Lease/Socket 仍 current。路径计划被替换后，旧任务直接退出，不转用新计划资源。
+- 主 Listener 失效、主路径广播地址解析失败、主路径发送异常或主 challenge ingress 注册失败，都发生在次路径任务已经独立排队之后，不再阻断次路径任务。
+- 新增 `TrackingServiceSecondaryDiscoverySchedulingTest`，验证无主 Listener Socket/Lease 时仍为两条次路径分别排队，并验证同指纹的新计划不能被旧任务接管；同步更新 Python 源码契约测试。
+- 首次 CI Run 49147852126 发现旧 Python 契约测试仍绑定旧 helper 名称，已随实现边界更新；修正后的 Run 49148028752 Python 校验成功，Run 49148207557 完整 10/10 jobs 成功（含 Android `testDebugUnitTest`、Debug/Release APK 构建和 Python/Windows 验证）。
+- 本批只修改测试分支；没有合并生产、部署、安装 APK 或安排真机测试。CI 通过不代表 AP/STA 真机多路径现场验收完成。
