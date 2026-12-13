@@ -115,6 +115,44 @@ public class LanChatListenerRuntimeTest {
         }
     }
 
+    @Test public void retiringBroadcastIngressRolePreservesSamePathUnicastPeerRoute() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("ap0",
+                (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.43.1"),
+                24, (java.net.Inet4Address) java.net.InetAddress.getByName("192.168.43.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("role-retirement-epoch");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner unicastOwner = new LanPathResourceOwner(version, lifecycle);
+        LanPathResourceOwner ingressOwner = new LanPathResourceOwner(version, lifecycle);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        DatagramSocket unicast = socket(), ingress = socket();
+        try {
+            LanChatListenerRuntime.Lease unicastLease = runtime.register(
+                    path.diagnosticFingerprint(), LanChatListenerKey.Role.UNICAST,
+                    unicast, version, unicastOwner);
+            LanChatListenerRuntime.Lease ingressLease = runtime.register(
+                    path.diagnosticFingerprint(), LanChatListenerKey.Role.BROADCAST_INGRESS,
+                    ingress, version, ingressOwner);
+            java.net.InetSocketAddress endpoint = new java.net.InetSocketAddress(
+                    "192.168.43.20", 8888);
+            registry.recordVerifiedPeer("peer-role", path.diagnosticFingerprint(), endpoint,
+                    1_000L, 3_000L, unicast, unicastLease.generation);
+
+            assertTrue(runtime.remove(ingressLease));
+            ingressOwner.revoke();
+            assertTrue(runtime.isCurrent(unicastLease));
+            LanChatPathRegistry.RouteBinding binding = registry.getFreshPeerRouteBinding(
+                    "peer-role", path.diagnosticFingerprint(), 2_000L);
+            assertNotNull("removing receive-only AP ingress must not revoke UNICAST route", binding);
+            assertTrue(binding.isCurrentAndUsable());
+            assertEquals(endpoint, binding.route.endpoint);
+        } finally {
+            unicast.close();
+            ingress.close();
+        }
+    }
+
     @Test public void staleLeaseCannotRemoveReplacementOnSamePath() throws Exception {
         LanChatPathRegistry registry = new LanChatPathRegistry();
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
