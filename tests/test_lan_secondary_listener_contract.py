@@ -496,5 +496,54 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("LanChatListenerKey.Role.BROADCAST_INGRESS", self.source)
 
 
+    def test_broadcast_ingress_is_receive_only_and_replies_on_same_path_unicast_lease(self):
+        handler = self._method(
+            "private boolean handleAuthenticatedLanPacket(",
+            "private boolean isRecentlyExecuted(",
+        )
+        self.assertIn("ingressContext.role == LanChatListenerKey.Role.BROADCAST_INGRESS", handler)
+        self.assertIn("!LanChatBroadcastIngressPolicy.allowsFrameType(type)", handler)
+        hello = handler[handler.index('if ("peer.hello".equals(type))'):]
+        self.assertIn("captureUnicastReplyContext(", hello)
+        self.assertIn("replyContext.isCurrent()", hello)
+        self.assertIn("sendLanUdpPacket(replyContext, response", hello)
+        self.assertNotIn("sendLanUdpPacket(ingressContext", hello)
+
+    def test_listener_teardown_revokes_before_close_and_compare_removes_instance(self):
+        stop = self._method(
+            "private void stopSecondaryLanChatListener(",
+            "private boolean isCurrentSecondaryLanChatListener(",
+        )
+        self.assertLess(stop.index("revokeLanChatListenerResource(instance)"),
+                        stop.index("socket.close()"))
+        self.assertLess(stop.index("socket.close()"),
+                        stop.index("lanChatListenerRuntime.removeInstance(instance)"))
+        instance_finally = self._method(
+            "private void startSecondaryLanChatListener(",
+            "private boolean isSecondaryPathStillPlanned(",
+        )
+        self.assertIn("lanChatListenerRuntime.removeInstance(instance)", instance_finally)
+        runtime = (ROOT / "app/src/main/java/com/example/devicefinder/LanChatListenerRuntime.java").read_text(encoding="utf-8")
+        self.assertIn("instances.get(expected.listenerKey) != expected", runtime)
+        self.assertIn("leases.get(expected.listenerKey) != expected", runtime)
+
+    def test_ap_ingress_bind_conflict_uses_bounded_retry_instead_of_permanent_suppression(self):
+        ingress = self._method(
+            "private void startSecondaryLanChatBroadcastIngressListener(",
+            "private void scheduleSecondaryLanChatListenerRetry(",
+        )
+        self.assertIn("catch (Exception failure)", ingress)
+        self.assertNotIn("retryAllowed", ingress)
+        self.assertIn("if (retry) scheduleApBroadcastIngressRetry(", ingress)
+        retry = self._method(
+            "private void scheduleApBroadcastIngressRetry(",
+            "private void ",
+        )
+        self.assertIn("Math.min(300_000L", retry)
+        self.assertIn("5_000L * Math.pow(3", retry)
+        self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", retry)
+        self.assertIn("isApBroadcastIngressStillPlanned(fingerprint, ingressPort)", retry)
+
+
 if __name__ == "__main__":
     unittest.main()
