@@ -1441,11 +1441,25 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - 事件详情：`GOV-2026-12-13-RECEIVE-ORDINARY-03`。
 
 
-## 2026-12-13 普通消息 ACK target 原子准入（GOV-2026-12-13-RECEIVE-ORDINARY-04）
 
-- 候选分支 `test/trackingservice-network-snapshot-extraction-20261212`；runtime `d787d2433f3d37e663efcf514ca85915839538cc`；测试 `3bf9b1172dabbe35876083f98c978e5305c4f072`。
-- `PendingLanChatReceive` 现将 ACK target 登记与 durable completion snapshot 收敛为同步原子方法；明确 `QUEUED / ACK_NOW / REJECTED` 三种结果，覆盖待提交、已持久化、持久化失败、8-target 上限和正文冲突。
-- 新增五项并发/边界单元测试。Push Run #3450 completed/success（1/1），但仅执行 `assembleDebug`；没有执行 `testDebugUnitTest`，所以测试尚未被 CI 执行。APK Artifact ID `16646488818`。
-- 本批不改生产分支。生产 TrackingService Blob `b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03`、生产总控 Blob `279b5585542a99dd1cfaeaec4c518ddc94f73c02` 经复核未变。
-- 证据等级：主源码编译/Debug APK 构建通过；新增单元测试等待 testDebugUnitTest 与完整 CI；没有真机验证。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
-- 事件详见 `GOV-2026-12-13-RECEIVE-ORDINARY-04`。
+
+## 2026-12-13 普通消息 ACK target 原子准入与并发恢复回归（GOV-2026-12-13-RECEIVE-ORDINARY-04）
+
+- 候选分支：`test/trackingservice-network-snapshot-extraction-20261212`；最终候选代码 HEAD：`1f3e30c870e2818e52aebf759b0d1339d291bdb3`。
+- Runtime 实施提交：`d787d2433f3d37e663efcf514ca85915839538cc`；测试/契约迭代：`bed250ef7634efa8072b21ff7fcd53af190aa367`、`e8b056aabe2c9d1fbd25db9dac03f19bb250e1d3`、`f226721da49a2c1abeaef38aa8ccb4e85f9a513d`、`1c5306da4e67d716eb58d6ef0d0860abf40b280c`、`f5fd0740ec7dca83d8fd1858f671c59f66322cb4`、`a3b8211880b9bc9d4fc44366540e4bc0c9d0c0d5`、`86ae1ffe0b28e226c296b1cbfd2eb915deddd6f8`、`1f3e30c870e2818e52aebf759b0d1339d291bdb3`。
+- 设计收敛：`PendingLanChatReceive.registerAckTarget()` 在 receive 对象 monitor 下原子返回 `QUEUED / ACK_NOW / REJECTED`；`completeAndSnapshot()` 在同一 monitor 下发布 Inbox durable result 并冻结 ACK target 快照。待提交重复 ingress 纳入同一快照；持久化完成后新 ingress 走当前路径即时 ACK；持久化失败、正文冲突或 target 上限超限均不授权 ACK。最大 target 数仍为 8。
+- 不新增 Manager、线程、持久化字段、协议字段或依赖；不扩大旧 Listener Lease 权限。发送仍经原有 `sendLanChatReceiveAck()` 的精确 ingress context 当前性校验。
+- Android 测试：新增 `TrackingServicePendingLanChatReceiveTest` 7 项测试，覆盖快照前重复 ingress、提交后即时 ACK、完成与重复登记并发屏障、8 target 上限、正文冲突、持久化失败、同一路径重复 target 合并；并将既有 `LanChatPendingReceiveTest` 迁移到新 API。并发测试使用 CountDownLatch + AtomicReference，确保工作线程异常传回 JUnit，不留静默线程失败。
+- Python 源码契约测试同步调整到新 API：`tests/test_lan_p2p_core.py` 与 `tests/test_lan_chat_ingress_ownership_contract.py`，不再绑定旧实现细节。
+- CI 过程透明记录：
+  - Run #3450 / `49045006474`：首次 `create_file` 工具误将候选测试文件写到默认 `main`，该 Run 仅执行 `assembleDebug`，不是候选分支验收。随后用提交 `c45d6fe974734c814bcd9f7922c7d183889cef9e` 删除误写文件；main 上未改 runtime。候选测试文件随后经 Git tree/commit API 正确加入候选分支。
+  - Run #3452 / `49045361049`：2 个旧 Python 源码契约断言仍依赖 `samePayload/addAckTarget` 字面实现而失败；已调整为检查新原子 API 的状态顺序。
+  - Run #3454 / `49045564361`：修复后剩 1 个 Python 契约测试将 ACK 搜索位置错误放在 worker 持久化之前；改为从 `persistIncomingLanChat` 之后检查 ACK。
+  - Run #3456 / `49045737157`：Python 703 项通过，但本次 push 只变更 Python tests，路径门控跳过 Android build；不作为 Android 验收。
+  - Run #3457 / `49045886942`：Android unit-test compile 发现既有 `LanChatPendingReceiveTest` 仍调用旧 `addAckTarget` 6 处；已迁移测试到 `registerAckTarget/completeAndSnapshot`。
+  - Run #3458 / `49046117648`：完整 10/10 Jobs 成功，Android unit tests 和 APK 两变体通过。之后又强化并发测试的线程异常传播，并再次执行最终完整 CI。
+- 最终 CI Run [#3459](https://github.com/shua00/rebackmyphone3/actions/runs/49046568025)，Run ID `49046568025`，head SHA `1f3e30c870e2818e52aebf759b0d1339d291bdb3`，completed/success，10/10 Jobs success：Python 703 tests / 2 skipped；Windows socket binding；server2 Windows lifecycle；Rescue2 Windows/Ubuntu；three-node simulator Windows/Ubuntu；Armbian package；Android `testDebugUnitTest`、Debug APK 与 Slim Release APK 全部通过。
+- Artifacts：`app-diagnostic-and-slim-apks` ID `16646744908`，ZIP 859,303 bytes，SHA256 `8f93ce7c7e86fdf0b14451d983c39c135fda4f73b61d5431b9e24c4f6674d0ce`；`server2-armbian-minimal-candidate` ID `16647107822`，123,259 bytes，SHA256 `5d8783092c65166b0a14afad3b41fe68e5d86ffaf3bdda465dedfd39f234265b`。
+- 证据边界：这是候选分支单元测试/源代码契约/跨语言 CI 通过，不是 ZTE、Note8、R4X 真机多路径 ACK/空口回程测试；不能据此宣称 Android 实际设备消息已闭环。
+- 生产权威分支复核：`feature/lan-p2p-v2-only` 的 TrackingService Blob 仍为 `b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03`，Governance Master Blob 仍为 `279b5585542a99dd1cfaeaec4c518ddc94f73c02`；生产分支未修改，生产同步未授权。
+- Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
