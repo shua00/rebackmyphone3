@@ -4043,7 +4043,6 @@ public class TrackingService extends Service implements LocationListener {
                 java.util.Collections.unmodifiableList(new java.util.ArrayList<>(completeActivePaths));
         Thread worker = new Thread(() -> {
             DatagramSocket socket = null;
-            boolean retryAllowed = true;
             try {
                 if (serviceDestroyed || instance.isStopRequested()
                         || Thread.currentThread().isInterrupted()) return;
@@ -4103,7 +4102,6 @@ public class TrackingService extends Service implements LocationListener {
                     handleSecondaryLanRealtimePacket(socket, packet, receivedAt, ingressContext);
                 }
             } catch (Exception failure) {
-                if (failure instanceof java.net.BindException) retryAllowed = false;
                 if (!instance.isStopRequested() && !serviceDestroyed) {
                     FileLogger.log(this, "CHAT", "AP broadcast ingress unavailable path="
                             + fingerprint + " port=" + ingressPort
