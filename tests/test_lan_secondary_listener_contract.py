@@ -443,7 +443,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         policy = (ROOT / "app/src/main/java/com/example/devicefinder/LanChatBroadcastIngressPolicy.java").read_text(encoding="utf-8")
         self.assertIn("LanChatBroadcastIngressPolicy.canOpenWildcardIngress(path, completeActivePaths)", binding)
         self.assertIn("socket.bind(new java.net.InetSocketAddress(port))", binding)
-        self.assertIn("LanChatBroadcastIngressPolicy.acceptsSource", policy)
+        self.assertIn("boolean acceptsSource(", policy)
         self.assertIn('return "peer.hello".equals(frameType)', policy)
         # TrackingService keeps one exact-bound UNICAST socket per path on UDP/8888.
         # A second wildcard socket on the same port is not enabled until Android/OEM
