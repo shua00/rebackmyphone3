@@ -1048,3 +1048,29 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 
 - 生产权威分支 runtime 未改；本次只更新治理文档。候选不整体合并，不授予生产同步授权。
 - 无新真机证据；Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。CI 成功不等于设备验证或 Stage 0 Exit。
+
+
+## 3.25 Peer Route Registry Admission 与单行兼容标记竞争修复候选（2026-12-13）
+
+### 精确候选与 CI
+
+- 本次写入前生产权威分支 HEAD：`ec95f9eca7b92c911dcd25892ac7ad41e8e17d28`；本次只更新治理文档，不修改生产 runtime。
+- 隔离候选最终代码/测试 SHA：`909f454d02095236f4b276ae276db234464d4dbd`，分支 `test/trackingservice-network-snapshot-extraction-20261212`。
+- 候选 Run [49073326862](https://github.com/shua00/rebackmyphone3/actions/runs/49073326862)（#3496）completed/success，10/10 Jobs success：Android `testDebugUnitTest`、Debug APK、Slim Release APK；Python **703 tests / 2 skipped**；Windows Socket Binding、server2 Windows lifecycle、Rescue2 reference model Windows/Ubuntu、三节点模拟 Windows/Ubuntu、Armbian minimal package 均通过。
+- Artifact：APK ZIP ID `16659032329`，860,435 bytes；Armbian package ID `16658339263`，123,259 bytes。ZIP digest 不等于 APK 文件 SHA256；本轮未提取 APK 单文件 SHA。
+- 中间 Run #3494 曾被旧 Python 源码契约测试拦截：它仍要求 `registry_marker` 必须作为挑战 admission failure。该断言与新语义不符，已更新契约测试；最终 Run #3496 在含运行时代码与修正后测试的精确 SHA 上全量通过。不是 Python 服务运行时失败。
+
+### 竞争根因与候选修复
+
+- `peer.ack` 由单线程 `lanChatControlExecutor` 提交；`peer.hello` 由独立单线程 `lanChatPeerExecutor` 调用 `observePeer()`。两者会并发更新 SQLite `lan_peers` 的同一个 Peer 行。
+- `upsertPeer()` 写入已验证 endpoint/Path/Generation 后，如果另一条路径的 `peer.hello` 在 `markPeerRouteRegistryAdmitted()` 前观察到不同 endpoint/networkScope，`observePeer()` 会将单行记录重置为 suspect 并清空已验证路径字段，导致随后 marker CAS 返回 false。
+- 这只说明 peer-wide SQLite 兼容提示没有提交；不等于已经通过 nonce challenge、并已写入 `LanChatPathRegistry` 的精确 Peer×Path Route 失效。旧代码却在 CAS false 时直接 return，既不释放 challenge latch，也不安排 Outbox retry wake。
+- 候选将提交结果拆分：只有 marker CAS 成功才更新 peer-wide compatibility cache；若 marker 未提交，但原始 ingress context 仍 current 且 `findCurrentPeerRouteBinding()` 仍确认同一 Peer/Path/Socket/Generation/Endpoint，则保留该内存 Route、释放 challenge waiter 并唤醒该 Peer 的 Outbox。若 ingress 或 Path Route 已撤销，仍然 fail closed。
+- 新增 `LanPeerRouteAdmissionPolicy`，明确 waiter completion 与 compatibility-cache promotion 两个不同准入条件；新增确定性交错测试覆盖 `upsertPeer → observePeer(不同 endpoint) → marker CAS failure`，同时确认原 Path Registry Route 仍 current。另有策略测试确保 marker 未提交不会阻断当前 Route 完成，但 stale ingress 或 retired Route 仍不能完成挑战。
+- `lan_peers` 一 Peer 一行的 schema 保持不变；没有引入数据库迁移、额外线程、定时器或第三方依赖。该修复不把不同路径端点强行写入单一 peer-wide cache。
+
+### 验证边界与下一步
+
+- Run #3496 证明候选源码、Android 单测/Debug/Slim Release 构建及跨端自动化回归通过；不证明该 CAS 竞争已在 ZTE/Note8/R4X 真机复现或现场问题全部消失。
+- 当前生产 runtime 未修改，候选不整体合并；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 下一步以最终候选 APK 做真实 STA/AP/多网卡切换与 Peer 路由恢复验证；同时补齐 PC `server2` runtime log，与 Android/Rescue2 按 messageId、source endpoint、ACK 发送/接收时间线对齐，区分发送重试、ACK 丢失与 Path 变化。
