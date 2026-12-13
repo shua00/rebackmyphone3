@@ -3,6 +3,7 @@
 # Android APK compilation is path-gated; docs/changelog-only commits
 # Path-scoped LAN chat route-binding changes are Android build inputs via app/**.
 # Batch C: keep the Android instrumentation/unit-test and APK build gate enabled for the runtime multi-path discovery integration.
+# CI rerun after an unrelated callback-registration timing test hit its 3-second test barrier.
 # do not start this workflow.
 # ============================================================
 name: Build APK
