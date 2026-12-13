@@ -126,7 +126,7 @@ class Server2WindowsLifecycleTests(unittest.TestCase):
             data_dir = workdir / "data"
             code_dir.mkdir()
             data_dir.mkdir()
-            for name in ("server2.py", "lan_p2p_core.py", "lan_p2p_network_paths.py"):
+            for name in ("server2.py", "build_identity.py", "lan_p2p_core.py", "lan_p2p_network_paths.py"):
                 shutil.copy2(ROOT / name, code_dir / name)
             log_path = workdir / "server2.log"
             env = os.environ.copy()
