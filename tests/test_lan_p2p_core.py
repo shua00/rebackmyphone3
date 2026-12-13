@@ -6781,7 +6781,7 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         receiver = extract_java_method(source, "private void processAuthenticatedLanChatFragment(")
         coordinator_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentReceiveCoordinator.java").read_text(encoding="utf-8")
         pipeline = extract_java_method(coordinator_source, "static Result receive(")
-        self.assertIn("persistIncomingLanChat(", receiver)
+        self.assertIn("persistIncomingLanChatWithSenderTimestamp(", receiver)
         self.assertIn("sendAuthenticatedChatAck(", receiver)
         self.assertIn('"delivered".equals(state)', pipeline)
         self.assertIn("acks.sendFinalAck()", pipeline)
