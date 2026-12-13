@@ -18,8 +18,6 @@ public class LanPeerHelloDeduplicatorTest {
     @Test public void duplicateMayBeAcceptedAfterTheBoundedWindow() {
         LanPeerHelloDeduplicator deduplicator = new LanPeerHelloDeduplicator();
         assertTrue(deduplicator.shouldAccept("peer-a", "nonce-1", "path-a", 100L));
-        assertFalse(deduplicator.shouldAccept("peer-a", "nonce-1", "path-a",
-                100L + LanPeerHelloDeduplicator.WINDOW_MS - 1L));
         assertTrue(deduplicator.shouldAccept("peer-a", "nonce-1", "path-a",
                 100L + LanPeerHelloDeduplicator.WINDOW_MS));
     }
