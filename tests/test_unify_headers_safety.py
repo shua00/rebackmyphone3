@@ -91,7 +91,7 @@ class HeaderSafetyTests(unittest.TestCase):
             with open(backup, "wb") as stream:
                 stream.write(b"original")
             with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", root,
-                                                  "--restore", rel]):
+                                                  "--restore", rel, "--apply"]):
                 with contextlib.redirect_stdout(io.StringIO()):
                     with self.assertRaises(SystemExit) as raised:
                         unify_headers.main()
@@ -113,7 +113,10 @@ class HeaderSafetyTests(unittest.TestCase):
                 stream.write(b"older-backup")
             cfg = {"kind": "java", "style": "single", "title": "Example"}
             with mock.patch.dict(unify_headers.FILES_CONFIG, {rel: cfg}, clear=True):
-                with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", root]):
+                with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", root, "--apply",
+                                                  "--build-batch", "TEST-BATCH",
+                                                  "--change-time", "2026-12-13 09:00 +08:00",
+                                                  "--change-summary", "test fixture"]):
                     with contextlib.redirect_stdout(io.StringIO()):
                         with self.assertRaises(SystemExit) as raised:
                             unify_headers.main()
