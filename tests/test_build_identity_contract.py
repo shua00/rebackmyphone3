@@ -1,4 +1,3 @@
-import ast
 import hashlib
 import json
 import os
@@ -9,7 +8,12 @@ import tempfile
 import unittest
 from unittest import mock
 
+from build_identity import load_build_identity
+
 ROOT = os.path.dirname(os.path.dirname(__file__))
+BUILD_TIME = "2026-12-13T15:30:00+08:00"
+COMMIT = "b" * 40
+COMPONENTS = (("rescue2.py", "RS"), ("server2.py", "SV"), ("chat.py", "CH"))
 
 
 class BuildIdentityContractTests(unittest.TestCase):
@@ -17,25 +21,38 @@ class BuildIdentityContractTests(unittest.TestCase):
         with open(os.path.join(ROOT, relative_path), "r", encoding="utf-8") as stream:
             return stream.read()
 
+    def component_manifest(self, root, filenames=None):
+        filenames = filenames or [name for name, _ in COMPONENTS]
+        components = {}
+        for filename, component in COMPONENTS:
+            source_path = os.path.join(root, filename)
+            if filename not in filenames:
+                continue
+            source = open(source_path, "rb").read()
+            source_text = source.decode("utf-8")
+            match = re.search(r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']',
+                              source_text, re.MULTILINE)
+            self.assertIsNotNone(match, filename)
+            components[component] = {
+                "build_version": match.group(1),
+                "source_sha256": hashlib.sha256(source).hexdigest(),
+                "source_file": filename,
+            }
+        return {
+            "schema_version": 1,
+            "git_commit": COMMIT,
+            "build_time_gmt8": BUILD_TIME,
+            "build_dirty": False,
+            "components": components,
+        }
+
     def assert_python_identity(self, path, component, startup_event):
         source = self.read(path)
         self.assertIn('COMPONENT = "' + component + '"', source)
         self.assertIn("RUNTIME_INSTANCE_ID = uuid.uuid4().hex", source)
         self.assertIn("def _build_identity_fields():", source)
-        self.assertIn("hashlib.sha256(", source)
-        for field in (
-            '"component": COMPONENT',
-            '"build_version": BUILD_VERSION',
-            '"protocol_version": PROTOCOL_VERSION',
-            '"git_commit": git_commit',
-            '"build_time_gmt8":',
-            '"build_dirty": build_dirty',
-            '"runtime_instance_id": RUNTIME_INSTANCE_ID',
-            '"config_fingerprint": config_fingerprint',
-        ):
-            self.assertIn(field, source)
-        for env_name in ("DF_GIT_COMMIT", "DF_BUILD_TIME_GMT8", "DF_BUILD_DIRTY"):
-            self.assertIn(env_name, source)
+        self.assertIn("from build_identity import load_build_identity", source)
+        self.assertIn("return load_build_identity(", source)
         self.assertIn(startup_event, source)
 
     def test_rescue2_identity_contract(self):
@@ -58,71 +75,70 @@ class BuildIdentityContractTests(unittest.TestCase):
             "chat.py", "CH",
             '_diag_event("chat_startup", **_build_identity_fields()'
         )
-        for field in ("component", "git_commit", "build_time_gmt8",
-                      "build_dirty", "runtime_instance_id", "config_fingerprint"):
-            self.assertIn('"' + field + '"', source)
 
-    def load_identity_function(self, relative_path, component):
-        source = self.read(relative_path)
-        tree = ast.parse(source, filename=relative_path)
-        function = next(node for node in tree.body
-                        if isinstance(node, ast.FunctionDef)
-                        and node.name == "_build_identity_fields")
-        module = ast.Module(body=[function], type_ignores=[])
-        namespace = {
-            "hashlib": hashlib,
-            "_json": json,
-            "os": os,
-            "re": re,
-            "COMPONENT": component,
-            "BUILD_VERSION": "test-build-version",
-            "PROTOCOL_VERSION": 2,
-            "RUNTIME_INSTANCE_ID": "test-runtime-instance",
-            "CONFIG_FINGERPRINT_INPUT": {"port": 8888, "mode": "test"},
-        }
-        exec(compile(module, relative_path, "exec"), namespace)
-        return namespace["_build_identity_fields"]
+    def test_component_versions_remain_independent(self):
+        versions = {}
+        for filename, component in COMPONENTS:
+            match = re.search(r'^BUILD_VERSION\\s*=\\s*["\\']([^"\\']+)["\\']',
+                              self.read(filename), re.MULTILINE)
+            self.assertIsNotNone(match)
+            versions[component] = match.group(1)
+        self.assertEqual(set(versions), {"RS", "SV", "CH"})
+        self.assertEqual(len(versions), 3)
 
-    def test_python_identity_fields_are_runtime_values(self):
-        for path, component in (
-            ("rescue2.py", "RS"),
-            ("server2.py", "SV"),
-            ("chat.py", "CH"),
-        ):
-            build_identity = self.load_identity_function(path, component)
-            with mock.patch.dict(os.environ, {
-                "DF_GIT_COMMIT": "a" * 40,
-                "DF_BUILD_TIME_GMT8": "2026-12-13T15:00:00+08:00",
-                "DF_BUILD_DIRTY": "false",
-            }):
-                identity = build_identity()
-            self.assertEqual(identity["component"], component)
-            self.assertEqual(identity["build_version"], "test-build-version")
-            self.assertEqual(identity["protocol_version"], 2)
-            self.assertEqual(identity["git_commit"], "a" * 40)
-            self.assertEqual(identity["build_time_gmt8"], "2026-12-13T15:00:00+08:00")
-            self.assertEqual(identity["build_dirty"], "false")
-            self.assertEqual(identity["runtime_instance_id"], "test-runtime-instance")
-            self.assertRegex(identity["config_fingerprint"], r"^[0-9a-f]{16}$")
+    def test_python_identity_fields_are_manifest_verified(self):
+        with tempfile.TemporaryDirectory() as temp_root:
+            for filename, _ in COMPONENTS:
+                shutil.copyfile(os.path.join(ROOT, filename),
+                                os.path.join(temp_root, filename))
+            manifest = self.component_manifest(temp_root)
+            manifest_path = os.path.join(temp_root, "build_identity.json")
+            with open(manifest_path, "w", encoding="utf-8") as stream:
+                json.dump(manifest, stream)
+            with mock.patch.dict(os.environ, {"DF_BUILD_IDENTITY_PATH": manifest_path}):
+                for filename, component in COMPONENTS:
+                    item = manifest["components"][component]
+                    identity = load_build_identity(
+                        component, item["build_version"], 2,
+                        os.path.join(temp_root, filename), "runtime-test", "a" * 16
+                    )
+                    self.assertEqual(identity["component"], component)
+                    self.assertEqual(identity["git_commit"], COMMIT)
+                    self.assertEqual(identity["build_time_gmt8"], BUILD_TIME)
+                    self.assertEqual(identity["build_dirty"], "false")
+                    self.assertEqual(identity["build_identity_status"], "verified")
+                    self.assertEqual(identity["runtime_instance_id"], "runtime-test")
 
-    def test_python_identity_invalid_environment_is_unavailable(self):
-        build_identity = self.load_identity_function("chat.py", "CH")
-        with mock.patch.dict(os.environ, {
-            "DF_GIT_COMMIT": "not-a-commit",
-            "DF_BUILD_TIME_GMT8": "",
-            "DF_BUILD_DIRTY": "maybe",
-        }):
-            identity = build_identity()
-        self.assertEqual(identity["git_commit"], "unavailable")
-        self.assertEqual(identity["build_time_gmt8"], "unavailable")
-        self.assertEqual(identity["build_dirty"], "unavailable")
+    def test_missing_or_mismatched_manifest_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temp_root:
+            source_path = os.path.join(temp_root, "chat.py")
+            shutil.copyfile(os.path.join(ROOT, "chat.py"), source_path)
+            missing = load_build_identity("CH", "20261122-P2P-r2", 2,
+                                          source_path, "runtime", "f" * 16)
+            self.assertEqual(missing["git_commit"], "unavailable")
+            self.assertEqual(missing["build_identity_status"], "unavailable")
+            manifest = self.component_manifest(ROOT)
+            manifest["components"]["CH"]["source_sha256"] = "0" * 64
+            manifest_path = os.path.join(temp_root, "build_identity.json")
+            with open(manifest_path, "w", encoding="utf-8") as stream:
+                json.dump(manifest, stream)
+            with mock.patch.dict(os.environ, {"DF_BUILD_IDENTITY_PATH": manifest_path}):
+                invalid = load_build_identity("CH", "20261122-P2P-r2", 2,
+                                              source_path, "runtime", "f" * 16)
+            self.assertEqual(invalid["git_commit"], "unavailable")
+            self.assertEqual(invalid["build_identity_status"], "invalid")
 
     def test_python_services_emit_startup_identity_events(self):
         with tempfile.TemporaryDirectory() as temp_root:
+            for filename, _ in COMPONENTS:
+                shutil.copyfile(os.path.join(ROOT, filename),
+                                os.path.join(temp_root, filename))
+            manifest = self.component_manifest(temp_root)
+            manifest_path = os.path.join(temp_root, "build_identity.json")
+            with open(manifest_path, "w", encoding="utf-8") as stream:
+                json.dump(manifest, stream)
             env = {
-                "DF_GIT_COMMIT": "b" * 40,
-                "DF_BUILD_TIME_GMT8": "2026-12-13T15:30:00+08:00",
-                "DF_BUILD_DIRTY": "false",
+                "DF_BUILD_IDENTITY_PATH": manifest_path,
                 "DF_RESCUE_DB_PATH": os.path.join(temp_root, "rescue.sqlite"),
                 "DF_RESCUE_DIAG_LOG_PATH": os.path.join(temp_root, "rescue.log"),
                 "DF_CHAT_DB_PATH": os.path.join(temp_root, "chat.sqlite"),
@@ -140,9 +156,7 @@ class BuildIdentityContractTests(unittest.TestCase):
                         ("server2.py", "server2_startup"),
                         ("chat.py", "chat_startup"),
                     ):
-                        local_copy = os.path.join(temp_root, filename)
-                        shutil.copyfile(os.path.join(ROOT, filename), local_copy)
-                        namespace = runpy.run_path(local_copy)
+                        namespace = runpy.run_path(os.path.join(temp_root, filename))
                         namespace["_diag_event"](
                             event_name, **namespace["_build_identity_fields"]()
                         )
@@ -156,10 +170,10 @@ class BuildIdentityContractTests(unittest.TestCase):
                 with open(os.path.join(temp_root, log_name), "r", encoding="utf-8") as stream:
                     log_text = stream.read()
                 self.assertIn(component, log_text)
-                self.assertIn("b" * 40, log_text)
-                self.assertIn("2026-12-13T15:30:00+08:00", log_text)
-                self.assertIn("runtime_instance_id", log_text)
-                self.assertIn("config_fingerprint", log_text)
+                self.assertIn(COMMIT, log_text)
+                self.assertIn(BUILD_TIME, log_text)
+                self.assertIn("build_identity_status", log_text)
+                self.assertIn("verified", log_text)
 
     def test_android_build_identity_is_injected_and_logged(self):
         gradle = self.read("app/build.gradle")
