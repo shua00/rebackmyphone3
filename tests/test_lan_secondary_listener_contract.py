@@ -536,7 +536,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertNotIn("retryAllowed", ingress)
         self.assertIn("if (retry) scheduleApBroadcastIngressRetry(", ingress)
         retry_start = self.source.index("private void scheduleApBroadcastIngressRetry(")
-        retry_end = self.source.index("\\n    }", retry_start)
+        retry_end = self.source.index("\n    }", retry_start)
         retry = self.source[retry_start:retry_end]
         self.assertIn("Math.min(300_000L", retry)
         self.assertIn("5_000L * Math.pow(3", retry)
