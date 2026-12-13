@@ -8618,29 +8618,8 @@ public class TrackingService extends Service implements LocationListener {
                                 }
                             }
                         } catch (Exception e) {
-                            boolean fallbackDispatched = false;
-                            if (routeBinding != null && (peerData != null
-                                    || peerFragments != null && !peerFragments.isEmpty())) {
-                                fallbackDispatched = tryLanChatFallbackDispatch(
-                                        messageId, peerId, routeBinding, peerData, peerFragments, store);
-                            }
-                            if (!fallbackDispatched) {
-                                final String sendError = e.getClass().getSimpleName();
-                                final LanChatStore errorStore = store;
-                                try {
-                                    lanChatPeerExecutor.execute(() -> {
-                                        if (errorStore != null) {
-                                            errorStore.recordTargetSendError(messageId, peerId, sendError);
-                                        }
-                                    });
-                                } catch (java.util.concurrent.RejectedExecutionException ignored) {
-                                    // Attempt count and exact endpoint were already committed pre-send.
-                                }
-                                FileLogger.log(this, "CHAT", "⚠️ P2P 单播失败: " + e.getMessage());
-                            } else {
-                                FileLogger.log(this, "CHAT", "P2P 主路径发送失败，备用已验证路径已接管 peer="
-                                        + peerId + " message=" + messageId);
-                            }
+                            handleLanChatPrimaryDispatchFailure(
+                                    messageId, peerId, routeBinding, peerData, peerFragments, store, e);
                         }
                     }
 
@@ -8765,6 +8744,42 @@ public class TrackingService extends Service implements LocationListener {
             // completed; this prevents an early timer from bypassing the intended 10s tier.
             requestLanChatRetryPlan();
         }
+    }
+
+    /**
+     * The single production recovery boundary for a failed primary target dispatch.
+     * Kept separate from the send loop so the exact catch-path behavior can be exercised
+     * with a real failing primary socket and independently verified fallback listener.
+     */
+    private boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
+            LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
+            java.util.List<byte[]> peerFragments, LanChatStore store, Exception failure) {
+        boolean fallbackDispatched = false;
+        if (primaryBinding != null && (peerData != null
+                || peerFragments != null && !peerFragments.isEmpty())) {
+            fallbackDispatched = tryLanChatFallbackDispatch(
+                    messageId, peerId, primaryBinding, peerData, peerFragments, store);
+        }
+        if (!fallbackDispatched) {
+            final String sendError = failure == null ? "UnknownSendFailure"
+                    : failure.getClass().getSimpleName();
+            final LanChatStore errorStore = store;
+            try {
+                lanChatPeerExecutor.execute(() -> {
+                    if (errorStore != null) {
+                        errorStore.recordTargetSendError(messageId, peerId, sendError);
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // Attempt count and exact endpoint were already committed pre-send.
+            }
+            FileLogger.log(this, "CHAT", "⚠️ P2P 单播失败: "
+                    + (failure == null ? "unknown" : failure.getMessage()));
+        } else {
+            FileLogger.log(this, "CHAT", "P2P 主路径发送失败，备用已验证路径已接管 peer="
+                    + peerId + " message=" + messageId);
+        }
+        return fallbackDispatched;
     }
 
     /**
