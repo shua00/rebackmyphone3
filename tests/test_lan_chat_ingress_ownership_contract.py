@@ -324,8 +324,13 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean hasFreshLanChatPeerRoute(",
             "private boolean isCurrentLanChatSendBinding(",
         )
-        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", helper)
-        self.assertIn("lanChatPathRegistry.isCurrentBinding(binding)", helper)
+        self.assertIn("resolveCurrentPeerRouteForDispatch(", helper)
+        resolver = self._method(
+            "LanChatPathRegistry.RouteBinding resolveCurrentPeerRouteForDispatch(",
+            "private boolean isCurrentLanChatIngress(",
+        )
+        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", resolver)
+        self.assertIn("lanChatPathRegistry.isCurrentBinding(binding)", resolver)
 
         hello = self._method(
             'if ("peer.hello".equals(type))',
