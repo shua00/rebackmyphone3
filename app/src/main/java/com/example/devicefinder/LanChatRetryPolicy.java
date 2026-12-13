@@ -23,6 +23,19 @@ final class LanChatRetryPolicy {
     static final long PEER_DISCOVERY_COOLDOWN_MS = 30_000L;
     static final long PEER_ROUTE_REFRESH_MS = 30_000L;
     static final long PEER_CHALLENGE_TIMEOUT_MS = 2_500L;
+    // A broadcast can reach one peer while missing other fixed recipients. Permit two
+    // message-scoped fast retries after the response window, then return to the 30s cooldown.
+    static final int MAX_PEER_DISCOVERY_TIMEOUT_RETRIES_PER_MESSAGE = 2;
+
+    static boolean shouldRetryPeerDiscoveryAfterTimeout(
+            int completedFastRetries, boolean hasPendingRecipients) {
+        return hasPendingRecipients
+                && completedFastRetries < MAX_PEER_DISCOVERY_TIMEOUT_RETRIES_PER_MESSAGE;
+    }
+
+    static long peerDiscoveryTimeoutRetryDelayMs(int nextRetryNumber) {
+        return nextRetryNumber <= 1 ? 250L : 750L;
+    }
 
     // Outbox wake cadence and bounded work per wake. Keep these separate from per-target
     // dispatch backoff: a scheduler wake is not itself a delivery attempt.
