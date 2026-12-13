@@ -614,8 +614,8 @@ def process_file(path, cfg):
 # ==================== 主流程 ====================
 
 def _safe_relative_path(value):
-    if not value or os.path.isabs(value): raise ValueError('restore path must be relative')
-    normalized = value.replace('\\\\', '/')
+    if not value or os.path.isabs(value) or value.startswith('\\\\') or (len(value) > 1 and value[1] == ':'): raise ValueError('restore path must be relative')
+    normalized = value.replace('\\', '/')
     parts = normalized.split('/')
     if any(part in ('', '.', '..') for part in parts): raise ValueError('unsafe path segment')
     return '/'.join(parts)

@@ -42,6 +42,7 @@ on:
       - "lan_p2p_socket_binding.py"
       - "lan_p2p_three_node_simulator.py"
       - "tools/run_unittest_report.py"
+      - "unify_headers.py"
       - "tools/rescue2_diagnostic_simulator.py"
       - "tools/package_server2_deploy.py"
       - "tools/armbian_candidate_preflight.py"
