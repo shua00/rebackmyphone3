@@ -3608,8 +3608,12 @@ public class TrackingServiceLifecycleTest {
             List<LanChatStore.Target> targets = isolatedStore.loadTargets(messageId);
             assertEquals(1, targets.size());
             assertEquals(remotePeer, targets.get(0).peerId);
-            assertEquals(local.address.getHostAddress(), targets.get(0).endpointIp);
-            assertEquals(fallbackRemote.getLocalPort(), targets.get(0).endpointPort);
+            assertEquals("recipient snapshot must remain fixed to the original Path A endpoint",
+                    local.address.getHostAddress(), targets.get(0).endpointIp);
+            assertEquals(primaryRemote.getLocalPort(), targets.get(0).endpointPort);
+            assertTrue("successful UDP send must persist Path B as the exact ACK endpoint",
+                    isolatedStore.matchesExpectedAckEndpoint(messageId, remotePeer,
+                            local.address.getHostAddress(), fallbackRemote.getLocalPort()));
             assertTrue("Path B's exact ingress epoch must remain current after Path A is retired",
                     fallbackContext.isCurrent());
 
