@@ -270,7 +270,7 @@ public class LanChatFragmentReceiveCoordinatorTest {
         receive(parts.get(0), current, fragmentAcks, finalAcks, finalAckResult, inboxCommits, inboxCommitResult);
         receive(parts.get(2), current, fragmentAcks, finalAcks, finalAckResult, inboxCommits, inboxCommitResult);
         store.closeStore();
-        store = new LanChatStore(context);
+        store = new LanChatStore(context, DB_NAME);
 
         receive(parts.get(1), current, fragmentAcks, finalAcks, finalAckResult, inboxCommits, inboxCommitResult);
         LanChatFragmentReceiveCoordinator.Result completed =
