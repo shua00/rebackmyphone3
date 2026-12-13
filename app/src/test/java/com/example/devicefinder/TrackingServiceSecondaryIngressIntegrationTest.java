@@ -39,6 +39,12 @@ public class TrackingServiceSecondaryIngressIntegrationTest {
                     ingressSocket, path, LanChatListenerKey.Role.BROADCAST_INGRESS, 17L);
             assertNotNull(ingress);
             assertTrue(ingress.isCurrent());
+            assertTrue("wildcard ingress permits discovery HELLO",
+                    LanChatBroadcastIngressPolicy.allowsFrameType("peer.hello"));
+            assertFalse("wildcard ingress must not accept peer ACK",
+                    LanChatBroadcastIngressPolicy.allowsFrameType("peer.ack"));
+            assertFalse("wildcard ingress must not accept chat fragments",
+                    LanChatBroadcastIngressPolicy.allowsFrameType("chat.fragment"));
 
             JSONObject frame = LanP2pProtocol.create(
                     "chat.message", "b2-remote-peer", "android", "android-main");
