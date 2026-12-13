@@ -3683,14 +3683,23 @@ public class TrackingService extends Service implements LocationListener {
      * ingress for additional represented Wi-Fi Networks and unrepresented AP candidates.
      */
     private void reconcileLanChatSecondaryListeners(LanChatListenerPathPlan plan) {
+        synchronized (lanPathReconcileLock) {
         final java.util.Map<String, LanNetworkPath> desired = new java.util.HashMap<>();
         final java.util.List<LanNetworkPath> completePaths = new java.util.ArrayList<>();
         if (plan != null) {
             completePaths.add(plan.primary());
             completePaths.addAll(plan.secondary());
         }
-        final java.util.Map<String, Integer> ingressPorts =
+        final java.util.Map<String, Integer> assignedIngressPorts =
                 LanChatBroadcastIngressPortPolicy.assignPorts(completePaths);
+        final java.util.Map<String, Integer> ingressPorts = new java.util.HashMap<>();
+        for (LanNetworkPath path : completePaths) {
+            if (path == null) continue;
+            Integer port = assignedIngressPorts.get(path.diagnosticFingerprint());
+            if (port != null && isPathUnicastListenerReady(path)) {
+                ingressPorts.put(path.diagnosticFingerprint(), port);
+            }
+        }
         // A retired AP candidate must not retain a scheduled retry counter indefinitely.
         for (String retryKey : new java.util.HashSet<>(secondaryListenerRetryAttempts.keySet())) {
             if (retryKey.endsWith("#BROADCAST_INGRESS")) {
@@ -3763,6 +3772,7 @@ public class TrackingService extends Service implements LocationListener {
                 continue;
             }
             startSecondaryLanChatBroadcastIngressListener(path, version, ingressPort, completePaths);
+        }
         }
     }
 
