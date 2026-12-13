@@ -8614,11 +8614,9 @@ public class TrackingService extends Service implements LocationListener {
                 // not trigger another HELLO merely because its message ACK is still pending.
                 // Silent endpoint changes are covered by a low-frequency Peer×Path refresh.
                 LanChatPathRegistry.RouteBinding routeBinding =
-                        LanAdaptiveRouteSelector.selectPrimaryBinding(
-                                lanChatPathRegistry, target.peerId, rescueSocketPathFingerprint,
-                                discoveryNowElapsed);
-                boolean routeFresh = routeBinding != null
-                        && lanChatPathRegistry.isCurrentBinding(routeBinding);
+                        resolveCurrentPeerRouteForDispatch(
+                                target.peerId, rescueSocketPathFingerprint, discoveryNowElapsed);
+                boolean routeFresh = routeBinding != null;
                 long routeVerifiedAt = routeBinding == null
                         ? 0L : routeBinding.route.verifiedAtMs;
                 if (LanChatRetryPolicy.shouldProbePeerRoute(routeFresh, routeVerifiedAt,
@@ -8767,9 +8765,9 @@ public class TrackingService extends Service implements LocationListener {
             // peer routes when multiple listeners are actually registered; path authentication
             // and the captured socket/generation remain attached to the selected binding.
             LanChatPathRegistry.RouteBinding liveBinding =
-                    LanAdaptiveRouteSelector.selectPrimaryBinding(
-                            lanChatPathRegistry, target.peerId, preferredChatPath, routeLookupNow);
-            if (liveBinding != null && lanChatPathRegistry.isCurrentBinding(liveBinding)) {
+                    resolveCurrentPeerRouteForDispatch(
+                            target.peerId, preferredChatPath, routeLookupNow);
+            if (liveBinding != null) {
                 dispatchBindings.put(target.peerId, liveBinding);
                 dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint);
                 verifiedRoutePeerIds.add(target.peerId);
@@ -10273,9 +10271,9 @@ public class TrackingService extends Service implements LocationListener {
         if (peerId == null || peerId.trim().isEmpty()) return false;
         long now = android.os.SystemClock.elapsedRealtime();
         LanChatPathRegistry.RouteBinding binding =
-                LanAdaptiveRouteSelector.selectPrimaryBinding(
-                        lanChatPathRegistry, peerId, rescueSocketPathFingerprint, now);
-        return binding != null && lanChatPathRegistry.isCurrentBinding(binding);
+                resolveCurrentPeerRouteForDispatch(
+                        peerId, rescueSocketPathFingerprint, now);
+        return binding != null;
     }
 
     private boolean isCurrentLanChatSendBinding(LanChatPathRegistry.RouteBinding binding,
