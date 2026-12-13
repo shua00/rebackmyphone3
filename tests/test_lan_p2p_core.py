@@ -4920,7 +4920,12 @@ class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", send)
+        self.assertIn("resolveCurrentPeerRouteForDispatch(", send)
+        resolver = extract_java_method(
+            source, "LanChatPathRegistry.RouteBinding resolveCurrentPeerRouteForDispatch("
+        )
+        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", resolver)
+        self.assertIn("lanChatPathRegistry.isCurrentBinding(binding)", resolver)
         self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", send)
         self.assertIn("dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint)", send)
         self.assertIn("target.endpointIp", send)
