@@ -16,14 +16,14 @@ class PythonComponentPackageTests(unittest.TestCase):
     def make_repo(self, root):
         root = Path(root)
         sources = {
-            "server2.py": 'BUILD_VERSION = "sv-test-r1"\\n',
-            "rescue2.py": 'BUILD_VERSION = "rs-test-r1"\\n',
-            "chat.py": 'BUILD_VERSION = "ch-test-r1"\\n',
+            "server2.py": 'BUILD_VERSION = "sv-test-r1"\n',
+            "rescue2.py": 'BUILD_VERSION = "rs-test-r1"\n',
+            "chat.py": 'BUILD_VERSION = "ch-test-r1"\n',
         }
         for name, content in sources.items():
             (root / name).write_text(content, encoding="utf-8")
         for name in COMMON:
-            (root / name).write_text("# fixture " + name + "\\n", encoding="utf-8")
+            (root / name).write_text("# fixture " + name + "\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(root), "init"], check=True,
                        stdout=subprocess.DEVNULL)
         subprocess.run(["git", "-C", str(root), "config", "user.email", "ci@example.invalid"],
@@ -80,7 +80,7 @@ class PythonComponentPackageTests(unittest.TestCase):
             root = Path(temp) / "repo"
             root.mkdir()
             self.make_repo(root)
-            (root / "chat.py").write_text("print('no version')\\n", encoding="utf-8")
+            (root / "chat.py").write_text("print('no version')\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "does not match build identity"):
                 build_component_package(root, Path(temp) / "dist", "CH",
                                         build_time_gmt8=FIXED_TIME)
