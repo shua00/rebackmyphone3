@@ -1084,3 +1084,14 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 已识别待改进项：头部配置从 basename 迁移为仓库相对路径；静态全局时间不得冒充文件真实修改时间；工具需具备只读审计、显式写入、dry-run、幂等、路径精确备份/恢复和 fail-closed；Android/RS/SV/CH 逐步统一构建身份字段。
 - 实施顺序固定为：只读路径清单与工具审计 → 头部工具最小改造 → Gradle/Android 与 Python 构建身份 → CI/证据绑定 → 独立运行及真机验证。
 - 本规范记录不等于源码工具改造授权；本次未修改 runtime、tests、protocol、schema、dependencies、workflow 或部署。生产 runtime 继续冻结；后续实施在隔离候选范围，逐批测试并完成 CI。
+
+
+## 3.27 源码头部与构建身份候选实施状态（2026-12-13）
+
+- 隔离候选分支：fix/source-identity-header-safety-20261213；候选 HEAD：e9420117c5cfce9af27e608e56b28cff7d2b770c。生产权威分支未合入候选运行时代码。
+- Batch 1–3：24 个头部配置目标全部存在；配置键已采用仓库相对路径；工具默认只读 audit；显式 dry-run/apply 使用逐文件 manifest；路径、备份、恢复、符号链接和原子写入安全测试通过。未创建逐文件变更 manifest，未刷新 24 个文件头。
+- Batch 4：Android Gradle/BuildInfo/TrackingService 已接入 git_commit、build_dirty、build_time_gmt8、config_fingerprint 与 runtime_instance_id；RS/SV/CH 各自输出相同字段，构建元数据通过 DF_BUILD_* 环境变量注入，缺失时输出 unavailable。
+- 候选 Run #3525（Commit f67483046157f530888e25925860d130a6fd349b）完整成功；Android Artifact 16661328506。Debug APK SHA-256：c80d15d7030437769489eda28324a66bed4b46150d7c4082f7da4f98a3de9763；Slim Release APK SHA-256：1195e6da824b3d9bb31ef89c6515767bf7e8f31fa3908a88f84fcd57978937b。哈希来自 APK 单文件并与 artifact 内身份清单核对一致。
+- 候选 Run #3530（HEAD e9420117c5cfce9af27e608e56b28cff7d2b770c）完整成功：Python 721 tests / 2 skipped；跨平台 Socket、server2、Rescue2、三节点与 Armbian 任务成功。Android Build 因该提交未触及 Android 输入而按路径门禁跳过；Android 构建证据见 Run #3525。
+- Batch 5 仍待完成：Windows/Termux/Armbian 服务实际启动身份日志核对、Android 真机运行身份日志、独立部署和旧版本兼容验证。没有 DF_BUILD_* 环境注入的 Python 进程会明确显示 unavailable。
+- 不得将候选 CI 通过视为真机验收或生产合入。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT；生产 runtime 继续冻结。
