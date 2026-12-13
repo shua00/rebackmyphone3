@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 import zipfile
 from pathlib import Path
 
+from tools.generate_build_identity import generate_build_identity
+
 RUNTIME_FILES = (
     "server2.py",
     "build_identity.py",
@@ -29,52 +31,10 @@ def sha256_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _git_output(source_root, *args):
-    try:
-        return subprocess.check_output(
-            ["git", "-C", str(source_root), *args],
-            stderr=subprocess.DEVNULL, text=True
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return ""
-
-
-def _component_identity(source_root):
-    components = {}
-    for component, filename in (("SV", "server2.py"), ("RS", "rescue2.py"),
-                                ("CH", "chat.py")):
-        source = (source_root / filename).read_bytes()
-        text = source.decode("utf-8")
-        match = re.search(r'^BUILD_VERSION\s*=\s*["\']([^"\']+)["\']',
-                          text, re.MULTILINE)
-        if not match:
-            raise ValueError("{} BUILD_VERSION not found".format(filename))
-        components[component] = {
-            "build_version": match.group(1),
-            "source_sha256": sha256_bytes(source),
-            "source_file": filename,
-        }
-    commit = (os.environ.get("GITHUB_SHA", "").strip()
-              or _git_output(source_root, "rev-parse", "HEAD")).lower()
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        commit = "unavailable"
-    status = _git_output(source_root, "status", "--porcelain", "--untracked-files=no")
-    build_time = (os.environ.get("DF_BUILD_TIME_GMT8", "").strip()
-                  or datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds"))
-    dirty = bool(status)
-    return {
-        "schema_version": 1,
-        "git_commit": commit,
-        "build_time_gmt8": build_time,
-        "build_dirty": dirty,
-        "components": components,
-    }
-
-
 def build_package(source_root, output_dir):
     source_root = Path(source_root).resolve()
     output_dir = Path(output_dir).resolve()
-    build_identity = _component_identity(source_root)
+    build_identity = generate_build_identity(\n        source_root, output_path=source_root / "build_identity.json")
     output_dir.mkdir(parents=True, exist_ok=True)
     payload = {}
     for relative in RUNTIME_FILES:
