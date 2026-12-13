@@ -130,6 +130,9 @@ public final class LanSocketBinding {
                 || path.network != null) {
             throw new IOException("Unsupported LAN broadcast listener path");
         }
+        // Keep each unrepresented AP candidate on its exact local address. Do not
+        // substitute the separate wildcard BROADCAST_INGRESS role here: this socket
+        // also owns same-path UNICAST/ACK receive traffic on the service port.
         socket.bind(new java.net.InetSocketAddress(path.localAddress, port));
         if (!path.localAddress.equals(socket.getLocalAddress())
                 || socket.getLocalPort() != port) {
