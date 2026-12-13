@@ -14,6 +14,11 @@ SPEC.loader.exec_module(unify_headers)
 
 
 class HeaderSafetyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        unify_headers.TARGET_BUILD_BATCH = "TEST-BATCH"
+        unify_headers.TARGET_CHANGE_TIME = "2026-12-13 09:00 +08:00"
+        unify_headers.TARGET_CHANGE_SUMMARY = "test fixture"
     def test_crlf_input_never_generates_crcrlf(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "Example.java")
@@ -115,6 +120,45 @@ class HeaderSafetyTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 1)
             with open(target, "rb") as stream:
                 self.assertEqual(stream.read(), original)
+
+    def test_default_mode_is_read_only_structural_audit(self):
+        with tempfile.TemporaryDirectory() as root:
+            rel = "src/Example.java"
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            original = b"package example;\\nclass Example {}\\n"
+            with open(path, "wb") as stream:
+                stream.write(original)
+            with mock.patch.dict(unify_headers.FILES_CONFIG, {rel: {
+                "kind": "java", "style": "single", "title": "Example"
+            }}, clear=True):
+                with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", root]):
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        unify_headers.main()
+            with open(path, "rb") as stream:
+                self.assertEqual(stream.read(), original)
+            self.assertIn("missing", output.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(root, unify_headers.BACKUP_DIR)))
+
+    def test_planned_dry_run_requires_explicit_metadata(self):
+        with mock.patch.object(sys, "argv", ["unify_headers.py", "--dry-run"]):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    unify_headers.main()
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_change_time_requires_explicit_gmt8_offset(self):
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(sys, "argv", [
+                "unify_headers.py", "--dry-run", "--root", root,
+                "--build-batch", "TEST", "--change-time", "2026-12-13 09:00 +00:00",
+                "--change-summary", "test"
+            ]):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as raised:
+                        unify_headers.main()
+            self.assertEqual(raised.exception.code, 2)
 
 
 if __name__ == "__main__":
