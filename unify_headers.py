@@ -54,10 +54,10 @@ import argparse
 import tempfile
 
 # ============================ 配置区 ============================
-TARGET_BUILD_BATCH     = "20261111-2000"
+TARGET_BUILD_BATCH     = None  # 必须由每次计划操作显式提供
 TARGET_PROTOCOL        = "v2"
-TARGET_CHANGE_TIME     = "2026-11-12 22:45"
-TARGET_CHANGE_SUMMARY  = "v2.0 通道可视化 + v2.0.1 架构优化 + 修复版本常量"
+TARGET_CHANGE_TIME     = None  # 必须是实际源码变更时间，GMT+8
+TARGET_CHANGE_SUMMARY  = None  # 必须是该批次真实变更摘要
 MAX_HISTORY            = 3
 BACKUP_DIR             = ".header_backup"
 
@@ -522,6 +522,26 @@ def build_first_header(cfg, history):
     return None
 
 
+# ==================== 只读结构审计 ====================
+
+def audit_file(path, cfg):
+    """只识别现有头部结构，不生成新元数据、不写文件。"""
+    with open(path, "rb") as stream:
+        content = stream.read().decode("utf-8")
+    kind = cfg["kind"]
+    finder = {"java": find_java_header, "py": find_python_header,
+              "xml": find_xml_header, "yml": find_yml_header}[kind]
+    first = finder(content)
+    if not first:
+        return "missing"
+    _, first_end, first_text = first
+    if find_second_header(content, first_end, kind):
+        return "dual-layer"
+    if has_detail_content(first_text):
+        return "legacy-mixed"
+    return "metadata-only"
+
+
 # ==================== 单文件处理 ====================
 
 def detect_newline(raw_bytes):
@@ -634,9 +654,16 @@ def _atomic_write(path, data, mode=None):
         raise
 
 def main():
+    global TARGET_BUILD_BATCH, TARGET_CHANGE_TIME, TARGET_CHANGE_SUMMARY
     parser = argparse.ArgumentParser(description='一键统一项目头部注释')
     parser.add_argument('--root', default='.', help='项目根目录')
-    parser.add_argument('--dry-run', action='store_true', help='仅预览')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--audit', action='store_true', help='只读结构审计（默认）')
+    mode.add_argument('--dry-run', action='store_true', help='预览计划，不写文件')
+    mode.add_argument('--apply', action='store_true', help='显式执行写入/恢复')
+    parser.add_argument('--build-batch', help='显式构建批次标识')
+    parser.add_argument('--change-time', help='真实源码变更时间，格式 YYYY-MM-DD HH:MM +08:00')
+    parser.add_argument('--change-summary', help='本批真实变更摘要')
     parser.add_argument('--restore', metavar='REPO_RELATIVE_PATH', help='按仓库相对路径精确恢复')
     args = parser.parse_args()
     root = os.path.realpath(os.path.abspath(args.root))
@@ -650,13 +677,48 @@ def main():
             if os.path.commonpath([backup_root, os.path.realpath(backup)]) != backup_root: raise ValueError('backup escapes backup root')
             if os.path.islink(target) or os.path.islink(backup): raise ValueError('symlink restore path rejected')
             if not os.path.isfile(backup) or not os.path.isfile(target): raise FileNotFoundError('exact backup or target missing')
-            if args.dry_run: print('DRY-RUN restore: ' + rel)
+            if not args.apply:
+                print(('DRY-RUN' if args.dry_run else 'AUDIT') + ' restore plan: ' + rel + ' (pass --apply to write)')
             else:
                 with open(backup, 'rb') as stream: data = stream.read()
                 _atomic_write(target, data, os.stat(backup).st_mode & 0o777)
                 print('restored ' + rel)
         except Exception as exc: print('restore failed: ' + str(exc)); sys.exit(1)
-        sys.exit(0)
+        return
+
+    if not args.apply and not args.dry_run:
+        failures, reports = [], []
+        for rel, cfg in FILES_CONFIG.items():
+            try:
+                rel = _safe_relative_path(rel)
+                path = os.path.join(root, *rel.split('/'))
+                if os.path.commonpath([root, os.path.realpath(path)]) != root or os.path.islink(path): raise ValueError('unsafe target')
+                if not os.path.isfile(path): raise FileNotFoundError('configured path missing')
+                reports.append((rel, audit_file(path, cfg)))
+            except Exception as exc: failures.append((rel, str(exc)))
+        for rel, status in reports: print(rel + ': ' + status)
+        for rel, reason in failures: print('FAIL ' + rel + ': ' + reason)
+        if failures:
+            print('AUDIT failed; no files changed.'); sys.exit(1)
+        print('AUDIT: read-only; no files or backups written.')
+        return
+
+    missing = [name for name, value in (
+        ('--build-batch', args.build_batch),
+        ('--change-time', args.change_time),
+        ('--change-summary', args.change_summary),
+    ) if not value or not value.strip()]
+    if missing:
+        parser.error('planned dry-run/apply requires explicit ' + ', '.join(missing))
+    try:
+        parsed_time = __import__('datetime').datetime.strptime(args.change_time, '%Y-%m-%d %H:%M %z')
+        if parsed_time.strftime('%z') != '+0800':
+            parser.error('--change-time must use GMT+8 (+08:00)')
+    except ValueError:
+        parser.error('--change-time must match YYYY-MM-DD HH:MM +08:00')
+    TARGET_BUILD_BATCH = args.build_batch.strip()
+    TARGET_CHANGE_TIME = args.change_time.strip()
+    TARGET_CHANGE_SUMMARY = args.change_summary.strip()
 
     plans, failures = [], []
     for rel, cfg in FILES_CONFIG.items():
