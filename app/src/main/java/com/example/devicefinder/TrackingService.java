@@ -562,6 +562,10 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.ConcurrentHashMap<>();
     // Monotonic timestamp for the shared primary-Path discovery probe cooldown.
     private volatile long lastPeerDiscoveryAt = 0L;
+    // Per-message bounded fast retries prevent one responsive peer from masking other
+    // missing recipients during the same broadcast discovery window.
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
+            peerDiscoveryTimeoutRetryCounts = new java.util.concurrent.ConcurrentHashMap<>();
     // 多条消息并发到达时只允许一个线程执行广播发现，避免重复探测和额外等待。
     private final java.util.concurrent.atomic.AtomicBoolean peerDiscoveryInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -8342,6 +8346,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (pendingPeerChallenges.get(nonce) == peerLatch) {
                     if (peerLatch.getCount() > 0L) logPeerChallengeTimeout(nonce, "message-discovery");
                     clearPendingPeerChallenge(nonce);
+                    scheduleMessageDiscoveryRetryAfterTimeout(messageId, socket, socketGeneration);
                 }
             }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
                 clearPendingPeerChallenge(nonce);
@@ -9181,6 +9186,63 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeExpectedIds.remove(nonce);
         pendingPeerChallengeExpectedEndpoints.remove(nonce);
         releasePendingPeerChallengeAdmission(nonce);
+    }
+
+    /**
+     * A broadcast challenge latch is released by the first peer ACK, not by every
+     * fixed recipient. If other recipients remain unacknowledged when the challenge
+     * window closes, allow two fast message-scoped rediscovery attempts before the
+     * ordinary discovery cooldown resumes.
+     */
+    private void scheduleMessageDiscoveryRetryAfterTimeout(
+            String messageId, DatagramSocket socket, long socketGeneration) {
+        if (messageId == null || messageId.isEmpty() || serviceDestroyed
+                || !isCurrentLanChatSocket(socket, socketGeneration)) return;
+        LanChatStore store = lanChatStore;
+        if (store == null) return;
+        boolean hasPendingRecipients;
+        try {
+            hasPendingRecipients = store.isDiscoveryPending(messageId);
+            if (!hasPendingRecipients) {
+                for (LanChatStore.Target target : store.loadTargets(messageId)) {
+                    if (target != null && target.peerId != null && !"acked".equals(target.status)) {
+                        hasPendingRecipients = true;
+                        break;
+                    }
+                }
+            }
+        } catch (RuntimeException unavailable) {
+            FileLogger.logD("CHAT", "P2P discovery timeout retry deferred: outbox state unavailable");
+            return;
+        }
+        if (!hasPendingRecipients) {
+            peerDiscoveryTimeoutRetryCounts.remove(messageId);
+            return;
+        }
+        java.util.concurrent.atomic.AtomicInteger counter =
+                peerDiscoveryTimeoutRetryCounts.computeIfAbsent(
+                        messageId, ignored -> new java.util.concurrent.atomic.AtomicInteger());
+        int retryNumber = counter.incrementAndGet();
+        if (!LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(
+                retryNumber - 1, true)) {
+            peerDiscoveryTimeoutRetryCounts.remove(messageId, counter);
+            FileLogger.logD("CHAT", "P2P discovery fast-retry budget exhausted message=" + messageId);
+            return;
+        }
+        // Re-open only the discovery cooldown. This does not reset per-recipient send attempts.
+        lastPeerDiscoveryAt = 0L;
+        long delayMs = LanChatRetryPolicy.peerDiscoveryTimeoutRetryDelayMs(retryNumber);
+        FileLogger.logD("CHAT", "P2P discovery window incomplete; scheduling bounded retry="
+                + retryNumber + " message=" + messageId + " delayMs=" + delayMs);
+        if (!scheduleLanChatTask("peer-discovery-fast-retry-" + messageId + "-" + retryNumber,
+                () -> {
+                    if (!serviceDestroyed && isCurrentLanChatSocket(socket, socketGeneration)) {
+                        retryPendingLanChatMessages();
+                    }
+                }, delayMs)) {
+            // Keep the finite count; the normal Outbox wake will still retry after cooldown.
+            FileLogger.logD("CHAT", "P2P discovery fast-retry scheduling rejected message=" + messageId);
+        }
     }
 
     private void releasePendingPeerChallengeAdmission(String nonce) {
