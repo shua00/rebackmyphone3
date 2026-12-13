@@ -3617,7 +3617,7 @@ public class TrackingServiceLifecycleTest {
                     primaryListener, ((java.util.concurrent.atomic.AtomicLong)
                             field(service, "lanSocketGeneration")).get(),
                     "CHAT_FRAGMENT_UNICAST_VERIFIED");
-            assertTrue("the production fragment loop must catch the real second-send failure and enter Path B",
+            assertFalse("Path A must not be reported as the successful primary dispatch after fallback",
                     recovered);
             assertArrayEquals(fragments.get(0), Arrays.copyOfRange(
                     receiveDatagram(primaryRemote).getData(), 0, fragments.get(0).length));
