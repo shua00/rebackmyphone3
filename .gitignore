@@ -40,3 +40,4 @@ apply_rescue_patch.py
 
 # Generated, source-bound Python build identity (per checkout/package)
 /build_identity.json
+/dist/
