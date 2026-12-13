@@ -1,7 +1,7 @@
 # 源码头部与构建身份规范
 
 - 规范编号：ENG-SOURCE-IDENTITY-01
-- 状态：**已记录；实施尚未开始**
+- 状态：**候选实现完成（Batch 1–4）；生产未合入；Batch 5 现场验证待完成**
 - 适用范围：Android 应用源码、Python 独立服务（RS / SV / CH）、构建脚本、CI 与测试证据
 - 权威位置：生产仓库 `shua00/rebackmyphone3` / `feature/lan-p2p-v2-only`
 - 本规范只定义工程约定；不改变协议、运行时行为、部署方式或版本兼容性。
@@ -168,3 +168,37 @@ Python 服务仍可单独启动、升级、回滚。它们无需彼此导入版�
 - TS / RS / SV / CH / BI 与 LH / RG / DG / AR 简称在本规范登记；正式代码仍以完整名称为准。
 
 以上均为静态审计结论，不代表本规范涉及的工具、构建身份或 CI 改造已经实施或通过测试。
+
+
+## 9. 候选实现与验证记录（2026-12-13）
+
+本节记录隔离候选分支的实施状态，不改变生产权威分支的代码状态，也不构成生产运行时合入或部署授权。
+
+### 9.1 工具与文件头门禁
+
+- Batch 1 只读审计完成：24 个配置目标均存在；以仓库相对路径作为唯一配置键；发现 server2.py 与 AndroidManifest.xml 是旧混合头部，迁移时必须保留原说明层。
+- Batch 2 安全改造完成：路径校验、精确嵌套备份/恢复、排斥符号链接、独占备份创建、单文件原子替换、预检失败时不写源码；新增 7 项安全测试。
+- Batch 3 进一步收敛：默认执行 --audit，只读分类头部结构；--dry-run 和 --apply 必须显式提供构建批次及 per-file JSON manifest。manifest 只列出本次确实发生有意义源码变更的文件，每个文件分别提供 change_time（GMT+8）和 change_summary；未列出的文件保持不变。恢复操作也必须显式 --apply。
+- 不再允许单一全局时间/摘要套用到全部 24 个文件。没有准确的逐文件变更事实时，不创建 manifest，不执行源码头部刷新。
+- 候选 CI 已验证 24 个目标的只读结构审计；server2.py 和 AndroidManifest.xml 仍标记为 legacy-mixed，尚未执行迁移写入。
+
+### 9.2 Build Identity 实施
+
+- Android Gradle 继续生成原有 AUTO_BUILD_VERSION，并额外注入完整 git_commit、build_dirty、ISO 8601 GMT+8 build_time_gmt8、构建配置 SHA-256 指纹；BuildInfo.java 作为 TS 的统一字段出口。
+- TrackingService 启动日志输出 TS build identity，并复用既有 serviceInstanceId 作为 runtime_instance_id；未增加协议字段、数据库 schema 或第三方运行时依赖。
+- RS / SV / CH 各自保留独立版本与部署节奏；各自启动日志输出相同字段集合，使用各自的随机进程实例 ID，以及只包含非敏感有效配置项的配置指纹。
+- Python 构建 Commit、构建时间和 dirty 状态通过 DF_GIT_COMMIT、DF_BUILD_TIME_GMT8、DF_BUILD_DIRTY 显式注入；没有注入时必须输出 unavailable，不得用脚本启动时间或源码文件修改时间伪造构建时间。
+
+### 9.3 CI 与产物证据
+
+- 候选 Run #3525（Commit f67483046157f530888e25925860d130a6fd349b）完整成功，包含 Android Debug 单测、Debug APK、Slim Release APK、Python/跨平台验证及 Armbian 包任务。
+- Android Artifact ID 16661328506；Debug APK：516,776 bytes，SHA-256 c80d15d7030437769489eda28324a66bed4b46150d7c4082f7da4f98a3de9763；Slim Release APK：351,911 bytes，SHA-256 1195e6da824b3d9bb31ef89c6515767bf7e8f31fa3908a88f84fcd57978937b7。两个哈希已从 ZIP 内各自 APK 单文件重新计算核对，与 Artifact 中的 build-identity.txt 一致。
+- 两个 APK 均绑定 Commit f67483046157f530888e25925860d130a6fd349b、build_dirty=false、组件 TS、协议 v2；Debug 与 Slim 的构建时间和配置指纹分别记录，不能互相替代。
+- 后续 Run #3530（候选 HEAD e9420117c5cfce9af27e608e56b28cff7d2b770c）完整成功：Python 721 tests、2 skipped；跨平台 Socket / server2 / Rescue2 / 三节点验证和 Armbian 包成功。Android Build 按路径门禁跳过，因为该提交未修改 Android 构建输入；Android 构建证据由 Run #3525 提供。
+
+### 9.4 尚未完成的门禁
+
+- 尚未根据逐文件真实变更时间和摘要生成 per-file manifest；24 个源码文件没有被批量刷新，两个 legacy-mixed 头部也没有被实际迁移。
+- 尚未完成 RS / SV / CH 在目标 Windows、Termux、Armbian 环境中的实际启动日志核对；未注入上述 DF_BUILD_* 环境变量的部署会如实显示 unavailable。
+- 尚未完成 Android 真机与 PC 服务的独立部署验证、旧版本兼容验证和现场证据关联。
+- 生产权威分支仅允许本规范/治理状态的文档更新；候选运行时代码尚未合入、未部署。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
