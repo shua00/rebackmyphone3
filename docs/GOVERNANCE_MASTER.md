@@ -1115,3 +1115,15 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 候选 Run #3547（49084142740）完整 success：Python 723 tests / 2 skipped；Windows server2 生命周期、Stage 0 三服务隔离监听、Socket Binding、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian package、Android Debug/Slim 构建全部成功。Armbian Artifact 16663288238；Android Artifact 16663602718。详细 SHA256 和身份字段见 SOURCE_HEADER_AND_BUILD_IDENTITY_STANDARD.md §9.6。
 - Batch 5A 仅完成候选自动化闭环；Windows/Termux 清单生成与部署入口、RS/CH 独立交付包、Armbian/Windows/Termux 现场启动核对仍未完成。没有部署或重启 PC 服务，没有候选服务现场运行证据。
 - 候选未合入、未部署；生产 runtime 继续冻结。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。下一步为 Batch 5B：补齐 Windows/Termux 的构建身份生成与独立组件启动/交付流程，再进行隔离现场验证。
+
+
+
+## 3.30 Windows / Termux Python 构建身份生成器候选状态（2026-12-13）
+
+- 生产权威分支本次仅更新治理文档；候选实现位于隔离分支 fix/source-identity-header-safety-20261213，HEAD 6a927db839ac344a77f39b84e5241a68294ed364。
+- 新增 tools/generate_build_identity.py，统一从 Git HEAD、工作树状态和 GMT+8 时间生成 build_identity.json；逐组件登记 RS/SV/CH 的独立 BUILD_VERSION、源码路径和 SHA-256。生成器拒绝非 Git 工作区、Commit 与 GITHUB_SHA 不一致及无效构建时间；原子写入并排除自身输出文件对 dirty 检测的干扰。
+- Armbian package builder 已复用同一生成器；Windows workflow 增加 generator 专项测试。候选 Run #3554（49085054851）完整 success：Python 726 tests / 2 skipped；Windows identity generator 3/3；Windows server2 lifecycle、Socket Binding、Rescue2 Windows/Ubuntu、三节点 Windows/Ubuntu、Armbian package、Android Debug/Slim 均通过。
+- Armbian Artifact 16663808515；包内 ZIP SHA-256 f63df9cfdbbd7b2c6ff6737893027e0b05f5a97ad6334738b18f909f8e1a9746。Android Artifact 16663927188；Debug APK SHA-256 11fc22a95735f9f24dcd5e548502c098a0dff527d326ee3dcca6a67113c99dee；Slim Release APK SHA-256 e24fa940fe7b2f28c2b84c65aba85e00c70d90c03fccd2c1c66ecf7402aa05f2。详细构建时间与 Commit 见 SOURCE_HEADER_AND_BUILD_IDENTITY_STANDARD.md §9.7。
+- 新增 docs/PYTHON_SERVICE_BUILD_IDENTITY.md，记录 Windows/Termux 生成命令、独立组件升级规则、日志状态含义及部署安全边界。
+- Windows Git/Python 自动化已验证；Termux 仍未在真实 Android/Termux 设备上运行，Armbian/Windows/Termux 现场部署也未执行；未启动、重启或更新现有 PC 服务。
+- Batch 5B 候选自动化完成，不代表现场部署验收。候选未合入、未部署；生产 runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。下一步是 Termux 真实环境只读核对及独立候选目录验证，再验证 RS/CH 的独立交付方式。
