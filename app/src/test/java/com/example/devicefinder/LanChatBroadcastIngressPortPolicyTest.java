@@ -59,19 +59,21 @@ public class LanChatBroadcastIngressPortPolicyTest {
         Map<String, Integer> first = LanChatBroadcastIngressPortPolicy.assignPorts(
                 Arrays.asList(apA, apB, apC));
         Map<String, Integer> second = LanChatBroadcastIngressPortPolicy.assignPorts(
-                Arrays.asList(apC, apA, apB));
+                Arrays.asList(apA, apC, apB));
         assertEquals(first, second);
     }
 
     @Test public void moreCandidatesThanAlternatePortsFailClosedForTheRemainder() throws Exception {
+        LanNetworkPath apPrimary = ap("apZ", "192.168.46.1");
         LanNetworkPath apA = ap("ap0", "192.168.43.1");
         LanNetworkPath apB = ap("ap1", "192.168.44.1");
         LanNetworkPath apC = ap("ap2", "192.168.45.1");
-        LanNetworkPath apD = ap("ap3", "192.168.46.1");
         Map<String, Integer> ports = LanChatBroadcastIngressPortPolicy.assignPorts(
-                Arrays.asList(apA, apB, apC, apD));
+                Arrays.asList(apPrimary, apA, apB, apC));
         assertEquals(LanChatBroadcastIngressPortPolicy.maximumIngressPaths(), ports.size());
-        assertFalse(ports.containsKey(apD.diagnosticFingerprint()));
+        assertTrue("the plan's primary AP path wins a scarce ingress port",
+                ports.containsKey(apPrimary.diagnosticFingerprint()));
+        assertFalse(ports.containsKey(apC.diagnosticFingerprint()));
     }
 
     @Test public void onlyValidatedUnrepresentedCandidatesReceiveIngressPorts() throws Exception {
