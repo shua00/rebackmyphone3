@@ -3691,6 +3691,16 @@ public class TrackingService extends Service implements LocationListener {
         }
         final java.util.Map<String, Integer> ingressPorts =
                 LanChatBroadcastIngressPortPolicy.assignPorts(completePaths);
+        // A retired AP candidate must not retain a scheduled retry counter indefinitely.
+        for (String retryKey : new java.util.HashSet<>(secondaryListenerRetryAttempts.keySet())) {
+            if (retryKey.endsWith("#BROADCAST_INGRESS")) {
+                String retryPath = retryKey.substring(0,
+                        retryKey.length() - "#BROADCAST_INGRESS".length());
+                if (!ingressPorts.containsKey(retryPath)) {
+                    secondaryListenerRetryAttempts.remove(retryKey);
+                }
+            }
+        }
 
         // Android 6+ can bind a secondary Network socket. Local AP candidates retain their
         // exact-address UNICAST listener, plus a separate source-filtered wildcard HELLO
