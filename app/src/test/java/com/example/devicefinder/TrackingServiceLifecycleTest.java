@@ -3606,6 +3606,9 @@ public class TrackingServiceLifecycleTest {
                     "fragment-1".getBytes(StandardCharsets.UTF_8),
                     "fragment-2".getBytes(StandardCharsets.UTF_8));
             assertTrue(isolatedStore.initializeTargetFragmentProgress(messageId, remotePeer, fragments.size()));
+            assertTrue("a durable ACK for fragment zero must be retained before Path A fails",
+                    isolatedStore.acknowledgeTargetFragment(messageId, remotePeer, 0));
+            assertEquals("100", isolatedStore.loadTargetFragmentAckBitmap(messageId, remotePeer));
             Method fragmentWindow = TrackingService.class.getDeclaredMethod(
                     "dispatchLanChatPrimaryFragmentWindowWithFallback",
                     String.class, String.class, LanChatPathRegistry.RouteBinding.class, List.class,
@@ -3621,16 +3624,18 @@ public class TrackingServiceLifecycleTest {
                     recovered);
             assertEquals("the real primary socket must send fragment zero then fail on fragment one",
                     2, primarySendCount.get());
-            assertArrayEquals(fragments.get(0), Arrays.copyOfRange(
-                    receiveDatagram(primaryRemote).getData(), 0, fragments.get(0).length));
+            DatagramPacket primaryPartial = receiveDatagram(primaryRemote);
+            assertArrayEquals(fragments.get(1), Arrays.copyOfRange(primaryPartial.getData(),
+                    primaryPartial.getOffset(), primaryPartial.getOffset() + primaryPartial.getLength()));
             assertFalse("Path A context must be invalid after injected socket failure",
                     primaryContext.isCurrent());
             assertFalse("Path A route must be unusable after injected socket failure",
                     primaryBinding.isCurrentAndUsable());
-            for (int i = 0; i < fragments.size(); i++) {
+            for (int i = 1; i < fragments.size(); i++) {
                 DatagramPacket received = receiveDatagram(fallbackRemote);
-                assertArrayEquals(fragments.get(i), Arrays.copyOfRange(received.getData(),
-                        received.getOffset(), received.getOffset() + received.getLength()));
+                assertArrayEquals("Path B must honor the durable ACK bitmap and skip fragment zero",
+                        fragments.get(i), Arrays.copyOfRange(received.getData(),
+                                received.getOffset(), received.getOffset() + received.getLength()));
                 assertEquals(fallbackListener.getLocalPort(), received.getPort());
             }
             try {
