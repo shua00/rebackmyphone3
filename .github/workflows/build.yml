@@ -258,6 +258,33 @@ jobs:
           test -f app/build/outputs/apk/release/app-release-unsigned.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/diagnostic/rebackmyphone3-diagnostic-debug.apk
           cp app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/apk/slim/rebackmyphone3-slim-release-unsigned.apk
+      - name: Bind APK SHA256 and build identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEBUG_APK=app/build/outputs/apk/diagnostic/rebackmyphone3-diagnostic-debug.apk
+          SLIM_APK=app/build/outputs/apk/slim/rebackmyphone3-slim-release-unsigned.apk
+          BUILD_CONFIG=app/build/generated/source/buildConfig/debug/com/example/devicefinder/BuildConfig.java
+          test -f "$BUILD_CONFIG"
+          GIT_COMMIT="$(git rev-parse HEAD)"
+          GIT_DIRTY="$(if [[ -z "$(git status --porcelain)" ]]; then echo false; else echo true; fi)"
+          BUILD_TIME_GMT8="$(sed -n 's/.*BUILD_TIME_GMT8 = "\([^"]*\)".*/\1/p' "$BUILD_CONFIG")"
+          AUTO_BUILD_VERSION="$(sed -n 's/.*AUTO_BUILD_VERSION = "\([^"]*\)".*/\1/p' "$BUILD_CONFIG")"
+          CONFIG_FINGERPRINT="$(sed -n 's/.*CONFIG_FINGERPRINT = "\([^"]*\)".*/\1/p' "$BUILD_CONFIG")"
+          test -n "$BUILD_TIME_GMT8"
+          test -n "$AUTO_BUILD_VERSION"
+          test -n "$CONFIG_FINGERPRINT"
+          {
+            echo "component=TS"
+            printf 'build_version=%s-V2520\n' "$AUTO_BUILD_VERSION"
+            echo "protocol_version=2"
+            echo "git_commit=$GIT_COMMIT"
+            echo "build_time_gmt8=$BUILD_TIME_GMT8"
+            echo "build_dirty=$GIT_DIRTY"
+            echo "config_fingerprint=$CONFIG_FINGERPRINT"
+            echo "diagnostic_apk_sha256=$(sha256sum "$DEBUG_APK" | cut -d ' ' -f 1)"
+            echo "slim_apk_sha256=$(sha256sum "$SLIM_APK" | cut -d ' ' -f 1)"
+          } | tee app/build/outputs/apk/build-identity.txt
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -265,3 +292,4 @@ jobs:
           path: |
             app/build/outputs/apk/diagnostic/*.apk
             app/build/outputs/apk/slim/*.apk
+          app/build/outputs/apk/build-identity.txt
