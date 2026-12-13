@@ -3976,6 +3976,11 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /**
+     * A changed Wi-Fi route fingerprint still requires a rebind when Path Plan reconciliation
+     * did not already advance the primary Service generation. This preserves route-only
+     * LinkProperties changes while coalescing address/path changes handled by the Path Plan.
+     */
     static boolean shouldRestartPrimaryForWifiFingerprintChange(String previous,
             String current, long generationBeforePathPlan, long generationAfterPathPlan) {
         if (previous == null || current == null
