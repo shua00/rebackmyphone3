@@ -1013,3 +1013,38 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 使用候选 APK 对 ZTE、Note8、R4X 做双向互发与 ACK 验证；按日志 `reason` 统计发现来源，确认新鲜 Route 上的 ACK pending 不再导致 HELLO 重复。
 - 若仍有大量 `route-refresh-aged`，再评估 30 秒门槛和质量证据；若是 `route-missing`，沿 Path/Listener/Generation 失效链定位；若是 `empty-recipient`，核对群发收件人快照与发现窗口。不要先提高 cooldown 或删除发现能力。
 - 后续 Python 多接口 Path 归属、Rescue2 空闲 worker 和三手机现场矩阵继续按 3.21/3.22 顺序推进。
+
+
+## 3.24 LAN 多路径单监听回退修复候选与真实日志重新归因（2026-12-13）
+
+### 精确候选与验证
+
+- 本次写入前生产权威分支 HEAD：`a16a473c39485874e2ed3d4dc9026cf82307ea64`；本次仅更新治理文档，不修改生产 runtime。
+- 隔离候选分支：`test/trackingservice-network-snapshot-extraction-20261212`；本批代码/测试 SHA：`201cebd251a00f7ec92199ca298c7a3bb6cde0ba`。
+- 候选 Run [49072490064](https://github.com/shua00/rebackmyphone3/actions/runs/49072490064)（#3493）completed/success，10/10 Jobs success：Android `testDebugUnitTest`、Debug APK、Slim Release APK；Python **703 tests / 2 skipped**；Windows Socket Binding、server2 Windows lifecycle、Rescue2 reference model Windows/Ubuntu、三节点模拟 Windows/Ubuntu、Armbian minimal package 均通过。
+- Artifact：APK ZIP `app-diagnostic-and-slim-apks`，ID `16659150464`，859,164 bytes；Armbian package ID `16658249637`，123,259 bytes。ZIP digest 不等于 APK 文件 SHA256；本轮未提取 APK 单文件 SHA。
+- 本批仅改候选 3 个文件：`LanChatPathRegistry.java`、`LanAdaptiveRouteSelector.java`、`LanAdaptiveRouteSelectorTest.java`；相对本批起点仅 3 个提交、无其他文件差异。
+
+### 已确认的路径选择缺口与候选修复
+
+- 路由注册表本身按 Path Fingerprint 保存 Peer×Path；Listener 移除也只清除对应 Path 的路由。日志中的 Peer 路由失效提示来自兼容性 Peer 缓存清理，不能单独证明所有 STA/AP Path 被全局删除。
+- 发现实际选择缺口：当 Unicast Listener 数量降为 1 时，旧单路径快路径只按 `preferredPath` 查找。若主路径刚撤销、`rescueSocketPathFingerprint` 暂时为空/仍指向旧主路径，而唯一存活 Listener 是 Secondary STA/AP 路径，选择器会返回 null，即使注册表仍持有该 Peer 在唯一存活 Path 上的新鲜 Route。
+- 候选增加无路由列表分配的 sole-live-path 查询：优先路径不存在时，按唯一当前 Unicast Listener 的确切 Path 查找并返回绑定；仍校验 Listener 可用性、Route Lease 与 Generation。新增“主路径撤销、Secondary 唯一存活”回归测试，并更新单 Listener 错误首选路径测试。
+- 该候选已通过 Run #3493 完整 CI；目前仅为自动化/构建验证，尚未安装到 ZTE、Note8、R4X，也未证明现场切网恢复问题已完全解决。
+
+### Rescue2 扫描日志归因校正
+
+- 源码调用链确认：`_probe_ips()` 只有 `scan_lan_devices()` 两处调用；`scan_lan_devices()` 仅由交互菜单的显式扫描入口调用。ARP 无命中时才枚举当前网段约 254 个地址并发探测，随后等待手机响应。
+- 因此 Rescue2 日志中的约 253 个 candidate probe 属于旧式交互式设备控制/报告扫描的全网段 fallback，不是后台 P2P recovery worker，也不能据此推断服务在持续执行周期性 P2P 扫描。
+- v2 recovery worker 的扫描是对持久化 Outbox/到期重试记录做数据库快照；正常空闲时等待事件或持久化 deadline。此前把 253 candidates 直接归因成后台发现风暴的判断需要更正。当前不调整扫描间隔，不删除现有手动工具。
+
+### 尚未关闭的独立风险
+
+- `lan_peers` 目前每 Peer 一行；`peer.ack` 路由提交与另一个 Executor 上的 `peer.hello`/`observePeer()` 可写同一行。`observePeer()` 遇到不同 endpoint 会重置 verified path/Generation/registry marker；若发生在 `upsertPeer()` 与 `markPeerRouteRegistryAdmitted()` 之间，后者会 CAS 失败。
+- 当前 `registry_marker / cas_failed` 分支在 Path Registry 已接纳精确 Route 后仍直接 return，因而不执行 latch release 与 Outbox retry wake。该竞争窗口已由静态调用链确认，尚需确定性并发测试复现；不能把每次 CAS failure 都等同于 Path Registry 路由无效。
+- 下一批单独处理：构造 peer.hello 与 peer.ack 交错写入测试，明确 Path Registry Route、单行兼容缓存与 challenge waiter 的提交边界；不与本批 selector 修复混合。
+
+### 阶段与授权边界
+
+- 生产权威分支 runtime 未改；本次只更新治理文档。候选不整体合并，不授予生产同步授权。
+- 无新真机证据；Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。CI 成功不等于设备验证或 Stage 0 Exit。
