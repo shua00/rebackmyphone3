@@ -87,3 +87,33 @@ unavailable / invalid 不阻止服务启动；但不能把该进程当作已验�
 3. RS 与 SV 默认都使用名为 chat_dedup.sqlite3 的文件，默认位置是各自脚本目录；若两个脚本同目录运行，会共享同一个 SQLite 文件（receiver_scope 用于逻辑隔离）。独立包放入不同目录后会自然分开，但这会改变数据文件位置。部署/拆分时必须显式决定是保留共享文件还是迁移为独立文件，禁止静默新建空库导致 peer/outbox 身份丢失。
 4. RS 的 received_logs/、SV 的 uploads/logs 和 uploads/media 是运行数据，不属于可覆盖的发布文件。发布/回滚必须保留并核对目录。
 5. 本批未新增 RS/CH 打包器、未修改端口/DB 配置、未创建安装脚本，也未启动或停止任何服务。下一批若实施包生成，先增加文件闭包清单与路径/数据迁移测试，再做独立目录 smoke test；现场服务切换另需用户授权。
+
+
+## 7. RS / CH 最小独立包生成（Batch 5D，2026-12-13）
+
+候选实现分支：fix/rs-ch-minimal-packages-20261213；CI 验证 HEAD：68fbbff1767b6690e71161d025cc48ac96414ced。
+
+### 7.1 包内容与约束
+
+新增 tools/package_python_component.py，支持 --component RS|CH。每个 ZIP 严格包含对应服务脚本、build_identity.py、lan_p2p_core.py、lan_p2p_network_paths.py、build_identity.json、DEPLOYMENT_README.md、manifest.json、SHA256SUMS；不包含另一个服务脚本、SV、数据库、日志、uploads、received_logs、凭据或第三方 wheel。
+
+manifest 记录组件/独立 BUILD_VERSION、Python 3.10 最低版本、配套 build_identity、每个运行文件 SHA256/size、可选 psutil 依赖和排除的数据类型。SHA256SUMS 覆盖 ZIP 内除自身以外的全部文件；旁置 .sha256 校验整个包 ZIP。ZIP 条目固定时间戳与排序，支持同一输入可重复生成。打包器在生成前检查 Git HEAD 与 GITHUB_SHA 一致（CI），并通过 build_identity.json 核验对应服务源码 SHA256。
+
+psutil 不随包 vendoring；部署者可按需安装 requirements-lan-p2p.txt 所约束的 psutil>=5.9,<8。缺失时服务可能启动，但完整网卡/广播枚举能力不保证。CH 部署说明要求独立模式显式设置 DF_CHAT_MODE=standalone。RS 包不包含 Windows DPAPI 管理员身份可选模块，也不捆绑 ADB/ip/arp/aapt 工具。
+
+### 7.2 CI 结果与候选产物
+
+GitHub Actions Run #3556，Run ID 49086702054，HEAD 68fbbff1767b6690e71161d025cc48ac96414ced：10 个 job 成功，Android APK build job 按路径门禁跳过；Python 全套 729 passed / 2 skipped。RS/CH 包 job 的编译、单测、精确 ZIP 文件集、内部 SHA256SUMS、外部 ZIP sidecar 校验及 artifact 上传均成功。
+
+| 包 | 独立组件版本 | ZIP SHA256 | Actions Artifact ID | Artifact ZIP digest |
+|---|---|---|---:|---|
+| RS | 20261126-1445 | 7ead35297dc41cd9f75a44efb00c8d3ff4a45ed1bfd7a791f73bde633d5ca7e7 | 16664214047 | 58c0f9a84456115adf7eac69315cadabb1e531c24ecad41b5e7914b0626d749b |
+| CH | 20261122-P2P-r2 | 6fd5ab8214b6e871c8bc8a33a506b1945b5c28622f2ad466b021d44e47ebb69b | 16664986141 | 732daca3d8086087db4a6df66d0b92670a1386fcd81735b8e1a6b73eaf311c87 |
+
+构建身份 build_dirty=false；build_time_gmt8=2026-12-13T16:23:36+08:00。Artifact 下载入口：
+- RS：https://github.com/shua00/rebackmyphone3/actions/runs/49086702054/artifacts/16664214047
+- CH：https://github.com/shua00/rebackmyphone3/actions/runs/49086702054/artifacts/16664986141
+
+### 7.3 验收边界
+
+本批完成自动化构建与归档完整性校验，不代表 Termux / Windows 现场部署或服务启动验收。未安装包、未迁移数据库、未启动/停止/重启现有服务；未更改 RS/CH/SV 运行端口、数据库 schema 或服务逻辑。RS 与 SV 的历史 chat_dedup.sqlite3 同目录共享关系仍需单独设计迁移；SV 数据根目录问题不属于本批。候选包不合入生产，生产 runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
