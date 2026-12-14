@@ -272,7 +272,7 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         body = source[start:end]
         self.assertIn('finally:', body)
         self.assertIn('["adb", "-s", device, "shell", "rm", "-f", remote]', body)
-        self.assertIn('if os.path.exists(local):', body)
+        self.assertIn('if not saved and os.path.exists(local):', body)
         self.assertIn('if not os.path.isfile(local) or os.path.getsize(local) == 0:', body)
 
     def test_full_log_partial_file_is_removed_when_local_write_fails(self):
