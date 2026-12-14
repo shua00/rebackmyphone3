@@ -148,7 +148,6 @@
 - 所有批次仅在测试分支执行；不合并生产、不部署、不安装 APK、不清理设备数据、不启动 D。
 
 ### 测试层次与真机边界
-
 | 层次 | 自动化职责 | 真机必要性 |
 |---|---|---|
 | L1 静态/源码契约 | 关键安全边界、禁止旧入口、协议字段与依赖约束；只作辅助证据 | 否 |
@@ -252,3 +251,56 @@
 - 设备测试不再承担协议逻辑、分片算法、ACK 语义、Generation/Lease 竞态等本可自动化发现的问题。
 - 若自动化测试失败，先在测试分支定位修复；不得通过“上真机看看”绕过自动化失败。
 - 本计划不授权生产合并、APK 安装或设备操作。
+
+### D5 自动化准入门槛与真机最小矩阵
+
+状态：已完成（需求追溯矩阵、CI 准入契约测试、最小设备专项矩阵已登记；最终 CI 证据见本节执行记录）。
+
+#### 1. 需求—测试—CI—证据追溯矩阵
+
+| 需求域 | 必须保留的自动化证据 | 测试层次 | CI Job / 入口 | 通过证据与不可外推边界 |
+|---|---|---|---|---|
+| Path Generation、Listener Lease、Owner、Peer×Path Route、旧代隔离 | Android 对应单元/服务级测试：LanPathLifecycle*、LanChatPathRegistry*、TrackingServicePathGenerationRaceTest、TrackingServicePeerRouteAdmissionIntegrationTest | L2/L3 | build：gradle testDebugUnitTest（仅 Android 输入变化时必需） | 证明状态机和服务级生命周期；不证明 OEM 网络回调实际顺序 |
+| 完整 Path Set、跨 callback 收敛、Chat/Transfer 共用快照、资源保留/退役 | TrackingServiceCrossCallbackReconciliationTest、LanMultiNetworkLifecycleStressTest、LanTransferPathSetTest | L2/L3 | build：gradle testDebugUnitTest（Android 输入变化时）；Python 全套契约测试 | 证明生产协调/快照消费者及模型状态；不证明无线拓扑真实出现 |
+| Secondary ingress、认证帧策略、同路径 UNICAST 回复、资源 teardown | TrackingServiceSecondaryIngressIntegrationTest、LanChatDispatchContextTest、Python source-contract tests | L2/L3 | build（Android 输入变化时）+ validate-python | 证明 handler/admission 与生命周期约束；不证明热点驱动真实广播投递 |
+| 协调器拒绝、有限重试、事件唤醒、destroy fence | TrackingServiceCrossCallbackReconciliationTest 的 D3 fault-injection cases | L3 | build（Android 输入变化时） | 证明有界调度与故障恢复；不证明 OEM 系统调度器/后台冻结行为 |
+| 协议认证、真实 UDP 多节点发现、双向消息、群发、持久化 ACK、长消息/分片/重复包 | tests/test_lan_p2p_real_socket_e2e.py | L4 process + real socket | validate-python：python3 -m unittest discover -s tests -v | 三个独立 server2 进程、独立 SQLite、loopback UDP；不是 Wi-Fi 广播/Android Java 客户端验收 |
+| TCP 文件传输认证、缺块恢复、完成持久化 | tests/test_lan_p2p_real_socket_e2e.py | L4 real socket | validate-python | 真实 Python TCP Listener/Session/Store/Filesystem；不等于 Android Transfer TCP Listener 互通 |
+| UDP Socket 绑定与平台差异 | tests/test_lan_p2p_socket_binding.py | L4 platform | validate-windows-socket-binding + validate-python | Windows 与 CI 主机 Socket API 行为；不证明 Android Network.bindSocket / OEM 行为 |
+| server2 Ready、UDP handshake、进程退出/回收 | tests/test_server2_windows_lifecycle.py | L4 process | validate-windows-server2-lifecycle + validate-python | Windows 原生进程生命周期；不证明 Android Service 生命周期 |
+| 可控多节点拓扑、乱序/延迟/故障场景模型 | tests/test_lan_p2p_three_node_simulator.py | L4 simulation | validate-three-node-simulator（Ubuntu + Windows） | 逻辑时间模型；仅模型证据，不能替代真实 Socket E2E |
+| Rescue2 诊断参考模型 | tests/test_rescue2_diagnostic_simulator.py | simulation | validate-rescue2-diagnostic-simulator（Ubuntu + Windows） | 仅参考模型；不作为 LAN 网络成功证据 |
+| Armbian 部署包内容/可复现性/校验和 | tests/test_server2_deploy_package.py、tests/test_armbian_candidate_preflight.py | packaging | package-server2-armbian | 证明包构建与只读预检；不代表部署或设备运行验收 |
+
+#### 2. CI 准入规则
+
+每次相关变更必须满足：
+
+1. detect-android-changes 必须成功；它是 Android build 条件的判定证据，不是功能测试。
+2. validate-python、validate-windows-socket-binding、validate-windows-server2-lifecycle、Ubuntu/Windows 两个 validate-three-node-simulator matrix jobs、Ubuntu/Windows 两个 validate-rescue2-diagnostic-simulator matrix jobs、package-server2-armbian 均必须 completed/success。任何失败、取消或未完成均不得判定批次通过。
+3. 若变更触及 app/**、Gradle/Android 构建输入或 .github/workflows/build.yml，build 必须执行并通过 testDebugUnitTest、Debug APK 和 Slim Release APK 构建/打包。若仅 Python/tests/docs 变化，build 可由 detect-android-changes=false 合法跳过；该跳过不豁免上述必需验证 Job。
+4. 以最终提交对应的 workflow run 与最新 attempt 的 job 结果为准；不得用旧提交的绿灯、单测局部成功或模拟器成功替代最终提交 CI。
+5. 对 D4 真实 Socket 验收，必须同时保留 tests/test_lan_p2p_real_socket_e2e.py 进入 validate-python 全套 unittest discovery 的事实；逻辑三节点模拟器只登记为 simulation。
+6. CI workflow 或本准入文档的关键入口发生变化时，必须运行 tests/test_lan_p2p_acceptance_gate.py；该测试也被全套 Python unittest discovery 自动执行。
+
+本批新增准入契约：tests/test_lan_p2p_acceptance_gate.py 检查必需 CI job 名称、Python 全套测试入口、D4 真实 Socket 测试文件存在、逻辑时间模拟器与真实 Socket 证据明确区分、Android build 条件门槛及本节真机边界条目。该测试用于防止配置/登记回退，不替代被检查的行为测试。
+
+#### 3. 真机最小矩阵（只保留不可由 CI 可靠证明的变量）
+
+| 专项 | 最小设备/拓扑 | 自动化已覆盖 | 真机唯一新增证据 | 通过判据 | 失败判据 |
+|---|---|---|---|---|---|
+| Android OEM ConnectivityManager 与 Path Set 收敛 | 一台目标 OEM Android（优先 ZTE Android 11）；同一 Wi-Fi 下执行 Wi-Fi 断开/恢复，并单独切换 mobile/VPN default | Snapshot builder、事件过滤、跨 callback debounce、Generation/Lease、资源发布与撤销 | OEM 实际 callback、LinkProperties 与系统网络切换顺序 | 每次拓扑稳定后只发布当前完整 Path Set；旧路径/旧 Lease 退役，新路径无需手动重启或重发即可恢复 | 稳定网络后仍保留旧地址/旧 Lease、误清除仍有效 Wi-Fi 路径、重复 reconcile 风暴或服务崩溃 |
+| 真实 Wi-Fi 广播与 STA/AP 多路径 | 一台目标 OEM Android 作热点/AP，另一台 Android 作 STA 客户端；只在目标设备确实支持并需验证并发 STA+AP 时增加第三台 | Peer challenge、Peer×Path、Lease/Generation、AP ingress handler 策略 | 无线驱动对广播/多播/定向 UDP 的实际投递、STA/AP 同时存在时的真实接口与地址表现 | 每个实际可达路径独立完成认证并形成当前 Route；单路撤销不影响另一路；不借用旧 Socket/地址 | 广播不可达导致发现失败、错误路径获得 Route、撤销一路误伤另一路或旧路径继续发送 |
+| VPN overlay 与底层 Wi-Fi 并存 | 同一台目标 OEM Android；保持 Wi-Fi LAN，同时启用/关闭 VPN，观察默认网络在 Wi-Fi/mobile/VPN 间变化 | VPN/default Network Generation 分离、Wi-Fi membership 过滤、完整快照模型 | OEM 实际 NetworkCallback 顺序及 VPN 下 Socket/路由选择 | VPN/default 变化不误清除底层 Wi-Fi LAN；当前 LAN 路径可继续发现/通信 | VPN 出现即清空有效 LAN Route，或流量错误绑定到无效接口 |
+| Android 后台冻结/进程生命周期 | 一台目标 OEM Android；前台建立 LAN 会话后熄屏/后台，随后恢复前台 | Service destroy fence、任务取消、Python/Windows server 进程生命周期；无法复现 OEM Doze/OEM 电源策略 | OEM Doze、进程冻结/恢复、Socket 存活和系统回调恢复 | 后台期间资源/任务行为符合既定前台服务策略；恢复后自动重建当前路径，不需用户重发消息 | 旧 Socket 被当作当前路径、恢复后永久失联、无限重试/扫描或消息必须人工重发 |
+
+设备数量约束：首轮专项最多两台 Android 设备；只有在验证同一设备 STA+AP 并发、且两台设备无法构造该拓扑时，才临时增加第三台。优先复用目标 OEM 设备与现有 Android 对端，不为重复验证协议、分片或 ACK 增加设备。每项真机测试必须保存网络状态、版本/Build、关键 callback 与 Path/Lease/Generation 日志；不采集无关个人数据。
+
+真机执行准入：本表是未来可执行的最小计划，不表示本批已经进行设备测试。每次执行仍须用户明确授权；自动化门槛失败时先修复测试分支，不得转交真机。任何真机结果只补充 OEM/无线/系统变量证据，不覆盖或豁免自动化 CI。
+
+#### 4. D5 执行记录与结论
+
+- 新增 tests/test_lan_p2p_acceptance_gate.py，将 CI job、Python discovery、D4 真实 Socket 验收器、逻辑模拟器证据类型、Android 条件构建及真机边界固化为自动化契约。
+- CI 路径规则已核实：tests/** 变化会触发 Build APK workflow；detect-android-changes 对本批 Python 测试/文档变化应输出 build_apk=false，但所有 Python、Windows、双平台模型和 Armbian 验证仍必须运行。Android build 合法 skipped，不记作成功 build，也不构成准入失败。
+- 真机矩阵收敛为四类唯一平台证据：OEM ConnectivityManager/LinkProperties、真实 Wi-Fi 广播及 STA/AP、VPN overlay 与底层 Wi-Fi、Android 后台冻结/恢复。协议、ACK、长消息、文件传输、状态机、并发和重试不列为真机专属任务。
+- 本批不触发真机测试，不安装 APK，不合并生产，不部署，不修改设备数据。
