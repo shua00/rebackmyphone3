@@ -2,6 +2,7 @@ package com.example.devicefinder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.net.ConnectivityManager;
@@ -21,24 +22,27 @@ import org.robolectric.annotation.Config;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.util.Collections;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * Characterizes the real TrackingService callback-to-maintenance path.
- * The snapshot seams replace only Android's external network facts; callback routing,
- * per-key coalescing, the maintenance executor and refresh call sites remain production code.
- */
+/** Service-level coverage for the shared cross-callback LAN Path Set coordinator. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class TrackingServiceCrossCallbackReconciliationTest {
 
     public static class TestTrackingService extends TrackingService {
         final AtomicInteger pathSetCaptures = new AtomicInteger();
+        final ArrayBlockingQueue<Integer> captureEvents = new ArrayBlockingQueue<>(8);
         volatile long networkGeneration = 10L;
+        volatile boolean failPathSetCapture;
+        volatile CountDownLatch captureEntered;
+        volatile CountDownLatch releaseCapture;
 
         @Override
         JSONObject buildNetworkSnapshotForNetworkRefresh() {
@@ -57,7 +61,22 @@ public class TrackingServiceCrossCallbackReconciliationTest {
 
         @Override
         LanTransferPathSet captureLanPathSetForRefresh(ConnectivityManager cm) throws IOException {
-            pathSetCaptures.incrementAndGet();
+            int capture = pathSetCaptures.incrementAndGet();
+            captureEvents.offer(capture);
+            CountDownLatch entered = captureEntered;
+            if (entered != null) entered.countDown();
+            CountDownLatch release = releaseCapture;
+            if (release != null) {
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw new IOException("test did not release Path Set capture");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Path Set capture interrupted", interrupted);
+                }
+            }
+            if (failPathSetCapture) throw new IOException("incomplete test snapshot");
             return LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
                     Collections.<LanNetworkPath>emptyList(),
                     Collections.<String>emptySet());
@@ -68,6 +87,27 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         Field value = TrackingService.class.getDeclaredField(name);
         value.setAccessible(true);
         return value.get(target);
+    }
+
+    private static ServiceController<TestTrackingService> registeredService() throws Exception {
+        ServiceController<TestTrackingService> controller =
+                Robolectric.buildService(TestTrackingService.class).create();
+        Method register = TrackingService.class.getDeclaredMethod("registerNetworkCallback");
+        register.setAccessible(true);
+        register.invoke(controller.get());
+        return controller;
+    }
+
+    private static void awaitCapture(TestTrackingService service, int expected) throws Exception {
+        Integer capture = service.captureEvents.poll(5, TimeUnit.SECONDS);
+        assertNotNull("expected Path Set capture " + expected, capture);
+        assertEquals(expected, capture.intValue());
+    }
+
+    private static void assertNoFurtherCapture(TestTrackingService service, int expected)
+            throws Exception {
+        Thread.sleep(250L);
+        assertEquals(expected, service.pathSetCaptures.get());
     }
 
     @Test
@@ -84,16 +124,10 @@ public class TrackingServiceCrossCallbackReconciliationTest {
     }
 
     @Test
-    public void defaultNetworkGenerationAndWifiMembershipCallbacksCanEnumerateLanPathSetTwice()
-            throws Exception {
-        ServiceController<TestTrackingService> controller =
-                Robolectric.buildService(TestTrackingService.class).create();
+    public void defaultNetworkGenerationAndWifiMembershipShareOnePathSetCapture() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
         TestTrackingService service = controller.get();
         try {
-            Method register = TrackingService.class.getDeclaredMethod("registerNetworkCallback");
-            register.setAccessible(true);
-            register.invoke(service);
-
             ConnectivityManager.NetworkCallback defaultCallback =
                     (ConnectivityManager.NetworkCallback) field(service, "networkCallback");
             ConnectivityManager.NetworkCallback wifiCallback =
@@ -103,20 +137,9 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             assertNotNull(wifiCallback);
             assertNotNull(maintenance);
 
-            // Registration establishes generation 10. A VPN/default-network transition to
-            // generation 11 requests an additional Wi-Fi Path Set refresh from peer-route work.
-            service.networkGeneration = 11L;
-            service.pathSetCaptures.set(0);
-
             CountDownLatch blockerEntered = new CountDownLatch(1);
             CountDownLatch releaseBlocker = new CountDownLatch(1);
-            CountDownLatch firstDrain = new CountDownLatch(1);
-            CountDownLatch finalDrain = new CountDownLatch(1);
-            Method execute = TrackingService.class.getDeclaredMethod(
-                    "executeMaintenance", String.class, Runnable.class);
-            execute.setAccessible(true);
-
-            execute.invoke(service, "c3-test-blocker", (Runnable) () -> {
+            maintenance.execute(() -> {
                 blockerEntered.countDown();
                 try {
                     if (!releaseBlocker.await(5, TimeUnit.SECONDS)) {
@@ -129,24 +152,110 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             });
             assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
 
+            service.networkGeneration = 11L;
             Network wifiNetwork = ShadowNetwork.newInstance(3401);
-            // Wi-Fi membership callback queues the first full Path Set refresh.
             wifiCallback.onAvailable(wifiNetwork);
-            // The default-network callback queues peer-route work. Its changed generation
-            // then independently requests another Wi-Fi refresh after the first key drains.
             defaultCallback.onCapabilitiesChanged(wifiNetwork, new NetworkCapabilities());
-
             releaseBlocker.countDown();
-            maintenance.execute(firstDrain::countDown);
-            assertTrue("first callback-triggered maintenance wave must drain",
-                    firstDrain.await(5, TimeUnit.SECONDS));
-            // peer-route work may enqueue its Wi-Fi refresh behind the first barrier.
-            maintenance.execute(finalDrain::countDown);
-            assertTrue("follow-up Path Set refresh must drain before assertions",
-                    finalDrain.await(5, TimeUnit.SECONDS));
 
-            assertEquals("the current independent keys allow two sequential full Path Set captures",
-                    2, service.pathSetCaptures.get());
+            awaitCapture(service, 1);
+            assertNoFurtherCapture(service, 1);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void vpnDefaultGenerationChangeWithoutWifiMembershipStillReconcilesOnce() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        try {
+            ConnectivityManager.NetworkCallback defaultCallback =
+                    (ConnectivityManager.NetworkCallback) field(service, "networkCallback");
+            assertNotNull(defaultCallback);
+            service.networkGeneration = 11L;
+            Network vpnNetwork = ShadowNetwork.newInstance(3402);
+            defaultCallback.onCapabilitiesChanged(vpnNetwork, new NetworkCapabilities());
+
+            awaitCapture(service, 1);
+            assertNoFurtherCapture(service, 1);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void staApMembershipBurstIsDebouncedIntoOneLatestTopologyRead() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        try {
+            ConnectivityManager.NetworkCallback wifiCallback =
+                    (ConnectivityManager.NetworkCallback) field(service, "wifiLanNetworkCallback");
+            assertNotNull(wifiCallback);
+            Network sta = ShadowNetwork.newInstance(3411);
+            Network ap = ShadowNetwork.newInstance(3412);
+            wifiCallback.onAvailable(sta);
+            wifiCallback.onAvailable(ap);
+            wifiCallback.onLost(sta);
+            wifiCallback.onAvailable(sta);
+
+            awaitCapture(service, 1);
+            assertNoFurtherCapture(service, 1);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void eventsDuringReconcileRequestAtMostOneFollowupCapture() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        CountDownLatch captureEntered = new CountDownLatch(1);
+        CountDownLatch releaseCapture = new CountDownLatch(1);
+        service.captureEntered = captureEntered;
+        service.releaseCapture = releaseCapture;
+        try {
+            service.requestLanPathReconcile("first STA event");
+            assertTrue("first complete Path Set capture must start",
+                    captureEntered.await(5, TimeUnit.SECONDS));
+            service.requestLanPathReconcile("AP appeared during reconcile");
+            service.requestLanPathReconcile("STA LinkProperties changed during reconcile");
+            service.requestLanPathReconcile("VPN default changed during reconcile");
+            releaseCapture.countDown();
+
+            awaitCapture(service, 1);
+            awaitCapture(service, 2);
+            assertNoFurtherCapture(service, 2);
+        } finally {
+            releaseCapture.countDown();
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void incompleteSnapshotKeepsLastCompletePathGenerationAndRevision() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        try {
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanNetworkPath knownPath = LanNetworkPath.localInterfaceCandidate("c3-wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.44.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.44.255"));
+            lifecycle.reconcileCompletePlan(Collections.singletonList(knownPath));
+            LanPathVersion knownVersion = lifecycle.versionFor(knownPath.identity());
+            long knownRevision = lifecycle.currentSnapshot().revision();
+            assertNotNull(knownVersion);
+
+            service.failPathSetCapture = true;
+            service.requestLanPathReconcile("incomplete LinkProperties snapshot");
+            awaitCapture(service, 1);
+            assertNoFurtherCapture(service, 1);
+
+            assertSame("last complete Path Version must remain current",
+                    knownVersion, lifecycle.versionFor(knownPath.identity()));
+            assertEquals("incomplete snapshot must not publish a new revision",
+                    knownRevision, lifecycle.currentSnapshot().revision());
+            assertTrue(lifecycle.isCurrent(knownVersion));
         } finally {
             controller.destroy();
         }
