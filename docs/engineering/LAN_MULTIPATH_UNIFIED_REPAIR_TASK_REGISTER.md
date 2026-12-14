@@ -9,7 +9,7 @@
 - 发送授权必须绑定当前 Path Version、Listener Lease、Socket 和资源 Owner；IP/SSID/CIDR 本身不构成设备身份或可发送路由。
 - 路径失败、撤销或重建不得误伤其他路径；旧 Generation/旧 Worker 不得撤销新资源。
 - 无空闲轮询、无无界并发、无额外发现风暴；不新增第三方运行时依赖。
-- 每批提交后等待 Build APK workflow 全部 jobs completed/success；不得只看单个测试或提交状态。
+- 每批提交后等待 Build APK workflow 的全部适用 jobs completed/success；仅当 detect-android-changes 成功判定无 Android 输入变化时，build 才允许 skipped，且不得将 skipped 记作构建成功。不得只看单个测试或提交状态。
 
 ## A. 完整多路径发现
 
@@ -147,8 +147,7 @@
 - 优先扩展现有 JUnit/Robolectric、真实 Socket、多节点模拟器和 Python/Windows 集成测试，不为覆盖率引入平行测试框架或第三方运行时依赖。
 - 所有批次仅在测试分支执行；不合并生产、不部署、不安装 APK、不清理设备数据、不启动 D。
 
-### 测试层次与真机边界
-| 层次 | 自动化职责 | 真机必要性 |
+### 测试层次与真机边界| 层次 | 自动化职责 | 真机必要性 |
 |---|---|---|
 | L1 静态/源码契约 | 关键安全边界、禁止旧入口、协议字段与依赖约束；只作辅助证据 | 否 |
 | L2 单元/状态机 | Generation、Lease、Peer×Path、过滤、去重、超时、重试预算 | 否 |
@@ -242,7 +241,7 @@
 | D2 | C3 快照与资源发布闭环补强 | 非空快照、同一快照双消费者、失败/撤销/销毁时 Lease 与资源最终状态有确定断言；消除不必要 sleep | 已完成（Run #3689，10/10 jobs success） |
 | D3 | 有界调度与故障注入 | coordinator executor reject 有限重试预算；覆盖拒绝、恢复唤醒、destroy 竞态；无自调度风暴 | 已完成（Run #3695，10/10 jobs success） |
 | D4 | 多实例真实 Socket E2E 审计与补强 | 独立真实 Socket 验收器运行生产 UDP Handler 与 TCP Listener/Session；覆盖发现、双向消息、ACK、长消息、群发和故障注入 | 已完成（Run #3699，9 个适用 jobs 全部成功） |
-| D5 | 自动化准入门槛与真机最小矩阵 | CI job 与需求矩阵可追溯；真机用例仅保留 OEM 网络栈/真实无线/冻结等不可模拟项 | 待执行 |
+| D5 | 自动化准入门槛与真机最小矩阵 | CI job 与需求矩阵可追溯；真机用例仅保留 OEM 网络栈/真实无线/冻结等不可模拟项 | 已完成（Run #3703，9/9 适用 jobs success；Android build 按路径策略 skipped） |
 
 ### 真机最小化准入规则
 
@@ -299,6 +298,10 @@
 真机执行准入：本表是未来可执行的最小计划，不表示本批已经进行设备测试。每次执行仍须用户明确授权；自动化门槛失败时先修复测试分支，不得转交真机。任何真机结果只补充 OEM/无线/系统变量证据，不覆盖或豁免自动化 CI。
 
 #### 4. D5 执行记录与结论
+
+**最终 CI 准入证据：** Run #3703（ID 49227844973），最终验证提交 568dd08ba1cdaeba6550d4a12e2dfc1b81a97095，completed/success。10 个 workflow jobs 中，9 个适用 jobs 全部 completed/success：validate-python、validate-windows-socket-binding、Windows server2 lifecycle、Ubuntu/Windows 三节点模型、Ubuntu/Windows Rescue2 模型、detect-android-changes、package-server2-armbian。Android build 因本批没有 Android 源码/构建输入变化，由成功的 detect-android-changes 判定后 skipped；这不是 APK build 成功，也不影响本批 Python/Windows/模型/包验证准入。Python 全套 719 tests，OK（skipped=2）；D5 acceptance gate 与 D4 真实 UDP 三节点/真实 TCP Socket 测试均通过。
+
+CI 修正记录：Run #3700 先发现验收契约测试提交早于 D5 文档提交，导致它检查到旧登记文件；调整提交顺序并补齐文档后继续。Run #3701 的真实 Socket 长消息断言发现目标状态已 acked 时 bitmap 仍未完全持久化；测试等待条件已加强为两个目标的 29 位 bitmap 全部为 1，未降低验收标准。Run #3702 捕获测试调用处换行转义造成的 Python SyntaxError，修正后由 #3703 最终通过。以上均在测试分支修正，没有通过跳过测试或放宽断言绕过。
 
 - 新增 tests/test_lan_p2p_acceptance_gate.py，将 CI job、Python discovery、D4 真实 Socket 验收器、逻辑模拟器证据类型、Android 条件构建及真机边界固化为自动化契约。
 - CI 路径规则已核实：tests/** 变化会触发 Build APK workflow；detect-android-changes 对本批 Python 测试/文档变化应输出 build_apk=false，但所有 Python、Windows、双平台模型和 Armbian 验证仍必须运行。Android build 合法 skipped，不记作成功 build，也不构成准入失败。
