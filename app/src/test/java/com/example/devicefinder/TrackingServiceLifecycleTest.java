@@ -134,6 +134,36 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    public static class HandoffBeforeThreadAttachService extends TrackingService {
+        final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        final CountDownLatch replacementSocketCreated = new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicBoolean rotateOnce =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        volatile LanTransferPathSet replacementSet;
+        volatile java.lang.reflect.Method refreshMethod;
+
+        @Override
+        void onPrimaryListenerBeforeThreadAttach(LanChatListenerInstance instance) {
+            if (instance == null || instance.pathVersion == null
+                    || !rotateOnce.compareAndSet(true, false)) return;
+            try {
+                refreshMethod.invoke(this, "Path Generation changed before worker attachment",
+                        replacementSet, null);
+            } catch (Exception failure) {
+                throw new IllegalStateException("could not publish replacement Path Plan", failure);
+            }
+        }
+
+        @Override
+        DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+            ControlledDatagramSocket socket = new ControlledDatagramSocket();
+            sockets.add(socket);
+            replacementSocketCreated.countDown();
+            return socket;
+        }
+    }
+
     public static class ControlledPrimaryListenerService extends TrackingService {
         final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -851,6 +881,45 @@ public class TrackingServiceLifecycleTest {
             assertEquals("only the replacement Listener Lease may be published",
                     1, unicastListenerCount(runtime));
             assertNotNull(lifecycle.versionFor(path.identity()));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void pathGenerationChangeBeforeWorkerAttachCompletesPrimaryHandoff() throws Exception {
+        ServiceController<HandoffBeforeThreadAttachService> controller =
+                Robolectric.buildService(HandoffBeforeThreadAttachService.class).create();
+        HandoffBeforeThreadAttachService service = controller.get();
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            service.refreshMethod = refresh;
+
+            LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.46.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.46.255"));
+            LanTransferPathSet initialSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(initial), Collections.emptySet());
+            LanNetworkPath replacement = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.47.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.47.255"));
+            service.replacementSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(replacement), Collections.emptySet());
+
+            refresh.invoke(service, "initial Path Plan for pre-attach race", initialSet, null);
+
+            assertTrue("generation change before Thread attachment must be followed by a new primary",
+                    service.replacementSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, replacement.snapshotFingerprint());
+            assertNull("the pre-attach generation must not retain a primary Lease",
+                    runtime.get(initial.snapshotFingerprint()));
+            assertEquals("only the replacement primary receive-loop Lease may remain",
+                    1, unicastListenerCount(runtime));
         } finally {
             controller.destroy();
         }
