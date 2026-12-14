@@ -1690,6 +1690,8 @@ def parse_adb_device_selection(raw, devices):
     if not available: return []
     value = str(raw or "").strip().lower()
     if not value: return [available[0]]
+    if value in ("0", "q", "quit", "back", "返回", "取消"):
+        return []
     if value in ("all", "*", "全部", "所有"): return available[:]
     selected = []
     for item in value.replace("，", ",").split(","):
@@ -1702,7 +1704,7 @@ def parse_adb_device_selection(raw, devices):
     return selected
 
 
-def choose_adb_devices(prompt="选择目标设备 (编号/逗号分隔/all，回车默认第1台): "):
+def choose_adb_devices(prompt="选择目标设备 (编号/逗号分隔/all，回车默认第1台，0返回): "):
     devices = get_adb_devices()
     if not devices:
         print("{} ADB 未发现已连接且已授权的设备！".format(I.err))
@@ -2252,8 +2254,8 @@ def adb_check_permissions(device):
     return {"ok": True, "detail": "权限状态检查完成；未授权项请按上方逐项结果处理"}
 
 def download_and_install_apk(devices):
-    url = input("\n下载链接 (URL): ").strip()
-    if not url: return
+    url = input("\n下载链接 (URL，0返回): ").strip()
+    if not url or url == "0": return
     token = input("GitHub Token (回车跳过): ").strip() if "github" in url.lower() else ""
     filename = url.split("/")[-1].split("?")[0] or "downloaded_file"
     local_path = os.path.abspath(filename)
@@ -2298,12 +2300,14 @@ def install_any_apk(devices=None):
         if choice == "0": return
         targets = []
         if choice == "1":
-            raw = input("请输入本地 APK 路径（支持引号包裹的空格路径）: ").strip()
+            raw = input("请输入本地 APK 路径（支持引号包裹的空格路径，0返回）: ").strip()
+            if raw == "0": return
             if not raw: continue
             targets = re.findall(r'"([^"]+)"|([^\s]+)', raw)
             targets = [quoted or plain for quoted, plain in targets]
         elif choice == "2":
-            url = input("下载链接 (URL): ").strip()
+            url = input("下载链接 (URL，0返回): ").strip()
+            if url == "0": return
             if not url: continue
             filename = url.split("/")[-1].split("?")[0] or "downloaded_file.apk"
             if not filename.lower().endswith(".apk"): filename += ".apk"

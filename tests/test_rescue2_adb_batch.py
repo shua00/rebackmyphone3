@@ -28,6 +28,8 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertEqual(parse("1,3,1", devices), [devices[0], devices[2]])
         self.assertEqual(parse("all", devices), devices)
         self.assertEqual(parse("", devices), [devices[0]])
+        self.assertEqual(parse("0", devices), [])
+        self.assertEqual(parse("返回", devices), [])
 
     def test_device_selection_rejects_invalid_indexes(self):
         parse = _load_pure_function("parse_adb_device_selection")
@@ -96,6 +98,27 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn("for device in targets:", source)
         self.assertIn("def _adb_safe_serial_name(device):", source)
 
+
+    def test_batch_executor_keeps_partial_success_and_device_isolation(self):
+        import concurrent.futures
+        import threading
+        node = _function_node("run_adb_device_batch")
+        namespace = {"concurrent": concurrent, "print_lock": threading.Lock(),
+                     "I": type("Icons", (), {"warn":"!","ok":"+","err":"x"})()}
+        module = ast.Module(body=[node], type_ignores=[])
+        exec(compile(module, str(SOURCE), "exec"), namespace)
+        def operation(device):
+            if device == "usb-B": raise RuntimeError("offline")
+            return {"ok": True, "detail": "installed"}
+        result = namespace["run_adb_device_batch"](["usb-A","usb-B","usb-C"], operation, "fake install")
+        self.assertEqual([item["device"] for item in result], ["usb-A","usb-B","usb-C"])
+        self.assertEqual([item["ok"] for item in result], [True,False,True])
+        self.assertIn("offline", result[1]["detail"])
+
+    def test_device_selection_cancel_is_not_treated_as_invalid_index(self):
+        parse = _load_pure_function("parse_adb_device_selection")
+        for cancel in ("0","q","back","返回","取消"):
+            self.assertEqual(parse(cancel, ["usb-A","usb-B"]), [])
 
 if __name__ == "__main__":
     unittest.main()
