@@ -136,3 +136,63 @@
 - 新增 `TrackingServiceSecondaryDiscoverySchedulingTest`，验证无主 Listener Socket/Lease 时仍为两条次路径分别排队，并验证同指纹的新计划不能被旧任务接管；同步更新 Python 源码契约测试。
 - 首次 CI Run 49147852126 发现旧 Python 契约测试仍绑定旧 helper 名称，已随实现边界更新；修正后的 Run 49148028752 Python 校验成功，Run 49148207557 完整 10/10 jobs 成功（含 Android `testDebugUnitTest`、Debug/Release APK 构建和 Python/Windows 验证）。
 - 本批只修改测试分支；没有合并生产、部署、安装 APK 或安排真机测试。CI 通过不代表 AP/STA 真机多路径现场验收完成。
+
+
+## D. 自动化测试体系完善（真机测试最小化）
+
+### 目标与执行原则
+
+- 将自动化测试作为主要缺陷发现手段；真机只验证自动化环境不能可靠证明的 OEM 网络栈、无线拓扑和系统生命周期行为。
+- 不以测试数量、源码命中或 CI 绿灯代替行为覆盖；每项需求必须标注测试层次、可观察结果和证据边界。
+- 优先扩展现有 JUnit/Robolectric、真实 Socket、多节点模拟器和 Python/Windows 集成测试，不为覆盖率引入平行测试框架或第三方运行时依赖。
+- 所有批次仅在测试分支执行；不合并生产、不部署、不安装 APK、不清理设备数据、不启动 D。
+
+### 测试层次与真机边界
+
+| 层次 | 自动化职责 | 真机必要性 |
+|---|---|---|
+| L1 静态/源码契约 | 关键安全边界、禁止旧入口、协议字段与依赖约束；只作辅助证据 | 否 |
+| L2 单元/状态机 | Generation、Lease、Peer×Path、过滤、去重、超时、重试预算 | 否 |
+| L3 服务级集成/并发 | TrackingService 真实 handler、跨 callback、异步 worker、资源撤销、ACK/Route admission | 否 |
+| L4 多实例端到端/故障注入 | 多独立节点、真实 UDP/TCP Socket、发现、普通消息、ACK、分片、群发、丢包/乱序/延迟 | 通常否 |
+| L5 Android 平台/OEM | ConnectivityManager 实际回调、VPN/STA/AP、后台冻结、无线驱动投递 | 仅保留自动化无法证明的专项真机验证 |
+
+### 第 1 批：现有测试资产盘点与缺口审计
+
+状态：已完成（基于当前任务登记及关键测试源码抽样审计；不是全仓测试文件逐个计数）。
+
+已核查的关键证据：
+- `TrackingServiceCrossCallbackReconciliationTest`：覆盖共享 debounce、跨 callback 合并、执行中 follow-up、不完整快照保持 Path Version/revision、destroy 取消 pending；但测试 seam 返回空 `LanTransferPathSet`，主要证明协调/调度边界，不证明真实非空快照被 Chat 与 Transfer 双消费者一致应用。部分断言依赖 250ms 睡眠。
+- `LanMultiNetworkLifecycleStressTest`：组合生产 `LanNetworkEventFilter`、`LanPathLifecycle`、`LanChatPathRegistry`，覆盖 STA/AP/VPN、迟到 loss、候选冲突、Generation 和资源计数；但 Harness 自己模拟资源创建/退役，不等同于 TrackingService 生产资源协调闭环。
+- `TrackingServicePathGenerationRaceTest`：覆盖 Path 移除/重建、旧 ACK 拒绝、旧 Lease/Instance compare-and-remove 不误删新资源；测试直接调用 Route admission seam，不覆盖线上 UDP 收包到持久化/ACK 的完整链路。
+- `TrackingServicePeerRouteAdmissionIntegrationTest`：覆盖服务级 Route admission、STA/AP 双路、单路撤销、旧 Generation ACK、Service Epoch 持久化恢复边界；部分场景直接构造 Registry 状态，不能替代真实协议收包。
+- `TrackingServiceSecondaryIngressIntegrationTest`：覆盖生产 secondary packet handler 对 wildcard ingress 非 HELLO 帧 fail-closed；但不是完整 socket receive-loop 与远端节点端到端验证。
+- `TrackingServiceSecondaryDiscoverySchedulingTest`：覆盖次路径独立任务排队和 Plan 实例身份；仍需与多实例真实 Socket 发现闭环区分。
+- 当前测试资产已包含 Python/Windows Socket 生命周期、三节点模拟器和 Android Gradle 测试/构建；CI 汇总通过不自动证明各场景的端到端覆盖。
+
+已确认的覆盖断层：
+1. C3 协调器测试的快照替身为空 Path Set，缺少“同一份非空不可变快照被 Chat 与 Transfer 两个生产消费者采用”的直接断言。
+2. 多网络 Stress Harness 与 TrackingService 服务级测试分开，缺少一条测试证明从真实事件入口、完整快照构建、Path Lifecycle、Listener/Lease 资源发布/撤销到最终 Route 的闭环。
+3. 已有 ACK/Route admission 测试较多，但从真实 DatagramPacket/Socket ingress 到分片接收、持久化、ACK 出站的完整跨组件证据仍需逐条盘点。
+4. 三节点模拟器已有资产，但必须确认它实际运行生产协议/服务端逻辑、使用真实 Socket 与独立持久化状态；否则只能作为模型测试，不能标记为真实多节点 E2E。
+5. 长消息（如 8700 bytes / 29 fragments）、丢包/乱序/重复/超时、部分 ACK 与恢复，需要形成稳定、可重复的自动化矩阵。
+6. C3 coordinator 的 maintenance executor 拒绝重试需要有限预算；不得无限每 250ms 自我调度。该项属于已知实现风险，列入第 2 批。
+7. 若测试依赖固定 Thread.sleep 判断异步任务“不会再发生”，优先改为可控 Scheduler/Clock、Latch 或可观测队列边界，降低时序抖动。
+
+### 后续批次计划
+
+| 批次 | 工作 | 完成标准 | 状态 |
+|---|---|---|---|
+| D1 | 测试资产盘点与覆盖缺口审计 | 形成层次/证据边界/缺口清单；本节即审计记录 | 已完成 |
+| D2 | C3 快照与资源发布闭环补强 | 非空快照、同一快照双消费者、失败/撤销/销毁时 Lease 与资源最终状态有确定断言；消除不必要 sleep | 待执行 |
+| D3 | 有界调度与故障注入 | coordinator executor reject 有限重试预算；覆盖拒绝、恢复唤醒、destroy 竞态；无自调度风暴 | 待执行 |
+| D4 | 多实例真实 Socket E2E 审计与补强 | 证明模拟器使用生产协议/handler/真实 UDP/TCP Socket；补齐发现、双向普通消息、ACK、长消息、群发及故障注入 | 待执行 |
+| D5 | 自动化准入门槛与真机最小矩阵 | CI job 与需求矩阵可追溯；真机用例仅保留 OEM 网络栈/真实无线/冻结等不可模拟项 | 待执行 |
+
+### 真机最小化准入规则
+
+- D2–D4 自动化门槛全部通过前，不安排新一轮真机回归。
+- 每个拟保留真机用例必须写明：自动化已覆盖的部分、剩余不可模拟变量、设备提供的唯一证据、通过/失败判据。
+- 设备测试不再承担协议逻辑、分片算法、ACK 语义、Generation/Lease 竞态等本可自动化发现的问题。
+- 若自动化测试失败，先在测试分支定位修复；不得通过“上真机看看”绕过自动化失败。
+- 本计划不授权生产合并、APK 安装或设备操作。
