@@ -299,7 +299,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
 
             LanNetworkPath initial = usablePrivateLocalPath();
             java.util.Map<String, String> peerSecrets = new java.util.HashMap<>();
-            peerSecrets.put("d2-test-peer", "dGVzdC10cmFuc2Zlci1zZWNyZXQtMzItYnl0ZXM=");
+            peerSecrets.put("d2-test-peer", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
             java.lang.reflect.Constructor<LanTransferCredentials.Value> credentialsConstructor =
                     LanTransferCredentials.Value.class.getDeclaredConstructor(String.class, java.util.Map.class);
             credentialsConstructor.setAccessible(true);
