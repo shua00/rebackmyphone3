@@ -1,9 +1,5 @@
-"""Static contract for event-driven hotspot topology awareness.
+"""Static contract for event-driven hotspot topology awareness and shared reconciliation."""
 
-This locks down the low-overhead boundary only. It does not prove that an OEM
-emits either broadcast, that a candidate is an AP, or that a second listener
-can bind/reach peers; those require Android device validation.
-"""
 from pathlib import Path
 import unittest
 
@@ -21,7 +17,7 @@ class LanHotspotEventContractTests(unittest.TestCase):
         self.assertIn("registerLanHotspotStateReceiver();", self.source)
         self.assertIn('refreshLanChatListenerPathPlan(lanCm, "service startup", startupPaths)', self.source)
 
-    def test_receiver_observes_platform_events_without_polling(self):
+    def test_receiver_observes_platform_events_and_requests_shared_reconcile(self):
         start = self.source.index("private void registerLanHotspotStateReceiver()")
         end = self.source.index("private void registerNetworkCallback()", start)
         method = self.source[start:end]
@@ -29,24 +25,36 @@ class LanHotspotEventContractTests(unittest.TestCase):
         self.assertIn('"android.net.conn.TETHER_STATE_CHANGED"', method)
         self.assertIn("Context.RECEIVER_NOT_EXPORTED", method)
         self.assertIn("registerReceiver(receiver, filter);", method)
-        self.assertIn("refreshLanChatListenerPathPlan(cm,", method)
+        self.assertIn('requestLanPathReconcile("hotspot/tethering event: " + action)', method)
         self.assertNotIn("postDelayed", method)
         self.assertNotIn("new Thread(", method)
         self.assertNotIn("startRescueListener(", method)
         self.assertNotIn("new DatagramSocket", method)
 
-    def test_hotspot_snapshot_capture_and_both_resource_publications_share_reconcile_lock(self):
-        start = self.source.index("private void registerLanHotspotStateReceiver()")
-        end = self.source.index("private void registerNetworkCallback()", start)
-        receiver = self.source[start:end]
-        lock = receiver.index("synchronized (lanPathReconcileLock)")
-        capture = receiver.index("currentLanTransferPathSet(cm)")
-        chat = receiver.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
-        transfer = receiver.index("refreshLanTransferTcpListener(reason, cm, paths)")
+    def test_shared_reconcile_captures_once_and_publishes_chat_and_transfer_under_lock(self):
+        start = self.source.index("private void refreshWifiLanTransport(String reason)")
+        end = self.source.index("/** User-triggered refresh;", start)
+        refresh = self.source[start:end]
+        lock = refresh.index("synchronized (lanPathReconcileLock)")
+        capture = refresh.index("captureLanPathSetForRefresh(cm)")
+        chat = refresh.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
+        transfer = refresh.index("refreshLanTransferTcpListener(reason, cm, paths)")
         self.assertLess(lock, capture)
         self.assertLess(capture, chat)
         self.assertLess(chat, transfer)
-        self.assertEqual(1, receiver.count("currentLanTransferPathSet(cm)"))
+        self.assertEqual(1, refresh.count("captureLanPathSetForRefresh(cm)"))
+
+    def test_coordinator_is_bounded_event_driven_and_cancelled_on_destroy(self):
+        start = self.source.index("void requestLanPathReconcile(String reason)")
+        end = self.source.index("private void executeCoalescedMaintenance(", start)
+        coordinator = self.source[start:end]
+        self.assertIn("LAN_PATH_RECONCILE_DEBOUNCE_MS = 100L", self.source)
+        self.assertIn("lanPathReconcileRerunRequested = true", coordinator)
+        self.assertIn("scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_DEBOUNCE_MS)", coordinator)
+        self.assertIn("finishLanPathReconcile()", coordinator)
+        self.assertIn("cancelLanPathReconcile();", self.source)
+        self.assertNotIn("scheduleAtFixedRate", coordinator)
+        self.assertNotIn("scheduleWithFixedDelay", coordinator)
 
     def test_registration_race_is_closed_and_receiver_is_unregistered(self):
         self.assertIn("if (serviceDestroyed) {", self.source)
