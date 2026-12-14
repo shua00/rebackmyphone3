@@ -96,7 +96,8 @@ public class TrackingServiceCrossCallbackReconciliationTest {
 
             CountDownLatch blockerEntered = new CountDownLatch(1);
             CountDownLatch releaseBlocker = new CountDownLatch(1);
-            CountDownLatch drained = new CountDownLatch(1);
+            CountDownLatch firstDrain = new CountDownLatch(1);
+            CountDownLatch finalDrain = new CountDownLatch(1);
             Method execute = TrackingService.class.getDeclaredMethod(
                     "executeMaintenance", String.class, Runnable.class);
             execute.setAccessible(true);
@@ -122,9 +123,13 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             defaultCallback.onCapabilitiesChanged(wifiNetwork, new NetworkCapabilities());
 
             releaseBlocker.countDown();
-            maintenance.execute(drained::countDown);
-            assertTrue("all callback-triggered maintenance must drain",
-                    drained.await(5, TimeUnit.SECONDS));
+            maintenance.execute(firstDrain::countDown);
+            assertTrue("first callback-triggered maintenance wave must drain",
+                    firstDrain.await(5, TimeUnit.SECONDS));
+            // peer-route work may enqueue its Wi-Fi refresh behind the first barrier.
+            maintenance.execute(finalDrain::countDown);
+            assertTrue("follow-up Path Set refresh must drain before assertions",
+                    finalDrain.await(5, TimeUnit.SECONDS));
 
             assertEquals("the current independent keys allow two sequential full Path Set captures",
                     2, service.pathSetCaptures.get());
