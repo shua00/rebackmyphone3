@@ -502,8 +502,13 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         service.requestLanPathReconcile("reject then destroy");
         assertTrue("first rejected submission must be observed",
                 service.reconcileSubmitEvents.await(5, TimeUnit.SECONDS));
-        java.util.concurrent.ScheduledFuture<?> retry =
-                (java.util.concurrent.ScheduledFuture<?>) field(service, "lanPathReconcileFuture");
+        long retryDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        java.util.concurrent.ScheduledFuture<?> retry = null;
+        while (retry == null && System.nanoTime() < retryDeadline) {
+            retry = (java.util.concurrent.ScheduledFuture<?>) field(
+                    service, "lanPathReconcileFuture");
+            if (retry == null) Thread.yield();
+        }
         assertNotNull("one bounded retry should be pending before destroy", retry);
         controller.destroy();
         assertTrue("destroy must cancel the pending retry", retry.isCancelled());
