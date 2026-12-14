@@ -141,11 +141,12 @@ public class TrackingServiceSecondaryDiscoverySchedulingTest {
             assertEquals("old task finally must remove only its own token", 1, pending.size());
 
             releaseBetweenTasks.countDown();
-            releaseSecond.countDown();
-            // FIFO barrier submitted after both queued discovery tasks: completion proves that
-            // their finally blocks have run and all pending tokens have been released.
+            // Keep the second worker blocked while the first drains the replacement task and
+            // this FIFO completion barrier. That makes the barrier a proof of task completion,
+            // not merely proof that another worker picked up the barrier concurrently.
             executor.submit(() -> { }).get(2, TimeUnit.SECONDS);
             assertTrue("both stale/current tasks must exit without listener resources", pending.isEmpty());
+            releaseSecond.countDown();
         } finally {
             releaseFirst.countDown();
             releaseBetweenTasks.countDown();
