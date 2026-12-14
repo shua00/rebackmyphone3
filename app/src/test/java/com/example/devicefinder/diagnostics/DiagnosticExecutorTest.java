@@ -220,6 +220,7 @@ public class DiagnosticExecutorTest {
                     Collections.singletonList(probe), 1, null, null);
             assertEquals(failure instanceof IOException ? "IO_FAILURE" : "SECURITY_REJECTED",
                     run.cases.get(0).failureCode);
+            awaitProbeWorkerSlotReleased();
         }
     }
 }
