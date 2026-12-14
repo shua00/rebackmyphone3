@@ -46,8 +46,15 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         )
         self.assertIn("android.net.wifi.WIFI_AP_STATE_CHANGED", receiver)
         self.assertIn("android.net.conn.TETHER_STATE_CHANGED", receiver)
-        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", receiver)
-        self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", receiver)
+        self.assertIn('requestLanPathReconcile("hotspot/tethering event: " + action)', receiver)
+        self.assertNotIn("currentLanTransferPathSet(cm)", receiver)
+        refresh = self._method(
+            "private void refreshWifiLanTransport(String reason)",
+            "/** User-triggered refresh;"
+        )
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", refresh)
+        self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", refresh)
+        self.assertEqual(1, refresh.count("captureLanPathSetForRefresh(cm)"))
 
     def test_all_transfer_resource_capture_wrappers_hold_the_shared_reconcile_lock(self):
         cases = (
@@ -73,18 +80,18 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
                 self.assertIn("lanDispatchGate.isServiceClosed()", body)
 
     def test_hotspot_captures_once_and_reconciles_chat_and_transfer_under_shared_lock(self):
-        receiver = self._method(
-            "private void registerLanHotspotStateReceiver(",
-            "private void registerNetworkCallback("
+        refresh = self._method(
+            "private void refreshWifiLanTransport(String reason)",
+            "/** User-triggered refresh;"
         )
-        lock = receiver.index("synchronized (lanPathReconcileLock)")
-        capture = receiver.index("currentLanTransferPathSet(cm)")
-        chat = receiver.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
-        transfer = receiver.index("refreshLanTransferTcpListener(reason, cm, paths)")
+        lock = refresh.index("synchronized (lanPathReconcileLock)")
+        capture = refresh.index("captureLanPathSetForRefresh(cm)")
+        chat = refresh.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
+        transfer = refresh.index("refreshLanTransferTcpListener(reason, cm, paths)")
         self.assertLess(lock, capture)
         self.assertLess(capture, chat)
         self.assertLess(chat, transfer)
-        self.assertEqual(1, receiver.count("currentLanTransferPathSet(cm)"))
+        self.assertEqual(1, refresh.count("captureLanPathSetForRefresh(cm)"))
 
     def test_wifi_network_events_still_reconcile_transfer_resources(self):
         start = self.source.index("private void refreshWifiLanTransport(")
@@ -94,9 +101,9 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         start = self.source.index("private static final class WifiLanNetworkCallback")
         end = self.source.index("static final class NetworkCallbackCleanupOwner", start)
         callbacks = self.source[start:end]
-        self.assertIn("refreshWifiLanTransport(\"Wi-Fi available\")", callbacks)
-        self.assertIn("refreshWifiLanTransport(\"Wi-Fi lost\")", callbacks)
-        self.assertIn("refreshWifiLanTransport(\"Wi-Fi link properties changed\")", callbacks)
+        self.assertIn('requestLanPathReconcile("Wi-Fi available")', callbacks)
+        self.assertIn('requestLanPathReconcile("Wi-Fi lost")', callbacks)
+        self.assertIn('requestLanPathReconcile("Wi-Fi link properties changed")', callbacks)
 
 
 if __name__ == "__main__":
