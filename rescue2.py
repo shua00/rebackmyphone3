@@ -1762,12 +1762,13 @@ def adb_grant_all_permissions(device):
             results.append((command, False, type(exc).__name__))
     succeeded = sum(1 for _, ok, _ in results if ok)
     failed = len(results) - succeeded
-    print("\n{} {} 权限执行：成功 {} 项，失败/不适用 {} 项".format(
-        I.ok if failed == 0 else I.warn, device, succeeded, failed))
-    for command, ok, output in results:
-        print("  {} {}{}".format(I.ok if ok else I.warn, " ".join(command[1:]),
-              (" -> " + output[:160]) if output else ""))
-    print("  {} 无障碍、设备管理、精确闹钟/全屏通知等特殊授权仍需系统页面确认；不会覆盖其他无障碍服务。".format(I.ping))
+    with print_lock:
+        print("\n{} {} 权限执行：成功 {} 项，失败/不适用 {} 项".format(
+            I.ok if failed == 0 else I.warn, device, succeeded, failed))
+        for command, ok, output in results:
+            print("  {} {}{}".format(I.ok if ok else I.warn, " ".join(command[1:]),
+                  (" -> " + output[:160]) if output else ""))
+        print("  {} 无障碍、设备管理、精确闹钟/全屏通知等特殊授权仍需系统页面确认；不会覆盖其他无障碍服务。".format(I.ping))
     return {"device": device, "succeeded": succeeded, "failed": failed}
 
 
@@ -2088,7 +2089,7 @@ def adb_check_permissions(device):
     print(f"{I.ping} 提示：如果有未授权项，请直接按 E -> 1 给这台设备一键注入权限！")
 
 def download_and_install_apk(devices):
-    url = input("\\n下载链接 (URL): ").strip()
+    url = input("\n下载链接 (URL): ").strip()
     if not url: return
     token = input("GitHub Token (回车跳过): ").strip() if "github" in url.lower() else ""
     filename = url.split("/")[-1].split("?")[0] or "downloaded_file"
@@ -2125,7 +2126,7 @@ def download_and_install_apk(devices):
 
 def install_any_apk(devices=None):
     while True:
-        print("\\n--- 任意 APK 安装工具箱 ---")
+        print("\n--- 任意 APK 安装工具箱 ---")
         print("  [1] 安装本机 APK（可多文件）")
         print("  [2] 在线下载并安装（URL）")
         print("  [3] 扫描下载目录批量安装")
@@ -2136,7 +2137,7 @@ def install_any_apk(devices=None):
         if choice == "1":
             raw = input("请输入本地 APK 路径（支持引号包裹的空格路径）: ").strip()
             if not raw: continue
-            targets = re.findall(r'"([^"]+)"|([^\\s]+)', raw)
+            targets = re.findall(r'"([^"]+)"|([^\s]+)', raw)
             targets = [quoted or plain for quoted, plain in targets]
         elif choice == "2":
             url = input("下载链接 (URL): ").strip()
@@ -2167,7 +2168,7 @@ def install_any_apk(devices=None):
             if not targets:
                 print("{} 默认目录中未找到 APK。".format(I.warn))
                 continue
-            print("\\n找到 {} 个 APK：".format(len(targets)))
+            print("\n找到 {} 个 APK：".format(len(targets)))
             for index, path in enumerate(targets, 1):
                 print("  {}. {} ({:.1f}MB)".format(index, path, os.path.getsize(path)/1024/1024))
             raw = input("选择编号（逗号分隔/all，回车取消）: ").strip()
@@ -2266,7 +2267,7 @@ def menu_e_adb_manager():
         if c == '1':
             devices = choose_adb_devices()
             if not devices: continue
-            print("\\n{} 对所选设备批量执行 ADB 可授予权限...".format(I.term))
+            print("\n{} 对所选设备批量执行 ADB 可授予权限...".format(I.term))
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(devices))) as pool:
                 futures = [pool.submit(adb_grant_all_permissions, device) for device in devices]
                 for future in concurrent.futures.as_completed(futures):
@@ -2281,7 +2282,7 @@ def menu_e_adb_manager():
                 print("{} 未找到 APK。".format(I.err))
                 continue
             apks.sort(key=lambda path: os.path.getmtime(path), reverse=True)
-            print("\\n找到以下 APK：")
+            print("\n找到以下 APK：")
             apk_info = []
             for index, apk in enumerate(apks, 1):
                 package, _tool = get_apk_info(apk)
