@@ -260,4 +260,84 @@ public class TrackingServiceMaintenanceCoalescingTest {
         assertEquals("vpn", snapshot.getNetworkSubtype());
         assertEquals("active-net|vpn|link-config", snapshot.getSignature());
     }
+
+    @Test
+    public void differentNetworkRefreshKeysCanEachScheduleTheirOwnRerun() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        CountDownLatch peerRouteEntered = new CountDownLatch(1);
+        CountDownLatch releasePeerRoute = new CountDownLatch(1);
+        CountDownLatch wifiRefreshEntered = new CountDownLatch(1);
+        CountDownLatch executorDrained = new CountDownLatch(1);
+        AtomicInteger peerRouteRuns = new AtomicInteger();
+        AtomicInteger wifiRefreshRuns = new AtomicInteger();
+
+        Method execute = TrackingService.class.getDeclaredMethod(
+                "executeMaintenance", String.class, Runnable.class);
+        execute.setAccessible(true);
+        ExecutorService maintenance = (ExecutorService) field(service, "maintenanceExecutor");
+
+        Runnable peerRouteRefresh = () -> {
+            int run = peerRouteRuns.incrementAndGet();
+            if (run == 1) {
+                peerRouteEntered.countDown();
+                try {
+                    if (!releasePeerRoute.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("test did not release peer-route refresh");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            }
+        };
+        Runnable wifiRefresh = () -> {
+            wifiRefreshRuns.incrementAndGet();
+            wifiRefreshEntered.countDown();
+        };
+
+        try {
+            execute.invoke(service, "peer-route-refresh", peerRouteRefresh);
+            assertTrue("default-network refresh must enter first",
+                    peerRouteEntered.await(5, TimeUnit.SECONDS));
+
+            // The second event source requests a distinct production task key while the
+            // first key is still running. Each key then receives its own callback burst.
+            execute.invoke(service, "wifi-lan-refresh", wifiRefresh);
+            for (int i = 0; i < 100; i++) {
+                execute.invoke(service, "peer-route-refresh", peerRouteRefresh);
+                execute.invoke(service, "wifi-lan-refresh", wifiRefresh);
+            }
+
+            releasePeerRoute.countDown();
+            assertTrue("Wi-Fi refresh must eventually execute on the serialized worker",
+                    wifiRefreshEntered.await(5, TimeUnit.SECONDS));
+
+            maintenance.execute(executorDrained::countDown);
+            assertTrue("maintenance executor must drain both keys before the barrier",
+                    executorDrained.await(5, TimeUnit.SECONDS));
+
+            assertEquals("peer-route key performs its initial pass plus one rerun",
+                    2, peerRouteRuns.get());
+            assertEquals("Wi-Fi key independently performs its initial pass plus one rerun",
+                    2, wifiRefreshRuns.get());
+
+            java.util.concurrent.ConcurrentHashMap<?, ?> stateMap =
+                    (java.util.concurrent.ConcurrentHashMap<?, ?>)
+                            field(service, "coalescedMaintenanceStates");
+            java.util.concurrent.atomic.AtomicInteger peerState =
+                    (java.util.concurrent.atomic.AtomicInteger) stateMap.get("peer-route-refresh");
+            java.util.concurrent.atomic.AtomicInteger wifiState =
+                    (java.util.concurrent.atomic.AtomicInteger) stateMap.get("wifi-lan-refresh");
+            assertNotNull(peerState);
+            assertNotNull(wifiState);
+            assertEquals("peer-route coalescer returns to idle", 0, peerState.get());
+            assertEquals("Wi-Fi coalescer returns to idle", 0, wifiState.get());
+        } finally {
+            releasePeerRoute.countDown();
+            controller.destroy();
+        }
+    }
+
 }
