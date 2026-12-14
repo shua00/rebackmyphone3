@@ -41,6 +41,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         final ArrayBlockingQueue<Integer> captureEvents = new ArrayBlockingQueue<>(8);
         volatile long networkGeneration = 10L;
         volatile boolean failPathSetCapture;
+        volatile LanTransferPathSet pathSetOverride;
         volatile CountDownLatch captureEntered;
         volatile CountDownLatch releaseCapture;
 
@@ -77,7 +78,9 @@ public class TrackingServiceCrossCallbackReconciliationTest {
                 }
             }
             if (failPathSetCapture) throw new IOException("incomplete test snapshot");
-            return LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
+            LanTransferPathSet override = pathSetOverride;
+            return override != null ? override : LanTransferPathSet.select(
+                    Collections.<LanNetworkPath>emptyList(),
                     Collections.<LanNetworkPath>emptyList(),
                     Collections.<String>emptySet());
         }
@@ -242,6 +245,87 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         Thread.sleep(250L);
         assertEquals("destroyed Service must not execute a pending Path Set capture",
                 0, service.pathSetCaptures.get());
+    }
+
+
+    @Test
+    public void nonEmptyPathSetIsPublishedToChatAndTransferDiscoveryAsOneVersion() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences featurePrefs = context.getSharedPreferences(
+                "device_finder_prefs", android.content.Context.MODE_PRIVATE);
+        boolean previousFeature = featurePrefs.getBoolean("lan_file_transfer_enabled", false);
+        try {
+            featurePrefs.edit().putBoolean("lan_file_transfer_enabled", true).commit();
+            setField(service, "isListeningForRescue", true);
+            setField(service, "wifiLanFingerprint", "NO_WIFI");
+
+            LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("c3-test-ap0",
+                    (Inet4Address) InetAddress.getByName("192.168.77.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.77.255"));
+            LanTransferPathSet firstSet = LanTransferPathSet.select(
+                    Collections.<LanNetworkPath>emptyList(), Collections.singletonList(initial),
+                    Collections.<String>emptySet());
+            service.pathSetOverride = firstSet;
+
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshWifiLanTransport", String.class);
+            refresh.setAccessible(true);
+            refresh.invoke(service, "D2 non-empty shared Path Set");
+
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanPathVersion firstVersion = lifecycle.versionFor(initial.identity());
+            assertNotNull("Chat Path Plan must publish the non-empty snapshot", firstVersion);
+            LanChatListenerPathPlan chatPlan =
+                    (LanChatListenerPathPlan) field(service, "lanChatListenerPathPlan");
+            assertNotNull("Chat consumer must publish a Path Plan", chatPlan);
+            assertEquals("Chat primary must come from the captured Path Set",
+                    initial.identity(), chatPlan.primary().identity());
+
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery> discoveries =
+                    (java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery>)
+                            field(service, "lanTransferDiscoveries");
+            LanTransferDiscovery discovery = discoveries.get(initial.identity());
+            assertNotNull("Transfer discovery consumer must publish its path resource", discovery);
+            assertTrue("Transfer discovery must be running for the captured path", discovery.isRunning());
+            assertEquals("Chat and Transfer must consume the same Path Generation",
+                    firstVersion, discovery.pathVersion());
+            assertEquals(firstSet.paths().get(0).snapshotFingerprint(),
+                    discovery.snapshotFingerprint());
+
+            // Same logical path, new LinkProperties: both consumers must retain the Generation
+            // while Transfer updates its immutable per-path snapshot rather than rebuilding
+            // against a separately enumerated topology.
+            LanNetworkPath changed = LanNetworkPath.localInterfaceCandidate("c3-test-ap0",
+                    (Inet4Address) InetAddress.getByName("192.168.78.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.78.255"));
+            LanTransferPathSet changedSet = LanTransferPathSet.select(
+                    Collections.<LanNetworkPath>emptyList(), Collections.singletonList(changed),
+                    Collections.<String>emptySet());
+            service.pathSetOverride = changedSet;
+            refresh.invoke(service, "D2 snapshot-only shared Path Set update");
+
+            assertEquals("snapshot-only update must preserve Chat Path Generation",
+                    firstVersion, lifecycle.versionFor(changed.identity()));
+            assertEquals("Chat consumer must publish the changed address",
+                    changed.localAddress, chatPlanAddress(
+                            (LanChatListenerPathPlan) field(service, "lanChatListenerPathPlan")));
+            assertSame("Transfer discovery must retain the same running resource for the same Path Version",
+                    discovery, discoveries.get(changed.identity()));
+            assertEquals("Transfer discovery must update from the same new snapshot",
+                    changed.snapshotFingerprint(), discovery.snapshotFingerprint());
+            assertEquals("Transfer resource Owner must remain bound to the shared Path Generation",
+                    firstVersion, discovery.pathVersion());
+        } finally {
+            featurePrefs.edit().putBoolean("lan_file_transfer_enabled", previousFeature).commit();
+            controller.destroy();
+        }
+    }
+
+    private static java.net.Inet4Address chatPlanAddress(LanChatListenerPathPlan plan) {
+        return plan == null ? null : plan.primary().localAddress;
     }
 
     @Test
