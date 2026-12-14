@@ -2977,7 +2977,7 @@ public class TrackingService extends Service implements LocationListener {
      * Chat/Transfer network resources must hold lanPathReconcileLock from before this
      * capture until every consumer has reconciled; one-shot endpoint selection is read-only.
      */
-    private LanTransferPathSet currentLanTransferPathSet(final ConnectivityManager cm)
+    LanTransferPathSet currentLanTransferPathSet(final ConnectivityManager cm)
             throws java.io.IOException {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
             throw new java.io.IOException("LAN socket binding requires API 23+");
@@ -5947,7 +5947,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    private JSONObject buildNetworkSnapshot() {
+    JSONObject buildNetworkSnapshot() {
         JSONObject out = new JSONObject();
         long captureSequence = NETWORK_SNAPSHOT_SEQUENCE.incrementAndGet();
         try {
