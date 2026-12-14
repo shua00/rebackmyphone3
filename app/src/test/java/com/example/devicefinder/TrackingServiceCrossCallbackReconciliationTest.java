@@ -50,12 +50,30 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         final AtomicInteger reconcileRejectsRemaining = new AtomicInteger();
         volatile CountDownLatch reconcileSubmitEvents = new CountDownLatch(0);
         volatile CountDownLatch reconcileRefreshEvent = new CountDownLatch(1);
+        volatile CountDownLatch reconcileSubmitEntered;
+        volatile CountDownLatch releaseReconcileSubmit;
+        final ArrayBlockingQueue<String> reconcileRefreshReasons = new ArrayBlockingQueue<>(8);
 
         @Override
         void submitLanPathReconcileTask(Runnable task) {
             reconcileSubmitAttempts.incrementAndGet();
             CountDownLatch submitted = reconcileSubmitEvents;
             submitted.countDown();
+            CountDownLatch entered = reconcileSubmitEntered;
+            if (entered != null) entered.countDown();
+            CountDownLatch release = releaseReconcileSubmit;
+            if (release != null) {
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw new java.util.concurrent.RejectedExecutionException(
+                                "test did not release maintenance submission");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new java.util.concurrent.RejectedExecutionException(
+                            "maintenance submission interrupted", interrupted);
+                }
+            }
             if (reconcileRejectsRemaining.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
                 throw new java.util.concurrent.RejectedExecutionException("injected maintenance rejection");
             }
@@ -65,6 +83,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         @Override
         void runLanPathReconcileRefresh(String reason) {
             reconcileRefreshRuns.incrementAndGet();
+            reconcileRefreshReasons.offer(reason);
             reconcileRefreshEvent.countDown();
         }
 
@@ -445,6 +464,42 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             assertFalse((Boolean) field(service, "lanPathReconcileRetryExhausted"));
             assertTrue(((java.util.Set<?>) field(service, "pendingLanPathReconcileReasons")).isEmpty());
         } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void callbacksDuringRejectedSubmissionAreMergedIntoSingleRecoveryPass() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        service.reconcileRejectsRemaining.set(1);
+        service.reconcileSubmitEvents = new CountDownLatch(2);
+        service.reconcileSubmitEntered = new CountDownLatch(1);
+        service.releaseReconcileSubmit = new CountDownLatch(1);
+        try {
+            service.requestLanPathReconcile("first event before rejected submit");
+            assertTrue("maintenance submission must reach the controlled rejection point",
+                    service.reconcileSubmitEntered.await(5, TimeUnit.SECONDS));
+            service.requestLanPathReconcile("second event during rejected submit");
+            service.requestLanPathReconcile("third event during rejected submit");
+            service.releaseReconcileSubmit.countDown();
+
+            assertTrue("rejected submit and one recovery submit must occur",
+                    service.reconcileSubmitEvents.await(5, TimeUnit.SECONDS));
+            assertTrue("merged recovery must execute once",
+                    service.reconcileRefreshEvent.await(5, TimeUnit.SECONDS));
+            assertEquals(2, service.reconcileSubmitAttempts.get());
+            assertEquals(1, service.reconcileRefreshRuns.get());
+            String reason = service.reconcileRefreshReasons.poll(1, TimeUnit.SECONDS);
+            assertNotNull(reason);
+            assertTrue(reason.contains("first event before rejected submit"));
+            assertTrue(reason.contains("second event during rejected submit"));
+            assertTrue(reason.contains("third event during rejected submit"));
+            assertNull("merged callbacks must not cause a redundant third capture",
+                    service.reconcileRefreshReasons.poll(350, TimeUnit.MILLISECONDS));
+            assertEquals(1, service.reconcileRefreshRuns.get());
+        } finally {
+            service.releaseReconcileSubmit.countDown();
             controller.destroy();
         }
     }
