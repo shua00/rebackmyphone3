@@ -5163,4 +5163,124 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void secondaryPathListenerDiscoversPeerAndAdmitsRouteOnItsOwnLease()
+            throws Exception {
+        final String peerA = "android-secondary-path-a";
+        final String peerB = "android-secondary-path-b";
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<TrackingService> controllerA =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerB =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointB = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            TrackingService serviceB = controllerB.get();
+            Thread startup = (Thread) field(serviceA, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            // The complete plan contains a primary candidate but deliberately has no
+            // primary Listener Socket/Lease. Discovery must still use the secondary path.
+            LanNetworkPath primaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "test-primary-placeholder", local.address, local.prefixLength, null);
+            LanNetworkPath secondaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "test-secondary-discovery", local.address, local.prefixLength, local.address);
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(serviceA, "lanPathLifecycle");
+            lifecycle.reconcileCompletePlan(Arrays.asList(primaryPath, secondaryPath));
+            LanPathVersion secondaryVersion = lifecycle.versionFor(secondaryPath.identity());
+            assertNotNull(secondaryVersion);
+
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(
+                            LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            setField(serviceA, "lanChatListenerPathPlan",
+                    planConstructor.newInstance(primaryPath, Collections.singletonList(secondaryPath)));
+
+            endpointB = installServiceDatagramEndpoint(serviceB, local.interfaceName,
+                    local.address, local.prefixLength, 8887, "secondary-discovery-peer-b");
+            setTestDeviceId(serviceA, peerA);
+
+            Method startSecondary = TrackingService.class.getDeclaredMethod(
+                    "startSecondaryLanChatListener", LanNetworkPath.class, LanPathVersion.class);
+            startSecondary.setAccessible(true);
+            startSecondary.invoke(serviceA, secondaryPath, secondaryVersion);
+
+            LanChatListenerRuntime runtimeA =
+                    (LanChatListenerRuntime) field(serviceA, "lanChatListenerRuntime");
+            String secondaryFingerprint = secondaryPath.diagnosticFingerprint();
+            String primaryFingerprint = primaryPath.diagnosticFingerprint();
+            LanChatListenerInstance instance = null;
+            long listenerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (System.nanoTime() < listenerDeadline) {
+                instance = runtimeA.getInstance(secondaryFingerprint,
+                        LanChatListenerKey.Role.UNICAST);
+                if (instance != null && instance.socket() != null
+                        && runtimeA.get(secondaryFingerprint, LanChatListenerKey.Role.UNICAST) != null) {
+                    break;
+                }
+                Thread.sleep(10L);
+            }
+            assertNotNull("secondary path must publish its own receive-loop Instance", instance);
+            assertNotNull(instance.socket());
+            LanChatListenerRuntime.Lease secondaryLease =
+                    runtimeA.get(secondaryFingerprint, LanChatListenerKey.Role.UNICAST);
+            assertNotNull("secondary path must publish its own UNICAST Lease", secondaryLease);
+            assertTrue(runtimeA.isCurrent(secondaryLease));
+            assertNull("test intentionally has no Primary Listener Lease",
+                    runtimeA.get(primaryFingerprint, LanChatListenerKey.Role.UNICAST));
+
+            // The secondary Listener's startup beacon is emitted from its own socket/Lease.
+            // The loopback destination stands in for a reachable broadcast target; this test
+            // validates path ownership and authenticated ingress, not L2 broadcast delivery.
+            DatagramPacket secondaryHello = receiveDatagram(endpointB.socket);
+            assertEquals("secondary Listener must use its own bound UDP/8888 socket",
+                    8888, secondaryHello.getPort());
+            JSONObject helloEnvelope = LanP2pProtocol.decode(
+                    secondaryHello.getData(), secondaryHello.getOffset(), secondaryHello.getLength(),
+                    "your_private_secret_key");
+            assertEquals("peer.hello", helloEnvelope.optString("type"));
+            assertEquals(peerA, helloEnvelope.optString("sender_peer_id"));
+            assertFalse(helloEnvelope.optString("nonce").isEmpty());
+
+            setTestDeviceId(serviceB, peerB);
+            serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, secondaryHello,
+                    android.os.SystemClock.elapsedRealtime(), endpointB.context);
+
+            // A's real secondary receive loop handles B's peer.ack and directed challenge.
+            // The ACK to that challenge must return over B's socket and complete B's route.
+            awaitVerifiedPeerRoute(serviceA, peerB, secondaryFingerprint);
+            DatagramPacket reciprocalAck = receiveDatagram(endpointB.socket);
+            JSONObject ackEnvelope = LanP2pProtocol.decode(
+                    reciprocalAck.getData(), reciprocalAck.getOffset(), reciprocalAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("peer.ack", ackEnvelope.optString("type"));
+            assertEquals(peerA, ackEnvelope.optString("sender_peer_id"));
+
+            setTestDeviceId(serviceB, peerB);
+            serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, reciprocalAck,
+                    android.os.SystemClock.elapsedRealtime(), endpointB.context);
+            awaitVerifiedPeerRoute(serviceB, peerA,
+                    endpointB.path.snapshotFingerprint());
+
+            assertNotNull("A's authenticated route must remain bound to the secondary fingerprint",
+                    ((LanChatPathRegistry) field(serviceA, "lanChatPathRegistry"))
+                            .getFreshPeerRouteBinding(peerB, secondaryFingerprint,
+                                    android.os.SystemClock.elapsedRealtime()));
+            assertNotNull("B's reciprocal route must be bound to B's own ingress path",
+                    ((LanChatPathRegistry) field(serviceB, "lanChatPathRegistry"))
+                            .getFreshPeerRouteBinding(peerA, endpointB.path.snapshotFingerprint(),
+                                    android.os.SystemClock.elapsedRealtime()));
+        } finally {
+            if (endpointB != null) endpointB.retire();
+            controllerA.destroy();
+            controllerB.destroy();
+        }
+    }
+
 }
