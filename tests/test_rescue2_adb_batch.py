@@ -131,7 +131,8 @@ class Rescue2AdbBatchTests(unittest.TestCase):
                               "ok" if len(calls) != 4 else "permission denied")
         namespace = {
             "PACKAGE_NAME": "com.example.devicefinder",
-            "subprocess": type("Subprocess", (), {"run": staticmethod(fake_run)})(),
+            "subprocess": type("Subprocess", (), {
+                "run": staticmethod(fake_run), "PIPE": -1, "STDOUT": -2})(),
             "print_lock": threading.Lock(),
             "print": lambda *args, **kwargs: None,
             "I": type("Icons", (), {"ok":"+","warn":"!","ping":"?"})(),
