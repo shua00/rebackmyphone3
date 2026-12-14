@@ -120,5 +120,35 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         for cancel in ("0","q","back","返回","取消"):
             self.assertEqual(parse(cancel, ["usb-A","usb-B"]), [])
 
+    def test_interactive_selector_supports_single_multi_all_and_cancel(self):
+        import builtins
+        node = _function_node("choose_adb_devices")
+        parser = _function_node("parse_adb_device_selection")
+        namespace = {"get_adb_devices": lambda: ["usb-A","usb-B","usb-C"],
+                     "parse_adb_device_selection": None,
+                     "input": None, "print": lambda *args, **kwargs: None,
+                     "I": type("Icons", (), {"err":"x","ping":"* "})()}
+        module = ast.Module(body=[parser, node], type_ignores=[])
+        exec(compile(module, str(SOURCE), "exec"), namespace)
+        namespace["parse_adb_device_selection"] = namespace["parse_adb_device_selection"]
+        for raw, expected in (("2",["usb-B"]), ("1,3",["usb-A","usb-C"]),
+                              ("all",["usb-A","usb-B","usb-C"]), ("0",[])):
+            namespace["input"] = lambda prompt, value=raw: value
+            self.assertEqual(namespace["choose_adb_devices"](), expected)
+
+    def test_e_menu_device_picker_zero_returns_to_menu_without_running_action(self):
+        import builtins
+        menu = _function_node("menu_e_adb_manager")
+        chooser = _function_node("choose_adb_devices")
+        parser = _function_node("parse_adb_device_selection")
+        values = iter(["1", "0", "0"])
+        namespace = {"get_adb_devices": lambda: ["usb-A","usb-B"],
+                     "parse_adb_device_selection": None, "input": lambda prompt: next(values),
+                     "print": lambda *args, **kwargs: None,
+                     "I": type("Icons", (), {"err":"x","ping":"*","term":"$","warn":"!"})()}
+        module = ast.Module(body=[parser, chooser, menu], type_ignores=[])
+        exec(compile(module, str(SOURCE), "exec"), namespace)
+        self.assertIsNone(namespace["menu_e_adb_manager"]())
+
 if __name__ == "__main__":
     unittest.main()
