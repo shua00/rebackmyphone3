@@ -384,11 +384,11 @@ def _configure_server2_diag_logger(path=None, force=False):
         return SERVER2_DIAG_LOGGER
 
 
-def _diag_event(event, **fields):
+def _diag_event(event, level=logging.INFO, **fields):
     try:
         if not SERVER2_DIAG_LOGGER.handlers:
             _configure_server2_diag_logger()
-        SERVER2_DIAG_LOGGER.info("%s", _format_server2_diag_event(event, fields))
+        SERVER2_DIAG_LOGGER.log(level, "%s", _format_server2_diag_event(event, fields))
     except Exception:
         # Diagnostics must never take down the UDP/HTTP service.
         return
