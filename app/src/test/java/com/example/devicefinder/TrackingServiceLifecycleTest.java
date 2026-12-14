@@ -4933,6 +4933,18 @@ public class TrackingServiceLifecycleTest {
 
 
 
+
+    /** Robolectric fixture: real Service instances must not share device identity preferences. */
+    private static final class IsolatedIdentityTrackingService extends TrackingService {
+        private final String preferenceNamespace =
+                "lan-chat-isolated-" + System.identityHashCode(this);
+
+        @Override
+        public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+            return super.getSharedPreferences(preferenceNamespace + "-" + name, mode);
+        }
+    }
+
     private static void awaitVerifiedPeerRoute(TrackingService service, String peerId,
             String pathFingerprint) throws Exception {
         LanChatPathRegistry registry =
@@ -5170,10 +5182,10 @@ public class TrackingServiceLifecycleTest {
         final String peerA = "android-secondary-path-a";
         final String peerB = "android-secondary-path-b";
         SiteLocalAddressInfo local = findSiteLocalAddressInfo();
-        ServiceController<TrackingService> controllerA =
-                Robolectric.buildService(TrackingService.class).create();
-        ServiceController<TrackingService> controllerB =
-                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<IsolatedIdentityTrackingService> controllerA =
+                Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
+        ServiceController<IsolatedIdentityTrackingService> controllerB =
+                Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
         ServiceDatagramEndpoint endpointB = null;
         try {
             TrackingService serviceA = controllerA.get();
