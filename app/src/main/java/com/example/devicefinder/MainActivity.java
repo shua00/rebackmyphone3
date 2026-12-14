@@ -661,28 +661,7 @@ public class MainActivity extends Activity {
         long serviceStartElapsed = android.os.SystemClock.elapsedRealtime() - serviceStartAt;
         FileLogger.log(this, "MAIN", "TrackingService 启动请求提交 serviceOk=" + serviceOk
                 + " elapsedMs=" + serviceStartElapsed);
-        if (serviceOk) {
-            final Context appContext = getApplicationContext();
-            Thread iconThread = new Thread(() -> {
-                long startedAt = android.os.SystemClock.elapsedRealtime();
-                try {
-                    FileLogger.log(appContext, "ICON", "后台执行桌面图标隐藏");
-                    boolean hidden = LauncherIconUtils.setLauncherIconVisible(appContext, false);
-                    FileLogger.log(appContext, "ICON", hidden
-                            ? "✅ 桌面图标已隐藏"
-                            : "⚠️ 桌面图标隐藏失败，保留服务运行");
-                } catch (Exception e) {
-                    FileLogger.log(appContext, "ICON", "隐藏图标失败: " + e.getClass().getSimpleName());
-                } finally {
-                    long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
-                    if (elapsed >= 500L) {
-                        FileLogger.log(appContext, "MAIN", "桌面图标切换耗时 elapsedMs=" + elapsed);
-                    }
-                }
-            }, "MainActivity-HideLauncherIcon");
-            iconThread.setPriority(Thread.NORM_PRIORITY - 1);
-            iconThread.start();
-        } else {
+        if (!serviceOk) {
             msg = msg + "\n⚠️ 服务启动失败，已保留桌面图标";
             duration = Toast.LENGTH_LONG;
         }
