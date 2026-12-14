@@ -588,6 +588,8 @@ public class MainActivity extends Activity {
         if (serviceStarted) return true;
         serviceStarted = true;
         Intent intent = new Intent(this, TrackingService.class);
+        intent.setAction(recoveryMode
+                ? "ACTION_DIALER_8866_RECOVERY" : "ACTION_MAIN_ACTIVITY_START");
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent);
