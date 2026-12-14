@@ -173,7 +173,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
             data_dir = work / "data"
             code_dir.mkdir()
             data_dir.mkdir()
-            for name in ("server2.py", "chat.py", "rescue2.py",
+            for name in ("server2.py", "chat.py", "rescue2.py", "build_identity.py",
                          "lan_p2p_core.py", "lan_p2p_network_paths.py"):
                 shutil.copy2(ROOT / name, code_dir / name)
 
