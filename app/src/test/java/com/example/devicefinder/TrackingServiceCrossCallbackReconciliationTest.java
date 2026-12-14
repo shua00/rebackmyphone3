@@ -48,6 +48,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         final AtomicInteger reconcileSubmitAttempts = new AtomicInteger();
         final AtomicInteger reconcileRefreshRuns = new AtomicInteger();
         final AtomicInteger reconcileRejectsRemaining = new AtomicInteger();
+        volatile boolean interceptReconcileExecutor;
         volatile CountDownLatch reconcileSubmitEvents = new CountDownLatch(0);
         volatile CountDownLatch reconcileRefreshEvent = new CountDownLatch(1);
         volatile CountDownLatch reconcileSubmitEntered;
@@ -56,6 +57,10 @@ public class TrackingServiceCrossCallbackReconciliationTest {
 
         @Override
         void submitLanPathReconcileTask(Runnable task) {
+            if (!interceptReconcileExecutor) {
+                super.submitLanPathReconcileTask(task);
+                return;
+            }
             reconcileSubmitAttempts.incrementAndGet();
             CountDownLatch submitted = reconcileSubmitEvents;
             submitted.countDown();
@@ -82,6 +87,10 @@ public class TrackingServiceCrossCallbackReconciliationTest {
 
         @Override
         void runLanPathReconcileRefresh(String reason) {
+            if (!interceptReconcileExecutor) {
+                super.runLanPathReconcileRefresh(reason);
+                return;
+            }
             reconcileRefreshRuns.incrementAndGet();
             reconcileRefreshReasons.offer(reason);
             reconcileRefreshEvent.countDown();
@@ -450,6 +459,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
     public void oneMaintenanceRejectionRetriesOnceAndThenCompletes() throws Exception {
         ServiceController<TestTrackingService> controller = registeredService();
         TestTrackingService service = controller.get();
+        service.interceptReconcileExecutor = true;
         service.reconcileRejectsRemaining.set(1);
         service.reconcileSubmitEvents = new CountDownLatch(2);
         try {
@@ -472,6 +482,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
     public void callbacksDuringRejectedSubmissionAreMergedIntoSingleRecoveryPass() throws Exception {
         ServiceController<TestTrackingService> controller = registeredService();
         TestTrackingService service = controller.get();
+        service.interceptReconcileExecutor = true;
         service.reconcileRejectsRemaining.set(1);
         service.reconcileSubmitEvents = new CountDownLatch(2);
         service.reconcileSubmitEntered = new CountDownLatch(1);
@@ -508,6 +519,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
     public void repeatedMaintenanceRejectionStopsAtBudgetAndNewEventWakesDirtyState() throws Exception {
         ServiceController<TestTrackingService> controller = registeredService();
         TestTrackingService service = controller.get();
+        service.interceptReconcileExecutor = true;
         service.reconcileRejectsRemaining.set(20);
         service.reconcileSubmitEvents = new CountDownLatch(
                 TrackingService.LAN_PATH_RECONCILE_MAX_REJECT_RETRIES + 1);
@@ -552,6 +564,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
     public void serviceDestroyCancelsPendingMaintenanceRejectionRetry() throws Exception {
         ServiceController<TestTrackingService> controller = registeredService();
         TestTrackingService service = controller.get();
+        service.interceptReconcileExecutor = true;
         service.reconcileRejectsRemaining.set(10);
         service.reconcileSubmitEvents = new CountDownLatch(1);
         service.requestLanPathReconcile("reject then destroy");
