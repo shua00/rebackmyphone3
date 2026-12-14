@@ -287,7 +287,8 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
         long_id, _created_at, _state = self._send_chat(a, long_body)
         self._wait_message(b, peer_a, long_body, timeout=10)
         self._wait_message(c, peer_a, long_body, timeout=10)
-        long_acks = self._wait_acked_targets(a, long_id, {peer_b, peer_c}, timeout=20,\n                                                    expected_fragment_count=29)
+        long_acks = self._wait_acked_targets(a, long_id, {peer_b, peer_c}, timeout=20,
+                                                    expected_fragment_count=29)
         for peer_id in (peer_b, peer_c):
             row = next(item for item in long_acks if item[0] == peer_id)
             self.assertEqual("acked", row[1])
