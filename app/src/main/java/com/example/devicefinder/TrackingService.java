@@ -5001,6 +5001,16 @@ public class TrackingService extends Service implements LocationListener {
      * source address and do not gain Network.bindSocket semantics or cellular fallback.
      * Credentials remain encrypted by AndroidKeyStore with an explicit peer allow-list.
      */
+    // Narrow package-private seams keep the production credential and port policy intact
+    // while allowing service-level tests to exercise real TCP resource publication safely.
+    LanTransferCredentials.Value loadLanTransferCredentialsForRefresh() throws Exception {
+        return LanTransferCredentials.load(this);
+    }
+
+    int lanTransferTcpListenerPortForRefresh() {
+        return LanTransferTcpListener.DEFAULT_PORT;
+    }
+
     private void refreshLanTransferTcpListener(String reason) {
         // Snapshot capture and every resource mutation are one transaction. Reentrant calls
         // from the shared Chat/Transfer refresh path keep using the same immutable Path Set.
@@ -5041,7 +5051,7 @@ public class TrackingService extends Service implements LocationListener {
             }
             final LanTransferCredentials.Value credentials;
             try {
-                credentials = LanTransferCredentials.load(this);
+                credentials = loadLanTransferCredentialsForRefresh();
             } catch (SecurityException denied) {
                 LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_PERMISSION_DENIED);
                 FileLogger.log(this, "LAN_TRANSFER", "Secure credentials access denied: "
@@ -5160,7 +5170,7 @@ public class TrackingService extends Service implements LocationListener {
                     try {
                         // Publish first so Service/Path retirement can always find and revoke
                         // this Owner; start/bind itself is deliberately outside Gate and map lock.
-                        listener.start(path, path.localAddress, LanTransferTcpListener.DEFAULT_PORT);
+                        listener.start(path, path.localAddress, lanTransferTcpListenerPortForRefresh());
                         FileLogger.log(this, "LAN_TRANSFER", "TCP listener active path="
                                 + path.interfaceName + " address=" + path.localAddress.getHostAddress()
                                 + " reason=" + reason + " pathGeneration=" + version.pathGeneration);
