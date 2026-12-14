@@ -14,7 +14,7 @@ def _function_node(name):
 
 
 def _load_pure_function(name):
-    namespace = {}
+    namespace = {"PACKAGE_NAME": "com.example.devicefinder"}
     module = ast.Module(body=[_function_node(name)], type_ignores=[])
     exec(compile(module, str(SOURCE), "exec"), namespace)
     return namespace[name]
@@ -62,6 +62,39 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn("package_name = package if package not in", source)
         self.assertIn("if allow_uninstall and package_name", source)
         self.assertIn("卸载旧版会清除该应用本地数据", source)
+
+
+    def test_legacy_one_click_injection_sequence_is_restored(self):
+        build = _load_pure_function("build_adb_one_click_injection_commands")
+        commands = build()
+        self.assertEqual(commands[:6], [
+            ["cmd", "appops", "set", "com.example.devicefinder", "START_FOREGROUND", "allow"],
+            ["cmd", "appops", "set", "com.example.devicefinder", "RUN_IN_BACKGROUND", "allow"],
+            ["cmd", "appops", "set", "com.example.devicefinder", "INSTANT_APP_START_FOREGROUND", "allow"],
+            ["pm", "grant", "com.example.devicefinder", "android.permission.WRITE_SECURE_SETTINGS"],
+            ["dumpsys", "deviceidle", "whitelist", "+com.example.devicefinder"],
+            ["cmd", "appops", "write-settings"],
+        ])
+        self.assertIn(["cmd", "appops", "set", "com.example.devicefinder",
+                       "SYSTEM_ALERT_WINDOW", "allow"], commands)
+
+    def test_all_adb_device_menu_actions_use_shared_three_mode_selector(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        menu = source[source.index("def menu_e_adb_manager():"):
+                      source.index("# ===== 其他二级菜单 =====")]
+        self.assertIn("devices = choose_adb_devices()", menu)
+        self.assertIn("run_adb_device_batch(devices", menu)
+        self.assertIn("def run_adb_device_batch(devices, operation, label):", source)
+        self.assertIn('if ac == "0":', menu)
+        self.assertIn('if ec == "0":', menu)
+        self.assertIn("请输入编号 (0-16)", menu)
+
+    def test_batch_executor_is_bounded_and_keeps_device_results_isolated(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertIn("ThreadPoolExecutor(max_workers=min(8, len(targets)))", source)
+        self.assertIn("results_by_device[device] = result", source)
+        self.assertIn("for device in targets:", source)
+        self.assertIn("def _adb_safe_serial_name(device):", source)
 
 
 if __name__ == "__main__":
