@@ -4806,4 +4806,60 @@ public class TrackingServiceLifecycleTest {
         controller.destroy();
     }
 
+
+    @Test
+    public void cancelledDequeuedPrimaryRetryCannotActOrRestoreItsIdentity() throws Exception {
+        TrackingService service = new TrackingService();
+        Method schedule = TrackingService.class.getDeclaredMethod(
+                "scheduleLanChatListenerRetry", long.class);
+        Method cancel = TrackingService.class.getDeclaredMethod("cancelLanChatListenerRetry");
+        schedule.setAccessible(true);
+        cancel.setAccessible(true);
+        Field pending = TrackingService.class.getDeclaredField("pendingLanChatListenerRetry");
+        pending.setAccessible(true);
+
+        schedule.invoke(service, 60_000L);
+        Runnable stale = (Runnable) pending.get(service);
+        assertNotNull("a genuine retry request must publish one pending Runnable", stale);
+        cancel.invoke(service);
+        assertNull("cancellation must clear the authoritative pending identity", pending.get(service));
+
+        // Simulate Handler having dequeued the old Runnable before removeCallbacks ran.
+        stale.run();
+        assertNull("a dequeued stale Runnable must not restore itself or schedule another retry",
+                pending.get(service));
+        assertNull("a stale retry must not publish a listener without a valid path plan",
+                field(service, "activeLanChatListenerInstance"));
+    }
+
+    @Test
+    public void primaryRetryIsNotQueuedBehindAnAlreadyRunningListener() throws Exception {
+        TrackingService service = new TrackingService();
+        setField(service, "isListeningForRescue", true);
+        Method schedule = TrackingService.class.getDeclaredMethod(
+                "scheduleLanChatListenerRetry", long.class);
+        schedule.setAccessible(true);
+        schedule.invoke(service, 60_000L);
+        assertNull("a replacement Listener must suppress an older failure's delayed retry",
+                field(service, "pendingLanChatListenerRetry"));
+    }
+
+    @Test
+    public void serviceDestroyCancelsPendingPrimaryListenerRetry() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class);
+        TrackingService service = controller.get();
+        Method schedule = TrackingService.class.getDeclaredMethod(
+                "scheduleLanChatListenerRetry", long.class);
+        schedule.setAccessible(true);
+        schedule.invoke(service, 60_000L);
+        assertNotNull(field(service, "pendingLanChatListenerRetry"));
+
+        controller.create();
+        controller.destroy();
+        assertNull("onDestroy must clear the pending retry identity",
+                field(service, "pendingLanChatListenerRetry"));
+    }
+
+
 }
