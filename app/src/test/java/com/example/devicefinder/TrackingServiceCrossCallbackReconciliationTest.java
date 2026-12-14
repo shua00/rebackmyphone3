@@ -132,31 +132,14 @@ public class TrackingServiceCrossCallbackReconciliationTest {
                     (ConnectivityManager.NetworkCallback) field(service, "networkCallback");
             ConnectivityManager.NetworkCallback wifiCallback =
                     (ConnectivityManager.NetworkCallback) field(service, "wifiLanNetworkCallback");
-            ExecutorService maintenance = (ExecutorService) field(service, "maintenanceExecutor");
             assertNotNull(defaultCallback);
             assertNotNull(wifiCallback);
-            assertNotNull(maintenance);
-
-            CountDownLatch blockerEntered = new CountDownLatch(1);
-            CountDownLatch releaseBlocker = new CountDownLatch(1);
-            maintenance.execute(() -> {
-                blockerEntered.countDown();
-                try {
-                    if (!releaseBlocker.await(5, TimeUnit.SECONDS)) {
-                        throw new AssertionError("test did not release maintenance blocker");
-                    }
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw new AssertionError(interrupted);
-                }
-            });
-            assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
 
             service.networkGeneration = 11L;
             Network wifiNetwork = ShadowNetwork.newInstance(3401);
+            // Both event sources request reconciliation inside the coordinator debounce window.
             wifiCallback.onAvailable(wifiNetwork);
             defaultCallback.onCapabilitiesChanged(wifiNetwork, new NetworkCapabilities());
-            releaseBlocker.countDown();
 
             awaitCapture(service, 1);
             assertNoFurtherCapture(service, 1);
