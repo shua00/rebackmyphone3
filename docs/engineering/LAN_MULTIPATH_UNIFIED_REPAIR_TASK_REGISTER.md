@@ -192,8 +192,8 @@
 - **同一 Path Identity 的 LinkProperties 变化：** 变更接口地址但保留逻辑 Identity，断言 Chat Plan 更新地址、Path Generation 不变、Discovery 保留原运行实例并更新快照指纹；旧地址 TCP Listener 关闭且 Owner revoked，不留下旧 Listener。
 - **测试边界与可重复性：** 凭据通过包内测试 seam 注入，生产仍调用原安全凭据加载方法；TCP 测试使用临时端口，生产仍使用默认端口。若 CI 没有可绑定的 site-local IPv4 接口，测试明确失败，不允许 Assumption skip。原 C3 协调测试的 3 处 `Thread.sleep(250ms)` 已改为有界事件队列等待。
 - **既有竞态测试稳定化：** 完整回归发现 `TrackingServiceSecondaryDiscoverySchedulingTest.replacementPlanCanQueueWhileOldSameFingerprintTaskIsStillPending` 原先假设释放一个线程后另一个 queued task 会保持 pending，实际线程池可能连续执行两个任务。测试已改为在旧任务与替代任务之间插入可控 FIFO barrier，并在第二 worker 保持阻塞时确认旧 token 单独清理；完成 barrier 后再释放第二 worker。没有改动生产调度逻辑。
-- **完整 CI：** Run #3688（`49216406690`）在提交 `102abc8986d31dfc18377cc45f156436edacb487` 上 `completed / success`，10/10 jobs 全部成功；Android `testDebugUnitTest`、Debug APK、Slim Release APK 均成功；Python、Windows Socket/生命周期、三节点模拟器和 Armbian package 验证均成功。
-- **CI 过程中的失败与修正：** Run #3685（`49215429265`）发现上述既有次路径调度测试失败，定位为测试对共享线程池中间调度状态的错误假设；经 FIFO barrier 重构后由 #3687/#3688 回归。#3688 是最终代码版本的完整通过证据。
+- **完整 CI：** Run #3689（`49217063386`）在提交 `92df68ae5e9c0a024a1befde6df2f334d30c3c11` 上 `completed / success`，10/10 jobs 全部成功；Android `testDebugUnitTest`、Debug APK、Slim Release APK 均成功；Python、Windows Socket/生命周期、三节点模拟器和 Armbian package 验证均成功。
+- **CI 过程中的失败与修正：** Run #3685（`49215429265`）发现上述既有次路径调度测试失败，定位为测试对共享线程池中间调度状态的错误假设；经 FIFO barrier 重构后由 #3687/#3688/#3689 回归。#3689 是包含 Chat Path Plan 精确快照指纹断言的最终代码版本完整通过证据。
 - **验收边界：** 本批证明服务级非空快照、Chat/Transfer Discovery/TCP Listener 的资源发布与保留/退役语义；没有证明远端设备 UDP 广播可达、TCP 文件传输协议端到端互通、Android OEM ConnectivityManager 回调顺序、VPN/STA/AP 真正无线切换或系统后台冻结。没有真机测试、没有安装 APK、没有生产合并/部署。
 ### 后续批次计划
 
