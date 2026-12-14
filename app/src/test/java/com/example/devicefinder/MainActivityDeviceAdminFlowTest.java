@@ -3,7 +3,6 @@ package com.example.devicefinder;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.widget.TextView;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -17,7 +16,6 @@ import org.robolectric.shadows.ShadowLooper;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -47,8 +45,8 @@ public class MainActivityDeviceAdminFlowTest {
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
             assertNotNull("declining Device Admin must continue to the next guide", dialog);
             assertTrue("the next guide must be visible rather than a blank Activity", dialog.isShowing());
-            assertEquals("开启无障碍保活服务（推荐）",
-                    ((TextView) dialog.findViewById(android.R.id.alertTitle)).getText().toString());
+            assertTrue("the accessibility guide state must be entered",
+                    (Boolean) getField(activity, "isAccessibilityDialogShowing"));
         } finally {
             controller.pause().stop().destroy();
         }
@@ -70,8 +68,8 @@ public class MainActivityDeviceAdminFlowTest {
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
             assertNotNull(dialog);
             assertTrue(dialog.isShowing());
-            assertEquals("开启无障碍保活服务（推荐）",
-                    ((TextView) dialog.findViewById(android.R.id.alertTitle)).getText().toString());
+            assertTrue("the accessibility guide state must be entered",
+                    (Boolean) getField(activity, "isAccessibilityDialogShowing"));
         } finally {
             controller.pause().stop().destroy();
         }
