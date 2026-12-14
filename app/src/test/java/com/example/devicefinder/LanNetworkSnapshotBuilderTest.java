@@ -182,6 +182,36 @@ public class LanNetworkSnapshotBuilderTest {
         assertEquals(1, reader.linkReads(cellular));
     }
 
+
+    @Test public void mobileDefaultAndVpnOverlayRetainUnderlyingWifiAndIndependentApPath()
+            throws Exception {
+        Network wifi = network(125);
+        Network mobile = network(126);
+        Network vpn = network(127);
+        CountingReader reader = new CountingReader(wifi, mobile, vpn)
+                .capabilities(wifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(mobile, NetworkCapabilities.TRANSPORT_CELLULAR)
+                .capabilities(vpn, NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_VPN)
+                .links(wifi, "wlan0", "192.168.25.2")
+                .links(mobile, "rmnet_data0", "10.25.0.2")
+                .links(vpn, "tun0", "10.8.25.2");
+        // The Internet default is mobile/VPN, but the independently represented Wi-Fi
+        // Network and unrepresented hotspot AP remain valid LAN paths.
+        reader.active = mobile;
+        LanNetworkPath ap = candidate("ap0", "192.168.43.1");
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(
+                reader, Collections.singletonList(ap));
+
+        assertEquals(wifi, paths.primaryWifiNetwork());
+        assertEquals("Wi-Fi LAN route remains the selected chat primary", 2, paths.size());
+        assertTrue(paths.paths().stream().anyMatch(p -> p.kind == LanNetworkPath.Kind.ANDROID_NETWORK
+                && wifi.equals(p.network)));
+        assertTrue(paths.paths().stream().anyMatch(p -> "ap0".equals(p.interfaceName)));
+        assertFalse(paths.paths().stream().anyMatch(p -> "rmnet_data0".equals(p.interfaceName)));
+        assertFalse(paths.paths().stream().anyMatch(p -> "tun0".equals(p.interfaceName)));
+        assertTrue(paths.primaryWifiRouteFingerprint().contains("wlan0"));
+    }
+
     @Test public void multipleNonDefaultWifiNetworksFailClosedAfterOneCompleteEnumeration() throws Exception {
         Network first = network(131);
         Network second = network(132);
