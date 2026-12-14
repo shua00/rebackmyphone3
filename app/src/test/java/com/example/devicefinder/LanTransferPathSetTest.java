@@ -72,28 +72,44 @@ public class LanTransferPathSetTest {
         assertTrue(paths.containsFingerprint(ethernet.diagnosticFingerprint()));
     }
 
-    @Test public void rejectsOverlappingUnrepresentedCandidates() throws Exception {
+    @Test public void rejectsOnlyOverlappingUnrepresentedCandidatesAndKeepsIndependentPaths()
+            throws Exception {
         LanNetworkPath first = ap("ap0", "192.168.43.1");
         LanNetworkPath overlapping = ap("eth0", "192.168.43.2");
-        try {
-            LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
-                    Arrays.asList(first, overlapping), Collections.<String>emptySet());
-            fail("overlapping candidate subnets cannot be independently routed");
-        } catch (java.io.IOException expected) {
-            assertTrue(expected.getMessage().contains("overlapping subnets"));
-        }
+        LanNetworkPath independent = ap("usb0", "192.168.55.1");
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Collections.<LanNetworkPath>emptyList(),
+                Arrays.asList(first, overlapping, independent), Collections.<String>emptySet());
+        assertEquals("the ambiguous pair is rejected without discarding the independent path",
+                1, paths.size());
+        assertTrue(paths.containsFingerprint(independent.snapshotFingerprint()));
+        assertFalse(paths.containsFingerprint(first.snapshotFingerprint()));
+        assertFalse(paths.containsFingerprint(overlapping.snapshotFingerprint()));
     }
 
-    @Test public void rejectsCandidateOverlappingAnAndroidNetworkPath() throws Exception {
+    @Test public void rejectsOnlyCandidateOverlappingAnAndroidNetworkPath() throws Exception {
         LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
-        try {
-            LanTransferPathSet.select(Collections.singletonList(sta),
-                    Collections.singletonList(ap("ap0", "192.168.1.99")),
-                    Collections.<String>emptySet());
-            fail("candidate sharing an active path subnet must not be admitted");
-        } catch (java.io.IOException expected) {
-            assertTrue(expected.getMessage().contains("overlaps an active path"));
-        }
+        LanNetworkPath overlapping = ap("ap0", "192.168.1.99");
+        LanNetworkPath independent = ap("usb0", "192.168.55.1");
+        LanTransferPathSet paths = LanTransferPathSet.select(Collections.singletonList(sta),
+                Arrays.asList(overlapping, independent), Collections.<String>emptySet());
+        assertEquals(2, paths.size());
+        assertTrue(paths.containsFingerprint(sta.snapshotFingerprint()));
+        assertTrue(paths.containsFingerprint(independent.snapshotFingerprint()));
+        assertFalse(paths.containsFingerprint(overlapping.snapshotFingerprint()));
+    }
+
+    @Test public void conflictingCandidateIdentityDoesNotDiscardOtherCandidatePaths()
+            throws Exception {
+        LanNetworkPath first = ap("ap0", "192.168.43.1");
+        LanNetworkPath changedSameIdentity = ap("ap0", "192.168.44.1");
+        LanNetworkPath independent = ap("usb0", "192.168.55.1");
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Collections.<LanNetworkPath>emptyList(),
+                Arrays.asList(first, changedSameIdentity, independent),
+                Collections.<String>emptySet());
+        assertEquals(1, paths.size());
+        assertTrue(paths.containsFingerprint(independent.snapshotFingerprint()));
     }
 
     @Test public void acceptsCompleteEmptyPathSet() throws Exception {
