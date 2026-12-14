@@ -42,8 +42,9 @@ class LanP2PAcceptanceGateTest(unittest.TestCase):
     def test_simulator_and_real_socket_evidence_are_distinguished(self):
         simulator = ROOT / "lan_p2p_three_node_simulator.py"
         self.assertTrue(simulator.is_file())
-        simulator_text = simulator.read_text(encoding="utf-8")
-        self.assertIn("logical-time", simulator_text.lower())
+        simulator_text = simulator.read_text(encoding="utf-8").lower()
+        self.assertIn("deterministic three-node lan p2p reference simulator", simulator_text)
+        self.assertIn("scenario oracle", simulator_text)
         real_socket_text = (ROOT / "tests" / "test_lan_p2p_real_socket_e2e.py").read_text(
             encoding="utf-8"
         ).lower()
@@ -71,7 +72,7 @@ class LanP2PAcceptanceGateTest(unittest.TestCase):
             "D5 自动化准入门槛与真机最小矩阵",
             "需求—测试—CI—证据追溯矩阵",
             "真机最小矩阵",
-            "自动化失败时不得转交真机",
+            "自动化门槛失败时先修复测试分支，不得转交真机",
             "真实 Wi-Fi 广播",
             "OEM ConnectivityManager",
             "后台冻结",
