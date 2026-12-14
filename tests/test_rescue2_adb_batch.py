@@ -312,5 +312,24 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn('build_identity_status=identity_fields.get(', body)
         self.assertIn('"build_identity_status", "unavailable"', body)
 
+
+    def test_signature_conflict_does_not_disable_old_app_when_uninstall_fails(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.index("def adb_install_apk_on_device(")
+        end = source.index("\ndef adb_install_apk_batch(", start)
+        body = source[start:end]
+        self.assertIn("未禁用旧应用，也未继续安装", body)
+        self.assertNotIn('"disable-user"', body)
+        self.assertIn('"signature_conflict": True', body)
+
+    def test_failed_media_pull_removes_partial_local_artifact(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.index('            def capture(device):')
+        end = source.index('            run_adb_device_batch(devices, capture,', start)
+        body = source[start:end]
+        self.assertIn("saved = False", body)
+        self.assertIn("saved = True", body)
+        self.assertIn("if not saved and os.path.exists(local):", body)
+
 if __name__ == "__main__":
     unittest.main()

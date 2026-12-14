@@ -1941,12 +1941,10 @@ def adb_install_apk_on_device(device, apk_path, package_name=None,
                         encoding="utf-8", errors="replace", timeout=60)
                     uninstall_output += " | " + (shell_uninstall.stdout or "").strip()
                     if shell_uninstall.returncode != 0 or "Success" not in (shell_uninstall.stdout or ""):
-                        freeze = subprocess.run(
-                            ["adb", "-s", device, "shell", "pm", "disable-user",
-                             "--user", "0", package_name],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            encoding="utf-8", errors="replace", timeout=30)
-                        uninstall_output += " | " + (freeze.stdout or "").strip()
+                        return {"device": device, "ok": False,
+                                "detail": "签名冲突；卸载未成功，未禁用旧应用，也未继续安装: " +
+                                          uninstall_output[:500],
+                                "signature_conflict": True}
                 result = subprocess.run(
                     build_adb_install_command(device, apk_path, configure_devicefinder),
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2585,6 +2583,7 @@ def menu_e_adb_manager():
                     device, "screen", ".png" if c == "6" else ".mp4")
                 remote = "/sdcard/rescue2_{}".format(artifact)
                 local = os.path.abspath(os.path.join(media_dir, artifact))
+                saved = False
                 try:
                     if c == "6":
                         shot = subprocess.run(
@@ -2607,6 +2606,7 @@ def menu_e_adb_manager():
                         return {"ok": False, "detail": (pulled.stdout or "拉取失败")[:240]}
                     if not os.path.isfile(local) or os.path.getsize(local) == 0:
                         return {"ok": False, "detail": "拉取命令结束但本地文件不存在或为空"}
+                    saved = True
                     return {"ok": True, "detail": "已保存 {}".format(local)}
                 except Exception as exc:
                     return {"ok": False, "detail": "{}: {}".format(type(exc).__name__, exc)}
@@ -2617,10 +2617,9 @@ def menu_e_adb_manager():
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
                     except Exception:
                         pass
-                    if os.path.exists(local):
+                    if not saved and os.path.exists(local):
                         try:
-                            if os.path.getsize(local) == 0:
-                                os.remove(local)
+                            os.remove(local)
                         except OSError:
                             pass
             run_adb_device_batch(devices, capture, "截屏" if c == "6" else "录屏")
