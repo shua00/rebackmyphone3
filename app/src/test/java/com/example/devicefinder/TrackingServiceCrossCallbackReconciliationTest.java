@@ -14,6 +14,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.shadows.ShadowNetwork;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 
@@ -128,7 +129,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             });
             assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
 
-            Network wifiNetwork = new Network();
+            Network wifiNetwork = ShadowNetwork.newInstance(3401);
             // Wi-Fi membership callback queues the first full Path Set refresh.
             wifiCallback.onAvailable(wifiNetwork);
             // The default-network callback queues peer-route work. Its changed generation
