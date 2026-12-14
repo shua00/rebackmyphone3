@@ -1,6 +1,6 @@
 # LAN P2P v2 实施总路线与交接记录
 
-> 本文件仅记录 LAN P2P 专题技术路线、阶段结果、决策和专项验证证据，不是全项目治理总控。全局当前状态、跨专题优先级、授权边界和恢复入口统一以 [治理总控](GOVERNANCE_MASTER.md) 为准。本文首部 2026-11-29 基线为历史快照；后续专题记录更新至 2026-12-08，恢复工作时应从文末最新专题记录并结合治理总控核验。
+> 本文件仅记录 LAN P2P 专题技术路线、阶段结果、决策和专项验证证据，不是全项目治理总控。全局当前状态、跨专题优先级、授权边界和恢复入口统一以 [治理总控](GOVERNANCE_MASTER.md) 为准。本文首部 2026-11-29 基线为历史快照；后续专题记录持续追加；截至 2026-12-14 的最新准入审计记录见文末，恢复工作时先读治理总控，再读文末最新专题记录并核验远端事实。
 > 本文件记录计划与证据，不得把“设计完成”或“代码编译通过”写成“真机验收完成”。
 > 文档说明文字统一使用中文；代码符号、类名、方法名、协议字段、分支名、提交号和 CI 标识保留原样，避免翻译后失去可检索性。
 
@@ -2461,3 +2461,43 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
   - `peerDiscoveryInFlight` 在广播发送任务完成后即清除，challenge nonce 的等待生命周期可继续存在至 2,500ms 超时。
   - 当前纯策略测试覆盖 1,500ms 冷却边界，但尚未发现覆盖多消息/多路径 Service 级广播合并、nonce 并发和探测资源上限的测试。
 - 上述观察只是风险候选，尚不能据此认定重复发现根因；下一步先补齐可重复的 characterization，再决定最小修复。R-RESOURCE 随后盘点 Executor、调度器、队列、Socket 与无伙伴静置资源。R-08 WINDOW 仍按已确定的单策略执行。
+
+
+## 2026-12-14：unified 候选分支筛查与整体回归准入审计
+
+### 候选基线与边界
+- 唯一 Android 集成候选：`test/lan-multipath-unified-repair-20261213`，HEAD `14384774665ea2c2c122d82b6fde7b9c01d245e6`。
+- CI Run #3708 / ID `49257463442` 精确匹配候选 HEAD，10/10 jobs success；Android unit tests、Debug/Slim Release APK、Python、Windows Socket、Linux/Windows 三节点模拟器、Rescue2、Armbian 最小包均通过。
+- 本轮没有代码修改、PR、生产合并、APK 安装或真机测试。下述结论是静态代码/测试审计，不是物理 LAN/OEM 证明。
+
+### Path Plan / Generation / Listener Lease 审计
+- `LanPathLifecycle.reconcileCompletePlan()` 是完整 Path Plan 的 Generation 权威；Snapshot-only 变化保留 Path Generation，路径完整移除后 tombstone 退休，后续重现使用更高 Generation。
+- `TrackingService.refreshLanChatListenerPathPlan()` 在 `LanDispatchGate.withPathWrites()` 内共同发布 Lifecycle Snapshot、immutable Listener Path Plan 和 readiness；不完整快照不覆盖上一完整状态；完整空计划可以 ready，但不因此准入无路径 Listener。
+- `LanChatListenerRuntime` 的 Lease 绑定具体 Socket / PathVersion / ResourceOwner / Registry Listener；Lease 与 receive-loop Instance 分开索引。旧对象采用精确身份 compare-and-remove，避免 delayed finally 清理替代者。
+- `TrackingServiceLifecycleTest` 覆盖 complete-plan readiness、empty-plan admission、snapshot-only refresh、pre-attach Generation handoff、旧 finally 与替代 Lease 隔离；`LanPathLifecycleTest` 覆盖 snapshot-only generation 保留、remove/re-add 代际提升、empty plan retirement、duplicate identity fail-closed；`LanChatListenerRuntimeTest` 覆盖 socket identity、owner revoke、双角色、跨路径隔离和迟到清理。
+- 未发现需要再增加一层 Lifecycle/Registry/Coordinator 的明确理由；不为“模块数量”重复造状态管理。
+
+### Retry / Handoff / Destroy 并发边界
+- Primary Retry 由单一 identity-tracked Runnable 管理；start 时取消旧 Retry，取消后即使 Runnable 已出队也必须通过对象身份检查；Service destroy 设置销毁 fence、取消 retry、清 readiness。
+- pre-attach Generation 变化和 startAllowed 失败清理后，若 Listener Generation 已落后于 socket Generation，则重新触发 Listener admission 完成 handoff。
+- 确定性测试：`pathGenerationChangeBeforeWorkerAttachCompletesPrimaryHandoff`、`cancelledDequeuedPrimaryRetryCannotActOrRestoreItsIdentity`、`primaryRetryIsNotQueuedBehindAnAlreadyRunningListener`、`serviceDestroyCancelsPendingPrimaryListenerRetry`、`destroyWaitsForInFlightPathPublicationAndRejectsLatePathWork`、`destroyClosesIngressAndInterruptsOwnedWorkers`。
+- 本批未发现新的、已由代码和测试共同证明的 Retry/Handoff/Destroy 缺陷。
+
+### 普通消息 / 分片 / ACK / SQLite 持久化
+- 普通消息：`storeIncoming()` 在 SQLite transaction 中按 receiver scope + sender + message ID 保证 Inbox 幂等；同身份冲突正文不覆盖已有行。Service 真实 UDP loopback 测试覆盖先 commit 再 ACK、ACK 丢失重传、接收端 Service 重启后 duplicate re-ACK、独立发送/接收 SQLite。
+- 分片：`storeIncomingFragment()` 先检查身份、长度、索引、Base64 和 session metadata；`LanP2pFragments.assemble()` 检查顺序、UTF-8、总长度和 SHA-256。partial fragment 可跨 Store reopen；Inbox commit 失败时保留 partial session 且不发 final ACK；Inbox commit 成功后清理 session/cache。
+- Path A 最终 ACK 丢失或在 Inbox commit 后被撤销时，Path B completion probe 命中 durable Inbox marker，发送 fragment/final ACK，不重新入箱、不重建 partial session。
+- 发送端 fragment ACK bitmap 按 message + peer 持久化；普通/分片 ACK Receipt 精确绑定 message、peer、endpoint、listener lease 和 fragment index；attempt reservation 不作为最终 delivery ACK。
+- 已核对测试：`twoServiceEndpointsCompleteChatMessageAckOverRealUdpAndIndependentSqlite`、`chatMessageLostAckSurvivesServiceRestartAndRemainsIdempotent`、`inboxCommitFailureDoesNotAckAndRetryAfterReceiverRestartRecovers`、`outOfOrderFragmentsCommitInboxBeforeFinalAckAndClearCache`、`partialSessionReopenedThenFinalFragmentCompletesThroughProductionCoordinator`、`sameMessageArrivingOnSecondPathReusesInboxAndReturnsFinalAck`、`pathRetiredImmediatelyAfterInboxCommitUsesSecondPathCompletionProbe`、`concurrentOrdinaryCrossPathCopiesCommitOneDurableInboxRow`、`fragmentAckReceiptPreservesExactFragmentIndexButNoOtherIndex`。
+- 首轮未发现明确持久化/ACK runtime defect；后续仍需三节点 Android 集成证据。
+
+### 三节点发现与群发覆盖缺口
+- Python `test_lan_p2p_three_node_simulator.py` 覆盖六个有向方向、首次发现/route reuse/expiry、固定收件人、逐目标 ACK、普通/分片 ACK、STA/AP、VPN、不同 broadcast domain、单路径撤销和恢复、ACK 乱序/丢失及双端重启。
+- Android 已有双 Service 真实 UDP/独立 SQLite E2E、Peer×Path 多路径准入、STA/AP route 保留、Listener snapshot refresh 和 Outbox recovery 测试。
+- 尚未找到三个独立 Android `TrackingService` 实例共同完成完整真实发现、三节点 fanout、各自 Inbox durable commit、ACK 汇总的测试。Python simulator 是模型证据；Android 双 Service E2E 是两端证据；route 手工注入测试不是完整 discovery ingress。
+- 下一批应先补该 Android 三 Service 集成测试，并把真实 discovery ingress 与手工 route setup 的覆盖边界写清楚；验证各目标 ACK 独立收敛、单目标 ACK 丢失后只恢复该目标、固定 recipient snapshot 不扩张、重复消息不重复入箱。
+
+### 分支筛查结论
+- 双仓库本次分支目录复核各 27 个分支。已吸收与 ahead=0 的分支清单见 `REPOSITORY_BRANCH_REGISTER.md` §7.18；停止旧 Android 分支重复移植。
+- RS/CH 最小包与 Build Identity 保留独立候选；Server2 UDP provenance 保留 Stage 0 独立证据线，不并入 Android unified。
+

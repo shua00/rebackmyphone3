@@ -1182,3 +1182,19 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 明确 Baseline/Candidate 必须固定 commit、APK SHA-256、设备和网络条件；每场景最低重复次数、指标定义、硬性失败、相对退化判定和证据包格式。禁止清库、清队列、重装掩盖问题；PC 服务若参与必须使用隔离进程/目录/端口/数据库。
 - 机制台账按 KEEP、KEEP / SIMPLIFY、VALIDATE、DEFER、REJECT 分类；当前保留 Peer Identity、Peer×Path、Generation、Lease/Owner、Dispatch Gate、ACK/Inbox/Outbox 核心机制；NetworkCallback/Snapshot、Listener churn、Discovery 负载、Secondary-only egress、Python 旧版兼容性列为需要验证；跨子网/NAT/Relay/在线学习暂缓。
 - 当前状态：PLAN READY / FIELD BASELINE NOT RUN / NO CODE CHANGE AUTHORIZED。文档建立不代表三设备测试已执行，也不代表任何候选安装、生产合并或部署授权。
+
+
+## 3.37 Unified Android 候选分支筛查与整体回归准入审计（2026-12-14）
+
+- 本节覆盖旧 Android 分支移植线的后续执行顺序：分支价值筛查已完成，停止向 unified 候选重复搬运旧实现；当前唯一 Android 候选为测试分支 `test/lan-multipath-unified-repair-20261213`，HEAD `14384774665ea2c2c122d82b6fde7b9c01d245e6`，Run #3708 / `49257463442` 10/10 jobs success。
+- 已完成的准入审计批次：
+  1. Path Plan readiness 与 Path Lifecycle Snapshot 在同一 Path Write Gate 事务中发布；不完整快照保留上一完整计划；完整空计划与 not-ready 分离。
+  2. Path Identity / Path Generation / Snapshot Fingerprint / Resource Lease ID 分离；路径移除后再出现获得新 Generation；Snapshot-only 更新保留 Generation，但要求替换具体 Listener 资源。
+  3. Listener Runtime 的 Lease 和 receive-loop Instance 使用精确对象身份 compare-and-remove；旧 finally 不得移除替代者。Primary pre-attach generation handoff 有 Service 级确定性测试。
+  4. Listener retry 采用单个 identity-tracked Runnable；取消后已出队旧 Runnable 无法恢复身份；Listener 已运行时抑制旧 Retry；Service destroy 清除 pending retry。
+  5. 普通消息 Inbox 幂等、ACK 丢失重发、接收端重启去重；分片消息的元数据/摘要校验、部分缓存重启恢复、Inbox commit 前禁止 final ACK、commit 后清理缓存、Path B completion probe 重 ACK，均有测试映射。
+- 关键测试索引：`TrackingServiceLifecycleTest` 的 `primaryPathPlanReadinessRequiresCompletePublicationAndResetsWithService`、`pathGenerationChangeBeforeWorkerAttachCompletesPrimaryHandoff`、`cancelledDequeuedPrimaryRetryCannotActOrRestoreItsIdentity`、`serviceDestroyCancelsPendingPrimaryListenerRetry`、`twoServiceEndpointsCompleteChatMessageAckOverRealUdpAndIndependentSqlite`；`LanChatFragmentReceiveCoordinatorTest` 的 `pathRetiredImmediatelyAfterInboxCommitUsesSecondPathCompletionProbe`、`sameMessageArrivingOnSecondPathReusesInboxAndReturnsFinalAck`；`LanChatStorePersistenceTest` 的 `concurrentOrdinaryCrossPathCopiesCommitOneDurableInboxRow`；`LanChatAckIngressReceiptTest` 的普通/分片 Receipt retirement 测试。
+- **未发现明确 runtime defect；发现一项 Android 集成覆盖缺口：** 尚无三独立 Android Service 的完整真实发现、三节点 fanout、各自 Inbox commit、ACK 汇总测试。Python 三节点模拟器和 Android 双 Service UDP 测试不能替代这一证据。
+- 下一批只设计并实现这一项确定性 Android 三 Service 集成测试，尽量复用现有 `TrackingServiceLifecycleTest` endpoint fixture / Service test helpers，避免新增重复 Harness。测试应覆盖每个接收方独立 ACK、一个 ACK 丢失后的目标级恢复、固定 recipient snapshot 不扩张、重复消息不重复入箱；若不能通过真实 discovery ingress 建立 Peer×Path route，必须明确标注该边界，不将手工注入 Route 伪称完整发现。
+- 本次审计只读，无源码/测试/协议/schema/依赖/workflow 修改；没有创建 PR、合并生产、安装 APK 或执行真机测试。完整专题证据与后续结果追加在 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 文末；分支筛查明细见 `REPOSITORY_BRANCH_REGISTER.md` §7.18。
+

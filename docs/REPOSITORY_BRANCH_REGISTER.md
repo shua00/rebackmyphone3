@@ -290,3 +290,16 @@
 - 测试 PR #1/#2/#4 Draft/Open，#3/#5 Closed/未合并；五个 PR head 均不等于当前测试权威隔离分支 HEAD。PR 状态不能替代隔离分支状态。
 - 本次只刷新分支名称、HEAD、分支数量和五个 PR 状态；没有重新执行全部 27 个分支 compare/独有提交/文档引用/外部依赖审计，不据此授权删除、重置、合并或归档任何分支。
 - 生产 HEAD 本次为文档提交前快照；提交后需重新读取最新 HEAD 与 PR head。docs-only 是否触发 CI 以该 SHA 的实际 Workflow/Check Runs 为准，不预称 CI 通过。
+
+
+## 7.18 2026-12-14 双仓库分支价值筛查与候选归并结论
+
+- 本节是本登记册最新分支价值快照，覆盖 §1–§7.17 中历史数量/HEAD/分类口径；旧快照保留追溯，不可作为当前分支数量或合并建议。
+- 本次完整分支目录复核：生产仓库 27 个分支，测试仓库 27 个分支。生产权威分支 `feature/lan-p2p-v2-only` 写入前 HEAD `183dda941ebfed42b3b90edf0788eeea8449b569`；当前 Android unified 候选 `test/lan-multipath-unified-repair-20261213` HEAD `14384774665ea2c2c122d82b6fde7b9c01d245e6`。
+- 候选 Run #3708 / `49257463442` 对应 unified HEAD，10/10 jobs success；Android Artifact `16736279635`，Armbian Artifact `16735004615`。无 PR、无生产合并。
+- **已由 unified 候选承接，不再重复移植：** `fix/p0-ts-net-01-no-wifi-lease-20261209`（Listener admission / Outbox reservation / fragment bitmap）；`test/r-ack-receipt-race-20261210`（ACK Receipt）；`test/r-ack-retry-gate-cleanup-20261210`（Dispatch Gate cleanup）；`test/r-discovery-resource-characterization-20261210`（Snapshot-only rebind）；`integration/ts-lc-listener-ack-20261209`（delayed route ACK Receipt 传递 / no-op retry）；`integration/ts-lc-listener-ack-gate-20261209`（ServiceRegistrationGate）；`integration/ts-reg-03-unregister-cleanup-20261209`（callback unregister cleanup）；`fix/ci-test-lifecycle-races-20261203`（test teardown / worker slot release）；P0 primary ingress lease 分支的有效实现已由 unified 前序批次承接。结论是功能/测试已承接，不代表这些分支整体合并。
+- **相对 unified 无独有提交（ahead=0），不需再搬：** `fix/dialer-recovery-selfcheck-20261212`、`fix/primary-snapshot-dispatch-20261210`、`fix/lan-p2p-vpn-path-filter`、`test/lan-ap-path-admission-d-20261213`、`test/lan-multipath-acceptance-b-20261213`、`test/lan-multipath-runtime-c-20261213`、`test/network-refresh-idempotency-20261212`、`test/primary-snapshot-base-20261210`、`test/init-b01-b12-fault-injection-20261212`、`test/startup-ready-instance-isolation-20261212`、`test/trackingservice-network-snapshot-extraction-20261212`。
+- **保留独立 Python 交付候选：** `fix/rs-ch-minimal-packages-20261213` 有独立组件身份、RS/CH 最小包、manifest/hash、可复现归档和隔离启动/Ready/SIGTERM/端口释放验证；Run #3561 / `49088120286` success。不得整体 merge 到 Android unified。其继承的 `fix/source-identity-header-safety-20261213` 不需另立重复工作线。
+- **保留独立 Stage 0 证据：** 测试仓库 `candidate/ts-net-01-server2-ip-provenance-20261209` 的 UDP provenance、stale target、batch report publication 证据不属于 Android unified；`test/ts-db-07-python-outbox-bounds` 保留审计材料；`test/ts-lc-01-02-registration-destroy-race` 与 `test/ts-net-01-consolidated-runtime-20261209` 作为历史证据，不整体合并。
+- 后续策略：停止旧 Android 分支吸收；只在 unified 候选开展整体回归准入审计。所有分支保留，不删除、不重置、不合并；若后续出现新独有提交，必须重新 compare 和 patch 审计后才决定是否吸收。
+
