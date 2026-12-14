@@ -476,8 +476,11 @@ class RealTransferTcpSocketEndToEndTests(unittest.TestCase):
 
                 record = store.get_transfer(transfer_id)
                 self.assertEqual(TransferState.COMPLETED, record.state)
-                received_file = filesystem.received_root / offer.filename
-                self.assertTrue(received_file.is_file())
+                # The production filesystem prefixes a stable transfer-key hash
+                # to the sanitized filename to prevent cross-transfer collisions.
+                received_files = list(filesystem.received_root.glob("*-three-node-proof.bin"))
+                self.assertEqual(1, len(received_files))
+                received_file = received_files[0]
                 self.assertEqual(payload, received_file.read_bytes())
                 self.assertFalse(errors, "real TCP listener reported unexpected session errors")
             finally:
