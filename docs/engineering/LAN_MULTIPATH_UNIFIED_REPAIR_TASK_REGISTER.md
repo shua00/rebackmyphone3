@@ -46,7 +46,7 @@
 |---|---|---|---|
 | C1 | SQLite 单 Peer 兼容行读写及恢复调用链审计 | 明确 SQLite 兼容提示与 Peer×Path Registry 的权威边界 | 已完成（审计+单行/多路径隔离回归测试） |
 | C2 | 服务重启后的重新认证 | 持久化 endpoint/peer 不能直接授予发送权；当前路径重新验证后才建立 Route | 已完成（跨 Service Epoch 持久化恢复拒绝+重新认证服务级测试） |
-| C3 | VPN/MOBILE/default Network 变化 | 不因默认网络切换无条件撤销仍有效的 Wi-Fi LAN Path；仅受影响路径撤销 | 已完成（移动默认网/VPN/STA+AP 快照与事件收敛回归测试） |
+| C3 | VPN/MOBILE/default Network 变化与跨 callback Path Set 收敛 | Generation 与 Wi-Fi Path Reconcile 保持独立语义；跨 callback 只执行必要的完整 Path Set 重读 | 已完成（快照/过滤回归 + 服务级共享协调器 + 完整 CI） |
 | C4 | 多候选路径逐条验证与 Generation 隔离 | 候选独立成功/失败；单路径变化不影响其他路径；旧 Generation 不恢复为可发送 Route | 已完成（候选冲突隔离实现+多路径 Generation/Route 服务级生命周期测试） |
 
 
@@ -86,6 +86,18 @@
 - **C 完整 CI 验收：** Run #3655（`49183971334`）在提交 `be6e288ca747ccfe8a686e972193d09633fc791a` 上 `completed / success`，10/10 jobs 全部成功；包含 Android `build`（Gradle 构建、APK variants 标记与上传）、Python 通信服务、Windows Socket/生命周期、三节点模拟器及 Armbian package 验证。该 Run 是 C1–C4 代码与测试提交的完整 CI 证据。
 - 本批只修改测试分支；未合并生产、未部署、未安装 APK、未修改真机数据，也未安排真机测试。C 的代码/服务级测试与完整 CI 已通过；C3 的 OEM 网络切换行为及 A/B AP/STA 多路径仍不属于本次 CI 的真机验收范围。
 
+
+## C3 补充：跨 callback Path Set Reconcile 完成说明
+
+- **根因与 baseline：** 服务级 callback 交错测试确认，Default Network Generation 变化与 Wi-Fi membership callback 使用不同 maintenance key 时，会先后触发两次完整 Path Set capture。问题不在 `LanPathLifecycle.reconcileCompletePlan()` 的幂等性，而在两个入口分别读取完整拓扑。
+- **共享协调器：** `requestLanPathReconcile(reason)` 统一接收 Default Network Generation 变化、Wi-Fi membership/LinkProperties 变化、热点/共享网络广播及发送路径校验请求。采用现有 `lanChatScheduler` 的 100ms 固定窗口 debounce；待执行事件合并原因，执行中事件最多要求一次后续完整重读；没有空闲轮询或新增常驻线程。维护队列拒绝时只进行一次事件关联的延迟重试。
+- **语义分离：** `lastPeerRouteGeneration` 与 `refreshPeerRoutesForNetworkChange()` 仍独立读取、比较和推进 Default Network Generation；只有真实 Generation 变化才请求共享 Path Reconcile。Wi-Fi 事件仍先经 `LanNetworkEventFilter` 判断 membership 与完整 LinkProperties 变化，过滤重复/非 LAN 相关事件。没有把两种 callback 简单改成同一个 maintenance key，也没有丢失 API 21–22 的 default-route 兼容处理。
+- **单次快照发布：** 共享任务最终进入 `refreshWifiLanTransport()`，在 `lanPathReconcileLock` 内 capture 一份完整不可变 `LanTransferPathSet`，并由同一快照供 Chat Listener 与 Transfer TCP Listener 消费。保留 `LanDispatchGate` Path Write Gate、`LanPathLifecycle.reconcileCompletePlan()`、Path Generation、Listener Owner/Lease 与锁外物理资源清理边界。
+- **不完整快照与销毁：** Path Set capture 失败时不发布空拓扑、不推进 Path Generation、不撤销最后一份完整计划；Service destroy 先设置销毁 fence，再取消 coordinator pending future 和原因集合，迟到回调不能重新调度或发布。
+- **服务级测试：** `TrackingServiceCrossCallbackReconciliationTest` 覆盖 Default Network + Wi-Fi callback 交错只 capture 一次、VPN Generation 单独变化、STA/AP membership burst 合并、协调执行期间连续事件最多一次 follow-up、不完整快照保留 Path Version/revision、Generation 不变不触发 capture、Service destroy 取消待执行任务及原始私有快照方法边界。同步更新 `TrackingServiceLifecycleTest.wifiLanCallbackBurstUsesSharedPathReconcileCoordinator`，以及 Python hotspot/network/transfer 源码契约，避免继续绑定旧的直接刷新调用形式。
+- **完整 CI：** Run #3676（`49199947677`，attempt 2）在提交 `5331d2c1b09c93177bede9faa37b66d89fbe6b9e` 上 `completed / success`，10/10 jobs 全部成功。Android `testDebugUnitTest`、Debug APK、Slim Release APK 均成功；Python、Windows Socket/生命周期、三节点模拟器与 Armbian package 验证均成功。第一次 Android job 遇到 Maven Central HTTP 429，单独重跑 build job 后成功；最终成功结果包含完整 Android 构建，不是仅靠非 Android jobs 通过。
+- **构建产物：** APK Artifact `16712636701`，878,486 bytes，SHA-256 `965c777e3e76d3281f0f449efaa73ec635e698e72d19782cdc29a00f3aa1cfe9`；Armbian Artifact `16712221565`，123,259 bytes。仅记录 Artifact 元数据，未下载、安装或部署。
+- **验收边界：** C3 的服务级交错、协调与生命周期代码测试及完整 CI 已通过；VPN/STA/AP 的 OEM 真机回调顺序、实际无线拓扑与现场广播可达性仍未现场验收。本批仅修改测试分支；未合并生产、未改生产运行时代码、未启动 D、未安装 APK、未修改真机数据。
 
 ## 已有证据归档（不等于主线完成）
 
