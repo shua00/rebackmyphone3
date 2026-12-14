@@ -128,7 +128,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             });
             assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
 
-            Network wifiNetwork = new Network(3401);
+            Network wifiNetwork = new Network();
             // Wi-Fi membership callback queues the first full Path Set refresh.
             wifiCallback.onAvailable(wifiNetwork);
             // The default-network callback queues peer-route work. Its changed generation
