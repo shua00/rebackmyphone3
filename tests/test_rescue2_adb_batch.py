@@ -54,7 +54,7 @@ class Rescue2AdbBatchTests(unittest.TestCase):
     def test_batch_installer_uses_bounded_parallel_workers(self):
         source = SOURCE.read_text(encoding="utf-8")
         self.assertIn("ThreadPoolExecutor(max_workers=min(8, len(targets)))", source)
-        self.assertIn("pool.submit(adb_install_apk_on_device, device, apk_path)", source)
+        self.assertIn("pool.submit(adb_install_apk_on_device, device, apk_path,", source)
         self.assertIn("def download_and_install_apk(devices):", source)
         self.assertIn("def install_any_apk(devices=None):", source)
         self.assertIn("configure_devicefinder = package == PACKAGE_NAME", source)
