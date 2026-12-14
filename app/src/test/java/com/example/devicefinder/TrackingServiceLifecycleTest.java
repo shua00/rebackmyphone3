@@ -530,6 +530,80 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void primaryPathPlanReadinessRequiresCompletePublicationAndResetsWithService() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        try {
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+            assertFalse("a new Service instance starts without a published Path Plan",
+                    booleanField(service, "lanChatPathPlanReady"));
+
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            refresh.invoke(service, "incomplete initial snapshot", null, null);
+            assertFalse("an incomplete snapshot must not publish readiness",
+                    booleanField(service, "lanChatPathPlanReady"));
+
+            LanNetworkPath apOnly = LanNetworkPath.localInterfaceCandidate("vendor_ap",
+                    (Inet4Address) InetAddress.getByName("192.168.91.1"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.91.255"));
+            LanTransferPathSet apSet = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(apOnly), Collections.emptySet());
+            // Prevent the successful publication from starting a real receive thread in this
+            // state-transition test; AP admission itself is covered by the pure policy test.
+            setField(service, "isListeningForRescue", true);
+            refresh.invoke(service, "complete AP-only snapshot", apSet, null);
+            assertTrue("complete AP-only Path Plan publication must mark readiness",
+                    booleanField(service, "lanChatPathPlanReady"));
+            LanChatListenerPathPlan plan =
+                    (LanChatListenerPathPlan) field(service, "lanChatListenerPathPlan");
+            assertNotNull(plan);
+            assertEquals(LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE, plan.primary().kind);
+
+            refresh.invoke(service, "incomplete refresh after publication", null, null);
+            assertTrue("transient snapshot failure must retain prior readiness",
+                    booleanField(service, "lanChatPathPlanReady"));
+            assertSame("transient failure must retain the last complete plan", plan,
+                    field(service, "lanChatListenerPathPlan"));
+
+            setField(service, "isListeningForRescue", false);
+            LanTransferPathSet empty = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.emptyList(), Collections.emptySet());
+            refresh.invoke(service, "complete empty snapshot", empty, null);
+            assertTrue("a complete empty snapshot is ready even though it has no primary",
+                    booleanField(service, "lanChatPathPlanReady"));
+            assertNull("complete empty snapshot must be represented distinctly from not-ready",
+                    field(service, "lanChatListenerPathPlan"));
+
+            // A non-empty transport digest must not bypass the modern empty-plan admission gate.
+            setField(service, "wifiLanFingerprint", "transport|wlan0|192.168.91.2/24");
+            Method trigger = TrackingService.class.getDeclaredMethod("triggerRescueListener");
+            trigger.setAccessible(true);
+            trigger.invoke(service);
+            Method start = TrackingService.class.getDeclaredMethod("startRescueListener");
+            start.setAccessible(true);
+            start.invoke(service);
+            assertFalse("neither trigger nor direct start may publish a path-less modern Listener",
+                    booleanField(service, "isListeningForRescue"));
+            assertNull(field(service, "activeLanChatListenerInstance"));
+        } finally {
+            controller.destroy();
+        }
+        assertFalse("destroyed Service instance must clear Path Plan readiness",
+                booleanField(service, "lanChatPathPlanReady"));
+        TrackingService replacement = new TrackingService();
+        assertFalse("a replacement Service instance must not inherit prior readiness",
+                booleanField(replacement, "lanChatPathPlanReady"));
+    }
+
+    @Test
     public void snapshotOnlyRefreshRetiresTheActualPrimaryServiceLease() throws Exception {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();

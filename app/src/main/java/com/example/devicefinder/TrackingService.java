@@ -201,6 +201,8 @@ public class TrackingService extends Service implements LocationListener {
     private volatile LanNetworkPath rescueSocketBoundPath;
     // Event-driven immutable path plan; it creates no sockets, workers, timers, or probes.
     private volatile LanChatListenerPathPlan lanChatListenerPathPlan;
+    // Guarded by lanPathReconcileLock. Distinguishes startup-not-yet-published from a complete empty plan.
+    private boolean lanChatPathPlanReady;
     private AlarmManager alarmManager;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -2097,9 +2099,9 @@ public class TrackingService extends Service implements LocationListener {
                             "⚠️ 自愈: LAN Path 存在但 primary Listener 的 Socket/Thread/Lease/Generation 不健康，请求重建");
                     requestRescueListenerRestart("self-heal: primary listener unhealthy");
                 } else if (!hasPrimaryLanPath && !listening && !serviceDestroyed) {
-                    // Preserve the path-less compatibility recovery when no complete LAN
-                    // Path Plan is available; an absent LAN is not a global Service failure.
-                    FileLogger.log(this, "SERVICE", "⚠️ 自愈: 尚无可用 LAN Path 且监听未运行，触发兼容恢复");
+                    // The shared admission gate defers this request until a complete plan
+                    // exists; an absent LAN is not a global Service failure.
+                    FileLogger.log(this, "SERVICE", "⏸ 自愈: 尚无完整可用 LAN Path Plan，等待网络事件");
                     triggerRescueListener();
                 }
 
@@ -3740,6 +3742,9 @@ public class TrackingService extends Service implements LocationListener {
                     // The plan consumed by listener reconciliation is published with the
                     // matching Path Lifecycle snapshot under the same complete write set.
                     lanChatListenerPathPlan = nextPlan;
+            // Publish readiness only after Path Lifecycle and the matching immutable plan commit together.
+            // A complete empty plan is ready too; admission separately requires a usable primary path.
+            lanChatPathPlanReady = true;
                 });
             } catch (Exception publicationFailure) {
                 // Keep the last published plan if the complete in-memory transaction fails.
@@ -7651,7 +7656,7 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void triggerRescueListener() {
         synchronized (lanPathReconcileLock) {
-            if (serviceDestroyed) return;
+            if (serviceDestroyed || !canAdmitPrimaryListenerLocked()) return;
             boolean alreadyListening;
             synchronized (rescueLock) {
                 alreadyListening = isListeningForRescue;
@@ -11324,7 +11329,27 @@ public class TrackingService extends Service implements LocationListener {
     /** Test seam for deterministically ordering an exiting primary receive loop. */
     void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {}
 
+    /** Must be called while holding lanPathReconcileLock. */
+    private boolean canAdmitPrimaryListenerLocked() {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        LanNetworkPath primary = plan == null ? null : plan.primary();
+        String fingerprint = LanChatListenerPathPlan.primaryListenerFingerprint(
+                primary, wifiLanFingerprint);
+        // API 21-22 cannot use Android Network-bound sockets. Preserve only the independently
+        // validated legacy Wi-Fi transport fallback; never let it override a planned path.
+        boolean verifiedLegacyWifiFallback = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                && LanChatListenerPathFingerprintPolicy.requiresIngressLease(wifiLanFingerprint);
+        return LanChatListenerPathAdmissionPolicy.canStart(
+                lanChatPathPlanReady, primary != null, verifiedLegacyWifiFallback, fingerprint);
+    }
+
     private void startRescueListener() {
+        // Second fence: this method must never publish a path-less modern Listener even if a
+        // future caller bypasses triggerRescueListener(). Both checks share the reconcile lock.
+        if (!canAdmitPrimaryListenerLocked()) {
+            FileLogger.logD("CHAT", "Primary Listener start rejected: complete Path Plan/usable primary required");
+            return;
+        }
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
         final LanNetworkPath plannedPrimaryPath = listenerPlanSnapshot == null
@@ -12567,6 +12592,10 @@ public class TrackingService extends Service implements LocationListener {
         // Fence late framework callbacks immediately. The later location-request lock still
         // serializes cancellation with an already-entered one-shot request.
         serviceDestroyed = true;
+        synchronized (lanPathReconcileLock) {
+            // This Service instance can never admit another Listener after destruction.
+            lanChatPathPlanReady = false;
+        }
         super.onDestroy();
         logLifecycle("SERVICE_DESTROY", "isForegroundStarted=" + isForegroundStarted);
         FileLogger.log(this, "SERVICE", "🛑 服务销毁");
