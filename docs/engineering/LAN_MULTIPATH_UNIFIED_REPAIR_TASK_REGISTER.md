@@ -211,6 +211,30 @@
 - **完整 CI：** Run #3695（49224108876）在提交 6086d467ed73d101ebf87c4d7be652e3a55e06ce 上 completed / success，10/10 jobs 全部成功；Android testDebugUnitTest、Debug APK、Slim Release APK 均成功；Python、Windows Socket/生命周期、三节点模拟器和 Armbian package 验证均成功。
 - **验收边界：** 本批证明协调器在 executor/scheduler 拒绝、事件并发到达、预算耗尽和 Service destroy 条件下不会无界自我调度，并可由新事件恢复。没有证明 Android OEM 网络回调行为、真实 Wi-Fi/VPN/AP 拓扑切换或后台冻结；没有安排真机测试、安装 APK、生产合并或部署。
 
+### 第 4 批：多实例真实 Socket E2E 审计与补强
+
+状态：已完成（真实 UDP 多进程 + 真实 TCP Listener/Session + 完整适用 CI 通过）。
+
+**审计结论先明确：** `lan_p2p_three_node_simulator.py` 文件头明确将自身定义为 deterministic logical-time scenario model，不使用真实 UDP/TCP Socket，也不运行 Android/server2 生产收包 Handler。因此继续把它保留为可控拓扑/故障场景模型，不将它改名或误标为真实 E2E。真实 Socket 证据由新增独立测试 `tests/test_lan_p2p_real_socket_e2e.py` 提供。
+
+**真实 UDP 三节点：**
+- 启动 3 个独立 `server2.py` 子进程；每个实例使用独立代码目录、独立 `chat_dedup.sqlite3`、独立 HTTP/Health/UDP 端口和独立稳定 Peer ID。三个实例通过 loopback UDP Socket 互通，使用生产 `udp_listener()`、`BoundedPacketDispatcher`、`_handle_authenticated_v2_packet()`、协议 HMAC 编解码、SQLite Outbox/Inbox/Peer/ACK Ledger。
+- 通过真实 `/api/discovery/refresh` 控制入口发起 HELLO；验证每个实例都通过 nonce challenge 建立另外两个 Peer 的 active 路由，而不是只凭收到 HELLO 或 IP 推断已验证。
+- 普通群发 A→B/C、反向 B→A/C：从真实 `/api/control` chat_msg 入口触发生产 Outbox 和 UDP dispatch；验证两个接收端持久化正文，并验证发送端分别持久化两个 Peer 的 `chat.ack`。
+- 长消息 8700 bytes：实际发送 29 个生产分片；接收端经真实 UDP Handler 持久化、重组并返回 fragment ACK/final ACK；发送端两个目标的 ACK bitmap 均为 29 位全 1，且各自最终状态为 acked。
+- 重复投递：通过真实 UDP Socket 将同一已认证消息数据报重复投递两次；接收端返回两份幂等 ACK，但 durable Inbox 仍只有一条消息记录。
+- 鉴权故障注入：错误 HMAC 数据报不得进入接收端持久化 Inbox。
+
+**真实 TCP 文件传输：**
+- 使用生产 `TransferTcpServer` 实际 bind loopback 临时端口；客户端通过 `connect_transfer_peer()` 和 `authenticate_tcp_client()`，服务端通过 `authenticate_tcp_server()` 执行双向 PSK challenge，建立 session secret。
+- 通过生产 `serve_transfer_session()`、TransferStore 和 TransferFilesystem 完成真实 TCP Offer、Chunk、Missing、Complete 协议会话。
+- 传输 8193 bytes 文件（3 个 chunk），故意不发送 chunk 1；第一次 Complete 必须返回缺失索引 `[1]`，补发后第二次 Complete 才能完成。最终校验 SQLite 状态为 COMPLETED，接收文件字节与原始 payload 完全一致。
+- 输出文件名断言遵循生产 Filesystem 的 transfer-key 前缀规则，避免测试绕过真实文件冲突保护。
+
+**完整 CI：** Run #3699（`49226265601`）在最终测试提交 `a990e97330d3372676d06ba45150ed2342598a20` 上 `completed / success`。Python 全套 `714 tests`，`OK (skipped=2)`；新增真实 UDP 三节点用例和真实 TCP 会话用例均通过。Windows server2 生命周期、Windows Socket binding、Ubuntu/Windows 三节点逻辑模拟器、Rescue2 模型和 Armbian package jobs 全部成功。Android `build` job 因本批仅修改 Python 测试、`detect-android-changes=false` 而按路径策略跳过；没有 Android 源码变化需要重建 APK。
+
+**验收边界：** 真实 UDP 三节点用 loopback 单播地址与独立端口，证明生产 server2 UDP 收发、协议 Handler、持久化与 ACK 的多实例闭环；不等同于真实 Wi-Fi 广播、多网卡、STA/AP/VPN、Android Java 客户端或 OEM 无线栈。真实 TCP 证明 Python `TransferTcpServer`/Session/Store/Filesystem 的 Socket 闭环，不证明 Android Transfer TCP Listener 与 Python/Android 设备互通。丢失 chunk 恢复、重复数据报和错误 HMAC 已覆盖；实际无线丢包/乱序、Android 后台冻结仍留在后续平台专项边界。没有真机测试、APK 安装、生产合并或部署。
+
 ### 后续批次计划
 
 | 批次 | 工作 | 完成标准 | 状态 |
@@ -218,7 +242,7 @@
 | D1 | 测试资产盘点与覆盖缺口审计 | 形成层次/证据边界/缺口清单；本节即审计记录 | 已完成 |
 | D2 | C3 快照与资源发布闭环补强 | 非空快照、同一快照双消费者、失败/撤销/销毁时 Lease 与资源最终状态有确定断言；消除不必要 sleep | 已完成（Run #3689，10/10 jobs success） |
 | D3 | 有界调度与故障注入 | coordinator executor reject 有限重试预算；覆盖拒绝、恢复唤醒、destroy 竞态；无自调度风暴 | 已完成（Run #3695，10/10 jobs success） |
-| D4 | 多实例真实 Socket E2E 审计与补强 | 证明模拟器使用生产协议/handler/真实 UDP/TCP Socket；补齐发现、双向普通消息、ACK、长消息、群发及故障注入 | 待执行 |
+| D4 | 多实例真实 Socket E2E 审计与补强 | 独立真实 Socket 验收器运行生产 UDP Handler 与 TCP Listener/Session；覆盖发现、双向消息、ACK、长消息、群发和故障注入 | 已完成（Run #3699，9 个适用 jobs 全部成功） |
 | D5 | 自动化准入门槛与真机最小矩阵 | CI job 与需求矩阵可追溯；真机用例仅保留 OEM 网络栈/真实无线/冻结等不可模拟项 | 待执行 |
 
 ### 真机最小化准入规则
