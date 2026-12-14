@@ -4777,6 +4777,13 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void startupRecoveryReplaysOnlyOnePendingHealthPassAfterWorkerSettles() {
+        assertTrue(TrackingService.shouldReplayPendingSelfHeal(true, false));
+        assertFalse(TrackingService.shouldReplayPendingSelfHeal(false, false));
+        assertFalse(TrackingService.shouldReplayPendingSelfHeal(true, true));
+    }
+
+    @Test
     public void wakeSourceActionsRemainDistinct() {
         assertEquals("SMS_RECEIVED",
                 TrackingService.classifyWakeSource("ACTION_WAKE_BY_SMS_RECEIVED"));
