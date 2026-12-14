@@ -50,7 +50,9 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
             raise AssertionError(f"unterminated method: {signature}")
 
         wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
-        self.assertEqual(1, wifi_refresh.count("currentLanTransferPathSet(cm)"))
+        self.assertEqual(1, wifi_refresh.count("captureLanPathSetForRefresh(cm)"))
+        capture_seam = body("LanTransferPathSet captureLanPathSetForRefresh(ConnectivityManager cm)")
+        self.assertEqual(1, capture_seam.count("currentLanTransferPathSet(cm)"))
         self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", wifi_refresh)
         self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", wifi_refresh)
 
