@@ -3,13 +3,13 @@ package com.example.devicefinder;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.widget.TextView;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
@@ -47,7 +47,8 @@ public class MainActivityDeviceAdminFlowTest {
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
             assertNotNull("declining Device Admin must continue to the next guide", dialog);
             assertTrue("the next guide must be visible rather than a blank Activity", dialog.isShowing());
-            assertEquals("开启无障碍保活服务（推荐）", dialog.getTitle());
+            assertEquals("开启无障碍保活服务（推荐）",
+                    ((TextView) dialog.findViewById(android.R.id.alertTitle)).getText().toString());
         } finally {
             controller.pause().stop().destroy();
         }
@@ -69,7 +70,8 @@ public class MainActivityDeviceAdminFlowTest {
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
             assertNotNull(dialog);
             assertTrue(dialog.isShowing());
-            assertEquals("开启无障碍保活服务（推荐）", dialog.getTitle());
+            assertEquals("开启无障碍保活服务（推荐）",
+                    ((TextView) dialog.findViewById(android.R.id.alertTitle)).getText().toString());
         } finally {
             controller.pause().stop().destroy();
         }
