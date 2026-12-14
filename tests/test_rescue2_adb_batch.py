@@ -33,7 +33,7 @@ class Rescue2AdbBatchTests(unittest.TestCase):
 
     def test_device_selection_rejects_invalid_indexes(self):
         parse = _load_pure_function("parse_adb_device_selection")
-        with self.assertRaises(ValueError): parse("0", ["usb-A"])
+        with self.assertRaises(ValueError): parse("2", ["usb-A"])
         with self.assertRaises(ValueError): parse("1,x", ["usb-A"])
 
     def test_permission_plan_covers_runtime_appops_and_doze(self):
