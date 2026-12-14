@@ -179,12 +179,28 @@
 6. C3 coordinator 的 maintenance executor 拒绝重试需要有限预算；不得无限每 250ms 自我调度。该项属于已知实现风险，列入第 2 批。
 7. 若测试依赖固定 Thread.sleep 判断异步任务“不会再发生”，优先改为可控 Scheduler/Clock、Latch 或可观测队列边界，降低时序抖动。
 
+### 第 2 批：C3 非空快照与资源发布闭环补强
+
+状态：已完成（测试分支服务级测试 + 完整 CI 通过；不代表 OEM 真机网络验收）。
+
+实现与验证：
+- **非空 Path Set 经过生产协调入口：** `TrackingServiceCrossCallbackReconciliationTest.nonEmptyPathSetIsPublishedToChatAndTransferDiscoveryAsOneVersion` 通过 `refreshWifiLanTransport()` 触发完整共享协调路径，测试替身仅控制捕获到的不可变快照，不替代 Chat/Transfer 消费实现。
+- **Chat 消费验证：** 非空快照发布为 `LanChatListenerPathPlan`，主路径身份与捕获快照一致。
+- **Transfer Discovery 消费验证：** 真实本机 IPv4 接口上启动 Discovery 资源，确认其 Path Generation 与 Chat 一致；快照指纹与捕获路径一致。
+- **Transfer TCP Listener 消费验证：** 使用真实本机 TCP Socket 和系统分配临时端口（port 0），确认 Listener 已运行、绑定捕获的本机地址，并持有相同 Path Generation。
+- **不完整快照保护：** 注入 Path Set capture 失败后，断言原 Discovery/TCP Listener 对象仍保留、两个 Owner 仍 active、TCP 仍运行、Path Generation 不变；不发布空拓扑或撤销最后一份完整资源。
+- **同一 Path Identity 的 LinkProperties 变化：** 变更接口地址但保留逻辑 Identity，断言 Chat Plan 更新地址、Path Generation 不变、Discovery 保留原运行实例并更新快照指纹；旧地址 TCP Listener 关闭且 Owner revoked，不留下旧 Listener。
+- **测试边界与可重复性：** 凭据通过包内测试 seam 注入，生产仍调用原安全凭据加载方法；TCP 测试使用临时端口，生产仍使用默认端口。若 CI 没有可绑定的 site-local IPv4 接口，测试明确失败，不允许 Assumption skip。原 C3 协调测试的 3 处 `Thread.sleep(250ms)` 已改为有界事件队列等待。
+- **既有竞态测试稳定化：** 完整回归发现 `TrackingServiceSecondaryDiscoverySchedulingTest.replacementPlanCanQueueWhileOldSameFingerprintTaskIsStillPending` 原先假设释放一个线程后另一个 queued task 会保持 pending，实际线程池可能连续执行两个任务。测试已改为在旧任务与替代任务之间插入可控 FIFO barrier，并在第二 worker 保持阻塞时确认旧 token 单独清理；完成 barrier 后再释放第二 worker。没有改动生产调度逻辑。
+- **完整 CI：** Run #3688（`49216406690`）在提交 `102abc8986d31dfc18377cc45f156436edacb487` 上 `completed / success`，10/10 jobs 全部成功；Android `testDebugUnitTest`、Debug APK、Slim Release APK 均成功；Python、Windows Socket/生命周期、三节点模拟器和 Armbian package 验证均成功。
+- **CI 过程中的失败与修正：** Run #3685（`49215429265`）发现上述既有次路径调度测试失败，定位为测试对共享线程池中间调度状态的错误假设；经 FIFO barrier 重构后由 #3687/#3688 回归。#3688 是最终代码版本的完整通过证据。
+- **验收边界：** 本批证明服务级非空快照、Chat/Transfer Discovery/TCP Listener 的资源发布与保留/退役语义；没有证明远端设备 UDP 广播可达、TCP 文件传输协议端到端互通、Android OEM ConnectivityManager 回调顺序、VPN/STA/AP 真正无线切换或系统后台冻结。没有真机测试、没有安装 APK、没有生产合并/部署。
 ### 后续批次计划
 
 | 批次 | 工作 | 完成标准 | 状态 |
 |---|---|---|---|
 | D1 | 测试资产盘点与覆盖缺口审计 | 形成层次/证据边界/缺口清单；本节即审计记录 | 已完成 |
-| D2 | C3 快照与资源发布闭环补强 | 非空快照、同一快照双消费者、失败/撤销/销毁时 Lease 与资源最终状态有确定断言；消除不必要 sleep | 待执行 |
+| D2 | C3 快照与资源发布闭环补强 | 非空快照、同一快照双消费者、失败/撤销/销毁时 Lease 与资源最终状态有确定断言；消除不必要 sleep | 已完成（Run #3688，10/10 jobs success） |
 | D3 | 有界调度与故障注入 | coordinator executor reject 有限重试预算；覆盖拒绝、恢复唤醒、destroy 竞态；无自调度风暴 | 待执行 |
 | D4 | 多实例真实 Socket E2E 审计与补强 | 证明模拟器使用生产协议/handler/真实 UDP/TCP Socket；补齐发现、双向普通消息、ACK、长消息、群发及故障注入 | 待执行 |
 | D5 | 自动化准入门槛与真机最小矩阵 | CI job 与需求矩阵可追溯；真机用例仅保留 OEM 网络栈/真实无线/冻结等不可模拟项 | 待执行 |
