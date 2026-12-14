@@ -164,7 +164,7 @@ public class MainActivity extends Activity {
         // stale permission wait flag can leave this dialog-only Activity showing a blank window.
         if (waitingForDeviceAdmin) {
             waitingForDeviceAdmin = false;
-            mainHandler.postDelayed(() -> handleDeviceAdminReturn("onResume-fallback"), 120L);
+            mainHandler.post(() -> handleDeviceAdminReturn("onResume-fallback"));
             return;
         }
 
@@ -572,8 +572,7 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_DEVICE_ADMIN) {
             waitingForDeviceAdmin = false;
             FileLogger.log(this, "DEVICE_ADMIN", "设备管理页面返回 resultCode=" + resultCode);
-            mainHandler.postDelayed(
-                    () -> handleDeviceAdminReturn("activity-result"), 120L);
+            mainHandler.post(() -> handleDeviceAdminReturn("activity-result"));
         }
     }
 
