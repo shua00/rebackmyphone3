@@ -1756,8 +1756,13 @@ def build_adb_permission_commands():
     ])
     return commands
 
-def build_adb_install_command(device, apk_path):
-    return ["adb", "-s", device, "install", "-r", "-g", "-t", "-d", apk_path]
+def build_adb_install_command(device, apk_path, grant_permissions=True):
+    command = ["adb", "-s", device, "install", "-r", "-t", "-d"]
+    if grant_permissions:
+        command.append("-g")
+    command.append(apk_path)
+    return command
+
 
 
 def adb_grant_all_permissions(device):
@@ -1783,24 +1788,57 @@ def adb_grant_all_permissions(device):
     return {"device": device, "succeeded": succeeded, "failed": failed}
 
 
-def adb_install_apk_on_device(device, apk_path):
+def adb_install_apk_on_device(device, apk_path, configure_devicefinder=False,
+                             allow_uninstall=False):
     if not os.path.isfile(apk_path):
         return {"device": device, "ok": False, "detail": "APK 文件不存在"}
     try:
         result = subprocess.run(
-            build_adb_install_command(device, apk_path),
+            build_adb_install_command(device, apk_path, configure_devicefinder),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             encoding="utf-8", errors="replace", timeout=180)
         output = (result.stdout or "").strip()
         if result.returncode != 0 or "Success" not in output:
-            return {"device": device, "ok": False, "detail": output or "adb install 失败"}
-        permission_result = adb_grant_all_permissions(device)
-        launch = subprocess.run(
-            ["adb", "-s", device, "shell", "am", "start", "-n", PACKAGE_NAME + "/.MainActivity"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            encoding="utf-8", errors="replace", timeout=20)
+            if allow_uninstall and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output:
+                print("{} {} 检测到签名冲突，按用户确认尝试移除旧包...".format(I.warn, device))
+                uninstall = subprocess.run(
+                    ["adb", "-s", device, "uninstall", PACKAGE_NAME],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace", timeout=60)
+                uninstall_output = (uninstall.stdout or "").strip()
+                if uninstall.returncode != 0 or "Success" not in uninstall_output:
+                    shell_uninstall = subprocess.run(
+                        ["adb", "-s", device, "shell", "pm", "uninstall", PACKAGE_NAME],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        encoding="utf-8", errors="replace", timeout=60)
+                    uninstall_output += " | " + (shell_uninstall.stdout or "").strip()
+                    if shell_uninstall.returncode != 0 or "Success" not in (shell_uninstall.stdout or ""):
+                        freeze = subprocess.run(
+                            ["adb", "-s", device, "shell", "pm", "disable-user",
+                             "--user", "0", PACKAGE_NAME],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", timeout=30)
+                        uninstall_output += " | " + (freeze.stdout or "").strip()
+                result = subprocess.run(
+                    build_adb_install_command(device, apk_path, configure_devicefinder),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace", timeout=180)
+                output = (result.stdout or "").strip()
+            if result.returncode != 0 or "Success" not in output:
+                return {"device": device, "ok": False, "detail": output or "adb install 失败",
+                        "signature_conflict": "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output}
+        permission_result = {"failed": 0}
+        launch_ok = None
+        if configure_devicefinder:
+            permission_result = adb_grant_all_permissions(device)
+            launch = subprocess.run(
+                ["adb", "-s", device, "shell", "am", "start", "-n",
+                 PACKAGE_NAME + "/.MainActivity"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                encoding="utf-8", errors="replace", timeout=20)
+            launch_ok = launch.returncode == 0
         return {"device": device, "ok": True, "detail": output,
-                "permission_failed": permission_result["failed"], "launch_ok": launch.returncode == 0}
+                "permission_failed": permission_result["failed"], "launch_ok": launch_ok}
     except subprocess.TimeoutExpired:
         return {"device": device, "ok": False, "detail": "安装超时（180秒）"}
     except Exception as exc:
@@ -1812,26 +1850,50 @@ def adb_install_apk_batch(devices, apk_path):
     if not targets:
         print("{} 未选择 ADB 目标设备。".format(I.warn))
         return []
-    print("\n{} 并行安装 {} -> {} 台设备".format(I.send, os.path.basename(apk_path), len(targets)))
-    results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
-        futures = {pool.submit(adb_install_apk_on_device, device, apk_path): device for device in targets}
-        for future in concurrent.futures.as_completed(futures):
-            device = futures[future]
-            try: result = future.result()
-            except Exception as exc: result = {"device": device, "ok": False, "detail": type(exc).__name__}
-            results.append(result)
-    results.sort(key=lambda item: targets.index(item["device"]))
+    package, _tool = get_apk_info(apk_path)
+    configure_devicefinder = package == PACKAGE_NAME
+    print("\n{} 并行安装 {} -> {} 台设备".format(
+        I.send, os.path.basename(apk_path), len(targets)))
+    if not configure_devicefinder:
+        print("{} APK 包名为 {}：不执行 DeviceFinder 专属授权或启动。".format(
+            I.ping, package))
+    def run_batch(selected, allow_uninstall=False):
+        results = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(selected))) as pool:
+            futures = {
+                pool.submit(adb_install_apk_on_device, device, apk_path,
+                            configure_devicefinder, allow_uninstall): device
+                for device in selected
+            }
+            for future in concurrent.futures.as_completed(futures):
+                device = futures[future]
+                try:
+                    result = future.result()
+                except Exception as exc:
+                    result = {"device": device, "ok": False, "detail": type(exc).__name__}
+                results.append(result)
+        results.sort(key=lambda item: selected.index(item["device"]))
+        return results
+    results = run_batch(targets)
+    conflicts = [item["device"] for item in results if item.get("signature_conflict")]
+    if conflicts and input(
+            "{} 以下设备存在签名冲突：{}。卸载旧版会清除该应用本地数据，是否继续？(y/N): ".format(
+                I.warn, ", ".join(conflicts))).strip().lower() == "y":
+        retry = run_batch(conflicts, allow_uninstall=True)
+        retry_by_device = {item["device"]: item for item in retry}
+        results = [retry_by_device.get(item["device"], item) for item in results]
     for result in results:
         print("  {} {}: {}".format(I.ok if result["ok"] else I.err,
               result["device"], result.get("detail", "")))
-        if result["ok"]:
+        if result["ok"] and configure_devicefinder:
             print("    权限未成功处理项: {}；启动请求: {}".format(
-                result.get("permission_failed", 0), "已提交" if result.get("launch_ok") else "失败"))
+                result.get("permission_failed", 0),
+                "已提交" if result.get("launch_ok") else "失败"))
     success = sum(1 for result in results if result["ok"])
     print("{} 批量安装完成：{}/{} 台成功".format(
         I.ok if success == len(targets) else I.warn, success, len(targets)))
     return results
+
 
 def run_adb(device, shell_cmd, timeout=15):
     cmd = ["adb", "-s", device, "shell"] + shell_cmd

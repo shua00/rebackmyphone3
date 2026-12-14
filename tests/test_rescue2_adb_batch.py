@@ -47,7 +47,9 @@ class Rescue2AdbBatchTests(unittest.TestCase):
     def test_install_command_is_scoped_to_each_serial(self):
         build = _load_pure_function("build_adb_install_command")
         self.assertEqual(build("usb-A", "app.apk"),
-                         ["adb", "-s", "usb-A", "install", "-r", "-g", "-t", "-d", "app.apk"])
+                         ["adb", "-s", "usb-A", "install", "-r", "-t", "-d", "-g", "app.apk"])
+        self.assertEqual(build("usb-A", "other.apk", False),
+                         ["adb", "-s", "usb-A", "install", "-r", "-t", "-d", "other.apk"])
 
     def test_batch_installer_uses_bounded_parallel_workers(self):
         source = SOURCE.read_text(encoding="utf-8")
@@ -55,6 +57,9 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn("pool.submit(adb_install_apk_on_device, device, apk_path)", source)
         self.assertIn("def download_and_install_apk(devices):", source)
         self.assertIn("def install_any_apk(devices=None):", source)
+        self.assertIn("configure_devicefinder = package == PACKAGE_NAME", source)
+        self.assertIn("INSTALL_FAILED_UPDATE_INCOMPATIBLE", source)
+        self.assertIn("卸载旧版会清除该应用本地数据", source)
 
 
 if __name__ == "__main__":
