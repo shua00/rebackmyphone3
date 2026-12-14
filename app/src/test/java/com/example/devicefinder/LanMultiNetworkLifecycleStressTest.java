@@ -114,6 +114,14 @@ public class LanMultiNetworkLifecycleStressTest {
                 ip("192.168.43.255"));
     }
 
+    private static LanNetworkPath candidatePath(String iface, String address) throws Exception {
+        Inet4Address local = ip(address);
+        byte[] raw = local.getAddress();
+        raw[3] = (byte) 255;
+        return LanNetworkPath.localInterfaceCandidate(iface, local, 24,
+                (Inet4Address) InetAddress.getByAddress(raw));
+    }
+
     @Test
     public void staApVpnOverlapLateLossAndStableBurstKeepPathAndResourceCountsBounded()
             throws Exception {
@@ -193,6 +201,75 @@ public class LanMultiNetworkLifecycleStressTest {
             h.closeAll();
         }
     }
+
+
+    @Test
+    public void independentlyAdmittedCandidatesKeepSeparateGenerationsAndRoutes()
+            throws Exception {
+        Harness h = new Harness();
+        LanNetworkPath conflictA = candidatePath("ap0", "192.168.43.1");
+        LanNetworkPath conflictB = candidatePath("eth0", "192.168.43.2");
+        LanNetworkPath validA = candidatePath("usb0", "192.168.55.1");
+        LanNetworkPath validB = candidatePath("eth1", "192.168.66.1");
+        try {
+            LanTransferPathSet selected = LanTransferPathSet.select(
+                    Collections.<LanNetworkPath>emptyList(),
+                    Arrays.asList(conflictA, conflictB, validA, validB),
+                    Collections.<String>emptySet());
+            assertEquals("one conflicting candidate pair must not suppress two independent paths",
+                    2, selected.size());
+            assertTrue(selected.containsFingerprint(validA.snapshotFingerprint()));
+            assertTrue(selected.containsFingerprint(validB.snapshotFingerprint()));
+            assertFalse(selected.containsFingerprint(conflictA.snapshotFingerprint()));
+            assertFalse(selected.containsFingerprint(conflictB.snapshotFingerprint()));
+
+            h.publishCompletePathSet(selected.paths());
+            LanPathVersion oldA = h.lifecycle.currentSnapshot().versionFor(validA.identity());
+            LanPathVersion stableB = h.lifecycle.currentSnapshot().versionFor(validB.identity());
+            Resource resourceA = h.resources.get(validA.identity());
+            Resource resourceB = h.resources.get(validB.identity());
+            assertNotNull(oldA);
+            assertNotNull(stableB);
+            assertTrue(h.registry.recordVerifiedPeer("multi-peer", validA.snapshotFingerprint(),
+                    new java.net.InetSocketAddress("192.168.55.20", 8888),
+                    10_000L, 130_000L, resourceA.socket, oldA.pathGeneration) != null);
+            assertTrue(h.registry.recordVerifiedPeer("multi-peer", validB.snapshotFingerprint(),
+                    new java.net.InetSocketAddress("192.168.66.20", 8888),
+                    10_001L, 130_001L, resourceB.socket, stableB.pathGeneration) != null);
+
+            // Retire only candidate A. Candidate B keeps its exact Generation, Lease and Route.
+            h.publishCompletePathSet(Collections.singletonList(validB));
+            assertFalse(h.lifecycle.isCurrent(oldA));
+            assertTrue(h.lifecycle.isCurrent(stableB));
+            assertNull(h.registry.getFreshPeerRouteBinding(
+                    "multi-peer", validA.snapshotFingerprint(), 10_010L));
+            assertNotNull(h.registry.getFreshPeerRouteBinding(
+                    "multi-peer", validB.snapshotFingerprint(), 10_010L));
+
+            // Reintroducing A creates a new Generation; the retired route is not resurrected.
+            h.publishCompletePathSet(Arrays.asList(validA, validB));
+            LanPathVersion newA = h.lifecycle.currentSnapshot().versionFor(validA.identity());
+            assertNotNull(newA);
+            assertNotEquals(oldA, newA);
+            assertTrue(h.lifecycle.isCurrent(stableB));
+            assertNull(h.registry.getFreshPeerRouteBinding(
+                    "multi-peer", validA.snapshotFingerprint(), 10_020L));
+            assertNotNull(h.registry.getFreshPeerRouteBinding(
+                    "multi-peer", validB.snapshotFingerprint(), 10_020L));
+
+            Resource replacementA = h.resources.get(validA.identity());
+            assertTrue(h.registry.recordVerifiedPeer("multi-peer", validA.snapshotFingerprint(),
+                    new java.net.InetSocketAddress("192.168.55.21", 8888),
+                    10_021L, 130_021L, replacementA.socket, newA.pathGeneration) != null);
+            assertNotNull(h.registry.getFreshPeerRouteBinding(
+                    "multi-peer", validA.snapshotFingerprint(), 10_022L));
+            assertNotNull(h.registry.getFreshPeerRouteBinding(
+                    "multi-peer", validB.snapshotFingerprint(), 10_022L));
+        } finally {
+            h.closeAll();
+        }
+    }
+
 
     @Test
     public void pathSnapshotReorderingDoesNotAdvanceRevisionOrRecreateResources() throws Exception {
