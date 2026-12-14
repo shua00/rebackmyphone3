@@ -228,9 +228,12 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
         return rows[0]
 
     @classmethod
-    def _wait_acked_targets(cls, node, message_id, expected_peer_ids, timeout=8):
+    def _wait_acked_targets(cls, node, message_id, expected_peer_ids, timeout=8,
+                            expected_fragment_count=None):
         deadline = time.monotonic() + timeout
         last = []
+        expected_bitmap = ("1" * expected_fragment_count
+                           if expected_fragment_count is not None else None)
         while time.monotonic() < deadline:
             try:
                 last = cls._db_rows(
@@ -238,15 +241,21 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                     "SELECT peer_id,status,fragment_count,fragment_ack_bitmap "
                     "FROM lan_outbox_targets WHERE message_id=?",
                     (message_id,))
-                acked = {row[0] for row in last if row[1] == "acked"}
-                if expected_peer_ids.issubset(acked):
+                complete = {
+                    row[0] for row in last
+                    if row[1] == "acked"
+                    and (expected_fragment_count is None
+                         or (row[2] == expected_fragment_count and row[3] == expected_bitmap))
+                }
+                if expected_peer_ids.issubset(complete):
                     return last
             except sqlite3.Error:
                 pass
             time.sleep(0.05)
-        raise AssertionError("sender did not persist ACKs for all recipients; "
-                             "expected={!r}, observed={!r}. Log:\n{}".format(
-                                 sorted(expected_peer_ids), last,
+        raise AssertionError("sender did not persist complete ACK state for all recipients; "
+                             "expected_peers={!r}, expected_fragment_count={!r}, "
+                             "observed={!r}. Log:\\n{}".format(
+                                 sorted(expected_peer_ids), expected_fragment_count, last,
                                  node["log"].read_text(encoding="utf-8", errors="replace")))
 
     def test_real_udp_discovery_bidirectional_groupcast_long_message_and_duplicate(self):
@@ -278,7 +287,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
         long_id, _created_at, _state = self._send_chat(a, long_body)
         self._wait_message(b, peer_a, long_body, timeout=10)
         self._wait_message(c, peer_a, long_body, timeout=10)
-        long_acks = self._wait_acked_targets(a, long_id, {peer_b, peer_c}, timeout=10)
+        long_acks = self._wait_acked_targets(a, long_id, {peer_b, peer_c}, timeout=20,\n                                                    expected_fragment_count=29)
         for peer_id in (peer_b, peer_c):
             row = next(item for item in long_acks if item[0] == peer_id)
             self.assertEqual("acked", row[1])
