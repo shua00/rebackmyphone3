@@ -4786,6 +4786,16 @@ public class TrackingServiceLifecycleTest {
                 TrackingService.classifyWakeSource("ACTION_JOB_PERIODIC_WAKE_UP"));
         assertEquals("JOB_TASK_REMOVED",
                 TrackingService.classifyWakeSource("ACTION_JOB_TASK_REMOVED_WAKE_UP"));
+        assertEquals("ACCESSIBILITY_CONNECTED",
+                TrackingService.classifyWakeSource("ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED"));
+        assertEquals("ACCESSIBILITY_WATCHDOG",
+                TrackingService.classifyWakeSource("ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG"));
+        assertEquals("BOOT_COMPLETED",
+                TrackingService.classifyWakeSource("ACTION_BOOT_COMPLETED_WAKE_UP"));
+        assertEquals("MAIN_ACTIVITY",
+                TrackingService.classifyWakeSource("ACTION_MAIN_ACTIVITY_START"));
+        assertEquals("DIALER_8866",
+                TrackingService.classifyWakeSource("ACTION_DIALER_8866_RECOVERY"));
         assertEquals("STICKY_OR_COLD_START", TrackingService.classifyWakeSource(null));
     }
 
