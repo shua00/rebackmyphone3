@@ -34,7 +34,7 @@ public class MyAccessibilityService extends AccessibilityService {
                         "🐕 看门狗：TrackingService 不在，强行拉起");
                 try {
                     Intent intent = new Intent(MyAccessibilityService.this, TrackingService.class);
-                    intent.setAction("ACTION_WAKE_BY_ACCESSIBILITY");
+                    intent.setAction("ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG");
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(intent);
                     } else {
@@ -77,7 +77,7 @@ public class MyAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         try {
             Intent intent = new Intent(this, TrackingService.class);
-            intent.setAction("ACTION_WAKE_BY_ACCESSIBILITY");
+            intent.setAction("ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent);
             } else {
