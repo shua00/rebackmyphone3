@@ -76,10 +76,10 @@ public class TrackingServiceCrossCallbackReconciliationTest {
                         "currentLanTransferPathSet", ConnectivityManager.class).getModifiers()));
         assertTrue(java.lang.reflect.Modifier.isPrivate(
                 TrackingService.class.getDeclaredMethod("buildNetworkSnapshot").getModifiers()));
-        assertTrue(java.lang.reflect.Modifier.isPublic(
-                TestTrackingService.class.getDeclaredMethod(
-                        "captureLanPathSetForRefresh", ConnectivityManager.class).getModifiers())
-                == false);
+        int captureModifiers = TestTrackingService.class.getDeclaredMethod(
+                "captureLanPathSetForRefresh", ConnectivityManager.class).getModifiers();
+        assertTrue(!java.lang.reflect.Modifier.isPrivate(captureModifiers)
+                && !java.lang.reflect.Modifier.isPublic(captureModifiers));
     }
 
     @Test
