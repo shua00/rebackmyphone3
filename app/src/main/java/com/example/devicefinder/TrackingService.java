@@ -1871,7 +1871,7 @@ public class TrackingService extends Service implements LocationListener {
             lanPathReconcileFuture = null;
             if (serviceDestroyed || lanPathReconcileRunning) return;
             lanPathReconcileRunning = true;
-            reason = String.join(", ", pendingLanPathReconcileReasons);
+            reason = pendingLanPathReconcileReasons.toString();
             pendingLanPathReconcileReasons.clear();
         }
         try {
