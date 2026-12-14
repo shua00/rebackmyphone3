@@ -44,10 +44,10 @@
 
 | 批次 | 任务 | 验收标准 | 状态 |
 |---|---|---|---|
-| C1 | SQLite 单 Peer 兼容行读写及恢复调用链审计 | 明确 SQLite 兼容提示与 Peer×Path Registry 的权威边界 | 未开始 |
-| C2 | 服务重启后的重新认证 | 持久化 endpoint/peer 不能直接授予发送权；当前路径重新验证后才建立 Route | 未开始 |
-| C3 | VPN/MOBILE/default Network 变化 | 不因默认网络切换无条件撤销仍有效的 Wi-Fi LAN Path；仅受影响路径撤销 | 未开始 |
-| C4 | 多候选路径逐条验证与 Generation 隔离 | 候选独立成功/失败；单路径变化不影响其他路径；旧 Generation 不恢复为可发送 Route | 未开始 |
+| C1 | SQLite 单 Peer 兼容行读写及恢复调用链审计 | 明确 SQLite 兼容提示与 Peer×Path Registry 的权威边界 | 已完成（审计+单行/多路径隔离回归测试） |
+| C2 | 服务重启后的重新认证 | 持久化 endpoint/peer 不能直接授予发送权；当前路径重新验证后才建立 Route | 已完成（跨 Service Epoch 持久化恢复拒绝+重新认证服务级测试） |
+| C3 | VPN/MOBILE/default Network 变化 | 不因默认网络切换无条件撤销仍有效的 Wi-Fi LAN Path；仅受影响路径撤销 | 已完成（移动默认网/VPN/STA+AP 快照与事件收敛回归测试） |
+| C4 | 多候选路径逐条验证与 Generation 隔离 | 候选独立成功/失败；单路径变化不影响其他路径；旧 Generation 不恢复为可发送 Route | 已完成（候选冲突隔离实现+多路径 Generation/Route 服务级生命周期测试） |
 
 
 
@@ -74,6 +74,16 @@
 - **新增 TrackingServicePeerRouteAdmissionIntegrationTest：** 覆盖 secondary-only Route 可成为群发 dispatch binding、同一 Peer 的 STA/AP 双路保留、撤销单路不影响另一路、旧 Listener Generation ACK 拒绝、无 outstanding challenge 的 ACK 不建 Route；并断言未认证前不能解析出可发送目标。现有 LanPeerChallengeAckPolicyTest、LanChatPathRegistryTest 与 Python 源码契约测试共同覆盖 nonce/ingress admission 顺序及多路径注册语义。
 - **完整 CI：** Run #3633（49175946895）在提交 9b195c279ea2e9f83952e568dd22af8340e39b0b 上 completed / success，10/10 jobs 成功，包含 Python、Windows Socket/生命周期、三节点模拟器、Armbian package、Android 单元测试及 Debug/Release APK 构建。后续任务登记/测试同步提交会再次触发完整 CI。
 - 本批仅修改测试分支；未合并生产、未部署、未安装 APK、未改真机数据，也未安排真机测试。CI 通过不等于 AP/STA 真机现场验收；A4、B、C 仍保持未开始。
+
+
+## C1–C4 完成说明
+
+- **C1 SQLite 权威边界：** `LanChatStore.lan_peers` 以 `peer_id` 为主键，最多保留一个 Peer-wide 兼容行；`observePeer()` 只记录 HELLO 观察，`upsertPeer()` 只写入一次 challenge 验证后的单行 endpoint/path/listener hint。该行不表达 STA/AP 多路径并存，也不能替代 `LanChatPathRegistry` 的 Peer×Path RouteBinding。多 Listener 群发目标和发送授权从 Registry 当前绑定读取；SQLite endpoint 只作为固定收件人身份快照/定向 challenge 候选。唯一兼容 payload fallback 仍限定为单个当前 UNICAST Listener、精确 Path/Generation/Service Epoch/endpoint 与有效 admitted marker，不扩展为多路径权威状态。新增 `LanChatStoreCachedRouteTest.onePeerCompatibilityRowCannotRepresentThePeerPathRegistry`，验证 SQLite 仍只有一行而 Registry 同时保留 STA/AP 两条 Route。
+- **C2 服务重启重新认证：** `verified_route_admitted` 是 Registry admission 后的持久化提示，不是启动恢复指令。`hasFreshVerifiedPeerRoute()` 还要求完全匹配 `verified_listener_instance_id`、Path Fingerprint、Listener Generation、endpoint 与未过期 Lease；新的 `TrackingService` 拥有新的 `serviceInstanceId`，且新进程的 `LanChatPathRegistry` 从空状态开始，不从 SQLite 重建可发送 Route。新增 `TrackingServicePeerRouteAdmissionIntegrationTest.persistedRouteMarkerFromPreviousServiceCannotRestoreDispatchAfterRestart`：关闭并重开 SQLite 后，旧 Epoch marker 仍可留存，但 replacement Service 无法解析发送 Route；只有向新 Listener 完成新一轮 Route admission 后才恢复可发送状态。
+- **C3 VPN/MOBILE/default Network 收敛：** `DefaultNetworkCallback` 的默认路由 Generation 变化只触发完整 Wi-Fi LAN Path Set 重新评估；API 23+ 不因 mobile/VPN 成为 Internet default 就直接清空所有已验证 LAN Peer。`WifiLanNetworkCallback` 由 `LanNetworkEventFilter` 按 Wi-Fi LAN membership 与完整 LinkProperties（接口、地址、路由）语义变化去重；VPN membership 被排除，重复 capabilities/link 回调不会重复枚举。完整快照保留仍存在的 Wi-Fi STA/AP Path Identity/Generation，只撤销真正消失或变化的路径。新增 `LanNetworkSnapshotBuilderTest.mobileDefaultAndVpnOverlayRetainUnderlyingWifiAndIndependentApPath`，覆盖 mobile default + VPN overlay + Wi-Fi STA + unrepresented AP；既有 `LanMultiNetworkLifecycleStressTest` 覆盖 VPN callback burst、STA overlap/late loss、AP 路径保留及无变化事件收敛。
+- **C4 多候选逐条隔离：** 修复 `LanTransferPathSet.select()` 原先对任一未表示接口候选的无效/冲突都抛异常、导致整个 Path Set 失败的问题。现在候选逐条执行地址/前缀/广播校验；与 Android 已表示路径重叠的候选单独拒绝；两个未表示候选互相重叠时只拒绝冲突双方；同一 Path Identity 出现不同快照时只拒绝该 Identity。其他独立候选与 Android Wi-Fi 路径保留。`LanPathLifecycle` 继续按 Path Identity 独立分配 Generation，`LanChatPathRegistry` 按 Peer×Path 保存 Route。新增 `LanTransferPathSetTest` 覆盖冲突 pair 与独立候选并存；新增 `LanMultiNetworkLifecycleStressTest.independentlyAdmittedCandidatesKeepSeparateGenerationsAndRoutes`，验证一条候选移除/重建不会误伤另一条已验证路径，旧 Generation Route 不复活，新 Generation 必须重新认证。
+- **测试/验收边界：** C1–C4 新增持久化、Service Epoch、Network snapshot 和多路径 Generation 测试；C3 的事件收敛使用真实生产快照构建器/事件过滤器与 Path Lifecycle 组合验证，不等同于 OEM Android 真机网络切换验收。没有数据库迁移、真机数据清理、生产合并或 APK 安装。
+- 本批只修改测试分支；未合并生产、未部署、未安装 APK、未修改真机数据，也未安排真机测试。完整 CI 结果待本批提交后确认。
 
 
 ## 已有证据归档（不等于主线完成）
