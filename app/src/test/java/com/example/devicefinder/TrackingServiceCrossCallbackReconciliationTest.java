@@ -301,6 +301,18 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             assertEquals(firstSet.paths().get(0).snapshotFingerprint(),
                     discovery.snapshotFingerprint());
 
+            service.failPathSetCapture = true;
+            refresh.invoke(service, "D2 incomplete replacement snapshot");
+            assertSame("incomplete snapshot must retain the last Transfer discovery resource",
+                    discovery, discoveries.get(initial.identity()));
+            assertTrue("incomplete snapshot must not revoke the last Transfer Owner",
+                    discovery.pathOwner().isActive());
+            assertEquals("incomplete snapshot must retain the last Transfer path fingerprint",
+                    initial.snapshotFingerprint(), discovery.snapshotFingerprint());
+            assertEquals("incomplete snapshot must retain the last Chat Path Generation",
+                    firstVersion, lifecycle.versionFor(initial.identity()));
+            service.failPathSetCapture = false;
+
             // Same logical path, new LinkProperties: both consumers must retain the Generation
             // while Transfer updates its immutable per-path snapshot rather than rebuilding
             // against a separately enumerated topology.
