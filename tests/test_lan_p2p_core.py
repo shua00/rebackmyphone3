@@ -2549,9 +2549,18 @@ class LanP2PCoreTests(unittest.TestCase):
         end = source.index("\n}", start)
         finish = source[start:end]
         self.assertIn("startTrackingServiceOnly();", finish)
-        self.assertIn('new Thread(() -> {', finish)
-        self.assertIn("LauncherIconUtils.setLauncherIconVisible(appContext, false)", finish)
-        self.assertNotIn("hideLauncherIcon();", finish)
+        self.assertNotIn("LauncherIconUtils.setLauncherIconVisible", finish)
+        self.assertNotIn('new Thread(() -> {', finish)
+        self.assertIn("if (!serviceOk)", finish)
+
+        service_source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        ready = service_source.index('recordStartupTerminal("READY", "");')
+        icon_hide = service_source.index("handleIconVisibility(true);", ready)
+        self.assertGreater(icon_hide, ready)
+        self.assertNotIn("handleIconVisibility(true);",
+                         service_source[service_source.index('recordStartupStage("ICON_VISIBILITY");'):ready])
 
     def test_android_system_wake_self_heal_is_dispatched_to_maintenance_executor(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -2561,10 +2570,13 @@ class LanP2PCoreTests(unittest.TestCase):
         start = source.index("public int onStartCommand(Intent intent, int flags, int startId)")
         end = source.index("private void logWakeSource(Intent intent)", start)
         method = source[start:end]
-        self.assertIn('scheduleSelfHeal("job");', method)
+        self.assertIn('scheduleSelfHeal("job-" + jobSource);', method)
         self.assertIn('scheduleSelfHeal("accessibility");', method)
-        self.assertIn('scheduleSelfHeal("component");', method)
+        self.assertIn('scheduleSelfHeal(wakeKind);', method)
+        self.assertIn('scheduleSelfHeal("task-removed-alarm");', method)
         self.assertIn('executeMaintenance("keep-alive"', method)
+        self.assertIn('"ACTION_JOB_PERIODIC_WAKE_UP".equals(action)', method)
+        self.assertIn('"ACTION_JOB_TASK_REMOVED_WAKE_UP".equals(action)', method)
         self.assertNotIn('selfHeal();\n            } else if ("ACTION_JOB_WAKE_UP"', method)
 
 
