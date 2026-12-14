@@ -2494,10 +2494,39 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 ### 三节点发现与群发覆盖缺口
 - Python `test_lan_p2p_three_node_simulator.py` 覆盖六个有向方向、首次发现/route reuse/expiry、固定收件人、逐目标 ACK、普通/分片 ACK、STA/AP、VPN、不同 broadcast domain、单路径撤销和恢复、ACK 乱序/丢失及双端重启。
 - Android 已有双 Service 真实 UDP/独立 SQLite E2E、Peer×Path 多路径准入、STA/AP route 保留、Listener snapshot refresh 和 Outbox recovery 测试。
-- 尚未找到三个独立 Android `TrackingService` 实例共同完成完整真实发现、三节点 fanout、各自 Inbox durable commit、ACK 汇总的测试。Python simulator 是模型证据；Android 双 Service E2E 是两端证据；route 手工注入测试不是完整 discovery ingress。
+- 初始审计时尚未找到三个独立 Android `TrackingService` 实例共同完成完整发现、三节点 fanout、各自 Inbox durable commit、ACK 汇总的测试。该缺口已由文末 2026-12-14 后续批次补齐为 Android Service 级 UDP/SQLite 自动化证据；该证据仍不是物理 L2 broadcast 或真机验收。Python simulator 是模型证据；route 手工注入测试仍不是完整 discovery ingress。
 - 下一批应先补该 Android 三 Service 集成测试，并把真实 discovery ingress 与手工 route setup 的覆盖边界写清楚；验证各目标 ACK 独立收敛、单目标 ACK 丢失后只恢复该目标、固定 recipient snapshot 不扩张、重复消息不重复入箱。
 
 ### 分支筛查结论
 - 双仓库本次分支目录复核各 27 个分支。已吸收与 ahead=0 的分支清单见 `REPOSITORY_BRANCH_REGISTER.md` §7.18；停止旧 Android 分支重复移植。
 - RS/CH 最小包与 Build Identity 保留独立候选；Server2 UDP provenance 保留 Stage 0 独立证据线，不并入 Android unified。
 
+
+
+
+## 2026-12-14：Android 三 Service discovery、groupcast 与 Secondary Path 实际发送审计（Batch 3）
+
+### 三 Service 单一发现窗口与逐目标群发
+- 测试：`threeAndroidServicesCollectOneDiscoveryWindowAndCompleteIndependentGroupcastAcks`。
+- A 通过生产 `sendPeerHello()` 创建一个 broadcast-style challenge nonce，将同一 HELLO payload 分发到 B/C 两个独立 UDP endpoint；断言两端收到相同 nonce。B/C 分别返回 `peer.ack`，A 必须在同一个仍然有效的 pending challenge window 内接受两个 ACK，分别建立 Peer×Path route。
+- B/C 随后各自发起 directed challenge；A 分别返回 reciprocal ACK，B/C 各自建立指向 A 的 Peer×Path route。没有手工注入 Peer Route。
+- A 通过生产 Outbox retry path 向固定 recipient snapshot {B,C} 投递；验证 B/C 各自收到目标匹配的 `chat.message`，分别 durable commit 一条 Inbox row，分别返回 `chat.ack`；A 逐目标将状态收敛为 `acked`，且只有两个固定目标都 ACK 后 `allTargetsAcked` 才成立。
+- 测试端使用两个目的 UDP 端口承载同一个 nonce，避免 CI 主机多个 Listener 竞争同一 L2 broadcast port；因此它证明的是多 Peer 同一发现窗口的协议语义和真实 UDP ingress/egress，不证明物理广播帧投递。
+
+### Secondary Listener 独立 Lease 与 scheduled discovery
+- 测试：`secondaryPathListenerDiscoversPeerAndAdmitsRouteOnItsOwnLease`。
+- Service A 的完整 Path Plan 同时包含 primary candidate 和 secondary path，但不安装 Primary Listener Socket/Lease。Secondary Listener 自己创建 UDP/8888 Socket、Runtime Instance、Resource Owner 和 UNICAST Lease，并用该路径发出启动 HELLO。
+- B 通过自己的 UDP endpoint 收到 HELLO 后返回 peer.ack 和 directed challenge；A 的 Secondary receive loop 在自身 Lease 上处理两个 ingress，并回 ACK；B 完成 reciprocal route admission。A 的 route 绑定 secondary fingerprint，B 的 route 绑定 B 自己的 ingress fingerprint。
+- 同一测试调用 `scheduleSecondaryPathPeerHellos()`，断言当前 Plan 只排入一个任务，实际发送新的 HELLO nonce；B 的 ACK 返回 A 的 Secondary Listener 并释放对应 challenge waiter。B 已有当前 Peer×Path route 时不再生成冗余 directed challenge。
+- Secondary 测试将本机接口地址作为可达单播目标，验证 path ownership、Lease、真实 UDP socket 和生产协议处理；它不模拟实际 Wi-Fi/AP 二层广播，也不验证 Android Network-bound socket 或 OEM 多接口行为。
+
+### Harness 与 CI 记录
+- Robolectric 多 Service 默认共享 Preferences；自动 receive-loop 并发执行时，若测试顺序切换共享设备 ID，会使 A 把 B 误认成本机。新增仅供测试的 `IsolatedIdentityTrackingService`，按 Service 实例隔离 Preferences namespace。该修正没有修改生产身份逻辑。
+- Run #3711 暴露上述测试夹具问题；Run #3712 / `49269235524` 10/10 success。Run #3713 attempt 1 因 Maven Central HTTP 429 下载 Robolectric artifact 失败，未改依赖，rerun attempt 2 10/10 success。最终 Run #3714 / `49271511176` 精确匹配最终候选 HEAD，10/10 jobs success。
+- 最终候选 HEAD：`250692818e6b4a14540401f483d94e634b693565`；相对 `14384774665ea2c2c122d82b6fde7b9c01d245e6` 6 个 test-only commits；仅 `TrackingServiceLifecycleTest.java`，+439/-0。
+- Run #3714 的 Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease` 均成功；其余 Python、Windows Socket、Linux/Windows 三节点模拟器、Rescue2、Armbian 最小包 jobs 均成功。Android Artifact `16743166590`（881,920 bytes）；Armbian Artifact `16743476169`（123,259 bytes）。
+
+### 结论与后续边界
+- 本批补齐三 Service 同一发现窗口多 Peer ACK、固定收件人 groupcast、每端 Inbox/ACK 和 Secondary Listener startup/scheduled discovery 的自动化覆盖；没有发现新的 runtime defect，因此没有改运行时代码。
+- 不能据此宣称物理 L2 broadcast、真实 STA+AP 同时收发、VPN 网络切换、ZTE OEM 行为或三设备真机稳定性已通过。没有安装 APK、没有清设备数据、没有真机测试。
+- 下一批继续检查实际广播目标选择、多接口 STA/AP/VPN Path Plan 到 Listener Lease 的绑定、receiver selection 与无接收者恢复；再审计 Outbox retry / Executor / idle resource。生产 runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。

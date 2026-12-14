@@ -1198,3 +1198,20 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 下一批只设计并实现这一项确定性 Android 三 Service 集成测试，尽量复用现有 `TrackingServiceLifecycleTest` endpoint fixture / Service test helpers，避免新增重复 Harness。测试应覆盖每个接收方独立 ACK、一个 ACK 丢失后的目标级恢复、固定 recipient snapshot 不扩张、重复消息不重复入箱；若不能通过真实 discovery ingress 建立 Peer×Path route，必须明确标注该边界，不将手工注入 Route 伪称完整发现。
 - 本次审计只读，无源码/测试/协议/schema/依赖/workflow 修改；没有创建 PR、合并生产、安装 APK 或执行真机测试。完整专题证据与后续结果追加在 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 文末；分支筛查明细见 `REPOSITORY_BRANCH_REGISTER.md` §7.18。
 
+
+
+
+## 3.38 Android 三 Service 发现窗口、群发与 Secondary Path 准入测试（2026-12-14）
+
+- 当前唯一 Android unified 候选仍为测试分支 `test/lan-multipath-unified-repair-20261213`，最新 HEAD `250692818e6b4a14540401f483d94e634b693565`。相对上一审计基线 `14384774665ea2c2c122d82b6fde7b9c01d245e6` 增加 6 个 test-only commits；只修改 `TrackingServiceLifecycleTest.java`，+439/-0，无 Android runtime、协议、数据库 schema、依赖或 workflow 变更。
+- Run #3714 / `49271511176` 精确匹配该 HEAD，10/10 jobs success。Android `testDebugUnitTest`、Debug APK、Slim Release APK，以及 Python、Windows Socket、Linux/Windows 三节点模拟器、Rescue2、Armbian 最小包全部通过。Android Artifact `16743166590`（881,920 bytes）；Armbian Artifact `16743476169`（123,259 bytes）。
+- Android Service 级新增覆盖：
+  1. A/B/C 三个独立 `TrackingService`：A 将同一个 broadcast-style discovery nonce 分发给 B/C；两个 Peer ACK 必须在同一 pending challenge window 内分别完成 Peer×Path route admission；B/C 各自完成 directed challenge reciprocal ACK。
+  2. A 固定收件人快照向 B/C 群发；分别验证目标身份、独立 Inbox durable row、独立 ACK 和逐目标 Outbox 收敛；两个目标均 ACK 后才允许消息完成。
+  3. A 没有 Primary Listener Lease 时，已规划的 Secondary Listener 仍以自己的 UDP Socket/Lease 发出 HELLO，并在 Secondary fingerprint 上完成双向挑战和 route admission。
+  4. `scheduleSecondaryPathPeerHellos()` 在当前 Plan/Instance/Lease 上实际发出新 nonce；对端 ACK 回到该 Secondary Listener 后释放 challenge waiter；已验证的 Peer×Path route 抑制冗余 directed challenge。
+- **证据边界：** 同一 discovery nonce 通过两个独立 UDP 目标端口分发，验证多 Peer ACK 收集语义，但不是物理 L2 broadcast；Secondary Path 测试用本机接口地址的单播目标验证 Socket/Lease/协议链，不证明 Wi-Fi STA/AP 二层广播、Android Network 绑定、VPN 切换或 OEM 行为。没有真机测试。
+- Harness 纠正：Robolectric 多 Service 默认共享应用 Preferences，异步 Listener 线程会把对端 ID 误读成本机 ID。Secondary Listener 测试使用 `IsolatedIdentityTrackingService` 为每个 Service 隔离 Preferences namespace；这是测试夹具隔离，不是生产身份逻辑修改。Run #3711 的该问题已由 Run #3712 验证修正。
+- CI 环境记录：Run #3713 attempt 1 曾因 Maven Central 对 Robolectric Android artifact 返回 HTTP 429 而失败；未改依赖或测试范围，rerun attempt 2 成功。最终 Run #3714 在同一候选 HEAD 上 10/10 success。
+- 当前结论：上述三个 Android 服务级覆盖缺口已由自动化 UDP/SQLite 测试补齐；本批未发现新的、可复现 runtime defect。候选仍处于隔离审计状态；无 PR、无生产合并、无 APK 安装、无真机测试。
+- 下一步：继续审计实际 L2 broadcast 与多接口 STA/AP/VPN 路径变化、receiver selection 和无接收者恢复；物理网络与 OEM 验收仍需独立证据。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
