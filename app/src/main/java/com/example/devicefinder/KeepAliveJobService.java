@@ -30,7 +30,9 @@ public class KeepAliveJobService extends JobService {
                 "⏰ JobService 收到系统调度，jobId=" + params.getJobId());
 
         Intent intent = new Intent(this, TrackingService.class);
-        intent.setAction("ACTION_JOB_WAKE_UP");
+        intent.setAction(params.getJobId() == 10087
+                ? "ACTION_JOB_TASK_REMOVED_WAKE_UP"
+                : "ACTION_JOB_PERIODIC_WAKE_UP");
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
