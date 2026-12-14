@@ -45,6 +45,28 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         volatile boolean failPathSetCapture;
         volatile LanTransferPathSet pathSetOverride;
         volatile LanTransferCredentials.Value transferCredentialsOverride;
+        final AtomicInteger reconcileSubmitAttempts = new AtomicInteger();
+        final AtomicInteger reconcileRefreshRuns = new AtomicInteger();
+        final AtomicInteger reconcileRejectsRemaining = new AtomicInteger();
+        volatile CountDownLatch reconcileSubmitEvents = new CountDownLatch(0);
+        volatile CountDownLatch reconcileRefreshEvent = new CountDownLatch(1);
+
+        @Override
+        void submitLanPathReconcileTask(Runnable task) {
+            reconcileSubmitAttempts.incrementAndGet();
+            CountDownLatch submitted = reconcileSubmitEvents;
+            submitted.countDown();
+            if (reconcileRejectsRemaining.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
+                throw new java.util.concurrent.RejectedExecutionException("injected maintenance rejection");
+            }
+            task.run();
+        }
+
+        @Override
+        void runLanPathReconcileRefresh(String reason) {
+            reconcileRefreshRuns.incrementAndGet();
+            reconcileRefreshEvent.countDown();
+        }
 
         @Override LanTransferCredentials.Value loadLanTransferCredentialsForRefresh() throws Exception {
             return transferCredentialsOverride != null
@@ -403,6 +425,91 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             featurePrefs.edit().putBoolean("lan_file_transfer_enabled", previousFeature).commit();
             controller.destroy();
         }
+    }
+
+    @Test
+    public void oneMaintenanceRejectionRetriesOnceAndThenCompletes() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        service.reconcileRejectsRemaining.set(1);
+        service.reconcileSubmitEvents = new CountDownLatch(2);
+        try {
+            service.requestLanPathReconcile("single rejected callback");
+            assertTrue("initial rejection and one retry must both be attempted",
+                    service.reconcileSubmitEvents.await(5, TimeUnit.SECONDS));
+            assertTrue("accepted retry must complete refresh",
+                    service.reconcileRefreshEvent.await(5, TimeUnit.SECONDS));
+            assertEquals(2, service.reconcileSubmitAttempts.get());
+            assertEquals(1, service.reconcileRefreshRuns.get());
+            assertEquals(0, field(service, "lanPathReconcileRejectRetryCount"));
+            assertFalse((Boolean) field(service, "lanPathReconcileRetryExhausted"));
+            assertTrue(((java.util.Set<?>) field(service, "pendingLanPathReconcileReasons")).isEmpty());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void repeatedMaintenanceRejectionStopsAtBudgetAndNewEventWakesDirtyState() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        service.reconcileRejectsRemaining.set(20);
+        service.reconcileSubmitEvents = new CountDownLatch(
+                TrackingService.LAN_PATH_RECONCILE_MAX_REJECT_RETRIES + 1);
+        try {
+            service.requestLanPathReconcile("preserve original dirty event");
+            assertTrue("retry attempts must stop at the finite budget",
+                    service.reconcileSubmitEvents.await(5, TimeUnit.SECONDS));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (!(Boolean) field(service, "lanPathReconcileRetryExhausted")
+                    && System.nanoTime() < deadline) {
+                Thread.yield();
+            }
+            assertTrue((Boolean) field(service, "lanPathReconcileRetryExhausted"));
+            assertEquals(TrackingService.LAN_PATH_RECONCILE_MAX_REJECT_RETRIES + 1,
+                    service.reconcileSubmitAttempts.get());
+            assertEquals(TrackingService.LAN_PATH_RECONCILE_MAX_REJECT_RETRIES + 1,
+                    field(service, "lanPathReconcileRejectRetryCount"));
+            assertTrue("the original reason remains dirty after exhaustion",
+                    ((java.util.Set<?>) field(service, "pendingLanPathReconcileReasons"))
+                            .contains("preserve original dirty event"));
+            assertNull("exhausted coordinator must not retain a self-retry future",
+                    field(service, "lanPathReconcileFuture"));
+
+            service.reconcileRejectsRemaining.set(0);
+            service.reconcileSubmitEvents = new CountDownLatch(1);
+            service.reconcileRefreshEvent = new CountDownLatch(1);
+            service.requestLanPathReconcile("new platform event wakes coordinator");
+            assertTrue("a new real event must wake the dirty coordinator",
+                    service.reconcileSubmitEvents.await(5, TimeUnit.SECONDS));
+            assertTrue(service.reconcileRefreshEvent.await(5, TimeUnit.SECONDS));
+            assertEquals(TrackingService.LAN_PATH_RECONCILE_MAX_REJECT_RETRIES + 2,
+                    service.reconcileSubmitAttempts.get());
+            assertEquals(0, field(service, "lanPathReconcileRejectRetryCount"));
+            assertFalse((Boolean) field(service, "lanPathReconcileRetryExhausted"));
+            assertTrue(((java.util.Set<?>) field(service, "pendingLanPathReconcileReasons")).isEmpty());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void serviceDestroyCancelsPendingMaintenanceRejectionRetry() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        service.reconcileRejectsRemaining.set(10);
+        service.reconcileSubmitEvents = new CountDownLatch(1);
+        service.requestLanPathReconcile("reject then destroy");
+        assertTrue("first rejected submission must be observed",
+                service.reconcileSubmitEvents.await(5, TimeUnit.SECONDS));
+        java.util.concurrent.ScheduledFuture<?> retry =
+                (java.util.concurrent.ScheduledFuture<?>) field(service, "lanPathReconcileFuture");
+        assertNotNull("one bounded retry should be pending before destroy", retry);
+        controller.destroy();
+        assertTrue("destroy must cancel the pending retry", retry.isCancelled());
+        assertEquals(1, service.reconcileSubmitAttempts.get());
+        assertTrue(((java.util.Set<?>) field(service, "pendingLanPathReconcileReasons")).isEmpty());
+        assertEquals(0, field(service, "lanPathReconcileRejectRetryCount"));
     }
 
     private static java.net.Inet4Address chatPlanAddress(LanChatListenerPathPlan plan) {
