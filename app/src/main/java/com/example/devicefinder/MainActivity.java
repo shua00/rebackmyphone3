@@ -585,6 +585,10 @@ public class MainActivity extends Activity {
         if (deviceAdminReturnHandled || isFinishing() || isDestroyed()) return;
         deviceAdminReturnHandled = true;
         waitingForDeviceAdmin = false;
+        // Reaching Device Admin means the preceding runtime-permission request has already
+        // completed. Clear any stale wait bit so later Settings returns (especially
+        // Accessibility) are not blocked by the generic permission gate.
+        isRequestingPermission = false;
         // The system confirmation Activity has dismissed the launch dialog by this point.
         isAnyDialogShowing = false;
         android.app.admin.DevicePolicyManager dpm =
