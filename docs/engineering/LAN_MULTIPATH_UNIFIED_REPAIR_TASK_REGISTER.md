@@ -195,13 +195,29 @@
 - **完整 CI：** Run #3689（`49217063386`）在提交 `92df68ae5e9c0a024a1befde6df2f334d30c3c11` 上 `completed / success`，10/10 jobs 全部成功；Android `testDebugUnitTest`、Debug APK、Slim Release APK 均成功；Python、Windows Socket/生命周期、三节点模拟器和 Armbian package 验证均成功。
 - **CI 过程中的失败与修正：** Run #3685（`49215429265`）发现上述既有次路径调度测试失败，定位为测试对共享线程池中间调度状态的错误假设；经 FIFO barrier 重构后由 #3687/#3688/#3689 回归。#3689 是包含 Chat Path Plan 精确快照指纹断言的最终代码版本完整通过证据。
 - **验收边界：** 本批证明服务级非空快照、Chat/Transfer Discovery/TCP Listener 的资源发布与保留/退役语义；没有证明远端设备 UDP 广播可达、TCP 文件传输协议端到端互通、Android OEM ConnectivityManager 回调顺序、VPN/STA/AP 真正无线切换或系统后台冻结。没有真机测试、没有安装 APK、没有生产合并/部署。
+### 第 3 批：有界调度与故障注入
+
+状态：已完成（测试分支服务级故障注入 + 完整 CI 通过；不代表 OEM 真机网络验收）。
+
+实现与验证：
+- **有限重试预算：** 'LAN_PATH_RECONCILE_MAX_REJECT_RETRIES' 固定为 2，含义是首次 maintenance executor submission 失败后最多再重试 2 次（总计最多 3 次提交尝试）；重试延迟为 250ms。预算只属于当前一组待处理网络事件，不是周期任务。
+- **保留真实 dirty state：** executor 拒绝时恢复本次提交捕获的原始事件原因；不再用通用的 maintenance queue retry 覆盖原因。预算耗尽后保留待处理原因、标记 retry exhausted、清空 pending future 并停止自我调度。
+- **事件驱动恢复：** 预算耗尽后只有新的真实网络回调调用 requestLanPathReconcile() 才重置预算并重新排程；新的回调与已有 dirty reasons 合并，重试读取当前完整系统快照，不使用旧事件携带的过期拓扑。
+- **拒绝窗口内事件合并：** 若新事件在 executor submission 尚未返回时到达，拒绝后的有限重试会消费合并后的全部 dirty reasons；清除重复 follow-up 标记，避免成功重试后又无意义地进行第二次完整 Path Set capture。
+- **调度器自身拒绝：** 若 lanChatScheduler 不接受任务，保留 dirty reasons 并进入等待新事件唤醒状态，不在 scheduler rejection 路径内反复提交自身。
+- **销毁竞态：** cancelLanPathReconcile() 取消已排程 Future、清空 dirty reasons、retry count 和 exhausted 状态；Service destroy fence 使迟到事件不再重新调度。
+- **服务级故障注入：** 扩展 TrackingServiceCrossCallbackReconciliationTest，覆盖单次拒绝后重试成功、连续拒绝达到预算上限后停止、预算耗尽后新事件唤醒、submission 拒绝窗口内多事件合并为一次恢复、destroy 取消已排程 retry。测试替身仅在 D3 指定用例中接管 executor/refresh seam；其他既有协调器测试继续经过生产 executor 和真实 refreshWifiLanTransport() 路径。
+- **CI 过程中的测试边界修正：** 首轮 Android 回归发现 D3 测试替身无条件拦截 refresh seam，导致 5 个既有协调器测试没有进入 Path Set capture；已将替身改为显式启用，仅 D3 故障注入用例接管提交和刷新，其余测试回到生产路径。最终 Run #3695 在最终提交上通过。
+- **完整 CI：** Run #3695（49224108876）在提交 6086d467ed73d101ebf87c4d7be652e3a55e06ce 上 completed / success，10/10 jobs 全部成功；Android testDebugUnitTest、Debug APK、Slim Release APK 均成功；Python、Windows Socket/生命周期、三节点模拟器和 Armbian package 验证均成功。
+- **验收边界：** 本批证明协调器在 executor/scheduler 拒绝、事件并发到达、预算耗尽和 Service destroy 条件下不会无界自我调度，并可由新事件恢复。没有证明 Android OEM 网络回调行为、真实 Wi-Fi/VPN/AP 拓扑切换或后台冻结；没有安排真机测试、安装 APK、生产合并或部署。
+
 ### 后续批次计划
 
 | 批次 | 工作 | 完成标准 | 状态 |
 |---|---|---|---|
 | D1 | 测试资产盘点与覆盖缺口审计 | 形成层次/证据边界/缺口清单；本节即审计记录 | 已完成 |
 | D2 | C3 快照与资源发布闭环补强 | 非空快照、同一快照双消费者、失败/撤销/销毁时 Lease 与资源最终状态有确定断言；消除不必要 sleep | 已完成（Run #3689，10/10 jobs success） |
-| D3 | 有界调度与故障注入 | coordinator executor reject 有限重试预算；覆盖拒绝、恢复唤醒、destroy 竞态；无自调度风暴 | 待执行 |
+| D3 | 有界调度与故障注入 | coordinator executor reject 有限重试预算；覆盖拒绝、恢复唤醒、destroy 竞态；无自调度风暴 | 已完成（Run #3695，10/10 jobs success） |
 | D4 | 多实例真实 Socket E2E 审计与补强 | 证明模拟器使用生产协议/handler/真实 UDP/TCP Socket；补齐发现、双向普通消息、ACK、长消息、群发及故障注入 | 待执行 |
 | D5 | 自动化准入门槛与真机最小矩阵 | CI job 与需求矩阵可追溯；真机用例仅保留 OEM 网络栈/真实无线/冻结等不可模拟项 | 待执行 |
 
