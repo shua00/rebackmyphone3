@@ -5440,4 +5440,58 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    @Test
+    public void versionedPrimaryPathWithoutBroadcastDoesNotUseGlobalOrOtherInterfaceFallback()
+            throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        DatagramSocket socket = null;
+        try {
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            LanNetworkPath primary = LanNetworkPath.localInterfaceCandidate("test-no-broadcast",
+                    (Inet4Address) InetAddress.getByName("192.0.2.20"), 24, null);
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            lifecycle.reconcileCompletePlan(Collections.singletonList(primary));
+            LanPathVersion version = lifecycle.versionFor(primary.identity());
+            assertNotNull(version);
+
+            LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+            long serviceGeneration =
+                    ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get();
+            LanChatListenerInstance instance = new LanChatListenerInstance(
+                    primary.snapshotFingerprint(), version, serviceGeneration, owner);
+            socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+            assertTrue(instance.attachSocket(socket));
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            assertTrue(runtime.installInstance(instance));
+            assertNotNull(runtime.register(primary.snapshotFingerprint(), socket, version, owner));
+
+            setField(service, "activeLanChatListenerInstance", instance);
+            setField(service, "rescueSocketRef", socket);
+            setField(service, "rescueSocketBoundPath", primary);
+            setField(service, "rescueSocketPathFingerprint", primary.snapshotFingerprint());
+            setField(service, "lanChatBoundWifiNetwork", null);
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            setField(service, "lanChatListenerPathPlan",
+                    planConstructor.newInstance(primary, Collections.emptyList()));
+
+            Method getBroadcast = TrackingService.class.getDeclaredMethod("getWifiBroadcastAddress");
+            getBroadcast.setAccessible(true);
+            assertNull("a versioned Path with no broadcast must not fall back to global broadcast",
+                    getBroadcast.invoke(service));
+        } finally {
+            if (socket != null && !socket.isClosed()) socket.close();
+            controller.destroy();
+        }
+    }
+
 }
