@@ -152,8 +152,9 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn('device, "screen", ".png")', source)
         self.assertIn('device, "screen", ".mp4")', source)
         self.assertIn('_adb_unique_artifact_name(device, "adb_pull", ".log")', source)
-        self.assertIn('"/sdcard/rescue2_{}.png".format(artifact)', source)
-        self.assertIn('"/sdcard/rescue2_{}.mp4".format(artifact)', source)
+        self.assertIn('remote = "/sdcard/rescue2_{}".format(artifact)', source)
+        self.assertIn('device, "screen", ".png")', source)
+        self.assertIn('device, "screen", ".mp4")', source)
 
     def test_udp_target_picker_cancel_and_invalid_selection_are_safe(self):
         import threading
