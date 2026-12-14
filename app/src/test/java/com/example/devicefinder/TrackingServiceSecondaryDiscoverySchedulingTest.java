@@ -87,6 +87,8 @@ public class TrackingServiceSecondaryDiscoverySchedulingTest {
         CountDownLatch blockersStarted = new CountDownLatch(2);
         CountDownLatch releaseFirst = new CountDownLatch(1);
         CountDownLatch releaseSecond = new CountDownLatch(1);
+        CountDownLatch betweenTasksStarted = new CountDownLatch(1);
+        CountDownLatch releaseBetweenTasks = new CountDownLatch(1);
         executor.execute(() -> {
             blockersStarted.countDown();
             try { releaseFirst.await(3, TimeUnit.SECONDS); }
@@ -97,44 +99,57 @@ public class TrackingServiceSecondaryDiscoverySchedulingTest {
             try { releaseSecond.await(3, TimeUnit.SECONDS); }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         });
-        assertTrue("both bounded probe workers must be held before discovery is queued",
-                blockersStarted.await(2, TimeUnit.SECONDS));
-
-        LanNetworkPath primary = wifi("wlan0", "192.168.1.20", 121);
-        LanNetworkPath secondary = wifi("wlan1", "10.10.0.20", 122);
-        LanTransferPathSet paths = LanTransferPathSet.select(
-                Arrays.asList(primary, secondary), Collections.<LanNetworkPath>emptyList(),
-                Collections.<String>emptySet());
-        LanChatListenerPathPlan oldPlan = LanChatListenerPathPlan.from(paths, primary.network);
-        LanChatListenerPathPlan replacement = LanChatListenerPathPlan.from(paths, primary.network);
-        assertEquals(oldPlan.diagnosticFingerprint(), replacement.diagnosticFingerprint());
-        setField(service, "lanChatListenerPathPlan", oldPlan);
-
-        Method schedule = TrackingService.class.getDeclaredMethod(
-                "scheduleSecondaryPathPeerHellos", LanChatListenerPathPlan.class);
-        schedule.setAccessible(true);
-        assertEquals(1, ((Integer) schedule.invoke(service, oldPlan)).intValue());
-
-        @SuppressWarnings("unchecked")
-        Set<String> pending = (Set<String>) getField(service, "pendingSecondaryDiscoveryPaths");
-        assertEquals("old plan owns one pending token", 1, pending.size());
-
-        setField(service, "lanChatListenerPathPlan", replacement);
-        assertEquals("replacement plan must not be suppressed by the old same-fingerprint task",
-                1, ((Integer) schedule.invoke(service, replacement)).intValue());
-        assertEquals("both plan instances retain independent in-flight tokens", 2, pending.size());
-
         try {
+            assertTrue("both bounded probe workers must be held before discovery is queued",
+                    blockersStarted.await(2, TimeUnit.SECONDS));
+
+            LanNetworkPath primary = wifi("wlan0", "192.168.1.20", 121);
+            LanNetworkPath secondary = wifi("wlan1", "10.10.0.20", 122);
+            LanTransferPathSet paths = LanTransferPathSet.select(
+                    Arrays.asList(primary, secondary), Collections.<LanNetworkPath>emptyList(),
+                    Collections.<String>emptySet());
+            LanChatListenerPathPlan oldPlan = LanChatListenerPathPlan.from(paths, primary.network);
+            LanChatListenerPathPlan replacement = LanChatListenerPathPlan.from(paths, primary.network);
+            assertEquals(oldPlan.diagnosticFingerprint(), replacement.diagnosticFingerprint());
+            setField(service, "lanChatListenerPathPlan", oldPlan);
+
+            Method schedule = TrackingService.class.getDeclaredMethod(
+                    "scheduleSecondaryPathPeerHellos", LanChatListenerPathPlan.class);
+            schedule.setAccessible(true);
+            assertEquals(1, ((Integer) schedule.invoke(service, oldPlan)).intValue());
+
+            @SuppressWarnings("unchecked")
+            Set<String> pending = (Set<String>) getField(service, "pendingSecondaryDiscoveryPaths");
+            assertEquals("old plan owns one pending token", 1, pending.size());
+
+            // Place a controlled barrier between the old task and replacement task in the
+            // executor FIFO. This proves the old finally cleanup without relying on worker
+            // scheduling luck or a busy-spin observation window.
+            executor.execute(() -> {
+                betweenTasksStarted.countDown();
+                try { releaseBetweenTasks.await(3, TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            });
+            setField(service, "lanChatListenerPathPlan", replacement);
+            assertEquals("replacement plan must not be suppressed by the old same-fingerprint task",
+                    1, ((Integer) schedule.invoke(service, replacement)).intValue());
+            assertEquals("both plan instances retain independent in-flight tokens", 2, pending.size());
+
             releaseFirst.countDown();
-            long oldTaskDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (pending.size() != 1 && System.nanoTime() < oldTaskDeadline) Thread.yield();
+            assertTrue("old task must finish before the controlled barrier",
+                    betweenTasksStarted.await(2, TimeUnit.SECONDS));
             assertEquals("old task finally must remove only its own token", 1, pending.size());
         } finally {
+            releaseFirst.countDown();
+            releaseBetweenTasks.countDown();
             releaseSecond.countDown();
         }
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (!pending.isEmpty() && System.nanoTime() < deadline) Thread.yield();
+        // FIFO barrier submitted after both queued discovery tasks: completion proves that
+        // their finally blocks have run and all pending tokens have been released.
+        executor.submit(() -> { }).get(2, TimeUnit.SECONDS);
+        @SuppressWarnings("unchecked")
+        Set<String> pending = (Set<String>) getField(service, "pendingSecondaryDiscoveryPaths");
         assertTrue("both stale/current tasks must exit without listener resources", pending.isEmpty());
         executor.shutdownNow();
         assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
