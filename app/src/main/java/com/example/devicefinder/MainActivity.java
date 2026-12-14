@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMISSIONS = 100;
     private static final int REQ_NOTIFICATION = 101;
     private static final int REQ_BG_LOCATION = 102;
+    private static final int REQ_DEVICE_ADMIN = 103;
 
     public static final String EXTRA_RECOVERY_MODE = "com.example.devicefinder.EXTRA_RECOVERY_MODE";
     private boolean recoveryMode = false;
@@ -97,6 +98,7 @@ public class MainActivity extends Activity {
     private boolean waitingForBatterySetting = false;
     private boolean waitingForOverlaySetting = false;
     private boolean waitingForDeviceAdmin = false;
+    private boolean deviceAdminReturnHandled = false;
     private boolean waitingForAccessibilitySetting = false;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -157,8 +159,16 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
 
-        // ★ 核心拦截：如果系统权限弹框刚刚关闭，结果还没回调（isRequestingPermission=true），
-        // 绝对不许往下走流程，防止强行弹出自定义的“后台定位”框。
+        // Device Admin is an external system Activity, not a runtime-permission dialog.
+        // Always consume its return before the generic permission-result gate; otherwise a
+        // stale permission wait flag can leave this dialog-only Activity showing a blank window.
+        if (waitingForDeviceAdmin) {
+            waitingForDeviceAdmin = false;
+            mainHandler.postDelayed(() -> handleDeviceAdminReturn("onResume-fallback"), 120L);
+            return;
+        }
+
+        // Runtime permission UI must wait for onRequestPermissionsResult before advancing.
         if (isRequestingPermission) {
             return;
         }
@@ -174,20 +184,6 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "⚠️ 未开启精确闹钟，上报时间可能不准", Toast.LENGTH_LONG).show();
             }
             checkAndRequestPermissions();
-            return;
-        }
-
-        if (waitingForDeviceAdmin) {
-            waitingForDeviceAdmin = false;
-            isAnyDialogShowing = false; // 强制重置
-            android.app.admin.DevicePolicyManager dpm = (android.app.admin.DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
-            ComponentName adminComponent = new ComponentName(this, MyDeviceAdminReceiver.class);
-            if (dpm != null && dpm.isAdminActive(adminComponent)) {
-                Toast.makeText(this, "✅ 防卸载装甲已激活", Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "⚠️ 未激活防卸载，应用将直接启动", Toast.LENGTH_LONG).show();
-            }
-            checkAndOpenAccessibilitySettingsAndFinish();
             return;
         }
 
@@ -549,14 +545,16 @@ public class MainActivity extends Activity {
                     .setCancelable(false)
                     .setPositiveButton("去激活", (dialog, which) -> {
                         waitingForDeviceAdmin = true;
+                        deviceAdminReturnHandled = false;
                         Intent intent = new Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
                         intent.putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent);
                         intent.putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, "激活后可防止应用被轻易卸载");
                         try {
-                            startActivity(intent);
+                            startActivityForResult(intent, REQ_DEVICE_ADMIN);
                         } catch (Exception e) {
                             waitingForDeviceAdmin = false;
-                            checkAndOpenAccessibilitySettingsAndFinish();
+                            mainHandler.postDelayed(
+                                    () -> handleDeviceAdminReturn("launch-failed"), 120L);
                         }
                     })
                     .setNegativeButton("暂不开启", (dialog, which) -> {
@@ -566,6 +564,41 @@ public class MainActivity extends Activity {
         } else {
             checkAndOpenAccessibilitySettingsAndFinish();
         }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_DEVICE_ADMIN) {
+            waitingForDeviceAdmin = false;
+            FileLogger.log(this, "DEVICE_ADMIN", "设备管理页面返回 resultCode=" + resultCode);
+            mainHandler.postDelayed(
+                    () -> handleDeviceAdminReturn("activity-result"), 120L);
+        }
+    }
+
+    /**
+     * Device Admin may return RESULT_CANCELED when the user declines activation.
+     * Both the explicit result callback and onResume fallback converge here.
+     */
+    private void handleDeviceAdminReturn(String source) {
+        if (deviceAdminReturnHandled || isFinishing() || isDestroyed()) return;
+        deviceAdminReturnHandled = true;
+        waitingForDeviceAdmin = false;
+        // The system confirmation Activity has dismissed the launch dialog by this point.
+        isAnyDialogShowing = false;
+        android.app.admin.DevicePolicyManager dpm =
+                (android.app.admin.DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        ComponentName adminComponent = new ComponentName(this, MyDeviceAdminReceiver.class);
+        boolean active = dpm != null && dpm.isAdminActive(adminComponent);
+        FileLogger.log(this, "DEVICE_ADMIN", "设备管理返回处理 source=" + source
+                + " active=" + active);
+        if (active) {
+            Toast.makeText(this, "✅ 防卸载装甲已激活", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "⚠️ 未激活防卸载，继续后续授权", Toast.LENGTH_LONG).show();
+        }
+        checkAndOpenAccessibilitySettingsAndFinish();
     }
 
     private boolean isAccessibilityServiceEnabled() {
