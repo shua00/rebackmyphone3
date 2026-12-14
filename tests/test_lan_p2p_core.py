@@ -2609,10 +2609,10 @@ class LanP2PCoreTests(unittest.TestCase):
         wifi_start = source.index("private static final class WifiLanNetworkCallback")
         wifi_end = source.index("static final class NetworkCallbackCleanupOwner", wifi_start)
         wifi_callback = source[wifi_start:wifi_end]
-        self.assertEqual(wifi_callback.count('s.executeMaintenance("wifi-lan-refresh"'), 4)
-        self.assertEqual(len(re.findall(
-            r's.executeMaintenance\(\s*"wifi-lan-refresh"\s*,\s*\(\s*\)\s*->\s*s\.refreshWifiLanTransport\s*\(',
-            wifi_callback)), 4)
+        self.assertEqual(wifi_callback.count("s.requestLanPathReconcile("), 4)
+        for reason in ("Wi-Fi available", "Wi-Fi lost",
+                       "Wi-Fi capabilities changed", "Wi-Fi link properties changed"):
+            self.assertIn('s.requestLanPathReconcile("' + reason + '")', wifi_callback)
 
 
 
@@ -2626,9 +2626,18 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("completedState == 2 && !serviceDestroyed", source)
         dispatch_start = source.index("private void executeMaintenance(")
         dispatch = source[dispatch_start:dispatch_start + 1600]
-        for task_name in ("peer-route-refresh", "wifi-lan-refresh", "network-refresh"):
+        for task_name in ("peer-route-refresh", "network-refresh"):
             self.assertIn('"'+task_name+'".equals(taskName)', dispatch)
             self.assertIn("executeCoalescedMaintenance(taskName, task)", dispatch)
+        coordinator_start = source.index("void requestLanPathReconcile(String reason)")
+        coordinator_end = source.index("private void executeCoalescedMaintenance(", coordinator_start)
+        coordinator = source[coordinator_start:coordinator_end]
+        self.assertIn("LAN_PATH_RECONCILE_DEBOUNCE_MS", source)
+        self.assertIn("lanPathReconcileScheduled", coordinator)
+        self.assertIn("lanPathReconcileRunning", coordinator)
+        self.assertIn("lanPathReconcileRerunRequested", coordinator)
+        self.assertIn("refreshWifiLanTransport(reason", coordinator)
+        self.assertIn("finishLanPathReconcile()", coordinator)
 
 
     def test_android_lan_chat_receive_and_ack_use_dedicated_io_executor(self):
