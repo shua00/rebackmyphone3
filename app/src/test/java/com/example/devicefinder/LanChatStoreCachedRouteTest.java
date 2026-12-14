@@ -93,4 +93,59 @@ public class LanChatStoreCachedRouteTest {
             store.closeStore();
         }
     }
+    @Test public void onePeerCompatibilityRowCannotRepresentThePeerPathRegistry() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        String database = "lan_peer_compatibility_boundary.db";
+        context.deleteDatabase(database);
+        LanChatStore store = new LanChatStore(context, database);
+        java.net.DatagramSocket sta = new java.net.DatagramSocket(
+                0, java.net.InetAddress.getByName("127.0.0.1"));
+        java.net.DatagramSocket ap = new java.net.DatagramSocket(
+                0, java.net.InetAddress.getByName("127.0.0.1"));
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        String staPath = "sta|wlan0|192.168.1.20/24";
+        String apPath = "ap|ap0|192.168.43.1/24";
+        try {
+            store.getWritableDatabase();
+            registry.registerListener(staPath, sta, 31L);
+            registry.registerListener(apPath, ap, 32L);
+            assertTrue(registry.recordVerifiedPeer("peer-multipath", staPath,
+                    new java.net.InetSocketAddress("192.168.1.31", 8888),
+                    1_000L, 121_000L, sta, 31L) != null);
+            assertTrue(registry.recordVerifiedPeer("peer-multipath", apPath,
+                    new java.net.InetSocketAddress("192.168.43.32", 8889),
+                    1_001L, 121_001L, ap, 32L) != null);
+
+            assertTrue(store.upsertPeer("peer-multipath", "android", "android-main", "sta",
+                    "192.168.1.31", 8888, 1_000L, 121_000L, staPath, 31L, "service-a"));
+            assertTrue(store.markPeerRouteRegistryAdmitted("peer-multipath", "192.168.1.31",
+                    8888, 1_001L, staPath, 31L, "service-a"));
+            assertTrue(store.upsertPeer("peer-multipath", "android", "android-main", "ap",
+                    "192.168.43.32", 8889, 1_002L, 121_002L, apPath, 32L, "service-a"));
+
+            android.database.Cursor cursor = store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*),verified_path_fingerprint FROM lan_peers WHERE peer_id=?",
+                    new String[]{"peer-multipath"});
+            try {
+                assertTrue(cursor.moveToFirst());
+                assertEquals("SQLite remains one compatibility row per Peer", 1, cursor.getInt(0));
+                assertEquals("the row is only the most recently written path hint", apPath,
+                        cursor.getString(1));
+            } finally {
+                cursor.close();
+            }
+            assertEquals("the live registry independently retains STA and AP routes", 2,
+                    registry.getFreshPeerRoutes("peer-multipath", 1_010L).size());
+            assertNotNull(registry.getFreshPeerRouteBinding("peer-multipath", staPath, 1_010L));
+            assertNotNull(registry.getFreshPeerRouteBinding("peer-multipath", apPath, 1_010L));
+        } finally {
+            registry.invalidatePath(staPath);
+            registry.invalidatePath(apPath);
+            sta.close();
+            ap.close();
+            store.closeStore();
+            context.deleteDatabase(database);
+        }
+    }
+
 }
