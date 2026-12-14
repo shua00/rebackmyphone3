@@ -34,6 +34,7 @@ public class BootReceiver extends BroadcastReceiver {
                 || "android.intent.action.QUICKBOOT_POWERON".equals(action)) {
 
             Intent serviceIntent = new Intent(context, TrackingService.class);
+            serviceIntent.setAction("ACTION_BOOT_COMPLETED_WAKE_UP");
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(serviceIntent);
