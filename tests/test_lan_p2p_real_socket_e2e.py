@@ -216,7 +216,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
             "token": CONTROL_TOKEN, "action": "chat_msg",
             "payload": body, "target_ip": "all",
         }, timeout=8)
-        if not result.get("success"):
+        if result.get("status") != "ok":
             raise AssertionError("server2 chat control did not accept message: {!r}".format(result))
         rows = cls._db_rows(
             node["db"],
