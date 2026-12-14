@@ -15,7 +15,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from urllib.request import Request, urlopen
@@ -159,7 +158,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
 
     @classmethod
     def _wait_active_peers(cls, name, node, timeout=12):
-        expected = {item["peer_id"] for other_name, other in cls.nodes.items()
+        expected = {item[0] for other_name, other in cls.nodes.items()
                     if other_name != name
                     for item in cls._db_rows(
                         other["db"],
