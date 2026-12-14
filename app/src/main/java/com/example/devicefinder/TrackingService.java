@@ -1208,7 +1208,12 @@ public class TrackingService extends Service implements LocationListener {
                 publishStartupReady(true);
                 recordStartupStage("READY");
                 recordStartupTerminal("READY", "");
-                handleIconVisibility(true);
+                try {
+                    handleIconVisibility(true);
+                } catch (Exception iconFailure) {
+                    FileLogger.log(this, "ICON", "READY 后隐藏桌面图标失败: "
+                            + iconFailure.getClass().getSimpleName());
+                }
                 FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
                         + (SystemClock.elapsedRealtime() - startupStartedAt));
             } catch (Exception e) {
@@ -1380,6 +1385,7 @@ public class TrackingService extends Service implements LocationListener {
     try {
         FileLogger.log(this, "SERVICE", "===== 启动自检 =====");
         logLifecycle("STARTUP_SELF_CHECK", "build=" + BuildInfo.BUILD_VERSION);
+        logHistoricalProcessExitReasons();
         FileLogger.log(this, "SERVICE", "[TS] 版本: " + BuildInfo.BUILD_VERSION
                 + " (协议 v" + BuildInfo.PROTOCOL_VERSION + ")");
         String rom = Build.DISPLAY != null ? Build.DISPLAY : "unknown";
@@ -1466,6 +1472,44 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.log(this, "SERVICE", "===================");
         } catch (Exception e) {
             FileLogger.log(this, "SERVICE", "❌ 自检块异常: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Read-only Android 11+ process-exit evidence. This records OS-reported reasons
+     * without treating last-log time as a death timestamp or changing recovery policy.
+     */
+    private void logHistoricalProcessExitReasons() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        try {
+            ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager == null) return;
+            SharedPreferences prefs = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            List<android.app.ApplicationExitInfo> exits =
+                    manager.getHistoricalProcessExitReasons(getPackageName(), 0, 5);
+            FileLogger.log(this, "PROCESS_EXIT", "previousStartupStage="
+                    + prefs.getString(PREF_STARTUP_PREVIOUS_STAGE, "UNKNOWN")
+                    + " previousStartupOutcome="
+                    + prefs.getString(PREF_STARTUP_PREVIOUS_OUTCOME, "UNKNOWN"));
+            if (exits == null || exits.isEmpty()) {
+                FileLogger.log(this, "PROCESS_EXIT", "ApplicationExitInfo: no historical records");
+                return;
+            }
+            for (android.app.ApplicationExitInfo exit : exits) {
+                if (exit == null) continue;
+                String description = exit.getDescription();
+                if (description != null && description.length() > 160) {
+                    description = description.substring(0, 160);
+                }
+                FileLogger.log(this, "PROCESS_EXIT", "timestamp=" + exit.getTimestamp()
+                        + " reason=" + exit.getReason()
+                        + " pssKb=" + exit.getPss()
+                        + " rssKb=" + exit.getRss()
+                        + " description=" + (description == null ? "" : description));
+            }
+        } catch (Exception failure) {
+            FileLogger.logD("PROCESS_EXIT", "ApplicationExitInfo read failed: "
+                    + failure.getClass().getSimpleName());
         }
     }
 
