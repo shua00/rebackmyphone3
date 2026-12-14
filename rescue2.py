@@ -1788,8 +1788,8 @@ def adb_grant_all_permissions(device):
     return {"device": device, "succeeded": succeeded, "failed": failed}
 
 
-def adb_install_apk_on_device(device, apk_path, configure_devicefinder=False,
-                             allow_uninstall=False):
+def adb_install_apk_on_device(device, apk_path, package_name=None,
+                             configure_devicefinder=False, allow_uninstall=False):
     if not os.path.isfile(apk_path):
         return {"device": device, "ok": False, "detail": "APK 文件不存在"}
     try:
@@ -1799,23 +1799,23 @@ def adb_install_apk_on_device(device, apk_path, configure_devicefinder=False,
             encoding="utf-8", errors="replace", timeout=180)
         output = (result.stdout or "").strip()
         if result.returncode != 0 or "Success" not in output:
-            if allow_uninstall and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output:
+            if allow_uninstall and package_name and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output:
                 print("{} {} 检测到签名冲突，按用户确认尝试移除旧包...".format(I.warn, device))
                 uninstall = subprocess.run(
-                    ["adb", "-s", device, "uninstall", PACKAGE_NAME],
+                    ["adb", "-s", device, "uninstall", package_name],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     encoding="utf-8", errors="replace", timeout=60)
                 uninstall_output = (uninstall.stdout or "").strip()
                 if uninstall.returncode != 0 or "Success" not in uninstall_output:
                     shell_uninstall = subprocess.run(
-                        ["adb", "-s", device, "shell", "pm", "uninstall", PACKAGE_NAME],
+                        ["adb", "-s", device, "shell", "pm", "uninstall", package_name],
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                         encoding="utf-8", errors="replace", timeout=60)
                     uninstall_output += " | " + (shell_uninstall.stdout or "").strip()
                     if shell_uninstall.returncode != 0 or "Success" not in (shell_uninstall.stdout or ""):
                         freeze = subprocess.run(
                             ["adb", "-s", device, "shell", "pm", "disable-user",
-                             "--user", "0", PACKAGE_NAME],
+                             "--user", "0", package_name],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             encoding="utf-8", errors="replace", timeout=30)
                         uninstall_output += " | " + (freeze.stdout or "").strip()
@@ -1826,7 +1826,7 @@ def adb_install_apk_on_device(device, apk_path, configure_devicefinder=False,
                 output = (result.stdout or "").strip()
             if result.returncode != 0 or "Success" not in output:
                 return {"device": device, "ok": False, "detail": output or "adb install 失败",
-                        "signature_conflict": "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output}
+                        "signature_conflict": bool(package_name) and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output}
         permission_result = {"failed": 0}
         launch_ok = None
         if configure_devicefinder:
@@ -1851,7 +1851,8 @@ def adb_install_apk_batch(devices, apk_path):
         print("{} 未选择 ADB 目标设备。".format(I.warn))
         return []
     package, _tool = get_apk_info(apk_path)
-    configure_devicefinder = package == PACKAGE_NAME
+    package_name = package if package not in ("未知", "读取失败") else None
+    configure_devicefinder = package_name == PACKAGE_NAME
     print("\n{} 并行安装 {} -> {} 台设备".format(
         I.send, os.path.basename(apk_path), len(targets)))
     if not configure_devicefinder:
@@ -1861,7 +1862,7 @@ def adb_install_apk_batch(devices, apk_path):
         results = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(selected))) as pool:
             futures = {
-                pool.submit(adb_install_apk_on_device, device, apk_path,
+                pool.submit(adb_install_apk_on_device, device, apk_path, package_name,
                             configure_devicefinder, allow_uninstall): device
                 for device in selected
             }

@@ -59,6 +59,8 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn("def install_any_apk(devices=None):", source)
         self.assertIn("configure_devicefinder = package == PACKAGE_NAME", source)
         self.assertIn("INSTALL_FAILED_UPDATE_INCOMPATIBLE", source)
+        self.assertIn("package_name = package if package not in", source)
+        self.assertIn("if allow_uninstall and package_name", source)
         self.assertIn("卸载旧版会清除该应用本地数据", source)
 
 
