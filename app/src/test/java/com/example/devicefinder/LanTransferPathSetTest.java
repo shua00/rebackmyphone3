@@ -74,6 +74,7 @@ public class LanTransferPathSetTest {
 
     @Test public void rejectsOnlyOverlappingUnrepresentedCandidatesAndKeepsIndependentPaths()
             throws Exception {
+        // C4 contract: reject the conflict set, not the entire LAN candidate snapshot.
         LanNetworkPath first = ap("ap0", "192.168.43.1");
         LanNetworkPath overlapping = ap("eth0", "192.168.43.2");
         LanNetworkPath independent = ap("usb0", "192.168.55.1");
