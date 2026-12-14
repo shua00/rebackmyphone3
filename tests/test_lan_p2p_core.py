@@ -2571,7 +2571,9 @@ class LanP2PCoreTests(unittest.TestCase):
         end = source.index("private void logWakeSource(Intent intent)", start)
         method = source[start:end]
         self.assertIn('scheduleSelfHeal("job-" + jobSource);', method)
-        self.assertIn('scheduleSelfHeal("accessibility");', method)
+        self.assertIn('scheduleSelfHeal(accessibilitySource);', method)
+        self.assertIn('"ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED".equals(action)', method)
+        self.assertIn('"ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG".equals(action)', method)
         self.assertIn('scheduleSelfHeal(wakeKind);', method)
         self.assertIn('scheduleSelfHeal("task-removed-alarm");', method)
         self.assertIn('executeMaintenance("keep-alive"', method)
