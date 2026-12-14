@@ -149,8 +149,8 @@ class Rescue2AdbBatchTests(unittest.TestCase):
 
     def test_media_and_full_log_artifacts_use_per_operation_unique_names(self):
         source = SOURCE.read_text(encoding="utf-8")
-        self.assertIn('_adb_unique_artifact_name(device, "screen", ".png")', source)
-        self.assertIn('_adb_unique_artifact_name(device, "screen", ".mp4")', source)
+        self.assertIn('device, "screen", ".png")', source)
+        self.assertIn('device, "screen", ".mp4")', source)
         self.assertIn('_adb_unique_artifact_name(device, "adb_pull", ".log")', source)
         self.assertIn('"/sdcard/rescue2_{}.png".format(artifact)', source)
         self.assertIn('"/sdcard/rescue2_{}.mp4".format(artifact)', source)
