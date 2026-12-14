@@ -206,7 +206,9 @@ public class DiagnosticExecutorTest {
         assertEquals(DiagnosticRun.Status.TIMEOUT, run.cases.get(0).status);
         assertFalse(DiagnosticJsonReport.toJson(run).contains("10.0.0.1"));
     }
-    @Test public void ioAndSecurityFailuresHaveDifferentStableCodes() {
+    @Test public void ioAndSecurityFailuresHaveDifferentStableCodes() throws Exception {
+        // Earlier timeout tests may return before their worker's finally block releases the slot.
+        awaitProbeWorkerSlotReleased();
         for (Exception failure : Arrays.asList(new IOException("socket"), new SecurityException("auth"))) {
             DiagnosticExecutor.TestCase probe = new DiagnosticExecutor.TestCase(
                     "case_" + failure.getClass().getSimpleName(),
