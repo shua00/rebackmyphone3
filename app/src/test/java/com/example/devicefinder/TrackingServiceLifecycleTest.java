@@ -5370,4 +5370,74 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    @Test
+    public void primaryBroadcastTargetComesOnlyFromItsCurrentPathSnapshot() throws Exception {
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        DatagramSocket socket = null;
+        try {
+            Thread startup = (Thread) field(service, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            LanNetworkPath primary = LanNetworkPath.localInterfaceCandidate("test-sta-bcast",
+                    (Inet4Address) InetAddress.getByName("192.0.2.10"), 24,
+                    (Inet4Address) InetAddress.getByName("192.0.2.255"));
+            LanNetworkPath secondary = LanNetworkPath.localInterfaceCandidate("test-ap-bcast",
+                    (Inet4Address) InetAddress.getByName("198.51.100.10"), 24,
+                    (Inet4Address) InetAddress.getByName("198.51.100.255"));
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
+            lifecycle.reconcileCompletePlan(Arrays.asList(primary, secondary));
+            LanPathVersion version = lifecycle.versionFor(primary.identity());
+            assertNotNull("primary path must have a current generation", version);
+
+            LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+            long serviceGeneration =
+                    ((java.util.concurrent.atomic.AtomicLong) field(service, "lanSocketGeneration")).get();
+            LanChatListenerInstance instance = new LanChatListenerInstance(
+                    primary.snapshotFingerprint(), version, serviceGeneration, owner);
+            socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+            assertTrue(instance.attachSocket(socket));
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            assertTrue(runtime.installInstance(instance));
+            LanChatListenerRuntime.Lease lease = runtime.register(
+                    primary.snapshotFingerprint(), socket, version, owner);
+            assertNotNull(lease);
+
+            setField(service, "activeLanChatListenerInstance", instance);
+            setField(service, "rescueSocketRef", socket);
+            setField(service, "rescueSocketBoundPath", primary);
+            setField(service, "rescueSocketPathFingerprint", primary.snapshotFingerprint());
+            setField(service, "lanChatBoundWifiNetwork", null);
+
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            setField(service, "lanChatListenerPathPlan",
+                    planConstructor.newInstance(primary, Collections.singletonList(secondary)));
+
+            Method getBroadcast = TrackingService.class.getDeclaredMethod("getWifiBroadcastAddress");
+            getBroadcast.setAccessible(true);
+            assertEquals("primary discovery must use the primary snapshot, never the AP target",
+                    "192.0.2.255", getBroadcast.invoke(service));
+
+            // A newer primary snapshot must not silently reuse the retired socket's
+            // old broadcast target, nor fall through to another interface's target.
+            LanNetworkPath replacement = LanNetworkPath.localInterfaceCandidate("test-sta-bcast",
+                    (Inet4Address) InetAddress.getByName("192.0.3.10"), 24,
+                    (Inet4Address) InetAddress.getByName("192.0.3.255"));
+            setField(service, "lanChatListenerPathPlan",
+                    planConstructor.newInstance(replacement, Collections.singletonList(secondary)));
+            assertNull("a stale primary socket must not borrow either old or secondary broadcast",
+                    getBroadcast.invoke(service));
+        } finally {
+            if (socket != null && !socket.isClosed()) socket.close();
+            controller.destroy();
+        }
+    }
+
 }
