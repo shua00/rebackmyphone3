@@ -2612,63 +2612,6 @@ def _adb_simple_command(device, shell_command, timeout=20):
         return {"ok": False, "detail": "{}: {}".format(type(exc).__name__, exc)}
 
 
-n(["adb", "-s", device, "shell", "rm", remote])
-                print(f"{I.ok} 保存至: {local}")
-        elif c == '7':
-            device = choose_adb_device()
-            if device:
-                subprocess.run(["adb", "-s", device, "shell", "am", "start", "-n", f"{PACKAGE_NAME}/.MainActivity"], capture_output=True)
-                print(f"{I.ok} 已拉起主界面。")
-        elif c == '8':
-            device = choose_adb_device()
-            if not device: continue
-            print("\n--- ACTION 调试指令 ---")
-            print("  1. 强制上报\n  2. 定位+上报\n  3. 扫描 WiFi\n  4. 拉日志上传\n  5. 播放报警\n  8. 改上报间隔为 1 分钟")
-            ac = input("请选择: ").strip()
-            action_map = {'1': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_FORCE_REPORT"], '2': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_LOCATE_ONCE"], '3': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_SCAN_WIFI"], '4': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_UPLOAD_LOG"], '5': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_PLAY_ALARM"], '8': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_UPDATE_RUNTIME_CONFIG", "--es", "report_interval_seconds", "60"]}
-            if ac in action_map:
-                subprocess.run(["adb", "-s", device, "shell"] + action_map[ac], capture_output=True)
-                print(f"{I.ok} 指令已发送。")
-        elif c == '9':
-            device = choose_adb_device()
-            if not device: continue
-            print("\n--- 模拟系统环境 ---")
-            print("  1. 断网\n  2. 恢复网络\n  3. 模拟开机广播")
-            ec = input("请选择: ").strip()
-            if ec == '1': subprocess.run(["adb", "-s", device, "shell", "svc", "wifi", "disable"]); subprocess.run(["adb", "-s", device, "shell", "svc", "data", "disable"])
-            elif ec == '2': subprocess.run(["adb", "-s", device, "shell", "svc", "wifi", "enable"]); subprocess.run(["adb", "-s", device, "shell", "svc", "data", "enable"])
-            elif ec == '3': subprocess.run(["adb", "-s", device, "shell", "am", "broadcast", "-a", "android.intent.action.BOOT_COMPLETED", "-p", PACKAGE_NAME])
-            print(f"{I.ok} 完成。")
-        elif c == '10':
-            device = choose_adb_device()
-            if not device: continue
-            print(f"{I.ping} 抓取最后 50 行日志...")
-            res = subprocess.run(["adb", "-s", device, "shell", "tail", "-n", "50", f"/sdcard/Android/data/{PACKAGE_NAME}/files/device_log.txt"], stdout=subprocess.PIPE, encoding="utf-8", errors="ignore")
-            print(res.stdout if res.stdout else f"{I.err} 抓取失败或文件为空。")
-        elif c == '11':
-            device = choose_adb_device()
-            if device: adb_collect_system_info(device)
-        elif c == '12':
-            device = choose_adb_device()
-            if not device: continue
-            print(f"{I.ping} 强制拉取全量日志...")
-            remote = f"/sdcard/Android/data/{PACKAGE_NAME}/files/device_log.txt"
-            os.makedirs("received_logs", exist_ok=True)
-            local = os.path.abspath(f"received_logs/adb_pull_{time.strftime('%Y%m%d_%H%M%S')}.log")
-            res = subprocess.run(["adb", "-s", device, "exec-out", "cat", remote], stdout=subprocess.PIPE, timeout=30)
-            if res.returncode == 0 and res.stdout:
-                with open(local, "wb") as f: f.write(res.stdout)
-                print(f"{I.ok} 拉取成功！大小: {len(res.stdout)/1024:.1f}KB -> {local}")
-            else: print(f"{I.err} 拉取失败，文件不存在或无权限。")
-        elif c == '13':
-            devices = choose_adb_devices()
-            if devices: download_and_install_apk(devices)
-        elif c == '14':
-            device = choose_adb_device()
-            if device: adb_check_permissions(device)
-        elif c == '15':
-            install_any_apk()
-
 # ===== 其他二级菜单 =====
 def menu_a_server_config():
     while True:
