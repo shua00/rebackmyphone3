@@ -139,20 +139,21 @@ public class TrackingServiceSecondaryDiscoverySchedulingTest {
             assertTrue("old task must finish before the controlled barrier",
                     betweenTasksStarted.await(2, TimeUnit.SECONDS));
             assertEquals("old task finally must remove only its own token", 1, pending.size());
+
+            releaseBetweenTasks.countDown();
+            releaseSecond.countDown();
+            // FIFO barrier submitted after both queued discovery tasks: completion proves that
+            // their finally blocks have run and all pending tokens have been released.
+            executor.submit(() -> { }).get(2, TimeUnit.SECONDS);
+            assertTrue("both stale/current tasks must exit without listener resources", pending.isEmpty());
         } finally {
             releaseFirst.countDown();
             releaseBetweenTasks.countDown();
             releaseSecond.countDown();
+            executor.shutdownNow();
+            assertTrue("probe executor must terminate after deterministic queue cleanup",
+                    executor.awaitTermination(2, TimeUnit.SECONDS));
         }
-
-        // FIFO barrier submitted after both queued discovery tasks: completion proves that
-        // their finally blocks have run and all pending tokens have been released.
-        executor.submit(() -> { }).get(2, TimeUnit.SECONDS);
-        @SuppressWarnings("unchecked")
-        Set<String> pending = (Set<String>) getField(service, "pendingSecondaryDiscoveryPaths");
-        assertTrue("both stale/current tasks must exit without listener resources", pending.isEmpty());
-        executor.shutdownNow();
-        assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
     }
 
     @Test
