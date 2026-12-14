@@ -2495,7 +2495,6 @@ def menu_e_adb_manager():
         elif c in ("6", "7"):
             media_dir = "screenshots"
             os.makedirs(media_dir, exist_ok=True)
-            timestamp = time.strftime("%Y%m%d_%H%M%S")
             def capture(device):
                 if c == "6":
                     artifact = _adb_unique_artifact_name(device, "screen", ".png")
