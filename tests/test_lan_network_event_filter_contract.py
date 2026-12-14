@@ -30,17 +30,17 @@ class LanNetworkEventFilterContractTests(unittest.TestCase):
         self.assertIn("lanNetworkEventFilter.onLost(network)", callbacks)
         self.assertIn("shouldRefreshForCapabilities(network, capabilities)", callbacks)
         self.assertIn("shouldRefreshForLinkProperties(network, linkProperties)", callbacks)
-        self.assertIn('refreshWifiLanTransport("Wi-Fi available")', callbacks)
-        self.assertIn('refreshWifiLanTransport("Wi-Fi lost")', callbacks)
+        self.assertIn('requestLanPathReconcile("Wi-Fi available")', callbacks)
+        self.assertIn('requestLanPathReconcile("Wi-Fi lost")', callbacks)
+        self.assertIn('requestLanPathReconcile("Wi-Fi capabilities changed")', callbacks)
+        self.assertIn('requestLanPathReconcile("Wi-Fi link properties changed")', callbacks)
 
     def test_default_network_generation_change_refreshes_environment_snapshot_without_peer_reset(self):
         service = self.read("TrackingService.java")
         refresh = self.method(service, "private void refreshPeerRoutesForNetworkChange(String reason)")
         changed = refresh.index("generation != previous")
-        environment_refresh = refresh.index('executeMaintenance("wifi-lan-refresh"')
+        environment_refresh = refresh.index('requestLanPathReconcile("default network environment changed: " + reason)')
         self.assertLess(changed, environment_refresh)
-        self.assertIn('refreshWifiLanTransport("default network environment changed: " + reason)',
-                      refresh[environment_refresh:])
         modern_path = refresh[environment_refresh:refresh.index(
             'FileLogger.logD("CHAT", "默认网络路径变化但保留 LAN peer', environment_refresh
         )]
