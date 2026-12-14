@@ -1237,7 +1237,8 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 // All startup resource mutations are complete before releasing this gate.
                 startupWorkerRunning = false;
-                if (selfHealPendingDuringStartup.getAndSet(false) && !serviceDestroyed) {
+                boolean pendingSelfHeal = selfHealPendingDuringStartup.getAndSet(false);
+                if (shouldReplayPendingSelfHeal(pendingSelfHeal, serviceDestroyed)) {
                     handler.post(() -> {
                         if (!serviceDestroyed) scheduleSelfHeal("startup-settled");
                     });
@@ -2150,6 +2151,10 @@ public class TrackingService extends Service implements LocationListener {
     static boolean shouldDeferSelfHealForStartup(
             boolean ready, boolean startupWorkerAlive, boolean destroyed) {
         return !ready && startupWorkerAlive && !destroyed;
+    }
+
+    static boolean shouldReplayPendingSelfHeal(boolean pending, boolean destroyed) {
+        return pending && !destroyed;
     }
 
     private void selfHeal() {
