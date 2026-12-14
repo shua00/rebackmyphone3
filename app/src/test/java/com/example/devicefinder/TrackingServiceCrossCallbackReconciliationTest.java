@@ -40,7 +40,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         volatile long networkGeneration = 10L;
 
         @Override
-        JSONObject buildNetworkSnapshot() {
+        JSONObject buildNetworkSnapshotForNetworkRefresh() {
             JSONObject snapshot = new JSONObject();
             try {
                 snapshot.put("snapshot_complete", 1);
@@ -55,7 +55,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         }
 
         @Override
-        LanTransferPathSet currentLanTransferPathSet(ConnectivityManager cm) throws IOException {
+        LanTransferPathSet captureLanPathSetForRefresh(ConnectivityManager cm) throws IOException {
             pathSetCaptures.incrementAndGet();
             return LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
                     Collections.<LanNetworkPath>emptyList(),
