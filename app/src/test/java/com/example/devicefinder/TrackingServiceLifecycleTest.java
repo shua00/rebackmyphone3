@@ -4769,6 +4769,27 @@ public class TrackingServiceLifecycleTest {
 
 
     @Test
+    public void selfHealDefersResourceRepairUntilStartupWorkerSettles() {
+        assertTrue(TrackingService.shouldDeferSelfHealForStartup(false, true, false));
+        assertFalse(TrackingService.shouldDeferSelfHealForStartup(true, true, false));
+        assertFalse(TrackingService.shouldDeferSelfHealForStartup(false, false, false));
+        assertFalse(TrackingService.shouldDeferSelfHealForStartup(false, true, true));
+    }
+
+    @Test
+    public void wakeSourceActionsRemainDistinct() {
+        assertEquals("SMS_RECEIVED",
+                TrackingService.classifyWakeSource("ACTION_WAKE_BY_SMS_RECEIVED"));
+        assertEquals("ALARM_TASK_REMOVED",
+                TrackingService.classifyWakeSource("ACTION_ALARM_TASK_REMOVED"));
+        assertEquals("JOB_PERIODIC",
+                TrackingService.classifyWakeSource("ACTION_JOB_PERIODIC_WAKE_UP"));
+        assertEquals("JOB_TASK_REMOVED",
+                TrackingService.classifyWakeSource("ACTION_JOB_TASK_REMOVED_WAKE_UP"));
+        assertEquals("STICKY_OR_COLD_START", TrackingService.classifyWakeSource(null));
+    }
+
+    @Test
     public void startupRecoveryDecisionMatrixCoversB01ThroughB11() {
         // B01-B04: only terminal incomplete startup outcomes are retryable.
         assertTrue(TrackingService.shouldRetryStartupInitialization(false, false, false, "FAILED"));
