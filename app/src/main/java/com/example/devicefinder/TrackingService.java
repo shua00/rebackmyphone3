@@ -1825,6 +1825,8 @@ public class TrackingService extends Service implements LocationListener {
     // request this one bounded, event-driven Path Set transaction without sharing their
     // generation cursors or dropping either callback's semantics.
     static final long LAN_PATH_RECONCILE_DEBOUNCE_MS = 100L;
+    static final int LAN_PATH_RECONCILE_MAX_REJECT_RETRIES = 2;
+    static final long LAN_PATH_RECONCILE_REJECT_RETRY_DELAY_MS = 250L;
     private final Object lanPathReconcileCoordinatorLock = new Object();
     private final java.util.Set<String> pendingLanPathReconcileReasons =
             java.util.Collections.newSetFromMap(
@@ -1832,12 +1834,22 @@ public class TrackingService extends Service implements LocationListener {
     private boolean lanPathReconcileScheduled;
     private boolean lanPathReconcileRunning;
     private boolean lanPathReconcileRerunRequested;
+    // Counts only maintenance-executor rejections for the current event burst. Exhaustion
+    // leaves the original dirty reasons pending until a genuinely new callback arrives.
+    private int lanPathReconcileRejectRetryCount;
+    private boolean lanPathReconcileRetryExhausted;
     private java.util.concurrent.ScheduledFuture<?> lanPathReconcileFuture;
 
     void requestLanPathReconcile(String reason) {
         if (serviceDestroyed || reason == null || reason.isEmpty()) return;
         synchronized (lanPathReconcileCoordinatorLock) {
             if (serviceDestroyed) return;
+            // A new platform event is the only wake source after retry exhaustion. It
+            // starts a fresh finite budget; exhausted work is never self-scheduled.
+            if (lanPathReconcileRetryExhausted) {
+                lanPathReconcileRetryExhausted = false;
+                lanPathReconcileRejectRetryCount = 0;
+            }
             pendingLanPathReconcileReasons.add(reason);
             if (lanPathReconcileRunning) {
                 lanPathReconcileRerunRequested = true;
@@ -1858,26 +1870,31 @@ public class TrackingService extends Service implements LocationListener {
             lanPathReconcileScheduled = false;
             lanPathReconcileFuture = null;
             if (!serviceDestroyed) {
-                FileLogger.logD("CHAT", "LAN Path Reconcile scheduling deferred: "
+                // Keep dirty reasons, but wait for a new platform event to wake us. A
+                // scheduler that is itself rejecting work must not create a retry loop.
+                lanPathReconcileRetryExhausted = true;
+                FileLogger.logD("CHAT", "LAN Path Reconcile scheduler rejected; awaiting new event: "
                         + rejected.getClass().getSimpleName());
             }
         }
     }
 
     private void dispatchLanPathReconcile() {
+        final java.util.Set<String> reasons;
         final String reason;
         synchronized (lanPathReconcileCoordinatorLock) {
             lanPathReconcileScheduled = false;
             lanPathReconcileFuture = null;
             if (serviceDestroyed || lanPathReconcileRunning) return;
             lanPathReconcileRunning = true;
-            reason = pendingLanPathReconcileReasons.toString();
+            reasons = new java.util.HashSet<>(pendingLanPathReconcileReasons);
             pendingLanPathReconcileReasons.clear();
+            reason = reasons.toString();
         }
         try {
-            maintenanceExecutor.execute(() -> {
+            submitLanPathReconcileTask(() -> {
                 try {
-                    if (!serviceDestroyed) refreshWifiLanTransport(reason.isEmpty()
+                    if (!serviceDestroyed) runLanPathReconcileRefresh(reason.isEmpty()
                             ? "coalesced network event" : reason);
                 } finally {
                     finishLanPathReconcile();
@@ -1887,11 +1904,29 @@ public class TrackingService extends Service implements LocationListener {
             synchronized (lanPathReconcileCoordinatorLock) {
                 lanPathReconcileRunning = false;
                 if (!serviceDestroyed) {
-                    pendingLanPathReconcileReasons.add("maintenance queue retry");
-                    scheduleLanPathReconcileLocked(250L);
+                    pendingLanPathReconcileReasons.addAll(reasons);
+                    lanPathReconcileRejectRetryCount++;
+                    if (lanPathReconcileRejectRetryCount <= LAN_PATH_RECONCILE_MAX_REJECT_RETRIES) {
+                        scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_REJECT_RETRY_DELAY_MS);
+                    } else {
+                        lanPathReconcileRetryExhausted = true;
+                        FileLogger.logD("CHAT", "LAN Path Reconcile retry budget exhausted; "
+                                + "preserving dirty reasons until next platform event, retries="
+                                + LAN_PATH_RECONCILE_MAX_REJECT_RETRIES);
+                    }
                 }
             }
         }
+    }
+
+    // Package-private seam keeps executor rejection deterministic in service-level tests.
+    void submitLanPathReconcileTask(Runnable task) {
+        maintenanceExecutor.execute(task);
+    }
+
+    // Package-private seam lets tests observe the actual coordinator dispatch boundary.
+    void runLanPathReconcileRefresh(String reason) {
+        if (!serviceDestroyed) refreshWifiLanTransport(reason);
     }
 
     private void finishLanPathReconcile() {
@@ -1902,6 +1937,8 @@ public class TrackingService extends Service implements LocationListener {
                 lanPathReconcileRerunRequested = false;
                 return;
             }
+            lanPathReconcileRejectRetryCount = 0;
+            lanPathReconcileRetryExhausted = false;
             if (lanPathReconcileRerunRequested || !pendingLanPathReconcileReasons.isEmpty()) {
                 lanPathReconcileRerunRequested = false;
                 scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_DEBOUNCE_MS);
@@ -1915,6 +1952,9 @@ public class TrackingService extends Service implements LocationListener {
             lanPathReconcileFuture = null;
             lanPathReconcileScheduled = false;
             lanPathReconcileRerunRequested = false;
+            lanPathReconcileRejectRetryCount = 0;
+            lanPathReconcileRetryExhausted = false;
+            lanPathReconcileRunning = false;
             pendingLanPathReconcileReasons.clear();
         }
     }
