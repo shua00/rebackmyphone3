@@ -224,6 +224,7 @@ public class TrackingServicePeerRouteAdmissionIntegrationTest {
 
             DatagramSocket current = socket();
             try {
+                registry(replacementService).registerListener(path, current, 71L);
                 assertTrue("fresh challenge admission on the new listener epoch restores the route",
                         replacementService.admitVerifiedPeerRouteForCurrentIngress(
                                 "peer-after-restart", path, endpoint("192.168.1.31", 8888),
