@@ -2295,41 +2295,62 @@ def adb_check_permissions(device):
     print(f"{I.ping} 提示：如果有未授权项，请直接按 E -> 1 给这台设备一键注入权限！")
     return {"ok": True, "detail": "权限状态检查完成；未授权项请按上方逐项结果处理"}
 
+def _safe_extract_zip(archive, destination):
+    """Reject ZIP members whose resolved paths escape the extraction directory."""
+    root = os.path.realpath(destination)
+    for member in archive.infolist():
+        target = os.path.realpath(os.path.join(root, member.filename))
+        try:
+            inside = os.path.commonpath((root, target)) == root
+        except ValueError:
+            inside = False
+        if not inside:
+            raise ValueError("ZIP 成员路径越界: {}".format(member.filename))
+    archive.extractall(root)
+
+
 def download_and_install_apk(devices):
     url = input("\n下载链接 (URL，0返回): ").strip()
     if not url or url == "0": return
     token = input("GitHub Token (回车跳过): ").strip() if "github" in url.lower() else ""
     filename = url.split("/")[-1].split("?")[0] or "downloaded_file"
-    local_path = os.path.abspath(filename)
+    suffix = ".zip" if filename.lower().endswith(".zip") else (
+        ".apk" if filename.lower().endswith(".apk") else "")
+    fd, local_path = tempfile.mkstemp(prefix="rescue2_download_", suffix=suffix)
+    os.close(fd)
     headers = {"User-Agent": "Mozilla/5.0"}
     if token: headers["Authorization"] = "Bearer " + token
-    print("{} 下载至: {}".format(I.ping, local_path))
+    print("{} 下载至临时文件: {}".format(I.ping, local_path))
+    extract_dir = None
     try:
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=60) as response, open(local_path, "wb") as out_file:
             shutil.copyfileobj(response, out_file)
         print("{} 下载完成。".format(I.ok))
-    except Exception as exc:
-        print("{} 下载失败: {}".format(I.err, exc))
-        return
-    apk_to_install, extract_dir = None, None
-    if filename.lower().endswith(".zip"):
-        extract_dir = tempfile.mkdtemp(prefix="apk_extract_")
-        try:
-            with zipfile.ZipFile(local_path, "r") as archive: archive.extractall(extract_dir)
+        apk_to_install = None
+        if filename.lower().endswith(".zip"):
+            extract_dir = tempfile.mkdtemp(prefix="apk_extract_")
+            with zipfile.ZipFile(local_path, "r") as archive:
+                _safe_extract_zip(archive, extract_dir)
             candidates = [os.path.join(root, name) for root, _, files in os.walk(extract_dir)
                           for name in files if name.lower().endswith(".apk")]
             if candidates: apk_to_install = max(candidates, key=os.path.getsize)
-        except Exception as exc:
-            print("{} ZIP 解压失败: {}".format(I.err, exc))
-    elif filename.lower().endswith(".apk"):
-        apk_to_install = local_path
-    if apk_to_install:
-        try: adb_install_apk_batch(devices, apk_to_install)
-        finally:
-            if extract_dir: shutil.rmtree(extract_dir, ignore_errors=True)
-    else:
-        print("{} 下载内容中未找到 APK。".format(I.err))
+        elif filename.lower().endswith(".apk"):
+            apk_to_install = local_path
+        if apk_to_install:
+            adb_install_apk_batch(devices, apk_to_install)
+        else:
+            print("{} 下载内容中未找到 APK。".format(I.err))
+    except Exception as exc:
+        print("{} 下载/处理失败: {}: {}".format(I.err, type(exc).__name__, exc))
+    finally:
+        if extract_dir:
+            shutil.rmtree(extract_dir, ignore_errors=True)
+        try:
+            if os.path.exists(local_path):
+                os.remove(local_path)
+        except OSError as exc:
+            print("{} 临时下载文件清理失败: {}".format(I.warn, exc))
 
 def install_any_apk(devices=None):
     while True:
@@ -2355,13 +2376,19 @@ def install_any_apk(devices=None):
             if not url: continue
             filename = url.split("/")[-1].split("?")[0] or "downloaded_file.apk"
             if not filename.lower().endswith(".apk"): filename += ".apk"
-            save_path = os.path.join(tempfile.gettempdir(), filename)
+            fd, save_path = tempfile.mkstemp(
+                prefix="rescue2_apk_", suffix=".apk", dir=tempfile.gettempdir())
+            os.close(fd)
             try:
                 request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
                 with urllib.request.urlopen(request, timeout=60) as response, open(save_path, "wb") as out_file:
                     shutil.copyfileobj(response, out_file)
                 targets = [save_path]
             except Exception as exc:
+                try:
+                    if os.path.exists(save_path): os.remove(save_path)
+                except OSError:
+                    pass
                 print("{} 下载失败: {}".format(I.err, exc))
                 continue
         elif choice == "3":
@@ -2397,9 +2424,22 @@ def install_any_apk(devices=None):
                     print("{} {}，未执行安装。".format(I.err, exc)); continue
         if targets:
             selected_devices = list(devices or []) or choose_adb_devices()
-            if not selected_devices: continue
-            for apk in targets:
-                adb_install_apk_batch(selected_devices, apk)
+            if not selected_devices:
+                if choice == "2":
+                    try:
+                        if os.path.exists(save_path): os.remove(save_path)
+                    except OSError:
+                        pass
+                continue
+            try:
+                for apk in targets:
+                    adb_install_apk_batch(selected_devices, apk)
+            finally:
+                if choice == "2":
+                    try:
+                        if os.path.exists(save_path): os.remove(save_path)
+                    except OSError as exc:
+                        print("{} 临时 APK 清理失败: {}".format(I.warn, exc))
 
 def adb_root_shell_console(device):
     """Request target-device superuser access through its installed su/root manager."""

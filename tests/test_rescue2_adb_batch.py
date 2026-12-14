@@ -286,5 +286,24 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn('os.remove(local)', body)
         self.assertIn('raise', body)
 
+
+    def test_downloaded_apk_and_zip_extract_paths_are_temporary_and_guarded(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertIn('tempfile.mkstemp(prefix="rescue2_download_"', source)
+        self.assertIn('os.remove(local_path)', source)
+        self.assertIn('shutil.rmtree(extract_dir, ignore_errors=True)', source)
+        self.assertIn('def _safe_extract_zip(archive, destination):', source)
+        self.assertIn('os.path.commonpath((root, target)) == root', source)
+        self.assertIn('_safe_extract_zip(archive, extract_dir)', source)
+
+    def test_any_apk_online_download_uses_unique_temp_file_and_finally_cleanup(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.index("def install_any_apk(")
+        end = source.index("\ndef adb_root_shell_console(", start)
+        body = source[start:end]
+        self.assertIn('prefix="rescue2_apk_"', body)
+        self.assertIn('finally:', body)
+        self.assertIn('os.remove(save_path)', body)
+
 if __name__ == "__main__":
     unittest.main()
