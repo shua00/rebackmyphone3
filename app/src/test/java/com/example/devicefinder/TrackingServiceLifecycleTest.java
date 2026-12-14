@@ -4931,4 +4931,235 @@ public class TrackingServiceLifecycleTest {
     }
 
 
+
+    private static void awaitVerifiedPeerRoute(TrackingService service, String peerId,
+            String pathFingerprint) throws Exception {
+        LanChatPathRegistry registry =
+                (LanChatPathRegistry) field(service, "lanChatPathRegistry");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+        while (System.nanoTime() < deadline) {
+            LanChatPathRegistry.RouteBinding binding = registry.getFreshPeerRouteBinding(
+                    peerId, pathFingerprint, android.os.SystemClock.elapsedRealtime());
+            if (binding != null && binding.isCurrentAndUsable()
+                    && registry.isCurrentBinding(binding)) return;
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("Authenticated Peer×Path route was not admitted: peer="
+                + peerId + " path=" + pathFingerprint);
+    }
+
+    /**
+     * Drive the production authenticated HELLO -> ACK -> directed challenge -> ACK
+     * handshake between two independent Service instances over real UDP sockets.
+     * The receive handler is invoked explicitly so the test controls the shared
+     * Robolectric preferences between Service identities.
+     */
+    private static void establishAuthenticatedPeerRoute(TrackingService initiator,
+            ServiceDatagramEndpoint initiatorEndpoint, String initiatorId,
+            TrackingService responder, ServiceDatagramEndpoint responderEndpoint,
+            String responderId) throws Exception {
+        Method sendPeerHello = TrackingService.class.getDeclaredMethod(
+                "sendPeerHello", DatagramSocket.class, String.class, int[].class,
+                boolean.class, String.class, InetSocketAddress.class);
+        sendPeerHello.setAccessible(true);
+        InetAddress responderAddress = responderEndpoint.socket.getLocalAddress();
+        int responderPort = responderEndpoint.socket.getLocalPort();
+
+        setTestDeviceId(initiator, initiatorId);
+        sendPeerHello.invoke(initiator, initiatorEndpoint.socket,
+                responderAddress.getHostAddress(), new int[]{responderPort}, false,
+                responderId, new InetSocketAddress(responderAddress, responderPort));
+
+        DatagramPacket initialHello = receiveDatagram(responderEndpoint.socket);
+        JSONObject initialHelloEnvelope = LanP2pProtocol.decode(
+                initialHello.getData(), initialHello.getOffset(), initialHello.getLength(),
+                "your_private_secret_key");
+        assertEquals("peer.hello", initialHelloEnvelope.optString("type"));
+        assertEquals(initiatorId, initialHelloEnvelope.optString("sender_peer_id"));
+
+        setTestDeviceId(responder, responderId);
+        responder.handleSecondaryLanRealtimePacket(responderEndpoint.socket, initialHello,
+                android.os.SystemClock.elapsedRealtime(), responderEndpoint.context);
+
+        DatagramPacket initialAck = receiveDatagram(initiatorEndpoint.socket);
+        JSONObject initialAckEnvelope = LanP2pProtocol.decode(
+                initialAck.getData(), initialAck.getOffset(), initialAck.getLength(),
+                "your_private_secret_key");
+        assertEquals("peer.ack", initialAckEnvelope.optString("type"));
+        assertEquals(responderId, initialAckEnvelope.optString("sender_peer_id"));
+
+        DatagramPacket directedChallenge = receiveDatagram(initiatorEndpoint.socket);
+        JSONObject challengeEnvelope = LanP2pProtocol.decode(
+                directedChallenge.getData(), directedChallenge.getOffset(),
+                directedChallenge.getLength(), "your_private_secret_key");
+        assertEquals("peer.hello", challengeEnvelope.optString("type"));
+        assertEquals(responderId, challengeEnvelope.optString("sender_peer_id"));
+        assertTrue("the reciprocal challenge must not create a challenge ping-pong",
+                challengeEnvelope.optBoolean("challenge_only"));
+
+        setTestDeviceId(initiator, initiatorId);
+        initiator.handleSecondaryLanRealtimePacket(initiatorEndpoint.socket, initialAck,
+                android.os.SystemClock.elapsedRealtime(), initiatorEndpoint.context);
+        awaitVerifiedPeerRoute(initiator, responderId,
+                initiatorEndpoint.path.snapshotFingerprint());
+
+        initiator.handleSecondaryLanRealtimePacket(initiatorEndpoint.socket, directedChallenge,
+                android.os.SystemClock.elapsedRealtime(), initiatorEndpoint.context);
+        DatagramPacket reciprocalAck = receiveDatagram(responderEndpoint.socket);
+        JSONObject reciprocalAckEnvelope = LanP2pProtocol.decode(
+                reciprocalAck.getData(), reciprocalAck.getOffset(), reciprocalAck.getLength(),
+                "your_private_secret_key");
+        assertEquals("peer.ack", reciprocalAckEnvelope.optString("type"));
+        assertEquals(initiatorId, reciprocalAckEnvelope.optString("sender_peer_id"));
+
+        setTestDeviceId(responder, responderId);
+        responder.handleSecondaryLanRealtimePacket(responderEndpoint.socket, reciprocalAck,
+                android.os.SystemClock.elapsedRealtime(), responderEndpoint.context);
+        awaitVerifiedPeerRoute(responder, initiatorId,
+                responderEndpoint.path.snapshotFingerprint());
+    }
+
+    @Test
+    public void threeAndroidServicesDiscoverOverRealUdpAndCompleteIndependentGroupcastAcks()
+            throws Exception {
+        final String peerA = "android-three-node-a";
+        final String peerB = "android-three-node-b";
+        final String peerC = "android-three-node-c";
+        final String messageId = "android-three-node-fanout-" + System.nanoTime();
+        final String body = "three independent Android Services must each durably receive and ACK";
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<TrackingService> controllerA =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerB =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerC =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointA = null;
+        ServiceDatagramEndpoint endpointB = null;
+        ServiceDatagramEndpoint endpointC = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            TrackingService serviceB = controllerB.get();
+            TrackingService serviceC = controllerC.get();
+            endpointA = installServiceDatagramEndpoint(serviceA, local.interfaceName,
+                    local.address, local.prefixLength, 8888, "three-node-service-a");
+            endpointB = installServiceDatagramEndpoint(serviceB, local.interfaceName,
+                    local.address, local.prefixLength, 8889, "three-node-service-b");
+            endpointC = installServiceDatagramEndpoint(serviceC, local.interfaceName,
+                    local.address, local.prefixLength, 8890, "three-node-service-c");
+
+            // No Peer×Path routes are injected: both directions must be admitted by the
+            // production HMAC-authenticated peer.hello / peer.ack challenge protocol.
+            establishAuthenticatedPeerRoute(serviceA, endpointA, peerA,
+                    serviceB, endpointB, peerB);
+            establishAuthenticatedPeerRoute(serviceA, endpointA, peerA,
+                    serviceC, endpointC, peerC);
+            LanChatPathRegistry registryA =
+                    (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
+            assertNotNull(registryA.getFreshPeerRouteBinding(peerB,
+                    endpointA.path.snapshotFingerprint(), android.os.SystemClock.elapsedRealtime()));
+            assertNotNull(registryA.getFreshPeerRouteBinding(peerC,
+                    endpointA.path.snapshotFingerprint(), android.os.SystemClock.elapsedRealtime()));
+
+            // Each successful challenge schedules a bounded 350ms peer-recovery wake.
+            // Let those empty-queue wakes drain before creating the test Outbox row.
+            Thread.sleep(500L);
+            attachEndpointAsPrimarySender(endpointA);
+            setTestDeviceId(serviceA, peerA);
+
+            java.util.Map<String, InetSocketAddress> fixedRecipients =
+                    new java.util.LinkedHashMap<>();
+            fixedRecipients.put(peerB, new InetSocketAddress(local.address, 8889));
+            fixedRecipients.put(peerC, new InetSocketAddress(local.address, 8890));
+            LanChatStore senderStore = endpointA.store;
+            assertTrue("sender must persist exactly the two discovered recipients",
+                    senderStore.enqueueWithRecipientSnapshot(messageId, peerA, body,
+                            System.currentTimeMillis(), fixedRecipients));
+            assertEquals(2, senderStore.loadTargets(messageId).size());
+
+            Method retry = TrackingService.class.getDeclaredMethod(
+                    "retryPendingLanChatMessages", boolean.class);
+            retry.setAccessible(true);
+            retry.invoke(serviceA, true);
+
+            DatagramPacket messageForB = receiveDatagram(endpointB.socket);
+            DatagramPacket messageForC = receiveDatagram(endpointC.socket);
+            JSONObject messageB = LanP2pProtocol.decode(
+                    messageForB.getData(), messageForB.getOffset(), messageForB.getLength(),
+                    "your_private_secret_key");
+            JSONObject messageC = LanP2pProtocol.decode(
+                    messageForC.getData(), messageForC.getOffset(), messageForC.getLength(),
+                    "your_private_secret_key");
+            for (JSONObject message : new JSONObject[]{messageB, messageC}) {
+                assertEquals("chat.message", message.optString("type"));
+                assertEquals(messageId, message.optString("message_id"));
+                assertEquals(peerA, message.optString("sender_peer_id"));
+                assertEquals(body, message.optString("body"));
+            }
+            assertEquals(peerB, messageB.optString("target_peer_id"));
+            assertEquals(peerC, messageC.optString("target_peer_id"));
+
+            setTestDeviceId(serviceB, peerB);
+            serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, messageForB,
+                    android.os.SystemClock.elapsedRealtime(), endpointB.context);
+            DatagramPacket ackFromB = receiveDatagram(endpointA.socket);
+            JSONObject ackB = LanP2pProtocol.decode(
+                    ackFromB.getData(), ackFromB.getOffset(), ackFromB.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.ack", ackB.optString("type"));
+            assertEquals(messageId, ackB.optString("message_id"));
+            assertEquals(peerA, ackB.optString("target_peer_id"));
+            setTestDeviceId(serviceA, peerA);
+            serviceA.handleSecondaryLanRealtimePacket(endpointA.socket, ackFromB,
+                    android.os.SystemClock.elapsedRealtime(), endpointA.context);
+            awaitTargetStatus(senderStore, messageId, peerB, "acked");
+
+            setTestDeviceId(serviceC, peerC);
+            serviceC.handleSecondaryLanRealtimePacket(endpointC.socket, messageForC,
+                    android.os.SystemClock.elapsedRealtime(), endpointC.context);
+            DatagramPacket ackFromC = receiveDatagram(endpointA.socket);
+            JSONObject ackC = LanP2pProtocol.decode(
+                    ackFromC.getData(), ackFromC.getOffset(), ackFromC.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.ack", ackC.optString("type"));
+            assertEquals(messageId, ackC.optString("message_id"));
+            assertEquals(peerA, ackC.optString("target_peer_id"));
+            setTestDeviceId(serviceA, peerA);
+            serviceA.handleSecondaryLanRealtimePacket(endpointA.socket, ackFromC,
+                    android.os.SystemClock.elapsedRealtime(), endpointA.context);
+            awaitTargetStatus(senderStore, messageId, peerC, "acked");
+
+            List<LanChatStore.Target> targets = senderStore.loadTargets(messageId);
+            assertEquals("groupcast must retain only the original B/C recipient snapshot",
+                    2, targets.size());
+            for (LanChatStore.Target target : targets) {
+                assertTrue(peerB.equals(target.peerId) || peerC.equals(target.peerId));
+                assertEquals("each peer ACK must converge independently", "acked", target.status);
+            }
+            assertTrue("sender may complete only after both fixed recipients ACK",
+                    senderStore.allTargetsAcked(messageId));
+
+            for (ServiceDatagramEndpoint endpoint : new ServiceDatagramEndpoint[]{endpointB, endpointC}) {
+                String receiverId = endpoint == endpointB ? peerB : peerC;
+                android.database.Cursor inbox = endpoint.store.getReadableDatabase().rawQuery(
+                        "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                        new String[]{"android:" + receiverId, peerA, messageId});
+                try {
+                    assertTrue(inbox.moveToFirst());
+                    assertEquals("each independent receiver must commit exactly one Inbox row",
+                            1, inbox.getInt(0));
+                } finally {
+                    inbox.close();
+                }
+            }
+        } finally {
+            if (endpointA != null) endpointA.retire();
+            if (endpointB != null) endpointB.retire();
+            if (endpointC != null) endpointC.retire();
+            controllerA.destroy();
+            controllerB.destroy();
+            controllerC.destroy();
+        }
+    }
+
 }
