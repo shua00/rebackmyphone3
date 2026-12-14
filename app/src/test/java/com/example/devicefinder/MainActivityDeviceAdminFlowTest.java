@@ -41,6 +41,7 @@ public class MainActivityDeviceAdminFlowTest {
             ShadowLooper.idleMainLooper();
 
             assertFalse((Boolean) getField(activity, "waitingForDeviceAdmin"));
+            assertFalse((Boolean) getField(activity, "isRequestingPermission"));
             assertTrue((Boolean) getField(activity, "deviceAdminReturnHandled"));
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
             assertNotNull("declining Device Admin must continue to the next guide", dialog);
@@ -64,6 +65,7 @@ public class MainActivityDeviceAdminFlowTest {
             ShadowLooper.idleMainLooper();
 
             assertFalse((Boolean) getField(activity, "waitingForDeviceAdmin"));
+            assertFalse((Boolean) getField(activity, "isRequestingPermission"));
             assertTrue((Boolean) getField(activity, "deviceAdminReturnHandled"));
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
             assertNotNull(dialog);
