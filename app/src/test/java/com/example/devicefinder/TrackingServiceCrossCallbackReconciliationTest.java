@@ -70,6 +70,19 @@ public class TrackingServiceCrossCallbackReconciliationTest {
     }
 
     @Test
+    public void snapshotImplementationMethodsRemainPrivateBehindPackageTestSeams() throws Exception {
+        assertTrue(java.lang.reflect.Modifier.isPrivate(
+                TrackingService.class.getDeclaredMethod(
+                        "currentLanTransferPathSet", ConnectivityManager.class).getModifiers()));
+        assertTrue(java.lang.reflect.Modifier.isPrivate(
+                TrackingService.class.getDeclaredMethod("buildNetworkSnapshot").getModifiers()));
+        assertTrue(java.lang.reflect.Modifier.isPublic(
+                TestTrackingService.class.getDeclaredMethod(
+                        "captureLanPathSetForRefresh", ConnectivityManager.class).getModifiers())
+                == false);
+    }
+
+    @Test
     public void defaultNetworkGenerationAndWifiMembershipCallbacksCanEnumerateLanPathSetTwice()
             throws Exception {
         ServiceController<TestTrackingService> controller =
