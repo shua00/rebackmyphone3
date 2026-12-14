@@ -134,8 +134,8 @@ public class TrackingServiceCrossCallbackReconciliationTest {
                         (Inet4Address) broadcast);
             }
         }
-        throw new org.junit.AssumptionViolatedException(
-                "No usable private IPv4 interface is available for the real TCP socket fixture");
+        throw new AssertionError(
+                "CI must provide a usable private IPv4 interface; real TCP resource test cannot be skipped");
     }
 
     private static void awaitCapture(TestTrackingService service, int expected) throws Exception {
