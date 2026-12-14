@@ -5252,8 +5252,9 @@ public class TrackingServiceLifecycleTest {
                     LanChatListenerPathPlan.class.getDeclaredConstructor(
                             LanNetworkPath.class, List.class);
             planConstructor.setAccessible(true);
-            setField(serviceA, "lanChatListenerPathPlan",
-                    planConstructor.newInstance(primaryPath, Collections.singletonList(secondaryPath)));
+            LanChatListenerPathPlan listenerPathPlan =
+                    planConstructor.newInstance(primaryPath, Collections.singletonList(secondaryPath));
+            setField(serviceA, "lanChatListenerPathPlan", listenerPathPlan);
 
             endpointB = installServiceDatagramEndpoint(serviceB, local.interfaceName,
                     local.address, local.prefixLength, 8887, "secondary-discovery-peer-b");
@@ -5329,6 +5330,39 @@ public class TrackingServiceLifecycleTest {
                     ((LanChatPathRegistry) field(serviceB, "lanChatPathRegistry"))
                             .getFreshPeerRouteBinding(peerA, endpointB.path.snapshotFingerprint(),
                                     android.os.SystemClock.elapsedRealtime()));
+
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, CountDownLatch> pendingB =
+                    (java.util.Map<String, CountDownLatch>) field(serviceB, "pendingPeerChallenges");
+            assertTrue("the completed directed challenge must be consumed", pendingB.isEmpty());
+
+            Method scheduleSecondary = TrackingService.class.getDeclaredMethod(
+                    "scheduleSecondaryPathPeerHellos", LanChatListenerPathPlan.class);
+            scheduleSecondary.setAccessible(true);
+            assertEquals("the current secondary plan must queue one real discovery send",
+                    1, ((Integer) scheduleSecondary.invoke(serviceA, listenerPathPlan)).intValue());
+            DatagramPacket scheduledHello = receiveDatagram(endpointB.socket);
+            JSONObject scheduledEnvelope = LanP2pProtocol.decode(
+                    scheduledHello.getData(), scheduledHello.getOffset(), scheduledHello.getLength(),
+                    "your_private_secret_key");
+            assertEquals("peer.hello", scheduledEnvelope.optString("type"));
+            assertEquals(peerA, scheduledEnvelope.optString("sender_peer_id"));
+            assertFalse("each discovery window must use a fresh nonce",
+                    helloEnvelope.optString("nonce").equals(scheduledEnvelope.optString("nonce")));
+
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, CountDownLatch> pendingA =
+                    (java.util.Map<String, CountDownLatch>) field(serviceA, "pendingPeerChallenges");
+            CountDownLatch scheduledChallenge = pendingA.get(scheduledEnvelope.optString("nonce"));
+            assertNotNull("scheduled beacon must register its challenge before dispatch", scheduledChallenge);
+            setTestDeviceId(serviceB, peerB);
+            serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, scheduledHello,
+                    android.os.SystemClock.elapsedRealtime(), endpointB.context);
+            assertTrue("the current secondary Lease must receive the peer ACK for its scheduled beacon",
+                    scheduledChallenge.await(2, TimeUnit.SECONDS));
+            assertTrue("an already verified route must suppress a redundant directed challenge",
+                    pendingB.isEmpty());
+            awaitVerifiedPeerRoute(serviceA, peerB, secondaryFingerprint);
         } finally {
             if (endpointB != null) endpointB.retire();
             controllerA.destroy();
