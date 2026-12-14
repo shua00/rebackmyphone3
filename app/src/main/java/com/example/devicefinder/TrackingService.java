@@ -1744,10 +1744,17 @@ public class TrackingService extends Service implements LocationListener {
                 scheduleSelfHeal("job-" + jobSource);
 
             // ★ [新增] 2026-11-05 无障碍服务唤醒入口
-            } else if ("ACTION_WAKE_BY_ACCESSIBILITY".equals(action)) {
+            } else if ("ACTION_WAKE_BY_ACCESSIBILITY".equals(action)
+                    || "ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED".equals(action)
+                    || "ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG".equals(action)) {
                 long uptimeMin = (SystemClock.elapsedRealtime() - serviceCreateTimeMs) / 60000;
-                FileLogger.log(this, "ACCESSIBILITY", "♿ 无障碍唤醒，执行自愈 (已运行 " + uptimeMin + " 分钟)");
-                scheduleSelfHeal("accessibility");
+                String accessibilitySource = "ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED".equals(action)
+                        ? "accessibility-connected"
+                        : ("ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG".equals(action)
+                            ? "accessibility-watchdog" : "accessibility-legacy");
+                FileLogger.log(this, "ACCESSIBILITY", "♿ 无障碍唤醒 source="
+                        + accessibilitySource + " (已运行 " + uptimeMin + " 分钟)");
+                scheduleSelfHeal(accessibilitySource);
 
             // ★ [新增] 2026-11-05 组件自救唤醒入口（预留，配套 AlarmManager 兜底使用）
             } else if ("ACTION_WAKE_BY_SMS_RECEIVED".equals(action)
@@ -1759,6 +1766,10 @@ public class TrackingService extends Service implements LocationListener {
             } else if ("ACTION_ALARM_TASK_REMOVED".equals(action)) {
                 FileLogger.log(this, "ALARM", "⏰ 任务划掉兜底 Alarm 唤醒，执行自愈");
                 scheduleSelfHeal("task-removed-alarm");
+
+            } else if ("ACTION_DIALER_8866_RECOVERY".equals(action)) {
+                FileLogger.log(this, "RECOVERY", "拨号盘 8866 人工恢复入口触发自愈");
+                scheduleSelfHeal("dialer-8866");
 
             } else if ("ACTION_LOCK_CHAT".equals(action)) {
                 setChatLocked(true);
@@ -1848,7 +1859,12 @@ public class TrackingService extends Service implements LocationListener {
         switch (action) {
             case "ACTION_WAKE_BY_SMS_RECEIVED": return "SMS_RECEIVED";
             case "ACTION_WAKE_BY_COMPONENT_SELF_HEAL": return "COMPONENT_SELF_HEAL_LEGACY";
-            case "ACTION_WAKE_BY_ACCESSIBILITY": return "ACCESSIBILITY";
+            case "ACTION_WAKE_BY_ACCESSIBILITY": return "ACCESSIBILITY_LEGACY";
+            case "ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED": return "ACCESSIBILITY_CONNECTED";
+            case "ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG": return "ACCESSIBILITY_WATCHDOG";
+            case "ACTION_BOOT_COMPLETED_WAKE_UP": return "BOOT_COMPLETED";
+            case "ACTION_MAIN_ACTIVITY_START": return "MAIN_ACTIVITY";
+            case "ACTION_DIALER_8866_RECOVERY": return "DIALER_8866";
             case "ACTION_JOB_PERIODIC_WAKE_UP": return "JOB_PERIODIC";
             case "ACTION_JOB_TASK_REMOVED_WAKE_UP": return "JOB_TASK_REMOVED";
             case "ACTION_JOB_WAKE_UP": return "JOB_LEGACY_UNCLASSIFIED";
