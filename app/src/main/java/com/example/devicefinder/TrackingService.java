@@ -583,7 +583,7 @@ public class TrackingService extends Service implements LocationListener {
 
     private void refreshPeerRoutesForNetworkChange(String reason) {
         try {
-            JSONObject snapshot = buildNetworkSnapshot();
+            JSONObject snapshot = buildNetworkSnapshotForNetworkRefresh();
             if (!NetworkSnapshotProvider.isNetworkSnapshotComplete(snapshot)) {
                 FileLogger.logD("CHAT", "默认网络快照不完整，保留当前 Peer/Path 状态等待下一次系统事件");
                 return;
@@ -2977,7 +2977,7 @@ public class TrackingService extends Service implements LocationListener {
      * Chat/Transfer network resources must hold lanPathReconcileLock from before this
      * capture until every consumer has reconciled; one-shot endpoint selection is read-only.
      */
-    LanTransferPathSet currentLanTransferPathSet(final ConnectivityManager cm)
+    private LanTransferPathSet currentLanTransferPathSet(final ConnectivityManager cm)
             throws java.io.IOException {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
             throw new java.io.IOException("LAN socket binding requires API 23+");
@@ -2999,6 +2999,16 @@ public class TrackingService extends Service implements LocationListener {
         } catch (Exception failure) {
             throw new java.io.IOException("Unable to enumerate concurrent LAN paths", failure);
         }
+    }
+
+    // Package-private override points keep service callback tests deterministic without
+    // widening the underlying production snapshot methods or changing their contracts.
+    LanTransferPathSet captureLanPathSetForRefresh(ConnectivityManager cm) throws java.io.IOException {
+        return currentLanTransferPathSet(cm);
+    }
+
+    JSONObject buildNetworkSnapshotForNetworkRefresh() {
+        return buildNetworkSnapshot();
     }
 
     /** The one authoritative Network enumeration and all derived selection decisions. */
@@ -4341,7 +4351,7 @@ public class TrackingService extends Service implements LocationListener {
         synchronized (lanPathReconcileLock) {
             try {
                 ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-                final LanTransferPathSet paths = currentLanTransferPathSet(cm);
+                final LanTransferPathSet paths = captureLanPathSetForRefresh(cm);
                 // Publish one complete immutable Path Set to Chat and every Transfer resource.
                 // This prevents each subsystem from independently re-enumerating local interfaces
                 // for the same Network/AP event. Remember whether Chat already retired the primary
@@ -5847,7 +5857,7 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         try {
-            lastPeerRouteGeneration = buildNetworkSnapshot().optLong("network_generation", -1L);
+            lastPeerRouteGeneration = buildNetworkSnapshotForNetworkRefresh().optLong("network_generation", -1L);
             // First callback after (re)registration is one recovery opportunity. Keep this
             // cursor separate because peer-route refresh and diagnostics also read snapshots.
             lastNetworkRefreshGeneration = -1L;
@@ -5947,7 +5957,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    JSONObject buildNetworkSnapshot() {
+    private JSONObject buildNetworkSnapshot() {
         JSONObject out = new JSONObject();
         long captureSequence = NETWORK_SNAPSHOT_SEQUENCE.incrementAndGet();
         try {
