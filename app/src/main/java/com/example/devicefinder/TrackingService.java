@@ -664,6 +664,10 @@ public class TrackingService extends Service implements LocationListener {
     // 多路唤醒若从不同线程同时进入自愈，只允许一个自愈检查在途。
     private final java.util.concurrent.atomic.AtomicBoolean selfHealInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+    // A wake received during startup is coalesced into one post-startup health pass.
+    private final java.util.concurrent.atomic.AtomicBoolean selfHealPendingDuringStartup =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private volatile boolean startupWorkerRunning = false;
 
     // 看门狗线程
     private Thread watchdogThread;
@@ -1055,13 +1059,13 @@ public class TrackingService extends Service implements LocationListener {
 
     private void startStartupInitializationWorker() {
         synchronized (startupStateLock) {
-            if (serviceDestroyed || !ownsStartupState()
-                    || (startupThread != null && startupThread.isAlive())) return;
+            if (serviceDestroyed || !ownsStartupState() || startupWorkerRunning) return;
             startupReady = false;
             startupStage = "WORKER_START";
             startupOutcome = "RUNNING";
             startupFailure = "";
             persistStartupStateLocked();
+            startupWorkerRunning = true;
             Thread worker = new Thread(() -> {
             long startupStartedAt = SystemClock.elapsedRealtime();
             try {
@@ -1231,6 +1235,13 @@ public class TrackingService extends Service implements LocationListener {
                 } else if ("RUNNING".equals(startupOutcome)) {
                     recordStartupTerminal("ABORTED", "Startup worker exited before READY at " + startupStage);
                 }
+                // All startup resource mutations are complete before releasing this gate.
+                startupWorkerRunning = false;
+                if (selfHealPendingDuringStartup.getAndSet(false) && !serviceDestroyed) {
+                    handler.post(() -> {
+                        if (!serviceDestroyed) scheduleSelfHeal("startup-settled");
+                    });
+                }
             }
             }, "TrackingService-Startup");
             startupThread = worker;
@@ -1241,7 +1252,7 @@ public class TrackingService extends Service implements LocationListener {
 
     private boolean retryFailedStartupInitialization() {
         synchronized (startupStateLock) {
-            boolean alive = startupThread != null && startupThread.isAlive();
+            boolean alive = startupWorkerRunning;
             if (!shouldRetryStartupInitialization(startupReady, alive, serviceDestroyed,
                     startupOutcome)) return false;
             FileLogger.log(this, "SERVICE", "检测到完整初始化未完成，按原初始化顺序启动一次恢复重试"
@@ -2148,11 +2159,11 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         try {
-            boolean startupWorkerAlive = startupThread != null && startupThread.isAlive();
             if (shouldDeferSelfHealForStartup(
-                    startupReady, startupWorkerAlive, serviceDestroyed)) {
+                    startupReady, startupWorkerRunning, serviceDestroyed)) {
+                selfHealPendingDuringStartup.set(true);
                 FileLogger.log(this, "SERVICE",
-                        "⏸ 自愈请求并入启动流程：Startup Worker 仍在执行，跳过重复资源注册");
+                        "⏸ 自愈请求并入启动流程：Startup Worker 仍在执行，完成后合并一次健康检查");
                 return;
             }
             if (!startupReady && retryFailedStartupInitialization()) {
@@ -12798,6 +12809,8 @@ public class TrackingService extends Service implements LocationListener {
         handler.removeMessages(MSG_RETRY_RESCUE_LISTENER);
         handler.removeCallbacksAndMessages(null);
 
+        startupWorkerRunning = false;
+        selfHealPendingDuringStartup.set(false);
         if (startupThread != null) {
             startupThread.interrupt();
             startupThread = null;
