@@ -23,14 +23,22 @@ public class KeepAliveJobService extends JobService {
 
     private static final int JOB_ID = 10086;
     private static final long JOB_INTERVAL_MS = 15 * 60 * 1000L;
+    private static final int MAX_START_RETRIES = 3;
+    private static final String PREF_START_RETRY_PREFIX = "keepalive_job_start_retry_v1_";
+
+    static boolean shouldRetryStart(int attempt) {
+        return attempt > 0 && attempt < MAX_START_RETRIES;
+    }
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        final int jobId = params.getJobId();
+        final String retryKey = PREF_START_RETRY_PREFIX + jobId;
         FileLogger.log(this, "JOB",
-                "⏰ JobService 收到系统调度，jobId=" + params.getJobId());
+                "⏰ JobService 收到系统调度，jobId=" + jobId);
 
         Intent intent = new Intent(this, TrackingService.class);
-        intent.setAction(params.getJobId() == 10087
+        intent.setAction(jobId == 10087
                 ? "ACTION_JOB_TASK_REMOVED_WAKE_UP"
                 : "ACTION_JOB_PERIODIC_WAKE_UP");
 
@@ -40,18 +48,30 @@ public class KeepAliveJobService extends JobService {
             } else {
                 startService(intent);
             }
+            getSharedPreferences("device_finder_prefs", MODE_PRIVATE)
+                    .edit().remove(retryKey).apply();
             FileLogger.log(this, "JOB",
-                    "✅ 已提交 TrackingService 启动请求，jobId=" + params.getJobId());
+                    "✅ 已提交 TrackingService 启动请求，jobId=" + jobId);
+            return false;
         } catch (Exception e) {
+            android.content.SharedPreferences prefs =
+                    getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            int attempt = prefs.getInt(retryKey, 0) + 1;
+            boolean retry = shouldRetryStart(attempt);
+            if (retry) prefs.edit().putInt(retryKey, attempt).apply();
+            else prefs.edit().remove(retryKey).apply();
             FileLogger.log(this, "JOB",
-                    "❌ 拉起 TrackingService 失败，jobId=" + params.getJobId()
+                    "❌ 拉起 TrackingService 失败，jobId=" + jobId
+                            + " attempt=" + attempt + " retry=" + retry
                             + " error=" + e.getClass().getSimpleName()
                             + ": " + e.getMessage());
+            // Finish on the next main-loop turn so JobScheduler can apply its own
+            // backoff. The explicit attempt budget prevents an endless one-shot loop.
+            final boolean requestRetry = retry;
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(
+                    () -> jobFinished(params, requestRetry));
+            return true;
         }
-
-        // 本任务只同步提交一次服务启动请求，没有异步 Job 工作。
-        // 返回 false 即表示本次 Job 已完成，不需要再调用 jobFinished()。
-        return false;
     }
 
     @Override
