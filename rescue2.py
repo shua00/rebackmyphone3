@@ -2871,7 +2871,7 @@ def main():
     local_ip = get_local_ip()
     while True:
         print_main_menu(local_ip)
-        choice = input("请输入 (0-8, A-G, T, X): ").strip().upper().rstrip(".、,，")
+        choice = input("请输入 (0-8, A-G, T, X, P): ").strip().upper().rstrip(".、,，")
         if choice == '0': print("退出。"); break
         elif choice == 'X': scan_lan_devices()
         elif choice == 'A': menu_a_server_config()
@@ -2879,6 +2879,7 @@ def main():
         elif choice == 'C': menu_c_message_cleanup(local_ip)
         elif choice == 'D': menu_d_diagnostic()
         elif choice == 'E': menu_e_adb_manager()
+        elif choice == 'G': menu_g_admin_identity()
         elif choice == 'T': menu_f_todo()
         elif choice == '1':
             targets = choose_targets_multi()
