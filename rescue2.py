@@ -1960,9 +1960,17 @@ def adb_install_apk_on_device(device, apk_path, package_name=None,
                  PACKAGE_NAME + "/.MainActivity"],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 encoding="utf-8", errors="replace", timeout=20)
-            launch_ok = launch.returncode == 0
-        return {"device": device, "ok": True, "detail": output,
-                "permission_failed": permission_result["failed"], "launch_ok": launch_ok}
+            launch_output = (launch.stdout or "").strip()
+            launch_ok = launch.returncode == 0 and "Error:" not in launch_output
+        operation_ok = permission_result["failed"] == 0 and (
+            launch_ok is True if configure_devicefinder else True)
+        detail = output
+        if configure_devicefinder:
+            detail += " | 权限失败 {} 项 | 启动请求 {}".format(
+                permission_result["failed"], "已提交" if launch_ok else "失败")
+        return {"device": device, "ok": operation_ok, "installed": True,
+                "detail": detail, "permission_failed": permission_result["failed"],
+                "launch_ok": launch_ok}
     except subprocess.TimeoutExpired:
         return {"device": device, "ok": False, "detail": "安装超时（180秒）"}
     except Exception as exc:
@@ -2008,12 +2016,10 @@ def adb_install_apk_batch(devices, apk_path):
         retry_by_device = {item["device"]: item for item in retry}
         results = [retry_by_device.get(item["device"], item) for item in results]
     for result in results:
-        print("  {} {}: {}".format(I.ok if result["ok"] else I.err,
-              result["device"], result.get("detail", "")))
-        if result["ok"] and configure_devicefinder:
-            print("    权限未成功处理项: {}；启动请求: {}".format(
-                result.get("permission_failed", 0),
-                "已提交" if result.get("launch_ok") else "失败"))
+        status = I.ok if result["ok"] else I.warn if result.get("installed") else I.err
+        print("  {} {}: {}".format(status, result["device"], result.get("detail", "")))
+        if result.get("installed") and configure_devicefinder and not result["ok"]:
+            print("    APK 已安装，但后续授权/启动存在失败项；请按逐项结果处理。")
     success = sum(1 for result in results if result["ok"])
     print("{} 批量安装完成：{}/{} 台成功".format(
         I.ok if success == len(targets) else I.warn, success, len(targets)))
@@ -2531,33 +2537,48 @@ def menu_e_adb_manager():
             media_dir = "screenshots"
             os.makedirs(media_dir, exist_ok=True)
             def capture(device):
-                if c == "6":
-                    artifact = _adb_unique_artifact_name(device, "screen", ".png")
-                    remote = "/sdcard/rescue2_{}.png".format(artifact)
-                    local = os.path.abspath(os.path.join(media_dir, artifact))
-                    shot = subprocess.run(["adb", "-s", device, "shell", "screencap", "-p", remote],
-                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                          encoding="utf-8", errors="replace", timeout=20)
-                else:
-                    artifact = _adb_unique_artifact_name(device, "screen", ".mp4")
-                    remote = "/sdcard/rescue2_{}.mp4".format(artifact)
-                    local = os.path.abspath(os.path.join(media_dir, artifact))
-                    shot = subprocess.run(["adb", "-s", device, "shell", "screenrecord",
-                                            "--time-limit", "10", remote],
-                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                           encoding="utf-8", errors="replace", timeout=25)
+                artifact = _adb_unique_artifact_name(
+                    device, "screen", ".png" if c == "6" else ".mp4")
+                remote = "/sdcard/rescue2_{}".format(artifact)
+                local = os.path.abspath(os.path.join(media_dir, artifact))
                 try:
+                    if c == "6":
+                        shot = subprocess.run(
+                            ["adb", "-s", device, "shell", "screencap", "-p", remote],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", timeout=20)
+                    else:
+                        shot = subprocess.run(
+                            ["adb", "-s", device, "shell", "screenrecord",
+                             "--time-limit", "10", remote],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", timeout=25)
                     if shot.returncode != 0:
                         return {"ok": False, "detail": (shot.stdout or "采集失败")[:240]}
-                    pulled = subprocess.run(["adb", "-s", device, "pull", remote, local],
-                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                             encoding="utf-8", errors="replace", timeout=30)
+                    pulled = subprocess.run(
+                        ["adb", "-s", device, "pull", remote, local],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        encoding="utf-8", errors="replace", timeout=30)
                     if pulled.returncode != 0:
                         return {"ok": False, "detail": (pulled.stdout or "拉取失败")[:240]}
+                    if not os.path.isfile(local) or os.path.getsize(local) == 0:
+                        return {"ok": False, "detail": "拉取命令结束但本地文件不存在或为空"}
                     return {"ok": True, "detail": "已保存 {}".format(local)}
+                except Exception as exc:
+                    return {"ok": False, "detail": "{}: {}".format(type(exc).__name__, exc)}
                 finally:
-                    subprocess.run(["adb", "-s", device, "shell", "rm", "-f", remote],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                    try:
+                        subprocess.run(
+                            ["adb", "-s", device, "shell", "rm", "-f", remote],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                    except Exception:
+                        pass
+                    if os.path.exists(local):
+                        try:
+                            if os.path.getsize(local) == 0:
+                                os.remove(local)
+                        except OSError:
+                            pass
             run_adb_device_batch(devices, capture, "截屏" if c == "6" else "录屏")
         elif c == "8":
             run_adb_device_batch(devices, lambda d: _adb_simple_command(
@@ -2631,9 +2652,17 @@ def menu_e_adb_manager():
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
                 if result.returncode != 0 or not result.stdout:
                     return {"ok": False, "detail": "文件不存在、无权限或为空"}
-                with open(local, "wb") as output:
-                    output.write(result.stdout)
-                return {"ok": True, "detail": "{} ({:.1f}KB)".format(local, len(result.stdout)/1024)}
+                try:
+                    with open(local, "wb") as output:
+                        output.write(result.stdout)
+                    return {"ok": True, "detail": "{} ({:.1f}KB)".format(local, len(result.stdout)/1024)}
+                except Exception:
+                    try:
+                        if os.path.exists(local):
+                            os.remove(local)
+                    except OSError:
+                        pass
+                    raise
             run_adb_device_batch(devices, pull_full_log, "ADB 强制拉取全量日志")
         elif c == "14":
             download_and_install_apk(devices)

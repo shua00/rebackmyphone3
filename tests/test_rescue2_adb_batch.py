@@ -256,5 +256,35 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         exec(compile(module, str(SOURCE), "exec"), namespace)
         self.assertIsNone(namespace["menu_e_adb_manager"]())
 
+
+    def test_devicefinder_install_result_does_not_hide_permission_or_launch_failures(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.index("def adb_install_apk_on_device(")
+        end = source.index("\ndef adb_install_apk_batch(", start)
+        body = source[start:end]
+        self.assertIn('"ok": operation_ok, "installed": True', body)
+        self.assertIn('permission_result["failed"] == 0', body)
+        self.assertIn('launch_ok is True if configure_devicefinder else True', body)
+        self.assertIn('"Error:" not in launch_output', body)
+
+    def test_media_capture_cleanup_runs_even_when_adb_command_raises(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.index('            def capture(device):')
+        end = source.index('            run_adb_device_batch(devices, capture,', start)
+        body = source[start:end]
+        self.assertIn('finally:', body)
+        self.assertIn('["adb", "-s", device, "shell", "rm", "-f", remote]', body)
+        self.assertIn('if os.path.exists(local):', body)
+        self.assertIn('if not os.path.isfile(local) or os.path.getsize(local) == 0:', body)
+
+    def test_full_log_partial_file_is_removed_when_local_write_fails(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.index('            def pull_full_log(device):')
+        end = source.index('            run_adb_device_batch(devices, pull_full_log,', start)
+        body = source[start:end]
+        self.assertIn('except Exception:', body)
+        self.assertIn('os.remove(local)', body)
+        self.assertIn('raise', body)
+
 if __name__ == "__main__":
     unittest.main()
