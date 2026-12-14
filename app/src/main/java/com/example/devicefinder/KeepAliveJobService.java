@@ -30,6 +30,15 @@ public class KeepAliveJobService extends JobService {
         return attempt > 0 && attempt < MAX_START_RETRIES;
     }
 
+    static boolean recordStartFailure(android.content.SharedPreferences prefs, int jobId) {
+        final String retryKey = PREF_START_RETRY_PREFIX + jobId;
+        int attempt = prefs.getInt(retryKey, 0) + 1;
+        boolean retry = shouldRetryStart(attempt);
+        if (retry) prefs.edit().putInt(retryKey, attempt).apply();
+        else prefs.edit().remove(retryKey).apply();
+        return retry;
+    }
+
     @Override
     public boolean onStartJob(JobParameters params) {
         final int jobId = params.getJobId();
@@ -57,9 +66,7 @@ public class KeepAliveJobService extends JobService {
             android.content.SharedPreferences prefs =
                     getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
             int attempt = prefs.getInt(retryKey, 0) + 1;
-            boolean retry = shouldRetryStart(attempt);
-            if (retry) prefs.edit().putInt(retryKey, attempt).apply();
-            else prefs.edit().remove(retryKey).apply();
+            boolean retry = recordStartFailure(prefs, jobId);
             FileLogger.log(this, "JOB",
                     "❌ 拉起 TrackingService 失败，jobId=" + jobId
                             + " attempt=" + attempt + " retry=" + retry

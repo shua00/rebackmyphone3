@@ -5613,4 +5613,54 @@ public class TrackingServiceLifecycleTest {
         assertEquals(0, result);
     }
 
+
+    @Test
+    public void keepAliveJobStartFailureUsesBoundedPersistentRetryBudget() {
+        ServiceController<KeepAliveJobService> controller =
+                Robolectric.buildService(KeepAliveJobService.class).create();
+        try {
+            KeepAliveJobService service = controller.get();
+            android.content.SharedPreferences prefs = service.getSharedPreferences(
+                    "device_finder_prefs", android.content.Context.MODE_PRIVATE);
+            prefs.edit().clear().commit();
+
+            assertTrue("first TrackingService start failure must request JobScheduler retry",
+                    KeepAliveJobService.recordStartFailure(prefs, 10087));
+            assertEquals(1, prefs.getInt("keepalive_job_start_retry_v1_10087", 0));
+
+            assertTrue("second consecutive failure remains within the bounded retry budget",
+                    KeepAliveJobService.recordStartFailure(prefs, 10087));
+            assertEquals(2, prefs.getInt("keepalive_job_start_retry_v1_10087", 0));
+
+            assertFalse("third failure exhausts the retry budget and stops retrying",
+                    KeepAliveJobService.recordStartFailure(prefs, 10087));
+            assertFalse("exhausted retry counter must be cleared",
+                    prefs.contains("keepalive_job_start_retry_v1_10087"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void keepAliveJobRetryBudgetsAreIsolatedByJobId() {
+        ServiceController<KeepAliveJobService> controller =
+                Robolectric.buildService(KeepAliveJobService.class).create();
+        try {
+            KeepAliveJobService service = controller.get();
+            android.content.SharedPreferences prefs = service.getSharedPreferences(
+                    "device_finder_prefs", android.content.Context.MODE_PRIVATE);
+            prefs.edit().clear().commit();
+
+            assertTrue(KeepAliveJobService.recordStartFailure(prefs, 10086));
+            assertTrue(KeepAliveJobService.recordStartFailure(prefs, 10087));
+            assertEquals(1, prefs.getInt("keepalive_job_start_retry_v1_10086", 0));
+            assertEquals(1, prefs.getInt("keepalive_job_start_retry_v1_10087", 0));
+            assertTrue("failure for one job must not exhaust the other job's budget",
+                    KeepAliveJobService.recordStartFailure(prefs, 10086));
+            assertEquals(1, prefs.getInt("keepalive_job_start_retry_v1_10087", 0));
+        } finally {
+            controller.destroy();
+        }
+    }
+
 }
