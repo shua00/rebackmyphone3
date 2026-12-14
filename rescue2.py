@@ -1718,12 +1718,26 @@ def choose_adb_devices(prompt="选择目标设备 (编号/逗号分隔/all，回
 
 
 def choose_adb_device():
-    devices = choose_adb_devices()
-    return devices[0] if devices else None
+    devices = get_adb_devices()
+    if not devices:
+        print("{} ADB 未连接或未授权！".format(I.err))
+        return None
+    if len(devices) == 1:
+        return devices[0]
+    print("\n多个 ADB 设备：")
+    for index, device in enumerate(devices, 1):
+        print("  {}. {}".format(index, device))
+    raw = input("选择单台设备 (回车默认1): ").strip()
+    if not raw:
+        return devices[0]
+    if raw.isdigit() and 0 < int(raw) <= len(devices):
+        return devices[int(raw) - 1]
+    print("{} 设备编号无效。".format(I.err))
+    return None
 
 
 def build_adb_permission_commands():
-    """ADB-grantable app permissions; UI-only special access is intentionally excluded."""
+    """ADB-grantable permissions declared by the app; UI-only special access is excluded."""
     runtime = (
         "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION",
         "POST_NOTIFICATIONS", "READ_PHONE_STATE", "RECEIVE_SMS", "SEND_SMS",
@@ -1734,16 +1748,13 @@ def build_adb_permission_commands():
         ["pm", "grant", PACKAGE_NAME, "android.permission." + name] for name in runtime
     ]
     commands.extend([
-        ["pm", "grant", PACKAGE_NAME, "android.permission.WRITE_SECURE_SETTINGS"],
         ["cmd", "appops", "set", PACKAGE_NAME, "SYSTEM_ALERT_WINDOW", "allow"],
         ["cmd", "appops", "set", PACKAGE_NAME, "START_FOREGROUND", "allow"],
         ["cmd", "appops", "set", PACKAGE_NAME, "RUN_IN_BACKGROUND", "allow"],
         ["cmd", "appops", "set", PACKAGE_NAME, "INSTANT_APP_START_FOREGROUND", "allow"],
-        ["cmd", "appops", "set", PACKAGE_NAME, "MANAGE_EXTERNAL_STORAGE", "allow"],
         ["dumpsys", "deviceidle", "whitelist", "+" + PACKAGE_NAME],
     ])
     return commands
-
 
 def build_adb_install_command(device, apk_path):
     return ["adb", "-s", device, "install", "-r", "-g", "-t", "-d", apk_path]
@@ -1768,7 +1779,7 @@ def adb_grant_all_permissions(device):
         for command, ok, output in results:
             print("  {} {}{}".format(I.ok if ok else I.warn, " ".join(command[1:]),
                   (" -> " + output[:160]) if output else ""))
-        print("  {} 无障碍、设备管理、精确闹钟/全屏通知等特殊授权仍需系统页面确认；不会覆盖其他无障碍服务。".format(I.ping))
+        print("  {} 无障碍、设备管理、忽略电池优化、精确闹钟、全屏通知等特殊授权仍需系统页面确认；不会覆盖其他无障碍服务。".format(I.ping))
     return {"device": device, "succeeded": succeeded, "failed": failed}
 
 
