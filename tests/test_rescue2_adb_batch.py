@@ -303,5 +303,14 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn('finally:', body)
         self.assertIn('os.remove(save_path)', body)
 
+
+    def test_http_listener_ready_event_includes_build_identity_status(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.index('def start_log_receiver():')
+        end = source.index('\ndef _resume_pending_v2_for_peer(', start)
+        body = source[start:end]
+        self.assertIn('build_identity_status=identity_fields.get(', body)
+        self.assertIn('"build_identity_status", "unavailable"', body)
+
 if __name__ == "__main__":
     unittest.main()

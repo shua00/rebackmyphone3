@@ -697,8 +697,12 @@ def start_log_receiver():
         server = ThreadingHTTPServer(("0.0.0.0", LOG_PORT), LogReceiver)
         RECEIVER_OK = True
         local_ip = get_local_ip()
+        identity_fields = _build_identity_fields()
         _diag_event("http_log_receiver_started", bind="0.0.0.0",
-                    port=LOG_PORT, advertised_ip=local_ip)
+                    port=LOG_PORT, advertised_ip=local_ip,
+                    build_identity_status=identity_fields.get(
+                        "build_identity_status", "unavailable"),
+                    build_version=identity_fields.get("build_version", BUILD_VERSION))
         print(f"{I.recv} 内置接收端已启动: http://{local_ip}:{LOG_PORT}/")
         server.serve_forever()
     except Exception as e:
