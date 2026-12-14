@@ -94,6 +94,7 @@ public final class LanTransferPathSet {
         }
 
         Map<LanPathIdentity, LanNetworkPath> eligibleByIdentity = new LinkedHashMap<>();
+        Set<LanPathIdentity> conflictingIdentities = new HashSet<>();
         if (localCandidates != null) {
             for (LanNetworkPath candidate : localCandidates) {
                 if (candidate == null
@@ -104,38 +105,51 @@ public final class LanTransferPathSet {
                 if (representedInterfaces.contains(candidate.interfaceName)
                         || representedAddresses.contains(candidate.localAddress.getHostAddress()))
                     continue;
-                // Reuse the existing strict subnet/broadcast validation for AP candidates.
-                LanTransferPathSelector.select(null, Collections.singletonList(candidate));
+                // Validate candidates independently. A malformed or unbindable AP candidate
+                // must not discard unrelated, otherwise-valid LAN paths in this snapshot.
+                try {
+                    LanTransferPathSelector.select(null, Collections.singletonList(candidate));
+                } catch (IOException invalidCandidate) {
+                    continue;
+                }
                 LanPathIdentity identity = candidate.identity();
-                LanNetworkPath duplicate = eligibleByIdentity.put(identity, candidate);
-                if (duplicate != null && !samePath(duplicate, candidate))
-                    throw new IOException("Conflicting local LAN snapshots share one path identity");
+                LanNetworkPath duplicate = eligibleByIdentity.get(identity);
+                if (duplicate == null && !conflictingIdentities.contains(identity)) {
+                    eligibleByIdentity.put(identity, candidate);
+                } else if (duplicate != null && !samePath(duplicate, candidate)) {
+                    // Two different snapshots for one logical interface identity are
+                    // ambiguous; reject that identity only, not the entire candidate set.
+                    eligibleByIdentity.remove(identity);
+                    conflictingIdentities.add(identity);
+                }
             }
         }
 
-        // Exact-address sockets keep interfaces separate, but they cannot make overlapping
-        // IPv4 subnets unambiguous for return routing. Fail closed only for the conflicting
-        // candidate; never discard already verified Android Network paths.
+        // Conflicts are isolated to the candidate paths involved. A candidate overlapping
+        // an Android Network cannot be safely used; two overlapping unrepresented candidates
+        // are mutually ambiguous. Preserve every unrelated candidate and all Android paths.
         List<LanNetworkPath> eligibleCandidates = new ArrayList<>(eligibleByIdentity.values());
+        Set<LanPathIdentity> rejectedCandidates = new HashSet<>();
         for (int i = 0; i < eligibleCandidates.size(); i++) {
             LanNetworkPath candidate = eligibleCandidates.get(i);
             for (LanNetworkPath active : selected.values()) {
                 if (LanTransferIpv4Subnet.overlaps(candidate.localAddress, candidate.prefixLength,
                         active.localAddress, active.prefixLength)) {
-                    throw new IOException("Unrepresented LAN candidate overlaps an active path: "
-                            + candidate.interfaceName + " with " + active.interfaceName);
+                    rejectedCandidates.add(candidate.identity());
+                    break;
                 }
             }
             for (int j = i + 1; j < eligibleCandidates.size(); j++) {
                 LanNetworkPath other = eligibleCandidates.get(j);
                 if (LanTransferIpv4Subnet.overlaps(candidate.localAddress, candidate.prefixLength,
                         other.localAddress, other.prefixLength)) {
-                    throw new IOException("Unrepresented LAN candidates have overlapping subnets: "
-                            + candidate.interfaceName + " and " + other.interfaceName);
+                    rejectedCandidates.add(candidate.identity());
+                    rejectedCandidates.add(other.identity());
                 }
             }
         }
         for (LanNetworkPath candidate : eligibleCandidates) {
+            if (rejectedCandidates.contains(candidate.identity())) continue;
             LanPathIdentity identity = candidate.identity();
             LanNetworkPath previous = selected.put(identity, candidate);
             if (previous != null && !samePath(previous, candidate))
