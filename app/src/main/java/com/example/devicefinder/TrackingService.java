@@ -1904,6 +1904,9 @@ public class TrackingService extends Service implements LocationListener {
             synchronized (lanPathReconcileCoordinatorLock) {
                 lanPathReconcileRunning = false;
                 if (!serviceDestroyed) {
+                    // Events received while submission was in flight are already present
+                    // in the dirty-reason set; the bounded retry consumes that merged set.
+                    lanPathReconcileRerunRequested = false;
                     pendingLanPathReconcileReasons.addAll(reasons);
                     lanPathReconcileRejectRetryCount++;
                     if (lanPathReconcileRejectRetryCount <= LAN_PATH_RECONCILE_MAX_REJECT_RETRIES) {
