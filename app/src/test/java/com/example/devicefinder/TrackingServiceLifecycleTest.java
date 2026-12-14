@@ -4009,26 +4009,11 @@ public class TrackingServiceLifecycleTest {
 
 
     @Test
-    public void wifiLanCallbackBurstUsesOneQueuedProductionRefreshWorker() throws Exception {
+    public void wifiLanCallbackBurstUsesSharedPathReconcileCoordinator() throws Exception {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
         TrackingService service = controller.get();
-        java.util.concurrent.ThreadPoolExecutor maintenance =
-                (java.util.concurrent.ThreadPoolExecutor) field(service, "maintenanceExecutor");
-        CountDownLatch blockerEntered = new CountDownLatch(1);
-        CountDownLatch releaseBlocker = new CountDownLatch(1);
         try {
-            maintenance.execute(() -> {
-                blockerEntered.countDown();
-                try {
-                    releaseBlocker.await();
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-            assertTrue("maintenance worker must reach the deterministic queue barrier",
-                    blockerEntered.await(2, TimeUnit.SECONDS));
-
             Class<?> callbackType = Class.forName(
                     "com.example.devicefinder.TrackingService$WifiLanNetworkCallback");
             Constructor<?> constructor = callbackType.getDeclaredConstructor(TrackingService.class);
@@ -4040,24 +4025,21 @@ public class TrackingServiceLifecycleTest {
             Network network = ShadowNetwork.newInstance(109);
             LinkProperties links = new LinkProperties();
             links.setInterfaceName("wlan0");
-            int queuedBefore = maintenance.getQueue().size();
 
             onAvailable.invoke(callback, network);
             onLinks.invoke(callback, network, links);
             onLinks.invoke(callback, network, links);
 
-            assertEquals("actual Wi-Fi callback burst must queue one coalesced production refresh",
-                    1, maintenance.getQueue().size() - queuedBefore);
-            java.util.concurrent.atomic.AtomicInteger state =
-                    (java.util.concurrent.atomic.AtomicInteger)
-                            ((java.util.concurrent.ConcurrentHashMap<?, ?>)
-                                    field(service, "coalescedMaintenanceStates"))
-                                    .get("wifi-lan-refresh");
-            assertNotNull("Wi-Fi callback must use the production coalescer key", state);
-            assertTrue("callbacks arriving before execution must mark at most one rerun",
-                    state.get() == 1 || state.get() == 2);
+            assertTrue("Wi-Fi callback burst must schedule the shared Path Reconcile coordinator",
+                    (Boolean) field(service, "lanPathReconcileScheduled"));
+            java.util.Set<?> reasons =
+                    (java.util.Set<?>) field(service, "pendingLanPathReconcileReasons");
+            assertTrue("membership event reason must be retained", reasons.contains("Wi-Fi available"));
+            assertTrue("LinkProperties event reason must be retained",
+                    reasons.contains("Wi-Fi link properties changed"));
+            assertEquals("a queued coordinator has not started a rerun", false,
+                    field(service, "lanPathReconcileRerunRequested"));
         } finally {
-            releaseBlocker.countDown();
             controller.destroy();
         }
     }
