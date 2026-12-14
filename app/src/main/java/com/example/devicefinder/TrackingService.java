@@ -1123,7 +1123,7 @@ public class TrackingService extends Service implements LocationListener {
 
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 recordStartupStage("ICON_VISIBILITY");
-                handleIconVisibility(true);
+                // Launcher visibility is a post-READY effect owned by this Service.
 
                 // SensorManager is kept on the main Looper; these calls are quick and
                 // are posted only after the worker has created the sensor references.
@@ -1208,6 +1208,7 @@ public class TrackingService extends Service implements LocationListener {
                 publishStartupReady(true);
                 recordStartupStage("READY");
                 recordStartupTerminal("READY", "");
+                handleIconVisibility(true);
                 FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
                         + (SystemClock.elapsedRealtime() - startupStartedAt));
             } catch (Exception e) {
@@ -1687,11 +1688,16 @@ public class TrackingService extends Service implements LocationListener {
                 });
 
             // ★ [核心优化] 2026-11-04 新增独立分支处理 JobScheduler 唤醒，避免和 Alarm 冲突
-            } else if ("ACTION_JOB_WAKE_UP".equals(action)) {
+            } else if ("ACTION_JOB_WAKE_UP".equals(action)
+                    || "ACTION_JOB_PERIODIC_WAKE_UP".equals(action)
+                    || "ACTION_JOB_TASK_REMOVED_WAKE_UP".equals(action)) {
                 long uptimeMin = (SystemClock.elapsedRealtime() - serviceCreateTimeMs) / 60000;
-                FileLogger.log(this, "JOB", "💓 JobScheduler 保底唤醒 (已运行 " + uptimeMin + " 分钟)");
+                String jobSource = "ACTION_JOB_TASK_REMOVED_WAKE_UP".equals(action)
+                        ? "task-removed" : "periodic";
+                FileLogger.log(this, "JOB", "💓 JobScheduler " + jobSource
+                        + " 唤醒 (已运行 " + uptimeMin + " 分钟)");
                 // 仅触发后台自愈检查，绝不重新 schedule 闹钟
-                scheduleSelfHeal("job");
+                scheduleSelfHeal("job-" + jobSource);
 
             // ★ [新增] 2026-11-05 无障碍服务唤醒入口
             } else if ("ACTION_WAKE_BY_ACCESSIBILITY".equals(action)) {
@@ -1700,9 +1706,15 @@ public class TrackingService extends Service implements LocationListener {
                 scheduleSelfHeal("accessibility");
 
             // ★ [新增] 2026-11-05 组件自救唤醒入口（预留，配套 AlarmManager 兜底使用）
-            } else if ("ACTION_WAKE_BY_COMPONENT_SELF_HEAL".equals(action)) {
-                FileLogger.log(this, "SERVICE", "🔄 组件自救唤醒，执行后台自愈");
-                scheduleSelfHeal("component");
+            } else if ("ACTION_WAKE_BY_SMS_RECEIVED".equals(action)
+                    || "ACTION_WAKE_BY_COMPONENT_SELF_HEAL".equals(action)) {
+                String wakeKind = "ACTION_WAKE_BY_SMS_RECEIVED".equals(action) ? "sms" : "component";
+                FileLogger.log(this, "SERVICE", "🔄 " + wakeKind + " 组件唤醒，执行后台自愈");
+                scheduleSelfHeal(wakeKind);
+
+            } else if ("ACTION_ALARM_TASK_REMOVED".equals(action)) {
+                FileLogger.log(this, "ALARM", "⏰ 任务划掉兜底 Alarm 唤醒，执行自愈");
+                scheduleSelfHeal("task-removed-alarm");
 
             } else if ("ACTION_LOCK_CHAT".equals(action)) {
                 setChatLocked(true);
@@ -1786,37 +1798,26 @@ public class TrackingService extends Service implements LocationListener {
         return START_STICKY;
     }
 
-    // ==================== 唤醒源日志归类 (2026-11-05 新增) ====================
-    private void logWakeSource(Intent intent) {
-        String source = "未知原因唤醒/冷启动";
-        if (intent != null) {
-            String action = intent.getAction();
-            if (action != null) {
-                switch (action) {
-                    case "ACTION_WAKE_BY_ACCESSIBILITY":
-                        source = "♿ [无障碍服务] 强力注入拉活";
-                        break;
-                    case "ACTION_WAKE_BY_COMPONENT_SELF_HEAL":
-                        source = "🔄 [组件自救] 侧滑销毁瞬间就地复活";
-                        break;
-                    case "ACTION_JOB_WAKE_UP":
-                        source = "⏰ [JobScheduler] 定期保底拉活";
-                        break;
-                    case "ACTION_KEEP_ALIVE":
-                        source = "💓 [Alarm保活闹钟] 15分钟心跳复活";
-                        break;
-                    case "ACTION_ALARM_TRIGGER":
-                        source = "⏰ [上报闹钟] 定时任务主动唤醒";
-                        break;
-                    case "ACTION_HEARTBEAT":
-                        source = "💓 [长心跳] 6小时保底业务唤醒";
-                        break;
-                    default:
-                        source = "📥 业务动作 Action: " + action;
-                        break;
-                }
-            }
+    // Stable source labels keep independent Android recovery channels distinguishable.
+    static String classifyWakeSource(String action) {
+        if (action == null || action.isEmpty()) return "STICKY_OR_COLD_START";
+        switch (action) {
+            case "ACTION_WAKE_BY_SMS_RECEIVED": return "SMS_RECEIVED";
+            case "ACTION_WAKE_BY_COMPONENT_SELF_HEAL": return "COMPONENT_SELF_HEAL_LEGACY";
+            case "ACTION_WAKE_BY_ACCESSIBILITY": return "ACCESSIBILITY";
+            case "ACTION_JOB_PERIODIC_WAKE_UP": return "JOB_PERIODIC";
+            case "ACTION_JOB_TASK_REMOVED_WAKE_UP": return "JOB_TASK_REMOVED";
+            case "ACTION_JOB_WAKE_UP": return "JOB_LEGACY_UNCLASSIFIED";
+            case "ACTION_ALARM_TASK_REMOVED": return "ALARM_TASK_REMOVED";
+            case "ACTION_KEEP_ALIVE": return "ALARM_KEEPALIVE";
+            case "ACTION_ALARM_TRIGGER": return "ALARM_REPORT";
+            case "ACTION_HEARTBEAT": return "ALARM_HEARTBEAT";
+            default: return "BUSINESS_ACTION:" + action;
         }
+    }
+
+    private void logWakeSource(Intent intent) {
+        String source = classifyWakeSource(intent != null ? intent.getAction() : null);
         FileLogger.log(this, "WAKE_SOURCE", "🚩 当前服务启动源: " + source);
     }
 
@@ -2075,6 +2076,11 @@ public class TrackingService extends Service implements LocationListener {
         return hasPrimaryLanPath && !healthy;
     }
 
+    static boolean shouldDeferSelfHealForStartup(
+            boolean ready, boolean startupWorkerAlive, boolean destroyed) {
+        return !ready && startupWorkerAlive && !destroyed;
+    }
+
     private void selfHeal() {
         // 多路唤醒并发到达时合并正在执行的自愈检查；不拦截后续独立唤醒。
         if (!selfHealInFlight.compareAndSet(false, true)) {
@@ -2082,6 +2088,13 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         try {
+            boolean startupWorkerAlive = startupThread != null && startupThread.isAlive();
+            if (shouldDeferSelfHealForStartup(
+                    startupReady, startupWorkerAlive, serviceDestroyed)) {
+                FileLogger.log(this, "SERVICE",
+                        "⏸ 自愈请求并入启动流程：Startup Worker 仍在执行，跳过重复资源注册");
+                return;
+            }
             if (!startupReady && retryFailedStartupInitialization()) {
                 return;
             }
@@ -12816,6 +12829,7 @@ public class TrackingService extends Service implements LocationListener {
         FileLogger.log(this, "SERVICE", "⚠️ 任务栈已被划掉，触发无痕防杀自救...");
 
         Intent restartServiceIntent = new Intent(getApplicationContext(), TrackingService.class);
+        restartServiceIntent.setAction("ACTION_ALARM_TASK_REMOVED");
         restartServiceIntent.setPackage(getPackageName());
         int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_ONE_SHOT;
         PendingIntent restartPi;
