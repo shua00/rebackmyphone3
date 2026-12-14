@@ -42,6 +42,14 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         volatile long networkGeneration = 10L;
         volatile boolean failPathSetCapture;
         volatile LanTransferPathSet pathSetOverride;
+        volatile LanTransferCredentials.Value transferCredentialsOverride;
+
+        @Override LanTransferCredentials.Value loadLanTransferCredentialsForRefresh() throws Exception {
+            return transferCredentialsOverride != null
+                    ? transferCredentialsOverride : super.loadLanTransferCredentialsForRefresh();
+        }
+
+        @Override int lanTransferTcpListenerPortForRefresh() { return 0; }
         volatile CountDownLatch captureEntered;
         volatile CountDownLatch releaseCapture;
 
@@ -105,6 +113,27 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         register.setAccessible(true);
         register.invoke(controller.get());
         return controller;
+    }
+
+    private static LanNetworkPath usablePrivateLocalPath() throws Exception {
+        java.util.Enumeration<java.net.NetworkInterface> interfaces =
+                java.net.NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            java.net.NetworkInterface network = interfaces.nextElement();
+            if (!network.isUp() || network.isLoopback()) continue;
+            for (java.net.InterfaceAddress item : network.getInterfaceAddresses()) {
+                java.net.InetAddress address = item.getAddress();
+                java.net.InetAddress broadcast = item.getBroadcast();
+                if (!(address instanceof Inet4Address) || !(broadcast instanceof Inet4Address)
+                        || item.getNetworkPrefixLength() < 1 || item.getNetworkPrefixLength() > 30
+                        || !LanNetworkPath.isUsableLanIpv4((Inet4Address) address)) continue;
+                return LanNetworkPath.localInterfaceCandidate(network.getName(),
+                        (Inet4Address) address, item.getNetworkPrefixLength(),
+                        (Inet4Address) broadcast);
+            }
+        }
+        throw new org.junit.AssumptionViolatedException(
+                "No usable private IPv4 interface is available for the real TCP socket fixture");
     }
 
     private static void awaitCapture(TestTrackingService service, int expected) throws Exception {
@@ -267,9 +296,13 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             setField(service, "isListeningForRescue", true);
             setField(service, "wifiLanFingerprint", "NO_WIFI");
 
-            LanNetworkPath initial = LanNetworkPath.localInterfaceCandidate("c3-test-ap0",
-                    (Inet4Address) InetAddress.getByName("192.168.77.2"), 24,
-                    (Inet4Address) InetAddress.getByName("192.168.77.255"));
+            LanNetworkPath initial = usablePrivateLocalPath();
+            java.util.Map<String, String> peerSecrets = new java.util.HashMap<>();
+            peerSecrets.put("d2-test-peer", "dGVzdC10cmFuc2Zlci1zZWNyZXQtMzItYnl0ZXM=");
+            java.lang.reflect.Constructor<LanTransferCredentials.Value> credentialsConstructor =
+                    LanTransferCredentials.Value.class.getDeclaredConstructor(String.class, java.util.Map.class);
+            credentialsConstructor.setAccessible(true);
+            service.transferCredentialsOverride = credentialsConstructor.newInstance(null, peerSecrets);
             LanTransferPathSet firstSet = LanTransferPathSet.select(
                     Collections.<LanNetworkPath>emptyList(), Collections.singletonList(initial),
                     Collections.<String>emptySet());
@@ -288,6 +321,18 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             assertNotNull("Chat consumer must publish a Path Plan", chatPlan);
             assertEquals("Chat primary must come from the captured Path Set",
                     initial.identity(), chatPlan.primary().identity());
+
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener> tcpListeners =
+                    (java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener>)
+                            field(service, "lanTransferTcpListeners");
+            LanTransferTcpListener tcpListener = tcpListeners.get(initial.identity());
+            assertNotNull("Transfer TCP consumer must publish its path resource", tcpListener);
+            assertTrue("Transfer TCP listener must bind a real local Socket", tcpListener.isRunning());
+            assertEquals("Transfer TCP resource must use the same Path Generation",
+                    firstVersion, tcpListener.pathVersion());
+            assertEquals("Transfer TCP listener must bind the captured local address",
+                    initial.localAddress, tcpListener.getBoundAddress());
 
             @SuppressWarnings("unchecked")
             java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery> discoveries =
@@ -311,12 +356,18 @@ public class TrackingServiceCrossCallbackReconciliationTest {
                     initial.snapshotFingerprint(), discovery.snapshotFingerprint());
             assertEquals("incomplete snapshot must retain the last Chat Path Generation",
                     firstVersion, lifecycle.versionFor(initial.identity()));
+            assertSame("incomplete snapshot must retain the last TCP listener",
+                    tcpListener, tcpListeners.get(initial.identity()));
+            assertTrue("incomplete snapshot must not revoke the TCP Owner",
+                    tcpListener.pathOwner().isActive());
+            assertTrue("incomplete snapshot must keep the TCP listener running",
+                    tcpListener.isRunning());
             service.failPathSetCapture = false;
 
             // Same logical path, new LinkProperties: both consumers must retain the Generation
             // while Transfer updates its immutable per-path snapshot rather than rebuilding
             // against a separately enumerated topology.
-            LanNetworkPath changed = LanNetworkPath.localInterfaceCandidate("c3-test-ap0",
+            LanNetworkPath changed = LanNetworkPath.localInterfaceCandidate(initial.interfaceName,
                     (Inet4Address) InetAddress.getByName("192.168.78.2"), 24,
                     (Inet4Address) InetAddress.getByName("192.168.78.255"));
             LanTransferPathSet changedSet = LanTransferPathSet.select(
@@ -336,6 +387,13 @@ public class TrackingServiceCrossCallbackReconciliationTest {
                     changed.snapshotFingerprint(), discovery.snapshotFingerprint());
             assertEquals("Transfer resource Owner must remain bound to the shared Path Generation",
                     firstVersion, discovery.pathVersion());
+            assertFalse("TCP listener bound to the retired address must be closed",
+                    tcpListener.isRunning());
+            assertFalse("retired TCP resource Owner must be revoked",
+                    tcpListener.pathOwner().isActive());
+            assertTrue("replacement address is not local in this fixture; no stale TCP listener may remain",
+                    tcpListeners.get(changed.identity()) == null
+                            || !tcpListeners.get(changed.identity()).isRunning());
         } finally {
             featurePrefs.edit().putBoolean("lan_file_transfer_enabled", previousFeature).commit();
             controller.destroy();
