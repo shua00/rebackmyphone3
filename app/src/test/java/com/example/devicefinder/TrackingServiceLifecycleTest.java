@@ -5541,4 +5541,76 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void taskRemovedRecoveryRunsJobWhenExactAndFallbackAlarmsFail() {
+        final java.util.List<String> calls = new java.util.ArrayList<>();
+        int result = TrackingService.scheduleTaskRemovedRecovery(
+                new TrackingService.TaskRemovedRecoveryScheduler() {
+                    @Override public void scheduleExactAlarm() {
+                        calls.add("exact");
+                        throw new IllegalStateException("exact denied");
+                    }
+                    @Override public void scheduleFallbackAlarm() {
+                        calls.add("fallback");
+                        throw new IllegalStateException("fallback denied");
+                    }
+                    @Override public boolean scheduleJob() {
+                        calls.add("job");
+                        return true;
+                    }
+                });
+        assertEquals(Arrays.asList("exact", "fallback", "job"), calls);
+        assertEquals("Job fallback must still be attempted after both Alarm APIs fail",
+                TrackingService.TASK_REMOVED_JOB_SCHEDULED, result);
+    }
+
+    @Test
+    public void taskRemovedRecoveryFallsBackToInexactAlarmAndStillSchedulesJob() {
+        final java.util.List<String> calls = new java.util.ArrayList<>();
+        int result = TrackingService.scheduleTaskRemovedRecovery(
+                new TrackingService.TaskRemovedRecoveryScheduler() {
+                    @Override public void scheduleExactAlarm() {
+                        calls.add("exact");
+                        throw new SecurityException("exact alarm permission unavailable");
+                    }
+                    @Override public void scheduleFallbackAlarm() { calls.add("fallback"); }
+                    @Override public boolean scheduleJob() { calls.add("job"); return true; }
+                });
+        assertEquals(Arrays.asList("exact", "fallback", "job"), calls);
+        assertEquals(TrackingService.TASK_REMOVED_ALARM_SCHEDULED
+                        | TrackingService.TASK_REMOVED_JOB_SCHEDULED, result);
+    }
+
+    @Test
+    public void taskRemovedRecoveryKeepsAlarmWhenJobSchedulerFails() {
+        final java.util.List<String> calls = new java.util.ArrayList<>();
+        int result = TrackingService.scheduleTaskRemovedRecovery(
+                new TrackingService.TaskRemovedRecoveryScheduler() {
+                    @Override public void scheduleExactAlarm() { calls.add("exact"); }
+                    @Override public void scheduleFallbackAlarm() { calls.add("fallback"); }
+                    @Override public boolean scheduleJob() {
+                        calls.add("job");
+                        throw new IllegalStateException("JobScheduler unavailable");
+                    }
+                });
+        assertEquals(Arrays.asList("exact", "job"), calls);
+        assertEquals(TrackingService.TASK_REMOVED_ALARM_SCHEDULED, result);
+    }
+
+    @Test
+    public void taskRemovedRecoveryReportsNoRouteWhenBothSchedulersFail() {
+        int result = TrackingService.scheduleTaskRemovedRecovery(
+                new TrackingService.TaskRemovedRecoveryScheduler() {
+                    @Override public void scheduleExactAlarm() {
+                        throw new IllegalStateException("exact failed");
+                    }
+                    @Override public void scheduleFallbackAlarm() {
+                        throw new IllegalStateException("fallback failed");
+                    }
+                    @Override public boolean scheduleJob() { return false; }
+                });
+        assertEquals(0, result);
+    }
+
 }

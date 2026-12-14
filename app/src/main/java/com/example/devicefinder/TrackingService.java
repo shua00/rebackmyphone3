@@ -12893,7 +12893,37 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    // ★ 补丁3：无痕极速复活（划掉后台后 2 秒内由 AlarmManager + JobScheduler 双路拉活）
+    // ★ 补丁3：Alarm 与 JobScheduler 必须故障隔离；任一路失败不得阻断另一路。
+    interface TaskRemovedRecoveryScheduler {
+        void scheduleExactAlarm() throws Exception;
+        void scheduleFallbackAlarm() throws Exception;
+        boolean scheduleJob() throws Exception;
+    }
+
+    static final int TASK_REMOVED_ALARM_SCHEDULED = 1;
+    static final int TASK_REMOVED_JOB_SCHEDULED = 2;
+
+    static int scheduleTaskRemovedRecovery(TaskRemovedRecoveryScheduler scheduler) {
+        int result = 0;
+        try {
+            scheduler.scheduleExactAlarm();
+            result |= TASK_REMOVED_ALARM_SCHEDULED;
+        } catch (Exception exactFailure) {
+            try {
+                scheduler.scheduleFallbackAlarm();
+                result |= TASK_REMOVED_ALARM_SCHEDULED;
+            } catch (Exception fallbackFailure) {
+                // Keep the JobScheduler path independent even when both Alarm APIs fail.
+            }
+        }
+        try {
+            if (scheduler.scheduleJob()) result |= TASK_REMOVED_JOB_SCHEDULED;
+        } catch (Exception jobFailure) {
+            // Alarm remains scheduled if JobScheduler is unavailable or rejects the job.
+        }
+        return result;
+    }
+
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
@@ -12906,42 +12936,54 @@ public class TrackingService extends Service implements LocationListener {
         lastOnTaskRemovedTime = now;
         FileLogger.log(this, "SERVICE", "⚠️ 任务栈已被划掉，触发无痕防杀自救...");
 
-        Intent restartServiceIntent = new Intent(getApplicationContext(), TrackingService.class);
+        final Context appContext = getApplicationContext();
+        final Intent restartServiceIntent = new Intent(appContext, TrackingService.class);
         restartServiceIntent.setAction("ACTION_ALARM_TASK_REMOVED");
         restartServiceIntent.setPackage(getPackageName());
-        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_ONE_SHOT;
-        PendingIntent restartPi;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            restartPi = PendingIntent.getForegroundService(getApplicationContext(), 1, restartServiceIntent, flags);
-        } else {
-            restartPi = PendingIntent.getService(getApplicationContext(), 1, restartServiceIntent, flags);
-        }
+        final int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_ONE_SHOT;
+        final PendingIntent restartPi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? PendingIntent.getForegroundService(appContext, 1, restartServiceIntent, flags)
+                : PendingIntent.getService(appContext, 1, restartServiceIntent, flags);
+        final AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        final JobScheduler js = (JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
 
-        // 策略A：无痕精准闹钟
-        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-        if (am != null) {
-            long triggerAt = System.currentTimeMillis() + taskRemovedRescueDelayMs;
-            try {
+        int scheduled = scheduleTaskRemovedRecovery(new TaskRemovedRecoveryScheduler() {
+            @Override public void scheduleExactAlarm() {
+                if (am == null) throw new IllegalStateException("AlarmManager unavailable");
+                long triggerAt = System.currentTimeMillis() + taskRemovedRescueDelayMs;
                 am.cancel(restartPi);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, restartPi);
                 } else {
                     am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, restartPi);
                 }
-            } catch (Exception e) {
+            }
+
+            @Override public void scheduleFallbackAlarm() {
+                if (am == null) throw new IllegalStateException("AlarmManager unavailable");
+                long triggerAt = System.currentTimeMillis() + taskRemovedRescueDelayMs;
                 am.set(AlarmManager.RTC_WAKEUP, triggerAt, restartPi);
             }
-        }
 
-        // 策略B：JobScheduler 极速兜底（ID: 10087）
-        try {
-            JobScheduler js = (JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            if (js != null) {
-                JobInfo.Builder builder = new JobInfo.Builder(10087, new ComponentName(this, KeepAliveJobService.class));
-                builder.setMinimumLatency(taskRemovedRescueDelayMs);
-                js.schedule(builder.build());
+            @Override public boolean scheduleJob() {
+                if (js == null) return false;
+                JobInfo job = new JobInfo.Builder(10087,
+                        new ComponentName(TrackingService.this, KeepAliveJobService.class))
+                        .setMinimumLatency(taskRemovedRescueDelayMs)
+                        .build();
+                return js.schedule(job) == JobScheduler.RESULT_SUCCESS;
             }
-        } catch (Exception ignored) {}
+        });
+        if ((scheduled & TASK_REMOVED_ALARM_SCHEDULED) == 0) {
+            FileLogger.log(this, "ALARM", "❌ task-removed Alarm 精确及普通调度均失败");
+        }
+        if ((scheduled & TASK_REMOVED_JOB_SCHEDULED) == 0) {
+            FileLogger.log(this, "JOB", "❌ task-removed JobScheduler 调度失败或不可用");
+        }
+        FileLogger.log(this, "SERVICE", "task-removed recovery scheduled="
+                + scheduled + " (alarm=1, job=2)");
     }
 
     /**
