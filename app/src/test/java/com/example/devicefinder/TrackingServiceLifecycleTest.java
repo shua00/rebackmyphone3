@@ -4790,6 +4790,15 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void keepAliveJobStartRetryBudgetIsFinite() {
+        assertTrue(KeepAliveJobService.shouldRetryStart(1));
+        assertTrue(KeepAliveJobService.shouldRetryStart(2));
+        assertFalse(KeepAliveJobService.shouldRetryStart(0));
+        assertFalse(KeepAliveJobService.shouldRetryStart(3));
+        assertFalse(KeepAliveJobService.shouldRetryStart(4));
+    }
+
+    @Test
     public void startupRecoveryDecisionMatrixCoversB01ThroughB11() {
         // B01-B04: only terminal incomplete startup outcomes are retryable.
         assertTrue(TrackingService.shouldRetryStartupInitialization(false, false, false, "FAILED"));
