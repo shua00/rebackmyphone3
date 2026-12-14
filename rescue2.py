@@ -1855,6 +1855,12 @@ def _adb_safe_serial_name(device):
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(device))[:80] or "device"
 
 
+def _adb_unique_artifact_name(device, prefix, suffix):
+    """Build a collision-resistant local/remote artifact name for one ADB operation."""
+    return "{}_{}_{}{}".format(
+        prefix, _adb_safe_serial_name(device), uuid.uuid4().hex, suffix)
+
+
 def adb_grant_all_permissions(device):
     results = []
     for command in build_adb_permission_commands():
@@ -2491,16 +2497,17 @@ def menu_e_adb_manager():
             os.makedirs(media_dir, exist_ok=True)
             timestamp = time.strftime("%Y%m%d_%H%M%S")
             def capture(device):
-                serial = _adb_safe_serial_name(device)
                 if c == "6":
-                    remote = "/sdcard/rescue2_screen_{}.png".format(serial)
-                    local = os.path.abspath(os.path.join(media_dir, "screen_{}_{}.png".format(serial, timestamp)))
+                    artifact = _adb_unique_artifact_name(device, "screen", ".png")
+                    remote = "/sdcard/rescue2_{}.png".format(artifact)
+                    local = os.path.abspath(os.path.join(media_dir, artifact))
                     shot = subprocess.run(["adb", "-s", device, "shell", "screencap", "-p", remote],
                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                           encoding="utf-8", errors="replace", timeout=20)
                 else:
-                    remote = "/sdcard/rescue2_screen_{}.mp4".format(serial)
-                    local = os.path.abspath(os.path.join(media_dir, "screen_{}_{}.mp4".format(serial, timestamp)))
+                    artifact = _adb_unique_artifact_name(device, "screen", ".mp4")
+                    remote = "/sdcard/rescue2_{}.mp4".format(artifact)
+                    local = os.path.abspath(os.path.join(media_dir, artifact))
                     shot = subprocess.run(["adb", "-s", device, "shell", "screenrecord",
                                             "--time-limit", "10", remote],
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2585,9 +2592,8 @@ def menu_e_adb_manager():
             def pull_full_log(device):
                 remote = "/sdcard/Android/data/{}/files/device_log.txt".format(PACKAGE_NAME)
                 os.makedirs("received_logs", exist_ok=True)
-                local = os.path.abspath(os.path.join(
-                    "received_logs", "adb_pull_{}_{}.log".format(
-                        _adb_safe_serial_name(device), time.strftime("%Y%m%d_%H%M%S"))))
+                artifact = _adb_unique_artifact_name(device, "adb_pull", ".log")
+                local = os.path.abspath(os.path.join("received_logs", artifact))
                 result = subprocess.run(["adb", "-s", device, "exec-out", "cat", remote],
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
                 if result.returncode != 0 or not result.stdout:

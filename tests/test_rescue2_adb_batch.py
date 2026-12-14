@@ -99,6 +99,61 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn("def _adb_safe_serial_name(device):", source)
 
 
+    def test_unique_artifact_names_do_not_collide_for_same_or_sanitized_serial(self):
+        import uuid
+        node = _function_node("_adb_unique_artifact_name")
+        safe = _function_node("_adb_safe_serial_name")
+        module = ast.Module(body=[safe, node], type_ignores=[])
+        namespace = {"re": __import__("re"), "uuid": uuid}
+        exec(compile(module, str(SOURCE), "exec"), namespace)
+        build = namespace["_adb_unique_artifact_name"]
+        first = build("192.168.1.2:5555", "screen", ".png")
+        second = build("192.168.1.2:5555", "screen", ".png")
+        sanitized_collision = build("usb/A", "screen", ".png")
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(first, sanitized_collision)
+        self.assertTrue(first.startswith("screen_192.168.1.2_5555_"))
+        self.assertTrue(first.endswith(".png"))
+
+    def test_keepalive_injection_runs_seven_commands_on_exact_serial_and_reports_each(self):
+        import subprocess
+        import threading
+        import uuid
+        build = _function_node("build_adb_one_click_injection_commands")
+        inject = _function_node("adb_inject_keepalive_and_hidden_permissions")
+        calls = []
+        class FakeResult:
+            def __init__(self, returncode, stdout):
+                self.returncode, self.stdout = returncode, stdout
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return FakeResult(0 if len(calls) != 4 else 1,
+                              "ok" if len(calls) != 4 else "permission denied")
+        namespace = {
+            "PACKAGE_NAME": "com.example.devicefinder",
+            "subprocess": type("Subprocess", (), {"run": staticmethod(fake_run)})(),
+            "print_lock": threading.Lock(),
+            "print": lambda *args, **kwargs: None,
+            "I": type("Icons", (), {"ok":"+","warn":"!","ping":"?"})(),
+        }
+        module = ast.Module(body=[build, inject], type_ignores=[])
+        exec(compile(module, str(SOURCE), "exec"), namespace)
+        result = namespace["adb_inject_keepalive_and_hidden_permissions"]("usb-A")
+        self.assertEqual(len(calls), 7)
+        self.assertTrue(all(call[:3] == ["adb", "-s", "usb-A"] for call in calls))
+        self.assertEqual(result["succeeded"], 6)
+        self.assertEqual(result["failed"], 1)
+        self.assertFalse(result["results"][3]["ok"])
+        self.assertEqual(result["results"][3]["detail"], "permission denied")
+
+    def test_media_and_full_log_artifacts_use_per_operation_unique_names(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertIn('_adb_unique_artifact_name(device, "screen", ".png")', source)
+        self.assertIn('_adb_unique_artifact_name(device, "screen", ".mp4")', source)
+        self.assertIn('_adb_unique_artifact_name(device, "adb_pull", ".log")', source)
+        self.assertIn('"/sdcard/rescue2_{}.png".format(artifact)', source)
+        self.assertIn('"/sdcard/rescue2_{}.mp4".format(artifact)', source)
+
     def test_batch_executor_keeps_partial_success_and_device_isolation(self):
         import concurrent.futures
         import threading
