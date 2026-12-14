@@ -79,6 +79,8 @@ import uuid
 import sys
 import json as _json
 import gzip
+import hashlib
+from build_identity import load_build_identity
 import os
 import re
 import subprocess
@@ -159,6 +161,27 @@ DEFAULT_CONFIG_URL = "https://your-config-url.com/config.txt"
 LOG_PORT = _read_env_port("DF_RESCUE_LOG_PORT", 9090)
 UDP_DEVICE_PORT = _read_env_port("DF_RESCUE_UDP_DEVICE_PORT", 8888)
 UDP_PORT = _read_env_port("DF_RESCUE_UDP_LISTEN_PORT", 8889)  # 独立监听端口
+
+COMPONENT = "RS"
+RUNTIME_INSTANCE_ID = uuid.uuid4().hex
+CONFIG_FINGERPRINT_INPUT = {
+    "log_port": LOG_PORT,
+    "udp_device_port": UDP_DEVICE_PORT,
+    "udp_listen_port": UDP_PORT,
+    "peer_ports": list(_read_peer_ports()),
+}
+
+
+def _build_identity_fields():
+    config_fingerprint = hashlib.sha256(
+        _json.dumps(CONFIG_FINGERPRINT_INPUT, sort_keys=True,
+                    separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    return load_build_identity(
+        COMPONENT, BUILD_VERSION, PROTOCOL_VERSION, __file__,
+        RUNTIME_INSTANCE_ID, config_fingerprint
+    )
+
 UDP_LISTENER_SOCKET = None
 _V2_STOP_EVENT = threading.Event()
 UDP_CHAT_SEND_LOCK = threading.Lock()
@@ -509,37 +532,59 @@ def send_udp_and_wait(command_str, target_ip="255.255.255.255", wait_sec=15, wai
             return
     print(f"{I.warn} 所有设备未响应")
 
-def choose_targets_multi(prompt="选择目标 (编号/逗号/all/回车全选/IP): "):
-    with _state_lock: devices = dict(DISCOVERED_DEVICES)
+def choose_targets_multi(prompt="选择目标 (编号/逗号/all/回车全选/0返回/IP/scan): "):
+    """Select UDP targets consistently; explicit cancel never becomes broadcast."""
+    with _state_lock:
+        devices = dict(DISCOVERED_DEVICES)
+    dev_list = list(devices.items())
     if devices:
-        print(f"\n当前已知设备（{len(devices)} 台）：")
-        dev_list = list(devices.items())
+        print("\n当前已知设备（{} 台）：".format(len(devices)))
         now = time.time()
         for i, (dev_id, info) in enumerate(dev_list, 1):
             ip = info.get("source_ip_lan") or info.get("source_ip") or info.get("ip", "?")
-            batt = f"{info.get('battery', '?')}%"
+            batt = "{}%".format(info.get("battery", "?"))
             last = max(info.get("last_seen", 0), info.get("last_log", 0), info.get("last_chat", 0))
             ago = max(0, int(now - last))
-            ago_str = f"{ago}秒前" if ago < 60 else (f"{ago//60}分钟前" if ago < 3600 else f"{ago//3600}小时前")
+            ago_str = "{}秒前".format(ago) if ago < 60 else ("{}分钟前".format(ago // 60) if ago < 3600 else "{}小时前".format(ago // 3600))
             tag = "" if info.get("last_seen", 0) > 0 else " [仅UDP]"
-            print(f"  {i}. {dev_id:<26} ({ip:<15}){tag:<10} {batt:<8} {ago_str}")
-    else:
-        print("\n当前没有已知设备")
-        dev_list = []
-    print("\n请选择目标: 编号(1,2)/all/回车全选/IP/scan")
+            print("  {}. {:<26} ({:<15}){:<10} {:<8} {}".format(i, dev_id, ip, tag, batt, ago_str))
+    else: print("\n当前没有已知设备")
+    print("\n请选择目标: 编号(1,2)/all/回车全选/0返回/IP/scan")
     choice = input(prompt).strip()
+    lowered = choice.lower()
+    if lowered in ("0", "q", "quit", "back", "返回", "取消"):
+        print("{} 已取消目标选择。".format(I.ping)); return []
     if not choice:
-        return ["255.255.255.255"] if not devices else [(info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) for info in devices.values() if (info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) not in (None, "", "0.0.0.0")]
-    if choice.lower() == "scan":
-        scan_lan_devices()
-        return choose_targets_multi(prompt)
-    if choice.lower() == "all":
-        return ["255.255.255.255"] if not devices else [(info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) for info in devices.values() if (info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) not in (None, "", "0.0.0.0")]
+        if not devices:
+            print("{} 未发现已知设备，按回车将使用 UDP 广播；输入 0 可取消。".format(I.warn))
+            return ["255.255.255.255"]
+        selected = [(info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) for info in devices.values()]
+        selected = [ip for ip in selected if ip not in (None, "", "0.0.0.0")]
+        if not selected: print("{} 已知设备没有可用 IP，操作已取消。".format(I.warn))
+        return selected
+    if lowered == "scan":
+        scan_lan_devices(); return choose_targets_multi(prompt)
+    if lowered in ("all", "*", "全部", "所有"):
+        if not devices: return ["255.255.255.255"]
+        selected = [(info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) for info in devices.values()]
+        selected = [ip for ip in selected if ip not in (None, "", "0.0.0.0")]
+        if not selected: print("{} 已知设备没有可用 IP，操作已取消。".format(I.warn))
+        return selected
     if is_valid_ip(choice): return [choice]
     try:
-        idxs = [int(x.strip()) for x in choice.split(",") if x.strip().isdigit()]
-        return [(dev_list[i - 1][1].get("source_ip_lan") or dev_list[i - 1][1].get("source_ip") or dev_list[i - 1][1].get("ip")) for i in idxs if 0 < i <= len(dev_list)]
-    except Exception: return []
+        parts = [part.strip() for part in choice.replace("，", ",").split(",")]
+        if not parts or any(not part.isdigit() for part in parts): raise ValueError("请输入有效设备编号、all、IP、scan 或 0 返回")
+        indexes = [int(part) for part in parts]
+        if any(index < 1 or index > len(dev_list) for index in indexes): raise ValueError("设备编号超出范围，请重新选择")
+        selected = []
+        for index in indexes:
+            info = dev_list[index - 1][1]
+            ip = info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")
+            if ip and ip != "0.0.0.0" and ip not in selected: selected.append(ip)
+        if not selected: raise ValueError("所选设备没有可用 IP")
+        return selected
+    except ValueError as exc:
+        print("{} {}；本次操作未执行。".format(I.err, exc)); return []
 
 # ===== HTTP 接收端 =====
 class LogReceiver(BaseHTTPRequestHandler):
@@ -652,8 +697,12 @@ def start_log_receiver():
         server = ThreadingHTTPServer(("0.0.0.0", LOG_PORT), LogReceiver)
         RECEIVER_OK = True
         local_ip = get_local_ip()
+        identity_fields = _build_identity_fields()
         _diag_event("http_log_receiver_started", bind="0.0.0.0",
-                    port=LOG_PORT, advertised_ip=local_ip)
+                    port=LOG_PORT, advertised_ip=local_ip,
+                    build_identity_status=identity_fields.get(
+                        "build_identity_status", "unavailable"),
+                    build_version=identity_fields.get("build_version", BUILD_VERSION))
         print(f"{I.recv} 内置接收端已启动: http://{local_ip}:{LOG_PORT}/")
         server.serve_forever()
     except Exception as e:
@@ -1600,10 +1649,16 @@ def scan_lan_devices():
         print(f"  {dev_id:<28} {ip:<16} {info.get('battery', '?')}%")
 
 def periodic_probe(target_ip):
-    s = input("探测间隔秒数（回车默认 60）: ").strip()
-    interval = int(s) if s.isdigit() and int(s) > 0 else 60
-    s = input("总探测时长秒数（回车默认 600）: ").strip()
-    duration = int(s) if s.isdigit() and int(s) > 0 else 600
+    s = input("探测间隔秒数（回车默认 60，0返回）: ").strip()
+    if s == "0": return
+    if s and (not s.isdigit() or int(s) < 1):
+        print("{} 间隔必须是正整数，本次操作已取消。".format(I.err)); return
+    interval = int(s) if s else 60
+    s = input("总探测时长秒数（回车默认 600，0返回）: ").strip()
+    if s == "0": return
+    if s and (not s.isdigit() or int(s) < 1):
+        print("{} 时长必须是正整数，本次操作已取消。".format(I.err)); return
+    duration = int(s) if s else 600
     local_ip = get_local_ip()
     cmd = f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report"
     print(f"\n{I.ping} 每 {interval} 秒探测一次，持续 {duration} 秒...")
@@ -1661,16 +1716,317 @@ def get_adb_devices():
         return [line.split("\t")[0] for line in result.stdout.strip().split("\n")[1:] if "\tdevice" in line]
     except Exception: return []
 
+def parse_adb_device_selection(raw, devices):
+    """Parse 1-based indexes, comma-separated indexes, or all."""
+    available = list(devices or [])
+    if not available: return []
+    value = str(raw or "").strip().lower()
+    if not value: return [available[0]]
+    if value in ("0", "q", "quit", "back", "返回", "取消"):
+        return []
+    if value in ("all", "*", "全部", "所有"): return available[:]
+    selected = []
+    for item in value.replace("，", ",").split(","):
+        item = item.strip()
+        if not item.isdigit(): raise ValueError("请输入设备编号，多个编号用逗号分隔，或输入 all")
+        index = int(item)
+        if index < 1 or index > len(available): raise ValueError("设备编号超出范围: {}".format(item))
+        device = available[index - 1]
+        if device not in selected: selected.append(device)
+    return selected
+
+
+def choose_adb_devices(prompt="选择目标设备 (编号/逗号分隔/all，回车默认第1台，0返回): "):
+    devices = get_adb_devices()
+    if not devices:
+        print("{} ADB 未发现已连接且已授权的设备！".format(I.err))
+        return []
+    print("\nADB 在线设备（{} 台）：".format(len(devices)))
+    for i, dev in enumerate(devices, 1): print("  {}. {}".format(i, dev))
+    try: selected = parse_adb_device_selection(input(prompt), devices)
+    except ValueError as exc:
+        print("{} {}".format(I.err, exc))
+        return []
+    print("{} 本次目标：{}".format(I.ping, ", ".join(selected)))
+    return selected
+
+
 def choose_adb_device():
     devices = get_adb_devices()
     if not devices:
-        print(f"{I.err} ADB 未连接或未授权！")
+        print("{} ADB 未连接或未授权！".format(I.err))
         return None
-    if len(devices) == 1: return devices[0]
+    if len(devices) == 1:
+        return devices[0]
     print("\n多个 ADB 设备：")
-    for i, dev in enumerate(devices, 1): print(f"  {i}. {dev}")
-    choice = input("选择 (回车默认 1): ").strip()
-    return devices[int(choice)-1] if choice.isdigit() and 0 < int(choice) <= len(devices) else devices[0]
+    for index, device in enumerate(devices, 1):
+        print("  {}. {}".format(index, device))
+    raw = input("选择单台设备 (回车默认1): ").strip()
+    if not raw:
+        return devices[0]
+    if raw.isdigit() and 0 < int(raw) <= len(devices):
+        return devices[int(raw) - 1]
+    print("{} 设备编号无效。".format(I.err))
+    return None
+
+
+def build_adb_permission_commands():
+    """ADB-grantable permissions declared by the app; UI-only special access is excluded."""
+    runtime = (
+        "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION",
+        "POST_NOTIFICATIONS", "READ_PHONE_STATE", "RECEIVE_SMS", "SEND_SMS",
+        "ACTIVITY_RECOGNITION", "NEARBY_WIFI_DEVICES",
+        "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+    )
+    commands = [
+        ["pm", "grant", PACKAGE_NAME, "android.permission." + name] for name in runtime
+    ]
+    commands.extend([
+        ["cmd", "appops", "set", PACKAGE_NAME, "SYSTEM_ALERT_WINDOW", "allow"],
+        ["cmd", "appops", "set", PACKAGE_NAME, "START_FOREGROUND", "allow"],
+        ["cmd", "appops", "set", PACKAGE_NAME, "RUN_IN_BACKGROUND", "allow"],
+        ["cmd", "appops", "set", PACKAGE_NAME, "INSTANT_APP_START_FOREGROUND", "allow"],
+        ["dumpsys", "deviceidle", "whitelist", "+" + PACKAGE_NAME],
+    ])
+    return commands
+
+def build_adb_install_command(device, apk_path, grant_permissions=True):
+    command = ["adb", "-s", device, "install", "-r", "-t", "-d"]
+    if grant_permissions:
+        command.append("-g")
+    command.append(apk_path)
+    return command
+
+
+
+
+def build_adb_one_click_injection_commands():
+    """Legacy Rescue2 keep-alive/hidden-access batch; failures are reported per command."""
+    return [
+        ["cmd", "appops", "set", PACKAGE_NAME, "START_FOREGROUND", "allow"],
+        ["cmd", "appops", "set", PACKAGE_NAME, "RUN_IN_BACKGROUND", "allow"],
+        ["cmd", "appops", "set", PACKAGE_NAME, "INSTANT_APP_START_FOREGROUND", "allow"],
+        ["pm", "grant", PACKAGE_NAME, "android.permission.WRITE_SECURE_SETTINGS"],
+        ["dumpsys", "deviceidle", "whitelist", "+" + PACKAGE_NAME],
+        ["cmd", "appops", "write-settings"],
+        ["cmd", "appops", "set", PACKAGE_NAME, "SYSTEM_ALERT_WINDOW", "allow"],
+    ]
+
+
+def adb_inject_keepalive_and_hidden_permissions(device):
+    """Run the historical one-click injection sequence on exactly one ADB serial."""
+    results = []
+    for command in build_adb_one_click_injection_commands():
+        try:
+            result = subprocess.run(
+                ["adb", "-s", device, "shell"] + command,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                encoding="utf-8", errors="replace", timeout=15)
+            output = (result.stdout or "").strip()
+            results.append({"command": command, "ok": result.returncode == 0,
+                            "detail": output})
+        except Exception as exc:
+            results.append({"command": command, "ok": False,
+                            "detail": "{}: {}".format(type(exc).__name__, exc)})
+    succeeded = sum(1 for item in results if item["ok"])
+    failed = len(results) - succeeded
+    with print_lock:
+        print("\n{} {} 一键注入：成功 {} 项，失败/系统不支持 {} 项".format(
+            I.ok if failed == 0 else I.warn, device, succeeded, failed))
+        for item in results:
+            command_text = " ".join(item["command"])
+            detail = (" -> " + item["detail"][:180]) if item["detail"] else ""
+            print("  {} {}{}".format(I.ok if item["ok"] else I.warn,
+                                      command_text, detail))
+        print("  {} WRITE_SECURE_SETTINGS 等受系统版本、签名/权限级别限制；失败会如实列出，不伪报成功。".format(I.ping))
+        print("  {} 无障碍、设备管理等系统页面授权仍需用户确认。".format(I.ping))
+    return {"device": device, "succeeded": succeeded, "failed": failed,
+            "results": results}
+
+
+def run_adb_device_batch(devices, operation, label):
+    """Run one independent operation per selected serial with bounded concurrency."""
+    targets = list(dict.fromkeys(devices or []))
+    if not targets:
+        print("{} 未选择 ADB 目标设备。".format(I.warn))
+        return []
+    results_by_device = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+        futures = {pool.submit(operation, device): device for device in targets}
+        for future in concurrent.futures.as_completed(futures):
+            device = futures[future]
+            try:
+                result = future.result()
+                if not isinstance(result, dict):
+                    result = {"ok": bool(result), "detail": str(result)}
+                elif "ok" not in result:
+                    if "failed" in result:
+                        result = {**result, "ok": result["failed"] == 0,
+                                  "detail": "成功 {} 项，失败/不适用 {} 项".format(
+                                      result.get("succeeded", 0), result.get("failed", 0))}
+                    else:
+                        result = {**result, "ok": True,
+                                  "detail": result.get("detail", "检查流程已完成；详见逐项状态输出")}
+            except Exception as exc:
+                result = {"ok": False, "detail": "{}: {}".format(type(exc).__name__, exc)}
+            results_by_device[device] = result
+    ordered = []
+    for device in targets:
+        result = results_by_device[device]
+        ordered.append({"device": device, **result})
+        with print_lock:
+            print("  {} {}: {}".format(I.ok if result.get("ok") else I.err,
+                                        device, result.get("detail", "")))
+    success = sum(1 for item in ordered if item.get("ok"))
+    print("{} {} 完成：{}/{} 台成功".format(
+        I.ok if success == len(targets) else I.warn, label, success, len(targets)))
+    return ordered
+
+
+def _adb_safe_serial_name(device):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(device))[:80] or "device"
+
+
+def _adb_unique_artifact_name(device, prefix, suffix):
+    """Build a collision-resistant local/remote artifact name for one ADB operation."""
+    return "{}_{}_{}{}".format(
+        prefix, _adb_safe_serial_name(device), uuid.uuid4().hex, suffix)
+
+
+def adb_grant_all_permissions(device):
+    results = []
+    for command in build_adb_permission_commands():
+        try:
+            result = subprocess.run(
+                ["adb", "-s", device, "shell"] + command,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                encoding="utf-8", errors="replace", timeout=15)
+            results.append((command, result.returncode == 0, (result.stdout or "").strip()))
+        except Exception as exc:
+            results.append((command, False, type(exc).__name__))
+    succeeded = sum(1 for _, ok, _ in results if ok)
+    failed = len(results) - succeeded
+    with print_lock:
+        print("\n{} {} 权限执行：成功 {} 项，失败/不适用 {} 项".format(
+            I.ok if failed == 0 else I.warn, device, succeeded, failed))
+        for command, ok, output in results:
+            print("  {} {}{}".format(I.ok if ok else I.warn, " ".join(command[1:]),
+                  (" -> " + output[:160]) if output else ""))
+        print("  {} 无障碍、设备管理、忽略电池优化、精确闹钟、全屏通知等特殊授权仍需系统页面确认；不会覆盖其他无障碍服务。".format(I.ping))
+    return {"device": device, "succeeded": succeeded, "failed": failed}
+
+
+def adb_install_apk_on_device(device, apk_path, package_name=None,
+                             configure_devicefinder=False, allow_uninstall=False):
+    if not os.path.isfile(apk_path):
+        return {"device": device, "ok": False, "detail": "APK 文件不存在"}
+    try:
+        result = subprocess.run(
+            build_adb_install_command(device, apk_path, configure_devicefinder),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding="utf-8", errors="replace", timeout=180)
+        output = (result.stdout or "").strip()
+        if result.returncode != 0 or "Success" not in output:
+            if allow_uninstall and package_name and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output:
+                print("{} {} 检测到签名冲突，按用户确认尝试移除旧包...".format(I.warn, device))
+                uninstall = subprocess.run(
+                    ["adb", "-s", device, "uninstall", package_name],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace", timeout=60)
+                uninstall_output = (uninstall.stdout or "").strip()
+                if uninstall.returncode != 0 or "Success" not in uninstall_output:
+                    shell_uninstall = subprocess.run(
+                        ["adb", "-s", device, "shell", "pm", "uninstall", package_name],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        encoding="utf-8", errors="replace", timeout=60)
+                    uninstall_output += " | " + (shell_uninstall.stdout or "").strip()
+                    if shell_uninstall.returncode != 0 or "Success" not in (shell_uninstall.stdout or ""):
+                        return {"device": device, "ok": False,
+                                "detail": "签名冲突；卸载未成功，未禁用旧应用，也未继续安装: " +
+                                          uninstall_output[:500],
+                                "signature_conflict": True}
+                result = subprocess.run(
+                    build_adb_install_command(device, apk_path, configure_devicefinder),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace", timeout=180)
+                output = (result.stdout or "").strip()
+            if result.returncode != 0 or "Success" not in output:
+                return {"device": device, "ok": False, "detail": output or "adb install 失败",
+                        "signature_conflict": bool(package_name) and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output}
+        permission_result = {"failed": 0}
+        launch_ok = None
+        if configure_devicefinder:
+            permission_result = adb_grant_all_permissions(device)
+            launch = subprocess.run(
+                ["adb", "-s", device, "shell", "am", "start", "-n",
+                 PACKAGE_NAME + "/.MainActivity"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                encoding="utf-8", errors="replace", timeout=20)
+            launch_output = (launch.stdout or "").strip()
+            launch_ok = launch.returncode == 0 and "Error:" not in launch_output
+        operation_ok = permission_result["failed"] == 0 and (
+            launch_ok is True if configure_devicefinder else True)
+        detail = output
+        if configure_devicefinder:
+            detail += " | 权限失败 {} 项 | 启动请求 {}".format(
+                permission_result["failed"], "已提交" if launch_ok else "失败")
+        return {"device": device, "ok": operation_ok, "installed": True,
+                "detail": detail, "permission_failed": permission_result["failed"],
+                "launch_ok": launch_ok}
+    except subprocess.TimeoutExpired:
+        return {"device": device, "ok": False, "detail": "安装超时（180秒）"}
+    except Exception as exc:
+        return {"device": device, "ok": False, "detail": "{}: {}".format(type(exc).__name__, exc)}
+
+
+def adb_install_apk_batch(devices, apk_path):
+    targets = list(dict.fromkeys(devices or []))
+    if not targets:
+        print("{} 未选择 ADB 目标设备。".format(I.warn))
+        return []
+    package, _tool = get_apk_info(apk_path)
+    package_name = package if package not in ("未知", "读取失败") else None
+    configure_devicefinder = package_name == PACKAGE_NAME
+    print("\n{} 并行安装 {} -> {} 台设备".format(
+        I.send, os.path.basename(apk_path), len(targets)))
+    if not configure_devicefinder:
+        print("{} APK 包名为 {}：不执行 DeviceFinder 专属授权或启动。".format(
+            I.ping, package))
+    def run_batch(selected, allow_uninstall=False):
+        results = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(selected))) as pool:
+            futures = {
+                pool.submit(adb_install_apk_on_device, device, apk_path, package_name,
+                            configure_devicefinder, allow_uninstall): device
+                for device in selected
+            }
+            for future in concurrent.futures.as_completed(futures):
+                device = futures[future]
+                try:
+                    result = future.result()
+                except Exception as exc:
+                    result = {"device": device, "ok": False, "detail": type(exc).__name__}
+                results.append(result)
+        results.sort(key=lambda item: selected.index(item["device"]))
+        return results
+    results = run_batch(targets)
+    conflicts = [item["device"] for item in results if item.get("signature_conflict")]
+    if conflicts and input(
+            "{} 以下设备存在签名冲突：{}。卸载旧版会清除该应用本地数据，是否继续？(y/N): ".format(
+                I.warn, ", ".join(conflicts))).strip().lower() == "y":
+        retry = run_batch(conflicts, allow_uninstall=True)
+        retry_by_device = {item["device"]: item for item in retry}
+        results = [retry_by_device.get(item["device"], item) for item in results]
+    for result in results:
+        status = I.ok if result["ok"] else I.warn if result.get("installed") else I.err
+        print("  {} {}: {}".format(status, result["device"], result.get("detail", "")))
+        if result.get("installed") and configure_devicefinder and not result["ok"]:
+            print("    APK 已安装，但后续授权/启动存在失败项；请按逐项结果处理。")
+    success = sum(1 for result in results if result["ok"])
+    print("{} 批量安装完成：{}/{} 台成功".format(
+        I.ok if success == len(targets) else I.warn, success, len(targets)))
+    return results
+
 
 def run_adb(device, shell_cmd, timeout=15):
     cmd = ["adb", "-s", device, "shell"] + shell_cmd
@@ -1868,9 +2224,11 @@ def adb_collect_system_info(device):
         else: print(f"  {I.err} 无底层定位缓存")
             
         print("=" * 55)
-        
+        return True
+
     except Exception as e:
         print(f"{I.err} 采集失败: {e}")
+        return False
 
 def adb_check_permissions(device):
     print(f"\n{I.doc} 检查 {device} 权限状态...")
@@ -1937,150 +2295,153 @@ def adb_check_permissions(device):
 
     print("-" * 50)
     print(f"{I.ping} 提示：如果有未授权项，请直接按 E -> 1 给这台设备一键注入权限！")
+    return {"ok": True, "detail": "权限状态检查完成；未授权项请按上方逐项结果处理"}
 
-def download_and_install_apk(device):
-    url = input("\n下载链接 (URL): ").strip()
-    if not url: return
-    token = input("GitHub Token (回车跳过): ").strip() if "github" in url else ""
+def _safe_extract_zip(archive, destination):
+    """Reject ZIP members whose resolved paths escape the extraction directory."""
+    root = os.path.realpath(destination)
+    for member in archive.infolist():
+        target = os.path.realpath(os.path.join(root, member.filename))
+        try:
+            inside = os.path.commonpath((root, target)) == root
+        except ValueError:
+            inside = False
+        if not inside:
+            raise ValueError("ZIP 成员路径越界: {}".format(member.filename))
+    archive.extractall(root)
+
+
+def download_and_install_apk(devices):
+    url = input("\n下载链接 (URL，0返回): ").strip()
+    if not url or url == "0": return
+    token = input("GitHub Token (回车跳过): ").strip() if "github" in url.lower() else ""
     filename = url.split("/")[-1].split("?")[0] or "downloaded_file"
-    local_path = os.path.abspath(filename)
+    suffix = ".zip" if filename.lower().endswith(".zip") else (
+        ".apk" if filename.lower().endswith(".apk") else "")
+    fd, local_path = tempfile.mkstemp(prefix="rescue2_download_", suffix=suffix)
+    os.close(fd)
     headers = {"User-Agent": "Mozilla/5.0"}
-    if token: headers["Authorization"] = f"Bearer {token}"
-    print(f"{I.ping} 下载至: {local_path}")
+    if token: headers["Authorization"] = "Bearer " + token
+    print("{} 下载至临时文件: {}".format(I.ping, local_path))
+    extract_dir = None
     try:
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=60) as response, open(local_path, 'wb') as out_file: shutil.copyfileobj(response, out_file)
-        print(f"{I.ok} 下载完成。")
-    except Exception as e:
-        print(f"{I.err} 下载失败: {e}")
-        return
-    apk_to_install = None
-    if filename.lower().endswith(".zip"):
-        print(f"{I.ping} 解压 ZIP 寻找 APK...")
-        extract_dir = tempfile.mkdtemp(prefix="apk_extract_")
+        with urllib.request.urlopen(req, timeout=60) as response, open(local_path, "wb") as out_file:
+            shutil.copyfileobj(response, out_file)
+        print("{} 下载完成。".format(I.ok))
+        apk_to_install = None
+        if filename.lower().endswith(".zip"):
+            extract_dir = tempfile.mkdtemp(prefix="apk_extract_")
+            with zipfile.ZipFile(local_path, "r") as archive:
+                _safe_extract_zip(archive, extract_dir)
+            candidates = [os.path.join(root, name) for root, _, files in os.walk(extract_dir)
+                          for name in files if name.lower().endswith(".apk")]
+            if candidates: apk_to_install = max(candidates, key=os.path.getsize)
+        elif filename.lower().endswith(".apk"):
+            apk_to_install = local_path
+        if apk_to_install:
+            adb_install_apk_batch(devices, apk_to_install)
+        else:
+            print("{} 下载内容中未找到 APK。".format(I.err))
+    except Exception as exc:
+        print("{} 下载/处理失败: {}: {}".format(I.err, type(exc).__name__, exc))
+    finally:
+        if extract_dir:
+            shutil.rmtree(extract_dir, ignore_errors=True)
         try:
-            with zipfile.ZipFile(local_path, 'r') as zip_ref: zip_ref.extractall(extract_dir)
-            apk_files = [os.path.join(root, file) for root, dirs, files in os.walk(extract_dir) for file in files if file.lower().endswith(".apk")]
-            if apk_files: apk_to_install = sorted(apk_files, key=os.path.getsize, reverse=True)[0]
-        except Exception: pass
-    elif filename.lower().endswith(".apk"): apk_to_install = local_path
-    if apk_to_install:
-        print(f"{I.ping} 安装至 {device} ...")
-        try:
-            subprocess.run(["adb", "-s", device, "install", "-r", "-g", apk_to_install], check=True, capture_output=True, timeout=60)
-            print(f"{I.ok} 安装成功！")
-            subprocess.run(["adb", "-s", device, "shell", "am", "start", "-n", f"{PACKAGE_NAME}/.MainActivity"], capture_output=True)
-        except Exception as e: print(f"{I.err} 安装失败: {e}")
+            if os.path.exists(local_path):
+                os.remove(local_path)
+        except OSError as exc:
+            print("{} 临时下载文件清理失败: {}".format(I.warn, exc))
 
-def install_any_apk(device):
+def install_any_apk(devices=None):
     while True:
-        print("\n--- 📦 任意 APK 安装工具箱 ---")
-        print("  [1] 安装本机 APK (拖拽 / 路径输入，支持多文件)")
-        print("  [2] 在线下载并安装 (URL)")
-        print("  [3] 扫描手机下载目录批量安装 (限 Termux/PC本目录)")
+        print("\n--- 任意 APK 安装工具箱 ---")
+        print("  [1] 安装本机 APK（可多文件）")
+        print("  [2] 在线下载并安装（URL）")
+        print("  [3] 扫描下载目录批量安装")
         print("  [0] 返回上一层")
         choice = input("请选择 (0-3): ").strip()
-        if choice == '0': return
-        
+        if choice == "0": return
+        if choice not in ("1", "2", "3"):
+            print("{} 无效菜单编号，请输入 0-3。".format(I.err)); continue
         targets = []
-        if choice == '1':
-            print(f"\n{I.ping} 提示：可直接将多个 APK 拖拽到窗口，或输入用空格分隔的路径。")
-            raw_input = input("请输入本地 APK 路径: ").strip()
-            if not raw_input: continue
-            # 解析带引号的路径（处理含空格路径）和普通空格分隔
-            import re
-            targets = re.findall(r'"([^"]+)"', raw_input)
-            if not targets:
-                targets = raw_input.split()
-                
-        elif choice == '2':
-            url = input("\n下载链接 (URL): ").strip()
+        if choice == "1":
+            raw = input("请输入本地 APK 路径（支持引号包裹的空格路径，0返回）: ").strip()
+            if raw == "0": return
+            if not raw: continue
+            targets = re.findall(r'"([^"]+)"|([^\s]+)', raw)
+            targets = [quoted or plain for quoted, plain in targets]
+        elif choice == "2":
+            url = input("下载链接 (URL，0返回): ").strip()
+            if url == "0": return
             if not url: continue
             filename = url.split("/")[-1].split("?")[0] or "downloaded_file.apk"
             if not filename.lower().endswith(".apk"): filename += ".apk"
-            
-            # 存到系统临时目录，避免污染项目代码目录
-            import tempfile
-            save_path = os.path.join(tempfile.gettempdir(), filename)
-            print(f"{I.ping} 正在下载至: {save_path}")
+            fd, save_path = tempfile.mkstemp(
+                prefix="rescue2_apk_", suffix=".apk", dir=tempfile.gettempdir())
+            os.close(fd)
             try:
-                import urllib.request
-                import ssl
-                # 忽略 SSL 证书校验（应付一些自签名的内部服务器）
-                ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=60, context=ctx) as response, open(save_path, 'wb') as out_file:
+                request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(request, timeout=60) as response, open(save_path, "wb") as out_file:
                     shutil.copyfileobj(response, out_file)
-                print(f"{I.ok} 下载完成。")
                 targets = [save_path]
-            except Exception as e:
-                print(f"{I.err} 下载失败: {e}")
+            except Exception as exc:
+                try:
+                    if os.path.exists(save_path): os.remove(save_path)
+                except OSError:
+                    pass
+                print("{} 下载失败: {}".format(I.err, exc))
                 continue
-                
-        elif choice == '3':
-            dirs_to_scan = []
-            if is_termux():
-                dirs_to_scan.extend(["/sdcard/Download", os.path.expanduser("~/storage/downloads")])
-            dirs_to_scan.append(os.getcwd())
-            
-            found_apks = []
+        elif choice == "3":
+            dirs = (["/sdcard/Download", os.path.expanduser("~/storage/downloads")]
+                    if is_termux() else [])
+            dirs.append(os.getcwd())
             seen = set()
-            for d in dirs_to_scan:
-                if os.path.isdir(d):
-                    for f in os.listdir(d):
-                        if f.lower().endswith(".apk"):
-                            fp = os.path.abspath(os.path.join(d, f))
-                            if fp not in seen:
-                                seen.add(fp)
-                                found_apks.append(fp)
-            
-            if not found_apks:
-                print(f"{I.warn} 在默认目录中未找到 APK。")
+            for directory in dirs:
+                if os.path.isdir(directory):
+                    for name in os.listdir(directory):
+                        path = os.path.abspath(os.path.join(directory, name))
+                        if name.lower().endswith(".apk") and path not in seen:
+                            seen.add(path)
+                            targets.append(path)
+            if not targets:
+                print("{} 默认目录中未找到 APK。".format(I.warn))
                 continue
-                
-            print(f"\n找到 {len(found_apks)} 个 APK：")
-            for i, f in enumerate(found_apks, 1):
-                print(f"  {i}. {os.path.basename(f)} ({os.path.getsize(f)//1024//1024}MB)")
-            
-            sel = input("\n请输入要安装的编号 (如 1,2,3 或 all，回车取消): ").strip()
-            if not sel: continue
-            if sel.lower() == 'all':
-                targets = found_apks
+            print("\n找到 {} 个 APK：".format(len(targets)))
+            for index, path in enumerate(targets, 1):
+                print("  {}. {} ({:.1f}MB)".format(index, path, os.path.getsize(path)/1024/1024))
+            raw = input("选择编号（逗号分隔/all，回车取消）: ").strip()
+            if not raw: continue
+            if raw == "0": continue
+            if raw.lower() == "all": pass
             else:
                 try:
-                    idxs = [int(x.strip()) for x in sel.split(",") if x.strip().isdigit()]
-                    targets = [found_apks[i-1] for i in idxs if 0 < i <= len(found_apks)]
-                except Exception:
-                    pass
-                    
+                    parts = [item.strip() for item in raw.replace("，", ",").split(",")]
+                    if not parts or any(not item.isdigit() for item in parts): raise ValueError("编号格式无效")
+                    indexes = [int(item) for item in parts]
+                    if any(index < 1 or index > len(targets) for index in indexes): raise ValueError("编号超出范围")
+                    targets = list(dict.fromkeys(targets[index - 1] for index in indexes))
+                except ValueError as exc:
+                    print("{} {}，未执行安装。".format(I.err, exc)); continue
         if targets:
-            print(f"\n{I.ping} 准备批量安装 {len(targets)} 个 APK 至 {device} ...")
-            success_count = 0
-            for apk in targets:
-                if not os.path.isfile(apk):
-                    print(f"{I.err} 文件不存在，跳过: {apk}")
-                    continue
-                print(f"  正在安装: {os.path.basename(apk)} ...")
-                try:
-                    res = subprocess.run(["adb", "-s", device, "install", "-r", "-g", "-t", "-d", apk], 
-                                         capture_output=True, timeout=120)
-                    stdout = res.stdout.decode('utf-8', errors='ignore')
-                    stderr = res.stderr.decode('utf-8', errors='ignore')
-                    out_msg = stdout + "\n" + stderr
-                    
-                    if "Success" in out_msg:
-                        print(f"    {I.ok} 安装成功")
-                        success_count += 1
-                    else:
-                        print(f"    {I.err} 安装失败:")
-                        print("      " + out_msg.strip().replace("\n", "\n      "))
-                except subprocess.TimeoutExpired:
-                    print(f"    {I.err} 安装超时 (超过 120 秒)")
-                except Exception as e:
-                    print(f"    {I.err} 安装异常: {e}")
-            print(f"\n{I.ok} 批量安装完成: 成功 {success_count}/{len(targets)}")
+            selected_devices = list(devices or []) or choose_adb_devices()
+            if not selected_devices:
+                if choice == "2":
+                    try:
+                        if os.path.exists(save_path): os.remove(save_path)
+                    except OSError:
+                        pass
+                continue
+            try:
+                for apk in targets:
+                    adb_install_apk_batch(selected_devices, apk)
+            finally:
+                if choice == "2":
+                    try:
+                        if os.path.exists(save_path): os.remove(save_path)
+                    except OSError as exc:
+                        print("{} 临时 APK 清理失败: {}".format(I.warn, exc))
 
 def adb_root_shell_console(device):
     """Request target-device superuser access through its installed su/root manager."""
@@ -2140,174 +2501,231 @@ def menu_e_adb_manager():
         print("\n" + "=" * 50)
         print("  E. ADB 设备管理控制台")
         print("=" * 50)
-        print("  [1] 一键注入保活与隐藏权限")
-        print("  [2] 安装/覆盖安装 APK")
-        print("  [3] 强制停止 (Force-Stop)")
-        print("  [4] 清除 App 数据")
-        print("  [5] 截屏")
-        print("  [6] 录屏 10 秒")
-        print("  [7] 启动 App 主界面")
-        print("  [8] 发送 ACTION 调试指令")
-        print("  [9] 模拟系统环境 (断网/恢复/开机广播)")
-        print("  [10] 抓取最近 50 行运行日志")
-        print("  [11] 设备环境深度体检")
-        print("  [12] ADB 强制拉取全量日志")
-        print("  [13] 在线下载并安装 APK")
-        print("  [14] 检查全量关键权限状态")
-        print("  [15] 安装任意第三方 APK (支持 URL/批量)")
+        print("  [1] 一键注入保活与隐藏权限（单台/多台/all）")
+        print("  [2] 批量授权普通权限（单台/多台/all）")
+        print("  [3] 批量安装/覆盖安装 APK（单台/多台/all）")
+        print("  [4] 强制停止 (Force-Stop)")
+        print("  [5] 清除 App 数据")
+        print("  [6] 截屏")
+        print("  [7] 录屏 10 秒")
+        print("  [8] 启动 App 主界面")
+        print("  [9] 发送 ACTION 调试指令")
+        print("  [10] 模拟系统环境 (断网/恢复/开机广播)")
+        print("  [11] 抓取最近 50 行运行日志")
+        print("  [12] 设备环境深度体检")
+        print("  [13] ADB 强制拉取全量日志")
+        print("  [14] 在线下载并批量安装 APK")
+        print("  [15] 检查全量关键权限状态")
+        print("  [16] 任意 APK 安装（支持多设备批量）")
         print("  [0] 返回上一级")
         print("=" * 50)
         c = input("请输入编号 (0-16): ").strip()
-        if c == '0': return
-        if c == '1':
-            device = choose_adb_device()
-            if not device: continue
-            print(f"\n{I.term} 注入权限中...")
-            cmds = [["cmd", "appops", "set", PACKAGE_NAME, "START_FOREGROUND", "allow"], ["cmd", "appops", "set", PACKAGE_NAME, "RUN_IN_BACKGROUND", "allow"], ["cmd", "appops", "set", PACKAGE_NAME, "INSTANT_APP_START_FOREGROUND", "allow"], ["pm", "grant", PACKAGE_NAME, "android.permission.WRITE_SECURE_SETTINGS"], ["dumpsys", "deviceidle", "whitelist", f"+{PACKAGE_NAME}"], ["cmd", "appops", "write-settings"]]
-            for cmd in cmds:
-                if subprocess.run(["adb", "-s", device, "shell"] + cmd, capture_output=True).returncode == 0: print(f"  {I.ok} 成功: {cmd[-2]} {cmd[-1]}")
-            print(f"\n{I.ok} 完成。")
+        if c == "0":
+            return
+        if c in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"):
+            devices = choose_adb_devices()
+            if not devices:
+                continue
+        else:
+            print("{} 无效菜单编号。".format(I.err))
+            continue
 
-        elif c == '2':
-            device = choose_adb_device()
-            if not device: continue
-            apks = [f for f in os.listdir('.') if f.lower().endswith('.apk')]
-            if not apks: print(f"{I.err} 未找到 APK。"); continue
-            apks.sort(key=lambda x: os.path.getmtime(x), reverse=True)
+        if c == "1":
+            print("\n{} 正在恢复原版一键注入流程...".format(I.term))
+            run_adb_device_batch(devices, adb_inject_keepalive_and_hidden_permissions,
+                                 "一键注入保活与隐藏权限")
+        elif c == "2":
+            print("\n{} 对所选设备批量执行 ADB 可授予的普通权限...".format(I.term))
+            run_adb_device_batch(devices, adb_grant_all_permissions, "普通权限授权")
+        elif c == "3":
+            apks = [name for name in os.listdir(".") if name.lower().endswith(".apk")]
+            if not apks:
+                print("{} 未找到 APK。".format(I.err))
+                continue
+            apks.sort(key=lambda path: os.path.getmtime(path), reverse=True)
             print("\n找到以下 APK：")
-            apk_infos = []
-            for i, apk in enumerate(apks, 1):
-                pkg_name, tool = get_apk_info(apk)
-                apk_infos.append((apk, pkg_name))
-                tag = f"{I.ok} 包名匹配" if pkg_name == PACKAGE_NAME else (f"{I.warn} 未知包名(放行)" if pkg_name in ("未知", "读取失败") else f"{I.err} 包名不符({pkg_name})")
-                print(f"  {i}. {apk} ({os.path.getsize(apk)/1024/1024:.1f}MB)  {tag}")
-            idx_str = input("\n选择 (默认1): ").strip()
-            idx = int(idx_str) - 1 if idx_str.isdigit() and 0 < int(idx_str) <= len(apks) else 0
-            apk_path = os.path.abspath(apks[idx])
-            selected_pkg = apk_infos[idx][1]
-            if selected_pkg not in (PACKAGE_NAME, "未知", "读取失败"):
-                if input(f"\n{I.warn} 警告：包名不符！继续安装？(y/N): ").lower() != 'y': continue
-
-            print(f"{I.ping} 正在安装 {apks[idx]} ...")
-            try:
-                subprocess.run(["adb", "-s", device, "install", "-r", "-g", "-d", apk_path], check=True, capture_output=True, timeout=60)
-                print(f"{I.ok} 安装成功！")
-                print(f"{I.term} 静默授权...")
-                for cmd in [["pm", "grant", PACKAGE_NAME, "android.permission.ACCESS_FINE_LOCATION"], ["pm", "grant", PACKAGE_NAME, "android.permission.ACCESS_COARSE_LOCATION"], ["pm", "grant", PACKAGE_NAME, "android.permission.RECEIVE_SMS"], ["cmd", "appops", "set", PACKAGE_NAME, "SYSTEM_ALERT_WINDOW", "allow"], ["dumpsys", "deviceidle", "whitelist", f"+{PACKAGE_NAME}"]]:
-                    subprocess.run(["adb", "-s", device, "shell"] + cmd, capture_output=True)
-                print(f"{I.ok} 核心权限已授予。")
-                print(f"{I.term} 拉起 App...")
-                subprocess.run(["adb", "-s", device, "shell", "am", "start", "-n", f"{PACKAGE_NAME}/.MainActivity"], capture_output=True)
-                print(f"{I.ping} 请在手机上完成：后台定位/无障碍授权。")
-            except subprocess.CalledProcessError as e:
-                out_err = (e.stdout or b"").decode('utf-8', errors='ignore') + "\n" + (e.stderr or b"").decode('utf-8', errors='ignore')
-                if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in out_err:
-                    print(f"\n{I.err} 安装失败：签名冲突！")
-                    if input("是否卸载旧版重装？(y/N): ").lower() == 'y':
-                        print(f"{I.warn} 正在尝试卸载旧版本...")
-                        res = subprocess.run(["adb", "-s", device, "uninstall", PACKAGE_NAME], capture_output=True, encoding="utf-8", errors="ignore")
-                        uninstall_msg = (res.stdout or "") + (res.stderr or "")
-                        if "Success" not in uninstall_msg:
-                            if "DEVICE_POLICY_MANAGER" in uninstall_msg:
-                                print(f"  {I.warn} 检测到防卸载装甲！尝试 Shell 级特权强卸...")
-                                pm_un_res = subprocess.run(["adb", "-s", device, "shell", "pm", "uninstall", PACKAGE_NAME], capture_output=True, encoding="utf-8", errors="ignore")
-                                pm_un_msg = (pm_un_res.stdout or "") + (pm_un_res.stderr or "")
-                                if "Success" not in pm_un_msg:
-                                    print(f"  {I.warn} Shell 强卸失败，尝试冰冻封印...")
-                                    freeze_res = subprocess.run(["adb", "-s", device, "shell", "pm", "disable-user", "--user", "0", PACKAGE_NAME], capture_output=True, encoding="utf-8", errors="ignore")
-                                    if "disabled-user" in (freeze_res.stdout or "") or "new state: disabled" in (freeze_res.stdout or ""):
-                                        print(f"  {I.ok} 应用已成功冰冻失效！可以直接尝试覆盖安装了。")
-                                    else: print(f"  {I.err} 冰冻失败。")
-                                else: print(f"  {I.ok} 通过 Shell 级 pm uninstall 成功卸载！")
-                        else: print(f"  {I.ok} 旧版本已成功卸载。")
-
-                        print(f"{I.ping} 正在重新安装 (使用 -t -g --no-streaming)...")
+            apk_info = []
+            for index, apk in enumerate(apks, 1):
+                package, _tool = get_apk_info(apk)
+                apk_info.append((apk, package))
+                print("  {}. {} ({:.1f}MB) {}".format(
+                    index, apk, os.path.getsize(apk)/1024/1024,
+                    "{} 包名匹配".format(I.ok) if package == PACKAGE_NAME else
+                    "{} 包名不符/未知 ({})".format(I.warn, package)))
+            raw = input("选择 APK 编号（回车默认1，0返回）: ").strip()
+            if raw == "0":
+                continue
+            if raw and (not raw.isdigit() or not 1 <= int(raw) <= len(apks)):
+                print("{} APK 编号无效。".format(I.err))
+                continue
+            index = int(raw)-1 if raw else 0
+            apk_path, package = os.path.abspath(apks[index]), apk_info[index][1]
+            if package not in (PACKAGE_NAME, "未知", "读取失败"):
+                if input("{} 包名不符，仍继续？(y/N): ".format(I.warn)).strip().lower() != "y":
+                    continue
+            adb_install_apk_batch(devices, apk_path)
+        elif c == "4":
+            if input("{} 对 {} 台设备执行强制停止？(y/N): ".format(I.warn, len(devices))).strip().lower() != "y":
+                continue
+            run_adb_device_batch(devices, lambda d: _adb_simple_command(
+                d, ["am", "force-stop", PACKAGE_NAME]), "强制停止")
+        elif c == "5":
+            if input("{} 清除 {} 台设备的 App 数据会删除本地数据，确认？(y/N): ".format(
+                    I.warn, len(devices))).strip().lower() != "y":
+                continue
+            run_adb_device_batch(devices, lambda d: _adb_simple_command(
+                d, ["pm", "clear", PACKAGE_NAME]), "清除 App 数据")
+        elif c in ("6", "7"):
+            media_dir = "screenshots"
+            os.makedirs(media_dir, exist_ok=True)
+            def capture(device):
+                artifact = _adb_unique_artifact_name(
+                    device, "screen", ".png" if c == "6" else ".mp4")
+                remote = "/sdcard/rescue2_{}".format(artifact)
+                local = os.path.abspath(os.path.join(media_dir, artifact))
+                saved = False
+                try:
+                    if c == "6":
+                        shot = subprocess.run(
+                            ["adb", "-s", device, "shell", "screencap", "-p", remote],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", timeout=20)
+                    else:
+                        shot = subprocess.run(
+                            ["adb", "-s", device, "shell", "screenrecord",
+                             "--time-limit", "10", remote],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", timeout=25)
+                    if shot.returncode != 0:
+                        return {"ok": False, "detail": (shot.stdout or "采集失败")[:240]}
+                    pulled = subprocess.run(
+                        ["adb", "-s", device, "pull", remote, local],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        encoding="utf-8", errors="replace", timeout=30)
+                    if pulled.returncode != 0:
+                        return {"ok": False, "detail": (pulled.stdout or "拉取失败")[:240]}
+                    if not os.path.isfile(local) or os.path.getsize(local) == 0:
+                        return {"ok": False, "detail": "拉取命令结束但本地文件不存在或为空"}
+                    saved = True
+                    return {"ok": True, "detail": "已保存 {}".format(local)}
+                except Exception as exc:
+                    return {"ok": False, "detail": "{}: {}".format(type(exc).__name__, exc)}
+                finally:
+                    try:
+                        subprocess.run(
+                            ["adb", "-s", device, "shell", "rm", "-f", remote],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                    except Exception:
+                        pass
+                    if not saved and os.path.exists(local):
                         try:
-                            subprocess.run(["adb", "-s", device, "install", "-r", "-t", "-g", "--no-streaming", apk_path], check=True, capture_output=True, timeout=60)
-                            print(f"{I.ok} 重装成功！")
-                        except Exception as ex: print(f"{I.err} 重装失败: {ex}")
-                else: print(f"{I.err} 安装失败: {out_err}")
-
-        elif c == '3':
-            device = choose_adb_device()
-            if device and input(f"{I.warn} 强杀 App？(y/N): ").lower() == 'y': subprocess.run(["adb", "-s", device, "shell", "am", "force-stop", PACKAGE_NAME])
-        elif c == '4':
-            device = choose_adb_device()
-            if device and input(f"{I.warn} 清空数据？(y/N): ").lower() == 'y': subprocess.run(["adb", "-s", device, "shell", "pm", "clear", PACKAGE_NAME])
-        elif c in ['5', '6']:
-            device = choose_adb_device()
-            if not device: continue
-            os.makedirs("screenshots", exist_ok=True)
-            ts = time.strftime("%Y%m%d_%H%M%S")
-            if c == '5':
-                remote, local = "/sdcard/tmp_screen.png", os.path.abspath(f"screenshots/screen_{ts}.png")
-                print(f"{I.ping} 截屏中...")
-                subprocess.run(["adb", "-s", device, "shell", "screencap", "-p", remote])
-                subprocess.run(["adb", "-s", device, "pull", remote, local], capture_output=True)
-                subprocess.run(["adb", "-s", device, "shell", "rm", remote])
-                print(f"{I.ok} 保存至: {local}")
-            else:
-                remote, local = "/sdcard/tmp_screen.mp4", os.path.abspath(f"screenshots/screen_{ts}.mp4")
-                print(f"{I.ping} 录屏 10 秒...")
-                subprocess.run(["adb", "-s", device, "shell", "screenrecord", "--time-limit", "10", remote])
-                subprocess.run(["adb", "-s", device, "pull", remote, local], capture_output=True)
-                subprocess.run(["adb", "-s", device, "shell", "rm", remote])
-                print(f"{I.ok} 保存至: {local}")
-        elif c == '7':
-            device = choose_adb_device()
-            if device:
-                subprocess.run(["adb", "-s", device, "shell", "am", "start", "-n", f"{PACKAGE_NAME}/.MainActivity"], capture_output=True)
-                print(f"{I.ok} 已拉起主界面。")
-        elif c == '8':
-            device = choose_adb_device()
-            if not device: continue
+                            os.remove(local)
+                        except OSError:
+                            pass
+            run_adb_device_batch(devices, capture, "截屏" if c == "6" else "录屏")
+        elif c == "8":
+            run_adb_device_batch(devices, lambda d: _adb_simple_command(
+                d, ["am", "start", "-n", PACKAGE_NAME + "/.MainActivity"]), "启动 App")
+        elif c == "9":
             print("\n--- ACTION 调试指令 ---")
-            print("  1. 强制上报\n  2. 定位+上报\n  3. 扫描 WiFi\n  4. 拉日志上传\n  5. 播放报警\n  8. 改上报间隔为 1 分钟")
+            print("  [1] 强制上报\n  [2] 定位+上报\n  [3] 扫描 WiFi\n  [4] 拉日志上传\n  [5] 播放报警\n  [8] 改上报间隔为 1 分钟\n  [0] 返回")
             ac = input("请选择: ").strip()
-            action_map = {'1': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_FORCE_REPORT"], '2': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_LOCATE_ONCE"], '3': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_SCAN_WIFI"], '4': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_UPLOAD_LOG"], '5': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_PLAY_ALARM"], '8': ["am", "startservice", "-n", f"{PACKAGE_NAME}/.TrackingService", "-a", "ACTION_UPDATE_RUNTIME_CONFIG", "--es", "report_interval_seconds", "60"]}
-            if ac in action_map:
-                subprocess.run(["adb", "-s", device, "shell"] + action_map[ac], capture_output=True)
-                print(f"{I.ok} 指令已发送。")
-        elif c == '9':
-            device = choose_adb_device()
-            if not device: continue
+            if ac == "0":
+                continue
+            action_map = {
+                "1": ["am", "startservice", "-n", PACKAGE_NAME + "/.TrackingService", "-a", "ACTION_FORCE_REPORT"],
+                "2": ["am", "startservice", "-n", PACKAGE_NAME + "/.TrackingService", "-a", "ACTION_LOCATE_ONCE"],
+                "3": ["am", "startservice", "-n", PACKAGE_NAME + "/.TrackingService", "-a", "ACTION_SCAN_WIFI"],
+                "4": ["am", "startservice", "-n", PACKAGE_NAME + "/.TrackingService", "-a", "ACTION_UPLOAD_LOG"],
+                "5": ["am", "startservice", "-n", PACKAGE_NAME + "/.TrackingService", "-a", "ACTION_PLAY_ALARM"],
+                "8": ["am", "startservice", "-n", PACKAGE_NAME + "/.TrackingService", "-a",
+                      "ACTION_UPDATE_RUNTIME_CONFIG", "--es", "report_interval_seconds", "60"],
+            }
+            if ac not in action_map:
+                print("{} 无效指令，0 返回。".format(I.warn))
+                continue
+            run_adb_device_batch(devices, lambda d: _adb_simple_command(d, action_map[ac]),
+                                 "ACTION 调试指令")
+        elif c == "10":
             print("\n--- 模拟系统环境 ---")
-            print("  1. 断网\n  2. 恢复网络\n  3. 模拟开机广播")
+            print("  [1] 断网\n  [2] 恢复网络\n  [3] 模拟开机广播\n  [0] 返回")
             ec = input("请选择: ").strip()
-            if ec == '1': subprocess.run(["adb", "-s", device, "shell", "svc", "wifi", "disable"]); subprocess.run(["adb", "-s", device, "shell", "svc", "data", "disable"])
-            elif ec == '2': subprocess.run(["adb", "-s", device, "shell", "svc", "wifi", "enable"]); subprocess.run(["adb", "-s", device, "shell", "svc", "data", "enable"])
-            elif ec == '3': subprocess.run(["adb", "-s", device, "shell", "am", "broadcast", "-a", "android.intent.action.BOOT_COMPLETED", "-p", PACKAGE_NAME])
-            print(f"{I.ok} 完成。")
-        elif c == '10':
-            device = choose_adb_device()
-            if not device: continue
-            print(f"{I.ping} 抓取最后 50 行日志...")
-            res = subprocess.run(["adb", "-s", device, "shell", "tail", "-n", "50", f"/sdcard/Android/data/{PACKAGE_NAME}/files/device_log.txt"], stdout=subprocess.PIPE, encoding="utf-8", errors="ignore")
-            print(res.stdout if res.stdout else f"{I.err} 抓取失败或文件为空。")
-        elif c == '11':
-            device = choose_adb_device()
-            if device: adb_collect_system_info(device)
-        elif c == '12':
-            device = choose_adb_device()
-            if not device: continue
-            print(f"{I.ping} 强制拉取全量日志...")
-            remote = f"/sdcard/Android/data/{PACKAGE_NAME}/files/device_log.txt"
-            os.makedirs("received_logs", exist_ok=True)
-            local = os.path.abspath(f"received_logs/adb_pull_{time.strftime('%Y%m%d_%H%M%S')}.log")
-            res = subprocess.run(["adb", "-s", device, "exec-out", "cat", remote], stdout=subprocess.PIPE, timeout=30)
-            if res.returncode == 0 and res.stdout:
-                with open(local, "wb") as f: f.write(res.stdout)
-                print(f"{I.ok} 拉取成功！大小: {len(res.stdout)/1024:.1f}KB -> {local}")
-            else: print(f"{I.err} 拉取失败，文件不存在或无权限。")
-        elif c == '13':
-            device = choose_adb_device()
-            if device: download_and_install_apk(device)
-        elif c == '14':
-            device = choose_adb_device()
-            if device: adb_check_permissions(device)
-        elif c == '15':
-            device = choose_adb_device()
-            if device: install_any_apk(device)
+            if ec == "0":
+                continue
+            if ec == "1":
+                commands = [["svc", "wifi", "disable"], ["svc", "data", "disable"]]
+            elif ec == "2":
+                commands = [["svc", "wifi", "enable"], ["svc", "data", "enable"]]
+            elif ec == "3":
+                commands = [["am", "broadcast", "-a", "android.intent.action.BOOT_COMPLETED",
+                             "-p", PACKAGE_NAME]]
+            else:
+                print("{} 无效指令，0 返回。".format(I.warn))
+                continue
+            if ec in ("1", "2") and input("{} 将改变所选设备的 Wi-Fi/移动数据状态，确认？(y/N): ".format(
+                    I.warn)).strip().lower() != "y":
+                continue
+            def simulate(device):
+                outputs = []
+                ok = True
+                for command in commands:
+                    result = _adb_simple_command(device, command)
+                    ok = ok and result["ok"]
+                    outputs.append(result["detail"])
+                return {"ok": ok, "detail": " | ".join(outputs)}
+            run_adb_device_batch(devices, simulate, "模拟系统环境")
+        elif c == "11":
+            def tail_log(device):
+                remote = "/sdcard/Android/data/{}/files/device_log.txt".format(PACKAGE_NAME)
+                result = subprocess.run(["adb", "-s", device, "shell", "tail", "-n", "50", remote],
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        encoding="utf-8", errors="replace", timeout=15)
+                return {"ok": result.returncode == 0 and bool((result.stdout or "").strip()),
+                        "detail": (result.stdout or "日志为空或读取失败")[:4000]}
+            run_adb_device_batch(devices, tail_log, "抓取最近50行日志")
+        elif c == "12":
+            run_adb_device_batch(devices, adb_collect_system_info, "设备环境深度体检")
+        elif c == "13":
+            def pull_full_log(device):
+                remote = "/sdcard/Android/data/{}/files/device_log.txt".format(PACKAGE_NAME)
+                os.makedirs("received_logs", exist_ok=True)
+                artifact = _adb_unique_artifact_name(device, "adb_pull", ".log")
+                local = os.path.abspath(os.path.join("received_logs", artifact))
+                result = subprocess.run(["adb", "-s", device, "exec-out", "cat", remote],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                if result.returncode != 0 or not result.stdout:
+                    return {"ok": False, "detail": "文件不存在、无权限或为空"}
+                try:
+                    with open(local, "wb") as output:
+                        output.write(result.stdout)
+                    return {"ok": True, "detail": "{} ({:.1f}KB)".format(local, len(result.stdout)/1024)}
+                except Exception:
+                    try:
+                        if os.path.exists(local):
+                            os.remove(local)
+                    except OSError:
+                        pass
+                    raise
+            run_adb_device_batch(devices, pull_full_log, "ADB 强制拉取全量日志")
+        elif c == "14":
+            download_and_install_apk(devices)
+        elif c == "15":
+            run_adb_device_batch(devices, adb_check_permissions, "检查全量关键权限")
+        elif c == "16":
+            install_any_apk(devices)
+
+
+def _adb_simple_command(device, shell_command, timeout=20):
+    try:
+        result = subprocess.run(
+            ["adb", "-s", device, "shell"] + list(shell_command),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding="utf-8", errors="replace", timeout=timeout)
+        detail = (result.stdout or "").strip() or "exit={}".format(result.returncode)
+        return {"ok": result.returncode == 0, "detail": detail[:400]}
+    except Exception as exc:
+        return {"ok": False, "detail": "{}: {}".format(type(exc).__name__, exc)}
+
 
 # ===== 其他二级菜单 =====
 def menu_a_server_config():
@@ -2315,92 +2733,127 @@ def menu_a_server_config():
         print("\n" + "=" * 50 + "\n  A. 服务器与配置\n" + "=" * 50)
         print("  [1] 换主服务器\n  [2] 换配置中心\n  [3] 改上报间隔（给出 ADB 命令）\n  [4] 临时服务器上报\n  [0] 返回")
         c = input("请选择 (0-4): ").strip()
-        if c == '0': return
-        if c == '1':
-            url = input(f"新主服务器 URL (回车默认 {DEFAULT_SERVER_URL}): ").strip() or DEFAULT_SERVER_URL
-            if is_valid_url(url): send_udp(f"FIND_ME_SERVER:{RESCUE_SECRET}:{url}", choose_targets_multi())
-        elif c == '2':
-            url = input(f"新配置中心 URL (回车默认 {DEFAULT_CONFIG_URL}): ").strip() or DEFAULT_CONFIG_URL
-            if is_valid_url(url): send_udp(f"FIND_ME_CONFIG:{RESCUE_SECRET}:{url}", choose_targets_multi())
-        elif c == '3':
-            sec = input("上报间隔秒数（默认 1800）: ").strip()
-            if sec.isdigit(): print(f"\n{I.warn} 需 ADB 执行：\nadb shell am startservice -n {PACKAGE_NAME}/.TrackingService -a ACTION_UPDATE_RUNTIME_CONFIG --es report_interval_seconds {sec}")
-        elif c == '4':
-            url = input(f"临时 URL (回车默认 {DEFAULT_SERVER_URL}): ").strip() or DEFAULT_SERVER_URL
-            if is_valid_url(url): send_udp(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:{url}", choose_targets_multi())
+        if c == "0": return
+        if c not in ("1", "2", "3", "4"):
+            print("{} 无效菜单编号，请输入 0-4。".format(I.err)); continue
+        if c in ("1", "2", "4"):
+            default_url = DEFAULT_CONFIG_URL if c == "2" else DEFAULT_SERVER_URL
+            label = "新配置中心 URL" if c == "2" else ("临时 URL" if c == "4" else "新主服务器 URL")
+            url = input("{} (回车默认 {}，0返回): ".format(label, default_url)).strip()
+            if url == "0": continue
+            url = url or default_url
+            if not is_valid_url(url):
+                print("{} URL 格式无效，未发送。".format(I.err)); continue
+            targets = choose_targets_multi()
+            if not targets: continue
+            command = "FIND_ME_CONFIG" if c == "2" else ("FIND_ME_REPORT_TEMP" if c == "4" else "FIND_ME_SERVER")
+            send_udp("{}:{}:{}".format(command, RESCUE_SECRET, url), targets)
+        else:
+            sec = input("上报间隔秒数（回车默认 1800，0返回）: ").strip()
+            if sec == "0": continue
+            if sec and (not sec.isdigit() or int(sec) < 1):
+                print("{} 间隔必须是正整数，未生成命令。".format(I.err)); continue
+            sec = sec or "1800"
+            print("\n{} 需在目标设备上通过 ADB 执行：\nadb shell am startservice -n {}/.TrackingService -a ACTION_UPDATE_RUNTIME_CONFIG --es report_interval_seconds {}".format(I.warn, PACKAGE_NAME, sec))
+
 
 def menu_b_cloud_switch():
+    actions = {"1": ("FIND_ME_CLOUD_LOG", ":1"), "2": ("FIND_ME_CLOUD_LOG", ":0"),
+               "3": ("FIND_ME_CHAT_LOCK", ""), "4": ("FIND_ME_CHAT_UNLOCK", "")}
     while True:
         print("\n" + "=" * 50 + "\n  B. 云端与开关\n" + "=" * 50)
         print("  [1] 开启云端日志\n  [2] 关闭云端日志\n  [3] 锁定聊天\n  [4] 解锁聊天\n  [0] 返回")
         c = input("请选择 (0-4): ").strip()
-        if c == '0': return
-        if c == '1': send_udp(f"FIND_ME_CLOUD_LOG:{RESCUE_SECRET}:1", choose_targets_multi())
-        elif c == '2': send_udp(f"FIND_ME_CLOUD_LOG:{RESCUE_SECRET}:0", choose_targets_multi())
-        elif c == '3': send_udp(f"FIND_ME_CHAT_LOCK:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '4': send_udp(f"FIND_ME_CHAT_UNLOCK:{RESCUE_SECRET}", choose_targets_multi())
+        if c == "0": return
+        if c not in actions:
+            print("{} 无效菜单编号，请输入 0-4。".format(I.err)); continue
+        targets = choose_targets_multi()
+        if targets:
+            command, suffix = actions[c]
+            send_udp("{}:{}{}".format(command, RESCUE_SECRET, suffix), targets)
+
 
 def menu_c_message_cleanup(local_ip):
     while True:
         print("\n" + "=" * 50 + "\n  C. 消息与清理\n" + "=" * 50)
         print("  [1] 悬浮文字（需手机亮屏）\n  [2] 清空留言\n  [3] 设置紧急号码\n  [4] 拉日志（自定义 URL）\n  [0] 返回")
         c = input("请选择 (0-4): ").strip()
-        if c == '0': return
-        if c == '1':
-            msg = input("悬浮文字内容: ").strip()
-            if msg:
-                send_udp(f"FIND_ME_FLOAT:{RESCUE_SECRET}:{msg}", choose_targets_multi())
-        elif c == '2': send_udp(f"FIND_ME_CLEAR_HISTORY:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '3':
-            num = input("报警短信手机号: ").strip()
-            if num: send_udp(f"FIND_ME_SET_SMS_NUM:{RESCUE_SECRET}:{num}", choose_targets_multi())
-        elif c == '4':
-            url = input(f"接收 URL (回车默认 http://{local_ip}:{LOG_PORT}/api/report): ").strip() or f"http://{local_ip}:{LOG_PORT}/api/report"
-            if is_valid_url(url):
-                targets = choose_targets_multi()
-                if targets:
-                    clear = input("上传后清空手机本地日志？(y/N): ").strip().lower() == 'y'
-                    pull_logs_multi(targets, url, clear)
+        if c == "0": return
+        if c not in ("1", "2", "3", "4"):
+            print("{} 无效菜单编号，请输入 0-4。".format(I.err)); continue
+        value = ""
+        if c == "1":
+            value = input("悬浮文字内容（0返回）: ").strip()
+            if not value or value == "0": continue
+        elif c == "3":
+            value = input("报警短信手机号（0返回）: ").strip()
+            if not value or value == "0": continue
+        elif c == "4":
+            default_url = "http://{}:{}/api/report".format(local_ip, LOG_PORT)
+            value = input("接收 URL (回车默认 {}，0返回): ".format(default_url)).strip()
+            if value == "0": continue
+            value = value or default_url
+            if not is_valid_url(value):
+                print("{} URL 格式无效，未发送。".format(I.err)); continue
+        targets = choose_targets_multi()
+        if not targets: continue
+        if c == "1": send_udp("FIND_ME_FLOAT:{}:{}".format(RESCUE_SECRET, value), targets)
+        elif c == "2": send_udp("FIND_ME_CLEAR_HISTORY:{}".format(RESCUE_SECRET), targets)
+        elif c == "3": send_udp("FIND_ME_SET_SMS_NUM:{}:{}".format(RESCUE_SECRET, value), targets)
+        elif c == "4":
+            clear_choice = input("上传后清空手机本地日志？(y/N，0取消): ").strip().lower()
+            if clear_choice != "0": pull_logs_multi(targets, value, clear_choice == "y")
+
 
 def menu_d_diagnostic():
+    actions = {"1": "FIND_ME_SCAN_WIFI", "2": "FIND_ME_RESTART_UDP", "3": "FIND_ME_TEST_LOW_BATTERY"}
     while True:
         print("\n" + "=" * 50 + "\n  D. 诊断工具\n" + "=" * 50)
         print("  [1] 扫描 WiFi\n  [2] 重启 UDP\n  [3] 模拟低电量\n  [4] 定时探测\n  [5] 扫描局域网\n  [0] 返回")
         c = input("请选择 (0-5): ").strip()
-        if c == '0': return
-        if c == '1': send_udp(f"FIND_ME_SCAN_WIFI:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '2': send_udp(f"FIND_ME_RESTART_UDP:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '3': send_udp(f"FIND_ME_TEST_LOW_BATTERY:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '4': periodic_probe(choose_targets_multi())
-        elif c == '5': scan_lan_devices()
+        if c == "0": return
+        if c not in ("1", "2", "3", "4", "5"):
+            print("{} 无效菜单编号，请输入 0-5。".format(I.err)); continue
+        if c == "5": scan_lan_devices(); continue
+        targets = choose_targets_multi()
+        if not targets: continue
+        if c == "4": periodic_probe(targets)
+        else: send_udp("{}:{}".format(actions[c], RESCUE_SECRET), targets)
+
 
 def menu_f_todo():
     print("\n" + "=" * 50 + "\n  未来功能规划 (TODO)\n" + "=" * 50)
     print("  [已完成] H1b 串行化离线补发\n  [已完成] ADB 一键保活与设备控制\n  [计划中] FMD 定位降级\n  [计划中] Cell 基站双源反查\n  [计划中] Veto 紧急宏指令\n  [计划中] Traccar 运动状态机\n  [计划中] HealthMonitor 手环化\n" + "=" * 50)
-    input("按回车返回...")
+    input("按回车或输入 0 返回...")
+
 
 def menu_g_admin_identity():
     """Manage the independent Rescue2 administrator identity; never touches RESCUE_SECRET."""
-    print("\n" + "=" * 50 + "\n  G. Rescue2 超级管理员身份\n" + "=" * 50)
     try:
         from rescue2_admin_identity import Rescue2AdminIdentity
         identity = Rescue2AdminIdentity(Rescue2AdminIdentity.default_key_path()).load_or_create()
+    except Exception as exc:
+        print("{} 管理员身份不可用: {}: {}".format(I.err, type(exc).__name__, exc))
+        print("不会回退到 RESCUE_SECRET，也不会降低旧版救援功能。")
+        input("按回车返回..."); return
+    while True:
+        print("\n" + "=" * 50 + "\n  G. Rescue2 超级管理员身份\n" + "=" * 50)
         print("  管理员密钥已就绪（Windows 当前用户 DPAPI 保护）")
-        print(f"  SHA-256 指纹: {identity.fingerprint}")
+        print("  SHA-256 指纹: {}".format(identity.fingerprint))
         print("  [1] 导出公钥信任文件（可复制到 Android 导入）")
         print("  [0] 返回")
-        choice = input("请选择: ").strip()
-        if choice == "1":
+        choice = input("请选择 (0-1): ").strip()
+        if choice == "0": return
+        if choice != "1":
+            print("{} 无效菜单编号，请输入 0 或 1。".format(I.err)); continue
+        try:
             export_dir = os.path.abspath("admin_identity_exports")
             filename = "rescue2_admin_" + time.strftime("%Y%m%d_%H%M%S") + ".json"
             path = identity.export_public_identity_file(os.path.join(export_dir, filename))
-            print(f"{I.ok} 已导出公钥文件: {path}")
-            print("  文件仅包含公钥、指纹和协议版本，不包含私钥。")
-    except Exception as exc:
-        print(f"{I.err} 管理员身份不可用: {type(exc).__name__}: {exc}")
-        print("  不会回退到 RESCUE_SECRET，也不会降低旧版救援功能。")
-    input("按回车返回...")
-
+            print("{} 已导出公钥文件: {}".format(I.ok, path))
+            print("文件仅包含公钥、指纹和协议版本，不包含私钥。")
+        except Exception as exc:
+            print("{} 公钥导出失败: {}: {}".format(I.err, type(exc).__name__, exc))
 
 # ===== 主菜单 =====
 def show_devices():
@@ -2490,7 +2943,7 @@ def main():
     local_ip = get_local_ip()
     while True:
         print_main_menu(local_ip)
-        choice = input("请输入 (0-8, A-G, T, X): ").strip().upper().rstrip(".、,，")
+        choice = input("请输入 (0-8, A-G, T, X, P): ").strip().upper().rstrip(".、,，")
         if choice == '0': print("退出。"); break
         elif choice == 'X': scan_lan_devices()
         elif choice == 'A': menu_a_server_config()
@@ -2498,29 +2951,37 @@ def main():
         elif choice == 'C': menu_c_message_cleanup(local_ip)
         elif choice == 'D': menu_d_diagnostic()
         elif choice == 'E': menu_e_adb_manager()
+        elif choice == 'G': menu_g_admin_identity()
         elif choice == 'T': menu_f_todo()
         elif choice == '1':
-            send_udp_and_wait(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report", choose_targets_multi(), 15)
+            targets = choose_targets_multi()
+            if targets:
+                send_udp_and_wait(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report", targets, 15)
         elif choice == '2':
             target = choose_targets_multi()
-            send_udp(f"FIND_ME_LOCATE_ONCE:{RESCUE_SECRET}", target)
-            time.sleep(5)
-            send_udp_and_wait(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report", target, 15)
+            if target:
+                send_udp(f"FIND_ME_LOCATE_ONCE:{RESCUE_SECRET}", target)
+                time.sleep(5)
+                send_udp_and_wait(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report", target, 15)
         elif choice == '3':
             targets = choose_targets_multi()
             if targets:
-                clear = input("上传后清空手机本地日志？(y/N): ").strip().lower() == 'y'
-                pull_logs_multi(targets, f"http://{local_ip}:{LOG_PORT}/api/report", clear)
+                clear_choice = input("上传后清空手机本地日志？(y/N，0取消): ").strip().lower()
+                if clear_choice != "0":
+                    pull_logs_multi(targets, f"http://{local_ip}:{LOG_PORT}/api/report", clear_choice == "y")
         elif choice == '4': show_devices()
-        elif choice == '5': send_udp(f"FIND_ME_ALARM:{RESCUE_SECRET}", choose_targets_multi())
+        elif choice == '5':
+            targets = choose_targets_multi()
+            if targets: send_udp(f"FIND_ME_ALARM:{RESCUE_SECRET}", targets)
         elif choice == '6':
             chat = input("对讲消息内容: ").strip()
-            if chat:
-                send_chat_v2(chat, choose_targets_multi())
+            if chat and chat != "0":
+                targets = choose_targets_multi()
+                if targets: send_chat_v2(chat, targets)
         # 2026-11-20 ：1:45 精准插入以下独立特权流处理分支：
         elif choice == 'P':
-            input_val = input("\n请输入远程陪伴媒体 URL / 直播源 / H5 网页地址: ").strip()
-            if not input_val: continue
+            input_val = input("\n请输入远程陪伴媒体 URL / 直播源 / H5 网页地址（0返回）: ").strip()
+            if not input_val or input_val == "0": continue
             
             # 🌟 1. 协议自适应防重叠补全门：100% 对齐我们昨晚确定的双反斜杠强逃逸安全法则
             media_url = input_val
@@ -2548,13 +3009,12 @@ def main():
                 print(f"{I.send} 正在通过独立陪伴网关同步下发信令 [{action}] -> {media_url}")
                 send_udp(f"FIND_ME_{action.upper()}:{RESCUE_SECRET}:{media_url}", targets)
         elif choice == '7':
-            device = choose_adb_device()
-            if device:
-                cmds = [["cmd", "appops", "set", PACKAGE_NAME, "START_FOREGROUND", "allow"], ["cmd", "appops", "set", PACKAGE_NAME, "RUN_IN_BACKGROUND", "allow"], ["cmd", "appops", "set", PACKAGE_NAME, "INSTANT_APP_START_FOREGROUND", "allow"], ["pm", "grant", PACKAGE_NAME, "android.permission.WRITE_SECURE_SETTINGS"], ["dumpsys", "deviceidle", "whitelist", f"+{PACKAGE_NAME}"], ["cmd", "appops", "write-settings"]]
-                for cmd in cmds: subprocess.run(["adb", "-s", device, "shell"] + cmd)
-                print(f"{I.ok} 权限已注入。")
+            devices = choose_adb_devices()
+            if devices:
+                run_adb_device_batch(devices, adb_inject_keepalive_and_hidden_permissions,
+                                     "一键注入保活与隐藏权限")
         elif choice == '8': send_emergency()
-        else: print(f"{I.err} 无效输入: {choice!r}，请输入 0-8, A-G, T, X")
+        else: print(f"{I.err} 无效输入: {choice!r}，请输入 0-8, A-G, T, X, P")
 
 if __name__ == "__main__":
     _install_shutdown_handlers()
@@ -2563,9 +3023,9 @@ if __name__ == "__main__":
     print(f"   环境: {env_name()}")
     print(f"   本机 IP: {get_local_ip()}")
     print(f"   运行日志: {_DIAG_LOG_PATH}")
-    _diag_event("rescue2_startup", build_version=BUILD_VERSION,
-                protocol_version=PROTOCOL_VERSION, environment=env_name(),
-                local_ip=get_local_ip(), pid=os.getpid(), log_path=_DIAG_LOG_PATH)
+    _diag_event("rescue2_startup", **_build_identity_fields(),
+                environment=env_name(), local_ip=get_local_ip(),
+                pid=os.getpid(), log_path=_DIAG_LOG_PATH)
     restored_chat = _restore_chat_history()
     if restored_chat:
         print(f"\n{I.chat} 已恢复最近 {len(restored_chat)} 条本机对讲记录：")
