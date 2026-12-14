@@ -324,6 +324,8 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             assertNotNull("Chat consumer must publish a Path Plan", chatPlan);
             assertEquals("Chat primary must come from the captured Path Set",
                     initial.identity(), chatPlan.primary().identity());
+            assertEquals("Chat Path Plan must consume the exact captured path snapshot",
+                    initial.snapshotFingerprint(), chatPlan.primary().snapshotFingerprint());
 
             @SuppressWarnings("unchecked")
             java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener> tcpListeners =
