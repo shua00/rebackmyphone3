@@ -186,4 +186,57 @@ public class TrackingServicePeerRouteAdmissionIntegrationTest {
             listener.close();
         }
     }
+    @Test
+    public void persistedRouteMarkerFromPreviousServiceCannotRestoreDispatchAfterRestart()
+            throws Exception {
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        String database = "lan_service_restart_route.db";
+        context.deleteDatabase(database);
+        LanChatStore store = new LanChatStore(context, database);
+        TrackingService previousService = new TrackingService();
+        TrackingService replacementService = new TrackingService();
+        java.lang.reflect.Field epochField = TrackingService.class.getDeclaredField("serviceInstanceId");
+        epochField.setAccessible(true);
+        String previousEpoch = (String) epochField.get(previousService);
+        String replacementEpoch = (String) epochField.get(replacementService);
+        assertNotEquals("each Service lifetime owns a distinct epoch", previousEpoch, replacementEpoch);
+
+        String path = "sta|wlan0|192.168.1.20/24";
+        try {
+            store.getWritableDatabase();
+            assertTrue(store.upsertPeer("peer-after-restart", "android", "android-main", "scope",
+                    "192.168.1.31", 8888, 1_000L, 121_000L, path, 71L, previousEpoch));
+            assertTrue(store.markPeerRouteRegistryAdmitted("peer-after-restart", "192.168.1.31",
+                    8888, 1_001L, path, 71L, previousEpoch));
+            store.closeStore();
+
+            // Reopen the durable database exactly as a new Service process would.
+            store = new LanChatStore(context, database);
+            assertTrue("the old compatibility marker may remain on disk",
+                    store.hasFreshVerifiedPeerRoute("peer-after-restart", "192.168.1.31",
+                            8888, 2_000L, path, 71L, previousEpoch));
+            assertFalse("a new Service epoch cannot inherit the old listener admission",
+                    store.hasFreshVerifiedPeerRoute("peer-after-restart", "192.168.1.31",
+                            8888, 2_000L, path, 71L, replacementEpoch));
+            assertNull("a persisted marker cannot repopulate the new in-memory Peer×Path Registry",
+                    replacementService.resolveCurrentPeerRouteForDispatch(
+                            "peer-after-restart", path, 2_000L));
+
+            DatagramSocket current = socket();
+            try {
+                assertTrue("fresh challenge admission on the new listener epoch restores the route",
+                        replacementService.admitVerifiedPeerRouteForCurrentIngress(
+                                "peer-after-restart", path, endpoint("192.168.1.31", 8888),
+                                current, 71L, NOW, NOW + 120_000L));
+                assertNotNull(replacementService.resolveCurrentPeerRouteForDispatch(
+                        "peer-after-restart", path, NOW + 1L));
+            } finally {
+                current.close();
+            }
+        } finally {
+            store.closeStore();
+            context.deleteDatabase(database);
+        }
+    }
+
 }
