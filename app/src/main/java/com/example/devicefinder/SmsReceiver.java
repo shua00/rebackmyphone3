@@ -36,7 +36,8 @@ public class SmsReceiver extends BroadcastReceiver {
         // ★ P0级保活修复：收到任何短信先尝试拉起 TrackingService，利用系统的静态广播唤醒机制
         try {
             Intent svc = new Intent(context, TrackingService.class);
-            svc.setAction("ACTION_WAKE_BY_COMPONENT_SELF_HEAL");
+            // Any incoming SMS remains a wake trigger; this action identifies that source.
+            svc.setAction("ACTION_WAKE_BY_SMS_RECEIVED");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(svc);
             } else {
