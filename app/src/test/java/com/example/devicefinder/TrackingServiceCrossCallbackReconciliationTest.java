@@ -92,6 +92,12 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         return value.get(target);
     }
 
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = TrackingService.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
     private static ServiceController<TestTrackingService> registeredService() throws Exception {
         ServiceController<TestTrackingService> controller =
                 Robolectric.buildService(TestTrackingService.class).create();
