@@ -425,8 +425,11 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         transfer_paths = (ROOT / "app/src/main/java/com/example/devicefinder/LanTransferPathSet.java").read_text(encoding="utf-8")
         self.assertIn("eligibleCandidates", transfer_paths)
         self.assertIn("LanTransferIpv4Subnet.overlaps(candidate.localAddress", transfer_paths)
-        self.assertIn("Unrepresented LAN candidate overlaps an active path", transfer_paths)
-        self.assertIn("Unrepresented LAN candidates have overlapping subnets", transfer_paths)
+        self.assertIn("Set<LanPathIdentity> rejectedCandidates", transfer_paths)
+        self.assertIn("rejectedCandidates.add(candidate.identity())", transfer_paths)
+        self.assertIn("rejectedCandidates.add(other.identity())", transfer_paths)
+        self.assertIn("if (rejectedCandidates.contains(candidate.identity())) continue", transfer_paths)
+        self.assertIn("catch (IOException invalidCandidate)", transfer_paths)
 
         reconcile = self._method(
             "private void reconcileLanChatSecondaryListeners(",
