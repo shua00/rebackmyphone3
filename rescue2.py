@@ -532,37 +532,59 @@ def send_udp_and_wait(command_str, target_ip="255.255.255.255", wait_sec=15, wai
             return
     print(f"{I.warn} 所有设备未响应")
 
-def choose_targets_multi(prompt="选择目标 (编号/逗号/all/回车全选/IP): "):
-    with _state_lock: devices = dict(DISCOVERED_DEVICES)
+def choose_targets_multi(prompt="选择目标 (编号/逗号/all/回车全选/0返回/IP/scan): "):
+    """Select UDP targets consistently; explicit cancel never becomes broadcast."""
+    with _state_lock:
+        devices = dict(DISCOVERED_DEVICES)
+    dev_list = list(devices.items())
     if devices:
-        print(f"\n当前已知设备（{len(devices)} 台）：")
-        dev_list = list(devices.items())
+        print("\n当前已知设备（{} 台）：".format(len(devices)))
         now = time.time()
         for i, (dev_id, info) in enumerate(dev_list, 1):
             ip = info.get("source_ip_lan") or info.get("source_ip") or info.get("ip", "?")
-            batt = f"{info.get('battery', '?')}%"
+            batt = "{}%".format(info.get("battery", "?"))
             last = max(info.get("last_seen", 0), info.get("last_log", 0), info.get("last_chat", 0))
             ago = max(0, int(now - last))
-            ago_str = f"{ago}秒前" if ago < 60 else (f"{ago//60}分钟前" if ago < 3600 else f"{ago//3600}小时前")
+            ago_str = "{}秒前".format(ago) if ago < 60 else ("{}分钟前".format(ago // 60) if ago < 3600 else "{}小时前".format(ago // 3600))
             tag = "" if info.get("last_seen", 0) > 0 else " [仅UDP]"
-            print(f"  {i}. {dev_id:<26} ({ip:<15}){tag:<10} {batt:<8} {ago_str}")
-    else:
-        print("\n当前没有已知设备")
-        dev_list = []
-    print("\n请选择目标: 编号(1,2)/all/回车全选/IP/scan")
+            print("  {}. {:<26} ({:<15}){:<10} {:<8} {}".format(i, dev_id, ip, tag, batt, ago_str))
+    else: print("\n当前没有已知设备")
+    print("\n请选择目标: 编号(1,2)/all/回车全选/0返回/IP/scan")
     choice = input(prompt).strip()
+    lowered = choice.lower()
+    if lowered in ("0", "q", "quit", "back", "返回", "取消"):
+        print("{} 已取消目标选择。".format(I.ping)); return []
     if not choice:
-        return ["255.255.255.255"] if not devices else [(info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) for info in devices.values() if (info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) not in (None, "", "0.0.0.0")]
-    if choice.lower() == "scan":
-        scan_lan_devices()
-        return choose_targets_multi(prompt)
-    if choice.lower() == "all":
-        return ["255.255.255.255"] if not devices else [(info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) for info in devices.values() if (info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) not in (None, "", "0.0.0.0")]
+        if not devices:
+            print("{} 未发现已知设备，按回车将使用 UDP 广播；输入 0 可取消。".format(I.warn))
+            return ["255.255.255.255"]
+        selected = [(info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) for info in devices.values()]
+        selected = [ip for ip in selected if ip not in (None, "", "0.0.0.0")]
+        if not selected: print("{} 已知设备没有可用 IP，操作已取消。".format(I.warn))
+        return selected
+    if lowered == "scan":
+        scan_lan_devices(); return choose_targets_multi(prompt)
+    if lowered in ("all", "*", "全部", "所有"):
+        if not devices: return ["255.255.255.255"]
+        selected = [(info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")) for info in devices.values()]
+        selected = [ip for ip in selected if ip not in (None, "", "0.0.0.0")]
+        if not selected: print("{} 已知设备没有可用 IP，操作已取消。".format(I.warn))
+        return selected
     if is_valid_ip(choice): return [choice]
     try:
-        idxs = [int(x.strip()) for x in choice.split(",") if x.strip().isdigit()]
-        return [(dev_list[i - 1][1].get("source_ip_lan") or dev_list[i - 1][1].get("source_ip") or dev_list[i - 1][1].get("ip")) for i in idxs if 0 < i <= len(dev_list)]
-    except Exception: return []
+        parts = [part.strip() for part in choice.replace("，", ",").split(",")]
+        if not parts or any(not part.isdigit() for part in parts): raise ValueError("请输入有效设备编号、all、IP、scan 或 0 返回")
+        indexes = [int(part) for part in parts]
+        if any(index < 1 or index > len(dev_list) for index in indexes): raise ValueError("设备编号超出范围，请重新选择")
+        selected = []
+        for index in indexes:
+            info = dev_list[index - 1][1]
+            ip = info.get("source_ip_lan") or info.get("source_ip") or info.get("ip")
+            if ip and ip != "0.0.0.0" and ip not in selected: selected.append(ip)
+        if not selected: raise ValueError("所选设备没有可用 IP")
+        return selected
+    except ValueError as exc:
+        print("{} {}；本次操作未执行。".format(I.err, exc)); return []
 
 # ===== HTTP 接收端 =====
 class LogReceiver(BaseHTTPRequestHandler):
@@ -1623,10 +1645,16 @@ def scan_lan_devices():
         print(f"  {dev_id:<28} {ip:<16} {info.get('battery', '?')}%")
 
 def periodic_probe(target_ip):
-    s = input("探测间隔秒数（回车默认 60）: ").strip()
-    interval = int(s) if s.isdigit() and int(s) > 0 else 60
-    s = input("总探测时长秒数（回车默认 600）: ").strip()
-    duration = int(s) if s.isdigit() and int(s) > 0 else 600
+    s = input("探测间隔秒数（回车默认 60，0返回）: ").strip()
+    if s == "0": return
+    if s and (not s.isdigit() or int(s) < 1):
+        print("{} 间隔必须是正整数，本次操作已取消。".format(I.err)); return
+    interval = int(s) if s else 60
+    s = input("总探测时长秒数（回车默认 600，0返回）: ").strip()
+    if s == "0": return
+    if s and (not s.isdigit() or int(s) < 1):
+        print("{} 时长必须是正整数，本次操作已取消。".format(I.err)); return
+    duration = int(s) if s else 600
     local_ip = get_local_ip()
     cmd = f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report"
     print(f"\n{I.ping} 每 {interval} 秒探测一次，持续 {duration} 秒...")
@@ -2188,9 +2216,11 @@ def adb_collect_system_info(device):
         else: print(f"  {I.err} 无底层定位缓存")
             
         print("=" * 55)
-        
+        return True
+
     except Exception as e:
         print(f"{I.err} 采集失败: {e}")
+        return False
 
 def adb_check_permissions(device):
     print(f"\n{I.doc} 检查 {device} 权限状态...")
@@ -2304,6 +2334,8 @@ def install_any_apk(devices=None):
         print("  [0] 返回上一层")
         choice = input("请选择 (0-3): ").strip()
         if choice == "0": return
+        if choice not in ("1", "2", "3"):
+            print("{} 无效菜单编号，请输入 0-3。".format(I.err)); continue
         targets = []
         if choice == "1":
             raw = input("请输入本地 APK 路径（支持引号包裹的空格路径，0返回）: ").strip()
@@ -2346,14 +2378,17 @@ def install_any_apk(devices=None):
                 print("  {}. {} ({:.1f}MB)".format(index, path, os.path.getsize(path)/1024/1024))
             raw = input("选择编号（逗号分隔/all，回车取消）: ").strip()
             if not raw: continue
+            if raw == "0": continue
             if raw.lower() == "all": pass
             else:
                 try:
-                    indexes = [int(item.strip()) for item in raw.replace("，", ",").split(",")]
-                    targets = [targets[index-1] for index in indexes if 0 < index <= len(targets)]
-                except ValueError:
-                    print("{} 编号格式无效。".format(I.err))
-                    continue
+                    parts = [item.strip() for item in raw.replace("，", ",").split(",")]
+                    if not parts or any(not item.isdigit() for item in parts): raise ValueError("编号格式无效")
+                    indexes = [int(item) for item in parts]
+                    if any(index < 1 or index > len(targets) for index in indexes): raise ValueError("编号超出范围")
+                    targets = list(dict.fromkeys(targets[index - 1] for index in indexes))
+                except ValueError as exc:
+                    print("{} {}，未执行安装。".format(I.err, exc)); continue
         if targets:
             selected_devices = list(devices or []) or choose_adb_devices()
             if not selected_devices: continue
@@ -2585,8 +2620,7 @@ def menu_e_adb_manager():
                         "detail": (result.stdout or "日志为空或读取失败")[:4000]}
             run_adb_device_batch(devices, tail_log, "抓取最近50行日志")
         elif c == "12":
-            for device in devices:
-                adb_collect_system_info(device)
+            run_adb_device_batch(devices, adb_collect_system_info, "设备环境深度体检")
         elif c == "13":
             def pull_full_log(device):
                 remote = "/sdcard/Android/data/{}/files/device_log.txt".format(PACKAGE_NAME)
@@ -2627,92 +2661,127 @@ def menu_a_server_config():
         print("\n" + "=" * 50 + "\n  A. 服务器与配置\n" + "=" * 50)
         print("  [1] 换主服务器\n  [2] 换配置中心\n  [3] 改上报间隔（给出 ADB 命令）\n  [4] 临时服务器上报\n  [0] 返回")
         c = input("请选择 (0-4): ").strip()
-        if c == '0': return
-        if c == '1':
-            url = input(f"新主服务器 URL (回车默认 {DEFAULT_SERVER_URL}): ").strip() or DEFAULT_SERVER_URL
-            if is_valid_url(url): send_udp(f"FIND_ME_SERVER:{RESCUE_SECRET}:{url}", choose_targets_multi())
-        elif c == '2':
-            url = input(f"新配置中心 URL (回车默认 {DEFAULT_CONFIG_URL}): ").strip() or DEFAULT_CONFIG_URL
-            if is_valid_url(url): send_udp(f"FIND_ME_CONFIG:{RESCUE_SECRET}:{url}", choose_targets_multi())
-        elif c == '3':
-            sec = input("上报间隔秒数（默认 1800）: ").strip()
-            if sec.isdigit(): print(f"\n{I.warn} 需 ADB 执行：\nadb shell am startservice -n {PACKAGE_NAME}/.TrackingService -a ACTION_UPDATE_RUNTIME_CONFIG --es report_interval_seconds {sec}")
-        elif c == '4':
-            url = input(f"临时 URL (回车默认 {DEFAULT_SERVER_URL}): ").strip() or DEFAULT_SERVER_URL
-            if is_valid_url(url): send_udp(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:{url}", choose_targets_multi())
+        if c == "0": return
+        if c not in ("1", "2", "3", "4"):
+            print("{} 无效菜单编号，请输入 0-4。".format(I.err)); continue
+        if c in ("1", "2", "4"):
+            default_url = DEFAULT_CONFIG_URL if c == "2" else DEFAULT_SERVER_URL
+            label = "新配置中心 URL" if c == "2" else ("临时 URL" if c == "4" else "新主服务器 URL")
+            url = input("{} (回车默认 {}，0返回): ".format(label, default_url)).strip()
+            if url == "0": continue
+            url = url or default_url
+            if not is_valid_url(url):
+                print("{} URL 格式无效，未发送。".format(I.err)); continue
+            targets = choose_targets_multi()
+            if not targets: continue
+            command = "FIND_ME_CONFIG" if c == "2" else ("FIND_ME_REPORT_TEMP" if c == "4" else "FIND_ME_SERVER")
+            send_udp("{}:{}:{}".format(command, RESCUE_SECRET, url), targets)
+        else:
+            sec = input("上报间隔秒数（回车默认 1800，0返回）: ").strip()
+            if sec == "0": continue
+            if sec and (not sec.isdigit() or int(sec) < 1):
+                print("{} 间隔必须是正整数，未生成命令。".format(I.err)); continue
+            sec = sec or "1800"
+            print("\n{} 需在目标设备上通过 ADB 执行：\nadb shell am startservice -n {}/.TrackingService -a ACTION_UPDATE_RUNTIME_CONFIG --es report_interval_seconds {}".format(I.warn, PACKAGE_NAME, sec))
+
 
 def menu_b_cloud_switch():
+    actions = {"1": ("FIND_ME_CLOUD_LOG", ":1"), "2": ("FIND_ME_CLOUD_LOG", ":0"),
+               "3": ("FIND_ME_CHAT_LOCK", ""), "4": ("FIND_ME_CHAT_UNLOCK", "")}
     while True:
         print("\n" + "=" * 50 + "\n  B. 云端与开关\n" + "=" * 50)
         print("  [1] 开启云端日志\n  [2] 关闭云端日志\n  [3] 锁定聊天\n  [4] 解锁聊天\n  [0] 返回")
         c = input("请选择 (0-4): ").strip()
-        if c == '0': return
-        if c == '1': send_udp(f"FIND_ME_CLOUD_LOG:{RESCUE_SECRET}:1", choose_targets_multi())
-        elif c == '2': send_udp(f"FIND_ME_CLOUD_LOG:{RESCUE_SECRET}:0", choose_targets_multi())
-        elif c == '3': send_udp(f"FIND_ME_CHAT_LOCK:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '4': send_udp(f"FIND_ME_CHAT_UNLOCK:{RESCUE_SECRET}", choose_targets_multi())
+        if c == "0": return
+        if c not in actions:
+            print("{} 无效菜单编号，请输入 0-4。".format(I.err)); continue
+        targets = choose_targets_multi()
+        if targets:
+            command, suffix = actions[c]
+            send_udp("{}:{}{}".format(command, RESCUE_SECRET, suffix), targets)
+
 
 def menu_c_message_cleanup(local_ip):
     while True:
         print("\n" + "=" * 50 + "\n  C. 消息与清理\n" + "=" * 50)
         print("  [1] 悬浮文字（需手机亮屏）\n  [2] 清空留言\n  [3] 设置紧急号码\n  [4] 拉日志（自定义 URL）\n  [0] 返回")
         c = input("请选择 (0-4): ").strip()
-        if c == '0': return
-        if c == '1':
-            msg = input("悬浮文字内容: ").strip()
-            if msg:
-                send_udp(f"FIND_ME_FLOAT:{RESCUE_SECRET}:{msg}", choose_targets_multi())
-        elif c == '2': send_udp(f"FIND_ME_CLEAR_HISTORY:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '3':
-            num = input("报警短信手机号: ").strip()
-            if num: send_udp(f"FIND_ME_SET_SMS_NUM:{RESCUE_SECRET}:{num}", choose_targets_multi())
-        elif c == '4':
-            url = input(f"接收 URL (回车默认 http://{local_ip}:{LOG_PORT}/api/report): ").strip() or f"http://{local_ip}:{LOG_PORT}/api/report"
-            if is_valid_url(url):
-                targets = choose_targets_multi()
-                if targets:
-                    clear = input("上传后清空手机本地日志？(y/N): ").strip().lower() == 'y'
-                    pull_logs_multi(targets, url, clear)
+        if c == "0": return
+        if c not in ("1", "2", "3", "4"):
+            print("{} 无效菜单编号，请输入 0-4。".format(I.err)); continue
+        value = ""
+        if c == "1":
+            value = input("悬浮文字内容（0返回）: ").strip()
+            if not value or value == "0": continue
+        elif c == "3":
+            value = input("报警短信手机号（0返回）: ").strip()
+            if not value or value == "0": continue
+        elif c == "4":
+            default_url = "http://{}:{}/api/report".format(local_ip, LOG_PORT)
+            value = input("接收 URL (回车默认 {}，0返回): ".format(default_url)).strip()
+            if value == "0": continue
+            value = value or default_url
+            if not is_valid_url(value):
+                print("{} URL 格式无效，未发送。".format(I.err)); continue
+        targets = choose_targets_multi()
+        if not targets: continue
+        if c == "1": send_udp("FIND_ME_FLOAT:{}:{}".format(RESCUE_SECRET, value), targets)
+        elif c == "2": send_udp("FIND_ME_CLEAR_HISTORY:{}".format(RESCUE_SECRET), targets)
+        elif c == "3": send_udp("FIND_ME_SET_SMS_NUM:{}:{}".format(RESCUE_SECRET, value), targets)
+        elif c == "4":
+            clear_choice = input("上传后清空手机本地日志？(y/N，0取消): ").strip().lower()
+            if clear_choice != "0": pull_logs_multi(targets, value, clear_choice == "y")
+
 
 def menu_d_diagnostic():
+    actions = {"1": "FIND_ME_SCAN_WIFI", "2": "FIND_ME_RESTART_UDP", "3": "FIND_ME_TEST_LOW_BATTERY"}
     while True:
         print("\n" + "=" * 50 + "\n  D. 诊断工具\n" + "=" * 50)
         print("  [1] 扫描 WiFi\n  [2] 重启 UDP\n  [3] 模拟低电量\n  [4] 定时探测\n  [5] 扫描局域网\n  [0] 返回")
         c = input("请选择 (0-5): ").strip()
-        if c == '0': return
-        if c == '1': send_udp(f"FIND_ME_SCAN_WIFI:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '2': send_udp(f"FIND_ME_RESTART_UDP:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '3': send_udp(f"FIND_ME_TEST_LOW_BATTERY:{RESCUE_SECRET}", choose_targets_multi())
-        elif c == '4': periodic_probe(choose_targets_multi())
-        elif c == '5': scan_lan_devices()
+        if c == "0": return
+        if c not in ("1", "2", "3", "4", "5"):
+            print("{} 无效菜单编号，请输入 0-5。".format(I.err)); continue
+        if c == "5": scan_lan_devices(); continue
+        targets = choose_targets_multi()
+        if not targets: continue
+        if c == "4": periodic_probe(targets)
+        else: send_udp("{}:{}".format(actions[c], RESCUE_SECRET), targets)
+
 
 def menu_f_todo():
     print("\n" + "=" * 50 + "\n  未来功能规划 (TODO)\n" + "=" * 50)
     print("  [已完成] H1b 串行化离线补发\n  [已完成] ADB 一键保活与设备控制\n  [计划中] FMD 定位降级\n  [计划中] Cell 基站双源反查\n  [计划中] Veto 紧急宏指令\n  [计划中] Traccar 运动状态机\n  [计划中] HealthMonitor 手环化\n" + "=" * 50)
-    input("按回车返回...")
+    input("按回车或输入 0 返回...")
+
 
 def menu_g_admin_identity():
     """Manage the independent Rescue2 administrator identity; never touches RESCUE_SECRET."""
-    print("\n" + "=" * 50 + "\n  G. Rescue2 超级管理员身份\n" + "=" * 50)
     try:
         from rescue2_admin_identity import Rescue2AdminIdentity
         identity = Rescue2AdminIdentity(Rescue2AdminIdentity.default_key_path()).load_or_create()
+    except Exception as exc:
+        print("{} 管理员身份不可用: {}: {}".format(I.err, type(exc).__name__, exc))
+        print("不会回退到 RESCUE_SECRET，也不会降低旧版救援功能。")
+        input("按回车返回..."); return
+    while True:
+        print("\n" + "=" * 50 + "\n  G. Rescue2 超级管理员身份\n" + "=" * 50)
         print("  管理员密钥已就绪（Windows 当前用户 DPAPI 保护）")
-        print(f"  SHA-256 指纹: {identity.fingerprint}")
+        print("  SHA-256 指纹: {}".format(identity.fingerprint))
         print("  [1] 导出公钥信任文件（可复制到 Android 导入）")
         print("  [0] 返回")
-        choice = input("请选择: ").strip()
-        if choice == "1":
+        choice = input("请选择 (0-1): ").strip()
+        if choice == "0": return
+        if choice != "1":
+            print("{} 无效菜单编号，请输入 0 或 1。".format(I.err)); continue
+        try:
             export_dir = os.path.abspath("admin_identity_exports")
             filename = "rescue2_admin_" + time.strftime("%Y%m%d_%H%M%S") + ".json"
             path = identity.export_public_identity_file(os.path.join(export_dir, filename))
-            print(f"{I.ok} 已导出公钥文件: {path}")
-            print("  文件仅包含公钥、指纹和协议版本，不包含私钥。")
-    except Exception as exc:
-        print(f"{I.err} 管理员身份不可用: {type(exc).__name__}: {exc}")
-        print("  不会回退到 RESCUE_SECRET，也不会降低旧版救援功能。")
-    input("按回车返回...")
-
+            print("{} 已导出公钥文件: {}".format(I.ok, path))
+            print("文件仅包含公钥、指纹和协议版本，不包含私钥。")
+        except Exception as exc:
+            print("{} 公钥导出失败: {}: {}".format(I.err, type(exc).__name__, exc))
 
 # ===== 主菜单 =====
 def show_devices():
@@ -2812,27 +2881,34 @@ def main():
         elif choice == 'E': menu_e_adb_manager()
         elif choice == 'T': menu_f_todo()
         elif choice == '1':
-            send_udp_and_wait(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report", choose_targets_multi(), 15)
+            targets = choose_targets_multi()
+            if targets:
+                send_udp_and_wait(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report", targets, 15)
         elif choice == '2':
             target = choose_targets_multi()
-            send_udp(f"FIND_ME_LOCATE_ONCE:{RESCUE_SECRET}", target)
-            time.sleep(5)
-            send_udp_and_wait(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report", target, 15)
+            if target:
+                send_udp(f"FIND_ME_LOCATE_ONCE:{RESCUE_SECRET}", target)
+                time.sleep(5)
+                send_udp_and_wait(f"FIND_ME_REPORT_TEMP:{RESCUE_SECRET}:http://{local_ip}:{LOG_PORT}/api/report", target, 15)
         elif choice == '3':
             targets = choose_targets_multi()
             if targets:
-                clear = input("上传后清空手机本地日志？(y/N): ").strip().lower() == 'y'
-                pull_logs_multi(targets, f"http://{local_ip}:{LOG_PORT}/api/report", clear)
+                clear_choice = input("上传后清空手机本地日志？(y/N，0取消): ").strip().lower()
+                if clear_choice != "0":
+                    pull_logs_multi(targets, f"http://{local_ip}:{LOG_PORT}/api/report", clear_choice == "y")
         elif choice == '4': show_devices()
-        elif choice == '5': send_udp(f"FIND_ME_ALARM:{RESCUE_SECRET}", choose_targets_multi())
+        elif choice == '5':
+            targets = choose_targets_multi()
+            if targets: send_udp(f"FIND_ME_ALARM:{RESCUE_SECRET}", targets)
         elif choice == '6':
             chat = input("对讲消息内容: ").strip()
-            if chat:
-                send_chat_v2(chat, choose_targets_multi())
+            if chat and chat != "0":
+                targets = choose_targets_multi()
+                if targets: send_chat_v2(chat, targets)
         # 2026-11-20 ：1:45 精准插入以下独立特权流处理分支：
         elif choice == 'P':
-            input_val = input("\n请输入远程陪伴媒体 URL / 直播源 / H5 网页地址: ").strip()
-            if not input_val: continue
+            input_val = input("\n请输入远程陪伴媒体 URL / 直播源 / H5 网页地址（0返回）: ").strip()
+            if not input_val or input_val == "0": continue
             
             # 🌟 1. 协议自适应防重叠补全门：100% 对齐我们昨晚确定的双反斜杠强逃逸安全法则
             media_url = input_val
@@ -2865,7 +2941,7 @@ def main():
                 run_adb_device_batch(devices, adb_inject_keepalive_and_hidden_permissions,
                                      "一键注入保活与隐藏权限")
         elif choice == '8': send_emergency()
-        else: print(f"{I.err} 无效输入: {choice!r}，请输入 0-8, A-G, T, X")
+        else: print(f"{I.err} 无效输入: {choice!r}，请输入 0-8, A-G, T, X, P")
 
 if __name__ == "__main__":
     _install_shutdown_handlers()

@@ -155,6 +155,56 @@ class Rescue2AdbBatchTests(unittest.TestCase):
         self.assertIn('"/sdcard/rescue2_{}.png".format(artifact)', source)
         self.assertIn('"/sdcard/rescue2_{}.mp4".format(artifact)', source)
 
+    def test_udp_target_picker_cancel_and_invalid_selection_are_safe(self):
+        import threading
+        import time
+        node = _function_node("choose_targets_multi")
+        calls = iter(["0", "1,x", "1,2", ""])
+        namespace = {
+            "_state_lock": threading.Lock(),
+            "DISCOVERED_DEVICES": {
+                "phone-A": {"ip": "192.168.1.10", "battery": 80, "last_seen": time.time()},
+                "phone-B": {"ip": "192.168.1.11", "battery": 70, "last_seen": time.time()},
+            },
+            "time": time, "input": lambda prompt: next(calls),
+            "is_valid_ip": lambda value: False, "scan_lan_devices": lambda: None,
+            "I": type("Icons", (), {"ping":"*","warn":"!","err":"x"})(),
+            "print": lambda *args, **kwargs: None,
+        }
+        module = ast.Module(body=[node], type_ignores=[])
+        exec(compile(module, str(SOURCE), "exec"), namespace)
+        choose = namespace["choose_targets_multi"]
+        self.assertEqual(choose(), [])
+        self.assertEqual(choose(), [])
+        self.assertEqual(choose(), ["192.168.1.10", "192.168.1.11"])
+        self.assertEqual(choose(), ["192.168.1.10", "192.168.1.11"])
+
+    def test_all_menu_groups_have_consistent_back_and_invalid_input(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        for name in ("menu_a_server_config", "menu_b_cloud_switch",
+                     "menu_c_message_cleanup", "menu_d_diagnostic",
+                     "menu_e_adb_manager", "menu_g_admin_identity"):
+            start = source.index("def " + name + "(")
+            next_def = source.find("\ndef ", start + 5)
+            body = source[start: next_def if next_def >= 0 else len(source)]
+            self.assertIn("无效菜单编号", body)
+            self.assertIn('"0"', body)
+        chooser = source[source.index("def choose_targets_multi("):source.index("# ===== HTTP 接收端")]
+        self.assertIn("0返回", chooser)
+        self.assertIn("未发现已知设备，按回车将使用 UDP 广播", chooser)
+        main = source[source.index("def main():"):]
+        self.assertIn("无效输入", main)
+        self.assertIn("input_val == \"0\"", main)
+
+    def test_apk_directory_selection_rejects_partial_invalid_indexes(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        start = source.index("def install_any_apk(")
+        end = source.index("\ndef adb_root_shell_console(", start)
+        body = source[start:end]
+        self.assertIn("any(not item.isdigit() for item in parts)", body)
+        self.assertIn("any(index < 1 or index > len(targets) for index in indexes)", body)
+        self.assertIn('if raw == "0": continue', body)
+
     def test_batch_executor_keeps_partial_success_and_device_isolation(self):
         import concurrent.futures
         import threading
