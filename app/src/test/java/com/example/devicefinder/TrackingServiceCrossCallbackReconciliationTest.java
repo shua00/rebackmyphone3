@@ -3,6 +3,7 @@ package com.example.devicefinder;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -145,7 +146,8 @@ public class TrackingServiceCrossCallbackReconciliationTest {
 
     private static void assertNoFurtherCapture(TestTrackingService service, int expected)
             throws Exception {
-        Thread.sleep(250L);
+        Integer unexpected = service.captureEvents.poll(250, TimeUnit.MILLISECONDS);
+        assertNull("no additional Path Set capture is expected", unexpected);
         assertEquals(expected, service.pathSetCaptures.get());
     }
 
@@ -264,9 +266,9 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             assertNotNull(defaultCallback);
             defaultCallback.onCapabilitiesChanged(
                     ShadowNetwork.newInstance(3421), new NetworkCapabilities());
-            Thread.sleep(250L);
-            assertEquals("unchanged default Generation must not enumerate LAN paths",
-                    0, service.pathSetCaptures.get());
+            Integer unexpected = service.captureEvents.poll(250, TimeUnit.MILLISECONDS);
+            assertNull("unchanged default Generation must not enumerate LAN paths", unexpected);
+            assertEquals(0, service.pathSetCaptures.get());
         } finally {
             controller.destroy();
         }
@@ -278,9 +280,9 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         TestTrackingService service = controller.get();
         service.requestLanPathReconcile("pending before destroy");
         controller.destroy();
-        Thread.sleep(250L);
-        assertEquals("destroyed Service must not execute a pending Path Set capture",
-                0, service.pathSetCaptures.get());
+        Integer unexpected = service.captureEvents.poll(250, TimeUnit.MILLISECONDS);
+        assertNull("destroyed Service must not execute a pending Path Set capture", unexpected);
+        assertEquals(0, service.pathSetCaptures.get());
     }
 
 
