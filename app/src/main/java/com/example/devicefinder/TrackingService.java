@@ -11332,6 +11332,9 @@ public class TrackingService extends Service implements LocationListener {
     /** Test seam for deterministically ordering an exiting primary receive loop. */
     void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {}
 
+    /** Test seam for a Path Generation change after admission but before worker attachment. */
+    void onPrimaryListenerBeforeThreadAttach(LanChatListenerInstance instance) {}
+
     /** Must be called while holding lanPathReconcileLock. */
     private boolean canAdmitPrimaryListenerLocked() {
         LanChatListenerPathPlan plan = lanChatListenerPathPlan;
@@ -11889,6 +11892,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
         }, "LAN-UDP-Listener-" + serviceInstanceId);
+        onPrimaryListenerBeforeThreadAttach(listenerInstance);
         if (!listenerInstance.attachThread(listenerThread)) {
             revokeLanChatListenerResource(listenerInstance);
             synchronized (rescueLock) {
@@ -11900,6 +11904,12 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            // A Path Generation may change after publication but before the worker can be
+            // attached. A network callback may already have tried (and been blocked by) the
+            // old active owner, so finish that handoff after retiring this exact instance.
+            if (!serviceDestroyed && listenerGeneration != lanSocketGeneration.get()) {
+                triggerRescueListener();
+            }
             return;
         }
         boolean startAllowed;
@@ -11919,6 +11929,11 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            // The replacement event may have arrived while this instance still occupied the
+            // primary slot. Re-evaluate after its ownership has been cleared.
+            if (!serviceDestroyed && listenerGeneration != lanSocketGeneration.get()) {
+                triggerRescueListener();
+            }
             return;
         }
         try {
