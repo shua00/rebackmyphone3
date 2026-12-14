@@ -216,6 +216,35 @@ public class TrackingServiceCrossCallbackReconciliationTest {
     }
 
     @Test
+    public void unchangedDefaultGenerationDoesNotRequestPathSetReconciliation() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        try {
+            ConnectivityManager.NetworkCallback defaultCallback =
+                    (ConnectivityManager.NetworkCallback) field(service, "networkCallback");
+            assertNotNull(defaultCallback);
+            defaultCallback.onCapabilitiesChanged(
+                    ShadowNetwork.newInstance(3421), new NetworkCapabilities());
+            Thread.sleep(250L);
+            assertEquals("unchanged default Generation must not enumerate LAN paths",
+                    0, service.pathSetCaptures.get());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void serviceDestroyCancelsPendingDebouncedPathReconcile() throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        service.requestLanPathReconcile("pending before destroy");
+        controller.destroy();
+        Thread.sleep(250L);
+        assertEquals("destroyed Service must not execute a pending Path Set capture",
+                0, service.pathSetCaptures.get());
+    }
+
+    @Test
     public void incompleteSnapshotKeepsLastCompletePathGenerationAndRevision() throws Exception {
         ServiceController<TestTrackingService> controller = registeredService();
         TestTrackingService service = controller.get();
