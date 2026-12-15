@@ -288,3 +288,10 @@ Device Finder 的长期价值不应局限于一个能在局域网聊天的 Andro
 - 本文记录长期方向和路线，不代表任何阶段已完成。
 - 当前唯一近期主线仍是 LAN P2P 稳定性、候选验证和三设备真机 Baseline。
 - Stage 0、Framework Design Freeze 和用户授权门槛保持原样。
+
+
+## 11. QR / BLE / NFC 快速连接与文件传输扩展
+
+详细流程、安全边界、入口职责、文件数据面和验收矩阵见 [QUICK_CONNECT_QR_BLE_NFC_AND_FILE_TRANSFER_ROADMAP.md](QUICK_CONNECT_QR_BLE_NFC_AND_FILE_TRANSFER_ROADMAP.md)。
+
+方向已记录但未实施：先完成 LAN 可靠性，再实现 LAN 文件传输；之后优先 QR 短期邀请配对，再按需求增加 BLE 附近发现、NFC 轻触引导，最后才评估 Wi-Fi Direct/Wi-Fi Aware 与 WAN。QR/NFC/BLE 只产生邀请/候选，不直接授予可信 Route；BLE 默认不承担大文件数据面，文件传输保持独立 transfer_id、授权、分块校验和续传语义。
