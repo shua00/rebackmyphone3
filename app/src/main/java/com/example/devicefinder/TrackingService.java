@@ -606,7 +606,7 @@ public class TrackingService extends Service implements LocationListener {
                         // API 21-22 intentionally runs a single LAN listener; there are no
                         // secondary Network-bound listeners to retire on this platform.
                         reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
-                        invalidatePeerRouteTrust("Pre-M default LAN route changed: " + reason + " retainedPeerHints=" + retainedHints);
+                        invalidatePeerRouteTrust("Pre-M default LAN route changed: " + reason);
                         lastPeerDiscoveryAt = 0L;
                         FileLogger.log(this, "NETWORK", "Pre-M 默认网络变化，撤销旧 LAN peer 并重绑 UDP listener");
                         if (oldSocket != null && !oldSocket.isClosed()) {
