@@ -4,6 +4,12 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class LanChatRetryPolicyTest {
+    @Test public void sharedDiscoveryCooldownProvidesOutboxWakeFloor() {
+        assertEquals(20_000L, LanChatRetryPolicy.peerDiscoveryCooldownRemainingMs(11_000L, 1_000L));
+        assertEquals(0L, LanChatRetryPolicy.peerDiscoveryCooldownRemainingMs(31_000L, 1_000L));
+        assertEquals(0L, LanChatRetryPolicy.peerDiscoveryCooldownRemainingMs(1_000L, 0L));
+    }
+
     @Test public void perTargetRetryBackoffIsBoundedAndDeterministic() {
         assertEquals(250L, LanChatRetryPolicy.retryDelayAfterAttemptMs(1));
         assertEquals(250L, LanChatRetryPolicy.retryDelayAfterAttemptMs(2));
