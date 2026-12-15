@@ -9414,6 +9414,10 @@ public class TrackingService extends Service implements LocationListener {
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             java.util.List<byte[]> peerFragments, LanChatStore store, Exception failure) {
         boolean fallbackDispatched = false;
+        if (failure instanceof java.io.IOException) {
+            // Negative evidence applies only to this exact authenticated Peer×Path route.
+            lanChatPathRegistry.recordDispatchFailure(primaryBinding);
+        }
         if (primaryBinding != null && (peerData != null
                 || peerFragments != null && !peerFragments.isEmpty())) {
             fallbackDispatched = tryLanChatFallbackDispatch(
@@ -9521,6 +9525,9 @@ public class TrackingService extends Service implements LocationListener {
                     return true;
                 }
             } catch (Exception failure) {
+                if (failure instanceof java.io.IOException) {
+                    lanChatPathRegistry.recordDispatchFailure(fallback);
+                }
                 if (dispatched) {
                     // A fragment window may have been partially sent before the socket
                     // failed. Preserve endpoint evidence so authenticated fragment ACKs

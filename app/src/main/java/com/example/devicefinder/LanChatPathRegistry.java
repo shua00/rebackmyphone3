@@ -349,6 +349,25 @@ public final class LanChatPathRegistry {
     }
 
     /**
+     * Record a real UDP dispatch failure against only the exact Peer×Path binding that
+     * failed. A stale caller cannot evict a replacement route, another peer, or another path.
+     */
+    public synchronized boolean recordDispatchFailure(RouteBinding failedBinding) {
+        if (failedBinding == null || failedBinding.route == null || failedBinding.listener == null)
+            return false;
+        String peer = failedBinding.route.peerId;
+        String path = failedBinding.route.pathFingerprint;
+        Listener currentListener = listeners.get(LanChatListenerKey.unicast(path));
+        Map<String, PeerRoute> peerRoutes = routes.get(peer);
+        if (currentListener != failedBinding.listener || peerRoutes == null
+                || peerRoutes.get(path) != failedBinding.route
+                || !failedBinding.isCurrentAndUsable()) return false;
+        peerRoutes.remove(path);
+        if (peerRoutes.isEmpty()) routes.remove(peer);
+        return true;
+    }
+
+    /**
      * Revalidate a previously captured binding immediately before dispatch. This does not
      * hold the registry lock across socket I/O; callers must still check socket/generation
      * ownership at the send boundary and treat a failed check as a stale-path retry.

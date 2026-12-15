@@ -603,4 +603,48 @@ public class LanChatPathRegistryTest {
         } finally { oldBroadcast.close(); newBroadcast.close(); unicast.close(); }
     }
 
+
+    @Test public void dispatchFailureEvictsOnlyTheExactPeerPathBinding() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket sta = socket(), ap = socket();
+        try {
+            String staPath = "sta|wlan0|192.168.1.20/24";
+            String apPath = "ap|ap0|192.168.43.1/24";
+            registry.registerListener(staPath, sta, 81L);
+            registry.registerListener(apPath, ap, 82L);
+            registry.recordVerifiedPeer("peer-a", staPath, endpoint("192.168.1.31"), NOW, NOW + 100L);
+            registry.recordVerifiedPeer("peer-a", apPath, endpoint("192.168.43.2"), NOW, NOW + 100L);
+            registry.recordVerifiedPeer("peer-b", staPath, endpoint("192.168.1.32"), NOW, NOW + 100L);
+            LanChatPathRegistry.RouteBinding failed =
+                    registry.getFreshPeerRouteBinding("peer-a", staPath, NOW + 1L);
+            assertNotNull(failed);
+            assertTrue(registry.recordDispatchFailure(failed));
+            assertNull(registry.getFreshPeerRouteBinding("peer-a", staPath, NOW + 2L));
+            assertNotNull(registry.getFreshPeerRouteBinding("peer-a", apPath, NOW + 2L));
+            assertNotNull(registry.getFreshPeerRouteBinding("peer-b", staPath, NOW + 2L));
+            assertFalse("same failure cannot be applied twice", registry.recordDispatchFailure(failed));
+        } finally { sta.close(); ap.close(); }
+    }
+
+    @Test public void staleDispatchFailureCannotEvictReplacementRoute() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket listener = socket();
+        String path = "sta|wlan0|192.168.1.20/24";
+        try {
+            registry.registerListener(path, listener, 91L);
+            registry.recordVerifiedPeer("peer", path, endpoint("192.168.1.31"), NOW, NOW + 100L);
+            LanChatPathRegistry.RouteBinding old =
+                    registry.getFreshPeerRouteBinding("peer", path, NOW + 1L);
+            registry.recordVerifiedPeer("peer", path, endpoint("192.168.1.32"), NOW + 2L, NOW + 102L);
+            LanChatPathRegistry.RouteBinding replacement =
+                    registry.getFreshPeerRouteBinding("peer", path, NOW + 3L);
+            assertNotNull(old);
+            assertNotNull(replacement);
+            assertNotSame(old.route, replacement.route);
+            assertFalse(registry.recordDispatchFailure(old));
+            assertTrue(registry.isCurrentBinding(replacement));
+            assertEquals("192.168.1.32", replacement.route.endpoint.getAddress().getHostAddress());
+        } finally { listener.close(); }
+    }
+
 }
