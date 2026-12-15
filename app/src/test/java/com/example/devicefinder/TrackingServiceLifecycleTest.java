@@ -6021,4 +6021,101 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void secondaryPathBeaconCanRunWhileUnrelatedFixedPeerIsInBackoff()
+            throws Exception {
+        final String peerA = "android-secondary-backoff-a";
+        final String offlinePeerC = "android-secondary-backoff-c";
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<IsolatedIdentityTrackingService> controllerA =
+                Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
+        ServiceController<IsolatedIdentityTrackingService> controllerB =
+                Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
+        ServiceDatagramEndpoint endpointB = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            TrackingService serviceB = controllerB.get();
+            Thread startup = (Thread) field(serviceA, "startupThread");
+            if (startup != null) {
+                startup.interrupt();
+                startup.join(1000L);
+            }
+
+            LanNetworkPath primaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "test-primary-backoff-placeholder", local.address, local.prefixLength, null);
+            LanNetworkPath secondaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "test-secondary-backoff", local.address, local.prefixLength, local.address);
+            LanPathLifecycle lifecycle = (LanPathLifecycle) field(serviceA, "lanPathLifecycle");
+            lifecycle.reconcileCompletePlan(Arrays.asList(primaryPath, secondaryPath));
+            LanPathVersion secondaryVersion = lifecycle.versionFor(secondaryPath.identity());
+            assertNotNull(secondaryVersion);
+
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(
+                            LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            LanChatListenerPathPlan plan =
+                    planConstructor.newInstance(primaryPath, Collections.singletonList(secondaryPath));
+            setField(serviceA, "lanChatListenerPathPlan", plan);
+
+            endpointB = installServiceDatagramEndpoint(serviceB, local.interfaceName,
+                    local.address, local.prefixLength, 8887, "secondary-backoff-observer");
+            setTestDeviceId(serviceA, peerA);
+
+            Method startSecondary = TrackingService.class.getDeclaredMethod(
+                    "startSecondaryLanChatListener", LanNetworkPath.class, LanPathVersion.class);
+            startSecondary.setAccessible(true);
+            startSecondary.invoke(serviceA, secondaryPath, secondaryVersion);
+
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(serviceA, "lanChatListenerRuntime");
+            String fingerprint = secondaryPath.diagnosticFingerprint();
+            LanChatListenerInstance instance = null;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (System.nanoTime() < deadline) {
+                instance = runtime.getInstance(fingerprint, LanChatListenerKey.Role.UNICAST);
+                if (instance != null && instance.socket() != null
+                        && runtime.get(fingerprint, LanChatListenerKey.Role.UNICAST) != null) break;
+                Thread.sleep(10L);
+            }
+            assertNotNull("secondary listener must publish its own socket", instance);
+            assertNotNull(runtime.get(fingerprint, LanChatListenerKey.Role.UNICAST));
+
+            // Drain the listener-startup beacon. The next packet is the explicitly scheduled
+            // secondary discovery window under test.
+            receiveDatagram(endpointB.socket);
+
+            LanPeerDiscoveryBackoff backoff =
+                    (LanPeerDiscoveryBackoff) field(serviceA, "lanPeerDiscoveryBackoff");
+            long missAt = android.os.SystemClock.elapsedRealtime();
+            backoff.recordMiss(offlinePeerC, missAt);
+            assertFalse("the unrelated fixed recipient must remain in its peer-scoped cooldown",
+                    backoff.isDue(offlinePeerC, missAt + 1_000L));
+
+            Method scheduleSecondary = TrackingService.class.getDeclaredMethod(
+                    "scheduleSecondaryPathPeerHellos", LanChatListenerPathPlan.class);
+            scheduleSecondary.setAccessible(true);
+            assertEquals("one current secondary path must queue one bounded beacon",
+                    1, ((Integer) scheduleSecondary.invoke(serviceA, plan)).intValue());
+
+            DatagramPacket beacon = receiveDatagram(endpointB.socket);
+            JSONObject envelope = LanP2pProtocol.decode(
+                    beacon.getData(), beacon.getOffset(), beacon.getLength(),
+                    "your_private_secret_key");
+            assertEquals("peer.hello", envelope.optString("type"));
+            assertEquals(peerA, envelope.optString("sender_peer_id"));
+            assertFalse(envelope.optString("nonce").isEmpty());
+            assertFalse("sending a path-scoped beacon must not itself clear another peer's backoff",
+                    backoff.isDue(offlinePeerC, android.os.SystemClock.elapsedRealtime() + 1_000L));
+
+            // This is a characterization of the current path-scoped secondary policy, not proof
+            // of physical L2 broadcast delivery or a claim that the scheduler should be changed.
+        } finally {
+            if (endpointB != null) endpointB.retire();
+            controllerA.destroy();
+            controllerB.destroy();
+        }
+    }
+
 }
