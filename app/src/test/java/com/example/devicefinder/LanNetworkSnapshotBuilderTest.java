@@ -212,7 +212,8 @@ public class LanNetworkSnapshotBuilderTest {
         assertTrue(paths.primaryWifiRouteFingerprint().contains("wlan0"));
     }
 
-    @Test public void multipleNonDefaultWifiNetworksFailClosedAfterOneCompleteEnumeration() throws Exception {
+    @Test public void multipleNonDefaultWifiNetworksRetainFullPathInventoryWithoutGuessingPrimary()
+            throws Exception {
         Network first = network(131);
         Network second = network(132);
         Network cellular = network(133);
@@ -225,13 +226,38 @@ public class LanNetworkSnapshotBuilderTest {
                 .links(cellular, "rmnet_data2", "10.2.0.2");
         reader.active = cellular;
 
-        try {
-            TrackingService.buildLanTransferPathSet(reader,
-                    Collections.<LanNetworkPath>emptyList());
-            fail("ambiguous non-default Wi-Fi must not publish a Path Set");
-        } catch (java.io.IOException expected) {
-            assertTrue(expected.getMessage().contains("Multiple non-default Wi-Fi"));
-        }
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.<LanNetworkPath>emptyList());
+
+        assertNull("do not guess which Wi-Fi Network is the legacy default route",
+                paths.primaryWifiNetwork());
+        assertEquals("UNAVAILABLE", paths.primaryWifiRouteFingerprint());
+        assertEquals("both independently valid Wi-Fi paths remain observable", 2, paths.size());
+        assertTrue(paths.paths().stream().anyMatch(p -> first.equals(p.network)
+                && "wlan0".equals(p.interfaceName)));
+        assertTrue(paths.paths().stream().anyMatch(p -> second.equals(p.network)
+                && "wlan1".equals(p.interfaceName)));
+
+        // No selected egress primary is needed to build a deterministic ingress plan.
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, null);
+        assertEquals(2, plan.listenerCount());
+        assertNotNull(plan.primary());
+        assertEquals(1, plan.secondary().size());
+
+        // Network enumeration order must not change the selected ingress role or snapshot.
+        CountingReader reversed = new CountingReader(second, first, cellular)
+                .capabilities(first, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(second, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(cellular, NetworkCapabilities.TRANSPORT_CELLULAR)
+                .links(first, "wlan0", "192.168.30.2")
+                .links(second, "wlan1", "192.168.31.2");
+        reversed.active = cellular;
+        LanTransferPathSet reversedPaths = TrackingService.buildLanTransferPathSet(
+                reversed, Collections.<LanNetworkPath>emptyList());
+        LanChatListenerPathPlan reversedPlan = LanChatListenerPathPlan.from(reversedPaths, null);
+        assertEquals(paths.snapshotFingerprint(), reversedPaths.snapshotFingerprint());
+        assertEquals(plan.primary().identity(), reversedPlan.primary().identity());
+
         assertEquals(1, reader.allNetworksReads);
         for (Network item : reader.networks) assertEquals(1, reader.capabilityReads(item));
         assertEquals(1, reader.linkReads(first));

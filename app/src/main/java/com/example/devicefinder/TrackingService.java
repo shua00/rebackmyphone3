@@ -3299,9 +3299,18 @@ public class TrackingService extends Service implements LocationListener {
             Network active = reader.getActiveNetwork();
             Network primaryWifi = selectPrimaryWifiNetwork(active, wifiNetworks);
             String routeFingerprint;
-            if (wifiNetworks.isEmpty()) routeFingerprint = "NO_WIFI";
-            else routeFingerprint = buildWifiLanFingerprint(primaryWifi,
-                    primaryWifi == null ? null : wifiLinksByNetwork.get(primaryWifi));
+            if (wifiNetworks.isEmpty()) {
+                routeFingerprint = "NO_WIFI";
+            } else if (primaryWifi == null) {
+                // The path inventory is complete even when no single Wi-Fi Network can be
+                // nominated as the legacy primary route (for example, mobile default plus
+                // multiple concurrent Wi-Fi Networks). Preserve every independently valid
+                // path; listener ingress can still be planned deterministically per path.
+                routeFingerprint = "UNAVAILABLE";
+            } else {
+                routeFingerprint = buildWifiLanFingerprint(primaryWifi,
+                        wifiLinksByNetwork.get(primaryWifi));
+            }
 
             List<LanNetworkPath> safeLocalCandidates = new ArrayList<>();
             if (localCandidates != null) {
@@ -3319,14 +3328,19 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** Preserve active-Wi-Fi preference and fail closed when multiple non-default paths are ambiguous. */
+    /**
+     * Select only the legacy single-route view. Ambiguity here must not invalidate the
+     * independently captured LAN path inventory: every represented Wi-Fi Network remains
+     * eligible for its own listener and Peer×Path verification.
+     */
     static Network selectPrimaryWifiNetwork(Network active, List<Network> wifiNetworks)
             throws java.io.IOException {
         if (wifiNetworks == null || wifiNetworks.isEmpty()) return null;
         if (active != null && wifiNetworks.contains(active)) return active;
         if (wifiNetworks.size() == 1) return wifiNetworks.get(0);
-        throw new java.io.IOException(
-                "Multiple non-default Wi-Fi networks; defer ambiguous UDP socket binding");
+        // No unique legacy primary. Callers retain the full Path Set and avoid guessing
+        // which Network owns the default UDP route.
+        return null;
     }
 
     static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
@@ -3772,9 +3786,10 @@ public class TrackingService extends Service implements LocationListener {
             final Network preferredWifiNetwork;
             try {
                 if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
-                if ("UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())) {
-                    throw new java.io.IOException("Primary Wi-Fi selection is ambiguous or incomplete");
-                }
+                // Primary route metadata and the LAN path inventory are separate facts.
+                // An unavailable single-primary view must not suppress independently
+                // validated paths; from(paths, null) chooses a deterministic ingress primary
+                // while preserving every other path as a secondary listener.
                 preferredWifiNetwork = paths.primaryWifiNetwork();
             } catch (Exception unavailable) {
                 if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
@@ -4614,7 +4629,15 @@ public class TrackingService extends Service implements LocationListener {
                 // changed. Preserve the last known-good fingerprint and verified routes;
                 // a later callback will retry the comparison with a real snapshot.
                 if ("ERROR".equals(current) || "UNAVAILABLE".equals(current)) {
-                    FileLogger.logD("CHAT", "Wi-Fi LAN fingerprint unavailable; retaining verified peer routes");
+                    FileLogger.logD("CHAT", "Wi-Fi LAN primary fingerprint unavailable; retaining "
+                            + paths.size() + " independently validated LAN paths and verified peer routes");
+                    // A complete multi-path inventory can exist without a unique legacy
+                    // primary route. Ensure the deterministic Path Plan still gets an ingress
+                    // listener; do not wait for another endpoint or a central coordinator.
+                    if ("UNAVAILABLE".equals(current) && paths.size() > 0
+                            && isPrimaryListenerMissing()) {
+                        triggerRescueListener();
+                    }
                     return;
                 }
                 final boolean restartForFingerprint;
