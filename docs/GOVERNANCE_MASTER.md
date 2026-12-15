@@ -1257,3 +1257,6 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 
 
 - **Step 1 复核更新（2026-12-15）：** 已确认真实 Outbox 调用链为 `retryPendingLanChatMessages → transmitLocalUdpMessage → transmitLocalUdpMessageInternal`。固定 Peer 缺路由受 peer backoff 控制；已有路由按 30s route age refresh；任一目标触发 discovery 后当前 Plan 的全部 Secondary Paths 发 path-scoped HELLO，且共享 discovery cooldown 为 30s。现有 UDP characterization 证实 C backoff 期间可发 path beacon，但没有从 Outbox planner 入口触发，故 Step 1 仅为 `CHARACTERIZATION_PARTIAL / SERVICE_LEVEL_VALIDATION_PENDING`，不判定 runtime defect、不修改代码、不进入 Step 2。唯一下一动作：补真实 Outbox planner 服务级测试并完成 Android 单测/精确 CI 证据。详见专题进度文档最新补记。
+
+
+- **Step 1 最新接续（2026-12-15）：** 生产 HEAD 仍 `2c8ac97f`；隔离候选已前进至 `ea1bf32f89f6fd89c91db328dd8205d3d9152438`（较 `9300d97c` 领先 13 commits，全部仅修改 LifecycleTest，无 TrackingService runtime 修改）。真实 Outbox 服务级测试已写入，但最新 Run `49517374137` #3847 因 Python 三节点真实 UDP 长消息 ACK 位图/队列满失败，Android build 被依赖门禁跳过，`testDebugUnitTest` 未执行。Step 1 仍 `IN_PROGRESS`，不可宣布通过。下一动作：精确复核 Python 单测失败是否稳定，再独立取得候选 Android 单测结果；详见专题进度最新记录。
