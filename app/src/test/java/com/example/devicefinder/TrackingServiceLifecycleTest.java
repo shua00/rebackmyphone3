@@ -6276,6 +6276,20 @@ public class TrackingServiceLifecycleTest {
                     "retryPendingLanChatMessages", boolean.class);
             retry.setAccessible(true);
 
+            long admissionDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4L);
+            while (System.nanoTime() < admissionDeadline
+                    && (((java.util.concurrent.atomic.AtomicBoolean) field(
+                            serviceA, "lanChatRetryInFlight")).get()
+                    || ((java.util.concurrent.atomic.AtomicBoolean) field(
+                            serviceA, "peerDiscoveryInFlight")).get())) {
+                Thread.sleep(10L);
+            }
+            assertFalse("the controlled Outbox wake must start without an earlier retry batch",
+                    ((java.util.concurrent.atomic.AtomicBoolean) field(
+                            serviceA, "lanChatRetryInFlight")).get());
+            assertFalse("the controlled Outbox wake must start without an earlier discovery window",
+                    ((java.util.concurrent.atomic.AtomicBoolean) field(
+                            serviceA, "peerDiscoveryInFlight")).get());
             setField(serviceA, "lastPeerDiscoveryAt", 0L);
             retry.invoke(serviceA, false);
             long discoveryDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
