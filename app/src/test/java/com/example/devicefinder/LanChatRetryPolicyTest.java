@@ -4,6 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class LanChatRetryPolicyTest {
+    @Test public void offlinePeerProbeFloorNeverDelaysAnotherReachableTarget() {
+        assertEquals(1_500L,
+                LanChatRetryPolicy.outboxRetryWakeDelayWithPeerProbeFloor(1_500L, 0L));
+        assertEquals(4_000L,
+                LanChatRetryPolicy.outboxRetryWakeDelayWithPeerProbeFloor(4_000L, 0L));
+        assertEquals(900_000L,
+                LanChatRetryPolicy.outboxRetryWakeDelayWithPeerProbeFloor(10_000L, 900_000L));
+    }
+
     @Test public void sharedDiscoveryCooldownProvidesOutboxWakeFloor() {
         assertEquals(20_000L, LanChatRetryPolicy.peerDiscoveryCooldownRemainingMs(11_000L, 1_000L));
         assertEquals(0L, LanChatRetryPolicy.peerDiscoveryCooldownRemainingMs(31_000L, 1_000L));
