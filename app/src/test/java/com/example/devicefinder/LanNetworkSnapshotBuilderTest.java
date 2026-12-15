@@ -250,7 +250,8 @@ public class LanNetworkSnapshotBuilderTest {
                 .capabilities(second, NetworkCapabilities.TRANSPORT_WIFI)
                 .capabilities(cellular, NetworkCapabilities.TRANSPORT_CELLULAR)
                 .links(first, "wlan0", "192.168.30.2")
-                .links(second, "wlan1", "192.168.31.2");
+                .links(second, "wlan1", "192.168.31.2")
+                .links(cellular, "rmnet_data2", "10.2.0.2");
         reversed.active = cellular;
         LanTransferPathSet reversedPaths = TrackingService.buildLanTransferPathSet(
                 reversed, Collections.<LanNetworkPath>emptyList());
