@@ -6378,6 +6378,10 @@ public class TrackingServiceLifecycleTest {
                     secondChat.getData(), secondChat.getOffset(), secondChat.getLength(),
                     "your_private_secret_key");
             assertEquals(messageId, secondChatEnvelope.optString("message_id"));
+            // The historical seed plus two successful Outbox sends leaves B at attempt 3;
+            // attempt 4 is independently gated by the 10s target retry delay. Advance that
+            // timer before the third controlled wake, while C remains in peer-scoped backoff.
+            Thread.sleep(LanChatRetryPolicy.retryDelayAfterAttemptMs(3) + 250L);
             try {
                 receiveDatagram(observer.socket);
                 throw new AssertionError("an Outbox wake inside the shared cooldown must not "
