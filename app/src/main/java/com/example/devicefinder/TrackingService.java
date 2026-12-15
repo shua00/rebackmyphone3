@@ -9412,10 +9412,12 @@ public class TrackingService extends Service implements LocationListener {
      */
     private boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
-            java.util.List<byte[]> peerFragments, LanChatStore store, Exception failure) {
+            java.util.List<byte[]> peerFragments, LanChatStore store, Exception failure,
+            boolean partialDispatchSucceeded) {
         boolean fallbackDispatched = false;
-        if (failure instanceof java.io.IOException) {
+        if (failure instanceof java.io.IOException && !partialDispatchSucceeded) {
             // Negative evidence applies only to this exact authenticated Peer×Path route.
+            // Keep the route while already-sent fragments may still receive authenticated ACKs.
             lanChatPathRegistry.recordDispatchFailure(primaryBinding);
         }
         if (primaryBinding != null && (peerData != null
@@ -9525,7 +9527,7 @@ public class TrackingService extends Service implements LocationListener {
                     return true;
                 }
             } catch (Exception failure) {
-                if (failure instanceof java.io.IOException) {
+                if (failure instanceof java.io.IOException && !dispatched) {
                     lanChatPathRegistry.recordDispatchFailure(fallback);
                 }
                 if (dispatched) {
@@ -9616,7 +9618,7 @@ public class TrackingService extends Service implements LocationListener {
             return dispatchedAny;
         } catch (Exception failure) {
             handleLanChatPrimaryDispatchFailure(messageId, peerId,
-                    primaryBinding, null, peerFragments, store, failure);
+                    primaryBinding, null, peerFragments, store, failure, dispatchedAny);
             // A successful fallback persists its own endpoint. Returning false prevents
             // the caller from overwriting it with the failed Path A endpoint.
             return false;
@@ -9632,7 +9634,7 @@ public class TrackingService extends Service implements LocationListener {
                     packet, kind, -1, false);
         } catch (Exception failure) {
             handleLanChatPrimaryDispatchFailure(
-                    messageId, peerId, primaryBinding, peerData, peerFragments, store, failure);
+                    messageId, peerId, primaryBinding, peerData, peerFragments, store, failure, false);
             return false;
         }
     }
