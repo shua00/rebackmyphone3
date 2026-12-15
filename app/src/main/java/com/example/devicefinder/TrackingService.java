@@ -4629,8 +4629,8 @@ public class TrackingService extends Service implements LocationListener {
                 // changed. Preserve the last known-good fingerprint and verified routes;
                 // a later callback will retry the comparison with a real snapshot.
                 if ("ERROR".equals(current) || "UNAVAILABLE".equals(current)) {
-                    FileLogger.logD("CHAT", "Wi-Fi LAN primary fingerprint unavailable; retaining "
-                            + paths.size() + " independently validated LAN paths and verified peer routes");
+                    FileLogger.logD("CHAT", "Wi-Fi LAN primary fingerprint unavailable; retaining verified peer routes and "
+                            + paths.size() + " independently validated LAN paths");
                     // A complete multi-path inventory can exist without a unique legacy
                     // primary route. Ensure the deterministic Path Plan still gets an ingress
                     // listener; do not wait for another endpoint or a central coordinator.

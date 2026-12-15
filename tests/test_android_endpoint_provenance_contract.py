@@ -173,7 +173,8 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         wrapper = body(
             "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,\n            LanTransferPathSet paths, boolean allowPrimaryListenerStart)"
         )
-        self.assertIn('"UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())', wrapper)
+        self.assertNotIn('"UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())', wrapper)
+        self.assertIn("Primary route metadata and the LAN path inventory are separate facts", wrapper)
         self.assertIn("preferredWifiNetwork = paths.primaryWifiNetwork()", wrapper)
         self.assertNotIn("selectWifiLanNetwork(cm)", wrapper)
         self.assertIn("refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork, allowPrimaryListenerStart)", wrapper)
@@ -193,6 +194,8 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
         self.assertIn("current = paths.primaryWifiRouteFingerprint()", wifi_refresh)
         self.assertNotIn("buildWifiLanFingerprint(cm)", wifi_refresh)
+        self.assertIn('"UNAVAILABLE".equals(current) && paths.size() > 0', wifi_refresh)
+        self.assertIn("triggerRescueListener()", wifi_refresh)
 
         refresh = body(
             "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,\n            Network preferredWifiNetwork, boolean allowPrimaryListenerStart)"
