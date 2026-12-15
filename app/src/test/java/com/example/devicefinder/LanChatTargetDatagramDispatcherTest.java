@@ -678,6 +678,8 @@ public class LanChatTargetDatagramDispatcherTest {
     }
 
 
+    @Test
+    public void queuedUdpProbeIsRejectedAfterSnapshotPublishWithoutAffectingOtherPath()
             throws Exception {
         InetAddress loopback = InetAddress.getLoopbackAddress();
         DatagramSocket receiverSta = new DatagramSocket(0, loopback);
