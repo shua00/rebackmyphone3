@@ -1984,14 +1984,15 @@ def adb_install_apk_batch(devices, apk_path):
     if not targets:
         print("{} 未选择 ADB 目标设备。".format(I.warn))
         return []
-    package, _tool = get_apk_info(apk_path)
-    package_name = package if package not in ("未知", "读取失败") else None
-    configure_devicefinder = package_name == PACKAGE_NAME
-    print("\n{} 并行安装 {} -> {} 台设备".format(
+    # Rescue2 的 E-3/E-16 安装入口在本项目中专用于 DeviceFinder Candidate。
+    # 不让 APK 元数据解析器的“未知/读取失败”结果阻断签名冲突回退；
+    # 卸载目标与安装后配置统一使用项目固定包名。
+    package_name = PACKAGE_NAME
+    configure_devicefinder = True
+    print("\n{} 并行覆盖安装 {} -> {} 台设备".format(
         I.send, os.path.basename(apk_path), len(targets)))
-    if not configure_devicefinder:
-        print("{} APK 包名为 {}：不执行 DeviceFinder 专属授权或启动。".format(
-            I.ping, package))
+    print("{} 安装目标包名固定为 {}；先 adb install -r，只有签名冲突才进入卸载重装回退。".format(
+        I.ping, PACKAGE_NAME))
     def run_batch(selected, allow_uninstall=False):
         results = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(selected))) as pool:
