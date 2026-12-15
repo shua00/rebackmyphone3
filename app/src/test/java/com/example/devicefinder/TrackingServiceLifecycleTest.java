@@ -3979,6 +3979,87 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void serviceDispatchFailureReopensDiscoveryOnlyAfterLastPeerPathIsRevoked()
+            throws Exception {
+        final String peer = "android-dispatch-recovery-peer";
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        DatagramSocket socketA = null;
+        DatagramSocket socketB = null;
+        LanPathResourceOwner ownerA = null;
+        LanPathResourceOwner ownerB = null;
+        LanChatListenerRuntime.Lease leaseA = null;
+        LanChatListenerRuntime.Lease leaseB = null;
+        try {
+            TrackingService service = controller.get();
+            LanPathLifecycle lifecycle =
+                    (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            LanChatPathRegistry registry =
+                    (LanChatPathRegistry) field(service, "lanChatPathRegistry");
+            LanNetworkPath pathA = LanNetworkPath.localInterfaceCandidate(
+                    local.interfaceName + "-recovery-a", local.address, local.prefixLength, null);
+            LanNetworkPath pathB = LanNetworkPath.localInterfaceCandidate(
+                    local.interfaceName + "-recovery-b", local.address, local.prefixLength, null);
+            lifecycle.reconcileCompletePlan(Arrays.asList(pathA, pathB));
+            LanPathVersion versionA = lifecycle.versionFor(pathA.identity());
+            LanPathVersion versionB = lifecycle.versionFor(pathB.identity());
+            assertNotNull(versionA);
+            assertNotNull(versionB);
+            ownerA = new LanPathResourceOwner(versionA, lifecycle);
+            ownerB = new LanPathResourceOwner(versionB, lifecycle);
+            socketA = new DatagramSocket(0, local.address);
+            socketB = new DatagramSocket(0, local.address);
+            leaseA = runtime.register(pathA.snapshotFingerprint(), socketA, versionA, ownerA);
+            leaseB = runtime.register(pathB.snapshotFingerprint(), socketB, versionB, ownerB);
+            long verifiedAt = android.os.SystemClock.elapsedRealtime();
+            registry.recordVerifiedPeer(peer, pathA.snapshotFingerprint(),
+                    new java.net.InetSocketAddress(local.address, 8888),
+                    verifiedAt, verifiedAt + 60000L, socketA, leaseA.generation);
+            registry.recordVerifiedPeer(peer, pathB.snapshotFingerprint(),
+                    new java.net.InetSocketAddress(local.address, 8889),
+                    verifiedAt, verifiedAt + 60000L, socketB, leaseB.generation);
+            LanChatPathRegistry.RouteBinding bindingA = registry.getFreshPeerRouteBinding(
+                    peer, pathA.snapshotFingerprint(), verifiedAt + 1L);
+            LanChatPathRegistry.RouteBinding bindingB = registry.getFreshPeerRouteBinding(
+                    peer, pathB.snapshotFingerprint(), verifiedAt + 1L);
+            assertNotNull(bindingA);
+            assertNotNull(bindingB);
+
+            setField(service, "rescueSocketPathFingerprint", pathA.snapshotFingerprint());
+            setField(service, "lastPeerDiscoveryAt", verifiedAt);
+            Method recordFailure = TrackingService.class.getDeclaredMethod(
+                    "recordLanChatDispatchFailure", LanChatPathRegistry.RouteBinding.class);
+            recordFailure.setAccessible(true);
+            recordFailure.invoke(service, bindingA);
+            assertEquals("a surviving authenticated path must suppress redundant discovery",
+                    verifiedAt, field(service, "lastPeerDiscoveryAt"));
+            assertNotNull("Path B must remain dispatchable after Path A failure",
+                    service.resolveCurrentPeerRouteForDispatch(peer,
+                            pathB.snapshotFingerprint(), android.os.SystemClock.elapsedRealtime()));
+
+            setField(service, "rescueSocketPathFingerprint", pathB.snapshotFingerprint());
+            recordFailure.invoke(service, bindingB);
+            assertEquals("loss of the final authenticated path must reopen discovery",
+                    0L, field(service, "lastPeerDiscoveryAt"));
+            assertEquals("both failed Peer×Path bindings must be revoked", 0,
+                    registry.peerRouteCount(peer));
+        } finally {
+            if (ownerA != null) ownerA.revoke();
+            if (ownerB != null) ownerB.revoke();
+            LanChatListenerRuntime runtime = (LanChatListenerRuntime)
+                    field(controller.get(), "lanChatListenerRuntime");
+            if (leaseA != null) runtime.remove(leaseA);
+            if (leaseB != null) runtime.remove(leaseB);
+            if (socketA != null) socketA.close();
+            if (socketB != null) socketB.close();
+            controller.destroy();
+        }
+    }
+
+    @Test
     public void productionOutboxRetryExecutorSendsToVerifiedPeerAndPersistsRealAck()
             throws Exception {
         final String peerA = "android-outbox-executor-a";
