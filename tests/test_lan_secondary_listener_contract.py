@@ -319,11 +319,13 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void startSecondaryLanChatListener(",
             "private boolean isSecondaryPathStillPlanned(",
         )
-        self.assertIn("secondaryListenerRetryAttempts.remove(fingerprint)", secondary)
-        self.assertLess(
-            secondary.index("socket.receive(packet)"),
-            secondary.index("secondaryListenerRetryAttempts.remove(fingerprint)"),
-        )
+        ready = secondary.index("if (!instance.markIngressReady())")
+        reset = secondary.index("secondaryListenerRetryAttempts.remove(fingerprint, retryState)")
+        receive_loop = secondary.index("while (isCurrentSecondaryLanChatListener(instance, socket, lease))")
+        self.assertLess(ready, reset)
+        self.assertLess(reset, receive_loop)
+        self.assertIn("secondaryIngressContext.isCurrent()", secondary)
+        self.assertNotIn("secondaryListenerRetryAttempts.remove(fingerprint);", secondary)
         self.assertIn("if (!instance.isStopRequested()", secondary)
         self.assertNotIn("generations.retire(", secondary)
         self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", secondary)
