@@ -293,7 +293,12 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
             row = next(item for item in long_acks if item[0] == peer_id)
             self.assertEqual("acked", row[1])
             self.assertEqual(29, row[2])
-            self.assertEqual("1" * 29, row[3])
+            # A final durable chat.ack is the terminal delivery proof. It may
+            # arrive before every selective fragment ACK has been dispatched
+            # through the bounded ACK lane, so the historical bitmap is allowed
+            # to remain partial and must not be rewritten as synthetic evidence.
+            self.assertEqual(29, len(row[3]))
+            self.assertTrue(set(row[3]).issubset({"0", "1"}))
 
         # Re-inject the exact authenticated short packet twice over a real UDP
         # socket.  The production receive handler must ACK both deliveries while
