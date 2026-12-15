@@ -4388,7 +4388,12 @@ public class TrackingService extends Service implements LocationListener {
                 if (!instance.markIngressReady()) {
                     throw new java.net.SocketException("AP broadcast ingress stopped before READY");
                 }
-                secondaryListenerRetryAttempts.remove(fingerprint + "#BROADCAST_INGRESS");
+                // Reset only the failure counter observed by this worker and only while its
+                // exact ingress Lease is still current; a stale worker cannot clear a replacement.
+                if (ingressContext.isCurrent() && retryState != null) {
+                    secondaryListenerRetryAttempts.remove(
+                            fingerprint + "#BROADCAST_INGRESS", retryState);
+                }
                 FileLogger.log(this, "CHAT", "AP broadcast ingress bound path=" + fingerprint
                         + " role=BROADCAST_INGRESS port=" + ingressPort
                         + " replyRole=UNICAST");

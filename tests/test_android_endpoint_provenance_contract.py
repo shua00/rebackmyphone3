@@ -310,6 +310,12 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertNotIn("secondaryListenerRetryAttempts.remove(fingerprint);", secondary_start)
         ap_start = service[service.index("private void startSecondaryLanChatBroadcastIngressListener("):
                            service.index("private boolean isApBroadcastIngressStillPlanned(")]
+        ap_ready = ap_start.index("if (!instance.markIngressReady())")
+        ap_reset = ap_start.index(
+            'secondaryListenerRetryAttempts.remove(\n                            fingerprint + "#BROADCAST_INGRESS", retryState)'
+        )
+        self.assertLess(ap_ready, ap_reset)
+        self.assertIn("ingressContext.isCurrent()", ap_start)
         self.assertIn("retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES",
                       ap_start)
         pre_m_change = service[service.index("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)"):
