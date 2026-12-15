@@ -3,6 +3,7 @@ package com.example.devicefinder;
 import static org.junit.Assert.*;
 
 import android.net.Network;
+import org.robolectric.shadows.ShadowNetwork;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.Arrays;
@@ -23,9 +24,9 @@ public class LanPathLifecycleTest {
         Inet4Address address = (Inet4Address) InetAddress.getByName("192.168.1.42");
         Inet4Address broadcast = (Inet4Address) InetAddress.getByName("192.168.1.255");
         LanNetworkPath oldAp = LanNetworkPath.fromAndroidNetwork(
-                new Network(501), "wlan0", address, 24, broadcast);
+                ShadowNetwork.newInstance(501), "wlan0", address, 24, broadcast);
         LanNetworkPath newAp = LanNetworkPath.fromAndroidNetwork(
-                new Network(502), "wlan0", address, 24, broadcast);
+                ShadowNetwork.newInstance(502), "wlan0", address, 24, broadcast);
 
         assertEquals("the wired AP roam preserves the interface",
                 oldAp.interfaceName, newAp.interfaceName);
