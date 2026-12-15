@@ -6335,6 +6335,8 @@ public class TrackingServiceLifecycleTest {
                     firstSecondaryBeacon.getLength(), "your_private_secret_key");
             assertEquals("the real Outbox retry must reach Secondary path-wide discovery",
                     "peer.hello", firstBeaconEnvelope.optString("type"));
+            assertEquals("the beacon must egress through the Secondary Listener's own socket",
+                    8888, firstSecondaryBeacon.getPort());
             assertEquals(peerA, firstBeaconEnvelope.optString("sender_peer_id"));
             DatagramPacket firstChat = receiveChatMessage(endpointB.socket, messageId);
             JSONObject firstChatEnvelope = LanP2pProtocol.decode(
@@ -6400,6 +6402,8 @@ public class TrackingServiceLifecycleTest {
                     nextWindowBeacon.getLength(), "your_private_secret_key");
             assertEquals("the next eligible route-refresh window may emit one new path beacon",
                     "peer.hello", nextWindowEnvelope.optString("type"));
+            assertEquals("the later beacon must still use the Secondary Listener socket",
+                    8888, nextWindowBeacon.getPort());
             assertFalse("even a later B-driven refresh must not release C's backoff",
                     peerBackoff.isDue(offlinePeerC,
                             android.os.SystemClock.elapsedRealtime() + 1_000L));
