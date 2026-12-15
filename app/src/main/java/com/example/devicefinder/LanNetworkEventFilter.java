@@ -16,10 +16,11 @@ import java.util.Map;
  * Suppresses NetworkCallback notifications that cannot change the current LAN Path Set.
  *
  * This is a semantic event filter, not a timer or polling mechanism. It only compares the
- * Wi-Fi-vs-VPN membership and the complete LinkProperties inputs used by LAN path/socket
- * reconciliation: interface name, all link addresses and all routes. Route-only changes can
- * require rebinding even when the local IPv4 address is unchanged. DNS, validation,
- * signal-strength and unrelated capabilities do not cause local-interface enumeration.
+ * Wi-Fi-vs-VPN membership and the IPv4 LinkProperties inputs used by the current LAN
+ * path/socket model: interface name, IPv4 link addresses and IPv4 routes. IPv6-only changes
+ * cannot affect the IPv4 UDP/TCP listeners and must not trigger local-interface enumeration.
+ * Route-only IPv4 changes can still require rebinding when the local IPv4 address is unchanged.
+ * DNS, validation, signal-strength and unrelated capabilities do not cause enumeration.
  * onAvailable/onLost remain authoritative membership events.
  */
 public final class LanNetworkEventFilter {
@@ -92,12 +93,15 @@ public final class LanNetworkEventFilter {
 
     private static String linkSnapshot(LinkProperties properties) {
         // Keep this semantic key aligned with TrackingService.buildWifiLanFingerprint():
-        // route-only changes can require a socket rebind even when IPv4/interface stay stable.
+        // this implementation currently owns IPv4 sockets, so IPv6-only changes are irrelevant.
         List<String> addresses = new ArrayList<>();
         List<LinkAddress> linkAddresses = properties.getLinkAddresses();
         if (linkAddresses != null) {
             for (LinkAddress linkAddress : linkAddresses) {
-                if (linkAddress != null) addresses.add(linkAddress.toString());
+                if (linkAddress != null
+                        && linkAddress.getAddress() instanceof Inet4Address) {
+                    addresses.add(linkAddress.toString());
+                }
             }
         }
         Collections.sort(addresses);
@@ -105,7 +109,10 @@ public final class LanNetworkEventFilter {
         List<android.net.RouteInfo> linkRoutes = properties.getRoutes();
         if (linkRoutes != null) {
             for (android.net.RouteInfo route : linkRoutes) {
-                if (route != null) routes.add(route.toString());
+                if (route != null && route.getDestination() != null
+                        && route.getDestination().getAddress() instanceof Inet4Address) {
+                    routes.add(route.toString());
+                }
             }
         }
         Collections.sort(routes);
