@@ -6263,14 +6263,14 @@ public class TrackingServiceLifecycleTest {
             // but the path-wide Secondary beacon must not repeat on every Outbox wake.
             long idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4L);
             while (System.nanoTime() < idleDeadline
-                    && (Boolean) field(serviceA, "peerDiscoveryInFlight")) {
+                    && ((java.util.concurrent.atomic.AtomicBoolean) field(serviceA, "peerDiscoveryInFlight")).get()) {
                 Thread.sleep(20L);
             }
             assertFalse("the first discovery challenge window must finish before the next wake",
                     (Boolean) field(serviceA, "peerDiscoveryInFlight"));
             idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
             while (System.nanoTime() < idleDeadline
-                    && (Boolean) field(serviceA, "lanChatRetryInFlight")) {
+                    && ((java.util.concurrent.atomic.AtomicBoolean) field(serviceA, "lanChatRetryInFlight")).get()) {
                 Thread.sleep(10L);
             }
             assertFalse("the first Outbox batch must finish before the next explicit wake",
