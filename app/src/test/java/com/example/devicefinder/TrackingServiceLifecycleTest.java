@@ -2611,6 +2611,10 @@ public class TrackingServiceLifecycleTest {
                 new java.util.concurrent.atomic.AtomicBoolean(true);
         final java.util.concurrent.atomic.AtomicInteger injectedFailures =
                 new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger helloSendCount =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger chatSendCount =
+                new java.util.concurrent.atomic.AtomicInteger();
         final InetSocketAddress helloTarget;
 
         FailOnceRedirectingDatagramSocket(int port, Inet4Address localAddress,
@@ -2629,11 +2633,15 @@ public class TrackingServiceLifecycleTest {
                         malformedPacket);
             }
             String type = envelope.optString("type", "");
-            if ("chat.message".equals(type) && failFirstChat.compareAndSet(true, false)) {
-                injectedFailures.incrementAndGet();
-                throw new java.net.SocketException("injected one-shot primary UDP failure");
+            if ("chat.message".equals(type)) {
+                chatSendCount.incrementAndGet();
+                if (failFirstChat.compareAndSet(true, false)) {
+                    injectedFailures.incrementAndGet();
+                    throw new java.net.SocketException("injected one-shot primary UDP failure");
+                }
             }
             if ("peer.hello".equals(type)) {
+                helloSendCount.incrementAndGet();
                 DatagramPacket redirected = new DatagramPacket(packet.getData(), packet.getOffset(),
                         packet.getLength(), helloTarget.getAddress(), helloTarget.getPort());
                 super.send(redirected);
@@ -4182,7 +4190,40 @@ public class TrackingServiceLifecycleTest {
                     0L, field(serviceA, "lastPeerDiscoveryAt"));
 
             setTestDeviceId(serviceB, peerB);
-            DatagramPacket hello = receiveDatagram(endpointB.socket);
+            DatagramPacket hello;
+            try {
+                hello = receiveDatagram(endpointB.socket);
+            } catch (SocketTimeoutException timeout) {
+                StringBuilder diagnostic = new StringBuilder();
+                diagnostic.append(" injectedFailures=").append(faultSocket.injectedFailures.get())
+                        .append(" chatSendCount=").append(faultSocket.chatSendCount.get())
+                        .append(" helloSendCount=").append(faultSocket.helloSendCount.get())
+                        .append(" lastPeerDiscoveryAt=").append(field(serviceA, "lastPeerDiscoveryAt"))
+                        .append(" peerDiscoveryInFlight=").append(field(serviceA, "peerDiscoveryInFlight"))
+                        .append(" retryWakeScheduled=").append(field(serviceA, "lanChatRetryWakeScheduled"))
+                        .append(" retryInFlight=").append(field(serviceA, "lanChatRetryInFlight"))
+                        .append(" retryPlanPending=").append(field(serviceA, "lanChatRetryPlanPending"))
+                        .append(" routeRefreshPending=").append(field(serviceA, "lanChatRouteRefreshPending"))
+                        .append(" usableWifiPath=").append(TrackingService.class
+                                .getDeclaredMethod("hasUsableWifiLanPath").invoke(serviceA))
+                        .append(" broadcast=").append(TrackingService.class
+                                .getDeclaredMethod("getWifiBroadcastAddress").invoke(serviceA));
+                Object schedulerValue = field(serviceA, "lanChatScheduler");
+                if (schedulerValue instanceof java.util.concurrent.ScheduledThreadPoolExecutor) {
+                    java.util.concurrent.ScheduledThreadPoolExecutor scheduler =
+                            (java.util.concurrent.ScheduledThreadPoolExecutor) schedulerValue;
+                    diagnostic.append(" scheduler{active=").append(scheduler.getActiveCount())
+                            .append(",queued=").append(scheduler.getQueue().size()).append('}');
+                }
+                List<LanChatStore.Target> pendingTargets = endpointA.store.loadTargets(messageId);
+                for (LanChatStore.Target target : pendingTargets) {
+                    diagnostic.append(" target{status=").append(target.status)
+                            .append(",attempts=").append(target.attemptCount)
+                            .append(",lastError=").append(target.lastError).append('}');
+                }
+                throw new AssertionError("automatic Outbox wake did not produce a recovery HELLO;"
+                        + diagnostic, timeout);
+            }
             JSONObject helloEnvelope = LanP2pProtocol.decode(
                     hello.getData(), hello.getOffset(), hello.getLength(),
                     "your_private_secret_key");
