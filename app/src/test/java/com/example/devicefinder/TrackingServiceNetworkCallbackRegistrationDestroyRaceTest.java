@@ -118,6 +118,11 @@ public class TrackingServiceNetworkCallbackRegistrationDestroyRaceTest {
     @Test
     public void destroyWaitsForInFlightFrameworkRegistrationThenRemovesBothCallbacks()
             throws Exception {
+        // Other TrackingService tests may leave a process-owned uncertain callback handle.
+        // This test owns its framework observer set and must begin from a clean process owner.
+        TrackingService.NetworkCallbackCleanupOwner.resetForTest();
+        assertEquals("test must begin with no process-owned callback cleanup handles", 0,
+                TrackingService.NetworkCallbackCleanupOwner.pendingCountForTest());
         BlockingConnectivityManagerShadow.reset();
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
