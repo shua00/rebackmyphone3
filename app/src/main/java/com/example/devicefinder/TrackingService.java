@@ -4200,6 +4200,11 @@ public class TrackingService extends Service implements LocationListener {
                 if (!instance.markIngressReady()) {
                     throw new java.net.SocketException("Secondary listener instance stopped before READY");
                 }
+                // A successfully captured/current ingress Lease is a successful listener recovery;
+                // clear only the retry counter observed by this worker, never a replacement's counter.
+                if (secondaryIngressContext.isCurrent() && retryState != null) {
+                    secondaryListenerRetryAttempts.remove(fingerprint, retryState);
+                }
                 // Start receive-only AP ingress only after its same-path UNICAST reply Lease is READY.
                 reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
 
@@ -4214,8 +4219,6 @@ public class TrackingService extends Service implements LocationListener {
                     socket.receive(packet);
                     if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
                     if (!isDatagramFromLanPath(path, packet)) continue;
-                    // Reset the failure streak only after the listener proves it can receive.
-                    secondaryListenerRetryAttempts.remove(fingerprint);
                     long receivedAt = android.os.SystemClock.elapsedRealtime();
                     // Secondary ingress is intentionally authenticated P2P only. Do not run
                     // legacy FIND_ME_* commands twice when the same LAN broadcast reaches STA/AP.
