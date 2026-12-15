@@ -65,6 +65,15 @@ final class LanChatRetryPolicy {
         return globalRecoveryEvent || peerRecoveryEvent;
     }
 
+    /**
+     * Reopen discovery only when a concrete dispatch failure actually revoked its route
+     * and no other authenticated path remains for that peer.
+     */
+    static boolean shouldResetDiscoveryAfterDispatchFailure(
+            boolean routeRevoked, boolean alternateRouteAvailable) {
+        return routeRevoked && !alternateRouteAvailable;
+    }
+
     /** Enforce the configured peer-discovery cooldown unless a real path reset set lastAt to zero. */
     static boolean shouldRunPeerDiscovery(long nowElapsedMs, long lastDiscoveryAt,
             boolean discoveryNeeded) {
