@@ -9407,6 +9407,24 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /**
+     * A real UDP failure invalidates only its exact Peer×Path binding. If that leaves
+     * the peer with no authenticated route on any current path, reopen the bounded
+     * discovery gate so the next already-scheduled Outbox wake can send a fresh HELLO.
+     * An alternate authenticated path suppresses discovery and remains immediately usable.
+     */
+    private void recordLanChatDispatchFailure(LanChatPathRegistry.RouteBinding failedBinding) {
+        if (failedBinding == null || failedBinding.route == null) return;
+        boolean revoked = lanChatPathRegistry.recordDispatchFailure(failedBinding);
+        boolean alternateRouteAvailable = resolveCurrentPeerRouteForDispatch(
+                failedBinding.route.peerId, rescueSocketPathFingerprint,
+                android.os.SystemClock.elapsedRealtime()) != null;
+        if (LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(
+                revoked, alternateRouteAvailable)) {
+            lastPeerDiscoveryAt = 0L;
+        }
+    }
+
+    /**
      * The single production recovery boundary for a failed primary target dispatch.
      * Kept separate from the send loop so the exact catch-path behavior can be exercised
      * with a real failing primary socket and independently verified fallback listener.
@@ -9419,7 +9437,7 @@ public class TrackingService extends Service implements LocationListener {
         if (failure instanceof java.io.IOException && !partialDispatchSucceeded) {
             // Negative evidence applies only to this exact authenticated Peer×Path route.
             // Keep the route while already-sent fragments may still receive authenticated ACKs.
-            lanChatPathRegistry.recordDispatchFailure(primaryBinding);
+            recordLanChatDispatchFailure(primaryBinding);
         }
         if (primaryBinding != null && (peerData != null
                 || peerFragments != null && !peerFragments.isEmpty())) {
@@ -9529,7 +9547,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
             } catch (Exception failure) {
                 if (failure instanceof java.io.IOException && !dispatched) {
-                    lanChatPathRegistry.recordDispatchFailure(fallback);
+                    recordLanChatDispatchFailure(fallback);
                 }
                 if (dispatched) {
                     // A fragment window may have been partially sent before the socket
