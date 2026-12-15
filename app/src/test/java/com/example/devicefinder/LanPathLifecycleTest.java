@@ -27,9 +27,16 @@ public class LanPathLifecycleTest {
         LanNetworkPath newAp = LanNetworkPath.fromAndroidNetwork(
                 new Network(502), "wlan0", address, 24, broadcast);
 
-        assertEquals("the wired AP roam preserves the IPv4 L3 tuple",
-                oldAp.snapshotFingerprint().replace("Network{501}", "Network{502}"),
-                newAp.snapshotFingerprint());
+        assertEquals("the wired AP roam preserves the interface",
+                oldAp.interfaceName, newAp.interfaceName);
+        assertEquals("the wired AP roam preserves the IPv4 address",
+                oldAp.localAddress, newAp.localAddress);
+        assertEquals("the wired AP roam preserves the prefix",
+                oldAp.prefixLength, newAp.prefixLength);
+        assertEquals("the wired AP roam preserves the broadcast address",
+                oldAp.broadcastAddress, newAp.broadcastAddress);
+        assertNotEquals("the Network-bound snapshot must identify the replacement Network",
+                oldAp.snapshotFingerprint(), newAp.snapshotFingerprint());
         assertNotEquals("Android Network replacement must not reuse the old Socket Path Identity",
                 oldAp.identity(), newAp.identity());
 
