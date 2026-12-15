@@ -8,8 +8,12 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.net.ConnectivityManager;
+import android.net.IpPrefix;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.RouteInfo;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -212,6 +216,35 @@ public class TrackingServiceCrossCallbackReconciliationTest {
                 "captureLanPathSetForRefresh", ConnectivityManager.class).getModifiers();
         assertTrue(!java.lang.reflect.Modifier.isPrivate(captureModifiers)
                 && !java.lang.reflect.Modifier.isPublic(captureModifiers));
+    }
+
+    private static LinkProperties wifiLinkProperties(String ipv6Address, String ipv6Gateway,
+            String ipv4Gateway) throws Exception {
+        LinkProperties links = new LinkProperties();
+        links.setInterfaceName("wlan0");
+        links.addLinkAddress(new LinkAddress(InetAddress.getByName("192.168.1.42"), 24));
+        links.addLinkAddress(new LinkAddress(InetAddress.getByName(ipv6Address), 64));
+        links.addRoute(new RouteInfo(new IpPrefix("0.0.0.0/0"),
+                InetAddress.getByName(ipv4Gateway), "wlan0"));
+        links.addRoute(new RouteInfo(new IpPrefix("::/0"),
+                InetAddress.getByName(ipv6Gateway), "wlan0"));
+        return links;
+    }
+
+    @Test
+    public void ipv6OnlyLinkPropertiesChangesDoNotChangeIpv4SocketFingerprint() throws Exception {
+        Network wifi = new Network(3501);
+        String first = TrackingService.buildWifiLanFingerprint(wifi,
+                wifiLinkProperties("2001:db8::42", "fe80::1", "192.168.1.1"));
+        String ipv6Changed = TrackingService.buildWifiLanFingerprint(wifi,
+                wifiLinkProperties("2001:db8::43", "fe80::2", "192.168.1.1"));
+        String ipv4RouteChanged = TrackingService.buildWifiLanFingerprint(wifi,
+                wifiLinkProperties("2001:db8::43", "fe80::2", "192.168.1.254"));
+
+        assertEquals("IPv6-only changes must not retire an IPv4 UDP Listener Lease",
+                first, ipv6Changed);
+        assertFalse("an IPv4 gateway change must remain visible to socket reconciliation",
+                first.equals(ipv4RouteChanged));
     }
 
     @Test
