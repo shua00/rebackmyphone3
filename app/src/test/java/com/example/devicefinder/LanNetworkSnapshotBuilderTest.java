@@ -314,6 +314,52 @@ public class LanNetworkSnapshotBuilderTest {
         assertEquals(1, missingVpnLinks.linkReads(vpn));
     }
 
+    @Test public void sameIpv4InterfaceCandidateBridgesWifiNetworkCallbackHandoff() throws Exception {
+        LanNetworkPath observedInterface = candidate("wlan0", "192.168.1.42");
+        Network oldWifi = network(161);
+        CountingReader beforeHandoff = new CountingReader(oldWifi)
+                .capabilities(oldWifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .links(oldWifi, "wlan0", "192.168.1.42");
+        beforeHandoff.active = oldWifi;
+        LanTransferPathSet before = TrackingService.buildLanTransferPathSet(
+                beforeHandoff, Collections.singletonList(observedInterface));
+        assertEquals(oldWifi, before.primaryWifiNetwork());
+        assertEquals(LanNetworkPath.Kind.ANDROID_NETWORK, before.paths().get(0).kind);
+
+        // Android has reported the old Network lost, but the full local-interface snapshot
+        // still exposes the same IPv4 interface while the replacement Network is not yet listed.
+        CountingReader handoff = new CountingReader();
+        LanTransferPathSet duringHandoff = TrackingService.buildLanTransferPathSet(
+                handoff, Collections.singletonList(observedInterface));
+        assertNull(duringHandoff.primaryWifiNetwork());
+        assertEquals("the complete snapshot must retain the still-present IPv4 interface candidate",
+                1, duringHandoff.size());
+        assertEquals(LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE,
+                duringHandoff.paths().get(0).kind);
+        assertEquals("192.168.1.42", duringHandoff.paths().get(0).localAddress.getHostAddress());
+
+        Network replacementWifi = network(162);
+        CountingReader afterHandoff = new CountingReader(replacementWifi)
+                .capabilities(replacementWifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .links(replacementWifi, "wlan0", "192.168.1.42");
+        afterHandoff.active = replacementWifi;
+        LanTransferPathSet after = TrackingService.buildLanTransferPathSet(
+                afterHandoff, Collections.singletonList(observedInterface));
+        assertEquals(replacementWifi, after.primaryWifiNetwork());
+        assertEquals(LanNetworkPath.Kind.ANDROID_NETWORK, after.paths().get(0).kind);
+        assertEquals("192.168.1.42", after.paths().get(0).localAddress.getHostAddress());
+    }
+
+    @Test public void noAndroidNetworkAndNoLocalIpv4CandidateProducesACompleteEmptyPathSet()
+            throws Exception {
+        CountingReader reader = new CountingReader();
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(
+                reader, Collections.<LanNetworkPath>emptyList());
+        assertNull(paths.primaryWifiNetwork());
+        assertEquals("NO_WIFI", paths.primaryWifiRouteFingerprint());
+        assertEquals(0, paths.size());
+    }
+
     @Test public void noAndroidNetworksStillAllowsSingleUnrepresentedApCandidate() throws Exception {
         CountingReader reader = new CountingReader();
         LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
