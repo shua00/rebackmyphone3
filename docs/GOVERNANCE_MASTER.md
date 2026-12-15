@@ -1481,4 +1481,13 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - Candidate 修复：统一有限失败预算为每个 Listener 最多 5 次连续失败；Secondary/AP Ingress 使用 5s、15s、45s、135s 的有限重试窗口，第 5 次失败后停止自动定时重试；Primary 使用现有指数退避，但第 5 次连续失败后不再安排下一次任务。
 - 预算仅在精确当前 Listener Lease 成功建立/验证后清零；完整 Path Plan 发生实际变化、主路径明确重绑或 Wi-Fi 路径 fingerprint 变化时，重新激活 Primary 预算。Secondary 重试状态只保留在当前计划的次路径/Ingress 角色中，路径撤销或角色转为 Primary 时清理。
 - 预算耗尽后的恢复依赖新的本地网络/路径事件或明确用户动作，不依赖远端协同、不启动周期扫描或无限轮询。
-- 本批修改范围：Candidate Android retry policy、TrackingService Listener retry scheduling、对应 JVM 与 Python source-contract tests，以及架构文档。生产分支未修改；自动化 CI 结果待精确提交 SHA 完成后补录；Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。
+- 本批修改范围：Candidate Android retry policy、TrackingService Listener retry scheduling、对应 JVM 与 Python source-contract tests，以及架构文档。有限重试初版及默认路由变化重置已在前序提交实现；后续审计发现 Secondary UNICAST 计数原先要等到首个数据包才清零，且 AP ingress 的清零未使用 compare-and-remove 保护替代 Listener。已修正为在精确当前 ingress Context/Lease READY 后清零，并只移除本 Worker 捕获的计数对象，避免 stale Worker 清除替代 Listener 的重试状态。
+
+
+### Listener 有限重试预算 CI 收口（2026-12-16）
+
+- 最终 Candidate HEAD：`844f2d26746844246e0d9068f6b6c37fda7048fd`，分支 `test/lan-p2p-log3776-recovery-20261215`。
+- 最终 CI Run [#3901](https://github.com/shua00/rebackmyphone3/actions/runs/49600126192)，Run ID `49600126192`，completed/success，10/10 Jobs success；Python 731 tests / 2 skipped，Windows Socket Binding、server2 lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian minimal package、Android `testDebugUnitTest`、Debug APK、Slim Release APK 均通过。
+- CI 过程：Run #3899（`49599764748`）和 #3900（`49599959200`）发现旧 `test_lan_secondary_listener_contract.py` 仍断言“首个 datagram 后清零”；已将其更新为 READY 后、当前 Lease 校验后的 compare-and-remove 契约。最终 Run #3901 通过，未放宽重试预算或跳过测试。
+- 本批仅修改 Candidate runtime/tests/docs；生产权威分支 `feature/lan-p2p-v2-only` HEAD `1ad6ee53dcfa8bc8fa0b8ceba214e21cd2a84431` 相对既有生产基线只有文档变更，生产 runtime 未修改；PR #10 仍 Open、未合并、未部署。
+- 自动化结论仅覆盖代码与模拟环境。OEM 真机 NetworkCallback 顺序、STA/AP/VPN 实际绑定/收发、网络恢复时延和其他端点离线时的独立恢复仍待设备验证；Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
