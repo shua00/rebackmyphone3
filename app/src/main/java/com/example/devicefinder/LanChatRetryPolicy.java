@@ -75,6 +75,16 @@ final class LanChatRetryPolicy {
     }
 
     /**
+     * A peer-probe deadline may defer an Outbox wake only when no other pending target
+     * has a live route to send over. An offline recipient must never delay a reachable peer.
+     */
+    static long outboxRetryWakeDelayWithPeerProbeFloor(
+            long sendRetryDelayMs, long peerProbeDelayMs) {
+        return peerProbeDelayMs <= 0L ? sendRetryDelayMs
+                : Math.max(sendRetryDelayMs, peerProbeDelayMs);
+    }
+
+    /**
      * A failed delivery attempt does not justify another broadcast every Outbox wake.
      * Probe immediately when no current route exists; otherwise refresh only after the
      * verified Peer×Path route itself has aged past the bounded refresh interval.
