@@ -4646,7 +4646,7 @@ public class TrackingService extends Service implements LocationListener {
                 // The path plan was already reconciled before the Transfer runtimes consumed it.
                 FileLogger.log(this, "NETWORK", "Wi-Fi LAN socket generation advanced generation="
                         + socketGeneration + " reason=" + reason);
-                invalidateVerifiedChatPeers("Wi-Fi LAN path changed: " + reason);
+                invalidatePeerRouteTrust("Wi-Fi LAN path changed: " + reason);
                 lastPeerDiscoveryAt = 0L;
                 if (oldSocket != null && !oldSocket.isClosed()) {
                     FileLogger.log(this, "NETWORK", "Wi-Fi LAN changed; closing old UDP socket for rebind generation="
