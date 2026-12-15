@@ -1254,3 +1254,6 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **固定五步：** 1) #3830 backoff consistency；2) Online+Offline Peer long-tail service validation；3) ZTE A2023BH / Redmi Note 8 / Redmi 4X 三机 Baseline；4) 仅修复可复现问题并做候选全 CI + 前后对照；5) Phase 0 Exit Review。Step 5 未通过不得进入 Framework Design Freeze / Implementation。
 - **生产门禁：** 生产 runtime 冻结；候选测试、CI、文档均不构成生产同步授权。不得提前实施 QR/BLE/NFC、文件传输、WAN/Relay 或平台抽象。
 - **交付规则：** 每步结束必须报告结论、SHA、CI/测试证据、边界、未执行的生产/设备操作，并明确提示下一步唯一任务。
+
+
+- **Step 1 复核更新（2026-12-15）：** 已确认真实 Outbox 调用链为 `retryPendingLanChatMessages → transmitLocalUdpMessage → transmitLocalUdpMessageInternal`。固定 Peer 缺路由受 peer backoff 控制；已有路由按 30s route age refresh；任一目标触发 discovery 后当前 Plan 的全部 Secondary Paths 发 path-scoped HELLO，且共享 discovery cooldown 为 30s。现有 UDP characterization 证实 C backoff 期间可发 path beacon，但没有从 Outbox planner 入口触发，故 Step 1 仅为 `CHARACTERIZATION_PARTIAL / SERVICE_LEVEL_VALIDATION_PENDING`，不判定 runtime defect、不修改代码、不进入 Step 2。唯一下一动作：补真实 Outbox planner 服务级测试并完成 Android 单测/精确 CI 证据。详见专题进度文档最新补记。
