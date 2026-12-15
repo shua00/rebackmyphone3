@@ -2,12 +2,17 @@ package com.example.devicefinder;
 
 import android.net.Network;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowNetwork;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class LanSocketBindingTest {
     @Test public void datagramListenerBindsExactLocalAddressAndRequestedPort() throws Exception {
         Inet4Address loopback = (Inet4Address) InetAddress.getByName("127.0.0.1");
