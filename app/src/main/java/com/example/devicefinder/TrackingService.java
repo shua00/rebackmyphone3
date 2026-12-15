@@ -8838,7 +8838,11 @@ public class TrackingService extends Service implements LocationListener {
                     // Path/Listener/Service lease that verified this endpoint is still valid.
                     || !store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
                             target.endpointPort, now, socketDispatchContext.pathFingerprint,
-                            socketDispatchContext.listenerGeneration, serviceInstanceId)) {
+                            socketDispatchContext.listenerGeneration, serviceInstanceId)
+                    // Persisted-endpoint directed challenges share the same peer backoff as
+                    // broadcast discovery; otherwise each Outbox wake can bypass that budget.
+                    || !lanPeerDiscoveryBackoff.isDue(target.peerId,
+                            android.os.SystemClock.elapsedRealtime())) {
                 continue;
             }
             final String challengePeerId = target.peerId;
@@ -8854,7 +8858,9 @@ public class TrackingService extends Service implements LocationListener {
                     try {
                         long queueMs = android.os.SystemClock.elapsedRealtime() - challengeQueuedAt;
                         if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)
-                                || hasFreshLanChatPeerRoute(challengePeerId)) return;
+                                || hasFreshLanChatPeerRoute(challengePeerId)
+                                || !lanPeerDiscoveryBackoff.isDue(challengePeerId,
+                                        android.os.SystemClock.elapsedRealtime())) return;
                         java.net.InetAddress savedAddress = java.net.InetAddress.getByName(challengeIp);
                         if (!(savedAddress instanceof java.net.Inet4Address)
                                 || !savedAddress.isSiteLocalAddress()
@@ -10000,6 +10006,14 @@ public class TrackingService extends Service implements LocationListener {
             if (pendingPeerChallenges.get(nonce) == challengeLatch) {
                 if (challengeLatch.getCount() > 0L) {
                     logPeerChallengeTimeout(nonce, expectedPeerId == null ? "broadcast" : "directed");
+                }
+                if (expectedPeerId != null && dispatchContext.isCurrent()
+                        && !hasFreshLanChatPeerRoute(expectedPeerId)) {
+                    long missAt = android.os.SystemClock.elapsedRealtime();
+                    lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt);
+                    FileLogger.logD("CHAT", "P2P directed challenge timed out; peer backoff recorded peer="
+                            + expectedPeerId + " nextDelayMs="
+                            + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
                 }
                 clearPendingPeerChallenge(nonce);
             }
