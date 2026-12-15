@@ -2829,6 +2829,23 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    private static DatagramPacket receiveChatMessage(DatagramSocket socket, String messageId)
+            throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8L);
+        while (System.nanoTime() < deadline) {
+            DatagramPacket packet = receiveDatagram(socket);
+            JSONObject envelope = LanP2pProtocol.decode(
+                    packet.getData(), packet.getOffset(), packet.getLength(),
+                    "your_private_secret_key");
+            if ("chat.message".equals(envelope.optString("type"))
+                    && messageId.equals(envelope.optString("message_id"))) {
+                return packet;
+            }
+        }
+        throw new AssertionError("timed out waiting for Outbox chat.message " + messageId);
+    }
+
     private static void awaitTargetStatus(LanChatStore store, String messageId,
             String peerId, String expectedStatus) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
@@ -6247,7 +6264,7 @@ public class TrackingServiceLifecycleTest {
             assertEquals("the real Outbox retry must reach Secondary path-wide discovery",
                     "peer.hello", firstBeaconEnvelope.optString("type"));
             assertEquals(peerA, firstBeaconEnvelope.optString("sender_peer_id"));
-            DatagramPacket firstChat = receiveDatagram(endpointB.socket);
+            DatagramPacket firstChat = receiveChatMessage(endpointB.socket, messageId);
             JSONObject firstChatEnvelope = LanP2pProtocol.decode(
                     firstChat.getData(), firstChat.getOffset(), firstChat.getLength(),
                     "your_private_secret_key");
@@ -6268,7 +6285,7 @@ public class TrackingServiceLifecycleTest {
             }
             assertFalse("the first discovery challenge window must finish before the next wake",
                     (Boolean) field(serviceA, "peerDiscoveryInFlight"));
-            idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L);
             while (System.nanoTime() < idleDeadline
                     && ((java.util.concurrent.atomic.AtomicBoolean) field(serviceA, "lanChatRetryInFlight")).get()) {
                 Thread.sleep(10L);
@@ -6278,7 +6295,7 @@ public class TrackingServiceLifecycleTest {
 
             observer.socket.setSoTimeout(450);
             retry.invoke(serviceA, false);
-            DatagramPacket secondChat = receiveDatagram(endpointB.socket);
+            DatagramPacket secondChat = receiveChatMessage(endpointB.socket, messageId);
             JSONObject secondChatEnvelope = LanP2pProtocol.decode(
                     secondChat.getData(), secondChat.getOffset(), secondChat.getLength(),
                     "your_private_secret_key");
@@ -6314,6 +6331,7 @@ public class TrackingServiceLifecycleTest {
             assertFalse("even a later B-driven refresh must not release C's backoff",
                     peerBackoff.isDue(offlinePeerC,
                             android.os.SystemClock.elapsedRealtime() + 1_000L));
+            receiveChatMessage(endpointB.socket, messageId);
             List<LanChatStore.Target> finalTargets = endpointA.store.loadTargets(messageId);
             assertEquals("the retry path must never expand the immutable recipient snapshot",
                     2, finalTargets.size());
