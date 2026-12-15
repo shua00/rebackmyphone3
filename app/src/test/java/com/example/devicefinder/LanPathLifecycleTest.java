@@ -1,6 +1,8 @@
 package com.example.devicefinder;
 
 import static org.junit.Assert.*;
+
+import android.net.Network;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.Arrays;
@@ -13,6 +15,35 @@ public class LanPathLifecycleTest {
         return LanNetworkPath.localInterfaceCandidate(iface,
                 (Inet4Address) InetAddress.getByName(address), 24,
                 (Inet4Address) InetAddress.getByName(broadcast));
+    }
+
+    @Test public void wiredApRoamWithSameIpv4TupleReplacesNetworkBoundPathIdentity()
+            throws Exception {
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-ap-roam");
+        Inet4Address address = (Inet4Address) InetAddress.getByName("192.168.1.42");
+        Inet4Address broadcast = (Inet4Address) InetAddress.getByName("192.168.1.255");
+        LanNetworkPath oldAp = LanNetworkPath.fromAndroidNetwork(
+                new Network(501), "wlan0", address, 24, broadcast);
+        LanNetworkPath newAp = LanNetworkPath.fromAndroidNetwork(
+                new Network(502), "wlan0", address, 24, broadcast);
+
+        assertEquals("the wired AP roam preserves the IPv4 L3 tuple",
+                oldAp.snapshotFingerprint().replace("Network{501}", "Network{502}"),
+                newAp.snapshotFingerprint());
+        assertNotEquals("Android Network replacement must not reuse the old Socket Path Identity",
+                oldAp.identity(), newAp.identity());
+
+        LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(oldAp)).current.versionFor(oldAp.identity());
+        LanPathLifecycle.Reconciliation roam = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(newAp));
+
+        assertFalse("the old Network-bound Path Version must be retired",
+                lifecycle.isCurrent(oldVersion));
+        assertEquals(1, roam.retiredVersions.size());
+        assertEquals(oldVersion, roam.retiredVersions.get(0));
+        assertEquals("a new Network-bound Path starts its own generation",
+                1L, roam.current.versionFor(newAp.identity()).pathGeneration);
     }
 
     @Test public void snapshotOnlyChangeKeepsPathGenerationAndAdvancesSnapshotRevision()
