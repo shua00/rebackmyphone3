@@ -78,7 +78,7 @@
 
 | 专题 | 工作状态 | 验证状态 | 交付/授权状态 | 当前有效候选/证据 | 当前阻塞与下一步 |
 |---|---|---|---|---|---|
-| LAN P2P V2总体 | AUDITING / IMPLEMENTING（阶段性） | 多阶段自动化CI已通过；双Android真机验收仍有未完成项 | 持续治理；具体生产代码批次按既定隔离流程授权 | [LAN P2P专题进度](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md)；本表不替代其中详细阶段证据 | 每批恢复时核对当前生产HEAD、专题阶段、未完成真机矩阵和CI |
+| LAN P2P V2总体 | AUDITING / TESTING（隔离候选） | #3830 前置候选 Run `49468453186` 10/10 success 对应旧 HEAD `d8db2826...`；新 characterization 提交 `c01c018c...` 的 Run `49497557686` 为 9/10 success，Android build 因 Maven Central HTTP 429 失败，Android 单测未执行 | 仅隔离测试候选；未 PR、未生产同步；生产 runtime 冻结 | 候选分支 `test/lan-p2p-log3776-recovery-20261215`；测试提交 `c01c018c87f461cc7fc6e2b36054279d161bf82a`；详细证据见 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 2026-12-15 记录 | 已确认 Primary peer-scoped backoff 与 Secondary path-scoped HELLO 的结构性不对称；下一步补真实 Outbox 长尾 Service 场景，CI Android 证据补齐前不标记测试通过、不改 runtime |
 | TS-RES-01 WifiLock | CLOSED（代码批次） | 生产CI Run `46810868823`通过；隔离验证Run `46817694652` 8/8通过 | 已生产同步；真机/OEM/资源证据未完成 | 生产候选提交 `2120cefd171fde9a1e047b810c46d4a7de1d510f` | 现场/OEM和资源验证仍未执行；不要把代码批次完成等同整项生命周期验收完成 |
 | TS-RES-02 WakeLock | CLOSED（代码批次） | 生产CI Run `46822790859` 8/8通过 | 已生产同步 | 生产提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，仅TrackingService.java | 真机/OEM后台限制及资源测量未完成 |
 | TS-TEST-01 | CLOSED（隔离测试修复） | 测试仓库Run `46825787742` 8/8通过；Android Job复跑成功 | 测试仓库已验证；生产测试文件未同步 | 测试提交 `da66d7c17f61f1e0c11ba0542bb67625d591489e` | 是否同步生产测试文件需单独授权；不影响已完成的生产代码事实 |
@@ -1235,3 +1235,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - QR/NFC/BLE 只产生邀请或候选，不直接成为可信路由；设备身份认证、用户确认和 Peer×Path 双向验证不可省略。BLE 默认用于发现/控制，不默认承担大文件传输。
 - 当前状态为 FUTURE DESIGN / NOT IMPLEMENTED AS A COMPLETE FEATURE。没有新增运行时代码、测试、协议、数据库 schema、依赖、权限或 UI；没有运行 CI、安装 APK 或进行真机测试。
 - 当前唯一近期主线仍为 LAN P2P 可靠性、候选缺口验证和三设备真实 Baseline；Stage 0 → Framework Design Freeze → Implementation 门槛不变。
+
+## 3.41 #3830 Secondary Path discovery backoff characterization（2026-12-15）
+
+- 本批在隔离候选分支 `test/lan-p2p-log3776-recovery-20261215` 新增一项 Android Service/UDP characterization 测试；候选提交 `c01c018c87f461cc7fc6e2b36054279d161bf82a`，仅修改 `TrackingServiceLifecycleTest.java`，无 runtime 变更。
+- 静态调用链显示：任一固定目标因无路由或 route refresh 到期而触发 discovery window 后，当前 Plan 的全部 Secondary Path 都会排入 HELLO；Secondary sender 不按每个 Peer 的 backoff 过滤。因此其他 Peer 的发现/刷新可能使仍处于 backoff 的离线 Peer 收到额外路径级广播。该不对称已记录，但完整 Outbox 长尾场景尚未复现，不能直接判定为已确认 runtime defect。
+- Run [49497557686](https://github.com/shua00/rebackmyphone3/actions/runs/49497557686)：9/10 jobs success；Android build 在 Maven Central 下载 `jsr305-3.0.2.pom` 时收到 HTTP 429，Android 单测未执行、无 APK Artifact。未手动 rerun；本候选 Android 验证状态为 `NOT_VERIFIED`，不能写成 CI passed。
+- 本批未创建 PR、未合并/同步生产 runtime、未安装 APK、未执行真机测试。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 本次生产权威分支写入前 HEAD 为 `822959b920bb63b5a77f844c174db3a290108391`；仅追加专题/治理文档，不改变生产运行时代码。
+- 下一步：在真实 Outbox 调用链中验证 A 固定收件人 {B,C}、B 在线、C 离线/backoff、Primary+Secondary 并存的长尾时序；验证 B ACK 不清除 C backoff，C 恢复后原消息正确完成。未完成该测试前不改 runtime、不宣称缺陷已完全复现。
