@@ -6230,9 +6230,10 @@ public class TrackingServiceLifecycleTest {
             assertNotNull("B must have a current but age-refresh-due Primary Peer×Path Route",
                     registryA.getFreshPeerRouteBinding(peerB,
                             endpointA.path.snapshotFingerprint(), nowElapsed));
+            Method hasUsablePath = TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath");
+            hasUsablePath.setAccessible(true);
             assertTrue("test sender must expose a usable primary Wi-Fi LAN path",
-                    (Boolean) TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath")
-                            .invoke(serviceA));
+                    (Boolean) hasUsablePath.invoke(serviceA));
             assertTrue("the aged B route must be due for a real route refresh",
                     LanChatRetryPolicy.shouldProbePeerRoute(true, agedRouteVerifiedAt, 1, nowElapsed));
 
