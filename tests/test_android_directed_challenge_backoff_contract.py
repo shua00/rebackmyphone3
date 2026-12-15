@@ -40,6 +40,8 @@ class AndroidDirectedChallengeBackoffContractTests(unittest.TestCase):
         helper_end = self.source.index("private void scheduleLanChatRetryFromOutbox()", helper_start)
         helper = self.source[helper_start:helper_end]
         self.assertIn("if (hasLivePendingRoute) return 0L;", helper)
+        self.assertIn("target.peerId, nowElapsedMs, 0L", helper)
+        self.assertIn("LanPeerDiscoveryBackoff.GLOBAL_SCOPE, nowElapsedMs, 0L", helper)
         scheduler_start = self.source.index("private void scheduleLanChatRetryFromOutbox()")
         scheduler_end = self.source.index("private void scheduleLanChatDiscoveryFinalizer(", scheduler_start)
         scheduler = self.source[scheduler_start:scheduler_end]
