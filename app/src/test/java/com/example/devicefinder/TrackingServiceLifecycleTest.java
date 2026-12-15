@@ -4045,7 +4045,8 @@ public class TrackingServiceLifecycleTest {
             assertEquals("loss of the final authenticated path must reopen discovery",
                     0L, field(service, "lastPeerDiscoveryAt"));
             assertEquals("both failed Peer×Path bindings must be revoked", 0,
-                    registry.getFreshPeerRouteBindings(peer,\n                            android.os.SystemClock.elapsedRealtime()).size());
+                    registry.getFreshPeerRouteBindings(peer,
+                            android.os.SystemClock.elapsedRealtime()).size());
         } finally {
             if (ownerA != null) ownerA.revoke();
             if (ownerB != null) ownerB.revoke();
