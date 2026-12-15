@@ -3730,6 +3730,7 @@ public class TrackingService extends Service implements LocationListener {
                     return;
                 }
             }
+            lanChatListenerRetryBackoff.resetForPathChange();
             final DatagramSocket oldSocket =
                     retireActivePrimaryListenerForRestart(true, null);
             final long generation = lanSocketGeneration.get();
@@ -3815,6 +3816,7 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,
             Network preferredWifiNetwork, boolean allowPrimaryListenerStart) {
         synchronized (lanPathReconcileLock) {
+            final LanChatListenerPathPlan previousPlan = lanChatListenerPathPlan;
             final LanChatListenerPathPlan nextPlan;
             try {
                 if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
@@ -3864,6 +3866,11 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
             if (!published || update[0] == null) return;
+            boolean pathPlanChanged = previousPlan == null
+                    ? nextPlan != null
+                    : nextPlan == null
+                        || !previousPlan.diagnosticFingerprint().equals(nextPlan.diagnosticFingerprint());
+            if (pathPlanChanged) lanChatListenerRetryBackoff.resetForPathChange();
 
             // Gate locks have been released. Physical resource cleanup is deliberately outside.
             cleanupRetiredLanPathResources(update[0].retiredVersions);
@@ -3979,14 +3986,21 @@ public class TrackingService extends Service implements LocationListener {
                 ingressPorts.put(path.diagnosticFingerprint(), port);
             }
         }
-        // A retired AP candidate must not retain a scheduled retry counter indefinitely.
+        // Retry state belongs only to currently planned secondary roles. Drop counters
+        // when a path is retired or promoted to primary so a later generation starts fresh.
+        java.util.Set<String> desiredSecondaryRetryPaths = new java.util.HashSet<>();
+        if (plan != null) {
+            for (LanNetworkPath path : plan.secondary()) {
+                if (path != null) desiredSecondaryRetryPaths.add(path.diagnosticFingerprint());
+            }
+        }
         for (String retryKey : new java.util.HashSet<>(secondaryListenerRetryAttempts.keySet())) {
             if (retryKey.endsWith("#BROADCAST_INGRESS")) {
                 String retryPath = retryKey.substring(0,
                         retryKey.length() - "#BROADCAST_INGRESS".length());
-                if (!ingressPorts.containsKey(retryPath)) {
-                    secondaryListenerRetryAttempts.remove(retryKey);
-                }
+                if (!ingressPorts.containsKey(retryPath)) secondaryListenerRetryAttempts.remove(retryKey);
+            } else if (!desiredSecondaryRetryPaths.contains(retryKey)) {
+                secondaryListenerRetryAttempts.remove(retryKey);
             }
         }
 
@@ -4457,8 +4471,12 @@ public class TrackingService extends Service implements LocationListener {
                 secondaryListenerRetryAttempts.computeIfAbsent(
                         retryKey, ignored -> new java.util.concurrent.atomic.AtomicInteger());
         int attempt = attempts.incrementAndGet();
-        long delayMs = (long) Math.min(
-                300_000L, 5_000L * Math.pow(3, Math.min(attempt - 1, 4)));
+        long delayMs = LanChatListenerRetryBackoff.secondaryRetryDelayMs(attempt);
+        if (delayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+            FileLogger.logD("CHAT", "AP broadcast ingress retry budget exhausted path=" + fingerprint
+                    + "; waiting for a new path generation or configuration change");
+            return;
+        }
         scheduleLanChatTask("ap-broadcast-ingress-retry-" + fingerprint, () -> {
             if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
                     && lanChatListenerRuntime.getInstance(
@@ -4482,8 +4500,12 @@ public class TrackingService extends Service implements LocationListener {
                 secondaryListenerRetryAttempts.computeIfAbsent(
                         fingerprint, ignored -> new java.util.concurrent.atomic.AtomicInteger());
         int attempt = attempts.incrementAndGet();
-        long retryDelayMs = (long) Math.min(
-                300_000L, 5_000L * Math.pow(3, Math.min(attempt - 1, 4)));
+        long retryDelayMs = LanChatListenerRetryBackoff.secondaryRetryDelayMs(attempt);
+        if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+            FileLogger.logD("CHAT", "Secondary listener retry budget exhausted path=" + fingerprint
+                    + "; waiting for a new path generation or configuration change");
+            return;
+        }
         scheduleLanChatTask("secondary-listener-retry-" + fingerprint, () -> {
             if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
@@ -4669,6 +4691,7 @@ public class TrackingService extends Service implements LocationListener {
                     if (isPrimaryListenerMissing()) triggerRescueListener();
                     return;
                 }
+                lanChatListenerRetryBackoff.resetForPathChange();
                 final DatagramSocket oldSocket =
                         retireActivePrimaryListenerForRestart(true, current);
                 final long socketGeneration = lanSocketGeneration.get();
@@ -12143,30 +12166,17 @@ public class TrackingService extends Service implements LocationListener {
                 if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
                         && !listenerInstance.isStopRequested()) {
                     int failureCount = lanChatListenerRetryBackoff.recordFailure();
-                    FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数=" + failureCount);
-                }
-
-                // A former primary path may now be a desired secondary path after
-                // primary-role selection changes. Its old owner was intentionally retained
-                // until the socket closed; reconcile again only after that owner is retired.
-                // This is event-driven lifecycle work, not a timer or network rescan.
-                if (!serviceDestroyed) {
-                    reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
-                }
-
-                if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged) {
-                    FileLogger.log(this, "NETWORK", "旧 UDP listener 代际已失效，立即重建 Wi-Fi LAN socket oldGeneration="
-                            + listenerGeneration + " newGeneration=" + lanSocketGeneration.get());
-                    triggerRescueListener();
-                } else if (rescueListenerThread == null && !serviceDestroyed) {
-                    // Genuine bind/receive failures retain exponential backoff; intentional
-                    // network-generation handoff above never waits on this failure policy.
-                    long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
-                    int nextRetryAttempt = lanChatListenerRetryBackoff.failureCount() + 1;
-                    FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000)
-                            + " 秒后尝试第 " + nextRetryAttempt + " 次重连...");
-
+                long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+                if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+                    FileLogger.log(this, "UDP", "Primary Listener worker retry budget exhausted after "
+                            + failureCount + " consecutive failures; waiting for a new local path event");
+                } else {
+                    FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
+                            + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
+                            + " error=" + startFailure.getClass().getSimpleName());
                     scheduleLanChatListenerRetry(retryDelayMs);
+                }
+                    }
                 }
             }
         }, "LAN-UDP-Listener-" + serviceInstanceId);

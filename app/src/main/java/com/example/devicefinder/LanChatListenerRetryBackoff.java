@@ -11,6 +11,8 @@ final class LanChatListenerRetryBackoff {
     private static final long MAX_DELAY_MS = 300_000L;
     private static final int MAX_EXPONENT = 4;
     private static final int MULTIPLIER = 3;
+    static final int MAX_CONSECUTIVE_FAILURES = 5;
+    static final long NO_RETRY = -1L;
 
     private int consecutiveFailures;
 
@@ -25,14 +27,32 @@ final class LanChatListenerRetryBackoff {
         consecutiveFailures = 0;
     }
 
+    synchronized void resetForPathChange() {
+        consecutiveFailures = 0;
+    }
+
     synchronized int failureCount() {
         return consecutiveFailures;
     }
 
+    synchronized boolean shouldRetry() {
+        return consecutiveFailures < MAX_CONSECUTIVE_FAILURES;
+    }
+
     synchronized long nextDelayMs() {
+        if (!shouldRetry()) return NO_RETRY;
         long delay = INITIAL_DELAY_MS;
         int exponent = Math.min(consecutiveFailures, MAX_EXPONENT);
         for (int i = 0; i < exponent; i++) {
+            delay = Math.min(MAX_DELAY_MS, delay * MULTIPLIER);
+        }
+        return delay;
+    }
+
+    static long secondaryRetryDelayMs(int failureAttempt) {
+        if (failureAttempt < 1 || failureAttempt >= MAX_CONSECUTIVE_FAILURES) return NO_RETRY;
+        long delay = INITIAL_DELAY_MS;
+        for (int i = 1; i < failureAttempt; i++) {
             delay = Math.min(MAX_DELAY_MS, delay * MULTIPLIER);
         }
         return delay;

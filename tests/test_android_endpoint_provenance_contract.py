@@ -260,5 +260,37 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertLess(secondary_reconcile, handoff)
 
 
+    def test_listener_retry_budgets_are_finite_and_path_scoped(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+        backoff = (root / "app/src/main/java/com/example/devicefinder/LanChatListenerRetryBackoff.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("MAX_CONSECUTIVE_FAILURES = 5", backoff)
+        self.assertIn("synchronized boolean shouldRetry()", backoff)
+        self.assertIn("if (!shouldRetry()) return NO_RETRY", backoff)
+        self.assertIn("secondaryRetryDelayMs(int failureAttempt)", backoff)
+
+        ap_retry = service[service.index("private void scheduleApBroadcastIngressRetry("):
+                           service.index("private void scheduleSecondaryLanChatListenerRetry(")]
+        secondary_retry = service[service.index("private void scheduleSecondaryLanChatListenerRetry("):
+                                  service.index("private boolean isSecondaryPathStillPlanned(")]
+        self.assertIn("secondaryRetryDelayMs(attempt)", ap_retry)
+        self.assertIn("secondaryRetryDelayMs(attempt)", secondary_retry)
+        self.assertIn("retry budget exhausted", ap_retry)
+        self.assertIn("retry budget exhausted", secondary_retry)
+
+        reconcile = service[service.index("private void reconcileLanChatSecondaryListeners("):
+                            service.index("private void stopSecondaryLanChatListener(")]
+        self.assertIn("desiredSecondaryRetryPaths", reconcile)
+        self.assertIn("secondaryListenerRetryAttempts.remove(retryKey)", reconcile)
+        self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", service[
+            service.index("private void requestRescueListenerRestart(String reason, String nextWifiFingerprint)"):
+            service.index("private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason)")
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
