@@ -8542,8 +8542,11 @@ public class TrackingService extends Service implements LocationListener {
         } catch (RuntimeException unavailable) {
             return LanChatRetryPolicy.UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS;
         }
-        return found ? Math.max(1L, earliest)
+        long sharedCooldownRemainingMs =
+                LanChatRetryPolicy.peerDiscoveryCooldownRemainingMs(nowElapsedMs, lastPeerDiscoveryAt);
+        long peerDeadlineDelayMs = found ? Math.max(1L, earliest)
                 : LanChatRetryPolicy.UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS;
+        return Math.max(peerDeadlineDelayMs, sharedCooldownRemainingMs);
     }
 
     private void scheduleLanChatRetryFromOutbox() {
