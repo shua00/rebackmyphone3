@@ -33,7 +33,7 @@ class AndroidOutboxRouteDiagnosticsContractTests(unittest.TestCase):
             "固定目标快照=",
             "快照中已 ACK=",
             "待 ACK 目标=",
-            "待 ACK 目标中实时验证路由=",
+            "待 ACK 目标中已验证路径路由=",
             "待 ACK 目标中可用发送端点=",
             "待 ACK 目标中无可用发送端点=",
         ):
