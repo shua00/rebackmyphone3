@@ -33,16 +33,24 @@ public final class LanAdaptiveRouteSelector {
         List<LanChatPathRegistry.RouteBinding> bindings =
                 registry.getFreshPeerRouteBindings(peerId, nowElapsedMs);
         if (bindings.isEmpty()) return null;
+        LanChatPathRegistry.RouteBinding newest = null;
+        for (LanChatPathRegistry.RouteBinding binding : bindings) {
+            if (registry.isCurrentBinding(binding)) {
+                newest = binding;
+                break;
+            }
+        }
+        if (newest == null) return null;
+        // A configured preference is only a tie-breaker; it cannot outrank fresher
+        // authenticated reachability evidence from another current path.
         if (preferredPath != null && !preferredPath.isEmpty()) {
             for (LanChatPathRegistry.RouteBinding binding : bindings) {
                 if (preferredPath.equals(binding.route.pathFingerprint)
+                        && binding.route.verifiedAtMs == newest.route.verifiedAtMs
                         && registry.isCurrentBinding(binding)) return binding;
             }
         }
-        for (LanChatPathRegistry.RouteBinding binding : bindings) {
-            if (registry.isCurrentBinding(binding)) return binding;
-        }
-        return null;
+        return newest;
     }
 
     /**
@@ -63,17 +71,8 @@ public final class LanAdaptiveRouteSelector {
         if (available.isEmpty()) return Collections.emptyList();
 
         List<LanChatPathRegistry.RouteBinding> result = new ArrayList<>(limit);
-        // If the normal preferred path was not the primary, try it first as a fallback.
-        if (preferredPath != null && !preferredPath.isEmpty()
-                && (primary == null || !preferredPath.equals(primary.route.pathFingerprint))) {
-            for (LanChatPathRegistry.RouteBinding binding : available) {
-                if (preferredPath.equals(binding.route.pathFingerprint)
-                        && registry.isCurrentBinding(binding)) {
-                    result.add(binding);
-                    break;
-                }
-            }
-        }
+        // Registry order is newest authenticated verification first. Do not let an old
+        // configured preference outrank fresher fallback evidence after primary failure.
         for (LanChatPathRegistry.RouteBinding binding : available) {
             if (result.size() >= limit) break;
             if (primary != null && primary.route.pathFingerprint.equals(binding.route.pathFingerprint))

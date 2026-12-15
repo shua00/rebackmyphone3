@@ -65,7 +65,7 @@ public class LanAdaptiveRouteSelectorTest {
         } finally { sta.close(); ap.close(); }
     }
 
-    @Test public void multiPathPrefersRequestedFreshPathAndBuildsFallbackOnlyOnDemand()
+    @Test public void multiPathPrefersNewestVerifiedPathAndBuildsFallbackOnlyOnDemand()
             throws Exception {
         LanChatPathRegistry registry = new LanChatPathRegistry();
         DatagramSocket sta = socket(), ap = socket(), usb = socket();
@@ -83,15 +83,15 @@ public class LanAdaptiveRouteSelectorTest {
             LanChatPathRegistry.RouteBinding primary =
                     LanAdaptiveRouteSelector.selectPrimaryBinding(registry, "peer", a, NOW + 40);
             assertNotNull(primary);
-            assertEquals(a, primary.route.pathFingerprint);
-            assertSame(ap, primary.listener.socket);
+            assertEquals(s, primary.route.pathFingerprint);
+            assertSame(sta, primary.listener.socket);
 
             List<LanChatPathRegistry.RouteBinding> fallback =
                     LanAdaptiveRouteSelector.selectFallbackBindings(
                             registry, "peer", primary, s, NOW + 40, 9);
             assertEquals(2, fallback.size());
-            assertEquals(s, fallback.get(0).route.pathFingerprint);
-            assertEquals(u, fallback.get(1).route.pathFingerprint);
+            assertEquals(u, fallback.get(0).route.pathFingerprint);
+            assertEquals(a, fallback.get(1).route.pathFingerprint);
             assertTrue(registry.isCurrentBinding(fallback.get(0)));
             assertTrue(registry.isCurrentBinding(fallback.get(1)));
         } finally { sta.close(); ap.close(); usb.close(); }
@@ -123,6 +123,23 @@ public class LanAdaptiveRouteSelectorTest {
             assertEquals(2, registry.listenerCount());
             assertEquals(1, registry.unicastListenerCount());
         } finally { unicast.close(); broadcast.close(); }
+    }
+
+
+    @Test public void preferredPathBreaksOnlyAnEqualVerificationRecencyTie() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket sta = socket(), ap = socket();
+        try {
+            String s = "sta|wlan0|192.168.1.20/24", a = "ap|ap0|192.168.43.1/24";
+            registry.registerListener(s, sta, 31L);
+            registry.registerListener(a, ap, 32L);
+            registry.recordVerifiedPeer("peer", s, endpoint("192.168.1.31"), NOW + 20L, NOW + 1000L);
+            registry.recordVerifiedPeer("peer", a, endpoint("192.168.43.2"), NOW + 20L, NOW + 1000L);
+            LanChatPathRegistry.RouteBinding selected =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(registry, "peer", s, NOW + 30L);
+            assertNotNull(selected);
+            assertEquals(s, selected.route.pathFingerprint);
+        } finally { sta.close(); ap.close(); }
     }
 
 }
