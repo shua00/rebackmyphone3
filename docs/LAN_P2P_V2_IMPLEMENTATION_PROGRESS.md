@@ -2530,3 +2530,25 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批补齐三 Service 同一发现窗口多 Peer ACK、固定收件人 groupcast、每端 Inbox/ACK 和 Secondary Listener startup/scheduled discovery 的自动化覆盖；没有发现新的 runtime defect，因此没有改运行时代码。
 - 不能据此宣称物理 L2 broadcast、真实 STA+AP 同时收发、VPN 网络切换、ZTE OEM 行为或三设备真机稳定性已通过。没有安装 APK、没有清设备数据、没有真机测试。
 - 下一批继续检查实际广播目标选择、多接口 STA/AP/VPN Path Plan 到 Listener Lease 的绑定、receiver selection 与无接收者恢复；再审计 Outbox retry / Executor / idle resource。生产 runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+## 2026-12-15：#3830 Secondary Path discovery backoff characterization
+
+### 候选与变更边界
+- 隔离候选分支：`test/lan-p2p-log3776-recovery-20261215`。前置候选 HEAD `d8db2826d2a6fe5286fbd5f45271fef4c43be8b2`；本批测试提交 `c01c018c87f461cc7fc6e2b36054279d161bf82a`。
+- 本批只修改 `app/src/test/java/com/example/devicefinder/TrackingServiceLifecycleTest.java`，新增 `secondaryPathBeaconCanRunWhileUnrelatedFixedPeerIsInBackoff`（+97 行）；未修改 Android runtime、协议、数据库 schema、依赖或 workflow。
+- 测试使用两个隔离身份的 Android Service、真实 UDP Socket、Secondary Listener Runtime Instance/Lease；在 Peer C 的 peer-scoped backoff 尚未到期时，显式调度 Secondary Path discovery，并观察到路径级 HELLO 实际发出。该测试是当前行为 characterization，不代表物理 L2 broadcast，也不等于完整 Outbox 长尾场景。
+
+### 静态调用链结论
+- `transmitLocalUdpMessageInternal()` 对固定收件人逐个计算 `discoveryNeeded`：缺失路由的 Peer 受自身 `LanPeerDiscoveryBackoff.isDue()` 限制；已存在路由则可按 route age 触发 refresh。发现窗口另受共享 `PEER_DISCOVERY_COOLDOWN_MS` 限制。
+- 一旦任一固定目标触发发现窗口，Service 会对当前 Plan 的全部 Secondary Path 调用 `scheduleSecondaryPathPeerHellos()`；该方法和 `sendSecondaryPathPeerHello()` 按 Path/Plan/Lease 调度，不读取每个固定收件人的 peer backoff。
+- 因此，Peer B 的路由刷新/重新发现可以触发 Secondary Path 广播，广播可能同时到达仍处于退避期的离线 Peer C。发现退避的主路径是 peer-scoped，而 Secondary egress 是 path-scoped；这是已确认的结构性不对称。它是否构成需要修复的资源/产品缺陷，仍需完整 Outbox 场景和实际网络负载证据，不在本批直接改 runtime。
+- `recordPeerDiscoveryMissesAfterChallengeWindow()` 仍按固定目标分别检查 ACK 与 Peer×Path route：只对仍 pending 且无 fresh route 的 Peer 记录 miss；已有 fresh route 的 Peer 只清理自身 backoff，不会清除其他 Peer 的状态。
+
+### CI 与证据边界
+- Push CI Run [49497557686](https://github.com/shua00/rebackmyphone3/actions/runs/49497557686)：9/10 jobs success；Android `build` job 在 Gradle 依赖解析阶段失败，Maven Central 对 `com/google/code/findbugs/jsr305/3.0.2` POM 返回 HTTP 429 Too Many Requests。Android `testDebugUnitTest` 尚未执行，不能标记本测试通过；未生成 APK Artifact。其余 Python、Windows Socket/Server2、Linux/Windows 三节点模拟器、Rescue2、Armbian package jobs 均成功。
+- 未手动 rerun CI；本次失败归类为外部依赖限流，不能据此判断新增测试通过或失败。
+- 本批未创建 PR、未同步生产 runtime、未安装 APK、未执行真机测试。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`，生产 runtime 继续冻结。
+
+### 下一步
+- 补齐真正的 Service/Outbox 长尾场景：A 固定收件人 {B,C}，B 在线、C 离线且处于 backoff；由 B 的 route refresh/发现触发时，验证 Secondary Path 是否把 HELLO 扩散到 C；确认 B ACK 不清除 C backoff；C 恢复后原 Outbox 只向原固定目标完成投递/ACK。
+- 测试应走真实 Outbox 调用链并观察两个 Secondary/Primary egress；不得只手工调用 secondary scheduler 后就声称完整调度缺陷已复现。只有该场景证实不符合资源/恢复策略后，再提出最小 runtime 修复方案并单独授权。
