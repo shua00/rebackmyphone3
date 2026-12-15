@@ -57,18 +57,6 @@ public class LanChatRetryPolicyTest {
         assertEquals(true, LanChatRetryPolicy.shouldRunPeerDiscovery(now, 0L, true));
     }
 
-    @Test public void broadcastDiscoveryTimeoutAllowsOnlyTwoFastRetriesForStillPendingRecipients() {
-        // One peer ACK may release the broadcast latch while other fixed recipients remain pending.
-        assertEquals(true, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(0, true));
-        assertEquals(true, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(1, true));
-        // Once all recipients are ACKed, or the two fast retries are consumed, stop probing.
-        assertEquals(false, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(2, true));
-        assertEquals(false, LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(0, false));
-        assertEquals(250L, LanChatRetryPolicy.peerDiscoveryTimeoutRetryDelayMs(1));
-        assertEquals(750L, LanChatRetryPolicy.peerDiscoveryTimeoutRetryDelayMs(2));
-        assertEquals(2, LanChatRetryPolicy.MAX_PEER_DISCOVERY_TIMEOUT_RETRIES_PER_MESSAGE);
-    }
-
     @Test public void schedulerWakeDoesNotTurnIntoAnExtraDeliveryAttempt() {
         assertEquals(1_500L, LanChatRetryPolicy.outboxRetryWakeDelayMs(1, false));
         assertEquals(4_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(2, false));
@@ -79,7 +67,7 @@ public class LanChatRetryPolicyTest {
     @Test public void unattemptedRouteProbeRemainsResponsiveWithoutResettingRetryBudget() {
         assertEquals(1_500L, LanChatRetryPolicy.outboxRetryWakeDelayMs(1, true));
         assertEquals(4_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(2, true));
-        assertEquals(30_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(Integer.MAX_VALUE, true));
+        assertEquals(60_000L, LanChatRetryPolicy.outboxRetryWakeDelayMs(Integer.MAX_VALUE, true));
         assertEquals(Long.MAX_VALUE, LanChatRetryPolicy.outboxRetryWakeDelayMs(Integer.MAX_VALUE, false));
     }
     @Test public void repeatedRecoveryFailuresUseBoundedExponentialBackoff() {

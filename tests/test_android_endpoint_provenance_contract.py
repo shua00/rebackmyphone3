@@ -53,7 +53,7 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertEqual(1, wifi_refresh.count("captureLanPathSetForRefresh(cm)"))
         capture_seam = body("LanTransferPathSet captureLanPathSetForRefresh(ConnectivityManager cm)")
         self.assertEqual(1, capture_seam.count("currentLanTransferPathSet(cm)"))
-        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", wifi_refresh)
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths, false)", wifi_refresh)
         self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", wifi_refresh)
 
         transfer = body(
@@ -64,7 +64,7 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("refreshLanTransferDiscovery(reason, paths)", transfer)
 
         for signature in (
-            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,",
+            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,\n            LanTransferPathSet paths, boolean allowPrimaryListenerStart)",
             "private void refreshLanTransferPairingControlHost(String reason, LanTransferPathSet paths)",
             "private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths)",
         ):
@@ -171,12 +171,12 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("Listener start deferred", start_listener[fingerprint_guard:listener_construction])
 
         wrapper = body(
-            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,"
+            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,\n            LanTransferPathSet paths, boolean allowPrimaryListenerStart)"
         )
         self.assertIn('"UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())', wrapper)
         self.assertIn("preferredWifiNetwork = paths.primaryWifiNetwork()", wrapper)
         self.assertNotIn("selectWifiLanNetwork(cm)", wrapper)
-        self.assertIn("refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork)", wrapper)
+        self.assertIn("refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork, allowPrimaryListenerStart)", wrapper)
 
         path_snapshot = body("private LanTransferPathSet currentLanTransferPathSet(")
         self.assertEqual(path_snapshot.count("cm.getAllNetworks()"), 1)
@@ -195,12 +195,12 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertNotIn("buildWifiLanFingerprint(cm)", wifi_refresh)
 
         refresh = body(
-            "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,"
+            "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,\n            Network preferredWifiNetwork, boolean allowPrimaryListenerStart)"
         )
         secondary_reconcile = refresh.index("reconcileLanChatSecondaryListeners(nextPlan);")
         primary_start = refresh.index("triggerRescueListener();", secondary_reconcile)
         self.assertLess(secondary_reconcile, primary_start)
-        self.assertIn("!listenerRunning && activePrimary == null", refresh[secondary_reconcile:primary_start])
+        self.assertIn("allowPrimaryListenerStart && !listenerRunning && activePrimary == null", refresh[secondary_reconcile:primary_start])
 
 
 if __name__ == "__main__":

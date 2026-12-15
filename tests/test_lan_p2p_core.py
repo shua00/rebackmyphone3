@@ -275,7 +275,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("OUTBOX_RETRY_SECOND_DELAY_MS = 4_000L", policy)
         self.assertIn("OUTBOX_RETRY_BACKOFF_BASE_MS = 10_000L", policy)
         self.assertIn("OUTBOX_RETRY_MAX_DELAY_MS = 60_000L", policy)
-        self.assertIn("UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 30_000L", policy)
+        self.assertIn("UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 60_000L", policy)
         self.assertIn("outboxRetryWakeDelayMs(", scheduler)
         self.assertIn("RETRY_BATCH_SIZE = 3", policy)
         self.assertIn("MAX_RETRY_BATCHES_PER_WAKE = 3", policy)

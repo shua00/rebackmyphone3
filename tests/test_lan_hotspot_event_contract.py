@@ -37,7 +37,7 @@ class LanHotspotEventContractTests(unittest.TestCase):
         refresh = self.source[start:end]
         lock = refresh.index("synchronized (lanPathReconcileLock)")
         capture = refresh.index("captureLanPathSetForRefresh(cm)")
-        chat = refresh.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
+        chat = refresh.index("refreshLanChatListenerPathPlan(cm, reason, paths, false)")
         transfer = refresh.index("refreshLanTransferTcpListener(reason, cm, paths)")
         self.assertLess(lock, capture)
         self.assertLess(capture, chat)
