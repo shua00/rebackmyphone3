@@ -1942,6 +1942,10 @@ def _adb_reconnect_tcp_device(device):
     if ":" not in device or device.startswith("adb-"):
         return False, "非 TCP/IP serial，未自动重连"
     try:
+        disconnect = subprocess.run(
+            ["adb", "disconnect", device], stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=8)
+        disconnect_output = (disconnect.stdout or "").strip()
         connect = subprocess.run(
             ["adb", "connect", device], stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=10)
@@ -1951,7 +1955,8 @@ def _adb_reconnect_tcp_device(device):
             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=8)
         state_output = (state.stdout or "").strip()
         online = state.returncode == 0 and state_output == "device"
-        return online, "connect={} | state={}".format(connect_output[:160], state_output[:80])
+        return online, "disconnect={} | connect={} | state={}".format(
+            disconnect_output[:100], connect_output[:160], state_output[:80])
     except Exception as exc:
         return False, "{}: {}".format(type(exc).__name__, exc)
 
