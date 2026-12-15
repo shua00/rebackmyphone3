@@ -13,8 +13,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
-import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowNetwork;
+import org.robolectric.util.ReflectionHelpers;
 
 import static org.junit.Assert.*;
 
@@ -54,22 +54,40 @@ public class LanNetworkEventFilterTest {
             String ipv4Gateway) throws Exception {
         LinkProperties links = new LinkProperties();
         links.setInterfaceName("wlan0");
-        links.addLinkAddress(Shadow.newInstance(LinkAddress.class,
-                new Class[] {InetAddress.class, int.class},
-                new Object[] {InetAddress.getByName("192.168.1.42"), 24}));
-        links.addLinkAddress(Shadow.newInstance(LinkAddress.class,
-                new Class[] {InetAddress.class, int.class},
-                new Object[] {InetAddress.getByName(ipv6Address), 64}));
-        IpPrefix ipv4Default = Shadow.newInstance(IpPrefix.class,
-                new Class[] {InetAddress.class, int.class},
-                new Object[] {InetAddress.getByName("0.0.0.0"), 0});
-        IpPrefix ipv6Default = Shadow.newInstance(IpPrefix.class,
-                new Class[] {InetAddress.class, int.class},
-                new Object[] {InetAddress.getByName("::"), 0});
-        links.addRoute(new RouteInfo(ipv4Default,
-                InetAddress.getByName(ipv4Gateway), "wlan0"));
-        links.addRoute(new RouteInfo(ipv6Default,
-                InetAddress.getByName(ipv6Gateway), "wlan0"));
+        LinkAddress ipv4Address = ReflectionHelpers.callConstructor(LinkAddress.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("192.168.1.42")),
+                ReflectionHelpers.ClassParameter.from(int.class, 24));
+        LinkAddress ipv6AddressValue = ReflectionHelpers.callConstructor(LinkAddress.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv6Address)),
+                ReflectionHelpers.ClassParameter.from(int.class, 64));
+        ReflectionHelpers.callInstanceMethod(links, "addLinkAddress",
+                ReflectionHelpers.ClassParameter.from(LinkAddress.class, ipv4Address));
+        ReflectionHelpers.callInstanceMethod(links, "addLinkAddress",
+                ReflectionHelpers.ClassParameter.from(LinkAddress.class, ipv6AddressValue));
+        IpPrefix ipv4Default = ReflectionHelpers.callConstructor(IpPrefix.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("0.0.0.0")),
+                ReflectionHelpers.ClassParameter.from(int.class, 0));
+        IpPrefix ipv6Default = ReflectionHelpers.callConstructor(IpPrefix.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("::")),
+                ReflectionHelpers.ClassParameter.from(int.class, 0));
+        RouteInfo ipv4Route = ReflectionHelpers.callConstructor(RouteInfo.class,
+                ReflectionHelpers.ClassParameter.from(IpPrefix.class, ipv4Default),
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv4Gateway)),
+                ReflectionHelpers.ClassParameter.from(String.class, "wlan0"));
+        RouteInfo ipv6Route = ReflectionHelpers.callConstructor(RouteInfo.class,
+                ReflectionHelpers.ClassParameter.from(IpPrefix.class, ipv6Default),
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv6Gateway)),
+                ReflectionHelpers.ClassParameter.from(String.class, "wlan0"));
+        ReflectionHelpers.callInstanceMethod(links, "addRoute",
+                ReflectionHelpers.ClassParameter.from(RouteInfo.class, ipv4Route));
+        ReflectionHelpers.callInstanceMethod(links, "addRoute",
+                ReflectionHelpers.ClassParameter.from(RouteInfo.class, ipv6Route));
         return links;
     }
 
