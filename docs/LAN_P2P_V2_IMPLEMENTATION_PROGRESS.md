@@ -2634,3 +2634,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 代码定位：`lan_p2p_core.py` 的 `BoundedPacketDispatcher` 将 `chat.ack` 与 `chat.fragment.ack` 共用一个独立 ACK 队列，默认容量 64、单 worker；接收循环用 `put_nowait`，队列满直接拒绝数据报。注释所称“sender retry required”是恢复假设，但 ACK 数据报本身不会由接收端排队重试；是否能由发送端可靠补发，取决于相应协议/发送状态。当前观测与“ACK 队列容量/单 worker 消费速度在并发 29-fragment×2 peer 突发下饱和，造成片段 ACK 位缺失”一致，但仍需最小隔离复现和协议补偿路径核对，不能仅凭相关日志宣称唯一根因。
 - `build.yml` 已有 `workflow_dispatch`，dispatch 时 `detect-android-changes` 强制 `build_apk=true`；但当前可用 GitHub 工具没有 workflow-dispatch 写入动作（只有 GET fetch 与 job rerun），因此本轮无法独立触发该 workflow。重跑失败的 Python job 仍会受同一依赖门禁影响，不能替代 Android job 执行。未新增 workflow，也未修改 CI 配置。
 - Step 1 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。下一批唯一工作：在隔离候选中对 ACK lane 做精确容量/消费者阻塞测试，证明队列拒绝是否导致 bitmap 末位丢失及现有发送端补偿是否可恢复；同时由有 workflow_dispatch 权限的入口对候选 HEAD `ea1bf32f` 手动触发现有 Build APK workflow，取得 `testDebugUnitTest` 实际执行结果。未取得两项证据前不改 runtime、不进入 Step 2、不合并/同步生产、不安装 APK/真机测试。
+
+
+### 2026-12-15 Step 1 ACK 语义复核与候选 CI #3848（追加）
+
+- 隔离候选 `test/lan-p2p-log3776-recovery-20261215` 新 HEAD：`28956ee8ab448b852bc493de78b4dcdb65fba4bd`。本提交只改 `tests/test_lan_p2p_real_socket_e2e.py` 一处断言；没有改 `lan_p2p_core.py`、`server2.py`、Android runtime、workflow 或数据库结构。
+- 根因语义已进一步确认：接收端 `store_incoming_chat_fragment()` 保留已完成分片会话 tombstone；其文档明确用于在最终 ACK 丢失后，让重复尾片触发新的最终 `chat.ack`。`server2.py` 对 `complete_duplicate` 不再发 fragment ACK，但仍重新组装并走 `_claim_chat_message()`；若已持久化，结果为 duplicate/false（非 None），随后仍发送最终 `chat.ack`，再停止重复 UI 入箱。因此最终 `chat.ack(status=stored)` 是完整消息持久化送达的终态确认；历史 selective bitmap 可保持部分位，不能强制要求全 1，也不能把 bitmap 缺位单独判成消息未送达。
+- `BoundedPacketDispatcher` 的 ACK lane queue-full 日志仍说明瞬时 ACK 过载与可能的额外恢复流量，但当前端到端失败不是该队列造成的送达失败证据。最终 ACK 可确认送达；若最终 ACK 丢失，完成会话 tombstone 支持重复尾片再次触发最终 ACK。未发现足以支持扩大队列或改 runtime 的证据。
+- 候选 Push Run #3848：`49532602775`，精确 HEAD `28956ee8`。`validate-python`：727 tests，OK，2 skipped；原真实三节点 UDP 长消息测试通过。Windows Socket Binding、Windows server2 lifecycle、三节点模拟器（Ubuntu/Windows）、Rescue2 模拟器（Ubuntu/Windows）、Armbian 最小包构建/校验均通过。Android `build` job 为 skipped，因为提交只改 Python 测试，路径检测 `build_apk=false`；因此 `TrackingServiceLifecycleTest` 仍无实际执行证据。
+- 测试断言调整：仍校验两名收件人 `acked`、fragment_count=29、bitmap 长度为 29 且仅含 0/1；删除“acked 必须意味着历史 fragment bitmap 全 1”的错误断言。选择性 ACK 窗口行为仍由既有独立单元测试覆盖。本轮未将 queue-full 当作无害噪声一概忽略，仍保留为负载/恢复效率观察项。
+- Android 验证阻塞：既有 `build.yml` 的 `workflow_dispatch` 会强制 `build_apk=true`，但当前 GitHub connector 没有 dispatch 写入工具；Push 路径检测又因 Python-only 文件跳过 Android build。不得为了触发构建而添加无意义 Android 文件改动或新 workflow。需由有 dispatch 权限的入口对同一候选 HEAD 手动触发既有 workflow。
+- Phase 0 Step 1 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`：Outbox 服务级测试源码结构已审阅且 Python 基线恢复通过，但 Android 服务级测试尚未执行。下一动作仅为取得候选 HEAD `28956ee8` 的 `testDebugUnitTest` 实际结果；完成后再做 Step 1 Exit Review。未通过前不进入 Step 2、不改生产 runtime、不合并/同步候选、不安装 APK/真机测试。
