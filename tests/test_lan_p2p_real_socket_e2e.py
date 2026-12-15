@@ -357,7 +357,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                              {"token": CONTROL_TOKEN})
         self.assertIn(refresh.get("status"), ("ok", "throttled"), refresh)
 
-        self._wait_active_peers("node-a-after-peer-recovery", a, timeout=18)
+        self._wait_active_peers("node-a", a, timeout=18)
         self._wait_message(c, peer_a, body, timeout=18)
         final_acks = self._wait_acked_targets(
             a, message_id, {peer_b, peer_c}, timeout=18)
