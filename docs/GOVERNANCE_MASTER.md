@@ -1226,3 +1226,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - Phase 1 共享通信契约冻结、Phase 2 文件传输底座复用、Phase 3 跨子网/WAN/NAT/Relay 试验、Phase 4 多业务平台化均为阶段性远景，必须满足前一阶段退出条件后再启动；不按日历日期自动推进。
 - 明确暂缓：通用 P2P SDK 大规模抽取、平行 NetworkManager/RouteManager/DiscoveryManager、NAT 穿透/DHT/Mesh/Relay 数据面、复杂评分/在线学习和一次性拆分 TrackingService。
 - 治理边界：本次仅更新架构/路线文档和治理索引；不修改运行时代码、测试、协议、数据库 schema、依赖、workflow、部署或设备状态；未运行 CI、未安装 APK、未执行真机测试。Stage 0 → Framework Design Freeze → Implementation 门槛保持不变；本文不授予任何实施或生产同步授权。
+
+
+## 3.40 QR / BLE / NFC 快速连接与文件传输扩展规划（2026-12-15）
+
+- 新增 [QUICK_CONNECT_QR_BLE_NFC_AND_FILE_TRANSFER_ROADMAP.md](QUICK_CONNECT_QR_BLE_NFC_AND_FILE_TRANSFER_ROADMAP.md)，记录二维码、BLE、NFC 作为连接引导 Provider 的职责、安全边界、统一连接状态机、LAN 文件传输复用方式、复杂度比较及阶段验收。
+- 规划顺序：LAN 可靠性收敛 → LAN 文件传输 → QR 短期邀请配对 → BLE 用户主动附近发现 → NFC 轻触引导 → 按需求评估 Wi-Fi Direct/Wi-Fi Aware/WAN。
+- QR/NFC/BLE 只产生邀请或候选，不直接成为可信路由；设备身份认证、用户确认和 Peer×Path 双向验证不可省略。BLE 默认用于发现/控制，不默认承担大文件传输。
+- 当前状态为 FUTURE DESIGN / NOT IMPLEMENTED AS A COMPLETE FEATURE。没有新增运行时代码、测试、协议、数据库 schema、依赖、权限或 UI；没有运行 CI、安装 APK 或进行真机测试。
+- 当前唯一近期主线仍为 LAN P2P 可靠性、候选缺口验证和三设备真实 Baseline；Stage 0 → Framework Design Freeze → Implementation 门槛不变。
