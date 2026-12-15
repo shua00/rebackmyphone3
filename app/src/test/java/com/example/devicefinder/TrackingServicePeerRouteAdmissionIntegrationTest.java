@@ -94,7 +94,8 @@ public class TrackingServicePeerRouteAdmissionIntegrationTest {
             LanChatPathRegistry.RouteBinding preferredSta =
                     service.resolveCurrentPeerRouteForDispatch("same-peer", staPath, NOW + 2L);
             assertNotNull(preferredSta);
-            assertEquals(staPath, preferredSta.route.pathFingerprint);
+            assertEquals("freshest authenticated path outranks an older preference",
+                    apPath, preferredSta.route.pathFingerprint);
         } finally {
             sta.close();
             ap.close();

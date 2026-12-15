@@ -390,9 +390,9 @@ public class LanChatTargetDatagramDispatcherTest {
         InetSocketAddress fallbackEndpoint = new InetSocketAddress(
                 InetAddress.getByName("192.168.43.2"), 8888);
         registry.recordVerifiedPeer("peer-two-path", primaryPath.snapshotFingerprint(),
-                primaryEndpoint, now, now + 60000L);
+                primaryEndpoint, now + 1L, now + 60000L);
         registry.recordVerifiedPeer("peer-two-path", fallbackPath.snapshotFingerprint(),
-                fallbackEndpoint, now + 1L, now + 60000L);
+                fallbackEndpoint, now, now + 60000L);
 
         LanChatPathRegistry.RouteBinding primaryBinding =
                 LanAdaptiveRouteSelector.selectPrimaryBinding(registry, "peer-two-path",
