@@ -1260,3 +1260,6 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 
 
 - **Step 1 最新接续（2026-12-15）：** 生产 HEAD 仍 `2c8ac97f`；隔离候选已前进至 `ea1bf32f89f6fd89c91db328dd8205d3d9152438`（较 `9300d97c` 领先 13 commits，全部仅修改 LifecycleTest，无 TrackingService runtime 修改）。真实 Outbox 服务级测试已写入，但最新 Run `49517374137` #3847 因 Python 三节点真实 UDP 长消息 ACK 位图/队列满失败，Android build 被依赖门禁跳过，`testDebugUnitTest` 未执行。Step 1 仍 `IN_PROGRESS`，不可宣布通过。下一动作：精确复核 Python 单测失败是否稳定，再独立取得候选 Android 单测结果；详见专题进度最新记录。
+
+
+- **Step 1 复核补记（2026-12-15，Run #3847）：** 候选 Outbox 服务级测试源码已覆盖 Secondary Listener 独立 8888 Socket、真实 Outbox retry 入口、B chat.message、30s path cooldown、C peer backoff 与固定 B/C 收件人；但 Android 单测仍未执行。Python 失败已定位到 `BoundedPacketDispatcher`：`chat.ack` / `chat.fragment.ack` 共用默认容量 64 的单 worker ACK lane，满队列时 `put_nowait` 直接拒绝。真实三节点测试中 B/C 已收到完整长消息，发送端一目标 ACK bitmap 缺末位，日志有多条 ACK queue-full。当前为强相关根因线索，尚非唯一根因证明。现有 workflow 支持 workflow_dispatch，但当前 GitHub connector 无 dispatch 写入工具；不能把 rerun Python job 视为 Android 验证。Step 1 仍未通过；下一动作是隔离 ACK lane 容量/消费阻塞复现 + 通过可用 dispatch 权限触发候选 Android 单测。生产 runtime 冻结。
