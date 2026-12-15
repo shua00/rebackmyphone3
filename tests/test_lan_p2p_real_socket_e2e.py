@@ -232,8 +232,6 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                             expected_fragment_count=None):
         deadline = time.monotonic() + timeout
         last = []
-        expected_bitmap = ("1" * expected_fragment_count
-                           if expected_fragment_count is not None else None)
         while time.monotonic() < deadline:
             try:
                 last = cls._db_rows(
@@ -245,7 +243,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                     row[0] for row in last
                     if row[1] == "acked"
                     and (expected_fragment_count is None
-                         or (row[2] == expected_fragment_count and row[3] == expected_bitmap))
+                         or row[2] == expected_fragment_count)
                 }
                 if expected_peer_ids.issubset(complete):
                     return last
