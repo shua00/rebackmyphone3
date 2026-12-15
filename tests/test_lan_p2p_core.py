@@ -9520,3 +9520,34 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
             self.assertEqual(2, len(sql_reads))
             self.assertEqual(2, len(wait_calls))
             self.assertFalse(any("FROM lan_peers" in statement for statement in sql_reads))
+
+    def test_exhausted_peer_recovery_cooldown_deadline_expires_to_idle(self):
+        import tempfile
+        from lan_p2p_core import (
+            MAX_OUTBOX_TARGET_ATTEMPTS, OUTBOX_RETRY_RECOVERY_COOLDOWN_MS,
+            ensure_outbox_retry_schema, persist_outgoing_message,
+            next_outgoing_retry_due_at_ms,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="lan-recovery-cooldown-expiry-") as directory:
+            database = os.path.join(directory, "outbox.sqlite3")
+            self.assertTrue(ensure_outbox_retry_schema(database))
+            self.assertTrue(persist_outgoing_message(
+                database, "server2", "server-local", "expired-recovery-cooldown",
+                "offline peer remains pending", ["offline-peer"]))
+            now_ms = 2_000_000
+            with _sqlite_connection(database) as conn:
+                conn.execute(
+                    "UPDATE lan_outbox_targets SET attempt_count=?,last_recovery_at_ms=? "
+                    "WHERE message_id=? AND peer_id=?",
+                    (MAX_OUTBOX_TARGET_ATTEMPTS, now_ms, "expired-recovery-cooldown", "offline-peer"))
+                conn.commit()
+
+            self.assertEqual(
+                now_ms + OUTBOX_RETRY_RECOVERY_COOLDOWN_MS - 1,
+                next_outgoing_retry_due_at_ms(
+                    database, "server2",
+                    now_ms=now_ms + OUTBOX_RETRY_RECOVERY_COOLDOWN_MS - 1))
+            self.assertIsNone(next_outgoing_retry_due_at_ms(
+                database, "server2",
+                now_ms=now_ms + OUTBOX_RETRY_RECOVERY_COOLDOWN_MS))
