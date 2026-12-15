@@ -1,0 +1,35 @@
+import pathlib
+import unittest
+
+
+class AndroidDirectedChallengeBackoffContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+
+    def test_persisted_endpoint_challenge_obeys_peer_backoff_before_and_after_queueing(self):
+        start = self.source.index("int directedChallenges = 0;")
+        end = self.source.index('if (directedChallenges > 0)', start)
+        dispatch = self.source[start:end]
+        self.assertIn("lanPeerDiscoveryBackoff.isDue(target.peerId", dispatch)
+        self.assertIn("lanPeerDiscoveryBackoff.isDue(challengePeerId", dispatch)
+        self.assertIn("pendingPeerChallengeDispatches.putIfAbsent(challengePeerId", dispatch)
+
+    def test_directed_challenge_timeout_records_miss_only_while_route_is_absent(self):
+        start = self.source.index('if (!scheduleLanChatTask("peer-challenge-timeout"')
+        end = self.source.index("}, LAN_PEER_CHALLENGE_TIMEOUT_MS))", start)
+        timeout = self.source[start:end]
+        self.assertIn("expectedPeerId != null", timeout)
+        self.assertIn("dispatchContext.isCurrent()", timeout)
+        self.assertIn("!hasFreshLanChatPeerRoute(expectedPeerId)", timeout)
+        self.assertIn("lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt)", timeout)
+
+    def test_authenticated_route_admission_clears_peer_backoff(self):
+        self.assertIn("lanPeerDiscoveryBackoff.recordVerified(senderId);", self.source)
+
+
+if __name__ == "__main__":
+    unittest.main()
