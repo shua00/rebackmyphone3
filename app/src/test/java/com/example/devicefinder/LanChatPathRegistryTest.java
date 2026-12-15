@@ -647,4 +647,51 @@ public class LanChatPathRegistryTest {
         } finally { listener.close(); }
     }
 
+
+    @Test public void failedPathCanBeReauthenticatedWithoutEvictingAlternateOrNewRoute()
+            throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket sta = socket(), ap = socket();
+        String staPath = "sta|wlan0|192.168.1.20/24";
+        String apPath = "ap|ap0|192.168.43.1/24";
+        try {
+            registry.registerListener(staPath, sta, 101L);
+            registry.registerListener(apPath, ap, 202L);
+            registry.recordVerifiedPeer("peer", staPath, endpoint("192.168.1.31"),
+                    NOW, NOW + 100L, sta, 101L);
+            registry.recordVerifiedPeer("peer", apPath, endpoint("192.168.43.2"),
+                    NOW, NOW + 100L, ap, 202L);
+
+            LanChatPathRegistry.RouteBinding failedSta =
+                    registry.getFreshPeerRouteBinding("peer", staPath, NOW + 1L);
+            assertNotNull(failedSta);
+            assertTrue("real failure revokes only the failed Peer×Path route",
+                    registry.recordDispatchFailure(failedSta));
+            assertNull(registry.getFreshPeerRouteBinding("peer", staPath, NOW + 2L));
+            LanChatPathRegistry.RouteBinding stillLiveAp =
+                    registry.getFreshPeerRouteBinding("peer", apPath, NOW + 2L);
+            assertNotNull("the independent AP route must remain usable", stillLiveAp);
+            assertTrue(registry.isCurrentBinding(stillLiveAp));
+
+            // A route becomes eligible again only after a fresh authenticated ingress
+            // admission against the still-current listener socket and generation.
+            assertNotNull(registry.recordVerifiedPeer("peer", staPath,
+                    endpoint("192.168.1.41"), NOW + 3L, NOW + 103L, sta, 101L));
+            LanChatPathRegistry.RouteBinding recoveredSta =
+                    registry.getFreshPeerRouteBinding("peer", staPath, NOW + 4L);
+            assertNotNull(recoveredSta);
+            assertTrue(registry.isCurrentBinding(recoveredSta));
+            assertEquals("192.168.1.41",
+                    recoveredSta.route.endpoint.getAddress().getHostAddress());
+
+            // Delayed failure work for the old binding must not revoke the recovered route.
+            assertFalse(registry.recordDispatchFailure(failedSta));
+            assertTrue(registry.isCurrentBinding(recoveredSta));
+            assertNotNull(registry.getFreshPeerRouteBinding("peer", apPath, NOW + 5L));
+        } finally {
+            sta.close();
+            ap.close();
+        }
+    }
+
 }
