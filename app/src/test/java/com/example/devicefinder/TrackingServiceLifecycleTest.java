@@ -6151,11 +6151,11 @@ public class TrackingServiceLifecycleTest {
         final String messageId = "outbox-secondary-refresh-" + System.nanoTime();
         final String body = "fixed-recipient Outbox retry must respect peer and path discovery budgets";
         SiteLocalAddressInfo local = findSiteLocalAddressInfo();
-        ServiceController<TrackingService> controllerA =
+        ServiceController<IsolatedIdentityTrackingService> controllerA =
                 Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
-        ServiceController<TrackingService> controllerB =
+        ServiceController<IsolatedIdentityTrackingService> controllerB =
                 Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
-        ServiceController<TrackingService> controllerObserver =
+        ServiceController<IsolatedIdentityTrackingService> controllerObserver =
                 Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
         ServiceDatagramEndpoint endpointA = null;
         ServiceDatagramEndpoint endpointB = null;
