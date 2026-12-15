@@ -9183,9 +9183,10 @@ public class TrackingService extends Service implements LocationListener {
                 + "，固定目标快照=" + fixedTargetCount
                 + "，快照中已 ACK=" + snapshotAckedTargetCount
                 + "，待 ACK 目标=" + totalPeerCount
-                + "，待 ACK 目标中实时验证路由=" + verifiedRouteCount
+                + "，待 ACK 目标中已验证路径路由=" + verifiedRouteCount
                 + "，待 ACK 目标中可用发送端点=" + reachablePeerCount
-                + "，待 ACK 目标中无可用发送端点=" + Math.max(0, totalPeerCount - reachablePeerCount)
+                + "，待路径验证目标（无可用发送端点）="
+                + Math.max(0, totalPeerCount - reachablePeerCount)
                 + "，消息 " + messageId);
         long ackLoopStartedAt = android.os.SystemClock.elapsedRealtime();
         java.util.concurrent.atomic.AtomicBoolean hadUdpDispatchAttempt =
