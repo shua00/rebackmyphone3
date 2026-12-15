@@ -647,6 +647,47 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         assertEquals(0, field(service, "lanPathReconcileRejectRetryCount"));
     }
 
+
+    @Test
+    public void pathChangeRetainsPeerEndpointHintsButDoesNotAuthorizeCurrentPathRoute()
+            throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        try {
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> peers =
+                    (java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress>)
+                            field(service, "verifiedChatPeers");
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.ConcurrentHashMap<String, Long> seen =
+                    (java.util.concurrent.ConcurrentHashMap<String, Long>)
+                            field(service, "verifiedChatPeerSeen");
+            java.net.InetSocketAddress endpoint = new java.net.InetSocketAddress(
+                    InetAddress.getByName("192.168.1.21"), 8888);
+            peers.put("known-peer", endpoint);
+            seen.put("known-peer", System.currentTimeMillis());
+
+            Method invalidate = TrackingService.class.getDeclaredMethod(
+                    "invalidatePeerRouteTrust", String.class);
+            invalidate.setAccessible(true);
+            invalidate.invoke(service, "test Network handoff");
+
+            assertSame("the known endpoint remains only as a directed re-challenge hint",
+                    endpoint, peers.get("known-peer"));
+            assertTrue("the hint retains its bounded expiry timestamp",
+                    seen.containsKey("known-peer"));
+
+            Method hasFresh = TrackingService.class.getDeclaredMethod(
+                    "hasFreshLanChatPeerRoute", String.class);
+            hasFresh.setAccessible(true);
+            assertFalse("a peer-wide endpoint hint cannot authorize a route on a new Path",
+                    (Boolean) hasFresh.invoke(service, "known-peer"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+
     private static java.net.Inet4Address chatPlanAddress(LanChatListenerPathPlan plan) {
         return plan == null ? null : plan.primary().localAddress;
     }
