@@ -301,6 +301,9 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
                            service.index("private boolean isApBroadcastIngressStillPlanned(")]
         self.assertIn("retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES",
                       ap_start)
+        pre_m_change = service[service.index("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)"):
+                                service.index("private void invalidatePeerRouteTrust(")]
+        self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", pre_m_change)
         user_refresh = service[service.index("private void refreshLanTransferDiscoveryNow()"):
                                service.index("private void publishPendingLanPairingSessions()")]
         self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", user_refresh)

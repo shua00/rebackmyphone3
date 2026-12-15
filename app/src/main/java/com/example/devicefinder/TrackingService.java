@@ -601,6 +601,7 @@ public class TrackingService extends Service implements LocationListener {
                     // API 21-22 cannot bind this DatagramSocket to a secondary Network.
                     // Their LAN transport is safe only while Wi-Fi remains the default route.
                     synchronized (lanPathReconcileLock) {
+                        lanChatListenerRetryBackoff.resetForPathChange();
                         final DatagramSocket oldSocket =
                                 retireActivePrimaryListenerForRestart(false, null);
                         // API 21-22 intentionally runs a single LAN listener; there are no
