@@ -4194,6 +4194,10 @@ public class TrackingServiceLifecycleTest {
             try {
                 hello = receiveDatagram(endpointB.socket);
             } catch (SocketTimeoutException timeout) {
+                Method hasUsablePath = TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath");
+                hasUsablePath.setAccessible(true);
+                Method getBroadcast = TrackingService.class.getDeclaredMethod("getWifiBroadcastAddress");
+                getBroadcast.setAccessible(true);
                 StringBuilder diagnostic = new StringBuilder();
                 diagnostic.append(" injectedFailures=").append(faultSocket.injectedFailures.get())
                         .append(" chatSendCount=").append(faultSocket.chatSendCount.get())
@@ -4204,10 +4208,8 @@ public class TrackingServiceLifecycleTest {
                         .append(" retryInFlight=").append(field(serviceA, "lanChatRetryInFlight"))
                         .append(" retryPlanPending=").append(field(serviceA, "lanChatRetryPlanPending"))
                         .append(" routeRefreshPending=").append(field(serviceA, "lanChatRouteRefreshPending"))
-                        .append(" usableWifiPath=").append(TrackingService.class
-                                .getDeclaredMethod("hasUsableWifiLanPath").invoke(serviceA))
-                        .append(" broadcast=").append(TrackingService.class
-                                .getDeclaredMethod("getWifiBroadcastAddress").invoke(serviceA));
+                        .append(" usableWifiPath=").append(hasUsablePath.invoke(serviceA))
+                        .append(" broadcast=").append(getBroadcast.invoke(serviceA));
                 Object schedulerValue = field(serviceA, "lanChatScheduler");
                 if (schedulerValue instanceof java.util.concurrent.ScheduledThreadPoolExecutor) {
                     java.util.concurrent.ScheduledThreadPoolExecutor scheduler =
@@ -4219,7 +4221,8 @@ public class TrackingServiceLifecycleTest {
                 for (LanChatStore.Target target : pendingTargets) {
                     diagnostic.append(" target{status=").append(target.status)
                             .append(",attempts=").append(target.attemptCount)
-                            .append(",lastError=").append(target.lastError).append('}');
+                            .append(",endpoint=").append(target.endpointIp).append(':')
+                            .append(target.endpointPort).append('}');
                 }
                 throw new AssertionError("automatic Outbox wake did not produce a recovery HELLO;"
                         + diagnostic, timeout);
