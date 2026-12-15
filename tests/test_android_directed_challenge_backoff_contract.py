@@ -27,6 +27,16 @@ class AndroidDirectedChallengeBackoffContractTests(unittest.TestCase):
         self.assertIn("!hasFreshLanChatPeerRoute(expectedPeerId)", timeout)
         self.assertIn("lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt)", timeout)
 
+    def test_zero_send_directed_challenge_records_peer_backoff_before_return(self):
+        start = self.source.index("if (sentCount == 0) {", self.source.index("private void sendPeerHello(LanChatDispatchContext"))
+        end = self.source.index("if (!scheduleLanChatTask(\"peer-challenge-timeout\"", start)
+        dispatch_failure = self.source[start:end]
+        self.assertIn("expectedPeerId != null", dispatch_failure)
+        self.assertIn("dispatchContext.isCurrent()", dispatch_failure)
+        self.assertIn("!hasFreshLanChatPeerRoute(expectedPeerId)", dispatch_failure)
+        self.assertIn("lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt)", dispatch_failure)
+        self.assertLess(dispatch_failure.index("recordMiss"), dispatch_failure.index("clearPendingPeerChallenge"))
+
     def test_authenticated_route_admission_clears_peer_backoff(self):
         self.assertIn("lanPeerDiscoveryBackoff.recordVerified(senderId);", self.source)
 

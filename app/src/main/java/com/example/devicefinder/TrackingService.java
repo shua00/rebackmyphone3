@@ -9999,6 +9999,17 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         if (sentCount == 0) {
+            // A directed challenge that could not leave this current listener is still a
+            // failed probe for that exact peer. Record it here because no ACK timeout will
+            // be armed below; otherwise each Outbox wake can immediately enqueue it again.
+            if (expectedPeerId != null && dispatchContext.isCurrent()
+                    && !hasFreshLanChatPeerRoute(expectedPeerId)) {
+                long missAt = android.os.SystemClock.elapsedRealtime();
+                lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt);
+                FileLogger.logD("CHAT", "P2P directed challenge dispatch failed; peer backoff recorded peer="
+                        + expectedPeerId + " nextDelayMs="
+                        + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
+            }
             FileLogger.log(this, "CHAT", "P2P peer.hello dispatch_failed challenge="
                     + peerChallengeTraceId(nonce) + " mode="
                     + (expectedPeerId == null ? "broadcast" : "directed")
