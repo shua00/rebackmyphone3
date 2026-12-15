@@ -347,8 +347,14 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
         final_targets = {row[0]: row[1:] for row in final_acks}
         self.assertEqual("acked", final_targets[peer_b][0])
         self.assertEqual("acked", final_targets[peer_c][0])
-        self.assertEqual(1, final_targets[peer_c][1],
+        recovered_retry = self._db_rows(
+            a["db"],
+            "SELECT attempt_count,last_recovery_at_ms FROM lan_outbox_targets "
+            "WHERE message_id=? AND peer_id=?",
+            (message_id, peer_c))
+        self.assertEqual(1, recovered_retry[0][0],
                          "verified recovery must reopen only the exhausted peer retry epoch")
+        self.assertGreater(recovered_retry[0][1], exhausted_at_ms)
 
         for node in (b, c):
             received = self._db_rows(
