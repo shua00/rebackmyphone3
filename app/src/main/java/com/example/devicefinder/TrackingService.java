@@ -3329,18 +3329,28 @@ public class TrackingService extends Service implements LocationListener {
                 "Multiple non-default Wi-Fi networks; defer ambiguous UDP socket binding");
     }
 
-    private static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
+    static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
         if (selected == null) return "NO_WIFI";
         if (links == null || links.getInterfaceName() == null || links.getInterfaceName().isEmpty()
                 || links.getLinkAddresses() == null || links.getLinkAddresses().isEmpty()) {
             return "UNAVAILABLE";
         }
+        // The primary Chat Listener is an IPv4 UDP socket. IPv6-only LinkProperties changes
+        // cannot make that socket stale and must not trigger its restart or revoke IPv4 Peer Routes.
         List<String> addressEntries = new ArrayList<>();
-        for (LinkAddress address : links.getLinkAddresses()) addressEntries.add(address.toString());
+        for (LinkAddress address : links.getLinkAddresses()) {
+            if (address != null && address.getAddress() instanceof java.net.Inet4Address)
+                addressEntries.add(address.toString());
+        }
         java.util.Collections.sort(addressEntries);
         List<String> routeEntries = new ArrayList<>();
         if (links.getRoutes() != null) {
-            for (RouteInfo route : links.getRoutes()) if (route != null) routeEntries.add(route.toString());
+            for (RouteInfo route : links.getRoutes()) {
+                if (route != null && route.getDestination() != null
+                        && route.getDestination().getAddress() instanceof java.net.Inet4Address) {
+                    routeEntries.add(route.toString());
+                }
+            }
         }
         java.util.Collections.sort(routeEntries);
         return selected.toString() + '|' + links.getInterfaceName() + '|'
@@ -3421,25 +3431,9 @@ public class TrackingService extends Service implements LocationListener {
         }
         if (selected == null) return "NO_WIFI";
         try {
-            LinkProperties links = cm.getLinkProperties(selected);
-            if (links == null || links.getInterfaceName() == null
-                    || links.getInterfaceName().isEmpty()
-                    || links.getLinkAddresses() == null
-                    || links.getLinkAddresses().isEmpty()) return "UNAVAILABLE";
-            List<String> addressEntries = new ArrayList<>();
-            for (android.net.LinkAddress address : links.getLinkAddresses()) {
-                addressEntries.add(address.toString());
-            }
-            java.util.Collections.sort(addressEntries);
-            List<String> routeEntries = new ArrayList<>();
-            for (android.net.RouteInfo route : links.getRoutes()) {
-                routeEntries.add(route.toString());
-            }
-            java.util.Collections.sort(routeEntries);
-            // Only the selected socket-bound LAN path participates. Changes to a secondary
-            // non-default Wi-Fi candidate must not revoke peers or restart this socket.
-            return selected.toString() + '|' + links.getInterfaceName() + '|'
-                    + addressEntries + '|' + routeEntries;
+            // Keep the live ConnectivityManager path and the immutable Path Set path on the
+            // same IPv4 socket fingerprint contract.
+            return buildWifiLanFingerprint(selected, cm.getLinkProperties(selected));
         } catch (Exception e) {
             return "ERROR";
         }
