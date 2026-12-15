@@ -30,6 +30,21 @@ class AndroidDirectedChallengeBackoffContractTests(unittest.TestCase):
     def test_authenticated_route_admission_clears_peer_backoff(self):
         self.assertIn("lanPeerDiscoveryBackoff.recordVerified(senderId);", self.source)
 
+    def test_offline_peer_probe_deadline_does_not_block_live_outbox_routes(self):
+        policy = (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("outboxRetryWakeDelayWithPeerProbeFloor(", policy)
+        helper_start = self.source.index("private long nextLanPeerDiscoveryWakeDelayMs(")
+        helper_end = self.source.index("private void scheduleLanChatRetryFromOutbox()", helper_start)
+        helper = self.source[helper_start:helper_end]
+        self.assertIn("if (hasLivePendingRoute) return 0L;", helper)
+        scheduler_start = self.source.index("private void scheduleLanChatRetryFromOutbox()")
+        scheduler_end = self.source.index("private void scheduleLanChatDiscoveryFinalizer(", scheduler_start)
+        scheduler = self.source[scheduler_start:scheduler_end]
+        self.assertIn("outboxRetryWakeDelayWithPeerProbeFloor(", scheduler)
+
 
 if __name__ == "__main__":
     unittest.main()
