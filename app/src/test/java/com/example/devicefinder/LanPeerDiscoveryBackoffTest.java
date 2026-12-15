@@ -55,4 +55,11 @@ public class LanPeerDiscoveryBackoffTest {
         assertEquals(30_000L, backoff.remainingDelayMs("offline-peer", 31_000L, 60_000L));
         assertEquals(60_000L, backoff.remainingDelayMs("unseen-peer", 1_000L, 60_000L));
     }
+
+    @Test public void elapsedRealtimeDeadlineSaturatesWithoutOverflow() {
+        LanPeerDiscoveryBackoff backoff = new LanPeerDiscoveryBackoff();
+        backoff.recordMiss("peer", Long.MAX_VALUE - 1_000L);
+        assertFalse(backoff.isDue("peer", Long.MAX_VALUE - 1L));
+        assertTrue(backoff.isDue("peer", Long.MAX_VALUE));
+    }
 }
