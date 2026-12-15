@@ -3,6 +3,9 @@ package com.example.devicefinder;
 import static org.junit.Assert.*;
 
 import android.net.Network;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowNetwork;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -10,6 +13,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import org.junit.Test;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class LanPathLifecycleTest {
     private static LanNetworkPath path(String iface, String address, String broadcast)
             throws Exception {
