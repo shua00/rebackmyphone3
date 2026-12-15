@@ -2824,6 +2824,7 @@ public class TrackingServiceLifecycleTest {
         try {
             return receiveDatagram(socket);
         } catch (SocketTimeoutException timeout) {
+            System.err.println("RECOVERY_STAGE_TIMEOUT=" + stage);
             throw new AssertionError("timed out waiting for UDP stage=" + stage, timeout);
         }
     }
