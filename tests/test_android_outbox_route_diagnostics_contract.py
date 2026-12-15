@@ -35,7 +35,7 @@ class AndroidOutboxRouteDiagnosticsContractTests(unittest.TestCase):
             "待 ACK 目标=",
             "待 ACK 目标中已验证路径路由=",
             "待 ACK 目标中可用发送端点=",
-            "待 ACK 目标中无可用发送端点=",
+            "待路径验证目标（无可用发送端点）=",
         ):
             self.assertIn(field, diagnostic)
         self.assertIn("snapshotAckedTargetCount", diagnostic)
