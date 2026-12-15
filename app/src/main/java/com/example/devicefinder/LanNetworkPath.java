@@ -26,7 +26,14 @@ public final class LanNetworkPath {
         LOCAL_INTERFACE_CANDIDATE
     }
 
+    /** What the current snapshot proves about the attachment; never guesses Soft AP from an IP. */
+    public enum Role {
+        ANDROID_WIFI_NETWORK,
+        UNCLASSIFIED_LOCAL_INTERFACE
+    }
+
     public final Kind kind;
+    public final Role role;
     public final Network network; // null for interfaces not represented by ConnectivityManager
     public final String interfaceName;
     public final Inet4Address localAddress;
@@ -40,6 +47,8 @@ public final class LanNetworkPath {
             throw new IllegalArgumentException("Invalid LAN network path");
         }
         this.kind = kind;
+        this.role = kind == Kind.ANDROID_NETWORK
+                ? Role.ANDROID_WIFI_NETWORK : Role.UNCLASSIFIED_LOCAL_INTERFACE;
         this.network = network;
         this.interfaceName = interfaceName;
         this.localAddress = localAddress;

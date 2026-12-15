@@ -37,11 +37,19 @@ public class LanNetworkPathTest {
         LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
                 "vendor_ap42", ipv4("192.168.43.1"), 24, ipv4("192.168.43.255"));
         assertEquals(LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE, path.kind);
+        assertEquals(LanNetworkPath.Role.UNCLASSIFIED_LOCAL_INTERFACE, path.role);
         assertNull(path.network);
         assertEquals("vendor_ap42", path.interfaceName);
         assertEquals("192.168.43.1", path.localAddress.getHostAddress());
         assertEquals("192.168.43.255", path.broadcastAddress.getHostAddress());
         assertTrue(path.diagnosticFingerprint().contains("vendor_ap42"));
+    }
+
+    @Test public void androidWifiPathRoleIsDistinctFromUnclassifiedLocalInterface() throws Exception {
+        LanNetworkPath path = LanNetworkPath.fromAndroidNetwork(
+                ShadowNetwork.newInstance(43), "wlan0", ipv4("192.168.1.2"),
+                24, ipv4("192.168.1.255"));
+        assertEquals(LanNetworkPath.Role.ANDROID_WIFI_NETWORK, path.role);
     }
 
     @Test public void noBroadcastIsRepresentableForPointToPointOrRestrictedInterfaces() throws Exception {
