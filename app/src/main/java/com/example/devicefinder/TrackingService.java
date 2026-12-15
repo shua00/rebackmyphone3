@@ -9144,6 +9144,8 @@ public class TrackingService extends Service implements LocationListener {
         java.util.Set<String> awaitingPeerIds = java.util.Collections.newSetFromMap(
                 new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
         awaitingPeerIds.addAll(dispatchEndpoints.keySet());
+        // Snapshot totals cover durable fixed recipients; route/endpoint counts below are
+        // intentionally scoped to the still-pending subset, not the global peer route cache.
         final int fixedTargetCount = savedTargets.size();
         final int totalPeerCount = pendingTargetIds.size();
         final int reachablePeerCount = awaitingPeerIds.size();
