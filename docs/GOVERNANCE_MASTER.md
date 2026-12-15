@@ -1215,3 +1215,14 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - CI 环境记录：Run #3713 attempt 1 曾因 Maven Central 对 Robolectric Android artifact 返回 HTTP 429 而失败；未改依赖或测试范围，rerun attempt 2 成功。最终 Run #3714 在同一候选 HEAD 上 10/10 success。
 - 当前结论：上述三个 Android 服务级覆盖缺口已由自动化 UDP/SQLite 测试补齐；本批未发现新的、可复现 runtime defect。候选仍处于隔离审计状态；无 PR、无生产合并、无 APK 安装、无真机测试。
 - 下一步：继续审计实际 L2 broadcast 与多接口 STA/AP/VPN 路径变化、receiver selection 和无接收者恢复；物理网络与 OEM 验收仍需独立证据。Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT，生产 runtime 继续冻结。
+
+
+## 3.39 Device Finder 设备通信平台长期方向与分阶段路线图（2026-12-15）
+
+- 新增唯一产品/架构路线图：[DEVICE_COMMUNICATION_PLATFORM_STRATEGY_AND_ROADMAP.md](DEVICE_COMMUNICATION_PLATFORM_STRATEGY_AND_ROADMAP.md)。本文承载长期产品方向、Chat/File/Command 业务分层、共享通信底座目标、Phase 0–4 远近程路线、短期执行批次、设计决策框架、机制价值治理和证据分级。
+- 长期方向：Device Finder 逐步演进为以设备身份为中心、以真实可达路径为依据、以可靠业务协议为保障的去中心化设备通信平台；Chat 是首个验证业务，未来可共享通信底座承载 File Transfer、Device Command、State/Diagnostics Sync。
+- 核心边界：共享 Peer Identity/Trust、Discovery Provider、Network Awareness、Peer×Path Route、Session、Route Selection/Recovery 和 Transport Provider；Chat、File、Command 分别保留业务协议、授权、持久化账本、ACK/幂等、重试和资源预算。统一路由不等于统一业务协议或 ACK。
+- 当前短期主线仍为 LAN P2P 可靠性收敛：完成 #3830 候选发现退避一致性与长尾服务级验证，再按三设备基准方案建立真实设备 Baseline，并针对可复现问题做最小修复。候选 CI、Service/loopback 测试不能替代真实 L2/OEM/Android 真机验收。
+- Phase 1 共享通信契约冻结、Phase 2 文件传输底座复用、Phase 3 跨子网/WAN/NAT/Relay 试验、Phase 4 多业务平台化均为阶段性远景，必须满足前一阶段退出条件后再启动；不按日历日期自动推进。
+- 明确暂缓：通用 P2P SDK 大规模抽取、平行 NetworkManager/RouteManager/DiscoveryManager、NAT 穿透/DHT/Mesh/Relay 数据面、复杂评分/在线学习和一次性拆分 TrackingService。
+- 治理边界：本次仅更新架构/路线文档和治理索引；不修改运行时代码、测试、协议、数据库 schema、依赖、workflow、部署或设备状态；未运行 CI、未安装 APK、未执行真机测试。Stage 0 → Framework Design Freeze → Implementation 门槛保持不变；本文不授予任何实施或生产同步授权。
