@@ -34,6 +34,20 @@ public class LanPeerDiscoveryBackoffTest {
         assertTrue(backoff.isDue("other-peer", 1_001L));
     }
 
+    @Test public void directedChallengeTimeoutUsesPeerBackoffUntilFreshAuthentication() {
+        LanPeerDiscoveryBackoff backoff = new LanPeerDiscoveryBackoff();
+        long timeoutAt = 20_000L;
+
+        // A directed challenge that receives no authenticated ACK records one peer miss.
+        backoff.recordMiss("stale-endpoint-peer", timeoutAt);
+        assertFalse(backoff.isDue("stale-endpoint-peer", timeoutAt + 59_999L));
+        assertTrue(backoff.isDue("stale-endpoint-peer", timeoutAt + 60_000L));
+
+        // A later authenticated route admission immediately reopens this peer only.
+        backoff.recordVerified("stale-endpoint-peer");
+        assertTrue(backoff.isDue("stale-endpoint-peer", timeoutAt + 1L));
+    }
+
     @Test public void pathInvalidationClearsPeerBackoffAndAllowsImmediateReprobe() {
         LanPeerDiscoveryBackoff backoff = new LanPeerDiscoveryBackoff();
         backoff.recordMiss("offline-peer", 5_000L);
