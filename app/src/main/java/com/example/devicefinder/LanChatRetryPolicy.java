@@ -67,6 +67,13 @@ final class LanChatRetryPolicy {
                 || nowElapsedMs - lastDiscoveryAt >= PEER_DISCOVERY_COOLDOWN_MS);
     }
 
+    /** Remaining shared broadcast cooldown; used to avoid one-millisecond Outbox wake loops. */
+    static long peerDiscoveryCooldownRemainingMs(long nowElapsedMs, long lastDiscoveryAt) {
+        if (lastDiscoveryAt <= 0L) return 0L;
+        long elapsed = nowElapsedMs >= lastDiscoveryAt ? nowElapsedMs - lastDiscoveryAt : 0L;
+        return Math.max(0L, PEER_DISCOVERY_COOLDOWN_MS - elapsed);
+    }
+
     /**
      * A failed delivery attempt does not justify another broadcast every Outbox wake.
      * Probe immediately when no current route exists; otherwise refresh only after the
