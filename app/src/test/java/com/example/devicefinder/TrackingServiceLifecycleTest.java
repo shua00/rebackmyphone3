@@ -6118,4 +6118,215 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void outboxRetryTriggersBoundedSecondaryRefreshWhileUnrelatedPeerBackoffRemainsActive()
+            throws Exception {
+        final String peerA = "android-outbox-secondary-refresh-a";
+        final String peerB = "android-outbox-secondary-refresh-b";
+        final String offlinePeerC = "android-outbox-secondary-refresh-c";
+        final String messageId = "outbox-secondary-refresh-" + System.nanoTime();
+        final String body = "fixed-recipient Outbox retry must respect peer and path discovery budgets";
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<TrackingService> controllerA =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerB =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerObserver =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointA = null;
+        ServiceDatagramEndpoint endpointB = null;
+        ServiceDatagramEndpoint observer = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            TrackingService serviceB = controllerB.get();
+            TrackingService observerService = controllerObserver.get();
+            endpointA = installServiceDatagramEndpoint(serviceA, local.interfaceName,
+                    local.address, local.prefixLength, 8889, "outbox-secondary-refresh-a");
+            endpointB = installServiceDatagramEndpoint(serviceB, local.interfaceName,
+                    local.address, local.prefixLength, 8890, "outbox-secondary-refresh-b");
+            observer = installServiceDatagramEndpoint(observerService, local.interfaceName,
+                    local.address, local.prefixLength, 8887, "outbox-secondary-refresh-observer");
+            attachEndpointAsPrimarySender(endpointA);
+            setTestDeviceId(serviceA, peerA);
+
+            // Add one current Secondary Path with its own Listener Lease/Socket.
+            LanNetworkPath secondaryPath = LanNetworkPath.localInterfaceCandidate(
+                    "outbox-secondary-refresh-path", local.address,
+                    local.prefixLength, local.address);
+            endpointA.lifecycle.reconcileCompletePlan(Arrays.asList(endpointA.path, secondaryPath));
+            LanPathVersion secondaryVersion =
+                    endpointA.lifecycle.versionFor(secondaryPath.identity());
+            assertNotNull(secondaryVersion);
+            Constructor<LanChatListenerPathPlan> planConstructor =
+                    LanChatListenerPathPlan.class.getDeclaredConstructor(
+                            LanNetworkPath.class, List.class);
+            planConstructor.setAccessible(true);
+            LanChatListenerPathPlan plan = planConstructor.newInstance(
+                    endpointA.path, Collections.singletonList(secondaryPath));
+            setField(serviceA, "lanChatListenerPathPlan", plan);
+
+            Method startSecondary = TrackingService.class.getDeclaredMethod(
+                    "startSecondaryLanChatListener", LanNetworkPath.class, LanPathVersion.class);
+            startSecondary.setAccessible(true);
+            startSecondary.invoke(serviceA, secondaryPath, secondaryVersion);
+            LanChatListenerRuntime runtimeA =
+                    (LanChatListenerRuntime) field(serviceA, "lanChatListenerRuntime");
+            String secondaryFingerprint = secondaryPath.diagnosticFingerprint();
+            long listenerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            LanChatListenerInstance secondaryInstance = null;
+            while (System.nanoTime() < listenerDeadline) {
+                secondaryInstance = runtimeA.getInstance(
+                        secondaryFingerprint, LanChatListenerKey.Role.UNICAST);
+                if (secondaryInstance != null && secondaryInstance.socket() != null
+                        && runtimeA.get(secondaryFingerprint, LanChatListenerKey.Role.UNICAST) != null) {
+                    break;
+                }
+                Thread.sleep(10L);
+            }
+            assertNotNull("the planned Secondary Path must own a live Listener Instance",
+                    secondaryInstance);
+            assertNotNull(runtimeA.get(secondaryFingerprint, LanChatListenerKey.Role.UNICAST));
+
+            // Drain exactly the Listener activation beacon. Subsequent packets are attributable
+            // to the production Outbox retry path under test.
+            DatagramPacket startupBeacon = receiveDatagram(observer.socket);
+            JSONObject startupEnvelope = LanP2pProtocol.decode(
+                    startupBeacon.getData(), startupBeacon.getOffset(), startupBeacon.getLength(),
+                    "your_private_secret_key");
+            assertEquals("peer.hello", startupEnvelope.optString("type"));
+
+            long nowElapsed = android.os.SystemClock.elapsedRealtime();
+            long agedRouteVerifiedAt = Math.max(1L, nowElapsed - 31_000L);
+            LanChatPathRegistry registryA =
+                    (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
+            registryA.recordVerifiedPeer(peerB, endpointA.path.snapshotFingerprint(),
+                    new InetSocketAddress(local.address, 8890),
+                    agedRouteVerifiedAt, nowElapsed + 120_000L,
+                    endpointA.socket, endpointA.lease.generation);
+            assertNotNull("B must have a current but age-refresh-due Primary Peer×Path Route",
+                    registryA.getFreshPeerRouteBinding(peerB,
+                            endpointA.path.snapshotFingerprint(), nowElapsed));
+
+            LanPeerDiscoveryBackoff peerBackoff =
+                    (LanPeerDiscoveryBackoff) field(serviceA, "lanPeerDiscoveryBackoff");
+            peerBackoff.recordMiss(offlinePeerC, nowElapsed - 1_000L);
+            peerBackoff.recordMiss(offlinePeerC, nowElapsed);
+            assertFalse("C must remain in its five-minute peer-scoped backoff",
+                    peerBackoff.isDue(offlinePeerC, nowElapsed + 1_000L));
+            assertEquals(LanPeerDiscoveryBackoff.SECOND_RETRY_DELAY_MS,
+                    peerBackoff.remainingDelayMs(offlinePeerC, nowElapsed, 0L));
+
+            java.util.Map<String, InetSocketAddress> fixedRecipients =
+                    new java.util.LinkedHashMap<>();
+            fixedRecipients.put(peerB, new InetSocketAddress(local.address, 8890));
+            fixedRecipients.put(offlinePeerC, new InetSocketAddress(local.address, 8888));
+            assertTrue("the Outbox must persist exactly B and C as fixed recipients",
+                    endpointA.store.enqueueWithRecipientSnapshot(messageId, peerA, body,
+                            System.currentTimeMillis(), fixedRecipients));
+            // Give B one prior successful delivery so its aged Route is eligible for refresh;
+            // C has no Route and remains governed by its own backoff.
+            assertTrue(endpointA.store.markAttempt(messageId, peerB, local.address.getHostAddress()
+                    + ":8890", ""));
+            assertTrue(endpointA.store.recordSuccessfulSendEndpoint(messageId, peerB,
+                    local.address.getHostAddress() + ":8890"));
+
+            // Keep the durable retry scheduler dormant so each explicit wake below is controlled.
+            // The production Outbox executor, route selection, backoff checks and UDP egress remain real.
+            ((java.util.concurrent.atomic.AtomicBoolean) field(
+                    serviceA, "lanChatRetryWakeScheduled")).set(true);
+            Method retry = TrackingService.class.getDeclaredMethod(
+                    "retryPendingLanChatMessages", boolean.class);
+            retry.setAccessible(true);
+
+            retry.invoke(serviceA, false);
+            DatagramPacket firstSecondaryBeacon = receiveDatagram(observer.socket);
+            JSONObject firstBeaconEnvelope = LanP2pProtocol.decode(
+                    firstSecondaryBeacon.getData(), firstSecondaryBeacon.getOffset(),
+                    firstSecondaryBeacon.getLength(), "your_private_secret_key");
+            assertEquals("the real Outbox retry must reach Secondary path-wide discovery",
+                    "peer.hello", firstBeaconEnvelope.optString("type"));
+            assertEquals(peerA, firstBeaconEnvelope.optString("sender_peer_id"));
+            DatagramPacket firstChat = receiveDatagram(endpointB.socket);
+            JSONObject firstChatEnvelope = LanP2pProtocol.decode(
+                    firstChat.getData(), firstChat.getOffset(), firstChat.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.message", firstChatEnvelope.optString("type"));
+            assertEquals(messageId, firstChatEnvelope.optString("message_id"));
+            assertEquals(peerB, firstChatEnvelope.optString("target_peer_id"));
+            assertFalse("the Secondary beacon must not clear C's independent backoff",
+                    peerBackoff.isDue(offlinePeerC,
+                            android.os.SystemClock.elapsedRealtime() + 1_000L));
+
+            // Wait for the primary challenge window to close, then explicitly wake Outbox
+            // again inside the shared 30s discovery cooldown. The message still retries to B,
+            // but the path-wide Secondary beacon must not repeat on every Outbox wake.
+            long idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4L);
+            while (System.nanoTime() < idleDeadline
+                    && (Boolean) field(serviceA, "peerDiscoveryInFlight")) {
+                Thread.sleep(20L);
+            }
+            assertFalse("the first discovery challenge window must finish before the next wake",
+                    (Boolean) field(serviceA, "peerDiscoveryInFlight"));
+            idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (System.nanoTime() < idleDeadline
+                    && (Boolean) field(serviceA, "lanChatRetryInFlight")) {
+                Thread.sleep(10L);
+            }
+            assertFalse("the first Outbox batch must finish before the next explicit wake",
+                    (Boolean) field(serviceA, "lanChatRetryInFlight"));
+
+            observer.socket.setSoTimeout(450);
+            retry.invoke(serviceA, false);
+            DatagramPacket secondChat = receiveDatagram(endpointB.socket);
+            JSONObject secondChatEnvelope = LanP2pProtocol.decode(
+                    secondChat.getData(), secondChat.getOffset(), secondChat.getLength(),
+                    "your_private_secret_key");
+            assertEquals(messageId, secondChatEnvelope.optString("message_id"));
+            try {
+                receiveDatagram(observer.socket);
+                throw new AssertionError("an Outbox wake inside the shared cooldown must not "
+                        + "repeat the Secondary path-wide beacon");
+            } catch (SocketTimeoutException expected) {
+                // Expected: peer-level send retry may proceed, but discovery remains coalesced.
+            }
+            assertFalse("C must still be inside its peer-scoped backoff after B's retry",
+                    peerBackoff.isDue(offlinePeerC,
+                            android.os.SystemClock.elapsedRealtime() + 1_000L));
+
+            // Model the next legitimate 30s route-refresh boundary without sleeping 30s.
+            // This is still the production Outbox entrypoint: only elapsed-time state is advanced.
+            long refreshNow = android.os.SystemClock.elapsedRealtime();
+            setField(serviceA, "lastPeerDiscoveryAt",
+                    refreshNow - LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS - 1L);
+            registryA.recordVerifiedPeer(peerB, endpointA.path.snapshotFingerprint(),
+                    new InetSocketAddress(local.address, 8890),
+                    refreshNow - LanChatRetryPolicy.PEER_ROUTE_REFRESH_MS - 1L,
+                    refreshNow + 120_000L, endpointA.socket, endpointA.lease.generation);
+            observer.socket.setSoTimeout(6000);
+            retry.invoke(serviceA, false);
+            DatagramPacket nextWindowBeacon = receiveDatagram(observer.socket);
+            JSONObject nextWindowEnvelope = LanP2pProtocol.decode(
+                    nextWindowBeacon.getData(), nextWindowBeacon.getOffset(),
+                    nextWindowBeacon.getLength(), "your_private_secret_key");
+            assertEquals("the next eligible route-refresh window may emit one new path beacon",
+                    "peer.hello", nextWindowEnvelope.optString("type"));
+            assertFalse("even a later B-driven refresh must not release C's backoff",
+                    peerBackoff.isDue(offlinePeerC,
+                            android.os.SystemClock.elapsedRealtime() + 1_000L));
+            List<LanChatStore.Target> finalTargets = endpointA.store.loadTargets(messageId);
+            assertEquals("the retry path must never expand the immutable recipient snapshot",
+                    2, finalTargets.size());
+            assertTrue(finalTargets.stream().anyMatch(target -> peerB.equals(target.peerId)));
+            assertTrue(finalTargets.stream().anyMatch(target -> offlinePeerC.equals(target.peerId)));
+        } finally {
+            if (endpointA != null) endpointA.retire();
+            if (endpointB != null) endpointB.retire();
+            if (observer != null) observer.retire();
+            controllerA.destroy();
+            controllerB.destroy();
+            controllerObserver.destroy();
+        }
+    }
+
 }
