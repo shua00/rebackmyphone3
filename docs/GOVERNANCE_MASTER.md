@@ -1263,3 +1263,6 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 
 
 - **Step 1 复核补记（2026-12-15，Run #3847）：** 候选 Outbox 服务级测试源码已覆盖 Secondary Listener 独立 8888 Socket、真实 Outbox retry 入口、B chat.message、30s path cooldown、C peer backoff 与固定 B/C 收件人；但 Android 单测仍未执行。Python 失败已定位到 `BoundedPacketDispatcher`：`chat.ack` / `chat.fragment.ack` 共用默认容量 64 的单 worker ACK lane，满队列时 `put_nowait` 直接拒绝。真实三节点测试中 B/C 已收到完整长消息，发送端一目标 ACK bitmap 缺末位，日志有多条 ACK queue-full。当前为强相关根因线索，尚非唯一根因证明。现有 workflow 支持 workflow_dispatch，但当前 GitHub connector 无 dispatch 写入工具；不能把 rerun Python job 视为 Android 验证。Step 1 仍未通过；下一动作是隔离 ACK lane 容量/消费阻塞复现 + 通过可用 dispatch 权限触发候选 Android 单测。生产 runtime 冻结。
+
+
+- **Step 1 追加（2026-12-15，候选 #3848）：** 三节点长消息失败原因为测试断言语义不正确：接收端完成分片持久化后以最终 `chat.ack(status=stored)` 确认送达；历史 fragment ACK bitmap 不保证在最终 ACK 前全部写入。接收端 tombstone 对重复尾片仍可重新发最终 ACK，提供最终 ACK 丢失后的恢复。仅修正隔离候选端到端测试断言，未改 runtime。Run `49532602775`：Python 727 tests OK（2 skipped），真实三节点长消息测试通过；Windows socket/lifecycle、三节点/Rescue2 模拟器、Armbian package jobs 均通过。Android build skipped（Python-only path）。Android `testDebugUnitTest` 仍需通过现有 workflow_dispatch 入口在候选 SHA `28956ee8` 上执行；当前 connector 无 dispatch 写入工具。Step 1 继续未通过/未退出，生产 runtime 冻结。
