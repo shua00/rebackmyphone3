@@ -8772,8 +8772,13 @@ public class TrackingService extends Service implements LocationListener {
         // every actual recipient send is still revalidated transactionally by markAttempt().
         // This keeps SQLite target enumeration out of the shared transmission critical section.
         java.util.Set<String> pendingTargetIds = new java.util.HashSet<>();
+        int snapshotAckedTargetCount = 0;
         for (LanChatStore.Target target : savedTargets) {
-            if (!"acked".equals(target.status)) pendingTargetIds.add(target.peerId);
+            if ("acked".equals(target.status)) {
+                snapshotAckedTargetCount++;
+            } else {
+                pendingTargetIds.add(target.peerId);
+            }
         }
         if (pendingTargetIds.isEmpty()) {
             // One ledger transaction starts/observes/settles the discovery window. Avoid
@@ -9139,6 +9144,7 @@ public class TrackingService extends Service implements LocationListener {
         java.util.Set<String> awaitingPeerIds = java.util.Collections.newSetFromMap(
                 new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
         awaitingPeerIds.addAll(dispatchEndpoints.keySet());
+        final int fixedTargetCount = savedTargets.size();
         final int totalPeerCount = pendingTargetIds.size();
         final int reachablePeerCount = awaitingPeerIds.size();
         final int verifiedRouteCount = verifiedRoutePeerIds.size();
@@ -9173,9 +9179,14 @@ public class TrackingService extends Service implements LocationListener {
                     + " preLockPacketBuildMs=" + packetBuildMs
                     + " otherLockMs=" + Math.max(0L, preparationMs - routeProbeMs));
         }
-        FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送，待确认固定目标 " + totalPeerCount
-                + "，其中已验证路径路由 " + verifiedRouteCount + "，待路径验证目标 "
-                + Math.max(0, totalPeerCount - reachablePeerCount) + "，消息 " + messageId);
+        FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送"
+                + "，固定目标快照=" + fixedTargetCount
+                + "，快照中已 ACK=" + snapshotAckedTargetCount
+                + "，待 ACK 目标=" + totalPeerCount
+                + "，待 ACK 目标中实时验证路由=" + verifiedRouteCount
+                + "，待 ACK 目标中可用发送端点=" + reachablePeerCount
+                + "，待 ACK 目标中无可用发送端点=" + Math.max(0, totalPeerCount - reachablePeerCount)
+                + "，消息 " + messageId);
         long ackLoopStartedAt = android.os.SystemClock.elapsedRealtime();
         java.util.concurrent.atomic.AtomicBoolean hadUdpDispatchAttempt =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
