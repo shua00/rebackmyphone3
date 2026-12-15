@@ -4199,9 +4199,10 @@ public class TrackingServiceLifecycleTest {
             assertEquals("final route loss must reopen discovery despite the previous cooldown",
                     0L, field(serviceA, "lastPeerDiscoveryAt"));
 
-            setTestDeviceId(serviceB, peerB);
             DatagramPacket hello;
             try {
+                // Keep the shared process-wide identity set to A until its automatic HELLO
+                // has actually been emitted and received; only then switch for B ingress.
                 hello = receiveDatagram(endpointB.socket);
             } catch (SocketTimeoutException timeout) {
                 Method hasUsablePath = TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath");
@@ -4237,6 +4238,7 @@ public class TrackingServiceLifecycleTest {
                 throw new AssertionError("automatic Outbox wake did not produce a recovery HELLO;"
                         + diagnostic, timeout);
             }
+            setTestDeviceId(serviceB, peerB);
             JSONObject helloEnvelope = LanP2pProtocol.decode(
                     hello.getData(), hello.getOffset(), hello.getLength(),
                     "your_private_secret_key");
