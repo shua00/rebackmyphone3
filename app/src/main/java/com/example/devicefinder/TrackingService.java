@@ -12184,16 +12184,30 @@ public class TrackingService extends Service implements LocationListener {
                 if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
                         && !listenerInstance.isStopRequested()) {
                     int failureCount = lanChatListenerRetryBackoff.recordFailure();
-                long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
-                if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
-                    FileLogger.log(this, "UDP", "Primary Listener worker retry budget exhausted after "
-                            + failureCount + " consecutive failures; waiting for a new local path event");
-                } else {
-                    FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
-                            + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
-                            + " error=" + startFailure.getClass().getSimpleName());
-                    scheduleLanChatListenerRetry(retryDelayMs);
+                    FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数=" + failureCount);
                 }
+
+                // A former primary path may now be a desired secondary path after
+                // primary-role selection changes. Reconcile only after its old owner is retired.
+                if (!serviceDestroyed) {
+                    reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
+                }
+
+                if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged) {
+                    FileLogger.log(this, "NETWORK", "旧 UDP listener 代际已失效，立即重建 Wi-Fi LAN socket oldGeneration="
+                            + listenerGeneration + " newGeneration=" + lanSocketGeneration.get());
+                    triggerRescueListener();
+                } else if (rescueListenerThread == null && !serviceDestroyed) {
+                    long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+                    int nextRetryAttempt = lanChatListenerRetryBackoff.failureCount() + 1;
+                    if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+                        FileLogger.log(this, "UDP", "Primary Listener retry budget exhausted after "
+                                + lanChatListenerRetryBackoff.failureCount()
+                                + " consecutive failures; waiting for a new local path event");
+                    } else {
+                        FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000)
+                                + " 秒后尝试第 " + nextRetryAttempt + " 次重连...");
+                        scheduleLanChatListenerRetry(retryDelayMs);
                     }
                 }
             }
@@ -12259,10 +12273,15 @@ public class TrackingService extends Service implements LocationListener {
             if (!serviceDestroyed && listenerGeneration == lanSocketGeneration.get()) {
                 int failureCount = lanChatListenerRetryBackoff.recordFailure();
                 long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
-                FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
-                        + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
-                        + " error=" + startFailure.getClass().getSimpleName());
-                scheduleLanChatListenerRetry(retryDelayMs);
+                if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+                    FileLogger.log(this, "UDP", "Primary Listener worker retry budget exhausted after "
+                            + failureCount + " consecutive failures; waiting for a new local path event");
+                } else {
+                    FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
+                            + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
+                            + " error=" + startFailure.getClass().getSimpleName());
+                    scheduleLanChatListenerRetry(retryDelayMs);
+                }
             } else if (!serviceDestroyed) {
                 triggerRescueListener();
             }
