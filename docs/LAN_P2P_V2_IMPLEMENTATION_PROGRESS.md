@@ -2552,3 +2552,53 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 ### 下一步
 - 补齐真正的 Service/Outbox 长尾场景：A 固定收件人 {B,C}，B 在线、C 离线且处于 backoff；由 B 的 route refresh/发现触发时，验证 Secondary Path 是否把 HELLO 扩散到 C；确认 B ACK 不清除 C backoff；C 恢复后原 Outbox 只向原固定目标完成投递/ACK。
 - 测试应走真实 Outbox 调用链并观察两个 Secondary/Primary egress；不得只手工调用 secondary scheduler 后就声称完整调度缺陷已复现。只有该场景证实不符合资源/恢复策略后，再提出最小 runtime 修复方案并单独授权。
+
+
+## 2026-12-15：Phase 0 接续执行协议（中断恢复权威记录）
+
+> 本节是当前 LAN P2P Phase 0 的唯一执行队列与恢复协议。新对话必须先读 `docs/GOVERNANCE_MASTER.md` 本节专题指针，再读本文本节和下方最新执行记录；聊天记录不是状态权威。每次恢复必须重新查询 GitHub 分支 HEAD、候选 HEAD、对应 CI/Jobs、PR 和文件 Blob SHA，不能沿用聊天中未经刷新或已过期的 SHA。
+
+### 当前阶段与不可越级门槛
+
+- Phase 0 状态：`IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 生产权威仓库/分支：`shua00/rebackmyphone3` / `feature/lan-p2p-v2-only`。生产文档是项目状态中心。
+- 当前隔离候选：`shua00/rebackmyphone3` / `test/lan-p2p-log3776-recovery-20261215`。隔离分支仅用于 characterization、测试和候选修复；不具备生产权威性。
+- 生产运行时代码保持冻结。候选 CI、静态审计或助手复核均不构成生产同步授权；不得自行创建 PR、合并、同步 runtime、安装 APK 或执行真机升级。
+- 顺序固定，不得并行跳步，不得将后续步骤提前：
+  1. **Step 1 — #3830 Primary / Secondary Discovery backoff consistency validation。** 先建立实际 TrackingService / Outbox 调用链服务级证据，判断 Secondary path-wide HELLO 是否被离线 Peer 的反复 Outbox retry 不合理地重复触发。现有直接调用 `scheduleSecondaryPathPeerHellos()` 的测试仅是 characterization，不算 Step 1 完成。
+  2. **Step 2 — Online Peer + Offline Peer long-tail service-level validation。** A 的固定收件人快照为 {B,C}；B 在线并 ACK，C 离线且处于 backoff；验证 B 的 ACK/route refresh 不清除 C 的 backoff、不触发对 C 的无界发现；C 恢复后原 Outbox 消息自动投递并 ACK，不要求用户重发；不得扩张原 recipient snapshot。
+  3. **Step 3 — 三台真实 Android 设备 Baseline。** ZTE A2023BH Android 11、Redmi Note 8 Android 15、Redmi 4X Android 7.1；固定 APK commit/SHA256、设备/网络条件和证据包，覆盖发现、六个方向、普通/长消息、群发、无 Internet Wi-Fi、热点、断网恢复、AP/地址变化、VPN、空闲资源和稳定性。不得清库/清队列/重装掩盖问题。
+  4. **Step 4 — 只修复可复现问题。** 每个问题先绑定日志/测试证据和最小根因；只在隔离候选修复；完整候选 CI 与 Baseline/Candidate 对照；没有复现证据不得改运行时策略或常量。
+  5. **Step 5 — Phase 0 Exit Review。** 逐项核对退出条件、未覆盖矩阵和残余风险；只有明确满足退出门槛后，才决定是否进入 Framework Design Freeze。
+- Step 5 之后的 QR/BLE/NFC、LAN 文件传输、跨子网/WAN/Relay、通用平台抽象均不属于当前授权范围。
+
+### Step 1 验证设计与判定规则
+
+- 要回答的不是“Secondary 能否发 HELLO”——它已经有路径级 socket/Lease/UDP characterization；要回答的是：**固定收件人消息的实际 Outbox 重试，是否因为某个 Peer 的发现需求而在多个 Secondary Path 上重复广播，且其频率/次数是否绕过原本针对离线 Peer 的退避预期。**
+- 必须从真实 Service Outbox retry/planner/send 调用链进入，使用生产 `TrackingService` 的调度、route 查询、backoff、challenge 和 Secondary Listener egress；不得只反射调用 `scheduleSecondaryPathPeerHellos()` 就宣称完成。
+- 至少建立以下观测：每次 Outbox wake/messageId/attempt；每个目标 Peer 的 route freshness 与 backoff due/remaining；Primary discovery window 次数；Secondary path HELLO 次数/路径/nonce；目标 ACK 和 challenge window 结束状态；任务/队列是否合并或重复。
+- 正向控制：新激活/新加入的 Secondary Path 允许一次合理的初始 path discovery；不能把 path-level 首发 HELLO 错误判成 peer-backoff 违规。
+- 负向控制：离线 C 在 backoff 内，单纯重复 C 的 Outbox retry 不应无界重复触发 path-wide HELLO；B 的有效 ACK 只影响 B，不清除 C 的 backoff。
+- 对照控制：当 C backoff 到期或发生真实路径/网络恢复事件时，发现和恢复应重新开放；不能为了抑制广播而破坏 C 恢复。
+- Step 1 只有在实际 Outbox 服务级测试可重复、正负控制均通过、Android `testDebugUnitTest` 已执行且候选 CI 精确匹配 SHA 后，才可判定完成。若结果证明现有行为符合产品策略，应记录“无缺陷/无需修复”并关闭 Step 1；若证明缺陷，先形成最小修复方案，待用户明确授权后才改 runtime。
+- 外部依赖限流（如 Maven Central 429）只能记为环境阻塞；不能将未执行的 Android 单测写成通过，也不应在没有新证据时手动重复触发 CI。
+
+### 每步交付和对话中断规则
+
+每一步结束时，助手必须在同一轮完成并报告：①结论和状态；②实际修改文件/提交 SHA（无修改也明确写无）；③验证命令/测试名、精确 CI Run/Job/Artifact（如适用）；④证据边界和未验证项；⑤生产同步/设备操作是否发生（默认均未发生）；⑥**下一步唯一任务、进入条件和禁止事项**。不得只说“继续”或“已完成”。
+
+新对话恢复必须按以下顺序：
+1. 读取本文件本节、最新执行记录，以及 `GOVERNANCE_MASTER.md` 的 LAN P2P 专题状态。
+2. 查询生产权威分支 HEAD 与文档 Blob SHA；查询隔离候选分支 HEAD、候选文件 Blob SHA、HEAD 对应 CI/Jobs/Artifact/PR。
+3. 对照最后一条 Step 记录检查是否已有提交/CI副作用，防止重复写入或重复测试。
+4. 只执行当前 `CURRENT_STEP`，不重做已完成步骤，不跳到后续步骤；若文档与 GitHub 事实不符，先标记并修复状态，不凭聊天推断。
+5. 若用户未明确授权生产同步，生产 runtime 维持冻结。
+
+### 当前接续指针（2026-12-15）
+
+- `CURRENT_STEP=1`；`STEP_1_STATUS=IN_PROGRESS`；`PHASE_0=IN_PROGRESS / NOT PASSED / NOT EXIT`。
+- 已有 characterization：候选提交 `c01c018c87f461cc7fc6e2b36054279d161bf82a`，测试 `secondaryPathBeaconCanRunWhileUnrelatedFixedPeerIsInBackoff`。它直接调度 Secondary path HELLO，证明 Peer C 的 peer-scoped backoff 不阻止 path-scoped beacon；**它没有从 Outbox retry 入口触发，因此不能单独判定发现退避缺陷，也不能关闭 Step 1**。
+- 对应 Push CI Run `49497557686`（#3831）为 9/10 jobs success；Android build 在 Maven Central 下载 `jsr305:3.0.2` POM 时 HTTP 429，Android `testDebugUnitTest` 未执行，无 APK artifact。不得写为 Android CI passed。
+- 本次已从候选 TrackingService 调用链确认：固定目标逐个检查 route/backoff；任一目标使 `shouldDiscoverPeers` 成立后，同一 discovery window 会对当前 Plan 的全部 Secondary Paths 调用 `scheduleSecondaryPathPeerHellos()`。这证明触发范围是 path-scoped，但仍需证明重复 Outbox wake 是否会重复触发、是否违反资源/产品预期。
+- 当前唯一待办：补齐真正从 Outbox planner/retry entrypoint 进入的服务级测试，覆盖一次合法 Secondary 初始 beacon、B route refresh/ACK、C backoff 内重复 Outbox wake 的广播次数，以及 backoff 到期/恢复事件后的恢复；完成后再给 Step 1 结论。
+- 本记录不授权 runtime 修改、PR、合并、生产同步、APK 安装或真机升级。
