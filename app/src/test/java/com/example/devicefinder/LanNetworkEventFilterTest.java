@@ -1,6 +1,12 @@
 package com.example.devicefinder;
 
+import android.net.IpPrefix;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
 import android.net.Network;
+import android.net.RouteInfo;
+
+import java.net.InetAddress;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -41,6 +47,37 @@ public class LanNetworkEventFilterTest {
                 filter.shouldRefreshForLinkSnapshot(network, ipv6Changed));
         assertFalse("identical final snapshot remains idempotent",
                 filter.shouldRefreshForLinkSnapshot(network, ipv6Changed));
+    }
+
+    private static LinkProperties wifiLinks(String ipv6Address, String ipv6Gateway,
+            String ipv4Gateway) throws Exception {
+        LinkProperties links = new LinkProperties();
+        links.setInterfaceName("wlan0");
+        links.addLinkAddress(new LinkAddress(InetAddress.getByName("192.168.1.42"), 24));
+        links.addLinkAddress(new LinkAddress(InetAddress.getByName(ipv6Address), 64));
+        links.addRoute(new RouteInfo(new IpPrefix("0.0.0.0/0"),
+                InetAddress.getByName(ipv4Gateway), "wlan0"));
+        links.addRoute(new RouteInfo(new IpPrefix("::/0"),
+                InetAddress.getByName(ipv6Gateway), "wlan0"));
+        return links;
+    }
+
+    @Test
+    public void ipv6OnlyLinkPropertiesChangesAreFilteredForIpv4LanPathReconciliation()
+            throws Exception {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network network = ShadowNetwork.newInstance(405);
+        filter.onAvailable(network);
+
+        assertTrue("the first complete IPv4 path snapshot must be admitted",
+                filter.shouldRefreshForLinkProperties(network,
+                        wifiLinks("2001:db8::42", "fe80::1", "192.168.1.1")));
+        assertFalse("IPv6-only changes cannot affect the IPv4 LAN socket path",
+                filter.shouldRefreshForLinkProperties(network,
+                        wifiLinks("2001:db8::43", "fe80::2", "192.168.1.1")));
+        assertTrue("an IPv4 gateway change must still trigger reconciliation",
+                filter.shouldRefreshForLinkProperties(network,
+                        wifiLinks("2001:db8::43", "fe80::2", "192.168.1.254")));
     }
 
     @Test
