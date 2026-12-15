@@ -44,7 +44,7 @@ public class LanNetworkEventFilterTest {
                 filter.shouldRefreshForLinkSnapshot(network, gatewayChanged));
         assertTrue("IPv4 address change must be visible",
                 filter.shouldRefreshForLinkSnapshot(network, addressChanged));
-        assertTrue("LinkProperties address set must not silently ignore IPv6 changes",
+        assertTrue("a different supplied snapshot remains visible to the raw snapshot test seam",
                 filter.shouldRefreshForLinkSnapshot(network, ipv6Changed));
         assertFalse("identical final snapshot remains idempotent",
                 filter.shouldRefreshForLinkSnapshot(network, ipv6Changed));
