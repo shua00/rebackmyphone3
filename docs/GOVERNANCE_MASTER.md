@@ -1244,3 +1244,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 本批未创建 PR、未合并/同步生产 runtime、未安装 APK、未执行真机测试。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
 - 本次生产权威分支写入前 HEAD 为 `822959b920bb63b5a77f844c174db3a290108391`；仅追加专题/治理文档，不改变生产运行时代码。
 - 下一步：在真实 Outbox 调用链中验证 A 固定收件人 {B,C}、B 在线、C 离线/backoff、Primary+Secondary 并存的长尾时序；验证 B ACK 不清除 C backoff，C 恢复后原消息正确完成。未完成该测试前不改 runtime、不宣称缺陷已完全复现。
+
+
+## 4.1 LAN P2P Phase 0 当前接续指针（2026-12-15）
+
+- **唯一执行顺序及中断恢复协议：** 详见 [LAN P2P 实施进度 §2026-12-15 Phase 0 接续执行协议](LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md#2026-12-15-phase-0-接续执行协议中断恢复权威记录)。新对话必须先读本总控，再读该专题协议，并重新核实 GitHub HEAD/Blob/CI/PR。
+- **当前步骤：** Step 1 — #3830 Primary / Secondary Discovery backoff consistency validation，状态 `IN_PROGRESS`。现有候选 characterization 仅直接触发 Secondary path HELLO，不是完整 Outbox service-level 验证；候选 SHA `c01c018c87f461cc7fc6e2b36054279d161bf82a` 的 Run `49497557686` 为 9/10，Android build 因 Maven Central HTTP 429 失败，Android 单测未执行。
+- **下一动作：** 从真实 TrackingService Outbox planner/retry/send 调用链建立服务级正负控制，区分合法 path 初始发现与离线 Peer backoff 期间被反复 Outbox retry 触发的 path-wide HELLO；Step 1 未完成前不进入 Step 2。
+- **固定五步：** 1) #3830 backoff consistency；2) Online+Offline Peer long-tail service validation；3) ZTE A2023BH / Redmi Note 8 / Redmi 4X 三机 Baseline；4) 仅修复可复现问题并做候选全 CI + 前后对照；5) Phase 0 Exit Review。Step 5 未通过不得进入 Framework Design Freeze / Implementation。
+- **生产门禁：** 生产 runtime 冻结；候选测试、CI、文档均不构成生产同步授权。不得提前实施 QR/BLE/NFC、文件传输、WAN/Relay 或平台抽象。
+- **交付规则：** 每步结束必须报告结论、SHA、CI/测试证据、边界、未执行的生产/设备操作，并明确提示下一步唯一任务。
