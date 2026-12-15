@@ -3210,7 +3210,12 @@ class LanP2PCoreTests(unittest.TestCase):
         refresh_end = source.index("private void registerNetworkCallback(", refresh_start)
         refresh = source[refresh_start:refresh_end]
         self.assertIn("previous.equals(current)", refresh)
-        self.assertIn("invalidateVerifiedChatPeers(", refresh)
+        self.assertIn("invalidatePeerRouteTrust(", refresh)
+        invalidation = extract_java_method(source, "private void invalidatePeerRouteTrust(")
+        self.assertNotIn("verifiedChatPeers.clear()", invalidation)
+        self.assertNotIn("verifiedChatPeerSeen.clear()", invalidation)
+        self.assertIn("pendingPeerChallenges.clear()", invalidation)
+        self.assertIn("never authorizes payload TX", invalidation)
         self.assertIn("oldSocket.close()", refresh)
         self.assertIn("triggerRescueListener();", refresh)
         self.assertIn("else {", refresh)
@@ -3546,31 +3551,31 @@ class LanP2PCoreTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         start = source.index("private void refreshPeerRoutesForNetworkChange(")
-        end = source.index("/** 网络路径变化立即撤销旧 LAN endpoint", start)
+        end = source.index("/** 网络路径变化撤销旧 Path 的认证绑定", start)
         refresh = source[start:end]
         self.assertIn("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)", refresh)
         pre_m_start = refresh.index("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)")
         modern_start = refresh.index("// The default Internet route can switch", pre_m_start)
         pre_m = refresh[pre_m_start:modern_start]
         modern = refresh[modern_start:]
-        self.assertIn("invalidateVerifiedChatPeers(", pre_m)
+        self.assertIn("invalidatePeerRouteTrust(", pre_m)
         self.assertIn("retireActivePrimaryListenerForRestart(false, null)", pre_m)
         retirement = extract_java_method(source, "private DatagramSocket retireActivePrimaryListenerForRestart(")
         self.assertIn("lanSocketGeneration.incrementAndGet()", retirement)
         self.assertIn("oldSocket.close()", pre_m)
         self.assertIn("triggerRescueListener()", pre_m)
         self.assertIn("默认网络路径变化但保留 LAN peer", modern)
-        self.assertNotIn("invalidateVerifiedChatPeers(", modern)
+        self.assertNotIn("invalidatePeerRouteTrust(", modern)
         self.assertNotIn("broadcastLanPeerHello", refresh)
         wifi_start = source.index("private void refreshWifiLanTransport(")
         wifi_end = source.index("private void registerNetworkCallback()", wifi_start)
         wifi_refresh = source[wifi_start:wifi_end]
-        self.assertIn("invalidateVerifiedChatPeers(\"Wi-Fi LAN path changed", wifi_refresh)
+        self.assertIn("invalidatePeerRouteTrust(\"Wi-Fi LAN path changed", wifi_refresh)
         self.assertIn("oldSocket.close()", wifi_refresh)
         # Transient platform inspection failures must not be mistaken for a real
         # Wi-Fi LAN topology change, otherwise valid peer routes are needlessly revoked.
         guard = wifi_refresh.index('if ("ERROR".equals(current) || "UNAVAILABLE".equals(current))')
-        invalidate = wifi_refresh.index('invalidateVerifiedChatPeers("Wi-Fi LAN path changed')
+        invalidate = wifi_refresh.index('invalidatePeerRouteTrust("Wi-Fi LAN path changed')
         self.assertLess(guard, invalidate)
         self.assertIn("retaining verified peer routes", wifi_refresh)
         fingerprint = extract_java_method(source, "private String buildWifiLanFingerprint(")
