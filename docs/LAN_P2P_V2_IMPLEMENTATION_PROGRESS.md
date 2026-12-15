@@ -2624,3 +2624,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - PR #10 仍 Open + Draft，base 为隔离测试分支 `test/lan-multipath-unified-repair-20261213`，head 为本隔离候选；不是生产 PR/合并授权。当前没有 Artifact。
 - 当前结论仍为 `STEP_1_STATUS=IN_PROGRESS`。服务级测试源码已形成，且其设计已覆盖 Outbox→Secondary path beacon→cooldown→next window 的主路径；但由于 Android job 被 `validate-python` 失败阻断，测试本身尚未获得执行结果，不能判定 Step 1 通过。
 - 下一唯一动作：先独立复核 Python 三节点长消息 ACK 位图/队列满失败是否为稳定复现（只读日志 + 精确重跑对应 Python test；不改其代码、不全量 rerun CI），同时安排仅针对候选 Android 的 `testDebugUnitTest` 执行证据；两者分别报告，不能互相替代。若 Android 单测成功，再检查测试断言是否完整验证第二/第三窗口的 beacon 数量及 B 消息发送；随后才可关闭 Step 1。生产 runtime 不改，Step 2 不启动。
+
+
+### 2026-12-15 Step 1 Outbox 验证与 Python ACK 队列失败复核（追加）
+
+- 远端权威分支 `feature/lan-p2p-v2-only` 当前 HEAD：`7024f5477e1954baedaa39fb0b7a9d3f598bb94a`；本轮未改生产 runtime。隔离候选 `test/lan-p2p-log3776-recovery-20261215` 仍为 `ea1bf32f89f6fd89c91db328dd8205d3d9152438`。
+- 完整读取候选服务级测试 `outboxRetryTriggersBoundedSecondaryRefreshWhileUnrelatedPeerBackoffRemainsActive`：从真实 `retryPendingLanChatMessages(false)` 入口；确认独立 Secondary Listener Instance/Lease 与独立 UDP Socket；先排空 Listener 启动 beacon，再确认 Outbox 触发的 `peer.hello` 来源端口为 8888；B 的 `chat.message` 单独校验；第二次 Outbox wake 在共享发现冷却内不重复 path beacon；第三次 wake 模拟下一 30s 窗口并允许新 beacon；C peer backoff 保持；recipient snapshot 最终仍严格为 B/C。测试源码覆盖结构完整，但尚无 Android 执行结果。
+- Run `49517374137` / #3847 的 Python job `152447488651` 日志确认：三节点测试先完成短消息双向群发和 ACK，再完成反向消息；长消息 B/C 两端均收到完整消息；发送端数据库两行均标记 `acked`、fragment_count=29，但一行 bitmap 为 `11111111111111111111111111110`，另一行为 29 个 1，测试要求两行 bitmap 完整。日志同期多次出现 `server2 LAN packet queue full`，类型包括 `chat.fragment.ack` 和 `chat.ack`。全套 Python 运行 727 tests，1 failure、2 skipped。
+- 代码定位：`lan_p2p_core.py` 的 `BoundedPacketDispatcher` 将 `chat.ack` 与 `chat.fragment.ack` 共用一个独立 ACK 队列，默认容量 64、单 worker；接收循环用 `put_nowait`，队列满直接拒绝数据报。注释所称“sender retry required”是恢复假设，但 ACK 数据报本身不会由接收端排队重试；是否能由发送端可靠补发，取决于相应协议/发送状态。当前观测与“ACK 队列容量/单 worker 消费速度在并发 29-fragment×2 peer 突发下饱和，造成片段 ACK 位缺失”一致，但仍需最小隔离复现和协议补偿路径核对，不能仅凭相关日志宣称唯一根因。
+- `build.yml` 已有 `workflow_dispatch`，dispatch 时 `detect-android-changes` 强制 `build_apk=true`；但当前可用 GitHub 工具没有 workflow-dispatch 写入动作（只有 GET fetch 与 job rerun），因此本轮无法独立触发该 workflow。重跑失败的 Python job 仍会受同一依赖门禁影响，不能替代 Android job 执行。未新增 workflow，也未修改 CI 配置。
+- Step 1 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。下一批唯一工作：在隔离候选中对 ACK lane 做精确容量/消费者阻塞测试，证明队列拒绝是否导致 bitmap 末位丢失及现有发送端补偿是否可恢复；同时由有 workflow_dispatch 权限的入口对候选 HEAD `ea1bf32f` 手动触发现有 Build APK workflow，取得 `testDebugUnitTest` 实际执行结果。未取得两项证据前不改 runtime、不进入 Step 2、不合并/同步生产、不安装 APK/真机测试。
