@@ -181,6 +181,7 @@ public class TrackingService extends Service implements LocationListener {
     // OEM hotspot/AP transitions may not surface as ConnectivityManager Wi-Fi Networks.
     // This receiver is event-only: it refreshes candidate metadata, never starts workers itself.
     private BroadcastReceiver lanHotspotStateReceiver;
+    private volatile LanHotspotState lastObservedLanHotspotState = LanHotspotState.UNKNOWN;
     private volatile String wifiLanFingerprint;
     // Runtime ownership registry; currently mirrors the selected Wi-Fi listener only.
     // It is deliberately dormant when no usable LAN fingerprint/listener exists.
@@ -6039,6 +6040,16 @@ public class TrackingService extends Service implements LocationListener {
             @Override public void onReceive(Context context, Intent intent) {
                 if (serviceDestroyed || intent == null) return;
                 final String action = intent.getAction();
+                if ("android.net.wifi.WIFI_AP_STATE_CHANGED".equals(action)) {
+                    final LanHotspotState observed = LanHotspotState.fromBroadcastIntent(intent);
+                    final LanHotspotState previous = lastObservedLanHotspotState;
+                    lastObservedLanHotspotState = observed;
+                    if (previous != observed) {
+                        FileLogger.logD("CHAT", "Soft AP state observed: " + previous + " -> " + observed);
+                    }
+                }
+                // Tether-state broadcasts trigger a fresh interface snapshot, but do not
+                // overwrite Soft AP state: tethering can also describe non-Wi-Fi interfaces.
                 requestLanPathReconcile("hotspot/tethering event: " + action);
             }
         };
