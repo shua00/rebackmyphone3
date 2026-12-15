@@ -635,14 +635,13 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** 网络路径变化立即撤销旧 LAN endpoint，避免跨子网沿用旧 IP。 */
+    /** 网络路径变化撤销旧 Path 的认证绑定，但保留 Peer endpoint hints 供新 Path 重挑战。 */
     private void invalidatePeerRouteTrust(String reason) {
         // Do not discard Peer identity/endpoint hints when a transport Path changes.
         // Listener/Path Lease retirement removes the old authenticated Peer×Path binding;
         // the peer-wide cache can seed a directed challenge only and never authorizes payload TX.
         // Keeping bounded, expiring hints lets the new Path revalidate known peers without
         // waiting for a full broadcast rediscovery. The 120s hint TTL is enforced by dispatch.
-        int retainedHints = verifiedChatPeers.size();
         pendingPeerChallenges.clear();
         pendingPeerChallengeRejectionLogged.clear();
         pendingPeerChallengeIngress.clear();
