@@ -8519,6 +8519,7 @@ public class TrackingService extends Service implements LocationListener {
             LanChatStore store, List<LanChatStore.PendingMessage> pending, long nowElapsedMs) {
         long earliest = Long.MAX_VALUE;
         boolean found = false;
+        boolean hasLivePendingRoute = false;
         try {
             for (LanChatStore.PendingMessage message : pending) {
                 if (message == null || message.messageId == null) continue;
@@ -8531,8 +8532,11 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 for (LanChatStore.Target target : targets) {
                     if (target == null || target.peerId == null || "acked".equals(target.status)
-                            || store.isTargetAcked(message.messageId, target.peerId)
-                            || hasFreshLanChatPeerRoute(target.peerId)) continue;
+                            || store.isTargetAcked(message.messageId, target.peerId)) continue;
+                    if (hasFreshLanChatPeerRoute(target.peerId)) {
+                        hasLivePendingRoute = true;
+                        continue;
+                    }
                     found = true;
                     earliest = Math.min(earliest, lanPeerDiscoveryBackoff.remainingDelayMs(
                             target.peerId, nowElapsedMs,
@@ -8542,10 +8546,13 @@ public class TrackingService extends Service implements LocationListener {
         } catch (RuntimeException unavailable) {
             return LanChatRetryPolicy.UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS;
         }
+        // Keep normal send retries for any reachable recipient. A slow offline peer
+        // may defer discovery-only wakes only when no pending target has a live route.
+        if (hasLivePendingRoute) return 0L;
         long sharedCooldownRemainingMs =
                 LanChatRetryPolicy.peerDiscoveryCooldownRemainingMs(nowElapsedMs, lastPeerDiscoveryAt);
-        long peerDeadlineDelayMs = found ? Math.max(1L, earliest)
-                : LanChatRetryPolicy.UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS;
+        if (!found) return 0L;
+        long peerDeadlineDelayMs = Math.max(1L, earliest);
         return Math.max(peerDeadlineDelayMs, sharedCooldownRemainingMs);
     }
 
@@ -8581,10 +8588,11 @@ public class TrackingService extends Service implements LocationListener {
             // Fixed targets without a verified route get a bounded route-probe wake.
             long delayMs = LanChatRetryPolicy.outboxRetryWakeDelayMs(
                     minimumAttempts, hasUnattemptedRouteTargets);
-            if (hasUnattemptedRouteTargets) {
+            if (!pending.isEmpty()) {
                 long nextPeerProbeDelayMs = nextLanPeerDiscoveryWakeDelayMs(
                         store, pending, android.os.SystemClock.elapsedRealtime());
-                delayMs = Math.max(delayMs, nextPeerProbeDelayMs);
+                delayMs = LanChatRetryPolicy.outboxRetryWakeDelayWithPeerProbeFloor(
+                        delayMs, nextPeerProbeDelayMs);
             }
             final long scheduledDelayMs = delayMs;
             if (!lanChatRetryWakeScheduled.compareAndSet(false, true)) return;
