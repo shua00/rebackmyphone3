@@ -244,14 +244,19 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("oldSocket.close()", restart)
 
         primary = body("private void startRescueListener()")
-        old_owner_cleanup = primary.index("lanChatListenerRuntime.removeInstance(listenerInstance);", 
-                                           primary.index("onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance)"))
-        secondary_reconcile = primary.index(
-            "reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)", old_owner_cleanup
+        old_owner_cleanup = primary.index("lanChatListenerRuntime.removeInstance(listenerInstance);")
+        cleanup_hook = primary.index(
+            "onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance)", old_owner_cleanup
         )
-        handoff = primary.index("if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged)",
-                                secondary_reconcile)
-        self.assertLess(old_owner_cleanup, secondary_reconcile)
+        secondary_reconcile = primary.index(
+            "reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)", cleanup_hook
+        )
+        handoff = primary.index(
+            "if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged)",
+            secondary_reconcile,
+        )
+        self.assertLess(old_owner_cleanup, cleanup_hook)
+        self.assertLess(cleanup_hook, secondary_reconcile)
         self.assertLess(secondary_reconcile, handoff)
 
 
