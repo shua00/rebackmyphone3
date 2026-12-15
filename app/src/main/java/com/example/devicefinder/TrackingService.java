@@ -4123,6 +4123,12 @@ public class TrackingService extends Service implements LocationListener {
         final String fingerprint = path.diagnosticFingerprint();
         if (fingerprint == null || fingerprint.isEmpty()
                 || lanChatListenerRuntime.getInstance(fingerprint) != null) return;
+        java.util.concurrent.atomic.AtomicInteger retryState = secondaryListenerRetryAttempts.get(fingerprint);
+        if (retryState != null
+                && retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES) {
+            FileLogger.logD("CHAT", "Secondary listener retry budget remains exhausted path=" + fingerprint);
+            return;
+        }
         final LanPathResourceOwner resourceOwner =
                 new LanPathResourceOwner(pathVersion, lanPathLifecycle);
         final LanChatListenerInstance instance =
@@ -4298,6 +4304,13 @@ public class TrackingService extends Service implements LocationListener {
         if (fingerprint == null || fingerprint.isEmpty()
                 || lanChatListenerRuntime.getInstance(fingerprint, role) != null
                 || apBroadcastIngressPorts.containsKey(fingerprint)) return;
+        java.util.concurrent.atomic.AtomicInteger retryState =
+                secondaryListenerRetryAttempts.get(fingerprint + "#BROADCAST_INGRESS");
+        if (retryState != null
+                && retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES) {
+            FileLogger.logD("CHAT", "AP broadcast ingress retry budget remains exhausted path=" + fingerprint);
+            return;
+        }
 
         final LanPathResourceOwner resourceOwner =
                 new LanPathResourceOwner(pathVersion, lanPathLifecycle);
@@ -4722,6 +4735,7 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshLanTransferDiscoveryNow() {
         if (serviceDestroyed || !LanTransferFeature.isEnabled(this)) return;
         synchronized (lanPathReconcileLock) {
+            lanChatListenerRetryBackoff.resetForPathChange();
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             try {
                 LanTransferPathSet paths = currentLanTransferPathSet(cm);
@@ -11659,6 +11673,10 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.logD("CHAT", "Primary Listener start rejected: complete Path Plan/usable primary required");
             return;
         }
+        if (!lanChatListenerRetryBackoff.shouldRetry()) {
+            FileLogger.logD("CHAT", "Primary Listener retry budget exhausted; waiting for a new path event or user refresh");
+            return;
+        }
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
         final LanNetworkPath plannedPrimaryPath = listenerPlanSnapshot == null
@@ -12162,7 +12180,7 @@ public class TrackingService extends Service implements LocationListener {
                 onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance);
 
                 // A deliberate stop or path-generation handoff is not a retryable failure.
-                // All other bind, Lease-capture, and receive-loop failures share one budget.
+                // All other bind, Lease-capture, and receive-loop failures share one finite budget.
                 if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
                         && !listenerInstance.isStopRequested()) {
                     int failureCount = lanChatListenerRetryBackoff.recordFailure();

@@ -290,6 +290,20 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
             service.index("private void requestRescueListenerRestart(String reason, String nextWifiFingerprint)"):
             service.index("private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason)")
         ])
+        primary_start = service[service.index("private void startRescueListener()"):
+                                service.index("private void scheduleLanChatListenerRetry(")]
+        self.assertIn("if (!lanChatListenerRetryBackoff.shouldRetry())", primary_start)
+        secondary_start = service[service.index("private void startSecondaryLanChatListener("):
+                                  service.index("private boolean isPathUnicastListenerReady(")]
+        self.assertIn("retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES",
+                      secondary_start)
+        ap_start = service[service.index("private void startSecondaryLanChatBroadcastIngressListener("):
+                           service.index("private boolean isApBroadcastIngressStillPlanned(")]
+        self.assertIn("retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES",
+                      ap_start)
+        user_refresh = service[service.index("private void refreshLanTransferDiscoveryNow()"):
+                               service.index("private void publishPendingLanPairingSessions()")]
+        self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", user_refresh)
 
 
 if __name__ == "__main__":
