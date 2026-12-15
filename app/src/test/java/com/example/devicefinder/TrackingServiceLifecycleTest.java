@@ -2819,6 +2819,15 @@ public class TrackingServiceLifecycleTest {
         return packet;
     }
 
+    private static DatagramPacket receiveDatagram(DatagramSocket socket, String stage)
+            throws Exception {
+        try {
+            return receiveDatagram(socket);
+        } catch (SocketTimeoutException timeout) {
+            throw new AssertionError("timed out waiting for UDP stage=" + stage, timeout);
+        }
+    }
+
     private static void awaitTargetStatus(LanChatStore store, String messageId,
             String peerId, String expectedStatus) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
@@ -4237,7 +4246,7 @@ public class TrackingServiceLifecycleTest {
             serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, hello,
                     android.os.SystemClock.elapsedRealtime(), endpointB.context);
 
-            DatagramPacket peerAck = receiveDatagram(endpointA.socket);
+            DatagramPacket peerAck = receiveDatagram(endpointA.socket, "peer.ack");
             JSONObject peerAckEnvelope = LanP2pProtocol.decode(
                     peerAck.getData(), peerAck.getOffset(), peerAck.getLength(),
                     "your_private_secret_key");
@@ -4263,7 +4272,7 @@ public class TrackingServiceLifecycleTest {
             DatagramPacket delivered = null;
             long deliveryDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8L);
             while (System.nanoTime() < deliveryDeadline) {
-                DatagramPacket candidate = receiveDatagram(endpointB.socket);
+                DatagramPacket candidate = receiveDatagram(endpointB.socket, "outbox-chat-message");
                 JSONObject envelope = LanP2pProtocol.decode(candidate.getData(),
                         candidate.getOffset(), candidate.getLength(), "your_private_secret_key");
                 String type = envelope.optString("type", "");
@@ -4288,7 +4297,7 @@ public class TrackingServiceLifecycleTest {
             serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, delivered,
                     android.os.SystemClock.elapsedRealtime(), endpointB.context);
 
-            DatagramPacket chatAck = receiveDatagram(endpointA.socket);
+            DatagramPacket chatAck = receiveDatagram(endpointA.socket, "chat.ack");
             JSONObject chatAckEnvelope = LanP2pProtocol.decode(
                     chatAck.getData(), chatAck.getOffset(), chatAck.getLength(),
                     "your_private_secret_key");
