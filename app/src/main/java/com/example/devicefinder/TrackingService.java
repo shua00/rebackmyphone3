@@ -507,7 +507,7 @@ public class TrackingService extends Service implements LocationListener {
                             }));
     // Serialize system snapshot reads with lifecycle publication; startup and callbacks may race.
     private final Object lanPathReconcileLock = new Object();
-    // 仅缓存经本机 challenge/response 验证的 LAN peer；网络变化时必须清空。
+    // Peer ID 与最近端点仅作为重挑战提示；真正可发送路由必须由当前 Listener Path Registry 授权。
     private final java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> verifiedChatPeers =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, Long> verifiedChatPeerSeen =
@@ -606,7 +606,7 @@ public class TrackingService extends Service implements LocationListener {
                         // API 21-22 intentionally runs a single LAN listener; there are no
                         // secondary Network-bound listeners to retire on this platform.
                         reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
-                        invalidateVerifiedChatPeers("Pre-M default LAN route changed: " + reason);
+                        invalidatePeerRouteTrust("Pre-M default LAN route changed: " + reason + " retainedPeerHints=" + retainedHints);
                         lastPeerDiscoveryAt = 0L;
                         FileLogger.log(this, "NETWORK", "Pre-M 默认网络变化，撤销旧 LAN peer 并重绑 UDP listener");
                         if (oldSocket != null && !oldSocket.isClosed()) {
@@ -636,12 +636,13 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /** 网络路径变化立即撤销旧 LAN endpoint，避免跨子网沿用旧 IP。 */
-    private void invalidateVerifiedChatPeers(String reason) {
-        synchronized (verifiedChatPeerRouteVersions) {
-            verifiedChatPeers.clear();
-            verifiedChatPeerSeen.clear();
-            verifiedChatPeerRouteVersions.clear();
-        }
+    private void invalidatePeerRouteTrust(String reason) {
+        // Do not discard Peer identity/endpoint hints when a transport Path changes.
+        // Listener/Path Lease retirement removes the old authenticated Peer×Path binding;
+        // the peer-wide cache can seed a directed challenge only and never authorizes payload TX.
+        // Keeping bounded, expiring hints lets the new Path revalidate known peers without
+        // waiting for a full broadcast rediscovery. The 120s hint TTL is enforced by dispatch.
+        int retainedHints = verifiedChatPeers.size();
         pendingPeerChallenges.clear();
         pendingPeerChallengeRejectionLogged.clear();
         pendingPeerChallengeIngress.clear();
@@ -657,7 +658,7 @@ public class TrackingService extends Service implements LocationListener {
         }
         pendingPeerChallengeAdmissions.clear();
         pendingPeerChallengeDispatches.clear();
-        FileLogger.log(this, "CHAT", "LAN P2P peer 路由已失效，等待重新发现: " + reason);
+        FileLogger.log(this, "CHAT", "LAN P2P 当前 Path 的路由信任已失效，保留 endpoint hints 等待新 Path 重挑战: " + reason);
     }
     // The listener-running flag is process-wide; its guard must be process-wide too.
     private static final Object rescueLock = new Object();
