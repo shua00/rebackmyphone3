@@ -6230,7 +6230,7 @@ public class TrackingServiceLifecycleTest {
             assertEquals("peer.hello", startupEnvelope.optString("type"));
 
             long nowElapsed = android.os.SystemClock.elapsedRealtime();
-            long agedRouteVerifiedAt = Math.max(1L, nowElapsed - 31_000L);
+            long agedRouteVerifiedAt = 0L; // zero is the route policy's explicit refresh-due sentinel.
             LanChatPathRegistry registryA =
                     (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
             registryA.recordVerifiedPeer(peerB, endpointA.path.snapshotFingerprint(),
@@ -6383,7 +6383,7 @@ public class TrackingServiceLifecycleTest {
                     refreshNow - LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS - 1L);
             registryA.recordVerifiedPeer(peerB, endpointA.path.snapshotFingerprint(),
                     new InetSocketAddress(local.address, 8890),
-                    refreshNow - LanChatRetryPolicy.PEER_ROUTE_REFRESH_MS - 1L,
+                    0L,
                     refreshNow + 120_000L, endpointA.socket, endpointA.lease.generation);
             observer.socket.setSoTimeout(6000);
             retry.invoke(serviceA, false);
