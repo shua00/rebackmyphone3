@@ -6366,6 +6366,10 @@ public class TrackingServiceLifecycleTest {
             }
             assertFalse("the first Outbox batch must finish before the next explicit wake",
                     ((java.util.concurrent.atomic.AtomicBoolean) field(serviceA, "lanChatRetryInFlight")).get());
+            // The first discovery window parks the Outbox row for 10s independently of the
+            // 2.5s peer challenge window. Let that durable window expire, but stay inside the
+            // shared 30s path-discovery cooldown for the next explicit Outbox wake.
+            Thread.sleep(LanChatRetryPolicy.FIRST_DISCOVERY_WINDOW_MS);
 
             observer.socket.setSoTimeout(450);
             retry.invoke(serviceA, false);
