@@ -642,7 +642,9 @@ public class LanChatTargetDatagramDispatcherTest {
                 assertTrue(store.acknowledgeTargetFragment(
                         messageId, "peer-fragment-fallback", i));
             }
-            assertEquals("1".repeat(fragments.size()),
+            StringBuilder completeBitmap = new StringBuilder(fragments.size());
+            for (int i = 0; i < fragments.size(); i++) completeBitmap.append('1');
+            assertEquals(completeBitmap.toString(),
                     store.loadTargetFragmentAckBitmap(messageId, "peer-fragment-fallback"));
 
             String fallbackKey = fallbackEndpoint.getAddress().getHostAddress()
