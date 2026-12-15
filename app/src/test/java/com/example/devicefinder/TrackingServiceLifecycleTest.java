@@ -6356,14 +6356,14 @@ public class TrackingServiceLifecycleTest {
                 Thread.sleep(20L);
             }
             assertFalse("the first discovery challenge window must finish before the next wake",
-                    (Boolean) field(serviceA, "peerDiscoveryInFlight"));
+                    ((java.util.concurrent.atomic.AtomicBoolean) field(serviceA, "peerDiscoveryInFlight")).get());
             idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L);
             while (System.nanoTime() < idleDeadline
                     && ((java.util.concurrent.atomic.AtomicBoolean) field(serviceA, "lanChatRetryInFlight")).get()) {
                 Thread.sleep(10L);
             }
             assertFalse("the first Outbox batch must finish before the next explicit wake",
-                    (Boolean) field(serviceA, "lanChatRetryInFlight"));
+                    ((java.util.concurrent.atomic.AtomicBoolean) field(serviceA, "lanChatRetryInFlight")).get());
 
             observer.socket.setSoTimeout(450);
             retry.invoke(serviceA, false);
