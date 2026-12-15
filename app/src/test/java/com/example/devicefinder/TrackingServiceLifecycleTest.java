@@ -6263,17 +6263,24 @@ public class TrackingServiceLifecycleTest {
             assertTrue("the Outbox must persist exactly B and C as fixed recipients",
                     endpointA.store.enqueueWithRecipientSnapshot(messageId, peerA, body,
                             System.currentTimeMillis(), fixedRecipients));
-            // Give B one prior successful delivery so its aged Route is eligible for refresh;
-            // C has no Route and remains governed by its own backoff.
-            assertTrue(endpointA.store.markAttempt(messageId, peerB, local.address.getHostAddress()
-                    + ":8890", ""));
-            assertTrue(endpointA.store.recordSuccessfulSendEndpoint(messageId, peerB,
-                    local.address.getHostAddress() + ":8890"));
+            // Seed one completed historical attempt while leaving the target retryable.
+            // Do not call markAttempt() here: that production method reserves the next attempt
+            // and would correctly prevent the Outbox worker under test from claiming it.
+            String previousEndpoint = local.address.getHostAddress() + ":8890";
+            endpointA.store.getWritableDatabase().execSQL(
+                    "UPDATE lan_outbox_targets SET status='pending',attempt_count=1,"
+                            + "last_attempt_at=?,last_attempt_endpoint=?,last_endpoint=?,"
+                            + "last_sent_endpoint=? WHERE message_id=? AND peer_id=?",
+                    new Object[]{System.currentTimeMillis() - 1_000L, previousEndpoint,
+                            previousEndpoint, previousEndpoint, messageId, peerB});
             List<LanChatStore.Target> seededTargets = endpointA.store.loadTargets(messageId);
             assertEquals(2, seededTargets.size());
+            LanChatStore.Target seededB = seededTargets.stream()
+                    .filter(target -> peerB.equals(target.peerId)).findFirst().get();
             assertEquals("B must have one persisted prior attempt before the Outbox refresh",
-                    1, seededTargets.stream().filter(target -> peerB.equals(target.peerId))
-                            .findFirst().get().attemptCount);
+                    1, seededB.attemptCount);
+            assertEquals("B must remain retryable; the Outbox worker claims the next attempt",
+                    LanChatDeliveryState.TARGET_PENDING, seededB.status);
             assertTrue("the fixed-recipient message must be visible to the real Outbox planner",
                     endpointA.store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES).stream()
                             .anyMatch(item -> messageId.equals(item.messageId)));
