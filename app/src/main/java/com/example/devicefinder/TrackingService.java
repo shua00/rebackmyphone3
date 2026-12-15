@@ -4626,6 +4626,14 @@ public class TrackingService extends Service implements LocationListener {
                 final boolean restartForFingerprint;
                 synchronized (rescueLock) {
                     String previous = wifiLanFingerprint;
+                    if (previous != null && !previous.equals(current)) {
+                        // Keep the exact path-relevant delta in diagnostics. The field log
+                        // previously recorded only the callback reasons and Generation, which
+                        // could not distinguish a real gateway/route transition from a repeated
+                        // callback that captured an identical LAN path.
+                        FileLogger.log(this, "NETWORK", "Wi-Fi LAN fingerprint changed old="
+                                + previous + " new=" + current);
+                    }
                     restartForFingerprint = previous != null && !previous.equals(current)
                             && shouldRestartPrimaryForWifiFingerprintChange(previous, current,
                                     primaryGenerationBeforePathPlan, lanSocketGeneration.get());
