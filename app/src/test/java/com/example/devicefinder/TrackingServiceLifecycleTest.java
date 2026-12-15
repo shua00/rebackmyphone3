@@ -6230,6 +6230,11 @@ public class TrackingServiceLifecycleTest {
             assertNotNull("B must have a current but age-refresh-due Primary Peer×Path Route",
                     registryA.getFreshPeerRouteBinding(peerB,
                             endpointA.path.snapshotFingerprint(), nowElapsed));
+            assertTrue("test sender must expose a usable primary Wi-Fi LAN path",
+                    (Boolean) TrackingService.class.getDeclaredMethod("hasUsableWifiLanPath")
+                            .invoke(serviceA));
+            assertTrue("the aged B route must be due for a real route refresh",
+                    LanChatRetryPolicy.shouldProbePeerRoute(true, agedRouteVerifiedAt, 1, nowElapsed));
 
             LanPeerDiscoveryBackoff peerBackoff =
                     (LanPeerDiscoveryBackoff) field(serviceA, "lanPeerDiscoveryBackoff");
@@ -6253,6 +6258,14 @@ public class TrackingServiceLifecycleTest {
                     + ":8890", ""));
             assertTrue(endpointA.store.recordSuccessfulSendEndpoint(messageId, peerB,
                     local.address.getHostAddress() + ":8890"));
+            List<LanChatStore.Target> seededTargets = endpointA.store.loadTargets(messageId);
+            assertEquals(2, seededTargets.size());
+            assertEquals("B must have one persisted prior attempt before the Outbox refresh",
+                    1, seededTargets.stream().filter(target -> peerB.equals(target.peerId))
+                            .findFirst().get().attemptCount);
+            assertTrue("the fixed-recipient message must be visible to the real Outbox planner",
+                    endpointA.store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES).stream()
+                            .anyMatch(item -> messageId.equals(item.messageId)));
 
             // Keep the durable retry scheduler dormant so each explicit wake below is controlled.
             // The production Outbox executor, route selection, backoff checks and UDP egress remain real.
@@ -6262,7 +6275,28 @@ public class TrackingServiceLifecycleTest {
                     "retryPendingLanChatMessages", boolean.class);
             retry.setAccessible(true);
 
+            setField(serviceA, "lastPeerDiscoveryAt", 0L);
             retry.invoke(serviceA, false);
+            long discoveryDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
+            while (System.nanoTime() < discoveryDeadline
+                    && ((Long) field(serviceA, "lastPeerDiscoveryAt")) == 0L
+                    && ((java.util.concurrent.atomic.AtomicBoolean) field(
+                            serviceA, "lanChatRetryInFlight")).get()) {
+                Thread.sleep(10L);
+            }
+            long discoveryAt = (Long) field(serviceA, "lastPeerDiscoveryAt");
+            @SuppressWarnings("unchecked")
+            java.util.Set<String> pendingSecondary =
+                    (java.util.Set<String>) field(serviceA, "pendingSecondaryDiscoveryPaths");
+            assertTrue("the real Outbox retry did not enter the aged-route discovery window"
+                    + " lastPeerDiscoveryAt=" + discoveryAt
+                    + " peerDiscoveryInFlight=" + ((java.util.concurrent.atomic.AtomicBoolean)
+                            field(serviceA, "peerDiscoveryInFlight")).get()
+                    + " retryInFlight=" + ((java.util.concurrent.atomic.AtomicBoolean)
+                            field(serviceA, "lanChatRetryInFlight")).get()
+                    + " pendingSecondary=" + pendingSecondary.size()
+                    + " targets=" + endpointA.store.loadTargets(messageId).size(),
+                    discoveryAt > 0L);
             DatagramPacket firstSecondaryBeacon = receiveDatagram(observer.socket, "outbox-first-secondary-beacon");
             JSONObject firstBeaconEnvelope = LanP2pProtocol.decode(
                     firstSecondaryBeacon.getData(), firstSecondaryBeacon.getOffset(),
