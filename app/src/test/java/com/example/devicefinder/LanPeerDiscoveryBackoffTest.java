@@ -67,7 +67,9 @@ public class LanPeerDiscoveryBackoffTest {
         backoff.recordMiss("offline-peer", 1_000L);
         assertEquals(60_000L, backoff.remainingDelayMs("offline-peer", 1_000L, 60_000L));
         assertEquals(30_000L, backoff.remainingDelayMs("offline-peer", 31_000L, 60_000L));
-        assertEquals(60_000L, backoff.remainingDelayMs("unseen-peer", 1_000L, 60_000L));
+        // An unseen peer gets its first probe from the immediate send/recovery path;
+        // do not invent a 60s delay when no miss has actually been recorded.
+        assertEquals(1L, backoff.remainingDelayMs("unseen-peer", 1_000L, 0L));
     }
 
     @Test public void elapsedRealtimeDeadlineSaturatesWithoutOverflow() {
