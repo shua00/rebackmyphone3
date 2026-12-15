@@ -2620,8 +2620,14 @@ public class TrackingServiceLifecycleTest {
         }
 
         @Override public synchronized void send(DatagramPacket packet) throws java.io.IOException {
-            JSONObject envelope = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
-                    packet.getLength(), "your_private_secret_key");
+            final JSONObject envelope;
+            try {
+                envelope = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                        packet.getLength(), "your_private_secret_key");
+            } catch (Exception malformedPacket) {
+                throw new java.io.IOException("fault-injection socket received a malformed packet",
+                        malformedPacket);
+            }
             String type = envelope.optString("type", "");
             if ("chat.message".equals(type) && failFirstChat.compareAndSet(true, false)) {
                 injectedFailures.incrementAndGet();
