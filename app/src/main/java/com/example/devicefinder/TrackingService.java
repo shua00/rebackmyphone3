@@ -8527,8 +8527,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (targets.isEmpty() && store.isDiscoveryPending(message.messageId)) {
                     found = true;
                     earliest = Math.min(earliest, lanPeerDiscoveryBackoff.remainingDelayMs(
-                            LanPeerDiscoveryBackoff.GLOBAL_SCOPE, nowElapsedMs,
-                            LanChatRetryPolicy.UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS));
+                            LanPeerDiscoveryBackoff.GLOBAL_SCOPE, nowElapsedMs, 0L));
                 }
                 for (LanChatStore.Target target : targets) {
                     if (target == null || target.peerId == null || "acked".equals(target.status)
@@ -8539,8 +8538,7 @@ public class TrackingService extends Service implements LocationListener {
                     }
                     found = true;
                     earliest = Math.min(earliest, lanPeerDiscoveryBackoff.remainingDelayMs(
-                            target.peerId, nowElapsedMs,
-                            LanChatRetryPolicy.UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS));
+                            target.peerId, nowElapsedMs, 0L));
                 }
             }
         } catch (RuntimeException unavailable) {
