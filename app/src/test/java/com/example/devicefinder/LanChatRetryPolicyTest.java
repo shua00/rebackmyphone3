@@ -115,4 +115,16 @@ public class LanChatRetryPolicyTest {
                 firstDiscoveryAt + LanChatRetryPolicy.PEER_DISCOVERY_COOLDOWN_MS,
                 firstDiscoveryAt, true));
     }
+
+    @Test public void finalPeerPathDispatchFailureReopensDiscovery() {
+        assertEquals(true, LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(
+                true, false));
+    }
+
+    @Test public void dispatchFailureDoesNotResetDiscoveryWhenAlternatePathSurvives() {
+        assertEquals(false, LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(
+                true, true));
+        assertEquals(false, LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(
+                false, false));
+    }
 }
