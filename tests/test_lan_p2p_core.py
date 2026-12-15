@@ -9544,7 +9544,7 @@ class RecoveryWorkerEndToEndBatchTests(unittest.TestCase):
                 conn.commit()
 
             self.assertEqual(
-                now_ms + OUTBOX_RETRY_RECOVERY_COOLDOWN_MS - 1,
+                now_ms + OUTBOX_RETRY_RECOVERY_COOLDOWN_MS,
                 next_outgoing_retry_due_at_ms(
                     database, "server2",
                     now_ms=now_ms + OUTBOX_RETRY_RECOVERY_COOLDOWN_MS - 1))
