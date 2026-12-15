@@ -230,9 +230,10 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
             "            Network preferredWifiNetwork, boolean allowPrimaryListenerStart)"
         )
         self.assertIn(
-            "LanChatListenerPathPlan.primaryListenerPathDiffersFromPlan(activePrimary, nextPlan)",
+            "LanChatListenerPathPlan.primaryListenerPathDiffersFromPlan(",
             reconcile,
         )
+        self.assertIn("activePrimary, nextPlan)", reconcile)
         self.assertIn("activePrimaryPlanMismatch", reconcile)
         self.assertIn('"primary-path-preference-changed: "', reconcile)
         self.assertIn("requestRescueListenerRestart(restartReason", reconcile)
