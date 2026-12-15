@@ -13,6 +13,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowNetwork;
 
 import static org.junit.Assert.*;
@@ -53,11 +54,21 @@ public class LanNetworkEventFilterTest {
             String ipv4Gateway) throws Exception {
         LinkProperties links = new LinkProperties();
         links.setInterfaceName("wlan0");
-        links.addLinkAddress(new LinkAddress(InetAddress.getByName("192.168.1.42"), 24));
-        links.addLinkAddress(new LinkAddress(InetAddress.getByName(ipv6Address), 64));
-        links.addRoute(new RouteInfo(new IpPrefix("0.0.0.0/0"),
+        links.addLinkAddress(Shadow.newInstance(LinkAddress.class,
+                new Class[] {InetAddress.class, int.class},
+                new Object[] {InetAddress.getByName("192.168.1.42"), 24}));
+        links.addLinkAddress(Shadow.newInstance(LinkAddress.class,
+                new Class[] {InetAddress.class, int.class},
+                new Object[] {InetAddress.getByName(ipv6Address), 64}));
+        IpPrefix ipv4Default = Shadow.newInstance(IpPrefix.class,
+                new Class[] {InetAddress.class, int.class},
+                new Object[] {InetAddress.getByName("0.0.0.0"), 0});
+        IpPrefix ipv6Default = Shadow.newInstance(IpPrefix.class,
+                new Class[] {InetAddress.class, int.class},
+                new Object[] {InetAddress.getByName("::"), 0});
+        links.addRoute(new RouteInfo(ipv4Default,
                 InetAddress.getByName(ipv4Gateway), "wlan0"));
-        links.addRoute(new RouteInfo(new IpPrefix("::/0"),
+        links.addRoute(new RouteInfo(ipv6Default,
                 InetAddress.getByName(ipv6Gateway), "wlan0"));
         return links;
     }
