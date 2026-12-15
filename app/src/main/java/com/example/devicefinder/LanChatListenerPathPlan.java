@@ -91,6 +91,17 @@ public final class LanChatListenerPathPlan {
         return expected != null && !expected.equals(active.pathFingerprint);
     }
 
+    /**
+     * A still-live old Path may cease to be the selected primary when Android changes its
+     * preferred Wi-Fi Network. The old Path Generation remains valid, but its primary listener
+     * role must move to the newly selected path; otherwise the new primary has no owner.
+     */
+    static boolean primaryListenerPathDiffersFromPlan(
+            LanChatListenerInstance active, LanChatListenerPathPlan plan) {
+        return active != null && active.pathVersion != null && plan != null
+                && !plan.primary().identity().equals(active.pathVersion.pathIdentity);
+    }
+
     /** True only for the exact immutable plan object captured by a discovery window. */
     boolean isSamePlanInstance(LanChatListenerPathPlan candidate) {
         return this == candidate;

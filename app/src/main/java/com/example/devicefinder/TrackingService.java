@@ -3890,17 +3890,23 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
 
+            boolean activePrimaryPlanMismatch =
+                    !activePrimaryPathMissing
+                    && LanChatListenerPathPlan.primaryListenerPathDiffersFromPlan(
+                            activePrimary, nextPlan);
             boolean activePrimaryNeedsPathOwner = requiresPathOwnedPrimaryListenerRestart(
                     activePrimary, nextPlan != null);
-            if (activePrimaryPathMissing || activePrimarySnapshotStale
+            if (activePrimaryPathMissing || activePrimaryPlanMismatch || activePrimarySnapshotStale
                     || activePrimaryNeedsPathOwner || needsLocalPrimaryListenerRebind(nextPlan)) {
                 String restartReason = activePrimaryPathMissing
                         ? "primary-path-identity-retired: " + reason
-                        : activePrimarySnapshotStale
-                            ? "primary-path-snapshot-changed: " + reason
-                            : activePrimaryNeedsPathOwner
-                                ? "primary-path-owner-upgrade: " + reason
-                                : "local-primary-path-change: " + reason;
+                        : activePrimaryPlanMismatch
+                            ? "primary-path-preference-changed: " + reason
+                            : activePrimarySnapshotStale
+                                ? "primary-path-snapshot-changed: " + reason
+                                : activePrimaryNeedsPathOwner
+                                    ? "primary-path-owner-upgrade: " + reason
+                                    : "local-primary-path-change: " + reason;
                 requestRescueListenerRestart(restartReason,
                         paths.primaryWifiRouteFingerprint());
             }
