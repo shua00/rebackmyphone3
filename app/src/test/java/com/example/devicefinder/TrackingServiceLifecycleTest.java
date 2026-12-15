@@ -2834,7 +2834,13 @@ public class TrackingServiceLifecycleTest {
             throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8L);
         while (System.nanoTime() < deadline) {
-            DatagramPacket packet = receiveDatagram(socket);
+            DatagramPacket packet;
+            try {
+                packet = receiveDatagram(socket);
+            } catch (SocketTimeoutException timeout) {
+                System.err.println("OUTBOX_CHAT_WAIT_TIMEOUT message=" + messageId);
+                throw new AssertionError("timed out waiting for Outbox chat.message " + messageId, timeout);
+            }
             JSONObject envelope = LanP2pProtocol.decode(
                     packet.getData(), packet.getOffset(), packet.getLength(),
                     "your_private_secret_key");
@@ -6207,7 +6213,7 @@ public class TrackingServiceLifecycleTest {
 
             // Drain exactly the Listener activation beacon. Subsequent packets are attributable
             // to the production Outbox retry path under test.
-            DatagramPacket startupBeacon = receiveDatagram(observer.socket);
+            DatagramPacket startupBeacon = receiveDatagram(observer.socket, "secondary-listener-startup");
             JSONObject startupEnvelope = LanP2pProtocol.decode(
                     startupBeacon.getData(), startupBeacon.getOffset(), startupBeacon.getLength(),
                     "your_private_secret_key");
@@ -6257,7 +6263,7 @@ public class TrackingServiceLifecycleTest {
             retry.setAccessible(true);
 
             retry.invoke(serviceA, false);
-            DatagramPacket firstSecondaryBeacon = receiveDatagram(observer.socket);
+            DatagramPacket firstSecondaryBeacon = receiveDatagram(observer.socket, "outbox-first-secondary-beacon");
             JSONObject firstBeaconEnvelope = LanP2pProtocol.decode(
                     firstSecondaryBeacon.getData(), firstSecondaryBeacon.getOffset(),
                     firstSecondaryBeacon.getLength(), "your_private_secret_key");
@@ -6322,7 +6328,7 @@ public class TrackingServiceLifecycleTest {
                     refreshNow + 120_000L, endpointA.socket, endpointA.lease.generation);
             observer.socket.setSoTimeout(6000);
             retry.invoke(serviceA, false);
-            DatagramPacket nextWindowBeacon = receiveDatagram(observer.socket);
+            DatagramPacket nextWindowBeacon = receiveDatagram(observer.socket, "outbox-next-window-secondary-beacon");
             JSONObject nextWindowEnvelope = LanP2pProtocol.decode(
                     nextWindowBeacon.getData(), nextWindowBeacon.getOffset(),
                     nextWindowBeacon.getLength(), "your_private_secret_key");
