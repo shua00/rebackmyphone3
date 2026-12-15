@@ -531,8 +531,151 @@ public class LanChatTargetDatagramDispatcherTest {
         assertEquals(1, sends.get());
     }
 
+
     @Test
-    public void queuedUdpProbeIsRejectedAfterSnapshotPublishWithoutAffectingOtherPath()
+    public void fragmentedFallbackResumesOnlyUnackedWindowAndKeepsFinalAckSeparate()
+            throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        DatagramSocket receiver = new DatagramSocket(0, loopback);
+        DatagramSocket primarySocket = new DatagramSocket(0, loopback);
+        DatagramSocket fallbackSocket = new DatagramSocket(0, loopback);
+        receiver.setSoTimeout(1200);
+
+        LanNetworkPath primaryPath = LanNetworkPath.localInterfaceCandidate("wlan0",
+                (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.50.255"));
+        LanNetworkPath fallbackPath = LanNetworkPath.localInterfaceCandidate("ap0",
+                (Inet4Address) InetAddress.getByName("192.168.43.1"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.43.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("fragment-fallback-epoch");
+        lifecycle.reconcileCompletePlan(Arrays.asList(primaryPath, fallbackPath));
+        LanPathVersion primaryVersion = lifecycle.versionFor(primaryPath.identity());
+        LanPathVersion fallbackVersion = lifecycle.versionFor(fallbackPath.identity());
+        LanPathResourceOwner primaryOwner = new LanPathResourceOwner(primaryVersion, lifecycle);
+        LanPathResourceOwner fallbackOwner = new LanPathResourceOwner(fallbackVersion, lifecycle);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanChatListenerRuntime.Lease primaryLease = runtime.register(
+                primaryPath.snapshotFingerprint(), primarySocket, primaryVersion, primaryOwner);
+        LanChatListenerRuntime.Lease fallbackLease = runtime.register(
+                fallbackPath.snapshotFingerprint(), fallbackSocket, fallbackVersion, fallbackOwner);
+        long now = android.os.SystemClock.elapsedRealtime();
+        InetSocketAddress primaryEndpoint = new InetSocketAddress(
+                InetAddress.getByName("192.168.50.3"), 8888);
+        InetSocketAddress fallbackEndpoint = new InetSocketAddress(
+                InetAddress.getByName("192.168.43.2"), 8888);
+        registry.recordVerifiedPeer("peer-fragment-fallback", primaryPath.snapshotFingerprint(),
+                primaryEndpoint, now + 1L, now + 60000L);
+        registry.recordVerifiedPeer("peer-fragment-fallback", fallbackPath.snapshotFingerprint(),
+                fallbackEndpoint, now, now + 60000L);
+
+        LanChatPathRegistry.RouteBinding primaryBinding =
+                LanAdaptiveRouteSelector.selectPrimaryBinding(registry,
+                        "peer-fragment-fallback", primaryPath.snapshotFingerprint(), now + 2L);
+        assertNotNull(primaryBinding);
+        LanChatDispatchContext primaryContext = LanChatDispatchContext.capture(runtime,
+                primarySocket, primaryPath.snapshotFingerprint(), primaryLease.generation);
+        LanChatDispatchContext fallbackContext = LanChatDispatchContext.capture(runtime,
+                fallbackSocket, fallbackPath.snapshotFingerprint(), fallbackLease.generation);
+        assertNotNull(primaryContext);
+        assertNotNull(fallbackContext);
+
+        String messageId = "fragment-fallback-resume";
+        String body = new String(new char[901]).replace('\0', 'x');
+        java.util.List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
+        assertTrue("fixture must exercise multiple bounded fragment windows", fragments.size() > 1);
+        Map<String, InetSocketAddress> routes = new LinkedHashMap<>();
+        routes.put("peer-fragment-fallback", primaryEndpoint);
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                messageId, "desktop-peer", body, 3234L, routes));
+        assertTrue(store.initializeTargetFragmentProgress(
+                messageId, "peer-fragment-fallback", fragments.size()));
+        assertTrue("fragment zero was durably ACKed on Path A",
+                store.acknowledgeTargetFragment(messageId, "peer-fragment-fallback", 0));
+
+        LanDispatchGate pathGate = new LanDispatchGate("fragment-fallback-epoch");
+        LanChatPathDatagramSender sender = new LanChatPathDatagramSender(pathGate, lifecycle);
+        LanChatTargetDispatchCoordinator coordinator =
+                new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
+                        new LanChatTargetDispatchCoordinator.TargetState() {
+                            @Override public boolean isTargetAcked(String id, String peerId) {
+                                return store.isTargetAcked(id, peerId);
+                            }
+                            @Override public boolean isTargetFragmentAcked(String id, String peerId, int index) {
+                                return store.isTargetFragmentAcked(id, peerId, index);
+                            }
+                        });
+        LanChatTargetDatagramDispatcher dispatcher = new LanChatTargetDatagramDispatcher(coordinator);
+        try {
+            primarySocket.close();
+            try {
+                sender.send(primaryContext, new DatagramPacket(new byte[]{0}, 1,
+                        loopback, receiver.getLocalPort()));
+                fail("closed primary socket must not send");
+            } catch (SocketException expected) {
+                // The durable target remains pending and its fragment bitmap is authoritative.
+            }
+
+            java.util.List<LanChatPathRegistry.RouteBinding> fallbackBindings =
+                    LanAdaptiveRouteSelector.selectFallbackBindings(registry,
+                            "peer-fragment-fallback", primaryBinding, null, now + 3L, 2);
+            assertEquals(1, fallbackBindings.size());
+            assertEquals(fallbackPath.snapshotFingerprint(),
+                    fallbackBindings.get(0).route.pathFingerprint);
+
+            for (int i = 0; i < fragments.size(); i++) {
+                final int index = i;
+                byte[] frame = ("fragment-" + i).getBytes(StandardCharsets.UTF_8);
+                boolean sent = dispatcher.dispatchIfPending(messageId,
+                        "peer-fragment-fallback", index, false, () ->
+                                sender.send(fallbackContext, new DatagramPacket(frame, frame.length,
+                                        loopback, receiver.getLocalPort())));
+                assertEquals("only unacknowledged fragments may transfer to Path B",
+                        i != 0, sent);
+            }
+
+            for (int i = 1; i < fragments.size(); i++) {
+                DatagramPacket received = new DatagramPacket(new byte[64], 64);
+                receiver.receive(received);
+                assertEquals("fragment-" + i, new String(received.getData(),
+                        received.getOffset(), received.getLength(), StandardCharsets.UTF_8));
+                assertTrue(store.acknowledgeTargetFragment(
+                        messageId, "peer-fragment-fallback", i));
+            }
+            assertEquals("1".repeat(fragments.size()),
+                    store.loadTargetFragmentAckBitmap(messageId, "peer-fragment-fallback"));
+
+            String fallbackKey = fallbackEndpoint.getAddress().getHostAddress()
+                    + ":" + fallbackEndpoint.getPort();
+            assertTrue(store.recordSuccessfulSendEndpoint(
+                    messageId, "peer-fragment-fallback", fallbackKey));
+            assertTrue(store.matchesExpectedAckEndpoint(messageId, "peer-fragment-fallback",
+                    fallbackEndpoint.getAddress().getHostAddress(), fallbackEndpoint.getPort()));
+
+            byte[] completionProbe = "completion-probe".getBytes(StandardCharsets.UTF_8);
+            assertTrue("all fragment ACKs still require a separate completion probe",
+                    dispatcher.dispatchIfPending(messageId, "peer-fragment-fallback", -1, true, () ->
+                            sender.send(fallbackContext, new DatagramPacket(completionProbe,
+                                    completionProbe.length, loopback, receiver.getLocalPort()))));
+            DatagramPacket probe = new DatagramPacket(new byte[64], 64);
+            receiver.receive(probe);
+            assertEquals("completion-probe", new String(probe.getData(),
+                    probe.getOffset(), probe.getLength(), StandardCharsets.UTF_8));
+
+            assertTrue("only the final message ACK closes delivery",
+                    dispatcher.runExclusive(messageId, "peer-fragment-fallback",
+                            () -> store.acknowledge(messageId, "peer-fragment-fallback")));
+            assertFalse(dispatcher.dispatchIfPending(messageId, "peer-fragment-fallback",
+                    fragments.size() - 1, false, () -> fail("final ACK must suppress fragment resend")));
+            assertTrue(store.allTargetsAcked(messageId));
+        } finally {
+            primarySocket.close();
+            fallbackSocket.close();
+            receiver.close();
+        }
+    }
+
+
             throws Exception {
         InetAddress loopback = InetAddress.getLoopbackAddress();
         DatagramSocket receiverSta = new DatagramSocket(0, loopback);
