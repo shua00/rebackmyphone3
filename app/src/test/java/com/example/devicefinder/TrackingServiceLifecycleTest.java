@@ -6152,11 +6152,11 @@ public class TrackingServiceLifecycleTest {
         final String body = "fixed-recipient Outbox retry must respect peer and path discovery budgets";
         SiteLocalAddressInfo local = findSiteLocalAddressInfo();
         ServiceController<TrackingService> controllerA =
-                Robolectric.buildService(TrackingService.class).create();
+                Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
         ServiceController<TrackingService> controllerB =
-                Robolectric.buildService(TrackingService.class).create();
+                Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
         ServiceController<TrackingService> controllerObserver =
-                Robolectric.buildService(TrackingService.class).create();
+                Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
         ServiceDatagramEndpoint endpointA = null;
         ServiceDatagramEndpoint endpointB = null;
         ServiceDatagramEndpoint observer = null;
@@ -6164,6 +6164,16 @@ public class TrackingServiceLifecycleTest {
             TrackingService serviceA = controllerA.get();
             TrackingService serviceB = controllerB.get();
             TrackingService observerService = controllerObserver.get();
+            // Match the isolated listener characterization harness: stop startup orchestration
+            // before installing deterministic primary/secondary paths, so no background
+            // reconcile can replace this test's explicit Path Plan or Listener Lease.
+            for (TrackingService isolatedService : Arrays.asList(serviceA, serviceB, observerService)) {
+                Thread startup = (Thread) field(isolatedService, "startupThread");
+                if (startup != null) {
+                    startup.interrupt();
+                    startup.join(1000L);
+                }
+            }
             endpointA = installServiceDatagramEndpoint(serviceA, local.interfaceName,
                     local.address, local.prefixLength, 8889, "outbox-secondary-refresh-a");
             endpointB = installServiceDatagramEndpoint(serviceB, local.interfaceName,
