@@ -31,6 +31,7 @@ from lan_p2p_transfer_tcp import TransferFrame, recv_frame, send_frame
 ROOT = Path(__file__).resolve().parents[1]
 UDP_SECRET = "real-socket-three-node-test-secret"
 CONTROL_TOKEN = "real-socket-three-node-control-token"
+DEVICE_TOKEN = "real-socket-three-node-device-token"
 TCP_SECRET = b"real-socket-transfer-session-secret"
 
 
@@ -85,6 +86,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                     "PYTHONUNBUFFERED": "1",
                     "DF_RESCUE_SECRET": UDP_SECRET,
                     "DF_CONTROL_TOKEN": CONTROL_TOKEN,
+                    "DF_AUTH_TOKEN": DEVICE_TOKEN,
                     "DF_CONTROL_AUTH": "1",
                     "DF_HTTP_PORT": str(cls.http_ports[index]),
                     "DF_HEALTH_PORT": str(cls.health_ports[index]),
@@ -263,6 +265,20 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
         # Keep the sender and one recipient online while the second known peer is
         # genuinely offline. The fixed recipient snapshot must not make the online
         # peer wait for the unavailable device.
+        # Seed the real control-plane recipient snapshot with the two verified
+        # server2 peer identities. This makes both recipients fixed targets even
+        # though one process is about to be offline.
+        for peer_id in (peer_b, peer_c):
+            report = _http_json(a["http"], "/api/report", {
+                "token": DEVICE_TOKEN,
+                "device_id": peer_id,
+                "network": {"local_ip": "127.0.0.1"},
+                "battery": {},
+                "location": {},
+                "nearby_wifi": [],
+            })
+            self.assertEqual("success", report.get("status"), report)
+
         offline_process = c["process"]
         if os.name == "nt":
             offline_process.send_signal(signal.CTRL_BREAK_EVENT)
@@ -320,6 +336,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
             "PYTHONUNBUFFERED": "1",
             "DF_RESCUE_SECRET": UDP_SECRET,
             "DF_CONTROL_TOKEN": CONTROL_TOKEN,
+            "DF_AUTH_TOKEN": DEVICE_TOKEN,
             "DF_CONTROL_AUTH": "1",
             "DF_HTTP_PORT": str(self.http_ports[index]),
             "DF_HEALTH_PORT": str(self.health_ports[index]),
