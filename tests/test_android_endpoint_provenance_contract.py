@@ -206,5 +206,53 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("allowPrimaryListenerStart && !listenerRunning && activePrimary == null", refresh[secondary_reconcile:primary_start])
 
 
+    def test_primary_role_handoff_rebinds_listener_and_reconciles_former_primary_as_secondary(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+
+        def body(signature):
+            start = service.index(signature)
+            brace = service.index("{", start)
+            depth = 0
+            for index in range(brace, len(service)):
+                if service[index] == "{":
+                    depth += 1
+                elif service[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return service[brace + 1:index]
+            raise AssertionError(f"unterminated method: {signature}")
+
+        reconcile = body(
+            "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,\n"
+            "            Network preferredWifiNetwork, boolean allowPrimaryListenerStart)"
+        )
+        self.assertIn(
+            "LanChatListenerPathPlan.primaryListenerPathDiffersFromPlan(activePrimary, nextPlan)",
+            reconcile,
+        )
+        self.assertIn("activePrimaryPlanMismatch", reconcile)
+        self.assertIn('"primary-path-preference-changed: "', reconcile)
+        self.assertIn("requestRescueListenerRestart(restartReason", reconcile)
+
+        restart = body("private void requestRescueListenerRestart(String reason, String nextWifiFingerprint)")
+        self.assertIn("retireActivePrimaryListenerForRestart(true, null)", restart)
+        self.assertIn("reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)", restart)
+        self.assertIn("oldSocket.close()", restart)
+
+        primary = body("private void startRescueListener()")
+        old_owner_cleanup = primary.index("lanChatListenerRuntime.removeInstance(listenerInstance);", 
+                                           primary.index("onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance)"))
+        secondary_reconcile = primary.index(
+            "reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)", old_owner_cleanup
+        )
+        handoff = primary.index("if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged)",
+                                secondary_reconcile)
+        self.assertLess(old_owner_cleanup, secondary_reconcile)
+        self.assertLess(secondary_reconcile, handoff)
+
+
 if __name__ == "__main__":
     unittest.main()
