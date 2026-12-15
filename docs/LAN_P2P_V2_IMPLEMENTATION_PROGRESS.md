@@ -2602,3 +2602,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本次已从候选 TrackingService 调用链确认：固定目标逐个检查 route/backoff；任一目标使 `shouldDiscoverPeers` 成立后，同一 discovery window 会对当前 Plan 的全部 Secondary Paths 调用 `scheduleSecondaryPathPeerHellos()`。这证明触发范围是 path-scoped，但仍需证明重复 Outbox wake 是否会重复触发、是否违反资源/产品预期。
 - 当前唯一待办：补齐真正从 Outbox planner/retry entrypoint 进入的服务级测试，覆盖一次合法 Secondary 初始 beacon、B route refresh/ACK、C backoff 内重复 Outbox wake 的广播次数，以及 backoff 到期/恢复事件后的恢复；完成后再给 Step 1 结论。
 - 本记录不授权 runtime 修改、PR、合并、生产同步、APK 安装或真机升级。
+
+
+### Step 1 实际调用链复核补记（2026-12-15；尚未关闭）
+
+- 复核候选 `TrackingService.java` 的真实入口：`retryPendingLanChatMessages(boolean)` 从持久化 Store 读取 pending Outbox，再调用 `transmitLocalUdpMessage()` → `transmitLocalUdpMessageInternal()`；固定目标逐个解析 Peer×Path route。
+- 对固定目标，缺失 Route 时由该 Peer 自身 `LanPeerDiscoveryBackoff.isDue(peerId)` 控制；存在 Route 时由 `LanChatRetryPolicy.shouldProbePeerRoute()` 按 Route age 决定是否刷新。当前 `PEER_ROUTE_REFRESH_MS=30s`，`PEER_DISCOVERY_COOLDOWN_MS=30s`；缺失 Peer 的首次/第二次/后续 backoff 分别为 60s / 5min / 15min 上限。
+- 一旦任一固定目标使 `discoveryNeeded` 成立，`shouldDiscoverPeers` 通过共享 30s cooldown 后，会在同一发现窗口调度当前 Plan 的全部 Secondary Paths；每条 Secondary path 使用自身 UNICAST Listener Lease/Socket 发送 `peer.hello`。因此 B 的 Route age refresh 在机制上可以触发 Secondary path-wide HELLO，即使 C 的 peer-scoped backoff 尚未到期。
+- 这是“Peer-scoped targeted probe”与“Path-scoped broadcast discovery”的策略边界，不等于 C 被单独定向挑战。path-wide beacon 是为了发现新加入路径/网络的 Peer，当前代码将其限制为每个 Service 每 30s 至多一个主发现窗口；但 C 仍可能在其 backoff 期内收到由 B refresh 引发的广播。是否属于产品缺陷取决于对 path-wide discovery 的资源预算/预期，不可简单把 peer backoff 套到所有 path beacon，否则可能阻断新加入 Peer 的发现。
+- 当前可确认的正向证据：候选测试 `secondaryPathBeaconCanRunWhileUnrelatedFixedPeerIsInBackoff` 以真实 UDP Socket/Secondary Listener Lease 观察到 C 处于 backoff 时仍可发 path beacon。其限制：测试通过反射直接调用 Secondary scheduler；没有从 `retryPendingLanChatMessages()`/Outbox planner 触发，也没有构造 B 的 aged Route refresh 与 C 的长期 backoff 并测量多轮实际广播。
+- 因此 Step 1 当前结论为 `CHARACTERIZATION_PARTIAL / SERVICE_LEVEL_VALIDATION_PENDING`；不判定为 runtime defect，不修改代码，不关闭 Step 1，不进入 Step 2。
+- 下一项唯一工作：在隔离候选增加从真实 Outbox planner/retry entrypoint 进入的测试；以 B 已认证但达到 30s refresh age、C 处于第二次/后续 backoff 为主场景，记录 Secondary beacon 数量/间隔，并验证 C backoff 仅约束 targeted challenge、path beacon 是否按明确 30s 预算运行；加入新 Path 首发 positive control。随后必须执行 Android `testDebugUnitTest` 并绑定精确候选 SHA/CI。
