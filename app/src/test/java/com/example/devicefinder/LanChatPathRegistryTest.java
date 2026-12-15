@@ -694,4 +694,46 @@ public class LanChatPathRegistryTest {
         }
     }
 
+
+    @Test public void samePeerAndEndpointIpOnDifferentPathsRemainIndependent() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket sta = socket(), ap = socket();
+        String staPath = "sta|wlan0|192.168.1.20/24";
+        String apPath = "ap|ap0|192.168.1.20/24";
+        try {
+            registry.registerListener(staPath, sta, 111L);
+            registry.registerListener(apPath, ap, 222L);
+            InetSocketAddress sameEndpoint = endpoint("192.168.1.31");
+            registry.recordVerifiedPeer("same-peer", staPath, sameEndpoint,
+                    NOW, NOW + 100L, sta, 111L);
+            registry.recordVerifiedPeer("same-peer", apPath, sameEndpoint,
+                    NOW + 1L, NOW + 101L, ap, 222L);
+
+            List<LanChatPathRegistry.RouteBinding> bindings =
+                    registry.getFreshPeerRouteBindings("same-peer", NOW + 2L);
+            assertEquals("same peer/IP may be independently authenticated on two isolated paths",
+                    2, bindings.size());
+            assertNotEquals(bindings.get(0).route.pathFingerprint,
+                    bindings.get(1).route.pathFingerprint);
+            for (LanChatPathRegistry.RouteBinding binding : bindings) {
+                assertEquals(sameEndpoint, binding.route.endpoint);
+                assertTrue(registry.isCurrentBinding(binding));
+            }
+
+            assertTrue("retiring STA removes only its Peer×Path route",
+                    registry.removeListener(staPath, sta, 111L));
+            assertNull(registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 3L));
+            LanChatPathRegistry.RouteBinding surviving =
+                    registry.getFreshPeerRouteBinding("same-peer", apPath, NOW + 3L);
+            assertNotNull("same IP on the independent AP path remains authenticated", surviving);
+            assertSame(ap, surviving.listener.socket);
+            assertEquals(222L, surviving.route.listenerGeneration);
+            assertTrue(registry.isCurrentBinding(surviving));
+        } finally {
+            sta.close();
+            ap.close();
+        }
+    }
+
+
 }
