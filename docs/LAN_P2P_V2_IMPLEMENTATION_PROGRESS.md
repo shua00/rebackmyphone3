@@ -3158,3 +3158,16 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 与此前 Run #3483 的 Maven Central HTTP 429 区分：Run #3483 重跑后通过；Run #3488 Python 契约通过但 Android build 因本次 push 仅涉及 Python 测试文件而按 workflow 条件 skipped，不能作为 Android 验证；Run #3490 因 Android 测试文件更新而实际执行 Android build，所有 10 个 Jobs 均成功。
 - 对比基线 `eac37608819b8862185360a68f482321de060ae4`，候选代码范围仅 `TrackingService.java`、`TrackingServiceLifecycleTest.java`、`tests/test_lan_p2p_core.py` 三个文件；无协议、依赖、CI workflow 或 Python runtime 变更。
 - 生产权威分支复核 HEAD 仍为 `a16a473c39485874e2ed3d4dc9026cf82307ea64`；生产 runtime 未修改，未合并、未部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。本批自动化候选验证 CLOSED；真实设备、多网络和三机矩阵仍未通过，不能以 CI 替代。
+
+
+## 2026-12-16：LAN P2P v2 Candidate 第 1–3 批自动化收敛
+
+- 当前隔离 Candidate：`test/lan-p2p-log3776-recovery-20261215`；本次最终 HEAD `461c12dc88f1c13d7b216ee9f8fcf8a1075c348e`。以下均为 Candidate 自动化证据，不改变生产权威状态。
+- **第 1 批 Listener 与网络代际收敛：CLOSED（Candidate CI 层）**。最终代码 SHA `844f2d26746844246e0d9068f6b6c37fda7048fd`；Run [#3901](https://github.com/shua00/rebackmyphone3/actions/runs/49600126192) completed/success，10/10 Jobs success。有限失败预算仅在当前 Listener Lease/Ingress READY 且代际校验通过后清零；旧 Worker 使用 compare-and-remove，不能清除替代 Listener 的重试状态。
+- **第 2 批多路径独立发现与认证：CLOSED（Candidate CI 层）**。最终测试提交 `07463570918777b51cb6d371897e1ffd316579d3`；Run [#3902](https://github.com/shua00/rebackmyphone3/actions/runs/49604619669) completed/success，10/10 Jobs success。新增同一 Peer、同一 endpoint IP 在 STA/AP 两条独立 Path 上并存与单 Path 撤销隔离测试；撤销 STA 不得撤销 AP RouteBinding。未修改本批生产路由状态机。
+- **第 3 批消息可靠性与独立恢复：CLOSED（Candidate CI 层）**。最终 SHA `461c12dc88f1c13d7b216ee9f8fcf8a1075c348e`；Run [#3906](https://github.com/shua00/rebackmyphone3/actions/runs/49666407175) completed/success，10/10 Jobs success。Python 731 tests / 2 skipped；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功；Linux/Windows 三节点模拟器、Rescue2、Windows Socket Binding、Server2 生命周期和 Armbian 最小包均成功。
+- 第 3 批新增两组回归：`LanChatTargetDatagramDispatcherTest.fragmentedFallbackResumesOnlyUnackedWindowAndKeepsFinalAckSeparate` 验证长消息分片在 Path A Socket 真实失败后由 Path B 继续发送，只发送未确认分片，分片 ACK bitmap 与最终消息 ACK 分离；`PendingLanChatReceiveTest` 验证普通消息多路径 ACK fan-out 只接受相同不可变正文、持久化成功后才允许重复 ACK、Inbox commit 失败不得返回 ACK_NOW。
+- 同时复核既有接收/持久化测试：分片会话重启后续传、Inbox commit 先于最终 ACK、最终 ACK 丢失后的 completion probe、Path A ACK 丢失后 Path B 收敛独立 Outbox/Inbox ledger、Listener 撤销后的 ACK Receipt 精确持久化，以及主路径失败后的有界备用路径 dispatch。没有发现足以支持修改生产运行时状态机的反例，因此本批只补测试，不扩大 runtime 改动。
+- 修正过程如实记录：Run #3904/#3905 的 Android 编译发现新增测试插入点遗留方法声明边界错误；修正提交 `461c12d` 后 Run #3906 全部通过。未跳过 Android gate，也未放宽断言。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16939546447`，897,275 bytes，SHA-256 `cc90ccac8b4718b37e76b511396be6286a521d424e50ef7186351a09ca4dcf05`；Armbian Artifact ID `16937644491`，123,281 bytes。
+- **范围边界：** 第 1–3 批仅表示 Candidate 代码/自动化门禁收敛，不代表 ZTE、Note 8、Redmi 4X 三机真实网络矩阵通过。402↔CMCC 切换、双向普通/长消息、ACK/重传、端点离线与恢复速度、空闲资源和 OEM 网络行为仍由第 4 批真机验收；第 4 批尚未启动。生产 runtime 未因本轮变更而修改；未合并、未部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
