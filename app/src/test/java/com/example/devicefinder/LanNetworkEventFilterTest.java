@@ -211,4 +211,33 @@ public class LanNetworkEventFilterTest {
         assertEquals(1, filter.trackedNetworkCountForTest());
     }
 
+
+    @Test
+    public void replacementWifiNetworkWithSameInterfaceAndAddressStartsANewPathEpoch() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network oldSta = ShadowNetwork.newInstance(401);
+        Network replacementSta = ShadowNetwork.newInstance(402);
+        String sameLocalTuple = "wlan0|[192.168.1.42/24]|[0.0.0.0/0 via 192.168.1.1]";
+        String replacementGateway = "wlan0|[192.168.1.42/24]|[0.0.0.0/0 via 192.168.1.254]";
+
+        assertTrue(filter.onAvailable(oldSta));
+        assertTrue(filter.shouldRefreshForLinkSnapshot(oldSta, sameLocalTuple));
+        assertFalse(filter.shouldRefreshForLinkSnapshot(oldSta, sameLocalTuple));
+
+        // R4X moved from SSID 402 to CMCC-gyw1106 while retaining wlan0 and 192.168.1.42.
+        // Network identity, not SSID/IP/interface equality, defines the new callback epoch.
+        assertTrue("a replacement Android Network must be admitted even with the same local tuple",
+                filter.onAvailable(replacementSta));
+        assertTrue("the replacement Network needs its own initial LinkProperties baseline",
+                filter.shouldRefreshForLinkSnapshot(replacementSta, sameLocalTuple));
+        assertFalse("an exact repeated replacement snapshot must be suppressed",
+                filter.shouldRefreshForLinkSnapshot(replacementSta, sameLocalTuple));
+        assertTrue("a real gateway/route update must still trigger reconciliation",
+                filter.shouldRefreshForLinkSnapshot(replacementSta, replacementGateway));
+
+        // A delayed loss from the old Network must not erase the replacement's state.
+        assertTrue(filter.onLost(oldSta));
+        assertFalse("late old-Network loss cannot reset the replacement baseline",
+                filter.shouldRefreshForLinkSnapshot(replacementSta, replacementGateway));
+    }
 }
