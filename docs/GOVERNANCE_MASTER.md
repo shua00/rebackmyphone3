@@ -1463,3 +1463,13 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - 证据边界：这是候选分支单元测试/源代码契约/跨语言 CI 通过，不是 ZTE、Note8、R4X 真机多路径 ACK/空口回程测试；不能据此宣称 Android 实际设备消息已闭环。
 - 生产权威分支复核：`feature/lan-p2p-v2-only` 的 TrackingService Blob 仍为 `b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03`，Governance Master Blob 仍为 `279b5585542a99dd1cfaeaec4c518ddc94f73c02`；生产分支未修改，生产同步未授权。
 - Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## GOV-2026-12-16 — 三阶段演进路线与独立能力优先
+
+- 用户确认采用“三阶段演进”：阶段 A 端点独立能力完成与验证；阶段 B 定义协同接口、证据模型和隔离边界；阶段 C 实现可插拔、可开关的端点协同。
+- 当前只推进阶段 A。阶段 B 的架构约束先行记录，但不提前引入完整协同运行时；阶段 C 必须等阶段 A 准入条件全部满足、阶段 B 边界审查通过后再启动。
+- 核心约定：协同 OFF 是完整、正常、可独立运行的基础模式，不是降级模式。协同 ON 只能增加观察视角、候选提示、交叉验证和恢复加速，不能拥有本地 Path Generation、Listener Lease、Socket/Resource Owner，也不能直接授权 payload TX/ACK。
+- 协同信息必须带来源、时间、作用域、有效期和撤销语义；远端事实不能覆盖本端观察。本端仍须在自己的当前 Peer×Path 上完成身份认证、双向可达验证和发送授权。
+- 阶段 A 准入条件包括：单端点独立发现/认证/双向验证/消息与 ACK；多路径库存和 Listener 所有权正确；默认 MOBILE/VPN 不误撤 LAN Path；主路径角色交接与新旧代际竞态正确；endpoint hint 不授权发送且失败可退回独立发现；其他端点全部离线时仍可独立恢复；关键行为具备自动化与代表性真机证据；空闲资源符合事件驱动原则。
+- 本事件只更新 Candidate 架构/治理文档，不修改运行时代码、协议、数据库、依赖或生产分支。当前 Candidate 基线为 `79326523411337b941d23aa3ed712fc38a3117e2`；本次文档提交与后续 CI 证据应另行记录。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
