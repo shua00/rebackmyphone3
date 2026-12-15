@@ -344,3 +344,12 @@ Network Model Patch 是对知识/规则的版本化增量，不是下载或执�
 - 不引入没有数据支撑的复杂加权评分或在线机器学习；
 - 不允许远端观察或模型补丁直接授予可达性、认证或转发权限；
 - 不为未来跨路由能力增加普通 LAN 单路径的常驻扫描、线程、定时器或无效探测。
+
+
+## 10. 设备通信平台长期方向索引（2026-12-15）
+
+产品级长期方向、Chat / File Transfer / Command 业务边界、共享通信底座、Phase 0–4 路线图、短期任务和设计治理框架，统一见 [DEVICE_COMMUNICATION_PLATFORM_STRATEGY_AND_ROADMAP.md](DEVICE_COMMUNICATION_PLATFORM_STRATEGY_AND_ROADMAP.md)。
+
+本节只建立架构专题之间的索引，不重复维护第二份路线图。本文第 1–9 节继续作为 Network Awareness、Peer×Path、路径选择、跨网络认知及其技术约束的详细设计；新路线图负责产品目标、业务分层和阶段退出条件。若两者出现冲突，以本文件既有路径安全/生命周期约束及 GOVERNANCE_MASTER.md 的治理门槛为准，路线图不得放宽它们。
+
+新增方向的核心边界：共享身份、发现候选、网络事实、已验证路径、会话和传输能力；Chat、File、Command 各自保留协议、授权、可靠性账本、ACK/幂等和资源预算。当前仍优先完成 LAN P2P 真实设备可靠性验证；Phase 1 及以后均不得提前实施。
