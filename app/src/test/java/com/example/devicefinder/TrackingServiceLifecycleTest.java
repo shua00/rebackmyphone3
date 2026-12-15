@@ -2606,6 +2606,37 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    private static final class FailOnceRedirectingDatagramSocket extends DatagramSocket {
+        final java.util.concurrent.atomic.AtomicBoolean failFirstChat =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        final java.util.concurrent.atomic.AtomicInteger injectedFailures =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final InetSocketAddress helloTarget;
+
+        FailOnceRedirectingDatagramSocket(int port, Inet4Address localAddress,
+                InetSocketAddress helloTarget) throws java.net.SocketException {
+            super(new InetSocketAddress(localAddress, port));
+            this.helloTarget = helloTarget;
+        }
+
+        @Override public synchronized void send(DatagramPacket packet) throws java.io.IOException {
+            JSONObject envelope = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                    packet.getLength(), "your_private_secret_key");
+            String type = envelope.optString("type", "");
+            if ("chat.message".equals(type) && failFirstChat.compareAndSet(true, false)) {
+                injectedFailures.incrementAndGet();
+                throw new java.net.SocketException("injected one-shot primary UDP failure");
+            }
+            if ("peer.hello".equals(type)) {
+                DatagramPacket redirected = new DatagramPacket(packet.getData(), packet.getOffset(),
+                        packet.getLength(), helloTarget.getAddress(), helloTarget.getPort());
+                super.send(redirected);
+                return;
+            }
+            super.send(packet);
+        }
+    }
+
     private static final class ServiceDatagramEndpoint {
         final TrackingService service;
         final LanNetworkPath path;
@@ -2660,6 +2691,14 @@ public class TrackingServiceLifecycleTest {
     private static ServiceDatagramEndpoint installServiceDatagramEndpoint(
             TrackingService service, String iface, Inet4Address localAddress,
             int prefixLength, int port, String databaseNamespace) throws Exception {
+        return installServiceDatagramEndpoint(service, iface, localAddress, prefixLength,
+                port, databaseNamespace, new DatagramSocket(port, localAddress), null);
+    }
+
+    private static ServiceDatagramEndpoint installServiceDatagramEndpoint(
+            TrackingService service, String iface, Inet4Address localAddress,
+            int prefixLength, int port, String databaseNamespace,
+            DatagramSocket socket, Inet4Address broadcastAddress) throws Exception {
         Thread startup = (Thread) field(service, "startupThread");
         if (startup != null) {
             startup.interrupt();
@@ -2675,13 +2714,12 @@ public class TrackingServiceLifecycleTest {
         LanChatListenerRuntime runtime =
                 (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
         LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
-                iface, localAddress, prefixLength, null);
+                iface, localAddress, prefixLength, broadcastAddress);
         lifecycle.reconcileCompletePlan(Collections.singletonList(path));
         LanPathVersion version = lifecycle.versionFor(path.identity());
         assertNotNull("isolated service endpoint must have a current Path Version", version);
         LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
-        DatagramSocket socket = new DatagramSocket(port, localAddress);
-        socket.setSoTimeout(3500);
+        socket.setSoTimeout(6000);
         LanChatListenerRuntime.Lease lease = runtime.register(
                 path.snapshotFingerprint(), socket, version, owner);
         LanChatDispatchContext context = LanChatDispatchContext.capture(
@@ -4057,6 +4095,182 @@ public class TrackingServiceLifecycleTest {
             if (socketA != null) socketA.close();
             if (socketB != null) socketB.close();
             controller.destroy();
+        }
+    }
+
+    @Test
+    public void productionOutboxAutomaticallyRediscoversAfterRealUdpFailureAndPersistsAck()
+            throws Exception {
+        final String peerA = "android-outbox-recovery-a";
+        final String peerB = "android-outbox-recovery-b";
+        final String messageId = "production-outbox-recovery-" + System.nanoTime();
+        final String body = "durable message must survive a real primary UDP failure";
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<TrackingService> controllerA =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceController<TrackingService> controllerB =
+                Robolectric.buildService(TrackingService.class).create();
+        ServiceDatagramEndpoint endpointA = null;
+        ServiceDatagramEndpoint endpointB = null;
+        try {
+            TrackingService serviceA = controllerA.get();
+            TrackingService serviceB = controllerB.get();
+            Inet4Address broadcast = broadcastForPrefix(local.address, local.prefixLength);
+            FailOnceRedirectingDatagramSocket faultSocket =
+                    new FailOnceRedirectingDatagramSocket(8889, local.address,
+                            new InetSocketAddress(local.address, 8888));
+            endpointA = installServiceDatagramEndpoint(serviceA,
+                    local.interfaceName, local.address, local.prefixLength, 8889,
+                    "outbox-recovery-a", faultSocket, broadcast);
+            endpointB = installServiceDatagramEndpoint(serviceB,
+                    local.interfaceName, local.address, local.prefixLength, 8888,
+                    "outbox-recovery-b");
+            attachEndpointAsPrimarySender(endpointA);
+
+            // SharedPreferences is process-wide in Robolectric. Keep A's identity until
+            // its first message and HELLO are constructed; switch to B only for B ingress.
+            setTestDeviceId(serviceA, peerA);
+            long now = System.currentTimeMillis();
+            long verifiedAt = android.os.SystemClock.elapsedRealtime();
+            LanChatPathRegistry registryA =
+                    (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
+            LanChatPathRegistry registryB =
+                    (LanChatPathRegistry) field(serviceB, "lanChatPathRegistry");
+            registryA.recordVerifiedPeer(peerB, endpointA.path.snapshotFingerprint(),
+                    new InetSocketAddress(local.address, 8888),
+                    verifiedAt, verifiedAt + 60000L, endpointA.socket, endpointA.lease.generation);
+            // B already knows A's exact return path, so its HELLO handler can reply without
+            // starting a reverse challenge unrelated to this one-way Outbox recovery test.
+            registryB.recordVerifiedPeer(peerA, endpointB.path.snapshotFingerprint(),
+                    new InetSocketAddress(local.address, 8889),
+                    verifiedAt, verifiedAt + 60000L, endpointB.socket, endpointB.lease.generation);
+            setField(serviceA, "lastPeerDiscoveryAt", verifiedAt);
+
+            java.util.Map<String, InetSocketAddress> fixedRecipients =
+                    Collections.singletonMap(peerB, new InetSocketAddress(local.address, 8888));
+            assertTrue(endpointA.store.enqueueWithRecipientSnapshot(messageId, peerA,
+                    body, now, fixedRecipients));
+
+            Method retry = TrackingService.class.getDeclaredMethod(
+                    "retryPendingLanChatMessages", boolean.class);
+            retry.setAccessible(true);
+            retry.invoke(serviceA, true);
+
+            long failureDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
+            while (faultSocket.injectedFailures.get() == 0 && System.nanoTime() < failureDeadline) {
+                Thread.sleep(10L);
+            }
+            assertEquals("the first production Outbox chat datagram must hit the injected real IOException",
+                    1, faultSocket.injectedFailures.get());
+            long revokeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (registryA.getFreshPeerRouteBinding(peerB,
+                    endpointA.path.snapshotFingerprint(),
+                    android.os.SystemClock.elapsedRealtime()) != null
+                    && System.nanoTime() < revokeDeadline) {
+                Thread.sleep(10L);
+            }
+            assertNull("real send failure must revoke the exact Peer×Path route",
+                    registryA.getFreshPeerRouteBinding(peerB, endpointA.path.snapshotFingerprint(),
+                            android.os.SystemClock.elapsedRealtime()));
+            assertEquals("final route loss must reopen discovery despite the previous cooldown",
+                    0L, field(serviceA, "lastPeerDiscoveryAt"));
+
+            setTestDeviceId(serviceB, peerB);
+            DatagramPacket hello = receiveDatagram(endpointB.socket);
+            JSONObject helloEnvelope = LanP2pProtocol.decode(
+                    hello.getData(), hello.getOffset(), hello.getLength(),
+                    "your_private_secret_key");
+            assertEquals("the Outbox recovery retry must emit a fresh peer.hello",
+                    "peer.hello", helloEnvelope.optString("type"));
+            assertFalse("recovery HELLO must carry a challenge nonce",
+                    helloEnvelope.optString("nonce", "").isEmpty());
+            serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, hello,
+                    android.os.SystemClock.elapsedRealtime(), endpointB.context);
+
+            DatagramPacket peerAck = receiveDatagram(endpointA.socket);
+            JSONObject peerAckEnvelope = LanP2pProtocol.decode(
+                    peerAck.getData(), peerAck.getOffset(), peerAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("receiver must authenticate the fresh HELLO with peer.ack",
+                    "peer.ack", peerAckEnvelope.optString("type"));
+            setTestDeviceId(serviceA, peerA);
+            serviceA.handleSecondaryLanRealtimePacket(endpointA.socket, peerAck,
+                    android.os.SystemClock.elapsedRealtime(), endpointA.context);
+
+            long routeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
+            LanChatPathRegistry.RouteBinding restored = null;
+            while (System.nanoTime() < routeDeadline) {
+                restored = registryA.getFreshPeerRouteBinding(peerB,
+                        endpointA.path.snapshotFingerprint(),
+                        android.os.SystemClock.elapsedRealtime());
+                if (restored != null) break;
+                Thread.sleep(10L);
+            }
+            assertNotNull("authenticated peer.ack must restore the current path-scoped route", restored);
+            assertTrue("restored route must retain the exact current listener lease",
+                    restored.isCurrentAndUsable() && registryA.isCurrentBinding(restored));
+
+            DatagramPacket delivered = null;
+            long deliveryDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8L);
+            while (System.nanoTime() < deliveryDeadline) {
+                DatagramPacket candidate = receiveDatagram(endpointB.socket);
+                JSONObject envelope = LanP2pProtocol.decode(candidate.getData(),
+                        candidate.getOffset(), candidate.getLength(), "your_private_secret_key");
+                String type = envelope.optString("type", "");
+                if ("peer.hello".equals(type)) {
+                    // Remaining copies of the same broadcast nonce are deduplicated by B.
+                    serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, candidate,
+                            android.os.SystemClock.elapsedRealtime(), endpointB.context);
+                } else if ("chat.message".equals(type)) {
+                    delivered = candidate;
+                    break;
+                } else {
+                    throw new AssertionError("unexpected recovery ingress packet type=" + type);
+                }
+            }
+            assertNotNull("verified peer route must wake Outbox and resend the original message",
+                    delivered);
+            JSONObject deliveredEnvelope = LanP2pProtocol.decode(
+                    delivered.getData(), delivered.getOffset(), delivered.getLength(),
+                    "your_private_secret_key");
+            assertEquals(messageId, deliveredEnvelope.optString("message_id"));
+            setTestDeviceId(serviceB, peerB);
+            serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, delivered,
+                    android.os.SystemClock.elapsedRealtime(), endpointB.context);
+
+            DatagramPacket chatAck = receiveDatagram(endpointA.socket);
+            JSONObject chatAckEnvelope = LanP2pProtocol.decode(
+                    chatAck.getData(), chatAck.getOffset(), chatAck.getLength(),
+                    "your_private_secret_key");
+            assertEquals("receiver must return the final durable message ACK",
+                    "chat.ack", chatAckEnvelope.optString("type"));
+            assertEquals(messageId, chatAckEnvelope.optString("message_id"));
+            setTestDeviceId(serviceA, peerA);
+            serviceA.handleSecondaryLanRealtimePacket(endpointA.socket, chatAck,
+                    android.os.SystemClock.elapsedRealtime(), endpointA.context);
+            awaitTargetStatus(endpointA.store, messageId, peerB, "acked");
+
+            List<LanChatStore.Target> targets = endpointA.store.loadTargets(messageId);
+            assertEquals(1, targets.size());
+            assertEquals("acked", targets.get(0).status);
+            assertTrue("durable Outbox must record both the failed send and successful retry",
+                    targets.get(0).attemptCount >= 2);
+            assertEquals("exactly one primary send failure must be injected",
+                    1, faultSocket.injectedFailures.get());
+            android.database.Cursor inbox = endpointB.store.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*) FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{"android:" + peerB, peerA, messageId});
+            try {
+                assertTrue(inbox.moveToFirst());
+                assertEquals("retransmission must persist exactly one inbox row", 1, inbox.getInt(0));
+            } finally {
+                inbox.close();
+            }
+        } finally {
+            if (endpointA != null) endpointA.retire();
+            if (endpointB != null) endpointB.retire();
+            controllerA.destroy();
+            controllerB.destroy();
         }
     }
 
