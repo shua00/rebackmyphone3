@@ -473,11 +473,12 @@ public class TrackingService extends Service implements LocationListener {
     private final java.util.Set<String> lanChatAckGraceInFlight =
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
-    // Preserve FIFO send order while discovery/ACK state is shared across messages.
-    // Fair admission prevents a long retry batch from repeatedly barging ahead of fresh user sends.
-    // Keep cross-lane serialization until per-stage measurements identify a safe narrower boundary.
+    // Fair admission assigns a stable FIFO ticket; expensive route preparation happens outside
+    // the lock, while the ticket gate preserves actual payload dispatch order.
     private final java.util.concurrent.locks.ReentrantLock lanChatTransmitLock =
             new java.util.concurrent.locks.ReentrantLock(true);
+    private final LanChatTransmitOrderGate lanChatTransmitOrderGate =
+            new LanChatTransmitOrderGate();
     // Invalidates queued sends and listener startups whenever the Wi-Fi LAN path changes.
     private final java.util.concurrent.atomic.AtomicLong lanSocketGeneration =
             new java.util.concurrent.atomic.AtomicLong(0L);
@@ -8468,8 +8469,9 @@ public class TrackingService extends Service implements LocationListener {
             }
             // Persisted endpoints remain discovery candidates; no address resolution is
             // needed here because directed challenges resolve them on the probe executor.
-            // Wait for the FIFO transmit turn before charging this message's retry epoch.
-            // Time spent queued behind another sender is not a delivery attempt.
+            // Reserve FIFO order under the fair admission lock, then release it before route
+            // preparation. A later sender may prepare concurrently but cannot overtake this ticket.
+            long transmitOrderTicket = -1L;
             long lockRequestedAt = android.os.SystemClock.elapsedRealtime();
             int queueDepthAtRequest = lanChatTransmitLock.getQueueLength();
             lanChatTransmitLock.lock();
@@ -8509,13 +8511,7 @@ public class TrackingService extends Service implements LocationListener {
                     return;
                 }
                 attemptAdmitted = true;
-                if (!serviceDestroyed) {
-                    transmitLocalUdpMessageInternal(message, messageId, socket, socketGeneration,
-                            preparedTargets, targetLoadMs, senderPeerId, preparedPeerPackets,
-                            preparedPeerFragmentPackets, preparedBroadcastData, preparedBroadcastFragments,
-                            packetBuildMs, preparedBroadcastAddress,
-                            preLockBroadcastLookupMs);
-                }
+                transmitOrderTicket = lanChatTransmitOrderGate.reserve();
             } finally {
                 long lockHoldMs = android.os.SystemClock.elapsedRealtime() - lockAcquiredAt;
                 if (lockHoldMs >= 150L) {
@@ -8525,6 +8521,20 @@ public class TrackingService extends Service implements LocationListener {
                             + " thread=" + Thread.currentThread().getName());
                 }
                 lanChatTransmitLock.unlock();
+            }
+            if (transmitOrderTicket >= 0L) {
+                try {
+                    if (!serviceDestroyed) {
+                        transmitLocalUdpMessageInternal(message, messageId, socket, socketGeneration,
+                                preparedTargets, targetLoadMs, senderPeerId, preparedPeerPackets,
+                                preparedPeerFragmentPackets, preparedBroadcastData, preparedBroadcastFragments,
+                                packetBuildMs, preparedBroadcastAddress,
+                                preLockBroadcastLookupMs, transmitOrderTicket);
+                    }
+                } finally {
+                    // A stale/failed preparation must also retire its ticket so later sends progress.
+                    lanChatTransmitOrderGate.complete(transmitOrderTicket);
+                }
             }
         } catch (Exception e) {
             FileLogger.log(this, "CHAT", "⚠️ LAN 对讲发送/恢复异常: " + e.getClass().getSimpleName());
@@ -8825,7 +8835,8 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets,
             final byte[] preparedBroadcastData, final java.util.List<byte[]> preparedBroadcastFragments,
             long packetBuildMs,
-            final String preparedBroadcastAddress, long preLockBroadcastLookupMs) {
+            final String preparedBroadcastAddress, long preLockBroadcastLookupMs,
+            long transmitOrderTicket) {
         final long preparationStartedAt = android.os.SystemClock.elapsedRealtime();
         if (!isCurrentLanChatSocket(socket, socketGeneration)) {
             FileLogger.log(this, "CHAT", "ℹ️ P2P send rejected for stale UDP socket generation message=" + messageId);
@@ -9169,8 +9180,6 @@ public class TrackingService extends Service implements LocationListener {
             }
             }
         }
-        routeProbeMs = Math.max(0L, android.os.SystemClock.elapsedRealtime()
-                - routeProbeStartedAt);
         java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints = new java.util.HashMap<>();
         java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings =
                 new java.util.HashMap<>();
@@ -9228,6 +9237,19 @@ public class TrackingService extends Service implements LocationListener {
                         + target.peerId + " path=" + preferredChatPath);
             }
         }
+        routeProbeMs = Math.max(0L, android.os.SystemClock.elapsedRealtime()
+                - routeProbeStartedAt);
+        long fifoWaitStartedAt = android.os.SystemClock.elapsedRealtime();
+        if (!lanChatTransmitOrderGate.awaitTurn(transmitOrderTicket)) {
+            FileLogger.log(this, "CHAT", "P2P FIFO ticket interrupted before dispatch message=" + messageId);
+            return;
+        }
+        long fifoWaitMs = android.os.SystemClock.elapsedRealtime() - fifoWaitStartedAt;
+        if (!isCurrentLanChatSocket(socket, socketGeneration)
+                || !socketDispatchContext.isCurrent()) {
+            FileLogger.log(this, "CHAT", "P2P dispatch snapshot expired before FIFO turn message=" + messageId);
+            return;
+        }
         java.util.Set<String> awaitingPeerIds = java.util.Collections.newSetFromMap(
                 new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
         awaitingPeerIds.addAll(dispatchEndpoints.keySet());
@@ -9259,14 +9281,15 @@ public class TrackingService extends Service implements LocationListener {
         pendingChatAckStartedAt.put(messageId, android.os.SystemClock.elapsedRealtime());
         pendingChatAcks.put(messageId, ack);
         long preparationMs = android.os.SystemClock.elapsedRealtime() - preparationStartedAt;
-        if (preparationMs >= 100L) {
-            FileLogger.log(this, "CHAT", "P2P 发送锁内准备耗时 message=" + messageId
-                    + " lockMs=" + preparationMs
+        if (preparationMs >= 100L || fifoWaitMs >= 150L) {
+            FileLogger.log(this, "CHAT", "P2P FIFO发送准备耗时 message=" + messageId
+                    + " prepareMs=" + preparationMs
+                    + " fifoWaitMs=" + fifoWaitMs
                     + " preLockBroadcastLookupMs=" + broadcastLookupMs
                     + " preLockTargetDbMs=" + targetLoadMs
                     + " routeProbeMs=" + routeProbeMs
                     + " preLockPacketBuildMs=" + packetBuildMs
-                    + " otherLockMs=" + Math.max(0L, preparationMs - routeProbeMs));
+                    + " otherPrepareMs=" + Math.max(0L, preparationMs - routeProbeMs - fifoWaitMs));
         }
         FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送"
                 + "，固定目标快照=" + fixedTargetCount
