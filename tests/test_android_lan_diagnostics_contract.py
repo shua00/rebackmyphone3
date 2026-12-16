@@ -9,6 +9,12 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         cls.service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
             encoding="utf-8"
         )
+        cls.activity = (root / "app/src/main/java/com/example/devicefinder/diagnostics/DiagnosticHistoryActivity.java").read_text(
+            encoding="utf-8"
+        )
+        cls.bundle = (root / "app/src/main/java/com/example/devicefinder/diagnostics/DiagnosticBundleExporter.java").read_text(
+            encoding="utf-8"
+        )
 
     def test_challenge_timeout_captures_elapsed_time_and_device_power_state(self):
         timeout_start = self.service.index("private void logPeerChallengeTimeout(")
@@ -80,6 +86,41 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
 
         # The raw builder is only called by the measured wrapper and appears once as its declaration.
         self.assertEqual(2, self.service.count("buildAuthenticatedLanChatFragmentPackets("))
+
+    def test_existing_rescue_upload_command_carries_diagnostic_history_without_server_changes(self):
+        upload_start = self.service.index("private void uploadLog(final String tempUrl, final boolean clearAfter)")
+        upload_end = self.service.index("\n    }", upload_start)
+        upload = self.service[upload_start:upload_end]
+        self.assertIn("refreshDiagnosticHistorySnapshotForUpload();", upload)
+        self.assertIn('"diagnostic_history.json".equals(name)', upload)
+        self.assertIn("application/gzip", upload)
+        self.assertIn('if (runtimeLog && file.delete())', upload)
+        self.assertIn("FIND_ME_UPLOAD_LOG:", self.service)
+        self.assertIn("uploadLog(tempUrl, clearAfter)", self.service)
+
+        bridge_start = self.service.index("private void refreshDiagnosticHistorySnapshotForUpload()")
+        bridge_end = self.service.index("private void uploadLog(", bridge_start)
+        bridge = self.service[bridge_start:bridge_end]
+        self.assertIn("BuildConfig.DIAGNOSTICS_ENABLED", bridge)
+        self.assertIn("DiagnosticBundleExporter", bridge)
+        self.assertIn("refreshHistorySnapshot", bridge)
+
+    def test_complete_bundle_uses_consistent_history_snapshot_and_excludes_raw_database_files(self):
+        self.assertIn("DiagnosticRunHistoryStore.MAX_HISTORY", self.bundle)
+        self.assertIn("reports/\\" + " + HISTORY_FILE_NAME", self.bundle)
+        self.assertIn("logs/\\" + " + file.getName()", self.bundle)
+        self.assertIn("manifest.json", self.bundle)
+        self.assertIn("sha256", self.bundle)
+        self.assertIn("raw DB/WAL files are intentionally excluded", self.bundle)
+        self.assertIn("MAX_INCLUDED_LOG_BYTES", self.bundle)
+        self.assertIn("MAX_INCLUDED_LOG_FILES", self.bundle)
+
+    def test_diagnostic_ui_exposes_complete_export_and_existing_upload_channel(self):
+        self.assertIn("导出完整诊断包", self.activity)
+        self.assertIn("上传诊断资料（复用现有日志通道）", self.activity)
+        self.assertIn('intent.setAction("ACTION_UPLOAD_LOG")', self.activity)
+        self.assertIn("DiagnosticBundleExporter.writeZip", self.activity)
+        self.assertIn("REQUEST_SAVE_BUNDLE", self.activity)
 
     def test_observability_does_not_change_discovery_or_retry_tuning(self):
         policy = (
