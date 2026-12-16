@@ -3171,3 +3171,14 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 修正过程如实记录：Run #3904/#3905 的 Android 编译发现新增测试插入点遗留方法声明边界错误；修正提交 `461c12d` 后 Run #3906 全部通过。未跳过 Android gate，也未放宽断言。
 - Android Artifact `app-diagnostic-and-slim-apks` ID `16939546447`，897,275 bytes，SHA-256 `cc90ccac8b4718b37e76b511396be6286a521d424e50ef7186351a09ca4dcf05`；Armbian Artifact ID `16937644491`，123,281 bytes。
 - **范围边界：** 第 1–3 批仅表示 Candidate 代码/自动化门禁收敛，不代表 ZTE、Note 8、Redmi 4X 三机真实网络矩阵通过。402↔CMCC 切换、双向普通/长消息、ACK/重传、端点离线与恢复速度、空闲资源和 OEM 网络行为仍由第 4 批真机验收；第 4 批尚未启动。生产 runtime 未因本轮变更而修改；未合并、未部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+## 2026-12-16：第 4 批 STA/AP 并存 Path Set 与热点状态收敛（Candidate 自动化验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；最终代码提交：`de68b7db9d550bf72e67a086873b76f32ac64b0b`。
+- 修复 STA/AP 并存时的过度 fail-closed：对 ConnectivityManager 可枚举、Capabilities/LinkProperties 元数据完整，但没有可用 LAN IPv4 的 Wi-Fi Network，不再把整个快照标记为 incomplete；该 Network 不作为可发布 LAN Path，独立的本地接口/AP 候选仍可进入 Path Set。元数据读取失败等真正不完整情况仍保持 fail-closed。
+- 新增回归：无可用 LAN IPv4 的 Wi-Fi Network 不得被发布为 LAN Path；同一输入下有效独立 AP 候选必须保留。Android `LanNetworkSnapshotBuilderTest` 覆盖两种边界。
+- 热点状态事件改为按状态策略处理：ENABLING、DISABLING、UNKNOWN 不触发新的 Path Snapshot 发布，避免接口枚举短暂缺失时过早撤销仍有效路径；ENABLED、DISABLED、FAILED 触发 reconcile；TETHER 状态事件仍独立触发 reconcile。新增 `LanHotspotStateTest` 覆盖状态策略。
+- 完整 CI Run [#3910](https://github.com/shua00/rebackmyphone3/actions/runs/49686501900)，run ID `49686501900`，completed/success，10/10 Jobs success。Android build（包含本次 unit tests、Debug APK、Slim Release APK）、Python、Windows Socket Binding、Server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian 最小包全部通过。逐文件提交产生的中间 Run #3907/#3908 因文件尚未齐全而编译失败；最终完整提交对应的 Run #3910 是验收依据。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16949855906`，897,762 bytes；下载 ZIP SHA-256 `535fa5ecd38e0cb93dcb8658188733ecca5d375ef524f502d51443e5a33b5c60`。解包后 Debug APK 536,864 bytes，SHA-256 `596a5b6452de8fc49a5ac6b146aeb4e28a60bcfd10e2276a6e929d2b33f81fdb`；Slim Release unsigned APK 368,403 bytes，SHA-256 `e28e8a73110db8f0e2c3fee0a552a8f255439f108bae743c0f809bbe404e6f5e`。Armbian Artifact ID `16948726761`，123,281 bytes。
+- **证据边界：** 本批仅关闭 Candidate 自动化验收。真实 ZTE STA 未连接 Wi-Fi + AP 并存、热点启停中路径保留、三机普通路由互发现及消息验收仍待真机验证；不能由单元测试/CI 推断现场问题已解决。
+- 生产权威分支未修改，未合并、未部署；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
