@@ -6484,12 +6484,15 @@ public class TrackingServiceLifecycleTest {
             assertEquals("a backoff-suppressed inbound HELLO must not reserve a challenge admission",
                     0, ((DirectedChallengeAdmissionRegistry)
                             field(service, "directedChallengeAdmissions")).size());
+            boolean challengeReceived = false;
             try {
                 receiveDatagram(endpoint.socket);
-                fail("an inbound HELLO during active peer backoff must not emit a directed challenge");
+                challengeReceived = true;
             } catch (java.net.SocketTimeoutException expected) {
                 // No challenge packet is the expected bounded behavior.
             }
+            assertFalse("an inbound HELLO during active peer backoff must not emit a directed challenge",
+                    challengeReceived);
             assertEquals("suppression must not advance the existing peer miss counter",
                     1, backoff.consecutiveMisses(offlinePeer));
         } finally {
