@@ -2645,3 +2645,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 测试断言调整：仍校验两名收件人 `acked`、fragment_count=29、bitmap 长度为 29 且仅含 0/1；删除“acked 必须意味着历史 fragment bitmap 全 1”的错误断言。选择性 ACK 窗口行为仍由既有独立单元测试覆盖。本轮未将 queue-full 当作无害噪声一概忽略，仍保留为负载/恢复效率观察项。
 - Android 验证阻塞：既有 `build.yml` 的 `workflow_dispatch` 会强制 `build_apk=true`，但当前 GitHub connector 没有 dispatch 写入工具；Push 路径检测又因 Python-only 文件跳过 Android build。不得为了触发构建而添加无意义 Android 文件改动或新 workflow。需由有 dispatch 权限的入口对同一候选 HEAD 手动触发既有 workflow。
 - Phase 0 Step 1 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`：Outbox 服务级测试源码结构已审阅且 Python 基线恢复通过，但 Android 服务级测试尚未执行。下一动作仅为取得候选 HEAD `28956ee8` 的 `testDebugUnitTest` 实际结果；完成后再做 Step 1 Exit Review。未通过前不进入 Step 2、不改生产 runtime、不合并/同步候选、不安装 APK/真机测试。
+
+
+### 2026-12-17 Backoff 现场 trace 与 miss 结算路径复核（追加）
+
+- 只读源码基线：#3944 commit `6c95bb79d8b3a8a21dfe264fa0a177d0f5efb360`，`TrackingService.java` Blob SHA `4f2c71f9f2064e56e278191adffc8f18bef4f9b1`。关键路径：discovery planner 约 9184–9228；`recordPeerDiscoveryMissesAfterChallengeWindow()` 约 10363–10400；directed dispatch failure / timeout miss 约 10494–10525。
+- **已确认的代码缺口：** planner 可以因某一个未 ACK 目标的 fresh route 到期（`route-refresh-aged`）启动 message-discovery 广播；广播 challenge window 结束后，`recordPeerDiscoveryMissesAfterChallengeWindow()` 遍历该消息全部仍 pending 的固定目标，对所有无 fresh route 的 Peer 直接调用 `recordMiss()`。该结算循环没有检查目标 Peer 的 Backoff 是否仍未到期。因此某个在线 Peer 的 route refresh 可以让其他离线 Peer 即使仍在 60s/5m/15m backoff 内，也被再次计为 miss。
+- **现场相互印证：** `tempfs/rz/1216/3944/ZTE_A2023BH_3be1_20261216_151111_811817.log`（SHA `16730af39d3ed35dca875c854f4ecb40d3253f39`）中，固定消息 `0d4591b4-17b3-4d12-a869-24726569a39a` 在 15:01:41 的 discovery window（trace `5e3c106d-7330-4ed7-bbbb-b6e33c590584`，reason=`route-refresh-aged`）结束时，离线 Peer `Redmi_4X_17cc` miss 从 7 增至 8、`Redmi_Note_8_d72c` 从 3 增至 4；同一消息在约 15:01:08 已有 trace `a7dd4cf8-72c6-4e0b-846e-e2d3acc73e69`，并在 15:01:41 记录上述两个 Peer 的 miss=7/3。该轮固定收件人仍为 4，pending=4，missingRoutes=2；另一部分 Peer 的路由已验证。第二个窗口由 route refresh 触发，却再次推进其他离线目标的 Backoff，与代码缺口一致。
+- **证据边界：** 这证明了 route-refresh 广播窗口的 miss 结算会绕过 Peer 级 Backoff；尚不能证明所有现场 Backoff 异常均由此单一原因造成。另一个 Redmi_4X trace 中出现 directed_timeout 后 32 秒 route_missing，但两者之间有新的 Service start；由于 `lanPeerDiscoveryBackoff` 是 TrackingService 实例字段，该组记录不能作为同一 Backoff 状态被双重递增的证据。当前没有证据证明同一 discoveryTraceId 对同一 Peer 重复调用两次 `recordMiss()`。
+- 本轮仅完成只读源码/日志关联和治理文档记录；无 runtime、test、protocol、schema、workflow 或依赖修改；无 CI、APK 安装、真机新测试、生产合并或部署。Stage 0 / Phase 0 Step 1 仍未退出。
+- 下一步唯一工作：在隔离候选中为 Outbox 服务级测试增加正负控制，构造 A 固定目标 {B,C}、B 路由 refresh 到期且可响应、C 处于 Backoff 且无 fresh route；证明 B 的 refresh 不得推进 C 的 miss/backoff，也不得因该窗口向 C 造成无界 path-wide HELLO。先只新增测试/characterization，不改 runtime；取得 Android 单测和完整 CI 后再决定最小修复。
