@@ -2790,6 +2790,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("scheduleSecondaryPathPeerHellos(capturedPlan)", helper)
         self.assertIn("lanPeerRecoveryProbeBurstKey.getAndSet(burstKey)", helper)
         self.assertIn("LanPeerRecoveryProbePlan.burstKey(", helper)
+        self.assertIn("lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime()", helper)
         self.assertIn("targetPeerSuffixes=", source)
         self.assertIn("scheduleLanPeerRecoveryProbeBurst(listenerInstance, \"listener-ready\")", source)
         policy = (

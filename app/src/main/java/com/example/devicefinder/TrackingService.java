@@ -9979,6 +9979,9 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.logD("CHAT", "P2P recovery probe burst already scheduled for current Path");
             return;
         }
+        // The finite startup burst is itself the recovery discovery window. Keep ordinary
+        // Outbox-triggered broadcasts behind the existing shared cooldown while it runs.
+        lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime();
         final long epoch = lanPeerRecoveryProbeEpoch.incrementAndGet();
         final long[] delays = LanPeerRecoveryProbePlan.probeDelaysMs();
         int admittedCount = 0;
