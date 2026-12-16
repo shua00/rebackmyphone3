@@ -13,6 +13,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -245,10 +246,11 @@ public final class DiagnosticBundleExporter {
                             .put("snapshotPath", "reports/" + HISTORY_FILE_NAME)
                             .put("reportCount", historyReportCount)
                             .put("rawDatabaseIncluded", false)));
-            status.put("warnings", new JSONArray()
-                    .put(!runtimeLogsFlushed ? "runtime_log_flush_timeout" : JSONObject.NULL)
-                    .put(!omittedLogs.isEmpty() ? "runtime_logs_omitted_by_export_budget" : JSONObject.NULL)
-                    .put("boot_id_unavailable".equals(readBootId()) ? "boot_id_unavailable" : JSONObject.NULL));
+            JSONArray warnings = new JSONArray();
+            if (!runtimeLogsFlushed) warnings.put("runtime_log_flush_timeout");
+            if (!omittedLogs.isEmpty()) warnings.put("runtime_logs_omitted_by_export_budget");
+            if ("unavailable".equals(readBootId())) warnings.put("boot_id_unavailable");
+            status.put("warnings", warnings);
         } catch (JSONException failure) {
             throw new IOException("Unable to encode collection status", failure);
         }
