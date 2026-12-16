@@ -10043,7 +10043,10 @@ public class TrackingService extends Service implements LocationListener {
                 boolean currentOwner = currentInstance == listenerInstance;
                 boolean currentSocket = isCurrentLanChatSocket(
                         capturedSocket, capturedSocketGeneration);
-                boolean currentPlan = capturedPlan.isSamePlanInstance(lanChatListenerPathPlan);
+                LanChatListenerPathPlan currentPlanSnapshot = lanChatListenerPathPlan;
+                boolean currentPlan = currentPlanSnapshot != null
+                        && capturedPlan.primary().identity().equals(
+                                currentPlanSnapshot.primary().identity());
                 if (!LanPeerRecoveryProbePlan.shouldDispatch(
                         capturedPathVersion, currentPathVersion, epoch,
                         lanPeerRecoveryProbeEpoch.get(), serviceDestroyed,

@@ -2786,7 +2786,8 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("LanPeerRecoveryProbePlan.shouldDispatch(", helper)
         self.assertIn("capturedPathVersion", helper)
         self.assertIn("capturedSocketGeneration", helper)
-        self.assertIn("capturedPlan.isSamePlanInstance(lanChatListenerPathPlan)", helper)
+        self.assertIn("capturedPlan.primary().identity().equals(", helper)
+        self.assertIn("currentPlanSnapshot.primary().identity()", helper)
         self.assertIn("lanPeerRecoveryProbeBurstKey.getAndSet(burstKey)", helper)
         secondary = extract_java_method(
             source, "private void scheduleSecondaryPathRecoveryProbeBurst("
