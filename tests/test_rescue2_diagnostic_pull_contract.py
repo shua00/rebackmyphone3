@@ -1,6 +1,7 @@
 import ast
 import io
 import json
+import hashlib
 import pathlib
 import re
 import unittest
@@ -17,7 +18,7 @@ class Rescue2DiagnosticPullTests(unittest.TestCase):
                     if isinstance(item, ast.FunctionDef)
                     and item.name == "classify_diagnostic_upload")
         isolated = ast.Module(body=[node], type_ignores=[])
-        namespace = {"io": io, "zipfile": zipfile, "_json": json, "re": re}
+        namespace = {"io": io, "zipfile": zipfile, "_json": json, "re": re, "hashlib": hashlib}
         exec(compile(isolated, "rescue2.py", "exec"), namespace)
         cls.classify = staticmethod(namespace["classify_diagnostic_upload"])
 
