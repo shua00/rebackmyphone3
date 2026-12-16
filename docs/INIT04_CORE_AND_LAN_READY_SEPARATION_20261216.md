@@ -90,7 +90,7 @@ CI 通过仅代表候选代码通过自动化验证，不代表 ZTE 真机验收
 
 ### 新增并发回归
 
-delayedFailedPrimaryCannotOverwriteReplacementReadyOrPoisonBackoff 使用真实生产 Listener receive loop 和受控 DatagramSocket：
+新增两项真实生产 Listener 并发测试：\n\n- delayedFailedPrimaryCannotOverwriteReplacementReadyOrPoisonBackoff：使用真实生产 Listener receive loop 和受控 DatagramSocket：
 1. 启动 A 并确认其真实 Path Lease；
 2. 关闭 A 的 Socket，触发真实 receive-loop failure；
 3. 在 A 已清理资源、进入 finally 延迟屏障后，触发同一完整 Path Plan 的 B；
@@ -100,9 +100,12 @@ delayedFailedPrimaryCannotOverwriteReplacementReadyOrPoisonBackoff 使用真实�
 
 该测试专门验证“旧实例失败已发生，但替换实例已接管并 READY”的交错，而不是只测试状态解析函数。
 
+- retiredFailurePublicationSerializesBeforeReplacementAdmission：在 A 已清理并进入“空 owner 已检查、FAILED 尚未发布”的临界区时暂停 A；启动 B 的 admission 线程，确认它确实阻塞在同一 owner 锁上；放行 A 后，验证 A 先发布失败、B 随后接管并达到 READY，最终失败预算归零且只有 B 的 Lease 留存。
+- startupReadyBelongsToItsServiceInstanceAndIsClearedOnDestroy 同时验证 DESTROYED 是终态：销毁后再触发 Path 状态发布，状态仍必须是 DESTROYED。
+
 ### 本轮证据状态
 
 - 实现提交：826ec74218128f7eea6123c7e75c8811230c4fb6。
 - 补充旧线程迟到失败的 backoff 保护：ee29e3802f5076dc654f26531bf9a567770f9194。
-- 新增确定性回归测试：04f0f336ddf73bde1b1eca112b39d3de4c9288ae。
+- 新增真实失败/替换回归：04f0f336ddf73bde1b1eca112b39d3de4c9288ae。\n- 新增临界区线性化屏障与回归：b57824614f1db5948cbfcdba2ebe55b8f8a4505d、d6f77915cb2f689c7d8978990f2c7cd5031174e7。\n- 新增 DESTROYED 终态断言：0aca598d6d7eeea72845f96e69b0f0c2cbdcb21d。
 - 当前仍需完整 Android 单测和全量 GitHub Actions 验证；在取得所有 Jobs 的终态前，不将本修复标记为通过，不建议安装 APK。
