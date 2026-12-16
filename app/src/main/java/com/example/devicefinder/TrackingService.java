@@ -7822,15 +7822,16 @@ public class TrackingService extends Service implements LocationListener {
                 boolean logsFlushed = FileLogger.flushPendingWrites(5000L);
                 if (!logsFlushed) FileLogger.log(this, "UPLOAD_LOG",
                         "运行日志 flush 超时，仍继续上传并保留此状态");
-                refreshDiagnosticHistorySnapshotForUpload();
                 java.io.File[] logFiles = dir.listFiles((d, name) ->
                         name.equals("device_log.txt")
                                 || (name.startsWith("device_log_") && name.endsWith(".txt"))
                                 || "diagnostic_history_upload.json".equals(name));
-                if (logFiles == null || logFiles.length == 0) {
+                if ((logFiles == null || logFiles.length == 0)
+                        && !BuildConfig.DIAGNOSTICS_ENABLED) {
                     FileLogger.log(this, "UPLOAD_LOG", "⚠️ 没有找到任何日志文件");
                     return;
                 }
+                if (logFiles == null) logFiles = new java.io.File[0];
                 java.util.Arrays.sort(logFiles, (f1, f2) -> {
                     String n1 = f1.getName(); String n2 = f2.getName();
                     if ("diagnostic_history_upload.json".equals(n1)) return 1;
@@ -7840,26 +7841,58 @@ public class TrackingService extends Service implements LocationListener {
                     return n1.compareTo(n2);
                 });
 
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                GZIPOutputStream gzos = new GZIPOutputStream(baos);
-                long totalOriginalSize = 0;
-                for (java.io.File file : logFiles) {
-                    if (file.length() == 0) continue;
-                    totalOriginalSize += file.length();
-                    String header = "\n\n========== File: " + file.getName() + " ==========\n";
-                    gzos.write(header.getBytes("UTF-8"));
-                    FileInputStream in = null;
-                    try {
-                        in = new FileInputStream(file);
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = in.read(buf)) > 0) gzos.write(buf, 0, n);
-                    } finally {
-                        if (in != null) try { in.close(); } catch (Exception ignored) {}
+                long totalOriginalSize = 0L;
+                byte[] gzipData;
+                if (BuildConfig.DIAGNOSTICS_ENABLED) {
+                    // Upload the exact same evidence model as local export. The ZIP is
+                    // retained on-device even when the network upload fails.
+                    java.io.File bundleZip = new java.io.File(dir,
+                            "diagnostic_bundle_upload_" + System.currentTimeMillis() + ".zip");
+                    Class<?> exporter = Class.forName(
+                            "com.example.devicefinder.diagnostics.DiagnosticBundleExporter");
+                    java.lang.reflect.Method writeZip = exporter.getMethod(
+                            "writeZip", Context.class, OutputStream.class);
+                    try (FileOutputStream zipOutput = new FileOutputStream(bundleZip, false)) {
+                        writeZip.invoke(null, getApplicationContext(), zipOutput);
+                    } catch (java.lang.reflect.InvocationTargetException failure) {
+                        Throwable cause = failure.getCause();
+                        if (cause instanceof Exception) throw (Exception) cause;
+                        throw failure;
                     }
+                    totalOriginalSize = bundleZip.length();
+                    ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+                    try (GZIPOutputStream gzip = new GZIPOutputStream(compressed);
+                         FileInputStream input = new FileInputStream(bundleZip)) {
+                        byte[] buffer = new byte[8192];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) gzip.write(buffer, 0, count);
+                    }
+                    gzipData = compressed.toByteArray();
+                    FileLogger.log(this, "UPLOAD_LOG", "诊断 ZIP 已生成并保留: "
+                            + bundleZip.getName() + " (" + totalOriginalSize + " bytes)");
+                    if (gzipData.length > 32L * 1024L * 1024L) {
+                        FileLogger.log(this, "UPLOAD_LOG", "诊断包超过服务端 32MiB 请求体限制，保留本地 ZIP，未上传: "
+                                + gzipData.length + " bytes");
+                        return;
+                    }
+                } else {
+                    refreshDiagnosticHistorySnapshotForUpload();
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
+                        for (java.io.File file : logFiles) {
+                            if (file.length() == 0) continue;
+                            totalOriginalSize += file.length();
+                            String header = "\\n\\n========== File: " + file.getName() + " ==========\\n";
+                            gzos.write(header.getBytes("UTF-8"));
+                            try (FileInputStream in = new FileInputStream(file)) {
+                                byte[] buf = new byte[8192];
+                                int n;
+                                while ((n = in.read(buf)) > 0) gzos.write(buf, 0, n);
+                            }
+                        }
+                    }
+                    gzipData = baos.toByteArray();
                 }
-                gzos.close();
-                byte[] gzipData = baos.toByteArray();
 
                 String baseUrl = (tempUrl != null && !tempUrl.isEmpty()) ? tempUrl : getCurrentServerUrl();
                 FileLogger.log(this, "UPLOAD_LOG", "📤 baseUrl=[" + baseUrl + "] (tempUrl=[" + tempUrl + "])");
@@ -7903,17 +7936,15 @@ public class TrackingService extends Service implements LocationListener {
                     while ((line = br.readLine()) != null) sb.append(line);
                     br.close();
                     FileLogger.log(this, "UPLOAD_LOG", "✅ 上传成功 (耗时 " + cost + "ms): " + sb.toString());
-                    if (clearAfter) {
+                    if (clearAfter && !BuildConfig.DIAGNOSTICS_ENABLED) {
                         int deleted = 0;
                         for (java.io.File file : logFiles) {
                             String name = file.getName();
                             boolean runtimeLog = name.equals("device_log.txt")
                                     || (name.startsWith("device_log_") && name.endsWith(".txt"));
-                            // Structured diagnostic history is regenerated from SQLite and is never
-                            // removed by the legacy clear-after-upload flag.
                             if (runtimeLog && file.delete()) deleted++;
                         }
-                        FileLogger.log(this, "UPLOAD_LOG", "🧹 本地运行日志已清空 (" + deleted + " 个)，诊断历史保留");
+                        FileLogger.log(this, "UPLOAD_LOG", "🧹 本地运行日志已清空 (" + deleted + " 个)");
                     }
                 } else {
                     FileLogger.log(this, "UPLOAD_LOG", "⚠️ 上传失败: HTTP " + code + " (耗时 " + cost + "ms)");
