@@ -2673,3 +2673,40 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - PR 实际 base `test/lan-multipath-unified-repair-20261213` SHA `81404edc6b0be905a943d72bed38e48c9823b9c0` → head `2257650b4175938f022fce70e0a88f8d5f086ca3` 精确 compare：246 commits / 72 files。PR diff 包含多项 Android runtime/test 文件、`rescue2.py`（+262/-66）与 `lan_p2p_core.py`（+3/-2）；PR diff 不含 `server2.py`。最新 Backoff fix commit 自身只修改 `TrackingService.java`。
 - 候选 head 对生产分支直接 compare 为 1284 ahead / 100 behind，状态 diverged；存在大范围分支历史差异。不能把整个候选分支视为可整体合并的生产增量。PR base 是测试分支，不是生产权威分支；CI #4031 只验证候选 SHA，不验证候选与生产的集成结果。
 - 结论：保留候选 CI 证据，但 PR #10 继续 Open/Draft/Unmerged；不 merge、不 cherry-pick、不部署、不安装。后续若要生产化，需以生产当前 HEAD 为基线，单独提取/审查最小修复补丁，并在生产基线派生的隔离分支重新完成全 CI；`server2.py` 不在此次 PR base→head 差异中，但候选相对生产的历史差异不可忽略。
+
+
+### 2026-12-17 Backoff 全入口 miss 门控收敛与 Run #4037 验收（追加）
+
+#### 1. 全入口审计发现与修复
+
+- #4031 已在 recordPeerDiscoveryMissesAfterChallengeWindow() 为每个 Peer 增加 backoff 到期检查；随后对候选所有 recordMiss() 调用点进行完整检索，发现 directed challenge 两条路径仍会直接推进 miss：零数据报发送失败分支、超时且 route 仍缺失分支。
+- 入站 HELLO 进入 sendDirectedPeerChallenge() 时，原有 DirectedChallengeAdmissionRegistry 仅按 Peer/listener lease 抑制并发，不代表 Peer backoff 冷却；因此在 backoff 期间新的 HELLO 仍可能重新触发挑战。
+- 候选提交依次完成：
+  1. 01ab36ab65911b65a40cfeb5e5a9fe037c47c03b：增加同步原子 API LanPeerDiscoveryBackoff.recordMissIfDue(peerId, now)，锁内完成 due 检查和 miss 记账。
+  2. 26cdfdb4a4c6f1fbbf9b093e5dfbe00b20c51543：增加跨机制 miss 去重及 8 线程并发测试，验证同一到期窗口最多一条 miss。
+  3. 91ea341c0e5b809d8df5672f73420e8fe4f399ff：三个 miss 写入点改用原子 API；inbound HELLO 启动 challenge 前执行 backoff admission，分别记录 PEER_BACKOFF_MISS_SUPPRESSED / PEER_BACKOFF_CHALLENGE_SUPPRESSED。
+  4. 52f5b3b90df2dbf79b3072d7f1e9358bdad081dc：增加 active backoff 下 inbound HELLO 不发送 directed challenge、不 reserve admission、不增加 miss 的 TrackingService 生命周期测试。
+  5. #4034/#4035 暴露 Python 源码契约仍断言旧方法名，提交 c3f5640e0b60d7af985da472b41d8cbd16991eec 更新契约并检查 suppression 日志。
+  6. #4036 暴露测试类调用未导入的 fail(String)，提交 08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131 改为既有 assertFalse 断言。
+
+#### 2. CI 迭代与最终证据
+
+- #4032（ID 49929363647）与 #4033（ID 49929382392）success；#4034（ID 49929420449）与 #4035（ID 49929448851）因 Python 契约方法名过期失败；#4036（ID 49930333640）因 LifecycleTest 编译错误失败。失败均已定位并在隔离分支修复，不将中间失败误报为最终通过。
+- 最终 Run [#4037](https://github.com/shua00/rebackmyphone3/actions/runs/49931240276)，ID 49931240276，精确 HEAD SHA 08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131，completed/success，10/10 jobs success。
+- Android build job 实际执行命令 gradle testDebugUnitTest assembleDebug --stacktrace 与 gradle assembleRelease -PincludeDiagnostics=false --stacktrace。日志包含 Task :app:testDebugUnitTest、Task :app:assembleDebug、Task :app:assembleRelease；Debug build 成功（40 tasks），Release build 成功（39 tasks），APK 成功上传。
+- 其余九个 job：Windows Socket Binding、Rescue2 diagnostics reference model（Ubuntu/Windows）、server2 Windows process lifecycle、three-node simulator（Ubuntu/Windows）、validate-python、detect-android-changes、Armbian minimal server2 package，全部 success。
+
+#### 3. APK 工件与身份绑定
+
+- Artifact app-diagnostic-and-slim-apks ID 17061380882，ZIP 934,274 bytes，SHA256 796880a2d22fc82e7e3f99d159e7fa2710f1615eee6eb41876a39b42c2d2b8d2。
+- 已下载、解压并分别计算文件哈希：
+  - Diagnostic Debug：diagnostic/rebackmyphone3-diagnostic-debug.apk，563,331 bytes，SHA256 6b5d5d97f7162db1e6ad3495db05e0c04d19b6971f4b3de281fe9dd531f7ab3a。
+  - Slim unsigned Release：slim/rebackmyphone3-slim-release-unsigned.apk，379,151 bytes，SHA256 a599275be67072cda5c4e30748ed4e81a8eceeb707644e406589af71bfb9e305。
+- 上述 APK 均来自 Run #4037、候选 SHA 08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131；ZIP digest 与 APK hash 独立记录。Release APK 为 unsigned，不应描述为可直接安装的签名发布包。
+
+#### 4. 状态与边界
+
+- 当前 Backoff 修复已从窗口 miss-finalizer 扩展至所有 miss 写入入口，并覆盖 inbound HELLO challenge admission；候选 CI 证据为 CI_PASSED，但尚未获得真机回归证据。
+- PR #10 继续 Open / Draft / Unmerged。没有安装 APK、部署、合并或生产同步；生产 runtime、tests、workflow、Python 服务均未修改。
+- 不改变 60s / 5m / 15m backoff 阶梯，不改变广播频率、分片协议、数据库 schema 或 Python 服务。
+- 此批 CI 通过不代表 Stage 0 / Phase 0 Step 1 Exit，也不代表设备端 Backoff 现场问题已完全消除。下一步仍需在用户授权安排下进行受控真机验证，记录安装 APK SHA 与设备日志/测试窗口；若未获授权，继续在隔离测试分支做代码复核与测试，不向生产移植。
