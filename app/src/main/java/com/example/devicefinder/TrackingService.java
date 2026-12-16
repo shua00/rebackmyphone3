@@ -9224,6 +9224,13 @@ public class TrackingService extends Service implements LocationListener {
             final String discoveryReasonForLog = discoveryReason;
             final long discoveryRouteAgeMsForLog = discoveryRouteAgeMs;
             final int discoveryAttemptCountForLog = discoveryAttemptCount;
+            FileLogger.log(this, "CHAT", "P2P discovery event=DISCOVERY_STARTED"
+                    + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                    + " message=" + messageId + " reason=" + discoveryReasonForLog
+                    + " routeAgeMs=" + discoveryRouteAgeMsForLog
+                    + " retryAttempts=" + discoveryAttemptCountForLog
+                    + " path=" + socketDispatchContext.pathFingerprint
+                    + " generation=" + socketDispatchContext.listenerGeneration);
             try {
                 lanChatProbeExecutor.execute(() -> {
                     long dispatchStartedAt = android.os.SystemClock.elapsedRealtime();
@@ -9271,7 +9278,7 @@ public class TrackingService extends Service implements LocationListener {
                                     + queueMs + " dispatchMs=" + dispatchMs
                                     + " socketGeneration=" + socketGeneration);
                         }
-                        FileLogger.log(this, "CHAT", "P2P discovery event=DISCOVERY_BROADCAST_TX"
+                        FileLogger.log(this, "CHAT", "P2P discovery event=DISCOVERY_BROADCAST_ATTEMPTED"
                                 + " discoveryTraceId=" + peerChallengeTraceId(nonce)
                                 + " message=" + messageId + " reason=" + discoveryReasonForLog
                                 + " path=" + socketDispatchContext.pathFingerprint
@@ -10389,11 +10396,10 @@ public class TrackingService extends Service implements LocationListener {
                                 LanPeerDiscoveryBackoff.GLOBAL_SCOPE, now);
                         missingRoutes++;
                     }
-                    if (missingRoutes > 0) {
-                        FileLogger.log(this, "CHAT", "P2P discovery window closed; peer backoff recorded"
-                                + " message=" + messageId + " pendingTargets=" + pending
-                                + " missingRoutes=" + missingRoutes);
-                    }
+                    FileLogger.log(this, "CHAT", "P2P discovery event=DISCOVERY_WINDOW_CLOSED"
+                            + " discoveryTraceId=" + discoveryTraceId
+                            + " message=" + messageId + " pendingTargets=" + pending
+                            + " missingRoutes=" + missingRoutes);
                 } catch (RuntimeException unavailable) {
                     FileLogger.logD("CHAT", "P2P discovery result deferred: outbox state unavailable");
                 }
