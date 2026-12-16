@@ -139,7 +139,7 @@ public class LanChatRecoveryConcurrencyIntegrationTest {
         assertEquals(517, bitmap.length());
         assertEquals("the missing interior fragment remains unacknowledged", '0', bitmap.charAt(6));
         assertEquals("later out-of-order ACKs remain durable", '1', bitmap.charAt(7));
-        assertEquals("ACK bitmap does not imply whole-target delivery", false,
+        assertFalse("ACK bitmap does not imply whole-target delivery",
                 store.isTargetAcked(messageId, "peer-fragment-recipient"));
 
         store.closeStore();
