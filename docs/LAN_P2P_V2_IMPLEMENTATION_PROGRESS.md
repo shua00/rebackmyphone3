@@ -3198,3 +3198,17 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - HELLO 处理存在 `challenge_only` 防止无穷反向挑战；普通 beacon 在同 Path 尚无 verified route 时仍可触发一次反向定向挑战。是否形成三机控制包风暴，还需按 Peer、nonce、Path、Admission 记录做去重统计。
 - 发送链有 `activeLanChatTransmissions` 同 message 并发保护、250ms ACK grace 和普通补发最短 1.5s 调度；“100ms 内由 Outbox 唤醒重复发送”目前没有源码或独立时间戳证据支持。丢 ACK 后的相同 message 重传属于可靠投递机制，接收端仍需幂等。
 - Outbox 的目标构建、路由检查和 `markAttempt` 都排除已 ACK 目标；当另一个 Peer 仍未确认时，路径级广播 HELLO 可能被所有设备听到，但不等于已 ACK Peer 被再次作为消息接收目标发送。
+
+
+## 2026-12-16：第一阶段 P0 发送 FIFO 锁边界收敛（Candidate 自动化验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；代码最终 SHA：`36b8d0b8d86553243e5d449042fdc0c82d2f07de`。本阶段从 `cb70675e981edc4657f111d46c9537cd859b5ea2` 开始，未修改生产权威分支。
+- 日志审计确认 4X 的 `routeProbeMs` 与 `holdMs` 高度重合；源码中 `transmitLocalUdpMessageInternal()` 在 `lanChatTransmitLock` 持有期间执行 Peer×Path 路由解析、发现状态准备和挑战排队，锁边界比 FIFO payload TX 所需范围更宽。
+- 新增 `LanChatTransmitOrderGate`：发送任务在公平 admission lock 内完成现有 Outbox attempt admission 并领取单调 FIFO ticket；随后立即释放 admission lock。路径租约清理、持久 endpoint challenge admission、发现任务排队、当前 Peer×Path RouteBinding/endpoint 解析均在锁外完成。准备较慢的任务不会持有共享 admission lock。
+- 准备完成后，任务必须等待自己的 FIFO ticket 才能进入 payload TX；实际发送顺序仍按原 admission 顺序，不因后续任务更快完成准备而倒序。ticket turn 前复核 Socket Generation 与 `socketDispatchContext.isCurrent()`；逐目标 dispatch 继续执行当前 RouteBinding、Listener Lease、durable ACK 与 `markAttempt()` 检查。准备异常、路径失效或线程中断均通过 finally 归还 ticket，后续 ticket 可继续推进。
+- 诊断从旧“锁内准备”口径调整为 `prepareMs`、`fifoWaitMs`、`routeProbeMs`、`otherPrepareMs`；routeProbe 计时延伸至完整 route binding/endpoint 解析完成。admission lock 的 `holdMs` 现在只反映 attempt admission 与 ticket reservation，不再包含路由准备。
+- 新增 `LanChatTransmitOrderGateTest`：覆盖较晚准备完成者不得越过先入队 ticket、后续 ticket 先失败时按序清理、等待中断不吞掉其他发送者的 turn。更新 Python 源码契约测试，要求 route preparation 位于 unlock 之后、FIFO gate 位于 payload dispatch 之前，并检查新的阶段计时字段。
+- 首轮 Run #3913 / `49700758096` 只因旧 Python 契约仍要求“锁内准备”日志而失败（731 tests / 1 failure）；没有运行时测试失败。同步更新契约后，最终 Run [#3914](https://github.com/shua00/rebackmyphone3/actions/runs/49701061238)，head SHA 与代码 SHA 一致，completed/success，10/10 Jobs success。Python 731 tests / 2 skipped；Android `testDebugUnitTest`、Debug APK、Slim Release APK、Windows/Linux Socket Binding、Server2、Rescue2、三节点模拟器及 Armbian package 全通过。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16955955358`，ZIP 899,818 bytes，SHA-256 `a587a6260b38e0d1d0d31c1b5e83ade49129082a3d39c9af5824321078561b14`；Armbian Artifact ID `16955396346`，123,281 bytes。
+- **证据边界：** 本阶段关闭 P0 锁边界 Candidate 自动化验收；CI 证明 FIFO ticket 顺序与静态边界契约、Android 单元测试及 APK 构建通过，不证明 ZTE/Redmi 真机的 `holdMs` 已降至目标范围，也不证明 route preparation 总耗时已消失。下一步真机需重点对照 admission lock `holdMs`、`routeProbeMs`、`fifoWaitMs` 和实际消息 TX 顺序。未调整 Peer Discovery Backoff、Outbox TTL、90 秒 heartbeat、全局批次间隔或固定收件人语义。
+- 生产权威分支未修改；未合并、未部署。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
