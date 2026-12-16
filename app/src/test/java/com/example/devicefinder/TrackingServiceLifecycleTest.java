@@ -135,6 +135,25 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    public static class RetiredStatePublicationBarrierService extends DelayedPrimaryCleanupService {
+        final CountDownLatch retiredPublicationEntered = new CountDownLatch(1);
+        final CountDownLatch releaseRetiredPublication = new CountDownLatch(1);
+
+        @Override
+        void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {
+            // This test pauses at the narrower state-publication seam below.
+        }
+
+        @Override
+        void onPrimaryListenerBeforeRetiredStatePublication(LanChatListenerInstance instance) {
+            retiredPublicationEntered.countDown();
+            try { releaseRetiredPublication.await(10, TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     public static class HandoffBeforeThreadAttachService extends TrackingService {
         final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -499,9 +518,20 @@ public class TrackingServiceLifecycleTest {
             startup.join(1000L);
         }
         setField(active, "startupReady", true);
+        setField(active, "lanListenerState", "READY");
         controller.destroy();
         assertFalse("destroyed Service must not remain READY",
                 booleanField(active, "startupReady"));
+        assertEquals("onDestroy must publish the terminal LAN state atomically",
+                "DESTROYED", field(active, "lanListenerState"));
+        assertFalse("DESTROYED must clear the LAN readiness capability",
+                booleanField(active, "lanListenerReady"));
+        Method latePlanPublication = TrackingService.class.getDeclaredMethod(
+                "recordLanListenerStateForCurrentPlan", String.class);
+        latePlanPublication.setAccessible(true);
+        latePlanPublication.invoke(active, "late-callback-after-destroy");
+        assertEquals("late callbacks must not overwrite DESTROYED",
+                "DESTROYED", field(active, "lanListenerState"));
     }
 
     @Test
@@ -542,6 +572,20 @@ public class TrackingServiceLifecycleTest {
         status.setAccessible(true);
         assertEquals("no valid LAN Path must be reported as unavailable, not READY",
                 "不可用（无有效 LAN Path）", status.invoke(service));
+    }
+
+    @Test
+    public void coreAndLanListenerReadinessAreIndependentCapabilities() {
+        assertEquals("UNKNOWN", TrackingService.resolveLanListenerState(
+                false, false, false, false));
+        assertEquals("UNAVAILABLE_NO_PATH", TrackingService.resolveLanListenerState(
+                true, false, false, false));
+        assertEquals("STARTING", TrackingService.resolveLanListenerState(
+                true, true, false, false));
+        assertEquals("READY", TrackingService.resolveLanListenerState(
+                true, true, true, false));
+        assertEquals("DESTROYED", TrackingService.resolveLanListenerState(
+                true, true, true, true));
     }
 
     @Test
@@ -597,6 +641,9 @@ public class TrackingServiceLifecycleTest {
                     (LanChatListenerPathPlan) field(service, "lanChatListenerPathPlan");
             assertNotNull(plan);
             assertEquals(LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE, plan.primary().kind);
+            assertEquals("STARTING", trackingField(service, "lanListenerState"));
+            assertFalse("a running flag without concrete socket/thread/Lease cannot publish LAN READY",
+                    booleanField(service, "lanListenerReady"));
 
             refresh.invoke(service, "incomplete refresh after publication", null, null);
             assertTrue("transient snapshot failure must retain prior readiness",
@@ -612,6 +659,8 @@ public class TrackingServiceLifecycleTest {
                     booleanField(service, "lanChatPathPlanReady"));
             assertNull("complete empty snapshot must be represented distinctly from not-ready",
                     field(service, "lanChatListenerPathPlan"));
+            assertEquals("UNAVAILABLE_NO_PATH", trackingField(service, "lanListenerState"));
+            assertFalse(booleanField(service, "lanListenerReady"));
 
             // A non-empty transport digest must not bypass the modern empty-plan admission gate.
             setField(service, "wifiLanFingerprint", "transport|wlan0|192.168.91.2/24");
@@ -833,6 +882,154 @@ public class TrackingServiceLifecycleTest {
             assertSame(newLease, runtime.get(replacement.snapshotFingerprint()));
         } finally {
             service.releaseOldFinally.countDown();
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void delayedFailedPrimaryCannotOverwriteReplacementReadyOrPoisonBackoff() throws Exception {
+        ServiceController<DelayedPrimaryCleanupService> controller =
+                Robolectric.buildService(DelayedPrimaryCleanupService.class).create();
+        DelayedPrimaryCleanupService service = controller.get();
+        Thread replacementTrigger = null;
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.58.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.58.255"));
+            LanTransferPathSet plan = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(path), Collections.emptySet());
+            refresh.invoke(service, "start primary for delayed failure race", plan, null);
+            assertTrue("initial primary must bind", service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+
+            // Force a real receive-loop failure without requesting a Path handoff. The
+            // old worker then pauses after retiring its own resources but before publishing
+            // FAILED or recording its retry failure.
+            service.sockets.get(0).close();
+            assertTrue("failed old listener must reach the deterministic cleanup barrier",
+                    service.oldFinallyEntered.await(3, TimeUnit.SECONDS));
+            assertNull("old owner must be retired before replacement admission",
+                    field(service, "activeLanChatListenerInstance"));
+
+            java.util.concurrent.CountDownLatch triggerStarted = new java.util.concurrent.CountDownLatch(1);
+            replacementTrigger = new Thread(() -> {
+                triggerStarted.countDown();
+                try {
+                    Method trigger = TrackingService.class.getDeclaredMethod("triggerRescueListener");
+                    trigger.setAccessible(true);
+                    trigger.invoke(service);
+                } catch (Exception failure) {
+                    throw new AssertionError(failure);
+                }
+            }, "test-replacement-primary-trigger");
+            replacementTrigger.start();
+            assertTrue(triggerStarted.await(1, TimeUnit.SECONDS));
+            assertTrue("replacement primary must be admitted while old cleanup tail is paused",
+                    service.secondSocketCreated.await(4, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+            long readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (!"READY".equals(field(service, "lanListenerState"))
+                    && System.nanoTime() < readyDeadline) Thread.sleep(10L);
+            assertEquals("replacement must reach READY before old failure tail resumes",
+                    "READY", field(service, "lanListenerState"));
+
+            service.releaseOldFinally.countDown();
+            replacementTrigger.join(3000L);
+            assertFalse("replacement trigger must finish", replacementTrigger.isAlive());
+            Thread.sleep(100L);
+            assertEquals("late old FAILED must not replace the replacement READY state",
+                    "READY", field(service, "lanListenerState"));
+            assertEquals("late old failure must not increment the replacement retry budget",
+                    0, ((LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff"))
+                            .failureCount());
+            assertTrue("replacement socket must remain open",
+                    !service.sockets.get(1).isClosed());
+            assertEquals("only the replacement primary Lease may remain",
+                    1, unicastListenerCount(runtime));
+        } finally {
+            service.releaseOldFinally.countDown();
+            if (replacementTrigger != null) replacementTrigger.join(1000L);
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void retiredFailurePublicationSerializesBeforeReplacementAdmission() throws Exception {
+        ServiceController<RetiredStatePublicationBarrierService> controller =
+                Robolectric.buildService(RetiredStatePublicationBarrierService.class).create();
+        RetiredStatePublicationBarrierService service = controller.get();
+        Thread replacementTrigger = null;
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.59.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.59.255"));
+            LanTransferPathSet plan = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(path), Collections.emptySet());
+            refresh.invoke(service, "start primary for publication linearization test", plan, null);
+            assertTrue("initial primary must bind", service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+
+            // A real receive-loop exception retires A. The test seam pauses after the
+            // empty-owner check while rescueLock is still held, exactly where an unlocked
+            // check-then-publish implementation would permit B to overtake A.
+            service.sockets.get(0).close();
+            assertTrue("old failure must reach the publication critical section",
+                    service.retiredPublicationEntered.await(3, TimeUnit.SECONDS));
+            assertNull("A must have retired its active owner before publishing FAILED",
+                    field(service, "activeLanChatListenerInstance"));
+
+            java.util.concurrent.CountDownLatch triggerStarted = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<Throwable> triggerFailure =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            replacementTrigger = new Thread(() -> {
+                triggerStarted.countDown();
+                try {
+                    Method trigger = TrackingService.class.getDeclaredMethod("triggerRescueListener");
+                    trigger.setAccessible(true);
+                    trigger.invoke(service);
+                } catch (Throwable failure) {
+                    triggerFailure.set(failure);
+                }
+            }, "test-serialized-replacement-trigger");
+            replacementTrigger.start();
+            assertTrue(triggerStarted.await(1, TimeUnit.SECONDS));
+            long blockedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (replacementTrigger.getState() != Thread.State.BLOCKED
+                    && System.nanoTime() < blockedDeadline) Thread.sleep(5L);
+            assertEquals("replacement admission must wait for the old state publication linearization",
+                    Thread.State.BLOCKED, replacementTrigger.getState());
+            assertEquals("replacement socket must not be created inside A's publication critical section",
+                    1, service.sockets.size());
+
+            service.releaseRetiredPublication.countDown();
+            assertTrue("replacement listener must start after A publishes its failure",
+                    service.secondSocketCreated.await(5, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+            long readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (!"READY".equals(field(service, "lanListenerState"))
+                    && System.nanoTime() < readyDeadline) Thread.sleep(10L);
+            assertEquals("replacement must reach READY after serialized failure publication",
+                    "READY", field(service, "lanListenerState"));
+            assertEquals("replacement READY must reset the preceding A failure budget",
+                    0, ((LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff"))
+                            .failureCount());
+            assertNull("replacement trigger must not fail", triggerFailure.get());
+            assertEquals("only B's primary Lease may remain", 1, unicastListenerCount(runtime));
+        } finally {
+            service.releaseRetiredPublication.countDown();
+            if (replacementTrigger != null) replacementTrigger.join(1000L);
             controller.destroy();
         }
     }
