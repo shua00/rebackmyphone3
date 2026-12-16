@@ -7966,11 +7966,12 @@ public class TrackingService extends Service implements LocationListener {
             if (!persisted) {
                 FileLogger.log(this, "CHAT", "⚠️ LAN SQLite 原子写入消息及固定收件人快照失败");
             } else {
-                List<LanChatStore.Target> savedTargets = store.loadTargets(messageId);
+                // Keep diagnostics best-effort: a post-commit read must never turn an
+                // already-persisted user message into a reported enqueue failure.
                 FileLogger.log(this, "CHAT", "LAN recipient snapshot frozen"
                         + " source=runtime_verified_peers"
                         + " liveVerified=" + recipientSnapshot.size()
-                        + " fixedTargets=" + savedTargets.size()
+                        + " fixedTargets=" + recipientSnapshot.size()
                         + " message=" + messageId);
                 scheduleLanChatOutboxExpiry(store);
             }
