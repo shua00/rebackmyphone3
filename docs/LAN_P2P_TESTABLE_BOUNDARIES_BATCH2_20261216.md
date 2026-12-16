@@ -355,3 +355,24 @@ Run #3975 (intermediate commit `844e5ad3b5a29b174aa58218b27b11b408480261`) had o
 `TrackingServiceLifecycleTest.pathRefreshListenerReadyAutomaticallyResumesProductionOutboxToRealAck` at line 3745. The production source compiled; the failure occurred in the existing end-to-end lifecycle test. The same Android unit/build workflow passed on the subsequent source commit in Run #3976 and again on final Run #3977. Treat #3975 as a transient test failure, not as accepted evidence; final acceptance is based on #3977.
 
 The final tested commit is the pre-documentation source/test commit; this section records its completed CI evidence. No device installation or field test was performed by CI.
+
+
+### 6. Follow-up correction and final CI evidence
+
+Two diagnostic-edge corrections were made after Run #3977:
+- Late-ACK classification now enforces the 60-second age bound at lookup time as well as pruning old entries. A stale map entry can no longer be mislabeled as a recent late ACK merely because no newer challenge has triggered pruning.
+- Secondary-path send counters are now declared outside the send try-block, and the failure path emits the attempted/returned/failed counts with `deliveryConfirmed=false`, rather than losing the counts when the first failed send exits the loop.
+
+Run #3978 validated the source correction commit `b8bcbed048a5cae564ee23aa151985c1deb8dce5`: completed/success, all **10/10 jobs passed**.
+
+Final run #3979 validated source plus updated regression checks at `0b37653c4e9f2b10c36e34048754d229f513d72f`:
+https://github.com/shua00/rebackmyphone3/actions/runs/49782900736
+
+- Workflow: **completed / success**, all **10/10 jobs successful**.
+- Python: **743 tests passed, 2 skipped**; the updated late-ACK age-bound and secondary-send-failure contract checks passed.
+- Android: `testDebugUnitTest`, `assembleDebug`, and `assembleRelease -PincludeDiagnostics=false` all succeeded.
+- Windows/Linux three-node simulator, Windows Socket Binding, Windows Server2 lifecycle, Windows/Ubuntu Rescue2 reference checks, and Armbian minimal package all passed.
+- Android artifact: `app-diagnostic-and-slim-apks`, ID `16990823360`, 923,734 bytes; archive digest SHA-256 `0c76fb8aa10b1a374170cbddb26e368b050814c23f644db003e31081f01c55c3`.
+- Armbian artifact: `server2-armbian-minimal-candidate`, ID `16992306565`, 123,281 bytes; SHA-256 `db8326f7f566e62d8538e8441a159bde5c0442f337215cf782f765d76b1b3b8e`.
+
+The earlier single Android lifecycle-test failure in Run #3975 did not recur in Runs #3976, #3977, #3978 or final Run #3979. The final code/test state is CI-complete, but remains a candidate only: no APK was installed, no Note8 Doze/passive-receive field run was performed, and no 2.4/5GHz broadcast or full 517-fragment end-to-end acceptance is claimed.
