@@ -177,3 +177,15 @@ CI 成功只证明相应提交上的自动化任务与构建通过。不能将�
 6. 建立缺陷台账，要求每项修复关联生产测试、提交和 CI 证据。
 7. 集中修复后执行完整回归，形成明确的关闭标准与未验证风险清单。
 8. 将“封存/启用/真机验收”作为独立决策门，不因仿真通过自动开放功能。
+
+
+## 10. 2026-12-16 证据包拉取与 RDS 封存边界补记
+
+Rescue2 新增的一键拉取诊断 ZIP 是用户单独授权的有限证据收集能力，不改变本试点“远程诊断继续封存”的结论：
+
+- 该功能复用既有 `FIND_ME_UPLOAD_LOG` UDP 指令与 Android `uploadLog()`，由设备主动上传本地已生成的统一诊断 ZIP；Rescue2 接收后验证 ZIP 完整性、必需内容、JSON/schema 与 manifest 哈希。
+- 这是设备本地证据的上传/归档，不是远程任务下发或远程 Probe 执行；没有接通 RDS 管理员签名任务、Consent/Verifier/RunAdapter、批次 Transport。
+- 旧版 `pull_logs_multi()`、普通日志 `:clear` 语义与原有菜单路径保持独立、不变；诊断 ZIP 拉取不发送清理指令。
+- 因此本补记不解封 RDS 远程 Transport，不开放远程任务执行入口，不解除 RDS 真机验收门槛。后续若要启用任务式远程诊断，仍须按 `RESCUE2_RDS_ENABLEMENT_CHECKLIST.md` 单独审查和授权。
+
+实现与操作细节见 [Rescue2 一键拉取诊断 ZIP](RESCUE2_ONE_CLICK_DIAGNOSTIC_PULL_20261216.md)。
