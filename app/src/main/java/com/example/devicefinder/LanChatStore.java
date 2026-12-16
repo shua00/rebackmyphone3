@@ -2196,6 +2196,32 @@ public final class LanChatStore extends SQLiteOpenHelper {
         }
     }
 
+    /**
+     * Check completion using a scalar COUNT query. Partial arrivals must not materialize
+     * every previously stored fragment; the ordered session read is reserved for assembly.
+     */
+    public boolean hasCompleteIncomingFragmentSession(String receiverScope,
+            String senderPeerId, String messageId, int expectedCount, long nowMs) {
+        if (receiverScope == null || senderPeerId == null || messageId == null
+                || expectedCount < 1 || nowMs < 0) return false;
+        Cursor cursor = null;
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            cursor = db.rawQuery("SELECT COUNT(*) FROM lan_chat_fragment_sessions s " +
+                    "JOIN lan_chat_fragments f ON f.receiver_scope=s.receiver_scope " +
+                    "AND f.sender_peer_id=s.sender_peer_id AND f.message_id=s.message_id " +
+                    "WHERE s.receiver_scope=? AND s.sender_peer_id=? AND s.message_id=? " +
+                    "AND s.fragment_count=? AND s.expires_at_ms>?",
+                    new String[]{receiverScope, senderPeerId, messageId,
+                            String.valueOf(expectedCount), String.valueOf(nowMs)});
+            return cursor.moveToFirst() && cursor.getInt(0) == expectedCount;
+        } catch (Exception failure) {
+            return false;
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+    }
+
     /** Load one partial session in index order after process restart. */
     public List<IncomingFragment> loadIncomingFragments(String receiverScope,
             String senderPeerId, String messageId, long nowMs) {
