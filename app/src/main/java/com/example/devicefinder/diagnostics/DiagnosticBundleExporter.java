@@ -2,6 +2,7 @@ package com.example.devicefinder.diagnostics;
 
 import android.content.Context;
 import android.os.Build;
+import android.os.SystemClock;
 
 import com.example.devicefinder.BuildInfo;
 import com.example.devicefinder.FileLogger;
@@ -135,7 +136,12 @@ public final class DiagnosticBundleExporter {
         List<String> omittedLogs = new ArrayList<>();
         for (File file : candidates) if (!includedLogs.contains(file)) omittedLogs.add(file.getName());
 
+        long capturedAtEpochMs = System.currentTimeMillis();
+        long capturedAtElapsedRealtimeMs = SystemClock.elapsedRealtime();
         JSONArray included = new JSONArray();
+        JSONObject collectionStatus = buildCollectionStatus(
+                candidates, includedLogs, omittedLogs, history, runtimeLogsFlushed,
+                capturedAtEpochMs, capturedAtElapsedRealtimeMs);
         try (ZipOutputStream zip = new ZipOutputStream(
                 new BufferedOutputStream(destination))) {
             for (File file : includedLogs) {
@@ -143,20 +149,23 @@ public final class DiagnosticBundleExporter {
                 included.put(copyEntry(zip, entryName, file));
             }
             included.put(copyEntry(zip, "reports/" + HISTORY_FILE_NAME, history));
+            included.put(copyJsonEntry(zip, "collection_status.json", collectionStatus));
 
             JSONObject manifest = new JSONObject();
             try {
-                manifest.put("bundleSchemaVersion", 1);
-                manifest.put("capturedAtEpochMs", System.currentTimeMillis());
+                manifest.put("bundleSchemaVersion", 2);
+                manifest.put("capturedAtEpochMs", capturedAtEpochMs);
+                manifest.put("capturedAtElapsedRealtimeMs", capturedAtElapsedRealtimeMs);
+                manifest.put("bootId", readBootId());
                 manifest.put("appVersion", BuildInfo.BUILD_VERSION);
+                manifest.put("buildId", BuildInfo.BUILD_VERSION);
                 manifest.put("deviceModel", Build.MODEL == null ? "unknown" : Build.MODEL);
                 manifest.put("manufacturer", Build.MANUFACTURER == null ? "unknown" : Build.MANUFACTURER);
                 manifest.put("androidApi", Build.VERSION.SDK_INT);
                 manifest.put("includedEntryCount", included.length());
                 manifest.put("entries", included);
-                JSONArray omitted = new JSONArray();
-                for (String name : omittedLogs) omitted.put(name);
-                manifest.put("omittedRuntimeLogs", omitted);
+                manifest.put("collectionStatusPath", "collection_status.json");
+                manifest.put("omittedRuntimeLogs", collectionStatus.optJSONArray("omittedRuntimeLogs"));
                 manifest.put("runtimeLogTruncated", !omittedLogs.isEmpty());
                 manifest.put("runtimeLogFlushComplete", runtimeLogsFlushed);
                 manifest.put("databasePolicy",
@@ -170,6 +179,118 @@ public final class DiagnosticBundleExporter {
             zip.write(manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             zip.closeEntry();
             zip.finish();
+        }
+    }
+
+    private static JSONObject buildCollectionStatus(List<File> candidates,
+            List<File> includedLogs, List<String> omittedLogs, File history,
+            boolean runtimeLogsFlushed, long capturedAtEpochMs,
+            long capturedAtElapsedRealtimeMs) throws IOException {
+        JSONObject status = new JSONObject();
+        JSONArray omitted = new JSONArray();
+        long candidateBytes = 0L;
+        long includedBytes = 0L;
+        long oldestLogMtime = Long.MAX_VALUE;
+        long newestLogMtime = 0L;
+        for (File file : candidates) {
+            candidateBytes += Math.max(0L, file.length());
+            oldestLogMtime = Math.min(oldestLogMtime, file.lastModified());
+            newestLogMtime = Math.max(newestLogMtime, file.lastModified());
+        }
+        for (File file : includedLogs) includedBytes += Math.max(0L, file.length());
+        for (String name : omittedLogs) {
+            File omittedFile = new File(history.getParentFile(), name);
+            JSONObject item = new JSONObject();
+            try {
+                item.put("name", name);
+                item.put("bytes", omittedFile.exists() ? omittedFile.length() : JSONObject.NULL);
+                item.put("reason", includedLogs.size() >= MAX_INCLUDED_LOG_FILES
+                        ? "file_count_limit_or_budget" : "byte_budget");
+                omitted.put(item);
+            } catch (JSONException failure) {
+                throw new IOException("Unable to encode omitted log status", failure);
+            }
+        }
+        int historyReportCount = 0;
+        String historyReadStatus = "ok";
+        try (InputStream input = new FileInputStream(history)) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            JSONObject historyJson = new JSONObject(new String(
+                    bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+            historyReportCount = historyJson.optInt("reportCount", 0);
+        } catch (Exception failure) {
+            historyReadStatus = "error:" + failure.getClass().getSimpleName();
+        }
+        try {
+            status.put("schemaVersion", 1);
+            status.put("capturedAtEpochMs", capturedAtEpochMs);
+            status.put("capturedAtElapsedRealtimeMs", capturedAtElapsedRealtimeMs);
+            status.put("sources", new JSONObject()
+                    .put("runtime_logs", new JSONObject()
+                            .put("status", candidates.isEmpty() ? "empty" : "ok")
+                            .put("candidateFileCount", candidates.size())
+                            .put("includedFileCount", includedLogs.size())
+                            .put("candidateBytes", candidateBytes)
+                            .put("includedBytes", includedBytes)
+                            .put("oldestFileMtimeEpochMs",
+                                    oldestLogMtime == Long.MAX_VALUE ? JSONObject.NULL : oldestLogMtime)
+                            .put("newestFileMtimeEpochMs", newestLogMtime == 0L ? JSONObject.NULL : newestLogMtime)
+                            .put("flushComplete", runtimeLogsFlushed)
+                            .put("omitted", omitted))
+                    .put("diagnostic_history", new JSONObject()
+                            .put("status", historyReadStatus)
+                            .put("snapshotPath", "reports/" + HISTORY_FILE_NAME)
+                            .put("reportCount", historyReportCount)
+                            .put("rawDatabaseIncluded", false)));
+            status.put("warnings", new JSONArray()
+                    .put(!runtimeLogsFlushed ? "runtime_log_flush_timeout" : JSONObject.NULL)
+                    .put(!omittedLogs.isEmpty() ? "runtime_logs_omitted_by_export_budget" : JSONObject.NULL)
+                    .put("boot_id_unavailable".equals(readBootId()) ? "boot_id_unavailable" : JSONObject.NULL));
+        } catch (JSONException failure) {
+            throw new IOException("Unable to encode collection status", failure);
+        }
+        return status;
+    }
+
+    private static JSONObject copyJsonEntry(ZipOutputStream zip, String entryName,
+            JSONObject content) throws IOException {
+        byte[] bytes = content.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (Exception unavailable) {
+            throw new IOException("SHA-256 unavailable", unavailable);
+        }
+        digest.update(bytes);
+        zip.putNextEntry(new ZipEntry(entryName));
+        zip.write(bytes);
+        zip.closeEntry();
+        JSONObject item = new JSONObject();
+        try {
+            item.put("path", entryName);
+            item.put("bytes", bytes.length);
+            item.put("sha256", toHex(digest.digest()));
+        } catch (JSONException failure) {
+            throw new IOException("Unable to encode collection status metadata", failure);
+        }
+        return item;
+    }
+
+    private static String readBootId() {
+        File bootIdFile = new File("/proc/sys/kernel/random/boot_id");
+        try (InputStream input = new FileInputStream(bootIdFile)) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[128];
+            int count;
+            while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            String value = new String(bytes.toByteArray(),
+                    java.nio.charset.StandardCharsets.UTF_8).trim();
+            return value.isEmpty() ? "unavailable" : value;
+        } catch (Exception unavailable) {
+            return "unavailable";
         }
     }
 
