@@ -57,3 +57,16 @@ Core READY 不再暗示 LAN Listener READY。没有可用 LAN Path 时，核心�
 - 必须运行完整 Android 单测和所有 GitHub Actions Jobs；所有 Jobs 结束且通过才算本批 CI 完成。
 - CI 通过不等于 ZTE 真机验收。真机仍需记录 Core READY 与 LAN Listener 状态、实际 UDP 8888 Socket/Lease、Service/PID/Process Session，以及系统冻结和 `am_uid_stopped` 上下文。
 - Package stopped 不能由应用内部 Job/Alarm/Watchdog 可靠解除；该问题仍需独立系统级现场归因。
+
+
+## CI 验证结果（2026-12-16）
+
+- 首轮 Run #4020（commit `999c14e5f776a0481f68192efd48f27b6232282c`）在 Java 编译阶段失败：新增 API 21–22 fallback 判断误引用 `LanChatPathFingerprintPolicy`，正确类名为 `LanChatListenerPathFingerprintPolicy`。
+- 已在候选分支仅修正该符号引用，修复提交：`1d471b1aaad437d6acc1f0fcee96b0c2f05cc26e`。
+- 完整 CI Run #4021（ID `49818170809`）结果：`completed / success`；10/10 jobs 成功。
+- Android build job 成功，包含 Debug 单元测试、Debug APK、Slim Release APK 构建。
+- Python 全量测试、Windows Socket Binding、Windows server2 生命周期、Windows/Linux 三节点模拟器、Windows/Linux Rescue2 诊断模拟器、Armbian 最小部署包校验均成功。
+- 产物：`app-diagnostic-and-slim-apks`、`server2-armbian-minimal-candidate`。
+- Run URL：<https://github.com/shua00/rebackmyphone3/actions/runs/49818170809>
+
+CI 通过仅代表候选代码通过自动化验证，不代表 ZTE 真机验收，也不代表 PR 已合并或生产分支已变更。下一阶段仍需按验收边界完成真机状态观测。
