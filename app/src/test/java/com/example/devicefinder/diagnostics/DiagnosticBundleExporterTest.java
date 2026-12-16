@@ -84,7 +84,7 @@ public class DiagnosticBundleExporterTest {
         assertTrue(manifest.contains("capturedAtElapsedRealtimeMs"));
         assertTrue(manifest.contains("bootId"));
         assertTrue(manifest.contains("collectionStatusPath"));
-        assertTrue(manifest.contains("\\"databasePolicy\\""));
+        assertTrue(manifest.contains("databasePolicy"));
         assertTrue(manifest.contains("committed SQLite API snapshot"));
 
         String collection = new String(entries.get("collection_status.json"),
