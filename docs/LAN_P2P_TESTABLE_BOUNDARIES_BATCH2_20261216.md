@@ -135,3 +135,68 @@ Run #3963: https://github.com/shua00/rebackmyphone3/actions/runs/49755287285
 ### Acceptance boundary
 
 Batch 3 code and CI are complete. This is **not** real-device acceptance and does not prove the reported 517-fragment field message now completes end-to-end. Next acceptance step is to run the diagnostic APK on ZTE/Note8/Redmi 4X with a controlled long-message case, capture sender ACK bitmap progression and receiver completion/Inbox/final-ACK events, and inspect durable Outbox target state. Production Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`; PR #10 remains draft/open/unmerged and retains its existing test-branch base.
+
+
+---
+
+## Batch 4 — sender interior-hole selective continuation (2026-12-16)
+
+### Scope and exact code SHA
+
+- Work branch: `test/lan-p2p-log3776-recovery-20261215`
+- Final code SHA: `c0b8599cb6db8a36908c566a133e73281ec88414`
+- CI: Run #3970, ID `49758225817`, final attempt 2 completed successfully (10/10 jobs).
+- This batch changes only Android fragment-window policy/service continuation, its unit/source-contract tests, and this evidence document. No server2/rescue2 runtime changes.
+- No production branch update, PR merge, installation, or deployment.
+
+### 1. Interior-hole selective retransmission
+
+The earlier continuation only advanced when the first missing ACK bit was at an 8-fragment boundary. An interior gap (for example, fragment 6 missing while fragment 7 is already ACKed) therefore did not trigger a targeted continuation.
+
+Added `LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap)` and aligned window helpers:
+
+- `windowStart(firstMissing)` aligns the first missing fragment to its containing 8-fragment flight window.
+- `windowEnd(firstMissing, fragmentCount)` clamps that window to the declared fragment count.
+- When the first missing fragment is at a window boundary, the prior window is complete and all missing bits in the next window are returned for initial transmission.
+- Within an active window, only missing bits before/through a later ACK are treated as proven interior holes and selected for retransmission.
+- Trailing zero bits without a later ACK are not immediately resent: they may still be in flight.
+- ACKed fragments are never selected by this helper.
+
+`TrackingService.advanceLanChatFragmentWindow()` now dispatches those selected fragment indices through the existing `dispatchLanChatTargetPacket(...)` path, retaining its original ingress context and route-binding/currentness checks. It emits `CHAT_FRAGMENT_SELECTIVE_RETRY` with window bounds and sent count. This selective retry is not charged as a new retry-budget reservation (`retryBudgetCharged=false`); it does not bypass the existing send gate.
+
+Unit coverage includes:
+- one interior hole at index 6 while index 7 is ACKed: resend only index 6;
+- multiple holes in the active window: resend only holes preceding a later ACK;
+- trailing unACKed fragments without later ACK evidence: do not prematurely retransmit;
+- completed 8-fragment window: prepare the next window;
+- final partial window clamped at 517 fragments.
+
+This is a targeted sender continuation improvement, not proof of end-to-end long-message delivery. The current unit tests cover policy selection and the Python source-contract test checks the production worker wiring; a dedicated real dispatch/fault-injection integration test is still outstanding.
+
+### 2. Boundary-test correction
+
+The first CI run on the implementation exposed a mistaken final-window test fixture. It represented 512 ACKed fragments followed by five zero bits, which is an active final window with possibly in-flight tail fragments—not a completed prior window ready for initial send. The fixture was corrected to represent 512 ACKed fragments followed by the five final fragments to be sent as the next window. Production policy was not weakened to satisfy the incorrect expectation.
+
+### 3. Full CI evidence and retry history
+
+Run #3969 (ID `49757172335`) failed its Android build/test job on the above final-window boundary expectation. The test was corrected in commit `c0b8599cb6db8a36908c566a133e73281ec88414`.
+
+Run #3970: https://github.com/shua00/rebackmyphone3/actions/runs/49758225817
+
+- Final workflow status: **completed / success**, attempt 2, all **10/10 jobs successful**.
+- Android: `testDebugUnitTest`, `assembleDebug`, and slim `assembleRelease -PincludeDiagnostics=false` all succeeded.
+- Python: **737 tests passed, 2 skipped** on the successful attempt.
+- Windows/Linux three-node simulator, Windows Socket Binding, Windows Server2 lifecycle, Windows/Ubuntu Rescue2 reference tests, and Armbian minimal package all succeeded.
+- Attempt 1 of Run #3970 had one Python isolated-listener integration test fail because the expected Peer×Path route did not become active within its bounded wait. The failed job was rerun; attempt 2 passed the complete 737-test suite. Record this as a transient integration-test timing failure, not as a code defect proven fixed by this batch.
+- Android artifact: `app-diagnostic-and-slim-apks`, ID `16979729844`, 917,904 bytes, SHA-256 `b11e9bf172131b914eb5bf4d0ae24ff7abb1bef88a587e30e828ff8e2c399fa1`.
+- Armbian artifact: `server2-armbian-minimal-candidate`, ID `16979612041`, 123,281 bytes, SHA-256 `fe3d4b09eafdde991ed4c90db0af8077660a9b2e458e7e0a61de5d99fc6f2ac1`.
+
+### Acceptance boundary and remaining work
+
+Batch 4 code and full CI are complete. This does **not** establish that a 517-fragment message now completes across ZTE/Note8/Redmi 4X, nor does it prove the sender dispatch chain under a real socket/route failure. Remaining acceptance work:
+
+1. Add a production-call-chain fault-injection test that drives a real authenticated interior-hole ACK through the sender continuation and asserts only the proven missing fragments are resent, with ACKed fragments untouched.
+2. Run a controlled 517-fragment field case and capture sender ACK bitmap progression beyond the first flight window, receiver full-session assembly/digest validation, Inbox commit, final ACK, and durable per-target Outbox state.
+3. Confirm no regression in Path A → verified Path B recovery and route/listener generation checks.
+
+Production Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`. PR #10 remains draft/open/unmerged with its existing test-branch base. CI success is not real-device acceptance.
