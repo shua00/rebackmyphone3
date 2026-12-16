@@ -70,3 +70,8 @@ Core READY 不再暗示 LAN Listener READY。没有可用 LAN Path 时，核心�
 - Run URL：<https://github.com/shua00/rebackmyphone3/actions/runs/49818170809>
 
 CI 通过仅代表候选代码通过自动化验证，不代表 ZTE 真机验收，也不代表 PR 已合并或生产分支已变更。下一阶段仍需按验收边界完成真机状态观测。
+
+
+## 后续真机测试问题台账入口
+
+后续真机测试统一使用 [`docs/REAL_DEVICE_ISSUE_LEDGER.md`](./REAL_DEVICE_ISSUE_LEDGER.md) 登记测试应用 #编号、APK SHA256、Git commit、CI Run、相对基线代码差异和逐项问题闭环。从台账建立后的下一轮新测试开始执行；不为建立台账而重复审计既有 rz/1212、rz/1213、rz/1216/3973 历史材料。
