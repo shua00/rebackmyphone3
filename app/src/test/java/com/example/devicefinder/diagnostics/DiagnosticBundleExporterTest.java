@@ -98,6 +98,18 @@ public class DiagnosticBundleExporterTest {
         assertFalse(new File(directory, DiagnosticBundleExporter.HISTORY_FILE_NAME + ".tmp").exists());
     }
 
+    @Test public void uploadHistorySnapshotIsBoundedToTenMostRecentReports() throws Exception {
+        try (DiagnosticRunHistoryStore store = new DiagnosticRunHistoryStore(context)) {
+            for (int i = 0; i < 12; i++) store.save(sampleReport());
+        }
+        File snapshot = DiagnosticBundleExporter.refreshUploadHistorySnapshot(context);
+        String json = new String(java.nio.file.Files.readAllBytes(snapshot.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(json.contains("\"reportCount\":10"));
+        assertTrue(json.contains("\"historyLimit\":10"));
+        assertTrue(snapshot.getName().equals(DiagnosticBundleExporter.UPLOAD_HISTORY_FILE_NAME));
+    }
+
     private DiagnosticRun sampleReport() {
         DiagnosticRun.Metadata metadata = DiagnosticRun.Metadata.createForFeature(
                 "android_local", System.currentTimeMillis(), "test-build", "test-commit",
@@ -131,7 +143,7 @@ public class DiagnosticBundleExporterTest {
         for (File file : files) {
             String name = file.getName();
             if (name.equals("device_log.txt") || name.startsWith("device_log_")
-                    || name.startsWith("diagnostic_history.json")) file.delete();
+                    || name.startsWith("diagnostic_history")) file.delete();
         }
     }
 }
