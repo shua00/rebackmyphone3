@@ -11314,9 +11314,9 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /**
-     * Advance only at an 8-fragment boundary. Missing pieces inside the current window remain
-     * the normal bounded retry planner's responsibility; a completed window moves forward
-     * without consuming another whole-message retry attempt or taking the FIFO transmit lock.
+     * Selectively retransmit holes in the current 8-fragment flight window after an authenticated
+     * fragment ACK. ACKed pieces are never resent; a fully ACKed window naturally selects the
+     * next window. This continuation is bounded and does not consume whole-message retry budget.
      */
     private void advanceLanChatFragmentWindow(String messageId, String peerId,
             java.net.InetAddress sourceAddress, int sourcePort, LanChatDispatchContext ingressContext) {
@@ -11383,21 +11383,23 @@ public class TrackingService extends Service implements LocationListener {
                 dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                 return;
             }
-            if (!LanChatFragmentWindowPolicy.shouldAdvanceWindow(firstMissing)) return;
+            int windowStart = LanChatFragmentWindowPolicy.windowStart(firstMissing);
             int windowEnd = LanChatFragmentWindowPolicy.windowEnd(firstMissing, packets.size());
             int sent = 0;
-            for (int i = firstMissing; i < windowEnd; i++) {
+            int[] missingIndices =
+                    LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap);
+            for (int index : missingIndices) {
                 if (!ingressContext.isCurrent()) return;
-                if (bitmap.charAt(i) == '1') continue;
-                byte[] frame = packets.get(i);
+                byte[] frame = packets.get(index);
                 DatagramPacket packet = new DatagramPacket(
                         frame, frame.length, endpoint.getAddress(), endpoint.getPort());
-                if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, packet, "CHAT_FRAGMENT_ACK_WINDOW", i, false)) sent++;
+                if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
+                        packet, "CHAT_FRAGMENT_SELECTIVE_RETRY", index, false)) sent++;
             }
             if (sent > 0) {
-                FileLogger.logD("CHAT", "P2P fragment ACK advanced window message=" + messageId
-                        + " peer=" + peerId + " start=" + firstMissing
-                        + " end=" + windowEnd + " sent=" + sent
+                FileLogger.logD("CHAT", "P2P fragment ACK selective retry message=" + messageId
+                        + " peer=" + peerId + " windowStart=" + windowStart
+                        + " windowEnd=" + windowEnd + " sent=" + sent
                         + " retryBudgetCharged=false");
             }
         } catch (Exception e) {
