@@ -7798,7 +7798,7 @@ public class TrackingService extends Service implements LocationListener {
         try {
             Class<?> exporter = Class.forName(
                     "com.example.devicefinder.diagnostics.DiagnosticBundleExporter");
-            exporter.getMethod("refreshHistorySnapshot", Context.class)
+            exporter.getMethod("refreshUploadHistorySnapshot", Context.class)
                     .invoke(null, getApplicationContext());
         } catch (ClassNotFoundException absentInSlimBuild) {
             // Expected when diagnostics are excluded from the slim release variant.
@@ -7826,15 +7826,15 @@ public class TrackingService extends Service implements LocationListener {
                 java.io.File[] logFiles = dir.listFiles((d, name) ->
                         name.equals("device_log.txt")
                                 || (name.startsWith("device_log_") && name.endsWith(".txt"))
-                                || "diagnostic_history.json".equals(name));
+                                || "diagnostic_history_upload.json".equals(name));
                 if (logFiles == null || logFiles.length == 0) {
                     FileLogger.log(this, "UPLOAD_LOG", "⚠️ 没有找到任何日志文件");
                     return;
                 }
                 java.util.Arrays.sort(logFiles, (f1, f2) -> {
                     String n1 = f1.getName(); String n2 = f2.getName();
-                    if ("diagnostic_history.json".equals(n1)) return 1;
-                    if ("diagnostic_history.json".equals(n2)) return -1;
+                    if ("diagnostic_history_upload.json".equals(n1)) return 1;
+                    if ("diagnostic_history_upload.json".equals(n2)) return -1;
                     if (n1.equals("device_log.txt")) return 1;
                     if (n2.equals("device_log.txt")) return -1;
                     return n1.compareTo(n2);
