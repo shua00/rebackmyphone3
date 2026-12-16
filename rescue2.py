@@ -311,18 +311,26 @@ def classify_diagnostic_upload(data):
             manifest_entries = manifest.get("entries")
             if not isinstance(manifest_entries, list):
                 return "zip", tuple(sorted(names))
-            hashed_paths = set()
+            manifest_hashes = {}
             for entry in manifest_entries:
                 if not isinstance(entry, dict):
                     continue
                 path = entry.get("path")
                 digest = entry.get("sha256")
+                byte_count = entry.get("bytes")
                 if (isinstance(path, str) and isinstance(digest, str)
-                        and re.fullmatch(r"[0-9a-f]{64}", digest)):
-                    hashed_paths.add(path)
-            if not {"collection_status.json",
-                    "reports/diagnostic_history.json"}.issubset(hashed_paths):
-                return "zip", tuple(sorted(names))
+                        and re.fullmatch(r"[0-9a-f]{64}", digest)
+                        and isinstance(byte_count, int) and byte_count >= 0):
+                    manifest_hashes[path] = (digest, byte_count)
+            for path in ("collection_status.json",
+                         "reports/diagnostic_history.json"):
+                expected = manifest_hashes.get(path)
+                if expected is None:
+                    return "zip", tuple(sorted(names))
+                content = archive.read(path)
+                if (len(content) != expected[1]
+                        or hashlib.sha256(content).hexdigest() != expected[0]):
+                    return "zip", tuple(sorted(names))
             return "diagnostic", tuple(sorted(names))
     except Exception:
         return "invalid_zip", ()
