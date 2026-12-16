@@ -108,4 +108,47 @@ public class LanChatRecoveryConcurrencyIntegrationTest {
         assertEquals("all seven messages settle after the recovering peer ACKs",
                 0, store.loadPending(50).size());
     }
+
+    @Test
+    public void 517FragmentAckBitmapPersistsInteriorHoleAndDuplicateOutOfOrderAcks() {
+        Map<String, InetSocketAddress> recipients = new LinkedHashMap<>();
+        recipients.put("peer-fragment-recipient",
+                new InetSocketAddress("192.0.2.77", 8888));
+        long now = System.currentTimeMillis();
+        String messageId = "fragment-window-517";
+
+        assertTrue(store.enqueueWithRecipientSnapshot(messageId, "sender-device",
+                "large fragmented body", now, recipients));
+        assertTrue(store.initializeTargetFragmentProgress(messageId,
+                "peer-fragment-recipient", 517));
+
+        // Model the field trace: early ACKs arrive, but fragment 6 is a hole.
+        for (int index = 0; index < 6; index++) {
+            assertTrue(store.acknowledgeTargetFragment(messageId,
+                    "peer-fragment-recipient", index));
+        }
+        for (int index = 7; index < 16; index++) {
+            assertTrue(store.acknowledgeTargetFragment(messageId,
+                    "peer-fragment-recipient", index));
+        }
+        assertTrue("duplicate authenticated ACK is idempotent",
+                store.acknowledgeTargetFragment(messageId, "peer-fragment-recipient", 7));
+
+        String bitmap = store.loadTargetFragmentAckBitmap(messageId, "peer-fragment-recipient");
+        assertNotNull(bitmap);
+        assertEquals(517, bitmap.length());
+        assertEquals("the missing interior fragment remains unacknowledged", '0', bitmap.charAt(6));
+        assertEquals("later out-of-order ACKs remain durable", '1', bitmap.charAt(7));
+        assertEquals("ACK bitmap does not imply whole-target delivery", false,
+                store.isTargetAcked(messageId, "peer-fragment-recipient"));
+
+        store.closeStore();
+        store = new LanChatStore(context, DB_NAME);
+        String afterRestart = store.loadTargetFragmentAckBitmap(
+                messageId, "peer-fragment-recipient");
+        assertEquals("ACK bitmap survives process/store restart", bitmap, afterRestart);
+        assertEquals('0', afterRestart.charAt(6));
+        assertEquals('1', afterRestart.charAt(7));
+    }
+
 }
