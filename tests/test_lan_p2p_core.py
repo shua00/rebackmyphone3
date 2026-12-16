@@ -2787,8 +2787,13 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("capturedPathVersion", helper)
         self.assertIn("capturedSocketGeneration", helper)
         self.assertIn("capturedPlan.isSamePlanInstance(lanChatListenerPathPlan)", helper)
-        self.assertIn("scheduleSecondaryPathPeerHellos(capturedPlan)", helper)
         self.assertIn("lanPeerRecoveryProbeBurstKey.getAndSet(burstKey)", helper)
+        secondary = extract_java_method(
+            source, "private void scheduleSecondaryPathRecoveryProbeBurst("
+        )
+        self.assertIn("isCurrentSecondaryLanChatListener(instance, socket, lease)", secondary)
+        self.assertIn("LanPeerRecoveryProbePlan.shouldDispatch(", secondary)
+        self.assertIn("sendSecondaryPathPeerHello(instance, socket, lease, path)", secondary)
         self.assertIn("LanPeerRecoveryProbePlan.burstKey(", helper)
         self.assertIn("lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime()", helper)
         self.assertIn("targetPeerSuffixes=", source)
