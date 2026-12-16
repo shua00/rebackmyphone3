@@ -12421,6 +12421,9 @@ public class TrackingService extends Service implements LocationListener {
     /** Test seam for deterministically ordering an exiting primary receive loop. */
     void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {}
 
+    /** Deterministic barrier inside the retired-state publication critical section. */
+    void onPrimaryListenerBeforeRetiredStatePublication(LanChatListenerInstance instance) {}
+
     /** Test seam for a Path Generation change after admission but before worker attachment. */
     void onPrimaryListenerBeforeThreadAttach(LanChatListenerInstance instance) {}
 
@@ -12966,6 +12969,7 @@ public class TrackingService extends Service implements LocationListener {
                 // the null check and this old receive-loop's stale FAILED/STARTING write.
                 synchronized (rescueLock) {
                     if (!serviceDestroyed && activeLanChatListenerInstance == null) {
+                        onPrimaryListenerBeforeRetiredStatePublication(listenerInstance);
                         if (listenerFailed) {
                             recordLanListenerStateForInstance(
                                     listenerInstance, "FAILED", "primary-listener-failed");
