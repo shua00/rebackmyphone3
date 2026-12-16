@@ -6230,6 +6230,7 @@ public class TrackingServiceLifecycleTest {
                     "your_private_secret_key");
             assertEquals("peer.hello", startupEnvelope.optString("type"));
             long recoveryDrainDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8L);
+            int originalObserverTimeout = observer.socket.getSoTimeout();
             observer.socket.setSoTimeout(8_000);
             for (int recoveryProbe = 1; recoveryProbe <= 2; recoveryProbe++) {
                 long remainingMs = TimeUnit.NANOSECONDS.toMillis(
@@ -6244,7 +6245,7 @@ public class TrackingServiceLifecycleTest {
                 assertEquals("each secondary path-ready retry must be peer.hello",
                         "peer.hello", recoveryEnvelope.optString("type"));
             }
-            observer.socket.setSoTimeout(0);
+            observer.socket.setSoTimeout(originalObserverTimeout);
 
             long nowElapsed = android.os.SystemClock.elapsedRealtime();
             long agedRouteVerifiedAt = 0L; // zero is the route policy's explicit refresh-due sentinel.
