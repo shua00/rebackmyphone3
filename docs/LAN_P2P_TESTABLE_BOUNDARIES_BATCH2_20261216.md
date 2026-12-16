@@ -68,3 +68,70 @@ Intermediate CI runs failed while this batch was being assembled: the Python sou
 ## Acceptance statement
 
 Batch 2 establishes testable boundaries and a quantified receiver read-amplification baseline. It does not claim that long-message delivery, missing-fragment recovery, receiver efficiency, or Outbox fairness has been fixed. Production Stage 0 remains not passed.
+
+
+---
+
+## Batch 3 — selective-repeat / receiver / Outbox runtime integration (2026-12-16)
+
+### Scope and exact code SHA
+
+- Work branch: `test/lan-p2p-log3776-recovery-20261215`
+- Final tested code SHA: `85b7b302d63c92b4467e6ddf47d2c307917ab563`
+- Code commits in this batch:
+  - `756126a64e5af7bb8a80d9532f55e116830a902b` — scalar fragment-session completeness query.
+  - `82a9b0f8ed4558634a50115b6bfb585e035634a2` — defer ordered fragment materialization until complete.
+  - `9b5986128950957735c56718adbecfcfa2a811bc` — 517-fragment receiver read-count regression expectation.
+  - `85b7b302d63c92b4467e6ddf47d2c307917ab563` — runtime Outbox eligibility before bounded batch selection.
+- No production branch update, PR merge, installation, or deployment.
+
+### 1. Sender selective-repeat audit
+
+The current production send path already reads the per-target ACK bitmap, aligns the first missing index to its original 8-fragment flight window, and skips ACKed bits. The primary path and Path B fallback both use this selective bitmap behavior. When every fragment bit is ACKed but the whole-message ACK has not arrived, the sender emits a final-fragment completion probe.
+
+No duplicate sender algorithm was introduced in this batch. The remaining sender acceptance gap is an explicit fault-injection/integration test that drives an authenticated interior-hole ACK through the real continuation and verifies the exact missing fragment is resent, ACKed fragments are not resent, and a Path A failure transfers only the still-missing window to Path B. Static source audit is not a substitute for that test.
+
+### 2. Receiver read amplification removed
+
+Added `LanChatStore.hasCompleteIncomingFragmentSession(...)`, a scalar count query over the durable session/fragment join. The receive coordinator now:
+- persists the authenticated fragment;
+- sends its fragment ACK under the existing ingress-current checks;
+- uses the scalar count to return PARTIAL for incomplete sessions;
+- loads the ordered fragment rows only when the durable count reaches the declared fragment count;
+- retains whole-message assembly/digest validation and Inbox commit before final ACK;
+- retains delivered-message completion-probe behavior.
+
+The 517-fragment characterization now expects:
+- full ordered session materializations: **1** (instead of 517);
+- rows materialized for assembly: **517** (instead of 133,903 cumulative rows);
+- Inbox commits: **1**;
+- final ACK attempts: **1**.
+
+This is a query-count regression assertion, not a wall-clock performance claim. Duplicate fragments after a failed Inbox commit still reach the completeness check and can retry assembly; already-delivered messages retain the separate completion-probe path.
+
+### 3. Outbox target eligibility wired into runtime
+
+Before the existing 3 batches × 3 messages cap, `retryPendingLanChatMessages()` now builds an eligible message set from each message's still-unACKed fixed targets:
+- a target is eligible when it has a fresh authenticated Peer×Path route, or its peer-scoped discovery backoff is due;
+- an empty target snapshot is eligible only while its first-discovery window is pending and the global discovery backoff is due;
+- ACKed targets do not make a message eligible;
+- peer-scoped recovery filtering still runs first and continues to restrict the batch to messages containing the recovered peer;
+- the existing pending order is preserved, then the 9-message cap is applied to eligible rows only.
+
+This prevents a live route for one recipient from repeatedly pulling unrelated offline-only messages into send preparation. It also prevents the first nine deferred rows from consuming all bounded batch slots ahead of a later eligible row. The existing route-binding/send gate, immutable recipient snapshot, per-peer retry budget, and reservation refund boundary remain in their existing dispatch/store layers.
+
+### 4. Full CI evidence
+
+Run #3963: https://github.com/shua00/rebackmyphone3/actions/runs/49755287285
+
+- Final code SHA: `85b7b302d63c92b4467e6ddf47d2c307917ab563`
+- Conclusion: **completed / success**, all 10 jobs successful.
+- Android: `testDebugUnitTest`, `assembleDebug`, and slim `assembleRelease -PincludeDiagnostics=false` all completed successfully.
+- Python: **737 tests passed, 2 skipped**.
+- Windows/Linux three-node simulators, Windows Socket Binding, Windows Server2 lifecycle, Windows/Ubuntu Rescue2 reference tests, and Armbian minimal package all succeeded.
+- Android artifact: `app-diagnostic-and-slim-apks`, ID `16978362599`, 917,477 bytes, SHA-256 `10a5ffe9f30bbb42c12cfd2db562503d65e55690292e6fc64cc4a656f955cd39`.
+- Armbian artifact: `server2-armbian-minimal-candidate`, ID `16978731598`, 123,281 bytes, SHA-256 `f63c9f51111ceb40f6e103b4c003e044c92b6416e0a4da88c8b8310e38443e86`.
+
+### Acceptance boundary
+
+Batch 3 code and CI are complete. This is **not** real-device acceptance and does not prove the reported 517-fragment field message now completes end-to-end. Next acceptance step is to run the diagnostic APK on ZTE/Note8/Redmi 4X with a controlled long-message case, capture sender ACK bitmap progression and receiver completion/Inbox/final-ACK events, and inspect durable Outbox target state. Production Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`; PR #10 remains draft/open/unmerged and retains its existing test-branch base.
