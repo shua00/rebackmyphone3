@@ -524,6 +524,8 @@ public class TrackingServiceLifecycleTest {
                 booleanField(active, "startupReady"));
         assertEquals("onDestroy must publish the terminal LAN state atomically",
                 "DESTROYED", field(active, "lanListenerState"));
+        assertFalse("DESTROYED must clear the LAN readiness capability",
+                booleanField(active, "lanListenerReady"));
         Method latePlanPublication = TrackingService.class.getDeclaredMethod(
                 "recordLanListenerStateForCurrentPlan", String.class);
         latePlanPublication.setAccessible(true);
