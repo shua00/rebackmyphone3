@@ -13079,9 +13079,18 @@ public class TrackingService extends Service implements LocationListener {
                     recordLanListenerStateForCurrentPlan("listener-thread-start-stale");
                 }
             }
-            if (!serviceDestroyed && listenerGeneration == lanSocketGeneration.get()) {
-                int failureCount = lanChatListenerRetryBackoff.recordFailure();
-                long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+            int failureCount = 0;
+            long retryDelayMs = LanChatListenerRetryBackoff.NO_RETRY;
+            synchronized (rescueLock) {
+                // The failed worker may have lost its slot to a replacement while its
+                // synchronous Thread.start() failure was being cleaned up.
+                if (!serviceDestroyed && listenerGeneration == lanSocketGeneration.get()
+                        && activeLanChatListenerInstance == null) {
+                    failureCount = lanChatListenerRetryBackoff.recordFailure();
+                    retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+                }
+            }
+            if (failureCount > 0) {
                 if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
                     FileLogger.log(this, "UDP", "Primary Listener worker retry budget exhausted after "
                             + failureCount + " consecutive failures; waiting for a new local path event");
@@ -13091,7 +13100,7 @@ public class TrackingService extends Service implements LocationListener {
                             + " error=" + startFailure.getClass().getSimpleName());
                     scheduleLanChatListenerRetry(retryDelayMs);
                 }
-            } else if (!serviceDestroyed) {
+            } else if (!serviceDestroyed && activeLanChatListenerInstance == null) {
                 triggerRescueListener();
             }
         }
