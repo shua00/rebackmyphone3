@@ -7817,6 +7817,11 @@ public class TrackingService extends Service implements LocationListener {
                     return;
                 }
 
+                // Ensure queued FileLogger events are on disk before the existing upload
+                // transport enumerates the files.
+                boolean logsFlushed = FileLogger.flushPendingWrites(5000L);
+                if (!logsFlushed) FileLogger.log(this, "UPLOAD_LOG",
+                        "运行日志 flush 超时，仍继续上传并保留此状态");
                 refreshDiagnosticHistorySnapshotForUpload();
                 java.io.File[] logFiles = dir.listFiles((d, name) ->
                         name.equals("device_log.txt")
