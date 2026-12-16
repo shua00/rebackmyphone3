@@ -4687,10 +4687,8 @@ public class TrackingService extends Service implements LocationListener {
         }
         if (!scheduleLanChatTask("secondary-peer-discovery-timeout-" + nonce, () -> {
             if (pendingPeerChallenges.get(nonce) == latch) {
-                if (latch.getCount() > 0L) {
-                    logPeerChallengeTimeout(nonce, "secondary-broadcast");
-                    rememberTimedOutPeerChallenge(nonce);
-                }
+                if (latch.getCount() > 0L) logPeerChallengeTimeout(nonce, "secondary-broadcast");
+                rememberTimedOutPeerChallenge(nonce);
                 clearPendingPeerChallenge(nonce);
             }
         }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
@@ -9283,10 +9281,8 @@ public class TrackingService extends Service implements LocationListener {
             } else {
             if (!scheduleLanChatTask("peer-discovery-timeout", () -> {
                 if (pendingPeerChallenges.get(nonce) == peerLatch) {
-                    if (peerLatch.getCount() > 0L) {
-                        logPeerChallengeTimeout(nonce, "message-discovery");
-                        rememberTimedOutPeerChallenge(nonce);
-                    }
+                    if (peerLatch.getCount() > 0L) logPeerChallengeTimeout(nonce, "message-discovery");
+                    rememberTimedOutPeerChallenge(nonce);
                     clearPendingPeerChallenge(nonce);
                     recordPeerDiscoveryMissesAfterChallengeWindow(
                             messageId, peerChallengeTraceId(nonce), socket, socketGeneration);
@@ -10415,8 +10411,10 @@ public class TrackingService extends Service implements LocationListener {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 screenOn = pm.isInteractive();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) deviceIdle = pm.isDeviceIdleMode();
-                batteryOptimizationIgnored = pm.isIgnoringBatteryOptimizations(getPackageName());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    deviceIdle = pm.isDeviceIdleMode();
+                    batteryOptimizationIgnored = pm.isIgnoringBatteryOptimizations(getPackageName());
+                }
             }
         } catch (Exception ignored) {}
         boolean cpuWakeHeld = false;
@@ -10666,8 +10664,8 @@ public class TrackingService extends Service implements LocationListener {
             if (pendingPeerChallenges.get(nonce) == challengeLatch) {
                 if (challengeLatch.getCount() > 0L) {
                     logPeerChallengeTimeout(nonce, expectedPeerId == null ? "broadcast" : "directed");
-                    rememberTimedOutPeerChallenge(nonce);
                 }
+                rememberTimedOutPeerChallenge(nonce);
                 if (expectedPeerId != null && dispatchContext.isCurrent()
                         && !hasFreshLanChatPeerRoute(expectedPeerId)) {
                     long missAt = android.os.SystemClock.elapsedRealtime();
