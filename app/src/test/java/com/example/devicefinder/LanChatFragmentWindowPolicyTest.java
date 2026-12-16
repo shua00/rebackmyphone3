@@ -5,12 +5,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LanChatFragmentWindowPolicyTest {
-    @Test public void interiorHoleKeepsCurrentWindowAndDoesNotAdvance() {
+    @Test public void interiorHoleIsSelectivelyRetransmittedWithoutAckedFragments() {
         String bitmap = acknowledgedExcept(24, 6);
         assertEquals(6, LanChatFragmentWindowPolicy.firstMissing(bitmap));
+        assertEquals(0, LanChatFragmentWindowPolicy.windowStart(6));
         assertFalse(LanChatFragmentWindowPolicy.shouldAdvanceWindow(6));
-        assertTrue(LanChatFragmentWindowPolicy.isMissing(bitmap, 6));
+        assertArrayEquals(new int[]{6},
+                LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap));
         assertFalse(LanChatFragmentWindowPolicy.isMissing(bitmap, 7));
+    }
+
+    @Test public void multipleHolesResendOnlyMissingIndicesInTheCurrentWindow() {
+        String bitmap = acknowledgedExcept(24, 2, 6, 9);
+        assertArrayEquals(new int[]{2, 6},
+                LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap));
+        assertEquals(0, LanChatFragmentWindowPolicy.windowStart(2));
     }
 
     @Test public void completedWindowAdvancesExactlyEightFragments() {
@@ -18,6 +27,7 @@ public class LanChatFragmentWindowPolicyTest {
         int firstMissing = LanChatFragmentWindowPolicy.firstMissing(bitmap);
         assertEquals(8, firstMissing);
         assertTrue(LanChatFragmentWindowPolicy.shouldAdvanceWindow(firstMissing));
+        assertEquals(8, LanChatFragmentWindowPolicy.windowStart(firstMissing));
         assertEquals(16, LanChatFragmentWindowPolicy.windowEnd(firstMissing, 517));
     }
 
@@ -26,14 +36,21 @@ public class LanChatFragmentWindowPolicyTest {
         int firstMissing = LanChatFragmentWindowPolicy.firstMissing(bitmap);
         assertEquals(513, firstMissing);
         assertFalse(LanChatFragmentWindowPolicy.shouldAdvanceWindow(firstMissing));
-        assertEquals(517, LanChatFragmentWindowPolicy.windowEnd(512, 517));
+        assertEquals(512, LanChatFragmentWindowPolicy.windowStart(513));
+        assertEquals(517, LanChatFragmentWindowPolicy.windowEnd(513, 517));
+        assertArrayEquals(new int[]{513, 514, 515, 516},
+                LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap));
         assertEquals(-1, LanChatFragmentWindowPolicy.firstMissing("1".repeat(517)));
         assertEquals(-1, LanChatFragmentWindowPolicy.windowEnd(-1, 517));
     }
 
-    private static String acknowledgedExcept(int count, int missingIndex) {
+    private static String acknowledgedExcept(int count, int... missingIndices) {
         StringBuilder bitmap = new StringBuilder(count);
-        for (int i = 0; i < count; i++) bitmap.append(i == missingIndex ? '0' : '1');
+        for (int i = 0; i < count; i++) {
+            boolean missing = false;
+            for (int index : missingIndices) if (index == i) missing = true;
+            bitmap.append(missing ? '0' : '1');
+        }
         return bitmap.toString();
     }
 }
