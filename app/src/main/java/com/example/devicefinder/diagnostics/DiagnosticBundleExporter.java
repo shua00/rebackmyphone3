@@ -36,6 +36,8 @@ import java.util.zip.ZipOutputStream;
  */
 public final class DiagnosticBundleExporter {
     public static final String HISTORY_FILE_NAME = "diagnostic_history.json";
+    public static final String UPLOAD_HISTORY_FILE_NAME = "diagnostic_history_upload.json";
+    private static final int MAX_UPLOAD_HISTORY_REPORTS = 10;
     private static final String CURRENT_LOG = "device_log.txt";
     private static final String ARCHIVE_PREFIX = "device_log_";
     private static final long MAX_INCLUDED_LOG_BYTES = 32L * 1024L * 1024L;
@@ -49,6 +51,18 @@ public final class DiagnosticBundleExporter {
      * transport. This is derived from committed SQLite rows, never copied from a live DB/WAL.
      */
     public static File refreshHistorySnapshot(Context context) throws IOException {
+        return refreshHistorySnapshot(context, HISTORY_FILE_NAME,
+                DiagnosticRunHistoryStore.MAX_HISTORY);
+    }
+
+    /** Smaller recent-history sidecar for the existing server upload channel. */
+    public static File refreshUploadHistorySnapshot(Context context) throws IOException {
+        return refreshHistorySnapshot(context, UPLOAD_HISTORY_FILE_NAME,
+                MAX_UPLOAD_HISTORY_REPORTS);
+    }
+
+    private static File refreshHistorySnapshot(Context context, String fileName, int limit)
+            throws IOException {
         if (context == null) throw new IllegalArgumentException("Context is required");
         File directory = context.getApplicationContext().getExternalFilesDir(null);
         if (directory == null || (!directory.isDirectory() && !directory.mkdirs()))
@@ -58,7 +72,7 @@ public final class DiagnosticBundleExporter {
             final List<DiagnosticRun> reports;
             try (DiagnosticRunHistoryStore store =
                          new DiagnosticRunHistoryStore(context.getApplicationContext())) {
-                reports = store.list(DiagnosticRunHistoryStore.MAX_HISTORY);
+                reports = store.list(limit);
             } catch (RuntimeException failure) {
                 throw new IOException("Unable to read committed diagnostic history", failure);
             }
@@ -69,6 +83,7 @@ public final class DiagnosticBundleExporter {
                 root.put("schemaVersion", 1);
                 root.put("generatedAtEpochMs", System.currentTimeMillis());
                 root.put("reportCount", reports.size());
+                root.put("historyLimit", limit);
                 for (DiagnosticRun report : reports)
                     encodedReports.put(new JSONObject(DiagnosticJsonReport.toJson(report)));
                 root.put("reports", encodedReports);
@@ -76,9 +91,9 @@ public final class DiagnosticBundleExporter {
                 throw new IOException("Unable to encode diagnostic history", failure);
             }
 
-            File destination = new File(directory, HISTORY_FILE_NAME);
-            File temporary = new File(directory, HISTORY_FILE_NAME + ".tmp");
-            File backup = new File(directory, HISTORY_FILE_NAME + ".bak");
+            File destination = new File(directory, fileName);
+            File temporary = new File(directory, fileName + ".tmp");
+            File backup = new File(directory, fileName + ".bak");
             byte[] bytes = root.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             try (FileOutputStream output = new FileOutputStream(temporary, false)) {
                 output.write(bytes);
