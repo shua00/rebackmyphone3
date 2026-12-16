@@ -1,6 +1,8 @@
 package com.example.devicefinder;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import android.content.Intent;
 
@@ -12,6 +14,18 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class LanHotspotStateTest {
+    @Test public void intermediateAndUnknownSoftApStatesDoNotTriggerPathSnapshotPublication() {
+        assertFalse(LanHotspotState.ENABLING.shouldReconcilePathSnapshot());
+        assertFalse(LanHotspotState.DISABLING.shouldReconcilePathSnapshot());
+        assertFalse(LanHotspotState.UNKNOWN.shouldReconcilePathSnapshot());
+    }
+
+    @Test public void stableSoftApStatesTriggerPathSnapshotPublication() {
+        assertTrue(LanHotspotState.ENABLED.shouldReconcilePathSnapshot());
+        assertTrue(LanHotspotState.DISABLED.shouldReconcilePathSnapshot());
+        assertTrue(LanHotspotState.FAILED.shouldReconcilePathSnapshot());
+    }
+
     @Test public void mapsAllKnownPlatformSoftApStates() {
         assertEquals(LanHotspotState.DISABLING, LanHotspotState.fromPlatformState(10));
         assertEquals(LanHotspotState.DISABLED, LanHotspotState.fromPlatformState(11));

@@ -1,6 +1,12 @@
 package com.example.devicefinder;
 
+import android.net.IpPrefix;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
 import android.net.Network;
+import android.net.RouteInfo;
+
+import java.net.InetAddress;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -8,6 +14,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import org.robolectric.shadows.ShadowNetwork;
+import org.robolectric.util.ReflectionHelpers;
 
 import static org.junit.Assert.*;
 
@@ -37,10 +44,69 @@ public class LanNetworkEventFilterTest {
                 filter.shouldRefreshForLinkSnapshot(network, gatewayChanged));
         assertTrue("IPv4 address change must be visible",
                 filter.shouldRefreshForLinkSnapshot(network, addressChanged));
-        assertTrue("LinkProperties address set must not silently ignore IPv6 changes",
+        assertTrue("a different supplied snapshot remains visible to the raw snapshot test seam",
                 filter.shouldRefreshForLinkSnapshot(network, ipv6Changed));
         assertFalse("identical final snapshot remains idempotent",
                 filter.shouldRefreshForLinkSnapshot(network, ipv6Changed));
+    }
+
+    private static LinkProperties wifiLinks(String ipv6Address, String ipv6Gateway,
+            String ipv4Gateway) throws Exception {
+        LinkProperties links = new LinkProperties();
+        links.setInterfaceName("wlan0");
+        LinkAddress ipv4Address = ReflectionHelpers.callConstructor(LinkAddress.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("192.168.1.42")),
+                ReflectionHelpers.ClassParameter.from(int.class, 24));
+        LinkAddress ipv6AddressValue = ReflectionHelpers.callConstructor(LinkAddress.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv6Address)),
+                ReflectionHelpers.ClassParameter.from(int.class, 64));
+        ReflectionHelpers.callInstanceMethod(links, "addLinkAddress",
+                ReflectionHelpers.ClassParameter.from(LinkAddress.class, ipv4Address));
+        ReflectionHelpers.callInstanceMethod(links, "addLinkAddress",
+                ReflectionHelpers.ClassParameter.from(LinkAddress.class, ipv6AddressValue));
+        IpPrefix ipv4Default = ReflectionHelpers.callConstructor(IpPrefix.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("0.0.0.0")),
+                ReflectionHelpers.ClassParameter.from(int.class, 0));
+        IpPrefix ipv6Default = ReflectionHelpers.callConstructor(IpPrefix.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("::")),
+                ReflectionHelpers.ClassParameter.from(int.class, 0));
+        RouteInfo ipv4Route = ReflectionHelpers.callConstructor(RouteInfo.class,
+                ReflectionHelpers.ClassParameter.from(IpPrefix.class, ipv4Default),
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv4Gateway)),
+                ReflectionHelpers.ClassParameter.from(String.class, "wlan0"));
+        RouteInfo ipv6Route = ReflectionHelpers.callConstructor(RouteInfo.class,
+                ReflectionHelpers.ClassParameter.from(IpPrefix.class, ipv6Default),
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv6Gateway)),
+                ReflectionHelpers.ClassParameter.from(String.class, "wlan0"));
+        ReflectionHelpers.callInstanceMethod(links, "addRoute",
+                ReflectionHelpers.ClassParameter.from(RouteInfo.class, ipv4Route));
+        ReflectionHelpers.callInstanceMethod(links, "addRoute",
+                ReflectionHelpers.ClassParameter.from(RouteInfo.class, ipv6Route));
+        return links;
+    }
+
+    @Test
+    public void ipv6OnlyLinkPropertiesChangesAreFilteredForIpv4LanPathReconciliation()
+            throws Exception {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network network = ShadowNetwork.newInstance(405);
+        filter.onAvailable(network);
+
+        assertTrue("the first complete IPv4 path snapshot must be admitted",
+                filter.shouldRefreshForLinkProperties(network,
+                        wifiLinks("2001:db8::42", "fe80::1", "192.168.1.1")));
+        assertFalse("IPv6-only changes cannot affect the IPv4 LAN socket path",
+                filter.shouldRefreshForLinkProperties(network,
+                        wifiLinks("2001:db8::43", "fe80::2", "192.168.1.1")));
+        assertTrue("an IPv4 gateway change must still trigger reconciliation",
+                filter.shouldRefreshForLinkProperties(network,
+                        wifiLinks("2001:db8::43", "fe80::2", "192.168.1.254")));
     }
 
     @Test
@@ -211,4 +277,33 @@ public class LanNetworkEventFilterTest {
         assertEquals(1, filter.trackedNetworkCountForTest());
     }
 
+
+    @Test
+    public void replacementWifiNetworkWithSameInterfaceAndAddressStartsANewPathEpoch() {
+        LanNetworkEventFilter filter = new LanNetworkEventFilter();
+        Network oldSta = ShadowNetwork.newInstance(401);
+        Network replacementSta = ShadowNetwork.newInstance(402);
+        String sameLocalTuple = "wlan0|[192.168.1.42/24]|[0.0.0.0/0 via 192.168.1.1]";
+        String replacementGateway = "wlan0|[192.168.1.42/24]|[0.0.0.0/0 via 192.168.1.254]";
+
+        assertTrue(filter.onAvailable(oldSta));
+        assertTrue(filter.shouldRefreshForLinkSnapshot(oldSta, sameLocalTuple));
+        assertFalse(filter.shouldRefreshForLinkSnapshot(oldSta, sameLocalTuple));
+
+        // R4X moved from SSID 402 to CMCC-gyw1106 while retaining wlan0 and 192.168.1.42.
+        // Network identity, not SSID/IP/interface equality, defines the new callback epoch.
+        assertTrue("a replacement Android Network must be admitted even with the same local tuple",
+                filter.onAvailable(replacementSta));
+        assertTrue("the replacement Network needs its own initial LinkProperties baseline",
+                filter.shouldRefreshForLinkSnapshot(replacementSta, sameLocalTuple));
+        assertFalse("an exact repeated replacement snapshot must be suppressed",
+                filter.shouldRefreshForLinkSnapshot(replacementSta, sameLocalTuple));
+        assertTrue("a real gateway/route update must still trigger reconciliation",
+                filter.shouldRefreshForLinkSnapshot(replacementSta, replacementGateway));
+
+        // A delayed loss from the old Network must not erase the replacement's state.
+        assertTrue(filter.onLost(oldSta));
+        assertFalse("late old-Network loss cannot reset the replacement baseline",
+                filter.shouldRefreshForLinkSnapshot(replacementSta, replacementGateway));
+    }
 }

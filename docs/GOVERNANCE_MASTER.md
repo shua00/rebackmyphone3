@@ -1463,3 +1463,31 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - 证据边界：这是候选分支单元测试/源代码契约/跨语言 CI 通过，不是 ZTE、Note8、R4X 真机多路径 ACK/空口回程测试；不能据此宣称 Android 实际设备消息已闭环。
 - 生产权威分支复核：`feature/lan-p2p-v2-only` 的 TrackingService Blob 仍为 `b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03`，Governance Master Blob 仍为 `279b5585542a99dd1cfaeaec4c518ddc94f73c02`；生产分支未修改，生产同步未授权。
 - Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## GOV-2026-12-16 — 三阶段演进路线与独立能力优先
+
+- 用户确认采用“三阶段演进”：阶段 A 端点独立能力完成与验证；阶段 B 定义协同接口、证据模型和隔离边界；阶段 C 实现可插拔、可开关的端点协同。
+- 当前只推进阶段 A。阶段 B 的架构约束先行记录，但不提前引入完整协同运行时；阶段 C 必须等阶段 A 准入条件全部满足、阶段 B 边界审查通过后再启动。
+- 核心约定：协同 OFF 是完整、正常、可独立运行的基础模式，不是降级模式。协同 ON 只能增加观察视角、候选提示、交叉验证和恢复加速，不能拥有本地 Path Generation、Listener Lease、Socket/Resource Owner，也不能直接授权 payload TX/ACK。
+- 协同信息必须带来源、时间、作用域、有效期和撤销语义；远端事实不能覆盖本端观察。本端仍须在自己的当前 Peer×Path 上完成身份认证、双向可达验证和发送授权。
+- 阶段 A 准入条件包括：单端点独立发现/认证/双向验证/消息与 ACK；多路径库存和 Listener 所有权正确；默认 MOBILE/VPN 不误撤 LAN Path；主路径角色交接与新旧代际竞态正确；endpoint hint 不授权发送且失败可退回独立发现；其他端点全部离线时仍可独立恢复；关键行为具备自动化与代表性真机证据；空闲资源符合事件驱动原则。
+- 本事件只更新 Candidate 架构/治理文档，不修改运行时代码、协议、数据库、依赖或生产分支。当前 Candidate 基线为 `79326523411337b941d23aa3ed712fc38a3117e2`；本次文档提交与后续 CI 证据应另行记录。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## GOV-2026-12-16 — Listener 重试改为有限失败预算
+
+- 审计发现：Primary Listener 与 Secondary/AP Broadcast Ingress 原先只有最大退避间隔，没有最大累计失败次数；即使间隔封顶，仍会永久定时重试，不符合事件驱动、低资源和禁止无限重试的架构约束。
+- Candidate 修复：统一有限失败预算为每个 Listener 最多 5 次连续失败；Secondary/AP Ingress 使用 5s、15s、45s、135s 的有限重试窗口，第 5 次失败后停止自动定时重试；Primary 使用现有指数退避，但第 5 次连续失败后不再安排下一次任务。
+- 预算仅在精确当前 Listener Lease 成功建立/验证后清零；完整 Path Plan 发生实际变化、主路径明确重绑或 Wi-Fi 路径 fingerprint 变化时，重新激活 Primary 预算。Secondary 重试状态只保留在当前计划的次路径/Ingress 角色中，路径撤销或角色转为 Primary 时清理。
+- 预算耗尽后的恢复依赖新的本地网络/路径事件或明确用户动作，不依赖远端协同、不启动周期扫描或无限轮询。
+- 本批修改范围：Candidate Android retry policy、TrackingService Listener retry scheduling、对应 JVM 与 Python source-contract tests，以及架构文档。有限重试初版及默认路由变化重置已在前序提交实现；后续审计发现 Secondary UNICAST 计数原先要等到首个数据包才清零，且 AP ingress 的清零未使用 compare-and-remove 保护替代 Listener。已修正为在精确当前 ingress Context/Lease READY 后清零，并只移除本 Worker 捕获的计数对象，避免 stale Worker 清除替代 Listener 的重试状态。
+
+
+### Listener 有限重试预算 CI 收口（2026-12-16）
+
+- 最终 Candidate HEAD：`844f2d26746844246e0d9068f6b6c37fda7048fd`，分支 `test/lan-p2p-log3776-recovery-20261215`。
+- 最终 CI Run [#3901](https://github.com/shua00/rebackmyphone3/actions/runs/49600126192)，Run ID `49600126192`，completed/success，10/10 Jobs success；Python 731 tests / 2 skipped，Windows Socket Binding、server2 lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian minimal package、Android `testDebugUnitTest`、Debug APK、Slim Release APK 均通过。
+- CI 过程：Run #3899（`49599764748`）和 #3900（`49599959200`）发现旧 `test_lan_secondary_listener_contract.py` 仍断言“首个 datagram 后清零”；已将其更新为 READY 后、当前 Lease 校验后的 compare-and-remove 契约。最终 Run #3901 通过，未放宽重试预算或跳过测试。
+- 本批仅修改 Candidate runtime/tests/docs；生产权威分支 `feature/lan-p2p-v2-only` HEAD `1ad6ee53dcfa8bc8fa0b8ceba214e21cd2a84431` 相对既有生产基线只有文档变更，生产 runtime 未修改；PR #10 仍 Open、未合并、未部署。
+- 自动化结论仅覆盖代码与模拟环境。OEM 真机 NetworkCallback 顺序、STA/AP/VPN 实际绑定/收发、网络恢复时延和其他端点离线时的独立恢复仍待设备验证；Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。

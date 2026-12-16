@@ -1,18 +1,62 @@
 package com.example.devicefinder;
 
 import static org.junit.Assert.*;
+
+import android.net.Network;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowNetwork;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.Collections;
 import org.junit.Test;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class LanPathLifecycleTest {
     private static LanNetworkPath path(String iface, String address, String broadcast)
             throws Exception {
         return LanNetworkPath.localInterfaceCandidate(iface,
                 (Inet4Address) InetAddress.getByName(address), 24,
                 (Inet4Address) InetAddress.getByName(broadcast));
+    }
+
+    @Test public void wiredApRoamWithSameIpv4TupleReplacesNetworkBoundPathIdentity()
+            throws Exception {
+        LanPathLifecycle lifecycle = new LanPathLifecycle("service-ap-roam");
+        Inet4Address address = (Inet4Address) InetAddress.getByName("192.168.1.42");
+        Inet4Address broadcast = (Inet4Address) InetAddress.getByName("192.168.1.255");
+        LanNetworkPath oldAp = LanNetworkPath.fromAndroidNetwork(
+                ShadowNetwork.newInstance(501), "wlan0", address, 24, broadcast);
+        LanNetworkPath newAp = LanNetworkPath.fromAndroidNetwork(
+                ShadowNetwork.newInstance(502), "wlan0", address, 24, broadcast);
+
+        assertEquals("the wired AP roam preserves the interface",
+                oldAp.interfaceName, newAp.interfaceName);
+        assertEquals("the wired AP roam preserves the IPv4 address",
+                oldAp.localAddress, newAp.localAddress);
+        assertEquals("the wired AP roam preserves the prefix",
+                oldAp.prefixLength, newAp.prefixLength);
+        assertEquals("the wired AP roam preserves the broadcast address",
+                oldAp.broadcastAddress, newAp.broadcastAddress);
+        assertNotEquals("the Network-bound snapshot must identify the replacement Network",
+                oldAp.snapshotFingerprint(), newAp.snapshotFingerprint());
+        assertNotEquals("Android Network replacement must not reuse the old Socket Path Identity",
+                oldAp.identity(), newAp.identity());
+
+        LanPathVersion oldVersion = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(oldAp)).current.versionFor(oldAp.identity());
+        LanPathLifecycle.Reconciliation roam = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(newAp));
+
+        assertFalse("the old Network-bound Path Version must be retired",
+                lifecycle.isCurrent(oldVersion));
+        assertEquals(1, roam.retiredVersions.size());
+        assertEquals(oldVersion, roam.retiredVersions.get(0));
+        assertEquals("a new Network-bound Path starts its own generation",
+                1L, roam.current.versionFor(newAp.identity()).pathGeneration);
     }
 
     @Test public void snapshotOnlyChangeKeepsPathGenerationAndAdvancesSnapshotRevision()

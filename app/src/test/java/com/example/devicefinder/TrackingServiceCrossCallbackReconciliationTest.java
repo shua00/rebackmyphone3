@@ -8,8 +8,12 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.net.ConnectivityManager;
+import android.net.IpPrefix;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.RouteInfo;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -18,6 +22,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.shadows.ShadowNetwork;
+import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 
@@ -212,6 +217,63 @@ public class TrackingServiceCrossCallbackReconciliationTest {
                 "captureLanPathSetForRefresh", ConnectivityManager.class).getModifiers();
         assertTrue(!java.lang.reflect.Modifier.isPrivate(captureModifiers)
                 && !java.lang.reflect.Modifier.isPublic(captureModifiers));
+    }
+
+    private static LinkProperties wifiLinkProperties(String ipv6Address, String ipv6Gateway,
+            String ipv4Gateway) throws Exception {
+        LinkProperties links = new LinkProperties();
+        links.setInterfaceName("wlan0");
+        LinkAddress ipv4Address = ReflectionHelpers.callConstructor(LinkAddress.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("192.168.1.42")),
+                ReflectionHelpers.ClassParameter.from(int.class, 24));
+        LinkAddress ipv6AddressValue = ReflectionHelpers.callConstructor(LinkAddress.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv6Address)),
+                ReflectionHelpers.ClassParameter.from(int.class, 64));
+        ReflectionHelpers.callInstanceMethod(links, "addLinkAddress",
+                ReflectionHelpers.ClassParameter.from(LinkAddress.class, ipv4Address));
+        ReflectionHelpers.callInstanceMethod(links, "addLinkAddress",
+                ReflectionHelpers.ClassParameter.from(LinkAddress.class, ipv6AddressValue));
+        IpPrefix ipv4Default = ReflectionHelpers.callConstructor(IpPrefix.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("0.0.0.0")),
+                ReflectionHelpers.ClassParameter.from(int.class, 0));
+        IpPrefix ipv6Default = ReflectionHelpers.callConstructor(IpPrefix.class,
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName("::")),
+                ReflectionHelpers.ClassParameter.from(int.class, 0));
+        RouteInfo ipv4Route = ReflectionHelpers.callConstructor(RouteInfo.class,
+                ReflectionHelpers.ClassParameter.from(IpPrefix.class, ipv4Default),
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv4Gateway)),
+                ReflectionHelpers.ClassParameter.from(String.class, "wlan0"));
+        RouteInfo ipv6Route = ReflectionHelpers.callConstructor(RouteInfo.class,
+                ReflectionHelpers.ClassParameter.from(IpPrefix.class, ipv6Default),
+                ReflectionHelpers.ClassParameter.from(InetAddress.class,
+                        InetAddress.getByName(ipv6Gateway)),
+                ReflectionHelpers.ClassParameter.from(String.class, "wlan0"));
+        ReflectionHelpers.callInstanceMethod(links, "addRoute",
+                ReflectionHelpers.ClassParameter.from(RouteInfo.class, ipv4Route));
+        ReflectionHelpers.callInstanceMethod(links, "addRoute",
+                ReflectionHelpers.ClassParameter.from(RouteInfo.class, ipv6Route));
+        return links;
+    }
+
+    @Test
+    public void ipv6OnlyLinkPropertiesChangesDoNotChangeIpv4SocketFingerprint() throws Exception {
+        Network wifi = ShadowNetwork.newInstance(3501);
+        String first = TrackingService.buildWifiLanFingerprint(wifi,
+                wifiLinkProperties("2001:db8::42", "fe80::1", "192.168.1.1"));
+        String ipv6Changed = TrackingService.buildWifiLanFingerprint(wifi,
+                wifiLinkProperties("2001:db8::43", "fe80::2", "192.168.1.1"));
+        String ipv4RouteChanged = TrackingService.buildWifiLanFingerprint(wifi,
+                wifiLinkProperties("2001:db8::43", "fe80::2", "192.168.1.254"));
+
+        assertEquals("IPv6-only changes must not retire an IPv4 UDP Listener Lease",
+                first, ipv6Changed);
+        assertFalse("an IPv4 gateway change must remain visible to socket reconciliation",
+                first.equals(ipv4RouteChanged));
     }
 
     @Test
@@ -584,6 +646,47 @@ public class TrackingServiceCrossCallbackReconciliationTest {
         assertTrue(((java.util.Set<?>) field(service, "pendingLanPathReconcileReasons")).isEmpty());
         assertEquals(0, field(service, "lanPathReconcileRejectRetryCount"));
     }
+
+
+    @Test
+    public void pathChangeRetainsPeerEndpointHintsButDoesNotAuthorizeCurrentPathRoute()
+            throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        try {
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> peers =
+                    (java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress>)
+                            field(service, "verifiedChatPeers");
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.ConcurrentHashMap<String, Long> seen =
+                    (java.util.concurrent.ConcurrentHashMap<String, Long>)
+                            field(service, "verifiedChatPeerSeen");
+            java.net.InetSocketAddress endpoint = new java.net.InetSocketAddress(
+                    InetAddress.getByName("192.168.1.21"), 8888);
+            peers.put("known-peer", endpoint);
+            seen.put("known-peer", System.currentTimeMillis());
+
+            Method invalidate = TrackingService.class.getDeclaredMethod(
+                    "invalidatePeerRouteTrust", String.class);
+            invalidate.setAccessible(true);
+            invalidate.invoke(service, "test Network handoff");
+
+            assertSame("the known endpoint remains only as a directed re-challenge hint",
+                    endpoint, peers.get("known-peer"));
+            assertTrue("the hint retains its bounded expiry timestamp",
+                    seen.containsKey("known-peer"));
+
+            Method hasFresh = TrackingService.class.getDeclaredMethod(
+                    "hasFreshLanChatPeerRoute", String.class);
+            hasFresh.setAccessible(true);
+            assertFalse("a peer-wide endpoint hint cannot authorize a route on a new Path",
+                    (Boolean) hasFresh.invoke(service, "known-peer"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
 
     private static java.net.Inet4Address chatPlanAddress(LanChatListenerPathPlan plan) {
         return plan == null ? null : plan.primary().localAddress;

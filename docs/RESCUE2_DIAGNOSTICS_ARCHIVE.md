@@ -62,3 +62,16 @@ Rescue2 新诊断从当前开发主线暂停，退回后续 TODO。LAN P2P V2 �
 ## 变更策略
 
 封存快照分支用于保留当时完整代码状态；当前功能分支只更新计划和封存索引，不删除诊断代码、不改动旧日志功能、不做大范围回退。后续若需真正从正式 APK 剥离诊断代码，应另立明确批次，先做依赖分析和构建验证。
+
+
+## 2026-12-16 狭义证据包拉取补记（不解封 RDS）
+
+本补记记录用户单独授权的 Rescue2 一键拉取 Android 诊断 ZIP。它是对既有 `FIND_ME_UPLOAD_LOG` / `uploadLog()` 上行链路的有限复用，不代表恢复本文件所封存的 RDS 远程诊断任务系统。
+
+- 新增入口：Rescue2「D. 诊断工具 → [6] 一键拉取诊断 ZIP」；实现位于独立的 `pull_diagnostics_multi()`，不替换或修改旧 `pull_logs_multi()`。
+- Android 仍通过现有 UDP 命令触发 `uploadLog()`；诊断版上传统一 ZIP。Rescue2 本机接收后检查 ZIP CRC、必需成员、控制 JSON/schema，以及 manifest 对采集状态和诊断历史文件的 SHA-256/字节数，再以 `.diag.zip` 保存。
+- 该能力只收集设备本地已经生成的运行日志和诊断历史快照；不下发 Probe/任务，不调用 RDS `DiagnosticTaskVerifier`、`DiagnosticTaskRunAdapter` 或 `DiagnosticBatchCoordinator.Transport`，不增加管理员签名任务入口。
+- 不改变旧日志拉取的 30 秒等待、`:clear` 行为、菜单和结果统计；诊断 ZIP 拉取不发送 `:clear`，不清理手机本地日志。
+- 本次是明确授权的“证据包回传”窄范围例外，不等同远程诊断系统解封。RDS 任务 Transport、远程 Probe 执行入口、设备授权闭环、批次报告回传与真机验收仍按原封存门槛执行。
+- 验收以 `docs/RESCUE2_ONE_CLICK_DIAGNOSTIC_PULL_20261216.md` 为准；CI 通过不替代 Windows Rescue2 + Android 真机上传及 ZIP 内容校验。
+

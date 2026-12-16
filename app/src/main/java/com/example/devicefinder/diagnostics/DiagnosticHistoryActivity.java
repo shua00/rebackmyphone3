@@ -14,7 +14,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.example.devicefinder.BuildInfo;
+import com.example.devicefinder.TrackingService;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,6 +24,7 @@ import java.util.concurrent.Executors;
 /** Local diagnostic history, manual test execution, detail, share, and SAF export screen. */
 public final class DiagnosticHistoryActivity extends Activity {
     private static final int REQUEST_SAVE_REPORT = 7610;
+    private static final int REQUEST_SAVE_BUNDLE = 7611;
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "DiagnosticHistory");
         thread.setDaemon(true);
@@ -48,7 +51,7 @@ public final class DiagnosticHistoryActivity extends Activity {
         root.addView(title);
 
         TextView description = new TextView(this);
-        description.setText("本机只读诊断：检查 Android 运行环境、网络连接状态和应用安装信息。不采集聊天/文件内容，不执行 Shell，不修改业务数据。报告保存在独立诊断数据库中。");
+        description.setText("本机诊断历史保存在独立数据库中。完整诊断包会合并 FileLogger 运行日志与已提交的结构化诊断历史；不复制业务数据库/WAL。运行日志可能包含设备、Peer、网络路径和消息标识，请按敏感诊断资料处理。");
         description.setTextSize(13f);
         root.addView(description);
 
@@ -67,6 +70,18 @@ public final class DiagnosticHistoryActivity extends Activity {
         actions.addView(refresh, new LinearLayout.LayoutParams(0, -2, 0.8f));
         actions.addView(clear, new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(actions);
+
+        Button exportBundle = new Button(this);
+        exportBundle.setText("导出完整诊断包（运行日志 + 诊断历史）");
+        exportBundle.setAllCaps(false);
+        exportBundle.setOnClickListener(v -> saveCompleteBundle());
+        root.addView(exportBundle, new LinearLayout.LayoutParams(-1, -2));
+
+        Button uploadBundle = new Button(this);
+        uploadBundle.setText("上传诊断资料（复用现有日志通道）");
+        uploadBundle.setAllCaps(false);
+        uploadBundle.setOnClickListener(v -> uploadThroughExistingLogChannel());
+        root.addView(uploadBundle, new LinearLayout.LayoutParams(-1, -2));
 
         status = new TextView(this);
         status.setTextSize(13f);
@@ -238,6 +253,33 @@ public final class DiagnosticHistoryActivity extends Activity {
         parent.addView(button, params);
     }
 
+    private void saveCompleteBundle() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_TITLE,
+                "devicefinder-diagnostics-" + BuildInfo.BUILD_VERSION + ".zip");
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_BUNDLE);
+        } catch (Exception error) {
+            Toast.makeText(this, "无法打开系统文件保存界面：" + safeMessage(error),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void uploadThroughExistingLogChannel() {
+        try {
+            Intent intent = new Intent(this, TrackingService.class);
+            intent.setAction("ACTION_UPLOAD_LOG");
+            startService(intent);
+            Toast.makeText(this, "已提交上传任务；请在服务端确认收到诊断日志与历史快照",
+                    Toast.LENGTH_LONG).show();
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "无法启动现有日志上传通道：" + safeMessage(error),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void share(DiagnosticRun report) {
         try {
             startActivity(DiagnosticReportIntents.createShareIntent(report));
@@ -262,6 +304,25 @@ public final class DiagnosticHistoryActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_SAVE_BUNDLE) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            Uri destination = data.getData();
+            io.execute(() -> {
+                try {
+                    OutputStream opened = getContentResolver().openOutputStream(destination, "wt");
+                    if (opened == null) throw new IOException("Unable to open selected bundle destination");
+                    try (OutputStream output = opened) {
+                        DiagnosticBundleExporter.writeZip(getApplicationContext(), output);
+                    }
+                    main.post(() -> Toast.makeText(this, "完整诊断包已导出",
+                            Toast.LENGTH_LONG).show());
+                } catch (IOException | RuntimeException error) {
+                    main.post(() -> Toast.makeText(this, "完整诊断包导出失败：" + safeMessage(error),
+                            Toast.LENGTH_LONG).show());
+                }
+            });
+            return;
+        }
         if (requestCode != REQUEST_SAVE_REPORT) return;
         DiagnosticRun report = pendingExport;
         DiagnosticReportExporter.Format format = pendingFormat;

@@ -19,8 +19,10 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.LinkedList;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 public class FileLogger {
     private static final String TAG = "FileLogger";
@@ -140,6 +142,24 @@ public class FileLogger {
             }
         } catch (Exception ignored) {
             // ★ 补丁6：同样兜底
+        }
+    }
+
+    /**
+     * Waits for all FileLogger writes queued before this call to reach disk.
+     * Used only at explicit diagnostic export/upload boundaries, never in the hot path.
+     */
+    public static boolean flushPendingWrites(long timeoutMs) {
+        if (timeoutMs < 0L) throw new IllegalArgumentException("timeoutMs must be non-negative");
+        CountDownLatch barrier = new CountDownLatch(1);
+        try {
+            fileExecutor.execute(barrier::countDown);
+            return barrier.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (RuntimeException unavailable) {
+            return false;
         }
     }
 

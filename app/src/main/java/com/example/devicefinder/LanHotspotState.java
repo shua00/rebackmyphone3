@@ -18,6 +18,11 @@ enum LanHotspotState {
 
     private static final String EXTRA_WIFI_AP_STATE = "wifi_state";
 
+    /** Only stable/terminal Soft AP observations may publish a new Path Snapshot. */
+    boolean shouldReconcilePathSnapshot() {
+        return this == ENABLED || this == DISABLED || this == FAILED;
+    }
+
     static LanHotspotState fromBroadcastIntent(Intent intent) {
         if (intent == null || !intent.hasExtra(EXTRA_WIFI_AP_STATE)) return UNKNOWN;
         return fromPlatformState(intent.getIntExtra(EXTRA_WIFI_AP_STATE, -1));

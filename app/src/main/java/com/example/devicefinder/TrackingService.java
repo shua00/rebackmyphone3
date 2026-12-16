@@ -473,11 +473,12 @@ public class TrackingService extends Service implements LocationListener {
     private final java.util.Set<String> lanChatAckGraceInFlight =
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
-    // Preserve FIFO send order while discovery/ACK state is shared across messages.
-    // Fair admission prevents a long retry batch from repeatedly barging ahead of fresh user sends.
-    // Keep cross-lane serialization until per-stage measurements identify a safe narrower boundary.
+    // Fair admission assigns a stable FIFO ticket; expensive route preparation happens outside
+    // the lock, while the ticket gate preserves actual payload dispatch order.
     private final java.util.concurrent.locks.ReentrantLock lanChatTransmitLock =
             new java.util.concurrent.locks.ReentrantLock(true);
+    private final LanChatTransmitOrderGate lanChatTransmitOrderGate =
+            new LanChatTransmitOrderGate();
     // Invalidates queued sends and listener startups whenever the Wi-Fi LAN path changes.
     private final java.util.concurrent.atomic.AtomicLong lanSocketGeneration =
             new java.util.concurrent.atomic.AtomicLong(0L);
@@ -507,7 +508,7 @@ public class TrackingService extends Service implements LocationListener {
                             }));
     // Serialize system snapshot reads with lifecycle publication; startup and callbacks may race.
     private final Object lanPathReconcileLock = new Object();
-    // 仅缓存经本机 challenge/response 验证的 LAN peer；网络变化时必须清空。
+    // Peer ID 与最近端点仅作为重挑战提示；真正可发送路由必须由当前 Listener Path Registry 授权。
     private final java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> verifiedChatPeers =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, Long> verifiedChatPeerSeen =
@@ -517,6 +518,12 @@ public class TrackingService extends Service implements LocationListener {
     private final java.util.concurrent.ConcurrentHashMap<String, Long> verifiedChatPeerRouteVersions =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CountDownLatch> pendingPeerChallenges =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // Monotonic challenge timing supports latency and late-ACK diagnostics without changing protocol state.
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> pendingPeerChallengeStartedAtElapsedMs =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // Short-lived, bounded-by-age nonce history makes late peer.ack packets observable.
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> recentlyExpiredPeerChallenges =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final DirectedChallengeAdmissionRegistry directedChallengeAdmissions =
             new DirectedChallengeAdmissionRegistry();
@@ -571,10 +578,16 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.ConcurrentHashMap<>();
     // Monotonic timestamp for the shared primary-Path discovery probe cooldown.
     private volatile long lastPeerDiscoveryAt = 0L;
-    // Per-message bounded fast retries prevent one responsive peer from masking other
-    // missing recipients during the same broadcast discovery window.
-    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
-            peerDiscoveryTimeoutRetryCounts = new java.util.concurrent.ConcurrentHashMap<>();
+    // Backoff is per missing Peer, not per message: one responder cannot reopen another
+    // offline recipient's broadcast budget. This state owns no timers or worker threads.
+    private final LanPeerDiscoveryBackoff lanPeerDiscoveryBackoff = new LanPeerDiscoveryBackoff();
+    // Invalidates finite startup/path-ready discovery bursts when their owning Path changes.
+    private final java.util.concurrent.atomic.AtomicLong lanPeerRecoveryProbeEpoch =
+            new java.util.concurrent.atomic.AtomicLong();
+    // One finite burst per Service-scoped Path Generation; listener socket retries do not
+    // repeatedly bypass peer backoff on an otherwise unchanged LAN attachment.
+    private final java.util.concurrent.atomic.AtomicReference<String> lanPeerRecoveryProbeBurstKey =
+            new java.util.concurrent.atomic.AtomicReference<>();
     // 多条消息并发到达时只允许一个线程执行广播发现，避免重复探测和额外等待。
     private final java.util.concurrent.atomic.AtomicBoolean peerDiscoveryInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -602,12 +615,13 @@ public class TrackingService extends Service implements LocationListener {
                     // API 21-22 cannot bind this DatagramSocket to a secondary Network.
                     // Their LAN transport is safe only while Wi-Fi remains the default route.
                     synchronized (lanPathReconcileLock) {
+                        lanChatListenerRetryBackoff.resetForPathChange();
                         final DatagramSocket oldSocket =
                                 retireActivePrimaryListenerForRestart(false, null);
                         // API 21-22 intentionally runs a single LAN listener; there are no
                         // secondary Network-bound listeners to retire on this platform.
                         reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
-                        invalidateVerifiedChatPeers("Pre-M default LAN route changed: " + reason);
+                        invalidatePeerRouteTrust("Pre-M default LAN route changed: " + reason);
                         lastPeerDiscoveryAt = 0L;
                         FileLogger.log(this, "NETWORK", "Pre-M 默认网络变化，撤销旧 LAN peer 并重绑 UDP listener");
                         if (oldSocket != null && !oldSocket.isClosed()) {
@@ -636,13 +650,13 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** 网络路径变化立即撤销旧 LAN endpoint，避免跨子网沿用旧 IP。 */
-    private void invalidateVerifiedChatPeers(String reason) {
-        synchronized (verifiedChatPeerRouteVersions) {
-            verifiedChatPeers.clear();
-            verifiedChatPeerSeen.clear();
-            verifiedChatPeerRouteVersions.clear();
-        }
+    /** 网络路径变化撤销旧 Path 的认证绑定，但保留 Peer endpoint hints 供新 Path 重挑战。 */
+    private void invalidatePeerRouteTrust(String reason) {
+        // Do not discard Peer identity/endpoint hints when a transport Path changes.
+        // Listener/Path Lease retirement removes the old authenticated Peer×Path binding;
+        // the peer-wide cache can seed a directed challenge only and never authorizes payload TX.
+        // Keeping bounded, expiring hints lets the new Path revalidate known peers without
+        // waiting for a full broadcast rediscovery. The 120s hint TTL is enforced by dispatch.
         pendingPeerChallenges.clear();
         pendingPeerChallengeRejectionLogged.clear();
         pendingPeerChallengeIngress.clear();
@@ -650,7 +664,13 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeExpectedEndpoints.clear();
         // A new Path/Listener generation starts a fresh bounded discovery burst for
         // still-pending messages; never carry an exhausted old-path retry budget forward.
-        peerDiscoveryTimeoutRetryCounts.clear();
+        int clearedBackoffPeers = lanPeerDiscoveryBackoff.size();
+        FileLogger.log(this, "CHAT", "P2P discovery event=PATH_TRUST_INVALIDATED"
+                + " reason=" + reason
+                + " backoffReset=true clearedPeerStates=" + clearedBackoffPeers);
+        lanPeerDiscoveryBackoff.clear();
+        lanPeerRecoveryProbeEpoch.incrementAndGet();
+        lanPeerRecoveryProbeBurstKey.set(null);
         lastPeerDiscoveryAt = 0L;
         for (DirectedChallengeAdmissionRegistry.Admission admission
                 : pendingPeerChallengeAdmissions.values()) {
@@ -658,7 +678,7 @@ public class TrackingService extends Service implements LocationListener {
         }
         pendingPeerChallengeAdmissions.clear();
         pendingPeerChallengeDispatches.clear();
-        FileLogger.log(this, "CHAT", "LAN P2P peer 路由已失效，等待重新发现: " + reason);
+        FileLogger.log(this, "CHAT", "LAN P2P 当前 Path 的路由信任已失效，保留 endpoint hints 等待新 Path 重挑战: " + reason);
     }
     // The listener-running flag is process-wide; its guard must be process-wide too.
     private static final Object rescueLock = new Object();
@@ -784,7 +804,7 @@ public class TrackingService extends Service implements LocationListener {
             );
 
     // Fresh user messages use a separate bounded transmit lane so durable retries
-    // cannot delay interactive sends. The shared transmit lock still serializes UDP writes.
+    // cannot delay interactive sends. FIFO tickets serialize payload TX while route preparation overlaps.
     private final java.util.concurrent.ExecutorService lanChatImmediateExecutor =
             new ThreadPoolExecutor(
                     1, 1, 0L, TimeUnit.MILLISECONDS,
@@ -3269,8 +3289,6 @@ public class TrackingService extends Service implements LocationListener {
                         incomplete = true;
                         continue;
                     }
-                    wifiNetworks.add(network);
-                    wifiLinksByNetwork.put(network, links);
                     boolean foundIpv4 = false;
                     for (LinkAddress item : links.getLinkAddresses()) {
                         if (item == null || !(item.getAddress() instanceof java.net.Inet4Address)) continue;
@@ -3282,7 +3300,13 @@ public class TrackingService extends Service implements LocationListener {
                                 computeLanBroadcastAddress(address, prefix)));
                         foundIpv4 = true;
                     }
-                    if (!foundIpv4) incomplete = true;
+                    if (foundIpv4) {
+                        wifiNetworks.add(network);
+                        wifiLinksByNetwork.put(network, links);
+                    }
+                    // A Wi-Fi Network with valid interface metadata but no usable LAN IPv4
+                    // is not itself a publishable path. It must not poison an independent
+                    // local-interface/AP candidate. Missing metadata above remains fail-closed.
                 } else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
                         || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                     LinkProperties links = reader.getLinkProperties(network);
@@ -3300,9 +3324,18 @@ public class TrackingService extends Service implements LocationListener {
             Network active = reader.getActiveNetwork();
             Network primaryWifi = selectPrimaryWifiNetwork(active, wifiNetworks);
             String routeFingerprint;
-            if (wifiNetworks.isEmpty()) routeFingerprint = "NO_WIFI";
-            else routeFingerprint = buildWifiLanFingerprint(primaryWifi,
-                    primaryWifi == null ? null : wifiLinksByNetwork.get(primaryWifi));
+            if (wifiNetworks.isEmpty()) {
+                routeFingerprint = "NO_WIFI";
+            } else if (primaryWifi == null) {
+                // The path inventory is complete even when no single Wi-Fi Network can be
+                // nominated as the legacy primary route (for example, mobile default plus
+                // multiple concurrent Wi-Fi Networks). Preserve every independently valid
+                // path; listener ingress can still be planned deterministically per path.
+                routeFingerprint = "UNAVAILABLE";
+            } else {
+                routeFingerprint = buildWifiLanFingerprint(primaryWifi,
+                        wifiLinksByNetwork.get(primaryWifi));
+            }
 
             List<LanNetworkPath> safeLocalCandidates = new ArrayList<>();
             if (localCandidates != null) {
@@ -3320,28 +3353,43 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** Preserve active-Wi-Fi preference and fail closed when multiple non-default paths are ambiguous. */
+    /**
+     * Select only the legacy single-route view. Ambiguity here must not invalidate the
+     * independently captured LAN path inventory: every represented Wi-Fi Network remains
+     * eligible for its own listener and Peer×Path verification.
+     */
     static Network selectPrimaryWifiNetwork(Network active, List<Network> wifiNetworks)
             throws java.io.IOException {
         if (wifiNetworks == null || wifiNetworks.isEmpty()) return null;
         if (active != null && wifiNetworks.contains(active)) return active;
         if (wifiNetworks.size() == 1) return wifiNetworks.get(0);
-        throw new java.io.IOException(
-                "Multiple non-default Wi-Fi networks; defer ambiguous UDP socket binding");
+        // No unique legacy primary. Callers retain the full Path Set and avoid guessing
+        // which Network owns the default UDP route.
+        return null;
     }
 
-    private static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
+    static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
         if (selected == null) return "NO_WIFI";
         if (links == null || links.getInterfaceName() == null || links.getInterfaceName().isEmpty()
                 || links.getLinkAddresses() == null || links.getLinkAddresses().isEmpty()) {
             return "UNAVAILABLE";
         }
+        // The primary Chat Listener is an IPv4 UDP socket. IPv6-only LinkProperties changes
+        // cannot make that socket stale and must not trigger its restart or revoke IPv4 Peer Routes.
         List<String> addressEntries = new ArrayList<>();
-        for (LinkAddress address : links.getLinkAddresses()) addressEntries.add(address.toString());
+        for (LinkAddress address : links.getLinkAddresses()) {
+            if (address != null && address.getAddress() instanceof java.net.Inet4Address)
+                addressEntries.add(address.toString());
+        }
         java.util.Collections.sort(addressEntries);
         List<String> routeEntries = new ArrayList<>();
         if (links.getRoutes() != null) {
-            for (RouteInfo route : links.getRoutes()) if (route != null) routeEntries.add(route.toString());
+            for (RouteInfo route : links.getRoutes()) {
+                if (route != null && route.getDestination() != null
+                        && route.getDestination().getAddress() instanceof java.net.Inet4Address) {
+                    routeEntries.add(route.toString());
+                }
+            }
         }
         java.util.Collections.sort(routeEntries);
         return selected.toString() + '|' + links.getInterfaceName() + '|'
@@ -3422,25 +3470,9 @@ public class TrackingService extends Service implements LocationListener {
         }
         if (selected == null) return "NO_WIFI";
         try {
-            LinkProperties links = cm.getLinkProperties(selected);
-            if (links == null || links.getInterfaceName() == null
-                    || links.getInterfaceName().isEmpty()
-                    || links.getLinkAddresses() == null
-                    || links.getLinkAddresses().isEmpty()) return "UNAVAILABLE";
-            List<String> addressEntries = new ArrayList<>();
-            for (android.net.LinkAddress address : links.getLinkAddresses()) {
-                addressEntries.add(address.toString());
-            }
-            java.util.Collections.sort(addressEntries);
-            List<String> routeEntries = new ArrayList<>();
-            for (android.net.RouteInfo route : links.getRoutes()) {
-                routeEntries.add(route.toString());
-            }
-            java.util.Collections.sort(routeEntries);
-            // Only the selected socket-bound LAN path participates. Changes to a secondary
-            // non-default Wi-Fi candidate must not revoke peers or restart this socket.
-            return selected.toString() + '|' + links.getInterfaceName() + '|'
-                    + addressEntries + '|' + routeEntries;
+            // Keep the live ConnectivityManager path and the immutable Path Set path on the
+            // same IPv4 socket fingerprint contract.
+            return buildWifiLanFingerprint(selected, cm.getLinkProperties(selected));
         } catch (Exception e) {
             return "ERROR";
         }
@@ -3723,6 +3755,7 @@ public class TrackingService extends Service implements LocationListener {
                     return;
                 }
             }
+            lanChatListenerRetryBackoff.resetForPathChange();
             final DatagramSocket oldSocket =
                     retireActivePrimaryListenerForRestart(true, null);
             final long generation = lanSocketGeneration.get();
@@ -3770,13 +3803,19 @@ public class TrackingService extends Service implements LocationListener {
 
     private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,
             LanTransferPathSet paths) {
+        refreshLanChatListenerPathPlan(cm, reason, paths, true);
+    }
+
+    private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,
+            LanTransferPathSet paths, boolean allowPrimaryListenerStart) {
         synchronized (lanPathReconcileLock) {
             final Network preferredWifiNetwork;
             try {
                 if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
-                if ("UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())) {
-                    throw new java.io.IOException("Primary Wi-Fi selection is ambiguous or incomplete");
-                }
+                // Primary route metadata and the LAN path inventory are separate facts.
+                // An unavailable single-primary view must not suppress independently
+                // validated paths; from(paths, null) chooses a deterministic ingress primary
+                // while preserving every other path as a secondary listener.
                 preferredWifiNetwork = paths.primaryWifiNetwork();
             } catch (Exception unavailable) {
                 if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
@@ -3785,7 +3824,7 @@ public class TrackingService extends Service implements LocationListener {
                         + " error=" + unavailable.getClass().getSimpleName());
                 return;
             }
-            refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork);
+            refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork, allowPrimaryListenerStart);
         }
     }
 
@@ -3796,7 +3835,13 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,
             Network preferredWifiNetwork) {
+        refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork, true);
+    }
+
+    private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,
+            Network preferredWifiNetwork, boolean allowPrimaryListenerStart) {
         synchronized (lanPathReconcileLock) {
+            final LanChatListenerPathPlan previousPlan = lanChatListenerPathPlan;
             final LanChatListenerPathPlan nextPlan;
             try {
                 if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
@@ -3846,6 +3891,11 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
             if (!published || update[0] == null) return;
+            boolean pathPlanChanged = previousPlan == null
+                    ? nextPlan != null
+                    : nextPlan == null
+                        || !previousPlan.diagnosticFingerprint().equals(nextPlan.diagnosticFingerprint());
+            if (pathPlanChanged) lanChatListenerRetryBackoff.resetForPathChange();
 
             // Gate locks have been released. Physical resource cleanup is deliberately outside.
             cleanupRetiredLanPathResources(update[0].retiredVersions);
@@ -3872,17 +3922,23 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
 
+            boolean activePrimaryPlanMismatch =
+                    !activePrimaryPathMissing
+                    && LanChatListenerPathPlan.primaryListenerPathDiffersFromPlan(
+                            activePrimary, nextPlan);
             boolean activePrimaryNeedsPathOwner = requiresPathOwnedPrimaryListenerRestart(
                     activePrimary, nextPlan != null);
-            if (activePrimaryPathMissing || activePrimarySnapshotStale
+            if (activePrimaryPathMissing || activePrimaryPlanMismatch || activePrimarySnapshotStale
                     || activePrimaryNeedsPathOwner || needsLocalPrimaryListenerRebind(nextPlan)) {
                 String restartReason = activePrimaryPathMissing
                         ? "primary-path-identity-retired: " + reason
-                        : activePrimarySnapshotStale
-                            ? "primary-path-snapshot-changed: " + reason
-                            : activePrimaryNeedsPathOwner
-                                ? "primary-path-owner-upgrade: " + reason
-                                : "local-primary-path-change: " + reason;
+                        : activePrimaryPlanMismatch
+                            ? "primary-path-preference-changed: " + reason
+                            : activePrimarySnapshotStale
+                                ? "primary-path-snapshot-changed: " + reason
+                                : activePrimaryNeedsPathOwner
+                                    ? "primary-path-owner-upgrade: " + reason
+                                    : "local-primary-path-change: " + reason;
                 requestRescueListenerRestart(restartReason,
                         paths.primaryWifiRouteFingerprint());
             }
@@ -3898,7 +3954,7 @@ public class TrackingService extends Service implements LocationListener {
             // Startup self-heal can run before NetworkCallback publishes the first complete
             // Path Plan. Once a usable plan arrives, explicitly start the primary listener;
             // otherwise the earlier deferred start would leave the service without ingress.
-            if (!listenerRunning && activePrimary == null) {
+            if (allowPrimaryListenerStart && !listenerRunning && activePrimary == null) {
                 FileLogger.log(this, "UDP", "LAN Path Plan ready; starting primary listener reason=" + reason);
                 triggerRescueListener();
             }
@@ -3955,14 +4011,21 @@ public class TrackingService extends Service implements LocationListener {
                 ingressPorts.put(path.diagnosticFingerprint(), port);
             }
         }
-        // A retired AP candidate must not retain a scheduled retry counter indefinitely.
+        // Retry state belongs only to currently planned secondary roles. Drop counters
+        // when a path is retired or promoted to primary so a later generation starts fresh.
+        java.util.Set<String> desiredSecondaryRetryPaths = new java.util.HashSet<>();
+        if (plan != null) {
+            for (LanNetworkPath path : plan.secondary()) {
+                if (path != null) desiredSecondaryRetryPaths.add(path.diagnosticFingerprint());
+            }
+        }
         for (String retryKey : new java.util.HashSet<>(secondaryListenerRetryAttempts.keySet())) {
             if (retryKey.endsWith("#BROADCAST_INGRESS")) {
                 String retryPath = retryKey.substring(0,
                         retryKey.length() - "#BROADCAST_INGRESS".length());
-                if (!ingressPorts.containsKey(retryPath)) {
-                    secondaryListenerRetryAttempts.remove(retryKey);
-                }
+                if (!ingressPorts.containsKey(retryPath)) secondaryListenerRetryAttempts.remove(retryKey);
+            } else if (!desiredSecondaryRetryPaths.contains(retryKey)) {
+                secondaryListenerRetryAttempts.remove(retryKey);
             }
         }
 
@@ -4085,6 +4148,12 @@ public class TrackingService extends Service implements LocationListener {
         final String fingerprint = path.diagnosticFingerprint();
         if (fingerprint == null || fingerprint.isEmpty()
                 || lanChatListenerRuntime.getInstance(fingerprint) != null) return;
+        java.util.concurrent.atomic.AtomicInteger retryState = secondaryListenerRetryAttempts.get(fingerprint);
+        if (retryState != null
+                && retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES) {
+            FileLogger.logD("CHAT", "Secondary listener retry budget remains exhausted path=" + fingerprint);
+            return;
+        }
         final LanPathResourceOwner resourceOwner =
                 new LanPathResourceOwner(pathVersion, lanPathLifecycle);
         final LanChatListenerInstance instance =
@@ -4155,12 +4224,18 @@ public class TrackingService extends Service implements LocationListener {
                 if (!instance.markIngressReady()) {
                     throw new java.net.SocketException("Secondary listener instance stopped before READY");
                 }
+                // A successfully captured/current ingress Lease is a successful listener recovery;
+                // clear only the retry counter observed by this worker, never a replacement's counter.
+                if (secondaryIngressContext.isCurrent() && retryState != null) {
+                    secondaryListenerRetryAttempts.remove(fingerprint, retryState);
+                }
                 // Start receive-only AP ingress only after its same-path UNICAST reply Lease is READY.
                 reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
 
                 FileLogger.log(this, "CHAT", "Secondary LAN listener bound exact path="
                         + path.diagnosticFingerprint() + " port=8888");
                 sendSecondaryPathPeerHello(instance, socket, lease, path);
+                scheduleSecondaryPathRecoveryProbeBurst(instance, socket, lease, path);
 
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
@@ -4169,8 +4244,6 @@ public class TrackingService extends Service implements LocationListener {
                     socket.receive(packet);
                     if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
                     if (!isDatagramFromLanPath(path, packet)) continue;
-                    // Reset the failure streak only after the listener proves it can receive.
-                    secondaryListenerRetryAttempts.remove(fingerprint);
                     long receivedAt = android.os.SystemClock.elapsedRealtime();
                     // Secondary ingress is intentionally authenticated P2P only. Do not run
                     // legacy FIND_ME_* commands twice when the same LAN broadcast reaches STA/AP.
@@ -4260,6 +4333,13 @@ public class TrackingService extends Service implements LocationListener {
         if (fingerprint == null || fingerprint.isEmpty()
                 || lanChatListenerRuntime.getInstance(fingerprint, role) != null
                 || apBroadcastIngressPorts.containsKey(fingerprint)) return;
+        java.util.concurrent.atomic.AtomicInteger retryState =
+                secondaryListenerRetryAttempts.get(fingerprint + "#BROADCAST_INGRESS");
+        if (retryState != null
+                && retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES) {
+            FileLogger.logD("CHAT", "AP broadcast ingress retry budget remains exhausted path=" + fingerprint);
+            return;
+        }
 
         final LanPathResourceOwner resourceOwner =
                 new LanPathResourceOwner(pathVersion, lanPathLifecycle);
@@ -4333,7 +4413,12 @@ public class TrackingService extends Service implements LocationListener {
                 if (!instance.markIngressReady()) {
                     throw new java.net.SocketException("AP broadcast ingress stopped before READY");
                 }
-                secondaryListenerRetryAttempts.remove(fingerprint + "#BROADCAST_INGRESS");
+                // Reset only the failure counter observed by this worker and only while its
+                // exact ingress Lease is still current; a stale worker cannot clear a replacement.
+                if (ingressContext.isCurrent() && retryState != null) {
+                    secondaryListenerRetryAttempts.remove(
+                            fingerprint + "#BROADCAST_INGRESS", retryState);
+                }
                 FileLogger.log(this, "CHAT", "AP broadcast ingress bound path=" + fingerprint
                         + " role=BROADCAST_INGRESS port=" + ingressPort
                         + " replyRole=UNICAST");
@@ -4433,8 +4518,12 @@ public class TrackingService extends Service implements LocationListener {
                 secondaryListenerRetryAttempts.computeIfAbsent(
                         retryKey, ignored -> new java.util.concurrent.atomic.AtomicInteger());
         int attempt = attempts.incrementAndGet();
-        long delayMs = (long) Math.min(
-                300_000L, 5_000L * Math.pow(3, Math.min(attempt - 1, 4)));
+        long delayMs = LanChatListenerRetryBackoff.secondaryRetryDelayMs(attempt);
+        if (delayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+            FileLogger.logD("CHAT", "AP broadcast ingress retry budget exhausted path=" + fingerprint
+                    + "; waiting for a new path generation or configuration change");
+            return;
+        }
         scheduleLanChatTask("ap-broadcast-ingress-retry-" + fingerprint, () -> {
             if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
                     && lanChatListenerRuntime.getInstance(
@@ -4458,8 +4547,12 @@ public class TrackingService extends Service implements LocationListener {
                 secondaryListenerRetryAttempts.computeIfAbsent(
                         fingerprint, ignored -> new java.util.concurrent.atomic.AtomicInteger());
         int attempt = attempts.incrementAndGet();
-        long retryDelayMs = (long) Math.min(
-                300_000L, 5_000L * Math.pow(3, Math.min(attempt - 1, 4)));
+        long retryDelayMs = LanChatListenerRetryBackoff.secondaryRetryDelayMs(attempt);
+        if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+            FileLogger.logD("CHAT", "Secondary listener retry budget exhausted path=" + fingerprint
+                    + "; waiting for a new path generation or configuration change");
+            return;
+        }
         scheduleLanChatTask("secondary-listener-retry-" + fingerprint, () -> {
             if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
@@ -4525,6 +4618,59 @@ public class TrackingService extends Service implements LocationListener {
         return queued;
     }
 
+    /**
+     * A secondary Path may become ready after the primary Listener is already running
+     * (for example, a hotspot/AP interface appears later). Its first beacon is sent at
+     * Lease READY; two finite retries cover peers that are still associating without
+     * creating a periodic scan or relying on another chat message.
+     */
+    private void scheduleSecondaryPathRecoveryProbeBurst(
+            final LanChatListenerInstance instance, final DatagramSocket socket,
+            final LanChatListenerRuntime.Lease lease, final LanNetworkPath path) {
+        if (serviceDestroyed || instance == null || socket == null || lease == null
+                || path == null || lease.pathVersion == null
+                || !isCurrentSecondaryLanChatListener(instance, socket, lease)) return;
+        final LanPathVersion capturedPathVersion = lease.pathVersion;
+        final long capturedListenerGeneration = instance.generation;
+        final String fingerprint = lease.pathFingerprint;
+        if (lastPeerDiscoveryAt <= 0L) {
+            lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime();
+        }
+        final long capturedDiscoveryWindowAt = lastPeerDiscoveryAt;
+        final long[] delays = LanPeerRecoveryProbePlan.probeDelaysMs();
+        for (int i = 1; i < delays.length; i++) {
+            final int probeIndex = i;
+            final long delayMs = delays[i];
+            scheduleLanChatTask("secondary-peer-recovery-probe-" + fingerprint + "-" + probeIndex,
+                    () -> {
+                LanChatListenerInstance currentInstance = lanChatListenerRuntime.getInstance(
+                        fingerprint, LanChatListenerKey.Role.UNICAST);
+                LanChatListenerRuntime.Lease currentLease = lanChatListenerRuntime.get(
+                        fingerprint, LanChatListenerKey.Role.UNICAST);
+                LanPathVersion currentPathVersion = currentLease == null
+                        ? null : currentLease.pathVersion;
+                boolean currentOwner = currentInstance == instance && currentLease == lease;
+                boolean currentSocket = isCurrentSecondaryLanChatListener(instance, socket, lease);
+                boolean currentPlan = isSecondaryPathStillPlanned(fingerprint);
+                if (!LanPeerRecoveryProbePlan.shouldDispatch(
+                        capturedPathVersion, currentPathVersion,
+                        capturedListenerGeneration,
+                        currentInstance == null ? -1L : currentInstance.generation,
+                        serviceDestroyed, currentOwner, currentSocket, currentPlan)
+                        || !LanPeerRecoveryProbePlan.isSameDiscoveryWindow(
+                                capturedDiscoveryWindowAt, lastPeerDiscoveryAt)) {
+                    FileLogger.logD("CHAT", "Secondary P2P recovery probe discarded stale generation"
+                            + " index=" + probeIndex + " path=" + fingerprint);
+                    return;
+                }
+                sendSecondaryPathPeerHello(instance, socket, lease, path);
+                FileLogger.log(this, "CHAT", "Secondary P2P recovery probe dispatched"
+                        + " index=" + probeIndex + " delayMs=" + delayMs
+                        + " pathGeneration=" + capturedPathVersion.pathGeneration);
+            }, delayMs);
+        }
+    }
+
     private void sendSecondaryPathPeerHello(LanChatListenerInstance instance,
             DatagramSocket socket, LanChatListenerRuntime.Lease lease, LanNetworkPath path) {
         if (path.broadcastAddress == null
@@ -4542,12 +4688,16 @@ public class TrackingService extends Service implements LocationListener {
         if (!scheduleLanChatTask("secondary-peer-discovery-timeout-" + nonce, () -> {
             if (pendingPeerChallenges.get(nonce) == latch) {
                 if (latch.getCount() > 0L) logPeerChallengeTimeout(nonce, "secondary-broadcast");
+                rememberTimedOutPeerChallenge(nonce);
                 clearPendingPeerChallenge(nonce);
             }
         }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
             clearPendingPeerChallenge(nonce);
             return;
         }
+        int datagramAttempted = 0;
+        int datagramDispatchReturned = 0;
+        int datagramSendFailures = 0;
         try {
             JSONObject hello = LanP2pProtocol.create("peer.hello",
                     getUniqueDeviceId(), "android", "android-main");
@@ -4559,12 +4709,32 @@ public class TrackingService extends Service implements LocationListener {
                 if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
                 DatagramPacket beacon = new DatagramPacket(bytes, bytes.length,
                         path.broadcastAddress, port);
-                sendLanUdpPacket(dispatchContext, beacon, "SECONDARY_PEER_HELLO_" + port);
+                datagramAttempted++;
+                try {
+                    sendLanUdpPacket(dispatchContext, beacon, "SECONDARY_PEER_HELLO_" + port);
+                    datagramDispatchReturned++;
+                } catch (Exception sendFailure) {
+                    datagramSendFailures++;
+                    throw sendFailure;
+                }
             }
             FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge=" + peerChallengeTraceId(nonce)
                     + " mode=secondary-broadcast path=" + dispatchContext.pathFingerprint
-                    + " generation=" + dispatchContext.listenerGeneration);
+                    + " generation=" + dispatchContext.listenerGeneration
+                    + " datagramAttempted=" + datagramAttempted
+                    + " datagramDispatchReturned=" + datagramDispatchReturned
+                    + " datagramSendFailures=" + datagramSendFailures
+                    + " deliveryConfirmed=false");
         } catch (Exception failure) {
+            FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge=" + peerChallengeTraceId(nonce)
+                    + " mode=secondary-broadcast status=partial"
+                    + " path=" + dispatchContext.pathFingerprint
+                    + " generation=" + dispatchContext.listenerGeneration
+                    + " datagramAttempted=" + datagramAttempted
+                    + " datagramDispatchReturned=" + datagramDispatchReturned
+                    + " datagramSendFailures=" + datagramSendFailures
+                    + " deliveryConfirmed=false"
+                    + " error=" + failure.getClass().getSimpleName());
             clearPendingPeerChallenge(nonce);
             FileLogger.logD("CHAT", "Secondary path peer discovery deferred: "
                     + failure.getClass().getSimpleName());
@@ -4584,6 +4754,12 @@ public class TrackingService extends Service implements LocationListener {
                 && generationBeforePathPlan == generationAfterPathPlan;
     }
 
+    private boolean isPrimaryListenerMissing() {
+        synchronized (rescueLock) {
+            return !isListeningForRescue && activeLanChatListenerInstance == null;
+        }
+    }
+
     private void refreshWifiLanTransport(String reason) {
         synchronized (lanPathReconcileLock) {
             try {
@@ -4595,38 +4771,58 @@ public class TrackingService extends Service implements LocationListener {
                 // Listener for this exact refresh so the Wi-Fi fingerprint check below does not
                 // retire the same resource incarnation a second time.
                 final long primaryGenerationBeforePathPlan = lanSocketGeneration.get();
-                refreshLanChatListenerPathPlan(cm, reason, paths);
+                // Defer primary start until this same refresh has reconciled the Wi-Fi transport
+                // fingerprint. Starting inside Path Plan publication can bind an obsolete
+                // listener generation immediately before the fingerprint-driven restart.
+                refreshLanChatListenerPathPlan(cm, reason, paths, false);
                 refreshLanTransferTcpListener(reason, cm, paths);
                 String current = paths.primaryWifiRouteFingerprint();
                 // A transient ConnectivityManager/API failure is not evidence that the LAN
                 // changed. Preserve the last known-good fingerprint and verified routes;
                 // a later callback will retry the comparison with a real snapshot.
                 if ("ERROR".equals(current) || "UNAVAILABLE".equals(current)) {
-                    FileLogger.logD("CHAT", "Wi-Fi LAN fingerprint unavailable; retaining verified peer routes");
+                    FileLogger.logD("CHAT", "Wi-Fi LAN primary fingerprint unavailable; retaining verified peer routes and "
+                            + paths.size() + " independently validated LAN paths");
+                    // A complete multi-path inventory can exist without a unique legacy
+                    // primary route. Ensure the deterministic Path Plan still gets an ingress
+                    // listener; do not wait for another endpoint or a central coordinator.
+                    if ("UNAVAILABLE".equals(current) && paths.size() > 0
+                            && isPrimaryListenerMissing()) {
+                        triggerRescueListener();
+                    }
                     return;
                 }
+                final boolean restartForFingerprint;
                 synchronized (rescueLock) {
                     String previous = wifiLanFingerprint;
-                    if (previous == null || previous.equals(current)) {
-                        wifiLanFingerprint = current;
-                        return;
+                    if (previous != null && !previous.equals(current)) {
+                        // Keep the exact path-relevant delta in diagnostics. The field log
+                        // previously recorded only the callback reasons and Generation, which
+                        // could not distinguish a real gateway/route transition from a repeated
+                        // callback that captured an identical LAN path.
+                        FileLogger.log(this, "NETWORK", "Wi-Fi LAN fingerprint changed old="
+                                + previous + " new=" + current);
                     }
-                    if (!shouldRestartPrimaryForWifiFingerprintChange(previous, current,
-                            primaryGenerationBeforePathPlan, lanSocketGeneration.get())) {
-                        // Path Plan reconciliation already retired/replaced the primary for
-                        // this same snapshot. Keep the fingerprint cursor current and do not
-                        // perform a second Service-generation transition.
-                        wifiLanFingerprint = current;
-                        return;
-                    }
+                    restartForFingerprint = previous != null && !previous.equals(current)
+                            && shouldRestartPrimaryForWifiFingerprintChange(previous, current,
+                                    primaryGenerationBeforePathPlan, lanSocketGeneration.get());
+                    wifiLanFingerprint = current;
                 }
+                if (!restartForFingerprint) {
+                    // No new transport generation is required. If startup previously had no
+                    // usable Path Plan, start exactly one listener now that this refresh has
+                    // completed both plan publication and fingerprint reconciliation.
+                    if (isPrimaryListenerMissing()) triggerRescueListener();
+                    return;
+                }
+                lanChatListenerRetryBackoff.resetForPathChange();
                 final DatagramSocket oldSocket =
                         retireActivePrimaryListenerForRestart(true, current);
                 final long socketGeneration = lanSocketGeneration.get();
                 // The path plan was already reconciled before the Transfer runtimes consumed it.
                 FileLogger.log(this, "NETWORK", "Wi-Fi LAN socket generation advanced generation="
                         + socketGeneration + " reason=" + reason);
-                invalidateVerifiedChatPeers("Wi-Fi LAN path changed: " + reason);
+                invalidatePeerRouteTrust("Wi-Fi LAN path changed: " + reason);
                 lastPeerDiscoveryAt = 0L;
                 if (oldSocket != null && !oldSocket.isClosed()) {
                     FileLogger.log(this, "NETWORK", "Wi-Fi LAN changed; closing old UDP socket for rebind generation="
@@ -4650,6 +4846,7 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshLanTransferDiscoveryNow() {
         if (serviceDestroyed || !LanTransferFeature.isEnabled(this)) return;
         synchronized (lanPathReconcileLock) {
+            lanChatListenerRetryBackoff.resetForPathChange();
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             try {
                 LanTransferPathSet paths = currentLanTransferPathSet(cm);
@@ -6047,9 +6244,15 @@ public class TrackingService extends Service implements LocationListener {
                     if (previous != observed) {
                         FileLogger.logD("CHAT", "Soft AP state observed: " + previous + " -> " + observed);
                     }
+                    if (!observed.shouldReconcilePathSnapshot()) {
+                        FileLogger.logD("CHAT", "Soft AP transition is intermediate/unknown; "
+                                + "retain current LAN Path Set state=" + observed);
+                        return;
+                    }
                 }
-                // Tether-state broadcasts trigger a fresh interface snapshot, but do not
-                // overwrite Soft AP state: tethering can also describe non-Wi-Fi interfaces.
+                // Tether-state broadcasts still reconcile independently. For Soft AP, only
+                // stable terminal/active states trigger a snapshot; ENABLING/DISABLING must
+                // not publish a transiently incomplete topology.
                 requestLanPathReconcile("hotspot/tethering event: " + action);
             }
         };
@@ -7585,6 +7788,26 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /**
+     * The diagnostic package is optional in slim release builds. Resolve it only when the
+     * diagnostics source set is included; the existing Rescue2 FIND_ME_UPLOAD_LOG command
+     * and /api/upload_log transport remain unchanged.
+     */
+    private void refreshDiagnosticHistorySnapshotForUpload() {
+        if (!BuildConfig.DIAGNOSTICS_ENABLED) return;
+        try {
+            Class<?> exporter = Class.forName(
+                    "com.example.devicefinder.diagnostics.DiagnosticBundleExporter");
+            exporter.getMethod("refreshUploadHistorySnapshot", Context.class)
+                    .invoke(null, getApplicationContext());
+        } catch (ClassNotFoundException absentInSlimBuild) {
+            // Expected when diagnostics are excluded from the slim release variant.
+        } catch (Exception failure) {
+            FileLogger.log(this, "UPLOAD_LOG", "诊断历史快照生成失败: "
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
     private void uploadLog(final String tempUrl, final boolean clearAfter) {
         new Thread(() -> {
             try {
@@ -7594,39 +7817,82 @@ public class TrackingService extends Service implements LocationListener {
                     return;
                 }
 
+                // Ensure queued FileLogger events are on disk before the existing upload
+                // transport enumerates the files.
+                boolean logsFlushed = FileLogger.flushPendingWrites(5000L);
+                if (!logsFlushed) FileLogger.log(this, "UPLOAD_LOG",
+                        "运行日志 flush 超时，仍继续上传并保留此状态");
                 java.io.File[] logFiles = dir.listFiles((d, name) ->
-                        name.equals("device_log.txt") || (name.startsWith("device_log_") && name.endsWith(".txt")));
-                if (logFiles == null || logFiles.length == 0) {
+                        name.equals("device_log.txt")
+                                || (name.startsWith("device_log_") && name.endsWith(".txt"))
+                                || "diagnostic_history_upload.json".equals(name));
+                if ((logFiles == null || logFiles.length == 0)
+                        && !BuildConfig.DIAGNOSTICS_ENABLED) {
                     FileLogger.log(this, "UPLOAD_LOG", "⚠️ 没有找到任何日志文件");
                     return;
                 }
+                if (logFiles == null) logFiles = new java.io.File[0];
                 java.util.Arrays.sort(logFiles, (f1, f2) -> {
                     String n1 = f1.getName(); String n2 = f2.getName();
+                    if ("diagnostic_history_upload.json".equals(n1)) return 1;
+                    if ("diagnostic_history_upload.json".equals(n2)) return -1;
                     if (n1.equals("device_log.txt")) return 1;
                     if (n2.equals("device_log.txt")) return -1;
                     return n1.compareTo(n2);
                 });
 
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                GZIPOutputStream gzos = new GZIPOutputStream(baos);
-                long totalOriginalSize = 0;
-                for (java.io.File file : logFiles) {
-                    if (file.length() == 0) continue;
-                    totalOriginalSize += file.length();
-                    String header = "\n\n========== File: " + file.getName() + " ==========\n";
-                    gzos.write(header.getBytes("UTF-8"));
-                    FileInputStream in = null;
-                    try {
-                        in = new FileInputStream(file);
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = in.read(buf)) > 0) gzos.write(buf, 0, n);
-                    } finally {
-                        if (in != null) try { in.close(); } catch (Exception ignored) {}
+                long totalOriginalSize = 0L;
+                byte[] gzipData;
+                if (BuildConfig.DIAGNOSTICS_ENABLED) {
+                    // Upload the exact same evidence model as local export. The ZIP is
+                    // retained on-device even when the network upload fails.
+                    java.io.File bundleZip = new java.io.File(dir,
+                            "diagnostic_bundle_upload_" + System.currentTimeMillis() + ".zip");
+                    Class<?> exporter = Class.forName(
+                            "com.example.devicefinder.diagnostics.DiagnosticBundleExporter");
+                    java.lang.reflect.Method writeZip = exporter.getMethod(
+                            "writeZip", Context.class, OutputStream.class);
+                    try (java.io.FileOutputStream zipOutput = new java.io.FileOutputStream(bundleZip, false)) {
+                        writeZip.invoke(null, getApplicationContext(), zipOutput);
+                    } catch (java.lang.reflect.InvocationTargetException failure) {
+                        Throwable cause = failure.getCause();
+                        if (cause instanceof Exception) throw (Exception) cause;
+                        throw failure;
                     }
+                    totalOriginalSize = bundleZip.length();
+                    ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+                    try (GZIPOutputStream gzip = new GZIPOutputStream(compressed);
+                         FileInputStream input = new FileInputStream(bundleZip)) {
+                        byte[] buffer = new byte[8192];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) gzip.write(buffer, 0, count);
+                    }
+                    gzipData = compressed.toByteArray();
+                    FileLogger.log(this, "UPLOAD_LOG", "诊断 ZIP 已生成并保留: "
+                            + bundleZip.getName() + " (" + totalOriginalSize + " bytes)");
+                    if (gzipData.length > 32L * 1024L * 1024L) {
+                        FileLogger.log(this, "UPLOAD_LOG", "诊断包超过服务端 32MiB 请求体限制，保留本地 ZIP，未上传: "
+                                + gzipData.length + " bytes");
+                        return;
+                    }
+                } else {
+                    refreshDiagnosticHistorySnapshotForUpload();
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
+                        for (java.io.File file : logFiles) {
+                            if (file.length() == 0) continue;
+                            totalOriginalSize += file.length();
+                            String header = "\n\n========== File: " + file.getName() + " ==========\n";
+                            gzos.write(header.getBytes("UTF-8"));
+                            try (FileInputStream in = new FileInputStream(file)) {
+                                byte[] buf = new byte[8192];
+                                int n;
+                                while ((n = in.read(buf)) > 0) gzos.write(buf, 0, n);
+                            }
+                        }
+                    }
+                    gzipData = baos.toByteArray();
                 }
-                gzos.close();
-                byte[] gzipData = baos.toByteArray();
 
                 String baseUrl = (tempUrl != null && !tempUrl.isEmpty()) ? tempUrl : getCurrentServerUrl();
                 FileLogger.log(this, "UPLOAD_LOG", "📤 baseUrl=[" + baseUrl + "] (tempUrl=[" + tempUrl + "])");
@@ -7642,7 +7908,9 @@ public class TrackingService extends Service implements LocationListener {
                         + "token=" + java.net.URLEncoder.encode(AUTH_TOKEN, "UTF-8")
                         + "&device_id=" + java.net.URLEncoder.encode(deviceId, "UTF-8");
 
-                FileLogger.log(this, "UPLOAD_LOG", "📤 开始上传 " + logFiles.length + " 个日志文件: "
+                String uploadPayloadLabel = BuildConfig.DIAGNOSTICS_ENABLED
+                        ? "1 个完整诊断 ZIP" : (logFiles.length + " 个日志文件");
+                FileLogger.log(this, "UPLOAD_LOG", "📤 开始上传 " + uploadPayloadLabel + ": "
                         + (totalOriginalSize / 1024) + "KB → 压缩后 " + (gzipData.length / 1024) + "KB → " + uploadUrl);
 
                 URL url = new URL(fullUrl);
@@ -7670,10 +7938,15 @@ public class TrackingService extends Service implements LocationListener {
                     while ((line = br.readLine()) != null) sb.append(line);
                     br.close();
                     FileLogger.log(this, "UPLOAD_LOG", "✅ 上传成功 (耗时 " + cost + "ms): " + sb.toString());
-                    if (clearAfter) {
+                    if (clearAfter && !BuildConfig.DIAGNOSTICS_ENABLED) {
                         int deleted = 0;
-                        for (java.io.File file : logFiles) if (file.delete()) deleted++;
-                        FileLogger.log(this, "UPLOAD_LOG", "🧹 本地日志已清空 (" + deleted + "/" + logFiles.length + ")");
+                        for (java.io.File file : logFiles) {
+                            String name = file.getName();
+                            boolean runtimeLog = name.equals("device_log.txt")
+                                    || (name.startsWith("device_log_") && name.endsWith(".txt"));
+                            if (runtimeLog && file.delete()) deleted++;
+                        }
+                        FileLogger.log(this, "UPLOAD_LOG", "🧹 本地运行日志已清空 (" + deleted + " 个)");
                     }
                 } else {
                     FileLogger.log(this, "UPLOAD_LOG", "⚠️ 上传失败: HTTP " + code + " (耗时 " + cost + "ms)");
@@ -7782,9 +8055,9 @@ public class TrackingService extends Service implements LocationListener {
             // A wildcard-only check is insufficient: the later directed datagram carries a real peer ID.
             // Admission validation must accept the same bounded fragment format used by
             // the actual send path. Valid long messages must not be rejected as one UDP frame.
-            buildAuthenticatedLanChatFragmentPackets(getUniqueDeviceId(),
+            buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(getUniqueDeviceId(),
                     LanP2pProtocol.maxPeerIdBudgetProbe(), messageId, message,
-                    System.currentTimeMillis());
+                    System.currentTimeMillis(), "enqueue-validation");
         } catch (Exception tooLargeOrInvalid) {
             FileLogger.log(this, "CHAT", "⚠️ LAN 对讲消息超过单个 UDP 数据包限制，未入队: "
                     + tooLargeOrInvalid.getClass().getSimpleName());
@@ -7849,11 +8122,27 @@ public class TrackingService extends Service implements LocationListener {
                 return false;
             }
             long createdAt = System.currentTimeMillis();
+            java.util.Map<String, java.net.InetSocketAddress> recipientSnapshot =
+                    new java.util.HashMap<>(verifiedChatPeers);
             boolean persisted = store.enqueueWithRecipientSnapshot(messageId, getUniqueDeviceId(),
-                    content, createdAt, verifiedChatPeers);
+                    content, createdAt, recipientSnapshot);
             if (!persisted) {
                 FileLogger.log(this, "CHAT", "⚠️ LAN SQLite 原子写入消息及固定收件人快照失败");
             } else {
+                // Keep diagnostics best-effort: a post-commit read must never turn an
+                // already-persisted user message into a reported enqueue failure.
+                try {
+                    List<LanChatStore.Target> savedTargets = store.loadTargets(messageId);
+                    FileLogger.log(this, "CHAT", "LAN recipient snapshot frozen"
+                            + " source=sqlite_known_plus_runtime_verified"
+                            + " runtimeVerifiedCandidates=" + recipientSnapshot.size()
+                            + " fixedTargets=" + savedTargets.size()
+                            + " targetPeerSuffixes=" + summarizeLanChatPeerSuffixes(savedTargets)
+                            + " message=" + messageId);
+                } catch (Exception diagnosticReadFailure) {
+                    FileLogger.logD("CHAT", "LAN recipient snapshot diagnostic read unavailable"
+                            + " message=" + messageId);
+                }
                 scheduleLanChatOutboxExpiry(store);
             }
             return persisted;
@@ -7861,6 +8150,22 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.log(this, "CHAT", "⚠️ LAN 聊天原子持久化异常: " + e.getClass().getSimpleName());
             return false;
         }
+    }
+
+    private static String summarizeLanChatPeerSuffixes(List<LanChatStore.Target> targets) {
+        if (targets == null || targets.isEmpty()) return "none";
+        StringBuilder out = new StringBuilder();
+        for (LanChatStore.Target target : targets) {
+            if (target == null || target.peerId == null || target.peerId.isEmpty()) continue;
+            if (out.length() > 0) out.append(',');
+            String peerId = target.peerId;
+            out.append(peerId.substring(Math.max(0, peerId.length() - 6)));
+            if (out.length() > 96) {
+                out.append("...");
+                break;
+            }
+        }
+        return out.length() == 0 ? "none" : out.toString();
     }
 
     /**
@@ -7871,23 +8176,41 @@ public class TrackingService extends Service implements LocationListener {
         if (store == null || messageId == null || messageId.isEmpty()) return false;
         if (!store.isDiscoveryPending(messageId)) return true;
         List<LanChatStore.Target> snapshot = store.loadKnownPeers();
+        int sqliteKnownBeforeMerge = snapshot.size();
         java.util.Set<String> snapshotIds = new java.util.HashSet<>();
         for (LanChatStore.Target target : snapshot) {
             if (target != null && target.peerId != null) snapshotIds.add(target.peerId);
         }
+        int liveVerifiedAdded = 0;
         for (java.util.Map.Entry<String, java.net.InetSocketAddress> entry : verifiedChatPeers.entrySet()) {
             if (snapshotIds.add(entry.getKey())) {
                 java.net.InetSocketAddress endpoint = entry.getValue();
                 snapshot.add(new LanChatStore.Target(entry.getKey(), "pending", 0,
                         endpoint.getAddress().getHostAddress(), endpoint.getPort()));
+                liveVerifiedAdded++;
             }
         }
+        int selfOrInvalidExcluded = 0;
         for (java.util.Iterator<LanChatStore.Target> it = snapshot.iterator(); it.hasNext();) {
             LanChatStore.Target target = it.next();
             if (target == null || target.peerId == null
-                    || getUniqueDeviceId().equals(target.peerId)) it.remove();
+                    || getUniqueDeviceId().equals(target.peerId)) {
+                it.remove();
+                selfOrInvalidExcluded++;
+            }
         }
-        return snapshot.isEmpty() || store.setTargets(messageId, snapshot);
+        boolean persisted = snapshot.isEmpty() || store.setTargets(messageId, snapshot);
+        if (persisted) {
+            FileLogger.log(this, "CHAT", "LAN recipient snapshot initialized"
+                    + " source=sqlite_known_plus_live_verified"
+                    + " sqliteKnown=" + sqliteKnownBeforeMerge
+                    + " liveVerifiedAdded=" + liveVerifiedAdded
+                    + " selfOrInvalidExcluded=" + selfOrInvalidExcluded
+                    + " fixedTargets=" + snapshot.size()
+                    + " targetPeerSuffixes=" + summarizeLanChatPeerSuffixes(snapshot)
+                    + " message=" + messageId);
+        }
+        return persisted;
     }
 
     private void removePendingLanChat(String messageId) {
@@ -8147,6 +8470,54 @@ public class TrackingService extends Service implements LocationListener {
                         }
                         pending = peerPending;
                     }
+                    // Apply per-message/per-target eligibility before the 9-message wake cap.
+                    // A live route for one peer must not pull unrelated offline-only rows into
+                    // repeated send preparation; due discovery targets remain eligible so the
+                    // normal path can issue their bounded probe.
+                    long eligibilityNow = android.os.SystemClock.elapsedRealtime();
+                    java.util.Set<String> eligibleMessageIds = new java.util.HashSet<>();
+                    java.util.Map<String, LanChatStore.PendingMessage> pendingById =
+                            new java.util.HashMap<>();
+                    List<String> pendingOrder = new ArrayList<>(pending.size());
+                    for (LanChatStore.PendingMessage candidate : pending) {
+                        if (candidate == null || candidate.messageId == null
+                                || candidate.messageId.isEmpty()) continue;
+                        pendingOrder.add(candidate.messageId);
+                        pendingById.put(candidate.messageId, candidate);
+                        if (store.allTargetsAcked(candidate.messageId)) continue;
+                        List<LanChatStore.Target> targets = store.loadTargets(candidate.messageId);
+                        boolean eligible = false;
+                        if (targets.isEmpty()) {
+                            eligible = store.isDiscoveryPending(candidate.messageId)
+                                    && lanPeerDiscoveryBackoff.isDue(
+                                            LanPeerDiscoveryBackoff.GLOBAL_SCOPE, eligibilityNow);
+                        } else {
+                            for (LanChatStore.Target target : targets) {
+                                if (target == null || target.peerId == null
+                                        || target.peerId.isEmpty()
+                                        || "acked".equals(target.status)
+                                        || store.isTargetAcked(candidate.messageId, target.peerId)) continue;
+                                if (hasFreshLanChatPeerRoute(target.peerId)
+                                        || lanPeerDiscoveryBackoff.isDue(
+                                                target.peerId, eligibilityNow)) {
+                                    eligible = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (eligible) eligibleMessageIds.add(candidate.messageId);
+                    }
+                    List<String> selectedIds =
+                            LanChatOutboxEligibilityPolicy.selectEligibleMessageIds(
+                                    pendingOrder, eligibleMessageIds,
+                                    batchSize * maxBatchesPerWake);
+                    List<LanChatStore.PendingMessage> eligiblePending =
+                            new ArrayList<>(selectedIds.size());
+                    for (String selectedId : selectedIds) {
+                        LanChatStore.PendingMessage selected = pendingById.get(selectedId);
+                        if (selected != null) eligiblePending.add(selected);
+                    }
+                    pending = eligiblePending;
                     int queuedBefore = pending.size();
                     for (int batchNo = 0; batchNo < maxBatchesPerWake && !serviceDestroyed; batchNo++) {
                         int startIndex = batchNo * batchSize;
@@ -8323,8 +8694,9 @@ public class TrackingService extends Service implements LocationListener {
                         preparedBroadcastFragments = null;
                     } catch (Exception oversizedSinglePacket) {
                         preparedBroadcastData = null;
-                        preparedBroadcastFragments = buildAuthenticatedLanChatFragmentPackets(
-                                senderPeerId, "*", messageId, message, messageCreatedAtMs);
+                        preparedBroadcastFragments = buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
+                                senderPeerId, "*", messageId, message, messageCreatedAtMs,
+                                "broadcast-prebuild");
                     }
                 } else {
                     preparedBroadcastData = null;
@@ -8336,8 +8708,9 @@ public class TrackingService extends Service implements LocationListener {
                                     buildAuthenticatedLanChatPacket(senderPeerId, target.peerId, messageId, message));
                         } catch (Exception oversizedSinglePacket) {
                             preparedPeerFragmentPackets.put(target.peerId,
-                                    buildAuthenticatedLanChatFragmentPackets(
-                                            senderPeerId, target.peerId, messageId, message, messageCreatedAtMs));
+                                    buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
+                                            senderPeerId, target.peerId, messageId, message, messageCreatedAtMs,
+                                            "target-prebuild"));
                         }
                     }
                 }
@@ -8363,8 +8736,9 @@ public class TrackingService extends Service implements LocationListener {
             }
             // Persisted endpoints remain discovery candidates; no address resolution is
             // needed here because directed challenges resolve them on the probe executor.
-            // Wait for the FIFO transmit turn before charging this message's retry epoch.
-            // Time spent queued behind another sender is not a delivery attempt.
+            // Reserve FIFO order under the fair admission lock, then release it before route
+            // preparation. A later sender may prepare concurrently but cannot overtake this ticket.
+            long transmitOrderTicket = -1L;
             long lockRequestedAt = android.os.SystemClock.elapsedRealtime();
             int queueDepthAtRequest = lanChatTransmitLock.getQueueLength();
             lanChatTransmitLock.lock();
@@ -8404,13 +8778,7 @@ public class TrackingService extends Service implements LocationListener {
                     return;
                 }
                 attemptAdmitted = true;
-                if (!serviceDestroyed) {
-                    transmitLocalUdpMessageInternal(message, messageId, socket, socketGeneration,
-                            preparedTargets, targetLoadMs, senderPeerId, preparedPeerPackets,
-                            preparedPeerFragmentPackets, preparedBroadcastData, preparedBroadcastFragments,
-                            packetBuildMs, preparedBroadcastAddress,
-                            preLockBroadcastLookupMs);
-                }
+                transmitOrderTicket = lanChatTransmitOrderGate.reserve();
             } finally {
                 long lockHoldMs = android.os.SystemClock.elapsedRealtime() - lockAcquiredAt;
                 if (lockHoldMs >= 150L) {
@@ -8420,6 +8788,20 @@ public class TrackingService extends Service implements LocationListener {
                             + " thread=" + Thread.currentThread().getName());
                 }
                 lanChatTransmitLock.unlock();
+            }
+            if (transmitOrderTicket >= 0L) {
+                try {
+                    if (!serviceDestroyed) {
+                        transmitLocalUdpMessageInternal(message, messageId, socket, socketGeneration,
+                                preparedTargets, targetLoadMs, senderPeerId, preparedPeerPackets,
+                                preparedPeerFragmentPackets, preparedBroadcastData, preparedBroadcastFragments,
+                                packetBuildMs, preparedBroadcastAddress,
+                                preLockBroadcastLookupMs, transmitOrderTicket);
+                    }
+                } finally {
+                    // A stale/failed preparation must also retire its ticket so later sends progress.
+                    lanChatTransmitOrderGate.complete(transmitOrderTicket);
+                }
             }
         } catch (Exception e) {
             FileLogger.log(this, "CHAT", "⚠️ LAN 对讲发送/恢复异常: " + e.getClass().getSimpleName());
@@ -8497,6 +8879,45 @@ public class TrackingService extends Service implements LocationListener {
      * Exhausted rows remain durable in SQLite but are not timer-polled; a real recovery event
      * may reopen one bounded epoch after the persisted cooldown. waiting_peers stays frozen.
      */
+    private long nextLanPeerDiscoveryWakeDelayMs(
+            LanChatStore store, List<LanChatStore.PendingMessage> pending, long nowElapsedMs) {
+        long earliest = Long.MAX_VALUE;
+        boolean found = false;
+        boolean hasLivePendingRoute = false;
+        try {
+            for (LanChatStore.PendingMessage message : pending) {
+                if (message == null || message.messageId == null) continue;
+                List<LanChatStore.Target> targets = store.loadTargets(message.messageId);
+                if (targets.isEmpty() && store.isDiscoveryPending(message.messageId)) {
+                    found = true;
+                    earliest = Math.min(earliest, lanPeerDiscoveryBackoff.remainingDelayMs(
+                            LanPeerDiscoveryBackoff.GLOBAL_SCOPE, nowElapsedMs, 0L));
+                }
+                for (LanChatStore.Target target : targets) {
+                    if (target == null || target.peerId == null || "acked".equals(target.status)
+                            || store.isTargetAcked(message.messageId, target.peerId)) continue;
+                    if (hasFreshLanChatPeerRoute(target.peerId)) {
+                        hasLivePendingRoute = true;
+                        continue;
+                    }
+                    found = true;
+                    earliest = Math.min(earliest, lanPeerDiscoveryBackoff.remainingDelayMs(
+                            target.peerId, nowElapsedMs, 0L));
+                }
+            }
+        } catch (RuntimeException unavailable) {
+            return LanChatRetryPolicy.UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS;
+        }
+        // Keep normal send retries for any reachable recipient. A slow offline peer
+        // may defer discovery-only wakes only when no pending target has a live route.
+        if (hasLivePendingRoute) return 0L;
+        long sharedCooldownRemainingMs =
+                LanChatRetryPolicy.peerDiscoveryCooldownRemainingMs(nowElapsedMs, lastPeerDiscoveryAt);
+        if (!found) return 0L;
+        long peerDeadlineDelayMs = Math.max(1L, earliest);
+        return Math.max(peerDeadlineDelayMs, sharedCooldownRemainingMs);
+    }
+
     private void scheduleLanChatRetryFromOutbox() {
         // The active batch re-arms the scheduler from its finally block after releasing this guard.
         // Do not enqueue timer callbacks that will only fail the single-flight CAS.
@@ -8512,10 +8933,12 @@ public class TrackingService extends Service implements LocationListener {
             for (LanChatStore.PendingMessage item : pending) {
                 if (item.retryAttempts > 0) {
                     minimumAttempts = Math.min(minimumAttempts, item.retryAttempts);
-                } else if (store.hasUnattemptedTargets(item.messageId)) {
-                    // No route means markAttempt() has correctly not consumed a delivery attempt.
-                    // Still schedule a bounded re-challenge, otherwise a lost first peer.ack can
-                    // strand a durable fixed target until an unrelated network event occurs.
+                }
+                // A message can have one peer already dispatched/ACKed and another fixed peer
+                // still without a route. Do not let the message-level attempt count hide that
+                // unattempted peer from the peer-scoped discovery wake planner. For this target,
+                // No route means markAttempt() has correctly not consumed a delivery attempt for this target.
+                if (store.hasUnattemptedTargets(item.messageId)) {
                     hasUnattemptedRouteTargets = true;
                 }
             }
@@ -8525,13 +8948,20 @@ public class TrackingService extends Service implements LocationListener {
             // Empty discovery snapshots are finalized separately as waiting_peers.
             // Scheduler wake cadence is a policy decision, not a durable delivery attempt.
             // Fixed targets without a verified route get a bounded route-probe wake.
-            final long delayMs = LanChatRetryPolicy.outboxRetryWakeDelayMs(
+            long delayMs = LanChatRetryPolicy.outboxRetryWakeDelayMs(
                     minimumAttempts, hasUnattemptedRouteTargets);
+            if (!pending.isEmpty()) {
+                long nextPeerProbeDelayMs = nextLanPeerDiscoveryWakeDelayMs(
+                        store, pending, android.os.SystemClock.elapsedRealtime());
+                delayMs = LanChatRetryPolicy.outboxRetryWakeDelayWithPeerProbeFloor(
+                        delayMs, nextPeerProbeDelayMs);
+            }
+            final long scheduledDelayMs = delayMs;
             if (!lanChatRetryWakeScheduled.compareAndSet(false, true)) return;
             boolean scheduled = scheduleLanChatTask("outbox-retry", () -> {
                 lanChatRetryWakeScheduled.set(false);
                 retryPendingLanChatMessages();
-            }, delayMs);
+            }, scheduledDelayMs);
             if (!scheduled) lanChatRetryWakeScheduled.set(false);
         } catch (Exception e) {
             FileLogger.log(this, "CHAT", "⚠️ 无法安排 LAN 持久化补发: " + e.getClass().getSimpleName());
@@ -8672,7 +9102,8 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets,
             final byte[] preparedBroadcastData, final java.util.List<byte[]> preparedBroadcastFragments,
             long packetBuildMs,
-            final String preparedBroadcastAddress, long preLockBroadcastLookupMs) {
+            final String preparedBroadcastAddress, long preLockBroadcastLookupMs,
+            long transmitOrderTicket) {
         final long preparationStartedAt = android.os.SystemClock.elapsedRealtime();
         if (!isCurrentLanChatSocket(socket, socketGeneration)) {
             FileLogger.log(this, "CHAT", "ℹ️ P2P send rejected for stale UDP socket generation message=" + messageId);
@@ -8706,8 +9137,13 @@ public class TrackingService extends Service implements LocationListener {
         // every actual recipient send is still revalidated transactionally by markAttempt().
         // This keeps SQLite target enumeration out of the shared transmission critical section.
         java.util.Set<String> pendingTargetIds = new java.util.HashSet<>();
+        int snapshotAckedTargetCount = 0;
         for (LanChatStore.Target target : savedTargets) {
-            if (!"acked".equals(target.status)) pendingTargetIds.add(target.peerId);
+            if ("acked".equals(target.status)) {
+                snapshotAckedTargetCount++;
+            } else {
+                pendingTargetIds.add(target.peerId);
+            }
         }
         if (pendingTargetIds.isEmpty()) {
             // One ledger transaction starts/observes/settles the discovery window. Avoid
@@ -8721,8 +9157,8 @@ public class TrackingService extends Service implements LocationListener {
             if (discoveryWindowState == LanChatStore.DISCOVERY_WINDOW_WAITING) {
                 FileLogger.log(this, "CHAT", "P2P 空目标消息已结算为 waiting_peers，不向晚加入设备广播: "
                         + messageId);
-                // This method runs under the FIFO transmit lock. SharedPreferences commit
-                // is synchronous, so move terminal mirror cleanup to the peer maintenance lane.
+                // This path is outside the admission lock. SharedPreferences commit is synchronous,
+                // so keep terminal mirror cleanup on the peer maintenance lane.
                 scheduleLanChatMirrorCleanup(messageId);
                 return;
             }
@@ -8778,7 +9214,11 @@ public class TrackingService extends Service implements LocationListener {
                     // Path/Listener/Service lease that verified this endpoint is still valid.
                     || !store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
                             target.endpointPort, now, socketDispatchContext.pathFingerprint,
-                            socketDispatchContext.listenerGeneration, serviceInstanceId)) {
+                            socketDispatchContext.listenerGeneration, serviceInstanceId)
+                    // Persisted-endpoint directed challenges share the same peer backoff as
+                    // broadcast discovery; otherwise each Outbox wake can bypass that budget.
+                    || !lanPeerDiscoveryBackoff.isDue(target.peerId,
+                            android.os.SystemClock.elapsedRealtime())) {
                 continue;
             }
             final String challengePeerId = target.peerId;
@@ -8794,7 +9234,9 @@ public class TrackingService extends Service implements LocationListener {
                     try {
                         long queueMs = android.os.SystemClock.elapsedRealtime() - challengeQueuedAt;
                         if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)
-                                || hasFreshLanChatPeerRoute(challengePeerId)) return;
+                                || hasFreshLanChatPeerRoute(challengePeerId)
+                                || !lanPeerDiscoveryBackoff.isDue(challengePeerId,
+                                        android.os.SystemClock.elapsedRealtime())) return;
                         java.net.InetAddress savedAddress = java.net.InetAddress.getByName(challengeIp);
                         if (!(savedAddress instanceof java.net.Inet4Address)
                                 || !savedAddress.isSiteLocalAddress()
@@ -8853,8 +9295,10 @@ public class TrackingService extends Service implements LocationListener {
         String discoveryReason = pendingTargetIds.isEmpty() ? "empty-recipient" : "none";
         long discoveryRouteAgeMs = -1L;
         int discoveryAttemptCount = 0;
-        boolean discoveryNeeded = pendingTargetIds.isEmpty();
-        if (!discoveryNeeded) {
+        boolean discoveryNeeded = pendingTargetIds.isEmpty()
+                && lanPeerDiscoveryBackoff.isDue(
+                        LanPeerDiscoveryBackoff.GLOBAL_SCOPE, discoveryNowElapsed);
+        if (!discoveryNeeded && !pendingTargetIds.isEmpty()) {
             for (LanChatStore.Target target : savedTargets) {
                 if (target == null || target.peerId == null || "acked".equals(target.status)
                         || store.isTargetAcked(messageId, target.peerId)) continue;
@@ -8867,8 +9311,13 @@ public class TrackingService extends Service implements LocationListener {
                 boolean routeFresh = routeBinding != null;
                 long routeVerifiedAt = routeBinding == null
                         ? 0L : routeBinding.route.verifiedAtMs;
-                if (LanChatRetryPolicy.shouldProbePeerRoute(routeFresh, routeVerifiedAt,
-                        target.attemptCount, discoveryNowElapsed)) {
+                boolean routeProbeDue = LanChatRetryPolicy.shouldProbePeerRoute(
+                        routeFresh, routeVerifiedAt, target.attemptCount, discoveryNowElapsed);
+                // A missing route is retried only when this exact peer's backoff expires.
+                // A fresh route may still receive its bounded age-based refresh.
+                boolean peerProbeDue = routeFresh
+                        || lanPeerDiscoveryBackoff.isDue(target.peerId, discoveryNowElapsed);
+                if (routeProbeDue && peerProbeDue) {
                     discoveryNeeded = true;
                     discoveryReason = routeFresh ? "route-refresh-aged" : "route-missing";
                     discoveryRouteAgeMs = routeVerifiedAt > 0L
@@ -8912,8 +9361,10 @@ public class TrackingService extends Service implements LocationListener {
             if (!scheduleLanChatTask("peer-discovery-timeout", () -> {
                 if (pendingPeerChallenges.get(nonce) == peerLatch) {
                     if (peerLatch.getCount() > 0L) logPeerChallengeTimeout(nonce, "message-discovery");
+                    rememberTimedOutPeerChallenge(nonce);
                     clearPendingPeerChallenge(nonce);
-                    scheduleMessageDiscoveryRetryAfterTimeout(messageId, socket, socketGeneration);
+                    recordPeerDiscoveryMissesAfterChallengeWindow(
+                            messageId, peerChallengeTraceId(nonce), socket, socketGeneration);
                 }
             }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
                 clearPendingPeerChallenge(nonce);
@@ -8924,6 +9375,13 @@ public class TrackingService extends Service implements LocationListener {
             final String discoveryReasonForLog = discoveryReason;
             final long discoveryRouteAgeMsForLog = discoveryRouteAgeMs;
             final int discoveryAttemptCountForLog = discoveryAttemptCount;
+            FileLogger.log(this, "CHAT", "P2P discovery event=DISCOVERY_STARTED"
+                    + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                    + " message=" + messageId + " reason=" + discoveryReasonForLog
+                    + " routeAgeMs=" + discoveryRouteAgeMsForLog
+                    + " retryAttempts=" + discoveryAttemptCountForLog
+                    + " path=" + socketDispatchContext.pathFingerprint
+                    + " generation=" + socketDispatchContext.listenerGeneration);
             try {
                 lanChatProbeExecutor.execute(() -> {
                     long dispatchStartedAt = android.os.SystemClock.elapsedRealtime();
@@ -8946,6 +9404,9 @@ public class TrackingService extends Service implements LocationListener {
                         helloPacket.put("network_scope", getLanProtocolNetworkScope());
                         helloPacket.put("capabilities", new JSONArray().put("chat.text").put("chat.ack"));
                         byte[] hello = LanP2pProtocol.encode(helloPacket, RESCUE_SECRET);
+                        int datagramAttempted = 0;
+                        int datagramDispatchReturned = 0;
+                        int datagramSendFailures = 0;
                         for (String target : discoveryBroadcasts) {
                             if (!isCurrentLanChatSocket(socket, socketGeneration)) break;
                             for (int peerPort : new int[]{8888, 8887, 8889, 8890}) {
@@ -8953,8 +9414,11 @@ public class TrackingService extends Service implements LocationListener {
                                 try {
                                     DatagramPacket packet = new DatagramPacket(hello, hello.length,
                                             java.net.InetAddress.getByName(target), peerPort);
+                                    datagramAttempted++;
                                     sendLanUdpPacket(socketDispatchContext, packet, "PEER_HELLO_" + peerPort);
+                                    datagramDispatchReturned++;
                                 } catch (Exception e) {
+                                    datagramSendFailures++;
                                     FileLogger.log(this, "CHAT", "⚠️ P2P 发现广播失败 port="
                                             + peerPort + ": " + e.getClass().getSimpleName());
                                 }
@@ -8971,6 +9435,17 @@ public class TrackingService extends Service implements LocationListener {
                                     + queueMs + " dispatchMs=" + dispatchMs
                                     + " socketGeneration=" + socketGeneration);
                         }
+                        FileLogger.log(this, "CHAT", "P2P discovery event=DISCOVERY_BROADCAST_ATTEMPTED"
+                                + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                                + " message=" + messageId + " reason=" + discoveryReasonForLog
+                                + " path=" + socketDispatchContext.pathFingerprint
+                                + " generation=" + socketDispatchContext.listenerGeneration
+                                + " broadcastCount=" + discoveryBroadcasts.length
+                                + " secondaryPathCount=" + secondaryDiscoveryPathCount
+                                + " datagramAttempted=" + datagramAttempted
+                                + " datagramDispatchReturned=" + datagramDispatchReturned
+                                + " datagramSendFailures=" + datagramSendFailures
+                                + " deliveryConfirmed=false");
                         FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge="
                                 + peerChallengeTraceId(nonce) + " mode=message-discovery"
                                 + " reason=" + discoveryReasonForLog
@@ -8998,8 +9473,6 @@ public class TrackingService extends Service implements LocationListener {
             }
             }
         }
-        routeProbeMs = Math.max(0L, android.os.SystemClock.elapsedRealtime()
-                - routeProbeStartedAt);
         java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints = new java.util.HashMap<>();
         java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings =
                 new java.util.HashMap<>();
@@ -9057,9 +9530,25 @@ public class TrackingService extends Service implements LocationListener {
                         + target.peerId + " path=" + preferredChatPath);
             }
         }
+        routeProbeMs = Math.max(0L, android.os.SystemClock.elapsedRealtime()
+                - routeProbeStartedAt);
+        long fifoWaitStartedAt = android.os.SystemClock.elapsedRealtime();
+        if (!lanChatTransmitOrderGate.awaitTurn(transmitOrderTicket)) {
+            FileLogger.log(this, "CHAT", "P2P FIFO ticket interrupted before dispatch message=" + messageId);
+            return;
+        }
+        long fifoWaitMs = android.os.SystemClock.elapsedRealtime() - fifoWaitStartedAt;
+        if (!isCurrentLanChatSocket(socket, socketGeneration)
+                || !socketDispatchContext.isCurrent()) {
+            FileLogger.log(this, "CHAT", "P2P dispatch snapshot expired before FIFO turn message=" + messageId);
+            return;
+        }
         java.util.Set<String> awaitingPeerIds = java.util.Collections.newSetFromMap(
                 new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
         awaitingPeerIds.addAll(dispatchEndpoints.keySet());
+        // Snapshot totals cover durable fixed recipients; route/endpoint counts below are
+        // intentionally scoped to the still-pending subset, not the global peer route cache.
+        final int fixedTargetCount = savedTargets.size();
         final int totalPeerCount = pendingTargetIds.size();
         final int reachablePeerCount = awaitingPeerIds.size();
         final int verifiedRouteCount = verifiedRoutePeerIds.size();
@@ -9085,18 +9574,25 @@ public class TrackingService extends Service implements LocationListener {
         pendingChatAckStartedAt.put(messageId, android.os.SystemClock.elapsedRealtime());
         pendingChatAcks.put(messageId, ack);
         long preparationMs = android.os.SystemClock.elapsedRealtime() - preparationStartedAt;
-        if (preparationMs >= 100L) {
-            FileLogger.log(this, "CHAT", "P2P 发送锁内准备耗时 message=" + messageId
-                    + " lockMs=" + preparationMs
+        if (preparationMs >= 100L || fifoWaitMs >= 150L) {
+            FileLogger.log(this, "CHAT", "P2P FIFO发送准备耗时 message=" + messageId
+                    + " prepareMs=" + preparationMs
+                    + " fifoWaitMs=" + fifoWaitMs
                     + " preLockBroadcastLookupMs=" + broadcastLookupMs
                     + " preLockTargetDbMs=" + targetLoadMs
                     + " routeProbeMs=" + routeProbeMs
                     + " preLockPacketBuildMs=" + packetBuildMs
-                    + " otherLockMs=" + Math.max(0L, preparationMs - routeProbeMs));
+                    + " otherPrepareMs=" + Math.max(0L, preparationMs - routeProbeMs - fifoWaitMs));
         }
-        FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送，固定目标 " + totalPeerCount
-                + "，已验证路径路由 " + verifiedRouteCount + "，待路径验证目标 "
-                + Math.max(0, totalPeerCount - reachablePeerCount) + "，消息 " + messageId);
+        FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送"
+                + "，固定目标快照=" + fixedTargetCount
+                + "，快照中已 ACK=" + snapshotAckedTargetCount
+                + "，待 ACK 目标=" + totalPeerCount
+                + "，待 ACK 目标中已验证路径路由=" + verifiedRouteCount
+                + "，待 ACK 目标中可用发送端点=" + reachablePeerCount
+                + "，待路径验证目标（无可用发送端点）="
+                + Math.max(0, totalPeerCount - reachablePeerCount)
+                + "，消息 " + messageId);
         long ackLoopStartedAt = android.os.SystemClock.elapsedRealtime();
         java.util.concurrent.atomic.AtomicBoolean hadUdpDispatchAttempt =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -9159,6 +9655,9 @@ public class TrackingService extends Service implements LocationListener {
                         byte[] peerData = preparedPeerPackets.get(peerId);
                         java.util.List<byte[]> peerFragments = preparedPeerFragmentPackets.get(peerId);
                         boolean dispatchedAny = false;
+                        long targetAttemptReservedAt = 0L;
+                        String attemptedEndpoint = peer == null || peer.getAddress() == null ? ""
+                                : peer.getAddress().getHostAddress() + ":" + peer.getPort();
                         try {
                             // Resolve the immutable packet before charging the durable send budget.
                             // A missing prebuilt frame is a local preparation failure, not a UDP attempt.
@@ -9169,7 +9668,6 @@ public class TrackingService extends Service implements LocationListener {
                                     continue;
                                 }
                             }
-                            String attemptedEndpoint = peer.getAddress().getHostAddress() + ":" + peer.getPort();
                             if (peerFragments != null) {
                                 if (!store.initializeTargetFragmentProgress(messageId, peerId, peerFragments.size())) {
                                     FileLogger.log(this, "CHAT", "⚠️ 分片进度初始化失败，停止目标发送 message="
@@ -9189,9 +9687,11 @@ public class TrackingService extends Service implements LocationListener {
                             }
                             long targetAttemptDbStartedAt = android.os.SystemClock.elapsedRealtime();
                             boolean targetAttemptAllowed;
+                            targetAttemptReservedAt = nextLanChatAttemptReservationTimestamp();
                             try {
                                 targetAttemptAllowed = store != null
-                                        && store.markAttempt(messageId, peerId, attemptedEndpoint, "");
+                                        && store.markAttempt(messageId, peerId, attemptedEndpoint, "",
+                                                targetAttemptReservedAt);
                             } finally {
                                 long targetAttemptDbMs = android.os.SystemClock.elapsedRealtime() - targetAttemptDbStartedAt;
                                 if (targetAttemptDbMs >= 50L) {
@@ -9212,10 +9712,13 @@ public class TrackingService extends Service implements LocationListener {
                                         messageId, peerId, store, peerDispatchContext, p,
                                         verifiedRoutePeerIds.contains(peerId)
                                                 ? "CHAT_UNICAST_VERIFIED" : "CHAT_UNICAST_CACHED_ENDPOINT",
-                                        routeBinding, peerData, peerFragments);
+                                        routeBinding, peerData, peerFragments,
+                                        targetAttemptReservedAt, attemptedEndpoint);
                             } else {
                                 String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
                                 if (bitmap == null || bitmap.length() != peerFragments.size()) {
+                                    store.releaseAttemptReservation(messageId, peerId,
+                                            attemptedEndpoint, targetAttemptReservedAt);
                                     FileLogger.log(this, "CHAT", "⚠️ 分片 ACK 位图缺失/不一致，拒绝发送 message="
                                             + messageId + " peer=" + peerId);
                                     continue;
@@ -9243,13 +9746,23 @@ public class TrackingService extends Service implements LocationListener {
                                         peerDispatchContext, socket, socketGeneration,
                                         verifiedRoutePeerIds.contains(peerId)
                                                 ? "CHAT_FRAGMENT_UNICAST_VERIFIED"
-                                                : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT");
+                                                : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT",
+                                        targetAttemptReservedAt, attemptedEndpoint);
                                 FileLogger.logD("CHAT", "P2P fragment window message=" + messageId
                                         + " peer=" + peerId + " start=" + windowStart
                                         + " end=" + windowEnd + " count=" + peerFragments.size()
                                         + " dispatched=" + dispatchedAny);
                             }
-                            if (!dispatchedAny) continue;
+                            if (!dispatchedAny) {
+                                // A helper may have handled a stale-path fallback internally.
+                                // The exact timestamp CAS prevents refunding a newer Path B attempt.
+                                if (targetAttemptReservedAt > 0L
+                                        && store.isTargetAcked(messageId, peerId)) {
+                                    store.releaseAttemptReservation(messageId, peerId,
+                                            attemptedEndpoint, targetAttemptReservedAt);
+                                }
+                                continue;
+                            }
                             final String successfulEndpoint = peer.getAddress().getHostAddress() + ":" + peer.getPort();
                             final LanChatStore endpointStore = store;
                             try {
@@ -9277,6 +9790,11 @@ public class TrackingService extends Service implements LocationListener {
                                 }
                             }
                         } catch (Exception e) {
+                            if (!dispatchedAny && targetAttemptReservedAt > 0L
+                                    && isLanChatPathAdmissionRejection(e)) {
+                                store.releaseAttemptReservation(messageId, peerId,
+                                        attemptedEndpoint, targetAttemptReservedAt);
+                            }
                             handleLanChatPrimaryDispatchFailure(
                                     messageId, peerId, routeBinding, peerData, peerFragments, store, e,
                                     dispatchedAny);
@@ -9429,12 +9947,29 @@ public class TrackingService extends Service implements LocationListener {
      * Kept separate from the send loop so the exact catch-path behavior can be exercised
      * with a real failing primary socket and independently verified fallback listener.
      */
+    private boolean isLanChatPathAdmissionRejection(Throwable failure) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            String message = current.getMessage();
+            if (message == null) continue;
+            if (message.contains("Peer route binding expired inside dispatch gate")
+                    || message.contains("LAN UDP dispatch authorization failed")
+                    || message.contains("UDP socket or Lease context unavailable before send")
+                    || message.contains("Peer route admission context unavailable")
+                    || message.contains("UDP socket closed inside dispatch gate")
+                    || message.contains("stale LAN route binding")
+                    || message.contains("stale primary fragment route binding")
+                    || message.contains("stale primary completion-probe binding")) return true;
+        }
+        return false;
+    }
+
     private boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             java.util.List<byte[]> peerFragments, LanChatStore store, Exception failure,
             boolean partialDispatchSucceeded) {
         boolean fallbackDispatched = false;
-        if (failure instanceof java.io.IOException && !partialDispatchSucceeded) {
+        if (failure instanceof java.io.IOException && !partialDispatchSucceeded
+                && !isLanChatPathAdmissionRejection(failure)) {
             // Negative evidence applies only to this exact authenticated Peer×Path route.
             // Keep the route while already-sent fragments may still receive authenticated ACKs.
             recordLanChatDispatchFailure(primaryBinding);
@@ -9471,6 +10006,18 @@ public class TrackingService extends Service implements LocationListener {
      * failure. This is an immediate same-message recovery, not a new Outbox retry: the
      * existing per-peer durable attempt budget is charged once per distinct endpoint.
      */
+    private static final java.util.concurrent.atomic.AtomicLong LAN_CHAT_ATTEMPT_RESERVATION_CLOCK =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /** Unique wall-clock reservation token; monotonic within this Service process. */
+    private long nextLanChatAttemptReservationTimestamp() {
+        while (true) {
+            long previous = LAN_CHAT_ATTEMPT_RESERVATION_CLOCK.get();
+            long next = Math.max(System.currentTimeMillis(), previous + 1L);
+            if (LAN_CHAT_ATTEMPT_RESERVATION_CLOCK.compareAndSet(previous, next)) return next;
+        }
+    }
+
     private boolean tryLanChatFallbackDispatch(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             java.util.List<byte[]> peerFragments, LanChatStore store) {
@@ -9494,7 +10041,9 @@ public class TrackingService extends Service implements LocationListener {
                     fallback.route.pathFingerprint, fallback.route.listenerGeneration);
             if (context == null || !context.isCurrent()) continue;
             String endpointKey = endpoint.getAddress().getHostAddress() + ":" + endpoint.getPort();
-            if (!store.markAttempt(messageId, peerId, endpointKey, "primary-path-failed")) {
+            final long fallbackAttemptReservedAt = nextLanChatAttemptReservationTimestamp();
+            if (!store.markAttempt(messageId, peerId, endpointKey, "primary-path-failed",
+                    fallbackAttemptReservedAt)) {
                 // The endpoint may already have been tried in this retry tier or the
                 // durable retry budget may have been exhausted; do not bypass that gate.
                 continue;
@@ -9505,14 +10054,26 @@ public class TrackingService extends Service implements LocationListener {
                     DatagramPacket packet = new DatagramPacket(peerData, peerData.length,
                             endpoint.getAddress(), endpoint.getPort());
                     if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
-                            lanSocketGeneration.get(), peerId, endpoint)) continue;
-                    dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, packet, "CHAT_UNICAST_FALLBACK", -1, false);
+                            lanSocketGeneration.get(), peerId, endpoint)) {
+                        store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                                fallbackAttemptReservedAt);
+                        continue;
+                    }
+                    dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, packet, "CHAT_UNICAST_FALLBACK", -1, false, fallback);
                 } else {
                     if (peerFragments == null || peerFragments.isEmpty()
                             || !store.initializeTargetFragmentProgress(
-                                    messageId, peerId, peerFragments.size())) continue;
+                                    messageId, peerId, peerFragments.size())) {
+                        store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                                fallbackAttemptReservedAt);
+                        continue;
+                    }
                     String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
-                    if (bitmap == null || bitmap.length() != peerFragments.size()) continue;
+                    if (bitmap == null || bitmap.length() != peerFragments.size()) {
+                        store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                                fallbackAttemptReservedAt);
+                        continue;
+                    }
                     int firstMissing = -1;
                     for (int i = 0; i < bitmap.length(); i++) {
                         if (bitmap.charAt(i) == '0') { firstMissing = i; break; }
@@ -9521,20 +10082,32 @@ public class TrackingService extends Service implements LocationListener {
                             : peerFragments.size() - 1;
                     int windowEnd = Math.min(peerFragments.size(), windowStart + 8);
                     for (int i = windowStart; i < windowEnd; i++) {
-                        if (bitmap.charAt(i) == '1') continue;
+                        if (!LanChatFragmentWindowPolicy.isMissing(bitmap, i)) continue;
                         if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
-                                lanSocketGeneration.get(), peerId, endpoint)) break;
+                                lanSocketGeneration.get(), peerId, endpoint)) {
+                            // A partial fragment window is a real send attempt; only an
+                            // unsent fallback reservation may be refunded.
+                            if (!dispatched) {
+                                store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                                        fallbackAttemptReservedAt);
+                            }
+                            break;
+                        }
                         byte[] bytes = peerFragments.get(i);
                         dispatched |= dispatchLanChatTargetPacket(messageId, peerId, store, context,
                                 new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
-                                "CHAT_FRAGMENT_UNICAST_FALLBACK", i, false);
+                                "CHAT_FRAGMENT_UNICAST_FALLBACK", i, false, fallback);
                     }
                     if (!dispatched && firstMissing < 0) {
                         byte[] bytes = peerFragments.get(peerFragments.size() - 1);
                         dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context,
                                 new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
-                                "CHAT_FRAGMENT_COMPLETION_FALLBACK", -1, true);
+                                "CHAT_FRAGMENT_COMPLETION_FALLBACK", -1, true, fallback);
                     }
+                }
+                if (!dispatched && store.isTargetAcked(messageId, peerId)) {
+                    store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                            fallbackAttemptReservedAt);
                 }
                 if (dispatched) {
                     boolean persisted = store.recordSuccessfulSendEndpoint(
@@ -9546,7 +10119,13 @@ public class TrackingService extends Service implements LocationListener {
                     return true;
                 }
             } catch (Exception failure) {
-                if (failure instanceof java.io.IOException && !dispatched) {
+                if (!dispatched && (store.isTargetAcked(messageId, peerId)
+                        || isLanChatPathAdmissionRejection(failure))) {
+                    store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                            fallbackAttemptReservedAt);
+                }
+                if (failure instanceof java.io.IOException && !dispatched
+                        && !isLanChatPathAdmissionRejection(failure)) {
                     recordLanChatDispatchFailure(fallback);
                 }
                 if (dispatched) {
@@ -9599,12 +10178,17 @@ public class TrackingService extends Service implements LocationListener {
             LanChatPathRegistry.RouteBinding primaryBinding,
             java.util.List<byte[]> peerFragments, LanChatStore store,
             LanChatDispatchContext primaryContext, DatagramSocket primarySocket,
-            long primarySocketGeneration, String kind) {
+            long primarySocketGeneration, String kind,
+            long reservationAtMs, String attemptedEndpoint) {
         boolean dispatchedAny = false;
         try {
             if (store == null || peerFragments == null || peerFragments.isEmpty()) return false;
             String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
-            if (bitmap == null || bitmap.length() != peerFragments.size()) return false;
+            if (bitmap == null || bitmap.length() != peerFragments.size()) {
+                store.releaseAttemptReservation(messageId, peerId,
+                        attemptedEndpoint, reservationAtMs);
+                return false;
+            }
             int firstMissing = bitmap.indexOf('0');
             int windowStart = firstMissing >= 0
                     ? (firstMissing / 8) * 8 : peerFragments.size() - 1;
@@ -9620,7 +10204,7 @@ public class TrackingService extends Service implements LocationListener {
                         primaryBinding.route.endpoint.getAddress(),
                         primaryBinding.route.endpoint.getPort());
                 dispatchedAny |= dispatchLanChatTargetPacket(messageId, peerId, store,
-                        primaryContext, packet, kind, i, false);
+                        primaryContext, packet, kind, i, false, primaryBinding);
             }
             if (!dispatchedAny && firstMissing < 0) {
                 byte[] bytes = peerFragments.get(peerFragments.size() - 1);
@@ -9632,10 +10216,15 @@ public class TrackingService extends Service implements LocationListener {
                     throw new java.net.SocketException("stale primary completion-probe binding");
                 }
                 dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store,
-                        primaryContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                        primaryContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true, primaryBinding);
             }
             return dispatchedAny;
         } catch (Exception failure) {
+            if (!dispatchedAny && reservationAtMs > 0L
+                    && isLanChatPathAdmissionRejection(failure)) {
+                store.releaseAttemptReservation(messageId, peerId,
+                        attemptedEndpoint, reservationAtMs);
+            }
             handleLanChatPrimaryDispatchFailure(messageId, peerId,
                     primaryBinding, null, peerFragments, store, failure, dispatchedAny);
             // A successful fallback persists its own endpoint. Returning false prevents
@@ -9647,11 +10236,15 @@ public class TrackingService extends Service implements LocationListener {
     private boolean dispatchLanChatPrimaryTargetWithFallback(String messageId, String peerId,
             LanChatStore store, LanChatDispatchContext primaryContext, DatagramPacket packet,
             String kind, LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
-            java.util.List<byte[]> peerFragments) {
+            java.util.List<byte[]> peerFragments, long reservationAtMs, String attemptedEndpoint) {
         try {
             return dispatchLanChatTargetPacket(messageId, peerId, store, primaryContext,
-                    packet, kind, -1, false);
+                    packet, kind, -1, false, primaryBinding);
         } catch (Exception failure) {
+            if (reservationAtMs > 0L && isLanChatPathAdmissionRejection(failure)) {
+                store.releaseAttemptReservation(messageId, peerId,
+                        attemptedEndpoint, reservationAtMs);
+            }
             handleLanChatPrimaryDispatchFailure(
                     messageId, peerId, primaryBinding, peerData, peerFragments, store, failure, false);
             return false;
@@ -9661,10 +10254,33 @@ public class TrackingService extends Service implements LocationListener {
     private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
             LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
+        return dispatchLanChatTargetPacket(messageId, peerId, store, context, packet,
+                kind, fragmentIndex, completionProbe, null);
+    }
+
+    private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
+            LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
+            String kind, int fragmentIndex, boolean completionProbe,
+            LanChatPathRegistry.RouteBinding targetBinding) throws Exception {
+        return dispatchLanChatTargetPacket(messageId, peerId, store, context, packet,
+                kind, fragmentIndex, completionProbe, true, targetBinding);
+    }
+
+    private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
+            LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
+            String kind, int fragmentIndex, boolean completionProbe,
+            boolean enforceTargetBinding, LanChatPathRegistry.RouteBinding targetBinding)
+            throws Exception {
         if (store == null || store != lanChatStore) return false;
         return lanChatTargetDatagramDispatcher.dispatchIfPending(
                 messageId, peerId, fragmentIndex, completionProbe,
-                () -> sendLanUdpPacket(context, packet, kind));
+                () -> {
+                    if (enforceTargetBinding) {
+                        sendLanUdpPacket(context, packet, kind, targetBinding, peerId);
+                    } else {
+                        sendLanUdpPacket(context, packet, kind);
+                    }
+                });
     }
 
     /**
@@ -9672,6 +10288,7 @@ public class TrackingService extends Service implements LocationListener {
      * on the socket monitor. A concurrent close is surfaced as IOException and the durable
      * outbox retains the message for the next valid socket generation.
      */
+
     private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind)
             throws java.io.IOException {
         if (dispatchContext == null || packet == null || dispatchContext.socket == null
@@ -9688,6 +10305,109 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.logD("UDP", "slow send kind=" + kind
                     + " sendMs=" + sendMs + " bytes=" + packet.getLength());
         }
+    }
+
+
+    private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind,
+            LanChatPathRegistry.RouteBinding targetBinding, String peerId) throws java.io.IOException {
+        if (dispatchContext == null || packet == null
+                || peerId == null || peerId.isEmpty()) {
+            throw new java.net.SocketException("Peer route admission context unavailable");
+        }
+        long sendStarted = android.os.SystemClock.elapsedRealtime();
+        lanChatPathDatagramSender.send(dispatchContext, packet, () ->
+                targetBinding == null
+                        // The legacy single-listener endpoint proof was read before reservation;
+                        // the final Gate performs only in-memory Lease/Path validation (never SQLite).
+                        ? dispatchContext.isCurrent()
+                        : targetBinding.pathVersion == dispatchContext.pathVersion
+                                && isCurrentLanChatTargetBinding(targetBinding, dispatchContext.socket,
+                                        dispatchContext.listenerGeneration, peerId,
+                                        new java.net.InetSocketAddress(packet.getAddress(), packet.getPort())));
+        long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
+        if (sendMs >= 250L) {
+            FileLogger.log(this, "UDP", "P2P UDP slow target dispatch kind=" + kind
+                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
+        } else if (sendMs >= 50L) {
+            FileLogger.logD("UDP", "slow target send kind=" + kind
+                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
+        }
+    }
+
+    /**
+     * A reboot or a newly published Listener Lease can lose the first UDP beacon while
+     * peers are still restoring Wi-Fi. Retry discovery at finite 0/2s/5s offsets; every
+     * callback is bound to this exact Listener, Socket Generation, Path Generation and
+     * immutable Path Plan. No periodic worker or idle polling is introduced.
+     */
+    private void scheduleLanPeerRecoveryProbeBurst(
+            final LanChatListenerInstance listenerInstance, final String reason) {
+        if (serviceDestroyed || listenerInstance == null
+                || activeLanChatListenerInstance != listenerInstance) return;
+        final DatagramSocket capturedSocket = listenerInstance.socket();
+        final long capturedSocketGeneration = listenerInstance.generation;
+        final LanPathVersion capturedPathVersion = listenerInstance.pathVersion;
+        final LanChatListenerPathPlan capturedPlan = lanChatListenerPathPlan;
+        if (capturedSocket == null || capturedPlan == null
+                || !isCurrentLanChatSocket(capturedSocket, capturedSocketGeneration)
+                || (capturedPathVersion != null && !lanPathLifecycle.isCurrent(capturedPathVersion))) {
+            FileLogger.logD("CHAT", "P2P recovery probe burst skipped: Listener/Path not current");
+            return;
+        }
+        final String burstKey = LanPeerRecoveryProbePlan.burstKey(
+                capturedPathVersion, capturedSocketGeneration);
+        String previousBurstKey = lanPeerRecoveryProbeBurstKey.getAndSet(burstKey);
+        if (burstKey.equals(previousBurstKey)) {
+            FileLogger.logD("CHAT", "P2P recovery probe burst already scheduled for current Path");
+            return;
+        }
+        // The finite startup burst is itself the recovery discovery window. Keep ordinary
+        // Outbox-triggered broadcasts behind the existing shared cooldown while it runs.
+        lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime();
+        final long capturedDiscoveryWindowAt = lastPeerDiscoveryAt;
+        final long epoch = lanPeerRecoveryProbeEpoch.incrementAndGet();
+        final long[] delays = LanPeerRecoveryProbePlan.probeDelaysMs();
+        int admittedCount = 0;
+        for (int i = 0; i < delays.length; i++) {
+            final int probeIndex = i;
+            final long delayMs = delays[i];
+            boolean admitted = scheduleLanChatTask("peer-recovery-probe-" + probeIndex, () -> {
+                LanChatListenerInstance currentInstance = activeLanChatListenerInstance;
+                LanPathVersion currentPathVersion = currentInstance == null
+                        ? null : currentInstance.pathVersion;
+                boolean currentOwner = currentInstance == listenerInstance;
+                boolean currentSocket = isCurrentLanChatSocket(
+                        capturedSocket, capturedSocketGeneration);
+                LanChatListenerPathPlan currentPlanSnapshot = lanChatListenerPathPlan;
+                boolean currentPlan = currentPlanSnapshot != null
+                        && capturedPlan.primary().identity().equals(
+                                currentPlanSnapshot.primary().identity());
+                if (!LanPeerRecoveryProbePlan.shouldDispatch(
+                        capturedPathVersion, currentPathVersion, epoch,
+                        lanPeerRecoveryProbeEpoch.get(), serviceDestroyed,
+                        currentOwner, currentSocket, currentPlan)
+                        || !LanPeerRecoveryProbePlan.isSameDiscoveryWindow(
+                                capturedDiscoveryWindowAt, lastPeerDiscoveryAt)) {
+                    FileLogger.logD("CHAT", "P2P recovery probe discarded stale generation"
+                            + " index=" + probeIndex + " reason=" + reason);
+                    return;
+                }
+                if (!isPrimaryLanListenerHealthy()) return;
+                broadcastLanPeerHello();
+                FileLogger.log(this, "CHAT", "P2P recovery probe dispatched"
+                        + " index=" + probeIndex + " delayMs=" + delayMs
+                        + " reason=" + reason
+                        + " pathGeneration=" + (capturedPathVersion == null
+                                ? "legacy" : capturedPathVersion.pathGeneration));
+            }, delayMs);
+            if (!admitted) {
+                FileLogger.logD("CHAT", "P2P recovery probe scheduling rejected"
+                        + " index=" + probeIndex + " reason=" + reason);
+                break;
+            }
+            admittedCount++;
+        }
+        if (admittedCount == 0) lanPeerRecoveryProbeBurstKey.compareAndSet(burstKey, null);
     }
 
     /** Broadcast one authenticated peer beacon when the listener starts or the LAN route changes. */
@@ -9716,6 +10436,15 @@ public class TrackingService extends Service implements LocationListener {
                 || !dispatchContext.isCurrent() || address == null
                 || expectedPeerId == null || expectedPeerId.isEmpty()
                 || !(port == 8888 || port == 8887 || port == 8889 || port == 8890)) return;
+        long challengeNow = android.os.SystemClock.elapsedRealtime();
+        if (!lanPeerDiscoveryBackoff.isDue(expectedPeerId, challengeNow)) {
+            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_CHALLENGE_SUPPRESSED"
+                    + " peer=" + expectedPeerId
+                    + " remainingDelayMs="
+                    + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, challengeNow, 0L)
+                    + " reason=peer_backoff_active");
+            return;
+        }
         DirectedChallengeAdmissionRegistry.Admission admission =
                 directedChallengeAdmissions.tryAcquire(expectedPeerId, dispatchContext);
         if (admission == null) return;
@@ -9726,12 +10455,14 @@ public class TrackingService extends Service implements LocationListener {
     private boolean registerPendingPeerChallengeIngress(String nonce, LanChatDispatchContext context) {
         if (nonce == null || nonce.isEmpty() || context == null || !context.isCurrent()) return false;
         pendingPeerChallengeIngress.put(nonce, new PendingPeerChallengeIngress(context));
+        pendingPeerChallengeStartedAtElapsedMs.put(nonce, android.os.SystemClock.elapsedRealtime());
         return true;
     }
 
     private static String peerChallengeTraceId(String nonce) {
-        if (nonce == null || nonce.isEmpty()) return "none";
-        return nonce.length() <= 8 ? nonce : nonce.substring(0, 8);
+        // Keep the full random challenge nonce in local diagnostics so events from
+        // one discovery round can be joined without adding protocol fields.
+        return nonce == null || nonce.isEmpty() ? "none" : nonce;
     }
 
     /** Record a failed challenge stage without implying that route admission succeeded. */
@@ -9747,13 +10478,78 @@ public class TrackingService extends Service implements LocationListener {
         PendingPeerChallengeIngress ingress = pendingPeerChallengeIngress.get(nonce);
         String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
         java.net.InetSocketAddress expectedEndpoint = pendingPeerChallengeExpectedEndpoints.get(nonce);
+        Long startedAt = pendingPeerChallengeStartedAtElapsedMs.get(nonce);
+        long now = android.os.SystemClock.elapsedRealtime();
+        long elapsedMs = startedAt == null ? -1L : Math.max(0L, now - startedAt);
         FileLogger.log(this, "CHAT", "P2P peer.challenge timeout challenge=" + peerChallengeTraceId(nonce)
-                + " mode=" + mode
+                + " mode=" + mode + " elapsedMs=" + elapsedMs
                 + " expectedPeer=" + (expectedPeerId == null ? "any" : expectedPeerId)
                 + " expectedEndpoint=" + (expectedEndpoint == null ? "any"
                         : expectedEndpoint.getAddress().getHostAddress() + ":" + expectedEndpoint.getPort())
                 + " path=" + (ingress == null ? "none" : ingress.pathFingerprint)
-                + " generation=" + (ingress == null ? -1L : ingress.generation));
+                + " generation=" + (ingress == null ? -1L : ingress.generation)
+                + " power={" + buildLanPowerDiagnosticSnapshot() + "}");
+    }
+
+    private String buildLanPowerDiagnosticSnapshot() {
+        boolean screenOn = false;
+        boolean deviceIdle = false;
+        boolean batteryOptimizationIgnored = false;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                screenOn = pm.isInteractive();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    deviceIdle = pm.isDeviceIdleMode();
+                    batteryOptimizationIgnored = pm.isIgnoringBatteryOptimizations(getPackageName());
+                }
+            }
+        } catch (Exception ignored) {}
+        boolean cpuWakeHeld = false;
+        boolean wifiHeld = false;
+        boolean multicastHeld = false;
+        try { cpuWakeHeld = wakeLock != null && wakeLock.isHeld(); } catch (Exception ignored) {}
+        try { wifiHeld = wifiLock != null && wifiLock.isHeld(); } catch (Exception ignored) {}
+        try { multicastHeld = multicastLock != null && multicastLock.isHeld(); } catch (Exception ignored) {}
+        return "screenOn=" + screenOn + " deviceIdle=" + deviceIdle
+                + " batteryOptimizationIgnored=" + batteryOptimizationIgnored
+                + " cpuWakeLockHeld=" + cpuWakeHeld
+                + " wifiLockHeld=" + wifiHeld + " multicastLockHeld=" + multicastHeld;
+    }
+
+    private void rememberTimedOutPeerChallenge(String nonce) {
+        if (nonce == null || nonce.isEmpty()) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        recentlyExpiredPeerChallenges.put(nonce, now);
+        for (java.util.Map.Entry<String, Long> entry : recentlyExpiredPeerChallenges.entrySet()) {
+            if (entry.getValue() == null || now - entry.getValue() > 60_000L) {
+                recentlyExpiredPeerChallenges.remove(entry.getKey(), entry.getValue());
+            }
+        }
+        while (recentlyExpiredPeerChallenges.size() > 256) {
+            String oldestNonce = null;
+            long oldestAt = Long.MAX_VALUE;
+            for (java.util.Map.Entry<String, Long> entry : recentlyExpiredPeerChallenges.entrySet()) {
+                if (entry.getValue() != null && entry.getValue() < oldestAt) {
+                    oldestAt = entry.getValue(); oldestNonce = entry.getKey();
+                }
+            }
+            if (oldestNonce == null) break;
+            recentlyExpiredPeerChallenges.remove(oldestNonce, oldestAt);
+        }
+    }
+
+    private void logLatePeerChallengeAckIfRecent(String nonce, String peerId,
+            String ingressPath, long ingressGeneration) {
+        Long expiredAt = recentlyExpiredPeerChallenges.remove(nonce);
+        if (expiredAt == null) return;
+        long lateByMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - expiredAt);
+        if (lateByMs > 60_000L) return;
+        FileLogger.log(this, "CHAT", "P2P peer.ack late_after_timeout challenge="
+                + peerChallengeTraceId(nonce) + " peer=" + (peerId == null ? "" : peerId)
+                + " lateByMs=" + lateByMs
+                + " ingressPath=" + (ingressPath == null ? "none" : ingressPath)
+                + " ingressGeneration=" + ingressGeneration);
     }
 
     private void logPeerChallengeAckRejectedOnce(String nonce, String reason, String peerId,
@@ -9762,19 +10558,25 @@ public class TrackingService extends Service implements LocationListener {
                 || pendingPeerChallengeRejectionLogged.putIfAbsent(nonce, Boolean.TRUE) != null) return;
         String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
         java.net.InetSocketAddress expectedEndpoint = pendingPeerChallengeExpectedEndpoints.get(nonce);
+        Long startedAt = pendingPeerChallengeStartedAtElapsedMs.get(nonce);
+        long elapsedMs = startedAt == null ? -1L
+                : Math.max(0L, android.os.SystemClock.elapsedRealtime() - startedAt);
         FileLogger.log(this, "CHAT", "P2P peer.ack rejected reason=" + reason
                 + " challenge=" + peerChallengeTraceId(nonce)
                 + " peer=" + (peerId == null ? "" : peerId)
+                + " elapsedMs=" + elapsedMs
                 + " expectedPeer=" + (expectedPeerId == null ? "any" : expectedPeerId)
                 + " expectedEndpoint=" + (expectedEndpoint == null ? "any"
                         : expectedEndpoint.getAddress().getHostAddress() + ":" + expectedEndpoint.getPort())
                 + " ingressPath=" + (ingressPath == null ? "none" : ingressPath)
-                + " ingressGeneration=" + ingressGeneration);
+                + " ingressGeneration=" + ingressGeneration
+                + " power={" + buildLanPowerDiagnosticSnapshot() + "}");
     }
 
     private void clearPendingPeerChallenge(String nonce) {
         if (nonce == null || nonce.isEmpty()) return;
         pendingPeerChallenges.remove(nonce);
+        pendingPeerChallengeStartedAtElapsedMs.remove(nonce);
         pendingPeerChallengeRejectionLogged.remove(nonce);
         pendingPeerChallengeIngress.remove(nonce);
         pendingPeerChallengeExpectedIds.remove(nonce);
@@ -9788,54 +10590,71 @@ public class TrackingService extends Service implements LocationListener {
      * window closes, allow two fast message-scoped rediscovery attempts before the
      * ordinary discovery cooldown resumes.
      */
-    private void scheduleMessageDiscoveryRetryAfterTimeout(
-            String messageId, DatagramSocket socket, long socketGeneration) {
+    /**
+     * A broadcast latch is released by the first responder, but fixed recipients are independent.
+     * At the end of the challenge window, record a miss only for each still-pending peer whose
+     * authenticated Peer×Path route is still absent. Never reset a global cooldown or schedule
+     * per-message fast broadcasts: another peer's ACK is not evidence that this peer recovered.
+     */
+    /**
+     * A broadcast latch is released by the first responder, but fixed recipients are independent.
+     * At the end of the challenge window, record a miss only for each still-pending peer whose
+     * authenticated Peer×Path route is still absent. Never reset a global cooldown or schedule
+     * per-message fast broadcasts: another peer's ACK is not evidence that this peer recovered.
+     */
+    private void recordPeerDiscoveryMissesAfterChallengeWindow(
+            String messageId, String discoveryTraceId, DatagramSocket socket, long socketGeneration) {
         if (messageId == null || messageId.isEmpty() || serviceDestroyed
                 || !isCurrentLanChatSocket(socket, socketGeneration)) return;
-        LanChatStore store = lanChatStore;
+        final LanChatStore store = lanChatStore;
         if (store == null) return;
-        boolean hasPendingRecipients;
         try {
-            hasPendingRecipients = store.isDiscoveryPending(messageId);
-            if (!hasPendingRecipients) {
-                for (LanChatStore.Target target : store.loadTargets(messageId)) {
-                    if (target != null && target.peerId != null && !"acked".equals(target.status)) {
-                        hasPendingRecipients = true;
-                        break;
+            lanChatIoExecutor.execute(() -> {
+                if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)) return;
+                try {
+                    List<LanChatStore.Target> targets = store.loadTargets(messageId);
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    int pending = 0;
+                    int missingRoutes = 0;
+                    for (LanChatStore.Target target : targets) {
+                        if (target == null || target.peerId == null || "acked".equals(target.status)
+                                || store.isTargetAcked(messageId, target.peerId)) continue;
+                        pending++;
+                        if (hasFreshLanChatPeerRoute(target.peerId)) {
+                            lanPeerDiscoveryBackoff.recordVerified(target.peerId);
+                        } else if (!lanPeerDiscoveryBackoff.recordMissIfDue(target.peerId, now)) {
+                            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
+                                    + " discoveryTraceId=" + discoveryTraceId
+                                    + " message=" + messageId + " peer=" + target.peerId
+                                    + " consecutiveMisses=" + lanPeerDiscoveryBackoff.consecutiveMisses(target.peerId)
+                                    + " remainingDelayMs="
+                                    + lanPeerDiscoveryBackoff.remainingDelayMs(target.peerId, now, 0L)
+                                    + " reason=peer_backoff_active");
+                        } else {
+                            long nextDelay = lanPeerDiscoveryBackoff.remainingDelayMs(target.peerId, now, 0L);
+                            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
+                                    + " discoveryTraceId=" + discoveryTraceId
+                                    + " message=" + messageId + " peer=" + target.peerId
+                                    + " consecutiveMisses=" + lanPeerDiscoveryBackoff.consecutiveMisses(target.peerId)
+                                    + " nextAllowedDelayMs=" + nextDelay + " reason=route_missing");
+                            missingRoutes++;
+                        }
                     }
+                    if (pending == 0 && store.isDiscoveryPending(messageId)) {
+                        lanPeerDiscoveryBackoff.recordMiss(
+                                LanPeerDiscoveryBackoff.GLOBAL_SCOPE, now);
+                        missingRoutes++;
+                    }
+                    FileLogger.log(this, "CHAT", "P2P discovery event=DISCOVERY_WINDOW_CLOSED"
+                            + " discoveryTraceId=" + discoveryTraceId
+                            + " message=" + messageId + " pendingTargets=" + pending
+                            + " missingRoutes=" + missingRoutes);
+                } catch (RuntimeException unavailable) {
+                    FileLogger.logD("CHAT", "P2P discovery result deferred: outbox state unavailable");
                 }
-            }
-        } catch (RuntimeException unavailable) {
-            FileLogger.logD("CHAT", "P2P discovery timeout retry deferred: outbox state unavailable");
-            return;
-        }
-        if (!hasPendingRecipients) {
-            peerDiscoveryTimeoutRetryCounts.remove(messageId);
-            return;
-        }
-        java.util.concurrent.atomic.AtomicInteger counter =
-                peerDiscoveryTimeoutRetryCounts.computeIfAbsent(
-                        messageId, ignored -> new java.util.concurrent.atomic.AtomicInteger());
-        int retryNumber = counter.incrementAndGet();
-        if (!LanChatRetryPolicy.shouldRetryPeerDiscoveryAfterTimeout(
-                retryNumber - 1, true)) {
-            peerDiscoveryTimeoutRetryCounts.remove(messageId, counter);
-            FileLogger.logD("CHAT", "P2P discovery fast-retry budget exhausted message=" + messageId);
-            return;
-        }
-        // Re-open only the discovery cooldown. This does not reset per-recipient send attempts.
-        lastPeerDiscoveryAt = 0L;
-        long delayMs = LanChatRetryPolicy.peerDiscoveryTimeoutRetryDelayMs(retryNumber);
-        FileLogger.logD("CHAT", "P2P discovery window incomplete; scheduling bounded retry="
-                + retryNumber + " message=" + messageId + " delayMs=" + delayMs);
-        if (!scheduleLanChatTask("peer-discovery-fast-retry-" + messageId + "-" + retryNumber,
-                () -> {
-                    if (!serviceDestroyed && isCurrentLanChatSocket(socket, socketGeneration)) {
-                        retryPendingLanChatMessages();
-                    }
-                }, delayMs)) {
-            // Keep the finite count; the normal Outbox wake will still retry after cooldown.
-            FileLogger.logD("CHAT", "P2P discovery fast-retry scheduling rejected message=" + messageId);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            FileLogger.logD("CHAT", "P2P discovery result deferred: IO executor busy");
         }
     }
 
@@ -9915,6 +10734,29 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         if (sentCount == 0) {
+            // A directed challenge that could not leave this current listener is still a
+            // failed probe for that exact peer. Record it here because no ACK timeout will
+            // be armed below; otherwise each Outbox wake can immediately enqueue it again.
+            if (expectedPeerId != null && dispatchContext.isCurrent()
+                    && !hasFreshLanChatPeerRoute(expectedPeerId)) {
+                long missAt = android.os.SystemClock.elapsedRealtime();
+                if (lanPeerDiscoveryBackoff.recordMissIfDue(expectedPeerId, missAt)) {
+                FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
+                        + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                        + " peer=" + expectedPeerId + " consecutiveMisses="
+                        + lanPeerDiscoveryBackoff.consecutiveMisses(expectedPeerId)
+                        + " nextAllowedDelayMs="
+                        + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L)
+                        + " reason=directed_dispatch_failed");
+                FileLogger.logD("CHAT", "P2P directed challenge dispatch failed; peer backoff recorded peer="
+                        + expectedPeerId + " nextDelayMs="
+                        + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
+                } else {
+                    FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
+                            + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                            + " peer=" + expectedPeerId + " reason=peer_backoff_active");
+                }
+            }
             FileLogger.log(this, "CHAT", "P2P peer.hello dispatch_failed challenge="
                     + peerChallengeTraceId(nonce) + " mode="
                     + (expectedPeerId == null ? "broadcast" : "directed")
@@ -9928,6 +10770,27 @@ public class TrackingService extends Service implements LocationListener {
             if (pendingPeerChallenges.get(nonce) == challengeLatch) {
                 if (challengeLatch.getCount() > 0L) {
                     logPeerChallengeTimeout(nonce, expectedPeerId == null ? "broadcast" : "directed");
+                }
+                rememberTimedOutPeerChallenge(nonce);
+                if (expectedPeerId != null && dispatchContext.isCurrent()
+                        && !hasFreshLanChatPeerRoute(expectedPeerId)) {
+                    long missAt = android.os.SystemClock.elapsedRealtime();
+                    if (lanPeerDiscoveryBackoff.recordMissIfDue(expectedPeerId, missAt)) {
+                    FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
+                            + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                            + " peer=" + expectedPeerId + " consecutiveMisses="
+                            + lanPeerDiscoveryBackoff.consecutiveMisses(expectedPeerId)
+                            + " nextAllowedDelayMs="
+                            + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L)
+                            + " reason=directed_timeout");
+                    FileLogger.logD("CHAT", "P2P directed challenge timed out; peer backoff recorded peer="
+                            + expectedPeerId + " nextDelayMs="
+                            + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
+                    } else {
+                        FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
+                                + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                                + " peer=" + expectedPeerId + " reason=peer_backoff_active");
+                    }
                 }
                 clearPendingPeerChallenge(nonce);
             }
@@ -9977,6 +10840,31 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /** Build one logical long message as independently authenticated, MTU-bounded fragments. */
+    private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
+            String senderId, String targetPeerId, String messageId, String body,
+            long createdAtMs, String reason) throws Exception {
+        long startedAt = android.os.SystemClock.elapsedRealtime();
+        try {
+            java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPackets(
+                    senderId, targetPeerId, messageId, body, createdAtMs);
+            long durationMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startedAt);
+            FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_COMPLETED"
+                    + " reason=" + reason + " message=" + messageId
+                    + " target=" + targetPeerId + " fragments=" + packets.size()
+                    + " bodyChars=" + (body == null ? -1 : body.length())
+                    + " durationMs=" + durationMs);
+            return packets;
+        } catch (Exception failure) {
+            long durationMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startedAt);
+            FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_FAILED"
+                    + " reason=" + reason + " message=" + messageId
+                    + " target=" + targetPeerId + " bodyChars=" + (body == null ? -1 : body.length())
+                    + " durationMs=" + durationMs
+                    + " error=" + failure.getClass().getSimpleName());
+            throw failure;
+        }
+    }
+
     private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
             String senderId, String targetPeerId, String messageId, String body,
             long createdAtMs) throws Exception {
@@ -10159,15 +11047,27 @@ public class TrackingService extends Service implements LocationListener {
                     if (latch != null) {
                         logPeerChallengeAckRejectedOnce(nonce, ackRejection.name(), senderId,
                                 ackIngressPath, ackIngressGeneration);
+                    } else {
+                        logLatePeerChallengeAckIfRecent(nonce, senderId, ackIngressPath, ackIngressGeneration);
                     }
                     return true;
                 }
                 if (latch != null) {
+                    Long challengeStartedAt = pendingPeerChallengeStartedAtElapsedMs.get(nonce);
+                    long challengeElapsedMs = challengeStartedAt == null ? -1L
+                            : Math.max(0L, android.os.SystemClock.elapsedRealtime() - challengeStartedAt);
+                    FileLogger.log(this, "CHAT", "P2P peer.ack accepted challenge="
+                            + peerChallengeTraceId(nonce) + " peer=" + senderId
+                            + " elapsedMs=" + challengeElapsedMs
+                            + " ingressPath=" + (ackIngressPath == null ? "none" : ackIngressPath)
+                            + " ingressGeneration=" + ackIngressGeneration
+                            + " power={" + buildLanPowerDiagnosticSnapshot() + "}");
                     final String challengeTraceId = peerChallengeTraceId(nonce);
                     // Directed challenges are single-use; broadcast nonces remain open briefly
                     // so every peer in the bounded discovery window can be collected.
                     if (expectedPeerId != null) {
                         if (!pendingPeerChallenges.remove(nonce, latch)) return true;
+                        pendingPeerChallengeStartedAtElapsedMs.remove(nonce);
                         pendingPeerChallengeIngress.remove(nonce, challengeIngress);
                         pendingPeerChallengeExpectedIds.remove(nonce);
                         pendingPeerChallengeExpectedEndpoints.remove(nonce);
@@ -10295,6 +11195,12 @@ public class TrackingService extends Service implements LocationListener {
                             // Registry admission establishes a reusable authenticated route only.
                             // It does not add this peer to existing Outbox recipient sets; a
                             // message-scoped target still requires an authenticated ACK for that message.
+                            lanPeerDiscoveryBackoff.recordVerified(senderId);
+                            lanPeerDiscoveryBackoff.recordVerified(LanPeerDiscoveryBackoff.GLOBAL_SCOPE);
+                            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_ROUTE_VERIFIED"
+                                    + " discoveryTraceId=" + challengeTraceId + " peer=" + senderId
+                                    + " path=" + verifiedPathFingerprint
+                                    + " generation=" + verifiedListenerGeneration);
                             FileLogger.log(this, "CHAT", "P2P peer route verified challenge="
                                     + peerChallengeTraceId(nonce) + " peer=" + senderId
                                     + " endpoint=" + peerAddress.getHostAddress() + ":" + port
@@ -10576,7 +11482,11 @@ public class TrackingService extends Service implements LocationListener {
             DatagramSocket socket, long generation, String peerId,
             java.net.InetSocketAddress endpoint) {
         if (binding != null) {
-            return binding.isCurrentAndUsable() && lanChatPathRegistry.isCurrentBinding(binding);
+            return binding.route != null && peerId != null
+                    && peerId.equals(binding.route.peerId)
+                    && endpoint != null && endpoint.equals(binding.route.endpoint)
+                    && binding.isCurrentAndUsable()
+                    && lanChatPathRegistry.isCurrentBinding(binding);
         }
         if (peerId == null || endpoint == null || endpoint.getAddress() == null
                 || !(endpoint.getAddress() instanceof java.net.Inet4Address)
@@ -10653,9 +11563,9 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /**
-     * Advance only at an 8-fragment boundary. Missing pieces inside the current window remain
-     * the normal bounded retry planner's responsibility; a completed window moves forward
-     * without consuming another whole-message retry attempt or taking the FIFO transmit lock.
+     * Selectively retransmit holes in the current 8-fragment flight window after an authenticated
+     * fragment ACK. ACKed pieces are never resent; a fully ACKed window naturally selects the
+     * next window. This continuation is bounded and does not consume whole-message retry budget.
      */
     private void advanceLanChatFragmentWindow(String messageId, String peerId,
             java.net.InetAddress sourceAddress, int sourcePort, LanChatDispatchContext ingressContext) {
@@ -10702,13 +11612,14 @@ public class TrackingService extends Service implements LocationListener {
             }
             if (target == null || "acked".equals(target.status)) return;
 
-            java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPackets(
-                    pending.senderPeerId, peerId, messageId, pending.body, pending.createdAtMs);
+            java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
+                    pending.senderPeerId, peerId, messageId, pending.body, pending.createdAtMs,
+                    "ack-window-continuation");
             if (!store.initializeTargetFragmentProgress(messageId, peerId, packets.size())) return;
             String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
             if (bitmap == null || bitmap.length() != packets.size()) return;
 
-            int firstMissing = bitmap.indexOf('0');
+            int firstMissing = LanChatFragmentWindowPolicy.firstMissing(bitmap);
             java.net.InetSocketAddress endpoint = routeMatches
                     ? routeBinding.route.endpoint
                     : new java.net.InetSocketAddress(sourceAddress, sourcePort);
@@ -10722,21 +11633,20 @@ public class TrackingService extends Service implements LocationListener {
                 dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                 return;
             }
-            if (firstMissing % 8 != 0) return;
-            int windowEnd = Math.min(packets.size(), firstMissing + 8);
-            int sent = 0;
-            for (int i = firstMissing; i < windowEnd; i++) {
-                if (!ingressContext.isCurrent()) return;
-                if (bitmap.charAt(i) == '1') continue;
-                byte[] frame = packets.get(i);
-                DatagramPacket packet = new DatagramPacket(
-                        frame, frame.length, endpoint.getAddress(), endpoint.getPort());
-                if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, packet, "CHAT_FRAGMENT_ACK_WINDOW", i, false)) sent++;
-            }
-            if (sent > 0) {
-                FileLogger.logD("CHAT", "P2P fragment ACK advanced window message=" + messageId
-                        + " peer=" + peerId + " start=" + firstMissing
-                        + " end=" + windowEnd + " sent=" + sent
+            LanChatFragmentRetryDispatcher.Result retry =
+                    LanChatFragmentRetryDispatcher.dispatch(bitmap, packets.size(),
+                            ingressContext::isCurrent, index -> {
+                                byte[] frame = packets.get(index);
+                                DatagramPacket packet = new DatagramPacket(
+                                        frame, frame.length, endpoint.getAddress(), endpoint.getPort());
+                                return dispatchLanChatTargetPacket(messageId, peerId, store,
+                                        ingressContext, packet,
+                                        "CHAT_FRAGMENT_SELECTIVE_RETRY", index, false);
+                            });
+            if (retry.sent > 0) {
+                FileLogger.logD("CHAT", "P2P fragment ACK selective retry message=" + messageId
+                        + " peer=" + peerId + " windowStart=" + retry.windowStart
+                        + " windowEnd=" + retry.windowEnd + " sent=" + retry.sent
                         + " retryBudgetCharged=false");
             }
         } catch (Exception e) {
@@ -11486,6 +12396,10 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.logD("CHAT", "Primary Listener start rejected: complete Path Plan/usable primary required");
             return;
         }
+        if (!lanChatListenerRetryBackoff.shouldRetry()) {
+            FileLogger.logD("CHAT", "Primary Listener retry budget exhausted; waiting for a new path event or user refresh");
+            return;
+        }
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
         final LanNetworkPath plannedPrimaryPath = listenerPlanSnapshot == null
@@ -11672,7 +12586,7 @@ public class TrackingService extends Service implements LocationListener {
                 reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
                 FileLogger.log(this, "UDP", "✅ 监听已绑定 8888");
                 // Announce and resume queued work only after the receive-side Lease is valid.
-                scheduleLanChatTask("listener-peer-beacon", this::broadcastLanPeerHello, 300L);
+                scheduleLanPeerRecoveryProbeBurst(listenerInstance, "listener-ready");
                 scheduleLanChatTask("listener-outbox-recovery", () -> retryPendingLanChatMessages(true), 1200L);
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
@@ -11989,7 +12903,7 @@ public class TrackingService extends Service implements LocationListener {
                 onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance);
 
                 // A deliberate stop or path-generation handoff is not a retryable failure.
-                // All other bind, Lease-capture, and receive-loop failures share one budget.
+                // All other bind, Lease-capture, and receive-loop failures share one finite budget.
                 if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
                         && !listenerInstance.isStopRequested()) {
                     int failureCount = lanChatListenerRetryBackoff.recordFailure();
@@ -11997,9 +12911,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
 
                 // A former primary path may now be a desired secondary path after
-                // primary-role selection changes. Its old owner was intentionally retained
-                // until the socket closed; reconcile again only after that owner is retired.
-                // This is event-driven lifecycle work, not a timer or network rescan.
+                // primary-role selection changes. Reconcile only after its old owner is retired.
                 if (!serviceDestroyed) {
                     reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
                 }
@@ -12009,14 +12921,17 @@ public class TrackingService extends Service implements LocationListener {
                             + listenerGeneration + " newGeneration=" + lanSocketGeneration.get());
                     triggerRescueListener();
                 } else if (rescueListenerThread == null && !serviceDestroyed) {
-                    // Genuine bind/receive failures retain exponential backoff; intentional
-                    // network-generation handoff above never waits on this failure policy.
                     long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
                     int nextRetryAttempt = lanChatListenerRetryBackoff.failureCount() + 1;
-                    FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000)
-                            + " 秒后尝试第 " + nextRetryAttempt + " 次重连...");
-
-                    scheduleLanChatListenerRetry(retryDelayMs);
+                    if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+                        FileLogger.log(this, "UDP", "Primary Listener retry budget exhausted after "
+                                + lanChatListenerRetryBackoff.failureCount()
+                                + " consecutive failures; waiting for a new local path event");
+                    } else {
+                        FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000)
+                                + " 秒后尝试第 " + nextRetryAttempt + " 次重连...");
+                        scheduleLanChatListenerRetry(retryDelayMs);
+                    }
                 }
             }
         }, "LAN-UDP-Listener-" + serviceInstanceId);
@@ -12081,10 +12996,15 @@ public class TrackingService extends Service implements LocationListener {
             if (!serviceDestroyed && listenerGeneration == lanSocketGeneration.get()) {
                 int failureCount = lanChatListenerRetryBackoff.recordFailure();
                 long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
-                FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
-                        + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
-                        + " error=" + startFailure.getClass().getSimpleName());
-                scheduleLanChatListenerRetry(retryDelayMs);
+                if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+                    FileLogger.log(this, "UDP", "Primary Listener worker retry budget exhausted after "
+                            + failureCount + " consecutive failures; waiting for a new local path event");
+                } else {
+                    FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
+                            + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
+                            + " error=" + startFailure.getClass().getSimpleName());
+                    scheduleLanChatListenerRetry(retryDelayMs);
+                }
             } else if (!serviceDestroyed) {
                 triggerRescueListener();
             }

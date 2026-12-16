@@ -53,7 +53,7 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertEqual(1, wifi_refresh.count("captureLanPathSetForRefresh(cm)"))
         capture_seam = body("LanTransferPathSet captureLanPathSetForRefresh(ConnectivityManager cm)")
         self.assertEqual(1, capture_seam.count("currentLanTransferPathSet(cm)"))
-        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", wifi_refresh)
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths, false)", wifi_refresh)
         self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", wifi_refresh)
 
         transfer = body(
@@ -64,7 +64,7 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("refreshLanTransferDiscovery(reason, paths)", transfer)
 
         for signature in (
-            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,",
+            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,\n            LanTransferPathSet paths, boolean allowPrimaryListenerStart)",
             "private void refreshLanTransferPairingControlHost(String reason, LanTransferPathSet paths)",
             "private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths)",
         ):
@@ -171,12 +171,13 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("Listener start deferred", start_listener[fingerprint_guard:listener_construction])
 
         wrapper = body(
-            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,"
+            "private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason,\n            LanTransferPathSet paths, boolean allowPrimaryListenerStart)"
         )
-        self.assertIn('"UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())', wrapper)
+        self.assertNotIn('"UNAVAILABLE".equals(paths.primaryWifiRouteFingerprint())', wrapper)
+        self.assertIn("Primary route metadata and the LAN path inventory are separate facts", wrapper)
         self.assertIn("preferredWifiNetwork = paths.primaryWifiNetwork()", wrapper)
         self.assertNotIn("selectWifiLanNetwork(cm)", wrapper)
-        self.assertIn("refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork)", wrapper)
+        self.assertIn("refreshLanChatListenerPathPlan(reason, paths, preferredWifiNetwork, allowPrimaryListenerStart)", wrapper)
 
         path_snapshot = body("private LanTransferPathSet currentLanTransferPathSet(")
         self.assertEqual(path_snapshot.count("cm.getAllNetworks()"), 1)
@@ -193,14 +194,136 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
         self.assertIn("current = paths.primaryWifiRouteFingerprint()", wifi_refresh)
         self.assertNotIn("buildWifiLanFingerprint(cm)", wifi_refresh)
+        self.assertIn('"UNAVAILABLE".equals(current) && paths.size() > 0', wifi_refresh)
+        self.assertIn("triggerRescueListener()", wifi_refresh)
 
         refresh = body(
-            "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,"
+            "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,\n            Network preferredWifiNetwork, boolean allowPrimaryListenerStart)"
         )
         secondary_reconcile = refresh.index("reconcileLanChatSecondaryListeners(nextPlan);")
         primary_start = refresh.index("triggerRescueListener();", secondary_reconcile)
         self.assertLess(secondary_reconcile, primary_start)
-        self.assertIn("!listenerRunning && activePrimary == null", refresh[secondary_reconcile:primary_start])
+        self.assertIn("allowPrimaryListenerStart && !listenerRunning && activePrimary == null", refresh[secondary_reconcile:primary_start])
+
+
+    def test_primary_role_handoff_rebinds_listener_and_reconciles_former_primary_as_secondary(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+
+        def body(signature):
+            start = service.index(signature)
+            brace = service.index("{", start)
+            depth = 0
+            for index in range(brace, len(service)):
+                if service[index] == "{":
+                    depth += 1
+                elif service[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return service[brace + 1:index]
+            raise AssertionError(f"unterminated method: {signature}")
+
+        reconcile = body(
+            "private void refreshLanChatListenerPathPlan(String reason, LanTransferPathSet paths,\n"
+            "            Network preferredWifiNetwork, boolean allowPrimaryListenerStart)"
+        )
+        self.assertIn(
+            "LanChatListenerPathPlan.primaryListenerPathDiffersFromPlan(",
+            reconcile,
+        )
+        self.assertIn("activePrimary, nextPlan)", reconcile)
+        self.assertIn("activePrimaryPlanMismatch", reconcile)
+        self.assertIn('"primary-path-preference-changed: "', reconcile)
+        self.assertIn("requestRescueListenerRestart(restartReason", reconcile)
+
+        restart = body("private void requestRescueListenerRestart(String reason, String nextWifiFingerprint)")
+        self.assertIn("retireActivePrimaryListenerForRestart(true, null)", restart)
+        self.assertIn("reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)", restart)
+        self.assertIn("oldSocket.close()", restart)
+
+        primary = body("private void startRescueListener()")
+        old_owner_cleanup = primary.index("lanChatListenerRuntime.removeInstance(listenerInstance);")
+        cleanup_hook = primary.index(
+            "onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance)", old_owner_cleanup
+        )
+        secondary_reconcile = primary.index(
+            "reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)", cleanup_hook
+        )
+        handoff = primary.index(
+            "if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged)",
+            secondary_reconcile,
+        )
+        self.assertLess(old_owner_cleanup, cleanup_hook)
+        self.assertLess(cleanup_hook, secondary_reconcile)
+        self.assertLess(secondary_reconcile, handoff)
+
+
+    def test_listener_retry_budgets_are_finite_and_path_scoped(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+        backoff = (root / "app/src/main/java/com/example/devicefinder/LanChatListenerRetryBackoff.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("MAX_CONSECUTIVE_FAILURES = 5", backoff)
+        self.assertIn("synchronized boolean shouldRetry()", backoff)
+        self.assertIn("if (!shouldRetry()) return NO_RETRY", backoff)
+        self.assertIn("secondaryRetryDelayMs(int failureAttempt)", backoff)
+
+        ap_retry = service[service.index("private void scheduleApBroadcastIngressRetry("):
+                           service.index("private void scheduleSecondaryLanChatListenerRetry(")]
+        secondary_retry = service[service.index("private void scheduleSecondaryLanChatListenerRetry("):
+                                  service.index("private boolean isSecondaryPathStillPlanned(")]
+        self.assertIn("secondaryRetryDelayMs(attempt)", ap_retry)
+        self.assertIn("secondaryRetryDelayMs(attempt)", secondary_retry)
+        self.assertIn("retry budget exhausted", ap_retry)
+        self.assertIn("retry budget exhausted", secondary_retry)
+
+        reconcile = service[service.index("private void reconcileLanChatSecondaryListeners("):
+                            service.index("private void stopSecondaryLanChatListener(")]
+        self.assertIn("desiredSecondaryRetryPaths", reconcile)
+        self.assertIn("secondaryListenerRetryAttempts.remove(retryKey)", reconcile)
+        self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", service[
+            service.index("private void requestRescueListenerRestart(String reason, String nextWifiFingerprint)"):
+            service.index("private void refreshLanChatListenerPathPlan(ConnectivityManager cm, String reason)")
+        ])
+        primary_start = service[service.index("private void startRescueListener()"):
+                                service.index("private void scheduleLanChatListenerRetry(")]
+        self.assertIn("if (!lanChatListenerRetryBackoff.shouldRetry())", primary_start)
+        secondary_start = service[service.index("private void startSecondaryLanChatListener("):
+                                  service.index("private boolean isPathUnicastListenerReady(")]
+        self.assertIn("retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES",
+                      secondary_start)
+        secondary_ready = secondary_start.index("if (!instance.markIngressReady())")
+        secondary_reset = secondary_start.index(
+            "secondaryListenerRetryAttempts.remove(fingerprint, retryState)"
+        )
+        secondary_receive_loop = secondary_start.index(
+            "while (isCurrentSecondaryLanChatListener(instance, socket, lease))"
+        )
+        self.assertLess(secondary_ready, secondary_reset)
+        self.assertLess(secondary_reset, secondary_receive_loop)
+        self.assertIn("secondaryIngressContext.isCurrent()", secondary_start)
+        self.assertNotIn("secondaryListenerRetryAttempts.remove(fingerprint);", secondary_start)
+        ap_start = service[service.index("private void startSecondaryLanChatBroadcastIngressListener("):
+                           service.index("private boolean isApBroadcastIngressStillPlanned(")]
+        ap_ready = ap_start.index("if (!instance.markIngressReady())")
+        ap_reset = ap_start.index(
+            'secondaryListenerRetryAttempts.remove(\n                            fingerprint + "#BROADCAST_INGRESS", retryState)'
+        )
+        self.assertLess(ap_ready, ap_reset)
+        self.assertIn("ingressContext.isCurrent()", ap_start)
+        self.assertIn("retryState.get() >= LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES",
+                      ap_start)
+        pre_m_change = service[service.index("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)"):
+                                service.index("private void invalidatePeerRouteTrust(")]
+        self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", pre_m_change)
+        user_refresh = service[service.index("private void refreshLanTransferDiscoveryNow()"):
+                               service.index("private void publishPendingLanPairingSessions()")]
+        self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", user_refresh)
 
 
 if __name__ == "__main__":

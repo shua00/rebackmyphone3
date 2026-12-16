@@ -52,7 +52,7 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
             "private void refreshWifiLanTransport(String reason)",
             "/** User-triggered refresh;"
         )
-        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths)", refresh)
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths, false)", refresh)
         self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", refresh)
         self.assertEqual(1, refresh.count("captureLanPathSetForRefresh(cm)"))
 
@@ -86,7 +86,7 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         )
         lock = refresh.index("synchronized (lanPathReconcileLock)")
         capture = refresh.index("captureLanPathSetForRefresh(cm)")
-        chat = refresh.index("refreshLanChatListenerPathPlan(cm, reason, paths)")
+        chat = refresh.index("refreshLanChatListenerPathPlan(cm, reason, paths, false)")
         transfer = refresh.index("refreshLanTransferTcpListener(reason, cm, paths)")
         self.assertLess(lock, capture)
         self.assertLess(capture, chat)

@@ -212,7 +212,8 @@ public class LanNetworkSnapshotBuilderTest {
         assertTrue(paths.primaryWifiRouteFingerprint().contains("wlan0"));
     }
 
-    @Test public void multipleNonDefaultWifiNetworksFailClosedAfterOneCompleteEnumeration() throws Exception {
+    @Test public void multipleNonDefaultWifiNetworksRetainFullPathInventoryWithoutGuessingPrimary()
+            throws Exception {
         Network first = network(131);
         Network second = network(132);
         Network cellular = network(133);
@@ -225,13 +226,39 @@ public class LanNetworkSnapshotBuilderTest {
                 .links(cellular, "rmnet_data2", "10.2.0.2");
         reader.active = cellular;
 
-        try {
-            TrackingService.buildLanTransferPathSet(reader,
-                    Collections.<LanNetworkPath>emptyList());
-            fail("ambiguous non-default Wi-Fi must not publish a Path Set");
-        } catch (java.io.IOException expected) {
-            assertTrue(expected.getMessage().contains("Multiple non-default Wi-Fi"));
-        }
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.<LanNetworkPath>emptyList());
+
+        assertNull("do not guess which Wi-Fi Network is the legacy default route",
+                paths.primaryWifiNetwork());
+        assertEquals("UNAVAILABLE", paths.primaryWifiRouteFingerprint());
+        assertEquals("both independently valid Wi-Fi paths remain observable", 2, paths.size());
+        assertTrue(paths.paths().stream().anyMatch(p -> first.equals(p.network)
+                && "wlan0".equals(p.interfaceName)));
+        assertTrue(paths.paths().stream().anyMatch(p -> second.equals(p.network)
+                && "wlan1".equals(p.interfaceName)));
+
+        // No selected egress primary is needed to build a deterministic ingress plan.
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(paths, null);
+        assertEquals(2, plan.listenerCount());
+        assertNotNull(plan.primary());
+        assertEquals(1, plan.secondary().size());
+
+        // Network enumeration order must not change the selected ingress role or snapshot.
+        CountingReader reversed = new CountingReader(second, first, cellular)
+                .capabilities(first, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(second, NetworkCapabilities.TRANSPORT_WIFI)
+                .capabilities(cellular, NetworkCapabilities.TRANSPORT_CELLULAR)
+                .links(first, "wlan0", "192.168.30.2")
+                .links(second, "wlan1", "192.168.31.2")
+                .links(cellular, "rmnet_data2", "10.2.0.2");
+        reversed.active = cellular;
+        LanTransferPathSet reversedPaths = TrackingService.buildLanTransferPathSet(
+                reversed, Collections.<LanNetworkPath>emptyList());
+        LanChatListenerPathPlan reversedPlan = LanChatListenerPathPlan.from(reversedPaths, null);
+        assertEquals(paths.snapshotFingerprint(), reversedPaths.snapshotFingerprint());
+        assertEquals(plan.primary().identity(), reversedPlan.primary().identity());
+
         assertEquals(1, reader.allNetworksReads);
         for (Network item : reader.networks) assertEquals(1, reader.capabilityReads(item));
         assertEquals(1, reader.linkReads(first));
@@ -262,22 +289,41 @@ public class LanNetworkSnapshotBuilderTest {
         assertEquals(0, reader.activeReads);
     }
 
-    @Test public void wifiWithoutUsableLanIpv4RejectsWholeSnapshot() throws Exception {
+    @Test public void wifiWithoutUsableLanIpv4DoesNotPublishAnInvalidPath() throws Exception {
         Network wifi = network(148);
         CountingReader reader = new CountingReader(wifi)
                 .capabilities(wifi, NetworkCapabilities.TRANSPORT_WIFI)
                 .links(wifi, "wlan0", "169.254.10.2");
-        try {
-            TrackingService.buildLanTransferPathSet(reader,
-                    Collections.<LanNetworkPath>emptyList());
-            fail("link-local-only Wi-Fi must not be published as a LAN path");
-        } catch (java.io.IOException expected) {
-            assertTrue(expected.getMessage().contains("Incomplete Network path snapshot"));
-        }
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.<LanNetworkPath>emptyList());
+
+        assertEquals("a metadata-complete but non-LAN Wi-Fi Network is not a partial snapshot",
+                0, paths.size());
+        assertEquals("NO_WIFI", paths.primaryWifiRouteFingerprint());
         assertEquals(1, reader.allNetworksReads);
         assertEquals(1, reader.capabilityReads(wifi));
         assertEquals(1, reader.linkReads(wifi));
-        assertEquals(0, reader.activeReads);
+        assertEquals(1, reader.activeReads);
+    }
+
+    @Test public void wifiWithoutUsableLanIpv4DoesNotBlockIndependentApCandidate() throws Exception {
+        Network wifi = network(149);
+        CountingReader reader = new CountingReader(wifi)
+                .capabilities(wifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .links(wifi, "wlan0", "169.254.10.2");
+        LanNetworkPath ap = candidate("wlan1", "192.168.102.1");
+
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.singletonList(ap));
+
+        assertEquals("the independent AP candidate must survive an unusable STA Network",
+                1, paths.size());
+        assertEquals("wlan1", paths.paths().get(0).interfaceName);
+        assertEquals("192.168.102.1", paths.paths().get(0).localAddress.getHostAddress());
+        assertNull(paths.primaryWifiNetwork());
+        assertEquals("NO_WIFI", paths.primaryWifiRouteFingerprint());
+        assertEquals(1, reader.allNetworksReads);
+        assertEquals(1, reader.linkReads(wifi));
     }
 
     @Test public void incompleteCapabilitiesAndCellularVpnLinkPropertiesAlsoFailClosed() throws Exception {
@@ -312,6 +358,52 @@ public class LanNetworkSnapshotBuilderTest {
         assertEquals(1, missingVpnLinks.capabilityReads(vpn));
         assertEquals(1, missingVpnLinks.linkReads(wifi));
         assertEquals(1, missingVpnLinks.linkReads(vpn));
+    }
+
+    @Test public void sameIpv4InterfaceCandidateBridgesWifiNetworkCallbackHandoff() throws Exception {
+        LanNetworkPath observedInterface = candidate("wlan0", "192.168.1.42");
+        Network oldWifi = network(161);
+        CountingReader beforeHandoff = new CountingReader(oldWifi)
+                .capabilities(oldWifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .links(oldWifi, "wlan0", "192.168.1.42");
+        beforeHandoff.active = oldWifi;
+        LanTransferPathSet before = TrackingService.buildLanTransferPathSet(
+                beforeHandoff, Collections.singletonList(observedInterface));
+        assertEquals(oldWifi, before.primaryWifiNetwork());
+        assertEquals(LanNetworkPath.Kind.ANDROID_NETWORK, before.paths().get(0).kind);
+
+        // Android has reported the old Network lost, but the full local-interface snapshot
+        // still exposes the same IPv4 interface while the replacement Network is not yet listed.
+        CountingReader handoff = new CountingReader();
+        LanTransferPathSet duringHandoff = TrackingService.buildLanTransferPathSet(
+                handoff, Collections.singletonList(observedInterface));
+        assertNull(duringHandoff.primaryWifiNetwork());
+        assertEquals("the complete snapshot must retain the still-present IPv4 interface candidate",
+                1, duringHandoff.size());
+        assertEquals(LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE,
+                duringHandoff.paths().get(0).kind);
+        assertEquals("192.168.1.42", duringHandoff.paths().get(0).localAddress.getHostAddress());
+
+        Network replacementWifi = network(162);
+        CountingReader afterHandoff = new CountingReader(replacementWifi)
+                .capabilities(replacementWifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .links(replacementWifi, "wlan0", "192.168.1.42");
+        afterHandoff.active = replacementWifi;
+        LanTransferPathSet after = TrackingService.buildLanTransferPathSet(
+                afterHandoff, Collections.singletonList(observedInterface));
+        assertEquals(replacementWifi, after.primaryWifiNetwork());
+        assertEquals(LanNetworkPath.Kind.ANDROID_NETWORK, after.paths().get(0).kind);
+        assertEquals("192.168.1.42", after.paths().get(0).localAddress.getHostAddress());
+    }
+
+    @Test public void noAndroidNetworkAndNoLocalIpv4CandidateProducesACompleteEmptyPathSet()
+            throws Exception {
+        CountingReader reader = new CountingReader();
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(
+                reader, Collections.<LanNetworkPath>emptyList());
+        assertNull(paths.primaryWifiNetwork());
+        assertEquals("NO_WIFI", paths.primaryWifiRouteFingerprint());
+        assertEquals(0, paths.size());
     }
 
     @Test public void noAndroidNetworksStillAllowsSingleUnrepresentedApCandidate() throws Exception {

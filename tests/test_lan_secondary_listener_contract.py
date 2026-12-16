@@ -319,18 +319,29 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void startSecondaryLanChatListener(",
             "private boolean isSecondaryPathStillPlanned(",
         )
-        self.assertIn("secondaryListenerRetryAttempts.remove(fingerprint)", secondary)
-        self.assertLess(
-            secondary.index("socket.receive(packet)"),
-            secondary.index("secondaryListenerRetryAttempts.remove(fingerprint)"),
-        )
+        ready = secondary.index("if (!instance.markIngressReady())")
+        reset = secondary.index("secondaryListenerRetryAttempts.remove(fingerprint, retryState)")
+        receive_loop = secondary.index("while (isCurrentSecondaryLanChatListener(instance, socket, lease))")
+        self.assertLess(ready, reset)
+        self.assertLess(reset, receive_loop)
+        self.assertIn("secondaryIngressContext.isCurrent()", secondary)
+        self.assertNotIn("secondaryListenerRetryAttempts.remove(fingerprint);", secondary)
         self.assertIn("if (!instance.isStopRequested()", secondary)
         self.assertNotIn("generations.retire(", secondary)
         self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", secondary)
         self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", secondary)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", secondary)
         self.assertIn("attempts.incrementAndGet()", secondary)
-        self.assertIn("300_000L, 5_000L * Math.pow(3", secondary)
+        retry = self._method(
+            "private void scheduleSecondaryLanChatListenerRetry(",
+            "private boolean isSecondaryPathStillPlanned(",
+        )
+        self.assertIn(
+            "long retryDelayMs = LanChatListenerRetryBackoff.secondaryRetryDelayMs(attempt)",
+            retry,
+        )
+        self.assertIn("if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY)", retry)
+        self.assertIn("retry budget exhausted", retry)
         self.assertIn('"secondary-listener-retry-" + fingerprint', secondary)
         self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == null", secondary)
         self.assertIn("startSecondaryLanChatListener(path, pathVersion)", secondary)
@@ -356,7 +367,8 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("!lanPathLifecycle.isCurrent(pathVersion)", retry)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", retry)
         self.assertIn("attempts.incrementAndGet()", retry)
-        self.assertIn("300_000L, 5_000L * Math.pow(3", retry)
+        self.assertIn("secondaryRetryDelayMs(attempt)", retry)
+        self.assertIn("LanChatListenerRetryBackoff.NO_RETRY", retry)
         self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == null", retry)
 
     def test_pre_m_network_change_keeps_single_listener_and_no_secondary_workers(self):
@@ -367,7 +379,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("Build.VERSION.SDK_INT >= Build.VERSION_CODES.M", reconcile)
         refresh = self._method(
             "private void refreshPeerRoutesForNetworkChange(",
-            "private void invalidateVerifiedChatPeers(",
+            "private void invalidatePeerRouteTrust(",
         )
         self.assertIn("Build.VERSION.SDK_INT < Build.VERSION_CODES.M", refresh)
         self.assertIn("reconcileLanChatSecondaryListeners(lanChatListenerPathPlan)", refresh)
@@ -541,8 +553,12 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         retry_start = self.source.index("private void scheduleApBroadcastIngressRetry(")
         retry_end = self.source.index("\n    }", retry_start)
         retry = self.source[retry_start:retry_end]
-        self.assertIn("long delayMs = (long) Math.min(", retry)
-        self.assertIn("300_000L, 5_000L * Math.pow(3", retry)
+        self.assertIn(
+            "long delayMs = LanChatListenerRetryBackoff.secondaryRetryDelayMs(attempt)",
+            retry,
+        )
+        self.assertIn("if (delayMs == LanChatListenerRetryBackoff.NO_RETRY)", retry)
+        self.assertIn("retry budget exhausted", retry)
         self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", retry)
         self.assertIn("isApBroadcastIngressStillPlanned(fingerprint, ingressPort)", retry)
 

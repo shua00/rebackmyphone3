@@ -26,6 +26,11 @@ final class LanChatFragmentReceiveCoordinator {
         void release(String receiveKey);
     }
 
+    interface FragmentSessionLoader {
+        List<LanChatStore.IncomingFragment> load(
+                String receiverScope, String senderId, String messageId, long nowMs);
+    }
+
     enum Status {
         REJECTED,
         STALE,
@@ -68,7 +73,20 @@ final class LanChatFragmentReceiveCoordinator {
             String sha256, long createdAtMs, String base64Data, String displayName,
             long nowMs, IngressGuard ingress, AckSender acks,
             InboxCommitter inbox, ReceiveGate gate) {
-        if (store == null || ingress == null || acks == null || inbox == null || gate == null) {
+        if (store == null) return result(Status.REJECTED, false, false, false, "");
+        return receive(store, store::loadIncomingFragments, receiverScope, senderId, messageId,
+                fragmentIndex, fragmentCount, totalBytes, sha256, createdAtMs, base64Data,
+                displayName, nowMs, ingress, acks, inbox, gate);
+    }
+
+    static Result receive(LanChatStore store, FragmentSessionLoader fragmentLoader,
+            String receiverScope, String senderId, String messageId,
+            int fragmentIndex, int fragmentCount, int totalBytes,
+            String sha256, long createdAtMs, String base64Data, String displayName,
+            long nowMs, IngressGuard ingress, AckSender acks,
+            InboxCommitter inbox, ReceiveGate gate) {
+        if (store == null || fragmentLoader == null || ingress == null
+                || acks == null || inbox == null || gate == null) {
             return result(Status.REJECTED, false, false, false, "");
         }
         if (!ingress.isCurrent()) return result(Status.STALE, false, false, false, "");
@@ -95,7 +113,14 @@ final class LanChatFragmentReceiveCoordinator {
             boolean fragmentAckSent = acks.sendFragmentAck();
             if (!ingress.isCurrent()) return result(Status.STALE, fragmentAckSent, false, false, "");
 
-            List<LanChatStore.IncomingFragment> cached = store.loadIncomingFragments(
+            // A scalar count is enough to classify every partial/duplicate arrival. Avoid
+            // materializing the growing session on each fragment; load ordered rows only once
+            // the durable fragment ledger says the whole session is complete.
+            if (!store.hasCompleteIncomingFragmentSession(receiverScope, senderId,
+                    messageId, fragmentCount, nowMs)) {
+                return result(Status.PARTIAL, fragmentAckSent, false, false, "");
+            }
+            List<LanChatStore.IncomingFragment> cached = fragmentLoader.load(
                     receiverScope, senderId, messageId, nowMs);
             if (cached.size() != fragmentCount) {
                 return result(Status.PARTIAL, fragmentAckSent, false, false, "");

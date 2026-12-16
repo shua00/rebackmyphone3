@@ -31,6 +31,7 @@ from lan_p2p_transfer_tcp import TransferFrame, recv_frame, send_frame
 ROOT = Path(__file__).resolve().parents[1]
 UDP_SECRET = "real-socket-three-node-test-secret"
 CONTROL_TOKEN = "real-socket-three-node-control-token"
+DEVICE_TOKEN = "real-socket-three-node-device-token"
 TCP_SECRET = b"real-socket-transfer-session-secret"
 
 
@@ -85,6 +86,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                     "PYTHONUNBUFFERED": "1",
                     "DF_RESCUE_SECRET": UDP_SECRET,
                     "DF_CONTROL_TOKEN": CONTROL_TOKEN,
+                    "DF_AUTH_TOKEN": DEVICE_TOKEN,
                     "DF_CONTROL_AUTH": "1",
                     "DF_HTTP_PORT": str(cls.http_ports[index]),
                     "DF_HEALTH_PORT": str(cls.health_ports[index]),
@@ -232,8 +234,6 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                             expected_fragment_count=None):
         deadline = time.monotonic() + timeout
         last = []
-        expected_bitmap = ("1" * expected_fragment_count
-                           if expected_fragment_count is not None else None)
         while time.monotonic() < deadline:
             try:
                 last = cls._db_rows(
@@ -245,7 +245,7 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                     row[0] for row in last
                     if row[1] == "acked"
                     and (expected_fragment_count is None
-                         or (row[2] == expected_fragment_count and row[3] == expected_bitmap))
+                         or row[2] == expected_fragment_count)
                 }
                 if expected_peer_ids.issubset(complete):
                     return last
@@ -257,6 +257,130 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
                              "observed={!r}. Log:\\n{}".format(
                                  sorted(expected_peer_ids), expected_fragment_count, last,
                                  node["log"].read_text(encoding="utf-8", errors="replace")))
+
+    def test_online_peer_delivery_survives_offline_peer_long_tail_recovery(self):
+        a, b, c = (self.nodes[name] for name in ("node-a", "node-b", "node-c"))
+        peer_a, peer_b, peer_c = (self._peer_id(node) for node in (a, b, c))
+
+        # Keep the sender and one recipient online while the second known peer is
+        # genuinely offline. The fixed recipient snapshot must not make the online
+        # peer wait for the unavailable device.
+        # Seed the real control-plane recipient snapshot with the two verified
+        # server2 peer identities. This makes both recipients fixed targets even
+        # though one process is about to be offline.
+        for peer_id in (peer_b, peer_c):
+            report = _http_json(a["http"], "/api/report", {
+                "token": DEVICE_TOKEN,
+                "device_id": peer_id,
+                "network": {"local_ip": "127.0.0.1"},
+                "battery": {},
+                "location": {},
+                "nearby_wifi": [],
+            })
+            self.assertEqual("success", report.get("status"), report)
+
+        offline_process = c["process"]
+        if os.name == "nt":
+            offline_process.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            offline_process.terminate()
+        offline_process.wait(timeout=8)
+        self.assertIsNotNone(offline_process.poll(), "offline peer process did not stop")
+
+        body = "online-peer-progresses-while-offline-peer-recovers"
+        message_id, _created_at, _state = self._send_chat(a, body)
+        self._wait_message(b, peer_a, body, timeout=10)
+        first_acks = self._wait_acked_targets(a, message_id, {peer_b}, timeout=10)
+        first_targets = {row[0]: row[1:] for row in first_acks}
+        self.assertEqual("acked", first_targets[peer_b][0])
+        self.assertIn(peer_c, first_targets)
+        self.assertNotEqual("acked", first_targets[peer_c][0])
+
+        # Model a genuinely long-tail offline recipient deterministically: its
+        # durable per-peer budget is exhausted and its previous recovery cooldown
+        # has elapsed. Mark the stale lease suspect so ordinary due-peer scans
+        # cannot treat the dead endpoint as a live route.
+        exhausted_at_ms = int(time.time() * 1000)
+        with sqlite3.connect(str(a["db"]), timeout=10) as connection:
+            connection.execute("PRAGMA busy_timeout=10000")
+            connection.execute(
+                "UPDATE lan_outbox_targets SET attempt_count=8,last_attempt_at=?,"
+                "last_recovery_at_ms=?,last_error='simulated_offline_budget_exhaustion' "
+                "WHERE message_id=? AND peer_id=?",
+                (exhausted_at_ms, exhausted_at_ms - 60_001, message_id, peer_c))
+            connection.execute(
+                "UPDATE lan_peers SET status='suspect',lease_expires_at=0 "
+                "WHERE receiver_scope='server2' AND peer_id=?",
+                (peer_c,))
+            connection.commit()
+
+        time.sleep(1.25)
+        offline_target = self._db_rows(
+            a["db"],
+            "SELECT status,attempt_count FROM lan_outbox_targets "
+            "WHERE message_id=? AND peer_id=?",
+            (message_id, peer_c))
+        online_target = self._db_rows(
+            a["db"],
+            "SELECT status FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
+            (message_id, peer_b))
+        self.assertEqual([("sent", 8)], offline_target)
+        self.assertEqual([("acked",)], online_target)
+
+        # Restart the same server2 identity and database on the same UDP port.
+        # A fresh nonce-verified peer route must reopen only this peer's exhausted
+        # retry epoch and replay the original durable message.
+        index = 2
+        env = os.environ.copy()
+        env.update({
+            "PYTHONUNBUFFERED": "1",
+            "DF_RESCUE_SECRET": UDP_SECRET,
+            "DF_CONTROL_TOKEN": CONTROL_TOKEN,
+            "DF_AUTH_TOKEN": DEVICE_TOKEN,
+            "DF_CONTROL_AUTH": "1",
+            "DF_HTTP_PORT": str(self.http_ports[index]),
+            "DF_HEALTH_PORT": str(self.health_ports[index]),
+            "DF_UDP_LISTEN_PORT": str(self.udp_ports[index]),
+            "DF_DEVICE_UDP_PORT": str(self.udp_ports[index]),
+            "DF_LAN_PEER_UDP_PORTS": ",".join(str(port) for port in self.udp_ports),
+            "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
+        })
+        creationflags = (subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+        restarted = subprocess.Popen(
+            [sys.executable, "-u", str(c["code_dir"] / "server2.py")],
+            cwd=str(c["data_dir"]), env=env, stdout=self.log_handles[index],
+            stderr=subprocess.STDOUT, creationflags=creationflags)
+        self.processes.append(restarted)
+        c["process"] = restarted
+        self._wait_ready("node-c-restarted", c)
+        refresh = _http_json(c["http"], "/api/discovery/refresh",
+                             {"token": CONTROL_TOKEN})
+        self.assertIn(refresh.get("status"), ("ok", "throttled"), refresh)
+
+        self._wait_active_peers("node-a", a, timeout=18)
+        self._wait_message(c, peer_a, body, timeout=18)
+        final_acks = self._wait_acked_targets(
+            a, message_id, {peer_b, peer_c}, timeout=18)
+        final_targets = {row[0]: row[1:] for row in final_acks}
+        self.assertEqual("acked", final_targets[peer_b][0])
+        self.assertEqual("acked", final_targets[peer_c][0])
+        recovered_retry = self._db_rows(
+            a["db"],
+            "SELECT attempt_count,last_recovery_at_ms FROM lan_outbox_targets "
+            "WHERE message_id=? AND peer_id=?",
+            (message_id, peer_c))
+        self.assertEqual(1, recovered_retry[0][0],
+                         "verified recovery must reopen only the exhausted peer retry epoch")
+        self.assertGreater(recovered_retry[0][1], exhausted_at_ms)
+
+        for node in (b, c):
+            received = self._db_rows(
+                node["db"],
+                "SELECT COUNT(*) FROM received_chat_messages "
+                "WHERE receiver_scope='server2' AND sender=? AND message_key=?",
+                (peer_a, message_id))
+            self.assertEqual(1, received[0][0],
+                             "online and recovered peers must each persist the message once")
 
     def test_real_udp_discovery_bidirectional_groupcast_long_message_and_duplicate(self):
         a, b, c = (self.nodes[name] for name in ("node-a", "node-b", "node-c"))
@@ -293,7 +417,12 @@ class RealServer2ThreeNodeSocketTests(unittest.TestCase):
             row = next(item for item in long_acks if item[0] == peer_id)
             self.assertEqual("acked", row[1])
             self.assertEqual(29, row[2])
-            self.assertEqual("1" * 29, row[3])
+            # A final durable chat.ack is the terminal delivery proof. It may
+            # arrive before every selective fragment ACK has been dispatched
+            # through the bounded ACK lane, so the historical bitmap is allowed
+            # to remain partial and must not be rewritten as synthetic evidence.
+            self.assertEqual(29, len(row[3]))
+            self.assertTrue(set(row[3]).issubset({"0", "1"}))
 
         # Re-inject the exact authenticated short packet twice over a real UDP
         # socket.  The production receive handler must ACK both deliveries while

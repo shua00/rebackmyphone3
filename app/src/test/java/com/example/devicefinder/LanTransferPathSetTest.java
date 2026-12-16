@@ -194,15 +194,14 @@ public class LanTransferPathSetTest {
         assertNull(TrackingService.selectPrimaryWifiNetwork(null, Collections.<android.net.Network>emptyList()));
     }
 
-    @Test public void primaryWifiSelectionRejectsAmbiguousMultipleNonDefaultNetworks() throws Exception {
+    @Test public void ambiguousPrimarySelectionReturnsNoPreferenceWithoutDiscardingPaths()
+            throws Exception {
         android.net.Network first = ShadowNetwork.newInstance(61);
         android.net.Network second = ShadowNetwork.newInstance(62);
-        try {
-            TrackingService.selectPrimaryWifiNetwork(null, Arrays.asList(first, second));
-            fail("must not choose an arbitrary non-default Wi-Fi Network");
-        } catch (java.io.IOException expected) {
-            assertTrue(expected.getMessage().contains("Multiple non-default Wi-Fi"));
-        }
+        assertNull("do not nominate an arbitrary non-default Wi-Fi Network",
+                TrackingService.selectPrimaryWifiNetwork(null, Arrays.asList(first, second)));
+        assertEquals(first, TrackingService.selectPrimaryWifiNetwork(
+                first, Arrays.asList(first, second)));
     }
 
     @Test public void ambiguousPrimaryRouteMetadataDoesNotChooseAPath() throws Exception {

@@ -191,6 +191,32 @@ public class LanChatListenerPathPlanTest {
         assertTrue(LanChatListenerPathPlan.primaryListenerSnapshotIsStale(listener, primaryChanged));
     }
 
+    @Test public void selectedPrimarySwitchRetiresOldListenerRoleEvenWhenOldPathRemainsLive()
+            throws Exception {
+        LanNetworkPath first = wifi("wlan0", "192.168.1.20", 81);
+        LanNetworkPath second = wifi("wlan1", "10.0.0.20", 82);
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Arrays.asList(first, second), Collections.<LanNetworkPath>emptyList(),
+                Collections.<String>emptySet());
+        LanPathLifecycle lifecycle = new LanPathLifecycle("primary-role-handoff");
+        LanPathLifecycle.Snapshot snapshot =
+                lifecycle.reconcileCompletePlan(paths.paths()).current;
+        LanPathVersion firstVersion = snapshot.versionFor(first.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(firstVersion, lifecycle);
+        LanChatListenerInstance activeFirst =
+                new LanChatListenerInstance(first.snapshotFingerprint(), firstVersion, 1L, owner);
+
+        LanChatListenerPathPlan unchanged = LanChatListenerPathPlan.from(paths, first.network);
+        assertFalse(LanChatListenerPathPlan.primaryListenerPathDiffersFromPlan(activeFirst, unchanged));
+
+        LanChatListenerPathPlan switched = LanChatListenerPathPlan.from(paths, second.network);
+        assertSame(second, switched.primary());
+        assertTrue("the old path is still valid but cannot remain the selected primary listener",
+                lifecycle.isCurrent(firstVersion));
+        assertTrue(LanChatListenerPathPlan.primaryListenerPathDiffersFromPlan(activeFirst, switched));
+        assertEquals("both paths remain in the complete plan", 2, switched.listenerCount());
+    }
+
     @Test public void sameSubnetAndroidNetworksRemainIndependentForCrossSsidLan() throws Exception {
         // SSID is intentionally absent from LanNetworkPath identity. Two Android Network
         // handles on the same IPv4 subnet must remain distinct paths rather than being

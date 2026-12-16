@@ -4,9 +4,9 @@
 ============================================================
 rescue2.py — 局域网救援/调试终端（Ultimate v2 协议）
 ------------------------------------------------------------
-构建批次 : 20261122-P2P-r3
+构建批次 : 20261216-DIAG-PULL-r1
 协议版本 : v2-only
-最后修改 : 2026-11-22（v2-only；peer challenge；消息 ID/ACK）
+最后修改 : 2026-12-16（Rescue2 一键诊断 ZIP 拉取与校验）
 ------------------------------------------------------------
 本轮约束 : 保留救援、ADB、日志与陪护能力；LAN 对讲使用 v2 JSON chat.message/chat.ack 和稳定 message_id；响应随机 nonce peer challenge；服务 peer ID 持久化保存。
 改动记录（倒序，仅列最近 3 条，更早见 CHANGELOG.txt）:
@@ -79,6 +79,7 @@ import uuid
 import sys
 import json as _json
 import gzip
+import io
 import hashlib
 from build_identity import load_build_identity
 import os
@@ -117,7 +118,7 @@ except ImportError:
 # ============================================================
 # 脚本自身元数据 (Script Metadata)
 # ============================================================
-BUILD_VERSION = "20261126-1445"
+BUILD_VERSION = "20261216-1700"
 PROTOCOL_VERSION = 2
 PACKAGE_NAME = "com.example.devicefinder"
 
@@ -222,6 +223,7 @@ DISCOVERED_DEVICES = {}
 _state_lock = threading.Lock()
 RECEIVED_REPORTS = 0
 RECEIVED_LOGS = 0
+RECEIVED_DIAGNOSTICS = 0
 RECEIVER_OK = False
 UDP_OK = False
 _LAST_UDP_MSG = {}
@@ -270,6 +272,68 @@ def _diag_exception(event, **fields):
     _diag_event(event, logging.ERROR, **fields)
     _DIAG_LOGGER.exception("traceback event=%s", event)
 
+
+def classify_diagnostic_upload(data):
+    """Classify an uploaded payload without trusting its filename or MIME type."""
+    if not data.startswith(b"PK\x03\x04"):
+        return "log", ()
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as archive:
+            bad_member = archive.testzip()
+            names = set(archive.namelist())
+            required = {"manifest.json", "collection_status.json",
+                        "reports/diagnostic_history.json"}
+            if bad_member is not None:
+                return "invalid_zip", tuple(sorted(names))
+            if not required.issubset(names):
+                return "zip", tuple(sorted(names))
+
+            # A CRC-valid ZIP is not enough: verify that its three diagnostic
+            # control documents are parseable and match the current bundle schema.
+            try:
+                manifest = _json.loads(archive.read("manifest.json").decode("utf-8"))
+                collection = _json.loads(
+                    archive.read("collection_status.json").decode("utf-8"))
+                history = _json.loads(
+                    archive.read("reports/diagnostic_history.json").decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, KeyError):
+                return "zip", tuple(sorted(names))
+
+            if (not isinstance(manifest, dict)
+                    or manifest.get("bundleSchemaVersion") != 2
+                    or not isinstance(collection, dict)
+                    or collection.get("schemaVersion") != 1
+                    or not isinstance(history, dict)
+                    or history.get("schemaVersion") != 1
+                    or not isinstance(history.get("reports"), list)):
+                return "zip", tuple(sorted(names))
+
+            manifest_entries = manifest.get("entries")
+            if not isinstance(manifest_entries, list):
+                return "zip", tuple(sorted(names))
+            manifest_hashes = {}
+            for entry in manifest_entries:
+                if not isinstance(entry, dict):
+                    continue
+                path = entry.get("path")
+                digest = entry.get("sha256")
+                byte_count = entry.get("bytes")
+                if (isinstance(path, str) and isinstance(digest, str)
+                        and re.fullmatch(r"[0-9a-f]{64}", digest)
+                        and isinstance(byte_count, int) and byte_count >= 0):
+                    manifest_hashes[path] = (digest, byte_count)
+            for path in ("collection_status.json",
+                         "reports/diagnostic_history.json"):
+                expected = manifest_hashes.get(path)
+                if expected is None:
+                    return "zip", tuple(sorted(names))
+                content = archive.read(path)
+                if (len(content) != expected[1]
+                        or hashlib.sha256(content).hexdigest() != expected[0]):
+                    return "zip", tuple(sorted(names))
+            return "diagnostic", tuple(sorted(names))
+    except Exception:
+        return "invalid_zip", ()
 
 def _on_v2_dispatch_error(exc, lane):
     _diag_exception("v2_dispatch_failed", lane=lane,
@@ -630,7 +694,7 @@ class LogReceiver(BaseHTTPRequestHandler):
         except Exception as e: print(f"{I.err} HTTP 接收异常: {e}")
 
     def _handle_upload_log(self):
-        global RECEIVED_LOGS
+        global RECEIVED_LOGS, RECEIVED_DIAGNOSTICS
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length)
         query = parse_qs(urlparse(self.path).query)
@@ -638,23 +702,44 @@ class LogReceiver(BaseHTTPRequestHandler):
             self.send_response(403); self.end_headers(); return
         try: data = gzip.decompress(body)
         except Exception: data = body
+        upload_kind, archive_entries = classify_diagnostic_upload(data)
         device_id = query.get("device_id", ["unknown"])[0]
         safe_id = "".join(c for c in device_id if c.isalnum() or c in "_-")
-        filename = f"{safe_id}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.log"
+        suffix = ".diag.zip" if upload_kind == "diagnostic" else (".zip" if upload_kind in ("zip", "invalid_zip") else ".log")
+        filename = f"{safe_id}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}{suffix}"
         filepath = os.path.join(LOG_DIR, filename)
         os.makedirs(LOG_DIR, exist_ok=True)
         with open(filepath, "wb") as f: f.write(data)
+        received_at = time.time()
         with _state_lock:
             RECEIVED_LOGS += 1
             info = DISCOVERED_DEVICES.setdefault(device_id, {})
             client_ip = self.client_address[0]
             info["source_ip"] = client_ip
             if _is_private_ip(client_ip): info["source_ip_lan"] = client_ip
-            info["last_log"] = time.time()
+            info["last_log"] = received_at
+            if upload_kind == "diagnostic":
+                RECEIVED_DIAGNOSTICS += 1
+                info["last_diagnostic"] = received_at
+                info["last_diagnostic_filename"] = filename
+                info["last_diagnostic_size"] = len(data)
         with print_lock:
-            print(f"\n{I.recv} 收到日志: {filename} ({len(data)} bytes) -> {os.path.abspath(filepath)}")
-        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
-        self.wfile.write(b'{"status":"ok"}')
+            label = "诊断 ZIP" if upload_kind == "diagnostic" else ("非完整 ZIP" if upload_kind in ("zip", "invalid_zip") else "日志")
+            print(f"\n{I.recv} 收到{label}: {filename} ({len(data)} bytes) -> {os.path.abspath(filepath)}")
+            if upload_kind == "invalid_zip":
+                print(f"{I.warn} ZIP 校验失败或文件损坏，未计入诊断包成功")
+            elif upload_kind == "zip":
+                print(f"{I.warn} 收到 ZIP，但缺少诊断包必需条目，未计入诊断包成功")
+        response = _json.dumps({
+            "status": "ok", "filename": filename, "size": len(data),
+            "kind": upload_kind, "diagnostic_valid": upload_kind == "diagnostic",
+            "entries": len(archive_entries),
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
 
     def _handle_report(self):
         global RECEIVED_REPORTS
@@ -1709,6 +1794,49 @@ def pull_logs_multi(target_ips, temp_url, clear_after):
     missing = [ip for ip in target_ips if ip not in received_ips]
     if missing: print(f"{I.warn} 未响应: {', '.join(missing)}")
 
+def pull_diagnostics_multi(target_ips, temp_url):
+    """Ask selected phones to upload a verified diagnostic ZIP to this Rescue2 receiver."""
+    if not target_ips or target_ips == ["255.255.255.255"]:
+        print(f"{I.warn} 未选择有效目标或使用了广播，已取消操作")
+        return
+    cmd = f"FIND_ME_UPLOAD_LOG:{RESCUE_SECRET}:{temp_url}"
+    send_time = time.time()
+    print(f"\n{I.send} 向 {len(target_ips)} 台设备一键拉取诊断包...")
+    print(f"{I.ping} 接收端: http://{get_local_ip()}:{LOG_PORT}/api/upload_log")
+    for ip in target_ips:
+        send_udp(cmd, ip, quiet=True, no_retry=True)
+        time.sleep(0.1)
+    print(f"{I.ping} 等待诊断 ZIP 上传并校验（最多 90 秒）...")
+    deadline = time.time() + 90
+    received_ips = set()
+    non_bundle_ips = set()
+    while time.time() < deadline:
+        time.sleep(0.5)
+        with _state_lock:
+            for dev_id, info in DISCOVERED_DEVICES.items():
+                src_ip = info.get("source_ip_lan") or info.get("source_ip")
+                if src_ip not in target_ips or src_ip in received_ips:
+                    continue
+                if info.get("last_diagnostic", 0) >= send_time:
+                    received_ips.add(src_ip)
+                    non_bundle_ips.discard(src_ip)
+                    print("   {} {} 已收到并验证诊断 ZIP ({}) · {} bytes · {}".format(
+                        I.ok, src_ip, dev_id,
+                        info.get("last_diagnostic_size", "?"),
+                        info.get("last_diagnostic_filename", "诊断包")))
+                elif info.get("last_log", 0) >= send_time:
+                    non_bundle_ips.add(src_ip)
+        if len(received_ips) >= len(target_ips):
+            break
+    print(f"\n{I.ping} 诊断包完成: {len(received_ips)}/{len(target_ips)} 台有效")
+    if non_bundle_ips:
+        print("{} 收到上传但不是完整诊断 ZIP（可能是 slim/旧版 APK 或 ZIP 不完整）: {}".format(
+            I.warn, ", ".join(sorted(non_bundle_ips))))
+    missing = [ip for ip in target_ips if ip not in received_ips and ip not in non_bundle_ips]
+    if missing:
+        print(f"{I.warn} 未收到上传: {', '.join(missing)}")
+
+
 # ===== ADB 核心模块 =====
 def get_adb_devices():
     try:
@@ -1717,11 +1845,11 @@ def get_adb_devices():
     except Exception: return []
 
 def parse_adb_device_selection(raw, devices):
-    """Parse 1-based indexes, comma-separated indexes, or all."""
+    """Parse 1-based indexes, comma-separated indexes, or all; blank means all."""
     available = list(devices or [])
     if not available: return []
     value = str(raw or "").strip().lower()
-    if not value: return [available[0]]
+    if not value: return available[:]
     if value in ("0", "q", "quit", "back", "返回", "取消"):
         return []
     if value in ("all", "*", "全部", "所有"): return available[:]
@@ -1736,7 +1864,7 @@ def parse_adb_device_selection(raw, devices):
     return selected
 
 
-def choose_adb_devices(prompt="选择目标设备 (编号/逗号分隔/all，回车默认第1台，0返回): "):
+def choose_adb_devices(prompt="选择目标设备 (编号/逗号分隔/all，回车全部设备，0返回): "):
     devices = get_adb_devices()
     if not devices:
         print("{} ADB 未发现已连接且已授权的设备！".format(I.err))
@@ -1790,12 +1918,14 @@ def build_adb_permission_commands():
     ])
     return commands
 
-def build_adb_install_command(device, apk_path, grant_permissions=True):
-    command = ["adb", "-s", device, "install", "-r", "-t", "-d"]
-    if grant_permissions:
-        command.append("-g")
-    command.append(apk_path)
-    return command
+def build_adb_install_command(device, apk_path, grant_permissions=False):
+    """Install without PackageInstaller's privileged INSTALL_GRANT_RUNTIME_PERMISSIONS flag.
+
+    Runtime permissions are handled explicitly after installation via pm grant, where
+    unsupported permissions can be classified against the device Android version.
+    The legacy argument remains accepted for call-site compatibility but is ignored.
+    """
+    return ["adb", "-s", device, "install", "-r", "-t", "-d", apk_path]
 
 
 
@@ -1901,31 +2031,82 @@ def adb_grant_all_permissions(device):
                 ["adb", "-s", device, "shell"] + command,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 encoding="utf-8", errors="replace", timeout=15)
-            results.append((command, result.returncode == 0, (result.stdout or "").strip()))
+            output = (result.stdout or "").strip()
+            unsupported = (
+                "Unknown permission:" in output
+                or "not a changeable permission type" in output
+                or "does not exist" in output and "permission" in output.lower()
+            )
+            status = "not_applicable" if unsupported else (
+                "success" if result.returncode == 0 else "failed")
+            results.append((command, status, output))
         except Exception as exc:
-            results.append((command, False, type(exc).__name__))
-    succeeded = sum(1 for _, ok, _ in results if ok)
-    failed = len(results) - succeeded
+            results.append((command, "failed", "{}: {}".format(type(exc).__name__, exc)))
+    succeeded = sum(1 for _, status, _ in results if status == "success")
+    not_applicable = sum(1 for _, status, _ in results if status == "not_applicable")
+    failed = sum(1 for _, status, _ in results if status == "failed")
     with print_lock:
-        print("\n{} {} 权限执行：成功 {} 项，失败/不适用 {} 项".format(
-            I.ok if failed == 0 else I.warn, device, succeeded, failed))
-        for command, ok, output in results:
-            print("  {} {}{}".format(I.ok if ok else I.warn, " ".join(command[1:]),
+        print("\n{} {} 权限执行：成功 {} 项，不适用 {} 项，失败 {} 项".format(
+            I.ok if failed == 0 else I.warn, device, succeeded, not_applicable, failed))
+        for command, status, output in results:
+            marker = I.ok if status == "success" else I.ping if status == "not_applicable" else I.warn
+            suffix = " [N/A]" if status == "not_applicable" else ""
+            print("  {} {}{}{}".format(marker, " ".join(command[1:]), suffix,
                   (" -> " + output[:160]) if output else ""))
         print("  {} 无障碍、设备管理、忽略电池优化、精确闹钟、全屏通知等特殊授权仍需系统页面确认；不会覆盖其他无障碍服务。".format(I.ping))
-    return {"device": device, "succeeded": succeeded, "failed": failed}
+    return {"device": device, "succeeded": succeeded, "not_applicable": not_applicable,
+            "failed": failed, "results": results}
+
+
+def _adb_install_once(device, apk_path, configure_devicefinder):
+    return subprocess.run(
+        build_adb_install_command(device, apk_path, configure_devicefinder),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding="utf-8", errors="replace", timeout=180)
+
+
+def _adb_reconnect_tcp_device(device):
+    """Reconnect one selected TCP ADB serial once; never reset the global ADB server."""
+    if ":" not in device or device.startswith("adb-"):
+        return False, "非 TCP/IP serial，未自动重连"
+    try:
+        disconnect = subprocess.run(
+            ["adb", "disconnect", device], stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=8)
+        disconnect_output = (disconnect.stdout or "").strip()
+        connect = subprocess.run(
+            ["adb", "connect", device], stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=10)
+        connect_output = (connect.stdout or "").strip()
+        state = subprocess.run(
+            ["adb", "-s", device, "get-state"], stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=8)
+        state_output = (state.stdout or "").strip()
+        online = state.returncode == 0 and state_output == "device"
+        return online, "disconnect={} | connect={} | state={}".format(
+            disconnect_output[:100], connect_output[:160], state_output[:80])
+    except Exception as exc:
+        return False, "{}: {}".format(type(exc).__name__, exc)
 
 
 def adb_install_apk_on_device(device, apk_path, package_name=None,
                              configure_devicefinder=False, allow_uninstall=False):
     if not os.path.isfile(apk_path):
-        return {"device": device, "ok": False, "detail": "APK 文件不存在"}
+        return {"device": device, "ok": False, "detail": "APK 文件不存在",
+                "installed": False}
     try:
-        result = subprocess.run(
-            build_adb_install_command(device, apk_path, configure_devicefinder),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            encoding="utf-8", errors="replace", timeout=180)
+        result = _adb_install_once(device, apk_path, configure_devicefinder)
         output = (result.stdout or "").strip()
+        if result.returncode != 0 and ("device offline" in output.lower()
+                                       or "no devices/emulators found" in output.lower()):
+            recovered, recovery_detail = _adb_reconnect_tcp_device(device)
+            if recovered:
+                result = _adb_install_once(device, apk_path, configure_devicefinder)
+                output = (result.stdout or "").strip()
+            else:
+                return {"device": device, "ok": False, "installed": False,
+                        "offline": True, "detail": "ADB 设备离线；单设备重连未恢复: " +
+                                                   recovery_detail + " | " + output[:240]}
         if result.returncode != 0 or "Success" not in output:
             if allow_uninstall and package_name and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output:
                 print("{} {} 检测到签名冲突，按用户确认尝试移除旧包...".format(I.warn, device))
@@ -1941,19 +2122,17 @@ def adb_install_apk_on_device(device, apk_path, package_name=None,
                         encoding="utf-8", errors="replace", timeout=60)
                     uninstall_output += " | " + (shell_uninstall.stdout or "").strip()
                     if shell_uninstall.returncode != 0 or "Success" not in (shell_uninstall.stdout or ""):
-                        return {"device": device, "ok": False,
+                        return {"device": device, "ok": False, "installed": False,
                                 "detail": "签名冲突；卸载未成功，未禁用旧应用，也未继续安装: " +
-                                          uninstall_output[:500],
-                                "signature_conflict": True}
-                result = subprocess.run(
-                    build_adb_install_command(device, apk_path, configure_devicefinder),
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    encoding="utf-8", errors="replace", timeout=180)
+                                          uninstall_output[:500], "signature_conflict": True}
+                result = _adb_install_once(device, apk_path, configure_devicefinder)
                 output = (result.stdout or "").strip()
             if result.returncode != 0 or "Success" not in output:
-                return {"device": device, "ok": False, "detail": output or "adb install 失败",
-                        "signature_conflict": bool(package_name) and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output}
-        permission_result = {"failed": 0}
+                return {"device": device, "ok": False, "installed": False,
+                        "detail": output or "adb install 失败",
+                        "signature_conflict": bool(package_name) and
+                            "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output}
+        permission_result = {"failed": 0, "not_applicable": 0, "succeeded": 0}
         launch_ok = None
         if configure_devicefinder:
             permission_result = adb_grant_all_permissions(device)
@@ -1964,19 +2143,24 @@ def adb_install_apk_on_device(device, apk_path, package_name=None,
                 encoding="utf-8", errors="replace", timeout=20)
             launch_output = (launch.stdout or "").strip()
             launch_ok = launch.returncode == 0 and "Error:" not in launch_output
-        operation_ok = permission_result["failed"] == 0 and (
+        configuration_ok = permission_result["failed"] == 0 and (
             launch_ok is True if configure_devicefinder else True)
         detail = output
         if configure_devicefinder:
-            detail += " | 权限失败 {} 项 | 启动请求 {}".format(
-                permission_result["failed"], "已提交" if launch_ok else "失败")
-        return {"device": device, "ok": operation_ok, "installed": True,
-                "detail": detail, "permission_failed": permission_result["failed"],
+            detail += " | 权限失败 {} 项 | 不适用 {} 项 | 启动请求 {}".format(
+                permission_result["failed"], permission_result["not_applicable"],
+                "已提交" if launch_ok else "失败")
+        return {"device": device, "ok": configuration_ok, "installed": True,
+                "configuration_ok": configuration_ok, "detail": detail,
+                "permission_failed": permission_result["failed"],
+                "permission_not_applicable": permission_result["not_applicable"],
                 "launch_ok": launch_ok}
     except subprocess.TimeoutExpired:
-        return {"device": device, "ok": False, "detail": "安装超时（180秒）"}
+        return {"device": device, "ok": False, "installed": False,
+                "detail": "ADB 操作超时（安装 180 秒）"}
     except Exception as exc:
-        return {"device": device, "ok": False, "detail": "{}: {}".format(type(exc).__name__, exc)}
+        return {"device": device, "ok": False, "installed": False,
+                "detail": "{}: {}".format(type(exc).__name__, exc)}
 
 
 def adb_install_apk_batch(devices, apk_path):
@@ -1984,14 +2168,15 @@ def adb_install_apk_batch(devices, apk_path):
     if not targets:
         print("{} 未选择 ADB 目标设备。".format(I.warn))
         return []
-    package, _tool = get_apk_info(apk_path)
-    package_name = package if package not in ("未知", "读取失败") else None
-    configure_devicefinder = package_name == PACKAGE_NAME
-    print("\n{} 并行安装 {} -> {} 台设备".format(
+    # Rescue2 的 E-3/E-16 安装入口在本项目中专用于 DeviceFinder Candidate。
+    # 不让 APK 元数据解析器的“未知/读取失败”结果阻断签名冲突回退；
+    # 卸载目标与安装后配置统一使用项目固定包名。
+    package_name = PACKAGE_NAME
+    configure_devicefinder = True
+    print("\n{} 并行覆盖安装 {} -> {} 台设备".format(
         I.send, os.path.basename(apk_path), len(targets)))
-    if not configure_devicefinder:
-        print("{} APK 包名为 {}：不执行 DeviceFinder 专属授权或启动。".format(
-            I.ping, package))
+    print("{} 安装目标包名固定为 {}；先 adb install -r，只有签名冲突才进入卸载重装回退。".format(
+        I.ping, PACKAGE_NAME))
     def run_batch(selected, allow_uninstall=False):
         results = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(selected))) as pool:
@@ -2022,9 +2207,16 @@ def adb_install_apk_batch(devices, apk_path):
         print("  {} {}: {}".format(status, result["device"], result.get("detail", "")))
         if result.get("installed") and configure_devicefinder and not result["ok"]:
             print("    APK 已安装，但后续授权/启动存在失败项；请按逐项结果处理。")
-    success = sum(1 for result in results if result["ok"])
-    print("{} 批量安装完成：{}/{} 台成功".format(
-        I.ok if success == len(targets) else I.warn, success, len(targets)))
+    installed_count = sum(1 for result in results if result.get("installed"))
+    configured_count = sum(1 for result in results if result.get("configuration_ok"))
+    failed_count = len(targets) - installed_count
+    print("{} APK 安装结果：{}/{} 台已安装，{} 台安装未完成".format(
+        I.ok if installed_count == len(targets) else I.warn,
+        installed_count, len(targets), failed_count))
+    if configure_devicefinder:
+        print("{} 后续配置结果：{}/{} 台权限配置与启动均完成；不适用权限不计为失败".format(
+            I.ok if configured_count == installed_count else I.warn,
+            configured_count, installed_count))
     return results
 
 
@@ -2501,9 +2693,9 @@ def menu_e_adb_manager():
         print("\n" + "=" * 50)
         print("  E. ADB 设备管理控制台")
         print("=" * 50)
-        print("  [1] 一键注入保活与隐藏权限（单台/多台/all）")
-        print("  [2] 批量授权普通权限（单台/多台/all）")
-        print("  [3] 批量安装/覆盖安装 APK（单台/多台/all）")
+        print("  [1] 一键注入保活与隐藏权限（回车全部设备；输入序号指定）")
+        print("  [2] 批量授权普通权限（回车全部设备；输入序号指定）")
+        print("  [3] 批量安装/覆盖安装 APK（回车全部设备；输入序号指定）")
         print("  [4] 强制停止 (Force-Stop)")
         print("  [5] 清除 App 数据")
         print("  [6] 截屏")
@@ -2517,6 +2709,7 @@ def menu_e_adb_manager():
         print("  [14] 在线下载并批量安装 APK")
         print("  [15] 检查全量关键权限状态")
         print("  [16] 任意 APK 安装（支持多设备批量）")
+        print("  设备选择规则：回车=全部在线设备；输入序号/逗号序号=指定设备；0=取消")
         print("  [0] 返回上一级")
         print("=" * 50)
         c = input("请输入编号 (0-16): ").strip()
@@ -2809,15 +3002,18 @@ def menu_d_diagnostic():
     actions = {"1": "FIND_ME_SCAN_WIFI", "2": "FIND_ME_RESTART_UDP", "3": "FIND_ME_TEST_LOW_BATTERY"}
     while True:
         print("\n" + "=" * 50 + "\n  D. 诊断工具\n" + "=" * 50)
-        print("  [1] 扫描 WiFi\n  [2] 重启 UDP\n  [3] 模拟低电量\n  [4] 定时探测\n  [5] 扫描局域网\n  [0] 返回")
-        c = input("请选择 (0-5): ").strip()
+        print("  [1] 扫描 WiFi\n  [2] 重启 UDP\n  [3] 模拟低电量\n  [4] 定时探测\n  [5] 扫描局域网\n  [6] 一键拉取诊断 ZIP\n  [0] 返回")
+        c = input("请选择 (0-6): ").strip()
         if c == "0": return
-        if c not in ("1", "2", "3", "4", "5"):
-            print("{} 无效菜单编号，请输入 0-5。".format(I.err)); continue
+        if c not in ("1", "2", "3", "4", "5", "6"):
+            print("{} 无效菜单编号，请输入 0-6。".format(I.err)); continue
         if c == "5": scan_lan_devices(); continue
         targets = choose_targets_multi()
         if not targets: continue
         if c == "4": periodic_probe(targets)
+        elif c == "6":
+            receiver_url = "http://{}:{}/api/report".format(get_local_ip(), LOG_PORT)
+            pull_diagnostics_multi(targets, receiver_url)
         else: send_udp("{}:{}".format(actions[c], RESCUE_SECRET), targets)
 
 

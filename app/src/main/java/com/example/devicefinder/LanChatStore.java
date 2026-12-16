@@ -1258,11 +1258,22 @@ public final class LanChatStore extends SQLiteOpenHelper {
 
     /** Atomically enforce the per-recipient attempt cap and persisted exponential backoff. */
     public boolean markAttempt(String messageId, String peerId, String endpoint, String error) {
-        if (messageId == null || peerId == null || endpoint == null || endpoint.length() == 0) return false;
+        return markAttempt(messageId, peerId, endpoint, error, System.currentTimeMillis());
+    }
+
+    /**
+     * Reserve one target attempt using a caller-captured timestamp. The timestamp is a
+     * compare-and-set token: if exact Path/Listener admission expires before any datagram,
+     * releaseAttemptReservation() can refund only this reservation, never a newer attempt.
+     */
+    public boolean markAttempt(String messageId, String peerId, String endpoint,
+            String error, long reservationAtMs) {
+        if (messageId == null || peerId == null || endpoint == null || endpoint.length() == 0
+                || reservationAtMs <= 0L) return false;
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
-            long now = System.currentTimeMillis();
+            long now = reservationAtMs;
             // The first three LAN dispatches form a short reliability burst:
             // attempts 2 and 3 may follow after 250ms; later attempts use durable backoff.
             android.database.sqlite.SQLiteStatement update = db.compileStatement(
@@ -1316,6 +1327,77 @@ public final class LanChatStore extends SQLiteOpenHelper {
             throw new IllegalStateException("Failed to read LAN outbox retry attempt count", e);
         } finally {
             if (c != null) c.close();
+        }
+    }
+
+    /**
+     * Refund a reservation only when the exact attempt is still the latest durable reservation.
+     * An ACK or a newer attempt wins the compare-and-set and is never overwritten. This is
+     * used only when Path/Listener admission expired before the first UDP datagram was sent;
+     * actual socket failures and partial fragment windows retain their charged budget.
+     */
+    public boolean releaseAttemptReservation(String messageId, String peerId,
+            String endpoint, long reservationAtMs) {
+        if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()
+                || endpoint == null || endpoint.isEmpty() || reservationAtMs <= 0L) return false;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            android.database.sqlite.SQLiteStatement release = db.compileStatement(
+                    "UPDATE lan_outbox_targets SET status=?,attempt_count=attempt_count-1," +
+                    "last_attempt_endpoint='',last_attempt_at=0,last_error=? " +
+                    "WHERE message_id=? AND peer_id=? AND status=? AND attempt_count>0 " +
+                    "AND last_attempt_endpoint=? AND last_attempt_at=?");
+            int changed;
+            try {
+                release.bindString(1, LanChatDeliveryState.TARGET_PENDING);
+                release.bindString(2, "path-admission-expired");
+                release.bindString(3, messageId);
+                release.bindString(4, peerId);
+                release.bindString(5, LanChatDeliveryState.TARGET_ATTEMPT_RESERVED);
+                release.bindString(6, endpoint);
+                release.bindLong(7, reservationAtMs);
+                changed = release.executeUpdateDelete();
+            } finally {
+                release.close();
+            }
+            boolean refunded = changed == 1;
+            if (refunded) {
+                ContentValues resume = new ContentValues();
+                resume.put("state", LanChatDeliveryState.PENDING);
+                db.update("lan_outbox", resume,
+                        "message_id=? AND state=? AND EXISTS (SELECT 1 FROM lan_outbox_targets t " +
+                        "WHERE t.message_id=lan_outbox.message_id AND t.status!='acked' " +
+                        "AND t.attempt_count<?)",
+                        new String[]{messageId, LanChatDeliveryState.RETRY_PAUSED,
+                                String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS)});
+            } else {
+                // ACK may win after reservation but before dispatchIfPending enters the
+                // target gate. Refund only the exact unsent token while preserving ACK status
+                // and endpoint evidence; a newer Path reservation changes the timestamp.
+                android.database.sqlite.SQLiteStatement releaseAcked = db.compileStatement(
+                        "UPDATE lan_outbox_targets SET attempt_count=attempt_count-1," +
+                        "last_attempt_endpoint='',last_attempt_at=0,last_error=? " +
+                        "WHERE message_id=? AND peer_id=? AND status=? AND attempt_count>0 " +
+                        "AND last_attempt_endpoint=? AND last_attempt_at=?");
+                try {
+                    releaseAcked.bindString(1, "path-admission-expired");
+                    releaseAcked.bindString(2, messageId);
+                    releaseAcked.bindString(3, peerId);
+                    releaseAcked.bindString(4, LanChatDeliveryState.TARGET_ACKED);
+                    releaseAcked.bindString(5, endpoint);
+                    releaseAcked.bindLong(6, reservationAtMs);
+                    refunded = releaseAcked.executeUpdateDelete() == 1;
+                } finally {
+                    releaseAcked.close();
+                }
+            }
+            db.setTransactionSuccessful();
+            return refunded;
+        } catch (Exception failure) {
+            return false;
+        } finally {
+            db.endTransaction();
         }
     }
 
@@ -2111,6 +2193,32 @@ public final class LanChatStore extends SQLiteOpenHelper {
         } finally {
             if (cursor != null) cursor.close();
             db.endTransaction();
+        }
+    }
+
+    /**
+     * Check completion using a scalar COUNT query. Partial arrivals must not materialize
+     * every previously stored fragment; the ordered session read is reserved for assembly.
+     */
+    public boolean hasCompleteIncomingFragmentSession(String receiverScope,
+            String senderPeerId, String messageId, int expectedCount, long nowMs) {
+        if (receiverScope == null || senderPeerId == null || messageId == null
+                || expectedCount < 1 || nowMs < 0) return false;
+        Cursor cursor = null;
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            cursor = db.rawQuery("SELECT COUNT(*) FROM lan_chat_fragment_sessions s " +
+                    "JOIN lan_chat_fragments f ON f.receiver_scope=s.receiver_scope " +
+                    "AND f.sender_peer_id=s.sender_peer_id AND f.message_id=s.message_id " +
+                    "WHERE s.receiver_scope=? AND s.sender_peer_id=? AND s.message_id=? " +
+                    "AND s.fragment_count=? AND s.expires_at_ms>?",
+                    new String[]{receiverScope, senderPeerId, messageId,
+                            String.valueOf(expectedCount), String.valueOf(nowMs)});
+            return cursor.moveToFirst() && cursor.getInt(0) == expectedCount;
+        } catch (Exception failure) {
+            return false;
+        } finally {
+            if (cursor != null) cursor.close();
         }
     }
 

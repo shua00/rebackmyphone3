@@ -23,20 +23,6 @@ final class LanChatRetryPolicy {
     static final long PEER_DISCOVERY_COOLDOWN_MS = 30_000L;
     static final long PEER_ROUTE_REFRESH_MS = 30_000L;
     static final long PEER_CHALLENGE_TIMEOUT_MS = 2_500L;
-    // A broadcast can reach one peer while missing other fixed recipients. Permit two
-    // message-scoped fast retries after the response window, then return to the 30s cooldown.
-    static final int MAX_PEER_DISCOVERY_TIMEOUT_RETRIES_PER_MESSAGE = 2;
-
-    static boolean shouldRetryPeerDiscoveryAfterTimeout(
-            int completedFastRetries, boolean hasPendingRecipients) {
-        return hasPendingRecipients
-                && completedFastRetries < MAX_PEER_DISCOVERY_TIMEOUT_RETRIES_PER_MESSAGE;
-    }
-
-    static long peerDiscoveryTimeoutRetryDelayMs(int nextRetryNumber) {
-        return nextRetryNumber <= 1 ? 250L : 750L;
-    }
-
     // Outbox wake cadence and bounded work per wake. Keep these separate from per-target
     // dispatch backoff: a scheduler wake is not itself a delivery attempt.
     static final long OUTBOX_RETRY_FIRST_DELAY_MS = 1_500L;
@@ -52,7 +38,7 @@ final class LanChatRetryPolicy {
         return Math.min(RECOVERY_FAILURE_RETRY_MAX_DELAY_MS,
                 RECOVERY_FAILURE_RETRY_DELAY_MS << shift);
     }
-    static final long UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 30_000L;
+    static final long UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 60_000L;
     static final int RETRY_BATCH_SIZE = 3;
     static final int MAX_RETRY_BATCHES_PER_WAKE = 3;
 
@@ -79,6 +65,23 @@ final class LanChatRetryPolicy {
             boolean discoveryNeeded) {
         return discoveryNeeded && (lastDiscoveryAt <= 0L
                 || nowElapsedMs - lastDiscoveryAt >= PEER_DISCOVERY_COOLDOWN_MS);
+    }
+
+    /** Remaining shared broadcast cooldown; used to avoid one-millisecond Outbox wake loops. */
+    static long peerDiscoveryCooldownRemainingMs(long nowElapsedMs, long lastDiscoveryAt) {
+        if (lastDiscoveryAt <= 0L) return 0L;
+        long elapsed = nowElapsedMs >= lastDiscoveryAt ? nowElapsedMs - lastDiscoveryAt : 0L;
+        return Math.max(0L, PEER_DISCOVERY_COOLDOWN_MS - elapsed);
+    }
+
+    /**
+     * A peer-probe deadline may defer an Outbox wake only when no other pending target
+     * has a live route to send over. An offline recipient must never delay a reachable peer.
+     */
+    static long outboxRetryWakeDelayWithPeerProbeFloor(
+            long sendRetryDelayMs, long peerProbeDelayMs) {
+        return peerProbeDelayMs <= 0L ? sendRetryDelayMs
+                : Math.max(sendRetryDelayMs, peerProbeDelayMs);
     }
 
     /**

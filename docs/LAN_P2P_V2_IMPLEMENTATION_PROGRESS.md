@@ -3158,3 +3158,110 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 与此前 Run #3483 的 Maven Central HTTP 429 区分：Run #3483 重跑后通过；Run #3488 Python 契约通过但 Android build 因本次 push 仅涉及 Python 测试文件而按 workflow 条件 skipped，不能作为 Android 验证；Run #3490 因 Android 测试文件更新而实际执行 Android build，所有 10 个 Jobs 均成功。
 - 对比基线 `eac37608819b8862185360a68f482321de060ae4`，候选代码范围仅 `TrackingService.java`、`TrackingServiceLifecycleTest.java`、`tests/test_lan_p2p_core.py` 三个文件；无协议、依赖、CI workflow 或 Python runtime 变更。
 - 生产权威分支复核 HEAD 仍为 `a16a473c39485874e2ed3d4dc9026cf82307ea64`；生产 runtime 未修改，未合并、未部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。本批自动化候选验证 CLOSED；真实设备、多网络和三机矩阵仍未通过，不能以 CI 替代。
+
+
+## 2026-12-16：LAN P2P v2 Candidate 第 1–3 批自动化收敛
+
+- 当前隔离 Candidate：`test/lan-p2p-log3776-recovery-20261215`；本次最终 HEAD `461c12dc88f1c13d7b216ee9f8fcf8a1075c348e`。以下均为 Candidate 自动化证据，不改变生产权威状态。
+- **第 1 批 Listener 与网络代际收敛：CLOSED（Candidate CI 层）**。最终代码 SHA `844f2d26746844246e0d9068f6b6c37fda7048fd`；Run [#3901](https://github.com/shua00/rebackmyphone3/actions/runs/49600126192) completed/success，10/10 Jobs success。有限失败预算仅在当前 Listener Lease/Ingress READY 且代际校验通过后清零；旧 Worker 使用 compare-and-remove，不能清除替代 Listener 的重试状态。
+- **第 2 批多路径独立发现与认证：CLOSED（Candidate CI 层）**。最终测试提交 `07463570918777b51cb6d371897e1ffd316579d3`；Run [#3902](https://github.com/shua00/rebackmyphone3/actions/runs/49604619669) completed/success，10/10 Jobs success。新增同一 Peer、同一 endpoint IP 在 STA/AP 两条独立 Path 上并存与单 Path 撤销隔离测试；撤销 STA 不得撤销 AP RouteBinding。未修改本批生产路由状态机。
+- **第 3 批消息可靠性与独立恢复：CLOSED（Candidate CI 层）**。最终 SHA `461c12dc88f1c13d7b216ee9f8fcf8a1075c348e`；Run [#3906](https://github.com/shua00/rebackmyphone3/actions/runs/49666407175) completed/success，10/10 Jobs success。Python 731 tests / 2 skipped；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功；Linux/Windows 三节点模拟器、Rescue2、Windows Socket Binding、Server2 生命周期和 Armbian 最小包均成功。
+- 第 3 批新增两组回归：`LanChatTargetDatagramDispatcherTest.fragmentedFallbackResumesOnlyUnackedWindowAndKeepsFinalAckSeparate` 验证长消息分片在 Path A Socket 真实失败后由 Path B 继续发送，只发送未确认分片，分片 ACK bitmap 与最终消息 ACK 分离；`PendingLanChatReceiveTest` 验证普通消息多路径 ACK fan-out 只接受相同不可变正文、持久化成功后才允许重复 ACK、Inbox commit 失败不得返回 ACK_NOW。
+- 同时复核既有接收/持久化测试：分片会话重启后续传、Inbox commit 先于最终 ACK、最终 ACK 丢失后的 completion probe、Path A ACK 丢失后 Path B 收敛独立 Outbox/Inbox ledger、Listener 撤销后的 ACK Receipt 精确持久化，以及主路径失败后的有界备用路径 dispatch。没有发现足以支持修改生产运行时状态机的反例，因此本批只补测试，不扩大 runtime 改动。
+- 修正过程如实记录：Run #3904/#3905 的 Android 编译发现新增测试插入点遗留方法声明边界错误；修正提交 `461c12d` 后 Run #3906 全部通过。未跳过 Android gate，也未放宽断言。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16939546447`，897,275 bytes，SHA-256 `cc90ccac8b4718b37e76b511396be6286a521d424e50ef7186351a09ca4dcf05`；Armbian Artifact ID `16937644491`，123,281 bytes。
+- **范围边界：** 第 1–3 批仅表示 Candidate 代码/自动化门禁收敛，不代表 ZTE、Note 8、Redmi 4X 三机真实网络矩阵通过。402↔CMCC 切换、双向普通/长消息、ACK/重传、端点离线与恢复速度、空闲资源和 OEM 网络行为仍由第 4 批真机验收；第 4 批尚未启动。生产 runtime 未因本轮变更而修改；未合并、未部署。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+## 2026-12-16：第 4 批 STA/AP 并存 Path Set 与热点状态收敛（Candidate 自动化验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；最终代码提交：`de68b7db9d550bf72e67a086873b76f32ac64b0b`。
+- 修复 STA/AP 并存时的过度 fail-closed：对 ConnectivityManager 可枚举、Capabilities/LinkProperties 元数据完整，但没有可用 LAN IPv4 的 Wi-Fi Network，不再把整个快照标记为 incomplete；该 Network 不作为可发布 LAN Path，独立的本地接口/AP 候选仍可进入 Path Set。元数据读取失败等真正不完整情况仍保持 fail-closed。
+- 新增回归：无可用 LAN IPv4 的 Wi-Fi Network 不得被发布为 LAN Path；同一输入下有效独立 AP 候选必须保留。Android `LanNetworkSnapshotBuilderTest` 覆盖两种边界。
+- 热点状态事件改为按状态策略处理：ENABLING、DISABLING、UNKNOWN 不触发新的 Path Snapshot 发布，避免接口枚举短暂缺失时过早撤销仍有效路径；ENABLED、DISABLED、FAILED 触发 reconcile；TETHER 状态事件仍独立触发 reconcile。新增 `LanHotspotStateTest` 覆盖状态策略。
+- 完整 CI Run [#3910](https://github.com/shua00/rebackmyphone3/actions/runs/49686501900)，run ID `49686501900`，completed/success，10/10 Jobs success。Android build（包含本次 unit tests、Debug APK、Slim Release APK）、Python、Windows Socket Binding、Server2 Windows lifecycle、Rescue2 Windows/Ubuntu、三节点模拟器 Windows/Ubuntu、Armbian 最小包全部通过。逐文件提交产生的中间 Run #3907/#3908 因文件尚未齐全而编译失败；最终完整提交对应的 Run #3910 是验收依据。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16949855906`，897,762 bytes；下载 ZIP SHA-256 `535fa5ecd38e0cb93dcb8658188733ecca5d375ef524f502d51443e5a33b5c60`。解包后 Debug APK 536,864 bytes，SHA-256 `596a5b6452de8fc49a5ac6b146aeb4e28a60bcfd10e2276a6e929d2b33f81fdb`；Slim Release unsigned APK 368,403 bytes，SHA-256 `e28e8a73110db8f0e2c3fee0a552a8f255439f108bae743c0f809bbe404e6f5e`。Armbian Artifact ID `16948726761`，123,281 bytes。
+- **证据边界：** 本批仅关闭 Candidate 自动化验收。真实 ZTE STA 未连接 Wi-Fi + AP 并存、热点启停中路径保留、三机普通路由互发现及消息验收仍待真机验证；不能由单元测试/CI 推断现场问题已解决。
+- 生产权威分支未修改，未合并、未部署；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+## 2026-12-16：第 5 批多 Peer 固定快照与在线/离线恢复组合回归
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；测试提交：`68f3cee6f429217cadc0e26e9bd5378f8178c09c`。
+- 新增 `LanChatStorePersistenceTest.multiPeerSnapshotSurvivesOfflineRecoveryAndRestartWithoutLateJoinersOrReplayingAckedPeer`，把多 Peer 的关键持久化状态串成一条时间线：消息创建时冻结已知在线/离线身份；在线 Peer ACK 后保持终态；离线 Peer 的独立重试预算耗尽；新发现 Peer 不得加入旧消息；仅对离线 Peer 的真实恢复事件重开预算；关闭并重开 SQLite 后 ACK/待恢复状态保持；ACKed Peer 不得再次预留发送；恢复 Peer 发送端点落账并 ACK 后消息才整体 delivered。
+- 本批仅增加组合回归测试，没有修改 Android/Python 运行时代码、协议、数据库 schema、依赖或生产分支。已有测试仍分别覆盖真实 UDP Outbox 投递、Peer-scoped recovery 和发现窗口封闭；本测试补的是它们之间的跨状态/重启组合边界。
+- CI Run [#3911](https://github.com/shua00/rebackmyphone3/actions/runs/49690087294)，run ID `49690087294`，head SHA 与本提交一致，completed/success，10/10 Jobs success。Android Build（含 unit tests 与 APK build）、Python、Windows/Linux 三节点模拟器、Windows Socket Binding、Server2 生命周期、Rescue2 Windows/Ubuntu、Armbian 最小包全部通过。
+- **证据边界：** 本批关闭 Candidate 的多 Peer SQLite 状态组合回归；不等于完整三机真实网络或 Android OEM 网络恢复验收。没有据此调整 60s/5m/15m Peer Discovery Backoff，也没有引入 0s/2s/5s 快速发现策略。
+
+### 1216 日志外部审计意见对照（仅作待验证假设）
+
+- “路由已验证却无发送端点”不能仅由聚合计数证明是同一 Peer 的字段不一致：日志中的 verified route、usable endpoint 和 missing target 是不同集合计数，必须增加/对照逐 Peer 关联字段才能确认。
+- 当前 `LanPeerDiscoveryBackoff` 明确为首次 miss 60s、第二次 5min、后续最高 15min；真实 Path invalidation 会清空该内存退避。代码没有 0s/2s/5s 阶梯快速发现。因而“只有一次发现机会”的风险值得单独评估，但日志所述 10–20s 盲区不能直接当作当前策略的精确退避值。
+- HELLO 处理存在 `challenge_only` 防止无穷反向挑战；普通 beacon 在同 Path 尚无 verified route 时仍可触发一次反向定向挑战。是否形成三机控制包风暴，还需按 Peer、nonce、Path、Admission 记录做去重统计。
+- 发送链有 `activeLanChatTransmissions` 同 message 并发保护、250ms ACK grace 和普通补发最短 1.5s 调度；“100ms 内由 Outbox 唤醒重复发送”目前没有源码或独立时间戳证据支持。丢 ACK 后的相同 message 重传属于可靠投递机制，接收端仍需幂等。
+- Outbox 的目标构建、路由检查和 `markAttempt` 都排除已 ACK 目标；当另一个 Peer 仍未确认时，路径级广播 HELLO 可能被所有设备听到，但不等于已 ACK Peer 被再次作为消息接收目标发送。
+
+
+## 2026-12-16：第一阶段 P0 发送 FIFO 锁边界收敛（Candidate 自动化验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；代码最终 SHA：`36b8d0b8d86553243e5d449042fdc0c82d2f07de`。本阶段从 `cb70675e981edc4657f111d46c9537cd859b5ea2` 开始，未修改生产权威分支。
+- 日志审计确认 4X 的 `routeProbeMs` 与 `holdMs` 高度重合；源码中 `transmitLocalUdpMessageInternal()` 在 `lanChatTransmitLock` 持有期间执行 Peer×Path 路由解析、发现状态准备和挑战排队，锁边界比 FIFO payload TX 所需范围更宽。
+- 新增 `LanChatTransmitOrderGate`：发送任务在公平 admission lock 内完成现有 Outbox attempt admission 并领取单调 FIFO ticket；随后立即释放 admission lock。路径租约清理、持久 endpoint challenge admission、发现任务排队、当前 Peer×Path RouteBinding/endpoint 解析均在锁外完成。准备较慢的任务不会持有共享 admission lock。
+- 准备完成后，任务必须等待自己的 FIFO ticket 才能进入 payload TX；实际发送顺序仍按原 admission 顺序，不因后续任务更快完成准备而倒序。ticket turn 前复核 Socket Generation 与 `socketDispatchContext.isCurrent()`；逐目标 dispatch 继续执行当前 RouteBinding、Listener Lease、durable ACK 与 `markAttempt()` 检查。准备异常、路径失效或线程中断均通过 finally 归还 ticket，后续 ticket 可继续推进。
+- 诊断从旧“锁内准备”口径调整为 `prepareMs`、`fifoWaitMs`、`routeProbeMs`、`otherPrepareMs`；routeProbe 计时延伸至完整 route binding/endpoint 解析完成。admission lock 的 `holdMs` 现在只反映 attempt admission 与 ticket reservation，不再包含路由准备。
+- 新增 `LanChatTransmitOrderGateTest`：覆盖较晚准备完成者不得越过先入队 ticket、后续 ticket 先失败时按序清理、等待中断不吞掉其他发送者的 turn。更新 Python 源码契约测试，要求 route preparation 位于 unlock 之后、FIFO gate 位于 payload dispatch 之前，并检查新的阶段计时字段。
+- 首轮 Run #3913 / `49700758096` 只因旧 Python 契约仍要求“锁内准备”日志而失败（731 tests / 1 failure）；没有运行时测试失败。同步更新契约后，最终 Run [#3914](https://github.com/shua00/rebackmyphone3/actions/runs/49701061238)，head SHA 与代码 SHA 一致，completed/success，10/10 Jobs success。Python 731 tests / 2 skipped；Android `testDebugUnitTest`、Debug APK、Slim Release APK、Windows/Linux Socket Binding、Server2、Rescue2、三节点模拟器及 Armbian package 全通过。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16955955358`，ZIP 899,818 bytes，SHA-256 `a587a6260b38e0d1d0d31c1b5e83ade49129082a3d39c9af5824321078561b14`；Armbian Artifact ID `16955396346`，123,281 bytes。
+- **证据边界：** 本阶段关闭 P0 锁边界 Candidate 自动化验收；CI 证明 FIFO ticket 顺序与静态边界契约、Android 单元测试及 APK 构建通过，不证明 ZTE/Redmi 真机的 `holdMs` 已降至目标范围，也不证明 route preparation 总耗时已消失。下一步真机需重点对照 admission lock `holdMs`、`routeProbeMs`、`fifoWaitMs` 和实际消息 TX 顺序。未调整 Peer Discovery Backoff、Outbox TTL、90 秒 heartbeat、全局批次间隔或固定收件人语义。
+- 生产权威分支未修改；未合并、未部署。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## 2026-12-16：第二阶段 P1 启动/网络恢复发现与 Outbox 诊断（Candidate 自动化验收）
+
+- Candidate：`test/lan-p2p-log3776-recovery-20261215`；最终代码 SHA：`67c5299f6ded446ac03f28ded07f3752e71e25c2`。本阶段从 P0 完成后的 Candidate 继续；生产权威分支未修改。
+- 新增纯策略类 `LanPeerRecoveryProbePlan`，恢复探测采用有限偏移 `0 / 2,000 / 5,000ms`，没有周期轮询、常驻扫描或新增依赖。
+- Primary Listener 发布有效 READY Lease 后触发 0/2/5 秒恢复 beacon；Secondary Listener 在自己的精确 UNICAST Lease READY 后发送立即 beacon，并补充 2/5 秒两次恢复 beacon。因此 Secondary/AP 路径晚于 Primary 就绪时，也有自己的短恢复窗口，不需要等待用户发消息。
+- 所有延迟任务均复核当前 PathVersion、Socket/Listener Instance、Listener Lease、服务状态及路径仍被当前计划采用。Primary burst 的 key 绑定 PathVersion（legacy pathless 仅以 Socket Generation 识别）；同一路径代际不会因 Listener 重启重复开启 burst。Secondary burst 绑定其精确 Listener/Lease。
+- 恢复任务同时绑定创建时的发现窗口时间戳；当 Outbox 启动新的 discovery window、路径失效或 Listener/Path 代际被替换时，旧任务被丢弃。Primary/Secondary 的启动探测使用既有共享 `PEER_DISCOVERY_COOLDOWN_MS`，后续消息级发现仍使用既有 Peer Backoff。未改变 60s/5m/15m Peer Backoff 参数；`recordVerified(peer)` 仍只清除该 Peer 自己的 backoff，不会清除其他 Peer。
+- Outbox 收件人快照增加来源诊断：首次冻结记录 SQLite 历史 Peer 与运行时 verified Peer 的合并来源、固定目标数量及脱敏 Peer ID 后缀；空目标消息首次发现结算记录 SQLite 已知数量、live verified 新增数量、自身/无效条目剔除数及最终固定目标数量。诊断读取为 best-effort，不会让已经持久化的用户消息因日志读取失败而报告入队失败。
+- 固定收件人集合、发现窗口和 TTL 语义没有改变；没有缩小历史收件人集，也没有更改 SQLite schema。重复发送边界保持为 `activeLanChatTransmissions` 同 Message ID single-flight，逐 Peer 仍以 SQLite `markAttempt()` 事务检查 ACK/预算后才允许真实发送；补充 Python 源码契约覆盖。
+- 新增 `LanPeerRecoveryProbePlanTest` 覆盖 0/2/5 秒策略、burst key、PathVersion/Service Epoch 变化、Listener/Socket/Plan 失效、服务销毁及发现窗口推进；更新真实 Outbox 生命周期测试，先排空 Secondary Listener READY 后的有限启动 beacon，再验证 Outbox 在共享 cooldown 内不会重复发 path-wide beacon。
+- 最终 CI Run [#3928](https://github.com/shua00/rebackmyphone3/actions/runs/49706330804)，head SHA 与 Candidate 代码 SHA 一致，completed/success，10/10 Jobs success。Python 733 tests / 2 skipped；Android `testDebugUnitTest`、Debug APK、Slim Release APK 通过；Windows/Linux Socket Binding、Server2 生命周期、Rescue2 Windows/Ubuntu、三节点模拟器、Armbian 最小包全部通过。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16957413489`，ZIP 907,351 bytes，SHA-256 `a2f8ea8beb68ca01d4f58f4ca7576baa148f1893f519f003f7f5c52d5a2b7096`；Armbian Artifact ID `16958051254`，123,281 bytes，SHA-256 `6e1d12f99158ca6ebe2f4c4945f8f3086448e7fb67702cd60be92ce9ef8e4f9c`。
+- **证据边界：** 本阶段关闭 P1 Candidate 自动化验收，不代表 Android OEM 真机重启恢复、AP/STA/VPN 切换和真实局域网 beacon 丢包恢复已经验收。真机下一轮需观察 primary/secondary `peer.hello` 的立即/2s/5s 探测、旧代任务丢弃、Outbox fixedTargets/Peer suffixes 与 ACK 回收；重点仍是 ZTE Android 11 与 Redmi 4X。生产未合并、未部署；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+## 2026-12-16：第二阶段 Outbox 预留与 Peer×Path 最终准入统一（Candidate 实现，CI 待验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；本批基于 P1 完成后的 `40b3354ee2db0a48268bf806dda175ea87bc0a87`，仅 Candidate 代码/测试/文档。
+- 第一阶段审计发现：目标级 `markAttempt()` 在 SQLite 事务中预留预算后，到 Path Dispatch Gate 最终授权前存在时间窗口；仅在 Gate 拒绝旧 Path 时，目标 attempt_count 仍可能被消耗。旧实现也只在最终发送时校验 Listener Lease，没有在 Path Gate 内再次校验 Peer×Path RouteBinding。
+- `LanChatStore.markAttempt()` 增加显式 reservation timestamp 重载；`releaseAttemptReservation()` 使用 SQLite 事务与精确 CAS（Message ID、Peer ID、status、endpoint、reservation timestamp）退还尚未发送的那一次预算。若 Path B 的新 reservation 已覆盖旧 token，旧退款更新为 0 行；若 ACK 在实际 dispatch 前已提交，则只退还精确未发送 reservation 的 attempt_count，保留 acked 状态与 ACK 证据，不回滚 ACK。退款把目标恢复为 pending；若原 Outbox 因最后一次预算预留而进入 retry_paused，则在仍有预算的条件下恢复 pending。没有 schema 变更。
+- `TrackingService` 为 Primary/Path B attempt 使用进程内单调墙钟 token；只有最终准入在 `socket.send()` 前拒绝且没有 datagram 实际发送，或 ACK 在 dispatch 前胜出时，才尝试退还精确预留。真实 `socket.send()` 已执行后抛出的网络异常、已发出的部分 fragment window 均保留预算；ACK 胜出时只退未发送 reservation 的 attempt_count，保持 acked 状态和 ACK 证据。Path B 的新 token 会自然覆盖 Path A token，旧路径退款不能误减 Path B 的预算。
+- `LanChatPathDatagramSender` 新增可选 Peer×Path guard。固定目标单播/分片的 RouteBinding 作为不可变发送上下文传入，最终 guard 在 Service Read + Path Read Gate 内、紧邻 `socket.send()` 前重新验证精确 RouteBinding、Listener Lease、Peer 和 Endpoint；数据库、编码、等待与重试均不进入 Gate。ACK/fragment ACK 原有 target gate 与 SQLite 事务语义不变。
+- 新增 Robolectric Store 回归：精确旧 reservation 可退款；ACK 先完成则只退预算并保持 acked；Path B 新 reservation 覆盖 Path A token 后旧退款失败；最后一次预算预留导致 retry_paused 时，精确未发送退款恢复 pending。新增 DispatchContext 回归验证最终 Peer×Path guard 拒绝时数据报不会越过 Path Gate；新增 Python 源码契约验证 CAS 与 Gate 内最终 guard。
+- 本批不改固定收件人集合、Peer Backoff、Outbox 7 天 TTL、发现窗口、消息协议、数据库 schema、依赖或生产权威分支。PR 不合并、不部署。
+- **自动化验收通过：** Candidate 最终代码/测试提交 `82ce439ccd173526b3b9da3068bff37dddc1a029`；GitHub Actions Run #3937（ID `49715289473`）completed/success，10/10 Jobs 成功。Python 737 项通过、2 项跳过；Android `testDebugUnitTest`、Debug APK、Slim Release APK 成功；Windows/Linux Socket Binding、Windows Server2 生命周期、Rescue2 Windows/Ubuntu、三节点模拟 Windows/Ubuntu、Armbian minimal package 全部成功。Run URL：`https://github.com/shua00/rebackmyphone3/actions/runs/49715289473`。
+- Android artifact：ID `16961414439`，ZIP 912,392 bytes，SHA-256 `ba81eb5c17fa38502e2294e4aea19009e61bcd08da7970b52be1edaeaa7cecd4`；Armbian artifact：ID `16960334013`，ZIP 123,281 bytes，SHA-256 `d379f1636dd44a41db86ab95c644b1971cbe43ffbbdf3de81ad03fed6848901b`。
+- Run #3936 曾因 `TrackingServiceLifecycleTest` 反射调用未跟随分片发送方法新增 reservation timestamp 参数而失败；测试改为传入真实 timestamp/endpoint 后，#3937 全量通过。#3937 是本批验收基线。
+- **下一阶段：** 第三阶段仍需覆盖延迟路由查询、双路径切换、设备重启、旧任务迟到、多个 Peer 独立恢复、重复 ACK 与 7 条积压消息；通过后再进入 ZTE 0848 与 Redmi 4X 真机验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。PR #10 保持 Open/Draft，未合并；生产权威分支未改动。
+
+
+
+## 2026-12-16：第三阶段并发与恢复组合回归（Candidate 自动化验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；最终代码/测试 HEAD：`ed71ceaf8e66acabb404c46b86e27fd020ebf17e`。本阶段承接第二阶段 Outbox 预留与 Peer×Path 最终准入，不触碰生产权威分支。
+- 新增 `LanChatRecoveryConcurrencyIntegrationTest.sevenBackloggedMessagesSurviveRestartAndRecoverOnlyUnackedFixedPeer`，在 Robolectric API 25 / SQLite 持久化层串联 7 条积压消息、固定双 Peer 收件人快照、在线 Peer 已 ACK、离线 Peer 各自耗尽 8 次自动重试、Store 关闭重开、恢复事件和恢复后完成 ACK。
+- 回归断言：恢复事件准确重开 7 条消息并复位 7 个离线目标（方法返回 14）；在线已 ACK Peer 始终保持 acked、不重新预留发送；恢复只作用于原始固定离线 Peer；晚加入 Peer 不会被追加到历史消息；离线 Peer 恢复后 ACK（含重复 ACK）保持幂等；全部原始目标 ACK 后 pending 数归零。
+- 本批只增加组合回归测试，没有扩大 Android/Python runtime、协议、数据库 schema、依赖或发现策略变更。尤其没有改变 Peer Backoff、固定收件人快照、消息重试预算；低频 heartbeat / P2 明确继续延期。
+- 完整 CI Run [#3940](https://github.com/shua00/rebackmyphone3/actions/runs/49717297553)，run ID `49717297553`，head SHA 与 Candidate HEAD 一致，completed/success，9/9 Jobs success。Android 实际执行 `testDebugUnitTest assembleDebug` 和 `assembleRelease -PincludeDiagnostics=false`，两个 Gradle 阶段均 BUILD SUCCESSFUL；本次测试源码完成 `compileDebugUnitTestJavaWithJavac`，`testDebugUnitTest` 成功。Python 737 tests / 2 skipped；Windows/Linux 三节点模拟器、Windows Socket Binding、Server2 Windows 生命周期、Rescue2 Windows/Ubuntu、Armbian minimal package 全部成功。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16962669014`，ZIP 912,444 bytes，SHA-256 `3719ecd787153e0487d15e3f8508da064488e964edc5d2df99339b93d4fadcc0`；[Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/49717297553/artifacts/16962669014)。Armbian Artifact 由本次 CI 的 Armbian Job 成功上传。
+- **第三阶段自动化验收：CLOSED（Candidate CI 层）。** 这只证明上述确定性 SQLite/并发恢复组合和 CI 门禁通过，不代表 Android OEM 进程重启、ZTE STA/AP、Note8、Redmi 4X、多路径现场消息恢复或空闲资源验收通过。
+- PR #10 仍 Open/Draft，未合并；生产权威分支未修改，未部署或安装本候选 APK。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。下一阶段是受控真机验收，先核对候选 APK 的 commit/build identity，再按既定 ZTE / Note8 / Redmi 4X 场景采集完整日志；真机证据通过前不推进生产变更。
+
+
+## 2026-12-16：发现事件关联诊断与退避重置可观测性（Candidate 自动化验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；代码 HEAD：`6c95bb79d8b3a8a21dfe264fa0a177d0f5efb360`。本批仅 Candidate；生产权威分支未修改。
+- 为本地发现生命周期增加可关联事件：Path trust invalidation / discovery backoff reset、消息发现广播、定向挑战、HELLO RX、认证 Peer Route verified、发现窗口关闭及 Peer backoff miss。发现轮次关联使用现有 challenge nonce 派生的本地 trace 字段；未修改 UDP 包字段、协议、挑战节奏或发现策略。
+- Path/Listener 代际失效时记录退避清除原因、清除条目数与恢复探测 epoch；Peer miss 记录连续 miss 与下一次允许探测延迟。退避状态只读接口不改变原有 60s / 5m / 15m 规则；不持久化退避，不记录聊天正文。
+- 完整 CI Run [#3944](https://github.com/shua00/rebackmyphone3/actions/runs/49726768984)，run ID `49726768984`，head SHA 与 Candidate 代码 HEAD 一致，completed/success，**10/10 Jobs success**。Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功；Python 737 tests / 2 skipped；Windows/Linux 三节点模拟器、Windows Socket Binding、Server2 Windows lifecycle、Rescue2 Windows/Ubuntu、Armbian minimal package 全部成功。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16965753538`，ZIP 914,220 bytes，SHA-256 `dc82be9928c54443b811293b0d090b0f372efd73dc7a0ccaf4497c4cf38093f4`；[Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/49726768984/artifacts/16965753538)。包含 diagnostic Debug APK 与 slim unsigned Release APK。Armbian Artifact `server2-armbian-minimal-candidate` ID `16965787933`，123,281 bytes，SHA-256 `14f60583e4f13743b975c21c42e30ea4446f925bbb46e65ef6b20ec3cf4209af`。
+- **本批 Candidate 自动化验收：CLOSED。** CI 证明编译、Android 单元测试、Python 与跨平台模拟回归通过；不证明三机真实网络中广播次数合理、网络切换后的 Peer 发现时延达标，或 OEM Path/Listener 行为已验收。下一步应在 ZTE / Note8 / Redmi 4X 受控网络切换测试中核对同一 discoveryTraceId 的事件链、重复广播次数、Peer miss/backoff 与认证恢复。
+- PR #10 保持 Open/Draft，未合并；生产权威分支未修改，未部署或安装候选 APK。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
