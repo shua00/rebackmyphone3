@@ -7908,7 +7908,9 @@ public class TrackingService extends Service implements LocationListener {
                         + "token=" + java.net.URLEncoder.encode(AUTH_TOKEN, "UTF-8")
                         + "&device_id=" + java.net.URLEncoder.encode(deviceId, "UTF-8");
 
-                FileLogger.log(this, "UPLOAD_LOG", "📤 开始上传 " + logFiles.length + " 个日志文件: "
+                String uploadPayloadLabel = BuildConfig.DIAGNOSTICS_ENABLED
+                        ? "1 个完整诊断 ZIP" : (logFiles.length + " 个日志文件");
+                FileLogger.log(this, "UPLOAD_LOG", "📤 开始上传 " + uploadPayloadLabel + ": "
                         + (totalOriginalSize / 1024) + "KB → 压缩后 " + (gzipData.length / 1024) + "KB → " + uploadUrl);
 
                 URL url = new URL(fullUrl);
