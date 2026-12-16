@@ -1330,3 +1330,11 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 最终 Run [#4037](https://github.com/shua00/rebackmyphone3/actions/runs/49931240276)，ID `49931240276`，精确被测 SHA `08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131`，completed/success，10/10 jobs success。Android job 实际执行 `testDebugUnitTest assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false`；日志显示 Debug 构建成功、Release 构建成功并完成 APK 上传。Python、Windows Socket Binding、server2 Windows lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics simulator、Armbian minimal package 全部成功。
 - Artifact `app-diagnostic-and-slim-apks` ID `17061380882`，ZIP 934,274 bytes，SHA256 `796880a2d22fc82e7e3f99d159e7fa2710f1615eee6eb41876a39b42c2d2b8d2`。已实际提取并分别计算 APK SHA256：diagnostic Debug APK 563,331 bytes，`6b5d5d97f7162db1e6ad3495db05e0c04d19b6971f4b3de281fe9dd531f7ab3a`；slim unsigned Release APK 379,151 bytes，`a599275be67072cda5c4e30748ed4e81a8eceeb707644e406589af71bfb9e305`。ZIP digest 与两个 APK 文件哈希分别记录，不混用。
 - 结论：该隔离候选 SHA 的自动化 CI 和 APK 构建通过；不等于真机验证，不代表 Stage 0 / Phase 0 Step 1 Exit。PR #10 继续 Open / Draft / Unmerged；未安装、未部署、未合并；生产 runtime 未修改。依用户明确边界，后续继续在测试分支迭代，生产分支仅更新权威文档。
+
+
+
+### 3.45 追加审计边界：Peer miss 与 Global discovery scope（2026-12-17）
+
+- 对最终候选 SHA 08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131 的 TrackingService.java 全文检索，确认三个 Peer-scoped miss 入口均使用 recordMissIfDue：消息级 challenge window finalizer、directed challenge 零发送失败、directed challenge 超时。另有一处 GLOBAL_SCOPE miss 仍直接调用 recordMiss，这是“没有固定收件人且 discovery pending”的全局发现状态，不属于任何 Peer 的 backoff，不应误改成 Peer-scoped admission。
+- inboundHelloCannotTriggerDirectedChallengeDuringPeerBackoff 测试通过反射直接调用 sendDirectedPeerChallenge()，验证 backoff admission 后不 reserve admission、不发送 UDP challenge、不增加 miss；它没有从原始 UDP HELLO 数据报开始覆盖完整 decode/auth/ingress 链。该测试是 challenge admission 单元/服务边界证据，不应描述为完整端到端 HELLO ingress 验证。
+- recordMissIfDue 使用 LanPeerDiscoveryBackoff 实例 monitor 同步执行 due 检查和 recordMiss；Java synchronized 可重入，内部调用保持同一 monitor，8 线程测试验证并发只允许一个 miss。尚未覆盖跨 Service 实例的 backoff 持久化；该状态仍是实例内存状态，Service 重建后重置的既有行为未改变。
