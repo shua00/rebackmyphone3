@@ -45,6 +45,7 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         self.assertIn("private void rememberTimedOutPeerChallenge(", self.service)
         self.assertIn("private void logLatePeerChallengeAckIfRecent(", self.service)
         self.assertIn("late_after_timeout", self.service)
+        self.assertIn("if (lateByMs > 60_000L) return;", self.service)
         self.assertIn("recentlyExpiredPeerChallenges.remove(nonce)", self.service)
         self.assertIn("recentlyExpiredPeerChallenges.size() > 256", self.service)
         self.assertIn("now - entry.getValue() > 60_000L", self.service)
@@ -56,6 +57,7 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         ):
             self.assertIn(field, self.service)
         self.assertIn("mode=secondary-broadcast", self.service)
+        self.assertIn('mode=secondary-broadcast status=partial', self.service)
         self.assertIn("mode=message-discovery", self.service)
 
     def test_fragment_build_cost_is_attributed_to_each_production_call_site(self):
