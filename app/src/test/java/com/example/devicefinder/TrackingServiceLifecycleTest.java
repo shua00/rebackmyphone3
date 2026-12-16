@@ -3966,10 +3966,12 @@ public class TrackingServiceLifecycleTest {
                     Collections.singletonMap(remotePeer, primaryEndpoint);
             assertTrue(isolatedStore.enqueueWithRecipientSnapshot(messageId, localPeer,
                     body, System.currentTimeMillis(), recipients));
+            String primaryEndpointKey = primaryEndpoint.getAddress().getHostAddress() + ":"
+                    + primaryEndpoint.getPort();
+            long primaryReservationAt = System.currentTimeMillis();
             assertTrue("Path A failure must already have one durable endpoint reservation",
                     isolatedStore.markAttempt(messageId, remotePeer,
-                            primaryEndpoint.getAddress().getHostAddress() + ":"
-                                    + primaryEndpoint.getPort(), "primary-path-send-failed"));
+                            primaryEndpointKey, "primary-path-send-failed", primaryReservationAt));
 
             List<byte[]> fragments = Arrays.asList(
                     "fragment-0".getBytes(StandardCharsets.UTF_8),
@@ -3983,13 +3985,13 @@ public class TrackingServiceLifecycleTest {
                     "dispatchLanChatPrimaryFragmentWindowWithFallback",
                     String.class, String.class, LanChatPathRegistry.RouteBinding.class, List.class,
                     LanChatStore.class, LanChatDispatchContext.class, DatagramSocket.class,
-                    long.class, String.class);
+                    long.class, String.class, long.class, String.class);
             fragmentWindow.setAccessible(true);
             boolean recovered = (Boolean) fragmentWindow.invoke(service, messageId, remotePeer,
                     primaryBinding, fragments, isolatedStore, primaryContext,
                     primaryListener, ((java.util.concurrent.atomic.AtomicLong)
                             field(service, "lanSocketGeneration")).get(),
-                    "CHAT_FRAGMENT_UNICAST_VERIFIED");
+                    "CHAT_FRAGMENT_UNICAST_VERIFIED", primaryReservationAt, primaryEndpointKey);
             assertFalse("Path A must not be reported as the successful primary dispatch after fallback",
                     recovered);
             assertEquals("the real primary socket must send fragment zero then fail on fragment one",
