@@ -1363,8 +1363,17 @@ public class TrackingService extends Service implements LocationListener {
         return listenerHealthy ? "READY" : "STARTING";
     }
 
+    /** All LAN readiness publications linearize with primary Listener admission/retirement. */
     private void recordLanListenerState(String state, String detail) {
-        if (serviceDestroyed || !ownsStartupState() || state == null) return;
+        synchronized (rescueLock) {
+            if (serviceDestroyed || !ownsStartupState() || state == null) return;
+            recordLanListenerStateLocked(state, detail);
+        }
+    }
+
+    /** Must be called while holding rescueLock. */
+    private void recordLanListenerStateLocked(String state, String detail) {
+        if (state == null) return;
         String safeDetail = detail == null ? "" : detail.substring(0, Math.min(160, detail.length()));
         if (state.equals(lanListenerState)) return;
         lanListenerState = state;
@@ -1378,6 +1387,25 @@ public class TrackingService extends Service implements LocationListener {
                 + (safeDetail.isEmpty() ? "" : " detail=" + safeDetail));
     }
 
+    /** Instance events may publish only while their concrete listener still owns the slot. */
+    private void recordLanListenerStateForInstance(
+            LanChatListenerInstance instance, String state, String detail) {
+        synchronized (rescueLock) {
+            if (serviceDestroyed || !ownsStartupState() || instance == null || state == null) return;
+            if (instance.generation != lanSocketGeneration.get()) return;
+            if ("FAILED".equals(state)) {
+                // Cleanup has already cleared this instance. A replacement admission wins
+                // under the same lock and makes this old failure publication ineligible.
+                if (activeLanChatListenerInstance != null) return;
+            } else {
+                if (activeLanChatListenerInstance != instance) return;
+                if (instance.pathVersion != null
+                        && !lanPathLifecycle.isCurrent(instance.pathVersion)) return;
+            }
+            recordLanListenerStateLocked(state, detail);
+        }
+    }
+
     private boolean hasPrimaryLanPathForListener() {
         LanChatListenerPathPlan plan = lanChatListenerPathPlan;
         if (plan != null && plan.primary() != null) return true;
@@ -1387,9 +1415,12 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void recordLanListenerStateForCurrentPlan(String detail) {
-        String state = resolveLanListenerState(lanChatPathPlanReady,
-                hasPrimaryLanPathForListener(), isPrimaryLanListenerHealthy(), serviceDestroyed);
-        recordLanListenerState(state, detail);
+        synchronized (rescueLock) {
+            if (serviceDestroyed || !ownsStartupState()) return;
+            String state = resolveLanListenerState(lanChatPathPlanReady,
+                    hasPrimaryLanPathForListener(), isPrimaryLanListenerHealthy(), serviceDestroyed);
+            recordLanListenerStateLocked(state, detail);
+        }
     }
 
     private String getLanListenerSelfCheckStatus() {
@@ -12480,7 +12511,7 @@ public class TrackingService extends Service implements LocationListener {
             listenerInstance.requestStop();
             return;
         }
-        recordLanListenerState("STARTING", "primary-listener-admitted");
+        recordLanListenerStateForInstance(listenerInstance, "STARTING", "primary-listener-admitted");
         // Acquire outside the Gate, but under rescueLock. onDestroy's Service Write has
         // already serialized against Path-scoped admission and will release this lock later.
         synchronized (rescueLock) {
@@ -12607,7 +12638,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 // This is the only success publication point: the exact receive-loop
                 // Socket, thread owner, and current Path Lease have all been validated.
-                recordLanListenerState("READY", "primary-ingress-lease-ready");
+                recordLanListenerStateForInstance(listenerInstance, "READY", "primary-ingress-lease-ready");
                 // A published Socket is not a ready Listener until its exact ingress Lease
                 // has been captured and validated. Only this point resets failure backoff.
                 lanChatListenerRetryBackoff.markReady();
@@ -12930,20 +12961,29 @@ public class TrackingService extends Service implements LocationListener {
                 // been retired, but before retry/handoff scheduling. A replacement may now
                 // publish without the old finally tail being able to revoke its resources.
                 onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance);
-                if (!serviceDestroyed && activeLanChatListenerInstance == null) {
-                    if (listenerFailed) {
-                        recordLanListenerState("FAILED", "primary-listener-failed");
-                    } else {
-                        recordLanListenerStateForCurrentPlan("primary-listener-retired");
+                // Check the empty slot and publish its retired state atomically with
+                // replacement admission. Otherwise a new Listener can become READY between
+                // the null check and this old receive-loop's stale FAILED/STARTING write.
+                synchronized (rescueLock) {
+                    if (!serviceDestroyed && activeLanChatListenerInstance == null) {
+                        if (listenerFailed) {
+                            recordLanListenerStateForInstance(
+                                    listenerInstance, "FAILED", "primary-listener-failed");
+                        } else {
+                            String retiredState = resolveLanListenerState(lanChatPathPlanReady,
+                                    hasPrimaryLanPathForListener(), isPrimaryLanListenerHealthy(), serviceDestroyed);
+                            recordLanListenerStateLocked(retiredState, "primary-listener-retired");
+                        }
                     }
-                }
 
-                // A deliberate stop or path-generation handoff is not a retryable failure.
-                // All other bind, Lease-capture, and receive-loop failures share one finite budget.
-                if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
-                        && !listenerInstance.isStopRequested()) {
-                    int failureCount = lanChatListenerRetryBackoff.recordFailure();
-                    FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数=" + failureCount);
+                    // A stale failure must not poison a replacement's freshly reset backoff.
+                    if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
+                            && !listenerInstance.isStopRequested()
+                            && activeLanChatListenerInstance == null
+                            && listenerGeneration == lanSocketGeneration.get()) {
+                        int failureCount = lanChatListenerRetryBackoff.recordFailure();
+                        FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数=" + failureCount);
+                    }
                 }
 
                 // A former primary path may now be a desired secondary path after
@@ -13033,7 +13073,8 @@ public class TrackingService extends Service implements LocationListener {
             lanChatListenerRuntime.removeInstance(listenerInstance);
             if (!serviceDestroyed) {
                 if (listenerGeneration == lanSocketGeneration.get()) {
-                    recordLanListenerState("FAILED", "listener-thread-start-failed");
+                    recordLanListenerStateForInstance(
+                            listenerInstance, "FAILED", "listener-thread-start-failed");
                 } else {
                     recordLanListenerStateForCurrentPlan("listener-thread-start-stale");
                 }
@@ -13744,11 +13785,15 @@ public class TrackingService extends Service implements LocationListener {
     public void onDestroy() {
         // Close the registration fence before any teardown work can race a new platform registration.
         registrationGate.close();
-        // Persist the terminal LAN capability state before fencing this Service instance.
-        recordLanListenerState("DESTROYED", "service-onDestroy");
-        // Fence late framework callbacks immediately. The later location-request lock still
-        // serializes cancellation with an already-entered one-shot request.
-        serviceDestroyed = true;
+        // Fence callbacks and publish terminal LAN state in one primary-listener
+        // ownership critical section. No late READY/FAILED publication can pass afterward.
+        synchronized (rescueLock) {
+            boolean ownsCurrentStartup = ownsStartupState();
+            serviceDestroyed = true;
+            if (ownsCurrentStartup) {
+                recordLanListenerStateLocked("DESTROYED", "service-onDestroy");
+            }
+        }
         cancelLanChatListenerRetry();
         synchronized (lanPathReconcileLock) {
             // This Service instance can never admit another Listener after destruction.
