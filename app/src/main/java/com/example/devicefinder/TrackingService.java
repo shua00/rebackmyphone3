@@ -7852,7 +7852,7 @@ public class TrackingService extends Service implements LocationListener {
                             "com.example.devicefinder.diagnostics.DiagnosticBundleExporter");
                     java.lang.reflect.Method writeZip = exporter.getMethod(
                             "writeZip", Context.class, OutputStream.class);
-                    try (FileOutputStream zipOutput = new FileOutputStream(bundleZip, false)) {
+                    try (java.io.FileOutputStream zipOutput = new java.io.FileOutputStream(bundleZip, false)) {
                         writeZip.invoke(null, getApplicationContext(), zipOutput);
                     } catch (java.lang.reflect.InvocationTargetException failure) {
                         Throwable cause = failure.getCause();
@@ -7882,7 +7882,7 @@ public class TrackingService extends Service implements LocationListener {
                         for (java.io.File file : logFiles) {
                             if (file.length() == 0) continue;
                             totalOriginalSize += file.length();
-                            String header = "\\n\\n========== File: " + file.getName() + " ==========\\n";
+                            String header = "\n\n========== File: " + file.getName() + " ==========\n";
                             gzos.write(header.getBytes("UTF-8"));
                             try (FileInputStream in = new FileInputStream(file)) {
                                 byte[] buf = new byte[8192];
