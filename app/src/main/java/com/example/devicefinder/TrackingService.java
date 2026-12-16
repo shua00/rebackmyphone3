@@ -13021,7 +13021,13 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
-            if (!serviceDestroyed) recordLanListenerState("FAILED", "listener-thread-start-failed");
+            if (!serviceDestroyed) {
+                if (listenerGeneration == lanSocketGeneration.get()) {
+                    recordLanListenerState("FAILED", "listener-thread-start-failed");
+                } else {
+                    recordLanListenerStateForCurrentPlan("listener-thread-start-stale");
+                }
+            }
             if (!serviceDestroyed && listenerGeneration == lanSocketGeneration.get()) {
                 int failureCount = lanChatListenerRetryBackoff.recordFailure();
                 long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
