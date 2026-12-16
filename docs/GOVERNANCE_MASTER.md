@@ -1287,3 +1287,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 
 
 - **Step 1 追加（2026-12-15，候选 #3848）：** 三节点长消息失败原因为测试断言语义不正确：接收端完成分片持久化后以最终 `chat.ack(status=stored)` 确认送达；历史 fragment ACK bitmap 不保证在最终 ACK 前全部写入。接收端 tombstone 对重复尾片仍可重新发最终 ACK，提供最终 ACK 丢失后的恢复。仅修正隔离候选端到端测试断言，未改 runtime。Run `49532602775`：Python 727 tests OK（2 skipped），真实三节点长消息测试通过；Windows socket/lifecycle、三节点/Rescue2 模拟器、Armbian package jobs 均通过。Android build skipped（Python-only path）。Android `testDebugUnitTest` 仍需通过现有 workflow_dispatch 入口在候选 SHA `28956ee8` 上执行；当前 connector 无 dispatch 写入工具。Step 1 继续未通过/未退出，生产 runtime 冻结。
+
+
+## 3.42 #3944 Route-refresh 广播的 Peer Backoff 结算缺口（2026-12-17）
+
+- #3944 的 `TrackingService.java` 中，任一 pending 目标因 fresh route age 到期即可触发 message-discovery 广播；challenge window 结束后，miss finalizer 对该消息全部未 ACK 且无 fresh route 的固定目标调用 `recordMiss()`，没有检查每个目标 Peer 的 Backoff 是否仍未到期。
+- 现场证据：ZTE 设备日志中同一 Outbox message `0d4591b4-17b3-4d12-a869-24726569a39a` 的 `route-refresh-aged` 窗口，在 15:01:41 再次将离线 Redmi_4X miss 从 7 推到 8、Redmi_Note_8 从 3 推到 4。代码与日志一致，确认存在“某 Peer 路由刷新触发广播，连带推进其他离线 Peer Backoff”的缺口。
+- 证据不支持将所有 Backoff 阶梯异常归结为同一根因；也未证明同一 trace 对同一 Peer 重复调用两次 miss。Service 实例重建会重置实例字段 `lanPeerDiscoveryBackoff`，因此跨 Service start 的 directed_timeout / route_missing 不能误判为同一状态的双重记账。
+- 仅只读审计及文档更新，无 runtime/test/workflow 变更，无 CI、安装、合并或部署。Phase 0 Step 1 仍 IN_PROGRESS / NOT PASSED / NOT EXIT；生产 runtime 继续冻结。
+- 下一步：隔离候选增加 Outbox 服务级正负控制，验证 B 的 route refresh 不得推进处于 backoff 的 C；在测试与 CI 证据闭环前不改 runtime。
