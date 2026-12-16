@@ -4225,6 +4225,7 @@ public class TrackingService extends Service implements LocationListener {
                 FileLogger.log(this, "CHAT", "Secondary LAN listener bound exact path="
                         + path.diagnosticFingerprint() + " port=8888");
                 sendSecondaryPathPeerHello(instance, socket, lease, path);
+                scheduleSecondaryPathRecoveryProbeBurst(instance, socket, lease, path);
 
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
@@ -4605,6 +4606,53 @@ public class TrackingService extends Service implements LocationListener {
             }
         }
         return queued;
+    }
+
+    /**
+     * A secondary Path may become ready after the primary Listener is already running
+     * (for example, a hotspot/AP interface appears later). Its first beacon is sent at
+     * Lease READY; two finite retries cover peers that are still associating without
+     * creating a periodic scan or relying on another chat message.
+     */
+    private void scheduleSecondaryPathRecoveryProbeBurst(
+            final LanChatListenerInstance instance, final DatagramSocket socket,
+            final LanChatListenerRuntime.Lease lease, final LanNetworkPath path) {
+        if (serviceDestroyed || instance == null || socket == null || lease == null
+                || path == null || lease.pathVersion == null
+                || !isCurrentSecondaryLanChatListener(instance, socket, lease)) return;
+        final LanPathVersion capturedPathVersion = lease.pathVersion;
+        final long capturedListenerGeneration = instance.generation;
+        final String fingerprint = lease.pathFingerprint;
+        final long[] delays = LanPeerRecoveryProbePlan.probeDelaysMs();
+        for (int i = 1; i < delays.length; i++) {
+            final int probeIndex = i;
+            final long delayMs = delays[i];
+            scheduleLanChatTask("secondary-peer-recovery-probe-" + fingerprint + "-" + probeIndex,
+                    () -> {
+                LanChatListenerInstance currentInstance = lanChatListenerRuntime.getInstance(
+                        fingerprint, LanChatListenerKey.Role.UNICAST);
+                LanChatListenerRuntime.Lease currentLease = lanChatListenerRuntime.get(
+                        fingerprint, LanChatListenerKey.Role.UNICAST);
+                LanPathVersion currentPathVersion = currentLease == null
+                        ? null : currentLease.pathVersion;
+                boolean currentOwner = currentInstance == instance && currentLease == lease;
+                boolean currentSocket = isCurrentSecondaryLanChatListener(instance, socket, lease);
+                boolean currentPlan = isSecondaryPathStillPlanned(fingerprint);
+                if (!LanPeerRecoveryProbePlan.shouldDispatch(
+                        capturedPathVersion, currentPathVersion,
+                        capturedListenerGeneration,
+                        currentInstance == null ? -1L : currentInstance.generation,
+                        serviceDestroyed, currentOwner, currentSocket, currentPlan)) {
+                    FileLogger.logD("CHAT", "Secondary P2P recovery probe discarded stale generation"
+                            + " index=" + probeIndex + " path=" + fingerprint);
+                    return;
+                }
+                sendSecondaryPathPeerHello(instance, socket, lease, path);
+                FileLogger.log(this, "CHAT", "Secondary P2P recovery probe dispatched"
+                        + " index=" + probeIndex + " delayMs=" + delayMs
+                        + " pathGeneration=" + capturedPathVersion.pathGeneration);
+            }, delayMs);
+        }
     }
 
     private void sendSecondaryPathPeerHello(LanChatListenerInstance instance,
@@ -10006,13 +10054,11 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 if (!isPrimaryLanListenerHealthy()) return;
                 broadcastLanPeerHello();
-                int secondaryPaths = scheduleSecondaryPathPeerHellos(capturedPlan);
                 FileLogger.log(this, "CHAT", "P2P recovery probe dispatched"
                         + " index=" + probeIndex + " delayMs=" + delayMs
                         + " reason=" + reason
                         + " pathGeneration=" + (capturedPathVersion == null
-                                ? "legacy" : capturedPathVersion.pathGeneration)
-                        + " secondaryPaths=" + secondaryPaths);
+                                ? "legacy" : capturedPathVersion.pathGeneration));
             }, delayMs);
             if (!admitted) {
                 FileLogger.logD("CHAT", "P2P recovery probe scheduling rejected"
