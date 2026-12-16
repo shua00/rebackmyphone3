@@ -10613,6 +10613,14 @@ public class TrackingService extends Service implements LocationListener {
                         pending++;
                         if (hasFreshLanChatPeerRoute(target.peerId)) {
                             lanPeerDiscoveryBackoff.recordVerified(target.peerId);
+                        } else if (!lanPeerDiscoveryBackoff.isDue(target.peerId, now)) {
+                            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
+                                    + " discoveryTraceId=" + discoveryTraceId
+                                    + " message=" + messageId + " peer=" + target.peerId
+                                    + " consecutiveMisses=" + lanPeerDiscoveryBackoff.consecutiveMisses(target.peerId)
+                                    + " remainingDelayMs="
+                                    + lanPeerDiscoveryBackoff.remainingDelayMs(target.peerId, now, 0L)
+                                    + " reason=peer_backoff_active");
                         } else {
                             lanPeerDiscoveryBackoff.recordMiss(target.peerId, now);
                             long nextDelay = lanPeerDiscoveryBackoff.remainingDelayMs(target.peerId, now, 0L);
