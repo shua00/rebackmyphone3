@@ -1,0 +1,96 @@
+import pathlib
+import unittest
+
+
+class AndroidLanDiagnosticsContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        cls.service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8"
+        )
+
+    def test_challenge_timeout_captures_elapsed_time_and_device_power_state(self):
+        timeout_start = self.service.index("private void logPeerChallengeTimeout(")
+        timeout_end = self.service.index("private String buildLanPowerDiagnosticSnapshot(", timeout_start)
+        timeout = self.service[timeout_start:timeout_end]
+        self.assertIn("elapsedMs=", timeout)
+        self.assertIn("buildLanPowerDiagnosticSnapshot()", timeout)
+
+        power_start = self.service.index("private String buildLanPowerDiagnosticSnapshot(")
+        power_end = self.service.index("private void rememberTimedOutPeerChallenge(", power_start)
+        power = self.service[power_start:power_end]
+        for field in (
+            "isInteractive()", "isDeviceIdleMode()", "isIgnoringBatteryOptimizations(",
+            "wakeLock.isHeld()", "wifiLock.isHeld()", "multicastLock.isHeld()",
+        ):
+            self.assertIn(field, power)
+        self.assertIn("Build.VERSION.SDK_INT >= Build.VERSION_CODES.M", power)
+
+    def test_peer_ack_logs_latency_and_rejections_include_power_snapshot(self):
+        ack_start = self.service.index('if ("peer.ack".equals(type))')
+        ack_end = self.service.index('if ("chat.ack".equals(type))', ack_start)
+        ack = self.service[ack_start:ack_end]
+        self.assertIn('P2P peer.ack accepted challenge=', ack)
+        self.assertIn("challengeElapsedMs", ack)
+        self.assertIn("P2P peer.ack rejected reason=", self.service)
+        rejected_start = self.service.index("private void logPeerChallengeAckRejectedOnce(")
+        rejected_end = self.service.index("private void clearPendingPeerChallenge(", rejected_start)
+        rejected = self.service[rejected_start:rejected_end]
+        self.assertIn("elapsedMs=", rejected)
+        self.assertIn("buildLanPowerDiagnosticSnapshot()", rejected)
+
+    def test_late_peer_ack_after_challenge_window_is_reported_once(self):
+        self.assertIn("recentlyExpiredPeerChallenges", self.service)
+        self.assertIn("private void rememberTimedOutPeerChallenge(", self.service)
+        self.assertIn("private void logLatePeerChallengeAckIfRecent(", self.service)
+        self.assertIn("late_after_timeout", self.service)
+        self.assertIn("recentlyExpiredPeerChallenges.remove(nonce)", self.service)
+        self.assertIn("recentlyExpiredPeerChallenges.size() > 256", self.service)
+        self.assertIn("now - entry.getValue() > 60_000L", self.service)
+
+    def test_primary_and_secondary_discovery_distinguish_dispatch_from_delivery(self):
+        for field in (
+            "datagramAttempted=", "datagramDispatchReturned=",
+            "datagramSendFailures=", "deliveryConfirmed=false",
+        ):
+            self.assertIn(field, self.service)
+        self.assertIn("mode=secondary-broadcast", self.service)
+        self.assertIn("mode=message-discovery", self.service)
+
+    def test_fragment_build_cost_is_attributed_to_each_production_call_site(self):
+        self.assertIn("private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(", self.service)
+        wrapper_start = self.service.index(
+            "private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPacketsWithDiagnostics("
+        )
+        wrapper_end = self.service.index(
+            "private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(",
+            wrapper_start,
+        )
+        wrapper = self.service[wrapper_start:wrapper_end]
+        for field in ("FRAGMENT_BUILD_COMPLETED", "FRAGMENT_BUILD_FAILED",
+                      "reason=", "fragments=", "durationMs=", "bodyChars="):
+            self.assertIn(field, wrapper)
+
+        for reason in ("enqueue-validation", "broadcast-prebuild",
+                       "target-prebuild", "ack-window-continuation"):
+            self.assertIn('"' + reason + '"', self.service)
+
+        # The raw builder is only called by the measured wrapper and appears once as its declaration.
+        self.assertEqual(2, self.service.count("buildAuthenticatedLanChatFragmentPackets("))
+
+    def test_observability_does_not_change_discovery_or_retry_tuning(self):
+        policy = (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java"
+        ).read_text(encoding="utf-8")
+        for constant in (
+            "PEER_CHALLENGE_TIMEOUT_MS = 2_500L",
+            "PEER_ROUTE_REFRESH_MS = 30_000L",
+            "MAX_AUTOMATIC_RETRY_ATTEMPTS = 8",
+        ):
+            self.assertIn(constant, policy)
+
+
+if __name__ == "__main__":
+    unittest.main()
