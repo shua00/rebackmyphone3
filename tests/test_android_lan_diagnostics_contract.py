@@ -15,6 +15,9 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         cls.bundle = (root / "app/src/main/java/com/example/devicefinder/diagnostics/DiagnosticBundleExporter.java").read_text(
             encoding="utf-8"
         )
+        cls.logger = (root / "app/src/main/java/com/example/devicefinder/FileLogger.java").read_text(
+            encoding="utf-8"
+        )
 
     def test_challenge_timeout_captures_elapsed_time_and_device_power_state(self):
         timeout_start = self.service.index("private void logPeerChallengeTimeout(")
@@ -107,13 +110,15 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
 
     def test_complete_bundle_uses_consistent_history_snapshot_and_excludes_raw_database_files(self):
         self.assertIn("DiagnosticRunHistoryStore.MAX_HISTORY", self.bundle)
-        self.assertIn("reports/\\" + " + HISTORY_FILE_NAME", self.bundle)
-        self.assertIn("logs/\\" + " + file.getName()", self.bundle)
+        self.assertIn('"reports/" + HISTORY_FILE_NAME', self.bundle)
+        self.assertIn('"logs/" + file.getName()', self.bundle)
         self.assertIn("manifest.json", self.bundle)
         self.assertIn("sha256", self.bundle)
         self.assertIn("raw DB/WAL files are intentionally excluded", self.bundle)
         self.assertIn("MAX_INCLUDED_LOG_BYTES", self.bundle)
         self.assertIn("MAX_INCLUDED_LOG_FILES", self.bundle)
+        self.assertIn("runtimeLogFlushComplete", self.bundle)
+        self.assertIn("FileLogger.flushPendingWrites(5000L)", self.bundle)
 
     def test_diagnostic_ui_exposes_complete_export_and_existing_upload_channel(self):
         self.assertIn("导出完整诊断包", self.activity)
@@ -121,6 +126,13 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         self.assertIn('intent.setAction("ACTION_UPLOAD_LOG")', self.activity)
         self.assertIn("DiagnosticBundleExporter.writeZip", self.activity)
         self.assertIn("REQUEST_SAVE_BUNDLE", self.activity)
+
+    def test_file_logger_flush_barrier_is_bounded_and_only_used_at_export_boundaries(self):
+        self.assertIn("public static boolean flushPendingWrites(long timeoutMs)", self.logger)
+        self.assertIn("CountDownLatch barrier", self.logger)
+        self.assertIn("barrier.await(timeoutMs, TimeUnit.MILLISECONDS)", self.logger)
+        self.assertIn("FileLogger.flushPendingWrites(5000L)", self.service)
+        self.assertIn("FileLogger.flushPendingWrites(5000L)", self.bundle)
 
     def test_observability_does_not_change_discovery_or_retry_tuning(self):
         policy = (
