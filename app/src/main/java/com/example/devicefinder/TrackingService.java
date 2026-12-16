@@ -12600,6 +12600,11 @@ public class TrackingService extends Service implements LocationListener {
                 if (!listenerInstance.markIngressReady()) {
                     throw new java.net.SocketException("Primary listener instance stopped before READY");
                 }
+                // Recheck the published tuple after markIngressReady; a stale Path/Lease
+                // must never be reported as READY merely because an earlier capture succeeded.
+                if (!isPrimaryLanListenerHealthy()) {
+                    throw new java.net.SocketException("Primary listener resources are not healthy at READY publication");
+                }
                 // This is the only success publication point: the exact receive-loop
                 // Socket, thread owner, and current Path Lease have all been validated.
                 recordLanListenerState("READY", "primary-ingress-lease-ready");
