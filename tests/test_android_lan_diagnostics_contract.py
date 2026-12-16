@@ -128,7 +128,7 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
 
         # The Android request remains application/gzip; after the unchanged server
         # decompression, the stored payload is the original ZIP byte stream.
-        zip_signature = b"PK\\x03\\x04diagnostic-bundle"
+        zip_signature = bytes([0x50, 0x4b, 0x03, 0x04]) + b"diagnostic-bundle"
         self.assertEqual(zip_signature, gzip.decompress(gzip.compress(zip_signature)))
 
     def test_complete_bundle_uses_consistent_history_snapshot_and_excludes_raw_database_files(self):
