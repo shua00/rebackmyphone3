@@ -658,6 +658,10 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeExpectedEndpoints.clear();
         // A new Path/Listener generation starts a fresh bounded discovery burst for
         // still-pending messages; never carry an exhausted old-path retry budget forward.
+        int clearedBackoffPeers = lanPeerDiscoveryBackoff.size();
+        FileLogger.log(this, "CHAT", "P2P discovery event=PATH_TRUST_INVALIDATED"
+                + " reason=" + reason
+                + " backoffReset=true clearedPeerStates=" + clearedBackoffPeers);
         lanPeerDiscoveryBackoff.clear();
         lanPeerRecoveryProbeEpoch.incrementAndGet();
         lanPeerRecoveryProbeBurstKey.set(null);
@@ -9208,7 +9212,8 @@ public class TrackingService extends Service implements LocationListener {
                 if (pendingPeerChallenges.get(nonce) == peerLatch) {
                     if (peerLatch.getCount() > 0L) logPeerChallengeTimeout(nonce, "message-discovery");
                     clearPendingPeerChallenge(nonce);
-                    recordPeerDiscoveryMissesAfterChallengeWindow(messageId, socket, socketGeneration);
+                    recordPeerDiscoveryMissesAfterChallengeWindow(
+                            messageId, peerChallengeTraceId(nonce), socket, socketGeneration);
                 }
             }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
                 clearPendingPeerChallenge(nonce);
@@ -9266,6 +9271,13 @@ public class TrackingService extends Service implements LocationListener {
                                     + queueMs + " dispatchMs=" + dispatchMs
                                     + " socketGeneration=" + socketGeneration);
                         }
+                        FileLogger.log(this, "CHAT", "P2P discovery event=DISCOVERY_BROADCAST_TX"
+                                + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                                + " message=" + messageId + " reason=" + discoveryReasonForLog
+                                + " path=" + socketDispatchContext.pathFingerprint
+                                + " generation=" + socketDispatchContext.listenerGeneration
+                                + " broadcastCount=" + discoveryBroadcasts.length
+                                + " secondaryPathCount=" + secondaryDiscoveryPathCount);
                         FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge="
                                 + peerChallengeTraceId(nonce) + " mode=message-discovery"
                                 + " reason=" + discoveryReasonForLog
@@ -10270,8 +10282,9 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private static String peerChallengeTraceId(String nonce) {
-        if (nonce == null || nonce.isEmpty()) return "none";
-        return nonce.length() <= 8 ? nonce : nonce.substring(0, 8);
+        // Keep the full random challenge nonce in local diagnostics so events from
+        // one discovery round can be joined without adding protocol fields.
+        return nonce == null || nonce.isEmpty() ? "none" : nonce;
     }
 
     /** Record a failed challenge stage without implying that route admission succeeded. */
@@ -10341,7 +10354,7 @@ public class TrackingService extends Service implements LocationListener {
      * per-message fast broadcasts: another peer's ACK is not evidence that this peer recovered.
      */
     private void recordPeerDiscoveryMissesAfterChallengeWindow(
-            String messageId, DatagramSocket socket, long socketGeneration) {
+            String messageId, String discoveryTraceId, DatagramSocket socket, long socketGeneration) {
         if (messageId == null || messageId.isEmpty() || serviceDestroyed
                 || !isCurrentLanChatSocket(socket, socketGeneration)) return;
         final LanChatStore store = lanChatStore;
@@ -10362,6 +10375,12 @@ public class TrackingService extends Service implements LocationListener {
                             lanPeerDiscoveryBackoff.recordVerified(target.peerId);
                         } else {
                             lanPeerDiscoveryBackoff.recordMiss(target.peerId, now);
+                            long nextDelay = lanPeerDiscoveryBackoff.remainingDelayMs(target.peerId, now, 0L);
+                            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
+                                    + " discoveryTraceId=" + discoveryTraceId
+                                    + " message=" + messageId + " peer=" + target.peerId
+                                    + " consecutiveMisses=" + lanPeerDiscoveryBackoff.consecutiveMisses(target.peerId)
+                                    + " nextAllowedDelayMs=" + nextDelay + " reason=route_missing");
                             missingRoutes++;
                         }
                     }
@@ -10467,6 +10486,13 @@ public class TrackingService extends Service implements LocationListener {
                     && !hasFreshLanChatPeerRoute(expectedPeerId)) {
                 long missAt = android.os.SystemClock.elapsedRealtime();
                 lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt);
+                FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
+                        + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                        + " peer=" + expectedPeerId + " consecutiveMisses="
+                        + lanPeerDiscoveryBackoff.consecutiveMisses(expectedPeerId)
+                        + " nextAllowedDelayMs="
+                        + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L)
+                        + " reason=directed_dispatch_failed");
                 FileLogger.logD("CHAT", "P2P directed challenge dispatch failed; peer backoff recorded peer="
                         + expectedPeerId + " nextDelayMs="
                         + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
@@ -10489,6 +10515,13 @@ public class TrackingService extends Service implements LocationListener {
                         && !hasFreshLanChatPeerRoute(expectedPeerId)) {
                     long missAt = android.os.SystemClock.elapsedRealtime();
                     lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt);
+                    FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
+                            + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                            + " peer=" + expectedPeerId + " consecutiveMisses="
+                            + lanPeerDiscoveryBackoff.consecutiveMisses(expectedPeerId)
+                            + " nextAllowedDelayMs="
+                            + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L)
+                            + " reason=directed_timeout");
                     FileLogger.logD("CHAT", "P2P directed challenge timed out; peer backoff recorded peer="
                             + expectedPeerId + " nextDelayMs="
                             + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
@@ -10861,6 +10894,10 @@ public class TrackingService extends Service implements LocationListener {
                             // message-scoped target still requires an authenticated ACK for that message.
                             lanPeerDiscoveryBackoff.recordVerified(senderId);
                             lanPeerDiscoveryBackoff.recordVerified(LanPeerDiscoveryBackoff.GLOBAL_SCOPE);
+                            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_ROUTE_VERIFIED"
+                                    + " discoveryTraceId=" + challengeTraceId + " peer=" + senderId
+                                    + " path=" + verifiedPathFingerprint
+                                    + " generation=" + verifiedListenerGeneration);
                             FileLogger.log(this, "CHAT", "P2P peer route verified challenge="
                                     + peerChallengeTraceId(nonce) + " peer=" + senderId
                                     + " endpoint=" + peerAddress.getHostAddress() + ":" + port
