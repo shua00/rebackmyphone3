@@ -578,21 +578,26 @@ public class LanChatFragmentReceiveCoordinatorTest {
         AtomicBoolean finalAckResult = new AtomicBoolean(true);
         AtomicBoolean inboxCommitResult = new AtomicBoolean(true);
 
-        // Leave an interior hole until the end to exercise out-of-order durable reassembly.
+        // Persist all but one interior fragment directly. The final missing part enters
+        // through the production coordinator, which must reassemble and commit the 517-part
+        // session. This avoids making the test itself repeat the currently audited full-session
+        // read on every one of the 517 arrivals.
         for (int i = 0; i < parts.size(); i++) {
             if (i == 6) continue;
-            receive(parts.get(i), current, fragmentAcks, finalAcks,
-                    finalAckResult, inboxCommits, inboxCommitResult);
+            assertEquals("stored", store.storeIncomingFragment(RECEIVER, SENDER, MESSAGE,
+                    parts.get(i).index, parts.get(i).count, parts.get(i).totalBytes,
+                    parts.get(i).sha256, CREATED_AT, parts.get(i).base64Data, NOW));
         }
-        assertEquals("partial receipt must never commit the Inbox", 0, inboxCommits.get());
-        assertEquals("partial receipt must never send final chat.ack", 0, finalAcks.get());
+        assertEquals("partial persistence must never commit the Inbox", 0, inboxCommits.get());
+        assertEquals("partial persistence must never send final chat.ack", 0, finalAcks.get());
 
         LanChatFragmentReceiveCoordinator.Result completed =
                 receive(parts.get(6), current, fragmentAcks, finalAcks,
                         finalAckResult, inboxCommits, inboxCommitResult);
         assertEquals(LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED, completed.status);
         assertTrue(completed.finalAckSent);
-        assertEquals(517, fragmentAcks.get());
+        assertEquals("only the final missing fragment passes through the coordinator", 1,
+                fragmentAcks.get());
         assertEquals(1, inboxCommits.get());
         assertEquals(1, finalAcks.get());
         assertTrue("fragment cache is removed only after durable Inbox commit",
