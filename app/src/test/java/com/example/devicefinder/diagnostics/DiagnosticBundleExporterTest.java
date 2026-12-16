@@ -92,7 +92,7 @@ public class DiagnosticBundleExporterTest {
         assertTrue(collection.contains("candidateFileCount"));
         assertTrue(collection.contains("includedFileCount"));
         assertTrue(collection.contains("diagnostic_history"));
-        assertTrue(collection.contains("\\"reportCount\\":1"));
+        assertTrue(collection.contains("\"reportCount\":1"));
     }
 
     @Test public void uploadSnapshotIsDerivedFromCommittedHistoryAndReplacedAtomically()
