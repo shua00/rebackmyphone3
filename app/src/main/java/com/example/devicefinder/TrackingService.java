@@ -1383,7 +1383,7 @@ public class TrackingService extends Service implements LocationListener {
         if (plan != null && plan.primary() != null) return true;
         // API 21-22 retain the validated legacy Wi-Fi listener fallback without Network-bound sockets.
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                && LanChatPathFingerprintPolicy.requiresIngressLease(wifiLanFingerprint);
+                && LanChatListenerPathFingerprintPolicy.requiresIngressLease(wifiLanFingerprint);
     }
 
     private void recordLanListenerStateForCurrentPlan(String detail) {
