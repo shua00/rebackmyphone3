@@ -98,4 +98,47 @@ public class LanPeerDiscoveryBackoffTest {
         assertFalse(backoff.isDue("peer", Long.MAX_VALUE - 1L));
         assertTrue(backoff.isDue("peer", Long.MAX_VALUE));
     }
+
+    @Test public void concurrentDiscoveryMechanismsCannotAdvancePeerBackoffTwice() {
+        LanPeerDiscoveryBackoff backoff = new LanPeerDiscoveryBackoff();
+        long first = 30_000L;
+
+        assertTrue(backoff.recordMissIfDue("same-peer", first));
+        assertFalse("a second mechanism completing in the same backoff window must be suppressed",
+                backoff.recordMissIfDue("same-peer", first + 1L));
+        assertEquals(1, backoff.consecutiveMisses("same-peer"));
+        assertEquals(LanPeerDiscoveryBackoff.FIRST_RETRY_DELAY_MS,
+                backoff.remainingDelayMs("same-peer", first, 0L));
+
+        long nextDue = first + LanPeerDiscoveryBackoff.FIRST_RETRY_DELAY_MS;
+        assertTrue(backoff.recordMissIfDue("same-peer", nextDue));
+        assertEquals(2, backoff.consecutiveMisses("same-peer"));
+        assertFalse(backoff.recordMissIfDue("same-peer", nextDue + 1L));
+    }
+
+    @Test public void recordMissIfDueIsAtomicAcrossConcurrentMechanisms() throws Exception {
+        final LanPeerDiscoveryBackoff backoff = new LanPeerDiscoveryBackoff();
+        final java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(8);
+        final java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicInteger admitted = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.List<Thread> threads = new java.util.ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            Thread thread = new Thread(() -> {
+                ready.countDown();
+                try { start.await(); } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (backoff.recordMissIfDue("racing-peer", 50_000L)) admitted.incrementAndGet();
+            });
+            threads.add(thread);
+            thread.start();
+        }
+        ready.await();
+        start.countDown();
+        for (Thread thread : threads) thread.join();
+
+        assertEquals(1, admitted.get());
+        assertEquals(1, backoff.consecutiveMisses("racing-peer"));
+    }
 }
