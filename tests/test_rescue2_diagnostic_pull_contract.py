@@ -1,6 +1,8 @@
 import ast
 import io
+import json
 import pathlib
+import re
 import unittest
 import zipfile
 
@@ -15,21 +17,35 @@ class Rescue2DiagnosticPullTests(unittest.TestCase):
                     if isinstance(item, ast.FunctionDef)
                     and item.name == "classify_diagnostic_upload")
         isolated = ast.Module(body=[node], type_ignores=[])
-        namespace = {"io": io, "zipfile": zipfile}
+        namespace = {"io": io, "zipfile": zipfile, "_json": json, "re": re}
         exec(compile(isolated, "rescue2.py", "exec"), namespace)
         cls.classify = staticmethod(namespace["classify_diagnostic_upload"])
 
-    def _bundle(self, include_required=True):
+    def _bundle(self, include_required=True, malformed_manifest=False):
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("manifest.json", "{}")
+            entries = []
             if include_required:
-                archive.writestr("collection_status.json", "{}")
-                archive.writestr("reports/diagnostic_history.json", "[]")
+                entries = [
+                    {"path": "collection_status.json", "bytes": 2, "sha256": "0" * 64},
+                    {"path": "reports/diagnostic_history.json", "bytes": 2, "sha256": "0" * 64},
+                ]
+            manifest = {
+                "bundleSchemaVersion": 2,
+                "entries": entries,
+            }
+            archive.writestr(
+                "manifest.json",
+                "{" if malformed_manifest else json.dumps(manifest))
+            if include_required:
+                archive.writestr("collection_status.json", json.dumps({"schemaVersion": 1}))
+                archive.writestr(
+                    "reports/diagnostic_history.json",
+                    json.dumps({"schemaVersion": 1, "reports": []}))
             archive.writestr("logs/device_log.txt", "P2P evidence")
         return output.getvalue()
 
-    def test_classifier_accepts_only_complete_and_crc_valid_diagnostic_bundle(self):
+    def test_classifier_accepts_only_complete_schema_valid_crc_valid_diagnostic_bundle(self):
         kind, entries = self.classify(self._bundle())
         self.assertEqual("diagnostic", kind)
         self.assertIn("manifest.json", entries)
@@ -40,6 +56,9 @@ class Rescue2DiagnosticPullTests(unittest.TestCase):
         self.assertEqual("log", self.classify(b"ordinary device log")[0])
         self.assertEqual("zip", self.classify(self._bundle(include_required=False))[0])
         self.assertEqual("invalid_zip", self.classify(b"PK\x03\x04broken")[0])
+
+    def test_classifier_rejects_crc_valid_zip_with_malformed_diagnostic_json(self):
+        self.assertEqual("zip", self.classify(self._bundle(malformed_manifest=True))[0])
 
     def test_rescue_receiver_stores_and_counts_only_verified_diagnostic_bundles(self):
         start = self.source.index("    def _handle_upload_log(self):")
