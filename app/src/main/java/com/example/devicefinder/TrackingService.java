@@ -578,6 +578,10 @@ public class TrackingService extends Service implements LocationListener {
     // Invalidates finite startup/path-ready discovery bursts when their owning Path changes.
     private final java.util.concurrent.atomic.AtomicLong lanPeerRecoveryProbeEpoch =
             new java.util.concurrent.atomic.AtomicLong();
+    // One finite burst per Service-scoped Path Generation; listener socket retries do not
+    // repeatedly bypass peer backoff on an otherwise unchanged LAN attachment.
+    private final java.util.concurrent.atomic.AtomicReference<String> lanPeerRecoveryProbeBurstKey =
+            new java.util.concurrent.atomic.AtomicReference<>();
     // 多条消息并发到达时只允许一个线程执行广播发现，避免重复探测和额外等待。
     private final java.util.concurrent.atomic.AtomicBoolean peerDiscoveryInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -656,6 +660,7 @@ public class TrackingService extends Service implements LocationListener {
         // still-pending messages; never carry an exhausted old-path retry budget forward.
         lanPeerDiscoveryBackoff.clear();
         lanPeerRecoveryProbeEpoch.incrementAndGet();
+        lanPeerRecoveryProbeBurstKey.set(null);
         lastPeerDiscoveryAt = 0L;
         for (DirectedChallengeAdmissionRegistry.Admission admission
                 : pendingPeerChallengeAdmissions.values()) {
@@ -7968,11 +7973,18 @@ public class TrackingService extends Service implements LocationListener {
             } else {
                 // Keep diagnostics best-effort: a post-commit read must never turn an
                 // already-persisted user message into a reported enqueue failure.
-                FileLogger.log(this, "CHAT", "LAN recipient snapshot frozen"
-                        + " source=runtime_verified_peers"
-                        + " liveVerified=" + recipientSnapshot.size()
-                        + " fixedTargets=" + recipientSnapshot.size()
-                        + " message=" + messageId);
+                try {
+                    List<LanChatStore.Target> savedTargets = store.loadTargets(messageId);
+                    FileLogger.log(this, "CHAT", "LAN recipient snapshot frozen"
+                            + " source=sqlite_known_plus_runtime_verified"
+                            + " runtimeVerifiedCandidates=" + recipientSnapshot.size()
+                            + " fixedTargets=" + savedTargets.size()
+                            + " targetPeerSuffixes=" + summarizeLanChatPeerSuffixes(savedTargets)
+                            + " message=" + messageId);
+                } catch (Exception diagnosticReadFailure) {
+                    FileLogger.logD("CHAT", "LAN recipient snapshot diagnostic read unavailable"
+                            + " message=" + messageId);
+                }
                 scheduleLanChatOutboxExpiry(store);
             }
             return persisted;
@@ -7980,6 +7992,22 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.log(this, "CHAT", "⚠️ LAN 聊天原子持久化异常: " + e.getClass().getSimpleName());
             return false;
         }
+    }
+
+    private static String summarizeLanChatPeerSuffixes(List<LanChatStore.Target> targets) {
+        if (targets == null || targets.isEmpty()) return "none";
+        StringBuilder out = new StringBuilder();
+        for (LanChatStore.Target target : targets) {
+            if (target == null || target.peerId == null || target.peerId.isEmpty()) continue;
+            if (out.length() > 0) out.append(',');
+            String peerId = target.peerId;
+            out.append(peerId.substring(Math.max(0, peerId.length() - 6)));
+            if (out.length() > 96) {
+                out.append("...");
+                break;
+            }
+        }
+        return out.length() == 0 ? "none" : out.toString();
     }
 
     /**
@@ -8021,6 +8049,7 @@ public class TrackingService extends Service implements LocationListener {
                     + " liveVerifiedAdded=" + liveVerifiedAdded
                     + " selfOrInvalidExcluded=" + selfOrInvalidExcluded
                     + " fixedTargets=" + snapshot.size()
+                    + " targetPeerSuffixes=" + summarizeLanChatPeerSuffixes(snapshot)
                     + " message=" + messageId);
         }
         return persisted;
@@ -9943,8 +9972,16 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.logD("CHAT", "P2P recovery probe burst skipped: Listener/Path not current");
             return;
         }
+        final String burstKey = LanPeerRecoveryProbePlan.burstKey(
+                capturedPathVersion, capturedSocketGeneration);
+        String previousBurstKey = lanPeerRecoveryProbeBurstKey.getAndSet(burstKey);
+        if (burstKey.equals(previousBurstKey)) {
+            FileLogger.logD("CHAT", "P2P recovery probe burst already scheduled for current Path");
+            return;
+        }
         final long epoch = lanPeerRecoveryProbeEpoch.incrementAndGet();
         final long[] delays = LanPeerRecoveryProbePlan.probeDelaysMs();
+        int admittedCount = 0;
         for (int i = 0; i < delays.length; i++) {
             final int probeIndex = i;
             final long delayMs = delays[i];
@@ -9979,7 +10016,9 @@ public class TrackingService extends Service implements LocationListener {
                         + " index=" + probeIndex + " reason=" + reason);
                 break;
             }
+            admittedCount++;
         }
+        if (admittedCount == 0) lanPeerRecoveryProbeBurstKey.compareAndSet(burstKey, null);
     }
 
     /** Broadcast one authenticated peer beacon when the listener starts or the LAN route changes. */
