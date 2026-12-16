@@ -77,10 +77,10 @@ public class LanChatRecoveryConcurrencyIntegrationTest {
         store.closeStore();
         store = new LanChatStore(context, DB_NAME);
 
+        assertEquals("recovery event must reopen seven exhausted targets", 7,
+                store.resumeExhaustedRetriesForRecoveryEvent(System.currentTimeMillis()));
         List<LanChatStore.PendingMessage> afterRestart = store.loadPending(50);
-        assertEquals("recovery event must reopen all seven pending messages", 7,
-                store.resumeExhaustedRetriesForRecoveryEvent(System.currentTimeMillis()) >= 0
-                        ? store.loadPending(50).size() : -1);
+        assertEquals("all seven messages become pending after recovery", 7, afterRestart.size());
 
         for (LanChatStore.PendingMessage pending : afterRestart) {
             // A late joiner must never be appended to an already frozen recipient snapshot.
