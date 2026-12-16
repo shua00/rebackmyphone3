@@ -15,6 +15,12 @@ final class LanPeerRecoveryProbePlan {
         return PROBE_DELAYS_MS.clone();
     }
 
+    static String burstKey(LanPathVersion pathVersion, long socketGeneration) {
+        return pathVersion == null
+                ? "legacy-socket-generation|" + socketGeneration
+                : pathVersion.toString();
+    }
+
     static boolean shouldDispatch(LanPathVersion capturedPathVersion,
             LanPathVersion currentPathVersion, long capturedEpoch, long currentEpoch,
             boolean serviceDestroyed, boolean listenerStillOwner,

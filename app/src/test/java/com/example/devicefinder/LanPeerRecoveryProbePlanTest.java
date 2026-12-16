@@ -16,6 +16,17 @@ public class LanPeerRecoveryProbePlanTest {
         assertEquals(0L, LanPeerRecoveryProbePlan.probeDelaysMs()[0]);
     }
 
+    @Test public void oneBurstKeyIsScopedToPathVersionOrLegacySocketGeneration() {
+        LanPathVersion first = version("service-a", 4L);
+        assertEquals(first.toString(), LanPeerRecoveryProbePlan.burstKey(first, 11L));
+        assertEquals("legacy-socket-generation|11",
+                LanPeerRecoveryProbePlan.burstKey(null, 11L));
+        assertNotEquals(LanPeerRecoveryProbePlan.burstKey(first, 11L),
+                LanPeerRecoveryProbePlan.burstKey(version("service-a", 5L), 11L));
+        assertNotEquals(LanPeerRecoveryProbePlan.burstKey(null, 11L),
+                LanPeerRecoveryProbePlan.burstKey(null, 12L));
+    }
+
     @Test public void currentListenerAndExactPathGenerationMayDispatch() {
         LanPathVersion current = version("service-a", 4L);
         assertTrue(LanPeerRecoveryProbePlan.shouldDispatch(current, current,

@@ -2788,6 +2788,9 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("capturedSocketGeneration", helper)
         self.assertIn("capturedPlan.isSamePlanInstance(lanChatListenerPathPlan)", helper)
         self.assertIn("scheduleSecondaryPathPeerHellos(capturedPlan)", helper)
+        self.assertIn("lanPeerRecoveryProbeBurstKey.getAndSet(burstKey)", helper)
+        self.assertIn("LanPeerRecoveryProbePlan.burstKey(", helper)
+        self.assertIn("targetPeerSuffixes=", source)
         self.assertIn("scheduleLanPeerRecoveryProbeBurst(listenerInstance, \"listener-ready\")", source)
         policy = (
             repo_root / "app/src/main/java/com/example/devicefinder/LanPeerRecoveryProbePlan.java"
