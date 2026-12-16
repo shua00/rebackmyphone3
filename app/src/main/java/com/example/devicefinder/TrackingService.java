@@ -4695,6 +4695,9 @@ public class TrackingService extends Service implements LocationListener {
             clearPendingPeerChallenge(nonce);
             return;
         }
+        int datagramAttempted = 0;
+        int datagramDispatchReturned = 0;
+        int datagramSendFailures = 0;
         try {
             JSONObject hello = LanP2pProtocol.create("peer.hello",
                     getUniqueDeviceId(), "android", "android-main");
@@ -4702,9 +4705,6 @@ public class TrackingService extends Service implements LocationListener {
             hello.put("network_scope", buildLanProtocolNetworkScope(path.diagnosticFingerprint()));
             hello.put("capabilities", new JSONArray().put("chat.text").put("chat.ack"));
             byte[] bytes = LanP2pProtocol.encode(hello, RESCUE_SECRET);
-            int datagramAttempted = 0;
-            int datagramDispatchReturned = 0;
-            int datagramSendFailures = 0;
             for (int port : new int[]{8888, 8887, 8889, 8890}) {
                 if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
                 DatagramPacket beacon = new DatagramPacket(bytes, bytes.length,
@@ -4726,6 +4726,15 @@ public class TrackingService extends Service implements LocationListener {
                     + " datagramSendFailures=" + datagramSendFailures
                     + " deliveryConfirmed=false");
         } catch (Exception failure) {
+            FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge=" + peerChallengeTraceId(nonce)
+                    + " mode=secondary-broadcast status=partial"
+                    + " path=" + dispatchContext.pathFingerprint
+                    + " generation=" + dispatchContext.listenerGeneration
+                    + " datagramAttempted=" + datagramAttempted
+                    + " datagramDispatchReturned=" + datagramDispatchReturned
+                    + " datagramSendFailures=" + datagramSendFailures
+                    + " deliveryConfirmed=false"
+                    + " error=" + failure.getClass().getSimpleName());
             clearPendingPeerChallenge(nonce);
             FileLogger.logD("CHAT", "Secondary path peer discovery deferred: "
                     + failure.getClass().getSimpleName());
@@ -10456,6 +10465,7 @@ public class TrackingService extends Service implements LocationListener {
         Long expiredAt = recentlyExpiredPeerChallenges.remove(nonce);
         if (expiredAt == null) return;
         long lateByMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - expiredAt);
+        if (lateByMs > 60_000L) return;
         FileLogger.log(this, "CHAT", "P2P peer.ack late_after_timeout challenge="
                 + peerChallengeTraceId(nonce) + " peer=" + (peerId == null ? "" : peerId)
                 + " lateByMs=" + lateByMs
