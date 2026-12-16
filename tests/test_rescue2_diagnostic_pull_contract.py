@@ -26,10 +26,18 @@ class Rescue2DiagnosticPullTests(unittest.TestCase):
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
             entries = []
             if include_required:
-                entries = [
-                    {"path": "collection_status.json", "bytes": 2, "sha256": "0" * 64},
-                    {"path": "reports/diagnostic_history.json", "bytes": 2, "sha256": "0" * 64},
-                ]
+                collection = json.dumps({"schemaVersion": 1}).encode("utf-8")
+                history = json.dumps(
+                    {"schemaVersion": 1, "reports": []}).encode("utf-8")
+                for path, content in (
+                        ("collection_status.json", collection),
+                        ("reports/diagnostic_history.json", history)):
+                    entries.append({
+                        "path": path,
+                        "bytes": len(content),
+                        "sha256": __import__("hashlib").sha256(content).hexdigest(),
+                    })
+                    archive.writestr(path, content)
             manifest = {
                 "bundleSchemaVersion": 2,
                 "entries": entries,
@@ -37,14 +45,8 @@ class Rescue2DiagnosticPullTests(unittest.TestCase):
             archive.writestr(
                 "manifest.json",
                 "{" if malformed_manifest else json.dumps(manifest))
-            if include_required:
-                archive.writestr("collection_status.json", json.dumps({"schemaVersion": 1}))
-                archive.writestr(
-                    "reports/diagnostic_history.json",
-                    json.dumps({"schemaVersion": 1, "reports": []}))
             archive.writestr("logs/device_log.txt", "P2P evidence")
         return output.getvalue()
-
     def test_classifier_accepts_only_complete_schema_valid_crc_valid_diagnostic_bundle(self):
         kind, entries = self.classify(self._bundle())
         self.assertEqual("diagnostic", kind)
