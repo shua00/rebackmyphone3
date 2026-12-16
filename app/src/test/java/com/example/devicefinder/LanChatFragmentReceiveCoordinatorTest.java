@@ -563,4 +563,49 @@ public class LanChatFragmentReceiveCoordinatorTest {
         assertTrue(store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
     }
 
+
+    @Test public void maximumScale517FragmentMessageCommitsOnlyAfterEveryPartAndAcksOnce()
+            throws Exception {
+        // Mirrors the field failure's declared 517-part scale, not just the usual 2-4 part fixtures.
+        String body = repeat('L', 517 * LanP2pFragments.RAW_FRAGMENT_BYTES);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        assertEquals("fixture must exercise the reported 517-fragment scale", 517, parts.size());
+
+        AtomicBoolean current = new AtomicBoolean(true);
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger finalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+        AtomicBoolean finalAckResult = new AtomicBoolean(true);
+        AtomicBoolean inboxCommitResult = new AtomicBoolean(true);
+
+        // Leave an interior hole until the end to exercise out-of-order durable reassembly.
+        for (int i = 0; i < parts.size(); i++) {
+            if (i == 6) continue;
+            receive(parts.get(i), current, fragmentAcks, finalAcks,
+                    finalAckResult, inboxCommits, inboxCommitResult);
+        }
+        assertEquals("partial receipt must never commit the Inbox", 0, inboxCommits.get());
+        assertEquals("partial receipt must never send final chat.ack", 0, finalAcks.get());
+
+        LanChatFragmentReceiveCoordinator.Result completed =
+                receive(parts.get(6), current, fragmentAcks, finalAcks,
+                        finalAckResult, inboxCommits, inboxCommitResult);
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED, completed.status);
+        assertTrue(completed.finalAckSent);
+        assertEquals(517, fragmentAcks.get());
+        assertEquals(1, inboxCommits.get());
+        assertEquals(1, finalAcks.get());
+        assertTrue("fragment cache is removed only after durable Inbox commit",
+                store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+
+        LanChatFragmentReceiveCoordinator.Result completionProbe =
+                receive(parts.get(516), current, fragmentAcks, finalAcks,
+                        finalAckResult, inboxCommits, inboxCommitResult);
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED,
+                completionProbe.status);
+        assertTrue(completionProbe.finalAckSent);
+        assertEquals("completion probe must not commit Inbox twice", 1, inboxCommits.get());
+        assertEquals("completion probe repeats final ACK only", 2, finalAcks.get());
+    }
+
 }
