@@ -3212,3 +3212,18 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - Android Artifact `app-diagnostic-and-slim-apks` ID `16955955358`，ZIP 899,818 bytes，SHA-256 `a587a6260b38e0d1d0d31c1b5e83ade49129082a3d39c9af5824321078561b14`；Armbian Artifact ID `16955396346`，123,281 bytes。
 - **证据边界：** 本阶段关闭 P0 锁边界 Candidate 自动化验收；CI 证明 FIFO ticket 顺序与静态边界契约、Android 单元测试及 APK 构建通过，不证明 ZTE/Redmi 真机的 `holdMs` 已降至目标范围，也不证明 route preparation 总耗时已消失。下一步真机需重点对照 admission lock `holdMs`、`routeProbeMs`、`fifoWaitMs` 和实际消息 TX 顺序。未调整 Peer Discovery Backoff、Outbox TTL、90 秒 heartbeat、全局批次间隔或固定收件人语义。
 - 生产权威分支未修改；未合并、未部署。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+## 2026-12-16：第二阶段 P1 启动/网络恢复发现与 Outbox 诊断（Candidate 自动化验收）
+
+- Candidate：`test/lan-p2p-log3776-recovery-20261215`；最终代码 SHA：`67c5299f6ded446ac03f28ded07f3752e71e25c2`。本阶段从 P0 完成后的 Candidate 继续；生产权威分支未修改。
+- 新增纯策略类 `LanPeerRecoveryProbePlan`，恢复探测采用有限偏移 `0 / 2,000 / 5,000ms`，没有周期轮询、常驻扫描或新增依赖。
+- Primary Listener 发布有效 READY Lease 后触发 0/2/5 秒恢复 beacon；Secondary Listener 在自己的精确 UNICAST Lease READY 后发送立即 beacon，并补充 2/5 秒两次恢复 beacon。因此 Secondary/AP 路径晚于 Primary 就绪时，也有自己的短恢复窗口，不需要等待用户发消息。
+- 所有延迟任务均复核当前 PathVersion、Socket/Listener Instance、Listener Lease、服务状态及路径仍被当前计划采用。Primary burst 的 key 绑定 PathVersion（legacy pathless 仅以 Socket Generation 识别）；同一路径代际不会因 Listener 重启重复开启 burst。Secondary burst 绑定其精确 Listener/Lease。
+- 恢复任务同时绑定创建时的发现窗口时间戳；当 Outbox 启动新的 discovery window、路径失效或 Listener/Path 代际被替换时，旧任务被丢弃。Primary/Secondary 的启动探测使用既有共享 `PEER_DISCOVERY_COOLDOWN_MS`，后续消息级发现仍使用既有 Peer Backoff。未改变 60s/5m/15m Peer Backoff 参数；`recordVerified(peer)` 仍只清除该 Peer 自己的 backoff，不会清除其他 Peer。
+- Outbox 收件人快照增加来源诊断：首次冻结记录 SQLite 历史 Peer 与运行时 verified Peer 的合并来源、固定目标数量及脱敏 Peer ID 后缀；空目标消息首次发现结算记录 SQLite 已知数量、live verified 新增数量、自身/无效条目剔除数及最终固定目标数量。诊断读取为 best-effort，不会让已经持久化的用户消息因日志读取失败而报告入队失败。
+- 固定收件人集合、发现窗口和 TTL 语义没有改变；没有缩小历史收件人集，也没有更改 SQLite schema。重复发送边界保持为 `activeLanChatTransmissions` 同 Message ID single-flight，逐 Peer 仍以 SQLite `markAttempt()` 事务检查 ACK/预算后才允许真实发送；补充 Python 源码契约覆盖。
+- 新增 `LanPeerRecoveryProbePlanTest` 覆盖 0/2/5 秒策略、burst key、PathVersion/Service Epoch 变化、Listener/Socket/Plan 失效、服务销毁及发现窗口推进；更新真实 Outbox 生命周期测试，先排空 Secondary Listener READY 后的有限启动 beacon，再验证 Outbox 在共享 cooldown 内不会重复发 path-wide beacon。
+- 最终 CI Run [#3928](https://github.com/shua00/rebackmyphone3/actions/runs/49706330804)，head SHA 与 Candidate 代码 SHA 一致，completed/success，10/10 Jobs success。Python 733 tests / 2 skipped；Android `testDebugUnitTest`、Debug APK、Slim Release APK 通过；Windows/Linux Socket Binding、Server2 生命周期、Rescue2 Windows/Ubuntu、三节点模拟器、Armbian 最小包全部通过。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16957413489`，ZIP 907,351 bytes，SHA-256 `a2f8ea8beb68ca01d4f58f4ca7576baa148f1893f519f003f7f5c52d5a2b7096`；Armbian Artifact ID `16958051254`，123,281 bytes，SHA-256 `6e1d12f99158ca6ebe2f4c4945f8f3086448e7fb67702cd60be92ce9ef8e4f9c`。
+- **证据边界：** 本阶段关闭 P1 Candidate 自动化验收，不代表 Android OEM 真机重启恢复、AP/STA/VPN 切换和真实局域网 beacon 丢包恢复已经验收。真机下一轮需观察 primary/secondary `peer.hello` 的立即/2s/5s 探测、旧代任务丢弃、Outbox fixedTargets/Peer suffixes 与 ACK 回收；重点仍是 ZTE Android 11 与 Redmi 4X。生产未合并、未部署；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
