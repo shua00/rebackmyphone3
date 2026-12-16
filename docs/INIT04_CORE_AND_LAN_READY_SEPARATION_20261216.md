@@ -107,5 +107,5 @@ CI 通过仅代表候选代码通过自动化验证，不代表 ZTE 真机验收
 
 - 实现提交：826ec74218128f7eea6123c7e75c8811230c4fb6。
 - 补充旧线程迟到失败的 backoff 保护：ee29e3802f5076dc654f26531bf9a567770f9194。
-- 新增真实失败/替换回归：04f0f336ddf73bde1b1eca112b39d3de4c9288ae。\n- 新增临界区线性化屏障与回归：b57824614f1db5948cbfcdba2ebe55b8f8a4505d、d6f77915cb2f689c7d8978990f2c7cd5031174e7。\n- 新增 DESTROYED 终态断言：0aca598d6d7eeea72845f96e69b0f0c2cbdcb21d。
+- 新增真实失败/替换回归：04f0f336ddf73bde1b1eca112b39d3de4c9288ae。\n- 新增临界区线性化屏障与回归：b57824614f1db5948cbfcdba2ebe55b8f8a4505d、d6f77915cb2f689c7d8978990f2c7cd5031174e7。\n- 新增 DESTROYED 终态断言：0aca598d6d7eeea72845f96e69b0f0c2cbdcb21d；并验证 destroyed 后 lanListenerReady=false：6bd346eb9cbd642e920212b5c62a048d19ce18f4。\n- 退役状态发布增加 active Service epoch 所有权约束：05c248707ba7e4668ae6263b2a3a2d5297f0d781。
 - 当前仍需完整 Android 单测和全量 GitHub Actions 验证；在取得所有 Jobs 的终态前，不将本修复标记为通过，不建议安装 APK。
