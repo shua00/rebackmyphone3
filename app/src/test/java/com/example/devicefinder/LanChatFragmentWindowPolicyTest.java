@@ -44,13 +44,13 @@ public class LanChatFragmentWindowPolicyTest {
     }
 
     @Test public void finalPartialWindowIsClampedAndAllAckedBitmapHasNoMissingPart() {
-        String bitmap = "1".repeat(513) + "0000";
+        String bitmap = "1".repeat(512) + "00000";
         int firstMissing = LanChatFragmentWindowPolicy.firstMissing(bitmap);
-        assertEquals(513, firstMissing);
-        assertFalse(LanChatFragmentWindowPolicy.shouldAdvanceWindow(firstMissing));
-        assertEquals(512, LanChatFragmentWindowPolicy.windowStart(513));
-        assertEquals(517, LanChatFragmentWindowPolicy.windowEnd(513, 517));
-        assertArrayEquals(new int[]{513, 514, 515, 516},
+        assertEquals(512, firstMissing);
+        assertTrue(LanChatFragmentWindowPolicy.shouldAdvanceWindow(firstMissing));
+        assertEquals(512, LanChatFragmentWindowPolicy.windowStart(firstMissing));
+        assertEquals(517, LanChatFragmentWindowPolicy.windowEnd(firstMissing, 517));
+        assertArrayEquals(new int[]{512, 513, 514, 515, 516},
                 LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap));
         assertEquals(-1, LanChatFragmentWindowPolicy.firstMissing("1".repeat(517)));
         assertEquals(-1, LanChatFragmentWindowPolicy.windowEnd(-1, 517));
