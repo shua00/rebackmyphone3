@@ -61,7 +61,7 @@ class Rescue2DiagnosticPullTests(unittest.TestCase):
         self.assertIn("last_diagnostic", pull)
         self.assertIn("time.time() + 90", pull)
         self.assertNotIn(":clear", pull)
-        self.assertIn("非完整诊断 ZIP", pull)
+        self.assertIn("不是完整诊断 ZIP", pull)
         self.assertIn('receiver_url = "http://{}:{}/api/report"', self.source)
 
     def test_diagnostic_pull_is_exposed_as_diagnostic_menu_item(self):
