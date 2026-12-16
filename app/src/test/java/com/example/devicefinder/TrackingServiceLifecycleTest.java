@@ -518,9 +518,18 @@ public class TrackingServiceLifecycleTest {
             startup.join(1000L);
         }
         setField(active, "startupReady", true);
+        setField(active, "lanListenerState", "READY");
         controller.destroy();
         assertFalse("destroyed Service must not remain READY",
                 booleanField(active, "startupReady"));
+        assertEquals("onDestroy must publish the terminal LAN state atomically",
+                "DESTROYED", field(active, "lanListenerState"));
+        Method latePlanPublication = TrackingService.class.getDeclaredMethod(
+                "recordLanListenerStateForCurrentPlan", String.class);
+        latePlanPublication.setAccessible(true);
+        latePlanPublication.invoke(active, "late-callback-after-destroy");
+        assertEquals("late callbacks must not overwrite DESTROYED",
+                "DESTROYED", field(active, "lanListenerState"));
     }
 
     @Test
