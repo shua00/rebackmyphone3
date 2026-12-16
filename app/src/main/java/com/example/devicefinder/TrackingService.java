@@ -8370,6 +8370,54 @@ public class TrackingService extends Service implements LocationListener {
                         }
                         pending = peerPending;
                     }
+                    // Apply per-message/per-target eligibility before the 9-message wake cap.
+                    // A live route for one peer must not pull unrelated offline-only rows into
+                    // repeated send preparation; due discovery targets remain eligible so the
+                    // normal path can issue their bounded probe.
+                    long eligibilityNow = android.os.SystemClock.elapsedRealtime();
+                    java.util.Set<String> eligibleMessageIds = new java.util.HashSet<>();
+                    java.util.Map<String, LanChatStore.PendingMessage> pendingById =
+                            new java.util.HashMap<>();
+                    List<String> pendingOrder = new ArrayList<>(pending.size());
+                    for (LanChatStore.PendingMessage candidate : pending) {
+                        if (candidate == null || candidate.messageId == null
+                                || candidate.messageId.isEmpty()) continue;
+                        pendingOrder.add(candidate.messageId);
+                        pendingById.put(candidate.messageId, candidate);
+                        if (store.allTargetsAcked(candidate.messageId)) continue;
+                        List<LanChatStore.Target> targets = store.loadTargets(candidate.messageId);
+                        boolean eligible = false;
+                        if (targets.isEmpty()) {
+                            eligible = store.isDiscoveryPending(candidate.messageId)
+                                    && lanPeerDiscoveryBackoff.isDue(
+                                            LanPeerDiscoveryBackoff.GLOBAL_SCOPE, eligibilityNow);
+                        } else {
+                            for (LanChatStore.Target target : targets) {
+                                if (target == null || target.peerId == null
+                                        || target.peerId.isEmpty()
+                                        || "acked".equals(target.status)
+                                        || store.isTargetAcked(candidate.messageId, target.peerId)) continue;
+                                if (hasFreshLanChatPeerRoute(target.peerId)
+                                        || lanPeerDiscoveryBackoff.isDue(
+                                                target.peerId, eligibilityNow)) {
+                                    eligible = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (eligible) eligibleMessageIds.add(candidate.messageId);
+                    }
+                    List<String> selectedIds =
+                            LanChatOutboxEligibilityPolicy.selectEligibleMessageIds(
+                                    pendingOrder, eligibleMessageIds,
+                                    batchSize * maxBatchesPerWake);
+                    List<LanChatStore.PendingMessage> eligiblePending =
+                            new ArrayList<>(selectedIds.size());
+                    for (String selectedId : selectedIds) {
+                        LanChatStore.PendingMessage selected = pendingById.get(selectedId);
+                        if (selected != null) eligiblePending.add(selected);
+                    }
+                    pending = eligiblePending;
                     int queuedBefore = pending.size();
                     for (int batchNo = 0; batchNo < maxBatchesPerWake && !serviceDestroyed; batchNo++) {
                         int startIndex = batchNo * batchSize;
