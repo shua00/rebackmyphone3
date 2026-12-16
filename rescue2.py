@@ -79,6 +79,7 @@ import uuid
 import sys
 import json as _json
 import gzip
+import io
 import hashlib
 from build_identity import load_build_identity
 import os
@@ -117,7 +118,7 @@ except ImportError:
 # ============================================================
 # 脚本自身元数据 (Script Metadata)
 # ============================================================
-BUILD_VERSION = "20261126-1445"
+BUILD_VERSION = "20261216-1700"
 PROTOCOL_VERSION = 2
 PACKAGE_NAME = "com.example.devicefinder"
 
@@ -222,6 +223,7 @@ DISCOVERED_DEVICES = {}
 _state_lock = threading.Lock()
 RECEIVED_REPORTS = 0
 RECEIVED_LOGS = 0
+RECEIVED_DIAGNOSTICS = 0
 RECEIVER_OK = False
 UDP_OK = False
 _LAST_UDP_MSG = {}
@@ -269,6 +271,25 @@ def _diag_exception(event, **fields):
     """Call inside an except block to retain a traceback in the rotating log."""
     _diag_event(event, logging.ERROR, **fields)
     _DIAG_LOGGER.exception("traceback event=%s", event)
+
+
+def classify_diagnostic_upload(data):
+    """Classify an uploaded payload without trusting its filename or MIME type."""
+    if not data.startswith(b"PK\x03\x04"):
+        return "log", ()
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as archive:
+            bad_member = archive.testzip()
+            names = set(archive.namelist())
+            required = {"manifest.json", "collection_status.json",
+                        "reports/diagnostic_history.json"}
+            if bad_member is not None:
+                return "invalid_zip", tuple(sorted(names))
+            if required.issubset(names):
+                return "diagnostic", tuple(sorted(names))
+            return "zip", tuple(sorted(names))
+    except (OSError, zipfile.BadZipFile, RuntimeError):
+        return "invalid_zip", ()
 
 
 def _on_v2_dispatch_error(exc, lane):
@@ -630,7 +651,7 @@ class LogReceiver(BaseHTTPRequestHandler):
         except Exception as e: print(f"{I.err} HTTP 接收异常: {e}")
 
     def _handle_upload_log(self):
-        global RECEIVED_LOGS
+        global RECEIVED_LOGS, RECEIVED_DIAGNOSTICS
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length)
         query = parse_qs(urlparse(self.path).query)
@@ -638,23 +659,44 @@ class LogReceiver(BaseHTTPRequestHandler):
             self.send_response(403); self.end_headers(); return
         try: data = gzip.decompress(body)
         except Exception: data = body
+        upload_kind, archive_entries = classify_diagnostic_upload(data)
         device_id = query.get("device_id", ["unknown"])[0]
         safe_id = "".join(c for c in device_id if c.isalnum() or c in "_-")
-        filename = f"{safe_id}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.log"
+        suffix = ".diag.zip" if upload_kind == "diagnostic" else (".zip" if upload_kind in ("zip", "invalid_zip") else ".log")
+        filename = f"{safe_id}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}{suffix}"
         filepath = os.path.join(LOG_DIR, filename)
         os.makedirs(LOG_DIR, exist_ok=True)
         with open(filepath, "wb") as f: f.write(data)
+        received_at = time.time()
         with _state_lock:
             RECEIVED_LOGS += 1
             info = DISCOVERED_DEVICES.setdefault(device_id, {})
             client_ip = self.client_address[0]
             info["source_ip"] = client_ip
             if _is_private_ip(client_ip): info["source_ip_lan"] = client_ip
-            info["last_log"] = time.time()
+            info["last_log"] = received_at
+            if upload_kind == "diagnostic":
+                RECEIVED_DIAGNOSTICS += 1
+                info["last_diagnostic"] = received_at
+                info["last_diagnostic_filename"] = filename
+                info["last_diagnostic_size"] = len(data)
         with print_lock:
-            print(f"\n{I.recv} 收到日志: {filename} ({len(data)} bytes) -> {os.path.abspath(filepath)}")
-        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
-        self.wfile.write(b'{"status":"ok"}')
+            label = "诊断 ZIP" if upload_kind == "diagnostic" else ("非完整 ZIP" if upload_kind in ("zip", "invalid_zip") else "日志")
+            print(f"\n{I.recv} 收到{label}: {filename} ({len(data)} bytes) -> {os.path.abspath(filepath)}")
+            if upload_kind == "invalid_zip":
+                print(f"{I.warn} ZIP 校验失败或文件损坏，未计入诊断包成功")
+            elif upload_kind == "zip":
+                print(f"{I.warn} 收到 ZIP，但缺少诊断包必需条目，未计入诊断包成功")
+        response = _json.dumps({
+            "status": "ok", "filename": filename, "size": len(data),
+            "kind": upload_kind, "diagnostic_valid": upload_kind == "diagnostic",
+            "entries": len(archive_entries),
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
 
     def _handle_report(self):
         global RECEIVED_REPORTS
@@ -1708,6 +1750,48 @@ def pull_logs_multi(target_ips, temp_url, clear_after):
     print(f"\n{I.ping} 完成: {len(received_ips)}/{len(target_ips)} 台成功")
     missing = [ip for ip in target_ips if ip not in received_ips]
     if missing: print(f"{I.warn} 未响应: {', '.join(missing)}")
+
+def pull_diagnostics_multi(target_ips, temp_url):
+    """Ask selected phones to upload a verified diagnostic ZIP to this Rescue2 receiver."""
+    if not target_ips or target_ips == ["255.255.255.255"]:
+        print(f"{I.warn} 未选择有效目标或使用了广播，已取消操作")
+        return
+    cmd = f"FIND_ME_UPLOAD_LOG:{RESCUE_SECRET}:{temp_url}"
+    send_time = time.time()
+    print(f"\n{I.send} 向 {len(target_ips)} 台设备一键拉取诊断包...")
+    print(f"{I.ping} 接收端: http://{get_local_ip()}:{LOG_PORT}/api/upload_log")
+    for ip in target_ips:
+        send_udp(cmd, ip, quiet=True, no_retry=True)
+        time.sleep(0.1)
+    print(f"{I.ping} 等待诊断 ZIP 上传并校验（最多 90 秒）...")
+    deadline = time.time() + 90
+    received_ips = set()
+    non_bundle_ips = set()
+    while time.time() < deadline:
+        time.sleep(0.5)
+        with _state_lock:
+            for dev_id, info in DISCOVERED_DEVICES.items():
+                src_ip = info.get("source_ip_lan") or info.get("source_ip")
+                if src_ip not in target_ips or src_ip in received_ips:
+                    continue
+                if info.get("last_diagnostic", 0) >= send_time:
+                    received_ips.add(src_ip)
+                    print("   {} {} 已收到并验证诊断 ZIP ({}) · {} bytes · {}".format(
+                        I.ok, src_ip, dev_id,
+                        info.get("last_diagnostic_size", "?"),
+                        info.get("last_diagnostic_filename", "诊断包")))
+                elif info.get("last_log", 0) >= send_time:
+                    non_bundle_ips.add(src_ip)
+        if len(received_ips) >= len(target_ips):
+            break
+    print(f"\n{I.ping} 诊断包完成: {len(received_ips)}/{len(target_ips)} 台有效")
+    if non_bundle_ips:
+        print("{} 收到上传但不是完整诊断 ZIP（可能是 slim/旧版 APK 或 ZIP 不完整）: {}".format(
+            I.warn, ", ".join(sorted(non_bundle_ips))))
+    missing = [ip for ip in target_ips if ip not in received_ips and ip not in non_bundle_ips]
+    if missing:
+        print(f"{I.warn} 未收到上传: {', '.join(missing)}")
+
 
 # ===== ADB 核心模块 =====
 def get_adb_devices():
@@ -2873,15 +2957,18 @@ def menu_d_diagnostic():
     actions = {"1": "FIND_ME_SCAN_WIFI", "2": "FIND_ME_RESTART_UDP", "3": "FIND_ME_TEST_LOW_BATTERY"}
     while True:
         print("\n" + "=" * 50 + "\n  D. 诊断工具\n" + "=" * 50)
-        print("  [1] 扫描 WiFi\n  [2] 重启 UDP\n  [3] 模拟低电量\n  [4] 定时探测\n  [5] 扫描局域网\n  [0] 返回")
+        print("  [1] 扫描 WiFi\n  [2] 重启 UDP\n  [3] 模拟低电量\n  [4] 定时探测\n  [5] 扫描局域网\n  [6] 一键拉取诊断 ZIP\n  [0] 返回")
         c = input("请选择 (0-5): ").strip()
         if c == "0": return
-        if c not in ("1", "2", "3", "4", "5"):
-            print("{} 无效菜单编号，请输入 0-5。".format(I.err)); continue
+        if c not in ("1", "2", "3", "4", "5", "6"):
+            print("{} 无效菜单编号，请输入 0-6。".format(I.err)); continue
         if c == "5": scan_lan_devices(); continue
         targets = choose_targets_multi()
         if not targets: continue
         if c == "4": periodic_probe(targets)
+        elif c == "6":
+            receiver_url = "http://{}:{}/api/report".format(get_local_ip(), LOG_PORT)
+            pull_diagnostics_multi(targets, receiver_url)
         else: send_udp("{}:{}".format(actions[c], RESCUE_SECRET), targets)
 
 
