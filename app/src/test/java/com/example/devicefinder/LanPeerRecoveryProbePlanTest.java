@@ -5,7 +5,7 @@ import static org.junit.Assert.*;
 
 public class LanPeerRecoveryProbePlanTest {
     private static LanPathVersion version(String epoch, long generation) {
-        return new LanPathVersion(epoch, new LanPathIdentity("wifi", "network-1"), generation);
+        return new LanPathVersion(epoch, new LanPathIdentity(LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE, null, "wlan0"), generation);
     }
 
     @Test public void startupRecoveryUsesOnlyImmediateTwoSecondAndFiveSecondProbes() {
