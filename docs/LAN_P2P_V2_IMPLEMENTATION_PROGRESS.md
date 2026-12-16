@@ -2710,3 +2710,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - PR #10 继续 Open / Draft / Unmerged。没有安装 APK、部署、合并或生产同步；生产 runtime、tests、workflow、Python 服务均未修改。
 - 不改变 60s / 5m / 15m backoff 阶梯，不改变广播频率、分片协议、数据库 schema 或 Python 服务。
 - 此批 CI 通过不代表 Stage 0 / Phase 0 Step 1 Exit，也不代表设备端 Backoff 现场问题已完全消除。下一步仍需在用户授权安排下进行受控真机验证，记录安装 APK SHA 与设备日志/测试窗口；若未获授权，继续在隔离测试分支做代码复核与测试，不向生产移植。
+
+
+
+### 2026-12-17 最终候选 Backoff 调用点与测试范围反向复核（追加）
+
+- 对候选 SHA 08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131 的 TrackingService.java 全文检索：Peer-scoped miss 仅有三条写入路径，分别为 message discovery challenge window finalizer、directed challenge zero-send failure、directed challenge timeout；三处均使用 recordMissIfDue(peerId, now)，未发现 Peer-scoped 直接 recordMiss 漏口。
+- 另有一处直接 recordMiss(GLOBAL_SCOPE, now) 保留在 pendingTargets==0 且 Store 仍标记 discovery pending 的分支。它只代表没有固定收件人的全局发现状态，不关联某个 Peer 的退避计数；不应强行改成 Peer-scoped recordMissIfDue。
+- LanPeerDiscoveryBackoff.recordMissIfDue 为 synchronized 方法，内部调用同一实例的 synchronized isDue() 与 recordMiss()；Java monitor 可重入，due 检查与状态更新在同一锁内完成。LanPeerDiscoveryBackoffTest 的 8 线程 latch 并发测试只允许一次 admitted，并验证 consecutiveMisses==1。
+- inboundHelloCannotTriggerDirectedChallengeDuringPeerBackoff 通过反射直接调用 sendDirectedPeerChallenge()，验证 active backoff 时不会获取 DirectedChallengeAdmissionRegistry admission、不会发出 UDP challenge、不会增加 miss。测试没有从真实入站 HELLO 数据报开始走完整 UDP decode/auth/ingress 链；故其证明范围是 challenge admission gate，不是端到端 HELLO ingress。
+- Backoff 仍为 TrackingService 实例内存状态，Service 重建后重置的行为没有在本批改变或持久化。当前修复针对同一 Service 实例内不同 discovery mechanisms 的跨入口 miss 重复推进；跨 Service restart 的 Backoff continuity 是独立议题，不在本次修复范围。
