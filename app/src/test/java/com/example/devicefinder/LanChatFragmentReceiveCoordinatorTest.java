@@ -605,10 +605,10 @@ public class LanChatFragmentReceiveCoordinatorTest {
                             || result.status == LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED);
         }
 
-        assertEquals("current implementation performs one full-session SELECT per arrival",
-                517, fullSessionReads.get());
-        assertEquals("the cumulative returned rows expose the quadratic read pattern",
-                133903L, returnedFragmentRows.get());
+        assertEquals("ordered full-session SELECT is deferred until completion",
+                1, fullSessionReads.get());
+        assertEquals("only the completed session is materialized for assembly",
+                517L, returnedFragmentRows.get());
         assertEquals(1, inboxCommits.get());
         assertEquals(1, finalAcks.get());
     }
