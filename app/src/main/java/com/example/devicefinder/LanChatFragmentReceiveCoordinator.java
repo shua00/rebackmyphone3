@@ -113,6 +113,13 @@ final class LanChatFragmentReceiveCoordinator {
             boolean fragmentAckSent = acks.sendFragmentAck();
             if (!ingress.isCurrent()) return result(Status.STALE, fragmentAckSent, false, false, "");
 
+            // A scalar count is enough to classify every partial/duplicate arrival. Avoid
+            // materializing the growing session on each fragment; load ordered rows only once
+            // the durable fragment ledger says the whole session is complete.
+            if (!store.hasCompleteIncomingFragmentSession(receiverScope, senderId,
+                    messageId, fragmentCount, nowMs)) {
+                return result(Status.PARTIAL, fragmentAckSent, false, false, "");
+            }
             List<LanChatStore.IncomingFragment> cached = fragmentLoader.load(
                     receiverScope, senderId, messageId, nowMs);
             if (cached.size() != fragmentCount) {
