@@ -9905,8 +9905,12 @@ public class TrackingService extends Service implements LocationListener {
                         if (bitmap.charAt(i) == '1') continue;
                         if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
                                 lanSocketGeneration.get(), peerId, endpoint)) {
-                            store.releaseAttemptReservation(messageId, peerId, endpointKey,
-                                    fallbackAttemptReservedAt);
+                            // A partial fragment window is a real send attempt; only an
+                            // unsent fallback reservation may be refunded.
+                            if (!dispatched) {
+                                store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                                        fallbackAttemptReservedAt);
+                            }
                             break;
                         }
                         byte[] bytes = peerFragments.get(i);

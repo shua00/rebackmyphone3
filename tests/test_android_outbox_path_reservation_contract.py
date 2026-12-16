@@ -76,6 +76,7 @@ class AndroidOutboxPathReservationContractTests(unittest.TestCase):
         self.assertIn("!dispatchedAny && targetAttemptReservedAt > 0L", self.service)
         self.assertIn("isLanChatPathAdmissionRejection(failure)", self.service)
         self.assertIn("store.isTargetAcked(messageId, peerId)", self.service)
+        self.assertIn("partial fragment window is a real send attempt", self.service)
         self.assertIn("targetBinding);", self.service)
         self.assertIn("enforceTargetBinding", self.service)
         self.assertIn("if (enforceTargetBinding)", self.service)
