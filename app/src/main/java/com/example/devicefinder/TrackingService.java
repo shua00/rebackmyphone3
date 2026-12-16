@@ -11130,11 +11130,7 @@ public class TrackingService extends Service implements LocationListener {
     private boolean isCurrentLanChatSendBinding(LanChatPathRegistry.RouteBinding binding,
             DatagramSocket fallbackSocket, long fallbackGeneration) {
         if (binding != null) {
-            return binding.route != null && peerId != null
-                    && peerId.equals(binding.route.peerId)
-                    && endpoint != null && endpoint.equals(binding.route.endpoint)
-                    && binding.isCurrentAndUsable()
-                    && lanChatPathRegistry.isCurrentBinding(binding);
+            return binding.isCurrentAndUsable() && lanChatPathRegistry.isCurrentBinding(binding);
         }
         // A peer-wide persisted endpoint has no authenticated local path identity.
         // It may seed a directed challenge, but can never authorize chat payload dispatch.
@@ -11146,7 +11142,11 @@ public class TrackingService extends Service implements LocationListener {
             DatagramSocket socket, long generation, String peerId,
             java.net.InetSocketAddress endpoint) {
         if (binding != null) {
-            return binding.isCurrentAndUsable() && lanChatPathRegistry.isCurrentBinding(binding);
+            return binding.route != null && peerId != null
+                    && peerId.equals(binding.route.peerId)
+                    && endpoint != null && endpoint.equals(binding.route.endpoint)
+                    && binding.isCurrentAndUsable()
+                    && lanChatPathRegistry.isCurrentBinding(binding);
         }
         if (peerId == null || endpoint == null || endpoint.getAddress() == null
                 || !(endpoint.getAddress() instanceof java.net.Inet4Address)
