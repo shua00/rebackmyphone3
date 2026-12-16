@@ -50,6 +50,15 @@ final class LanPeerDiscoveryBackoff {
         return Math.max(1L, state.nextAllowedAtElapsedMs - nowElapsedMs);
     }
 
+    synchronized int size() {
+        return states.size();
+    }
+
+    synchronized int consecutiveMisses(String peerId) {
+        State state = peerId == null ? null : states.get(peerId);
+        return state == null ? 0 : state.consecutiveMisses;
+    }
+
     synchronized void clear() {
         states.clear();
     }
