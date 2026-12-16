@@ -13,7 +13,8 @@ Rescue2 自动将本机接收地址作为临时上传目标，并向设备发送
 Rescue2 不再只按“HTTP 上传有数据”判定诊断成功，而是检查 ZIP：
 - ZIP local-file signature 存在；
 - zipfile.testzip() 未发现 CRC/成员损坏；
-- 同时包含 manifest.json、collection_status.json、reports/diagnostic_history.json。
+- 同时包含 manifest.json、collection_status.json、reports/diagnostic_history.json；
+- 校验三个控制文件的 JSON/schema，并核对 manifest 中 collection_status 与诊断历史条目的 SHA-256 和字节数。
 
 有效诊断包以 .diag.zip 保存到 received_logs/，并更新设备的 last_diagnostic、文件名和大小。普通日志仍保存为 .log；普通 ZIP 或损坏 ZIP 不会计入诊断包成功。
 
