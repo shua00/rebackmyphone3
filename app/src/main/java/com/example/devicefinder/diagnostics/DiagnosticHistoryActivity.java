@@ -309,9 +309,11 @@ public final class DiagnosticHistoryActivity extends Activity {
             Uri destination = data.getData();
             io.execute(() -> {
                 try {
-                    OutputStream output = getContentResolver().openOutputStream(destination, "wt");
-                    if (output == null) throw new IOException("Unable to open selected bundle destination");
-                    DiagnosticBundleExporter.writeZip(getApplicationContext(), output);
+                    OutputStream opened = getContentResolver().openOutputStream(destination, "wt");
+                    if (opened == null) throw new IOException("Unable to open selected bundle destination");
+                    try (OutputStream output = opened) {
+                        DiagnosticBundleExporter.writeZip(getApplicationContext(), output);
+                    }
                     main.post(() -> Toast.makeText(this, "完整诊断包已导出",
                             Toast.LENGTH_LONG).show());
                 } catch (IOException | RuntimeException error) {
