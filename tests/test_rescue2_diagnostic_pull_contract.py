@@ -86,6 +86,14 @@ class Rescue2DiagnosticPullTests(unittest.TestCase):
         self.assertIn("不是完整诊断 ZIP", pull)
         self.assertIn('receiver_url = "http://{}:{}/api/report"', self.source)
 
+    def test_existing_android_upload_command_resolves_rescue_base_to_upload_log_endpoint(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        android = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8")
+        self.assertIn("uploadLog(tempUrl, clearAfter);", android)
+        self.assertIn('buildApiUrl(baseUrl, "upload_log")', android)
+        self.assertIn('return scheme + "://" + authority + "/api/" + apiName;', android)
+
     def test_diagnostic_pull_is_exposed_as_diagnostic_menu_item(self):
         start = self.source.index("def menu_d_diagnostic():")
         end = self.source.index("def menu_f_todo():", start)
