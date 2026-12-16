@@ -110,7 +110,7 @@ public class LanChatRecoveryConcurrencyIntegrationTest {
     }
 
     @Test
-    public void 517FragmentAckBitmapPersistsInteriorHoleAndDuplicateOutOfOrderAcks() {
+    public void fragmentAckBitmapPersists517PartInteriorHoleAndDuplicateOutOfOrderAcks() {
         Map<String, InetSocketAddress> recipients = new LinkedHashMap<>();
         recipients.put("peer-fragment-recipient",
                 new InetSocketAddress("192.0.2.77", 8888));
