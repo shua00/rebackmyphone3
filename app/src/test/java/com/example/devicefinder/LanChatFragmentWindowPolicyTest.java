@@ -15,11 +15,23 @@ public class LanChatFragmentWindowPolicyTest {
         assertFalse(LanChatFragmentWindowPolicy.isMissing(bitmap, 7));
     }
 
-    @Test public void multipleHolesResendOnlyMissingIndicesInTheCurrentWindow() {
+    @Test public void multipleHolesResendOnlyMissingIndicesBeforeLaterAck() {
         String bitmap = acknowledgedExcept(24, 2, 6, 9);
         assertArrayEquals(new int[]{2, 6},
                 LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap));
         assertEquals(0, LanChatFragmentWindowPolicy.windowStart(2));
+    }
+
+    @Test public void trailingUnacknowledgedFragmentsAreNotMistakenForLostFragments() {
+        String bitmap = "1".repeat(6) + "00" + "0".repeat(16);
+        assertArrayEquals(new int[0],
+                LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap));
+    }
+
+    @Test public void completedWindowMakesNextWindowReadyForInitialSend() {
+        String bitmap = "1".repeat(8) + "0".repeat(16);
+        assertArrayEquals(new int[]{8, 9, 10, 11, 12, 13, 14, 15},
+                LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap));
     }
 
     @Test public void completedWindowAdvancesExactlyEightFragments() {
