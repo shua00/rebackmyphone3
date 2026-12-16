@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
@@ -33,20 +34,6 @@ public class LanChatFragmentReceiveCoordinatorTest {
     private Context context;
     private LanChatStore store;
     private final Set<String> activeReceives = new HashSet<>();
-
-    private static final class CountingFragmentStore extends LanChatStore {
-        int fullSessionReads;
-        long returnedFragmentRows;
-        CountingFragmentStore(Context context, String dbName) { super(context, dbName); }
-        @Override public List<IncomingFragment> loadIncomingFragments(
-                String receiverScope, String senderPeerId, String messageId, long nowMs) {
-            List<IncomingFragment> rows = super.loadIncomingFragments(
-                    receiverScope, senderPeerId, messageId, nowMs);
-            fullSessionReads++;
-            returnedFragmentRows += rows.size();
-            return rows;
-        }
-    }
 
     @Before public void setUp() {
         context = RuntimeEnvironment.getApplication();
@@ -580,50 +567,50 @@ public class LanChatFragmentReceiveCoordinatorTest {
 
     @Test public void characterizationFullSessionReadOccursForEveryFragmentArrivalAt517Scale()
             throws Exception {
-        final String dbName = DB_NAME + "_read_count";
-        context.deleteDatabase(dbName);
-        CountingFragmentStore counted = new CountingFragmentStore(context, dbName);
-        try {
-            String body = repeat('Q', 517 * LanP2pFragments.RAW_FRAGMENT_BYTES);
-            List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
-            assertEquals(517, parts.size());
-            AtomicInteger finalAcks = new AtomicInteger();
-            AtomicInteger inboxCommits = new AtomicInteger();
+        String body = repeat('Q', 517 * LanP2pFragments.RAW_FRAGMENT_BYTES);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        assertEquals(517, parts.size());
+        AtomicInteger finalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+        AtomicInteger fullSessionReads = new AtomicInteger();
+        AtomicLong returnedFragmentRows = new AtomicLong();
 
-            for (LanP2pFragments.Fragment part : parts) {
-                LanChatFragmentReceiveCoordinator.Result result =
-                        LanChatFragmentReceiveCoordinator.receive(
-                                counted, RECEIVER, SENDER, MESSAGE + "-read-count",
-                                part.index, part.count, part.totalBytes, part.sha256,
-                                CREATED_AT, part.base64Data, "sender", NOW, () -> true,
-                                new LanChatFragmentReceiveCoordinator.AckSender() {
-                                    @Override public boolean sendFragmentAck() { return true; }
-                                    @Override public boolean sendFinalAck() {
-                                        finalAcks.incrementAndGet();
-                                        return true;
-                                    }
-                                },
-                                (assembled, name) -> {
-                                    inboxCommits.incrementAndGet();
-                                    return counted.storeIncoming(RECEIVER, SENDER,
-                                            MESSAGE + "-read-count", assembled, name,
-                                            CREATED_AT, "12:00");
-                                }, gate());
-                assertTrue("every fragment is accepted or completes the session",
-                        result.status == LanChatFragmentReceiveCoordinator.Status.PARTIAL
-                                || result.status == LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED);
-            }
-
-            assertEquals("current implementation performs one full-session SELECT per arrival",
-                    517, counted.fullSessionReads);
-            assertEquals("the cumulative returned rows expose the quadratic read pattern",
-                    133903L, counted.returnedFragmentRows);
-            assertEquals(1, inboxCommits.get());
-            assertEquals(1, finalAcks.get());
-        } finally {
-            counted.closeStore();
-            context.deleteDatabase(dbName);
+        for (LanP2pFragments.Fragment part : parts) {
+            LanChatFragmentReceiveCoordinator.Result result =
+                    LanChatFragmentReceiveCoordinator.receive(
+                            store, (scope, senderId, messageId, nowMs) -> {
+                                List<LanChatStore.IncomingFragment> rows =
+                                        store.loadIncomingFragments(scope, senderId, messageId, nowMs);
+                                fullSessionReads.incrementAndGet();
+                                returnedFragmentRows.addAndGet(rows.size());
+                                return rows;
+                            }, RECEIVER, SENDER, MESSAGE + "-read-count",
+                            part.index, part.count, part.totalBytes, part.sha256,
+                            CREATED_AT, part.base64Data, "sender", NOW, () -> true,
+                            new LanChatFragmentReceiveCoordinator.AckSender() {
+                                @Override public boolean sendFragmentAck() { return true; }
+                                @Override public boolean sendFinalAck() {
+                                    finalAcks.incrementAndGet();
+                                    return true;
+                                }
+                            },
+                            (assembled, name) -> {
+                                inboxCommits.incrementAndGet();
+                                return store.storeIncoming(RECEIVER, SENDER,
+                                        MESSAGE + "-read-count", assembled, name,
+                                        CREATED_AT, "12:00");
+                            }, gate());
+            assertTrue("every fragment is accepted or completes the session",
+                    result.status == LanChatFragmentReceiveCoordinator.Status.PARTIAL
+                            || result.status == LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED);
         }
+
+        assertEquals("current implementation performs one full-session SELECT per arrival",
+                517, fullSessionReads.get());
+        assertEquals("the cumulative returned rows expose the quadratic read pattern",
+                133903L, returnedFragmentRows.get());
+        assertEquals(1, inboxCommits.get());
+        assertEquals(1, finalAcks.get());
     }
 
     @Test public void maximumScale517FragmentMessageCommitsOnlyAfterEveryPartAndAcksOnce()
