@@ -13,7 +13,7 @@ Scope: test-only characterization and regression coverage. No runtime source, pr
    - Asserts exactly one Inbox commit and final ACK after completion.
    - Replays a completion probe and verifies final ACK recovery without a second Inbox commit.
 
-2. **517-fragment selective ACK ledger** — `LanChatRecoveryConcurrencyIntegrationTest.517FragmentAckBitmapPersistsInteriorHoleAndDuplicateOutOfOrderAcks`
+2. **517-fragment selective ACK ledger** — `LanChatRecoveryConcurrencyIntegrationTest.fragmentAckBitmapPersists517PartInteriorHoleAndDuplicateOutOfOrderAcks`
    - Persists ACKs on both sides of missing index 6.
    - Verifies later out-of-order ACKs and duplicate ACK idempotence.
    - Verifies the interior hole remains unacknowledged and does not imply whole-target delivery.
