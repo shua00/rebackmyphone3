@@ -2655,3 +2655,14 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - **证据边界：** 这证明了 route-refresh 广播窗口的 miss 结算会绕过 Peer 级 Backoff；尚不能证明所有现场 Backoff 异常均由此单一原因造成。另一个 Redmi_4X trace 中出现 directed_timeout 后 32 秒 route_missing，但两者之间有新的 Service start；由于 `lanPeerDiscoveryBackoff` 是 TrackingService 实例字段，该组记录不能作为同一 Backoff 状态被双重递增的证据。当前没有证据证明同一 discoveryTraceId 对同一 Peer 重复调用两次 `recordMiss()`。
 - 本轮仅完成只读源码/日志关联和治理文档记录；无 runtime、test、protocol、schema、workflow 或依赖修改；无 CI、APK 安装、真机新测试、生产合并或部署。Stage 0 / Phase 0 Step 1 仍未退出。
 - 下一步唯一工作：在隔离候选中为 Outbox 服务级测试增加正负控制，构造 A 固定目标 {B,C}、B 路由 refresh 到期且可响应、C 处于 Backoff 且无 fresh route；证明 B 的 refresh 不得推进 C 的 miss/backoff，也不得因该窗口向 C 造成无界 path-wide HELLO。先只新增测试/characterization，不改 runtime；取得 Android 单测和完整 CI 后再决定最小修复。
+
+
+
+### 2026-12-17 Backoff miss settlement candidate fix — Run #4030 / #4031（追加）
+
+- 候选回归测试 `outboxRetryTriggersBoundedSecondaryRefreshWhileUnrelatedPeerBackoffRemainsActive` 在 Run #4030（ID `49924120856`）执行时，新增的 C miss 不变断言失败；失败证明 route-refresh 广播窗口的 miss finalizer 会将其他处于 Backoff 的 pending Peer 再次记 miss。
+- 候选修复 SHA `2257650b4175938f022fce70e0a88f8d5f086ca3` 在 `recordPeerDiscoveryMissesAfterChallengeWindow()` 增加逐 Peer `isDue(peerId, now)` 检查。Backoff 未到期时跳过 `recordMiss()`，记录 `PEER_BACKOFF_MISS_SUPPRESSED` 及 `remainingDelayMs`；到期时维持原记账逻辑。退避常量、发送频率、协议、Python 服务均未改。
+- Run #4031 / ID `49926050483` 对应精确 SHA `2257650b4175938f022fce70e0a88f8d5f086ca3`，完整结束 `completed/success`，10/10 jobs success。Android job 实际执行 `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false`；两次 Gradle build 均显示 `BUILD SUCCESSFUL`。Python、Windows socket/lifecycle、Ubuntu/Windows 三节点模拟器、Rescue2 diagnostics simulator、Armbian minimal package jobs 均成功。
+- Artifact `app-diagnostic-and-slim-apks` ID `17058454548`，ZIP digest SHA256 `cd201a8cee55971a0f5d098f9e3db2751fb8614d38d7708d1554701f9c6d7a54`；该值不是 APK 文件哈希。尚未提取 APK 或验证设备安装身份。
+- PR #10 仍 Open / Draft / Unmerged。当前仅隔离候选通过 CI；生产 runtime 未同步、未合并、未部署，未进行真机安装/测试。Phase 0 Step 1 / Stage 0 Exit 状态不因本次 CI 自动改变，仍需独立 Exit Review。
+- 后续顺序：先只读复核候选与生产的差异范围；如安排真机测试，先下载本 Run 工件并分别计算 APK SHA256，记录 APK ↔ commit ↔ Run 的精确关系；不得直接安装未核验工件。生产同步需要单独明确授权。
