@@ -27,6 +27,12 @@ public class LanPeerRecoveryProbePlanTest {
                 LanPeerRecoveryProbePlan.burstKey(null, 12L));
     }
 
+    @Test public void aNewDiscoveryWindowCancelsOldRecoveryRetries() {
+        assertTrue(LanPeerRecoveryProbePlan.isSameDiscoveryWindow(10_000L, 10_000L));
+        assertFalse(LanPeerRecoveryProbePlan.isSameDiscoveryWindow(10_000L, 40_000L));
+        assertFalse(LanPeerRecoveryProbePlan.isSameDiscoveryWindow(10_000L, 0L));
+    }
+
     @Test public void currentListenerAndExactPathGenerationMayDispatch() {
         LanPathVersion current = version("service-a", 4L);
         assertTrue(LanPeerRecoveryProbePlan.shouldDispatch(current, current,

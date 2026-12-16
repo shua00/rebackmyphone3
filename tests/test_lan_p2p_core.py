@@ -2797,6 +2797,8 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("sendSecondaryPathPeerHello(instance, socket, lease, path)", secondary)
         self.assertIn("LanPeerRecoveryProbePlan.burstKey(", helper)
         self.assertIn("lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime()", helper)
+        self.assertIn("LanPeerRecoveryProbePlan.isSameDiscoveryWindow(", helper)
+        self.assertIn("LanPeerRecoveryProbePlan.isSameDiscoveryWindow(", secondary)
         self.assertIn("targetPeerSuffixes=", source)
         self.assertIn("scheduleLanPeerRecoveryProbeBurst(listenerInstance, \"listener-ready\")", source)
         policy = (

@@ -4623,6 +4623,10 @@ public class TrackingService extends Service implements LocationListener {
         final LanPathVersion capturedPathVersion = lease.pathVersion;
         final long capturedListenerGeneration = instance.generation;
         final String fingerprint = lease.pathFingerprint;
+        if (lastPeerDiscoveryAt <= 0L) {
+            lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime();
+        }
+        final long capturedDiscoveryWindowAt = lastPeerDiscoveryAt;
         final long[] delays = LanPeerRecoveryProbePlan.probeDelaysMs();
         for (int i = 1; i < delays.length; i++) {
             final int probeIndex = i;
@@ -4642,7 +4646,9 @@ public class TrackingService extends Service implements LocationListener {
                         capturedPathVersion, currentPathVersion,
                         capturedListenerGeneration,
                         currentInstance == null ? -1L : currentInstance.generation,
-                        serviceDestroyed, currentOwner, currentSocket, currentPlan)) {
+                        serviceDestroyed, currentOwner, currentSocket, currentPlan)
+                        || !LanPeerRecoveryProbePlan.isSameDiscoveryWindow(
+                                capturedDiscoveryWindowAt, lastPeerDiscoveryAt)) {
                     FileLogger.logD("CHAT", "Secondary P2P recovery probe discarded stale generation"
                             + " index=" + probeIndex + " path=" + fingerprint);
                     return;
@@ -10030,6 +10036,7 @@ public class TrackingService extends Service implements LocationListener {
         // The finite startup burst is itself the recovery discovery window. Keep ordinary
         // Outbox-triggered broadcasts behind the existing shared cooldown while it runs.
         lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime();
+        final long capturedDiscoveryWindowAt = lastPeerDiscoveryAt;
         final long epoch = lanPeerRecoveryProbeEpoch.incrementAndGet();
         final long[] delays = LanPeerRecoveryProbePlan.probeDelaysMs();
         int admittedCount = 0;
@@ -10050,7 +10057,9 @@ public class TrackingService extends Service implements LocationListener {
                 if (!LanPeerRecoveryProbePlan.shouldDispatch(
                         capturedPathVersion, currentPathVersion, epoch,
                         lanPeerRecoveryProbeEpoch.get(), serviceDestroyed,
-                        currentOwner, currentSocket, currentPlan)) {
+                        currentOwner, currentSocket, currentPlan)
+                        || !LanPeerRecoveryProbePlan.isSameDiscoveryWindow(
+                                capturedDiscoveryWindowAt, lastPeerDiscoveryAt)) {
                     FileLogger.logD("CHAT", "P2P recovery probe discarded stale generation"
                             + " index=" + probeIndex + " reason=" + reason);
                     return;

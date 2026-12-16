@@ -21,6 +21,10 @@ final class LanPeerRecoveryProbePlan {
                 : pathVersion.toString();
     }
 
+    static boolean isSameDiscoveryWindow(long capturedWindowAt, long currentWindowAt) {
+        return capturedWindowAt == currentWindowAt;
+    }
+
     static boolean shouldDispatch(LanPathVersion capturedPathVersion,
             LanPathVersion currentPathVersion, long capturedEpoch, long currentEpoch,
             boolean serviceDestroyed, boolean listenerStillOwner,
