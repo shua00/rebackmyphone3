@@ -1312,3 +1312,11 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 
 - 按 PR 实际 base `test/lan-multipath-unified-repair-20261213`（SHA `81404edc6b0be905a943d72bed38e48c9823b9c0`）→ head `2257650b4175938f022fce70e0a88f8d5f086ca3` 精确 compare：246 commits、72 files。该 PR diff 包含多项 Android runtime/test、`rescue2.py`（+262/-66）及 `lan_p2p_core.py`（+3/-2），但不包含 `server2.py` 变更。最新 Backoff 修复提交自身仅修改 `TrackingService.java`。
 - 另将候选 head 与生产权威分支直接比较会得到 1284 ahead / 100 behind、diverged，且生产与测试分支存在大范围历史差异；该结果不能作为可安全合并依据。PR base 本身是测试分支，不是生产分支。故 PR #10 继续保持 Open/Draft/Unmerged；本轮不合并、不 cherry-pick、不向生产同步。生产分支仅有本次三份治理文档追加。
+
+
+### 3.44 测试分支持续迭代与生产分支权威文档原则（2026-12-17）
+
+- 用户明确确认：未经用户明确授权，任何候选改动均不得并入生产权威分支；当前及后续工作继续在测试分支/隔离候选分支迭代、验证和修复。
+- 生产分支 `feature/lan-p2p-v2-only` 继续作为项目权威文档与治理状态中心。工作进展、证据、风险、CI 结果、分支关系、待办及决策记录应同步写入生产分支的治理文档；此类文档同步不代表候选 runtime/test/workflow 代码获准进入生产。
+- 测试分支的 runtime、tests、workflow、Python 服务等改动均留在测试/隔离分支。不得因 CI 通过、PR 存在或文档已同步而推定生产合并授权。PR merge、cherry-pick、生产代码同步、部署及真机安装仍需分别遵守用户明确授权与既定验证门槛。
+- 本原则覆盖此前任何“下一步以生产 HEAD 建候选并准备生产化”的建议；除非用户之后明确改变授权，本项目后续默认只在测试分支继续迭代，生产分支只维护权威文档。
