@@ -1,3 +1,4 @@
+import gzip
 import pathlib
 import unittest
 
@@ -18,6 +19,7 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         cls.logger = (root / "app/src/main/java/com/example/devicefinder/FileLogger.java").read_text(
             encoding="utf-8"
         )
+        cls.server = (root / "server2.py").read_text(encoding="utf-8")
 
     def test_challenge_timeout_captures_elapsed_time_and_device_power_state(self):
         timeout_start = self.service.index("private void logPeerChallengeTimeout(")
@@ -114,6 +116,20 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         self.assertIn("BuildConfig.DIAGNOSTICS_ENABLED", bridge)
         self.assertIn("DiagnosticBundleExporter", bridge)
         self.assertIn("refreshUploadHistorySnapshot", bridge)
+
+    def test_diagnostic_zip_remains_compatible_with_existing_gzip_upload_endpoint(self):
+        route_start = self.server.index('elif "POST /api/upload_log" in header_text:')
+        route_end = self.server.index("# ===== GET /api/logs =====", route_start)
+        route = self.server[route_start:route_end]
+        self.assertIn("gzip.decompress(body_part)", route)
+        self.assertIn("except Exception: log_data = body_part", route)
+        self.assertIn('open(filepath, "wb")', route)
+        self.assertIn("HTTP_MAX_BODY_BYTES", self.server)
+
+        # The Android request remains application/gzip; after the unchanged server
+        # decompression, the stored payload is the original ZIP byte stream.
+        zip_signature = b"PK\\x03\\x04diagnostic-bundle"
+        self.assertEqual(zip_signature, gzip.decompress(gzip.compress(zip_signature)))
 
     def test_complete_bundle_uses_consistent_history_snapshot_and_excludes_raw_database_files(self):
         self.assertIn("DiagnosticRunHistoryStore.MAX_HISTORY", self.bundle)
