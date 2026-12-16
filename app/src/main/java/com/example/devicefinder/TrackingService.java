@@ -3269,8 +3269,6 @@ public class TrackingService extends Service implements LocationListener {
                         incomplete = true;
                         continue;
                     }
-                    wifiNetworks.add(network);
-                    wifiLinksByNetwork.put(network, links);
                     boolean foundIpv4 = false;
                     for (LinkAddress item : links.getLinkAddresses()) {
                         if (item == null || !(item.getAddress() instanceof java.net.Inet4Address)) continue;
@@ -3282,7 +3280,13 @@ public class TrackingService extends Service implements LocationListener {
                                 computeLanBroadcastAddress(address, prefix)));
                         foundIpv4 = true;
                     }
-                    if (!foundIpv4) incomplete = true;
+                    if (foundIpv4) {
+                        wifiNetworks.add(network);
+                        wifiLinksByNetwork.put(network, links);
+                    }
+                    // A Wi-Fi Network with valid interface metadata but no usable LAN IPv4
+                    // is not itself a publishable path. It must not poison an independent
+                    // local-interface/AP candidate. Missing metadata above remains fail-closed.
                 } else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
                         || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                     LinkProperties links = reader.getLinkProperties(network);
@@ -6142,9 +6146,15 @@ public class TrackingService extends Service implements LocationListener {
                     if (previous != observed) {
                         FileLogger.logD("CHAT", "Soft AP state observed: " + previous + " -> " + observed);
                     }
+                    if (!observed.shouldReconcilePathSnapshot()) {
+                        FileLogger.logD("CHAT", "Soft AP transition is intermediate/unknown; "
+                                + "retain current LAN Path Set state=" + observed);
+                        return;
+                    }
                 }
-                // Tether-state broadcasts trigger a fresh interface snapshot, but do not
-                // overwrite Soft AP state: tethering can also describe non-Wi-Fi interfaces.
+                // Tether-state broadcasts still reconcile independently. For Soft AP, only
+                // stable terminal/active states trigger a snapshot; ENABLING/DISABLING must
+                // not publish a transiently incomplete topology.
                 requestLanPathReconcile("hotspot/tethering event: " + action);
             }
         };
