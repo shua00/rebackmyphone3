@@ -6275,6 +6275,8 @@ public class TrackingServiceLifecycleTest {
                     peerBackoff.isDue(offlinePeerC, nowElapsed + 1_000L));
             assertEquals(LanPeerDiscoveryBackoff.SECOND_RETRY_DELAY_MS,
                     peerBackoff.remainingDelayMs(offlinePeerC, nowElapsed, 0L));
+            final int offlinePeerMissesBeforeRefresh =
+                    peerBackoff.consecutiveMisses(offlinePeerC);
 
             java.util.Map<String, InetSocketAddress> fixedRecipients =
                     new java.util.LinkedHashMap<>();
@@ -6390,6 +6392,9 @@ public class TrackingServiceLifecycleTest {
             // 2.5s peer challenge window. Let that durable window expire, but stay inside the
             // shared 30s path-discovery cooldown for the next explicit Outbox wake.
             Thread.sleep(LanChatRetryPolicy.FIRST_DISCOVERY_WINDOW_MS);
+            assertEquals("B's aged-route discovery window must not advance C's independent peer backoff",
+                    offlinePeerMissesBeforeRefresh,
+                    peerBackoff.consecutiveMisses(offlinePeerC));
 
             observer.socket.setSoTimeout(450);
             retry.invoke(serviceA, false);
