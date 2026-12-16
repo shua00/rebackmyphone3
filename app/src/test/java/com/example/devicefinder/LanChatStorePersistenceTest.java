@@ -1439,4 +1439,66 @@ public class LanChatStorePersistenceTest {
         assertEquals(0, store.loadPending(10).size());
     }
 
+
+    @Test
+    public void stalePathReservationCanBeRefundedWithoutTouchingAckOrNewerAttempt() {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-reservation-peer", new InetSocketAddress("192.0.2.121", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-reservation-cas", "desktop-peer", "reservation body", 1234L, routes));
+
+        long firstReservation = 1_800_000_000_000L;
+        assertTrue(store.markAttempt("android-reservation-cas", "android-reservation-peer",
+                "192.0.2.121:8888", "", firstReservation));
+        assertTrue("exact stale reservation must be refundable",
+                store.releaseAttemptReservation("android-reservation-cas",
+                        "android-reservation-peer", "192.0.2.121:8888", firstReservation));
+        LanChatStore.Target target = store.loadTargets("android-reservation-cas").get(0);
+        assertEquals(0, target.attemptCount);
+        assertEquals("pending", target.status);
+
+        long ackRaceReservation = firstReservation + 1L;
+        assertTrue(store.markAttempt("android-reservation-cas", "android-reservation-peer",
+                "192.0.2.121:8888", "", ackRaceReservation));
+        assertTrue(store.acknowledge("android-reservation-cas", "android-reservation-peer"));
+        assertFalse("ACK must win over a late stale-reservation refund",
+                store.releaseAttemptReservation("android-reservation-cas",
+                        "android-reservation-peer", "192.0.2.121:8888", ackRaceReservation));
+        target = store.loadTargets("android-reservation-cas").get(0);
+        assertEquals("acked", target.status);
+        assertEquals(1, target.attemptCount);
+    }
+
+    @Test
+    public void newerPathAttemptWinsOverLateRefundAndRefundReopensRetryPausedOutbox() {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-reservation-peer", new InetSocketAddress("192.0.2.122", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-reservation-newer", "desktop-peer", "newer reservation body", 1234L, routes));
+
+        long first = 1_800_000_000_100L;
+        assertTrue(store.markAttempt("android-reservation-newer", "android-reservation-peer",
+                "192.0.2.122:8888", "", first));
+        assertTrue(store.markAttempt("android-reservation-newer", "android-reservation-peer",
+                "192.0.2.123:8888", "", first + 1L));
+        assertFalse("late Path A refund must not decrement Path B reservation",
+                store.releaseAttemptReservation("android-reservation-newer",
+                        "android-reservation-peer", "192.0.2.122:8888", first));
+        assertEquals(2, store.loadTargets("android-reservation-newer").get(0).attemptCount);
+
+        for (int i = 2; i < LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS; i++) {
+            assertTrue(store.markAttempt("android-reservation-newer", "android-reservation-peer",
+                    "192.0.2." + (123 + i) + ":8888", "", first + i + 1L));
+        }
+        assertEquals("retry_paused", store.loadRecentDeliverySummaries(5).get(0).state);
+        long lastReservation = first + LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS;
+        assertTrue("the exact unsent final reservation must be refundable",
+                store.releaseAttemptReservation("android-reservation-newer",
+                        "android-reservation-peer",
+                        "192.0.2." + (122 + LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS) + ":8888",
+                        lastReservation));
+        assertEquals("pending", store.loadRecentDeliverySummaries(5).get(0).state);
+        assertEquals(LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS - 1,
+                store.loadTargets("android-reservation-newer").get(0).attemptCount);
+    }
 }

@@ -252,4 +252,50 @@ public class LanChatDispatchContextTest {
         }
     }
 
+
+    @Test public void peerRouteGuardRejectsDatagramInsidePathDispatchGate() throws Exception {
+        LanNetworkPath path = path();
+        LanPathLifecycle lifecycle = new LanPathLifecycle("context-target-guard-epoch");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(new LanChatPathRegistry());
+        DatagramSocket senderSocket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        DatagramSocket receiverSocket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+        receiverSocket.setSoTimeout(150);
+        try {
+            LanChatListenerRuntime.Lease lease = runtime.register(
+                    path.snapshotFingerprint(), senderSocket, version, owner);
+            LanChatDispatchContext context = LanChatDispatchContext.capture(
+                    runtime, senderSocket, path.snapshotFingerprint(), lease.generation);
+            assertNotNull(context);
+            LanChatPathDatagramSender sender = new LanChatPathDatagramSender(
+                    new LanDispatchGate("context-target-guard-epoch"), lifecycle);
+            AtomicBoolean guardChecked = new AtomicBoolean(false);
+            byte[] payload = new byte[]{1, 2, 3};
+            java.net.DatagramPacket packet = new java.net.DatagramPacket(
+                    payload, payload.length, InetAddress.getByName("127.0.0.1"),
+                    receiverSocket.getLocalPort());
+            try {
+                sender.send(context, packet, () -> {
+                    guardChecked.set(true);
+                    return false;
+                });
+                fail("stale Peer×Path binding must prevent the datagram");
+            } catch (java.io.IOException expected) {
+                assertTrue(expected.getMessage().contains("authorization failed")
+                        || expected.getMessage().contains("stale"));
+            }
+            assertTrue("target guard must execute inside dispatch admission", guardChecked.get());
+            try {
+                receiverSocket.receive(new java.net.DatagramPacket(new byte[8], 8));
+                fail("guard rejection must happen before socket.send");
+            } catch (java.net.SocketTimeoutException expected) {
+                // Expected: no datagram crossed the final Path Gate.
+            }
+        } finally {
+            senderSocket.close();
+            receiverSocket.close();
+        }
+    }
 }

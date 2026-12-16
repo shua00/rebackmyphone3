@@ -9475,6 +9475,9 @@ public class TrackingService extends Service implements LocationListener {
                         byte[] peerData = preparedPeerPackets.get(peerId);
                         java.util.List<byte[]> peerFragments = preparedPeerFragmentPackets.get(peerId);
                         boolean dispatchedAny = false;
+                        long targetAttemptReservedAt = 0L;
+                        String attemptedEndpoint = peer == null || peer.getAddress() == null ? ""
+                                : peer.getAddress().getHostAddress() + ":" + peer.getPort();
                         try {
                             // Resolve the immutable packet before charging the durable send budget.
                             // A missing prebuilt frame is a local preparation failure, not a UDP attempt.
@@ -9485,7 +9488,6 @@ public class TrackingService extends Service implements LocationListener {
                                     continue;
                                 }
                             }
-                            String attemptedEndpoint = peer.getAddress().getHostAddress() + ":" + peer.getPort();
                             if (peerFragments != null) {
                                 if (!store.initializeTargetFragmentProgress(messageId, peerId, peerFragments.size())) {
                                     FileLogger.log(this, "CHAT", "⚠️ 分片进度初始化失败，停止目标发送 message="
@@ -9505,9 +9507,11 @@ public class TrackingService extends Service implements LocationListener {
                             }
                             long targetAttemptDbStartedAt = android.os.SystemClock.elapsedRealtime();
                             boolean targetAttemptAllowed;
+                            targetAttemptReservedAt = nextLanChatAttemptReservationTimestamp();
                             try {
                                 targetAttemptAllowed = store != null
-                                        && store.markAttempt(messageId, peerId, attemptedEndpoint, "");
+                                        && store.markAttempt(messageId, peerId, attemptedEndpoint, "",
+                                                targetAttemptReservedAt);
                             } finally {
                                 long targetAttemptDbMs = android.os.SystemClock.elapsedRealtime() - targetAttemptDbStartedAt;
                                 if (targetAttemptDbMs >= 50L) {
@@ -9565,7 +9569,18 @@ public class TrackingService extends Service implements LocationListener {
                                         + " end=" + windowEnd + " count=" + peerFragments.size()
                                         + " dispatched=" + dispatchedAny);
                             }
-                            if (!dispatchedAny) continue;
+                            if (!dispatchedAny) {
+                                // A helper may have handled a stale-path fallback internally.
+                                // The exact timestamp CAS prevents refunding a newer Path B attempt.
+                                if (targetAttemptReservedAt > 0L
+                                        && (!peerDispatchContext.isCurrent()
+                                            || !isCurrentLanChatTargetBinding(routeBinding, socket,
+                                                    socketGeneration, peerId, peer))) {
+                                    store.releaseAttemptReservation(messageId, peerId,
+                                            attemptedEndpoint, targetAttemptReservedAt);
+                                }
+                                continue;
+                            }
                             final String successfulEndpoint = peer.getAddress().getHostAddress() + ":" + peer.getPort();
                             final LanChatStore endpointStore = store;
                             try {
@@ -9596,6 +9611,19 @@ public class TrackingService extends Service implements LocationListener {
                             handleLanChatPrimaryDispatchFailure(
                                     messageId, peerId, routeBinding, peerData, peerFragments, store, e,
                                     dispatchedAny);
+                            // A retired route/Lease rejected the first datagram. Refund only
+                            // this exact reservation; a fallback reservation or ACK wins CAS.
+                            if (!dispatchedAny && targetAttemptReservedAt > 0L
+                                    && (!peerDispatchContext.isCurrent()
+                                        || !isCurrentLanChatTargetBinding(routeBinding, socket,
+                                                socketGeneration, peerId, peer))) {
+                                boolean released = store.releaseAttemptReservation(messageId, peerId,
+                                        attemptedEndpoint, targetAttemptReservedAt);
+                                if (released) {
+                                    FileLogger.logD("CHAT", "P2P stale Path reservation refunded peer="
+                                            + peerId + " message=" + messageId);
+                                }
+                            }
                         }
                     }
 
@@ -9787,6 +9815,18 @@ public class TrackingService extends Service implements LocationListener {
      * failure. This is an immediate same-message recovery, not a new Outbox retry: the
      * existing per-peer durable attempt budget is charged once per distinct endpoint.
      */
+    private static final java.util.concurrent.atomic.AtomicLong LAN_CHAT_ATTEMPT_RESERVATION_CLOCK =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /** Unique wall-clock reservation token; monotonic within this Service process. */
+    private long nextLanChatAttemptReservationTimestamp() {
+        while (true) {
+            long previous = LAN_CHAT_ATTEMPT_RESERVATION_CLOCK.get();
+            long next = Math.max(System.currentTimeMillis(), previous + 1L);
+            if (LAN_CHAT_ATTEMPT_RESERVATION_CLOCK.compareAndSet(previous, next)) return next;
+        }
+    }
+
     private boolean tryLanChatFallbackDispatch(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             java.util.List<byte[]> peerFragments, LanChatStore store) {
@@ -9810,7 +9850,9 @@ public class TrackingService extends Service implements LocationListener {
                     fallback.route.pathFingerprint, fallback.route.listenerGeneration);
             if (context == null || !context.isCurrent()) continue;
             String endpointKey = endpoint.getAddress().getHostAddress() + ":" + endpoint.getPort();
-            if (!store.markAttempt(messageId, peerId, endpointKey, "primary-path-failed")) {
+            final long fallbackAttemptReservedAt = nextLanChatAttemptReservationTimestamp();
+            if (!store.markAttempt(messageId, peerId, endpointKey, "primary-path-failed",
+                    fallbackAttemptReservedAt)) {
                 // The endpoint may already have been tried in this retry tier or the
                 // durable retry budget may have been exhausted; do not bypass that gate.
                 continue;
@@ -9821,8 +9863,12 @@ public class TrackingService extends Service implements LocationListener {
                     DatagramPacket packet = new DatagramPacket(peerData, peerData.length,
                             endpoint.getAddress(), endpoint.getPort());
                     if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
-                            lanSocketGeneration.get(), peerId, endpoint)) continue;
-                    dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, packet, "CHAT_UNICAST_FALLBACK", -1, false);
+                            lanSocketGeneration.get(), peerId, endpoint)) {
+                        store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                                fallbackAttemptReservedAt);
+                        continue;
+                    }
+                    dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, packet, "CHAT_UNICAST_FALLBACK", -1, false, fallback);
                 } else {
                     if (peerFragments == null || peerFragments.isEmpty()
                             || !store.initializeTargetFragmentProgress(
@@ -9839,18 +9885,26 @@ public class TrackingService extends Service implements LocationListener {
                     for (int i = windowStart; i < windowEnd; i++) {
                         if (bitmap.charAt(i) == '1') continue;
                         if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
-                                lanSocketGeneration.get(), peerId, endpoint)) break;
+                                lanSocketGeneration.get(), peerId, endpoint)) {
+                            store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                                    fallbackAttemptReservedAt);
+                            break;
+                        }
                         byte[] bytes = peerFragments.get(i);
                         dispatched |= dispatchLanChatTargetPacket(messageId, peerId, store, context,
                                 new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
-                                "CHAT_FRAGMENT_UNICAST_FALLBACK", i, false);
+                                "CHAT_FRAGMENT_UNICAST_FALLBACK", i, false, fallback);
                     }
                     if (!dispatched && firstMissing < 0) {
                         byte[] bytes = peerFragments.get(peerFragments.size() - 1);
                         dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context,
                                 new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
-                                "CHAT_FRAGMENT_COMPLETION_FALLBACK", -1, true);
+                                "CHAT_FRAGMENT_COMPLETION_FALLBACK", -1, true, fallback);
                     }
+                }
+                if (!dispatched && !context.isCurrent()) {
+                    store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                            fallbackAttemptReservedAt);
                 }
                 if (dispatched) {
                     boolean persisted = store.recordSuccessfulSendEndpoint(
@@ -9862,6 +9916,12 @@ public class TrackingService extends Service implements LocationListener {
                     return true;
                 }
             } catch (Exception failure) {
+                if (!dispatched && (!context.isCurrent()
+                        || !isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
+                                lanSocketGeneration.get(), peerId, endpoint))) {
+                    store.releaseAttemptReservation(messageId, peerId, endpointKey,
+                            fallbackAttemptReservedAt);
+                }
                 if (failure instanceof java.io.IOException && !dispatched) {
                     recordLanChatDispatchFailure(fallback);
                 }
@@ -9936,7 +9996,7 @@ public class TrackingService extends Service implements LocationListener {
                         primaryBinding.route.endpoint.getAddress(),
                         primaryBinding.route.endpoint.getPort());
                 dispatchedAny |= dispatchLanChatTargetPacket(messageId, peerId, store,
-                        primaryContext, packet, kind, i, false);
+                        primaryContext, packet, kind, i, false, primaryBinding);
             }
             if (!dispatchedAny && firstMissing < 0) {
                 byte[] bytes = peerFragments.get(peerFragments.size() - 1);
@@ -9948,7 +10008,7 @@ public class TrackingService extends Service implements LocationListener {
                     throw new java.net.SocketException("stale primary completion-probe binding");
                 }
                 dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store,
-                        primaryContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                        primaryContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true, primaryBinding);
             }
             return dispatchedAny;
         } catch (Exception failure) {
@@ -9966,7 +10026,7 @@ public class TrackingService extends Service implements LocationListener {
             java.util.List<byte[]> peerFragments) {
         try {
             return dispatchLanChatTargetPacket(messageId, peerId, store, primaryContext,
-                    packet, kind, -1, false);
+                    packet, kind, -1, false, primaryBinding);
         } catch (Exception failure) {
             handleLanChatPrimaryDispatchFailure(
                     messageId, peerId, primaryBinding, peerData, peerFragments, store, failure, false);
@@ -9977,10 +10037,24 @@ public class TrackingService extends Service implements LocationListener {
     private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
             LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
+        return dispatchLanChatTargetPacket(messageId, peerId, store, context, packet,
+                kind, fragmentIndex, completionProbe, null);
+    }
+
+    private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
+            LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
+            String kind, int fragmentIndex, boolean completionProbe,
+            LanChatPathRegistry.RouteBinding targetBinding) throws Exception {
         if (store == null || store != lanChatStore) return false;
         return lanChatTargetDatagramDispatcher.dispatchIfPending(
                 messageId, peerId, fragmentIndex, completionProbe,
-                () -> sendLanUdpPacket(context, packet, kind));
+                () -> {
+                    if (targetBinding == null) {
+                        sendLanUdpPacket(context, packet, kind);
+                    } else {
+                        sendLanUdpPacket(context, packet, kind, targetBinding, peerId);
+                    }
+                });
     }
 
     /**
@@ -9988,6 +10062,27 @@ public class TrackingService extends Service implements LocationListener {
      * on the socket monitor. A concurrent close is surfaced as IOException and the durable
      * outbox retains the message for the next valid socket generation.
      */
+    private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind,
+            LanChatPathRegistry.RouteBinding targetBinding, String peerId) throws java.io.IOException {
+        if (dispatchContext == null || packet == null || targetBinding == null
+                || peerId == null || peerId.isEmpty()) {
+            throw new java.net.SocketException("Peer route admission context unavailable");
+        }
+        long sendStarted = android.os.SystemClock.elapsedRealtime();
+        lanChatPathDatagramSender.send(dispatchContext, packet, () ->
+                isCurrentLanChatTargetBinding(targetBinding, dispatchContext.socket,
+                        dispatchContext.listenerGeneration, peerId,
+                        new java.net.InetSocketAddress(packet.getAddress(), packet.getPort())));
+        long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
+        if (sendMs >= 250L) {
+            FileLogger.log(this, "UDP", "P2P UDP slow target dispatch kind=" + kind
+                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
+        } else if (sendMs >= 50L) {
+            FileLogger.logD("UDP", "slow target send kind=" + kind
+                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
+        }
+    }
+
     private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind)
             throws java.io.IOException {
         if (dispatchContext == null || packet == null || dispatchContext.socket == null

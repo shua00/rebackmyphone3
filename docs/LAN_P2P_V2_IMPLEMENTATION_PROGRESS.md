@@ -3227,3 +3227,15 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - 最终 CI Run [#3928](https://github.com/shua00/rebackmyphone3/actions/runs/49706330804)，head SHA 与 Candidate 代码 SHA 一致，completed/success，10/10 Jobs success。Python 733 tests / 2 skipped；Android `testDebugUnitTest`、Debug APK、Slim Release APK 通过；Windows/Linux Socket Binding、Server2 生命周期、Rescue2 Windows/Ubuntu、三节点模拟器、Armbian 最小包全部通过。
 - Android Artifact `app-diagnostic-and-slim-apks` ID `16957413489`，ZIP 907,351 bytes，SHA-256 `a2f8ea8beb68ca01d4f58f4ca7576baa148f1893f519f003f7f5c52d5a2b7096`；Armbian Artifact ID `16958051254`，123,281 bytes，SHA-256 `6e1d12f99158ca6ebe2f4c4945f8f3086448e7fb67702cd60be92ce9ef8e4f9c`。
 - **证据边界：** 本阶段关闭 P1 Candidate 自动化验收，不代表 Android OEM 真机重启恢复、AP/STA/VPN 切换和真实局域网 beacon 丢包恢复已经验收。真机下一轮需观察 primary/secondary `peer.hello` 的立即/2s/5s 探测、旧代任务丢弃、Outbox fixedTargets/Peer suffixes 与 ACK 回收；重点仍是 ZTE Android 11 与 Redmi 4X。生产未合并、未部署；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+## 2026-12-16：第二阶段 Outbox 预留与 Peer×Path 最终准入统一（Candidate 实现，CI 待验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；本批基于 P1 完成后的 `40b3354ee2db0a48268bf806dda175ea87bc0a87`，仅 Candidate 代码/测试/文档。
+- 第一阶段审计发现：目标级 `markAttempt()` 在 SQLite 事务中预留预算后，到 Path Dispatch Gate 最终授权前存在时间窗口；仅在 Gate 拒绝旧 Path 时，目标 attempt_count 仍可能被消耗。旧实现也只在最终发送时校验 Listener Lease，没有在 Path Gate 内再次校验 Peer×Path RouteBinding。
+- `LanChatStore.markAttempt()` 增加显式 reservation timestamp 重载；`releaseAttemptReservation()` 使用 SQLite 事务与精确 CAS（Message ID、Peer ID、status、endpoint、reservation timestamp）退还尚未发送的那一次预算。若 ACK 已提交或 Path B 的新 reservation 已覆盖旧 token，退款更新为 0 行，不会回滚 ACK 或扣减新路径预算。退款把目标恢复为 pending；若原 Outbox 因最后一次预算预留而进入 retry_paused，则在仍有预算的条件下恢复 pending。没有 schema 变更。
+- `TrackingService` 为 Primary/Path B attempt 使用进程内单调墙钟 token；只有在没有任何 datagram 发出且精确 Path/Listener/RouteBinding 已失效时才尝试退款。真实 socket send failure、已发出的部分 fragment window、正常 ACK 命中均不退款。Path B 的新 token 会自然覆盖 Path A token，旧路径退款不能误减 Path B 的预算。
+- `LanChatPathDatagramSender` 新增可选 Peer×Path guard。固定目标单播/分片的 RouteBinding 作为不可变发送上下文传入，最终 guard 在 Service Read + Path Read Gate 内、紧邻 `socket.send()` 前重新验证精确 RouteBinding、Listener Lease、Peer 和 Endpoint；数据库、编码、等待与重试均不进入 Gate。ACK/fragment ACK 原有 target gate 与 SQLite 事务语义不变。
+- 新增 Robolectric Store 回归：精确旧 reservation 可退款；ACK 先完成则退款失败；Path B 新 reservation 覆盖 Path A token 后旧退款失败；最后一次预算预留导致 retry_paused 时，精确未发送退款恢复 pending。新增 DispatchContext 回归验证最终 Peer×Path guard 拒绝时数据报不会越过 Path Gate；新增 Python 源码契约验证 CAS 与 Gate 内最终 guard。
+- 本批不改固定收件人集合、Peer Backoff、Outbox 7 天 TTL、发现窗口、消息协议、数据库 schema、依赖或生产权威分支。PR 不合并、不部署。
+- **待验收：** 完整 CI 必须覆盖 Android unit tests/Debug/Slim APK、Python、Windows/Linux 三节点、Server2、Rescue2 与 Armbian。CI 通过后仍需第三阶段覆盖延迟路由查询、双路径切换、重启、旧任务迟到、多 Peer 独立恢复、重复 ACK 与 7 条积压消息；之后才进入 ZTE/Redmi 真机验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+

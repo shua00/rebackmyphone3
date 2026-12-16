@@ -22,7 +22,21 @@ final class LanChatPathDatagramSender {
         this.lifecycle = lifecycle;
     }
 
+    interface DispatchGuard {
+        boolean isCurrent();
+    }
+
     void send(LanChatDispatchContext context, DatagramPacket packet) throws IOException {
+        send(context, packet, null);
+    }
+
+    /**
+     * The optional target guard runs inside the same Service/Path read-gate critical section
+     * as socket.send(). This binds the final datagram to the exact Peer×Path RouteBinding,
+     * not merely to a still-live Listener Lease.
+     */
+    void send(LanChatDispatchContext context, DatagramPacket packet, DispatchGuard targetGuard)
+            throws IOException {
         if (context == null || packet == null || context.socket == null || context.socket.isClosed()) {
             throw new SocketException("UDP socket or Lease context unavailable before send");
         }
@@ -31,6 +45,9 @@ final class LanChatPathDatagramSender {
         try {
             dispatched = context.dispatch(gate, lifecycle, () -> {
                 if (socket.isClosed()) throw new SocketException("UDP socket closed inside dispatch gate");
+                if (targetGuard != null && !targetGuard.isCurrent()) {
+                    throw new SocketException("Peer route binding expired inside dispatch gate");
+                }
                 socket.send(packet);
             });
         } catch (IOException failure) {
