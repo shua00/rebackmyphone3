@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Build;
 
 import com.example.devicefinder.BuildInfo;
+import com.example.devicefinder.FileLogger;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -11,7 +12,6 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -111,6 +111,9 @@ public final class DiagnosticBundleExporter {
         if (directory == null || !directory.isDirectory())
             throw new IOException("Application external-files directory is unavailable");
 
+        // FileLogger writes asynchronously; this one-shot barrier makes the export include
+        // every log write queued before the user requested the bundle.
+        boolean runtimeLogsFlushed = FileLogger.flushPendingWrites(5000L);
         File history = refreshHistorySnapshot(context);
         List<File> candidates = listRuntimeLogs(directory);
         List<File> includedLogs = selectBoundedLogs(candidates);
@@ -140,6 +143,7 @@ public final class DiagnosticBundleExporter {
                 for (String name : omittedLogs) omitted.put(name);
                 manifest.put("omittedRuntimeLogs", omitted);
                 manifest.put("runtimeLogTruncated", !omittedLogs.isEmpty());
+                manifest.put("runtimeLogFlushComplete", runtimeLogsFlushed);
                 manifest.put("databasePolicy",
                         "Diagnostic history is exported as a committed SQLite API snapshot; raw DB/WAL files are intentionally excluded.");
                 manifest.put("privacyNote",
