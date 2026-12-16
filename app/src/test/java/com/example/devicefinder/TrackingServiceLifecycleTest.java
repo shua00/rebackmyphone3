@@ -545,6 +545,20 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void coreAndLanListenerReadinessAreIndependentCapabilities() {
+        assertEquals("UNKNOWN", TrackingService.resolveLanListenerState(
+                false, false, false, false));
+        assertEquals("UNAVAILABLE_NO_PATH", TrackingService.resolveLanListenerState(
+                true, false, false, false));
+        assertEquals("STARTING", TrackingService.resolveLanListenerState(
+                true, true, false, false));
+        assertEquals("READY", TrackingService.resolveLanListenerState(
+                true, true, true, false));
+        assertEquals("DESTROYED", TrackingService.resolveLanListenerState(
+                true, true, true, true));
+    }
+
+    @Test
     public void recoveredCompletePathPlanUpgradesLegacyPrimaryListenerOwnership() {
         LanChatListenerInstance legacy =
                 new LanChatListenerInstance("wifi:legacy-primary", 1L);
@@ -597,6 +611,9 @@ public class TrackingServiceLifecycleTest {
                     (LanChatListenerPathPlan) field(service, "lanChatListenerPathPlan");
             assertNotNull(plan);
             assertEquals(LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE, plan.primary().kind);
+            assertEquals("STARTING", trackingField(service, "lanListenerState"));
+            assertFalse("a running flag without concrete socket/thread/Lease cannot publish LAN READY",
+                    booleanField(service, "lanListenerReady"));
 
             refresh.invoke(service, "incomplete refresh after publication", null, null);
             assertTrue("transient snapshot failure must retain prior readiness",
@@ -612,6 +629,8 @@ public class TrackingServiceLifecycleTest {
                     booleanField(service, "lanChatPathPlanReady"));
             assertNull("complete empty snapshot must be represented distinctly from not-ready",
                     field(service, "lanChatListenerPathPlan"));
+            assertEquals("UNAVAILABLE_NO_PATH", trackingField(service, "lanListenerState"));
+            assertFalse(booleanField(service, "lanListenerReady"));
 
             // A non-empty transport digest must not bypass the modern empty-plan admission gate.
             setField(service, "wifiLanFingerprint", "transport|wlan0|192.168.91.2/24");
