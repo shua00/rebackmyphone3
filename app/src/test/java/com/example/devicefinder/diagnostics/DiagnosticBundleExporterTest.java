@@ -64,6 +64,7 @@ public class DiagnosticBundleExporterTest {
         Map<String, byte[]> entries = readZip(encoded.toByteArray());
         assertTrue(entries.containsKey("logs/device_log.txt"));
         assertTrue(entries.containsKey("reports/diagnostic_history.json"));
+        assertTrue(entries.containsKey("collection_status.json"));
         assertTrue(entries.containsKey("manifest.json"));
         assertFalse(entries.containsKey("diagnostic_run_history.db"));
         assertFalse(entries.containsKey("diagnostic_run_history.db-wal"));
@@ -80,7 +81,18 @@ public class DiagnosticBundleExporterTest {
         assertTrue(manifest.contains("sha256"));
         assertTrue(manifest.contains("runtimeLogTruncated"));
         assertTrue(manifest.contains("runtimeLogFlushComplete"));
+        assertTrue(manifest.contains("capturedAtElapsedRealtimeMs"));
+        assertTrue(manifest.contains("bootId"));
+        assertTrue(manifest.contains("collectionStatusPath"));
         assertTrue(manifest.contains("raw DB/WAL files are intentionally excluded"));
+
+        String collection = new String(entries.get("collection_status.json"),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(collection.contains("runtime_logs"));
+        assertTrue(collection.contains("candidateFileCount"));
+        assertTrue(collection.contains("includedFileCount"));
+        assertTrue(collection.contains("diagnostic_history"));
+        assertTrue(collection.contains("\\"reportCount\\":1"));
     }
 
     @Test public void uploadSnapshotIsDerivedFromCommittedHistoryAndReplacedAtomically()
