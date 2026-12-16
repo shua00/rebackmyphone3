@@ -6972,16 +6972,17 @@ class AndroidLanChatFragmentWindowAdvanceTests(unittest.TestCase):
         worker = extract_java_method(source, "private void advanceLanChatFragmentWindow(")
         scheduler = extract_java_method(source, "private void scheduleLanChatFragmentWindowAdvance(")
         ack_handler = extract_java_method(source, "private void processAuthenticatedLanChatFragmentAck(")
-        window_policy = (
-            repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentWindowPolicy.java"
+        dispatcher = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentRetryDispatcher.java"
         ).read_text(encoding="utf-8")
-        self.assertIn("LanChatFragmentWindowPolicy.firstMissing(bitmap)", worker)
-        self.assertIn("LanChatFragmentWindowPolicy.windowStart(firstMissing)", worker)
-        self.assertIn("LanChatFragmentWindowPolicy.windowEnd(firstMissing, packets.size())", worker)
-        self.assertIn("LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap)", worker)
-        self.assertIn("firstMissing % WINDOW_SIZE == 0", window_policy)
-        self.assertIn("start + WINDOW_SIZE", window_policy)
-        self.assertIn("only holes preceding a later ACK", window_policy)
+        self.assertIn("LanChatFragmentRetryDispatcher.dispatch(", worker)
+        self.assertIn("ingressContext::isCurrent", worker)
+        self.assertIn("dispatchLanChatTargetPacket(", worker)
+        self.assertIn('"CHAT_FRAGMENT_SELECTIVE_RETRY"', worker)
+        self.assertIn("index, false", worker)
+        self.assertIn("LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap)", dispatcher)
+        self.assertIn("dispatch.isCurrent()", dispatcher)
+        self.assertIn("dispatch.send(index)", dispatcher)
         self.assertIn("retryBudgetCharged=false", worker)
         self.assertNotIn("markAttempt(", worker)
         self.assertNotIn("lanChatTransmitLock", worker)

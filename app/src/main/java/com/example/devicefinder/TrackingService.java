@@ -11383,23 +11383,20 @@ public class TrackingService extends Service implements LocationListener {
                 dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                 return;
             }
-            int windowStart = LanChatFragmentWindowPolicy.windowStart(firstMissing);
-            int windowEnd = LanChatFragmentWindowPolicy.windowEnd(firstMissing, packets.size());
-            int sent = 0;
-            int[] missingIndices =
-                    LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap);
-            for (int index : missingIndices) {
-                if (!ingressContext.isCurrent()) return;
-                byte[] frame = packets.get(index);
-                DatagramPacket packet = new DatagramPacket(
-                        frame, frame.length, endpoint.getAddress(), endpoint.getPort());
-                if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
-                        packet, "CHAT_FRAGMENT_SELECTIVE_RETRY", index, false)) sent++;
-            }
-            if (sent > 0) {
+            LanChatFragmentRetryDispatcher.Result retry =
+                    LanChatFragmentRetryDispatcher.dispatch(bitmap, packets.size(),
+                            ingressContext::isCurrent, index -> {
+                                byte[] frame = packets.get(index);
+                                DatagramPacket packet = new DatagramPacket(
+                                        frame, frame.length, endpoint.getAddress(), endpoint.getPort());
+                                return dispatchLanChatTargetPacket(messageId, peerId, store,
+                                        ingressContext, packet,
+                                        "CHAT_FRAGMENT_SELECTIVE_RETRY", index, false);
+                            });
+            if (retry.sent > 0) {
                 FileLogger.logD("CHAT", "P2P fragment ACK selective retry message=" + messageId
-                        + " peer=" + peerId + " windowStart=" + windowStart
-                        + " windowEnd=" + windowEnd + " sent=" + sent
+                        + " peer=" + peerId + " windowStart=" + retry.windowStart
+                        + " windowEnd=" + retry.windowEnd + " sent=" + retry.sent
                         + " retryBudgetCharged=false");
             }
         } catch (Exception e) {
