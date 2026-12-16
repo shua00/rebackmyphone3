@@ -7788,6 +7788,26 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /**
+     * The diagnostic package is optional in slim release builds. Resolve it only when the
+     * diagnostics source set is included; the existing Rescue2 FIND_ME_UPLOAD_LOG command
+     * and /api/upload_log transport remain unchanged.
+     */
+    private void refreshDiagnosticHistorySnapshotForUpload() {
+        if (!BuildConfig.DIAGNOSTICS_ENABLED) return;
+        try {
+            Class<?> exporter = Class.forName(
+                    "com.example.devicefinder.diagnostics.DiagnosticBundleExporter");
+            exporter.getMethod("refreshHistorySnapshot", Context.class)
+                    .invoke(null, getApplicationContext());
+        } catch (ClassNotFoundException absentInSlimBuild) {
+            // Expected when diagnostics are excluded from the slim release variant.
+        } catch (Exception failure) {
+            FileLogger.log(this, "UPLOAD_LOG", "诊断历史快照生成失败: "
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
     private void uploadLog(final String tempUrl, final boolean clearAfter) {
         new Thread(() -> {
             try {
@@ -7797,14 +7817,19 @@ public class TrackingService extends Service implements LocationListener {
                     return;
                 }
 
+                refreshDiagnosticHistorySnapshotForUpload();
                 java.io.File[] logFiles = dir.listFiles((d, name) ->
-                        name.equals("device_log.txt") || (name.startsWith("device_log_") && name.endsWith(".txt")));
+                        name.equals("device_log.txt")
+                                || (name.startsWith("device_log_") && name.endsWith(".txt"))
+                                || "diagnostic_history.json".equals(name));
                 if (logFiles == null || logFiles.length == 0) {
                     FileLogger.log(this, "UPLOAD_LOG", "⚠️ 没有找到任何日志文件");
                     return;
                 }
                 java.util.Arrays.sort(logFiles, (f1, f2) -> {
                     String n1 = f1.getName(); String n2 = f2.getName();
+                    if ("diagnostic_history.json".equals(n1)) return 1;
+                    if ("diagnostic_history.json".equals(n2)) return -1;
                     if (n1.equals("device_log.txt")) return 1;
                     if (n2.equals("device_log.txt")) return -1;
                     return n1.compareTo(n2);
@@ -7875,8 +7900,15 @@ public class TrackingService extends Service implements LocationListener {
                     FileLogger.log(this, "UPLOAD_LOG", "✅ 上传成功 (耗时 " + cost + "ms): " + sb.toString());
                     if (clearAfter) {
                         int deleted = 0;
-                        for (java.io.File file : logFiles) if (file.delete()) deleted++;
-                        FileLogger.log(this, "UPLOAD_LOG", "🧹 本地日志已清空 (" + deleted + "/" + logFiles.length + ")");
+                        for (java.io.File file : logFiles) {
+                            String name = file.getName();
+                            boolean runtimeLog = name.equals("device_log.txt")
+                                    || (name.startsWith("device_log_") && name.endsWith(".txt"));
+                            // Structured diagnostic history is regenerated from SQLite and is never
+                            // removed by the legacy clear-after-upload flag.
+                            if (runtimeLog && file.delete()) deleted++;
+                        }
+                        FileLogger.log(this, "UPLOAD_LOG", "🧹 本地运行日志已清空 (" + deleted + " 个)，诊断历史保留");
                     }
                 } else {
                     FileLogger.log(this, "UPLOAD_LOG", "⚠️ 上传失败: HTTP " + code + " (耗时 " + cost + "ms)");
