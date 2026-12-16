@@ -6843,7 +6843,10 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         store_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
         handler = extract_java_method(source, "private boolean handleAuthenticatedLanPacket(")
         receiver = extract_java_method(source, "private void processAuthenticatedLanChatFragment(")
-        pipeline = extract_java_method(coordinator_source, "static Result receive(")
+        pipeline = extract_java_method(
+            coordinator_source,
+            "static Result receive(LanChatStore store, FragmentSessionLoader fragmentLoader,"
+        )
         store_fragment = extract_java_method(store_source, "public String storeIncomingFragment(")
         self.assertIn('"chat.fragment".equals(type)', handler)
         self.assertIn("lanChatIoExecutor.execute", handler)
@@ -6851,7 +6854,7 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         self.assertIn("sendAuthenticatedChatFragmentAck(", receiver)
         self.assertIn("sendAuthenticatedChatAck(", receiver)
         self.assertLess(pipeline.index("store.storeIncomingFragment("), pipeline.index("acks.sendFragmentAck()"))
-        self.assertLess(pipeline.index("acks.sendFragmentAck()"), pipeline.index("loadIncomingFragments("))
+        self.assertLess(pipeline.index("acks.sendFragmentAck()"), pipeline.index("fragmentLoader.load("))
         self.assertLess(pipeline.index("LanP2pFragments.assemble(ordered)"), pipeline.index("inbox.commit("))
         self.assertLess(pipeline.index("inbox.commit("), pipeline.index("deleteIncomingFragmentSession("))
         self.assertLess(pipeline.index("deleteIncomingFragmentSession("), pipeline.rindex("acks.sendFinalAck()"))
@@ -6893,7 +6896,10 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         # Final delivery remains an Inbox-backed chat.ack, not a fragment ACK.
         receiver = extract_java_method(source, "private void processAuthenticatedLanChatFragment(")
         coordinator_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentReceiveCoordinator.java").read_text(encoding="utf-8")
-        pipeline = extract_java_method(coordinator_source, "static Result receive(")
+        pipeline = extract_java_method(
+            coordinator_source,
+            "static Result receive(LanChatStore store, FragmentSessionLoader fragmentLoader,"
+        )
         self.assertIn("persistIncomingLanChatWithSenderTimestamp(", receiver)
         self.assertIn("sendAuthenticatedChatAck(", receiver)
         self.assertIn('"delivered".equals(state)', pipeline)
