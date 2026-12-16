@@ -10099,9 +10099,13 @@ public class TrackingService extends Service implements LocationListener {
         }
         long sendStarted = android.os.SystemClock.elapsedRealtime();
         lanChatPathDatagramSender.send(dispatchContext, packet, () ->
-                isCurrentLanChatTargetBinding(targetBinding, dispatchContext.socket,
-                        dispatchContext.listenerGeneration, peerId,
-                        new java.net.InetSocketAddress(packet.getAddress(), packet.getPort())));
+                targetBinding == null
+                        // The legacy single-listener endpoint proof was read before reservation;
+                        // the final Gate performs only in-memory Lease/Path validation (never SQLite).
+                        ? dispatchContext.isCurrent()
+                        : isCurrentLanChatTargetBinding(targetBinding, dispatchContext.socket,
+                                dispatchContext.listenerGeneration, peerId,
+                                new java.net.InetSocketAddress(packet.getAddress(), packet.getPort())));
         long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
         if (sendMs >= 250L) {
             FileLogger.log(this, "UDP", "P2P UDP slow target dispatch kind=" + kind

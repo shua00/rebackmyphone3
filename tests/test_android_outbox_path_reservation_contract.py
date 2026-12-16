@@ -51,11 +51,14 @@ class AndroidOutboxPathReservationContractTests(unittest.TestCase):
         self.assertIn("Peer route binding expired inside dispatch gate", self.sender)
 
         service_start = self.service.index("private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind,")
-        service_end = self.service.index("private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind)", service_start)
+        service_end = self.service.index("/**\n     * A reboot or a newly published Listener Lease", service_start)
         guarded_send = self.service[service_start:service_end]
         self.assertIn("lanChatPathDatagramSender.send(dispatchContext, packet, () ->", guarded_send)
         self.assertIn("isCurrentLanChatTargetBinding(targetBinding", guarded_send)
         self.assertIn("dispatchContext.listenerGeneration", guarded_send)
+        self.assertIn("targetBinding == null", guarded_send)
+        self.assertIn("? dispatchContext.isCurrent()", guarded_send)
+        self.assertNotIn("hasFreshVerifiedPeerRoute", guarded_send)
 
     def test_primary_and_fallback_reservations_are_refunded_only_for_stale_unsent_routes(self):
         self.assertIn("nextLanChatAttemptReservationTimestamp()", self.service)
