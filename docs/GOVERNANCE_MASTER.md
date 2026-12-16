@@ -1306,3 +1306,9 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - Artifact `app-diagnostic-and-slim-apks` ID `17058454548`，包含 diagnostic Debug APK 与 slim unsigned Release APK。Artifact ZIP SHA256=`cd201a8cee55971a0f5d098f9e3db2751fb8614d38d7708d1554701f9c6d7a54`；这是 ZIP digest，不是 APK 文件 SHA256。当前尚未提取并核验 APK 文件哈希，故不得据此安排/声称设备已安装该构建。
 - PR #10 仍 Open / Draft / Unmerged；候选分支仍与生产权威分支隔离。此次 CI 证明该候选 SHA 的自动化测试与构建通过，不证明真机行为，也不代表 Phase 0 / Stage 0 Exit。生产 runtime 未同步、未合并、未部署、未安装，未进行新的真机测试；`server2.py` 未修改。
 - 后续：保留候选修复及完整 CI 证据；下一步先做候选差异/回归范围复核，并在用户明确安排后，提取 APK、核对 APK SHA 与 commit/Run 绑定，再决定是否进行受控真机验证。生产同步仍需单独授权。
+
+
+### PR #10 差异边界复核（2026-12-17 追加）
+
+- 按 PR 实际 base `test/lan-multipath-unified-repair-20261213`（SHA `81404edc6b0be905a943d72bed38e48c9823b9c0`）→ head `2257650b4175938f022fce70e0a88f8d5f086ca3` 精确 compare：246 commits、72 files。该 PR diff 包含多项 Android runtime/test、`rescue2.py`（+262/-66）及 `lan_p2p_core.py`（+3/-2），但不包含 `server2.py` 变更。最新 Backoff 修复提交自身仅修改 `TrackingService.java`。
+- 另将候选 head 与生产权威分支直接比较会得到 1284 ahead / 100 behind、diverged，且生产与测试分支存在大范围历史差异；该结果不能作为可安全合并依据。PR base 本身是测试分支，不是生产分支。故 PR #10 继续保持 Open/Draft/Unmerged；本轮不合并、不 cherry-pick、不向生产同步。生产分支仅有本次三份治理文档追加。
