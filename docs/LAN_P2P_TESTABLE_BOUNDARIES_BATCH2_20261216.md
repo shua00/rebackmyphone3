@@ -337,3 +337,21 @@ These are source-contract checks, not simulated Doze behavior, real broadcast de
 - No proof yet that long-message end-to-end delivery completes for all fixed recipients.
 - Production Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`.
 - PR #10 remains open/unmerged with its existing test-branch base.
+
+
+### 5. Full CI evidence and transient failure history
+
+Final validation run #3977: https://github.com/shua00/rebackmyphone3/actions/runs/49781888124
+
+- Tested source/test commit: `5f79319aa043f1f9d45bd2ba1479801ee7c2bf96`
+- Final workflow conclusion: **completed / success**, all **10/10 jobs successful**.
+- Android: `testDebugUnitTest`, `assembleDebug`, and slim `assembleRelease -PincludeDiagnostics=false` all succeeded.
+- Python suite: **743 tests passed, 2 skipped**. The six new Android source-contract checks all passed.
+- Windows/Linux three-node simulator, Windows Socket Binding, Windows Server2 lifecycle, Windows/Ubuntu Rescue2 reference checks, and Armbian minimal package all passed.
+- Android artifact: `app-diagnostic-and-slim-apks`, ID `16992156968`, 923,462 bytes; GitHub artifact archive digest SHA-256 `19ff476a3883a98abbce04fb642c68ed9e9a21d29b2b877b1ae790e0a8489510`.
+- Armbian artifact: `server2-armbian-minimal-candidate`, ID `16993380626`, 123,281 bytes; SHA-256 `48b99752d903c9a031d40cdaaa66f48cc3d46f2c591bec026167ce4055696f1f`.
+
+Run #3975 (intermediate commit `844e5ad3b5a29b174aa58218b27b11b408480261`) had one Android lifecycle test failure:
+`TrackingServiceLifecycleTest.pathRefreshListenerReadyAutomaticallyResumesProductionOutboxToRealAck` at line 3745. The production source compiled; the failure occurred in the existing end-to-end lifecycle test. The same Android unit/build workflow passed on the subsequent source commit in Run #3976 and again on final Run #3977. Treat #3975 as a transient test failure, not as accepted evidence; final acceptance is based on #3977.
+
+The final tested commit is the pre-documentation source/test commit; this section records its completed CI evidence. No device installation or field test was performed by CI.
