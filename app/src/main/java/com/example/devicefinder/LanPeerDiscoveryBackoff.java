@@ -39,6 +39,16 @@ final class LanPeerDiscoveryBackoff {
                 ? Long.MAX_VALUE : nowElapsedMs + delay;
     }
 
+    /**
+     * Atomically records at most one miss per peer during an active backoff window.
+     * Different discovery mechanisms may complete concurrently for the same peer.
+     */
+    synchronized boolean recordMissIfDue(String peerId, long nowElapsedMs) {
+        if (!isDue(peerId, nowElapsedMs)) return false;
+        recordMiss(peerId, nowElapsedMs);
+        return true;
+    }
+
     synchronized void recordVerified(String peerId) {
         if (peerId != null) states.remove(peerId);
     }
