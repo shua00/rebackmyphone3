@@ -84,7 +84,8 @@ public class DiagnosticBundleExporterTest {
         assertTrue(manifest.contains("capturedAtElapsedRealtimeMs"));
         assertTrue(manifest.contains("bootId"));
         assertTrue(manifest.contains("collectionStatusPath"));
-        assertTrue(manifest.contains("raw DB/WAL files are intentionally excluded"));
+        assertTrue(manifest.contains("\\"databasePolicy\\""));
+        assertTrue(manifest.contains("committed SQLite API snapshot"));
 
         String collection = new String(entries.get("collection_status.json"),
                 java.nio.charset.StandardCharsets.UTF_8);
