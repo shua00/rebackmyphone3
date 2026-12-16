@@ -6964,7 +6964,7 @@ class PythonChatDeliveryDiagnosticsTests(unittest.TestCase):
 
 
 class AndroidLanChatFragmentWindowAdvanceTests(unittest.TestCase):
-    def test_fragment_ack_advances_next_window_without_retry_budget_or_fifo_lock(self):
+    def test_fragment_ack_selectively_retries_current_window_without_retry_budget_or_fifo_lock(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
@@ -6976,10 +6976,12 @@ class AndroidLanChatFragmentWindowAdvanceTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentWindowPolicy.java"
         ).read_text(encoding="utf-8")
         self.assertIn("LanChatFragmentWindowPolicy.firstMissing(bitmap)", worker)
-        self.assertIn("LanChatFragmentWindowPolicy.shouldAdvanceWindow(firstMissing)", worker)
+        self.assertIn("LanChatFragmentWindowPolicy.windowStart(firstMissing)", worker)
         self.assertIn("LanChatFragmentWindowPolicy.windowEnd(firstMissing, packets.size())", worker)
+        self.assertIn("LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow(bitmap)", worker)
         self.assertIn("firstMissing % WINDOW_SIZE == 0", window_policy)
-        self.assertIn("firstMissing + WINDOW_SIZE", window_policy)
+        self.assertIn("start + WINDOW_SIZE", window_policy)
+        self.assertIn("only holes preceding a later ACK", window_policy)
         self.assertIn("retryBudgetCharged=false", worker)
         self.assertNotIn("markAttempt(", worker)
         self.assertNotIn("lanChatTransmitLock", worker)
