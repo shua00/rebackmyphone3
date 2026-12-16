@@ -1320,3 +1320,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 生产分支 `feature/lan-p2p-v2-only` 继续作为项目权威文档与治理状态中心。工作进展、证据、风险、CI 结果、分支关系、待办及决策记录应同步写入生产分支的治理文档；此类文档同步不代表候选 runtime/test/workflow 代码获准进入生产。
 - 测试分支的 runtime、tests、workflow、Python 服务等改动均留在测试/隔离分支。不得因 CI 通过、PR 存在或文档已同步而推定生产合并授权。PR merge、cherry-pick、生产代码同步、部署及真机安装仍需分别遵守用户明确授权与既定验证门槛。
 - 本原则覆盖此前任何“下一步以生产 HEAD 建候选并准备生产化”的建议；除非用户之后明确改变授权，本项目后续默认只在测试分支继续迭代，生产分支只维护权威文档。
+
+
+### 3.45 #4032–#4037 Backoff 全入口门控与完整 CI / APK 证据（2026-12-17）
+
+- 在隔离候选分支 `test/lan-p2p-log3776-recovery-20261215` / PR #10 中，继 #4031 的窗口 miss-finalizer 门禁后，进一步审计全部 Peer Backoff miss 写入点，发现定向挑战零发送失败与超时路径也直接记 miss，入站 HELLO 还可能在 backoff 期间重新触发定向挑战。
+- 候选增加同步原子 API `LanPeerDiscoveryBackoff.recordMissIfDue(peerId, now)`，将“检查是否到期 + 记录 miss”合并为单一锁内操作；三个 miss 入口统一使用该 API。入站 HELLO 触发 directed challenge 前增加 Peer backoff admission 检查，并记录 `PEER_BACKOFF_CHALLENGE_SUPPRESSED`；未到期 miss 抑制记录 `PEER_BACKOFF_MISS_SUPPRESSED`。新增跨机制与 8 线程并发去重测试，以及 active backoff 下 inbound HELLO 不发送 challenge 的生命周期测试。
+- 迭代 CI：#4032（ID `49929363647`）与 #4033（ID `49929382392`）success；#4034（ID `49929420449`）与 #4035（ID `49929448851`）暴露两项 Python 源码契约仍绑定旧 `recordMiss` 方法名；同步更新契约后，#4036（ID `49930333640`）又暴露 LifecycleTest 使用未导入的 `fail(String)` 编译错误。候选分别修复，最终提交 SHA `08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131`。
+- 最终 Run [#4037](https://github.com/shua00/rebackmyphone3/actions/runs/49931240276)，ID `49931240276`，精确被测 SHA `08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131`，completed/success，10/10 jobs success。Android job 实际执行 `testDebugUnitTest assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false`；日志显示 Debug 构建成功、Release 构建成功并完成 APK 上传。Python、Windows Socket Binding、server2 Windows lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics simulator、Armbian minimal package 全部成功。
+- Artifact `app-diagnostic-and-slim-apks` ID `17061380882`，ZIP 934,274 bytes，SHA256 `796880a2d22fc82e7e3f99d159e7fa2710f1615eee6eb41876a39b42c2d2b8d2`。已实际提取并分别计算 APK SHA256：diagnostic Debug APK 563,331 bytes，`6b5d5d97f7162db1e6ad3495db05e0c04d19b6971f4b3de281fe9dd531f7ab3a`；slim unsigned Release APK 379,151 bytes，`a599275be67072cda5c4e30748ed4e81a8eceeb707644e406589af71bfb9e305`。ZIP digest 与两个 APK 文件哈希分别记录，不混用。
+- 结论：该隔离候选 SHA 的自动化 CI 和 APK 构建通过；不等于真机验证，不代表 Stage 0 / Phase 0 Step 1 Exit。PR #10 继续 Open / Draft / Unmerged；未安装、未部署、未合并；生产 runtime 未修改。依用户明确边界，后续继续在测试分支迭代，生产分支仅更新权威文档。
