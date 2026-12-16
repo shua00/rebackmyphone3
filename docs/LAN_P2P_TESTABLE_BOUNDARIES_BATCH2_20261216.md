@@ -200,3 +200,73 @@ Batch 4 code and full CI are complete. This does **not** establish that a 517-fr
 3. Confirm no regression in Path A → verified Path B recovery and route/listener generation checks.
 
 Production Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`. PR #10 remains draft/open/unmerged with its existing test-branch base. CI success is not real-device acceptance.
+
+
+---
+
+## Batch 5 — guarded production selective-dispatch seam (2026-12-16)
+
+### Scope and exact code SHA
+
+- Work branch: `test/lan-p2p-log3776-recovery-20261215`
+- Final tested code SHA: `aa27dda478e87dea3a20f225e3cbf0d42a74d659`
+- CI: Build APK Run #3973, ID `49761058180`, completed successfully; all 10 jobs passed.
+- This batch adds a small dispatcher seam and routes the existing TrackingService selective-retry continuation through it. No server2/rescue2 runtime changes.
+- No production branch update, PR merge, installation, or deployment.
+
+### 1. Selective dispatch through an independently testable callback boundary
+
+Added `LanChatFragmentRetryDispatcher` with:
+- `Currentness` callback to revalidate the captured ingress/listener context before each fragment dispatch;
+- `FragmentSender` callback to send a selected fragment index;
+- a result recording first missing index, current window bounds, attempts, successful sends, and whether dispatch stopped because the ingress became stale.
+
+`TrackingService.advanceLanChatFragmentWindow()` now delegates selected indices to this dispatcher. Its production sender callback constructs the fragment datagram and calls the existing `dispatchLanChatTargetPacket(..., "CHAT_FRAGMENT_SELECTIVE_RETRY", index, false)` path. The currentness callback is `ingressContext::isCurrent`.
+
+Consequences and preserved boundaries:
+- only indices selected by `LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow()` reach the send callback;
+- ingress/listener currentness is checked before each callback, and a stale context stops further sends;
+- actual socket dispatch still passes through the existing route-binding and send gate;
+- the selective retry remains `retryBudgetCharged=false`;
+- checked dispatch exceptions propagate through the callback contract rather than being swallowed.
+
+### 2. Dispatcher regression coverage
+
+Added seven `LanChatFragmentRetryDispatcherTest` cases covering:
+- one interior hole;
+- multiple interior holes in the active window;
+- trailing unACKed fragments without later-ACK evidence;
+- the next window after a completed 8-fragment window;
+- listener/ingress retirement stopping subsequent dispatch;
+- a failed datagram being counted as a failed attempt without hiding later selected holes;
+- malformed or fully ACKed bitmaps producing no callback.
+
+The Python source-contract test also checks the TrackingService dispatcher wiring, the ingress-currentness callback, and that the callback reaches `dispatchLanChatTargetPacket` with the selective-retry event and uncharged retry-budget flag.
+
+This is stronger than the Batch 4 pure-policy test boundary: the worker's callback-selection/currentness orchestration is now directly unit-tested. It is still not a live socket/route fault-injection test and does not prove end-to-end 517-fragment delivery.
+
+### 3. Full CI evidence
+
+Run #3973: https://github.com/shua00/rebackmyphone3/actions/runs/49761058180
+
+- Tested code SHA: `aa27dda478e87dea3a20f225e3cbf0d42a74d659`
+- Workflow conclusion: **completed / success**, all **10/10 jobs successful**.
+- Android `Build APK` job completed successfully, including APK build, variant labeling, and artifact upload.
+- Python suite: **737 tests passed, 2 skipped**.
+- Linux/Windows three-node simulator, Windows Socket Binding, Windows Server2 lifecycle, Linux/Windows Rescue2 reference tests, and Armbian minimal package all passed.
+- Android artifact: `app-diagnostic-and-slim-apks`, ID `16981875320`, 919,382 bytes; GitHub artifact archive digest SHA-256 `3911b469cd8393a00e14d94e31975e7ed0223bd18385f161fe3736aef0ef1f5f`.
+- Armbian artifact: `server2-armbian-minimal-candidate`, ID `16980772026`, 123,281 bytes; SHA-256 `4cb6c36b90f6818b1b7741ce7ae75a2d5b3b1b5787d94016ca81cf47880263e2`.
+
+During assembly, an earlier source-contract assertion used the wrong callback variable names; it was corrected. A later run exposed that the sender callback needed to declare the checked exception thrown by the production dispatch method; the callback interface and test signatures were corrected. The final successful Run #3973 is on the exact code SHA above. A previous retry also encountered transient Maven Central HTTP 429/dependency-cache failures; this is not the final run and is not counted as acceptance evidence.
+
+### Acceptance boundary and next step
+
+Batch 5 code and full CI are complete. This does **not** prove the original 517-fragment incident is fixed on real devices. Remaining acceptance work:
+
+1. Run a controlled 517-fragment message on ZTE/Note8/Redmi 4X using the exact candidate APK, recording the installed APK SHA and build/commit identity.
+2. Confirm sender ACK bitmap advances beyond the first flight window, and that only proven interior holes are retransmitted while ACKed fragments remain untouched.
+3. Confirm receiver assembly, digest validation, durable Inbox commit, and final whole-message ACK.
+4. Inspect durable Outbox per-target state and verify no duplicate user-visible message.
+5. Exercise a real Path A send failure and verify the existing guarded recovery/Path B behavior remains intact.
+
+Production Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`. PR #10 remains draft/open/unmerged with its existing test-branch base. CI success is not real-device acceptance.
