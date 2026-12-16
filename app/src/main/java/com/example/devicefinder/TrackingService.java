@@ -10045,14 +10045,23 @@ public class TrackingService extends Service implements LocationListener {
             LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe,
             LanChatPathRegistry.RouteBinding targetBinding) throws Exception {
+        return dispatchLanChatTargetPacket(messageId, peerId, store, context, packet,
+                kind, fragmentIndex, completionProbe, true, targetBinding);
+    }
+
+    private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
+            LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
+            String kind, int fragmentIndex, boolean completionProbe,
+            boolean enforceTargetBinding, LanChatPathRegistry.RouteBinding targetBinding)
+            throws Exception {
         if (store == null || store != lanChatStore) return false;
         return lanChatTargetDatagramDispatcher.dispatchIfPending(
                 messageId, peerId, fragmentIndex, completionProbe,
                 () -> {
-                    if (targetBinding == null) {
-                        sendLanUdpPacket(context, packet, kind);
-                    } else {
+                    if (enforceTargetBinding) {
                         sendLanUdpPacket(context, packet, kind, targetBinding, peerId);
+                    } else {
+                        sendLanUdpPacket(context, packet, kind);
                     }
                 });
     }
@@ -10062,26 +10071,6 @@ public class TrackingService extends Service implements LocationListener {
      * on the socket monitor. A concurrent close is surfaced as IOException and the durable
      * outbox retains the message for the next valid socket generation.
      */
-    private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind,
-            LanChatPathRegistry.RouteBinding targetBinding, String peerId) throws java.io.IOException {
-        if (dispatchContext == null || packet == null || targetBinding == null
-                || peerId == null || peerId.isEmpty()) {
-            throw new java.net.SocketException("Peer route admission context unavailable");
-        }
-        long sendStarted = android.os.SystemClock.elapsedRealtime();
-        lanChatPathDatagramSender.send(dispatchContext, packet, () ->
-                isCurrentLanChatTargetBinding(targetBinding, dispatchContext.socket,
-                        dispatchContext.listenerGeneration, peerId,
-                        new java.net.InetSocketAddress(packet.getAddress(), packet.getPort())));
-        long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
-        if (sendMs >= 250L) {
-            FileLogger.log(this, "UDP", "P2P UDP slow target dispatch kind=" + kind
-                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
-        } else if (sendMs >= 50L) {
-            FileLogger.logD("UDP", "slow target send kind=" + kind
-                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
-        }
-    }
 
     private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind)
             throws java.io.IOException {
@@ -10097,6 +10086,28 @@ public class TrackingService extends Service implements LocationListener {
                     + " sendMs=" + sendMs + " bytes=" + packet.getLength());
         } else if (sendMs >= 50L) {
             FileLogger.logD("UDP", "slow send kind=" + kind
+                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
+        }
+    }
+
+
+    private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet, String kind,
+            LanChatPathRegistry.RouteBinding targetBinding, String peerId) throws java.io.IOException {
+        if (dispatchContext == null || packet == null
+                || peerId == null || peerId.isEmpty()) {
+            throw new java.net.SocketException("Peer route admission context unavailable");
+        }
+        long sendStarted = android.os.SystemClock.elapsedRealtime();
+        lanChatPathDatagramSender.send(dispatchContext, packet, () ->
+                isCurrentLanChatTargetBinding(targetBinding, dispatchContext.socket,
+                        dispatchContext.listenerGeneration, peerId,
+                        new java.net.InetSocketAddress(packet.getAddress(), packet.getPort())));
+        long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
+        if (sendMs >= 250L) {
+            FileLogger.log(this, "UDP", "P2P UDP slow target dispatch kind=" + kind
+                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
+        } else if (sendMs >= 50L) {
+            FileLogger.logD("UDP", "slow target send kind=" + kind
                     + " sendMs=" + sendMs + " bytes=" + packet.getLength());
         }
     }

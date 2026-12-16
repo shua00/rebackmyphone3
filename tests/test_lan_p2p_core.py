@@ -2077,7 +2077,7 @@ class LanP2PCoreTests(unittest.TestCase):
         state = (
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatDeliveryState.java"
         ).read_text(encoding="utf-8")
-        attempt = extract_java_method(store, "public boolean markAttempt(")
+        attempt = extract_java_method(store, "public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
         self.assertIn("LanChatDeliveryState.TARGET_ATTEMPT_RESERVED", attempt)
         self.assertIn('static final String TARGET_ATTEMPT_RESERVED = "sent";', state)
         self.assertIn("TARGET_ATTEMPT_RESERVED", state)
@@ -2256,7 +2256,7 @@ class LanP2PCoreTests(unittest.TestCase):
         tracking = (
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
-        start = store.index("public boolean markAttempt(")
+        start = store.index("public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
         end = store.index("public void recordTargetSendError(", start)
         attempt_method = store[start:end]
         self.assertIn("attempt_count=attempt_count+1", attempt_method)
@@ -3154,7 +3154,7 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/test/java/com/example/devicefinder/LanChatTargetDatagramDispatcherTest.java"
         ).read_text(encoding="utf-8")
         reservation = tracking.index(
-            'store.markAttempt(messageId, peerId, attemptedEndpoint, "");'
+            'store.markAttempt(messageId, peerId, attemptedEndpoint, "",'
         )
         dispatch = tracking.index(
             "dispatchLanChatPrimaryFragmentWindowWithFallback(",
@@ -3337,7 +3337,7 @@ class LanP2PCoreTests(unittest.TestCase):
         store_source = (
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
         ).read_text(encoding="utf-8")
-        method = extract_java_method(store_source, "public boolean markAttempt(")
+        method = extract_java_method(store_source, "public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
         self.assertIn("attempt_count=attempt_count+1", method)
         self.assertIn("status!='acked'", method)
         self.assertIn("attempt_count<?", method)
@@ -5045,7 +5045,7 @@ class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
     def test_ack_matches_attempted_endpoint_but_not_historical_route_candidate(self):
         repo_root = Path(__file__).resolve().parents[1]
         store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        attempt = extract_java_method(store, "public boolean markAttempt(")
+        attempt = extract_java_method(store, "public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
         match = extract_java_method(store, "public boolean matchesExpectedAckEndpoint(")
         self.assertIn("last_attempt_endpoint=?", attempt)
         self.assertIn("update.bindString(1, endpoint)", attempt)
@@ -5078,7 +5078,7 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
     def test_changed_verified_endpoint_bypasses_only_same_endpoint_retry_backoff(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        attempt = extract_java_method(source, "public boolean markAttempt(")
+        attempt = extract_java_method(source, "public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
         self.assertIn("last_attempt_endpoint<>?", attempt)
         self.assertIn("last_attempt_at + ", attempt)
         self.assertIn("LanChatRetryPolicy.TARGET_RETRY_DELAY_CASE_SQL", attempt)
@@ -5232,7 +5232,7 @@ class AndroidLanFastRetryBurstTests(unittest.TestCase):
     def test_fixed_target_attempts_allow_two_short_retries_then_backoff(self):
         repo_root = Path(__file__).resolve().parents[1]
         store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        mark = extract_java_method(store, "public boolean markAttempt(")
+        mark = extract_java_method(store, "public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
         policy = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java").read_text(encoding="utf-8")
         self.assertIn("LanChatRetryPolicy.TARGET_RETRY_DELAY_CASE_SQL", mark)
         self.assertIn("{250L, 250L, 10_000L, 20_000L, 40_000L}", policy)
@@ -5593,7 +5593,7 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("preparedPeerPackets.get(peerId)", internal)
         self.assertIn("new DatagramPacket(preparedBroadcastData, preparedBroadcastData.length,", internal)
         self.assertNotIn("buildAuthenticatedLanChatPacket(", internal)
-        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\");", internal)
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\",", internal)
 
     def test_android_internal_sender_uses_preloaded_target_snapshot_timing(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -5616,7 +5616,7 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertNotIn("store.loadTargets(messageId)", internal)
         # A stale read is safe only because the durable target status is checked again
         # transactionally immediately before every actual unicast dispatch.
-        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\");", internal)
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\",", internal)
 
     def test_android_missing_peer_packet_does_not_consume_delivery_attempt(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -5624,7 +5624,7 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         internal = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
         packet_pos = internal.index("byte[] peerData = preparedPeerPackets.get(peerId);")
         missing_guard_pos = internal.index("if (peerData == null)", packet_pos)
-        attempt_pos = internal.index("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\");")
+        attempt_pos = internal.index("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\",")
         self.assertLess(packet_pos, missing_guard_pos)
         self.assertLess(missing_guard_pos, attempt_pos)
         self.assertIn("保留发送预算 peer=", internal)
@@ -5724,7 +5724,7 @@ class AndroidLanDiscoveryWindowAtomicityTests(unittest.TestCase):
         self.assertIn("hasFixedTargetSnapshot", sender)
         self.assertIn("attemptNumber = preparedAttemptNumber;", sender)
         self.assertIn("store.recordOutboxAttempt(messageId)", sender)
-        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\");", internal)
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\",", internal)
 
 class LanP2PEnvelopeBudgetParityTests(unittest.TestCase):
     def test_android_store_validates_historical_and_live_targets_before_commit(self):

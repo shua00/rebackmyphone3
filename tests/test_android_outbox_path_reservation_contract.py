@@ -65,6 +65,8 @@ class AndroidOutboxPathReservationContractTests(unittest.TestCase):
         self.assertIn("!dispatchedAny && targetAttemptReservedAt > 0L", self.service)
         self.assertIn("!dispatched && (!context.isCurrent()", self.service)
         self.assertIn("targetBinding);", self.service)
+        self.assertIn("enforceTargetBinding", self.service)
+        self.assertIn("if (enforceTargetBinding)", self.service)
 
 
 if __name__ == "__main__":
