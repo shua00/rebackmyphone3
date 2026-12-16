@@ -60,6 +60,7 @@
 - **仓库分支目录：** [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) 记录双仓库 27 个分支的 HEAD 快照、关系、PR、CI 和归档分类；只作盘点，不执行清理。
 - **隔离测试证据目录：** [测试仓库 TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 记录各专题实际被测 SHA 与 Run，不覆盖生产状态或授权。
 - **专题文档审计登记册：** [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) 记录双仓库文档冲突、链接、状态语义与 P4-19 证据；当前最新审计批次见 DOC-083（DOC-071～082 为连续补充快照）。
+- **真机测试与问题闭环台账：** [REAL_DEVICE_TEST_AND_ISSUE_LEDGER.md](REAL_DEVICE_TEST_AND_ISSUE_LEDGER.md) 按测试应用 #编号绑定 APK SHA256、Git commit、CI 和基线代码差异，并逐项追踪现场问题、修复提交、完整 CI 与真机复验；从台账建立后的下一轮新真机测试开始登记，不追补重审既有 rz/1212、rz/1213、rz/1216/3973。
 - **恢复规则：** 本节是 2026-12-08 当前快照；下方 2026-12-07 段落保留为历史记录。恢复工作时仍须重新查询远端 HEAD、Blob SHA、CI、PR 和授权，不得把本节 SHA 当成永久实时值。
 
 - 治理阶段：TrackingService核心生命周期/网络路径/存储可靠性并行治理；LAN P2P V2仍持续推进。
