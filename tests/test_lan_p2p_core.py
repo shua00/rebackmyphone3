@@ -6966,8 +6966,14 @@ class AndroidLanChatFragmentWindowAdvanceTests(unittest.TestCase):
         worker = extract_java_method(source, "private void advanceLanChatFragmentWindow(")
         scheduler = extract_java_method(source, "private void scheduleLanChatFragmentWindowAdvance(")
         ack_handler = extract_java_method(source, "private void processAuthenticatedLanChatFragmentAck(")
-        self.assertIn("firstMissing % 8 != 0", worker)
-        self.assertIn("firstMissing + 8", worker)
+        window_policy = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentWindowPolicy.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("LanChatFragmentWindowPolicy.firstMissing(bitmap)", worker)
+        self.assertIn("LanChatFragmentWindowPolicy.shouldAdvanceWindow(firstMissing)", worker)
+        self.assertIn("LanChatFragmentWindowPolicy.windowEnd(firstMissing, packets.size())", worker)
+        self.assertIn("firstMissing % WINDOW_SIZE == 0", window_policy)
+        self.assertIn("firstMissing + WINDOW_SIZE", window_policy)
         self.assertIn("retryBudgetCharged=false", worker)
         self.assertNotIn("markAttempt(", worker)
         self.assertNotIn("lanChatTransmitLock", worker)
