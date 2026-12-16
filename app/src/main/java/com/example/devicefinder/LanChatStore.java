@@ -1376,15 +1376,17 @@ public final class LanChatStore extends SQLiteOpenHelper {
                 // target gate. Refund only the exact unsent token while preserving ACK status
                 // and endpoint evidence; a newer Path reservation changes the timestamp.
                 android.database.sqlite.SQLiteStatement releaseAcked = db.compileStatement(
-                        "UPDATE lan_outbox_targets SET attempt_count=attempt_count-1 " +
+                        "UPDATE lan_outbox_targets SET attempt_count=attempt_count-1," +
+                        "last_attempt_endpoint='',last_attempt_at=0,last_error=? " +
                         "WHERE message_id=? AND peer_id=? AND status=? AND attempt_count>0 " +
                         "AND last_attempt_endpoint=? AND last_attempt_at=?");
                 try {
-                    releaseAcked.bindString(1, messageId);
-                    releaseAcked.bindString(2, peerId);
-                    releaseAcked.bindString(3, LanChatDeliveryState.TARGET_ACKED);
-                    releaseAcked.bindString(4, endpoint);
-                    releaseAcked.bindLong(5, reservationAtMs);
+                    releaseAcked.bindString(1, "path-admission-expired");
+                    releaseAcked.bindString(2, messageId);
+                    releaseAcked.bindString(3, peerId);
+                    releaseAcked.bindString(4, LanChatDeliveryState.TARGET_ACKED);
+                    releaseAcked.bindString(5, endpoint);
+                    releaseAcked.bindLong(6, reservationAtMs);
                     refunded = releaseAcked.executeUpdateDelete() == 1;
                 } finally {
                     releaseAcked.close();

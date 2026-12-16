@@ -1457,7 +1457,10 @@ public class LanChatStorePersistenceTest {
         assertEquals(0, target.attemptCount);
         assertEquals("pending", target.status);
 
-        long ackRaceReservation = firstReservation + 1L;
+        long priorChargedAttempt = firstReservation + 1L;
+        assertTrue(store.markAttempt("android-reservation-cas", "android-reservation-peer",
+                "192.0.2.120:8888", "", priorChargedAttempt));
+        long ackRaceReservation = firstReservation + 2L;
         assertTrue(store.markAttempt("android-reservation-cas", "android-reservation-peer",
                 "192.0.2.121:8888", "", ackRaceReservation));
         assertTrue(store.acknowledge("android-reservation-cas", "android-reservation-peer"));
@@ -1466,7 +1469,7 @@ public class LanChatStorePersistenceTest {
                         "android-reservation-peer", "192.0.2.121:8888", ackRaceReservation));
         target = store.loadTargets("android-reservation-cas").get(0);
         assertEquals("acked", target.status);
-        assertEquals(0, target.attemptCount);
+        assertEquals(1, target.attemptCount);
         assertFalse("the same reservation token can be refunded only once",
                 store.releaseAttemptReservation("android-reservation-cas",
                         "android-reservation-peer", "192.0.2.121:8888", ackRaceReservation));
