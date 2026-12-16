@@ -113,7 +113,10 @@ CI 通过仅代表候选代码通过自动化验证，不代表 ZTE 真机验收
 - 其余验证：Python 全量单测、Windows Socket Binding、Windows server2 生命周期、Windows/Linux 三节点模拟器、Windows/Linux Rescue2 诊断模拟器、Armbian 最小包校验均成功。
 - Run URL：https://github.com/shua00/rebackmyphone3/actions/runs/49858388723
 - APK artifact：app-diagnostic-and-slim-apks，ID 17029367039，936802 bytes，SHA-256 a119738d6445f7eb1c054b4da9fdd763af1ac71c1c638a474bbe10428b82da8c，expires 2027-03-16。
-- 包内文件名由 workflow 固定为 rebackmyphone3-diagnostic-debug.apk 与 rebackmyphone3-slim-release-unsigned.apk；功能安装候选应使用 Slim Release，诊断复现才使用 Diagnostic Debug。
+- 已下载并核对 artifact ZIP 内实际文件名、大小及 SHA-256：
+  - diagnostic/rebackmyphone3-diagnostic-debug.apk：564290 bytes，SHA-256 9fc775a258f13a621207a00d934dffbae83818620cb2307a82347882d99b6e7f。
+  - slim/rebackmyphone3-slim-release-unsigned.apk：380155 bytes，SHA-256 bdb48734f0c4d8b9a199d737d3a29fc798759eaaafcdee7c34c07ca9e7d72774。
+- 功能安装候选应使用 Slim Release；诊断复现才使用 Diagnostic Debug。当前仍不建议安装，需先完成候选代码审查及明确真机验收计划。
 - Armbian artifact：server2-armbian-minimal-candidate，ID 17028471330，123281 bytes，SHA-256 aac9594cc90d84e09f8d788e045d33abb7cb9af17d500cd763beda7045078ecc。
 - 中间 Run #4027 曾有一项既有测试 delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget 在 2 秒 ACK worker idle barrier 处失败；同一测试集在 #4025、#4026、#4028、#4029 均通过，且最终 #4029 的完整 Android 单测和构建成功。该次失败按时序型偶发记录，不作为隐藏失败；最终验收以当前代码 commit 对应的 #4029 为准。
 - PR 当前 head 在 CI 运行后仅追加候选文档记录；Android 源码与测试与 Run #4029 所验 commit 一致。未合并、未安装、未修改生产分支。
