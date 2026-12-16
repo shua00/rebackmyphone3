@@ -12968,7 +12968,8 @@ public class TrackingService extends Service implements LocationListener {
                 // replacement admission. Otherwise a new Listener can become READY between
                 // the null check and this old receive-loop's stale FAILED/STARTING write.
                 synchronized (rescueLock) {
-                    if (!serviceDestroyed && activeLanChatListenerInstance == null) {
+                    if (!serviceDestroyed && ownsStartupState()
+                            && activeLanChatListenerInstance == null) {
                         onPrimaryListenerBeforeRetiredStatePublication(listenerInstance);
                         if (listenerFailed) {
                             recordLanListenerStateForInstance(
