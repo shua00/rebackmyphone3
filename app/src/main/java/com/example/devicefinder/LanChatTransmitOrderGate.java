@@ -16,9 +16,6 @@ final class LanChatTransmitOrderGate {
     }
 
     synchronized boolean awaitTurn(long ticket) {
-        while (ticket == nextDispatchTicket && !completedOutOfOrder.contains(ticket)) {
-            return true;
-        }
         while (ticket > nextDispatchTicket && !completedOutOfOrder.contains(ticket)) {
             try {
                 wait();
@@ -27,7 +24,7 @@ final class LanChatTransmitOrderGate {
                 return false;
             }
         }
-        return ticket == nextDispatchTicket;
+        return ticket == nextDispatchTicket && !completedOutOfOrder.contains(ticket);
     }
 
     synchronized void complete(long ticket) {
