@@ -79,6 +79,7 @@ public class DiagnosticBundleExporterTest {
                 java.nio.charset.StandardCharsets.UTF_8);
         assertTrue(manifest.contains("sha256"));
         assertTrue(manifest.contains("runtimeLogTruncated"));
+        assertTrue(manifest.contains("runtimeLogFlushComplete"));
         assertTrue(manifest.contains("raw DB/WAL files are intentionally excluded"));
     }
 
