@@ -1361,7 +1361,8 @@ public final class LanChatStore extends SQLiteOpenHelper {
             } finally {
                 release.close();
             }
-            if (changed == 1) {
+            boolean refunded = changed == 1;
+            if (refunded) {
                 ContentValues resume = new ContentValues();
                 resume.put("state", LanChatDeliveryState.PENDING);
                 db.update("lan_outbox", resume,
@@ -1370,9 +1371,27 @@ public final class LanChatStore extends SQLiteOpenHelper {
                         "AND t.attempt_count<?)",
                         new String[]{messageId, LanChatDeliveryState.RETRY_PAUSED,
                                 String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS)});
+            } else {
+                // ACK may win after reservation but before dispatchIfPending enters the
+                // target gate. Refund only the exact unsent token while preserving ACK status
+                // and endpoint evidence; a newer Path reservation changes the timestamp.
+                android.database.sqlite.SQLiteStatement releaseAcked = db.compileStatement(
+                        "UPDATE lan_outbox_targets SET attempt_count=attempt_count-1 " +
+                        "WHERE message_id=? AND peer_id=? AND status=? AND attempt_count>0 " +
+                        "AND last_attempt_endpoint=? AND last_attempt_at=?");
+                try {
+                    releaseAcked.bindString(1, messageId);
+                    releaseAcked.bindString(2, peerId);
+                    releaseAcked.bindString(3, LanChatDeliveryState.TARGET_ACKED);
+                    releaseAcked.bindString(4, endpoint);
+                    releaseAcked.bindLong(5, reservationAtMs);
+                    refunded = releaseAcked.executeUpdateDelete() == 1;
+                } finally {
+                    releaseAcked.close();
+                }
             }
             db.setTransactionSuccessful();
-            return changed == 1;
+            return refunded;
         } catch (Exception failure) {
             return false;
         } finally {

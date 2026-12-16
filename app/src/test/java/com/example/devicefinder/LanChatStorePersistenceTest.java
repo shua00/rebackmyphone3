@@ -1461,12 +1461,15 @@ public class LanChatStorePersistenceTest {
         assertTrue(store.markAttempt("android-reservation-cas", "android-reservation-peer",
                 "192.0.2.121:8888", "", ackRaceReservation));
         assertTrue(store.acknowledge("android-reservation-cas", "android-reservation-peer"));
-        assertFalse("ACK must win over a late stale-reservation refund",
+        assertTrue("ACK must remain terminal while the exact unsent reservation is refunded",
                 store.releaseAttemptReservation("android-reservation-cas",
                         "android-reservation-peer", "192.0.2.121:8888", ackRaceReservation));
         target = store.loadTargets("android-reservation-cas").get(0);
         assertEquals("acked", target.status);
-        assertEquals(1, target.attemptCount);
+        assertEquals(0, target.attemptCount);
+        assertFalse("the same reservation token can be refunded only once",
+                store.releaseAttemptReservation("android-reservation-cas",
+                        "android-reservation-peer", "192.0.2.121:8888", ackRaceReservation));
     }
 
     @Test

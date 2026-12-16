@@ -284,7 +284,8 @@ public class LanChatDispatchContextTest {
                 fail("stale Peer×Path binding must prevent the datagram");
             } catch (java.io.IOException expected) {
                 assertTrue(expected.getMessage().contains("authorization failed")
-                        || expected.getMessage().contains("stale"));
+                        || expected.getMessage().contains("stale")
+                        || expected.getMessage().contains("expired"));
             }
             assertTrue("target guard must execute inside dispatch admission", guardChecked.get());
             try {
