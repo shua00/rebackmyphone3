@@ -3254,3 +3254,14 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - Android Artifact `app-diagnostic-and-slim-apks` ID `16962669014`，ZIP 912,444 bytes，SHA-256 `3719ecd787153e0487d15e3f8508da064488e964edc5d2df99339b93d4fadcc0`；[Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/49717297553/artifacts/16962669014)。Armbian Artifact 由本次 CI 的 Armbian Job 成功上传。
 - **第三阶段自动化验收：CLOSED（Candidate CI 层）。** 这只证明上述确定性 SQLite/并发恢复组合和 CI 门禁通过，不代表 Android OEM 进程重启、ZTE STA/AP、Note8、Redmi 4X、多路径现场消息恢复或空闲资源验收通过。
 - PR #10 仍 Open/Draft，未合并；生产权威分支未修改，未部署或安装本候选 APK。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。下一阶段是受控真机验收，先核对候选 APK 的 commit/build identity，再按既定 ZTE / Note8 / Redmi 4X 场景采集完整日志；真机证据通过前不推进生产变更。
+
+
+## 2026-12-16：发现事件关联诊断与退避重置可观测性（Candidate 自动化验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；代码 HEAD：`6c95bb79d8b3a8a21dfe264fa0a177d0f5efb360`。本批仅 Candidate；生产权威分支未修改。
+- 为本地发现生命周期增加可关联事件：Path trust invalidation / discovery backoff reset、消息发现广播、定向挑战、HELLO RX、认证 Peer Route verified、发现窗口关闭及 Peer backoff miss。发现轮次关联使用现有 challenge nonce 派生的本地 trace 字段；未修改 UDP 包字段、协议、挑战节奏或发现策略。
+- Path/Listener 代际失效时记录退避清除原因、清除条目数与恢复探测 epoch；Peer miss 记录连续 miss 与下一次允许探测延迟。退避状态只读接口不改变原有 60s / 5m / 15m 规则；不持久化退避，不记录聊天正文。
+- 完整 CI Run [#3944](https://github.com/shua00/rebackmyphone3/actions/runs/49726768984)，run ID `49726768984`，head SHA 与 Candidate 代码 HEAD 一致，completed/success，**10/10 Jobs success**。Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功；Python 737 tests / 2 skipped；Windows/Linux 三节点模拟器、Windows Socket Binding、Server2 Windows lifecycle、Rescue2 Windows/Ubuntu、Armbian minimal package 全部成功。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16965753538`，ZIP 914,220 bytes，SHA-256 `dc82be9928c54443b811293b0d090b0f372efd73dc7a0ccaf4497c4cf38093f4`；[Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/49726768984/artifacts/16965753538)。包含 diagnostic Debug APK 与 slim unsigned Release APK。Armbian Artifact `server2-armbian-minimal-candidate` ID `16965787933`，123,281 bytes，SHA-256 `14f60583e4f13743b975c21c42e30ea4446f925bbb46e65ef6b20ec3cf4209af`。
+- **本批 Candidate 自动化验收：CLOSED。** CI 证明编译、Android 单元测试、Python 与跨平台模拟回归通过；不证明三机真实网络中广播次数合理、网络切换后的 Peer 发现时延达标，或 OEM Path/Listener 行为已验收。下一步应在 ZTE / Note8 / Redmi 4X 受控网络切换测试中核对同一 discoveryTraceId 的事件链、重复广播次数、Peer miss/backoff 与认证恢复。
+- PR #10 保持 Open/Draft，未合并；生产权威分支未修改，未部署或安装候选 APK。Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
