@@ -857,6 +857,79 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
+    public void delayedFailedPrimaryCannotOverwriteReplacementReadyOrPoisonBackoff() throws Exception {
+        ServiceController<DelayedPrimaryCleanupService> controller =
+                Robolectric.buildService(DelayedPrimaryCleanupService.class).create();
+        DelayedPrimaryCleanupService service = controller.get();
+        Thread replacementTrigger = null;
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.58.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.58.255"));
+            LanTransferPathSet plan = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(path), Collections.emptySet());
+            refresh.invoke(service, "start primary for delayed failure race", plan, null);
+            assertTrue("initial primary must bind", service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+
+            // Force a real receive-loop failure without requesting a Path handoff. The
+            // old worker then pauses after retiring its own resources but before publishing
+            // FAILED or recording its retry failure.
+            service.sockets.get(0).close();
+            assertTrue("failed old listener must reach the deterministic cleanup barrier",
+                    service.oldFinallyEntered.await(3, TimeUnit.SECONDS));
+            assertNull("old owner must be retired before replacement admission",
+                    field(service, "activeLanChatListenerInstance"));
+
+            java.util.concurrent.CountDownLatch triggerStarted = new java.util.concurrent.CountDownLatch(1);
+            replacementTrigger = new Thread(() -> {
+                triggerStarted.countDown();
+                try {
+                    Method trigger = TrackingService.class.getDeclaredMethod("triggerRescueListener");
+                    trigger.setAccessible(true);
+                    trigger.invoke(service);
+                } catch (Exception failure) {
+                    throw new AssertionError(failure);
+                }
+            }, "test-replacement-primary-trigger");
+            replacementTrigger.start();
+            assertTrue(triggerStarted.await(1, TimeUnit.SECONDS));
+            assertTrue("replacement primary must be admitted while old cleanup tail is paused",
+                    service.secondSocketCreated.await(4, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+            long readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (!"READY".equals(field(service, "lanListenerState"))
+                    && System.nanoTime() < readyDeadline) Thread.sleep(10L);
+            assertEquals("replacement must reach READY before old failure tail resumes",
+                    "READY", field(service, "lanListenerState"));
+
+            service.releaseOldFinally.countDown();
+            replacementTrigger.join(3000L);
+            assertFalse("replacement trigger must finish", replacementTrigger.isAlive());
+            Thread.sleep(100L);
+            assertEquals("late old FAILED must not replace the replacement READY state",
+                    "READY", field(service, "lanListenerState"));
+            assertEquals("late old failure must not increment the replacement retry budget",
+                    0, ((LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff"))
+                            .failureCount());
+            assertTrue("replacement socket must remain open",
+                    !service.sockets.get(1).isClosed());
+            assertEquals("only the replacement primary Lease may remain",
+                    1, unicastListenerCount(runtime));
+        } finally {
+            service.releaseOldFinally.countDown();
+            if (replacementTrigger != null) replacementTrigger.join(1000L);
+            controller.destroy();
+        }
+    }
+
+    @Test
     public void validNetworkEventWakesPrimaryListenerAfterBindFailureWithoutPublishingFailedLease()
             throws Exception {
         ServiceController<FailOnceBindPrimaryListenerService> controller =
