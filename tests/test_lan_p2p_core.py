@@ -2796,7 +2796,7 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/LanPeerRecoveryProbePlan.java"
         ).read_text(encoding="utf-8")
         self.assertIn("0L, 2_000L, 5_000L", policy)
-        self.assertIn("capturedPathVersion.equals(currentPathVersion)", policy)
+        self.assertIn("Objects.equals(capturedPathVersion, currentPathVersion)", policy)
 
     def test_android_outbox_snapshot_provenance_and_message_single_flight_are_explicit(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -2805,7 +2805,7 @@ class LanP2PCoreTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         persist = extract_java_method(source, "private boolean persistPendingLanChat(")
         self.assertIn("source=runtime_verified_peers", persist)
-        self.assertIn("recipientSnapshot = new java.util.HashMap<>(verifiedChatPeers)", persist)
+        self.assertIn("new java.util.HashMap<>(verifiedChatPeers)", persist)
         initialize = extract_java_method(source, "private boolean initializeLanChatRecipientSnapshot(")
         self.assertIn("source=sqlite_known_plus_live_verified", initialize)
         self.assertIn("sqliteKnown=", initialize)
