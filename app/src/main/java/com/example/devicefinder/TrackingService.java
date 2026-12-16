@@ -12973,6 +12973,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            if (!serviceDestroyed) recordLanListenerStateForCurrentPlan("listener-thread-attach-rejected");
             // A Path Generation may change after publication but before the worker can be
             // attached. A network callback may already have tried (and been blocked by) the
             // old active owner, so finish that handoff after retiring this exact instance.
@@ -12998,6 +12999,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            if (!serviceDestroyed) recordLanListenerStateForCurrentPlan("listener-thread-start-cancelled");
             // The replacement event may have arrived while this instance still occupied the
             // primary slot. Re-evaluate after its ownership has been cleared.
             if (!serviceDestroyed && listenerGeneration != lanSocketGeneration.get()) {
@@ -13019,6 +13021,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            if (!serviceDestroyed) recordLanListenerState("FAILED", "listener-thread-start-failed");
             if (!serviceDestroyed && listenerGeneration == lanSocketGeneration.get()) {
                 int failureCount = lanChatListenerRetryBackoff.recordFailure();
                 long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
