@@ -6221,13 +6221,30 @@ public class TrackingServiceLifecycleTest {
                     secondaryInstance);
             assertNotNull(runtimeA.get(secondaryFingerprint, LanChatListenerKey.Role.UNICAST));
 
-            // Drain exactly the Listener activation beacon. Subsequent packets are attributable
-            // to the production Outbox retry path under test.
+            // Drain the immediate Listener activation beacon and its finite 2s/5s
+            // path-ready recovery retries. Subsequent packets are attributable to the
+            // production Outbox retry path under test.
             DatagramPacket startupBeacon = receiveDatagram(observer.socket, "secondary-listener-startup");
             JSONObject startupEnvelope = LanP2pProtocol.decode(
                     startupBeacon.getData(), startupBeacon.getOffset(), startupBeacon.getLength(),
                     "your_private_secret_key");
             assertEquals("peer.hello", startupEnvelope.optString("type"));
+            long recoveryDrainDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8L);
+            observer.socket.setSoTimeout(8_000);
+            for (int recoveryProbe = 1; recoveryProbe <= 2; recoveryProbe++) {
+                long remainingMs = TimeUnit.NANOSECONDS.toMillis(
+                        recoveryDrainDeadline - System.nanoTime());
+                assertTrue("secondary recovery probe deadline expired", remainingMs > 0L);
+                observer.socket.setSoTimeout((int) Math.max(1L, remainingMs));
+                DatagramPacket recoveryBeacon = receiveDatagram(
+                        observer.socket, "secondary-listener-recovery-" + recoveryProbe);
+                JSONObject recoveryEnvelope = LanP2pProtocol.decode(
+                        recoveryBeacon.getData(), recoveryBeacon.getOffset(),
+                        recoveryBeacon.getLength(), "your_private_secret_key");
+                assertEquals("each secondary path-ready retry must be peer.hello",
+                        "peer.hello", recoveryEnvelope.optString("type"));
+            }
+            observer.socket.setSoTimeout(0);
 
             long nowElapsed = android.os.SystemClock.elapsedRealtime();
             long agedRouteVerifiedAt = 0L; // zero is the route policy's explicit refresh-due sentinel.
