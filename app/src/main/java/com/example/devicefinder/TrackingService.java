@@ -10436,6 +10436,15 @@ public class TrackingService extends Service implements LocationListener {
                 || !dispatchContext.isCurrent() || address == null
                 || expectedPeerId == null || expectedPeerId.isEmpty()
                 || !(port == 8888 || port == 8887 || port == 8889 || port == 8890)) return;
+        long challengeNow = android.os.SystemClock.elapsedRealtime();
+        if (!lanPeerDiscoveryBackoff.isDue(expectedPeerId, challengeNow)) {
+            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_CHALLENGE_SUPPRESSED"
+                    + " peer=" + expectedPeerId
+                    + " remainingDelayMs="
+                    + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, challengeNow, 0L)
+                    + " reason=peer_backoff_active");
+            return;
+        }
         DirectedChallengeAdmissionRegistry.Admission admission =
                 directedChallengeAdmissions.tryAcquire(expectedPeerId, dispatchContext);
         if (admission == null) return;
@@ -10613,7 +10622,7 @@ public class TrackingService extends Service implements LocationListener {
                         pending++;
                         if (hasFreshLanChatPeerRoute(target.peerId)) {
                             lanPeerDiscoveryBackoff.recordVerified(target.peerId);
-                        } else if (!lanPeerDiscoveryBackoff.isDue(target.peerId, now)) {
+                        } else if (!lanPeerDiscoveryBackoff.recordMissIfDue(target.peerId, now)) {
                             FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
                                     + " discoveryTraceId=" + discoveryTraceId
                                     + " message=" + messageId + " peer=" + target.peerId
@@ -10622,7 +10631,6 @@ public class TrackingService extends Service implements LocationListener {
                                     + lanPeerDiscoveryBackoff.remainingDelayMs(target.peerId, now, 0L)
                                     + " reason=peer_backoff_active");
                         } else {
-                            lanPeerDiscoveryBackoff.recordMiss(target.peerId, now);
                             long nextDelay = lanPeerDiscoveryBackoff.remainingDelayMs(target.peerId, now, 0L);
                             FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
                                     + " discoveryTraceId=" + discoveryTraceId
@@ -10732,7 +10740,7 @@ public class TrackingService extends Service implements LocationListener {
             if (expectedPeerId != null && dispatchContext.isCurrent()
                     && !hasFreshLanChatPeerRoute(expectedPeerId)) {
                 long missAt = android.os.SystemClock.elapsedRealtime();
-                lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt);
+                if (lanPeerDiscoveryBackoff.recordMissIfDue(expectedPeerId, missAt)) {
                 FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
                         + " discoveryTraceId=" + peerChallengeTraceId(nonce)
                         + " peer=" + expectedPeerId + " consecutiveMisses="
@@ -10743,6 +10751,11 @@ public class TrackingService extends Service implements LocationListener {
                 FileLogger.logD("CHAT", "P2P directed challenge dispatch failed; peer backoff recorded peer="
                         + expectedPeerId + " nextDelayMs="
                         + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
+                } else {
+                    FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
+                            + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                            + " peer=" + expectedPeerId + " reason=peer_backoff_active");
+                }
             }
             FileLogger.log(this, "CHAT", "P2P peer.hello dispatch_failed challenge="
                     + peerChallengeTraceId(nonce) + " mode="
@@ -10762,7 +10775,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (expectedPeerId != null && dispatchContext.isCurrent()
                         && !hasFreshLanChatPeerRoute(expectedPeerId)) {
                     long missAt = android.os.SystemClock.elapsedRealtime();
-                    lanPeerDiscoveryBackoff.recordMiss(expectedPeerId, missAt);
+                    if (lanPeerDiscoveryBackoff.recordMissIfDue(expectedPeerId, missAt)) {
                     FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
                             + " discoveryTraceId=" + peerChallengeTraceId(nonce)
                             + " peer=" + expectedPeerId + " consecutiveMisses="
@@ -10773,6 +10786,11 @@ public class TrackingService extends Service implements LocationListener {
                     FileLogger.logD("CHAT", "P2P directed challenge timed out; peer backoff recorded peer="
                             + expectedPeerId + " nextDelayMs="
                             + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
+                    } else {
+                        FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
+                                + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                                + " peer=" + expectedPeerId + " reason=peer_backoff_active");
+                    }
                 }
                 clearPendingPeerChallenge(nonce);
             }
