@@ -270,3 +270,70 @@ Batch 5 code and full CI are complete. This does **not** prove the original 517-
 5. Exercise a real Path A send failure and verify the existing guarded recovery/Path B behavior remains intact.
 
 Production Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`. PR #10 remains draft/open/unmerged with its existing test-branch base. CI success is not real-device acceptance.
+
+
+---
+
+## Batch 6 — Android discovery and fragment observability (2026-12-16)
+
+### Scope and implementation boundary
+
+- Work branch: `test/lan-p2p-log3776-recovery-20261215`
+- This batch adds diagnostic evidence only. It does not tune discovery, route, ACK, retry, or WakeLock behavior.
+- PC `server2.py` and `rescue2.py` are treated as the current work-branch versions; no Python service implementation was changed or re-audited in this batch.
+- No production branch update, PR merge, installation, or deployment.
+
+### 1. Peer challenge timing and power-state evidence
+
+`TrackingService` now records a monotonic start timestamp for each pending peer challenge. Timeout logs include elapsed time and a power-state snapshot:
+
+- screen interactive state;
+- Android device-idle / Doze state (API 23+);
+- battery-optimization exemption state (API 23+);
+- CPU WakeLock, Wi-Fi Lock, and MulticastLock held states.
+
+Accepted and rejected `peer.ack` events include elapsed time from challenge registration. A bounded, short-lived history of timed-out nonces (60 seconds, at most 256 entries) allows the first subsequently observed `peer.ack` for that nonce to be logged as `late_after_timeout`. This is diagnostic classification only; it does not reopen the expired challenge or admit a route.
+
+The challenge window remains 2.5 seconds. The 120-second route/endpoint leases, 30-second refresh policy, retry budget and peer backoff values are unchanged. No persistent or additional WakeLock was introduced.
+
+### 2. Discovery send-attempt versus delivery evidence
+
+Primary message discovery and secondary-path discovery now log:
+- datagrams attempted;
+- guarded dispatch calls that returned;
+- caught send failures;
+- `deliveryConfirmed=false`.
+
+A successful local dispatch call is explicitly not treated as proof that a peer received the broadcast or authenticated a response. Existing HELLO/ACK and route-admission gates remain unchanged.
+
+### 3. Fragment-build cost attribution
+
+All production call sites that construct authenticated long-message fragments now use a measured wrapper. Each successful or failed build records its reason, message ID, target ID, fragment count (on success), body character count, elapsed build time, and failure type (on failure).
+
+Reasons distinguish:
+- enqueue-time worst-case validation;
+- wildcard broadcast prebuild;
+- per-fixed-target prebuild;
+- ACK-driven fragment-window continuation.
+
+This batch does not cache fragment byte arrays or change construction frequency. The resulting logs will establish the actual build multiplicity and per-call cost before a reuse/cache design is selected.
+
+### 4. Regression coverage and acceptance limits
+
+Added `tests/test_android_lan_diagnostics_contract.py` to assert:
+- challenge timeout and ACK latency instrumentation;
+- API-gated Doze/battery state inspection and lock-held diagnostics;
+- bounded late-ACK classification;
+- distinction between local dispatch return and confirmed delivery;
+- measured wrapper coverage of every production fragment-build call site;
+- unchanged 2.5-second challenge, 30-second route refresh and 8-attempt retry defaults.
+
+These are source-contract checks, not simulated Doze behavior, real broadcast delivery, or a 517-fragment performance benchmark. The next field run must capture the same challenge nonce across TX, ACK/rejection, timeout and late-ACK events, and correlate every fragment-build event by message/target/reason.
+
+### Acceptance boundary
+
+- No change to challenge timeout, route TTL, ACK timeout, fragment window size, retry backoff, retry budget, or WakeLock policy.
+- No proof yet that Note8 passive receive latency or cross-band broadcast delivery is fixed.
+- No proof yet that long-message end-to-end delivery completes for all fixed recipients.
+- Production Stage 0 remains `IN_PROGRESS / NOT PASSED / NOT EXIT`.
+- PR #10 remains open/unmerged with its existing test-branch base.
