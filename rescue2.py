@@ -1845,11 +1845,11 @@ def get_adb_devices():
     except Exception: return []
 
 def parse_adb_device_selection(raw, devices):
-    """Parse 1-based indexes, comma-separated indexes, or all."""
+    """Parse 1-based indexes, comma-separated indexes, or all; blank means all."""
     available = list(devices or [])
     if not available: return []
     value = str(raw or "").strip().lower()
-    if not value: return [available[0]]
+    if not value: return available[:]
     if value in ("0", "q", "quit", "back", "返回", "取消"):
         return []
     if value in ("all", "*", "全部", "所有"): return available[:]
@@ -1864,7 +1864,7 @@ def parse_adb_device_selection(raw, devices):
     return selected
 
 
-def choose_adb_devices(prompt="选择目标设备 (编号/逗号分隔/all，回车默认第1台，0返回): "):
+def choose_adb_devices(prompt="选择目标设备 (编号/逗号分隔/all，回车全部设备，0返回): "):
     devices = get_adb_devices()
     if not devices:
         print("{} ADB 未发现已连接且已授权的设备！".format(I.err))
@@ -2693,9 +2693,9 @@ def menu_e_adb_manager():
         print("\n" + "=" * 50)
         print("  E. ADB 设备管理控制台")
         print("=" * 50)
-        print("  [1] 一键注入保活与隐藏权限（单台/多台/all）")
-        print("  [2] 批量授权普通权限（单台/多台/all）")
-        print("  [3] 批量安装/覆盖安装 APK（单台/多台/all）")
+        print("  [1] 一键注入保活与隐藏权限（回车全部设备；输入序号指定）")
+        print("  [2] 批量授权普通权限（回车全部设备；输入序号指定）")
+        print("  [3] 批量安装/覆盖安装 APK（回车全部设备；输入序号指定）")
         print("  [4] 强制停止 (Force-Stop)")
         print("  [5] 清除 App 数据")
         print("  [6] 截屏")
@@ -2709,6 +2709,7 @@ def menu_e_adb_manager():
         print("  [14] 在线下载并批量安装 APK")
         print("  [15] 检查全量关键权限状态")
         print("  [16] 任意 APK 安装（支持多设备批量）")
+        print("  设备选择规则：回车=全部在线设备；输入序号/逗号序号=指定设备；0=取消")
         print("  [0] 返回上一级")
         print("=" * 50)
         c = input("请输入编号 (0-16): ").strip()
