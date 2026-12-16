@@ -1378,17 +1378,22 @@ public class TrackingService extends Service implements LocationListener {
                 + (safeDetail.isEmpty() ? "" : " detail=" + safeDetail));
     }
 
-    private void recordLanListenerStateForCurrentPlan(String detail) {
+    private boolean hasPrimaryLanPathForListener() {
         LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        if (plan != null && plan.primary() != null) return true;
+        // API 21-22 retain the validated legacy Wi-Fi listener fallback without Network-bound sockets.
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                && LanChatPathFingerprintPolicy.requiresIngressLease(wifiLanFingerprint);
+    }
+
+    private void recordLanListenerStateForCurrentPlan(String detail) {
         String state = resolveLanListenerState(lanChatPathPlanReady,
-                plan != null && plan.primary() != null,
-                isPrimaryLanListenerHealthy(), serviceDestroyed);
+                hasPrimaryLanPathForListener(), isPrimaryLanListenerHealthy(), serviceDestroyed);
         recordLanListenerState(state, detail);
     }
 
     private String getLanListenerSelfCheckStatus() {
-        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
-        if (plan == null || plan.primary() == null) return "不可用（无有效 LAN Path）";
+        if (!hasPrimaryLanPathForListener()) return "不可用（无有效 LAN Path）";
         return isPrimaryLanListenerHealthy() ? "✅ READY" : "⚠️ 未就绪（" + lanListenerState + "）";
     }
 
@@ -13734,6 +13739,8 @@ public class TrackingService extends Service implements LocationListener {
     public void onDestroy() {
         // Close the registration fence before any teardown work can race a new platform registration.
         registrationGate.close();
+        // Persist the terminal LAN capability state before fencing this Service instance.
+        recordLanListenerState("DESTROYED", "service-onDestroy");
         // Fence late framework callbacks immediately. The later location-request lock still
         // serializes cancellation with an already-entered one-shot request.
         serviceDestroyed = true;
