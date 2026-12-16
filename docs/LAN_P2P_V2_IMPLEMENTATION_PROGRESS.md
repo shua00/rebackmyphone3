@@ -2666,3 +2666,10 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Artifact `app-diagnostic-and-slim-apks` ID `17058454548`，ZIP digest SHA256 `cd201a8cee55971a0f5d098f9e3db2751fb8614d38d7708d1554701f9c6d7a54`；该值不是 APK 文件哈希。尚未提取 APK 或验证设备安装身份。
 - PR #10 仍 Open / Draft / Unmerged。当前仅隔离候选通过 CI；生产 runtime 未同步、未合并、未部署，未进行真机安装/测试。Phase 0 Step 1 / Stage 0 Exit 状态不因本次 CI 自动改变，仍需独立 Exit Review。
 - 后续顺序：先只读复核候选与生产的差异范围；如安排真机测试，先下载本 Run 工件并分别计算 APK SHA256，记录 APK ↔ commit ↔ Run 的精确关系；不得直接安装未核验工件。生产同步需要单独明确授权。
+
+
+### PR #10 与生产分支差异范围审计（2026-12-17 追加）
+
+- PR 实际 base `test/lan-multipath-unified-repair-20261213` SHA `81404edc6b0be905a943d72bed38e48c9823b9c0` → head `2257650b4175938f022fce70e0a88f8d5f086ca3` 精确 compare：246 commits / 72 files。PR diff 包含多项 Android runtime/test 文件、`rescue2.py`（+262/-66）与 `lan_p2p_core.py`（+3/-2）；PR diff 不含 `server2.py`。最新 Backoff fix commit 自身只修改 `TrackingService.java`。
+- 候选 head 对生产分支直接 compare 为 1284 ahead / 100 behind，状态 diverged；存在大范围分支历史差异。不能把整个候选分支视为可整体合并的生产增量。PR base 是测试分支，不是生产权威分支；CI #4031 只验证候选 SHA，不验证候选与生产的集成结果。
+- 结论：保留候选 CI 证据，但 PR #10 继续 Open/Draft/Unmerged；不 merge、不 cherry-pick、不部署、不安装。后续若要生产化，需以生产当前 HEAD 为基线，单独提取/审查最小修复补丁，并在生产基线派生的隔离分支重新完成全 CI；`server2.py` 不在此次 PR base→head 差异中，但候选相对生产的历史差异不可忽略。
