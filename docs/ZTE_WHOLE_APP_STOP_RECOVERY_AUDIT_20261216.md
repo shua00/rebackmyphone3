@@ -87,3 +87,18 @@
 - 不代表 CI 可替代息屏静置与系统级日志验收。
 - 不授权修改生产分支、安装 APK、变更 ZTE 系统设置或合并 PR。
 - 不增加高频心跳、盲目延长 ACK/TTL 或改变 LAN P2P 发现策略。
+
+
+## 2026-12-16 INIT-04 实施记录
+
+已在独立候选 PR [#11](https://github.com/shua00/rebackmyphone3/pull/11) 实施 Core READY 与 LAN Listener READY 分离：
+
+- LAN Listener 状态持久化：`UNKNOWN`、`UNAVAILABLE_NO_PATH`、`STARTING`、`READY`、`FAILED`、`DESTROYED`。
+- LAN READY 仅由真实 receive loop 在 Socket、线程、当前 Path Lease/Generation 校验通过并完成 `markIngressReady()) 后发布。
+- 完整空 Path Plan 标记为 `UNAVAILABLE_NO_PATH`，不阻塞 Core Service READY。
+- 旧 Listener 的迟到失败/退休事件不能覆盖替代路径状态。
+- 不新增高频轮询、线程或网络探测。
+
+实现细节与回归边界见 [INIT04_CORE_AND_LAN_READY_SEPARATION_20261216.md](INIT04_CORE_AND_LAN_READY_SEPARATION_20261216.md)。
+
+PR #11 仍未合并，且当前无法从 GitHub workflow/status 查询确认对应完整 CI Run；因此本记录只标记为代码候选已实现，不标记 CI 验收完成或 ZTE 真机验收完成。
