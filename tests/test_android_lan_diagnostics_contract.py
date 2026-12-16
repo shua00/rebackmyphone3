@@ -95,7 +95,7 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         upload_end = self.service.index("\n    }", upload_start)
         upload = self.service[upload_start:upload_end]
         self.assertIn("refreshDiagnosticHistorySnapshotForUpload();", upload)
-        self.assertIn('"diagnostic_history.json".equals(name)', upload)
+        self.assertIn('"diagnostic_history_upload.json".equals(name)', upload)
         self.assertIn("application/gzip", upload)
         self.assertIn('if (runtimeLog && file.delete())', upload)
         self.assertIn("FIND_ME_UPLOAD_LOG:", self.service)
@@ -106,7 +106,7 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         bridge = self.service[bridge_start:bridge_end]
         self.assertIn("BuildConfig.DIAGNOSTICS_ENABLED", bridge)
         self.assertIn("DiagnosticBundleExporter", bridge)
-        self.assertIn("refreshHistorySnapshot", bridge)
+        self.assertIn("refreshUploadHistorySnapshot", bridge)
 
     def test_complete_bundle_uses_consistent_history_snapshot_and_excludes_raw_database_files(self):
         self.assertIn("DiagnosticRunHistoryStore.MAX_HISTORY", self.bundle)
@@ -117,6 +117,8 @@ class AndroidLanDiagnosticsContractTests(unittest.TestCase):
         self.assertIn("raw DB/WAL files are intentionally excluded", self.bundle)
         self.assertIn("MAX_INCLUDED_LOG_BYTES", self.bundle)
         self.assertIn("MAX_INCLUDED_LOG_FILES", self.bundle)
+        self.assertIn("MAX_UPLOAD_HISTORY_REPORTS = 10", self.bundle)
+        self.assertIn("UPLOAD_HISTORY_FILE_NAME", self.bundle)
         self.assertIn("runtimeLogFlushComplete", self.bundle)
         self.assertIn("FileLogger.flushPendingWrites(5000L)", self.bundle)
 
