@@ -77,7 +77,7 @@ public class LanChatRecoveryConcurrencyIntegrationTest {
         store.closeStore();
         store = new LanChatStore(context, DB_NAME);
 
-        assertEquals("recovery event must reopen seven exhausted targets", 7,
+        assertEquals("recovery event resets seven targets and reopens seven messages", 14,
                 store.resumeExhaustedRetriesForRecoveryEvent(System.currentTimeMillis()));
         List<LanChatStore.PendingMessage> afterRestart = store.loadPending(50);
         assertEquals("all seven messages become pending after recovery", 7, afterRestart.size());
