@@ -10469,14 +10469,19 @@ public class TrackingService extends Service implements LocationListener {
                 || pendingPeerChallengeRejectionLogged.putIfAbsent(nonce, Boolean.TRUE) != null) return;
         String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
         java.net.InetSocketAddress expectedEndpoint = pendingPeerChallengeExpectedEndpoints.get(nonce);
+        Long startedAt = pendingPeerChallengeStartedAtElapsedMs.get(nonce);
+        long elapsedMs = startedAt == null ? -1L
+                : Math.max(0L, android.os.SystemClock.elapsedRealtime() - startedAt);
         FileLogger.log(this, "CHAT", "P2P peer.ack rejected reason=" + reason
                 + " challenge=" + peerChallengeTraceId(nonce)
                 + " peer=" + (peerId == null ? "" : peerId)
+                + " elapsedMs=" + elapsedMs
                 + " expectedPeer=" + (expectedPeerId == null ? "any" : expectedPeerId)
                 + " expectedEndpoint=" + (expectedEndpoint == null ? "any"
                         : expectedEndpoint.getAddress().getHostAddress() + ":" + expectedEndpoint.getPort())
                 + " ingressPath=" + (ingressPath == null ? "none" : ingressPath)
-                + " ingressGeneration=" + ingressGeneration);
+                + " ingressGeneration=" + ingressGeneration
+                + " power={" + buildLanPowerDiagnosticSnapshot() + "}");
     }
 
     private void clearPendingPeerChallenge(String nonce) {
