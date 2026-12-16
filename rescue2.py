@@ -4,9 +4,9 @@
 ============================================================
 rescue2.py — 局域网救援/调试终端（Ultimate v2 协议）
 ------------------------------------------------------------
-构建批次 : 20261122-P2P-r3
+构建批次 : 20261216-DIAG-PULL-r1
 协议版本 : v2-only
-最后修改 : 2026-11-22（v2-only；peer challenge；消息 ID/ACK）
+最后修改 : 2026-12-16（Rescue2 一键诊断 ZIP 拉取与校验）
 ------------------------------------------------------------
 本轮约束 : 保留救援、ADB、日志与陪护能力；LAN 对讲使用 v2 JSON chat.message/chat.ack 和稳定 message_id；响应随机 nonce peer challenge；服务 peer ID 持久化保存。
 改动记录（倒序，仅列最近 3 条，更早见 CHANGELOG.txt）:
@@ -288,7 +288,7 @@ def classify_diagnostic_upload(data):
             if required.issubset(names):
                 return "diagnostic", tuple(sorted(names))
             return "zip", tuple(sorted(names))
-    except (OSError, zipfile.BadZipFile, RuntimeError):
+    except Exception:
         return "invalid_zip", ()
 
 
@@ -1776,6 +1776,7 @@ def pull_diagnostics_multi(target_ips, temp_url):
                     continue
                 if info.get("last_diagnostic", 0) >= send_time:
                     received_ips.add(src_ip)
+                    non_bundle_ips.discard(src_ip)
                     print("   {} {} 已收到并验证诊断 ZIP ({}) · {} bytes · {}".format(
                         I.ok, src_ip, dev_id,
                         info.get("last_diagnostic_size", "?"),
@@ -2958,7 +2959,7 @@ def menu_d_diagnostic():
     while True:
         print("\n" + "=" * 50 + "\n  D. 诊断工具\n" + "=" * 50)
         print("  [1] 扫描 WiFi\n  [2] 重启 UDP\n  [3] 模拟低电量\n  [4] 定时探测\n  [5] 扫描局域网\n  [6] 一键拉取诊断 ZIP\n  [0] 返回")
-        c = input("请选择 (0-5): ").strip()
+        c = input("请选择 (0-6): ").strip()
         if c == "0": return
         if c not in ("1", "2", "3", "4", "5", "6"):
             print("{} 无效菜单编号，请输入 0-6。".format(I.err)); continue
