@@ -119,4 +119,6 @@ CI 通过仅代表候选代码通过自动化验证，不代表 ZTE 真机验收
 - 功能安装候选应使用 Slim Release；诊断复现才使用 Diagnostic Debug。当前仍不建议安装，需先完成候选代码审查及明确真机验收计划。
 - Armbian artifact：server2-armbian-minimal-candidate，ID 17028471330，123281 bytes，SHA-256 aac9594cc90d84e09f8d788e045d33abb7cb9af17d500cd763beda7045078ecc。
 - 中间 Run #4027 曾有一项既有测试 delayedAckFromRetiredPathCannotConfirmFixedOutboxTarget 在 2 秒 ACK worker idle barrier 处失败；同一测试集在 #4025、#4026、#4028、#4029 均通过，且最终 #4029 的完整 Android 单测和构建成功。该次失败按时序型偶发记录，不作为隐藏失败；最终验收以当前代码 commit 对应的 #4029 为准。
+- CI 后再核对当前 PR head 与 Run #4029 测试 commit：TrackingService.java 和 TrackingServiceLifecycleTest.java 的 Git blob SHA 完全一致，分别为 446c589893ec31345507c51dce3107a966d82226、49b65efe418570116a794527c282646a5c817b68；后续仅文档更新。
+- 静态锁顺序复核：Path Plan / trigger 入口采用既有 lanPathReconcileLock → rescueLock 顺序；rescueLock 临界区没有反向获取 lanPathReconcileLock、lanChatListenerRetryLock 或 LanDispatchGate；onDestroy 在释放 rescueLock 后才获取 lanPathReconcileLock。未发现本次新增反向锁序。
 - PR 当前 head 在 CI 运行后仅追加候选文档记录；Android 源码与测试与 Run #4029 所验 commit 一致。未合并、未安装、未修改生产分支。
