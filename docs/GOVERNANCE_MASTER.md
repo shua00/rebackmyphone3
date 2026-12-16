@@ -47,9 +47,29 @@
 ### 2.3 交付与授权状态
 `NOT_AUTHORIZED`、`TEST_AUTHORIZED`、`ISOLATED_VERIFIED`、`REVIEW_PENDING`、`PRODUCTION_AUTHORIZED`、`PRODUCTION_SYNCED`、`PRODUCTION_VERIFIED`。授权只在用户明确表达的范围内有效。
 
-## 3. 当前全局状态（2026-12-09更新）
+## 3. 当前全局状态（2026-12-17更新）
 
-### 3.1 当前权威快照（2026-12-09）
+### 3.1 当前权威快照（2026-12-17）
+
+- **生产权威分支：** `feature/lan-p2p-v2-only`。本次核对时 HEAD 为 `1349e4475a366b4fd487590bf8f1fa371848560b`；该提交为真机测试台账位置纠正的文档提交，不含生产运行时代码变更。此次总控同步仍只修改文档，不修改 runtime、测试、workflow、PR 或隔离候选。
+- **Stage 0 / Phase 0 门禁：** Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。Phase 0 Step 1 仍为 `IN_PROGRESS / NOT PASSED`：候选 #3848 的 Python CI 通过，但 Android `testDebugUnitTest` 尚缺对精确候选 SHA 的执行证据。不得把其他分支/提交的 Android CI 结果移作 Step 1 证据。
+- **当前审计批次：** 按用户指定顺序追溯真机测试节点 `#3910 → #3944 → #3973 → #4021`。四个节点的 CI 代码提交与 Run 均已绑定；四个 Run 均为 10/10 Jobs success。已下载并计算各 Run 的 CI APK 文件 SHA256，但现场安装 APK 的 SHA256 尚未从原始设备记录中确认，因此 CI APK hash 不等于已证实的现场安装版本，设备回归归因仍受此限制。
+  - `#3910`：代码 `de68b7db9d550bf72e67a086873b76f32ac64b0b`；Run `49686501900`；artifact `16949855906`；diagnostic APK SHA256 `596a5b6452de8fc49a5ac6b146aeb4e28a60bcfd10e2276a6e929d2b33f81fdb`。
+  - `#3944`：代码 `6c95bb79d8b3a8a21dfe264fa0a177d0f5efb360`；Run `49726768984`；artifact `16965753538`；diagnostic APK SHA256 `5da91a6ec4e34090b0c46cd65c58552f71be5d08bd2fac17a75719e6b2b39cbc`。
+  - `#3973`：代码 `aa27dda478e87dea3a20f225e3cbf0d42a74d659`；Run `49761058180`；artifact `16981875320`；diagnostic APK SHA256 `05f3d86ec9e40f985d72a83f52734e4af6bfc885d1638402f374b6ae7cf469fb`。
+  - `#4021`：CI 被测代码 `1d471b1aaad437d6acc1f0fcee96b0c2f05cc26e`；Run `49818170809`；artifact `17009954726`；diagnostic APK SHA256 `da69c3f35d5e5656963ab01e1ae59a11a3f3f4af6fb10db2ce3c989e80a190ad`。PR #11 当前 head `c2a1286a832c50e15966d63120405156c1404e6f` 比 CI SHA 多 5 个提交，差异仅为 INIT-04 文档 +18/-0；不得把当前 PR head 写成 Run #4021 的被测 SHA。
+- **#3910 → #3944 初步差异结论：** 两个精确代码 SHA 相隔 42 commits。主要变化集中于 `TrackingService.java`（+465/-58）、发现恢复探测计划及相关测试/Outbox 代码。#3944 新增 Listener READY 后一次性的 PathVersion-scoped 有限恢复广播（0/2/5 秒），并增加 discovery trace / peer backoff 诊断；`LanPeerDiscoveryBackoff` 的 1/5/15 分钟退避常量未改变，miss 仍在每个 challenge window 结束后按未 ACK Peer 记录。Path trust invalidation 会清空 backoff 并重置恢复探测 epoch/key。已核对的 `refreshPeerRoutesForNetworkChange()`、`refreshWifiLanTransport()`、`reconcileLanChatSecondaryListeners()` 和 `hasFreshLanChatPeerRoute()` 在这两个 SHA 间未发生方法体变化；当前没有证据支持直接把 AP Candidate 枚举逻辑改动认定为回归根因。#3944 现场的 wlan0/wlan2 路径变化、Peer backoff 递增与发现延迟仍需结合完整调用时序解释，根因保持 `UNKNOWN`。
+- **#3944 → #3973：** 相隔 36 commits，差异集中于 Android 分片接收协调、重试分发、窗口策略、Outbox eligibility、Store 和对应测试；`TrackingService.java` +67/-20。该节点针对长消息可靠性，不能把 Android 分片重组/最终 ACK 的正向证据等同于 Python server2/rescue2 端到端通过。现场 517 fragments / 155,088 bytes 的 Python 端未完成与 896-byte 数据报 ValueError 仍是独立待查问题。
+- **#3973 → #4021：** 相隔 70 commits，差异包含 `TrackingService.java` +340/-43、诊断导出器/日志、INIT-04 Core READY 与 LAN Listener READY 分离，以及 Rescue2 诊断工作。#4021 是 INIT-04 候选 CI 检查点，不是 #3973 长消息问题的修复验收，也不代表 Stage 0 Exit。
+- **隔离候选 PR：** PR #10 当前 Open / Draft / Unmerged，base `test/lan-multipath-unified-repair-20261213`，head `bbb11a3fa0b8e165fbae304f0d55a930cc0d0947`；PR #11 Open / Unmerged，base `test/lan-p2p-log3776-recovery-20261215`，head `c2a1286a832c50e15966d63120405156c1404e6f`。两者均不属于生产同步授权；不合并、不部署、不安装候选 APK。
+- **当前执行边界：** 继续只读完成 #3910→#3944 的 Path Plan / Listener Lease / Peer Route / Secondary HELLO / Outbox 调用链审计，再完成 #3973 长消息差异与 #4021 INIT-04 差异边界。没有根因证据前不改 runtime；`server2.py` 修改仍须单独授权。真机测试台账从下一轮新测试开始登记，不追补旧目录。
+- **真机台账：** [REAL_DEVICE_TEST_AND_ISSUE_LEDGER.md](REAL_DEVICE_TEST_AND_ISSUE_LEDGER.md) 是真机测试与问题闭环明细；本总控仍是唯一全项目当前状态入口。
+- **生产/候选边界：** 生产运行时代码未因本批审计而修改。PR #10/#11 及各历史 CI artifact 仅为隔离证据，不构成生产同步授权或现场安装身份的证明。
+
+### 3.2 历史快照（2026-12-09；以下内容保留为历史，不覆盖当前状态）
+
+
+### 3.2.1 历史权威快照（2026-12-09）
 
 - **生产权威分支：** `feature/lan-p2p-v2-only`；2026-12-09 已合并两项即时 P0 LAN P2P 修复，当前生产 HEAD `8b38832d68888fe81877a063ff8ea98e09d9e5fe`，`TrackingService.java` Blob `846487d29c5161f1bd9706cd031c8d64e6929f40`，`LanChatStore.java` Blob `64db7139718ae98e089d7b5ad41f4a6c0ca0535e`，`LanChatListenerPathFingerprintPolicy.java` Blob `d0c177f11f6518ddd3e6289303f3078000870d5b`。生产 CI Run [48318266939](https://github.com/shua00/rebackmyphone3/actions/runs/48318266939) attempt 2 completed/success，8/8 Jobs 成功；APK artifact `app-diagnostic-and-slim-apks` 818,564 bytes / ID `16293167416`。
 - **生产仓库 P0 候选分支：** `fix/p0-ts-net-01-primary-ingress-lease-20261203`，当前盘点 HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`。该分支属于生产仓库，包含运行时代码/测试/workflow 差异；Push Run `47493794802` 为 failure，失败涉及测试时间替身缺少 `strftime`，不能将其当作已验收修复，也不能与测试仓库隔离 Candidate 混称。
@@ -79,7 +99,7 @@
 
 | 专题 | 工作状态 | 验证状态 | 交付/授权状态 | 当前有效候选/证据 | 当前阻塞与下一步 |
 |---|---|---|---|---|---|
-| LAN P2P V2总体 | AUDITING / TESTING（隔离候选） | #3830 前置候选 Run `49468453186` 10/10 success 对应旧 HEAD `d8db2826...`；新 characterization 提交 `c01c018c...` 的 Run `49497557686` 为 9/10 success，Android build 因 Maven Central HTTP 429 失败，Android 单测未执行 | 仅隔离测试候选；未 PR、未生产同步；生产 runtime 冻结 | 候选分支 `test/lan-p2p-log3776-recovery-20261215`；测试提交 `c01c018c87f461cc7fc6e2b36054279d161bf82a`；详细证据见 `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` 2026-12-15 记录 | 已确认 Primary peer-scoped backoff 与 Secondary path-scoped HELLO 的结构性不对称；下一步补真实 Outbox 长尾 Service 场景，CI Android 证据补齐前不标记测试通过、不改 runtime |
+| LAN P2P V2总体 | AUDITING（#3910→#3944→#3973→#4021 证据链） | 四个精确代码 SHA 对应 Run `49686501900` / `49726768984` / `49761058180` / `49818170809`，均 10/10 success；CI diagnostic APK SHA 已记录，但现场安装 APK SHA 未绑定 | 仅隔离候选；PR #10 Draft/Open、PR #11 Open，均未合并/未同步；生产 runtime 冻结 | #3910 `de68b7db…`；#3944 `6c95bb79…`；#3973 `aa27dda4…`；#4021 CI SHA `1d471b1a…`（PR #11 当前 head `c2a1286a…` 仅多 5 个文档提交） | #3910→#3944 重点审计 Path/Listener/Peer Backoff/Secondary HELLO；#3973 长消息 Android 分片与 Python 端边界分开；#4021 为 INIT-04 独立候选证据。根因未确认，继续只读审计，不改 runtime |
 | TS-RES-01 WifiLock | CLOSED（代码批次） | 生产CI Run `46810868823`通过；隔离验证Run `46817694652` 8/8通过 | 已生产同步；真机/OEM/资源证据未完成 | 生产候选提交 `2120cefd171fde9a1e047b810c46d4a7de1d510f` | 现场/OEM和资源验证仍未执行；不要把代码批次完成等同整项生命周期验收完成 |
 | TS-RES-02 WakeLock | CLOSED（代码批次） | 生产CI Run `46822790859` 8/8通过 | 已生产同步 | 生产提交 `8c181a0a10aecd97afc2b8559652a70a9b85bee9`，仅TrackingService.java | 真机/OEM后台限制及资源测量未完成 |
 | TS-TEST-01 | CLOSED（隔离测试修复） | 测试仓库Run `46825787742` 8/8通过；Android Job复跑成功 | 测试仓库已验证；生产测试文件未同步 | 测试提交 `da66d7c17f61f1e0c11ba0542bb67625d591489e` | 是否同步生产测试文件需单独授权；不影响已完成的生产代码事实 |
