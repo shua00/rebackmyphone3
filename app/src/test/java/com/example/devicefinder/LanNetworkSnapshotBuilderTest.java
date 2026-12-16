@@ -289,22 +289,41 @@ public class LanNetworkSnapshotBuilderTest {
         assertEquals(0, reader.activeReads);
     }
 
-    @Test public void wifiWithoutUsableLanIpv4RejectsWholeSnapshot() throws Exception {
+    @Test public void wifiWithoutUsableLanIpv4DoesNotPublishAnInvalidPath() throws Exception {
         Network wifi = network(148);
         CountingReader reader = new CountingReader(wifi)
                 .capabilities(wifi, NetworkCapabilities.TRANSPORT_WIFI)
                 .links(wifi, "wlan0", "169.254.10.2");
-        try {
-            TrackingService.buildLanTransferPathSet(reader,
-                    Collections.<LanNetworkPath>emptyList());
-            fail("link-local-only Wi-Fi must not be published as a LAN path");
-        } catch (java.io.IOException expected) {
-            assertTrue(expected.getMessage().contains("Incomplete Network path snapshot"));
-        }
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.<LanNetworkPath>emptyList());
+
+        assertEquals("a metadata-complete but non-LAN Wi-Fi Network is not a partial snapshot",
+                0, paths.size());
+        assertEquals("NO_WIFI", paths.primaryWifiRouteFingerprint());
         assertEquals(1, reader.allNetworksReads);
         assertEquals(1, reader.capabilityReads(wifi));
         assertEquals(1, reader.linkReads(wifi));
-        assertEquals(0, reader.activeReads);
+        assertEquals(1, reader.activeReads);
+    }
+
+    @Test public void wifiWithoutUsableLanIpv4DoesNotBlockIndependentApCandidate() throws Exception {
+        Network wifi = network(149);
+        CountingReader reader = new CountingReader(wifi)
+                .capabilities(wifi, NetworkCapabilities.TRANSPORT_WIFI)
+                .links(wifi, "wlan0", "169.254.10.2");
+        LanNetworkPath ap = candidate("wlan1", "192.168.102.1");
+
+        LanTransferPathSet paths = TrackingService.buildLanTransferPathSet(reader,
+                Collections.singletonList(ap));
+
+        assertEquals("the independent AP candidate must survive an unusable STA Network",
+                1, paths.size());
+        assertEquals("wlan1", paths.paths().get(0).interfaceName);
+        assertEquals("192.168.102.1", paths.paths().get(0).localAddress.getHostAddress());
+        assertNull(paths.primaryWifiNetwork());
+        assertEquals("NO_WIFI", paths.primaryWifiRouteFingerprint());
+        assertEquals(1, reader.allNetworksReads);
+        assertEquals(1, reader.linkReads(wifi));
     }
 
     @Test public void incompleteCapabilitiesAndCellularVpnLinkPropertiesAlsoFailClosed() throws Exception {
