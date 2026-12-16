@@ -285,12 +285,47 @@ def classify_diagnostic_upload(data):
                         "reports/diagnostic_history.json"}
             if bad_member is not None:
                 return "invalid_zip", tuple(sorted(names))
-            if required.issubset(names):
-                return "diagnostic", tuple(sorted(names))
-            return "zip", tuple(sorted(names))
+            if not required.issubset(names):
+                return "zip", tuple(sorted(names))
+
+            # A CRC-valid ZIP is not enough: verify that its three diagnostic
+            # control documents are parseable and match the current bundle schema.
+            try:
+                manifest = _json.loads(archive.read("manifest.json").decode("utf-8"))
+                collection = _json.loads(
+                    archive.read("collection_status.json").decode("utf-8"))
+                history = _json.loads(
+                    archive.read("reports/diagnostic_history.json").decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, KeyError):
+                return "zip", tuple(sorted(names))
+
+            if (not isinstance(manifest, dict)
+                    or manifest.get("bundleSchemaVersion") != 2
+                    or not isinstance(collection, dict)
+                    or collection.get("schemaVersion") != 1
+                    or not isinstance(history, dict)
+                    or history.get("schemaVersion") != 1
+                    or not isinstance(history.get("reports"), list)):
+                return "zip", tuple(sorted(names))
+
+            manifest_entries = manifest.get("entries")
+            if not isinstance(manifest_entries, list):
+                return "zip", tuple(sorted(names))
+            hashed_paths = set()
+            for entry in manifest_entries:
+                if not isinstance(entry, dict):
+                    continue
+                path = entry.get("path")
+                digest = entry.get("sha256")
+                if (isinstance(path, str) and isinstance(digest, str)
+                        and re.fullmatch(r"[0-9a-f]{64}", digest)):
+                    hashed_paths.add(path)
+            if not {"collection_status.json",
+                    "reports/diagnostic_history.json"}.issubset(hashed_paths):
+                return "zip", tuple(sorted(names))
+            return "diagnostic", tuple(sorted(names))
     except Exception:
         return "invalid_zip", ()
-
 
 def _on_v2_dispatch_error(exc, lane):
     _diag_exception("v2_dispatch_failed", lane=lane,
