@@ -8,8 +8,9 @@ Scope: test-only characterization and regression coverage. No runtime source, pr
 
 1. **517-fragment receive completion** — `LanChatFragmentReceiveCoordinatorTest.maximumScale517FragmentMessageCommitsOnlyAfterEveryPartAndAcksOnce`
    - Uses the reported 517-fragment scale.
-   - Leaves an interior fragment missing while all other parts arrive.
+   - Persists all but an interior fragment through the durable fragment store, then delivers the missing part through the production receive coordinator.
    - Asserts no Inbox commit and no final `chat.ack` before the hole is filled.
+   - Keeps the test bounded: it does not repeatedly invoke the known full-session read on all 517 arrivals.
    - Asserts exactly one Inbox commit and final ACK after completion.
    - Replays a completion probe and verifies final ACK recovery without a second Inbox commit.
 
