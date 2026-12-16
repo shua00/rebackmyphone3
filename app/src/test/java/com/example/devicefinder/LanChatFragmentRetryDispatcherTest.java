@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.Test;
 
 public class LanChatFragmentRetryDispatcherTest {
-    @Test public void interiorHoleFlowsThroughDispatchCallbackAndSkipsAckedFragments() {
+    @Test public void interiorHoleFlowsThroughDispatchCallbackAndSkipsAckedFragments() throws Exception {
         String bitmap = "1".repeat(6) + "01" + "0".repeat(8);
         List<Integer> sent = new ArrayList<>();
 
@@ -26,7 +26,7 @@ public class LanChatFragmentRetryDispatcherTest {
         assertFalse(result.stoppedBecauseStale);
     }
 
-    @Test public void multipleInteriorHolesAreSentOnlyWhenLaterAckProvesThem() {
+    @Test public void multipleInteriorHolesAreSentOnlyWhenLaterAckProvesThem() throws Exception {
         String bitmap = "11010110";
         List<Integer> sent = new ArrayList<>();
 
@@ -39,7 +39,7 @@ public class LanChatFragmentRetryDispatcherTest {
         assertEquals(2, result.sent);
     }
 
-    @Test public void trailingUnackedFlightTailDoesNotEnterDispatchCallback() {
+    @Test public void trailingUnackedFlightTailDoesNotEnterDispatchCallback() throws Exception {
         String bitmap = "11111100";
         List<Integer> sent = new ArrayList<>();
 
@@ -52,7 +52,7 @@ public class LanChatFragmentRetryDispatcherTest {
         assertEquals(0, result.sent);
     }
 
-    @Test public void completedWindowDispatchesNextEightFragmentsAsInitialFlight() {
+    @Test public void completedWindowDispatchesNextEightFragmentsAsInitialFlight() throws Exception {
         String bitmap = "1".repeat(8) + "0".repeat(8);
         List<Integer> sent = new ArrayList<>();
 
@@ -66,7 +66,7 @@ public class LanChatFragmentRetryDispatcherTest {
         assertEquals(8, result.sent);
     }
 
-    @Test public void listenerRetirementStopsFurtherDispatchImmediately() {
+    @Test public void listenerRetirementStopsFurtherDispatchImmediately() throws Exception {
         String bitmap = "11010110";
         List<Integer> sent = new ArrayList<>();
         AtomicBoolean current = new AtomicBoolean(true);
@@ -85,7 +85,7 @@ public class LanChatFragmentRetryDispatcherTest {
         assertTrue(result.stoppedBecauseStale);
     }
 
-    @Test public void failedDatagramDispatchIsCountedButDoesNotHideLaterHole() {
+    @Test public void failedDatagramDispatchIsCountedButDoesNotHideLaterHole() throws Exception {
         String bitmap = "11010110";
         List<Integer> attempted = new ArrayList<>();
 
@@ -101,7 +101,7 @@ public class LanChatFragmentRetryDispatcherTest {
         assertEquals(1, result.sent);
     }
 
-    @Test public void invalidOrAllAckedBitmapNeverCallsDispatch() {
+    @Test public void invalidOrAllAckedBitmapNeverCallsDispatch() throws Exception {
         AtomicBoolean called = new AtomicBoolean();
         LanChatFragmentRetryDispatcher.FragmentSender sender = index -> {
             called.set(true);

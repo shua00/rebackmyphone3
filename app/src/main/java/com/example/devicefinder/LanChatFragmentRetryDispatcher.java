@@ -11,7 +11,7 @@ final class LanChatFragmentRetryDispatcher {
     }
 
     interface FragmentSender {
-        boolean send(int fragmentIndex);
+        boolean send(int fragmentIndex) throws Exception;
     }
 
     static final class Result {
@@ -36,7 +36,7 @@ final class LanChatFragmentRetryDispatcher {
     private LanChatFragmentRetryDispatcher() {}
 
     static Result dispatch(String bitmap, int fragmentCount,
-            Currentness currentness, FragmentSender sender) {
+            Currentness currentness, FragmentSender sender) throws Exception {
         if (bitmap == null || bitmap.length() != fragmentCount
                 || fragmentCount < 0 || currentness == null || sender == null) {
             return new Result(-1, -1, -1, 0, 0, false);
