@@ -74,4 +74,4 @@ CI 通过仅代表候选代码通过自动化验证，不代表 ZTE 真机验收
 
 ## 后续真机测试问题台账入口
 
-后续真机测试统一使用 [`docs/REAL_DEVICE_ISSUE_LEDGER.md`](./REAL_DEVICE_ISSUE_LEDGER.md) 登记测试应用 #编号、APK SHA256、Git commit、CI Run、相对基线代码差异和逐项问题闭环。从台账建立后的下一轮新测试开始执行；不为建立台账而重复审计既有 rz/1212、rz/1213、rz/1216/3973 历史材料。
+项目级真机测试记录的权威位置是生产仓库 `feature/lan-p2p-v2-only` 的 [`docs/REAL_DEVICE_TEST_AND_ISSUE_LEDGER.md`](https://github.com/shua00/rebackmyphone3/blob/feature/lan-p2p-v2-only/docs/REAL_DEVICE_TEST_AND_ISSUE_LEDGER.md)。本候选分支只引用该台账，不在候选分支另设项目级台账。后续按测试应用 #编号登记 APK SHA256、Git commit、CI Run、相对基线代码差异和逐项问题闭环；从建立后的下一轮新测试开始，不追补重审既有 rz/1212、rz/1213、rz/1216/3973。
