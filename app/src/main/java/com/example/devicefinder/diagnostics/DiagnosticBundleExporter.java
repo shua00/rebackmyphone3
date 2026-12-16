@@ -1,0 +1,224 @@
+package com.example.devicefinder.diagnostics;
+
+import android.content.Context;
+import android.os.Build;
+
+import com.example.devicefinder.BuildInfo;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Complete, offline diagnostic bundle.
+ *
+ * Runtime FileLogger output and the structured diagnostic history are deliberately
+ * joined at export time. The SQLite database is read through its API; the DB/WAL files
+ * themselves are never copied because that would not be a consistent snapshot.
+ */
+public final class DiagnosticBundleExporter {
+    public static final String HISTORY_FILE_NAME = "diagnostic_history.json";
+    private static final String CURRENT_LOG = "device_log.txt";
+    private static final String ARCHIVE_PREFIX = "device_log_";
+    private static final long MAX_INCLUDED_LOG_BYTES = 32L * 1024L * 1024L;
+    private static final int MAX_INCLUDED_LOG_FILES = 32;
+    private static final Object SNAPSHOT_LOCK = new Object();
+
+    private DiagnosticBundleExporter() {}
+
+    /**
+     * Refreshes a stable JSON snapshot beside FileLogger files for the legacy upload_log
+     * transport. This is derived from committed SQLite rows, never copied from a live DB/WAL.
+     */
+    public static File refreshHistorySnapshot(Context context) throws IOException {
+        if (context == null) throw new IllegalArgumentException("Context is required");
+        File directory = context.getApplicationContext().getExternalFilesDir(null);
+        if (directory == null || (!directory.isDirectory() && !directory.mkdirs()))
+            throw new IOException("Application external-files directory is unavailable");
+
+        synchronized (SNAPSHOT_LOCK) {
+            final List<DiagnosticRun> reports;
+            try (DiagnosticRunHistoryStore store =
+                         new DiagnosticRunHistoryStore(context.getApplicationContext())) {
+                reports = store.list(DiagnosticRunHistoryStore.MAX_HISTORY);
+            } catch (RuntimeException failure) {
+                throw new IOException("Unable to read committed diagnostic history", failure);
+            }
+
+            JSONObject root = new JSONObject();
+            JSONArray encodedReports = new JSONArray();
+            try {
+                root.put("schemaVersion", 1);
+                root.put("generatedAtEpochMs", System.currentTimeMillis());
+                root.put("reportCount", reports.size());
+                for (DiagnosticRun report : reports)
+                    encodedReports.put(new JSONObject(DiagnosticJsonReport.toJson(report)));
+                root.put("reports", encodedReports);
+            } catch (JSONException failure) {
+                throw new IOException("Unable to encode diagnostic history", failure);
+            }
+
+            File destination = new File(directory, HISTORY_FILE_NAME);
+            File temporary = new File(directory, HISTORY_FILE_NAME + ".tmp");
+            File backup = new File(directory, HISTORY_FILE_NAME + ".bak");
+            byte[] bytes = root.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+                output.write(bytes);
+                output.flush();
+                output.getFD().sync();
+            }
+
+            if (backup.exists() && !backup.delete())
+                throw new IOException("Unable to remove stale diagnostic snapshot backup");
+            boolean movedOld = destination.exists();
+            if (movedOld && !destination.renameTo(backup))
+                throw new IOException("Unable to preserve previous diagnostic snapshot");
+            if (!temporary.renameTo(destination)) {
+                if (movedOld) backup.renameTo(destination);
+                throw new IOException("Unable to publish diagnostic history snapshot");
+            }
+            if (backup.exists()) backup.delete();
+            return destination;
+        }
+    }
+
+    /**
+     * Writes one ZIP containing runtime logs, committed structured diagnostic history,
+     * and a manifest with hashes and any bounded-log omissions. Closes the supplied stream.
+     */
+    public static void writeZip(Context context, OutputStream destination) throws IOException {
+        if (context == null || destination == null)
+            throw new IllegalArgumentException("Context and destination are required");
+        File directory = context.getApplicationContext().getExternalFilesDir(null);
+        if (directory == null || !directory.isDirectory())
+            throw new IOException("Application external-files directory is unavailable");
+
+        File history = refreshHistorySnapshot(context);
+        List<File> candidates = listRuntimeLogs(directory);
+        List<File> includedLogs = selectBoundedLogs(candidates);
+        List<String> omittedLogs = new ArrayList<>();
+        for (File file : candidates) if (!includedLogs.contains(file)) omittedLogs.add(file.getName());
+
+        JSONArray included = new JSONArray();
+        try (ZipOutputStream zip = new ZipOutputStream(
+                new BufferedOutputStream(destination))) {
+            for (File file : includedLogs) {
+                String entryName = "logs/" + file.getName();
+                included.put(copyEntry(zip, entryName, file));
+            }
+            included.put(copyEntry(zip, "reports/" + HISTORY_FILE_NAME, history));
+
+            JSONObject manifest = new JSONObject();
+            try {
+                manifest.put("bundleSchemaVersion", 1);
+                manifest.put("capturedAtEpochMs", System.currentTimeMillis());
+                manifest.put("appVersion", BuildInfo.BUILD_VERSION);
+                manifest.put("deviceModel", Build.MODEL == null ? "unknown" : Build.MODEL);
+                manifest.put("manufacturer", Build.MANUFACTURER == null ? "unknown" : Build.MANUFACTURER);
+                manifest.put("androidApi", Build.VERSION.SDK_INT);
+                manifest.put("includedEntryCount", included.length());
+                manifest.put("entries", included);
+                JSONArray omitted = new JSONArray();
+                for (String name : omittedLogs) omitted.put(name);
+                manifest.put("omittedRuntimeLogs", omitted);
+                manifest.put("runtimeLogTruncated", !omittedLogs.isEmpty());
+                manifest.put("databasePolicy",
+                        "Diagnostic history is exported as a committed SQLite API snapshot; raw DB/WAL files are intentionally excluded.");
+                manifest.put("privacyNote",
+                        "Runtime logs may contain device, peer, network-path, and message identifiers. Review before sharing. Chat/file payloads and business databases are not included by this exporter.");
+            } catch (JSONException failure) {
+                throw new IOException("Unable to encode diagnostic bundle manifest", failure);
+            }
+            zip.putNextEntry(new ZipEntry("manifest.json"));
+            zip.write(manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.finish();
+        }
+    }
+
+    private static List<File> listRuntimeLogs(File directory) {
+        File[] files = directory.listFiles((dir, name) ->
+                CURRENT_LOG.equals(name)
+                        || (name.startsWith(ARCHIVE_PREFIX) && name.endsWith(".txt")));
+        if (files == null || files.length == 0) return Collections.emptyList();
+        List<File> result = new ArrayList<>();
+        Collections.addAll(result, files);
+        result.sort(Comparator.comparingLong(File::lastModified)
+                .thenComparing(File::getName));
+        return result;
+    }
+
+    private static List<File> selectBoundedLogs(List<File> candidates) {
+        List<File> newestFirst = new ArrayList<>(candidates);
+        newestFirst.sort(Comparator.comparingLong(File::lastModified).reversed()
+                .thenComparing(File::getName, Comparator.reverseOrder()));
+        List<File> selected = new ArrayList<>();
+        long bytes = 0L;
+        for (File file : newestFirst) {
+            long length = Math.max(0L, file.length());
+            if (selected.size() >= MAX_INCLUDED_LOG_FILES
+                    || length > MAX_INCLUDED_LOG_BYTES - bytes) continue;
+            selected.add(file);
+            bytes += length;
+        }
+        selected.sort(Comparator.comparingLong(File::lastModified)
+                .thenComparing(File::getName));
+        return selected;
+    }
+
+    private static JSONObject copyEntry(ZipOutputStream zip, String entryName, File file)
+            throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (Exception unavailable) {
+            throw new IOException("SHA-256 unavailable", unavailable);
+        }
+        long bytes = 0L;
+        zip.putNextEntry(new ZipEntry(entryName));
+        try (InputStream input = new BufferedInputStream(new FileInputStream(file))) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                zip.write(buffer, 0, count);
+                digest.update(buffer, 0, count);
+                bytes += count;
+            }
+        }
+        zip.closeEntry();
+
+        JSONObject item = new JSONObject();
+        try {
+            item.put("path", entryName);
+            item.put("bytes", bytes);
+            item.put("sha256", toHex(digest.digest()));
+        } catch (JSONException failure) {
+            throw new IOException("Unable to encode bundle entry metadata", failure);
+        }
+        return item;
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder result = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) result.append(String.format(Locale.US, "%02x", value & 0xff));
+        return result.toString();
+    }
+}
