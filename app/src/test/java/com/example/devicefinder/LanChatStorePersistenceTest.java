@@ -1356,4 +1356,87 @@ public class LanChatStorePersistenceTest {
         }
     }
 
+
+    @Test
+    public void multiPeerSnapshotSurvivesOfflineRecoveryAndRestartWithoutLateJoinersOrReplayingAckedPeer() {
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("INSERT INTO lan_peers(peer_id,endpoint_ip,endpoint_port,last_seen_at,status) "
+                        + "VALUES(?,?,?,?,?)",
+                new Object[]{"android-online-stable", "192.0.2.101", 8888, 200L, "active"});
+        db.execSQL("INSERT INTO lan_peers(peer_id,endpoint_ip,endpoint_port,last_seen_at,status) "
+                        + "VALUES(?,?,?,?,?)",
+                new Object[]{"android-offline-recovering", "", 0, 100L, "offline"});
+
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-mixed-peer-recovery", "desktop-peer", "mixed peer recovery body",
+                1234L, Collections.emptyMap()));
+        List<LanChatStore.Target> initial = store.loadTargets("android-mixed-peer-recovery");
+        assertEquals("the recipient set must freeze both known identities", 2, initial.size());
+        assertTrue(initial.stream().anyMatch(t -> "android-online-stable".equals(t.peerId)));
+        assertTrue(initial.stream().anyMatch(t -> "android-offline-recovering".equals(t.peerId)));
+
+        assertTrue("the online peer's durable ACK must settle independently",
+                store.acknowledge("android-mixed-peer-recovery", "android-online-stable"));
+        db.execSQL("UPDATE lan_outbox_targets SET attempt_count=?,last_recovery_at_ms=0 "
+                        + "WHERE message_id=? AND peer_id=?",
+                new Object[]{LanChatStore.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                        "android-mixed-peer-recovery", "android-offline-recovering"});
+        db.execSQL("UPDATE lan_outbox SET state='retry_paused' WHERE message_id=?",
+                new Object[]{"android-mixed-peer-recovery"});
+
+        db.execSQL("INSERT INTO lan_peers(peer_id,endpoint_ip,endpoint_port,last_seen_at,status) "
+                        + "VALUES(?,?,?,?,?)",
+                new Object[]{"android-late-joiner", "192.0.2.103", 8888, 300L, "active"});
+        assertFalse("a peer discovered after the fixed snapshot must not join the old message",
+                store.acknowledge("android-mixed-peer-recovery", "android-late-joiner"));
+        assertEquals("late discovery must not expand the immutable target set",
+                2, store.loadTargets("android-mixed-peer-recovery").size());
+
+        long recoveryAt = System.currentTimeMillis();
+        assertTrue("the recovered offline peer must reopen its own exhausted retry epoch",
+                store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                        "android-offline-recovering", recoveryAt) >= 1);
+        List<LanChatStore.Target> afterRecovery = store.loadTargets("android-mixed-peer-recovery");
+        for (LanChatStore.Target target : afterRecovery) {
+            if ("android-online-stable".equals(target.peerId)) {
+                assertEquals("ACKed online peer must remain terminal", "acked", target.status);
+                assertEquals(0, target.attemptCount);
+            } else if ("android-offline-recovering".equals(target.peerId)) {
+                assertEquals("recovered offline peer must be independently retryable",
+                        "pending", target.status);
+                assertEquals(0, target.attemptCount);
+            }
+        }
+        assertEquals("only the unacked recovered recipient remains in the pending Outbox",
+                1, store.loadPending(10).size());
+
+        store.closeStore();
+        store = new LanChatStore(context);
+        List<LanChatStore.Target> afterRestart = store.loadTargets("android-mixed-peer-recovery");
+        assertEquals(2, afterRestart.size());
+        assertTrue(afterRestart.stream().anyMatch(t ->
+                "android-online-stable".equals(t.peerId) && "acked".equals(t.status)));
+        assertTrue(afterRestart.stream().anyMatch(t ->
+                "android-offline-recovering".equals(t.peerId) && "pending".equals(t.status)));
+        assertFalse(store.acknowledge("android-mixed-peer-recovery", "android-late-joiner"));
+
+        assertFalse("the already-ACKed peer must never be reserved for another send",
+                store.markAttempt("android-mixed-peer-recovery", "android-online-stable",
+                        "192.0.2.101:8888", ""));
+        assertTrue("the recovered offline peer may now reserve a new actual send",
+                store.markAttempt("android-mixed-peer-recovery", "android-offline-recovering",
+                        "192.0.2.202:8888", ""));
+        assertTrue(store.recordSuccessfulSendEndpoint(
+                "android-mixed-peer-recovery", "android-offline-recovering",
+                "192.0.2.202:8888"));
+        assertTrue(store.matchesExpectedAckEndpoint(
+                "android-mixed-peer-recovery", "android-offline-recovering",
+                "192.0.2.202", 8888));
+        assertTrue(store.acknowledge(
+                "android-mixed-peer-recovery", "android-offline-recovering"));
+        assertTrue("the message becomes delivered only after both fixed recipients ACK",
+                store.allTargetsAcked("android-mixed-peer-recovery"));
+        assertEquals(0, store.loadPending(10).size());
+    }
+
 }
