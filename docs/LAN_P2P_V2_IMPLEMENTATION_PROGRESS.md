@@ -3182,3 +3182,19 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - Android Artifact `app-diagnostic-and-slim-apks` ID `16949855906`，897,762 bytes；下载 ZIP SHA-256 `535fa5ecd38e0cb93dcb8658188733ecca5d375ef524f502d51443e5a33b5c60`。解包后 Debug APK 536,864 bytes，SHA-256 `596a5b6452de8fc49a5ac6b146aeb4e28a60bcfd10e2276a6e929d2b33f81fdb`；Slim Release unsigned APK 368,403 bytes，SHA-256 `e28e8a73110db8f0e2c3fee0a552a8f255439f108bae743c0f809bbe404e6f5e`。Armbian Artifact ID `16948726761`，123,281 bytes。
 - **证据边界：** 本批仅关闭 Candidate 自动化验收。真实 ZTE STA 未连接 Wi-Fi + AP 并存、热点启停中路径保留、三机普通路由互发现及消息验收仍待真机验证；不能由单元测试/CI 推断现场问题已解决。
 - 生产权威分支未修改，未合并、未部署；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+## 2026-12-16：第 5 批多 Peer 固定快照与在线/离线恢复组合回归
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；测试提交：`68f3cee6f429217cadc0e26e9bd5378f8178c09c`。
+- 新增 `LanChatStorePersistenceTest.multiPeerSnapshotSurvivesOfflineRecoveryAndRestartWithoutLateJoinersOrReplayingAckedPeer`，把多 Peer 的关键持久化状态串成一条时间线：消息创建时冻结已知在线/离线身份；在线 Peer ACK 后保持终态；离线 Peer 的独立重试预算耗尽；新发现 Peer 不得加入旧消息；仅对离线 Peer 的真实恢复事件重开预算；关闭并重开 SQLite 后 ACK/待恢复状态保持；ACKed Peer 不得再次预留发送；恢复 Peer 发送端点落账并 ACK 后消息才整体 delivered。
+- 本批仅增加组合回归测试，没有修改 Android/Python 运行时代码、协议、数据库 schema、依赖或生产分支。已有测试仍分别覆盖真实 UDP Outbox 投递、Peer-scoped recovery 和发现窗口封闭；本测试补的是它们之间的跨状态/重启组合边界。
+- CI Run [#3911](https://github.com/shua00/rebackmyphone3/actions/runs/49690087294)，run ID `49690087294`，head SHA 与本提交一致，completed/success，10/10 Jobs success。Android Build（含 unit tests 与 APK build）、Python、Windows/Linux 三节点模拟器、Windows Socket Binding、Server2 生命周期、Rescue2 Windows/Ubuntu、Armbian 最小包全部通过。
+- **证据边界：** 本批关闭 Candidate 的多 Peer SQLite 状态组合回归；不等于完整三机真实网络或 Android OEM 网络恢复验收。没有据此调整 60s/5m/15m Peer Discovery Backoff，也没有引入 0s/2s/5s 快速发现策略。
+
+### 1216 日志外部审计意见对照（仅作待验证假设）
+
+- “路由已验证却无发送端点”不能仅由聚合计数证明是同一 Peer 的字段不一致：日志中的 verified route、usable endpoint 和 missing target 是不同集合计数，必须增加/对照逐 Peer 关联字段才能确认。
+- 当前 `LanPeerDiscoveryBackoff` 明确为首次 miss 60s、第二次 5min、后续最高 15min；真实 Path invalidation 会清空该内存退避。代码没有 0s/2s/5s 阶梯快速发现。因而“只有一次发现机会”的风险值得单独评估，但日志所述 10–20s 盲区不能直接当作当前策略的精确退避值。
+- HELLO 处理存在 `challenge_only` 防止无穷反向挑战；普通 beacon 在同 Path 尚无 verified route 时仍可触发一次反向定向挑战。是否形成三机控制包风暴，还需按 Peer、nonce、Path、Admission 记录做去重统计。
+- 发送链有 `activeLanChatTransmissions` 同 message 并发保护、250ms ACK grace 和普通补发最短 1.5s 调度；“100ms 内由 Outbox 唤醒重复发送”目前没有源码或独立时间戳证据支持。丢 ACK 后的相同 message 重传属于可靠投递机制，接收端仍需幂等。
+- Outbox 的目标构建、路由检查和 `markAttempt` 都排除已 ACK 目标；当另一个 Peer 仍未确认时，路径级广播 HELLO 可能被所有设备听到，但不等于已 ACK Peer 被再次作为消息接收目标发送。
