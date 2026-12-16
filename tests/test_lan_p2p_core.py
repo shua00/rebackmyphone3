@@ -2782,10 +2782,26 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        self.assertIn("P2P 发送锁内准备耗时", send)
-        for stage in ("broadcastLookupMs", "preLockTargetDbMs", "routeProbeMs",
-                      "preLockPacketBuildMs", "otherLockMs"):
+        self.assertIn("P2P FIFO发送准备耗时", send)
+        for stage in ("prepareMs", "fifoWaitMs", "broadcastLookupMs",
+                      "preLockTargetDbMs", "routeProbeMs",
+                      "preLockPacketBuildMs", "otherPrepareMs"):
             self.assertIn(stage, send)
+
+        # FIFO admission reserves order, but the expensive route preparation runs after
+        # the admission lock is released. The ticket gate then protects actual payload TX.
+        reserve = source.index("transmitOrderTicket = lanChatTransmitOrderGate.reserve()")
+        unlock = source.index("lanChatTransmitLock.unlock()", reserve)
+        prepare = source.index("transmitLocalUdpMessageInternal(", unlock)
+        self.assertLess(reserve, unlock)
+        self.assertLess(unlock, prepare)
+        await_turn = send.index("lanChatTransmitOrderGate.awaitTurn(transmitOrderTicket)")
+        route_resolution = send.index("resolveCurrentPeerRouteForDispatch(")
+        self.assertLess(route_resolution, await_turn)
+        ack_loop = send.index("long ackLoopStartedAt", await_turn)
+        payload_dispatch = send.index("dispatchLanChatPrimaryTargetWithFallback(", ack_loop)
+        self.assertLess(await_turn, ack_loop)
+        self.assertLess(ack_loop, payload_dispatch)
 
 
     def test_android_peer_discovery_respects_cooldown_without_verified_routes(self):

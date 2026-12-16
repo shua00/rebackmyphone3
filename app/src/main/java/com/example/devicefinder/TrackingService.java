@@ -785,7 +785,7 @@ public class TrackingService extends Service implements LocationListener {
             );
 
     // Fresh user messages use a separate bounded transmit lane so durable retries
-    // cannot delay interactive sends. The shared transmit lock still serializes UDP writes.
+    // cannot delay interactive sends. FIFO tickets serialize payload TX while route preparation overlaps.
     private final java.util.concurrent.ExecutorService lanChatImmediateExecutor =
             new ThreadPoolExecutor(
                     1, 1, 0L, TimeUnit.MILLISECONDS,
@@ -8890,8 +8890,8 @@ public class TrackingService extends Service implements LocationListener {
             if (discoveryWindowState == LanChatStore.DISCOVERY_WINDOW_WAITING) {
                 FileLogger.log(this, "CHAT", "P2P 空目标消息已结算为 waiting_peers，不向晚加入设备广播: "
                         + messageId);
-                // This method runs under the FIFO transmit lock. SharedPreferences commit
-                // is synchronous, so move terminal mirror cleanup to the peer maintenance lane.
+                // This path is outside the admission lock. SharedPreferences commit is synchronous,
+                // so keep terminal mirror cleanup on the peer maintenance lane.
                 scheduleLanChatMirrorCleanup(messageId);
                 return;
             }
