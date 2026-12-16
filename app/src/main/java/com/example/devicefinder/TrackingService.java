@@ -280,6 +280,12 @@ public class TrackingService extends Service implements LocationListener {
     private volatile boolean serviceDestroyed = false;
     // True only after the one-shot startup worker reaches successful completion.
     private volatile boolean startupReady = false;
+    // Core Service readiness and LAN ingress readiness are separate capabilities.
+    private volatile String lanListenerState = "UNKNOWN";
+    private volatile boolean lanListenerReady = false;
+    private static final String PREF_LAN_LISTENER_STATE = "lan_listener_state_v1";
+    private static final String PREF_LAN_LISTENER_DETAIL = "lan_listener_detail_v1";
+    private static final String PREF_LAN_LISTENER_UPDATED_AT = "lan_listener_updated_at_v1";
     private volatile String startupStage = "NOT_STARTED";
     private volatile String startupOutcome = "NOT_STARTED";
     private volatile String startupFailure = "";
@@ -1239,8 +1245,9 @@ public class TrackingService extends Service implements LocationListener {
                     FileLogger.log(this, "ICON", "READY 后隐藏桌面图标失败: "
                             + iconFailure.getClass().getSimpleName());
                 }
-                FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
-                        + (SystemClock.elapsedRealtime() - startupStartedAt));
+                FileLogger.log(this, "SERVICE", "后台核心初始化完成 elapsedMs="
+                        + (SystemClock.elapsedRealtime() - startupStartedAt)
+                        + " lanListenerState=" + lanListenerState);
             } catch (Exception e) {
                 publishStartupReady(false);
                 recordStartupTerminal("FAILED", e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -1348,10 +1355,41 @@ public class TrackingService extends Service implements LocationListener {
         return lease.pathVersion == null || lanPathLifecycle.isCurrent(lease.pathVersion);
     }
 
+    static String resolveLanListenerState(boolean pathPlanReady, boolean primaryPathAvailable,
+            boolean listenerHealthy, boolean destroyed) {
+        if (destroyed) return "DESTROYED";
+        if (!pathPlanReady) return "UNKNOWN";
+        if (!primaryPathAvailable) return "UNAVAILABLE_NO_PATH";
+        return listenerHealthy ? "READY" : "STARTING";
+    }
+
+    private void recordLanListenerState(String state, String detail) {
+        if (serviceDestroyed || !ownsStartupState() || state == null) return;
+        String safeDetail = detail == null ? "" : detail.substring(0, Math.min(160, detail.length()));
+        if (state.equals(lanListenerState)) return;
+        lanListenerState = state;
+        lanListenerReady = "READY".equals(state);
+        getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                .putString(PREF_LAN_LISTENER_STATE, state)
+                .putString(PREF_LAN_LISTENER_DETAIL, safeDetail)
+                .putLong(PREF_LAN_LISTENER_UPDATED_AT, System.currentTimeMillis())
+                .apply();
+        FileLogger.log(this, "SERVICE", "LAN_LISTENER_STATE=" + state
+                + (safeDetail.isEmpty() ? "" : " detail=" + safeDetail));
+    }
+
+    private void recordLanListenerStateForCurrentPlan(String detail) {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        String state = resolveLanListenerState(lanChatPathPlanReady,
+                plan != null && plan.primary() != null,
+                isPrimaryLanListenerHealthy(), serviceDestroyed);
+        recordLanListenerState(state, detail);
+    }
+
     private String getLanListenerSelfCheckStatus() {
         LanChatListenerPathPlan plan = lanChatListenerPathPlan;
         if (plan == null || plan.primary() == null) return "不可用（无有效 LAN Path）";
-        return isPrimaryLanListenerHealthy() ? "✅ READY" : "⚠️ 未就绪";
+        return isPrimaryLanListenerHealthy() ? "✅ READY" : "⚠️ 未就绪（" + lanListenerState + "）";
     }
 
     @Override
@@ -3891,6 +3929,9 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
             if (!published || update[0] == null) return;
+            // Publish LAN readiness from the newly committed complete plan. READY is only
+            // produced by the receive-loop's concrete Socket/Thread/Lease success event.
+            recordLanListenerStateForCurrentPlan("path-plan:" + reason);
             boolean pathPlanChanged = previousPlan == null
                     ? nextPlan != null
                     : nextPlan == null
@@ -12434,6 +12475,7 @@ public class TrackingService extends Service implements LocationListener {
             listenerInstance.requestStop();
             return;
         }
+        recordLanListenerState("STARTING", "primary-listener-admitted");
         // Acquire outside the Gate, but under rescueLock. onDestroy's Service Write has
         // already serialized against Path-scoped admission and will release this lock later.
         synchronized (rescueLock) {
@@ -12553,6 +12595,9 @@ public class TrackingService extends Service implements LocationListener {
                 if (!listenerInstance.markIngressReady()) {
                     throw new java.net.SocketException("Primary listener instance stopped before READY");
                 }
+                // This is the only success publication point: the exact receive-loop
+                // Socket, thread owner, and current Path Lease have all been validated.
+                recordLanListenerState("READY", "primary-ingress-lease-ready");
                 // A published Socket is not a ready Listener until its exact ingress Lease
                 // has been captured and validated. Only this point resets failure backoff.
                 lanChatListenerRetryBackoff.markReady();
@@ -12875,6 +12920,13 @@ public class TrackingService extends Service implements LocationListener {
                 // been retired, but before retry/handoff scheduling. A replacement may now
                 // publish without the old finally tail being able to revoke its resources.
                 onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance);
+                if (!serviceDestroyed && activeLanChatListenerInstance == null) {
+                    if (listenerFailed) {
+                        recordLanListenerState("FAILED", "primary-listener-failed");
+                    } else {
+                        recordLanListenerStateForCurrentPlan("primary-listener-retired");
+                    }
+                }
 
                 // A deliberate stop or path-generation handoff is not a retryable failure.
                 // All other bind, Lease-capture, and receive-loop failures share one finite budget.
