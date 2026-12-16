@@ -1296,3 +1296,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 证据不支持将所有 Backoff 阶梯异常归结为同一根因；也未证明同一 trace 对同一 Peer 重复调用两次 miss。Service 实例重建会重置实例字段 `lanPeerDiscoveryBackoff`，因此跨 Service start 的 directed_timeout / route_missing 不能误判为同一状态的双重记账。
 - 仅只读审计及文档更新，无 runtime/test/workflow 变更，无 CI、安装、合并或部署。Phase 0 Step 1 仍 IN_PROGRESS / NOT PASSED / NOT EXIT；生产 runtime 继续冻结。
 - 下一步：隔离候选增加 Outbox 服务级正负控制，验证 B 的 route refresh 不得推进处于 backoff 的 C；在测试与 CI 证据闭环前不改 runtime。
+
+
+## 3.43 #4030→#4031 Peer Backoff 结算隔离修复与完整 CI 验证（2026-12-17）
+
+- 在隔离候选 `test/lan-p2p-log3776-recovery-20261215` 中，新增 Outbox 服务级回归断言：当 B 的 route refresh 触发消息级 discovery window 时，处于 Backoff 且无 fresh route 的 C 不得被该窗口推进 miss。候选测试先在 Run #4030（ID `49924120856`）按预期失败，精确失败在新增断言，说明 #3944 的 miss 结算缺口已被测试复现。
+- 最小候选 runtime 修复提交 `2257650b4175938f022fce70e0a88f8d5f086ca3` 仅修改 `TrackingService.java`：在 `recordPeerDiscoveryMissesAfterChallengeWindow()` 对每个 pending 且无 fresh route 的 Peer 先检查 `lanPeerDiscoveryBackoff.isDue(peerId, now)`；未到期则跳过 `recordMiss()` 并记录 `PEER_BACKOFF_MISS_SUPPRESSED` 诊断事件（含剩余延迟）；到期仍沿用原 miss 记账。未改变 60s/5m/15m 退避参数、广播频率、分片协议、Python 文件或数据库结构。
+- 完整 CI Run [#4031](https://github.com/shua00/rebackmyphone3/actions/runs/49926050483)，ID `49926050483`，被测 HEAD 精确为 `2257650b4175938f022fce70e0a88f8d5f086ca3`，completed/success，10/10 jobs success。Android job 实际执行 `testDebugUnitTest` `assembleDebug` 及 `assembleRelease -PincludeDiagnostics=false`，均成功；Windows server2 lifecycle、Python、Windows Socket Binding、Windows/Linux 三节点模拟器、Rescue2 模拟器和 Armbian 最小包验证均成功。
+- Artifact `app-diagnostic-and-slim-apks` ID `17058454548`，包含 diagnostic Debug APK 与 slim unsigned Release APK。Artifact ZIP SHA256=`cd201a8cee55971a0f5d098f9e3db2751fb8614d38d7708d1554701f9c6d7a54`；这是 ZIP digest，不是 APK 文件 SHA256。当前尚未提取并核验 APK 文件哈希，故不得据此安排/声称设备已安装该构建。
+- PR #10 仍 Open / Draft / Unmerged；候选分支仍与生产权威分支隔离。此次 CI 证明该候选 SHA 的自动化测试与构建通过，不证明真机行为，也不代表 Phase 0 / Stage 0 Exit。生产 runtime 未同步、未合并、未部署、未安装，未进行新的真机测试；`server2.py` 未修改。
+- 后续：保留候选修复及完整 CI 证据；下一步先做候选差异/回归范围复核，并在用户明确安排后，提取 APK、核对 APK SHA 与 commit/Run 绑定，再决定是否进行受控真机验证。生产同步仍需单独授权。
