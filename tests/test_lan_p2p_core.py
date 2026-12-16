@@ -2824,7 +2824,7 @@ class LanP2PCoreTests(unittest.TestCase):
                         send.index("lanChatTransmitOrderGate.reserve()"))
         self.assertIn("activeLanChatTransmissions.remove(messageId)", send)
         dispatch = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\")", dispatch)
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\",", dispatch)
         self.assertIn("if (!targetAttemptAllowed) continue", dispatch)
 
     def test_android_slow_pre_dispatch_work_is_stage_timed(self):
