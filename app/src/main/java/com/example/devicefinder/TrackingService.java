@@ -9921,7 +9921,7 @@ public class TrackingService extends Service implements LocationListener {
                             : peerFragments.size() - 1;
                     int windowEnd = Math.min(peerFragments.size(), windowStart + 8);
                     for (int i = windowStart; i < windowEnd; i++) {
-                        if (bitmap.charAt(i) == '1') continue;
+                        if (!LanChatFragmentWindowPolicy.isMissing(bitmap, i)) continue;
                         if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
                                 lanSocketGeneration.get(), peerId, endpoint)) {
                             // A partial fragment window is a real send attempt; only an
@@ -11321,7 +11321,7 @@ public class TrackingService extends Service implements LocationListener {
             String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
             if (bitmap == null || bitmap.length() != packets.size()) return;
 
-            int firstMissing = bitmap.indexOf('0');
+            int firstMissing = LanChatFragmentWindowPolicy.firstMissing(bitmap);
             java.net.InetSocketAddress endpoint = routeMatches
                     ? routeBinding.route.endpoint
                     : new java.net.InetSocketAddress(sourceAddress, sourcePort);
@@ -11335,8 +11335,8 @@ public class TrackingService extends Service implements LocationListener {
                 dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                 return;
             }
-            if (firstMissing % 8 != 0) return;
-            int windowEnd = Math.min(packets.size(), firstMissing + 8);
+            if (!LanChatFragmentWindowPolicy.shouldAdvanceWindow(firstMissing)) return;
+            int windowEnd = LanChatFragmentWindowPolicy.windowEnd(firstMissing, packets.size());
             int sent = 0;
             for (int i = firstMissing; i < windowEnd; i++) {
                 if (!ingressContext.isCurrent()) return;
