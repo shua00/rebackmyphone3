@@ -6456,4 +6456,45 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+
+    @Test
+    public void inboundHelloCannotTriggerDirectedChallengeDuringPeerBackoff() throws Exception {
+        SiteLocalAddressInfo local = findSiteLocalAddressInfo();
+        ServiceController<IsolatedIdentityTrackingService> controller =
+                Robolectric.buildService(IsolatedIdentityTrackingService.class).create();
+        ServiceDatagramEndpoint endpoint = null;
+        try {
+            TrackingService service = controller.get();
+            endpoint = installServiceDatagramEndpoint(service, local.interfaceName,
+                    local.address, local.prefixLength, 8888, "directed-backoff-gate");
+            final String offlinePeer = "directed-backoff-offline-peer";
+            LanPeerDiscoveryBackoff backoff =
+                    (LanPeerDiscoveryBackoff) field(service, "lanPeerDiscoveryBackoff");
+            long now = android.os.SystemClock.elapsedRealtime();
+            backoff.recordMiss(offlinePeer, now);
+
+            Method challenge = TrackingService.class.getDeclaredMethod(
+                    "sendDirectedPeerChallenge", LanChatDispatchContext.class,
+                    DatagramSocket.class, String.class, java.net.InetAddress.class, int.class);
+            challenge.setAccessible(true);
+            endpoint.socket.setSoTimeout(350);
+            challenge.invoke(service, endpoint.context, endpoint.socket, offlinePeer,
+                    local.address, 8888);
+
+            assertEquals("a backoff-suppressed inbound HELLO must not reserve a challenge admission",
+                    0, ((DirectedChallengeAdmissionRegistry)
+                            field(service, "directedChallengeAdmissions")).size());
+            try {
+                receiveDatagram(endpoint.socket);
+                fail("an inbound HELLO during active peer backoff must not emit a directed challenge");
+            } catch (java.net.SocketTimeoutException expected) {
+                // No challenge packet is the expected bounded behavior.
+            }
+            assertEquals("suppression must not advance the existing peer miss counter",
+                    1, backoff.consecutiveMisses(offlinePeer));
+        } finally {
+            if (endpoint != null) endpoint.retire();
+            controller.destroy();
+        }
+    }
 }
