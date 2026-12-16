@@ -26,6 +26,7 @@ on:
       - "test/lan-ap-path-admission-d-20261213"
       - "test/lan-multipath-unified-repair-20261213"
       - "test/lan-p2p-log3776-recovery-20261215"
+      - "test/lan-p2p-recovery-init04-integration-20261217"
       - "test/zte-init04-ready-gate-20261216"
     paths:
       # Android source and build inputs
