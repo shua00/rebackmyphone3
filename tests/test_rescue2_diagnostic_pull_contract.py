@@ -39,7 +39,7 @@ class Rescue2DiagnosticPullTests(unittest.TestCase):
     def test_classifier_distinguishes_plain_logs_incomplete_zips_and_corrupt_zips(self):
         self.assertEqual("log", self.classify(b"ordinary device log")[0])
         self.assertEqual("zip", self.classify(self._bundle(include_required=False))[0])
-        self.assertEqual("invalid_zip", self.classify(b"PK\\x03\\x04broken")[0])
+        self.assertEqual("invalid_zip", self.classify(b"PK\x03\x04broken")[0])
 
     def test_rescue_receiver_stores_and_counts_only_verified_diagnostic_bundles(self):
         start = self.source.index("    def _handle_upload_log(self):")
