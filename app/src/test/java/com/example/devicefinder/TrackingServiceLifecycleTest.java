@@ -135,6 +135,25 @@ public class TrackingServiceLifecycleTest {
         }
     }
 
+    public static class RetiredStatePublicationBarrierService extends DelayedPrimaryCleanupService {
+        final CountDownLatch retiredPublicationEntered = new CountDownLatch(1);
+        final CountDownLatch releaseRetiredPublication = new CountDownLatch(1);
+
+        @Override
+        void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {
+            // This test pauses at the narrower state-publication seam below.
+        }
+
+        @Override
+        void onPrimaryListenerBeforeRetiredStatePublication(LanChatListenerInstance instance) {
+            retiredPublicationEntered.countDown();
+            try { releaseRetiredPublication.await(10, TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     public static class HandoffBeforeThreadAttachService extends TrackingService {
         final java.util.concurrent.CopyOnWriteArrayList<ControlledDatagramSocket> sockets =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -924,6 +943,81 @@ public class TrackingServiceLifecycleTest {
                     1, unicastListenerCount(runtime));
         } finally {
             service.releaseOldFinally.countDown();
+            if (replacementTrigger != null) replacementTrigger.join(1000L);
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void retiredFailurePublicationSerializesBeforeReplacementAdmission() throws Exception {
+        ServiceController<RetiredStatePublicationBarrierService> controller =
+                Robolectric.buildService(RetiredStatePublicationBarrierService.class).create();
+        RetiredStatePublicationBarrierService service = controller.get();
+        Thread replacementTrigger = null;
+        try {
+            LanChatListenerRuntime runtime =
+                    (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
+            Method refresh = TrackingService.class.getDeclaredMethod(
+                    "refreshLanChatListenerPathPlan", String.class,
+                    LanTransferPathSet.class, Network.class);
+            refresh.setAccessible(true);
+            LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.59.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.59.255"));
+            LanTransferPathSet plan = LanTransferPathSet.select(Collections.emptyList(),
+                    Collections.singletonList(path), Collections.emptySet());
+            refresh.invoke(service, "start primary for publication linearization test", plan, null);
+            assertTrue("initial primary must bind", service.firstSocketCreated.await(3, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+
+            // A real receive-loop exception retires A. The test seam pauses after the
+            // empty-owner check while rescueLock is still held, exactly where an unlocked
+            // check-then-publish implementation would permit B to overtake A.
+            service.sockets.get(0).close();
+            assertTrue("old failure must reach the publication critical section",
+                    service.retiredPublicationEntered.await(3, TimeUnit.SECONDS));
+            assertNull("A must have retired its active owner before publishing FAILED",
+                    field(service, "activeLanChatListenerInstance"));
+
+            java.util.concurrent.CountDownLatch triggerStarted = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<Throwable> triggerFailure =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            replacementTrigger = new Thread(() -> {
+                triggerStarted.countDown();
+                try {
+                    Method trigger = TrackingService.class.getDeclaredMethod("triggerRescueListener");
+                    trigger.setAccessible(true);
+                    trigger.invoke(service);
+                } catch (Throwable failure) {
+                    triggerFailure.set(failure);
+                }
+            }, "test-serialized-replacement-trigger");
+            replacementTrigger.start();
+            assertTrue(triggerStarted.await(1, TimeUnit.SECONDS));
+            long blockedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (replacementTrigger.getState() != Thread.State.BLOCKED
+                    && System.nanoTime() < blockedDeadline) Thread.sleep(5L);
+            assertEquals("replacement admission must wait for the old state publication linearization",
+                    Thread.State.BLOCKED, replacementTrigger.getState());
+            assertEquals("replacement socket must not be created inside A's publication critical section",
+                    1, service.sockets.size());
+
+            service.releaseRetiredPublication.countDown();
+            assertTrue("replacement listener must start after A publishes its failure",
+                    service.secondSocketCreated.await(5, TimeUnit.SECONDS));
+            awaitPrimaryLease(runtime, path.snapshotFingerprint());
+            long readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (!"READY".equals(field(service, "lanListenerState"))
+                    && System.nanoTime() < readyDeadline) Thread.sleep(10L);
+            assertEquals("replacement must reach READY after serialized failure publication",
+                    "READY", field(service, "lanListenerState"));
+            assertEquals("replacement READY must reset the preceding A failure budget",
+                    0, ((LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff"))
+                            .failureCount());
+            assertNull("replacement trigger must not fail", triggerFailure.get());
+            assertEquals("only B's primary Lease may remain", 1, unicastListenerCount(runtime));
+        } finally {
+            service.releaseRetiredPublication.countDown();
             if (replacementTrigger != null) replacementTrigger.join(1000L);
             controller.destroy();
         }
