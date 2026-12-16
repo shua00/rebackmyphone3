@@ -3242,3 +3242,15 @@ Repository comparison: production `feature/lan-p2p-v2-only` and isolated candida
 - Run #3936 曾因 `TrackingServiceLifecycleTest` 反射调用未跟随分片发送方法新增 reservation timestamp 参数而失败；测试改为传入真实 timestamp/endpoint 后，#3937 全量通过。#3937 是本批验收基线。
 - **下一阶段：** 第三阶段仍需覆盖延迟路由查询、双路径切换、设备重启、旧任务迟到、多个 Peer 独立恢复、重复 ACK 与 7 条积压消息；通过后再进入 ZTE 0848 与 Redmi 4X 真机验收。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。PR #10 保持 Open/Draft，未合并；生产权威分支未改动。
 
+
+
+## 2026-12-16：第三阶段并发与恢复组合回归（Candidate 自动化验收）
+
+- Candidate 分支：`test/lan-p2p-log3776-recovery-20261215`；最终代码/测试 HEAD：`ed71ceaf8e66acabb404c46b86e27fd020ebf17e`。本阶段承接第二阶段 Outbox 预留与 Peer×Path 最终准入，不触碰生产权威分支。
+- 新增 `LanChatRecoveryConcurrencyIntegrationTest.sevenBackloggedMessagesSurviveRestartAndRecoverOnlyUnackedFixedPeer`，在 Robolectric API 25 / SQLite 持久化层串联 7 条积压消息、固定双 Peer 收件人快照、在线 Peer 已 ACK、离线 Peer 各自耗尽 8 次自动重试、Store 关闭重开、恢复事件和恢复后完成 ACK。
+- 回归断言：恢复事件准确重开 7 条消息并复位 7 个离线目标（方法返回 14）；在线已 ACK Peer 始终保持 acked、不重新预留发送；恢复只作用于原始固定离线 Peer；晚加入 Peer 不会被追加到历史消息；离线 Peer 恢复后 ACK（含重复 ACK）保持幂等；全部原始目标 ACK 后 pending 数归零。
+- 本批只增加组合回归测试，没有扩大 Android/Python runtime、协议、数据库 schema、依赖或发现策略变更。尤其没有改变 Peer Backoff、固定收件人快照、消息重试预算；低频 heartbeat / P2 明确继续延期。
+- 完整 CI Run [#3940](https://github.com/shua00/rebackmyphone3/actions/runs/49717297553)，run ID `49717297553`，head SHA 与 Candidate HEAD 一致，completed/success，9/9 Jobs success。Android 实际执行 `testDebugUnitTest assembleDebug` 和 `assembleRelease -PincludeDiagnostics=false`，两个 Gradle 阶段均 BUILD SUCCESSFUL；本次测试源码完成 `compileDebugUnitTestJavaWithJavac`，`testDebugUnitTest` 成功。Python 737 tests / 2 skipped；Windows/Linux 三节点模拟器、Windows Socket Binding、Server2 Windows 生命周期、Rescue2 Windows/Ubuntu、Armbian minimal package 全部成功。
+- Android Artifact `app-diagnostic-and-slim-apks` ID `16962669014`，ZIP 912,444 bytes，SHA-256 `3719ecd787153e0487d15e3f8508da064488e964edc5d2df99339b93d4fadcc0`；[Artifact](https://github.com/shua00/rebackmyphone3/actions/runs/49717297553/artifacts/16962669014)。Armbian Artifact 由本次 CI 的 Armbian Job 成功上传。
+- **第三阶段自动化验收：CLOSED（Candidate CI 层）。** 这只证明上述确定性 SQLite/并发恢复组合和 CI 门禁通过，不代表 Android OEM 进程重启、ZTE STA/AP、Note8、Redmi 4X、多路径现场消息恢复或空闲资源验收通过。
+- PR #10 仍 Open/Draft，未合并；生产权威分支未修改，未部署或安装本候选 APK。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。下一阶段是受控真机验收，先核对候选 APK 的 commit/build identity，再按既定 ZTE / Note8 / Redmi 4X 场景采集完整日志；真机证据通过前不推进生产变更。
