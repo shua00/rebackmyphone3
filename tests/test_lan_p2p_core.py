@@ -2804,7 +2804,7 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
         persist = extract_java_method(source, "private boolean persistPendingLanChat(")
-        self.assertIn("source=runtime_verified_peers", persist)
+        self.assertIn("source=sqlite_known_plus_runtime_verified", persist)
         self.assertIn("new java.util.HashMap<>(verifiedChatPeers)", persist)
         initialize = extract_java_method(source, "private boolean initializeLanChatRecipientSnapshot(")
         self.assertIn("source=sqlite_known_plus_live_verified", initialize)
