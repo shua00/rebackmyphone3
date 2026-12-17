@@ -1,0 +1,45 @@
+name: U-28 real service recovery worker integration
+
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U28_WORKER_INTEGRATION_RUN
+
+permissions:
+  contents: read
+
+jobs:
+  u28-worker-integration:
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Compile production service modules and integration test
+        run: python -m py_compile lan_p2p_core.py chat.py rescue2.py server2.py tests/test_u28_recovery_worker_integration.py
+
+      - name: Run real service recovery worker UDP integration
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u28_recovery_worker_integration.py' -v 2>&1 | tee u28-worker-integration.log
+
+      - name: Upload integration log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u28-worker-integration-log
+          path: u28-worker-integration.log
+          if-no-files-found: warn
+          retention-days: 14
