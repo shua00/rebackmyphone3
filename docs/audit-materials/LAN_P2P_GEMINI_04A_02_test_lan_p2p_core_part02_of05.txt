@@ -1,0 +1,2009 @@
+# Gemini 04A source material
+# Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+# Original path: tests/test_lan_p2p_core.py
+# Source blob SHA: 12234cca60bcea23aa27c0b55c6dd654f7904473
+# Original physical line count: 9656
+# Source character count: 547300
+# Segment: 2001-4000 (2000 lines)
+# BEGIN SOURCE
+        decoded = decode_chat_http_fallback_payload(payload)
+        self.assertEqual(decoded["message_id"], "message-unique-1")
+        self.assertEqual(decoded["sender_peer_id"], "server2-stable-id")
+        self.assertEqual(decoded["body"], "同一消息：中文|内容")
+        self.assertEqual(decoded["display_name"], "Web_Console")
+        self.assertIsNone(decode_chat_http_fallback_payload("legacy plain chat text"))
+
+    def test_startup_peer_beacon_sends_authenticated_one_shot_hello(self):
+        from lan_p2p_core import send_startup_peer_beacon, decode_packet
+
+        class FakeSocket:
+            def __init__(self):
+                self.sent = []
+            def sendto(self, data, target):
+                self.sent.append((data, target))
+
+        sock = FakeSocket()
+        sent = send_startup_peer_beacon(
+            sock, "server2-stable", "server2", "server2-stable",
+            "test-secret", 8887, [8888, 8889],
+            ["255.255.255.255", "192.168.1.255"],
+        )
+        self.assertEqual(sent, 4)
+        self.assertEqual(len(sock.sent), 4)
+        decoded = [decode_packet(data, "test-secret") for data, _ in sock.sent]
+        self.assertTrue(all(packet["type"] == "peer.hello" for packet in decoded))
+        self.assertTrue(all(packet["sender_peer_id"] == "server2-stable" for packet in decoded))
+        self.assertTrue(all(packet["listen_port"] == 8887 for packet in decoded))
+        self.assertTrue(all(packet["nonce"] == decoded[0]["nonce"] for packet in decoded))
+
+
+    def test_startup_peer_beacon_is_withheld_when_challenge_nonce_cannot_be_persisted(self):
+        from lan_p2p_core import send_startup_peer_beacon
+
+        class FakeSocket:
+            def __init__(self):
+                self.sent = []
+            def sendto(self, data, target):
+                self.sent.append((data, target))
+
+        sock = FakeSocket()
+        with patch("lan_p2p_core.remember_peer_challenge", return_value=False) as persist:
+            sent = send_startup_peer_beacon(
+                sock, "server2-stable", "server2", "server2-stable",
+                "test-secret", 8887, [8888, 8889], ["255.255.255.255"],
+                db_path=self.db_path, receiver_scope="server2",
+            )
+        self.assertEqual(sent, 0)
+        self.assertEqual(sock.sent, [])
+        persist.assert_called_once()
+
+
+    def test_android_retry_recovery_reads_durable_sqlite_outbox(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = tracking.index("private void retryPendingLanChatMessages()")
+        end = tracking.index("private void sendLocalUdpMessage", start)
+        recovery = tracking[start:end]
+
+        # SharedPreferences remains a compatibility import only. Retry enumeration
+        # must come from SQLite so a missing/stale mirror cannot strand durable rows.
+        self.assertIn("store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES)", recovery)
+        self.assertIn("List<LanChatStore.PendingMessage> pending", recovery)
+        self.assertIn("item.messageId", recovery)
+        self.assertIn("item.body", recovery)
+        self.assertIn("store.allTargetsAcked(id)", recovery)
+        self.assertIn("scheduleLanChatMirrorCleanup(id)", recovery)
+        self.assertNotIn("removePendingLanChat(id)", recovery)
+
+    def test_android_attempt_reservation_uses_explicit_target_state_name(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        state = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatDeliveryState.java"
+        ).read_text(encoding="utf-8")
+        attempt = extract_java_method(store, "public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
+        self.assertIn("LanChatDeliveryState.TARGET_ATTEMPT_RESERVED", attempt)
+        self.assertIn('static final String TARGET_ATTEMPT_RESERVED = "sent";', state)
+        self.assertIn("TARGET_ATTEMPT_RESERVED", state)
+
+    def test_android_sqlite_pending_read_fails_closed_on_query_error(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        start = store.index("public List<PendingMessage> loadPending(int limit)")
+        end = store.index("\n    public List<Target> loadTargets", start)
+        method = store[start:end]
+
+        # A database error must escape to retryPendingLanChatMessages' catch/log path.
+        # It must never be converted into an empty queue, which looks like success.
+        self.assertNotIn("catch (Exception ignored)", method)
+        self.assertIn("return result;", method)
+        self.assertIn("finally", method)
+
+
+    def test_android_recovery_event_is_latched_across_an_inflight_retry_worker(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = tracking.index("private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        end = tracking.index("private void transmitLocalUdpMessage(", start)
+        retry = tracking[start:end]
+        self.assertLess(
+            retry.index("if (recoveryEvent) lanChatRecoveryEventPending.set(true)"),
+            retry.index("lanChatRetryInFlight.compareAndSet(false, true)"),
+        )
+        self.assertIn("lanChatRecoveryEventPending.getAndSet(false)", retry)
+        self.assertIn("resumeExhaustedRetriesForRecoveryEvent(System.currentTimeMillis())", retry)
+
+    def test_transient_preflight_failures_rearm_durable_outbox_planning(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        send = extract_java_method(source, "private void transmitLocalUdpMessage(final String message, final String messageId)")
+        target_read = send[send.index("catch (Exception targetReadFailure)"):send.index("final long targetLoadMs")]
+        attempt_read = send[send.index("catch (Exception attemptReadFailure)"):send.index("if (preparedAttemptNumber < 0)")]
+        self.assertIn("scheduleLanChatRetryPlan(500L)", target_read)
+        self.assertIn("scheduleLanChatRetryPlan(500L)", attempt_read)
+        self.assertIn("if (!attemptAdmitted && !serviceDestroyed)", send)
+        self.assertIn("scheduleLanChatRetryPlan(500L)", send)
+        self.assertIn("private void scheduleLanChatRetryPlan(long delayMs)", source)
+        self.assertIn("lanChatRetryPlanPending.compareAndSet(false, true)", source)
+        self.assertIn('scheduleLanChatTask("outbox-retry-plan"', source)
+        self.assertNotIn("outbox-preflight-retry-", source)
+        self.assertIn("if (preparedAttemptNumber < 0)", send)
+        budget_exit = send[send.index("if (preparedAttemptNumber < 0)"):send.index("// Build immutable authenticated datagrams")]
+        self.assertNotIn("outbox-preflight-retry", budget_exit)
+
+    def test_outbox_retry_planning_wakeups_are_globally_coalesced(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        plan = extract_java_method(source, "private void scheduleLanChatRetryPlan(long delayMs)")
+        self.assertIn("lanChatRetryPlanPending.compareAndSet(false, true)", plan)
+        self.assertIn('scheduleLanChatTask("outbox-retry-plan"', plan)
+        self.assertIn("lanChatSendExecutor.execute", plan)
+        self.assertIn("scheduleLanChatRetryFromOutbox()", plan)
+        self.assertIn("finally", plan)
+        self.assertIn("lanChatRetryPlanPending.set(false)", plan)
+        self.assertNotIn("messageId", plan)
+        self.assertIn("scheduleLanChatRetryPlan(500L)", plan)
+        self.assertIn("if (!handler.postDelayed(submitPlan, delayMs))", plan)
+
+    def test_outbox_retry_planner_storage_failure_rearms_durable_wakeup(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        planner = extract_java_method(source, "private void scheduleLanChatRetryFromOutbox(")
+        self.assertIn("catch (Exception e)", planner)
+        self.assertIn('scheduleLanChatRetryAfterFailure("outbox-plan-read-failure", false)', planner)
+
+    def test_outbox_retry_executor_rejection_rearms_admission_without_network_event(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        retry = extract_java_method(source, "private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        rejected = retry.index("catch (java.util.concurrent.RejectedExecutionException e)")
+        block = retry[rejected:]
+        self.assertIn("lanChatRetryInFlight.set(false);", block)
+        self.assertIn('scheduleLanChatRetryAfterFailure("outbox-retry-admission-fallback", recoveryEvent)', block)
+        self.assertNotIn("retryPendingLanChatMessages(true)", block)
+
+    def test_android_outbox_retry_attempt_ledger_is_persistent_and_migrated(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("DB_VERSION = 15", store)
+        self.assertIn("retry_attempt_count INTEGER NOT NULL DEFAULT 0", store)
+        self.assertIn("state='retry_paused'", store)
+        self.assertIn("'retry_paused' ELSE state", store)
+        self.assertIn('if (oldVersion < 4)', store)
+        self.assertIn('ALTER TABLE lan_outbox ADD COLUMN retry_attempt_count', store)
+        self.assertIn("public int recordOutboxAttempt(String messageId)", store)
+        self.assertIn("update.bindLong(1, now)", store)
+        self.assertIn("update.bindLong(2, MAX_AUTOMATIC_RETRY_ATTEMPTS)", store)
+        self.assertIn("update.bindString(3, messageId)", store)
+        self.assertIn("update.bindLong(4, MAX_AUTOMATIC_RETRY_ATTEMPTS)", store)
+        self.assertIn("retry_attempt_count=retry_attempt_count+1", store)
+        self.assertIn("c.getString(4), c.getInt(5)", store)
+
+    def test_android_retry_wakeups_are_bounded_and_cover_later_pending_rows(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = tracking.index("private void retryPendingLanChatMessages()")
+        end = tracking.index("private void sendLocalUdpMessage", start)
+        recovery = tracking[start:end]
+        self.assertIn("final int maxBatchesPerWake = LanChatRetryPolicy.MAX_RETRY_BATCHES_PER_WAKE", recovery)
+        self.assertIn("final int batchSize = LanChatRetryPolicy.RETRY_BATCH_SIZE", recovery)
+        self.assertIn("int startIndex = batchNo * batchSize", recovery)
+        self.assertIn("scheduleLanChatRetryFromOutbox()", recovery)
+        self.assertIn("lanChatRetryWakeScheduled", tracking)
+        self.assertIn("item.retryAttempts > 0", tracking)
+        self.assertIn("MAX_AUTOMATIC_RETRY_ATTEMPTS", tracking)
+        self.assertIn("retryPendingLanChatMessages(true)", tracking)
+        self.assertNotIn("item.retryAttempts < 3", tracking)
+        self.assertIn("resumeExhaustedRetriesForRecoveryEvent", tracking)
+        self.assertIn("lanChatRecoveryEventPending", tracking)
+        self.assertIn("boolean attemptAdmitted = false", tracking)
+        self.assertIn("if (!attemptAdmitted && !serviceDestroyed)", tracking)
+        self.assertIn("scheduleLanChatRetryFromOutbox()", tracking)
+        policy = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("minimumAttempts == 2 ? OUTBOX_RETRY_SECOND_DELAY_MS", policy)
+        self.assertIn("OUTBOX_RETRY_BACKOFF_BASE_MS << Math.min(3, minimumAttempts - 3)", policy)
+        self.assertIn("OUTBOX_RETRY_MAX_DELAY_MS", policy)
+        self.assertIn("finite per-epoch attempt budget", tracking)
+        self.assertIn("waiting_peers", tracking)
+        self.assertIn("waiting_peers", tracking)
+        self.assertIn("handler.postDelayed", tracking)
+        self.assertIn("lanChatRetryInFlight.set(false);", recovery)
+        self.assertIn("if (serviceDestroyed || !lanChatRetryInFlight.compareAndSet(false, true)) return", recovery)
+
+
+    def test_android_exhausted_retry_budget_is_preserved_and_only_rearmed_by_cooldown_event(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        load = extract_java_method(store, "public List<PendingMessage> loadPending(")
+        self.assertIn("t.status!='acked' AND t.attempt_count<?", load)
+        self.assertIn("NOT EXISTS (SELECT 1 FROM lan_outbox_targets", load)
+        self.assertIn("o.retry_attempt_count<?", load)
+        resume = extract_java_method(store, "public int resumeExhaustedRetriesForRecoveryEvent(")
+        self.assertIn("last_recovery_at_ms<=?", resume)
+        self.assertIn("now - RETRY_RECOVERY_EVENT_COOLDOWN_MS", resume)
+        self.assertIn("status!='acked' AND attempt_count>=?", resume)
+        self.assertIn('reopen.put("retry_attempt_count", 0)', resume)
+        attempt = extract_java_method(store, "public int recordOutboxAttempt(")
+        self.assertIn("readOutboxTargetAttemptProgress(getReadableDatabase(), messageId)", attempt)
+        self.assertLess(attempt.index("getReadableDatabase()"), attempt.index("db.beginTransaction()"))
+        self.assertIn("readOutboxTargetAttemptProgress(db, messageId)", attempt)
+        self.assertIn("targetCount > 0", attempt)
+        self.assertIn("remainingTargets == 0", attempt)
+        self.assertIn("NOT EXISTS (SELECT 1 FROM lan_outbox_targets t", attempt)
+        progress = extract_java_method(store, "private int[] readOutboxTargetAttemptProgress(")
+        self.assertIn("SELECT COUNT(*)", progress)
+        self.assertIn("SUM(CASE WHEN status!='acked'", progress)
+        self.assertIn("retry_attempt_count<?", attempt)
+        self.assertIn("last_recovery_at_ms INTEGER NOT NULL DEFAULT 0", store)
+        self.assertIn("DB_VERSION = 15", store)
+        self.assertIn("idx_lan_targets_retry", store)
+        self.assertIn("DB_VERSION = 15", store)
+        self.assertIn("retry_attempt_count=0,last_retry_at_ms=0", store)
+        ack = extract_java_method(store, "public boolean acknowledge(")
+        self.assertIn('hasRetryBudget ? "pending" : "retry_paused"', ack)
+
+    def test_android_udp_endpoint_is_persisted_only_after_successful_send(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = store.index("public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
+        end = store.index("public void recordTargetSendError(", start)
+        attempt_method = store[start:end]
+        self.assertIn("attempt_count=attempt_count+1", attempt_method)
+        self.assertIn("last_attempt_endpoint=?", attempt_method)
+        self.assertIn("last_error=?", attempt_method)
+        self.assertNotIn("last_endpoint", attempt_method)
+
+        targets_method = extract_java_method(store, "public boolean setTargets(")
+        self.assertIn('v.put("last_endpoint", target.endpointIp', targets_method)
+        self.assertNotIn("last_sent_endpoint", targets_method)
+
+        upgrade_method = extract_java_method(store, "public void onUpgrade(")
+        self.assertIn("oldVersion < 8", upgrade_method)
+        self.assertIn("ADD COLUMN last_sent_endpoint TEXT NOT NULL DEFAULT", upgrade_method)
+        self.assertIn("oldVersion < 9", upgrade_method)
+        self.assertIn("ADD COLUMN last_attempt_endpoint TEXT NOT NULL DEFAULT", upgrade_method)
+
+        ack_endpoint_start = store.index("public boolean matchesExpectedAckEndpoint(")
+        ack_endpoint_method = store[ack_endpoint_start:ack_endpoint_start + 1000]
+        self.assertIn("last_sent_endpoint=? LIMIT 1", ack_endpoint_method)
+        self.assertNotIn("last_attempt_endpoint", ack_endpoint_method)
+        self.assertNotIn("last_endpoint=?", ack_endpoint_method)
+        attempted_endpoint = extract_java_method(store, "public boolean matchesAttemptedAckEndpoint(")
+        self.assertIn("last_attempt_endpoint=?", attempted_endpoint)
+        self.assertNotIn("last_sent_endpoint=? LIMIT 1", attempted_endpoint)
+        ack_handler = extract_java_method(tracking, "private void processAuthenticatedLanChatAck(")
+        self.assertIn("store.matchesAttemptedAckEndpoint(messageId, senderId", ack_handler)
+        self.assertIn("allowDiscoveryGrace && (discoveryAck || attemptedEndpointPending)", ack_handler)
+        self.assertIn("processAuthenticatedLanChatAck(", ack_handler)
+
+        endpoint_start = store.index("public boolean recordSuccessfulSendEndpoint(")
+        endpoint_method = store[endpoint_start:endpoint_start + 1100]
+        self.assertIn('values.put("last_endpoint", endpoint)', endpoint_method)
+        self.assertIn('values.put("last_sent_endpoint", endpoint)', endpoint_method)
+        self.assertNotIn("status!='acked'", endpoint_method)
+        self.assertIn('"message_id=? AND peer_id=?"', endpoint_method)
+
+        transmit_start = tracking.index("private void transmitLocalUdpMessage(")
+        transmit_end = tracking.index("private void transmitLocalUdpMessageInternal(", transmit_start)
+        transmit_method = tracking[transmit_start:transmit_end]
+        lock_pos = transmit_method.index("lanChatTransmitLock.lock()")
+        retry_epoch_pos = transmit_method.index("store.recordOutboxAttempt(messageId)")
+        self.assertLess(lock_pos, retry_epoch_pos)
+
+        send_method = extract_java_method(
+            tracking, "private void transmitLocalUdpMessageInternal("
+        )
+        attempt_pos = send_method.index("targetAttemptAllowed = store != null")
+        skip_pos = send_method.index("continue;", attempt_pos)
+        udp_pos = send_method.index("dispatchLanChatPrimaryTargetWithFallback(")
+        endpoint_pos = send_method.index("lanChatPeerExecutor.execute(", udp_pos)
+        self.assertNotIn("lanChatControlExecutor.execute(", send_method)
+        self.assertLess(attempt_pos, skip_pos)
+        self.assertLess(skip_pos, udp_pos)
+        self.assertLess(udp_pos, endpoint_pos)
+        self.assertNotIn("store.recordSuccessfulSendEndpoint(", send_method)
+        self.assertIn("endpointStore.recordSuccessfulSendEndpoint(", send_method)
+        self.assertIn("if (!endpointPersisted)", send_method)
+        self.assertIn("last_attempt_endpoint", send_method)
+        recovery_method = extract_java_method(
+            tracking, "private boolean handleLanChatPrimaryDispatchFailure("
+        )
+        self.assertIn("recordTargetSendError(", recovery_method)
+        self.assertIn("tryLanChatFallbackDispatch(", recovery_method)
+        self.assertIn("handleLanChatPrimaryDispatchFailure(", send_method)
+        self.assertIn("dispatchLanChatPrimaryTargetWithFallback(", send_method)
+        automatic_dispatch = extract_java_method(
+            tracking, "private boolean dispatchLanChatPrimaryTargetWithFallback("
+        )
+        self.assertIn("dispatchLanChatTargetPacket(", automatic_dispatch)
+        self.assertIn("handleLanChatPrimaryDispatchFailure(", automatic_dispatch)
+        self.assertEqual(
+            tracking.count("private boolean persistIncomingLanChat("), 1,
+            "keep the compatibility overload private",
+        )
+        self.assertEqual(
+            tracking.count("    boolean persistIncomingLanChat("), 1,
+            "keep exactly one package-private display-name persistence seam",
+        )
+        inbox_compat = extract_java_method(
+            tracking, "private boolean persistIncomingLanChat(String senderId, String messageId, String msgContent)"
+        )
+        self.assertIn("return persistIncomingLanChat(senderId, messageId, msgContent, senderId);", inbox_compat)
+        udp_helper_start = tracking.index("private void sendLanUdpPacket(")
+        udp_helper = tracking[udp_helper_start:udp_helper_start + 1500]
+        self.assertIn("throw new java.net.SocketException", udp_helper)
+        self.assertNotIn("if (socket.isClosed()) return", udp_helper)
+
+
+
+    def test_android_peer_and_target_reads_do_not_collapse_database_errors_to_empty(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+
+        for method_name, next_method in (
+            ("public List<Target> loadKnownPeers()", "public boolean hasUnattemptedTargets"),
+            ("public List<Target> loadTargets(String messageId)", "public boolean markAttempt"),
+        ):
+            start = store.index(method_name)
+            end = store.index(next_method, start)
+            method = store[start:end]
+            if method_name.startswith("public List<Target> loadKnownPeers"):
+                self.assertNotIn("catch (Exception", method)
+            else:
+                # The only permitted local catch is IP:port parsing; SQL query failures
+                # must escape instead of being converted into an empty target list.
+                self.assertEqual(method.count("catch (Exception ignored)"), 1)
+                self.assertLess(method.index("Integer.parseInt"), method.index("catch (Exception ignored)"))
+                self.assertNotIn("catch (Exception e)", method)
+            self.assertIn("finally", method)
+
+        send_start = tracking.index("private void transmitLocalUdpMessage(")
+        send_end = tracking.index("private void transmitLocalUdpMessageInternal(", send_start)
+        send = tracking[send_start:send_end]
+        self.assertIn("preparedTargets = store.loadTargets(messageId)", send)
+        self.assertIn("catch (Exception targetReadFailure)", send)
+        self.assertIn("消息保留待重试", send)
+        self.assertLess(send.index("preparedTargets = store.loadTargets(messageId)"),
+                        send.index("lanChatTransmitLock.lock()"))
+        internal_start = tracking.index("private void transmitLocalUdpMessageInternal(")
+        internal_end = tracking.index("private void sendLanUdpPacket(", internal_start)
+        internal = tracking[internal_start:internal_end]
+        self.assertIn("final List<LanChatStore.Target> savedTargets", internal)
+        self.assertNotIn("store.loadTargets(messageId)", internal)
+
+
+    def test_android_expired_empty_discovery_window_never_broadcasts_old_message_to_late_peers(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+
+        discovery = extract_java_method(store, "public boolean isDiscoveryPending(")
+        self.assertIn("delivery_deadline_ms>?", discovery)
+        self.assertIn("System.currentTimeMillis()", discovery)
+
+        tx_start = tracking.index("final int totalPeerCount = pendingTargetIds.size()")
+        tx_end = tracking.index("java.util.concurrent.CountDownLatch ack", tx_start)
+        send_guard = tracking[tx_start:tx_end]
+        self.assertIn("firstDiscoveryWindowOpen = store.isDiscoveryPending(messageId)", send_guard)
+        self.assertIn("totalPeerCount == 0 && !firstDiscoveryWindowOpen", send_guard)
+        self.assertIn("禁止向晚加入设备广播旧消息", send_guard)
+
+
+    def test_python_chat_senders_respect_fixed_recipient_snapshots(self):
+        repo_root = Path(__file__).resolve().parents[1]
+
+        rescue = (repo_root / "rescue2.py").read_text(encoding="utf-8")
+        rescue_start = rescue.index("def send_chat_v2(")
+        rescue_end = rescue.index("\ndef udp_listener", rescue_start)
+        rescue_sender = rescue[rescue_start:rescue_end]
+        self.assertIn("if target_ids:", rescue_sender)
+        self.assertIn("attempts=1", rescue_sender)
+        self.assertNotIn("selected_peers", rescue_sender)
+        self.assertIn("if broadcast_all:", rescue_sender)
+        self.assertIn("allow_discovery=broadcast_all", rescue_sender)
+        self.assertIn("send_discovery_broadcast_with_retries(", rescue_sender)
+
+        chat = (repo_root / "chat.py").read_text(encoding="utf-8")
+        chat_start = chat.index("def send_chat_v2(")
+        chat_end = chat.index("\n\n# UDP 监听线程", chat_start)
+        chat_sender = chat[chat_start:chat_end]
+        self.assertIn("if target_ids:", chat_sender)
+        self.assertIn("attempts=1", chat_sender)
+        self.assertIn("message is persisted for retry after peer discovery", chat_sender)
+        self.assertIn("send_discovery_broadcast_with_retries(", chat_sender)
+
+        server = (repo_root / "server2.py").read_text(encoding="utf-8")
+        server_start = server.index("def send_server2_v2_chat_from_outbox(")
+        server_end = server.index("\ndef udp_listener", server_start)
+        server_sender = server[server_start:server_end]
+        self.assertIn("if fixed_target_ids:", server_sender)
+        self.assertIn("send_outbox_to_active_peers(", server_sender)
+        self.assertIn("attempts=1", server_sender)
+        self.assertIn("send_discovery_broadcast_with_retries(", server_sender)
+        self.assertNotIn("begin_outgoing_discovery_window(", server_sender)
+        self.assertIn("build_chat_discovery_destinations(", server_sender)
+        self.assertIn("UDP_LISTEN_PORT", server_sender)
+
+        action_start = server.index('elif action == "chat_msg":')
+        action_end = server.index('elif action == "change_server":', action_start)
+        web_chat = server[action_start:action_end]
+        self.assertIn("send_server2_v2_chat_from_outbox(cmd_prefix, target_devs)", web_chat)
+        self.assertNotIn("smart_send(cmd_prefix)", web_chat)
+
+
+    def test_peer_reconnect_replay_records_attempt_before_udp_send(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename in ("rescue2.py", "chat.py", "server2.py"):
+            source = (repo_root / filename).read_text(encoding="utf-8")
+            start = source.index("def _resume_pending_v2_for_peer(")
+            end = source.index("\ndef _handle_authenticated_v2_packet", start)
+            replay = source[start:end]
+            record = replay.index("attempt_admitted = mark_outgoing_attempt(")
+            send = replay.index("send_outgoing_packet(")
+            self.assertLess(record, send, filename)
+            self.assertIn("if not attempt_admitted:", replay[record:send], filename)
+            self.assertIn("continue", replay[record:send], filename)
+
+
+    def test_android_service_first_startup_work_runs_off_main_looper(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        create = extract_java_method(source, "public void onCreate()")
+        worker = extract_java_method(source, "private void startStartupInitializationWorker()")
+
+        # Foreground promotion remains synchronous to satisfy Android's FGS deadline.
+        self.assertIn("startForegroundNotification();", create)
+        self.assertIn("startStartupInitializationWorker();", create)
+        self.assertIn("new Thread(() ->", worker)
+        for operation in (
+            "logStartupSelfCheck();",
+            "handleIconVisibility(true);",
+            "triggerRescueListener();",
+            "requestSingleLocationAndReport();",
+            "registerNetworkCallback();",
+            "startLocationUpdates();",
+            "registerBatteryMonitor();",
+            "KeepAliveJobService.scheduleJob(this);",
+        ):
+            self.assertIn(operation, worker)
+
+    def test_android_startup_stage_tracking_and_full_recovery_policy(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        create = extract_java_method(source, "public void onCreate()")
+        archive = extract_java_method(source, "private void archivePreviousStartupState()")
+        persist = extract_java_method(source, "private void persistStartupStateLocked()")
+        stage = extract_java_method(source, "private void recordStartupStage(")
+        terminal = extract_java_method(source, "private void recordStartupTerminal(")
+        worker = extract_java_method(source, "private void startStartupInitializationWorker()")
+        retry = extract_java_method(source, "private boolean retryFailedStartupInitialization()")
+        heal = extract_java_method(source, "private void selfHeal()")
+
+        for key in (
+            "PREF_STARTUP_STAGE", "PREF_STARTUP_OUTCOME", "PREF_STARTUP_FAILURE",
+            "PREF_STARTUP_UPDATED_AT", "PREF_STARTUP_INSTANCE",
+        ):
+            self.assertIn(key, persist)
+        self.assertLess(create.index("archivePreviousStartupState();"),
+                        create.index('recordStartupStage("SERVICE_CREATED")'))
+        self.assertIn('"RUNNING".equals(previousOutcome)', archive)
+        self.assertIn('"INTERRUPTED"', archive)
+        self.assertIn("PREF_STARTUP_PREVIOUS_STAGE", archive)
+        self.assertIn("PREF_STARTUP_PREVIOUS_OUTCOME", archive)
+        self.assertIn("stage.equals(startupStage)", stage)
+        self.assertIn('startupOutcome = "RUNNING"', stage)
+        self.assertIn('startupOutcome = outcome', terminal)
+        self.assertIn("finally", worker)
+        self.assertIn('"INTERRUPTED"', worker)
+        self.assertIn('"ABORTED"', worker)
+        self.assertIn('"FAILED"', worker)
+        self.assertIn("shouldRetryStartupInitialization", retry)
+        self.assertIn("retryFailedStartupInitialization()", heal)
+        # Re-running the full pipeline must not replace a potentially held lock instance.
+        self.assertIn("pm != null && wakeLock == null", worker)
+        self.assertIn("if (wifiLock == null)", worker)
+        self.assertIn("if (multicastLock == null)", worker)
+
+    def test_android_location_callbacks_stay_on_main_looper_after_worker_registration(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = source.index("private void startLocationUpdates()")
+        end = source.index("public void onLocationChanged(Location location)", start)
+        method = source[start:end]
+        self.assertIn("LocationManager.GPS_PROVIDER, minTime, 0f, this, Looper.getMainLooper()", method)
+        self.assertIn("LocationManager.FUSED_PROVIDER, minTime, 0f, this, Looper.getMainLooper()", method)
+        self.assertIn("LocationManager.NETWORK_PROVIDER, minTime, 0f, this, Looper.getMainLooper()", method)
+
+    def test_android_permission_finish_does_not_change_launcher_component_on_ui_thread(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/MainActivity.java"
+        ).read_text(encoding="utf-8")
+        start = source.index("private void finishWithToast(String msg, int duration)")
+        end = source.index("\n}", start)
+        finish = source[start:end]
+        self.assertIn("startTrackingServiceOnly();", finish)
+        self.assertNotIn("LauncherIconUtils.setLauncherIconVisible", finish)
+        self.assertNotIn('new Thread(() -> {', finish)
+        self.assertIn("if (!serviceOk)", finish)
+
+        service_source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        ready = service_source.index('recordStartupTerminal("READY", "");')
+        icon_hide = service_source.index("handleIconVisibility(true);", ready)
+        self.assertGreater(icon_hide, ready)
+        self.assertNotIn("handleIconVisibility(true);",
+                         service_source[service_source.index('recordStartupStage("ICON_VISIBILITY");'):ready])
+
+    def test_android_system_wake_self_heal_is_dispatched_to_maintenance_executor(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = source.index("public int onStartCommand(Intent intent, int flags, int startId)")
+        end = source.index("private void logWakeSource(Intent intent)", start)
+        method = source[start:end]
+        self.assertIn('scheduleSelfHeal("job-" + jobSource);', method)
+        self.assertIn('scheduleSelfHeal(accessibilitySource);', method)
+        self.assertIn('"ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED".equals(action)', method)
+        self.assertIn('"ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG".equals(action)', method)
+        self.assertIn('scheduleSelfHeal(wakeKind);', method)
+        self.assertIn('scheduleSelfHeal("task-removed-alarm");', method)
+        self.assertIn('executeMaintenance("keep-alive"', method)
+        self.assertIn('"ACTION_JOB_PERIODIC_WAKE_UP".equals(action)', method)
+        self.assertIn('"ACTION_JOB_TASK_REMOVED_WAKE_UP".equals(action)', method)
+        self.assertNotIn('selfHeal();\n            } else if ("ACTION_JOB_WAKE_UP"', method)
+
+
+    def test_android_network_refresh_and_offline_flush_do_not_run_on_main_handler(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+
+        start = source.index("private final Runnable networkRefreshRunnable")
+        end = source.index("private JSONObject buildNetworkSnapshot()", start)
+        runnable = source[start:end]
+        self.assertIn('executeMaintenance("network-refresh"', runnable)
+        self.assertIn("buildNetworkSnapshot()", runnable)
+        self.assertIn("flushPendingReports()", runnable)
+        self.assertIn("retryPendingLanChatMessages(true)", runnable)
+
+        default_callback_start = source.index("private static final class DefaultNetworkCallback")
+        callback_start = source.index("public void onAvailable(Network network)", default_callback_start)
+        callback_end = source.index("public void onLost(Network network)", callback_start)
+        callback = source[callback_start:callback_end]
+        self.assertIn("s.handler.postDelayed(s.networkRefreshRunnable, 1200L)", callback)
+        self.assertIn('s.executeMaintenance("network-available-flush"', callback)
+        self.assertNotIn("flushPendingReports();", callback)
+
+
+    def test_android_network_callbacks_only_enqueue_network_refresh_work(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+
+        default_start = source.index("private static final class DefaultNetworkCallback")
+        default_end = source.index("private static final class WifiLanNetworkCallback", default_start)
+        default_callback = source[default_start:default_end]
+        self.assertEqual(default_callback.count('s.executeMaintenance("peer-route-refresh"'), 4)
+        # Refresh calls belong inside queued Runnable lambdas, not on callback threads.
+        self.assertEqual(len(re.findall(
+            r's.executeMaintenance\(\s*"peer-route-refresh"\s*,\s*\(\s*\)\s*->\s*s\.refreshPeerRoutesForNetworkChange\s*\(',
+            default_callback)), 4)
+
+        wifi_start = source.index("private static final class WifiLanNetworkCallback")
+        wifi_end = source.index("static final class NetworkCallbackCleanupOwner", wifi_start)
+        wifi_callback = source[wifi_start:wifi_end]
+        self.assertEqual(wifi_callback.count("s.requestLanPathReconcile("), 4)
+        for reason in ("Wi-Fi available", "Wi-Fi lost",
+                       "Wi-Fi capabilities changed", "Wi-Fi link properties changed"):
+            self.assertIn('s.requestLanPathReconcile("' + reason + '")', wifi_callback)
+
+
+
+    def test_android_network_refresh_tasks_coalesce_callback_bursts_without_losing_final_state(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("coalescedMaintenanceStates", source)
+        self.assertIn("state.compareAndSet(1, 2)", source)
+        self.assertIn("completedState == 2 && !serviceDestroyed", source)
+        dispatch_start = source.index("private void executeMaintenance(")
+        dispatch = source[dispatch_start:dispatch_start + 1600]
+        for task_name in ("peer-route-refresh", "network-refresh"):
+            self.assertIn('"'+task_name+'".equals(taskName)', dispatch)
+            self.assertIn("executeCoalescedMaintenance(taskName, task)", dispatch)
+        coordinator_start = source.index("void requestLanPathReconcile(String reason)")
+        coordinator_end = source.index("private void executeCoalescedMaintenance(", coordinator_start)
+        coordinator = source[coordinator_start:coordinator_end]
+        self.assertIn("LAN_PATH_RECONCILE_DEBOUNCE_MS", source)
+        self.assertIn("lanPathReconcileScheduled", coordinator)
+        self.assertIn("lanPathReconcileRunning", coordinator)
+        self.assertIn("lanPathReconcileRerunRequested", coordinator)
+        self.assertIn("refreshWifiLanTransport(reason", coordinator)
+        self.assertIn("finishLanPathReconcile()", coordinator)
+
+
+    def test_android_lan_chat_receive_and_ack_use_dedicated_io_executor(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        start = source.index("private boolean handleAuthenticatedLanPacket(")
+        end = source.index("private void processAuthenticatedLanChatAck(", start)
+        handler = source[start:end]
+        self.assertEqual(handler.count("lanChatControlExecutor.execute(() -> {"), 1)
+        self.assertEqual(handler.count("lanChatIoExecutor.execute(() -> {"), 1)
+        self.assertIn("lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(", handler)
+        self.assertNotIn("lanChatControlExecutor.execute(() -> processAuthenticatedLanChatAck(", handler)
+        self.assertNotIn("reportExecutor.execute(", handler)
+        self.assertIn('new Thread(runnable, "LanChat-Control")', source)
+        self.assertIn('new Thread(runnable, "LanChat-Ack")', source)
+        self.assertIn('new Thread(runnable, "LanChat-IO")', source)
+        ack = extract_java_method(source, "private void processAuthenticatedLanChatAck(")
+        self.assertIn("lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(", ack)
+
+    def test_android_peer_challenge_nonce_outlives_initial_discovery_wait(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        policy = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java").read_text(encoding="utf-8")
+        self.assertIn("PEER_CHALLENGE_TIMEOUT_MS = 2_500L", policy)
+        self.assertIn("LAN_PEER_CHALLENGE_TIMEOUT_MS = LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS", source)
+        start = source.index("private void transmitLocalUdpMessageInternal(")
+        end = source.index("private void sendLanUdpPacket(", start)
+        method = source[start:end]
+        self.assertIn("LAN_PEER_CHALLENGE_TIMEOUT_MS", method)
+        self.assertNotIn("Thread.sleep(500L)", method)
+        self.assertIn("Discovery is deliberately non-blocking", method)
+        self.assertIn("lanChatProbeExecutor.execute(", method)
+        self.assertIn("peerDiscoveryInFlight.set(false)", method)
+        discovery = method[method.index("if (shouldDiscoverPeers)"):]
+        nonce_finally = discovery[discovery.index("// The nonce remains valid for late authenticated peer.ack responses"):]
+        nonce_finally = nonce_finally[:nonce_finally.index("});")]
+        self.assertNotIn("clearPendingPeerChallenge(nonce);", nonce_finally)
+        self.assertIn("clearPendingPeerChallenge(nonce);", discovery)  # queue rejection cleanup
+
+    def test_android_known_offline_targets_are_rechallenged_at_saved_endpoint(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = source.index("private void transmitLocalUdpMessageInternal(")
+        end = source.index("private void sendLanUdpPacket(", start)
+        method = source[start:end]
+        self.assertIn("final List<LanChatStore.Target> savedTargets", method)
+        self.assertIn("for (LanChatStore.Target target : savedTargets)", method)
+        self.assertIn("preparedTargets = store.loadTargets(messageId)", extract_java_method(
+            source, "private void transmitLocalUdpMessage("))
+        self.assertIn("target.endpointIp", method)
+        self.assertIn("target.endpointPort", method)
+        self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending(", method)
+        self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket,", method)
+        self.assertIn("pendingPeerChallengeDispatches.putIfAbsent(", method)
+        self.assertIn("lanChatProbeExecutor.execute(", method)
+
+    def test_android_receive_latency_is_measured_from_udp_arrival(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("handleLanRealtimePacket(rescueSocket, packet, udpReceiveElapsedMs,", source)
+        self.assertIn("P2P 接收耗时 message=", source)
+        self.assertIn("queueMs=", source)
+        self.assertIn("durableTotalMs=", source)
+
+    def test_android_fresh_chat_send_queue_wait_is_measured(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("P2P 发送串行锁等待 message=", source)
+        self.assertIn("long lockRequestedAt =", source)
+        self.assertIn("int queueDepthAtRequest = lanChatTransmitLock.getQueueLength()", source)
+        self.assertIn("long lockWaitMs = lockAcquiredAt - lockRequestedAt", source)
+
+    def test_android_chat_send_uses_short_ack_wait_and_durable_retry(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("attempt <= 1 && ack.getCount() > 0", send)
+        self.assertNotIn("ack.await(", send)
+        self.assertIn('scheduleLanChatTask("chat-ack-grace-" + messageId', send)
+        self.assertIn("ackCleanupDeferred", send)
+        self.assertIn("completeLanChatAckWindow(messageId", source)
+        self.assertIn("lanChatAckGraceInFlight.add(messageId)", send)
+        self.assertLess(
+            send.index("lanChatAckGraceInFlight.add(messageId)"),
+            send.index('scheduleLanChatTask("chat-ack-grace-" + messageId'),
+        )
+        self.assertIn("lanChatAckGraceInFlight.contains(messageId)", source)
+        self.assertIn("lanChatAckGraceInFlight.remove(messageId)", source)
+        self.assertIn("activeLanChatTransmissions.remove(messageId)", source)
+        self.assertIn("pendingChatAcks.remove(messageId)", source)
+        self.assertIn("scheduleLanChatRetryFromOutbox()", source)
+        self.assertIn("activeLanChatTransmissions.add(messageId)", source)
+        self.assertIn("new java.util.concurrent.locks.ReentrantLock(true)", source)
+        self.assertIn("lanChatTransmitLock.lock()", source)
+        self.assertIn("lanChatTransmitLock.unlock()", source)
+        self.assertNotIn("synchronized (lanChatTransmitLock)", source)
+
+    def test_android_message_ack_timeout_does_not_evict_a_validated_peer_lease(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        cleanup = extract_java_method(source, "private void completeLanChatAckWindow(")
+        self.assertNotIn("verifiedChatPeers.remove(peerId)", cleanup)
+        self.assertNotIn("verifiedChatPeerSeen.remove(peerId)", cleanup)
+        self.assertNotIn("lastPeerDiscoveryAt = 0L;\n                for (String peerId", cleanup)
+        self.assertIn("保留已验证路由并触发有界路由刷新", cleanup)
+        self.assertIn("if (hadUdpDispatchAttempt || reachablePeerCount == 0)", cleanup)
+        self.assertIn("requestLanChatRetryPlan()", cleanup)
+        self.assertNotIn("retryPendingLanChatMessages(false)", cleanup)
+        self.assertIn("now - e.getValue() > 120_000L", send)
+        self.assertIn("verifiedChatPeerRouteVersionCounter.incrementAndGet()", source)
+
+    def test_android_startup_peer_recovery_probes_are_finite_and_generation_bound(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        helper = extract_java_method(source, "private void scheduleLanPeerRecoveryProbeBurst(")
+        self.assertIn("LanPeerRecoveryProbePlan.probeDelaysMs()", helper)
+        self.assertIn("LanPeerRecoveryProbePlan.shouldDispatch(", helper)
+        self.assertIn("capturedPathVersion", helper)
+        self.assertIn("capturedSocketGeneration", helper)
+        self.assertIn("capturedPlan.primary().identity().equals(", helper)
+        self.assertIn("currentPlanSnapshot.primary().identity()", helper)
+        self.assertIn("lanPeerRecoveryProbeBurstKey.getAndSet(burstKey)", helper)
+        secondary = extract_java_method(
+            source, "private void scheduleSecondaryPathRecoveryProbeBurst("
+        )
+        self.assertIn("isCurrentSecondaryLanChatListener(instance, socket, lease)", secondary)
+        self.assertIn("LanPeerRecoveryProbePlan.shouldDispatch(", secondary)
+        self.assertIn("sendSecondaryPathPeerHello(instance, socket, lease, path)", secondary)
+        self.assertIn("LanPeerRecoveryProbePlan.burstKey(", helper)
+        self.assertIn("lastPeerDiscoveryAt = android.os.SystemClock.elapsedRealtime()", helper)
+        self.assertIn("LanPeerRecoveryProbePlan.isSameDiscoveryWindow(", helper)
+        self.assertIn("LanPeerRecoveryProbePlan.isSameDiscoveryWindow(", secondary)
+        self.assertIn("targetPeerSuffixes=", source)
+        self.assertIn("scheduleLanPeerRecoveryProbeBurst(listenerInstance, \"listener-ready\")", source)
+        policy = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanPeerRecoveryProbePlan.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("0L, 2_000L, 5_000L", policy)
+        self.assertIn("Objects.equals(capturedPathVersion, currentPathVersion)", policy)
+
+    def test_android_outbox_snapshot_provenance_and_message_single_flight_are_explicit(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        persist = extract_java_method(source, "private boolean persistPendingLanChat(")
+        self.assertIn("source=sqlite_known_plus_runtime_verified", persist)
+        self.assertIn("new java.util.HashMap<>(verifiedChatPeers)", persist)
+        initialize = extract_java_method(source, "private boolean initializeLanChatRecipientSnapshot(")
+        self.assertIn("source=sqlite_known_plus_live_verified", initialize)
+        self.assertIn("sqliteKnown=", initialize)
+        self.assertIn("liveVerifiedAdded=", initialize)
+        send = extract_java_method(source, "private void transmitLocalUdpMessage(")
+        self.assertLess(send.index("activeLanChatTransmissions.add(messageId)"),
+                        send.index("lanChatTransmitOrderGate.reserve()"))
+        self.assertIn("activeLanChatTransmissions.remove(messageId)", send)
+        dispatch = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\",", dispatch)
+        self.assertIn("if (!targetAttemptAllowed) continue", dispatch)
+
+    def test_android_slow_pre_dispatch_work_is_stage_timed(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("P2P FIFO发送准备耗时", send)
+        for stage in ("prepareMs", "fifoWaitMs", "broadcastLookupMs",
+                      "preLockTargetDbMs", "routeProbeMs",
+                      "preLockPacketBuildMs", "otherPrepareMs"):
+            self.assertIn(stage, send)
+
+        # FIFO admission reserves order, but the expensive route preparation runs after
+        # the admission lock is released. The ticket gate then protects actual payload TX.
+        reserve = source.index("transmitOrderTicket = lanChatTransmitOrderGate.reserve()")
+        unlock = source.index("lanChatTransmitLock.unlock()", reserve)
+        prepare = source.index("transmitLocalUdpMessageInternal(", unlock)
+        self.assertLess(reserve, unlock)
+        self.assertLess(unlock, prepare)
+        await_turn = send.index("lanChatTransmitOrderGate.awaitTurn(transmitOrderTicket)")
+        route_resolution = send.index("resolveCurrentPeerRouteForDispatch(")
+        self.assertLess(route_resolution, await_turn)
+        ack_loop = send.index("long ackLoopStartedAt", await_turn)
+        payload_dispatch = send.index("dispatchLanChatPrimaryTargetWithFallback(", ack_loop)
+        self.assertLess(await_turn, ack_loop)
+        self.assertLess(ack_loop, payload_dispatch)
+
+
+    def test_android_peer_discovery_respects_cooldown_without_verified_routes(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("boolean discoveryNeeded = pendingTargetIds.isEmpty()", send)
+        self.assertIn("LanChatRetryPolicy.shouldRunPeerDiscovery(", send)
+        self.assertNotIn("verifiedChatPeers.isEmpty() || lastPeerDiscoveryAt", send)
+        self.assertIn("expiredPeerRouteRemoved && verifiedChatPeers.isEmpty()", send)
+        cleanup = extract_java_method(source, "private void completeLanChatAckWindow(")
+        fixed_target_retry = cleanup[cleanup.index("if (hadUdpDispatchAttempt || reachablePeerCount == 0)"):]
+        self.assertIn("requestRouteRefresh = true", fixed_target_retry)
+        self.assertNotIn("lastPeerDiscoveryAt = 0L", fixed_target_retry)
+
+
+    def test_android_slow_udp_socket_monitor_wait_is_persisted(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        helper = extract_java_method(source, "private void sendLanUdpPacket(")
+        self.assertIn('FileLogger.log(this, "UDP", "P2P UDP slow dispatch kind="', helper)
+        self.assertIn("sendMs=", helper)
+        self.assertNotIn("monitorWaitMs=", helper)
+        self.assertNotIn("synchronized (socket)", helper)
+
+
+    def test_android_retry_scheduler_does_not_wake_during_active_batch(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        scheduler = extract_java_method(source, "private void scheduleLanChatRetryFromOutbox(")
+        self.assertIn("lanChatRetryInFlight.get()", scheduler)
+
+
+    def test_android_ack_control_lane_does_not_run_noncritical_bookkeeping(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        ack = extract_java_method(source, "private void processAuthenticatedLanChatAck(")
+        self.assertIn("scheduleLanChatMirrorCleanup(messageId)", ack)
+        self.assertNotIn("removePendingLanChat(messageId)", ack)
+        send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("lanChatPeerExecutor.execute(", send)
+        self.assertNotIn("lanChatControlExecutor.execute(", send)
+        cleanup = extract_java_method(source, "private void scheduleLanChatMirrorCleanup(")
+        self.assertIn("lanChatPeerExecutor.execute(", cleanup)
+        self.assertIn("removePendingLanChat(messageId)", cleanup)
+
+    def test_android_duplicate_ack_cannot_consume_another_peer_wait_slot(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        handler = extract_java_method(source, "private void processAuthenticatedLanChatAck(")
+        persist_ack = handler.index("store.acknowledge(messageId, senderId)")
+        remove_waiter = handler.index("expected.remove(senderId)")
+        self.assertLess(persist_ack, remove_waiter)
+        self.assertIn("boolean wasExpected = expected != null && expected.remove(senderId);", handler)
+        self.assertIn("!wasExpected && expected != null && expected.isEmpty()", handler)
+        self.assertIn("if (discoveryBroadcastAck && !discoveryAck)", handler)
+        self.assertIn("discoveryBroadcastAck = store.isDiscoveryPending(messageId);", handler)
+        self.assertIn("expected.isEmpty()\n                    && latch != null && latch.getCount() > 0", handler)
+        self.assertIn("wasExpected || discoveryBroadcastAck", handler)
+        self.assertNotIn("wasExpected || discoveryAck)", handler)
+
+    def test_android_p2p_send_log_distinguishes_fixed_targets_from_reachable_routes(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        method = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        # Check the meaning and counters, not one exact concatenation layout.
+        self.assertIn("固定目标", method)
+        self.assertIn("totalPeerCount", method)
+        self.assertIn("已验证路径路由", method)
+        self.assertIn("待路径验证目标", method)
+        self.assertIn("reachablePeerCount", method)
+        # Peer-wide persisted endpoints are no longer counted as reachable routes.
+
+
+
+    def test_android_p2p_retry_and_peer_deadlines_do_not_depend_on_main_handler(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn('new Thread(runnable, "LanChat-Scheduler")', source)
+
+        retry_start = source.index("private void scheduleLanChatRetryFromOutbox()")
+        retry_end = source.index("private void transmitLocalUdpMessageInternal(", retry_start)
+        retry_method = source[retry_start:retry_end]
+        self.assertIn('scheduleLanChatTask("outbox-retry"', retry_method)
+        self.assertNotIn("handler.postDelayed(", retry_method)
+
+        self.assertIn('scheduleLanChatTask("peer-verified-retry"', source)
+        self.assertIn('scheduleLanChatTask("listener-outbox-recovery"', source)
+        self.assertIn('scheduleLanChatTask("peer-discovery-timeout"', source)
+        self.assertIn('scheduleLanChatTask("peer-challenge-timeout"', source)
+
+
+
+    def test_android_first_discovery_window_starts_when_network_send_begins(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        service = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+
+        enqueue = extract_java_method(store, "public boolean enqueue(")
+        self.assertIn('v.put("delivery_deadline_ms", 0L)', enqueue)
+        self.assertNotIn("+ FIRST_DISCOVERY_WINDOW_MS", enqueue)
+
+        begin = extract_java_method(store, "public int beginOrReadDiscoveryWindow(")
+        self.assertIn("FIRST_DISCOVERY_WINDOW_MS", begin)
+        self.assertIn("if (deadline > 0L)", begin)
+        self.assertIn("delivery_deadline_ms<=0", begin)
+
+        policy = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java").read_text(encoding="utf-8")
+        self.assertIn("FIRST_DISCOVERY_WINDOW_MS = 10_000L", policy)
+        self.assertIn("FIRST_DISCOVERY_WINDOW_MS = LanChatRetryPolicy.FIRST_DISCOVERY_WINDOW_MS", store)
+        self.assertIn("store.beginOrReadDiscoveryWindow(messageId)", service)
+        self.assertIn("DISCOVERY_WINDOW_STARTED", service)
+        self.assertIn("首次发现窗口开始", service)
+
+
+
+    def test_android_expired_empty_discovery_becomes_waiting_peers_and_stops_retrying(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        pending_start = store.index("public List<PendingMessage> loadPending(")
+        pending_end = store.index("public int recordOutboxAttempt(", pending_start)
+        self.assertIn("state NOT IN ('delivered','expired','waiting_peers')",
+                      store[pending_start:pending_end])
+        finalize_start = store.index("private boolean finalizeDiscoveryMessage(")
+        finalize_end = store.index("public boolean storeIncoming(", finalize_start)
+        state = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatDeliveryState.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("LanChatDeliveryState.settleAfterDiscovery(total, acked, hasRetryBudget)", store[finalize_start:finalize_end])
+        self.assertIn('static final String WAITING_PEERS = "waiting_peers";', state)
+        self.assertIn("if (totalTargets <= 0) return WAITING_PEERS;", state)
+        self.assertIn("public boolean finalizeDiscoveryWindow(", store)
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("scheduleLanChatDiscoveryFinalizer(", tracking)
+        self.assertIn("store.finalizeExpiredDiscoveryWindows(System.currentTimeMillis())", tracking)
+
+
+    def test_android_discovery_finalization_uses_durable_target_budget(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        state = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatDeliveryState.java"
+        ).read_text(encoding="utf-8")
+        start = store.index("private boolean finalizeDiscoveryMessage(")
+        end = store.index("public boolean storeIncoming(", start)
+        finalize = store[start:end]
+        self.assertIn("LanChatDeliveryState.settleAfterDiscovery(total, acked, hasRetryBudget)", finalize)
+        self.assertNotIn("SELECT retry_attempt_count FROM lan_outbox", finalize)
+        self.assertIn("return totalTargets <= 0 ? WAITING_PEERS", state) if "return totalTargets <= 0 ? WAITING_PEERS" in state else self.assertIn("if (totalTargets <= 0) return WAITING_PEERS;", state)
+        self.assertIn("return hasRetryBudget ? PENDING : RETRY_PAUSED;", state)
+        self.assertIn("LanChatDeliveryState.settleAfterAck(total, acked, hasRetryBudget)", store)
+
+
+
+    def test_android_waiting_peers_keeps_sqlite_record_but_releases_legacy_queue_mirror(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        service = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public boolean isWaitingForPeers(", store)
+        remove_start = service.index("private void removePendingLanChat(")
+        remove_end = service.index("private void retryPendingLanChatMessages(", remove_start)
+        remove = service[remove_start:remove_end]
+        self.assertIn("store.isWaitingForPeers(messageId)", remove)
+        self.assertIn("SQLite 记录保留，停止自动重试", remove)
+        finalizer_start = service.index("private void scheduleLanChatDiscoveryFinalizer(")
+        finalizer_end = service.index("private void transmitLocalUdpMessageInternal(", finalizer_start)
+        finalizer = service[finalizer_start:finalizer_end]
+        self.assertIn("store.finalizeExpiredDiscoveryWindowIds(now)", finalizer)
+        self.assertIn("scheduleLanChatMirrorCleanup(finalizedId)", finalizer)
+        expiry_scheduler = extract_java_method(service, "private void scheduleLanChatOutboxExpiry(")
+        self.assertIn("store.getNextOutboxExpiryMs()", expiry_scheduler)
+        self.assertIn("current.expireOutboxMessages(System.currentTimeMillis())", expiry_scheduler)
+        self.assertIn("lanChatOutboxExpiryScheduled.compareAndSet(false, true)", expiry_scheduler)
+        self.assertIn('scheduleLanChatTask("outbox-ttl-expiry"', expiry_scheduler)
+        self.assertIn("scheduleLanChatOutboxExpiry(store)", service)
+        self.assertNotIn("retryPendingLanChatMessages(false)", finalizer)
+        retry_start = service.index("private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        retry_end = service.index("private void sendLocalUdpMessage(", retry_start)
+        retry = service[retry_start:retry_end]
+        self.assertNotIn("removePendingLanChat(id);", retry)
+        self.assertEqual(3, retry.count("scheduleLanChatMirrorCleanup(id)"))
+        cleanup = extract_java_method(service, "private void scheduleLanChatMirrorCleanup(")
+        self.assertIn("lanChatPeerExecutor.execute", cleanup)
+        self.assertIn("removePendingLanChat(messageId)", cleanup)
+        sender = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("scheduleLanChatMirrorCleanup(messageId)", sender)
+        self.assertNotIn("removePendingLanChat(messageId)", sender)
+
+
+    def test_discovery_window_finalization_uses_one_coalesced_deadline_timer(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        store_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        finalizer = extract_java_method(source, "private void scheduleLanChatDiscoveryFinalizer(")
+        self.assertIn("lanChatDiscoveryFinalizerScheduled.compareAndSet(false, true)", finalizer)
+        self.assertIn('scheduleLanChatTask("discovery-window-finalizer"', finalizer)
+        self.assertIn("lanChatSendExecutor.execute", finalizer)
+        self.assertIn("store.finalizeExpiredDiscoveryWindowIds(now)", finalizer)
+        self.assertIn("catch (java.util.concurrent.RejectedExecutionException rejected)", finalizer)
+        expiry_scheduler = extract_java_method(source, "private void scheduleLanChatOutboxExpiry(")
+        self.assertIn("store.getNextOutboxExpiryMs()", expiry_scheduler)
+        self.assertIn("current.expireOutboxMessages(System.currentTimeMillis())", expiry_scheduler)
+        self.assertIn("scheduleLanChatOutboxExpiryRetry", expiry_scheduler)
+        self.assertIn("scheduleLanChatDiscoveryFinalizer(store, 500L)", finalizer)
+        self.assertIn("store.getNextDiscoveryDeadlineMs()", finalizer)
+        self.assertIn("boolean finalizationFailed = false", finalizer)
+        self.assertIn("finalizationFailed = true", finalizer)
+        self.assertIn("if (finalizationFailed)", finalizer)
+        self.assertIn("scheduleLanChatDiscoveryFinalizer(store, 500L)", finalizer)
+        self.assertNotIn("messageId", finalizer)
+        next_deadline = extract_java_method(store_source, "public long getNextDiscoveryDeadlineMs(")
+        self.assertIn("MIN(delivery_deadline_ms)", next_deadline)
+        self.assertIn("state='discovery_pending'", next_deadline)
+        self.assertIn("return -1L", next_deadline)
+        sender = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("scheduleLanChatDiscoveryFinalizer(", sender)
+        self.assertIn("LAN_CHAT_DISCOVERY_WINDOW_MS + 100L", sender)
+        self.assertNotIn("scheduleLanChatDiscoveryWindowClose(", source)
+
+    def test_android_expired_empty_discovery_rows_are_finalized_even_after_pending_window_closes(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        service = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        send = extract_java_method(
+            service, "private void transmitLocalUdpMessageInternal("
+        )
+        self.assertIn("if (pendingTargetIds.isEmpty()) {", send)
+        self.assertIn("store.beginOrReadDiscoveryWindow(messageId)", send)
+        self.assertIn("discoveryWindowState == LanChatStore.DISCOVERY_WINDOW_WAITING", send)
+        self.assertIn("discoveryWindowState == LanChatStore.DISCOVERY_WINDOW_STARTED", send)
+        self.assertNotIn(
+            "pendingTargetIds.isEmpty() && store.isDiscoveryPending(messageId)", send
+        )
+        self.assertIn("scheduleLanChatMirrorCleanup(messageId)", send)
+        self.assertNotIn("removePendingLanChat(messageId)", send)
+
+        store_source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        finalize = extract_java_method(store_source, "public List<String> finalizeExpiredDiscoveryWindowIds(")
+        self.assertIn("delivery_deadline_ms<=?", finalize)
+        self.assertIn("finalizeDiscoveryMessage(db, messageId)", finalize)
+
+        retry = extract_java_method(service, "private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        self.assertLess(
+            retry.index("store.finalizeExpiredDiscoveryWindows("),
+            retry.index("store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES)"),
+        )
+        self.assertIn("if (store.isTerminalForLegacyMirror(id))", retry)
+        terminal = extract_java_method(store_source, "public boolean isTerminalForLegacyMirror(")
+        self.assertIn("state IN ('delivered','waiting_peers')", terminal)
+        self.assertNotIn("removePendingLanChat(id);", retry)
+        self.assertEqual(3, retry.count("scheduleLanChatMirrorCleanup(id)"))
+
+
+    def test_android_attempt_ack_dispatch_race_has_deterministic_barrier_coverage(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        tracking = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        coordinator = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatTargetDispatchCoordinator.java"
+        ).read_text(encoding="utf-8")
+        dispatcher = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatTargetDatagramDispatcher.java"
+        ).read_text(encoding="utf-8")
+        path_sender = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatPathDatagramSender.java"
+        ).read_text(encoding="utf-8")
+        java_tests = (
+            repo_root / "app/src/test/java/com/example/devicefinder/LanChatTargetDispatchCoordinatorTest.java"
+        ).read_text(encoding="utf-8")
+        udp_integration = (
+            repo_root / "app/src/test/java/com/example/devicefinder/LanChatTargetDatagramDispatcherTest.java"
+        ).read_text(encoding="utf-8")
+        reservation = tracking.index(
+            'store.markAttempt(messageId, peerId, attemptedEndpoint, "",'
+        )
+        dispatch = tracking.index(
+            "dispatchLanChatPrimaryFragmentWindowWithFallback(",
+            reservation,
+        )
+        self.assertLess(reservation, dispatch)
+        fragment_window = extract_java_method(
+            tracking, "private boolean dispatchLanChatPrimaryFragmentWindowWithFallback("
+        )
+        self.assertIn("dispatchLanChatTargetPacket(", fragment_window)
+        self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending", tracking)
+        self.assertIn("coordinator.dispatchIfPending", dispatcher)
+        self.assertIn("coordinator.runExclusive", dispatcher)
+        self.assertIn("lanChatPathDatagramSender.send(dispatchContext, packet)", tracking)
+        self.assertIn("context.dispatch(gate, lifecycle", path_sender)
+        self.assertIn("new LanChatPathDatagramSender", udp_integration)
+        self.assertIn("pathSender.send(dispatchContext, peerAPacket)", udp_integration)
+        self.assertIn("new DatagramSocket", udp_integration)
+        self.assertIn("receiver.receive", udp_integration)
+        self.assertIn("realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer", udp_integration)
+        self.assertIn("state.isTargetAcked(messageId, peerId)", coordinator)
+        self.assertIn("state.isTargetFragmentAcked(messageId, peerId, fragmentIndex)", coordinator)
+        self.assertIn("gate.runExclusive(messageId, peerId", coordinator)
+        self.assertIn("runLanChatTargetAckMutation(messageId, senderId", tracking)
+        self.assertIn("() -> store.acknowledge(messageId, senderId)", tracking)
+        self.assertIn("() -> store.acknowledgeTargetFragment(messageId, senderId, fragmentIndex)", tracking)
+        self.assertIn("ackWaitsForOnlyCurrentDatagramThenBlocksNext", java_tests)
+        self.assertIn("fragmentAckSkipsOnlyThatFragmentAndAllowsCompletionProbe", java_tests)
+        self.assertIn("unrelatedTargetsRemainIndependent", java_tests)
+
+    def test_android_peer_ack_is_durable_before_route_activation_and_discovery_snapshot(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        service = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        start = service.index('if ("peer.ack".equals(type))')
+        end = service.index('if ("chat.ack".equals(type))', start)
+        handler = service[start:end]
+
+        # Persist an unadmitted hint, then admit the exact path in Registry. Route admission
+        # must not also mutate any message recipient snapshot.
+        persist = handler.index("store.upsertPeer(")
+        registry = handler.index("admitVerifiedPeerRouteForCurrentIngress(")
+        admission = extract_java_method(
+            service, "boolean admitVerifiedPeerRouteForCurrentIngress("
+        )
+        self.assertIn("lanChatPathRegistry.recordVerifiedPeer(", admission)
+        self.assertIn("DatagramSocket socket", admission)
+        admitted = handler.index("store.markPeerRouteRegistryAdmitted(")
+        route = handler.index("verifiedChatPeers.put(senderId")
+        release = handler.index("latch.countDown()")
+        self.assertLess(persist, registry)
+        self.assertLess(registry, admitted)
+        self.assertLess(admitted, route)
+        self.assertLess(route, release)
+        self.assertIn("if (!persisted)", handler)
+        self.assertNotIn("store.addDiscoveryPeerToOpenMessages(senderId)", handler)
+        store_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        upsert = extract_java_method(store_source, "public boolean upsertPeer(")
+        self.assertNotIn("addDiscoveryPeerToOpenMessages(db, peerId, now)", upsert)
+        self.assertIn('v.put("verified_route_admitted", 0)', upsert)
+        self.assertIn("db.beginTransaction()", upsert)
+        self.assertIn("db.setTransactionSuccessful()", upsert)
+        promote = extract_java_method(store_source, "public boolean markPeerRouteRegistryAdmitted(")
+        self.assertIn('values.put("verified_route_admitted", 1)', promote)
+        self.assertNotIn("addDiscoveryPeerToOpenMessages", promote)
+        self.assertIn("db.beginTransaction()", promote)
+        self.assertIn("db.setTransactionSuccessful()", promote)
+        self.assertIn("lanChatControlExecutor.execute", handler)
+        # peer.ack route registration must retain the exact receiving listener epoch.
+        self.assertIn("LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket", service)
+        self.assertIn("LanChatDispatchContext.capture(lanChatListenerRuntime, socket", service)
+        self.assertIn("final String verifiedPathFingerprint = ackIngressPath;", handler)
+        self.assertIn("final long verifiedListenerGeneration = ackIngressGeneration;", handler)
+        self.assertIn("verifiedIngressContext.isCurrent()", handler)
+        self.assertIn("long verifiedAt = android.os.SystemClock.elapsedRealtime();", handler)
+        self.assertNotIn("long verifiedAt = System.currentTimeMillis()", handler)
+        ingress_guard = extract_java_method(service, "private boolean isCurrentLanChatIngress(")
+        self.assertIn("path.equals(listener.pathFingerprint)", ingress_guard)
+        self.assertNotIn("lanSocketGeneration.get()", ingress_guard)
+
+
+    def test_chat_send_restores_editor_focus_for_continuous_typing(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/ChatActivity.java"
+        ).read_text(encoding="utf-8")
+        start = source.index("private void sendMessage()")
+        end = source.index("\n    private void refreshDeliveryStatusAsync(", start)
+        send = source[start:end]
+        self.assertIn('inputMsg.setText("");', send)
+        self.assertIn("boolean keepKeyboardVisible = isComposerImeVisible();", send)
+        self.assertIn("restoreChatInputFocus(keepKeyboardVisible);", send)
+        self.assertLess(send.index("isComposerImeVisible();"), send.index('inputMsg.setText("");'))
+        self.assertLess(send.index('inputMsg.setText("");'), send.index("restoreChatInputFocus(keepKeyboardVisible);"))
+        focus = extract_java_method(
+            source, "private void restoreChatInputFocus(boolean keepKeyboardVisible)"
+        )
+        ime = extract_java_method(source, "private void scheduleComposerImeRestore()")
+        self.assertIn("inputMsg.post(", focus)
+        self.assertIn("inputMsg.requestFocus();", focus)
+        self.assertIn("inputMsg.setSelection(inputMsg.length());", focus)
+        self.assertIn("scheduleComposerImeRestore();", focus)
+        self.assertIn("inputMsg.postDelayed(", ime)
+        self.assertIn("imm.showSoftInput(inputMsg, InputMethodManager.SHOW_IMPLICIT);", ime)
+        self.assertIn("pendingComposerImeRestore = false;", ime)
+        layout = (repo_root / "app/src/main/res/layout/activity_chat.xml").read_text(encoding="utf-8")
+        send_button = layout[layout.index('@+id/btnSend'):]
+        self.assertIn('android:focusable="false"', send_button)
+        self.assertIn('android:focusableInTouchMode="false"', send_button)
+
+
+    def test_android_wifi_lan_change_rebinds_listener_before_outbox_recovery(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+
+        refresh_start = source.index("private boolean refreshWifiLanTransport(")
+        refresh_end = source.index("private void registerNetworkCallback(", refresh_start)
+        refresh = source[refresh_start:refresh_end]
+        # The Wi-Fi fingerprint comparison is factored into a helper because Path Plan
+        # reconciliation can advance Listener generation and publish the new fingerprint
+        # before this refresh reaches its trust-invalidation decision. The pre-plan snapshot
+        # must therefore be the comparison source, not a post-plan field read.
+        self.assertIn("previousWifiFingerprint = wifiLanFingerprint", refresh)
+        self.assertIn("shouldInvalidatePeerTrustForWifiFingerprintChange(previousWifiFingerprint, current)", refresh)
+        self.assertIn("invalidatePeerRouteTrust(", refresh)
+        fingerprint_policy = extract_java_method(
+            source, "static boolean shouldInvalidatePeerTrustForWifiFingerprintChange("
+        )
+        self.assertIn("previous != null && current != null", fingerprint_policy)
+        self.assertIn('!"ERROR".equals(current)', fingerprint_policy)
+        self.assertIn('!"UNAVAILABLE".equals(current)', fingerprint_policy)
+        self.assertIn("!previous.equals(current)", fingerprint_policy)
+        self.assertIn("primaryGenerationBeforePathPlan != lanSocketGeneration.get()", refresh)
+        invalidation = extract_java_method(source, "private void invalidatePeerRouteTrust(")
+        self.assertNotIn("verifiedChatPeers.clear()", invalidation)
+        self.assertNotIn("verifiedChatPeerSeen.clear()", invalidation)
+        self.assertIn("pendingPeerChallenges.clear()", invalidation)
+        self.assertIn("never authorizes payload TX", invalidation)
+        self.assertIn("oldSocket.close()", refresh)
+        self.assertIn("triggerRescueListener();", refresh)
+        self.assertIn("else {", refresh)
+
+        listener_start = source.index("private void startRescueListener()")
+        listener_end = source.index("private void parseResponse(", listener_start)
+        listener = source[listener_start:listener_end]
+        bind = listener.index("bindSocketToWifi(rescueSocket, 8888)")
+        socket_ready = listener.index("rescueSocketRef = publishedSocket")
+        recovery = listener.index('scheduleLanChatTask("listener-outbox-recovery"')
+        self.assertLess(bind, socket_ready)
+        self.assertLess(socket_ready, recovery)
+        self.assertIn("rescueSocketRef = null", listener)
+        finally_start = listener.rindex("finally {")
+        finally_block = listener[finally_start:]
+        self.assertIn("if (rescueSocketRef == rescueSocket)", finally_block)
+        self.assertIn("lanChatBoundWifiNetwork = null", finally_block)
+        self.assertLess(finally_block.index("rescueSocketRef = null"),
+                        finally_block.index("lanChatBoundWifiNetwork = null"))
+        self.assertIn("isListeningForRescue = false", listener)
+        self.assertIn("triggerRescueListener()", listener)
+
+
+    def test_android_udp_listener_guard_is_scoped_to_service_instance(self):
+        source = (
+            Path(__file__).resolve().parents[1]
+            / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("private volatile boolean isListeningForRescue = false;", source)
+        self.assertIn("private static final Object rescueLock = new Object();", source)
+        self.assertIn("private volatile Thread rescueListenerThread = null;", source)
+        self.assertIn("activeLanChatListenerInstance == listenerInstance", source)
+        self.assertIn("listenerInstance.ownsThread(Thread.currentThread())", source)
+        self.assertIn("listenerInstance.attachSocket(candidateSocket)", source)
+        self.assertIn("publishPrimarySocket", source)
+        self.assertIn("revokeLanChatListenerResource(listenerInstance)", source)
+        self.assertIn("listenerInstance.attachThread(listenerThread)", source)
+        self.assertIn("activeInstance.socket()", source)
+        self.assertIn("activeListener.thread()", source)
+        self.assertIn("observed.socket()", source)
+        self.assertIn("revokeLanChatListenerResource(observed)", source)
+        self.assertIn("activeInstance.requestStop()", source)
+        self.assertIn("activeListener.thread() : rescueListenerThread;", source)
+        self.assertIn("listenerToStop.interrupt();", source)
+        self.assertIn("listenerToStop.join(1000L);", source)
+        self.assertIn('"LAN-UDP-Listener-" + serviceInstanceId', source)
+        self.assertNotIn("private final Object rescueLock = new Object();", source)
+
+
+    def test_android_target_attempt_cannot_mutate_terminal_outbox_messages(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store_source = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        method = extract_java_method(store_source, "public boolean markAttempt(String messageId, String peerId, String endpoint,\n            String error, long reservationAtMs)")
+        self.assertIn("attempt_count=attempt_count+1", method)
+        self.assertIn("status!='acked'", method)
+        self.assertIn("attempt_count<?", method)
+        self.assertIn("last_attempt_at +", method)
+        self.assertIn("EXISTS (SELECT 1 FROM lan_outbox o", method)
+        self.assertIn("o.message_id=lan_outbox_targets.message_id", method)
+        self.assertIn("o.state NOT IN ('delivered','expired','waiting_peers')", method)
+        self.assertIn("changed != 1", method)
+        self.assertIn("db.setTransactionSuccessful()", method)
+        self.assertNotIn("SELECT status FROM lan_outbox_targets", method)
+
+    def test_android_exhausted_retry_epoch_has_persisted_recovery_cooldown(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
+        ).read_text(encoding="utf-8")
+        method = extract_java_method(store, "public int resumeExhaustedRetriesForRecoveryEvent(")
+        self.assertIn("last_recovery_at_ms<=?", method)
+        self.assertIn("now - RETRY_RECOVERY_EVENT_COOLDOWN_MS", method)
+        self.assertIn("status!='acked' AND attempt_count>=?", method)
+        self.assertIn('reopen.put("retry_attempt_count", 0)', method)
+        self.assertIn("state='retry_paused'", method)
+        self.assertIn("AND t.attempt_count<?", method)
+        self.assertIn("NOT EXISTS (SELECT 1 FROM lan_outbox_targets t", method)
+        values = extract_java_method(store, "private ContentValues valuesForRecoveryReset(")
+        self.assertIn('values.put("attempt_count", 0)', values)
+        self.assertIn('values.put("last_recovery_at_ms", now)', values)
+        deadline = extract_java_method(store, "public long nextRecoveryEventEligibleAtMs(")
+        self.assertIn("MIN(eligible_at_ms)", deadline)
+        self.assertIn("last_recovery_at_ms + ?", deadline)
+        self.assertIn("last_event_retry_at_ms + ?", deadline)
+        self.assertIn("Long.MAX_VALUE", deadline)
+        service = (
+            repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+        ).read_text(encoding="utf-8")
+        retry_start = service.index("private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        retry_end = service.index("private void sendLocalUdpMessage(final String message, final String messageId)", retry_start)
+        retry = service[retry_start:retry_end]
+        self.assertIn("lanChatRecoveryEventPending.set(true)", retry)
+        self.assertIn("lanChatRetryInFlight.compareAndSet(false, true)", retry)
+        self.assertIn("lanChatRecoveryEventPending.getAndSet(false)", retry)
+        self.assertIn("LanChatRetryPolicy.shouldImmediatelyRetryForRecovery(", retry)
+        self.assertIn("retryPendingLanChatMessages(lanChatRecoveryEventPending.get())", retry)
+        self.assertIn("scheduleLanChatRetryFromOutbox()", retry)
+        cooldown_wake = extract_java_method(service, "private void scheduleLanChatRecoveryCooldownWake(")
+        self.assertIn("AtomicLong lanChatRecoveryCooldownWakeAtMs", service)
+        self.assertIn("currentWakeAtMs <= requestedWakeAtMs", cooldown_wake)
+        self.assertIn("compareAndSet(scheduledWakeAtMs, Long.MAX_VALUE)", cooldown_wake)
+        self.assertIn('scheduleLanChatTask("outbox-recovery-cooldown"', cooldown_wake)
+        self.assertIn("handler.postDelayed(wake, remainingDelayMs)", cooldown_wake)
+        self.assertNotIn("lanChatRecoveryCooldownWakeScheduled", service)
+        self.assertIn("store.nextRecoveryEventEligibleAtMs", retry)
+        self.assertIn(
+            'if (resumed > 0) {\n                            FileLogger.log(this, "CHAT", "LAN 恢复事件重新开启有限补发预算 messages=" + resumed);\n                        }\n                        // Schedule the next cooldown',
+            retry,
+        )
+
+    def test_server2_udp_ack_requires_verified_route_and_durable_outbox_ack_before_fallback_cleanup(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index('if packet_type == "chat.ack":')
+        end = source.index('if packet_type == "chat.fragment":', start)
+        handler = source[start:end]
+        route = handler.index("peer_endpoint_matches(")
+        persist = handler.index("acknowledge_outgoing_message(")
+        cleanup = handler.index("_remove_chat_fallback_for_message(")
+        self.assertLess(route, persist)
+        self.assertLess(persist, cleanup)
+        self.assertIn("active_route or sent_endpoint_route", handler)
+        self.assertIn("is_outgoing_discovery_pending(", handler)
+        self.assertIn("if active_route:", handler)
+        self.assertIn('envelope.get("status") == "stored"', handler)
+
+
+    def test_server2_http_chat_fallback_shares_identity_and_is_queued_before_udp_dispatch(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index('elif action == "chat_msg":')
+        end = source.index('elif action == "upload_log":', start)
+        handler = source[start:end]
+        encode = handler.index("encode_chat_http_fallback_payload(")
+        queue = handler.index('enqueue_command(dev_id, "chat_msg", fallback_payload)')
+        udp = handler.index("send_server2_v2_chat_from_outbox(")
+        self.assertLess(encode, queue)
+        self.assertLess(queue, udp)
+        self.assertIn("chat_message_id", handler)
+        self.assertIn("message_id=chat_message_id", handler)
+        self.assertIn("fallback_queued_count = 0", handler)
+        self.assertIn("queued_count = fallback_queued_count", handler)
+
+
+    def test_server2_executed_chat_id_persists_outbox_ack_before_http_queue_removal(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index("def process_executed_commands(")
+        end = source.index("def process_command_feedback(", start)
+        handler = source[start:end]
+        ack = handler.index("acknowledge_outgoing_message(")
+        remove = handler.index("PENDING_COMMANDS[dev_id] = new_queue")
+        persist = handler.index("_persist_command_queue_locked(dev_id)")
+        self.assertLess(ack, remove)
+        self.assertLess(remove, persist)
+        self.assertIn("if not removable_ids:", handler)
+        self.assertIn("fallback retained", handler)
+        self.assertIn("PENDING_COMMANDS[dev_id] = old_queue", handler)
+
+
+    def test_server2_accepted_chat_feedback_cannot_retire_fallback_when_outbox_ack_fails(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index("def process_command_feedback(")
+        end = source.index("def get_recent_command_feedback(", start)
+        handler = source[start:end]
+        ack = handler.index("acknowledge_outgoing_message(")
+        reconciled = handler.index("reconciled_chat_command_ids.add(command_id)")
+        terminal = handler.index("terminal_ids = {")
+        self.assertLess(ack, reconciled)
+        self.assertLess(reconciled, terminal)
+        self.assertIn("row[0] not in reconciled_chat_command_ids", handler)
+        self.assertIn("fallback retained", handler)
+
+
+    def test_server2_command_queue_never_evicts_unacked_chat_fallbacks(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index("def enqueue_command(")
+        end = source.index("def process_executed_commands(", start)
+        handler = source[start:end]
+        self.assertIn('item.get("type") != "chat_msg"', handler)
+        self.assertIn("if evictable is None:", handler)
+        self.assertIn("reject new", handler)
+        self.assertNotIn("queue.pop(0)", handler)
+        self.assertIn("HTTP queue enqueue rolled back", handler)
+
+
+    def test_server2_chat_fallback_cleanup_rolls_back_memory_on_database_failure(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index("def _remove_chat_fallback_for_message(")
+        end = source.index("def _load_pending_commands(", start)
+        handler = source[start:end]
+        persist = handler.index("_persist_command_queue_locked(dev_id)")
+        except_block = handler.index("except Exception as exc:", persist)
+        restore = handler.index("PENDING_COMMANDS[dev_id] = old_queue", except_block)
+        failed = handler.index("return False", restore)
+        self.assertLess(persist, except_block)
+        self.assertLess(except_block, restore)
+        self.assertLess(restore, failed)
+
+
+    def test_server2_terminal_feedback_cleanup_rolls_back_queue_on_persistence_failure(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index("def process_command_feedback(")
+        end = source.index("def get_recent_command_feedback(", start)
+        handler = source[start:end]
+        persist = handler.index("_persist_command_queue_locked(dev_id)")
+        restore = handler.index("PENDING_COMMANDS[dev_id] = old_queue", persist)
+        self.assertLess(persist, restore)
+        self.assertIn("terminal command cleanup rolled back", handler)
+        self.assertNotIn('_remove_chat_fallback_for_message(dev_id, envelope["message_id"])', handler)
+
+
+    def test_server2_feedback_recovers_missing_action_from_pending_command_type(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index("def process_command_feedback(")
+        end = source.index("def get_recent_command_feedback(", start)
+        handler = source[start:end]
+        lookup = handler.index("pending_actions = {")
+        fallback = handler.index("pending_action = pending_actions.get(command_id)")
+        reconcile = handler.index("chat_fallback_candidates.append((command_id, envelope))")
+        self.assertLess(lookup, fallback)
+        self.assertLess(fallback, reconcile)
+        self.assertIn("action = pending_action or supplied_action", handler)
+        self.assertIn('if action == "chat_msg" and status in ("accepted", "succeeded")', handler)
+        self.assertIn('row[2] == "chat_msg" and row[0] not in reconciled_chat_command_ids', handler)
+
+
+    def test_server2_command_ids_are_unique_across_process_restarts(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index("def enqueue_command(")
+        end = source.index("def process_executed_commands(", start)
+        enqueue = source[start:end]
+        self.assertIn('cmd_id = f"c_{uuid.uuid4().hex}"', enqueue)
+        self.assertNotIn("CMD_SEQ", enqueue)
+
+
+    def test_server2_http_queue_rejection_is_counted_not_reported_as_queued(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index('elif "POST /api/control" in header_text:')
+        end = source.index('# ===== GET /api/history =====', start)
+        handler = source[start:end]
+        self.assertIn("queue_rejected_count += 1", handler)
+        self.assertIn("queued_count += 1", handler)
+        self.assertIn("{queue_rejected_count}/{len(target_devs)}台设备", handler)
+        self.assertNotIn("queued_count = len(target_devs) if action in HTTP_SUPPORTED_ACTIONS", handler)
+
+
+    def test_server2_chat_outbox_is_successful_when_durable_but_peers_are_offline(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        start = source.index('elif action == "chat_msg":')
+        end = source.index('elif action == "change_server":', start)
+        handler = source[start:end]
+        self.assertIn("if chat_packets:", handler)
+        self.assertIn("success = True", handler)
+        self.assertIn("LAN消息已持久化", handler)
+        self.assertIn("未建立持久化投递路径", handler)
+
+
+    def test_android_unverified_peer_hello_cannot_extend_verified_route_lease(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        start = source.index("public boolean observePeer(")
+        end = source.index("public boolean isIncomingDisplayed(", start)
+        observe = source[start:end]
+        self.assertIn("last_verified_at,status,lease_expires_at,", observe)
+        self.assertIn("network_scope,verified_path_fingerprint,verified_listener_generation", observe)
+        self.assertIn("oldLeaseExpiresAt = c.getLong(4)", observe)
+        self.assertIn("sameRoute = ip.equals(oldIp) && port == oldPort", observe)
+        self.assertIn("equals(oldNetworkScope)", observe)
+        self.assertIn("v.put(\"lease_expires_at\", sameRoute ? oldLeaseExpiresAt : 0L)", observe)
+        self.assertIn("v.put(\"verified_listener_generation\", sameRoute ? oldVerifiedListenerGeneration : -1L)", observe)
+        self.assertNotIn("v.put(\"lease_expires_at\", leaseExpiresAt)", observe)
+        verified = source[source.index("public boolean upsertPeer("):source.index("public void closeStore(")]
+        self.assertIn("v.put(\"lease_expires_at\", leaseExpiresAt)", verified)
+
+
+    def test_android_recovery_event_is_not_lost_during_inflight_retry_batch(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        start = source.index("private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        end = source.index("// 仅由 lanChatSendExecutor 调用", start)
+        retry = source[start:end]
+        self.assertIn("if (recoveryEvent) lanChatRecoveryEventPending.set(true)", retry)
+        self.assertIn("lanChatRecoveryEventPending.getAndSet(false)", retry)
+        self.assertIn("LanChatRetryPolicy.shouldImmediatelyRetryForRecovery(", retry)
+        self.assertIn("retryPendingLanChatMessages(lanChatRecoveryEventPending.get())", retry)
+        self.assertIn("scheduleLanChatRetryFromOutbox()", retry)
+        self.assertIn("store.resumeExhaustedRetriesForRecoveryEvent", retry)
+
+
+    def test_android_ordinary_retry_timer_does_not_reopen_exhausted_retry_epoch(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        start = source.index("private void retryPendingLanChatMessages()")
+        end = source.index("private void retryPendingLanChatMessages(boolean recoveryEvent)", start)
+        wrapper = source[start:end]
+        self.assertIn("retryPendingLanChatMessages(false)", wrapper)
+        retry_start = end
+        retry_end = source.index("// 仅由 lanChatSendExecutor 调用", retry_start)
+        retry = source[retry_start:retry_end]
+        self.assertIn("recoveryEventCaptured = lanChatRecoveryEventPending.getAndSet(false)", retry)
+        self.assertNotIn("resumeExhaustedRetriesForRecoveryEvent", wrapper)
+
+
+    def test_android_pre_m_lan_chat_requires_default_wifi_and_tracks_dhcp_route_identity(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        usable = extract_java_method(source, "private boolean hasUsableWifiLanPath(")
+        marker = "if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)"
+        pre_m = usable[usable.index(marker):usable.index("ConnectivityManager cm =", usable.index(marker))]
+        self.assertIn("getActiveNetworkInfo()", pre_m)
+        self.assertIn("active.getType() != ConnectivityManager.TYPE_WIFI", pre_m)
+        self.assertIn('!"255.255.255.255".equals(broadcast)', pre_m)
+        snapshot = extract_java_method(source, "private JSONObject buildNetworkSnapshot()")
+        self.assertIn("NetworkSnapshotProvider.capture(this)", snapshot)
+        provider = (root / "app/src/main/java/com/example/devicefinder/NetworkSnapshotProvider.java").read_text(encoding="utf-8")
+        identity = extract_java_method(provider, "private static String buildLegacyWifiRouteIdentity(")
+        self.assertIn("getBSSID()", identity)
+        self.assertIn("getNetworkId()", identity)
+        self.assertIn("getDhcpInfo()", identity)
+
+    def test_android_default_network_switch_does_not_revoke_unchanged_wifi_lan_peers(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        start = source.index("private void refreshPeerRoutesForNetworkChange(")
+        end = source.index("/** 网络路径变化撤销旧 Path 的认证绑定", start)
+        refresh = source[start:end]
+        self.assertIn("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)", refresh)
+        pre_m_start = refresh.index("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)")
+        modern_start = refresh.index("// The default Internet route can switch", pre_m_start)
+        pre_m = refresh[pre_m_start:modern_start]
+        modern = refresh[modern_start:]
+        self.assertIn("invalidatePeerRouteTrust(", pre_m)
+        self.assertIn("retireActivePrimaryListenerForRestart(false, null)", pre_m)
+        retirement = extract_java_method(source, "private DatagramSocket retireActivePrimaryListenerForRestart(")
+        self.assertIn("lanSocketGeneration.incrementAndGet()", retirement)
+        self.assertIn("oldSocket.close()", pre_m)
+        self.assertIn("triggerRescueListener()", pre_m)
+        self.assertIn("默认网络路径变化但保留 LAN peer", modern)
+        self.assertNotIn("invalidatePeerRouteTrust(", modern)
+        self.assertNotIn("broadcastLanPeerHello", refresh)
+        wifi_start = source.index("private boolean refreshWifiLanTransport(")
+        wifi_end = source.index("private void registerNetworkCallback()", wifi_start)
+        wifi_refresh = source[wifi_start:wifi_end]
+        self.assertIn("invalidatePeerRouteTrust(\"Wi-Fi LAN path changed", wifi_refresh)
+        self.assertIn("oldSocket.close()", wifi_refresh)
+        # Transient platform inspection failures must not be mistaken for a real
+        # Wi-Fi LAN topology change, otherwise valid peer routes are needlessly revoked.
+        guard = wifi_refresh.index('if ("ERROR".equals(current) || "UNAVAILABLE".equals(current))')
+        invalidate = wifi_refresh.index('invalidatePeerRouteTrust("Wi-Fi LAN path changed')
+        self.assertLess(guard, invalidate)
+        self.assertIn("retaining verified peer routes", wifi_refresh)
+        fingerprint = extract_java_method(source, "private String buildWifiLanFingerprint(")
+        self.assertIn("selectWifiLanNetwork(cm)", fingerprint)
+        self.assertIn('if (selected == null) return "NO_WIFI";', fingerprint)
+        self.assertIn("buildWifiLanFingerprint(selected, cm.getLinkProperties(selected))", fingerprint)
+        self.assertNotIn("addressEntries", fingerprint)
+        socket_fingerprint = extract_java_method(
+            source, "static String buildWifiLanFingerprint(Network selected, LinkProperties links)")
+        self.assertIn("instanceof java.net.Inet4Address", socket_fingerprint)
+        self.assertIn("java.util.Collections.sort(addressEntries)", socket_fingerprint)
+        self.assertIn("java.util.Collections.sort(routeEntries)", socket_fingerprint)
+        self.assertIn("selected.toString() + '|'", socket_fingerprint)
+        self.assertNotIn("for (Network network : cm.getAllNetworks())", fingerprint)
+        broadcast = extract_java_method(source, "private String getWifiBroadcastAddress(")
+        self.assertIn("Network lanChatBoundWifiNetwork", source)
+        self.assertIn("Network selected = lanChatBoundWifiNetwork", broadcast)
+        self.assertIn("selectWifiLanNetwork(cm)", broadcast)
+        self.assertIn("NetworkInterface.getByName(links.getInterfaceName())", broadcast)
+        self.assertNotIn("name.startsWith(\"wlan\")", broadcast[:broadcast.index("// Pre-M fallback")])
+        bind = extract_java_method(source, "private Network bindSocketToWifi(")
+        self.assertNotIn("lanChatBoundWifiNetwork =", bind)
+        self.assertIn("return selected;", bind)
+        refresh = extract_java_method(source, "private boolean refreshWifiLanTransport(")
+        self.assertIn("retireActivePrimaryListenerForRestart(true, current)", refresh)
+        self.assertIn("lanChatBoundWifiNetwork = null", retirement)
+
+    def test_outbox_database_read_failures_raise_instead_of_looking_empty(self):
+        operations = (
+            lambda: load_pending_outgoing_for_peer(self.db_path, "server2", "peer-a"),
+            lambda: add_discovery_targets_for_peer(self.db_path, "server2", "peer-a"),
+            lambda: load_active_pending_targets(self.db_path, "server2", "message-a"),
+        )
+        for operation in operations:
+            with self.subTest(operation=operation):
+                with patch("lan_p2p_core.sqlite3.connect",
+                           side_effect=sqlite3.OperationalError("database is locked")):
+                    with self.assertRaises(LanP2PStorageError):
+                        operation()
+
+    def test_python_peer_recovery_event_is_not_erased_by_inflight_retry(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename in ("chat.py", "rescue2.py", "server2.py"):
+            source = (repo_root / filename).read_text(encoding="utf-8")
+            start = source.index("def _resume_pending_v2_for_peer(")
+            end = source.index("\ndef _retry_deferred_v2_peer_recoveries(", start)
+            worker = source[start:end]
+            queued = worker.index("queued_recovery_event = peer_id in _V2_RECOVERY_RETRY_PEERS")
+            consume = worker.index("_V2_RECOVERY_RETRY_PEERS.discard(peer_id)", queued)
+            inflight = worker.index("if peer_id in _V2_RECOVERY_INFLIGHT:", consume)
+            requeue = worker.index("_V2_RECOVERY_RETRY_PEERS.add(peer_id)", inflight)
+            promote = worker.index("recovery_event = recovery_event or queued_recovery_event", requeue)
+            self.assertLess(queued, consume)
+            self.assertLess(consume, inflight)
+            self.assertLess(inflight, requeue)
+            self.assertLess(requeue, promote)
+            finally_start = worker.index("finally:")
+            cleanup = worker[finally_start:]
+            self.assertIn("_V2_RECOVERY_INFLIGHT.discard(peer_id)", cleanup)
+            self.assertNotIn("_V2_RECOVERY_RETRY_PEERS.discard(peer_id)", cleanup)
+
+
+    def test_python_peer_endpoint_change_bypasses_stale_retry_backoff(self):
+        from lan_p2p_core import (
+            persist_outgoing_message, record_peer, mark_outgoing_attempt,
+            load_pending_outgoing_for_peer, list_due_outgoing_peers,
+        )
+        record_peer(self.db_path, "server2", "android-route-change", "android",
+                    "android-main", "192.168.1.10", 8888, "active")
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "server2-id", "m-route-change",
+            "hello", ["android-route-change"]))
+        self.assertTrue(mark_outgoing_attempt(
+            self.db_path, "m-route-change", "android-route-change",
+            "192.168.1.10", 8888))
+        # A verified peer can move to a new IP/port before the old retry timer expires.
+        record_peer(self.db_path, "server2", "android-route-change", "android",
+                    "android-main", "192.168.1.44", 8899, "active")
+        pending = load_pending_outgoing_for_peer(
+            self.db_path, "server2", "android-route-change")
+        self.assertEqual(1, len(pending))
+        self.assertEqual(("192.168.1.44", 8899),
+                         (pending[0]["endpoint_ip"], pending[0]["endpoint_port"]))
+        self.assertEqual(["android-route-change"],
+                         list_due_outgoing_peers(self.db_path, "server2"))
+        # The send-time SQL guard must independently admit the new endpoint even if
+        # another worker's due-scan snapshot was taken before the route update.
+        self.assertTrue(mark_outgoing_attempt(
+            self.db_path, "m-route-change", "android-route-change",
+            "192.168.1.44", 8899, allow_fast_retry=False))
+        with _sqlite_connection(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT attempt_count,last_endpoint FROM lan_outbox_targets "
+                "WHERE message_id='m-route-change' AND peer_id='android-route-change'"
+            ).fetchone()
+        self.assertEqual((2, "192.168.1.44:8899"), row)
+
+
+    def test_mark_outgoing_attempt_storage_failure_is_not_reported_as_a_normal_skip(self):
+        with patch("lan_p2p_core.sqlite3.connect",
+                   side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertRaises(LanP2PStorageError):
+                mark_outgoing_attempt(self.db_path, "message-a", "peer-a",
+                                      "192.168.1.20", 8888)
+
+    def test_chat_listener_uses_network_scoped_wildcard_receive_for_selected_wifi_network(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        binding = (root / "app/src/main/java/com/example/devicefinder/LanSocketBinding.java").read_text(encoding="utf-8")
+        method = extract_java_method(source, "private Network bindSocketToPlannedWifi(")
+        listener = extract_java_method(source, "private void startRescueListener()")
+        self.assertIn("LanNetworkPath.Kind.ANDROID_NETWORK", method)
+        self.assertIn("cm.getNetworkCapabilities(plannedPath.network)", method)
+        self.assertIn("LanNetworkPath.isWifiLanNetwork(capabilities)", method)
+        self.assertIn("plannedPath.localAddress.equals(item.getAddress())", method)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(plannedPath, socket, listenerPort)", method)
+        self.assertIn("network.bindSocket(socket)", binding)
+        self.assertIn("socket.bind(new java.net.InetSocketAddress(port))", binding)
+        self.assertIn("!socket.getLocalAddress().isAnyLocalAddress()", binding)
+        self.assertIn("socket.bind(new java.net.InetSocketAddress(path.localAddress, port))", binding)
+        self.assertIn("bindSocketToPlannedWifi(", listener)
+        self.assertIn("rescueSocket, plannedPrimaryPath, 8888", listener)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(", listener)
+        self.assertIn("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)", listener)
+        # The wildcard is opened only after Network.bindSocket; unrepresented AP candidates
+        # retain exact-address binding and cannot consume another interface's traffic.
+        self.assertLess(binding.index("network.bindSocket(socket)"),
+                        binding.index("socket.bind(new java.net.InetSocketAddress(port))"))
+        self.assertLess(listener.index("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)"),
+                        listener.index("rescueSocket.bind(new InetSocketAddress(8888))"))
+
+    def test_android_wifi_socket_binding_failure_does_not_fall_back_to_default_route(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        method = extract_java_method(source, "private Network bindSocketToPlannedWifi(")
+        selector = extract_java_method(source, "private Network selectWifiLanNetwork(")
+        self.assertIn("throws java.io.IOException", method)
+        self.assertIn("cm.getNetworkCapabilities(plannedPath.network)", method)
+        self.assertIn("LanNetworkPath.isWifiLanNetwork(capabilities)", method)
+        self.assertIn("cm.getLinkProperties(plannedPath.network)", method)
+        self.assertIn("plannedPath.interfaceName.equals(links.getInterfaceName())", method)
+        self.assertIn("plannedPath.localAddress.equals(item.getAddress())", method)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(plannedPath, socket, listenerPort)", method)
+        self.assertNotIn("selectWifiLanNetwork(", method)
+        self.assertNotIn("return null;", method)
+        self.assertNotIn("lanChatBoundWifiNetwork =", method)
+        listener_start = source.index("private void startRescueListener()")
+        listener_end = source.index("private void parseResponse(", listener_start)
+        listener = source[listener_start:listener_end]
+        self.assertIn("boundWifiNetwork = bindSocketToPlannedWifi(", listener)
+        self.assertIn("if (primaryIsLocalCandidate)", listener)
+        self.assertIn("LanSocketBinding.bindDatagramBroadcastListenerSocket(", listener)
+        self.assertIn("plannedPrimaryPath, rescueSocket, 8888", listener)
+        self.assertIn("if (!rescueSocket.isBound() && !primaryIsLocalCandidate)", listener)
+        self.assertIn("rescueSocket.bind(new InetSocketAddress(8888))", listener)
+        generation_guard = listener.index("listenerGeneration != lanSocketGeneration.get()")
+        publish_network = listener.index("lanChatBoundWifiNetwork = boundWifiNetwork")
+        publish_socket = listener.index("rescueSocketRef = publishedSocket")
+        self.assertLess(generation_guard, publish_network)
+        self.assertLess(publish_network, publish_socket)
+        self.assertIn("synchronized (rescueLock)", listener)
+        self.assertIn("for (Network network : cm.getAllNetworks())", selector)
+        self.assertIn("Network active = cm.getActiveNetwork()", selector)
+        self.assertIn("wifiNetworks.contains(active)", selector)
+        self.assertIn("wifiNetworks.size() == 1", selector)
+        self.assertIn("Multiple non-default Wi-Fi networks; defer ambiguous UDP socket binding", selector)
+        self.assertLess(selector.index("for (Network network : cm.getAllNetworks())"),
+                        selector.index("Network active = cm.getActiveNetwork()"))
+        self.assertIn("Network active = cm.getActiveNetwork()", selector)
+        self.assertIn("wifiNetworks.contains(active)", selector)
+        self.assertIn("wifiNetworks.size() == 1", selector)
+
+    def test_outbox_queries_still_return_empty_for_a_valid_empty_ledger(self):
+        from lan_p2p_core import ensure_outbox_retry_schema
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.executescript("""
+                CREATE TABLE lan_outbox (
+                    message_id TEXT PRIMARY KEY, sender_scope TEXT NOT NULL,
+                    sender_peer_id TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '',
+                    created_at_ms INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+                    delivery_deadline_ms INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE lan_outbox_targets (
+                    message_id TEXT NOT NULL, peer_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending');
+                CREATE TABLE lan_peers (
+                    receiver_scope TEXT NOT NULL, peer_id TEXT NOT NULL,
+                    endpoint_ip TEXT NOT NULL DEFAULT '', endpoint_port INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'suspect', lease_expires_at REAL NOT NULL DEFAULT 0);
+            """)
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertTrue(ensure_outbox_retry_schema(self.db_path))
+        self.assertEqual([], load_pending_outgoing_for_peer(self.db_path, "server2", "peer-a"))
+        self.assertEqual(0, add_discovery_targets_for_peer(self.db_path, "server2", "peer-a"))
+        self.assertEqual([], load_active_pending_targets(self.db_path, "server2", "message-a"))
+
+    def test_all_python_services_defer_peer_recovery_on_ledger_read_failure(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename in ("rescue2.py", "chat.py", "server2.py"):
+            source = (repo_root / filename).read_text(encoding="utf-8")
+            start = source.index("def _resume_pending_v2_for_peer(")
+            end = source.index("\ndef _handle_authenticated_v2_packet", start)
+            recovery = source[start:end]
+            self.assertIn("try:", recovery, filename)
+            self.assertIn("except Exception as e:", recovery, filename)
+            self.assertIn("durable ledger read failed", recovery, filename)
+            self.assertIn("load_pending_outgoing_for_peer(", recovery, filename)
+
+    def test_all_python_services_stop_peer_replay_on_outbox_storage_write_failure(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename in ("rescue2.py", "chat.py", "server2.py"):
+            source = (repo_root / filename).read_text(encoding="utf-8")
+            self.assertIn("from lan_p2p_core import LanP2PStorageError", source, filename)
+            start = source.index("def _resume_pending_v2_for_peer(")
+            end = source.index("\ndef _handle_authenticated_v2_packet", start)
+            recovery = source[start:end]
+            admission = recovery.index("attempt_admitted = mark_outgoing_attempt(")
+            storage_catch = recovery.index("except LanP2PStorageError as e:", admission)
+            send_catch = recovery.index("except LanP2PStorageError as e:", storage_catch + 1)
+            generic_catch = recovery.index("except Exception as e:", send_catch)
+            admission_handler = recovery[storage_catch:recovery.index("if not attempt_admitted:", storage_catch)]
+            send_handler = recovery[send_catch:generic_catch]
+            self.assertIn("recovery retained", admission_handler, filename)
+            self.assertIn("_V2_RECOVERY_RETRY_PEERS.add(peer_id)", admission_handler, filename)
+            self.assertIn("backoff retained", send_handler, filename)
+            self.assertNotIn("_V2_RECOVERY_RETRY_PEERS.add(peer_id)", send_handler, filename)
+            self.assertIn("return", admission_handler, filename)
+            self.assertIn("return", send_handler, filename)
+
+
+    def test_outbox_storage_error_is_not_masked_by_rollback_or_close_failure(self):
+        class BrokenCleanupConnection:
+            def execute(self, *args, **kwargs):
+                raise sqlite3.OperationalError("primary write failure")
+            def rollback(self):
+                raise RuntimeError("rollback cleanup failure")
+            def close(self):
+                raise RuntimeError("close cleanup failure")
+
+        with patch("lan_p2p_core.sqlite3.connect", return_value=BrokenCleanupConnection()):
+            with self.assertRaises(LanP2PStorageError) as caught:
+                mark_outgoing_attempt(self.db_path, "message-a", "peer-a",
+                                      "192.168.1.20", 8888)
+        self.assertIsInstance(caught.exception.__cause__, sqlite3.OperationalError)
+        self.assertEqual("primary write failure", str(caught.exception.__cause__))
+
+
+
+
+
+    def test_android_network_callback_pair_self_heals_on_api_21_and_above(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        method = extract_java_method(source, "private void selfHeal()")
+        self.assertIn("shouldRepairNetworkCallbacks(networkCallbacksRegistered", method)
+        self.assertIn("networkCallback != null, wifiLanNetworkCallback != null", method)
+        self.assertIn("shouldRepairPrimaryLanListener(", method)
+        self.assertIn("isPrimaryLanListenerHealthy()", method)
+        self.assertIn("Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP", method)
+        register = extract_java_method(source, "private void registerNetworkCallback()")
+        self.assertIn("Build.VERSION_CODES.N", register)
+        self.assertIn("registerNetworkCallback(defaultNetworkRequest, networkCallback)", register)
+        self.assertIn("registerNetworkCallback(wifiRequest, wifiLanNetworkCallback)", register)
+
+
+
+
+    def test_all_python_services_retry_deferred_peer_recovery_without_new_handshake(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename in ("rescue2.py", "chat.py", "server2.py"):
+            source = (repo_root / filename).read_text(encoding="utf-8")
+            self.assertIn("_V2_RECOVERY_RETRY_PEERS = set()", source, filename)
+            self.assertIn("_V2_RECOVERY_INFLIGHT = set()", source, filename)
+            self.assertIn("def _retry_deferred_v2_peer_recoveries():", source, filename)
+            self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", source, filename)
+            self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
+            self.assertIn("next_outgoing_retry_due_at_ms", source, filename)
+            self.assertIn("scan_recovery_peer_snapshot(", source, filename)
+            core_source = (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8")
+            self.assertIn("due_loader = due_peer_loader or list_due_outgoing_peers", core_source)
+            self.assertIn("known_loader = known_peer_loader or list_known_peer_snapshot", core_source)
+            self.assertIn("def _start_v2_recovery_retry_worker():", source, filename)
+            self.assertIn("if _V2_RECOVERY_WORKER_STARTED:", source, filename)
+            start = source.index("def _resume_pending_v2_for_peer(")
+            end = source.index("\ndef _retry_deferred_v2_peer_recoveries", start)
+            recovery = source[start:end]
+            self.assertIn("_V2_RECOVERY_RETRY_PEERS.add(peer_id)", recovery)
+            self.assertIn("_V2_RECOVERY_INFLIGHT", recovery)
+            queued = recovery.index("queued_recovery_event = peer_id in _V2_RECOVERY_RETRY_PEERS")
+            consume = recovery.index("_V2_RECOVERY_RETRY_PEERS.discard(peer_id)", queued)
+            inflight = recovery.index("if peer_id in _V2_RECOVERY_INFLIGHT:", consume)
+            self.assertLess(queued, consume)
+            self.assertLess(consume, inflight)
+            self.assertIn("_V2_RECOVERY_RETRY_PEERS.add(peer_id)", recovery[inflight:])
+            self.assertIn("recovery_event = recovery_event or queued_recovery_event", recovery)
+            finally_block = recovery[recovery.index("finally:"):]
+            self.assertIn("_V2_RECOVERY_INFLIGHT.discard(peer_id)", finally_block)
+            self.assertNotIn("_V2_RECOVERY_RETRY_PEERS.discard(peer_id)", finally_block)
+
+
+
+
+    def test_outbox_ack_commit_failure_rolls_back_and_preserves_pending_recipient(self):
+        from lan_p2p_core import persist_outgoing_message, acknowledge_outgoing_message
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "server2-id", "m-ack-commit-fail",
+            "hello", ["android-a"]))
+        real_connect = sqlite3.connect
+
+        class CommitFailConnection:
+            def __init__(self, connection):
+                self.connection = connection
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+            def commit(self):
+                raise sqlite3.OperationalError("injected ACK commit failure")
+
+        with patch("lan_p2p_core.sqlite3.connect",
+                   side_effect=lambda *args, **kwargs: CommitFailConnection(
+                       real_connect(*args, **kwargs))):
+            self.assertFalse(acknowledge_outgoing_message(
+                self.db_path, "server2", "m-ack-commit-fail", "android-a"))
+
+        conn = real_connect(self.db_path)
+        try:
+            target = conn.execute(
+                "SELECT status FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
+                ("m-ack-commit-fail", "android-a")).fetchone()
+            state = conn.execute(
+                "SELECT state FROM lan_outbox WHERE message_id=?",
+                ("m-ack-commit-fail",)).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(target[0], "pending")
+        self.assertEqual(state, "pending")
+
+    def test_server2_executed_chat_ack_and_queue_cleanup_failure_replay_is_idempotent(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "server2.py").read_text(encoding="utf-8")
+        module = ast.parse(source, filename="server2.py")
+# END SOURCE
