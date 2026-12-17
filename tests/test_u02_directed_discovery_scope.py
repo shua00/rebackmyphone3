@@ -181,9 +181,13 @@ class U02DirectedDiscoveryScopeTests(unittest.TestCase):
         self.assertNotIn(selected_ip, seen,
                          "server2 discarded the explicit IP and used interface broadcast")
         decoded = [core.decode_packet(raw, SECRET) for raw, _source in received]
-        self.assertTrue(all(packet["type"] == "chat.message" for packet in decoded))
         self.assertTrue(all(packet["target_peer_id"] == "*" for packet in decoded))
-        self.assertTrue(all(packet["body"] == body for packet in decoded))
+        if len(body.encode("utf-8")) > 1200:
+            self.assertTrue(all(packet["type"] == "chat.fragment" for packet in decoded))
+            self.assertTrue(all(packet["fragment_count"] > 8 for packet in decoded))
+        else:
+            self.assertTrue(all(packet["type"] == "chat.message" for packet in decoded))
+            self.assertTrue(all(packet["body"] == body for packet in decoded))
         self._assert_discovery_open("server2", message_id)
         self.assertTrue(core.acknowledge_outgoing_message(
             self.db_path, "server2", message_id, "u02-unknown-ack-peer"))
@@ -206,6 +210,7 @@ class U02DirectedDiscoveryScopeTests(unittest.TestCase):
 
     def _run_rescue2_directed_unknown(self, body):
         module, seen = self._configure_rescue2()
+        self.assertTrue(core.ensure_outbox_retry_schema(self.db_path))
         selected_ip = "127.0.0.1"
         result = module.send_chat_v2(body, [selected_ip])
         self.assertTrue(result)
