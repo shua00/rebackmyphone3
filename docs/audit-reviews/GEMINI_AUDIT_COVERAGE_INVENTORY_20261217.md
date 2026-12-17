@@ -91,7 +91,7 @@
 
 | Gemini 编号 | 主题 | 当前映射 | 当前状态/边界 |
 |---|---|---|---|
-| AUDIT-04A-01 | Python fragment session TTL 过期后 completion probe 无法恢复 final ACK | U-03 | 已映射；依赖 post-TTL recovery 的条件触发路径成立 |
+| AUDIT-04A-01 | Python fragment session TTL 过期后 completion probe 无法恢复 final ACK | U-03 | 真实 server2 recovery worker/receiver loopback 确认；Android API30/34 durable Inbox 正向对照；Python-only 条件性确认，Medium（正文已持久化，发送端确认状态无法自愈） |
 | AUDIT-04A-02 | persist_outgoing_message 独立调用缺少 lan_peers 初始化前置表 | U-23 | 已映射；独立 API 初始化前置条件成立，生产服务启动先 ensure schema，未证实当前生产服务故障 |
 | AUDIT-04A-03 | bool 存储 API 折叠业务拒绝与持久化异常 | U-16 | 已映射；错误契约/可观测性缺口，当前多为 fail-closed |
 | AUDIT-04A-04 | broadcast challenge nonce 可在 TTL 内重复消费 | U-15 | 已映射；条件性身份/endpoint 稳定性风险 |
