@@ -291,15 +291,15 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
 - **审计材料分支**：`audit/lan-p2p-third-party-package-20261217`。
 - **材料清单/提示词**：`docs/audit-materials/LAN_P2P_GEMINI_05_MANIFEST_AND_UPLOAD_GUIDE_20261217.md`；提交 `cd13f131e8ed51a50dcea3878440671ae91fb451`。
-- **材料准备状态**：共 56 个上传材料文件，对应 49 个逻辑源文件；全部位于 `docs/audit-materials/05/`。分为六个 Gemini 上传子组，每组不超过 10 个文件：
+- **材料准备状态**：共 64 个上传材料文件，对应 57 个逻辑源文件；全部位于 `docs/audit-materials/05/`。分为七个 Gemini 上传子组，每组不超过 10 个文件：
   - **05A（8 文件）**：完整 `TrackingService.java`，固定基线原始 14,301 行，拆成 8 个连续片段，范围 1–14,301，无计划中的重叠/空档。
   - **05B1（10 文件）**：`lan_p2p_network_paths.py` 与 Path Identity/Version/ResourceOwner、Listener Instance/Key/Plan/Admission/Fingerprint/RetryBackoff 辅助类。
   - **05B2（9 文件）**：`LanNetworkPath`、`LanNetworkEventFilter`、`LanAdaptiveRouteSelector`、Peer challenge/discovery/dedup/recovery/admission policy 与 `LanHotspotState`。
   - **05C1（10 文件）**：Listener/Network/ResourceOwner 对应测试。
   - **05C2（10 文件）**：Peer policy 测试及 TrackingService API compatibility、cross-callback reconciliation、hotspot receiver lifecycle、service lifecycle、maintenance coalescing 测试。
-  - **05C3（9 文件）**：TrackingService NetworkCallback lifecycle/registration rollback/race、PathGeneration、PeerRouteAdmission、pending receive、secondary discovery/ingress 集成测试。
+  - **05C3（9 文件）**：TrackingService NetworkCallback lifecycle/registration rollback/race、PathGeneration、PeerRouteAdmission、pending receive、secondary discovery/ingress 集成测试。\n  - **05C4（8 文件）**：Python 网络路径枚举测试，以及 Android endpoint provenance、network event、hotspot、Outbox route/reservation、Wi-Fi fingerprint、directed challenge/backoff 契约测试。
 - **材料来源纪律**：全部材料从固定 commit 读取；每个上传文件头包含源路径、源 blob SHA、物理行数/字符数或片段范围，以及 BEGIN/END SOURCE 标记。TrackingService.java 八段物理行范围为 1–1800、1801–3600、3601–5400、5401–7200、7201–9000、9001–10800、10801–12600、12601–14301。
 - **范围去重**：不重复打包 04A 已覆盖的 `lan_p2p_core.py`、04B 已覆盖的 Python 服务、03 已覆盖的 `LanChatStore.java`/消息 ACK 与分片组件、02 已覆盖的 PathLifecycle/GenerationRegistry/ListenerRuntime/PathRegistry/DispatchGate 核心类及对应测试。
 - **材料边界**：05 测试清单是明确选择的 29 个相关测试文件，不代表完整 Android 测试套件；未提供现场数据库、密钥、运行环境变量、设备日志和实际安装包。
-- **第三方状态**：材料已准备并登记；尚未提交 Gemini，尚未收到 05 报告。需按 05A→05B1→05B2→05C1→05C2→05C3 顺序逐组上传并完成完整性核验；六组均通过后才发统一审计提示词。
+- **第三方状态**：材料已准备并登记；尚未提交 Gemini，尚未收到 05 报告。需按 05A→05B1→05B2→05C1→05C2→05C3→05C4 顺序逐组上传并完成完整性核验；七组均通过后才发统一审计提示词。
 - **我方复核状态**：封存待 01A–05 全部第三方报告收齐后统一复核。此阶段不分析报告技术内容、不修改业务源码、不合并生产、不部署、不安装 APK、不开展真机验收。
