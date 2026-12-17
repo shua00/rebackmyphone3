@@ -1,0 +1,39 @@
+name: U-16 Python storage error semantics audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U16_STORAGE_ERROR_SEMANTICS_RUN
+permissions:
+  contents: read
+jobs:
+  u16-storage-error-semantics:
+    name: Verify bool-returning SQLite APIs collapse failure classes
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout fixed audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile core and test
+        run: python -m py_compile lan_p2p_core.py tests/test_u16_storage_error_semantics.py
+      - name: Run U-16 storage error semantics tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u16_storage_error_semantics.py' -v 2>&1 | tee u16-storage-error-semantics.log
+      - name: Upload U-16 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u16-storage-error-semantics-evidence
+          path: u16-storage-error-semantics.log
+          if-no-files-found: error
+          retention-days: 14
