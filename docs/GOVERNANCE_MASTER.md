@@ -1353,3 +1353,14 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - APK Artifact `app-diagnostic-and-slim-apks` ID `17062432502`，ZIP 937,465 bytes，SHA256 `6f82e0c1648efdf180616260790632202d37382f0939677ac5def6bff101a88c`。已下载并提取核验：diagnostic Debug APK 564,844 bytes，SHA256 `d04590d68b6f15cd734473cb4a7932ac630e08f901287d2140115e17f52388bc`；slim unsigned Release APK 380,503 bytes，SHA256 `2c2a6ffd1929d47b2a22e496c69130d606981b8b2f1450f69adb9bb2d586835c`。Release APK 未签名。ZIP digest 与 APK 文件哈希分别记录。
 - 分支治理：Recovery、INIT-04 原始分支均未修改；PR #10、PR #11 未合并到生产；PR #12 仅合并到隔离整合分支。生产 runtime/test/workflow/Python 未改，仅追加本治理文档。未安装 APK、未部署、未进行真机测试。Run #4038 只证明该整合 SHA 的 CI 与 APK 构建通过，不代表 Stage 0 / Phase 0 Step 1 Exit，也不代表设备端恢复已验收。
 - 下一步：保持整合分支作为唯一候选继续做组合回归与证据复核；如后续需要真机验证，须先由用户明确安排并记录设备、安装 APK SHA、commit、Run ID 和测试日志。不得因本次 CI 通过自动合并或部署。
+
+
+### 2026-12-17 Recovery + INIT-04 组合测试补强与 Run #4040 验收
+
+- 隔离整合分支：`test/lan-p2p-recovery-init04-integration-20261217`。测试补强提交 `06c25742626cedbdf93e8694ee6bc8ffbe8235fd` 在既有 Listener FAILED→replacement READY 测试中增加 unrelated Peer Backoff 保持断言，并在既有真实 UDP Outbox recovery/peer.ack 测试中增加“收到 ACK 数据包但尚未认证 ingress 时 Backoff 仍 active；认证 ACK 恢复路由后才清除”的断言。
+- 首次 Run #4039（ID `49939152944`）的 Android 生命周期测试失败。日志/测试流程复核发现新增 Backoff 前置条件放置过早：它在 Outbox 生产恢复 HELLO 发出前就启用，可能抑制被测 challenge，导致 UDP HELLO 接收超时。这是测试编排干扰，不能据此判定生产逻辑回归。
+- 最小修正提交 `a97edf68cb249b7f670722b998dabad5c9662003`：仅修改 `TrackingServiceLifecycleTest.java`，将 Peer B Backoff 初始化移至真实恢复 HELLO 已发出、尚未处理 peer.ack ingress 的位置；没有修改生产代码、协议、Backoff 策略或 CI workflow。
+- 最终 Run [#4040](https://github.com/shua00/rebackmyphone3/actions/runs/49941390446)，ID `49941390446`，精确 HEAD `a97edf68cb249b7f670722b998dabad5c9662003`，completed/success，9/9 jobs success。Android 日志确认 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:assembleRelease` 均执行成功；Debug 与 Release Gradle build 均显示 BUILD SUCCESSFUL。Windows Socket Binding、Python、server2 lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics、Armbian minimal package 全部成功。
+- APK Artifact `app-diagnostic-and-slim-apks` ID `17064678740`，ZIP 937,447 bytes，SHA256 `3f7604fcdaae9f1256faead68fea4069f93c86dcec74abefa950ecc271c7eb97`。已下载提取并核验：Diagnostic Debug APK 564,847 bytes，SHA256 `331b6c700c1d845ab220d6c547c923503fc7276a679811488276b0b84cef9f2c`；Slim unsigned Release APK 380,503 bytes，SHA256 `b9def6edb3a6051e07b0e68f652b8151102ecca802ba4a78771c9f10428fc7a8`。Release APK 未签名。
+- 本轮仅在隔离分支修改测试文件；Recovery 与 INIT-04 原始分支未改。生产分支本次仅更新治理文档；生产 runtime、tests、workflow、Python 服务未修改。未安装 APK、未部署、未真机测试、未合并任何候选到生产。
+- 证据状态为该精确隔离 SHA 的 CI_PASSED 与 APK 已核验；不代表 ZTE/Android 真机通过，不代表 Stage 0 / Phase 0 Step 1 Exit，也不自动授权生产同步。下一步保持单一隔离候选，继续审计组合测试的覆盖边界与潜在遗漏；真机安装仍需用户明确安排。
