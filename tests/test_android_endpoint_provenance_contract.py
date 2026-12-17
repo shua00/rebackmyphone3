@@ -323,7 +323,7 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", pre_m_change)
         user_refresh = service[service.index("private void refreshLanTransferDiscoveryNow()"):
                                service.index("private void publishPendingLanPairingSessions()")]
-        self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", user_refresh)
+        self.assertNotIn("lanChatListenerRetryBackoff.resetForPathChange()", user_refresh)
 
 
 if __name__ == "__main__":

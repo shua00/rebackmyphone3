@@ -23,7 +23,7 @@ class AndroidWifiFingerprintRefreshContractTests(unittest.TestCase):
         self.assertIn('if (!refreshWifiLanTransport("user requested device refresh")) return;', refresh)
         self.assertNotIn("refreshLanChatListenerPathPlan(", refresh)
         self.assertNotIn("currentLanTransferPathSet(", refresh)
-        self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", refresh)
+        self.assertNotIn("lanChatListenerRetryBackoff.resetForPathChange()", refresh)
 
     def test_coordinator_snapshots_before_plan_and_invalidates_after_real_change(self):
         start = self.service.index("private boolean refreshWifiLanTransport(String reason)")
