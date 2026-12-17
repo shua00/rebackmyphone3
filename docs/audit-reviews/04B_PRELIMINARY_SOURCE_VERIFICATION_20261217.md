@@ -146,3 +146,14 @@ server2 的 HTTP raw-socket 接收器有 `HTTP_MAX_BODY_BYTES` 上限（32MB）�
 - 04B 报告为用户粘贴正文整理归档，且部分行号不匹配；本初核按固定基线函数定位，不将其声称的原始行号当作权威。
 
 本轮仅新增审计记录；未修改生产源码、未创建修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 10. U-02 第九阶段真实服务 loopback 后的结论更正（2026-12-17）
+
+本节 supersede 本文第 1 节 AUD-04B-01 中关于 Outbox admission 的早期判断；原始 04B-01 结论表中的“server2/rescue2 空 recipient admission gate 缺口”不再作为最终定性。
+
+1. **Outbox 状态判断更正**：固定基线 `persist_outgoing_message()` 的状态条件是 `"discovery_pending" if (not targets or allow_discovery) else "pending"`。空 recipient 即使 `allow_discovery=False` 也会进入 `discovery_pending`。实际发送 helper 会检查该状态并开启有限 discovery window；窗口内认证 ACK 可加入 recipient set。因此“Outbox 未开放 discovery admission”不成立。
+2. **server2 缺陷确认**：当用户指定单个未知 IP、`resolve_target_devices()` 返回空固定 peer IDs 时，`send_server2_v2_chat_from_outbox()` 不再持有原始 selected IP，空 fixed-target 分支改用所有接口广播地址。真实 UDP loopback 已复现短消息 wildcard `chat.message` 和长消息前 8 个 wildcard `chat.fragment` 都发往接口广播 destination，而非用户指定 IP。
+3. **rescue2 行为校准**：单个未知 IP 分支使用 selected-IP destinations；真实 UDP loopback 已复现短消息和长消息分片都保持 selected IP，没有扩大到所有接口 broadcast。它确实在 peer challenge 前发送 wildcard first-discovery 正文，但 Outbox window/ACK admission 是开放的。当前证据不足以将此定为协议漏洞；challenge-before-body 应列为需明确的产品安全策略。
+4. **最终证据**：第九阶段报告 `docs/audit-reviews/GEMINI_AUDIT_NINTH_STAGE_U02_DIRECTED_DISCOVERY_20261217.md`；Run [50094561552](https://github.com/shua00/rebackmyphone3/actions/runs/50094561552)，5 tests / OK，真实 SQLite + UDP loopback。
+5. **最终 U-02 范围**：High 仅保留 server2 directed unknown-IP → LAN broadcast scope expansion；rescue2 selected-IP first-discovery 不再作为同一 confirmed defect。显式 server2 `all` groupcast 正向控制通过，原有全 LAN 群发行为应保留。
