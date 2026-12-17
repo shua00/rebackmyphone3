@@ -3287,8 +3287,8 @@ class LanP2PCoreTests(unittest.TestCase):
             source, "static boolean shouldInvalidatePeerTrustForWifiFingerprintChange("
         )
         self.assertIn("previous != null && current != null", fingerprint_policy)
-        self.assertIn("!\\"ERROR\\".equals(current)", fingerprint_policy)
-        self.assertIn("!\\"UNAVAILABLE\\".equals(current)", fingerprint_policy)
+        self.assertIn('!"ERROR".equals(current)', fingerprint_policy)
+        self.assertIn('!"UNAVAILABLE".equals(current)', fingerprint_policy)
         self.assertIn("!previous.equals(current)", fingerprint_policy)
         self.assertIn("primaryGenerationBeforePathPlan != lanSocketGeneration.get()", refresh)
         invalidation = extract_java_method(source, "private void invalidatePeerRouteTrust(")
