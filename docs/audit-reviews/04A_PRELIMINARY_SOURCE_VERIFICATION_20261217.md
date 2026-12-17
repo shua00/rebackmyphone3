@@ -100,7 +100,7 @@ server2 与 rescue2 默认同目录共享 `chat_dedup.sqlite3`，但两者使用
 
 | 第三方编号 | 第三方定性 | 我方初核 |
 |---|---|---|
-| 04A-01 | High，过期会话后 completion probe 永久死锁 | **成立，High** |
+| 04A-01 | High，过期会话后 completion probe 永久死锁 | **Python 条件性确认，Medium**；Android durable Inbox fallback 可恢复，正文已持久化，主要影响发送端确认状态 |
 | 04A-02 | High，缺少 lan_peers 基础表 | **独立 API 前置条件问题；生产服务已初始化 schema，Low** |
 | 04A-03 | Medium，存储异常静默返回 False | **成立为错误可观测性/可靠性缺口，Medium/Low** |
 | 04A-04 | Medium，广播 nonce 可重复消费 | **成立为条件性身份/路由稳定性风险，依赖信任模型** |
@@ -118,3 +118,16 @@ server2 与 rescue2 默认同目录共享 `chat_dedup.sqlite3`，但两者使用
 - PENDING-04A-01 由 04B 服务调用链补证关闭；PENDING-04A-02 保留部署配置验证项。
 
 本轮仅新增审计记录；未修改生产源码、未创建修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 11. U-03 第十阶段运行验证后的范围与评级校准（2026-12-17）
+
+第十阶段报告 `docs/audit-reviews/GEMINI_AUDIT_TENTH_STAGE_U03_FRAGMENT_TTL_20261217.md` 与最终 Run [50096195503](https://github.com/shua00/rebackmyphone3/actions/runs/50096195503) 已将 04A-01 从静态推断升级为运行证据，并修正原始 High 评级。
+
+- Python 真实 server2 sender recovery worker `_resume_pending_v2_for_peer()` + receiver handler `_handle_authenticated_v2_packet()` 已通过 SQLite/UDP loopback 复现：所有 fragment ACK bitmap 为 1、正文已提交到 `received_chat_messages`、final `chat.ack` 丢失；TTL 内 completion probe 可重发 final ACK；fragment session 过期后，同一 worker 只发尾片，receiver 仅建立单片 partial session 并发 fragment ACK，不再生成 final ACK。
+- Android API 30/34 的真实 `LanChatStore` + `LanChatFragmentReceiveCoordinator` 正向对照通过：首次 final ACK 故意失败后，超过 TTL 再收到尾片仍能从 durable Inbox 命中并重发 final ACK。
+- Python `server2.py`、`rescue2.py`、`chat.py` 三个 receiver handler 结构相同；本轮实际运行覆盖 server2，另外两者通过固定基线源码交叉核对，尚未分别做 runtime 参数化测试。
+- **最终评级改为 Medium、限定 Python receiver**：正文已持久化，现有证据证明的是 final delivery confirmation 无法在 TTL 后自动恢复、sender target 留在 `sent`，不是正文丢失。触发依赖 final ACK 丢失且 sender 恢复晚于 30 分钟 TTL。
+- U-04 completed fragment session 的缓存占用/槽位容量后果仍是独立 finding，不与 U-03 合并；统一修复设计时应一起考虑，但不能用无限延长 fragment body TTL 代替 durable Inbox fallback。
+
+本节 supersede 第 9 节初核表中 04A-01 的 High 评级；未修改生产源码，未实施修复。
