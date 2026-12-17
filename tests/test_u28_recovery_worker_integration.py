@@ -70,6 +70,10 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
                 copied = service_dir / (name + ".py")
                 shutil.copy2(source, copied)
                 cls.modules[name] = _import_service(name, copied)
+            cls.original_scanners = {
+                name: module.scan_recovery_peer_snapshot
+                for name, module in cls.modules.items()
+            }
         finally:
             for key, value in previous.items():
                 if value is None:
@@ -169,7 +173,8 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
                     "WHERE message_id=? AND peer_id=?",
                     (fragment_id, peer_id))
 
-            original_scan = module.scan_recovery_peer_snapshot
+            original_scan = self.original_scanners[service_name]
+            module.scan_recovery_peer_snapshot = original_scan
             if route_race:
                 def due_loader(path, sender_scope, limit=500):
                     due = core.list_due_outgoing_peers(path, sender_scope, limit=limit)
@@ -262,6 +267,7 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
             if module is not None:
                 module._V2_STOP_EVENT.set()
                 module._V2_RECOVERY_WAKE_EVENT.set()
+                module.scan_recovery_peer_snapshot = self.original_scanners[service_name]
             if worker is not None and worker.is_alive():
                 worker.join(timeout=3)
             sender.close()
