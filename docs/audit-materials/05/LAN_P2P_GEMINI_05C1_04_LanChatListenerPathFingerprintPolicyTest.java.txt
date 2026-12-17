@@ -1,0 +1,32 @@
+SOURCE FILE: app/src/test/java/com/example/devicefinder/LanChatListenerPathFingerprintPolicyTest.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: ca0e9dc527c27f636efed3286d6db242068d6347
+ORIGINAL PHYSICAL LINES: 25
+SOURCE CHARACTERS: 1024
+BEGIN SOURCE
+package com.example.devicefinder;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class LanChatListenerPathFingerprintPolicyTest {
+    @Test
+    public void unavailablePathSentinelsDoNotRequireIngressLease() {
+        assertFalse(LanChatListenerPathFingerprintPolicy.requiresIngressLease(null));
+        assertFalse(LanChatListenerPathFingerprintPolicy.requiresIngressLease(""));
+        assertFalse(LanChatListenerPathFingerprintPolicy.requiresIngressLease("   "));
+        assertFalse(LanChatListenerPathFingerprintPolicy.requiresIngressLease("NO_WIFI"));
+        assertFalse(LanChatListenerPathFingerprintPolicy.requiresIngressLease("ERROR"));
+        assertFalse(LanChatListenerPathFingerprintPolicy.requiresIngressLease("UNAVAILABLE"));
+    }
+
+    @Test
+    public void realPathFingerprintRequiresIngressLease() {
+        assertTrue(LanChatListenerPathFingerprintPolicy.requiresIngressLease(
+                "100|wlan0|192.168.1.83/24"));
+    }
+}
+
+END SOURCE
