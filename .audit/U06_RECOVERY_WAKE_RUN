@@ -1,1 +1,2 @@
 Audit-only U-06 trigger. Scope: real recovery worker idle wait, actual chat.py standalone/rescue2/server2 send paths, isolated SQLite, fake UDP socket, observed Event. Excluded: build.yml, production changes, merge, deploy, APK, devices.
+Retry 2: add known active peer and assert an unrelated/manual wake causes the real worker to transmit a due retry.
