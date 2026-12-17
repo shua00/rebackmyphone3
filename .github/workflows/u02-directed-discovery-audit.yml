@@ -1,0 +1,46 @@
+name: U-02 directed discovery scope audit
+
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U02_DIRECTED_DISCOVERY_RUN
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce-u02:
+    name: Reproduce U-02 with service SQLite and UDP loopback
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fixed audit branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Prepare isolated evidence directory
+        run: mkdir -p build
+
+      - name: Compile production services and U-02 harness
+        run: |
+          python -m py_compile lan_p2p_core.py server2.py rescue2.py tests/test_u02_directed_discovery_scope.py
+
+      - name: Run real service send-path UDP loopback tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p test_u02_directed_discovery_scope.py -v 2>&1 | tee build/u02-test.log
+
+      - name: Upload U-02 loopback evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u02-directed-discovery-loopback-evidence
+          path: build/u02-test.log
+          if-no-files-found: error
+          retention-days: 14
