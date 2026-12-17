@@ -1,0 +1,99 @@
+# 01B source material
+Original source: tests/test_lan_p2p_transfer_cross_language.py
+Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+Source blob SHA: 2855a1514c0626cc21e2aa07d61686036dc95a3b
+Coverage: FULL FILE
+Original line count: 92
+
+1: """Golden vectors shared with Android LanTransferFrameCodecTest and authenticator tests."""
+2: import base64
+3: import hashlib
+4: import hmac
+5: import json
+6: from pathlib import Path
+7: import socket
+8: import unittest
+9: 
+10: from lan_p2p_transfer_auth import (
+11:     _DOMAIN_CLIENT, _DOMAIN_SERVER, _DOMAIN_SESSION, _key, _transcript,
+12: )
+13: from lan_p2p_transfer_tcp import TransferFrame, encode_frame, recv_frame
+14: 
+15: 
+16: FRAME_KEY = b"0123456789abcdef-session-key"
+17: JAVA_PYTHON_GOLDEN_FRAME = (
+18:     "4c4e5032000000f47b2261757468223a223334333865386135353663616362353133373564666236613530333138653332"
+19:     "3839333962646162343939316165323639663365653535393165373337666363222c22696e646578223a6e756c6c2c"
+20:     "226b696e64223a2263616e63656c222c226d65746164617461223a6e756c6c2c227061796c6f61645f736861323536"
+21:     "223a22222c227061796c6f61645f73697a65223a302c2273656e6465725f706565725f6964223a2273656e64657222"
+22:     "2c227461726765745f706565725f6964223a227265636569766572222c227472616e736665725f6964223a22747261"
+23:     "6e736665722d31222c2276223a317d"
+24: )
+25: 
+26: 
+27: class CrossLanguageTransferVectors(unittest.TestCase):
+28:     def test_python_encoder_matches_android_golden_wire_bytes(self):
+29:         frame = TransferFrame("cancel", "transfer-1", "sender", "receiver")
+30:         self.assertEqual(bytes.fromhex(JAVA_PYTHON_GOLDEN_FRAME),
+31:                          encode_frame(frame, FRAME_KEY, 1024))
+32: 
+33:     def test_python_decoder_accepts_android_golden_wire_bytes(self):
+34:         import socket
+35:         left, right = socket.socketpair()
+36:         try:
+37:             left.sendall(bytes.fromhex(JAVA_PYTHON_GOLDEN_FRAME))
+38:             frame = recv_frame(right, FRAME_KEY, 1024, "sender", "receiver")
+39:             self.assertEqual(("cancel", "transfer-1", "sender", "receiver"),
+40:                              (frame.kind, frame.transfer_id, frame.sender_peer_id, frame.target_peer_id))
+41:         finally:
+42:             left.close()
+43:             right.close()
+44: 
+45:     def test_all_control_and_chunk_frames_match_shared_android_fixture(self):
+46:         fixture_path = (Path(__file__).resolve().parents[1]
+47:                         / "app" / "src" / "test" / "resources"
+48:                         / "lan_p2p_frame_vectors.json")
+49:         fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+50:         key = bytes.fromhex(fixture["session_key_hex"])
+51:         for vector in fixture["frames"]:
+52:             with self.subTest(kind=vector["kind"]):
+53:                 payload = bytes.fromhex(vector["payload_hex"])
+54:                 frame = TransferFrame(
+55:                     vector["kind"], vector["transfer_id"],
+56:                     vector["sender_peer_id"], vector["target_peer_id"],
+57:                     index=vector["index"], payload=payload,
+58:                     metadata=vector["metadata"],
+59:                 )
+60:                 expected = bytes.fromhex(vector["wire_hex"])
+61:                 self.assertEqual(expected, encode_frame(frame, key, fixture["max_payload_bytes"]))
+62:                 left, right = socket.socketpair()
+63:                 try:
+64:                     left.sendall(expected)
+65:                     decoded = recv_frame(right, key, fixture["max_payload_bytes"],
+66:                                           vector["sender_peer_id"], vector["target_peer_id"])
+67:                     self.assertEqual(vector["kind"], decoded.kind)
+68:                     self.assertEqual(payload, decoded.payload)
+69:                     self.assertEqual(vector["metadata"], decoded.metadata)
+70:                 finally:
+71:                     left.close()
+72:                     right.close()
+73: 
+74:     def test_android_python_authentication_derivation_golden_vector(self):
+75:         secret = base64.b64encode(b"x" * 32).decode("ascii")
+76:         self.assertEqual(32, len(base64.b64decode(secret, validate=True)))
+77:         client_id, server_id = b"android-A", b"python-B"
+78:         client_nonce, server_nonce = bytes(range(32)), bytes(range(32, 64))
+79:         key = _key(secret)
+80:         transcript = _transcript(client_id, server_id, client_nonce, server_nonce)
+81:         self.assertEqual("80d0e9e112555fb1910dc6a60c103f1a0b1e3639ac1060517fcaf215263c5af7", key.hex())
+82:         self.assertEqual("51d864d2fc5cef2474309c7b0188f743789a05227f33258213ac197e716cd23e",
+83:                          hmac.new(key, _DOMAIN_SERVER + transcript, hashlib.sha256).hexdigest())
+84:         self.assertEqual("585ca4ddbad267eab82efd459a0893b3b3cb95d8ae013683d19a4a1ecc999f0d",
+85:                          hmac.new(key, _DOMAIN_CLIENT + transcript, hashlib.sha256).hexdigest())
+86:         self.assertEqual("6c962607aa55ed1c48952647b0c759a7efc179c6921b30fad4e204cce704ef8a",
+87:                          hmac.new(key, _DOMAIN_SESSION + transcript, hashlib.sha256).hexdigest())
+88: 
+89: 
+90: if __name__ == "__main__":
+91:     unittest.main()
+92: 
