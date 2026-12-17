@@ -732,3 +732,20 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **矩阵与原报告校准**：统一矩阵 U-03 从 High 下调 Medium；04A 初核报告第 9 节 High 结论被第 11 节 supersede；覆盖清单同步更新。U-04 fragment tombstone 槽位/容量问题仍独立保留。
 - **生产隔离**：未修改生产 runtime、未实施修复、未合并、未构建 APK、未部署、未连接设备；`.github/workflows/build.yml` 未修改、未触发。
 - **下一门槛**：继续验证下一项高优先级问题 U-04（completed fragment session tombstone 占用与全局槽位/内存边界）；U-03 暂不单独修补，留待全量问题验证完成后统一设计。
+
+
+## 49. U-04 Python completed fragment session 全局容量耗尽验证完成（2026-12-17）
+
+- **第十一阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_ELEVENTH_STAGE_U04_FRAGMENT_CAP_20261217.md`，提交 `a5e793b9c87047186f49a12b77b149e04b3403c9`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`lan_p2p_core.py` blob `b027656adec09dc84125783fd5ac9105fa62fb09`。
+- **测试实现**：`tests/test_u04_fragment_session_cap_audit.py`；专用 workflow `.github/workflows/u04-fragment-session-cap-audit.yml`。真实 `fragment_chat_message()` 和 `store_incoming_chat_fragment()` + 隔离 SQLite。
+- **最终 Run**：[50097426405](https://github.com/shua00/rebackmyphone3/actions/runs/50097426405)，head SHA `d1cb5defd1cc7c31f04296937d1b89f65c47ed43`，`completed / success`。唯一 Job 所有步骤成功。
+- **测试结果**：Python 3.13.18，py_compile 成功；`Ran 1 test in 0.274s / OK`。
+- **实际复现**：同一个 peer 跨 server2/rescue2 两个 receiver_scope 创建 32 个双片 completed sessions；32 session rows 和 64 fragment rows 保留；全局 cache-char 总量远低于 2 MiB。第 33 个来自另一 peer、第三个 scope 的新 session 返回 `rejected`，没有淘汰旧 completed session。将 expires_at_ms 设为过去时间后，下一次真实 store 调用清理旧 sessions 并接受新消息。
+- **资源边界校准**：32 session count 与 2 MiB `MAX_CHAT_FRAGMENT_CACHE_CHARS` 均为全局 DB 查询，不按 receiver_scope 或 sender_peer_id 隔离。2 MiB 是 base64 fragment_data 字符量；本轮只运行压满 32-slot cap，未单独压满 byte/char cap。
+- **默认部署影响**：server2 默认 `chat_dedup.sqlite3`；rescue2 默认同一文件（除非设置 `DF_RESCUE_DB_PATH`）；因此默认 server2/rescue2 共享 32 slots。chat.py 默认独立 `chat_history.sqlite3`。
+- **Artifact**：[u04-fragment-session-cap-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50097426405/artifacts/17136477524)，ID `17136477524`，SHA-256 `6a6ec4266ca84d674ec5787cf3d8119631ccc27ce9b7814da9a0b2eea2d3e1a1`，保留至 2026-12-31。
+- **结论/评级**：U-04 Medium，确认 Python completed-session retention 造成的全局容量/公平性风险；一个已认证 peer 可以在 30 分钟内填满所有 slots，阻断其他 peer 的新长消息。U-03 是 TTL 后 final ACK 无法恢复；U-04 是 TTL 前全局容量被占用，两者相关但后果独立。
+- **Android 对照**：U-03 API30/34 测试已验证 Android coordinator 在 durable Inbox commit 后删除 completed fragment session；Android incomplete-session flood 仍归 U-12 独立审计。
+- **生产隔离**：未修改 production runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`.github/workflows/build.yml` 未修改、未触发。
+- **下一门槛**：继续验证下一项问题 U-05（BoundedPacketDispatcher submit/close 竞态）；U-04 暂不单独修补，留待全量问题验证完成后统一根因归并与修复设计。
