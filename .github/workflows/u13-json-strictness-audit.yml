@@ -1,0 +1,59 @@
+name: U-13 Android/Python JSON strictness audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U13_JSON_STRICTNESS_RUN
+permissions:
+  contents: read
+jobs:
+  u13-json-strictness:
+    name: Compare Android lenient decoder with Python strict parser
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout fixed audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare evidence directory
+        run: mkdir -p build
+      - name: Run Android API 30/34 JSON decoder tests
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanP2pJsonStrictnessAuditTest \
+            --stacktrace 2>&1 | tee build/u13-android-test.log
+      - name: Run Python strict JSON parser controls
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u13_python_json_strictness.py' -v 2>&1 | tee build/u13-python-test.log
+      - name: Upload U-13 cross-runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u13-json-strictness-evidence
+          path: |
+            build/u13-android-test.log
+            build/u13-python-test.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
