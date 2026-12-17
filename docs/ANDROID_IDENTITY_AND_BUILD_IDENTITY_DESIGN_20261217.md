@@ -216,3 +216,45 @@ listener_lease_id
 - 数据库迁移和旧客户端兼容窗口。
 
 在这些决策完成前，现有运行时身份逻辑保持不变。
+
+
+## 12. 2026-12-17 候选分支实现核对（A1/A2 与签名策略）
+
+本节记录候选分支 `test/lan-p2p-recovery-init04-integration-20261217` 的后续只读核对结果，不代表生产分支已经采用这些实现。
+
+### 12.1 Build Identity A1 当前实现
+
+核对文件：`app/build.gradle`、`BuildInfo.java`。
+
+- 构建元数据读取 `GITHUB_ACTIONS`、`GITHUB_RUN_ID`、`GITHUB_RUN_ATTEMPT`、`GITHUB_SHA`；本地构建尝试读取 Git commit 与工作区状态。
+- `BuildInfo` 已暴露 build ID、来源、完整 commit、UTC 时间、UTC+08:00 时间、variant、Run/Attempt 和 dirty 状态。
+- 现有可读 `BUILD_VERSION` 与 `PROTOCOL_VERSION=2` 保持原语义。
+- 当前 A1 尚未计算并暴露 `signing_cert_sha256`；证书指纹仍是待独立实现/验收的字段，不能因为 build ID 已有就宣称构建身份字段全部完成。
+
+### 12.2 CI 签名策略现状
+
+核对文件：`app/build.gradle`、`.github/workflows/build.yml`、根 `build.gradle`、`gradle.properties`，以及候选 HEAD 的递归 Git tree。
+
+- `app/build.gradle` 没有声明自定义 `signingConfigs`，也没有给 Debug/Release 绑定受控 keystore。
+- CI 对 Debug 执行 `assembleDebug`，因此由 Android Gradle Plugin 使用 runner 默认 Debug signing 配置；GitHub hosted runner 的默认 Debug keystore 不应假设跨 runner/run 稳定。
+- CI Release 使用 `assembleRelease -PincludeDiagnostics=false`，上传产物名明确为 `release-unsigned.apk`；它不是可直接作为正式发布包的签名 APK。
+- Workflow 未引用签名相关 Secrets，也没有把 keystore 或 key properties 纳入仓库；候选 HEAD 的 tracked tree 未发现 keystore、`.jks`、`.keystore` 或 `key.properties` 文件。
+- #4029 与 #4061 的 Debug APK 证书指纹不同，和当前未配置固定 Debug signing key 的实现相吻合。由此可确认跨 Run 覆盖安装不能作为默认保证；安装前应检查签名，签名不匹配时只能在明确接受本地数据清除风险后卸载重装。
+- 目前没有固定 Debug Secret 暴露风险，因为当前 workflow 没有使用此类 Secret。若未来引入固定签名，必须同时设计 fork/不可信 PR 的 Secret 隔离；不得只为方便覆盖安装而直接把私钥放入普通构建任务。
+
+### 12.3 当前 Android 逻辑 Peer ID 的源码事实
+
+核对文件：`TrackingService.java` 中 `getUniqueDeviceId(Context)`（候选 blob `dda7fb3c1315ec63cb52fcd885d59a59e9ddb5ac`）。
+
+- 读取 `device_finder_prefs/saved_device_id`；不存在时按 `Build.MODEL + ANDROID_ID 末四位` 生成并保存。
+- 该值被服务启动日志作为 `device_id` 输出；同一 resolver 被注释为 Service transport 与 ChatActivity UI 共用的 Peer identity resolver。
+- `LanChatStore` 的 `lan_peers.peer_id` 是主键，outbox target 和 ACK 进度也以 peer ID 为关联键。
+- 因此当前值同时承担设备展示 ID 与 LAN Peer 路由主体标识，尚无独立的 install ID/device identity 绑定层。SharedPreferences 数据丢失、ANDROID_ID 作用域变化或重新生成都可能产生新的逻辑 Peer ID。
+- 这是既有实现的行为描述，不是建议继续把该值当作稳定硬件身份；也不授权直接替换 Peer ID 或自动迁移历史 outbox/ACK。
+
+### 12.4 阶段门更新
+
+- A1 Build Identity：候选实现已通过 #4063/#4068/#4072 对应构建验证；A2 报告兼容性审计已通过 #4072（10/10 Jobs）。
+- CI signing policy：只读审计已完成；当前没有固定 Debug 签名配置，Release 是 unsigned。是否引入稳定 Debug 签名仍是独立产品/安全决策，本批未修改签名策略。
+- Install Identity：源码现状已定位，但尚未实施。下一阶段应先设计 install ID 的生成、备份/恢复语义、升级保持与卸载重装边界，再单独评审；不得把它直接替换当前 peer ID。
+- 所有上述实现目前仍只在候选分支；PR #13 仍 Open/Draft/Unmerged，生产分支不变。
