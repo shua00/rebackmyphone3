@@ -274,12 +274,7 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
             with self.subTest(service=service_name):
                 self._run_real_worker(service_name, route_race=False)
 
-    def test_all_real_service_workers_short_retry_route_change_race(self):
-        for service_name in SERVICES:
-            with self.subTest(service=service_name):
-                self._run_real_worker(service_name, route_race=True)
-
-    def test_all_real_service_workers_fragment_retry_route_change_race(self):
+    def test_all_real_service_workers_short_and_fragment_retry_route_change_race(self):
         for service_name in SERVICES:
             with self.subTest(service=service_name):
                 self._run_real_worker(service_name, route_race=True)
