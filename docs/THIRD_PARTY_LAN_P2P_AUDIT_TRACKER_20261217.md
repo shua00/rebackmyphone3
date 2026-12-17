@@ -30,7 +30,7 @@
 | 01A | Android 协议编码、身份认证、配对密码学与 ReplayGuard | 已收到 Gemini 报告；报告完整性存在疑问，后续统一检查 | **封存，暂不复核** |
 | 01B | Python 协议实现、Android 对照实现、跨语言测试及核心测试节选 | **已收到 Gemini 报告；8 个上传片段完整性核验通过（测试文件为明确节选）** | **封存，待 01A–05 收齐后统一复核** |
 | 01C | 双向跨语言测试、异常输入、边界和回归（10 个上传文件） | **已收到正式审计文本并归档；附件正文缺少第一节，待确认是否有补充页** | **封存，待 01A–05 收齐后统一复核** |
-| 02 | Android LAN 多路径核心机制：Path 生命周期、Generation、Listener Runtime、Peer×Path Registry、Dispatch Gate（10 个文件） | **材料已准备并回读校验，待用户提交 Gemini** | 未开始 |
+| 02 | Android LAN 多路径核心机制：Path 生命周期、Generation、Listener Runtime、Peer×Path Registry、Dispatch Gate（10 个文件） | **已收到 Gemini 正式审计报告并原样归档** | **封存，待 01A–05 收齐后统一复核** |
 | 03 | 按既定第三方审计计划 | 待提交 | 未开始 |
 | 04 | 按既定第三方审计计划 | 待提交 | 未开始 |
 | 05 | 按既定第三方审计计划 | 待提交 | 未开始 |
@@ -155,3 +155,18 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **材料清单/提示词指引**：`docs/audit-materials/LAN_P2P_GEMINI_02_MANIFEST_AND_UPLOAD_GUIDE_20261217.md`，创建提交：`9c9a6b840adabfb19e83accfbb26eb95b9079865`。
 - **明确未覆盖范围**：本批未提供 `TrackingService.java`（固定基线约 851 KB）、Listener 辅助类型、Path Identity/Resource Owner/Version 以及 TrackingService 网络回调/竞态/集成测试。Gemini 不得推断这些未提供文件；依赖这些上下文的问题只能登记为待补证据。
 - **阶段纪律**：当前仅准备和校验材料；用户在独立 Gemini 对话完成上传与审计。收到报告后只核验报告交付完整性、原样归档和更新 tracker；不做我方技术复核，不与 01A/01B/01C 发现交叉分析，不修改业务源码。
+
+
+## 13. 02 批次第三方独立审计报告登记（2026-12-17）
+
+- **状态**：已收到 Gemini 02 批次正式独立技术审计报告，原始上传文本已逐字归档至 `docs/audit-reports/02_GEMINI_REPORT_RAW_20261217.md`。
+- **归档提交**：`558827c2a62d1dd259b35aa24d65b9517e1fe7b0`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **报告交付范围**：报告列出 10 个文件（5 个生产类及其 5 个对应测试类）的审查范围、8 个维度覆盖矩阵、4 项发现、待补充证据清单和最终结论。附件共 220 个物理行；原文中 AUD02-03 汇总行发生换行断裂，但详细发现章节有对应完整说明。归档保留原始排版，不作修订。
+- **第三方发现登记**（仅记录 Gemini 原始定性，不代表我方确认）：
+  1. `AUD02-01`：A 类、中危；报告声称 PeerRoute / RouteBinding 相关路径仅比较 long 型 listenerGeneration，未完整校验 LanPathVersion。
+  2. `AUD02-02`：B 类、中危；报告认为 LanPathLifecycle 与 LanDispatchGate 的跨组件协调依赖调用方遵守 withPathWrites 嵌套纪律，需 TrackingService 源码验证。
+  3. `AUD02-03`：B 类、低危；报告认为全局快照指纹拼接存在分隔符歧义的理论风险，需 LanNetworkPath.snapshotFingerprint() 规则补证。
+  4. `AUD02-04`：C 类、低危；报告提出 getOnlyFreshPeerRouteBinding() 和 MAX_TRACKED_PATHS 异常原子性测试覆盖建议。
+- **待补充证据**：TrackingService.java、LanNetworkPath.java、LanPathIdentity.java、LanPathVersion.java、LanPathResourceOwner.java、LanChatListenerKey.java、LanChatListenerInstance.java，以及相关集成测试；仅登记，不在本阶段补交。
+- **阶段纪律**：本报告已原样归档；所有技术发现继续封存，不开展我方技术复核，不与其他批次发现交叉分析，不修改业务源码。待 01A–05 全部第三方报告收齐后统一复核。
