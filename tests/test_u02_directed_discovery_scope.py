@@ -162,6 +162,25 @@ class U02DirectedDiscoveryScopeTests(unittest.TestCase):
         self.assertGreater(int(row[1]), int(time.time() * 1000))
         return row
 
+    def test_server2_explicit_all_groupcast_keeps_lan_broadcast(self):
+        module, seen = self._configure_server2()
+        fixed_ids = module.resolve_target_devices("all")
+        self.assertEqual([], fixed_ids)
+        commands = module._build_version_aware_commands(
+            fixed_ids, "chat_msg", "explicit groupcast", message_id="u02-server2-all",
+            allow_discovery=True)
+        self.assertEqual(1, len(commands))
+        self.assertGreater(
+            module.send_server2_v2_chat_from_outbox(commands[0], fixed_ids), 0)
+        received = self._receive_all()
+        self.assertTrue(received)
+        self.assertEqual(["127.0.0.1"], seen)
+        decoded = [core.decode_packet(raw, SECRET) for raw, _source in received]
+        self.assertTrue(all(packet["type"] == "chat.message" for packet in decoded))
+        self.assertTrue(all(packet["target_peer_id"] == "*" for packet in decoded))
+        self.assertTrue(all(packet["body"] == "explicit groupcast" for packet in decoded))
+        self._assert_discovery_open("server2", "u02-server2-all")
+
     def _run_server2_directed_unknown(self, body, message_id):
         module, seen = self._configure_server2()
         selected_ip = "192.0.2.77"
