@@ -1,0 +1,38 @@
+name: U-07 server2 shutdown lifecycle audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U07_SERVER2_SHUTDOWN_RUN
+permissions:
+  contents: read
+jobs:
+  u07-server2-shutdown:
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile server and test
+        run: python -m py_compile lan_p2p_core.py server2.py tests/test_u07_server2_shutdown_lifecycle.py
+      - name: Run U-07 deterministic shutdown tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u07_server2_shutdown_lifecycle.py' -v 2>&1 | tee u07-server2-shutdown.log
+      - name: Upload evidence log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u07-server2-shutdown-log
+          path: u07-server2-shutdown.log
+          if-no-files-found: warn
+          retention-days: 14
