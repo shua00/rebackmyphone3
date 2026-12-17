@@ -551,3 +551,20 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **技术评价与经验总结**：已写入覆盖盘点文档，作为最终提交给 Gemini/Google AI 的独立评价输入；阶段评价强调 Gemini 擅长提出跨语言/跨模块可证伪假设，但局部 API 事实、平台推断和状态机结论必须经固定基线调用链与执行测试复核。
 - **下一阶段**：先补齐无 U 编号/部分映射项，再做剩余源码与跨模块定点核验；不进入修复阶段，除非用户另行授权。
 - **阶段纪律**：仅新增审计文档与更新 tracker；未修改生产或测试源码、未修复、未合并、未运行新测试/CI、未构建/安装 APK、未部署、未进行真机验收。
+
+
+## 37. Gemini 全部审计问题第二阶段补充编号与定点核验完成（2026-12-17）
+
+- **第二阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_SECOND_STAGE_VERIFICATION_20261217.md`。
+- **报告提交**：`ebb27a0df158dff83a94f2fdc9de80d8196c0540`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **新增统一编号**：U-28 至 U-38，共 11 个追踪条目；不代表新增 11 个已确认漏洞。
+- **重点源码/调用链确认**：
+  - U-28：`record_peer()` 对同 endpoint 的 suspect 观察保留原 active status/lease；`list_known_peer_snapshot()` 返回历史状态；`load_pending_outgoing_for_peer()` 未在 SQL 中校验 status/lease。chat.py、rescue2.py、server2.py 的恢复工作路径调用该 loader。首次发送的 `load_active_pending_targets()` 则有 active+lease predicate。结论限定为 recovery path 风险，Medium，端到端 UDP 测试未执行。
+  - U-35：persist outgoing 与 fragment ACK 路径可重复触发 schema ensure/PRAGMA；热路径证据成立，无 benchmark，按 Low 性能建议登记。
+  - U-37：chat.py retry payload 将 display_name 固定为 Web_Guest，和初发传入名称不一致；Low 展示问题。
+- **条件性/待验证**：U-29 重复 JSON key 双端解析；U-31 可选字段控制字符/长度与 Python/消费者对照；U-33 Authenticator 全仓 call-site/线程池；U-34 目标 Android JCA Provider 负向测试；U-36 跨进程 ACK endpoint 锁实际影响。
+- **测试治理条目**：U-30 跨语言 JSON codec 双向执行；U-32 ReceiveGate 并发/取消/窗口；U-38 异构服务独立进程/共享 DB 测试。均不计作运行时漏洞。
+- **报告编号整理**：04A-07 的标题/汇总语义不一致；active lease 影响单列 U-28，测试治理拆入 U-32/U-38。
+- **文档复核状态**：本阶段报告已创建；矩阵与覆盖盘点随后更新并需复读核验。
+- **阶段纪律**：仅审计分支文档；未修改源码/测试、未修复、未执行新测试/CI、未构建/安装 APK、未部署或真机验收。
