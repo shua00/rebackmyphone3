@@ -1,0 +1,367 @@
+# 01B source material — selected test excerpts
+Original source: tests/test_lan_p2p_core.py
+Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+Source blob SHA: 12234cca60bcea23aa27c0b55c6dd654f7904473
+Original total lines: 9657
+Coverage: SELECTED EXCERPTS ONLY; this is not the complete test file.
+Ranges: 4880-5030, 5810-5940, 6740-6810
+
+
+--- ORIGINAL LINES 4880-5030 ---
+4880:                 ("server2.py", 8887)):
+4881:             with self.subTest(service=service_name):
+4882:                 process = subprocess.Popen(
+4883:                     [sys.executable, "-c", child_script, service_name],
+4884:                     cwd=str(repo_root), stdout=subprocess.PIPE,
+4885:                     stderr=subprocess.STDOUT, text=True)
+4886:                 try:
+4887:                     output, _ = process.communicate(timeout=12)
+4888:                 except subprocess.TimeoutExpired:
+4889:                     process.kill()
+4890:                     output, _ = process.communicate()
+4891:                     self.fail(service_name + " did not exit after SIGTERM:\n" + output)
+4892:                 self.assertEqual(143, process.returncode,
+4893:                                  service_name + " shutdown output:\n" + output)
+4894:                 probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+4895:                 try:
+4896:                     probe.bind(("0.0.0.0", udp_port))
+4897:                 finally:
+4898:                     probe.close()
+4899: 
+4900:     def test_python_services_expose_distinct_liveness_and_readiness(self):
+4901:         repo_root = Path(__file__).resolve().parents[1]
+4902:         for filename in ("chat.py", "rescue2.py", "server2.py"):
+4903:             with self.subTest(service=filename):
+4904:                 source = (repo_root / filename).read_text(encoding="utf-8")
+4905:                 self.assertTrue('"/health"' in source or "GET /health" in source, filename)
+4906:                 self.assertTrue('"/ready"' in source or "GET /ready" in source, filename)
+4907:                 self.assertIn("_V2_PACKET_DISPATCHER.is_ready", source, filename)
+4908: 
+4909:     def test_bounded_packet_dispatcher_explicit_start_waits_for_all_lane_workers(self):
+4910:         from lan_p2p_core import BoundedPacketDispatcher
+4911: 
+4912:         dispatcher = BoundedPacketDispatcher(lambda envelope, sock, addr: None, "test-ready")
+4913:         try:
+4914:             self.assertFalse(dispatcher.is_ready)
+4915:             self.assertTrue(dispatcher.start(timeout_seconds=1.0))
+4916:             self.assertTrue(dispatcher.is_ready)
+4917:             self.assertEqual(3, len(dispatcher._workers))
+4918:             self.assertTrue(all(worker.is_alive() for worker in dispatcher._workers))
+4919:         finally:
+4920:             dispatcher.close()
+4921:         self.assertFalse(dispatcher.is_ready)
+4922: 
+4923:     def test_python_udp_listeners_start_dispatcher_before_publishing_bound_socket(self):
+4924:         repo_root = Path(__file__).resolve().parents[1]
+4925:         for filename, socket_name in (
+4926:                 ("chat.py", "udp_sock"),
+4927:                 ("rescue2.py", "sock"),
+4928:                 ("server2.py", "udp_sock")):
+4929:             with self.subTest(service=filename):
+4930:                 source = (repo_root / filename).read_text(encoding="utf-8")
+4931:                 listener_start = source.index("def udp_listener():")
+4932:                 end_candidates = [source.find("\ndef ", listener_start + 1),
+4933:                                   source.find("\nclass ", listener_start + 1)]
+4934:                 listener_ends = [end for end in end_candidates if end >= 0]
+4935:                 listener = source[listener_start:min(listener_ends)]
+4936:                 bind = listener.index(socket_name + ".bind(")
+4937:                 dispatcher_ready = listener.index("_V2_PACKET_DISPATCHER.start()")
+4938:                 socket_publish = listener.index("UDP_LISTENER_SOCKET = " + socket_name)
+4939:                 self.assertLess(bind, dispatcher_ready, filename)
+4940:                 self.assertLess(dispatcher_ready, socket_publish, filename)
+4941:                 if filename == "rescue2.py":
+4942:                     self.assertLess(dispatcher_ready, listener.index("UDP_OK = True"), filename)
+4943:                 elif filename == "server2.py":
+4944:                     self.assertLess(dispatcher_ready, listener.index("UDP_LISTENING = True"), filename)
+4945: 
+4946:     def test_bounded_packet_dispatcher_keeps_ack_lane_live_during_peer_and_message_work(self):
+4947:         from lan_p2p_core import BoundedPacketDispatcher
+4948:         message_started = threading.Event()
+4949:         peer_started = threading.Event()
+4950:         release_message = threading.Event()
+4951:         release_peer = threading.Event()
+4952:         ack_finished = threading.Event()
+4953: 
+4954:         def handler(envelope, sock, addr):
+4955:             packet_type = envelope.get("type")
+4956:             if packet_type == "chat.message":
+4957:                 message_started.set()
+4958:                 release_message.wait(2)
+4959:             elif packet_type == "peer.hello":
+4960:                 peer_started.set()
+4961:                 release_peer.wait(2)
+4962:             elif packet_type in ("chat.ack", "chat.fragment.ack"):
+4963:                 ack_finished.set()
+4964: 
+4965:         dispatcher = BoundedPacketDispatcher(
+4966:             handler, "test-ack-priority", ack_capacity=2,
+4967:             peer_capacity=2, message_capacity=2)
+4968:         try:
+4969:             self.assertTrue(dispatcher.submit({"type": "chat.message"}, None, None))
+4970:             self.assertTrue(dispatcher.submit({"type": "peer.hello"}, None, None))
+4971:             self.assertTrue(message_started.wait(1))
+4972:             self.assertTrue(peer_started.wait(1))
+4973:             self.assertTrue(dispatcher.submit({"type": "chat.fragment.ack"}, None, None))
+4974:             self.assertTrue(ack_finished.wait(1))
+4975:         finally:
+4976:             release_message.set()
+4977:             release_peer.set()
+4978:             dispatcher.close()
+4979: 
+4980:     def test_bounded_packet_dispatcher_rejects_overflow_without_unbounded_queueing(self):
+4981:         from lan_p2p_core import BoundedPacketDispatcher
+4982:         message_started = threading.Event()
+4983:         release_message = threading.Event()
+4984: 
+4985:         def handler(envelope, sock, addr):
+4986:             message_started.set()
+4987:             release_message.wait(2)
+4988: 
+4989:         dispatcher = BoundedPacketDispatcher(
+4990:             handler, "test-bounded", ack_capacity=1,
+4991:             peer_capacity=1, message_capacity=1)
+4992:         try:
+4993:             self.assertTrue(dispatcher.submit({"type": "chat.message", "n": 1}, None, None))
+4994:             self.assertTrue(message_started.wait(1))
+4995:             self.assertTrue(dispatcher.submit({"type": "chat.message", "n": 2}, None, None))
+4996:             self.assertFalse(dispatcher.submit({"type": "chat.message", "n": 3}, None, None))
+4997:         finally:
+4998:             release_message.set()
+4999:             dispatcher.close()
+5000: 
+5001:     def test_all_python_udp_listeners_dispatch_authenticated_packets_off_receive_loop(self):
+5002:         repo_root = Path(__file__).resolve().parents[1]
+5003:         for filename in ("rescue2.py", "chat.py", "server2.py"):
+5004:             with self.subTest(service=filename):
+5005:                 source = (repo_root / filename).read_text(encoding="utf-8")
+5006:                 self.assertIn("BoundedPacketDispatcher(", source)
+5007:                 self.assertIn("_V2_PACKET_DISPATCHER.submit(envelope", source)
+5008:                 listener = source[source.index("def udp_listener():"):]
+5009:                 listener = listener.split("\ndef ", 1)[0]
+5010:                 self.assertNotIn("_handle_authenticated_v2_packet(envelope,", listener)
+5011:                 self.assertIn('data[:1] == b"{"', listener)
+5012: 
+5013:     def test_peer_ack_recovery_is_woken_off_udp_receive_loop(self):
+5014:         repo_root = Path(__file__).resolve().parents[1]
+5015:         for filename in ("server2.py", "rescue2.py", "chat.py"):
+5016:             source = (repo_root / filename).read_text(encoding="utf-8")
+5017:             handler_start = source.index("def _handle_authenticated_v2_packet(")
+5018:             handler_end = source.index("\ndef ", handler_start + 5)
+5019:             handler = source[handler_start:handler_end]
+5020:             self.assertIn("_V2_RECOVERY_WAKE_EVENT.set()", handler, filename)
+5021:             self.assertNotIn("_resume_pending_v2_for_peer(sock, sender, addr)", handler, filename)
+5022:             worker_start = source.index("def _retry_deferred_v2_peer_recoveries(")
+5023:             worker_end = source.index("def _start_v2_recovery_retry_worker(", worker_start)
+5024:             worker = source[worker_start:worker_end]
+5025:             self.assertIn("scan_recovery_peer_snapshot(", worker, filename)
+5026:             self.assertIn("recovery_event=peer_id in recovery_event_peers", worker, filename)
+5027: 
+5028: 
+5029: class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
+5030:     def test_fixed_target_payload_requires_a_current_path_scoped_verified_route(self):
+
+--- ORIGINAL LINES 5810-5940 ---
+5810:     def test_android_codec_recursively_validates_string_values_and_object_keys(self):
+5811:         repo_root = Path(__file__).resolve().parents[1]
+5812:         protocol = (repo_root / "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java").read_text(encoding="utf-8")
+5813:         self.assertGreaterEqual(protocol.count("validateUnicodeScalars("), 4)
+5814:         self.assertIn("isValidUnicodeScalarString((String) value)", protocol)
+5815:         self.assertIn("isValidUnicodeScalarString(key)", protocol)
+5816:         self.assertIn("validateUnicodeScalars(object.get(key))", protocol)
+5817:         self.assertIn("validateUnicodeScalars(array.get(i))", protocol)
+5818: 
+5819: 
+5820: class LanChatAdmissionFeedbackTests(unittest.TestCase):
+5821:     def test_android_rejected_admission_is_visible_but_durable_send_queue_fallback_is_not_rejected(self):
+5822:         repo_root = Path(__file__).resolve().parents[1]
+5823:         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+5824:         send = extract_java_method(source, "private void sendLocalUdpMessage(final String message)")
+5825:         notify = extract_java_method(source, "private void notifyLanChatSendRejected(")
+5826:         self.assertIn('notifyLanChatSendRejected("消息过长，未进入发送队列")', send)
+5827:         self.assertIn('notifyLanChatSendRejected("本地持久化失败，请重试")', send)
+5828:         self.assertIn('notifyLanChatSendRejected("发送入口繁忙，请重试")', send)
+5829:         self.assertIn("消息已落账并转入持久化补发", send)
+5830:         self.assertIn("handler.post(", notify)
+5831:         self.assertIn("Toast.LENGTH_LONG", notify)
+5832:         self.assertNotIn("ChatActivity.java", source)
+5833: 
+5834: 
+5835: class LanP2PCanonicalNumberParityTests(unittest.TestCase):
+5836:     def test_python_encoder_rejects_fractional_and_out_of_range_numbers(self):
+5837:         from lan_p2p_core import encode_packet
+5838:         base = {"type": "chat.message", "sender_peer_id": "android-a",
+5839:                 "message_id": "m-1", "target_peer_id": "android-b",
+5840:                 "created_at_ms": 123, "body": "hello"}
+5841:         for invalid in (1.5, float("nan"), float("inf"), 1 << 63, -(1 << 63) - 1):
+5842:             packet = dict(base)
+5843:             packet["created_at_ms"] = invalid
+5844:             with self.subTest(value=invalid), self.assertRaises(ValueError):
+5845:                 encode_packet(packet, "test-secret")
+5846: 
+5847:     def test_python_decoder_rejects_fractional_version_before_hmac(self):
+5848:         import json
+5849:         from lan_p2p_core import decode_packet
+5850:         packet = {"v": 2.0, "type": "chat.message",
+5851:                   "sender_peer_id": "android-a", "message_id": "m-1",
+5852:                   "target_peer_id": "android-b", "created_at_ms": 123,
+5853:                   "body": "hello", "auth": "invalid"}
+5854:         with self.assertRaises(ValueError):
+5855:             decode_packet(json.dumps(packet, separators=(",", ":")).encode("utf-8"),
+5856:                           "test-secret")
+5857: 
+5858:     def test_android_codec_enforces_the_same_integer_only_canonical_boundary(self):
+5859:         repo_root = Path(__file__).resolve().parents[1]
+5860:         protocol = (repo_root / "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java").read_text(encoding="utf-8")
+5861:         self.assertGreaterEqual(protocol.count("validateCanonicalNumbers("), 3)
+5862:         self.assertIn("value instanceof Integer || value instanceof Long", protocol)
+5863:         self.assertIn("value instanceof Byte || value instanceof Short", protocol)
+5864:         self.assertIn("version instanceof Integer || version instanceof Long", protocol)
+5865:         self.assertIn("Non-integer JSON numbers are unsupported", protocol)
+5866: 
+5867: 
+5868: 
+5869: 
+5870: class LanP2PPacketSchemaTests(unittest.TestCase):
+5871:     def test_all_four_v2_packet_types_round_trip_with_their_required_fields(self):
+5872:         from lan_p2p_core import encode_packet, decode_packet
+5873:         packets = [
+5874:             {"type": "peer.hello", "sender_peer_id": "pc-a", "sender_peer_type": "pc",
+5875:              "service_id": "pc-main", "nonce": "nonce-1", "listen_port": 8889,
+5876:              "challenge_only": False, "capabilities": ["chat.text", "chat.ack"]},
+5877:             {"type": "peer.ack", "sender_peer_id": "android-a", "sender_peer_type": "android",
+5878:              "service_id": "android-main", "reply_nonce": "nonce-1", "listen_port": 8888},
+5879:             {"type": "chat.message", "sender_peer_id": "pc-a", "sender_peer_type": "pc",
+5880:              "service_id": "pc-main", "target_peer_id": "android-a", "message_id": "m-1",
+5881:              "created_at_ms": 123, "body": "hello"},
+5882:             {"type": "chat.ack", "sender_peer_id": "android-a", "sender_peer_type": "android",
+5883:              "service_id": "android-main", "target_peer_id": "pc-a", "message_id": "m-1",
+5884:              "status": "stored"},
+5885:             {"type": "chat.fragment", "sender_peer_id": "pc-a", "sender_peer_type": "pc",
+5886:              "service_id": "pc-main", "target_peer_id": "android-a", "message_id": "m-2",
+5887:              "fragment_index": 0, "fragment_count": 1, "total_bytes": 1,
+5888:              "sha256": "a" * 64, "fragment_data": "eA==", "created_at_ms": 123},
+5889:             {"type": "chat.fragment.ack", "sender_peer_id": "android-a", "sender_peer_type": "android",
+5890:              "service_id": "android-main", "target_peer_id": "pc-a", "message_id": "m-2",
+5891:              "fragment_index": 0, "status": "received"},
+5892:         ]
+5893:         for packet in packets:
+5894:             with self.subTest(packet_type=packet["type"]):
+5895:                 self.assertEqual(decode_packet(encode_packet(packet, "schema-secret"),
+5896:                                                 "schema-secret")["type"], packet["type"])
+5897: 
+5898:     def test_type_specific_required_fields_and_types_are_rejected(self):
+5899:         from lan_p2p_core import encode_packet
+5900:         base = {"sender_peer_id": "peer-a"}
+5901:         invalid_packets = [
+5902:             dict(base, type="peer.hello"),
+5903:             dict(base, type="peer.hello", nonce="n", challenge_only="false"),
+5904:             dict(base, type="peer.hello", nonce="n", capabilities=["chat.text", 1]),
+5905:             dict(base, type="peer.ack"),
+5906:             dict(base, type="peer.ack", reply_nonce=123),
+5907:             dict(base, type="chat.message", message_id="m", target_peer_id="peer-b", body={"text": "hello"}),
+5908:             dict(base, type="chat.message", message_id=7, target_peer_id="peer-b", body="hello"),
+5909:             dict(base, type="chat.message", message_id="m", target_peer_id=7, body="hello"),
+5910:             dict(base, type="chat.ack", message_id="m", target_peer_id="peer-b", status="received"),
+5911:             dict(base, type="chat.ack", message_id="m", target_peer_id="peer-b"),
+5912:         ]
+5913:         for packet in invalid_packets:
+5914:             with self.subTest(packet=packet), self.assertRaises(ValueError):
+5915:                 encode_packet(packet, "schema-secret")
+5916: 
+5917:     def test_android_codec_applies_packet_schema_before_hmac_on_both_paths(self):
+5918:         repo_root = Path(__file__).resolve().parents[1]
+5919:         protocol = (repo_root / "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java").read_text(encoding="utf-8")
+5920:         self.assertEqual(protocol.count("validatePacketSchema(packet);"), 2)
+5921:         for field in ("nonce", "reply_nonce", "message_id", "target_peer_id", "body", "status"):
+5922:             self.assertIn('"' + field + '"', protocol)
+5923:         self.assertIn("instanceof Boolean", protocol)
+5924:         self.assertIn("instanceof JSONArray", protocol)
+5925:         self.assertIn('"stored".equals(packet.getString("status"))', protocol)
+5926: 
+5927:     def test_fragment_packet_types_round_trip_and_enforce_matching_bounds(self):
+5928:         from lan_p2p_core import encode_packet, decode_packet
+5929:         base = {"sender_peer_id": "android-a", "target_peer_id": "pc-b",
+5930:                 "message_id": "fragment-message-1"}
+5931:         fragment = dict(base, type="chat.fragment", fragment_data="YQ==",
+5932:                         sha256="a" * 64, fragment_index=0, fragment_count=1,
+5933:                         total_bytes=1, created_at_ms=123)
+5934:         fragment_ack = dict(base, type="chat.fragment.ack",
+5935:                             fragment_index=0, status="received")
+5936:         for packet in (fragment, fragment_ack):
+5937:             with self.subTest(packet_type=packet["type"]):
+5938:                 self.assertEqual(packet["type"],
+5939:                                  decode_packet(encode_packet(packet, "schema-secret"),
+5940:                                                "schema-secret")["type"])
+
+--- ORIGINAL LINES 6740-6810 ---
+6740:             db_path, "rescue2", "peer-a", "rx-long-1", now_ms=1003)
+6741:         self.assertEqual(len(fragments), len(cached))
+6742:         self.assertEqual(body, assemble_chat_fragments(cached))
+6743:         # Completed rows are retained briefly so a duplicate tail can solicit a final ACK again.
+6744:         self.assertEqual("complete_duplicate", store_incoming_chat_fragment(
+6745:             db_path, "rescue2", "peer-a", order[-1], now_ms=1004))
+6746: 
+6747:     def test_python_incoming_fragment_store_rejects_metadata_drift_and_expires_sessions(self):
+6748:         from lan_p2p_core import (
+6749:             fragment_chat_message, store_incoming_chat_fragment,
+6750:             load_incoming_chat_fragments, CHAT_FRAGMENT_SESSION_TTL_MS,
+6751:         )
+6752:         fd, db_path = tempfile.mkstemp(prefix="lan-fragment-expiry-")
+6753:         os.close(fd)
+6754:         self.addCleanup(lambda: os.path.exists(db_path) and os.unlink(db_path))
+6755:         fragments = fragment_chat_message("rx-long-2", "peer-a", "x" * 900, 123456)
+6756:         self.assertEqual("stored", store_incoming_chat_fragment(
+6757:             db_path, "chat.py", "peer-a", fragments[0], now_ms=10))
+6758:         changed = dict(fragments[1])
+6759:         changed["sha256"] = "0" * 64
+6760:         self.assertEqual("rejected", store_incoming_chat_fragment(
+6761:             db_path, "chat.py", "peer-a", changed, now_ms=11))
+6762:         self.assertEqual([], load_incoming_chat_fragments(
+6763:             db_path, "chat.py", "peer-a", "rx-long-2",
+6764:             now_ms=10 + CHAT_FRAGMENT_SESSION_TTL_MS + 1))
+6765: 
+6766:     def test_fragment_reassembly_rejects_metadata_drift_and_noncanonical_lengths(self):
+6767:         from lan_p2p_core import fragment_chat_message, assemble_chat_fragments
+6768:         fragments = fragment_chat_message("metadata-check", "peer-b", "z" * 900, 456)
+6769:         drifted = [dict(item) for item in fragments]
+6770:         drifted[1]["created_at_ms"] = 457
+6771:         with self.assertRaises(ValueError):
+6772:             assemble_chat_fragments(drifted)
+6773:         drifted = [dict(item) for item in fragments]
+6774:         drifted[0]["fragment_data"] = drifted[0]["fragment_data"][:-4]
+6775:         with self.assertRaises(ValueError):
+6776:             assemble_chat_fragments(drifted)
+6777:         drifted = [dict(item) for item in fragments]
+6778:         drifted[0]["sha256"] = "g" * 64
+6779:         with self.assertRaises(ValueError):
+6780:             assemble_chat_fragments(drifted)
+6781: 
+6782:     def test_android_fragment_receive_cache_is_durable_bounded_and_separate_from_final_ack(self):
+6783:         repo_root = Path(__file__).resolve().parents[1]
+6784:         store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+6785:         self.assertIn("DB_VERSION = 15", store)
+6786:         self.assertIn("CREATE TABLE IF NOT EXISTS lan_chat_fragment_sessions", store)
+6787:         self.assertIn("CREATE TABLE IF NOT EXISTS lan_chat_fragments", store)
+6788:         self.assertIn("FRAGMENT_SESSION_TTL_MS = 30L * 60L * 1000L", store)
+6789:         self.assertIn("MAX_FRAGMENT_SESSIONS = 32", store)
+6790:         self.assertIn("MAX_FRAGMENT_CACHE_CHARS = 2 * 1024 * 1024", store)
+6791:         self.assertIn('return received == fragmentCount ? "complete" : "stored";', store)
+6792:         self.assertIn('return "duplicate";', store)
+6793:         self.assertIn('return "rejected";', store)
+6794:         self.assertIn("loadIncomingFragments", store)
+6795:         self.assertIn("deleteIncomingFragmentSession", store)
+6796:         # The store itself must not emit a final delivery ACK.
+6797:         self.assertNotIn("sendAuthenticatedChatAck", store)
+6798: 
+6799: 
+6800:     def test_fragment_builder_rejects_invalid_timestamp_and_packet_sizes_stay_bounded(self):
+6801:         from lan_p2p_core import fragment_chat_message, encode_packet, max_peer_id_budget_probe
+6802:         with self.assertRaises(ValueError):
+6803:             fragment_chat_message("bad-time", "peer-b", "body", -1)
+6804:         # Exercise the full authenticated envelope with the largest legal peer IDs.
+6805:         peer_id = "p" * 128
+6806:         fragments = fragment_chat_message("m" * 128, peer_id, "x" * 4096, 123456789)
+6807:         for fragment in fragments:
+6808:             packet = dict(fragment, sender_peer_id=peer_id,
+6809:                           sender_peer_type="android", service_id="devicefinder")
+6810:             self.assertLessEqual(len(encode_packet(packet, "shared-secret")), 1200)
