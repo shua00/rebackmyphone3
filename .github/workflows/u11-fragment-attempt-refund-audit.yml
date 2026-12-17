@@ -1,0 +1,49 @@
+name: U-11 Android fragment ACK attempt refund audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U11_FRAGMENT_ATTEMPT_REFUND_RUN
+permissions:
+  contents: read
+jobs:
+  u11-fragment-attempt-refund:
+    name: Reproduce fragment ACK versus attempt reservation race
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout fixed audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Prepare evidence directory
+        run: mkdir -p build
+      - name: Run isolated Android unit audit test
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanChatFragmentAttemptRefundAuditTest \
+            --stacktrace 2>&1 | tee build/u11-android-test.log
+      - name: Upload U-11 Android evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u11-fragment-attempt-refund-evidence
+          path: |
+            build/u11-android-test.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
