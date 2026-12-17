@@ -808,3 +808,19 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u08-server2-ack-identity-log](https://github.com/shua00/rebackmyphone3/actions/runs/50178321236/artifacts/17174415812)，ID `17174415812`，SHA-256 `b21f74242a68cbd11809efe2ce0b5750860a6d84af2968f6e3ea3fcd628eb9be`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`build.yml` 未触发。
 - **下一门槛**：继续验证 U-09（rescue2 诊断上传在 token 校验前读取完整 Content-Length body，且缺少压缩/解压后大小上限）；U-08 暂不单独修复，留待全量验证后统一根因归并和修复设计。
+
+
+## 54. U-09 rescue2 诊断上传请求体与解压限制验证完成（2026-12-18）
+
+- **第十六阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_SIXTEENTH_STAGE_U09_RESCUE2_UPLOAD_LIMITS_20261218.md`，提交 `4793f00fa54f547c0916c7fde2a418584069df7a`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；rescue2.py blob `9a2b02abc64fb269cf55671d75c0fcb3c63207f3`。
+- **测试实现**：`tests/test_u09_rescue2_upload_limits.py`；专用 workflow `.github/workflows/u09-rescue2-upload-limits-audit.yml`；marker `.audit/U09_RESCUE2_UPLOAD_LIMITS_RUN`。
+- **最终 Run**：[50178914368](https://github.com/shua00/rebackmyphone3/actions/runs/50178914368)，head SHA `85fa21a685dcc122fd13b105477c32a0afbb8dd6`，`completed / success`。唯一 Job 所有步骤成功。
+- **测试结果**：Python 3.13.18；py_compile 成功；`Ran 4 tests in 0.117s / OK`。真实 `LogReceiver._handle_upload_log()` 验证未授权请求先完整读取 body 再 403；超大 Content-Length 直接传入 read；授权 gzip 完整解压并保存；真实 ZIP classifier 访问高压缩比大 member 时没有大小上限。
+- **授权兼容性**：合法 token 的普通 gzip 日志上传仍返回 HTTP 200 并写入解压后的原始数据；诊断 ZIP完整 schema 的兼容性未在本阶段单独构造测试包验证。
+- **线程并发边界**：接收器使用 `ThreadingHTTPServer`，并发请求分别处理；无界读取/解压可叠加资源消耗。测试未进行破坏性内存耗尽或确定 DoS 阈值。
+- **夹具边界**：1.5GB Content-Length 使用 fake reader 验证传参，不分配 1.5GB；gzip/ZIP使用小型压缩样本验证无上限逻辑。
+- **结论/评级**：U-09 运行确认，Medium。LAN可达性受主机防火墙/网络边界影响；本阶段不证明公网可达，也不量化耗尽阈值。
+- **Artifact**：[u09-rescue2-upload-limits-log](https://github.com/shua00/rebackmyphone3/actions/runs/50178914368/artifacts/17174142040)，ID `17174142040`，SHA-256 `acbb557e132a088c84996a807cc707560f674bf58267becb4e7cd2bf3d3be857`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`build.yml` 未触发。
+- **下一门槛**：继续验证 U-10（rescue2 upload receiver 与 report handler 的请求解析/异常边界及上传路径其他相邻问题）；U-09 暂不单独修复，留待全量验证后统一根因归并和修复设计。
