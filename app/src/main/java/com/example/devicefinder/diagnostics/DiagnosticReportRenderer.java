@@ -17,6 +17,10 @@ public final class DiagnosticReportRenderer {
            .append("- App: ").append(md(m.appVersion)).append("\n")
            .append("- Commit: ").append(md(m.commit)).append("\n")
            .append("- Build ID: ").append(md(m.buildId)).append("\n")
+           .append("- Build source: ").append(md(m.buildSource)).append("\n")
+           .append("- Build variant: ").append(md(m.buildVariant)).append("\n")
+           .append("- Build run: ").append(md(m.buildRunId)).append(" / attempt ").append(md(m.buildRunAttempt)).append("\n")
+           .append("- Build dirty: ").append(md(m.buildDirty)).append("\n")
            .append("- Build time (UTC): ").append(md(m.buildTimeUtc)).append("\n")
            .append("- Build time (UTC+08:00): ").append(md(m.buildTimeUtc8)).append("\n")
            .append("- Device: ").append(md(m.deviceModel)).append(" (Android API ").append(m.androidApi).append(")\n")
@@ -59,6 +63,12 @@ public final class DiagnosticReportRenderer {
         row(out,"Feature",m.featureId); row(out,"Schema",Integer.toString(DiagnosticRun.SCHEMA_VERSION));
         row(out,"Run ID",m.runId); row(out,"Started (epoch ms)",Long.toString(m.startedAtEpochMs));
         row(out,"App version",m.appVersion); row(out,"Commit",m.commit);
+        row(out,"Build ID",m.buildId); row(out,"Build source",m.buildSource);
+        row(out,"Build variant",m.buildVariant);
+        row(out,"Build run",m.buildRunId+" / attempt "+m.buildRunAttempt);
+        row(out,"Build dirty",m.buildDirty);
+        row(out,"Build time (UTC)",m.buildTimeUtc);
+        row(out,"Build time (UTC+08:00)",m.buildTimeUtc8);
         row(out,"Device",m.deviceModel+" (Android API "+m.androidApi+")");
         row(out,"Network",m.networkType); row(out,"Profile",m.profile); row(out,"Side",m.side);
         out.append("</dl><h2>Summary</h2><div class=\"summary\">");
