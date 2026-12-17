@@ -1,0 +1,25 @@
+SOURCE FILE: app/src/test/java/com/example/devicefinder/LanPeerRouteAdmissionPolicyTest.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: be4b2dd0e597e70b18c288db24afacbee03f50d7
+ORIGINAL PHYSICAL LINES: 18
+SOURCE CHARACTERS: 781
+BEGIN SOURCE
+package com.example.devicefinder;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class LanPeerRouteAdmissionPolicyTest {
+    @Test public void supersededCompatibilityMarkerDoesNotBlockCurrentPathRouteCompletion() {
+        assertTrue(LanPeerRouteAdmissionPolicy.shouldReleaseChallengeWaiter(true, true));
+        assertFalse(LanPeerRouteAdmissionPolicy.shouldPromoteCompatibilityCache(false));
+    }
+
+    @Test public void staleIngressOrRetiredPathStillBlocksChallengeCompletion() {
+        assertFalse(LanPeerRouteAdmissionPolicy.shouldReleaseChallengeWaiter(false, true));
+        assertFalse(LanPeerRouteAdmissionPolicy.shouldReleaseChallengeWaiter(true, false));
+        assertTrue(LanPeerRouteAdmissionPolicy.shouldPromoteCompatibilityCache(true));
+    }
+}
+
+END SOURCE
