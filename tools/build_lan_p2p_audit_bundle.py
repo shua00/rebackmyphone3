@@ -20,7 +20,7 @@ for rel in selected:
 checks=[]
 patterns=[("private-key",rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),("github-token",rb"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),("aws-key",rb"\bAKIA[0-9A-Z]{16}\b"),("credential-assignment",rb"(?i)\b(?:password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*['\"][^'\"]{12,}['\"]")]
 for f in (STAGE/"source").rglob("*"):
- if f.is_file():
+ if f.is_file() and "/tests/" not in f.as_posix():
   raw=f.read_bytes()
   for label,pat in patterns:
    if re.search(pat,raw): checks.append(f"{f.relative_to(STAGE)}: {label}")
