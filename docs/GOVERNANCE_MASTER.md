@@ -1408,3 +1408,5 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - Run #4057 artifacts：`app-diagnostic-and-slim-apks` ID `17072660983`（937,871 bytes）；`server2-armbian-minimal-candidate` ID `17072002470`（123,281 bytes）。本条记录工件 ID/大小，未宣称本轮已下载并独立复算工件 SHA。
 - 隔离候选分支 `test/lan-p2p-recovery-init04-integration-20261217` HEAD `085e9e7b229ad25b57e524b287e3dec65565700b`；PR #13 Open/Draft/Unmerged。生产分支本轮只更新治理文档；runtime/tests/workflow/Python 服务未改。未安装 APK、未部署 Armbian、未真机测试、未合并生产。CI_PASSED 不等于 DEVICE_VERIFIED。
 - **更正前序记录**：此前记录“用户主动刷新保留 listener retry backoff reset”已被本轮结论取代。现在只有真实路径变化或显式 Listener restart 才重置该预算；用户刷新本身不构成路径变化。
+
+- CI 上传工件 ZIP SHA256（GitHub Actions 上传摘要）：APK artifact `c481cb5180778af6d3f10542001d76e646c9d477dd180a791bef4b96d905ceb3`；Armbian artifact `2742c1b2047e6db2adda311b3047bafa078a8606ffac45d8499a506e20900c05`。这是外层 artifact ZIP 摘要，不是内部 APK / Armbian candidate ZIP 的独立 SHA。
