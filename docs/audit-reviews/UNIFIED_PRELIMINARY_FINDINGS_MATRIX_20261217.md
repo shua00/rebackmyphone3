@@ -31,7 +31,7 @@
 | U-18 | Android/Python message_id schema 均不拒绝 C0/C1 controls，而 peer_id 两端均拒绝 | 01C-F06、第二十五阶段 Android API30/34 + Python3.13 production codec 双端测试 | **跨端运行确认**：chat.message 的 message_id 接受 U+0001/U+001F/U+007F/U+0085；peer identity 正向拒绝；下游日志影响未实测 | Low |
 | U-19 | RouteBinding.isCurrentAndUsable() 只检查 listener/path/generation，不直接比较完整 PathVersion | 02-01、第二十六阶段真实 listener replacement accessor 对照测试 + 全部主要 TrackingService send/fallback 调用链核对 | **API 契约缺口运行确认**：旧 binding accessor 可返回 true，但 registry.isCurrentBinding 返回 false；当前 send/fallback 路径均执行强校验，未发现发送边界绕过 | Low |
 | U-20 | snapshotFingerprint 与 Lifecycle aggregate fingerprint 使用分隔符拼接 | 02-03、第二十七阶段 Android API30/34 边界测试与 identity/registry 调用链核验 | **碰撞未证实**：接口名允许 `|` 但受 Linux 15-byte 限制；Network/IP/prefix/broadcast 字段格式不支持跨字段对齐；PathGeneration 使用结构化 PathIdentity；专用 CI 通过。Listener/PeerRoute 以 fingerprint 作 key，但当前可达输入域未发现碰撞 | Low / Not substantiated |
-| U-21 | getOnlyFreshPeerRouteBinding 与 Lifecycle 超限异常原子回滚缺少直接测试 | 02-04 | **测试缺口确认** | Low |
+| U-21 | getOnlyFreshPeerRouteBinding 单路径 fast-path 与 Lifecycle Path Identity 容量超限原子性测试缺口 | 02-04、第二十八阶段 direct registry/lifecycle tests | **测试缺口已关闭（本轮覆盖范围）**：唯一 unicast route 的精确 binding、0/多路径拒绝、broadcast role 排除、过期 route 清理均通过；1024 identity 容量超限在状态 mutation 前失败，current Snapshot/versions 不变 | Low / Test gap closed |
 | U-22 | legacy setTargets 可留下 pending 状态但非零 discovery deadline | 03-006 | **字段不一致确认**；当前调度只对 discovery_pending 消费 deadline | Low |
 | U-23 | persist_outgoing_message 独立调用不创建 lan_peers 表 | 04A-02 | **API 初始化前置条件确认**；生产服务启动先 ensure schema，非已证实生产故障 | Low |
 | U-24 | 05-003 Listener READY accessor 不直接校验 ResourceOwner 活性 | 05-003 | **局部不变量缺口**；主要服务就绪门禁另有 owns/lease/pathVersion 校验 | Low |
