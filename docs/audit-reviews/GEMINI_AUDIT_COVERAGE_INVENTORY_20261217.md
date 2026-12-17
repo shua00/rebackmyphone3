@@ -203,3 +203,15 @@ Gemini 的价值主要在于**扩大审查视角、提出可证伪假设、发�
 - 未运行新测试、未运行 CI、未构建/安装 APK。
 - 未部署服务、未进行 Armbian 或真机验收。
 - 本文只建立来源覆盖与下一阶段核验清单，不替代最终技术审计报告。
+
+
+## 8. 第二阶段补充编号与定点源码核验（2026-12-17）
+
+- 详细报告：`docs/audit-reviews/GEMINI_AUDIT_SECOND_STAGE_VERIFICATION_20261217.md`。
+- 新增统一编号 U-28 至 U-38，共 11 个追踪条目；不是 11 个已确认漏洞。
+- 第一阶段 12 个未编号/部分映射缺口均已分配后续处置：运行时路径风险、测试治理、性能建议、条件性安全/健壮性项分开管理。
+- 主要新增源码结论：U-28 recovery loader 缺少 active+lease SQL predicate；U-35 fragment ACK 热路径重复 schema ensure/PRAGMA；U-37 chat.py retry 固定 Web_Guest 显示名。
+- 主要待执行证据：过期 lease 真实恢复发包；重复 JSON key 双端解析；可选字段 Python/消费者对照；Authenticator 全仓调用点；Android JCA Provider 负向测试；PRAGMA benchmark；跨进程 ACK 交错；三服务独立进程集成。
+- 主要测试治理：U-30 跨语言 codec、U-32 ReceiveGate 并发、U-38 异构多进程测试。不能将其计入运行时漏洞数。
+- 当前结论：第二阶段源码/静态调用链核验完成，但执行级验证仍未完成。Gemini 全部问题的技术初核仍未闭环。
+- 仅文档更新；没有源码修改、修复、新测试/CI、APK、部署或真机验收。
