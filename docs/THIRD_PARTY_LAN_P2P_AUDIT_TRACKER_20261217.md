@@ -420,3 +420,20 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **AUD-03-007**：05A 完整 TrackingService 补证：fragment-level ACK 使 dispatchIfPending 返回 false 时，外层只在 message-level isTargetAcked 为 true 时退款；如果窗口候选片在发送前全部被 fragment ACK，零 datagram 仍消耗一次 attempt。成立，Medium。
 - **AUD-03-008**：并发 ReceiveGate、窗口边界位图、单一 sender 配额和取消语义测试有缺口；按主题拆分，不泛化为整组无真实测试。
 - **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 29. 04A 批我方固定基线初核登记（2026-12-17）
+
+- **初核记录**：`docs/audit-reviews/04A_PRELIMINARY_SOURCE_VERIFICATION_20261217.md`。
+- **记录提交**：`21da6192fd276686b01ddf9124498647211a98f8`。
+- **固定基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **04A-01**：Python sender 在 fragment bitmap 全 ACK 后只发尾片 completion probe；receiver 的 30min session TTL 到期后，单尾片会创建不完整新 session，服务层无法重组/查询已提交消息来重发 final ACK。通过 post-TTL peer recovery 可进入该状态，成立，High。
+- **04A-02**：persist_outgoing_message 不单独创建 lan_peers，独立 API 顺序存在初始化前置条件；chat.py/rescue2/server2 worker 启动均调用 ensure_outbox_retry_schema，生产服务调用链未证实故障，暂列 Low。
+- **04A-03**：多个 bool API 将 SQLite/持久化异常折叠为 False，调用方不能区分业务拒绝与存储故障；大多 fail-closed，主要是可观测性/可靠性缺口。
+- **04A-04**：广播 challenge nonce 对空 expected_peer_id 不消费/不绑定来源，窗口内同一 peer_id 可多次从不同 endpoint 更新当前记录；受共享密钥信任边界约束，列为条件性身份/路由稳定性风险。
+- **04A-05**：Python completed fragment session 保留完整 fragment data 30min；全局 32 session/2MiB 配额，无 sender 隔离；完成消息可占满槽位，成立，Medium。
+- **04A-06**：BoundedPacketDispatcher submit 的 closed 检查与 enqueue 非原子，close 可使 worker 先退出、随后 submit 成功入队无人消费，成立，Medium。
+- **04A-07/PENDING-04A-01**：load_pending SQL 不校验 active lease，但当前服务只在 complete_peer_challenge 成功后把 peer 放入 recovery work set；未验证 HELLO 不会直接触发 pending 正文发送，待验证风险关闭。
+- **PENDING-04A-02**：server2/rescue2 默认共享 SQLite 文件但 sender_scope/UDP port/message row 隔离；跨进程 ACK endpoint TOCTOU 未证明，普通 SQLite 锁竞争另行监控。
+- **根因合并**：04A-01 与 03 Python fragment completion probe/TTL 依赖同根因；04A-05 是其 tombstone 资源成本后果。
+- **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
