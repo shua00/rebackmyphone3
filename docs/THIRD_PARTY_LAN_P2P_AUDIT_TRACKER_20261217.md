@@ -28,7 +28,7 @@
 | 批次 | 范围/材料 | 第三方状态 | 我方复核状态 |
 |---|---|---|---|
 | 01A | Android 协议编码、身份认证、配对密码学与 ReplayGuard | 已收到 Gemini 报告；报告完整性存在疑问，后续统一检查 | **封存，暂不复核** |
-| 01B | Python 协议/HMAC 对应实现及相关测试；与 Android 协议实现对照 | 待提交 Gemini | 未开始 |
+| 01B | Python 协议实现、Android 对照实现、跨语言测试及核心测试节选 | **材料已准备，待用户提交 Gemini** | 未开始 |
 | 01C | 跨语言协议一致性/测试证据材料 | 待提交 Gemini | 未开始 |
 | 02 | 按既定第三方审计计划 | 待提交 | 未开始 |
 | 03 | 按既定第三方审计计划 | 待提交 | 未开始 |
@@ -71,6 +71,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 
 达到门槛后，才建立统一问题总表，按固定基线逐项复核。第三方报告本身不是修复授权，也不自动构成缺陷成立证据。
 
-## 7. 当前下一步
+## 7. 01B 材料记录
 
-只推进 01B 的第三方盲审材料准备和提交。提示词不得透露我方此前的任何具体技术观察；先要求 Gemini 核验文件完整性，再进行 Python/Android 协议一致性审计。01B 报告收回后只登记、归档，不做我方技术复核，继续后续第三方批次。
+- 材料文件：`docs/audit-materials/LAN_P2P_GEMINI_01B_PYTHON_ANDROID_MATERIALS_20261217.txt`
+- 固定基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`
+- 材料分支：`audit/lan-p2p-third-party-package-20261217`
+- 材料提交：`898fdd742c64440d95b75928b0167407491648e8`
+- 包含完整 `lan_p2p_core.py`（2474 行）、完整 `tests/test_lan_p2p_transfer_cross_language.py`（92 行）、完整 Android `LanP2pProtocol.java`（364 行），以及 `tests/test_lan_p2p_core.py` 的原始行号节选（4880–5030、5810–5940、6740–6810）。该测试文件总计 9657 行，明确标注为节选，不能声称完整审阅。
+- 各源文件 blob SHA 已写入材料文件清单；材料文件内包含完整性要求和固定基线信息。
+- GitHub 文件：[01B 审计材料](https://github.com/shua00/rebackmyphone3/blob/audit/lan-p2p-third-party-package-20261217/docs/audit-materials/LAN_P2P_GEMINI_01B_PYTHON_ANDROID_MATERIALS_20261217.txt)。
+
+## 8. 当前下一步
+
+由用户在独立 Gemini 会话中提交 01B 材料，避免与 01A 对话上下文相互锚定。提示词只要求核验文件完整性并审计所提交的 Python/Android 实现和测试，不包含任何我方观察或预设结论。01B 报告收回后只登记、原样归档，不做我方技术复核，继续后续第三方批次。
