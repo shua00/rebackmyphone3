@@ -661,5 +661,21 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **真实执行路径**：测试在临时目录副本中导入三个服务模块，数据库与诊断日志均隔离到临时目录；启动每个服务真实 `_retry_deferred_v2_peer_recoveries()` 循环，经过真实 `scan_recovery_peer_snapshot`、`process_recovery_work_batch` 与该服务的 `_resume_pending_v2_for_peer()`，调用真实 core packet/fragment sender 并通过 UDP loopback 接收。
 - **确定性竞态注入**：只在 scan helper 的 due-loader 测试 seam 中，在 due scan 已取得旧 active peer 后将 Peer endpoint 更新为 B 并置为 suspect/expired；scan 实现、服务 worker、恢复发送函数和 UDP socket 路径均使用项目真实代码。
 - **覆盖设计**：三个服务分别覆盖 active endpoint 正向控制，以及 short message + 已有 fragment progress 的恢复竞态；核对数据报数量、消息 ID、类型、实际接收 endpoint，并检查 B 仍未通过 active-route 验证。每种场景逐服务运行。
-- **执行状态**：测试与专用 workflow 已提交；尚未创建触发标记，尚未运行 CI。当前结果不得写作集成测试通过。
+- **执行状态**：测试与专用 workflow 已提交并执行；初始端口配置问题及最终成功证据见第 45 节。
 - **边界**：只修改审计分支测试/工作流/文档；不修改生产运行时代码，不触发 build.yml，不合并、不部署、不构建 APK、不进行真机验收。最终执行结果与证据级别将在本节后续补记。
+
+
+## 45. U-28 三个 Python 服务真实恢复 worker 集成验证通过（2026-12-17）
+
+- **第七阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_SEVENTH_STAGE_U28_REAL_WORKER_INTEGRATION_20261217.md`，提交 `b90f0deadfc4150a56e67c0bc5ddff4973c0de15`。
+- **最终测试文件**：`tests/test_u28_recovery_worker_integration.py`，blob SHA `27fd127152d58717ac7d9ffbc989a29ce8c31932`。
+- **专用 workflow**：`.github/workflows/u28-recovery-worker-integration.yml`，blob SHA `a746ce9d3ececde84ac4d5ba5df4ef52b2d6a3d7`。
+- **最终 Run**：[50089711341](https://github.com/shua00/rebackmyphone3/actions/runs/50089711341)，head SHA `4b1eae1f1457d74deac3600d33435134f54fb03a`，最终状态 `completed / success`。
+- **完整 Job 结果**：checkout、Python 3.13.18 setup、py_compile、6 项 unittest、Artifact 上传和 post-job cleanup 全部 success。
+- **测试结果**：`Ran 6 tests in 0.804s / OK`。六项分别覆盖 chat.py、rescue2.py、server2.py 的 active endpoint 正向控制，以及三个服务各自的 short message + fragment retry route-change race。每项均显式断言真实 `_resume_pending_v2_for_peer()` 回调接收到预期 peer 和 snapshot endpoint。
+- **数据报证据**：每个场景检查 1 个短消息包和 8 个分片包的类型、message_id、数量和实际 UDP 接收端。正向控制发至 active endpoint A；竞态场景发至 endpoint B，且 B 在发送时仍是 suspect/expired，`peer_endpoint_matches()` 不认定 B 为 active route。
+- **最终日志 Artifact**：[u28-worker-integration-log](https://github.com/shua00/rebackmyphone3/actions/runs/50089711341/artifacts/17132287674)，Artifact ID `17132287674`，SHA-256 `4187d051f12cfcb4436830ac361d59457e93dcb83abe0c19f7d2e9b1f1430041`，保留至 2026-12-31。
+- **失败校准记录**：Run `50088635216` 和 `50089241936` 使用随机 ephemeral 端口，未通过生产 `is_supported_peer_udp_port()` 准入，故 worker 没有进入 resume callback。诊断确认是 harness 端口配置错误，不是生产代码回归。测试改用协议允许的 8887/8888 后通过；没有放宽生产准入或改运行时逻辑。Run `50089543585` 已先验证端口校准；最终 Run `50089711341` 再以 6 个独立测试和显式 resume callback 断言完成最终确认。
+- **证据升级**：U-28 从 core helper SQLite/UDP loopback 复现，升级为三个 Python 服务真实恢复 worker 的 SQLite/UDP loopback 集成复现；维持 Medium。
+- **生产隔离复核**：`feature/lan-p2p-v2-only` 与基准 `3fd17977792e273d9822a66073762afbdc2f658b` 仍为 `identical`（ahead 0 / behind 0）。审计分支与固定源码基线的新增文件均为审计材料、报告、测试、workflow 和触发标记；未修改生产源码。build.yml 未修改、未触发；未构建 APK、未部署、未连接设备。
+- **下一门槛**：另行提出最小 endpoint provenance/pinning 修复方案，保留合法历史 endpoint 恢复能力，并使用本批 6 项集成测试做修复前后回归。当前没有实施生产修复；合并、部署、构建和真机验收仍需单独授权。
