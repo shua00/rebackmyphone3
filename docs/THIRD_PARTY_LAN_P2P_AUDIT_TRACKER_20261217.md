@@ -947,3 +947,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u18-message-id-controls-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50184796764/artifacts/17176407626)，ID `17176407626`，SHA-256 `ed79fcfd55df32622478fda85c0844b32bff1db976deecc906d387226a20bf85`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-19（RouteBinding accessor 只检查 listenerGeneration，未直接比较完整 PathVersion；需区分 API 契约局部缺口与 TrackingService 发送边界二次校验是否足够）；U-18 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 64. U-19 RouteBinding accessor / PathVersion 完整性核验完成（2026-12-18）
+
+- **第二十六阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_SIXTH_STAGE_U19_PATHVERSION_ACCESSOR_20261218.md`，提交 `3ea71c42ead7c078cc8223508b214b256f62937e`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanChatPathRegistry.java` source baseline verified；`TrackingService.java` blob `8aeaad3e948101b33b96a433397d3ed4d30f9d61`。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanPathVersionAccessorAuditTest.java`；专用 workflow `.github/workflows/u19-path-version-accessor-audit.yml`；marker `.audit/U19_PATH_VERSION_ACCESSOR_RUN`。
+- **最终 Run**：[50185394258](https://github.com/shua00/rebackmyphone3/actions/runs/50185394258)，head SHA `feeddeb968e9a47f6807214d7824293498346557`，`completed / success`。JDK17、Gradle8.4；1/1 JUnit 通过。
+- **运行确认**：同一路径 fingerprint + 同 numeric generation，但 serviceEpoch 不同的 listener replacement 后，旧 binding 的 `isCurrentAndUsable()` 仍 true；`registry.isCurrentBinding()` 正确 false。
+- **调用链校准**：TrackingService fallback、send binding、route admission、commit binding 等主要路径均在弱 accessor 后执行 `isCurrentBinding()`；`LanAdaptiveRouteSelector` 也按 registry 完整检查过滤候选。未发现当前 send boundary 只依赖弱 accessor 的路径。
+- **结论/评级**：U-19 API 契约局部缺口运行确认，Low。属于防止未来调用者误用的 API/documentation/test hardening，不是当前已证实 stale-route payload send 漏洞。
+- **Artifact**：[u19-path-version-accessor-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50185394258/artifacts/17176654986)，ID `17176654986`，SHA-256 `7c4da584618af8e2bba5febdf5cd65e162ee3d998a1de4e306e795f559533539`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-20（snapshotFingerprint 使用分隔符拼接而非无歧义编码；检查实际 Android interfaceName/Network 字符集是否存在可达碰撞）；U-19 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
