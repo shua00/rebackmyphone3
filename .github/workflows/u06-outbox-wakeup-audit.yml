@@ -1,0 +1,38 @@
+name: U-06 Outbox recovery wake audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U06_OUTBOX_WAKE_RUN
+permissions:
+  contents: read
+jobs:
+  u06-outbox-wake:
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile service modules and test
+        run: python -m py_compile lan_p2p_core.py chat.py rescue2.py tests/test_u06_outbox_wakeup.py
+      - name: Run U-06 deterministic idle-worker tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u06_outbox_wakeup.py' -v 2>&1 | tee u06-outbox-wake.log
+      - name: Upload evidence log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u06-outbox-wake-log
+          path: u06-outbox-wake.log
+          if-no-files-found: warn
+          retention-days: 14
