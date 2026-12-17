@@ -1,0 +1,2058 @@
+# Gemini 04B3 source material
+# Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+# Original path: server2.py
+# Source blob SHA: a34de7b1cd28ce62858fb3b355f7296106b540ef
+# Original physical line count: 6145
+# Source character count: 324533
+# Segment: 2050-4098 (2049 lines)
+# BEGIN SOURCE
+        try:
+            stored = store_incoming_chat_fragment(CHAT_DEDUP_DB, "server2", sender, envelope)
+        except LanP2PStorageError as exc:
+            _diag_event("chat_fragment_rx", message_id=message_id, peer_id=sender,
+                        source_ip=addr[0], source_port=int(addr[1]),
+                        status="persistence_error", error_type=type(exc).__name__)
+            with print_lock:
+                print(f"⚠️ server2 fragment persistence failed: {type(exc).__name__}")
+            return
+        _diag_event("chat_fragment_rx", message_id=message_id, peer_id=sender,
+                    source_ip=addr[0], source_port=int(addr[1]), status=stored,
+                    fragment_index=envelope.get("fragment_index"),
+                    fragment_count=envelope.get("fragment_count"))
+        if stored == "rejected":
+            return
+        fragment_index = int(envelope.get("fragment_index", -1))
+        fragment_ack = {"type": "chat.fragment.ack", "sender_peer_id": PEER_NODE_ID,
+                        "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
+                        "target_peer_id": sender, "message_id": message_id,
+                        "fragment_index": fragment_index, "status": "received"}
+        if stored != "complete_duplicate":
+            try:
+                sock.sendto(encode_packet(fragment_ack, RESCUE_SECRET), addr)
+                _diag_event("chat_fragment_ack_tx", message_id=message_id, peer_id=sender,
+                            fragment_index=fragment_index, destination_ip=addr[0],
+                            destination_port=int(addr[1]), status="sent")
+            except OSError as ack_error:
+                _diag_event("chat_fragment_ack_tx", message_id=message_id, peer_id=sender,
+                            fragment_index=fragment_index, destination_ip=addr[0],
+                            destination_port=int(addr[1]), status="failed",
+                            error_type=type(ack_error).__name__)
+                return
+        cached = load_incoming_chat_fragments(CHAT_DEDUP_DB, "server2", sender, message_id)
+        if not cached or len(cached) != int(envelope.get("fragment_count", -1)):
+            return
+        try:
+            body = assemble_chat_fragments(cached)
+        except ValueError as exc:
+            with print_lock:
+                print(f"⚠️ server2 fragment reassembly failed: {type(exc).__name__}")
+            return
+        claim_result = _claim_chat_message(sender, message_id, body)
+        if claim_result is None:
+            _diag_event("chat_message_reassembled", message_id=message_id, peer_id=sender,
+                        source_ip=addr[0], source_port=int(addr[1]), persisted=False)
+            return
+        _diag_event("chat_message_reassembled", message_id=message_id, peer_id=sender,
+                    source_ip=addr[0], source_port=int(addr[1]), persisted=True,
+                    duplicate=not bool(claim_result))
+        record_peer(CHAT_DEDUP_DB, "server2", sender,
+                    envelope.get("sender_peer_type", "unknown"),
+                    envelope.get("service_id", ""), addr[0], addr[1], "suspect")
+        final_ack = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
+                     "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
+                     "target_peer_id": sender, "message_id": message_id, "status": "stored"}
+        try:
+            sock.sendto(encode_packet(final_ack, RESCUE_SECRET), addr)
+            _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
+                        destination_ip=addr[0], destination_port=int(addr[1]), status="sent")
+        except OSError as ack_error:
+            _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
+                        destination_ip=addr[0], destination_port=int(addr[1]), status="failed",
+                        error_type=type(ack_error).__name__)
+            return
+        if not claim_result:
+            return
+        now_ms = int(datetime.datetime.now().timestamp() * 1000)
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        with state_lock:
+            if sender not in ALL_DEVICES_STATUS:
+                ALL_DEVICES_STATUS[sender] = {"device_id": sender, "received_at": now_ms,
+                    "network": {}, "battery": {"level": "?"}}
+            info = ALL_DEVICES_STATUS[sender]
+            if not info.get("network"): info["network"] = {}
+            info["udp_source_ip"] = addr[0]
+            info["received_at"] = now_ms
+            info.pop("offline_alerted", None)
+            info["last_chat"] = now_ms
+            CHAT_MESSAGES.append({"time": ts, "sender": display_sender, "content": body})
+            if len(CHAT_MESSAGES) > 100: CHAT_MESSAGES.pop(0)
+        with print_lock:
+            print(f"\\n🗣️ [对讲机] {display_sender} (来自IP: {addr[0]}) 说: {body}")
+        return
+    if packet_type != "chat.message":
+        return
+    target = envelope.get("target_peer_id", "*")
+    if target not in ("*", PEER_NODE_ID):
+        return
+    message_id = str(envelope.get("message_id") or "")
+    body = str(envelope.get("body") or "")
+    if not sender or not message_id:
+        return
+    # Every authenticated v2 message is persisted before it can receive a stored ACK.
+    # Display names are presentation metadata, never sender identity or a persistence bypass.
+    claim_result = _claim_chat_message(sender, message_id, body)
+    if claim_result is None:
+        _diag_event("chat_message_rx", message_id=message_id, peer_id=sender,
+                    source_ip=addr[0], source_port=int(addr[1]), persisted=False)
+        return
+    _diag_event("chat_message_rx", message_id=message_id, peer_id=sender,
+                source_ip=addr[0], source_port=int(addr[1]), persisted=True,
+                duplicate=not bool(claim_result))
+    record_peer(CHAT_DEDUP_DB, "server2", sender, envelope.get("sender_peer_type", "unknown"),
+                envelope.get("service_id", ""), addr[0], addr[1], "suspect")
+    ack_packet = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
+                  "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
+                  "target_peer_id": sender, "message_id": message_id, "status": "stored"}
+    try:
+        ack_bytes = encode_packet(ack_packet, RESCUE_SECRET)
+        ack_sent = sock.sendto(ack_bytes, addr)
+        _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
+                    destination_ip=addr[0], destination_port=int(addr[1]),
+                    bytes=ack_sent, status="sent")
+    except OSError as ack_error:
+        _diag_event("chat_ack_tx", message_id=message_id, peer_id=sender,
+                    destination_ip=addr[0], destination_port=int(addr[1]), status="failed",
+                    error_type=type(ack_error).__name__)
+    if not claim_result:
+        return
+    now_ms = int(datetime.datetime.now().timestamp() * 1000)
+    ts = datetime.datetime.now().strftime("%H:%M:%S")
+    with state_lock:
+        if sender not in ALL_DEVICES_STATUS:
+            ALL_DEVICES_STATUS[sender] = {"device_id": sender, "received_at": now_ms,
+                "network": {}, "battery": {"level": "?"}}
+        info = ALL_DEVICES_STATUS[sender]
+        if not info.get("network"): info["network"] = {}
+        info["udp_source_ip"] = addr[0]
+        info["received_at"] = now_ms
+        info.pop("offline_alerted", None)
+        info["last_chat"] = now_ms
+        CHAT_MESSAGES.append({"time": ts, "sender": display_sender, "content": body})
+        if len(CHAT_MESSAGES) > 100: CHAT_MESSAGES.pop(0)
+    with print_lock:
+        print(f"\\n🗣️ [对讲机] {display_sender} (来自IP: {addr[0]}) 说: {body}")
+
+
+def send_udp_chat_from_listener(command_str, target_ip):
+    """Send chat from the bound 8887 socket so recipient ACKs return to udp_listener."""
+    sock = UDP_LISTENER_SOCKET
+    if sock is None or sock.fileno() < 0:
+        return 0
+    try:
+        data = command_str.encode("utf-8")
+        with UDP_CHAT_SEND_LOCK:
+            sock.sendto(data, (target_ip, UDP_DEVICE_PORT))
+        return 1
+    except OSError as e:
+        with print_lock:
+            print(f"⚠️ server2 chat UDP send failed to {target_ip}: {type(e).__name__}")
+        return 0
+
+
+def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
+    """Send persisted server2 chat via the short packet fast path or selective fragments."""
+
+    def _wake_retry_scheduler():
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_WAKE_EVENT.set()
+    sock = UDP_LISTENER_SOCKET
+    if sock is None or sock.fileno() < 0:
+        return 0
+    try:
+        envelope = decode_packet(command_str.encode("utf-8"), RESCUE_SECRET)
+        message_id = str(envelope.get("message_id") or "")
+        if not message_id or envelope.get("type") != "chat.message":
+            return 0
+        stored = load_outgoing_message(CHAT_DEDUP_DB, "server2", message_id)
+        if stored is None:
+            return 0
+        body = stored["body"]
+        created = stored["created_at_ms"]
+        discovery_pending = stored.get("state") == "discovery_pending"
+        needs_discovery_destinations = bool(discovery_pending or not fixed_target_ids)
+        if needs_discovery_destinations:
+            discovery_addresses = list(_lan_discovery_broadcast_addresses())
+            discovery_destinations = build_chat_discovery_destinations(
+                discovery_addresses, UDP_LISTEN_PORT)
+            destination_labels = ["{}:{}".format(ip, port) for ip, port in discovery_destinations]
+            interface_snapshot = _server2_interface_snapshot()
+        else:
+            discovery_addresses = []
+            discovery_destinations = []
+            destination_labels = []
+            interface_snapshot = []
+        packet = dict(envelope)
+        packet.pop("_outbox_long", None)
+        packet["body"] = body
+        try:
+            raw = encode_packet(packet, RESCUE_SECRET)
+            long_message = False
+        except ValueError:
+            long_message = True
+        _diag_event("chat_dispatch_begin", message_id=message_id,
+                    fixed_target_ids=list(fixed_target_ids or []),
+                    outbox_state=stored.get("state"), discovery_window=discovery_pending,
+                    long_message=long_message, destinations=destination_labels,
+                    interfaces=interface_snapshot)
+
+        if fixed_target_ids:
+            if long_message:
+                # Open the GROUPCAST admission window before fixed-target ACKs can
+                # change the aggregate state from discovery_pending.
+                discovery_sent = 0
+                if discovery_pending:
+                    discovery_sent = send_discovery_fragment_window(
+                        sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
+                        discovery_destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
+                        RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
+                        display_name="Web_Console")
+                active_targets = {
+                    row["peer_id"]: row
+                    for row in load_active_pending_targets(CHAT_DEDUP_DB, "server2", message_id)
+                }
+                fixed_sent = 0
+                for peer_id in fixed_target_ids:
+                    peer = active_targets.get(str(peer_id))
+                    if not peer or not peer.get("endpoint_ip"):
+                        continue
+                    port = int(peer.get("endpoint_port") or 0)
+                    if not is_supported_peer_udp_port(port):
+                        continue
+                    fixed_sent += send_outgoing_fragment_window(
+                        sock, CHAT_DEDUP_DB, "server2", message_id, str(peer_id),
+                        body, created, (peer["endpoint_ip"], port), PEER_NODE_ID,
+                        "server2", PEER_NODE_ID, RESCUE_SECRET,
+                        send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
+                        mark_attempt=True, allow_fast_retry=True)
+                sent = fixed_sent + discovery_sent
+                _diag_event("chat_dispatch_result", message_id=message_id,
+                            fixed_target_ids=list(fixed_target_ids),
+                            outbox_state=stored.get("state"), long_message=True,
+                            fixed_unicast_sent=fixed_sent,
+                            discovery_sent=discovery_sent,
+                            destinations=destination_labels if discovery_pending else [])
+                _wake_retry_scheduler()
+                return sent
+            discovery_sent = 0
+            if discovery_pending:
+                discovery_sent = send_discovery_broadcast_with_retries(
+                    sock, CHAT_DEDUP_DB, "server2", message_id, raw, discovery_destinations,
+                    send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+            fixed_sent = send_outbox_to_active_peers(
+                sock, CHAT_DEDUP_DB, "server2", message_id, packet, RESCUE_SECRET,
+                send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
+            sent = fixed_sent + discovery_sent
+            _diag_event("chat_dispatch_result", message_id=message_id,
+                        fixed_target_ids=list(fixed_target_ids),
+                        outbox_state=stored.get("state"), long_message=False,
+                        fixed_unicast_sent=fixed_sent, discovery_sent=discovery_sent,
+                        destinations=destination_labels if discovery_pending else [])
+            _wake_retry_scheduler()
+            return sent
+
+        if long_message:
+            sent = send_discovery_fragment_window(
+                sock, CHAT_DEDUP_DB, "server2", message_id, body, created,
+                discovery_destinations, PEER_NODE_ID, "server2", PEER_NODE_ID,
+                RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
+                display_name="Web_Console")
+        else:
+            sent = send_discovery_broadcast_with_retries(
+                sock, CHAT_DEDUP_DB, "server2", message_id, raw, discovery_destinations,
+                send_lock=UDP_CHAT_SEND_LOCK, attempts=3, retry_delay_seconds=0.25)
+        _diag_event("chat_dispatch_result", message_id=message_id, fixed_target_ids=[],
+                    outbox_state=stored.get("state"), long_message=long_message,
+                    fixed_unicast_sent=0, discovery_sent=sent,
+                    destinations=destination_labels)
+        _wake_retry_scheduler()
+        return sent
+    except Exception as e:
+        _diag_event("chat_dispatch_error", error_type=type(e).__name__)
+        with print_lock:
+            print(f"⚠️ server2 v2 chat send retained in Outbox: {type(e).__name__}")
+        return 0
+
+
+_V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
+    _handle_authenticated_v2_packet,
+    "server2",
+    on_error=lambda exc, lane: print(
+        "LAN packet handler failed (server2/" + lane + "): " + type(exc).__name__))
+
+
+def _handle_process_signal(signum, frame):
+    _V2_STOP_EVENT.set()
+    sock = UDP_LISTENER_SOCKET
+    if sock is not None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    raise SystemExit(128 + int(signum))
+
+
+def _install_shutdown_handlers():
+    signal.signal(signal.SIGTERM, _handle_process_signal)
+    signal.signal(signal.SIGINT, _handle_process_signal)
+    # Windows service processes receive CTRL_BREAK_EVENT as SIGBREAK.
+    # Register it explicitly so CI/service shutdown follows the same cleanup
+    # path as POSIX SIGTERM instead of requiring TerminateProcess.
+    windows_break = getattr(signal, "SIGBREAK", None)
+    if windows_break is not None:
+        signal.signal(windows_break, _handle_process_signal)
+
+
+atexit.register(_V2_PACKET_DISPATCHER.close)
+
+
+def udp_listener():
+    global UDP_LISTENING, UDP_LISTENER_SOCKET
+    while not _V2_STOP_EVENT.is_set():
+        udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        try:
+            udp_sock.bind(('0.0.0.0', UDP_LISTEN_PORT))
+            udp_sock.settimeout(0.5)
+            if not _V2_PACKET_DISPATCHER.start():
+                raise RuntimeError("LAN packet dispatcher workers did not become ready")
+            UDP_LISTENER_SOCKET = udp_sock
+            _V2_LISTENER_READY_EVENT.set()
+            _start_v2_recovery_retry_worker()
+            UDP_LISTENING = True
+            broadcast_addresses = _lan_discovery_broadcast_addresses()
+            announced = send_startup_peer_beacon(
+                udp_sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
+                UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], broadcast_addresses,
+                db_path=CHAT_DEDUP_DB, receiver_scope="server2")
+            _diag_event("udp_listener_ready", build_version=BUILD_VERSION,
+                        bind_address="0.0.0.0", listen_port=UDP_LISTEN_PORT,
+                        interfaces=_server2_interface_snapshot(),
+                        broadcast_addresses=list(broadcast_addresses),
+                        startup_beacon_sent=announced)
+            print(f"🎧 UDP 监听已启动 port={UDP_LISTEN_PORT}，等待局域网对讲机消息...")
+            print(f"📡 server2 startup peer beacon sent={announced}")
+            while not _V2_STOP_EVENT.is_set():
+                try:
+                    data, addr = udp_sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
+                except Exception as recv_err:
+                    if _V2_STOP_EVENT.is_set():
+                        break
+                    # A failed recvfrom may indicate a closed/broken socket. Leave the
+                    # receive loop so the outer handler/finally closes it and rebinds.
+                    print(f"⚠️ UDP recvfrom 异常，退出当前 socket 并重新绑定: {recv_err}")
+                    raise
+                # Decode/authenticate here; durable handling runs on bounded lanes.
+                if data[:1] == b"{":
+                    _diag_event("udp_v2_datagram_received", source_ip=addr[0],
+                                source_port=addr[1], bytes=len(data),
+                                listen_port=UDP_LISTEN_PORT)
+                    try:
+                        envelope = decode_packet(data, RESCUE_SECRET)
+                    except ValueError as decode_error:
+                        _diag_event("udp_v2_packet_rejected", logging.WARNING,
+                                    source_ip=addr[0], source_port=addr[1],
+                                    bytes=len(data), listen_port=UDP_LISTEN_PORT,
+                                    error_type=type(decode_error).__name__,
+                                    error_reason=str(decode_error)[:160])
+                        envelope = None
+                    if envelope is not None:
+                        packet_type = envelope.get("type", "unknown")
+                        _diag_event("udp_v2_packet_authenticated", source_ip=addr[0],
+                                    source_port=addr[1], bytes=len(data),
+                                    listen_port=UDP_LISTEN_PORT, packet_type=packet_type)
+                        if not _V2_PACKET_DISPATCHER.submit(envelope, udp_sock, addr):
+                            _diag_event("udp_v2_dispatch_queue_full", logging.WARNING,
+                                        source_ip=addr[0], source_port=addr[1],
+                                        listen_port=UDP_LISTEN_PORT, packet_type=packet_type)
+                            print("⚠️ server2 LAN packet queue full; sender retry required: " + str(packet_type))
+                        continue
+        except OSError as e:
+            if _V2_STOP_EVENT.is_set():
+                break
+            if e.errno in (98, 10048) or "Address already in use" in str(e):
+                print(f"❌ udp 8888 bind 失败: {e}，10s 后重试")
+                try: udp_sock.close()
+                except Exception: pass
+                time.sleep(10)
+                continue
+            else:
+                print(f"❌ UDP 监听绑定失败: {e}")
+                time.sleep(5)
+                continue
+        except Exception as e:
+            if _V2_STOP_EVENT.is_set():
+                break
+            print(f"❌ UDP 监听异常: {e}")
+            time.sleep(5)
+            continue
+        finally:
+            UDP_LISTENING = False
+            if UDP_LISTENER_SOCKET is udp_sock:
+                UDP_LISTENER_SOCKET = None
+                _V2_LISTENER_READY_EVENT.clear()
+            try: udp_sock.close()
+            except Exception: pass
+
+
+def offline_detector():
+    """
+    失联检测：每 5 分钟扫描一次，超过统一可配置阈值未上报告警并排队兜底指令。
+
+    ★ 2026-11-07 修复：
+      1) 死锁：原代码在持有 print_lock 时调用 enqueue_command，后者内部再拿 print_lock，
+         threading.Lock 不可重入 -> 检测线程永久卡死。
+      2) 重复告警：原代码 info 是 dict 快照，info['offline_alerted'] = True 未写回
+         ALL_DEVICES_STATUS，导致每轮扫描重复告警、重复排队。
+      现改为：先在 state_lock 下做快照并释放，处理时单独加锁，并把 offline_alerted 写回全局。
+    """
+    while True:
+        try:
+            time.sleep(300)
+            now = int(datetime.datetime.now().timestamp() * 1000)
+            with state_lock:
+                devices_snapshot = [(k, dict(v)) for k, v in ALL_DEVICES_STATUS.items()]
+            for dev_id, info in devices_snapshot:
+                last_seen = info.get('received_at', 0)
+                gap_min = (now - last_seen) // 60000
+                already_alerted = info.get('offline_alerted', False)
+
+                if gap_min * 60 > MANAGE_OFFLINE_THRESHOLD_S and not already_alerted:
+                    should_alert = False
+                    with state_lock:
+                        current = ALL_DEVICES_STATUS.get(dev_id)
+                        if current and current.get('received_at', 0) == last_seen and not current.get('offline_alerted', False):
+                            current['offline_alerted'] = True
+                            should_alert = True
+                    if not should_alert:
+                        continue
+                    with print_lock:
+                        print(f"\n🚨 【失联告警】{dev_id} 已 {gap_min // 60} 小时 {gap_min % 60} 分钟未上报！")
+                    # 删除与兜底入队串行化：设备已从列表删除时，不再新建残留指令。
+                    queued_a = enqueue_command(dev_id, "force_report", "", require_device=True)
+                    queued_b = enqueue_command(dev_id, "restart_udp", "", require_device=True)
+                    if queued_a or queued_b:
+                        with print_lock:
+                            print(f"📋 [兜底] 已为 {dev_id} 排队 force_report 和 restart_udp 指令")
+
+                elif gap_min * 60 <= MANAGE_OFFLINE_THRESHOLD_S and already_alerted:
+                    with state_lock:
+                        if dev_id in ALL_DEVICES_STATUS:
+                            ALL_DEVICES_STATUS[dev_id]['offline_alerted'] = False
+                    with print_lock:
+                        print(f"\n✅ 【恢复】{dev_id} 已恢复上报")
+        except Exception as e:
+            with print_lock:
+                print(f"⚠️ 失联检测异常: {e}")
+
+
+
+def resolve_history_ts(data, now_ms):
+    """★ 2026-11-20 [C1] 修复：history 表时间基准两端统一。
+    旧版单条分支用 received_at（服务端接收时刻）、批量分支用 timestamp（客户端采集时刻），
+    同一条离线记录走批量还是走降级逐条，落进 history 的时间可相差数小时 → 轨迹回放时序错乱。
+    统一口径：优先采用客户端 timestamp，缺失/越界才回落到服务端时刻，并兼容秒级时间戳。"""
+    ts = data.get("timestamp")
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return int(now_ms)
+    ts = int(ts)
+    if 0 < ts < 10000000000:                  # 秒级时间戳兼容
+        ts *= 1000
+    if ts <= 0 or ts > now_ms + 86400000:     # 0 / 未来超过 1 天，视为不可信
+        return int(now_ms)
+    return ts
+
+
+def save_history(dev_id, lat, lng, ts):
+    if lat is None or lng is None: return
+    with db_write_lock:
+        conn = None
+        try:
+            conn = sqlite3.connect('track_history.db', timeout=10)
+            c = conn.cursor()
+            # ★ 2026-11-20 [B2] 幂等去重：客户端「服务端已入库但响应超时 / JSON 不可解析」时会整批重发，
+            #   history 此前没有任何幂等键 → 写出完全重复的轨迹点。此处按
+            #   (device_id, timestamp, lat, lng) 四元组全等判重：只有真正重复的「同一时刻同一坐标」
+            #   才被跳过，正常移动轨迹（时刻或坐标任一不同）完全不受影响。
+            dup = c.execute("SELECT 1 FROM history WHERE device_id=? AND timestamp=? AND lat=? AND lng=? LIMIT 1",
+                            (dev_id, ts, lat, lng)).fetchone()
+            if dup:
+                return
+            c.execute("INSERT INTO history VALUES (?, ?, ?, ?)", (dev_id, lat, lng, ts))
+            conn.commit()
+        except Exception: 
+            pass
+        finally:
+            if conn:
+                try: conn.close()
+                except Exception: pass
+
+
+def format_loc_time(ts_ms):
+    if not ts_ms: return "N/A"
+    try:
+        dt = datetime.datetime.fromtimestamp(ts_ms / 1000.0)
+        seconds = int((datetime.datetime.now() - dt).total_seconds())
+        if seconds < 0: ago = "刚刚"
+        elif seconds < 60: ago = f"{seconds}秒前"
+        elif seconds < 3600: ago = f"{seconds // 60}分钟前"
+        elif seconds < 86400: ago = f"{seconds // 3600}小时前"
+        else: ago = f"{seconds // 86400}天前"
+        return f"{dt.strftime('%m-%d %H:%M:%S')} <br><span style='font-size:12px;color:#57606a;'>{ago}</span>"
+    except Exception: return "N/A"
+
+
+# ★ FIX-6 2026-11-18 [性能 P1]：get_local_ip 原先每次 smart_send 都跑一遍
+#   （最多 4 次 UDP connect，各 1s 超时；全失败还要同步读 /proc/net/fib_trie），
+#   而 send_udp_broadcast 内部 get_subnet_broadcast 会再调一次 —— 单次 /api/control 最多探测 2 轮。
+#   15 worker 的线程池下，外网抖动时几个慢请求就能把 worker 占满，表现为整站变慢。
+#   改为进程级 TTL 缓存（探测逻辑原样保留在 _detect_local_ip）。
+_LOCAL_IP_CACHE_TTL = 300
+_local_ip_cache = {"ip": None, "ts": 0.0}
+_local_ip_lock = threading.Lock()
+
+def _detect_local_ip():
+    """
+    终极全能全自动 IP 感知网关（0网络依赖 / 毫秒秒回 / 适应多网卡与公网任意切换）
+    完全根治因断网或网络抖动引发的线程打满与 503 崩溃。
+    修改时间 2026-11-19 21:39 
+    """
+    # 🌟 第一级纵深：高速虚拟套接字路由感知（全平台通用，完美保留原作者识别多网卡出口的优点）
+    # 依次探测：内网两条最常用保留广播网段 -> 两个公共外网 IP
+    # ★ FIX-D 2026-11-19：探测顺序回正为「公网 IP 优先 -> 私有广播址兜底」。
+    #   私有址（192.168.255.255 / 10.255.255.255）排在前会让「命中任意直连私有路由」的
+    #   网卡抢先胜出：装了 VPN（常见 10.0.0.0/8）、Docker/libvirt 网桥、多网卡机器上，
+    #   选到的是隧道/虚拟网卡 IP，而手机能连通的其实是默认路由那张物理网卡。
+    #   公网目标走默认路由，与原版行为一致；私有址只在断网/无默认路由时兜底。
+    for target_ip, target_port in [("8.8.8.8", 80), ("114.114.114.114", 53), ("192.168.255.255", 1), ("10.255.255.255", 1)]:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            # 关键设计：不设 settimeout！
+            # 系统路由表畅通时，connect瞬间在 0 毫秒内由内核返回结果（不产生任何公网流量和网络延迟）；
+            # 无论在 Win、Armbian 还是 Termux 下，若发生断网或无网关，内核会瞬间触发断路器抛出异常直接跳过。
+            s.connect((target_ip, target_port))
+            raw_ip = s.getsockname()
+            s.close()
+            # 严格验证并统一提取元组第 0 位的纯字符串 IP
+            if isinstance(raw_ip, tuple) and raw_ip and raw_ip[0]:
+                check_ip = raw_ip[0]
+                if (check_ip and not check_ip.startswith("127.") and check_ip != "0.0.0.0" and not check_ip.startswith("169.254.")):
+                    return check_ip
+        except Exception:
+            pass
+
+    # 🌟 第二级纵深：Linux/Armbian 底层硬核文件抓取（带 Windows 与 Termux 沙箱物理双保险）
+    try:
+        # 保险1: 隔离 Windows 系统（Win 无此文件系统，强开会闪退）
+        # 保险2: 隔离 Termux 系统（Android 沙箱无 root 权限强读此文件会触发 PermissionError 闪退）
+        if os.path.exists("/proc/net/fib_trie") and not os.path.exists("/data/data/com.termux"):
+            # ★ FIX-B 2026-11-19：必须取 "host LOCAL" 那一行的【上一行】才是本机主机地址。
+            #   fib_trie 里第一个出现的非 127/0/169.254 地址是【网段地址】，不是本机 IP：
+            #     +-- 10.193.176.0/20  <- 网段地址（旧实现误返回它）
+            #        |-- 10.193.189.58 <- 本机地址
+            #           /32 host LOCAL
+            #   实测本机：旧实现返回 10.193.176.0（错），本实现返回 10.193.189.58（对）。
+            #   错值会连带污染 get_subnet_broadcast()（算出 10.193.176.255，/20 真实广播址
+            #   应为 10.193.191.255 -> UDP 信令静默丢失）、smart_send 的 local_prefix
+            #   （本网段设备被误判为 remote）与媒体 URL 兜底。
+            with open("/proc/net/fib_trie", "r") as f:
+                lines = f.readlines()
+            for i, line in enumerate(lines):
+                if "LOCAL" in line and i > 0:
+                    m = re.search(r"(\d+\.\d+\.\d+\.\d+)", lines[i - 1])
+                    if m:
+                        ip = m.group(1)
+                        if (ip != "0.0.0.0" and not ip.startswith("127.") and not ip.startswith("169.254.")):
+                            return ip
+    except Exception:
+        pass
+
+    # 🌟 第三级纵深：Termux 与 Windows 物理断网状态下的系统主机名高级反查
+    try:
+        # 再次通过系统特征安全拦截 Android/Termux，防止触发 Android 底层的 SELinux 权限红线引发闪退
+        if not os.path.exists("/data/data/com.termux"):
+            ip = socket.gethostbyname(socket.gethostname())
+            if isinstance(ip, str) and not ip.startswith("127.") and ip != "0.0.0.0" and not ip.startswith("169.254."):
+                return ip
+    except Exception:
+        pass
+
+    # 🌟 第四级纵深：在三大平台完全不连任何网络、不插网线、不开热点状态下的终极自愈纯字符串兜底
+    return "127.0.0.1"
+
+def resolve_device_udp_route(info, server_ip):
+    """返回 (LAN目标, UDP实测目标)。CIDR 仅用于诊断；握手验证完成前不据此启用 LAN 单播。"""
+    info = info if isinstance(info, dict) else {}
+    # 只有 UDP listener 实际观察到的来源地址才可作为单播候选；绝不使用 HTTP source_ip，
+    # 因为 Cloudflare Tunnel/反向代理地址并不是设备可回连地址。CIDR 仅在管理台展示。
+    udp_ip = info.get("udp_source_ip")
+    try:
+        udp_obj = ipaddress.ip_address(str(udp_ip))
+        if udp_obj.version == 4 and not (udp_obj.is_loopback or udp_obj.is_link_local
+                                         or udp_obj.is_multicast or udp_obj.is_unspecified):
+            return None, str(udp_obj)
+    except Exception:
+        pass
+    return None, None
+
+
+def get_local_ip(force_refresh=False):
+    """带 TTL 缓存的本机出口 IP。force_refresh=True 强制重探（切网/网卡热插拔时用）。"""
+    now = time.time()
+    with _local_ip_lock:
+        if (not force_refresh) and _local_ip_cache["ip"] and (now - _local_ip_cache["ts"]) < _LOCAL_IP_CACHE_TTL:
+            return _local_ip_cache["ip"]
+    ip = _detect_local_ip()
+    with _local_ip_lock:
+        _local_ip_cache["ip"] = ip
+        _local_ip_cache["ts"] = time.time()
+    return ip
+
+
+def get_subnet_broadcast():
+    ip = get_local_ip()
+    if ip.startswith("127.") or ip == "0.0.0.0": return "255.255.255.255"
+    parts = ip.split(".")
+    if len(parts) == 4: return ".".join(parts[:3]) + ".255"
+    return "255.255.255.255"
+
+
+def send_udp_broadcast(command_str, target_ip="255.255.255.255"):
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        is_full = (target_ip == "255.255.255.255")
+        is_subnet = target_ip.endswith(".255") and not is_full
+        if is_full:
+            subnet = get_subnet_broadcast()
+            if subnet != "255.255.255.255":
+                actual = subnet; targets = [subnet, "255.255.255.255"]
+            else:
+                actual = "255.255.255.255"; targets = ["255.255.255.255"]
+            repeats = UDP_ROUNDS_BROADCAST
+        elif is_subnet:
+            actual = target_ip; targets = [target_ip]; repeats = UDP_ROUNDS_BROADCAST
+        else:
+            actual = target_ip; targets = [target_ip]; repeats = UDP_ROUNDS_UNICAST
+        mode = " (广播)" if (is_full or is_subnet) else " (单播)"
+        with print_lock:
+            print(f"\n📡 [控制台] 发送至 {actual}{mode}: {command_str}")
+        sent_pkts = 0
+        for t in targets:
+            for _ in range(repeats):
+                try:
+                    sock.sendto(command_str.encode('utf-8'), (t, UDP_DEVICE_PORT))
+                    sent_pkts += 1
+                    time.sleep(0.05)
+                except Exception: pass
+        sock.close()
+        # ★ FIX-7 2026-11-18：返回真实发包数。旧版只要 socket 建得起就恒返 True，
+        #   使 smart_send 几乎永远 sent_any=True，/api/control 里
+        #   "UDP 未确认送达，已排队 N 条" 那条兜底分支成了死代码，
+        #   UI 一律弹"✅ 指令发送成功" —— 把"发出去了"报成"成功了"，误导运维。
+        return sent_pkts
+    except Exception as e:
+        with print_lock: print(f"发送失败: {e}")
+        return 0
+
+
+# ==================== 媒体 MIME 判定（v2.1）====================
+
+# ★ 2026-11-18 修复：补齐 webp/bmp/音频，杜绝“后缀与 Content-Type 不一致导致手机端不解码”
+MIME_BY_EXT = {
+    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.png': 'image/png', '.gif': 'image/gif',
+    '.webp': 'image/webp', '.bmp': 'image/bmp',
+    '.mp4': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+    '.mp3': 'audio/mpeg', '.aac': 'audio/aac', '.m4a': 'audio/mp4',
+    '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.wma': 'audio/x-ms-wma',
+    '.html': 'text/html; charset=utf-8', '.h5': 'text/html; charset=utf-8',
+}
+
+
+def get_media_mime(filename):
+    """根据后缀返回正确的 Content-Type，避免视频被当作图片发送"""
+    ext = os.path.splitext(filename)[1].lower()
+    return MIME_BY_EXT.get(ext, 'application/octet-stream')
+
+
+def sniff_media_ext(body_bytes):
+    """★ 2026-11-18 新增：用文件头魔数判定真实类型。
+    前端 fetch 上传时后缀来自文件名，用户改名/手机相册导出成 .heic/浏览器伪造 .png
+    都会让服务端写出“假 jpg”，手机端 BitmapFactory 直接 decode 出 null —— 表现就是推图不显示。
+    """
+    if not body_bytes or len(body_bytes) < 16:
+        return None
+    head = body_bytes[:16]
+    if head[:3] == b'\xff\xd8\xff':
+        return '.jpg'
+    if head[:8] == b'\x89PNG\r\n\x1a\n':
+        return '.png'
+    if head[:6] in (b'GIF87a', b'GIF89a'):
+        return '.gif'
+    if head[:2] == b'BM':
+        return '.bmp'
+    if head[:4] == b'RIFF' and body_bytes[8:12] == b'WEBP':
+        return '.webp'
+    if head[4:8] == b'ftyp':
+        return '.mp4'
+    if head[:4] == b'\x1a\x45\xdf\xa3':
+        return '.webm'
+    if head[:3] == b'ID3' or head[:2] in (b'\xff\xfb', b'\xff\xf3', b'\xff\xf2'):
+        return '.mp3'
+    if head[:4] == b'\x00\x00\x00' or head[4:8] == b'wAVe':
+        return '.wav'
+    if head[:5] in (b'<?xml', b'<!DOC', b'<html', b'<Html'):
+        return '.html'
+    return None
+
+
+def is_probably_image(ext):
+    return (ext or '') in ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp')
+
+
+# ==================== 主处理器 ====================
+
+def _channel_badge_html(ch, gap_min):
+    """
+    v2.0 补丁：生成通道健康度徽章 HTML。
+    返回空字符串表示不显示（旧版 APK 未上报 channel）。
+    """
+    if gap_min is not None and gap_min > (MANAGE_OFFLINE_THRESHOLD_S // 60):
+        return f"<span title='失联超过 {MANAGE_OFFLINE_THRESHOLD_S // 3600} 小时' style='color:#cf222e;font-size:13px;'>🔴 </span>"
+    if not ch:
+        return ""
+    health = ch.get("health", "")
+    if health == "good":
+        return "<span title='UDP 直连正常，对讲机可用' style='color:#2da44e;font-size:13px;'>📡 </span>"
+    if health == "degraded":
+        reasons = []
+        if not ch.get("udp_listening", True):
+            reasons.append("UDP 监听未启动")
+        q = ch.get("offline_queue_size", 0)
+        if isinstance(q, int) and q > 0:
+            reasons.append(f"离线队列积压 {q} 条")
+        elif isinstance(q, int) and q < 0:
+            reasons.append("离线队列状态未知")
+        cf = ch.get("consecutive_failures", 0) or 0
+        if cf > 0:
+            reasons.append(f"连续上报失败 {cf} 次")
+        tip = " / ".join(reasons) if reasons else "通道异常"
+        return (f"<span title='{html_lib.escape(tip)}' "
+                f"style='color:#bf8700;font-size:13px;'>🌐 </span>")
+    return ""
+
+
+BATCH_REPORT_MAX_ITEMS = 100  # 2026-11-20 POST /api/report_batch 单批最大条数，防大包拖慢 worker
+
+
+def handle_client(client_conn, client_addr):
+    try:
+        client_conn.settimeout(3.0)
+        try:
+            first_chunk = client_conn.recv(65536)
+        except socket.timeout:
+            return
+        if not first_chunk: return
+
+        client_conn.settimeout(10.0)
+        raw = bytearray(first_chunk)
+        # ★ 2026-11-20 [P0] 请求头单独限长；不完整头或超长头直接拒绝，避免无界拼接。
+        while b"\r\n\r\n" not in raw:
+            if len(raw) > HTTP_MAX_HEADER_BYTES:
+                client_conn.sendall(b"HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            chunk = client_conn.recv(8192)
+            if not chunk: break
+            raw.extend(chunk)
+        if b"\r\n\r\n" not in raw:
+            client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        header_part, _, body_part = bytes(raw).partition(b"\r\n\r\n")
+        if len(header_part) > HTTP_MAX_HEADER_BYTES:
+            client_conn.sendall(b"HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        header_text = header_part.decode('iso-8859-1', errors='replace')
+        headers = {}
+        for line in header_text.split("\r\n")[1:]:
+            if not line: continue
+            if ":" not in line:
+                client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            key, value = line.split(":", 1)
+            key = key.strip().lower()
+            value = value.strip()
+            if key in headers and key in ("content-length", "transfer-encoding"):
+                client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            headers[key] = value
+
+        # ★ 2026-11-20 [P0] 原生 Socket 入口明确只接收 Content-Length；拒绝未实现的 chunked，禁止误解析半截数据。
+        transfer_encoding = headers.get("transfer-encoding", "").lower()
+        if transfer_encoding:
+            client_conn.sendall(b"HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        content_length = 0
+        if "content-length" in headers:
+            raw_length = headers["content-length"]
+            if not raw_length.isdigit():
+                client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            content_length = int(raw_length)
+        if content_length > HTTP_MAX_BODY_BYTES:
+            client_conn.sendall(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        body_part = bytearray(body_part)
+        if len(body_part) > content_length:
+            body_part = body_part[:content_length]
+        while len(body_part) < content_length:
+            try:
+                chunk = client_conn.recv(min(65536, content_length - len(body_part)))
+            except socket.timeout:
+                client_conn.sendall(b"HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            if not chunk: break
+            body_part.extend(chunk)
+        BODY_TRUNCATED = (len(body_part) != content_length)
+        if BODY_TRUNCATED:
+            client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        body_part = bytes(body_part)
+        if not header_text: return
+
+        if header_text.startswith("OPTIONS"):
+            client_conn.sendall(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+
+        # ===== POST /api/report_batch =====
+        # ★ 2026-11-20 批量上报入口：手机端离线补发在弱网恢复时把多条记录打包成一次 HTTP 往返。
+        #   必须放在 POST /api/report 之前判定 —— 否则 "POST /api/report" 是
+        #   "POST /api/report_batch" 的子串，会被单条分支抢先匹配吞掉。
+        elif "POST /api/report_batch" in header_text:
+            try:
+                batch_data = json.loads(body_part.decode('utf-8', errors='ignore'))
+                if not isinstance(batch_data, dict):
+                    client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                if batch_data.get("token") != AUTH_TOKEN:
+                    client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+
+                reports_list = batch_data.get("reports")
+                if not isinstance(reports_list, list):
+                    client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+
+                # 单批上限保护：超限直接 400，避免一次性包体过大拖慢 worker
+                if len(reports_list) > BATCH_REPORT_MAX_ITEMS:
+                    err_bytes = json.dumps({"status": "error", "msg": "单批上限 %d 条" % BATCH_REPORT_MAX_ITEMS}, ensure_ascii=False).encode('utf-8')
+                    client_conn.sendall(
+                        ("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(err_bytes)).encode('utf-8') + err_bytes)
+                    return
+
+                now_ms = int(datetime.datetime.now().timestamp() * 1000)
+                # Batch-level app metadata belongs to the currently installed client.
+                # Offline report items may predate the current build and omit these fields.
+                batch_build_version = batch_data.get("build_version")
+                batch_protocol_version = batch_data.get("protocol_version")
+
+                batch_dev_id = batch_data.get("device_id")
+                if not batch_dev_id and reports_list and isinstance(reports_list[0], dict):
+                    batch_dev_id = reports_list[0].get("device_id")
+                batch_dev_id = batch_dev_id or "unknown_device"
+                if not isinstance(batch_dev_id, str) or not batch_dev_id.strip():
+                    client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                batch_dev_id = batch_dev_id.strip()
+                accepted = 0
+                feedback_accepted_total = 0
+                all_executed_ids = []
+
+                # ★ 2026-11-20 20:32 严格按客户端发送顺序前缀入库：遇到首条无效记录立即 break，
+                #   确保 accepted_is_prefix=True 时客户端按前 N 条删除与服务端入库 100% 一一对应
+                for item in reports_list:
+                    if not isinstance(item, dict):
+                        break
+                    item = dict(item)
+                    if not item.get("build_version") and batch_build_version:
+                        item["build_version"] = batch_build_version
+                    if not item.get("protocol_version") and batch_protocol_version:
+                        item["protocol_version"] = batch_protocol_version
+                    item_token = item.get("token") or batch_data.get("token")
+                    if item_token != AUTH_TOKEN:
+                        break
+
+                    dev_id = item.get("device_id") or batch_dev_id
+                    # ★ 2026-11-20 [P1] 一个 batch 只允许一个设备；避免跨设备写状态/错确认指令。
+                    if not isinstance(dev_id, str) or dev_id.strip() != batch_dev_id:
+                        break
+                    if item.get("network") is None: item["network"] = {}
+                    if item.get("battery") is None: item["battery"] = {}
+                    if item.get("location") is None: item["location"] = {}
+                    if item.get("nearby_wifi") is None: item["nearby_wifi"] = []
+
+                    executed_ids = item.pop("last_executed_cmd_ids", [])
+                    if not isinstance(executed_ids, list):
+                        executed_ids = []
+                    command_feedback = item.pop("command_feedback", [])
+                    if not isinstance(command_feedback, list):
+                        command_feedback = []
+
+                    item["received_at"] = now_ms
+
+                    # v2.0 补丁：通道健康度判定（服务端算，客户端不填）
+                    ch = item.get("channel") or {}
+                    if ch:
+                        qsize = ch.get("offline_queue_size")
+                        if qsize is None or (isinstance(qsize, int) and qsize < 0):
+                            ch["health"] = "degraded"  # 队列状态未知，保守降级
+                        elif (ch.get("udp_listening") and
+                              qsize == 0 and
+                              (ch.get("consecutive_failures", 0) or 0) == 0):
+                            ch["health"] = "good"
+                        else:
+                            ch["health"] = "degraded"
+                        item["channel"] = ch
+
+                    # ★ 2026-11-20 [P0] 必须先确认数据库事务成功；失败即停止前缀，客户端保留本条及后续队列。
+                    if not save_report(dev_id, item, client_addr[0]):
+                        break
+
+                    with state_lock:
+                        if dev_id not in ALL_DEVICES_STATUS:
+                            ALL_DEVICES_STATUS[dev_id] = {}
+                        prev_info = dict(ALL_DEVICES_STATUS[dev_id])
+                        prev_udp_ip = prev_info.get("udp_source_ip")
+                        if "cloud_logs" in item:
+                            prev_info["cloud_logs"] = item["cloud_logs"]
+                            prev_info["cloud_logs_time"] = item["received_at"]
+                        elif "cloud_logs" in prev_info:
+                            item["cloud_logs"] = prev_info["cloud_logs"]
+                            item["cloud_logs_time"] = prev_info.get("cloud_logs_time", 0)
+                        item["source_ip"] = client_addr[0]
+                        item["local_ip"] = (item.get("network") or {}).get("local_ip", "")
+                        # HTTP client_addr 可能是 Cloudflare Tunnel/反向代理地址，不作为设备 last_valid_ip。
+                        # 设备地址优先采用客户端明确上报的 local_ip；其次保留 UDP listener 实测来源地址。
+                        incoming_ips = [item.get("local_ip"), prev_udp_ip, prev_info.get("last_valid_ip")]
+                        valid_ip = next((x for x in incoming_ips if isinstance(x, str) and x
+                                         and not x.startswith(("127.", "169.254.")) and x != "0.0.0.0"), None)
+                        if valid_ip:
+                            item["last_valid_ip"] = valid_ip
+                        # ★ 2026-11-07 [P4.4]
+                        item["build_version"] = (item.get("build_version")
+                                                or prev_info.get("build_version") or "旧版")
+                        item["protocol_version"] = (item.get("protocol_version")
+                                                    or prev_info.get("protocol_version") or 1)
+                        if prev_udp_ip:
+                            item["udp_source_ip"] = prev_udp_ip
+                        if prev_info.get("last_chat"):
+                            item["last_chat"] = prev_info["last_chat"]
+                        ALL_DEVICES_STATUS[dev_id] = item
+                    all_executed_ids.extend(executed_ids)
+                    if command_feedback:
+                        feedback_accepted_total += process_command_feedback(batch_dev_id, command_feedback)
+                    accepted += 1
+
+                if all_executed_ids:
+                    process_executed_commands(batch_dev_id, all_executed_ids)
+
+                pending = get_pending_commands(batch_dev_id)
+                next_poll = 30 if pending else 0
+                response_body = json.dumps({
+                    "status": "success",
+                    "accepted": accepted,
+                    "accepted_is_prefix": True,
+                    "feedback_accepted": feedback_accepted_total,
+                    "config": GLOBAL_DEFAULT_CONFIG,
+                    "pending_commands": pending,
+                    "next_poll_seconds": next_poll
+                }, ensure_ascii=False)
+
+                response_bytes = response_body.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {len(response_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + response_bytes)
+                # ★ 2026-11-20 [致命 B0] 修复：批量分支处理完毕必须显式 return。
+                #   旧版此处与 except 分支均无 return，而 "POST /api/report" 恰好是
+                #   "POST /api/report_batch" 的子串 → 每一次批量上报都会再落入下方单条分支：
+                #   ① 把整个批量信封当上报体写出 1 条脏行（timestamp=now、陪伴字段全 NULL）；
+                #   ② ALL_DEVICES_STATUS[dev_id] 被信封覆盖，位置/电量/信道健康度全部丢失；
+                #   ③ 同一 TCP 连接写出第二个 HTTP 响应（客户端只读第一个，第二个触发 BrokenPipe）。
+                return
+            except Exception as e:
+                with print_lock: print(f"❌ POST /api/report_batch 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== POST /api/report =====
+        # ★ 2026-11-20 [致命 B0] 修复：if → elif，让单条分支与上方批量分支同属一条 if/elif 链，
+        #   从根上消除「子串抢匹配 + 分支穿透」两类隐患（上一处 return 作为双保险保留）。
+        elif "POST /api/report" in header_text:
+            try:
+                data = json.loads(body_part.decode('utf-8', errors='ignore'))
+                if data.get("token") != AUTH_TOKEN:
+                    client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                dev_id = data.get("device_id", "unknown_device")
+                
+                if data.get("network") is None: data["network"] = {}
+                if data.get("battery") is None: data["battery"] = {}
+                if data.get("location") is None: data["location"] = {}
+                if data.get("nearby_wifi") is None: data["nearby_wifi"] = []
+
+                executed_ids = data.pop("last_executed_cmd_ids", [])
+                if not isinstance(executed_ids, list):
+                    executed_ids = []
+                command_feedback = data.pop("command_feedback", [])
+                if not isinstance(command_feedback, list):
+                    command_feedback = []
+                data["received_at"] = int(datetime.datetime.now().timestamp() * 1000)
+
+                # v2.0 补丁：通道健康度判定（服务端算，客户端不填）
+                ch = data.get("channel") or {}
+                if ch:
+                    qsize = ch.get("offline_queue_size")
+                    if qsize is None or (isinstance(qsize, int) and qsize < 0):
+                        ch["health"] = "degraded"  # 队列状态未知，保守降级
+                    elif (ch.get("udp_listening") and
+                          qsize == 0 and
+                          (ch.get("consecutive_failures", 0) or 0) == 0):
+                        ch["health"] = "good"
+                    else:
+                        ch["health"] = "degraded"
+                    data["channel"] = ch
+
+                # 保留旧版 cloud_logs 延续展示语义：先从状态快照补齐，再提交上报数据。
+                with state_lock:
+                    prev_info = dict(ALL_DEVICES_STATUS.get(dev_id, {}))
+                if "cloud_logs" not in data and "cloud_logs" in prev_info:
+                    data["cloud_logs"] = prev_info["cloud_logs"]
+                    data["cloud_logs_time"] = prev_info.get("cloud_logs_time", 0)
+
+                # ★ 2026-11-20 [P0/P1] 数据库事务成功后才更新在线状态、确认客户端 ACK。
+                if not save_report(dev_id, data, client_addr[0]):
+                    client_conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                feedback_accepted = process_command_feedback(dev_id, command_feedback) if command_feedback else 0
+                if executed_ids:
+                    process_executed_commands(dev_id, executed_ids)
+
+                with state_lock:
+                    if dev_id not in ALL_DEVICES_STATUS:
+                        ALL_DEVICES_STATUS[dev_id] = {}
+                    prev_info = dict(ALL_DEVICES_STATUS[dev_id])
+                    prev_udp_ip = prev_info.get("udp_source_ip")
+                    if "cloud_logs" in data:
+                        prev_info["cloud_logs"] = data["cloud_logs"]
+                        prev_info["cloud_logs_time"] = data["received_at"]
+                    elif "cloud_logs" in prev_info:
+                        data["cloud_logs"] = prev_info["cloud_logs"]
+                        data["cloud_logs_time"] = prev_info.get("cloud_logs_time", 0)
+                    data["source_ip"] = client_addr[0]
+                    data["local_ip"] = (data.get("network") or {}).get("local_ip", "")
+                    # HTTP client_addr 可能是 Cloudflare Tunnel/反向代理地址，不作为设备 last_valid_ip。
+                    incoming_ips = [data.get("local_ip"), prev_udp_ip, prev_info.get("last_valid_ip")]
+                    valid_ip = next((x for x in incoming_ips if isinstance(x, str) and x
+                                     and not x.startswith(("127.", "169.254.")) and x != "0.0.0.0"), None)
+                    if valid_ip:
+                        data["last_valid_ip"] = valid_ip
+                    # ★ 2026-11-07 [P4.4]
+                    data["build_version"] = (data.get("build_version")
+                                              or prev_info.get("build_version") or "旧版")
+                    data["protocol_version"] = (data.get("protocol_version")
+                                                or prev_info.get("protocol_version") or 1)
+                    if prev_udp_ip:
+                        data["udp_source_ip"] = prev_udp_ip
+                    if prev_info.get("last_chat"):
+                        data["last_chat"] = prev_info["last_chat"]
+                    ALL_DEVICES_STATUS[dev_id] = data
+
+                pending = get_pending_commands(dev_id)
+                next_poll = 30 if pending else 0
+                response_body = json.dumps({
+                    "status": "success",
+                    "feedback_accepted": feedback_accepted,
+                    "config": GLOBAL_DEFAULT_CONFIG,
+                    "pending_commands": pending,
+                    "next_poll_seconds": next_poll
+                })
+                response_bytes = response_body.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {len(response_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + response_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ POST /api/report 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== POST /api/message =====
+        elif "POST /api/message" in header_text:
+            try:
+                data = json.loads(body_part.decode('utf-8', errors='ignore'))
+                if data.get("token") != AUTH_TOKEN:
+                    client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                dev_id = data.get("device_id", "unknown")
+                msg_time = data.get("time_str", "")
+                msg = data.get("message", "")
+                ts = data.get("timestamp", 0)
+                # ★ FIX-2 2026-11-18：这是全文件唯一一处绕过 db_write_lock 的 INSERT。
+                #   必须与 save_report / save_history 共用同一把写锁，
+                #   否则与 30 分钟一轮的高频上报并发时就是 database is locked 的真源头
+                #   （评审说的"读不加锁"反而是伪问题：WAL 下读者读快照，不会被写者挡住）。
+                with db_write_lock:
+                    conn = sqlite3.connect('track_history.db', timeout=10)
+                    try:
+                        conn.execute("PRAGMA busy_timeout=10000")
+                        c = conn.cursor()
+                        c.execute("INSERT INTO messages VALUES (?, ?, ?, ?)", (dev_id, msg_time, msg, ts))
+                        conn.commit()
+                    finally:
+                        conn.close()
+                client_conn.sendall(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except Exception as e:
+                with print_lock: print(f"❌ POST /api/message 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== POST /api/upload_media =====
+        # ★ v2.1 补丁：动态识别后缀，支持视频（修复旧版写死 .jpg 导致 MIME 错乱）
+        elif "POST /api/upload_media" in header_text:
+            try:
+                os.makedirs(UPLOAD_MEDIA_DIR, exist_ok=True)
+                # 从 URL 中提取原始文件名后缀（例如 ?filename=test.mp4）
+                req_line = header_text.split("\r\n")[0]
+                path_with_query = req_line.split(" ")[1] if len(req_line.split(" ")) > 1 else ""
+                params = parse_qs(urlparse(path_with_query).query)
+                orig_name = params.get("filename", ["unknown.jpg"])[0]
+                ext = os.path.splitext(orig_name)[1].lower()
+                if ext not in ALLOWED_MEDIA_EXTS:
+                    ext = '.jpg' # 兜底
+
+                # ★ 2026-11-18 修复①：拒绝残缺文件落盘（上传超时 / 10MB 截断）
+                if content_length <= 0:
+                    raise ValueError("上传体为空(Content-Length=0)")
+                if BODY_TRUNCATED:
+                    raise ValueError(f"上传不完整: 期望 {content_length} 字节，仅收到 {len(body_part)} 字节")
+
+                # ★ 2026-11-18 修复②：用魔数纠正后缀，杜绝“假 jpg / 真 heic”导致手机端解码失败
+                sniffed = sniff_media_ext(body_part)
+                if sniffed and sniffed != ext:
+                    with print_lock:
+                        print(f"⚠️ [media] 声明后缀 {ext} 与真实魔数 {sniffed} 不符，已按真实类型纠正"
+                              + ("（原始可能是 HEIC/TIFF 等手机私有格式，安卓端可能仍无法解码）"
+                                 if sniffed == '.html' or ext in ('.heic', '.heif') else ""))
+                    if sniffed:
+                        ext = sniffed
+                if not is_probably_image(ext) and sniffed and is_probably_image(sniffed):
+                    ext = sniffed
+
+                filename = datetime.datetime.now().strftime("media_%Y%m%d_%H%M%S_%f") + ext
+                filepath = os.path.join(UPLOAD_MEDIA_DIR, filename)
+
+                with open(filepath, "wb") as f:
+                    f.write(body_part)
+                    f.flush()
+                    os.fsync(f.fileno())   # ★ 2026-11-18 修复③：立即刷盘，消除“刚推就 404”的竞态
+
+                # ★ 2026-11-18 修复④：URL 主机优先取浏览器实际访问的 Host 头。
+                # 旧版写死 get_local_ip()：多网卡 / Docker(172.17.x.x) / NAT / 公网映射场景下
+                # 会选到一个手机根本连不通的网段 IP，图片必然不显示。
+                host_hdr = ""
+                for _hl in header_text.split("\r\n"):
+                    if _hl.lower().startswith("host:"):
+                        host_hdr = _hl.split(":", 1)[1].strip().strip("/")
+                        break
+                if host_hdr and not host_hdr.startswith("127.") and host_hdr != "localhost":
+                    media_url = f"http://{host_hdr}/uploads/media/{filename}"
+                else:
+                    media_url = f"http://{get_local_ip()}:{PORT}/uploads/media/{filename}"
+                with print_lock:
+                    print(f"🖼️ [media] 已转存 {filename} ({len(body_part)}B, mime={get_media_mime(filename)}) -> {media_url}")
+                resp = json.dumps({"status": "ok", "url": media_url,
+                                   "mime": get_media_mime(filename), "size": len(body_part)})
+                resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode() + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ 上传媒体失败: {e}")
+                try:
+                    err = json.dumps({"status": "error", "msg": f"媒体转存失败: {e}"}, ensure_ascii=False).encode('utf-8')
+                    client_conn.sendall(
+                        f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(err)}\r\nConnection: close\r\n\r\n".encode() + err)
+                except Exception: pass
+
+        # ★ 插件：静态媒体文件访问 (供手机下载展示)
+        elif "GET /uploads/media/" in header_text:
+            try:
+                req_line = header_text.split("\r\n")[0]
+                path = req_line.split(" ")[1] if len(req_line.split(" ")) > 1 else ""
+                # ★ 2026-11-18 修复：先剥掉 query（?t=123 会让 basename 得到带问号的假文件名 -> 必然 404）
+                path = path.split("?")[0].split("#")[0]
+                safe_name = os.path.basename(path)
+                filepath = os.path.join(UPLOAD_MEDIA_DIR, safe_name)
+                if not os.path.isfile(filepath):
+                    with print_lock:
+                        print(f"⚠️ [media] 404: 请求 {path} -> 本地不存在 {filepath}")
+                    client_conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                with open(filepath, "rb") as f:
+                    content = f.read()
+                mime = get_media_mime(safe_name)
+
+                header = (
+                    "HTTP/1.1 200 OK\r\n"
+                    f"Content-Type: {mime}\r\n"
+                    "Access-Control-Allow-Origin: *\r\n"
+                    "Accept-Ranges: bytes\r\n"
+                    "Cache-Control: no-cache\r\n"
+                    f"Content-Length: {len(content)}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode('utf-8')
+                client_conn.sendall(header + content)
+            except Exception as e:
+                with print_lock: print(f"❌ 访问媒体文件异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        elif "POST /api/upload_log" in header_text:
+            try:
+                req_line = header_text.split("\r\n")[0]
+                path_with_query = req_line.split(" ")[1] if len(req_line.split(" ")) > 1 else ""
+                query = urlparse(path_with_query).query
+                params = parse_qs(query)
+                token = params.get("token", [""])[0]
+                device_id = params.get("device_id", ["unknown"])[0]
+                if token != AUTH_TOKEN:
+                    client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                    return
+                try: log_data = gzip.decompress(body_part)
+                except Exception: log_data = body_part
+                ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                safe_id = "".join(c for c in device_id if c.isalnum() or c in "_-")
+                filename = f"{safe_id}_{ts}.log"
+                filepath = os.path.join(UPLOAD_LOG_DIR, filename)
+                with open(filepath, "wb") as f: f.write(log_data)
+                with print_lock: print(f"\n📋 收到日志上传: {device_id} -> {filename} ({len(log_data)} bytes)")
+                resp = json.dumps({"status": "ok", "filename": filename, "size": len(log_data)})
+                resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode() + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ upload_log 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== GET /api/logs =====
+        elif "GET /api/logs" in header_text:
+            try:
+                files = []
+                if os.path.isdir(UPLOAD_LOG_DIR):
+                    for fn in sorted(os.listdir(UPLOAD_LOG_DIR), reverse=True):
+                        if fn.endswith(".log"):
+                            fp = os.path.join(UPLOAD_LOG_DIR, fn)
+                            files.append({"filename": fn, "size": os.path.getsize(fp), "mtime": int(os.path.getmtime(fp) * 1000)})
+                resp = json.dumps(files); resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode() + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ GET /api/logs 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== GET /api/download_log =====
+        elif "GET /api/download_log" in header_text:
+            try:
+                req_line = header_text.split("\r\n")[0]
+                path_with_query = req_line.split(" ")[1] if len(req_line.split(" ")) > 1 else ""
+                params = parse_qs(urlparse(path_with_query).query)
+                name = params.get("name", [""])[0]
+                safe_name = os.path.basename(name)
+                if not safe_name.endswith(".log"):
+                    client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                    return
+                filepath = os.path.join(UPLOAD_LOG_DIR, safe_name)
+                if not os.path.isfile(filepath):
+                    client_conn.sendall(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+                    return
+                with open(filepath, "rb") as f: 
+                    content = f.read()
+                # ★ 使用最稳妥的单行拼接，彻底告别语法兼容问题
+                header = (
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: text/plain; charset=utf-8\r\n"
+                    f"Content-Disposition: attachment; filename=\"{safe_name}\"\r\n"
+                    "Access-Control-Allow-Origin: *\r\n"
+                    f"Content-Length: {len(content)}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode('utf-8')
+                client_conn.sendall(header + content)
+            except Exception as e:
+                with print_lock: print(f"❌ GET /api/download_log 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== GET /api/cloud_logs =====
+        elif "GET /api/cloud_logs" in header_text:
+            try:
+                req_line = header_text.split("\r\n")[0]
+                path_with_query = req_line.split(" ")[1] if len(req_line.split(" ")) > 1 else ""
+                params = parse_qs(urlparse(path_with_query).query)
+                dev_id = params.get("device_id", [""])[0]
+                with state_lock:
+                    info = dict(ALL_DEVICES_STATUS.get(dev_id, {}))
+                resp = json.dumps({"cloud_logs": info.get("cloud_logs", ""), "cloud_logs_time": info.get("cloud_logs_time", 0)})
+                resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ GET /api/cloud_logs 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== GET /api/cmd_status =====
+        elif "GET /api/cmd_status" in header_text:
+            try:
+                with state_lock:
+                    devices_snapshot = {k: dict(v) for k, v in ALL_DEVICES_STATUS.items()}
+                now = time.time()
+                result = {}
+                for dev_id, info in devices_snapshot.items():
+                    queue = get_pending_commands(dev_id)
+                    last_seen = info.get("received_at", 0) / 1000.0
+                    ip_candidates = [info.get("last_valid_ip"), info.get("local_ip"), (info.get("network") or {}).get("local_ip"), info.get("source_ip"), info.get("udp_source_ip")]
+                    ip = next((x for x in ip_candidates if isinstance(x, str) and x and not x.startswith(("127.", "169.254.")) and x != "0.0.0.0"), "")
+                    battery = info.get("battery") or {}
+                    batt_level = battery.get("level")
+                    if batt_level == "?" or batt_level is None: batt_level = None
+                    loc = info.get("location") or {}
+                    loc_lat = loc.get("latitude")
+                    loc_lng = loc.get("longitude")
+                    loc_time = loc.get("time")
+                    loc_age = max(0, int(now - (loc_time / 1000.0))) if isinstance(loc_time, (int, float)) and loc_time > 0 else (loc.get("age_s") if isinstance(loc.get("age_s"), int) else None)
+                    loc_obj = None
+                    if loc_lat is not None and loc_lng is not None:
+                        loc_obj = {"lat": loc_lat, "lng": loc_lng, "accuracy": loc.get("accuracy"), "age_s": loc_age, "time": loc_time if isinstance(loc_time, (int, float)) else None}
+                    
+                    net = info.get("network") or {}
+                    wifi_ssid = net.get("wifi_ssid") or ""
+                    net_type = "离线"
+                    if wifi_ssid and wifi_ssid not in ("UNKNOWN", "<unknown ssid>"): net_type = "WiFi"
+                    elif ip and not ip.startswith("127.") and ip != "0.0.0.0":
+                        net_type = "MOBILE" if ip.startswith("10.") else "WiFi"
+
+                    result[dev_id] = {
+                        "pending": len(queue),
+                        "oldest_pending_s": max(0, int(now - queue[0]["ts"])) if queue else 0,
+                        "last_report_ago_s": max(0, int(now - last_seen)) if last_seen > 0 else -1,
+                        "ip": ip or "",
+                        "battery": batt_level,
+                        "is_charging": bool(battery.get("is_charging")),
+                        "wifi_ssid": wifi_ssid,
+                        "network_type": net.get("network_type") or net.get("transport") or net_type,
+                        "network_subnet_prefix": net.get("subnet_prefix") or net.get("network_subnet_prefix") or "",
+                        "network_interface": net.get("interface_name") or "",
+                        "network_validated": net.get("validated"),
+                        "network_changed_at": net.get("changed_at"),
+                        "location": loc_obj,
+                        "commands": [{"id": c["id"], "type": c["type"], "payload": str(c.get("payload", ""))[:60], "age_s": max(0, int(now - c["ts"]))} for c in queue[:10]],
+                        "recent_feedback": get_recent_command_feedback(dev_id, 10),
+                        # ★ 2026-11-07 [P4.8]
+                        "build_version": info.get("build_version", "旧版"),
+                        "protocol_version": info.get("protocol_version", 1),
+                        "channel": info.get("channel") or {},
+                    }
+                resp = json.dumps(result); resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ GET /api/cmd_status 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== GET /api/companion_status (按 device_id 查询 reports 表陪伴状态与历史明细) =====
+        # ★ 2026-11-20 供 Web 控制台「陪伴状态与历史明细查询」面板调用。
+        elif "GET /api/companion_status" in header_text:
+            try:
+                req_line = header_text.split("\r\n")[0]
+                path_with_query = req_line.split(" ")[1] if len(req_line.split(" ")) > 1 else ""
+                params = parse_qs(urlparse(path_with_query).query)
+                dev_id = (params.get("device_id", [""])[0] or "").strip()
+                try:
+                    limit = int(params.get("limit", ["30"])[0])
+                except Exception:
+                    limit = 30
+                limit = max(1, min(limit, 200))
+
+                if not dev_id:
+                    err_body = json.dumps({"status": "error", "msg": "缺少 device_id 参数"}, ensure_ascii=False).encode('utf-8')
+                    client_conn.sendall(
+                        f"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(err_body)}\r\nConnection: close\r\n\r\n".encode('utf-8') + err_body)
+                    return
+
+                conn = sqlite3.connect('track_history.db', timeout=10)
+                try:
+                    conn.row_factory = sqlite3.Row
+                    c = conn.cursor()
+                    rows = c.execute("""
+                        SELECT id, device_id, timestamp, received_at,
+                               companion_enabled, push_photo_url, push_video_url,
+                               push_audio_url, push_web_url,
+                               battery_level, is_charging, network_type, wifi_ssid,
+                               lat, lng, is_screen_on, elder_mode, build_version
+                        FROM reports
+                        WHERE device_id = ?
+                        ORDER BY timestamp DESC, id DESC
+                        LIMIT ?
+                    """, (dev_id, limit)).fetchall()
+                finally:
+                    conn.close()
+
+                history_items = []
+                for r in rows:
+                    history_items.append({
+                        "id": r["id"],
+                        "device_id": r["device_id"],
+                        "timestamp": r["timestamp"],
+                        "received_at": r["received_at"],
+                        "companion_enabled": r["companion_enabled"],
+                        "push_photo_url": r["push_photo_url"] or "",
+                        "push_video_url": r["push_video_url"] or "",
+                        "push_audio_url": r["push_audio_url"] or "",
+                        "push_web_url": r["push_web_url"] or "",
+                        "battery_level": r["battery_level"],
+                        "is_charging": r["is_charging"],
+                        "network_type": r["network_type"] or "",
+                        "wifi_ssid": r["wifi_ssid"] or "",
+                        "lat": r["lat"],
+                        "lng": r["lng"],
+                        "is_screen_on": r["is_screen_on"],
+                        "elder_mode": r["elder_mode"],
+                        "build_version": r["build_version"] or ""
+                    })
+
+                latest_state = history_items[0] if history_items else None
+                resp = json.dumps({
+                    "status": "ok",
+                    "device_id": dev_id,
+                    "latest": latest_state,
+                    "history": history_items
+                }, ensure_ascii=False)
+                resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ GET /api/companion_status 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== POST /api/control =====
+        elif "POST /api/control" in header_text:
+            try:
+                cmd_data = json.loads(body_part.decode('utf-8', errors='ignore'))
+                # ★ FIX-1 2026-11-18 [安全 P0]：控制面此前完全裸奔 —— /api/report(1021)
+                #   与 /api/message(1098) 都校验 token，唯独 /api/control 没有。
+                #   任何能连到 8080 的人都可以下发 clear_history / lock_chat /
+                #   change_server / push_web(任意 URL 全屏挂到老人手机) / clean_device。
+                if not isinstance(cmd_data, dict):
+                    client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                if CONTROL_AUTH_ENABLED:
+                    if CONTROL_IP_ALLOWLIST and not any(
+                            str(client_addr[0]).startswith(p) for p in CONTROL_IP_ALLOWLIST):
+                        with print_lock:
+                            print(f"⛔ [控制面来源拦截] {client_addr[0]} 不在 DF_CONTROL_ALLOW_IPS 白名单")
+                        client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        return
+                    # FIX-1B：比对 CONTROL_TOKEN（不再比对设备口令 AUTH_TOKEN）
+                    if cmd_data.get("token") != CONTROL_TOKEN:
+                        with print_lock:
+                            print(f"⛔ [控制面鉴权失败] {client_addr[0]} 的 /api/control 请求 token 无效")
+                        client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        return
+                action = cmd_data.get("action")
+                payload = cmd_data.get("payload", "")
+                target_ip = cmd_data.get("target_ip", "255.255.255.255")
+                success = False
+                extra_msg = ""
+                queued_count = 0
+                queue_rejected_count = 0
+
+                target_devs = []
+                if action in HTTP_SUPPORTED_ACTIONS:
+                    target_devs = resolve_target_devices(target_ip)
+                    if action == "chat_msg":
+                        # The web chat's fixed target snapshot includes known offline members.
+                        # Use historical IDs for recipients, but keep UDP routing to current IPs only.
+                        historical = list_known_peer_snapshot(CHAT_DEDUP_DB, "server2")
+                        if target_ip in ("all", "255.255.255.255") or not target_ip:
+                            historical_ids = [peer["peer_id"] for peer in historical
+                                              if peer.get("peer_type") == "android"]
+                        else:
+                            selected_ips = set(target_ip if isinstance(target_ip, list) else [target_ip])
+                            historical_ids = [peer["peer_id"] for peer in historical
+                                              if peer["endpoint_ip"] in selected_ips]
+                        target_devs = sorted(set(target_devs) | set(historical_ids))
+                    for dev_id in target_devs:
+                        if action != "chat_msg":
+                            if enqueue_command(dev_id, action, payload):
+                                queued_count += 1
+                            else:
+                                queue_rejected_count += 1
+
+                def smart_send(cmd_prefix):
+                    nonlocal extra_msg          # ★ 2026-11-18：必须声明，否则下面赋值只改到局部变量
+                    sent_pkts = 0
+                    send_func = send_udp_chat_from_listener if action == "chat_msg" else send_udp_broadcast
+                    try:
+                        local_ip = get_local_ip()
+                    except Exception:
+                        local_ip = ""
+                    if isinstance(target_ip, list):
+                        for ip in target_ip:
+                            if ip and ip != '0.0.0.0':
+                                sent_pkts += send_func(cmd_prefix, ip)
+                    elif target_ip == "all" or target_ip == "255.255.255.255":
+                        # ★ 2026-11-07 修复：改用 state_lock，与 /api/report、clean_device 等写方互斥
+                        # ★ 2026-11-18 补丁B：先聚合去重、再一次性发送，总包数受 UDP_TOTAL_PACKET_BUDGET 约束
+                        with state_lock:
+                            devices_snapshot = {k: dict(v) for k, v in ALL_DEVICES_STATUS.items()}
+                        unicast_ips = []
+                        remote_ips = []
+                        for dev_id, info in devices_snapshot.items():
+                            lan_target, observed_udp_target = resolve_device_udp_route(info, local_ip)
+                            # 未上报有效 CIDR 或不在服务端子网时，不猜测同网；跨网仅尝试 UDP listener 实测来源。
+                            if lan_target and lan_target not in unicast_ips:
+                                unicast_ips.append(lan_target)
+                            elif observed_udp_target and observed_udp_target not in remote_ips:
+                                remote_ips.append(observed_udp_target)
+                        need_broadcast = (not unicast_ips) or (len(unicast_ips) > UDP_TOTAL_PACKET_BUDGET)
+                        if need_broadcast:
+                            sent_pkts += send_func(cmd_prefix, "255.255.255.255")
+                        else:
+                            for ip in unicast_ips:
+                                sent_pkts += send_func(cmd_prefix, ip)
+                        if remote_ips and (len(unicast_ips) + len(remote_ips)) <= UDP_TOTAL_PACKET_BUDGET:
+                            for ip in remote_ips:
+                                # 仅对 UDP listener 实际观测到的来源地址尝试跨网段单播；HTTP 代理地址不参与。
+                                sent_pkts += send_func(cmd_prefix, ip)
+                        if not unicast_ips and not remote_ips:
+                            # ★ 2026-11-18 修复（自 server2_2.py 移植）：无在线设备时旧版直接回"指令执行失败"，
+                            #   家属以为是推送逻辑坏了；实际包已广播，只是设备不在列表/不在同网段。
+                            extra_msg = "已向子网广播，但当前设备列表为空：请确认手机已在同一 WiFi 下且已成功上报（走流量时 UDP 不可达）"
+                    else:
+                        sent_pkts += send_func(cmd_prefix, target_ip)
+                    return sent_pkts > 0
+
+                # ★ 插件挂载：远程陪伴控制
+                if action == "companion_on": success = smart_send(f"FIND_ME_PLUGIN:companion:{RESCUE_SECRET}:on")
+                elif action == "companion_off": success = smart_send(f"FIND_ME_PLUGIN:companion:{RESCUE_SECRET}:off")
+                elif action == "push_photo": success = smart_send(f"FIND_ME_PUSH_PHOTO:{RESCUE_SECRET}:{payload}")
+                elif action == "push_video": success = smart_send(f"FIND_ME_PUSH_VIDEO:{RESCUE_SECRET}:{payload}")
+                # ★ 2026-11-18 修复：v2.6 只把 push_audio/push_web 加进了 HTTP_SUPPORTED_ACTIONS，
+                #   却忘了在 /api/control 里补 UDP 下发分支 —— 这两个 action 永远 success=False，
+                #   只能等手机下一次上报（默认 1800 秒）才从队列里取到，表现为“推了没反应/很久才显示”。
+                elif action == "push_audio": success = smart_send(f"FIND_ME_PUSH_AUDIO:{RESCUE_SECRET}:{payload}")
+                elif action == "push_web":   success = smart_send(f"FIND_ME_PUSH_WEB:{RESCUE_SECRET}:{payload}")
+                
+                elif action == "force_report": success = smart_send(f"FIND_ME_REPORT:{RESCUE_SECRET}")
+                elif action == "play_alarm": success = smart_send(f"FIND_ME_ALARM:{RESCUE_SECRET}")
+                elif action == "custom_msg":
+                    # 留言优先：先前已写入持久化 HTTP 队列，再发送原有 FLOAT UDP 信令。
+                    # 随后触发一次现有 REPORT 指令，促使设备尽快拉取队列；
+                    # 若 FLOAT 丢包，HTTP 队列仍可补发；若 FLOAT 已到，设备端内容去重避免重复显示。
+                    # REPORT 仅是加速兜底，不作为留言送达确认，也不改变 FLOAT 的独立消息通道。
+                    success = False
+                    cmds = _build_version_aware_commands(target_devs, "custom_msg", payload)
+                    for cmd_prefix in cmds:
+                        if smart_send(cmd_prefix):
+                            success = True
+                        smart_send(f"FIND_ME_REPORT:{RESCUE_SECRET}")
+                    # v2-only：仅保留原有"确实构造不出信令"的兜底提示。
+                    if not cmds:
+                        success = False
+                        extra_msg = "未能构造下行信令，留言已写入队列，等手机下次上报时下发"
+                elif action == "chat_msg":
+                    # LAN v2 and the existing HTTP command fallback share one message_id.
+                    success = False
+                    chat_message_id = uuid.uuid4().hex
+                    fallback_payload = encode_chat_http_fallback_payload(
+                        chat_message_id, PEER_NODE_ID, "Web_Console", str(payload))
+                    # Try the durable P2P Outbox first; a failure or >1200-byte packet does not
+                    # disable the existing authenticated HTTP fallback.
+                    chat_packets = _build_version_aware_commands(
+                        target_devs, "chat_msg", payload, message_id=chat_message_id,
+                        allow_discovery=(target_ip in ("all", "255.255.255.255") or not target_ip))
+
+                    fallback_queued_count = 0
+                    for dev_id in target_devs:
+                        if enqueue_command(dev_id, "chat_msg", fallback_payload):
+                            fallback_queued_count += 1
+                        else:
+                            queue_rejected_count += 1
+                            with print_lock:
+                                print(f"⚠️ Web chat HTTP fallback queue rejected for {dev_id}")
+                    queued_count = fallback_queued_count
+
+                    # Queue fallback before UDP send so a fast stored ACK can cancel that exact row.
+                    # Do not route chat through generic smart_send(): its broadcast fallback
+                    # could expose an old fixed-recipient message to a late-joining device.
+                    for cmd_prefix in chat_packets:
+                        sent = send_server2_v2_chat_from_outbox(cmd_prefix, target_devs)
+                        if sent > 0:
+                            success = True
+                    # A returned packet means the shared-ID LAN Outbox was durably
+                    # persisted, even when no currently active peer could be reached.
+                    if chat_packets:
+                        success = True
+                    if queue_rejected_count:
+                        if chat_packets:
+                            extra_msg = (f"LAN消息已持久化；{queue_rejected_count}台设备的HTTP兜底未入队，"
+                                         f"当前HTTP兜底覆盖 {fallback_queued_count}/{len(target_devs)} 台")
+                        elif fallback_queued_count:
+                            extra_msg = (f"仅{fallback_queued_count}/{len(target_devs)}台设备的HTTP兜底入队成功，"
+                                         "其余设备未建立持久化投递路径")
+                        else:
+                            extra_msg = "HTTP兜底入队失败，且LAN Outbox未能持久化"
+
+                    if success:
+                        ts = datetime.datetime.now().strftime("%H:%M:%S")
+                        local_saved = _claim_chat_message("Web_Console", "web-" + chat_message_id, payload)
+                        if local_saved is None:
+                            with print_lock:
+                                print("⚠️ 网页对讲已尝试发送，但本机历史持久化失败")
+                        with state_lock:
+                            CHAT_MESSAGES.append({"time": ts, "sender": "Web_Console", "content": payload})
+                            if len(CHAT_MESSAGES) > 100: CHAT_MESSAGES.pop(0)
+                elif action == "change_server": success = smart_send(f"FIND_ME_SERVER:{RESCUE_SECRET}:{payload}")
+                # ★ 2026-11-07 [P1-3]
+                elif action == "change_config": success = smart_send(f"FIND_ME_CONFIG:{RESCUE_SECRET}:{payload}")
+                elif action == "clear_history": success = smart_send(f"FIND_ME_CLEAR_HISTORY:{RESCUE_SECRET}")
+                elif action == "clear_chat": success = smart_send(f"FIND_ME_CLEAR_CHAT:{RESCUE_SECRET}")
+                elif action == "lock_chat": success = smart_send(f"FIND_ME_CHAT_LOCK:{RESCUE_SECRET}")
+                elif action == "unlock_chat": success = smart_send(f"FIND_ME_CHAT_UNLOCK:{RESCUE_SECRET}")
+                elif action == "set_sms_num": success = smart_send(f"FIND_ME_SET_SMS_NUM:{RESCUE_SECRET}:{payload}")
+                elif action == "set_cloud_log": success = smart_send(f"FIND_ME_CLOUD_LOG:{RESCUE_SECRET}:{payload}")
+                elif action == "upload_log": success = smart_send(f"FIND_ME_UPLOAD_LOG:{RESCUE_SECRET}")
+                elif action == "locate_once": success = smart_send(f"FIND_ME_LOCATE_ONCE:{RESCUE_SECRET}")
+                elif action == "scan_wifi": success = smart_send(f"FIND_ME_SCAN_WIFI:{RESCUE_SECRET}")
+                elif action == "restart_udp": success = smart_send(f"FIND_ME_RESTART_UDP:{RESCUE_SECRET}")
+                elif action == "test_low_battery": success = smart_send(f"FIND_ME_TEST_LOW_BATTERY:{RESCUE_SECRET}")
+                # ★ 2026-11-07 [P2]
+                elif action == "elder_mode": success = smart_send(f"FIND_ME_ELDER_MODE:{RESCUE_SECRET}:{payload}")
+
+                elif action == "set_offline_threshold":
+                    if _set_offline_threshold(payload):
+                        success = True
+                        extra_msg = f"离线判定阈值已更新为 {MANAGE_OFFLINE_THRESHOLD_S // 3600} 小时（服务端配置已保存）" if MANAGE_OFFLINE_THRESHOLD_S % 3600 == 0 else f"离线判定阈值已更新为 {MANAGE_OFFLINE_THRESHOLD_S // 60} 分钟（服务端配置已保存）"
+                    else:
+                        success = False
+                        extra_msg = "阈值无效：允许 5 分钟至 7 天"
+
+                elif action == "clean_device":
+                    target_dev_id = payload
+                    if not isinstance(target_dev_id, str) or not target_dev_id.strip():
+                        success = False; extra_msg = "无效的设备 ID"
+                    else:
+                        target_dev_id = target_dev_id.strip()
+                        existed, pending_count = _delete_device_if_queue_empty(target_dev_id)
+                        if pending_count:
+                            success = False
+                            extra_msg = f"{target_dev_id} 仍有 {pending_count} 条待确认指令，请先在指令管理中撤回或处理后再删除"
+                        else:
+                            success = existed
+                            if existed:
+                                _record_device_delete_audit(target_dev_id, "clean_device", client_addr[0], "success")
+                            extra_msg = f"已删除 {target_dev_id}；历史数据保留，设备再次上报后可重新出现" if existed else f"设备 {target_dev_id} 不存在（可能已清理）"
+
+                elif action == "clean_offline":
+                    try:
+                        now_ts = int(datetime.datetime.now().timestamp() * 1000)
+                        candidates = []
+                        with state_lock:
+                            for k, v in list(ALL_DEVICES_STATUS.items()):
+                                if now_ts - v.get('received_at', 0) > CLEAN_OFFLINE_THRESHOLD_MS:
+                                    candidates.append(k)
+                        to_delete = []
+                        skipped_pending = 0
+                        for k in candidates:
+                            deleted, pending_count = _delete_device_if_queue_empty(k)
+                            if pending_count:
+                                skipped_pending += 1
+                            elif deleted:
+                                to_delete.append(k)
+                        for k in to_delete:
+                            _record_device_delete_audit(k, "clean_offline", client_addr[0], "success")
+                        success = bool(to_delete or skipped_pending)
+                        threshold_h = CLEAN_OFFLINE_THRESHOLD_MS // 3600000
+                        extra_msg = f"清理了 {len(to_delete)} 台设备（>{threshold_h}小时未上报）" + (f"；另有 {skipped_pending} 台因存在待确认指令而跳过" if skipped_pending else "") if to_delete or skipped_pending else f"没有符合条件的设备（>{threshold_h}小时未上报）"
+                    except Exception as e:
+                        success = False; extra_msg = f"清理失败: {e}"
+                # 2026-11-20 13:38 在 POST /api/control 的 action 分支中补充：
+                elif action == "clear_cmd_queue":
+                    target_dev = (cmd_data.get("target_device_id") or (payload if isinstance(payload, str) else "")).strip()
+                    if target_dev and target_dev != "all":
+                        cnt = clear_pending_commands(target_dev)
+                        success = True
+                        extra_msg = f"已清空设备 {target_dev} 的 {cnt} 条待发指令"
+                    else:
+                        cnt = clear_pending_commands(None)
+                        success = True
+                        extra_msg = f"已清空全部设备的 {cnt} 条待发指令"
+
+                elif action == "cancel_cmd":
+                    # payload 可传 "dev_id:cmd_id" 或 dict/单独字段 target_device_id + cmd_id
+                    t_dev = (cmd_data.get("target_device_id") or "").strip()
+                    c_id = (cmd_data.get("cmd_id") or "").strip()
+                    if (not t_dev or not c_id) and isinstance(payload, str) and ":" in payload:
+                        t_dev, c_id = payload.split(":", 1)
+                    ok = remove_command_by_id(t_dev.strip(), c_id.strip())
+                    success = ok
+                    extra_msg = f"已撤回指令 {c_id}" if ok else "未找到对应的待发指令（可能已执行或已过期）"
+
+                if queue_rejected_count and action != "chat_msg" and not extra_msg:
+                    extra_msg = (f"UDP已尝试发送，但{queue_rejected_count}/{len(target_devs)}台设备"
+                                 "的HTTP兜底未能持久化；离线补发不完整")
+                # ★ FIX-7 2026-11-18：UDP 无送达确认，"包发出去了" != "设备执行了"。
+                #   旧版只要 smart_send 返回真就报"指令发送成功"，且 queued_count>0 的
+                #   排队提示因 success 恒真而永不显示。现在如实回传链路状态。
+                if extra_msg:
+                    resp = json.dumps({"status": "ok" if success else "error", "msg": extra_msg})
+                elif queued_count > 0 and not success:
+                    resp = json.dumps({"status": "ok", "msg": f"UDP 不可达，已排队 {queued_count} 条，等手机下次上报时下发"})
+                elif queued_count > 0 and success:
+                    resp = json.dumps({"status": "ok", "msg": f"✅ 已发出并排队 {queued_count} 条（UDP 无送达确认，设备离线时靠队列兜底）"})
+                else:
+                    resp = json.dumps({"status": "ok" if success else "error", "msg": "" if success else "指令执行失败"})
+                resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ POST /api/control 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== GET /api/history =====
+        elif "GET /api/history" in header_text:
+            try:
+                req_line = header_text.split("\r\n")[0]
+                path_with_query = req_line.split(" ")[1] if len(req_line.split(" ")) > 1 else ""
+                params = parse_qs(urlparse(path_with_query).query)
+                dev_id = params.get("device_id", [""])[0]
+                conn = sqlite3.connect('track_history.db', timeout=10)
+                # ★ 2026-11-07 修复：异常时也保证 conn.close()，防 fd 泄漏
+                try:
+                    c = conn.cursor()
+                    c.execute("SELECT lat, lng, timestamp FROM history WHERE device_id=? ORDER BY timestamp DESC LIMIT 50", (dev_id,))
+                    rows = c.fetchall()
+                finally:
+                    conn.close()
+                resp = json.dumps(rows); resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ GET /api/history 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== GET /api/messages =====
+        elif "GET /api/messages" in header_text:
+            try:
+                conn = sqlite3.connect('track_history.db', timeout=10)
+                # ★ 2026-11-07 修复：异常时也保证 conn.close()，防 fd 泄漏
+                try:
+                    c = conn.cursor()
+                    c.execute("SELECT device_id, msg_time, message FROM messages ORDER BY timestamp DESC LIMIT 50")
+                    rows = c.fetchall()
+                finally:
+                    conn.close()
+                resp = json.dumps(rows); resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ GET /api/messages 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+
+        # ===== POST /api/discovery/refresh =====
+        elif "POST /api/discovery/refresh" in header_text:
+            try:
+                request_data = json.loads(body_part.decode("utf-8", errors="ignore"))
+                if not isinstance(request_data, dict):
+                    client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                if CONTROL_AUTH_ENABLED:
+                    if CONTROL_IP_ALLOWLIST and not any(
+                            str(client_addr[0]).startswith(prefix) for prefix in CONTROL_IP_ALLOWLIST):
+                        client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        return
+                    if request_data.get("token") != CONTROL_TOKEN:
+                        client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        return
+                result = request_active_peer_discovery()
+                status_code = 200 if result["status"] in ("ok", "throttled") else 503
+                body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                client_conn.sendall(
+                    f"HTTP/1.1 {status_code} {'OK' if status_code == 200 else 'Service Unavailable'}\r\n"
+                    f"Content-Type: application/json; charset=utf-8\r\n"
+                    f"Access-Control-Allow-Origin: *\r\nContent-Length: {len(body)}\r\n"
+                    f"Connection: close\r\n\r\n".encode("utf-8") + body)
+            except Exception as e:
+                with print_lock:
+                    print(f"LAN peer discovery refresh failed: {type(e).__name__}")
+                try:
+                    client_conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception:
+                    pass
+
+        # ===== GET /api/chat_history =====
+        elif "GET /api/chat_history" in header_text:
+            try:
+                with state_lock:
+                    devices_snapshot = {k: dict(v) for k, v in ALL_DEVICES_STATUS.items()}
+                    messages_snapshot = list(CHAT_MESSAGES)
+                devices_by_id = {}
+                for dev_id, info in devices_snapshot.items():
+                    ip = (info.get("source_ip") or info.get("udp_source_ip")
+                          or (info.get("network") or {}).get("local_ip"))
+                    if ip and ip != "0.0.0.0":
+                        devices_by_id[dev_id] = ip
+                # Include currently authenticated Android peers learned by LAN discovery,
+                # not only devices that have recently posted an HTTP tracking report.
+                try:
+                    now = time.time()
+                    for peer in list_known_peer_snapshot(CHAT_DEDUP_DB, "server2", limit=500):
+                        ip = str(peer.get("endpoint_ip") or "")
+                        if (peer.get("peer_type") == "android"
+                                and peer.get("status") == "active"
+                                and float(peer.get("lease_expires_at") or 0) > now
+                                and ip and ip != "0.0.0.0"):
+                            devices_by_id[str(peer["peer_id"])] = ip
+                except Exception as peer_snapshot_error:
+                    with print_lock:
+                        print("LAN chat peer snapshot temporarily unavailable: "
+                              + type(peer_snapshot_error).__name__)
+                devices_list = [{"id": dev_id, "ip": ip}
+                                for dev_id, ip in sorted(devices_by_id.items())]
+                data_to_send = {"messages": messages_snapshot, "devices": devices_list}
+                with print_lock: resp = json.dumps(data_to_send)
+                resp_bytes = resp.encode('utf-8')
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp_bytes)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp_bytes)
+            except Exception as e:
+                with print_lock: print(f"❌ GET /api/chat_history 异常: {e}")
+                try: client_conn.sendall(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception: pass
+                
+        # ===== GET /health (liveness) /ready (readiness) =====
+        elif "GET /ready" in header_text:
+            try:
+                db_ok = False
+                try:
+                    db_conn = sqlite3.connect('track_history.db', timeout=1)
+                    db_conn.execute("SELECT 1").fetchone()
+                    db_conn.close()
+                    db_ok = True
+                except Exception:
+                    pass
+                dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+                ready = bool(db_ok and UDP_LISTENING and dispatcher_ready)
+                health = {"status": "ok" if ready else "degraded", "alive": True,
+                          "ready": ready, "db_status": "ok" if db_ok else "error",
+                          "udp_status": "listening" if UDP_LISTENING else "not_listening",
+                          "dispatcher_ready": dispatcher_ready}
+                resp = json.dumps(health, ensure_ascii=False).encode("utf-8")
+                status_line = b"HTTP/1.1 200 OK" if ready else b"HTTP/1.1 503 Service Unavailable"
+                client_conn.sendall(
+                    status_line + b"\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: "
+                    + str(len(resp)).encode() + b"\r\nConnection: close\r\n\r\n" + resp)
+            except Exception:
+                pass
+
+        elif "GET /health" in header_text:
+            try:
+                dispatcher_ready = _V2_PACKET_DISPATCHER.is_ready
+                ready = bool(UDP_LISTENING and dispatcher_ready)
+                resp = json.dumps({"status": "alive", "alive": True, "ready": ready,
+                                   "udp_status": "listening" if UDP_LISTENING else "not_listening",
+                                   "dispatcher_ready": dispatcher_ready}).encode("utf-8")
+                client_conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {len(resp)}\r\nConnection: close\r\n\r\n".encode('utf-8') + resp)
+            except Exception:
+                pass
+
+        # ===== GET / (Web 控制台) =====
+        elif "GET /" in header_text:
+            try:
+                req_line = header_text.split("\r\n")[0]
+                path = req_line.split(" ")[1] if len(req_line.split(" ")) > 1 else ""
+                if path != "/" and path != "/index.html" and not path.startswith("/?"):
+                    client_conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+
+                chat_options = '<label class="device-tag"><input type="checkbox" class="target-cb" value="all" checked><span>所有人 (群发)</span></label>'
+                now_ms = int(datetime.datetime.now().timestamp() * 1000)
+
+                html = """<!DOCTYPE html>
+<html><head><meta charset='utf-8'>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>终端设备管理</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root {
+    --color-canvas-default: #ffffff; --color-canvas-subtle: #f6f8fa;
+    --color-border-default: #d0d7de; --color-border-muted: #d8dee4;
+    --color-fg-default: #24292f; --color-fg-muted: #57606a;
+    --color-accent-fg: #0969da; --color-btn-bg: #f6f8fa;
+    --color-btn-primary-bg: #24292f; --color-btn-primary-hover-bg: #1b1f24;
+}
+* { -webkit-tap-highlight-color: transparent !important; outline: none !important; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; margin: 24px; background: var(--color-canvas-subtle); color: var(--color-fg-default); }
+h2 { font-size: 20px; font-weight: 600; margin-bottom: 20px; }
+.panel { background: var(--color-canvas-default); padding: 16px; border-radius: 6px; border: 1px solid var(--color-border-default); margin-bottom: 24px; }
+button { padding: 5px 16px; font-size: 14px; font-weight: 500; line-height: 20px; white-space: nowrap; cursor: pointer; border-radius: 6px; border: 1px solid var(--color-border-default); background-color: var(--color-btn-bg); color: var(--color-fg-default); transition: 0.2s; }
+button:hover { background-color: var(--color-border-muted); }
+.btn-primary { background-color: var(--color-btn-primary-bg); color: #fff; border-color: var(--color-btn-primary-bg); }
+.btn-primary:hover { background-color: var(--color-btn-primary-hover-bg); }
+.btn-danger { background-color: #fff; color: #cf222e; border-color: var(--color-border-default); }
+.btn-danger:hover { background-color: #cf222e; color: #fff; border-color: #cf222e; }
+button.btn-sm { padding: 3px 12px; font-size: 12px; line-height: 18px; }
+input[type="text"] { padding: 5px 12px; font-size: 14px; line-height: 20px; border: 1px solid var(--color-border-default); border-radius: 6px; transition: border-color 0.2s, box-shadow 0.2s; }
+input[type="text"]:focus { border-color: var(--color-accent-fg); box-shadow: 0 0 0 3px rgba(9,105,218,0.3); }
+.table-responsive { width: 100%; overflow-x: auto; background: var(--color-canvas-default); border-radius: 6px; border: 1px solid var(--color-border-default); }
+table { border-collapse: collapse; width: 100%; min-width: 900px; }
+th, td { border-bottom: 1px solid var(--color-border-muted); padding: 12px 16px; text-align: left; font-size: 14px; vertical-align: middle; }
+th { background-color: var(--color-canvas-subtle); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr:hover { background-color: var(--color-canvas-subtle); }
+a { color: var(--color-accent-fg); text-decoration: none; }
+details { cursor: pointer; font-weight: 600; user-select: none; }
+details summary::-webkit-details-marker { display: none; }
+details summary { display: flex; align-items: center; }
+details summary::before { content: '▶'; font-size: 10px; margin-right: 8px; transition: transform 0.2s; }
+details[open] summary::before { transform: rotate(90deg); }
+.btn-group { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.input-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.input-row input[type="text"] { flex: 1; min-width: 200px; }
+#mapContainer { display: none; margin-top: 24px; }
+#map { height: 500px; width: 100%; border-radius: 6px; border: 1px solid var(--color-border-default); min-height: 300px; }
+#msgModal { display: none; position: fixed; z-index: 9999; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5); }
+#msgContent { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--color-canvas-default); border-radius: 6px; border: 1px solid var(--color-border-default); width: 90%; max-width: 720px; max-height: 80%; overflow-y: auto; }
+.modal-header { padding: 16px; border-bottom: 1px solid var(--color-border-muted); display: flex; justify-content: space-between; }
+.modal-body { padding: 16px; line-height: 1.6; font-size: 14px; }
+#toast { visibility: hidden; min-width: 250px; background-color: #24292f; color: #fff; text-align: center; border-radius: 6px; padding: 12px; position: fixed; z-index: 10000; left: 50%; bottom: 30px; transform: translateX(-50%); font-size: 14px; opacity: 0; transition: 0.3s; }
+#toast.show { visibility: visible; opacity: 1; bottom: 50px; }
+
+td button.btn-sm { display: inline-block; width: 32%; margin-bottom: 6px; margin-right: 1.5%; padding: 5px 0; text-align: center; box-sizing: border-box; font-size: 12px; white-space: nowrap; }
+td button.btn-sm:nth-child(3n) { margin-right: 0; }
+
+#chatBox { display: none; margin-top: 24px; background: #fff; border-radius: 6px; border: 1px solid var(--color-border-default); flex-direction: column; height: 450px; }
+#chatMessages { flex: 1; overflow-y: auto; padding: 16px; font-size: 14px; line-height: 1.5; }
+.chat-msg { margin-bottom: 8px; }
+.chat-time { color: #8c959f; font-size: 12px; margin-right: 8px; }
+.chat-sender { color: #0969da; font-weight: 600; margin-right: 8px; }
+.chat-content { background: #f0f3f6; padding: 6px 12px; border-radius: 6px; display: inline-block; word-break: break-all; }
+.chat-input-area { display: flex; padding: 12px; border-top: 1px solid var(--color-border-muted); background: #f6f8fa; gap: 8px; flex-wrap: wrap; }
+.chat-input-area input { flex: 1; min-width: 200px; margin: 0; }
+.chat-input-area button { margin: 0; }
+
+/* ★ v2.2 远程陪伴面板：默认隐藏，由「👨‍👩‍👧 远程陪伴」按钮切换显示 */
+#companionBox { display: none; margin-top: 24px; }
+
+.device-selector { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; border-top: 1px solid var(--color-border-muted); background: #fff; }
+/* ★ v2.5.3：高级设置使用独立设备选择器，避免与陪伴/对讲机选择状态串扰 */
+.admin-device-selector { display:flex; flex-wrap:wrap; gap:6px; padding:10px 12px; margin-top:10px; border:1px solid var(--color-border-muted); border-radius:6px; background:#fff; }
+.admin-device-selector .device-tag span { border-radius:6px; }
+.admin-scope-hint { color:var(--color-fg-muted); font-size:12px; margin-top:6px; }
+
+.device-tag { position: relative; cursor: pointer; }
+.device-tag input { position: absolute; opacity: 0; cursor: pointer; height: 0; width: 0; }
+.device-tag span { display: inline-block; padding: 4px 10px; font-size: 12px; border-radius: 20px; border: 1px solid var(--color-border-default); background: #fff; color: var(--color-fg-default); transition: 0.2s; user-select: none; }
+.device-tag input:checked ~ span { background: #24292f; color: #fff; border-color: #24292f; box-shadow: inset 0 1px 3px rgba(0,0,0,0.5); }
+
+
+/* ★ v2.5.5 管理台结构升级：借鉴 OpenWrt LuCI 的分区导航与工作区布局 */
+.admin-shell { display:grid; grid-template-columns:220px minmax(0,1fr); gap:18px; align-items:start; max-width:1600px; margin:0 auto; }
+.admin-sidebar { position:sticky; top:16px; background:#fff; border:1px solid var(--color-border-default); border-radius:10px; padding:12px; }
+.admin-brand { font-size:14px; font-weight:700; padding:8px 10px 14px; border-bottom:1px solid var(--color-border-muted); margin-bottom:10px; }
+.admin-nav-group { margin:14px 0 7px; padding:0 10px; color:var(--color-fg-muted); font-size:12px; font-weight:700; letter-spacing:.04em; }
+.admin-nav { display:flex; flex-direction:column; gap:4px; }
+.admin-nav button { width:100%; text-align:left; border:1px solid transparent; background:transparent; padding:10px 10px; border-radius:7px; white-space:normal; font-size:15px; }
+.admin-nav button:hover { background:var(--color-canvas-subtle); }
+.admin-nav button.active { color:#0969da; background:#eef5ff; border-color:#c8dcf8; font-weight:650; }
+.admin-workspace { min-width:0; }
+.admin-page { display:none; min-width:0; }
+.admin-page.active { display:block; }
+.admin-page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin:2px 0 14px; }
+.admin-page-head h3 { margin:0; font-size:19px; }
+.admin-page-desc { color:var(--color-fg-muted); font-size:12px; margin-top:5px; }
+.admin-page .panel { margin-bottom:16px; }
+.admin-page .table-responsive { margin-top:0; }
+.admin-health-placeholder { border:1px dashed #9aa4af; border-radius:10px; padding:28px; background:#fff; }
+.admin-health-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:16px; }
+.admin-health-card { border:1px solid var(--color-border-default); border-radius:8px; padding:14px; background:var(--color-canvas-subtle); }
+/* ★ v2.5.7：二级导航与独立工作页，避免沟通面板纵向堆叠 */
+.admin-nav-sub { display:flex; flex-direction:column; gap:3px; margin:2px 0 8px 10px; padding-left:0; border-left:0; }
+.admin-nav-sub button { font-size:14px; padding:8px 10px; color:var(--color-fg-muted); }
+.admin-nav-sub button.active { color:#0969da; background:#eef5ff; border-color:#c8dcf8; }
+.admin-global-scope { display:none; margin:0 0 14px; }
+.admin-global-scope.active { display:block; }
+.admin-subpage-intro { margin-bottom:12px; }
+.admin-subpage-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.admin-subpage-actions button { margin:0; }
+#admin-page-talk #chatBox, #admin-page-companion #companionBox { margin-top:0; }
+#admin-page-map #mapContainer { margin-top:0; }
+/* ★ v2.5.6：维护页卡片化，降低按钮密度并建立视觉层级 */
+.admin-page#admin-page-maintenance > .panel { padding:14px 16px; }
+#admin-page-maintenance details { border:0 !important; margin:0 !important; padding:0 !important; }
+#admin-page-maintenance details > summary { list-style:none; cursor:default; font-size:17px; font-weight:700; padding:4px 0 12px; border-bottom:1px solid var(--color-border-muted); }
+#admin-page-maintenance details > summary::-webkit-details-marker { display:none; }
+.admin-scope-panel { display:flex; align-items:center; gap:16px; margin:14px 0 16px !important; padding:12px 14px !important; background:#fff !important; border:1px solid var(--color-border-default) !important; border-radius:9px; }
+.admin-scope-panel > div:first-child { flex:0 0 130px; }
+.admin-scope-panel .admin-scope-hint { margin-top:3px; font-size:11px; color:var(--color-fg-muted); }
+.admin-scope-panel .admin-device-selector { flex:1; min-height:0; padding:0 !important; border:0 !important; background:transparent !important; }
+.admin-tool-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.admin-tool-card { min-width:0; border:1px solid var(--color-border-default); border-radius:9px; padding:13px 14px; background:#fff; }
+.admin-tool-card-head { display:flex; flex-direction:column; gap:3px; margin-bottom:10px; }
+.admin-tool-card-head b { font-size:14px; }
+.admin-tool-card-head span { color:var(--color-fg-muted); font-size:11px; }
+.admin-tool-actions { display:flex; flex-wrap:wrap; gap:7px; }
+.admin-tool-actions button { margin:0; min-height:34px; padding:6px 10px; font-size:12px; }
+.admin-tool-card.is-empty { display:none !important; }
+.admin-tool-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); align-content:start; align-items:stretch; }
+.admin-tool-actions button { min-height:38px; display:flex; align-items:center; justify-content:center; text-align:center; line-height:1.35; }
+.admin-sms-row { display:grid; grid-template-columns:minmax(180px,1fr) minmax(220px,2fr) auto; align-items:center; gap:10px; margin-top:14px !important; padding:12px 14px; border:1px solid var(--color-border-default); border-radius:9px; background:#fff; }
+.admin-sms-title { display:flex; flex-direction:column; gap:3px; font-size:13px; }
+.admin-sms-title span { color:var(--color-fg-muted); font-size:11px; }
+.admin-sms-row input { min-width:0; }
+@media (max-width: 1000px) { .admin-tool-grid { grid-template-columns:1fr; } }
+@media (max-width: 700px) {
+ .admin-scope-panel { align-items:flex-start; flex-direction:column; gap:8px; }
+ .admin-scope-panel > div:first-child { flex-basis:auto; }
+ .admin-sms-row { grid-template-columns:1fr; }
+ .admin-sms-row button { width:100%; }
+}
+.admin-mobile-title { display:none; }
+@media (max-width: 900px) {
+  .admin-shell { grid-template-columns:1fr; gap:10px; }
+  .admin-sidebar { position:static; padding:8px; }
+  .admin-brand { display:none; }
+  .admin-nav-group { display:none; }
+  .admin-nav { flex-direction:row; overflow-x:auto; padding-bottom:3px; }
+  .admin-nav button { width:auto; min-width:max-content; text-align:center; padding:8px 12px; }
+  .admin-mobile-title { display:block; font-weight:700; margin:2px 0 8px; }
+  .admin-health-grid { grid-template-columns:1fr; }
+}
+
+# END SOURCE
