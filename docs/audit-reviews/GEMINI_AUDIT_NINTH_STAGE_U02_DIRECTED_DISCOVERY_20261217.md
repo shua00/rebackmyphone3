@@ -68,7 +68,7 @@
 4. rescue2 单个未知 IP + 短消息：捕获到真实 UDP chat.message，destination 保持选定 IP。
 5. rescue2 单个未知 IP + 长消息：捕获到 8 个 chat.fragment，destination 保持选定 IP。
 
-每个空 recipient 场景还检查 Outbox state 为 `discovery_pending`、deadline 已打开，并验证窗口内未知 peer 的 ACK 可以加入 recipient set。
+四个 directed-unknown-IP 场景（server2/rescue2 各短消息与长分片）还检查 Outbox state 为 `discovery_pending`、deadline 已打开，并验证窗口内未知 peer 的 ACK 可以加入 recipient set；server2 显式 all groupcast 正向控制检查了广播与 discovery window。
 
 ## 4. GitHub Actions 证据
 
