@@ -2812,3 +2812,29 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - APK/Armbian artifacts 均已下载；APK 已解压并独立计算哈希。Run #4046 的全部 10 jobs 均成功。
 - 生产分支仅更新治理文档；生产 runtime/tests/workflow/Python 服务未改。PR #10、#11 仍 open/unmerged；未安装 APK、未部署、未真机测试、未合并生产。CI_PASSED 不等于 DEVICE_VERIFIED；Stage 0 / Phase 0 Step 1 Exit 不因 CI 自动改变。
 - 下一步保持单一隔离候选，真机验证需另行明确安排；不得自动安装、部署或合并。
+
+
+## 3.50 主动 LAN Discovery Refresh 统一 Fingerprint / Trust 边界与 Run #4055（2026-12-17）
+
+### 1. 旁路根因与修复
+
+- 隔离整合分支：`test/lan-p2p-recovery-init04-integration-20261217`；最终 CI SHA：`b5abe6988ca08d89506c92f94bb3277b0cedd31d`。
+- 反向审计发现 `refreshLanTransferDiscoveryNow()` 是一个活动 Path Plan refresh 旁路：它直接调用 `refreshLanChatListenerPathPlan()`，可能先 retire primary Listener、推进 generation 并更新 `wifiLanFingerprint`，却不经过统一的 pre-PathPlan fingerprint snapshot 与 trust invalidation 判断。
+- 修复提交 `69d9a1d9816257def73233269283b5306f9e4d07` 将用户主动刷新入口改为调用 `refreshWifiLanTransport("user requested device refresh")`。该入口与 Network/Hotspot 路径共享相同的 fingerprint snapshot → Path Plan reconciliation → fingerprint comparison → Peer trust invalidation 顺序。
+- 提交 `322f0cc9ec3a7d6a1c138b5a328d63636675721b` 使统一协调器返回 boolean：路径快照/协调失败返回 false，用户刷新不再继续 announce 或发送 peers-updated 广播；Path Set 完整但 fingerprint 暂时不可用仍视为已完成一次安全 refresh，不清除现有 Peer trust。原有 Listener retry backoff reset 保留。
+- 新增 Python 源码契约测试 `tests/test_android_wifi_fingerprint_refresh_contract.py`，覆盖用户刷新不绕过协调器、snapshot 必须早于 Path Plan、真实变化后执行 invalidation、首次/ERROR/UNAVAILABLE fail closed。五个既有 Python 源码契约文件的定位签名同步更新为 boolean 方法签名。
+- 未改 Backoff 阶梯/时间、协议、扫描策略、Path Plan 结构或新增线程/轮询。
+
+### 2. CI 与最终验收
+
+- Run #4050 因 11 处旧 Python 源码契约仍定位 `private void refreshWifiLanTransport` 而失败；这是测试源码契约未随方法返回类型更新，不是运行时功能错误。更新 5 个测试文件后，最终 Run [#4055](https://github.com/shua00/rebackmyphone3/actions/runs/49947324032)，ID `49947324032`，精确 SHA `b5abe6988ca08d89506c92f94bb3277b0cedd31d`，completed/success，10/10 jobs success。
+- Python 全量 764 tests passed（2 skipped）。Android `:app:testDebugUnitTest` + `:app:assembleDebug` 成功，Release `:app:assembleRelease -PincludeDiagnostics=false` 成功。Windows Socket Binding、server2 Windows lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics、Armbian minimal package 全部成功。
+
+### 3. 工件与边界
+
+- APK Artifact ID `17066798961`，ZIP 938,145 bytes，SHA256 `24ee5c44594ba8cee974abd304ef3339a7a1aebd27c664d2465a991601fa1e1e`。
+  - Diagnostic Debug APK：565,060 bytes，SHA256 `c95edd45266dd4452897ce357ebf48c772213df1c981b603e4665bc6c70afca0`。
+  - Slim unsigned Release APK：380,671 bytes，SHA256 `fe9c11bd50ee314f889fa0b5c3bd961b1f214cc634b462299275392c4cb0fe7f`；Release 未签名。
+- Armbian Artifact ID `17068017444`，外层 ZIP 123,281 bytes，SHA256 `87744ddc0106c5f65f9a65d1e5466b4314ed1b2465858654451e98457270d76a`；内部候选 ZIP 122,911 bytes，SHA256 `48640c6ce7a6989df2f98e2ce3207bef2db4e6c5e95f348dc1aa264c513fcdbe`。内部清单 SHA 与实际文件一致，ZIP testzip 通过。
+- 工件已下载、解压并独立计算哈希。生产分支仅更新治理文档；生产 runtime/tests/workflow/Python 服务未改。隔离分支 PR #10、#11 仍 Open/Unmerged；未安装 APK、未部署 Armbian、未真机测试、未合并生产。CI_PASSED 不等于 DEVICE_VERIFIED，也不代表 Stage 0 / Phase 0 Step 1 Exit。
+- 下一步保持唯一隔离候选；下一轮应继续审计主动刷新和 Network/Hotspot callback 并发合并边界，必要时再进入有明确 SHA / Run ID 的真机验证，不自动安装或部署。
