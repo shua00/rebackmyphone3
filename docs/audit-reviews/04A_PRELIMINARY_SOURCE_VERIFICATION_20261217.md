@@ -145,3 +145,16 @@ server2 与 rescue2 默认同目录共享 `chat_dedup.sqlite3`，但两者使用
 - Android 对照：U-03 第十阶段已实际验证 coordinator 在 durable Inbox commit 后删除 completed fragment session；Android 的 incomplete-session flood 属 U-12，不与 Python completed-session retention 混并。
 
 本节仅新增证据与评级说明，不实施修复。
+
+
+## 13. U-05 第十二阶段 dispatcher 竞态与生产生命周期校准（2026-12-17）
+
+第十二阶段报告 `docs/audit-reviews/GEMINI_AUDIT_TWELFTH_STAGE_U05_DISPATCHER_SHUTDOWN_RACE_20261217.md` 与最终 Run [50098298765](https://github.com/shua00/rebackmyphone3/actions/runs/50098298765) 已通过确定性 barrier test 复现 submit/close 交错：
+
+- ACK、peer-control、message 三个 lane 均可在 submit 已通过 closed 检查、尚未入队时暂停；close 设置 closed 并 join 全部 workers 后，恢复 submit 仍返回 True，任务留在 queue、handler 不执行。
+- 正常 close 前 submit 被消费；close 后 submit 返回 False，两个控制测试通过。
+- server2/rescue2/chat.py 均在 UDP listener 收到并 decode packet 后直接调用 dispatcher.submit；listener 没有在 decode 后、submit 前再次检查 stop event。
+- 三服务 dispatcher close 只出现在 atexit/KeyboardInterrupt shutdown 生命周期；没有证据显示正常运行中会 close/reopen。shutdown 路径没有先 join UDP listener，因此最后一个已收到、正在处理的 datagram 仍有竞态窗口。
+- 该竞态只影响服务关闭瞬间的 in-flight packet；对端未收到 ACK 后可重试。**评级从初步 Medium 下调为 Low / shutdown-only**，不视为正常运行期间的常态消息丢失。
+
+本节 supersede 第 9 节 04A-06 的初步 Medium 评级。未修改生产源码、未实施修复。
