@@ -2838,3 +2838,25 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - Armbian Artifact ID `17068017444`，外层 ZIP 123,281 bytes，SHA256 `87744ddc0106c5f65f9a65d1e5466b4314ed1b2465858654451e98457270d76a`；内部候选 ZIP 122,911 bytes，SHA256 `48640c6ce7a6989df2f98e2ce3207bef2db4e6c5e95f348dc1aa264c513fcdbe`。内部清单 SHA 与实际文件一致，ZIP testzip 通过。
 - 工件已下载、解压并独立计算哈希。生产分支仅更新治理文档；生产 runtime/tests/workflow/Python 服务未改。隔离分支 PR #10、#11 仍 Open/Unmerged；未安装 APK、未部署 Armbian、未真机测试、未合并生产。CI_PASSED 不等于 DEVICE_VERIFIED，也不代表 Stage 0 / Phase 0 Step 1 Exit。
 - 下一步保持唯一隔离候选；下一轮应继续审计主动刷新和 Network/Hotspot callback 并发合并边界，必要时再进入有明确 SHA / Run ID 的真机验证，不自动安装或部署。
+
+
+## 2026-12-17 后续批次：用户刷新不应清零 Listener retry budget
+
+### 缺陷与最小修复
+
+- 对 NetworkCallback / Hotspot / 用户主动刷新并发边界进行反向审计后，确认一个可复现缺陷：`refreshLanTransferDiscoveryNow()` 原先无条件执行 `lanChatListenerRetryBackoff.resetForPathChange()`。用户重复点击刷新，即使 Wi-Fi LAN fingerprint 与 Path Plan 未变，也会清空主 Listener 连续失败预算，绕过既有有限退避。
+- 移除用户刷新入口的无条件 reset。真实 Path Plan 变化、真实 Wi-Fi fingerprint 变化、显式 Listener restart 的 reset 点保持不变；未改变 backoff 阶梯/时间、协议、扫描策略、Path Plan、线程或轮询。
+- 新增 `TrackingServiceCrossCallbackReconciliationTest.manualRefreshOnUnchangedWifiPathPreservesPrimaryListenerRetryBudget`：预置 retry budget 耗尽，执行用户刷新，验证相同 `NO_WIFI` fingerprint 下失败计数保持耗尽。
+- 两个旧 Python 源码契约文件由“要求用户刷新 reset”改为“要求用户刷新不直接 reset”，其余真实路径变化 reset 契约保留。
+
+### CI
+
+- 首轮 Run #4056（ID `49955789954`）因两条既有源码契约断言与新语义相反而失败；更新后最终 Run [#4057](https://github.com/shua00/rebackmyphone3/actions/runs/49956014085)，ID `49956014085`，精确 SHA `085e9e7b229ad25b57e524b287e3dec65565700b`，completed/success，10/10 jobs success。
+- Python：764 passed / 2 skipped。Android `:app:testDebugUnitTest`、Debug APK、`assembleRelease -PincludeDiagnostics=false` 均成功。Windows Socket Binding、Windows server2 lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics、Armbian minimal package 全部成功。
+- CI artifacts：APK `app-diagnostic-and-slim-apks` ID `17072660983`（937,871 bytes）；Armbian `server2-armbian-minimal-candidate` ID `17072002470`（123,281 bytes）。本轮只核对工件元数据，未独立复算 SHA。
+
+### 状态与边界
+
+- 隔离候选分支 `test/lan-p2p-recovery-init04-integration-20261217` HEAD `085e9e7b229ad25b57e524b287e3dec65565700b`；PR #13 Open/Draft/Unmerged。
+- 生产分支仅追加治理文档；production runtime/tests/workflow/Python 服务未改。未安装 APK、未部署 Armbian、未真机测试、未合并生产。CI_PASSED 不等于 DEVICE_VERIFIED，也不代表 Stage 0 / Phase 0 Step 1 Exit。
+- 更正上一节用户主动刷新记录中“listener retry backoff reset 保留”的表述：本轮已移除用户刷新本身的 reset；真实 Path Plan / Wi-Fi fingerprint 变化与显式 Listener restart 仍按原逻辑 reset。
