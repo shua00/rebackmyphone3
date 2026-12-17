@@ -1,0 +1,48 @@
+SOURCE FILE: app/src/main/java/com/example/devicefinder/LanPathResourceOwner.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: 5ab293933aad8bab9ec5933c6ad260bbb0c5b5e9
+ORIGINAL PHYSICAL LINES: 41
+SOURCE CHARACTERS: 1683
+BEGIN SOURCE
+package com.example.devicefinder;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Independent resource-incarnation token for one listener/runtime.
+ * Multiple resources on the same logical path deliberately receive different owner objects
+ * while sharing the same immutable PathVersion.
+ */
+public final class LanPathResourceOwner {
+    private final LanPathVersion pathVersion;
+    private final LanPathLifecycle lifecycle;
+    private final AtomicBoolean active = new AtomicBoolean(true);
+
+    public LanPathResourceOwner(LanPathVersion pathVersion) {
+        this(pathVersion, null);
+    }
+
+    public LanPathResourceOwner(LanPathVersion pathVersion, LanPathLifecycle lifecycle) {
+        if (pathVersion == null) throw new IllegalArgumentException("PathVersion is required");
+        this.pathVersion = pathVersion;
+        this.lifecycle = lifecycle;
+    }
+
+    public LanPathVersion pathVersion() { return pathVersion; }
+    /** A resource owner is valid only while both its own lease and its logical path remain current. */
+    public boolean isActive() {
+        return active.get() && (lifecycle == null || lifecycle.isCurrent(pathVersion));
+    }
+    public boolean revoke() { return active.compareAndSet(true, false); }
+    public boolean matches(LanPathIdentity identity) {
+        return identity != null && pathVersion.pathIdentity.equals(identity);
+    }
+
+    /** Verify that this resource still belongs to the exact current dynamic path snapshot. */
+    public boolean matchesCurrentSnapshot(String pathFingerprint) {
+        return active.get() && (lifecycle == null
+                || lifecycle.isCurrentSnapshot(pathVersion, pathFingerprint));
+    }
+}
+
+END SOURCE
