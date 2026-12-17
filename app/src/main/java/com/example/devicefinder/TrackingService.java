@@ -4823,6 +4823,15 @@ public class TrackingService extends Service implements LocationListener {
      * did not already advance the primary Service generation. This preserves route-only
      * LinkProperties changes while coalescing address/path changes handled by the Path Plan.
      */
+    /** A complete, changed Wi-Fi LAN fingerprint invalidates peer trust even when
+     * Path Plan reconciliation has already advanced the Listener generation. */
+    static boolean shouldInvalidatePeerTrustForWifiFingerprintChange(String previous,
+            String current) {
+        return previous != null && current != null
+                && !"ERROR".equals(current) && !"UNAVAILABLE".equals(current)
+                && !previous.equals(current);
+    }
+
     static boolean shouldRestartPrimaryForWifiFingerprintChange(String previous,
             String current, long generationBeforePathPlan, long generationAfterPathPlan) {
         if (previous == null || current == null
@@ -4848,6 +4857,13 @@ public class TrackingService extends Service implements LocationListener {
                 // Listener for this exact refresh so the Wi-Fi fingerprint check below does not
                 // retire the same resource incarnation a second time.
                 final long primaryGenerationBeforePathPlan = lanSocketGeneration.get();
+                // Capture before Path Plan reconciliation: that reconciliation may itself
+                // request a primary restart and update wifiLanFingerprint, otherwise masking
+                // the old->new LAN transition from the trust invalidation decision below.
+                final String previousWifiFingerprint;
+                synchronized (rescueLock) {
+                    previousWifiFingerprint = wifiLanFingerprint;
+                }
                 // Defer primary start until this same refresh has reconciled the Wi-Fi transport
                 // fingerprint. Starting inside Path Plan publication can bind an obsolete
                 // listener generation immediately before the fingerprint-driven restart.
@@ -4869,24 +4885,32 @@ public class TrackingService extends Service implements LocationListener {
                     }
                     return;
                 }
+                final boolean wifiFingerprintChanged =
+                        shouldInvalidatePeerTrustForWifiFingerprintChange(previousWifiFingerprint, current);
                 final boolean restartForFingerprint;
                 synchronized (rescueLock) {
-                    String previous = wifiLanFingerprint;
-                    if (previous != null && !previous.equals(current)) {
-                        // Keep the exact path-relevant delta in diagnostics. The field log
-                        // previously recorded only the callback reasons and Generation, which
-                        // could not distinguish a real gateway/route transition from a repeated
-                        // callback that captured an identical LAN path.
+                    if (wifiFingerprintChanged) {
+                        // Use the pre-reconciliation fingerprint: Path Plan reconciliation may
+                        // already have published the new value while retiring the old Listener.
                         FileLogger.log(this, "NETWORK", "Wi-Fi LAN fingerprint changed old="
-                                + previous + " new=" + current);
+                                + previousWifiFingerprint + " new=" + current);
                     }
-                    restartForFingerprint = previous != null && !previous.equals(current)
-                            && shouldRestartPrimaryForWifiFingerprintChange(previous, current,
+                    restartForFingerprint = wifiFingerprintChanged
+                            && shouldRestartPrimaryForWifiFingerprintChange(previousWifiFingerprint, current,
                                     primaryGenerationBeforePathPlan, lanSocketGeneration.get());
                     wifiLanFingerprint = current;
                 }
                 if (!restartForFingerprint) {
-                    // No new transport generation is required. If startup previously had no
+                    // Path Plan may already have advanced the Listener generation for this exact
+                    // Wi-Fi change. Do not restart it twice, but still revoke old Peer trust and
+                    // reset the old-Path discovery budget exactly once.
+                    if (wifiFingerprintChanged
+                            && primaryGenerationBeforePathPlan != lanSocketGeneration.get()) {
+                        invalidatePeerRouteTrust("Wi-Fi LAN path changed during Path Plan reconciliation: "
+                                + reason);
+                        lastPeerDiscoveryAt = 0L;
+                    }
+                    // No additional transport generation is required. If startup previously had no
                     // usable Path Plan, start exactly one listener now that this refresh has
                     // completed both plan publication and fingerprint reconciliation.
                     if (isPrimaryListenerMissing()) triggerRescueListener();
