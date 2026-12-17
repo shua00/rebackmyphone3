@@ -1,0 +1,218 @@
+# Android Device Identity and Build Identity Design
+日期：2026-12-17  
+状态：设计提案（只读审计结论；尚未授权运行时代码实施）  
+适用仓库：`shua00/rebackmyphone3`  
+形成基线：`test/lan-p2p-recovery-init04-integration-20261217` @ `e781bcab03dfc50262dce1b4da4c3a603c0ca3ce`  
+生产分支：`feature/lan-p2p-v2-only`（本文件不代表已合并或已批准生产实施）
+
+## 1. 目的与范围
+
+将目前容易混淆的“应用构建身份”和“手机设备身份”拆开，并明确安装实例、Peer 路由身份、服务进程身份之间的边界。本文用于后续实现、协议兼容和测试设计；不在本次引入运行时代码变更。
+
+核心目标：
+
+- 能准确回答某台设备当前运行的是哪个 APK 构建产物。
+- 应用更新、卸载重装、备份恢复或签名密钥变化时，不把安装实例误认为物理设备，也不错误合并不同设备。
+- 让可信的设备身份恢复/迁移成为显式、可审计的流程。
+- 不破坏现有 LAN Peer 路由、ACK、Path Generation、Listener Lease 语义。
+
+## 2. 已确认的现状与证据边界
+
+### 2.1 Android 逻辑 Peer ID
+
+当前 Android `TrackingService.getUniqueDeviceId()` 从应用私有偏好读取 `saved_device_id`；首次生成时读取 `Settings.Secure.ANDROID_ID`，再结合 `Build.MODEL` 和 Android ID 末四位形成 ID 并缓存。
+
+因此该值是应用层逻辑标识，不是硬件序列号：
+
+- 型号不是唯一值；Android ID 截取末四位会显著缩小区分空间。
+- Android 8.0/API 26 及以上，ANDROID_ID 的作用域与应用签名密钥、Android 用户和设备有关；签名密钥变化可能导致值变化。
+- 应用卸载可能清除应用私有偏好；备份/恢复行为又取决于 Android 备份配置，不能简单断言每次卸载后数据必然全部消失。
+- 因此现有 ID 不具备跨签名变化、跨卸载重装的稳定设备身份保证。
+
+### 2.2 已验证的 Debug APK 签名差异
+
+从 GitHub Actions #4029 与 #4061 diagnostic APK 的 `META-INF/CERT.RSA` 提取证书并用 keytool 解析，证书 SHA-256 指纹分别为：
+
+- #4029：`57:1C:99:EB:53:96:4E:D7:8B:70:3F:A3:B6:FB:F1:79:84:8F:D1:E6:22:3C:7F:F0:59:38:D4:20:FB:75:D4:E3`
+- #4061：`8A:73:B5:80:70:91:E3:DF:CE:95:C5:25:7D:F0:3D:B3:31:76:D6:83:53:E1:14:AE:7A:B1:04:7B:DA:9F:C1:7C`
+
+两者均显示为 Android Debug，但指纹不同。当前构建流程未见固定 Debug signing config，符合 CI runner 默认 Debug keystore 不同的情况。Android 平台的 ANDROID_ID 作用域规则使签名变化成为现场安装后 ID 变化的合理解释。
+
+证据边界：目前没有取得现场同一台 Note 8 两次安装时的原始 ANDROID_ID，因此不能将 `06db` 到 `3225` 的变化百分之百归因于证书变化。用户提供的安装时序确认它们是同一物理手机的两个安装实例，而不是两台手机。
+
+### 2.3 现有 Peer 与服务端身份
+
+- Android 当前将 `device_id` 直接作为 Peer ID 使用；`lan_peers` 以 `peer_id` 为主键，outbox target 也按 Peer ID 记录。
+- 当前没有独立的 Android `install_id` 和可信的 `device_identity` 关联层。
+- Python 服务端已有 SQLite 持久化的服务身份（例如 `lan_service_identity`），在数据库保留时可跨进程重启稳定；它仍是服务实例逻辑身份，不是手机硬件身份。
+- Android Keystore 现有用途是文件传输凭据加密，不等同于设备身份注册系统。应用命名空间密钥不能被视为卸载后必然保留。
+
+## 3. 身份分层：规范定义
+
+以下标识必须各司其职，不得互相替代。
+
+| 标识 | 含义 | 生命周期 | 用途 |
+|---|---|---|---|
+| `build_id` | 一个确定构建产物的唯一标识 | 构建产物永久不变 | 日志、诊断包、版本追踪、问题复现 |
+| `build_version` | 面向人的版本标签 | 版本发布周期 | UI、日志可读信息 |
+| `device_identity` | 经注册/配对确认的逻辑设备身份 | 受控恢复/撤销 | 表示“这是此前注册的那台逻辑设备” |
+| `install_id` | 一次应用安装实例 | 每次全新安装重新生成 | 区分重装前后实例、审计迁移 |
+| `peer_id` | 当前协议中的 Peer 路由主体标识 | 按 Peer/协议兼容策略演进 | 消息投递、ACK、去重、outbox |
+| `service_instance_id` | 当前进程或 Service 生命周期实例 | 进程/Service 重启时变化 | 生命周期诊断、并发隔离 |
+| `path_id/generation/lease` | 网络路径与监听资源代际 | 随路径/监听生命周期变化 | 路由有效性和 ACK ingress 绑定 |
+
+### 3.1 Build Identity
+
+每个 APK 构建产物必须包含不可变的构建身份元数据：
+
+- `build_id`：唯一值。建议由 CI 生成并嵌入，至少包含仓库标识、完整 Git commit、workflow run ID、构建变体及唯一构建序号/随机 nonce 的可验证组合；不得只用分钟级时间戳。
+- `build_version`：保留现有 GMT+8 时间 + 产品版本标签的可读格式。
+- `git_commit`：完整 commit SHA；无法确定时显式标记 `unknown`，不得伪造。
+- `build_time_utc`：UTC ISO-8601 时间；如需展示 GMT+8，作为额外展示字段。
+- `build_variant`：例如 diagnostic-debug / release。
+- `protocol_version`：继续独立维护，不因 APK 版本变化自动递增。
+- `signing_cert_sha256`：可在构建产物/诊断信息中计算并记录证书指纹；不能把证书指纹当作设备身份。
+
+日志、诊断包、崩溃报告和 UI 诊断页应引用同一组 BuildInfo 字段，避免只记录一个可能重复的时间标签。
+
+### 3.2 Install Identity
+
+- 首次安装初始化时生成高熵随机 UUID，保存为 `install_id`。
+- 同一安装实例的进程重启、Service 重启、普通应用升级应保持不变。
+- 全新安装在本地状态未恢复时生成新值。
+- Android Auto Backup/设备迁移可能恢复应用数据；实现时必须明确备份规则，决定是否排除 `install_id` 或通过安装恢复标志识别恢复场景，不能仅凭“卸载”假设。
+- `install_id` 不是秘密，不是认证凭据，也不能单独证明设备连续性。
+
+### 3.3 Device Identity
+
+Android 不提供一个可由普通应用普遍读取、跨所有系统版本、签名变化、卸载重装都稳定且可公开使用的硬件唯一 ID。因此采用应用层逻辑身份：
+
+- 首次可信注册时生成随机 `device_identity`（不可猜测的 UUID/随机标识）。
+- 同时生成身份密钥对；私钥优先存放 Android Keystore，公钥指纹用于身份连续性证明。
+- 注册记录应包含公钥指纹、创建时间、注册方式、当前/历史 install ID、状态（active/revoked）及迁移审计信息。
+- Keystore 密钥可能因卸载、清除数据、系统重置或设备迁移而不可用；不得把它描述为永远存在。
+- 对支持硬件保护/Key Attestation 的设备可记录安全级别作为风险信号，但它不是所有设备都可用的前置条件，也不能将其当成跨重装恢复的唯一途径。
+- `device_identity` 是逻辑设备身份，不宣称是硬件制造商序列号。
+
+### 3.4 Peer Identity
+
+- Peer ID 继续是协议路由身份；不要在没有协议迁移设计前直接把现有 `peer_id` 列替换成 `device_identity`。
+- 后续可建立 `device_identity` 与一个或多个 `install_id/peer_id` 的受信映射。
+- 一台逻辑设备可在历史上对应多个安装实例；同一安装实例也可能因数据恢复而延续旧的本地 Peer 状态。映射必须有证据与状态，不能简单一对一硬编码。
+- ACK、消息去重、outbox target 和路由选择仍必须绑定明确的 Peer/消息/端点/Socket/Listener generation/lease；设备身份恢复不能使旧 ACK 自动有效。
+
+## 4. 重装与身份迁移策略
+
+### 4.1 默认安全行为
+
+检测到新的 `install_id` 或新的公钥时，默认视为新安装实例/待确认身份，不自动合并旧 Peer。
+
+### 4.2 允许的恢复方式（后续产品设计确认后实施）
+
+按安全强度和用户体验选择一种或组合：
+
+1. **旧安装仍可访问的显式迁移**：旧安装签署一次性迁移声明，将新安装公钥绑定到既有 `device_identity`。
+2. **用户主动配对恢复**：由用户在旧设备、可信账户或管理员端确认新公钥；使用短时、一次性、抗重放的配对挑战。
+3. **恢复码/恢复凭据**：用户预先保存高熵恢复秘密；服务端只存验证材料，执行限时、限次和审计。
+4. **受控管理员恢复**：对无法访问旧安装的设备，由可信管理员人工确认；必须留下操作者、理由、时间和撤销记录。
+
+不得仅凭以下信息自动合并身份：IP 地址、MAC 地址、设备型号/名称、ANDROID_ID 后四位、相同 SSID、相同局域网或相似出现时间。
+
+### 4.3 迁移完成后的状态
+
+- 旧 install/peer 记录标记为 superseded 或 retired，不立即物理删除。
+- 新 install 与旧 device identity 的关联记录包含证明类型、签名/验证结果、时间和操作者（若有）。
+- 对未确认的旧 Peer 保持隔离/待确认，不把其 outbox ACK 状态迁移到新 Peer。
+- 提供撤销、解绑、重复恢复冲突和多设备并存处理规则。
+
+## 5. 协议与数据库演进原则
+
+1. 新字段先以可选字段方式扩展协议；旧客户端仍可按现有 Peer ID 工作。
+2. Hello/ACK 可逐步携带 `build_id`、`build_version`、`install_id`、`device_identity` 公钥指纹/能力字段；敏感恢复凭据不得放入广播包。
+3. 广播阶段只交换发现所需的最小信息；身份注册、证明和迁移走明确的挑战-响应或已认证通道。
+4. 版本字段用于诊断/能力协商，不直接作为身份认证依据。
+5. 数据库迁移必须保留旧 Peer 历史、消息状态和 ACK 证据；迁移脚本需可重复执行并具备回滚/备份策略。
+6. 新旧 Peer 同时在线时，除非可信映射已经完成，否则按两个独立路由主体处理。
+
+## 6. CI 签名与构建身份
+
+- Debug 与 Release 签名配置必须明确分离。
+- Debug APK 若需要跨 CI run 覆盖安装，必须评估稳定签名方案；密钥只能放在受控 CI Secret/安全存储中，不得提交仓库、写入日志或打包进 artifact。
+- 对来自 fork/不可信 pull request 的 workflow，不得暴露签名 Secret；这类任务应使用无 Secret 的临时 Debug 签名，或跳过需要受保护密钥的签名步骤。
+- Release 密钥与 Debug 密钥绝不能共用；Release 签名仍需独立发布权限和审计。
+- 若 CI 无法安全使用稳定 Debug 密钥，应明确接受“不可覆盖安装”的诊断构建，并在安装说明中要求先卸载；不能让测试者误以为每次 APK 都可直接覆盖安装。
+- 不得为了稳定 ANDROID_ID 而把固定 Debug 证书误当作设备身份方案。固定签名只能减少签名变化导致的安装身份扰动，不能解决卸载清数据和设备身份恢复问题。
+
+## 7. 诊断字段建议
+
+最小建议字段：
+
+```text
+build_id
+build_version
+git_commit
+build_time_utc
+build_variant
+protocol_version
+signing_cert_sha256
+
+device_identity                 # 未注册时为空/unknown
+device_identity_key_fingerprint # 未注册时为空/unknown
+install_id
+peer_id
+service_instance_id
+
+network_path_id
+path_generation
+listener_lease_id
+```
+
+诊断输出不得包含私钥、恢复码、访问令牌或可重放的迁移凭据。对身份字段可按隐私策略脱敏展示，但内部日志关联值必须保持稳定可关联。
+
+## 8. 分阶段实施顺序
+
+| 阶段 | 内容 | 验收重点 |
+|---|---|---|
+| A | Build Identity：build_id、commit、时间、variant、证书指纹 | 任意 APK/诊断包可反查精确构建；同一构建所有日志字段一致 |
+| B | CI Debug 签名策略 | 可信 CI 构建签名可预测；不可信 PR 不泄露 Secret；Release 密钥隔离 |
+| C | Install Identity | 进程/Service 重启与普通升级保持；全新安装生成新 ID；备份恢复行为有测试 |
+| D | Device Identity 注册密钥 | 注册、签名证明、撤销、Keystore 不可用处理 |
+| E | 受控迁移协议 | 旧到新安装的显式授权、重放防护、审计、冲突处理 |
+| F | Peer/DB 兼容迁移 | 旧客户端互通；旧 Peer 历史保留；ACK/outbox 不误迁移 |
+
+优先先完成 A，再单独评审 B。C-F 不得与 BuildInfo 小改动混成一个大批次。
+
+## 9. 必须覆盖的测试矩阵
+
+- 同一签名、同一设备：进程重启、Service 重启、普通升级。
+- 同一设备：不同 Debug 签名构建的卸载重装。
+- 同一设备：相同签名卸载重装、应用数据清除。
+- 同一设备：Auto Backup/设备迁移恢复与禁用备份两种配置。
+- 不同 Android 用户/工作资料配置文件。
+- 多台相同型号设备同时在同一 LAN。
+- ANDROID_ID 后缀碰撞模拟；不得导致 Peer 合并。
+- 同一物理设备两个安装实例同时在线；未完成迁移前必须隔离为两个 Peer。
+- 迁移挑战过期、重放、签名错误、旧密钥丢失、恢复码错误、重复恢复。
+- APK 的 build_id、Git commit、workflow run、证书指纹与诊断包元数据一致。
+- 新旧协议混合运行；身份字段缺失时仍保持旧协议兼容。
+
+## 10. 明确禁止事项
+
+- 不把 ANDROID_ID、IMEI、序列号、MAC 地址或其截断值作为跨版本/跨安装的普适身份承诺。
+- 不按 IP、型号、设备名、SSID 或时间相近自动合并 Peer。
+- 不因新安装 ACK 到达而替旧 Peer 自动完成消息 ACK。
+- 不把 build_version/build_id 当作认证凭据。
+- 不在普通 UDP 广播中发送私钥、恢复码或可重放迁移 token。
+- 不在本设计阶段直接修改生产分支、现有 Peer 主键、数据库结构或运行时身份逻辑。
+
+## 11. 当前状态与决策门
+
+本文件记录的是基于只读代码审计和 #4029/#4061 APK 签名证据形成的设计提案。以下事项仍需独立决策和实施授权：
+
+- 是否采用固定 CI Debug 签名，以及如何处理不可信 PR workflow。
+- Device Identity 注册/恢复由本地配对、账户服务还是管理员恢复承载。
+- Peer ID 与 Device Identity 的映射表和协议字段细节。
+- Android 备份规则与 install_id 恢复语义。
+- 数据库迁移和旧客户端兼容窗口。
+
+在这些决策完成前，现有运行时身份逻辑保持不变。
