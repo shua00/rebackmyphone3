@@ -1045,6 +1045,13 @@ public class TrackingServiceLifecycleTest {
                     (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
             LanPathLifecycle lifecycle =
                     (LanPathLifecycle) field(service, "lanPathLifecycle");
+            LanPeerDiscoveryBackoff peerBackoff =
+                    (LanPeerDiscoveryBackoff) field(service, "lanPeerDiscoveryBackoff");
+            final String unrelatedOfflinePeer = "listener-retry-must-preserve-peer-backoff";
+            long backoffStartedAt = android.os.SystemClock.elapsedRealtime();
+            peerBackoff.recordMiss(unrelatedOfflinePeer, backoffStartedAt);
+            assertFalse("unrelated Peer must start inside its active Backoff",
+                    peerBackoff.isDue(unrelatedOfflinePeer, backoffStartedAt + 1_000L));
             Method refresh = TrackingService.class.getDeclaredMethod(
                     "refreshLanChatListenerPathPlan", String.class,
                     LanTransferPathSet.class, Network.class);
@@ -1074,6 +1081,14 @@ public class TrackingServiceLifecycleTest {
                     service.secondSocketCreated.await(5, TimeUnit.SECONDS));
             service.allowRetryScheduling.countDown();
             awaitPrimaryLease(runtime, path.snapshotFingerprint());
+            long readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            while (!"READY".equals(field(service, "lanListenerState"))
+                    && System.nanoTime() < readyDeadline) Thread.sleep(10L);
+            assertEquals("replacement Listener must reach READY", "READY",
+                    field(service, "lanListenerState"));
+            assertTrue("Listener FAILED -> READY on the same Path must not clear an unrelated Peer Backoff",
+                    peerBackoff.consecutiveMisses(unrelatedOfflinePeer) == 1
+                            && !peerBackoff.isDue(unrelatedOfflinePeer, backoffStartedAt + 1_000L));
             assertTrue("replacement socket must be successfully bound",
                     service.sockets.get(1).isBound());
             assertEquals("only the replacement Listener Lease may be published",
@@ -4378,6 +4393,11 @@ public class TrackingServiceLifecycleTest {
             setTestDeviceId(serviceA, peerA);
             long now = System.currentTimeMillis();
             long verifiedAt = android.os.SystemClock.elapsedRealtime();
+            LanPeerDiscoveryBackoff peerBackoffA =
+                    (LanPeerDiscoveryBackoff) field(serviceA, "lanPeerDiscoveryBackoff");
+            peerBackoffA.recordMiss(peerB, verifiedAt);
+            assertFalse("Peer B must remain in Backoff before fresh authenticated recovery",
+                    peerBackoffA.isDue(peerB, verifiedAt + 1_000L));
             LanChatPathRegistry registryA =
                     (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
             LanChatPathRegistry registryB =
@@ -4477,6 +4497,9 @@ public class TrackingServiceLifecycleTest {
                     "your_private_secret_key");
             assertEquals("receiver must authenticate the fresh HELLO with peer.ack",
                     "peer.ack", peerAckEnvelope.optString("type"));
+            assertFalse("receiving a packet is not enough; Peer Backoff remains until authenticated ingress",
+                    peerBackoffA.isDue(peerB, android.os.SystemClock.elapsedRealtime() + 1_000L));
+            assertEquals(1, peerBackoffA.consecutiveMisses(peerB));
             setTestDeviceId(serviceA, peerA);
             serviceA.handleSecondaryLanRealtimePacket(endpointA.socket, peerAck,
                     android.os.SystemClock.elapsedRealtime(), endpointA.context);
@@ -4491,6 +4514,10 @@ public class TrackingServiceLifecycleTest {
                 Thread.sleep(10L);
             }
             assertNotNull("authenticated peer.ack must restore the current path-scoped route", restored);
+            assertTrue("only the authenticated peer.ack route recovery may clear this Peer Backoff",
+                    peerBackoffA.isDue(peerB, android.os.SystemClock.elapsedRealtime() + 1_000L));
+            assertEquals("authenticated route recovery clears only the recovered Peer miss state",
+                    0, peerBackoffA.consecutiveMisses(peerB));
             assertTrue("restored route must retain the exact current listener lease",
                     restored.isCurrentAndUsable() && registryA.isCurrentBinding(restored));
 
