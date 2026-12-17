@@ -967,7 +967,7 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 
 - **第二十七阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_SEVENTH_STAGE_U20_FINGERPRINT_COLLISION_20261218.md`，提交 `c1ba584207d662a1649eef2db040ba82fd318de6`。
 - **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanPathIdentity.java`、`LanNetworkPath.java`、`LanPathLifecycle.java`、`LanPathGenerationRegistry.java`、`LanChatListenerKey.java`、`LanChatPathRegistry.java` 与 `lan_p2p_network_paths.py` 均按固定审计基线核对。
-- **测试实现**：`app/src/test/java/com/example/devicefinder/LanSnapshotFingerprintAuditTest.java)；专用 workflow `.github/workflows/u20-snapshot-fingerprint-audit.yml`；marker `.audit/U20_SNAPSHOT_FINGERPRINT_RUN`。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanSnapshotFingerprintAuditTest.java`；专用 workflow `.github/workflows/u20-snapshot-fingerprint-audit.yml`；marker `.audit/U20_SNAPSHOT_FINGERPRINT_RUN`。
 - **最终 Run**：[50186631496](https://github.com/shua00/rebackmyphone3/actions/runs/50186631496)，head SHA `172c4130616c8f29f9fe4dcd5ba1e533fe5a14b7`，`completed / success`。JDK17、Gradle8.4；测试任务和唯一 job 全部成功。
 - **执行覆盖**：4 个 JUnit 方法；Robolectric 配置 API30/34。包含 Linux 15-byte interfaceName 样本（含允许出现的 `|`）、448 个 path snapshot 组合唯一性、Android Network rendering、Lifecycle PathIdentity/PathVersion 与 ListenerKey 隔离、snapshot-only change 保持 PathGeneration。
 - **源码结论**：PathGeneration map 使用结构化 `LanPathIdentity`，不依赖 fingerprint；ListenerKey 和 PeerRoute 子 map 使用 pathFingerprint，因此若有真实碰撞会影响 listener/route 分离。当前 Android 可达字段约束（Network 标识、15-byte 接口名、数字 IPv4/prefix/broadcast）下未发现可构造的跨字段碰撞。Python counterpart 使用字段化 dataclass，无同类 fingerprint 拼接。
