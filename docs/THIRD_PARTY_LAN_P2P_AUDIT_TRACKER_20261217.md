@@ -27,7 +27,7 @@
 
 | 批次 | 范围/材料 | 第三方状态 | 我方复核状态 |
 |---|---|---|---|
-| 01A | Android 协议编码、身份认证、配对密码学与 ReplayGuard | 已收到 Gemini 报告；报告完整性存在疑问，后续统一检查 | **封存，暂不复核** |
+| 01A | Android 协议编码、身份认证、配对密码学与 ReplayGuard | Gemini 原报告已无法找回；不伪造 raw archive | **已完成我方固定基线补充独立源码审计** |
 | 01B | Python 协议实现、Android 对照实现、跨语言测试及核心测试节选 | **已收到 Gemini 报告；8 个上传片段完整性核验通过（测试文件为明确节选）** | **封存，待 01A–05 收齐后统一复核** |
 | 01C | 双向跨语言测试、异常输入、边界和回归（10 个上传文件） | **已收到正式审计文本并归档；附件正文缺少第一节，待确认是否有补充页** | **封存，待 01A–05 收齐后统一复核** |
 | 02 | Android LAN 多路径核心机制：Path 生命周期、Generation、Listener Runtime、Peer×Path Registry、Dispatch Gate（10 个文件） | **已收到 Gemini 正式审计报告并原样归档** | **封存，待 01A–05 收齐后统一复核** |
@@ -468,3 +468,25 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **误报/降级**：01B-002/01C-F03 U+2028/U+2029 不支持；02-02 当前 TrackingService PathWrite Gate 正确；03-001 永久 ACK 丢失未证实；03-002/03-003 与当前状态机注释/预算策略一致；04B-02 是显式 Android-only 范围；05-001 报告方法在固定基线不存在。
 - **尚未闭环**：01A 原始报告恢复；01C 第一节缺失；05B1/B2 封装正文逐字符重建；U-14/U-15/U-17/U-20 等条件性验证；任何修复后的完整 CI 与真机验收。
 - **阶段纪律**：统一矩阵和各批初核均仅在审计分支新增文档；未修改生产源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 32. 01A 固定基线补充独立源码审计登记（2026-12-17）
+
+- **补审文档**：`docs/audit-reviews/01A_SUPPLEMENTAL_INDEPENDENT_SOURCE_AUDIT_20261217.md`。
+- **文档创建提交**：`373f60ba408048b4e52bb40bad3a591c943ef2ba`；测试清单与证据边界校正提交：`ba9c15a71129ced0a7d7194272f1fb13ea3e3a1e`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **核心文件与 SHA**：
+  - `LanP2pProtocol.java`：364 行，blob `eef7d89ecad8c7ec38fef49a1863a05103362925`。
+  - `LanTransferAuthenticator.java`：139 行，blob `15b35d0f1acda6ddb59a68bc54f0b91d98ef7f90`。
+  - `LanTransferPairingCrypto.java`：186 行，blob `6622110c9594114d7e4874a343d775683edd7265`。
+  - `LanTransferPairingReplayGuard.java`：33 行，blob `e99bcef90d38d28d07a3d1e0f44e921e407b2e27`。
+- **测试覆盖**：AuthenticatorTest 185 行，含 loopback TCP 双端认证、错误 PSK、身份授权、per-peer credential 和跨语言派生向量；PairingCryptoTest 54 行/3 tests；ReplayGuardTest 24 行/2 tests。未发现独立 Android `LanP2pProtocolTest.java`。
+- **调用边界补读**：PairingControlTransport/Host/Protocol/Handshake/Session 与 LanTransferTcpSession/TcpClient；Python `lan_p2p_core.py`、`lan_p2p_transfer_auth.py` 及相关测试。该范围为我方补审上下文，不代表 Gemini 原上传材料。
+- **A01-SUP-01**：Java UTF-16 code unit 排序与 Python Unicode code-point 排序对 U+E000/U+10000 等非 BMP 扩展对象键顺序不同；两端 schema 允许未知扩展键并纳入 HMAC。成立，作为 U-01 canonical byte contract 的条件性触发场景合并，不新增根因计数。
+- **A01-SUP-02**：Android `new JSONObject(raw)` 可能接受顶层 JSON 后的尾随数据，Python json.loads 拒绝；尾随字节不改变已解析且验签字段。与 01C-F01/U-13 同根因，确认解析边界差异，不认定 HMAC 内容绕过。
+- **A01-SUP-03**：PairingControlTransport.Server 在 handler 前先调用 ReplayGuard；合法但未知 session 的 CANCEL 仍消耗一个全局槽位。256 个不同 UUID + sender key 的 CANCEL 可填满 MAX_SESSIONS=256，Host 对未知 CANCEL 返回 null，不回滚条目；新 pairing request 在 120s replay window 内被拒绝。成立，新增 U-27 Medium LAN pairing availability risk。
+- **未发现已证实缺陷**：LanTransferAuthenticator 的双向 PSK、peer-specific secret、nonce/transcript/domain-separated HMAC 与 Python 共享向量一致；LanTransferPairingCrypto 的 P-256/ECDH、长度前缀 transcript、HKDF/SAS 角色派生测试一致。非 P-256/畸形曲线点等仍列负向测试补强，不声称已覆盖所有 Android Provider。
+- **ReplayGuard key delimiter 理论碰撞**：当前 wire path 的 sessionId 强制 UUID、peer ID 为 ASCII 白名单，NUL 不可达，不列缺陷。
+- **矩阵更新**：统一矩阵更新提交 `abd580a9d272203a4e64001d65b75dd55a65b966`；U-01 增补非 BMP key 排序触发条件，新增 U-27。
+- **报告缺失边界**：Gemini 01A 原报告正文/原始附件仍未恢复；补审文档不是 Gemini raw report，也不代表复核了其原始发现编号。第三方报告交付缺口继续保留。
+- **阶段纪律**：仅审计分支新增/更新文档；未修改生产源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
