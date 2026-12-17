@@ -453,3 +453,18 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **04B-08**：异构服务独立进程、空 recipient 发送门禁、retry wake、shutdown 和上传上限缺少集成覆盖，成立；现有 real socket E2E 不应被概括为完全没有真实测试。
 - **报告行号**：若干 04B 引用行号与固定基线实际方法位置不一致；初核按固定基线方法定位。
 - **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 31. 跨批次初步统一发现矩阵登记（2026-12-17）
+
+- **统一矩阵**：`docs/audit-reviews/UNIFIED_PRELIMINARY_FINDINGS_MATRIX_20261217.md`。
+- **提交**：`0b1a7a1dafc29f5bb5a1418cfa01adbc06732e42`。
+- **已完成初核**：01B、01C、02、03、04A、04B、05；01A 因第三方报告全文未归档且当前上下文无法恢复，尚未进行技术复核。
+- **去重后的优先根因**：
+  - U-01：Android/Python slash canonical JSON bytes 不一致，HMAC 跨端失败（High）。
+  - U-02：无固定 recipient 时 server2/rescue2 仍可能发送 wildcard 正文，且未开放持久 discovery admission（High）。
+  - U-03：Python fragment completion probe 依赖 30min session，过期后只发尾片无法恢复 final ACK（High）。
+  - U-04/U-05/U-06/U-07/U-08/U-09/U-10/U-11/U-12：completed fragment tombstone 资源占用、dispatcher close/submit race、retry wake 缺失、server2 shutdown、peer_type 覆写、rescue2 upload 无上限、Android fragment window 过度重传、attempt reservation 零发包消耗、Android fragment session 全局槽位滥用（Medium）。
+- **误报/降级**：01B-002/01C-F03 U+2028/U+2029 不支持；02-02 当前 TrackingService PathWrite Gate 正确；03-001 永久 ACK 丢失未证实；03-002/03-003 与当前状态机注释/预算策略一致；04B-02 是显式 Android-only 范围；05-001 报告方法在固定基线不存在。
+- **尚未闭环**：01A 原始报告恢复；01C 第一节缺失；05B1/B2 封装正文逐字符重建；U-14/U-15/U-17/U-20 等条件性验证；任何修复后的完整 CI 与真机验收。
+- **阶段纪律**：统一矩阵和各批初核均仅在审计分支新增文档；未修改生产源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
