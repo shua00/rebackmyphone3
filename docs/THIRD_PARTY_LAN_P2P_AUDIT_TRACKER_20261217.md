@@ -699,3 +699,20 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **矩阵**：`docs/audit-reviews/UNIFIED_PRELIMINARY_FINDINGS_MATRIX_20261217.md` 已更新 U-01 为“双向执行确认”。
 - **生产隔离**：固定基线与审计分支的 `LanP2pProtocol.java`、`lan_p2p_core.py`、`chat.py`、`rescue2.py`、`server2.py` blob SHA 均一致；`.github/workflows/build.yml` blob SHA `5ac9a4f2d674ba87f9b2737f60aea79fb8e1fb15` 未变且未触发。未修改生产 runtime、未修复、未合并、未构建 APK、未部署、未进行真机验收。
 - **下一门槛**：继续按全量矩阵验证下一项高优先级问题 U-02；U-01 暂不单独修补，留待所有问题验证完毕后统一根因归并与修复设计。
+
+
+## 47. U-02 定向未知 IP 的 server2/rescue2 真实发送范围验证完成（2026-12-17）
+
+- **第九阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_NINTH_STAGE_U02_DIRECTED_DISCOVERY_20261217.md`，最终 blob SHA `7077eb6488befbc59acea9b3db74924ee1cdcd3a`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；server2 `a34de7b1cd28ce62858fb3b355f7296106b540ef`；rescue2 `9a2b02abc64fb269cf55671d75c0fcb3c63207f3`；core `b027656adec09dc84125783fd5ac9105fa62fb09`。
+- **测试实现**：`tests/test_u02_directed_discovery_scope.py`；专用 workflow `.github/workflows/u02-directed-discovery-audit.yml`。隔离导入真实 server2/rescue2 模块，使用临时 SQLite 与真实 UDP loopback socket；只替换接口广播枚举/destination builder 为确定性 loopback 地址。
+- **最终 Run**：[50094561552](https://github.com/shua00/rebackmyphone3/actions/runs/50094561552)，head SHA `453364720f8d92c6d8d077e396ee56fa5bdb9531`，`completed / success`。唯一 Job 所有步骤成功。
+- **测试结果**：`Ran 5 tests in 2.787s / OK`。五项覆盖 server2 directed unknown-IP 短消息广播、server2 directed unknown-IP 长分片广播、server2 explicit all groupcast 正向控制、rescue2 directed unknown-IP 短消息 selected-IP、rescue2 directed unknown-IP 长分片 selected-IP。
+- **server2 结果**：单个未知 IP 解析为空固定 peer IDs 后，`send_server2_v2_chat_from_outbox()` 不再持有原始 selected IP，空 fixed-target 分支使用所有接口广播地址。真实 UDP loopback 捕获 wildcard chat.message 正文和首 8 个 wildcard chat.fragment，目的地址为接口广播 destination 而不是所选单 IP。显式 `all` groupcast 正向控制也按预期广播。
+- **rescue2 结果**：单个未知 IP 的短消息与长分片均发往 selected-IP destination，没有扩大到全 LAN。它在 peer challenge 前发送 wildcard first-discovery 正文，但这是 selected-IP 范围内的 first-discovery 行为。
+- **Outbox 语义更正**：`persist_outgoing_message()` 状态条件是 `discovery_pending if (not targets or allow_discovery) else pending`；空 recipient 即使 `allow_discovery=False` 仍进入 `discovery_pending`。实际 send helper 开启有限 discovery window，窗口内认证 ACK 可加入 recipient set。因此初步报告“Outbox 未开放 discovery admission”的判断被源码和真实 loopback 证据否定。
+- **Artifact**：[u02-directed-discovery-loopback-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50094561552/artifacts/17134584175)，ID `17134584175`，SHA-256 `d57bbc3838c99c2aa30271df8dd87641d2e027d08cd0953d04a0a71feceabe43`，保留至 2026-12-31。
+- **失败校准**：Run `50094259118` 的测试夹具未初始化 rescue2 所需 `lan_peers` schema，且 long-fragment 断言类型错误。修正 harness 并加入 explicit all groupcast positive control 后，最终 Run 5/5 通过；未修改生产逻辑。
+- **结论/评级**：U-02 High，范围收窄至 server2 directed unknown-IP → all-interface LAN broadcast。rescue2 selected-IP first-discovery 不作为同一 confirmed defect；challenge-before-body 是需明确产品安全策略的条件性问题。矩阵与 04B 初核报告已添加更正，旧 admission-gate 结论被 supersede。
+- **生产隔离**：仅审计分支新增测试、workflow、报告和文档；无生产 runtime 修改、无修复、无合并、无 APK、无部署、无设备测试；build.yml 未修改、未触发。
+- **下一门槛**：继续验证下一项高优先级问题 U-03；U-02 暂不单独修补，留待全量问题验证完成后统一根因归并与修复设计。
