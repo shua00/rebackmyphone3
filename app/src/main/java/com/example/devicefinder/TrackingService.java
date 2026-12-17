@@ -4948,16 +4948,10 @@ public class TrackingService extends Service implements LocationListener {
         if (serviceDestroyed || !LanTransferFeature.isEnabled(this)) return;
         synchronized (lanPathReconcileLock) {
             lanChatListenerRetryBackoff.resetForPathChange();
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            try {
-                LanTransferPathSet paths = currentLanTransferPathSet(cm);
-                refreshLanChatListenerPathPlan(cm, "user requested device refresh", paths);
-                refreshLanTransferTcpListener("user requested device refresh", cm, paths);
-            } catch (Exception unavailable) {
-                FileLogger.logD("LAN_TRANSFER", "User refresh retained current resources: "
-                        + unavailable.getClass().getSimpleName());
-                return;
-            }
+            // Keep every active Path Plan reconciliation behind the same pre/post Wi-Fi
+            // fingerprint boundary. A direct Plan refresh can retire the primary Listener
+            // and advance wifiLanFingerprint before Peer trust invalidation sees the change.
+            refreshWifiLanTransport("user requested device refresh");
             for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.announceNow();
             sendBroadcast(new Intent("ACTION_LAN_TRANSFER_PEERS_UPDATED").setPackage(getPackageName()));
         }
