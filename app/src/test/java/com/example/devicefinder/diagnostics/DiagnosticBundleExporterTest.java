@@ -87,6 +87,12 @@ public class DiagnosticBundleExporterTest {
         assertTrue(manifest.contains("databasePolicy"));
         assertTrue(manifest.contains("committed SQLite API snapshot"));
         org.json.JSONObject manifestJson = new org.json.JSONObject(manifest);
+        assertEquals(com.example.devicefinder.BuildInfo.BUILD_VERSION,
+                manifestJson.getString("appVersion"));
+        assertEquals(com.example.devicefinder.BuildInfo.BUILD_VERSION,
+                manifestJson.getString("buildId"));
+        assertEquals(com.example.devicefinder.BuildInfo.BUILD_VERSION,
+                manifestJson.getString("buildVersion"));
         assertEquals(com.example.devicefinder.BuildInfo.BUILD_ID,
                 manifestJson.getString("artifactBuildId"));
         assertEquals(com.example.devicefinder.BuildInfo.BUILD_TIME_UTC8,
