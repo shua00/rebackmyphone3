@@ -749,3 +749,19 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Android 对照**：U-03 API30/34 测试已验证 Android coordinator 在 durable Inbox commit 后删除 completed fragment session；Android incomplete-session flood 仍归 U-12 独立审计。
 - **生产隔离**：未修改 production runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`.github/workflows/build.yml` 未修改、未触发。
 - **下一门槛**：继续验证下一项问题 U-05（BoundedPacketDispatcher submit/close 竞态）；U-04 暂不单独修补，留待全量问题验证完成后统一根因归并与修复设计。
+
+
+## 50. U-05 BoundedPacketDispatcher submit/close shutdown 竞态验证完成（2026-12-17）
+
+- **第十二阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWELFTH_STAGE_U05_DISPATCHER_SHUTDOWN_RACE_20261217.md`，提交 `b7331be7a2d3896c66663365802c5ee5cc5e81bd`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；core `lan_p2p_core.py` blob `b027656adec09dc84125783fd5ac9105fa62fb09`。
+- **测试实现**：`tests/test_u05_dispatcher_close_race_audit.py`；专用 workflow `.github/workflows/u05-dispatcher-close-race-audit.yml`；触发 marker `.audit/U05_DISPATCHER_CLOSE_RUN`。
+- **最终 Run**：[50098298765](https://github.com/shua00/rebackmyphone3/actions/runs/50098298765)，head SHA `eb7cb5009bf582e8a4674a96c3d86b4791a6a7ac`，`completed / success`。唯一 Job 全部步骤成功。
+- **测试结果**：Python 3.13.18，py_compile 成功；`Ran 3 tests in 0.415s / OK`。ACK、peer、message 三 lane 的 deterministic barrier race 全部复现；正常 submit 与 close 后 submit 控制通过；三服务 source/lifecycle 检查通过。
+- **竞态事实**：submit 通过 closed check 和 start 后在 put_nowait 前暂停；close 设置 closed 并 join 全部 workers；恢复 submit 后仍返回 True，但任务留在 queue、handler 不执行。该交错在三个 lane 都成立。
+- **生产生命周期校准**：server2/rescue2/chat.py 均在 UDP listener 中 submit；close 只出现在 atexit/KeyboardInterrupt shutdown 路径，未发现正常运行期间 close/reopen。shutdown 未先 join UDP listener，因此最后一个已接收 datagram 有竞态窗口；对端未收到 ACK 后可重试。
+- **评级**：U-05 从初步 Medium 下调为 Low / shutdown-only；class-level race 确认，但没有证据证明常态运行期间丢包。
+- **Artifact**：[u05-dispatcher-close-race-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50098298765/artifacts/17138080565)，ID `17138080565`，SHA-256 `0291a7140f3b1a3a06e69a80bce4a3ae74723e62c706ae8699f07322705595cb`，保留至 2026-12-31。
+- **矩阵/初核报告**：U-05 severity 已改为 Low；04A 初核报告第 13 节 supersede 初步 Medium 评级；覆盖清单同步更新。
+- **生产隔离**：未修改 production runtime、未修复、未合并、未部署、未构建 APK、未真机验收；build.yml 未修改、未触发。
+- **下一门槛**：继续验证 U-06：chat.py 独立模式与 rescue2 发送后未唤醒 recovery Event，导致 worker idle wait 时新 Outbox 无法启动 retry scan。U-05 暂不单独修补，留待全量验证完成后统一设计。
