@@ -1,0 +1,1808 @@
+SOURCE FILE: app/src/main/java/com/example/devicefinder/TrackingService.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: 8aeaad3e948101b33b96a433397d3ed4d30f9d61
+ORIGINAL PHYSICAL LINES: 14301
+SOURCE RANGE: 10801-12600
+FETCHED PHYSICAL LINES: 1800
+BEGIN SOURCE
+        java.util.concurrent.CountDownLatch challengeLatch =
+                new java.util.concurrent.CountDownLatch(1);
+        pendingPeerChallenges.put(nonce, challengeLatch);
+        if (admission != null) pendingPeerChallengeAdmissions.put(nonce, admission);
+        if (!registerPendingPeerChallengeIngress(nonce, dispatchContext)) {
+            clearPendingPeerChallenge(nonce);
+            return;
+        }
+        if (expectedPeerId != null && expectedEndpoint != null) {
+            pendingPeerChallengeExpectedIds.put(nonce, expectedPeerId);
+            pendingPeerChallengeExpectedEndpoints.put(nonce, expectedEndpoint);
+        }
+        // Count only guarded socket dispatches; success does not prove peer receipt.
+        int attemptedCount = 0;
+        int sentCount = 0;
+        try {
+            JSONObject hello = LanP2pProtocol.create("peer.hello", getUniqueDeviceId(), "android", "android-main");
+            hello.put("nonce", nonce);
+            hello.put("listen_port", 8888);
+            hello.put("challenge_only", challengeOnly);
+            hello.put("network_scope", getLanProtocolNetworkScope());
+            hello.put("capabilities", new JSONArray().put("chat.text").put("chat.ack"));
+            byte[] bytes = LanP2pProtocol.encode(hello, RESCUE_SECRET);
+            for (int port : ports) {
+                try {
+                    DatagramPacket packet = new DatagramPacket(bytes, bytes.length,
+                            java.net.InetAddress.getByName(address), port);
+                    attemptedCount++;
+                    sendLanUdpPacket(dispatchContext, packet, "PEER_BEACON_" + port);
+                    sentCount++;
+                } catch (Exception e) {
+                    FileLogger.logD("CHAT", "LAN peer beacon send failed challenge="
+                            + peerChallengeTraceId(nonce) + " port=" + port
+                            + " error=" + e.getClass().getSimpleName());
+                }
+            }
+        } catch (Exception e) {
+            clearPendingPeerChallenge(nonce);
+            FileLogger.log(this, "CHAT", "LAN peer beacon creation failed challenge="
+                    + peerChallengeTraceId(nonce) + " error="
+                    + e.getClass().getSimpleName() + " reason=" + e.getMessage());
+            return;
+        }
+        if (sentCount == 0) {
+            // A directed challenge that could not leave this current listener is still a
+            // failed probe for that exact peer. Record it here because no ACK timeout will
+            // be armed below; otherwise each Outbox wake can immediately enqueue it again.
+            if (expectedPeerId != null && dispatchContext.isCurrent()
+                    && !hasFreshLanChatPeerRoute(expectedPeerId)) {
+                long missAt = android.os.SystemClock.elapsedRealtime();
+                if (lanPeerDiscoveryBackoff.recordMissIfDue(expectedPeerId, missAt)) {
+                FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
+                        + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                        + " peer=" + expectedPeerId + " consecutiveMisses="
+                        + lanPeerDiscoveryBackoff.consecutiveMisses(expectedPeerId)
+                        + " nextAllowedDelayMs="
+                        + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L)
+                        + " reason=directed_dispatch_failed");
+                FileLogger.logD("CHAT", "P2P directed challenge dispatch failed; peer backoff recorded peer="
+                        + expectedPeerId + " nextDelayMs="
+                        + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
+                } else {
+                    FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
+                            + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                            + " peer=" + expectedPeerId + " reason=peer_backoff_active");
+                }
+            }
+            FileLogger.log(this, "CHAT", "P2P peer.hello dispatch_failed challenge="
+                    + peerChallengeTraceId(nonce) + " mode="
+                    + (expectedPeerId == null ? "broadcast" : "directed")
+                    + " attempted=" + attemptedCount + " sent=0 path="
+                    + dispatchContext.pathFingerprint + " generation="
+                    + dispatchContext.listenerGeneration);
+            clearPendingPeerChallenge(nonce);
+            return;
+        }
+        if (!scheduleLanChatTask("peer-challenge-timeout", () -> {
+            if (pendingPeerChallenges.get(nonce) == challengeLatch) {
+                if (challengeLatch.getCount() > 0L) {
+                    logPeerChallengeTimeout(nonce, expectedPeerId == null ? "broadcast" : "directed");
+                }
+                rememberTimedOutPeerChallenge(nonce);
+                if (expectedPeerId != null && dispatchContext.isCurrent()
+                        && !hasFreshLanChatPeerRoute(expectedPeerId)) {
+                    long missAt = android.os.SystemClock.elapsedRealtime();
+                    if (lanPeerDiscoveryBackoff.recordMissIfDue(expectedPeerId, missAt)) {
+                    FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_RECORDED"
+                            + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                            + " peer=" + expectedPeerId + " consecutiveMisses="
+                            + lanPeerDiscoveryBackoff.consecutiveMisses(expectedPeerId)
+                            + " nextAllowedDelayMs="
+                            + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L)
+                            + " reason=directed_timeout");
+                    FileLogger.logD("CHAT", "P2P directed challenge timed out; peer backoff recorded peer="
+                            + expectedPeerId + " nextDelayMs="
+                            + lanPeerDiscoveryBackoff.remainingDelayMs(expectedPeerId, missAt, 0L));
+                    } else {
+                        FileLogger.log(this, "CHAT", "P2P discovery event=PEER_BACKOFF_MISS_SUPPRESSED"
+                                + " discoveryTraceId=" + peerChallengeTraceId(nonce)
+                                + " peer=" + expectedPeerId + " reason=peer_backoff_active");
+                    }
+                }
+                clearPendingPeerChallenge(nonce);
+            }
+        }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
+            logPeerChallengeStageFailure(peerChallengeTraceId(nonce),
+                    "challenge_timeout_schedule", expectedPeerId, "rejected",
+                    dispatchContext.pathFingerprint, dispatchContext.listenerGeneration);
+            clearPendingPeerChallenge(nonce);
+            return;
+        }
+        FileLogger.log(this, "CHAT", "P2P peer.hello TX challenge=" + peerChallengeTraceId(nonce)
+                + " status=" + (sentCount < attemptedCount ? "partial" : "sent")
+                + " attempted=" + attemptedCount + " sent=" + sentCount
+                + " mode=" + (expectedPeerId == null ? "broadcast" : "directed")
+                + " expectedPeer=" + (expectedPeerId == null ? "any" : expectedPeerId)
+                + " broadcast=" + address + " ports=" + ports.length
+                + " path=" + dispatchContext.pathFingerprint
+                + " generation=" + dispatchContext.listenerGeneration);
+    }
+
+    private LanChatDispatchContext captureLanChatDispatchContext(DatagramSocket socket) {
+        if (socket == null || socket.isClosed()) return null;
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.getBySocket(socket);
+        return lease == null ? null : LanChatDispatchContext.capture(lanChatListenerRuntime,
+                socket, lease.pathFingerprint, lease.role, lease.generation);
+    }
+
+    private String lanChatPathFingerprintForSocket(DatagramSocket socket) {
+        if (socket == null) return "none";
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.getBySocket(socket);
+        return lease != null && lanChatListenerRuntime.isCurrent(lease)
+                ? lease.pathFingerprint : "unregistered";
+    }
+
+    /**
+     * 实时 LAN 控制包快路径：握手和聊天 ACK 在普通控制指令分发之前完成。
+     * 返回 true 表示该包已处理；不创建线程、不做磁盘 I/O、不执行 UI/业务命令。
+     */
+    private byte[] buildAuthenticatedLanChatPacket(String senderId, String targetPeerId,
+                                                           String messageId, String body) throws Exception {
+        JSONObject packet = LanP2pProtocol.create("chat.message", senderId, "android", "android-main");
+        packet.put("message_id", messageId);
+        packet.put("target_peer_id", targetPeerId);
+        packet.put("created_at_ms", System.currentTimeMillis());
+        packet.put("body", body);
+        return LanP2pProtocol.encode(packet, RESCUE_SECRET);
+    }
+
+    /** Build one logical long message as independently authenticated, MTU-bounded fragments. */
+    private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
+            String senderId, String targetPeerId, String messageId, String body,
+            long createdAtMs, String reason) throws Exception {
+        long startedAt = android.os.SystemClock.elapsedRealtime();
+        try {
+            java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPackets(
+                    senderId, targetPeerId, messageId, body, createdAtMs);
+            long durationMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startedAt);
+            FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_COMPLETED"
+                    + " reason=" + reason + " message=" + messageId
+                    + " target=" + targetPeerId + " fragments=" + packets.size()
+                    + " bodyChars=" + (body == null ? -1 : body.length())
+                    + " durationMs=" + durationMs);
+            return packets;
+        } catch (Exception failure) {
+            long durationMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startedAt);
+            FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_FAILED"
+                    + " reason=" + reason + " message=" + messageId
+                    + " target=" + targetPeerId + " bodyChars=" + (body == null ? -1 : body.length())
+                    + " durationMs=" + durationMs
+                    + " error=" + failure.getClass().getSimpleName());
+            throw failure;
+        }
+    }
+
+    private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
+            String senderId, String targetPeerId, String messageId, String body,
+            long createdAtMs) throws Exception {
+        java.util.List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
+        java.util.List<byte[]> packets = new java.util.ArrayList<>(fragments.size());
+        if (createdAtMs <= 0L) throw new IllegalArgumentException("Invalid stable chat timestamp");
+        for (LanP2pFragments.Fragment fragment : fragments) {
+            JSONObject packet = LanP2pProtocol.create(
+                    "chat.fragment", senderId, "android", "android-main");
+            packet.put("message_id", messageId);
+            packet.put("target_peer_id", targetPeerId);
+            packet.put("created_at_ms", createdAtMs);
+            packet.put("fragment_index", fragment.index);
+            packet.put("fragment_count", fragment.count);
+            packet.put("total_bytes", fragment.totalBytes);
+            packet.put("sha256", fragment.sha256);
+            packet.put("fragment_data", fragment.base64Data);
+            byte[] encoded = LanP2pProtocol.encode(packet, RESCUE_SECRET);
+            if (encoded.length > LanP2pProtocol.MAX_DATAGRAM_BYTES) {
+                throw new IllegalArgumentException("Authenticated chat fragment exceeds UDP datagram limit");
+            }
+            packets.add(encoded);
+        }
+        return packets;
+    }
+
+    private boolean handleAuthenticatedLanPacket(DatagramSocket socket, DatagramPacket packet,
+                                                   JSONObject envelope, long packetReceivedAtElapsedMs,
+                                                   LanChatDispatchContext ingressContext) {
+        try {
+            String type = envelope.optString("type", "");
+            // The AP wildcard listener is a narrowly scoped discovery ingress, never a
+            // general authenticated-packet entry point.
+            if (ingressContext != null
+                    && ingressContext.role == LanChatListenerKey.Role.BROADCAST_INGRESS
+                    && !LanChatBroadcastIngressPolicy.allowsFrameType(type)) return true;
+            String senderId = envelope.optString("sender_peer_id", "");
+            String serviceId = envelope.optString("service_id", "");
+            long now = System.currentTimeMillis();
+            // The receive loop captures this immutable Lease context once per listener, not per packet.
+            final String listenerPathFingerprint = ingressContext == null ? null : ingressContext.pathFingerprint;
+            final long listenerGeneration = ingressContext == null ? -1L : ingressContext.listenerGeneration;
+            final String ackIngressPath = ingressContext == null ? null : ingressContext.pathFingerprint;
+            final long ackIngressGeneration = ingressContext == null ? -1L : ingressContext.listenerGeneration;
+            if ("peer.hello".equals(type)) {
+                int sourcePort = packet.getPort();
+                final String helloNonce = envelope.optString("nonce", "");
+                if (senderId.isEmpty() || senderId.equals(getUniqueDeviceId())
+                        || helloNonce.isEmpty()
+                        || !(sourcePort == 8888 || sourcePort == 8887
+                             || sourcePort == 8889 || sourcePort == 8890)) return true;
+                final String helloDedupPath = listenerPathFingerprint == null
+                        ? "legacy" : listenerPathFingerprint;
+                final java.net.InetAddress peerAddress = packet.getAddress();
+                JSONObject reply = LanP2pProtocol.create("peer.ack", getUniqueDeviceId(),
+                        "android", "android-main");
+                reply.put("reply_nonce", envelope.optString("nonce", ""));
+                reply.put("listen_port", 8888);
+                byte[] bytes = LanP2pProtocol.encode(reply, RESCUE_SECRET);
+                DatagramPacket response = new DatagramPacket(bytes, bytes.length,
+                        peerAddress, sourcePort);
+
+                // A HELLO is authenticated presence, not yet a verified return route.
+                // Commit it as suspect before replying; otherwise the other side could trust
+                // a peer that failed to retain the route needed for its own retry path.
+                LanChatStore store = lanChatStore;
+                if (store == null) return true;
+                final String peerType = envelope.optString("sender_peer_type", "unknown");
+                final String peerNetwork = envelope.optString("network_scope", "");
+                final String peerIp = peerAddress.getHostAddress();
+                final boolean challengeOnly = envelope.optBoolean("challenge_only", false);
+                final String helloIngressPath = listenerPathFingerprint;
+                final long helloIngressGeneration = listenerGeneration;
+                final LanChatDispatchContext helloIngressContext = ingressContext;
+                try {
+                    lanChatPeerExecutor.execute(() -> {
+                        long peerQueueMs = android.os.SystemClock.elapsedRealtime()
+                                - packetReceivedAtElapsedMs;
+                        FileLogger.log(this, "CHAT", "P2P peer.hello RX peer=" + senderId
+                                + " source=" + peerIp + ":" + sourcePort
+                                + " path=" + (helloIngressPath == null ? "legacy" : helloIngressPath));
+                        if (peerQueueMs >= 150L) {
+                            FileLogger.log(this, "CHAT", "P2P peer.hello peer queueMs="
+                                    + peerQueueMs + " peer=" + senderId);
+                        }
+                        try {
+                            // A queued HELLO must not mutate peer state or send a reply after
+                            // the exact ingress listener has been replaced. Path-less legacy
+                            // ingress remains compatible only when no path identity exists.
+                            if (helloIngressPath != null
+                                    && (helloIngressContext == null || !helloIngressContext.isCurrent())) return;
+                            // Deduplicate only after the exact ingress Lease is known current;
+                            // a stale listener must not reserve the nonce against a replacement.
+                            if (!lanPeerHelloDeduplicator.shouldAccept(
+                                    senderId, helloNonce, helloDedupPath, packetReceivedAtElapsedMs)) {
+                                FileLogger.logD("CHAT", "P2P duplicate peer.hello suppressed peer="
+                                        + senderId + " path=" + helloDedupPath);
+                                return;
+                            }
+                            if (!store.observePeer(senderId, peerType, serviceId, peerNetwork,
+                                    peerIp, sourcePort, now, now + 120_000L)) {
+                                FileLogger.log(this, "CHAT", "⚠️ peer HELLO 持久化未确认，不发送 peer.ack peer="
+                                        + senderId + " path=" + helloIngressPath);
+                                return;
+                            }
+                            if (helloIngressPath != null
+                                    && (helloIngressContext == null || !helloIngressContext.isCurrent())) return;
+                            // A broadcast ingress is receive-only. Resolve a fresh UNICAST
+                            // capability on the exact same path generation before any reply.
+                            LanChatDispatchContext replyContext = helloIngressContext;
+                            if (helloIngressContext != null
+                                    && helloIngressContext.role == LanChatListenerKey.Role.BROADCAST_INGRESS) {
+                                replyContext = LanChatDispatchContext.captureUnicastReplyContext(
+                                        lanChatListenerRuntime, helloIngressContext);
+                            }
+                            if (helloIngressPath != null && (replyContext == null
+                                    || !replyContext.isCurrent()
+                                    || !helloIngressContext.isCurrent())) {
+                                FileLogger.log(this, "CHAT", "peer.hello reply denied: same-path UNICAST lease unavailable path="
+                                        + helloIngressPath);
+                                return;
+                            }
+                            DatagramSocket replySocket = replyContext == null ? socket : replyContext.socket;
+                            sendLanUdpPacket(replyContext, response, "PEER_ACK_V2");
+                            FileLogger.log(this, "CHAT", "P2P peer.ack TX peer=" + senderId
+                                    + " target=" + peerAddress.getHostAddress() + ":" + sourcePort
+                                    + " ingressRole=" + (helloIngressContext == null ? "legacy" : helloIngressContext.role)
+                                    + " replyPath=" + (replyContext == null ? "legacy" : replyContext.pathFingerprint));
+                            // A normal beacon also challenges its sender once, allowing an
+                            // existing sender to rediscover this device and resume its outbox.
+                            // challenge_only prevents challenge ping-pong.
+                            if (!challengeOnly) {
+                                boolean sameRoute = false;
+                                if (replyContext != null && helloIngressPath != null) {
+                                    sameRoute = lanChatPathRegistry.findCurrentPeerRouteBinding(
+                                            senderId, helloIngressPath, replySocket, replyContext.listenerGeneration,
+                                            new java.net.InetSocketAddress(peerAddress, sourcePort),
+                                            android.os.SystemClock.elapsedRealtime()) != null;
+                                } else if (lanChatPathRegistry.unicastListenerCount() <= 1) {
+                                    // Preserve the path-less legacy bridge only for one listener.
+                                    java.net.InetSocketAddress verified = verifiedChatPeers.get(senderId);
+                                    sameRoute = verified != null
+                                            && verified.getAddress().equals(peerAddress)
+                                            && verified.getPort() == sourcePort;
+                                }
+                                if (!sameRoute) sendDirectedPeerChallenge(replyContext, replySocket,
+                                        senderId, peerAddress, sourcePort);
+                            }
+                        } catch (Exception persistOrSendError) {
+                            FileLogger.log(this, "CHAT", "⚠️ peer HELLO 未能持久化/应答: "
+                                    + persistOrSendError.getClass().getSimpleName());
+                        }
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    FileLogger.log(this, "CHAT", "⚠️ peer HELLO 队列已满，暂不确认，等待对端重发");
+                }
+                return true;
+            }
+            if ("peer.ack".equals(type)) {
+                // Classify every live challenge rejection so field logs distinguish an
+                // absent response from a response rejected by path, identity, or endpoint.
+                String nonce = envelope.optString("reply_nonce", "");
+                java.util.concurrent.CountDownLatch latch = pendingPeerChallenges.get(nonce);
+                PendingPeerChallengeIngress challengeIngress = pendingPeerChallengeIngress.get(nonce);
+                int port = packet.getPort();
+                final java.net.InetAddress peerAddress = packet.getAddress();
+                String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
+                java.net.InetSocketAddress expectedEndpoint =
+                        pendingPeerChallengeExpectedEndpoints.get(nonce);
+                LanPeerChallengeAckPolicy.Rejection ackRejection = LanPeerChallengeAckPolicy.evaluate(
+                        ackIngressPath != null && ackIngressGeneration >= 0L,
+                        latch != null,
+                        challengeIngress != null,
+                        challengeIngress != null && ingressContext != null
+                                && challengeIngress.matches(ackIngressPath, socket,
+                                        ackIngressGeneration, ingressContext.lease.resourceLeaseId),
+                        ingressContext != null && ingressContext.isCurrent(),
+                        senderId, getUniqueDeviceId(), port, expectedPeerId, expectedEndpoint, peerAddress);
+                if (ackRejection != LanPeerChallengeAckPolicy.Rejection.ACCEPT) {
+                    if (latch != null) {
+                        logPeerChallengeAckRejectedOnce(nonce, ackRejection.name(), senderId,
+                                ackIngressPath, ackIngressGeneration);
+                    } else {
+                        logLatePeerChallengeAckIfRecent(nonce, senderId, ackIngressPath, ackIngressGeneration);
+                    }
+                    return true;
+                }
+                if (latch != null) {
+                    Long challengeStartedAt = pendingPeerChallengeStartedAtElapsedMs.get(nonce);
+                    long challengeElapsedMs = challengeStartedAt == null ? -1L
+                            : Math.max(0L, android.os.SystemClock.elapsedRealtime() - challengeStartedAt);
+                    FileLogger.log(this, "CHAT", "P2P peer.ack accepted challenge="
+                            + peerChallengeTraceId(nonce) + " peer=" + senderId
+                            + " elapsedMs=" + challengeElapsedMs
+                            + " ingressPath=" + (ackIngressPath == null ? "none" : ackIngressPath)
+                            + " ingressGeneration=" + ackIngressGeneration
+                            + " power={" + buildLanPowerDiagnosticSnapshot() + "}");
+                    final String challengeTraceId = peerChallengeTraceId(nonce);
+                    // Directed challenges are single-use; broadcast nonces remain open briefly
+                    // so every peer in the bounded discovery window can be collected.
+                    if (expectedPeerId != null) {
+                        if (!pendingPeerChallenges.remove(nonce, latch)) return true;
+                        pendingPeerChallengeStartedAtElapsedMs.remove(nonce);
+                        pendingPeerChallengeIngress.remove(nonce, challengeIngress);
+                        pendingPeerChallengeExpectedIds.remove(nonce);
+                        pendingPeerChallengeExpectedEndpoints.remove(nonce);
+                        pendingPeerChallengeRejectionLogged.remove(nonce);
+                        releasePendingPeerChallengeAdmission(nonce);
+                    }
+                    LanChatStore store = lanChatStore;
+                    if (store == null) {
+                        logPeerChallengeStageFailure(challengeTraceId, "store_unavailable",
+                                senderId, "null", ackIngressPath, ackIngressGeneration);
+                        return true;
+                    }
+                    final String peerType = envelope.optString("sender_peer_type", "unknown");
+                    final String peerNetwork = envelope.optString("network_scope", "");
+                    // Preserve the path identity of the socket that received peer.ack;
+                    // never infer it later from whichever listener happens to be current.
+                    final String verifiedPathFingerprint = ackIngressPath;
+                    final long verifiedListenerGeneration = ackIngressGeneration;
+                    final LanChatDispatchContext verifiedIngressContext = ingressContext;
+                    try {
+                        lanChatControlExecutor.execute(() -> {
+                            // The ACK may wait in this queue while its ingress path is replaced.
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
+                                logPeerChallengeStageFailure(challengeTraceId, "ingress_before_store",
+                                        senderId, "stale_context", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
+                            long controlQueueMs = android.os.SystemClock.elapsedRealtime()
+                                    - packetReceivedAtElapsedMs;
+                            if (controlQueueMs >= 150L) {
+                                FileLogger.log(this, "CHAT", "P2P peer.ack control queueMs="
+                                        + controlQueueMs + " peer=" + senderId);
+                            }
+                            boolean persisted = store.upsertPeer(senderId, peerType, serviceId,
+                                    peerNetwork, peerAddress.getHostAddress(), port, now, now + 120_000L,
+                                    verifiedPathFingerprint, verifiedListenerGeneration, serviceInstanceId);
+                            if (!persisted) {
+                                logPeerChallengeStageFailure(challengeTraceId, "peer_store",
+                                        senderId, "write_failed", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
+                            // The listener may be replaced while the durable peer write runs.
+                            // Do not promote global peer state or release waiters for a stale epoch.
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
+                                logPeerChallengeStageFailure(challengeTraceId, "ingress_after_store",
+                                        senderId, "stale_context", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
+                            // Commit only against the exact ACK ingress socket/path epoch.
+                            long verifiedAt = android.os.SystemClock.elapsedRealtime();
+                            if (!admitVerifiedPeerRouteForCurrentIngress(senderId,
+                                    verifiedPathFingerprint,
+                                    new java.net.InetSocketAddress(peerAddress, port),
+                                    socket, verifiedListenerGeneration,
+                                    verifiedAt, verifiedAt + 120_000L)) {
+                                logPeerChallengeStageFailure(challengeTraceId, "registry",
+                                        senderId, "route_admission_rejected",
+                                        verifiedPathFingerprint, verifiedListenerGeneration);
+                                return;
+                            }
+                            // The exact socket/generation was checked atomically during registry
+                            // admission. Recheck before updating peer-wide compatibility hints.
+                            if (verifiedIngressContext == null || !verifiedIngressContext.isCurrent()) {
+                                logPeerChallengeStageFailure(challengeTraceId, "ingress_after_registry",
+                                        senderId, "stale_context", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
+                            // A durable peer row is not fallback authorization until Registry
+                            // has accepted this exact route. Compare-and-set the admission marker
+                            // only after that in-memory path-scoped commit succeeds.
+                            // The durable peer row is a one-row-per-Peer compatibility hint;
+                            // a concurrent peer.hello on another endpoint may supersede it after
+                            // the exact path-scoped Registry admission. A failed marker CAS must
+                            // not discard a still-current authenticated Peer×Path route.
+                            boolean registryMarkerCommitted = store.markPeerRouteRegistryAdmitted(
+                                    senderId, peerAddress.getHostAddress(), port,
+                                    System.currentTimeMillis(), verifiedPathFingerprint,
+                                    verifiedListenerGeneration, serviceInstanceId);
+                            if (!registryMarkerCommitted) {
+                                FileLogger.logD("CHAT", "P2P peer route compatibility marker not committed; "
+                                        + "retaining exact path-scoped route peer=" + senderId
+                                        + " path=" + verifiedPathFingerprint
+                                        + " generation=" + verifiedListenerGeneration);
+                            }
+                            boolean ingressStillCurrent = verifiedIngressContext != null
+                                    && verifiedIngressContext.isCurrent();
+                            if (!ingressStillCurrent) {
+                                logPeerChallengeStageFailure(challengeTraceId, "ingress_after_marker",
+                                        senderId, "stale_context", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
+                            LanChatPathRegistry.RouteBinding committedBinding =
+                                    lanChatPathRegistry.findCurrentPeerRouteBinding(senderId,
+                                            verifiedPathFingerprint, socket, verifiedListenerGeneration,
+                                            new java.net.InetSocketAddress(peerAddress, port),
+                                            android.os.SystemClock.elapsedRealtime());
+                            boolean pathRouteStillCurrent = committedBinding != null
+                                    && committedBinding.isCurrentAndUsable()
+                                    && lanChatPathRegistry.isCurrentBinding(committedBinding);
+                            if (!LanPeerRouteAdmissionPolicy.shouldReleaseChallengeWaiter(
+                                    ingressStillCurrent, pathRouteStillCurrent)) {
+                                logPeerChallengeStageFailure(challengeTraceId, "registry_after_marker",
+                                        senderId, "path_route_no_longer_current",
+                                        verifiedPathFingerprint, verifiedListenerGeneration);
+                                return;
+                            }
+                            // The peer-wide cache may only mirror the exact durable row whose
+                            // Registry-admitted marker committed. It is never required for the
+                            // in-memory path-scoped route or its challenge waiter.
+                            if (LanPeerRouteAdmissionPolicy.shouldPromoteCompatibilityCache(
+                                    registryMarkerCommitted)) {
+                                synchronized (verifiedChatPeerRouteVersions) {
+                                    verifiedChatPeerRouteVersions.put(senderId,
+                                            verifiedChatPeerRouteVersionCounter.incrementAndGet());
+                                    verifiedChatPeers.put(senderId,
+                                            new java.net.InetSocketAddress(peerAddress, port));
+                                    verifiedChatPeerSeen.put(senderId, System.currentTimeMillis());
+                                }
+                            }
+                            // Registry admission establishes a reusable authenticated route only.
+                            // It does not add this peer to existing Outbox recipient sets; a
+                            // message-scoped target still requires an authenticated ACK for that message.
+                            lanPeerDiscoveryBackoff.recordVerified(senderId);
+                            lanPeerDiscoveryBackoff.recordVerified(LanPeerDiscoveryBackoff.GLOBAL_SCOPE);
+                            FileLogger.log(this, "CHAT", "P2P discovery event=PEER_ROUTE_VERIFIED"
+                                    + " discoveryTraceId=" + challengeTraceId + " peer=" + senderId
+                                    + " path=" + verifiedPathFingerprint
+                                    + " generation=" + verifiedListenerGeneration);
+                            FileLogger.log(this, "CHAT", "P2P peer route verified challenge="
+                                    + peerChallengeTraceId(nonce) + " peer=" + senderId
+                                    + " endpoint=" + peerAddress.getHostAddress() + ":" + port
+                                    + " path=" + verifiedPathFingerprint
+                                    + " generation=" + verifiedListenerGeneration
+                                    + " compatibilityMarker=" + (registryMarkerCommitted ? "committed" : "not-committed"));
+                            latch.countDown();
+                            scheduleLanChatTask("peer-verified-retry", () -> retryPendingLanChatMessagesForPeer(senderId), 350L);
+                        });
+                    } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                        logPeerChallengeStageFailure(challengeTraceId, "control_queue",
+                                senderId, "rejected", verifiedPathFingerprint,
+                                verifiedListenerGeneration);
+                    }
+                }
+                return true;
+            }
+            if ("chat.ack".equals(type)) {
+                String messageId = envelope.optString("message_id", "");
+                String targetId = envelope.optString("target_peer_id", "");
+                int sourcePort = packet.getPort();
+                if (messageId.isEmpty() || !getUniqueDeviceId().equals(targetId)
+                        || !"stored".equals(envelope.optString("status", ""))
+                        || !(sourcePort == 8888 || sourcePort == 8887
+                             || sourcePort == 8889 || sourcePort == 8890)) {
+                    return true;
+                }
+                final java.net.InetAddress sourceAddress = packet.getAddress();
+                final LanChatStore store = lanChatStore;
+                try {
+                    final LanChatAckIngressReceipt ackReceipt = captureLanChatAckIngressReceipt(
+                            messageId, senderId, sourceAddress, sourcePort, ingressContext,
+                            "chat.ack", -1);
+                    FileLogger.log(this, "CHAT", "P2P chat.ack RX message=" + messageId
+                            + " peer=" + senderId
+                            + " source=" + sourceAddress.getHostAddress() + ":" + sourcePort
+                            + " path=" + (ingressContext == null ? "legacy" : ingressContext.pathFingerprint)
+                            + " listenerGeneration=" + (ingressContext == null ? -1L : ingressContext.listenerGeneration)
+                            + " resourceLeaseId=" + (ackReceipt == null ? -1L : ackReceipt.resourceLeaseId)
+                            + " receiptCaptured=" + (ackReceipt != null));
+                    lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(
+                            messageId, senderId, sourceAddress, sourcePort, store,
+                            ingressContext, packetReceivedAtElapsedMs, true, ackReceipt));
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    FileLogger.log(this, "CHAT", "⚠️ LAN ACK IO 队列已满，保留发送端待确认状态 message="
+                            + messageId + " peer=" + senderId);
+                }
+                return true;
+            }
+            if ("chat.fragment.ack".equals(type)) {
+                String messageId = envelope.optString("message_id", "");
+                String targetId = envelope.optString("target_peer_id", "");
+                int sourcePort = packet.getPort();
+                int fragmentIndex = envelope.optInt("fragment_index", -1);
+                if (messageId.isEmpty() || senderId.isEmpty()
+                        || senderId.equals(getUniqueDeviceId())
+                        || !getUniqueDeviceId().equals(targetId)
+                        || fragmentIndex < 0 || fragmentIndex >= LanP2pFragments.MAX_FRAGMENTS
+                        || !"received".equals(envelope.optString("status", ""))
+                        || !(sourcePort == 8888 || sourcePort == 8887
+                             || sourcePort == 8889 || sourcePort == 8890)) return true;
+                final java.net.InetAddress sourceAddress = packet.getAddress();
+                final LanChatStore store = lanChatStore;
+                try {
+                    final LanChatAckIngressReceipt ackReceipt = captureLanChatAckIngressReceipt(
+                            messageId, senderId, sourceAddress, sourcePort, ingressContext,
+                            "chat.fragment.ack", fragmentIndex);
+                    lanChatAckExecutor.execute(() -> processAuthenticatedLanChatFragmentAck(
+                            messageId, senderId, sourceAddress, sourcePort, fragmentIndex,
+                            store, ingressContext, packetReceivedAtElapsedMs, true, ackReceipt));
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    FileLogger.log(this, "CHAT", "⚠️ fragment ACK IO 队列已满，保留位图待重传 message="
+                            + messageId + " peer=" + senderId + " index=" + fragmentIndex);
+                }
+                return true;
+            }
+            if ("chat.fragment".equals(type)) {
+                String messageId = envelope.optString("message_id", "");
+                String targetId = envelope.optString("target_peer_id", "");
+                int sourcePort = packet.getPort();
+                if (senderId.isEmpty() || senderId.equals(getUniqueDeviceId())
+                        || messageId.isEmpty()
+                        || !(targetId.equals("*") || targetId.equals(getUniqueDeviceId()))
+                        || !(sourcePort == 8888 || sourcePort == 8887
+                             || sourcePort == 8889 || sourcePort == 8890)) return true;
+                final java.net.InetAddress ackAddress = packet.getAddress();
+                final int ackPort = sourcePort;
+                final int fragmentIndex = envelope.optInt("fragment_index", -1);
+                final int fragmentCount = envelope.optInt("fragment_count", -1);
+                final int totalBytes = envelope.optInt("total_bytes", -1);
+                final String sha256 = envelope.optString("sha256", "");
+                final long createdAtMs = envelope.optLong("created_at_ms", -1L);
+                final String base64Data = envelope.optString("fragment_data", "");
+                final String displayName = envelope.optString("display_name", senderId);
+                if (listenerPathFingerprint != null && ingressContext == null) return true;
+                try {
+                    lanChatIoExecutor.execute(() -> processAuthenticatedLanChatFragment(
+                            socket, ackAddress, ackPort, senderId, messageId, targetId,
+                            fragmentIndex, fragmentCount, totalBytes, sha256, createdAtMs,
+                            base64Data, displayName, packetReceivedAtElapsedMs, ingressContext));
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    FileLogger.log(this, "CHAT", "⚠️ LAN fragment IO 队列已满，等待对端重传 message="
+                            + messageId + " index=" + fragmentIndex + " peer=" + senderId);
+                }
+                return true;
+            }
+            if ("chat.message".equals(type)) {
+                String messageId = envelope.optString("message_id", "");
+                String targetId = envelope.optString("target_peer_id", "");
+                String body = envelope.optString("body", "");
+                // Match the service-port allowlist used by ACK/fragment/handshake ingress;
+                // authenticated chat frames must not turn arbitrary UDP ports into reply targets.
+                int sourcePort = packet.getPort();
+                if (senderId.isEmpty() || senderId.equals(getUniqueDeviceId())
+                        || messageId.isEmpty()
+                        || !(targetId.equals("*") || targetId.equals(getUniqueDeviceId()))
+                        || !(sourcePort == 8888 || sourcePort == 8887
+                             || sourcePort == 8889 || sourcePort == 8890)) return true;
+                String receiveKey = senderId + ":" + messageId;
+                if (listenerPathFingerprint != null && ingressContext == null) return true;
+                final PendingLanChatAckTarget ackTarget = new PendingLanChatAckTarget(
+                        socket, packet.getAddress(), packet.getPort(),
+                        listenerPathFingerprint, listenerGeneration, ingressContext);
+                final PendingLanChatReceive candidate = new PendingLanChatReceive(body);
+                PendingLanChatReceive receive = pendingLanChatV2Receives.putIfAbsent(
+                        receiveKey, candidate);
+                final boolean ownsReceive = receive == null;
+                if (ownsReceive) receive = candidate;
+                final PendingLanChatReceive pendingReceive = receive;
+                if (!pendingReceive.body.equals(body)) {
+                    // Same sender/message ID with different content is a protocol conflict,
+                    // not a duplicate path delivery. Never ACK the conflicting ingress.
+                    FileLogger.log(this, "CHAT", "P2P RX rejected message identity conflict message="
+                            + messageId + " sender=" + senderId);
+                    return true;
+                }
+                PendingLanChatReceive.AckTargetRegistration registration =
+                        pendingReceive.registerAckTarget(body, ackTarget);
+                if (!ownsReceive) {
+                    // Registration and completion share one monitor: a duplicate is either
+                    // in the worker snapshot or observes the durable commit and ACKs itself.
+                    if (registration == PendingLanChatReceive.AckTargetRegistration.ACK_NOW) {
+                        sendLanChatReceiveAck(ackTarget, senderId, messageId);
+                    }
+                    return true;
+                }
+                if (registration != PendingLanChatReceive.AckTargetRegistration.QUEUED) {
+                    pendingLanChatV2Receives.remove(receiveKey, pendingReceive);
+                    return true;
+                }
+                try {
+                    lanChatIoExecutor.execute(() -> {
+                        long dispatchQueueMs = android.os.SystemClock.elapsedRealtime()
+                                - packetReceivedAtElapsedMs;
+                        try {
+                            boolean stored = persistIncomingLanChat(senderId, messageId, body,
+                                    envelope.optString("display_name", senderId));
+                            long receiveTotalMs = android.os.SystemClock.elapsedRealtime()
+                                    - packetReceivedAtElapsedMs;
+                            if (dispatchQueueMs >= 150L || receiveTotalMs >= 300L) {
+                                FileLogger.log(this, "CHAT", "P2P 接收耗时 message=" + messageId
+                                        + " queueMs=" + dispatchQueueMs
+                                        + " durableTotalMs=" + receiveTotalMs
+                                        + " stored=" + stored);
+                            }
+                            java.util.List<PendingLanChatAckTarget> ackTargets =
+                                    pendingReceive.completeAndSnapshot(stored);
+                            if (stored) {
+                                int ackCount = 0;
+                                for (PendingLanChatAckTarget target : ackTargets) {
+                                    if (sendLanChatReceiveAck(target, senderId, messageId)) ackCount++;
+                                }
+                                // The SQLite inbox commit is the delivery boundary. Project
+                                // into SharedPreferences/UI only after ACK dispatch was attempted.
+                                scheduleLanChatInboxProjection();
+                                FileLogger.log(this, "CHAT", "P2P RX durable message=" + messageId
+                                        + " sender=" + senderId + " persisted=true ackPaths="
+                                        + ackCount + "/" + ackTargets.size());
+                            } else {
+                                FileLogger.log(this, "CHAT", "P2P RX message=" + messageId
+                                        + " sender=" + senderId + " persisted=false ackSent=false");
+                            }
+                        } finally {
+                            pendingLanChatV2Receives.remove(receiveKey, pendingReceive);
+                        }
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    pendingLanChatV2Receives.remove(receiveKey, pendingReceive);
+                }
+                return true;
+            }
+        } catch (Exception e) {
+            FileLogger.logD("UDP", "authenticated LAN packet rejected: " + e.getClass().getSimpleName());
+        }
+        return true;
+    }
+
+    private boolean sendLanChatReceiveAck(PendingLanChatAckTarget target,
+                                          String senderPeerId, String messageId) {
+        if (target == null || target.socket == null || target.socket.isClosed()
+                || target.address == null) return false;
+        if (target.pathFingerprint != null && !target.pathFingerprint.isEmpty()
+                && (target.ingressContext == null || !target.ingressContext.isCurrent())) return false;
+        return sendAuthenticatedChatAck(target.ingressContext, target.socket, target.address, target.port,
+                senderPeerId, messageId);
+    }
+
+    /**
+     * Service-level commit boundary for an authenticated peer.challenge response.
+     * The caller has already accepted the HMAC envelope and matched its nonce, identity,
+     * endpoint and captured ingress context. Bind the route to that exact listener epoch
+     * and verify the same binding remains current before reporting admission success.
+     */
+    boolean admitVerifiedPeerRouteForCurrentIngress(String peerId, String path,
+            java.net.InetSocketAddress endpoint, DatagramSocket socket, long generation,
+            long verifiedAtElapsedMs, long expiresAtElapsedMs) {
+        if (!isCurrentLanChatIngress(path, socket, generation)) return false;
+        try {
+            lanChatPathRegistry.recordVerifiedPeer(peerId, path, endpoint,
+                    verifiedAtElapsedMs, expiresAtElapsedMs, socket, generation);
+        } catch (RuntimeException rejected) {
+            return false;
+        }
+        if (!isCurrentLanChatIngress(path, socket, generation)) return false;
+        LanChatPathRegistry.RouteBinding binding =
+                lanChatPathRegistry.findCurrentPeerRouteBinding(peerId, path, socket,
+                        generation, endpoint, android.os.SystemClock.elapsedRealtime());
+        return binding != null && binding.isCurrentAndUsable()
+                && lanChatPathRegistry.isCurrentBinding(binding);
+    }
+
+    /** Resolve only a current authenticated Peer×Path route for chat dispatch. */
+    LanChatPathRegistry.RouteBinding resolveCurrentPeerRouteForDispatch(
+            String peerId, String preferredPath, long nowElapsedMs) {
+        if (peerId == null || peerId.trim().isEmpty()) return null;
+        LanChatPathRegistry.RouteBinding binding = LanAdaptiveRouteSelector.selectPrimaryBinding(
+                lanChatPathRegistry, peerId, preferredPath, nowElapsedMs);
+        return binding != null && lanChatPathRegistry.isCurrentBinding(binding) ? binding : null;
+    }
+
+    private boolean isCurrentLanChatIngress(String path, DatagramSocket socket, long generation) {
+        if (serviceDestroyed || path == null || path.isEmpty()
+                || socket == null || generation < 0L || socket.isClosed()) return false;
+        LanChatPathRegistry.Listener listener = lanChatPathRegistry.getListener(path);
+        return listener != null && listener.socket == socket
+                && listener.generation == generation
+                && (listener.pathVersion == null
+                    || (serviceInstanceId.equals(listener.pathVersion.serviceEpoch)
+                        && lanPathLifecycle.isCurrent(listener.pathVersion)))
+                && path.equals(listener.pathFingerprint) && listener.isUsable();
+    }
+
+    /**
+     * Peer-wide verifiedChatPeers is only a compatibility/member cache. A live route must
+     * exist in the path-scoped registry for at least one current listener before it may
+     * suppress discovery or a directed challenge.
+     */
+    private boolean hasFreshLanChatPeerRoute(String peerId) {
+        if (peerId == null || peerId.trim().isEmpty()) return false;
+        long now = android.os.SystemClock.elapsedRealtime();
+        LanChatPathRegistry.RouteBinding binding =
+                resolveCurrentPeerRouteForDispatch(
+                        peerId, rescueSocketPathFingerprint, now);
+        return binding != null;
+    }
+
+    private boolean isCurrentLanChatSendBinding(LanChatPathRegistry.RouteBinding binding,
+            DatagramSocket fallbackSocket, long fallbackGeneration) {
+        if (binding != null) {
+            return binding.isCurrentAndUsable() && lanChatPathRegistry.isCurrentBinding(binding);
+        }
+        // A peer-wide persisted endpoint has no authenticated local path identity.
+        // It may seed a directed challenge, but can never authorize chat payload dispatch.
+        return false;
+    }
+
+    /** Revalidate a fixed-recipient route at every send boundary, including the legacy fallback. */
+    private boolean isCurrentLanChatTargetBinding(LanChatPathRegistry.RouteBinding binding,
+            DatagramSocket socket, long generation, String peerId,
+            java.net.InetSocketAddress endpoint) {
+        if (binding != null) {
+            return binding.route != null && peerId != null
+                    && peerId.equals(binding.route.peerId)
+                    && endpoint != null && endpoint.equals(binding.route.endpoint)
+                    && binding.isCurrentAndUsable()
+                    && lanChatPathRegistry.isCurrentBinding(binding);
+        }
+        if (peerId == null || endpoint == null || endpoint.getAddress() == null
+                || !(endpoint.getAddress() instanceof java.net.Inet4Address)
+                || !isCurrentLanChatSocket(socket, generation)
+                || lanChatListenerRuntime.unicastListenerCount() != 1
+                || lanChatPathRegistry.unicastListenerCount() != 1) return false;
+        String pathFingerprint = rescueSocketPathFingerprint;
+        if (pathFingerprint == null || pathFingerprint.isEmpty()) return false;
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(pathFingerprint);
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        LanNetworkPath path = plan == null ? null : plan.primary();
+        long pathGeneration = lease == null || lease.pathVersion == null
+                ? generation : lease.pathVersion.pathGeneration;
+        if (lease == null || path == null || lease.socket != socket
+                || lease.generation != pathGeneration
+                || !pathFingerprint.equals(lease.pathFingerprint)
+                || !pathFingerprint.equals(path.diagnosticFingerprint())
+                || !lanChatListenerRuntime.isCurrent(lease)) return false;
+        LanChatStore store = lanChatStore;
+        if (store == null || !store.hasFreshVerifiedPeerRoute(peerId,
+                endpoint.getAddress().getHostAddress(), endpoint.getPort(),
+                System.currentTimeMillis(), pathFingerprint, pathGeneration, serviceInstanceId)) return false;
+        return LanChatCachedRoutePolicy.isEligible(true, true, path.localAddress,
+                path.prefixLength, (java.net.Inet4Address) endpoint.getAddress());
+    }
+
+    /**
+     * Keep the production executor as the default while exposing only the submission boundary
+     * needed to deterministically test ACK-to-continuation shutdown races. A rejected submission
+     * must leave the already committed fragment ACK bitmap intact for the next Service instance.
+     */
+    void executeLanChatFragmentAdvance(Runnable task) {
+        lanChatFragmentSendExecutor.execute(task);
+    }
+
+    /**
+     * Queue the next selective-repeat fragment window after an authenticated fragment ACK.
+     * Duplicate ACKs coalesce while a worker is active; one follow-up pass is retained so an
+     * ACK racing the worker's final bitmap read cannot strand the next window.
+     */
+    private void scheduleLanChatFragmentWindowAdvance(final String messageId, final String peerId,
+            final java.net.InetAddress sourceAddress, final int sourcePort,
+            final LanChatDispatchContext ingressContext) {
+        if (serviceDestroyed || messageId == null || peerId == null || sourceAddress == null
+                || ingressContext == null || !ingressContext.isCurrent()) return;
+        final String key = messageId + ":" + peerId + ":" + ingressContext.pathFingerprint
+                + ":" + ingressContext.listenerGeneration + ":" + ingressContext.lease.resourceLeaseId;
+        if (!activeLanChatFragmentAdvances.add(key)) {
+            pendingLanChatFragmentAdvances.add(key);
+            return;
+        }
+        try {
+            executeLanChatFragmentAdvance(() -> {
+                try {
+                    if (ingressContext.isCurrent()) {
+                        advanceLanChatFragmentWindow(messageId, peerId, sourceAddress, sourcePort,
+                                ingressContext);
+                    }
+                } finally {
+                    activeLanChatFragmentAdvances.remove(key);
+                    if (pendingLanChatFragmentAdvances.remove(key) && !serviceDestroyed) {
+                        scheduleLanChatFragmentWindowAdvance(
+                                messageId, peerId, sourceAddress, sourcePort,
+                                ingressContext);
+                    }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            activeLanChatFragmentAdvances.remove(key);
+            pendingLanChatFragmentAdvances.remove(key);
+            FileLogger.log(this, "CHAT", "fragment window continuation queue full message="
+                    + messageId + " peer=" + peerId + "; durable ACK bitmap retained");
+        }
+    }
+
+    /**
+     * Selectively retransmit holes in the current 8-fragment flight window after an authenticated
+     * fragment ACK. ACKed pieces are never resent; a fully ACKed window naturally selects the
+     * next window. This continuation is bounded and does not consume whole-message retry budget.
+     */
+    private void advanceLanChatFragmentWindow(String messageId, String peerId,
+            java.net.InetAddress sourceAddress, int sourcePort, LanChatDispatchContext ingressContext) {
+        LanChatStore store = lanChatStore;
+        if (serviceDestroyed || store == null || ingressContext == null || !ingressContext.isCurrent()) return;
+        final String ingressPath = ingressContext.pathFingerprint;
+        final DatagramSocket socket = ingressContext.socket;
+        final long ingressGeneration = ingressContext.listenerGeneration;
+        if (!(sourcePort == 8888 || sourcePort == 8887
+                     || sourcePort == 8889 || sourcePort == 8890)
+                || !(sourceAddress instanceof java.net.Inet4Address)
+                || !sourceAddress.isSiteLocalAddress()
+                || sourceAddress.isLoopbackAddress() || sourceAddress.isAnyLocalAddress()) return;
+        try {
+            LanChatPathRegistry.RouteBinding routeBinding =
+                    lanChatPathRegistry.findCurrentPeerRouteBinding(peerId, ingressPath,
+                            socket, ingressGeneration,
+                            new java.net.InetSocketAddress(sourceAddress, sourcePort),
+                            android.os.SystemClock.elapsedRealtime());
+            boolean routeMatches = routeBinding != null;
+            boolean allowLegacyEndpointFallback = lanChatPathRegistry.unicastListenerCount() == 1;
+            boolean persistedMatch = allowLegacyEndpointFallback
+                    && store.matchesExpectedAckEndpoint(
+                            messageId, peerId, sourceAddress.getHostAddress(), sourcePort);
+            boolean attemptedMatch = allowLegacyEndpointFallback
+                    && store.matchesAttemptedAckEndpoint(
+                            messageId, peerId, sourceAddress.getHostAddress(), sourcePort);
+            if (!routeMatches && !persistedMatch && !attemptedMatch) return;
+
+            LanChatStore.PendingMessage pending = null;
+            for (LanChatStore.PendingMessage item : store.loadPending(LAN_CHAT_QUEUE_MAX)) {
+                if (messageId.equals(item.messageId)) {
+                    pending = item;
+                    break;
+                }
+            }
+            if (pending == null) return;
+            LanChatStore.Target target = null;
+            for (LanChatStore.Target item : store.loadTargets(messageId)) {
+                if (peerId.equals(item.peerId)) {
+                    target = item;
+                    break;
+                }
+            }
+            if (target == null || "acked".equals(target.status)) return;
+
+            java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
+                    pending.senderPeerId, peerId, messageId, pending.body, pending.createdAtMs,
+                    "ack-window-continuation");
+            if (!store.initializeTargetFragmentProgress(messageId, peerId, packets.size())) return;
+            String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
+            if (bitmap == null || bitmap.length() != packets.size()) return;
+
+            int firstMissing = LanChatFragmentWindowPolicy.firstMissing(bitmap);
+            java.net.InetSocketAddress endpoint = routeMatches
+                    ? routeBinding.route.endpoint
+                    : new java.net.InetSocketAddress(sourceAddress, sourcePort);
+            if (firstMissing < 0) {
+                // All fragment ACKs are still not final delivery. Probe the receiver's
+                // durable reassembly/inbox path so it can repeat chat.ack if that ACK was lost.
+                byte[] finalProbe = packets.get(packets.size() - 1);
+                DatagramPacket probe = new DatagramPacket(
+                        finalProbe, finalProbe.length, endpoint.getAddress(), endpoint.getPort());
+                if (!ingressContext.isCurrent()) return;
+                dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                return;
+            }
+            LanChatFragmentRetryDispatcher.Result retry =
+                    LanChatFragmentRetryDispatcher.dispatch(bitmap, packets.size(),
+                            ingressContext::isCurrent, index -> {
+                                byte[] frame = packets.get(index);
+                                DatagramPacket packet = new DatagramPacket(
+                                        frame, frame.length, endpoint.getAddress(), endpoint.getPort());
+                                return dispatchLanChatTargetPacket(messageId, peerId, store,
+                                        ingressContext, packet,
+                                        "CHAT_FRAGMENT_SELECTIVE_RETRY", index, false);
+                            });
+            if (retry.sent > 0) {
+                FileLogger.logD("CHAT", "P2P fragment ACK selective retry message=" + messageId
+                        + " peer=" + peerId + " windowStart=" + retry.windowStart
+                        + " windowEnd=" + retry.windowEnd + " sent=" + retry.sent
+                        + " retryBudgetCharged=false");
+            }
+        } catch (Exception e) {
+            FileLogger.log(this, "CHAT", "fragment window continuation deferred message="
+                    + messageId + " peer=" + peerId + " reason="
+                    + e.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Persist a chat ACK only after its sender endpoint is verified. During an open
+     * first-discovery window, allow one short asynchronous recheck so a fast chat.ack
+     * cannot lose a race against the peer.ack route-persistence task on the IO pool.
+     * This grace never bypasses either routeMatches or persistedEndpointMatch.
+     */
+    /** Persist selective fragment ACKs only from the verified/successfully-used peer endpoint. */
+    // Both ACK workers use receipts only for message-scoped durable ACK admission.
+    private void processAuthenticatedLanChatFragmentAck(String messageId, String senderId,
+            java.net.InetAddress sourceAddress, int sourcePort, int fragmentIndex,
+            LanChatStore store, LanChatDispatchContext ingressContext,
+            long packetReceivedAtElapsedMs, boolean allowEndpointGrace, LanChatAckIngressReceipt ackReceipt) {
+        boolean receiptAdmitted = ackReceipt != null && ackReceipt.matches(messageId, senderId,
+                sourceAddress, sourcePort, ingressContext, "chat.fragment.ack", fragmentIndex);
+        if (!LanChatAckIngressReceipt.isPersistenceAllowed(
+                store != null, sourceAddress, ingressContext, receiptAdmitted)) return;
+        final String ingressPath = ingressContext.pathFingerprint;
+        final DatagramSocket ingressSocket = ingressContext.socket;
+        final long ingressGeneration = ingressContext.listenerGeneration;
+        LanChatPathRegistry.RouteBinding routeBinding = receiptAdmitted
+                ? ackReceipt.routeBinding
+                : lanChatPathRegistry.findCurrentPeerRouteBinding(senderId, ingressPath,
+                        ingressSocket, ingressGeneration,
+                        new java.net.InetSocketAddress(sourceAddress, sourcePort),
+                        android.os.SystemClock.elapsedRealtime());
+        boolean routeMatches = receiptAdmitted || routeBinding != null;
+        // The legacy SQLite endpoint ledger has no path key. Keep it only while exactly
+        // one listener exists; once multiple ingress paths are active, require a path-bound
+        // Registry route instead of allowing a peer-wide endpoint to authorize another path.
+        boolean allowLegacyEndpointFallback = lanChatPathRegistry.unicastListenerCount() == 1;
+        boolean persistedEndpointMatch = !routeMatches && allowLegacyEndpointFallback
+                && store.matchesExpectedAckEndpoint(
+                        messageId, senderId, sourceAddress.getHostAddress(), sourcePort);
+        boolean attemptedEndpointPending = !routeMatches && !persistedEndpointMatch
+                && allowLegacyEndpointFallback && store.matchesAttemptedAckEndpoint(messageId, senderId,
+                        sourceAddress.getHostAddress(), sourcePort);
+        if (!persistedEndpointMatch && !attemptedEndpointPending && allowEndpointGrace) {
+            // A broadcast recipient has no fixed target row yet. Its first authenticated
+            // ACK may create a bounded, message-only target, never a trusted lan_peers row.
+            persistedEndpointMatch = runLanChatTargetAckMutation(messageId, senderId, () ->
+                    store.admitBroadcastFragmentAckTarget(messageId, senderId,
+                            sourceAddress.getHostAddress(), sourcePort, fragmentIndex));
+        }
+        if (!routeMatches && !persistedEndpointMatch) {
+            if (allowEndpointGrace && attemptedEndpointPending) {
+                String key = "fragment:" + messageId + ":" + senderId + ":" + fragmentIndex;
+                if (pendingChatAckRouteRechecks.add(key)) {
+                    boolean scheduled = scheduleLanChatTask("fragment-ack-endpoint-recheck", () -> {
+                        pendingChatAckRouteRechecks.remove(key);
+                        try {
+                            lanChatAckExecutor.execute(() -> processAuthenticatedLanChatFragmentAck(
+                                    messageId, senderId, sourceAddress, sourcePort, fragmentIndex,
+                                    store, ingressContext, packetReceivedAtElapsedMs, false, ackReceipt));
+                        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                            FileLogger.log(this, "CHAT", "fragment ACK endpoint recheck queue full message="
+                                    + messageId + " peer=" + senderId);
+                        }
+                    }, 200L);
+                    if (scheduled) return;
+                    pendingChatAckRouteRechecks.remove(key);
+                }
+            }
+            FileLogger.log(this, "CHAT", "P2P fragment ACK rejected message=" + messageId
+                    + " peer=" + senderId + " index=" + fragmentIndex
+                    + " reason=unverified_endpoint");
+            return;
+        }
+        if (!ingressContext.isCurrent() && !receiptAdmitted) return;
+        boolean saved = runLanChatTargetAckMutation(messageId, senderId,
+                () -> store.acknowledgeTargetFragment(messageId, senderId, fragmentIndex));
+        if (!saved) {
+            FileLogger.log(this, "CHAT", "⚠️ 分片 ACK 未能写入固定收件人位图 message="
+                    + messageId + " peer=" + senderId + " index=" + fragmentIndex);
+            return;
+        }
+        String bitmap = store.loadTargetFragmentAckBitmap(messageId, senderId);
+        int acked = 0;
+        if (bitmap != null) for (int i = 0; i < bitmap.length(); i++) {
+            if (bitmap.charAt(i) == '1') acked++;
+        }
+        FileLogger.log(this, "CHAT", "P2P fragment ACK persisted message=" + messageId
+                + " peer=" + senderId + " index=" + fragmentIndex
+                + " acked=" + acked + "/" + (bitmap == null ? 0 : bitmap.length())
+                + " finalDelivery=false");
+        scheduleLanChatFragmentWindowAdvance(messageId, senderId, sourceAddress, sourcePort,
+                ingressContext);
+    }
+
+    private void processAuthenticatedLanChatAck(String messageId, String senderId,
+            java.net.InetAddress sourceAddress, int sourcePort, LanChatStore store,
+            LanChatDispatchContext ingressContext, long packetReceivedAtElapsedMs, boolean allowDiscoveryGrace,
+            LanChatAckIngressReceipt ackReceipt) {
+        boolean receiptAdmitted = ackReceipt != null && ackReceipt.matches(messageId, senderId,
+                sourceAddress, sourcePort, ingressContext, "chat.ack", -1);
+        if (!LanChatAckIngressReceipt.isPersistenceAllowed(
+                store != null, sourceAddress, ingressContext, receiptAdmitted)) return;
+        final String ingressPath = ingressContext.pathFingerprint;
+        final DatagramSocket ingressSocket = ingressContext.socket;
+        final long ingressGeneration = ingressContext.listenerGeneration;
+        long ackQueueMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
+        long ackPersistStarted = android.os.SystemClock.elapsedRealtime();
+        LanChatPathRegistry.RouteBinding routeBinding = receiptAdmitted
+                ? ackReceipt.routeBinding
+                : lanChatPathRegistry.findCurrentPeerRouteBinding(senderId, ingressPath,
+                        ingressSocket, ingressGeneration,
+                        new java.net.InetSocketAddress(sourceAddress, sourcePort),
+                        android.os.SystemClock.elapsedRealtime());
+        boolean routeMatches = receiptAdmitted || routeBinding != null;
+        // A live authenticated route already proves this exact sender endpoint. Avoid a
+        // redundant SQLite endpoint lookup on the common ACK fast path; do not label the
+        // skipped persisted check as a match in diagnostics.
+        // The legacy SQLite endpoint ledger is peer-wide, not path-scoped. It is a
+        // compatibility fallback only while this process owns exactly one LAN listener.
+        boolean allowLegacyEndpointFallback = lanChatPathRegistry.unicastListenerCount() == 1;
+        boolean persistedEndpointMatch = !routeMatches && allowLegacyEndpointFallback
+                && store.matchesExpectedAckEndpoint(messageId, senderId,
+                        sourceAddress.getHostAddress(), sourcePort);
+        boolean attemptedEndpointPending = false;
+        boolean discoveryAck = false;
+        // A successful-send endpoint or a live verified route is sufficient ACK provenance.
+        // A pre-send reservation is only a hint to wait once for the success record; it is
+        // never accepted as proof because DatagramSocket.send() may still fail.
+        if (!routeMatches && !persistedEndpointMatch) {
+            try {
+                attemptedEndpointPending = allowLegacyEndpointFallback
+                        && store.matchesAttemptedAckEndpoint(messageId, senderId,
+                                sourceAddress.getHostAddress(), sourcePort);
+                if (!attemptedEndpointPending) {
+                    discoveryAck = store.isDiscoveryPending(messageId);
+                }
+            } catch (Exception storageFailure) {
+                FileLogger.log(this, "CHAT", "⚠️ LAN ACK 来源复核失败，拒绝立即确认: "
+                        + storageFailure.getClass().getSimpleName());
+            }
+        }
+        if (!routeMatches && !persistedEndpointMatch) {
+            if (allowDiscoveryGrace && (discoveryAck || attemptedEndpointPending)) {
+                String recheckKey = messageId + ":" + senderId + ":"
+                        + sourceAddress.getHostAddress() + ":" + sourcePort;
+                if (!pendingChatAckRouteRechecks.add(recheckKey)) return;
+                boolean scheduled = scheduleLanChatTask("chat-ack-route-recheck", () -> {
+                    pendingChatAckRouteRechecks.remove(recheckKey);
+                    try {
+                        lanChatAckExecutor.execute(() -> processAuthenticatedLanChatAck(
+                                messageId, senderId, sourceAddress, sourcePort, store,
+                                ingressContext, packetReceivedAtElapsedMs, false, ackReceipt));
+                    } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                        FileLogger.log(this, "CHAT", "⚠️ LAN ACK 路由复核队列已满，继续保留待确认 message="
+                                + messageId + " peer=" + senderId);
+                    }
+                // Give the parallel peer.ack IO task one short turn to persist the verified route.
+                }, 200L);
+                if (scheduled) {
+                    FileLogger.logD("CHAT", "P2P ACK 暂缓复核握手路由 message="
+                            + messageId + " peer=" + senderId + " graceMs=200 queueMs=" + ackQueueMs);
+                    return;
+                }
+                pendingChatAckRouteRechecks.remove(recheckKey);
+            }
+            if (!discoveryAck) {
+                long ackDecisionMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
+                FileLogger.log(this, "CHAT", "P2P ACK rejected message=" + messageId
+                        + " peer=" + senderId
+                        + " source=" + sourceAddress.getHostAddress() + ":" + sourcePort
+                        + " routeMatch=" + routeMatches
+                        + " persistedSendEndpointMatch=" + persistedEndpointMatch
+                        + " discoveryPending=" + discoveryAck
+                        + " queueMs=" + ackQueueMs
+                        + " totalMs=" + ackDecisionMs
+                        + " reason=unverified_endpoint");
+                return;
+            }
+            // An authenticated ACK for this exact message is sufficient while its bounded
+            // first-discovery window remains open. This creates only a message-scoped target;
+            // it does not admit a reusable peer route or extend the discovery deadline.
+            FileLogger.log(this, "CHAT", "P2P ACK admitted by message discovery window message="
+                    + messageId + " peer=" + senderId + " queueMs=" + ackQueueMs);
+        }
+        // Re-read the current latch/expected set after any asynchronous route grace.
+        java.util.concurrent.CountDownLatch latch = pendingChatAcks.get(messageId);
+        java.util.Set<String> expected = pendingChatAckPeers.get(messageId);
+        if (!ingressContext.isCurrent() && !receiptAdmitted) return;
+        long ackMutationStartedAt = android.os.SystemClock.elapsedRealtime();
+        boolean persistedAck = runLanChatTargetAckMutation(messageId, senderId,
+                () -> store.acknowledge(messageId, senderId));
+        if (persistedAck) {
+            long ackPersistMs = android.os.SystemClock.elapsedRealtime() - ackMutationStartedAt;
+            FileLogger.log(this, "CHAT", "P2P chat.ack persisted message=" + messageId
+                    + " peer=" + senderId
+                    + " receiptAdmitted=" + receiptAdmitted
+                    + " routeMatch=" + routeMatches
+                    + " persistedEndpointMatch=" + persistedEndpointMatch
+                    + " discoveryPending=" + discoveryAck
+                    + " path=" + ingressPath
+                    + " listenerGeneration=" + ingressGeneration
+                    + " resourceLeaseId=" + ingressContext.lease.resourceLeaseId
+                    + " queueMs=" + ackQueueMs + " persistMs=" + ackPersistMs);
+            boolean wasExpected = expected != null && expected.remove(senderId);
+            // ACK acceptance is path-scoped; do not refresh the peer-wide compatibility cache.
+            boolean discoveryBroadcastAck = !wasExpected && expected != null && expected.isEmpty()
+                    && latch != null && latch.getCount() > 0;
+            if (discoveryBroadcastAck && !discoveryAck) {
+                // A first-discovery peer may already have a verified live route because
+                // peer.ack was processed before this chat.ack. In that case routeMatches
+                // skips the earlier discovery-state read, so recheck the still-open
+                // discovery window here instead of leaving its ACK latch stranded.
+                try {
+                    discoveryBroadcastAck = store.isDiscoveryPending(messageId);
+                } catch (Exception storageFailure) {
+                    discoveryBroadcastAck = false;
+                    FileLogger.log(this, "CHAT", "⚠️ LAN ACK 发现窗口复核失败，暂不释放等待计数: "
+                            + storageFailure.getClass().getSimpleName());
+                }
+            }
+            if (latch != null && (wasExpected || discoveryBroadcastAck)) latch.countDown();
+            if (store.allTargetsAcked(messageId)) {
+                scheduleLanChatMirrorCleanup(messageId);
+                FileLogger.log(this, "CHAT", "P2P 最终 ACK 已落账；兼容队列清理已异步排队 message="
+                        + messageId + " peer=" + senderId);
+            }
+        } else {
+            FileLogger.log(this, "CHAT", "⚠️ v2 ACK 账本写入失败，等待重试: "
+                    + messageId + " peer=" + senderId);
+        }
+        long ackTotalMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
+        if (ackQueueMs >= 100L || ackTotalMs >= 200L) {
+            FileLogger.log(this, "CHAT", "P2P ACK 处理耗时 message=" + messageId
+                    + " queueMs=" + ackQueueMs
+                    + " dbMs=" + (android.os.SystemClock.elapsedRealtime() - ackPersistStarted)
+                    + " totalMs=" + ackTotalMs
+                    + " persisted=" + persistedAck
+                    + " endpointMatch=" + persistedEndpointMatch);
+        }
+    }
+
+    private boolean sendAuthenticatedChatAck(LanChatDispatchContext dispatchContext, DatagramSocket socket,
+            java.net.InetAddress address, int port, String targetPeerId, String messageId) {
+        try {
+            if (dispatchContext == null || dispatchContext.socket != socket || !dispatchContext.isCurrent()
+                    || socket == null || socket.isClosed() || address == null) return false;
+            JSONObject ack = LanP2pProtocol.create("chat.ack", getUniqueDeviceId(), "android", "android-main");
+            ack.put("target_peer_id", targetPeerId);
+            ack.put("message_id", messageId);
+            ack.put("status", "stored");
+            byte[] bytes = LanP2pProtocol.encode(ack, RESCUE_SECRET);
+            DatagramPacket response = new DatagramPacket(bytes, bytes.length, address, port);
+            sendLanUdpPacket(dispatchContext, response, "CHAT_ACK_V2");
+            FileLogger.log(this, "CHAT", "P2P chat.ack TX message=" + messageId
+                    + " peer=" + targetPeerId
+                    + " target=" + address.getHostAddress() + ":" + port
+                    + " path=" + dispatchContext.pathFingerprint
+                    + " listenerGeneration=" + dispatchContext.listenerGeneration
+                    + " resourceLeaseId=" + dispatchContext.lease.resourceLeaseId);
+            return !socket.isClosed();
+        } catch (Exception e) {
+            FileLogger.log(this, "CHAT", "⚠️ v2 ACK 发送失败 message=" + messageId
+                    + " peer=" + targetPeerId + " error=" + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** A fragment ACK confirms only durable fragment-cache admission, never message delivery. */
+    private boolean sendAuthenticatedChatFragmentAck(LanChatDispatchContext dispatchContext,
+            DatagramSocket socket, java.net.InetAddress address, int port, String targetPeerId,
+            String messageId, int fragmentIndex) {
+        try {
+            if (socket == null || socket.isClosed() || address == null) return false;
+            JSONObject ack = LanP2pProtocol.create(
+                    "chat.fragment.ack", getUniqueDeviceId(), "android", "android-main");
+            ack.put("target_peer_id", targetPeerId);
+            ack.put("message_id", messageId);
+            ack.put("fragment_index", fragmentIndex);
+            ack.put("status", "received");
+            byte[] bytes = LanP2pProtocol.encode(ack, RESCUE_SECRET);
+            sendLanUdpPacket(dispatchContext, new DatagramPacket(bytes, bytes.length, address, port),
+                    "CHAT_FRAGMENT_ACK_V2");
+            return !socket.isClosed();
+        } catch (Exception failure) {
+            FileLogger.log(this, "CHAT", "⚠️ fragment ACK 发送失败 message="
+                    + messageId + " index=" + fragmentIndex + " peer=" + targetPeerId
+                    + " error=" + failure.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
+     * Fragment persistence and whole-message delivery are separate boundaries:
+     * only the complete UTF-8 body committed to the inbox can trigger chat.ack.
+     */
+    private void processAuthenticatedLanChatFragment(DatagramSocket socket,
+            java.net.InetAddress ackAddress, int ackPort, String senderId,
+            String messageId, String targetId, int fragmentIndex, int fragmentCount,
+            int totalBytes, String sha256, long createdAtMs, String base64Data,
+            String displayName, long packetReceivedAtElapsedMs, LanChatDispatchContext ingressContext) {
+        final String receiverScope = "android:" + getUniqueDeviceId();
+        final LanChatStore store = lanChatStore;
+        if (store == null) return;
+        final long startedAt = android.os.SystemClock.elapsedRealtime();
+        LanChatFragmentReceiveCoordinator.Result result =
+                LanChatFragmentReceiveCoordinator.receive(
+                        store, receiverScope, senderId, messageId, fragmentIndex,
+                        fragmentCount, totalBytes, sha256, createdAtMs, base64Data,
+                        displayName == null || displayName.isEmpty() ? senderId : displayName,
+                        System.currentTimeMillis(),
+                        () -> ingressContext == null || ingressContext.isCurrent(),
+                        new LanChatFragmentReceiveCoordinator.AckSender() {
+                            @Override public boolean sendFragmentAck() {
+                                return sendAuthenticatedChatFragmentAck(ingressContext, socket, ackAddress, ackPort,
+                                        senderId, messageId, fragmentIndex);
+                            }
+                            @Override public boolean sendFinalAck() {
+                                return sendAuthenticatedChatAck(ingressContext, socket, ackAddress, ackPort,
+                                        senderId, messageId);
+                            }
+                        },
+                        (body, resolvedDisplayName) -> persistIncomingLanChatWithSenderTimestamp(
+                                senderId, messageId, body, resolvedDisplayName, createdAtMs),
+                        new LanChatFragmentReceiveCoordinator.ReceiveGate() {
+                            @Override public boolean tryAcquire(String receiveKey) {
+                                return pendingLanChatReceives.add(receiveKey);
+                            }
+                            @Override public void release(String receiveKey) {
+                                pendingLanChatReceives.remove(receiveKey);
+                            }
+                        });
+        if (result.status == LanChatFragmentReceiveCoordinator.Status.REJECTED) {
+            FileLogger.log(this, "CHAT", "P2P fragment rejected message=" + messageId
+                    + " index=" + fragmentIndex + " peer=" + senderId);
+            return;
+        }
+        if (result.status == LanChatFragmentReceiveCoordinator.Status.INBOX_COMMIT_FAILED) {
+            FileLogger.log(this, "CHAT", "P2P long message inbox commit failed message="
+                    + messageId + " peer=" + senderId + "; partial cache retained");
+            return;
+        }
+        if (result.status == LanChatFragmentReceiveCoordinator.Status.PROCESSING_FAILED) {
+            FileLogger.log(this, "CHAT", "⚠️ P2P long message receive failed message="
+                    + messageId + " peer=" + senderId + " error=" + result.failureType
+                    + "; no final chat.ack sent");
+            return;
+        }
+        if (result.status != LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED
+                && result.status != LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED
+                && result.status != LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED_STALE) {
+            return;
+        }
+        // Even if the final ACK could not be sent on this ingress epoch, the durable Inbox
+        // is authoritative and the sender's completion probe can safely request it again.
+        scheduleLanChatInboxProjection();
+        long totalMs = android.os.SystemClock.elapsedRealtime() - packetReceivedAtElapsedMs;
+        FileLogger.log(this, "CHAT", "P2P long RX durable message=" + messageId
+                + " sender=" + senderId + " bytes=" + totalBytes
+                + " fragments=" + fragmentCount + " fragmentAckSent=" + result.fragmentAckSent
+                + " cacheCleared=" + result.cacheCleared + " finalAckSent=" + result.finalAckSent
+                + " duplicateDelivered=" + (result.status == LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED)
+                + " queueMs=" + (startedAt - packetReceivedAtElapsedMs)
+                + " totalMs=" + totalMs);
+    }
+
+    /** Narrow package-private seam for exercising the production secondary receive loop. */
+    void handleSecondaryLanRealtimePacket(DatagramSocket socket, DatagramPacket packet,
+            long packetReceivedAtElapsedMs, LanChatDispatchContext ingressContext) {
+        handleLanRealtimePacket(socket, packet, packetReceivedAtElapsedMs, ingressContext);
+    }
+
+    private static boolean isDatagramFromLanPath(LanNetworkPath path, DatagramPacket packet) {
+        if (path == null || packet == null
+                || !(packet.getAddress() instanceof java.net.Inet4Address)) return false;
+        return LanTransferIpv4Subnet.contains(path.localAddress, path.prefixLength,
+                (java.net.Inet4Address) packet.getAddress());
+    }
+
+    private boolean handleLanRealtimePacket(DatagramSocket socket, DatagramPacket packet,
+                                              long packetReceivedAtElapsedMs,
+                                              LanChatDispatchContext ingressContext) {
+        try {
+            byte[] data = packet == null ? null : packet.getData();
+            int offset = packet == null ? 0 : packet.getOffset();
+            int length = packet == null ? 0 : packet.getLength();
+            if (data != null && length > 0 && offset >= 0
+                    && offset < data.length && data[offset] == '{') {
+                try {
+                    JSONObject envelope = LanP2pProtocol.decode(
+                            data, offset, length, RESCUE_SECRET);
+                    return handleAuthenticatedLanPacket(socket, packet, envelope,
+                            packetReceivedAtElapsedMs, ingressContext);
+                } catch (Exception invalid) {
+                    FileLogger.logD("UDP", "invalid authenticated LAN JSON frame: "
+                            + invalid.getClass().getSimpleName());
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            FileLogger.logD("UDP", "LAN realtime packet handling failed: "
+                    + e.getClass().getSimpleName());
+            return true;
+        }
+        return false;
+    }
+
+    private static final int RECENT_EXECUTIONS_MAX = 200;
+
+    /**
+     * ★ 强力补丁 3：重构去重机制（利用 putIfAbsent 的原子性阻断高并发裂缝）。
+     *
+     * putIfAbsent 是硬件级原子操作：
+     *   - 如果 key 已存在，返回旧值（非 null），说明可能重复；
+     *   - 不存在，写入并返回 null，说明是首次。
+     * 在 60 秒窗口内命中旧值 → 判重返回 true；
+     * 命中但已过期 → 用当前时间刷新该 key，返回 false；
+     * 未命中 → 惰性清理超阈值项后返回 false。
+     */
+    private boolean isRecentlyExecuted(String dedupKey) {
+        long now = System.currentTimeMillis();
+        Long previous = recentExecutions.putIfAbsent(dedupKey, now);
+
+        if (previous != null) {
+            if (now - previous < CMD_TIME_WINDOW_MS) {
+                return true;
+            }
+            // ★ 2026-11-07 修复：原 put 非原子，两个线程同时命中"已过期"分支
+            //   都会认为自己是首次，导致同一指令双执行（聊天消息重复）。
+            //   改用 replace(key, old, new)，只有真正把旧值换掉的线程返回 true，
+            //   竞争失败的一方说明已被他人认领，直接拦截。
+            if (!recentExecutions.replace(dedupKey, previous, now)) {
+                return true;
+            }
+        }
+
+        if (recentExecutions.size() > RECENT_EXECUTIONS_MAX) {
+            java.util.Iterator<java.util.Map.Entry<String, Long>> it =
+                    recentExecutions.entrySet().iterator();
+            while (it.hasNext()) {
+                java.util.Map.Entry<String, Long> entry = it.next();
+                if (now - entry.getValue() > CMD_TIME_WINDOW_MS) it.remove();
+            }
+        }
+        return false;
+    }
+
+    /**
+     * ★ 强力补丁 4：重写生成去重 Key（区分 HTTP 的 cmdId 和 UDP 的内容）。
+     * - custom_msg / chat_msg：按内容去重，覆盖 HTTP/UDP 双通道；
+     * - 其它指令：HTTP 携带 cmdId 走 HTTP 命名空间，UDP 走 UDP 命名空间；
+     * - 无 cmdId 时回退 cmdType|UDP。
+     */
+    // ★ 补齐 2 参数重载，兼容 UDP 监听里的老调用，绝不报方法找不到
+    private String buildDedupKey(String cmdType, String payload) {
+        return buildDedupKey(cmdType, payload, null);
+    }
+
+    // 核心 3 参数收网函数
+    private String buildDedupKey(String cmdType, String payload, String cmdId) {
+        // 强力防呆：如果 cmdType 意外为空，返回唯一随机 Key 直接放行，绝不抛 NPE
+        if (cmdType == null) {
+            return "UNKNOWN|" + System.nanoTime();
+        }
+
+        if ("custom_msg".equals(cmdType) || "chat_msg".equals(cmdType)) {
+            return cmdType + "|" + (payload == null ? "" : payload);
+        }
+        // ★ 2026-11-07 [P1-2]
+        if ("force_report_temp".equals(cmdType)) {
+            return cmdType + "|" + (payload == null ? "" : payload);
+        }
+
+        // 如果有 cmdId，说明是 HTTP 下发的（用 cmdId 精确隔离，防误杀）
+        if (cmdId != null && !cmdId.isEmpty()) {
+            return cmdType + "|HTTP|" + cmdId;
+        }
+
+        // 如果没有 cmdId，说明是 UDP 广播（用类型隔离）
+        return cmdType + "|UDP";
+    }
+
+    /**
+     * Retained legacy local chat presentation helper.
+     * The v2 LAN transport uses persistIncomingLanChat() so message_id, Inbox and
+     * history commit are coordinated before the stored ACK is sent.
+     */
+    private void handleIncomingChat(String senderId, String msgContent) {
+        // 自己发的忽略
+        if (senderId.equals(getUniqueDeviceId())) return;
+
+        // 3 秒内同内容去重（子网+全局双发会收到 2 个包）
+        String dedupKey = senderId + ":" + msgContent;
+        long now = System.currentTimeMillis();
+        if (dedupKey.equals(lastReceivedMsg) && (now - lastReceivedMsgTime < 3000)) return;
+        lastReceivedMsg = dedupKey;
+        lastReceivedMsgTime = now;
+
+        // 短名称：去掉 device_id 末尾的 _xxxx 后缀
+        String shortName = senderId;
+        if (shortName.contains("_")) shortName = shortName.substring(0, shortName.lastIndexOf("_"));
+
+        saveChatToHistory("[" + shortName + "] " + msgContent);
+        FileLogger.log(this, "CHAT", "收到来自 " + shortName + " 的 LAN 聊天消息（正文不写入日志）");
+        notifyChatUi();
+    }
+
+    /**
+     * Refresh an already-persisted chat history without adding a duplicate record.
+     * Used when a retransmission recovers a crash between history commit and UI notification.
+     */
+    private void scheduleLanChatUiRefresh() {
+        handler.post(() -> {
+            if (!serviceDestroyed) notifyChatUi();
+        });
+    }
+
+    /**
+     * Compatibility overload for callers without a display name.
+     * A successful SQLite inbox commit is the durable delivery boundary; UI history
+     * is projected asynchronously and can be replayed after process recovery.
+     */
+    private boolean persistIncomingLanChat(String senderId, String messageId, String msgContent) {
+        return persistIncomingLanChat(senderId, messageId, msgContent, senderId);
+    }
+
+    /** Package-private override seam for deterministic lifecycle tests; production still commits synchronously. */
+    boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,
+                                    String displayName) {
+        if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()) return false;
+        LanChatStore store = lanChatStore;
+        if (store == null) return false;
+        long inboxNow = System.currentTimeMillis();
+        String displayTime = new java.text.SimpleDateFormat(
+                "HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(inboxNow));
+        long persistStarted = android.os.SystemClock.elapsedRealtime();
+        boolean stored = store.storeIncoming("android:" + getUniqueDeviceId(),
+                senderId, messageId, msgContent, displayName, inboxNow, displayTime);
+        long persistMs = android.os.SystemClock.elapsedRealtime() - persistStarted;
+        if (persistMs >= 50L || !stored) {
+            FileLogger.log(this, "CHAT", "P2P inbox SQLite commit message=" + messageId
+                    + " dbMs=" + persistMs + " stored=" + stored);
+        }
+        return stored;
+    }
+
+    /**
+     * Fragment delivery must retain the sender's immutable creation timestamp in Inbox;
+     * never substitute the receiver's inboxNow value for this protocol identity field.
+     * storeIncomingFragment uses the sender timestamp with the body digest to recognize
+     * late duplicates/completion probes after the fragment cache has been cleared.
+     */
+    boolean persistIncomingLanChatWithSenderTimestamp(String senderId, String messageId,
+            String msgContent, String displayName, long createdAtMs) {
+        if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()
+                || createdAtMs <= 0L) return false;
+        LanChatStore store = lanChatStore;
+        if (store == null) return false;
+        long inboxNow = System.currentTimeMillis();
+        String displayTime = new java.text.SimpleDateFormat(
+                "HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(inboxNow));
+        long persistStarted = android.os.SystemClock.elapsedRealtime();
+        boolean stored = store.storeIncoming("android:" + getUniqueDeviceId(),
+                senderId, messageId, msgContent, displayName, createdAtMs, displayTime);
+        long persistMs = android.os.SystemClock.elapsedRealtime() - persistStarted;
+        if (persistMs >= 50L || !stored) {
+            FileLogger.log(this, "CHAT", "P2P inbox SQLite commit message=" + messageId
+                    + " dbMs=" + persistMs + " stored=" + stored);
+        }
+        return stored;
+    }
+
+    /**
+     * Project durable inbox rows to the existing chat-history preference asynchronously.
+     * If the process dies after ACK but before this projection, displayed=0 survives and
+     * the next service start replays it. The stable ID list makes the projection idempotent.
+     */
+    private void scheduleLanChatInboxProjection() {
+        if (serviceDestroyed || lanChatStore == null) return;
+        // A request coalesced while the worker is active must be observed after its
+        // current snapshot; otherwise a just-committed inbox row can remain undisplayed.
+        lanChatInboxProjectionRequested.set(true);
+        if (!lanChatInboxProjectionInFlight.compareAndSet(false, true)) return;
+        try {
+            lanChatIoExecutor.execute(() -> {
+                boolean morePending = false;
+                try {
+                    lanChatInboxProjectionRequested.set(false);
+                    morePending = projectUndisplayedLanChatInbox();
+                } catch (Exception e) {
+                    morePending = true;
+                    FileLogger.log(this, "CHAT", "LAN inbox UI projection deferred: "
+                            + e.getClass().getSimpleName());
+                } finally {
+                    lanChatInboxProjectionInFlight.set(false);
+                }
+                if (serviceDestroyed) return;
+                if (morePending) {
+                    lanChatInboxProjectionRequested.set(true);
+                    scheduleLanChatTask("inbox-ui-projection",
+                            this::scheduleLanChatInboxProjection, 500L);
+                } else if (lanChatInboxProjectionRequested.getAndSet(false)) {
+                    // A new durable row arrived after the current worker loaded its snapshot.
+                    scheduleLanChatInboxProjection();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            lanChatInboxProjectionInFlight.set(false);
+            if (!serviceDestroyed) {
+                scheduleLanChatTask("inbox-ui-projection-retry",
+                        this::scheduleLanChatInboxProjection, 500L);
+            }
+        }
+    }
+
+    /**
+     * Returns true when another batch may remain. The history commit precedes displayed=1;
+     * a crash between them is safe because the persisted stable ID prevents duplicate append.
+     */
+    private boolean projectUndisplayedLanChatInbox() {
+        LanChatStore store = lanChatStore;
+        if (store == null || serviceDestroyed) return false;
+        final String receiverScope = "android:" + getUniqueDeviceId();
+        synchronized (lanChatReceiveLock) {
+            List<LanChatStore.IncomingMessage> pending =
+                    store.loadUndisplayedIncoming(receiverScope, 100);
+            if (pending.isEmpty()) return false;
+            SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            org.json.JSONArray ids;
+            try {
+                ids = new org.json.JSONArray(sp.getString(PREF_LAN_CHAT_RECEIVED_IDS, "[]"));
+            } catch (org.json.JSONException malformedIds) {
+                // SharedPreferences commit stores history and stable IDs together. If the
+                // ID index is corrupt, rebuild it from the still-durable undisplayed inbox
+                // rows rather than crashing the projection worker or withholding future UI.
+                FileLogger.log(this, "CHAT", "LAN inbox stable-ID index malformed; rebuilding from durable inbox");
+                ids = new org.json.JSONArray();
+            }
+            java.util.HashSet<String> knownIds = new java.util.HashSet<>();
+            for (int i = 0; i < ids.length(); i++) knownIds.add(ids.optString(i, ""));
+            String history = sp.getString("chat_history", "");
+            StringBuilder updated = new StringBuilder(history);
+            boolean historyChanged = false;
+            for (LanChatStore.IncomingMessage item : pending) {
+                if (item.senderPeerId == null || item.messageId == null) continue;
+                String stableId = item.senderPeerId + ":" + item.messageId;
+                if (knownIds.add(stableId)) {
+                    String name = item.displayName == null || item.displayName.isEmpty()
+                            ? item.senderPeerId : item.displayName;
+                    if ((item.displayName == null || item.displayName.isEmpty()) && name.contains("_")) {
+                        name = name.substring(0, name.lastIndexOf("_"));
+                    }
+                    String time = item.displayTime == null || item.displayTime.isEmpty()
+                            ? new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                                    .format(new java.util.Date())
+                            : item.displayTime;
+                    if (updated.length() > 0) updated.append("\n");
+                    updated.append(time).append(" | [").append(name).append("] ").append(item.body);
+                    ids.put(stableId);
+                    historyChanged = true;
+                }
+            }
+            while (ids.length() > 500) {
+                org.json.JSONArray trimmed = new org.json.JSONArray();
+                for (int i = ids.length() - 500; i < ids.length(); i++) {
+                    trimmed.put(ids.optString(i, ""));
+                }
+                ids = trimmed;
+            }
+            String updatedHistory = updated.toString();
+            String[] records = updatedHistory.split("\n");
+            if (records.length > 100) {
+                StringBuilder trimmedHistory = new StringBuilder();
+                for (int i = records.length - 100; i < records.length; i++) {
+                    if (trimmedHistory.length() > 0) trimmedHistory.append("\n");
+                    trimmedHistory.append(records[i]);
+                }
+                updatedHistory = trimmedHistory.toString();
+                historyChanged = true;
+            }
+            SharedPreferences.Editor editor = sp.edit().putString(PREF_LAN_CHAT_RECEIVED_IDS, ids.toString());
+            if (historyChanged) editor.putString("chat_history", updatedHistory);
+            if (!editor.commit()) {
+                FileLogger.log(this, "CHAT", "LAN inbox UI projection commit failed; rows remain replayable");
+                return true;
+            }
+            for (LanChatStore.IncomingMessage item : pending) {
+                if (item.senderPeerId == null || item.messageId == null) continue;
+                if (!store.markIncomingDisplayed(receiverScope, item.senderPeerId, item.messageId)) {
+                    FileLogger.log(this, "CHAT", "LAN inbox displayed marker deferred message=" + item.messageId);
+                    return true;
+                }
+            }
+            if (historyChanged) scheduleLanChatUiRefresh();
+            return pending.size() >= 100;
+        }
+    }
+
+    /** Execute a path-less compatibility publication under the primary listener state lock. */
+    private boolean runLegacyPrimaryListenerPublication(Runnable publication) {
+        if (publication == null) return false;
+        synchronized (rescueLock) {
+            if (serviceDestroyed) return false;
+            publication.run();
+            return true;
+        }
+    }
+
+    /**
+     * Narrow socket-construction seam for deterministic Service lifecycle tests.
+     * Production always returns a fresh unbound DatagramSocket; listener ownership,
+     * binding policy, Lease publication and receive-loop behavior remain in this method.
+     * Keep socket creation behind this seam so lifecycle tests can release a blocked receive loop.
+     */
+    DatagramSocket createPrimaryListenerSocket() throws java.net.SocketException {
+        return new DatagramSocket(null);
+    }
+
+    /** Test seam for deterministically ordering an exiting primary receive loop. */
+    void onPrimaryListenerAfterCleanupBeforeRetry(LanChatListenerInstance instance) {}
+
+    /** Deterministic barrier inside the retired-state publication critical section. */
+    void onPrimaryListenerBeforeRetiredStatePublication(LanChatListenerInstance instance) {}
+
+    /** Test seam for a Path Generation change after admission but before worker attachment. */
+    void onPrimaryListenerBeforeThreadAttach(LanChatListenerInstance instance) {}
+
+    /** Must be called while holding lanPathReconcileLock. */
+    private boolean canAdmitPrimaryListenerLocked() {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        LanNetworkPath primary = plan == null ? null : plan.primary();
+        String fingerprint = LanChatListenerPathPlan.primaryListenerFingerprint(
+                primary, wifiLanFingerprint);
+        // API 21-22 cannot use Android Network-bound sockets. Preserve only the independently
+        // validated legacy Wi-Fi transport fallback; never let it override a planned path.
+        boolean verifiedLegacyWifiFallback = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                && LanChatListenerPathFingerprintPolicy.requiresIngressLease(wifiLanFingerprint);
+        return LanChatListenerPathAdmissionPolicy.canStart(
+                lanChatPathPlanReady, primary != null, verifiedLegacyWifiFallback, fingerprint);
+    }
+
+    private void startRescueListener() {
+        // A replacement admitted by a network event supersedes every older retry deadline.
+        cancelLanChatListenerRetry();
+        // Second fence: this method must never publish a path-less modern Listener even if a
+        // future caller bypasses triggerRescueListener(). Both checks share the reconcile lock.
+        if (!canAdmitPrimaryListenerLocked()) {
+            FileLogger.logD("CHAT", "Primary Listener start rejected: complete Path Plan/usable primary required");
+            return;
+        }
+        if (!lanChatListenerRetryBackoff.shouldRetry()) {
+            FileLogger.logD("CHAT", "Primary Listener retry budget exhausted; waiting for a new path event or user refresh");
+            return;
+        }
+        final long listenerGeneration = lanSocketGeneration.get();
+        final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
+        final LanNetworkPath plannedPrimaryPath = listenerPlanSnapshot == null
+                ? null : listenerPlanSnapshot.primary();
+        final boolean primaryIsLocalCandidate = plannedPrimaryPath != null
+                && plannedPrimaryPath.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE;
+        // wifiLanFingerprint is a transport-change detector, not a Path Snapshot credential.
+        final String listenerPathFingerprint = LanChatListenerPathPlan.primaryListenerFingerprint(
+                plannedPrimaryPath, wifiLanFingerprint);
+        if (listenerPathFingerprint == null || listenerPathFingerprint.trim().isEmpty()) {
+            FileLogger.log(this, "UDP", "⏸ Listener start deferred: LAN Path Fingerprint is not ready");
+            return;
+        }
+        final LanPathVersion listenerPathVersion;
+        try {
+            listenerPathVersion = plannedPrimaryPath == null ? null
+                    : lanPathLifecycle.versionFor(plannedPrimaryPath.identity());
+        } catch (IllegalStateException exhausted) {
+            FileLogger.log(this, "CHAT", "Primary path admission rejected by bounded generation registry");
+            return;
+        }
+        final long listenerIngressGeneration = listenerPathVersion == null
+                ? listenerGeneration : listenerPathVersion.pathGeneration;
+        final LanPathResourceOwner listenerResourceOwner = listenerPathVersion == null
+                ? null : new LanPathResourceOwner(listenerPathVersion, lanPathLifecycle);
+        final LanChatListenerInstance listenerInstance = listenerPathVersion == null
+                ? new LanChatListenerInstance(listenerPathFingerprint, listenerGeneration)
+                : new LanChatListenerInstance(listenerPathFingerprint, listenerPathVersion,
+                        listenerGeneration, listenerResourceOwner);
+        final java.util.concurrent.atomic.AtomicBoolean admitted =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        Runnable publishListenerInstance = () -> {
+            synchronized (rescueLock) {
+                // Teardown may race a delayed listener-start callback. Never acquire a
+                // resource or publish a new owner after this Service has begun destruction.
+                if (serviceDestroyed) return;
+                if (isListeningForRescue) {
+                    FileLogger.log(this, "UDP", "⚠️ 监听已在运行，跳过重复启动");
+                    return;
+                }
+                if (listenerPathFingerprint != null
+                        && !lanChatListenerRuntime.installInstance(listenerInstance)) {
+                    FileLogger.log(this, "UDP", "⚠️ 同一路径已有 receive-loop owner，拒绝重复启动 path="
+                            + listenerPathFingerprint);
+                    return;
+                }
+                isListeningForRescue = true;
+                activeLanChatListenerInstance = listenerInstance;
+                admitted.set(true);
+            }
+        };
+        final boolean admissionGateOpen = listenerPathVersion == null
+                ? runLegacyPrimaryListenerPublication(publishListenerInstance)
+                : lanDispatchGate.withPathWrites(
+                        java.util.Collections.singletonList(listenerPathVersion.pathIdentity),
+                        publishListenerInstance);
+        if (!admissionGateOpen || !admitted.get()) {
+            listenerInstance.requestStop();
+            return;
+        }
+        recordLanListenerStateForInstance(listenerInstance, "STARTING", "primary-listener-admitted");
+        // Acquire outside the Gate, but under rescueLock. onDestroy's Service Write has
+        // already serialized against Path-scoped admission and will release this lock later.
+        synchronized (rescueLock) {
+            if (!serviceDestroyed && activeLanChatListenerInstance == listenerInstance
+                    && LanChatListenerPathFingerprintPolicy.requiresIngressLease(listenerPathFingerprint)
+                    && (listenerResourceOwner == null || listenerResourceOwner.isActive())
+                    && multicastLock != null && !multicastLock.isHeld()) {
+                try {
+                    multicastLock.acquire();
+                    FileLogger.log(this, "UDP", "🔓 MulticastLock 已获取");
+                } catch (Exception e) {
+                    FileLogger.log(this, "UDP", "⚠️ MulticastLock 获取失败: " + e.getMessage());
+                }
+            }
+        }
+
+        Thread listenerThread = new Thread(() -> {
+            DatagramSocket rescueSocket = null;
+            boolean listenerFailed = false;
+            try {
+                // Thread.start() may race onDestroy() after the owner reference is published.
+                // Exit before opening/binding a socket when teardown already won that race.
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                rescueSocket = createPrimaryListenerSocket();
+                final DatagramSocket candidateSocket = rescueSocket;
+                final java.util.concurrent.atomic.AtomicBoolean socketAttached =
+END SOURCE
