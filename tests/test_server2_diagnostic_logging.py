@@ -29,11 +29,13 @@ class Server2DiagnosticLoggingTest(unittest.TestCase):
         with mock.patch.object(server2, "SERVER2_DIAG_LOGGER") as logger:
             logger.handlers = [object()]
             server2._diag_event("udp_v2_packet_rejected", logging.WARNING,
-                                source_ip="192.168.1.230", error_type="ValueError")
+                                source_ip="192.168.1.230", error_type="ValueError",
+                                error_reason="invalid fragment data")
             logger.log.assert_called_once_with(
                 logging.WARNING, "%s", server2._format_server2_diag_event(
                     "udp_v2_packet_rejected", {
-                        "source_ip": "192.168.1.230", "error_type": "ValueError"}))
+                        "source_ip": "192.168.1.230", "error_type": "ValueError",
+                        "error_reason": "invalid fragment data"}))
 
     def test_rotating_file_handler_writes_and_bounds_diagnostic_history(self):
         with tempfile.TemporaryDirectory() as directory:
