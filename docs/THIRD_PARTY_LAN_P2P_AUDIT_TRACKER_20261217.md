@@ -866,3 +866,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u12-fragment-session-quota-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50180722164/artifacts/17174793693)，ID `17174793693`，SHA-256 `8deecaa6e10cfce633b65e96ed257d6f37a9248ad3fb6d84c81d90bef20e528f`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续按统一矩阵验证 U-13（Android JSON decode 对顶层对象后的尾随垃圾/非标准语法与 Python 严格解析差异）；U-12 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 58. U-13 Android/Python JSON parser strictness 差异验证完成（2026-12-18）
+
+- **第二十阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTIETH_STAGE_U13_JSON_STRICTNESS_20261218.md`，提交 `32cb2871bc0a236bcde50cf17077a5c67a3661a4`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanP2pProtocol.java` blob `eef7d89ecad8c7ec38fef49a1863a05103362925`。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanP2pJsonStrictnessAuditTest.java`、`tests/test_u13_python_json_strictness.py`；专用 workflow `.github/workflows/u13-json-strictness-audit.yml`；marker `.audit/U13_JSON_STRICTNESS_RUN`。
+- **最终 Run**：[50181245519](https://github.com/shua00/rebackmyphone3/actions/runs/50181245519)，head SHA `0d185a6aeb595d797cba5b9ed01179bd76641b7c`，`completed / success`。Android API30/34 JUnit 6 executions 全通过；Python3.13 strict parser 2/2 通过。
+- **验证事实**：使用真实 `LanP2pProtocol.encode/decode` 和有效 HMAC：Android 接受完整签名 packet、追加 trailing garbage 的 packet、将 JSON 双引号改为单引号的 packet；Python `json.loads` 对 trailing data 与 single-quoted JSON 均拒绝。
+- **结论/评级**：U-13 跨端解析严格度差异运行确认，Medium 暂定。明确不是 HMAC bypass/认证伪造：未修改任何语义字段，Android 对解析后的规范对象验证 HMAC，尾随字节被忽略。
+- **Artifact**：[u13-json-strictness-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50181245519/artifacts/17173944474)，ID `17173944474`，SHA-256 `70a7e63aaca9b568b2451efd6e390ee682019fc31c13a7187913570b0623dc5b`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-14（Android JSON recursive validation 缺少显式嵌套深度上限，StackOverflowError 是否可在协议包大小限制内触发并逃逸现有 Exception catch）；U-13 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
