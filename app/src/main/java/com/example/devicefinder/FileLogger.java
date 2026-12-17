@@ -32,8 +32,17 @@ public class FileLogger {
     private static final String LOG_FILE_NAME = "device_log.txt";
     private static final String LOG_FILE_PREFIX = "device_log_";
 
-    private static final SimpleDateFormat sdfTime = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault());
-    private static final SimpleDateFormat sdfDate = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
+    /** Log wall-clock timestamps and daily rotation use a fixed UTC+08:00 zone on every device. */
+    private static final java.util.TimeZone LOG_TIME_ZONE =
+            java.util.TimeZone.getTimeZone("GMT+08:00");
+    private static final SimpleDateFormat sdfTime = createLogDateFormat("MM-dd HH:mm:ss");
+    private static final SimpleDateFormat sdfDate = createLogDateFormat("yyyy-MM-dd");
+
+    private static SimpleDateFormat createLogDateFormat(String pattern) {
+        SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.getDefault());
+        format.setTimeZone(LOG_TIME_ZONE);
+        return format;
+    }
 
     private static final LinkedList<String> memoryLogs = new LinkedList<>();
 
@@ -117,7 +126,10 @@ public class FileLogger {
      */
     private static boolean archiveCurrentLog(File dir, File current, Date now) {
         if (current == null || !current.exists() || current.length() == 0) return true;
-        String stamp = new SimpleDateFormat("yyyy-MM-dd_HHmmss_SSS", Locale.US).format(now);
+        SimpleDateFormat archiveFormat =
+                new SimpleDateFormat("yyyy-MM-dd_HHmmss_SSS", Locale.US);
+        archiveFormat.setTimeZone(LOG_TIME_ZONE);
+        String stamp = archiveFormat.format(now);
         File archived = new File(dir, LOG_FILE_PREFIX + stamp + ".txt");
         int suffix = 1;
         while (archived.exists()) {
