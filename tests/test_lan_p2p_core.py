@@ -6379,7 +6379,7 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
         body = ("诊断日志🙂" * 1500) + "\n" + ("0123456789" * 2000)
         fragments = fragment_chat_message("long-message-1", "peer-b", body, 123456)
         self.assertGreater(len(fragments), 1)
-        self.assertLessEqual(max(len(item["fragment_data"]) for item in fragments), 480)
+        self.assertLessEqual(max(len(item["fragment_data"]) for item in fragments), 400)
         self.assertEqual(body, assemble_chat_fragments(list(reversed(fragments))))
 
     def test_fragment_reassembly_rejects_missing_duplicate_and_tampered_data(self):
