@@ -625,3 +625,15 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **U-28 状态**：Medium / 待执行验证。不得将 harness 编写或静态审阅写成 loopback 已复现；不得进入生产修复。
 - **下一门槛**：在真实 checkout 执行报告所列命令，保存完整输出并检查四个 UDP endpoint/数量断言；若通过，再补服务 worker 级集成验证。若失败，先修 harness，不改生产逻辑。
 - **纪律**：仅审计分支测试说明和文档更新；生产分支/运行时代码未改，未修复、未合并、未部署。
+
+
+## 42. U-28 GitHub Actions loopback workflow 已建立（2026-12-17）
+
+- **工作流文件**：`.github/workflows/u28-recovery-loopback-audit.yml`；审计分支链接：`https://github.com/shua00/rebackmyphone3/blob/audit/lan-p2p-third-party-package-20261217/.github/workflows/u28-recovery-loopback-audit.yml`。
+- **提交**：`7475fe59d188e48e2a9db903c23b3d1849aac57a`；最终 workflow blob SHA：`5881f274db4397939efe487b37b9788a2fdd0cf9`。
+- **触发边界**：仓库默认分支为 `main`，GitHub `workflow_dispatch` 仅对默认分支上存在的 workflow 接收手动触发；本工作流只存在于审计分支，因此不采用不可用的 workflow_dispatch。改为仅监听审计分支上的 `.audit/U28_LOOPBACK_RUN` 路径。创建/修改 workflow 文件本身不会命中该路径；只有后续明确创建或更新该标记文件才会启动测试。
+- **执行内容**：Ubuntu runner + Python 3.13；先 py_compile `lan_p2p_core.py` 和 `tests/test_u28_recovery_loopback.py`，再用 unittest discovery 运行单个 U-28 loopback harness；完整日志上传为 `u28-loopback-test-log` artifact（保留 14 天）。
+- **权限/排除项**：仅 `contents: read`；checkout 禁用 persist credentials；不安装第三方依赖、不运行 Android/Gradle、不构建 APK、不打包 server2、不部署、不连接设备。`build.yml` 未修改、未触发。
+- **状态**：workflow 文件已回读核对；未创建 `.audit/U28_LOOPBACK_RUN` 标记文件，未触发 Actions，未运行测试。不能记录为 CI 通过或 harness 已执行。
+- **分支隔离**：审计分支 HEAD 为 `7475fe59d188e48e2a9db903c23b3d1849aac57a`；生产分支 `feature/lan-p2p-v2-only` 仍为 `3fd17977792e273d9822a66073762afbdc2f658b`，未改变。
+- **下一门槛**：用户明确授权执行后，再单独创建/更新 `.audit/U28_LOOPBACK_RUN` 触发标记；之后跟踪 Actions 所有步骤与最终状态，失败则修正测试或 workflow 并重新完整验证。
