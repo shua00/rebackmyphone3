@@ -679,3 +679,23 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **证据升级**：U-28 从 core helper SQLite/UDP loopback 复现，升级为三个 Python 服务真实恢复 worker 的 SQLite/UDP loopback 集成复现；维持 Medium。
 - **生产隔离复核**：`feature/lan-p2p-v2-only` 与基准 `3fd17977792e273d9822a66073762afbdc2f658b` 仍为 `identical`（ahead 0 / behind 0）。审计分支与固定源码基线的新增文件均为审计材料、报告、测试、workflow 和触发标记；未修改生产源码。build.yml 未修改、未触发；未构建 APK、未部署、未连接设备。
 - **下一门槛**：另行提出最小 endpoint provenance/pinning 修复方案，保留合法历史 endpoint 恢复能力，并使用本批 6 项集成测试做修复前后回归。当前没有实施生产修复；合并、部署、构建和真机验收仍需单独授权。
+
+
+## 46. U-01 Android/Python canonical JSON 双向生产 codec 验证完成（2026-12-17）
+
+- **第八阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_EIGHTH_STAGE_U01_CANONICALIZATION_20261217.md`，提交 `57edba13de7f0a47ba8d2edcf8aa6d6881b527fe`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。Android `LanP2pProtocol.java` blob `eef7d89ecad8c7ec38fef49a1863a05103362925`；Python `lan_p2p_core.py` blob `b027656adec09dc84125783fd5ac9105fa62fb09`。
+- **测试实现**：新增 Android Robolectric 审计测试 `app/src/test/java/com/example/devicefinder/LanP2pCanonicalizationAuditTest.java`，以及 Python 对 Android 输出的验证 `tests/test_u01_canonicalization_audit.py`。执行真实生产 Android `LanP2pProtocol.encode/decode` 与 Python `encode_packet/decode_packet`，未用模拟 canonicalizer 代替。
+- **最终 Run**：[50093018882](https://github.com/shua00/rebackmyphone3/actions/runs/50093018882)，head SHA `4b46d278730f85bbcde2c4460f92d98da4e8c51b`，最终 `completed / success`。唯一 Job 所有步骤成功。
+- **Android JUnit**：Robolectric API 30、34 各执行 clean、slash、non-BMP 三个测试；JUnit XML 为 `tests=6, skipped=0, failures=0, errors=0`。
+- **Python**：Python 3.13.18，py_compile 成功；3 项测试全部通过（clean Android bytes 可接受且与 Python 完全相同；slash 与 non-BMP Android bytes 均被 Python HMAC 校验拒绝）。
+- **双向结果**：
+  1. clean ASCII chat.message：Python → Android 接受；Android → Python 字节完全相同且接受。
+  2. body 为 `open https://example.com/a/b`：Python → Android HMAC 拒绝；Android → Python HMAC 拒绝。Android 输出将斜杠编码为 `\\/`，Python 不转义普通斜杠。
+  3. 对象含 U+E000 与 U+10000 扩展键：Python → Android HMAC 拒绝；Android → Python HMAC 拒绝。Java UTF-16 顺序与 Python Unicode code-point 顺序相反。
+- **Artifact**：[u01-canonicalization-audit-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50093018882/artifacts/17133408921)，ID `17133408921`，SHA-256 `7abdc99aa6759d05200885ea6e17ff0a9e454ef5f144803a5c8f31205ea6b937`，保留至 2026-12-31。包含 6 项 Android JUnit XML、HTML 报告和三份 Android 生成原始 JSON。
+- **首轮校准**：Run `50092642451` 失败；测试参考向量遗漏 `v=2`，导致 HMAC 正向对照无效。该轮所有测试结果均不计入缺陷证据；补齐版本字段后重新生成向量，最终 Run `50093018882` 全量通过。该失败属于测试夹具错误，不是生产代码缺陷。
+- **证据结论/评级**：U-01 High，双向生产 codec 执行确认。slash 是常见触发条件，正常聊天正文含 URL/路径即可触发；非 BMP 扩展键排序差异为条件性触发。API 35 的 AOSP `JSONStringer` 源码也有相同 slash 转义分支，但本轮实际 Robolectric runtime 只执行 API 30/34。
+- **矩阵**：`docs/audit-reviews/UNIFIED_PRELIMINARY_FINDINGS_MATRIX_20261217.md` 已更新 U-01 为“双向执行确认”。
+- **生产隔离**：固定基线与审计分支的 `LanP2pProtocol.java`、`lan_p2p_core.py`、`chat.py`、`rescue2.py`、`server2.py` blob SHA 均一致；`.github/workflows/build.yml` blob SHA `5ac9a4f2d674ba87f9b2737f60aea79fb8e1fb15` 未变且未触发。未修改生产 runtime、未修复、未合并、未构建 APK、未部署、未进行真机验收。
+- **下一门槛**：继续按全量矩阵验证下一项高优先级问题 U-02；U-01 暂不单独修补，留待所有问题验证完毕后统一根因归并与修复设计。
