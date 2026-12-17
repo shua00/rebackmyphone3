@@ -1,0 +1,1808 @@
+SOURCE FILE: app/src/main/java/com/example/devicefinder/TrackingService.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: 8aeaad3e948101b33b96a433397d3ed4d30f9d61
+ORIGINAL PHYSICAL LINES: 14301
+SOURCE RANGE: 7201-9000
+FETCHED PHYSICAL LINES: 1800
+BEGIN SOURCE
+            return path.broadcastAddress.getHostAddress();
+        }
+        LanChatListenerInstance active = activeLanChatListenerInstance;
+        if (active != null && active.pathVersion != null) return null;
+
+        // Compatibility-only path-less listener fallback for pre-M/legacy startup.
+        // Android 6+ uses the exact interface belonging to the Network that owns our socket.
+        // Do not guess by wlan/ap prefix: OEM interface names and multiple Wi-Fi candidates vary.
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                // Prefer the exact Network already bound to the listener socket; this
+                // prevents a default-route callback racing broadcast selection onto another NIC.
+                Network selected = lanChatBoundWifiNetwork;
+                if (selected == null) selected = selectWifiLanNetwork(cm);
+                if (selected == null) return "255.255.255.255";
+                LinkProperties links = cm.getLinkProperties(selected);
+                if (links == null || links.getInterfaceName() == null) {
+                    return "255.255.255.255";
+                }
+                java.net.NetworkInterface intf =
+                        java.net.NetworkInterface.getByName(links.getInterfaceName());
+                if (intf == null || !intf.isUp() || intf.isLoopback()) {
+                    return "255.255.255.255";
+                }
+                for (java.net.InterfaceAddress interfaceAddress : intf.getInterfaceAddresses()) {
+                    java.net.InetAddress local = interfaceAddress.getAddress();
+                    java.net.InetAddress broadcast = interfaceAddress.getBroadcast();
+                    if (local instanceof java.net.Inet4Address && !local.isLoopbackAddress()
+                            && broadcast instanceof java.net.Inet4Address) {
+                        return broadcast.getHostAddress();
+                    }
+                }
+                return "255.255.255.255";
+            }
+            // Pre-M fallback: use the platform's Wi-Fi interface broadcast, without assuming /24.
+            java.util.Enumeration<java.net.NetworkInterface> interfaces =
+                    java.net.NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                java.net.NetworkInterface intf = interfaces.nextElement();
+                String name = intf.getName();
+                if (!intf.isUp() || intf.isLoopback()
+                        || !(name.startsWith("wlan") || name.startsWith("ap"))) continue;
+                for (java.net.InterfaceAddress interfaceAddress : intf.getInterfaceAddresses()) {
+                    java.net.InetAddress local = interfaceAddress.getAddress();
+                    java.net.InetAddress broadcast = interfaceAddress.getBroadcast();
+                    if (local instanceof java.net.Inet4Address && !local.isLoopbackAddress()
+                            && broadcast instanceof java.net.Inet4Address) {
+                        return broadcast.getHostAddress();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLogger.logD("CHAT", "读取 Wi-Fi 接口广播地址失败: " + e.getClass().getSimpleName());
+        }
+        return "255.255.255.255";
+    }
+
+    private Network bindSocketToPlannedWifi(java.net.DatagramSocket socket,
+            LanNetworkPath plannedPath, int listenerPort) throws java.io.IOException {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || plannedPath == null
+                || plannedPath.kind != LanNetworkPath.Kind.ANDROID_NETWORK
+                || plannedPath.network == null) {
+            throw new java.io.IOException("A validated Android Wi-Fi Path Snapshot is required");
+        }
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
+        NetworkCapabilities capabilities = cm.getNetworkCapabilities(plannedPath.network);
+        if (!LanNetworkPath.isWifiLanNetwork(capabilities)) {
+            throw new java.io.IOException("Planned Network is no longer a non-VPN Wi-Fi LAN");
+        }
+        LinkProperties links = cm.getLinkProperties(plannedPath.network);
+        if (links == null || !plannedPath.interfaceName.equals(links.getInterfaceName())
+                || links.getLinkAddresses() == null) {
+            throw new java.io.IOException("Planned Wi-Fi Network snapshot is no longer available");
+        }
+        boolean exactAddressStillPresent = false;
+        for (LinkAddress item : links.getLinkAddresses()) {
+            if (plannedPath.localAddress.equals(item.getAddress())
+                    && plannedPath.prefixLength == item.getPrefixLength()) {
+                exactAddressStillPresent = true;
+                break;
+            }
+        }
+        if (!exactAddressStillPresent) {
+            throw new java.io.IOException("Planned local IPv4 address changed before listener bind");
+        }
+        // Do not select another Network or IP here. The Path Plan is the sole authority.
+        LanSocketBinding.bindDatagramBroadcastListenerSocket(plannedPath, socket, listenerPort);
+        return plannedPath.network;
+    }
+
+    private Network bindSocketToWifi(java.net.DatagramSocket socket, int listenerPort)
+            throws java.io.IOException {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return null;
+        }
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) {
+            // Preserve the pre-existing default-route listener behavior for non-chat UDP.
+            return null;
+        }
+        Network selected = selectWifiLanNetwork(cm);
+        if (selected == null) {
+            // No Wi-Fi transport is currently visible; retain the platform default route
+            // for existing non-chat UDP business paths. LAN chat itself fails closed.
+            return null;
+        }
+        LinkProperties links = cm.getLinkProperties(selected);
+        if (links == null || links.getInterfaceName() == null
+                || links.getInterfaceName().isEmpty()
+                || links.getLinkAddresses() == null || links.getLinkAddresses().isEmpty()) {
+            throw new java.io.IOException("Selected Wi-Fi network has incomplete link properties");
+        }
+        java.net.Inet4Address localAddress = null;
+        int prefixLength = -1;
+        java.net.Inet4Address broadcastAddress = null;
+        for (LinkAddress item : links.getLinkAddresses()) {
+            java.net.InetAddress address = item.getAddress();
+            if (address instanceof java.net.Inet4Address && !address.isLoopbackAddress()
+                    && !address.isLinkLocalAddress()) {
+                localAddress = (java.net.Inet4Address) address;
+                prefixLength = item.getPrefixLength();
+                break;
+            }
+        }
+        if (localAddress == null || prefixLength < 1 || prefixLength > 32) {
+            throw new java.io.IOException("Selected Wi-Fi network has no usable IPv4 path");
+        }
+        try {
+            java.net.NetworkInterface intf =
+                    java.net.NetworkInterface.getByName(links.getInterfaceName());
+            if (intf != null) {
+                for (java.net.InterfaceAddress item : intf.getInterfaceAddresses()) {
+                    if (localAddress.equals(item.getAddress())
+                            && item.getBroadcast() instanceof java.net.Inet4Address) {
+                        broadcastAddress = (java.net.Inet4Address) item.getBroadcast();
+                        break;
+                    }
+                }
+            }
+            LanNetworkPath selectedPath = LanNetworkPath.fromAndroidNetwork(selected,
+                    links.getInterfaceName(), localAddress, prefixLength, broadcastAddress);
+            LanSocketBinding.bindDatagramListenerSocket(selectedPath, socket, listenerPort);
+            FileLogger.logD("CHAT", "UDP listener socket exact-address bound to selected LAN path="
+                    + selectedPath.diagnosticFingerprint() + " port=" + listenerPort);
+            return selected;
+        } catch (Exception bindError) {
+            throw new java.io.IOException("Wi-Fi LAN listener binding failed", bindError);
+        }
+    }
+
+    /**
+     * v2.0 补丁：统计离线队列当前条数（本次上报前快照）。
+     * 返回 -1 表示读取失败（服务端会把 -1 视为队列状态未知 → 保守降级）。
+     */
+    private int countPendingReports() {
+        try {
+            java.io.File dir = getExternalFilesDir(null);
+            if (dir == null) return -1;
+            java.io.File qf = new java.io.File(dir, PENDING_REPORTS_FILE);
+            if (!qf.exists()) return 0;
+            int lines = 0;
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(qf));
+            try {
+                while (br.readLine() != null) lines++;
+            } finally {
+                try { br.close(); } catch (Exception ignored) {}
+            }
+            return lines;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    // ★ 2026-11-20 补丁4：离线入队升级为“静止防抖合并”——15 分钟窗口内、位移<50米、电量变化<=2%、
+    //   且无指令回执时，覆盖最后一条静止记录；一旦发生位移或带回执则追加新行，保证移动轨迹不丢失。
+    //   注意：上报体中定位嵌套在 location.latitude/longitude、电量嵌套在 battery.level，须按嵌套路径读取，
+    //   不能按补丁原文的顶层 lat/lng/battery 读取（否则位移恒判为 0，会误覆盖丢失轨迹）。
+
+    /** 原子替换队列文件：先写同目录临时文件，再 rename，避免截断重写导致断电损坏。 */
+    private void writeQueueAtomically(java.io.File queueFile, List<String> lines) throws Exception {
+        java.io.File tmp = new java.io.File(queueFile.getParentFile(), queueFile.getName() + ".tmp");
+        try (java.io.BufferedWriter writer = new java.io.BufferedWriter(
+                new java.io.OutputStreamWriter(new java.io.FileOutputStream(tmp, false), "UTF-8"))) {
+            for (String line : lines) { writer.write(line); writer.newLine(); }
+            writer.flush();
+        }
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp, true)) { fos.getFD().sync(); }
+        if (!tmp.renameTo(queueFile)) {
+            // ★ 2026-11-20 [低危3] rename 失败（跨文件系统 / 权限 / 瞬时 IO 抖动）时：
+            //   ① 绝不用空文件覆盖旧队列（原语义保留）；② 顺手清理 .tmp 残留，避免垃圾文件堆积；
+            //   ③ 抛出后由调用方决定降级策略（入队路径降级为追加写，补发路径留待下一轮重试）。
+            try { tmp.delete(); } catch (Exception ignored) {}
+            throw new java.io.IOException("队列原子重命名失败: " + tmp.getAbsolutePath());
+        }
+    }
+
+    private List<String> enforceQueueLimits(List<String> source) {
+        List<String> kept = new ArrayList<>();
+        long bytes = 0L;
+        // ★ 2026-11-20 [低危4] 修复：原先三类超限一律静默 continue，事后无法解释「记录为什么少了」。
+        //   判定顺序与语义完全不变（仍是「从最新往旧扫、超限跳过该行而非中断」），仅补分类计数与留痕日志。
+        int droppedByCount = 0;      // 条数超上限（300 条）
+        int droppedOversize = 0;     // 单行本身超过队列字节预算
+        int droppedByBudget = 0;     // 累计字节超预算
+        for (int i = source.size() - 1; i >= 0; i--) {
+            String line = source.get(i);
+            long lineBytes = line.getBytes(java.nio.charset.Charset.forName("UTF-8")).length + 1L;
+            if (kept.size() >= 300) { droppedByCount++; continue; }
+            if (lineBytes > PENDING_QUEUE_MAX_BYTES) { droppedOversize++; continue; }
+            if (bytes + lineBytes > PENDING_QUEUE_MAX_BYTES) { droppedByBudget++; continue; }
+            kept.add(0, line);
+            bytes += lineBytes;
+        }
+        int dropped = droppedByCount + droppedOversize + droppedByBudget;
+        if (dropped > 0) {
+            FileLogger.log(this, "REPORT", "⚠️ 离线队列超限裁剪：丢弃 " + dropped + " 条"
+                    + "（条数超上限 " + droppedByCount + " / 单行超预算 " + droppedOversize
+                    + " / 总量超预算 " + droppedByBudget + "），保留最新 " + kept.size() + " 条 / "
+                    + bytes + "B（预算 " + PENDING_QUEUE_MAX_BYTES + "B）");
+        }
+        return kept;
+    }
+
+    private void queuePendingReport(JSONObject json) {
+        if (json == null) return;
+        // ★ [修复] 2026-11-04 并发保护：写入文件必须与 flushPendingReports 互斥
+        synchronized (FILE_LOCK) {
+            try {
+                java.io.File dir = getExternalFilesDir(null);
+                if (dir == null) return;
+                java.io.File queueFile = new java.io.File(dir, PENDING_REPORTS_FILE);
+
+                java.util.List<String> lines = new java.util.ArrayList<>();
+                if (queueFile.exists() && queueFile.length() > 0) {
+                    java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(new java.io.FileInputStream(queueFile), "UTF-8"));
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        if (!line.trim().isEmpty()) lines.add(line);
+                    }
+                    br.close();
+                }
+
+                JSONObject queuedJson = new JSONObject(json.toString());
+                if (!queuedJson.has("_queue_id")) queuedJson.put("_queue_id", java.util.UUID.randomUUID().toString());
+                String jsonLine = queuedJson.toString();
+                boolean merged = false;
+                if (!lines.isEmpty()) {
+                    try {
+                        JSONObject lastObj = new JSONObject(lines.get(lines.size() - 1));
+                        JSONObject currObj = json;
+
+                        long lastTs = lastObj.optLong("timestamp", 0L);
+                        long currTs = currObj.optLong("timestamp", System.currentTimeMillis());
+                        // 兼容秒级与毫秒级时间戳
+                        long diffMs = (currTs > 10_000_000_000L ? currTs - lastTs : (currTs - lastTs) * 1000L);
+
+                        JSONObject lastLoc = lastObj.optJSONObject("location");
+                        JSONObject currLoc = currObj.optJSONObject("location");
+                        double lastLat = lastLoc != null ? lastLoc.optDouble("latitude", 0.0) : 0.0;
+                        double lastLng = lastLoc != null ? lastLoc.optDouble("longitude", 0.0) : 0.0;
+                        double currLat = currLoc != null ? currLoc.optDouble("latitude", 0.0) : 0.0;
+                        double currLng = currLoc != null ? currLoc.optDouble("longitude", 0.0) : 0.0;
+
+                        boolean sameLocation = false;
+                        if (lastLat == 0.0 && lastLng == 0.0 && currLat == 0.0 && currLng == 0.0) {
+                            sameLocation = true;                      // 双端均无有效定位（关机/无 fix），视为静止
+                        } else if (lastLat != 0.0 && currLat != 0.0) {
+                            float[] results = new float[1];
+                            android.location.Location.distanceBetween(lastLat, lastLng, currLat, currLng, results);
+                            sameLocation = results[0] < OFFLINE_MERGE_DIST_M;
+                        } // else 一端有定位一端无 -> 判为发生位移，不合并
+
+                        JSONObject lastBat = lastObj.optJSONObject("battery");
+                        JSONObject currBat = currObj.optJSONObject("battery");
+                        int lastBatLvl = lastBat != null ? lastBat.optInt("level", 0) : 0;
+                        int currBatLvl = currBat != null ? currBat.optInt("level", 0) : 0;
+                        int batDiff = Math.abs(currBatLvl - lastBatLvl);
+
+                        JSONArray ackIds = currObj.optJSONArray("last_executed_cmd_ids");
+                        boolean hasCmdAck = (ackIds != null && ackIds.length() > 0);
+                        // ★ 2026-11-20 [C3] 修复：合并判定原先只检查「新行」有没有回执，没检查「被覆盖的旧行」。
+                        //   旧行带回执、新行无回执时 lines.set() 会把回执直接覆盖掉 → 服务端指令滞留队列直到 TTL
+                        //   （展示类 2 小时、其它 24 小时），控制台一直显示「待发」。旧行有回执同样禁止合并。
+                        JSONArray lastAckIds = lastObj.optJSONArray("last_executed_cmd_ids");
+                        boolean lastHasCmdAck = (lastAckIds != null && lastAckIds.length() > 0);
+
+                        // 15分钟内 + 位移<50米 + 电量变化<=2% + 新旧两行均无指令回执 => 覆盖最后一条静止记录
+                        if (diffMs >= 0 && diffMs < OFFLINE_MERGE_WINDOW_MS && sameLocation && batDiff <= 2
+                                && !hasCmdAck && !lastHasCmdAck) {
+                            lines.set(lines.size() - 1, jsonLine);
+                            merged = true;
+                        }
+                    } catch (Exception ignored) {
+                        // 解析异常则安全回退为追加模式
+                    }
+                }
+
+                if (!merged) lines.add(jsonLine);
+
+                // 同时严格限制条数和 UTF-8 实际字节数；保留最新记录。
+                lines = enforceQueueLimits(lines);
+                int finalCount = lines.size();
+                try {
+                    writeQueueAtomically(queueFile, lines);
+                } catch (Exception rewriteError) {
+                    // ★ 2026-11-20 [低危3] 修复：原实现把 renameTo 失败一路抛到外层 catch，
+                    //   结果是「旧队列保住了、本次新记录直接丢失」且只有一条笼统失败日志。
+                    //   现降级为对原文件追加写：宁可本轮少一次裁剪/合并，也绝不丢点。
+                    FileLogger.log(this, "REPORT", "⚠️ 队列原子重写失败(" + rewriteError.getMessage()
+                            + ")，降级为追加写保数据");
+                    try (java.io.BufferedWriter appender = new java.io.BufferedWriter(
+                            new java.io.OutputStreamWriter(new java.io.FileOutputStream(queueFile, true), "UTF-8"))) {
+                        appender.write(jsonLine);
+                        appender.newLine();
+                        appender.flush();
+                        finalCount = lines.size() + 1;   // 旧行仍在 + 本次追加 1 行
+                    } catch (Exception appendError) {
+                        FileLogger.log(this, "REPORT", "❌ 降级追加写同样失败，本次记录丢失: " + appendError.getMessage());
+                        throw appendError;
+                    }
+                }
+
+                long kb = Math.max(1, queueFile.length() / 1024);
+                FileLogger.log(this, "REPORT", (merged ? "♻️ 离线静止合并更新" : "📥 离线排队一条上报")
+                        + "（队列 " + kb + "KB，共 " + finalCount + " 条）");
+            } catch (Exception e) {
+                FileLogger.log(this, "REPORT", "❌ 离线排队写入失败: " + e.getMessage());
+            }
+        }
+    }
+
+    // ★ 2026-11-20 [低危5] 原 truncateQueueFile(File, int) 已移除：全文件无任何调用点（纯死代码），
+    //   而文件头架构说明第 6 条仍宣称「队列裁剪 (truncateQueueFile) 被纳入 FILE_LOCK 矩阵」，注释与实现不符。
+    //   队列裁剪职责实际由 enforceQueueLimits 承担（入队时按「300 条 + PENDING_QUEUE_MAX_BYTES」双上限
+    //   保留最新记录，本轮并已补齐裁剪留痕日志），同样在 FILE_LOCK 内执行；架构说明第 6 条已同步校正。
+
+    // ==================== [离线补发：批量优先 + 逐条降级] ====================
+    // ★ 2026-11-20 新增：弱网恢复时优先把多条离线记录打包成一次 /api/report_batch 往返，
+    //   批量接口不可用（404/405/501）或部分接收时自动回退到原有 postReportDirectly 逐条补发，
+    //   保证向后兼容。复用 reportExecutor 线程池 + flushInFlight 防重入 + 连续失败熔断。
+
+    private String buildReportBatchUrl(String baseUrl) {
+        if (!isValidUrl(baseUrl)) return null;
+        try {
+            android.net.Uri uri = android.net.Uri.parse(baseUrl);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null || host.isEmpty()) return null;
+            int port = uri.getPort();
+            String authority = port > 0 ? (host + ":" + port) : host;
+            return scheme + "://" + authority + "/api/report_batch";
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 批量上报结果封装：
+     * - statusCode == 200 且解析成功时视为批量接口可用
+     * - statusCode == 404 / 405 / 501 表示服务端未实现 /api/report_batch，需降级逐条补发
+     */
+    private static final class BatchPostResult {
+        final int httpCode;
+        final boolean endpointUnsupported;
+        final int acceptedCount;
+        final JSONObject responseJson;
+
+        BatchPostResult(int httpCode, boolean endpointUnsupported, int acceptedCount, JSONObject responseJson) {
+            this.httpCode = httpCode;
+            this.endpointUnsupported = endpointUnsupported;
+            this.acceptedCount = acceptedCount;
+            this.responseJson = responseJson;
+        }
+    }
+
+    private BatchPostResult postReportBatchDirectly(List<JSONObject> batchItems, String batchUrl) {
+        HttpURLConnection conn = null;
+        try {
+            if (batchUrl == null || batchUrl.isEmpty() || batchItems == null || batchItems.isEmpty()) {
+                return new BatchPostResult(-1, true, 0, null);
+            }
+
+            JSONArray arr = new JSONArray();
+            for (JSONObject item : batchItems) {
+                if (item != null) arr.put(item);
+            }
+            if (arr.length() == 0) {
+                return new BatchPostResult(-1, true, 0, null);
+            }
+
+            JSONObject bodyJson = new JSONObject();
+            bodyJson.put("token", AUTH_TOKEN);
+            bodyJson.put("device_id", getUniqueDeviceId());
+            bodyJson.put("protocol_version", BuildInfo.PROTOCOL_VERSION);
+            bodyJson.put("build_version", BuildInfo.BUILD_VERSION);
+            bodyJson.put("reports", arr);
+
+            byte[] payloadBytes = bodyJson.toString().getBytes("UTF-8");
+
+            URL url = new URL(batchUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setConnectTimeout(8000);   // [P0-3] 快速失败，防弱网长时间阻塞
+            conn.setReadTimeout(10000);     // 批量包略放宽读超时
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(payloadBytes.length);
+            conn.setRequestProperty("Connection", "close");
+
+            OutputStream os = conn.getOutputStream();
+            os.write(payloadBytes);
+            os.flush();
+            os.close();
+
+            int code = conn.getResponseCode();
+            boolean unsupported = (code == 404 || code == 405 || code == 501);
+
+            if (code == 200) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+
+                JSONObject resJson;
+                int accepted = 0;
+                try {
+                    resJson = new JSONObject(sb.toString());
+                    // 只有服务端明确声明“按顺序接受前 N 条”才允许按数量确认。
+                    // 若服务端返回 accepted_ids，则在 flush 阶段逐条匹配；本兼容客户端不猜测其语义。
+                    if (resJson.optBoolean("accepted_is_prefix", false) && resJson.has("accepted")) {
+                        accepted = Math.max(0, Math.min(arr.length(), resJson.optInt("accepted", 0)));
+                    }
+                } catch (Exception parseError) {
+                    // HTTP 200 但响应不可解析：不能据此删除任何本地记录。
+                    return new BatchPostResult(code, false, 0, null);
+                }
+                return new BatchPostResult(code, false, accepted, resJson);
+            }
+
+            return new BatchPostResult(code, unsupported, 0, null);
+        } catch (Exception e) {
+            return new BatchPostResult(-1, false, 0, null);
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private String queueEntryIdentity(String raw, java.util.Map<String, Integer> occurrences) {
+        try {
+            JSONObject obj = new JSONObject(raw);
+            String id = obj.optString("_queue_id", "");
+            if (!id.isEmpty()) return "id:" + id;
+        } catch (Exception ignored) {
+            // 损坏行按原始字节内容和出现序号标识，允许精准跳过且不误删其他行。
+        }
+        int occurrence = occurrences.containsKey(raw) ? occurrences.get(raw) : 0;
+        occurrences.put(raw, occurrence + 1);
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(raw.getBytes("UTF-8"));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) hex.append(String.format(java.util.Locale.US, "%02x", b));
+            return "legacy:" + hex + ":" + occurrence;
+        } catch (Exception e) {
+            return "legacy:" + raw.hashCode() + ":" + occurrence;
+        }
+    }
+
+    private void flushPendingReports() {
+        if (serviceDestroyed) return;
+        if (!flushInFlight.compareAndSet(false, true)) {
+            FileLogger.log(this, "REPORT", "⏭ 离线补发正在进行，跳过重复触发");
+            return;
+        }
+
+        try {
+            reportExecutor.execute(() -> {
+                // ★ 2026-11-20 [B1] 本轮是否仍有未送出的残留（供 finally 里自我续跑判断）
+                final boolean[] hasMorePending = {false};
+                try {
+                    synchronized (FLUSH_LOCK) {
+                        final List<String> snapshotLines = new ArrayList<>();
+                        synchronized (FILE_LOCK) {
+                            java.io.File dir = getExternalFilesDir(null);
+                            if (dir == null) return;
+                            java.io.File queueFile = new java.io.File(dir, PENDING_REPORTS_FILE);
+                            if (!queueFile.exists() || queueFile.length() == 0) return;
+                            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(
+                                    new java.io.FileInputStream(queueFile), "UTF-8"))) {
+                                String line;
+                                while ((line = br.readLine()) != null) if (!line.trim().isEmpty()) snapshotLines.add(line);
+                            }
+                        }
+                        if (snapshotLines.isEmpty()) return;
+
+                        final java.util.Map<String, Integer> snapshotOccurrences = new java.util.HashMap<>();
+                        final List<String> snapshotKeys = new ArrayList<>();
+                        final List<String> corruptKeys = new ArrayList<>();
+                        final List<JSONObject> validItems = new ArrayList<>();
+                        final List<String> validKeys = new ArrayList<>();
+                        int limit = Math.min(snapshotLines.size(), FLUSH_BATCH_MAX);
+                        for (int i = 0; i < limit; i++) {
+                            String raw = snapshotLines.get(i);
+                            String key = queueEntryIdentity(raw, snapshotOccurrences);
+                            snapshotKeys.add(key);
+                            try {
+                                JSONObject obj = new JSONObject(raw);
+                                if (!obj.has("token")) obj.put("token", AUTH_TOKEN);
+                                if (!obj.has("device_id")) obj.put("device_id", getUniqueDeviceId());
+                                validItems.add(obj);
+                                validKeys.add(key);
+                            } catch (Exception malformed) {
+                                corruptKeys.add(key);
+                            }
+                        }
+
+                        java.util.Set<String> removeKeys = new java.util.HashSet<>(corruptKeys);
+                        int sent = 0;
+                        boolean needFallback = false;
+                        String serverUrl = getCurrentServerUrl();
+                        String batchUrl = buildReportBatchUrl(serverUrl);
+                        if (!validItems.isEmpty() && batchUrl != null) {
+                            BatchPostResult batch = postReportBatchDirectly(validItems, batchUrl);
+                            if (batch.httpCode == 200 && batch.acceptedCount > 0) {
+                                // acceptedCount 仅在服务端显式 accepted_is_prefix=true 时才有意义。
+                                for (int i = 0; i < batch.acceptedCount; i++) removeKeys.add(validKeys.get(i));
+                                sent += batch.acceptedCount;
+                                if (batch.responseJson != null) {
+                                    int feedbackExpected = 0;
+                                    for (int i = 0; i < batch.acceptedCount; i++) {
+                                        JSONArray f = validItems.get(i).optJSONArray("command_feedback");
+                                        if (f != null) feedbackExpected += f.length();
+                                    }
+                                    if (feedbackExpected > 0 && batch.responseJson.optInt("feedback_accepted", 0) >= feedbackExpected) {
+                                        for (int i = 0; i < batch.acceptedCount; i++) ackCommandFeedbackIfConfirmed(validItems.get(i), batch.responseJson);
+                                    }
+
+                                    // ★ 2026-11-20 [B3] 修复：下行响应解析留在本工作线程，与单条上报路径
+                                    //   （postReportDirectly 内直接 parseResponse）保持一致。parseResponse 会同步
+                                    //   执行 dispatchHttpCommand —— 内含 clearMessageHistory()/saveChatToHistory()
+                                    //   （SharedPreferences + 文件 IO）、LauncherIconUtils 组件开关（PackageManager
+                                    //   binder 慢调用）、startLocationUpdates()；原先 handler.post 到主线程有 ANR 风险。
+                                    //   其中真正需要主线程的动作（startLocationUpdates / scheduleNextReport）
+                                    //   在 parseResponse 内部已自行 handler.post，无需在此上抛。
+                                    try {
+                                        parseResponse(batch.responseJson);
+                                    } catch (Exception respError) {
+                                        FileLogger.log(TrackingService.this, "REPORT",
+                                                "⚠️ 批量补发成功，但下行响应解析失败: " + respError.getMessage());
+                                    }
+                                }
+                                needFallback = batch.acceptedCount < validItems.size();
+                            } else {
+                                needFallback = true;
+                            }
+                        } else if (!validItems.isEmpty()) {
+                            needFallback = true;
+                        }
+
+                        if (needFallback) {
+                            int failStreak = 0;
+                            for (int i = 0; i < validItems.size(); i++) {
+                                if (removeKeys.contains(validKeys.get(i))) continue;
+                                if (postReportDirectly(validItems.get(i), serverUrl)) {
+                                    removeKeys.add(validKeys.get(i));
+                                    sent++;
+                                    failStreak = 0;
+                                } else if (++failStreak >= FLUSH_MAX_CONSECUTIVE_FAILS) {
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (sent > 0) {
+                            getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                                    .putLong(PREF_LAST_SUCCESS_REPORT_TIME, System.currentTimeMillis()).apply();
+
+                            // ★ 2026-11-20 [低危1] 补发路径同样回收已确认回执：本轮被服务端接收（进 removeKeys）
+                            //   的那些行里携带的 last_executed_cmd_ids，服务端已处理，可从本地集合删除。
+                            java.util.Set<String> ackedIds = new java.util.LinkedHashSet<>();
+                            for (int i = 0; i < validItems.size(); i++) {
+                                if (!removeKeys.contains(validKeys.get(i))) continue;
+                                JSONArray ackArr = validItems.get(i).optJSONArray("last_executed_cmd_ids");
+                                if (ackArr == null) continue;
+                                for (int j = 0; j < ackArr.length(); j++) {
+                                    String ackId = ackArr.optString(j, "");
+                                    if (!ackId.isEmpty()) ackedIds.add(ackId);
+                                }
+                            }
+                            if (!ackedIds.isEmpty()) removeExecutedCmdIds(ackedIds);
+                        }
+
+                        // 按稳定 ID/原始行身份精确删除本轮已确认项；保留失败项和补发期间新追加的行。
+                        synchronized (FILE_LOCK) {
+                            java.io.File dir = getExternalFilesDir(null);
+                            if (dir == null) return;
+                            java.io.File queueFile = new java.io.File(dir, PENDING_REPORTS_FILE);
+                            if (!queueFile.exists()) return;
+                            List<String> currentLines = new ArrayList<>();
+                            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(
+                                    new java.io.FileInputStream(queueFile), "UTF-8"))) {
+                                String line;
+                                while ((line = br.readLine()) != null) if (!line.trim().isEmpty()) currentLines.add(line);
+                            }
+                            java.util.Map<String, Integer> currentOccurrences = new java.util.HashMap<>();
+                            List<String> retained = new ArrayList<>();
+                            int removed = 0;
+                            for (String raw : currentLines) {
+                                String key = queueEntryIdentity(raw, currentOccurrences);
+                                if (removeKeys.contains(key)) removed++;
+                                else retained.add(raw);
+                            }
+                            if (removed > 0) {
+                                if (retained.isEmpty()) {
+                                    if (!queueFile.delete()) writeQueueAtomically(queueFile, retained);
+                                } else {
+                                    writeQueueAtomically(queueFile, retained);
+                                }
+                            }
+                            // ★ 2026-11-20 [B1] 修复：FLUSH_BATCH_MAX=30，而 flushPendingReports 只有网络
+                            //   onAvailable 与自身拒绝重试两个触发点，上报成功/入队/定时任务里都不补发。
+                            //   离线攒了上百条时网络恢复一次只送 30 条，剩余 70 条要等「下一次网络状态变化」，
+                            //   网络长期稳定时可能几小时不补。本轮有实际进展(sent>0)且仍有残留时标记续跑。
+                            //   仅在 sent>0 时续跑：全失败（仍离线）时不空转烧电，交由 onAvailable / 上报失败路径重试。
+                            hasMorePending[0] = (sent > 0) && (!retained.isEmpty() || snapshotLines.size() > limit);
+                            FileLogger.log(TrackingService.this, "REPORT", "📤 离线队列补发: 成功 " + sent
+                                    + " 条，清理损坏 " + corruptKeys.size() + " 条，精确移除 " + removed
+                                    + " 条，剩余 " + retained.size() + " 条");
+                        }
+                    }
+                } catch (Exception e) {
+                    FileLogger.log(TrackingService.this, "REPORT", "❌ 离线队列补发异常: " + e.getMessage());
+                } finally {
+                    flushInFlight.set(false);
+                    // ★ 2026-11-20 [B1] 修复：队列未清空且本轮有进展 → 3 秒后自动续跑下一批，
+                    //   直到队列清空（每轮最多 FLUSH_BATCH_MAX 条），不再依赖网络状态变化才继续补发。
+                    if (hasMorePending[0] && !serviceDestroyed) {
+                        FileLogger.log(TrackingService.this, "REPORT", "⏩ 离线队列仍有残留，"
+                                + (FLUSH_CONTINUE_DELAY_MS / 1000L) + " 秒后自动续跑下一批");
+                        handler.postDelayed(() -> {
+                            if (!serviceDestroyed) flushPendingReports();
+                        }, FLUSH_CONTINUE_DELAY_MS);
+                    }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            flushInFlight.set(false);
+            FileLogger.log(this, "REPORT", "⚠️ 离线补发任务未入队，安排延迟重试: " + rejected.getMessage());
+            if (!serviceDestroyed) handler.postDelayed(() -> {
+                if (!serviceDestroyed) flushPendingReports();
+            }, 5000L);
+        }
+    }
+
+    private boolean postReportDirectly(JSONObject json, String serverUrl) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(serverUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setConnectTimeout(8000);   // [P0-3] 15000 → 8000，离线队列补发不再一条卡 15 秒
+            conn.setReadTimeout(8000);      // [P0-3] 51 条 × 8 秒 = 408 秒，比旧版 51 × 15 = 765 秒省一半
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Connection", "close");
+            OutputStream os = conn.getOutputStream();
+            os.write(json.toString().getBytes("UTF-8"));
+            os.flush();
+            os.close();
+            int code = conn.getResponseCode();
+            if (code == 200) {
+                // ★ [核心优化] 2026-11-04 补发成功也更新持久化时间
+                getSharedPreferences("device_finder_prefs", MODE_PRIVATE)
+                        .edit().putLong(PREF_LAST_SUCCESS_REPORT_TIME, System.currentTimeMillis()).apply();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"))) {
+                    StringBuilder sb = new StringBuilder(); String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    JSONObject response = new JSONObject(sb.toString());
+                    ackCommandFeedbackIfConfirmed(json, response);
+                } catch (Exception responseError) {
+                    // HTTP 已接收但反馈确认字段缺失/解析失败：保留本地反馈，下次继续幂等补交。
+                    FileLogger.log(this, "HTTP_CMD", "ℹ️ 离线补发成功但反馈确认不可读，保留 command_feedback");
+                }
+                return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+        }
+    }
+
+    /**
+     * The diagnostic package is optional in slim release builds. Resolve it only when the
+     * diagnostics source set is included; the existing Rescue2 FIND_ME_UPLOAD_LOG command
+     * and /api/upload_log transport remain unchanged.
+     */
+    private void refreshDiagnosticHistorySnapshotForUpload() {
+        if (!BuildConfig.DIAGNOSTICS_ENABLED) return;
+        try {
+            Class<?> exporter = Class.forName(
+                    "com.example.devicefinder.diagnostics.DiagnosticBundleExporter");
+            exporter.getMethod("refreshUploadHistorySnapshot", Context.class)
+                    .invoke(null, getApplicationContext());
+        } catch (ClassNotFoundException absentInSlimBuild) {
+            // Expected when diagnostics are excluded from the slim release variant.
+        } catch (Exception failure) {
+            FileLogger.log(this, "UPLOAD_LOG", "诊断历史快照生成失败: "
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
+    private void uploadLog(final String tempUrl, final boolean clearAfter) {
+        new Thread(() -> {
+            try {
+                java.io.File dir = getExternalFilesDir(null);
+                if (dir == null) {
+                    FileLogger.log(this, "UPLOAD_LOG", "❌ getExternalFilesDir 为 null");
+                    return;
+                }
+
+                // Ensure queued FileLogger events are on disk before the existing upload
+                // transport enumerates the files.
+                boolean logsFlushed = FileLogger.flushPendingWrites(5000L);
+                if (!logsFlushed) FileLogger.log(this, "UPLOAD_LOG",
+                        "运行日志 flush 超时，仍继续上传并保留此状态");
+                java.io.File[] logFiles = dir.listFiles((d, name) ->
+                        name.equals("device_log.txt")
+                                || (name.startsWith("device_log_") && name.endsWith(".txt"))
+                                || "diagnostic_history_upload.json".equals(name));
+                if ((logFiles == null || logFiles.length == 0)
+                        && !BuildConfig.DIAGNOSTICS_ENABLED) {
+                    FileLogger.log(this, "UPLOAD_LOG", "⚠️ 没有找到任何日志文件");
+                    return;
+                }
+                if (logFiles == null) logFiles = new java.io.File[0];
+                java.util.Arrays.sort(logFiles, (f1, f2) -> {
+                    String n1 = f1.getName(); String n2 = f2.getName();
+                    if ("diagnostic_history_upload.json".equals(n1)) return 1;
+                    if ("diagnostic_history_upload.json".equals(n2)) return -1;
+                    if (n1.equals("device_log.txt")) return 1;
+                    if (n2.equals("device_log.txt")) return -1;
+                    return n1.compareTo(n2);
+                });
+
+                long totalOriginalSize = 0L;
+                byte[] gzipData;
+                if (BuildConfig.DIAGNOSTICS_ENABLED) {
+                    // Upload the exact same evidence model as local export. The ZIP is
+                    // retained on-device even when the network upload fails.
+                    java.io.File bundleZip = new java.io.File(dir,
+                            "diagnostic_bundle_upload_" + System.currentTimeMillis() + ".zip");
+                    Class<?> exporter = Class.forName(
+                            "com.example.devicefinder.diagnostics.DiagnosticBundleExporter");
+                    java.lang.reflect.Method writeZip = exporter.getMethod(
+                            "writeZip", Context.class, OutputStream.class);
+                    try (java.io.FileOutputStream zipOutput = new java.io.FileOutputStream(bundleZip, false)) {
+                        writeZip.invoke(null, getApplicationContext(), zipOutput);
+                    } catch (java.lang.reflect.InvocationTargetException failure) {
+                        Throwable cause = failure.getCause();
+                        if (cause instanceof Exception) throw (Exception) cause;
+                        throw failure;
+                    }
+                    totalOriginalSize = bundleZip.length();
+                    ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+                    try (GZIPOutputStream gzip = new GZIPOutputStream(compressed);
+                         FileInputStream input = new FileInputStream(bundleZip)) {
+                        byte[] buffer = new byte[8192];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) gzip.write(buffer, 0, count);
+                    }
+                    gzipData = compressed.toByteArray();
+                    FileLogger.log(this, "UPLOAD_LOG", "诊断 ZIP 已生成并保留: "
+                            + bundleZip.getName() + " (" + totalOriginalSize + " bytes)");
+                    if (gzipData.length > 32L * 1024L * 1024L) {
+                        FileLogger.log(this, "UPLOAD_LOG", "诊断包超过服务端 32MiB 请求体限制，保留本地 ZIP，未上传: "
+                                + gzipData.length + " bytes");
+                        return;
+                    }
+                } else {
+                    refreshDiagnosticHistorySnapshotForUpload();
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
+                        for (java.io.File file : logFiles) {
+                            if (file.length() == 0) continue;
+                            totalOriginalSize += file.length();
+                            String header = "\n\n========== File: " + file.getName() + " ==========\n";
+                            gzos.write(header.getBytes("UTF-8"));
+                            try (FileInputStream in = new FileInputStream(file)) {
+                                byte[] buf = new byte[8192];
+                                int n;
+                                while ((n = in.read(buf)) > 0) gzos.write(buf, 0, n);
+                            }
+                        }
+                    }
+                    gzipData = baos.toByteArray();
+                }
+
+                String baseUrl = (tempUrl != null && !tempUrl.isEmpty()) ? tempUrl : getCurrentServerUrl();
+                FileLogger.log(this, "UPLOAD_LOG", "📤 baseUrl=[" + baseUrl + "] (tempUrl=[" + tempUrl + "])");
+
+                String uploadUrl = buildApiUrl(baseUrl, "upload_log");
+                if (uploadUrl == null) {
+                    FileLogger.log(this, "UPLOAD_LOG", "❌ baseUrl 非法，无法拼接上传 URL: [" + baseUrl + "]");
+                    return;
+                }
+
+                String deviceId = getUniqueDeviceId();
+                String fullUrl = uploadUrl + (uploadUrl.contains("?") ? "&" : "?")
+                        + "token=" + java.net.URLEncoder.encode(AUTH_TOKEN, "UTF-8")
+                        + "&device_id=" + java.net.URLEncoder.encode(deviceId, "UTF-8");
+
+                String uploadPayloadLabel = BuildConfig.DIAGNOSTICS_ENABLED
+                        ? "1 个完整诊断 ZIP" : (logFiles.length + " 个日志文件");
+                FileLogger.log(this, "UPLOAD_LOG", "📤 开始上传 " + uploadPayloadLabel + ": "
+                        + (totalOriginalSize / 1024) + "KB → 压缩后 " + (gzipData.length / 1024) + "KB → " + uploadUrl);
+
+                URL url = new URL(fullUrl);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/gzip");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(gzipData.length);
+                conn.setRequestProperty("Connection", "close");
+
+                OutputStream os = conn.getOutputStream();
+                os.write(gzipData);
+                os.flush();
+                os.close();
+
+                long start = System.currentTimeMillis();
+                int code = conn.getResponseCode();
+                long cost = System.currentTimeMillis() - start;
+
+                if (code == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                    StringBuilder sb = new StringBuilder(); String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    FileLogger.log(this, "UPLOAD_LOG", "✅ 上传成功 (耗时 " + cost + "ms): " + sb.toString());
+                    if (clearAfter && !BuildConfig.DIAGNOSTICS_ENABLED) {
+                        int deleted = 0;
+                        for (java.io.File file : logFiles) {
+                            String name = file.getName();
+                            boolean runtimeLog = name.equals("device_log.txt")
+                                    || (name.startsWith("device_log_") && name.endsWith(".txt"));
+                            if (runtimeLog && file.delete()) deleted++;
+                        }
+                        FileLogger.log(this, "UPLOAD_LOG", "🧹 本地运行日志已清空 (" + deleted + " 个)");
+                    }
+                } else {
+                    FileLogger.log(this, "UPLOAD_LOG", "⚠️ 上传失败: HTTP " + code + " (耗时 " + cost + "ms)");
+                }
+                conn.disconnect();
+            } catch (Exception e) {
+                FileLogger.log(this, "UPLOAD_LOG", "❌ 上传异常: " + e.getMessage());
+            }
+        }).start();
+    }
+
+    private void fetchRemoteConfig() {
+        String configUrl = getRemoteConfigUrl();
+        if (configUrl.contains("your-config-url.com")) return;
+        long now = System.currentTimeMillis();
+        if (now - lastConfigFetchTime < 10 * 60 * 1000L) return;
+        lastConfigFetchTime = now;
+        new Thread(() -> {
+            try {
+                URL url = new URL(configUrl);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setRequestProperty("Connection", "close");
+                if (conn.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                    StringBuilder sb = new StringBuilder(); String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    String fetchedText = sb.toString().trim();
+                    if (fetchedText.startsWith("MSG:")) showFloatingMessage(fetchedText.substring(4).trim());
+                    else if (fetchedText.startsWith("http") && !fetchedText.equals(getCurrentServerUrl())) {
+                        saveNewServerUrl(fetchedText); consecutiveFailures = 0; sendReport(true, true);
+                    }
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {}
+        }).start();
+    }
+
+    private Location getBetterLocation(Location l1, Location l2) {
+        if (l1 == null) return l2; if (l2 == null) return l1;
+        long timeDelta = l2.getTime() - l1.getTime();
+        boolean isSignificantlyNewer = timeDelta > 120000;
+        boolean isSignificantlyOlder = timeDelta < -120000;
+        boolean isNewer = timeDelta > 0;
+        if (isSignificantlyNewer) return l2; else if (isSignificantlyOlder) return l1;
+        int accuracyDelta = (int) (l2.getAccuracy() - l1.getAccuracy());
+        boolean isLessAccurate = accuracyDelta > 0;
+        boolean isMoreAccurate = accuracyDelta < 0;
+        boolean isSignificantlyLessAccurate = accuracyDelta > 200;
+        boolean isFromSameProvider = l2.getProvider() != null && l2.getProvider().equals(l1.getProvider());
+        if (isMoreAccurate) return l2;
+        else if (isNewer && !isLessAccurate) return l2;
+        else if (isNewer && !isSignificantlyLessAccurate && isFromSameProvider) return l2;
+        return l1;
+    }
+
+    private boolean isValidUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        if (!url.contains("://")) return false;
+        return url.length() >= 10;
+    }
+
+    private String buildApiUrl(String baseUrl, String apiName) {
+        if (!isValidUrl(baseUrl)) return null;
+        try {
+            android.net.Uri uri = android.net.Uri.parse(baseUrl);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null || host.isEmpty()) return null;
+            int port = uri.getPort();
+            String authority = port > 0 ? (host + ":" + port) : host;
+            return scheme + "://" + authority + "/api/" + apiName;
+        } catch (Exception e) { return null; }
+    }
+
+    /**
+     * ★ 强力补丁 5：消除无状态延迟闭包，彻底堵死 UDP 线程泄漏与 fd 爆炸。
+     * 通过固定 Message.what + removeMessages 前置清空，保证同一时刻队列中
+     * 最多只有一个待执行的重试任务，避免网络风暴下闭包堆积。
+     */
+    private void triggerRescueListener() {
+        synchronized (lanPathReconcileLock) {
+            if (serviceDestroyed || !canAdmitPrimaryListenerLocked()) return;
+            boolean alreadyListening;
+            synchronized (rescueLock) {
+                alreadyListening = isListeningForRescue;
+            }
+
+            if (alreadyListening) {
+                // A live listener needs no periodic retry. Its owner reports actual
+                // termination; network/path events may request a restart when stopped.
+                return;
+            }
+            startRescueListener();
+        }
+    }
+
+    /** 新消息先进入独立持久化队列，再进入即时发送队列；UI 入口保持原样。 */
+    private void sendLocalUdpMessage(final String message) {
+        final String messageId = java.util.UUID.randomUUID().toString();
+        try {
+            // Reserve the largest valid, worst-case JSON-escaped recipient ID before durable admission.
+            // A wildcard-only check is insufficient: the later directed datagram carries a real peer ID.
+            // Admission validation must accept the same bounded fragment format used by
+            // the actual send path. Valid long messages must not be rejected as one UDP frame.
+            buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(getUniqueDeviceId(),
+                    LanP2pProtocol.maxPeerIdBudgetProbe(), messageId, message,
+                    System.currentTimeMillis(), "enqueue-validation");
+        } catch (Exception tooLargeOrInvalid) {
+            FileLogger.log(this, "CHAT", "⚠️ LAN 对讲消息超过单个 UDP 数据包限制，未入队: "
+                    + tooLargeOrInvalid.getClass().getSimpleName());
+            notifyLanChatSendRejected("消息过长，未进入发送队列");
+            return;
+        }
+        final long enqueueAt = android.os.SystemClock.elapsedRealtime();
+        try {
+            lanChatPersistExecutor.execute(() -> {
+                // Do not abandon an accepted persistence task during graceful service teardown.
+                long queueWaitMs = android.os.SystemClock.elapsedRealtime() - enqueueAt;
+                long persistStarted = android.os.SystemClock.elapsedRealtime();
+                if (!persistPendingLanChat(messageId, message)) {
+                    FileLogger.log(this, "CHAT", "⚠️ LAN 消息未能持久化，已阻止发送以免断网丢失");
+                    notifyLanChatSendRejected("本地持久化失败，请重试");
+                    return;
+                }
+                long persistMs = android.os.SystemClock.elapsedRealtime() - persistStarted;
+                if (serviceDestroyed) {
+                    FileLogger.log(this, "CHAT", "LAN 消息已落账，服务正在退出，等待下次恢复发送: " + messageId);
+                    return;
+                }
+                final long sendQueuedAt = android.os.SystemClock.elapsedRealtime();
+                try {
+                    lanChatImmediateExecutor.execute(() -> {
+                        if (serviceDestroyed) return;
+                        long sendQueueWaitMs = android.os.SystemClock.elapsedRealtime() - sendQueuedAt;
+                        FileLogger.log(this, "CHAT", "⏱️ P2P 持久化排队耗时 " + queueWaitMs
+                                + "ms，落账耗时 " + persistMs + "ms，即时发送排队耗时 "
+                                + sendQueueWaitMs + "ms，开始发送 " + messageId);
+                        sendLocalUdpMessage(message, messageId);
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    // The message is already durable; let the existing outbox planner retry it.
+                    FileLogger.log(this, "CHAT", "⚠️ 即时发送队列已满，消息已落账并转入持久化补发: " + messageId);
+                    requestLanChatRetryPlan();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            FileLogger.log(this, "CHAT", "⚠️ LAN 持久化入口队列已满，消息未接受: " + messageId);
+            notifyLanChatSendRejected("发送入口繁忙，请重试");
+        }
+    }
+
+    /**
+     * The Activity keeps its existing local echo, but a failed durable admission must
+     * not look like a successful send. Report rejection on the main thread without
+     * changing ChatActivity or exposing message contents in logs/UI diagnostics.
+     */
+    private void notifyLanChatSendRejected(final String reason) {
+        handler.post(() -> android.widget.Toast.makeText(getApplicationContext(),
+                "LAN 消息未进入可靠发送队列：" + reason,
+                android.widget.Toast.LENGTH_LONG).show());
+    }
+
+
+    private boolean persistPendingLanChat(String messageId, String content) {
+        try {
+            LanChatStore store = lanChatStore;
+            if (store == null) {
+                FileLogger.log(this, "CHAT", "⚠️ LAN SQLite 账本未就绪，消息未接受");
+                return false;
+            }
+            long createdAt = System.currentTimeMillis();
+            java.util.Map<String, java.net.InetSocketAddress> recipientSnapshot =
+                    new java.util.HashMap<>(verifiedChatPeers);
+            boolean persisted = store.enqueueWithRecipientSnapshot(messageId, getUniqueDeviceId(),
+                    content, createdAt, recipientSnapshot);
+            if (!persisted) {
+                FileLogger.log(this, "CHAT", "⚠️ LAN SQLite 原子写入消息及固定收件人快照失败");
+            } else {
+                // Keep diagnostics best-effort: a post-commit read must never turn an
+                // already-persisted user message into a reported enqueue failure.
+                try {
+                    List<LanChatStore.Target> savedTargets = store.loadTargets(messageId);
+                    FileLogger.log(this, "CHAT", "LAN recipient snapshot frozen"
+                            + " source=sqlite_known_plus_runtime_verified"
+                            + " runtimeVerifiedCandidates=" + recipientSnapshot.size()
+                            + " fixedTargets=" + savedTargets.size()
+                            + " targetPeerSuffixes=" + summarizeLanChatPeerSuffixes(savedTargets)
+                            + " message=" + messageId);
+                } catch (Exception diagnosticReadFailure) {
+                    FileLogger.logD("CHAT", "LAN recipient snapshot diagnostic read unavailable"
+                            + " message=" + messageId);
+                }
+                scheduleLanChatOutboxExpiry(store);
+            }
+            return persisted;
+        } catch (Exception e) {
+            FileLogger.log(this, "CHAT", "⚠️ LAN 聊天原子持久化异常: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static String summarizeLanChatPeerSuffixes(List<LanChatStore.Target> targets) {
+        if (targets == null || targets.isEmpty()) return "none";
+        StringBuilder out = new StringBuilder();
+        for (LanChatStore.Target target : targets) {
+            if (target == null || target.peerId == null || target.peerId.isEmpty()) continue;
+            if (out.length() > 0) out.append(',');
+            String peerId = target.peerId;
+            out.append(peerId.substring(Math.max(0, peerId.length() - 6)));
+            if (out.length() > 96) {
+                out.append("...");
+                break;
+            }
+        }
+        return out.length() == 0 ? "none" : out.toString();
+    }
+
+    /**
+     * Freeze historically known members at message creation. If none are known,
+     * leave the bounded first-discovery window open so newly verified peers can join it.
+     */
+    private boolean initializeLanChatRecipientSnapshot(LanChatStore store, String messageId) {
+        if (store == null || messageId == null || messageId.isEmpty()) return false;
+        if (!store.isDiscoveryPending(messageId)) return true;
+        List<LanChatStore.Target> snapshot = store.loadKnownPeers();
+        int sqliteKnownBeforeMerge = snapshot.size();
+        java.util.Set<String> snapshotIds = new java.util.HashSet<>();
+        for (LanChatStore.Target target : snapshot) {
+            if (target != null && target.peerId != null) snapshotIds.add(target.peerId);
+        }
+        int liveVerifiedAdded = 0;
+        for (java.util.Map.Entry<String, java.net.InetSocketAddress> entry : verifiedChatPeers.entrySet()) {
+            if (snapshotIds.add(entry.getKey())) {
+                java.net.InetSocketAddress endpoint = entry.getValue();
+                snapshot.add(new LanChatStore.Target(entry.getKey(), "pending", 0,
+                        endpoint.getAddress().getHostAddress(), endpoint.getPort()));
+                liveVerifiedAdded++;
+            }
+        }
+        int selfOrInvalidExcluded = 0;
+        for (java.util.Iterator<LanChatStore.Target> it = snapshot.iterator(); it.hasNext();) {
+            LanChatStore.Target target = it.next();
+            if (target == null || target.peerId == null
+                    || getUniqueDeviceId().equals(target.peerId)) {
+                it.remove();
+                selfOrInvalidExcluded++;
+            }
+        }
+        boolean persisted = snapshot.isEmpty() || store.setTargets(messageId, snapshot);
+        if (persisted) {
+            FileLogger.log(this, "CHAT", "LAN recipient snapshot initialized"
+                    + " source=sqlite_known_plus_live_verified"
+                    + " sqliteKnown=" + sqliteKnownBeforeMerge
+                    + " liveVerifiedAdded=" + liveVerifiedAdded
+                    + " selfOrInvalidExcluded=" + selfOrInvalidExcluded
+                    + " fixedTargets=" + snapshot.size()
+                    + " targetPeerSuffixes=" + summarizeLanChatPeerSuffixes(snapshot)
+                    + " message=" + messageId);
+        }
+        return persisted;
+    }
+
+    private void removePendingLanChat(String messageId) {
+        synchronized (lanChatQueueLock) {
+            try {
+                SharedPreferences prefs = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                JSONArray old = new JSONArray(prefs.getString(PREF_LAN_CHAT_QUEUE, "[]"));
+                JSONArray kept = new JSONArray();
+                for (int i = 0; i < old.length(); i++) {
+                    JSONObject item = old.optJSONObject(i);
+                    if (item != null && !messageId.equals(item.optString("message_id"))) kept.put(item);
+                }
+                LanChatStore store = lanChatStore;
+                boolean delivered = store != null && store.allTargetsAcked(messageId);
+                boolean waitingForPeers = store != null && store.isWaitingForPeers(messageId);
+                if (!delivered && !waitingForPeers) {
+                    FileLogger.log(this, "CHAT", "⚠️ 未满足逐设备 ACK 或有界发现结算条件，不回收 LAN 消息: " + messageId);
+                    return;
+                }
+                prefs.edit().putString(PREF_LAN_CHAT_QUEUE, kept.toString()).commit();
+                if (waitingForPeers) {
+                    FileLogger.log(this, "CHAT", "ℹ️ 空目标消息已转 waiting_peers；SQLite 记录保留，停止自动重试: "
+                            + messageId);
+                }
+            } catch (Exception e) {
+                FileLogger.log(this, "CHAT", "⚠️ LAN 聊天队列回收失败: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Legacy SharedPreferences mirror cleanup is not part of ACK acceptance.
+     * Run its synchronous commit away from the single-threaded ACK/control lane.
+     */
+    private void scheduleLanChatMirrorCleanup(String messageId) {
+        if (messageId == null || messageId.isEmpty() || serviceDestroyed) return;
+        try {
+            lanChatPeerExecutor.execute(() -> {
+                if (!serviceDestroyed) removePendingLanChat(messageId);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            // SQLite already records the terminal ACK state. Recovery can clean the mirror later.
+            FileLogger.logD("CHAT", "legacy LAN queue cleanup deferred message=" + messageId);
+        }
+    }
+
+    /**
+     * 网络恢复后按 3 条一批补发；只有队列确实缩短才继续下一批，
+     * 单次最多推进 3 批，避免离线成员导致无限重试/长时间占用线程。
+     * 沿用原 message_id，接收端会 ACK 但不会重复显示。
+     */
+    private void scheduleLanChatRetryAfterFailure(final String taskName,
+                                                   final boolean recoveryEvent) {
+        if (serviceDestroyed || !lanChatRetryFailureWakeScheduled.compareAndSet(false, true)) return;
+        int failures = lanChatRetryFailureCount.incrementAndGet();
+        long delayMs = LanChatRetryPolicy.recoveryFailureRetryDelayMs(failures);
+        final Runnable retry = () -> {
+            lanChatRetryFailureWakeScheduled.set(false);
+            if (!serviceDestroyed) {
+                retryPendingLanChatMessages(recoveryEvent || lanChatRecoveryEventPending.get());
+            }
+        };
+        if (!scheduleLanChatTask(taskName, retry, delayMs)
+                && !handler.postDelayed(retry, delayMs)) {
+            lanChatRetryFailureWakeScheduled.set(false);
+        }
+    }
+
+    /**
+     * Defer a concrete recovery event until the persisted per-target cooldown expires.
+     * This carries forward the event already observed; it does not invent a new signal.
+     */
+    private void scheduleLanChatRecoveryCooldownWake(long delayMs) {
+        if (serviceDestroyed) return;
+        final long requestedWakeAtMs = System.currentTimeMillis() + Math.max(1L, delayMs);
+        while (true) {
+            long currentWakeAtMs = lanChatRecoveryCooldownWakeAtMs.get();
+            // An existing timer already fires no later than this deadline.
+            if (currentWakeAtMs <= requestedWakeAtMs) return;
+            if (lanChatRecoveryCooldownWakeAtMs.compareAndSet(
+                    currentWakeAtMs, requestedWakeAtMs)) break;
+        }
+
+        // Timers are intentionally generation-bound by their deadline. If a later request
+        // supersedes this one with an earlier deadline, this stale callback becomes a no-op.
+        final long scheduledWakeAtMs = requestedWakeAtMs;
+        final Runnable wake = () -> {
+            if (!lanChatRecoveryCooldownWakeAtMs.compareAndSet(
+                    scheduledWakeAtMs, Long.MAX_VALUE)) return;
+            if (!serviceDestroyed) retryPendingLanChatMessages(true);
+        };
+        long remainingDelayMs = Math.max(1L, scheduledWakeAtMs - System.currentTimeMillis());
+        if (!scheduleLanChatTask("outbox-recovery-cooldown", wake, remainingDelayMs)
+                && !handler.postDelayed(wake, remainingDelayMs)) {
+            lanChatRecoveryCooldownWakeAtMs.compareAndSet(scheduledWakeAtMs, Long.MAX_VALUE);
+            lanChatRecoveryEventPending.set(true);
+        }
+    }
+
+    /**
+     * Carry a peer.ack recovery permission across its own durable cooldown without widening
+     * the event to every peer in the Outbox.
+     */
+    private void scheduleLanChatPeerRecoveryCooldownWake(String peerId, long delayMs) {
+        if (peerId == null || peerId.isEmpty() || serviceDestroyed) return;
+        final java.util.concurrent.atomic.AtomicLong deadline;
+        final long requestedWakeAtMs = System.currentTimeMillis() + Math.max(1L, delayMs);
+        synchronized (lanChatPeerRecoveryCooldownWakeAtMs) {
+            deadline = lanChatPeerRecoveryCooldownWakeAtMs.computeIfAbsent(
+                    peerId, ignored -> new java.util.concurrent.atomic.AtomicLong(Long.MAX_VALUE));
+            while (true) {
+                long current = deadline.get();
+                if (current <= requestedWakeAtMs) return;
+                if (deadline.compareAndSet(current, requestedWakeAtMs)) break;
+            }
+        }
+        final Runnable wake = () -> {
+            synchronized (lanChatPeerRecoveryCooldownWakeAtMs) {
+                if (!deadline.compareAndSet(requestedWakeAtMs, Long.MAX_VALUE)) return;
+                lanChatPeerRecoveryCooldownWakeAtMs.remove(peerId, deadline);
+            }
+            if (!serviceDestroyed) retryPendingLanChatMessagesForPeer(peerId);
+        };
+        long remaining = Math.max(1L, requestedWakeAtMs - System.currentTimeMillis());
+        if (!handler.postDelayed(wake, remaining)) {
+            synchronized (lanChatPeerRecoveryCooldownWakeAtMs) {
+                deadline.compareAndSet(requestedWakeAtMs, Long.MAX_VALUE);
+                if (deadline.get() == Long.MAX_VALUE) {
+                    lanChatPeerRecoveryCooldownWakeAtMs.remove(peerId, deadline);
+                }
+            }
+            lanChatPeerRecoveryEvents.add(peerId);
+            scheduleLanChatRetryAfterFailure("peer-recovery-cooldown-admission", false);
+        }
+    }
+
+    private void retryPendingLanChatMessagesForPeer(String peerId) {
+        if (peerId == null || peerId.isEmpty() || serviceDestroyed) return;
+        lanChatPeerRecoveryEvents.add(peerId);
+        retryPendingLanChatMessages(false);
+    }
+
+    private void retryPendingLanChatMessages() {
+        retryPendingLanChatMessages(false);
+    }
+
+    /**
+     * Timer wakeups consume the current finite retry budget. Only a concrete recovery event
+     * (network restored, listener rebound, or peer route verified) may reopen an exhausted epoch.
+     */
+    private void retryPendingLanChatMessages(boolean recoveryEvent) {
+        if (recoveryEvent) lanChatRecoveryEventPending.set(true);
+        if (serviceDestroyed || !lanChatRetryInFlight.compareAndSet(false, true)) return;
+        // Capture the route-refresh wake, but restore it if executor admission or this batch fails.
+        // Events arriving after this snapshot remain set for the next serialized batch.
+        final boolean routeRefreshCaptured = lanChatRouteRefreshPending.getAndSet(false);
+        try {
+            lanChatSendExecutor.execute(() -> {
+                final int failureCountAtBatchStart = lanChatRetryFailureCount.get();
+                boolean retryBatchCompleted = false;
+                boolean recoveryEventCaptured = false;
+                java.util.Set<String> peerRecoveryEventsCaptured = new java.util.HashSet<>();
+                try {
+                    LanChatStore store = lanChatStore;
+                    if (store == null) return;
+                    int finalizedDiscovery = store.finalizeExpiredDiscoveryWindows(System.currentTimeMillis());
+                    int expiredOutbox = store.expireOutboxMessages(System.currentTimeMillis());
+                    if (expiredOutbox > 0) {
+                        FileLogger.log(this, "CHAT", "LAN Outbox TTL expired messages=" + expiredOutbox);
+                    }
+                    if (finalizedDiscovery > 0) {
+                        FileLogger.log(this, "CHAT", "LAN 恢复时结算已过期发现窗口 messages=" + finalizedDiscovery);
+                    }
+                    synchronized (lanChatQueueLock) {
+                        JSONArray legacy = new JSONArray(getSharedPreferences("device_finder_prefs", MODE_PRIVATE)
+                                .getString(PREF_LAN_CHAT_QUEUE, "[]"));
+                        for (int i = 0; i < legacy.length(); i++) {
+                            JSONObject item = legacy.optJSONObject(i);
+                            if (item == null) continue;
+                            String id = item.optString("message_id", "");
+                            String body = item.optString("content", "");
+                            if (!id.isEmpty()) {
+                                if (!store.enqueue(id, getUniqueDeviceId(), body,
+                                        item.optLong("created_at", System.currentTimeMillis()))) {
+                                    FileLogger.log(this, "CHAT", "⚠️ SQLite outbox 补偿迁移失败，保留旧队列");
+                                    return;
+                                }
+                                if (!initializeLanChatRecipientSnapshot(store, id)) {
+                                    FileLogger.log(this, "CHAT", "⚠️ SQLite 旧队列收件人快照补偿失败，保留旧队列");
+                                    return;
+                                }
+                                if (store.isTerminalForLegacyMirror(id)) {
+                                    // Recover either terminal state without blocking the Outbox lane
+                                    // on synchronous SharedPreferences compatibility-file I/O.
+                                    scheduleLanChatMirrorCleanup(id);
+                                }
+                            }
+                        }
+                    }
+                    scheduleLanChatOutboxExpiry(store);
+                    // Consume the recovery event only after legacy migration succeeds. If any
+                    // later Outbox operation fails, the outer catch restores this captured event.
+                    recoveryEventCaptured = lanChatRecoveryEventPending.getAndSet(false);
+                    peerRecoveryEventsCaptured.addAll(lanChatPeerRecoveryEvents);
+                    lanChatPeerRecoveryEvents.removeAll(peerRecoveryEventsCaptured);
+                    if (recoveryEventCaptured) {
+                        int resumed = store.resumeExhaustedRetriesForRecoveryEvent(System.currentTimeMillis());
+                        if (resumed > 0) {
+                            FileLogger.log(this, "CHAT", "LAN 恢复事件重新开启有限补发预算 messages=" + resumed);
+                        }
+                        // Schedule the next cooldown even when this event resumed some rows:
+                        // other exhausted targets may still be inside their independent cooldown.
+                        long nextEligibleAt = store.nextRecoveryEventEligibleAtMs(System.currentTimeMillis());
+                        if (nextEligibleAt != Long.MAX_VALUE) {
+                            scheduleLanChatRecoveryCooldownWake(
+                                    Math.max(1L, nextEligibleAt - System.currentTimeMillis()));
+                        }
+                    }
+                    for (String recoveredPeerId : peerRecoveryEventsCaptured) {
+                        long recoveryNow = System.currentTimeMillis();
+                        int resumed = store.resumeExhaustedRetriesForPeerRecoveryEvent(
+                                recoveredPeerId, recoveryNow);
+                        if (resumed > 0) {
+                            FileLogger.log(this, "CHAT", "LAN 单设备恢复事件重新开启有限补发预算 peer="
+                                    + recoveredPeerId + " targets=" + resumed);
+                        }
+                        if (!recoveryEventCaptured) {
+                            long nextEligibleAt = store.nextPeerRecoveryEventEligibleAtMs(
+                                    recoveredPeerId, recoveryNow);
+                            if (nextEligibleAt != Long.MAX_VALUE) {
+                                scheduleLanChatPeerRecoveryCooldownWake(
+                                        recoveredPeerId, Math.max(1L, nextEligibleAt - recoveryNow));
+                            }
+                        }
+                    }
+                    // Peer-scoped recovery never arms the global recovery timer: that timer
+                    // intentionally reopens every eligible peer and is reserved for global events.
+                    final int batchSize = LanChatRetryPolicy.RETRY_BATCH_SIZE;
+                    final int maxBatchesPerWake = LanChatRetryPolicy.MAX_RETRY_BATCHES_PER_WAKE;
+                    // Store owns durable rows and per-target attempt budgets; this service only
+                    // snapshots a bounded work set and dispatches it through the FIFO send lane.
+                    // One stable snapshot per wake prevents a stalled first batch from hiding later rows.
+                    List<LanChatStore.PendingMessage> pending = store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
+                    // A single-peer route response must not wake unrelated fixed recipients.
+                    boolean peerScopedBatch = !recoveryEventCaptured && !peerRecoveryEventsCaptured.isEmpty();
+                    if (peerScopedBatch) {
+                        // A verified peer may only wake messages that still need that peer.
+                        // Preserve any independent route-refresh request for the normal Outbox cadence.
+                        if (routeRefreshCaptured) lanChatRouteRefreshPending.set(true);
+                        List<LanChatStore.PendingMessage> peerPending =
+                                new ArrayList<>(pending.size());
+                        for (LanChatStore.PendingMessage candidate : pending) {
+                            if (candidate != null && store.hasUnackedTargetForAnyPeer(
+                                    candidate.messageId, peerRecoveryEventsCaptured)) {
+                                peerPending.add(candidate);
+                            }
+                        }
+                        pending = peerPending;
+                    }
+                    // Apply per-message/per-target eligibility before the 9-message wake cap.
+                    // A live route for one peer must not pull unrelated offline-only rows into
+                    // repeated send preparation; due discovery targets remain eligible so the
+                    // normal path can issue their bounded probe.
+                    long eligibilityNow = android.os.SystemClock.elapsedRealtime();
+                    java.util.Set<String> eligibleMessageIds = new java.util.HashSet<>();
+                    java.util.Map<String, LanChatStore.PendingMessage> pendingById =
+                            new java.util.HashMap<>();
+                    List<String> pendingOrder = new ArrayList<>(pending.size());
+                    for (LanChatStore.PendingMessage candidate : pending) {
+                        if (candidate == null || candidate.messageId == null
+                                || candidate.messageId.isEmpty()) continue;
+                        pendingOrder.add(candidate.messageId);
+                        pendingById.put(candidate.messageId, candidate);
+                        if (store.allTargetsAcked(candidate.messageId)) continue;
+                        List<LanChatStore.Target> targets = store.loadTargets(candidate.messageId);
+                        boolean eligible = false;
+                        if (targets.isEmpty()) {
+                            eligible = store.isDiscoveryPending(candidate.messageId)
+                                    && lanPeerDiscoveryBackoff.isDue(
+                                            LanPeerDiscoveryBackoff.GLOBAL_SCOPE, eligibilityNow);
+                        } else {
+                            for (LanChatStore.Target target : targets) {
+                                if (target == null || target.peerId == null
+                                        || target.peerId.isEmpty()
+                                        || "acked".equals(target.status)
+                                        || store.isTargetAcked(candidate.messageId, target.peerId)) continue;
+                                if (hasFreshLanChatPeerRoute(target.peerId)
+                                        || lanPeerDiscoveryBackoff.isDue(
+                                                target.peerId, eligibilityNow)) {
+                                    eligible = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (eligible) eligibleMessageIds.add(candidate.messageId);
+                    }
+                    List<String> selectedIds =
+                            LanChatOutboxEligibilityPolicy.selectEligibleMessageIds(
+                                    pendingOrder, eligibleMessageIds,
+                                    batchSize * maxBatchesPerWake);
+                    List<LanChatStore.PendingMessage> eligiblePending =
+                            new ArrayList<>(selectedIds.size());
+                    for (String selectedId : selectedIds) {
+                        LanChatStore.PendingMessage selected = pendingById.get(selectedId);
+                        if (selected != null) eligiblePending.add(selected);
+                    }
+                    pending = eligiblePending;
+                    int queuedBefore = pending.size();
+                    for (int batchNo = 0; batchNo < maxBatchesPerWake && !serviceDestroyed; batchNo++) {
+                        int startIndex = batchNo * batchSize;
+                        if (startIndex >= pending.size()) break;
+                        int endIndex = Math.min(startIndex + batchSize, pending.size());
+
+                        for (int i = startIndex; i < endIndex && !serviceDestroyed; i++) {
+                            LanChatStore.PendingMessage item = pending.get(i);
+                            String id = item.messageId;
+                            String content = item.body;
+                            if (id == null || id.isEmpty() || content == null || content.isEmpty()) continue;
+                            if (store.allTargetsAcked(id)) {
+                                // Recover the crash window without doing compatibility-file I/O
+                                // on the serialized Outbox retry lane.
+                                scheduleLanChatMirrorCleanup(id);
+                                continue;
+                            }
+                            transmitLocalUdpMessage(content, id);
+                            if (store.allTargetsAcked(id)) {
+                                // Reclaim only after every fixed target is ACKed; keep the
+                                // serialized transmit/retry lane free of synchronous file commits.
+                                scheduleLanChatMirrorCleanup(id);
+                            }
+                        }
+
+                        int queuedAfter = store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES).size();
+                        FileLogger.log(this, "CHAT", "LAN SQLite Outbox 补发批次 " + (batchNo + 1)
+                                + "，处理 " + (endIndex - startIndex) + " 条，待确认账本变化 "
+                                + queuedBefore + "->" + queuedAfter);
+                    }
+                    scheduleLanChatRetryFromOutbox();
+                    retryBatchCompleted = true;
+                } catch (Exception e) {
+                    // Keep the recovery permission until the entire batch has completed;
+                    // a later read/dispatch failure must not strand an already reopened epoch.
+                    if (recoveryEventCaptured) lanChatRecoveryEventPending.set(true);
+                    lanChatPeerRecoveryEvents.addAll(peerRecoveryEventsCaptured);
+                    FileLogger.log(this, "CHAT", "⚠️ LAN 聊天补发失败: " + e.getMessage());
+                } finally {
+                    if (routeRefreshCaptured && !retryBatchCompleted) {
+                        lanChatRouteRefreshPending.set(true);
+                    }
+                    // Reset only if this batch completed without scheduling a newer failure.
+                    // compareAndSet avoids erasing a concurrent failure recorded by another callback.
+                    if (retryBatchCompleted) {
+                        lanChatRetryFailureCount.compareAndSet(failureCountAtBatchStart, 0);
+                    }
+                    lanChatRetryInFlight.set(false);
+                    // Preserve events arriving during this batch. A failed batch must back off;
+                    // immediately resubmitting a still-failing SQLite operation would spin.
+                    if (lanChatRecoveryEventPending.get() || lanChatRouteRefreshPending.get()
+                            || !lanChatPeerRecoveryEvents.isEmpty()) {
+                        if (!retryBatchCompleted) {
+                            scheduleLanChatRetryAfterFailure(
+                                    "outbox-retry-after-failure", lanChatRecoveryEventPending.get());
+                        } else if (LanChatRetryPolicy.shouldImmediatelyRetryForRecovery(
+                                lanChatRecoveryEventPending.get(), !lanChatPeerRecoveryEvents.isEmpty())) {
+                            // Real network/listener or authenticated peer recovery may wake
+                            // immediately. An ACK-timeout route refresh is not a recovery event.
+                            retryPendingLanChatMessages(lanChatRecoveryEventPending.get());
+                        } else {
+                            // Route refreshes are coalesced into the normal persisted Outbox
+                            // cadence; do not turn ACK timeouts into immediate full-queue scans.
+                            scheduleLanChatRetryFromOutbox();
+                        }
+                    } else {
+                        // Re-arm after releasing the in-flight guard. A delayed callback may
+                        // have fired while this batch was still running and been coalesced.
+                        scheduleLanChatRetryFromOutbox();
+                    }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            if (routeRefreshCaptured) lanChatRouteRefreshPending.set(true);
+            lanChatRetryInFlight.set(false);
+            FileLogger.log(this, "CHAT", "⚠️ LAN 补发队列暂时已满，安排延迟重试");
+            // Queue saturation is not a network-recovery event. Preserve the pending
+            // recovery flag above and retry admission after the current queue drains.
+            scheduleLanChatRetryAfterFailure("outbox-retry-admission-fallback", recoveryEvent);
+        }
+    }
+
+    // 仅由 lanChatSendExecutor 调用的补发工作线程入口结束；即时发送走独立队列。
+    // Terminal legacy-mirror file commits are dispatched to the peer maintenance lane.
+    // Both the immediate and retry lanes enter the same guarded transmission path;
+    // the active-message set and shared transmit lock prevent duplicate concurrent sends.
+    private void sendLocalUdpMessage(final String message, final String messageId) {
+        transmitLocalUdpMessage(message, messageId);
+    }
+
+    private void transmitLocalUdpMessage(final String message, final String messageId) {
+        if (!activeLanChatTransmissions.add(messageId)) {
+            FileLogger.log(this, "CHAT", "ℹ️ 同一 message_id 已在发送/补发，跳过并发副本: " + messageId);
+            return;
+        }
+        boolean attemptAdmitted = false;
+        int attemptNumber = -1;
+        LanChatStore store = lanChatStore;
+        try {
+            if (serviceDestroyed) return;
+            DatagramSocket socket = rescueSocketRef;
+            long socketGeneration = lanSocketGeneration.get();
+            if (socket == null || socket.isClosed() || store == null) {
+                FileLogger.log(this, "CHAT", "ℹ️ LAN 监听或账本尚未就绪，消息保留待恢复");
+                return;
+            }
+            if (!hasUsableWifiLanPath()) {
+                FileLogger.log(this, "CHAT", "ℹ️ 当前没有可确认的 Wi-Fi LAN 路径，消息保留账本且不消耗发送预算");
+                return;
+            }
+            // Read the durable recipient snapshot before FIFO admission. This is read-only:
+            // ACK races are still closed by markAttempt() immediately before each UDP send.
+            // Keeping SQLite target enumeration outside the shared sender lock prevents a slow
+            // database read from delaying a fresh interactive message behind a retry batch.
+            final long targetLoadStartedAt = android.os.SystemClock.elapsedRealtime();
+            final List<LanChatStore.Target> preparedTargets;
+            try {
+                preparedTargets = store.loadTargets(messageId);
+            } catch (Exception targetReadFailure) {
+                FileLogger.log(this, "CHAT", "⚠️ LAN 目标账本读取失败，消息保留待重试: "
+                        + targetReadFailure.getClass().getSimpleName());
+                scheduleLanChatRetryPlan(500L);
+                return;
+            }
+            final long targetLoadMs = android.os.SystemClock.elapsedRealtime() - targetLoadStartedAt;
+            // Fixed-recipient attempt progress is a read-only aggregate. Resolve it before
+            // FIFO admission; markAttempt() remains the transactional per-peer send gate.
+            final boolean hasFixedTargetSnapshot = !preparedTargets.isEmpty();
+            final int preparedAttemptNumber;
+            if (hasFixedTargetSnapshot) {
+                try {
+                    preparedAttemptNumber = store.readFixedTargetAttemptProgress(messageId);
+                } catch (Exception attemptReadFailure) {
+                    FileLogger.log(this, "CHAT", "⚠️ LAN 固定目标发送预算读取失败，消息保留待重试: "
+                            + attemptReadFailure.getClass().getSimpleName());
+                    scheduleLanChatRetryPlan(500L);
+                    return;
+                }
+                if (preparedAttemptNumber < 0) {
+                    FileLogger.log(this, "CHAT", "ℹ️ LAN 固定目标均已确认或发送预算耗尽，跳过本轮: "
+                            + messageId);
+                    return;
+                }
+            } else {
+                preparedAttemptNumber = -1;
+            }
+            // Build immutable authenticated datagrams before FIFO admission. Packet contents depend
+            // only on the durable message/peer snapshot, not on the selected route. This keeps JSON
+            // canonicalization and HMAC work out of the shared sender lock and before attempt charging.
+            final String senderPeerId = getUniqueDeviceId();
+            final long messageCreatedAtMs = store.getMessageCreatedAtMs(messageId);
+            if (messageCreatedAtMs <= 0L) {
+                FileLogger.log(this, "CHAT", "⚠️ 无法读取消息稳定创建时间，拒绝构建分片以避免会话元数据漂移 message="
+                        + messageId);
+                return;
+            }
+            final java.util.Map<String, byte[]> preparedPeerPackets = new java.util.HashMap<>();
+            final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets =
+                    new java.util.HashMap<>();
+            int pendingSnapshotTargets = 0;
+            for (LanChatStore.Target target : preparedTargets) {
+                if (target != null && target.peerId != null && !"acked".equals(target.status)) {
+                    pendingSnapshotTargets++;
+                }
+            }
+            final long packetBuildStartedAt = android.os.SystemClock.elapsedRealtime();
+            byte[] preparedBroadcastData;
+            java.util.List<byte[]> preparedBroadcastFragments;
+            try {
+                if (pendingSnapshotTargets == 0) {
+                    try {
+                        preparedBroadcastData = buildAuthenticatedLanChatPacket(
+                                senderPeerId, "*", messageId, message);
+                        preparedBroadcastFragments = null;
+                    } catch (Exception oversizedSinglePacket) {
+                        preparedBroadcastData = null;
+                        preparedBroadcastFragments = buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
+                                senderPeerId, "*", messageId, message, messageCreatedAtMs,
+                                "broadcast-prebuild");
+                    }
+                } else {
+                    preparedBroadcastData = null;
+                    preparedBroadcastFragments = null;
+                    for (LanChatStore.Target target : preparedTargets) {
+                        if (target == null || target.peerId == null || "acked".equals(target.status)) continue;
+                        try {
+                            preparedPeerPackets.put(target.peerId,
+                                    buildAuthenticatedLanChatPacket(senderPeerId, target.peerId, messageId, message));
+                        } catch (Exception oversizedSinglePacket) {
+                            preparedPeerFragmentPackets.put(target.peerId,
+                                    buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
+                                            senderPeerId, target.peerId, messageId, message, messageCreatedAtMs,
+                                            "target-prebuild"));
+                        }
+                    }
+                }
+            } catch (Exception packetBuildFailure) {
+                FileLogger.log(this, "CHAT", "⚠️ LAN v2 消息预编码失败，保留账本且不消耗发送预算: "
+                        + packetBuildFailure.getClass().getSimpleName());
+                return;
+            }
+            final long packetBuildMs = android.os.SystemClock.elapsedRealtime() - packetBuildStartedAt;
+            if (packetBuildMs >= 50L) {
+                FileLogger.log(this, "CHAT", "P2P authenticated packet prebuild message="
+                        + messageId + " targets=" + pendingSnapshotTargets
+                        + " buildMs=" + packetBuildMs);
+            }
+            final long preLockBroadcastLookupStartedAt = android.os.SystemClock.elapsedRealtime();
+            final String preparedBroadcastAddress = pendingSnapshotTargets == 0
+                    ? getWifiBroadcastAddress() : null;
+            final long preLockBroadcastLookupMs = android.os.SystemClock.elapsedRealtime()
+                    - preLockBroadcastLookupStartedAt;
+            if (preLockBroadcastLookupMs >= 50L) {
+                FileLogger.log(this, "CHAT", "P2P first-discovery broadcast address pre-resolution message="
+                        + messageId + " lookupMs=" + preLockBroadcastLookupMs);
+            }
+            // Persisted endpoints remain discovery candidates; no address resolution is
+            // needed here because directed challenges resolve them on the probe executor.
+            // Reserve FIFO order under the fair admission lock, then release it before route
+            // preparation. A later sender may prepare concurrently but cannot overtake this ticket.
+            long transmitOrderTicket = -1L;
+            long lockRequestedAt = android.os.SystemClock.elapsedRealtime();
+            int queueDepthAtRequest = lanChatTransmitLock.getQueueLength();
+            lanChatTransmitLock.lock();
+            long lockAcquiredAt = android.os.SystemClock.elapsedRealtime();
+            try {
+                long lockWaitMs = lockAcquiredAt - lockRequestedAt;
+                if (lockWaitMs >= 150L) {
+                    FileLogger.log(this, "CHAT", "P2P 发送串行锁等待 message="
+                            + messageId + " waitMs=" + lockWaitMs
+                            + " queuedAtRequest=" + queueDepthAtRequest
+                            + " thread=" + Thread.currentThread().getName());
+                }
+                if (serviceDestroyed) return;
+                if (!isCurrentLanChatSocket(socket, socketGeneration)) {
+                    FileLogger.log(this, "CHAT", "ℹ️ LAN socket generation changed while queued; message remains pending: "
+                            + messageId);
+                    return;
+                }
+                if (hasFixedTargetSnapshot) {
+                    // This was a read-only pre-lock snapshot. Every real target dispatch
+                    // still revalidates ACK and retry budget in markAttempt() below.
+                    attemptNumber = preparedAttemptNumber;
+                } else {
+                    long outboxAttemptDbStartedAt = android.os.SystemClock.elapsedRealtime();
+                    try {
+                        attemptNumber = store.recordOutboxAttempt(messageId);
+                    } finally {
+                        long outboxAttemptDbMs = android.os.SystemClock.elapsedRealtime() - outboxAttemptDbStartedAt;
+                        if (outboxAttemptDbMs >= 50L) {
+                            FileLogger.log(this, "CHAT", "P2P SQLite outbox attempt message="
+                                    + messageId + " dbMs=" + outboxAttemptDbMs);
+                        }
+                    }
+                }
+                if (attemptNumber < 0) {
+                    FileLogger.log(this, "CHAT", "⚠️ LAN SQLite 发送尝试记账失败或本轮预算已耗尽，停止发送");
+                    return;
+                }
+                attemptAdmitted = true;
+                transmitOrderTicket = lanChatTransmitOrderGate.reserve();
+            } finally {
+                long lockHoldMs = android.os.SystemClock.elapsedRealtime() - lockAcquiredAt;
+                if (lockHoldMs >= 150L) {
+                    FileLogger.log(this, "CHAT", "P2P 发送串行锁持有 message=" + messageId
+                            + " holdMs=" + lockHoldMs
+                            + " queueDepthAfter=" + lanChatTransmitLock.getQueueLength()
+                            + " thread=" + Thread.currentThread().getName());
+                }
+                lanChatTransmitLock.unlock();
+            }
+            if (transmitOrderTicket >= 0L) {
+                try {
+                    if (!serviceDestroyed) {
+                        transmitLocalUdpMessageInternal(message, messageId, socket, socketGeneration,
+                                preparedTargets, targetLoadMs, senderPeerId, preparedPeerPackets,
+                                preparedPeerFragmentPackets, preparedBroadcastData, preparedBroadcastFragments,
+                                packetBuildMs, preparedBroadcastAddress,
+                                preLockBroadcastLookupMs, transmitOrderTicket);
+                    }
+                } finally {
+                    // A stale/failed preparation must also retire its ticket so later sends progress.
+                    lanChatTransmitOrderGate.complete(transmitOrderTicket);
+                }
+            }
+        } catch (Exception e) {
+            FileLogger.log(this, "CHAT", "⚠️ LAN 对讲发送/恢复异常: " + e.getClass().getSimpleName());
+            if (!attemptAdmitted && !serviceDestroyed) {
+                // Unexpected pre-admission failures have not armed the normal ACK/backoff
+                // path yet. Re-scan the durable outbox once after a short settling delay.
+                scheduleLanChatRetryPlan(500L);
+            }
+        } finally {
+            if (!lanChatAckGraceInFlight.contains(messageId)) {
+                activeLanChatTransmissions.remove(messageId);
+            }
+        }
+        if (attemptAdmitted) {
+            if (attemptNumber >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS
+                    && !store.allTargetsAcked(messageId)) {
+                FileLogger.log(this, "CHAT", "LAN 自动补发预算已耗尽，SQLite 消息及未 ACK 目标继续保留，等待网络/peer 恢复事件: "
+                        + messageId + " attempts=" + attemptNumber);
+            }
+            // The ACK observation window owns retry planning. Scheduling here would
+            // arm a stale 1.5s wake before the 250ms fast-retry burst has settled.
+            if (!lanChatAckGraceInFlight.contains(messageId)) {
+                requestLanChatRetryPlan();
+            }
+        }
+    }
+
+    /**
+     * A fresh send must not perform the outbox-wide retry scan on the interactive
+     * sender thread. Retry batches re-arm their own timer after releasing the
+     * single-flight guard; immediate sends hand planning to the retry executor.
+     */
+    private void requestLanChatRetryPlan() {
+        scheduleLanChatRetryPlan(0L);
+    }
+
+    /**
+     * Coalesce delayed preflight/queue-saturation wakeups into one Outbox planning task.
+     * The planner scans the durable ledger, so a per-message timer is neither necessary
+     * nor useful. The pending flag covers both the delay and executor admission.
+     */
+    private void scheduleLanChatRetryPlan(long delayMs) {
+        if (serviceDestroyed || lanChatRetryInFlight.get()
+                || !lanChatRetryPlanPending.compareAndSet(false, true)) return;
+        Runnable submitPlan = () -> {
+            if (serviceDestroyed) {
+                lanChatRetryPlanPending.set(false);
+                return;
+            }
+            try {
+                lanChatSendExecutor.execute(() -> {
+                    try {
+                        scheduleLanChatRetryFromOutbox();
+                    } finally {
+                        lanChatRetryPlanPending.set(false);
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                lanChatRetryPlanPending.set(false);
+                if (!serviceDestroyed) scheduleLanChatRetryPlan(500L);
+            }
+        };
+        if (delayMs <= 0L) {
+            submitPlan.run();
+        } else if (!scheduleLanChatTask("outbox-retry-plan", submitPlan, delayMs)) {
+            // Keep the coalesced planning request alive when the service scheduler rejects it.
+            if (!handler.postDelayed(submitPlan, delayMs)) {
+                lanChatRetryPlanPending.set(false);
+            }
+        }
+    }
+
+    /**
+     * Persisted retry wakeups use exponential backoff and a finite per-epoch attempt budget.
+     * Exhausted rows remain durable in SQLite but are not timer-polled; a real recovery event
+     * may reopen one bounded epoch after the persisted cooldown. waiting_peers stays frozen.
+     */
+    private long nextLanPeerDiscoveryWakeDelayMs(
+            LanChatStore store, List<LanChatStore.PendingMessage> pending, long nowElapsedMs) {
+        long earliest = Long.MAX_VALUE;
+        boolean found = false;
+        boolean hasLivePendingRoute = false;
+        try {
+            for (LanChatStore.PendingMessage message : pending) {
+                if (message == null || message.messageId == null) continue;
+                List<LanChatStore.Target> targets = store.loadTargets(message.messageId);
+                if (targets.isEmpty() && store.isDiscoveryPending(message.messageId)) {
+END SOURCE
