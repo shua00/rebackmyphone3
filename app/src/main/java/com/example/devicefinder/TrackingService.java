@@ -10130,8 +10130,7 @@ public class TrackingService extends Service implements LocationListener {
     private boolean tryLanChatFallbackDispatch(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             java.util.List<byte[]> peerFragments, LanChatStore store) {
-        if (serviceDestroyed || store == null || primaryBinding == null
-                || lanChatListenerRuntime.unicastListenerCount() <= 1) return false;
+        if (serviceDestroyed || store == null || primaryBinding == null) return false;
         long now = android.os.SystemClock.elapsedRealtime();
         java.util.List<LanChatPathRegistry.RouteBinding> fallbacks =
                 LanAdaptiveRouteSelector.selectFallbackBindings(
