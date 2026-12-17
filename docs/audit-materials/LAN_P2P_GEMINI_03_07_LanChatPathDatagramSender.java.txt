@@ -1,0 +1,71 @@
+AUDIT BATCH: 03 | SOURCE BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+ORIGINAL PATH: app/src/main/java/com/example/devicefinder/LanChatPathDatagramSender.java
+SOURCE BLOB SHA: 49f4fc5ee15aa111c41a764482a2859410f1939d
+SOURCE PHYSICAL LINES: 63
+SOURCE CHARACTERS: 2575
+===== BEGIN ORIGINAL SOURCE =====
+package com.example.devicefinder;
+
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.SocketException;
+
+/**
+ * The production path-authorized UDP sender. It owns no socket or lease; each call must
+ * carry the exact captured context, which is revalidated by LanChatDispatchContext and
+ * LanDispatchGate immediately before the datagram is emitted.
+ */
+final class LanChatPathDatagramSender {
+    private final LanDispatchGate gate;
+    private final LanPathLifecycle lifecycle;
+
+    LanChatPathDatagramSender(LanDispatchGate gate, LanPathLifecycle lifecycle) {
+        if (gate == null || lifecycle == null) {
+            throw new IllegalArgumentException("path gate and lifecycle required");
+        }
+        this.gate = gate;
+        this.lifecycle = lifecycle;
+    }
+
+    interface DispatchGuard {
+        boolean isCurrent();
+    }
+
+    void send(LanChatDispatchContext context, DatagramPacket packet) throws IOException {
+        send(context, packet, null);
+    }
+
+    /**
+     * The optional target guard runs inside the same Service/Path read-gate critical section
+     * as socket.send(). This binds the final datagram to the exact Peer×Path RouteBinding,
+     * not merely to a still-live Listener Lease.
+     */
+    void send(LanChatDispatchContext context, DatagramPacket packet, DispatchGuard targetGuard)
+            throws IOException {
+        if (context == null || packet == null || context.socket == null || context.socket.isClosed()) {
+            throw new SocketException("UDP socket or Lease context unavailable before send");
+        }
+        final DatagramSocket socket = context.socket;
+        final boolean dispatched;
+        try {
+            dispatched = context.dispatch(gate, lifecycle, () -> {
+                if (socket.isClosed()) throw new SocketException("UDP socket closed inside dispatch gate");
+                if (targetGuard != null && !targetGuard.isCurrent()) {
+                    throw new SocketException("Peer route binding expired inside dispatch gate");
+                }
+                socket.send(packet);
+            });
+        } catch (IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            SocketException wrapped = new SocketException(
+                    "LAN UDP dispatch authorization failed: " + failure.getClass().getSimpleName());
+            wrapped.initCause(failure);
+            throw wrapped;
+        }
+        if (!dispatched) throw new SocketException("LAN UDP dispatch context is stale");
+    }
+}
+
+===== END ORIGINAL SOURCE =====
