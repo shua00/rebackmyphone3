@@ -105,7 +105,7 @@
 
 | Gemini 编号 | 主题 | 当前映射 | 当前状态/边界 |
 |---|---|---|---|
-| 04B-01 | 未知定向目标可能触发 wildcard discovery 广播并发送正文 | U-02 | 已映射；server2/rescue2 空 recipient admission gate 缺口成立 |
+| 04B-01 | 未知定向目标可能触发 wildcard discovery 广播并发送正文 | U-02 | 已映射并经真实 SQLite/UDP loopback 收窄：server2 directed unknown-IP 会扩大为 LAN broadcast；rescue2 保持 selected-IP first-discovery，Outbox admission 正常；challenge-before-body 为策略边界 |
 | 04B-02 | server2 群发只筛选 Android peer | 误报/需求边界关闭 | 当前源码明确 Android-only 群发范围；不能把产品范围当作实现漏洞 |
 | 04B-03 | server2 recovery worker/HTTP/executor shutdown 缺口 | U-07 | 已映射；生命周期关闭路径不完整 |
 | 04B-04 | rescue2 发送后未唤醒 recovery worker | U-06 | 已映射；与 04B-05 同一模式，不代表同一个文件/调用点 |
