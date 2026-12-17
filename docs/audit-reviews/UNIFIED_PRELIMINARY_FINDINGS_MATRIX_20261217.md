@@ -170,3 +170,13 @@
 - U-18 的字段范围已扩展到 U-31；U-06 仍只表示 retry wake，不吞并 U-37。
 
 本阶段仅更新审计文档；未修改生产/测试源码，未执行新测试或 CI，未修复、合并、构建/安装 APK、部署或真机验收。
+
+
+## 11. 第三阶段隔离确定性实验结果（2026-12-17）
+
+完整实验记录：`docs/audit-reviews/GEMINI_AUDIT_THIRD_STAGE_EXPERIMENTS_20261217.md`（提交 `2cd65e5d0a3b53421900d157bb07940cf37e9fd0`）。
+
+- **U-28：隔离 SQL 实验复现成功。** 使用固定基线 loader SQL 和等价首次发送 predicate，expired lease Peer 仍被 recovery loader 返回（1 行），active+lease 首次发送查询返回 0 行。chat.py/rescue2.py 后续调用链已追到 send 函数。证据层级是等价 SQL + 静态调用链，不是项目真实模块或 UDP 集成测试。U-28 维持 Medium，需真实 loader/worker + loopback UDP 验证。
+- **U-36：两进程时序模型复现成功。** A 进程持有自己的 RLock，模拟 sendto 后尚未写入 last_sent_endpoint；B 进程的独立 RLock 不阻塞，执行生产 ACK predicate 等价 SQL 得到 no-match；A 随后完成写入。证明锁不能跨进程，但未证明部署中存在相同 DB + 相同 sender_scope，也未证明错误接受或最终交付失败。继续列为条件性可靠性风险。
+- 本阶段未调用真实项目 Python 函数，未运行 loopback UDP、未执行项目测试/CI。工作流文件头注明 do not start this workflow，因此没有触发 workflow。
+- 不得将隔离模型结果标注为生产复现或 CI 通过。
