@@ -28,7 +28,7 @@
 | U-15 | broadcast peer.challenge 的 expectedPeerId=null 时，nonce 在首个 ACK 后仍开放至 2.5s timeout；同一 peer 可再次 ACK 并更新 peer-wide endpoint | 04A-04、第二十二阶段 policy + SQLite upsert 测试及 service lifecycle 源码核对 | **机制确认（policy/store）+ 源码确认（nonce 保留至 timeout）**；不同 peer 共用 broadcast nonce 为预期，same-peer endpoint 更新影响取决于多路径语义 | Medium / Pending |
 | U-16 | record_peer/remember_peer_challenge/complete_peer_challenge/acknowledge_outgoing_message/record_successful_send_endpoint 将业务拒绝与 SQLite 异常统一返回 False | 04A-03、第二十三阶段 5 APIs SQLite 失败/业务拒绝对照测试 | **运行确认**：5 个 bool API 均折叠两类失败；ensure_outbox_retry_schema 正向对照抛 LanP2PStorageError；当前大多 fail-closed | Medium / Low |
 | U-17 | Android 本地接口枚举未排除 Point-to-Point NetworkInterface；未被 ConnectivityManager 标记为 CELLULAR/VPN 的私有 IPv4 隧道可进入 local candidate selector | 05-002、第二十四阶段 Android/Python filter 与 TrackingService selector 源码契约测试 | **源码/调用链确认**：Python 排除 pointopoint，Android 未排除；真实 OEM P2P interface 存在性与路由影响待真机验证 | Medium / Pending |
-| U-18 | message_id 未拒绝 C0/C1 控制字符，存在字段校验不一致 | 01C-F06 | **确认**；下游日志/路径影响待核实 | Low |
+| U-18 | Android/Python message_id schema 均不拒绝 C0/C1 controls，而 peer_id 两端均拒绝 | 01C-F06、第二十五阶段 Android API30/34 + Python3.13 production codec 双端测试 | **跨端运行确认**：chat.message 的 message_id 接受 U+0001/U+001F/U+007F/U+0085；peer identity 正向拒绝；下游日志影响未实测 | Low |
 | U-19 | RouteBinding accessor 本身只检查 listenerGeneration，不直接比较完整 PathVersion | 02-01 | **局部 API 契约缺口确认**；当前 TrackingService 发送边界还有 registry/pathVersion 二次校验 | Low |
 | U-20 | snapshotFingerprint 用分隔符拼接，不是严格无歧义编码 | 02-03 | **形式确认**；Android 实际 Network/interfaceName 碰撞前提未证明 | Low / Pending |
 | U-21 | getOnlyFreshPeerRouteBinding 与 Lifecycle 超限异常原子回滚缺少直接测试 | 02-04 | **测试缺口确认** | Low |
