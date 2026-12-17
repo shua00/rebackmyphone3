@@ -361,3 +361,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
   - 01C 报告归档仍缺原报告第一节。
   - 05 报告摘要声称六项发现，但正文仅有五项具体发现，AUD-05-006 为待验证边界；同时 05C4 的测试类型数量描述需逐文件澄清。
 - **阶段纪律**：本节只记录初核证据；没有修改业务源码、没有创建修复、没有合并、没有构建/安装/部署、没有真机验收。全局审计闭环尚未宣布完成。
+
+
+## 25. 01B 批我方固定基线初核登记（2026-12-17）
+
+- **初核记录**：`docs/audit-reviews/01B_PRELIMINARY_SOURCE_VERIFICATION_20261217.md`。
+- **记录提交**：`954a7e200eb06b23348b208b17d299e6f6a99142`。
+- **固定基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **AUDIT-01B-001**：成立。Android AOSP JSONStringer 在 Android 30/34 对正斜杠进行转义，Python `json.dumps(..., ensure_ascii=False)` 不转义；相同逻辑字符串导致 canonical bytes 不一致，含 slash 的跨端 envelope HMAC 会失败。
+- **AUDIT-01B-002**：不成立。Java `Character.isISOControl()` 与 Python 的 C0/C1 peer ID 控制字符检查范围一致；AOSP Android 30/34 JSONStringer 对 U+2028/U+2029 直接输出原字符，未发现报告声称的转义差异。
+- **AUDIT-01B-003**：陈旧数据库状态成立：旧 active peer 的 lease 过期后收到同 endpoint suspect HELLO，UPSERT 可保留 `status=active` 与旧过期 lease。但现有 `list_known_peers`、`peer_endpoint_matches` 和 server2 当前设备列表同时校验 lease；chat.py/rescue2.py 使用历史 snapshot 仅冻结 recipient identity，不等于活动路由。错误路由影响未证实，暂列 Low/状态语义一致性。
+- **AUDIT-01B-004**：测试治理风险成立。完整固定基线 `tests/test_lan_p2p_core.py` 统计 9,657 行、338 个 test 方法、288 个 `.read_text()` 调用、1,500 个 `assertIn`、194 个 `assertNotIn`；没有 `javac` 或 Java runtime 启动调用，Android 测试目录未发现 `LanP2pProtocolTest.java`。现有 transfer frame golden tests 不等于 LAN P2P JSON envelope 双向执行测试。
+- **AUDIT-01B-005**：重复 schema 元数据检查存在，列为低优先级性能优化建议，不是功能缺陷。
+- **外部平台证据**：AOSP Android 30 `JSONStringer.java`：https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/%2B/refs/heads/androidx-room-release/org/json/JSONStringer.java；Android 34 同源实现链接见初核文档。
+- **阶段纪律**：本轮只新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
