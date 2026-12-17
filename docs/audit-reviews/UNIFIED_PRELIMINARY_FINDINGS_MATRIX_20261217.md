@@ -12,7 +12,7 @@
 | ID | 根因 / 影响 | 第三方来源 | 我方初核状态 | 优先级 |
 |---|---|---|---|---|
 | U-01 | Android/Python canonical JSON bytes 不一致：slash escaping，以及 Java UTF-16 vs Python Unicode code-point 对非 BMP 扩展键的排序差异 | 01B-001、01C-F02、01A-SUP-01、AUDIT-01A-001、第八阶段双向 codec 验证 | **双向执行确认**；Robolectric API30/34 + Python 3.13 实际生产 codec：clean 正向对照字节一致；slash 与非 BMP 扩展键双向 HMAC 拒绝。slash 为常见触发条件，非 BMP 扩展键为条件性触发条件 | High |
-| U-02 | 无固定 recipient 时，server2/rescue2 仍可能发送 wildcard 正文；未验证身份且 Outbox 未开放 discovery admission | 04B-01 | **确认**；server2 空目标分支会发 LAN discovery broadcast，rescue2 定向未知 IP 会向选定 IP 发 wildcard 正文 | High |
+| U-02 | server2 定向未知 IP 在无固定 peer ID 时被发送层扩大为所有接口 LAN broadcast；rescue2 保持 selected-IP first-discovery | 04B-01、第九阶段真实 service SQLite/UDP loopback | **确认（范围收窄）**：server2 短消息与长分片均扩大到 LAN broadcast，显式 all groupcast 正向控制通过；rescue2 保持 selected IP，空 recipient 的 discovery window 与 ACK admission 正常。原“Outbox 未开放 admission”判断已否定；challenge-before-body 属策略边界 | High |
 | U-03 | Python fragment bitmap 全 ACK 后只发尾片 probe；receiver 30min session TTL 过期后无法重组/重发 final ACK | 04A-01 | **确认**；依赖 post-TTL recovery 触发，形成不可自愈状态 | High |
 | U-04 | Python completed fragment session 保留完整 fragment 数据 30min，占全局 32 session / 2MiB 配额 | 04A-05 | **确认**；资源公平性/可用性风险 | Medium |
 | U-05 | BoundedPacketDispatcher submit/close 非原子，close 可先令 worker 退出，submit 随后返回成功但任务无人消费 | 04A-06 | **确认**；存在确定的 TOCTOU 交错 | Medium |
