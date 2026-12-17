@@ -22,7 +22,7 @@
 | U-09 | rescue2 诊断上传先按 Content-Length 读取完整 body、之后才验 token，且 gzip/ZIP 解压无大小上限 | 04B-07、第十六阶段真实 handler + gzip/ZIP expansion 测试 | **运行确认**：未授权请求先完整读取再 403；超大 Content-Length 直接传入 read；授权 gzip 与 ZIP member 均无解压上限；正常授权压缩上传兼容 | Medium |
 | U-10 | Android 分片窗口首片缺失但窗口内已有后续 ACK 时，仍把尾部零位全部当作丢失重传 | 03-004、第十七阶段 Android policy + production retry dispatcher JUnit | **运行确认**：bitmap `1111111101000000` 产生 `[8,10..15]` 冗余发送；新窗口正向对照 `[8..15]` 正常 | Medium |
 | U-11 | fragment ACK 在位图快照后、发送 gate 前全部到达，gate 跳过零发包，但外层只按 message-level ACK 退款，attempt 仍被消耗 | 03-007、第十八阶段真实 SQLite Store + TargetDispatchGate 集成测试及 TrackingService 调用链核对 | **运行确认（Store/gate）+ 源码确认（primary/fallback refund predicate）**：零发送仍保留 attempt_count=1；final chat.ack 正向退款通过 | Medium |
-| U-12 | Android 接收端全局 32 fragment-session 上限无 sender 配额；单个共享密钥 Peer 可占满槽位 | 03-005 | **确认**；认证 Peer 资源滥用风险 | Medium |
+| U-12 | Android 接收端全局 32 fragment-session 上限无 sender 配额；单个认证 Peer 可占满槽位并阻断其他 Peer 新会话 | 03-005、第十九阶段真实 LanChatStore SQLite 配额耗尽/TTL 恢复测试 | **运行确认**：单 sender 填满 32 槽后另一 sender 新会话被拒；TTL 清理后另一 sender 可成功创建 | Medium |
 | U-13 | Android JSON decode 接受顶层对象后的尾随垃圾/非标准语法，Python json.loads 严格拒绝 | 01C-F01 | **解析边界差异确认**；未证明 HMAC 字段可被篡改，定级下调 | Medium |
 | U-14 | Android JSON decode/recursive validation 无显式嵌套深度上限，StackOverflowError 可越过 Exception catch | 01C-F04 | **高可信待验证**；1200-byte 内触发阈值、listener churn 未实测 | Pending / Medium |
 | U-15 | 认证广播 challenge nonce 在 expected_peer_id 为空时可重复消费，更新同 peer_id 的 endpoint | 04A-04 | **条件性风险**；依赖共享密钥信任模型和多 endpoint 语义 | Medium / Pending |
