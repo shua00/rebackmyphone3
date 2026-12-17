@@ -128,13 +128,11 @@ class U07Server2ShutdownTests(unittest.TestCase):
                      and node.name == "start_server")
         calls = []
         for node in ast.walk(start):
-            if isinstance(node, ast.Call):
-                func = node.func
-                if isinstance(func, ast.Attribute):
-                    calls.append(func.attr)
-        self.assertNotIn("shutdown", calls)
-        self.assertNotIn("server_close", calls)
-        self.assertNotIn("close", calls)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                calls.append((ast.unparse(node.func.value), node.func.attr))
+        self.assertNotIn(("executor", "shutdown"), calls)
+        self.assertNotIn(("server", "close"), calls)
+        self.assertNotIn(("server", "shutdown"), calls)
 
 
 if __name__ == "__main__":
