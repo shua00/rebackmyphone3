@@ -1,0 +1,509 @@
+# Gemini 04A source material
+# Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+# Original path: lan_p2p_core.py
+# Source blob SHA: b027656adec09dc84125783fd5ac9105fa62fb09
+# Original physical line count: 2473
+# Source character count: 113187
+# Segment: 1501-2000 (500 lines)
+# BEGIN SOURCE
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""CREATE TABLE IF NOT EXISTS lan_peer_challenges (
+            receiver_scope TEXT NOT NULL,
+            nonce TEXT NOT NULL,
+            expected_peer_id TEXT NOT NULL DEFAULT '',
+            expected_ip TEXT NOT NULL DEFAULT '',
+            expected_port INTEGER NOT NULL DEFAULT 0,
+            expires_at REAL NOT NULL,
+            PRIMARY KEY(receiver_scope, nonce)
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS lan_peers (
+            receiver_scope TEXT NOT NULL,
+            peer_id TEXT NOT NULL,
+            peer_type TEXT NOT NULL DEFAULT 'unknown',
+            service_id TEXT NOT NULL DEFAULT '',
+            protocol_version INTEGER NOT NULL DEFAULT 2,
+            capabilities TEXT NOT NULL DEFAULT '',
+            network_scope TEXT NOT NULL DEFAULT '',
+            endpoint_ip TEXT NOT NULL DEFAULT '',
+            endpoint_port INTEGER NOT NULL DEFAULT 0,
+            last_seen_at REAL NOT NULL DEFAULT 0,
+            last_verified_at REAL NOT NULL DEFAULT 0,
+            lease_expires_at REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'suspect',
+            PRIMARY KEY(receiver_scope, peer_id)
+        )""")
+        row = conn.execute("""SELECT expected_peer_id,expected_ip,expected_port,expires_at
+            FROM lan_peer_challenges WHERE receiver_scope=? AND nonce=?""",
+            (receiver_scope, str(nonce))).fetchone()
+        if row is None:
+            _safe_rollback(conn)
+            return False
+        expected_peer_id, expected_ip, expected_port, expires_at = row
+        if (float(expires_at) <= now
+                or (expected_peer_id and str(expected_peer_id) != str(peer_id))
+                or (expected_ip and str(expected_ip) != str(endpoint_ip))
+                or (expected_port and int(expected_port) != int(endpoint_port))):
+            _safe_rollback(conn)
+            return False
+        # Validation, route activation, and directed nonce consumption share one
+        # write transaction. Concurrent replay cannot race between SELECT/DELETE.
+        conn.execute("""INSERT INTO lan_peers
+            (receiver_scope,peer_id,peer_type,service_id,protocol_version,
+             endpoint_ip,endpoint_port,last_seen_at,last_verified_at,lease_expires_at,status)
+            VALUES(?,?,?,?,2,?,?,?,?,?,'active')
+            ON CONFLICT(receiver_scope,peer_id) DO UPDATE SET
+                peer_type=excluded.peer_type,
+                service_id=excluded.service_id,
+                endpoint_ip=excluded.endpoint_ip,
+                endpoint_port=excluded.endpoint_port,
+                last_seen_at=excluded.last_seen_at,
+                last_verified_at=excluded.last_verified_at,
+                lease_expires_at=excluded.lease_expires_at,
+                status='active'""",
+            (receiver_scope, str(peer_id), peer_type or "unknown", service_id or "",
+             str(endpoint_ip), int(endpoint_port), now, now, now + 120.0))
+        if expected_peer_id:
+            conn.execute("DELETE FROM lan_peer_challenges WHERE receiver_scope=? AND nonce=?",
+                         (receiver_scope, str(nonce)))
+        conn.commit()
+        return True
+    except Exception:
+        if conn is not None:
+            try:
+                _safe_rollback(conn)
+            except Exception:
+                pass
+        return False
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def send_directed_peer_challenge(sock, db_path, receiver_scope, sender_peer_id,
+                                 sender_peer_type, service_id, secret, listen_port,
+                                 target_peer_id, target_ip, target_port, ttl_seconds=5):
+    """Challenge one observed route; only its matching reply can activate it."""
+    import uuid
+    if (sock is None or not target_peer_id or not target_ip
+            or not is_supported_peer_udp_port(target_port)):
+        return False
+    nonce = uuid.uuid4().hex
+    if not remember_peer_challenge(db_path, receiver_scope, nonce,
+                                   target_peer_id, target_ip, target_port, ttl_seconds):
+        return False
+    packet = {
+        "type": "peer.hello",
+        "sender_peer_id": str(sender_peer_id),
+        "sender_peer_type": str(sender_peer_type or "unknown"),
+        "service_id": str(service_id),
+        "nonce": nonce,
+        "listen_port": int(listen_port),
+        "network_scope": "",
+        "capabilities": ["chat.text", "chat.ack"],
+        "challenge_only": True,
+    }
+    try:
+        sock.sendto(encode_packet(packet, secret), (str(target_ip), int(target_port)))
+        return True
+    except Exception:
+        return False
+
+
+def send_startup_peer_beacon(sock, peer_id, peer_type, service_id, secret,
+                             listen_port, target_ports, broadcast_addresses=None,
+                             db_path=None, receiver_scope=None):
+    """Send one authenticated HELLO burst after a service listener binds; no background scanner."""
+    import uuid
+    if sock is None or not peer_id or not service_id:
+        return 0
+    ports = sorted(set(int(port) for port in (target_ports or [])
+                       if 1 <= int(port) <= 65535))
+    addresses = list(dict.fromkeys(
+        str(address) for address in (broadcast_addresses or ["255.255.255.255"]) if address
+    ))
+    if not ports or not addresses:
+        return 0
+    nonce = uuid.uuid4().hex
+    packet = {
+        "type": "peer.hello",
+        "sender_peer_id": str(peer_id),
+        "sender_peer_type": str(peer_type or "unknown"),
+        "service_id": str(service_id),
+        "nonce": nonce,
+        "listen_port": int(listen_port),
+        "network_scope": "",
+        "capabilities": ["chat.text", "chat.ack"],
+        "challenge_only": False,
+    }
+    try:
+        raw = encode_packet(packet, secret)
+    except Exception:
+        return 0
+    # A peer.ack can activate a route only if its nonce was durably recorded.
+    # Never emit a challenge that this process cannot later authenticate.
+    if db_path and receiver_scope:
+        if not remember_peer_challenge(db_path, receiver_scope, nonce, ttl_seconds=5):
+            return 0
+    sent = 0
+    for address in addresses:
+        for port in ports:
+            try:
+                sock.sendto(raw, (address, port))
+                sent += 1
+            except OSError:
+                continue
+    return sent
+
+
+def begin_outgoing_discovery_window(db_path, sender_scope, message_id,
+                                    window_ms=FIRST_DISCOVERY_WINDOW_MS):
+    """Start an empty-recipient discovery deadline on first actual UDP dispatch."""
+    if not db_path or not sender_scope or not message_id:
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT state,delivery_deadline_ms FROM lan_outbox "
+            "WHERE sender_scope=? AND message_id=?",
+            (sender_scope, message_id),
+        ).fetchone()
+        if row is None or row[0] != "discovery_pending":
+            _safe_rollback(conn)
+            return False
+        now_ms = int(time.time() * 1000)
+        deadline = int(row[1] or 0)
+        if deadline > 0:
+            if now_ms >= deadline:
+                _finalize_expired_discovery_windows(conn, sender_scope, now_ms)
+                conn.commit()
+                return False
+            conn.commit()
+            return True  # Already open; never extend the original window.
+        bounded_window = max(1000, min(30000, int(window_ms)))
+        conn.execute(
+            "UPDATE lan_outbox SET delivery_deadline_ms=? "
+            "WHERE sender_scope=? AND message_id=? AND state='discovery_pending' "
+            "AND delivery_deadline_ms=0",
+            (now_ms + bounded_window, sender_scope, message_id),
+        )
+        conn.commit()
+        return True
+    except Exception as exc:
+        if conn is not None:
+            _safe_rollback(conn)
+        raise LanP2PStorageError("failed to start LAN discovery window") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+
+def _reset_unsent_discovery_window(db_path, sender_scope, message_id):
+    """Re-arm a discovery row only when no peer has joined its recipient ledger."""
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT state,delivery_deadline_ms FROM lan_outbox "
+            "WHERE sender_scope=? AND message_id=?",
+            (sender_scope, message_id),
+        ).fetchone()
+        if row is None or row[0] != "discovery_pending" or int(row[1] or 0) <= 0:
+            conn.commit()
+            return False
+        target_count = conn.execute(
+            "SELECT COUNT(*) FROM lan_outbox_targets WHERE message_id=?",
+            (message_id,),
+        ).fetchone()[0]
+        if target_count:
+            conn.commit()
+            return False
+        changed = conn.execute(
+            "UPDATE lan_outbox SET delivery_deadline_ms=0 "
+            "WHERE sender_scope=? AND message_id=? AND state='discovery_pending' "
+            "AND delivery_deadline_ms=?",
+            (sender_scope, message_id, int(row[1])),
+        ).rowcount
+        conn.commit()
+        return changed == 1
+    except Exception as exc:
+        if conn is not None:
+            _safe_rollback(conn)
+        # Unknown persistence state must fail closed: leave the deadline in place.
+        raise LanP2PStorageError("failed to re-arm unsent LAN discovery window") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def send_discovery_broadcast_with_retries(
+        sock, db_path, sender_scope, message_id, packet_bytes, destinations,
+        send_lock=None, attempts=3, retry_delay_seconds=0.25):
+    """Open the first-discovery window only for an actual dispatch attempt.
+
+    Dispatches for one message are serialized in-process. If every sendto fails,
+    the deadline is cleared so a later network-ready retry gets a fresh window.
+    Any exception after dispatch starts leaves the deadline intact conservatively,
+    because the caller cannot prove that no datagram escaped.
+    """
+    if sock is None or not packet_bytes or not db_path or not sender_scope or not message_id:
+        return 0
+    lock_index = hash((str(db_path), str(sender_scope), str(message_id))) % len(
+        _DISCOVERY_DISPATCH_LOCKS)
+    with _DISCOVERY_DISPATCH_LOCKS[lock_index]:
+        conn = None
+        try:
+            conn = sqlite3.connect(db_path, timeout=10)
+            conn.execute("PRAGMA busy_timeout=10000")
+            row = conn.execute(
+                "SELECT state,delivery_deadline_ms FROM lan_outbox "
+                "WHERE sender_scope=? AND message_id=?",
+                (sender_scope, message_id),
+            ).fetchone()
+            if row is None or row[0] != "discovery_pending":
+                return 0
+            opened_by_this_dispatch = int(row[1] or 0) <= 0
+        except Exception as exc:
+            raise LanP2PStorageError("failed to inspect LAN discovery dispatch state") from exc
+        finally:
+            if conn is not None:
+                _safe_close(conn)
+        if not begin_outgoing_discovery_window(db_path, sender_scope, message_id):
+            return 0
+        if not is_outgoing_discovery_pending(db_path, sender_scope, message_id):
+            return 0
+        sent = send_broadcast_packet_with_retries(
+            sock, packet_bytes, destinations, send_lock=send_lock,
+            attempts=attempts, retry_delay_seconds=retry_delay_seconds,
+            should_continue=lambda: is_outgoing_discovery_pending(
+                db_path, sender_scope, message_id))
+        # Only the dispatch that opened this deadline may undo it. A later
+        # duplicate dispatch that fails must not erase an earlier successful send.
+        if sent == 0 and opened_by_this_dispatch:
+            _reset_unsent_discovery_window(db_path, sender_scope, message_id)
+        return sent
+
+
+def is_outgoing_discovery_pending(db_path, sender_scope, message_id):
+    """Return true only while this message's bounded first-discovery ACK window is open."""
+    if not db_path or not sender_scope or not message_id:
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        _finalize_expired_discovery_windows(conn, sender_scope, int(time.time() * 1000))
+        conn.commit()
+        row = conn.execute("""SELECT state,delivery_deadline_ms FROM lan_outbox
+            WHERE sender_scope=? AND message_id=?""",
+            (sender_scope, message_id)).fetchone()
+        if row is None or row[0] != "discovery_pending":
+            return False
+        deadline = int(row[1] or 0)
+        return deadline <= 0 or deadline > int(time.time() * 1000)
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def load_active_pending_targets(db_path, sender_scope, message_id, limit=500):
+    """Load the active, unacked fixed targets for one durable outbox message in one query."""
+    if not db_path or not sender_scope or not message_id:
+        return []
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        rows = conn.execute("""SELECT t.peer_id,p.endpoint_ip,p.endpoint_port
+            FROM lan_outbox o
+            JOIN lan_outbox_targets t ON t.message_id=o.message_id
+            JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
+            WHERE o.sender_scope=? AND o.message_id=?
+              AND o.state NOT IN ('delivered','expired','waiting_peers')
+              AND t.status!='acked' AND t.attempt_count<?
+              AND p.status='active' AND p.lease_expires_at>?
+            ORDER BY t.peer_id LIMIT ?""",
+            (sender_scope, sender_scope, message_id, MAX_OUTBOX_TARGET_ATTEMPTS,
+             time.time(), max(1, min(1000, int(limit))))).fetchall()
+        return [{"peer_id": row[0], "endpoint_ip": row[1],
+                 "endpoint_port": row[2]} for row in rows]
+    except Exception as exc:
+        raise LanP2PStorageError("failed to load active LAN outbox targets") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+
+def load_pending_fixed_targets(db_path, sender_scope, message_id, limit=500):
+    """Load all immutable unacked recipients with persisted endpoints, regardless of lease state."""
+    if not db_path or not sender_scope or not message_id:
+        return []
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        rows = conn.execute("""SELECT t.peer_id,COALESCE(p.endpoint_ip,''),COALESCE(p.endpoint_port,0),
+                    COALESCE(p.status,'unknown')
+            FROM lan_outbox o
+            JOIN lan_outbox_targets t ON t.message_id=o.message_id
+            LEFT JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
+            WHERE o.sender_scope=? AND o.message_id=?
+              AND o.state NOT IN ('delivered','expired','waiting_peers')
+              AND t.status!='acked' AND t.attempt_count<?
+            ORDER BY t.peer_id LIMIT ?""",
+            (sender_scope, sender_scope, message_id, MAX_OUTBOX_TARGET_ATTEMPTS,
+             max(1, min(1000, int(limit))))).fetchall()
+        return [{"peer_id": row[0], "endpoint_ip": row[1],
+                 "endpoint_port": row[2], "peer_status": row[3]} for row in rows]
+    except Exception as exc:
+        raise LanP2PStorageError("failed to load fixed LAN outbox targets") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+
+def record_successful_send_endpoint(db_path, sender_scope, message_id, peer_id,
+                                     endpoint_ip, endpoint_port):
+    """Persist ACK provenance only after the UDP socket accepted the datagram."""
+    if (not db_path or not sender_scope or not message_id or not peer_id
+            or not endpoint_ip or not 1 <= int(endpoint_port or 0) <= 65535):
+        return False
+    conn = None
+    endpoint = str(endpoint_ip) + ":" + str(int(endpoint_port))
+    try:
+        with _ACK_ENDPOINT_LOCK:
+            conn = sqlite3.connect(db_path, timeout=10)
+            conn.execute("PRAGMA busy_timeout=10000")
+            cur = conn.execute("""UPDATE lan_outbox_targets
+                SET last_sent_endpoint=?
+                WHERE message_id=? AND peer_id=?
+                  AND EXISTS (SELECT 1 FROM lan_outbox o
+                              WHERE o.message_id=lan_outbox_targets.message_id
+                                AND o.sender_scope=?
+                                AND o.state NOT IN ('expired','waiting_peers'))""",
+                (endpoint, message_id, peer_id, sender_scope))
+            conn.commit()
+            return cur.rowcount == 1
+    except Exception:
+        if conn is not None:
+            _safe_rollback(conn)
+        return False
+    finally:
+        _safe_close(conn)
+
+
+def send_outgoing_packet(sock, packet_bytes, destination, db_path, sender_scope,
+                         message_id, peer_id, send_lock=None):
+    """Send one fixed-target datagram and commit success evidence atomically vs ACK reads.
+
+    The attempt row must already be committed. The process-local lock prevents the
+    receive thread from observing the attempt-only interval between sendto() and the
+    post-send SQLite write; a failed send never creates last_sent_endpoint evidence.
+    """
+    if sock is None or not destination or len(destination) != 2:
+        raise ValueError("invalid LAN outgoing datagram destination")
+    endpoint_ip, endpoint_port = str(destination[0]), int(destination[1])
+    with _ACK_ENDPOINT_LOCK:
+        if send_lock is None:
+            sock.sendto(packet_bytes, (endpoint_ip, endpoint_port))
+        else:
+            with send_lock:
+                sock.sendto(packet_bytes, (endpoint_ip, endpoint_port))
+        if not record_successful_send_endpoint(
+                db_path, sender_scope, message_id, peer_id, endpoint_ip, endpoint_port):
+            raise LanP2PStorageError("failed to persist successful LAN UDP send endpoint")
+    return True
+
+
+def send_outbox_to_active_peers(sock, db_path, sender_scope, message_id,
+                                packet_template, secret, send_lock=None,
+                                attempts=3, retry_delay_seconds=0.25):
+    """Send fixed targets only through currently active, unexpired Peer routes."""
+    if sock is None or not db_path or not sender_scope or not message_id:
+        return 0
+    max_attempts = max(1, min(3, int(attempts)))
+    delay = max(0.0, min(1.0, float(retry_delay_seconds)))
+    sent_total = 0
+    for attempt in range(max_attempts):
+        # A newly dispatched message may use only a currently active, unexpired
+        # Peer route. Historical endpoint retries belong to the recovery path and
+        # must not be smuggled into this first-dispatch helper.
+        targets = load_active_pending_targets(db_path, sender_scope, message_id)
+        if not targets:
+            break
+        for target in targets:
+            packet = dict(packet_template or {})
+            packet["target_peer_id"] = target["peer_id"]
+            destination = (target["endpoint_ip"], int(target["endpoint_port"]))
+            try:
+                raw = encode_packet(packet, secret)
+                # Commit the retry attempt before network I/O. A ledger failure
+                # must fail closed; a crash after send must not erase the attempt.
+                if not mark_outgoing_attempt(db_path, message_id, target["peer_id"],
+                                             destination[0], destination[1]):
+                    continue
+                send_outgoing_packet(sock, raw, destination, db_path, sender_scope,
+                                     message_id, target["peer_id"], send_lock=send_lock)
+                sent_total += 1
+            except LanP2PStorageError:
+                raise
+            except Exception:
+                continue
+        if attempt + 1 < max_attempts and delay > 0:
+            # Recheck once per round: do not sleep/retry when every target ACKed.
+            if load_active_pending_targets(db_path, sender_scope, message_id):
+                time.sleep(delay)
+    return sent_total
+
+
+
+def send_broadcast_packet_with_retries(sock, packet_bytes, destinations,
+                                       send_lock=None, attempts=3,
+                                       retry_delay_seconds=0.25,
+                                       should_continue=None):
+    """Bounded broadcast; an optional durable gate is rechecked before every send."""
+    if sock is None or not packet_bytes:
+        return 0
+    max_attempts = max(1, min(3, int(attempts)))
+    delay = max(0.0, min(1.0, float(retry_delay_seconds)))
+    targets = []
+    for destination in (destinations or []):
+        if not isinstance(destination, (tuple, list)) or len(destination) != 2:
+            continue
+        ip, port = str(destination[0]), int(destination[1])
+        if ip and 1 <= port <= 65535:
+            targets.append((ip, port))
+    targets = list(dict.fromkeys(targets))
+    sent_total = 0
+    for attempt in range(max_attempts):
+        if should_continue is not None and not should_continue():
+            break
+        for destination in targets:
+            # The first-discovery window may expire during a retry round. Recheck
+            # before each destination so no later peer receives an out-of-window replay.
+            if should_continue is not None and not should_continue():
+                break
+            try:
+                if send_lock is None:
+                    sock.sendto(packet_bytes, destination)
+                else:
+                    with send_lock:
+                        sock.sendto(packet_bytes, destination)
+                sent_total += 1
+            except OSError:
+                continue
+        if attempt + 1 < max_attempts and delay > 0:
+            if should_continue is not None and not should_continue():
+                break
+# END SOURCE
