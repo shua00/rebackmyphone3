@@ -260,74 +260,39 @@ listener_lease_id
 - 所有上述实现目前仍只在候选分支；PR #13 仍 Open/Draft/Unmerged，生产分支不变。
 
 
-## 13. Install Identity 状态转换矩阵（2026-12-17）
+## 13. 身份设计收敛决策（2026-12-17）
 
-本节完成 Install Identity 的设计阶段审计；不引入运行时代码，不更改 Peer ID、数据库或备份策略。
+本项目当前优先目标是 LAN P2P 的发现、路径管理、消息送达、ACK 与长消息可靠性。身份设计不得为了尚未证实的需求增加运行时代码、数据库状态或协议复杂度。
 
-### 13.1 当前备份配置核对
+### 13.1 当前决策
 
-核对候选 HEAD 的 `app/src/main/AndroidManifest.xml`：
+- **Build Identity 保留**：用于识别 APK 构建产物、定位日志和诊断证据；它不参与 Peer 认证或路由身份判断。
+- **现有 Peer ID 保持不变**：不替换 `peer_id`，不自动合并设备，不迁移历史 Peer、ACK 或 Outbox。
+- **Install Identity 暂缓实施**：目前没有明确且不可由现有机制满足的运行时消费者，因此不新增 `install_id` 代码。仅保留其概念边界，待 LAN P2P 核心成熟后重新评估。
+- **Device Identity 与迁移设计封存**：暂不实施身份注册、密钥绑定、恢复码、restore marker、restore-pending 状态机、跨设备迁移协议、新数据库表或协议字段。
+- **备份策略不在本阶段调整**：不为身份设计擅自修改 Android Auto Backup 配置；现有备份/恢复行为也不作为 Peer 连续性的证明。
 
-- `<application>` 未显式声明 `android:allowBackup`。
-- 未声明 `android:fullBackupContent` 或 `android:dataExtractionRules`。
-- Manifest 中没有可见的备份排除规则。当前不能据此断言所有 Android 版本和 OEM 的备份/设备迁移行为完全一致；实际行为还受系统版本、用户设置和厂商实现影响。
-- 因此，当前代码没有为 `saved_device_id`、未来 `install_id` 或 Peer/Outbox 数据建立明确、可验收的备份边界。不能把“卸载必然清除全部状态”或“恢复必然保留全部状态”作为实现假设。
+### 13.2 未来如确有 install_id 需求时的最小方案
 
-### 13.2 Install ID 生命周期规范
+只有当具体运行时功能明确需要区分安装实例，并且能指出实际消费者、生命周期和验收方式时，才重新立项。届时优先采用最小实现：
 
-1. `install_id` 使用密码学安全随机源生成 UUID v4（或等价至少 122-bit 随机值）；它是标识符，不是认证凭据。
-2. 唯一初始化入口负责读取/创建；同一进程内并发首次访问必须只产生一个值，写入成功后才向调用方发布。
-3. 建议将权威 `install_id` 放在应用私有的 `noBackupFilesDir`，使用原子写入/替换和格式校验。该目录按 Android Auto Backup 规则排除；但设备到设备迁移及 OEM 恢复路径仍须实机验证，不能推断所有迁移工具行为相同。
-4. 普通进程重启、Service 重启、应用内组件重建和同签名正常覆盖升级必须保持原值。
-5. 清除应用数据、全新安装或权威身份文件丢失时，不得从旧 Peer ID、ANDROID_ID、设备型号、IP 或 MAC 推导/重建旧 `install_id`；应创建新值并记录状态转换原因。
-6. `install_id` 初始化失败时应显式报告 unavailable/error，不得临时生成每次启动都变化的值，也不得降级复用 `peer_id`。
-7. 不将 `install_id` 用作 LAN 认证、消息 ACK 授权或身份迁移凭据。
+1. 使用密码学安全随机 UUID，存放于应用私有持久化位置。
+2. 同一安装的进程/Service 重启及正常应用升级保持；卸载重装按新安装处理。
+3. 不从 ANDROID_ID、型号、IP、MAC 或旧 Peer ID 推导旧值。
+4. 不将 install_id 当作认证凭据，不把它加入每条消息或 ACK。
+5. 不改变现有 Peer 主键、数据库结构、协议、ACK 或 Outbox 语义。
 
-### 13.3 状态转换矩阵
+若未来需求涉及备份恢复或跨设备迁移，必须另行明确备份边界和旧 Peer 数据隔离规则；在此之前不设计或实现恢复状态机。
 
-| 事件/场景 | install_id 预期 | 本地旧 Peer/Outbox 状态 | 自动恢复/合并规则 |
-|---|---|---|---|
-| 进程重启 | 保持 | 保持 | 不触发迁移 |
-| TrackingService 停止后重建 | 保持 | 保持 | 不触发迁移 |
-| 同签名、正常应用升级 | 保持 | 保持 | 继续原 Peer 路由身份 |
-| 同签名升级且 schema 更新 | 保持 | 按独立 DB migration 规则处理 | 不因版本变化生成新 ID |
-| 用户清除应用缓存（非数据） | 保持 | 保持 | 不触发迁移 |
-| 用户清除应用数据 | 新建 | 原数据视为已清除；若外部恢复出旧数据则另行判定 | 不得复用旧 install_id |
-| 卸载后全新安装、无数据恢复 | 新建 | 新沙箱，无旧本地状态 | 作为新安装；不得自动认领旧 Peer |
-| 卸载后重装并恢复了备份数据 | 新建 | 恢复的数据可能包含旧 Peer/Outbox | 标记为 restore-pending；隔离身份敏感操作，未经显式证明不得把旧 Peer/ACK 绑定到新安装 |
-| Android 设备到设备迁移/厂商迁移 | 默认新建 | 可能恢复部分应用数据 | 视为 restore-pending；只有经验证的迁移证明才能恢复 device identity 关联 |
-| 签名证书变化导致无法覆盖安装，随后卸载安装 | 新建 | 取决于卸载和恢复行为 | 不把新签名/相同包名视为旧安装证明 |
-| Android 多用户/工作资料分别安装 | 各自独立 | 各自沙箱独立 | 不跨用户自动合并 |
-| install_id 文件损坏/缺失，但发现恢复数据标记 | 新建 | 旧 Peer/Outbox 可能存在 | restore-pending，禁止静默恢复旧路由主体 |
-| install_id 文件损坏/缺失，且无恢复证据 | 新建并记录异常 | 保留可恢复数据但不自动信任 | 需要显式恢复/配对流程 |
+### 13.3 回到 LAN P2P 的阶段门
 
-### 13.4 恢复检测与备份边界建议
+身份设计不得阻塞或扩大当前 P2P 工作范围。后续批次优先验证：
 
-- 权威 `install_id` 不应只放在普通 SharedPreferences/数据库中，否则它可能与应用备份数据一起恢复，导致新安装错误地继承旧安装实例 ID。
-- 若产品需要识别“新安装但恢复了旧应用数据”，可设计一个单独的、非秘密的 restore marker：它随允许备份的应用数据恢复，而权威 install ID 不随备份恢复。启动时发现 marker 存在但权威 install ID 不存在，应生成新 ID 并进入 `restore-pending`。
-- restore marker 只用于检测“可能发生过数据恢复”，不能证明设备连续性；不能作为 device identity 恢复授权。
-- 如果选择全应用禁用备份，必须先审计现有应用数据、用户配置和产品恢复体验，不能为了 install ID 单独改变所有数据的备份行为。
-- 在备份策略定案前，任何恢复来的 `peer_id`、outbox target、ACK 进度、配对信任或 Keystore 引用均不得被默认为有效。需单独验证其来源、密钥可用性和绑定关系。
-- 当前 Manifest 没有明确备份策略；本设计不擅自添加 `allowBackup=false`，也不擅自加入备份规则。
+- 发现与 Peer 状态更新是否及时、去重且低资源；
+- Path A 真实发送失败后，生产调用链是否可靠进入已验证的 Path B；
+- Path generation、listener lease 与 ACK ingress 是否正确隔离旧路径和过期回执；
+- 普通消息、分片/长消息的接收、去重、入箱、ACK 与重试语义是否一致；
+- Android、`chat.py`、`rescue2.py`、`server2.py` 的协议行为及混合版本兼容；
+- 完整 CI 所有 job 到达终态并通过；需要真机验证的项目在获得单独授权后执行。
 
-### 13.5 初始化与并发要求
-
-- 使用一个进程内单例/同步临界区作为唯一创建入口；所有 Service/UI/Receiver 调用同一 resolver。
-- 写入采用临时文件 + flush/sync（可用时）+ 原子 rename；读取时校验 UUID 格式与 schema version。
-- 只有持久化成功后才返回新 ID；写入失败不得把未持久化值当成稳定身份对外广播。
-- 初始化日志只记录状态、原因和脱敏/哈希后的关联值；不输出任何密钥材料。若完整 install ID 用于内部诊断关联，应明确诊断包访问控制与保留策略。
-- 不在网络回调、ACK ingress 或高频路径中执行初始化磁盘写入；应在应用身份初始化阶段完成并缓存结果。
-- `service_instance_id` 仍按 Service/进程生命周期单独生成；它不得复用 install ID。
-
-### 13.6 C 阶段验收门
-
-在批准运行时代码实施前，必须先完成以下决策与测试设计：
-
-1. 明确应用数据备份策略：保留备份、排除身份/Peer 数据，还是整体禁用；逐项说明用户数据影响。
-2. 确认 restore marker 的备份域、清除时机及不同 Android API/OEM 的行为；不能把 marker 当认证。
-3. 明确恢复数据中旧 Peer、Outbox、ACK、配对密钥的隔离/保留策略。
-4. 对 API 21、23+ Auto Backup、Android 12+ 数据提取规则以及目标真机 OEM 恢复行为设计验证；覆盖 ZTE Android 11、Note 8 Android 15、Redmi 4X Android 7.1。
-5. 单元测试覆盖并发首次初始化、损坏文件、原子写入失败、普通升级保持、数据清除、无备份重装、带恢复数据重装和多用户隔离。
-6. 集成测试证明新 install ID 不会改变现有 Peer 主键，也不会让旧 ACK/outbox 状态自动跨安装生效。
-
-**阶段结论：** Install Identity 生命周期规则和预期状态转换已定义；当前备份策略存在明确配置缺口，restore-pending 的运行时实现尚未授权/实施。C 阶段设计可进入下一轮产品决策，但在备份边界与旧 Peer 数据隔离策略明确前，不应开始代码实现。
+**阶段结论：** 当前不增加 Install Identity 或 Device Identity 运行时代码。复杂身份设计暂时封存，LAN P2P 核心成熟后再根据真实需求决定是否恢复；在此之前，保持现有 Peer/ACK/Outbox/协议行为不变。
