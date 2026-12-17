@@ -765,3 +765,18 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **矩阵/初核报告**：U-05 severity 已改为 Low；04A 初核报告第 13 节 supersede 初步 Medium 评级；覆盖清单同步更新。
 - **生产隔离**：未修改 production runtime、未修复、未合并、未部署、未构建 APK、未真机验收；build.yml 未修改、未触发。
 - **下一门槛**：继续验证 U-06：chat.py 独立模式与 rescue2 发送后未唤醒 recovery Event，导致 worker idle wait 时新 Outbox 无法启动 retry scan。U-05 暂不单独修补，留待全量验证完成后统一设计。
+
+
+## 51. U-06 Outbox recovery wake 确定性运行验证完成（2026-12-18）
+
+- **第十三阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_THIRTEENTH_STAGE_U06_OUTBOX_WAKE_20261218.md`，提交 `53497117aa81e93ec27bb9fa79f173dd227c26d3`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；chat.py `d76f66c22f6c279730bf5843bfc17bb5a48fa8dd`；rescue2.py `9a2b02abc64fb269cf55671d75c0fcb3c63207f3`；server2.py `a34de7b1cd28ce62858fb3b355f7296106b540ef`。
+- **测试实现**：`tests/test_u06_outbox_wakeup.py`；专用 workflow `.github/workflows/u06-outbox-wakeup-audit.yml`；marker `.audit/U06_OUTBOX_WAKE_RUN`。
+- **最终 Run**：[50177753808](https://github.com/shua00/rebackmyphone3/actions/runs/50177753808)，head SHA `f98da1f1711dca0de51c900d48790593a62c10fa`，`completed / success`。唯一 Job 所有步骤成功。
+- **测试结果**：Python 3.13.18；py_compile 成功；`Ran 2 tests in 0.180s / OK`。两个用例均启动真实 chat.py/rescue2 recovery worker，等待其进入 event wait，再调用真实 send_chat_v2 和 SQLite Outbox persistence；确认 Outbox 已写入但 wake event 未置位。
+- **夹具校准**：首轮 Run `50177680244` 中 rescue2 用例查询了错误的调用方 message_id（rescue2 自己生成 UUID）；修正测试 UUID 控制后第二轮完整通过。未改生产逻辑。
+- **server2 对照**：源码中 `send_server2_v2_chat_from_outbox()` 在成功发送分支调用 `_wake_retry_scheduler()`；本阶段未对 server2 sender 做 runtime positive-control。
+- **结论/评级**：U-06 对 chat.py standalone 与 rescue2 运行确认，维持 Medium。边界是 worker 已处于无限 idle wait 时新 Outbox 无法唤醒；后续 peer challenge、ACK、listener event 或重启可能唤醒，当前证据证明 retry scheduling/liveness 缺陷，不证明 Outbox 数据丢失。
+- **Artifact**：[u06-outbox-wake-log](https://github.com/shua00/rebackmyphone3/actions/runs/50177753808/artifacts/17172846800)，ID `17172846800`，SHA-256 `0e45c5a5b77487aef25ac746d8988e57c6c03b8e9bda0b387e2a31b174fc5694`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`build.yml` 未触发。
+- **下一门槛**：继续全量验证 U-07（server2 recovery worker stop_event / executor / HTTP socket shutdown 生命周期）；U-06 暂不单独修复，留待全量验证后统一根因归并和修复设计。
