@@ -2860,3 +2860,5 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 隔离候选分支 `test/lan-p2p-recovery-init04-integration-20261217` HEAD `085e9e7b229ad25b57e524b287e3dec65565700b`；PR #13 Open/Draft/Unmerged。
 - 生产分支仅追加治理文档；production runtime/tests/workflow/Python 服务未改。未安装 APK、未部署 Armbian、未真机测试、未合并生产。CI_PASSED 不等于 DEVICE_VERIFIED，也不代表 Stage 0 / Phase 0 Step 1 Exit。
 - 更正上一节用户主动刷新记录中“listener retry backoff reset 保留”的表述：本轮已移除用户刷新本身的 reset；真实 Path Plan / Wi-Fi fingerprint 变化与显式 Listener restart 仍按原逻辑 reset。
+
+- CI 上传工件 ZIP SHA256（GitHub Actions 上传摘要）：APK artifact `c481cb5180778af6d3f10542001d76e646c9d477dd180a791bef4b96d905ceb3`；Armbian artifact `2742c1b2047e6db2adda311b3047bafa078a8606ffac45d8499a506e20900c05`。这是外层 artifact ZIP 摘要，不是内部 APK / Armbian candidate ZIP 的独立 SHA。
