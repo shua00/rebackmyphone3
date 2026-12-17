@@ -62,7 +62,8 @@ class U05DispatcherCloseRaceAuditTests(unittest.TestCase):
                     self.assertEqual(1, target_queue.unfinished_tasks)
                 finally:
                     release_put.set()
-                    submit_thread.join(2.0)
+                    if submit_thread.ident is not None:
+                        submit_thread.join(2.0)
                     dispatcher.close(timeout_seconds=1.0)
 
     def test_submit_before_close_is_consumed_and_submit_after_close_is_rejected(self):
