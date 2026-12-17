@@ -180,3 +180,14 @@
 - **U-36：两进程时序模型复现成功。** A 进程持有自己的 RLock，模拟 sendto 后尚未写入 last_sent_endpoint；B 进程的独立 RLock 不阻塞，执行生产 ACK predicate 等价 SQL 得到 no-match；A 随后完成写入。证明锁不能跨进程，但未证明部署中存在相同 DB + 相同 sender_scope，也未证明错误接受或最终交付失败。继续列为条件性可靠性风险。
 - 本阶段未调用真实项目 Python 函数，未运行 loopback UDP、未执行项目测试/CI。工作流文件头注明 do not start this workflow，因此没有触发 workflow。
 - 不得将隔离模型结果标注为生产复现或 CI 通过。
+
+
+
+## 12. 第四阶段：U-36 拓扑可达性与 U-28 lease 入口再核验（2026-12-17）
+
+完整记录：`docs/audit-reviews/GEMINI_AUDIT_FOURTH_STAGE_TOPOLOGY_20261217.md`（提交 `770d067fa40d0d56360670190691a27569157d3d`）。
+
+- **U-36 结论收窄并建议降级 Low/条件性架构风险**：server2 与 rescue2 默认可能共享同目录 `chat_dedup.sqlite3`，但分别使用 `sender_scope=server2` 与 `sender_scope=rescue2`；chat.py 默认独立 DB 且使用 `sender_scope=chat.py`。ACK endpoint predicate 同时按 scope/message/peer/endpoint 匹配。共享 DB 本身不足以让两个不同服务的 Outbox 行互相进入 ACK 匹配窗口。只有同一 scope 被多个进程实例共用 DB 等异常/未来拓扑，第三阶段模型窗口才具备业务可达条件。当前不认定默认三服务拓扑存在 ACK 错误接受或交付失败。
+- **U-28 风险收窄但保留 Medium**：`load_pending_outgoing_for_peer()` 自身没有 active+lease SQL 条件；但常规 `list_due_outgoing_peers()` 上游扫描有 active+unexpired lease gate，首次发送 `load_active_pending_targets()` 也有该条件。恢复 worker 在 scan/挑战确认到实际 dispatch 之间仍可能遇到 lease 到期，最终恢复发送函数未再次校验；目前没有真实 UDP 证据证明此竞态已触发。
+- **验证状态**：本阶段完成固定基线数据库路径、sender_scope、ACK/发送调用链及 U-28 上游入口静态核验；未运行真实模块、loopback UDP、项目测试、CI、构建、APK、部署或真机验收。
+- **下一步**：优先建立真实模块级 U-28 测试 harness，覆盖 scan 后 lease 到期、active lease 正向控制、endpoint 变化、短消息与分片。workflow 仍明确禁止启动，不得擅自触发 CI。
