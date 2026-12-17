@@ -62,7 +62,7 @@ public final class LanAdaptiveRouteSelector {
             LanChatPathRegistry.RouteBinding primary, String preferredPath,
             long nowElapsedMs, int maxFallbacks) {
         if (registry == null || peerId == null || peerId.trim().isEmpty()
-                || maxFallbacks <= 0 || registry.unicastListenerCount() <= 1) {
+                || maxFallbacks <= 0) {
             return Collections.emptyList();
         }
         int limit = Math.min(maxFallbacks, MAX_FALLBACK_ROUTES);
