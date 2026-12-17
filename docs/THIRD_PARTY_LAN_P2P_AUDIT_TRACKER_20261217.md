@@ -611,3 +611,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **评级**：U-28 暂维持 Medium，限定为 endpoint provenance/pinning 不一致；未来修复应阻止未经验证的新 endpoint 替换消息级历史 endpoint，同时保留合法历史路由恢复。U-36 维持 Low/条件性架构边界。
 - **下一门槛**：在真实仓库 checkout 上运行专用 harness，核验四个用例的数据报目的地址和数量；只有执行证据成立后再讨论修复授权。现有 build workflow 继续禁止启动。
 - **纪律**：仅审计分支新增测试 harness 与审计文档；没有修改生产运行时代码、没有修复、没有合并或部署。
+
+
+## 41. U-28 loopback harness 执行准备度审计完成（2026-12-17）
+
+- **第六阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_SIXTH_STAGE_U28_HARNESS_READINESS_20261217.md`。
+- **报告提交**：`cb0431dde484e11505b6db7ab2332852ab41df92`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **Harness 运行说明修正**：将不稳定的 module invocation 改为 `python -m unittest discover -s tests -p "test_u28_recovery_loopback.py" -v`；仅修改 docstring，未改测试逻辑。新 blob SHA：`6858d95b866778348e681e9f027818c32c9ae58e`；提交 `f013bd399885584fead80de7db7b090124beb030`。
+- **覆盖范围校准**：四个用例直接调用真实 `lan_p2p_core.py` SQLite/UDP helper，但没有直接调用 server2/rescue2/chat.py 的 `_resume_pending_v2_for_peer()` worker。短消息 admission/send 顺序由测试 helper 按生产调用顺序组合，分片直接调用 core fragment sender。因此通过后只能认定 core helper loopback 复现 + 服务层静态调用链核对，不能称为三个服务 worker 端到端集成。
+- **执行环境结果**：当前连接没有仓库命令执行/remote shell/Codespaces 能力；本地容器网络不可达，无法 checkout。未运行测试命令、CI、build workflow、APK、部署或真机验收。
+- **Workflow 边界**：`.github/workflows/build.yml` 顶部仍明确 `do not start this workflow`；审计分支不在 push branch filter 内，未 dispatch。
+- **U-28 状态**：Medium / 待执行验证。不得将 harness 编写或静态审阅写成 loopback 已复现；不得进入生产修复。
+- **下一门槛**：在真实 checkout 执行报告所列命令，保存完整输出并检查四个 UDP endpoint/数量断言；若通过，再补服务 worker 级集成验证。若失败，先修 harness，不改生产逻辑。
+- **纪律**：仅审计分支测试说明和文档更新；生产分支/运行时代码未改，未修复、未合并、未部署。
