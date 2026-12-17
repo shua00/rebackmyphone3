@@ -4131,12 +4131,19 @@ public class TrackingServiceLifecycleTest {
             fallbackOwner = new LanPathResourceOwner(fallbackVersion, lifecycle);
             final java.util.concurrent.atomic.AtomicInteger primarySendCount =
                     new java.util.concurrent.atomic.AtomicInteger();
+            final java.util.concurrent.atomic.AtomicReference<LanChatListenerRuntime.Lease>
+                    primaryLeaseForFailure = new java.util.concurrent.atomic.AtomicReference<>();
             primaryListener = new DatagramSocket(0, local.address) {
                 @Override public void send(DatagramPacket packet) throws java.io.IOException {
                     if (primarySendCount.incrementAndGet() == 2) {
+                        // Reproduce the narrow lifecycle race: Path A's Lease is retired
+                        // while the failing datagram is in flight, leaving Path B as the
+                        // sole live UNICAST listener. The production catch must still use B.
+                        LanChatListenerRuntime.Lease retiring = primaryLeaseForFailure.get();
+                        if (retiring != null) runtime.remove(retiring);
                         close();
                         throw new java.net.SocketException(
-                                "injected primary socket failure after fragment zero");
+                                "injected primary socket failure after fragment zero and Lease retirement");
                     }
                     super.send(packet);
                 }
@@ -4150,6 +4157,7 @@ public class TrackingServiceLifecycleTest {
 
             primaryLease = runtime.register(primaryPath.snapshotFingerprint(),
                     primaryListener, primaryVersion, primaryOwner);
+            primaryLeaseForFailure.set(primaryLease);
             fallbackLease = runtime.register(fallbackPath.snapshotFingerprint(),
                     fallbackListener, fallbackVersion, fallbackOwner);
             assertEquals("both independently owned unicast listeners must be live",
@@ -4218,8 +4226,10 @@ public class TrackingServiceLifecycleTest {
                     "CHAT_FRAGMENT_UNICAST_VERIFIED", primaryReservationAt, primaryEndpointKey);
             assertFalse("Path A must not be reported as the successful primary dispatch after fallback",
                     recovered);
-            assertEquals("the real primary socket must send fragment zero then fail on fragment one",
+            assertEquals("the real primary socket must send once then fail on its next datagram",
                     2, primarySendCount.get());
+            assertEquals("Path A Lease retirement leaves exactly one live fallback listener",
+                    1, runtime.unicastListenerCount());
             DatagramPacket primaryPartial = receiveDatagram(primaryRemote);
             assertArrayEquals(fragments.get(1), Arrays.copyOfRange(primaryPartial.getData(),
                     primaryPartial.getOffset(), primaryPartial.getOffset() + primaryPartial.getLength()));
