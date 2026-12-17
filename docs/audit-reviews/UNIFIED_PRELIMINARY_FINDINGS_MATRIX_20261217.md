@@ -1,0 +1,101 @@
+# LAN P2P 第三方审计：跨批次初步统一发现矩阵
+
+- 日期：2026-12-17
+- 固定源码基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`
+- 审计分支：`audit/lan-p2p-third-party-package-20261217`
+- 状态：跨批次源码初核完成至 01B、01C、02、03、04A、04B、05；01A 原报告全文未能恢复，尚未完成该批技术复核。
+- 本文件是阶段性统一矩阵，不是最终审计签核，不是修复计划授权。
+- 未修改生产源码、未创建修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+## 1. 统一根因矩阵（去重后）
+
+| ID | 根因 / 影响 | 第三方来源 | 我方初核状态 | 优先级 |
+|---|---|---|---|---|
+| U-01 | Android org.json slash escaping 与 Python JSON canonical bytes 不一致，跨端 HMAC 失败 | 01B-001、01C-F02 | **确认**；两个报告同一根因，合并计数 | High |
+| U-02 | 无固定 recipient 时，server2/rescue2 仍可能发送 wildcard 正文；未验证身份且 Outbox 未开放 discovery admission | 04B-01 | **确认**；server2 空目标分支会发 LAN discovery broadcast，rescue2 定向未知 IP 会向选定 IP 发 wildcard 正文 | High |
+| U-03 | Python fragment bitmap 全 ACK 后只发尾片 probe；receiver 30min session TTL 过期后无法重组/重发 final ACK | 04A-01 | **确认**；依赖 post-TTL recovery 触发，形成不可自愈状态 | High |
+| U-04 | Python completed fragment session 保留完整 fragment 数据 30min，占全局 32 session / 2MiB 配额 | 04A-05 | **确认**；资源公平性/可用性风险 | Medium |
+| U-05 | BoundedPacketDispatcher submit/close 非原子，close 可先令 worker 退出，submit 随后返回成功但任务无人消费 | 04A-06 | **确认**；存在确定的 TOCTOU 交错 | Medium |
+| U-06 | chat.py 独立模式与 rescue2 发送后未唤醒 recovery Event，worker idle wait(None) 时新 Outbox 无法启动 retry scan | 04B-04、04B-05 | **确认**；server2 对照实现有 wake | Medium |
+| U-07 | server2 recovery worker 未传 stop_event，start_server 退出时未显式 shutdown executor/HTTP socket | 04B-03 | **确认**；生命周期收敛不完整 | Medium |
+| U-08 | server2 收到 active chat.ack 后无条件把 peer_type/service_id 覆写为 android/android-main | 04B-06 | **确认**；影响 peer 身份数据与 Android-only recipient 筛选 | Medium |
+| U-09 | rescue2 诊断上传先按 Content-Length 读取完整 body、之后才验 token，且无压缩前/解压后大小上限 | 04B-07 | **确认**；LAN HTTP 内存/线程 DoS 面 | Medium |
+| U-10 | Android 分片窗口首片缺失时把整个窗口尾部视为可重传；ACK 续传可能重复发送仍在途的片段 | 03-004 | **确认**；窗口边界立即冗余重传 | Medium |
+| U-11 | Android fragment ACK 竞争使所有候选片在发送前被 gate 跳过，但外层只按 message-level ACK 退款，可能零发包消耗 attempt | 03-007 | **确认**；primary 与 fallback fragment path 均存在 | Medium |
+| U-12 | Android 接收端全局 32 fragment-session 上限无 sender 配额；单个共享密钥 Peer 可占满槽位 | 03-005 | **确认**；认证 Peer 资源滥用风险 | Medium |
+| U-13 | Android JSON decode 接受顶层对象后的尾随垃圾/非标准语法，Python json.loads 严格拒绝 | 01C-F01 | **解析边界差异确认**；未证明 HMAC 字段可被篡改，定级下调 | Medium |
+| U-14 | Android JSON decode/recursive validation 无显式嵌套深度上限，StackOverflowError 可越过 Exception catch | 01C-F04 | **高可信待验证**；1200-byte 内触发阈值、listener churn 未实测 | Pending / Medium |
+| U-15 | 认证广播 challenge nonce 在 expected_peer_id 为空时可重复消费，更新同 peer_id 的 endpoint | 04A-04 | **条件性风险**；依赖共享密钥信任模型和多 endpoint 语义 | Medium / Pending |
+| U-16 | bool 型存储 API 折叠业务拒绝与 SQLite/磁盘异常，调用方无法区分 | 04A-03 | **确认错误契约/可观测性缺口**；当前大多 fail-closed | Medium / Low |
+| U-17 | Java 本地接口枚举未排除 Point-to-Point NetworkInterface，潜在把隧道接口纳入 LAN 候选 | 05-002 | **代码缺口确认**；候选进入后的真实绑定/流量影响待测 | Medium / Pending |
+| U-18 | message_id 未拒绝 C0/C1 控制字符，存在字段校验不一致 | 01C-F06 | **确认**；下游日志/路径影响待核实 | Low |
+| U-19 | RouteBinding accessor 本身只检查 listenerGeneration，不直接比较完整 PathVersion | 02-01 | **局部 API 契约缺口确认**；当前 TrackingService 发送边界还有 registry/pathVersion 二次校验 | Low |
+| U-20 | snapshotFingerprint 用分隔符拼接，不是严格无歧义编码 | 02-03 | **形式确认**；Android 实际 Network/interfaceName 碰撞前提未证明 | Low / Pending |
+| U-21 | getOnlyFreshPeerRouteBinding 与 Lifecycle 超限异常原子回滚缺少直接测试 | 02-04 | **测试缺口确认** | Low |
+| U-22 | legacy setTargets 可留下 pending 状态但非零 discovery deadline | 03-006 | **字段不一致确认**；当前调度只对 discovery_pending 消费 deadline | Low |
+| U-23 | persist_outgoing_message 独立调用不创建 lan_peers 表 | 04A-02 | **API 初始化前置条件确认**；生产服务启动先 ensure schema，非已证实生产故障 | Low |
+| U-24 | 05-003 Listener READY accessor 不直接校验 ResourceOwner 活性 | 05-003 | **局部不变量缺口**；主要服务就绪门禁另有 owns/lease/pathVersion 校验 | Low |
+| U-25 | 05-004 onAvailable 乐观标记 Wi-Fi membership 可能引起额外一次 topology reconcile | 05-004 | **条件性性能风险**；不影响最终状态正确性 | Low |
+| U-26 | 05-006 跨模块/真机边界 | 05-006 | **未验证边界**，不是已确认缺陷 | Pending |
+
+## 2. 已判不成立或第三方定性过重的发现
+
+| 第三方编号 | 我方结论 | 依据 |
+|---|---|---|
+| 01B-002 / 01C-F03 | U+2028/U+2029 转义差异不成立 | AOSP Android 30/34 JSONStringer default 分支直接输出其他大于 U+001F 字符；C1 控制字符范围也无 Java/Python 不对称证据 |
+| 02-02 | 当前 TrackingService PathLifecycle/Gate 调用风险关闭 | 唯一 reconcileCompletePlan 发布调用位于 withPathWrites(old∪new identities) mutation 内，owner 撤销与 plan 发布在同一写锁回调 |
+| 03-001 | 永久 final ACK 丢失未证实 | fragment ACK 后 completion probe 可命中已提交 Inbox 并重发 final ACK；仍需补并发测试 |
+| 03-002 | cancelled 被迟到 ACK 改为 delivered 与现有注释语义一致 | cancelPendingMessage 只停止未来发送并保留 ACK history；late authenticated ACK 可证明已发消息送达 |
+| 03-003 | 恢复事件只重开 exhausted attempt_count>=8 是预期策略 | attempt_count=7 尚有一次预算，并未耗尽 |
+| 04B-02 | Android-only 群发过滤按当前源码属于有意范围 | 代码注释明确限定当前 server2 管理台群发只纳入 Android peers；若需全服务节点群发须另立需求 |
+| 05-001 | 第三方 /24 DHCP 代码定位不匹配固定基线 | 报告声称的 resolveWifiBroadcastFromDhcp/resolveWifiBroadcastFromNetwork/computeIpv4Broadcast 方法在 TrackingService 固定基线中不存在 |
+| 05-005 | secondary retry 只有 5/15/45/135 秒不自动构成缺陷 | 测试已固化 secondary 独立预算；没有产品需求证明必须与 primary 共享 300 秒档 |
+
+## 3. 重复报告根因合并规则
+
+- 01B-001 与 01C-F02：同一 Android/Python slash canonicalization 根因，只计 U-01 一项。
+- 01B-004 与 01C-F05：同一 UDP JSON envelope 缺少真实 Android/Python 双向执行测试缺口，只计一项测试治理根因。
+- 04B-04 与 04B-05：同一 retry wake 缺失模式，在 rescue2/chat.py 两个服务各有一个实现点，统一为 U-06。
+- 04B-01：server2 与 rescue2 的空固定 recipient 通配符正文发送是同一 admission-gate 根因，统一为 U-02。
+- 04B-02 与 04B-06：peer_type 错误覆写会污染 Android-only 筛选字段，但 Android-only 群发本身按当前需求边界不算缺陷。
+- 04A-01 与 04A-05：同一 Python completed fragment session/tombstone 设计的两个后果：TTL 后 completion probe 无法恢复、完整 fragment data 占用全局配额；根因相关但分别保留 U-03/U-04。
+- 03-005 Android fragment session 配额与 04A-05 Python fragment session tombstone 配额是不同实现，不能合并为同一代码缺陷。
+
+## 4. 建议后续验证/修复批次（尚未执行）
+
+### P0 — 安全与协议正确性
+1. U-01：定义唯一跨端 canonical JSON 字节规则；增加 Android API 30/34 与 Python 双向 byte-level/HMAC 测试，覆盖 slash、Base64、Unicode。
+2. U-02：强制 wildcard 正文发送必须满足持久 Outbox state=discovery_pending 且有效 discovery deadline；空 recipient + allow_discovery=false 必须拒绝发送或只发 challenge，不得发送 body。
+3. U-03：设计跨 TTL 的 durable completion tombstone：至少保存 messageId、sender、body digest、final ACK 结果，使过期后 completion probe 仍能被确认；同时避免只发尾片无法恢复。
+4. U-09：rescue2 upload 在读 body 前校验 token/Content-Length 上限，并限制解压后最大大小。
+
+### P1 — 可靠性与资源治理
+5. U-05：dispatcher submit/close 使用同一锁或状态机，确保 close 与 enqueue 原子化。
+6. U-06：chat.py/rescue2 新 Outbox 写入后唤醒 recovery event；增加 silent-drop 重试测试。
+7. U-07：server2 worker 传入 stop_event；信号处理唤醒 wait；start_server finally 关闭 server socket 并 shutdown executor。
+8. U-10/U-11：补 fragment ACK window 边界和 zero-datagram attempt refund 测试。
+9. U-04/U-12：Python/Android 分片会话增加 per-sender quota 和轻量 tombstone/TTL 清理策略。
+10. U-08：peer_type/service_id 只允许由已验证身份信息更新，不得在 chat.ack 中硬编码 android。
+11. U-14：构造不超过 1200 bytes 的合法 envelope 深嵌套测试，确定 API 21/30/34 触发阈值和 listener 恢复行为。
+
+### P2 — 防御性和可维护性
+12. U-13/U-18：严格 JSON EOF/语法校验与 message_id 字符约束。
+13. U-15：明确 broadcast challenge 的共享密钥信任模型及多 endpoint 存储策略。
+14. U-16/U-17/U-19/U-20：统一错误契约、P2P 接口过滤、PathVersion accessor 和无歧义 fingerprint。
+15. U-21/U-22/U-23/U-24/U-25：补直接测试、清理状态字段和性能优化。
+
+## 5. 审计闭环仍未满足的交付项
+
+1. **01A 报告全文缺失**：当前 `docs/audit-reports/` 没有 01A 报告归档。历史可确认曾收到报告且四个文件的 Gemini 行数声明与固定基线不符，但无法从当前可检索上下文恢复完整报告正文/发现列表。不得伪造 raw archive。需用户重新提供 01A 报告原文或原附件。
+2. **01C 报告第一节缺失**：归档已标记交付不完整；如不能补交，最终审计应将其作为第三方报告缺项。
+3. **05 报告计数不一致**：摘要称六项发现，正文只有 5 个具体发现，AUD-05-006 是待验证边界；05C4 的“7 个源码断言测试”与材料清单 8 个文件的描述也不一致。
+4. **05B1/05B2 材料正文逐字符重建尚未登记**：本轮核验了 19 个 source blob SHA 与物理行数，尚未将封装正文逐字符重建比较；不得把此项描述为逐字符完整性通过。
+5. **尚未执行修复回归 CI**：当前仅完成源码审计和文档归档；任何修复都必须另行授权、单批完成、跑完整 CI 并审阅所有 jobs，CI 未结束不算该轮完成。
+6. **真机与 OEM 行为尚未验收**：U-14/U-17/U-20/U-26 等必须补充目标 Android API、OEM 与实际多路径测试。
+
+## 6. 阶段结论
+
+- 已完成批次初核：01B、01C、02、03、04A、04B、05。
+- 未完成：01A 原始报告恢复及技术复核；05B1/05B2 正文逐字符完整性核对；U-14/U-15/U-17/U-20 等条件性验证。
+- 目前至少有 3 项 High 根因（U-01/U-02/U-03）值得优先进入独立复现设计，但**本文件不授权修改代码**。
+- 所有审计记录仅提交到 `audit/lan-p2p-third-party-package-20261217`，生产分支保持不变。
