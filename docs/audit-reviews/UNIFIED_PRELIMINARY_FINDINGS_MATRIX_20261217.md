@@ -30,7 +30,7 @@
 | U-17 | Android 本地接口枚举未排除 Point-to-Point NetworkInterface；未被 ConnectivityManager 标记为 CELLULAR/VPN 的私有 IPv4 隧道可进入 local candidate selector | 05-002、第二十四阶段 Android/Python filter 与 TrackingService selector 源码契约测试 | **源码/调用链确认**：Python 排除 pointopoint，Android 未排除；真实 OEM P2P interface 存在性与路由影响待真机验证 | Medium / Pending |
 | U-18 | Android/Python message_id schema 均不拒绝 C0/C1 controls，而 peer_id 两端均拒绝 | 01C-F06、第二十五阶段 Android API30/34 + Python3.13 production codec 双端测试 | **跨端运行确认**：chat.message 的 message_id 接受 U+0001/U+001F/U+007F/U+0085；peer identity 正向拒绝；下游日志影响未实测 | Low |
 | U-19 | RouteBinding.isCurrentAndUsable() 只检查 listener/path/generation，不直接比较完整 PathVersion | 02-01、第二十六阶段真实 listener replacement accessor 对照测试 + 全部主要 TrackingService send/fallback 调用链核对 | **API 契约缺口运行确认**：旧 binding accessor 可返回 true，但 registry.isCurrentBinding 返回 false；当前 send/fallback 路径均执行强校验，未发现发送边界绕过 | Low |
-| U-20 | snapshotFingerprint 用分隔符拼接，不是严格无歧义编码 | 02-03 | **形式确认**；Android 实际 Network/interfaceName 碰撞前提未证明 | Low / Pending |
+| U-20 | snapshotFingerprint 与 Lifecycle aggregate fingerprint 使用分隔符拼接 | 02-03、第二十七阶段 Android API30/34 边界测试与 identity/registry 调用链核验 | **碰撞未证实**：接口名允许 `|` 但受 Linux 15-byte 限制；Network/IP/prefix/broadcast 字段格式不支持跨字段对齐；PathGeneration 使用结构化 PathIdentity；专用 CI 通过。Listener/PeerRoute 以 fingerprint 作 key，但当前可达输入域未发现碰撞 | Low / Not substantiated |
 | U-21 | getOnlyFreshPeerRouteBinding 与 Lifecycle 超限异常原子回滚缺少直接测试 | 02-04 | **测试缺口确认** | Low |
 | U-22 | legacy setTargets 可留下 pending 状态但非零 discovery deadline | 03-006 | **字段不一致确认**；当前调度只对 discovery_pending 消费 deadline | Low |
 | U-23 | persist_outgoing_message 独立调用不创建 lan_peers 表 | 04A-02 | **API 初始化前置条件确认**；生产服务启动先 ensure schema，非已证实生产故障 | Low |
