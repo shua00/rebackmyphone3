@@ -853,3 +853,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u11-fragment-attempt-refund-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50180280941/artifacts/17172933900)，ID `17172933900`，SHA-256 `1bc1b5239e47593cfc44c077404586421cf44c7fd2a75fe83169e315bcb2062b`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续按统一矩阵验证 U-12；U-11 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 57. U-12 Android fragment-session 全局配额 / sender 隔离验证完成（2026-12-18）
+
+- **第十九阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_NINETEENTH_STAGE_U12_FRAGMENT_SESSION_QUOTA_20261218.md`，提交 `58c8773b9316981b8d77f35eafa94d9ccc884154`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanChatStore.java` blob `ab27b72feb19eb1219dd2b907f9380a5ddede8fc`。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanChatFragmentSessionQuotaAuditTest.java`；专用 workflow `.github/workflows/u12-fragment-session-quota-audit.yml`；marker `.audit/U12_FRAGMENT_SESSION_QUOTA_RUN`。
+- **最终 Run**：[50180722164](https://github.com/shua00/rebackmyphone3/actions/runs/50180722164)，head SHA `6bb400e237c3d84fc4b8847fed8b3054de12b7b2`，`completed / success`。JDK17、Gradle8.4，目标 Android JUnit 任务完成。
+- **JUnit 结果**：2 tests、0 failures、0 errors、0 skipped。实际 SQLite Store 中单个 sender 创建 32 个不同 message session 后，第二个 sender 的合法新 session 返回 `rejected`，表中仍只有一个 sender；30min TTL 到期后，新 sender 的请求先清理过期记录并成功插入。
+- **结论/评级**：U-12 运行确认，Medium。认证共享密钥 Peer 可耗尽全局 32 槽位并暂时阻断其他 Peer 新分片会话；不是未认证攻击。未量化真机资源消耗或实时 UDP 并发影响。
+- **Artifact**：[u12-fragment-session-quota-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50180722164/artifacts/17174793693)，ID `17174793693`，SHA-256 `8deecaa6e10cfce633b65e96ed257d6f37a9248ad3fb6d84c81d90bef20e528f`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续按统一矩阵验证 U-13（Android JSON decode 对顶层对象后的尾随垃圾/非标准语法与 Python 严格解析差异）；U-12 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
