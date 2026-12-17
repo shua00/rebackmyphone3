@@ -1,1 +1,1 @@
-U-14 Android JSON depth audit rerun with signed 530-level payload within 1200-byte limit
+U-14 JSON depth rerun including signed 530-level array and 175-level object within datagram limit
