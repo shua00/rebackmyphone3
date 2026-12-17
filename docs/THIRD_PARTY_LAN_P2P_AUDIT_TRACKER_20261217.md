@@ -487,6 +487,6 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **A01-SUP-03**：PairingControlTransport.Server 在 handler 前先调用 ReplayGuard；合法但未知 session 的 CANCEL 仍消耗一个全局槽位。256 个不同 UUID + sender key 的 CANCEL 可填满 MAX_SESSIONS=256，Host 对未知 CANCEL 返回 null，不回滚条目；新 pairing request 在 120s replay window 内被拒绝。成立，新增 U-27 Medium LAN pairing availability risk。
 - **未发现已证实缺陷**：LanTransferAuthenticator 的双向 PSK、peer-specific secret、nonce/transcript/domain-separated HMAC 与 Python 共享向量一致；LanTransferPairingCrypto 的 P-256/ECDH、长度前缀 transcript、HKDF/SAS 角色派生测试一致。非 P-256/畸形曲线点等仍列负向测试补强，不声称已覆盖所有 Android Provider。
 - **ReplayGuard key delimiter 理论碰撞**：当前 wire path 的 sessionId 强制 UUID、peer ID 为 ASCII 白名单，NUL 不可达，不列缺陷。
-- **矩阵更新**：统一矩阵更新提交 `abd580a9d272203a4e64001d65b75dd55a65b966`；U-01 增补非 BMP key 排序触发条件，新增 U-27。
+- **矩阵更新**：统一矩阵更新提交 `ada49619118f58aa7e89ff30353fbcaa6ca85a39`；U-01 增补非 BMP key 排序触发条件，新增 U-27。
 - **报告缺失边界**：Gemini 01A 原报告正文/原始附件仍未恢复；补审文档不是 Gemini raw report，也不代表复核了其原始发现编号。第三方报告交付缺口继续保留。
 - **阶段纪律**：仅审计分支新增/更新文档；未修改生产源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
