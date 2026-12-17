@@ -2784,3 +2784,31 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 这是隔离候选自动化验证，不等同物理设备端端到端验收。Backoff 仍是 TrackingService 实例内存状态；本轮未引入跨 Service restart 持久化。inbound HELLO backoff 测试的边界仍是 challenge admission gate，不是原始 UDP HELLO decode/auth/ingress 全链路 E2E。
 - 生产分支仅追加治理文档；runtime、tests、workflow、Python 服务未修改。未安装 APK、未部署、未真机测试、未合并生产。Stage 0 / Phase 0 Step 1 Exit 未因此自动达成。
 - 下一步保持单一隔离候选，继续对 Listener lifecycle 与 Backoff 的组合交互进行反向审计；真机安装/测试需用户明确安排。
+
+
+## 3.49 Wi-Fi LAN Fingerprint / Peer Backoff 交互修复与 Run #4046（2026-12-17）
+
+### 1. 根因与修复
+
+- 隔离整合分支：`test/lan-p2p-recovery-init04-integration-20261217`；最终完整 CI SHA：`890b16b5d14e805882d5183286bf835bd2346779`。
+- `refreshWifiLanTransport()` 原先在 `refreshLanChatListenerPathPlan()` 后才读取 `wifiLanFingerprint`。Path Plan reconciliation 可能已触发 Listener restart 并写入新 fingerprint，导致后续比较无法观察旧→新变化；旧 Path 已撤销但 Peer trust/discovery 状态可能残留。
+- 源码提交 `fbf94b926b1c4709090df3f888ef0afc8ea59b07` 在 Path Plan 前 snapshot previous fingerprint，并引入 `shouldInvalidatePeerTrustForWifiFingerprintChange()`。完整变化才触发失效；`ERROR` / `UNAVAILABLE`、首次 observation 不视为变化。若 generation 已由 Path Plan 推进，则不二次 restart，但仍 invalidate Peer route trust 并将 `lastPeerDiscoveryAt=0`；若未推进 generation，则使用既有 fingerprint-driven restart 路径。
+- 测试提交 `42fb71692333baab9b21973bd30fa5ccb7ae1680` 覆盖首次 observation、相同 fingerprint、UNAVAILABLE 和 Path Plan 已推进 generation 的真实变化情形。
+- Python 契约测试先后修正：`b5c3bd5069a8da0507c377bb883088d6281ba379` 对齐 helper/pre-plan snapshot 契约；`38bb3aaaed3320857360a984395a58be98e85185` 修复 Python 字符串引号语法。CI workflow 提交 `890b16b5d14e805882d5183286bf835bd2346779` 将该隔离整合分支纳入 Android build gate，避免只跑 Python/Armbian 而跳过 Android。
+- 未改变 Backoff 阶梯/时间、LAN 协议、扫描策略、Path Plan 结构；未增加周期扫描或后台线程。
+
+### 2. CI 过程与最终验收
+
+- #4043（ID `49944488617`）因 Python 旧源码契约失败；#4044（ID `49944787069`）因新增契约断言 SyntaxError 失败；修正后 #4045（ID `49945294956`）所有执行 jobs 成功，但 Android build skipped。最终以 workflow gate 修正后的 SHA 运行完整 CI。
+- Run [#4046](https://github.com/shua00/rebackmyphone3/actions/runs/49945508707)，ID `49945508707`，精确 SHA `890b16b5d14e805882d5183286bf835bd2346779`，completed/success，10/10 jobs success。
+- Android 日志确认 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:assembleRelease -PincludeDiagnostics=false` 实际成功；Debug build 2m32s，Release build 19s。Python 761 tests passed（2 skipped）。Windows Socket Binding、server2 Windows lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics、Armbian minimal package 全部通过。
+
+### 3. 构建工件与边界
+
+- APK Artifact ID `17067052716`，ZIP 938,124 bytes，SHA256 `84978608847abb1b4ea58734fe8c24971f232d529823630a0cba2e5df79b15d5`。
+  - Diagnostic Debug APK：565,110 bytes，SHA256 `ec14344d721f49a43e07efaf39c73029005a7c03c2c05e986e6d8fbfdeca5173`。
+  - Slim unsigned Release APK：380,679 bytes，SHA256 `03a482fe7bc4fa6b874a6e999ef653603bada17da23c52896508e1ce8599653d`；Release 未签名。
+- Armbian artifact ID `17065264238`，外层 ZIP 123,281 bytes，SHA256 `2bad7a1fac1c61ab11de9865b5a6a91cf1ed428ede004ea378f655a8b1ef5ea0`；内部部署候选 ZIP 122,911 bytes，SHA256 `48640c6ce7a6989df2f98e2ce3207bef2db4e6c5e95f348dc1aa264c513fcdbe`；内部 SHA 清单与实际文件一致，未部署。
+- APK/Armbian artifacts 均已下载；APK 已解压并独立计算哈希。Run #4046 的全部 10 jobs 均成功。
+- 生产分支仅更新治理文档；生产 runtime/tests/workflow/Python 服务未改。PR #10、#11 仍 open/unmerged；未安装 APK、未部署、未真机测试、未合并生产。CI_PASSED 不等于 DEVICE_VERIFIED；Stage 0 / Phase 0 Step 1 Exit 不因 CI 自动改变。
+- 下一步保持单一隔离候选，真机验证需另行明确安排；不得自动安装、部署或合并。
