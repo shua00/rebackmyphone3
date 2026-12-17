@@ -1,0 +1,35 @@
+AUDIT BATCH: 03 | SOURCE BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+ORIGINAL PATH: app/src/main/java/com/example/devicefinder/LanChatOutboxEligibilityPolicy.java
+SOURCE BLOB SHA: 183d7d8fe73edf0507c1b627481faa60644de737
+SOURCE PHYSICAL LINES: 27
+SOURCE CHARACTERS: 1019
+===== BEGIN ORIGINAL SOURCE =====
+package com.example.devicefinder;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Deterministic target-eligibility filter for bounded Outbox batches.
+ * Apply peer/path/backoff eligibility before the batch-size cap so deferred rows
+ * cannot occupy slots ahead of a currently reachable message.
+ */
+final class LanChatOutboxEligibilityPolicy {
+    private LanChatOutboxEligibilityPolicy() {}
+
+    static List<String> selectEligibleMessageIds(List<String> pendingOrder,
+            Set<String> eligibleMessageIds, int limit) {
+        ArrayList<String> selected = new ArrayList<>();
+        if (pendingOrder == null || eligibleMessageIds == null || limit <= 0) return selected;
+        for (String messageId : pendingOrder) {
+            if (messageId == null || messageId.isEmpty()
+                    || !eligibleMessageIds.contains(messageId)) continue;
+            selected.add(messageId);
+            if (selected.size() >= limit) break;
+        }
+        return selected;
+    }
+}
+
+===== END ORIGINAL SOURCE =====
