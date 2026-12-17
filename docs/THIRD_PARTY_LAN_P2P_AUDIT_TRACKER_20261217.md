@@ -652,3 +652,14 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **证据定性**：这证明固定审计分支当前 harness 在 GitHub Ubuntu runner / Python 3.13 上成功编译并运行；四个 SQLite + UDP loopback 用例通过。它不是 server2/rescue2/chat.py 三个真实恢复 worker 的端到端集成测试，也不是 Android、Windows、Armbian 或真机验证。U-28 的 endpoint provenance/pinning 行为已在 core helper loopback 层复现，生产服务层影响仍由静态调用链支撑。
 - **分支隔离复核**：生产分支 `feature/lan-p2p-v2-only` 与原基准 `3fd17977792e273d9822a66073762afbdc2f658b` compare 为 `identical`（ahead 0 / behind 0）；生产源码未修改。build.yml 未修改、未触发；未构建 APK、未部署、未连接设备。
 - **结论/下一门槛**：U-28 从“harness 待执行”提升为“core helper SQLite/UDP loopback 已复现”；维持 Medium，尚不授权或实施生产修复。下一步应单独设计并执行三个服务真实恢复 worker 的集成测试，再决定是否进入最小修复与回归批次。
+
+
+## 44. U-28 三服务真实恢复 worker 集成验证准备完成（2026-12-17）
+
+- **集成测试**：`tests/test_u28_recovery_worker_integration.py`，当前 blob SHA `28510519135396ed3b784c84c3f1fd1f08af2b3a`。
+- **独立工作流**：`.github/workflows/u28-recovery-worker-integration.yml`，blob SHA `a746ce9d3ececde84ac4d5ba5df4ef52b2d6a3d7`。只监听审计分支上的 `.audit/U28_WORKER_INTEGRATION_RUN` 路径；仅执行 Python compile 与单个 integration test，不触发 Android/Gradle、APK、server2 部署或设备测试。
+- **真实执行路径**：测试在临时目录副本中导入三个服务模块，数据库与诊断日志均隔离到临时目录；启动每个服务真实 `_retry_deferred_v2_peer_recoveries()` 循环，经过真实 `scan_recovery_peer_snapshot`、`process_recovery_work_batch` 与该服务的 `_resume_pending_v2_for_peer()`，调用真实 core packet/fragment sender 并通过 UDP loopback 接收。
+- **确定性竞态注入**：只在 scan helper 的 due-loader 测试 seam 中，在 due scan 已取得旧 active peer 后将 Peer endpoint 更新为 B 并置为 suspect/expired；scan 实现、服务 worker、恢复发送函数和 UDP socket 路径均使用项目真实代码。
+- **覆盖设计**：三个服务分别覆盖 active endpoint 正向控制，以及 short message + 已有 fragment progress 的恢复竞态；核对数据报数量、消息 ID、类型、实际接收 endpoint，并检查 B 仍未通过 active-route 验证。每种场景逐服务运行。
+- **执行状态**：测试与专用 workflow 已提交；尚未创建触发标记，尚未运行 CI。当前结果不得写作集成测试通过。
+- **边界**：只修改审计分支测试/工作流/文档；不修改生产运行时代码，不触发 build.yml，不合并、不部署、不构建 APK、不进行真机验收。最终执行结果与证据级别将在本节后续补记。
