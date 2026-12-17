@@ -2406,7 +2406,8 @@ def udp_listener():
                         _diag_event("udp_v2_packet_rejected", logging.WARNING,
                                     source_ip=addr[0], source_port=addr[1],
                                     bytes=len(data), listen_port=UDP_LISTEN_PORT,
-                                    error_type=type(decode_error).__name__)
+                                    error_type=type(decode_error).__name__,
+                                    error_reason=str(decode_error)[:160])
                         envelope = None
                     if envelope is not None:
                         packet_type = envelope.get("type", "unknown")
