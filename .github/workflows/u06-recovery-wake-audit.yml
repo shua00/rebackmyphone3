@@ -1,0 +1,46 @@
+name: U-06 recovery worker wake audit
+
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U06_RECOVERY_WAKE_RUN
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce-u06:
+    name: Reproduce idle recovery worker wake gap
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fixed audit branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Prepare isolated evidence directory
+        run: mkdir -p build
+
+      - name: Compile core, services, and U-06 harness
+        run: |
+          python -m py_compile lan_p2p_core.py server2.py rescue2.py chat.py tests/test_u06_recovery_wake_audit.py
+
+      - name: Run real idle-worker and sender-path wake comparison
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p test_u06_recovery_wake_audit.py -v 2>&1 | tee build/u06-test.log
+
+      - name: Upload U-06 wake evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u06-recovery-wake-evidence
+          path: build/u06-test.log
+          if-no-files-found: error
+          retention-days: 14
