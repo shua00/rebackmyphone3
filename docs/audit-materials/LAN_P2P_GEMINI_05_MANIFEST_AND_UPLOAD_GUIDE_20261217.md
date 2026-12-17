@@ -1,10 +1,10 @@
 # LAN P2P Gemini 05 批次材料清单与提交指南
 
-- 批次：05（05A、05B1、05B2、05C1、05C2、05C3 六组）
+- 批次：05（05A、05B1、05B2、05C1、05C2、05C3、05C4 七组）
 - 固定源码基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`
 - 材料分支：`audit/lan-p2p-third-party-package-20261217`
 - 审计主题：Android TrackingService 网络回调与跨路径编排、LAN 路径枚举/快照、Path/Listener 身份与资源所有权、peer challenge/admission/recovery，以及对应集成/竞态测试。
-- 总量：56 个上传材料文件，对应 49 个逻辑源文件；其中 TrackingService.java 被拆为 8 个连续片段。
+- 总量：64 个上传材料文件，对应 57 个逻辑源文件；其中 TrackingService.java 被拆为 8 个连续片段。
 - 来源：全部材料从固定基线直接读取；材料封装头记录原始路径、source blob SHA、原始物理行数、字符数或片段范围，并以 BEGIN/END SOURCE 标记包围正文。
 - 说明：本批范围是根据前序批次已明确的未覆盖边界提出并准备的 05 方案；不改变此前报告，不代表我方已经确认任何第三方发现。
 
@@ -120,6 +120,19 @@
 8. `LAN_P2P_GEMINI_05C3_08_TrackingServiceSecondaryDiscoverySchedulingTest.java.txt` — 179 行
 9. `LAN_P2P_GEMINI_05C3_09_TrackingServiceSecondaryIngressIntegrationTest.java.txt` — 75 行
 
+
+### 05C4 — Python 网络路径与 Android 网络/Outbox 契约测试（8 个文件）
+
+上传文件依次为：
+1. `LAN_P2P_GEMINI_05C4_01_test_lan_p2p_network_paths.py.txt` — `tests/test_lan_p2p_network_paths.py`（69 行）
+2. `LAN_P2P_GEMINI_05C4_02_test_lan_network_event_filter_contract.py.txt` — `tests/test_lan_network_event_filter_contract.py`（92 行）
+3. `LAN_P2P_GEMINI_05C4_03_test_lan_hotspot_event_contract.py.txt` — `tests/test_lan_hotspot_event_contract.py`（67 行）
+4. `LAN_P2P_GEMINI_05C4_04_test_android_endpoint_provenance_contract.py.txt` — `tests/test_android_endpoint_provenance_contract.py`（331 行）
+5. `LAN_P2P_GEMINI_05C4_05_test_android_outbox_path_reservation_contract.py.txt` — `tests/test_android_outbox_path_reservation_contract.py`（87 行）
+6. `LAN_P2P_GEMINI_05C4_06_test_android_outbox_route_diagnostics_contract.py.txt` — `tests/test_android_outbox_route_diagnostics_contract.py`（49 行）
+7. `LAN_P2P_GEMINI_05C4_07_test_android_wifi_fingerprint_refresh_contract.py.txt` — `tests/test_android_wifi_fingerprint_refresh_contract.py`（57 行）
+8. `LAN_P2P_GEMINI_05C4_08_test_android_directed_challenge_backoff_contract.py.txt` — `tests/test_android_directed_challenge_backoff_contract.py`（65 行）
+
 ## 4. Gemini 完整性核验提示词
 
 每次只上传当前组的文件，再复制对应模板。不得让 Gemini 在完整性核验阶段开始技术审计。
@@ -143,7 +156,7 @@
 不得把材料封装行计入源码行数；不得推断未提供文件；不得分析代码；不得引用其他批次。
 ```
 
-只有六组材料都通过完整性核验后，才进入正式审计。
+只有七组材料都通过完整性核验后，才进入正式审计。
 
 ## 5. 统一正式审计提示词（六组全部核验通过后使用）
 
@@ -151,7 +164,7 @@
 现在开始 05 批次独立技术审计。固定源码基线：
 b8e3a2d1e84d850856a184c63b5b1957d8258354
 
-本批包括 05A、05B1、05B2、05C1、05C2、05C3 六组材料。请只依据本对话中实际上传且已完整读取的材料进行审计。先重建 TrackingService.java 的 8 个连续片段，再结合 Path/Listener/Network/Peer 辅助类型和测试审查跨层调用链。
+本批包括 05A、05B1、05B2、05C1、05C2、05C3、05C4 七组材料。请只依据本对话中实际上传且已完整读取的材料进行审计。先重建 TrackingService.java 的 8 个连续片段，再结合 Path/Listener/Network/Peer 辅助类型和测试审查跨层调用链。
 
 重点：
 1. TrackingService 的 NetworkCallback 注册、回调、去重、注销、rollback、Service destroy/recreate 生命周期；注册失败、重复注册、异步回调迟到、回调与 stop/destroy 交错。
@@ -181,7 +194,7 @@ b8e3a2d1e84d850856a184c63b5b1957d8258354
 
 ## 6. 报告交付要求
 
-- 报告必须明确列出 05A–05C3 每个文件的实际读取行数、是否完整、未覆盖范围。
+- 报告必须明确列出 05A–05C4 每个文件的实际读取行数、是否完整、未覆盖范围。
 - 对 TrackingService.java 必须报告重建后的 14,301 行覆盖是否连续完整；不可只阅读局部片段后声称全文件审计。
 - 对每个缺陷给出准确行号和事件序列，并区分直接证据与依赖其他批次/未提供上下文的待验证项。
 - 原始报告请完整保留；可以直接粘贴聊天正文，无需一定提供独立附件。
