@@ -961,3 +961,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u19-path-version-accessor-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50185394258/artifacts/17176654986)，ID `17176654986`，SHA-256 `7c4da584618af8e2bba5febdf5cd65e162ee3d998a1de4e306e795f559533539`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-20（snapshotFingerprint 使用分隔符拼接而非无歧义编码；检查实际 Android interfaceName/Network 字符集是否存在可达碰撞）；U-19 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 65. U-20 snapshotFingerprint 分隔符碰撞可达性核验完成（2026-12-18）
+
+- **第二十七阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_SEVENTH_STAGE_U20_FINGERPRINT_COLLISION_20261218.md`，提交 `c1ba584207d662a1649eef2db040ba82fd318de6`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanPathIdentity.java`、`LanNetworkPath.java`、`LanPathLifecycle.java`、`LanPathGenerationRegistry.java`、`LanChatListenerKey.java`、`LanChatPathRegistry.java` 与 `lan_p2p_network_paths.py` 均按固定审计基线核对。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanSnapshotFingerprintAuditTest.java)；专用 workflow `.github/workflows/u20-snapshot-fingerprint-audit.yml`；marker `.audit/U20_SNAPSHOT_FINGERPRINT_RUN`。
+- **最终 Run**：[50186631496](https://github.com/shua00/rebackmyphone3/actions/runs/50186631496)，head SHA `172c4130616c8f29f9fe4dcd5ba1e533fe5a14b7`，`completed / success`。JDK17、Gradle8.4；测试任务和唯一 job 全部成功。
+- **执行覆盖**：4 个 JUnit 方法；Robolectric 配置 API30/34。包含 Linux 15-byte interfaceName 样本（含允许出现的 `|`）、448 个 path snapshot 组合唯一性、Android Network rendering、Lifecycle PathIdentity/PathVersion 与 ListenerKey 隔离、snapshot-only change 保持 PathGeneration。
+- **源码结论**：PathGeneration map 使用结构化 `LanPathIdentity`，不依赖 fingerprint；ListenerKey 和 PeerRoute 子 map 使用 pathFingerprint，因此若有真实碰撞会影响 listener/route 分离。当前 Android 可达字段约束（Network 标识、15-byte 接口名、数字 IPv4/prefix/broadcast）下未发现可构造的跨字段碰撞。Python counterpart 使用字段化 dataclass，无同类 fingerprint 拼接。
+- **评级校准**：U-20 从“形式确认/待验证”校准为 **Low / Not substantiated**；分隔符拼接可作为未来维护风险，但没有证据表明当前可达输入可造成 PathIdentity、Listener Lease 或 PeerRoute 混淆。未计入已确认运行时漏洞。
+- **Artifact**：[u20-snapshot-fingerprint-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50186631496/artifacts/17177671600)，ID `17177671600)，SHA-256 `9e81d75951b48961327d275074f7ee350d7dc245235fc020562c050e0abff7ce`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-21（`getOnlyFreshPeerRouteBinding` 与 Lifecycle 超限异常原子回滚/状态不变量）；U-20 不单独修复，留待全量验证后统一根因归并与集中修复设计。
