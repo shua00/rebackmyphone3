@@ -4395,9 +4395,6 @@ public class TrackingServiceLifecycleTest {
             long verifiedAt = android.os.SystemClock.elapsedRealtime();
             LanPeerDiscoveryBackoff peerBackoffA =
                     (LanPeerDiscoveryBackoff) field(serviceA, "lanPeerDiscoveryBackoff");
-            peerBackoffA.recordMiss(peerB, verifiedAt);
-            assertFalse("Peer B must remain in Backoff before fresh authenticated recovery",
-                    peerBackoffA.isDue(peerB, verifiedAt + 1_000L));
             LanChatPathRegistry registryA =
                     (LanChatPathRegistry) field(serviceA, "lanChatPathRegistry");
             LanChatPathRegistry registryB =
@@ -4488,6 +4485,12 @@ public class TrackingServiceLifecycleTest {
                     "peer.hello", helloEnvelope.optString("type"));
             assertFalse("recovery HELLO must carry a challenge nonce",
                     helloEnvelope.optString("nonce", "").isEmpty());
+            // Let the production recovery challenge leave A before placing B in Backoff.
+            // This keeps the test focused on whether the authenticated peer.ack clears it.
+            long backoffAt = android.os.SystemClock.elapsedRealtime();
+            peerBackoffA.recordMiss(peerB, backoffAt);
+            assertFalse("Peer B must remain in Backoff until authenticated recovery",
+                    peerBackoffA.isDue(peerB, backoffAt + 1_000L));
             serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, hello,
                     android.os.SystemClock.elapsedRealtime(), endpointB.context);
 
