@@ -1,10 +1,11 @@
 # 01C Gemini 独立技术审计报告（原始归档）
 
-> 归档说明：以下正文按用户提供的上传文本原样保留。收到的文本从“二、审计发现汇总与风险分级”开始，未包含第一节；本归档不补写缺失部分，也不代表我方确认报告中的任何技术结论。
+> 归档说明：以下“原始报告正文”直接取自用户上传附件，未改写。附件正文从“二、审计发现汇总与风险分级”开始，未包含第一节；不补写缺失部分。
 > 固定源码基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`
 > 批次：01C
 
 ---
+
 
 二、 审计发现汇总与风险分级
 
@@ -136,7 +137,7 @@
 待验证项 01C-V01：Android JSONObject.quote 在不同 Android API Level（API 21–34）下的具体转义实现细节
 
 • 状态：高可信，需在目标 Android 运行时（API 21 及 API 34）实测验证。
-• 说明：根据 AOSP org.json.JSONStringer.string() 源码规范，JSONObject.quote 固定将 "、\\、/、\b、\f、\n、\r、\t 以及 < 0x20、\u2028、\u2029 转义。虽然 app/build.gradle（第 52–53 行）指定了 minSdk 21、targetSdk 34 且引入了 org.robolectric:robolectric:4.12.2（第 132 行），但由于本批材料未包含 Android 端 Java 测试代码（如 LanP2pProtocolTest.java），需补充运行 JVM/Robolectric 跨语言双向测试以确认各 API 级别下的精确字节输出。
+• 说明：根据 AOSP org.json.JSONStringer.string() 源码规范，JSONObject.quote 固定将 "、\、/、\b、\f、\n、\r、\t 以及 < 0x20、\u2028、\u2029 转义。虽然 app/build.gradle（第 52–53 行）指定了 minSdk 21、targetSdk 34 且引入了 org.robolectric:robolectric:4.12.2（第 132 行），但由于本批材料未包含 Android 端 Java 测试代码（如 LanP2pProtocolTest.java），需补充运行 JVM/Robolectric 跨语言双向测试以确认各 API 级别下的精确字节输出。
 
 待验证项 01C-V02：TrackingService.java 调用 LanP2pProtocol.decode 时的异常捕获与资源释放行为
 
@@ -150,11 +151,9 @@
 
 3. 【一般建议或测试覆盖改进】
 
-
-1. 建立双向跨语言黄金测试向量（建议）：参考 tests/test_lan_p2p_transfer_cross_language.py 与 app/src/test/resources/lan_p2p_frame_vectors.json 的模式，为 UDP v2 协议的所有 6 种包类型（peer.hello、peer.ack、chat.message、chat.ack、chat.fragment、chat.fragment.ack）建立包含特殊字符（/、\u2028、"、\\、中文、Emoji、64 位整数边界）的共享黄金向量，在 Python unittest 与 Android JUnit/Robolectric 中同时执行双向 encode ↔ decode 校验。
-2. 消除 org.json.JSONObject.quote 依赖（建议）：在 LanP2pProtocol.java 的 canonicalValue 中，手写符合 RFC 8785 (JCS) 规范的确定性字符串转义函数，仅转义 "、\\ 及 0x00–0x1F 控制字符，不转义 / 和 \u2028/\u2029，以与 Python json.dumps(..., ensure_ascii=False) 达成字节级完全一致。
+1. 建立双向跨语言黄金测试向量（建议）：参考 tests/test_lan_p2p_transfer_cross_language.py 与 app/src/test/resources/lan_p2p_frame_vectors.json 的模式，为 UDP v2 协议的所有 6 种包类型（peer.hello、peer.ack、chat.message、chat.ack、chat.fragment、chat.fragment.ack）建立包含特殊字符（/、\u2028、"、\、中文、Emoji、64 位整数边界）的共享黄金向量，在 Python unittest 与 Android JUnit/Robolectric 中同时执行双向 encode ↔ decode 校验。
+2. 消除 org.json.JSONObject.quote 依赖（建议）：在 LanP2pProtocol.java 的 canonicalValue 中，手写符合 RFC 8785 (JCS) 规范的确定性字符串转义函数，仅转义 "、\ 及 0x00–0x1F 控制字符，不转义 / 和 \u2028/\u2029，以与 Python json.dumps(..., ensure_ascii=False) 达成字节级完全一致。
 3. 增强 Android 端 decode 的输入边界防护（建议）：在 LanP2pProtocol.decode 中校验 JSON 文本闭合后无残留非空白字符，并为递归遍历增加最大深度限制（如 maxDepth = 16），防止恶意深层嵌套输入引发 StackOverflowError。
-
 
 三、 01C 批次审计覆盖矩阵
 
