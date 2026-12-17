@@ -131,3 +131,17 @@ server2 与 rescue2 默认同目录共享 `chat_dedup.sqlite3`，但两者使用
 - U-04 completed fragment session 的缓存占用/槽位容量后果仍是独立 finding，不与 U-03 合并；统一修复设计时应一起考虑，但不能用无限延长 fragment body TTL 代替 durable Inbox fallback。
 
 本节 supersede 第 9 节初核表中 04A-01 的 High 评级；未修改生产源码，未实施修复。
+
+
+## 12. U-04 第十一阶段 SQLite 容量复现（2026-12-17）
+
+第十一阶段报告 `docs/audit-reviews/GEMINI_AUDIT_ELEVENTH_STAGE_U04_FRAGMENT_CAP_20261217.md` 与最终 Run [50097426405](https://github.com/shua00/rebackmyphone3/actions/runs/50097426405) 将 04A-05 从源码推断升级为真实 SQLite store 运行证据。
+
+- 使用真实 `fragment_chat_message()` 和 `store_incoming_chat_fragment()`，同一个 sender peer 在同一 SQLite DB 中交替创建 server2/rescue2 scope 的 32 个双片 completed sessions。
+- 32 个 session rows 和 64 个 fragment rows 全部保留 30 分钟；session count 与 cache-char sum 查询不按 receiver_scope/sender_peer_id 隔离。
+- 在 base64 cache-char 总量远低于 2 MiB 的情况下，第 33 个不同 peer、第三个 receiver scope 的新 session 仍返回 `rejected`，证明单独的全局 32-slot cap 已足以造成拒绝服务。
+- 将 session expiry 设为过去时间后，下一次真实 store 调用先清理旧 sessions，再接受新会话。
+- **评级维持 Medium**：这是有硬上限、TTL 可回收的长消息接收可用性/公平性风险；单个已认证 peer 可占用所有全局槽位 30 分钟。2 MiB 上限是 `LENGTH(fragment_data)` 的 base64 字符量，本轮源码确认其全局查询，但没有单独将该 byte/char cap 压满。
+- Android 对照：U-03 第十阶段已实际验证 coordinator 在 durable Inbox commit 后删除 completed fragment session；Android 的 incomplete-session flood 属 U-12，不与 Python completed-session retention 混并。
+
+本节仅新增证据与评级说明，不实施修复。
