@@ -27,7 +27,7 @@
 - `LanChatStore.java` 及消息/ACK/分片核心组件已由 03 覆盖；本批不重复打包。
 - 02 已覆盖 `LanPathLifecycle`、`LanPathGenerationRegistry`、`LanChatListenerRuntime`、`LanChatPathRegistry`、`LanDispatchGate` 及其对应测试；本批只纳入服务编排所需的辅助身份/资源/网络类与尚未覆盖的测试。
 - 本批没有生产机器当前安装文件、用户设备运行日志、实际数据库、密钥或部署环境变量。不得推断现场配置和真机行为。
-- 本批测试只包括下列列出的 29 个测试文件，不得描述为完整 Android 测试套件。
+- 本批测试只包括下列列出的 37 个测试文件（05C1–05C3 共 29 个 Java 测试，05C4 共 8 个 Python 契约/网络路径测试），不得描述为完整 Android 测试套件。
 
 ## 3. 上传分组
 
