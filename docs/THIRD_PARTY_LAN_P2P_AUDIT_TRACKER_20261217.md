@@ -716,3 +716,19 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **结论/评级**：U-02 High，范围收窄至 server2 directed unknown-IP → all-interface LAN broadcast。rescue2 selected-IP first-discovery 不作为同一 confirmed defect；challenge-before-body 是需明确产品安全策略的条件性问题。矩阵与 04B 初核报告已添加更正，旧 admission-gate 结论被 supersede。
 - **生产隔离**：仅审计分支新增测试、workflow、报告和文档；无生产 runtime 修改、无修复、无合并、无 APK、无部署、无设备测试；build.yml 未修改、未触发。
 - **下一门槛**：继续验证下一项高优先级问题 U-03；U-02 暂不单独修补，留待全量问题验证完成后统一根因归并与修复设计。
+
+
+## 48. U-03 Python fragment TTL 后 final ACK 恢复缺口验证完成（2026-12-17）
+
+- **第十阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TENTH_STAGE_U03_FRAGMENT_TTL_20261217.md`，提交 `3ba0764ace04e99332b3f959b2f763fd012f3dac`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。core `b027656adec09dc84125783fd5ac9105fa62fb09`；server2 `a34de7b1cd28ce62858fb3b355f7296106b540ef`；rescue2 `9a2b02abc64fb269cf55671d75c0fcb3c63207f3`；chat.py `d76f66c22f6c279730bf5843bfc17bb5a48fa8dd`；Android LanChatStore `ab27b72feb19eb1219dd2b907f9380a5ddede8fc`；Android receive coordinator `d6e35a8d4ec3bf4fa06d74fa8799aa3d08728546`。
+- **测试实现**：`tests/test_u03_fragment_expiry_audit.py`、`app/src/test/java/com/example/devicefinder/LanChatFragmentExpiryAuditTest.java`、`.github/workflows/u03-fragment-expiry-audit.yml`。使用隔离 SQLite、真实 UDP loopback 8887/8888、真实 server2 sender recovery worker 与 receiver handler，以及 Android Robolectric API30/34。
+- **最终 Run**：[50096195503](https://github.com/shua00/rebackmyphone3/actions/runs/50096195503)，head SHA `20b86ebccc85d5c75f31edc39c9de4faff757272`，`completed / success`。唯一 Job 全部步骤成功。
+- **Python 运行结果**：py_compile 成功；真实 `server2._resume_pending_v2_for_peer()` 在 due retry 状态下发送完成探测尾片；真实 receiver handler 首次完整重组并通过 `_claim_chat_message()` 持久化正文；final chat.ack 被 relay 故意丢弃。TTL 内 tail probe 作为正向对照可再次生成 final ACK；把 30 分钟 session 设为过期后，worker 仍只发送尾片，receiver 只建立单片 partial session并发送 fragment ACK，不再生成 final ACK。重复 probe 仍无 final ACK；sender bitmap 全 1、Outbox target 仍为 `sent`，receiver durable Inbox/message row 仍存在。测试 `Ran 1 test in 0.509s / OK`。
+- **Android 正向对照**：Robolectric API30/34 两项通过，JUnit XML `tests=2, skipped=0, failures=0, errors=0`。真实 `LanChatStore` 的 durable Inbox lookup 使过期后尾片返回 `delivered`，真实 coordinator 重发 final ACK。Gradle `BUILD SUCCESSFUL`。
+- **Artifact**：[u03-fragment-expiry-audit-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50096195503/artifacts/17134434764)，ID `17134434764`，SHA-256 `f0799cab5537c8240d062e40ec537f53c337f0d7d453d1f84342a6b4bbdd11f4`，保留至 2026-12-31。
+- **校准记录**：首轮 Run `50095492427` 的测试把 ACK-driven window advancement 错误地当成每次新的 retry attempt，触发生产 backoff gate。已改为首窗口 mark attempt、后续 ACK 窗口 mark_attempt=false、最终 completion probe 通过 due retry 状态进入真实 `_resume_pending_v2_for_peer()`。最终 Run 50096195503 全部通过。
+- **范围/评级**：U-03 Medium，确认但限定为 Python 接收端。触发条件为 final ACK 丢失且 sender 恢复晚于 30 分钟 fragment TTL；正文已持久化，主要影响发送端确认状态自动恢复，不是已证实的正文丢失。Python `server2/rescue2/chat.py` 三个 handler 结构同构；本轮实际运行覆盖 server2，另两者做源码交叉核对，未分别做 runtime 参数化测试。
+- **矩阵与原报告校准**：统一矩阵 U-03 从 High 下调 Medium；04A 初核报告第 9 节 High 结论被第 11 节 supersede；覆盖清单同步更新。U-04 fragment tombstone 槽位/容量问题仍独立保留。
+- **生产隔离**：未修改生产 runtime、未实施修复、未合并、未构建 APK、未部署、未连接设备；`.github/workflows/build.yml` 未修改、未触发。
+- **下一门槛**：继续验证下一项高优先级问题 U-04（completed fragment session tombstone 占用与全局槽位/内存边界）；U-03 暂不单独修补，留待全量问题验证完成后统一设计。
