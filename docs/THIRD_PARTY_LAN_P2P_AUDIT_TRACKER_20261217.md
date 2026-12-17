@@ -375,3 +375,19 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **AUDIT-01B-005**：重复 schema 元数据检查存在，列为低优先级性能优化建议，不是功能缺陷。
 - **外部平台证据**：AOSP Android 30 `JSONStringer.java`：https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/%2B/refs/heads/androidx-room-release/org/json/JSONStringer.java；Android 34 同源实现链接见初核文档。
 - **阶段纪律**：本轮只新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 26. 01C 批我方固定基线初核登记（2026-12-17）
+
+- **初核记录**：`docs/audit-reviews/01C_PRELIMINARY_SOURCE_VERIFICATION_20261217.md`。
+- **记录提交**：`ecd316274675da36e7e30c6e1fcd8253727b870f`。
+- **固定基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **01C-F01**：Android `JSONObject(String)` / JSONTokener 只读取一个顶层值且不验证 EOF；AOSP Android 30 文档明确 parser lenient。Android 接受尾部垃圾、Python `json.loads` 拒绝，解析边界差异成立；但尾随字节不改变已解析且已验签字段，不能称为已证实 HMAC 内容绕过，暂列 Medium。
+- **01C-F02**：slash escaping mismatch 成立，与 01B-001 是同一根因，合并统计。
+- **01C-F03**：U+2028/U+2029 mismatch 不成立；AOSP Android 30/34 JSONStringer default 分支直接 append 其他大于 U+001F 的字符，不支持报告所称转义差异。
+- **01C-F04**：Android JSON decode/recursive validation 没有显式深度上限，且 StackOverflowError 不会被 TrackingService 的 Exception catch 捕获；finally 会关闭并尝试重启监听器。1200-byte payload 内的稳定触发阈值与可持续 listener churn 尚未实测，列为高可信待验证。
+- **01C-F05**：真实 UDP JSON envelope 双向执行测试缺口成立，与 01B-004 合并统计；TCP transfer frame golden tests 不等于 UDP JSON envelope interop tests。
+- **01C-F06**：message_id 未对 C0/C1 做 peer ID 同等级校验，字段校验不对称成立；日志/路径等下游影响未核实，暂列 Low。
+- **全局合并规则**：01B-001/01C-F02 同根因；01B-004/01C-F05 同测试缺口；01B-002/01C-F03 均不支持 U+2028/U+2029 mismatch。
+- **外部 AOSP 证据**：Android 30 JSONObject.java / JSONTokener.java / JSONStringer.java，链接见 01C 初核文档。
+- **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
