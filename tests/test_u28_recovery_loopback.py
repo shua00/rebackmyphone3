@@ -3,7 +3,7 @@
 These tests intentionally reproduce the current recovery dispatch behavior; they
 are not assertions that sending to an unverified route is the desired contract.
 Run locally from the repository root with:
-    python -m unittest tests.test_u28_recovery_loopback -v
+    python -m unittest discover -s tests -p 'test_u28_recovery_loopback.py' -v
 """
 import os
 import socket
