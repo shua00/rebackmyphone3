@@ -1,7 +1,11 @@
 name: U-28 recovery loopback audit tests
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U28_LOOPBACK_RUN
 
 permissions:
   contents: read
@@ -9,7 +13,7 @@ permissions:
 jobs:
   u28-loopback:
     name: U-28 SQLite and UDP loopback harness
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
