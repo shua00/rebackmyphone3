@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SECRET = "u03-fragment-expiry-secret"
 
 
-def _import_server2(source_path):
-    spec = importlib.util.spec_from_file_location("u03_isolated_server2", source_path)
+def _import_server2(source_path, module_name):
+    spec = importlib.util.spec_from_file_location(module_name, source_path)
     if spec is None or spec.loader is None:
         raise RuntimeError("cannot load isolated server2")
     module = importlib.util.module_from_spec(spec)
@@ -47,8 +47,10 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
     def setUpClass(cls):
         cls._module_root = tempfile.TemporaryDirectory(prefix="u03-server-import-")
         root = Path(cls._module_root.name)
-        source_copy = root / "server2.py"
-        shutil.copy2(ROOT / "server2.py", source_copy)
+        receiver_copy = root / "server2-receiver.py"
+        sender_copy = root / "server2-sender.py"
+        shutil.copy2(ROOT / "server2.py", receiver_copy)
+        shutil.copy2(ROOT / "server2.py", sender_copy)
         sys.path.insert(0, str(ROOT))
         env_names = (
             "DF_CHAT_DB_PATH", "DF_CHAT_DIAG_LOG_PATH", "DF_CHAT_MODE",
@@ -65,7 +67,8 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
                 "DF_RESCUE_DIAG_LOG_PATH": str(root / "rescue-import.log"),
                 "DF_SERVER2_DIAG_LOG_PATH": str(root / "server2-import.log"),
             })
-            cls.server2 = _import_server2(source_copy)
+            cls.server2 = _import_server2(receiver_copy, "u03_receiver_server2")
+            cls.sender_service = _import_server2(sender_copy, "u03_sender_server2")
         finally:
             for key, value in previous.items():
                 if value is None:
@@ -76,11 +79,12 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         sys.path = [entry for entry in sys.path if entry != str(ROOT)]
-        logger = getattr(cls.server2, "SERVER2_DIAG_LOGGER", None)
-        if logger is not None:
-            for handler in list(logger.handlers):
-                logger.removeHandler(handler)
-                handler.close()
+        for module in (cls.server2, cls.sender_service):
+            logger = getattr(module, "SERVER2_DIAG_LOGGER", None)
+            if logger is not None:
+                for handler in list(logger.handlers):
+                    logger.removeHandler(handler)
+                    handler.close()
         cls._module_root.cleanup()
 
     def setUp(self):
@@ -108,9 +112,25 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
         module._diag_event = lambda *args, **kwargs: None
         module.record_peer = lambda *args, **kwargs: True
         module._remove_chat_fallback_for_message = lambda *args, **kwargs: None
+
+        sender_module = self.sender_service
+        sender_module.CHAT_DEDUP_DB = self.sender_db
+        sender_module.PEER_NODE_ID = self.sender_id
+        sender_module.RESCUE_SECRET = SECRET
+        sender_module.print_lock = threading.Lock()
+        sender_module.UDP_CHAT_SEND_LOCK = threading.Lock()
+        sender_module._V2_RECOVERY_RETRY_LOCK = threading.RLock()
+        sender_module._V2_RECOVERY_RETRY_PEERS = set()
+        sender_module._V2_RECOVERY_INFLIGHT = set()
+        sender_module._diag_event = lambda *args, **kwargs: None
+
         self.relay = _DropFinalAckRelay(self.receiver)
 
+        core.ensure_outbox_retry_schema(self.sender_db)
         core.ensure_outbox_retry_schema(self.receiver_db)
+        self.assertTrue(core.record_peer(
+            self.sender_db, "server2", self.receiver_id, "android",
+            "android-main", "127.0.0.1", 8888, "active"))
         self.fragments = core.fragment_chat_message(
             self.message_id, self.receiver_id, self.body, self.created_at_ms)
         self.assertGreater(len(self.fragments), 8)
@@ -157,12 +177,8 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
             conn.commit()
         finally:
             conn.close()
-        sent = core.send_outgoing_fragment_window(
-            self.sender, self.sender_db, "server2", self.message_id,
-            self.receiver_id, self.body, self.created_at_ms,
-            ("127.0.0.1", 8888), self.sender_id, "server2",
-            self.sender_id, SECRET, mark_attempt=True)
-        self.assertEqual(1, sent, "all-ACK bitmap must send only the final-fragment probe")
+        self.sender_service._resume_pending_v2_for_peer(
+            self.sender, self.receiver_id, ("127.0.0.1", 8888), recovery_event=False)
         raw, source = self.receiver.recvfrom(1200)
         envelope = core.decode_packet(raw, SECRET)
         self.assertEqual("chat.fragment", envelope["type"])
@@ -208,7 +224,8 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
                          "initial final chat.ack was generated but deliberately dropped")
 
         # Positive control: while the complete 30-minute fragment tombstone still exists,
-        # the sender's final-fragment probe makes the receiver re-emit chat.ack.
+        # the real server2 recovery worker sends the final-fragment probe and the receiver
+        # re-emits chat.ack.
         self._send_completion_probe(expect_fragment_ack=False)
         self.assertEqual(2, len(self.relay.final_acks))
 
@@ -225,7 +242,7 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
         finally:
             conn.close()
 
-        # After expiry, the same production sender helper still sends only the tail.
+        # After expiry, the same production server2 recovery worker still sends only the tail.
         # The Python receiver starts a fresh partial session with that one fragment,
         # emits only fragment.ack, and never reaches whole-message reassembly/final ACK.
         self._send_completion_probe(expect_fragment_ack=True)
