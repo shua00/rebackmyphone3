@@ -688,6 +688,42 @@ public class TrackingServiceCrossCallbackReconciliationTest {
     }
 
 
+    @Test
+    public void manualRefreshOnUnchangedWifiPathPreservesPrimaryListenerRetryBudget()
+            throws Exception {
+        ServiceController<TestTrackingService> controller = registeredService();
+        TestTrackingService service = controller.get();
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences featurePrefs = context.getSharedPreferences(
+                "device_finder_prefs", android.content.Context.MODE_PRIVATE);
+        boolean previousFeature = featurePrefs.getBoolean("lan_file_transfer_enabled", false);
+        try {
+            featurePrefs.edit().putBoolean("lan_file_transfer_enabled", true).commit();
+            setField(service, "wifiLanFingerprint", "NO_WIFI");
+            setField(service, "isListeningForRescue", true);
+            LanChatListenerRetryBackoff backoff =
+                    (LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff");
+            for (int i = 0; i < LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES; i++) {
+                backoff.recordFailure();
+            }
+            assertFalse(backoff.shouldRetry());
+
+            Method refresh = TrackingService.class.getDeclaredMethod("refreshLanTransferDiscoveryNow");
+            refresh.setAccessible(true);
+            refresh.invoke(service);
+
+            assertEquals("manual refresh with the same Wi-Fi fingerprint is not a Path change",
+                    LanChatListenerRetryBackoff.MAX_CONSECUTIVE_FAILURES,
+                    backoff.failureCount());
+            assertFalse("unchanged path must not reopen an exhausted retry budget",
+                    backoff.shouldRetry());
+        } finally {
+            featurePrefs.edit().putBoolean("lan_file_transfer_enabled", previousFeature).commit();
+            controller.destroy();
+        }
+    }
+
+
     private static java.net.Inet4Address chatPlanAddress(LanChatListenerPathPlan plan) {
         return plan == null ? null : plan.primary().localAddress;
     }

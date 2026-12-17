@@ -4949,7 +4949,8 @@ public class TrackingService extends Service implements LocationListener {
     private void refreshLanTransferDiscoveryNow() {
         if (serviceDestroyed || !LanTransferFeature.isEnabled(this)) return;
         synchronized (lanPathReconcileLock) {
-            lanChatListenerRetryBackoff.resetForPathChange();
+            // A user refresh is not proof of a Path change. Preserve the Listener retry
+            // budget unless the shared Path Plan/fingerprint reconciliation detects a change.
             // Keep every active Path Plan reconciliation behind the same pre/post Wi-Fi
             // fingerprint boundary. A direct Plan refresh can retire the primary Listener
             // and advance wifiLanFingerprint before Peer trust invalidation sees the change.
