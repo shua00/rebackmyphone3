@@ -975,3 +975,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u20-snapshot-fingerprint-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50186631496/artifacts/17177671600)，ID `17177671600)，SHA-256 `9e81d75951b48961327d275074f7ee350d7dc245235fc020562c050e0abff7ce`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-21（`getOnlyFreshPeerRouteBinding` 与 Lifecycle 超限异常原子回滚/状态不变量）；U-20 不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 66. U-21 only-fresh route binding / Lifecycle 容量原子性直接测试完成（2026-12-18）
+
+- **第二十八阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_EIGHTH_STAGE_U21_ROUTE_LIFECYCLE_ATOMICITY_20261218.md`，提交 `e9ebe639a6246dc24783e31997bb5f389e4bf7a4`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanChatPathRegistry.java`、`LanPathLifecycle.java`、`LanPathGenerationRegistry.java` source blobs 均与基线一致。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanOnlyFreshPeerRouteBindingAuditTest.java`、`app/src/test/java/com/example/devicefinder/LanPathLifecycleCapacityAtomicityAuditTest.java`；专用 workflow `.github/workflows/u21-route-lifecycle-audit.yml`；marker `.audit/U21_ROUTE_LIFECYCLE_RUN`。
+- **最终 Run**：[50187148993](https://github.com/shua00/rebackmyphone3/actions/runs/50187148993)，head SHA `fa474defe5a1b9fa4172b3ffb3f21497c5e9efa9`，`completed / success`。JDK17、Gradle8.4；6 个 JUnit 方法所在测试任务通过，唯一 job 所有步骤终态 success。
+- **运行事实**：getOnlyFreshPeerRouteBinding 对唯一 fresh unicast path 返回匹配 listener/route binding；零路径/多 unicast path/过期 route 返回 null；broadcast ingress 不计为第二条 unicast path；多路径时显式 path lookup 仍可用。Lifecycle 在 1024 identity cap 下拒绝新增 identity 时，current Snapshot、revision、tracked count、全部原 PathVersion 不变；超限初始 plan 不产生任何 tracked identity。
+- **结论/评级**：U-21 本轮测试缺口已关闭，Low / Test coverage gap closed；不是已确认 runtime defect。未覆盖 generation Long.MAX_VALUE retirement overflow、并发压力、TrackingService 真实发送链或真机 UDP。
+- **Artifact**：[u21-route-lifecycle-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50187148993/artifacts/17176903719)，ID `17176903719`，SHA-256 `f59638983e15d61af400a8aef52d89a55a264724089034d51e1dcfbaa6a8a932`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-22（legacy `setTargets` pending state 与非零 discovery deadline 的字段一致性及调度器可达影响）；U-21 不单独修复，留待全量验证后统一根因归并与集中修复设计。
