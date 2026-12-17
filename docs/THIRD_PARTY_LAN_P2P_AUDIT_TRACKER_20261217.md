@@ -581,3 +581,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **未执行**：真实项目模块测试、loopback UDP、多进程服务拓扑确认、GitHub Actions、Android build、APK、设备验收。
 - **工作流限制**：`.github/workflows/build.yml` 顶部明确写有 `do not start this workflow`，本阶段未 dispatch。
 - 无源码/测试源码修改，无修复或合并。
+
+
+
+## 39. U-36 拓扑可达性与 U-28 lease 入口再核验完成（2026-12-17）
+
+- **第四阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_FOURTH_STAGE_TOPOLOGY_20261217.md`。
+- **报告提交**：`770d067fa40d0d56360670190691a27569157d3d`。
+- **统一矩阵更新**：`docs/audit-reviews/UNIFIED_PRELIMINARY_FINDINGS_MATRIX_20261217.md`，提交 `6f218c6643b26fc4ef2f5d9f8cccff9b08221e28`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **U-36 拓扑结果**：server2/rescue2 默认可能共享同目录 `chat_dedup.sqlite3`，但 scope 分别为 `server2`、`rescue2`；chat.py 默认 `chat_history.sqlite3` 且 scope 为 `chat.py`。ACK 匹配以 scope/message/peer/endpoint 为联合条件。正常服务分工没有证据表明多个进程会处理同一 scope 的同一 Outbox 行。第三阶段两进程模型仍证明 RLock 不跨进程，但其业务窗口只在同 scope 多进程共享 DB 等条件下可达。建议 U-36 降为 Low/条件性架构风险；不认定默认部署存在 ACK 错误接受/丢失。
+- **U-28 入口结果**：recovery loader SQL 本身缺 active+lease predicate；常规 due-peer scan 上游含 active+unexpired lease gate，首次发送路径也含该条件。恢复 scan/挑战确认与最终 UDP dispatch 之间仍可能发生 lease 到期，最终发送处没有再次检查。保留 Medium，但限定为 lease expiry race/helper contract gap；未证明实际过期后 UDP 发包。
+- **验证边界**：本阶段仅固定基线静态源码/调用链审阅；没有真实模块执行、loopback UDP、项目测试、CI、构建、APK、部署或真机测试。
+- **下一批**：建立真实项目模块级 U-28 harness，验证 scan 后 lease 过期不得发包，并包含 active lease 正向控制、endpoint 更新、短消息与分片；CI workflow 仍禁止启动。
+- **纪律**：仅审计分支文档更新；未修改生产/测试源码、未修复、未合并。
