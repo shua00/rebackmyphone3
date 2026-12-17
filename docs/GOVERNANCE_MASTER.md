@@ -1374,3 +1374,17 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - Armbian minimal artifact ID `17064984291`，ZIP 123,281 bytes，SHA256 `5f573b7e019badd2e2c5d83dbcd78666c35f22fa31b04c321f9e6a27baf1122f`；包内部署候选 ZIP 122,911 bytes，SHA256 `48640c6ce7a6989df2f98e2ce3207bef2db4e6c5e95f348dc1aa264c513fcdbe`。仅构建与校验，未部署。
 - 生产分支本次仍仅更新治理文档；runtime、tests、workflow、Python 服务未修改。未安装 APK、未部署、未真机测试、未合并任何候选到生产。CI_PASSED 不等于 DEVICE_VERIFIED，也不代表 Stage 0 / Phase 0 Step 1 Exit；PR/候选状态与生产同步授权独立。
 - 下一步：保持单一隔离候选，继续对整合后的 Listener lifecycle 与 Backoff 交互进行反向审计；真机安装/测试须由用户明确安排。
+
+
+### 2026-12-17 Recovery + INIT-04 Path Fingerprint / Backoff 交互修复与 Run #4046 验收
+
+- 隔离整合分支：`test/lan-p2p-recovery-init04-integration-20261217`，最终 CI HEAD `890b16b5d14e805882d5183286bf835bd2346779`。本轮源码修复提交 `fbf94b926b1c4709090df3f888ef0afc8ea59b07`，测试覆盖提交 `42fb71692333baab9b21973bd30fa5ccb7ae1680`，Python 源码契约修正提交 `b5c3bd5069a8da0507c377bb883088d6281ba379` 与语法修正提交 `38bb3aaaed3320857360a984395a58be98e85185`，CI Android gate 提交 `890b16b5d14e805882d5183286bf835bd2346779`。
+- 根因：`refreshLanChatListenerPathPlan()` 可能在 `refreshWifiLanTransport()` 完成 fingerprint 比较前触发 Listener restart 并更新 `wifiLanFingerprint`，使后续比较读到已更新值，掩盖旧→新 Wi-Fi LAN fingerprint 变化。旧 Listener/Path 已撤销时，Peer route trust 与 discovery 状态可能因此残留。
+- 修复：在 Path Plan reconciliation 前保存 fingerprint 快照；只有完整且真实变化的 fingerprint 才触发 trust invalidation；`ERROR` / `UNAVAILABLE` 与首次 observation 不构成变化。若 Path Plan 已推进 Listener generation，则不重复 restart，但仍执行一次 `invalidatePeerRouteTrust()` 并重置 `lastPeerDiscoveryAt`；若 generation 未推进，则保持原 fingerprint-driven restart 路径。未改变 Backoff 阶梯/时间、协议、扫描策略或 Path Plan。
+- 测试：覆盖首次 observation、不变 fingerprint、不可用 fingerprint、真实变化且 generation 已推进；并保留此前 Listener replacement / Peer Backoff 隔离与真实 UDP ACK ingress 认证边界测试。
+- CI 过程透明记录：#4043（ID `49944488617`）因 Python 源码契约仍绑定旧表达式失败；#4044（ID `49944787069`）因新增 Python 契约断言的引号转义错误导致 SyntaxError；修正后 #4045（ID `49945294956`）10 个 jobs 全部成功，但 Android build 被该分支的原有路径门控跳过。随后将该隔离整合分支加入 workflow 的 Android build allowlist，确保候选本身也执行 Android 测试与 APK 构建。
+- 最终 Run [#4046](https://github.com/shua00/rebackmyphone3/actions/runs/49945508707)，ID `49945508707`，精确绑定 HEAD `890b16b5d14e805882d5183286bf835bd2346779`，completed/success，10/10 jobs success。Android 日志确认 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:assembleRelease` 实际执行成功；Debug build 成功（2m32s），Release build 成功（19s）。Python 761 tests passed（2 skipped）；Windows Socket Binding、server2 Windows lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics、Armbian minimal package 全部成功。
+- APK Artifact `app-diagnostic-and-slim-apks` ID `17067052716`，ZIP 938,124 bytes，SHA256 `84978608847abb1b4ea58734fe8c24971f232d529823630a0cba2e5df79b15d5`。Diagnostic Debug APK 565,110 bytes，SHA256 `ec14344d721f49a43e07efaf39c73029005a7c03c2c05e986e6d8fbfdeca5173`；Slim unsigned Release APK 380,679 bytes，SHA256 `03a482fe7bc4fa6b874a6e999ef653603bada17da23c52896508e1ce8599653d`。已下载解压并独立计算哈希；Release 未签名。
+- Armbian artifact `server2-armbian-minimal-candidate` ID `17065264238`，外层 ZIP 123,281 bytes，SHA256 `2bad7a1fac1c61ab11de9865b5a6a91cf1ed428ede004ea378f655a8b1ef5ea0`；内部最小部署候选 ZIP 122,911 bytes，SHA256 `48640c6ce7a6989df2f98e2ce3207bef2db4e6c5e95f348dc1aa264c513fcdbe`，内部 SHA 文件与该哈希一致。仅构建与校验，未部署。
+- 生产分支本次仍仅追加治理文档；runtime、tests、workflow、Python 服务均未修改。隔离分支 workflow 仅扩大该候选的 Android build gate。PR #10、PR #11 仍 Open/Unmerged；本隔离整合候选未合并生产。未安装 APK、未部署、未真机测试。CI_PASSED 不等于 DEVICE_VERIFIED，也不代表 Stage 0 / Phase 0 Step 1 Exit。
+- 下一步：保持唯一隔离候选；如要真机测试，先明确设备、安装包 SHA、commit、Run ID 和测试边界。不得因本次 CI 通过自动安装、部署或合并。
