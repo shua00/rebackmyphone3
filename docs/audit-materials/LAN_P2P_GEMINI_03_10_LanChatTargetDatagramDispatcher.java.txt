@@ -1,0 +1,42 @@
+AUDIT BATCH: 03 | SOURCE BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+ORIGINAL PATH: app/src/main/java/com/example/devicefinder/LanChatTargetDatagramDispatcher.java
+SOURCE BLOB SHA: d8d375e9e53b5f7e3d0a4dc3800d4ee302b99a45
+SOURCE PHYSICAL LINES: 34
+SOURCE CHARACTERS: 1395
+===== BEGIN ORIGINAL SOURCE =====
+package com.example.devicefinder;
+
+/**
+ * The production target-level dispatch seam: serialize the final durable ACK check with
+ * exactly one datagram send. Socket/path authorization remains owned by the supplied sender
+ * callback (TrackingService keeps its existing LanChatDispatchContext and Path Gate).
+ */
+final class LanChatTargetDatagramDispatcher {
+    interface DatagramSend {
+        void send() throws Exception;
+    }
+
+    private final LanChatTargetDispatchCoordinator coordinator;
+
+    LanChatTargetDatagramDispatcher(LanChatTargetDispatchCoordinator coordinator) {
+        if (coordinator == null) throw new IllegalArgumentException("coordinator required");
+        this.coordinator = coordinator;
+    }
+
+    <T> T runExclusive(String messageId, String peerId,
+            LanChatTargetDispatchGate.Operation<T> mutation) throws Exception {
+        return coordinator.runExclusive(messageId, peerId, mutation);
+    }
+
+    boolean dispatchIfPending(String messageId, String peerId, int fragmentIndex,
+            boolean completionProbe, DatagramSend send) throws Exception {
+        if (send == null) throw new IllegalArgumentException("datagram sender required");
+        return coordinator.dispatchIfPending(messageId, peerId, fragmentIndex,
+                completionProbe, () -> {
+                    send.send();
+                    return true;
+                });
+    }
+}
+
+===== END ORIGINAL SOURCE =====
