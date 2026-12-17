@@ -780,3 +780,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u06-outbox-wake-log](https://github.com/shua00/rebackmyphone3/actions/runs/50177753808/artifacts/17172846800)，ID `17172846800`，SHA-256 `0e45c5a5b77487aef25ac746d8988e57c6c03b8e9bda0b387e2a31b174fc5694`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`build.yml` 未触发。
 - **下一门槛**：继续全量验证 U-07（server2 recovery worker stop_event / executor / HTTP socket shutdown 生命周期）；U-06 暂不单独修复，留待全量验证后统一根因归并和修复设计。
+
+
+## 52. U-07 server2 recovery worker / shutdown 生命周期验证完成（2026-12-18）
+
+- **第十四阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_FOURTEENTH_STAGE_U07_SERVER2_SHUTDOWN_20261218.md`，提交 `2d0939dcf0e710e2cb7c00a033e7dac1e3a80a32`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；server2.py blob `a34de7b1cd28ce62858fb3b355f7296106b540ef`；lan_p2p_core.py blob `b027656adec09dc84125783fd5ac9105fa62fb09`。
+- **测试实现**：`tests/test_u07_server2_shutdown_lifecycle.py`；专用 workflow `.github/workflows/u07-server2-shutdown-audit.yml`；marker `.audit/U07_SERVER2_SHUTDOWN_RUN`。
+- **最终 Run**：[50178007174](https://github.com/shua00/rebackmyphone3/actions/runs/50178007174)，head SHA `4b58ce98e88067e4e9886c4362332ffb84084eb9`，`completed / success`。唯一 Job 所有步骤成功。
+- **测试结果**：Python 3.13.18；py_compile 成功；`Ran 4 tests in 0.929s / OK`。覆盖真实 recovery loop 等待、真实 signal handler、supervisor 调用参数，以及 start_server 资源清理源码检查。
+- **确认事实**：worker 在 wait(None) 时仅设置 stop event 不会退出；signal handler 关闭 UDP socket但不唤醒 recovery event；supervisor 未传 stop_event；start_server 没有显式关闭 HTTP server socket 或 shutdown executor 的 finally 路径。
+- **证据边界**：尚未在独立 OS 进程中注入真实 SIGTERM/CTRL_BREAK，也未验证活跃 HTTP 请求 drain 和实际进程退出时延。故 U-07 维持 Medium，不夸大为所有部署必然无法退出。
+- **Artifact**：[u07-server2-shutdown-log](https://github.com/shua00/rebackmyphone3/actions/runs/50178007174/artifacts/17173601740)，ID `17173601740`，SHA-256 `f1918d18a1cae308f219ac6077c22dd5a195301d8b792f68ec6decc098cc3dc2`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`build.yml` 未触发。
+- **下一门槛**：继续验证 U-08（server2 对 active chat.ack 无条件覆写 peer_type/service_id）；U-07 暂不单独修复，留待全量验证后统一根因归并和修复设计。
