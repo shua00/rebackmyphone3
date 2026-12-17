@@ -1,0 +1,143 @@
+01C THIRD-PARTY AUDIT MATERIAL — SOURCE FILE
+Fixed source commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+Original path: app/build.gradle
+Git blob SHA: f9158893c8159ccee757995073b0b616cd085ff8
+Original physical line count: 133
+Completeness: COMPLETE FILE; terminal newline excluded from line count.
+Source bytes are reproduced as returned by GitHub; no code edits or annotations are inserted into the source body below.
+----- BEGIN ORIGINAL SOURCE -----
+plugins {
+    id 'com.android.application'
+}
+
+// Diagnostics are enabled for development/acceptance builds by default.
+// Release slimming: ./gradlew assembleRelease -PincludeDiagnostics=false
+// CI verifies both variants; keep the opt-out build path free of diagnostics package classes.
+def includeDiagnostics = providers.gradleProperty("includeDiagnostics")
+        .map { it.toBoolean() }.getOrElse(true)
+
+// Build identity is metadata only. It uses public Git/GitHub environment data;
+// no signing key, token, Secret, external service, or additional dependency is required.
+def readGitOutput = { List<String> gitArgs ->
+    try {
+        def command = ["git", "-C", rootProject.projectDir.absolutePath] + gitArgs
+        def process = new ProcessBuilder(command).redirectErrorStream(true).start()
+        def output = process.inputStream.getText("UTF-8").trim()
+        return process.waitFor() == 0 ? output : null
+    } catch (Exception ignored) {
+        return null
+    }
+}
+
+def githubActions = System.getenv("GITHUB_ACTIONS") == "true"
+def buildSource = githubActions ? "github_actions" : "local"
+def githubRunId = System.getenv("GITHUB_RUN_ID") ?: "none"
+def githubRunAttempt = System.getenv("GITHUB_RUN_ATTEMPT") ?: "none"
+def suppliedCommit = System.getenv("GITHUB_SHA")
+def gitCommit = suppliedCommit ?: readGitOutput(["rev-parse", "--verify", "HEAD"]) ?: "unknown"
+if (!(gitCommit ==~ /[0-9a-fA-F]{40,64}/)) {
+    gitCommit = "unknown"
+}
+def gitStatus = readGitOutput(["status", "--porcelain", "--untracked-files=normal"])
+def buildDirty = gitStatus == null ? "unknown" : (gitStatus.isEmpty() ? "false" : "true")
+def buildEpochMillis = System.currentTimeMillis()
+def buildTimeUtc = java.time.format.DateTimeFormatter
+        .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+        .withZone(java.time.ZoneOffset.UTC)
+        .format(java.time.Instant.ofEpochMilli(buildEpochMillis))
+def buildTimeUtc8 = java.time.format.DateTimeFormatter
+        .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
+        .withZone(java.time.ZoneOffset.ofHours(8))
+        .format(java.time.Instant.ofEpochMilli(buildEpochMillis))
+def quoteBuildConfig = { String value ->
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+android {
+    namespace 'com.example.devicefinder'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.example.devicefinder"
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+        manifestPlaceholders = [diagnosticsEnabled: includeDiagnostics.toString()]
+        buildConfigField "boolean", "DIAGNOSTICS_ENABLED", includeDiagnostics.toString()
+
+        // Preserve the existing GMT+8 human-readable version label.
+        // Format: YYYYMMDD-HHmm, e.g. 20261203-1404.
+        def buildTimeFormat = new java.text.SimpleDateFormat("yyyyMMdd-HHmm")
+        buildTimeFormat.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
+        def buildTime = buildTimeFormat.format(new java.util.Date())
+        buildConfigField "String", "AUTO_BUILD_VERSION", quoteBuildConfig(buildTime)
+
+        buildConfigField "String", "BUILD_SOURCE", quoteBuildConfig(buildSource)
+        buildConfigField "String", "GIT_COMMIT", quoteBuildConfig(gitCommit)
+        buildConfigField "String", "BUILD_TIME_UTC", quoteBuildConfig(buildTimeUtc)
+        buildConfigField "String", "BUILD_TIME_UTC8", quoteBuildConfig(buildTimeUtc8)
+        buildConfigField "String", "BUILD_RUN_ID", quoteBuildConfig(githubActions ? githubRunId : "none")
+        buildConfigField "String", "BUILD_RUN_ATTEMPT", quoteBuildConfig(githubActions ? githubRunAttempt : "none")
+        buildConfigField "String", "BUILD_DIRTY", quoteBuildConfig(buildDirty)
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    // Variant is part of the identity so debug and release artifacts cannot collide.
+    // Timestamp also distinguishes repeated local builds of the same commit/variant.
+    applicationVariants.all { variant ->
+        def variantName = variant.name
+        def runPart = githubActions
+                ? "run-" + githubRunId + "-attempt-" + githubRunAttempt
+                : "local"
+        def buildId = buildSource + "-" + runPart + "-" + gitCommit + "-" + buildEpochMillis + "-" + variantName
+        variant.buildConfigField "String", "BUILD_VARIANT", quoteBuildConfig(variantName)
+        variant.buildConfigField "String", "BUILD_ID", quoteBuildConfig(buildId)
+    }
+
+    sourceSets {
+        main {
+            // The diagnostic UI, probes, report/history stores and batch spool are optional.
+            // The tiny LAN runtime-state bridge stays in core because TrackingService publishes
+            // lifecycle snapshots through it; it has no UI, storage, worker or network behavior.
+            if (!includeDiagnostics) {
+                java.exclude 'com/example/devicefinder/diagnostics/**'
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Required for generated BuildConfig.java fields.
+    buildFeatures {
+        buildConfig true
+    }
+
+    // Robolectric runs against the Android framework in the local JVM test task.
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            testLogging {
+                events "failed"
+                showStandardStreams = true
+            }
+        }
+    }
+}
+
+dependencies {
+    // Test-only dependencies: never packaged into the production APK.
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.12.2'
+}
+
+----- END ORIGINAL SOURCE -----
