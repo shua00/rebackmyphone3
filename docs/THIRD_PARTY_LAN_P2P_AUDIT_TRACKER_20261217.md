@@ -794,3 +794,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u07-server2-shutdown-log](https://github.com/shua00/rebackmyphone3/actions/runs/50178007174/artifacts/17173601740)，ID `17173601740`，SHA-256 `f1918d18a1cae308f219ac6077c22dd5a195301d8b792f68ec6decc098cc3dc2`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`build.yml` 未触发。
 - **下一门槛**：继续验证 U-08（server2 对 active chat.ack 无条件覆写 peer_type/service_id）；U-07 暂不单独修复，留待全量验证后统一根因归并和修复设计。
+
+
+## 53. U-08 server2 chat.ack peer identity 覆写运行验证完成（2026-12-18）
+
+- **第十五阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_FIFTEENTH_STAGE_U08_ACK_IDENTITY_20261218.md`，提交 `206637ef4c6f21e928485de56a20e233f4feed0c0`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；server2.py `a34de7b1cd28ce62858fb3b355f7296106b540ef`；core `b027656adec09dc84125783fd5ac9105fa62fb09`。
+- **测试实现**：`tests/test_u08_server2_ack_identity.py`；专用 workflow `.github/workflows/u08-server2-ack-identity-audit.yml`；marker `.audit/U08_SERVER2_ACK_IDENTITY_RUN`。
+- **最终 Run**：[50178321236](https://github.com/shua00/rebackmyphone3/actions/runs/50178321236)，head SHA `4ef6c3686a6d30e96fda27e8eca60af63ff0c839`，`completed / success`。唯一 Job 所有步骤成功。
+- **测试结果**：Python 3.13.18；py_compile 成功；`Ran 2 tests in 0.275s / OK`。真实 server2 `_handle_authenticated_v2_packet()` + SQLite Outbox/active route：有效 rescue2 ACK 被接受后，peer identity 从 `rescue2 / sender_peer_id` 改写为 `android / android-main`；Android positive control 保持正确。
+- **夹具校准**：首轮 Run `50178237514` 使用无效 rescue2 service_id；协议要求非 Android 的 `service_id == sender_peer_id`。修正后完整重跑通过，未改生产逻辑。
+- **结论/评级**：U-08 运行确认，Medium。确认的是有效非 Android active peer ACK 造成身份字段污染，可能影响 Android-only recipient filtering；不是未认证 ACK 绕过。
+- **Artifact**：[u08-server2-ack-identity-log](https://github.com/shua00/rebackmyphone3/actions/runs/50178321236/artifacts/17174415812)，ID `17174415812`，SHA-256 `b21f74242a68cbd11809efe2ce0b5750860a6d84af2968f6e3ea3fcd628eb9be`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`build.yml` 未触发。
+- **下一门槛**：继续验证 U-09（rescue2 诊断上传在 token 校验前读取完整 Content-Length body，且缺少压缩/解压后大小上限）；U-08 暂不单独修复，留待全量验证后统一根因归并和修复设计。
