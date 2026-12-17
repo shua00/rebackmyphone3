@@ -1,0 +1,482 @@
+# Gemini 04A source material
+# Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+# Original path: lan_p2p_core.py
+# Source blob SHA: b027656adec09dc84125783fd5ac9105fa62fb09
+# Original physical line count: 2473
+# Source character count: 113187
+# Segment: 2001-2473 (473 lines)
+# BEGIN SOURCE
+            time.sleep(delay)
+    return sent_total
+
+
+
+def packet_service_identity_matches(packet, sender_peer_id):
+    """Require ACK service identity to remain bound to its authenticated peer ID."""
+    if not isinstance(packet, dict) or not is_valid_peer_id(sender_peer_id):
+        return False
+    peer_type = packet.get("sender_peer_type")
+    if not isinstance(peer_type, str) or not peer_type.strip():
+        return False
+    expected_service_id = "android-main" if peer_type == "android" else sender_peer_id
+    return (packet.get("sender_peer_id") == sender_peer_id
+            and packet.get("service_id") == expected_service_id)
+
+
+def peer_endpoint_matches(db_path, receiver_scope, peer_id, endpoint_ip, endpoint_port):
+    """Return true only when an ACK comes from the currently recorded route for its target peer."""
+    if not receiver_scope or not peer_id or not endpoint_ip or not endpoint_port:
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        row = conn.execute("""SELECT endpoint_ip,endpoint_port,lease_expires_at,status
+            FROM lan_peers WHERE receiver_scope=? AND peer_id=?""",
+            (receiver_scope, peer_id)).fetchone()
+        return bool(row and str(row[0]) == str(endpoint_ip)
+                    and int(row[1]) == int(endpoint_port)
+                    and float(row[2]) > time.time()
+                    and str(row[3]) == "active")
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def outgoing_ack_endpoint_matches(db_path, sender_scope, message_id, peer_id,
+                                 endpoint_ip, endpoint_port):
+    """Match an ACK only to the endpoint where this fixed target was successfully sent."""
+    if not db_path or not sender_scope or not message_id or not peer_id or not endpoint_ip:
+        return False
+    try:
+        with _ACK_ENDPOINT_LOCK:
+            conn = sqlite3.connect(db_path, timeout=10)
+            try:
+                conn.execute("PRAGMA busy_timeout=10000")
+                row = conn.execute("""SELECT 1 FROM lan_outbox o
+                    JOIN lan_outbox_targets t ON t.message_id=o.message_id
+                    WHERE o.sender_scope=? AND o.message_id=? AND t.peer_id=?
+                      AND o.state NOT IN ('expired','waiting_peers')
+                      AND t.status='sent' AND t.attempt_count>0
+                      AND t.last_sent_endpoint=? LIMIT 1""",
+                    (sender_scope, message_id, peer_id,
+                     str(endpoint_ip) + ":" + str(int(endpoint_port)))).fetchone()
+                return row is not None
+            finally:
+                _safe_close(conn)
+    except Exception:
+        return False
+
+
+# Long chat messages remain one logical message. Fragment payloads are Base64 so
+# UTF-8 code points may safely cross fragment boundaries and be validated after reassembly.
+MAX_CHAT_MESSAGE_BYTES = 256 * 1024
+CHAT_FRAGMENT_RAW_BYTES = 300
+MAX_CHAT_MESSAGE_FRAGMENTS = 1024
+
+
+def fragment_chat_message(message_id, target_peer_id, body, created_at_ms=0):
+    """Build bounded authenticated-envelope fields for one logical long message."""
+    import base64
+    import hashlib
+    if not isinstance(message_id, str) or not message_id or len(message_id.encode("utf-8", errors="strict")) > 128:
+        raise ValueError("invalid message_id")
+    if type(created_at_ms) is not int or created_at_ms < 0:
+        raise ValueError("invalid created_at_ms")
+    if not is_valid_peer_id(target_peer_id):
+        raise ValueError("invalid target_peer_id")
+    if not isinstance(body, str):
+        raise ValueError("message body must be text")
+    raw = body.encode("utf-8", errors="strict")
+    if not raw or len(raw) > MAX_CHAT_MESSAGE_BYTES:
+        raise ValueError("long chat message size is outside supported range")
+    digest = hashlib.sha256(raw).hexdigest()
+    count = (len(raw) + CHAT_FRAGMENT_RAW_BYTES - 1) // CHAT_FRAGMENT_RAW_BYTES
+    if count > MAX_CHAT_MESSAGE_FRAGMENTS:
+        raise ValueError("too many chat fragments")
+    result = []
+    for index in range(count):
+        chunk = raw[index * CHAT_FRAGMENT_RAW_BYTES:(index + 1) * CHAT_FRAGMENT_RAW_BYTES]
+        result.append({
+            "type": "chat.fragment",
+            "message_id": message_id,
+            "target_peer_id": target_peer_id,
+            "created_at_ms": int(created_at_ms),
+            "fragment_index": index,
+            "fragment_count": count,
+            "total_bytes": len(raw),
+            "sha256": digest,
+            "fragment_data": base64.b64encode(chunk).decode("ascii"),
+        })
+    return result
+
+
+def assemble_chat_fragments(fragments):
+    """Validate and reassemble fragments; return one UTF-8 body or raise ValueError."""
+    import base64
+    import hashlib
+    if not isinstance(fragments, (list, tuple)) or not fragments:
+        raise ValueError("no chat fragments")
+    first = fragments[0]
+    required = ("message_id", "target_peer_id", "fragment_count", "total_bytes", "sha256")
+    if not isinstance(first, dict) or any(key not in first for key in required):
+        raise ValueError("invalid fragment metadata")
+    if (not isinstance(first["message_id"], str) or not first["message_id"]
+            or len(first["message_id"].encode("utf-8", errors="strict")) > 128
+            or not is_valid_peer_id(first["target_peer_id"])):
+        raise ValueError("invalid fragment identity")
+    count = first["fragment_count"]
+    total = first["total_bytes"]
+    digest = first["sha256"]
+    if type(count) is not int or not 1 <= count <= MAX_CHAT_MESSAGE_FRAGMENTS:
+        raise ValueError("invalid fragment count")
+    if type(total) is not int or not 1 <= total <= MAX_CHAT_MESSAGE_BYTES:
+        raise ValueError("invalid total message size")
+    expected_count = (total + CHAT_FRAGMENT_RAW_BYTES - 1) // CHAT_FRAGMENT_RAW_BYTES
+    if count != expected_count or len(fragments) != count:
+        raise ValueError("incomplete or inconsistent chat fragment count")
+    if (not isinstance(digest, str) or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)):
+        raise ValueError("invalid fragment digest")
+    if "created_at_ms" in first and (
+            type(first["created_at_ms"]) is not int or first["created_at_ms"] < 0):
+        raise ValueError("invalid fragment timestamp")
+    chunks = {}
+    for packet in fragments:
+        if not isinstance(packet, dict):
+            raise ValueError("invalid fragment")
+        if any(packet.get(key) != first[key] for key in required):
+            raise ValueError("inconsistent fragment metadata")
+        if ("created_at_ms" in first) != ("created_at_ms" in packet):
+            raise ValueError("inconsistent fragment timestamp presence")
+        if "created_at_ms" in first and packet["created_at_ms"] != first["created_at_ms"]:
+            raise ValueError("inconsistent fragment timestamp")
+        index = packet.get("fragment_index")
+        if type(index) is not int or not 0 <= index < count or index in chunks:
+            raise ValueError("duplicate or invalid fragment index")
+        encoded = packet.get("fragment_data")
+        if not isinstance(encoded, str) or len(encoded) > 400:
+            raise ValueError("invalid fragment data")
+        try:
+            chunk = base64.b64decode(encoded.encode("ascii"), validate=True)
+        except Exception as exc:
+            raise ValueError("invalid fragment base64") from exc
+        expected_length = (CHAT_FRAGMENT_RAW_BYTES if index < count - 1
+                           else total - CHAT_FRAGMENT_RAW_BYTES * (count - 1))
+        if len(chunk) != expected_length:
+            raise ValueError("invalid fragment byte length")
+        chunks[index] = chunk
+    raw = b"".join(chunks[index] for index in range(count))
+    if len(raw) != total or hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("chat message digest or length mismatch")
+    try:
+        return raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise ValueError("reassembled chat message is not valid UTF-8") from exc
+
+
+CHAT_FRAGMENT_SESSION_TTL_MS = 30 * 60 * 1000
+MAX_CHAT_FRAGMENT_SESSIONS = 32
+MAX_CHAT_FRAGMENT_CACHE_CHARS = 2 * 1024 * 1024
+MAX_FRAGMENT_DISCOVERY_TARGETS = 64
+
+
+def _ensure_chat_fragment_schema(conn):
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("""CREATE TABLE IF NOT EXISTS lan_chat_fragment_sessions (
+        receiver_scope TEXT NOT NULL,
+        sender_peer_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        fragment_count INTEGER NOT NULL,
+        total_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        first_seen_at_ms INTEGER NOT NULL,
+        expires_at_ms INTEGER NOT NULL,
+        PRIMARY KEY(receiver_scope,sender_peer_id,message_id))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS lan_chat_fragments (
+        receiver_scope TEXT NOT NULL,
+        sender_peer_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        fragment_index INTEGER NOT NULL,
+        fragment_data TEXT NOT NULL,
+        PRIMARY KEY(receiver_scope,sender_peer_id,message_id,fragment_index),
+        FOREIGN KEY(receiver_scope,sender_peer_id,message_id)
+            REFERENCES lan_chat_fragment_sessions(receiver_scope,sender_peer_id,message_id)
+            ON DELETE CASCADE)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_lan_chat_fragment_expiry "
+                 "ON lan_chat_fragment_sessions(expires_at_ms)")
+
+
+def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
+                                 packet, now_ms=None):
+    """Persist one authenticated fragment before ACK; completed sessions remain as short-lived
+    tombstones so a duplicate tail fragment can trigger another final chat.ack after ACK loss.
+    """
+    import base64
+    if not db_path or not isinstance(receiver_scope, str) or not receiver_scope:
+        return "rejected"
+    if not is_valid_peer_id(sender_peer_id) or not isinstance(packet, dict):
+        return "rejected"
+    if packet.get("type") != "chat.fragment":
+        return "rejected"
+    message_id = packet.get("message_id")
+    target_peer_id = packet.get("target_peer_id")
+    count = packet.get("fragment_count")
+    total = packet.get("total_bytes")
+    index = packet.get("fragment_index")
+    digest = packet.get("sha256")
+    created = packet.get("created_at_ms", 0)
+    encoded = packet.get("fragment_data")
+    if (not isinstance(message_id, str) or not message_id
+            or len(message_id.encode("utf-8", errors="strict")) > 128
+            or not isinstance(target_peer_id, str) or not target_peer_id
+            or type(count) is not int or not 1 <= count <= MAX_CHAT_MESSAGE_FRAGMENTS
+            or type(total) is not int or not 1 <= total <= MAX_CHAT_MESSAGE_BYTES
+            or type(index) is not int or not 0 <= index < count
+            or count != (total + CHAT_FRAGMENT_RAW_BYTES - 1) // CHAT_FRAGMENT_RAW_BYTES
+            or type(created) is not int or created < 0
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(ch not in "0123456789abcdef" for ch in digest)
+            or not isinstance(encoded, str) or not encoded or len(encoded) > 400):
+        return "rejected"
+    try:
+        raw = base64.b64decode(encoded.encode("ascii"), validate=True)
+        if base64.b64encode(raw).decode("ascii") != encoded:
+            return "rejected"
+        expected = (CHAT_FRAGMENT_RAW_BYTES if index < count - 1
+                    else total - CHAT_FRAGMENT_RAW_BYTES * (count - 1))
+        if len(raw) != expected:
+            return "rejected"
+    except Exception:
+        return "rejected"
+
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    if now < 0:
+        return "rejected"
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        _ensure_chat_fragment_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM lan_chat_fragment_sessions WHERE expires_at_ms<=?", (now,))
+        session = conn.execute("""SELECT fragment_count,total_bytes,sha256,created_at_ms
+            FROM lan_chat_fragment_sessions
+            WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?""",
+            (receiver_scope, sender_peer_id, message_id)).fetchone()
+        if session is not None and session != (count, total, digest, created):
+            _safe_rollback(conn)
+            return "rejected"
+        if session is None:
+            sessions = conn.execute(
+                "SELECT COUNT(*) FROM lan_chat_fragment_sessions").fetchone()[0]
+            if int(sessions or 0) >= MAX_CHAT_FRAGMENT_SESSIONS:
+                _safe_rollback(conn)
+                return "rejected"
+            conn.execute("""INSERT INTO lan_chat_fragment_sessions
+                (receiver_scope,sender_peer_id,message_id,fragment_count,total_bytes,sha256,
+                 created_at_ms,first_seen_at_ms,expires_at_ms)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (receiver_scope, sender_peer_id, message_id, count, total, digest,
+                 created, now, now + CHAT_FRAGMENT_SESSION_TTL_MS))
+        existing = conn.execute("""SELECT fragment_data FROM lan_chat_fragments
+            WHERE receiver_scope=? AND sender_peer_id=? AND message_id=? AND fragment_index=?""",
+            (receiver_scope, sender_peer_id, message_id, index)).fetchone()
+        if existing is not None:
+            if existing[0] != encoded:
+                _safe_rollback(conn)
+                return "rejected"
+            received = conn.execute("""SELECT COUNT(*) FROM lan_chat_fragments
+                WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?""",
+                (receiver_scope, sender_peer_id, message_id)).fetchone()[0]
+            conn.commit()
+            return "complete_duplicate" if int(received) == count else "duplicate"
+        cached_chars = conn.execute(
+            "SELECT COALESCE(SUM(LENGTH(fragment_data)),0) FROM lan_chat_fragments").fetchone()[0]
+        if int(cached_chars or 0) + len(encoded) > MAX_CHAT_FRAGMENT_CACHE_CHARS:
+            _safe_rollback(conn)
+            return "rejected"
+        conn.execute("""INSERT INTO lan_chat_fragments
+            (receiver_scope,sender_peer_id,message_id,fragment_index,fragment_data)
+            VALUES(?,?,?,?,?)""",
+            (receiver_scope, sender_peer_id, message_id, index, encoded))
+        received = conn.execute("""SELECT COUNT(*) FROM lan_chat_fragments
+            WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?""",
+            (receiver_scope, sender_peer_id, message_id)).fetchone()[0]
+        conn.commit()
+        return "completed" if int(received) == count else "stored"
+    except Exception as exc:
+        if conn is not None:
+            _safe_rollback(conn)
+        raise LanP2PStorageError("failed to persist incoming LAN chat fragment") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def load_incoming_chat_fragments(db_path, receiver_scope, sender_peer_id,
+                                 message_id, now_ms=None):
+    """Load a durable partial or complete fragment session in index order."""
+    if not db_path or not receiver_scope or not sender_peer_id or not message_id:
+        return []
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        _ensure_chat_fragment_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM lan_chat_fragment_sessions WHERE expires_at_ms<=?", (now,))
+        rows = conn.execute("""SELECT s.fragment_count,s.total_bytes,s.sha256,s.created_at_ms,
+                    f.fragment_index,f.fragment_data
+            FROM lan_chat_fragment_sessions s
+            JOIN lan_chat_fragments f ON f.receiver_scope=s.receiver_scope
+                AND f.sender_peer_id=s.sender_peer_id AND f.message_id=s.message_id
+            WHERE s.receiver_scope=? AND s.sender_peer_id=? AND s.message_id=?
+              AND s.expires_at_ms>? ORDER BY f.fragment_index""",
+            (receiver_scope, sender_peer_id, message_id, now)).fetchall()
+        conn.commit()
+        if not rows:
+            return []
+        first = rows[0]
+        return [{
+            "type": "chat.fragment",
+            "message_id": message_id,
+            "target_peer_id": "*",
+            "fragment_count": int(first[0]),
+            "total_bytes": int(first[1]),
+            "sha256": first[2],
+            "created_at_ms": int(first[3]),
+            "fragment_index": int(row[4]),
+            "fragment_data": row[5],
+        } for row in rows]
+    except Exception as exc:
+        if conn is not None:
+            _safe_rollback(conn)
+        raise LanP2PStorageError("failed to load incoming LAN chat fragments") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def build_chat_discovery_destinations(ip_addresses, own_port):
+    """Build deduplicated discovery destinations for every other LAN chat listener."""
+    try:
+        excluded_port = int(own_port)
+    except (TypeError, ValueError):
+        return []
+    ips = []
+    for value in (ip_addresses or []):
+        ip = str(value or "").strip()
+        if ip and ip not in ips:
+            ips.append(ip)
+    return [(ip, port) for ip in ips for port in LAN_CHAT_DISCOVERY_PORTS
+            if port != excluded_port]
+
+
+def supervise_recovery_worker(worker_loop, stop_event=None, on_error=None,
+                                restart_delay_seconds=1.0, sleep_fn=None):
+    """Restart a returned or failed worker loop until an optional stop is requested."""
+    sleeper = sleep_fn or time.sleep
+    while stop_event is None or not stop_event.is_set():
+        try:
+            worker_loop()
+        except Exception as exc:
+            if on_error is not None:
+                on_error(exc)
+        if stop_event is not None and stop_event.is_set():
+            break
+        sleeper(max(0.0, float(restart_delay_seconds)))
+
+
+def process_recovery_work_batch(items, handler):
+    """Process a batch and return completed items plus the unprocessed suffix.
+
+    A handler exception does not discard the current item or later work. The
+    caller owns requeue policy and receives the original exception unchanged.
+    """
+    completed = []
+    batch = list(items)
+    for index, item in enumerate(batch):
+        try:
+            handler(item)
+        except Exception as exc:
+            return completed, batch[index:], exc
+        completed.append(item)
+    return completed, [], None
+
+
+def classify_recovery_scan_error(exc):
+    """Classify a recovery scan failure by whether retrying may resolve it."""
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        message = str(current).lower()
+        if isinstance(current, sqlite3.OperationalError):
+            if any(token in message for token in (
+                    "database is locked", "database is busy", "locked",
+                    "busy", "disk i/o error", "interrupted")):
+                return "transient"
+            return "persistent"
+        if isinstance(current, OSError):
+            if getattr(current, "errno", None) in (4, 11, 16, 24):
+                return "transient"
+            return "persistent"
+        if isinstance(current, (sqlite3.IntegrityError, sqlite3.ProgrammingError)):
+            return "persistent"
+        current = current.__cause__ or current.__context__
+    return "unknown"
+
+
+def recovery_scan_retry_delay_seconds(attempt, base_seconds=1.0, max_seconds=15.0):
+    """Return bounded exponential delay for consecutive recovery scan failures."""
+    try:
+        retry_number = max(1, int(attempt))
+        base = max(0.1, float(base_seconds))
+        ceiling = max(base, float(max_seconds))
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+    return min(ceiling, base * (2 ** min(retry_number - 1, 20)))
+
+
+class LanP2PRecoveryScanError(LanP2PStorageError):
+    """A recovery scan failed at a named stage; the original error remains chained."""
+
+    def __init__(self, stage):
+        self.stage = str(stage)
+        super().__init__("LAN recovery scan failed at " + self.stage)
+
+
+def scan_recovery_peer_snapshot(db_path, sender_scope, pending_peer_ids=None,
+                                fragment_window_peers=None, socket_is_open=None,
+                                due_peer_loader=None, known_peer_loader=None):
+    """Run one deterministic recovery scan and identify the exact failing stage.
+
+    Loaders are injectable for deterministic fault tests. Defaults are resolved at
+    call time so production callers always use the current storage implementations.
+    Returns None when the listener is no longer open; otherwise returns
+    (pending_peer_ids, known_peers).
+    """
+    due_loader = due_peer_loader or list_due_outgoing_peers
+    known_loader = known_peer_loader or list_known_peer_snapshot
+    pending = set(pending_peer_ids or ())
+    fragments = set(fragment_window_peers or ())
+    stage = "socket_state_check"
+    try:
+        if socket_is_open is not None and not socket_is_open():
+            return None
+        stage = "list_due_outgoing_peers"
+        pending.update(due_loader(db_path, sender_scope, limit=500))
+        if not pending and not fragments:
+            return pending, {}
+        stage = "list_known_peer_snapshot"
+        known = {row["peer_id"]: row
+                 for row in known_loader(db_path, sender_scope, limit=500)}
+        return pending, known
+    except Exception as exc:
+        raise LanP2PRecoveryScanError(stage) from exc
+# END SOURCE
