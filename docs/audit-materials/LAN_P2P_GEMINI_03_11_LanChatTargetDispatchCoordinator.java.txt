@@ -1,0 +1,35 @@
+AUDIT BATCH: 03 | SOURCE BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+ORIGINAL PATH: app/src/main/java/com/example/devicefinder/LanChatTargetDispatchCoordinator.java
+SOURCE BLOB SHA: a29557b87d70f24c2c759ccf96fd6804d2d7aa39
+SOURCE PHYSICAL LINES: 27
+SOURCE CHARACTERS: 1346
+===== BEGIN ORIGINAL SOURCE =====
+package com.example.devicefinder;
+
+final class LanChatTargetDispatchCoordinator {
+    interface TargetState {
+        boolean isTargetAcked(String messageId, String peerId);
+        boolean isTargetFragmentAcked(String messageId, String peerId, int fragmentIndex);
+    }
+    private final LanChatTargetDispatchGate gate;
+    private final TargetState state;
+    LanChatTargetDispatchCoordinator(LanChatTargetDispatchGate gate, TargetState state) {
+        if (gate == null || state == null) throw new IllegalArgumentException("gate and state required");
+        this.gate = gate; this.state = state;
+    }
+    <T> T runExclusive(String messageId, String peerId,
+            LanChatTargetDispatchGate.Operation<T> operation) throws Exception {
+        return gate.runExclusive(messageId, peerId, operation);
+    }
+    boolean dispatchIfPending(String messageId, String peerId, int fragmentIndex,
+            boolean completionProbe, LanChatTargetDispatchGate.Operation<Boolean> dispatch) throws Exception {
+        return gate.runExclusive(messageId, peerId, () -> {
+            if (state.isTargetAcked(messageId, peerId)) return false;
+            if (fragmentIndex >= 0 && !completionProbe
+                    && state.isTargetFragmentAcked(messageId, peerId, fragmentIndex)) return false;
+            return dispatch.run();
+        });
+    }
+}
+
+===== END ORIGINAL SOURCE =====
