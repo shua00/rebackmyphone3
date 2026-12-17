@@ -601,11 +601,12 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 ## 40. U-28 endpoint provenance 定点核验与 loopback harness 编写（2026-12-17）
 
 - **第五阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_FIFTH_STAGE_U28_LOOPBACK_HARNESS_20261217.md`。
-- **统一矩阵更新**：`docs/audit-reviews/UNIFIED_PRELIMINARY_FINDINGS_MATRIX_20261217.md`，提交 `f99a5ceb6e8ffbe0416a5b11f81a98f5ddb67dfa`。
+- **统一矩阵更新**：`docs/audit-reviews/UNIFIED_PRELIMINARY_FINDINGS_MATRIX_20261217.md`，提交 `dbc88a4bbaef8f7b97cd2b1a9d6a2c230264b650`。
 - **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
 - **关键语义校正**：既有 `test_retry_only_returns_unacked_fixed_targets` 明确允许 suspect Peer 使用历史 endpoint 重试。U-28 不能再泛化为“lease 过期即不允许任何恢复发送”。
 - **新根因描述**：`scan_recovery_peer_snapshot()` 先取 due peer，再读包含历史状态的 Peer snapshot；服务恢复入口没有复核 active/lease/last_verified_at；通用 `load_pending_outgoing_for_peer()` 返回 Peer 当前 endpoint，不像专用 `load_outgoing_fragment_targets_for_peer()` 在新 route 未验证时优先 pin 到消息的 `last_endpoint`。因此 scan 与 snapshot/dispatch 间的 endpoint 更新可把旧 due eligibility 与新 suspect endpoint 组合，导致短消息或通用分片恢复路径向未验证 endpoint 发送。
 - **Harness**：新增 `tests/test_u28_recovery_loopback.py`，四个用例覆盖 active lease 正向控制、短消息 scan/snapshot race、分片 route-change、专用 fragment loader 的历史 endpoint pinning 对照。
+- **Harness 提交**：`d5d83f8df3cf3de7ad65ae3e96b0b26ec184ada6`（测试文件后续校正 endpoint predicate 断言，最终 blob SHA `bba0832a7a060d207fb14b297e14e157c470a82e`）。
 - **执行状态**：测试源码已提交，但本环境没有固定基线仓库 checkout 且网络不可达，未实际运行 SQLite/UDP loopback；仅做 AST 语法解析。未运行现有测试套件或 CI。不能写成测试通过。
 - **评级**：U-28 暂维持 Medium，限定为 endpoint provenance/pinning 不一致；未来修复应阻止未经验证的新 endpoint 替换消息级历史 endpoint，同时保留合法历史路由恢复。U-36 维持 Low/条件性架构边界。
 - **下一门槛**：在真实仓库 checkout 上运行专用 harness，核验四个用例的数据报目的地址和数量；只有执行证据成立后再讨论修复授权。现有 build workflow 继续禁止启动。
