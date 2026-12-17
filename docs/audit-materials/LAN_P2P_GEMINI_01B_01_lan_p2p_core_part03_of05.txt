@@ -1,0 +1,509 @@
+# 01B source segment 03/05
+Original source: lan_p2p_core.py
+Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+Source blob SHA: b027656adec09dc84125783fd5ac9105fa62fb09
+Original total lines: 2474
+Coverage: original lines 1001-1500 (contiguous segment; not a standalone module)
+Segment line count: 500
+Instruction: preserve original line numbering; interpret this segment together with the other four consecutive segments. Do not claim this segment alone is the complete source file.
+
+1001:     if (not db_path or not message_id or not is_valid_peer_id(peer_id)
+1002:             or type(fragment_count) is not int
+1003:             or not 1 <= fragment_count <= MAX_CHAT_MESSAGE_FRAGMENTS):
+1004:         return False
+1005:     conn = None
+1006:     try:
+1007:         conn = sqlite3.connect(db_path, timeout=10)
+1008:         conn.execute("PRAGMA busy_timeout=10000")
+1009:         ensure_outbox_retry_schema(db_path)
+1010:         conn.execute("BEGIN IMMEDIATE")
+1011:         row = conn.execute("""SELECT fragment_count,fragment_ack_bitmap,status
+1012:             FROM lan_outbox_targets WHERE message_id=? AND peer_id=?""",
+1013:             (message_id, peer_id)).fetchone()
+1014:         if row is None:
+1015:             _safe_rollback(conn)
+1016:             return False
+1017:         existing_count, bitmap, status = int(row[0] or 0), row[1] or "", row[2]
+1018:         if status == "acked":
+1019:             conn.commit()
+1020:             return True
+1021:         if existing_count not in (0, fragment_count):
+1022:             _safe_rollback(conn)
+1023:             return False
+1024:         if existing_count == fragment_count and len(bitmap) == fragment_count:
+1025:             conn.commit()
+1026:             return True
+1027:         conn.execute("""UPDATE lan_outbox_targets
+1028:             SET fragment_count=?,fragment_ack_bitmap=?
+1029:             WHERE message_id=? AND peer_id=? AND status!='acked'""",
+1030:             (fragment_count, "0" * fragment_count, message_id, peer_id))
+1031:         conn.commit()
+1032:         return True
+1033:     except Exception as exc:
+1034:         if conn is not None:
+1035:             _safe_rollback(conn)
+1036:         raise LanP2PStorageError("failed to initialize outgoing fragment ACK bitmap") from exc
+1037:     finally:
+1038:         if conn is not None:
+1039:             _safe_close(conn)
+1040: 
+1041: 
+1042: def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
+1043:                                  fragment_index, endpoint_ip, endpoint_port,
+1044:                                  now_ms=None):
+1045:     """Persist a verified fragment ACK; only the first broadcast flight may admit a new peer."""
+1046:     if (not db_path or not sender_scope or not message_id or not is_valid_peer_id(peer_id)
+1047:             or type(fragment_index) is not int or not 0 <= fragment_index < MAX_CHAT_MESSAGE_FRAGMENTS
+1048:             or not endpoint_ip or type(endpoint_port) is not int or not 1 <= endpoint_port <= 65535):
+1049:         return None
+1050:     now = int(now_ms if now_ms is not None else time.time() * 1000)
+1051:     endpoint = str(endpoint_ip) + ":" + str(endpoint_port)
+1052:     conn = None
+1053:     try:
+1054:         conn = sqlite3.connect(db_path, timeout=10)
+1055:         conn.execute("PRAGMA busy_timeout=10000")
+1056:         ensure_outbox_retry_schema(db_path)
+1057:         conn.execute("BEGIN IMMEDIATE")
+1058:         message = conn.execute("""SELECT body,state,delivery_deadline_ms
+1059:             FROM lan_outbox WHERE sender_scope=? AND message_id=?""",
+1060:             (sender_scope, message_id)).fetchone()
+1061:         if message is None:
+1062:             _safe_rollback(conn)
+1063:             return None
+1064:         body, state, deadline = message
+1065:         raw_size = len(str(body).encode("utf-8", errors="strict"))
+1066:         count = (raw_size + CHAT_FRAGMENT_RAW_BYTES - 1) // CHAT_FRAGMENT_RAW_BYTES
+1067:         if not 2 <= count <= MAX_CHAT_MESSAGE_FRAGMENTS or fragment_index >= count:
+1068:             _safe_rollback(conn)
+1069:             return None
+1070:         target = conn.execute("""SELECT fragment_count,fragment_ack_bitmap,status
+1071:             FROM lan_outbox_targets WHERE message_id=? AND peer_id=?""",
+1072:             (message_id, peer_id)).fetchone()
+1073:         if target is None:
+1074:             # Unknown broadcast recipients may join only on the first bounded 8-fragment flight.
+1075:             if state != "discovery_pending" or not deadline or now >= int(deadline) or fragment_index >= 8:
+1076:                 _safe_rollback(conn)
+1077:                 return None
+1078:             target_count = conn.execute(
+1079:                 "SELECT COUNT(*) FROM lan_outbox_targets WHERE message_id=?",
+1080:                 (message_id,)).fetchone()[0]
+1081:             if int(target_count or 0) >= MAX_FRAGMENT_DISCOVERY_TARGETS:
+1082:                 _safe_rollback(conn)
+1083:                 return None
+1084:             conn.execute("""INSERT INTO lan_outbox_targets
+1085:                 (message_id,peer_id,status,attempt_count,last_attempt_at,last_ack_at,
+1086:                  last_endpoint,last_attempt_endpoint,last_sent_endpoint,
+1087:                  fragment_count,fragment_ack_bitmap)
+1088:                 VALUES(?,?,'sent',1,?,?,?,?,?,?,?)""",
+1089:                 (message_id, peer_id, now, now, endpoint, endpoint, endpoint, count, "0" * count))
+1090:             target = (count, "0" * count, "sent")
+1091:         existing_count, bitmap, status = int(target[0] or 0), target[1] or "", target[2]
+1092:         if status == "acked":
+1093:             conn.commit()
+1094:             return bitmap if len(bitmap) == count else "1" * count
+1095:         if existing_count not in (0, count):
+1096:             _safe_rollback(conn)
+1097:             return None
+1098:         if existing_count == 0:
+1099:             bitmap = "0" * count
+1100:         if len(bitmap) != count or any(ch not in "01" for ch in bitmap):
+1101:             _safe_rollback(conn)
+1102:             return None
+1103:         updated = bitmap[:fragment_index] + "1" + bitmap[fragment_index + 1:]
+1104:         conn.execute("""UPDATE lan_outbox_targets SET fragment_count=?,fragment_ack_bitmap=?,
+1105:             last_ack_at=?,last_endpoint=?,last_sent_endpoint=?
+1106:             WHERE message_id=? AND peer_id=? AND status!='acked'""",
+1107:             (count, updated, now, endpoint, endpoint, message_id, peer_id))
+1108:         conn.commit()
+1109:         return updated
+1110:     except Exception as exc:
+1111:         if conn is not None:
+1112:             _safe_rollback(conn)
+1113:         raise LanP2PStorageError("failed to persist outgoing fragment ACK") from exc
+1114:     finally:
+1115:         if conn is not None:
+1116:             _safe_close(conn)
+1117: 
+1118: 
+1119: def load_outgoing_message(db_path, sender_scope, message_id):
+1120:     """Read the immutable durable Outbox payload for a shared-ID sender path."""
+1121:     if not db_path or not sender_scope or not message_id:
+1122:         return None
+1123:     conn = None
+1124:     try:
+1125:         conn = sqlite3.connect(db_path, timeout=10)
+1126:         conn.execute("PRAGMA busy_timeout=10000")
+1127:         row = conn.execute("""SELECT body,created_at_ms,state FROM lan_outbox
+1128:             WHERE sender_scope=? AND message_id=?""",
+1129:             (sender_scope, message_id)).fetchone()
+1130:         if row is None:
+1131:             return None
+1132:         return {"body": row[0], "created_at_ms": int(row[1]), "state": row[2]}
+1133:     except Exception as exc:
+1134:         raise LanP2PStorageError("failed to load durable LAN Outbox payload") from exc
+1135:     finally:
+1136:         if conn is not None:
+1137:             _safe_close(conn)
+1138: 
+1139: 
+1140: def load_outgoing_fragment_ack_bitmap(db_path, message_id, peer_id):
+1141:     """Return the durable selective-ACK bitmap, or None for a short/uninitialized target."""
+1142:     if not db_path or not message_id or not peer_id:
+1143:         return None
+1144:     conn = None
+1145:     try:
+1146:         conn = sqlite3.connect(db_path, timeout=10)
+1147:         conn.execute("PRAGMA busy_timeout=10000")
+1148:         row = conn.execute("""SELECT fragment_count,fragment_ack_bitmap
+1149:             FROM lan_outbox_targets WHERE message_id=? AND peer_id=?""",
+1150:             (message_id, peer_id)).fetchone()
+1151:         if row is None:
+1152:             return None
+1153:         count, bitmap = int(row[0] or 0), row[1] or ""
+1154:         return bitmap if 1 <= count <= MAX_CHAT_MESSAGE_FRAGMENTS and len(bitmap) == count else None
+1155:     except Exception as exc:
+1156:         raise LanP2PStorageError("failed to read outgoing fragment ACK bitmap") from exc
+1157:     finally:
+1158:         if conn is not None:
+1159:             _safe_close(conn)
+1160: 
+1161: 
+1162: def build_authenticated_chat_fragment_packets(message_id, target_peer_id, body,
+1163:         created_at_ms, sender_peer_id, sender_peer_type, service_id, secret, display_name=""):
+1164:     """Build authenticated, datagram-bounded packets for one fixed target."""
+1165:     fragments = fragment_chat_message(message_id, target_peer_id, body, created_at_ms)
+1166:     packets = []
+1167:     for fields in fragments:
+1168:         fields.update({
+1169:             "sender_peer_id": sender_peer_id,
+1170:             "sender_peer_type": sender_peer_type,
+1171:             "service_id": service_id,
+1172:         })
+1173:         if display_name:
+1174:             fields["display_name"] = str(display_name)
+1175:         raw = encode_packet(fields, secret)
+1176:         if len(raw) > MAX_DATAGRAM_BYTES:
+1177:             raise ValueError("chat fragment datagram exceeds protocol limit")
+1178:         packets.append(raw)
+1179:     return packets
+1180: 
+1181: 
+1182: def send_outgoing_fragment_window(sock, db_path, sender_scope, message_id, peer_id,
+1183:         body, created_at_ms, endpoint, sender_peer_id, sender_peer_type,
+1184:         service_id, secret, send_lock=None, display_name="", mark_attempt=False,
+1185:         allow_fast_retry=False):
+1186:     """Send one bounded 8-fragment flight or a final-fragment completion probe."""
+1187:     if sock is None or not endpoint or len(endpoint) != 2:
+1188:         return 0
+1189:     packets = build_authenticated_chat_fragment_packets(
+1190:         message_id, peer_id, body, created_at_ms, sender_peer_id,
+1191:         sender_peer_type, service_id, secret, display_name)
+1192:     if not initialize_outgoing_fragment_progress(db_path, message_id, peer_id, len(packets)):
+1193:         return 0
+1194:     bitmap = load_outgoing_fragment_ack_bitmap(db_path, message_id, peer_id)
+1195:     if bitmap is None or len(bitmap) != len(packets):
+1196:         return 0
+1197:     if mark_attempt and not mark_outgoing_attempt(
+1198:             db_path, message_id, peer_id, str(endpoint[0]), int(endpoint[1]),
+1199:             allow_fast_retry=allow_fast_retry):
+1200:         return 0
+1201:     first_missing = bitmap.find("0")
+1202:     if first_missing < 0:
+1203:         # Completion probes are recovery traffic, not ACK-driven window advancement.
+1204:         # Require the same durable retry admission as any other recovery resend.
+1205:         if not mark_attempt:
+1206:             return 0
+1207:         indices = [len(packets) - 1]  # receiver suppresses duplicate fragment ACKs
+1208:     else:
+1209:         if not mark_attempt and first_missing % 8 != 0:
+1210:             return 0  # ACK-driven advancement waits for the current flight to complete
+1211:         window_start = (first_missing // 8) * 8
+1212:         window_end = min(len(packets), window_start + 8)
+1213:         indices = [index for index in range(window_start, window_end)
+1214:                    if bitmap[index] == "0"]
+1215:     sent = 0
+1216:     for index in indices:
+1217:         try:
+1218:             send_outgoing_packet(sock, packets[index], endpoint, db_path,
+1219:                                  sender_scope, message_id, peer_id, send_lock=send_lock)
+1220:             sent += 1
+1221:         except Exception:
+1222:             continue
+1223:     return sent
+1224: 
+1225: 
+1226: def send_discovery_fragment_window(sock, db_path, sender_scope, message_id,
+1227:         body, created_at_ms, destinations, sender_peer_id, sender_peer_type,
+1228:         service_id, secret, send_lock=None, display_name=""):
+1229:     """Broadcast only the first 8 fragments while the bounded empty-recipient window is open."""
+1230:     if sock is None or not db_path or not sender_scope or not message_id:
+1231:         return 0
+1232:     packets = build_authenticated_chat_fragment_packets(
+1233:         message_id, "*", body, created_at_ms, sender_peer_id,
+1234:         sender_peer_type, service_id, secret, display_name)
+1235:     if not begin_outgoing_discovery_window(db_path, sender_scope, message_id):
+1236:         return 0
+1237:     sent = 0
+1238:     targets = []
+1239:     for destination in (destinations or []):
+1240:         if not isinstance(destination, (tuple, list)) or len(destination) != 2:
+1241:             continue
+1242:         ip, port = str(destination[0]), int(destination[1])
+1243:         if ip and 1 <= port <= 65535:
+1244:             targets.append((ip, port))
+1245:     targets = list(dict.fromkeys(targets))
+1246:     try:
+1247:         for raw in packets[:8]:
+1248:             for destination in targets:
+1249:                 try:
+1250:                     if send_lock is None:
+1251:                         sock.sendto(raw, destination)
+1252:                     else:
+1253:                         with send_lock:
+1254:                             sock.sendto(raw, destination)
+1255:                     sent += 1
+1256:                 except OSError:
+1257:                     continue
+1258:     finally:
+1259:         if sent == 0:
+1260:             _reset_unsent_discovery_window(db_path, sender_scope, message_id)
+1261:     return sent
+1262: 
+1263: 
+1264: def load_outgoing_fragment_targets_for_peer(db_path, sender_scope, peer_id, limit=50):
+1265:     """Load persisted long-message recipients for ACK-driven window advancement."""
+1266:     if not db_path or not sender_scope or not peer_id:
+1267:         return []
+1268:     conn = None
+1269:     try:
+1270:         conn = sqlite3.connect(db_path, timeout=10)
+1271:         conn.execute("PRAGMA busy_timeout=10000")
+1272:         rows = conn.execute("""SELECT o.message_id,o.body,o.created_at_ms,
+1273:                     t.fragment_count,t.fragment_ack_bitmap,p.endpoint_ip,p.endpoint_port,t.last_endpoint,
+1274:                     p.status,p.lease_expires_at,p.last_verified_at
+1275:             FROM lan_outbox o JOIN lan_outbox_targets t ON t.message_id=o.message_id
+1276:             LEFT JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
+1277:             WHERE o.sender_scope=? AND t.peer_id=? AND t.status!='acked'
+1278:               AND t.fragment_count>1
+1279:               AND o.state NOT IN ('delivered','expired','waiting_peers')
+1280:             ORDER BY o.created_at_ms LIMIT ?""",
+1281:             (sender_scope, sender_scope, peer_id, max(1, min(100, int(limit))))).fetchall()
+1282:         endpoint_ip = ""
+1283:         endpoint_port = 0
+1284:         result = []
+1285:         for row in rows:
+1286:             saved_endpoint = row[7] or ""
+1287:             peer_route_verified = (row[8] == "active" and float(row[9] or 0) > time.time()
+1288:                                    and float(row[10] or 0) > 0)
+1289:             # A newly verified lease supersedes stale message-scoped routing evidence.
+1290:             # Otherwise keep the endpoint pinned by this message's successful send/ACK.
+1291:             if peer_route_verified and row[5] and row[6]:
+1292:                 endpoint_ip, endpoint_port = row[5], int(row[6])
+1293:             elif ":" in saved_endpoint:
+1294:                 endpoint_ip, port_text = saved_endpoint.rsplit(":", 1)
+1295:                 try:
+1296:                     endpoint_port = int(port_text)
+1297:                 except ValueError:
+1298:                     endpoint_ip, endpoint_port = "", 0
+1299:             elif row[5] and row[6]:
+1300:                 endpoint_ip, endpoint_port = row[5], int(row[6])
+1301:             else:
+1302:                 endpoint_ip, endpoint_port = "", 0
+1303:             result.append({
+1304:                 "message_id": row[0], "body": row[1], "created_at_ms": int(row[2]),
+1305:                 "fragment_count": int(row[3]), "fragment_ack_bitmap": row[4] or "",
+1306:                 "endpoint_ip": endpoint_ip, "endpoint_port": endpoint_port,
+1307:             })
+1308:         return result
+1309:     except Exception as exc:
+1310:         raise LanP2PStorageError("failed to load outgoing fragment targets") from exc
+1311:     finally:
+1312:         if conn is not None:
+1313:             _safe_close(conn)
+1314: 
+1315: 
+1316: def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_port,
+1317:                          allow_fast_retry=True):
+1318:     """Persist a send attempt before network I/O; this is not ACK evidence.
+1319: 
+1320:     Recovery workers must revalidate the persisted backoff.
+1321: 
+1322:     The initial bounded burst may retry quickly. Background workers pass
+1323:     allow_fast_retry=False so a peer/message selected by an earlier due scan
+1324:     cannot be sent again after another dispatcher has already advanced its
+1325:     retry timestamp.
+1326:     """
+1327:     conn = None
+1328:     now_ms = int(time.time() * 1000)
+1329:     try:
+1330:         conn = sqlite3.connect(db_path, timeout=10)
+1331:         conn.execute("PRAGMA busy_timeout=10000")
+1332:         endpoint = str(endpoint_ip) + ":" + str(endpoint_port)
+1333:         cur = conn.execute("""UPDATE lan_outbox_targets SET status='sent',
+1334:             attempt_count=attempt_count+1,last_attempt_at=?,last_endpoint=?,
+1335:             last_attempt_endpoint=?,last_error=''
+1336:             WHERE message_id=? AND peer_id=? AND status!='acked' AND attempt_count<?
+1337:               AND (?=1 OR attempt_count=0 OR last_endpoint<>? OR last_attempt_at +
+1338:                    CASE attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
+1339:                      WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
+1340:                      ELSE 60000 END <= ?)
+1341:               AND EXISTS (SELECT 1 FROM lan_outbox o
+1342:                           WHERE o.message_id=lan_outbox_targets.message_id
+1343:                             AND o.state NOT IN ('delivered','expired','waiting_peers'))""",
+1344:             (now_ms, endpoint, endpoint, message_id, peer_id, MAX_OUTBOX_TARGET_ATTEMPTS,
+1345:              1 if allow_fast_retry else 0, endpoint, now_ms))
+1346:         conn.commit()
+1347:         return cur.rowcount > 0
+1348:     except Exception as exc:
+1349:         if conn is not None:
+1350:             _safe_rollback(conn)
+1351:         raise LanP2PStorageError("failed to persist LAN outbox send attempt") from exc
+1352:     finally:
+1353:         if conn is not None:
+1354:             _safe_close(conn)
+1355: 
+1356: 
+1357: 
+1358: def list_known_peers(db_path, receiver_scope, limit=100):
+1359:     """Return currently leased peers; storage failures must not masquerade as no peers."""
+1360:     conn = None
+1361:     try:
+1362:         conn = sqlite3.connect(db_path, timeout=10)
+1363:         conn.execute("PRAGMA busy_timeout=10000")
+1364:         rows = conn.execute("""SELECT peer_id,peer_type,service_id,endpoint_ip,endpoint_port,
+1365:                     last_seen_at,lease_expires_at,status
+1366:             FROM lan_peers WHERE receiver_scope=? AND lease_expires_at>?
+1367:               AND status='active'
+1368:             ORDER BY last_seen_at DESC LIMIT ?""",
+1369:             (receiver_scope, time.time(), max(1, min(500, int(limit))))).fetchall()
+1370:         return [{"peer_id": r[0], "peer_type": r[1], "service_id": r[2],
+1371:                  "endpoint_ip": r[3], "endpoint_port": r[4],
+1372:                  "last_seen_at": r[5], "lease_expires_at": r[6], "status": r[7]}
+1373:                 for r in rows]
+1374:     except Exception as exc:
+1375:         raise LanP2PStorageError("failed to load known LAN peers") from exc
+1376:     finally:
+1377:         if conn is not None:
+1378:             _safe_close(conn)
+1379: 
+1380: def list_known_peer_snapshot(db_path, receiver_scope, limit=500):
+1381:     """Return historical peer identities for immutable recipient snapshots."""
+1382:     conn = None
+1383:     try:
+1384:         conn = sqlite3.connect(db_path, timeout=10)
+1385:         conn.execute("PRAGMA busy_timeout=10000")
+1386:         rows = conn.execute("""SELECT peer_id,peer_type,service_id,endpoint_ip,endpoint_port,
+1387:                     last_seen_at,lease_expires_at,status
+1388:             FROM lan_peers WHERE receiver_scope=?
+1389:             ORDER BY last_seen_at DESC LIMIT ?""",
+1390:             (receiver_scope, max(1, min(1000, int(limit))))).fetchall()
+1391:         return [{"peer_id": r[0], "peer_type": r[1], "service_id": r[2],
+1392:                  "endpoint_ip": r[3], "endpoint_port": r[4],
+1393:                  "last_seen_at": r[5], "lease_expires_at": r[6], "status": r[7]}
+1394:                 for r in rows]
+1395:     except Exception as exc:
+1396:         raise LanP2PStorageError("failed to load LAN peer recipient snapshot") from exc
+1397:     finally:
+1398:         if conn is not None:
+1399:             _safe_close(conn)
+1400: 
+1401: def add_discovery_target(db_path, sender_scope, message_id, peer_id):
+1402:     """Add a peer only during the first bounded discovery window of an unknown-recipient message."""
+1403:     if not sender_scope or not message_id or not peer_id:
+1404:         return False
+1405:     conn = sqlite3.connect(db_path, timeout=10)
+1406:     try:
+1407:         conn.execute("PRAGMA busy_timeout=10000")
+1408:         conn.execute("BEGIN IMMEDIATE")
+1409:         row = conn.execute("SELECT state,delivery_deadline_ms FROM lan_outbox "
+1410:                            "WHERE sender_scope=? AND message_id=?",
+1411:                            (sender_scope, message_id)).fetchone()
+1412:         if row is None or row[0] != "discovery_pending":
+1413:             _safe_rollback(conn)
+1414:             return False
+1415:         now_ms = int(time.time() * 1000)
+1416:         deadline = int(row[1] or 0)
+1417:         # Only the first actual UDP dispatch may open this window. A peer
+1418:         # handshake or helper call while the message is merely queued must not.
+1419:         if not deadline or now_ms >= deadline:
+1420:             _safe_rollback(conn)
+1421:             return False
+1422:         conn.execute("""INSERT OR IGNORE INTO lan_outbox_targets
+1423:             (message_id,peer_id,status) VALUES(?,?,'pending')""", (message_id, peer_id))
+1424:         conn.commit()
+1425:         return True
+1426:     except Exception:
+1427:         _safe_rollback(conn)
+1428:         return False
+1429:     finally:
+1430:         _safe_close(conn)
+1431: 
+1432: 
+1433: def add_discovery_targets_for_peer(db_path, sender_scope, peer_id):
+1434:     """Deprecated compatibility shim; route discovery never admits message recipients.
+1435: 
+1436:     A recipient may join an empty-snapshot message only through its own authenticated
+1437:     message ACK (or the corresponding message-scoped fragment ACK path), never because
+1438:     this peer happened to complete route discovery. Keep the old helper temporarily so
+1439:     older callers fail safe while they are migrated.
+1440:     """
+1441:     conn = None
+1442:     try:
+1443:         conn = sqlite3.connect(db_path, timeout=10)
+1444:         conn.execute("PRAGMA busy_timeout=10000")
+1445:         conn.execute("BEGIN IMMEDIATE")
+1446:         _finalize_expired_discovery_windows(conn, sender_scope, int(time.time() * 1000))
+1447:         conn.commit()
+1448:         return 0
+1449:     except Exception as exc:
+1450:         if conn is not None:
+1451:             _safe_rollback(conn)
+1452:         raise LanP2PStorageError("failed to finalize LAN discovery windows") from exc
+1453:     finally:
+1454:         if conn is not None:
+1455:             _safe_close(conn)
+1456: 
+1457: def remember_peer_challenge(db_path, receiver_scope, nonce, expected_peer_id="",
+1458:                             expected_ip="", expected_port=0, ttl_seconds=5):
+1459:     """Persist a short-lived nonce bound to an optional peer identity and UDP endpoint."""
+1460:     if not db_path or not receiver_scope or not nonce:
+1461:         return False
+1462:     try:
+1463:         now = time.time()
+1464:         conn = sqlite3.connect(db_path, timeout=10)
+1465:         try:
+1466:             conn.execute("PRAGMA busy_timeout=10000")
+1467:             conn.execute("""CREATE TABLE IF NOT EXISTS lan_peer_challenges (
+1468:                 receiver_scope TEXT NOT NULL,
+1469:                 nonce TEXT NOT NULL,
+1470:                 expected_peer_id TEXT NOT NULL DEFAULT '',
+1471:                 expected_ip TEXT NOT NULL DEFAULT '',
+1472:                 expected_port INTEGER NOT NULL DEFAULT 0,
+1473:                 expires_at REAL NOT NULL,
+1474:                 PRIMARY KEY(receiver_scope, nonce)
+1475:             )""")
+1476:             conn.execute("DELETE FROM lan_peer_challenges WHERE expires_at<=?", (now,))
+1477:             conn.execute("""INSERT OR REPLACE INTO lan_peer_challenges
+1478:                 (receiver_scope,nonce,expected_peer_id,expected_ip,expected_port,expires_at)
+1479:                 VALUES(?,?,?,?,?,?)""",
+1480:                 (receiver_scope, str(nonce), str(expected_peer_id or ""),
+1481:                  str(expected_ip or ""), int(expected_port or 0),
+1482:                  now + max(1.0, min(30.0, float(ttl_seconds)))))
+1483:             conn.commit()
+1484:             return True
+1485:         finally:
+1486:             _safe_close(conn)
+1487:     except Exception:
+1488:         return False
+1489: 
+1490: 
+1491: def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
+1492:                             endpoint_ip, endpoint_port, peer_type="unknown",
+1493:                             service_id=""):
+1494:     """Atomically consume a directed nonce and activate only its bound peer route."""
+1495:     if (not db_path or not receiver_scope or not nonce or not peer_id
+1496:             or not endpoint_ip or not is_supported_peer_udp_port(endpoint_port)):
+1497:         return False
+1498:     conn = None
+1499:     try:
+1500:         now = time.time()
