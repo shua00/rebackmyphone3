@@ -32,7 +32,7 @@ class LanHotspotEventContractTests(unittest.TestCase):
         self.assertNotIn("new DatagramSocket", method)
 
     def test_shared_reconcile_captures_once_and_publishes_chat_and_transfer_under_lock(self):
-        start = self.source.index("private void refreshWifiLanTransport(String reason)")
+        start = self.source.index("private boolean refreshWifiLanTransport(String reason)")
         end = self.source.index("/** User-triggered refresh;", start)
         refresh = self.source[start:end]
         lock = refresh.index("synchronized (lanPathReconcileLock)")
