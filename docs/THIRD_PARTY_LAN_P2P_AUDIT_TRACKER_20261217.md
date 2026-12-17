@@ -521,3 +521,18 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **当前结论**：Gemini 未报告直接认证绕过或密钥泄露；只有 AUDIT-01A-001 是文件内直接确认的跨语言互操作缺陷。AUDIT-01A-002 是源码确认的容量机制风险，但能否由未认证输入触发须按调用链边界验证。003–006 均保持条件性/建议，不升级为生产已确认漏洞。
 - **后续顺序**：先做 01A 四项新发现的定点调用链/跨语言核验；与 U-01/U-27 现有证据合并，避免重复开项。再决定是否进入修复批次，修复仍需用户单独授权。
 - **边界**：本次仅归档和审计矩阵更新；未修改生产源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 35. 01A 新发现定点核验完成（2026-12-17）
+
+- **核验记录**：`docs/audit-reviews/01A_TARGETED_FINDINGS_VERIFICATION_20261217.md`。
+- **提交**：`c254793a75d8594774a05a01bb2b3a8a0a66344f`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；只读取固定基线生产源码和已有测试。
+- **U-27 调用链确认**：Transport 对 accepted socket 设置 10s timeout；解码合法 pairing control frame、检查 target/sender 后，在调用 Host handler 前执行 ReplayGuard。Host 才进行 pending session 语义查找；未知 session CANCEL 返回 null，但不会回滚 guard entry。ReplayGuard 全局 256 槽、满额 fail-closed，Host TTL 120s。合法结构的未知 session CANCEL 可消耗 quota，达到 256 后合法新 REQUEST 在 handler 前被拒绝。攻击前提包括可建立 TCP 连接、构造合法 UUID/peer ID/目标身份帧；不是任意畸形数据包即可触发。评级维持 Medium。
+- **U-27 测试缺口**：现有 ReplayGuard 单测只覆盖 sequence/session/sender/TTL；Transport 测试未覆盖 256 个未知 CANCEL、请求拒绝与 TTL 恢复。未执行新集成测试。
+- **U-01 补证**：Java `Collections.sort(String)` 与 Python `json.dumps(sort_keys=True)` 对非 BMP 扩展键存在 UTF-16/code-point 排序差异；slash escaping 已由 01B/01C/01A 独立交叉确认。当前未运行双端 byte-level/HMAC 测试。
+- **AUDIT-01A-003**：未知字段未被全量 allowlist 拒绝，且进入 canonical/HMAC；重复 JSON key 跨 Android/Python 的实际 parser 行为未执行验证，保留未决，不声称 HMAC bypass。
+- **AUDIT-01A-004**：Authenticator 的 readFully 是阻塞读取，类本身不设 timeout；已检查的生产 LanTransferTcpSession 服务端与 LanTransferTcpClient 客户端在认证前设置 15s timeout。旧单 PSK overload 仍存在，但是否误用需全仓调用点/线程池审计。
+- **AUDIT-01A-005**：未显式检查远端 ECParameterSpec 曲线；JCA KeyFactory/ECDH Provider 接手验证。现有测试没有非 P-256/无效点/API Provider 覆盖；SAS 32-bit modulo bias 极小，列防御性建议。
+- **AUDIT-01A-006**：当前 pairing transport 使用 `System.nanoTime()` 相对起点计算 elapsed ms，故 wall-clock 回拨不影响当前生产调用链；未来调用方须维持 monotonic clock 契约。
+- **阶段纪律**：本批只做源码/既有测试审阅并新增审计文档；未运行新测试/CI、未修改生产或测试源码、未修复、未合并、未构建/安装 APK、未部署、未真机验收。后续修复仍需单独授权。
