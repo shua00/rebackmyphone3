@@ -838,3 +838,18 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **证据边界**：运行真实 policy 与 retry dispatcher；TrackingService 调用链静态核对。未启动 Android service/UDP 真机，不做APK构建。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-11（Android fragment ACK 竞争导致发送前 gate 跳过但外层按 message-level ACK 退款，可能零发包消耗 attempt）；U-10 暂不单独修复，留待全量验证后统一根因归并和修复设计。
+
+
+## 56. U-11 Android fragment ACK / attempt reservation 竞争验证完成（2026-12-18）
+
+- **第十八阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_EIGHTEENTH_STAGE_U11_FRAGMENT_ATTEMPT_REFUND_20261218.md`，提交 `53ae9ebfe56db25806b7be0e9d26ba7890c713c7`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanChatStore.java`、`TrackingService.java`、`LanChatTargetDispatchCoordinator.java`、`LanChatTargetDatagramDispatcher.java` 的审计基线内容未改。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanChatFragmentAttemptRefundAuditTest.java`；专用 workflow `.github/workflows/u11-fragment-attempt-refund-audit.yml`；marker `.audit/U11_FRAGMENT_ATTEMPT_REFUND_RUN`。
+- **最终 Run**：[50180280941](https://github.com/shua00/rebackmyphone3/actions/runs/50180280941)，head SHA `d6369a91259958641e71e13db57fd7b188bd3923`，`completed / success`。JDK17、Gradle8.4，目标 Android JUnit 任务完成。
+- **JUnit 结果**：3 tests、0 failures、0 errors、0 skipped。真实 SQLite Store + target dispatch coordinator/gate：在初始位图快照 `00` 后、实际发送 gate 前写入两个 fragment ACK；两个 datagram callback 均被 gate 跳过，零发包，但 target 仍为非 final-ACK，`attempt_count=1` / `attempt_reserved`。最终 message-level ACK 正向对照可成功退还精确 reservation。
+- **主/备用路径证据边界**：运行测试覆盖真实 Store 与共用 target gate；TrackingService primary/fallback fragment helper 均调用该 gate，外层仅在 message-level `isTargetAcked()` 为真时 refund，此调用关系通过源码核对。未把测试表述为直接运行私有 TrackingService primary/fallback helper。
+- **CI 校准**：Run `50179802775` 因 Robolectric android-all 下载 HTTP429 失败；Run `50180110312` 因 Maven Central POM parent `org.ow2:ow2:1.5` 解析失败；均非测试断言失败。第三次 Run `50180280941` 成功，未放宽断言或修改 runtime。
+- **结论/评级**：U-11 在 Store/dispatch gate 集成边界运行确认，TrackingService primary/fallback 退款条件源码确认，Medium。证据说明 ACK 竞争可能在没有实际 UDP 发送时消耗一次 attempt。
+- **Artifact**：[u11-fragment-attempt-refund-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50180280941/artifacts/17172933900)，ID `17172933900`，SHA-256 `1bc1b5239e47593cfc44c077404586421cf44c7fd2a75fe83169e315bcb2062b`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续按统一矩阵验证 U-12；U-11 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
