@@ -1,0 +1,27 @@
+SOURCE FILE: app/src/main/java/com/example/devicefinder/LanPeerRouteAdmissionPolicy.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: 0ed15b6c78c82648904bce92b6350cda979b8f57
+ORIGINAL PHYSICAL LINES: 20
+SOURCE CHARACTERS: 664
+BEGIN SOURCE
+package com.example.devicefinder;
+
+/**
+ * Separates the in-memory authenticated Path Route commit from the durable
+ * one-row-per-Peer compatibility hint. A marker CAS failure cannot revoke a
+ * still-current route; it only prevents promotion of the peer-wide cache.
+ */
+final class LanPeerRouteAdmissionPolicy {
+    private LanPeerRouteAdmissionPolicy() { }
+
+    static boolean shouldReleaseChallengeWaiter(boolean ingressCurrent,
+            boolean pathRouteCurrent) {
+        return ingressCurrent && pathRouteCurrent;
+    }
+
+    static boolean shouldPromoteCompatibilityCache(boolean registryMarkerCommitted) {
+        return registryMarkerCommitted;
+    }
+}
+
+END SOURCE
