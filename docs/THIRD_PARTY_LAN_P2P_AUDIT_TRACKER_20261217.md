@@ -907,3 +907,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u15-broadcast-challenge-reuse-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50183310549/artifacts/17177071259)，ID `17177071259`，SHA-256 `f5d1f33dd0a6ad3b350284ce4396aaa199cf3507680e4abd3b44420e7f80bce8`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-16（bool 型存储 API 折叠业务拒绝与 SQLite/磁盘异常，调用方无法区分）；U-15 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 61. U-16 Python bool storage API 业务拒绝/SQLite 故障语义验证完成（2026-12-18）
+
+- **第二十三阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_THIRD_STAGE_U16_STORAGE_ERRORS_20261218.md`，提交 `02f0798b4e8297840a22a70eb0f851bf080f2693`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`lan_p2p_core.py` blob `b027656adec09dc84125783fd5ac9105fa62fb09`。
+- **测试实现**：`tests/test_u16_storage_error_semantics.py`；专用 workflow `.github/workflows/u16-storage-error-semantics-audit.yml`；marker `.audit/U16_STORAGE_ERROR_SEMANTICS_RUN`。
+- **最终 Run**：[50183949441](https://github.com/shua00/rebackmyphone3/actions/runs/50183949441)，head SHA `7bc4d796aa5dfc0480329de2efbd126a246cb119`，`completed / success`。Python3.13.18；py_compile 成功；6/6 tests 通过。
+- **运行确认**：`record_peer`、`remember_peer_challenge`、`complete_peer_challenge`、`acknowledge_outgoing_message`、`record_successful_send_endpoint` 五个 API 均将真实 SQLite open/missing-table failure 与业务拒绝统一返回 False。正向对照 `ensure_outbox_retry_schema` 在不可用 DB 路径抛出 `LanP2PStorageError`。
+- **结论/评级**：U-16 运行确认，Medium/Low。当前多数路径 fail-closed，主要影响故障分类、退避重试、运维可观测性；未模拟真实磁盘满或持续 lock contention。
+- **Artifact**：[u16-storage-error-semantics-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50183949441/artifacts/17176832391)，ID `17176832391`，SHA-256 `c3411c300dc2e42e4685632291521e7283235f615dc44feddd630cb015e6f74e`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-17（Python Outbox schema 初始化、legacy migration 与恢复 worker 入口的 schema readiness 契约）；U-16 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
