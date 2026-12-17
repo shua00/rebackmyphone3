@@ -139,3 +139,34 @@
 - 本阶段完成的是覆盖盘点，不是所有技术问题初核完成。第二阶段先补编号与来源映射，再按生产可达性、跨模块调用链和执行证据逐项核验。
 - Gemini 的阶段性技术评价及审计经验总结已归档在上述覆盖盘点文档；最终对外评价应等第二阶段核验完成后再定稿。
 - 本阶段仅更新审计文档；不代表修复授权，不涉及业务源码、测试源码、CI、APK、部署或真机验收。
+
+
+## 10. 第二阶段补充编号与定点核验（2026-12-17）
+
+第二阶段完整记录：`docs/audit-reviews/GEMINI_AUDIT_SECOND_STAGE_VERIFICATION_20261217.md`（提交 `ebb27a0df158dff83a94f2fdc9de80d8196c0540`）。
+
+| 新编号 | 来源 | 主题 | 当前结论 |
+|---|---|---|---|
+| U-28 | 01B-003、PENDING-04A-01 | Python Outbox recovery 未校验 Peer lease | 源码/调用链确认；恢复发送可能使用过期 endpoint，Medium；未执行端到端测试 |
+| U-29 | 01A-003 | 重复 JSON key 双端解析 | 未决；unknown fields 纳入 HMAC 已确认，不是 HMAC bypass |
+| U-30 | 01B-004、01C-F05 | LAN JSON codec 双端执行测试缺口 | 测试治理；与 U-01 的协议字节差异分开 |
+| U-31 | 01C-F06 | 可选字段控制字符/长度策略不完整 | U-18 扩展；局部 schema hardening，未证实 auth bypass |
+| U-32 | 03-008、04A-07 测试主题 | ReceiveGate 并发/取消/窗口测试不足 | 测试治理；不把被降级的运行时主张重新算作漏洞 |
+| U-33 | 01A-004 | Authenticator 全仓调用点、线程池与 PSK overload | 已检查的主要 client/server 设置超时；全仓范围待补 |
+| U-34 | 01A-005 | ECDH Provider 负向测试 | 防御性测试建议；未证实漏洞 |
+| U-35 | 01B-005 | fragment ACK 热路径重复 schema/PRAGMA 检查 | 源码热路径确认；无 benchmark，Low 性能建议 |
+| U-36 | PENDING-04A-02、04B-06 边界 | ACK endpoint 锁仅进程内有效 | 条件性跨进程风险；实际影响未证实 |
+| U-37 | 04B-05 | chat.py retry 固定 Web_Guest 显示名 | 源码确认；Low 展示一致性 |
+| U-38 | 04B-08、04A-07 测试主题 | server2/rescue2/chat.py 异构多进程测试不足 | 测试治理；项目已有 socket 测试，不得表述为没有 real-socket 测试 |
+
+### 第二阶段归类校正
+
+- U-28 是本阶段最重要的新增运行时路径风险：首次发送 helper 有 active+lease 条件，但恢复查询 `load_pending_outgoing_for_peer()` 缺少同等条件。不要把风险泛化成所有发送入口都没有 lease 检查。
+- U-35 有源码热路径证据，但尚无测量，保持性能建议，不作为安全漏洞。
+- U-36 仅证明进程内锁不跨进程；SQLite 自身仍有事务语义，不能据此宣称 ACK 错误接受或必然丢失。
+- U-29/U-31/U-33/U-34 均保留条件性或防御性边界。
+- U-30/U-32/U-38 属于测试工程缺口，不加入运行时漏洞计数。
+- U-37 是消息展示一致性问题，与 U-06 retry wake 分离。
+- U-18 的字段范围已扩展到 U-31；U-06 仍只表示 retry wake，不吞并 U-37。
+
+本阶段仅更新审计文档；未修改生产/测试源码，未执行新测试或 CI，未修复、合并、构建/安装 APK、部署或真机验收。
