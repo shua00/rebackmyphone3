@@ -21,9 +21,9 @@
 
 ### 对应测试
 
-- `LanTransferAuthenticatorTest.java`：固定基线 139?（实际源码已回读；测试含真实 loopback TCP 双端认证、错误 PSK、身份授权、按 peer 选密钥和跨语言派生向量）。
-- `LanTransferPairingCryptoTest.java`：固定基线 3 个测试，覆盖 initiator/responder 派生一致、身份/nonce/公钥变更、同身份和明显畸形公钥拒绝。
-- `LanTransferPairingReplayGuardTest.java`：固定基线 2 个测试，覆盖严格递增、session/sender 隔离、过期后重新初始化。
+- `LanTransferAuthenticatorTest.java`：固定基线 185 行（测试含真实 loopback TCP 双端认证、错误 PSK、身份授权、按 peer 选密钥和跨语言派生向量）。
+- `LanTransferPairingCryptoTest.java`：固定基线 54 行、3 个测试，覆盖 initiator/responder 派生一致、身份/nonce/公钥变更、同身份和明显畸形公钥拒绝。
+- `LanTransferPairingReplayGuardTest.java`：固定基线 24 行、2 个测试，覆盖严格递增、session/sender 隔离、过期后重新初始化。
 - 未发现独立的 `LanP2pProtocolTest.java` 或同名专用 Android JSON-envelope codec 测试类；现有 Python 测试中的源码契约断言及 transfer-frame golden vectors 不等同于 Android `LanP2pProtocol` 实际执行测试。
 
 ### 必要调用边界补读
@@ -110,7 +110,7 @@
 - transcript 对协议版本/算法标签、initiator/responder identity、双方公钥和 nonce 使用长度前缀编码，且角色顺序固定。
 - HKDF-SHA256 的 salt/info 与 SAS domain 分离；两端角色测试验证派生 secret、transcript hash 和六位 SAS 一致。
 - 身份、nonce、公钥变化会改变派生凭据；同身份和明显畸形公钥会被拒绝。
-- Java Provider 对远端 EC 公钥编码与曲线参数进行解析/密钥协商校验；当前未找到可绕过 P-256 密钥协商校验的证据。
+- 远端公钥通过 X509EncodedKeySpec 解析后进入 ECDH doPhase；当前未找到可绕过密钥协商校验的证据，但固定测试没有明确覆盖非 P-256 曲线、无效曲线点及畸形 SubjectPublicKeyInfo，故将这些列为待补充的负向测试，不宣称已验证所有 Provider/API 版本行为。
 
 测试改进：增加非 P-256 EC 公钥、无效曲线点、错误 X.509 SubjectPublicKeyInfo、零 nonce/重复 nonce 的拒绝或策略测试；这些属于补强，不据此声称现有实现可被攻破。
 
