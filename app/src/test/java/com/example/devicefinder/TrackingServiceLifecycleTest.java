@@ -4488,9 +4488,13 @@ public class TrackingServiceLifecycleTest {
             // Let the production recovery challenge leave A before placing B in Backoff.
             // This keeps the test focused on whether the authenticated peer.ack clears it.
             long backoffAt = android.os.SystemClock.elapsedRealtime();
+            final String unrelatedPeer = "android-outbox-recovery-unrelated";
             peerBackoffA.recordMiss(peerB, backoffAt);
+            peerBackoffA.recordMiss(unrelatedPeer, backoffAt);
             assertFalse("Peer B must remain in Backoff until authenticated recovery",
                     peerBackoffA.isDue(peerB, backoffAt + 1_000L));
+            assertFalse("unrelated Peer must also remain in its own Backoff window",
+                    peerBackoffA.isDue(unrelatedPeer, backoffAt + 1_000L));
             serviceB.handleSecondaryLanRealtimePacket(endpointB.socket, hello,
                     android.os.SystemClock.elapsedRealtime(), endpointB.context);
 
@@ -4521,6 +4525,10 @@ public class TrackingServiceLifecycleTest {
                     peerBackoffA.isDue(peerB, android.os.SystemClock.elapsedRealtime() + 1_000L));
             assertEquals("authenticated route recovery clears only the recovered Peer miss state",
                     0, peerBackoffA.consecutiveMisses(peerB));
+            assertFalse("Peer B recovery must not clear an unrelated Peer Backoff",
+                    peerBackoffA.isDue(unrelatedPeer, android.os.SystemClock.elapsedRealtime() + 1_000L));
+            assertEquals("unrelated Peer miss state must remain unchanged after Peer B recovery",
+                    1, peerBackoffA.consecutiveMisses(unrelatedPeer));
             assertTrue("restored route must retain the exact current listener lease",
                     restored.isCurrentAndUsable() && registryA.isCurrentBinding(restored));
 
