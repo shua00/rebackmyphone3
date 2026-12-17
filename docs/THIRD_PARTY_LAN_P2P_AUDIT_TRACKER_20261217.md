@@ -568,3 +568,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **报告编号整理**：04A-07 的标题/汇总语义不一致；active lease 影响单列 U-28，测试治理拆入 U-32/U-38。
 - **文档复核状态**：本阶段报告已创建；矩阵与覆盖盘点随后更新并需复读核验。
 - **阶段纪律**：仅审计分支文档；未修改源码/测试、未修复、未执行新测试/CI、未构建/安装 APK、未部署或真机验收。
+
+
+## 38. Gemini LAN P2P 第三阶段隔离实验完成（2026-12-17）
+
+- **报告**：`docs/audit-reviews/GEMINI_AUDIT_THIRD_STAGE_EXPERIMENTS_20261217.md`。
+- **提交**：`2cd65e5d0a3b53421900d157bb07940cf37e9fd0`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **U-28**：固定基线 loader SQL 的隔离 SQLite fixture 返回 expired lease Peer（1 row）；首次发送 helper 等价 SQL 返回 0 row。chat.py 与 rescue2.py loader 后直接使用返回 endpoint 构造短消息/分片发送，静态调用链未见第二次 lease gate。结论：SQL 准入缺口复现；尚未运行真实项目模块或 loopback UDP。维持 Medium。
+- **U-36**：两个 OS 进程各持有独立 RLock 的模型中，B 可在 A 持锁时执行 ACK endpoint predicate，得到 no-match；A 随后持久化 endpoint。结论：进程锁不跨进程、窗口机制成立；业务影响仍取决于相同 DB/sender_scope/peer/message 部署条件。继续条件性风险。
+- **证据级别纪律**：隔离 SQL/进程模型 ≠ 生产函数测试 ≠ socket 集成 ≠ CI ≠ 真机。
+- **未执行**：真实项目模块测试、loopback UDP、多进程服务拓扑确认、GitHub Actions、Android build、APK、设备验收。
+- **工作流限制**：`.github/workflows/build.yml` 顶部明确写有 `do not start this workflow`，本阶段未 dispatch。
+- 无源码/测试源码修改，无修复或合并。
