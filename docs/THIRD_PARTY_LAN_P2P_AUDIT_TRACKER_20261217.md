@@ -73,14 +73,24 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 
 ## 7. 01B 材料记录
 
-- 材料文件：`docs/audit-materials/LAN_P2P_GEMINI_01B_PYTHON_ANDROID_MATERIALS_20261217.txt`
+- **旧的 160,941 字符合并大文件已删除**，避免误上传并触发单文件截断风险。
+- 现改为 8 个独立上传文件，全部位于 `docs/audit-materials/`；其中 `lan_p2p_core.py` 拆为 5 个连续片段，每段不超过 500 行，完整覆盖原始 2474 行，无重叠、无遗漏。其余为完整跨语言测试、完整 Android 协议文件和一份明确标注节选的核心测试文件。
 - 固定基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`
 - 材料分支：`audit/lan-p2p-third-party-package-20261217`
-- 材料提交：`898fdd742c64440d95b75928b0167407491648e8`
+- 分片材料提交记录：`c021d57d114f7f2f1e6fc874623d39bc7fcb097b`、`8fab64534c92f80e9ac4231b46a3bdce968c1104`、`45ac5428ef14a1f44f307184473b9d63759f5112`、`89bd3cfe3a38b4f7707633738d5621bdc970452c`、`0b6b91c1e216b67aa9a6305de8b1f0a00338f4d2`、`40730d73d045660443534615aa59b05c7f12cae5`、`20c41f9cd3968ee597de66b9e85e4ec57c98f509`、`dcbd981a89e6933eb47b60f2836771fc98939827`。
 - 包含完整 `lan_p2p_core.py`（2474 行）、完整 `tests/test_lan_p2p_transfer_cross_language.py`（92 行）、完整 Android `LanP2pProtocol.java`（364 行），以及 `tests/test_lan_p2p_core.py` 的原始行号节选（4880–5030、5810–5940、6740–6810）。该测试文件总计 9657 行，明确标注为节选，不能声称完整审阅。
 - 各源文件 blob SHA 已写入材料文件清单；材料文件内包含完整性要求和固定基线信息。
-- GitHub 文件：[01B 审计材料](https://github.com/shua00/rebackmyphone3/blob/audit/lan-p2p-third-party-package-20261217/docs/audit-materials/LAN_P2P_GEMINI_01B_PYTHON_ANDROID_MATERIALS_20261217.txt)。
+- 上传时请使用下面 8 个文件，全部上传同一 Gemini 对话：
+  1. `LAN_P2P_GEMINI_01B_01_lan_p2p_core_part01_of05.txt`（原始 1–500 行）
+  2. `LAN_P2P_GEMINI_01B_01_lan_p2p_core_part02_of05.txt`（原始 501–1000 行）
+  3. `LAN_P2P_GEMINI_01B_01_lan_p2p_core_part03_of05.txt`（原始 1001–1500 行）
+  4. `LAN_P2P_GEMINI_01B_01_lan_p2p_core_part04_of05.txt`（原始 1501–2000 行）
+  5. `LAN_P2P_GEMINI_01B_01_lan_p2p_core_part05_of05.txt`（原始 2001–2474 行）
+  6. `LAN_P2P_GEMINI_01B_02_cross_language_tests.txt`（完整 92 行）
+  7. `LAN_P2P_GEMINI_01B_03_android_protocol.txt`（完整 364 行）
+  8. `LAN_P2P_GEMINI_01B_04_core_test_excerpts.txt`（测试文件节选，明确原始行号）
+- 8 个文件均可从本分支 `docs/audit-materials/` 目录打开。
 
 ## 8. 当前下一步
 
-由用户在独立 Gemini 会话中提交 01B 材料，避免与 01A 对话上下文相互锚定。提示词只要求核验文件完整性并审计所提交的 Python/Android 实现和测试，不包含任何我方观察或预设结论。01B 报告收回后只登记、原样归档，不做我方技术复核，继续后续第三方批次。
+由用户在独立 Gemini 会话中一次上传上述 8 个文件，避免与 01A 对话上下文相互锚定。先要求 Gemini 确认 5 个 Python 核心片段连续完整覆盖原始 2474 行，再审计其余完整文件和测试节选。提示词不包含任何我方观察或预设结论。01B 报告收回后只登记、原样归档，不做我方技术复核，继续后续第三方批次。
