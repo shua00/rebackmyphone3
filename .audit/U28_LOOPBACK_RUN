@@ -1,0 +1,4 @@
+Authorized by the user on 2026-12-17.
+Scope: U-28 recovery loopback harness only.
+Allowed: Python compile check and tests/test_u28_recovery_loopback.py on GitHub Actions.
+Not authorized: Android/Gradle build, APK packaging, deployment, production changes, or device testing.
