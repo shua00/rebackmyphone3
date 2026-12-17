@@ -437,3 +437,19 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **PENDING-04A-02**：server2/rescue2 默认共享 SQLite 文件但 sender_scope/UDP port/message row 隔离；跨进程 ACK endpoint TOCTOU 未证明，普通 SQLite 锁竞争另行监控。
 - **根因合并**：04A-01 与 03 Python fragment completion probe/TTL 依赖同根因；04A-05 是其 tombstone 资源成本后果。
 - **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 30. 04B 批我方固定基线初核登记（2026-12-17）
+
+- **初核记录**：`docs/audit-reviews/04B_PRELIMINARY_SOURCE_VERIFICATION_20261217.md`。
+- **记录提交**：`d6344d16c84cd7715cf1a4e9ffdb342519185da3`。
+- **固定基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **04B-01**：核心风险成立，High。rescue2 定向未知 IP 时以 `target_peer_id="*"` 发送完整正文，但 Outbox `allow_discovery=False` 且无 recipient row；server2 空固定 recipient 分支同样不检查 `state=="discovery_pending"`，会把 wildcard 正文发送到全部 LAN discovery broadcast destinations。Gemini 对 server2 “只持久化不发 UDP”的子结论不准确。
+- **04B-02**：server2 群发筛选 Android peer 属实，但源码明确标注 Android-only 群发范围，当前不作为缺陷；与 04B-06 peer_type 覆写耦合另行处理。
+- **04B-03**：server2 supervise_recovery_worker 未传 stop_event；core 默认 None 会无限循环；start_server 未显式关闭 HTTP socket/executor，成立，Medium 生命周期风险。
+- **04B-04/05**：rescue2/chat.py 发送路径没有唤醒 retry event；core wait(None) 为无限等待；server2 发送路径会 wake，形成实现差异。成立，Medium。
+- **04B-06**：server2 收到 active chat.ack 后无条件 `record_peer(...,"android","android-main")`，可能覆写 rescue2/chat.py peer_type/service_id，成立；共享 DB 与跨进程 ACK endpoint race 因 sender_scope/receiver_scope/UDP port 隔离尚未证明。
+- **04B-07**：rescue2 _handle_upload_log 在检查 token 前按 Content-Length 读取完整 body，无大小限制，后续 gzip.decompress 也无解压后上限，成立，Medium。
+- **04B-08**：异构服务独立进程、空 recipient 发送门禁、retry wake、shutdown 和上传上限缺少集成覆盖，成立；现有 real socket E2E 不应被概括为完全没有真实测试。
+- **报告行号**：若干 04B 引用行号与固定基线实际方法位置不一致；初核按固定基线方法定位。
+- **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
