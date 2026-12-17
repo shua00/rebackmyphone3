@@ -823,4 +823,18 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **结论/评级**：U-09 运行确认，Medium。LAN可达性受主机防火墙/网络边界影响；本阶段不证明公网可达，也不量化耗尽阈值。
 - **Artifact**：[u09-rescue2-upload-limits-log](https://github.com/shua00/rebackmyphone3/actions/runs/50178914368/artifacts/17174142040)，ID `17174142040`，SHA-256 `acbb557e132a088c84996a807cc707560f674bf58267becb4e7cd2bf3d3be857`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；`build.yml` 未触发。
-- **下一门槛**：继续验证 U-10（rescue2 upload receiver 与 report handler 的请求解析/异常边界及上传路径其他相邻问题）；U-09 暂不单独修复，留待全量验证后统一根因归并和修复设计。
+- **下一门槛（已按统一矩阵校正）**：U-10 实际对应 Android 分片窗口边界选择性重传（Gemini 03-004），不是 upload receiver/report handler；现已由第十七阶段验证。U-09 暂不单独修复，留待全量验证后统一根因归并和修复设计。
+
+
+## 55. U-10 Android 分片窗口边界选择性重传验证完成（2026-12-18）
+
+- **第十七阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_SEVENTEENTH_STAGE_U10_FRAGMENT_WINDOW_20261218.md`，提交 `c5a422e5bb8592616ee1df39b36c0dfb1b1336b2`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanChatFragmentWindowPolicy.java` blob `2221dd8965d46cc5d5b19d4da51a5eaffa1edcd2`；`LanChatFragmentRetryDispatcher.java` blob `649563616d40531976c8fff3ac7dcb543b282d4f`；`TrackingService.java` blob `8aeaad3e948101b33b96a433397d3ed4d30f9d61`。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanChatFragmentWindowAuditTest.java`；专用 workflow `.github/workflows/u10-fragment-window-audit.yml`；marker `.audit/U10_FRAGMENT_WINDOW_RUN`。
+- **最终 Run**：[50179242652](https://github.com/shua00/rebackmyphone3/actions/runs/50179242652)，head SHA `855f5d1d745752fa827c383029e6e4c874ef84ad`，`completed / success`。JDK17、Gradle8.4；仅运行目标 ` :app:testDebugUnitTest`。
+- **JUnit 结果**：4 tests、0 failures、0 errors、0 skipped。bitmap `1111111101000000` 实际返回并由 production retry dispatcher 发送 `[8,10,11,12,13,14,15]`；选择性重传预期应仅为 `[8]`。fresh window `1111111100000000` 正向对照仍发送 `[8..15]`；interior-hole 正向对照保持选择性。
+- **结论/评级**：U-10 运行确认，Medium。是窗口边界上的冗余重传/带宽放大，不证明消息损坏或 ACK 丢失。未来修复必须保留 fresh window 的首次发送行为，不能简单删除整个边界分支。
+- **Artifact**：[u10-fragment-window-audit-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50179242652/artifacts/17174527498)，ID `17174527498`，SHA-256 `bd34313ad5f2d44f51be15c35b015f2a3081b78ad5cb87f61c670dbdc07848b3`，保留至 2026-12-31。
+- **证据边界**：运行真实 policy 与 retry dispatcher；TrackingService 调用链静态核对。未启动 Android service/UDP 真机，不做APK构建。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-11（Android fragment ACK 竞争导致发送前 gate 跳过但外层按 message-level ACK 退款，可能零发包消耗 attempt）；U-10 暂不单独修复，留待全量验证后统一根因归并和修复设计。
