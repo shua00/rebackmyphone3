@@ -26,7 +26,7 @@
 | U-13 | Android LanP2pProtocol JSONObject decode 接受顶层对象尾随垃圾与单引号 JSON，Python json.loads 严格拒绝 | 01C-F01、第二十阶段 API30/34 Android HMAC codec + Python strict parser 双端测试 | **跨端运行确认**：Android 接受 signed packet + suffix / single quotes；Python 拒绝；HMAC 语义字段未被修改，非认证绕过 | Medium |
 | U-14 | Android JSON decode/recursive validation 无显式嵌套深度上限；理论 StackOverflowError 可越过 Exception catch | 01C-F04、第二十一阶段 1200-byte 最大深度 signed payload Robolectric API30/34 负向复现 | **未复现 StackOverflow**：530 层数组/175 层对象有效 HMAC payload 均通过；真实 ART/OEM listener stack 尚待真机验证 | Pending / Low（防御性） |
 | U-15 | broadcast peer.challenge 的 expectedPeerId=null 时，nonce 在首个 ACK 后仍开放至 2.5s timeout；同一 peer 可再次 ACK 并更新 peer-wide endpoint | 04A-04、第二十二阶段 policy + SQLite upsert 测试及 service lifecycle 源码核对 | **机制确认（policy/store）+ 源码确认（nonce 保留至 timeout）**；不同 peer 共用 broadcast nonce 为预期，same-peer endpoint 更新影响取决于多路径语义 | Medium / Pending |
-| U-16 | bool 型存储 API 折叠业务拒绝与 SQLite/磁盘异常，调用方无法区分 | 04A-03 | **确认错误契约/可观测性缺口**；当前大多 fail-closed | Medium / Low |
+| U-16 | record_peer/remember_peer_challenge/complete_peer_challenge/acknowledge_outgoing_message/record_successful_send_endpoint 将业务拒绝与 SQLite 异常统一返回 False | 04A-03、第二十三阶段 5 APIs SQLite 失败/业务拒绝对照测试 | **运行确认**：5 个 bool API 均折叠两类失败；ensure_outbox_retry_schema 正向对照抛 LanP2PStorageError；当前大多 fail-closed | Medium / Low |
 | U-17 | Java 本地接口枚举未排除 Point-to-Point NetworkInterface，潜在把隧道接口纳入 LAN 候选 | 05-002 | **代码缺口确认**；候选进入后的真实绑定/流量影响待测 | Medium / Pending |
 | U-18 | message_id 未拒绝 C0/C1 控制字符，存在字段校验不一致 | 01C-F06 | **确认**；下游日志/路径影响待核实 | Low |
 | U-19 | RouteBinding accessor 本身只检查 listenerGeneration，不直接比较完整 PathVersion | 02-01 | **局部 API 契约缺口确认**；当前 TrackingService 发送边界还有 registry/pathVersion 二次校验 | Low |
