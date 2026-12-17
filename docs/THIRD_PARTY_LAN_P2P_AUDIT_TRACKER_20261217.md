@@ -264,3 +264,22 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **完整性回读**：`chat.py`、`rescue2.py`、`server2.py` 均从固定基线重新读取；材料封装后的源码正文逐字符重建与源文件完全一致。所有 24 个上传材料文件均已回读；材料均含 BEGIN/END SOURCE 标记。测试文件均以完整文件提供，未做节选。
 - **范围边界**：本批未提供 Android `TrackingService.java`/`LanChatStore.java`、设备数据库/密钥、生产安装文件或现场日志；不得据此推断 Android 端或真实部署环境行为。
 - **阶段纪律**：当前仅准备并校验材料，尚未提交 Gemini，未做我方技术复核，不修改业务源码。用户须按 manifest 中 04B1–04B4 分组上传并逐组核验；全部通过后再正式审计。报告收回后只做交付完整性检查、原样归档和 Tracker 登记，待 01A–05 收齐后统一复核。
+
+
+## 20. 04B1–04B4 第三方独立审计报告登记（2026-12-17）
+
+- **状态**：已收到用户粘贴的 Gemini 04B1–04B4 全量独立技术审计报告正文；无独立附件。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **材料范围**：报告自述读取 22 个物理文件，含 `server2.py` 三个连续片段，共 24 个输入源块；所有列出文件均声称首尾标记完整、全量读取且无未覆盖范围。材料清单、blob SHA 和行数详见 `docs/audit-reports/04B_GEMINI_REPORT_RAW_20261217.md`。
+- **报告归档**：`docs/audit-reports/04B_GEMINI_REPORT_RAW_20261217.md`；归档提交：`f84ece0c964947770d89542d69d5c9ee9bf0413c`。来源为用户粘贴的聊天正文；归档为 Markdown 整理副本，不宣称与聊天界面字节级一致。
+- **第三方发现登记**（仅记录 Gemini 原始定性，尚非我方确认）：
+  1. `04B-01`：High；报告声称定向单台/IP 发送在未知 peer 情况下可能走通配符发现广播并暴露完整消息正文，同时 server2 可能在未实际触达活跃 peer 时返回 success。
+  2. `04B-02`：Medium；报告声称 server2 群发固定收件人仅筛选 `peer_type == "android"`，可能排除 rescue2/chat.py 并造成发现窗口结束后的离线消息无法补发。
+  3. `04B-03`：Medium；报告声称 server2 恢复线程未接入 stop_event/唤醒关闭事件，且退出路径未显式关闭 TCP server socket/线程池。
+  4. `04B-04`：Medium；报告声称 rescue2 的 send_chat_v2 提交 Outbox 后未唤醒恢复调度器，静默丢包时可能不再重传。
+  5. `04B-05`：Medium；报告声称 chat.py 独立模式存在同类恢复唤醒缺口，重试显示名另有固定为 Web_Guest 的问题。
+  6. `04B-06`：Medium；报告声称 server2/rescue2 同目录时共享 chat_dedup.sqlite3，DB 路径配置和跨进程并发控制不一致，且 server2 chat.ack 路径可能覆写 peer_type。
+  7. `04B-07`：Low/Medium；报告涉及 rescue2 诊断上传路径提示耦合、请求大小限制，并指出 safe_id 过滤路径分隔符及日志通道隔离。
+  8. `04B-08`：Medium；报告指出源码文本断言占比、测试语义漂移及 chat.py/异构服务真实 socket 测试缺口。
+- **报告明确边界/待补证据**：未提供 `lan_p2p_core.py`、`lan_p2p_network_paths.py`、Android `TrackingService.java`/`LanChatStore.java`、生产环境变量及实例数据库；涉及底层 nonce/lease、Android 并发路由、部署拓扑等判断不得视为材料直接证明。
+- **阶段纪律**：04B1–04B4 报告现已收到并归档。所有发现继续保持 Gemini 原始定性；不在本阶段开展我方技术复核、不交叉比对、不修改业务源码。待 01A–05 全部报告收齐并完成交付完整性登记后统一复核。
