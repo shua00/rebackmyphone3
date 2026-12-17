@@ -19,7 +19,7 @@
 | U-06 | chat.py 独立模式与 rescue2 发送后未唤醒 recovery Event，worker idle wait(None) 时新 Outbox 无法启动 retry scan | 04B-04、04B-05、第十三阶段真实 worker/SQLite 确定性测试 | **运行确认（chat.py、rescue2）**：真实发送函数持久化 Outbox 后，已进入无限 wait 的真实 recovery worker 未被唤醒；server2 仅做源码正向对照 | Medium |
 | U-07 | server2 recovery worker 未传 stop_event，signal 不唤醒无限等待 worker，start_server 缺 HTTP socket/executor 显式清理 | 04B-03、第十四阶段真实 worker/信号处理确定性测试 + start_server 源码核对 | **运行确认（worker/signal）+ 源码确认（HTTP/executor 清理）**；尚未做 OS 进程级 SIGTERM/CTRL_BREAK 和活跃请求 drain 测试 | Medium |
 | U-08 | server2 接受 active 非 Android peer 的 chat.ack 后硬编码 peer_type/service_id 为 android/android-main | 04B-06、第十五阶段真实 handler + SQLite ACK 验证 | **运行确认**：有效 rescue2 身份 ACK 被接受后，持久化身份由 rescue2/peer_id 覆写为 android/android-main；Android 正向对照通过 | Medium |
-| U-09 | rescue2 诊断上传先按 Content-Length 读取完整 body、之后才验 token，且无压缩前/解压后大小上限 | 04B-07 | **确认**；LAN HTTP 内存/线程 DoS 面 | Medium |
+| U-09 | rescue2 诊断上传先按 Content-Length 读取完整 body、之后才验 token，且 gzip/ZIP 解压无大小上限 | 04B-07、第十六阶段真实 handler + gzip/ZIP expansion 测试 | **运行确认**：未授权请求先完整读取再 403；超大 Content-Length 直接传入 read；授权 gzip 与 ZIP member 均无解压上限；正常授权压缩上传兼容 | Medium |
 | U-10 | Android 分片窗口首片缺失时把整个窗口尾部视为可重传；ACK 续传可能重复发送仍在途的片段 | 03-004 | **确认**；窗口边界立即冗余重传 | Medium |
 | U-11 | Android fragment ACK 竞争使所有候选片在发送前被 gate 跳过，但外层只按 message-level ACK 退款，可能零发包消耗 attempt | 03-007 | **确认**；primary 与 fallback fragment path 均存在 | Medium |
 | U-12 | Android 接收端全局 32 fragment-session 上限无 sender 配额；单个共享密钥 Peer 可占满槽位 | 03-005 | **确认**；认证 Peer 资源滥用风险 | Medium |
