@@ -128,7 +128,8 @@ class U28RecoveryLoopbackTests(unittest.TestCase):
         self.assertEqual(self.endpoint_b, endpoint)
         self.assertEqual("u28-short-race", decoded["message_id"])
         self.assertFalse(peer_endpoint_matches(
-            self.db_path, "server2", peer_id, source[0], source[1]))
+            self.db_path, "server2", peer_id,
+            self.endpoint_b[0], self.endpoint_b[1]))
         with self.assertRaises(socket.timeout):
             self.receiver_a.recvfrom(4096)
 
