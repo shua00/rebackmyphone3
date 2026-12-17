@@ -1,0 +1,1808 @@
+SOURCE FILE: app/src/main/java/com/example/devicefinder/TrackingService.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: 8aeaad3e948101b33b96a433397d3ed4d30f9d61
+ORIGINAL PHYSICAL LINES: 14301
+SOURCE RANGE: 1801-3600
+FETCHED PHYSICAL LINES: 1800
+BEGIN SOURCE
+                lastNotificationClickTime = now;
+
+                // ★ H4 修复：第 2 次点击刷新提示、第 3 次点击进入并重置，均需强制重发
+                if (notificationClickCount == 2) { restartForegroundNotification(); }
+                else if (notificationClickCount >= 3) {
+                    notificationClickCount = 0;
+                    restartForegroundNotification();
+                    if (!isChatLocked()) {
+                        Intent chatIntent = new Intent(this, ChatActivity.class);
+                        chatIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                        try { startActivity(chatIntent); } catch (Exception ignored) {}
+                    } else {
+                        android.widget.Toast.makeText(this, "服务已锁定，无法进入", android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                }
+            } else if ("ACTION_SEND_UDP_CHAT".equals(action)) {
+                String msg = intent.getStringExtra("message");
+                if (msg != null) sendLocalUdpMessage(msg);
+            } else if ("ACTION_KEEP_ALIVE".equals(action)) {
+                long uptimeMin = (SystemClock.elapsedRealtime() - serviceCreateTimeMs) / 60000;
+                FileLogger.log(this, "ALARM", "💓 15分钟保活心跳被唤醒 (已运行 " + uptimeMin + " 分钟)");
+                try {
+                    Runtime rt = Runtime.getRuntime();
+                    long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+                    long maxMb = rt.maxMemory() / (1024 * 1024);
+                    FileLogger.log(this, "MEMORY", "💾 内存占用: " + usedMb + "MB / " + maxMb + "MB");
+                } catch (Exception ignored) {}
+
+                try {
+                    java.io.File dir = getExternalFilesDir(null);
+                    if (dir != null) {
+                        StatFs stat = new StatFs(dir.getAbsolutePath());
+                        long availMb = stat.getAvailableBytes() / (1024 * 1024);
+                        long totalMb = stat.getTotalBytes() / (1024 * 1024);
+                        FileLogger.log(this, "STORAGE", "💾 可用空间: " + availMb + "MB / " + totalMb + "MB");
+                    }
+                } catch (Exception ignored) {}
+
+                try {
+                    long rx = TrafficStats.getUidRxBytes(Process.myUid());
+                    long tx = TrafficStats.getUidTxBytes(Process.myUid());
+                    if (rx != TrafficStats.UNSUPPORTED && tx != TrafficStats.UNSUPPORTED) {
+                        FileLogger.log(this, "TRAFFIC", "📶 累计流量: RX=" + (rx / 1024) + "KB, TX=" + (tx / 1024) + "KB");
+                    }
+                } catch (Exception ignored) {}
+
+                executeMaintenance("keep-alive", () -> {
+                    selfHeal();
+                    scheduleKeepAliveJob();
+                });
+
+            // ★ [核心优化] 2026-11-04 新增独立分支处理 JobScheduler 唤醒，避免和 Alarm 冲突
+            } else if ("ACTION_JOB_WAKE_UP".equals(action)
+                    || "ACTION_JOB_PERIODIC_WAKE_UP".equals(action)
+                    || "ACTION_JOB_TASK_REMOVED_WAKE_UP".equals(action)) {
+                long uptimeMin = (SystemClock.elapsedRealtime() - serviceCreateTimeMs) / 60000;
+                String jobSource = "ACTION_JOB_TASK_REMOVED_WAKE_UP".equals(action)
+                        ? "task-removed" : "periodic";
+                FileLogger.log(this, "JOB", "💓 JobScheduler " + jobSource
+                        + " 唤醒 (已运行 " + uptimeMin + " 分钟)");
+                // 仅触发后台自愈检查，绝不重新 schedule 闹钟
+                scheduleSelfHeal("job-" + jobSource);
+
+            // ★ [新增] 2026-11-05 无障碍服务唤醒入口
+            } else if ("ACTION_WAKE_BY_ACCESSIBILITY".equals(action)
+                    || "ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED".equals(action)
+                    || "ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG".equals(action)) {
+                long uptimeMin = (SystemClock.elapsedRealtime() - serviceCreateTimeMs) / 60000;
+                String accessibilitySource = "ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED".equals(action)
+                        ? "accessibility-connected"
+                        : ("ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG".equals(action)
+                            ? "accessibility-watchdog" : "accessibility-legacy");
+                FileLogger.log(this, "ACCESSIBILITY", "♿ 无障碍唤醒 source="
+                        + accessibilitySource + " (已运行 " + uptimeMin + " 分钟)");
+                scheduleSelfHeal(accessibilitySource);
+
+            // ★ [新增] 2026-11-05 组件自救唤醒入口（预留，配套 AlarmManager 兜底使用）
+            } else if ("ACTION_WAKE_BY_SMS_RECEIVED".equals(action)
+                    || "ACTION_WAKE_BY_COMPONENT_SELF_HEAL".equals(action)) {
+                String wakeKind = "ACTION_WAKE_BY_SMS_RECEIVED".equals(action) ? "sms" : "component";
+                FileLogger.log(this, "SERVICE", "🔄 " + wakeKind + " 组件唤醒，执行后台自愈");
+                scheduleSelfHeal(wakeKind);
+
+            } else if ("ACTION_ALARM_TASK_REMOVED".equals(action)) {
+                FileLogger.log(this, "ALARM", "⏰ 任务划掉兜底 Alarm 唤醒，执行自愈");
+                scheduleSelfHeal("task-removed-alarm");
+
+            } else if ("ACTION_DIALER_8866_RECOVERY".equals(action)) {
+                FileLogger.log(this, "RECOVERY", "拨号盘 8866 人工恢复入口触发自愈");
+                scheduleSelfHeal("dialer-8866");
+
+            } else if ("ACTION_LOCK_CHAT".equals(action)) {
+                setChatLocked(true);
+            } else if ("ACTION_UNLOCK_CHAT".equals(action)) {
+                setChatLocked(false);
+            } else if ("ACTION_UPLOAD_LOG".equals(action)) {
+                String tempUrl = intent.getStringExtra("temp_url");
+                boolean clearAfter = intent.getBooleanExtra("clear_after", false);
+                uploadLog(tempUrl, clearAfter);
+            } else if ("ACTION_UPDATE_RUNTIME_CONFIG".equals(action)) {
+                StringBuilder changed = new StringBuilder();
+                String intervalStr = intent.getStringExtra("report_interval_seconds");
+                if (intervalStr != null) {
+                    try {
+                        long seconds = Long.parseLong(intervalStr);
+                        if (seconds < 60L || seconds > 7L * 24L * 60L * 60L) throw new IllegalArgumentException("间隔必须为 60 秒至 7 天");
+                        long newInterval = TimeUnit.SECONDS.toMillis(seconds);
+                        reportIntervalMs = newInterval;
+                        changed.append("interval=").append(intervalStr).append("s, ");
+                    } catch (Exception e) { FileLogger.log(this, "CONFIG", "⚠️ interval 参数非法: " + intervalStr); }
+                }
+                String accuracy = intent.getStringExtra("accuracy_mode");
+                if (accuracy != null && (accuracy.equals("coarse") || accuracy.equals("fine"))) {
+                    accuracyMode = accuracy;
+                    changed.append("accuracy=").append(accuracy).append(", ");
+                    handler.post(() -> startLocationUpdates());
+                }
+                String motionStr = intent.getStringExtra("enable_motion_trigger");
+                if (motionStr != null) {
+                    enableMotionTrigger = Boolean.parseBoolean(motionStr);
+                    toggleMotionSensor(enableMotionTrigger);
+                    changed.append("motion=").append(enableMotionTrigger).append(", ");
+                }
+                String wifiLockStr = intent.getStringExtra("enable_wifi_lock");
+                if (wifiLockStr != null) {
+                    enableWifiLock = Boolean.parseBoolean(wifiLockStr);
+                    changed.append("wifiLock=").append(enableWifiLock);
+                }
+                if (changed.length() > 0) FileLogger.log(this, "CONFIG", "📝 运行时配置已更新: " + changed);
+                else FileLogger.log(this, "CONFIG", "⚠️ UPDATE_RUNTIME_CONFIG 未提供任何参数");
+            } else if ("ACTION_LOCATE_ONCE".equals(action)) {
+                FileLogger.log(this, "LOCATION", "📍 收到手动定位指令");
+                requestSingleLocationAndReport();
+            } else if ("ACTION_SCAN_WIFI".equals(action)) {
+                new Thread(() -> {
+                    try {
+                        // ★ [修复] 2026-11-04 补全 AI 丢失的泛型 List<JSONObject>
+                        List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(TrackingService.this);
+                        FileLogger.log(TrackingService.this, "WIFI", "📡 手动扫描完成: " + nearby.size() + " 个热点");
+                        for (JSONObject obj : nearby) {
+                            FileLogger.log(TrackingService.this, "WIFI",
+                                    "  - " + obj.optString("ssid") + " (" + obj.optInt("rssi") + " dBm)");
+                        }
+                    } catch (Exception e) {
+                        FileLogger.log(TrackingService.this, "WIFI", "❌ 手动扫描失败: " + e.getMessage());
+                    }
+                }).start();
+            } else if ("ACTION_RESTART_UDP".equals(action)) {
+                FileLogger.log(this, "UDP", "🔄 收到手动重启监听指令");
+                requestRescueListenerRestart("ACTION_RESTART_UDP");
+            } else if ("ACTION_TEST_LOW_BATTERY".equals(action)) {
+                FileLogger.log(this, "BATTERY", "🧪 模拟低电量告警 (15%)");
+                sendReport(true, true);
+                sendLowBatterySms(15);
+            } else if ("ACTION_TOGGLE_ELDER_MODE".equals(action)) {
+                String val = intent.getStringExtra("elder_mode");
+                boolean target;
+                if (val != null) target = "1".equals(val) || "true".equalsIgnoreCase(val);
+                else target = !isElderMode();
+                setElderMode(target);
+                handler.post(() -> android.widget.Toast.makeText(this,
+                        target ? "👴 老人模式已开启（脱敏通知）" : "🕶️ 无痕模式已开启（仅悬浮窗）",
+                        android.widget.Toast.LENGTH_LONG).show());
+            } else if ("ACTION_SELF_CHECK".equals(action)) {
+                FileLogger.log(this, "SELF_CHECK", "📋 收到自检指令");
+                showSelfCheckNotification();
+            }
+        }
+
+        try { startForegroundNotification(); } catch (Exception ignored) {}
+        return START_STICKY;
+    }
+
+    // Stable source labels keep independent Android recovery channels distinguishable.
+    static String classifyWakeSource(String action) {
+        if (action == null || action.isEmpty()) return "STICKY_OR_COLD_START";
+        switch (action) {
+            case "ACTION_WAKE_BY_SMS_RECEIVED": return "SMS_RECEIVED";
+            case "ACTION_WAKE_BY_COMPONENT_SELF_HEAL": return "COMPONENT_SELF_HEAL_LEGACY";
+            case "ACTION_WAKE_BY_ACCESSIBILITY": return "ACCESSIBILITY_LEGACY";
+            case "ACTION_WAKE_BY_ACCESSIBILITY_CONNECTED": return "ACCESSIBILITY_CONNECTED";
+            case "ACTION_WAKE_BY_ACCESSIBILITY_WATCHDOG": return "ACCESSIBILITY_WATCHDOG";
+            case "ACTION_BOOT_COMPLETED_WAKE_UP": return "BOOT_COMPLETED";
+            case "ACTION_MAIN_ACTIVITY_START": return "MAIN_ACTIVITY";
+            case "ACTION_DIALER_8866_RECOVERY": return "DIALER_8866";
+            case "ACTION_JOB_PERIODIC_WAKE_UP": return "JOB_PERIODIC";
+            case "ACTION_JOB_TASK_REMOVED_WAKE_UP": return "JOB_TASK_REMOVED";
+            case "ACTION_JOB_WAKE_UP": return "JOB_LEGACY_UNCLASSIFIED";
+            case "ACTION_ALARM_TASK_REMOVED": return "ALARM_TASK_REMOVED";
+            case "ACTION_KEEP_ALIVE": return "ALARM_KEEPALIVE";
+            case "ACTION_ALARM_TRIGGER": return "ALARM_REPORT";
+            case "ACTION_HEARTBEAT": return "ALARM_HEARTBEAT";
+            default: return "BUSINESS_ACTION:" + action;
+        }
+    }
+
+    private void logWakeSource(Intent intent) {
+        String source = classifyWakeSource(intent != null ? intent.getAction() : null);
+        FileLogger.log(this, "WAKE_SOURCE", "🚩 当前服务启动源: " + source);
+    }
+
+    // Network callbacks can fire several times for one transition (availability,
+    // capabilities and link-properties). Keep only one queued refresh per category;
+    // if another event arrives while it runs, perform one more fresh-snapshot pass.
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
+            coalescedMaintenanceStates = new java.util.concurrent.ConcurrentHashMap<>();
+
+    // Default-network generation and LAN topology are separate facts. Both event sources
+    // request this one bounded, event-driven Path Set transaction without sharing their
+    // generation cursors or dropping either callback's semantics.
+    static final long LAN_PATH_RECONCILE_DEBOUNCE_MS = 100L;
+    static final int LAN_PATH_RECONCILE_MAX_REJECT_RETRIES = 2;
+    static final long LAN_PATH_RECONCILE_REJECT_RETRY_DELAY_MS = 250L;
+    private final Object lanPathReconcileCoordinatorLock = new Object();
+    private final java.util.Set<String> pendingLanPathReconcileReasons =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private boolean lanPathReconcileScheduled;
+    private boolean lanPathReconcileRunning;
+    private boolean lanPathReconcileRerunRequested;
+    // Counts only maintenance-executor rejections for the current event burst. Exhaustion
+    // leaves the original dirty reasons pending until a genuinely new callback arrives.
+    private int lanPathReconcileRejectRetryCount;
+    private boolean lanPathReconcileRetryExhausted;
+    private java.util.concurrent.ScheduledFuture<?> lanPathReconcileFuture;
+
+    void requestLanPathReconcile(String reason) {
+        if (serviceDestroyed || reason == null || reason.isEmpty()) return;
+        synchronized (lanPathReconcileCoordinatorLock) {
+            if (serviceDestroyed) return;
+            // A new platform event is the only wake source after retry exhaustion. It
+            // starts a fresh finite budget; exhausted work is never self-scheduled.
+            if (lanPathReconcileRetryExhausted) {
+                lanPathReconcileRetryExhausted = false;
+                lanPathReconcileRejectRetryCount = 0;
+            }
+            pendingLanPathReconcileReasons.add(reason);
+            if (lanPathReconcileRunning) {
+                lanPathReconcileRerunRequested = true;
+                return;
+            }
+            if (lanPathReconcileScheduled) return;
+            scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_DEBOUNCE_MS);
+        }
+    }
+
+    private void scheduleLanPathReconcileLocked(long delayMs) {
+        if (serviceDestroyed || lanPathReconcileScheduled || lanPathReconcileRunning) return;
+        lanPathReconcileScheduled = true;
+        try {
+            lanPathReconcileFuture = lanChatScheduler.schedule(
+                    this::dispatchLanPathReconcile, delayMs, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            lanPathReconcileScheduled = false;
+            lanPathReconcileFuture = null;
+            if (!serviceDestroyed) {
+                // Keep dirty reasons, but wait for a new platform event to wake us. A
+                // scheduler that is itself rejecting work must not create a retry loop.
+                lanPathReconcileRetryExhausted = true;
+                FileLogger.logD("CHAT", "LAN Path Reconcile scheduler rejected; awaiting new event: "
+                        + rejected.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private void dispatchLanPathReconcile() {
+        final java.util.Set<String> reasons;
+        final String reason;
+        synchronized (lanPathReconcileCoordinatorLock) {
+            lanPathReconcileScheduled = false;
+            lanPathReconcileFuture = null;
+            if (serviceDestroyed || lanPathReconcileRunning) return;
+            lanPathReconcileRunning = true;
+            reasons = new java.util.HashSet<>(pendingLanPathReconcileReasons);
+            pendingLanPathReconcileReasons.clear();
+            reason = reasons.toString();
+        }
+        try {
+            submitLanPathReconcileTask(() -> {
+                try {
+                    if (!serviceDestroyed) runLanPathReconcileRefresh(reason.isEmpty()
+                            ? "coalesced network event" : reason);
+                } finally {
+                    finishLanPathReconcile();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            synchronized (lanPathReconcileCoordinatorLock) {
+                lanPathReconcileRunning = false;
+                if (!serviceDestroyed) {
+                    // Events received while submission was in flight are already present
+                    // in the dirty-reason set; the bounded retry consumes that merged set.
+                    lanPathReconcileRerunRequested = false;
+                    pendingLanPathReconcileReasons.addAll(reasons);
+                    lanPathReconcileRejectRetryCount++;
+                    if (lanPathReconcileRejectRetryCount <= LAN_PATH_RECONCILE_MAX_REJECT_RETRIES) {
+                        scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_REJECT_RETRY_DELAY_MS);
+                    } else {
+                        lanPathReconcileRetryExhausted = true;
+                        FileLogger.logD("CHAT", "LAN Path Reconcile retry budget exhausted; "
+                                + "preserving dirty reasons until next platform event, retries="
+                                + LAN_PATH_RECONCILE_MAX_REJECT_RETRIES);
+                    }
+                }
+            }
+        }
+    }
+
+    // Package-private seam keeps executor rejection deterministic in service-level tests.
+    void submitLanPathReconcileTask(Runnable task) {
+        maintenanceExecutor.execute(task);
+    }
+
+    // Package-private seam lets tests observe the actual coordinator dispatch boundary.
+    void runLanPathReconcileRefresh(String reason) {
+        if (!serviceDestroyed) refreshWifiLanTransport(reason);
+    }
+
+    private void finishLanPathReconcile() {
+        synchronized (lanPathReconcileCoordinatorLock) {
+            lanPathReconcileRunning = false;
+            if (serviceDestroyed) {
+                pendingLanPathReconcileReasons.clear();
+                lanPathReconcileRerunRequested = false;
+                return;
+            }
+            lanPathReconcileRejectRetryCount = 0;
+            lanPathReconcileRetryExhausted = false;
+            if (lanPathReconcileRerunRequested || !pendingLanPathReconcileReasons.isEmpty()) {
+                lanPathReconcileRerunRequested = false;
+                scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_DEBOUNCE_MS);
+            }
+        }
+    }
+
+    private void cancelLanPathReconcile() {
+        synchronized (lanPathReconcileCoordinatorLock) {
+            if (lanPathReconcileFuture != null) lanPathReconcileFuture.cancel(false);
+            lanPathReconcileFuture = null;
+            lanPathReconcileScheduled = false;
+            lanPathReconcileRerunRequested = false;
+            lanPathReconcileRejectRetryCount = 0;
+            lanPathReconcileRetryExhausted = false;
+            lanPathReconcileRunning = false;
+            pendingLanPathReconcileReasons.clear();
+        }
+    }
+
+    private void executeCoalescedMaintenance(String taskName, Runnable task) {
+        java.util.concurrent.atomic.AtomicInteger state =
+                coalescedMaintenanceStates.computeIfAbsent(taskName,
+                        key -> new java.util.concurrent.atomic.AtomicInteger(0));
+        if (!state.compareAndSet(0, 1)) {
+            state.compareAndSet(1, 2); // mark one rerun; further events collapse into it
+            return;
+        }
+        Runnable worker = () -> {
+            boolean rerun;
+            do {
+                if (!serviceDestroyed) {
+                    try {
+                        task.run();
+                    } catch (Exception e) {
+                        FileLogger.log(this, "SERVICE", "⚠️ 合并网络维护任务失败 task="
+                                + taskName + " error=" + e.getClass().getSimpleName());
+                    }
+                }
+                int completedState = state.getAndSet(0);
+                rerun = completedState == 2 && !serviceDestroyed;
+                if (rerun && !state.compareAndSet(0, 1)) rerun = false;
+            } while (rerun);
+        };
+        try {
+            maintenanceExecutor.execute(worker);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            if (serviceDestroyed) {
+                state.set(0);
+            } else {
+                // Keep one pending retry for this task key. Later callbacks collapse into
+                // the same pending refresh; the retry reads current system state, not an
+                // obsolete event payload. This is a one-shot overload recovery, not polling.
+                state.set(3);
+                scheduleCoalescedMaintenanceRetry(taskName, task, state);
+            }
+        }
+    }
+
+    private void scheduleCoalescedMaintenanceRetry(String taskName, Runnable task,
+            java.util.concurrent.atomic.AtomicInteger state) {
+        if (serviceDestroyed) {
+            state.set(0);
+            return;
+        }
+        try {
+            lanChatScheduler.schedule(() -> {
+                if (serviceDestroyed) {
+                    state.set(0);
+                    return;
+                }
+                if (!state.compareAndSet(3, 0)) return;
+                executeCoalescedMaintenance(taskName, task);
+            }, 250L, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException schedulerClosed) {
+            state.set(0);
+            if (!serviceDestroyed) {
+                FileLogger.log(this, "SERVICE", "⚠️ 网络维护重试调度失败 task="
+                        + taskName + " error=" + schedulerClosed.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private void executeMaintenance(String taskName, Runnable task) {
+        if (serviceDestroyed || task == null) return;
+        // These tasks read current system state, so callback bursts are safely coalesced.
+        if ("peer-route-refresh".equals(taskName)
+                || "wifi-lan-refresh".equals(taskName)
+                || "network-refresh".equals(taskName)
+                || "hotspot-path-refresh".equals(taskName)) {
+            executeCoalescedMaintenance(taskName, task);
+            return;
+        }
+        try {
+            maintenanceExecutor.execute(() -> {
+                if (serviceDestroyed) return;
+                long startedAt = SystemClock.elapsedRealtime();
+                try {
+                    task.run();
+                } catch (Exception e) {
+                    FileLogger.log(this, "SERVICE", "⚠️ 后台维护任务失败 task=" + taskName
+                            + " error=" + e.getClass().getSimpleName());
+                } finally {
+                    long elapsed = SystemClock.elapsedRealtime() - startedAt;
+                    if (elapsed >= 1000L) {
+                        FileLogger.logD("SERVICE", "maintenance task=" + taskName
+                                + " elapsedMs=" + elapsed);
+                    }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            FileLogger.log(this, "SERVICE", "⚠️ 后台维护队列繁忙，合并本次任务: " + taskName);
+        }
+    }
+
+    private void scheduleSelfHeal(String source) {
+        executeMaintenance("self-heal:" + source, this::selfHeal);
+    }
+
+    static boolean shouldRepairNetworkCallbacks(
+            boolean registered, boolean hasDefaultObserver, boolean hasWifiObserver) {
+        return !registered || !hasDefaultObserver || !hasWifiObserver;
+    }
+
+    static boolean shouldRepairPrimaryLanListener(boolean hasPrimaryLanPath, boolean healthy) {
+        return hasPrimaryLanPath && !healthy;
+    }
+
+    static boolean shouldDeferSelfHealForStartup(
+            boolean ready, boolean startupWorkerAlive, boolean destroyed) {
+        return !ready && startupWorkerAlive && !destroyed;
+    }
+
+    static boolean shouldReplayPendingSelfHeal(boolean pending, boolean destroyed) {
+        return pending && !destroyed;
+    }
+
+    private void selfHeal() {
+        // 多路唤醒并发到达时合并正在执行的自愈检查；不拦截后续独立唤醒。
+        if (!selfHealInFlight.compareAndSet(false, true)) {
+            FileLogger.log(this, "SERVICE", "⏭ 自愈检查已在执行，合并本次并发请求");
+            return;
+        }
+        try {
+            if (shouldDeferSelfHealForStartup(
+                    startupReady, startupWorkerRunning, serviceDestroyed)) {
+                selfHealPendingDuringStartup.set(true);
+                FileLogger.log(this, "SERVICE",
+                        "⏸ 自愈请求并入启动流程：Startup Worker 仍在执行，完成后合并一次健康检查");
+                return;
+            }
+            if (!startupReady && retryFailedStartupInitialization()) {
+                return;
+            }
+            try {
+                try { startForegroundNotification(); } catch (Exception ignored) {}
+
+                boolean listening;
+                synchronized (rescueLock) {
+                    listening = isListeningForRescue;
+                }
+                LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+                boolean hasPrimaryLanPath = currentPlan != null && currentPlan.primary() != null;
+                boolean primaryListenerStarting = isPrimaryLanListenerStarting();
+                if (shouldRepairPrimaryLanListener(
+                        hasPrimaryLanPath, isPrimaryLanListenerHealthy())
+                        && !primaryListenerStarting) {
+                    FileLogger.log(this, "SERVICE",
+                            "⚠️ 自愈: LAN Path 存在但 primary Listener 的 Socket/Thread/Lease/Generation 不健康，请求重建");
+                    requestRescueListenerRestart("self-heal: primary listener unhealthy");
+                } else if (!hasPrimaryLanPath && !listening && !serviceDestroyed) {
+                    // The shared admission gate defers this request until a complete plan
+                    // exists; an absent LAN is not a global Service failure.
+                    FileLogger.log(this, "SERVICE", "⏸ 自愈: 尚无完整可用 LAN Path Plan，等待网络事件");
+                    triggerRescueListener();
+                }
+
+                try {
+                    List<String> providers = locationManager.getProviders(true);
+                    if (providers == null || providers.isEmpty()) {
+                        FileLogger.log(this, "SERVICE", "⚠️ 自愈: 无可用 provider，重新注册定位监听");
+                        startLocationUpdates();
+                    }
+                } catch (Exception e) {
+                    FileLogger.log(this, "SERVICE", "⚠️ 自愈: 检查定位失败，尝试重注册: " + e.getMessage());
+                    try { startLocationUpdates(); } catch (Exception ignored) {}
+                }
+
+                if (shouldRepairNetworkCallbacks(networkCallbacksRegistered,
+                        networkCallback != null, wifiLanNetworkCallback != null)
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    FileLogger.log(this, "SERVICE",
+                            "⚠️ 自愈: 网络 observer 未完整注册（含注册状态标记），重新尝试成对注册");
+                    registerNetworkCallback();
+                }
+
+                // ★ [核心优化] 2026-11-04 从 SharedPreferences 读取持久化的成功上报时间
+                SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                long lastSuccess = sp.getLong(PREF_LAST_SUCCESS_REPORT_TIME, 0);
+                if (lastSuccess > 0 && System.currentTimeMillis() - lastSuccess > 30 * 60 * 1000L) {
+                    long gapMin = (System.currentTimeMillis() - lastSuccess) / 60000;
+                    FileLogger.log(this, "SERVICE", "⚠️ 自愈: 距上次成功上报 " + gapMin + " 分钟，强制触发一次");
+                    sendReport(true, false);
+                }
+            } catch (Exception e) {
+                FileLogger.log(this, "SERVICE", "❌ 自愈心跳异常: " + e.getMessage());
+            }
+        } finally {
+            selfHealInFlight.set(false);
+        }
+    }
+
+    /**
+     * ★ 2026-11-07 新增：发送显式广播通知聊天界面刷新。
+     * 显式指定包名，彻底绕过 Android 14+/MIUI 对隐式广播的拦截限制。
+     */
+    private void notifyChatUi() {
+        if (ChatActivity.isForeground) {
+            Intent intent = new Intent("UPDATE_CHAT_UI");
+            intent.setPackage(getPackageName()); // 核心：限定只发给自己
+            sendBroadcast(intent);
+        }
+    }
+
+    private boolean isChatLocked() {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        return sp.getBoolean("chat_locked", false);
+    }
+
+    private void setChatLocked(boolean locked) {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        sp.edit().putBoolean("chat_locked", locked).apply();
+    }
+
+    private boolean isCloudLogEnabled() {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        return sp.getBoolean("enable_cloud_log", false);
+    }
+
+    private boolean isElderMode() {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        return sp.getBoolean(PREF_ELDER_MODE, false);
+    }
+
+    private void setElderMode(boolean enabled) {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        sp.edit().putBoolean(PREF_ELDER_MODE, enabled).commit();
+        FileLogger.log(this, "CONFIG", enabled ? "👴 老人模式已开启（脱敏通知）" : "🕶️ 无痕模式已开启（仅悬浮窗）");
+    }
+
+    private void saveMessageToHistory(String message) {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        String history = sp.getString("msg_history", "");
+        String timeStr = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(new java.util.Date());
+        String newRecord = timeStr + " | " + message;
+        String updatedHistory = newRecord + "\n" + history;
+        String[] lines = updatedHistory.split("\n");
+        if (lines.length > 100) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 100; i++) sb.append(lines[i]).append("\n");
+            updatedHistory = sb.toString();
+        }
+        sp.edit().putString("msg_history", updatedHistory).apply();
+    }
+
+    private void saveChatToHistory(String message) {
+        // Serialize legacy/HTTP history appends with the asynchronous LAN inbox projection.
+        synchronized (lanChatReceiveLock) {
+            SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            String history = sp.getString("chat_history", "");
+            String timeStr = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(new java.util.Date());
+            String newRecord = timeStr + " | " + message;
+            String updatedHistory = history.isEmpty() ? newRecord : history + "\n" + newRecord;
+            String[] lines = updatedHistory.split("\n");
+            if (lines.length > 100) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = lines.length - 100; i < lines.length; i++) sb.append(lines[i]).append("\n");
+                updatedHistory = sb.toString().trim();
+            }
+            sp.edit().putString("chat_history", updatedHistory).apply();
+        }
+    }
+
+    private void syncMessageToServer(String message) {
+        new Thread(() -> {
+            try {
+                String timeStr = new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(new java.util.Date());
+                JSONObject json = new JSONObject();
+                json.put("token", AUTH_TOKEN);
+                json.put("device_id", getUniqueDeviceId());
+                json.put("message", message);
+                json.put("time_str", timeStr);
+                json.put("timestamp", System.currentTimeMillis());
+
+                String msgUrl = buildApiUrl(getCurrentServerUrl(), "message");
+                if (msgUrl == null) { Log.e("TrackingService", "syncMessageToServer: server_url 非法，跳过"); return; }
+                URL url = new URL(msgUrl);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setConnectTimeout(5000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Connection", "close");
+
+                OutputStream os = conn.getOutputStream();
+                os.write(json.toString().getBytes("UTF-8"));
+                os.flush();
+                os.close();
+                conn.getResponseCode();
+                conn.disconnect();
+            } catch (Exception ignored) {}
+        }).start();
+    }
+
+    private void clearMessageHistory() {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        sp.edit().putString("msg_history", "").apply();
+
+        handler.post(() -> {
+            try {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                TextView textView = new TextView(this);
+                textView.setText("🧹 历史留言已清空");
+                textView.setTextSize(20f);
+                textView.setTextColor(Color.WHITE);
+                textView.setBackgroundColor(Color.parseColor("#CC000000"));
+                textView.setPadding(40, 40, 40, 40);
+
+                int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ?
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
+
+                WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                        PixelFormat.TRANSLUCENT);
+                params.gravity = Gravity.CENTER;
+                wm.addView(textView, params);
+                handler.postDelayed(() -> { try { wm.removeView(textView); } catch (Exception ignored) {} }, 3000);
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void showMessageHistory() {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        String history = sp.getString("msg_history", "还没有留言哦~");
+
+        handler.post(() -> {
+            try {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                if (wm == null) return;
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                int screenW = dm.widthPixels, screenH = dm.heightPixels;
+
+                android.widget.LinearLayout layout = new android.widget.LinearLayout(this);
+                layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+                android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+                shape.setColor(Color.parseColor("#F2FFFFFF"));
+                shape.setCornerRadius(50);
+                layout.setBackground(shape);
+                layout.setPadding(60, 60, 60, 60);
+
+                TextView titleView = new TextView(this);
+                titleView.setText("📜 家庭留言板");
+                titleView.setTextSize(22f);
+                titleView.setTextColor(Color.parseColor("#333333"));
+                titleView.setTypeface(null, android.graphics.Typeface.BOLD);
+                titleView.setGravity(Gravity.START);
+                android.widget.LinearLayout.LayoutParams titleParams = new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+                titleParams.bottomMargin = 30;
+                titleView.setLayoutParams(titleParams);
+                layout.addView(titleView);
+
+                ScrollView scrollView = new ScrollView(this);
+                TextView textView = new TextView(this);
+                textView.setText(history);
+                textView.setTextSize(18f);
+                textView.setTextColor(Color.parseColor("#555555"));
+                textView.setLineSpacing(20f, 1f);
+                textView.setGravity(Gravity.START);
+                scrollView.addView(textView);
+                layout.addView(scrollView);
+
+                int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ?
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
+                int bubbleW = (int) (screenW * 0.85f);
+
+                WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                        bubbleW, WindowManager.LayoutParams.WRAP_CONTENT, type,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                        PixelFormat.TRANSLUCENT);
+                params.gravity = Gravity.TOP | Gravity.START;
+                params.x = 80;
+                params.y = 450;
+                wm.addView(layout, params);
+
+                scrollView.post(() -> {
+                    int contentH = textView.getMeasuredHeight();
+                    int maxH = (int) (screenH * 0.55f);
+                    int finalH = Math.min(contentH + 20, maxH);
+                    android.view.ViewGroup.LayoutParams lp2 = scrollView.getLayoutParams();
+                    lp2.height = finalH;
+                    scrollView.setLayoutParams(lp2);
+                });
+
+                // ★ [修复] 2026-11-04 按照你的要求，恢复长按复制功能。
+                // 注意：极少数老旧机型可能因焦点问题在特殊操作下闪退，若以后发现异常，请改回 false
+                textView.setTextIsSelectable(true);
+                textView.setFocusable(true);
+                textView.setFocusableInTouchMode(true);
+
+                final android.widget.LinearLayout layoutRef = layout;
+                attachDragAndRemember(wm, layout, params, "bubble_pos",
+                        () -> { try { wm.removeView(layoutRef); } catch (Exception ignored) {} }, null);
+            } catch (Exception e) {
+                FileLogger.log(this, "UI", "❌ showMessageHistory 失败: " + e.getMessage());
+            }
+        });
+    }
+
+    private void showFloatingMessage(String message) {
+        saveMessageToHistory(message);
+        syncMessageToServer(message);
+        if (isElderMode()) showElderMessageNotification();
+
+        handler.post(() -> {
+            try {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                if (wm == null) return;
+                for (android.view.View oldBubble : activeBubbles) {
+                    try { wm.removeView(oldBubble); } catch (Exception ignored) {}
+                }
+                activeBubbles.clear();
+
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                int screenW = dm.widthPixels;
+                final int msgMaxW = (int) (screenW * 0.85f);
+
+                android.widget.LinearLayout layout = new android.widget.LinearLayout(this);
+                layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+                layout.setGravity(Gravity.START);
+
+                TextView textView = new TextView(this);
+                textView.setText(message);
+                textView.setTextSize(20f);
+                textView.setTypeface(null, android.graphics.Typeface.NORMAL);
+                textView.setTextColor(Color.WHITE);
+                textView.setShadowLayer(8f, 3f, 3f, Color.parseColor("#99000000"));
+                textView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                textView.setPadding(dpToPx(10), dpToPx(15), dpToPx(20), dpToPx(15));
+                textView.setMaxWidth(msgMaxW);
+                textView.setLineSpacing(15f, 1f);
+                textView.setHorizontallyScrolling(false);
+                textView.setSingleLine(false);
+
+                android.widget.LinearLayout.LayoutParams tvParams = new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+                textView.setLayoutParams(tvParams);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    textView.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+                    textView.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
+                }
+                layout.addView(textView);
+
+                int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ?
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
+
+                WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                        msgMaxW, WindowManager.LayoutParams.WRAP_CONTENT, type,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                        PixelFormat.TRANSLUCENT);
+                params.gravity = Gravity.TOP | Gravity.START;
+                params.x = 20;
+                params.y = 450;
+
+                wm.addView(layout, params);
+                activeBubbles.add(layout);
+
+                layout.post(() -> {
+                    int textNaturalW = measureTextNaturalWidth(textView, message);
+                    int finalW = Math.min(textNaturalW, msgMaxW);
+                    finalW = Math.max(finalW, dpToPx(60));
+                    if (finalW != params.width) {
+                        params.width = finalW;
+                        try { wm.updateViewLayout(layout, params); } catch (Exception ignored) {}
+                    }
+                });
+
+                final android.widget.LinearLayout layoutRef = layout;
+                attachDragAndRemember(wm, layout, params, "bubble_pos",
+                        () -> { try { wm.removeView(layoutRef); } catch (Exception ignored) {} activeBubbles.remove(layoutRef); },
+                        () -> { try { wm.removeView(layoutRef); } catch (Exception ignored) {} activeBubbles.remove(layoutRef); showMessageHistory(); });
+
+                handler.postDelayed(() -> {
+                    try { wm.removeView(layoutRef); } catch (Exception ignored) {}
+                    activeBubbles.remove(layoutRef);
+                }, 24 * 60 * 60 * 1000L);
+            } catch (Exception e) {
+                FileLogger.log(this, "UI", "❌ showFloatingMessage 失败: " + e.getMessage());
+            }
+        });
+    }
+
+    private void ensureElderMessageChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (nm.getNotificationChannel(CHANNEL_ID_MESSAGE) != null) return;
+
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID_MESSAGE, "家庭留言（老人模式）", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("收到新留言时提醒（内容脱敏，点击查看）");
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            ch.enableVibration(true);
+            ch.setVibrationPattern(new long[]{0, 400, 200, 400});
+
+            android.net.Uri soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION);
+            if (soundUri != null) {
+                ch.setSound(soundUri, new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            }
+            nm.createNotificationChannel(ch);
+        } catch (Exception e) {
+            FileLogger.log(this, "NOTIFY", "⚠️ 创建通知渠道失败: " + e.getMessage());
+        }
+    }
+
+    private void showElderMessageNotification() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                FileLogger.log(this, "NOTIFY", "⚠️ 无 POST_NOTIFICATIONS 权限，跳过通知");
+                return;
+            }
+            ensureElderMessageChannel();
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+
+            Intent historyIntent = new Intent(this, TrackingService.class);
+            historyIntent.setAction("ACTION_SHOW_HISTORY");
+            int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getService(this, 3001, historyIntent, piFlags);
+
+            Notification.Builder builder;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) builder = new Notification.Builder(this, CHANNEL_ID_MESSAGE);
+            else {
+                builder = new Notification.Builder(this);
+                builder.setPriority(Notification.PRIORITY_HIGH);
+                builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
+            }
+
+            Notification n = builder.setContentTitle("📩 家庭留言").setContentText("有新留言，点击查看")
+                    .setSmallIcon(android.R.drawable.ic_dialog_email).setContentIntent(pi)
+                    .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build();
+            nm.notify(NOTIF_ID_MESSAGE, n);
+            FileLogger.log(this, "NOTIFY", "📩 已发送脱敏通知（老人模式）");
+        } catch (Exception e) {
+            FileLogger.log(this, "NOTIFY", "❌ 发送通知失败: " + e.getMessage());
+        }
+    }
+
+    private void ensureSelfCheckChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (nm.getNotificationChannel(CHANNEL_ID_SELF_CHECK) != null) return;
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID_SELF_CHECK, "设备自检", NotificationManager.IMPORTANCE_DEFAULT);
+            ch.setDescription("拨号 *#*#4321#*#* 触发的设备自检结果");
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            nm.createNotificationChannel(ch);
+        } catch (Exception ignored) {}
+    }
+
+    private void showSelfCheckNotification() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                FileLogger.log(this, "SELF_CHECK", "⚠️ 无 POST_NOTIFICATIONS 权限，无法发送自检通知");
+                return;
+            }
+            ensureSelfCheckChannel();
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("[TS] 版本：").append(BuildInfo.BUILD_VERSION)
+              .append("（协议 v").append(BuildInfo.PROTOCOL_VERSION).append("）\n");
+            sb.append("服务初始化：").append(startupReady ? "✅ READY" : "⚠️ 未就绪/初始化中").append("\n");
+            sb.append("初始化阶段：").append(startupStage).append(" / ").append(startupOutcome).append("\n");
+            if (!startupFailure.isEmpty()) {
+                sb.append("初始化异常：").append(startupFailure).append("\n");
+            }
+            try {
+                SharedPreferences startupPrefs =
+                        getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                String previousOutcome = startupPrefs.getString(PREF_STARTUP_PREVIOUS_OUTCOME, "");
+                if (!previousOutcome.isEmpty()) {
+                    sb.append("上次初始化：")
+                            .append(startupPrefs.getString(PREF_STARTUP_PREVIOUS_STAGE, "UNKNOWN"))
+                            .append(" / ").append(previousOutcome).append("\n");
+                    String previousFailure =
+                            startupPrefs.getString(PREF_STARTUP_PREVIOUS_FAILURE, "");
+                    if (!previousFailure.isEmpty()) sb.append("上次异常：").append(previousFailure).append("\n");
+                }
+            } catch (Exception ignored) {}
+            sb.append("网络事件监听：").append(networkCallbacksRegistered
+                    && networkCallback != null && wifiLanNetworkCallback != null
+                    ? "✅ 默认网络 + Wi-Fi observer" : "⚠️ 未完整注册").append("\n");
+            sb.append("LAN Listener：").append(getLanListenerSelfCheckStatus()).append("\n");
+            try {
+                DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+                boolean admin = dpm != null && dpm.isAdminActive(
+                        new ComponentName(this, MyDeviceAdminReceiver.class));
+                sb.append("设备管理：").append(admin ? "✅ 已激活" : "❌ 未激活").append("\n");
+            } catch (Exception ignored) {}
+            try {
+                String service = getPackageName() + "/" + MyAccessibilityService.class.getCanonicalName();
+                String enabled = Settings.Secure.getString(
+                        getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                boolean accessibility = false;
+                if (enabled != null) {
+                    for (String item : enabled.split(":")) {
+                        if (service.equalsIgnoreCase(item)) { accessibility = true; break; }
+                    }
+                }
+                sb.append("无障碍：").append(accessibility ? "✅ 已启用" : "❌ 未启用").append("\n");
+            } catch (Exception ignored) {}
+            sb.append("老人模式：").append(isElderMode() ? "👴 已开启" : "🕶️ 无痕").append("\n");
+            try {
+                boolean loc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                boolean bgLoc = Build.VERSION.SDK_INT < 29 || checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                sb.append("定位权限：").append(loc ? "✅ 前台" : "❌ 前台").append(" / ").append(bgLoc ? "✅ 后台" : "❌ 后台").append("\n");
+            } catch (Exception ignored) {}
+            try {
+                boolean notif = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+                sb.append("通知权限：").append(notif ? "✅ 已授予" : "❌ 未授予").append("\n");
+            } catch (Exception ignored) {}
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = nm.getNotificationChannel(CHANNEL_ID_MESSAGE);
+                    sb.append("留言通知渠道：").append(ch != null ? "✅ 已创建" : "⚠️ 未创建（老人模式首条留言时自动创建）").append("\n");
+                }
+            } catch (Exception ignored) {}
+            try {
+                boolean overlay = Settings.canDrawOverlays(this);
+                sb.append("悬浮窗权限：").append(overlay ? "✅" : "❌").append("\n");
+            } catch (Exception ignored) {}
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                NetworkInfo ni = cm != null ? cm.getActiveNetworkInfo() : null;
+                String typeName = (ni != null && ni.isConnected()) ? ni.getTypeName() : "离线";
+                String[] wifi = DeviceInfoUtils.getWifiInfo(this);
+                sb.append("网络：").append(typeName).append("（").append(wifi[0]).append("）\n");
+            } catch (Exception ignored) {}
+            try {
+                int[] battery = DeviceInfoUtils.getBatteryInfo(this);
+                sb.append("电量：").append(battery[0]).append("%（").append(battery[1] == 1 ? "充电中" : "未充电").append("）\n");
+            } catch (Exception ignored) {}
+            sb.append("上报间隔：").append(reportIntervalMs / 60000).append(" 分钟\n");
+
+            // ★ [核心优化] 2026-11-04 从 SharedPreferences 读取持久化时间
+            SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            long lastSuccess = sp.getLong(PREF_LAST_SUCCESS_REPORT_TIME, 0);
+            if (lastSuccess > 0) {
+                long gapMin = (System.currentTimeMillis() - lastSuccess) / 60000;
+                sb.append("上次成功上报：").append(gapMin).append(" 分钟前");
+            } else sb.append("上次成功上报：本次启动后暂无");
+
+            Intent piIntent = new Intent(this, TrackingService.class);
+            piIntent.setAction("ACTION_RESET_NOTIFICATION");
+            int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getService(this, 3002, piIntent, piFlags);
+
+            Notification.Builder builder;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) builder = new Notification.Builder(this, CHANNEL_ID_SELF_CHECK);
+            else {
+                builder = new Notification.Builder(this);
+                builder.setPriority(Notification.PRIORITY_DEFAULT);
+            }
+
+            Notification n = builder.setContentTitle("📋 设备自检")
+                    .setContentText("老人模式：" + (isElderMode() ? "已开启" : "无痕"))
+                    .setStyle(new Notification.BigTextStyle().bigText(sb.toString()))
+                    .setSmallIcon(android.R.drawable.ic_menu_info_details)
+                    .setContentIntent(pi).setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE).build();
+            nm.notify(NOTIF_ID_SELF_CHECK, n);
+            FileLogger.log(this, "SELF_CHECK", "📋 自检通知已发送");
+        } catch (Exception e) {
+            FileLogger.log(this, "SELF_CHECK", "❌ 自检通知发送失败: " + e.getMessage());
+        }
+    }
+
+    private int getStatusBarHeight() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+    }
+
+    private int getNavBarHeight() {
+        int id = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+    }
+
+    private int clampX(int x, int viewW, int screenW) { return Math.max(0, Math.min(x, screenW - viewW)); }
+    private int clampY(int y, int viewH, int screenH, int statusH, int navH) {
+        int minY = statusH; int maxY = screenH - navH - viewH;
+        if (maxY < minY) maxY = minY;
+        return Math.max(minY, Math.min(y, maxY));
+    }
+    private int dpToPx(int dp) { return (int) (dp * getResources().getDisplayMetrics().density); }
+
+    private int measureTextNaturalWidth(TextView tv, String text) {
+        if (text == null || text.isEmpty()) return 0;
+        // 强力加固：不依赖尚未完成 Measure 的 View 底层属性，直接通过 Paint 在 JVM 纯内存计算
+        android.text.TextPaint paint = tv.getPaint();
+        int maxW = 0;
+        for (String line : text.split("\n")) {
+            maxW = Math.max(maxW, (int) Math.ceil(paint.measureText(line)));
+        }
+        // ★ 采用 dpToPx 静态保底估算左右边距（30dp），彻底避开系统 getPadding() 未初始化时的底层崩溃深坑
+        return maxW + dpToPx(30);
+    }
+
+    private void attachDragAndRemember(WindowManager wm, android.view.View view,
+                                       WindowManager.LayoutParams lp, String prefKey,
+                                       Runnable onSingleTap, Runnable onDoubleTap) {
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        final int screenW = dm.widthPixels, screenH = dm.heightPixels;
+        final int statusH = getStatusBarHeight(), navH = getNavBarHeight();
+        final String posKey = prefKey + "_" + screenW + "x" + screenH;
+
+        final float[] downRaw = new float[2];
+        final int[] startPos = new int[2];
+        final boolean[] dragging = {false};
+
+        final Runnable[] pendingSingleTap = new Runnable[1];
+        final Handler gestureHandler = new Handler(Looper.getMainLooper());
+
+        android.view.GestureDetector gd = new android.view.GestureDetector(this,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public void onLongPress(android.view.MotionEvent e) {
+                        dragging[0] = true;
+                        if (pendingSingleTap[0] != null) gestureHandler.removeCallbacks(pendingSingleTap[0]);
+                    }
+                    @Override
+                    public boolean onSingleTapUp(android.view.MotionEvent e) {
+                        if (!dragging[0] && onSingleTap != null) {
+                            if (pendingSingleTap[0] != null) gestureHandler.removeCallbacks(pendingSingleTap[0]);
+                            pendingSingleTap[0] = () -> { if (onSingleTap != null) onSingleTap.run(); };
+                            gestureHandler.postDelayed(pendingSingleTap[0], 300);
+                        }
+                        return true;
+                    }
+                    @Override
+                    public boolean onDoubleTap(android.view.MotionEvent e) {
+                        if (pendingSingleTap[0] != null) { gestureHandler.removeCallbacks(pendingSingleTap[0]); pendingSingleTap[0] = null; }
+                        if (onDoubleTap != null) onDoubleTap.run();
+                        return true;
+                    }
+                });
+
+        view.setOnTouchListener((v, event) -> {
+            gd.onTouchEvent(event);
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    downRaw[0] = event.getRawX(); downRaw[1] = event.getRawY();
+                    if (lp.gravity != (Gravity.TOP | Gravity.START)) {
+                        int[] loc = new int[2];
+                        v.getLocationOnScreen(loc);
+                        lp.gravity = Gravity.TOP | Gravity.START;
+                        lp.x = loc[0]; lp.y = loc[1];
+                        try { wm.updateViewLayout(v, lp); } catch (Exception ignored) {}
+                    }
+                    startPos[0] = lp.x; startPos[1] = lp.y;
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if (dragging[0]) {
+                        int nx = startPos[0] + (int) (event.getRawX() - downRaw[0]);
+                        int ny = startPos[1] + (int) (event.getRawY() - downRaw[1]);
+                        lp.x = clampX(nx, v.getWidth(), screenW);
+                        lp.y = clampY(ny, v.getHeight(), screenH, statusH, navH);
+                        try { wm.updateViewLayout(v, lp); } catch (Exception ignored) {}
+                    }
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if (dragging[0]) {
+                        dragging[0] = false;
+                        getSharedPreferences(PREF_BUBBLE, MODE_PRIVATE).edit()
+                                .putInt(posKey + "_x", lp.x).putInt(posKey + "_y", lp.y).apply();
+                    }
+                    return true;
+            }
+            return false;
+        });
+
+        view.post(() -> {
+            SharedPreferences sp = getSharedPreferences(PREF_BUBBLE, MODE_PRIVATE);
+            int sx = sp.getInt(posKey + "_x", Integer.MIN_VALUE);
+            int sy = sp.getInt(posKey + "_y", Integer.MIN_VALUE);
+            if (sx != Integer.MIN_VALUE && sy != Integer.MIN_VALUE) {
+                lp.gravity = Gravity.TOP | Gravity.START;
+                lp.x = clampX(sx, view.getWidth(), screenW);
+                lp.y = clampY(sy, view.getHeight(), screenH, statusH, navH);
+                try { wm.updateViewLayout(view, lp); } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    private void registerBatteryMonitor() {
+        registrationGate.runIfOpen(() -> {
+            if (serviceDestroyed || batteryMonitor != null) return;
+            batteryMonitor = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) return;
+                int level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                int scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                int plugged = intent.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
+                int percent = (scale > 0) ? (level * 100 / scale) : -1;
+                boolean charging = plugged != 0;
+                // ★ 2026-11-07 新增：瞬时刷新全局电量快照，供 SmsReceiver 免锁读取
+                if (percent >= 0) GLOBAL_BATTERY_LEVEL = percent;
+
+                SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                long lastSmsTime = sp.getLong("last_low_battery_sms_time", 0);
+                long now = System.currentTimeMillis();
+
+                if (percent >= 0 && percent <= 15 && !charging) {
+                    if (now - lastSmsTime > 6 * 60 * 60 * 1000L) {
+                        FileLogger.log(TrackingService.this, "BATTERY", "🪫 触发低电量告警 (" + percent + "%)");
+                        sp.edit().putLong("last_low_battery_sms_time", now).apply();
+                        sendReport(true, true);
+                        sendLowBatterySms(percent);
+                    }
+                } else if (charging || percent > 20) {
+                    if (lastSmsTime != 0) sp.edit().putLong("last_low_battery_sms_time", 0).apply();
+                }
+            }
+        };
+        try {
+            IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            registerReceiver(batteryMonitor, filter);
+        } catch (Exception e) {
+            FileLogger.log(this, "BATTERY", "❌ 注册电池监听失败: " + e.getMessage());
+            batteryMonitor = null;
+        }
+        });
+    }
+
+    private void sendLowBatterySms(int percent) {
+        try {
+            SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            String myPhoneNumber = sp.getString("emergency_sms_number", "");
+            if (myPhoneNumber == null || myPhoneNumber.trim().isEmpty()) {
+                FileLogger.log(this, "BATTERY", "⚠️ 低电量告警但未设置紧急号码");
+                return;
+            }
+            android.telephony.SmsManager smsManager = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    ? getSystemService(android.telephony.SmsManager.class) : android.telephony.SmsManager.getDefault();
+            if (smsManager != null) {
+                smsManager.sendTextMessage(myPhoneNumber, null, "【紧急警告】备用机电量 " + percent + "% 即将关机，请立刻查看服务器最后定位！", null, null);
+                FileLogger.log(this, "BATTERY", "📩 低电量短信已发送 → " + myPhoneNumber);
+            }
+        } catch (Exception e) {
+            FileLogger.log(this, "BATTERY", "❌ 低电量短信发送失败: " + e.getMessage());
+        }
+    }
+
+    private void playAlarm() {
+        try {
+            android.media.AudioManager audioManager = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager == null) return;
+
+            int originalMode = audioManager.getRingerMode();
+            FileLogger.log(this, "ALARM", "🔊 开始播放警报，当前 RingerMode=" + originalMode);
+
+            if (originalMode != android.media.AudioManager.RINGER_MODE_NORMAL) {
+                try {
+                    audioManager.setRingerMode(android.media.AudioManager.RINGER_MODE_NORMAL);
+                    FileLogger.log(this, "ALARM", "⚠️ 已临时切到正常模式（原 mode=" + originalMode + "）");
+                } catch (SecurityException e) {
+                    FileLogger.log(this, "ALARM", "❌ 无法切 RingerMode（缺 MODIFY_AUDIO_SETTINGS）: " + e.getMessage());
+                }
+            }
+
+            int maxVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_ALARM);
+            audioManager.setStreamVolume(android.media.AudioManager.STREAM_ALARM, maxVolume, 0);
+
+            android.media.Ringtone ringtone = android.media.RingtoneManager.getRingtone(
+                    getApplicationContext(),
+                    android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM));
+
+            if (ringtone != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    ringtone.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+                }
+                ringtone.play();
+
+                try {
+                    android.os.Vibrator vibrator = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                    if (vibrator != null && vibrator.hasVibrator()) {
+                        long[] pattern = {0, 500, 200, 500, 200, 500, 200, 500, 200, 500};
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1));
+                        } else {
+                            vibrator.vibrate(pattern, -1);
+                        }
+                    }
+                } catch (Exception ignored) {}
+
+                FileLogger.log(this, "ALARM", "🔊 警报已播放 + 震动");
+
+                final int finalOriginalMode = originalMode;
+                handler.postDelayed(() -> {
+                    try {
+                        if (ringtone.isPlaying()) ringtone.stop();
+                        if (finalOriginalMode != android.media.AudioManager.RINGER_MODE_NORMAL) {
+                            audioManager.setRingerMode(finalOriginalMode);
+                            FileLogger.log(this, "ALARM", "🔇 已恢复原 RingerMode=" + finalOriginalMode);
+                        }
+                    } catch (Exception ignored) {}
+                }, 30000);
+            } else FileLogger.log(this, "ALARM", "❌ 获取警报铃声失败");
+        } catch (Exception e) {
+            FileLogger.log(this, "ALARM", "❌ 播放警报异常: " + e.getMessage());
+        }
+    }
+
+    private void startForegroundNotification() {
+        // ★ H4 修复 2026-11-07：已在前台则跳过，避免普通 onStartCommand 重发导致通知闪烁。
+        //   需要强制刷新的场景（点击重置 / 密钥解锁）调 restartForegroundNotification。
+        if (isForegroundStarted) {
+            return;
+        }
+        String channelId = "device_guardian_channel";
+        Notification.Builder builder;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = (NotificationManager) getSystemService(NotificationManager.class);
+            NotificationChannel channel = new NotificationChannel(channelId, "系统服务", NotificationManager.IMPORTANCE_MIN);
+            channel.setShowBadge(false); channel.setSound(null, null); channel.enableVibration(false); channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+            if (manager != null) manager.createNotificationChannel(channel);
+            builder = new Notification.Builder(this, channelId);
+        } else {
+            builder = new Notification.Builder(this); builder.setPriority(Notification.PRIORITY_MIN);
+        }
+
+        int iconRes = android.R.drawable.stat_notify_sync;
+        int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_UPDATE_CURRENT;
+
+        PendingIntent chatPi;
+        if (notificationClickCount >= 2 && !isChatLocked()) {
+            Intent chatIntent = new Intent(this, ChatActivity.class);
+            chatIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            chatPi = PendingIntent.getActivity(this, 888, chatIntent, piFlags);
+        } else {
+            Intent unlockIntent = new Intent(this, TrackingService.class);
+            unlockIntent.setAction("ACTION_SECRET_UNLOCK");
+            chatPi = PendingIntent.getService(this, 888, unlockIntent, piFlags);
+        }
+
+        Intent transferIntent = new Intent(this, LanTransferActivity.class);
+        transferIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent transferPi = PendingIntent.getActivity(this, 889, transferIntent, piFlags);
+
+        Notification.Builder notificationBuilder = builder.setContentTitle("系统同步").setContentText("正在运行...")
+                .setSmallIcon(iconRes).setContentIntent(chatPi).setOngoing(true);
+        if (LanTransferFeature.isEnabled(this))
+            notificationBuilder.addAction(android.R.drawable.ic_menu_upload, "文件传输", transferPi);
+        Notification notification = notificationBuilder.build();
+        notification.priority = Notification.PRIORITY_MIN;
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                startForeground(1001, notification);
+            }
+            isForegroundStarted = true;  // ★ H4 修复：标记已挂起前台
+        } catch (Exception e) {
+            FileLogger.log(this, "SERVICE", "❌ 带 location type 的 startForeground 失败: " + e.getMessage());
+            // 降级尝试：使用 dataSync 类型
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                } else {
+                    startForeground(1001, notification);
+                }
+                isForegroundStarted = true;  // ★ H4 修复：降级成功也标记
+                FileLogger.log(this, "SERVICE", "✅ 已降级为 dataSync 类型前台服务");
+            } catch (Exception e2) {
+                FileLogger.log(this, "SERVICE", "❌❌ 所有类型均失败，服务可能被系统清理: " + e2.getMessage());
+                // ★ [终极兜底] 如果服务彻底起不来，必须把隐藏的图标恢复，否则用户彻底失联！
+                try {
+                    LauncherIconUtils.setLauncherIconVisible(this, true);
+                    FileLogger.log(this, "SERVICE", "⚠️ 已强制恢复桌面图标，防止失联");
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    /**
+     * ★ H4 修复 2026-11-07：强制重发前台通知。
+     * 只在 onCreate 首次 / ACTION_RESET_NOTIFICATION / ACTION_SECRET_UNLOCK 需要重发时调用。
+     */
+    private void restartForegroundNotification() {
+        isForegroundStarted = false;
+        startForegroundNotification();
+    }
+
+    private void scheduleHeartbeatAlarm() {
+        if (alarmManager == null) return;
+        Intent intent = new Intent(this, TrackingService.class);
+        intent.setAction("ACTION_HEARTBEAT");
+        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent pi;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            pi = PendingIntent.getForegroundService(this, 9999, intent, flags);
+        } else {
+            pi = PendingIntent.getService(this, 9999, intent, flags);
+        }
+
+        // ★ 补丁4：设置前强制 cancel 旧句柄，规避 Android 12+ 精确闹钟 Quota 节流斩杀
+        try { alarmManager.cancel(pi); } catch (Exception ignored) {}
+
+        // ★ 补丁2：使用全局可调变量 heartbeatAlarmIntervalMs
+        long triggerAt = System.currentTimeMillis() + heartbeatAlarmIntervalMs;
+        lastHeartbeatExpectedAt = triggerAt;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+        else alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+    }
+
+    private String getUniqueDeviceId() { return getUniqueDeviceId(this); }
+
+    /** Shared peer identity resolver for the service transport and ChatActivity UI. */
+    static String getUniqueDeviceId(Context context) {
+        SharedPreferences sp = context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE);
+        String deviceId = sp.getString("saved_device_id", null);
+        if (deviceId == null) {
+            String model = Build.MODEL != null ? Build.MODEL.replaceAll("\\s+", "_") : "UnknownPhone";
+            String androidId = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ANDROID_ID);
+            String suffix = (androidId != null && androidId.length() >= 4) ? androidId.substring(androidId.length() - 4) : "0000";
+            deviceId = model + "_" + suffix;
+            sp.edit().putString("saved_device_id", deviceId).apply();
+        }
+        return deviceId;
+    }
+
+    private String getCurrentServerUrl() {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        String saved = sp.getString("saved_server_url", defaultServerUrl);
+        if (!isValidUrl(saved)) {
+            FileLogger.log(this, "CONFIG", "⚠️ saved_server_url 非法: [" + saved + "]，回退默认值");
+            sp.edit().putString("saved_server_url", defaultServerUrl).apply();
+            return defaultServerUrl;
+        }
+        return saved;
+    }
+
+    private void saveNewServerUrl(String newUrl) {
+        if (!isValidUrl(newUrl)) { FileLogger.log(this, "CONFIG", "⚠️ 拒绝保存非法 server_url: [" + newUrl + "]"); return; }
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        sp.edit().putString("saved_server_url", newUrl).commit();
+        FileLogger.log(this, "CONFIG", "📝 server_url 已更新: " + newUrl);
+    }
+
+    private String getRemoteConfigUrl() {
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        String saved = sp.getString("saved_config_url", DEFAULT_REMOTE_CONFIG_URL);
+        if (!isValidUrl(saved)) {
+            FileLogger.log(this, "CONFIG", "⚠️ saved_config_url 非法: [" + saved + "]，回退默认值");
+            return DEFAULT_REMOTE_CONFIG_URL;
+        }
+        return saved;
+    }
+
+    private void saveRemoteConfigUrl(String url) {
+        if (!isValidUrl(url)) { FileLogger.log(this, "CONFIG", "⚠️ 拒绝保存非法 config_url: [" + url + "]"); return; }
+        SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+        sp.edit().putString("saved_config_url", url).commit();
+        FileLogger.log(this, "CONFIG", "📝 config_url 已更新: " + url);
+    }
+
+    private void handleUpdateConfigUrl(String newConfigUrl) {
+        if (newConfigUrl != null && !newConfigUrl.isEmpty()) { saveRemoteConfigUrl(newConfigUrl); lastConfigFetchTime = 0; fetchRemoteConfig(); }
+    }
+
+    private void handleIconVisibility(boolean hideIcon) {
+        boolean ok = LauncherIconUtils.setLauncherIconVisible(this, !hideIcon);
+        if (ok) FileLogger.log(this, "SERVICE", "🔧 图标状态: " + (hideIcon ? "隐藏" : "显示"));
+        else FileLogger.log(this, "SERVICE", "⚠️ 修改图标状态失败 (hideIcon=" + hideIcon + ")");
+    }
+
+    /**
+     * Socket binding, local fingerprinting and broadcast selection must use the same Wi-Fi
+     * Network. Selecting the active Wi-Fi wins; when cellular is default, only one
+     * non-default Wi-Fi candidate is unambiguous. Never pick an arbitrary interface.
+     */
+    private Network selectWifiLanNetwork(ConnectivityManager cm) throws java.io.IOException {
+        // This is the single authority for the socket, its path fingerprint and its broadcast NIC.
+        if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
+        List<Network> wifiNetworks = new ArrayList<>();
+        boolean incompleteNetworkSnapshot = false;
+        try {
+            for (Network network : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps == null) {
+                    incompleteNetworkSnapshot = true;
+                    continue;
+                }
+                if (LanNetworkPath.isWifiLanNetwork(caps)) {
+                    wifiNetworks.add(network);
+                }
+            }
+            if (wifiNetworks.isEmpty()) {
+                if (incompleteNetworkSnapshot) {
+                    throw new java.io.IOException("No complete Wi-Fi candidate; defer UDP socket binding");
+                }
+                return null;
+            }
+            Network active = cm.getActiveNetwork();
+            if (active != null && wifiNetworks.contains(active)) return active;
+            if (wifiNetworks.size() == 1) return wifiNetworks.get(0);
+            throw new java.io.IOException("Multiple non-default Wi-Fi networks; defer ambiguous UDP socket binding");
+        } catch (java.io.IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new java.io.IOException("Unable to inspect Wi-Fi network candidates", e);
+        }
+    }
+
+    /** Build one immutable path snapshot shared by listener, discovery and pairing. */
+    private LanNetworkPath currentLanNetworkPath() throws java.io.IOException {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
+            throw new java.io.IOException("LAN socket binding requires API 23+");
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        return selectLanTransferPath(cm);
+    }
+
+    private static boolean isConfirmedLocalLanPathUnavailable(Exception failure) {
+        if (failure == null || failure.getMessage() == null) return false;
+        String message = failure.getMessage();
+        return message.contains("No unambiguous local LAN interface candidate")
+                || message.contains("Multiple local LAN interface candidates");
+    }
+
+    private static java.net.Inet4Address computeLanBroadcastAddress(
+            java.net.Inet4Address address, int prefix) throws java.io.IOException {
+        if (address == null || prefix < 1 || prefix > 32)
+            throw new java.io.IOException("LAN broadcast requires a valid IPv4 prefix");
+        if (prefix > 30) return null;
+        byte[] raw = address.getAddress();
+        int value = ((raw[0] & 255) << 24) | ((raw[1] & 255) << 16)
+                | ((raw[2] & 255) << 8) | (raw[3] & 255);
+        int mask = (int) (0xffffffffL << (32 - prefix));
+        int broadcast = (value & mask) | (~mask);
+        byte[] bytes = new byte[] { (byte) (broadcast >>> 24), (byte) (broadcast >>> 16),
+                (byte) (broadcast >>> 8), (byte) broadcast };
+        return (java.net.Inet4Address) java.net.InetAddress.getByAddress(bytes);
+    }
+
+    /**
+     * Enumerate every independently represented Wi-Fi Network plus one unrepresented local
+     * AP interface. Unlike selectLanTransferPath(), this snapshot does not prefer the default
+     * route: STA and hotspot AP are concurrent local paths, not mutually exclusive choices.
+     */
+    /** Narrow read interface so the exact production snapshot algorithm can be tested with counters. */
+    interface LanNetworkSnapshotReader {
+        Network[] getAllNetworks();
+        NetworkCapabilities getNetworkCapabilities(Network network);
+        LinkProperties getLinkProperties(Network network);
+        Network getActiveNetwork();
+    }
+
+    /**
+     * Capture one complete immutable LAN topology. Any caller that publishes or mutates
+     * Chat/Transfer network resources must hold lanPathReconcileLock from before this
+     * capture until every consumer has reconciled; one-shot endpoint selection is read-only.
+     */
+    private LanTransferPathSet currentLanTransferPathSet(final ConnectivityManager cm)
+            throws java.io.IOException {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
+            throw new java.io.IOException("LAN socket binding requires API 23+");
+        if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
+        try {
+            List<LanNetworkPath> localCandidates = LanNetworkPath.enumerateLocalInterfaceCandidates();
+            return buildLanTransferPathSet(new LanNetworkSnapshotReader() {
+                @Override public Network[] getAllNetworks() { return cm.getAllNetworks(); }
+                @Override public NetworkCapabilities getNetworkCapabilities(Network network) {
+                    return cm.getNetworkCapabilities(network);
+                }
+                @Override public LinkProperties getLinkProperties(Network network) {
+                    return cm.getLinkProperties(network);
+                }
+                @Override public Network getActiveNetwork() { return cm.getActiveNetwork(); }
+            }, localCandidates);
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new java.io.IOException("Unable to enumerate concurrent LAN paths", failure);
+        }
+    }
+
+    // Package-private override points keep service callback tests deterministic without
+    // widening the underlying production snapshot methods or changing their contracts.
+    LanTransferPathSet captureLanPathSetForRefresh(ConnectivityManager cm) throws java.io.IOException {
+        return currentLanTransferPathSet(cm);
+    }
+
+    JSONObject buildNetworkSnapshotForNetworkRefresh() {
+        return buildNetworkSnapshot();
+    }
+
+    /** The one authoritative Network enumeration and all derived selection decisions. */
+    static LanTransferPathSet buildLanTransferPathSet(LanNetworkSnapshotReader reader,
+            List<LanNetworkPath> localCandidates) throws java.io.IOException {
+        if (reader == null) throw new java.io.IOException("Network snapshot reader unavailable");
+        List<LanNetworkPath> wifiPaths = new ArrayList<>();
+        List<Network> wifiNetworks = new ArrayList<>();
+        java.util.Map<Network, LinkProperties> wifiLinksByNetwork = new java.util.HashMap<>();
+        java.util.Set<String> excludedInterfaces = new java.util.HashSet<>();
+        boolean incomplete = false;
+        try {
+            Network[] networks = reader.getAllNetworks();
+            if (networks == null) throw new java.io.IOException("Network enumeration returned null");
+            for (Network network : networks) {
+                if (network == null) { incomplete = true; continue; }
+                NetworkCapabilities capabilities = reader.getNetworkCapabilities(network);
+                if (capabilities == null) { incomplete = true; continue; }
+                if (LanNetworkPath.isWifiLanNetwork(capabilities)) {
+                    LinkProperties links = reader.getLinkProperties(network);
+                    if (links == null || links.getInterfaceName() == null
+                            || links.getInterfaceName().isEmpty() || links.getLinkAddresses() == null) {
+                        incomplete = true;
+                        continue;
+                    }
+                    boolean foundIpv4 = false;
+                    for (LinkAddress item : links.getLinkAddresses()) {
+                        if (item == null || !(item.getAddress() instanceof java.net.Inet4Address)) continue;
+                        java.net.Inet4Address address = (java.net.Inet4Address) item.getAddress();
+                        int prefix = item.getPrefixLength();
+                        if (!LanNetworkPath.isUsableLanIpv4(address) || prefix < 1 || prefix > 32) continue;
+                        wifiPaths.add(LanNetworkPath.fromAndroidNetwork(network,
+                                links.getInterfaceName(), address, prefix,
+                                computeLanBroadcastAddress(address, prefix)));
+                        foundIpv4 = true;
+                    }
+                    if (foundIpv4) {
+                        wifiNetworks.add(network);
+                        wifiLinksByNetwork.put(network, links);
+                    }
+                    // A Wi-Fi Network with valid interface metadata but no usable LAN IPv4
+                    // is not itself a publishable path. It must not poison an independent
+                    // local-interface/AP candidate. Missing metadata above remains fail-closed.
+                } else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    LinkProperties links = reader.getLinkProperties(network);
+                    if (links == null || links.getInterfaceName() == null
+                            || links.getInterfaceName().isEmpty()) {
+                        incomplete = true;
+                    } else {
+                        excludedInterfaces.add(links.getInterfaceName());
+                    }
+                }
+            }
+            if (incomplete)
+                throw new java.io.IOException("Incomplete Network path snapshot; refusing partial path set");
+
+            Network active = reader.getActiveNetwork();
+            Network primaryWifi = selectPrimaryWifiNetwork(active, wifiNetworks);
+            String routeFingerprint;
+            if (wifiNetworks.isEmpty()) {
+                routeFingerprint = "NO_WIFI";
+            } else if (primaryWifi == null) {
+                // The path inventory is complete even when no single Wi-Fi Network can be
+                // nominated as the legacy primary route (for example, mobile default plus
+                // multiple concurrent Wi-Fi Networks). Preserve every independently valid
+                // path; listener ingress can still be planned deterministically per path.
+                routeFingerprint = "UNAVAILABLE";
+            } else {
+                routeFingerprint = buildWifiLanFingerprint(primaryWifi,
+                        wifiLinksByNetwork.get(primaryWifi));
+            }
+
+            List<LanNetworkPath> safeLocalCandidates = new ArrayList<>();
+            if (localCandidates != null) {
+                for (LanNetworkPath candidate : localCandidates) {
+                    if (candidate != null && !excludedInterfaces.contains(candidate.interfaceName))
+                        safeLocalCandidates.add(candidate);
+                }
+            }
+            return LanTransferPathSet.select(wifiPaths, safeLocalCandidates, excludedInterfaces,
+                    primaryWifi, routeFingerprint);
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new java.io.IOException("Unable to build immutable Network path snapshot", failure);
+        }
+    }
+
+    /**
+     * Select only the legacy single-route view. Ambiguity here must not invalidate the
+     * independently captured LAN path inventory: every represented Wi-Fi Network remains
+     * eligible for its own listener and Peer×Path verification.
+     */
+    static Network selectPrimaryWifiNetwork(Network active, List<Network> wifiNetworks)
+            throws java.io.IOException {
+        if (wifiNetworks == null || wifiNetworks.isEmpty()) return null;
+        if (active != null && wifiNetworks.contains(active)) return active;
+        if (wifiNetworks.size() == 1) return wifiNetworks.get(0);
+        // No unique legacy primary. Callers retain the full Path Set and avoid guessing
+        // which Network owns the default UDP route.
+        return null;
+    }
+
+    static String buildWifiLanFingerprint(Network selected, LinkProperties links) {
+        if (selected == null) return "NO_WIFI";
+        if (links == null || links.getInterfaceName() == null || links.getInterfaceName().isEmpty()
+                || links.getLinkAddresses() == null || links.getLinkAddresses().isEmpty()) {
+            return "UNAVAILABLE";
+        }
+        // The primary Chat Listener is an IPv4 UDP socket. IPv6-only LinkProperties changes
+        // cannot make that socket stale and must not trigger its restart or revoke IPv4 Peer Routes.
+        List<String> addressEntries = new ArrayList<>();
+        for (LinkAddress address : links.getLinkAddresses()) {
+            if (address != null && address.getAddress() instanceof java.net.Inet4Address)
+                addressEntries.add(address.toString());
+        }
+        java.util.Collections.sort(addressEntries);
+        List<String> routeEntries = new ArrayList<>();
+        if (links.getRoutes() != null) {
+            for (RouteInfo route : links.getRoutes()) {
+                if (route != null && route.getDestination() != null
+                        && route.getDestination().getAddress() instanceof java.net.Inet4Address) {
+                    routeEntries.add(route.toString());
+                }
+            }
+        }
+        java.util.Collections.sort(routeEntries);
+        return selected.toString() + '|' + links.getInterfaceName() + '|'
+                + addressEntries + '|' + routeEntries;
+    }
+
+    private LanNetworkPath selectLanTransferPath(ConnectivityManager cm) throws java.io.IOException {
+        Network selected = selectWifiLanNetwork(cm);
+        if (selected != null) {
+            LinkProperties links = cm.getLinkProperties(selected);
+            if (links == null || links.getInterfaceName() == null || links.getLinkAddresses() == null)
+                throw new java.io.IOException("Selected Wi-Fi Network snapshot is incomplete");
+            for (LinkAddress item : links.getLinkAddresses()) {
+                java.net.InetAddress address = item.getAddress();
+                int prefix = item.getPrefixLength();
+                if (address instanceof java.net.Inet4Address
+                        && LanNetworkPath.isUsableLanIpv4((java.net.Inet4Address) address)
+                        && prefix >= 1 && prefix <= 32) {
+                    java.net.Inet4Address local = (java.net.Inet4Address) address;
+                    return LanTransferPathSelector.select(
+                            LanNetworkPath.fromAndroidNetwork(selected, links.getInterfaceName(),
+                                    local, prefix, computeLanBroadcastAddress(local, prefix)),
+                            java.util.Collections.emptyList());
+                }
+            }
+            throw new java.io.IOException("Selected Wi-Fi Network has no usable IPv4 address");
+        }
+        // A non-Network AP interface is accepted only when exactly one complete private IPv4
+        // interface exists. Source-address binding is not Network.bindSocket; the OS must route
+        // that exact source/subnet or the connection fails. Ambiguity is always fail-closed.
+        return LanTransferPathSelector.select(null,
+                enumerateUnrepresentedLanCandidates(cm));
+    }
+
+    /**
+     * The interface enumerator also sees cellular/VPN addresses that are not Wi-Fi LAN paths.
+     * Exclude any interface explicitly represented by a cellular or VPN Network before
+     * considering an unrepresented AP candidate. If this snapshot cannot be inspected,
+     * fail closed rather than risking a cellular-bound fallback.
+     */
+    private List<LanNetworkPath> enumerateUnrepresentedLanCandidates(ConnectivityManager cm)
+            throws java.io.IOException {
+        if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
+        java.util.Set<String> excludedInterfaces = new java.util.HashSet<>();
+        try {
+            for (Network network : cm.getAllNetworks()) {
+                NetworkCapabilities capabilities = cm.getNetworkCapabilities(network);
+                if (capabilities == null)
+                    throw new java.io.IOException("Incomplete Network capabilities snapshot");
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    LinkProperties links = cm.getLinkProperties(network);
+                    if (links == null || links.getInterfaceName() == null
+                            || links.getInterfaceName().isEmpty())
+                        throw new java.io.IOException("Incomplete cellular/VPN interface snapshot");
+                    excludedInterfaces.add(links.getInterfaceName());
+                }
+            }
+            List<LanNetworkPath> result = new ArrayList<>();
+            for (LanNetworkPath candidate : LanNetworkPath.enumerateLocalInterfaceCandidates()) {
+                if (!excludedInterfaces.contains(candidate.interfaceName)) result.add(candidate);
+            }
+            return result;
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new java.io.IOException("Unable to safely enumerate unrepresented LAN interfaces", failure);
+        }
+    }
+
+    private String buildWifiLanFingerprint(ConnectivityManager cm) {
+        if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return "UNAVAILABLE";
+        final Network selected;
+        try {
+            selected = selectWifiLanNetwork(cm);
+        } catch (java.io.IOException unavailable) {
+            return "UNAVAILABLE";
+        }
+        if (selected == null) return "NO_WIFI";
+        try {
+            // Keep the live ConnectivityManager path and the immutable Path Set path on the
+            // same IPv4 socket fingerprint contract.
+            return buildWifiLanFingerprint(selected, cm.getLinkProperties(selected));
+        } catch (Exception e) {
+            return "ERROR";
+        }
+    }
+
+    /**
+     * Keep the full canonical fingerprint locally for change detection, but never put
+     * Android LinkProperties.toString() output on the wire. Route lists can be large
+     * enough to exceed the strict 1200-byte UDP envelope. This digest is only a compact
+     * diagnostic/scope hint; it is not peer identity, authentication, or reachability proof.
+     */
+    static String buildLanProtocolNetworkScope(String fingerprint) {
+        if (fingerprint == null || fingerprint.isEmpty()
+                || "UNAVAILABLE".equals(fingerprint)
+                || "ERROR".equals(fingerprint)
+                || "NO_WIFI".equals(fingerprint)) return "";
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(fingerprint.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            final char[] hex = "0123456789abcdef".toCharArray();
+            StringBuilder out = new StringBuilder("sha256:");
+            for (byte value : digest) {
+                int b = value & 0xff;
+                out.append(hex[b >>> 4]).append(hex[b & 0x0f]);
+            }
+            return out.toString();
+        } catch (Exception unavailable) {
+            // The hint is optional. Never fail discovery because a local digest provider
+            // is unavailable; the authenticated nonce challenge remains authoritative.
+            return "";
+        }
+    }
+
+    private String getLanProtocolNetworkScope() {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        if (plan != null
+                && plan.primary().kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE) {
+            return buildLanProtocolNetworkScope(plan.primary().diagnosticFingerprint());
+        }
+        return buildLanProtocolNetworkScope(wifiLanFingerprint);
+END SOURCE
