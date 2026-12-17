@@ -39,7 +39,7 @@ class U05DispatcherCloseRaceAuditTests(unittest.TestCase):
                 submit_thread = threading.Thread(
                     target=lambda: result.append(dispatcher.submit(
                         {"type": packet_type, "audit": "u05"},
-                        object(), ("127.0.0.1", 8887)),
+                        object(), ("127.0.0.1", 8887))),
                     daemon=True)
                 try:
                     self.assertTrue(dispatcher.start(timeout_seconds=1.0))
