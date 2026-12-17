@@ -4846,7 +4846,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    private void refreshWifiLanTransport(String reason) {
+    private boolean refreshWifiLanTransport(String reason) {
         synchronized (lanPathReconcileLock) {
             try {
                 ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -4883,7 +4883,7 @@ public class TrackingService extends Service implements LocationListener {
                             && isPrimaryListenerMissing()) {
                         triggerRescueListener();
                     }
-                    return;
+                    return true;
                 }
                 final boolean wifiFingerprintChanged =
                         shouldInvalidatePeerTrustForWifiFingerprintChange(previousWifiFingerprint, current);
@@ -4914,7 +4914,7 @@ public class TrackingService extends Service implements LocationListener {
                     // usable Path Plan, start exactly one listener now that this refresh has
                     // completed both plan publication and fingerprint reconciliation.
                     if (isPrimaryListenerMissing()) triggerRescueListener();
-                    return;
+                    return true;
                 }
                 lanChatListenerRetryBackoff.resetForPathChange();
                 final DatagramSocket oldSocket =
@@ -4935,8 +4935,10 @@ public class TrackingService extends Service implements LocationListener {
                     triggerRescueListener();
                 }
                 // Queue recovery is triggered only after the new UDP socket is bound and published.
+                return true;
             } catch (Exception e) {
                 FileLogger.log(this, "NETWORK", "Wi-Fi LAN refresh failed: " + e.getClass().getSimpleName());
+                return false;
             }
         }
     }
@@ -4951,7 +4953,7 @@ public class TrackingService extends Service implements LocationListener {
             // Keep every active Path Plan reconciliation behind the same pre/post Wi-Fi
             // fingerprint boundary. A direct Plan refresh can retire the primary Listener
             // and advance wifiLanFingerprint before Peer trust invalidation sees the change.
-            refreshWifiLanTransport("user requested device refresh");
+            if (!refreshWifiLanTransport("user requested device refresh")) return;
             for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.announceNow();
             sendBroadcast(new Intent("ACTION_LAN_TRANSFER_PEERS_UPDATED").setPackage(getPackageName()));
         }
