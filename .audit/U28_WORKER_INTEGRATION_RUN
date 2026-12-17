@@ -1,0 +1,4 @@
+Authorized by the user on 2026-12-17.
+Scope: isolated U-28 real recovery worker integration for chat.py, rescue2.py and server2.py only.
+Allowed: Python compile check and tests/test_u28_recovery_worker_integration.py on GitHub Actions.
+Not authorized: Android/Gradle build, APK packaging, deployment, production changes, or device testing.
