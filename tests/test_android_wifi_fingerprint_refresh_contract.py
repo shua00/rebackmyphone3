@@ -20,13 +20,13 @@ class AndroidWifiFingerprintRefreshContractTests(unittest.TestCase):
         end = self.service.index("private void publishPendingLanPairingSessions()", start)
         refresh = self.service[start:end]
 
-        self.assertIn('refreshWifiLanTransport("user requested device refresh")', refresh)
+        self.assertIn('if (!refreshWifiLanTransport("user requested device refresh")) return;', refresh)
         self.assertNotIn("refreshLanChatListenerPathPlan(", refresh)
         self.assertNotIn("currentLanTransferPathSet(", refresh)
         self.assertIn("lanChatListenerRetryBackoff.resetForPathChange()", refresh)
 
     def test_coordinator_snapshots_before_plan_and_invalidates_after_real_change(self):
-        start = self.service.index("private void refreshWifiLanTransport(String reason)")
+        start = self.service.index("private boolean refreshWifiLanTransport(String reason)")
         end = self.service.index("private void refreshLanTransferDiscoveryNow()", start)
         coordinator = self.service[start:end]
 
@@ -39,6 +39,8 @@ class AndroidWifiFingerprintRefreshContractTests(unittest.TestCase):
         self.assertLess(compare, invalidation)
         self.assertIn("primaryGenerationBeforePathPlan != lanSocketGeneration.get()", coordinator)
         self.assertIn("lastPeerDiscoveryAt = 0L", coordinator)
+        self.assertIn("return false;", coordinator)
+        self.assertIn("return true;", coordinator)
 
     def test_incomplete_and_first_observation_fingerprints_fail_closed(self):
         start = self.service.index("static boolean shouldInvalidatePeerTrustForWifiFingerprintChange(")
