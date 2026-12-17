@@ -111,9 +111,9 @@ public final class DiagnosticHistoryActivity extends Activity {
             try {
                 List<DiagnosticExecutor.TestCase> tests =
                         DiagnosticProbeCatalog.localReadOnlyTests(getApplicationContext());
-                DiagnosticRun.Metadata metadata = DiagnosticRun.Metadata.createForFeature(
-                        "android_local", System.currentTimeMillis(), BuildInfo.BUILD_VERSION,
-                        "unknown", Build.MODEL == null ? "unknown" : Build.MODEL,
+                DiagnosticRun.Metadata metadata = DiagnosticRun.Metadata.createForCurrentBuild(
+                        "android_local", System.currentTimeMillis(),
+                        Build.MODEL == null ? "unknown" : Build.MODEL,
                         Build.VERSION.SDK_INT,
                         DiagnosticProbeCatalog.detectNetworkType(getApplicationContext()),
                         "READ_ONLY", "LOCAL");

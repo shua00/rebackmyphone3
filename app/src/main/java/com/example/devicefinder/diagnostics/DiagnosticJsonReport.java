@@ -17,6 +17,14 @@ public final class DiagnosticJsonReport {
         field(out, "startedAtEpochMs", m.startedAtEpochMs).append(',');
         field(out, "appVersion", m.appVersion).append(',');
         field(out, "commit", m.commit).append(',');
+        field(out, "buildId", m.buildId).append(',');
+        field(out, "buildSource", m.buildSource).append(',');
+        field(out, "buildTimeUtc", m.buildTimeUtc).append(',');
+        field(out, "buildTimeUtc8", m.buildTimeUtc8).append(',');
+        field(out, "buildVariant", m.buildVariant).append(',');
+        field(out, "buildRunId", m.buildRunId).append(',');
+        field(out, "buildRunAttempt", m.buildRunAttempt).append(',');
+        field(out, "buildDirty", m.buildDirty).append(',');
         field(out, "deviceModel", m.deviceModel).append(',');
         field(out, "androidApi", m.androidApi).append(',');
         field(out, "networkType", m.networkType).append(',');
@@ -61,7 +69,15 @@ public final class DiagnosticJsonReport {
                 root.getLong("startedAtEpochMs"), root.getString("appVersion"),
                 root.getString("commit"), root.getString("deviceModel"),
                 root.getInt("androidApi"), root.getString("networkType"),
-                root.getString("profile"), root.getString("side"));
+                root.getString("profile"), root.getString("side"),
+                root.optString("buildId", "unknown"),
+                root.optString("buildSource", "unknown"),
+                root.optString("buildTimeUtc", "unknown"),
+                root.optString("buildTimeUtc8", "unknown"),
+                root.optString("buildVariant", "unknown"),
+                root.optString("buildRunId", "none"),
+                root.optString("buildRunAttempt", "none"),
+                root.optString("buildDirty", "unknown"));
         int expected = root.getInt("expectedCaseCount");
         org.json.JSONArray encodedCases = root.getJSONArray("cases");
         if (encodedCases.length() > 128)

@@ -37,6 +37,10 @@ def buildTimeUtc = java.time.format.DateTimeFormatter
         .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
         .withZone(java.time.ZoneOffset.UTC)
         .format(java.time.Instant.ofEpochMilli(buildEpochMillis))
+def buildTimeUtc8 = java.time.format.DateTimeFormatter
+        .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
+        .withZone(java.time.ZoneOffset.ofHours(8))
+        .format(java.time.Instant.ofEpochMilli(buildEpochMillis))
 def quoteBuildConfig = { String value ->
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
@@ -64,6 +68,7 @@ android {
         buildConfigField "String", "BUILD_SOURCE", quoteBuildConfig(buildSource)
         buildConfigField "String", "GIT_COMMIT", quoteBuildConfig(gitCommit)
         buildConfigField "String", "BUILD_TIME_UTC", quoteBuildConfig(buildTimeUtc)
+        buildConfigField "String", "BUILD_TIME_UTC8", quoteBuildConfig(buildTimeUtc8)
         buildConfigField "String", "BUILD_RUN_ID", quoteBuildConfig(githubActions ? githubRunId : "none")
         buildConfigField "String", "BUILD_RUN_ATTEMPT", quoteBuildConfig(githubActions ? githubRunAttempt : "none")
         buildConfigField "String", "BUILD_DIRTY", quoteBuildConfig(buildDirty)

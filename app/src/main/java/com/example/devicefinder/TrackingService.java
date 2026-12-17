@@ -1492,6 +1492,17 @@ public class TrackingService extends Service implements LocationListener {
     try {
         FileLogger.log(this, "SERVICE", "===== 启动自检 =====");
         logLifecycle("STARTUP_SELF_CHECK", "build=" + BuildInfo.BUILD_VERSION);
+        FileLogger.log(this, "SERVICE", "BUILD_IDENTITY"
+                + " buildId=" + BuildInfo.BUILD_ID
+                + " buildVersion=" + BuildInfo.BUILD_VERSION
+                + " source=" + BuildInfo.BUILD_SOURCE
+                + " commit=" + BuildInfo.GIT_COMMIT
+                + " buildTimeUtc=" + BuildInfo.BUILD_TIME_UTC
+                + " buildTimeUtc8=" + BuildInfo.BUILD_TIME_UTC8
+                + " variant=" + BuildInfo.BUILD_VARIANT
+                + " runId=" + BuildInfo.BUILD_RUN_ID
+                + " runAttempt=" + BuildInfo.BUILD_RUN_ATTEMPT
+                + " dirty=" + BuildInfo.BUILD_DIRTY);
         logHistoricalProcessExitReasons();
         FileLogger.log(this, "SERVICE", "[TS] 版本: " + BuildInfo.BUILD_VERSION
                 + " (协议 v" + BuildInfo.PROTOCOL_VERSION + ")");

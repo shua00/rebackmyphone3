@@ -86,6 +86,11 @@ public class DiagnosticBundleExporterTest {
         assertTrue(manifest.contains("collectionStatusPath"));
         assertTrue(manifest.contains("databasePolicy"));
         assertTrue(manifest.contains("committed SQLite API snapshot"));
+        org.json.JSONObject manifestJson = new org.json.JSONObject(manifest);
+        assertEquals(com.example.devicefinder.BuildInfo.BUILD_ID,
+                manifestJson.getString("artifactBuildId"));
+        assertEquals(com.example.devicefinder.BuildInfo.BUILD_TIME_UTC8,
+                manifestJson.getString("buildTimeUtc8"));
 
         String collection = new String(entries.get("collection_status.json"),
                 java.nio.charset.StandardCharsets.UTF_8);

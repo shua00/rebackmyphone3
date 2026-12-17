@@ -159,7 +159,18 @@ public final class DiagnosticBundleExporter {
                 manifest.put("capturedAtElapsedRealtimeMs", capturedAtElapsedRealtimeMs);
                 manifest.put("bootId", readBootId());
                 manifest.put("appVersion", BuildInfo.BUILD_VERSION);
+                // Keep legacy buildId semantics for old consumers; artifactBuildId is the unique identity.
                 manifest.put("buildId", BuildInfo.BUILD_VERSION);
+                manifest.put("buildVersion", BuildInfo.BUILD_VERSION);
+                manifest.put("artifactBuildId", BuildInfo.BUILD_ID);
+                manifest.put("buildSource", BuildInfo.BUILD_SOURCE);
+                manifest.put("gitCommit", BuildInfo.GIT_COMMIT);
+                manifest.put("buildTimeUtc", BuildInfo.BUILD_TIME_UTC);
+                manifest.put("buildTimeUtc8", BuildInfo.BUILD_TIME_UTC8);
+                manifest.put("buildVariant", BuildInfo.BUILD_VARIANT);
+                manifest.put("buildRunId", BuildInfo.BUILD_RUN_ID);
+                manifest.put("buildRunAttempt", BuildInfo.BUILD_RUN_ATTEMPT);
+                manifest.put("buildDirty", BuildInfo.BUILD_DIRTY);
                 manifest.put("deviceModel", Build.MODEL == null ? "unknown" : Build.MODEL);
                 manifest.put("manufacturer", Build.MANUFACTURER == null ? "unknown" : Build.MANUFACTURER);
                 manifest.put("androidApi", Build.VERSION.SDK_INT);

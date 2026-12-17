@@ -32,6 +32,9 @@ public final class BuildInfo {
     /** UTC 构建时间，ISO-8601 毫秒精度。 */
     public static final String BUILD_TIME_UTC = BuildConfig.BUILD_TIME_UTC;
 
+    /** ISO-8601 display timestamp in fixed UTC+08:00. */
+    public static final String BUILD_TIME_UTC8 = BuildConfig.BUILD_TIME_UTC8;
+
     /** Gradle 实际构建变体，例如 debug 或 release。 */
     public static final String BUILD_VARIANT = BuildConfig.BUILD_VARIANT;
 
