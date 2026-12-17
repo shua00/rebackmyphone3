@@ -191,3 +191,16 @@
 - **U-28 风险收窄但保留 Medium**：`load_pending_outgoing_for_peer()` 自身没有 active+lease SQL 条件；但常规 `list_due_outgoing_peers()` 上游扫描有 active+unexpired lease gate，首次发送 `load_active_pending_targets()` 也有该条件。恢复 worker 在 scan/挑战确认到实际 dispatch 之间仍可能遇到 lease 到期，最终恢复发送函数未再次校验；目前没有真实 UDP 证据证明此竞态已触发。
 - **验证状态**：本阶段完成固定基线数据库路径、sender_scope、ACK/发送调用链及 U-28 上游入口静态核验；未运行真实模块、loopback UDP、项目测试、CI、构建、APK、部署或真机验收。
 - **下一步**：优先建立真实模块级 U-28 测试 harness，覆盖 scan 后 lease 到期、active lease 正向控制、endpoint 变化、短消息与分片。workflow 仍明确禁止启动，不得擅自触发 CI。
+
+
+
+## 13. 第五阶段：U-28 endpoint provenance 与 loopback harness（2026-12-17）
+
+完整记录：`docs/audit-reviews/GEMINI_AUDIT_FIFTH_STAGE_U28_LOOPBACK_HARNESS_20261217.md`。
+
+- **U-28 语义校正**：既有 `test_retry_only_returns_unacked_fixed_targets` 明确允许 Peer 降为 suspect 后继续从历史 endpoint 恢复未完成固定收件人消息。因此“没有 active+lease predicate”不能单独作为缺陷。真正风险是通用 loader 返回当前 `lan_peers.endpoint`，未像 `load_outgoing_fragment_targets_for_peer()` 一样在无有效新 lease 时 pin 到 `last_endpoint`。
+- **调用链证据**：`scan_recovery_peer_snapshot()` 先 due scan 再读取未过滤 active/lease 的历史 peer snapshot；服务恢复入口只检查 peer/endpoint/支持端口，不复核 status/lease/last_verified_at；通用 loader 取当前 endpoint。scan 与 snapshot/dispatch 间 route 变化可导致旧的 due eligibility 搭配新的 suspect endpoint。
+- **测试 harness**：审计分支新增 `tests/test_u28_recovery_loopback.py`，含 active route 正向控制、短消息 scan/snapshot race loopback、分片 route-change loopback、专用 fragment loader 历史 endpoint pinning 对照。
+- **执行边界**：测试文件已提交，但未在本环境运行；仅通过 AST 语法解析。环境无 GitHub 网络且无仓库 checkout；未执行 SQLite/UDP 测试、现有测试套件或 CI。不得标记测试通过。
+- **评级**：U-28 暂维持 Medium，但根因描述收窄为通用恢复路径 endpoint provenance/pinning 不一致，而不是禁止所有 suspect/historical retries。修复应保留旧成功 endpoint 的恢复能力，阻止未经验证的新 endpoint 覆盖它。
+- **U-36**：维持第四阶段 Low/条件性架构边界结论。
