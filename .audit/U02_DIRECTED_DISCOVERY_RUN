@@ -1,0 +1,1 @@
+Audit-only U-02 trigger. Scope: fixed-baseline server2/rescue2 production send functions, isolated SQLite, real UDP loopback. Excluded: build.yml, Android/Gradle/APK, production changes, merge, deploy, devices.
