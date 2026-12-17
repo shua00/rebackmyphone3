@@ -788,6 +788,18 @@ public class TrackingServiceLifecycleTest {
         assertFalse("first fingerprint observation only seeds the comparison cursor",
                 TrackingService.shouldRestartPrimaryForWifiFingerprintChange(
                         null, "wifi-after", 7L, 7L));
+        assertFalse("first fingerprint observation cannot invalidate established Peer trust",
+                TrackingService.shouldInvalidatePeerTrustForWifiFingerprintChange(
+                        null, "wifi-after"));
+        assertFalse("identical Wi-Fi LAN fingerprints preserve Peer trust",
+                TrackingService.shouldInvalidatePeerTrustForWifiFingerprintChange(
+                        "wifi-before", "wifi-before"));
+        assertFalse("incomplete fingerprints are not evidence of a LAN path change",
+                TrackingService.shouldInvalidatePeerTrustForWifiFingerprintChange(
+                        "wifi-before", "UNAVAILABLE"));
+        assertTrue("a real Wi-Fi LAN change invalidates Peer trust even when Path Plan already advanced generation",
+                TrackingService.shouldInvalidatePeerTrustForWifiFingerprintChange(
+                        "wifi-before", "wifi-after"));
         assertFalse("incomplete fingerprints must not retire a verified primary",
                 TrackingService.shouldRestartPrimaryForWifiFingerprintChange(
                         "wifi-before", "UNAVAILABLE", 7L, 7L));
