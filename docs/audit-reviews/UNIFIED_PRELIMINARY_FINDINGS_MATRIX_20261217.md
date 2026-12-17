@@ -17,7 +17,7 @@
 | U-04 | Python completed fragment session 保留完整 fragment 数据 30min，占全局 32 session / 2MiB base64 cache-char 配额 | 04A-05、第十一阶段真实 SQLite 容量复现 | **运行确认**：单一 peer 跨 server2/rescue2 scope 填满 32 个 completed sessions，64 fragment rows 保留；另一 peer 新会话被拒绝，TTL cleanup 后恢复。2MiB 字符上限由源码确认，本轮未单独压满 | Medium |
 | U-05 | BoundedPacketDispatcher submit/close 非原子，close 可先令 worker 退出，submit 随后返回成功但任务无人消费 | 04A-06、第十二阶段三 lane 确定性竞态与三服务生命周期核对 | **class-level 确认；生产影响限定 shutdown**：ACK/peer/message lane 均可复现；三服务仅在 shutdown/atexit close，常态无 close/reopen 证据，对端可重试 | Low |
 | U-06 | chat.py 独立模式与 rescue2 发送后未唤醒 recovery Event，worker idle wait(None) 时新 Outbox 无法启动 retry scan | 04B-04、04B-05、第十三阶段真实 worker/SQLite 确定性测试 | **运行确认（chat.py、rescue2）**：真实发送函数持久化 Outbox 后，已进入无限 wait 的真实 recovery worker 未被唤醒；server2 仅做源码正向对照 | Medium |
-| U-07 | server2 recovery worker 未传 stop_event，start_server 退出时未显式 shutdown executor/HTTP socket | 04B-03 | **确认**；生命周期收敛不完整 | Medium |
+| U-07 | server2 recovery worker 未传 stop_event，signal 不唤醒无限等待 worker，start_server 缺 HTTP socket/executor 显式清理 | 04B-03、第十四阶段真实 worker/信号处理确定性测试 + start_server 源码核对 | **运行确认（worker/signal）+ 源码确认（HTTP/executor 清理）**；尚未做 OS 进程级 SIGTERM/CTRL_BREAK 和活跃请求 drain 测试 | Medium |
 | U-08 | server2 收到 active chat.ack 后无条件把 peer_type/service_id 覆写为 android/android-main | 04B-06 | **确认**；影响 peer 身份数据与 Android-only recipient 筛选 | Medium |
 | U-09 | rescue2 诊断上传先按 Content-Length 读取完整 body、之后才验 token，且无压缩前/解压后大小上限 | 04B-07 | **确认**；LAN HTTP 内存/线程 DoS 面 | Medium |
 | U-10 | Android 分片窗口首片缺失时把整个窗口尾部视为可重传；ACK 续传可能重复发送仍在途的片段 | 03-004 | **确认**；窗口边界立即冗余重传 | Medium |
