@@ -1,0 +1,1 @@
+Audit-only U-05 trigger. Scope: deterministic barrier test for BoundedPacketDispatcher.submit vs close across ACK/peer/message lanes, normal-submit and post-close controls, and static production listener/shutdown call-site checks. Excluded: build.yml, production changes, merge, deploy, APK, devices.
