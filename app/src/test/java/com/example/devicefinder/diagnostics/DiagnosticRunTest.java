@@ -65,9 +65,9 @@ public class DiagnosticRunTest {
                 "android_local", 2000L, "TestDevice", 34, "wifi", "READ_ONLY", "LOCAL");
         DiagnosticRun run = new DiagnosticRun(current, Collections.emptyList(), 1);
         String json = DiagnosticJsonReport.toJson(run);
-        assertTrue(json.contains("\\\"buildId\\\":\\\"" + current.buildId + "\\\""));
-        assertTrue(json.contains("\\\"buildTimeUtc\\\":\\\"" + current.buildTimeUtc + "\\\""));
-        assertTrue(json.contains("\\\"buildTimeUtc8\\\":\\\"" + current.buildTimeUtc8 + "\\\""));
+        assertTrue(json.contains("\"buildId\":\"" + current.buildId + "\""));
+        assertTrue(json.contains("\"buildTimeUtc\":\"" + current.buildTimeUtc + "\""));
+        assertTrue(json.contains("\"buildTimeUtc8\":\"" + current.buildTimeUtc8 + "\""));
         assertTrue(current.buildTimeUtc.endsWith("Z"));
         assertTrue(current.buildTimeUtc8.endsWith("+08:00"));
     }
