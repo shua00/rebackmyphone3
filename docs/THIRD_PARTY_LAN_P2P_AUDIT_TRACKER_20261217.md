@@ -934,3 +934,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u17-point-to-point-filter-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50184493207/artifacts/17177280937)，ID `17177280937`，SHA-256 `e5dadf13f90eef20f7a8b247c7f46781913b98fa736997c2f3f75d0abfcb9ca5`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-18（message_id 控制字符校验与日志/存储/跨端协议语义边界）；U-17 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 63. U-18 message_id C0/C1 控制字符跨端 codec 验证完成（2026-12-18）
+
+- **第二十五阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_FIFTH_STAGE_U18_MESSAGE_ID_CONTROLS_20261218.md`，提交 `d5aa17927704ccb44fa6ccb2ed59dc90bfabe0d7`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanP2pProtocol.java` blob `eef7d89ecad8c7ec38fef49a1863a05103362925`；`lan_p2p_core.py` blob `b027656adec09dc84125783fd5ac9105fa62fb09`。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanP2pMessageIdControlAuditTest.java`、`tests/test_u18_message_id_controls.py`；专用 workflow `.github/workflows/u18-message-id-controls-audit.yml`；marker `.audit/U18_MESSAGE_ID_CONTROLS_RUN`。
+- **最终 Run**：[50184796764](https://github.com/shua00/rebackmyphone3/actions/runs/50184796764)，head SHA `de02612b713c65597ee1ba34edaa2770a4682b0a`，`completed / success`。Android API30/34 4/4 JUnit execution 通过；Python3.13 2/2 通过。
+- **验证事实**：Android/Python 真实 codec 均接受 chat.message message_id 中 U+0001/U+001F/U+007F/U+0085；两端 peer_id validator 对相同控制字符均拒绝。不是跨端差异，也不是认证绕过。
+- **结论/评级**：U-18 跨端运行确认，Low。属于 message ID schema hardening 不一致；日志/诊断下游影响未独立复现。
+- **Artifact**：[u18-message-id-controls-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50184796764/artifacts/17176407626)，ID `17176407626`，SHA-256 `ed79fcfd55df32622478fda85c0844b32bff1db976deecc906d387226a20bf85`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-19（RouteBinding accessor 只检查 listenerGeneration，未直接比较完整 PathVersion；需区分 API 契约局部缺口与 TrackingService 发送边界二次校验是否足够）；U-18 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
