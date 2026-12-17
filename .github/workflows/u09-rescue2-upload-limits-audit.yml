@@ -1,0 +1,38 @@
+name: U-09 rescue2 upload limits audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U09_RESCUE2_UPLOAD_LIMITS_RUN
+permissions:
+  contents: read
+jobs:
+  u09-rescue2-upload-limits:
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile rescue2 and test
+        run: python -m py_compile lan_p2p_core.py rescue2.py tests/test_u09_rescue2_upload_limits.py
+      - name: Run U-09 upload limit tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u09_rescue2_upload_limits.py' -v 2>&1 | tee u09-rescue2-upload-limits.log
+      - name: Upload evidence log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u09-rescue2-upload-limits-log
+          path: u09-rescue2-upload-limits.log
+          if-no-files-found: warn
+          retention-days: 14
