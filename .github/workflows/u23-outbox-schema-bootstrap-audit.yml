@@ -1,0 +1,37 @@
+name: U-23 Python outbox schema bootstrap audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U23_OUTBOX_SCHEMA_BOOTSTRAP_RUN
+permissions:
+  contents: read
+jobs:
+  u23-schema-bootstrap:
+    name: Verify outbox schema bootstrap preconditions
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run U-23 schema bootstrap tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u23_schema_bootstrap_audit.py' -v 2>&1 | tee u23-schema-bootstrap-test.log
+      - name: Upload U-23 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u23-schema-bootstrap-evidence
+          path: u23-schema-bootstrap-test.log
+          if-no-files-found: error
+          retention-days: 14
