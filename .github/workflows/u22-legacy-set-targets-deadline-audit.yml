@@ -1,0 +1,49 @@
+name: U-22 legacy setTargets deadline state audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U22_LEGACY_TARGETS_DEADLINE_RUN
+permissions:
+  contents: read
+jobs:
+  u22-legacy-targets-deadline:
+    name: Verify stale discovery deadline is state-gated
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Prepare evidence directory
+        run: mkdir -p build
+      - name: Run U-22 SQLite state and scheduler tests
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanChatLegacySetTargetsDeadlineAuditTest \
+            --stacktrace 2>&1 | tee build/u22-legacy-targets-deadline-test.log
+      - name: Upload U-22 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u22-legacy-targets-deadline-evidence
+          path: |
+            build/u22-legacy-targets-deadline-test.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
