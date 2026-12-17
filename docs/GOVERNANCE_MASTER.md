@@ -1364,3 +1364,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - APK Artifact `app-diagnostic-and-slim-apks` ID `17064678740`，ZIP 937,447 bytes，SHA256 `3f7604fcdaae9f1256faead68fea4069f93c86dcec74abefa950ecc271c7eb97`。已下载提取并核验：Diagnostic Debug APK 564,847 bytes，SHA256 `331b6c700c1d845ab220d6c547c923503fc7276a679811488276b0b84cef9f2c`；Slim unsigned Release APK 380,503 bytes，SHA256 `b9def6edb3a6051e07b0e68f652b8151102ecca802ba4a78771c9f10428fc7a8`。Release APK 未签名。
 - 本轮仅在隔离分支修改测试文件；Recovery 与 INIT-04 原始分支未改。生产分支本次仅更新治理文档；生产 runtime、tests、workflow、Python 服务未修改。未安装 APK、未部署、未真机测试、未合并任何候选到生产。
 - 证据状态为该精确隔离 SHA 的 CI_PASSED 与 APK 已核验；不代表 ZTE/Android 真机通过，不代表 Stage 0 / Phase 0 Step 1 Exit，也不自动授权生产同步。下一步保持单一隔离候选，继续审计组合测试的覆盖边界与潜在遗漏；真机安装仍需用户明确安排。
+
+
+## 2026-12-17 当前候选状态：Recovery + INIT-04 / Run #4041
+
+- 唯一隔离候选：`test/lan-p2p-recovery-init04-integration-20261217`，HEAD `815784943e0f87a5f194411448b5c9e308068033`。本次仅增加 Peer C Backoff 保持断言，提交 `815784943e0f87a5f194411448b5c9e308068033` 仅修改 `TrackingServiceLifecycleTest.java`；生产运行时代码未改。
+- Run [#4041](https://github.com/shua00/rebackmyphone3/actions/runs/49942694172)，ID `49942694172`，精确绑定上述 SHA，completed/success，10/10 jobs success。Android 日志确认 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:assembleRelease` 均执行成功；Python、Windows Socket Binding、server2 Windows lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics、Armbian minimal package 全部成功。
+- APK Artifact ID `17065122748`，ZIP 937,465 bytes，SHA256 `ed947db58a3dcc8561055d89332b0ab8d2dabc4d4390a03302727936fc69eb33`。Diagnostic Debug APK 564,849 bytes / SHA256 `cde1fcbb0d47bc0d4c2723f3b350f463018ad73a34bd6e0fb5a2ecf9632382d8`；Slim unsigned Release APK 380,507 bytes / SHA256 `a5a9e75b18708e034fff95451192b146c4ae7ab353d477a376a18e3db481c14d`。Release 未签名。
+- Armbian minimal artifact ID `17064984291`，ZIP 123,281 bytes，SHA256 `5f573b7e019badd2e2c5d83dbcd78666c35f22fa31b04c321f9e6a27baf1122f`；包内部署候选 ZIP 122,911 bytes，SHA256 `48640c6ce7a6989df2f98e2ce3207bef2db4e6c5e95f348dc1aa264c513fcdbe`。仅构建与校验，未部署。
+- 生产分支本次仍仅更新治理文档；runtime、tests、workflow、Python 服务未修改。未安装 APK、未部署、未真机测试、未合并任何候选到生产。CI_PASSED 不等于 DEVICE_VERIFIED，也不代表 Stage 0 / Phase 0 Step 1 Exit；PR/候选状态与生产同步授权独立。
+- 下一步：保持单一隔离候选，继续对整合后的 Listener lifecycle 与 Backoff 交互进行反向审计；真机安装/测试须由用户明确安排。
