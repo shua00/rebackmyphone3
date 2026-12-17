@@ -175,7 +175,11 @@ class U06RecoveryWakeAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="u06-" + name + "-") as temp:
             db_path = str(Path(temp) / (name + ".sqlite3"))
             peer_id = "u06-" + name + "-sender"
+            target_peer_id = "u06-" + name + "-target"
             state, lock = self._configure_worker(module, db_path, scope, peer_id)
+            self.assertTrue(core.record_peer(
+                db_path, scope, target_peer_id, "android", "android-main",
+                "127.0.0.1", 8888, "active"))
             wake = module._V2_RECOVERY_WAKE_EVENT
             stop = module._V2_STOP_EVENT
             worker = threading.Thread(
@@ -190,16 +194,20 @@ class U06RecoveryWakeAuditTests(unittest.TestCase):
                 self.assertIn(None, wake.wait_calls,
                               name + " idle worker must be waiting without a timeout")
 
-                self.assertTrue(send_callable(module, db_path, peer_id),
+                sent_before = len(module.UDP_LISTENER_SOCKET.sent)
+                self.assertTrue(send_callable(module, db_path, peer_id, target_peer_id),
                                 name + " real send path must persist and submit")
                 conn = sqlite3.connect(db_path)
                 try:
-                    persisted = conn.execute(
-                        "SELECT COUNT(*) FROM lan_outbox WHERE sender_scope=?",
-                        (scope,)).fetchone()[0]
+                    row = conn.execute(
+                        "SELECT message_id FROM lan_outbox WHERE sender_scope=? "
+                        "ORDER BY created_at_ms DESC LIMIT 1", (scope,)).fetchone()
                 finally:
                     conn.close()
-                self.assertEqual(1, persisted, name + " Outbox row must exist")
+                self.assertIsNotNone(row, name + " Outbox row must exist")
+                message_id = row[0]
+                self.assertGreater(len(module.UDP_LISTENER_SOCKET.sent), sent_before,
+                                   name + " initial send must use the fake UDP socket")
 
                 if should_wake:
                     self.assertTrue(self._wait_for_scan_count(state, lock, 2),
@@ -211,11 +219,27 @@ class U06RecoveryWakeAuditTests(unittest.TestCase):
                                          name + " send path must not trigger a retry scan")
                     self.assertFalse(wake.is_set(),
                                      name + " send path leaves the wake event unset")
-                    # A later unrelated wake (e.g. peer challenge/ACK) makes the
-                    # already-persisted Outbox visible to the worker.
-                    wake.set()
-                    self.assertTrue(self._wait_for_scan_count(state, lock, 2),
-                                    name + " manual later wake should trigger the delayed scan")
+
+                # The initial attempt is made due deterministically. A later wake should
+                # make the real worker discover the fixed recipient and transmit a retry.
+                conn = sqlite3.connect(db_path)
+                try:
+                    conn.execute(
+                        "UPDATE lan_outbox_targets SET last_attempt_at=? "
+                        "WHERE message_id=? AND peer_id=?",
+                        (int(time.time() * 1000) - 120000, message_id, target_peer_id))
+                    conn.commit()
+                finally:
+                    conn.close()
+                retry_scan_target = 3 if should_wake else 2
+                wake.set()
+                self.assertTrue(self._wait_for_scan_count(state, lock, retry_scan_target),
+                                name + " a wake must trigger the due retry scan")
+                deadline = time.monotonic() + 2.0
+                while len(module.UDP_LISTENER_SOCKET.sent) <= sent_before and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertGreater(len(module.UDP_LISTENER_SOCKET.sent), sent_before,
+                                   name + " real recovery worker must send the due retry")
             finally:
                 stop.set()
                 wake.set()
@@ -223,28 +247,28 @@ class U06RecoveryWakeAuditTests(unittest.TestCase):
                 self.assertFalse(worker.is_alive(), name + " worker must stop cleanly")
 
     def test_rescue2_and_chat_standalone_send_fail_to_wake_idle_worker_server2_is_positive_control(self):
-        def send_rescue2(module, db_path, peer_id):
+        def send_rescue2(module, db_path, peer_id, target_peer_id):
             return module.send_chat_v2("U06 rescue2 message", ["127.0.0.1"])
 
-        def send_chat(module, db_path, peer_id):
+        def send_chat(module, db_path, peer_id, target_peer_id):
             return module.send_chat_v2("U06 chat.py standalone message", "audit", "u06-chat-message")
 
-        def send_server2(module, db_path, peer_id):
+        def send_server2(module, db_path, peer_id, target_peer_id):
             message_id = "u06-server2-message"
             created = int(time.time() * 1000)
             body = "U06 server2 positive control"
             if not core.persist_outgoing_message(
-                    db_path, "server2", peer_id, message_id, body, [], created,
-                    allow_discovery=True):
+                    db_path, "server2", peer_id, message_id, body, [target_peer_id], created,
+                    allow_discovery=False):
                 return False
             packet = {
                 "type": "chat.message", "sender_peer_id": peer_id,
                 "sender_peer_type": "server2", "service_id": peer_id,
-                "target_peer_id": "*", "message_id": message_id,
+                "target_peer_id": target_peer_id, "message_id": message_id,
                 "created_at_ms": created, "display_name": "audit", "body": body,
             }
             command = core.encode_packet(packet, SECRET).decode("utf-8")
-            return module.send_server2_v2_chat_from_outbox(command, []) > 0
+            return module.send_server2_v2_chat_from_outbox(command, [target_peer_id]) > 0
 
         self._exercise_service("rescue2", self.rescue2, "rescue2",
                                send_rescue2, should_wake=False)
