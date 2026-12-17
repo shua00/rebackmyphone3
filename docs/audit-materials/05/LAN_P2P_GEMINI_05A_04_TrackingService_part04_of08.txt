@@ -1,0 +1,1808 @@
+SOURCE FILE: app/src/main/java/com/example/devicefinder/TrackingService.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: 8aeaad3e948101b33b96a433397d3ed4d30f9d61
+ORIGINAL PHYSICAL LINES: 14301
+SOURCE RANGE: 5401-7200
+FETCHED PHYSICAL LINES: 1800
+BEGIN SOURCE
+                String localId = getUniqueDeviceId();
+                if (!localId.equals(transfer.offer.targetPeerId)
+                        && !localId.equals(transfer.offer.senderPeerId))
+                    throw new SecurityException("Transfer does not belong to this device");
+                long now = System.currentTimeMillis();
+                if ("ACTION_LAN_TRANSFER_ACCEPT".equals(action)) {
+                    if (!localId.equals(transfer.offer.targetPeerId)
+                            || !("offered".equals(transfer.state) || "accepted".equals(transfer.state)
+                                || "transferring".equals(transfer.state)))
+                        throw new IllegalStateException("Only an incoming offered task can be accepted");
+                    if ("offered".equals(transfer.state))
+                        lanTransferStore.transition(transferId, "accepted", now);
+                    if (!"transferring".equals(transfer.state))
+                        lanTransferStore.transition(transferId, "transferring", now);
+                } else if ("ACTION_LAN_TRANSFER_REJECT".equals(action)) {
+                    if (!localId.equals(transfer.offer.targetPeerId)
+                            || !("offered".equals(transfer.state) || "rejected".equals(transfer.state)))
+                        throw new IllegalStateException("Only an incoming offered task can be rejected");
+                    if ("offered".equals(transfer.state))
+                        lanTransferStore.transition(transferId, "rejected", now);
+                } else if ("ACTION_LAN_TRANSFER_CANCEL".equals(action)) {
+                    if (!"completed".equals(transfer.state) && !"rejected".equals(transfer.state)
+                            && !"cancelled".equals(transfer.state) && !"failed".equals(transfer.state)
+                            && !"expired".equals(transfer.state))
+                        lanTransferFilesystem.cancelAndCleanup(transferId, now);
+                }
+                LanTransferStore.Transfer after = lanTransferStore.getTransfer(transferId);
+                FileLogger.log(this, "LAN_TRANSFER", "User action=" + action
+                        + " transfer=" + transferId + " state=" + (after == null ? "missing" : after.state));
+                sendBroadcast(new Intent("ACTION_LAN_TRANSFER_UPDATED").setPackage(getPackageName()));
+            }
+        } catch (Exception failure) {
+            FileLogger.log(this, "LAN_TRANSFER", "User action failed action=" + action
+                    + " error=" + failure.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Observe active local IPv4 interfaces independently of ConnectivityManager's TRANSPORT_WIFI
+     * list. This is diagnostic/candidate discovery only: it does not bind sockets or claim that
+     * a hotspot AP interface is reachable. OEM interface names are intentionally not hard-coded.
+     */
+    /**
+     * Reconcile the dedicated TCP file-transfer listener against the selected LAN path.
+     * A suitable Android Wi-Fi Network wins; otherwise only one complete, unrepresented
+     * private IPv4 interface candidate may be used for a hidden hotspot AP. Cellular/VPN
+     * interfaces and ambiguous candidates are rejected. Candidate sockets bind their exact
+     * source address and do not gain Network.bindSocket semantics or cellular fallback.
+     * Credentials remain encrypted by AndroidKeyStore with an explicit peer allow-list.
+     */
+    // Narrow package-private seams keep the production credential and port policy intact
+    // while allowing service-level tests to exercise real TCP resource publication safely.
+    LanTransferCredentials.Value loadLanTransferCredentialsForRefresh() throws Exception {
+        return LanTransferCredentials.load(this);
+    }
+
+    int lanTransferTcpListenerPortForRefresh() {
+        return LanTransferTcpListener.DEFAULT_PORT;
+    }
+
+    private void refreshLanTransferTcpListener(String reason) {
+        // Snapshot capture and every resource mutation are one transaction. Reentrant calls
+        // from the shared Chat/Transfer refresh path keep using the same immutable Path Set.
+        synchronized (lanPathReconcileLock) {
+            if (!LanTransferFeature.isEnabled(this) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || serviceDestroyed || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferTcpListener(reason, null, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            final LanTransferPathSet paths;
+            try {
+                paths = currentLanTransferPathSet(cm);
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Shared transfer Path Set unavailable; retaining resources reason="
+                        + reason + " error=" + unavailable.getClass().getSimpleName());
+                return;
+            }
+            refreshLanTransferTcpListener(reason, cm, paths);
+        }
+    }
+
+    /** Reconcile all Transfer resources from one immutable Path Set captured for this event. */
+    private void refreshLanTransferTcpListener(String reason, ConnectivityManager cm,
+            LanTransferPathSet paths) {
+        // Contract: callers that capture a Path Set for resource publication must hold
+        // lanPathReconcileLock continuously from capture through this reconciliation.
+        synchronized (lanPathReconcileLock) {
+            refreshLanTransferPairingControlHost(reason, paths);
+            refreshLanTransferDiscovery(reason, paths);
+            if (!LanTransferFeature.isEnabled(this)) {
+                stopLanTransferTcpListener("file-transfer feature disabled");
+                return;
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || serviceDestroyed) {
+                stopLanTransferTcpListener("unsupported or service destroyed");
+                return;
+            }
+            final LanTransferCredentials.Value credentials;
+            try {
+                credentials = loadLanTransferCredentialsForRefresh();
+            } catch (SecurityException denied) {
+                LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_PERMISSION_DENIED);
+                FileLogger.log(this, "LAN_TRANSFER", "Secure credentials access denied: "
+                        + denied.getClass().getSimpleName());
+                return; // A transient credential read failure must not revoke last-known-good paths.
+            } catch (Exception invalid) {
+                FileLogger.log(this, "LAN_TRANSFER", "Secure credentials unavailable: "
+                        + invalid.getClass().getSimpleName());
+                return;
+            }
+            if (credentials == null) {
+                stopLanTransferTcpListener("credentials not provisioned");
+                return;
+            }
+            try {
+                if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
+                String credentialFingerprint = transferCredentialsFingerprint(credentials);
+                java.util.List<LanNetworkPath> desiredPaths = new java.util.ArrayList<>();
+                java.util.Map<LanPathIdentity, LanPathVersion> versions = new java.util.HashMap<>();
+                java.util.Set<LanPathIdentity> desired = new java.util.HashSet<>();
+                for (LanNetworkPath path : paths.paths()) {
+                    LanPathIdentity identity = path.identity();
+                    LanPathVersion version = lanPathLifecycle.versionFor(identity);
+                    if (version == null) continue;
+                    desired.add(identity);
+                    desiredPaths.add(path);
+                    versions.put(identity, version);
+                }
+
+                // Decide which concrete resources can be retained without holding the map lock
+                // across bind/close. Same PathVersion + same local address keeps the old Owner.
+                java.util.Set<LanPathIdentity> retireIdentities = new java.util.LinkedHashSet<>();
+                synchronized (lanTransferListenerLock) {
+                    boolean credentialsUnchanged =
+                            credentialFingerprint.equals(lanTransferCredentialsFingerprint);
+                    for (LanNetworkPath path : desiredPaths) {
+                        LanPathIdentity identity = path.identity();
+                        LanPathVersion version = versions.get(identity);
+                        LanTransferTcpListener existing = lanTransferTcpListeners.get(identity);
+                        boolean sameBoundAddress = existing != null
+                                && path.localAddress.equals(existing.getBoundAddress());
+                        if (existing != null && existing.isRunning() && credentialsUnchanged
+                                && sameBoundAddress && version.equals(existing.pathVersion())) continue;
+                        if (existing != null) retireIdentities.add(identity);
+                    }
+                    for (LanPathIdentity oldIdentity : lanTransferTcpListeners.keySet()) {
+                        if (!desired.contains(oldIdentity)) retireIdentities.add(oldIdentity);
+                    }
+                }
+
+                final java.util.List<LanTransferTcpListener> retired = new java.util.ArrayList<>();
+                Runnable detachRetired = () -> {
+                    synchronized (lanTransferListenerLock) {
+                        for (LanPathIdentity identity : retireIdentities) {
+                            LanTransferTcpListener old = lanTransferTcpListeners.get(identity);
+                            if (old != null && lanTransferTcpListeners.remove(identity, old)) {
+                                if (old.pathOwner() != null) old.pathOwner().revoke();
+                                retired.add(old);
+                            }
+                        }
+                    }
+                };
+                if (!retireIdentities.isEmpty()) {
+                    boolean detachGateOpen = lanDispatchGate.withPathWrites(retireIdentities, detachRetired);
+                    // Service Write already invalidated all owners if the Gate is closed.
+                    if (!detachGateOpen) detachRetired.run();
+                }
+                // Owner/Lease is already stale. Socket close and worker drain stay outside Gate/map lock.
+                for (LanTransferTcpListener old : retired) old.close();
+
+                if (serviceDestroyed) return;
+                // Store construction may open SQLite; keep it outside Gate and the resource-map lock.
+                if (lanTransferStore == null) lanTransferStore = new LanTransferStore(this);
+                if (lanTransferFilesystem == null)
+                    lanTransferFilesystem = new LanTransferFilesystem(this, lanTransferStore);
+
+                for (LanNetworkPath path : desiredPaths) {
+                    if (serviceDestroyed) break;
+                    LanPathIdentity identity = path.identity();
+                    LanPathVersion version = versions.get(identity);
+                    final LanPathResourceOwner owner;
+                    final LanTransferTcpListener listener;
+                    try {
+                        owner = new LanPathResourceOwner(version, lanPathLifecycle);
+                        listener = new LanTransferTcpListener(this,
+                                lanTransferStore, lanTransferFilesystem, getUniqueDeviceId(),
+                                credentials::secretFor, credentials.trustedPeerIds::contains,
+                                (stage, failure) -> FileLogger.log(this, "LAN_TRANSFER",
+                                        "TCP listener path=" + identity.stableKey() + " stage=" + stage
+                                                + " error=" + failure.getClass().getSimpleName()), owner);
+                    } catch (RuntimeException stalePath) {
+                        FileLogger.log(this, "LAN_TRANSFER", "TCP candidate skipped for stale path="
+                                + identity.stableKey());
+                        continue;
+                    }
+
+                    final java.util.concurrent.atomic.AtomicBoolean published =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    boolean publishGateOpen = lanDispatchGate.withPathWrites(
+                            java.util.Collections.singletonList(identity), () -> {
+                                if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
+                                        || !owner.isActive()) return;
+                                synchronized (lanTransferListenerLock) {
+                                    if (!serviceDestroyed && !lanTransferTcpListeners.containsKey(identity)) {
+                                        lanTransferTcpListeners.put(identity, listener);
+                                        published.set(true);
+                                    }
+                                }
+                            });
+                    if (!publishGateOpen || !published.get()) {
+                        owner.revoke();
+                        listener.close();
+                        continue;
+                    }
+
+                    try {
+                        // Publish first so Service/Path retirement can always find and revoke
+                        // this Owner; start/bind itself is deliberately outside Gate and map lock.
+                        listener.start(path, path.localAddress, lanTransferTcpListenerPortForRefresh());
+                        FileLogger.log(this, "LAN_TRANSFER", "TCP listener active path="
+                                + path.interfaceName + " address=" + path.localAddress.getHostAddress()
+                                + " reason=" + reason + " pathGeneration=" + version.pathGeneration);
+                    } catch (Exception pathFailure) {
+                        final java.util.concurrent.atomic.AtomicBoolean removed =
+                                new java.util.concurrent.atomic.AtomicBoolean(false);
+                        boolean removeGateOpen = lanDispatchGate.withPathWrites(
+                                java.util.Collections.singletonList(identity), () -> {
+                                    synchronized (lanTransferListenerLock) {
+                                        if (lanTransferTcpListeners.remove(identity, listener)) {
+                                            owner.revoke();
+                                            removed.set(true);
+                                        }
+                                    }
+                                });
+                        if (!removeGateOpen) {
+                            synchronized (lanTransferListenerLock) {
+                                if (lanTransferTcpListeners.remove(identity, listener)) {
+                                    owner.revoke();
+                                    removed.set(true);
+                                }
+                            }
+                        }
+                        owner.revoke();
+                        listener.close();
+                        FileLogger.log(this, "LAN_TRANSFER", "TCP path unavailable interface="
+                                + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
+                    }
+                }
+
+                final java.util.List<LanTransferTcpListener> activeListeners;
+                final java.util.List<LanTransferDiscovery> discoveries;
+                synchronized (lanTransferListenerLock) {
+                    if (serviceDestroyed) return;
+                    lanTransferCredentialsFingerprint = credentialFingerprint;
+                    activeListeners = new java.util.ArrayList<>(lanTransferTcpListeners.values());
+                    discoveries = new java.util.ArrayList<>(lanTransferDiscoveries.values());
+                }
+                boolean running = false;
+                for (LanTransferTcpListener listener : activeListeners) running |= listener.isRunning();
+                LanTransferRuntimeDiagnostics.publishTcpState(running
+                        ? LanTransferRuntimeDiagnostics.STATE_RUNNING : LanTransferRuntimeDiagnostics.STATE_FAILED);
+                for (LanTransferDiscovery discovery : discoveries) discovery.announceNow();
+            } catch (SecurityException denied) {
+                LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_PERMISSION_DENIED);
+                FileLogger.log(this, "LAN_TRANSFER", "TCP path permission denied: "
+                        + denied.getClass().getSimpleName());
+            } catch (Exception snapshotFailure) {
+                if (isConfirmedLocalLanPathUnavailable(snapshotFailure))
+                    stopLanTransferTcpListener("confirmed LAN path set unavailable");
+                FileLogger.log(this, "LAN_TRANSFER", "TCP path-set reconcile failed: "
+                        + snapshotFailure.getClass().getSimpleName());
+                // Incomplete snapshots are fail-closed for publication but do not tear down known-good paths.
+            }
+        }
+    }
+
+    /**
+     * Own the pairing control listener for the TrackingService lifetime. This control
+     * endpoint is separate from the file-data TCP port and does not require existing
+     * peer credentials, because its purpose is to establish the first credential.
+     */
+    private void refreshLanTransferPairingControlHost(String reason) {
+        synchronized (lanPathReconcileLock) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || !LanTransferFeature.isEnabled(this) || serviceDestroyed
+                    || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferPairingControlHost(reason, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            try {
+                refreshLanTransferPairingControlHost(reason, currentLanTransferPathSet(cm));
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Pairing host Path Set unavailable reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private void refreshLanTransferPairingControlHost(String reason, LanTransferPathSet paths) {
+        // Network selection and Network-bound socket routing are API 23+ capabilities.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || !LanTransferFeature.isEnabled(this) || serviceDestroyed) {
+            stopLanTransferPairingControlHost();
+            closeLanTransferPairingInitiators();
+            return;
+        }
+        try {
+            if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
+            java.util.Map<LanPathIdentity, LanNetworkPath> desiredPaths = new java.util.LinkedHashMap<>();
+            java.util.Map<LanPathIdentity, LanPathVersion> versions = new java.util.HashMap<>();
+            java.util.Set<String> desiredFingerprints = new java.util.HashSet<>();
+            for (LanNetworkPath path : paths.paths()) {
+                LanPathIdentity identity = path.identity();
+                LanPathVersion version = lanPathLifecycle.versionFor(identity);
+                if (version == null) continue;
+                desiredPaths.put(identity, path);
+                versions.put(identity, version);
+                desiredFingerprints.add(path.snapshotFingerprint());
+            }
+
+            // Determine replacement without holding the map lock during Gate acquisition or close.
+            java.util.Set<LanPathIdentity> retire = new java.util.LinkedHashSet<>();
+            synchronized (lanTransferListenerLock) {
+                if (serviceDestroyed) return;
+                for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> entry
+                        : lanTransferPairingControlHosts.entrySet()) {
+                    LanPathIdentity identity = entry.getKey();
+                    LanTransferPairingControlHost existing = entry.getValue();
+                    LanNetworkPath desired = desiredPaths.get(identity);
+                    LanPathVersion version = versions.get(identity);
+                    boolean retain = desired != null && existing != null && existing.isRunning()
+                            && desired.localAddress.equals(existing.getBoundAddress())
+                            && version != null && version.equals(existing.pathVersion());
+                    if (!retain) retire.add(identity);
+                }
+            }
+
+            final java.util.List<LanTransferPairingControlHost> retired = new java.util.ArrayList<>();
+            Runnable detachRetired = () -> {
+                synchronized (lanTransferListenerLock) {
+                    for (LanPathIdentity identity : retire) {
+                        LanTransferPairingControlHost old = lanTransferPairingControlHosts.get(identity);
+                        if (old != null && lanTransferPairingControlHosts.remove(identity, old)) {
+                            if (old.pathOwner() != null) old.pathOwner().revoke();
+                            retired.add(old);
+                        }
+                    }
+                }
+            };
+            if (!retire.isEmpty()) {
+                boolean gateOpen = lanDispatchGate.withPathWrites(retire, detachRetired);
+                if (!gateOpen) detachRetired.run();
+            }
+            // Never close a bound host while holding the Gate or the resource-map lock.
+            for (LanTransferPairingControlHost old : retired) old.close();
+
+            for (java.util.Map.Entry<LanPathIdentity, LanNetworkPath> target : desiredPaths.entrySet()) {
+                if (serviceDestroyed) break;
+                LanPathIdentity identity = target.getKey();
+                LanNetworkPath path = target.getValue();
+                LanPathVersion version = versions.get(identity);
+                synchronized (lanTransferListenerLock) {
+                    LanTransferPairingControlHost current = lanTransferPairingControlHosts.get(identity);
+                    if (current != null && current.isRunning()
+                            && path.localAddress.equals(current.getBoundAddress())
+                            && version.equals(current.pathVersion())) continue;
+                }
+
+                final LanPathResourceOwner owner;
+                final LanTransferPairingControlHost host;
+                try {
+                    owner = new LanPathResourceOwner(version, lanPathLifecycle);
+                    host = createLanTransferPairingControlHost(owner);
+                } catch (RuntimeException stalePath) {
+                    FileLogger.log(this, "LAN_TRANSFER", "Pairing candidate skipped for stale path="
+                            + identity.stableKey());
+                    continue;
+                }
+
+                final java.util.concurrent.atomic.AtomicBoolean published =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                boolean gateOpen = lanDispatchGate.withPathWrites(
+                        java.util.Collections.singletonList(identity), () -> {
+                            if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
+                                    || !owner.isActive()) return;
+                            synchronized (lanTransferListenerLock) {
+                                if (!serviceDestroyed && !lanTransferPairingControlHosts.containsKey(identity)) {
+                                    lanTransferPairingControlHosts.put(identity, host);
+                                    published.set(true);
+                                }
+                            }
+                        });
+                if (!gateOpen || !published.get()) {
+                    owner.revoke();
+                    host.close();
+                    continue;
+                }
+
+                try {
+                    // Host is discoverable by teardown before bind/start begins.
+                    host.start(path, path.localAddress,
+                            LanTransferPairingControlProtocol.DEFAULT_PORT);
+                    FileLogger.log(this, "LAN_TRANSFER", "Pairing control host active on "
+                            + path.interfaceName + " address=" + path.localAddress.getHostAddress()
+                            + " port=" + host.getBoundPort() + " reason=" + reason
+                            + " pathGeneration=" + version.pathGeneration);
+                } catch (Exception pathFailure) {
+                    final java.util.concurrent.atomic.AtomicBoolean removed =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    boolean removeGateOpen = lanDispatchGate.withPathWrites(
+                            java.util.Collections.singletonList(identity), () -> {
+                                synchronized (lanTransferListenerLock) {
+                                    if (lanTransferPairingControlHosts.remove(identity, host)) {
+                                        owner.revoke();
+                                        removed.set(true);
+                                    }
+                                }
+                            });
+                    if (!removeGateOpen) {
+                        synchronized (lanTransferListenerLock) {
+                            if (lanTransferPairingControlHosts.remove(identity, host)) {
+                                owner.revoke();
+                                removed.set(true);
+                            }
+                        }
+                    }
+                    owner.revoke();
+                    host.close();
+                    FileLogger.log(this, "LAN_TRANSFER", "Pairing control path unavailable interface="
+                            + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
+                }
+            }
+
+            closeLanTransferPairingInitiatorsForMissingPaths(desiredFingerprints);
+            final boolean hasActiveHost;
+            synchronized (lanTransferListenerLock) {
+                hasActiveHost = !lanTransferPairingControlHosts.isEmpty();
+            }
+            // Durable COMMIT journals survive path loss and can be retried over any live path.
+            if (hasActiveHost && !serviceDestroyed) resumePendingLanPairingCommits();
+        } catch (SecurityException permissionFailure) {
+            FileLogger.log(this, "LAN_TRANSFER", "Pairing control permission denied: "
+                    + permissionFailure.getClass().getSimpleName());
+        } catch (Exception failure) {
+            if (isConfirmedLocalLanPathUnavailable(failure)) {
+                closeLanTransferPairingInitiators();
+                stopLanTransferPairingControlHost();
+            }
+            FileLogger.log(this, "LAN_TRANSFER", "Pairing control host reconcile failed: "
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
+    private LanTransferPairingControlHost createLanTransferPairingControlHost(
+            LanPathResourceOwner owner) {
+        return new LanTransferPairingControlHost(getUniqueDeviceId(),
+                new LanTransferPairingControlHost.Listener() {
+            @Override public void onPairingRequested(String sessionId, String remotePeerId,
+                    String sas, long expiresAtElapsedMs) {
+                broadcastLanPairingEvent("ACTION_LAN_TRANSFER_PAIRING_REQUESTED",
+                        sessionId, remotePeerId, sas, "responder",
+                        "WAITING_LOCAL_CONFIRMATION", expiresAtElapsedMs);
+            }
+            @Override public void onPairingStateChanged(String sessionId, String remotePeerId,
+                    LanTransferPairingSession.State state) {
+                broadcastLanPairingEvent("ACTION_LAN_TRANSFER_PAIRING_UPDATED",
+                        sessionId, remotePeerId, "", "responder", state.name(), 0L);
+            }
+            @Override public boolean onPairingReady(String sessionId, String remotePeerId,
+                    byte[] peerSecret, byte[] localProof, byte[] remoteProof,
+                    long expiresAtElapsedMs) {
+                try {
+                    LanTransferCredentials.stagePendingCommit(TrackingService.this,
+                            sessionId, remotePeerId, peerSecret,
+                            System.currentTimeMillis() + LanTransferCredentials.PENDING_COMMIT_TTL_MS,
+                            localProof, remoteProof, "RESPONDER");
+                    lanTransferPairingCommitPending.add(sessionId);
+                    broadcastLanPairingEvent("ACTION_LAN_TRANSFER_PAIRING_UPDATED",
+                            sessionId, remotePeerId, "", "responder", "COMMIT_PENDING", 0L);
+                    return true;
+                } catch (Exception persistenceFailure) {
+                    FileLogger.log(TrackingService.this, "LAN_TRANSFER",
+                            "Unable to stage responder pairing commit: "
+                                    + persistenceFailure.getClass().getSimpleName());
+                    return false;
+                }
+            }
+            @Override public boolean onPairingCommitRequested(String sessionId,
+                    String remotePeerId, byte[] peerSecret) throws Exception {
+                LanTransferCredentials.commitPeerSecret(TrackingService.this,
+                        sessionId, remotePeerId, peerSecret);
+                lanTransferPairingCommitPending.remove(sessionId);
+                broadcastLanPairingEvent("ACTION_LAN_TRANSFER_PAIRING_UPDATED",
+                        sessionId, remotePeerId, "", "responder", "PAIRED", 0L);
+                return true;
+            }
+            @Override public LanTransferPairingControlProtocol.Message onPairingRecoveryMessage(
+                    LanTransferPairingControlProtocol.Message request) throws Exception {
+                if (request.type != LanTransferPairingControlProtocol.Type.COMMIT) return null;
+                LanTransferCredentials.PendingCommit pending =
+                        LanTransferCredentials.getPendingCommit(TrackingService.this, request.sessionId);
+                byte[] committed = pending != null && "RESPONDER".equals(pending.role)
+                        && request.senderPeerId.equals(pending.peerId)
+                        ? pending.copySecret()
+                        : LanTransferCredentials.getCommittedPeerSecretBytes(
+                                TrackingService.this, request.senderPeerId);
+                if (committed == null) return null;
+                try {
+                    boolean alreadyCommitted = LanTransferCredentials.hasCommitReceipt(
+                            TrackingService.this, request.sessionId, request.senderPeerId, committed);
+                    if ((!alreadyCommitted && (pending == null || !"RESPONDER".equals(pending.role)
+                            || !request.senderPeerId.equals(pending.peerId)))
+                            || !LanTransferPairingCommitProof.verify(committed,
+                                    request.sessionId, request.senderPeerId,
+                                    getUniqueDeviceId(), "COMMIT", request.payload)) return null;
+                    if (!alreadyCommitted)
+                        LanTransferCredentials.commitPeerSecret(TrackingService.this,
+                                request.sessionId, request.senderPeerId, committed);
+                    lanTransferPairingCommitPending.remove(request.sessionId);
+                    broadcastLanPairingEvent("ACTION_LAN_TRANSFER_PAIRING_UPDATED",
+                            request.sessionId, request.senderPeerId, "", "responder", "PAIRED", 0L);
+                    byte[] ack = LanTransferPairingCommitProof.create(committed,
+                            request.sessionId, getUniqueDeviceId(), request.senderPeerId, "COMMIT_ACK");
+                    try {
+                        return new LanTransferPairingControlProtocol.Message(
+                                LanTransferPairingControlProtocol.Type.COMMIT_ACK,
+                                request.sessionId, getUniqueDeviceId(),
+                                request.senderPeerId, request.sequence, ack);
+                    } finally { java.util.Arrays.fill(ack, (byte) 0); }
+                } finally { java.util.Arrays.fill(committed, (byte) 0); }
+            }
+        }, owner);
+    }
+
+    private void stopLanTransferPairingControlHost() {
+        synchronized (lanPathReconcileLock) {
+            final java.util.List<LanPathIdentity> identities;
+            synchronized (lanTransferListenerLock) {
+                identities = new java.util.ArrayList<>(lanTransferPairingControlHosts.keySet());
+            }
+            final java.util.List<LanTransferPairingControlHost> retired = new java.util.ArrayList<>();
+            Runnable detach = () -> {
+                synchronized (lanTransferListenerLock) {
+                    for (java.util.Map.Entry<LanPathIdentity, LanTransferPairingControlHost> entry
+                            : new java.util.ArrayList<>(lanTransferPairingControlHosts.entrySet())) {
+                        LanTransferPairingControlHost host = entry.getValue();
+                        if (host != null && lanTransferPairingControlHosts.remove(entry.getKey(), host)) {
+                            if (host.pathOwner() != null) host.pathOwner().revoke();
+                            retired.add(host);
+                        }
+                    }
+                }
+            };
+            boolean gated;
+            if (identities.isEmpty()) {
+                detach.run();
+                gated = true;
+            } else {
+                gated = lanDispatchGate.withPathWrites(identities, detach);
+                if (!gated) detach.run();
+            }
+            for (LanTransferPairingControlHost host : retired) host.close();
+        }
+    }
+
+    /** Return the live responder that owns this provisional session, without crossing path scopes. */
+    private LanTransferPairingControlHost findLanTransferPairingHost(String sessionId, String peerId) {
+        for (LanTransferPairingControlHost host : lanTransferPairingControlHosts.values()) {
+            if (host.state(sessionId, peerId) != null) return host;
+        }
+        return null;
+    }
+
+    /** Start/refresh file-transfer discovery independently of credentials and chat UDP state. */
+    private void refreshLanTransferDiscovery(String reason) {
+        synchronized (lanPathReconcileLock) {
+            if (!LanTransferFeature.isEnabled(this) || serviceDestroyed
+                    || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || lanDispatchGate.isServiceClosed()) {
+                refreshLanTransferDiscovery(reason, null);
+                return;
+            }
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            try {
+                refreshLanTransferDiscovery(reason, currentLanTransferPathSet(cm));
+            } catch (Exception unavailable) {
+                FileLogger.logD("LAN_TRANSFER", "Discovery Path Set unavailable reason=" + reason
+                        + " error=" + unavailable.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private void refreshLanTransferDiscovery(String reason, LanTransferPathSet paths) {
+        if (!LanTransferFeature.isEnabled(this) || serviceDestroyed
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            stopLanTransferDiscovery();
+            return;
+        }
+        try {
+            if (paths == null) throw new java.io.IOException("Shared LAN Path Set unavailable");
+            synchronized (lanPathReconcileLock) {
+                if (serviceDestroyed) return;
+                java.util.Map<LanPathIdentity, LanNetworkPath> desiredPaths =
+                        new java.util.LinkedHashMap<>();
+                java.util.Map<LanPathIdentity, LanPathVersion> versions = new java.util.HashMap<>();
+                java.util.Set<String> activeFingerprints = new java.util.HashSet<>();
+                for (LanNetworkPath path : paths.paths()) {
+                    LanPathIdentity identity = path.identity();
+                    LanPathVersion version = lanPathLifecycle.versionFor(identity);
+                    if (version == null) continue;
+                    desiredPaths.put(identity, path);
+                    versions.put(identity, version);
+                    String fingerprint = path.snapshotFingerprint();
+                    if (path.broadcastAddress != null)
+                        activeFingerprints.add(fingerprint);
+                    else
+                        FileLogger.log(this, "LAN_TRANSFER", "Discovery skipped: no broadcast for "
+                                + path.interfaceName);
+                }
+
+                // Snapshot-only changes keep the same socket and Owner. The Path Write Gate
+                // orders refresh publication against path retirement and other refreshes.
+                // Discovery's worker reads the volatile immutable snapshot independently: an
+                // in-flight operation may finish with the prior snapshot, but never mixed fields.
+                java.util.Set<LanPathIdentity> retained = new java.util.HashSet<>();
+                for (java.util.Map.Entry<LanPathIdentity, LanNetworkPath> target
+                        : desiredPaths.entrySet()) {
+                    LanPathIdentity identity = target.getKey();
+                    LanNetworkPath path = target.getValue();
+                    if (path.broadcastAddress == null) continue;
+                    LanTransferDiscovery existing;
+                    synchronized (lanTransferListenerLock) {
+                        existing = lanTransferDiscoveries.get(identity);
+                    }
+                    LanPathVersion version = versions.get(identity);
+                    String fingerprint = path.snapshotFingerprint();
+                    if (existing == null || !existing.isRunning()
+                            || !version.equals(existing.pathVersion())) continue;
+                    final java.util.concurrent.atomic.AtomicBoolean updated =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    boolean gateOpen = lanDispatchGate.withPathWrites(java.util.Collections.singleton(identity), () -> {
+                        if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
+                                || !existing.isRunning() || existing.pathOwner() == null
+                                || !existing.pathOwner().isActive()) return;
+                        synchronized (lanTransferListenerLock) {
+                            if (lanTransferDiscoveries.get(identity) != existing) return;
+                            existing.updatePathSnapshot(path, fingerprint);
+                            updated.set(true);
+                        }
+                    });
+                    if (gateOpen && updated.get()) retained.add(identity);
+                }
+
+                // Retire missing, unusable or stale resources atomically with Owner revocation.
+                java.util.Set<LanPathIdentity> retire = new java.util.LinkedHashSet<>();
+                synchronized (lanTransferListenerLock) {
+                    for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> entry
+                            : lanTransferDiscoveries.entrySet()) {
+                        if (!retained.contains(entry.getKey())) retire.add(entry.getKey());
+                    }
+                }
+                final java.util.List<LanTransferDiscovery> retired =
+                        new java.util.ArrayList<>();
+                Runnable detachRetired = () -> {
+                    synchronized (lanTransferListenerLock) {
+                        for (LanPathIdentity identity : retire) {
+                            LanTransferDiscovery old = lanTransferDiscoveries.get(identity);
+                            if (old != null && lanTransferDiscoveries.remove(identity, old)) {
+                                if (old.pathOwner() != null) old.pathOwner().revoke();
+                                retired.add(old);
+                            }
+                        }
+                    }
+                };
+                if (!retire.isEmpty()) {
+                    boolean gateOpen = lanDispatchGate.withPathWrites(retire, detachRetired);
+                    // Service teardown already revoked all Owners; finish exact map detachment.
+                    if (!gateOpen) detachRetired.run();
+                }
+                // close() may close a socket and join the worker; never hold Gate or map lock.
+                for (LanTransferDiscovery old : retired) old.close();
+
+                for (java.util.Map.Entry<LanPathIdentity, LanNetworkPath> target
+                        : desiredPaths.entrySet()) {
+                    if (serviceDestroyed) break;
+                    LanPathIdentity identity = target.getKey();
+                    LanNetworkPath path = target.getValue();
+                    if (path.broadcastAddress == null || retained.contains(identity)) continue;
+                    LanPathVersion version = versions.get(identity);
+                    synchronized (lanTransferListenerLock) {
+                        if (lanTransferDiscoveries.containsKey(identity)) continue;
+                    }
+
+                    final LanPathResourceOwner owner;
+                    LanTransferDiscovery discovery;
+                    try {
+                        owner = new LanPathResourceOwner(version, lanPathLifecycle);
+                        discovery = new LanTransferDiscovery(this, path, getUniqueDeviceId(),
+                                path.localAddress, path.broadcastAddress, path.snapshotFingerprint(),
+                                () -> {
+                                    LanTransferTcpListener listener = lanTransferTcpListeners.get(identity);
+                                    return listener == null ? 0 : listener.getBoundPort();
+                                }, owner, this::dispatchLanTransferDiscoveryBeacon);
+                    } catch (RuntimeException stalePath) {
+                        FileLogger.log(this, "LAN_TRANSFER", "Discovery candidate skipped for stale path="
+                                + identity.stableKey());
+                        continue;
+                    }
+
+                    final java.util.concurrent.atomic.AtomicBoolean published =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    boolean gateOpen = lanDispatchGate.withPathWrites(java.util.Collections.singleton(identity), () -> {
+                        if (serviceDestroyed || !lanPathLifecycle.isCurrent(version)
+                                || !owner.isActive()) return;
+                        synchronized (lanTransferListenerLock) {
+                            if (!serviceDestroyed && !lanTransferDiscoveries.containsKey(identity)) {
+                                lanTransferDiscoveries.put(identity, discovery);
+                                published.set(true);
+                            }
+                        }
+                    });
+                    if (!gateOpen || !published.get()) {
+                        owner.revoke();
+                        discovery.close();
+                        continue;
+                    }
+
+                    try {
+                        // Publish before bind/start so teardown can always find this candidate.
+                        // start() rechecks Owner after bind to close the revoke-during-bind race.
+                        discovery.start();
+                        FileLogger.log(this, "LAN_TRANSFER", "Discovery active path="
+                                + path.interfaceName + " address=" + path.localAddress.getHostAddress()
+                                + " reason=" + reason + " pathGeneration=" + version.pathGeneration);
+                    } catch (Exception pathFailure) {
+                        lanDispatchGate.withPathWrite(identity, () -> {
+                            synchronized (lanTransferListenerLock) {
+                                if (lanTransferDiscoveries.remove(identity, discovery))
+                                    owner.revoke();
+                            }
+                        });
+                        owner.revoke();
+                        synchronized (lanTransferListenerLock) {
+                            lanTransferDiscoveries.remove(identity, discovery);
+                        }
+                        discovery.close();
+                        FileLogger.log(this, "LAN_TRANSFER", "Discovery path unavailable interface="
+                                + path.interfaceName + " error=" + pathFailure.getClass().getSimpleName());
+                    }
+                }
+
+                for (String fingerprint : activeFingerprints)
+                    LanTransferPeerDirectory.activatePath(this, fingerprint);
+                for (String oldFingerprint : LanTransferPeerDirectory.getActiveNetworks(this)) {
+                    if (!activeFingerprints.contains(oldFingerprint))
+                        LanTransferPeerDirectory.deactivateNetwork(this, oldFingerprint);
+                }
+                boolean running = false;
+                for (LanTransferDiscovery discovery : lanTransferDiscoveries.values())
+                    running |= discovery.isRunning();
+                LanTransferRuntimeDiagnostics.publishDiscoveryState(running
+                        ? LanTransferRuntimeDiagnostics.STATE_RUNNING : LanTransferRuntimeDiagnostics.STATE_FAILED);
+            }
+        } catch (SecurityException denied) {
+            LanTransferRuntimeDiagnostics.publishDiscoveryState(LanTransferRuntimeDiagnostics.STATE_PERMISSION_DENIED);
+            FileLogger.log(this, "LAN_TRANSFER", "Discovery permission denied: "
+                    + denied.getClass().getSimpleName());
+        } catch (Exception snapshotFailure) {
+            if (isConfirmedLocalLanPathUnavailable(snapshotFailure)) stopLanTransferDiscovery();
+            LanTransferRuntimeDiagnostics.publishDiscoveryState(
+                    lanTransferDiscoveries.isEmpty() ? LanTransferRuntimeDiagnostics.STATE_FAILED
+                            : LanTransferRuntimeDiagnostics.STATE_RUNNING);
+            FileLogger.log(this, "LAN_TRANSFER", "Discovery path-set reconcile failed: "
+                    + snapshotFailure.getClass().getSimpleName());
+        }
+    }
+
+    private void dispatchLanTransferDiscoveryBeacon(LanPathVersion version,
+            LanPathResourceOwner owner, DatagramSocket sender, DatagramPacket packet,
+            LanTransferDiscovery.SnapshotGuard snapshotGuard) throws java.io.IOException {
+        if (version == null || owner == null || sender == null || packet == null || snapshotGuard == null)
+            throw new java.net.SocketException("Discovery Beacon dispatch context is incomplete");
+        boolean dispatched;
+        try {
+            dispatched = lanDispatchGate.dispatch(version, owner, lanPathLifecycle, () -> {
+                if (sender.isClosed() || !snapshotGuard.isCurrent())
+                    throw new java.net.SocketException("Discovery Beacon snapshot or socket is stale");
+                sender.send(packet);
+            });
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            java.net.SocketException wrapped = new java.net.SocketException(
+                    "Discovery Beacon Gate authorization failed: " + failure.getClass().getSimpleName());
+            wrapped.initCause(failure);
+            throw wrapped;
+        }
+        if (!dispatched) throw new java.net.SocketException("Discovery Beacon Path Lease is stale");
+    }
+    private void stopLanTransferDiscovery() {
+        synchronized (lanPathReconcileLock) {
+            final java.util.List<LanPathIdentity> identities;
+            synchronized (lanTransferListenerLock) {
+                identities = new java.util.ArrayList<>(lanTransferDiscoveries.keySet());
+            }
+            final java.util.List<LanTransferDiscovery> retired = new java.util.ArrayList<>();
+            Runnable detach = () -> {
+                synchronized (lanTransferListenerLock) {
+                    for (java.util.Map.Entry<LanPathIdentity, LanTransferDiscovery> entry
+                            : new java.util.ArrayList<>(lanTransferDiscoveries.entrySet())) {
+                        LanTransferDiscovery discovery = entry.getValue();
+                        if (discovery != null && lanTransferDiscoveries.remove(entry.getKey(), discovery)) {
+                            if (discovery.pathOwner() != null) discovery.pathOwner().revoke();
+                            retired.add(discovery);
+                        }
+                    }
+                }
+            };
+            boolean gated;
+            if (identities.isEmpty()) {
+                detach.run();
+                gated = true;
+            } else {
+                gated = lanDispatchGate.withPathWrites(identities, detach);
+                // Service Write already revoked all owners if the Gate is closed; finish local detach.
+                if (!gated) detach.run();
+            }
+            for (LanTransferDiscovery discovery : retired) discovery.close();
+            for (String fingerprint : LanTransferPeerDirectory.getActiveNetworks(this))
+                LanTransferPeerDirectory.deactivateNetwork(this, fingerprint);
+            LanTransferRuntimeDiagnostics.publishDiscoveryState(LanTransferRuntimeDiagnostics.STATE_STOPPED);
+        }
+    }
+
+    private String transferCredentialsFingerprint(LanTransferCredentials.Value credentials)
+            throws java.security.GeneralSecurityException {
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+        java.util.ArrayList<String> peers = new java.util.ArrayList<>(credentials.trustedPeerIds);
+        java.util.Collections.sort(peers);
+        for (String peer : peers) {
+            digest.update((byte) 0);
+            digest.update(peer.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String secret = credentials.secretFor(peer);
+            if (secret == null) throw new java.security.GeneralSecurityException(
+                    "Missing per-peer transfer credential");
+            digest.update((byte) 0);
+            digest.update(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        StringBuilder result = new StringBuilder();
+        for (byte value : digest.digest())
+            result.append(String.format(java.util.Locale.US, "%02x", value & 255));
+        return result.toString();
+    }
+
+    private void stopLanTransferTcpListener(String reason) {
+        synchronized (lanPathReconcileLock) {
+            final java.util.List<LanPathIdentity> identities;
+            synchronized (lanTransferListenerLock) {
+                identities = new java.util.ArrayList<>(lanTransferTcpListeners.keySet());
+            }
+            final java.util.List<LanTransferTcpListener> retired = new java.util.ArrayList<>();
+            Runnable detach = () -> {
+                synchronized (lanTransferListenerLock) {
+                    for (java.util.Map.Entry<LanPathIdentity, LanTransferTcpListener> entry
+                            : new java.util.ArrayList<>(lanTransferTcpListeners.entrySet())) {
+                        LanTransferTcpListener listener = entry.getValue();
+                        if (listener != null && lanTransferTcpListeners.remove(entry.getKey(), listener)) {
+                            if (listener.pathOwner() != null) listener.pathOwner().revoke();
+                            retired.add(listener);
+                        }
+                    }
+                    lanTransferCredentialsFingerprint = null;
+                }
+            };
+            boolean gated = identities.isEmpty()
+                    || lanDispatchGate.withPathWrites(identities, detach);
+            if (!gated) detach.run();
+            // Closing a listener may interrupt/join workers; never do this under Gate or map lock.
+            for (LanTransferTcpListener listener : retired) listener.close();
+            LanTransferRuntimeDiagnostics.publishTcpState(LanTransferRuntimeDiagnostics.STATE_STOPPED);
+        }
+    }
+
+    private void closeLanTransferResources() {
+        final java.util.List<LanTransferTcpListener> listenersToDrain;
+        final java.util.List<LanTransferPairingControlHost> pairingHostsToClose;
+        final java.util.List<LanTransferDiscovery> discoveriesToClose;
+        final LanTransferStore storeToClose;
+        synchronized (lanPathReconcileLock) {
+            // Service Write has already revoked every Transfer Owner. Only detach maps here;
+            // physical close and worker draining happen after both locks are released.
+            synchronized (lanTransferListenerLock) {
+                listenersToDrain = new java.util.ArrayList<>(lanTransferTcpListeners.values());
+                pairingHostsToClose = new java.util.ArrayList<>(lanTransferPairingControlHosts.values());
+                discoveriesToClose = new java.util.ArrayList<>(lanTransferDiscoveries.values());
+                lanTransferTcpListeners.clear();
+                lanTransferPairingControlHosts.clear();
+                lanTransferDiscoveries.clear();
+                lanTransferCredentialsFingerprint = null;
+                storeToClose = lanTransferStore;
+                lanTransferStore = null;
+                lanTransferFilesystem = null;
+            }
+        }
+        for (LanTransferTcpListener listener : listenersToDrain) listener.close();
+        for (LanTransferPairingControlHost host : pairingHostsToClose) host.close();
+        for (LanTransferDiscovery discovery : discoveriesToClose) discovery.close();
+        LanTransferPeerDirectory.deactivateNetwork(this);
+        if (storeToClose == null) return;
+        Runnable closeStore = () -> {
+            try {
+                for (LanTransferTcpListener listener : listenersToDrain) listener.awaitTermination();
+                storeToClose.closeStore();
+                FileLogger.log(this, "LAN_TRANSFER", "Transfer SQLite store closed after all TCP paths drained");
+            } catch (Exception failure) {
+                FileLogger.log(this, "LAN_TRANSFER", "Transfer SQLite close failed: "
+                        + failure.getClass().getSimpleName());
+            }
+        };
+        boolean draining = false;
+        for (LanTransferTcpListener listener : listenersToDrain)
+            draining |= !listener.isTerminated();
+        if (draining) {
+            Thread closer = new Thread(closeStore, "LanTransfer-Store-Close");
+            closer.setDaemon(true);
+            closer.start();
+        } else closeStore.run();
+    }
+
+    /**
+     * Observe platform hotspot/tethering state transitions without polling.
+     * The broadcasts are best-effort because OEM builds differ; ConnectivityManager remains
+     * the authoritative source for represented Wi-Fi Networks. A broadcast only triggers a
+     * fresh, bounded path snapshot so an unrepresented AP interface can enter/leave the plan.
+     */
+    private void registerLanHotspotStateReceiver() {
+        if (serviceDestroyed || lanHotspotStateReceiver != null) return;
+        final IntentFilter filter = new IntentFilter();
+        // WIFI_AP_STATE_CHANGED_ACTION is hidden on some SDK surfaces; use the platform
+        // action string and never depend on OEM interface names or undocumented extras.
+        filter.addAction("android.net.wifi.WIFI_AP_STATE_CHANGED");
+        filter.addAction("android.net.conn.TETHER_STATE_CHANGED");
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (serviceDestroyed || intent == null) return;
+                final String action = intent.getAction();
+                if ("android.net.wifi.WIFI_AP_STATE_CHANGED".equals(action)) {
+                    final LanHotspotState observed = LanHotspotState.fromBroadcastIntent(intent);
+                    final LanHotspotState previous = lastObservedLanHotspotState;
+                    lastObservedLanHotspotState = observed;
+                    if (previous != observed) {
+                        FileLogger.logD("CHAT", "Soft AP state observed: " + previous + " -> " + observed);
+                    }
+                    if (!observed.shouldReconcilePathSnapshot()) {
+                        FileLogger.logD("CHAT", "Soft AP transition is intermediate/unknown; "
+                                + "retain current LAN Path Set state=" + observed);
+                        return;
+                    }
+                }
+                // Tether-state broadcasts still reconcile independently. For Soft AP, only
+                // stable terminal/active states trigger a snapshot; ENABLING/DISABLING must
+                // not publish a transiently incomplete topology.
+                requestLanPathReconcile("hotspot/tethering event: " + action);
+            }
+        };
+        try {
+            // Publish the receiver handle inside the same registration fence as the framework
+            // call. onDestroy closes this fence before reading the handle for unregistration.
+            registrationGate.runIfOpen(() -> {
+                if (serviceDestroyed || lanHotspotStateReceiver != null) return;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    registerReceiver(receiver, filter);
+                }
+                lanHotspotStateReceiver = receiver;
+            });
+            if (lanHotspotStateReceiver == receiver) {
+                FileLogger.logD("CHAT", "Hotspot/tethering event observer registered (best-effort)");
+            }
+        } catch (Exception registrationFailure) {
+            // Not all OEMs expose these broadcasts to ordinary applications. Do not
+            // fail service startup or introduce a polling fallback when registration fails.
+            FileLogger.logD("CHAT", "Hotspot event observer unavailable: "
+                    + registrationFailure.getClass().getSimpleName());
+            try { unregisterReceiver(receiver); } catch (Exception ignored) { }
+        }
+    }
+
+    private void registerNetworkCallback() {
+        registrationGate.runIfOpen(() -> {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
+        // A complete pair is already active. Partial/uncertain state must be cleaned first.
+        if (networkCallbacksRegistered && networkCallback != null && wifiLanNetworkCallback != null) return;
+        // Previous Service instances may have transferred uncertain handles to the process owner.
+        // Retry synchronously before creating any new observer pair; fail closed if cleanup remains uncertain.
+        if (!NetworkCallbackCleanupOwner.retryPendingNow()) {
+            FileLogger.log(this, "NETWORK", "⏸ 进程级遗留 observer 尚未清理，阻止新注册");
+            return;
+        }
+        if (!cleanupNetworkCallbacks(cm)) {
+            FileLogger.log(this, "NETWORK", "⏸ 遗留网络 observer 尚未清理，阻止重复注册");
+            return;
+        }
+        try {
+            lastPeerRouteGeneration = buildNetworkSnapshotForNetworkRefresh().optLong("network_generation", -1L);
+            // First callback after (re)registration is one recovery opportunity. Keep this
+            // cursor separate because peer-route refresh and diagnostics also read snapshots.
+            lastNetworkRefreshGeneration = -1L;
+            wifiLanFingerprint = buildWifiLanFingerprint(cm);
+            networkCallback = new DefaultNetworkCallback(this);
+            // Android 7.0+ 可直接观察默认网络；Android 5/6 使用 INTERNET 请求回调
+            // 兼容旧系统。旧系统回调可能覆盖多个候选网络，刷新逻辑始终重新读取系统当前默认网络。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(networkCallback);
+            } else {
+                android.net.NetworkRequest defaultNetworkRequest =
+                        new android.net.NetworkRequest.Builder()
+                                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                .build();
+                cm.registerNetworkCallback(defaultNetworkRequest, networkCallback);
+            }
+            // Observe all Wi-Fi networks even when the active default network is cellular.
+            wifiLanNetworkCallback = new WifiLanNetworkCallback(this);
+            android.net.NetworkRequest wifiRequest = new android.net.NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build();
+            cm.registerNetworkCallback(wifiRequest, wifiLanNetworkCallback);
+            networkCallbacksRegistered = true;
+        } catch (Exception failure) {
+            // Roll back the pair, but keep every handle whose unregister outcome is uncertain.
+            networkCallbacksRegistered = false;
+            cleanupNetworkCallbacks(cm);
+            FileLogger.log(this, "NETWORK", "❌ 网络回调成对注册失败，回滚状态已保留可重试句柄: "
+                    + failure.getClass().getSimpleName());
+        }
+    
+        });
+    }
+
+    // The debounce timer runs on the main Handler, but network IPC, offline queue
+    // flush and LAN recovery are maintenance work and must not run on the UI thread.
+    private final Runnable networkRefreshRunnable = () -> executeMaintenance("network-refresh", () -> {
+        try {
+            JSONObject snapshot = buildNetworkSnapshot();
+            if (!NetworkSnapshotProvider.isNetworkSnapshotComplete(snapshot)) {
+                FileLogger.logD("NETWORK", "默认网络快照不完整，本次不推进 Generation 或执行恢复");
+                return;
+            }
+            long currentGeneration = snapshot.optLong("network_generation", -1L);
+            long previousGeneration = lastNetworkRefreshGeneration;
+            boolean changed = NetworkSnapshotProvider.isNetworkRefreshGenerationChanged(previousGeneration, currentGeneration);
+            boolean initial = NetworkSnapshotProvider.isInitialNetworkRefreshGeneration(previousGeneration, currentGeneration);
+            if (currentGeneration >= 0L) lastNetworkRefreshGeneration = currentGeneration;
+            String state = snapshot.optString("transport", "UNKNOWN");
+            if (changed) {
+                String ip = snapshot.optString("local_ip", "");
+                FileLogger.log(TrackingService.this, "NETWORK", "网络有效状态变化: " + state + " | IP=" + ip
+                        + " | 前缀=" + snapshot.optString("subnet_prefix", "-")
+                        + " | generation=" + currentGeneration);
+                sendReport(true, false);
+            } else if (initial) {
+                FileLogger.logD("NETWORK", "网络状态基线建立: " + state
+                        + " generation=" + currentGeneration);
+            }
+            if ((changed || initial) && ("WIFI".equals(state) || "ETHERNET".equals(state))) {
+                flushPendingReports();
+                if (changed) triggerRescueListener();
+                // Initial baseline preserves startup recovery; only an actual change is logged
+                // and reported as a network transition.
+                retryPendingLanChatMessages(true);
+            }
+        } catch (Exception e) {
+            FileLogger.log(TrackingService.this, "NETWORK", "⚠️ 刷新网络状态失败: " + e.getMessage());
+        }
+    });
+
+    /**
+     * 获取当前默认网络的轻量快照。SSID/BSSID 仅作可选诊断信息，不参与同网授权；
+     * 子网前缀由 LinkProperties 的真实 IPv4 地址/前缀长度生成。
+     *
+     * LAN P2P 的按需 UDP challenge/response 在聊天发送路径中独立执行，不在网络快照构建时探测。
+     * 本快照仅记录系统提供的当前默认网络信息；不扫描 Wi-Fi、不将网段指纹作为可达证明。
+     */
+    /**
+     * API 21-22 lack the Network-bound DatagramSocket path used on API 23+.
+     * Include the connected AP and DHCP tuple in the local-only network generation so
+     * same-subnet Wi-Fi changes still invalidate stale peer endpoints.
+     */
+    private String buildLegacyWifiRouteIdentity() {
+        try {
+            android.net.wifi.WifiManager wifiManager =
+                    (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wifiManager == null) return "";
+            android.net.wifi.WifiInfo info = wifiManager.getConnectionInfo();
+            android.net.DhcpInfo dhcp = wifiManager.getDhcpInfo();
+            if (info == null || dhcp == null || dhcp.ipAddress == 0) return "";
+            String bssid = info.getBSSID() != null ? info.getBSSID() : "";
+            return "legacy-wifi|" + info.getNetworkId() + "|" + bssid + "|"
+                    + dhcp.ipAddress + "|" + dhcp.netmask + "|" + dhcp.gateway;
+        } catch (Exception unavailable) {
+            return "";
+        }
+    }
+
+    private JSONObject buildNetworkSnapshot() {
+        JSONObject out = new JSONObject();
+        long captureSequence = NETWORK_SNAPSHOT_SEQUENCE.incrementAndGet();
+        try {
+            NetworkSnapshotProvider.Snapshot snapshot = NetworkSnapshotProvider.capture(this);
+            boolean publishable;
+            long changedAt;
+            long generation;
+            synchronized (NETWORK_STATE_LOCK) {
+                publishable = NetworkSnapshotProvider.shouldPublishNetworkSnapshot(
+                        captureSequence, NETWORK_SNAPSHOT_SEQUENCE.get(), snapshot.isComplete());
+                if (publishable && !snapshot.getSignature().equals(lastNetworkSignature)) {
+                    lastNetworkSignature = snapshot.getSignature();
+                    lastNetworkChangedAt = System.currentTimeMillis();
+                    networkGeneration++;
+                    if (networkGeneration <= 0L) networkGeneration = 1L;
+                }
+                changedAt = lastNetworkChangedAt;
+                generation = networkGeneration;
+            }
+            // Keep the existing JSON contract for consumers while the captured facts
+            // and their completeness/signature live in an immutable value object.
+            out.put("transport", snapshot.getTransport());
+            out.put("network_type", snapshot.getTransport());
+            out.put("local_ip", snapshot.getLocalIp());
+            out.put("subnet_prefix", snapshot.getSubnetPrefix());
+            out.put("interface_name", snapshot.getInterfaceName());
+            if (!snapshot.getGatewayIp().isEmpty()) out.put("gateway_ip", snapshot.getGatewayIp());
+            out.put("has_internet", snapshot.hasInternet() ? 1 : 0);
+            out.put("validated", snapshot.isValidated() ? 1 : 0);
+            out.put("network_subtype", snapshot.getNetworkSubtype());
+            out.put("snapshot_complete", publishable ? 1 : 0);
+            out.put("changed_at", changedAt);
+            out.put("network_generation", generation);
+        } catch (Exception e) {
+            try {
+                out.put("transport", "UNKNOWN");
+                out.put("network_type", "UNKNOWN");
+                out.put("snapshot_complete", 0);
+            } catch (Exception ignored) {}
+            FileLogger.log(this, "NETWORK", "⚠️ 构建网络快照失败: " + e.getMessage());
+        }
+        return out;
+    }
+
+    private void startLocationUpdates() {
+        registrationGate.runIfOpen(() -> {
+        if (serviceDestroyed || locationManager == null) return;
+        try {
+            locationManager.removeUpdates(this);
+            boolean gpsOn = false;
+            boolean netOn = false;
+            String allProviders = "getProviders 失败";
+            try {
+                List<String> providers = locationManager.getProviders(true);
+                if (providers != null) {
+                    allProviders = providers.toString();
+                    gpsOn = providers.contains(LocationManager.GPS_PROVIDER);
+                    netOn = providers.contains(LocationManager.NETWORK_PROVIDER);
+                }
+            } catch (Exception e) {
+                FileLogger.log(this, "LOCATION", "⚠️ getProviders 失败，fallback 到 isProviderEnabled: " + e.getMessage());
+                try { gpsOn = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER); } catch (Exception ignored) {}
+                try { netOn = locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER); } catch (Exception ignored) {}
+                allProviders = "fallback(GPS=" + gpsOn + ",NET=" + netOn + ")";
+            }
+            FileLogger.log(this, "LOCATION", "provider 状态: GPS=" + (gpsOn ? "on" : "off")
+                    + ", NETWORK=" + (netOn ? "on" : "off")
+                    + " | 全部: " + allProviders + " | 模式=" + accuracyMode);
+
+            long minTime = 60000L;
+            if ("fine".equals(accuracyMode) && gpsOn) {
+                try { locationManager.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER, minTime, 0f, this, Looper.getMainLooper()); }
+                catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 GPS 失败: " + e.getMessage()); }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    locationManager.requestLocationUpdates(
+                            LocationManager.FUSED_PROVIDER, minTime, 0f, this, Looper.getMainLooper());
+                    FileLogger.log(this, "LOCATION", "📡 已请求 FUSED_PROVIDER");
+                } catch (Exception e) {
+                    FileLogger.log(this, "LOCATION", "⚠️ FUSED_PROVIDER 不可用（忽略）: " + e.getMessage());
+                }
+            }
+                        boolean hasNetworkProvider = false;
+            try {
+                List<String> providerList = locationManager.getProviders(true);
+                hasNetworkProvider = providerList != null && providerList.contains(LocationManager.NETWORK_PROVIDER);
+            } catch (Exception ignored) {}
+            if (hasNetworkProvider) {
+                try { locationManager.requestLocationUpdates(
+                        LocationManager.NETWORK_PROVIDER, minTime, 0f, this, Looper.getMainLooper()); }
+                catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 NETWORK 失败: " + e.getMessage()); }
+            } else {
+                FileLogger.log(this, "LOCATION", "ℹ️ NETWORK provider 不存在（Android 12+ 正常），使用 FUSED");
+            }
+        } catch (SecurityException e) {
+            FileLogger.log(this, "LOCATION", "❌ 定位权限缺失，无法注册 provider: " + e.getMessage());
+        } catch (Exception e) {
+            FileLogger.log(this, "LOCATION", "❌ 注册定位监听失败: " + e.getMessage());
+        }
+        });
+    }
+
+    @Override
+    public void onLocationChanged(Location location) {
+        if (location != null) {
+            lastLocation = location;
+            long now = System.currentTimeMillis();
+            if (now - lastLocationLogTime > 5 * 60 * 1000L) {
+                lastLocationLogTime = now;
+                FileLogger.log(this, "LOCATION", "📍 lat=" + location.getLatitude()
+                        + ", lng=" + location.getLongitude()
+                        + ", acc=" + location.getAccuracy() + "m"
+                        + ", provider=" + location.getProvider());
+            }
+        }
+    }
+
+    private void requestSingleLocationAndReport() {
+        registrationGate.runIfOpen(() -> { synchronized (singleLocationRequestLock) {
+            if (serviceDestroyed || locationManager == null) return;
+            // A repeated startup trigger replaces the previous one-shot request.
+            cancelSingleLocationRequestLocked();
+            final java.util.concurrent.atomic.AtomicBoolean reported =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            final Handler timeoutHandler = new Handler(Looper.getMainLooper());
+            final LocationListener singleListener = new LocationListener() {
+                @Override
+                public void onLocationChanged(Location location) {
+                    if (serviceDestroyed || !reported.compareAndSet(false, true)) return;
+                    if (location != null) {
+                        lastLocation = location;
+                        FileLogger.log(TrackingService.this, "LOCATION", "📍 单次定位成功: provider="
+                                + location.getProvider() + ", acc=" + location.getAccuracy() + "m");
+                    }
+                    finishSingleLocationRequest(this);
+                    if (!serviceDestroyed) sendReport(true, false);
+                }
+                @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+                @Override public void onProviderEnabled(String provider) {}
+                @Override public void onProviderDisabled(String provider) {}
+            };
+            Runnable timeoutRunnable = () -> {
+                if (serviceDestroyed || !reported.compareAndSet(false, true)) return;
+                finishSingleLocationRequest(singleListener);
+                if (serviceDestroyed) return;
+                FileLogger.log(this, "LOCATION", "⚠️ 60 秒内未获取到新定位，lastLocation="
+                        + (lastLocation != null ? ("旧值(lat=" + lastLocation.getLatitude() + ")") : "无"));
+                sendReport(true, false);
+            };
+            singleLocationListener = singleListener;
+            singleLocationTimeoutHandler = timeoutHandler;
+            singleLocationTimeoutRunnable = timeoutRunnable;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
+                    FileLogger.log(this, "LOCATION", "📡 已请求 FUSED_PROVIDER（单次）");
+                } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 FUSED_PROVIDER 失败（忽略）: " + e.getMessage()); }
+            }
+            try {
+                List<String> pl = locationManager.getProviders(true);
+                if (pl != null && pl.contains(LocationManager.NETWORK_PROVIDER)) {
+                    locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
+                    FileLogger.log(this, "LOCATION", "📡 已请求 NETWORK provider（单次）");
+                }
+            } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 NETWORK 失败（忽略）: " + e.getMessage()); }
+            try {
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, singleListener, Looper.getMainLooper());
+                FileLogger.log(this, "LOCATION", "📡 已请求 GPS_PROVIDER（单次）");
+            } catch (Exception e) { FileLogger.log(this, "LOCATION", "⚠️ 请求 GPS 失败（忽略）: " + e.getMessage()); }
+            timeoutHandler.postDelayed(timeoutRunnable, 60000L);
+        } });
+    }
+
+    private void finishSingleLocationRequest(LocationListener listener) {
+        synchronized (singleLocationRequestLock) {
+            if (listener == null || singleLocationListener != listener) return;
+            cancelSingleLocationRequestLocked();
+        }
+    }
+
+    // Must be called while holding singleLocationRequestLock.
+    private void cancelSingleLocationRequestLocked() {
+        LocationListener listener = singleLocationListener;
+        Handler timeoutHandler = singleLocationTimeoutHandler;
+        Runnable timeoutRunnable = singleLocationTimeoutRunnable;
+        singleLocationListener = null;
+        singleLocationTimeoutHandler = null;
+        singleLocationTimeoutRunnable = null;
+        if (timeoutHandler != null && timeoutRunnable != null) {
+            timeoutHandler.removeCallbacks(timeoutRunnable);
+        }
+        if (locationManager != null && listener != null) {
+            try { locationManager.removeUpdates(listener); } catch (Exception ignored) {}
+        }
+    }
+
+    private Location acquireFreshLocation(long timeoutMs) {
+        final Location[] result = new Location[1];
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        android.location.LocationListener tmpListener = new android.location.LocationListener() {
+            @Override
+            public void onLocationChanged(Location location) {
+                if (location != null && result[0] == null) { result[0] = location; latch.countDown(); }
+            }
+            @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+            @Override public void onProviderEnabled(String provider) {}
+            @Override public void onProviderDisabled(String provider) {}
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try { locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 0, 0, tmpListener, Looper.getMainLooper()); }
+                catch (Exception ignored) {}
+            }
+            try {
+                List<String> pl = locationManager.getProviders(true);
+                if (pl != null && pl.contains(LocationManager.NETWORK_PROVIDER)) {
+                    locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0, 0, tmpListener, Looper.getMainLooper());
+                }
+            } catch (Exception ignored) {}
+            try { locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, tmpListener, Looper.getMainLooper()); }
+            catch (Exception ignored) {}
+            latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Exception ignored) {
+        } finally {
+            try { locationManager.removeUpdates(tmpListener); } catch (Exception ignored) {}
+        }
+        return result[0];
+    }
+
+    // ★ 2026-11-20 20:20 借鉴双保险：内存级周期上报计时器（与 AlarmManager 硬件闹钟互补，绕过定制 ROM 对后台闹钟的限流）
+    private final Runnable inMemoryReportRunnable = () -> {
+        if (!serviceDestroyed) {
+            long now = System.currentTimeMillis();
+            if (now - lastAlarmTriggerTime < 2000) { // 与硬件闹钟 2 秒内撞车时自动防重
+                FileLogger.log(TrackingService.this, "ALARM", "⏭ 内存级计时器与硬件闹钟撞车，已按完整周期自我续期，防双保险熄火");
+                scheduleNextReport();
+                return;
+            }
+            lastAlarmTriggerTime = now;
+            FileLogger.log(this, "ALARM", "⏰ 内存级周期计时器触发上报");
+            sendReport(true, false);
+        }
+    };
+
+    private void scheduleNextReport() {
+        synchronized (alarmScheduleLock) { // v2.0.1 补丁：确保排队与取消的原子性
+            // A destroyed Service must not recreate either the in-memory or hardware report alarm.
+            if (serviceDestroyed) {
+                handler.removeCallbacks(inMemoryReportRunnable);
+                if (alarmManager != null && alarmPendingIntent != null) {
+                    try { alarmManager.cancel(alarmPendingIntent); } catch (Exception ignored) {}
+                }
+                return;
+            }
+            int rc = reportCount.get();
+            long delay = (rc == 1 || rc == 2) ? 3 * 60 * 1000L : reportIntervalMs;
+
+            // 1. 第一重保险（内存级）：进程存活期间准点触发，不受 MIUI/ColorOS 后台闹钟推迟影响
+            handler.removeCallbacks(inMemoryReportRunnable);
+            if (!serviceDestroyed) {
+                handler.postDelayed(inMemoryReportRunnable, delay);
+            }
+
+            // 2. 第二重保险（硬件级）：保留原有 AlarmManager，防深度 Doze 休眠或进程被回收
+            if (alarmManager == null || alarmPendingIntent == null) return;
+            try { alarmManager.cancel(alarmPendingIntent); } catch (Exception ignored) {}
+
+            long triggerAtMillis = System.currentTimeMillis() + delay;
+            lastAlarmExpectedAt = triggerAtMillis;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, alarmPendingIntent);
+                } else {
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, alarmPendingIntent);
+                }
+            } catch (Exception e) {
+                FileLogger.log(this, "ALARM", "⚠️ 主上报闹钟设置失败: " + e.getMessage());
+            }
+        }
+    }
+
+
+    private void sendReport(final boolean withNearbyWifi, boolean force) { sendReport(withNearbyWifi, force, null); }
+
+    private void sendReport(final boolean withNearbyWifi, boolean force, final String overrideUrl) {
+        long currentTime = System.currentTimeMillis();
+        boolean dedupSuppressed = false;
+        synchronized (reportLock) {
+            if (!force && currentTime - lastReportTime < 5000) dedupSuppressed = true;
+            else if (force && currentTime - lastReportTime < 2000) dedupSuppressed = true;
+            else lastReportTime = currentTime;
+        }
+        if (dedupSuppressed) {
+            // ★ 2026-11-20 [C2] 修复：被去重窗口抑制时原先直接 return，既不走上报的 finally、也不补排
+            //   scheduleNextReport。一旦此刻硬件闹钟正好被 MIUI/ColorOS 限流推迟（正是双保险要防的场景），
+            //   周期上报链会静默断裂，只能等短信/UDP/运动等其它触发源。这里在锁外补排下一轮，
+            //   scheduleNextReport 自带 removeCallbacks + alarmManager.cancel，重复调用安全。
+            FileLogger.log(this, "REPORT", "⏭ 去重窗口抑制本次上报，已补排下一轮定时任务，防止周期链断裂");
+            if (!serviceDestroyed) scheduleNextReport();
+            return;
+        }
+        final String activeUrl = (overrideUrl != null && !overrideUrl.isEmpty()) ? overrideUrl : getCurrentServerUrl();
+
+        if (!reportInFlight.compareAndSet(false, true)) {
+            FileLogger.log(this, "REPORT", "⏭ 已有上报任务在执行或排队，跳过重复触发");
+            return;
+        }
+        try {
+        reportExecutor.execute(() -> {
+            boolean success = false;
+            // ★ 2026-11-20 [低危1] 记录本次上报体携带的指令回执 id，服务端确认（HTTP 200）后本地回收
+            final java.util.Set<String> sentAckIds = new java.util.LinkedHashSet<>();
+            // The report worker is the sole WifiLock owner. A queued task must not start
+            // after Service teardown, and only this worker may release the lock it acquired.
+            boolean wifiLockAcquired = false;
+            try {
+                if (serviceDestroyed) return;
+                if (enableWifiLock && wifiLock != null) {
+                    try {
+                        wifiLock.acquire();
+                        wifiLockAcquired = true;
+                    } catch (Exception e) {
+                        FileLogger.log(TrackingService.this, "REPORT", "⚠️ WifiLock acquire 失败: " + e.getMessage());
+                    }
+                }
+                // ★ H3 修复 2026-11-07：wakeLock 从 10s 延长到 60s。
+                //   上报内部最坏耗时：acquireFreshLocation(10s) + WiFi 扫描(3s) + HTTP 读写(8s) ≈ 21s，
+                //   10s 会在定位阶段就到期，导致后续 CPU 休眠，表现为偶发上报超时/被系统打断。
+                //   60s 只是上限，finally 里 release 会提前释放。
+                if (wakeLock != null) {
+                    try { wakeLock.acquire(60_000); } catch (Exception e) {
+                        FileLogger.log(TrackingService.this, "REPORT", "⚠️ WakeLock acquire 失败: " + e.getMessage());
+                    }
+                }
+                int[] battery = DeviceInfoUtils.getBatteryInfo(TrackingService.this);
+                String[] wifi = DeviceInfoUtils.getWifiInfo(TrackingService.this);
+                String wifiSsid = wifi[0];
+                String ip = DeviceInfoUtils.getLocalIpAddress();
+
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                NetworkInfo activeNet = cm.getActiveNetworkInfo();
+                boolean isOnline = (activeNet != null && activeNet.isConnected());
+                String netDesc = isOnline ? getNetworkTypeDesc(activeNet) : "离线";
+                FileLogger.log(TrackingService.this, "REPORT", "准备上报. 网络:" + netDesc + " | SSID:" + wifiSsid + " | IP:" + ip + " | 电量:" + battery[0] + "%");
+
+                Location loc = lastLocation;
+                long locAgeMs = loc != null ? (System.currentTimeMillis() - loc.getTime()) : Long.MAX_VALUE;
+                final long FRESH_THRESHOLD_MS = 10 * 60 * 1000L;
+                final long FRESH_TIMEOUT_MS = 3000L; // v2.0.1: 缩短至3秒，防阻塞线程池
+
+                if (loc == null || locAgeMs > FRESH_THRESHOLD_MS) {
+                    if (loc != null && locAgeMs > 15 * 60 * 1000L && !force) {
+                        FileLogger.log(TrackingService.this, "REPORT", "⏭ 跳过定位刷新（旧值 " + (locAgeMs / 60000) + " 分钟前），直接使用旧坐标");
+                    } else {
+                        long t0 = System.currentTimeMillis();
+                        Location fresh = acquireFreshLocation(FRESH_TIMEOUT_MS);
+                        long costMs = System.currentTimeMillis() - t0;
+                        if (fresh != null) {
+                            FileLogger.log(TrackingService.this, "REPORT", "🔎 主动刷新定位成功 (耗时 " + costMs + "ms, provider=" + fresh.getProvider() + ", acc=" + (int) fresh.getAccuracy() + "m)");
+                            loc = fresh;
+                            lastLocation = fresh;
+                        } else {
+                            FileLogger.log(TrackingService.this, "REPORT", "⚠️ 主动刷新定位超时 (耗时 " + costMs + "ms, 旧值 " + (locAgeMs == Long.MAX_VALUE ? "无" : (locAgeMs / 1000) + "s 前") + ")，将使用旧值/空值上报");
+                        }
+                    }
+                }
+
+                if (loc == null) {
+                    Location netLoc = null, gpsLoc = null, passiveLoc = null;
+                    try { netLoc = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER); } catch (Exception ignored) {}
+                    try { gpsLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER); } catch (Exception ignored) {}
+                    try { passiveLoc = locationManager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER); } catch (Exception ignored) {}
+                    loc = getBetterLocation(netLoc, gpsLoc);
+                    loc = getBetterLocation(loc, passiveLoc);
+                }
+
+                JSONObject json = new JSONObject();
+                json.put("device_id", getUniqueDeviceId()); json.put("token", AUTH_TOKEN); json.put("timestamp", System.currentTimeMillis());
+                json.put("protocol_version", BuildInfo.PROTOCOL_VERSION);
+                json.put("build_version", BuildInfo.BUILD_VERSION);
+                json.put("os_version", "Android " + Build.VERSION.RELEASE); json.put("chat_locked", isChatLocked());
+                json.put("elder_mode", isElderMode());
+                // ============================================================
+                // 🌟 2026-11-18 终极闭环：动态提取多媒体常驻状态回传后端 REPORTS 表
+                // ============================================================
+                SharedPreferences spCompanion = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                // 1. 提取陪伴插件全局物理开关状态
+                boolean isCompanionOn = spCompanion.getBoolean("plugin_companion_enabled", false);
+                json.put("companion_enabled", isCompanionOn ? 1 : 0);
+                
+                // 2. 只有在开启状态下，才去动态对齐回传当前屏幕正在常驻的多媒体 URL 镜像
+                if (isCompanionOn) {
+                    // 这四个键值在手机端加载媒体成功后，可以通过 SharedPreferences 动态存入，此处自动打包提取
+                    json.put("push_photo_url", spCompanion.getString("current_push_photo_url", ""));
+                    json.put("push_video_url", spCompanion.getString("current_push_video_url", ""));
+                    json.put("push_audio_url", spCompanion.getString("current_push_audio_url", ""));
+                    json.put("push_web_url", spCompanion.getString("current_push_web_url", ""));
+                } else {
+                    json.put("push_photo_url", "");
+                    json.put("push_video_url", "");
+                    json.put("push_audio_url", "");
+                    json.put("push_web_url", "");
+                }
+
+                // v2.0 补丁：通道健康度快照（供 Web 面板可视化）
+                //   注意：这是"本次上报前"的状态，不含本次上报结果
+                try {
+                    SharedPreferences _spCh = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                    long _lastSuccess = _spCh.getLong(PREF_LAST_SUCCESS_REPORT_TIME, 0);
+
+                    boolean _udpOk;
+                    synchronized (rescueLock) { _udpOk = isListeningForRescue; }
+
+                    JSONObject channelObj = new JSONObject();
+                    channelObj.put("udp_listening", _udpOk);
+                    channelObj.put("udp_bind_fail", lanChatListenerRetryBackoff.failureCount());
+                    channelObj.put("consecutive_failures", consecutiveFailures);
+                    channelObj.put("offline_queue_size", countPendingReports());
+                    channelObj.put("last_success_ago_s",
+                            _lastSuccess > 0 ? (System.currentTimeMillis() - _lastSuccess) / 1000 : -1);
+                    json.put("channel", channelObj);
+                } catch (Exception ignored) {}
+
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE); json.put("is_screen_on", pm != null && pm.isInteractive()); json.put("uptime_ms", SystemClock.elapsedRealtime());
+                JSONObject battObj = new JSONObject(); battObj.put("level", battery[0]); battObj.put("is_charging", battery[1] == 1); json.put("battery", battObj);
+                JSONObject netObj = buildNetworkSnapshot();
+                netObj.put("wifi_ssid", wifi[0]);
+                netObj.put("wifi_bssid", wifi[1]);
+                if (wifi[1] != null && !wifi[1].isEmpty() && !"UNKNOWN".equalsIgnoreCase(wifi[1]))
+                    netObj.put("ap_bssid", wifi[1]);
+                try { netObj.put("wifi_rssi", Integer.parseInt(wifi[2])); }
+                catch (Exception ignored) { netObj.put("wifi_rssi", -127); }
+                if (ip != null && !ip.isEmpty() && netObj.optString("local_ip", "").isEmpty())
+                    netObj.put("local_ip", ip);
+                json.put("network", netObj);
+
+                JSONObject locObj = new JSONObject();
+                if (loc != null) {
+                    long ageS = Math.max(0, (System.currentTimeMillis() - loc.getTime()) / 1000);
+                    locObj.put("latitude", loc.getLatitude());
+                    locObj.put("longitude", loc.getLongitude());
+                    locObj.put("accuracy", loc.getAccuracy());
+                    locObj.put("provider", loc.getProvider());
+                    locObj.put("time", loc.getTime());
+                    locObj.put("age_s", ageS);
+                } else {
+                    locObj.put("latitude", JSONObject.NULL); locObj.put("longitude", JSONObject.NULL);
+                    locObj.put("accuracy", -1.0); locObj.put("provider", "none");
+                    locObj.put("time", 0L); locObj.put("age_s", -1);
+                }
+                json.put("location", locObj);
+
+                if (isCloudLogEnabled()) {
+                    String memoryLogs = FileLogger.getMemoryLogs();
+                    if (!memoryLogs.isEmpty()) json.put("cloud_logs", memoryLogs);
+                }
+
+                try {
+                    java.util.Set<String> executedIds = loadExecutedCmdIds();
+                    if (!executedIds.isEmpty()) {
+                        JSONArray execArr = new JSONArray();
+                        for (String id : executedIds) execArr.put(id);
+                        json.put("last_executed_cmd_ids", execArr);
+                        sentAckIds.addAll(executedIds); // ★ 2026-11-20 [低危1] 随体上报，成功后回收
+                    }
+                } catch (Exception e) {
+                    FileLogger.log(TrackingService.this, "HTTP_CMD", "⚠️ 上报 executedIds 失败: " + e.getMessage());
+                }
+                try {
+                    JSONArray feedback = loadCommandFeedback();
+                    if (feedback.length() > 0) json.put("command_feedback", feedback);
+                } catch (Exception e) {
+                    FileLogger.log(TrackingService.this, "HTTP_CMD", "⚠️ 上报 command_feedback 失败: " + e.getMessage());
+                }
+
+                if (!isOnline && overrideUrl == null) {
+                    FileLogger.log(TrackingService.this, "REPORT", "⚠️ 网络离线，排队等待网络恢复后补发");
+                    queuePendingReport(json);
+                    return;
+                }
+
+                if (withNearbyWifi) {
+                    try {
+                        List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(TrackingService.this);
+                        if (nearby != null && !nearby.isEmpty()) {
+                            JSONArray arr = new JSONArray();
+                            for (JSONObject obj : nearby) arr.put(obj);
+                            json.put("nearby_wifi", arr);
+                        }
+                    } catch (Exception ignored) {}
+                }
+
+                // ★ 2026-11-20 补丁3①：服务端过载退避拦截 + 找回特权直通
+                //   本方法无 reason 参数，但所有高优触发源（短信/UDP唤醒/运动/低电量临终/远程指令/手动/强制）
+                //   均以 sendReport(..., force=true) 进入；overrideUrl 直连（换址校验/临时探测）同样视为高优。
+                boolean isHighPriority = force || (overrideUrl != null);
+                long nowMs = System.currentTimeMillis();
+                if (isHighPriority && serverBackoffUntilMs > nowMs) {
+                    // 找回特权：立即解除退避，抢占发包（保证找回/定位类指令永不被退避拖慢）
+                    serverBackoffUntilMs = 0L;
+                    consecutiveServerBusyCount = 0;
+                    FileLogger.log(TrackingService.this, "REPORT", "⚡ 高优/找回触发，立即破除过载退避并抢占发包");
+                } else if (!isHighPriority && nowMs < serverBackoffUntilMs) {
+                    long remainMin = Math.max(1, (serverBackoffUntilMs - nowMs) / 60000);
+                    FileLogger.log(TrackingService.this, "REPORT", "⏳ 服务端过载退避中（约 " + remainMin + " 分钟后重试），本次跳过发包直接并入离线队列");
+                    if (overrideUrl == null) queuePendingReport(json);
+                    return;
+                }
+
+                URL url = new URL(activeUrl);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setConnectTimeout(8000);   // [P0-3] 15000 → 8000，服务器 down 时快速失败
+                conn.setReadTimeout(8000);      // [P0-3]
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Connection", "close");
+
+                long httpStart = System.currentTimeMillis();
+                try {
+                    OutputStream os = conn.getOutputStream();
+                    os.write(json.toString().getBytes("UTF-8"));
+                    os.flush();
+                    os.close();
+                    int httpCode = conn.getResponseCode();
+                    long httpCost = System.currentTimeMillis() - httpStart;
+
+                    if (httpCode == 200) {
+                        // ★ 2026-11-20 补丁3②：收到 200，恢复常态并清零退避状态
+                        if (consecutiveServerBusyCount > 0 || serverBackoffUntilMs > 0) {
+                            consecutiveServerBusyCount = 0;
+                            serverBackoffUntilMs = 0L;
+                        }
+                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                        StringBuilder sb = new StringBuilder(); String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                        success = true; // HTTP 200 已确认上报成功，与下行响应解析分离
+                        if (overrideUrl == null) {
+                            try {
+                                JSONObject responseJson = new JSONObject(sb.toString());
+                                ackCommandFeedbackIfConfirmed(json, responseJson);
+                                parseResponse(responseJson);
+                            }
+                            catch (Exception responseParseError) {
+                                FileLogger.log(TrackingService.this, "REPORT", "⚠️ 上报已成功，但下行响应解析失败: " + responseParseError.getMessage());
+                            }
+                        }
+
+                        String locDesc;
+                        if (loc != null) {
+                            long ageS = Math.max(0, (System.currentTimeMillis() - loc.getTime()) / 1000);
+                            locDesc = String.format(java.util.Locale.US, "lat=%.5f lng=%.5f acc=%dm age=%ds src=%s",
+                                    loc.getLatitude(), loc.getLongitude(), (int) loc.getAccuracy(), ageS,
+                                    loc.getProvider() != null ? loc.getProvider() : "?");
+                        } else locDesc = "无定位";
+                        FileLogger.log(TrackingService.this, "REPORT", "✅ 上报成功 " + locDesc + " (耗时 " + httpCost + "ms)");
+                    } else {
+                        // ★ 2026-11-20 补丁3②：仅对网关/服务端过载(502/503/504/429)触发指数退避；普通网络异常不退避
+                        if (httpCode == 502 || httpCode == 503 || httpCode == 504 || httpCode == 429) {
+                            consecutiveServerBusyCount++;
+                            long backoffMs = Math.min(SERVER_BACKOFF_MAX_MS,
+                                    SERVER_BACKOFF_BASE_MS * (1L << Math.min(consecutiveServerBusyCount - 1, 2)));
+                            serverBackoffUntilMs = System.currentTimeMillis() + backoffMs;
+                            FileLogger.log(TrackingService.this, "REPORT", "🛡️ 服务端过载 (HTTP " + httpCode + ")，触发退避冷却 " + (backoffMs / 60000) + " 分钟");
+                        }
+                        FileLogger.log(TrackingService.this, "REPORT", "⚠️ 上报返回非200: HTTP " + httpCode + " (耗时 " + httpCost + "ms) | " + activeUrl);
+                        if (overrideUrl == null) queuePendingReport(json);
+                    }
+                } catch (Exception e) {
+                    String errMsg = e.getMessage();
+                    if (errMsg != null && errMsg.contains("Unable to resolve host"))
+                        FileLogger.log(TrackingService.this, "REPORT", "❌ DNS 解析失败: " + errMsg);
+                    else FileLogger.log(TrackingService.this, "REPORT", "❌ 上报异常: " + errMsg);
+                    Log.e("TrackingService", "===== 上报失败啦 =====");
+                    Log.e("TrackingService", "目标URL: " + activeUrl);
+                    Log.e("TrackingService", "报错原因: " + e.toString());
+                    if (overrideUrl == null) queuePendingReport(json);
+                } finally {
+                    conn.disconnect();
+                }
+            } catch (Exception e) {
+                String errMsg = e.getMessage();
+                if (errMsg != null && errMsg.contains("Unable to resolve host"))
+                    FileLogger.log(TrackingService.this, "REPORT", "❌ DNS 解析失败: " + errMsg);
+                else FileLogger.log(TrackingService.this, "REPORT", "❌ 准备上报异常: " + errMsg);
+            } finally {
+                try {
+                    if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+                } catch (Exception ignored) {}
+                if (wifiLockAcquired && wifiLock != null) {
+                    try { if (wifiLock.isHeld()) wifiLock.release(); }
+                    catch (Exception ignored) {}
+                }
+                reportInFlight.set(false);
+                if (!serviceDestroyed && overrideUrl == null) {
+                    reportCount.incrementAndGet();
+                    scheduleNextReport();
+                }
+            }
+
+            if (success) {
+                // ★ 2026-11-20 [低危1] 修复：服务端已确认这批回执（会从下行队列删除），本地同步回收。
+                //   旧版只有 load/save（只追加），executed_cmd_ids 永不清空 → 每条上报永久多带最多
+                //   EXECUTED_CMD_IDS_MAX=100 个历史 id（约 2KB），白白消耗弱网带宽。
+                //   overrideUrl 直连（换址校验/临时探测）的对端不一定是正式服务端，故不回收。
+                if (overrideUrl == null && !sentAckIds.isEmpty()) removeExecutedCmdIds(sentAckIds);
+                consecutiveFailures = 0;
+                // ★ [核心优化] 2026-11-04 将成功时间写入 SharedPreferences，持久化状态，防进程被杀看门狗失效
+                getSharedPreferences("device_finder_prefs", MODE_PRIVATE)
+                        .edit().putLong(PREF_LAST_SUCCESS_REPORT_TIME, System.currentTimeMillis()).apply();
+                if (!serviceDestroyed) fetchRemoteConfig();
+            } else {
+                if (overrideUrl == null) {
+                    consecutiveFailures++;
+                    if (consecutiveFailures >= 1 && !serviceDestroyed) {
+                        triggerRescueListener();
+                        fetchRemoteConfig();
+                    }
+                }
+            }
+        });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            reportInFlight.set(false);
+            FileLogger.log(this, "REPORT", "⚠️ 上报任务队列已满/执行器关闭，安排延迟重试: " + rejected.getMessage());
+            if (!serviceDestroyed) handler.postDelayed(() -> {
+                if (!serviceDestroyed) sendReport(withNearbyWifi, force, overrideUrl);
+            }, 6000L);
+        }
+    }
+
+
+    private String getNetworkTypeDesc(NetworkInfo activeNet) {
+        String typeName = activeNet.getTypeName();
+        if (ConnectivityManager.TYPE_MOBILE != activeNet.getType()) return typeName;
+        try {
+            TelephonyManager tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm == null) return typeName;
+            int subType = tm.getNetworkType();
+            String sub;
+            switch (subType) {
+                case TelephonyManager.NETWORK_TYPE_NR: sub = "5G"; break;
+                case TelephonyManager.NETWORK_TYPE_LTE: sub = "4G"; break;
+                case TelephonyManager.NETWORK_TYPE_HSPAP:
+                case TelephonyManager.NETWORK_TYPE_HSDPA:
+                case TelephonyManager.NETWORK_TYPE_HSUPA:
+                case TelephonyManager.NETWORK_TYPE_UMTS:
+                case TelephonyManager.NETWORK_TYPE_EVDO_0:
+                case TelephonyManager.NETWORK_TYPE_EVDO_A:
+                case TelephonyManager.NETWORK_TYPE_EVDO_B:
+                case TelephonyManager.NETWORK_TYPE_EHRPD:
+                case TelephonyManager.NETWORK_TYPE_HSPA:
+                    sub = "3G"; break;
+                case TelephonyManager.NETWORK_TYPE_EDGE:
+                case TelephonyManager.NETWORK_TYPE_GPRS:
+                case TelephonyManager.NETWORK_TYPE_1xRTT:
+                case TelephonyManager.NETWORK_TYPE_IDEN:
+                    sub = "2G"; break;
+                default: sub = String.valueOf(subType); break;
+            }
+            return "MOBILE(" + sub + ")";
+        } catch (Exception e) { return typeName; }
+    }
+
+    private boolean isCurrentBoundPrimaryPath(LanNetworkPath path) {
+        if (path == null) return false;
+        LanNetworkPath boundPath = rescueSocketBoundPath;
+        DatagramSocket socket = rescueSocketRef;
+        LanChatListenerInstance active = activeLanChatListenerInstance;
+        if (boundPath == null || socket == null || socket.isClosed() || active == null
+                || active.pathVersion == null
+                || !boundPath.snapshotFingerprint().equals(path.snapshotFingerprint())
+                || !path.identity().equals(active.pathVersion.pathIdentity)
+                || !lanPathLifecycle.isCurrent(active.pathVersion)) return false;
+        if (path.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
+            return path.network != null && path.network.equals(lanChatBoundWifiNetwork);
+        }
+        return path.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE
+                && lanChatBoundWifiNetwork == null;
+    }
+
+    private String getWifiBroadcastAddress() {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        if (plan != null) {
+            LanNetworkPath path = plan.primary();
+            // Never re-enumerate interfaces for a versioned listener. Its broadcast target
+            // must come from the same immutable snapshot that selected its Network and IP.
+            if (!isCurrentBoundPrimaryPath(path) || path.broadcastAddress == null) return null;
+END SOURCE
