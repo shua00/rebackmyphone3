@@ -1,0 +1,1808 @@
+SOURCE FILE: app/src/main/java/com/example/devicefinder/TrackingService.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: 8aeaad3e948101b33b96a433397d3ed4d30f9d61
+ORIGINAL PHYSICAL LINES: 14301
+SOURCE RANGE: 1-1800
+FETCHED PHYSICAL LINES: 1800
+BEGIN SOURCE
+/*
+ * ============================================================
+ *  TrackingService.java — 设备同步与可靠通信服务
+ * ------------------------------------------------------------
+ *  构建批次 : 20261122-P2P-r21
+ *  源码版本 : v2.5.21-r21（协议 v2-only / broadcast ACK completion and diagnostics）
+ *  最后修改 : 2026-11-22
+ *  体积目标 : 以现有约 140 KB APK 为基线；本轮不新增第三方库/运行时依赖
+ *  性能原则 : 复用系统 API、既有回调/线程/上报链；无新增高频轮询、扫描或常驻线程
+ * ------------------------------------------------------------
+ *  本轮 LAN P2P 路由：
+ *    - 复用 ConnectivityManager.NetworkCallback 与现有网络快照，不引入 Tailscale/Pion/libp2p/WebRTC。
+ *    - 首次或缓存失效时广播随机 nonce challenge，只有收到对应 response 才记录对端 UDP endpoint；租约 120 秒；有效租约直接复用。
+ *    - 已验证 endpoint 优先单播；无已验证 peer 时仅向当前子网广播一次；仅实际默认网络路径签名变化时清空 peer 表。
+ *    - 网络指纹仅用于诊断，不授权单播；不以私网 IP、CIDR、SSID/BSSID 作为可达证明。
+ *    - 当前验证仅适用于同一可互通 LAN；跨 NAT ICE、TURN/Relay 仍为未来扩展。
+ *  本轮约束 : 移除 FIND_ME_MSG v1 双发/接收；保留现有 UDP 8888 监听、广播发送与所有非聊天业务。
+ *  P2P 状态 : 按需 PEER_HELLO/PEER_ACK 挑战；缓存 120 秒验证过的 8888 endpoint，仅默认网络身份/IP/前缀/接口/网关等关键路径签名变化时清空；已验证成员逐成员单播；CHAT_ACK 必须匹配已验证 peer 的 ID/IP/端口；无 peer 时子网广播一次并保留待确认队列；消息接收先过滤自身 sender，再 ACK/去重；实机验证仍待完成。
+ *  本轮改动 : 修复无已验证 peer 时广播 ACK 无法完成待确认消息的问题；广播 ACK 仅对当前 messageId 接受首个共享密钥认证的 8888 来源，不将其升级为已验证单播 peer；保留重试队列与逐 peer 严格 ACK。增加握手结果诊断。
+ *  改动记录（倒序，仅列最近 3 条，更早见 CHANGELOG.txt）:
+ *    - 2026-11-22 r21 广播 ACK 闭环：无 peer 时等待一个匹配 messageId 的认证 ACK，确认后回收该条待确认消息；未确认继续保留；不把广播 ACK 伪装成已验证 peer。
+ *    - 2026-11-22 r20 发送路径诊断：记录异常 socket 锁等待、UDP send 耗时和 ACK 等待轮数/总耗时，不改变发送策略。
+ *    - 2026-11-22 r19 聊天收包快路径：CHAT_MSG 提前到实时分发，先 ACK 后去重并异步处理历史/UI。
+ *    - 2026-11-22 r18 接收循环减负：去掉普通包逐包 logcat；聊天 ACK 立即回包后再 FIFO 处理历史/UI；陪伴与警报命令转主线程串行执行。
+ *    - 2026-11-22 r17 实时 ACK 快路径：握手/聊天 ACK 优先处理；移除完整 UDP 包日志，防止协议认证字段和聊天内容进入日志。
+ *    - 2026-11-22 r16 LAN P2P 修复：单子网广播；自身回环包提前过滤；ACK 空成员计数修正；按真实网络路径代数失效 peer；UDP 慢分支诊断。
+ *    2026-11-22 r15 后台持久化与时延诊断：同步 commit 移出 Service 主线程，增加持久化、UDP发送、ACK、接收时间日志。\n *    2026-11-22 r14 LAN P2P 快速发送：复用 120 秒已验证 peer endpoint，连续消息跳过重复 500ms 发现窗口；ACK 等待缩短为 250ms/轮，失败后撤销旧路由并在后续消息重新发现。\n *    2026-11-22 r4 轻量网络状态代数：网络快照关键字段变化时递增 network_generation；补齐头部架构/依赖/扩展边界说明，无新增第三方依赖。
+ *    2026-11-21 09:30  网络与反馈扩展：默认网络快照（类型/IP/CIDR/接口/验证状态）；command_feedback 本地持久化、断网补交与服务端明确确认后回收；保留旧 executed_ids 和原离线补发机制
+ *    2026-11-20 21:10  可靠性修复：[B1] 离线补发>FLUSH_BATCH_MAX 条时自我续跑（不再等网络状态变化）；
+ *                      [B3] 批量下行响应解析由主线程 handler.post 移回工作线程（消除 ANR 风险）；
+ *                      [C2] 内存级计时器撞车抑制时自我续期 + sendReport 去重抑制时补排下一轮，防周期链断裂；
+ *                      [C3] 静止防抖合并同时检查被覆盖旧行的指令回执，不再吞回执；
+ *                      [低危1] 服务端已确认的 executed_cmd_ids 及时回收；[低危3] 队列 rename 失败降级追加写不丢点；
+ *                      [低危4] 队列超限裁剪留痕日志；[低危5] 移除死代码 truncateQueueFile 并校正架构注释
+ *    2026-11-20 20:20  定时上报双保险：新增内存级 inMemoryReportRunnable，与硬件 AlarmManager 互补防限流
+ *    2026-11-20 14:30  弱网与续航优化：新增 502/503/504/429 指数退避（找回特权/高优触发直通）及离线队列静止防抖合并
+ *    2026-11-20 12:00  离线补发优化：新增 /api/report_batch 批量优先通道，不支持或部分接收自动逐条降级
+ *    2026-11-17 21:00  P0级保活修复：闹钟改用 getForegroundService
+ *    2026-11-13 13:00  插件挂载：远程陪伴（HTTP 通道 → 复用 CompanionModule 统一处理）
+ *    2026-11-12 22:45  v2.0 通道可视化 + v2.0.1 架构优化 + 修复版本常量
+ *    2026-11-11 19:45  注释规范统一（无逻辑改动）
+ *    2026-11-07 23:11  （历史，摘要见 CHANGELOG.txt）
+ * ============================================================
+ */
+
+/*
+ * ============================================================
+ *
+ * 【全链路底层架构加固说明】
+ * 1. 原子级并发去重：利用 ConcurrentHashMap.putIfAbsent 的硬件级原子性，
+ *    彻底封杀 HTTP/UDP 双通道并发送达导致的“指令重复执行”与 OOM 崩溃。
+ *    UDP 控制类指令与 HTTP 指令统一纳入去重矩阵，彻底消灭网络抖动导致的风暴执行。
+ * 2. Handler 防爆队列：废弃无状态 postDelayed，改用带 what 标识的 Message，
+ *    并在进队前调用 removeMessages。彻底解决网络切换风暴导致的自愈闭包堆积、
+ *    fd 句柄爆炸与 CPU 100% 飙高问题。
+ * 3. 前台挂载绝对原子化：onCreate 与 STICKY 重启时，所有耗时操作剥离至 Looper，
+ *    确保 startForeground 在 5 秒内瞬间完成，根除 RemoteServiceException 秒杀。
+ * 4. 防卡死线程池：引入有界队列与 DiscardOldest 拒绝策略，并缩短定位超时。
+ * 5. 零崩溃绘制测算 (Anti-NPE)：气泡宽度测算剥离了尚未 attach 的 View 属性，
+ *    改用纯内存 Paint 画笔边界计算，绝杀定制 ROM (MIUI/ColorOS) 上的底层闪退。
+ * 6. 绝对文件流安全：离线队列的入队裁剪 (enforceQueueLimits) 与补发后的整表重写全部在
+ *    FILE_LOCK 矩阵内完成，并统一经 writeQueueAtomically（同目录临时文件 + fsync + rename）
+ *    原子替换；rename 失败时降级为追加写，绝不用空文件覆盖旧队列、也绝不丢本次新记录。
+ *    （原 truncateQueueFile 已无任何调用点，2026-11-20 [低危5] 移除，裁剪职责由 enforceQueueLimits 承担）
+ * 7. 闹钟防爆装甲 (Alarm Quota Armor)：在重排保活与主上报闹钟前强制 cancel
+ *    旧的 PendingIntent 句柄，完美绕开 Android 12+ 的精确闹钟 Quota 节流斩杀。
+ * 8. [补丁 2/3/4/5] 全局保活策略可调 (顶部 4 行) + onCreate 顶层秒起防线 +
+ *    onTaskRemoved 无痕精准复活 + 三路闹钟强制 cancel 前置。
+ * ============================================================
+ *
+ * 【📱 追踪引擎核心 ADB 命令行运维实战手册】
+ * ------------------------------------------------------------
+ * ▶ 1. 实时拦截并监控引擎输出 (按组件分流查看)
+ *    - 仅看上报业务 : adb logcat -s "FileLogger" | grep "REPORT"
+ *    - 仅看对讲机端 : adb logcat -s "FileLogger" | grep "UDP"
+ *    - 仅看指令下发 : adb logcat -s "FileLogger" | grep "HTTP_CMD"
+ *
+ * ▶ 2. 强行模拟离线队列入队与补发测试
+ *    - 开启飞行模式 : adb shell cmd connectivity airplane-mode enable
+ *    - 触发一次上报 : adb shell am startservice -a ACTION_MANUAL_REPORT com.example.devicefinder/.TrackingService
+ *    - 验证离线落盘 : adb shell cat /sdcard/Android/data/com.example.devicefinder/files/pending_reports.jsonl
+ *    - 恢复网络并观察 : adb shell cmd connectivity airplane-mode disable (自愈引擎会在 5s 内自动清空补发)
+ *
+ * ▶ 3. 强行拉取底层运行日志 (故障诊断必杀技)
+ *    - 脚本流 : adb shell "run-as com.example.devicefinder cat files/device_log.txt" > local_device_log.txt
+ *    - 说明 : 若因网络限制无法通过高级设置拉取，可通过此 ADB 命令强制提取最底层的 FileLogger 快照。
+ * ============================================================
+ */
+
+package com.example.devicefinder;
+
+import android.Manifest;
+import android.app.ActivityManager;
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.app.admin.DevicePolicyManager;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
+import android.hardware.TriggerEvent;
+import android.hardware.TriggerEventListener;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.LinkProperties;
+import android.net.LinkAddress;
+import android.net.RouteInfo;
+import android.net.NetworkInfo;
+import android.net.NetworkRequest;
+import android.net.TrafficStats;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
+import android.os.PowerManager;
+import android.os.Process;
+import android.os.StatFs;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.telephony.TelephonyManager;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.WindowManager;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.lang.ref.WeakReference;
+import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.Inet4Address;
+import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPOutputStream;
+
+public class TrackingService extends Service implements LocationListener {
+
+    private LocationManager locationManager;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private ConnectivityManager.NetworkCallback networkCallback;
+    // Observe Wi-Fi LAN separately: the default route may remain on cellular.
+    private ConnectivityManager.NetworkCallback wifiLanNetworkCallback;
+    // Suppress repeated capabilities/link-properties callbacks that cannot change LAN paths.
+    private final LanNetworkEventFilter lanNetworkEventFilter = new LanNetworkEventFilter();
+    private volatile boolean networkCallbacksRegistered = false;
+    // OEM hotspot/AP transitions may not surface as ConnectivityManager Wi-Fi Networks.
+    // This receiver is event-only: it refreshes candidate metadata, never starts workers itself.
+    private BroadcastReceiver lanHotspotStateReceiver;
+    private volatile LanHotspotState lastObservedLanHotspotState = LanHotspotState.UNKNOWN;
+    private volatile String wifiLanFingerprint;
+    // Runtime ownership registry; currently mirrors the selected Wi-Fi listener only.
+    // It is deliberately dormant when no usable LAN fingerprint/listener exists.
+    private final LanChatPathRegistry lanChatPathRegistry = new LanChatPathRegistry();
+    // Path-keyed lease owner; no worker/timer is created by this registry wrapper.
+    private final LanChatListenerRuntime lanChatListenerRuntime =
+            new LanChatListenerRuntime(lanChatPathRegistry);
+    // Shared across every chat ingress path: legacy UDP commands must not execute once per listener.
+    private final LanUdpCommandDeduplicator lanUdpCommandDeduplicator =
+            new LanUdpCommandDeduplicator();
+    // One peer may send the same HELLO to both UDP/8888 and a receive-only AP ingress port.
+    private final LanPeerHelloDeduplicator lanPeerHelloDeduplicator =
+            new LanPeerHelloDeduplicator();
+    private volatile String rescueSocketPathFingerprint;
+    // Exact Network that owns the currently published UDP listener socket.
+    private volatile Network lanChatBoundWifiNetwork;
+    // Exact immutable Path Snapshot used to bind the currently published primary listener.
+    private volatile LanNetworkPath rescueSocketBoundPath;
+    // Event-driven immutable path plan; it creates no sockets, workers, timers, or probes.
+    private volatile LanChatListenerPathPlan lanChatListenerPathPlan;
+    // Guarded by lanPathReconcileLock. Distinguishes startup-not-yet-published from a complete empty plan.
+    private boolean lanChatPathPlanReady;
+    private AlarmManager alarmManager;
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+    private WifiManager.MulticastLock multicastLock;
+    private PendingIntent alarmPendingIntent;
+
+    private SensorManager sensorManager;
+    private Sensor motionSensor;
+
+    // ★ 补丁2：全局保活策略配置（后期调优直接改这里，单位：毫秒）
+    private long keepAliveAlarmIntervalMs = 15 * 60 * 1000L;     // 保活闹钟（默认15分钟）
+    private long reportAlarmIntervalMs = 30 * 60 * 1000L;        // 上报闹钟（默认30分钟）
+    private long heartbeatAlarmIntervalMs = 6 * 60 * 60 * 1000L; // 心跳闹钟（默认6小时）
+    private long taskRemovedRescueDelayMs = 2 * 1000L;           // 划掉后台后复活延迟（默认2秒）
+
+    // ★ 上报间隔：初始值从 reportAlarmIntervalMs 继承（改顶部一行即可改起手默认），
+    //   远端 config 的 report_interval_seconds 仍可动态覆盖
+    private long reportIntervalMs = reportAlarmIntervalMs;
+    private String accuracyMode = "coarse";
+    private volatile Location lastLocation = null;
+    private final AtomicInteger reportCount = new AtomicInteger(0);
+
+    private boolean enableWifiLock = true;
+    private boolean enableMotionTrigger = true;
+
+    private static volatile long lastReportTime = 0;
+    private final java.util.concurrent.atomic.AtomicBoolean reportInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final Object reportLock = new Object();
+    private static volatile int consecutiveFailures = 0;
+    // Listener ownership is per Service instance; an old instance must not block a recreated one.
+    // rescueLock remains process-wide only to serialize socket publication/revocation across instances.
+    private static final long PRIMARY_LISTENER_STARTUP_GRACE_MS = 15_000L;
+    private volatile boolean isListeningForRescue = false;
+    private volatile Thread rescueListenerThread = null;
+    // Identity token ties the single-listener worker/socket to one immutable generation.
+    private volatile LanChatListenerInstance activeLanChatListenerInstance = null;
+    // One identity-tracked delayed retry; stale/dequeued callbacks cannot outlive a replacement.
+    private final Object lanChatListenerRetryLock = new Object();
+    private Runnable pendingLanChatListenerRetry;
+
+    private static long lastNotificationClickTime = 0;
+    private static int notificationClickCount = 0;
+    private static long lastSensorTriggerTime = 0;
+
+    private static String lastReceivedMsg = "";
+    private static long lastReceivedMsgTime = 0;
+
+    // ★ [修复] 2026-11-04 AI 将 URL 截断了，已恢复为你实际使用的后端接口
+    private static String defaultServerUrl = "http://dingwei.bai001.de5.net/api/report";
+    private static final String DEFAULT_REMOTE_CONFIG_URL = "https://your-config-url.com/config.txt";
+    private static final String AUTH_TOKEN = "your_private_secret_key";
+    private static final String RESCUE_SECRET = "your_private_secret_key";
+
+    // ===== 协议前缀（P0-1 拆分）=====
+    /** v2 悬浮文字：FIND_ME_FLOAT:secret:content（content 可含冒号） */
+    private static final String FIND_ME_FLOAT_MSG = "FIND_ME_FLOAT";
+
+    private static long lastConfigFetchTime = 0;
+    private static final String PREF_BUBBLE = "bubble_pos_prefs";
+
+    private static final String CHANNEL_ID_MESSAGE = "message_channel";
+    private static final int NOTIF_ID_MESSAGE = 2001;
+    private static final String PREF_ELDER_MODE = "elder_mode";
+    private static final String CHANNEL_ID_SELF_CHECK = "self_check_channel";
+    private static final int NOTIF_ID_SELF_CHECK = 3001;
+
+    private BroadcastReceiver batteryMonitor;
+
+    // ★ 2026-11-07 新增：供 SmsReceiver 等外围组件零锁读取的全局电量快照。
+    //   TrackingService 启动后由 batteryMonitor 持续刷新，-1 表示尚未采集。
+    public static volatile int GLOBAL_BATTERY_LEVEL = -1;
+
+    private volatile boolean serviceDestroyed = false;
+    // True only after the one-shot startup worker reaches successful completion.
+    private volatile boolean startupReady = false;
+    // Core Service readiness and LAN ingress readiness are separate capabilities.
+    private volatile String lanListenerState = "UNKNOWN";
+    private volatile boolean lanListenerReady = false;
+    private static final String PREF_LAN_LISTENER_STATE = "lan_listener_state_v1";
+    private static final String PREF_LAN_LISTENER_DETAIL = "lan_listener_detail_v1";
+    private static final String PREF_LAN_LISTENER_UPDATED_AT = "lan_listener_updated_at_v1";
+    private volatile String startupStage = "NOT_STARTED";
+    private volatile String startupOutcome = "NOT_STARTED";
+    private volatile String startupFailure = "";
+    private static final String PREF_STARTUP_STAGE = "startup_stage_v1";
+    private static final String PREF_STARTUP_OUTCOME = "startup_outcome_v1";
+    private static final String PREF_STARTUP_FAILURE = "startup_failure_v1";
+    private static final String PREF_STARTUP_UPDATED_AT = "startup_updated_at_v1";
+    private static final String PREF_STARTUP_INSTANCE = "startup_instance_v1";
+    private static final String PREF_STARTUP_PREVIOUS_STAGE = "startup_previous_stage_v1";
+    private static final String PREF_STARTUP_PREVIOUS_OUTCOME = "startup_previous_outcome_v1";
+    private static final String PREF_STARTUP_PREVIOUS_FAILURE = "startup_previous_failure_v1";
+    private static final String PREF_STARTUP_PREVIOUS_UPDATED_AT = "startup_previous_updated_at_v1";
+    // The newest live Service owns the persisted startup record. A late worker from an
+    // older instance may finish cleanup, but must never overwrite the replacement's state.
+    private static volatile String activeStartupServiceInstanceId = "";
+    private final Object startupStateLock = new Object();
+    // Serializes system callback/location registration with service teardown.
+    private final Object singleLocationRequestLock = new Object();
+    private final ServiceRegistrationGate registrationGate = new ServiceRegistrationGate();
+    private LocationListener singleLocationListener;
+    private Handler singleLocationTimeoutHandler;
+    private Runnable singleLocationTimeoutRunnable;
+    // 每个进程只生成一次；进程被系统杀死后重启会得到新的 Session。
+    private static final String PROCESS_SESSION_ID = java.util.UUID.randomUUID().toString();
+    private static final long PROCESS_START_WALL_TIME_MS = System.currentTimeMillis();
+    // 每次 TrackingService 实例创建时生成，用于区分同一进程内的服务重建。
+    private final String serviceInstanceId = java.util.UUID.randomUUID().toString();
+    private volatile DatagramSocket rescueSocketRef = null;
+    // LAN P2P v2：消息 ACK 等待表。每条消息只保留一个短时 latch，不启动常驻线程。
+    // Coalesce one bounded recheck when a broadcast ACK races its peer-route handshake.
+    private final java.util.Set<String> pendingChatAckRouteRechecks =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CountDownLatch> pendingChatAcks =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.Set<String>> pendingChatAckPeers =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> pendingChatAckStartedAt =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // 防止发送端重试/多端口重复广播时，同一消息在持久化完成前重复占用后台队列。
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatInboxProjectionInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Preserve projection requests that arrive while another inbox batch is in flight.
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatInboxProjectionRequested =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.Set<String> pendingLanChatReceives =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    // A single durable inbox commit may satisfy duplicate deliveries received on several paths.
+    // Keep each ingress socket/path lease so every still-current path can receive its own ACK.
+    static final class PendingLanChatAckTarget {
+        final DatagramSocket socket;
+        final java.net.InetAddress address;
+        final int port;
+        final String pathFingerprint;
+        final long generation;
+        final LanChatDispatchContext ingressContext;
+
+        PendingLanChatAckTarget(DatagramSocket socket, java.net.InetAddress address, int port,
+                String pathFingerprint, long generation, LanChatDispatchContext ingressContext) {
+            this.socket = socket;
+            this.address = address;
+            this.port = port;
+            this.pathFingerprint = pathFingerprint;
+            this.generation = generation;
+            this.ingressContext = ingressContext;
+        }
+    }
+
+    static final class PendingLanChatReceive {
+        static final int MAX_ACK_TARGETS = 8;
+        enum AckTargetRegistration { QUEUED, ACK_NOW, REJECTED }
+
+        final String body;
+        final java.util.List<PendingLanChatAckTarget> ackTargets = new java.util.ArrayList<>();
+        boolean completed;
+        boolean stored;
+
+        PendingLanChatReceive(String body) {
+            this.body = body == null ? "" : body;
+        }
+
+        /** Atomically decide whether this ingress joins the pending ACK snapshot or ACKs now. */
+        synchronized AckTargetRegistration registerAckTarget(
+                String candidateBody, PendingLanChatAckTarget candidate) {
+            if (candidate == null || !body.equals(candidateBody)) return AckTargetRegistration.REJECTED;
+            if (completed) return stored ? AckTargetRegistration.ACK_NOW : AckTargetRegistration.REJECTED;
+            for (PendingLanChatAckTarget existing : ackTargets) {
+                if (existing.socket == candidate.socket
+                        && existing.generation == candidate.generation
+                        && (existing.ingressContext == null ? candidate.ingressContext == null
+                            : candidate.ingressContext != null
+                                && existing.ingressContext.lease.resourceLeaseId
+                                    == candidate.ingressContext.lease.resourceLeaseId)
+                        && existing.port == candidate.port
+                        && existing.address.equals(candidate.address)
+                        && java.util.Objects.equals(existing.pathFingerprint, candidate.pathFingerprint)) {
+                    return AckTargetRegistration.QUEUED;
+                }
+            }
+            if (ackTargets.size() >= MAX_ACK_TARGETS) return AckTargetRegistration.REJECTED;
+            ackTargets.add(candidate);
+            return AckTargetRegistration.QUEUED;
+        }
+
+        /** Publish the durable result and freeze the ACK target set under the same monitor. */
+        synchronized java.util.List<PendingLanChatAckTarget> completeAndSnapshot(boolean didStore) {
+            stored = didStore;
+            completed = true;
+            return new java.util.ArrayList<>(ackTargets);
+        }
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, PendingLanChatReceive>
+            pendingLanChatV2Receives = new java.util.concurrent.ConcurrentHashMap<>();
+    // LAN 对讲先持久化消息正文与消息 ID，再发 ACK；防止进程在 ACK 后、历史写入前退出。
+    private final Object lanChatReceiveLock = new Object();
+    private static final String PREF_LAN_CHAT_RECEIVED_IDS = "lan_chat_received_message_ids";
+    // 本地 LAN 聊天待确认队列：持久化 Outbox 最多 200 条、正文合计 8 MiB。
+    private static final String PREF_LAN_CHAT_QUEUE = "lan_p2p_pending_messages";
+    private static final int LAN_CHAT_QUEUE_MAX = LanChatRetryPolicy.MAX_PENDING_MESSAGES;
+    private static final long LAN_CHAT_DISCOVERY_WINDOW_MS = LanChatRetryPolicy.FIRST_DISCOVERY_WINDOW_MS;
+    // Keep discovery nonces valid long enough for bounded persistence/ACK work to finish.
+    // Keep discovery nonces valid long enough for bounded persistence/ACK work to finish.
+    private static final long LAN_PEER_CHALLENGE_TIMEOUT_MS = LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS;
+    private final Object lanChatQueueLock = new Object();
+    private volatile LanChatStore lanChatStore;
+    // File-transfer transport has its own durable ledger and lifecycle; it never shares chat Outbox.
+    private volatile LanTransferStore lanTransferStore;
+    private volatile LanTransferFilesystem lanTransferFilesystem;
+    // Resource maps are keyed by stable logical Path Identity, never dynamic Snapshot Fingerprint.
+    private final java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferTcpListener>
+            lanTransferTcpListeners = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferPairingControlHost>
+            lanTransferPairingControlHosts = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, LanTransferPairingInitiator>
+            lanTransferPairingInitiators = new java.util.concurrent.ConcurrentHashMap<>();
+    // Initiator ceremonies are pinned to the exact path used for their first authenticated exchange.
+    private final java.util.concurrent.ConcurrentHashMap<String, String>
+            lanTransferPairingInitiatorFingerprints = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> lanTransferPairingCommitRetries =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private final java.util.Set<String> lanTransferPairingCommitPending =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private volatile String lanTransferCredentialsFingerprint;
+    // Discovery receiver ownership is independent from TCP and Pairing Control ownership.
+    private final java.util.concurrent.ConcurrentHashMap<LanPathIdentity, LanTransferDiscovery>
+            lanTransferDiscoveries = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Object lanTransferListenerLock = new Object();
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Coalesce all transient Outbox/storage/executor failures into one delayed wake.
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryFailureWakeScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicInteger lanChatRetryFailureCount =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+    // Coalesce a recovery event that arrives while a retry batch is already in flight.
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatRecoveryEventPending =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Authenticated peer recovery must not reopen other peers' exhausted retry budgets.
+    private final java.util.Set<String> lanChatPeerRecoveryEvents =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    // Per-peer cooldown deadlines keep peer verification from becoming a global retry reset.
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>
+            lanChatPeerRecoveryCooldownWakeAtMs = new java.util.concurrent.ConcurrentHashMap<>();
+    // One earliest-deadline wake preserves recovery events across independently cooling targets.
+    // The timestamp is also a callback generation token: stale timers may run, but cannot consume
+    // a newer deadline unless their exact scheduled timestamp still owns this slot.
+    private final java.util.concurrent.atomic.AtomicLong lanChatRecoveryCooldownWakeAtMs =
+            new java.util.concurrent.atomic.AtomicLong(Long.MAX_VALUE);
+    // A route refresh is an ordinary retry wake, not permission to reopen an exhausted epoch.
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatRouteRefreshPending =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryWakeScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Coalesce delayed/outstanding Outbox planning requests across all message IDs.
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryPlanPending =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // One timer services every durable first-discovery deadline; never one timer per message.
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatDiscoveryFinalizerScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // One coalesced timer services all durable Outbox TTL deadlines independently of discovery windows.
+    private final java.util.concurrent.atomic.AtomicBoolean lanChatOutboxExpiryScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.Set<String> activeLanChatTransmissions =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    // Keep a message active until its asynchronous ACK observation window is reconciled.
+    private final java.util.Set<String> lanChatAckGraceInFlight =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    // Fair admission assigns a stable FIFO ticket; expensive route preparation happens outside
+    // the lock, while the ticket gate preserves actual payload dispatch order.
+    private final java.util.concurrent.locks.ReentrantLock lanChatTransmitLock =
+            new java.util.concurrent.locks.ReentrantLock(true);
+    private final LanChatTransmitOrderGate lanChatTransmitOrderGate =
+            new LanChatTransmitOrderGate();
+    // Invalidates queued sends and listener startups whenever the Wi-Fi LAN path changes.
+    private final java.util.concurrent.atomic.AtomicLong lanSocketGeneration =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    // The independent lifecycle owns the complete path plan and all Path Generations.
+    private final LanPathLifecycle lanPathLifecycle = new LanPathLifecycle(serviceInstanceId);
+    // One Service Epoch owns one dispatch gate; all path mutations use its ordered Path Gates.
+    private final LanDispatchGate lanDispatchGate = new LanDispatchGate(serviceInstanceId);
+    // Shared production sender used by chat dispatch and the loopback integration test.
+    private final LanChatPathDatagramSender lanChatPathDatagramSender =
+            new LanChatPathDatagramSender(lanDispatchGate, lanPathLifecycle);
+    // Delivery-state coordination is per message/peer and independent of Path Generation.
+    // The dispatcher is also the exact seam exercised by the real UDP loopback integration test.
+    private final LanChatTargetDatagramDispatcher lanChatTargetDatagramDispatcher =
+            new LanChatTargetDatagramDispatcher(
+                    new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
+                            new LanChatTargetDispatchCoordinator.TargetState() {
+                                @Override public boolean isTargetAcked(String messageId, String peerId) {
+                                    LanChatStore currentStore = lanChatStore;
+                                    return currentStore == null || currentStore.isTargetAcked(messageId, peerId);
+                                }
+                                @Override public boolean isTargetFragmentAcked(
+                                        String messageId, String peerId, int fragmentIndex) {
+                                    LanChatStore currentStore = lanChatStore;
+                                    return currentStore == null
+                                            || currentStore.isTargetFragmentAcked(messageId, peerId, fragmentIndex);
+                                }
+                            }));
+    // Serialize system snapshot reads with lifecycle publication; startup and callbacks may race.
+    private final Object lanPathReconcileLock = new Object();
+    // Peer ID 与最近端点仅作为重挑战提示；真正可发送路由必须由当前 Listener Path Registry 授权。
+    private final java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> verifiedChatPeers =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> verifiedChatPeerSeen =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong verifiedChatPeerRouteVersionCounter =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> verifiedChatPeerRouteVersions =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CountDownLatch> pendingPeerChallenges =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // Monotonic challenge timing supports latency and late-ACK diagnostics without changing protocol state.
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> pendingPeerChallengeStartedAtElapsedMs =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // Short-lived, bounded-by-age nonce history makes late peer.ack packets observable.
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> recentlyExpiredPeerChallenges =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final DirectedChallengeAdmissionRegistry directedChallengeAdmissions =
+            new DirectedChallengeAdmissionRegistry();
+    private final java.util.concurrent.ConcurrentHashMap<String, DirectedChallengeAdmissionRegistry.Admission>
+            pendingPeerChallengeAdmissions = new java.util.concurrent.ConcurrentHashMap<>();
+    // At most one rejection diagnostic per live nonce; removed with the challenge lifecycle.
+    private final java.util.concurrent.ConcurrentHashMap<String, Boolean> pendingPeerChallengeRejectionLogged =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // Receipt capture is delegated to the package-private production seam so the
+    // exact admission/identity logic can be exercised without constructing this Service.
+    // Capture the exact live route under the path gate before handing ACK work to its executor.
+    private LanChatAckIngressReceipt captureLanChatAckIngressReceipt(String messageId, String peerId,
+            java.net.InetAddress sourceAddress, int sourcePort, LanChatDispatchContext context,
+            String ackType, int fragmentIndex) {
+        return LanChatAckIngressReceipt.capture(messageId, peerId, sourceAddress, sourcePort,
+                context, ackType, fragmentIndex, lanDispatchGate, lanPathLifecycle,
+                lanChatPathRegistry, android.os.SystemClock.elapsedRealtime());
+    }
+
+    // A challenge nonce is valid only on the exact listener path/socket epoch that sent it.
+    private static final class PendingPeerChallengeIngress {
+        final String pathFingerprint;
+        final DatagramSocket socket;
+        final long generation;
+        final long resourceLeaseId;
+
+        PendingPeerChallengeIngress(LanChatDispatchContext context) {
+            this.pathFingerprint = context.pathFingerprint;
+            this.socket = context.socket;
+            this.generation = context.listenerGeneration;
+            this.resourceLeaseId = context.lease.resourceLeaseId;
+        }
+
+        boolean matches(String path, DatagramSocket ingressSocket, long ingressGeneration,
+                long ingressResourceLeaseId) {
+            return pathFingerprint != null && pathFingerprint.equals(path)
+                    && socket == ingressSocket && generation == ingressGeneration
+                    && resourceLeaseId == ingressResourceLeaseId;
+        }
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, PendingPeerChallengeIngress>
+            pendingPeerChallengeIngress = new java.util.concurrent.ConcurrentHashMap<>();
+    // Directed challenges are bound to the peer identity and exact source endpoint.
+    // Broadcast discovery challenges intentionally leave both expectations unset.
+    private final java.util.concurrent.ConcurrentHashMap<String, String> pendingPeerChallengeExpectedIds =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> pendingPeerChallengeExpectedEndpoints =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // Deduplicate directed challenges while they wait in the peer executor queue.
+    private final java.util.concurrent.ConcurrentHashMap<String, Object> pendingPeerChallengeDispatches =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // Monotonic timestamp for the shared primary-Path discovery probe cooldown.
+    private volatile long lastPeerDiscoveryAt = 0L;
+    // Backoff is per missing Peer, not per message: one responder cannot reopen another
+    // offline recipient's broadcast budget. This state owns no timers or worker threads.
+    private final LanPeerDiscoveryBackoff lanPeerDiscoveryBackoff = new LanPeerDiscoveryBackoff();
+    // Invalidates finite startup/path-ready discovery bursts when their owning Path changes.
+    private final java.util.concurrent.atomic.AtomicLong lanPeerRecoveryProbeEpoch =
+            new java.util.concurrent.atomic.AtomicLong();
+    // One finite burst per Service-scoped Path Generation; listener socket retries do not
+    // repeatedly bypass peer backoff on an otherwise unchanged LAN attachment.
+    private final java.util.concurrent.atomic.AtomicReference<String> lanPeerRecoveryProbeBurstKey =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    // 多条消息并发到达时只允许一个线程执行广播发现，避免重复探测和额外等待。
+    private final java.util.concurrent.atomic.AtomicBoolean peerDiscoveryInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Prevent duplicate queued HELLO work for the same captured path generation.
+    private final java.util.Set<String> pendingSecondaryDiscoveryPaths =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    // 与 buildNetworkSnapshot 的关键路径代数对齐；普通 capabilities/link 回调不应清空有效 peer。
+    private volatile long lastPeerRouteGeneration = -1L;
+    // Independent consumer cursor: other snapshot readers may advance the process-wide generation.
+    private volatile long lastNetworkRefreshGeneration = -1L;
+
+    private void refreshPeerRoutesForNetworkChange(String reason) {
+        try {
+            JSONObject snapshot = buildNetworkSnapshotForNetworkRefresh();
+            if (!NetworkSnapshotProvider.isNetworkSnapshotComplete(snapshot)) {
+                FileLogger.logD("CHAT", "默认网络快照不完整，保留当前 Peer/Path 状态等待下一次系统事件");
+                return;
+            }
+            long generation = snapshot.optLong("network_generation", -1L);
+            long previous = lastPeerRouteGeneration;
+            lastPeerRouteGeneration = generation;
+            if (previous >= 0L && generation >= 0L && generation != previous) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                    // API 21-22 cannot bind this DatagramSocket to a secondary Network.
+                    // Their LAN transport is safe only while Wi-Fi remains the default route.
+                    synchronized (lanPathReconcileLock) {
+                        lanChatListenerRetryBackoff.resetForPathChange();
+                        final DatagramSocket oldSocket =
+                                retireActivePrimaryListenerForRestart(false, null);
+                        // API 21-22 intentionally runs a single LAN listener; there are no
+                        // secondary Network-bound listeners to retire on this platform.
+                        reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
+                        invalidatePeerRouteTrust("Pre-M default LAN route changed: " + reason);
+                        lastPeerDiscoveryAt = 0L;
+                        FileLogger.log(this, "NETWORK", "Pre-M 默认网络变化，撤销旧 LAN peer 并重绑 UDP listener");
+                        if (oldSocket != null && !oldSocket.isClosed()) {
+                            oldSocket.close();
+                        } else {
+                            triggerRescueListener();
+                        }
+                    }
+                    return;
+                }
+                // The default Internet route can switch between cellular/VPN and Wi-Fi while
+                // the underlying Wi-Fi LAN remains reachable. Refresh the complete environment
+                // snapshot so cellular/VPN interface exclusions and AP candidates are current.
+                // refreshWifiLanTransport compares the actual Wi-Fi LAN fingerprint; an unchanged
+                // Wi-Fi path preserves authenticated Peer routes and the existing UDP listener.
+                requestLanPathReconcile("default network environment changed: " + reason);
+                FileLogger.logD("CHAT", "默认网络路径变化但保留 LAN peer；等待 Wi-Fi LAN 指纹判断，generation="
+                        + previous + "->" + generation + "，回调=" + reason);
+            } else {
+                FileLogger.logD("CHAT", "LAN P2P 保留已验证 peer：默认网络变化未影响 LAN，generation="
+                        + generation + "，回调=" + reason);
+            }
+        } catch (Exception e) {
+            FileLogger.log(this, "CHAT", "⚠️ 网络回调快照检查失败，保留 LAN peer 等待 Wi-Fi LAN 指纹检查："
+                    + reason + " / " + e.getMessage());
+        }
+    }
+
+    /** 网络路径变化撤销旧 Path 的认证绑定，但保留 Peer endpoint hints 供新 Path 重挑战。 */
+    private void invalidatePeerRouteTrust(String reason) {
+        // Do not discard Peer identity/endpoint hints when a transport Path changes.
+        // Listener/Path Lease retirement removes the old authenticated Peer×Path binding;
+        // the peer-wide cache can seed a directed challenge only and never authorizes payload TX.
+        // Keeping bounded, expiring hints lets the new Path revalidate known peers without
+        // waiting for a full broadcast rediscovery. The 120s hint TTL is enforced by dispatch.
+        pendingPeerChallenges.clear();
+        pendingPeerChallengeRejectionLogged.clear();
+        pendingPeerChallengeIngress.clear();
+        pendingPeerChallengeExpectedIds.clear();
+        pendingPeerChallengeExpectedEndpoints.clear();
+        // A new Path/Listener generation starts a fresh bounded discovery burst for
+        // still-pending messages; never carry an exhausted old-path retry budget forward.
+        int clearedBackoffPeers = lanPeerDiscoveryBackoff.size();
+        FileLogger.log(this, "CHAT", "P2P discovery event=PATH_TRUST_INVALIDATED"
+                + " reason=" + reason
+                + " backoffReset=true clearedPeerStates=" + clearedBackoffPeers);
+        lanPeerDiscoveryBackoff.clear();
+        lanPeerRecoveryProbeEpoch.incrementAndGet();
+        lanPeerRecoveryProbeBurstKey.set(null);
+        lastPeerDiscoveryAt = 0L;
+        for (DirectedChallengeAdmissionRegistry.Admission admission
+                : pendingPeerChallengeAdmissions.values()) {
+            directedChallengeAdmissions.release(admission);
+        }
+        pendingPeerChallengeAdmissions.clear();
+        pendingPeerChallengeDispatches.clear();
+        FileLogger.log(this, "CHAT", "LAN P2P 当前 Path 的路由信任已失效，保留 endpoint hints 等待新 Path 重挑战: " + reason);
+    }
+    // The listener-running flag is process-wide; its guard must be process-wide too.
+    private static final Object rescueLock = new Object();
+    // 多路唤醒若从不同线程同时进入自愈，只允许一个自愈检查在途。
+    private final java.util.concurrent.atomic.AtomicBoolean selfHealInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // A wake received during startup is coalesced into one post-startup health pass.
+    private final java.util.concurrent.atomic.AtomicBoolean selfHealPendingDuringStartup =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private volatile boolean startupWorkerRunning = false;
+
+    // 看门狗线程
+    private Thread watchdogThread;
+    // Retain the one-shot startup worker so Service teardown can cancel it.
+    private volatile Thread startupThread;
+
+    // ★ [核心优化] 2026-11-04 全局同步锁与键值，用于持久化“上次成功上报时间”，解决冷启动看门狗失效问题
+    private static final Object FILE_LOCK = new Object();
+    private static final String PREF_LAST_SUCCESS_REPORT_TIME = "last_success_report_time";
+
+    // ==================== [HTTP下行] 字段区 ====================
+    private static final String PREF_EXECUTED_CMD_IDS = "executed_cmd_ids";
+    private static final int EXECUTED_CMD_IDS_MAX = 100;
+    // ★ 2026-11-20 [低危1] 回执集合「读-改-写」互斥锁：上报线程（回收已确认回执）与
+    //   parseResponse（追加新回执）可能在不同工作线程并发，无锁会造成丢更新。
+    private final Object executedCmdIdsLock = new Object();
+    // ★ v2.5.13-r1：设备端指令反馈单独持久化；HTTP 200 只有在服务端明确回报 feedback_accepted 后才回收。
+    //   旧版 server2 未返回该字段时，反馈继续保留并重试，避免升级期间丢失执行结果。
+    private static final String PREF_COMMAND_FEEDBACK = "command_feedback_v1";
+    private static final int COMMAND_FEEDBACK_MAX = 100;
+    private static final Object COMMAND_FEEDBACK_LOCK = new Object();
+    // executing 状态在进程重启后无法判断是否已产生副作用；仅对本进程仍在执行的命令允许继续等待。
+    private final java.util.Set<String> commandsInFlight = java.util.Collections.newSetFromMap(
+            new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    // 网络快照状态仅用于标识本机网络路径代数；不作为 UDP 可达性的证明。
+    private static final Object NETWORK_STATE_LOCK = new Object();
+    // Latest-started capture wins; a slow stale binder snapshot must never overwrite a newer one.
+    private static final java.util.concurrent.atomic.AtomicLong NETWORK_SNAPSHOT_SEQUENCE =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static volatile String lastNetworkSignature = "";
+    private static volatile long lastNetworkChangedAt = 0L;
+    private static volatile long networkGeneration = 0L;
+    private static final int FAST_POLL_BATTERY_THRESHOLD = 20;
+    private static final int FAST_POLL_MAX_CONSECUTIVE = 5;
+    private static final long CMD_TIME_WINDOW_MS = 60 * 1000L;
+
+    private volatile boolean isFastPolling = false;
+    private volatile int fastPollConsecutiveCount = 0;
+    private final Object fastPollLock = new Object();
+    private final java.util.Map<String, Long> recentExecutions =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // ==================== [HTTP下行] 字段区结束 ====================
+
+    private final List<android.view.View> activeBubbles = new ArrayList<>();
+
+    // ★ H4 修复 2026-11-07：前台通知去重标记。onCreate 首次成功挂起后置 true，
+    //   后续 onStartCommand 普通 action 不再重发，避免 15 分钟保活导致通知图标闪烁。
+    //   仅在 onCreate 失败 / ACTION_RESET_NOTIFICATION / ACTION_SECRET_UNLOCK 时重置。
+    private volatile boolean isForegroundStarted = false;
+
+    private long lastAlarmExpectedAt = 0;
+    private long lastHeartbeatExpectedAt = 0;
+    private long serviceCreateTimeMs = 0;
+    private final LanChatListenerRetryBackoff lanChatListenerRetryBackoff = new LanChatListenerRetryBackoff();
+
+    private long lastLocationLogTime = 0;
+    private static long lastOnTaskRemovedTime = 0;
+    private static final long ON_TASK_REMOVED_THROTTLE_MS = 10 * 60 * 1000L;
+    private static final String PENDING_REPORTS_FILE = "pending_reports.jsonl";
+    private static final long PENDING_QUEUE_MAX_BYTES = 1024 * 1024;
+
+    // ★ 新增：防重试闭包堆积的消息 ID
+    private static final int MSG_RETRY_RESCUE_LISTENER = 8888;
+
+    // ★ H1b 修复 2026-11-07：flush 之间串行化锁。
+    //   原 H1 拆锁后，onCreate 的 5s 延迟 flush 与 onAvailable 的 flush 可能并发，
+    //   两个线程都读到同一快照 → 都发送 → 服务器收到重复数据。
+    //   本锁只保护 flush 自己，不影响 queuePendingReport 入队（它用 FILE_LOCK）。
+    private static final Object FLUSH_LOCK = new Object();
+    // 新增2026-11-20 放在 TrackingService 类字段区（FLUSH_LOCK 附近）
+    private final java.util.concurrent.atomic.AtomicBoolean flushInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final int FLUSH_BATCH_MAX = 30;
+    private static final int FLUSH_MAX_CONSECUTIVE_FAILS = 2;
+    private static final long FLUSH_CONTINUE_DELAY_MS = 3000L; // ★ 2026-11-20 [B1] 残留批次自我续跑间隔
+    // 新增2026-11-20 结束
+
+    // ★ 2026-11-20 新增：服务端过载(502/503/504/429)指数退避 & 离线队列静止防抖合并参数
+    //   高优触发源（SMS/UDP/远程指令/运动/低电量/手动/临终上报，均以 force=true 进入）具备找回特权，
+    //   可无视退避窗口立即抢占发包；普通周期上报在退避窗口内直接并入离线队列，省电省流量。
+    private int  consecutiveServerBusyCount = 0;                       // 连续过载次数（退避阶梯）
+    private long serverBackoffUntilMs        = 0L;                     // 退避冷却截止时刻(ms)
+    private static final long SERVER_BACKOFF_BASE_MS  = 15 * 60 * 1000L;  // 首次过载冷却 15 分钟
+    private static final long SERVER_BACKOFF_MAX_MS   = 60 * 60 * 1000L;  // 最大冷却上限 60 分钟
+    private static final long OFFLINE_MERGE_WINDOW_MS = 15 * 60 * 1000L;  // 离线静止合并窗口 15 分钟
+    private static final double OFFLINE_MERGE_DIST_M  = 50.0;             // 静止位移判定阈值 50 米
+
+    // v2.0.1 补丁：防抖与排期锁
+    private final Object alarmScheduleLock = new Object();
+    private static long lastAlarmTriggerTime = 0;
+    private static long lastTrimMemoryLogTime = 0;
+
+    // ★ 核心替换：改造线程池，使用有界队列和抛弃最老任务策略，防止弱网卡死导致 OOM
+    private final java.util.concurrent.ExecutorService reportExecutor =
+            new ThreadPoolExecutor(
+                    5, 5, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(20),
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // Persist newly accepted messages independently from potentially slow UDP dispatch.
+    // A blocked send must not keep later messages out of the durable SQLite outbox.
+    private final java.util.concurrent.ExecutorService lanChatPersistExecutor =
+            new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(100),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "LanChat-Persist");
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // Fresh user messages use a separate bounded transmit lane so durable retries
+    // cannot delay interactive sends. FIFO tickets serialize payload TX while route preparation overlaps.
+    private final java.util.concurrent.ExecutorService lanChatImmediateExecutor =
+            new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(100),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "LanChat-Immediate");
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // Single bounded FIFO lane for durable retry batches; it never owns interactive sends.
+    private final java.util.concurrent.ExecutorService lanChatSendExecutor =
+            new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(100),
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // Peer route commits only. They may fan out across open outbox rows and must never
+    // occupy the message-ACK lane while a burst of peers is being discovered.
+    private final java.util.concurrent.ExecutorService lanChatControlExecutor =
+            new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(128),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "LanChat-Control");
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // Dedicated message ACK lane: no peer discovery/route persistence jobs are admitted here.
+    // This keeps delivery confirmation latency independent from peer-presence bursts.
+    private final java.util.concurrent.ExecutorService lanChatAckExecutor =
+            new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(256),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "LanChat-Ack");
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // ACK-driven fragment window advancement is isolated from the FIFO sender and ACK lane.
+    // Workers never wait for ACKs; accepted ACKs enqueue bounded continuation work.
+    private final java.util.concurrent.ExecutorService lanChatFragmentSendExecutor =
+            new ThreadPoolExecutor(
+                    2, 2, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(64),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "LanChat-Fragment-Send");
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+    private final java.util.Set<String> activeLanChatFragmentAdvances =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private final java.util.Set<String> pendingLanChatFragmentAdvances =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+
+    // Peer presence announcements may perform SQLite work and directed challenges.
+    // Bounded FIFO isolation keeps peer presence bursts from delaying authenticated ACK commits.
+    private final java.util.concurrent.ExecutorService lanChatPeerExecutor =
+            new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(128),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "LanChat-Peer");
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // Outbound discovery/challenge sends are isolated from inbound peer admission.
+    // A slow UDP probe must not stall processing of the peer.ack that restores a route.
+    private final java.util.concurrent.ExecutorService lanChatProbeExecutor =
+            new ThreadPoolExecutor(
+                    2, 2, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(64),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "LanChat-Probe");
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // Keep durable inbox work independent from location/HTTP reporting and control ACKs.
+    private final java.util.concurrent.ExecutorService lanChatIoExecutor =
+            new ThreadPoolExecutor(
+                    2, 2, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(128),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "LanChat-IO");
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    // P2P retry/deadline timers must not depend on main-Looper responsiveness.
+    private final java.util.concurrent.ScheduledExecutorService lanChatScheduler =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "LanChat-Scheduler");
+                thread.setPriority(Thread.NORM_PRIORITY);
+                return thread;
+            });
+    private final java.util.concurrent.atomic.AtomicBoolean rescueListenerRetryScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Failure backoff exists only for already-planned secondary paths; the stable
+    // single-listener fast path never allocates retry tasks or per-path counters.
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
+            secondaryListenerRetryAttempts = new java.util.concurrent.ConcurrentHashMap<>();
+    // A path-scoped wildcard ingress uses a unique alternate HELLO port, never UDP/8888.
+    private final java.util.concurrent.ConcurrentHashMap<String, Integer>
+            apBroadcastIngressPorts = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private boolean scheduleLanChatTask(String taskName, Runnable task, long delayMs) {
+        if (serviceDestroyed || task == null) return false;
+        try {
+            lanChatScheduler.schedule(() -> {
+                if (serviceDestroyed) return;
+                try {
+                    task.run();
+                } catch (Exception e) {
+                    FileLogger.log(this, "CHAT", "LAN 调度任务失败 task=" + taskName
+                            + " error=" + e.getClass().getSimpleName());
+                }
+            }, Math.max(0L, delayMs), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            if (!serviceDestroyed) {
+                FileLogger.log(this, "CHAT", "LAN 调度器拒绝任务 task=" + taskName);
+            }
+            return false;
+        }
+    }
+
+    // Serialize service maintenance work away from the UI thread. Multiple system
+    // wake sources (JobScheduler/accessibility/alarm) are coalesced by selfHealInFlight.
+    private final java.util.concurrent.ExecutorService maintenanceExecutor =
+            new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(8),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "TrackingService-Maintenance");
+                        thread.setPriority(Thread.NORM_PRIORITY - 1);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+
+    private void logLifecycle(String event, String detail) {
+        FileLogger.log(this, "LIFECYCLE",
+                "event=" + event
+                        + " pid=" + Process.myPid()
+                        + " processSession=" + PROCESS_SESSION_ID
+                        + " processStartWallMs=" + PROCESS_START_WALL_TIME_MS
+                        + " serviceInstance=" + serviceInstanceId
+                        + " serviceCreateElapsedMs=" + serviceCreateTimeMs
+                        + (detail == null || detail.isEmpty() ? "" : " " + detail));
+    }
+
+    /** Preserve a prior Service instance's unfinished startup before publishing this instance. */
+    private void archivePreviousStartupState() {
+        try {
+            SharedPreferences prefs = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            String previousInstance = prefs.getString(PREF_STARTUP_INSTANCE, "");
+            String previousOutcome = prefs.getString(PREF_STARTUP_OUTCOME, "");
+            if (previousInstance.isEmpty() || serviceInstanceId.equals(previousInstance)
+                    || previousOutcome.isEmpty() || "NOT_STARTED".equals(previousOutcome)
+                    || "READY".equals(previousOutcome)) return;
+            String archivedOutcome = "RUNNING".equals(previousOutcome)
+                    ? "INTERRUPTED" : previousOutcome;
+            String archivedFailure = prefs.getString(PREF_STARTUP_FAILURE, "");
+            if ("RUNNING".equals(previousOutcome)) {
+                archivedFailure = "Previous Service instance ended before READY";
+            }
+            prefs.edit()
+                    .putString(PREF_STARTUP_PREVIOUS_STAGE,
+                            prefs.getString(PREF_STARTUP_STAGE, "UNKNOWN"))
+                    .putString(PREF_STARTUP_PREVIOUS_OUTCOME, archivedOutcome)
+                    .putString(PREF_STARTUP_PREVIOUS_FAILURE, archivedFailure)
+                    .putLong(PREF_STARTUP_PREVIOUS_UPDATED_AT,
+                            prefs.getLong(PREF_STARTUP_UPDATED_AT, 0L))
+                    .apply();
+        } catch (Exception archiveFailure) {
+            FileLogger.logD("SERVICE", "Previous startup diagnostic archive unavailable: "
+                    + archiveFailure.getClass().getSimpleName());
+        }
+    }
+
+    static boolean isStartupStateOwner(String writerInstanceId, String activeInstanceId) {
+        return writerInstanceId != null && !writerInstanceId.isEmpty()
+                && writerInstanceId.equals(activeInstanceId);
+    }
+
+    private boolean ownsStartupState() {
+        return isStartupStateOwner(serviceInstanceId, activeStartupServiceInstanceId);
+    }
+
+    private void persistStartupStateLocked() {
+        try {
+            if (!ownsStartupState()) {
+                FileLogger.logD("SERVICE", "Skip stale startup diagnostic write instance="
+                        + serviceInstanceId);
+                return;
+            }
+            android.content.SharedPreferences.Editor editor =
+                    getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                            .putString(PREF_STARTUP_STAGE, startupStage)
+                            .putString(PREF_STARTUP_OUTCOME, startupOutcome)
+                            .putString(PREF_STARTUP_FAILURE, startupFailure)
+                            .putLong(PREF_STARTUP_UPDATED_AT, System.currentTimeMillis())
+                            .putString(PREF_STARTUP_INSTANCE, serviceInstanceId);
+            // Stage changes are committed from the background startup worker before it
+            // advances; the initial onCreate marker remains non-blocking on the main thread.
+            if (Looper.myLooper() == Looper.getMainLooper()) editor.apply();
+            else if (!editor.commit()) {
+                FileLogger.logD("SERVICE", "Startup diagnostic state commit returned false");
+            }
+        } catch (Exception persistenceFailure) {
+            FileLogger.logD("SERVICE", "Startup diagnostic state persistence unavailable: "
+                    + persistenceFailure.getClass().getSimpleName());
+        }
+    }
+
+    /** Test seam for deterministic stage-failure injection; production implementation is a no-op. */
+    void onStartupStageTransition(String stage) {
+        // Intentionally empty. Tests may override to inject a failure at a named boundary.
+    }
+
+    /** Persist only stage transitions; no timer, polling, or periodic disk writes. */
+    private void recordStartupStage(String stage) {
+        boolean changed = false;
+        synchronized (startupStateLock) {
+            if (serviceDestroyed || !ownsStartupState()
+                    || stage == null || stage.equals(startupStage)) return;
+            startupStage = stage;
+            startupOutcome = "RUNNING";
+            startupFailure = "";
+            persistStartupStateLocked();
+            changed = true;
+        }
+        if (changed) onStartupStageTransition(stage);
+    }
+
+    private void recordStartupTerminal(String outcome, String detail) {
+        synchronized (startupStateLock) {
+            if (!ownsStartupState()
+                    || ("DESTROYED".equals(startupOutcome) && !"DESTROYED".equals(outcome))) return;
+            startupOutcome = outcome;
+            startupFailure = detail == null ? "" : detail.substring(0, Math.min(256, detail.length()));
+            persistStartupStateLocked();
+        }
+    }
+
+    static boolean shouldRetryStartupInitialization(boolean ready, boolean workerAlive,
+            boolean destroyed, String outcome) {
+        return !ready && !workerAlive && !destroyed
+                && ("FAILED".equals(outcome) || "INTERRUPTED".equals(outcome)
+                    || "ABORTED".equals(outcome));
+    }
+
+    private void startStartupInitializationWorker() {
+        synchronized (startupStateLock) {
+            if (serviceDestroyed || !ownsStartupState() || startupWorkerRunning) return;
+            startupReady = false;
+            startupStage = "WORKER_START";
+            startupOutcome = "RUNNING";
+            startupFailure = "";
+            persistStartupStateLocked();
+            startupWorkerRunning = true;
+            Thread worker = new Thread(() -> {
+            long startupStartedAt = SystemClock.elapsedRealtime();
+            try {
+                FileLogger.log(this, "SERVICE", "🚀 后台启动初始化开始");
+                recordStartupStage("SELF_CHECK");
+                logStartupSelfCheck();
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+
+                recordStartupStage("POWER_WIFI_LOCKS");
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null && wakeLock == null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeviceFinder::WakeLock");
+                    wakeLock.setReferenceCounted(false);
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                WifiManager wifiManager = (WifiManager) getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                if (wifiManager != null) {
+                    if (wifiLock == null) {
+                        wifiLock = wifiManager.createWifiLock(
+                                WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DeviceFinder::WifiLock");
+                        wifiLock.setReferenceCounted(false);
+                    }
+                    if (multicastLock == null) {
+                        multicastLock = wifiManager.createMulticastLock("DeviceFinder::Multicast");
+                        multicastLock.setReferenceCounted(false);
+                    }
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("ALARM_AND_JOB_SCHEDULERS");
+                alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (alarmManager != null) {
+                    scheduleKeepAliveJob();
+                    scheduleHeartbeatAlarm();
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                Intent reportIntent = new Intent(this, TrackingService.class);
+                reportIntent.setAction("ACTION_ALARM_TRIGGER");
+                int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                        ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                        : PendingIntent.FLAG_UPDATE_CURRENT;
+                // Keep the existing foreground-service PendingIntent behavior on API 26+.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    alarmPendingIntent = PendingIntent.getForegroundService(this, 1001, reportIntent, flags);
+                } else {
+                    alarmPendingIntent = PendingIntent.getService(this, 1001, reportIntent, flags);
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("SENSOR_DISCOVERY");
+                sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+                if (sensorManager != null) {
+                    motionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
+                }
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("ICON_VISIBILITY");
+                // Launcher visibility is a post-READY effect owned by this Service.
+
+                // SensorManager is kept on the main Looper; these calls are quick and
+                // are posted only after the worker has created the sensor references.
+                handler.post(() -> {
+                    if (!serviceDestroyed) toggleMotionSensor(true);
+                });
+
+                // Location registration and ConnectivityManager IPC run off the UI thread.
+                // Location callbacks are explicitly delivered on the main Looper.
+                recordStartupStage("SINGLE_LOCATION_REQUEST");
+                requestSingleLocationAndReport();
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("NETWORK_OBSERVERS");
+                registerNetworkCallback();
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("HOTSPOT_OBSERVER");
+                registerLanHotspotStateReceiver();
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                // Seed Chat, the primary Listener, and Transfer from one immutable startup
+                // snapshot. Do not enqueue a second enumeration for Transfer: a callback could
+                // otherwise publish a newer topology between the two independent captures.
+                recordStartupStage("LAN_PATH_AND_LISTENER");
+                ConnectivityManager lanCm = (ConnectivityManager)
+                        getSystemService(Context.CONNECTIVITY_SERVICE);
+                synchronized (lanPathReconcileLock) {
+                    if (serviceDestroyed || lanDispatchGate.isServiceClosed()) return;
+                    if (lanCm != null) {
+                        try {
+                            LanTransferPathSet startupPaths = currentLanTransferPathSet(lanCm);
+                            refreshLanChatListenerPathPlan(lanCm, "service startup", startupPaths);
+                            // Seed the Path Lifecycle before the primary Listener acquires a version.
+                            triggerRescueListener();
+                            // Reconcile all Transfer resources from exactly the same startup snapshot.
+                            refreshLanTransferTcpListener("service startup", lanCm, startupPaths);
+                        } catch (Exception unavailable) {
+                            FileLogger.logD("CHAT", "Startup LAN Path Set incomplete; retaining last complete "
+                                    + "plan and resources error="
+                                    + unavailable.getClass().getSimpleName());
+                            // A transient snapshot failure must not suppress the primary rescue listener.
+                            triggerRescueListener();
+                        }
+                    } else {
+                        triggerRescueListener();
+                    }
+                }
+                recordStartupStage("LOCATION_UPDATES");
+                startLocationUpdates();
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("BATTERY_MONITOR");
+                registerBatteryMonitor();
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                if (alarmManager == null) {
+                    alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                    if (alarmManager != null) {
+                        scheduleKeepAliveJob();
+                        scheduleHeartbeatAlarm();
+                        FileLogger.log(this, "ALARM", "启动阶段补建保活与长心跳闹钟");
+                    }
+                }
+
+                // File/network queue flushing is delegated to the existing report executor.
+                handler.postDelayed(() -> {
+                    if (serviceDestroyed) return;
+                    try {
+                        reportExecutor.execute(() -> {
+                            if (!serviceDestroyed) flushPendingReports();
+                        });
+                    } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                        FileLogger.log(this, "REPORT", "启动补发任务队列繁忙，保留离线队列等待下次触发");
+                    }
+                }, 5000L);
+
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("FINAL_KEEPALIVE_JOB");
+                KeepAliveJobService.scheduleJob(this);
+                if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("READY_GATES");
+                requireForegroundPromotionForStartupReady();
+                requireNetworkObserversForStartupReady();
+                startWatchdog();
+                publishStartupReady(true);
+                recordStartupStage("READY");
+                recordStartupTerminal("READY", "");
+                try {
+                    handleIconVisibility(true);
+                } catch (Exception iconFailure) {
+                    FileLogger.log(this, "ICON", "READY 后隐藏桌面图标失败: "
+                            + iconFailure.getClass().getSimpleName());
+                }
+                FileLogger.log(this, "SERVICE", "后台核心初始化完成 elapsedMs="
+                        + (SystemClock.elapsedRealtime() - startupStartedAt)
+                        + " lanListenerState=" + lanListenerState);
+            } catch (Exception e) {
+                publishStartupReady(false);
+                recordStartupTerminal("FAILED", e.getClass().getSimpleName() + ": " + e.getMessage());
+                FileLogger.log(this, "SERVICE", "后台启动初始化异常: "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage());
+            } finally {
+                if (serviceDestroyed) {
+                    recordStartupTerminal("DESTROYED", "Service destroyed during startup");
+                } else if (startupReady) {
+                    recordStartupTerminal("READY", "");
+                } else if (Thread.currentThread().isInterrupted()) {
+                    recordStartupTerminal("INTERRUPTED", "Startup worker interrupted at " + startupStage);
+                } else if ("RUNNING".equals(startupOutcome)) {
+                    recordStartupTerminal("ABORTED", "Startup worker exited before READY at " + startupStage);
+                }
+                // All startup resource mutations are complete before releasing this gate.
+                startupWorkerRunning = false;
+                boolean pendingSelfHeal = selfHealPendingDuringStartup.getAndSet(false);
+                if (shouldReplayPendingSelfHeal(pendingSelfHeal, serviceDestroyed)) {
+                    handler.post(() -> {
+                        if (!serviceDestroyed) scheduleSelfHeal("startup-settled");
+                    });
+                }
+            }
+            }, "TrackingService-Startup");
+            startupThread = worker;
+            worker.setPriority(Thread.NORM_PRIORITY - 1);
+            worker.start();
+        }
+    }
+
+    private boolean retryFailedStartupInitialization() {
+        synchronized (startupStateLock) {
+            boolean alive = startupWorkerRunning;
+            if (!shouldRetryStartupInitialization(startupReady, alive, serviceDestroyed,
+                    startupOutcome)) return false;
+            FileLogger.log(this, "SERVICE", "检测到完整初始化未完成，按原初始化顺序启动一次恢复重试"
+                    + " stage=" + startupStage + " outcome=" + startupOutcome);
+            // Retry foreground promotion as well; the initial onCreate attempt may have failed.
+            try { startForegroundNotification(); } catch (Exception ignored) {}
+            startStartupInitializationWorker();
+            return startupThread != null && startupThread.isAlive();
+        }
+    }
+
+    private void publishStartupReady(boolean ready) {
+        synchronized (startupStateLock) {
+            if (!ownsStartupState()) return;
+            startupReady = ready && !serviceDestroyed;
+        }
+    }
+
+    /**
+     * Foreground promotion is a hard prerequisite for Service READY. The existing
+     * notification helper catches platform failures and tries a fallback, so the
+     * startup worker must verify its published outcome instead of assuming success.
+     */
+    private void requireForegroundPromotionForStartupReady() {
+        if (!isForegroundStarted) {
+            throw new IllegalStateException("Foreground service promotion did not succeed");
+        }
+    }
+
+    static boolean areNetworkObserversReady(
+            boolean registered, boolean defaultObserverPresent, boolean wifiObserverPresent) {
+        return registered && defaultObserverPresent && wifiObserverPresent;
+    }
+
+    /**
+     * Network change observation is a core startup capability: READY must not be published
+     * when either observer failed to register. Recovery remains delegated to selfHeal().
+     */
+    private void requireNetworkObserversForStartupReady() {
+        if (!areNetworkObserversReady(networkCallbacksRegistered,
+                networkCallback != null, wifiLanNetworkCallback != null)) {
+            throw new IllegalStateException(
+                    "Default-network and Wi-Fi network observers are not both registered");
+        }
+    }
+
+    /** A published owner is not unhealthy while its receive loop is still binding its socket/Lease. */
+    private boolean isPrimaryLanListenerStarting() {
+        if (serviceDestroyed || !isListeningForRescue) return false;
+        LanChatListenerInstance instance = activeLanChatListenerInstance;
+        return instance != null && instance.isStartingWithinGracePeriod(System.nanoTime(),
+                TimeUnit.MILLISECONDS.toNanos(PRIMARY_LISTENER_STARTUP_GRACE_MS));
+    }
+
+    /** Verify concrete primary ingress resources; the running flag alone is not health. */
+    private boolean isPrimaryLanListenerHealthy() {
+        if (serviceDestroyed || !isListeningForRescue) return false;
+        LanChatListenerInstance instance = activeLanChatListenerInstance;
+        DatagramSocket socket = rescueSocketRef;
+        Thread thread = rescueListenerThread;
+        if (instance == null || socket == null || socket.isClosed() || !socket.isBound()
+                || thread == null || !thread.isAlive() || !instance.owns(socket, thread)) {
+            return false;
+        }
+        String fingerprint = rescueSocketPathFingerprint;
+        if (fingerprint == null || fingerprint.trim().isEmpty()) return false;
+        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(fingerprint);
+        if (lease == null || lease.socket != socket || !lanChatListenerRuntime.isCurrent(lease)) {
+            return false;
+        }
+        return lease.pathVersion == null || lanPathLifecycle.isCurrent(lease.pathVersion);
+    }
+
+    static String resolveLanListenerState(boolean pathPlanReady, boolean primaryPathAvailable,
+            boolean listenerHealthy, boolean destroyed) {
+        if (destroyed) return "DESTROYED";
+        if (!pathPlanReady) return "UNKNOWN";
+        if (!primaryPathAvailable) return "UNAVAILABLE_NO_PATH";
+        return listenerHealthy ? "READY" : "STARTING";
+    }
+
+    /** All LAN readiness publications linearize with primary Listener admission/retirement. */
+    private void recordLanListenerState(String state, String detail) {
+        synchronized (rescueLock) {
+            if (serviceDestroyed || !ownsStartupState() || state == null) return;
+            recordLanListenerStateLocked(state, detail);
+        }
+    }
+
+    /** Must be called while holding rescueLock. */
+    private void recordLanListenerStateLocked(String state, String detail) {
+        if (state == null) return;
+        String safeDetail = detail == null ? "" : detail.substring(0, Math.min(160, detail.length()));
+        if (state.equals(lanListenerState)) return;
+        lanListenerState = state;
+        lanListenerReady = "READY".equals(state);
+        getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                .putString(PREF_LAN_LISTENER_STATE, state)
+                .putString(PREF_LAN_LISTENER_DETAIL, safeDetail)
+                .putLong(PREF_LAN_LISTENER_UPDATED_AT, System.currentTimeMillis())
+                .apply();
+        FileLogger.log(this, "SERVICE", "LAN_LISTENER_STATE=" + state
+                + (safeDetail.isEmpty() ? "" : " detail=" + safeDetail));
+    }
+
+    /** Instance events may publish only while their concrete listener still owns the slot. */
+    private void recordLanListenerStateForInstance(
+            LanChatListenerInstance instance, String state, String detail) {
+        synchronized (rescueLock) {
+            if (serviceDestroyed || !ownsStartupState() || instance == null || state == null) return;
+            if (instance.generation != lanSocketGeneration.get()) return;
+            if ("FAILED".equals(state)) {
+                // Cleanup has already cleared this instance. A replacement admission wins
+                // under the same lock and makes this old failure publication ineligible.
+                if (activeLanChatListenerInstance != null) return;
+            } else {
+                if (activeLanChatListenerInstance != instance) return;
+                if (instance.pathVersion != null
+                        && !lanPathLifecycle.isCurrent(instance.pathVersion)) return;
+            }
+            recordLanListenerStateLocked(state, detail);
+        }
+    }
+
+    private boolean hasPrimaryLanPathForListener() {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        if (plan != null && plan.primary() != null) return true;
+        // API 21-22 retain the validated legacy Wi-Fi listener fallback without Network-bound sockets.
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                && LanChatListenerPathFingerprintPolicy.requiresIngressLease(wifiLanFingerprint);
+    }
+
+    private void recordLanListenerStateForCurrentPlan(String detail) {
+        synchronized (rescueLock) {
+            if (serviceDestroyed || !ownsStartupState()) return;
+            String state = resolveLanListenerState(lanChatPathPlanReady,
+                    hasPrimaryLanPathForListener(), isPrimaryLanListenerHealthy(), serviceDestroyed);
+            recordLanListenerStateLocked(state, detail);
+        }
+    }
+
+    private String getLanListenerSelfCheckStatus() {
+        if (!hasPrimaryLanPathForListener()) return "不可用（无有效 LAN Path）";
+        return isPrimaryLanListenerHealthy() ? "✅ READY" : "⚠️ 未就绪（" + lanListenerState + "）";
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        activeStartupServiceInstanceId = serviceInstanceId;
+        archivePreviousStartupState();
+        startupReady = false;
+        recordStartupStage("SERVICE_CREATED");
+        // Foreground promotion is the only startup operation kept synchronous:
+        // Android requires it immediately after startForegroundService().
+        startForegroundNotification();
+        try {
+            // SQLiteOpenHelper construction is lightweight; doing this before any
+            // onStartCommand action avoids a race where an immediate chat action sees null.
+            lanChatStore = new LanChatStore(this);
+        } catch (Exception e) {
+            FileLogger.log(this, "CHAT",
+                    "LAN delivery store initialization failed: " + e.getClass().getSimpleName());
+        }
+        scheduleLanChatInboxProjection();
+        serviceCreateTimeMs = SystemClock.elapsedRealtime();
+        logLifecycle("SERVICE_CREATE", "foregroundStarted=" + isForegroundStarted);
+        locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+
+        // IMPORTANT: handler is bound to the main Looper. Posting startup work to it
+        // does not make that work asynchronous; permission-return launches previously
+        // ran provider queries, network registration, package-manager changes and
+        // scheduler IPC on the UI thread. Keep the UI responsive with one bounded,
+        // one-shot worker. No periodic startup thread or polling is introduced.
+        startStartupInitializationWorker();
+
+    }
+
+    private void startWatchdog() {
+        if (watchdogThread != null && watchdogThread.isAlive()) return;
+        watchdogThread = new Thread(() -> {
+            while (!serviceDestroyed) {
+                try {
+                    Thread.sleep(10 * 60 * 1000); // 每 10 分钟检查一次
+                    if (serviceDestroyed) break;
+
+                    long now = System.currentTimeMillis();
+                    SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                    long lastSuccess = sp.getLong(PREF_LAST_SUCCESS_REPORT_TIME, 0);
+
+                    // ★ [核心优化] 2026-11-04 冷启动时lastSuccess从 SharedPreferences 读取，确保看门狗时刻在线
+                    if (lastSuccess > 0 && (now - lastSuccess > 60 * 60 * 1000L)) {
+                        FileLogger.log(this, "WATCHDOG", "⚠️ 发现超 1 小时未成功上报，强制触发自救");
+                        // ★ [优化] 去掉 handler.post 冗余线程切换，因为 sendReport 内部自带线程池
+                        sendReport(true, true);
+                    }
+                } catch (InterruptedException e) {
+                    break;
+                } catch (Exception e) {
+                    FileLogger.log(this, "WATCHDOG", "异常: " + e.getMessage());
+                }
+            }
+        });
+        watchdogThread.start();
+    }
+
+    private void logStartupSelfCheck() {
+    try {
+        FileLogger.log(this, "SERVICE", "===== 启动自检 =====");
+        logLifecycle("STARTUP_SELF_CHECK", "build=" + BuildInfo.BUILD_VERSION);
+        FileLogger.log(this, "SERVICE", "BUILD_IDENTITY"
+                + " buildId=" + BuildInfo.BUILD_ID
+                + " buildVersion=" + BuildInfo.BUILD_VERSION
+                + " source=" + BuildInfo.BUILD_SOURCE
+                + " commit=" + BuildInfo.GIT_COMMIT
+                + " buildTimeUtc=" + BuildInfo.BUILD_TIME_UTC
+                + " buildTimeUtc8=" + BuildInfo.BUILD_TIME_UTC8
+                + " variant=" + BuildInfo.BUILD_VARIANT
+                + " runId=" + BuildInfo.BUILD_RUN_ID
+                + " runAttempt=" + BuildInfo.BUILD_RUN_ATTEMPT
+                + " dirty=" + BuildInfo.BUILD_DIRTY);
+        logHistoricalProcessExitReasons();
+        FileLogger.log(this, "SERVICE", "[TS] 版本: " + BuildInfo.BUILD_VERSION
+                + " (协议 v" + BuildInfo.PROTOCOL_VERSION + ")");
+        String rom = Build.DISPLAY != null ? Build.DISPLAY : "unknown";
+            FileLogger.log(this, "SERVICE", "设备: " + Build.MANUFACTURER + " " + Build.MODEL
+                    + " | Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
+                    + " | ROM: " + rom);
+            FileLogger.log(this, "SERVICE", "device_id: " + getUniqueDeviceId());
+
+            try { FileLogger.log(this, "SERVICE", "安全补丁: " + Build.VERSION.SECURITY_PATCH); } catch (Exception ignored) {}
+            try {
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                boolean lowRam = am != null && am.isLowRamDevice();
+                FileLogger.log(this, "SERVICE", "低内存设备: " + (lowRam ? "是" : "否"));
+            } catch (Exception ignored) {}
+
+            if (Build.VERSION.SDK_INT >= 23) {
+                StringBuilder perm = new StringBuilder("权限: ");
+                perm.append("LOC=").append(permStr(Manifest.permission.ACCESS_FINE_LOCATION)).append(", ");
+                if (Build.VERSION.SDK_INT >= 29)
+                    perm.append("BG_LOC=").append(permStr(Manifest.permission.ACCESS_BACKGROUND_LOCATION)).append(", ");
+                if (Build.VERSION.SDK_INT >= 33)
+                    perm.append("NOTIF=").append(permStr(Manifest.permission.POST_NOTIFICATIONS)).append(", ");
+                perm.append("SMS=").append(permStr(Manifest.permission.RECEIVE_SMS)).append(", ");
+                if (Build.VERSION.SDK_INT >= 31)
+                    perm.append("ALARM=").append(canScheduleExactAlarmsStr()).append(", ");
+                perm.append("OVERLAY=").append(Settings.canDrawOverlays(this) ? "✅" : "❌").append(", ");
+                try {
+                    DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+                    ComponentName admin = new ComponentName(this, MyDeviceAdminReceiver.class);
+                    perm.append("ADMIN=").append(dpm != null && dpm.isAdminActive(admin) ? "✅" : "❌");
+                } catch (Exception ignored) { perm.append("ADMIN=❓"); }
+                FileLogger.log(this, "SERVICE", perm.toString());
+            }
+
+            try {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                boolean ignored = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+                IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+                Intent batteryStatus = registerReceiver(null, ifilter);
+                int level = batteryStatus != null ? batteryStatus.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) : -1;
+                int scale = batteryStatus != null ? batteryStatus.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) : 100;
+                int plugged = batteryStatus != null ? batteryStatus.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) : 0;
+                int pct = scale > 0 ? level * 100 / scale : -1;
+                int tempRaw = batteryStatus != null ? batteryStatus.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1) : -1;
+                String tempStr = tempRaw >= 0 ? (tempRaw / 10.0f) + "°C" : "未知";
+                FileLogger.log(this, "SERVICE", "电池: 白名单=" + (ignored ? "✅" : "❌")
+                        + " | 充电中=" + (plugged != 0 ? "✅" : "❌")
+                        + " | 电量=" + pct + "% | 温度=" + tempStr);
+            } catch (Exception ignored) {}
+
+            try {
+                boolean gps = locationManager != null && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+                boolean net = locationManager != null && locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+                FileLogger.log(this, "SERVICE", "定位 provider: GPS=" + (gps ? "on" : "off")
+                        + ", NETWORK=" + (net ? "on" : "设置未启用(可能仍可用)"));
+            } catch (Exception ignored) {}
+
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                NetworkInfo ni = cm != null ? cm.getActiveNetworkInfo() : null;
+                String typeName = (ni != null && ni.isConnected()) ? ni.getTypeName() : "离线";
+                String[] wifi = DeviceInfoUtils.getWifiInfo(this);
+                String ip = DeviceInfoUtils.getLocalIpAddress();
+                FileLogger.log(this, "SERVICE", "网络: " + typeName + " | SSID=" + wifi[0] + " | IP=" + ip);
+            } catch (Exception ignored) {}
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                    boolean canExact = am != null && am.canScheduleExactAlarms();
+                    FileLogger.log(this, "SERVICE", "闹钟权限: 精确闹钟=" + (canExact ? "✅" : "❌"));
+                } catch (Exception ignored) {}
+            }
+
+            try { FileLogger.log(this, "SERVICE", "老人模式: " + (isElderMode() ? "👴 开启" : "🕶️ 无痕")); } catch (Exception ignored) {}
+
+            try {
+                java.io.File qf = new java.io.File(getExternalFilesDir(null), PENDING_REPORTS_FILE);
+                if (qf.exists() && qf.length() > 0) {
+                    FileLogger.log(this, "SERVICE", "离线队列: " + (qf.length() / 1024) + "KB");
+                }
+            } catch (Exception ignored) {}
+
+            FileLogger.log(this, "SERVICE", "===================");
+        } catch (Exception e) {
+            FileLogger.log(this, "SERVICE", "❌ 自检块异常: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Read-only Android 11+ process-exit evidence. This records OS-reported reasons
+     * without treating last-log time as a death timestamp or changing recovery policy.
+     */
+    private void logHistoricalProcessExitReasons() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        try {
+            ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager == null) return;
+            SharedPreferences prefs = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            List<android.app.ApplicationExitInfo> exits =
+                    manager.getHistoricalProcessExitReasons(getPackageName(), 0, 5);
+            FileLogger.log(this, "PROCESS_EXIT", "previousStartupStage="
+                    + prefs.getString(PREF_STARTUP_PREVIOUS_STAGE, "UNKNOWN")
+                    + " previousStartupOutcome="
+                    + prefs.getString(PREF_STARTUP_PREVIOUS_OUTCOME, "UNKNOWN"));
+            if (exits == null || exits.isEmpty()) {
+                FileLogger.log(this, "PROCESS_EXIT", "ApplicationExitInfo: no historical records");
+                return;
+            }
+            for (android.app.ApplicationExitInfo exit : exits) {
+                if (exit == null) continue;
+                String description = exit.getDescription();
+                if (description != null && description.length() > 160) {
+                    description = description.substring(0, 160);
+                }
+                FileLogger.log(this, "PROCESS_EXIT", "timestamp=" + exit.getTimestamp()
+                        + " reason=" + exit.getReason()
+                        + " pssKb=" + exit.getPss()
+                        + " rssKb=" + exit.getRss()
+                        + " description=" + (description == null ? "" : description));
+            }
+        } catch (Exception failure) {
+            FileLogger.logD("PROCESS_EXIT", "ApplicationExitInfo read failed: "
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
+    private String permStr(String perm) {
+        try { return checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED ? "✅" : "❌"; }
+        catch (Exception e) { return "❓"; }
+    }
+
+    private String canScheduleExactAlarmsStr() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "N/A";
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            return (am != null && am.canScheduleExactAlarms()) ? "✅" : "❌";
+        } catch (Exception e) { return "❓"; }
+    }
+
+    private void scheduleKeepAliveJob() {
+        if (alarmManager == null) return;
+        Intent intent = new Intent(this, TrackingService.class);
+        intent.setAction("ACTION_KEEP_ALIVE");
+        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent pi;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            pi = PendingIntent.getForegroundService(this, 1002, intent, flags);
+        } else {
+            pi = PendingIntent.getService(this, 1002, intent, flags);
+        }
+
+        // ★ 补丁4：在向系统内核排队下一次保活闹钟前，强制 cancel 掉旧的句柄。
+        // 彻底清除 Android 电源管理内核中可能残留的幽灵闹钟，完美绕开 Android 12+ 精确闹钟 Quota 节流。
+        try { alarmManager.cancel(pi); } catch (Exception ignored) {}
+
+        // ★ 补丁2：使用全局可调变量 keepAliveAlarmIntervalMs
+        long triggerAt = System.currentTimeMillis() + keepAliveAlarmIntervalMs;
+        // ★ H2 修复 2026-11-07：15 分钟保活不需要秒级精度，改用 setAndAllowWhileIdle，
+        //   避免占用 Android 12+ 精确闹钟配额（72 次/天）。配额优先留给 onTaskRemoved 的 2 秒复活。
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            else alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+        } catch (Exception e) {
+            FileLogger.log(this, "ALARM", "⚠️ 保活闹钟设置失败: " + e.getMessage());
+        }
+    }
+
+    private void toggleMotionSensor(boolean enable) {
+        if (sensorManager == null || motionSensor == null) return;
+        if (enable && enableMotionTrigger) sensorManager.requestTriggerSensor(motionListener, motionSensor);
+        else sensorManager.cancelTriggerSensor(motionListener, motionSensor);
+    }
+
+    private final TriggerEventListener motionListener = new TriggerEventListener() {
+        @Override
+        public void onTrigger(TriggerEvent event) {
+            long now = System.currentTimeMillis();
+            if (now - lastSensorTriggerTime < 15 * 60 * 1000L) {
+                toggleMotionSensor(true);
+                return;
+            }
+            lastSensorTriggerTime = now;
+            FileLogger.log(TrackingService.this, "SENSOR", "检测到运动，触发强制上报");
+            sendReport(true, true);
+            toggleMotionSensor(true);
+        }
+    };
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        // 记录每次 start 请求；同 PID/Session 下 startId 增长代表同一服务实例收到多次启动。
+        String actionForLog = intent != null ? intent.getAction() : "<null>";
+        logLifecycle("SERVICE_START", "startId=" + startId
+                + " flags=" + flags + " action=" + actionForLog);
+        // ★ [新增] 2026-11-05 第一时间归类唤醒源，便于排查是谁救了服务
+        logWakeSource(intent);
+
+        if (intent == null || intent.getAction() == null) {
+            FileLogger.log(this, "SERVICE", "🔄 STICKY/无Action重启，触发兜底自愈");
+            try { startForegroundNotification(); } catch (Exception ignored) {}
+            // ★ 强力补丁 2：异步自愈，绝不阻塞，防止 5 秒秒杀
+            executeMaintenance("sticky-recovery", () -> {
+                if (!serviceDestroyed) {
+                    scheduleNextReport();
+                    selfHeal();
+                }
+            });
+            return START_STICKY;
+        }
+
+        if (intent != null) {
+            String action = intent.getAction();
+            if (action != null) FileLogger.log(this, "SERVICE", "📥 onStartCommand action=" + action);
+
+            if ("ACTION_RESET_NOTIFICATION".equals(action)) {
+                notificationClickCount = 0;
+                // ★ H4 修复：点击重置需要刷新通知内容，强制重发
+                restartForegroundNotification();
+            } else if ("ACTION_MANUAL_REPORT".equals(action) || "ACTION_FORCE_REPORT".equals(action)) {
+                sendReport(true, true);
+            } else if ("ACTION_UPDATE_SERVER".equals(action) || "ACTION_ADB_UPDATE".equals(action)) {
+                String newUrl = intent.getStringExtra("server_url");
+                if (newUrl != null && !newUrl.isEmpty()) { saveNewServerUrl(newUrl); sendReport(false, true); }
+            } else if ("ACTION_UPDATE_CONFIG_URL".equals(action)) {
+                String newConfigUrl = intent.getStringExtra("config_url");
+                handleUpdateConfigUrl(newConfigUrl);
+            } else if ("ACTION_LAN_TRANSFER_FEATURE_TOGGLED".equals(action)) {
+                restartForegroundNotification();
+                executeMaintenance("lan-transfer-feature-toggle", () ->
+                        refreshLanTransferTcpListener("feature toggle changed"));
+            } else if ("ACTION_LAN_TRANSFER_CREDENTIALS_UPDATED".equals(action)) {
+                executeMaintenance("lan-transfer-credentials", () ->
+                        refreshLanTransferTcpListener("credentials updated"));
+            } else if ("ACTION_LAN_TRANSFER_DISCOVERY_REFRESH".equals(action)) {
+                executeMaintenance("lan-transfer-discovery-refresh", this::refreshLanTransferDiscoveryNow);
+            } else if ("ACTION_LAN_TRANSFER_PAIRING_QUERY".equals(action)) {
+                executeMaintenance("lan-pairing-query", this::publishPendingLanPairingSessions);
+            } else if ("ACTION_LAN_TRANSFER_PAIRING_START".equals(action)) {
+                String peerId = intent.getStringExtra("peer_id");
+                String peerHost = intent.getStringExtra("peer_host");
+                executeMaintenance("lan-pairing-start", () ->
+                        handleLanTransferPairingStart(peerId, peerHost));
+            } else if ("ACTION_LAN_TRANSFER_PAIRING_CONFIRM".equals(action)
+                    || "ACTION_LAN_TRANSFER_PAIRING_REJECT".equals(action)
+                    || "ACTION_LAN_TRANSFER_PAIRING_CANCEL".equals(action)) {
+                String sessionId = intent.getStringExtra("session_id");
+                String peerId = intent.getStringExtra("remote_peer_id");
+                String sas = intent.getStringExtra("sas");
+                String role = intent.getStringExtra("role");
+                executeMaintenance("lan-pairing-user-decision", () ->
+                        handleLanTransferPairingDecision(action, sessionId, peerId, sas, role));
+            } else if ("ACTION_LAN_TRANSFER_ACCEPT".equals(action)
+                    || "ACTION_LAN_TRANSFER_REJECT".equals(action)
+                    || "ACTION_LAN_TRANSFER_CANCEL".equals(action)) {
+                String transferId = intent.getStringExtra("transfer_id");
+                executeMaintenance("lan-transfer-user-action", () ->
+                        handleLanTransferUserAction(action, transferId));
+            } else if ("ACTION_HEARTBEAT".equals(action)) {
+                long actual = System.currentTimeMillis();
+                long drift = lastHeartbeatExpectedAt > 0 ? actual - lastHeartbeatExpectedAt : -1;
+                FileLogger.log(this, "ALARM", "💓 6小时心跳被唤醒" + (drift >= 0 ? " (偏差 " + drift + "ms)" : ""));
+                executeMaintenance("long-heartbeat", () -> {
+                    triggerRescueListener();
+                    fetchRemoteConfig();
+                    scheduleHeartbeatAlarm();
+                });
+            } else if ("ACTION_PLAY_ALARM".equals(action)) {
+                playAlarm();
+            } else if ("ACTION_SHOW_MSG".equals(action)) {
+                String msg = intent.getStringExtra("message");
+                if (msg != null) showFloatingMessage(msg);
+            } else if ("ACTION_SHOW_HISTORY".equals(action)) {
+                showMessageHistory();
+            } else if ("ACTION_CLEAR_HISTORY".equals(action)) {
+                clearMessageHistory();
+            } else if ("ACTION_ALARM_TRIGGER".equals(action)) {
+                // v2.0.1 补丁：2秒内相同来源的重复唤醒，直接掐断
+                long now = System.currentTimeMillis();
+                if (now - lastAlarmTriggerTime < 2000) {
+                    FileLogger.logD("ALARM", "⏭ 拦截 2 秒内的重复定时上报");
+                    return START_STICKY;
+                }
+                lastAlarmTriggerTime = now;
+
+                long actual = System.currentTimeMillis();
+                long drift = lastAlarmExpectedAt > 0 ? actual - lastAlarmExpectedAt : -1;
+                FileLogger.log(this, "ALARM", "⏰ 定时上报闹钟被唤醒" + (drift >= 0 ? " (偏差 " + drift + "ms)" : ""));
+                // WifiLock 仅由实际执行的 report worker 获取和释放；闹钟不拥有锁。
+                // 周期闹钟属于普通上报，遵守服务端退避；手动/找回触发仍使用 force=true。
+                sendReport(true, false);
+            } else if ("ACTION_SECRET_UNLOCK".equals(action)) {
+                long now = System.currentTimeMillis();
+                if (now - lastNotificationClickTime > 3000) { notificationClickCount = 1; } else { notificationClickCount++; }
+END SOURCE
