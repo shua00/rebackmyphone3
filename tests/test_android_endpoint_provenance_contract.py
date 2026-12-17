@@ -49,7 +49,7 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
                         return service[brace + 1:index]
             raise AssertionError(f"unterminated method: {signature}")
 
-        wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
+        wifi_refresh = body("private boolean refreshWifiLanTransport(String reason)")
         self.assertEqual(1, wifi_refresh.count("captureLanPathSetForRefresh(cm)"))
         capture_seam = body("LanTransferPathSet captureLanPathSetForRefresh(ConnectivityManager cm)")
         self.assertEqual(1, capture_seam.count("currentLanTransferPathSet(cm)"))
@@ -191,7 +191,7 @@ class AndroidEndpointProvenanceContractTest(unittest.TestCase):
         self.assertIn("wifiLinksByNetwork.get(primaryWifi)", snapshot_builder)
         self.assertIn("if (incomplete)", snapshot_builder)
 
-        wifi_refresh = body("private void refreshWifiLanTransport(String reason)")
+        wifi_refresh = body("private boolean refreshWifiLanTransport(String reason)")
         self.assertIn("current = paths.primaryWifiRouteFingerprint()", wifi_refresh)
         self.assertNotIn("buildWifiLanFingerprint(cm)", wifi_refresh)
         self.assertIn('"UNAVAILABLE".equals(current) && paths.size() > 0', wifi_refresh)
