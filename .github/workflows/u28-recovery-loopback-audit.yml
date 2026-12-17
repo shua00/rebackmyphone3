@@ -1,0 +1,43 @@
+name: U-28 recovery loopback audit tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  u28-loopback:
+    name: U-28 SQLite and UDP loopback harness
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout audit branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Compile U-28 harness and core
+        run: python -m py_compile lan_p2p_core.py tests/test_u28_recovery_loopback.py
+
+      - name: Run U-28 loopback tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u28_recovery_loopback.py' -v 2>&1 | tee u28-loopback-test.log
+
+      - name: Upload U-28 test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u28-loopback-test-log
+          path: u28-loopback-test.log
+          if-no-files-found: warn
+          retention-days: 14
