@@ -37,7 +37,7 @@
 | U-24 | 05-003 Listener READY accessor 不直接校验 ResourceOwner 活性 | 05-003 | **局部不变量缺口**；主要服务就绪门禁另有 owns/lease/pathVersion 校验 | Low |
 | U-25 | 05-004 onAvailable 乐观标记 Wi-Fi membership 可能引起额外一次 topology reconcile | 05-004 | **条件性性能风险**；不影响最终状态正确性 | Low |
 | U-26 | 05-006 跨模块/真机边界 | 05-006 | **未验证边界**，不是已确认缺陷 | Pending |
-| U-27 | Pairing control transport 在 handler 语义校验前消耗全局 ReplayGuard 槽位；未知 session CANCEL 可填满 256 个条目并阻断新配对约 120 秒 | 01A-SUP-03、AUDIT-01A-002 | **确认**；合法但未认证的 LAN 控制帧可消耗 quota，属于配对服务可用性风险 | Medium |
+| U-27 | Pairing control transport 在 Host handler 语义校验前消耗全局 ReplayGuard 槽位；未知 session CANCEL 可填满 256 个条目并阻断新配对约 120 秒 | 01A-SUP-03、AUDIT-01A-002 | **调用链确认**；需合法 TCP pairing frame/UUID/peer ID/目标身份，但无需先完成配对认证；当前 Transport 使用单调时钟。容量耗尽/TTL 恢复尚无集成测试 | Medium |
 
 ## 2. 已判不成立或第三方定性过重的发现
 
@@ -115,3 +115,15 @@
 - AUDIT-01A-006：ReplayGuard 外部时间戳回拨风险。条件性时钟契约问题；需核实生产调用方传入的是 elapsed realtime 还是 wall clock。报告同时提到的 NUL key delimiter 碰撞受 peer ID 字符集限制，当前不升级为有效漏洞。
 - 新报告没有发现直接认证绕过或密钥泄露；其余 003–006 均不能直接标记为生产已确认漏洞。
 - 本次更新仅同步第三方报告和矩阵，不修改生产源码，不执行修复、合并、构建、部署或真机验收。
+
+
+## 8. 01A 新发现定点核验结果（2026-12-17）
+
+- 详细记录：`docs/audit-reviews/01A_TARGETED_FINDINGS_VERIFICATION_20261217.md`（提交 `c254793a75d8594774a05a01bb2b3a8a0a66344f`）。
+- **U-27**：确认 Transport 在 Host handler 之前调用 ReplayGuard；合法未知 session CANCEL 可占用全局 256 槽。满额后新 REQUEST 在 handler 前被拒，TTL 120s；Transport 使用 `System.nanoTime()` 相对时间，不受 wall-clock 回拨影响。当前缺少 256 条目耗尽与恢复的真实 socket 集成测试。
+- **U-01**：源码确认 Java UTF-16 key sort 与 Python Unicode code-point sort 对非 BMP 扩展键不一致；slash escaping 已由 01B/01C/01A 交叉确认。尚未运行双端 byte-level/HMAC 测试。
+- **AUDIT-01A-003**：未知扩展字段被保留并纳入 canonical/HMAC；重复 JSON key 的 Android/Python parser 实际一致性未执行验证，保留未决，不能称为 HMAC bypass。
+- **AUDIT-01A-004**：Authenticator 阻塞 readFully 不自行设 timeout；已检查的主要生产 TCP 服务端/客户端边界在认证前设置 15s timeout。单 PSK overload 存在，仍需全仓调用点盘点。
+- **AUDIT-01A-005**：未显式比较远端 EC 曲线参数；依赖 JCA Provider。现有测试缺非 P-256/无效点/API Provider 覆盖；列防御性建议。
+- **AUDIT-01A-006**：当前生产 pairing transport 传入 monotonic elapsed ms；wall-clock 回拨风险在当前调用链不成立。
+- 本次只做源码与既有测试审阅，未运行新测试/CI；未修改业务源码、未修复、未合并、未构建/安装/部署或真机验收。
