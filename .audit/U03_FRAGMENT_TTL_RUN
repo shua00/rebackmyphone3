@@ -1,1 +1,2 @@
 Audit-only U-03 trigger. Scope: fixed-baseline Python server2 receive handler + core fragment sender, SQLite, UDP loopback, Android Robolectric API30/34 Inbox recovery positive control. Excluded: build.yml, APK/assemble, production changes, merge, deploy, devices.
+Retry 2: use ACK-driven mark_attempt=false window advancement and age retry timestamp for due completion probes.
