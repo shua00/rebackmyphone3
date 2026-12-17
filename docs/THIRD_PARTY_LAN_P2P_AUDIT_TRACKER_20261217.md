@@ -634,6 +634,21 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **触发边界**：仓库默认分支为 `main`，GitHub `workflow_dispatch` 仅对默认分支上存在的 workflow 接收手动触发；本工作流只存在于审计分支，因此不采用不可用的 workflow_dispatch。改为仅监听审计分支上的 `.audit/U28_LOOPBACK_RUN` 路径。创建/修改 workflow 文件本身不会命中该路径；只有后续明确创建或更新该标记文件才会启动测试。
 - **执行内容**：Ubuntu runner + Python 3.13；先 py_compile `lan_p2p_core.py` 和 `tests/test_u28_recovery_loopback.py`，再用 unittest discovery 运行单个 U-28 loopback harness；完整日志上传为 `u28-loopback-test-log` artifact（保留 14 天）。
 - **权限/排除项**：仅 `contents: read`；checkout 禁用 persist credentials；不安装第三方依赖、不运行 Android/Gradle、不构建 APK、不打包 server2、不部署、不连接设备。`build.yml` 未修改、未触发。
-- **状态**：workflow 文件已回读核对；未创建 `.audit/U28_LOOPBACK_RUN` 标记文件，未触发 Actions，未运行测试。不能记录为 CI 通过或 harness 已执行。
+- **初始状态**：workflow 文件已回读核对；标记文件尚未创建时未触发 Actions。后续执行结果见第 43 节。
 - **分支隔离**：审计分支 HEAD 为 `7475fe59d188e48e2a9db903c23b3d1849aac57a`；生产分支 `feature/lan-p2p-v2-only` 仍为 `3fd17977792e273d9822a66073762afbdc2f658b`，未改变。
 - **下一门槛**：用户明确授权执行后，再单独创建/更新 `.audit/U28_LOOPBACK_RUN` 触发标记；之后跟踪 Actions 所有步骤与最终状态，失败则修正测试或 workflow 并重新完整验证。
+## 43. U-28 loopback harness GitHub Actions 执行完成（2026-12-17）
+
+- **用户授权**：用户明确同意执行 U-28 专用 loopback harness；据此仅在审计分支创建触发标记 `.audit/U28_LOOPBACK_RUN`。
+- **触发提交**：`533a9e139c9eaaf1508573af36388d27dbc159d3`；触发文件仅记录授权范围，明确排除 Android/Gradle、APK、部署、生产改动和设备测试。
+- **Workflow Run**：[Run 50085809510](https://github.com/shua00/rebackmyphone3/actions/runs/50085809510)，workflow `.github/workflows/u28-recovery-loopback-audit.yml`，event=`push`，branch=`audit/lan-p2p-third-party-package-20261217`，head SHA=`533a9e139c9eaaf1508573af36388d27dbc159d3`；最终 status=`completed`、conclusion=`success`。
+- **Job**：唯一 Job `U-28 SQLite and UDP loopback harness` 成功完成；checkout、Python 3.13 setup、py_compile、unittest、artifact upload 及 post-job cleanup 均为 success。
+- **测试结果**：`python -m py_compile lan_p2p_core.py tests/test_u28_recovery_loopback.py` 成功；unittest discovery 执行 4 项并全部通过（Ran 4 tests in 1.252s / OK）：
+  1. active lease 正向控制，发送至已验证 endpoint；
+  2. fragment retry scan 可复现向新的 suspect/expired route dispatch；
+  3. 专用 fragment target helper 在 Peer suspect 时仍 pin 到最后成功 endpoint；
+  4. short retry scan/snapshot race 可复现向新的 suspect/expired route dispatch。
+- **日志 Artifact**：[u28-loopback-test-log](https://github.com/shua00/rebackmyphone3/actions/runs/50085809510/artifacts/17131745175)，Artifact ID `17131745175`，SHA-256 `7b9d1a807db9fcde59181f15c33050dedb7b15829fdf4f07cedd80c5e95a4d11`，保留至 2026-12-31。
+- **证据定性**：这证明固定审计分支当前 harness 在 GitHub Ubuntu runner / Python 3.13 上成功编译并运行；四个 SQLite + UDP loopback 用例通过。它不是 server2/rescue2/chat.py 三个真实恢复 worker 的端到端集成测试，也不是 Android、Windows、Armbian 或真机验证。U-28 的 endpoint provenance/pinning 行为已在 core helper loopback 层复现，生产服务层影响仍由静态调用链支撑。
+- **分支隔离复核**：生产分支 `feature/lan-p2p-v2-only` 与原基准 `3fd17977792e273d9822a66073762afbdc2f658b` compare 为 `identical`（ahead 0 / behind 0）；生产源码未修改。build.yml 未修改、未触发；未构建 APK、未部署、未连接设备。
+- **结论/下一门槛**：U-28 从“harness 待执行”提升为“core helper SQLite/UDP loopback 已复现”；维持 Medium，尚不授权或实施生产修复。下一步应单独设计并执行三个服务真实恢复 worker 的集成测试，再决定是否进入最小修复与回归批次。
