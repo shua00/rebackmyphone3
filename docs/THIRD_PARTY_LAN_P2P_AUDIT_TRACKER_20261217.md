@@ -920,3 +920,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u16-storage-error-semantics-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50183949441/artifacts/17176832391)，ID `17176832391`，SHA-256 `c3411c300dc2e42e4685632291521e7283235f615dc44feddd630cb015e6f74e`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-17（Python Outbox schema 初始化、legacy migration 与恢复 worker 入口的 schema readiness 契约）；U-16 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 62. U-17 Android Point-to-Point interface filter / selector 调用链核验完成（2026-12-18）
+
+- **第二十四阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_FOURTH_STAGE_U17_P2P_INTERFACE_20261218.md`，提交 `663fa7cee46abc479ddd7e126a8000cf91a41cf8`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanNetworkPath.java` blob `d8a4fdcc0358904899659198ab8d3def6414219b`；`TrackingService.java` blob `8aeaad3e948101b33b96a433397d3ed4d30f9d61`；`lan_p2p_network_paths.py` source control verified.
+- **测试实现**：`tests/test_u17_point_to_point_filter.py`；专用 workflow `.github/workflows/u17-point-to-point-filter-audit.yml`；marker `.audit/U17_POINT_TO_POINT_FILTER_RUN`。
+- **最终 Run**：[50184493207](https://github.com/shua00/rebackmyphone3/actions/runs/50184493207)，head SHA `5672f0a582bbb0e3fe37b8f32779398f96245980`，`completed / success`；3/3 source-contract tests 通过。
+- **源码/调用链事实**：Android enumerator 只过滤 down/loopback 与不可用 IPv4，不调用 `NetworkInterface.isPointToPoint()`；Python counterpart 显式排除 `pointopoint`。TrackingService 将 unrepresented candidates 传入 `LanTransferPathSelector`，仅排除被 ConnectivityManager 标记为 CELLULAR/VPN 的接口；唯一完整 private IPv4 local candidate 可被 selector 接受。
+- **证据边界**：测试为 source-contract/static call-chain，不是对真实 NetworkInterface 实例的动态注入；尚未在目标 OEM/API 设备上证明存在 UP private-IPv4 P2P interface，也未测量实际路由/广播影响。
+- **结论/评级**：U-17 源码与候选调用链确认，Medium/Pending。不能描述为已观测的生产 tunnel traffic leak。
+- **Artifact**：[u17-point-to-point-filter-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50184493207/artifacts/17177280937)，ID `17177280937`，SHA-256 `e5dadf13f90eef20f7a8b247c7f46781913b98fa736997c2f3f75d0abfcb9ca5`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-18（message_id 控制字符校验与日志/存储/跨端协议语义边界）；U-17 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
