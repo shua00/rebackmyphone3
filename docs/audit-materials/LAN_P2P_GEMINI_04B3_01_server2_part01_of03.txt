@@ -1,0 +1,2058 @@
+# Gemini 04B3 source material
+# Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+# Original path: server2.py
+# Source blob SHA: a34de7b1cd28ce62858fb3b355f7296106b540ef
+# Original physical line count: 6145
+# Source character count: 324533
+# Segment: 1-2049 (2049 lines)
+# BEGIN SOURCE
+"""
+============================================================
+server2.py — 全功能同步服务（v2 协议稳定版）
+------------------------------------------------------------
+构建批次 : 20261212-P2P-r7
+协议版本 : v2-only / v2.7 LAN P2P peer discovery and per-peer ACK
+最后修改 : 2026-12-12（增加有界轮转诊断日志与多接口/逐目标 ACK 证据；保留控制台输出和 v2 协议）
+------------------------------------------------------------
+本轮改动 : v2-only；custom_msg 保留独立 FIND_ME_FLOAT 悬浮留言；LAN chat_msg 使用 v2 JSON chat.message/chat.ack 和稳定 message_id，并与 HTTP 兜底共用消息身份；响应 Android peer challenge 与逐设备 ACK；SQLite 持久化稳定服务 peer ID。
+改动记录（倒序，仅列最近 3 条，更早见 CHANGELOG.txt）:
+  2026-12-11 端口隔离 r6：修复 HTTP accept 成功后工作线程未分发；保留有界并发与优雅停止。
+  2026-11-21 09:30  v2.5.13-r1 重建：服务端严格以 v2.5.12 为基线，增加网络前缀/接口/传输状态落库、command_feedback 持久化与幂等处理；修正 Cloudflare HTTP source_ip 不得作为设备 UDP 目标；兼容旧 executed_ids。
+  2026-11-21 09:15  v2.5.12 设备管理整合：统一离线阈值并支持持久化自定义；设备列表增加在线/离线/异常筛选；在线/离线设备均可删除；待执行指令数直接跳转到该设备队列；删除前阻止遗留待确认指令；时间格式人类可读；保留最后有效 IP 与定位采集时间；增加删除审计。
+  2026-11-21 00:45  v2.5.11 管理台细节优化：①设备维护卡片自动收起无操作项的空卡片，按钮统一网格对齐；②二级导航去除左侧竖线并提高导航字号；③云端留言与指令队列改为页面内展示，不再弹出通用模态框；④地图保留原始默认中心与缩放，进入地图不自动跳转设备位置，悬浮定位按钮仅在用户点击时定位到最近上报设备，手机端同步显示；⑤不修改 API、数据库及 Android 协议
+  2026-11-21 02:30  v2.5.10 地图与页面视觉整理：①实时地图增加设备最新上报位置圆点标记与悬浮定位按钮，定位到最近上报设备；②地图显示全部有有效坐标设备并支持点击查看设备/定位时间；③陪护、对讲、地图、定位、留言和队列页面统一中性卡片样式，弱化彩色描边与高饱和按钮；④移除页面内装饰性 emoji 图标，保留导航与必要状态信息；⑤不使用管理端浏览器 GPS，不改变设备定位授权、API、数据库及 Android 协议
+  2026-11-21 01:00  v2.5.9 手机端导航重构：①手机端顶部精简栏+侧滑抽屉，取消常驻整块导航；②增加底部常用入口；③抽屉遮罩、ESC/菜单点击关闭与页面切换自动关闭；④桌面端维持左侧导航；⑤保留原页面、业务函数、API、数据库与 Android 协议
+  2026-11-21 00:05  v2.5.7 管理台二级导航：①对讲机、远程陪护、云端留言、指令队列拆为独立工作页；②实时地图与定位管理分开；③定位/维护页共享设备范围选择器；④切换页面自动收起非当前沟通面板，复用原 API 和业务函数
+  2026-11-20 23:30  v2.5.5 管理台结构升级：①借鉴 OpenWrt LuCI 分区导航，增加左侧主导航与独立工作区；②仪表盘、设备管理、陪护沟通、设备维护、地图分区；③运动健康增加明确的规划占位页，不启动采集；④保留原有 DOM、按钮函数、API 与 v2 协议，采用前端渐进式重组
+  2026-11-20 23:00  v2.5.4 前端脚本解析修复：①修正媒体 URL 协议正则中的斜杠转义；②修正媒体文件扩展名正则中的点号转义；③修正域名路径正则；④避免单个正则语法错误导致整段脚本中止、按钮函数全部未定义
+  2026-11-20 22:30  v2.5.3 管理台统一操作框架：①高级设置新增独立设备范围选择器，不再借用陪伴面板勾选状态；
+                    ②新增 sendAdminCmd 统一入口，单设备/多设备共用参数与结果处理；③通用 sendCmd 默认目标改为显式全局，陪伴操作明确使用陪伴选择器；
+                    ④设备选择器初次加载与刷新独立渲染，保留对讲机/陪伴原有选择状态；⑤保留原有 API、协议与业务按钮
+  2026-11-20 22:00  v2.5.2 P0/P1 稳定性加固：①[P0] reports/history 落库成功后才确认 accepted，重复 queue_id 按已接收处理；
+                    ②[P0] HTTP 下行指令写入 SQLite，服务重启后恢复未过期队列；③[P0] HTTP 头/请求体长度校验、拒绝不支持的 chunked；
+                    ④[P1] report_batch 强制单设备归属，避免跨设备混批和指令 ACK 错位；⑤[P1] reports + history 同事务提交；
+                    ⑥[P1] health 增加 DB/UDP 状态，迁移与索引错误可见
+  2026-11-20 21:10  v2.5.1 一致性修复：①[致命] POST /api/report_batch 处理完穿透再执行一遍 POST /api/report
+                    （补 return + if→elif，消除子串抢匹配）；②[C1] history 表时间基准两端统一为客户端 timestamp；
+                    ③[B2] reports 新增 queue_id 列 + history 四元组判重，按客户端 _queue_id 做补发幂等去重；
+                    ④[低危2] _queue_id 不再泄漏进 raw_json / ext_json
+  2026-11-20 13:40  v2.5.0 闭环增强：新增 POST /api/report_batch 批量上报落库；新增「📬 指令队列」查看/单条撤回/清空；新增 GET /api/companion_status 陪伴状态与历史明细查询
+  2026-11-19 23:15  v2.4.4 健壮落库：纠正 POST /api/upload_media 降级防御中未定义变量的引用，掐断偶发 500 引发的线程憋死通道
+  2026-11-19 23:05  v2.4.3 流网关升级：uploadCompanionMedia 挂载多路强感知断路器，支持域名与原生流媒体协议(FLV/rtmp/rtsp等)自适应补全
+  2026-11-19 22:30  v2.4.1 嗅探闭环：MIME_BY_EXT 拓宽多媒体映射，强力并入 sniff_media_ext 物理魔数校验，阻断因伪造后缀导致手机原生解码闪退
+  2026-11-19 21:55  v2.4.0 终极IP中枢：_detect_local_ip 统一字符串返回，引入公网优先级探测与 LOCAL 上一行物理 IP 提取，完美适配 Win/Armbian/Termux 物理断网
+  2026-11-19 21:47  v2.3.0 性能解锁：解开写锁内不可重入的锁嵌套；撤销高并发下高负载的内聚 VACUUM 动作，断绝 I/O 阻塞
+  2026-11-19 21:30  v2.2.2 并发加固：save_report/save_history 与 POST /api/message 统一并入全局物理写锁防止死锁
+  2026-11-19 21:15  v2.2.1 口令隔离：彻底拆分设备口令与控制面鉴权变量，新增 DF_CONTROL_TOKEN，完美保持旧 APK 兼容性
+  2026-11-17 10:00  v2.2 远程陪伴面板改为按钮折叠式，与「局域网对讲机」交互完全一致，首屏更清爽
+  2026-11-13 10:30  v2.1 媒体上传动态后缀 + 远程陪伴 Web 面板 + 图/视频自动识别推送
+  2026-11-12 22:45  v2.0 通道可视化 + v2.0.1 架构优化 + 修复版本常量
+============================================================
+"""
+
+import socket
+import atexit
+import logging
+from logging.handlers import RotatingFileHandler
+import json
+import datetime
+import threading
+import time
+import uuid
+import sqlite3
+import gzip
+import os
+import re
+import html as html_lib  # ★ 2026-11-07 [P4.7 XSS]
+import faulthandler
+import signal
+import sys
+import ipaddress
+from urllib.parse import urlparse, parse_qs
+# ★ 新增ThreadPoolExecutor 补丁： 2026-11-05 13:50
+from concurrent.futures import ThreadPoolExecutor
+
+# Windows service/CI consoles commonly default to legacy code pages (for example
+# cp1252) that cannot encode the server's Chinese and emoji status messages.
+# Keep diagnostics from terminating the service on an otherwise healthy startup.
+if os.name == "nt":
+    for _console_stream in (sys.stdout, sys.stderr):
+        try:
+            _console_stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, OSError, ValueError):
+            pass
+from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
+
+from lan_p2p_core import LanP2PStorageError, LAN_CHAT_DISCOVERY_PORTS, is_supported_peer_udp_port, scan_recovery_peer_snapshot, recovery_scan_retry_delay_seconds, classify_recovery_scan_error, process_recovery_work_batch, supervise_recovery_worker, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, load_active_pending_targets, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, next_outgoing_retry_due_at_ms, recovery_scan_wait_timeout_seconds, packet_service_identity_matches
+def _read_configured_port(env_name, default):
+    """Read a validated TCP/UDP port override without changing production defaults."""
+    raw = os.environ.get(env_name)
+    if raw is None or not raw.strip():
+        return int(default)
+    try:
+        port = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("{} must be an integer TCP/UDP port".format(env_name)) from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("{} must be between 1 and 65535".format(env_name))
+    return port
+
+
+UDP_LISTEN_PORT = _read_configured_port("DF_UDP_LISTEN_PORT", 8887)
+UDP_DEVICE_PORT = _read_configured_port("DF_DEVICE_UDP_PORT", 8888)
+PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "server2")
+
+
+def _lan_discovery_broadcast_addresses():
+    configured = os.environ.get("DF_LAN_DISCOVERY_BROADCAST_ADDRESSES")
+    if configured is not None:
+        return tuple(dict.fromkeys(
+            item.strip() for item in configured.split(",") if item.strip()))
+    addresses = directed_broadcast_addresses(enumerate_ipv4_paths())
+    return addresses or ("255.255.255.255",)
+
+"""
+============================================================
+DeviceFinder server2.py — 全功能同步服务（终极稳健版）
+============================================================
+版本发布 : 2026-11-20
+核心架构 : 原生 Socket + 多线程 (ThreadPoolExecutor)  |  本轮复核: 2026-11-19 server2_fixed_4
+============================================================
+
+【一、核心功能概览】
+- reports 表完整持久化（含扩展字段 ext_json、SIM 状态等）
+- HTTP 下行队列（pending_commands 双通道下发）
+- UDP 监听 + 聊天室去重
+- 设备管理（统一在线/离线/异常视图、可配置离线阈值、单台/批量删除与审计）
+- 地图三图层（天地图无偏移 + 高德自动坐标转换 + 谷歌国际版备用）
+- 地图容器延迟初始化（解决手机端白屏）
+- 全前端 JS 已 ES5 化，完美兼容所有浏览器 / 微信 / WebView
+- ★ v2.1 远程陪伴：Web 面板一键推图/推视频，自动识别 MIME 类型
+- ★ v2.2 远程陪伴面板改为按钮折叠式，与「局域网对讲机」交互统一
+
+【二、历史安全 / 健壮性修复】
+- 修复 .get("key", {}).get() 链式调用遇到 null 崩溃的问题，统一改用 (get() or {}).get()
+- 修复 has_internet 等字段为 0 时被误判为 None 的 Bug，新增严格 _parse_bool_val 解析
+- GET / 增加 try-except 保护，防止个别设备脏数据导致全页面白屏
+- 修复 Python 字符串与 JS 换行符转义冲突导致的 SyntaxError
+
+【三、2026-11-06 假死抢救与极限加固】
+1. 独立健康检查端口 8081
+   - 不受 8080 业务线程池影响。即便 8080 被并发压满，8081 也能秒回进程状态。
+2. 有界队列 + 503 限流
+   - 业务线程池外挂 BoundedSemaphore(50)。超过 50 个请求排队时直接返回 503，彻底斩断“连接无限制挂起 -> CLOSE-WAIT 堆积 -> fd 耗尽”的雪崩链。
+3. UDP 8888 绑定重试
+   - 若 8888 被 rescue2.py 占用，旧版会 return 导致对讲机永久失聪。新版改为 10 秒死循环重试，直到成功抢占。
+4. faulthandler 信号抓栈
+   - 注册了 SIGUSR1 信号，用于诊断“进程活着但业务不响应”的假死情况，替代了极度危险的 gdb 操作。
+5. 内存全状态原子锁 (state_lock 升级为 RLock)
+   - 全面覆盖对讲机（收发）、失联检测、Web 控制台渲染。彻底杜绝 “RuntimeError: list iterator mutated during traversal” 崩溃与死锁。
+6. 字节流无损架构与 SQLite 防泄漏
+   - download_log 规范化单行字节流拼接；所有 SQLite 边缘分支套上 try...finally 强力自愈闭环，确保极端报错下 fd 100% 释放。
+7. 纵深防御沙箱 (XSS 切断)
+   - 对云端留言 (showServerMessages) 与日志预览 (showCloudLogs) 引入 escapeHtml 沙箱净化，斩断所有恶意报文注入通道。
+
+【四、2026-11-13 v2.1 远程陪伴媒体推送】
+- POST /api/upload_media 改为动态识别后缀（.jpg/.jpeg/.png/.gif/.mp4/.webm），修复旧版写死 .jpg 导致视频 MIME 错乱、手机端无法播放的 Bug
+- Web 面板新增「👨‍👩‍👧 远程陪伴」蓝色控制区：开启/关闭陪伴模式、选择本地文件、一键推送到电视/手机
+- 前端 uploadCompanionMedia() 依据 file.type 自动判断走 push_photo 还是 push_video，无需人工选择
+- 静态媒体服务 GET /uploads/media/ 依据后缀返回正确 Content-Type（image/jpeg、image/png、image/gif、video/mp4、video/webm）
+
+【五、2026-11-17 v2.2 远程陪伴面板折叠化】
+- 原常驻蓝色面板改为「按钮触发 → 独立容器展开/收起」模式，与「🗣️ 局域网对讲机」交互完全一致
+- 首屏占用从 ~200px 降为 0，设备状态表直接上移，符合“监控优先”的使用习惯
+- 按钮使用蓝色描边强调色（与对讲机同款），保证发现性
+- uploadCompanionMedia() 推送成功后自动展开面板（若当前为折叠态），避免家属错失反馈
+- 未改动 HTML 结构内的 <details> 高级设置（保留原生无障碍语义，视觉已足够区分）
+
+============================================================
+【六、🚀 日常运维与排错实战手册】
+============================================================
+
+▶ 1. 服务生死管理 (Systemd 接管)
+  - 启动/重启服务 : sudo systemctl restart devicefinder
+  - 查看服务状态 : sudo systemctl status devicefinder
+  - 开机自启管理 : sudo systemctl enable devicefinder
+  - 查看实时日志 : journalctl -u devicefinder -f -n 100
+
+▶ 2. 探活检测 (区分进程活与业务活)
+  - 独立探活 (最准，必秒回) : curl -s http://127.0.0.1:8081/health
+  - 业务探活 (可能排队)    : curl -s http://127.0.0.1:8080/health
+
+▶ 3. 假死现场抓取 (终极必杀技)
+  - 命令: kill -USR1 $(pgrep -f 'server2.py')
+  - 随后查看日志: tail -100 /root/server2.log  (或对应的日志重定向文件)
+  - 说明: 日志中会直接打印所有活动的 Python 线程调用栈，精准定位卡在哪一行。
+
+▶ 4. 网络连接与端口排查
+  - 查看端口占用: ss -tulnp | grep -E ':8080|:8081|:8888'
+  - 检查死连接  : ss -tnp | grep ':8080' | awk '{print $1}' | sort | uniq -c
+    (若 CLOSE-WAIT 数量持续 > 50 且不减少，说明客户端异常断开但 fd 未及时释放)
+
+▶ 5. 数据库紧急维护 (Python 一行流替代 sqlite3 命令行，注意对齐实际路径)
+  - 查询设备数 : python3 -c "import sqlite3; print(sqlite3.connect('track_history.db').execute('SELECT COUNT(DISTINCT device_id) FROM reports').fetchone()[0])"
+  - 清理并压缩: python3 -c "import sqlite3; c=sqlite3.connect('track_history.db'); c.execute(\"DELETE FROM reports WHERE device_id LIKE 'heavy_%'\"); c.commit(); c.execute('VACUUM'); print('VACUUM Done')"
+
+▶ 6. 远程陪伴媒体推送排错（v2.1 新增）
+  - 确认上传目录存在 : ls -lh uploads/media/
+  - 确认静态访问可达 : curl -I http://127.0.0.1:8080/uploads/media/<文件名>
+  - 若视频不播放     : 检查手机端是否支持该编码（建议 H.264/AAC 的 .mp4）
+  - 若图片不显示     : 检查浏览器控制台，确认返回 Content-Type 是否与后缀一致
+
+▶ 7. 远程陪伴面板入口（v2.2 变更）
+  - 原常驻面板已改为按钮折叠式，入口在「🗣️ 局域网对讲机」右侧的「👨‍👩‍👧 远程陪伴」按钮
+  - 若家属反馈“找不到”，确认按钮是否因浏览器缓存显示旧版，强制刷新（Ctrl+F5）即可
+
+============================================================
+"""
+
+
+# ===== 上报数据保留策略 =====
+REPORTS_KEEP_RAW_DAYS = 30        # raw_json 保留天数
+REPORTS_KEEP_NEARBY_DAYS = 90     # nearby_wifi_json 保留天数
+REPORTS_RAW_MAX_BYTES = 8192      # raw_json 单条最大字节
+REPORTS_EXT_MAX_BYTES = 4096      # ext_json 单条最大字节
+
+# ===== 清理策略 =====
+CLEAN_OFFLINE_THRESHOLD_MS = 2 * 3600 * 1000    # "清理全部离线设备"阈值：2 小时
+MANAGE_OFFLINE_THRESHOLD_S = CLEAN_OFFLINE_THRESHOLD_MS // 1000  # 设备管理统一离线阈值：2 小时
+
+PORT = _read_configured_port("DF_HTTP_PORT", 8080)
+HEALTH_PORT = _read_configured_port("DF_HEALTH_PORT", 8081)
+if PORT == HEALTH_PORT:
+    raise ValueError("DF_HTTP_PORT and DF_HEALTH_PORT must be different")
+# ★ 2026-11-20 [P0] HTTP 请求边界：请求头与请求体分别限额，避免慢速/超大请求长期占用 worker。
+HTTP_MAX_HEADER_BYTES = 64 * 1024
+HTTP_MAX_BODY_BYTES = 32 * 1024 * 1024  # 媒体上传仍可用，统一上限 32MB
+UDP_LISTENING = False
+# ★★ FIX-1B 2026-11-19：把"设备口令"与"控制口令"彻底拆开。
+#   FIX-1 的坑：DF_AUTH_TOKEN 一个变量同时管三处——
+#     ① 设备上报（/api/report、/api/message、/api/upload_log）
+#     ② UDP 信令里的 RESCUE_SECRET（手机端逐包校验第二段，不对就丢包）
+#     ③ 新增的控制面鉴权（/api/control）
+#   现场存量 APK 把出厂值 your_private_secret_key 硬编码在包里，而服务端 config 下发
+#   字段里根本没有 token（只有 report_interval_seconds / accuracy_mode / next_server_url
+#   / next_config_url / hide_icon），即不存在"把新口令推给手机"的通道。
+#   所以 ①② 一旦改动 = 全部旧设备瞬间 403 + UDP 信令静默失效（就是你遇到的现象）。
+#   真正该轮换的只有 ③ —— 本行给它新增独立变量 DF_CONTROL_TOKEN。
+DEFAULT_DEVICE_TOKEN = "your_private_secret_key"
+# ① 设备侧 HTTP 上报口令：请保持出厂值，除非你已把所有手机升到新 APK
+AUTH_TOKEN = (os.environ.get("DF_DEVICE_TOKEN") or os.environ.get("DF_AUTH_TOKEN")
+              or DEFAULT_DEVICE_TOKEN)
+# ② UDP 密钥：不再继承 AUTH_TOKEN，只认 DF_RESCUE_SECRET，默认出厂值
+RESCUE_SECRET = os.environ.get("DF_RESCUE_SECRET") or DEFAULT_DEVICE_TOKEN
+# ③ 控制面孔令：唯一应该设置的变量。未设置时回退到设备口令（兼容旧部署，行为不变）
+CONTROL_TOKEN = os.environ.get("DF_CONTROL_TOKEN") or AUTH_TOKEN
+CONTROL_TOKEN_FROM_ENV = bool(os.environ.get("DF_CONTROL_TOKEN"))
+# 控制面鉴权开关，默认开启；DF_CONTROL_AUTH=0 仅作紧急回退用
+CONTROL_AUTH_ENABLED = (os.environ.get("DF_CONTROL_AUTH", "1") != "0")
+# 可选：/api/control 来源 IP 前缀白名单（逗号分隔，如 "192.168.,10.0."），空=不限。
+#   设备口令是写进源码的公开值，这道防线才真正把控制面从"整个内网"收到"管理员那台机"。
+CONTROL_IP_ALLOWLIST = [x.strip() for x in os.environ.get("DF_CONTROL_ALLOW_IPS", "").split(",") if x.strip()]
+# 告警口径改针对"控制面孔令"，不再诱导你去改设备口令
+USING_DEFAULT_CREDENTIALS = (CONTROL_TOKEN == DEFAULT_DEVICE_TOKEN)
+DEVICE_TOKEN_IS_DEFAULT = (AUTH_TOKEN == DEFAULT_DEVICE_TOKEN and RESCUE_SECRET == DEFAULT_DEVICE_TOKEN)
+
+def _claim_chat_message(sender, message_id, content):
+    """Persist body and ID atomically in a receiver-specific namespace before ACK."""
+    key = str(message_id or content or "")
+    if not key: return None
+    now = time.time()
+    display_time = datetime.datetime.now().strftime("%H:%M:%S")
+    try:
+        with CHAT_DEDUP_LOCK:
+            conn = sqlite3.connect(CHAT_DEDUP_DB, timeout=5)
+            try:
+                conn.execute("PRAGMA busy_timeout=5000")
+                conn.execute("""CREATE TABLE IF NOT EXISTS received_chat_messages (
+                    receiver_scope TEXT NOT NULL, sender TEXT NOT NULL, message_key TEXT NOT NULL,
+                    content TEXT NOT NULL, received_at REAL NOT NULL, display_time TEXT NOT NULL,
+                    PRIMARY KEY(receiver_scope, sender, message_key))""")
+                conn.execute("BEGIN IMMEDIATE")
+                cur = conn.execute("""INSERT OR IGNORE INTO received_chat_messages
+                    (receiver_scope,sender,message_key,content,received_at,display_time) VALUES(?,?,?,?,?,?)""",
+                    ("server2", str(sender), key, str(content), now, display_time))
+                claim = validate_incoming_message_claim(
+                    conn, cur.rowcount, "server2", str(sender), key, str(content))
+                if claim is None:
+                    conn.rollback()
+                    with print_lock:
+                        print("⚠️ server2 message_id payload conflict; refusing stored ACK")
+                    return None
+                conn.commit()
+                return claim
+            finally: conn.close()
+    except Exception as e:
+        with print_lock: print(f"⚠️ 聊天消息持久化失败，本条不确认: {type(e).__name__}")
+        return None
+def _restore_chat_history():
+    """Restore only this receiver's last 100 persisted chat messages."""
+    try:
+        conn = sqlite3.connect(CHAT_DEDUP_DB, timeout=5)
+        try:
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("""CREATE TABLE IF NOT EXISTS received_chat_messages (
+                receiver_scope TEXT NOT NULL, sender TEXT NOT NULL, message_key TEXT NOT NULL,
+                content TEXT NOT NULL, received_at REAL NOT NULL, display_time TEXT NOT NULL,
+                PRIMARY KEY(receiver_scope, sender, message_key))""")
+            rows = conn.execute("SELECT display_time,sender,content FROM received_chat_messages WHERE receiver_scope=? ORDER BY received_at DESC LIMIT 100", ("server2",)).fetchall()
+            return [{"time": r[0], "sender": r[1], "content": r[2]} for r in reversed(rows)]
+        finally: conn.close()
+    except Exception as e:
+        with print_lock: print(f"⚠️ 对讲历史恢复失败: {type(e).__name__}")
+        return []
+
+# ===== 版本 =====
+BUILD_VERSION = "20261212-ports-r7"
+PROTOCOL_VERSION = 2
+
+GLOBAL_DEFAULT_CONFIG = {
+    "report_interval_seconds": 1800,
+    "accuracy_mode": "coarse",
+    "next_server_url": "",
+    "next_config_url": "",
+    "hide_icon": True
+}
+
+ALL_DEVICES_STATUS = {}
+CHAT_MESSAGES = []
+print_lock = threading.Lock()
+state_lock = threading.RLock()
+
+SERVER2_DIAG_LOGGER = logging.getLogger("devicefinder.server2.diag")
+_SERVER2_DIAG_LOG_LOCK = threading.Lock()
+_SERVER2_DIAG_LOG_MAX_BYTES = 4 * 1024 * 1024
+_SERVER2_DIAG_LOG_BACKUP_COUNT = 4
+_SERVER2_DIAG_SENSITIVE_KEYS = (
+    "body", "content", "payload", "secret", "token", "password",
+    "nonce", "auth", "raw_packet", "envelope"
+)
+
+
+def _sanitize_server2_diag_value(value):
+    if isinstance(value, dict):
+        return {
+            str(key): _sanitize_server2_diag_value(item)
+            for key, item in value.items()
+            if not any(marker in str(key).lower() for marker in _SERVER2_DIAG_SENSITIVE_KEYS)
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_server2_diag_value(item) for item in value]
+    if isinstance(value, str):
+        return value if len(value) <= 512 else value[:512] + "…"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)[:512]
+
+
+def _format_server2_diag_event(event, fields):
+    safe_fields = {
+        str(key): _sanitize_server2_diag_value(value)
+        for key, value in fields.items()
+        if not any(marker in str(key).lower() for marker in _SERVER2_DIAG_SENSITIVE_KEYS)
+    }
+    return "{} {}".format(str(event), json.dumps(
+        safe_fields, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str))
+
+
+def _build_server2_diag_handler(path, max_bytes=_SERVER2_DIAG_LOG_MAX_BYTES,
+                                backup_count=_SERVER2_DIAG_LOG_BACKUP_COUNT):
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    handler = RotatingFileHandler(
+        path, maxBytes=int(max_bytes), backupCount=int(backup_count),
+        encoding="utf-8", delay=True)
+    handler.setFormatter(logging.Formatter(
+        "%(asctime)s | %(levelname)s | %(message)s"))
+    return handler
+
+
+def _configure_server2_diag_logger(path=None, force=False):
+    with _SERVER2_DIAG_LOG_LOCK:
+        if SERVER2_DIAG_LOGGER.handlers and not force:
+            return SERVER2_DIAG_LOGGER
+        if force:
+            for old_handler in list(SERVER2_DIAG_LOGGER.handlers):
+                SERVER2_DIAG_LOGGER.removeHandler(old_handler)
+                try:
+                    old_handler.close()
+                except Exception:
+                    pass
+        configured_path = path or os.environ.get("DF_SERVER2_DIAG_LOG_PATH")
+        if not configured_path:
+            configured_path = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "server2_runtime.log")
+        try:
+            SERVER2_DIAG_LOGGER.addHandler(_build_server2_diag_handler(configured_path))
+            SERVER2_DIAG_LOGGER.setLevel(logging.INFO)
+            SERVER2_DIAG_LOGGER.propagate = False
+        except Exception as exc:
+            with print_lock:
+                print("⚠️ server2 diagnostic file logger unavailable: " + type(exc).__name__)
+        return SERVER2_DIAG_LOGGER
+
+
+def _diag_event(event, level=logging.INFO, **fields):
+    try:
+        if not SERVER2_DIAG_LOGGER.handlers:
+            _configure_server2_diag_logger()
+        SERVER2_DIAG_LOGGER.log(level, "%s", _format_server2_diag_event(event, fields))
+    except Exception:
+        # Diagnostics must never take down the UDP/HTTP service.
+        return
+
+
+def _server2_interface_snapshot():
+    try:
+        __import__("psutil")
+    except ImportError:
+        return [{"error": "psutil_unavailable"}]
+    try:
+        return [{
+            "interface": path.interface_name,
+            "address": path.address,
+            "prefix": path.prefix_length,
+            "broadcast": path.broadcast_address,
+            "interface_flags": path.interface_flags
+        } for path in enumerate_ipv4_paths()]
+    except Exception as exc:
+        return [{"error": type(exc).__name__}]  # ★ 升级：RLock 防止意外嵌套导致死锁
+
+# ★★★ 新增：数据库写锁，防止高并发写入时 SQLite 锁死 2026-11-05 14:30★★★
+db_write_lock = threading.Lock()
+
+LAST_MSG_INFO = {}
+LAST_MSG_INFO_MAX = 100
+LAST_MSG_INFO_TTL = 10.0
+CHAT_DEDUP_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3")
+CHAT_DEDUP_LOCK = threading.Lock()
+UDP_LISTENER_SOCKET = None
+_V2_STOP_EVENT = threading.Event()
+# Set only while the primary UDP socket is published; lets recovery sleep without polling.
+_V2_LISTENER_READY_EVENT = threading.Event()
+
+_ACTIVE_PEER_DISCOVERY_LOCK = threading.Lock()
+_LAST_ACTIVE_PEER_DISCOVERY_AT = 0.0
+_ACTIVE_PEER_DISCOVERY_COOLDOWN_S = 5.0
+
+
+def request_active_peer_discovery():
+    """Send one throttled LAN HELLO burst when the talk page is opened/refreshed."""
+    global _LAST_ACTIVE_PEER_DISCOVERY_AT
+    with _ACTIVE_PEER_DISCOVERY_LOCK:
+        now = time.monotonic()
+        if now - _LAST_ACTIVE_PEER_DISCOVERY_AT < _ACTIVE_PEER_DISCOVERY_COOLDOWN_S:
+            _diag_event("active_peer_discovery", status="throttled",
+                        cooldown_seconds=_ACTIVE_PEER_DISCOVERY_COOLDOWN_S)
+            return {"status": "throttled", "sent": 0}
+        sock = UDP_LISTENER_SOCKET
+        if sock is None:
+            _diag_event("active_peer_discovery", status="not_ready", reason="socket_missing")
+            return {"status": "not_ready", "sent": 0}
+        try:
+            if sock.fileno() < 0:
+                return {"status": "not_ready", "sent": 0}
+        except Exception:
+            return {"status": "not_ready", "sent": 0}
+        # Use only explicit interface broadcast addresses; limited broadcast is a
+        # bounded fallback when interface enumeration is unavailable.
+        addresses = _lan_discovery_broadcast_addresses()
+        sent = send_startup_peer_beacon(
+            sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
+            UDP_LISTEN_PORT, [port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT], addresses,
+            db_path=CHAT_DEDUP_DB, receiver_scope="server2")
+        _LAST_ACTIVE_PEER_DISCOVERY_AT = now
+        _diag_event("active_peer_discovery", status="ok" if sent else "unavailable",
+                    sent=sent, broadcast_addresses=list(addresses),
+                    interfaces=_server2_interface_snapshot(),
+                    destination_ports=[port for port in LAN_CHAT_DISCOVERY_PORTS if port != UDP_LISTEN_PORT])
+        return {"status": "ok" if sent else "unavailable", "sent": sent}
+UDP_CHAT_SEND_LOCK = threading.Lock()
+_V2_RECOVERY_RETRY_PEERS = set()
+_V2_FRAGMENT_WINDOW_PEERS = set()
+_V2_RECOVERY_RETRY_LOCK = threading.Lock()
+_V2_RECOVERY_WAKE_EVENT = threading.Event()
+_V2_RECOVERY_INFLIGHT = set()
+_V2_RECOVERY_WORKER_STARTED = False
+_V2_RECOVERY_SCHEMA_READY = False
+
+
+CHAT_MESSAGES.extend(_restore_chat_history())
+
+UPLOAD_LOG_DIR = "uploads/logs"
+os.makedirs(UPLOAD_LOG_DIR, exist_ok=True)
+
+# ★ v2.1 新增：媒体上传目录（图片/视频）
+UPLOAD_MEDIA_DIR = "uploads/media"
+os.makedirs(UPLOAD_MEDIA_DIR, exist_ok=True)
+
+# ===== HTTP 下行指令队列 =====
+PENDING_COMMANDS = {}
+CMD_TTL_SECONDS = 86400
+# ★ 2026-11-18 补丁A：展示类指令 TTL 由 86400 压到 600
+#   原因：客户端改成"未渲染成功不 ack"（CompanionModule/TrackingService 补丁）后，失败指令会留在队列反复重投。
+#   展示类（图片/视频/音频/网页/陪伴开关）过期即失去意义，留 24h 会让老人机一天内被同一张图反复弹屏。
+# ★ 2026-11-18 [A档修正] 原补丁A 写的是 600，在「不换 TrackingService」的组合下会直接丢指令，故上调：
+#   依据：本文件 147 行 report_interval_seconds 默认 1800，且 device_log.txt 155/188 行实证
+#   「距上次成功上报 30 分钟，强制触发一次」→ 手机最长 1800s 才取一次队列。
+#   原版 TrackingService 只在上报时取 pending 指令，600s < 1800s ⇒ push_photo 还没被取走就过期删除，
+#   服务端日志只有「📋 [HTTP队列] +push_photo」再无任何后续，表现即「推了永远不显示」。
+#   取 7200 = 覆盖 2 个完整上报周期。等将来上了「未渲染成功不 ack」的客户端(C档)，
+#   失败指令会被主动重投，届时可把它调回 600~1800 以抑制反复弹屏。
+DISPLAY_CMD_TTL_SECONDS = 7200
+DISPLAY_ACTIONS = {"push_photo", "push_video", "push_audio", "push_web",
+                   "companion_on", "companion_off"}
+
+def cmd_ttl_for(action):
+    """按指令类型返回 TTL：展示类 600s，其余（上报/告警/留言/配置）维持 86400s"""
+    return DISPLAY_CMD_TTL_SECONDS if (action in DISPLAY_ACTIONS) else CMD_TTL_SECONDS
+
+# ★ 2026-11-18 补丁B：UDP 重发包数预算（原先 all 全推一次最多打出 27 份重复信令，日志已实证）
+UDP_ROUNDS_BROADCAST = 2      # 广播/子网广播 每目标重发轮次（原 3）
+UDP_ROUNDS_UNICAST   = 1      # 单播 每目标重发轮次（原 2）
+UDP_TOTAL_PACKET_BUDGET = 4   # 单次 smart_send 总包数上限，超过则退化为一次广播
+CMD_MAX_PER_DEVICE = 50
+_cmd_lock = threading.Lock()
+
+HTTP_SUPPORTED_ACTIONS = {
+    "force_report", "play_alarm", "custom_msg", "chat_msg",
+    "change_server", "change_config", "clear_history", "clear_chat",
+    "lock_chat", "unlock_chat", "set_sms_num", "set_cloud_log",
+    "upload_log", "locate_once", "scan_wifi", "restart_udp", "test_low_battery",
+    # ★ 2026-11-07 [P1-3/P2]
+    "elder_mode",
+    "companion_on", "companion_off", "push_photo", "push_video", # ★ 2026-11-13 新增陪伴插件白名单
+    "push_audio", "push_web"  # ★ v2.6 2026-11-18 强力挂载新特权
+}
+
+# ===== 允许的媒体后缀白名单（v2.1）=====
+ALLOWED_MEDIA_EXTS = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.mp4', '.webm', '.mkv',
+                     '.mp3', '.aac', '.m4a', '.wav', '.ogg', '.wma', '.html', '.h5'}
+
+
+# ===== reports 表字段声明 =====
+REPORTS_COLUMNS = [
+    ("id",                     "INTEGER PRIMARY KEY AUTOINCREMENT"),
+    ("device_id",              "TEXT NOT NULL"),
+    ("timestamp",              "INTEGER NOT NULL"),
+    ("received_at",            "INTEGER NOT NULL"),
+    ("day_str",                "TEXT"),
+    ("hour",                   "INTEGER"),
+    ("weekday",                "INTEGER"),
+    ("battery_level",          "INTEGER"),
+    ("is_charging",            "INTEGER"),
+    ("battery_temp_c",         "REAL"),
+    ("battery_voltage_mv",     "INTEGER"),
+    ("wifi_ssid",              "TEXT"),
+    ("wifi_bssid",             "TEXT"),
+    ("wifi_rssi",              "INTEGER"),
+    ("local_ip",               "TEXT"),
+    ("source_ip",              "TEXT"),
+    ("network_type",           "TEXT"),
+    ("network_subtype",        "TEXT"),
+    ("network_subnet_prefix",  "TEXT"),
+    ("network_interface",      "TEXT"),
+    ("network_transport",      "TEXT"),
+    ("network_validated",      "INTEGER"),
+    ("network_changed_at",     "INTEGER"),
+    ("has_internet",           "INTEGER"),
+    ("sim_state",              "TEXT"),
+    ("sim_operator",           "TEXT"),
+    ("is_screen_on",           "INTEGER"),
+    ("is_screen_locked",       "INTEGER"),
+    ("airplane_mode",          "INTEGER"),
+    ("ringer_mode",            "TEXT"),
+    ("volume_alarm",           "INTEGER"),
+    ("unlock_count_since_boot","INTEGER"),
+    ("chat_locked",            "INTEGER"),
+    ("elder_mode",             "INTEGER"),
+    ("os_version",             "TEXT"),
+    ("uptime_ms",              "INTEGER"),
+    ("lat",                    "REAL"),
+    ("lng",                    "REAL"),
+    ("accuracy",               "REAL"),
+    ("location_provider",      "TEXT"),
+    ("location_time",          "INTEGER"),
+    ("location_age_s",         "INTEGER"),
+    ("recent_locations_json",  "TEXT"),
+    ("nearby_wifi_count",      "INTEGER"),
+    ("nearby_wifi_json",       "TEXT"),
+    ("raw_json",               "TEXT"),
+    ("ext_json",               "TEXT"),
+    ("build_version",          "TEXT"),
+    ("protocol_version",       "INTEGER"),
+    
+    # 🌟 2026-11-18 终极合流：完整补齐远程陪伴插件「全链路全状态」落库物理字段
+    ("companion_enabled",      "INTEGER"), # 陪伴模式总开关状态 (1:开启, 0:关闭)
+    ("push_photo_url",         "TEXT"),    # 当前全屏挂载的图片 URL 地址
+    ("push_video_url",         "TEXT"),    # 当前循环播放的视频/直播源 URL 地址
+    ("push_audio_url",         "TEXT"),    # 当前后台硬解的纯音频/网络广播 URL 地址
+    ("push_web_url",           "TEXT"),    # 当前全屏常驻的网页/H5 看板 URL 地址
+
+    # ★ 2026-11-20 [B2/低危2] 新增：客户端离线队列幂等键（原混在 ext_json / raw_json 里白占截断预算，
+    #   现独立成列并建索引，用于「整批重发」场景的前向去重）。init_db 会自动 ALTER TABLE 补列。
+    ("queue_id",               "TEXT")
+]
+
+# ★ 修复：补上缺失的 REPORTS_INDEXES 定义（原代码在 init_db 中遍历它却从未定义，导致启动即 NameError）
+REPORTS_INDEXES = [
+    ("idx_reports_device_ts", "ON reports (device_id, timestamp)"),
+    ("idx_reports_timestamp", "ON reports (timestamp)"),
+    ("idx_reports_day_str",   "ON reports (day_str)"),
+    ("idx_reports_queue_id",  "ON reports (device_id, queue_id)"),   # ★ 2026-11-20 [B2/P1] 设备维度幂等查重用
+]
+
+def _parse_bool_val(v):
+    """严格解析布尔/整型状态，避免 0 == False 导致 0 被转为 None"""
+    if v is None:
+        return None
+    if v is True or v == 1:
+        return 1
+    if v is False or v == 0:
+        return 0
+    return None
+
+
+def init_db():
+    conn = sqlite3.connect('track_history.db', timeout=10)
+    c = conn.cursor()
+    c.execute('''CREATE TABLE IF NOT EXISTS history
+                 (device_id TEXT, lat REAL, lng REAL, timestamp INTEGER)''')
+    # ★ 2026-11-20 [B2] 配套 save_history 幂等查重的索引，避免去重 SELECT 退化为全表扫描
+    # ★ 2026-11-20 [P1] 索引创建失败不能静默吞掉：启动日志必须暴露数据库结构问题。
+    c.execute("CREATE INDEX IF NOT EXISTS idx_history_device_ts ON history (device_id, timestamp)")
+    c.execute('''CREATE TABLE IF NOT EXISTS messages
+                 (device_id TEXT, msg_time TEXT, message TEXT, timestamp INTEGER)''')
+    # ★ 2026-11-20 [P0] HTTP 下行指令持久化：进程重启后恢复未过期、未确认的指令。
+    c.execute('''CREATE TABLE IF NOT EXISTS pending_commands
+                 (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, action TEXT NOT NULL,
+                  payload TEXT, created_at REAL NOT NULL)''')
+    c.execute("CREATE INDEX IF NOT EXISTS idx_pending_commands_device ON pending_commands (device_id, created_at)")
+    # ★ v2.5.13：设备执行反馈独立持久化；command_id + device_id 联合幂等，兼容旧版 executed_ids。
+    c.execute('''CREATE TABLE IF NOT EXISTS command_feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL, device_id TEXT NOT NULL, action TEXT, status TEXT NOT NULL, detail TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL, UNIQUE(command_id, device_id))''')
+    c.execute("CREATE INDEX IF NOT EXISTS idx_command_feedback_device_time ON command_feedback (device_id, updated_at DESC)")
+    c.execute('''CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS device_delete_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, action TEXT NOT NULL, scope TEXT NOT NULL, actor_ip TEXT, created_at INTEGER NOT NULL, result TEXT NOT NULL)''')
+    col_defs = ", ".join(f"{name} {typ}" for name, typ in REPORTS_COLUMNS)
+    c.execute(f"CREATE TABLE IF NOT EXISTS reports ({col_defs})")
+    try:
+        existing = {row[1] for row in c.execute("PRAGMA table_info(reports)").fetchall()}
+        for name, typ in REPORTS_COLUMNS:
+            if name in existing:
+                continue
+            if "PRIMARY KEY" in typ.upper() or "NOT NULL" in typ.upper():
+                continue
+            try:
+                c.execute(f"ALTER TABLE reports ADD COLUMN {name} {typ}")
+            except Exception as e:
+                print(f"⚠️ [reports] 迁移列 {name} 失败: {e}")
+    except Exception as e:
+        print(f"⚠️ [reports] PRAGMA table_info 失败: {e}")
+    for idx_name, idx_def in REPORTS_INDEXES:
+        try:
+            c.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} {idx_def}")
+        except Exception as e:
+            print(f"❌ [reports] 索引 {idx_name} 创建失败: {e}")
+            raise
+    # ★ 2026-11-20 [P1] 旧版 idx_reports_queue_id 只有 queue_id 单列；升级为设备+幂等键联合索引。
+    try:
+        queue_index_cols = [row[2] for row in c.execute("PRAGMA index_info(idx_reports_queue_id)").fetchall()]
+        if queue_index_cols != ["device_id", "queue_id"]:
+            c.execute("DROP INDEX IF EXISTS idx_reports_queue_id")
+            c.execute("CREATE INDEX idx_reports_queue_id ON reports (device_id, queue_id)")
+    except Exception as e:
+        print(f"❌ [reports] queue_id 联合索引迁移失败: {e}")
+        raise
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=10000")
+    except Exception:
+        pass
+    conn.commit()
+    conn.close()
+
+
+if hasattr(signal, 'SIGUSR1') and hasattr(faulthandler, 'register'):
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
+init_db()
+
+
+def _load_offline_threshold():
+    global CLEAN_OFFLINE_THRESHOLD_MS, MANAGE_OFFLINE_THRESHOLD_S
+    try:
+        conn = sqlite3.connect('track_history.db', timeout=10)
+        row = conn.execute("SELECT value FROM app_settings WHERE key='offline_threshold_s'").fetchone()
+        conn.close()
+        if row:
+            seconds = int(row[0])
+            if 300 <= seconds <= 604800:
+                MANAGE_OFFLINE_THRESHOLD_S = seconds
+                CLEAN_OFFLINE_THRESHOLD_MS = seconds * 1000
+    except Exception as e:
+        print(f"⚠️ [配置] 读取离线阈值失败，继续使用默认值: {e}")
+
+
+def _set_offline_threshold(seconds):
+    global CLEAN_OFFLINE_THRESHOLD_MS, MANAGE_OFFLINE_THRESHOLD_S
+    try:
+        seconds = int(seconds)
+    except (TypeError, ValueError):
+        return False
+    if seconds < 300 or seconds > 604800:
+        return False
+    with db_write_lock:
+        conn = sqlite3.connect('track_history.db', timeout=10)
+        try:
+            conn.execute("INSERT INTO app_settings(key,value) VALUES('offline_threshold_s',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(seconds),))
+            conn.commit()
+        finally:
+            conn.close()
+    MANAGE_OFFLINE_THRESHOLD_S = seconds
+    CLEAN_OFFLINE_THRESHOLD_MS = seconds * 1000
+    return True
+
+
+def _record_device_delete_audit(dev_id, action, actor_ip, result):
+    try:
+        with db_write_lock:
+            conn = sqlite3.connect('track_history.db', timeout=10)
+            try:
+                conn.execute("INSERT INTO device_delete_audit(device_id,action,scope,actor_ip,created_at,result) VALUES(?,?,?,?,?,?)",
+                             (str(dev_id), str(action), "device_list_only", str(actor_ip or ""), int(time.time() * 1000), str(result)))
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception as e:
+        with print_lock:
+            print(f"⚠️ [设备删除审计] 写入失败 {dev_id}: {e}")
+
+
+_load_offline_threshold()
+
+
+# ==================== save_report ====================
+
+def _insert_history_with_conn(conn, dev_id, lat, lng, ts):
+    """★ 2026-11-20 [P1] 在当前 reports 事务内写入轨迹点，避免两张表一成一败。"""
+    if lat is None or lng is None:
+        return
+    dup = conn.execute(
+        "SELECT 1 FROM history WHERE device_id=? AND timestamp=? AND lat=? AND lng=? LIMIT 1",
+        (dev_id, ts, lat, lng)).fetchone()
+    if not dup:
+        conn.execute("INSERT INTO history (device_id, lat, lng, timestamp) VALUES (?, ?, ?, ?)",
+                      (dev_id, lat, lng, ts))
+
+
+def save_report(dev_id, data, source_ip):
+    """完整上报落库；True=新写入或幂等重复（均可确认），False=确实未落库。"""
+    try:
+        received_at = data.get("received_at", 0) or int(datetime.datetime.now().timestamp() * 1000)
+        ts = data.get("timestamp", 0) or 0
+        if not isinstance(ts, (int, float)) or ts < 1000000000000 or ts > received_at + 86400000:
+            ts = received_at
+        ts = int(ts)
+        received_at = int(received_at)
+        dt = datetime.datetime.fromtimestamp(ts / 1000.0)
+
+        battery = data.get("battery") or {}
+        batt_level = battery.get("level")
+        if not isinstance(batt_level, int):
+            try: batt_level = int(batt_level)
+            except (TypeError, ValueError): batt_level = None
+        is_charging = _parse_bool_val(battery.get("is_charging"))
+        batt_temp = battery.get("temp_c")
+        if not isinstance(batt_temp, (int, float)): batt_temp = None
+        batt_volt = battery.get("voltage_mv")
+        if not isinstance(batt_volt, int): batt_volt = None
+
+        network = data.get("network") or {}
+        wifi_ssid = (network.get("wifi_ssid") or "").strip()
+        wifi_bssid = (network.get("wifi_bssid") or "").strip() or None
+        local_ip = (network.get("local_ip") or "").strip() or None
+        wifi_rssi = network.get("wifi_rssi")
+        if not isinstance(wifi_rssi, int):
+            try: wifi_rssi = int(wifi_rssi)
+            except (TypeError, ValueError): wifi_rssi = None
+        net_subtype = network.get("network_subtype") or None
+        network_subnet_prefix = network.get("subnet_prefix") or network.get("network_subnet_prefix") or None
+        network_interface = network.get("interface_name") or network.get("network_interface") or None
+        network_transport = network.get("transport") or network.get("network_transport") or None
+        network_validated = _parse_bool_val(network.get("validated"))
+        network_changed_at = network.get("changed_at")
+        if isinstance(network_changed_at, bool) or not isinstance(network_changed_at, int) or network_changed_at <= 0:
+            network_changed_at = None
+        has_internet = _parse_bool_val(network.get("has_internet"))
+        # 只接受格式正确的 IPv4 CIDR；不将未经验证的字符串用于路由计算。
+        try:
+            if network_subnet_prefix:
+                network_subnet_prefix = str(ipaddress.ip_network(str(network_subnet_prefix), strict=False))
+                if ipaddress.ip_network(network_subnet_prefix).version != 4:
+                    network_subnet_prefix = None
+        except Exception:
+            network_subnet_prefix = None
+        if not isinstance(network_interface, str): network_interface = None
+        else: network_interface = network_interface[:64]
+        if not isinstance(network_transport, str): network_transport = None
+        else: network_transport = network_transport[:32]
+        if isinstance(net_subtype, str): net_subtype = net_subtype[:64]
+        else: net_subtype = None
+
+        reported_net_type = network.get("network_type") or network.get("transport")
+        if isinstance(reported_net_type, str) and reported_net_type.upper() in ("WIFI", "MOBILE", "ETHERNET", "OTHER", "OFFLINE"):
+            net_type = reported_net_type.upper()
+        elif wifi_ssid and wifi_ssid not in ("UNKNOWN", "OFF", "<unknown ssid>"):
+            net_type = "WiFi"
+        elif local_ip and not local_ip.startswith("127.") and local_ip != "0.0.0.0":
+            net_type = "MOBILE"
+        else:
+            net_type = "离线"
+
+        sim_state = data.get("sim_state")
+        if not isinstance(sim_state, str): sim_state = None
+        sim_operator = data.get("sim_operator")
+        if not isinstance(sim_operator, str): sim_operator = None
+
+        ringer_mode = data.get("ringer_mode")
+        if not isinstance(ringer_mode, str): ringer_mode = None
+        volume_alarm = data.get("volume_alarm")
+        if not isinstance(volume_alarm, int): volume_alarm = None
+        unlock_cnt = data.get("unlock_count_since_boot")
+        if not isinstance(unlock_cnt, int): unlock_cnt = None
+        
+        is_screen_locked = _parse_bool_val(data.get("is_screen_locked"))
+        airplane_mode = _parse_bool_val(data.get("airplane_mode"))
+
+        loc = data.get("location") or {}
+        def _num(v):
+            if v is None: return None
+            try:
+                f = float(v)
+                if f != f or f in (float('inf'), float('-inf')): return None
+                return f
+            except (TypeError, ValueError): return None
+
+        lat = _num(loc.get("latitude")); lng = _num(loc.get("longitude"))
+        if lat is None or not (-90 <= lat <= 90): lat = None
+        if lng is None or not (-180 <= lng <= 180): lng = None
+        if lat is None or lng is None: lat = lng = None
+        accuracy = _num(loc.get("accuracy"))
+        if accuracy is not None and (accuracy < 0 or accuracy > 100000): accuracy = None
+        loc_time = loc.get("time")
+        if not isinstance(loc_time, int) or loc_time <= 0: loc_time = None
+        loc_age_s = loc.get("age_s")
+        if not isinstance(loc_age_s, int) or loc_age_s < 0: loc_age_s = None
+
+        recent_locs = data.get("recent_locations")
+        recent_locs_json = None
+        if isinstance(recent_locs, list) and recent_locs:
+            try: recent_locs_json = json.dumps(recent_locs, ensure_ascii=False)[:4000]
+            except Exception: pass
+
+        nearby = data.get("nearby_wifi") or []
+        if not isinstance(nearby, list): nearby = []
+        nearby_json = None
+        if nearby:
+            try: nearby_json = json.dumps(nearby, ensure_ascii=False)[:8000]
+            except Exception: pass
+
+        # ★ 2026-11-20 [低危2] _queue_id 是客户端离线队列的本地字段，只用于补发幂等去重，
+        #   不再随 raw_json 落库（旧版把它当业务字段存进原始列，白占截断预算）
+        queue_id = data.get("_queue_id")
+        if not isinstance(queue_id, str) or not queue_id.strip():
+            queue_id = None
+        else:
+            queue_id = queue_id.strip()[:64]
+
+        raw_src = {k: v for k, v in data.items() if k != "_queue_id"} if queue_id else data
+        raw_json = None
+        try: raw_json = json.dumps(raw_src, ensure_ascii=False)[:REPORTS_RAW_MAX_BYTES]
+        except Exception: pass
+
+        # 1) declared_keys 增加 5 个陪伴字段，避免重复存入 ext_json
+        declared_keys = {
+            "device_id", "timestamp", "received_at", "battery", "network",
+            "location", "nearby_wifi", "recent_locations", "is_screen_on",
+            "chat_locked", "elder_mode", "os_version", "uptime_ms",
+            "sim_state", "sim_operator", "ringer_mode", "volume_alarm",
+            "unlock_count_since_boot", "is_screen_locked", "airplane_mode",
+            "token", "last_executed_cmd_ids", "_queue_id",  # ★ 2026-11-20 [低危2] 本地幂等键不入 ext_json
+            "companion_enabled", "push_photo_url", "push_video_url",
+            "push_audio_url", "push_web_url"
+        }
+        # 放在 save_report() 构造各字段的位置（如 os_version / uptime_ms 附近）
+        companion_enabled = _parse_bool_val(data.get("companion_enabled"))
+
+        def _clean_url_str(v):
+            if isinstance(v, str):
+                s = v.strip()
+                return s if s else None
+            return None
+
+        push_photo_url = _clean_url_str(data.get("push_photo_url"))
+        push_video_url = _clean_url_str(data.get("push_video_url"))
+        push_audio_url = _clean_url_str(data.get("push_audio_url"))
+        push_web_url   = _clean_url_str(data.get("push_web_url"))
+        extra = {k: v for k, v in data.items() if k not in declared_keys}
+        ext_json = None
+        if extra:
+            try: ext_json = json.dumps(extra, ensure_ascii=False)[:REPORTS_EXT_MAX_BYTES]
+            except Exception: pass
+
+        # ★★★ 核心修改：加锁写入，排队执行，防止多线程并发写导致 database is locked 2026-11-05 14:30★★★
+        with db_write_lock:
+            conn = sqlite3.connect('track_history.db', timeout=10)
+            try:
+                conn.execute("PRAGMA busy_timeout=10000")
+                # ★ 2026-11-20 [B2] 幂等去重：客户端批量补发在「服务端已入库但响应超时 / JSON 不可解析」
+                #   时会把整批再发一遍（postReportBatchDirectly 返回 accepted=0 → 逐条降级重发），
+                #   reports 此前没有任何幂等键 → 同一条记录重复入库。现按客户端入队时注入的
+                #   _queue_id 前向查重，命中即跳过写入（对客户端仍按 accepted 确认，语义不变）。
+                dup = None
+                if queue_id:
+                    dup = conn.execute("SELECT 1 FROM reports WHERE device_id=? AND queue_id=? LIMIT 1",
+                                       (dev_id, queue_id)).fetchone()
+                if dup:
+                    # 幂等重复仍属于“服务端已接收”，并顺手补齐旧版本可能缺失的 history 点。
+                    if lat is not None and lng is not None:
+                        _insert_history_with_conn(conn, dev_id, lat, lng, resolve_history_ts(data, received_at))
+                    conn.commit()
+                    with print_lock:
+                        print(f"♻️ [reports] 幂等命中，确认已接收 {dev_id} queue_id={queue_id}")
+                    return True
+                # 2) INSERT 语句补齐 5 列与 5 个 ?
+                conn.execute("""INSERT INTO reports
+                    (device_id, timestamp, received_at, day_str, hour, weekday,
+                     battery_level, is_charging, battery_temp_c, battery_voltage_mv,
+                     wifi_ssid, wifi_bssid, wifi_rssi, local_ip, source_ip,
+                     network_type, network_subtype, network_subnet_prefix, network_interface,
+                     network_transport, network_validated, network_changed_at, has_internet,
+                     sim_state, sim_operator,
+                     is_screen_on, is_screen_locked, airplane_mode,
+                     ringer_mode, volume_alarm, unlock_count_since_boot,
+                     chat_locked, elder_mode, os_version, uptime_ms,
+                     lat, lng, accuracy, location_provider, location_time, location_age_s,
+                     recent_locations_json,
+                     nearby_wifi_count, nearby_wifi_json, raw_json, ext_json,
+                     build_version, protocol_version,
+                     companion_enabled, push_photo_url, push_video_url, push_audio_url, push_web_url,
+                     queue_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                    dev_id, ts, received_at, dt.strftime("%Y-%m-%d"), dt.hour, dt.weekday(),
+                    batt_level, is_charging, batt_temp, batt_volt,
+                    wifi_ssid or None, wifi_bssid, wifi_rssi, local_ip, source_ip,
+                    net_type, net_subtype, network_subnet_prefix, network_interface,
+                    network_transport, network_validated, network_changed_at, has_internet,
+                    sim_state, sim_operator,
+                    1 if data.get("is_screen_on") else 0, is_screen_locked, airplane_mode,
+                    ringer_mode, volume_alarm, unlock_cnt,
+                    1 if data.get("chat_locked") else 0,
+                    1 if data.get("elder_mode") else 0,
+                    data.get("os_version") if isinstance(data.get("os_version"), str) else None,
+                    data.get("uptime_ms") if isinstance(data.get("uptime_ms"), int) else None,
+                    lat, lng, accuracy,
+                    (loc.get("provider") or None) if isinstance(loc.get("provider"), str) else None,
+                    loc_time, loc_age_s,
+                    recent_locs_json,
+                    len(nearby), nearby_json, raw_json, ext_json,
+                    data.get("build_version"),
+                    data.get("protocol_version"),
+                    companion_enabled, push_photo_url, push_video_url, push_audio_url, push_web_url,
+                    queue_id,
+                ))
+                # ★ 2026-11-20 [P1] reports 与 history 同一连接、同一事务提交；任一失败整体回滚。
+                if lat is not None and lng is not None:
+                    _insert_history_with_conn(conn, dev_id, lat, lng, resolve_history_ts(data, received_at))
+                conn.commit()
+                return True   # ★ 2026-11-20 [P0] 明确返回“已接收”，只有 commit 成功才允许 ACK
+            finally:
+                conn.close()
+    except Exception as e:
+        with print_lock:
+            print(f"⚠️ [reports] 写入失败 {dev_id}: {e}")
+        return False  # ★ 2026-11-20 [P0] 失败必须向 HTTP 层传递，禁止假成功
+
+
+def cleanup_old_reports():
+    """
+    终极最优版数据库分阶段清理与自愈
+    随用随释，安全收拢写锁，新增物理瘦身，彻底阻止 reports 表膨胀引起的写入缓慢。
+    2026-11-19 21:47
+    """
+    try:
+        now_ms = int(datetime.datetime.now().timestamp() * 1000)
+        cleared_raw = cleared_nearby = 0
+        
+        # 🌟 核心安全设计：写锁完全内聚，timeout 设为 30 秒，防止边缘异常死等
+        with db_write_lock:
+            conn = sqlite3.connect('track_history.db', timeout=30)
+            try:
+                conn.execute("PRAGMA busy_timeout=30000")
+                c = conn.cursor()
+                
+                # 1. 阶段清理原始报文
+                if REPORTS_KEEP_RAW_DAYS > 0:
+                    cutoff = now_ms - REPORTS_KEEP_RAW_DAYS * 86400 * 1000
+                    c.execute("UPDATE reports SET raw_json=NULL WHERE timestamp < ? AND raw_json IS NOT NULL", (cutoff,))
+                    cleared_raw = c.rowcount
+                    
+                # 2. 阶段清理热点报文
+                if REPORTS_KEEP_NEARBY_DAYS > 0:
+                    cutoff = now_ms - REPORTS_KEEP_NEARBY_DAYS * 86400 * 1000
+                    c.execute("UPDATE reports SET nearby_wifi_json=NULL WHERE timestamp < ? AND nearby_wifi_json IS NOT NULL", (cutoff,))
+                    cleared_nearby = c.rowcount
+                conn.commit()
+
+                # ★ FIX-A 2026-11-19：撤销"写锁内 VACUUM"。
+                #   实测（176MB / 3万行 reports）：VACUUM 单次 13.7~16.1 秒，且全程持有
+                #   db_write_lock；期间 save_report / save_history / POST /api/message
+                #   全部排在同一把锁后面，3 个并发上报实测等待 65.8s / 71.7s / 77.5s。
+                #   本服务是 ThreadPoolExecutor(max_workers=15) + BoundedSemaphore(50)，
+                #   几个这样的请求就能把 worker 占满 -> 控制台与手机端上报一起卡死/503。
+                #   而 UPDATE ... SET NULL 已把页面还给 freelist（实测 freelist=30000 页），
+                #   后续 INSERT 会直接复用，只是文件不缩；磁盘回收请放到进程外做：
+                #     0 4 * * 0 sqlite3 track_history.db "VACUUM;"   # 每周日凌晨，低峰期
+                #   另注：VACUUM 不会"释放磁盘 fd"，它只是重建库文件。
+            finally:
+                conn.close()
+                
+        if cleared_raw or cleared_nearby:
+            with print_lock:
+                print(f"🧹 [reports] 清理完成: raw_json -{cleared_raw}, nearby -{cleared_nearby}")
+    except Exception as e:
+        with print_lock:
+            print(f"⚠️ [reports] 清理失败: {e}")
+
+
+# ==================== 设备解析 ====================
+
+def _state_lock_snapshot():
+    class _Ctx:
+        def __enter__(self_inner):
+            with state_lock:
+                return {k: dict(v) for k, v in ALL_DEVICES_STATUS.items()}
+        def __exit__(self_inner, *args):
+            return False
+    return _Ctx()
+
+
+def resolve_target_devices(target_ip):
+    with _state_lock_snapshot() as devices:
+        if not devices:
+            return []
+        if target_ip == "all" or target_ip == "255.255.255.255":
+            return list(devices.keys())
+        if isinstance(target_ip, list):
+            ips = set(ip for ip in target_ip if ip and ip != "0.0.0.0")
+            if not ips: return []
+            result = []
+            for dev_id, info in devices.items():
+                candidates = {
+                    info.get("source_ip"),
+                    info.get("udp_source_ip"),
+                    (info.get("network") or {}).get("local_ip"),
+                }
+                if candidates & ips:
+                    result.append(dev_id)
+            return result
+        result = []
+        for dev_id, info in devices.items():
+            candidates = {
+                info.get("source_ip"),
+                info.get("udp_source_ip"),
+                (info.get("network") or {}).get("local_ip"),
+            }
+            if target_ip in candidates:
+                result.append(dev_id)
+        return result
+
+
+# ★ 2026-11-07 [P4.1]: 版本感知前缀生成
+def get_target_protocol(dev_id):
+    """v2-only：协议版本仅用于诊断，不再选择旧版信令。"""
+    with state_lock:
+        info = ALL_DEVICES_STATUS.get(dev_id, {})
+        v = info.get("protocol_version")
+        return int(v) if isinstance(v, (int, str)) and str(v).isdigit() else 1
+
+
+def _build_version_aware_commands(target_devs, action_name, payload, message_id=None,
+                                 allow_discovery=False):
+    """Build v2-only LAN packets; a caller may share message_id with the HTTP fallback."""
+    if action_name == "custom_msg":
+        return [f"FIND_ME_FLOAT:{RESCUE_SECRET}:{payload}"]
+    if action_name == "chat_msg":
+        message_id = str(message_id or uuid.uuid4().hex)
+        created_at_ms = int(time.time() * 1000)
+        packet = {"type": "chat.message", "sender_peer_id": PEER_NODE_ID,
+                  "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
+                  "target_peer_id": "*", "message_id": message_id,
+                  "created_at_ms": created_at_ms,
+                  "display_name": "Web_Console", "body": str(payload)}
+        try:
+            try:
+                encoded = encode_packet(packet, RESCUE_SECRET)
+                long_message = False
+                # Preserve worst-case recipient preflight on the short-message fast path.
+                if target_devs:
+                    for peer_id in target_devs:
+                        targeted_packet = dict(packet)
+                        targeted_packet["target_peer_id"] = str(peer_id)
+                        encode_packet(targeted_packet, RESCUE_SECRET)
+                else:
+                    budget_packet = dict(packet)
+                    budget_packet["target_peer_id"] = max_peer_id_budget_probe()
+                    encode_packet(budget_packet, RESCUE_SECRET)
+            except ValueError:
+                # Validate all actual recipient IDs (or the maximum discovery ID budget)
+                # against every fragment before committing the immutable Outbox row.
+                if target_devs:
+                    for peer_id in target_devs:
+                        build_authenticated_chat_fragment_packets(
+                            message_id, str(peer_id), str(payload), created_at_ms,
+                            PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
+                            "Web_Console")
+                else:
+                    build_authenticated_chat_fragment_packets(
+                        message_id, max_peer_id_budget_probe(), str(payload), created_at_ms,
+                        PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
+                        "Web_Console")
+                long_message = True
+                packet["_outbox_long"] = True
+                packet["body"] = ""
+                encoded = encode_packet(packet, RESCUE_SECRET)
+        except ValueError as e:
+            with print_lock:
+                print(f"⚠️ Web chat UDP path unavailable; retain HTTP fallback: {e}")
+            return []
+        if not persist_outgoing_message(CHAT_DEDUP_DB, "server2", PEER_NODE_ID,
+                                        message_id, str(payload), target_devs, created_at_ms,
+                                        allow_discovery=allow_discovery):
+            with print_lock:
+                print("⚠️ Web chat P2P outbox persistence failed; retain HTTP fallback only")
+            return []
+        return [encoded.decode("utf-8")]
+    return []
+
+
+# ==================== HTTP 下行队列 ====================
+
+# ★ 2026-11-20 [P0] 指令队列持久化辅助函数。调用方持有 _cmd_lock，内部再取得 db_write_lock。
+def _persist_command_queue_locked(dev_id):
+    queue = PENDING_COMMANDS.get(dev_id, [])
+    with db_write_lock:
+        conn = sqlite3.connect('track_history.db', timeout=10)
+        try:
+            conn.execute("PRAGMA busy_timeout=10000")
+            conn.execute("DELETE FROM pending_commands WHERE device_id=?", (dev_id,))
+            if queue:
+                conn.executemany(
+                    "INSERT INTO pending_commands (id, device_id, action, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+                    [(c["id"], dev_id, c["type"], json.dumps(c.get("payload", ""), ensure_ascii=False), float(c["ts"])) for c in queue])
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _remove_chat_fallback_for_message(dev_id, message_id):
+    """Remove only the HTTP fallback for a LAN chat already confirmed over v2 P2P."""
+    if not dev_id or not message_id:
+        return False
+    with _cmd_lock:
+        old_queue = list(PENDING_COMMANDS.get(dev_id, []))
+        kept = []
+        removed = 0
+        for command in old_queue:
+            if command.get("type") == "chat_msg":
+                envelope = decode_chat_http_fallback_payload(command.get("payload"))
+                if envelope and envelope["message_id"] == message_id:
+                    removed += 1
+                    continue
+            kept.append(command)
+        if not removed:
+            return False
+        if kept:
+            PENDING_COMMANDS[dev_id] = kept
+        else:
+            PENDING_COMMANDS.pop(dev_id, None)
+        try:
+            _persist_command_queue_locked(dev_id)
+        except Exception as exc:
+            if old_queue:
+                PENDING_COMMANDS[dev_id] = old_queue
+            else:
+                PENDING_COMMANDS.pop(dev_id, None)
+            with print_lock:
+                print(f"⚠️ server2 chat fallback cleanup rolled back for {dev_id}: {type(exc).__name__}")
+            return False
+    return True
+
+
+
+def _load_pending_commands():
+    """启动时恢复未过期指令；过期记录同时从持久化表清理。"""
+    now = time.time()
+    loaded = {}
+    with db_write_lock:
+        conn = sqlite3.connect('track_history.db', timeout=10)
+        try:
+            rows = conn.execute("SELECT id, device_id, action, payload, created_at FROM pending_commands ORDER BY created_at, id").fetchall()
+            expired_ids = []
+            for cmd_id, dev_id, action, payload, created_at in rows:
+                if now - float(created_at) >= cmd_ttl_for(action):
+                    expired_ids.append((cmd_id,))
+                    continue
+                try:
+                    restored_payload = json.loads(payload) if payload is not None else ""
+                except Exception:
+                    restored_payload = payload or ""
+                loaded.setdefault(dev_id, []).append({"id": cmd_id, "type": action,
+                                                       "payload": restored_payload, "ts": float(created_at)})
+            if expired_ids:
+                conn.executemany("DELETE FROM pending_commands WHERE id=?", expired_ids)
+                conn.commit()
+        finally:
+            conn.close()
+    with _cmd_lock:
+        PENDING_COMMANDS.clear()
+        PENDING_COMMANDS.update(loaded)
+    total = sum(len(q) for q in loaded.values())
+    if total:
+        with print_lock:
+            print(f"♻️ [HTTP队列] 已从数据库恢复 {total} 条待执行指令")
+
+
+def enqueue_command(dev_id, action, payload, require_device=False):
+    if not dev_id: return False
+    now = time.time()
+    payload_str = payload if payload is not None else ""
+    with _cmd_lock:
+        if require_device:
+            # 与设备删除路径采用相同锁顺序（cmd -> state），避免删除后再产生兜底指令。
+            with state_lock:
+                if dev_id not in ALL_DEVICES_STATUS:
+                    return False
+        queue = PENDING_COMMANDS.setdefault(dev_id, [])
+        old_queue = list(queue)
+        for i, command in enumerate(queue):
+            if command["type"] == action and command["payload"] == payload_str:
+                queue[i] = {"id": command["id"], "type": action, "payload": payload_str, "ts": now}
+                try:
+                    _persist_command_queue_locked(dev_id)
+                except Exception as exc:
+                    PENDING_COMMANDS[dev_id] = old_queue
+                    with print_lock:
+                        print(f"⚠️ HTTP queue update rolled back for {dev_id}: {type(exc).__name__}")
+                    return False
+                with print_lock:
+                    print(f"📋 [HTTP队列] {dev_id} ~{action}({command['id']}) 去重（延后过期）")
+                return True
+
+        # Reliable chat fallbacks are never evicted by ordinary commands.
+        dropped = 0
+        if len(queue) >= CMD_MAX_PER_DEVICE:
+            evictable = next((index for index, item in enumerate(queue)
+                              if item.get("type") != "chat_msg"), None)
+            if evictable is None:
+                with print_lock:
+                    print(f"⚠️ HTTP queue full of reliable chat fallbacks; reject new {action}: {dev_id}")
+                if not old_queue:
+                    PENDING_COMMANDS.pop(dev_id, None)
+                return False
+            queue.pop(evictable)
+            dropped = 1
+
+        # UUIDs remain collision-resistant across process restarts and devices.
+        cmd_id = f"c_{uuid.uuid4().hex}"
+        queue.append({"id": cmd_id, "type": action, "payload": payload_str, "ts": now})
+        try:
+            _persist_command_queue_locked(dev_id)
+        except Exception as exc:
+            PENDING_COMMANDS[dev_id] = old_queue
+            with print_lock:
+                print(f"⚠️ HTTP queue enqueue rolled back for {dev_id}: {type(exc).__name__}")
+            return False
+
+    with print_lock:
+        if dropped:
+            print(f"📋 [HTTP队列] {dev_id} +{action}({cmd_id}) 队列满，淘汰 1 条最旧的非聊天指令")
+        else:
+            print(f"📋 [HTTP队列] {dev_id} +{action}({cmd_id})")
+    return True
+
+
+
+def process_executed_commands(dev_id, executed_ids):
+    if not executed_ids: return
+    id_set = {x for x in executed_ids if isinstance(x, str) and x}
+    if not id_set: return
+    removed = 0
+    with _cmd_lock:
+        queue = PENDING_COMMANDS.get(dev_id, [])
+        if not queue: return
+        completed = [c for c in queue if c.get("id") in id_set]
+        # A chat_msg executed ID is not enough by itself to retire the HTTP
+        # fallback: its shared-ID LAN outbox ACK must commit first.
+        removable_ids = set()
+        for command in completed:
+            command_id = command.get("id")
+            if command.get("type") != "chat_msg":
+                removable_ids.add(command_id)
+                continue
+            envelope = decode_chat_http_fallback_payload(command.get("payload"))
+            if not envelope:
+                with print_lock:
+                    print(f"⚠️ executed HTTP chat fallback payload invalid; retain: {dev_id}")
+                continue
+            if acknowledge_outgoing_message(
+                    CHAT_DEDUP_DB, "server2", envelope["message_id"], dev_id):
+                removable_ids.add(command_id)
+            else:
+                with print_lock:
+                    print(f"⚠️ executed HTTP chat ACK reconcile deferred; fallback retained: {dev_id}")
+
+        if not removable_ids:
+            return
+        old_queue = queue
+        new_queue = [c for c in queue if c.get("id") not in removable_ids]
+        removed = len(old_queue) - len(new_queue)
+        try:
+            if new_queue: PENDING_COMMANDS[dev_id] = new_queue
+            else: PENDING_COMMANDS.pop(dev_id, None)
+            _persist_command_queue_locked(dev_id)
+        except Exception as exc:
+            # Keep the in-memory queue consistent with the durable queue on DB failure.
+            PENDING_COMMANDS[dev_id] = old_queue
+            with print_lock:
+                print(f"⚠️ executed command queue commit failed; restored in-memory rows: {type(exc).__name__}")
+            return
+
+    if removed > 0:
+        with print_lock:
+            print(f"✅ [HTTP队列] {dev_id} 已确认执行 {removed} 条")
+
+
+
+def process_command_feedback(dev_id, feedback_items):
+    """保存设备执行反馈；accepted/uncertain/最终结果状态可结束重复下发，写入反馈表后从待执行队列移除。
+
+    accepted 表示设备端处理入口已接受，不等同于异步媒体/定位任务已最终完成；
+    后续可由更细粒度的 completed 反馈扩展。旧版客户端仍走 executed_ids。
+    """
+    if not isinstance(feedback_items, list) or not feedback_items:
+        return 0
+    accepted_statuses = {"received", "executing", "retry_wait", "accepted", "uncertain", "succeeded", "failed"}
+    # accepted/uncertain 可结束重复下发，但后续异步回调仍可把状态细化为 succeeded/failed。
+    # succeeded/failed 才是最终结果，终态之间不允许被迟到的旧反馈互相覆盖。
+    terminal_statuses = {"accepted", "uncertain", "succeeded", "failed"}
+    # The pending command row is authoritative when older or malformed clients omit
+    # the action field. In particular, never treat a chat_msg fallback as an ordinary
+    # command: it may only be retired after its shared-ID LAN outbox ACK is durable.
+    with _cmd_lock:
+        pending_actions = {
+            command.get("id"): command.get("type")
+            for command in PENDING_COMMANDS.get(dev_id, [])
+            if command.get("id")
+        }
+    valid = []
+    now = time.time()
+    for item in feedback_items[:100]:
+        if not isinstance(item, dict):
+            continue
+        command_id = item.get("command_id") or item.get("id")
+        status = item.get("status")
+        if not isinstance(command_id, str) or not command_id or len(command_id) > 128:
+            continue
+        if status not in accepted_statuses:
+            continue
+        supplied_action = item.get("action") if isinstance(item.get("action"), str) else None
+        pending_action = pending_actions.get(command_id)
+        action = pending_action or supplied_action
+        detail = item.get("detail") if isinstance(item.get("detail"), str) else ""
+        valid.append((command_id, dev_id, action, status, detail[:500], now, now))
+    if not valid:
+        return 0
+
+    # Capture the shared v2 fallback envelope before terminal feedback removes its command row.
+    chat_fallback_candidates = []
+    with _cmd_lock:
+        pending_by_id = {c.get("id"): c for c in PENDING_COMMANDS.get(dev_id, [])}
+        for row in valid:
+            command_id, _, action, status = row[:4]
+            if action == "chat_msg" and status in ("accepted", "succeeded"):
+                command = pending_by_id.get(command_id)
+                if command:
+                    envelope = decode_chat_http_fallback_payload(command.get("payload"))
+                    if envelope:
+                        chat_fallback_candidates.append((command_id, envelope))
+
+    # 先持久化反馈，再清理队列；任何 DB 失败都保留原队列等待下次上报。
+    persisted_chat_acks = []
+    with db_write_lock:
+        conn = sqlite3.connect('track_history.db', timeout=10)
+        try:
+            conn.execute("PRAGMA busy_timeout=10000")
+            conn.executemany("""INSERT INTO command_feedback
+                (command_id, device_id, action, status, detail, created_at, updated_at)
+                VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT(command_id, device_id) DO UPDATE SET
+                  action=COALESCE(excluded.action, command_feedback.action),
+                  status=CASE
+                    WHEN command_feedback.action='chat_msg' AND command_feedback.status='succeeded' THEN 'succeeded'
+                    WHEN command_feedback.action='chat_msg' AND excluded.status='accepted' THEN 'accepted'
+                    WHEN command_feedback.status IN ('succeeded','failed') THEN command_feedback.status
+                    WHEN command_feedback.status IN ('accepted','uncertain') AND excluded.status IN ('received','executing','retry_wait','accepted','uncertain')
+                      THEN command_feedback.status
+                    ELSE excluded.status END,
+                  detail=CASE
+                    WHEN command_feedback.action='chat_msg' AND command_feedback.status='succeeded' THEN command_feedback.detail
+                    WHEN command_feedback.action='chat_msg' AND excluded.status='accepted' THEN excluded.detail
+                    WHEN command_feedback.status IN ('succeeded','failed') THEN command_feedback.detail
+                    WHEN command_feedback.status IN ('accepted','uncertain') AND excluded.status IN ('received','executing','retry_wait','accepted','uncertain')
+                      THEN command_feedback.detail
+                    ELSE excluded.detail END,
+                  updated_at=CASE
+                    WHEN command_feedback.action='chat_msg' AND command_feedback.status='succeeded' THEN command_feedback.updated_at
+                    WHEN command_feedback.action='chat_msg' AND excluded.status='accepted' THEN excluded.updated_at
+                    WHEN command_feedback.status IN ('succeeded','failed') THEN command_feedback.updated_at
+                    WHEN command_feedback.status IN ('accepted','uncertain') AND excluded.status IN ('received','executing','retry_wait','accepted','uncertain')
+                      THEN command_feedback.updated_at
+                    ELSE excluded.updated_at END""", valid)
+            conn.commit()
+            for command_id, envelope in chat_fallback_candidates:
+                saved = conn.execute(
+                    "SELECT status FROM command_feedback WHERE command_id=? AND device_id=?",
+                    (command_id, dev_id)
+                ).fetchone()
+                if saved and saved[0] in ("accepted", "succeeded"):
+                    persisted_chat_acks.append(envelope)
+        finally:
+            conn.close()
+
+    # Only a persisted accepted status means dispatchHttpCommand committed the Android Inbox.
+    # Retire the HTTP fallback only after the matching shared-ID outbox ACK is durable.
+    reconciled_chat_command_ids = set()
+    for command_id, envelope in [
+            (command_id, envelope)
+            for command_id, envelope in chat_fallback_candidates]:
+        if acknowledge_outgoing_message(
+                CHAT_DEDUP_DB, "server2", envelope["message_id"], dev_id):
+            reconciled_chat_command_ids.add(command_id)
+        else:
+            with print_lock:
+                print(f"⚠️ HTTP chat accepted but outbox ACK reconcile deferred; fallback retained: {dev_id}")
+
+    
+    # chat_msg is idempotently replayable, so uncertain/failed results must remain queued.
+    terminal_ids = {
+        row[0] for row in valid
+        if row[3] in terminal_statuses
+        and not (row[2] == "chat_msg" and row[3] in ("uncertain", "failed"))
+        and not (row[2] == "chat_msg" and row[0] not in reconciled_chat_command_ids)
+    }
+    if terminal_ids:
+        with _cmd_lock:
+            queue = PENDING_COMMANDS.get(dev_id, [])
+            new_queue = [c for c in queue if c.get("id") not in terminal_ids]
+            if len(new_queue) != len(queue):
+                old_queue = list(queue)
+                if new_queue: PENDING_COMMANDS[dev_id] = new_queue
+                else: PENDING_COMMANDS.pop(dev_id, None)
+                try:
+                    _persist_command_queue_locked(dev_id)
+                except Exception as exc:
+                    if old_queue: PENDING_COMMANDS[dev_id] = old_queue
+                    else: PENDING_COMMANDS.pop(dev_id, None)
+                    with print_lock:
+                        print(f"⚠️ terminal command cleanup rolled back for {dev_id}: {type(exc).__name__}")
+    return len(valid)
+
+
+def get_recent_command_feedback(dev_id, limit=20):
+    try:
+        with db_write_lock:
+            conn = sqlite3.connect('track_history.db', timeout=5)
+            try:
+                rows = conn.execute("""SELECT command_id, action, status, detail, updated_at
+                    FROM command_feedback WHERE device_id=? ORDER BY updated_at DESC LIMIT ?""",
+                    (dev_id, max(1, min(int(limit), 50)))).fetchall()
+            finally:
+                conn.close()
+        return [{"id": r[0], "type": r[1] or "", "status": r[2], "detail": r[3] or "",
+                 "updated_at": r[4]} for r in rows]
+    except Exception as e:
+        with print_lock: print(f"⚠️ [指令反馈] 查询失败 {dev_id}: {e}")
+        return []
+
+
+def get_pending_commands(dev_id):
+    now = time.time()
+    with _cmd_lock:
+        queue = PENDING_COMMANDS.get(dev_id, [])
+        if not queue: return []
+        valid = [c for c in queue if now - c["ts"] < cmd_ttl_for(c.get("type", ""))]
+        if len(valid) != len(queue):
+            if valid: PENDING_COMMANDS[dev_id] = valid
+            else: PENDING_COMMANDS.pop(dev_id, None)
+            _persist_command_queue_locked(dev_id)
+        return [dict(c) for c in valid]
+
+
+def _delete_device_if_queue_empty(dev_id):
+    """在队列锁内检查并删除设备列表记录，避免检查队列后又并发入队。"""
+    now = time.time()
+    with _cmd_lock:
+        queue = PENDING_COMMANDS.get(dev_id, [])
+        valid = [c for c in queue if now - c["ts"] < cmd_ttl_for(c.get("type", ""))]
+        if len(valid) != len(queue):
+            if valid: PENDING_COMMANDS[dev_id] = valid
+            else: PENDING_COMMANDS.pop(dev_id, None)
+            _persist_command_queue_locked(dev_id)
+        if valid:
+            return False, len(valid)
+        with state_lock:
+            existed = dev_id in ALL_DEVICES_STATUS
+            ALL_DEVICES_STATUS.pop(dev_id, None)
+        return existed, 0
+
+
+def cleanup_expired_commands():
+    now = time.time()
+    with _cmd_lock:
+        for dev_id in list(PENDING_COMMANDS.keys()):
+            queue = PENDING_COMMANDS.get(dev_id, [])
+            valid = [c for c in queue if now - c["ts"] < cmd_ttl_for(c.get("type", ""))]
+            if valid: PENDING_COMMANDS[dev_id] = valid
+            else: PENDING_COMMANDS.pop(dev_id, None)
+            _persist_command_queue_locked(dev_id)
+
+def clear_pending_commands(dev_id=None):
+    """清空指定设备或全部设备的 HTTP 待执行指令队列，返回移除条数"""
+    removed = 0
+    with _cmd_lock:
+        if dev_id:
+            q = PENDING_COMMANDS.pop(dev_id, [])
+            removed = len(q)
+            _persist_command_queue_locked(dev_id)
+        else:
+            dev_ids = list(PENDING_COMMANDS.keys())
+            for q in PENDING_COMMANDS.values():
+                removed += len(q)
+            PENDING_COMMANDS.clear()
+            for queued_dev in dev_ids:
+                _persist_command_queue_locked(queued_dev)
+    return removed
+
+
+def remove_command_by_id(dev_id, cmd_id):
+    """按 cmd_id 撤回单条待发指令，返回是否成功移除"""
+    if not dev_id or not cmd_id:
+        return False
+    with _cmd_lock:
+        q = PENDING_COMMANDS.get(dev_id)
+        if not q:
+            return False
+        new_q = [c for c in q if c.get("id") != cmd_id]
+        if len(new_q) == len(q):
+            return False
+        if new_q:
+            PENDING_COMMANDS[dev_id] = new_q
+        else:
+            PENDING_COMMANDS.pop(dev_id, None)
+        _persist_command_queue_locked(dev_id)
+        return True
+
+# ★ 2026-11-20 [P0] 模块初始化完成后恢复磁盘队列；启动时 init_db 已先创建表。
+_load_pending_commands()
+
+
+def cmd_cleaner():
+    """
+    终极最优版定时清理器。
+    内存与数据库函数各自内聚加锁，外部 0 锁重叠，彻底免疫多线程 AB-BA 环路死锁。
+    2026-11-19 21:48
+    """
+    while True:
+        try:
+            time.sleep(3600)  # 每小时执行一次
+            
+            # 1. 纯内存队列剔除（内部自带 _cmd_lock 极短锁，执行时间微秒级，安全）
+            cleanup_expired_commands()
+            
+            # 2. 数据库安全阶段清理（内部内聚 db_write_lock，不产生外面重复包裹的死锁硬伤）
+            cleanup_old_reports()
+            
+        except Exception as e:
+            with print_lock:
+                print(f"⚠️ 清理异常: {e}")
+
+
+# ==================== UDP 监听 ====================
+
+def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
+    """Replay due durable rows; verified peer recovery is throttled and finite."""
+    with _V2_RECOVERY_RETRY_LOCK:
+        # Consume a queued event only when this invocation can own the work.
+        # If another invocation is active, put it back for the next worker pass.
+        queued_recovery_event = peer_id in _V2_RECOVERY_RETRY_PEERS
+        _V2_RECOVERY_RETRY_PEERS.discard(peer_id)
+        if peer_id in _V2_RECOVERY_INFLIGHT:
+            _V2_RECOVERY_RETRY_PEERS.add(peer_id)
+            return
+        _V2_RECOVERY_INFLIGHT.add(peer_id)
+        recovery_event = recovery_event or queued_recovery_event
+    try:
+        try:
+            if recovery_event:
+                prepare_outgoing_peer_recovery(CHAT_DEDUP_DB, "server2", peer_id)
+            pending_rows = load_pending_outgoing_for_peer(
+                CHAT_DEDUP_DB, "server2", peer_id, limit=10)
+            if recovery_event:
+                next_eligible_at = next_peer_recovery_eligible_at_ms(CHAT_DEDUP_DB, "server2", peer_id)
+                if next_eligible_at is not None:
+                    with _V2_RECOVERY_RETRY_LOCK:
+                        _V2_RECOVERY_RETRY_PEERS.add(peer_id)
+        except Exception as e:
+            with print_lock:
+                print(f"⚠️ server2 LAN outbox recovery deferred; durable ledger read failed: {type(e).__name__}")
+            if recovery_event:
+                with _V2_RECOVERY_RETRY_LOCK:
+                    _V2_RECOVERY_RETRY_PEERS.add(peer_id)
+            return
+        for pending in pending_rows:
+            chat_packet = {"type": "chat.message", "sender_peer_id": PEER_NODE_ID,
+                           "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
+                           "target_peer_id": peer_id, "message_id": pending["message_id"],
+                           "created_at_ms": pending["created_at_ms"],
+                           "display_name": "Web_Console", "body": pending["body"]}
+            try:
+                target_port = int(pending.get("endpoint_port") or addr[1])
+                try:
+                    raw = encode_packet(chat_packet, RESCUE_SECRET)
+                    long_message = False
+                except ValueError:
+                    raw = None
+                    long_message = True
+            except Exception as e:
+                with print_lock:
+                    print(f"⚠️ server2 pending chat retry payload preparation failed peer={peer_id}: {type(e).__name__}")
+                return
+            # Let the fragment sender admit long-message retries only after
+            # it has selected a missing flight; short-message admission is unchanged.
+            if not long_message:
+                try:
+                    attempt_admitted = mark_outgoing_attempt(
+                        CHAT_DEDUP_DB, pending["message_id"], peer_id,
+                        pending["endpoint_ip"], target_port, allow_fast_retry=False)
+                except LanP2PStorageError as e:
+                    if recovery_event:
+                        with _V2_RECOVERY_RETRY_LOCK:
+                            _V2_RECOVERY_RETRY_PEERS.add(peer_id)
+                    with print_lock:
+                        print(f"⚠️ server2 pending chat attempt admission failed; recovery retained: {type(e).__name__}")
+                    return
+                if not attempt_admitted:
+                    continue
+            try:
+                if long_message:
+                    send_outgoing_fragment_window(
+                        sock, CHAT_DEDUP_DB, "server2", pending["message_id"], peer_id,
+                        pending["body"], pending["created_at_ms"],
+                        (pending["endpoint_ip"], target_port), PEER_NODE_ID, "server2",
+                        PEER_NODE_ID, RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
+                        display_name="Web_Console", mark_attempt=True, allow_fast_retry=False)
+                else:
+                    send_outgoing_packet(
+                        sock, raw, (pending["endpoint_ip"], target_port),
+                        CHAT_DEDUP_DB, "server2", pending["message_id"], peer_id,
+                        send_lock=UDP_CHAT_SEND_LOCK)
+            except LanP2PStorageError as e:
+                # The durable attempt is already consumed; let normal persisted backoff
+                # take over instead of force-reopening the same retry epoch.
+                with print_lock:
+                    print(f"⚠️ server2 pending chat send stopped; backoff retained: {type(e).__name__}")
+                return
+            except Exception as e:
+                with print_lock:
+                    print(f"⚠️ server2 pending chat retry failed peer={peer_id}: {type(e).__name__}")
+                return
+    finally:
+        with _V2_RECOVERY_RETRY_LOCK:
+            # A new event may have arrived during this batch; never erase it here.
+            _V2_RECOVERY_INFLIGHT.discard(peer_id)
+
+
+def _advance_v2_fragment_windows(sock, peer_id, fallback_addr=None, retry_round=False):
+    """Advance a completed 8-fragment flight without consuming a retry epoch."""
+    try:
+        rows = load_outgoing_fragment_targets_for_peer(
+            CHAT_DEDUP_DB, "server2", peer_id, limit=50)
+    except Exception as exc:
+        with print_lock:
+            print(f"⚠️ server2 fragment window load failed: {type(exc).__name__}")
+        return
+    for row in rows:
+        endpoint_ip = row.get("endpoint_ip") or ""
+        endpoint_port = int(row.get("endpoint_port") or 0)
+        if (not endpoint_ip or not is_supported_peer_udp_port(endpoint_port)) and fallback_addr:
+            endpoint_ip, endpoint_port = fallback_addr[0], int(fallback_addr[1])
+        if not endpoint_ip or not is_supported_peer_udp_port(endpoint_port):
+            continue
+        try:
+            send_outgoing_fragment_window(
+                sock, CHAT_DEDUP_DB, "server2", row["message_id"], peer_id,
+                row["body"], row["created_at_ms"], (endpoint_ip, endpoint_port),
+                PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
+                send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Console",
+                mark_attempt=retry_round, allow_fast_retry=False)
+        except Exception as exc:
+            with print_lock:
+                print(f"⚠️ server2 fragment window send failed: {type(exc).__name__}")
+
+
+def _retry_deferred_v2_peer_recoveries():
+    """One process-wide worker handles ACK-timeout retries and deferred storage failures."""
+    global _V2_RECOVERY_SCHEMA_READY
+    consecutive_scan_failures = 0
+    next_scan_at_ms = None
+    while True:
+        # A storage failure establishes a real backoff deadline. New wake events
+        # are coalesced and their queued work is retained, but cannot trigger an
+        # early database rescan. Wait remains interruptible without time.sleep().
+        woke_for_new_work = False
+        while next_scan_at_ms is not None:
+            remaining = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
+            if remaining is None or remaining <= 0:
+                break
+            # A new ACK/fragment ACK/peer-challenge event invalidates the old
+            # deadline. Reconcile immediately; do not re-enter an indefinite wait.
+            woke_for_new_work = _V2_RECOVERY_WAKE_EVENT.wait(remaining)
+            if woke_for_new_work:
+                next_scan_at_ms = None
+                break
+        if not woke_for_new_work:
+            wait_timeout = recovery_scan_wait_timeout_seconds(next_scan_at_ms)
+            _V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)
+        # Clear under the producer lock so an event racing the queue snapshot
+        # cannot be lost between Event.clear() and draining the peer sets.
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_WAKE_EVENT.clear()
+        if _V2_STOP_EVENT.is_set():
+            return
+        if not _V2_RECOVERY_SCHEMA_READY:
+            try:
+                ensure_outbox_retry_schema(CHAT_DEDUP_DB)
+                _V2_RECOVERY_SCHEMA_READY = True
+            except Exception as exc:
+                with print_lock:
+                    print(f"⚠️ server2 LAN retry schema initialization still deferred: {type(exc).__name__}")
+                next_scan_at_ms = int(time.time() * 1000) + 4000
+                continue
+        with _V2_RECOVERY_RETRY_LOCK:
+            recovery_event_peers = set(_V2_RECOVERY_RETRY_PEERS)
+            fragment_window_peers = set(_V2_FRAGMENT_WINDOW_PEERS)
+            _V2_RECOVERY_RETRY_PEERS.clear()
+            _V2_FRAGMENT_WINDOW_PEERS.clear()
+            pending_peer_ids = set(recovery_event_peers)
+        sock = UDP_LISTENER_SOCKET
+        if sock is None:
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
+                _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
+            # Wait for publication instead of polling the database/socket state.
+            # If publication races this wait, the Event remains set.
+            _V2_LISTENER_READY_EVENT.wait()
+            continue
+        try:
+            recovery_scan = scan_recovery_peer_snapshot(
+                CHAT_DEDUP_DB, "server2", pending_peer_ids,
+                fragment_window_peers,
+                socket_is_open=lambda: sock.fileno() >= 0)
+            if recovery_scan is None:
+                with _V2_RECOVERY_RETRY_LOCK:
+                    _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
+                    _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
+                next_scan_at_ms = int(time.time() * 1000) + 1000
+                continue
+            pending_peer_ids, known_peers = recovery_scan
+            if not pending_peer_ids and not fragment_window_peers:
+                next_scan_at_ms = next_outgoing_retry_due_at_ms(CHAT_DEDUP_DB, "server2")
+                continue
+        except Exception as exc:
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_RECOVERY_RETRY_PEERS.update(recovery_event_peers)
+                _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
+            error_chain = []
+            cause = exc
+            seen_causes = set()
+            while cause is not None and id(cause) not in seen_causes:
+                seen_causes.add(id(cause))
+                error_chain.append("{}: {}".format(type(cause).__name__, cause))
+                cause = cause.__cause__ or cause.__context__
+            with print_lock:
+                print("⚠️ server2 LAN recovery retry scan deferred: "
+                      "stage={} error_chain={}".format(
+                          getattr(exc, "stage", "recovery_scan"),
+                          " <- ".join(error_chain)))
+            consecutive_scan_failures += 1
+            failure_class = classify_recovery_scan_error(exc)
+            if failure_class == "transient":
+                retry_delay = recovery_scan_retry_delay_seconds(
+                    consecutive_scan_failures, base_seconds=1.0, max_seconds=15.0)
+            else:
+                retry_delay = recovery_scan_retry_delay_seconds(
+                    consecutive_scan_failures, base_seconds=10.0, max_seconds=60.0)
+            with print_lock:
+                print("ℹ️ server2 LAN recovery scan retry scheduled: "
+                      "class={} attempt={} delay_seconds={:.1f}".format(
+                          failure_class, consecutive_scan_failures, retry_delay))
+            # Keep the bounded backoff deadline durable in worker state. The
+            # top-of-loop wait coalesces wake events without rescanning early.
+            next_scan_at_ms = int(time.time() * 1000) + int(retry_delay * 1000)
+            continue
+        consecutive_scan_failures = 0
+        def _advance_fragment_peer(fragment_peer_id):
+            peer = known_peers.get(fragment_peer_id)
+            fallback_addr = ((peer["endpoint_ip"], int(peer.get("endpoint_port") or 0))
+                             if peer and peer.get("endpoint_ip") else None)
+            _advance_v2_fragment_windows(sock, fragment_peer_id, fallback_addr)
+
+        completed_fragments, deferred_fragments, fragment_error = process_recovery_work_batch(
+            sorted(fragment_window_peers), _advance_fragment_peer)
+        if deferred_fragments:
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_FRAGMENT_WINDOW_PEERS.update(deferred_fragments)
+            with print_lock:
+                print("⚠️ server2 LAN fragment recovery batch deferred: "
+                      "completed={} deferred={} error={}".format(
+                          len(completed_fragments), len(deferred_fragments),
+                          type(fragment_error).__name__))
+        unresolved_recovery_peers = recovery_event_peers - set(known_peers)
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_RETRY_PEERS.update(unresolved_recovery_peers)
+        def _resume_recovery_peer(peer_id):
+            peer = known_peers.get(peer_id)
+            if not peer or not peer.get("endpoint_ip"):
+                _advance_v2_fragment_windows(sock, peer_id, retry_round=True)
+                if peer_id in recovery_event_peers:
+                    unresolved_recovery_peers.add(peer_id)
+                return
+            try:
+                target_port = int(peer.get("endpoint_port") or 0)
+            except (TypeError, ValueError):
+                target_port = 0
+            if not is_supported_peer_udp_port(target_port):
+                _advance_v2_fragment_windows(sock, peer_id, retry_round=True)
+                if peer_id in recovery_event_peers:
+                    unresolved_recovery_peers.add(peer_id)
+                return
+            _resume_pending_v2_for_peer(
+                sock, peer_id, (peer["endpoint_ip"], target_port),
+                recovery_event=peer_id in recovery_event_peers)
+
+        completed_peers, deferred_peers, peer_error = process_recovery_work_batch(
+            sorted(pending_peer_ids), _resume_recovery_peer)
+        if deferred_peers:
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_RECOVERY_RETRY_PEERS.update(deferred_peers)
+            with print_lock:
+                print("⚠️ server2 LAN peer recovery batch deferred: "
+                      "completed={} deferred={} error={}".format(
+                          len(completed_peers), len(deferred_peers),
+                          type(peer_error).__name__))
+        if unresolved_recovery_peers:
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_RECOVERY_RETRY_PEERS.update(unresolved_recovery_peers)
+        # No periodic DB polling: sleep until the next persisted retry/cooldown
+        # deadline, or indefinitely when the durable ledger has no pending work.
+        try:
+            next_scan_at_ms = next_outgoing_retry_due_at_ms(CHAT_DEDUP_DB, "server2")
+        except Exception as exc:
+            with print_lock:
+                print("⚠️ server2 LAN retry deadline lookup deferred: "
+                      "{}".format(type(exc).__name__))
+            next_scan_at_ms = int(time.time() * 1000) + 5000
+
+
+def _run_v2_recovery_retry_worker():
+    """Supervise the long-lived retry loop so transient failures do not strand the worker."""
+    global _V2_RECOVERY_WORKER_STARTED
+
+    def _log_worker_error(exc):
+        with print_lock:
+            print("⚠️ server2 LAN recovery worker recovered from unexpected failure: "
+                  "{}".format(type(exc).__name__))
+
+    try:
+        # The loop normally blocks forever. A return or exception is treated as
+        # an unexpected exit and restarted after a bounded pause.
+        supervise_recovery_worker(
+            _retry_deferred_v2_peer_recoveries,
+            on_error=_log_worker_error,
+            restart_delay_seconds=1.0)
+    finally:
+        # BaseException / interpreter shutdown must not leave a stale singleton flag.
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_WORKER_STARTED = False
+
+
+def _start_v2_recovery_retry_worker():
+    """Start one worker even if schema migration is temporarily locked; it retries migration."""
+    global _V2_RECOVERY_WORKER_STARTED, _V2_RECOVERY_SCHEMA_READY
+    try:
+        ensure_outbox_retry_schema(CHAT_DEDUP_DB)
+        _V2_RECOVERY_SCHEMA_READY = True
+    except Exception as exc:
+        _V2_RECOVERY_SCHEMA_READY = False
+        with print_lock:
+            print(f"⚠️ server2 LAN retry schema initialization deferred to recovery worker: {type(exc).__name__}")
+    with _V2_RECOVERY_RETRY_LOCK:
+        if _V2_RECOVERY_WORKER_STARTED:
+            return
+        _V2_RECOVERY_WORKER_STARTED = True
+    worker = threading.Thread(target=_run_v2_recovery_retry_worker, daemon=True,
+                               name="lan-v2-recovery-retry")
+    try:
+        worker.start()
+        # One initial scan recovers durable work left by a previous process.
+        _V2_RECOVERY_WAKE_EVENT.set()
+    except Exception:
+        # A failed Thread.start() must not leave the singleton guard stuck true.
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_WORKER_STARTED = False
+        raise
+
+
+def _handle_authenticated_v2_packet(envelope, sock, addr):
+    packet_type = envelope.get("type")
+    sender = str(envelope.get("sender_peer_id") or "")
+    if sender == PEER_NODE_ID:
+        return
+    display_sender = str(envelope.get("display_name") or sender)
+    if packet_type == "peer.hello":
+        nonce = str(envelope.get("nonce") or "")
+        _diag_event("peer_hello_rx", peer_id=sender, source_ip=addr[0],
+                    source_port=int(addr[1]), challenge_only=bool(envelope.get("challenge_only", False)))
+        if (not sender or not nonce
+                or not is_supported_peer_udp_port(addr[1])):
+            return
+        # Receipt proves inbound reachability only. Keep the route suspect until
+        # our own nonce-bound challenge receives a matching peer.ack.
+        if not record_peer(CHAT_DEDUP_DB, "server2", sender,
+                           envelope.get("sender_peer_type", "unknown"),
+                           envelope.get("service_id", ""), addr[0], addr[1], "suspect"):
+            _diag_event("peer_hello_rejected", peer_id=sender, source_ip=addr[0],
+                        source_port=int(addr[1]), reason="peer_persistence_failed")
+            print(f"⚠️ server2 peer HELLO persistence failed; withholding peer.ack")
+            return
+        reply = {"type": "peer.ack", "sender_peer_id": PEER_NODE_ID,
+                 "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
+                 "reply_nonce": nonce, "listen_port": UDP_LISTEN_PORT}
+        try:
+            sock.sendto(encode_packet(reply, RESCUE_SECRET), addr)
+            _diag_event("peer_ack_tx", peer_id=sender, destination_ip=addr[0],
+                        destination_port=int(addr[1]), status="sent")
+        except OSError as send_error:
+            _diag_event("peer_ack_tx", peer_id=sender, destination_ip=addr[0],
+                        destination_port=int(addr[1]), status="failed",
+                        error_type=type(send_error).__name__)
+            return
+        # Normal HELLO triggers a reverse challenge. challenge_only receives only
+        # the response; it must not activate the source endpoint on this side.
+        if not envelope.get("challenge_only", False):
+            challenge_sent = send_directed_peer_challenge(
+                sock, CHAT_DEDUP_DB, "server2", PEER_NODE_ID, "server2",
+                PEER_NODE_ID, RESCUE_SECRET, UDP_LISTEN_PORT,
+                sender, addr[0], addr[1])
+            _diag_event("peer_challenge_tx", peer_id=sender, destination_ip=addr[0],
+                        destination_port=int(addr[1]), sent=bool(challenge_sent))
+        return
+    if packet_type == "peer.ack":
+        reply_nonce = str(envelope.get("reply_nonce") or "")
+        verified = bool(reply_nonce and complete_peer_challenge(
+                CHAT_DEDUP_DB, "server2", reply_nonce, sender, addr[0], addr[1],
+                envelope.get("sender_peer_type", "unknown"),
+                envelope.get("service_id", "")))
+        _diag_event("peer_ack_rx", peer_id=sender, source_ip=addr[0],
+                    source_port=int(addr[1]), route_verified=verified)
+        if verified:
+            # Keep the UDP receive loop free for incoming messages and ACKs.
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_RECOVERY_RETRY_PEERS.add(sender)
+                _V2_RECOVERY_WAKE_EVENT.set()
+        return
+    if packet_type == "chat.fragment.ack":
+        if not packet_service_identity_matches(envelope, sender):
+            return
+        message_id = str(envelope.get("message_id") or "")
+        target = str(envelope.get("target_peer_id") or "")
+        fragment_index = envelope.get("fragment_index")
+        if (target != PEER_NODE_ID or envelope.get("status") != "received"
+                or not sender or type(fragment_index) is not int
+                or not is_supported_peer_udp_port(addr[1])):
+            return
+        active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1])
+        sent_endpoint_route = outgoing_ack_endpoint_matches(
+            CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
+        discovery_flight = fragment_index < 8 and is_outgoing_discovery_pending(
+            CHAT_DEDUP_DB, "server2", message_id)
+        accepted = bool(target == PEER_NODE_ID and envelope.get("status") == "received"
+                        and sender and type(fragment_index) is int
+                        and is_supported_peer_udp_port(addr[1])
+                        and (active_route or sent_endpoint_route or discovery_flight))
+        _diag_event("chat_fragment_ack_rx", message_id=message_id, peer_id=sender,
+                    fragment_index=fragment_index, source_ip=addr[0], source_port=int(addr[1]),
+                    active_route=active_route, sent_endpoint_route=sent_endpoint_route,
+                    discovery_window=discovery_flight, accepted=accepted)
+        if not accepted:
+            return
+        try:
+            bitmap = record_outgoing_fragment_ack(
+                CHAT_DEDUP_DB, "server2", message_id, sender, fragment_index,
+                addr[0], int(addr[1]))
+        except LanP2PStorageError as exc:
+            with print_lock:
+                print(f"⚠️ server2 fragment ACK persistence failed: {type(exc).__name__}")
+            return
+        if bitmap is not None:
+            _diag_event("chat_fragment_ack_persisted", message_id=message_id, peer_id=sender,
+                        fragment_index=fragment_index, acknowledged_fragments=bitmap.count("1"))
+            with _V2_RECOVERY_RETRY_LOCK:
+                _V2_FRAGMENT_WINDOW_PEERS.add(sender)
+                _V2_RECOVERY_WAKE_EVENT.set()
+        return
+    if packet_type == "chat.ack":
+        if not packet_service_identity_matches(envelope, sender):
+            return
+        message_id = str(envelope.get("message_id") or "")
+        target = str(envelope.get("target_peer_id") or "")
+        active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1])
+        sent_endpoint_route = outgoing_ack_endpoint_matches(
+            CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
+        discovery_pending = is_outgoing_discovery_pending(CHAT_DEDUP_DB, "server2", message_id)
+        accepted = bool(target == PEER_NODE_ID and envelope.get("status") == "stored"
+                        and sender and is_supported_peer_udp_port(addr[1])
+                        and (active_route or sent_endpoint_route or discovery_pending))
+        _diag_event("chat_ack_rx", message_id=message_id, peer_id=sender,
+                    source_ip=addr[0], source_port=int(addr[1]),
+                    active_route=active_route, sent_endpoint_route=sent_endpoint_route,
+                    discovery_window=discovery_pending, accepted=accepted)
+        if accepted:
+            persisted = acknowledge_outgoing_message(CHAT_DEDUP_DB, "server2", message_id, sender)
+            _diag_event("chat_ack_persisted", message_id=message_id, peer_id=sender,
+                        persisted=bool(persisted), active_route=active_route,
+                        discovery_window=discovery_pending)
+            if persisted:
+                if active_route:
+                    record_peer(CHAT_DEDUP_DB, "server2", sender, "android", "android-main",
+                                addr[0], addr[1], "active")
+                # Only a verified peer route may complete the recipient's HTTP fallback.
+                _remove_chat_fallback_for_message(sender, message_id)
+        return
+    if packet_type == "chat.fragment":
+        target = envelope.get("target_peer_id", "*")
+        message_id = str(envelope.get("message_id") or "")
+        if (target not in ("*", PEER_NODE_ID) or not sender or not message_id
+                or not is_supported_peer_udp_port(addr[1])):
+            return
+# END SOURCE
