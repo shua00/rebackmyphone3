@@ -123,12 +123,12 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
         self.receiver.close()
         self._case_dir.cleanup()
 
-    def _send_window_and_process(self):
+    def _send_window_and_process(self, mark_attempt):
         sent = core.send_outgoing_fragment_window(
             self.sender, self.sender_db, "server2", self.message_id,
             self.receiver_id, self.body, self.created_at_ms,
             ("127.0.0.1", 8888), self.sender_id, "server2",
-            self.sender_id, SECRET, mark_attempt=True)
+            self.sender_id, SECRET, mark_attempt=mark_attempt)
         self.assertGreater(sent, 0)
         for _ in range(sent):
             raw, source = self.receiver.recvfrom(1200)
@@ -146,6 +146,17 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
         return sent
 
     def _send_completion_probe(self, expect_fragment_ack):
+        # The real recovery worker only probes after retry backoff is due.
+        # Age the persisted attempt timestamp to model that due-scan admission.
+        conn = sqlite3.connect(self.sender_db)
+        try:
+            conn.execute(
+                "UPDATE lan_outbox_targets SET last_attempt_at=? "
+                "WHERE message_id=? AND peer_id=?",
+                (int(time.time() * 1000) - 120000, self.message_id, self.receiver_id))
+            conn.commit()
+        finally:
+            conn.close()
         sent = core.send_outgoing_fragment_window(
             self.sender, self.sender_db, "server2", self.message_id,
             self.receiver_id, self.body, self.created_at_ms,
@@ -173,8 +184,10 @@ class U03FragmentExpiryAuditTests(unittest.TestCase):
     def test_all_fragment_acks_then_expired_receiver_session_cannot_recover_final_ack(self):
         # Complete every selective-repeat flight. The receiver commits the whole message,
         # but the relay drops its final chat.ack to simulate the one lost delivery ACK.
+        first_window = True
         while True:
-            self._send_window_and_process()
+            self._send_window_and_process(mark_attempt=first_window)
+            first_window = False
             bitmap = core.load_outgoing_fragment_ack_bitmap(
                 self.sender_db, self.message_id, self.receiver_id)
             self.assertIsNotNone(bitmap)
