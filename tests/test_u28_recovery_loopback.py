@@ -100,6 +100,24 @@ class U28RecoveryLoopbackTests(unittest.TestCase):
             row["message_id"], peer_id))
         return endpoint
 
+    def test_active_lease_positive_control_sends_to_verified_endpoint(self):
+        peer_id = self._seed("u28-active-control", "active route body")
+        pending_peers, known_peers = scan_recovery_peer_snapshot(
+            self.db_path, "server2")
+        self.assertIn(peer_id, pending_peers)
+        self.assertEqual("active", known_peers[peer_id]["status"])
+        rows = load_pending_outgoing_for_peer(self.db_path, "server2", peer_id)
+        self.assertEqual(1, len(rows))
+
+        endpoint = self._dispatch_short_like_recovery_worker(rows[0], peer_id)
+        raw, _source = self.receiver_a.recvfrom(4096)
+        decoded = decode_packet(raw, self.secret)
+        self.assertEqual(self.endpoint_a, endpoint)
+        self.assertEqual("u28-active-control", decoded["message_id"])
+        self.assertTrue(peer_endpoint_matches(
+            self.db_path, "server2", peer_id,
+            self.endpoint_a[0], self.endpoint_a[1]))
+
     def test_short_retry_scan_snapshot_can_dispatch_to_new_suspect_expired_route(self):
         peer_id = self._seed("u28-short-race", "short body")
 
