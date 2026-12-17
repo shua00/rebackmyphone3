@@ -1,2 +1,3 @@
 Audit-only U-02 trigger. Scope: fixed-baseline server2/rescue2 production send functions, isolated SQLite, real UDP loopback. Excluded: build.yml, Android/Gradle/APK, production changes, merge, deploy, devices.
 Retry 2: corrected test harness schema initialization and short/fragment assertions; production code unchanged.
+Retry 3: added explicit-all groupcast positive control; no production changes.
