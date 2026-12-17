@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import zipfile
 import unittest
 from unittest import mock
 
@@ -115,6 +116,29 @@ class U09Rescue2UploadTests(unittest.TestCase):
         handler._handle_upload_log()
         self.assertEqual(handler.responses, [403])
         self.assertEqual(handler.rfile.requested, [declared])
+
+    def test_zip_classifier_decompresses_member_without_size_cap(self):
+        expanded = b"ZIP diagnostic member " * 180_000
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("untrusted-large-member.bin", expanded)
+            archive.writestr("manifest.json", b"{}")
+            archive.writestr("collection_status.json", b"{}")
+            archive.writestr("reports/diagnostic_history.json", b"{}")
+        compressed = archive_buffer.getvalue()
+        self.assertLess(len(compressed), len(expanded) // 20)
+        observed_uncompressed_sizes = []
+        original_testzip = zipfile.ZipFile.testzip
+
+        def tracked_testzip(archive):
+            observed_uncompressed_sizes.extend(
+                info.file_size for info in archive.infolist())
+            return original_testzip(archive)
+
+        with mock.patch.object(zipfile.ZipFile, "testzip", tracked_testzip):
+            kind, _ = self.m.classify_diagnostic_upload(compressed)
+        self.assertEqual(kind, "zip")
+        self.assertIn(len(expanded), observed_uncompressed_sizes)
 
     def test_authenticated_gzip_expands_without_decompressed_size_cap(self):
         expanded = b"U09 diagnostic expansion " * 180_000
