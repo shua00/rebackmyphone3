@@ -1,0 +1,509 @@
+# 01B source segment 01/05
+Original source: lan_p2p_core.py
+Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+Source blob SHA: b027656adec09dc84125783fd5ac9105fa62fb09
+Original total lines: 2474
+Coverage: original lines 1-500 (contiguous segment; not a standalone module)
+Segment line count: 500
+Instruction: preserve original line numbering; interpret this segment together with the other four consecutive segments. Do not claim this segment alone is the complete source file.
+
+1: """Shared, dependency-free persistence primitives for LAN P2P services."""
+2: import os
+3: import queue
+4: import sqlite3
+5: import threading
+6: import time
+7: 
+8: 
+9: _ACK_ENDPOINT_LOCK = threading.RLock()
+10: # Fixed-size lock striping serializes discovery dispatches for the same message
+11: # without retaining an unbounded per-message lock registry.
+12: _DISCOVERY_DISPATCH_LOCKS = tuple(threading.Lock() for _ in range(64))
+13: 
+14: 
+15: # Must match Android LanChatStore.FIRST_DISCOVERY_WINDOW_MS.
+16: FIRST_DISCOVERY_WINDOW_MS = 10_000
+17: MAX_PEER_ID_BYTES = 128
+18: MAX_DATAGRAM_BYTES = 1200
+19: MAX_OUTBOX_TARGET_ATTEMPTS = 8
+20: OUTBOX_RETRY_RECOVERY_COOLDOWN_MS = 60_000
+21: 
+22: def _configured_peer_udp_ports():
+23:     raw = os.environ.get("DF_LAN_PEER_UDP_PORTS")
+24:     if raw is None:
+25:         raw = "8887,8888,8889,8890"
+26:     ports = []
+27:     for item in raw.split(","):
+28:         item = item.strip()
+29:         if not item:
+30:             continue
+31:         try:
+32:             port = int(item)
+33:         except ValueError as exc:
+34:             raise ValueError("DF_LAN_PEER_UDP_PORTS must contain integer ports") from exc
+35:         if not 1 <= port <= 65535:
+36:             raise ValueError("DF_LAN_PEER_UDP_PORTS ports must be between 1 and 65535")
+37:         if port not in ports:
+38:             ports.append(port)
+39:     if not ports:
+40:         raise ValueError("DF_LAN_PEER_UDP_PORTS must contain at least one UDP port")
+41:     return tuple(ports)
+42: 
+43: 
+44: LAN_CHAT_DISCOVERY_PORTS = _configured_peer_udp_ports()
+45: 
+46: 
+47: def is_supported_peer_udp_port(value):
+48:     try:
+49:         return int(value) in LAN_CHAT_DISCOVERY_PORTS
+50:     except (TypeError, ValueError):
+51:         return False
+52: 
+53: 
+54: class LanP2PStorageError(RuntimeError):
+55:     """A durable LAN P2P ledger operation failed; callers must not treat it as empty state."""
+56: 
+57: 
+58: class BoundedPacketDispatcher:
+59:     """Bounded ACK, peer-control, and chat-message lanes for authenticated LAN packets.
+60: 
+61:     ACK work cannot queue behind peer discovery or durable chat-message writes.
+62:     Peer hello/ack retain FIFO ordering in their own lane. Full queues reject the
+63:     datagram; existing message IDs, duplicate ACKs, and nonce challenges recover it.
+64:     """
+65:     PEER_PACKET_TYPES = frozenset(("peer.hello", "peer.ack"))
+66: 
+67:     def __init__(self, handler, name, on_error=None, ack_capacity=64,
+68:                  peer_capacity=64, message_capacity=128):
+69:         if not callable(handler):
+70:             raise ValueError("packet handler must be callable")
+71:         if min(int(ack_capacity), int(peer_capacity), int(message_capacity)) < 1:
+72:             raise ValueError("packet dispatcher capacities must be positive")
+73:         self._handler = handler
+74:         self._name = str(name or "lan")
+75:         self._on_error = on_error
+76:         self._ack_queue = queue.Queue(maxsize=int(ack_capacity))
+77:         self._peer_queue = queue.Queue(maxsize=int(peer_capacity))
+78:         self._message_queue = queue.Queue(maxsize=int(message_capacity))
+79:         self._start_lock = threading.Lock()
+80:         self._workers = []
+81:         self._worker_ready_events = []
+82:         self._closed = threading.Event()
+83: 
+84:     def _start_workers(self):
+85:         with self._start_lock:
+86:             if self._closed.is_set():
+87:                 return False
+88:             if not self._workers:
+89:                 for lane, target_queue in (
+90:                         ("ack", self._ack_queue),
+91:                         ("peer", self._peer_queue),
+92:                         ("message", self._message_queue)):
+93:                     ready_event = threading.Event()
+94:                     worker = threading.Thread(
+95:                         target=self._run_lane,
+96:                         args=(target_queue, lane, ready_event),
+97:                         daemon=True,
+98:                         name="lan-p2p-" + self._name + "-" + lane)
+99:                     self._worker_ready_events.append(ready_event)
+100:                     self._workers.append(worker)
+101:                     worker.start()
+102:             return True
+103: 
+104:     def start(self, timeout_seconds=2.0):
+105:         """Start all dispatch lanes and wait until every worker has entered its receive loop."""
+106:         if not self._start_workers():
+107:             return False
+108:         with self._start_lock:
+109:             ready_events = tuple(self._worker_ready_events)
+110:         deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+111:         for ready_event in ready_events:
+112:             remaining = deadline - time.monotonic()
+113:             if remaining <= 0.0 or not ready_event.wait(remaining):
+114:                 return False
+115:         return not self._closed.is_set()
+116: 
+117:     @property
+118:     def is_ready(self):
+119:         if self._closed.is_set():
+120:             return False
+121:         with self._start_lock:
+122:             ready_events = tuple(self._worker_ready_events)
+123:         return len(ready_events) == 3 and all(event.is_set() for event in ready_events)
+124: 
+125:     def submit(self, envelope, sock, addr):
+126:         if not isinstance(envelope, dict) or self._closed.is_set():
+127:             return False
+128:         if not self.start():
+129:             return False
+130:         packet_type = envelope.get("type")
+131:         if packet_type in ("chat.ack", "chat.fragment.ack"):
+132:             target_queue = self._ack_queue
+133:         elif packet_type in self.PEER_PACKET_TYPES:
+134:             target_queue = self._peer_queue
+135:         else:
+136:             target_queue = self._message_queue
+137:         try:
+138:             target_queue.put_nowait((envelope, sock, addr))
+139:             return True
+140:         except queue.Full:
+141:             return False
+142: 
+143:     def _run_lane(self, target_queue, lane, ready_event):
+144:         ready_event.set()
+145:         while not self._closed.is_set() or not target_queue.empty():
+146:             try:
+147:                 item = target_queue.get(timeout=0.1)
+148:             except queue.Empty:
+149:                 continue
+150:             try:
+151:                 envelope, sock, addr = item
+152:                 self._handler(envelope, sock, addr)
+153:             except Exception as exc:
+154:                 if self._on_error is not None:
+155:                     try:
+156:                         self._on_error(exc, lane)
+157:                     except Exception:
+158:                         pass
+159:             finally:
+160:                 target_queue.task_done()
+161: 
+162:     def close(self, timeout_seconds=1.0):
+163:         self._closed.set()
+164:         for worker in self._workers:
+165:             worker.join(max(0.0, float(timeout_seconds)))
+166: 
+167: def _safe_rollback(conn):
+168:     """Best-effort rollback that never masks the original storage failure."""
+169:     if conn is not None:
+170:         try:
+171:             conn.rollback()
+172:         except Exception:
+173:             pass
+174: 
+175: 
+176: def _safe_close(conn):
+177:     """Best-effort close; a cleanup failure must not replace the operation result."""
+178:     if conn is not None:
+179:         try:
+180:             conn.close()
+181:         except Exception:
+182:             pass
+183: 
+184: 
+185: def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
+186:                 endpoint_ip, endpoint_port, status="suspect"):
+187:     """Persist a discovered peer without treating an unconfirmed HELLO as active."""
+188:     if not peer_id or not receiver_scope:
+189:         return False
+190:     now = time.time()
+191:     try:
+192:         conn = sqlite3.connect(db_path, timeout=10)
+193:         try:
+194:             conn.execute("PRAGMA busy_timeout=10000")
+195:             conn.execute("""CREATE TABLE IF NOT EXISTS lan_peers (
+196:                 receiver_scope TEXT NOT NULL,
+197:                 peer_id TEXT NOT NULL,
+198:                 peer_type TEXT NOT NULL DEFAULT 'unknown',
+199:                 service_id TEXT NOT NULL DEFAULT '',
+200:                 protocol_version INTEGER NOT NULL DEFAULT 2,
+201:                 capabilities TEXT NOT NULL DEFAULT '',
+202:                 network_scope TEXT NOT NULL DEFAULT '',
+203:                 endpoint_ip TEXT NOT NULL DEFAULT '',
+204:                 endpoint_port INTEGER NOT NULL DEFAULT 0,
+205:                 last_seen_at REAL NOT NULL DEFAULT 0,
+206:                 last_verified_at REAL NOT NULL DEFAULT 0,
+207:                 lease_expires_at REAL NOT NULL DEFAULT 0,
+208:                 status TEXT NOT NULL DEFAULT 'suspect',
+209:                 PRIMARY KEY(receiver_scope, peer_id)
+210:             )""")
+211:             conn.execute("""INSERT INTO lan_peers
+212:                 (receiver_scope,peer_id,peer_type,service_id,protocol_version,
+213:                  endpoint_ip,endpoint_port,last_seen_at,last_verified_at,lease_expires_at,status)
+214:                 VALUES(?,?,?,?,2,?,?,?,?,?,?)
+215:                 ON CONFLICT(receiver_scope,peer_id) DO UPDATE SET
+216:                     peer_type=excluded.peer_type,
+217:                     service_id=excluded.service_id,
+218:                     endpoint_ip=excluded.endpoint_ip,
+219:                     endpoint_port=excluded.endpoint_port,
+220:                     last_seen_at=excluded.last_seen_at,
+221:                     last_verified_at=CASE
+222:                         WHEN excluded.status='active' THEN excluded.last_verified_at
+223:                         WHEN excluded.status='suspect' AND
+224:                              (lan_peers.endpoint_ip!=excluded.endpoint_ip OR
+225:                               lan_peers.endpoint_port!=excluded.endpoint_port) THEN 0
+226:                         ELSE lan_peers.last_verified_at END,
+227:                     lease_expires_at=CASE
+228:                         WHEN excluded.status='active' THEN excluded.lease_expires_at
+229:                         ELSE lan_peers.lease_expires_at END,
+230:                     status=CASE
+231:                         WHEN excluded.status='suspect' AND
+232:                              (lan_peers.endpoint_ip!=excluded.endpoint_ip OR
+233:                               lan_peers.endpoint_port!=excluded.endpoint_port) THEN 'suspect'
+234:                         WHEN lan_peers.status='active' AND excluded.status='suspect'
+235:                         THEN 'active' ELSE excluded.status END""",
+236:                 (receiver_scope, str(peer_id), peer_type or "unknown", service_id or "",
+237:                  endpoint_ip or "", int(endpoint_port or 0), now,
+238:                  now if status == "active" else 0.0, now + 120.0, status))
+239:             conn.commit()
+240:             return True
+241:         finally:
+242:             _safe_close(conn)
+243:     except Exception:
+244:         return False
+245: 
+246: 
+247: def load_stable_peer_id(db_path, service_name):
+248:     """Return a durable logical service identity; never a process-session UUID."""
+249:     conn = sqlite3.connect(db_path, timeout=10)
+250:     try:
+251:         conn.execute("PRAGMA busy_timeout=10000")
+252:         conn.execute("""CREATE TABLE IF NOT EXISTS lan_service_identity (
+253:             service_name TEXT PRIMARY KEY,
+254:             peer_id TEXT NOT NULL UNIQUE,
+255:             created_at REAL NOT NULL
+256:         )""")
+257:         conn.execute("BEGIN IMMEDIATE")
+258:         row = conn.execute(
+259:             "SELECT peer_id FROM lan_service_identity WHERE service_name=?",
+260:             (service_name,)
+261:         ).fetchone()
+262:         if row and row[0]:
+263:             peer_id = str(row[0])
+264:         else:
+265:             import uuid
+266:             peer_id = service_name + "-" + uuid.uuid4().hex
+267:             conn.execute(
+268:                 "INSERT INTO lan_service_identity(service_name,peer_id,created_at) VALUES(?,?,?)",
+269:                 (service_name, peer_id, time.time())
+270:             )
+271:         conn.commit()
+272:         return peer_id
+273:     except Exception:
+274:         _safe_rollback(conn)
+275:         raise
+276:     finally:
+277:         _safe_close(conn)
+278: 
+279: 
+280: def _canonical_envelope_bytes(fields):
+281:     import json
+282:     return json.dumps(fields, sort_keys=True, separators=(",", ":"),
+283:                       ensure_ascii=False).encode("utf-8")
+284: 
+285: 
+286: def _envelope_key(secret):
+287:     import hashlib
+288:     if not isinstance(secret, str) or not secret:
+289:         raise ValueError("shared secret is required")
+290:     return hashlib.sha256(b"lan-p2p-v2\x00" + secret.encode("utf-8")).digest()
+291: 
+292: 
+293: def max_peer_id_budget_probe():
+294:     """Return a valid maximum-length ID with worst-case JSON quote escaping."""
+295:     return '"' * MAX_PEER_ID_BYTES
+296: 
+297: 
+298: def is_valid_peer_id(peer_id):
+299:     """Shared identity predicate for packet codecs and durable recipient snapshots."""
+300:     if not isinstance(peer_id, str) or not peer_id:
+301:         return False
+302:     try:
+303:         if len(peer_id.encode("utf-8")) > MAX_PEER_ID_BYTES:
+304:             return False
+305:     except UnicodeError:
+306:         return False
+307:     return not any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in peer_id)
+308: 
+309: 
+310: def _validate_peer_id_fields(packet):
+311:     for field in ("sender_peer_id", "target_peer_id"):
+312:         if field not in packet and field == "target_peer_id":
+313:             continue
+314:         if not is_valid_peer_id(packet.get(field)):
+315:             raise ValueError("invalid " + field)
+316: 
+317: 
+318: def _require_packet_string(packet, field, allow_empty=False):
+319:     value = packet.get(field)
+320:     if not isinstance(value, str) or (not allow_empty and not value):
+321:         raise ValueError("invalid or missing " + field)
+322: 
+323: 
+324: def _require_packet_integer(packet, field, minimum=0, maximum=(1 << 63) - 1):
+325:     value = packet.get(field)
+326:     if type(value) is not int or value < minimum or value > maximum:
+327:         raise ValueError("invalid " + field)
+328: 
+329: 
+330: def _validate_packet_schema(packet):
+331:     """Enforce the v2 message-type contract before authentication on both peers."""
+332:     for field in ("sender_peer_type", "service_id", "network_scope", "display_name"):
+333:         if field in packet and not isinstance(packet[field], str):
+334:             raise ValueError("invalid " + field)
+335: 
+336:     packet_type = packet.get("type")
+337:     if packet_type == "peer.hello":
+338:         _require_packet_string(packet, "nonce")
+339:         if "challenge_only" in packet and type(packet["challenge_only"]) is not bool:
+340:             raise ValueError("invalid challenge_only")
+341:         if "listen_port" in packet:
+342:             _require_packet_integer(packet, "listen_port", 1, 65535)
+343:         if "capabilities" in packet:
+344:             capabilities = packet["capabilities"]
+345:             if not isinstance(capabilities, list) or any(not isinstance(x, str) for x in capabilities):
+346:                 raise ValueError("invalid capabilities")
+347:     elif packet_type == "peer.ack":
+348:         _require_packet_string(packet, "reply_nonce")
+349:         if "listen_port" in packet:
+350:             _require_packet_integer(packet, "listen_port", 1, 65535)
+351:     elif packet_type == "chat.message":
+352:         _require_packet_string(packet, "message_id")
+353:         _require_packet_string(packet, "target_peer_id")
+354:         _require_packet_string(packet, "body", allow_empty=True)
+355:         if "created_at_ms" in packet:
+356:             _require_packet_integer(packet, "created_at_ms")
+357:     elif packet_type == "chat.ack":
+358:         _require_packet_string(packet, "message_id")
+359:         _require_packet_string(packet, "target_peer_id")
+360:         if packet.get("status") != "stored":
+361:             raise ValueError("invalid chat ACK status")
+362:     elif packet_type == "chat.fragment":
+363:         _require_packet_string(packet, "message_id")
+364:         _require_packet_string(packet, "target_peer_id")
+365:         _require_packet_string(packet, "fragment_data")
+366:         _require_packet_string(packet, "sha256")
+367:         if len(packet["message_id"].encode("utf-8")) > 128:
+368:             raise ValueError("message_id exceeds limit")
+369:         _require_packet_integer(packet, "fragment_index", 0, 1023)
+370:         _require_packet_integer(packet, "fragment_count", 1, 1024)
+371:         _require_packet_integer(packet, "total_bytes", 1, 262144)
+372:         if packet["fragment_index"] >= packet["fragment_count"]:
+373:             raise ValueError("fragment index exceeds count")
+374:         if len(packet["sha256"]) != 64 or any(c not in "0123456789abcdef" for c in packet["sha256"]):
+375:             raise ValueError("invalid fragment digest")
+376:         if len(packet["fragment_data"]) > 400:
+377:             raise ValueError("fragment data exceeds limit")
+378:         if "created_at_ms" in packet:
+379:             _require_packet_integer(packet, "created_at_ms")
+380:     elif packet_type == "chat.fragment.ack":
+381:         _require_packet_string(packet, "message_id")
+382:         _require_packet_string(packet, "target_peer_id")
+383:         _require_packet_integer(packet, "fragment_index", 0, 1023)
+384:         if packet.get("status") != "received":
+385:             raise ValueError("invalid fragment ACK status")
+386:     else:
+387:         raise ValueError("unsupported LAN P2P packet type")
+388: 
+389: 
+390: def _validate_unicode_scalars(value):
+391:     """Reject strings that cannot be encoded as strict UTF-8 on every platform."""
+392:     if isinstance(value, str):
+393:         try:
+394:             value.encode("utf-8", errors="strict")
+395:         except UnicodeEncodeError as exc:
+396:             raise ValueError("JSON string contains an unpaired surrogate") from exc
+397:         return
+398:     if isinstance(value, dict):
+399:         for key, item in value.items():
+400:             if not isinstance(key, str):
+401:                 raise ValueError("JSON object keys must be strings")
+402:             _validate_unicode_scalars(key)
+403:             _validate_unicode_scalars(item)
+404:         return
+405:     if isinstance(value, list):
+406:         for item in value:
+407:             _validate_unicode_scalars(item)
+408: 
+409: 
+410: def _validate_canonical_numbers(value):
+411:     """Reject JSON numbers whose textual form can diverge across Python/Android."""
+412:     if isinstance(value, bool) or value is None or isinstance(value, str):
+413:         return
+414:     if isinstance(value, int):
+415:         if value < -(1 << 63) or value > (1 << 63) - 1:
+416:             raise ValueError("JSON integer is outside signed 64-bit range")
+417:         return
+418:     if isinstance(value, float):
+419:         raise ValueError("non-integer JSON numbers are unsupported")
+420:     if isinstance(value, dict):
+421:         for item in value.values():
+422:             _validate_canonical_numbers(item)
+423:         return
+424:     if isinstance(value, list):
+425:         for item in value:
+426:             _validate_canonical_numbers(item)
+427: 
+428: 
+429: def encode_packet(fields, secret, max_bytes=1200):
+430:     """Encode and authenticate a bounded v2 JSON datagram."""
+431:     import hashlib
+432:     import hmac
+433:     if not isinstance(fields, dict):
+434:         raise ValueError("packet fields must be a dict")
+435:     packet = dict(fields)
+436:     packet.pop("auth", None)
+437:     _validate_unicode_scalars(packet)
+438:     _validate_canonical_numbers(packet)
+439:     packet["v"] = 2
+440:     packet_type = packet.get("type")
+441:     if packet_type not in ("peer.hello", "peer.ack", "chat.message", "chat.ack", "chat.fragment", "chat.fragment.ack"):
+442:         raise ValueError("unsupported LAN P2P packet type")
+443:     _validate_peer_id_fields(packet)
+444:     _validate_packet_schema(packet)
+445:     unsigned = _canonical_envelope_bytes(packet)
+446:     packet["auth"] = hmac.new(_envelope_key(secret), unsigned, hashlib.sha256).hexdigest()
+447:     raw = _canonical_envelope_bytes(packet)
+448:     if len(raw) > int(max_bytes):
+449:         raise ValueError("LAN P2P datagram exceeds size limit")
+450:     return raw
+451: 
+452: 
+453: def decode_packet(data, secret, max_bytes=1200):
+454:     """Decode and authenticate a v2 datagram; raises ValueError on any invalid packet."""
+455:     import hashlib
+456:     import hmac
+457:     import json
+458:     if not isinstance(data, (bytes, bytearray)):
+459:         raise ValueError("packet must be bytes")
+460:     if len(data) == 0 or len(data) > int(max_bytes):
+461:         raise ValueError("invalid LAN P2P datagram size")
+462:     try:
+463:         packet = json.loads(bytes(data).decode("utf-8", errors="strict"))
+464:     except Exception as exc:
+465:         raise ValueError("invalid LAN P2P JSON") from exc
+466:     if not isinstance(packet, dict):
+467:         raise ValueError("invalid LAN P2P envelope")
+468:     _validate_unicode_scalars(packet)
+469:     _validate_canonical_numbers(packet)
+470:     if type(packet.get("v")) is not int or packet.get("v") != 2:
+471:         raise ValueError("unsupported LAN P2P protocol version")
+472:     if packet.get("type") not in ("peer.hello", "peer.ack", "chat.message", "chat.ack", "chat.fragment", "chat.fragment.ack"):
+473:         raise ValueError("unsupported LAN P2P packet type")
+474:     _validate_peer_id_fields(packet)
+475:     _validate_packet_schema(packet)
+476:     supplied = packet.get("auth")
+477:     if not isinstance(supplied, str):
+478:         raise ValueError("missing packet authentication")
+479:     unsigned = dict(packet)
+480:     unsigned.pop("auth", None)
+481:     expected = hmac.new(_envelope_key(secret), _canonical_envelope_bytes(unsigned),
+482:                         hashlib.sha256).hexdigest()
+483:     if not hmac.compare_digest(supplied, expected):
+484:         raise ValueError("invalid packet authentication")
+485:     return packet
+486: 
+487: 
+488: def validate_incoming_message_claim(conn, insert_rowcount, receiver_scope,
+489:                                     sender_peer_id, message_id, body):
+490:     """Return True for a new row, False for an identical duplicate, None for payload conflict."""
+491:     if conn is None or not receiver_scope or not sender_peer_id or not message_id:
+492:         return None
+493:     if int(insert_rowcount or 0) == 1:
+494:         return True
+495:     row = conn.execute("""SELECT content FROM received_chat_messages
+496:         WHERE receiver_scope=? AND sender=? AND message_key=?""",
+497:         (str(receiver_scope), str(sender_peer_id), str(message_id))).fetchone()
+498:     if row is None or str(row[0]) != str(body):
+499:         return None
+500:     return False
