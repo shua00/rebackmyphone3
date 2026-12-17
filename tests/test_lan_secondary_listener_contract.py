@@ -82,7 +82,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
     def test_secondary_hello_uses_candidate_broadcast_and_bounded_nonce(self):
         hello = self._method(
             "private void sendSecondaryPathPeerHello(",
-            "private void refreshWifiLanTransport(",
+            "private boolean refreshWifiLanTransport(",
         )
         self.assertIn("path.broadcastAddress", hello)
         self.assertIn("pendingPeerChallenges.put(nonce, latch)", hello)
@@ -420,7 +420,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
     def test_per_message_secondary_discovery_preserves_exact_path_challenge_context(self):
         hello = self._method(
             "private void sendSecondaryPathPeerHello(",
-            "private void refreshWifiLanTransport(",
+            "private boolean refreshWifiLanTransport(",
         )
         self.assertIn("LanChatDispatchContext.capture(", hello)
         self.assertIn("registerPendingPeerChallengeIngress(nonce, dispatchContext)", hello)
