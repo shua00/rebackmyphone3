@@ -1,0 +1,49 @@
+name: U-20 snapshot fingerprint delimiter collision audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U20_SNAPSHOT_FINGERPRINT_RUN
+permissions:
+  contents: read
+jobs:
+  u20-snapshot-fingerprint:
+    name: Verify path snapshot fingerprint collision boundaries
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Prepare evidence directory
+        run: mkdir -p build
+      - name: Run U-20 fingerprint boundary tests
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanSnapshotFingerprintAuditTest \
+            --stacktrace 2>&1 | tee build/u20-fingerprint-test.log
+      - name: Upload U-20 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u20-snapshot-fingerprint-evidence
+          path: |
+            build/u20-fingerprint-test.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
