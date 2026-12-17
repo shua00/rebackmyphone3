@@ -1,0 +1,371 @@
+# 01B source material
+Original source: app/src/main/java/com/example/devicefinder/LanP2pProtocol.java
+Fixed commit: b8e3a2d1e84d850856a184c63b5b1957d8258354
+Source blob SHA: eef7d89ecad8c7ec38fef49a1863a05103362925
+Coverage: FULL FILE
+Original line count: 364
+
+1: package com.example.devicefinder;
+2: 
+3: import org.json.JSONArray;
+4: import org.json.JSONObject;
+5: 
+6: import java.nio.ByteBuffer;
+7: import java.nio.charset.CharacterCodingException;
+8: import java.nio.charset.CodingErrorAction;
+9: import java.nio.charset.StandardCharsets;
+10: import java.security.MessageDigest;
+11: import java.util.ArrayList;
+12: import java.util.Collections;
+13: import java.util.Iterator;
+14: import java.util.List;
+15: 
+16: import javax.crypto.Mac;
+17: import javax.crypto.spec.SecretKeySpec;
+18: 
+19: /** Shared v2 LAN P2P JSON envelope codec. No third-party dependencies. */
+20: public final class LanP2pProtocol {
+21:     public static final int VERSION = 2;
+22:     public static final int MAX_DATAGRAM_BYTES = 1200;
+23:     // Bound identity size so first-discovery packets can reserve worst-case target-ID space.
+24:     public static final int MAX_PEER_ID_BYTES = 128;
+25: 
+26:     private LanP2pProtocol() {}
+27: 
+28:     public static JSONObject create(String type, String senderPeerId,
+29:                                     String senderPeerType, String serviceId) throws Exception {
+30:         if (!("peer.hello".equals(type) || "peer.ack".equals(type)
+31:                 || "chat.message".equals(type) || "chat.ack".equals(type)
+32:                 || "chat.fragment".equals(type) || "chat.fragment.ack".equals(type))) {
+33:             throw new IllegalArgumentException("Unsupported LAN P2P packet type");
+34:         }
+35:         JSONObject packet = new JSONObject();
+36:         packet.put("v", VERSION);
+37:         packet.put("type", type);
+38:         packet.put("sender_peer_id", senderPeerId);
+39:         packet.put("sender_peer_type", senderPeerType);
+40:         packet.put("service_id", serviceId);
+41:         return packet;
+42:     }
+43: 
+44:     public static byte[] encode(JSONObject fields, String secret) throws Exception {
+45:         JSONObject packet = copyWithoutAuth(fields);
+46:         validateUnicodeScalars(packet);
+47:         packet.put("v", VERSION);
+48:         validateCanonicalNumbers(packet);
+49:         String type = packet.optString("type", "");
+50:         if (!isSupportedType(type)) throw new IllegalArgumentException("Unsupported LAN P2P packet type");
+51:         validatePeerId(packet, "sender_peer_id");
+52:         if (packet.has("target_peer_id")) validatePeerId(packet, "target_peer_id");
+53:         validatePacketSchema(packet);
+54:         packet.put("auth", hmac(canonical(packet), secret));
+55:         byte[] bytes = canonical(packet).getBytes(StandardCharsets.UTF_8);
+56:         if (bytes.length == 0 || bytes.length > MAX_DATAGRAM_BYTES) {
+57:             throw new IllegalArgumentException("LAN P2P datagram exceeds size limit");
+58:         }
+59:         return bytes;
+60:     }
+61: 
+62:     public static JSONObject decode(byte[] bytes, String secret) throws Exception {
+63:         if (bytes == null) throw new IllegalArgumentException("Invalid LAN P2P datagram size");
+64:         return decode(bytes, 0, bytes.length, secret);
+65:     }
+66: 
+67:     /**
+68:      * Decode only the original datagram slice. Callers must not round-trip through String:
+69:      * replacement decoding upstream would hide malformed UTF-8 before this strict boundary.
+70:      */
+71:     public static JSONObject decode(byte[] bytes, int offset, int length, String secret) throws Exception {
+72:         if (bytes == null || offset < 0 || length <= 0
+73:                 || length > MAX_DATAGRAM_BYTES || offset > bytes.length - length) {
+74:             throw new IllegalArgumentException("Invalid LAN P2P datagram size");
+75:         }
+76:         final String raw;
+77:         try {
+78:             raw = StandardCharsets.UTF_8.newDecoder()
+79:                     .onMalformedInput(CodingErrorAction.REPORT)
+80:                     .onUnmappableCharacter(CodingErrorAction.REPORT)
+81:                     .decode(ByteBuffer.wrap(bytes, offset, length)).toString();
+82:         } catch (CharacterCodingException malformedUtf8) {
+83:             throw new IllegalArgumentException("Invalid LAN P2P UTF-8", malformedUtf8);
+84:         }
+85:         JSONObject packet = new JSONObject(raw);
+86:         validateUnicodeScalars(packet);
+87:         validateCanonicalNumbers(packet);
+88:         Object version = packet.opt("v");
+89:         if (!(version instanceof Integer || version instanceof Long)
+90:                 || ((Number) version).longValue() != VERSION) {
+91:             throw new IllegalArgumentException("Unsupported protocol version");
+92:         }
+93:         if (!isSupportedType(packet.optString("type", ""))) {
+94:             throw new IllegalArgumentException("Unsupported LAN P2P packet type");
+95:         }
+96:         validatePeerId(packet, "sender_peer_id");
+97:         if (packet.has("target_peer_id")) validatePeerId(packet, "target_peer_id");
+98:         validatePacketSchema(packet);
+99:         String supplied = packet.optString("auth", "");
+100:         if (supplied.isEmpty()) throw new IllegalArgumentException("Missing packet authentication");
+101:         JSONObject unsigned = copyWithoutAuth(packet);
+102:         String expected = hmac(canonical(unsigned), secret);
+103:         if (!MessageDigest.isEqual(supplied.getBytes(StandardCharsets.US_ASCII),
+104:                 expected.getBytes(StandardCharsets.US_ASCII))) {
+105:             throw new SecurityException("Invalid LAN P2P authentication");
+106:         }
+107:         return packet;
+108:     }
+109: 
+110:     /**
+111:      * JSON floating-point and out-of-range integers do not have a guaranteed identical
+112:      * canonical text representation across org.json and Python's json module.
+113:      * The v2 wire schema uses integer timestamps only, so reject all fractional numbers.
+114:      */
+115:     private static void validateCanonicalNumbers(Object value) throws Exception {
+116:         if (value == null || value == JSONObject.NULL || value instanceof String
+117:                 || value instanceof Boolean) return;
+118:         if (value instanceof Number) {
+119:             if (!(value instanceof Byte || value instanceof Short
+120:                     || value instanceof Integer || value instanceof Long)) {
+121:                 throw new IllegalArgumentException("Non-integer JSON numbers are unsupported");
+122:             }
+123:             return;
+124:         }
+125:         if (value instanceof JSONObject) {
+126:             JSONObject object = (JSONObject) value;
+127:             Iterator<String> keys = object.keys();
+128:             while (keys.hasNext()) validateCanonicalNumbers(object.get(keys.next()));
+129:             return;
+130:         }
+131:         if (value instanceof JSONArray) {
+132:             JSONArray array = (JSONArray) value;
+133:             for (int i = 0; i < array.length(); i++) validateCanonicalNumbers(array.get(i));
+134:         }
+135:     }
+136: 
+137:     private static void validatePeerId(JSONObject packet, String field) throws Exception {
+138:         if (!packet.has(field) || !(packet.get(field) instanceof String)) {
+139:             throw new IllegalArgumentException("Missing or invalid " + field);
+140:         }
+141:         String peerId = packet.getString(field);
+142:         if (!isValidPeerId(peerId)) {
+143:             throw new IllegalArgumentException("Invalid " + field);
+144:         }
+145:     }
+146: 
+147:     /** Shared validation for wire packets and durable recipient snapshots. */
+148:     private static boolean isValidUnicodeScalarString(String value) {
+149:         if (value == null) return false;
+150:         for (int i = 0; i < value.length(); i++) {
+151:             char ch = value.charAt(i);
+152:             if (Character.isHighSurrogate(ch)) {
+153:                 if (i + 1 >= value.length()
+154:                         || !Character.isLowSurrogate(value.charAt(i + 1))) return false;
+155:                 i++;
+156:             } else if (Character.isLowSurrogate(ch)) {
+157:                 return false;
+158:             }
+159:         }
+160:         return true;
+161:     }
+162: 
+163:     /** Recursively enforce the same strict UTF-8 string boundary as Python before HMAC. */
+164:     private static void validateUnicodeScalars(Object value) throws Exception {
+165:         if (value instanceof String) {
+166:             if (!isValidUnicodeScalarString((String) value)) {
+167:                 throw new IllegalArgumentException("JSON string contains an unpaired surrogate");
+168:             }
+169:             return;
+170:         }
+171:         if (value instanceof JSONObject) {
+172:             JSONObject object = (JSONObject) value;
+173:             Iterator<String> keys = object.keys();
+174:             while (keys.hasNext()) {
+175:                 String key = keys.next();
+176:                 if (!isValidUnicodeScalarString(key)) {
+177:                     throw new IllegalArgumentException("JSON key contains an unpaired surrogate");
+178:                 }
+179:                 validateUnicodeScalars(object.get(key));
+180:             }
+181:             return;
+182:         }
+183:         if (value instanceof JSONArray) {
+184:             JSONArray array = (JSONArray) value;
+185:             for (int i = 0; i < array.length(); i++) validateUnicodeScalars(array.get(i));
+186:         }
+187:     }
+188: 
+189:     public static boolean isValidPeerId(String peerId) {
+190:         if (peerId == null || peerId.isEmpty()
+191:                 || !isValidUnicodeScalarString(peerId)) return false;
+192:         for (int i = 0; i < peerId.length(); i++) {
+193:             if (Character.isISOControl(peerId.charAt(i))) return false;
+194:         }
+195:         return peerId.getBytes(StandardCharsets.UTF_8).length <= MAX_PEER_ID_BYTES;
+196:     }
+197: 
+198:     /**
+199:      * A valid maximum-length ID whose quotes expand to two JSON bytes each.
+200:      * Preflight with this value so a later directed packet cannot exceed the envelope
+201:      * merely because its real recipient ID is longer than the broadcast wildcard.
+202:      */
+203:     public static String maxPeerIdBudgetProbe() {
+204:         StringBuilder probe = new StringBuilder(MAX_PEER_ID_BYTES);
+205:         for (int i = 0; i < MAX_PEER_ID_BYTES; i++) probe.append('"');
+206:         return probe.toString();
+207:     }
+208: 
+209: 
+210:     private static void requirePacketString(JSONObject packet, String field,
+211:                                             boolean allowEmpty) throws Exception {
+212:         if (!packet.has(field) || !(packet.get(field) instanceof String)
+213:                 || (!allowEmpty && ((String) packet.get(field)).isEmpty())) {
+214:             throw new IllegalArgumentException("Missing or invalid " + field);
+215:         }
+216:     }
+217: 
+218:     private static long requirePacketInteger(JSONObject packet, String field,
+219:                                              long minimum, long maximum) throws Exception {
+220:         if (!packet.has(field)) throw new IllegalArgumentException("Missing " + field);
+221:         Object value = packet.get(field);
+222:         if (!(value instanceof Byte || value instanceof Short
+223:                 || value instanceof Integer || value instanceof Long)) {
+224:             throw new IllegalArgumentException("Invalid " + field);
+225:         }
+226:         long number = ((Number) value).longValue();
+227:         if (number < minimum || number > maximum) {
+228:             throw new IllegalArgumentException("Invalid " + field);
+229:         }
+230:         return number;
+231:     }
+232: 
+233:     /** Type-specific v2 fields are validated identically by the Python codec. */
+234:     private static void validatePacketSchema(JSONObject packet) throws Exception {
+235:         for (String field : new String[]{"sender_peer_type", "service_id", "network_scope", "display_name"}) {
+236:             if (packet.has(field) && !(packet.get(field) instanceof String)) {
+237:                 throw new IllegalArgumentException("Invalid " + field);
+238:             }
+239:         }
+240:         String type = packet.getString("type");
+241:         if ("peer.hello".equals(type)) {
+242:             requirePacketString(packet, "nonce", false);
+243:             if (packet.has("challenge_only") && !(packet.get("challenge_only") instanceof Boolean)) {
+244:                 throw new IllegalArgumentException("Invalid challenge_only");
+245:             }
+246:             if (packet.has("listen_port")) requirePacketInteger(packet, "listen_port", 1, 65535);
+247:             if (packet.has("capabilities")) {
+248:                 Object value = packet.get("capabilities");
+249:                 if (!(value instanceof JSONArray)) throw new IllegalArgumentException("Invalid capabilities");
+250:                 JSONArray capabilities = (JSONArray) value;
+251:                 for (int i = 0; i < capabilities.length(); i++) {
+252:                     if (!(capabilities.get(i) instanceof String)) {
+253:                         throw new IllegalArgumentException("Invalid capabilities");
+254:                     }
+255:                 }
+256:             }
+257:         } else if ("peer.ack".equals(type)) {
+258:             requirePacketString(packet, "reply_nonce", false);
+259:             if (packet.has("listen_port")) requirePacketInteger(packet, "listen_port", 1, 65535);
+260:         } else if ("chat.message".equals(type)) {
+261:             requirePacketString(packet, "message_id", false);
+262:             requirePacketString(packet, "target_peer_id", false);
+263:             requirePacketString(packet, "body", true);
+264:             if (packet.has("created_at_ms")) requirePacketInteger(packet, "created_at_ms", 0, Long.MAX_VALUE);
+265:         } else if ("chat.ack".equals(type)) {
+266:             requirePacketString(packet, "message_id", false);
+267:             requirePacketString(packet, "target_peer_id", false);
+268:             if (!packet.has("status") || !(packet.get("status") instanceof String)
+269:                     || !"stored".equals(packet.getString("status"))) {
+270:                 throw new IllegalArgumentException("Invalid chat ACK status");
+271:             }
+272:         } else if ("chat.fragment".equals(type)) {
+273:             requirePacketString(packet, "message_id", false);
+274:             requirePacketString(packet, "target_peer_id", false);
+275:             requirePacketString(packet, "fragment_data", false);
+276:             requirePacketString(packet, "sha256", false);
+277:             if (packet.getString("message_id").getBytes(StandardCharsets.UTF_8).length > 128) {
+278:                 throw new IllegalArgumentException("Invalid message_id");
+279:             }
+280:             long index = requirePacketInteger(packet, "fragment_index", 0, 1023);
+281:             long count = requirePacketInteger(packet, "fragment_count", 1, 1024);
+282:             requirePacketInteger(packet, "total_bytes", 1, 262144);
+283:             if (index >= count || packet.getString("fragment_data").length() > 400) {
+284:                 throw new IllegalArgumentException("Invalid fragment bounds");
+285:             }
+286:             String digest = packet.getString("sha256");
+287:             if (digest.length() != 64 || !digest.matches("[0-9a-f]{64}")) {
+288:                 throw new IllegalArgumentException("Invalid fragment digest");
+289:             }
+290:             if (packet.has("created_at_ms")) requirePacketInteger(packet, "created_at_ms", 0, Long.MAX_VALUE);
+291:         } else if ("chat.fragment.ack".equals(type)) {
+292:             requirePacketString(packet, "message_id", false);
+293:             requirePacketString(packet, "target_peer_id", false);
+294:             requirePacketInteger(packet, "fragment_index", 0, 1023);
+295:             if (!packet.has("status") || !(packet.get("status") instanceof String)
+296:                     || !"received".equals(packet.getString("status"))) {
+297:                 throw new IllegalArgumentException("Invalid fragment ACK status");
+298:             }
+299:         } else {
+300:             throw new IllegalArgumentException("Unsupported LAN P2P packet type");
+301:         }
+302:     }
+303: 
+304:     private static boolean isSupportedType(String type) {
+305:         return "peer.hello".equals(type) || "peer.ack".equals(type)
+306:                 || "chat.message".equals(type) || "chat.ack".equals(type)
+307:                 || "chat.fragment".equals(type) || "chat.fragment.ack".equals(type);
+308:     }
+309: 
+310:     private static JSONObject copyWithoutAuth(JSONObject source) throws Exception {
+311:         JSONObject copy = new JSONObject();
+312:         Iterator<String> keys = source.keys();
+313:         while (keys.hasNext()) {
+314:             String key = keys.next();
+315:             if (!"auth".equals(key)) copy.put(key, source.get(key));
+316:         }
+317:         return copy;
+318:     }
+319: 
+320:     private static String hmac(String canonical, String secret) throws Exception {
+321:         if (secret == null || secret.isEmpty()) throw new IllegalArgumentException("Missing shared secret");
+322:         MessageDigest digest = MessageDigest.getInstance("SHA-256");
+323:         byte[] key = digest.digest(("lan-p2p-v2" + ((char) 0) + secret).getBytes(StandardCharsets.UTF_8));
+324:         Mac mac = Mac.getInstance("HmacSHA256");
+325:         mac.init(new SecretKeySpec(key, "HmacSHA256"));
+326:         byte[] result = mac.doFinal(canonical.getBytes(StandardCharsets.UTF_8));
+327:         StringBuilder out = new StringBuilder(result.length * 2);
+328:         for (byte b : result) out.append(String.format(java.util.Locale.US, "%02x", b & 0xff));
+329:         return out.toString();
+330:     }
+331: 
+332:     private static String canonical(JSONObject object) throws Exception {
+333:         List<String> keys = new ArrayList<>();
+334:         Iterator<String> it = object.keys();
+335:         while (it.hasNext()) keys.add(it.next());
+336:         Collections.sort(keys);
+337:         StringBuilder out = new StringBuilder("{");
+338:         boolean first = true;
+339:         for (String key : keys) {
+340:             if (!first) out.append(',');
+341:             first = false;
+342:             out.append(JSONObject.quote(key)).append(':').append(canonicalValue(object.get(key)));
+343:         }
+344:         return out.append('}').toString();
+345:     }
+346: 
+347:     private static String canonicalValue(Object value) throws Exception {
+348:         if (value == null || value == JSONObject.NULL) return "null";
+349:         if (value instanceof JSONObject) return canonical((JSONObject) value);
+350:         if (value instanceof JSONArray) {
+351:             JSONArray array = (JSONArray) value;
+352:             StringBuilder out = new StringBuilder("[");
+353:             for (int i = 0; i < array.length(); i++) {
+354:                 if (i > 0) out.append(',');
+355:                 out.append(canonicalValue(array.get(i)));
+356:             }
+357:             return out.append(']').toString();
+358:         }
+359:         if (value instanceof String) return JSONObject.quote((String) value);
+360:         if (value instanceof Number || value instanceof Boolean) return value.toString();
+361:         throw new IllegalArgumentException("Unsupported JSON value");
+362:     }
+363: }
+364: 
