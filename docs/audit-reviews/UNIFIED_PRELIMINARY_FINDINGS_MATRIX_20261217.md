@@ -3,7 +3,7 @@
 - 日期：2026-12-17
 - 固定源码基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`
 - 审计分支：`audit/lan-p2p-third-party-package-20261217`
-- 状态：01A 已完成固定基线补充独立源码审计；其余已初核批次为 01B、01C、02、03、04A、04B、05。01A Gemini 原报告仍缺失，不能恢复其原始发现清单。
+- 状态：01A 已完成我方固定基线补充独立源码审计，并已收到 Gemini 重新独立补审报告；其余已初核批次为 01B、01C、02、03、04A、04B、05。Gemini 新报告已整理归档，01A 第三方报告交付缺口关闭。
 - 本文件是阶段性统一矩阵，不是最终审计签核，不是修复计划授权。
 - 未修改生产源码、未创建修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
 
@@ -11,7 +11,7 @@
 
 | ID | 根因 / 影响 | 第三方来源 | 我方初核状态 | 优先级 |
 |---|---|---|---|---|
-| U-01 | Android/Python canonical JSON bytes 不一致：slash escaping，以及 Java UTF-16 vs Python Unicode code-point 对非 BMP 扩展键的排序差异 | 01B-001、01C-F02、01A-SUP-01 | **确认**；同一 canonical byte contract 根因，slash 为常见触发条件，非 BMP 扩展键为条件性触发条件 | High |
+| U-01 | Android/Python canonical JSON bytes 不一致：slash escaping，以及 Java UTF-16 vs Python Unicode code-point 对非 BMP 扩展键的排序差异 | 01B-001、01C-F02、01A-SUP-01、AUDIT-01A-001 | **确认**；同一 canonical byte contract 根因，slash 为常见触发条件，非 BMP 扩展键为条件性触发条件 | High |
 | U-02 | 无固定 recipient 时，server2/rescue2 仍可能发送 wildcard 正文；未验证身份且 Outbox 未开放 discovery admission | 04B-01 | **确认**；server2 空目标分支会发 LAN discovery broadcast，rescue2 定向未知 IP 会向选定 IP 发 wildcard 正文 | High |
 | U-03 | Python fragment bitmap 全 ACK 后只发尾片 probe；receiver 30min session TTL 过期后无法重组/重发 final ACK | 04A-01 | **确认**；依赖 post-TTL recovery 触发，形成不可自愈状态 | High |
 | U-04 | Python completed fragment session 保留完整 fragment 数据 30min，占全局 32 session / 2MiB 配额 | 04A-05 | **确认**；资源公平性/可用性风险 | Medium |
@@ -37,7 +37,7 @@
 | U-24 | 05-003 Listener READY accessor 不直接校验 ResourceOwner 活性 | 05-003 | **局部不变量缺口**；主要服务就绪门禁另有 owns/lease/pathVersion 校验 | Low |
 | U-25 | 05-004 onAvailable 乐观标记 Wi-Fi membership 可能引起额外一次 topology reconcile | 05-004 | **条件性性能风险**；不影响最终状态正确性 | Low |
 | U-26 | 05-006 跨模块/真机边界 | 05-006 | **未验证边界**，不是已确认缺陷 | Pending |
-| U-27 | Pairing control transport 在 handler 语义校验前消耗全局 ReplayGuard 槽位；未知 session CANCEL 可填满 256 个条目并阻断新配对约 120 秒 | 01A-SUP-03 | **确认**；合法但未认证的 LAN 控制帧可消耗 quota，属于配对服务可用性风险 | Medium |
+| U-27 | Pairing control transport 在 handler 语义校验前消耗全局 ReplayGuard 槽位；未知 session CANCEL 可填满 256 个条目并阻断新配对约 120 秒 | 01A-SUP-03、AUDIT-01A-002 | **确认**；合法但未认证的 LAN 控制帧可消耗 quota，属于配对服务可用性风险 | Medium |
 
 ## 2. 已判不成立或第三方定性过重的发现
 
@@ -88,7 +88,7 @@
 
 ## 5. 审计闭环仍未满足的交付项
 
-1. **01A Gemini 原报告全文缺失**：无法恢复原报告正文/发现列表，未伪造 raw archive；但已通过 `docs/audit-reviews/01A_SUPPLEMENTAL_INDEPENDENT_SOURCE_AUDIT_20261217.md` 完成四个核心文件及必要调用边界的我方固定基线补审。故源码技术覆盖已补齐，第三方报告交付证据仍缺失。
+1. **01A Gemini 报告已补齐**：已收到重新独立审计报告并整理归档至 `docs/audit-reports/01A_GEMINI_REAUDIT_REPORT_20261217.md`；此前丢失的旧报告仍未恢复，本次报告作为新的独立审计证据。
 2. **01C 报告第一节缺失**：归档已标记交付不完整；如不能补交，最终审计应将其作为第三方报告缺项。
 3. **05 报告计数不一致**：摘要称六项发现，正文只有 5 个具体发现，AUD-05-006 是待验证边界；05C4 的“7 个源码断言测试”与材料清单 8 个文件的描述也不一致。
 4. **05B1/05B2 材料正文逐字符重建尚未登记**：本轮核验了 19 个 source blob SHA 与物理行数，尚未将封装正文逐字符重建比较；不得把此项描述为逐字符完整性通过。
@@ -101,3 +101,17 @@
 - 仍未完成：01A Gemini 原报告恢复（保留为第三方交付缺口）；05B1/05B2 封装正文逐字符完整性核对；U-14/U-15/U-17/U-20 等条件性验证。
 - 当前至少有 3 项 High 根因（U-01/U-02/U-03）和 1 项 Medium 配对服务可用性根因（U-27）值得进入独立复现/修复设计，但**本文件不授权修改代码**。
 - 所有审计记录仅提交到 `audit/lan-p2p-third-party-package-20261217`，生产分支保持不变。
+
+
+## 7. 01A Gemini 重新独立补审交叉核对（2026-12-17）
+
+- Gemini 材料核验：四文件均报告完整读取，行数与固定基线登记一致，Gemini 声称实际核验 Git blob SHA。材料清单及提示词见 `docs/audit-materials/01A_GEMINI_REAUDIT_MANIFEST_AND_INTEGRITY_20261217.md`。
+- 报告归档：`docs/audit-reports/01A_GEMINI_REAUDIT_REPORT_20261217.md`。这是根据用户粘贴内容整理的结构化归档，不是原始会话导出。
+- AUDIT-01A-001 与 U-01 独立交叉确认：双方均指出 `JSONObject.quote` 与 Python 默认 JSON 序列化对 `/` 的输出差异。Gemini 本次未提及我方 U-01 中 Java UTF-16 与 Python Unicode code-point 对非 BMP 扩展键排序差异；该子项仍按我方独立源码发现保留，需跨端测试验证。
+- AUDIT-01A-002 与 U-27 独立交叉确认：双方均指出 ReplayGuard 全局 256 槽位及 Fail-Closed 可形成容量拒绝服务。Gemini 将风险明确限定为“若调用方在身份认证/HMAC 前调用 accept”；我方补审进一步定位到 pairing control transport 在应用 handler 语义校验前调用 ReplayGuard，未知 session CANCEL 可消耗槽位。仍需保留“认证层/准入层”边界描述，不应简化成任何未认证数据包都可直接触发。
+- AUDIT-01A-003：重复 JSON 键静默覆盖和未知字段透传。暂列条件性解析/业务语义风险；需核对 Python parser 与所有上层消费者，不能宣称 HMAC 绕过。
+- AUDIT-01A-004：Socket timeout 由调用方设置，以及单 PSK overload 的多设备误用风险。类内可确认阻塞读取及便利重载语义；是否构成生产风险必须查真实调用点、socket timeout 和线程池限制。
+- AUDIT-01A-005：远端 EC 公钥参数显式校验与 SAS 模偏差。作为防御性健壮性建议；Provider 是否拒绝非 P-256 key 需在目标 Android API/JCA Provider 实测。SAS 模偏差的实际安全影响极低。
+- AUDIT-01A-006：ReplayGuard 外部时间戳回拨风险。条件性时钟契约问题；需核实生产调用方传入的是 elapsed realtime 还是 wall clock。报告同时提到的 NUL key delimiter 碰撞受 peer ID 字符集限制，当前不升级为有效漏洞。
+- 新报告没有发现直接认证绕过或密钥泄露；其余 003–006 均不能直接标记为生产已确认漏洞。
+- 本次更新仅同步第三方报告和矩阵，不修改生产源码，不执行修复、合并、构建、部署或真机验收。
