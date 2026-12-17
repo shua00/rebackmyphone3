@@ -36,7 +36,8 @@
 | U-23 | persist_outgoing_message 独立调用不创建 lan_peers 表 | 04A-02 | **API 初始化前置条件确认**；生产服务启动先 ensure schema，非已证实生产故障 | Low |
 | U-24 | 05-003 Listener READY accessor 不直接校验 ResourceOwner 活性 | 05-003 | **局部不变量缺口**；主要服务就绪门禁另有 owns/lease/pathVersion 校验 | Low |
 | U-25 | 05-004 onAvailable 乐观标记 Wi-Fi membership 可能引起额外一次 topology reconcile | 05-004 | **条件性性能风险**；不影响最终状态正确性 | Low |
-| U-26 | 05-006 跨模块/真机边界 | 05-006 | **未验证边界**，不是已确认缺陷 | Pending |\n| U-27 | Pairing control transport 在 handler 语义校验前消耗全局 ReplayGuard 槽位；未知 session CANCEL 可填满 256 个条目并阻断新配对约 120 秒 | 01A-SUP-03 | **确认**；合法但未认证的 LAN 控制帧可消耗 quota，属于配对服务可用性风险 | Medium |
+| U-26 | 05-006 跨模块/真机边界 | 05-006 | **未验证边界**，不是已确认缺陷 | Pending |
+| U-27 | Pairing control transport 在 handler 语义校验前消耗全局 ReplayGuard 槽位；未知 session CANCEL 可填满 256 个条目并阻断新配对约 120 秒 | 01A-SUP-03 | **确认**；合法但未认证的 LAN 控制帧可消耗 quota，属于配对服务可用性风险 | Medium |
 
 ## 2. 已判不成立或第三方定性过重的发现
 
@@ -70,7 +71,8 @@
 4. U-09：rescue2 upload 在读 body 前校验 token/Content-Length 上限，并限制解压后最大大小。
 
 ### P1 — 可靠性与资源治理
-5. U-05：dispatcher submit/close 使用同一锁或状态机，确保 close 与 enqueue 原子化。
+5. U-27：调整 pairing ReplayGuard admission：未知 session 控制消息不得消耗全局 quota；对新 REQUEST/已有 session 后续控制帧实施 per-source/per-peer 限流，并增加容量耗尽与恢复测试。
+6. U-05：dispatcher submit/close 使用同一锁或状态机，确保 close 与 enqueue 原子化。
 6. U-06：chat.py/rescue2 新 Outbox 写入后唤醒 recovery event；增加 silent-drop 重试测试。
 7. U-07：server2 worker 传入 stop_event；信号处理唤醒 wait；start_server finally 关闭 server socket 并 shutdown executor。
 8. U-10/U-11：补 fragment ACK window 边界和 zero-datagram attempt refund 测试。
@@ -95,7 +97,7 @@
 
 ## 6. 阶段结论
 
-- 已完成批次初核：01B、01C、02、03、04A、04B、05。
-- 未完成：01A 原始报告恢复及技术复核；05B1/05B2 正文逐字符完整性核对；U-14/U-15/U-17/U-20 等条件性验证。
-- 目前至少有 3 项 High 根因（U-01/U-02/U-03）值得优先进入独立复现设计，但**本文件不授权修改代码**。
+- 已完成固定基线初核/补审：01A（我方补审）、01B、01C、02、03、04A、04B、05。
+- 仍未完成：01A Gemini 原报告恢复（保留为第三方交付缺口）；05B1/05B2 封装正文逐字符完整性核对；U-14/U-15/U-17/U-20 等条件性验证。
+- 当前至少有 3 项 High 根因（U-01/U-02/U-03）和 1 项 Medium 配对服务可用性根因（U-27）值得进入独立复现/修复设计，但**本文件不授权修改代码**。
 - 所有审计记录仅提交到 `audit/lan-p2p-third-party-package-20261217`，生产分支保持不变。
