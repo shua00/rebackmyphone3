@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 
 import lan_p2p_core as core
@@ -72,6 +73,10 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
                 cls.modules[name] = _import_service(name, copied)
             cls.original_scanners = {
                 name: module.scan_recovery_peer_snapshot
+                for name, module in cls.modules.items()
+            }
+            cls._original_resumes = {
+                name: module._resume_pending_v2_for_peer
                 for name, module in cls.modules.items()
             }
         finally:
@@ -167,36 +172,57 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
             self.assertTrue(all(core.decode_packet(raw, secret)["type"] == "chat.fragment"
                                 for raw in initial_packets))
 
-            with sqlite3.connect(db_path) as conn:
+            conn = sqlite3.connect(db_path)
+            try:
                 conn.execute(
                     "UPDATE lan_outbox_targets SET last_attempt_at=0 "
                     "WHERE message_id=? AND peer_id=?",
                     (fragment_id, peer_id))
+                conn.commit()
+            finally:
+                conn.close()
 
             original_scan = self.original_scanners[service_name]
-            module.scan_recovery_peer_snapshot = original_scan
-            if route_race:
-                def due_loader(path, sender_scope, limit=500):
-                    due = core.list_due_outgoing_peers(path, sender_scope, limit=limit)
-                    self.assertIn(peer_id, due, "peer must be due before route changes")
-                    self.assertTrue(core.record_peer(
-                        path, sender_scope, peer_id, "android", "android-main",
-                        endpoint_b[0], endpoint_b[1], status="suspect"))
-                    with sqlite3.connect(path) as conn:
-                        conn.execute(
-                            "UPDATE lan_peers SET status='suspect',lease_expires_at=? "
-                            "WHERE receiver_scope=? AND peer_id=?",
-                            (time.time() - 1.0, sender_scope, peer_id))
-                    return due
+            original_resume = module._resume_pending_v2_for_peer
+            scan_calls = []
+            resume_calls = []
+            scan_seen = threading.Event()
 
-                def race_scan(path, sender_scope, pending_peer_ids=None,
+            def due_loader(path, sender_scope, limit=500):
+                due = core.list_due_outgoing_peers(path, sender_scope, limit=limit)
+                self.assertIn(peer_id, due, "peer must be due before route changes")
+                self.assertTrue(core.record_peer(
+                    path, sender_scope, peer_id, "android", "android-main",
+                    endpoint_b[0], endpoint_b[1], status="suspect"))
+                conn = sqlite3.connect(path)
+                try:
+                    conn.execute(
+                        "UPDATE lan_peers SET status='suspect',lease_expires_at=? "
+                        "WHERE receiver_scope=? AND peer_id=?",
+                        (time.time() - 1.0, sender_scope, peer_id))
+                    conn.commit()
+                finally:
+                    conn.close()
+                return due
+
+            def tracking_scan(path, sender_scope, pending_peer_ids=None,
                               fragment_window_peers=None, socket_is_open=None):
+                scan_calls.append((sender_scope, set(pending_peer_ids or ())))
+                scan_seen.set()
+                if route_race:
                     return core.scan_recovery_peer_snapshot(
                         path, sender_scope, pending_peer_ids, fragment_window_peers,
                         socket_is_open, due_peer_loader=due_loader)
-                module.scan_recovery_peer_snapshot = race_scan
-            else:
-                module.scan_recovery_peer_snapshot = original_scan
+                return original_scan(
+                    path, sender_scope, pending_peer_ids, fragment_window_peers,
+                    socket_is_open)
+
+            def tracking_resume(*args, **kwargs):
+                resume_calls.append((args[1], args[2]))
+                return original_resume(*args, **kwargs)
+
+            module.scan_recovery_peer_snapshot = tracking_scan
+            module._resume_pending_v2_for_peer = tracking_resume
 
             # Start the actual long-lived service worker. It drains the real event
             # queue, performs the production scan/snapshot + work-batch sequence,
@@ -215,11 +241,17 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
                 target=run_worker, name="u28-" + service_name + "-worker", daemon=True)
             worker.start()
 
+            scan_seen.wait(3)
+            worker_stack = ""
+            if not scan_seen.is_set() and worker.ident is not None:
+                frame = sys._current_frames().get(worker.ident)
+                if frame is not None:
+                    worker_stack = "".join(traceback.format_stack(frame))
             expected_socket = receiver_b if route_race else receiver_a
             unexpected_socket = receiver_a if route_race else receiver_b
             received_expected = []
             received_unexpected = []
-            deadline = time.monotonic() + 8
+            deadline = time.monotonic() + 5
             while len(received_expected) < 9 and time.monotonic() < deadline:
                 ready, _, _ = select.select(
                     [expected_socket, unexpected_socket], [], [],
@@ -240,8 +272,13 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
             self.assertEqual([], worker_errors, repr(worker_errors))
             self.assertEqual([], received_unexpected,
                              service_name + " sent to the wrong endpoint")
-            self.assertEqual(9, len(received_expected),
-                             service_name + " did not send one short packet + eight fragments")
+            self.assertEqual(
+                9, len(received_expected),
+                "{} did not send one short packet + eight fragments; scans={!r}; resumes={!r}; "
+                "queued={!r}; wake={!r}; worker_stack={!r}".format(
+                    service_name, scan_calls, resume_calls,
+                    module._V2_RECOVERY_RETRY_PEERS,
+                    module._V2_RECOVERY_WAKE_EVENT.is_set(), worker_stack))
 
             decoded = [core.decode_packet(raw, secret) for raw in received_expected]
             short_packets = [p for p in decoded if p.get("type") == "chat.message"]
@@ -253,11 +290,14 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
             if route_race:
                 self.assertFalse(core.peer_endpoint_matches(
                     db_path, scope, peer_id, endpoint_b[0], endpoint_b[1]))
-                with sqlite3.connect(db_path) as conn:
+                conn = sqlite3.connect(db_path)
+                try:
                     status, lease = conn.execute(
                         "SELECT status,lease_expires_at FROM lan_peers "
                         "WHERE receiver_scope=? AND peer_id=?",
                         (scope, peer_id)).fetchone()
+                finally:
+                    conn.close()
                 self.assertEqual("suspect", status)
                 self.assertLess(lease, time.time())
             else:
@@ -268,6 +308,7 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
                 module._V2_STOP_EVENT.set()
                 module._V2_RECOVERY_WAKE_EVENT.set()
                 module.scan_recovery_peer_snapshot = self.original_scanners[service_name]
+                module._resume_pending_v2_for_peer = self._original_resumes[service_name]
             if worker is not None and worker.is_alive():
                 worker.join(timeout=3)
             sender.close()
