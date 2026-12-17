@@ -3276,8 +3276,21 @@ class LanP2PCoreTests(unittest.TestCase):
         refresh_start = source.index("private void refreshWifiLanTransport(")
         refresh_end = source.index("private void registerNetworkCallback(", refresh_start)
         refresh = source[refresh_start:refresh_end]
-        self.assertIn("previous.equals(current)", refresh)
+        # The Wi-Fi fingerprint comparison is factored into a helper because Path Plan
+        # reconciliation can advance Listener generation and publish the new fingerprint
+        # before this refresh reaches its trust-invalidation decision. The pre-plan snapshot
+        # must therefore be the comparison source, not a post-plan field read.
+        self.assertIn("previousWifiFingerprint = wifiLanFingerprint", refresh)
+        self.assertIn("shouldInvalidatePeerTrustForWifiFingerprintChange(previousWifiFingerprint, current)", refresh)
         self.assertIn("invalidatePeerRouteTrust(", refresh)
+        fingerprint_policy = extract_java_method(
+            source, "static boolean shouldInvalidatePeerTrustForWifiFingerprintChange("
+        )
+        self.assertIn("previous != null && current != null", fingerprint_policy)
+        self.assertIn("!\\"ERROR\\".equals(current)", fingerprint_policy)
+        self.assertIn("!\\"UNAVAILABLE\\".equals(current)", fingerprint_policy)
+        self.assertIn("!previous.equals(current)", fingerprint_policy)
+        self.assertIn("primaryGenerationBeforePathPlan != lanSocketGeneration.get()", refresh)
         invalidation = extract_java_method(source, "private void invalidatePeerRouteTrust(")
         self.assertNotIn("verifiedChatPeers.clear()", invalidation)
         self.assertNotIn("verifiedChatPeerSeen.clear()", invalidation)
