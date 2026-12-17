@@ -31,7 +31,7 @@
 | 01B | Python 协议实现、Android 对照实现、跨语言测试及核心测试节选 | **已收到 Gemini 报告；8 个上传片段完整性核验通过（测试文件为明确节选）** | **封存，待 01A–05 收齐后统一复核** |
 | 01C | 双向跨语言测试、异常输入、边界和回归（10 个上传文件） | **已收到正式审计文本并归档；附件正文缺少第一节，待确认是否有补充页** | **封存，待 01A–05 收齐后统一复核** |
 | 02 | Android LAN 多路径核心机制：Path 生命周期、Generation、Listener Runtime、Peer×Path Registry、Dispatch Gate（10 个文件） | **已收到 Gemini 正式审计报告并原样归档** | **封存，待 01A–05 收齐后统一复核** |
-| 03 | 按既定第三方审计计划 | 待提交 | 未开始 |
+| 03 | Android 消息可靠性与分片：发送/接收、ACK、去重、分片重组、重试与路径发送（26 文件，分 03A/03B/03C） | **材料已准备并写入审计分支，待用户提交 Gemini** | 未开始 |
 | 04 | 按既定第三方审计计划 | 待提交 | 未开始 |
 | 05 | 按既定第三方审计计划 | 待提交 | 未开始 |
 
@@ -170,3 +170,14 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
   4. `AUD02-04`：C 类、低危；报告提出 getOnlyFreshPeerRouteBinding() 和 MAX_TRACKED_PATHS 异常原子性测试覆盖建议。
 - **待补充证据**：TrackingService.java、LanNetworkPath.java、LanPathIdentity.java、LanPathVersion.java、LanPathResourceOwner.java、LanChatListenerKey.java、LanChatListenerInstance.java，以及相关集成测试；仅登记，不在本阶段补交。
 - **阶段纪律**：本报告已原样归档；所有技术发现继续封存，不开展我方技术复核，不与其他批次发现交叉分析，不修改业务源码。待 01A–05 全部第三方报告收齐后统一复核。
+
+
+## 14. 03 批次材料记录（2026-12-17）
+
+- **批次主题**：Android LAN 消息可靠性与分片，覆盖消息发送/接收、ACK、去重、分片重组、Outbox、重试与路径 Datagram dispatch。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **材料数量**：26 个独立源码文件（13 个生产类、13 个测试类），全部从固定基线逐文件读取；材料封装头记录原始路径、源 blob SHA、源码物理行数及字符数。
+- **上传限制处理**：按 Gemini 单次最多 10 文件限制拆分为 03A（01–09，9文件）、03B（10–18，9文件）、03C（19–26，8文件）。每组单独完成材料核验与正式审计；不可将某组未读文件声称已覆盖。
+- **材料清单/提示词**：`docs/audit-materials/LAN_P2P_GEMINI_03_MANIFEST_AND_UPLOAD_GUIDE_20261217.md`，创建提交：`091bf08750d1da49835fdb6aaecca5512dabd59f`。
+- **材料范围边界**：未提供完整 `TrackingService.java`、Python `chat.py`/`rescue2.py`/`server2.py`、`lan_p2p_core.py` 及未列出的辅助类/集成测试。本批不能被描述为完整端到端消息链路审计；跨服务 Python 部分留待 04A/04B。
+- **阶段纪律**：当前只完成材料准备，不做我方技术复核，不引用其他批次发现，不修改业务源码。用户在独立 Gemini 对话分组上传；报告收到后只做交付完整性检查、原样归档及 Tracker 登记，待 01A–05 全部收齐后统一复核。
