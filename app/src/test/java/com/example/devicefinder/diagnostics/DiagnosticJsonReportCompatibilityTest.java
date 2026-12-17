@@ -38,6 +38,19 @@ public class DiagnosticJsonReportCompatibilityTest {
             + "}]"
             + "}";
 
+    @Test public void legacyMetadataConstructorsRemainSourceCompatible() {
+        DiagnosticRun.Metadata original = new DiagnosticRun.Metadata(
+                "legacy-run", 1700000000000L, "old-version", "old-commit",
+                "OldDevice", 30, "wifi", "SECURE", "sender");
+        DiagnosticRun.Metadata featureAware = new DiagnosticRun.Metadata(
+                "lan_transfer", "legacy-run-2", 1700000000000L, "old-version",
+                "old-commit", "OldDevice", 30, "wifi", "SECURE", "sender");
+        assertEquals("unknown", original.buildId);
+        assertEquals("unknown", featureAware.buildId);
+        assertEquals("none", original.buildRunId);
+        assertEquals("unknown", featureAware.buildDirty);
+    }
+
     @Test public void legacySchemaV1ReportLoadsWithUnknownBuildMetadata() throws Exception {
         DiagnosticRun report = DiagnosticJsonReport.fromJson(LEGACY_REPORT);
 
