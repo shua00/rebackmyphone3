@@ -2735,3 +2735,28 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - APK Artifact `app-diagnostic-and-slim-apks` ID `17062432502`，ZIP 937,465 bytes，SHA256 `6f82e0c1648efdf180616260790632202d37382f0939677ac5def6bff101a88c`。已下载并提取核验：diagnostic Debug APK 564,844 bytes，SHA256 `d04590d68b6f15cd734473cb4a7932ac630e08f901287d2140115e17f52388bc`；slim unsigned Release APK 380,503 bytes，SHA256 `2c2a6ffd1929d47b2a22e496c69130d606981b8b2f1450f69adb9bb2d586835c`。Release APK 未签名。ZIP digest 与 APK 文件哈希分别记录。
 - 分支治理：Recovery、INIT-04 原始分支均未修改；PR #10、PR #11 未合并到生产；PR #12 仅合并到隔离整合分支。生产 runtime/test/workflow/Python 未改，仅追加本治理文档。未安装 APK、未部署、未进行真机测试。Run #4038 只证明该整合 SHA 的 CI 与 APK 构建通过，不代表 Stage 0 / Phase 0 Step 1 Exit，也不代表设备端恢复已验收。
 - 下一步：保持整合分支作为唯一候选继续做组合回归与证据复核；如后续需要真机验证，须先由用户明确安排并记录设备、安装 APK SHA、commit、Run ID 和测试日志。不得因本次 CI 通过自动合并或部署。
+
+
+## 3.47 Recovery + INIT-04 组合测试补强与 Run #4040（2026-12-17）
+
+### 1. 测试增强与最小修正
+
+- 隔离整合分支：`test/lan-p2p-recovery-init04-integration-20261217`。
+- 测试增强提交 `06c25742626cedbdf93e8694ee6bc8ffbe8235fd` 仅修改 `TrackingServiceLifecycleTest.java`：在既有 Listener FAILED→replacement READY 测试中验证 unrelated Peer Backoff 不被清除；在既有真实 UDP Outbox recovery 测试中验证未经认证的 peer.ack 不清除 Backoff，只有认证 ingress 恢复当前 Path 路由后才清除。
+- Run #4039（ID `49939152944`）暴露测试编排干扰：Peer B Backoff 被设置在 Outbox 自动恢复 HELLO 发出前，导致被测 challenge 可能被 Backoff admission 抑制。未将该测试超时误判为生产回归。
+- 最小修正提交 `a97edf68cb249b7f670722b998dabad5c9662003` 只移动 Backoff 初始化时点至恢复 HELLO 已发出、ACK 尚未进入生产认证 ingress 的窗口；无生产 runtime、协议、Backoff 参数或 workflow 改动。
+
+### 2. Run #4040 与工件
+
+- Run [#4040](https://github.com/shua00/rebackmyphone3/actions/runs/49941390446)，ID `49941390446`，精确 HEAD `a97edf68cb249b7f670722b998dabad5c9662003`，completed/success，9/9 jobs success。
+- Android Build 日志确认 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:assembleRelease` 均实际执行成功；Debug 与 Release Gradle build 均输出 BUILD SUCCESSFUL。其余 Python、Windows Socket Binding、server2 lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics、Armbian minimal package jobs 全部 success。
+- Artifact `app-diagnostic-and-slim-apks` ID `17064678740`，ZIP 937,447 bytes，SHA256 `3f7604fcdaae9f1256faead68fea4069f93c86dcec74abefa950ecc271c7eb97`。
+  - Diagnostic Debug APK：564,847 bytes，SHA256 `331b6c700c1d845ab220d6c547c923503fc7276a679811488276b0b84cef9f2c`。
+  - Slim unsigned Release APK：380,503 bytes，SHA256 `b9def6edb3a6051e07b0e68f652b8151102ecca802ba4a78771c9f10428fc7a8`。
+  - ZIP 已下载、解压；两个 APK 文件均独立计算 SHA256。Release APK 未签名。
+
+### 3. 结论与边界
+
+- 本批新增断言与既有真实 UDP 恢复测试在该精确 SHA 的 Android unit test/完整 CI 中通过；这是隔离候选自动化验证，不等同物理设备端端到端验收。
+- 生产分支本次仅更新权威文档；Recovery、INIT-04 原始分支不变；PR 未合并生产。未安装 APK、未部署、未真机测试。
+- Stage 0 / Phase 0 Step 1 Exit 状态不因本次 CI 自动改变。下一步保持单一隔离整合候选，继续审计组合测试覆盖边界和剩余风险；真机安装/测试需单独明确安排。
