@@ -1,0 +1,66 @@
+name: U-03 fragment completion recovery audit
+
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U03_FRAGMENT_TTL_RUN
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce-u03:
+    name: Reproduce Python TTL stall and Android Inbox recovery
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fixed audit branch
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Prepare isolated evidence directory
+        run: mkdir -p build
+
+      - name: Run Android API 30/34 durable Inbox positive control
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanChatFragmentExpiryAuditTest \
+            --stacktrace 2>&1 | tee build/u03-android-test.log
+
+      - name: Run Python real service UDP completion-probe expiry reproduction
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m py_compile lan_p2p_core.py server2.py tests/test_u03_fragment_expiry_audit.py
+          python -m unittest discover -s tests -p test_u03_fragment_expiry_audit.py -v 2>&1 | tee build/u03-python-test.log
+
+      - name: Upload U-03 cross-runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u03-fragment-expiry-audit-evidence
+          path: |
+            build/u03-android-test.log
+            build/u03-python-test.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
