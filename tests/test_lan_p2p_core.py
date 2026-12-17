@@ -3273,7 +3273,7 @@ class LanP2PCoreTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")
 
-        refresh_start = source.index("private void refreshWifiLanTransport(")
+        refresh_start = source.index("private boolean refreshWifiLanTransport(")
         refresh_end = source.index("private void registerNetworkCallback(", refresh_start)
         refresh = source[refresh_start:refresh_end]
         # The Wi-Fi fingerprint comparison is factored into a helper because Path Plan
@@ -3647,7 +3647,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("默认网络路径变化但保留 LAN peer", modern)
         self.assertNotIn("invalidatePeerRouteTrust(", modern)
         self.assertNotIn("broadcastLanPeerHello", refresh)
-        wifi_start = source.index("private void refreshWifiLanTransport(")
+        wifi_start = source.index("private boolean refreshWifiLanTransport(")
         wifi_end = source.index("private void registerNetworkCallback()", wifi_start)
         wifi_refresh = source[wifi_start:wifi_end]
         self.assertIn("invalidatePeerRouteTrust(\"Wi-Fi LAN path changed", wifi_refresh)
@@ -3679,7 +3679,7 @@ class LanP2PCoreTests(unittest.TestCase):
         bind = extract_java_method(source, "private Network bindSocketToWifi(")
         self.assertNotIn("lanChatBoundWifiNetwork =", bind)
         self.assertIn("return selected;", bind)
-        refresh = extract_java_method(source, "private void refreshWifiLanTransport(")
+        refresh = extract_java_method(source, "private boolean refreshWifiLanTransport(")
         self.assertIn("retireActivePrimaryListenerForRestart(true, current)", refresh)
         self.assertIn("lanChatBoundWifiNetwork = null", retirement)
 
@@ -5505,7 +5505,7 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         self.assertIn("AtomicLong lanSocketGeneration", source)
-        refresh = extract_java_method(source, "private void refreshWifiLanTransport(")
+        refresh = extract_java_method(source, "private boolean refreshWifiLanTransport(")
         self.assertIn("retireActivePrimaryListenerForRestart(true, current)", refresh)
         retirement = extract_java_method(source, "private DatagramSocket retireActivePrimaryListenerForRestart(")
         self.assertIn("lanSocketGeneration.incrementAndGet()", retirement)
