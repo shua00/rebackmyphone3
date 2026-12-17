@@ -1,0 +1,59 @@
+name: U-18 message ID control character audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U18_MESSAGE_ID_CONTROLS_RUN
+permissions:
+  contents: read
+jobs:
+  u18-message-id-controls:
+    name: Compare Android and Python message ID control validation
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout fixed audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare evidence directory
+        run: mkdir -p build
+      - name: Run Android API 30/34 message ID tests
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanP2pMessageIdControlAuditTest \
+            --stacktrace 2>&1 | tee build/u18-android-test.log
+      - name: Run Python message ID controls
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u18_message_id_controls.py' -v 2>&1 | tee build/u18-python-test.log
+      - name: Upload U-18 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u18-message-id-controls-evidence
+          path: |
+            build/u18-android-test.log
+            build/u18-python-test.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
