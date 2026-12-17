@@ -403,3 +403,20 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **AUD02-03**：snapshotFingerprint 使用分隔符拼接，编码不具备严格长度前缀；但 Android 系统 Network/interfaceName 是否能产生碰撞字符串组合未证明，暂列 Low 条件性设计风险。
 - **AUD02-04**：`getOnlyFreshPeerRouteBinding()` 和 Lifecycle 超限异常快照不变性缺少直接测试，列为 Low 测试改进项。
 - **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 28. 03 批我方固定基线初核登记（2026-12-17）
+
+- **初核记录**：`docs/audit-reviews/03_PRELIMINARY_SOURCE_VERIFICATION_20261217.md`。
+- **记录提交**：`7e4bc73eb1178bccd1a4cd4e1d2efd0036d77851`。
+- **固定基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **报告定位问题**：03 Gemini 报告中 LanChatStore.java 多个方法行号与固定基线实际行号明显不一致；材料清单 source blob SHA 一致，故以实际固定基线方法核查，不沿用报告行号。
+- **AUD-03-001**：ASSEMBLY_BUSY 并发窗口存在，但分片 ACK 已先发；TrackingService 在 fragment ACK 后可发 completion probe，接收端命中已提交 Inbox 后重发 final ACK。永久 final ACK 丢失未证实，列为 ACK 延迟与并发测试缺口。
+- **AUD-03-002**：cancelPendingMessage 注释为停止未来发送、保留 ACK 历史；allTargetsAcked 注释允许 expired 消息由迟到认证 ACK 完成投递。现有行为与注释一致，不列缺陷；取消是否绝对终态需产品定义。
+- **AUD-03-003**：恢复函数只重开 exhausted attempt_count>=8 目标；attempt_count=7 尚有一次预算，不构成倒挂缺陷。
+- **AUD-03-004**：窗口边界位图 `1111111101000000` 会把未确认但仍在飞行的窗口尾部片段纳入立即重传；TrackingService 每次 fragment ACK 后会调用窗口续传，成立，Medium。
+- **AUD-03-005**：全局 32 分片会话配额、30 分钟 TTL、无 sender 级隔离；持有共享密钥的单一 Peer 可用多片消息首片占满全局槽位，成立，Medium 认证节点资源滥用风险。
+- **AUD-03-006**：legacy setTargets 可留下 state=pending 且 delivery_deadline_ms>0；调度只按 discovery_pending 使用 deadline，当前无功能影响，Low 数据不变量问题。
+- **AUD-03-007**：05A 完整 TrackingService 补证：fragment-level ACK 使 dispatchIfPending 返回 false 时，外层只在 message-level isTargetAcked 为 true 时退款；如果窗口候选片在发送前全部被 fragment ACK，零 datagram 仍消耗一次 attempt。成立，Medium。
+- **AUD-03-008**：并发 ReceiveGate、窗口边界位图、单一 sender 配额和取消语义测试有缺口；按主题拆分，不泛化为整组无真实测试。
+- **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
