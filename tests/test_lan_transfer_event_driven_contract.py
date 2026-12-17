@@ -49,7 +49,7 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         self.assertIn('requestLanPathReconcile("hotspot/tethering event: " + action)', receiver)
         self.assertNotIn("currentLanTransferPathSet(cm)", receiver)
         refresh = self._method(
-            "private void refreshWifiLanTransport(String reason)",
+            "private boolean refreshWifiLanTransport(String reason)",
             "/** User-triggered refresh;"
         )
         self.assertIn("refreshLanChatListenerPathPlan(cm, reason, paths, false)", refresh)
@@ -81,7 +81,7 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
 
     def test_hotspot_captures_once_and_reconciles_chat_and_transfer_under_shared_lock(self):
         refresh = self._method(
-            "private void refreshWifiLanTransport(String reason)",
+            "private boolean refreshWifiLanTransport(String reason)",
             "/** User-triggered refresh;"
         )
         lock = refresh.index("synchronized (lanPathReconcileLock)")
@@ -94,7 +94,7 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         self.assertEqual(1, refresh.count("captureLanPathSetForRefresh(cm)"))
 
     def test_wifi_network_events_still_reconcile_transfer_resources(self):
-        start = self.source.index("private void refreshWifiLanTransport(")
+        start = self.source.index("private boolean refreshWifiLanTransport(")
         end = self.source.index("/** User-triggered refresh;", start)
         refresh = self.source[start:end]
         self.assertIn("refreshLanTransferTcpListener(reason, cm, paths)", refresh)
