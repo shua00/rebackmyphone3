@@ -1,0 +1,46 @@
+name: U-04 fragment session capacity audit
+
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U04_FRAGMENT_SESSION_CAP_RUN
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce-u04:
+    name: Reproduce global completed-session slot exhaustion
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fixed audit branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Prepare isolated evidence directory
+        run: mkdir -p build
+
+      - name: Compile core and U-04 harness
+        run: |
+          python -m py_compile lan_p2p_core.py tests/test_u04_fragment_session_cap_audit.py
+
+      - name: Run real SQLite fragment-session capacity test
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p test_u04_fragment_session_cap_audit.py -v 2>&1 | tee build/u04-test.log
+
+      - name: Upload U-04 capacity evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u04-fragment-session-cap-evidence
+          path: build/u04-test.log
+          if-no-files-found: error
+          retention-days: 14
