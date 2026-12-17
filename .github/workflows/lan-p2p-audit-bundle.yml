@@ -1,6 +1,12 @@
 name: Build LAN P2P third-party audit bundle
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .github/workflows/lan-p2p-audit-bundle.yml
+      - tools/build_lan_p2p_audit_bundle.py
 permissions:
   contents: read
 jobs:
