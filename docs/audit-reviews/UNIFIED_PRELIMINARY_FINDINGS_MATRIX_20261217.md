@@ -147,7 +147,7 @@
 
 | 新编号 | 来源 | 主题 | 当前结论 |
 |---|---|---|---|
-| U-28 | 01B-003、PENDING-04A-01 | Python Outbox recovery 未校验 Peer lease | 源码/调用链确认；恢复发送可能使用过期 endpoint，Medium；未执行端到端测试 |
+| U-28 | 01B-003、PENDING-04A-01 | 通用 Outbox recovery loader 未保持 endpoint provenance/pinning；scan 后新 suspect endpoint 可能覆盖消息历史 endpoint | 固定基线调用链确认；专用 fragment loader 有历史 endpoint pinning，通用 loader/服务入口未沿用；loopback harness 已编写未运行，Medium |
 | U-29 | 01A-003 | 重复 JSON key 双端解析 | 未决；unknown fields 纳入 HMAC 已确认，不是 HMAC bypass |
 | U-30 | 01B-004、01C-F05 | LAN JSON codec 双端执行测试缺口 | 测试治理；与 U-01 的协议字节差异分开 |
 | U-31 | 01C-F06 | 可选字段控制字符/长度策略不完整 | U-18 扩展；局部 schema hardening，未证实 auth bypass |
@@ -161,7 +161,7 @@
 
 ### 第二阶段归类校正
 
-- U-28 是本阶段最重要的新增运行时路径风险：首次发送 helper 有 active+lease 条件，但恢复查询 `load_pending_outgoing_for_peer()` 缺少同等条件。不要把风险泛化成所有发送入口都没有 lease 检查。
+- U-28 已由第五阶段重新收窄：suspect Peer 使用历史 endpoint 重试是既有设计；风险是通用 loader 取当前 Peer endpoint，而专用 fragment loader 会在无有效新 lease 时 pin 到 `last_endpoint`。详见第五阶段报告；loopback harness 尚未运行。
 - U-35 有源码热路径证据，但尚无测量，保持性能建议，不作为安全漏洞。
 - U-36 仅证明进程内锁不跨进程；SQLite 自身仍有事务语义，不能据此宣称 ACK 错误接受或必然丢失。
 - U-29/U-31/U-33/U-34 均保留条件性或防御性边界。
