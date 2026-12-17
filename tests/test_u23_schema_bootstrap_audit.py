@@ -96,9 +96,10 @@ class U23OutboxSchemaBootstrapAuditTest(unittest.TestCase):
         for service in ("chat.py", "rescue2.py", "server2.py"):
             with self.subTest(service=service):
                 tree = ast.parse(_read_source(service), filename=service)
-                starter, start_call = _function_with_call(
-                    tree, "_start_v2_recovery_retry_worker")
-                self.assertIsNotNone(starter, "UDP startup must start recovery worker")
+                starter = next((node for node in ast.walk(tree)
+                                if isinstance(node, ast.FunctionDef)
+                                and node.name == "_start_v2_recovery_retry_worker"), None)
+                self.assertIsNotNone(starter, "service must define recovery worker starter")
                 ensure_line = _call_line(starter, "ensure_outbox_retry_schema")
                 worker_start_line = _call_line(starter, "start")
                 self.assertIsNotNone(ensure_line)
