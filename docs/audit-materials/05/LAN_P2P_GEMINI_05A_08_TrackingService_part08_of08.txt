@@ -1,0 +1,1708 @@
+SOURCE FILE: app/src/main/java/com/example/devicefinder/TrackingService.java
+FIXED BASELINE: b8e3a2d1e84d850856a184c63b5b1957d8258354
+SOURCE BLOB SHA: 8aeaad3e948101b33b96a433397d3ed4d30f9d61
+ORIGINAL PHYSICAL LINES: 14301
+SOURCE RANGE: 12601-14301
+FETCHED PHYSICAL LINES: 1700
+BEGIN SOURCE
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                Runnable attachPrimarySocket = () -> {
+                    synchronized (rescueLock) {
+                        if (serviceDestroyed || listenerInstance.isStopRequested()
+                                || listenerGeneration != lanSocketGeneration.get()
+                                || activeLanChatListenerInstance != listenerInstance) return;
+                        socketAttached.set(listenerInstance.attachSocket(candidateSocket));
+                    }
+                };
+                final boolean attachGateOpen = listenerPathVersion == null
+                        ? runLegacyPrimaryListenerPublication(attachPrimarySocket)
+                        : lanDispatchGate.withPathWrites(
+                                java.util.Collections.singletonList(listenerPathVersion.pathIdentity),
+                                attachPrimarySocket);
+                if (!attachGateOpen || !socketAttached.get()) {
+                    throw new java.net.SocketException("Listener instance no longer accepts a socket");
+                }
+                Network boundWifiNetwork;
+                if (primaryIsLocalCandidate) {
+                    // No Android Network handle exists for this AP candidate; retain its
+                    // exact-address bind so it cannot capture traffic from the STA interface.
+                    LanSocketBinding.bindDatagramBroadcastListenerSocket(
+                            plannedPrimaryPath, rescueSocket, 8888);
+                    boundWifiNetwork = null;
+                } else if (plannedPrimaryPath != null) {
+                    boundWifiNetwork = bindSocketToPlannedWifi(
+                            rescueSocket, plannedPrimaryPath, 8888);
+                } else {
+                    // Compatibility-only startup before a complete Path Plan is available.
+                    boundWifiNetwork = bindSocketToWifi(rescueSocket, 8888);
+                }
+                // Keep the legacy non-Wi-Fi UDP fallback only when no validated local path
+                // plan exists. Network-backed LAN paths are Network-scoped wildcard-bound;
+                // unrepresented AP candidates retain exact local-address binding.
+                if (!rescueSocket.isBound() && !primaryIsLocalCandidate) {
+                    rescueSocket.setReuseAddress(true);
+                    rescueSocket.setBroadcast(true);
+                    rescueSocket.bind(new InetSocketAddress(8888));
+                }
+                rescueSocket.setSoTimeout(3000);
+                final DatagramSocket publishedSocket = rescueSocket;
+                final java.util.concurrent.atomic.AtomicBoolean socketPublished =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                Runnable publishPrimarySocket = () -> {
+                    synchronized (rescueLock) {
+                        if (serviceDestroyed || listenerInstance.isStopRequested()
+                                || listenerGeneration != lanSocketGeneration.get()
+                                || activeLanChatListenerInstance != listenerInstance
+                                || !listenerInstance.ownsSocket(publishedSocket)) return;
+                        boolean validFingerprint =
+                                LanChatListenerPathFingerprintPolicy.requiresIngressLease(listenerPathFingerprint);
+                        if (listenerPathVersion != null && !validFingerprint) return;
+                        // Register the exact Runtime/Registry resource under Path Write before
+                        // exposing the volatile socket reference to other Chat send paths.
+                        if (validFingerprint) {
+                            if (listenerPathVersion == null) {
+                                lanChatListenerRuntime.register(listenerPathFingerprint,
+                                        publishedSocket, listenerGeneration);
+                            } else {
+                                lanChatListenerRuntime.register(listenerPathFingerprint,
+                                        publishedSocket, listenerPathVersion,
+                                        listenerInstance.resourceOwner);
+                            }
+                            rescueSocketPathFingerprint = listenerPathFingerprint;
+                        } else {
+                            rescueSocketPathFingerprint = null;
+                        }
+                        lanChatBoundWifiNetwork = boundWifiNetwork;
+                        rescueSocketBoundPath = plannedPrimaryPath;
+                        rescueSocketRef = publishedSocket;
+                        socketPublished.set(true);
+                    }
+                };
+                final boolean registerGateOpen = listenerPathVersion == null
+                        ? runLegacyPrimaryListenerPublication(publishPrimarySocket)
+                        : lanDispatchGate.withPathWrites(
+                                java.util.Collections.singletonList(listenerPathVersion.pathIdentity),
+                                publishPrimarySocket);
+                if (!registerGateOpen || !socketPublished.get()) {
+                    throw new java.net.SocketException("Listener path became stale before socket publication");
+                }
+                final boolean primaryIngressLeaseRequired =
+                        LanChatListenerPathFingerprintPolicy.requiresIngressLease(listenerPathFingerprint);
+                final LanChatDispatchContext primaryIngressContext = primaryIngressLeaseRequired
+                        ? LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket,
+                                listenerPathFingerprint, listenerIngressGeneration) : null;
+                if (primaryIngressLeaseRequired && primaryIngressContext == null) {
+                    throw new java.net.SocketException("Primary ingress Lease became stale after publication");
+                }
+                // End the bounded STARTING window only after the exact ingress Lease is valid.
+                if (!listenerInstance.markIngressReady()) {
+                    throw new java.net.SocketException("Primary listener instance stopped before READY");
+                }
+                // Recheck the published tuple after markIngressReady; a stale Path/Lease
+                // must never be reported as READY merely because an earlier capture succeeded.
+                if (!isPrimaryLanListenerHealthy()) {
+                    throw new java.net.SocketException("Primary listener resources are not healthy at READY publication");
+                }
+                // This is the only success publication point: the exact receive-loop
+                // Socket, thread owner, and current Path Lease have all been validated.
+                recordLanListenerStateForInstance(listenerInstance, "READY", "primary-ingress-lease-ready");
+                // A published Socket is not a ready Listener until its exact ingress Lease
+                // has been captured and validated. Only this point resets failure backoff.
+                lanChatListenerRetryBackoff.markReady();
+                // AP wildcard ingress may start only after this exact-path UNICAST Lease is READY.
+                reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
+                FileLogger.log(this, "UDP", "✅ 监听已绑定 8888");
+                // Announce and resume queued work only after the receive-side Lease is valid.
+                scheduleLanPeerRecoveryProbeBurst(listenerInstance, "listener-ready");
+                scheduleLanChatTask("listener-outbox-recovery", () -> retryPendingLanChatMessages(true), 1200L);
+                byte[] buffer = new byte[4096];
+                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+
+                while (!serviceDestroyed && !listenerInstance.isStopRequested()
+                        && (listenerPathVersion == null
+                            || lanPathLifecycle.isCurrent(listenerPathVersion))) {
+                    try {
+                        packet.setLength(buffer.length);
+                        rescueSocket.receive(packet);
+                        // A datagram may complete concurrently with onDestroy closing the
+                        // ingress socket. Do not dispatch work from a packet received after
+                        // teardown has begun; the sender will retry without a false ACK.
+                        if (serviceDestroyed || rescueSocket.isClosed()
+                                || listenerInstance.isStopRequested()
+                                || (listenerPathVersion != null
+                                    && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
+                    } catch (java.net.SocketTimeoutException te) {
+                        continue;
+                    }
+                    if (plannedPrimaryPath != null && !isDatagramFromLanPath(plannedPrimaryPath, packet)) {
+                        continue;
+                    }
+                    long udpReceiveElapsedMs = android.os.SystemClock.elapsedRealtime();
+                    // Parse authenticated v2 frames from the original datagram bytes before
+                    // any legacy String decoding can replace malformed UTF-8 sequences.
+                    if (handleLanRealtimePacket(rescueSocket, packet, udpReceiveElapsedMs,
+                            primaryIngressContext)) {
+                        continue;
+                    }
+                    // The service can be destroyed while authenticated-frame dispatch is
+                    // returning. Keep legacy command handlers outside the teardown window too.
+                    if (serviceDestroyed || rescueSocket.isClosed()
+                            || listenerInstance.isStopRequested()
+                            || (listenerPathVersion != null
+                                && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
+                    String message = new String(packet.getData(), 0, packet.getLength());
+                    // 只记录命令前缀与来源，不记录认证字段、聊天正文或完整协议包。
+                    int typeEnd = message.indexOf(':');
+                    String packetType = typeEnd > 0 ? message.substring(0, typeEnd) : "UNKNOWN";
+                    // 不逐包写 logcat；仅在下方达到慢处理阈值时记录安全的命令类型。
+
+                    if (message.startsWith("FIND_ME_ALARM:")
+                            || message.startsWith("FIND_ME_TEST_LOW_BATTERY:")
+                            ) {
+                        String dedupKey = message.length() > 64 ? message.substring(0, 64) : message;
+                        if (!lanUdpCommandDeduplicator.shouldAccept(
+                                dedupKey, android.os.SystemClock.elapsedRealtime())) {
+                            continue;
+                        }
+                    }
+
+                    if (message.startsWith("FIND_ME_SERVER:")) {
+                        String[] parts = message.split(":", 3);
+                        if (parts.length == 3 && RESCUE_SECRET.equals(parts[1])) {
+                            // ★ 改动2：先判重后执行，防路由器/多网卡抖动导致连环 change_server + break
+                            String newUrl = parts[2].trim();
+                            String dk = buildDedupKey("change_server", newUrl, null);
+                            if (!isRecentlyExecuted(dk)) {
+                                saveNewServerUrl(newUrl);
+                                consecutiveFailures = 0;
+                                sendReport(true, true);
+                                break; // 首次执行才 break，触发 socket 重连
+                            }
+                            // 重复包：不 break，保持当前 socket 连接不抖动
+                        }
+                    } else if (message.startsWith("FIND_ME_CONFIG:")) {
+                        String[] parts = message.split(":", 3);
+                        if (parts.length == 3 && RESCUE_SECRET.equals(parts[1])) handleUpdateConfigUrl(parts[2].trim());
+                    } else if (message.startsWith("FIND_ME_REPORT:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            // ★ 改动2：判重拦截，同一个包送 3 次也不会连环强报
+                            String dk = buildDedupKey("force_report", null, null);
+                            if (!isRecentlyExecuted(dk)) {
+                                sendReport(true, true);
+                            }
+                        }
+                    } else if (message.startsWith("FIND_ME_REPORT_TEMP:")) {
+                        String[] parts = message.split(":", 3);
+                        if (parts.length == 3 && RESCUE_SECRET.equals(parts[1])) {
+                            String tempUrl = parts[2].trim();
+                            // ★ 改动2：tempUrl 参与 dedup，不同临时 URL 可独立执行，同 URL 重复包被拦截
+                            String dk = buildDedupKey("force_report_temp", tempUrl, null);
+                            if (!isRecentlyExecuted(dk)) {
+                                if (isValidUrl(tempUrl)) {
+                                    sendReport(true, true, tempUrl);
+                                } else {
+                                    FileLogger.log(this, "REPORT", "⚠️ 忽略非法 FIND_ME_REPORT_TEMP URL: [" + tempUrl + "]");
+                                }
+                            }
+                        }
+                    // ★ 插件旁路挂载：远程陪伴
+                    } else if (message.startsWith("FIND_ME_PUSH_") || message.startsWith("FIND_ME_PLUGIN:companion:")) {
+                        final String companionMessage = message;
+                        handler.post(() -> {
+                            if (!serviceDestroyed) CompanionModule.handleUdp(TrackingService.this, companionMessage);
+                        });
+                    } else if (message.startsWith("FIND_ME_ALARM:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            // ★ 改动2：判重拦截，多包不会连环响铃
+                            String dk = buildDedupKey("play_alarm", null, null);
+                            if (!isRecentlyExecuted(dk)) {
+                                // 音频系统调用不占用 UDP 接收线程。
+                                handler.post(() -> { if (!serviceDestroyed) playAlarm(); });
+                            }
+                        }
+                    }
+                    // ===== [P0-1] 悬浮文字：v2 新前缀 =====
+                    else if (message.startsWith(FIND_ME_FLOAT_MSG + ":")) {
+                        String[] floatParts = message.split(":", 3);
+                        if (floatParts.length == 3 && RESCUE_SECRET.equals(floatParts[1])) {
+                            String content = floatParts[2].trim();
+                            String dk = buildDedupKey("custom_msg", content, null);
+                            if (!isRecentlyExecuted(dk)) {
+                                showFloatingMessage(content);
+                                // ★ 改动1：删除冗余 recentExecutions.put，isRecentlyExecuted 内 putIfAbsent 已写
+                            }
+                        }
+                    }
+                    else if (message.startsWith("FIND_ME_CLEAR_HISTORY:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            clearMessageHistory();
+                            recentExecutions.put("clear_history", System.currentTimeMillis());
+                        }
+                    } else if (message.startsWith("FIND_ME_CLEAR_CHAT:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit().putString("chat_history", "").apply();
+                            notifyChatUi();
+                            FileLogger.log(TrackingService.this, "CHAT", "🧹 收到云端指令，已清空本地聊天记录");
+                            recentExecutions.put("clear_chat", System.currentTimeMillis());
+                        }
+                    } else if (message.startsWith("FIND_ME_SET_SMS_NUM:")) {
+                        String[] parts = message.split(":", 3);
+                        if (parts.length == 3 && RESCUE_SECRET.equals(parts[1])) {
+                            String newNum = parts[2].trim();
+                            getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit().putString("emergency_sms_number", newNum).apply();
+                            handler.post(() -> android.widget.Toast.makeText(TrackingService.this, "紧急号码已更新: " + newNum, android.widget.Toast.LENGTH_LONG).show());
+                            recentExecutions.put("set_sms_num", System.currentTimeMillis());
+                        }
+                    } else if (message.startsWith("FIND_ME_CLOUD_LOG:")) {
+                        String[] parts = message.split(":", 3);
+                        if (parts.length == 3 && RESCUE_SECRET.equals(parts[1])) {
+                            boolean enable = "1".equals(parts[2].trim());
+                            getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit().putBoolean("enable_cloud_log", enable).apply();
+                            String stateMsg = enable ? "☁️ 云端日志已开启" : "☁️ 云端日志已关闭";
+                            handler.post(() -> android.widget.Toast.makeText(TrackingService.this, stateMsg, android.widget.Toast.LENGTH_SHORT).show());
+                            recentExecutions.put("set_cloud_log", System.currentTimeMillis());
+                        }
+                    } else if (message.startsWith("FIND_ME_CHAT_TOGGLE:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            boolean currentLocked = isChatLocked(); setChatLocked(!currentLocked);
+                            String stateMsg = !currentLocked ? "🔒 聊天功能已锁定" : "🔓 聊天功能已解锁";
+                            handler.post(() -> android.widget.Toast.makeText(TrackingService.this, stateMsg, android.widget.Toast.LENGTH_SHORT).show());
+                        }
+                    } else if (message.startsWith("FIND_ME_CHAT_UNLOCK:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            setChatLocked(false);
+                            handler.post(() -> android.widget.Toast.makeText(TrackingService.this, "🔓 聊天功能已解锁", android.widget.Toast.LENGTH_SHORT).show());
+                            recentExecutions.put("unlock_chat", System.currentTimeMillis());
+                        }
+                    } else if (message.startsWith("FIND_ME_CHAT_LOCK:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            setChatLocked(true);
+                            handler.post(() -> android.widget.Toast.makeText(TrackingService.this, "🔒 聊天功能已锁定", android.widget.Toast.LENGTH_SHORT).show());
+                            recentExecutions.put("lock_chat", System.currentTimeMillis());
+                        }
+                    } else if (message.startsWith("FIND_ME_ELDER_MODE:")) {
+                        String[] parts = message.split(":", 3);
+                        if (parts.length >= 2 && RESCUE_SECRET.equals(parts[1])) {
+                            boolean target;
+                            if (parts.length >= 3) {
+                                String v = parts[2].trim();
+                                target = "1".equals(v) || "true".equalsIgnoreCase(v);
+                            } else target = !isElderMode();
+                            setElderMode(target);
+                            handler.post(() -> android.widget.Toast.makeText(TrackingService.this,
+                                    target ? "👴 老人模式已开启" : "🕶️ 无痕模式已开启",
+                                    android.widget.Toast.LENGTH_SHORT).show());
+                        }
+                    } else if (message.startsWith("FIND_ME_UPLOAD_LOG:")) {
+                        String rest = message.substring("FIND_ME_UPLOAD_LOG:".length());
+                        int secretEnd = rest.indexOf(":");
+                        String secret = secretEnd < 0 ? rest : rest.substring(0, secretEnd);
+                        String payload = secretEnd < 0 ? "" : rest.substring(secretEnd + 1).trim();
+                        if (RESCUE_SECRET.equals(secret)) {
+                            boolean clearAfter = payload.endsWith(":clear") || "clear".equals(payload);
+                            String urlPart = payload;
+                            if (urlPart.endsWith(":clear")) urlPart = urlPart.substring(0, urlPart.length() - 6);
+                            if ("clear".equals(urlPart)) urlPart = "";
+                            String tempUrl = null;
+                            if (!urlPart.isEmpty()) {
+                                if (isValidUrl(urlPart)) tempUrl = urlPart;
+                                else FileLogger.log(this, "UPLOAD_LOG", "⚠️ 忽略非法 tempUrl: [" + urlPart + "]（不含 :// 或过短），使用主服务器");
+                            }
+                            // ★ 2026-11-07 [P1-1]
+                            String dkUp = buildDedupKey("upload_log",
+                                    (tempUrl == null ? "" : tempUrl) + (clearAfter ? ":clear" : ""), null);
+                            if (!isRecentlyExecuted(dkUp)) {
+                                uploadLog(tempUrl, clearAfter);
+                            }
+                        }
+                    } else if (message.startsWith("FIND_ME_LOCATE_ONCE:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            // ★ 2026-11-07 [P1-1]
+                            String dkLoc = buildDedupKey("locate_once", null, null);
+                            if (!isRecentlyExecuted(dkLoc)) {
+                                requestSingleLocationAndReport();
+                            }
+                        }
+                    } else if (message.startsWith("FIND_ME_SCAN_WIFI:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            // ★ 2026-11-07 [P1-1]
+                            String dkScan = buildDedupKey("scan_wifi", null, null);
+                            if (!isRecentlyExecuted(dkScan)) {
+                                new Thread(() -> {
+                                    List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(this);
+                                    FileLogger.log(this, "WIFI", "📡 UDP 触发扫描: " + nearby.size() + " 个热点");
+                                }).start();
+                            }
+                        }
+                    } else if (message.startsWith("FIND_ME_RESTART_UDP:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            recentExecutions.put("restart_udp", System.currentTimeMillis());
+                            break;
+                        }
+                    } else if (message.startsWith("FIND_ME_TEST_LOW_BATTERY:")) {
+                        String[] parts = message.split(":", 2);
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
+                            // ★ 2026-11-07 [P0-1]
+                            String dkLow = buildDedupKey("test_low_battery", null, null);
+                            if (!isRecentlyExecuted(dkLow)) {
+                                FileLogger.log(this, "BATTERY", "🧪 UDP 触发模拟低电量告警");
+                                sendReport(true, true);
+                                sendLowBatterySms(15);
+                            }
+                        }
+                    }
+                    long udpDispatchCostMs = android.os.SystemClock.elapsedRealtime() - udpReceiveElapsedMs;
+                    if (udpDispatchCostMs >= 200L) {
+                        FileLogger.log(this, "UDP", "⚠️ UDP 接收分支处理偏慢: " + udpDispatchCostMs
+                                + "ms, type=" + packetType);
+                    }
+                }
+            } catch (java.net.BindException be) {
+                listenerFailed = true;
+                FileLogger.log(this, "UDP", "❌ bind 失败: " + be.getMessage());
+            } catch (Exception e) {
+                listenerFailed = true;
+                Log.e("TrackingService", "UDP 监听异常: " + e.toString());
+                FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
+            } finally {
+                // Invalidate this concrete listener incarnation under Path Write before
+                // unregistering routes or releasing the bound socket.
+                revokeLanChatListenerResource(listenerInstance);
+                if (rescueSocket != null) {
+                    // Use this receive loop's immutable path snapshot. A delayed old
+                    // thread must never read/clear the replacement listener's path field.
+                    String ownedPath = listenerPathFingerprint;
+                    if (ownedPath != null && !ownedPath.isEmpty()) {
+                        synchronized (rescueLock) {
+                            if (rescueSocketRef == rescueSocket
+                                    && ownedPath.equals(rescueSocketPathFingerprint)) {
+                                rescueSocketPathFingerprint = null;
+                            }
+                        }
+                    }
+                    // Release the UDP port before relinquishing path ownership. Otherwise a
+                    // concurrent restart can claim this path while the old socket is still
+                    // bound, lose its bind with EADDRINUSE, and unnecessarily enter backoff.
+                    if (!rescueSocket.isClosed()) rescueSocket.close();
+                    lanChatListenerRuntime.removeInstance(listenerInstance);
+                } else {
+                    // No socket was acquired, so there is no bound port to release first.
+                    lanChatListenerRuntime.removeInstance(listenerInstance);
+                }
+                final boolean networkGenerationChanged;
+                synchronized (rescueLock) {
+                    if (rescueSocketRef == rescueSocket) {
+                        rescueSocketRef = null;
+                        // Path, Network and Socket are retired as one published resource tuple.
+                        lanChatBoundWifiNetwork = null;
+                        rescueSocketBoundPath = null;
+                    }
+                    boolean ownsListener = rescueListenerThread == Thread.currentThread()
+                            && activeLanChatListenerInstance == listenerInstance
+                            && listenerInstance.ownsThread(Thread.currentThread());
+                    if (ownsListener) {
+                        activeLanChatListenerInstance = null;
+                        rescueListenerThread = null;
+                        isListeningForRescue = false;
+                        // Release before another start can acquire this Service's lock.
+                        // A stale/non-owner thread must never release a replacement owner's lease.
+                        releaseLanMulticastLock();
+                    }
+                    // A deliberate Wi-Fi path replacement is not a socket failure. Its old
+                    // listener must hand off immediately instead of entering the 5s+ backoff.
+                    networkGenerationChanged = ownsListener
+                            && listenerGeneration != lanSocketGeneration.get();
+                }
+
+                // Test seam after this concrete listener's Lease, socket, and owner have
+                // been retired, but before retry/handoff scheduling. A replacement may now
+                // publish without the old finally tail being able to revoke its resources.
+                onPrimaryListenerAfterCleanupBeforeRetry(listenerInstance);
+                // Check the empty slot and publish its retired state atomically with
+                // replacement admission. Otherwise a new Listener can become READY between
+                // the null check and this old receive-loop's stale FAILED/STARTING write.
+                synchronized (rescueLock) {
+                    if (!serviceDestroyed && ownsStartupState()
+                            && activeLanChatListenerInstance == null) {
+                        onPrimaryListenerBeforeRetiredStatePublication(listenerInstance);
+                        if (listenerFailed) {
+                            recordLanListenerStateForInstance(
+                                    listenerInstance, "FAILED", "primary-listener-failed");
+                        } else {
+                            String retiredState = resolveLanListenerState(lanChatPathPlanReady,
+                                    hasPrimaryLanPathForListener(), isPrimaryLanListenerHealthy(), serviceDestroyed);
+                            recordLanListenerStateLocked(retiredState, "primary-listener-retired");
+                        }
+                    }
+
+                    // A stale failure must not poison a replacement's freshly reset backoff.
+                    if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
+                            && !listenerInstance.isStopRequested()
+                            && activeLanChatListenerInstance == null
+                            && listenerGeneration == lanSocketGeneration.get()) {
+                        int failureCount = lanChatListenerRetryBackoff.recordFailure();
+                        FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数=" + failureCount);
+                    }
+                }
+
+                // A former primary path may now be a desired secondary path after
+                // primary-role selection changes. Reconcile only after its old owner is retired.
+                if (!serviceDestroyed) {
+                    reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
+                }
+
+                if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged) {
+                    FileLogger.log(this, "NETWORK", "旧 UDP listener 代际已失效，立即重建 Wi-Fi LAN socket oldGeneration="
+                            + listenerGeneration + " newGeneration=" + lanSocketGeneration.get());
+                    triggerRescueListener();
+                } else if (rescueListenerThread == null && !serviceDestroyed) {
+                    long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+                    int nextRetryAttempt = lanChatListenerRetryBackoff.failureCount() + 1;
+                    if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+                        FileLogger.log(this, "UDP", "Primary Listener retry budget exhausted after "
+                                + lanChatListenerRetryBackoff.failureCount()
+                                + " consecutive failures; waiting for a new local path event");
+                    } else {
+                        FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000)
+                                + " 秒后尝试第 " + nextRetryAttempt + " 次重连...");
+                        scheduleLanChatListenerRetry(retryDelayMs);
+                    }
+                }
+            }
+        }, "LAN-UDP-Listener-" + serviceInstanceId);
+        onPrimaryListenerBeforeThreadAttach(listenerInstance);
+        if (!listenerInstance.attachThread(listenerThread)) {
+            revokeLanChatListenerResource(listenerInstance);
+            synchronized (rescueLock) {
+                if (activeLanChatListenerInstance == listenerInstance) {
+                    activeLanChatListenerInstance = null;
+                    rescueListenerThread = null;
+                    isListeningForRescue = false;
+                    releaseLanMulticastLock();
+                }
+            }
+            lanChatListenerRuntime.removeInstance(listenerInstance);
+            if (!serviceDestroyed) recordLanListenerStateForCurrentPlan("listener-thread-attach-rejected");
+            // A Path Generation may change after publication but before the worker can be
+            // attached. A network callback may already have tried (and been blocked by) the
+            // old active owner, so finish that handoff after retiring this exact instance.
+            if (!serviceDestroyed && listenerGeneration != lanSocketGeneration.get()) {
+                triggerRescueListener();
+            }
+            return;
+        }
+        boolean startAllowed;
+        synchronized (rescueLock) {
+            startAllowed = !serviceDestroyed
+                    && activeLanChatListenerInstance == listenerInstance;
+            if (startAllowed) rescueListenerThread = listenerThread;
+        }
+        if (!startAllowed) {
+            revokeLanChatListenerResource(listenerInstance);
+            synchronized (rescueLock) {
+                if (activeLanChatListenerInstance == listenerInstance) {
+                    activeLanChatListenerInstance = null;
+                    rescueListenerThread = null;
+                    isListeningForRescue = false;
+                    releaseLanMulticastLock();
+                }
+            }
+            lanChatListenerRuntime.removeInstance(listenerInstance);
+            if (!serviceDestroyed) recordLanListenerStateForCurrentPlan("listener-thread-start-cancelled");
+            // The replacement event may have arrived while this instance still occupied the
+            // primary slot. Re-evaluate after its ownership has been cleared.
+            if (!serviceDestroyed && listenerGeneration != lanSocketGeneration.get()) {
+                triggerRescueListener();
+            }
+            return;
+        }
+        try {
+            listenerThread.start();
+        } catch (RuntimeException startFailure) {
+            revokeLanChatListenerResource(listenerInstance);
+            synchronized (rescueLock) {
+                if (rescueListenerThread == listenerThread
+                        && activeLanChatListenerInstance == listenerInstance) {
+                    activeLanChatListenerInstance = null;
+                    rescueListenerThread = null;
+                    isListeningForRescue = false;
+                    releaseLanMulticastLock();
+                }
+            }
+            lanChatListenerRuntime.removeInstance(listenerInstance);
+            if (!serviceDestroyed) {
+                if (listenerGeneration == lanSocketGeneration.get()) {
+                    recordLanListenerStateForInstance(
+                            listenerInstance, "FAILED", "listener-thread-start-failed");
+                } else {
+                    recordLanListenerStateForCurrentPlan("listener-thread-start-stale");
+                }
+            }
+            int failureCount = 0;
+            long retryDelayMs = LanChatListenerRetryBackoff.NO_RETRY;
+            synchronized (rescueLock) {
+                // The failed worker may have lost its slot to a replacement while its
+                // synchronous Thread.start() failure was being cleaned up.
+                if (!serviceDestroyed && listenerGeneration == lanSocketGeneration.get()
+                        && activeLanChatListenerInstance == null) {
+                    failureCount = lanChatListenerRetryBackoff.recordFailure();
+                    retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+                }
+            }
+            if (failureCount > 0) {
+                if (retryDelayMs == LanChatListenerRetryBackoff.NO_RETRY) {
+                    FileLogger.log(this, "UDP", "Primary Listener worker retry budget exhausted after "
+                            + failureCount + " consecutive failures; waiting for a new local path event");
+                } else {
+                    FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
+                            + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
+                            + " error=" + startFailure.getClass().getSimpleName());
+                    scheduleLanChatListenerRetry(retryDelayMs);
+                }
+            } else if (!serviceDestroyed && activeLanChatListenerInstance == null) {
+                triggerRescueListener();
+            }
+        }
+    }
+
+    /**
+     * Keep one authoritative delayed retry. Identity is checked again when the callback
+     * runs because Handler.removeCallbacks cannot stop a Runnable already dequeued.
+     */
+    private void cancelLanChatListenerRetry() {
+        synchronized (lanChatListenerRetryLock) {
+            if (pendingLanChatListenerRetry != null) {
+                handler.removeCallbacks(pendingLanChatListenerRetry);
+                pendingLanChatListenerRetry = null;
+            }
+        }
+    }
+
+    private void scheduleLanChatListenerRetry(long delayMs) {
+        final Runnable retry = new Runnable() {
+            @Override public void run() {
+                synchronized (lanChatListenerRetryLock) {
+                    if (pendingLanChatListenerRetry != this) return;
+                    pendingLanChatListenerRetry = null;
+                }
+                boolean needRestart;
+                synchronized (rescueLock) {
+                    needRestart = !isListeningForRescue && !serviceDestroyed;
+                }
+                if (needRestart) triggerRescueListener();
+            }
+        };
+        synchronized (lanChatListenerRetryLock) {
+            if (serviceDestroyed) return;
+            synchronized (rescueLock) {
+                // A replacement may have started after the failed loop's final state check.
+                if (isListeningForRescue || serviceDestroyed) return;
+            }
+            if (pendingLanChatListenerRetry != null) {
+                handler.removeCallbacks(pendingLanChatListenerRetry);
+            }
+            pendingLanChatListenerRetry = retry;
+            handler.postDelayed(retry, Math.max(0L, delayMs));
+        }
+    }
+
+    /**
+     * Serialize release with listener admission so onDestroy and listener finally
+     * cannot both release the same MulticastLock or race a late acquire.
+     */
+    private void releaseLanMulticastLock() {
+        synchronized (rescueLock) {
+            if (multicastLock != null && multicastLock.isHeld()) {
+                try { multicastLock.release(); } catch (RuntimeException ignored) {}
+            }
+        }
+    }
+
+    private void parseResponse(JSONObject res) {
+        JSONObject cfg = res.optJSONObject("config");
+        if (cfg != null) {
+            long newInterval = reportIntervalMs;
+            if (cfg.has("report_interval_seconds")) {
+                long intervalSeconds = cfg.optLong("report_interval_seconds", 1800L);
+                intervalSeconds = Math.max(60L, Math.min(7L * 24L * 60L * 60L, intervalSeconds));
+                newInterval = TimeUnit.SECONDS.toMillis(intervalSeconds);
+            }
+            String newAccuracy = cfg.optString("accuracy_mode", accuracyMode);
+            boolean newEnableWifiLock = cfg.optBoolean("enable_wifi_lock", enableWifiLock);
+            boolean newEnableMotionTrigger = cfg.optBoolean("enable_motion_trigger", enableMotionTrigger);
+            if (newEnableWifiLock != enableWifiLock || newEnableMotionTrigger != enableMotionTrigger) {
+                enableWifiLock = newEnableWifiLock;
+                enableMotionTrigger = newEnableMotionTrigger;
+                toggleMotionSensor(enableMotionTrigger);
+            }
+            if (newInterval != reportIntervalMs || !newAccuracy.equals(accuracyMode)) {
+                // 远端配置同样执行边界校验，避免负数/超大值及乘法溢出。
+                newInterval = Math.max(60_000L, Math.min(7L * 24L * 60L * 60L * 1000L, newInterval));
+                reportIntervalMs = newInterval;
+                accuracyMode = newAccuracy;
+                handler.post(() -> { startLocationUpdates(); if (reportCount.get() >= 3) scheduleNextReport(); });
+            }
+            String nextServerUrl = cfg.optString("next_server_url", "");
+            if (!nextServerUrl.isEmpty() && !nextServerUrl.equals(getCurrentServerUrl())) { saveNewServerUrl(nextServerUrl); sendReport(true, true); }
+            String nextConfigUrl = cfg.optString("next_config_url", "");
+            if (!nextConfigUrl.isEmpty() && !nextConfigUrl.equals(getRemoteConfigUrl())) handleUpdateConfigUrl(nextConfigUrl);
+            handleIconVisibility(cfg.optBoolean("hide_icon", true));
+        }
+
+        try {
+            JSONArray pending = res.optJSONArray("pending_commands");
+            if (pending != null && pending.length() > 0) {
+                java.util.Set<String> executedIds = loadExecutedCmdIds();
+                long now = System.currentTimeMillis();
+                int executedCount = 0;
+
+                for (int i = 0; i < pending.length(); i++) {
+                    try {
+                        JSONObject cmd = pending.getJSONObject(i);
+                        String cmdId = cmd.optString("id", "");
+                        String cmdType = cmd.optString("type", "");
+                        String cmdPayload = cmd.optString("payload", "");
+
+                        if (cmdId.isEmpty() || cmdType.isEmpty()) continue;
+
+                        if (executedIds.contains(cmdId)) continue;
+                        // 并发的普通上报与离线补发可能同时解析同一队列；同一进程内只允许一个执行入口。
+                        if (commandsInFlight.contains(cmdId)) continue;
+
+                        // chat_msg has a stable Inbox message_id and is safe to replay after
+                        // process interruption. Other side-effecting commands keep the no-replay rule.
+                        String priorFeedback = getCommandFeedbackStatus(cmdId);
+                        boolean retryableChat = "chat_msg".equals(cmdType);
+                        if ("accepted".equals(priorFeedback) || "succeeded".equals(priorFeedback)
+                                || (!retryableChat && ("uncertain".equals(priorFeedback)
+                                || "failed".equals(priorFeedback)))) {
+                            executedIds.add(cmdId);
+                            continue;
+                        }
+                        if ("executing".equals(priorFeedback) && !retryableChat) {
+                            if (commandsInFlight.contains(cmdId)) continue;
+                            recordCommandFeedback(cmdId, cmdType, "uncertain", "进程在执行阶段中断，结果无法确认；为避免重复执行，不自动重放");
+                            executedIds.add(cmdId);
+                            continue;
+                        }
+                        recordCommandFeedback(cmdId, cmdType, "received", "设备已收到服务端下发指令");
+
+                        // [P0-2] 用 buildDedupKey 生成 Key，同类型不同 payload 不再互相误杀
+                        String dk = buildDedupKey(cmdType, cmdPayload, cmdId);
+                        if (isRecentlyExecuted(dk)) {
+                            executedIds.add(cmdId);
+                            recordCommandFeedback(cmdId, cmdType, "accepted", "检测到同一指令已通过 UDP 通道处理，跳过重复执行");
+                            FileLogger.log(TrackingService.this, "HTTP_CMD",
+                                    "⏭ 跳过 " + cmdType + "(" + cmdId + ")（60秒内已通过UDP执行, key=" + dk + "）");
+                            continue;
+                        }
+
+                        commandsInFlight.add(cmdId);
+                        recordCommandFeedback(cmdId, cmdType, "executing", "正在调用设备端指令处理入口");
+                        boolean commandAccepted;
+                        try { commandAccepted = dispatchHttpCommand(cmdType, cmdPayload); }
+                        finally { commandsInFlight.remove(cmdId); }
+                        if (commandAccepted) {
+                            recentExecutions.put(dk, now);
+                            executedIds.add(cmdId);
+                            executedCount++;
+                            recordCommandFeedback(cmdId, cmdType, "accepted", "设备端处理入口已接受；异步任务最终结果如有回调将另行更新");
+                            FileLogger.log(TrackingService.this, "HTTP_CMD",
+                                    "✅ 执行 HTTP 指令: " + cmdType + "(" + cmdId + ")");
+                        } else {
+                            recordCommandFeedback(cmdId, cmdType, "retry_wait", "本次处理入口未接受，保留队列等待后续重试");
+                            FileLogger.log(TrackingService.this, "HTTP_CMD",
+                                    "⚠️ 指令执行未确认成功，保留待重试: " + cmdType + "(" + cmdId + ")");
+                        }
+                    } catch (Exception e) {
+                        FileLogger.log(TrackingService.this, "HTTP_CMD", "⚠️ 解析指令失败: " + e.getMessage());
+                    }
+                }
+
+                saveExecutedCmdIds(executedIds);
+
+                if (executedCount > 0) {
+                    FileLogger.log(TrackingService.this, "HTTP_CMD",
+                            "📊 本轮处理 " + pending.length() + " 条指令，实际执行 " + executedCount + " 条");
+                }
+            }
+
+            int nextPollSeconds = res.optInt("next_poll_seconds", 0);
+            if (nextPollSeconds > 0) {
+                scheduleFastPoll(nextPollSeconds);
+            } else {
+                cancelFastPoll();
+            }
+        } catch (Exception e) {
+            FileLogger.log(TrackingService.this, "HTTP_CMD", "❌ 处理 pending_commands 异常: " + e.getMessage());
+        }
+    }
+
+    private java.util.Set<String> loadExecutedCmdIds() {
+        // ★ 2026-11-20 [低危1] 加锁：与 removeExecutedCmdIds 的「读-改-写」互斥，防丢更新
+        synchronized (executedCmdIdsLock) {
+            java.util.LinkedHashSet<String> result = new java.util.LinkedHashSet<>();
+            try {
+                SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                String json = sp.getString(PREF_EXECUTED_CMD_IDS, "");
+                if (json != null && !json.isEmpty()) {
+                    JSONArray arr = new JSONArray(json);
+                    for (int i = 0; i < arr.length(); i++) {
+                        String id = arr.optString(i, "");
+                        if (!id.isEmpty()) result.add(id);
+                    }
+                }
+            } catch (Exception e) {
+                FileLogger.log(this, "HTTP_CMD", "⚠️ 加载 executedCmdIds 失败: " + e.getMessage());
+            }
+            return result;
+        }
+    }
+
+    private void saveExecutedCmdIds(java.util.Set<String> ids) {
+        // ★ 2026-11-20 [低危1] 加锁：与 loadExecutedCmdIds / removeExecutedCmdIds 同锁（可重入）
+        synchronized (executedCmdIdsLock) {
+            try {
+                java.util.LinkedHashSet<String> trimmed = new java.util.LinkedHashSet<>();
+                int skip = Math.max(0, ids.size() - EXECUTED_CMD_IDS_MAX);
+                int i = 0;
+                for (String id : ids) {
+                    if (i++ >= skip) trimmed.add(id);
+                }
+                JSONArray arr = new JSONArray();
+                for (String id : trimmed) arr.put(id);
+                SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                sp.edit().putString(PREF_EXECUTED_CMD_IDS, arr.toString()).apply();
+            } catch (Exception e) {
+                FileLogger.log(this, "HTTP_CMD", "⚠️ 保存 executedCmdIds 失败: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * ★ 2026-11-20 [低危1] 新增：回收服务端已确认（ack）的指令回执 id。
+     * 服务端收到 last_executed_cmd_ids 后会从下行队列删除这些指令，本地若不清理则集合只增不减，
+     * 每条上报永久多带最多 EXECUTED_CMD_IDS_MAX 个历史 id。与 load/save 共用 executedCmdIdsLock
+     * （synchronized 可重入，本方法内部调用二者不会自锁）。
+     */
+    private void removeExecutedCmdIds(java.util.Collection<String> ackedIds) {
+        if (ackedIds == null || ackedIds.isEmpty()) return;
+        synchronized (executedCmdIdsLock) {
+            try {
+                java.util.Set<String> ids = loadExecutedCmdIds();
+                int before = ids.size();
+                ids.removeAll(ackedIds);
+                if (ids.size() == before) return;   // 无交集，省一次磁盘写
+                saveExecutedCmdIds(ids);
+                FileLogger.log(this, "HTTP_CMD", "🧹 回收已确认指令回执 " + (before - ids.size())
+                        + " 条，本地剩余 " + ids.size() + " 条");
+            } catch (Exception e) {
+                FileLogger.log(this, "HTTP_CMD", "⚠️ 回收 executedCmdIds 失败: " + e.getMessage());
+            }
+        }
+    }
+
+    /** 服务端明确确认已写入 command_feedback 后，才回收本次上报的反馈。 */
+    private void ackCommandFeedbackIfConfirmed(JSONObject sentReport, JSONObject response) {
+        if (sentReport == null || response == null) return;
+        JSONArray sent = sentReport.optJSONArray("command_feedback");
+        if (sent == null || sent.length() == 0) return;
+        if (response.optInt("feedback_accepted", 0) < sent.length()) {
+            FileLogger.log(this, "HTTP_CMD", "ℹ️ 服务端未明确确认全部 command_feedback，保留本地反馈待下次补交");
+            return;
+        }
+        synchronized (COMMAND_FEEDBACK_LOCK) {
+            try {
+                JSONArray current = loadCommandFeedback();
+                JSONArray kept = new JSONArray();
+                for (int i = 0; i < current.length(); i++) {
+                    JSONObject item = current.optJSONObject(i);
+                    if (item == null) continue;
+                    boolean acknowledged = false;
+                    String id = item.optString("command_id", "");
+                    String status = item.optString("status", "");
+                    long updatedAt = item.optLong("updated_at", 0L);
+                    for (int j = 0; j < sent.length(); j++) {
+                        JSONObject ack = sent.optJSONObject(j);
+                        if (ack != null && id.equals(ack.optString("command_id", ""))
+                                && status.equals(ack.optString("status", ""))
+                                && updatedAt == ack.optLong("updated_at", 0L)) {
+                            acknowledged = true;
+                            break;
+                        }
+                    }
+                    if (!acknowledged) kept.put(item);
+                }
+                getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                        .putString(PREF_COMMAND_FEEDBACK, kept.toString()).commit();
+            } catch (Exception e) {
+                FileLogger.log(this, "HTTP_CMD", "⚠️ 清理已确认 command_feedback 失败: " + e.getMessage());
+            }
+        }
+    }
+
+    private JSONArray loadCommandFeedback() {
+        synchronized (COMMAND_FEEDBACK_LOCK) {
+            try {
+                SharedPreferences sp = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+                String raw = sp.getString(PREF_COMMAND_FEEDBACK, "[]");
+                return new JSONArray(raw != null && !raw.isEmpty() ? raw : "[]");
+            } catch (Exception e) {
+                FileLogger.log(this, "HTTP_CMD", "⚠️ 读取 command_feedback 失败: " + e.getMessage());
+                return new JSONArray();
+            }
+        }
+    }
+
+    private String getCommandFeedbackStatus(String commandId) {
+        if (commandId == null || commandId.isEmpty()) return "";
+        synchronized (COMMAND_FEEDBACK_LOCK) {
+            JSONArray old = loadCommandFeedback();
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject item = old.optJSONObject(i);
+                if (item != null && commandId.equals(item.optString("command_id", "")))
+                    return item.optString("status", "");
+            }
+        }
+        return "";
+    }
+
+    /** 同一 command_id 只保留最新反馈；commit 确保断网/进程重启后仍可补交。 */
+    private void recordCommandFeedback(String commandId, String action, String status, String detail) {
+        if (commandId == null || commandId.isEmpty()) return;
+        synchronized (COMMAND_FEEDBACK_LOCK) {
+            try {
+                JSONArray old = loadCommandFeedback();
+                JSONArray next = new JSONArray();
+                boolean replaced = false;
+                JSONObject entry = new JSONObject();
+                entry.put("command_id", commandId);
+                entry.put("action", action != null ? action : "");
+                entry.put("status", status != null ? status : "received");
+                entry.put("detail", detail != null ? detail : "");
+                entry.put("updated_at", System.currentTimeMillis());
+                for (int i = 0; i < old.length(); i++) {
+                    JSONObject item = old.optJSONObject(i);
+                    if (item == null) continue;
+                    if (commandId.equals(item.optString("command_id", ""))) {
+                        if (!replaced) {
+                            String oldStatus = item.optString("status", "");
+                            boolean retryableChat = "chat_msg".equals(action);
+                            boolean oldFinal = ("succeeded".equals(oldStatus) || "failed".equals(oldStatus))
+                                    && !("failed".equals(oldStatus) && retryableChat);
+                            boolean oldTerminalDelivery = ("accepted".equals(oldStatus)
+                                    || "uncertain".equals(oldStatus))
+                                    && !("uncertain".equals(oldStatus) && retryableChat);
+                            boolean newEarly = "received".equals(status) || "executing".equals(status) || "retry_wait".equals(status);
+                            // 迟到的早期状态不得覆盖 accepted/uncertain 或最终 succeeded/failed。
+                            next.put((oldFinal || (oldTerminalDelivery && newEarly)) ? item : entry);
+                            replaced = true;
+                        }
+                    } else next.put(item);
+                }
+                if (!replaced) next.put(entry);
+                JSONArray trimmed = new JSONArray();
+                int start = Math.max(0, next.length() - COMMAND_FEEDBACK_MAX);
+                for (int i = start; i < next.length(); i++) trimmed.put(next.get(i));
+                boolean ok = getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                        .putString(PREF_COMMAND_FEEDBACK, trimmed.toString()).commit();
+                if (!ok) FileLogger.log(this, "HTTP_CMD", "⚠️ command_feedback 本地持久化未确认: " + commandId);
+            } catch (Exception e) {
+                FileLogger.log(this, "HTTP_CMD", "❌ 保存 command_feedback 失败: " + e.getMessage());
+            }
+        }
+    }
+
+    private boolean dispatchHttpCommand(String type, String payload) {
+        if (type == null || type.isEmpty()) return false;
+        try {
+            switch (type) {
+                case "force_report":
+                    sendReport(true, true);
+                    return true;
+                case "play_alarm":
+                    playAlarm();
+                    return true;
+                case "custom_msg":
+                    if (payload != null && !payload.isEmpty()) showFloatingMessage(payload);
+                    return true;
+                case "chat_msg": {
+                    if (payload == null || payload.isEmpty()) return true;
+                    String trimmedChatPayload = payload.trim();
+                    if (trimmedChatPayload.startsWith("{")) {
+                        try {
+                            JSONObject fallback = new JSONObject(trimmedChatPayload);
+                            if ("lan-p2p-v2".equals(fallback.optString("transport", ""))) {
+                                String messageId = fallback.optString("message_id", "");
+                                String senderPeerId = fallback.optString("sender_peer_id", "");
+                                String displayName = fallback.optString("display_name", "Web_Console");
+                                String body = fallback.optString("body", "");
+                                if (messageId.isEmpty() || senderPeerId.isEmpty()) {
+                                    FileLogger.log(this, "CHAT", "⚠️ HTTP chat fallback envelope incomplete; keep queued");
+                                    return false;
+                                }
+                                // HTTP and LAN v2 converge on one durable Inbox key. Whichever
+                                // arrives second is an acknowledged duplicate, never a second display.
+                                return persistIncomingLanChat(senderPeerId, messageId, body, displayName);
+                            }
+                        } catch (Exception malformed) {
+                            if (trimmedChatPayload.contains("lan-p2p-v2")) {
+                                FileLogger.log(this, "CHAT", "⚠️ HTTP chat fallback envelope malformed; keep queued");
+                                return false;
+                            }
+                        }
+                    }
+                    // Legacy queued plain-text chat remains readable and is not reinterpreted as v2.
+                    saveChatToHistory("[Web_Console] " + payload);
+                    notifyChatUi();
+                    FileLogger.log(this, "CHAT", "收到 HTTP 聊天");
+                    return true;
+                }
+                case "change_server":
+                    if (!isValidUrl(payload)) return false;
+                    saveNewServerUrl(payload);
+                    consecutiveFailures = 0;
+                    sendReport(true, true);
+                    return true;
+                // ★ 2026-11-07 [P1-3]
+                case "change_config":
+                    if (!isValidUrl(payload)) return false;
+                    handleUpdateConfigUrl(payload);
+                    return true;
+                case "clear_history":
+                    clearMessageHistory();
+                    return true;
+                case "clear_chat":
+                    getSharedPreferences("device_finder_prefs", MODE_PRIVATE)
+                            .edit().putString("chat_history", "").apply();
+                    notifyChatUi();
+                    return true;
+                case "lock_chat":
+                    setChatLocked(true);
+                    return true;
+                case "unlock_chat":
+                    setChatLocked(false);
+                    return true;
+                case "set_sms_num":
+                    if (payload != null && !payload.isEmpty()) {
+                        getSharedPreferences("device_finder_prefs", MODE_PRIVATE)
+                                .edit().putString("emergency_sms_number", payload).apply();
+                    }
+                    return true;
+                case "set_cloud_log":
+                    getSharedPreferences("device_finder_prefs", MODE_PRIVATE)
+                            .edit().putBoolean("enable_cloud_log", "1".equals(payload)).apply();
+                    return true;
+                case "upload_log":
+                    uploadLog(null, false);
+                    return true;
+                case "locate_once":
+                    requestSingleLocationAndReport();
+                    return true;
+                case "scan_wifi":
+                    new Thread(() -> {
+                        try {
+                            List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(TrackingService.this);
+                            FileLogger.log(this, "WIFI", "📡 HTTP 触发扫描: " + nearby.size() + " 个热点");
+                        } catch (Exception e) {
+                            FileLogger.log(this, "WIFI", "❌ HTTP 触发扫描失败: " + e.getMessage());
+                        }
+                    }).start();
+                    return true;
+                case "restart_udp":
+                    requestRescueListenerRestart("restart_udp");
+                    return true;
+                case "test_low_battery":
+                    sendReport(true, true);
+                    sendLowBatterySms(15);
+                    return true;
+                // ★ 2026-11-07 [P2]
+                case "elder_mode":
+                    if ("1".equals(payload) || "true".equalsIgnoreCase(payload)) setElderMode(true);
+                    else setElderMode(false);
+                    return true;
+                // ★ 2026-11-13 插件挂载：远程陪伴（HTTP 通道 → 复用 CompanionModule 统一处理）
+                case "companion_on":
+                    CompanionModule.handleUdp(this,
+                            "FIND_ME_PLUGIN:companion:" + RESCUE_SECRET + ":on");
+                    return true;
+                case "companion_off":
+                    CompanionModule.handleUdp(this,
+                            "FIND_ME_PLUGIN:companion:" + RESCUE_SECRET + ":off");
+                    return true;
+                case "push_photo":
+                    if (payload != null && !payload.isEmpty()) {
+                        CompanionModule.handleUdp(this,
+                                "FIND_ME_PUSH_PHOTO:" + RESCUE_SECRET + ":" + payload);
+                    }
+                    return true;
+                case "push_video":
+                    if (payload != null && !payload.isEmpty()) {
+                        CompanionModule.handleUdp(this,
+                                "FIND_ME_PUSH_VIDEO:" + RESCUE_SECRET + ":" + payload);
+                    }
+                    return true;
+                // ★  2026-11-18 最小修复：增加无伤挂载音频流与交互式网页直推通道
+                case "push_audio":
+                    if (payload != null && !payload.isEmpty()) {
+                        CompanionModule.handleUdp(this,
+                                "FIND_ME_PUSH_AUDIO:" + RESCUE_SECRET + ":" + payload);
+                    }
+                    return true;
+                    
+                case "push_web":
+                    if (payload != null && !payload.isEmpty()) {
+                        CompanionModule.handleUdp(this,
+                                "FIND_ME_PUSH_WEB:" + RESCUE_SECRET + ":" + payload);
+                    }
+                    return true;
+                default:
+                    FileLogger.log(this, "HTTP_CMD", "⚠️ 未知 HTTP 指令: " + type);
+                    return false;
+            }
+        } catch (Exception e) {
+            FileLogger.log(this, "HTTP_CMD", "❌ 执行 " + type + " 异常: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private void scheduleFastPoll(int seconds) {
+        if (seconds <= 0) return;
+        if (seconds > 60) seconds = 60;
+        synchronized (fastPollLock) {
+            if (isFastPolling) return;
+            isFastPolling = true;
+            fastPollConsecutiveCount = 0;
+        }
+        FileLogger.log(this, "FAST_POLL", "▶ 启动快速轮询（间隔 " + seconds + " 秒）");
+        handler.postDelayed(fastPollRunnable, seconds * 1000L);
+    }
+
+    private void cancelFastPoll() {
+        boolean wasRunning;
+        synchronized (fastPollLock) {
+            wasRunning = isFastPolling;
+            if (!isFastPolling) return;
+            isFastPolling = false;
+            fastPollConsecutiveCount = 0;
+        }
+        handler.removeCallbacks(fastPollRunnable);
+        if (wasRunning) FileLogger.log(this, "FAST_POLL", "⏹ 队列已空，停止快速轮询");
+    }
+
+    private final Runnable fastPollRunnable = this::doFastPoll;
+
+    private void doFastPoll() {
+        int currentCount;
+        long nextInterval;
+        synchronized (fastPollLock) {
+            if (!isFastPolling) return;
+            fastPollConsecutiveCount++;
+            currentCount = fastPollConsecutiveCount;
+
+            if (currentCount > FAST_POLL_MAX_CONSECUTIVE) {
+                isFastPolling = false;
+                fastPollConsecutiveCount = 0;
+                FileLogger.log(this, "FAST_POLL",
+                        "⚠️ 连续快速轮询达上限 " + FAST_POLL_MAX_CONSECUTIVE + " 次，强制停止");
+                return;
+            }
+
+            int[] battery = DeviceInfoUtils.getBatteryInfo(this);
+            int level = battery[0];
+            boolean lowBattery = (level >= 0 && level < FAST_POLL_BATTERY_THRESHOLD);
+            nextInterval = lowBattery ? 5 * 60 * 1000L : 30 * 1000L;
+
+            FileLogger.log(this, "FAST_POLL",
+                    "⚡ 第 " + currentCount + "/" + FAST_POLL_MAX_CONSECUTIVE + " 次"
+                            + (lowBattery ? "（🔋 低电量 " + level + "%，降级 5 分钟）" : ""));
+        }
+
+        sendReport(false, true);
+
+        synchronized (fastPollLock) {
+            if (isFastPolling && fastPollConsecutiveCount < FAST_POLL_MAX_CONSECUTIVE) {
+                handler.postDelayed(fastPollRunnable, nextInterval);
+            }
+        }
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        FileLogger.log(this, "SERVICE", "⚠️ onLowMemory: 系统内存压力");
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            // v2.0.1 补丁：60 秒时间窗，超过 1 分钟才允许记录一次文件，防高频 IO
+            long now = System.currentTimeMillis();
+            if (now - lastTrimMemoryLogTime < 60 * 1000L) return;
+            lastTrimMemoryLogTime = now;
+
+            try {
+                ActivityManager.RunningAppProcessInfo info = new ActivityManager.RunningAppProcessInfo();
+                ActivityManager.getMyMemoryState(info);
+                FileLogger.log(this, "SERVICE", "⚠️ onTrimMemory level=" + level + ", importance=" + importanceStr(info.importance));
+            } catch (Exception e) {
+                FileLogger.log(this, "SERVICE", "⚠️ onTrimMemory level=" + level);
+            }
+        }
+    }
+
+    private String importanceStr(int imp) {
+        switch (imp) {
+            case ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND: return "FOREGROUND";
+            case ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE: return "FOREGROUND_SERVICE";
+            case ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE: return "VISIBLE";
+            case ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE: return "PERCEPTIBLE";
+            case ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE: return "SERVICE";
+            case ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED: return "CACHED";
+            case ActivityManager.RunningAppProcessInfo.IMPORTANCE_EMPTY: return "EMPTY";
+            default: return String.valueOf(imp);
+        }
+    }
+
+    /**
+     * Close the UDP producer before shutting down LAN executors. The listener publishes
+     * its socket under rescueLock only after checking serviceDestroyed, so this lock
+     * also closes the bind-vs-destroy publication race.
+     */
+    private void closeLanChatIngressSocket() {
+        DatagramSocket socketToClose;
+        LanChatListenerInstance activeInstance;
+        synchronized (rescueLock) {
+            activeInstance = activeLanChatListenerInstance;
+            if (activeInstance != null) activeInstance.requestStop();
+            socketToClose = activeInstance != null ? activeInstance.socket() : rescueSocketRef;
+            if (rescueSocketRef == socketToClose) rescueSocketRef = null;
+            lanChatBoundWifiNetwork = null;
+            rescueSocketBoundPath = null;
+        }
+        if (socketToClose != null) {
+            try {
+                socketToClose.close();
+            } catch (Exception e) {
+                FileLogger.log(this, "SERVICE", "⚠️ close rescueSocket 失败: "
+                        + e.getClass().getSimpleName());
+            }
+        }
+        // The primary receive-loop finally block normally releases this claim, but
+        // teardown must also retire it when the worker never started or has no thread.
+        // removeInstance is identity-checked, so a late worker cannot remove a replacement.
+        if (activeInstance != null) {
+            lanChatListenerRuntime.removeInstance(activeInstance);
+        }
+        // Retire every secondary owner on service teardown. Each worker is marked stale
+        // before its lease/socket/thread is stopped, and blocking operations occur outside
+        // rescueLock and LanChatListenerRuntime's monitor.
+        for (LanChatListenerInstance instance : lanChatListenerRuntime.instanceSnapshot()) {
+            if (instance != activeLanChatListenerInstance) stopSecondaryLanChatListener(instance);
+        }
+    }
+
+    /**
+     * SQLite must outlive every in-flight LAN task. Executor shutdown is asynchronous,
+     * so close the shared helper only after all producers/consumers have drained.
+     */
+    private void closeLanChatStoreAfterExecutors(final LanChatStore storeToClose) {
+        if (storeToClose == null) return;
+        Thread closer = new Thread(() -> {
+            awaitLanExecutorTermination(lanChatScheduler);
+            awaitLanExecutorTermination(lanChatPersistExecutor);
+            awaitLanExecutorTermination(lanChatImmediateExecutor);
+            awaitLanExecutorTermination(lanChatSendExecutor);
+            awaitLanExecutorTermination(lanChatControlExecutor);
+            awaitLanExecutorTermination(lanChatAckExecutor);
+            awaitLanExecutorTermination(lanChatFragmentSendExecutor);
+            awaitLanExecutorTermination(lanChatPeerExecutor);
+            awaitLanExecutorTermination(lanChatProbeExecutor);
+            awaitLanExecutorTermination(lanChatIoExecutor);
+            awaitLanExecutorTermination(maintenanceExecutor);
+            // Keep the shared reference valid until every accepted task has drained.
+            // In particular, queued persistence jobs still resolve lanChatStore here.
+            if (lanChatStore == storeToClose) lanChatStore = null;
+            try {
+                storeToClose.closeStore();
+                FileLogger.log(this, "SERVICE", "LAN SQLite store closed after communication queues drained");
+            } catch (Exception e) {
+                FileLogger.log(this, "SERVICE", "⚠️ 延后关闭 LAN SQLite 失败: "
+                        + e.getClass().getSimpleName());
+            }
+        }, "LanChat-Store-Close");
+        closer.setDaemon(true);
+        closer.start();
+    }
+
+    private void awaitLanExecutorTermination(java.util.concurrent.ExecutorService executor) {
+        if (executor == null) return;
+        boolean interrupted = false;
+        while (!executor.isTerminated()) {
+            try {
+                executor.awaitTermination(5L, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    @Override
+    public void onDestroy() {
+        // Close the registration fence before any teardown work can race a new platform registration.
+        registrationGate.close();
+        // Fence callbacks and publish terminal LAN state in one primary-listener
+        // ownership critical section. No late READY/FAILED publication can pass afterward.
+        synchronized (rescueLock) {
+            boolean ownsCurrentStartup = ownsStartupState();
+            serviceDestroyed = true;
+            if (ownsCurrentStartup) {
+                recordLanListenerStateLocked("DESTROYED", "service-onDestroy");
+            }
+        }
+        cancelLanChatListenerRetry();
+        synchronized (lanPathReconcileLock) {
+            // This Service instance can never admit another Listener after destruction.
+            lanChatPathPlanReady = false;
+        }
+        super.onDestroy();
+        logLifecycle("SERVICE_DESTROY", "isForegroundStarted=" + isForegroundStarted);
+        FileLogger.log(this, "SERVICE", "🛑 服务销毁");
+        lanDispatchGate.closeService(() -> {
+            synchronized (singleLocationRequestLock) {
+                cancelSingleLocationRequestLocked();
+            }
+            revokeAllLanPathResourceOwnersForService();
+        });
+        // A destroyed Service instance must never continue to report startup READY.
+        publishStartupReady(false);
+        recordStartupTerminal("DESTROYED", "Service onDestroy");
+        // Serialize with scheduleNextReport so no stale hardware alarm survives teardown.
+        synchronized (alarmScheduleLock) {
+            handler.removeCallbacks(inMemoryReportRunnable);
+            if (alarmManager != null && alarmPendingIntent != null) {
+                try { alarmManager.cancel(alarmPendingIntent); } catch (Exception ignored) {}
+            }
+        }
+        // Interrupt startup immediately: transport teardown may wait briefly for active
+        // file-transfer sessions, and must not leave startup work running during that wait.
+        Thread startupToStop = startupThread;
+        if (startupToStop != null) startupToStop.interrupt();
+        // Stop the independent file-transfer listener before closing its SQLite ledger.
+        closeLanTransferResources();
+        closeLanTransferPairingInitiators();
+        // Stop UDP ingress before shutting down its consumers. A packet already being
+        // handled may still be rejected during teardown; its sender will retry because
+        // no ACK can be sent on the closed socket. Accepted IO tasks are drained below.
+        closeLanChatIngressSocket();
+        LanChatListenerInstance activeListener = activeLanChatListenerInstance;
+        Thread listenerToStop = activeListener != null
+                ? activeListener.thread() : rescueListenerThread;
+        if (listenerToStop != null) {
+            listenerToStop.interrupt();
+            if (listenerToStop != Thread.currentThread()) {
+                try {
+                    // Socket close normally wakes receive immediately; bounded join ensures
+                    // teardown does not return while the owned ingress worker is still unwinding.
+                    listenerToStop.join(1000L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        // Directed challenge admissions are nonce-scoped runtime permissions. Revoke them
+        // during teardown; durable Outbox targets survive and are revalidated by the new Service.
+        for (DirectedChallengeAdmissionRegistry.Admission admission
+                : pendingPeerChallengeAdmissions.values()) {
+            directedChallengeAdmissions.release(admission);
+        }
+        pendingPeerChallengeAdmissions.clear();
+        // These peer-scoped events are process-local permissions, not durable message state.
+        // The Outbox survives; a recreated service establishes fresh authenticated routes.
+        lanChatPeerRecoveryEvents.clear();
+        lanChatRetryFailureWakeScheduled.set(false);
+        lanChatRetryFailureCount.set(0);
+        synchronized (lanChatPeerRecoveryCooldownWakeAtMs) {
+            lanChatPeerRecoveryCooldownWakeAtMs.clear();
+        }
+
+        cancelLanPathReconcile();
+        // ★ 强力补丁 6：服务销毁时，拔掉所有定时和自愈消息，防幽灵唤醒
+        handler.removeMessages(MSG_RETRY_RESCUE_LISTENER);
+        handler.removeCallbacksAndMessages(null);
+
+        startupWorkerRunning = false;
+        selfHealPendingDuringStartup.set(false);
+        if (startupThread != null) {
+            startupThread.interrupt();
+            startupThread = null;
+        }
+        if (watchdogThread != null) {
+            watchdogThread.interrupt();
+            watchdogThread = null;
+        }
+
+        cancelFastPoll();
+
+        if (reportExecutor != null) reportExecutor.shutdown();
+        if (lanChatPersistExecutor != null) lanChatPersistExecutor.shutdown();
+        if (lanChatImmediateExecutor != null) lanChatImmediateExecutor.shutdown();
+        if (lanChatSendExecutor != null) lanChatSendExecutor.shutdown();
+        if (lanChatControlExecutor != null) lanChatControlExecutor.shutdown();
+        if (lanChatAckExecutor != null) lanChatAckExecutor.shutdown();
+        if (lanChatFragmentSendExecutor != null) lanChatFragmentSendExecutor.shutdown();
+        if (lanChatPeerExecutor != null) lanChatPeerExecutor.shutdown();
+        if (lanChatProbeExecutor != null) lanChatProbeExecutor.shutdown();
+        if (lanChatIoExecutor != null) lanChatIoExecutor.shutdown();
+        if (lanChatScheduler != null) lanChatScheduler.shutdownNow();
+        if (maintenanceExecutor != null) maintenanceExecutor.shutdownNow();
+        // Do not clear lanChatStore yet: already accepted persistence and communication
+        // tasks still need this handle while the executor queues are draining.
+        LanChatStore storeToClose = lanChatStore;
+        closeLanChatStoreAfterExecutors(storeToClose);
+        if (locationManager != null) {
+            try { locationManager.removeUpdates(this); } catch (Exception e) { FileLogger.log(this, "SERVICE", "⚠️ removeUpdates 失败: " + e.getMessage()); }
+        }
+        try {
+            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null) for (android.view.View v : new ArrayList<>(activeBubbles)) {
+                try { wm.removeView(v); } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
+        activeBubbles.clear();
+
+        if (batteryMonitor != null) {
+            try { unregisterReceiver(batteryMonitor); } catch (Exception ignored) {}
+            batteryMonitor = null;
+        }
+        if (lanHotspotStateReceiver != null) {
+            try { unregisterReceiver(lanHotspotStateReceiver); } catch (Exception ignored) { }
+            lanHotspotStateReceiver = null;
+        }
+        // WifiLock is owned by the report worker. Do not release it here while an
+        // accepted report may still be using the network; its finally block releases it.
+        releaseLanMulticastLock();
+        // The active report worker owns WakeLock until its HTTP/report work exits.
+        // Its finally block is the sole release point; Service teardown must not race it.
+        if (sensorManager != null && motionListener != null) sensorManager.cancelTriggerSensor(motionListener, motionSensor);
+        handler.removeCallbacks(networkRefreshRunnable);
+        ConnectivityManager networkCm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        ConnectivityManager appNetworkCm = (ConnectivityManager) getApplicationContext()
+                .getSystemService(Context.CONNECTIVITY_SERVICE);
+        ConnectivityManager cleanupManager = networkCm != null ? networkCm : appNetworkCm;
+        if (cleanupManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            if (!cleanupNetworkCallbacks(cleanupManager)) {
+                ConnectivityManager ownerManager = appNetworkCm != null ? appNetworkCm : cleanupManager;
+                // The callbacks are static and hold this Service weakly; process ownership
+                // can retry uncertain framework unregister outcomes without pinning the Service.
+                if (networkCallback != null) {
+                    NetworkCallbackCleanupOwner.adopt(ownerManager, networkCallback);
+                    networkCallback = null;
+                }
+                if (wifiLanNetworkCallback != null) {
+                    NetworkCallbackCleanupOwner.adopt(ownerManager, wifiLanNetworkCallback);
+                    wifiLanNetworkCallback = null;
+                }
+                FileLogger.log(this, "NETWORK", "⚠️ 服务销毁时 observer 注销失败；句柄已转交进程级 owner，采用有限退避重试；进程退出时由系统回收");
+            }
+        } else {
+            networkCallbacksRegistered = false;
+        }
+    }
+
+    // ★ 补丁3：Alarm 与 JobScheduler 必须故障隔离；任一路失败不得阻断另一路。
+    interface TaskRemovedRecoveryScheduler {
+        void scheduleExactAlarm() throws Exception;
+        void scheduleFallbackAlarm() throws Exception;
+        boolean scheduleJob() throws Exception;
+    }
+
+    static final int TASK_REMOVED_ALARM_SCHEDULED = 1;
+    static final int TASK_REMOVED_JOB_SCHEDULED = 2;
+
+    static int scheduleTaskRemovedRecovery(TaskRemovedRecoveryScheduler scheduler) {
+        int result = 0;
+        try {
+            scheduler.scheduleExactAlarm();
+            result |= TASK_REMOVED_ALARM_SCHEDULED;
+        } catch (Exception exactFailure) {
+            try {
+                scheduler.scheduleFallbackAlarm();
+                result |= TASK_REMOVED_ALARM_SCHEDULED;
+            } catch (Exception fallbackFailure) {
+                // Keep the JobScheduler path independent even when both Alarm APIs fail.
+            }
+        }
+        try {
+            if (scheduler.scheduleJob()) result |= TASK_REMOVED_JOB_SCHEDULED;
+        } catch (Exception jobFailure) {
+            // Alarm remains scheduled if JobScheduler is unavailable or rejects the job.
+        }
+        return result;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        logLifecycle("TASK_REMOVED", "rootAction="
+                + (rootIntent != null ? rootIntent.getAction() : "<null>"));
+        long now = System.currentTimeMillis();
+        if (now - lastOnTaskRemovedTime < ON_TASK_REMOVED_THROTTLE_MS) {
+            return; // 10分钟内防抖
+        }
+        lastOnTaskRemovedTime = now;
+        FileLogger.log(this, "SERVICE", "⚠️ 任务栈已被划掉，触发无痕防杀自救...");
+
+        final Context appContext = getApplicationContext();
+        final Intent restartServiceIntent = new Intent(appContext, TrackingService.class);
+        restartServiceIntent.setAction("ACTION_ALARM_TASK_REMOVED");
+        restartServiceIntent.setPackage(getPackageName());
+        final int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_ONE_SHOT;
+        final PendingIntent restartPi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? PendingIntent.getForegroundService(appContext, 1, restartServiceIntent, flags)
+                : PendingIntent.getService(appContext, 1, restartServiceIntent, flags);
+        final AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        final JobScheduler js = (JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+
+        int scheduled = scheduleTaskRemovedRecovery(new TaskRemovedRecoveryScheduler() {
+            @Override public void scheduleExactAlarm() {
+                if (am == null) throw new IllegalStateException("AlarmManager unavailable");
+                long triggerAt = System.currentTimeMillis() + taskRemovedRescueDelayMs;
+                am.cancel(restartPi);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, restartPi);
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, restartPi);
+                }
+            }
+
+            @Override public void scheduleFallbackAlarm() {
+                if (am == null) throw new IllegalStateException("AlarmManager unavailable");
+                long triggerAt = System.currentTimeMillis() + taskRemovedRescueDelayMs;
+                am.set(AlarmManager.RTC_WAKEUP, triggerAt, restartPi);
+            }
+
+            @Override public boolean scheduleJob() {
+                if (js == null) return false;
+                JobInfo job = new JobInfo.Builder(10087,
+                        new ComponentName(TrackingService.this, KeepAliveJobService.class))
+                        .setMinimumLatency(taskRemovedRescueDelayMs)
+                        .build();
+                return js.schedule(job) == JobScheduler.RESULT_SUCCESS;
+            }
+        });
+        if ((scheduled & TASK_REMOVED_ALARM_SCHEDULED) == 0) {
+            FileLogger.log(this, "ALARM", "❌ task-removed Alarm 精确及普通调度均失败");
+        }
+        if ((scheduled & TASK_REMOVED_JOB_SCHEDULED) == 0) {
+            FileLogger.log(this, "JOB", "❌ task-removed JobScheduler 调度失败或不可用");
+        }
+        FileLogger.log(this, "SERVICE", "task-removed recovery scheduled="
+                + scheduled + " (alarm=1, job=2)");
+    }
+
+    /**
+     * Remove one observer without discarding its only cleanup handle on failure.
+     * IllegalArgumentException means the framework no longer knows this callback;
+     * every other failure is treated as uncertain and the handle is retained.
+     */
+    private boolean unregisterNetworkCallbackSafely(
+            ConnectivityManager cm, ConnectivityManager.NetworkCallback callback, String label) {
+        if (callback == null) return true;
+        try {
+            cm.unregisterNetworkCallback(callback);
+            return true;
+        } catch (IllegalArgumentException alreadyUnregistered) {
+            return true;
+        } catch (Exception failure) {
+            FileLogger.log(this, "NETWORK", "⚠️ " + label + "注销失败，保留句柄等待重试: "
+                    + failure.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
+     * Clear only handles whose unregister outcome is known to be clean.
+     * A false result blocks any new pair registration to avoid duplicate observers.
+     */
+    private boolean cleanupNetworkCallbacks(ConnectivityManager cm) {
+        boolean defaultClean = unregisterNetworkCallbackSafely(
+                cm, networkCallback, "默认网络 observer");
+        if (defaultClean) networkCallback = null;
+
+        boolean wifiClean = unregisterNetworkCallbackSafely(
+                cm, wifiLanNetworkCallback, "Wi-Fi observer");
+        if (wifiClean) wifiLanNetworkCallback = null;
+
+        networkCallbacksRegistered = false;
+        return defaultClean && wifiClean;
+    }
+
+    /** Static callbacks avoid retaining a destroyed Service through the framework. */
+    private static final class DefaultNetworkCallback extends ConnectivityManager.NetworkCallback {
+        private final WeakReference<TrackingService> serviceRef;
+        DefaultNetworkCallback(TrackingService service) { serviceRef = new WeakReference<>(service); }
+        @Override public void onAvailable(Network network) {
+            super.onAvailable(network);
+            TrackingService s = serviceRef.get();
+            if (s == null || s.serviceDestroyed) return;
+            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network available/switch"));
+            FileLogger.log(s, "NETWORK", "✅ 网络可用/发生切换，刷新默认网络信息");
+            s.handler.removeCallbacks(s.networkRefreshRunnable);
+            s.handler.postDelayed(s.networkRefreshRunnable, 1200L);
+            s.executeMaintenance("network-available-flush", s::flushPendingReports);
+        }
+        @Override public void onLost(Network network) {
+            super.onLost(network);
+            TrackingService s = serviceRef.get();
+            if (s == null || s.serviceDestroyed) return;
+            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network lost"));
+            FileLogger.log(s, "NETWORK", "ℹ️ 网络链路变化，重新检查当前默认网络");
+            s.handler.removeCallbacks(s.networkRefreshRunnable);
+            s.handler.postDelayed(s.networkRefreshRunnable, 1500L);
+        }
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+            super.onCapabilitiesChanged(network, capabilities);
+            TrackingService s = serviceRef.get();
+            if (s == null || s.serviceDestroyed) return;
+            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network capabilities changed"));
+            s.handler.removeCallbacks(s.networkRefreshRunnable);
+            s.handler.postDelayed(s.networkRefreshRunnable, 800L);
+        }
+        @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+            super.onLinkPropertiesChanged(network, linkProperties);
+            TrackingService s = serviceRef.get();
+            if (s == null || s.serviceDestroyed) return;
+            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("link properties changed"));
+            s.handler.removeCallbacks(s.networkRefreshRunnable);
+            s.handler.postDelayed(s.networkRefreshRunnable, 800L);
+        }
+    }
+
+    private static final class WifiLanNetworkCallback extends ConnectivityManager.NetworkCallback {
+        private final WeakReference<TrackingService> serviceRef;
+        WifiLanNetworkCallback(TrackingService service) { serviceRef = new WeakReference<>(service); }
+        @Override public void onAvailable(Network network) {
+            super.onAvailable(network);
+            TrackingService s = serviceRef.get();
+            if (s != null && !s.serviceDestroyed) {
+                if (s.lanNetworkEventFilter.onAvailable(network)) {
+                    s.requestLanPathReconcile("Wi-Fi available");
+                }
+            }
+        }
+        @Override public void onLost(Network network) {
+            super.onLost(network);
+            TrackingService s = serviceRef.get();
+            if (s != null && !s.serviceDestroyed
+                    && s.lanNetworkEventFilter.onLost(network)) {
+                s.requestLanPathReconcile("Wi-Fi lost");
+            }
+        }
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+            super.onCapabilitiesChanged(network, capabilities);
+            TrackingService s = serviceRef.get();
+            if (s != null && !s.serviceDestroyed
+                    && s.lanNetworkEventFilter.shouldRefreshForCapabilities(network, capabilities)) {
+                s.requestLanPathReconcile("Wi-Fi capabilities changed");
+            }
+        }
+        @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+            super.onLinkPropertiesChanged(network, linkProperties);
+            TrackingService s = serviceRef.get();
+            if (s != null && !s.serviceDestroyed
+                    && s.lanNetworkEventFilter.shouldRefreshForLinkProperties(network, linkProperties)) {
+                s.requestLanPathReconcile("Wi-Fi link properties changed");
+            }
+        }
+    }
+
+    /** Process-scoped, bounded retry owner. It uses the main Looper, never a new thread. */
+    static final class NetworkCallbackCleanupOwner {
+        private static final Object LOCK = new Object();
+        private static final ArrayList<PendingCleanup> PENDING = new ArrayList<>();
+        private static final Handler HANDLER = new Handler(Looper.getMainLooper());
+        private static final long[] RETRY_DELAYS_MS = {1000L, 5000L, 30000L, 120000L, 600000L};
+        private static final class PendingCleanup {
+            final ConnectivityManager manager;
+            final ConnectivityManager.NetworkCallback callback;
+            int attempts;
+            Runnable retryTask;
+            PendingCleanup(ConnectivityManager manager, ConnectivityManager.NetworkCallback callback) {
+                this.manager = manager; this.callback = callback;
+            }
+        }
+        static void adopt(ConnectivityManager manager, ConnectivityManager.NetworkCallback callback) {
+            if (manager == null || callback == null) return;
+            synchronized (LOCK) {
+                for (PendingCleanup p : PENDING) if (p.callback == callback) return;
+                PendingCleanup p = new PendingCleanup(manager, callback);
+                PENDING.add(p);
+                scheduleLocked(p, RETRY_DELAYS_MS[0]);
+            }
+        }
+        static boolean retryPendingNow() {
+            synchronized (LOCK) {
+                for (int i = PENDING.size() - 1; i >= 0; i--) {
+                    PendingCleanup p = PENDING.get(i);
+                    if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
+                    p.retryTask = null;
+                    attemptLocked(p);
+                }
+                return PENDING.isEmpty();
+            }
+        }
+        private static void scheduleLocked(PendingCleanup p, long delayMs) {
+            if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
+            p.retryTask = () -> {
+                synchronized (LOCK) {
+                    p.retryTask = null;
+                    if (PENDING.contains(p)) attemptLocked(p);
+                }
+            };
+            HANDLER.postDelayed(p.retryTask, delayMs);
+        }
+        private static void attemptLocked(PendingCleanup p) {
+            try {
+                p.manager.unregisterNetworkCallback(p.callback);
+                PENDING.remove(p);
+            } catch (IllegalArgumentException alreadyUnregistered) {
+                PENDING.remove(p);
+            } catch (Exception failure) {
+                p.attempts++;
+                if (p.attempts < RETRY_DELAYS_MS.length) {
+                    scheduleLocked(p, RETRY_DELAYS_MS[p.attempts]);
+                }
+                // After the bounded retry budget, retain the handle until process exit
+                // or a later Service registration calls retryPendingNow().
+            }
+        }
+        static int pendingCountForTest() { synchronized (LOCK) { return PENDING.size(); } }
+        static void resetForTest() {
+            synchronized (LOCK) {
+                for (PendingCleanup p : PENDING) if (p.retryTask != null) HANDLER.removeCallbacks(p.retryTask);
+                PENDING.clear();
+            }
+        }
+    }
+
+    @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+    @Override public void onProviderEnabled(String provider) {}
+    @Override public void onProviderDisabled(String provider) {}
+    @Override public IBinder onBind(Intent intent) { return null; }
+}
+END SOURCE
