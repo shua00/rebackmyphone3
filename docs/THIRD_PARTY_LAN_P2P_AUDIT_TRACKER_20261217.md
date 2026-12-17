@@ -893,3 +893,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u14-json-depth-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50182526704/artifacts/17176166429)，ID `17176166429`，SHA-256 `893827c26b3c2d628299c651ebdb4d5ee39132375e0036dfa8c2823912c8dd8d`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-15（认证广播 challenge nonce 在 expected_peer_id 为空时的重复消费与 endpoint 更新语义）；U-14 不进入确认漏洞清单，除非真机 ART 复现 StackOverflow。
+
+
+## 60. U-15 broadcast peer.challenge nonce reuse / endpoint update 验证完成（2026-12-18）
+
+- **第二十二阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_SECOND_STAGE_U15_CHALLENGE_REUSE_20261218.md`，提交 `ab0fac7a62ca29b137531f31ab475b8c9311ae5e`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanPeerChallengeAckPolicy.java` 与 `TrackingService.java` 审计基线内容未改。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanPeerChallengeReplayAuditTest.java`；专用 workflow `.github/workflows/u15-broadcast-challenge-reuse-audit.yml`；marker `.audit/U15_BROADCAST_CHALLENGE_REUSE_RUN`。
+- **最终 Run**：[50183310549](https://github.com/shua00/rebackmyphone3/actions/runs/50183310549)，head SHA `5ddaf6e944d91d66c6c5dcdffeded3def90ff7ba`，`completed / success`。JDK17、Gradle8.4；3/3 JUnit tests 通过。
+- **验证事实**：同一 broadcast challenge state（expectedPeerId=null）对同一 peer 的两个不同 source IP 均返回 ACCEPT；真实 `LanChatStore.upsertPeer()` 第二次调用将 peer-wide endpoint 覆盖为第二个地址。正向对照：同一 broadcast challenge 可收集两个不同 peer；directed challenge 仍严格匹配 peer+endpoint。
+- **生命周期证据**：TrackingService 只对 directed challenge 立即移除 nonce；broadcast challenge 的 pending map/latch 保留至 `PEER_CHALLENGE_TIMEOUT_MS=2500ms` 定时清理。first ACK 的 `latch.countDown()` 不会删除 pending nonce。
+- **结论/评级**：机制确认但影响条件化，Medium/Pending。要求发送方持有共享 LAN secret 且在 2.5s live window 内；same-peer 多 endpoint/roaming 是否应允许同 nonce 多次 endpoint 更新仍需产品语义定界。不能描述为未认证攻击。
+- **Artifact**：[u15-broadcast-challenge-reuse-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50183310549/artifacts/17177071259)，ID `17177071259`，SHA-256 `f5d1f33dd0a6ad3b350284ce4396aaa199cf3507680e4abd3b44420e7f80bce8`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-16（bool 型存储 API 折叠业务拒绝与 SQLite/磁盘异常，调用方无法区分）；U-15 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
