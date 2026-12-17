@@ -36,6 +36,20 @@ class U17PointToPointFilterTests(unittest.TestCase):
         self.assertIn('"pointopoint" in flag_tokens', source)
         self.assertIn('"loopback" in flag_tokens', source)
 
+    def test_tracking_service_can_pass_unrepresented_private_p2p_candidate_to_selector(self):
+        service = (ROOT / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(
+            encoding="utf-8")
+        selector = (ROOT / "app/src/main/java/com/example/devicefinder/LanTransferPathSelector.java").read_text(
+            encoding="utf-8")
+        self.assertIn("LanNetworkPath.enumerateLocalInterfaceCandidates()", service)
+        self.assertIn("!excludedInterfaces.contains(candidate.interfaceName)", service)
+        self.assertIn("TRANSPORT_CELLULAR", service)
+        self.assertIn("TRANSPORT_VPN", service)
+        self.assertIn("candidate.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE", selector)
+        self.assertIn("isComplete(candidate, true)", selector)
+        self.assertNotIn("isPointToPoint", selector)
+
+
 
 if __name__ == "__main__":
     unittest.main()
