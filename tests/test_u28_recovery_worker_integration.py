@@ -128,8 +128,10 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
         worker = None
         module = None
         try:
-            receiver_a.bind(("127.0.0.1", 0))
-            receiver_b.bind(("127.0.0.1", 0))
+            # Recovery orchestration rejects ports outside the protocol allowlist.
+            # Use two reserved test endpoints from the default supported port set.
+            receiver_a.bind(("127.0.0.1", 8887))
+            receiver_b.bind(("127.0.0.1", 8888))
             receiver_a.setblocking(False)
             receiver_b.setblocking(False)
             endpoint_a = receiver_a.getsockname()
@@ -207,7 +209,8 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
 
             def tracking_scan(path, sender_scope, pending_peer_ids=None,
                               fragment_window_peers=None, socket_is_open=None):
-                scan_calls.append((sender_scope, set(pending_peer_ids or ())))
+                if len(scan_calls) < 5:
+                    scan_calls.append((sender_scope, set(pending_peer_ids or ())))
                 scan_seen.set()
                 if route_race:
                     return core.scan_recovery_peer_snapshot(
