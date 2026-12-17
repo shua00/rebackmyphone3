@@ -1,0 +1,38 @@
+name: U-08 server2 ACK identity audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U08_SERVER2_ACK_IDENTITY_RUN
+permissions:
+  contents: read
+jobs:
+  u08-server2-ack-identity:
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile server and test
+        run: python -m py_compile lan_p2p_core.py server2.py tests/test_u08_server2_ack_identity.py
+      - name: Run U-08 real ACK handler tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u08_server2_ack_identity.py' -v 2>&1 | tee u08-server2-ack-identity.log
+      - name: Upload evidence log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u08-server2-ack-identity-log
+          path: u08-server2-ack-identity.log
+          if-no-files-found: warn
+          retention-days: 14
