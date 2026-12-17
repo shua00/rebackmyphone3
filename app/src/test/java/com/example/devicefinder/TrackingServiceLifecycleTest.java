@@ -4267,7 +4267,8 @@ public class TrackingServiceLifecycleTest {
                     fallbackContext.isCurrent());
 
             primaryOwner.revoke();
-            assertTrue(runtime.remove(primaryLease));
+            assertFalse("Path A Lease was already retired by the in-flight failure",
+                    runtime.remove(primaryLease));
             primaryLease = null;
             primaryListener.close();
             primaryListener = null;
