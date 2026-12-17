@@ -204,7 +204,7 @@ class U02DirectedDiscoveryScopeTests(unittest.TestCase):
         self.assertTrue(all(packet["target_peer_id"] == "*" for packet in decoded))
         self.assertTrue(all(packet["fragment_count"] > 8 for packet in decoded))
 
-    def _run_rescue2_directed_unknown(self, body, message_id):
+    def _run_rescue2_directed_unknown(self, body):
         module, seen = self._configure_rescue2()
         selected_ip = "127.0.0.1"
         result = module.send_chat_v2(body, [selected_ip])
@@ -215,6 +215,14 @@ class U02DirectedDiscoveryScopeTests(unittest.TestCase):
                          "rescue2 should preserve the selected-IP discovery scope")
         decoded = [core.decode_packet(raw, SECRET) for raw, _source in received]
         self.assertTrue(all(packet["target_peer_id"] == "*" for packet in decoded))
+        conn = sqlite3.connect(self.db_path)
+        try:
+            rows = conn.execute(
+                "SELECT message_id FROM lan_outbox WHERE sender_scope='rescue2'").fetchall()
+        finally:
+            conn.close()
+        self.assertEqual(1, len(rows))
+        message_id = rows[0][0]
         self._assert_discovery_open("rescue2", message_id)
         self.assertTrue(core.acknowledge_outgoing_message(
             self.db_path, "rescue2", message_id, "u02-unknown-ack-peer"))
@@ -222,14 +230,13 @@ class U02DirectedDiscoveryScopeTests(unittest.TestCase):
 
     def test_rescue2_directed_unknown_ip_stays_on_selected_ip_short(self):
         decoded = self._run_rescue2_directed_unknown(
-            "selected-IP first-discovery content", "u02-rescue2-short")
+            "selected-IP first-discovery content")
         self.assertTrue(all(packet["type"] == "chat.message" for packet in decoded))
         self.assertTrue(all(packet["body"] == "selected-IP first-discovery content"
                             for packet in decoded))
 
     def test_rescue2_directed_unknown_ip_stays_on_selected_ip_fragments(self):
-        decoded = self._run_rescue2_directed_unknown(
-            "R" * 12000, "u02-rescue2-long")
+        decoded = self._run_rescue2_directed_unknown("R" * 12000)
         self.assertEqual(8, len(decoded))
         self.assertTrue(all(packet["type"] == "chat.fragment" for packet in decoded))
         self.assertTrue(all(packet["fragment_count"] > 8 for packet in decoded))
