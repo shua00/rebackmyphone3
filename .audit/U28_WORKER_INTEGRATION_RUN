@@ -6,3 +6,5 @@ Not authorized: Android/Gradle build, APK packaging, deployment, production chan
 Retry 2: diagnostic instrumentation added to prove scan and resume callback entry; still Python-only, no build/deploy/device actions.
 
 Retry 3: bind loopback peers to protocol-supported UDP ports 8887/8888; previous diagnostics showed the service worker rejected ephemeral ports before resume dispatch.
+
+Final confirmation: split coverage into six individually reported service/scenario tests and assert each actual resume callback receives the expected endpoint.
