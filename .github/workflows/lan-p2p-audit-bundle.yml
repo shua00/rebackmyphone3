@@ -1,0 +1,22 @@
+name: Build LAN P2P third-party audit bundle
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build source-pinned audit bundle
+        env:
+          AUDIT_SOURCE_SHA: b8e3a2d1e84d850856a184c63b5b1957d8258354
+        run: python3 tools/build_lan_p2p_audit_bundle.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lan-p2p-third-party-audit-20261217
+          path: dist/lan-p2p-third-party-audit.zip
+          if-no-files-found: error
+          retention-days: 30
