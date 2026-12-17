@@ -2760,3 +2760,27 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 本批新增断言与既有真实 UDP 恢复测试在该精确 SHA 的 Android unit test/完整 CI 中通过；这是隔离候选自动化验证，不等同物理设备端端到端验收。
 - 生产分支本次仅更新权威文档；Recovery、INIT-04 原始分支不变；PR 未合并生产。未安装 APK、未部署、未真机测试。
 - Stage 0 / Phase 0 Step 1 Exit 状态不因本次 CI 自动改变。下一步保持单一隔离整合候选，继续审计组合测试覆盖边界和剩余风险；真机安装/测试需单独明确安排。
+
+
+## 3.48 Recovery + INIT-04 组合测试补强与 Run #4041（2026-12-17）
+
+### 1. 最小测试补强
+
+- 隔离整合分支：`test/lan-p2p-recovery-init04-integration-20261217`；HEAD `815784943e0f87a5f194411448b5c9e308068033`。
+- 提交 `815784943e0f87a5f194411448b5c9e308068033` 仅修改 `TrackingServiceLifecycleTest.java`，增加 Peer C Backoff 隔离断言：Peer B 的真实 UDP recovery ACK 经生产认证 ingress 后，B 自身 miss count 清零；Peer C 的 Backoff 仍 active 且 miss count 保持 1。该断言补足“认证恢复只影响目标 Peer”的直接测试证据，无生产 runtime 改动。
+
+### 2. Run #4041 与构建工件
+
+- Run [#4041](https://github.com/shua00/rebackmyphone3/actions/runs/49942694172)，ID `49942694172`，精确 HEAD `815784943e0f87a5f194411448b5c9e308068033`，completed/success，10/10 jobs success。
+- Android Build 日志实际执行并通过 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:assembleRelease`；Debug 与 Release Gradle build 均输出 BUILD SUCCESSFUL。Python、Windows Socket Binding、server2 Windows process lifecycle、Ubuntu/Windows 三节点模拟器、Ubuntu/Windows Rescue2 diagnostics、Armbian minimal package 全部 success。
+- APK Artifact `app-diagnostic-and-slim-apks` ID `17065122748`，ZIP 937,465 bytes，SHA256 `ed947db58a3dcc8561055d89332b0ab8d2dabc4d4390a03302727936fc69eb33`。
+  - Diagnostic Debug APK：564,849 bytes，SHA256 `cde1fcbb0d47bc0d4c2723f3b350f463018ad73a34bd6e0fb5a2ecf9632382d8`。
+  - Slim unsigned Release APK：380,507 bytes，SHA256 `a5a9e75b18708e034fff95451192b146c4ae7ab353d477a376a18e3db481c14d`；Release 未签名。
+- Armbian minimal artifact ID `17064984291`，外层 artifact ZIP 123,281 bytes，SHA256 `5f573b7e019badd2e2c5d83dbcd78666c35f22fa31b04c321f9e6a27baf1122f`；内部部署候选 ZIP 122,911 bytes，SHA256 `48640c6ce7a6989df2f98e2ce3207bef2db4e6c5e95f348dc1aa264c513fcdbe`。CI 校验包清单与 SHA 成功；未部署。
+
+### 3. 结论与边界
+
+- 本轮新增断言与既有 Listener lifecycle、Backoff、真实 UDP Outbox recovery 测试在精确 SHA 的 Android unit test/完整 CI 中通过。
+- 这是隔离候选自动化验证，不等同物理设备端端到端验收。Backoff 仍是 TrackingService 实例内存状态；本轮未引入跨 Service restart 持久化。inbound HELLO backoff 测试的边界仍是 challenge admission gate，不是原始 UDP HELLO decode/auth/ingress 全链路 E2E。
+- 生产分支仅追加治理文档；runtime、tests、workflow、Python 服务未修改。未安装 APK、未部署、未真机测试、未合并生产。Stage 0 / Phase 0 Step 1 Exit 未因此自动达成。
+- 下一步保持单一隔离候选，继续对 Listener lifecycle 与 Backoff 的组合交互进行反向审计；真机安装/测试需用户明确安排。
