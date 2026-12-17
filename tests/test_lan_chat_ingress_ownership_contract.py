@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE = ROOT / "app/src/main/java/com/example/devicefinder/TrackingService.java"
+SELECTOR = ROOT / "app/src/main/java/com/example/devicefinder/LanAdaptiveRouteSelector.java"
 
 
 class LanChatIngressOwnershipContractTests(unittest.TestCase):
@@ -252,8 +253,12 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean tryLanChatFallbackDispatch(",
             "private void sendLanUdpPacket(",
         )
-        self.assertIn("lanChatListenerRuntime.unicastListenerCount() <= 1", helper)
+        self.assertNotIn("lanChatListenerRuntime.unicastListenerCount() <= 1", helper)
         self.assertIn("LanAdaptiveRouteSelector.selectFallbackBindings(", helper)
+        selector = SELECTOR.read_text(encoding="utf-8")
+        self.assertNotIn("maxFallbacks <= 0 || registry.unicastListenerCount() <= 1", selector)
+        self.assertIn("registry.getFreshPeerRouteBindings(peerId, nowElapsedMs)", selector)
+        self.assertIn("primary.route.pathFingerprint.equals(binding.route.pathFingerprint)", selector)
         self.assertIn("LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES", helper)
         self.assertIn("LanChatDispatchContext.capture(", helper)
         self.assertIn("context.isCurrent()", helper)
