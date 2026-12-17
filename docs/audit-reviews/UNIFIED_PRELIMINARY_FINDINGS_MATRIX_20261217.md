@@ -3,7 +3,7 @@
 - 日期：2026-12-17
 - 固定源码基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`
 - 审计分支：`audit/lan-p2p-third-party-package-20261217`
-- 状态：跨批次源码初核完成至 01B、01C、02、03、04A、04B、05；01A 原报告全文未能恢复，尚未完成该批技术复核。
+- 状态：01A 已完成固定基线补充独立源码审计；其余已初核批次为 01B、01C、02、03、04A、04B、05。01A Gemini 原报告仍缺失，不能恢复其原始发现清单。
 - 本文件是阶段性统一矩阵，不是最终审计签核，不是修复计划授权。
 - 未修改生产源码、未创建修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
 
@@ -11,7 +11,7 @@
 
 | ID | 根因 / 影响 | 第三方来源 | 我方初核状态 | 优先级 |
 |---|---|---|---|---|
-| U-01 | Android org.json slash escaping 与 Python JSON canonical bytes 不一致，跨端 HMAC 失败 | 01B-001、01C-F02 | **确认**；两个报告同一根因，合并计数 | High |
+| U-01 | Android/Python canonical JSON bytes 不一致：slash escaping，以及 Java UTF-16 vs Python Unicode code-point 对非 BMP 扩展键的排序差异 | 01B-001、01C-F02、01A-SUP-01 | **确认**；同一 canonical byte contract 根因，slash 为常见触发条件，非 BMP 扩展键为条件性触发条件 | High |
 | U-02 | 无固定 recipient 时，server2/rescue2 仍可能发送 wildcard 正文；未验证身份且 Outbox 未开放 discovery admission | 04B-01 | **确认**；server2 空目标分支会发 LAN discovery broadcast，rescue2 定向未知 IP 会向选定 IP 发 wildcard 正文 | High |
 | U-03 | Python fragment bitmap 全 ACK 后只发尾片 probe；receiver 30min session TTL 过期后无法重组/重发 final ACK | 04A-01 | **确认**；依赖 post-TTL recovery 触发，形成不可自愈状态 | High |
 | U-04 | Python completed fragment session 保留完整 fragment 数据 30min，占全局 32 session / 2MiB 配额 | 04A-05 | **确认**；资源公平性/可用性风险 | Medium |
@@ -36,7 +36,7 @@
 | U-23 | persist_outgoing_message 独立调用不创建 lan_peers 表 | 04A-02 | **API 初始化前置条件确认**；生产服务启动先 ensure schema，非已证实生产故障 | Low |
 | U-24 | 05-003 Listener READY accessor 不直接校验 ResourceOwner 活性 | 05-003 | **局部不变量缺口**；主要服务就绪门禁另有 owns/lease/pathVersion 校验 | Low |
 | U-25 | 05-004 onAvailable 乐观标记 Wi-Fi membership 可能引起额外一次 topology reconcile | 05-004 | **条件性性能风险**；不影响最终状态正确性 | Low |
-| U-26 | 05-006 跨模块/真机边界 | 05-006 | **未验证边界**，不是已确认缺陷 | Pending |
+| U-26 | 05-006 跨模块/真机边界 | 05-006 | **未验证边界**，不是已确认缺陷 | Pending |\n| U-27 | Pairing control transport 在 handler 语义校验前消耗全局 ReplayGuard 槽位；未知 session CANCEL 可填满 256 个条目并阻断新配对约 120 秒 | 01A-SUP-03 | **确认**；合法但未认证的 LAN 控制帧可消耗 quota，属于配对服务可用性风险 | Medium |
 
 ## 2. 已判不成立或第三方定性过重的发现
 
@@ -64,7 +64,7 @@
 ## 4. 建议后续验证/修复批次（尚未执行）
 
 ### P0 — 安全与协议正确性
-1. U-01：定义唯一跨端 canonical JSON 字节规则；增加 Android API 30/34 与 Python 双向 byte-level/HMAC 测试，覆盖 slash、Base64、Unicode。
+1. U-01：定义唯一跨端 canonical JSON 字节规则；增加 Android API 30/34 与 Python 双向 byte-level/HMAC 测试，覆盖 slash、Base64、Unicode、非 BMP 对象键排序。
 2. U-02：强制 wildcard 正文发送必须满足持久 Outbox state=discovery_pending 且有效 discovery deadline；空 recipient + allow_discovery=false 必须拒绝发送或只发 challenge，不得发送 body。
 3. U-03：设计跨 TTL 的 durable completion tombstone：至少保存 messageId、sender、body digest、final ACK 结果，使过期后 completion probe 仍能被确认；同时避免只发尾片无法恢复。
 4. U-09：rescue2 upload 在读 body 前校验 token/Content-Length 上限，并限制解压后最大大小。
@@ -86,7 +86,7 @@
 
 ## 5. 审计闭环仍未满足的交付项
 
-1. **01A 报告全文缺失**：当前 `docs/audit-reports/` 没有 01A 报告归档。历史可确认曾收到报告且四个文件的 Gemini 行数声明与固定基线不符，但无法从当前可检索上下文恢复完整报告正文/发现列表。不得伪造 raw archive。需用户重新提供 01A 报告原文或原附件。
+1. **01A Gemini 原报告全文缺失**：无法恢复原报告正文/发现列表，未伪造 raw archive；但已通过 `docs/audit-reviews/01A_SUPPLEMENTAL_INDEPENDENT_SOURCE_AUDIT_20261217.md` 完成四个核心文件及必要调用边界的我方固定基线补审。故源码技术覆盖已补齐，第三方报告交付证据仍缺失。
 2. **01C 报告第一节缺失**：归档已标记交付不完整；如不能补交，最终审计应将其作为第三方报告缺项。
 3. **05 报告计数不一致**：摘要称六项发现，正文只有 5 个具体发现，AUD-05-006 是待验证边界；05C4 的“7 个源码断言测试”与材料清单 8 个文件的描述也不一致。
 4. **05B1/05B2 材料正文逐字符重建尚未登记**：本轮核验了 19 个 source blob SHA 与物理行数，尚未将封装正文逐字符重建比较；不得把此项描述为逐字符完整性通过。
