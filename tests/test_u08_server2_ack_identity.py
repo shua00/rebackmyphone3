@@ -91,7 +91,7 @@ class U08AckIdentityTests(unittest.TestCase):
             case.cleanup()
 
     def test_non_android_active_peer_ack_is_rewritten_as_android(self):
-        row = self._send_ack("rescue2", "rescue2-pc-service")
+        row = self._send_ack("rescue2", "u08-peer-rescue2")
         self.assertEqual(row, ("android", "android-main"))
 
     def test_android_active_peer_ack_keeps_android_identity(self):
