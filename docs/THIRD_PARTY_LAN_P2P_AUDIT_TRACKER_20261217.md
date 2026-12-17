@@ -879,3 +879,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u13-json-strictness-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50181245519/artifacts/17173944474)，ID `17173944474`，SHA-256 `70a7e63aaca9b568b2451efd6e390ee682019fc31c13a7187913570b0623dc5b`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-14（Android JSON recursive validation 缺少显式嵌套深度上限，StackOverflowError 是否可在协议包大小限制内触发并逃逸现有 Exception catch）；U-13 暂不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 59. U-14 Android JSON nesting depth bounded-packet 负向复现完成（2026-12-18）
+
+- **第二十一阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_FIRST_STAGE_U14_JSON_DEPTH_20261218.md`，提交 `cd8a8fcdf079dfc0fb55b343226c8a70c933171f`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanP2pProtocol.java` blob `eef7d89ecad8c7ec38fef49a1863a05103362925`；`TrackingService.java` blob `8aeaad3e948101b33b96a433397d3ed4d30f9d61`。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanP2pJsonDepthAuditTest.java`；专用 workflow `.github/workflows/u14-json-depth-audit.yml`；marker `.audit/U14_JSON_DEPTH_RUN`。
+- **最终 Run**：[50182526704](https://github.com/shua00/rebackmyphone3/actions/runs/50182526704)，head SHA `49f53064c159f6289e569cbb59d6d654087b5044`，`completed / success`。JDK17、Gradle8.4；4/4 JUnit execution 通过（API30/34 各跑数组与对象深度样本）。
+- **输入边界**：有效 HMAC 签名的 530 层嵌套数组与 175 层嵌套对象均不超过 1200 bytes，真实 `LanP2pProtocol.decode()` 完整解析并完成 HMAC 验证，没有 StackOverflowError。
+- **首轮实验**：540 层无 auth 数组样本也未触发 StackOverflow，但由于缺少有效 HMAC，不足以覆盖 canonical/HMAC 递归路径；最终结论以第三轮有效签名测试为准。第二轮为将测试从无签名 parse/validation 路径提升到完整签名路径的中间版本。
+- **结论/评级校准**：U-14 的“1200-byte 内可触发 StackOverflow”在 Robolectric API30/34 host JVM 环境未复现；源码仍无显式 max-depth，且 `catch(Exception)` 不捕获 Error，但不能宣称生产崩溃。降为 Pending / Low 防御性建议，等待真实 ART/OEM listener thread 测试。
+- **Artifact**：[u14-json-depth-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50182526704/artifacts/17176166429)，ID `17176166429`，SHA-256 `893827c26b3c2d628299c651ebdb4d5ee39132375e0036dfa8c2823912c8dd8d`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-15（认证广播 challenge nonce 在 expected_peer_id 为空时的重复消费与 endpoint 更新语义）；U-14 不进入确认漏洞清单，除非真机 ART 复现 StackOverflow。
