@@ -283,6 +283,13 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
                     module._V2_RECOVERY_RETRY_PEERS,
                     module._V2_RECOVERY_WAKE_EVENT.is_set(), worker_stack))
 
+            expected_endpoint = endpoint_b if route_race else endpoint_a
+            self.assertGreaterEqual(len(scan_calls), 1, service_name + " worker never scanned")
+            self.assertEqual(
+                [(peer_id, expected_endpoint)], resume_calls,
+                service_name + " did not invoke its real _resume_pending_v2_for_peer "
+                "with the snapshot endpoint")
+
             decoded = [core.decode_packet(raw, secret) for raw in received_expected]
             short_packets = [p for p in decoded if p.get("type") == "chat.message"]
             fragment_packets = [p for p in decoded if p.get("type") == "chat.fragment"]
@@ -319,15 +326,23 @@ class U28RecoveryWorkerIntegrationTests(unittest.TestCase):
                 receiver.close()
             module_temp.cleanup()
 
-    def test_all_real_service_workers_keep_active_endpoint_positive_control(self):
-        for service_name in SERVICES:
-            with self.subTest(service=service_name):
-                self._run_real_worker(service_name, route_race=False)
+    def test_chat_worker_active_endpoint_positive_control(self):
+        self._run_real_worker("chat", route_race=False)
 
-    def test_all_real_service_workers_short_and_fragment_retry_route_change_race(self):
-        for service_name in SERVICES:
-            with self.subTest(service=service_name):
-                self._run_real_worker(service_name, route_race=True)
+    def test_rescue2_worker_active_endpoint_positive_control(self):
+        self._run_real_worker("rescue2", route_race=False)
+
+    def test_server2_worker_active_endpoint_positive_control(self):
+        self._run_real_worker("server2", route_race=False)
+
+    def test_chat_worker_short_and_fragment_retry_route_change_race(self):
+        self._run_real_worker("chat", route_race=True)
+
+    def test_rescue2_worker_short_and_fragment_retry_route_change_race(self):
+        self._run_real_worker("rescue2", route_race=True)
+
+    def test_server2_worker_short_and_fragment_retry_route_change_race(self):
+        self._run_real_worker("server2", route_race=True)
 
 
 if __name__ == "__main__":
