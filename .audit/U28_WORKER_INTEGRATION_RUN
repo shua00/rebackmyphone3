@@ -4,3 +4,5 @@ Allowed: Python compile check and tests/test_u28_recovery_worker_integration.py 
 Not authorized: Android/Gradle build, APK packaging, deployment, production changes, or device testing.
 
 Retry 2: diagnostic instrumentation added to prove scan and resume callback entry; still Python-only, no build/deploy/device actions.
+
+Retry 3: bind loopback peers to protocol-supported UDP ports 8887/8888; previous diagnostics showed the service worker rejected ephemeral ports before resume dispatch.
