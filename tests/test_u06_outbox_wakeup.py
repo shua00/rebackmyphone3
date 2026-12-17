@@ -124,7 +124,9 @@ class U06OutboxWakeTests(unittest.TestCase):
                      mock.patch.object(module, "send_discovery_broadcast_with_retries", return_value=0):
                     self.assertTrue(module.send_chat_v2("wake test", "U06", message_id))
             else:
-                with mock.patch.object(module, "get_subnet_broadcasts", return_value=["127.0.0.1"]), \
+                fake_uuid = mock.Mock(hex=message_id)
+                with mock.patch.object(module.uuid, "uuid4", return_value=fake_uuid), \
+                     mock.patch.object(module, "get_subnet_broadcasts", return_value=["127.0.0.1"]), \
                      mock.patch.object(module, "send_discovery_broadcast_with_retries", return_value=0):
                     self.assertTrue(module.send_chat_v2("wake test", []))
 
