@@ -1,0 +1,1 @@
+Audit-only U-04 trigger. Scope: fixed-baseline lan_p2p_core.py real SQLite fragment store; verify completed-session retention, global 32-slot cap across scopes, rejection of another peer, and TTL reclamation. Excluded: build.yml, production changes, merge, deploy, APK, devices.
