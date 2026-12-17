@@ -988,3 +988,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u21-route-lifecycle-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50187148993/artifacts/17176903719)，ID `17176903719`，SHA-256 `f59638983e15d61af400a8aef52d89a55a264724089034d51e1dcfbaa6a8a932`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-22（legacy `setTargets` pending state 与非零 discovery deadline 的字段一致性及调度器可达影响）；U-21 不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 67. U-22 legacy setTargets pending/deadline 状态不一致与调度影响核验完成（2026-12-18）
+
+- **第二十九阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_TWENTY_NINTH_STAGE_U22_LEGACY_SET_TARGETS_DEADLINE_20261218.md`，提交 `b30961f54cb976b7f9a960fce81c1850ccbe91f3`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanChatStore.java` blob `ab27b72feb19eb1219dd2b907f9380a5ddede8fc`；`TrackingService.java` blob `8aeaad3e948101b33b96a433397d3ed4d30f9d61`。
+- **测试实现**：`app/src/test/java/com/example/devicefinder/LanChatLegacySetTargetsDeadlineAuditTest.java)；专用 workflow `.github/workflows/u22-legacy-set-targets-deadline-audit.yml`；marker `.audit/U22_LEGACY_TARGETS_DEADLINE_RUN`。
+- **最终 Run**：[50187655069](https://github.com/shua00/rebackmyphone3/actions/runs/50187655069)，head SHA `d4048c1cce483900a691cb83d1bb7a629c774a55`，`completed / success`。JDK17、Gradle8.4；3 个 JUnit 方法，Robolectric API30/34 配置，测试任务和唯一 job 全部成功。
+- **运行确认**：legacy `setTargets()` 首次写 target 时可先写非零 deadline，再把 outbox state 设为 pending。真实 SQLite 测试确认 `getNextDiscoveryDeadlineMs()` 不调度它、finalizer 不结算、`beginOrReadDiscoveryWindow()` 返回 CLOSED；pending row 仍被 loadPending 读取、可 markAttempt 并 ACK 到 delivered。重复 setTargets 不扩大冻结收件人；新路径 `enqueueWithRecipientSnapshot()` 正向对照保持 pending deadline=0。
+- **调用链校准**：TrackingService 的 `initializeLanChatRecipientSnapshot()` 调用 setTargets 仅位于 legacy SharedPreferences migration；正常 current snapshot path 使用 enqueueWithRecipientSnapshot。Discovery timer/finalizer、beginOrRead 与 isDiscoveryPending 均以 state=discovery_pending 为准，stale deadline 不进入调度。
+- **结论/评级**：字段不一致机制运行确认，但未发现调度/发送/ACK 功能影响；Low / stale metadata consistency，不计入已确认运行时交付漏洞。
+- **Artifact**：[u22-legacy-targets-deadline-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50187655069/artifacts/17177622461)，ID `17177622461`，SHA-256 `50fbe293b4dd99f2a68e1a023eee06e7a5ca8f78c3999067fab2436f72eb9a91`，保留至 2026-12-31。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 `build.yml` 未触发。
+- **下一门槛**：继续验证 U-23（`persist_outgoing_message` 的 schema 初始化前置条件及全部 service startup/worker 调用路径是否先 ensure schema）；U-22 不单独修复，留待全量验证后统一根因归并与集中修复设计。
