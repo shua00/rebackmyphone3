@@ -60,8 +60,9 @@ class U16StorageErrorSemanticsTests(unittest.TestCase):
             self.good_db, "sender", "message-id", "peer-a", "192.168.1.10", 0))
         # Valid arguments reach SQLite; the missing target table raises OperationalError,
         # but the API still returns the same False as the invalid endpoint case.
+        blank_db = str(self.root / "no_schema.sqlite3")
         self.assertFalse(core.record_successful_send_endpoint(
-            self.good_db, "sender", "message-id", "peer-a", "192.168.1.10", 8888))
+            blank_db, "sender", "message-id", "peer-a", "192.168.1.10", 8888))
 
     def test_storage_error_type_is_available_on_other_core_paths(self):
         with self.assertRaises(core.LanP2PStorageError):
