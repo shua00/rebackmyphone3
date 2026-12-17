@@ -391,3 +391,15 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **全局合并规则**：01B-001/01C-F02 同根因；01B-004/01C-F05 同测试缺口；01B-002/01C-F03 均不支持 U+2028/U+2029 mismatch。
 - **外部 AOSP 证据**：Android 30 JSONObject.java / JSONTokener.java / JSONStringer.java，链接见 01C 初核文档。
 - **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
+
+
+## 27. 02 批我方固定基线初核登记（2026-12-17）
+
+- **初核记录**：`docs/audit-reviews/02_PRELIMINARY_SOURCE_VERIFICATION_20261217.md`。
+- **记录提交**：`f12ee2cf90370e2cca929751d29c327d0196774d`。
+- **固定基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。
+- **AUD02-01**：RouteBinding accessor 只检查 listenerGeneration 的局部 API 缺口属实；但 TrackingService 当前发送边界同时调用 `registry.isCurrentBinding()`，并在 route 准入前后校验完整 ingress socket/generation/serviceEpoch/Path Lifecycle，未证实生产路径代际混淆。暂列 Low/防御性 API 风险。
+- **AUD02-02**：05A 完整 TrackingService 证明当前唯一 `reconcileCompletePlan()` 发布调用位于 `lanDispatchGate.withPathWrites(old identities ∪ new identities)` mutation 内；owner 撤销和 plan 发布在同一写锁回调，物理清理在锁外。该风险对固定基线关闭。
+- **AUD02-03**：snapshotFingerprint 使用分隔符拼接，编码不具备严格长度前缀；但 Android 系统 Network/interfaceName 是否能产生碰撞字符串组合未证明，暂列 Low 条件性设计风险。
+- **AUD02-04**：`getOnlyFreshPeerRouteBinding()` 和 Lifecycle 超限异常快照不变性缺少直接测试，列为 Low 测试改进项。
+- **阶段纪律**：仅新增审计记录；未修改业务源码、未修复、未合并、未部署、未构建/安装 APK、未进行真机验收。
