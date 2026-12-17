@@ -95,7 +95,7 @@
 | AUDIT-04A-02 | persist_outgoing_message 独立调用缺少 lan_peers 初始化前置表 | U-23 | 已映射；独立 API 初始化前置条件成立，生产服务启动先 ensure schema，未证实当前生产服务故障 |
 | AUDIT-04A-03 | bool 存储 API 折叠业务拒绝与持久化异常 | U-16 | 已映射；错误契约/可观测性缺口，当前多为 fail-closed |
 | AUDIT-04A-04 | broadcast challenge nonce 可在 TTL 内重复消费 | U-15 | 已映射；条件性身份/endpoint 稳定性风险 |
-| AUDIT-04A-05 | completed fragment session 保留数据与全局槽位 | U-04 | 已映射；与 U-03 根因相关但后果不同，保留独立资源风险 |
+| AUDIT-04A-05 | completed fragment session 保留数据与全局槽位 | U-04 | 真实 SQLite 复现：单 peer 跨 scope 占满 32 个全局槽位，64 fragments 保留，另一 peer 新 session 被拒绝；TTL 后回收。2MiB base64 cache-char cap 源码确认，未单独压满 |
 | AUDIT-04A-06 | BoundedPacketDispatcher submit/close 竞态 | U-05 | 已映射；关闭与入队非原子交错成立 |
 | AUDIT-04A-07 | 测试质量/源码字符串断言/自相矛盾测试期望 | 无独立 U 编号 | 待补编号；报告汇总表又把 active lease 问题写入此编号，需回看原文并拆分主题，不能混为一项 |
 | PENDING-04A-01 | load_pending 未校验 active lease 的上层调用影响 | 无独立 U 编号 | 待验证边界；现有服务只在 challenge 成功后将 peer 放入 recovery work set，尚未证实未验证 HELLO 可触发正文发送 |
