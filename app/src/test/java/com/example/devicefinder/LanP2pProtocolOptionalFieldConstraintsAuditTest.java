@@ -42,9 +42,9 @@ public class LanP2pProtocolOptionalFieldConstraintsAuditTest {
             JSONObject decoded = LanP2pProtocol.decode(raw, SECRET);
             assertTrue(name, decoded.getString("type").startsWith("chat."));
             if ("controls-all-metadata".equals(name)) {
-                assertTrue(decoded.getString("message_id").contains("\u0001"));
-                assertTrue(decoded.getString("display_name").contains("\u0085"));
-                assertTrue(decoded.getString("service_id").contains("\u001f"));
+                assertTrue(decoded.getString("message_id").contains(String.valueOf((char) 1)));
+                assertTrue(decoded.getString("display_name").contains(String.valueOf((char) 0x85)));
+                assertTrue(decoded.getString("service_id").contains(String.valueOf((char) 0x1f)));
             }
             decoded.remove("auth");
             byte[] androidRaw = LanP2pProtocol.encode(decoded, SECRET);
