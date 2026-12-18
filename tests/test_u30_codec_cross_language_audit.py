@@ -128,8 +128,10 @@ class U30LanP2pCodecCrossLanguageAuditTests(unittest.TestCase):
                 self.assertEqual("v", decoded["x_audit"]["k"])
         for name, raw in _invalid_fixtures().items():
             with self.subTest(name=name):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as caught:
                     decode_packet(raw, SECRET)
+                if name == "tampered-extension":
+                    self.assertIn("authentication", str(caught.exception))
 
     def test_android_output_matches_python_bytes_and_decodes(self):
         output = os.environ.get("U30_ANDROID_OUTPUT_DIR")
