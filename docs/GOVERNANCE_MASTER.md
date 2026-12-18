@@ -1520,3 +1520,14 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - Armbian Artifact `17220227459`（123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`）。Android build skipped（无 Android inputs），无新 APK。
 - PR #15 最新 HEAD `da36a6bf371ea9db638de4d018b9bed48cb891fe`，Draft/Open/未合并；生产分支和生产服务未改。
 - 下一批只读审计实际 systemd unit 的 User/WorkingDirectory/ExecStart/Restart/KillSignal/TimeoutStopSec/EnvironmentFile；不得停止/重启现有生产 `devicefinder.service`。真实 Armbian smoke 仍未完成，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+### 2026-12-18 — Stage-0 第 4 轮集中审计与修复设计
+
+- 审计报告：`docs/STAGE0_ROUND4_CONSOLIDATED_AUDIT.md`；仅只读源码/测试/工作流/包边界审计，无运行时代码修改。
+- PR #15 代码/测试 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe` 由 Run #4100 精确验证；PR 当前 HEAD `a8bdd232e18ec8820958ebefc4af65a5a816bd84` 是后续 docs-only commit，PR 仍 Draft/Open/未合并。
+- 新发现 R4-WIN-01：`chat.py` 与 `server2.py` 在 try/finally 之外调用 Windows `configure_udp_listener_socket()`；若 WSAIoctl 失败，socket 未由 finally 关闭，且 listener 可能退出原重试路径。建议先在 Candidate 统一初始化异常清理并补故障注入；本轮未实施。
+- 新发现 R4-WIN-02：当前 WSAIoctl mock 参数断言 + Windows 三服务启动 E2E，不等于真实 ICMP Port Unreachable 后 recv loop 存活的 Winsock 行为测试；建议增加 loopback 行为级测试。
+- 仓库没有 systemd unit 文件；最小包明确不携带 unit/数据库/uploads。Run #4100 POSIX 子进程 SIGTERM/SIGINT 不代表现场 systemd 或 Armbian 主机验收。
+- Armbian `chat.py` sender restart 实机验证仍按用户决定 DEFERRED；不要求当前操作。Android secondary-only 首发/primary Listener loss 风险仍是独立开放项，不混入 Python 三服务修复。
+- Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产分支/服务未修改，不合并、不部署、不安装 APK。
