@@ -55,7 +55,11 @@ public class LanTransferPairingReplayGuardAuditTest {
                     new LanTransferPairingControlProtocol.Message(
                             LanTransferPairingControlProtocol.Type.CANCEL,
                             beforeFlood.request.sessionId, PREFLIGHT, LOCAL, 2L, new byte[0]);
-            sendAndRequireSilentClose(host.getBoundPort(), activeCancel);
+            LanTransferPairingControlProtocol.Message cancelAck =
+                    exchange(host.getBoundPort(), activeCancel);
+            assertEquals("valid active-session cancellation receives its ACK",
+                    LanTransferPairingControlProtocol.Type.ACK, cancelAck.type);
+            assertEquals(2L, cancelAck.sequence);
             assertTrue("valid active-session cancellation still removes the pending session",
                     host.pendingSessions().isEmpty());
 
