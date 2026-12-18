@@ -1,1 +1,1 @@
-U-26 AUD-05-006 final verification: include fragment completion-probe/delivered-duplicate regressions and multi-helper SQLite concurrency. Never copy to production.
+U-26 AUD-05-006 final rerun: add exact 8,700-byte/29-fragment late-tail duplicate replay regression. Never copy to production.
