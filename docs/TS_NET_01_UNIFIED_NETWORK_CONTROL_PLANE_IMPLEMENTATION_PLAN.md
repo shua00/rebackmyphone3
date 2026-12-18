@@ -3634,3 +3634,12 @@ R-REG-1～R-REG-3 尚未动态复现或修复；R-REG-4 已纠正为观察项。
 - PR #15 仍为 Draft/Open/未合并；生产权威分支、Android runtime/DB、部署与安装均未改动。
 - CI package build 不是 Armbian 主机部署/运行证据。历史现场 `devicefinder.service` 指向 `/root/server2.py`，该进程版本身份未知；现场 `wlan0` 地址 `192.168.1.3` 仅作为历史只读证据，不得停止、重启或覆盖现有生产服务。
 - 下一批先完成候选文档证据归档和测试断言质量修正；随后在隔离目录验证 systemd unit/启动参数/路径/权限/端口冲突与子进程 SIGTERM/SIGINT 收敛。任何真实主机部署或现有服务停启均需另行授权。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+ 
+### §0.40.49 补充：WSAIoctl 参数断言修正与 Run #4097（2026-12-18）
+
+- 已将 `tests/test_stage0_listener_isolation.py` 中 WSAIoctl input-buffer length 的无效比较表达式修正为真正的 `self.assertEqual(sizeof(c_ulong), actual_size)`，提交 `ebf0cfbc29d068331fea62b350dc1a2f8b208956`。
+- 新提交 CI Run [#4097](https://github.com/shua00/rebackmyphone3/actions/runs/50281098491) completed/success：10 Jobs success、1 Job skipped、0 failure。Python 767 tests / 2 skipped；Windows Stage-0 专项 6 tests / 1 skipped，三服务 E2E 与 WSAIoctl 参数断言均通过。Linux 全量套件执行了 POSIX HTTP port-conflict test 并通过。
+- Windows 三服务 E2E Job 通过；Armbian package Job 通过。新 Artifact ID `17220481415`，123,735 bytes；Build Version `20261212-ports-r7`；SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。Android build Job 仍 skipped（没有 Android build inputs），无新 APK。
+- 当前 PR #15 HEAD 更新为 `ebf0cfbc29d068331fea62b350dc1a2f8b208956`，仍 Draft/Open/未合并。此前 §0.40.49 对“输入长度断言尚未修正”的描述仅适用于 Run #4096 之前；本补充 supersede 该遗留状态。
+- 下一批继续只在 Candidate 隔离环境审计 systemd/进程生命周期：POSIX SIGTERM/SIGINT 停服、监听端口释放、Dispatcher/任务收敛、SQLite 重启完整性；不触碰历史生产服务。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
