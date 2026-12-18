@@ -44,7 +44,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: u38-linux-existing-socket-coverage
-          path: build/u38/**
+          path: build/u38-*.log
           if-no-files-found: error
           retention-days: 14
   windows-server2-lifecycle:
