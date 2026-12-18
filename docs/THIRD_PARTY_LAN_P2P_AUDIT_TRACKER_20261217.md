@@ -1128,3 +1128,18 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **证据边界**：确认六种 packet fixture 的双向 byte equality、对端 decode、unknown extension HMAC 覆盖与本阶段 schema/HMAC negative matrix；不代表 API35 真机、实际 UDP、多路径、第三方 parser 或完整 optional-field 组合已经验证。
 - **生产隔离与适用性复核**：生产分支 HEAD 仍为 `3fd17977792e273d9822a66073762afbdc2f658b`，本轮没有向生产分支写入。Android `LanP2pProtocol.java` audit/production blob 完全一致；Python `lan_p2p_core.py` 整体 blob 不同，但 U-30 使用的 `_canonical_envelope_bytes`、`_validate_packet_schema`、`encode_packet`、`decode_packet` 及其 canonicalization/schema/HMAC helpers 逐函数文本与当前生产分支完全一致。结论仅适用于这些相同 codec 路径，不外推至 Python 文件其他部分。生产 `.github/workflows/build.yml` 保留 `do not start this workflow` 注释；只触发 audit 专用 workflow，生产 build 未触发；未合并、未构建/安装 APK、未部署或真机验收。
 - **下一门槛**：按原计划继续 U-31 可选字段控制字符/长度约束；逐字段比对 Android/Python validator，并追踪日志/UI consumers，区分协议 hardening 与真实下游风险。
+
+
+## 77. U-31 可选字段约束与下游日志消费者审计完成（2026-12-18）
+
+- **第三十八阶段报告**：docs/audit-reviews/GEMINI_AUDIT_THIRTY_EIGHTH_STAGE_U31_OPTIONAL_FIELD_CONSTRAINTS_20261218.md。
+- **最终 Run**：[50201976350](https://github.com/shua00/rebackmyphone3/actions/runs/50201976350)，head SHA aafcfee79d7b12ebbc84f4df954d744fcf4a14e1，completed / success；唯一 Job 所有步骤终态 success。当前分支中的 U-31 Java/Python tests、workflow、Android/Python codec 与该 Run 对应 blob 完全一致。
+- **Android**：3 个 JUnit 方法 × Robolectric API21/25/30/34 = **12 executions / 0 failures / 0 errors / 0 skipped**；Gradle BUILD SUCCESSFUL in 48s。
+- **Python**：准备阶段 2 tests pass（1 项 Android output cross-check 按设计 skip）；最终 3 tests / OK。
+- **Artifact**：[u31-optional-field-constraints-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50201976350/artifacts/17184726417)，ID 17184726417，SHA-256 677ed9b55fe9cc2ae1a0e60c0337d84310ce95c8bbabd999b665159b05f345ad。
+- **协议字段结果**：peer_id controls/129 UTF-8 bytes 拒绝；metadata C0/C1 controls 与 512-char fields 接受；chat.message/chat.ack/chat.fragment.ack 的 129-byte message_id 接受；chat.fragment message_id 128-byte 边界接受、129 bytes 拒绝。双端一致，不是 parser mismatch。
+- **下游消费者结果**：Android 入站 message_id 会进入 TrackingService 日志；生产 FileLogger.log 的 Logcat/内存写入发生在磁盘编码前，原始控制字符可达；磁盘 encoder 只转义 CR/LF，其他 C0/C1 原样保留。Rescue2 当前生产 _diag_event 同样只替换 CR/LF，message_id 进入其诊断事件。此为 Low 级日志卫生缺口；未证明下游 log collector 必然将 NEL 解释为新行，亦未证明 UI 崩溃。
+- **评级**：Low / schema consistency + diagnostic log hygiene；不是 auth bypass。与 U-18 的 message_id controls 观察相关联，但字段矩阵、packet type 长度差异和日志消费者路径在本节独立留证。
+- **生产适用性**：当前生产 HEAD 仍为 3fd17977792e273d9822a66073762afbdc2f658b。Android LanP2pProtocol blob 与生产一致；Python codec schema/encode/decode 与 validator helpers 逐函数一致；FileLogger.log/encodeLineRecord 方法一致，生产 TrackingService 入站 message_id 日志点存在；生产 Rescue2 _diag_event 与审计分支一致。CH/SV 日志 sink 不作跨分支推断。
+- **生产隔离**：仅 audit branch 新增报告/矩阵/Tracker；未修改 runtime、未修复/合并、未触发生产 build、未构建/安装 APK、未部署或真机验收。
+- **下一门槛**：继续 U-32；U-18/U-31 message_id controls 统一列为同一类输入/日志卫生根因候选，待全量 U-01..U-38 完成后集中归并，不提前逐项打补丁。
