@@ -3609,3 +3609,28 @@ R-REG-1～R-REG-3 尚未动态复现或修复；R-REG-4 已纠正为观察项。
 - “旧 Listener 接收合法 ACK，异步 Worker 执行前 Listener 已失效”的 stale-context 精确交错尚未在当前生产候选做独立端到端动态注入测试；不得把源码契约通过描述为该动态竞态已复现。
 - 当前两批生产 APK 均未完成 ZTE ↔ Note8 双向消息闭环。下一次现场验收仅做一次 A→B、B→A 闭环，核对 messageId、Fragment、Inbox durable commit、最终 chat.ack 与 Outbox acked。
 - 本节不关闭 TS-NET-01，不改变 Stage 0 Exit 条件；TS-NET-01 仍 OPEN，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+ 
+## §0.40.49 Stage-0 跨平台三服务进程恢复与 Windows UDP Fault Gate（2026-12-18）
+
+### 候选范围与 CI 证据
+
+- PR #15：`test/stage0-cross-platform-faults-20261218` → `test/stage0-three-service-e2e-20261218`，保持 Draft/Open/未合并；本轮候选 HEAD `822b34f0d66ab6a989f1c0ed58aedc8c2bcba1f8`。
+- Windows UDP 接收端在 ICMP Port Unreachable 后可能收到 WSAECONNRESET。Python `socket.ioctl()` 不支持该控制码；候选改为在 Windows 调用 Winsock `WSAIoctl(SIO_UDP_CONNRESET)` 关闭 UDP ICMP reset 投递，非 Windows 路径保持不变。server2.py、chat.py、rescue2.py 的 UDP listener 在 bind 前应用该配置。
+- CI Run [#4096](https://github.com/shua00/rebackmyphone3/actions/runs/50278799271)，Run ID `50278799271`，HEAD 与上述 SHA 一致，全部 Job 已到终态：10 success、1 skipped、0 failure。Python 全量套件 767 tests / 2 skipped；Stage-0 listener/process 套件 6 tests / 1 skipped。
+- Windows 三服务真实子进程 E2E 通过：临时目录、临时 SQLite、隔离 TCP/UDP 端口；三服务启动/健康/UDP bind/认证 Peer×Service 路由；chat.py→server2/rescue2 双目标消息及 ACK；chat.py 重启后的 Outbox 自动恢复；rescue2 离线/重启后的固定目标补投；server2 独立重启后的路由重建；server2→chat.py/rescue2 反向群发与 ACK；并检查仓库原有数据库未被污染。
+- Windows server2 独立生命周期、Windows/Linux 三节点模拟器、Windows socket binding、Rescue2 Windows/Ubuntu 诊断参考模型均通过。
+- Armbian minimal package 构建与包校验通过。Artifact ID `17217269140`，123,735 bytes；包 SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。
+- Android APK build Job skipped：本次变更未触发 Android build input；本 Run 没有新 APK 产物。不得把 skipped 记为 Android build pass。
+
+### 故障修复过程与质量说明
+
+- Run #4093 暴露 Python `socket.ioctl()` 对控制码 `0x9800000C` 抛 `ValueError`；Run #4095 捕获 WSAIoctl 初版语法错误；均已修复并由 Run #4096 重新验证。
+- Windows mock 测试检查 WSAIoctl socket fd、control code 与 DWORD disabled value；当前测试末尾的输入缓冲区长度检查仍是无断言的比较表达式，后续应修成真正的 `assertEqual`，不可把该单项参数长度断言算作已覆盖。
+- Windows 三服务 E2E 的进程终止/重启路径和 Outbox 结果已在本轮真实 Windows 子进程环境运行；POSIX-only business HTTP port-conflict 测试在 Windows 专项套件中按平台条件 skipped，Linux Python 全量套件需另核该测试是否执行。
+
+### 阶段边界与下一步
+
+- PR #15 仍为 Draft/Open/未合并；生产权威分支、Android runtime/DB、部署与安装均未改动。
+- CI package build 不是 Armbian 主机部署/运行证据。历史现场 `devicefinder.service` 指向 `/root/server2.py`，该进程版本身份未知；现场 `wlan0` 地址 `192.168.1.3` 仅作为历史只读证据，不得停止、重启或覆盖现有生产服务。
+- 下一批先完成候选文档证据归档和测试断言质量修正；随后在隔离目录验证 systemd unit/启动参数/路径/权限/端口冲突与子进程 SIGTERM/SIGINT 收敛。任何真实主机部署或现有服务停启均需另行授权。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
