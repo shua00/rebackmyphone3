@@ -149,7 +149,7 @@
 |---|---|---|---|
 | U-28 | 01B-003、PENDING-04A-01 | 通用 Outbox recovery loader 未保持 endpoint provenance/pinning；scan 后新 suspect endpoint 可能覆盖消息历史 endpoint | **三服务真实 recovery worker SQLite/UDP loopback 集成复现**：chat.py/rescue2.py/server2.py scan→batch→resume→UDP sender 真实运行，竞态仅由 due_peer_loader seam 注入；active lease 正向控制通过。Medium；非 Android/Windows/Armbian/OEM 真机验收 |
 | U-29 | 01A-003 | 重复 JSON key 双端解析 | **双向 signed fixture 直接验证**：Android API30/34 JSONObject 与 Python json.loads 均 last-key-wins（含 escaped-equivalent key）；HMAC 对折叠后的 effective object 验证，改动最后生效 body/auth 会失败。未发现双端差异或 HMAC bypass；Low / parser hardening |
-| U-30 | 01B-004、01C-F05 | LAN JSON codec 双端执行测试缺口 | 测试治理；与 U-01 的协议字节差异分开 |
+| U-30 | 01B-004、01C-F05 | LAN JSON codec 双端执行测试缺口 | **主要测试治理缺口已补齐**：六种 packet type 的 Android/Python 双向 signed byte fixtures、逐字节相等与对端 decode；API21/25/30/34 共 8 JUnit executions + Python 2 tests；schema/HMAC negative matrix 通过。API35 与真实多路径设备仍待补；U-01 slash/non-BMP 差异独立保留 |
 | U-31 | 01C-F06 | 可选字段控制字符/长度策略不完整 | U-18 扩展；局部 schema hardening，未证实 auth bypass |
 | U-32 | 03-008、04A-07 测试主题 | ReceiveGate 并发/取消/窗口测试不足 | 测试治理；不把被降级的运行时主张重新算作漏洞 |
 | U-33 | 01A-004 | Authenticator 全仓调用点、线程池与 PSK overload | 已检查的主要 client/server 设置超时；全仓范围待补 |
