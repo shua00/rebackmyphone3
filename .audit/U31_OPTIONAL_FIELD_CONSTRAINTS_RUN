@@ -1,1 +1,1 @@
-U-31 final verification: assert every metadata value, 512-byte field bounds, 128/129-byte message_id type boundaries, peer ID rejection, and file-line CRLF escaping. Never copy to production.
+U-31 final verification: compare every field after both decoders, validate C0/C1 and 128/129-byte boundaries, and confirm CRLF disk escaping. Never copy to production.
