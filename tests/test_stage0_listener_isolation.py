@@ -582,6 +582,90 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 self.assertTrue(recovery_complete,
                                 "outbox did not auto-recover after rescue2 restart")
 
+                # Restart server2 independently after both peer services have recovered.
+                # Its stable identity and Outbox live in chat_dedup.sqlite3 and must survive.
+                server_proc.terminate()
+                server_proc.wait(timeout=8)
+                server_proc = subprocess.Popen(
+                    [sys.executable, str(code_dir / "server2.py")], cwd=data_dir,
+                    env=server_env, stdout=server_log, stderr=subprocess.STDOUT)
+                processes.append(server_proc)
+                restarted_server_health = _wait_http(
+                    "http://127.0.0.1:{}/health".format(server_health),
+                    server_proc, timeout=20)
+                self.assertEqual(200, restarted_server_health[0])
+                restarted_server_json = json.loads(
+                    restarted_server_health[1].decode("utf-8"))
+                self.assertTrue(restarted_server_json.get("ready"))
+                _wait_udp_bound(server_udp, server_proc)
+
+                # Verify the other two independently running processes have re-established
+                # authenticated routes to the restarted server2 listener.
+                _wait_active_peer_routes(
+                    chat_db, "chat.py", {"server2": ("127.0.0.1", server_udp)})
+                _wait_active_peer_routes(
+                    rescue_db, "rescue2", {"server2": ("127.0.0.1", server_udp)})
+
+                # Exercise the reverse direction: server2 -> chat.py and rescue2.
+                server_message_body = "stage0-server2-origin-{}".format(time.time_ns())
+                server_message_request = urllib.request.Request(
+                    "http://127.0.0.1:{}/api/control".format(server_http),
+                    data=json.dumps({
+                        "token": "stage0-isolated-test-token",
+                        "action": "chat_msg",
+                        "payload": server_message_body,
+                        "target_ip": "all",
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                with urllib.request.urlopen(server_message_request, timeout=8) as response:
+                    self.assertEqual(200, response.status)
+                    self.assertEqual(
+                        "ok", json.loads(response.read().decode("utf-8"))["status"])
+
+                reverse_delivery_deadline = time.monotonic() + 25
+                reverse_delivery_state = {}
+                server_db = code_dir / "chat_dedup.sqlite3"
+                while time.monotonic() < reverse_delivery_deadline:
+                    load_pending_outgoing_for_peer(server_db, "server2", "chat.py")
+                    load_pending_outgoing_for_peer(server_db, "server2", "rescue2")
+                    reverse_delivery_state = {}
+                    for database, scope in (
+                            (chat_db, "chat.py"), (rescue_db, "rescue2")):
+                        connection = sqlite3.connect(database, timeout=1)
+                        try:
+                            row = connection.execute(
+                                "SELECT COUNT(*) FROM received_chat_messages "
+                                "WHERE receiver_scope=? AND content=?",
+                                (scope, server_message_body)).fetchone()
+                            reverse_delivery_state[scope] = bool(row and row[0] == 1)
+                        finally:
+                            connection.close()
+                    connection = sqlite3.connect(server_db, timeout=1)
+                    try:
+                        outbox = connection.execute(
+                            "SELECT message_id,state FROM lan_outbox "
+                            "WHERE sender_scope='server2' AND body=?",
+                            (server_message_body,)).fetchone()
+                        targets = (connection.execute(
+                            "SELECT status FROM lan_outbox_targets WHERE message_id=?",
+                            (outbox[0],)).fetchall() if outbox else [])
+                    finally:
+                        connection.close()
+                    reverse_delivery_state["outbox_state"] = outbox[1] if outbox else None
+                    reverse_delivery_state["target_statuses"] = targets
+                    if (reverse_delivery_state.get("chat.py")
+                            and reverse_delivery_state.get("rescue2")
+                            and reverse_delivery_state.get("outbox_state") == "delivered"
+                            and len(targets) == 2
+                            and all(row[0] == "acked" for row in targets)):
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail(
+                        "server2 reverse-direction delivery/ACK did not close: {}".format(
+                            reverse_delivery_state))
+
                 self.assertTrue((code_dir / "chat_dedup.sqlite3").exists())
                 self.assertTrue((data_dir / "track_history.db").exists())
                 self.assertTrue(chat_db.exists())
