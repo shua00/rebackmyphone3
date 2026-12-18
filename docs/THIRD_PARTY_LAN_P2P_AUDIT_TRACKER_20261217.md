@@ -1002,3 +1002,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u22-legacy-targets-deadline-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50187655069/artifacts/17177622461)，ID `17177622461`，SHA-256 `50fbe293b4dd99f2a68e1a023eee06e7a5ca8f78c3999067fab2436f72eb9a91`，保留至 2026-12-31。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 `build.yml` 未触发。
 - **下一门槛**：继续验证 U-23（`persist_outgoing_message` 的 schema 初始化前置条件及全部 service startup/worker 调用路径是否先 ensure schema）；U-22 不单独修复，留待全量验证后统一根因归并与集中修复设计。
+
+
+## 68. U-23 Python Outbox / lan_peers schema bootstrap 前置条件核验完成（2026-12-18）
+
+- **第三十阶段报告**：docs/audit-reviews/GEMINI_AUDIT_THIRTIETH_STAGE_U23_OUTBOX_SCHEMA_BOOTSTRAP_20261218.md，提交 115545d1f48ebf1acb7c170c3e9ceb8b19029595。
+- **固定源码基线**：b8e3a2d1e84d850856a184c63b5b1957d8258354；lan_p2p_core.py blob b027656adec09dc84125783fd5ac9105fa62fb09；chat.py blob d76f66c22f6c279730bf5843bfc17bb5a48fa8dd；rescue2.py blob 9a2b02abc64fb269cf55671d75c0fcb3c63207f3；server2.py blob a34de7b1cd28ce62858fb3b355f7296106b540ef。
+- **测试实现**：tests/test_u23_schema_bootstrap_audit.py；专用 workflow .github/workflows/u23-outbox-schema-bootstrap-audit.yml；marker .audit/U23_OUTBOX_SCHEMA_BOOTSTRAP_RUN。
+- **首轮测试失败**：Run 50188115289，原因是 AST 测试错误选择调用 worker starter 的 UDP startup function，未定位实际 _start_v2_recovery_retry_worker 函数；不是 runtime test failure。
+- **最终 Run**：[50188200695](https://github.com/shua00/rebackmyphone3/actions/runs/50188200695)，head SHA c82f24a59d91ef4ad93c3454e21b1b22f125bddb，completed / success。Python3.12.16，3 tests / OK，唯一 job 所有步骤终态 success。
+- **运行事实**：新 SQLite DB 上 persist_outgoing_message() 创建 outbox/outbox_targets 但不创建 lan_peers；未 ensure 就直接 due-peer scan 会抛 LanP2PStorageError；ensure 后 scan 正常。AST 验证 chat.py/rescue2.py/server2.py 均在 listener bind/publish 后、worker start 前 ensure，worker 自身也在 recovery scan 前 retry ensure。
+- **结论/评级**：API schema precondition 确认，但当前三个服务生产调用链满足；Low / schema bootstrap contract verified，不是已确认运行时故障。
+- **Artifact**：[u23-schema-bootstrap-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50188200695/artifacts/17178676193)，ID 17178676193，SHA-256 9aa699ccd46386b760a87d93e6bdb117ce49771a6aa494337551fd97bb566a31，保留至 2027-01-01。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
+- **下一门槛**：继续验证 U-24（三个 Python service 的 schema bootstrap、DB path/receiver_scope 隔离及 worker singleton 生命周期）；U-23 不单独修复，留待全量验证后统一根因归并。
