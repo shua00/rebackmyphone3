@@ -1510,3 +1510,13 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - CI Run [#4097](https://github.com/shua00/rebackmyphone3/actions/runs/50281098491) completed/success：10 Jobs success、1 skipped、0 failure；Python 767 tests / 2 skipped；Windows Stage-0 专项 6 tests / 1 skipped。Windows 三服务 E2E、server2 lifecycle、Windows/Linux 三节点模拟、socket binding、Rescue2 双平台及 Armbian package 均通过。
 - Armbian Artifact `17220481415`（123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`）。Android build skipped（无 Android build inputs），无新 APK。
 - PR #15 最新 HEAD `ebf0cfbc29d068331fea62b350dc1a2f8b208956`，仍 Draft/Open/未合并；生产权威分支/服务未变。后续仅在隔离候选做 POSIX SIGTERM/SIGINT、端口释放、Dispatcher/SQLite 收敛和 systemd 静态审计；生产服务不得 stop/restart。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+ 
+### 2026-12-18 — POSIX SIGTERM/SIGINT 真实子进程关闭验收
+
+- Candidate 新增真实子进程信号测试：分别 SIGTERM、SIGINT 启动隔离 server2，验证 Ready、退出码、server2 自有 HTTP/health/UDP listener 端口释放、SQLite integrity_check。
+- Run #4098 端口 probe 因 TCP TIME_WAIT 出现假阴性；未修改运行时代码。Run #4099 增加 TCP SO_REUSEADDR 后通过；Run #4100 进一步只检查 server2 自己绑定的 UDP listener，不检查 sendto 目标端口，并加入端口级诊断。
+- 最终 CI [#4100](https://github.com/shua00/rebackmyphone3/actions/runs/50282226214)：completed/success，10 Jobs success、1 skipped、0 failure；Python 769 tests / 2 skipped；SIGTERM/SIGINT 均通过；Windows 三服务 E2E、Windows server2 lifecycle、Windows/Linux 模拟、Rescue2 双平台、Armbian package 均通过。
+- Armbian Artifact `17220227459`（123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`）。Android build skipped（无 Android inputs），无新 APK。
+- PR #15 最新 HEAD `da36a6bf371ea9db638de4d018b9bed48cb891fe`，Draft/Open/未合并；生产分支和生产服务未改。
+- 下一批只读审计实际 systemd unit 的 User/WorkingDirectory/ExecStart/Restart/KillSignal/TimeoutStopSec/EnvironmentFile；不得停止/重启现有生产 `devicefinder.service`。真实 Armbian smoke 仍未完成，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
