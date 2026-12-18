@@ -697,7 +697,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 rescue_log.close()
 
 
-    def test_server2_business_http_port_conflict_fails_closed_in_isolated_process(self):
+    def test_server2_health_remains_observable_when_business_http_port_is_occupied(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-port-conflict-") as tmp:
             work = Path(tmp)
             code_dir = work / "code"
@@ -736,14 +736,30 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     process = subprocess.Popen(
                         [sys.executable, "-u", str(code_dir / "server2.py")],
                         cwd=data_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
-                    try:
-                        return_code = process.wait(timeout=12)
-                    except subprocess.TimeoutExpired:
-                        self.fail("server2 did not fail closed after business HTTP port conflict")
+                    deadline = time.monotonic() + 10
+                    health = None
+                    last_error = None
+                    while time.monotonic() < deadline:
+                        if process.poll() is not None:
+                            self.fail("server2 exited while handling isolated HTTP port conflict")
+                        try:
+                            with socket.create_connection(("127.0.0.1", health_port), timeout=0.5) as conn:
+                                conn.sendall(
+                                    b"GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n"
+                                    b"Connection: close\\r\\n\\r\\n")
+                                response = conn.recv(8192).decode("utf-8", "replace")
+                            if "\\r\\n\\r\\n" in response:
+                                health = json.loads(response.split("\\r\\n\\r\\n", 1)[1])
+                                break
+                        except Exception as exc:
+                            last_error = exc
+                            time.sleep(0.1)
+                    self.assertIsNotNone(
+                        health, "independent health listener did not respond: {}".format(last_error))
+                    self.assertTrue(health.get("alive"))
                     log.flush()
                     log.seek(0)
                     output = log.read()
-                self.assertIsNotNone(return_code)
                 self.assertIn(str(occupied_port), output)
                 self.assertIn("绑定失败", output)
             finally:
