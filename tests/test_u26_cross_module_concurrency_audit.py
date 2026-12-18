@@ -2,6 +2,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
@@ -19,7 +20,7 @@ class U26PythonOutboxCrossConnectionConcurrencyAuditTest(unittest.TestCase):
                 return persist_outgoing_message(
                     db_path, "rescue2.py", "python-u26-sender",
                     "u26-python-concurrent-message", "same immutable body",
-                    [peer], created_at_ms=1_700_000_000_000,
+                    [peer], created_at_ms=int(time.time() * 1000),
                 )
 
             with ThreadPoolExecutor(max_workers=2) as pool:
@@ -41,7 +42,7 @@ class U26PythonOutboxCrossConnectionConcurrencyAuditTest(unittest.TestCase):
             self.assertTrue(persist_outgoing_message(
                 db_path, "rescue2.py", "python-u26-sender",
                 "u26-python-concurrent-message", "same immutable body",
-                ["python-peer-c"], created_at_ms=1_700_000_000_001,
+                ["python-peer-c"], created_at_ms=int(time.time() * 1000) + 1,
             ))
             conn = sqlite3.connect(db_path, timeout=10)
             try:
