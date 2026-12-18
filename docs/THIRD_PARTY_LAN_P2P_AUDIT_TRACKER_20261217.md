@@ -1244,3 +1244,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **评级**：测试覆盖/集成治理缺口，不是运行时漏洞。
 - **生产隔离**：只新增 audit branch coverage workflow/marker/report 并重跑现有测试；未修改 runtime/schema/service code，生产 build.yml 未触发，未合并、未构建/安装 APK、未部署或真机验收。
 - **下一阶段**：U-01..U-38 第一轮验证已建立统一矩阵；下一步应先形成 Gemini 综合评价、根因归并、严重度校准和 Stage-0 三服务异构多进程 E2E 设计，再讨论集中修复。
+
+
+## 86. U-01..U-38 Gemini 最终综合技术评价完成（2026-12-18）
+
+- **综合报告**：docs/audit-reviews/GEMINI_FINAL_COMPREHENSIVE_TECHNICAL_ASSESSMENT_20261218.md。
+- **第一轮状态**：U-01..U-38 已有统一编号、报告来源映射、阶段性结论和证据边界；38 个追踪条目不等于 38 个漏洞，也不等于全部修复完成。
+- **严重度校准**：U-01/U-02 为 High；U-03 是 Python fragment TTL 后 final-ACK 自愈的条件性 Medium，已修正 Matrix 旧摘要中将其计为 High 的不一致；U-27 为 Medium 配对服务可用性问题。其余大量项目属于 Medium reliability/resource、Low hardening/performance/UI、条件性或测试治理。
+- **Gemini 质量评价**：在跨语言协议、fragment/ACK、资源配额、上传处理、服务生命周期等方向提出了有价值假设；但对局部 accessor、JCA Provider、Authenticator timeout、process-local lock、socket test coverage 等存在过度推断或需按生产调用链降级的主张。报告交付本身也有 01C 缺节、05 计数不一致、04A-07 分类混合等质量问题。
+- **已确认重点**：U-01 canonicalization、U-02 server2 broadcast scope、U-03 Python final ACK recovery、U-04 fragment quota、U-06/U-07 retry/lifecycle、U-08 peer metadata overwrite、U-09 upload resource limits、U-10/U-11 fragment/attempt behavior、U-12 Android session quota、U-27 ReplayGuard admission、U-28 endpoint provenance。
+- **条件性/降级重点**：U-14 ART StackOverflow 未复现；U-15 broadcast challenge 语义依赖 trust/multipath；U-17 P2P interface 真实可达性待 OEM；U-20 fingerprint collision 未证实；U-33 当前 production timeout/per-peer PSK 风险未成立；U-34 host JCA 拒绝非 P-256，ART/OEM 未覆盖；U-36 same-scope 多进程窗口真实但当前 server2/rescue2 scopes 隔离；U-37 仅 UI label；U-38 是异构多进程测试缺口而非无 socket tests。
+- **测试覆盖**：已存在三 server2 processes real UDP/TCP、Windows server2 lifecycle、三服务 worker same-process UDP/SQLite、真实 TCP transfer、Android/Python 双向 codec、SQLite 并发和 spawn process tests；仍缺 server2/rescue2/chat.py 三种服务同时作为独立 OS processes 的完整 E2E。
+- **下一门槛**：Stage-0 三服务异构独立进程 harness（standalone/proxy 两种 chat.py 模式、shared/isolated DB、scope、UDP challenge/ACK、短/长消息、fragment retry、进程 shutdown/port release），Linux + Windows CI 优先。harness 完成前不开始生产 runtime patch。
+- **生产隔离**：生产分支 HEAD 仍为 3fd17977792e273d9822a66073762afbdc2f658b；生产 build.yml SHA d5f839ee7c92e52f444fde875a4c0f3e61a0bd63，`do not start this workflow` 保留；audit branch 没有 Build APK workflow run。未修改生产 runtime/schema/build.yml，未合并、未构建/安装 APK、未部署或真机验收。
