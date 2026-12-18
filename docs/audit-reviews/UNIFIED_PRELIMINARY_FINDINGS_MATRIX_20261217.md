@@ -151,7 +151,7 @@
 | U-29 | 01A-003 | 重复 JSON key 双端解析 | **双向 signed fixture 直接验证**：Android API30/34 JSONObject 与 Python json.loads 均 last-key-wins（含 escaped-equivalent key）；HMAC 对折叠后的 effective object 验证，改动最后生效 body/auth 会失败。未发现双端差异或 HMAC bypass；Low / parser hardening |
 | U-30 | 01B-004、01C-F05 | LAN JSON codec 双端执行测试缺口 | **主要测试治理缺口已补齐并确认性重跑**：六种 packet type 的 Android/Python 双向 signed byte fixtures、逐字节相等与对端 decode；Robolectric API21/25/30/34 共 8 executions，0 failure/error/skip；Python 最终 2 tests 通过；schema/HMAC negative matrix 通过。Run #50216938705 completed/success。API35 与真实多路径设备仍待补；U-01 slash/non-BMP 差异独立保留 |
 | U-31 | 01C-F06 | 可选字段控制字符/长度策略不完整 | **双端 API21/25/30/34 验证**：peer_id 拒绝 controls/129 bytes；metadata controls 与 512-char fields、非 fragment message_id 129 bytes 接受，fragment message_id 128-byte cap；Android 入站 message_id 进入 FileLogger 原始 Logcat/内存路径，磁盘仅转义 CR/LF，Rescue2 诊断也仅转义 CR/LF。Low / schema + log hygiene；非 auth bypass，需合并 U-18 评估 |
-| U-32 | 03-008、04A-07 测试主题 | ReceiveGate 并发/取消/窗口测试不足 | 测试治理；不把被降级的运行时主张重新算作漏洞 |
+| U-32 | 03-008、04A-07 测试主题 | ReceiveGate 并发/取消/窗口测试不足 | **具体缺口已补测**：真实 SQLite + production coordinator overload 双线程 gate 竞争，Path A stale commit 后 Path B completion probe 恢复 final ACK、Inbox exactly-once；用户取消后已发送消息的迟到 ACK 语义回归。Run #50218636507：55 tests / 0 fail。U-10 已覆盖窗口边界；真实双 socket/同时不同 fragment 写事务与 04A-07 全仓测试质量审计仍待验证。测试治理，不是运行时漏洞 |
 | U-33 | 01A-004 | Authenticator 全仓调用点、线程池与 PSK overload | 已检查的主要 client/server 设置超时；全仓范围待补 |
 | U-34 | 01A-005 | ECDH Provider 负向测试 | 防御性测试建议；未证实漏洞 |
 | U-35 | 01B-005 | fragment ACK 热路径重复 schema/PRAGMA 检查 | 源码热路径确认；无 benchmark，Low 性能建议 |
