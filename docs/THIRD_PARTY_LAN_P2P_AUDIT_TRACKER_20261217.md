@@ -1116,3 +1116,15 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **未覆盖边界**：API35 真机/Robolectric、第三方 parser/代理、完整 optional-field 组合；U-01 slash escaping 与 non-BMP key ordering 的已知 canonicalization 字节差异不在本阶段正向向量中，仍独立保留。
 - **生产隔离**：固定基线 `b8e3a2d1e84d850856a184c63b5b1957d8258354`；无 runtime 修改、无修复/合并、无 APK build/deploy/install 或真机验收。
 - **下一门槛**：继续 U-31 可选协议字段控制字符/长度约束的 Java/Python 全字段对照与下游消费者审查。
+
+
+## 76. U-30 确认性重跑完成（2026-12-18）
+
+- **重跑目的**：在当前固定审计分支头重新执行 U-30 双向 codec workflow，确认此前第三十七阶段结论可复现；不增加 runtime 变更。
+- **Run**：[50216938705](https://github.com/shua00/rebackmyphone3/actions/runs/50216938705)，head SHA `af79cbb3ff75b9e885bef7efcdd2ac7ddebba622`，`completed / success`；唯一 Job 所有步骤均终态 success。
+- **Android**：JUnit XML 为 `tests=8, failures=0, errors=0, skipped=0`；两项测试分别在 Robolectric API21、25、30、34 执行。Gradle `BUILD SUCCESSFUL in 1m 9s`。
+- **Python**：准备阶段 1 项 parser/schema 测试通过，尚无 Android output 的交叉检查按设计 skip；最终阶段 2 tests / OK，包含 Android 输出逐字节对照和 Python 对 Android 输出的 decode。
+- **Artifact**：[u30-codec-cross-language-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50216938705/artifacts/17191437907)，ID `17191437907`，SHA-256 `61b49424de2f1db08bd68d2e5eff5b9b89714341f6d7f87143faf7baf84fed4a`。
+- **证据边界**：确认六种 packet fixture 的双向 byte equality、对端 decode、unknown extension HMAC 覆盖与本阶段 schema/HMAC negative matrix；不代表 API35 真机、实际 UDP、多路径、第三方 parser 或完整 optional-field 组合已经验证。
+- **生产隔离**：仍以固定基线 `b8e3a2d1e84d850856a184c63b5b1957d8258354` 为准；生产分支 HEAD 核验仍为 `3fd17977792e273d9822a66073762afbdc2f658b`。本次仅在 audit branch 执行与更新审计证据；生产 runtime 未修改，生产 `build.yml` 未触发，未合并、未构建/安装 APK、未部署或真机验收。
+- **下一门槛**：按原计划继续 U-31 可选字段控制字符/长度约束；逐字段比对 Android/Python validator，并追踪日志/UI consumers，区分协议 hardening 与真实下游风险。
