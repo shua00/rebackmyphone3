@@ -1171,3 +1171,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **生产适用性**：LanTransferAuthenticator、LanTransferTcpSession、LanTransferTcpClient、LanTransferTcpListener、LanTransferCredentials 五个 Java 文件 audit/production blobs 完全一致；TrackingService listener provider 调用片段一致。
 - **生产隔离**：仅 audit branch 新增 timeout test、workflow、marker 与报告；生产 runtime/credentials schema/workflow 未修改，生产 build.yml 未触发；未合并、未构建/安装 APK、未部署或真机验收。
 - **下一门槛**：继续 U-34 ECDH Provider 对非 P-256/畸形 EC 公钥的负向行为验证；不预设为可利用漏洞。
+
+
+## 81. U-34 ECDH Provider 非 P-256 / 畸形公钥负向验证完成（2026-12-18）
+
+- **第四十一阶段报告**：docs/audit-reviews/GEMINI_AUDIT_FORTY_FIRST_STAGE_U34_ECDH_PROVIDER_NEGATIVE_20261218.md。
+- **最终 Run**：[50219857908](https://github.com/shua00/rebackmyphone3/actions/runs/50219857908)，head SHA e1ee2d07db30165fa29586e925f93710326cfc11，completed / success；唯一 Job 所有步骤终态 success。
+- **测试结果**：LanTransferPairingCryptoTest **4 tests / 0 failures / 0 errors / 0 skipped**；Gradle BUILD SUCCESSFUL in 43s。
+- **Artifact**：[u34-ecdh-provider-negative-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50219857908/artifacts/17192458303)，ID 17192458303，SHA-256 c146ed3ae9ea34bf0523fed143b242406a7c5fb6bba4fb6d75bb925cf45403。
+- **负向结果**：当前 OpenJDK 17 host JCA provider 拒绝 P-384 remote EC key、RSA SubjectPublicKeyInfo 和 malformed X.509 EC bytes；合法 P-256 initiator/responder derive 正向对照仍通过。
+- **边界**：本轮没有 Android ART/OEM JCA Provider 真机/emulator 执行；Robolectric/JVM 不能替代真实平台 Provider。生产代码没有显式 ECParameterSpec 比较，仍是 defense-in-depth 建议，但当前 provider 未复现跨曲线接受。
+- **SAS bias 校准**：2^32 mod 1,000,000 = 967,296；最大相对偏差约 0.0233%，绝对差约 1/2^32，属极小数学偏差，不构成实用漏洞。
+- **生产适用性/隔离**：LanTransferPairingCrypto.java audit/production blob 完全一致；仅 audit branch 新增测试、workflow、marker 和文档，未修改 runtime、未合并、未触发生产 build、未构建/安装 APK、未部署或真机验收。
+- **评级**：防御性测试建议 / Info-Low；未证实漏洞。
+- **下一门槛**：继续 U-35 fragment ACK 热路径重复 schema/PRAGMA 检查性能核验，先 benchmark 再决定是否进入集中修复。
