@@ -750,3 +750,11 @@
 - Android build skipped（无 Android build input），不计成功；无新 APK。
 - **剩余风险/限制：** Windows 单测中 WSAIoctl 输入长度目前有一行无断言比较表达式，需修成显式断言；POSIX-only HTTP bind conflict 测试在 Windows 被跳过；真实 Armbian 主机当前 `devicefinder.service` 为历史未知版本，必须保持只读，不得停止/重启。
 - 下一步：补齐断言质量；在隔离环境做 systemd unit 静态/模拟验证、SIGTERM/SIGINT 停服与端口释放/SQLite 可重启性；真实主机 smoke 另需明确授权。Stage 0 不 Exit。
+
+ 
+### Run #4097 补充验证（2026-12-18）
+
+- 修复 WSAIoctl 单测 input-buffer length 无断言比较表达式，改为显式 `assertEqual`；提交 `ebf0cfbc29d068331fea62b350dc1a2f8b208956`。
+- Run [#4097](https://github.com/shua00/rebackmyphone3/actions/runs/50281098491) completed/success，10 success、1 skipped、0 failure。Python 767 tests / 2 skipped；Windows Stage-0 6 tests / 1 skipped；Windows 三服务 E2E、Windows server2 lifecycle、Windows/Linux 模拟器、Rescue2 双平台、Armbian package 均通过。Linux 全量测试中的 POSIX HTTP bind-conflict 也通过。
+- Armbian Artifact `17220481415`，123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。Android build skipped（无 Android build input），无新 APK。
+- 本次只补测试断言，不改运行时代码；PR #15 最新 HEAD `ebf0cfbc29d068331fea62b350dc1a2f8b208956`，Draft/Open/未合并。下一项审计为隔离 POSIX SIGTERM/SIGINT 进程关闭与 systemd unit 行为；生产 `devicefinder.service` 继续只读。
