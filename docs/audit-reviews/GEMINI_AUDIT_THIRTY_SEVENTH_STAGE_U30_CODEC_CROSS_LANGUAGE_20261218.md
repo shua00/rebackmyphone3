@@ -1,0 +1,73 @@
+# Gemini 第三十七阶段：U-30 LAN P2P JSON codec 双向执行覆盖补齐（2026-12-18）
+
+## 1. 结论
+
+U-30 合并了 01B-004 与 01C-F05，原主张是缺少真实 Android/Python 双向执行测试。本阶段新增跨语言向量生成、Android decode/encode、Python decode 的闭环护栏。
+
+**在 ASCII canonicalization 域内，六种 LAN P2P packet type 的 Android/Python 双向 wire bytes 完全一致，双方都能解码对端输出；扩展字段确实参与 HMAC，schema 负例与扩展字段篡改均被拒绝。** 因此 U-30 的主要测试治理缺口已补齐，范围限定为 Robolectric API21/25/30/34 与本阶段定义的 fixtures。
+
+本阶段不覆盖 API35 真机，也不把 U-01 已确认的 slash escaping / non-BMP object-key sorting 字节差异当作通过；它们继续独立追踪。
+
+## 2. 新增测试资产
+
+- `app/src/test/java/com/example/devicefinder/LanP2pProtocolCrossLanguageAuditTest.java`
+- `tests/test_u30_codec_cross_language_audit.py`
+- `.github/workflows/u30-codec-cross-language-audit.yml`
+- marker `.audit/U30_CODEC_CROSS_LANGUAGE_RUN`
+
+### 双向执行路径
+
+1. Python 使用生产 `encode_packet()` 生成六种 signed fixtures。
+2. Android 生产 `LanP2pProtocol.decode()` 读取 Python 原始字节；Android 生产 `LanP2pProtocol.encode()` 再生成同一 packet。
+3. 对每种 packet，测试逐字节比较 Python 与 Android 输出；Android 输出写入独立目录。
+4. Python 生产 `decode_packet()` 再读取 Android 生成的字节并验证语义。
+5. Android Robolectric 分别在 API21、25、30、34 执行。
+
+### 六种 packet type
+
+- `peer.hello`
+- `peer.ack`
+- `chat.message`
+- `chat.ack`
+- `chat.fragment`
+- `chat.fragment.ack`
+
+每种 packet 都包含同一组 ASCII common identity fields 与嵌套未知扩展 `x_audit`（object + array + boolean + integer），覆盖递归 canonicalization 和未知字段 HMAC 覆盖。
+
+### 负向 schema/HMAC 矩阵
+
+Python 生成 HMAC 正确但 schema 无效的签名包，Android/Python 都应拒绝：
+- peer.hello 的 `challenge_only` 类型错误；
+- peer.ack 的 `reply_nonce` 类型错误；
+- chat.ack 的 status 非 `stored`；
+- chat.fragment 的 index 超出 count；
+- chat.fragment.ack 的 status 非 `received`；
+- 非整数 `created_at_ms`。
+
+另将有效包的未知扩展字段 `x_audit.k` 改值而不重签，Android/Python 均以 authentication failure 拒绝，证明 unknown extension 被纳入 HMAC。
+
+## 3. 执行结果
+
+- 最终 Run：[50200508294](https://github.com/shua00/rebackmyphone3/actions/runs/50200508294)
+- head SHA：`04bbfee06f99e5dcc11ef24dc2831b19a933115d`
+- 状态：`completed / success`；唯一 Job 的全部步骤终态 success。
+- Gradle：`BUILD SUCCESSFUL in 50s`。
+- Android：2 个 JUnit 方法 × API21/25/30/34 = **8 executions / 0 failures / 0 errors / 0 skipped**。
+- Python 准备阶段：1 项生产 parser/schema 测试通过；Android output 尚未生成的交叉检查按设计 skip。
+- Python 最终阶段：**2 tests / OK**，包括全部六种 Python 自测与 Android output 双向字节比较/解码。
+- Artifact：[u30-codec-cross-language-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50200508294/artifacts/17184895638)，ID `17184895638`，SHA-256 `d8ad7afdaf550a30eec2fe6896645e963c6ca6d51afbeabce91f2581a0d2b619`。
+
+## 4. 证据边界
+
+- **已证明**：六种 ASCII packet fixtures 的 Android/Python 双向 byte equality；对端 decode 成功；nested unknown extension 被签名覆盖；六类 schema/HMAC negative cases 在两端拒绝。
+- **未证明**：U-01 slash escaping 与 non-BMP key ordering 已知差异的修复。它们不属于本阶段正向 byte-equality fixtures，仍是独立 canonicalization 缺陷。
+- **未覆盖**：Android API35 Robolectric/真机；实际 UDP socket、Wi-Fi/hotspot/VPN 多路径；第三方 JSON parser/代理；全部可选字段组合和超大边界。
+- **不等同**：本阶段是生产 codec 类的真实双向字节/HMAC执行，不是设备间网络集成测试或 OEM 现场验收。
+
+## 5. 评级与后续
+
+- U-30：测试治理缺口在六种 packet type 与 API21/25/30/34 范围内关闭；不属于运行时漏洞。
+- U-01：slash escaping 与非 BMP key ordering 仍保留独立协议字节差异，不能因 U-30 harness 成功而关闭。
+- API35 目标设备需后续现场验证或在受支持的 Robolectric 版本升级后补测。
+- 固定审计源码基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。未修改生产 runtime、未修复、未合并、未构建/安装 APK、未部署或真机验收。
+- 下一项：U-31 可选协议字段控制字符/长度约束；逐字段比较 Java/Python validator 与日志/UI consumers，避免把 schema hardening 直接夸大为 auth bypass。
