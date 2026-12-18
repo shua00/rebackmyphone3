@@ -4,7 +4,6 @@ import static org.junit.Assert.*;
 
 import android.net.LinkProperties;
 import android.net.Network;
-import android.net.NetworkCapabilities;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -49,12 +48,9 @@ public class LanWifiAvailableOptimisticMembershipAuditTest {
                 lifecycle.reconcileCompletePlan(Collections.singletonList(stable));
             }
 
-            NetworkCapabilities wifiVpnOverlay = new NetworkCapabilities();
-            wifiVpnOverlay.addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
-            wifiVpnOverlay.addTransportType(NetworkCapabilities.TRANSPORT_VPN);
             assertFalse("Wi-Fi transport carried by a VPN overlay is not a LAN Wi-Fi path",
-                    LanNetworkPath.isWifiLanNetwork(wifiVpnOverlay));
-            if (filter.shouldRefreshForCapabilities(callbackNetwork, wifiVpnOverlay)) {
+                    LanNetworkPath.isWifiLanTransport(true, true));
+            if (filter.shouldRefreshForWifiLanMembership(callbackNetwork, false)) {
                 refreshRequests++;
                 lifecycle.reconcileCompletePlan(Collections.singletonList(stable));
             }
@@ -64,7 +60,7 @@ public class LanWifiAvailableOptimisticMembershipAuditTest {
             assertFalse("VPN LinkProperties cannot request another LAN path refresh",
                     filter.shouldRefreshForLinkProperties(callbackNetwork, new LinkProperties()));
             assertFalse("repeated VPN capabilities must not request another refresh",
-                    filter.shouldRefreshForCapabilities(callbackNetwork, wifiVpnOverlay));
+                    filter.shouldRefreshForWifiLanMembership(callbackNetwork, false));
 
             assertSame("same complete Path Set must reuse the exact immutable Snapshot",
                     initial, lifecycle.currentSnapshot());
@@ -87,12 +83,10 @@ public class LanWifiAvailableOptimisticMembershipAuditTest {
         Network network = ShadowNetwork.newInstance(2402);
         assertTrue(filter.onAvailable(network));
 
-        NetworkCapabilities wifiOnly = new NetworkCapabilities();
-        wifiOnly.addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
-        assertTrue(LanNetworkPath.isWifiLanNetwork(wifiOnly));
+        assertTrue(LanNetworkPath.isWifiLanTransport(true, false));
         assertFalse("onAvailable already records Wi-Fi membership",
-                filter.shouldRefreshForCapabilities(network, wifiOnly));
-        assertFalse(filter.shouldRefreshForCapabilities(network, wifiOnly));
+                filter.shouldRefreshForWifiLanMembership(network, true));
+        assertFalse(filter.shouldRefreshForWifiLanMembership(network, true));
         assertTrue(filter.onLost(network));
         assertFalse(filter.onLost(network));
     }
