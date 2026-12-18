@@ -1,1 +1,1 @@
-U-26 isolated audit trigger. Never copy to production.
+U-26 isolated audit trigger after correcting the expected oldest-entry eviction assertion. Never copy to production.
