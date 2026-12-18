@@ -1,0 +1,74 @@
+name: U-29 Android Python duplicate JSON key parity audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U29_DUPLICATE_JSON_KEY_RUN
+permissions:
+  contents: read
+jobs:
+  u29-duplicate-json-key:
+    name: Verify Android and Python duplicate-key/HMAC semantics
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare evidence directories
+        run: mkdir -p build/u29-fixtures build/u29-android-output
+      - name: Generate Python signed duplicate-key fixtures and test Python parser
+        shell: bash
+        run: |
+          set -o pipefail
+          export U29_FIXTURE_DIR="$GITHUB_WORKSPACE/build/u29-fixtures"
+          export U29_ANDROID_OUTPUT_DIR="$GITHUB_WORKSPACE/build/u29-android-output"
+          python -m unittest discover -s tests -p 'test_u29_duplicate_json_key_audit.py' -v 2>&1 | tee build/u29-python-prepare.log
+      - name: Run Android parser against Python fixtures and export Android fixtures
+        shell: bash
+        run: |
+          set -o pipefail
+          export U29_FIXTURE_DIR="$GITHUB_WORKSPACE/build/u29-fixtures"
+          export U29_ANDROID_OUTPUT_DIR="$GITHUB_WORKSPACE/build/u29-android-output"
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanP2pProtocolDuplicateKeyAuditTest \
+            --tests com.example.devicefinder.LanP2pProtocolTest \
+            --stacktrace 2>&1 | tee build/u29-android.log
+      - name: Verify Android-generated fixtures with Python parser
+        shell: bash
+        run: |
+          set -o pipefail
+          export U29_FIXTURE_DIR="$GITHUB_WORKSPACE/build/u29-fixtures"
+          export U29_ANDROID_OUTPUT_DIR="$GITHUB_WORKSPACE/build/u29-android-output"
+          python -m unittest discover -s tests -p 'test_u29_duplicate_json_key_audit.py' -v 2>&1 | tee build/u29-python-final.log
+      - name: Upload U-29 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u29-duplicate-json-key-evidence
+          path: |
+            build/u29-fixtures/**
+            build/u29-android-output/**
+            build/u29-python-prepare.log
+            build/u29-android.log
+            build/u29-python-final.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
