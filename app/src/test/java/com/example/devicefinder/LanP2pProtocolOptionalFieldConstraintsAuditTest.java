@@ -42,9 +42,17 @@ public class LanP2pProtocolOptionalFieldConstraintsAuditTest {
             assertTrue(name, decoded.getString("type").startsWith("chat."));
             if ("controls-all-metadata".equals(name)) {
                 assertTrue(decoded.getString("message_id").contains(String.valueOf((char) 1)));
+                assertTrue(decoded.getString("sender_peer_type").contains(String.valueOf((char) 0x7f)));
                 assertTrue(decoded.getString("display_name").contains(String.valueOf((char) 0x85)));
                 assertTrue(decoded.getString("service_id").contains(String.valueOf((char) 0x1f)));
+                assertTrue(decoded.getString("network_scope").contains(String.valueOf((char) 1)));
             }
+            if ("long-display-name".equals(name)) assertEquals(512, decoded.getString("display_name").length());
+            if ("long-service-id".equals(name)) assertEquals(512, decoded.getString("service_id").length());
+            if ("long-sender-peer-type".equals(name)) assertEquals(512, decoded.getString("sender_peer_type").length());
+            if ("long-network-scope".equals(name)) assertEquals(512, decoded.getString("network_scope").length());
+            if (name.startsWith("long-message-id-")) assertEquals(129, decoded.getString("message_id").length());
+            if ("fragment-message-id-128".equals(name)) assertEquals(128, decoded.getString("message_id").length());
             decoded.remove("auth");
             byte[] androidRaw = LanP2pProtocol.encode(decoded, SECRET);
             Files.write(Paths.get(outputDir, name + ".json"), androidRaw);
