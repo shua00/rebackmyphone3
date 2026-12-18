@@ -147,7 +147,7 @@
 
 | 新编号 | 来源 | 主题 | 当前结论 |
 |---|---|---|---|
-| U-28 | 01B-003、PENDING-04A-01 | 通用 Outbox recovery loader 未保持 endpoint provenance/pinning；scan 后新 suspect endpoint 可能覆盖消息历史 endpoint | 固定基线调用链确认；专用 fragment loader 有历史 endpoint pinning，通用 loader/服务入口未沿用；loopback harness 已编写未运行，Medium |
+| U-28 | 01B-003、PENDING-04A-01 | 通用 Outbox recovery loader 未保持 endpoint provenance/pinning；scan 后新 suspect endpoint 可能覆盖消息历史 endpoint | **三服务真实 recovery worker SQLite/UDP loopback 集成复现**：chat.py/rescue2.py/server2.py scan→batch→resume→UDP sender 真实运行，竞态仅由 due_peer_loader seam 注入；active lease 正向控制通过。Medium；非 Android/Windows/Armbian/OEM 真机验收 |
 | U-29 | 01A-003 | 重复 JSON key 双端解析 | 未决；unknown fields 纳入 HMAC 已确认，不是 HMAC bypass |
 | U-30 | 01B-004、01C-F05 | LAN JSON codec 双端执行测试缺口 | 测试治理；与 U-01 的协议字节差异分开 |
 | U-31 | 01C-F06 | 可选字段控制字符/长度策略不完整 | U-18 扩展；局部 schema hardening，未证实 auth bypass |
