@@ -45,6 +45,8 @@ jobs:
             --tests com.example.devicefinder.LanChatAckIngressReceiptTest \
             --tests com.example.devicefinder.LanChatStoreCachedRouteTest \
             --tests com.example.devicefinder.LanChatFragmentWindowPolicyTest \
+            --tests com.example.devicefinder.LanChatFragmentReceiveCoordinatorTest \
+            --tests com.example.devicefinder.LanChatStoreDeliveredFragmentTest \
             --tests com.example.devicefinder.TrackingServiceCrossCallbackReconciliationTest \
             --tests com.example.devicefinder.TrackingServicePathGenerationRaceTest \
             --stacktrace 2>&1 | tee build/u26-android-cross-module.log
@@ -58,6 +60,8 @@ jobs:
               --tests com.example.devicefinder.LanChatAckIngressReceiptTest \
               --tests com.example.devicefinder.LanChatStoreCachedRouteTest \
               --tests com.example.devicefinder.LanChatFragmentWindowPolicyTest \
+            --tests com.example.devicefinder.LanChatFragmentReceiveCoordinatorTest \
+            --tests com.example.devicefinder.LanChatStoreDeliveredFragmentTest \
               --tests com.example.devicefinder.TrackingServiceCrossCallbackReconciliationTest \
               --tests com.example.devicefinder.TrackingServicePathGenerationRaceTest \
               --stacktrace 2>&1 | tee -a build/u26-android-cross-module.log
