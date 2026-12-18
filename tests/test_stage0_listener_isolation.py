@@ -290,10 +290,20 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     (server_udp, server_proc), (chat_udp, chat_proc), (rescue_udp, rescue_proc)):
                     _wait_udp_bound(port, process)
 
-                _wait_active_peer_routes(
-                    code_dir / "chat_dedup.sqlite3", "server2",
-                    {"chat.py": ("127.0.0.1", chat_udp),
-                     "rescue2": ("127.0.0.1", rescue_udp)})
+                try:
+                    _wait_active_peer_routes(
+                        code_dir / "chat_dedup.sqlite3", "server2",
+                        {"chat.py": ("127.0.0.1", chat_udp),
+                         "rescue2": ("127.0.0.1", rescue_udp)})
+                except AssertionError as exc:
+                    diagnostics = []
+                    for label, log_handle in (
+                            ("server2", server_log), ("chat.py", chat_log),
+                            ("rescue2", rescue_log)):
+                        log_handle.flush()
+                        log_handle.seek(0)
+                        diagnostics.append("[{}]\\n{}".format(label, log_handle.read()))
+                    self.fail("{}\\n\\n{}".format(exc, "\\n\\n".join(diagnostics)))
                 _wait_active_peer_routes(
                     chat_db, "chat.py",
                     {"server2": ("127.0.0.1", server_udp),
@@ -700,6 +710,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 rescue_log.close()
 
 
+    @unittest.skipUnless(os.name == "posix", "POSIX process-exit behavior; Windows listener gate is separate")
     def test_server2_business_http_port_conflict_is_detected_and_state_is_observable(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-port-conflict-") as tmp:
             work = Path(tmp)
