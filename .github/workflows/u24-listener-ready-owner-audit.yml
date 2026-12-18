@@ -1,0 +1,55 @@
+name: U-24 listener READY resource owner audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U24_LISTENER_READY_OWNER_RUN
+permissions:
+  contents: read
+jobs:
+  u24-listener-ready-owner:
+    name: Verify listener READY and ResourceOwner gate
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare evidence directory
+        run: mkdir -p build
+      - name: Run U-24 listener owner tests
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanListenerReadyResourceOwnerAuditTest \
+            --stacktrace 2>&1 | tee build/u24-listener-owner-java.log
+          python -m unittest discover -s tests -p 'test_u24_listener_ready_owner_audit.py' -v 2>&1 | tee build/u24-listener-owner-python.log
+      - name: Upload U-24 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u24-listener-ready-owner-evidence
+          path: |
+            build/u24-listener-owner-java.log
+            build/u24-listener-owner-python.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
