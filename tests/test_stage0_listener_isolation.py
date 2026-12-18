@@ -111,17 +111,22 @@ def _wait_active_peer_routes(database, scope, expected, timeout=12):
 class Stage0ListenerIsolationTests(unittest.TestCase):
     def test_windows_udp_listener_disables_icmp_connection_reset(self):
         class FakeSocket:
-            def __init__(self):
-                self.calls = []
+            def fileno(self):
+                return 123
 
-            def ioctl(self, command, enabled):
-                self.calls.append((command, enabled))
-
-        fake = FakeSocket()
+        fake_wsa_ioctl = mock.Mock(return_value=0)
+        fake_ws2_32 = mock.Mock(WSAIoctl=fake_wsa_ioctl)
+        fake_ws2_32.WSAGetLastError.return_value = 0
         with mock.patch("lan_p2p_core.os.name", "nt"), \
-             mock.patch("lan_p2p_core.socket.SIO_UDP_CONNRESET", 0x9800000C, create=True):
-            self.assertTrue(configure_udp_listener_socket(fake))
-        self.assertEqual([(0x9800000C, False)], fake.calls)
+             mock.patch("lan_p2p_core.socket.SIO_UDP_CONNRESET", 0x9800000C, create=True), \
+             mock.patch("lan_p2p_core.ctypes.WinDLL", return_value=fake_ws2_32, create=True):
+            self.assertTrue(configure_udp_listener_socket(FakeSocket()))
+        self.assertEqual(123, fake_wsa_ioctl.call_args.args[0])
+        self.assertEqual(0x9800000C, fake_wsa_ioctl.call_args.args[1])
+        disabled = fake_wsa_ioctl.call_args.args[2]
+        self.assertEqual(0, __import__("ctypes").cast(
+            disabled, __import__("ctypes").POINTER(__import__("ctypes").c_ulong)).contents.value)
+        fake_wsa_ioctl.call_args.args[3] == __import__("ctypes").sizeof(__import__("ctypes").c_ulong)
 
     def test_non_windows_udp_listener_configuration_is_unchanged(self):
         class FakeSocket:
