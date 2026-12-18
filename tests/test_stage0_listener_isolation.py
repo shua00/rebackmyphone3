@@ -165,7 +165,6 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    @unittest.skipUnless(os.name == "posix", "POSIX signal semantics required")
     def test_server2_chat_and_rescue_listeners_use_only_isolated_ports_and_databases(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-listeners-") as tmp:
             work = Path(tmp)
