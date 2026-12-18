@@ -1199,3 +1199,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **评级**：Low 性能治理建议，不是正确性/安全漏洞。microbenchmark 不是真实 UDP end-to-end，也未测 Windows/Armbian/多服务 DB contention；暂不修改 runtime，集中修复阶段再决定 schema-ready cache/初始化边界。
 - **生产隔离**：仅 audit branch 新增 benchmark test/workflow/marker/report；生产 runtime 与 build.yml 未修改/未触发，未合并、未构建/安装 APK、未部署或真机验收。
 - **下一门槛**：继续 U-36；将 U-35 保留为可量化的 Low 性能项。
+
+
+## 83. U-36 ACK endpoint process-local lock 与服务 scope 隔离验证完成（2026-12-18）
+
+- **第四十三阶段报告**：docs/audit-reviews/GEMINI_AUDIT_FORTY_THIRD_STAGE_U36_ACK_ENDPOINT_PROCESS_LOCK_20261218.md。
+- **最终 Run**：[50220917292](https://github.com/shua00/rebackmyphone3/actions/runs/50220917292)，head SHA 6019df0754d85333d6bdc9fbd83b1ad3f42490e6，completed / success；唯一 Job 所有步骤终态 success。
+- **测试结果**：2 Python tests / OK；真实 multiprocessing spawn 子进程 + file-backed SQLite。
+- **Artifact**：[u36-ack-endpoint-process-lock-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50220917292/artifacts/17192643619)，ID 17192643619，SHA-256 1d57d7c4f86fb25d2ecb6a81a270564332e928ec36c83bb5b305db2d60815958。
+- **机制复现**：同 scope 同 DB 时，进程 A 持有 module-level threading.RLock 并停在 sendto→successful endpoint commit 窗口；spawn 子进程 B 不受该 RLock 阻塞，查询时读到 endpoint 尚未提交而返回 false；同进程 ACK reader 则等待锁，commit 后返回 true。跨进程锁边界确认。
+- **当前部署隔离**：生产 chat.py 默认 chat_history.sqlite3 / scope chat.py；rescue2.py 与 server2.py 默认共用 chat_dedup.sqlite3，但 sender_scope/receiver_scope 分别为 rescue2/server2。ACK endpoint query/write 带 sender_scope；peer upsert 带 receiver_scope + peer_id。共享文件不等于共享记录。
+- **结论/评级**：Low 条件性 concurrency boundary；当前 intended server2+rescue2 双服务 topology 未发现跨服务竞争。只有同 sender_scope 多进程共用 DB 时才适用；未来如支持该部署方式，需 DB lease/claim token 或跨进程锁，不能依赖 RLock。
+- **生产适用性**：当前生产 core 的 send_outgoing_packet/outgoing_ack_endpoint_matches/record_successful_send_endpoint 与 audit 函数体一致；生产服务 DB paths/scopes 已核验。
+- **生产隔离**：仅 audit branch 新增 multiprocessing tests、workflow、marker、报告；未修改 runtime/schema/build workflow，未触发生产 build，未合并、未构建/安装 APK、未部署或真机验收。
+- **下一门槛**：继续 U-37；不把当前双服务共享文件误报为跨进程数据竞争漏洞。
