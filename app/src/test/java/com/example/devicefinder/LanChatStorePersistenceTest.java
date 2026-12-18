@@ -1043,6 +1043,49 @@ public class LanChatStorePersistenceTest {
         } finally { c.close(); }
     }
 
+
+    @Test
+    public void lateAuthenticatedAckCanCompleteAlreadySentMessageAfterUserCancellation() {
+        long now = System.currentTimeMillis();
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "cancelled-but-delivered", new InetSocketAddress("192.0.2.88", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "late-ack-after-cancel", "desktop-peer", "already sent body", now, routes));
+        assertTrue(store.markAttempt(
+                "late-ack-after-cancel", "cancelled-but-delivered", "192.0.2.88:8888", ""));
+        assertTrue(store.recordSuccessfulSendEndpoint(
+                "late-ack-after-cancel", "cancelled-but-delivered", "192.0.2.88:8888"));
+
+        // User cancellation prevents future retries; it cannot retract a datagram
+        // already accepted by the network and does not invalidate a later authenticated ACK.
+        assertTrue(store.cancelPendingMessage("late-ack-after-cancel"));
+        assertEquals(0, store.loadPending(10).size());
+        Cursor cancelled = store.getReadableDatabase().rawQuery(
+                "SELECT state,terminal_reason FROM lan_outbox WHERE message_id=?",
+                new String[]{"late-ack-after-cancel"});
+        try {
+            assertTrue(cancelled.moveToFirst());
+            assertEquals("expired", cancelled.getString(0));
+            assertEquals("cancelled", cancelled.getString(1));
+        } finally {
+            cancelled.close();
+        }
+
+        assertTrue("a late authenticated ACK may prove the already-sent message was delivered",
+                store.acknowledge("late-ack-after-cancel", "cancelled-but-delivered"));
+        Cursor delivered = store.getReadableDatabase().rawQuery(
+                "SELECT state,terminal_reason FROM lan_outbox WHERE message_id=?",
+                new String[]{"late-ack-after-cancel"});
+        try {
+            assertTrue(delivered.moveToFirst());
+            assertEquals("delivered", delivered.getString(0));
+            assertEquals("", delivered.getString(1));
+        } finally {
+            delivered.close();
+        }
+        assertTrue(store.allTargetsAcked("late-ack-after-cancel"));
+    }
+
     @Test
     public void terminalOutboxCleanupNeverDeletesPendingRows() {
         long now = System.currentTimeMillis();
