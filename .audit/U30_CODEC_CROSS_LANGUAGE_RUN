@@ -1,1 +1,1 @@
-U-30 final run: six packet types, nested extension HMAC coverage, signed-invalid schema matrix, API21/25/30/34. Never copy to production.
+U-30 run: execute six packet types and schema/HMAC negative matrix bidirectionally. Never copy to production.
