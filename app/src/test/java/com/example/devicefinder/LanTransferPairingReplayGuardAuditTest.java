@@ -50,6 +50,15 @@ public class LanTransferPairingReplayGuardAuditTest {
             assertEquals(LanTransferPairingControlProtocol.Type.RESPONSE, positiveResponse.type);
             assertEquals(1, pairingRequests.get());
 
+            // A legitimate CANCEL for an existing session remains accepted at sequence 2.
+            LanTransferPairingControlProtocol.Message activeCancel =
+                    new LanTransferPairingControlProtocol.Message(
+                            LanTransferPairingControlProtocol.Type.CANCEL,
+                            beforeFlood.request.sessionId, PREFLIGHT, LOCAL, 2L, new byte[0]);
+            sendAndRequireSilentClose(host.getBoundPort(), activeCancel);
+            assertTrue("valid active-session cancellation still removes the pending session",
+                    host.pendingSessions().isEmpty());
+
             // One positive-control session already occupies a replay slot. 255 distinct
             // syntactically valid, empty-payload CANCELs from an unpaired sender fill 256.
             for (int i = 0; i < 255; i++) {
