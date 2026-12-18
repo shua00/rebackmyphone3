@@ -1,0 +1,39 @@
+name: U-37 chat.py retry display-name consistency audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U37_CHAT_RETRY_DISPLAY_NAME_RUN
+permissions:
+  contents: read
+jobs:
+  u37-chat-retry-display-name:
+    name: Execute initial and retry sender display-name paths
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Execute chat.py initial/short-retry/fragment-retry paths
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/u37
+          python -m unittest discover -s tests -p 'test_u37_chat_retry_display_name_audit.py' -v 2>&1 | tee build/u37-display-name.log
+      - name: Upload U-37 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u37-chat-retry-display-name-evidence
+          path: |
+            build/u37-display-name.log
+          if-no-files-found: error
+          retention-days: 14
