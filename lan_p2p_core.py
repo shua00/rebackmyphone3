@@ -5,20 +5,33 @@ import sqlite3
 import threading
 import time
 import socket
+import ctypes
 
 
 def configure_udp_listener_socket(sock):
-    """Disable Windows UDP ICMP reset delivery so unreachable peers cannot kill recvfrom."""
+    """Disable Windows UDP ICMP reset delivery using the Winsock WSAIoctl API."""
     if os.name != "nt":
         return False
-    # CPython builds do not consistently export SIO_UDP_CONNRESET even
-    # though Winsock supports the control code. Use the documented Winsock
-    # value as a compatibility fallback on Windows.
+    # Python's socket.ioctl wrapper only supports a small set of controls
+    # (not SIO_UDP_CONNRESET). Call the Winsock API directly instead.
     command = getattr(socket, "SIO_UDP_CONNRESET", 0x9800000C)
-    ioctl = getattr(sock, "ioctl", None)
-    if not callable(ioctl):
-        raise OSError("Windows UDP socket does not expose ioctl for SIO_UDP_CONNRESET")
-    ioctl(command, False)
+    ws2_32 = ctypes.WinDLL("Ws2_32.dll", use_last_error=True)
+    wsa_ioctl = ws2_32.WSAIoctl
+    wsa_ioctl.argtypes = [
+        ctypes.c_size_t, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+        ctypes.c_void_p, ctypes.c_void_p,
+    ]
+    wsa_ioctl.restype = ctypes.c_int
+    disabled = ctypes.c_ulong(0)
+    bytes_returned = ctypes.c_ulong(0)
+    result = wsa_ioctl(
+        sock.fileno(), command, ctypes.byref(disabled), ctypes.sizeof(disabled),
+        None, 0, ctypes.byref(bytes_returned), None, None)
+    )
+    if result == -1:
+        error = ws2_32.WSAGetLastError()
+        raise OSError(error, "WSAIoctl(SIO_UDP_CONNRESET) failed")
     return True
 
 
