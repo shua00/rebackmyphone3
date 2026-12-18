@@ -45,6 +45,7 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
 
     @Test public void twoSqliteHelpersCannotUnionConcurrentFixedRecipientSnapshots()
             throws Exception {
+        final long createdAt = System.currentTimeMillis();
         Map<String, InetSocketAddress> routeA = Collections.singletonMap(
                 "android-u26-peer-a", new InetSocketAddress("192.168.1.10", 8888));
         Map<String, InetSocketAddress> routeB = Collections.singletonMap(
@@ -81,7 +82,7 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
             assertTrue("idempotent re-entry with a third peer cannot expand the snapshot",
                     second.enqueueWithRecipientSnapshot("u26-cross-helper-outbox",
                             "android-u26-sender", "same immutable payload",
-                            1_700_000_000_001L, Collections.singletonMap(
+                            createdAt + 1L, Collections.singletonMap(
                                     "android-u26-peer-c",
                                     new InetSocketAddress("192.168.1.12", 8888))));
             assertEquals(1, second.loadTargets("u26-cross-helper-outbox").size());
@@ -94,6 +95,7 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
 
     @Test public void concurrentInboxCopiesAcrossIndependentHelpersCommitOneDurableRow()
             throws Exception {
+        final long createdAt = System.currentTimeMillis();
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService workers = Executors.newFixedThreadPool(2);
@@ -103,14 +105,14 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
                 if (!start.await(5, TimeUnit.SECONDS)) return false;
                 return first.storeIncoming("android:u26-receiver", "android-u26-sender",
                         "u26-cross-helper-inbox", "same authenticated payload",
-                        "sender", 1_700_000_000_000L, "12:00:00");
+                        "sender", createdAt, "12:00:00");
             });
             Future<Boolean> b = workers.submit(() -> {
                 ready.countDown();
                 if (!start.await(5, TimeUnit.SECONDS)) return false;
                 return second.storeIncoming("android:u26-receiver", "android-u26-sender",
                         "u26-cross-helper-inbox", "same authenticated payload",
-                        "sender", 1_700_000_000_000L, "12:00:00");
+                        "sender", createdAt, "12:00:00");
             });
             assertTrue(ready.await(5, TimeUnit.SECONDS));
             start.countDown();
@@ -119,7 +121,7 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
             assertEquals(1, first.loadUndisplayedIncoming("android:u26-receiver", 10).size());
             assertFalse(second.storeIncoming("android:u26-receiver", "android-u26-sender",
                     "u26-cross-helper-inbox", "conflicting payload", "sender",
-                    1_700_000_000_000L, "12:00:00"));
+                    createdAt, "12:00:00"));
             assertEquals(1, second.loadUndisplayedIncoming("android:u26-receiver", 10).size());
         } finally {
             start.countDown();
@@ -130,6 +132,7 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
 
     @Test public void attemptReservationIsCompareAndSetAcrossIndependentHelpers()
             throws Exception {
+        final long now = System.currentTimeMillis();
         Map<String, InetSocketAddress> route = Collections.singletonMap(
                 "android-u26-cas-peer", new InetSocketAddress("192.168.1.20", 8888));
         assertTrue(first.enqueueWithRecipientSnapshot("u26-cross-helper-reservation",
