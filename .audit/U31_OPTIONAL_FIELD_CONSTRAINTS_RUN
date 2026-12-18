@@ -1,1 +1,1 @@
-U-31 final verification: API21/25/30/34, C0/C1 metadata controls, 512-byte optional strings, per-type message_id 128-byte boundary, peer ID rejection. Never copy to production.
+U-31 final run: API21/25/30/34, control and length matrix, peer ID rejection, and FileLogger memory/disk newline sink behavior. Never copy to production.
