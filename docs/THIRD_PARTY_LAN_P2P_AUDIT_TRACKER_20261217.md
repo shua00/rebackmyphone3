@@ -1086,3 +1086,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **结论/评级**：Medium / pairing control plane availability DoS。单一未配对 sender 可通过不同 UUID 的未知 session CANCEL 消耗全局 256 槽；新的合法 pairing REQUEST 在槽位到期前 fail-closed。需要能访问 pairing TCP listener 并知道本机 peer ID/端口；本阶段不证明互联网可达，也不是认证绕过或凭据泄露。活动 session 的递增序列 CANCEL 仍能正常 ACK。
 - **生产隔离**：生产 runtime 源码未修改；生产分支与 `3fd17977792e273d9822a66073762afbdc2f658b` 仍 identical、ahead 0 / behind 0；生产 `build.yml` 未触发，无 APK build/deploy/install 或真机验收。
 - **下一门槛**：U-28 已完成三服务真实恢复 worker SQLite/UDP loopback 集成（§45）；U-29 本阶段双向 duplicate-key/HMAC fixtures 已完成，继续 U-30 LAN JSON codec 双端执行覆盖完整性审计。U-26 跨端多路径 socket 与 OEM 真机证据仍保留 Pending；U-27 暂不单独修复，等待全量发现归并。
+
+
+## 74. U-29 重复 JSON key 双端解析与 HMAC 语义验证完成（2026-12-18）
+
+- **第三十六阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_THIRTY_SIXTH_STAGE_U29_DUPLICATE_JSON_KEY_20261218.md`，提交 `47be820d3101bce0962e2779fdfcbd45b3b290b4`。
+- **测试实现**：`LanP2pProtocolDuplicateKeyAuditTest.java` + `test_u29_duplicate_json_key_audit.py` + 专用 workflow `.github/workflows/u29-duplicate-json-key-audit.yml`；Python→Android 和 Android→Python 双向传递相同签名重复键 fixtures，Android Robolectric API30/34。
+- **验证结果**：两端均采用 last-key-wins；escaped-equivalent JSON key 也按解码后的 key 名覆盖。重复 type/body/auth 的后值生效，HMAC 对折叠后的 effective object 校验；改动最后生效 body 或 auth 而不重签，两端均拒绝。未发现 parser mismatch 或 HMAC bypass。
+- **最终 Run**：[50199807120](https://github.com/shua00/rebackmyphone3/actions/runs/50199807120)，head SHA `1f6ee0a0e01274f248c9d1f7bd440af753fdd180`，`completed / success`；Gradle `BUILD SUCCESSFUL in 54s`；Android 2 方法 × API30/34 = **4 executions / 0 failures / 0 errors / 0 skipped**；Python final 2 tests / OK；唯一 Job 所有步骤终态 success。
+- **Artifact**：[u29-duplicate-json-key-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50199807120/artifacts/17182014823)，ID `17182014823`，SHA-256 `196922c593ab3f0443cc17d2824e97dacadafbe095db24c8ae56ed6e83df2f74`。
+- **失败归因**：Run 50199274420 为 workflow 在 Python fixture 准备阶段过早检查 Android 输出目录；Run 50199354716、50199426281 为 Maven Central 对 jsr305 依赖返回 HTTP 429。最终 workflow 修正 fixture 顺序、加入一次有界 Gradle retry 后成功；不是 runtime parser failure。
+- **结论/评级**：Low / parser hardening。重复键不是双端差异或 HMAC bypass；它使语义相同 packet 存在多种 raw JSON 表示，未来可考虑拒绝重复键，但需要协议兼容性评估。本阶段不实施 runtime 改动。
+- **生产隔离**：固定基线 `b8e3a2d1e84d850856a184c63b5b1957d8258354`；只新增审计测试、workflow、marker、报告和文档；未修改 runtime、未修复、未合并、未构建/安装 APK、未部署或真机验收。
+- **下一门槛**：继续 U-30 LAN JSON codec 双端执行覆盖完整性审计；U-01 slash escaping 与 non-BMP key ordering 的既有 canonicalization 差异独立保留，不与 U-29 混为一项。
