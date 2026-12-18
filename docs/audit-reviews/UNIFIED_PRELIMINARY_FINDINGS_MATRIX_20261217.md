@@ -153,7 +153,7 @@
 | U-31 | 01C-F06 | 可选字段控制字符/长度策略不完整 | **双端 API21/25/30/34 验证**：peer_id 拒绝 controls/129 bytes；metadata controls 与 512-char fields、非 fragment message_id 129 bytes 接受，fragment message_id 128-byte cap；Android 入站 message_id 进入 FileLogger 原始 Logcat/内存路径，磁盘仅转义 CR/LF，Rescue2 诊断也仅转义 CR/LF。Low / schema + log hygiene；非 auth bypass，需合并 U-18 评估 |
 | U-32 | 03-008、04A-07 测试主题 | ReceiveGate 并发/取消/窗口测试不足 | **具体缺口已补测**：真实 SQLite + production coordinator overload 双线程 gate 竞争，Path A stale commit 后 Path B completion probe 恢复 final ACK、Inbox exactly-once；用户取消后已发送消息的迟到 ACK 语义回归。Run #50218636507：55 tests / 0 fail。U-10 已覆盖窗口边界；真实双 socket/同时不同 fragment 写事务与 04A-07 全仓测试质量审计仍待验证。测试治理，不是运行时漏洞 |
 | U-33 | 01A-004 | Authenticator 全仓调用点、线程池与 PSK overload | **生产调用链已核验并执行验证**：服务端 listener/session 与客户端均在 readFully 前设 15s timeout；2 个 worker + SynchronousQueue + reject-close；TrackingService 使用 per-peer secret provider，SenderWorker 按 targetPeerId 取 key，String group-PSK overload 无生产调用点。新增 partial preamble 1s timeout 实测；31 tests / 0 fail。Low API misuse hardening，当前生产风险未成立 |
-| U-34 | 01A-005 | ECDH Provider 负向测试 | 防御性测试建议；未证实漏洞 |
+| U-34 | 01A-005 | ECDH Provider 负向测试 | OpenJDK17 host JCA 负向测试：P-384、RSA SPKI、malformed X.509 均被 provider 拒绝；4 tests / 0 fail。未覆盖 Android ART/OEM Provider；无显式 ECParameterSpec 比较仍属 defense-in-depth 建议。未证实漏洞 |
 | U-35 | 01B-005 | fragment ACK 热路径重复 schema/PRAGMA 检查 | 源码热路径确认；无 benchmark，Low 性能建议 |
 | U-36 | PENDING-04A-02、04B-06 边界 | ACK endpoint 锁仅进程内有效 | 条件性跨进程风险；实际影响未证实 |
 | U-37 | 04B-05 | chat.py retry 固定 Web_Guest 显示名 | 源码确认；Low 展示一致性 |
