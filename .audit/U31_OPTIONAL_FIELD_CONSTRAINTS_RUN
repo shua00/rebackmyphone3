@@ -1,1 +1,1 @@
-U-31 final rerun: control/length matrix plus FileLogger disk-line CRLF escaping; raw memory/logcat and cloud_logs path assessed by source call chain. Never copy to production.
+U-31 final verification: assert every metadata value, 512-byte field bounds, 128/129-byte message_id type boundaries, peer ID rejection, and file-line CRLF escaping. Never copy to production.
