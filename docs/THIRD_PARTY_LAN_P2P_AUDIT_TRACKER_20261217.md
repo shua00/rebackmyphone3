@@ -1016,3 +1016,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u23-schema-bootstrap-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50188200695/artifacts/17178676193)，ID 17178676193，SHA-256 9aa699ccd46386b760a87d93e6bdb117ce49771a6aa494337551fd97bb566a31，保留至 2027-01-01。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
 - **下一门槛**：继续验证 U-24（Listener READY accessor 是否直接校验 ResourceOwner 活性，以及 TrackingService 就绪门禁是否补足 owns/lease/PathVersion 校验）；U-23 不单独修复，留待全量验证后统一根因归并。
+
+
+## 69. U-24 Listener READY accessor / ResourceOwner 活性边界核验完成（2026-12-18）
+
+- **第三十一阶段报告**：docs/audit-reviews/GEMINI_AUDIT_THIRTY_FIRST_STAGE_U24_LISTENER_READY_OWNER_20261218.md，提交 a8096d2c030166430a85cf76e1aa598ec3822950。
+- **固定源码基线**：b8e3a2d1e84d850856a184c63b5b1957d8258354；LanChatListenerInstance.java blob 9f87e93ef14a029d2149c948dcd5cc21e810a4f1；LanChatListenerRuntime.java blob 0e622ca4365b0b96f082c2dde5ffa5a206b61c6d；LanPathResourceOwner.java blob 5ab293933aad8bab9ec5933c6ad260bbb0c5b5e9；TrackingService.java 以固定基线核验。
+- **测试实现**：app/src/test/java/com/example/devicefinder/LanListenerReadyResourceOwnerAuditTest.java；tests/test_u24_listener_ready_owner_audit.py；专用 workflow .github/workflows/u24-listener-ready-owner-audit.yml；marker .audit/U24_LISTENER_READY_OWNER_RUN。
+- **首轮 Run**：50188624726，Gradle 在配置阶段从 dl.google.com 下载 AGP 8.1.4 Read timed out；未进入编译/测试，不作为代码失败证据。
+- **最终 Run**：[50189018640](https://github.com/shua00/rebackmyphone3/actions/runs/50189018640)，head SHA 388f3c3e1f660cfcb499ecb9a43ddca07ec15005，completed / success。Gradle BUILD SUCCESSFUL in 45s，2 个 Java 测试方法所在任务通过；Python 3 tests / OK；唯一 job 全部步骤终态 success。
+- **运行事实**：ResourceOwner 单独 revoke 或 Lifecycle 退休 PathVersion 后，Instance local isIngressReady bit 可暂时仍 true；Runtime.isCurrent(Lease) 会因同一 ResourceOwner inactive 而 false。TrackingService 是生产 Java 中唯一 isIngressReady consumer，其正式 READY gate 同时要求 Lease PathVersion 匹配、Runtime Lease current、Lifecycle current。生产创建路径把同一个 ResourceOwner 对象传给 Instance 和 Runtime Lease。
+- **结论/评级**：局部 accessor 语义边界确认，但没有生产绕过或实际 READY 假阳性证据；Low / local accessor contract limitation，不计入已确认运行时授权漏洞。
+- **Artifact**：[u24-listener-ready-owner-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50189018640/artifacts/17178264347)，ID 17178264347，SHA-256 fd85d49ed821fd0eed24a94439ab1b6bae13b5815d75bb6635922ee7168f85ca，保留至 2027-01-01。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
+- **下一门槛**：继续 U-25，核验 onAvailable Wi-Fi membership 乐观标记是否仅造成额外 topology reconcile，以及后续 LinkProperties/Capabilities 回调、去重与 PathGeneration/Listener Lease 是否保持稳定。
