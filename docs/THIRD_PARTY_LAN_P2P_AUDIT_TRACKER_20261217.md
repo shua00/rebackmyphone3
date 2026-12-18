@@ -1157,3 +1157,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **生产适用性**：生产 HEAD 仍为 3fd17977792e273d9822a66073762afbdc2f658b。LanChatStore cancelPendingMessage/acknowledge 方法体一致；TrackingService ConcurrentHashMap-backed ReceiveGate 实现一致；Coordinator 文件有 audit-only loader seam/precheck 差异，但从 gate acquisition 到 commit/cache delete/stale check/final ACK 的核心代码与生产一致。本轮未触及 production runtime。
 - **生产隔离**：只新增 audit branch 测试、专用 workflow、marker 和文档；生产 build.yml 未触发，未合并、未构建/安装 APK、未部署或真机验收。
 - **下一门槛**：继续 U-33；U-32 的两个具体行为场景已补测，仍保留真实 socket/OEM 与更广泛测试质量边界。
+
+
+## 80. U-33 Authenticator 调用点、Socket timeout、线程池与 PSK overload 审计完成（2026-12-18）
+
+- **第四十阶段报告**：docs/audit-reviews/GEMINI_AUDIT_FORTIETH_STAGE_U33_AUTHENTICATOR_CALLSITES_20261218.md。
+- **最终 Run**：[50219434771](https://github.com/shua00/rebackmyphone3/actions/runs/50219434771)，head SHA ba6bf9ee00e1a5ffa24b0d11fd3358a26844f21d，completed / success；唯一 Job 所有步骤终态 success。
+- **测试结果**：LanTransferAuthenticatorTest 6、LanTransferTcpSessionTest 16、LanTransferTcpListenerTest 3、LanTransferCredentialsTest 4、LanTransferSenderWorkerStateTest 2；合计 **31 tests / 0 failures / 0 errors / 0 skipped**。Gradle BUILD SUCCESSFUL in 53s。
+- **Artifact**：[u33-authenticator-callsite-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50219434771/artifacts/17192527431)，ID 17192527431，SHA-256 7f1fabc9bf54de8862c50c82408e65cc64b988b95646a84b9cfb59f673a91a5c。
+- **Timeout 结论**：服务端 TrackingService → LanTransferTcpListener → LanTransferTcpSession 与客户端 LanTransferTcpClient 均在 Authenticator readFully 前设置 15s SO_TIMEOUT；新 partial magic 测试将 session timeout 降至 1s，真实 loopback TCP 在约 1.019s 超时。未发现当前生产路径的无限阻塞握手。
+- **资源上限**：Listener 固定 2 worker、SynchronousQueue 无排队缓冲、AbortPolicy 饱和拒绝后关闭 accepted socket；单个慢握手最多占一个 worker 一个 timeout 窗口。未做 2-worker 长时压力测试。
+- **PSK 结论**：String overload 确实是 group PSK 语义，但当前 TrackingService production listener 使用 credentials::secretFor + trustedPeerIds authorizer；SenderWorker 按 targetPeerId 取 peer-specific secret；String overload/constructors 未发现生产调用点。旧 v1 group PSK 只按显式 trusted allow-list 迁移，new pairing 使用 per-peer secret map。评级 Low / future API misuse hardening，当前生产风险未成立。
+- **生产适用性**：LanTransferAuthenticator、LanTransferTcpSession、LanTransferTcpClient、LanTransferTcpListener、LanTransferCredentials 五个 Java 文件 audit/production blobs 完全一致；TrackingService listener provider 调用片段一致。
+- **生产隔离**：仅 audit branch 新增 timeout test、workflow、marker 与报告；生产 runtime/credentials schema/workflow 未修改，生产 build.yml 未触发；未合并、未构建/安装 APK、未部署或真机验收。
+- **下一门槛**：继续 U-34 ECDH Provider 对非 P-256/畸形 EC 公钥的负向行为验证；不预设为可利用漏洞。
