@@ -18,7 +18,7 @@ class U25WifiAvailableOptimisticMembershipAuditTest(unittest.TestCase):
         callback = extract(
             source,
             "private static final class WifiLanNetworkCallback",
-            "private static final class NetworkCallbackCleanupOwner",
+            "static final class NetworkCallbackCleanupOwner",
         )
         available = extract(callback, "public void onAvailable(Network network)",
                             "public void onLost(Network network)")
