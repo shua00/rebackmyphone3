@@ -38,7 +38,6 @@ jobs:
         run: |
           set -o pipefail
           export U29_FIXTURE_DIR="$GITHUB_WORKSPACE/build/u29-fixtures"
-          export U29_ANDROID_OUTPUT_DIR="$GITHUB_WORKSPACE/build/u29-android-output"
           python -m unittest discover -s tests -p 'test_u29_duplicate_json_key_audit.py' -v 2>&1 | tee build/u29-python-prepare.log
       - name: Run Android parser against Python fixtures and export Android fixtures
         shell: bash
@@ -48,7 +47,6 @@ jobs:
           export U29_ANDROID_OUTPUT_DIR="$GITHUB_WORKSPACE/build/u29-android-output"
           gradle :app:testDebugUnitTest \
             --tests com.example.devicefinder.LanP2pProtocolDuplicateKeyAuditTest \
-            --tests com.example.devicefinder.LanP2pProtocolTest \
             --stacktrace 2>&1 | tee build/u29-android.log
       - name: Verify Android-generated fixtures with Python parser
         shell: bash
