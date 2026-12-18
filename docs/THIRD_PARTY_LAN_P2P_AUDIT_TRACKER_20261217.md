@@ -1057,3 +1057,18 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u25-network-membership-eviction-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50190883155/artifacts/17179693460)，ID 17179693460，SHA-256 03e71866fe65fb57654289d759cb9877ca398ba724c6df691752c6c2bc781362，保留至 2027-01-01。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
 - **下一门槛**：进入真正的 U-26（AUD-05-006 跨模块/真机边界）：基于现在已提供的 LanChatStore、Python core/services 与历史现场日志，先补齐 SQLite 并发/事务、跨端协议/路由调用链；明确哪些仍必须留待 OEM 真机数据，不能把静态源码契约当成真机证据。
+
+
+## 72. U-26 跨模块持久化与分片完成边界：CI 子项完成，总体仍 Pending（2026-12-18）
+
+- **第三十四阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_THIRTY_FOURTH_STAGE_U26_CROSS_MODULE_BOUNDARY_20261218.md`，提交 `fabeb4d475f2b88b513ec7661afec7b2a56a3cdc`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；Android `LanChatStore`、Python `lan_p2p_core.py` 与三服务均按该基线核验；没有 runtime 修改。
+- **Android 测试**：新增 `LanChatStoreMultiHelperConcurrencyAuditTest`，两个独立 helper 竞争同一 DB，覆盖 recipient snapshot 不 union、重复 Inbox 只保留一条且拒绝冲突 body、attempt reservation 单赢家 CAS。并核对 WAL、transaction、条件 UPDATE 和精确 reservation refund CAS。
+- **分片补充测试**：`LanChatFragmentReceiveCoordinatorTest` 新增 8,700-byte / 29-fragment 全部完成后，迟到尾部分片触发 fragment ACK + final chat.ack 重放，Inbox 不重复提交且 partial session 不重建。属于 coordinator + SQLite 测试，不是 Android DatagramSocket ↔ Python service 端到端。
+- **Python 测试**：新增独立 connection 并发 Outbox recipient snapshot 测试；既有 `test_lan_p2p_core.py` 338 tests、U-28 loopback 4 tests、U-23 schema 3 tests 同批通过。
+- **最终 Run**：[50193049748](https://github.com/shua00/rebackmyphone3/actions/runs/50193049748)，head SHA `251ac20242489cd50b12ddb99d066f3d773b18b4`，`completed / success`。Gradle `BUILD SUCCESSFUL`；Android 10 个测试类共 **91 tests / 0 failures / 0 errors / 0 skipped**；Python 1 + 338 + 4 + 3 tests 全部 `OK`；唯一 Job 所有步骤终态 success。
+- **Artifact**：[u26-cross-module-boundary-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50193049748/artifacts/17179558557)，ID `17179558557`，SHA-256 `00ac6263f85e6de29b19381466b7beea4a0616097eac018382243d776cd4b668`。
+- **结论/评级**：SQLite 多 helper 并发与 CAS 子项本轮测试缺口关闭；分片迟到重复的 coordinator/store 行为获得正向证据。没有发现本轮场景中的 recipient union、重复 Inbox 行或双 reservation。**U-26 总体仍 Pending**：双向 Android/Python golden datagram/HMAC、真实多路径 socket 跨模块互通、目标 OEM 当前构建现场日志，以及 SQLite busy/locked、crash/restart、WAL checkpoint 等仍未覆盖。
+- **历史设备日志边界**：2026-12-13 ZTE / Note8 / Redmi 4X 日志只作历史背景，不等同本轮固定基线构建验收；不能据此关闭 OEM 子项。
+- **生产隔离**：生产分支与 `3fd17977792e273d9822a66073762afbdc2f658b` 比较为 `identical`、ahead 0 / behind 0；生产 `build.yml` 未触发；无 runtime 修复、合并、APK build、部署、安装或真机验收。
+- **下一门槛**：继续 U-27 ReplayGuard 全局容量耗尽与 TTL 恢复真实 TCP 集成验证；U-26 的双向 wire-level 与 OEM 真机证据保留待办，后续必须补齐，不得静默关闭。
