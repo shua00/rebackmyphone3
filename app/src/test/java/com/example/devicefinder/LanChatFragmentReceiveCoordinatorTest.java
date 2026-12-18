@@ -705,4 +705,188 @@ public class LanChatFragmentReceiveCoordinatorTest {
         assertEquals("completion probe repeats final ACK only", 2, finalAcks.get());
     }
 
+
+    @Test public void concurrentCompleteFragmentArrivalsGateSingleInboxCommitAndAllowRecoveryProbe()
+            throws Exception {
+        String body = repeat('c', 901);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        assertTrue(parts.size() >= 3);
+
+        // Model two different ingress paths that both receive the final pieces after
+        // the durable fragment ledger is already complete. The coordinator calls below
+        // race at the real ReceiveGate/Inbox boundary, not through a HashSet fake.
+        for (LanP2pFragments.Fragment part : parts) {
+            String state = store.storeIncomingFragment(RECEIVER, SENDER, MESSAGE,
+                    part.index, part.count, part.totalBytes, part.sha256,
+                    CREATED_AT, part.base64Data, NOW);
+            assertTrue("fragment must be durably recorded: " + part.index,
+                    "stored".equals(state) || "complete".equals(state));
+        }
+        assertTrue(store.hasCompleteIncomingFragmentSession(
+                RECEIVER, SENDER, MESSAGE, parts.size(), NOW));
+
+        java.util.Set<String> active = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        LanChatFragmentReceiveCoordinator.ReceiveGate concurrentGate =
+                new LanChatFragmentReceiveCoordinator.ReceiveGate() {
+                    @Override public boolean tryAcquire(String key) { return active.add(key); }
+                    @Override public void release(String key) { active.remove(key); }
+                };
+
+        CountDownLatch bothLoaded = new CountDownLatch(2);
+        CountDownLatch releasePathA = new CountDownLatch(1);
+        CountDownLatch releasePathB = new CountDownLatch(1);
+        CountDownLatch commitEntered = new CountDownLatch(1);
+        CountDownLatch releaseCommit = new CountDownLatch(1);
+        AtomicBoolean pathACurrent = new AtomicBoolean(true);
+        AtomicInteger inboxCommits = new AtomicInteger();
+        AtomicInteger pathAFragmentAcks = new AtomicInteger();
+        AtomicInteger pathAFinalAcks = new AtomicInteger();
+        AtomicInteger pathBFragmentAcks = new AtomicInteger();
+        AtomicInteger pathBFinalAcks = new AtomicInteger();
+
+        LanChatFragmentReceiveCoordinator.FragmentSessionLoader loaderA =
+                (scope, sender, message, now) -> {
+                    List<LanChatStore.IncomingFragment> rows =
+                            store.loadIncomingFragments(scope, sender, message, now);
+                    bothLoaded.countDown();
+                    try {
+                        if (!releasePathA.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                            throw new AssertionError("Path A loader was not released");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                    return rows;
+                };
+        LanChatFragmentReceiveCoordinator.FragmentSessionLoader loaderB =
+                (scope, sender, message, now) -> {
+                    List<LanChatStore.IncomingFragment> rows =
+                            store.loadIncomingFragments(scope, sender, message, now);
+                    bothLoaded.countDown();
+                    try {
+                        if (!releasePathB.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                            throw new AssertionError("Path B loader was not released");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                    return rows;
+                };
+
+        java.util.concurrent.ExecutorService workers =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            LanP2pFragments.Fragment pathAFragment = parts.get(parts.size() - 2);
+            LanP2pFragments.Fragment pathBFragment = parts.get(parts.size() - 1);
+            java.util.concurrent.Future<LanChatFragmentReceiveCoordinator.Result> pathAFuture =
+                    workers.submit(() -> LanChatFragmentReceiveCoordinator.receive(
+                            store, loaderA, RECEIVER, SENDER, MESSAGE,
+                            pathAFragment.index, pathAFragment.count, pathAFragment.totalBytes,
+                            pathAFragment.sha256, CREATED_AT, pathAFragment.base64Data,
+                            "sender", NOW, pathACurrent::get,
+                            new LanChatFragmentReceiveCoordinator.AckSender() {
+                                @Override public boolean sendFragmentAck() {
+                                    pathAFragmentAcks.incrementAndGet();
+                                    return true;
+                                }
+                                @Override public boolean sendFinalAck() {
+                                    pathAFinalAcks.incrementAndGet();
+                                    return true;
+                                }
+                            },
+                            (assembled, name) -> {
+                                boolean committed = store.storeIncoming(RECEIVER, SENDER,
+                                        MESSAGE, assembled, name, CREATED_AT, "12:00");
+                                if (committed) {
+                                    inboxCommits.incrementAndGet();
+                                    // Retire Path A only after its durable Inbox commit.
+                                    pathACurrent.set(false);
+                                }
+                                commitEntered.countDown();
+                                try {
+                                    if (!releaseCommit.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                                        throw new AssertionError("Inbox commit was not released");
+                                    }
+                                } catch (InterruptedException interrupted) {
+                                    Thread.currentThread().interrupt();
+                                    throw new AssertionError(interrupted);
+                                }
+                                return committed;
+                            }, concurrentGate));
+
+            java.util.concurrent.Future<LanChatFragmentReceiveCoordinator.Result> pathBFuture =
+                    workers.submit(() -> LanChatFragmentReceiveCoordinator.receive(
+                            store, loaderB, RECEIVER, SENDER, MESSAGE,
+                            pathBFragment.index, pathBFragment.count, pathBFragment.totalBytes,
+                            pathBFragment.sha256, CREATED_AT, pathBFragment.base64Data,
+                            "sender", NOW, () -> true,
+                            new LanChatFragmentReceiveCoordinator.AckSender() {
+                                @Override public boolean sendFragmentAck() {
+                                    pathBFragmentAcks.incrementAndGet();
+                                    return true;
+                                }
+                                @Override public boolean sendFinalAck() {
+                                    pathBFinalAcks.incrementAndGet();
+                                    return true;
+                                }
+                            },
+                            (assembled, name) -> {
+                                inboxCommits.incrementAndGet();
+                                return store.storeIncoming(RECEIVER, SENDER,
+                                        MESSAGE, assembled, name, CREATED_AT, "12:00");
+                            }, concurrentGate));
+
+            assertTrue("both paths must load the completed durable session",
+                    bothLoaded.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            releasePathA.countDown();
+            assertTrue("Path A must enter the single Inbox commit while holding ReceiveGate",
+                    commitEntered.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            releasePathB.countDown();
+
+            LanChatFragmentReceiveCoordinator.Result pathB =
+                    pathBFuture.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(LanChatFragmentReceiveCoordinator.Status.ASSEMBLY_BUSY, pathB.status);
+            assertEquals(0, pathBFinalAcks.get());
+
+            releaseCommit.countDown();
+            LanChatFragmentReceiveCoordinator.Result pathA =
+                    pathAFuture.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED_STALE, pathA.status);
+            assertTrue(pathA.cacheCleared);
+            assertFalse(pathA.finalAckSent);
+            assertEquals(1, inboxCommits.get());
+            assertEquals(0, pathAFinalAcks.get());
+            assertEquals(1, pathAFragmentAcks.get());
+            assertEquals(1, pathBFragmentAcks.get());
+            assertTrue(store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+            assertEquals(1, store.loadUndisplayedIncoming(RECEIVER, 10).size());
+
+            // The other still-current path's completion probe must recover the final ACK
+            // from the durable delivered marker, without a second Inbox commit.
+            AtomicInteger recoveryFragmentAcks = new AtomicInteger();
+            AtomicInteger recoveryFinalAcks = new AtomicInteger();
+            LanChatFragmentReceiveCoordinator.Result recovered = receive(
+                    parts.get(parts.size() - 1), new AtomicBoolean(true),
+                    recoveryFragmentAcks, recoveryFinalAcks, new AtomicBoolean(true),
+                    new AtomicInteger(), new AtomicBoolean(true));
+            assertEquals(LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED,
+                    recovered.status);
+            assertTrue(recovered.finalAckSent);
+            assertEquals(1, recoveryFragmentAcks.get());
+            assertEquals(1, recoveryFinalAcks.get());
+            assertEquals("recovery probe must not duplicate the durable Inbox row", 1,
+                    store.loadUndisplayedIncoming(RECEIVER, 10).size());
+            assertEquals(1, inboxCommits.get());
+        } finally {
+            releasePathA.countDown();
+            releasePathB.countDown();
+            releaseCommit.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
+
 }
