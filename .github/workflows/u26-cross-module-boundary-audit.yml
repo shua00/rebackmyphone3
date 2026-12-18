@@ -64,11 +64,14 @@ jobs:
             gradle_status=${PIPESTATUS[0]}
           fi
           python -m unittest discover -s tests -p 'test_u26_cross_module_concurrency_audit.py' -v 2>&1 | tee build/u26-python-concurrency.log
+          python_u26_status=${PIPESTATUS[0]}
           python -m unittest discover -s tests -p 'test_lan_p2p_core.py' -v 2>&1 | tee build/u26-python-core.log
+          python_core_status=${PIPESTATUS[0]}
           python -m unittest discover -s tests -p 'test_u28_recovery_loopback.py' -v 2>&1 | tee build/u26-python-worker-loopback.log
+          python_worker_status=${PIPESTATUS[0]}
           python -m unittest discover -s tests -p 'test_u23_schema_bootstrap_audit.py' -v 2>&1 | tee build/u26-python-schema-contract.log
-          python_status=${PIPESTATUS[0]}
-          if [ "$gradle_status" -ne 0 ] || [ "$python_status" -ne 0 ]; then
+          python_schema_status=${PIPESTATUS[0]}
+          if [ "$gradle_status" -ne 0 ] || [ "$python_u26_status" -ne 0 ] || [ "$python_core_status" -ne 0 ] || [ "$python_worker_status" -ne 0 ] || [ "$python_schema_status" -ne 0 ]; then
             exit 1
           fi
       - name: Upload U-26 evidence
