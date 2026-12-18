@@ -27,7 +27,7 @@ def configure_udp_listener_socket(sock):
     bytes_returned = ctypes.c_ulong(0)
     result = wsa_ioctl(
         sock.fileno(), command, ctypes.byref(disabled), ctypes.sizeof(disabled),
-        None, 0, ctypes.byref(bytes_returned), None, None)
+        None, 0, ctypes.byref(bytes_returned), None, None
     )
     if result == -1:
         error = ws2_32.WSAGetLastError()
