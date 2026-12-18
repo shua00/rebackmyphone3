@@ -1,0 +1,77 @@
+name: U-38 existing socket coverage and multi-service gap audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U38_EXISTING_SOCKET_COVERAGE_RUN
+permissions:
+  contents: read
+jobs:
+  linux-real-socket-coverage:
+    name: Run existing multi-process server2, three-service worker and TCP socket tests
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run existing real three-process server2 UDP/TCP E2E
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/u38
+          python -m unittest discover -s tests -p 'test_lan_p2p_real_socket_e2e.py' -v 2>&1 | tee build/u38-server2-three-process.log
+      - name: Run three-service recovery workers with real UDP sockets in one process
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_u28_recovery_worker_integration.py' -v 2>&1 | tee build/u38-three-service-in-process.log
+      - name: Run real TCP transfer network and cross-language socketpair tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_lan_p2p_transfer_network.py' -v 2>&1 | tee build/u38-transfer-network.log
+          python -m unittest discover -s tests -p 'test_lan_p2p_transfer_cross_language.py' -v 2>&1 | tee build/u38-transfer-cross-language.log
+      - name: Upload Linux U-38 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u38-linux-existing-socket-coverage
+          path: build/u38/**
+          if-no-files-found: error
+          retention-days: 14
+  windows-server2-lifecycle:
+    name: Run existing Windows-native server2 UDP handshake and shutdown test
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run Windows server2 process lifecycle test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/u38 | Out-Null
+          python -m unittest discover -s tests -p 'test_server2_windows_lifecycle.py' -v 2>&1 | Tee-Object -FilePath build/u38-windows-server2-lifecycle.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload Windows U-38 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u38-windows-server2-lifecycle
+          path: build/u38-windows-server2-lifecycle.log
+          if-no-files-found: warn
+          retention-days: 14
