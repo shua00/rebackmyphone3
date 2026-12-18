@@ -48,14 +48,13 @@ Python 生成 HMAC 正确但 schema 无效的签名包，Android/Python 都应�
 
 ## 3. 执行结果
 
-- 最终 Run：[50200508294](https://github.com/shua00/rebackmyphone3/actions/runs/50200508294)
-- head SHA：`04bbfee06f99e5dcc11ef24dc2831b19a933115d`
-- 状态：`completed / success`；唯一 Job 的全部步骤终态 success。
-- Gradle：`BUILD SUCCESSFUL in 50s`。
-- Android：2 个 JUnit 方法 × API21/25/30/34 = **8 executions / 0 failures / 0 errors / 0 skipped**。
-- Python 准备阶段：1 项生产 parser/schema 测试通过；Android output 尚未生成的交叉检查按设计 skip。
-- Python 最终阶段：**2 tests / OK**，包括全部六种 Python 自测与 Android output 双向字节比较/解码。
-- Artifact：[u30-codec-cross-language-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50200508294/artifacts/17184895638)，ID `17184895638`，SHA-256 `d8ad7afdaf550a30eec2fe6896645e963c6ca6d51afbeabce91f2581a0d2b619`。
+- 初次完整通过 Run：[50200508294](https://github.com/shua00/rebackmyphone3/actions/runs/50200508294)，保留为首轮证据。
+- **本次确认性重跑**：[50216938705](https://github.com/shua00/rebackmyphone3/actions/runs/50216938705)，head SHA `af79cbb3ff75b9e885bef7efcdd2ac7ddebba622`，`completed / success`；唯一 Job 所有步骤终态 success。
+- Gradle：`BUILD SUCCESSFUL in 1m 9s`。
+- Android：2 个 JUnit 方法 × Robolectric API21/25/30/34 = **8 executions / 0 failures / 0 errors / 0 skipped**。JUnit XML 明确记录 `tests=8, failures=0, errors=0, skipped=0`。
+- Python 准备阶段：Python parser/schema 矩阵通过；Android 输出尚未生成时的 cross-check 按设计 skip。
+- Python 最终阶段：**2 tests / OK**，包括六种 Python 自测、Android 输出逐字节相等和 Android 输出经 Python production decoder 解码。
+- 本次 Artifact：[u30-codec-cross-language-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50216938705/artifacts/17191437907)，ID `17191437907`，SHA-256 `61b49424de2f1db08bd68d2e5eff5b9b89714341f6d7f87143faf7baf84fed4a`。
 
 ## 4. 证据边界
 
