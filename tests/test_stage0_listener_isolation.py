@@ -257,8 +257,13 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     [sys.executable, str(code_dir / "chat.py")], cwd=work,
                     env=chat_env, stdout=chat_log, stderr=subprocess.STDOUT)
                 processes.append(chat_proc)
-                chat_health = _wait_json_ready(
-                    "http://127.0.0.1:{}/health".format(chat_web), chat_proc)
+                try:
+                    chat_health = _wait_json_ready(
+                        "http://127.0.0.1:{}/health".format(chat_web), chat_proc)
+                except AssertionError as exc:
+                    chat_log.flush()
+                    chat_log.seek(0)
+                    self.fail("{}\\nchat.py process log:\\n{}".format(exc, chat_log.read()))
                 self.assertTrue(chat_health.get("alive"))
                 self.assertFalse(chat_health.get("proxy_mode"))
 
