@@ -16,10 +16,10 @@ import org.robolectric.util.ReflectionHelpers;
 public class LanNetworkEventFilterEvictionAuditTest {
     @Test public void evictionIsBoundedAndReentryKeepsCurrentNetworkAndResetsItsSnapshot() {
         LanNetworkEventFilter filter = new LanNetworkEventFilter();
-        Network[] membershipNetworks = new Network[32];
+        Network[] membershipNetworks = new Network[33];
         Network[] snapshotOnlyNetworks = new Network[32];
 
-        for (int i = 0; i < 32; i++) {
+        for (int i = 0; i < 33; i++) {
             membershipNetworks[i] = ShadowNetwork.newInstance(2600 + i);
             assertTrue(filter.onAvailable(membershipNetworks[i]));
         }
@@ -37,7 +37,7 @@ public class LanNetworkEventFilterEvictionAuditTest {
         assertEquals(32, snapshots.size());
         assertFalse("membership map contains only the newest bounded window",
                 membership.containsKey(membershipNetworks[0]));
-        assertTrue(membership.containsKey(membershipNetworks[31]));
+        assertTrue(membership.containsKey(membershipNetworks[32]));
         assertTrue("link snapshot cache is independently bounded",
                 snapshots.containsKey(snapshotOnlyNetworks[31]));
 
@@ -45,8 +45,8 @@ public class LanNetworkEventFilterEvictionAuditTest {
         // is protected by trim(..., keep); the oldest remaining member is evicted instead.
         assertTrue(filter.onAvailable(snapshotOnlyNetworks[0]));
         assertTrue(membership.containsKey(snapshotOnlyNetworks[0]));
-        assertFalse(membership.containsKey(membershipNetworks[0]));
-        assertTrue(membership.containsKey(membershipNetworks[31]));
+        assertFalse(membership.containsKey(membershipNetworks[1]));
+        assertTrue(membership.containsKey(membershipNetworks[32]));
         assertFalse("onAvailable re-entry clears any stale LinkProperties baseline",
                 snapshots.containsKey(snapshotOnlyNetworks[0]));
         assertTrue(filter.shouldRefreshForLinkSnapshot(
