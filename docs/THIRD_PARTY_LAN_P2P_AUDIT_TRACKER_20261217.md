@@ -1185,3 +1185,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **生产适用性/隔离**：LanTransferPairingCrypto.java audit/production blob 完全一致；仅 audit branch 新增测试、workflow、marker 和文档，未修改 runtime、未合并、未触发生产 build、未构建/安装 APK、未部署或真机验收。
 - **评级**：防御性测试建议 / Info-Low；未证实漏洞。
 - **下一门槛**：继续 U-35 fragment ACK 热路径重复 schema/PRAGMA 检查性能核验，先 benchmark 再决定是否进入集中修复。
+
+
+## 82. U-35 fragment ACK schema/PRAGMA 热路径 benchmark 完成（2026-12-18）
+
+- **第四十二阶段报告**：docs/audit-reviews/GEMINI_AUDIT_FORTY_SECOND_STAGE_U35_FRAGMENT_ACK_SCHEMA_BENCHMARK_20261218.md。
+- **最终 Run**：[50220404971](https://github.com/shua00/rebackmyphone3/actions/runs/50220404971)，head SHA c9ff33dec7cffeb8a0754ba8e5675cf761ec1317，completed / success；唯一 Job 所有步骤终态 success。
+- **测试结果**：1 benchmark test / OK；128 ACK × 3 轮 file-backed SQLite microbenchmark。
+- **测量值**：baseline median 0.653507 ms/ACK；schema-ready reference 0.488417 ms/ACK；ratio 1.338×，差值约 0.165090 ms/ACK。Baseline 每轮 256 connections / 128 ensure calls / 128 PRAGMA table_info；reference 每轮 128 connections / 0 ensure / 0 PRAGMA。
+- **Artifact**：[u35-fragment-ack-schema-benchmark](https://github.com/shua00/rebackmyphone3/actions/runs/50220404971/artifacts/17192383724)，ID 17192383724，SHA-256 712a6e4cc31a72f3015510db1a1b1b80d17bbe1aadbfeda510fb54e1e6f6bebd。
+- **调用点**：chat.py、rescue2.py、server2.py 的 fragment ACK handler 均调用 record_outgoing_fragment_ack；该函数每次调用 ensure_outbox_retry_schema，产生额外 connection 与 PRAGMA table_info。
+- **生产适用性**：record_outgoing_fragment_ack 函数体与当前生产 core 完全一致；生产 ensure helper 少一个 audit-only lan_peers CREATE TABLE，但仍有额外 connection、PRAGMA 与表/索引 IF NOT EXISTS 检查。因此计数适用，绝对时间是保守上界。
+- **评级**：Low 性能治理建议，不是正确性/安全漏洞。microbenchmark 不是真实 UDP end-to-end，也未测 Windows/Armbian/多服务 DB contention；暂不修改 runtime，集中修复阶段再决定 schema-ready cache/初始化边界。
+- **生产隔离**：仅 audit branch 新增 benchmark test/workflow/marker/report；生产 runtime 与 build.yml 未修改/未触发，未合并、未构建/安装 APK、未部署或真机验收。
+- **下一门槛**：继续 U-36；将 U-35 保留为可量化的 Low 性能项。
