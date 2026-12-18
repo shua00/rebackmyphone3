@@ -11,10 +11,13 @@ def configure_udp_listener_socket(sock):
     """Disable Windows UDP ICMP reset delivery so unreachable peers cannot kill recvfrom."""
     if os.name != "nt":
         return False
-    command = getattr(socket, "SIO_UDP_CONNRESET", None)
+    # CPython builds do not consistently export SIO_UDP_CONNRESET even
+    # though Winsock supports the control code. Use the documented Winsock
+    # value as a compatibility fallback on Windows.
+    command = getattr(socket, "SIO_UDP_CONNRESET", 0x9800000C)
     ioctl = getattr(sock, "ioctl", None)
-    if command is None or ioctl is None:
-        raise OSError("Windows UDP listener cannot disable SIO_UDP_CONNRESET")
+    if not callable(ioctl):
+        raise OSError("Windows UDP socket does not expose ioctl for SIO_UDP_CONNRESET")
     ioctl(command, False)
     return True
 
