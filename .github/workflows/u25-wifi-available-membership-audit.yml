@@ -1,0 +1,68 @@
+name: U-25 Wi-Fi onAvailable optimistic membership audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U25_WIFI_AVAILABLE_MEMBERSHIP_RUN
+permissions:
+  contents: read
+jobs:
+  u25-wifi-membership:
+    name: Verify Wi-Fi callback membership correction and path stability
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare evidence directory
+        run: mkdir -p build
+      - name: Run U-25 callback and lifecycle tests
+        shell: bash
+        run: |
+          set -o pipefail
+          set +e
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanWifiAvailableOptimisticMembershipAuditTest \
+            --stacktrace 2>&1 | tee build/u25-wifi-membership-java.log
+          gradle_status=${PIPESTATUS[0]}
+          if [ "$gradle_status" -ne 0 ]; then
+            echo "Gradle failed; retrying once to tolerate transient dependency repository timeouts."
+            gradle :app:testDebugUnitTest \
+              --tests com.example.devicefinder.LanWifiAvailableOptimisticMembershipAuditTest \
+              --stacktrace 2>&1 | tee -a build/u25-wifi-membership-java.log
+            gradle_status=${PIPESTATUS[0]}
+          fi
+          python -m unittest discover -s tests -p 'test_u25_wifi_available_membership_audit.py' -v 2>&1 | tee build/u25-wifi-membership-python.log
+          python_status=${PIPESTATUS[0]}
+          if [ "$gradle_status" -ne 0 ] || [ "$python_status" -ne 0 ]; then
+            exit 1
+          fi
+      - name: Upload U-25 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u25-wifi-membership-evidence
+          path: |
+            build/u25-wifi-membership-java.log
+            build/u25-wifi-membership-python.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
