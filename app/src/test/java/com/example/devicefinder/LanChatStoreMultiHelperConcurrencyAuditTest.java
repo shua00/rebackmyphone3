@@ -58,14 +58,14 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
                 ready.countDown();
                 if (!start.await(5, TimeUnit.SECONDS)) return false;
                 return first.enqueueWithRecipientSnapshot("u26-cross-helper-outbox",
-                        "android-u26-sender", "same immutable payload", 1_700_000_000_000L,
+                        "android-u26-sender", "same immutable payload", createdAt,
                         routeA);
             });
             Future<Boolean> b = workers.submit(() -> {
                 ready.countDown();
                 if (!start.await(5, TimeUnit.SECONDS)) return false;
                 return second.enqueueWithRecipientSnapshot("u26-cross-helper-outbox",
-                        "android-u26-sender", "same immutable payload", 1_700_000_000_000L,
+                        "android-u26-sender", "same immutable payload", createdAt,
                         routeB);
             });
             assertTrue(ready.await(5, TimeUnit.SECONDS));
@@ -136,7 +136,7 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
         Map<String, InetSocketAddress> route = Collections.singletonMap(
                 "android-u26-cas-peer", new InetSocketAddress("192.168.1.20", 8888));
         assertTrue(first.enqueueWithRecipientSnapshot("u26-cross-helper-reservation",
-                "android-u26-sender", "reservation body", 1_700_000_000_000L, route));
+                "android-u26-sender", "reservation body", now, route));
 
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -146,13 +146,13 @@ public class LanChatStoreMultiHelperConcurrencyAuditTest {
                 ready.countDown();
                 if (!start.await(5, TimeUnit.SECONDS)) return false;
                 return first.markAttempt("u26-cross-helper-reservation", "android-u26-cas-peer",
-                        "192.168.1.20:8888", "", 1_700_000_000_100L);
+                        "192.168.1.20:8888", "", now + 100L);
             });
             Future<Boolean> b = workers.submit(() -> {
                 ready.countDown();
                 if (!start.await(5, TimeUnit.SECONDS)) return false;
                 return second.markAttempt("u26-cross-helper-reservation", "android-u26-cas-peer",
-                        "192.168.1.20:8888", "", 1_700_000_000_100L);
+                        "192.168.1.20:8888", "", now + 100L);
             });
             assertTrue(ready.await(5, TimeUnit.SECONDS));
             start.countDown();
