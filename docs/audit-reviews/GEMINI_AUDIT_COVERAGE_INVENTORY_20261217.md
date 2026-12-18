@@ -252,3 +252,14 @@ Gemini 的价值主要在于**扩大审查视角、提出可证伪假设、发�
 - U-14/U-17/U-20/U-26 的 Android ART/OEM/多路径真机边界仍未完成；U-38 的三服务异构独立进程 E2E 尚未建立。
 - 下一步应先完成 Gemini 综合技术评价与根因归并，再建立 Stage-0 三服务异构进程 harness；在这两项完成前，不开始零散 runtime patch。
 - 所有本节新测试、workflow、marker 和报告均位于隔离 audit branch；没有生产 runtime、数据库 schema、生产 workflow、APK、部署或真机改动。
+
+
+## 15. 最终综合评价完成与下一阶段门槛（2026-12-18）
+
+- 最终综合技术评价：`docs/audit-reviews/GEMINI_FINAL_COMPREHENSIVE_TECHNICAL_ASSESSMENT_20261218.md`。
+- U-01..U-38 已全部有统一编号、报告来源、阶段性状态和证据边界；38 项不等于 38 个漏洞。
+- 严重度校准：U-01/U-02 为 High；U-03 为条件性 Medium；U-27 为 Medium。矩阵旧摘要中把 U-03 计为 High 的错误已修正。
+- Gemini 的真实发现、误报/过度定性、条件性风险、测试治理缺口和交付质量问题已分别归档；最终评价不是按报告条数计分。
+- 生产隔离最终核验：生产 branch HEAD 仍为 `3fd17977792e273d9822a66073762afbdc2f658b`；生产 build.yml SHA `d5f839ee7c92e52f444fde875a4c0f3e61a0bd63` 保留 `do not start this workflow`；audit branch 没有 Build APK workflow run。
+- **下一阶段唯一优先工作**：Stage-0 三服务异构独立进程 E2E harness（server2.py + rescue2.py + chat.py），覆盖 standalone/proxy startup order、shared/isolated DB、sender/receiver scope、真实 UDP challenge/ACK、短/长消息、fragment retry/recovery、独立 shutdown/port release，Linux + Windows CI 优先。
+- Stage-0 harness 完成并通过前，不进入生产 runtime 集中修复；后续修复需按统一根因批次设计，不按 Gemini 原始报告逐条打补丁。
