@@ -15,8 +15,9 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
-from lan_p2p_core import load_pending_outgoing_for_peer
+from lan_p2p_core import configure_udp_listener_socket, load_pending_outgoing_for_peer
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,6 +109,27 @@ def _wait_active_peer_routes(database, scope, expected, timeout=12):
 
 
 class Stage0ListenerIsolationTests(unittest.TestCase):
+    def test_windows_udp_listener_disables_icmp_connection_reset(self):
+        class FakeSocket:
+            def __init__(self):
+                self.calls = []
+
+            def ioctl(self, command, enabled):
+                self.calls.append((command, enabled))
+
+        fake = FakeSocket()
+        with mock.patch("lan_p2p_core.os.name", "nt"), \
+             mock.patch("lan_p2p_core.socket.SIO_UDP_CONNRESET", 0x9800000C, create=True):
+            self.assertTrue(configure_udp_listener_socket(fake))
+        self.assertEqual([(0x9800000C, False)], fake.calls)
+
+    def test_non_windows_udp_listener_configuration_is_unchanged(self):
+        class FakeSocket:
+            pass
+
+        with mock.patch("lan_p2p_core.os.name", "posix"):
+            self.assertFalse(configure_udp_listener_socket(FakeSocket()))
+
     def test_core_peer_challenge_accepts_configured_isolated_udp_ports(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-core-") as tmp:
             port = _free_port(socket.SOCK_DGRAM)
