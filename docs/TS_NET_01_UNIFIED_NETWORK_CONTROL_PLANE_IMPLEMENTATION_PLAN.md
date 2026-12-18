@@ -3643,3 +3643,14 @@ R-REG-1～R-REG-3 尚未动态复现或修复；R-REG-4 已纠正为观察项。
 - Windows 三服务 E2E Job 通过；Armbian package Job 通过。新 Artifact ID `17220481415`，123,735 bytes；Build Version `20261212-ports-r7`；SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。Android build Job 仍 skipped（没有 Android build inputs），无新 APK。
 - 当前 PR #15 HEAD 更新为 `ebf0cfbc29d068331fea62b350dc1a2f8b208956`，仍 Draft/Open/未合并。此前 §0.40.49 对“输入长度断言尚未修正”的描述仅适用于 Run #4096 之前；本补充 supersede 该遗留状态。
 - 下一批继续只在 Candidate 隔离环境审计 systemd/进程生命周期：POSIX SIGTERM/SIGINT 停服、监听端口释放、Dispatcher/任务收敛、SQLite 重启完整性；不触碰历史生产服务。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+ 
+### §0.40.50 POSIX SIGTERM/SIGINT 真实子进程关闭验证（2026-12-18）
+
+- 新增 Candidate 测试 `tests/test_server2_posix_shutdown_lifecycle.py`：在独立临时 code/data 目录、动态隔离 TCP/UDP 端口和临时 SQLite 上启动真实 `server2.py` 子进程，分别发送 SIGTERM 与 SIGINT。
+- 每个信号用例验证 Ready（DB/UDP/Dispatcher）、信号对应的退出码（SIGTERM=143、SIGINT=130）、server2 实际拥有的 HTTP/health TCP 监听端口及 UDP listener 端口释放，并对已创建的 `chat_dedup.sqlite3` / `track_history.db` 执行 SQLite `PRAGMA integrity_check`。
+- Run #4098 首次失败：两个信号用例均已达到预期进程退出码，失败发生在端口 bind probe；探测没有区分健康 HTTP 主动关闭连接产生的 TCP TIME_WAIT 与仍在监听。未据此认定服务停服失败。
+- 修正：TCP 释放探测设置 `SO_REUSEADDR`，只检查 server2 自己绑定的 UDP listener 端口（不把仅用于 sendto 的 `DF_DEVICE_UDP_PORT` 当作监听资源），并增加 TCP/UDP 端口类型诊断。Run #4099 与最终 Run #4100 均通过。
+- 最终 Run [#4100](https://github.com/shua00/rebackmyphone3/actions/runs/50282226214)，HEAD `da36a6bf371ea9db638de4d018b9bed48cb891fe`，completed/success：10 Jobs success、1 Job skipped、0 failure。Python 769 tests / 2 skipped；SIGTERM/SIGINT 两测试均通过；Windows 三服务 E2E 6 tests / 1 skipped；Windows server2 lifecycle、Windows/Linux 三节点模拟、Windows socket binding、Rescue2 双平台及 Armbian package 均通过。
+- Armbian Artifact ID `17220227459`，123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。Android APK build skipped（无 Android build inputs），没有新 APK。
+- **证据边界：** 仅证明 Linux CI 隔离子进程关闭与 SQLite 可读完整性；未验证 systemd unit 的实际 KillSignal/TimeoutStopSec/Restart/WorkingDirectory/User，也未在真实 Armbian 主机启动候选。历史 `devicefinder.service` 仍只读，禁止 stop/restart。下一批先做 unit 静态审查；需用户提供 `systemctl cat/show` 只读输出后才能核对现场 unit。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
