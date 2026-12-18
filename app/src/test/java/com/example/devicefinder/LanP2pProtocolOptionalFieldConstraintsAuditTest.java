@@ -52,10 +52,10 @@ public class LanP2pProtocolOptionalFieldConstraintsAuditTest {
     }
 
     @Test public void fileLoggerDiskLineEncoderEscapesCarriageReturnAndNewline() {
-        String injected = "P2P message_id=marker\\r\\nforged=synthetic-log-entry";
+        String injected = "P2P message_id=marker\r\nforged=synthetic-log-entry";
         String encoded = FileLogger.encodeLineRecord(injected);
-        assertTrue(encoded.contains("\\\\r\\\\n"));
-        assertFalse(encoded.contains("\\r\\nforged=synthetic-log-entry"));
+        assertTrue(encoded.contains("\\r\\n"));
+        assertFalse(encoded.contains("\r\nforged=synthetic-log-entry"));
     }
 
     @Test public void peerIdentityControlsAndFragmentIdLengthBoundaryAreRejected()
