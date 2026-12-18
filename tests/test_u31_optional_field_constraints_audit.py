@@ -134,7 +134,8 @@ class U31OptionalFieldConstraintAuditTests(unittest.TestCase):
         for name, fields in fixtures.items():
             with self.subTest(name=name):
                 packet = decode_packet(encode_packet(fields, SECRET), SECRET)
-                self.assertEqual(fields["type"], packet["type"])
+                for key, value in fields.items():
+                    self.assertEqual(value, packet[key], key)
         self.assertEqual(129, len(decode_packet(
             encode_packet(fixtures["long-message-id-chat"], SECRET), SECRET
         )["message_id"]))
