@@ -1,1 +1,1 @@
-U-29 final rerun: corrected Python fixture ordering and Robolectric Android JSON runtime. Never copy to production.
+U-29 final verification: API30/34 Robolectric, cross-direction duplicate-key fixtures, and explicit HMAC-failure assertions. Never copy to production.
