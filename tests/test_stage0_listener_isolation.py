@@ -692,6 +692,62 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 rescue_log.close()
 
 
+    def test_server2_business_http_port_conflict_fails_closed_in_isolated_process(self):
+        with tempfile.TemporaryDirectory(prefix="df-stage0-port-conflict-") as tmp:
+            work = Path(tmp)
+            code_dir = work / "code"
+            data_dir = work / "data"
+            code_dir.mkdir()
+            data_dir.mkdir()
+            for name in ("server2.py", "build_identity.py", "lan_p2p_core.py",
+                         "lan_p2p_network_paths.py"):
+                shutil.copy2(ROOT / name, code_dir / name)
+
+            occupied = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen(1)
+            occupied_port = occupied.getsockname()[1]
+            health_port = _free_port()
+            udp_port = _free_port(socket.SOCK_DGRAM)
+            device_udp_port = _free_port(socket.SOCK_DGRAM)
+            env = os.environ.copy()
+            env.update({
+                "PYTHONPATH": str(code_dir),
+                "PYTHONUNBUFFERED": "1",
+                "DF_HTTP_PORT": str(occupied_port),
+                "DF_HEALTH_PORT": str(health_port),
+                "DF_UDP_LISTEN_PORT": str(udp_port),
+                "DF_DEVICE_UDP_PORT": str(device_udp_port),
+                "DF_LAN_PEER_UDP_PORTS": ",".join(
+                    str(port) for port in (udp_port, device_udp_port)),
+                "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
+                "DF_CONTROL_TOKEN": "stage0-port-conflict-token",
+            })
+            log_path = work / "server2-port-conflict.log"
+            process = None
+            try:
+                with log_path.open("w+", encoding="utf-8") as log:
+                    process = subprocess.Popen(
+                        [sys.executable, "-u", str(code_dir / "server2.py")],
+                        cwd=data_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
+                    try:
+                        return_code = process.wait(timeout=12)
+                    except subprocess.TimeoutExpired:
+                        self.fail("server2 did not fail closed after business HTTP port conflict")
+                    log.flush()
+                    log.seek(0)
+                    output = log.read()
+                self.assertIsNotNone(return_code)
+                self.assertIn(str(occupied_port), output)
+                self.assertIn("绑定失败", output)
+            finally:
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=5)
+                occupied.close()
+
+
 
 if __name__ == "__main__":
     unittest.main()
