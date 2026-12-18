@@ -1015,4 +1015,4 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **结论/评级**：API schema precondition 确认，但当前三个服务生产调用链满足；Low / schema bootstrap contract verified，不是已确认运行时故障。
 - **Artifact**：[u23-schema-bootstrap-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50188200695/artifacts/17178676193)，ID 17178676193，SHA-256 9aa699ccd46386b760a87d93e6bdb117ce49771a6aa494337551fd97bb566a31，保留至 2027-01-01。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
-- **下一门槛**：继续验证 U-24（三个 Python service 的 schema bootstrap、DB path/receiver_scope 隔离及 worker singleton 生命周期）；U-23 不单独修复，留待全量验证后统一根因归并。
+- **下一门槛**：继续验证 U-24（Listener READY accessor 是否直接校验 ResourceOwner 活性，以及 TrackingService 就绪门禁是否补足 owns/lease/PathVersion 校验）；U-23 不单独修复，留待全量验证后统一根因归并。
