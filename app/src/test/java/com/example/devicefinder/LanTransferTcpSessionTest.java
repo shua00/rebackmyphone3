@@ -931,4 +931,45 @@ public class LanTransferTcpSessionTest {
         }
     }
 
+
+    @Test
+    public void partialAuthenticatorPreambleTimesOutBeforeAnySessionIsAdmitted() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        context.deleteDatabase("lan_p2p_transfer.db");
+        LanTransferStore store = new LanTransferStore(context);
+        LanTransferFilesystem filesystem = new LanTransferFilesystem(context, store,
+                LanTransferFilesystem.DEFAULT_STAGING_QUOTA_BYTES, fileOps());
+        LanTransferTcpSession session = new LanTransferTcpSession(context, store, filesystem,
+                "receiver", peerId -> SECRET, "sender"::equals, () -> 10L,
+                3, 1024 * 1024, 1000);
+
+        ServerSocket listener = new ServerSocket(0);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> timedOut = executor.submit(() -> {
+                try (Socket accepted = listener.accept()) {
+                    try {
+                        session.serve(accepted);
+                        return false;
+                    } catch (java.net.SocketTimeoutException expected) {
+                        return true;
+                    }
+                }
+            });
+            try (Socket client = new Socket("127.0.0.1", listener.getLocalPort())) {
+                // The authenticator requires the complete four-byte magic. A peer that
+                // sends only a prefix must not hold the listener worker indefinitely.
+                client.getOutputStream().write(new byte[]{'L', 'T'});
+                client.getOutputStream().flush();
+                assertTrue("server-side readFully must honor the configured socket timeout",
+                        timedOut.get(3, TimeUnit.SECONDS));
+            }
+        } finally {
+            listener.close();
+            executor.shutdownNow();
+            store.closeStore();
+        }
+    }
+
+
 }
