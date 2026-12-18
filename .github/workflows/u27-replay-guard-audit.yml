@@ -1,0 +1,50 @@
+name: U-27 pairing ReplayGuard capacity and TCP integration audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U27_REPLAY_GUARD_RUN
+permissions:
+  contents: read
+jobs:
+  u27-replay-guard:
+    name: Verify ReplayGuard global capacity and TCP admission boundary
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Prepare evidence directory
+        run: mkdir -p build
+      - name: Run ReplayGuard and pairing protocol tests
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest \
+            --tests com.example.devicefinder.LanTransferPairingReplayGuardAuditTest \
+            --tests com.example.devicefinder.LanTransferPairingControlProtocolTest \
+            --stacktrace 2>&1 | tee build/u27-replay-guard.log
+      - name: Upload U-27 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u27-replay-guard-evidence
+          path: |
+            build/u27-replay-guard.log
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: error
+          retention-days: 14
