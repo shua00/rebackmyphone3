@@ -19,10 +19,10 @@
 
 ## 2. 直接测试
 
-- Java：`app/src/test/java/com/example/devicefinder/LanNetworkEventFilterEvictionAuditTest.java`
-- Python source contract：`tests/test_u26_network_membership_eviction_audit.py`
-- 专用 workflow：`.github/workflows/u26-network-membership-eviction-audit.yml`
-- marker：`.audit/U26_NETWORK_MEMBERSHIP_EVICTION_RUN`
+- Java：`app/src/test/java/com/example/devicefinder/LanNetworkEventFilterEvictionSupplementTest.java`
+- Python source contract：`tests/test_u25_network_membership_eviction_supplement.py`
+- 专用 workflow：`.github/workflows/u25-network-membership-eviction-supplement.yml`
+- marker：`.audit/U25_NETWORK_MEMBERSHIP_EVICTION_SUPPLEMENT_RUN`
 
 2 个 Java JUnit 方法，Robolectric API30/34：
 1. 构造 33 个 membership Network 触发第一个 entry eviction，并构造 32 个独立 LinkProperties-only Network 验证两个 Map 分别封顶 32；随后重新 admission 一个已被 membership eviction 的 Network，确认当前 keep 不会被 trim 删除、最早的剩余 membership 被淘汰、旧 LinkProperties baseline 被清除、首个新 snapshot 只刷新一次，onLost 清理两张表。
