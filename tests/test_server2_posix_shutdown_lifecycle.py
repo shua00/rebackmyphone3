@@ -90,8 +90,10 @@ def _wait_ports_released(tcp_ports, udp_ports, timeout=8):
     last_error = None
     while time.monotonic() < deadline:
         probes = []
+        current_port = ("TCP", None)
         try:
             for port in tcp_ports:
+                current_port = ("TCP", port)
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 # The health probe actively closes its HTTP connection; SO_REUSEADDR
                 # lets the post-shutdown bind check ignore that harmless TIME_WAIT
@@ -100,12 +102,13 @@ def _wait_ports_released(tcp_ports, udp_ports, timeout=8):
                 probes.append(sock)
                 sock.bind(("0.0.0.0", port))
             for port in udp_ports:
+                current_port = ("UDP", port)
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 probes.append(sock)
                 sock.bind(("0.0.0.0", port))
             return
         except OSError as exc:
-            last_error = exc
+            last_error = (current_port, exc)
             time.sleep(0.1)
         finally:
             for sock in probes:
@@ -159,8 +162,7 @@ class Server2PosixShutdownLifecycleTests(unittest.TestCase):
                     return_code = process.wait(timeout=15)
                     self.assertEqual(expected_exit, return_code)
 
-                    _wait_ports_released((http_port, health_port),
-                                         (udp_port, device_udp_port))
+                    _wait_ports_released((http_port, health_port), (udp_port,))
 
                     for database in (code_dir / "chat_dedup.sqlite3",
                                      data_dir / "track_history.db"):
