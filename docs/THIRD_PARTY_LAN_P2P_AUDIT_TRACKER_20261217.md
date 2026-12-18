@@ -1226,3 +1226,21 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **生产适用性**：当前生产 chat.py UI 与 handler 确认动态 Guest 名称；send_chat_v2 初始 display_name 变量传递相同；_resume_pending_v2_for_peer audit/production 函数体完全一致；生产 Outbox schema 无 display_name 字段。
 - **生产隔离**：只新增 audit branch 测试、workflow、marker 和报告；生产 runtime/schema/build workflow 未修改，生产 build.yml 未触发，未合并、未构建/安装 APK、未部署或真机验收。
 - **下一门槛**：继续 U-38，盘点单服务 socket tests 与缺少的 server2/rescue2/chat.py 异构多进程互通覆盖。
+
+
+## 85. U-38 现有真实 Socket 覆盖盘点与异构多进程缺口完成（2026-12-18）
+
+- **第四十五阶段报告**：docs/audit-reviews/GEMINI_AUDIT_FORTY_FIFTH_STAGE_U38_EXISTING_SOCKET_COVERAGE_20261218.md。
+- **最终 Run**：[50221945230](https://github.com/shua00/rebackmyphone3/actions/runs/50221945230)，head SHA d8139ed844dc839760979bb49940027aede13377，completed / success；Linux + Windows 两个 Job 均终态 success。
+- **Linux 测试**：3-node independent server2 process real UDP/TCP E2E 3 tests；chat/rescue2/server2 recovery workers same-process + real UDP/SQLite 6 tests；TCP transfer network 6 tests；cross-language socketpair/golden frames 4 tests；合计 19 / OK。
+- **Windows 测试**：server2 native process UDP handshake + CTRL_BREAK shutdown/port release 1 / OK。
+- **总计**：20 tests / OK，无失败/错误/跳过。
+- **Artifacts**：
+  - Linux [u38-linux-existing-socket-coverage](https://github.com/shua00/rebackmyphone3/actions/runs/50221945230/artifacts/17194145606)，ID 17194145606，SHA-256 d59a3a07575f2b0a3bfd870a9e069ecb4d4f8a165211ccbe7d58f59e3dbb3676。
+  - Windows [u38-windows-server2-lifecycle](https://github.com/shua00/rebackmyphone3/actions/runs/50221945230/artifacts/17193098458)，ID 17193098458，SHA-256 e52de25ab7360517dbed1e225b263da696e45ecb3923a485ef83cf7075ce5894。
+- **首轮失败归因**：Run 50221811880 的测试命令全部通过，Linux artifact upload path 配置错误导致 Job failure；修正 artifact path 后最终 Run 50221945230 两 Job success。
+- **覆盖校正**：不能写“项目没有 real-socket tests”或“没有多进程 tests”。已有 3 个 server2 OS processes 的 UDP/TCP E2E、Windows server2 lifecycle、真实 TCP transfer；U-28 三服务 worker 同进程但真实 UDP/SQLite；U-36 core helper 有 spawn-process 测试。
+- **真实缺口**：没有同时启动 server2.py、rescue2.py、chat.py 三种异构服务为独立 OS processes 的 E2E；未覆盖其默认 DB/shared scope topology、chat standalone/proxy startup order、三服务真实 UDP challenge/ACK、短/长消息、fragment ACK/retry/recovery 与分别 shutdown/port release。
+- **评级**：测试覆盖/集成治理缺口，不是运行时漏洞。
+- **生产隔离**：只新增 audit branch coverage workflow/marker/report 并重跑现有测试；未修改 runtime/schema/service code，生产 build.yml 未触发，未合并、未构建/安装 APK、未部署或真机验收。
+- **下一阶段**：U-01..U-38 第一轮验证已建立统一矩阵；下一步应先形成 Gemini 综合评价、根因归并、严重度校准和 Stage-0 三服务异构多进程 E2E 设计，再讨论集中修复。
