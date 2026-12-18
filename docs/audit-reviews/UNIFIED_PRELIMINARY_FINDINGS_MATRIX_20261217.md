@@ -155,7 +155,7 @@
 | U-33 | 01A-004 | Authenticator 全仓调用点、线程池与 PSK overload | **生产调用链已核验并执行验证**：服务端 listener/session 与客户端均在 readFully 前设 15s timeout；2 个 worker + SynchronousQueue + reject-close；TrackingService 使用 per-peer secret provider，SenderWorker 按 targetPeerId 取 key，String group-PSK overload 无生产调用点。新增 partial preamble 1s timeout 实测；31 tests / 0 fail。Low API misuse hardening，当前生产风险未成立 |
 | U-34 | 01A-005 | ECDH Provider 负向测试 | OpenJDK17 host JCA 负向测试：P-384、RSA SPKI、malformed X.509 均被 provider 拒绝；4 tests / 0 fail。未覆盖 Android ART/OEM Provider；无显式 ECParameterSpec 比较仍属 defense-in-depth 建议。未证实漏洞 |
 | U-35 | 01B-005 | fragment ACK 热路径重复 schema/PRAGMA 检查 | **file-backed SQLite microbenchmark 完成**：128 ACK × 3 轮；baseline 0.653507ms/ACK vs schema-ready reference 0.488417ms/ACK（1.338×）；每 ACK 2 connections + 1 PRAGMA table_info，reference 1 connection。当前生产 helper 少一个 CREATE TABLE，时间为保守上界；计数仍适用。Low 性能治理，无 runtime 修复 |
-| U-36 | PENDING-04A-02、04B-06 边界 | ACK endpoint 锁仅进程内有效 | 条件性跨进程风险；实际影响未证实 |
+| U-36 | PENDING-04A-02、04B-06 边界 | ACK endpoint 锁仅进程内有效 | **spawn 子进程复现同 scope/shared DB 窗口**：跨进程 RLock 不共享；但当前 chat.py 独立 DB，server2/rescue2 虽共用 chat_dedup.sqlite3，sender_scope/receiver_scope 分别为 server2/rescue2，ACK/peer 查询按 scope 隔离。当前 intended topology 未发现跨服务影响；Low 条件性风险，仅同 scope 多进程适用 |
 | U-37 | 04B-05 | chat.py retry 固定 Web_Guest 显示名 | 源码确认；Low 展示一致性 |
 | U-38 | 04B-08、04A-07 测试主题 | server2/rescue2/chat.py 异构多进程测试不足 | 测试治理；项目已有 socket 测试，不得表述为没有 real-socket 测试 |
 
