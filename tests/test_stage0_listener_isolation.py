@@ -204,6 +204,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "DF_CONTROL_TOKEN": "stage0-isolated-test-token",
                 "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
             })
             chat_env = os.environ.copy()
             chat_env.update({
@@ -218,6 +219,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
                 "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
             })
             rescue_env = os.environ.copy()
             rescue_env.update({
@@ -231,6 +233,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
                 "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
             })
 
             protected_db_state = {}
@@ -720,6 +723,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
             env.update({
                 "PYTHONPATH": str(code_dir),
                 "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
                 "DF_HTTP_PORT": str(occupied_port),
                 "DF_HEALTH_PORT": str(health_port),
                 "DF_UDP_LISTEN_PORT": str(udp_port),
