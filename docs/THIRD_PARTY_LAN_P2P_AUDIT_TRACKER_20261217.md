@@ -1099,3 +1099,20 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **结论/评级**：Low / parser hardening。重复键不是双端差异或 HMAC bypass；它使语义相同 packet 存在多种 raw JSON 表示，未来可考虑拒绝重复键，但需要协议兼容性评估。本阶段不实施 runtime 改动。
 - **生产隔离**：固定基线 `b8e3a2d1e84d850856a184c63b5b1957d8258354`；只新增审计测试、workflow、marker、报告和文档；未修改 runtime、未修复、未合并、未构建/安装 APK、未部署或真机验收。
 - **下一门槛**：U-30 六种 packet type 的双向 Android/Python byte/HMAC execution 已通过（§75）；继续 U-31 可选协议字段控制字符/长度约束，逐字段比较 Java/Python validator 与日志/UI consumers。U-01 slash/non-BMP canonicalization 差异和 API35 真机验证仍独立保留。
+
+
+## 75. U-30 LAN JSON codec 双向执行覆盖补齐（2026-12-18）
+
+- **第三十七阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_THIRTY_SEVENTH_STAGE_U30_CODEC_CROSS_LANGUAGE_20261218.md`，提交 `2a72d9327651d05f7c61a34b36755a81086fcdc1`。
+- **新增测试资产**：`LanP2pProtocolCrossLanguageAuditTest.java`、`test_u30_codec_cross_language_audit.py`、`u30-codec-cross-language-audit.yml`；固定审计分支 marker 触发。
+- **双向路径**：Python production `encode_packet` 生成六种 signed packet，Android production `LanP2pProtocol.decode` 读取；Android `encode` 再生成字节，逐字节比较 Python output；Python production `decode_packet` 读取 Android output。
+- **覆盖类型**：peer.hello、peer.ack、chat.message、chat.ack、chat.fragment、chat.fragment.ack；每种带 nested unknown extension `x_audit`，验证未知扩展字段纳入 HMAC。
+- **负向矩阵**：peer.hello challenge_only 类型、peer.ack reply_nonce 类型、chat.ack status、chat.fragment index/count、fragment ACK status、非整数 created_at_ms；另修改 unknown extension 而不重签，双方 HMAC 拒绝。
+- **Android 执行**：Robolectric API21/25/30/34，2 方法 × 4 API = **8 executions / 0 failures / 0 errors / 0 skipped**。
+- **Python 执行**：最终 2 tests / OK；准备阶段 1 test pass，Android output 未生成时的 cross-check 按设计 skip。
+- **最终 Run**：[50200508294](https://github.com/shua00/rebackmyphone3/actions/runs/50200508294)，head SHA `04bbfee06f99e5dcc11ef24dc2831b19a933115d`，`completed / success`；Gradle `BUILD SUCCESSFUL in 50s`；唯一 Job 所有步骤终态 success。
+- **Artifact**：[u30-codec-cross-language-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50200508294/artifacts/17184895638)，ID `17184895638`，SHA-256 `d8ad7afdaf550a30eec2fe6896645e963c6ca6d51afbeabce91f2581a0d2b619`。
+- **结论**：01B-004/01C-F05 的主要测试治理缺口在六种 packet type 与 API21/25/30/34 范围内关闭；本阶段是 codec 双向字节/HMAC测试，不是 UDP socket 或真机多路径集成。
+- **未覆盖边界**：API35 真机/Robolectric、第三方 parser/代理、完整 optional-field 组合；U-01 slash escaping 与 non-BMP key ordering 的已知 canonicalization 字节差异不在本阶段正向向量中，仍独立保留。
+- **生产隔离**：固定基线 `b8e3a2d1e84d850856a184c63b5b1957d8258354`；无 runtime 修改、无修复/合并、无 APK build/deploy/install 或真机验收。
+- **下一门槛**：继续 U-31 可选协议字段控制字符/长度约束的 Java/Python 全字段对照与下游消费者审查。
