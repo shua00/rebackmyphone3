@@ -1098,4 +1098,4 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **失败归因**：Run 50199274420 为 workflow 在 Python fixture 准备阶段过早检查 Android 输出目录；Run 50199354716、50199426281 为 Maven Central 对 jsr305 依赖返回 HTTP 429。最终 workflow 修正 fixture 顺序、加入一次有界 Gradle retry 后成功；不是 runtime parser failure。
 - **结论/评级**：Low / parser hardening。重复键不是双端差异或 HMAC bypass；它使语义相同 packet 存在多种 raw JSON 表示，未来可考虑拒绝重复键，但需要协议兼容性评估。本阶段不实施 runtime 改动。
 - **生产隔离**：固定基线 `b8e3a2d1e84d850856a184c63b5b1957d8258354`；只新增审计测试、workflow、marker、报告和文档；未修改 runtime、未修复、未合并、未构建/安装 APK、未部署或真机验收。
-- **下一门槛**：继续 U-30 LAN JSON codec 双端执行覆盖完整性审计；U-01 slash escaping 与 non-BMP key ordering 的既有 canonicalization 差异独立保留，不与 U-29 混为一项。
+- **下一门槛**：U-30 六种 packet type 的双向 Android/Python byte/HMAC execution 已通过（§75）；继续 U-31 可选协议字段控制字符/长度约束，逐字段比较 Java/Python validator 与日志/UI consumers。U-01 slash/non-BMP canonicalization 差异和 API35 真机验证仍独立保留。
