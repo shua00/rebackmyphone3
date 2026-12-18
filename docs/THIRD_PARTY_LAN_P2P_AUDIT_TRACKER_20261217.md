@@ -1030,3 +1030,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u24-listener-ready-owner-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50189018640/artifacts/17178264347)，ID 17178264347，SHA-256 fd85d49ed821fd0eed24a94439ab1b6bae13b5815d75bb6635922ee7168f85ca，保留至 2027-01-01。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
 - **下一门槛**：继续 U-25，核验 onAvailable Wi-Fi membership 乐观标记是否仅造成额外 topology reconcile，以及后续 LinkProperties/Capabilities 回调、去重与 PathGeneration/Listener Lease 是否保持稳定。
+
+
+## 70. U-25 Wi-Fi onAvailable optimistic membership / topology reconcile 影响核验完成（2026-12-18）
+
+- **第三十二阶段报告**：docs/audit-reviews/GEMINI_AUDIT_THIRTY_SECOND_STAGE_U25_WIFI_OPTIMISTIC_MEMBERSHIP_20261218.md，提交 34c874e25857381e6783771ec9c2fc01f0e1585c。
+- **固定源码基线**：b8e3a2d1e84d850856a184c63b5b1957d8258354；LanNetworkEventFilter.java blob f132f0df2dea768a0aa42f71d107a78d5dd9319a；TrackingService.java、LanPathLifecycle.java、LanNetworkPath.java 均按固定基线核验。
+- **测试实现**：app/src/test/java/com/example/devicefinder/LanWifiAvailableOptimisticMembershipAuditTest.java；tests/test_u25_wifi_available_membership_audit.py；专用 workflow .github/workflows/u25-wifi-available-membership-audit.yml；marker .audit/U25_WIFI_AVAILABLE_MEMBERSHIP_RUN。
+- **首轮 Run**：50189491700，测试 harness 错误：Android compile API 不暴露 NetworkCapabilities.addTransportType()，Python callback extractor 结束 marker 写错；非 runtime failure。
+- **最终 Run**：[50189770834](https://github.com/shua00/rebackmyphone3/actions/runs/50189770834)，head SHA 0f8c11145a87dc47012bd5488130b35917d2a326，completed / success。Gradle BUILD SUCCESSFUL，2 个 Java 测试方法所在任务通过；Python 3 tests / OK；唯一 job 全部步骤终态 success。
+- **运行事实**：onAvailable 首次 optimistic membership=true，后续 VPN classification 将其修正为 false 时可能请求一次额外 reconcile；重复 VPN capabilities 与 VPN LinkProperties 不会重复触发。若请求尚未执行会被 coordinator 合并；若已 running 则最多由新事件请求一次 rerun。相同完整 Path Set 被 Lifecycle fingerprint 去重，复用原 Snapshot/PathVersion/PathGeneration；现有 Runtime Listener Lease 仍 current。
+- **结论/评级**：Low / conditional extra reconcile；是事件时序带来的有界性能成本，不是路径错误或 listener lease churn。
+- **Artifact**：[u25-wifi-membership-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50189770834/artifacts/17179286196)，ID 17179286196，SHA-256 f04d5ada9d63bb973892ccb990c0835c31ee9cc163c2ed42cdb64fcb5912a84f，保留至 2027-01-01。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
+- **下一门槛**：继续 U-26，核验 Wi-Fi membership Map 32 项 eviction 后，仍活跃 Network 是否可能因重复 capabilities/LinkProperties 事件重新 admission/reconcile；确认淘汰不误删当前 Network 且缓存有界。
