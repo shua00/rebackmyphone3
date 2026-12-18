@@ -1085,4 +1085,4 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **失败归因**：Run 50198316051 的 EOF assertion 把 `InputStream.read()` 返回 -1 误写为期待 EOFException；Run 50198505048 将合法活动 CANCEL 的 ACK 误期待为静默关闭。两者均为 harness 断言错误；最终修正后 Run 50198652198 全部通过。中间 Run 50198363200 在 EOF 修正后通过，但未包含活动 CANCEL 正向控制。
 - **结论/评级**：Medium / pairing control plane availability DoS。单一未配对 sender 可通过不同 UUID 的未知 session CANCEL 消耗全局 256 槽；新的合法 pairing REQUEST 在槽位到期前 fail-closed。需要能访问 pairing TCP listener 并知道本机 peer ID/端口；本阶段不证明互联网可达，也不是认证绕过或凭据泄露。活动 session 的递增序列 CANCEL 仍能正常 ACK。
 - **生产隔离**：生产 runtime 源码未修改；生产分支与 `3fd17977792e273d9822a66073762afbdc2f658b` 仍 identical、ahead 0 / behind 0；生产 `build.yml` 未触发，无 APK build/deploy/install 或真机验收。
-- **下一门槛**：U-27 证据已足以进入后续集中根因归并与修复方案设计，但按用户既定流程暂不实施局部补丁；继续核验 U-28 及其他未关闭项。U-26 的跨端 wire-level 与 OEM 真机证据仍保留 Pending。
+- **下一门槛**：U-28 已在 Tracker §45 完成三服务真实恢复 worker SQLite/UDP loopback 集成验证，本节不重复开启；继续 U-29 重复 JSON key 双端解析语义核验。U-26 的跨端 wire-level 与 OEM 真机证据仍保留 Pending；U-27 暂不单独修复，等待全量发现归并。
