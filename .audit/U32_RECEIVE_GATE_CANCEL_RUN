@@ -1,1 +1,1 @@
-U-32 deterministic concurrency gate + cancellation/late authenticated ACK regression trigger. Never copy to production.
+U-32 final run: production coordinator overload; concurrent ReceiveGate contention, stale Path A commit, Path B recovery probe, and late authenticated ACK after user cancellation. Never copy to production.
