@@ -768,3 +768,14 @@
 - Run #4100 最终通过并收敛 probe 范围：不再检查 server2 只用于 sendto 的 `DF_DEVICE_UDP_PORT`，只检查 server2 实际监听的 UDP port，并输出具体 TCP/UDP 失败端口。CI [#4100](https://github.com/shua00/rebackmyphone3/actions/runs/50282226214)：10 success、1 skipped、0 failure；Windows 三服务 E2E、Armbian package 均通过。
 - Armbian Artifact `17220227459`，123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`；Android build skipped，无新 APK。
 - **风险边界：** 子进程信号退出不等于 systemd unit 停服验收；unit 的 KillSignal、TimeoutStopSec、Restart、User、WorkingDirectory、EnvironmentFile 仍需现场只读核对。历史生产 `devicefinder.service` 不得停止或重启。PR #15 最新 HEAD `da36a6bf371ea9db638de4d018b9bed48cb891fe`，Draft/Open/未合并。
+
+
+### 2026-12-18 — Stage-0 第 4 轮集中审计补充（PR #15）
+
+- 完整审计设计见 `docs/STAGE0_ROUND4_CONSOLIDATED_AUDIT.md`。
+- R4-WIN-01（P2，候选健壮性）：`chat.py` 与 `server2.py` 在 try/finally 外调用 `configure_udp_listener_socket()`；WSAIoctl 失败时 socket 不能保证 close，且异常可能绕过原有 listener retry。建议将配置、bind、dispatcher startup 统一纳入 socket 生命周期 finally，并做 WSAIoctl failure injection；保持 fail-closed、Ready 门禁及既有重试策略。
+- R4-WIN-02（P2，证据缺口）：当前 mock 验证 WSAIoctl 参数，Windows 三服务 E2E 验证进程可启动，但尚无真实 Winsock loopback 证据证明 ICMP Port Unreachable 不会终止 recv loop。建议增加发送到未监听 UDP 端口后再接收有效 datagram 的行为测试。
+- R4-OPS-01（Stage-0 阻断/DEFERRED）：仓库不含 systemd unit，最小包也不含 unit；CI POSIX SIGTERM/SIGINT 不验证现场 unit 属性。用户暂不方便远程操作，Armbian sender restart 实机验证保持 DEFERRED；不停止/重启生产服务。
+- R4-PKG-01：最小包仅是可校验候选载荷，不是 service installer；继续排除数据库、uploads、日志、密钥和 systemd unit。
+- R4-ANDROID-01：secondary-only discovery first payload / primary listener loss 的 egress 语义独立开放；固定目标 secondary 单播测试不覆盖该情形，不在本批 Python 修复中混改。
+- Run #4100 与代码 SHA、PR 当前 docs-only HEAD 的关系、Android build skipped 和 Armbian artifact 均已在审计报告中精确记录。Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
