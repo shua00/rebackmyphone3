@@ -738,3 +738,15 @@
 1. ACK ingress Receipt 的 stale-context 精确异步交错尚未独立做端到端动态注入；当前仅有源码契约和常规 Android CI。
 2. ZTE ↔ Note8 双向聊天尚未用本生产 HEAD 的 APK 完成一次闭环；必须核对 Inbox durable commit、最终 chat.ack 和 Outbox acked。
 3. TS-NET-01 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。上述生产同步不代表 Stage 0 Exit。
+
+ 
+### Stage-0 跨平台进程恢复 / Windows UDP ICMP reset 验证（2026-12-18，PR #15）
+
+- 候选 HEAD：`822b34f0d66ab6a989f1c0ed58aedc8c2bcba1f8`；PR #15 保持 Draft/Open/未合并。
+- Windows UDP Listener 通过 Winsock `WSAIoctl(SIO_UDP_CONNRESET)` 禁止 ICMP Port Unreachable 转换为接收循环中的 WSAECONNRESET；非 Windows 不改变行为。此项覆盖 server2.py、chat.py、rescue2.py 的 listener socket 初始化。
+- Run [#4096](https://github.com/shua00/rebackmyphone3/actions/runs/50278799271)：10 Jobs success、1 skipped、0 failure；Python 767 tests / 2 skipped。Windows 三服务 E2E、server2 lifecycle、Windows/Linux 三节点模拟、Windows socket binding、Rescue2 双平台模型及 Armbian package 均通过。
+- 三服务 E2E 实际覆盖双向消息、目标 ACK、sender restart Outbox 恢复、rescue2 离线/恢复补投、server2 restart 后 Peer 路由重建，以及隔离数据库保护；不是单纯启动 smoke。
+- Armbian package Artifact `17217269140`，123,735 bytes，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。这只是 CI 构建产物，不代表主机部署或 systemd 运行通过。
+- Android build skipped（无 Android build input），不计成功；无新 APK。
+- **剩余风险/限制：** Windows 单测中 WSAIoctl 输入长度目前有一行无断言比较表达式，需修成显式断言；POSIX-only HTTP bind conflict 测试在 Windows 被跳过；真实 Armbian 主机当前 `devicefinder.service` 为历史未知版本，必须保持只读，不得停止/重启。
+- 下一步：补齐断言质量；在隔离环境做 systemd unit 静态/模拟验证、SIGTERM/SIGINT 停服与端口释放/SQLite 可重启性；真实主机 smoke 另需明确授权。Stage 0 不 Exit。
