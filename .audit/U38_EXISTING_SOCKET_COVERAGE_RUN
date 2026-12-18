@@ -1,0 +1,1 @@
+U-38 inventory and rerun existing real-socket tests; distinguish server2 multi-process E2E, in-process three-service workers, and missing heterogeneous all-service multi-process E2E. Never copy to production.
