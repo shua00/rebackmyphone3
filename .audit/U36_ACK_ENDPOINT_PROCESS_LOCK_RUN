@@ -1,0 +1,1 @@
+U-36 reproduce same-scope cross-process ACK endpoint race and verify server2/rescue2 scope isolation on shared SQLite. Never copy to production.
