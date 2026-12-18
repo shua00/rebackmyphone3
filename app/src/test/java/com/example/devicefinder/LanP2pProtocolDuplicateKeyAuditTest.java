@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34)
+@Config(sdk = {30, 34})
 public class LanP2pProtocolDuplicateKeyAuditTest {
     private static final String SECRET = "u29-fixed-secret";
     private static final String[] ACCEPTED = {
@@ -39,7 +39,11 @@ public class LanP2pProtocolDuplicateKeyAuditTest {
             try {
                 LanP2pProtocol.decode(Files.readAllBytes(root.resolve(name + ".json")), SECRET);
                 fail(name + " must fail HMAC after the effective last value is changed");
-            } catch (Exception expected) { }
+            } catch (Exception expected) {
+                assertTrue(name + " must fail specifically at HMAC verification",
+                        expected.getMessage() != null
+                                && expected.getMessage().toLowerCase().contains("authentication"));
+            }
         }
     }
 
@@ -62,7 +66,11 @@ public class LanP2pProtocolDuplicateKeyAuditTest {
                 try {
                     LanP2pProtocol.decode(raw, SECRET);
                     fail(fixture.getKey() + " must fail HMAC");
-                } catch (Exception expected) { }
+                } catch (Exception expected) {
+                    assertTrue(fixture.getKey() + " must fail specifically at HMAC verification",
+                            expected.getMessage() != null
+                                    && expected.getMessage().toLowerCase().contains("authentication"));
+                }
             }
         }
     }
