@@ -223,7 +223,7 @@ jobs:
 
   package-server2-armbian:
     name: Build and verify minimal Armbian server2 package
-    needs: [validate-python, validate-windows-server2-lifecycle, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [validate-python, validate-stage0-three-service-process-e2e, validate-windows-server2-lifecycle, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -257,7 +257,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [package-server2-armbian, detect-android-changes, validate-python, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [package-server2-armbian, detect-android-changes, validate-python, validate-stage0-three-service-process-e2e, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:
