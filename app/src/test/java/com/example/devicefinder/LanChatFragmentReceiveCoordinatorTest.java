@@ -453,6 +453,49 @@ public class LanChatFragmentReceiveCoordinatorTest {
         }
     }
 
+    @Test public void lateDuplicateTailFragmentsAfterDurableCommitRepeatFinalAckWithoutRecreatingCache()
+            throws Exception {
+        String body = repeat('z', 8_700);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        assertEquals("field log reported an 8,700-byte / 29-fragment delivery", 29, parts.size());
+
+        AtomicBoolean current = new AtomicBoolean(true);
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger finalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+        AtomicBoolean finalAckResult = new AtomicBoolean(true);
+        AtomicBoolean inboxCommitResult = new AtomicBoolean(true);
+
+        for (LanP2pFragments.Fragment part : parts) {
+            receive(part, current, fragmentAcks, finalAcks, finalAckResult,
+                    inboxCommits, inboxCommitResult);
+        }
+        assertEquals(1, inboxCommits.get());
+        assertEquals(1, finalAcks.get());
+        assertTrue(store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+
+        // Reproduce the field-log pattern: a few already-in-flight tail datagrams arrive
+        // after the receiver committed Inbox and deleted its partial fragment session.
+        for (int index = 24; index <= 28; index++) {
+            LanChatFragmentReceiveCoordinator.Result duplicate =
+                    receive(parts.get(index), current, fragmentAcks, finalAcks,
+                            finalAckResult, inboxCommits, inboxCommitResult);
+            assertEquals("late duplicate must be recognized by the durable Inbox row",
+                    LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED,
+                    duplicate.status);
+            assertTrue(duplicate.fragmentAckSent);
+            assertTrue("final ACK is replayed so sender can converge after loss",
+                    duplicate.finalAckSent);
+        }
+
+        assertEquals("late duplicates must not commit Inbox again", 1, inboxCommits.get());
+        assertEquals("initial delivery plus five completion ACK replays", 6, finalAcks.get());
+        assertEquals("each duplicate tail fragment gets a fragment ACK", 34, fragmentAcks.get());
+        assertTrue("late duplicates must not recreate a partial session",
+                store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+        assertEquals(1, store.loadUndisplayedIncoming(RECEIVER, 10).size());
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder out = new StringBuilder(count);
         for (int i = 0; i < count; i++) out.append(value);
