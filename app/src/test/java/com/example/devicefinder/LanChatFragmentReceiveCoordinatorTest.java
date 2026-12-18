@@ -764,13 +764,9 @@ public class LanChatFragmentReceiveCoordinatorTest {
                                 }
                             },
                             (assembled, name) -> {
-                                boolean committed = store.storeIncoming(RECEIVER, SENDER,
-                                        MESSAGE, assembled, name, CREATED_AT, "12:00");
-                                if (committed) {
-                                    inboxCommits.incrementAndGet();
-                                    // Retire Path A only after its durable Inbox commit.
-                                    pathACurrent.set(false);
-                                }
+                                // Hold Path A after it owns ReceiveGate but before the
+                                // durable Inbox commit, so Path B deterministically reaches
+                                // the same gate while no delivered marker exists yet.
                                 commitEntered.countDown();
                                 try {
                                     if (!releaseCommit.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
@@ -779,6 +775,13 @@ public class LanChatFragmentReceiveCoordinatorTest {
                                 } catch (InterruptedException interrupted) {
                                     Thread.currentThread().interrupt();
                                     throw new AssertionError(interrupted);
+                                }
+                                boolean committed = store.storeIncoming(RECEIVER, SENDER,
+                                        MESSAGE, assembled, name, CREATED_AT, "12:00");
+                                if (committed) {
+                                    inboxCommits.incrementAndGet();
+                                    // Retire Path A only after its durable Inbox commit.
+                                    pathACurrent.set(false);
                                 }
                                 return committed;
                             }, concurrentGate));
