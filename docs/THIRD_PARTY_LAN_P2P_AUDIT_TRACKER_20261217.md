@@ -1143,3 +1143,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **生产适用性**：当前生产 HEAD 仍为 3fd17977792e273d9822a66073762afbdc2f658b。Android LanP2pProtocol blob 与生产一致；Python codec schema/encode/decode 与 validator helpers 逐函数一致；FileLogger.log/encodeLineRecord 方法一致，生产 TrackingService 入站 message_id 日志点存在；生产 Rescue2 _diag_event 与审计分支一致。CH/SV 日志 sink 不作跨分支推断。
 - **生产隔离**：仅 audit branch 新增报告/矩阵/Tracker；未修改 runtime、未修复/合并、未触发生产 build、未构建/安装 APK、未部署或真机验收。
 - **下一门槛**：继续 U-32；U-18/U-31 message_id controls 统一列为同一类输入/日志卫生根因候选，待全量 U-01..U-38 完成后集中归并，不提前逐项打补丁。
+
+
+## 78. U-32 ReceiveGate 并发与取消后迟到 ACK 回归完成（2026-12-18）
+
+- **第三十九阶段报告**：docs/audit-reviews/GEMINI_AUDIT_THIRTY_NINTH_STAGE_U32_RECEIVE_GATE_CANCELLATION_20261218.md。
+- **最终 Run**：[50218636507](https://github.com/shua00/rebackmyphone3/actions/runs/50218636507)，head SHA 345ff4a0a3173595e6261e90269893ba58c8a63e，completed / success；唯一 Job 所有步骤终态 success。
+- **测试结果**：LanChatFragmentReceiveCoordinatorTest 15 tests；LanChatStorePersistenceTest 40 tests；合计 **55 / 0 failures / 0 errors / 0 skipped**。Gradle BUILD SUCCESSFUL in 1m 2s。
+- **Artifact**：[u32-receive-gate-cancel-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50218636507/artifacts/17192795507)，ID 17192795507，SHA-256 3f8cc266dbbb70b23ca9eb6c8e7fdb9489e1cacee71eed620ab6a1344be3b118。
+- **ReceiveGate 场景**：真实 SQLite 完整 fragment session + 双线程 + ConcurrentHashMap-backed gate；Path A 持有 gate 并在 Inbox commit 前暂停，Path B 返回 ASSEMBLY_BUSY；Path A durable commit 后 ingress stale、cache 清理且 withheld final ACK；Path B completion probe 命中 delivered marker 并恢复 final ACK。Inbox exactly-once。
+- **取消/迟到 ACK 场景**：已预留发送 attempt 且记录成功 endpoint 的消息被取消后变为 expired/cancelled、从 pending retry 移除；迟到 ACK 可将其更新为 delivered。这与代码定义的“取消停止未来重试，不撤回已发送 datagram”一致，不是消息复活漏洞。
+- **边界校正**：U-10 已覆盖 fragment window boundary；本轮不把窗口测试重复算入。没有测试两个不同的最后 fragment 同时进入 SQLite 写事务、真实双 listener/socket ingress 或 OEM 多路径；AUDIT-04A-07 的全仓源码字符串断言/重复测试质量审计仍未关闭。
+- **生产适用性**：生产 HEAD 仍为 3fd17977792e273d9822a66073762afbdc2f658b。LanChatStore cancelPendingMessage/acknowledge 方法体一致；TrackingService ConcurrentHashMap-backed ReceiveGate 实现一致；Coordinator 文件有 audit-only loader seam/precheck 差异，但从 gate acquisition 到 commit/cache delete/stale check/final ACK 的核心代码与生产一致。本轮未触及 production runtime。
+- **生产隔离**：只新增 audit branch 测试、专用 workflow、marker 和文档；生产 build.yml 未触发，未合并、未构建/安装 APK、未部署或真机验收。
+- **下一门槛**：继续 U-33；U-32 的两个具体行为场景已补测，仍保留真实 socket/OEM 与更广泛测试质量边界。
