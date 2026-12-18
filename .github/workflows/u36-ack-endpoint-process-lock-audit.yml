@@ -1,0 +1,39 @@
+name: U-36 ACK endpoint process-lock and service-scope isolation audit
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U36_ACK_ENDPOINT_PROCESS_LOCK_RUN
+permissions:
+  contents: read
+jobs:
+  u36-ack-endpoint-lock:
+    name: Reproduce process-local ACK lock window and verify scope isolation
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run multiprocess SQLite ACK scope tests
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/u36
+          python -m unittest discover -s tests -p 'test_u36_ack_endpoint_process_lock_audit.py' -v 2>&1 | tee build/u36-multiprocess.log
+      - name: Upload U-36 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u36-ack-endpoint-process-lock-evidence
+          path: |
+            build/u36-multiprocess.log
+          if-no-files-found: error
+          retention-days: 14
