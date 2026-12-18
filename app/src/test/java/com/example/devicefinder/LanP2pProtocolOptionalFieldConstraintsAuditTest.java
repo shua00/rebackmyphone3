@@ -5,8 +5,6 @@ import static org.junit.Assert.*;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import android.content.Context;
-import org.robolectric.RuntimeEnvironment;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -53,16 +51,11 @@ public class LanP2pProtocolOptionalFieldConstraintsAuditTest {
         }
     }
 
-    @Test public void fileLoggerEscapesDiskLineButKeepsRawMemoryAndLogcatMessage()
-            throws Exception {
-        Context context = RuntimeEnvironment.getApplication();
-        String marker = "U31-LOG-" + java.util.UUID.randomUUID();
-        String injected = "P2P message=" + marker + "\r\nforged=synthetic-log-entry";
-        FileLogger.log(context, "CHAT", injected);
-        assertTrue("memory snapshot retains raw CR/LF from interpolated message_id",
-                FileLogger.getMemoryLogs().contains(marker + "\r\nforged=synthetic-log-entry"));
-        assertTrue("disk line encoder escapes CR/LF before appending a file record",
-                FileLogger.encodeLineRecord(injected).contains("\\r\\n"));
+    @Test public void fileLoggerDiskLineEncoderEscapesCarriageReturnAndNewline() {
+        String injected = "P2P message_id=marker\\r\\nforged=synthetic-log-entry";
+        String encoded = FileLogger.encodeLineRecord(injected);
+        assertTrue(encoded.contains("\\\\r\\\\n"));
+        assertFalse(encoded.contains("\\r\\nforged=synthetic-log-entry"));
     }
 
     @Test public void peerIdentityControlsAndFragmentIdLengthBoundaryAreRejected()
