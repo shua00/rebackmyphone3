@@ -1044,3 +1044,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **Artifact**：[u25-wifi-membership-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50189770834/artifacts/17179286196)，ID 17179286196，SHA-256 f04d5ada9d63bb973892ccb990c0835c31ee9cc163c2ed42cdb64fcb5912a84f，保留至 2027-01-01。
 - **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
 - **下一门槛**：继续 U-26，核验 Wi-Fi membership Map 32 项 eviction 后，仍活跃 Network 是否可能因重复 capabilities/LinkProperties 事件重新 admission/reconcile；确认淘汰不误删当前 Network 且缓存有界。
+
+
+## 71. U-25 membership / LinkProperties eviction 补充核验完成（2026-12-18）
+
+- **第三十三阶段报告**：docs/audit-reviews/GEMINI_AUDIT_THIRTY_THIRD_STAGE_U25_NETWORK_MEMBERSHIP_EVICTION_SUPPLEMENT_20261218.md，提交 da29318c7510678da8207bb9944c7ab7d4f97c0e。
+- **归类校正**：该工作是 U-25（05-004 callback membership/extra reconcile）的 eviction 子场景补充，不是 U-26。统一矩阵 U-26（05-006 跨模块/真机边界）保持 Pending，未被本项替代或关闭。
+- **测试实现**：app/src/test/java/com/example/devicefinder/LanNetworkEventFilterEvictionSupplementTest.java；tests/test_u25_network_membership_eviction_supplement.py；专用 workflow .github/workflows/u25-network-membership-eviction-supplement.yml；marker .audit/U25_NETWORK_MEMBERSHIP_EVICTION_SUPPLEMENT_RUN。
+- **最终 Run**：[50190883155](https://github.com/shua00/rebackmyphone3/actions/runs/50190883155)，head SHA 574ae166d57763ed99d448f2a6ce9860cff64769，completed / success。Gradle BUILD SUCCESSFUL，2 个 Java 测试方法所在任务通过（Robolectric API30/34）；Python 3 tests / OK；唯一 job 全部步骤终态 success。
+- **运行事实**：membership 与 LinkProperties snapshot 两个 Map 各自最多 32 项，合计最多 64 项。超过 cap 后淘汰最早非 keep 项；仍活跃的被淘汰 Network 后续 capabilities 可重新 admission 并触发一次 refresh；onAvailable re-entry 清理该 Network 的旧 LinkProperties baseline；重复事件去重，onLost 清理两张 Map。当前 keep Network 不会被自身 trim 删除。
+- **评级**：Low / conditional bounded re-admission reconcile cost；不属于 U-26 cross-module/real-device boundary，也不是无界内存或 PathGeneration/Listener Lease churn。
+- **Artifact**：[u25-network-membership-eviction-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50190883155/artifacts/17179693460)，ID 17179693460，SHA-256 03e71866fe65fb57654289d759cb9877ca398ba724c6df691752c6c2bc781362，保留至 2027-01-01。
+- **生产隔离**：仅审计分支新增测试、workflow、marker、报告并更新矩阵/tracker；未修改 runtime、未修复、未合并、未部署、未构建 APK、未安装或真机验收；生产 build.yml 未触发。
+- **下一门槛**：进入真正的 U-26（AUD-05-006 跨模块/真机边界）：基于现在已提供的 LanChatStore、Python core/services 与历史现场日志，先补齐 SQLite 并发/事务、跨端协议/路由调用链；明确哪些仍必须留待 OEM 真机数据，不能把静态源码契约当成真机证据。
