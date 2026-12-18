@@ -11,7 +11,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.json.JSONObject;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class LanP2pProtocolDuplicateKeyAuditTest {
     private static final String SECRET = "u29-fixed-secret";
     private static final String[] ACCEPTED = {
