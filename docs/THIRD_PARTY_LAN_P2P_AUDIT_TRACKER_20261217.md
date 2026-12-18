@@ -1213,3 +1213,16 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **生产适用性**：当前生产 core 的 send_outgoing_packet/outgoing_ack_endpoint_matches/record_successful_send_endpoint 与 audit 函数体一致；生产服务 DB paths/scopes 已核验。
 - **生产隔离**：仅 audit branch 新增 multiprocessing tests、workflow、marker、报告；未修改 runtime/schema/build workflow，未触发生产 build，未合并、未构建/安装 APK、未部署或真机验收。
 - **下一门槛**：继续 U-37；不把当前双服务共享文件误报为跨进程数据竞争漏洞。
+
+
+## 84. U-37 chat.py retry display_name 一致性验证完成（2026-12-18）
+
+- **第四十四阶段报告**：docs/audit-reviews/GEMINI_AUDIT_FORTY_FOURTH_STAGE_U37_CHAT_RETRY_DISPLAY_NAME_20261218.md。
+- **最终 Run**：[50221356652](https://github.com/shua00/rebackmyphone3/actions/runs/50221356652)，head SHA f7bbb3f6799c9706c59d9c84643f2a8a410dc708，completed / success；唯一 Job 所有步骤终态 success。
+- **测试结果**：1 Python test / OK；执行 chat.py 初始发送、短消息 retry、长消息 fragment retry 的真实函数，DB/UDP side effects 用替身隔离。
+- **Artifact**：[u37-chat-retry-display-name-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50221356652/artifacts/17192734261)，ID 17192734261，SHA-256 7e03bf87f549cf265151b5c1825af039885ff990e2b1171bb271d06eeaf5fe1d。
+- **验证结果**：Web UI 生成 Guest_417；初始 send_chat_v2 packet 保留 Guest_417；短消息 retry packet 与长消息 fragment retry 都固定 Web_Guest。Outbox schema 未持久化 display_name，无法恢复原动态名字。
+- **评级**：Low / UI consistency；仅 chat.py 独立模式 sender label 不一致，不影响 peer identity、message_id、HMAC、正文或 ACK 状态。
+- **生产适用性**：当前生产 chat.py UI 与 handler 确认动态 Guest 名称；send_chat_v2 初始 display_name 变量传递相同；_resume_pending_v2_for_peer audit/production 函数体完全一致；生产 Outbox schema 无 display_name 字段。
+- **生产隔离**：只新增 audit branch 测试、workflow、marker 和报告；生产 runtime/schema/build workflow 未修改，生产 build.yml 未触发，未合并、未构建/安装 APK、未部署或真机验收。
+- **下一门槛**：继续 U-38，盘点单服务 socket tests 与缺少的 server2/rescue2/chat.py 异构多进程互通覆盖。
