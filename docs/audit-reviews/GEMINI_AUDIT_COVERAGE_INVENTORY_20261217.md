@@ -215,3 +215,40 @@ Gemini 的价值主要在于**扩大审查视角、提出可证伪假设、发�
 - 主要测试治理：U-30 跨语言 codec、U-32 ReceiveGate 并发、U-38 异构多进程测试。不能将其计入运行时漏洞数。
 - 当前结论：第二阶段源码/静态调用链核验完成，但执行级验证仍未完成。Gemini 全部问题的技术初核仍未闭环。
 - 仅文档更新；没有源码修改、修复、新测试/CI、APK、部署或真机验收。
+
+
+## 14. 第三阶段至第四十五阶段执行证据更新（2026-12-18）
+
+本节补充第二阶段 U-28..U-38 的后续执行证据与 U-38 测试覆盖盘点；不代表所有条目均为漏洞或已修复。
+
+| U 编号 | 新增执行证据 | 当前结论/剩余边界 |
+|---|---|---|
+| U-28 | 第七阶段真实 chat.py/rescue2.py/server2.py recovery worker + SQLite/UDP loopback，Run #50089711341，6 tests / 0 fail | 通用恢复路径 endpoint provenance/pinning 风险得到真实 worker 级确认；测试 seam 只注入 scan/snapshot 竞态，仍不是三个 OS processes |
+| U-29 | Android API30/34 + Python 双向 signed duplicate-key fixtures，Run #50199807120 | 两端均 last-key-wins，escaped-equivalent keys 一致；改动最后生效 body/auth 会 HMAC fail；无 parser mismatch / HMAC bypass，Low hardening |
+| U-30 | 六类 LAN packet 双向 Android/Python encode/decode、canonical bytes equality 与 schema/HMAC negative matrix，API21/25/30/34 + Python | 主要 codec execution test gap 已补；U-01 slash/non-BMP canonicalization 差异仍独立保留，API35/OEM real runtime 仍待补 |
+| U-31 | Android/Python 可选字段 controls/长度矩阵与 Logcat/diagnostic consumer 影响检查 | Low schema/log hygiene；不等同认证绕过，message_id 的下游日志处理边界需在最终修复归并时评估 |
+| U-32 | 双线程 ReceiveGate 竞争、Path A stale commit、Path B completion probe ACK recovery、取消后迟到 ACK；Run #50218636507，55 tests / 0 fail | 具体并发/取消场景已补测；真实双 socket、同时不同 fragment SQLite writes 与 04A-07 全仓测试质量治理仍未覆盖 |
+| U-33 | Authenticator 全部识别生产调用链、15s socket timeout、2 worker + SynchronousQueue、per-peer secret provider；1s partial preamble timeout；Run #50219434771，31 tests / 0 fail | 当前生产路径没有未设 timeout 的阻塞握手或 group-PSK overload 误用；legacy String overload 是未来 API misuse 风险 |
+| U-34 | OpenJDK17 host JCA 拒绝 P-384、RSA SPKI、malformed X.509；Run #50219857908，4 tests / 0 fail | 当前 host provider 未复现非 P-256 接受；Android ART/OEM Provider 未直接覆盖，ECParameterSpec 显式比较仍属 defense-in-depth |
+| U-35 | File-backed SQLite 128 fragment ACK × 3 轮 benchmark；Run #50220404971 | baseline 0.653507ms/ACK，schema-ready reference 0.488417ms/ACK；每 ACK 额外 connection + PRAGMA，Low 性能治理；时间为 audit helper 保守上界 |
+| U-36 | spawn 子进程真实复现 same-scope/shared-DB sendto→endpoint commit 窗口；另验证 server2/rescue2 scope 隔离；Run #50220917292 | module RLock 不跨进程；当前 server2/rescue2 虽共用 chat_dedup.sqlite3，但 scope 不同，未发现默认拓扑跨服务影响；Low conditional |
+| U-37 | 实际执行 chat.py 初始 send、短消息 retry、长消息 fragment retry；Run #50221356652 | 初始 Guest_xxx，retry 固定 Web_Guest；仅独立模式 UI label 不一致，Low |
+| U-38 | Linux + Windows 重跑现有 socket/process tests，Run #50221945230，20 tests / 0 fail | 项目已有三 server2 OS processes real UDP/TCP、Windows server2 lifecycle、三服务同进程 recovery worker UDP、TCP transfer；真正缺口是 server2/rescue2/chat.py 同时独立 OS processes 的异构 E2E |
+
+### U-38 测试覆盖分层校正
+
+- **真实多进程 + real UDP/TCP**：`test_lan_p2p_real_socket_e2e.py` 启动 3 个独立 server2.py 进程；覆盖 discovery、双向 groupcast、长消息/duplicate、offline peer recovery、TCP offer/chunk resume/completion。
+- **真实 Windows process + UDP**：`test_server2_windows_lifecycle.py` 覆盖 server2 启动、peer handshake、CTRL_BREAK shutdown 和 UDP port release。
+- **三服务 worker + real UDP/SQLite，但同进程**：`test_u28_recovery_worker_integration.py` 实际调用 chat.py/rescue2.py/server2.py 的 recovery worker；不能写成三种服务的独立 OS processes。
+- **真实 TCP transfer sockets**：`test_lan_p2p_transfer_network.py`；不等于聊天服务的三进程互通。
+- **socketpair / golden bytes**：`test_lan_p2p_transfer_cross_language.py`；不等于网络接口或独立服务进程。
+- **纯 simulator**：`test_lan_p2p_three_node_simulator.py` 与 `test_rescue2_diagnostic_simulator.py` 不计入 real-socket E2E。
+- 因此，任何第三方总结都不得称项目“没有 real-socket tests”或“没有多进程 tests”；应精确表述为“缺少三种异构服务同时作为独立 OS processes 的完整互通测试”。
+
+### 第一轮审计收束
+
+- U-01..U-38 已有统一编号、来源追踪和阶段性状态；U 编号数量不等于漏洞数量。
+- 当前仍有 High 根因与需要独立修复设计的 Medium 项；也有误报、Low hardening、性能/UI 建议、条件性风险和测试治理缺口。
+- U-14/U-17/U-20/U-26 的 Android ART/OEM/多路径真机边界仍未完成；U-38 的三服务异构独立进程 E2E 尚未建立。
+- 下一步应先完成 Gemini 综合技术评价与根因归并，再建立 Stage-0 三服务异构进程 harness；在这两项完成前，不开始零散 runtime patch。
+- 所有本节新测试、workflow、marker 和报告均位于隔离 audit branch；没有生产 runtime、数据库 schema、生产 workflow、APK、部署或真机改动。
