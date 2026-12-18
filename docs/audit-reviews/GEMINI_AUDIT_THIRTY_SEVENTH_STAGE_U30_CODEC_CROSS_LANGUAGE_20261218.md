@@ -56,6 +56,13 @@ Python 生成 HMAC 正确但 schema 无效的签名包，Android/Python 都应�
 - Python 最终阶段：**2 tests / OK**，包括六种 Python 自测、Android 输出逐字节相等和 Android 输出经 Python production decoder 解码。
 - 本次 Artifact：[u30-codec-cross-language-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50216938705/artifacts/17191437907)，ID `17191437907`，SHA-256 `61b49424de2f1db08bd68d2e5eff5b9b89714341f6d7f87143faf7baf84fed4a`。
 
+### 当前生产分支适用性复核（2026-12-18 确认性重跑后）
+
+- 当前生产分支 `feature/lan-p2p-v2-only` HEAD 仍为 `3fd17977792e273d9822a66073762afbdc2f658b`；本轮没有向生产分支写入任何内容。
+- Android `LanP2pProtocol.java` 在 audit branch 与当前生产分支的 Git blob 完全一致（`eef7d89ecad8c7ec38fef49a1863a05103362925`）。
+- Python `lan_p2p_core.py` 整体 blob 不同，因此不能把整文件哈希宣称为相同；但 U-30 实际调用的 `_canonical_envelope_bytes`、`_validate_packet_schema`、`encode_packet`、`decode_packet`，以及它们使用的 `_validate_unicode_scalars`、`_validate_canonical_numbers`、`_validate_peer_id_fields`、`_require_packet_integer`、`_require_packet_string`、`_envelope_key`，逐函数文本与当前生产分支完全一致。故本轮 codec 结论可适用于这些生产 codec 代码路径；不能外推到该 Python 文件其他不同部分。
+- 生产 `.github/workflows/build.yml` 内容仍含明确的 `do not start this workflow` 注释；本轮只触发 audit branch 的 U-30 专用 workflow，没有触发生产 build workflow。
+
 ## 4. 证据边界
 
 - **已证明**：六种 ASCII packet fixtures 的 Android/Python 双向 byte equality；对端 decode 成功；nested unknown extension 被签名覆盖；六类 schema/HMAC negative cases 在两端拒绝。
