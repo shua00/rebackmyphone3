@@ -89,12 +89,7 @@ public class LanTransferPairingReplayGuardAuditTest {
             LanTransferPairingControlProtocol.Message request) throws Exception {
         try (Socket socket = connect(port)) {
             writeFrame(socket, request);
-            try {
-                socket.getInputStream().read();
-                return false;
-            } catch (EOFException expected) {
-                return true;
-            }
+            return socket.getInputStream().read() == -1;
         }
     }
 
