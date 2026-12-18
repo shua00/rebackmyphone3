@@ -72,4 +72,4 @@ marker：`.audit/U23_OUTBOX_SCHEMA_BOOTSTRAP_RUN`
 
 ## 7. 下一步
 
-继续 U-24：核对 server2/rescue2/chat.py 在服务进程启动时的 schema bootstrap、DB path/receiver_scope 隔离与 worker singleton 状态是否存在跨服务共享或初始化顺序差异。U-23 不单独修复，留待全量审计后的统一根因归并。
+继续 U-24：核对 Listener READY accessor 是否直接校验 ResourceOwner 活性，以及 TrackingService 就绪门禁是否始终补足 owns/lease/PathVersion 校验。U-23 不单独修复，留待全量审计后的统一根因归并。
