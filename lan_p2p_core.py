@@ -4,6 +4,19 @@ import queue
 import sqlite3
 import threading
 import time
+import socket
+
+
+def configure_udp_listener_socket(sock):
+    """Disable Windows UDP ICMP reset delivery so unreachable peers cannot kill recvfrom."""
+    if os.name != "nt":
+        return False
+    command = getattr(socket, "SIO_UDP_CONNRESET", None)
+    ioctl = getattr(sock, "ioctl", None)
+    if command is None or ioctl is None:
+        raise OSError("Windows UDP listener cannot disable SIO_UDP_CONNRESET")
+    ioctl(command, False)
+    return True
 
 
 _ACK_ENDPOINT_LOCK = threading.RLock()
