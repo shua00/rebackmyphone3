@@ -45,7 +45,7 @@ public class LanNetworkEventFilterEvictionAuditTest {
         // is protected by trim(..., keep); the oldest remaining member is evicted instead.
         assertTrue(filter.onAvailable(snapshotOnlyNetworks[0]));
         assertTrue(membership.containsKey(snapshotOnlyNetworks[0]));
-        assertFalse(membership.containsKey(membershipNetworks[1]));
+        assertFalse(membership.containsKey(membershipNetworks[0]));
         assertTrue(membership.containsKey(membershipNetworks[31]));
         assertFalse("onAvailable re-entry clears any stale LinkProperties baseline",
                 snapshots.containsKey(snapshotOnlyNetworks[0]));
