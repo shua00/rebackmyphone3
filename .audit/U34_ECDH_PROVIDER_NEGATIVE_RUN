@@ -1,0 +1,1 @@
+U-34 test current JCA provider rejection of non-P256, non-EC and malformed X509 public keys. Host JCA only; do not claim Android ART provider coverage. Never copy to production.
