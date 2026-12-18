@@ -45,9 +45,19 @@ jobs:
           set -o pipefail
           export U29_FIXTURE_DIR="$GITHUB_WORKSPACE/build/u29-fixtures"
           export U29_ANDROID_OUTPUT_DIR="$GITHUB_WORKSPACE/build/u29-android-output"
+          set +e
           gradle :app:testDebugUnitTest \
             --tests com.example.devicefinder.LanP2pProtocolDuplicateKeyAuditTest \
             --stacktrace 2>&1 | tee build/u29-android.log
+          gradle_status=${PIPESTATUS[0]}
+          if [ "$gradle_status" -ne 0 ]; then
+            echo "Gradle failed; retrying once for transient Maven/Google repository throttling."
+            gradle :app:testDebugUnitTest \
+              --tests com.example.devicefinder.LanP2pProtocolDuplicateKeyAuditTest \
+              --stacktrace 2>&1 | tee -a build/u29-android.log
+            gradle_status=${PIPESTATUS[0]}
+          fi
+          if [ "$gradle_status" -ne 0 ]; then exit "$gradle_status"; fi
       - name: Verify Android-generated fixtures with Python parser
         shell: bash
         run: |
