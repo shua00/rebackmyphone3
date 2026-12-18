@@ -37,10 +37,23 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          set +e
           gradle :app:testDebugUnitTest \
             --tests com.example.devicefinder.LanListenerReadyResourceOwnerAuditTest \
             --stacktrace 2>&1 | tee build/u24-listener-owner-java.log
+          gradle_status=${PIPESTATUS[0]}
+          if [ "$gradle_status" -ne 0 ]; then
+            echo "Gradle failed; retrying once to tolerate transient dependency repository timeouts."
+            gradle :app:testDebugUnitTest \
+              --tests com.example.devicefinder.LanListenerReadyResourceOwnerAuditTest \
+              --stacktrace 2>&1 | tee -a build/u24-listener-owner-java.log
+            gradle_status=${PIPESTATUS[0]}
+          fi
           python -m unittest discover -s tests -p 'test_u24_listener_ready_owner_audit.py' -v 2>&1 | tee build/u24-listener-owner-python.log
+          python_status=${PIPESTATUS[0]}
+          if [ "$gradle_status" -ne 0 ] || [ "$python_status" -ne 0 ]; then
+            exit 1
+          fi
       - name: Upload U-24 evidence
         if: always()
         uses: actions/upload-artifact@v4
