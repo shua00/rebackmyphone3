@@ -1072,3 +1072,17 @@ Gemini 01A 报告声称完整读取 4 个文件，但其报告所列行数与固
 - **历史设备日志边界**：2026-12-13 ZTE / Note8 / Redmi 4X 日志只作历史背景，不等同本轮固定基线构建验收；不能据此关闭 OEM 子项。
 - **生产隔离**：生产分支与 `3fd17977792e273d9822a66073762afbdc2f658b` 比较为 `identical`、ahead 0 / behind 0；生产 `build.yml` 未触发；无 runtime 修复、合并、APK build、部署、安装或真机验收。
 - **下一门槛**：继续 U-27 ReplayGuard 全局容量耗尽与 TTL 恢复真实 TCP 集成验证；U-26 的双向 wire-level 与 OEM 真机证据保留待办，后续必须补齐，不得静默关闭。
+
+
+## 73. U-27 Pairing ReplayGuard 全局容量拒绝服务：TCP loopback 集成复现完成（2026-12-18）
+
+- **第三十五阶段报告**：`docs/audit-reviews/GEMINI_AUDIT_THIRTY_FIFTH_STAGE_U27_REPLAY_GUARD_CAPACITY_20261218.md`，提交 `712df5366608999d8bd37805759ece427056caed`。
+- **固定源码基线**：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；`LanTransferPairingReplayGuard`、`LanTransferPairingControlTransport`、`LanTransferPairingControlHost`、`LanTransferPairingControlProtocol` 均未修改。
+- **调用链确认**：Transport 在 Host handler 之前执行 ReplayGuard；decode 只做 frame/schema/UUID/peer ID 结构校验；未知 session CANCEL 空 payload 可通过结构校验并消耗全局槽位；Host handler 发现 session 不存在后才返回 null。Guard 全局 cap=256，Host replay window=120,000ms，使用 System.nanoTime 相对单调时间。
+- **测试实现**：`LanTransferPairingReplayGuardAuditTest.java` 两项测试：256/257 容量与 TTL 到期边界；真实 Host/Transport loopback TCP 连接，先验证 P-256 REQUEST 成功和活动 session CANCEL ACK/清理，再发送 255 个不同 UUID 未知 CANCEL 填满剩余槽位，随后真实合法 P-256 REQUEST 在 Host listener callback 前被静默关闭。
+- **最终 Run**：[50198652198](https://github.com/shua00/rebackmyphone3/actions/runs/50198652198)，head SHA `b84825110253e5007957fb900363c700e5557f5c`，`completed / success`；Gradle `BUILD SUCCESSFUL in 56s`；ReplayGuard 2 tests + pairing protocol 4 tests，合计 **6 / 0 failures / 0 errors / 0 skipped**；唯一 Job 所有步骤终态 success。
+- **Artifact**：[u27-replay-guard-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50198652198/artifacts/17183368217)，ID `17183368217`，SHA-256 `9dece653f1a66d3f8ff096a17e8a7202baa80437ce7288306b3c3bac6a171b04`。
+- **失败归因**：Run 50198316051 的 EOF assertion 把 `InputStream.read()` 返回 -1 误写为期待 EOFException；Run 50198505048 将合法活动 CANCEL 的 ACK 误期待为静默关闭。两者均为 harness 断言错误；最终修正后 Run 50198652198 全部通过。中间 Run 50198363200 在 EOF 修正后通过，但未包含活动 CANCEL 正向控制。
+- **结论/评级**：Medium / pairing control plane availability DoS。单一未配对 sender 可通过不同 UUID 的未知 session CANCEL 消耗全局 256 槽；新的合法 pairing REQUEST 在槽位到期前 fail-closed。需要能访问 pairing TCP listener 并知道本机 peer ID/端口；本阶段不证明互联网可达，也不是认证绕过或凭据泄露。活动 session 的递增序列 CANCEL 仍能正常 ACK。
+- **生产隔离**：生产 runtime 源码未修改；生产分支与 `3fd17977792e273d9822a66073762afbdc2f658b` 仍 identical、ahead 0 / behind 0；生产 `build.yml` 未触发，无 APK build/deploy/install 或真机验收。
+- **下一门槛**：U-27 证据已足以进入后续集中根因归并与修复方案设计，但按用户既定流程暂不实施局部补丁；继续核验 U-28 及其他未关闭项。U-26 的跨端 wire-level 与 OEM 真机证据仍保留 Pending。
