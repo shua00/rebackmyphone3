@@ -1502,3 +1502,11 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - Armbian minimal package Artifact `17217269140`（123,735 bytes，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`）构建与校验成功；不等于已在 Armbian 主机部署或启动。
 - Android APK build Job skipped（没有 Android build inputs），没有新 APK。WSAIoctl 单测 input-buffer length 断言尚需修正；POSIX-only HTTP bind-conflict 在 Windows 跳过。
 - 生产分支和生产服务均未修改；PR 不合并、不部署、不安装。历史 Armbian `devicefinder.service` 指向未知版本 `/root/server2.py`，只读现场 `wlan0=192.168.1.3`；禁止以候选覆盖或 stop/restart 该服务。后续只在隔离环境验证 systemd/SIGTERM/SIGINT；真实主机 smoke 需独立授权。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+ 
+### 2026-12-18 — Run #4097 WSAIoctl 测试断言复核
+
+- Candidate 测试提交 `ebf0cfbc29d068331fea62b350dc1a2f8b208956` 将 WSAIoctl 输入缓冲区长度检查改为显式断言。
+- CI Run [#4097](https://github.com/shua00/rebackmyphone3/actions/runs/50281098491) completed/success：10 Jobs success、1 skipped、0 failure；Python 767 tests / 2 skipped；Windows Stage-0 专项 6 tests / 1 skipped。Windows 三服务 E2E、server2 lifecycle、Windows/Linux 三节点模拟、socket binding、Rescue2 双平台及 Armbian package 均通过。
+- Armbian Artifact `17220481415`（123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`）。Android build skipped（无 Android build inputs），无新 APK。
+- PR #15 最新 HEAD `ebf0cfbc29d068331fea62b350dc1a2f8b208956`，仍 Draft/Open/未合并；生产权威分支/服务未变。后续仅在隔离候选做 POSIX SIGTERM/SIGINT、端口释放、Dispatcher/SQLite 收敛和 systemd 静态审计；生产服务不得 stop/restart。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
