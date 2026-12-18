@@ -758,3 +758,13 @@
 - Run [#4097](https://github.com/shua00/rebackmyphone3/actions/runs/50281098491) completed/success，10 success、1 skipped、0 failure。Python 767 tests / 2 skipped；Windows Stage-0 6 tests / 1 skipped；Windows 三服务 E2E、Windows server2 lifecycle、Windows/Linux 模拟器、Rescue2 双平台、Armbian package 均通过。Linux 全量测试中的 POSIX HTTP bind-conflict 也通过。
 - Armbian Artifact `17220481415`，123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。Android build skipped（无 Android build input），无新 APK。
 - 本次只补测试断言，不改运行时代码；PR #15 最新 HEAD `ebf0cfbc29d068331fea62b350dc1a2f8b208956`，Draft/Open/未合并。下一项审计为隔离 POSIX SIGTERM/SIGINT 进程关闭与 systemd unit 行为；生产 `devicefinder.service` 继续只读。
+
+ 
+### POSIX server2 进程关闭验证 — Run #4100（2026-12-18）
+
+- Candidate 新增 `tests/test_server2_posix_shutdown_lifecycle.py`，分别对真实隔离子进程发送 SIGTERM/SIGINT，验证 Ready、预期退出码、实际 HTTP/health/UDP listener 释放、SQLite `integrity_check`。
+- Run #4098 两个用例均通过预期退出码断言，但端口释放 probe 误将 TCP TIME_WAIT 当作 listener 未释放。此为测试探测假阴性，不是运行时缺陷证据。
+- Run #4099 通过：TCP bind probe 增加 SO_REUSEADDR；SIGTERM/SIGINT 两用例通过，Python 769 tests / 2 skipped。
+- Run #4100 最终通过并收敛 probe 范围：不再检查 server2 只用于 sendto 的 `DF_DEVICE_UDP_PORT`，只检查 server2 实际监听的 UDP port，并输出具体 TCP/UDP 失败端口。CI [#4100](https://github.com/shua00/rebackmyphone3/actions/runs/50282226214)：10 success、1 skipped、0 failure；Windows 三服务 E2E、Armbian package 均通过。
+- Armbian Artifact `17220227459`，123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`；Android build skipped，无新 APK。
+- **风险边界：** 子进程信号退出不等于 systemd unit 停服验收；unit 的 KillSignal、TimeoutStopSec、Restart、User、WorkingDirectory、EnvironmentFile 仍需现场只读核对。历史生产 `devicefinder.service` 不得停止或重启。PR #15 最新 HEAD `da36a6bf371ea9db638de4d018b9bed48cb891fe`，Draft/Open/未合并。
