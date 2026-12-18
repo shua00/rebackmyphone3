@@ -1491,3 +1491,43 @@ Stage 0 仍为 IN_PROGRESS / NOT PASSED / NOT EXIT。本轮 CI/源码审计不�
 - CI 过程：Run #3899（`49599764748`）和 #3900（`49599959200`）发现旧 `test_lan_secondary_listener_contract.py` 仍断言“首个 datagram 后清零”；已将其更新为 READY 后、当前 Lease 校验后的 compare-and-remove 契约。最终 Run #3901 通过，未放宽重试预算或跳过测试。
 - 本批仅修改 Candidate runtime/tests/docs；生产权威分支 `feature/lan-p2p-v2-only` HEAD `1ad6ee53dcfa8bc8fa0b8ceba214e21cd2a84431` 相对既有生产基线只有文档变更，生产 runtime 未修改；PR #10 仍 Open、未合并、未部署。
 - 自动化结论仅覆盖代码与模拟环境。OEM 真机 NetworkCallback 顺序、STA/AP/VPN 实际绑定/收发、网络恢复时延和其他端点离线时的独立恢复仍待设备验证；Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+ 
+### 2026-12-18 — Stage-0 跨平台三服务进程恢复与 Windows UDP ICMP reset
+
+- 候选 PR #15：`test/stage0-cross-platform-faults-20261218` → `test/stage0-three-service-e2e-20261218`，HEAD `822b34f0d66ab6a989f1c0ed58aedc8c2bcba1f8`，Draft/Open/未合并。
+- Windows UDP listener 使用 Winsock `WSAIoctl(SIO_UDP_CONNRESET)` 关闭 ICMP reset 投递；三个 Python 服务均在 bind 前配置。修复过程中的 #4093 socket.ioctl 控制码失败和 #4095 语法错误均已由最终 #4096 重新验证。
+- CI Run [#4096](https://github.com/shua00/rebackmyphone3/actions/runs/50278799271)：10 success、1 skipped、0 failure；Python 767 tests / 2 skipped；Stage-0 专项 6 tests / 1 skipped。Windows 三服务完整子进程 E2E、Windows server2 lifecycle、Windows/Linux 三节点模拟、Windows socket binding、Rescue2 Windows/Ubuntu 模型通过。
+- 三服务 E2E 包括双向消息/ACK、chat.py 重启后的 Outbox 恢复、rescue2 离线后恢复补投、server2 重启后的路由重建、临时端口/数据库隔离及原数据库未污染。
+- Armbian minimal package Artifact `17217269140`（123,735 bytes，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`）构建与校验成功；不等于已在 Armbian 主机部署或启动。
+- Android APK build Job skipped（没有 Android build inputs），没有新 APK。WSAIoctl 单测 input-buffer length 断言尚需修正；POSIX-only HTTP bind-conflict 在 Windows 跳过。
+- 生产分支和生产服务均未修改；PR 不合并、不部署、不安装。历史 Armbian `devicefinder.service` 指向未知版本 `/root/server2.py`，只读现场 `wlan0=192.168.1.3`；禁止以候选覆盖或 stop/restart 该服务。后续只在隔离环境验证 systemd/SIGTERM/SIGINT；真实主机 smoke 需独立授权。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+ 
+### 2026-12-18 — Run #4097 WSAIoctl 测试断言复核
+
+- Candidate 测试提交 `ebf0cfbc29d068331fea62b350dc1a2f8b208956` 将 WSAIoctl 输入缓冲区长度检查改为显式断言。
+- CI Run [#4097](https://github.com/shua00/rebackmyphone3/actions/runs/50281098491) completed/success：10 Jobs success、1 skipped、0 failure；Python 767 tests / 2 skipped；Windows Stage-0 专项 6 tests / 1 skipped。Windows 三服务 E2E、server2 lifecycle、Windows/Linux 三节点模拟、socket binding、Rescue2 双平台及 Armbian package 均通过。
+- Armbian Artifact `17220481415`（123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`）。Android build skipped（无 Android build inputs），无新 APK。
+- PR #15 最新 HEAD `ebf0cfbc29d068331fea62b350dc1a2f8b208956`，仍 Draft/Open/未合并；生产权威分支/服务未变。后续仅在隔离候选做 POSIX SIGTERM/SIGINT、端口释放、Dispatcher/SQLite 收敛和 systemd 静态审计；生产服务不得 stop/restart。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+ 
+### 2026-12-18 — POSIX SIGTERM/SIGINT 真实子进程关闭验收
+
+- Candidate 新增真实子进程信号测试：分别 SIGTERM、SIGINT 启动隔离 server2，验证 Ready、退出码、server2 自有 HTTP/health/UDP listener 端口释放、SQLite integrity_check。
+- Run #4098 端口 probe 因 TCP TIME_WAIT 出现假阴性；未修改运行时代码。Run #4099 增加 TCP SO_REUSEADDR 后通过；Run #4100 进一步只检查 server2 自己绑定的 UDP listener，不检查 sendto 目标端口，并加入端口级诊断。
+- 最终 CI [#4100](https://github.com/shua00/rebackmyphone3/actions/runs/50282226214)：completed/success，10 Jobs success、1 skipped、0 failure；Python 769 tests / 2 skipped；SIGTERM/SIGINT 均通过；Windows 三服务 E2E、Windows server2 lifecycle、Windows/Linux 模拟、Rescue2 双平台、Armbian package 均通过。
+- Armbian Artifact `17220227459`（123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`）。Android build skipped（无 Android inputs），无新 APK。
+- PR #15 最新 HEAD `da36a6bf371ea9db638de4d018b9bed48cb891fe`，Draft/Open/未合并；生产分支和生产服务未改。
+- 下一批只读审计实际 systemd unit 的 User/WorkingDirectory/ExecStart/Restart/KillSignal/TimeoutStopSec/EnvironmentFile；不得停止/重启现有生产 `devicefinder.service`。真实 Armbian smoke 仍未完成，Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
+
+
+### 2026-12-18 — Stage-0 第 4 轮集中审计与修复设计
+
+- 审计报告：`docs/STAGE0_ROUND4_CONSOLIDATED_AUDIT.md`；仅只读源码/测试/工作流/包边界审计，无运行时代码修改。
+- PR #15 代码/测试 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe` 由 Run #4100 精确验证；PR 当前 HEAD `a8bdd232e18ec8820958ebefc4af65a5a816bd84` 是后续 docs-only commit，PR 仍 Draft/Open/未合并。
+- 新发现 R4-WIN-01：`chat.py` 与 `server2.py` 在 try/finally 之外调用 Windows `configure_udp_listener_socket()`；若 WSAIoctl 失败，socket 未由 finally 关闭，且 listener 可能退出原重试路径。建议先在 Candidate 统一初始化异常清理并补故障注入；本轮未实施。
+- 新发现 R4-WIN-02：当前 WSAIoctl mock 参数断言 + Windows 三服务启动 E2E，不等于真实 ICMP Port Unreachable 后 recv loop 存活的 Winsock 行为测试；建议增加 loopback 行为级测试。
+- 仓库没有 systemd unit 文件；最小包明确不携带 unit/数据库/uploads。Run #4100 POSIX 子进程 SIGTERM/SIGINT 不代表现场 systemd 或 Armbian 主机验收。
+- Armbian `chat.py` sender restart 实机验证仍按用户决定 DEFERRED；不要求当前操作。Android secondary-only 首发/primary Listener loss 风险仍是独立开放项，不混入 Python 三服务修复。
+- Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`；生产分支/服务未修改，不合并、不部署、不安装 APK。

@@ -15,8 +15,9 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
-from lan_p2p_core import load_pending_outgoing_for_peer
+from lan_p2p_core import configure_udp_listener_socket, load_pending_outgoing_for_peer
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,6 +109,33 @@ def _wait_active_peer_routes(database, scope, expected, timeout=12):
 
 
 class Stage0ListenerIsolationTests(unittest.TestCase):
+    def test_windows_udp_listener_disables_icmp_connection_reset(self):
+        class FakeSocket:
+            def fileno(self):
+                return 123
+
+        fake_wsa_ioctl = mock.Mock(return_value=0)
+        fake_ws2_32 = mock.Mock(WSAIoctl=fake_wsa_ioctl)
+        fake_ws2_32.WSAGetLastError.return_value = 0
+        with mock.patch("lan_p2p_core.os.name", "nt"), \
+             mock.patch("lan_p2p_core.socket.SIO_UDP_CONNRESET", 0x9800000C, create=True), \
+             mock.patch("lan_p2p_core.ctypes.WinDLL", return_value=fake_ws2_32, create=True):
+            self.assertTrue(configure_udp_listener_socket(FakeSocket()))
+        self.assertEqual(123, fake_wsa_ioctl.call_args.args[0])
+        self.assertEqual(0x9800000C, fake_wsa_ioctl.call_args.args[1])
+        disabled = fake_wsa_ioctl.call_args.args[2]
+        self.assertEqual(0, __import__("ctypes").cast(
+            disabled, __import__("ctypes").POINTER(__import__("ctypes").c_ulong)).contents.value)
+        self.assertEqual(__import__("ctypes").sizeof(__import__("ctypes").c_ulong),
+                         fake_wsa_ioctl.call_args.args[3])
+
+    def test_non_windows_udp_listener_configuration_is_unchanged(self):
+        class FakeSocket:
+            pass
+
+        with mock.patch("lan_p2p_core.os.name", "posix"):
+            self.assertFalse(configure_udp_listener_socket(FakeSocket()))
+
     def test_core_peer_challenge_accepts_configured_isolated_udp_ports(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-core-") as tmp:
             port = _free_port(socket.SOCK_DGRAM)
@@ -165,7 +193,6 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    @unittest.skipUnless(os.name == "posix", "POSIX signal semantics required")
     def test_server2_chat_and_rescue_listeners_use_only_isolated_ports_and_databases(self):
         with tempfile.TemporaryDirectory(prefix="df-stage0-listeners-") as tmp:
             work = Path(tmp)
@@ -205,6 +232,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "DF_CONTROL_TOKEN": "stage0-isolated-test-token",
                 "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
             })
             chat_env = os.environ.copy()
             chat_env.update({
@@ -219,6 +247,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
                 "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
             })
             rescue_env = os.environ.copy()
             rescue_env.update({
@@ -232,6 +261,7 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 "DF_LAN_PEER_UDP_PORTS": common_ports,
                 "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
                 "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
             })
 
             protected_db_state = {}
@@ -258,8 +288,13 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     [sys.executable, str(code_dir / "chat.py")], cwd=work,
                     env=chat_env, stdout=chat_log, stderr=subprocess.STDOUT)
                 processes.append(chat_proc)
-                chat_health = _wait_json_ready(
-                    "http://127.0.0.1:{}/health".format(chat_web), chat_proc)
+                try:
+                    chat_health = _wait_json_ready(
+                        "http://127.0.0.1:{}/health".format(chat_web), chat_proc)
+                except AssertionError as exc:
+                    chat_log.flush()
+                    chat_log.seek(0)
+                    self.fail("{}\\nchat.py process log:\\n{}".format(exc, chat_log.read()))
                 self.assertTrue(chat_health.get("alive"))
                 self.assertFalse(chat_health.get("proxy_mode"))
 
@@ -283,10 +318,20 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                     (server_udp, server_proc), (chat_udp, chat_proc), (rescue_udp, rescue_proc)):
                     _wait_udp_bound(port, process)
 
-                _wait_active_peer_routes(
-                    code_dir / "chat_dedup.sqlite3", "server2",
-                    {"chat.py": ("127.0.0.1", chat_udp),
-                     "rescue2": ("127.0.0.1", rescue_udp)})
+                try:
+                    _wait_active_peer_routes(
+                        code_dir / "chat_dedup.sqlite3", "server2",
+                        {"chat.py": ("127.0.0.1", chat_udp),
+                         "rescue2": ("127.0.0.1", rescue_udp)})
+                except AssertionError as exc:
+                    diagnostics = []
+                    for label, log_handle in (
+                            ("server2", server_log), ("chat.py", chat_log),
+                            ("rescue2", rescue_log)):
+                        log_handle.flush()
+                        log_handle.seek(0)
+                        diagnostics.append("[{}]\\n{}".format(label, log_handle.read()))
+                    self.fail("{}\\n\\n{}".format(exc, "\\n\\n".join(diagnostics)))
                 _wait_active_peer_routes(
                     chat_db, "chat.py",
                     {"server2": ("127.0.0.1", server_udp),
@@ -691,6 +736,84 @@ for name in ("broadcast_chat_message", "send_chat_v2", "udp_listener"):
                 server_log.close()
                 chat_log.close()
                 rescue_log.close()
+
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-exit behavior; Windows listener gate is separate")
+    def test_server2_business_http_port_conflict_is_detected_and_state_is_observable(self):
+        with tempfile.TemporaryDirectory(prefix="df-stage0-port-conflict-") as tmp:
+            work = Path(tmp)
+            code_dir = work / "code"
+            data_dir = work / "data"
+            code_dir.mkdir()
+            data_dir.mkdir()
+            for name in ("server2.py", "build_identity.py", "lan_p2p_core.py",
+                         "lan_p2p_network_paths.py"):
+                shutil.copy2(ROOT / name, code_dir / name)
+
+            occupied = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen(1)
+            occupied_port = occupied.getsockname()[1]
+            health_port = _free_port()
+            udp_port = _free_port(socket.SOCK_DGRAM)
+            device_udp_port = _free_port(socket.SOCK_DGRAM)
+            env = os.environ.copy()
+            env.update({
+                "PYTHONPATH": str(code_dir),
+                "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
+                "DF_HTTP_PORT": str(occupied_port),
+                "DF_HEALTH_PORT": str(health_port),
+                "DF_UDP_LISTEN_PORT": str(udp_port),
+                "DF_DEVICE_UDP_PORT": str(device_udp_port),
+                "DF_LAN_PEER_UDP_PORTS": ",".join(
+                    str(port) for port in (udp_port, device_udp_port)),
+                "DF_LAN_DISCOVERY_BROADCAST_ADDRESSES": "127.0.0.1",
+                "DF_CONTROL_TOKEN": "stage0-port-conflict-token",
+            })
+            log_path = work / "server2-port-conflict.log"
+            process = None
+            try:
+                with log_path.open("w+", encoding="utf-8") as log:
+                    process = subprocess.Popen(
+                        [sys.executable, "-u", str(code_dir / "server2.py")],
+                        cwd=data_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
+                    deadline = time.monotonic() + 10
+                    health = None
+                    process_exited = False
+                    last_error = None
+                    while time.monotonic() < deadline:
+                        if process.poll() is not None:
+                            process_exited = True
+                            break
+                        try:
+                            with socket.create_connection(("127.0.0.1", health_port), timeout=0.5) as conn:
+                                conn.sendall(
+                                    b"GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n"
+                                    b"Connection: close\\r\\n\\r\\n")
+                                response = conn.recv(8192).decode("utf-8", "replace")
+                            if "\\r\\n\\r\\n" in response:
+                                health = json.loads(response.split("\\r\\n\\r\\n", 1)[1])
+                                break
+                        except Exception as exc:
+                            last_error = exc
+                            time.sleep(0.1)
+                    self.assertTrue(
+                        process_exited or health is not None,
+                        "neither process exit nor health response observed: {}".format(last_error))
+                    if health is not None:
+                        self.assertTrue(health.get("alive"))
+                    log.flush()
+                    log.seek(0)
+                    output = log.read()
+                self.assertIn(str(occupied_port), output)
+                self.assertIn("绑定失败", output)
+            finally:
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=5)
+                occupied.close()
 
 
 

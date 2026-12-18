@@ -738,3 +738,44 @@
 1. ACK ingress Receipt 的 stale-context 精确异步交错尚未独立做端到端动态注入；当前仅有源码契约和常规 Android CI。
 2. ZTE ↔ Note8 双向聊天尚未用本生产 HEAD 的 APK 完成一次闭环；必须核对 Inbox durable commit、最终 chat.ack 和 Outbox acked。
 3. TS-NET-01 仍 OPEN；Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。上述生产同步不代表 Stage 0 Exit。
+
+ 
+### Stage-0 跨平台进程恢复 / Windows UDP ICMP reset 验证（2026-12-18，PR #15）
+
+- 候选 HEAD：`822b34f0d66ab6a989f1c0ed58aedc8c2bcba1f8`；PR #15 保持 Draft/Open/未合并。
+- Windows UDP Listener 通过 Winsock `WSAIoctl(SIO_UDP_CONNRESET)` 禁止 ICMP Port Unreachable 转换为接收循环中的 WSAECONNRESET；非 Windows 不改变行为。此项覆盖 server2.py、chat.py、rescue2.py 的 listener socket 初始化。
+- Run [#4096](https://github.com/shua00/rebackmyphone3/actions/runs/50278799271)：10 Jobs success、1 skipped、0 failure；Python 767 tests / 2 skipped。Windows 三服务 E2E、server2 lifecycle、Windows/Linux 三节点模拟、Windows socket binding、Rescue2 双平台模型及 Armbian package 均通过。
+- 三服务 E2E 实际覆盖双向消息、目标 ACK、sender restart Outbox 恢复、rescue2 离线/恢复补投、server2 restart 后 Peer 路由重建，以及隔离数据库保护；不是单纯启动 smoke。
+- Armbian package Artifact `17217269140`，123,735 bytes，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。这只是 CI 构建产物，不代表主机部署或 systemd 运行通过。
+- Android build skipped（无 Android build input），不计成功；无新 APK。
+- **剩余风险/限制：** Windows 单测中 WSAIoctl 输入长度目前有一行无断言比较表达式，需修成显式断言；POSIX-only HTTP bind conflict 测试在 Windows 被跳过；真实 Armbian 主机当前 `devicefinder.service` 为历史未知版本，必须保持只读，不得停止/重启。
+- 下一步：补齐断言质量；在隔离环境做 systemd unit 静态/模拟验证、SIGTERM/SIGINT 停服与端口释放/SQLite 可重启性；真实主机 smoke 另需明确授权。Stage 0 不 Exit。
+
+ 
+### Run #4097 补充验证（2026-12-18）
+
+- 修复 WSAIoctl 单测 input-buffer length 无断言比较表达式，改为显式 `assertEqual`；提交 `ebf0cfbc29d068331fea62b350dc1a2f8b208956`。
+- Run [#4097](https://github.com/shua00/rebackmyphone3/actions/runs/50281098491) completed/success，10 success、1 skipped、0 failure。Python 767 tests / 2 skipped；Windows Stage-0 6 tests / 1 skipped；Windows 三服务 E2E、Windows server2 lifecycle、Windows/Linux 模拟器、Rescue2 双平台、Armbian package 均通过。Linux 全量测试中的 POSIX HTTP bind-conflict 也通过。
+- Armbian Artifact `17220481415`，123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`。Android build skipped（无 Android build input），无新 APK。
+- 本次只补测试断言，不改运行时代码；PR #15 最新 HEAD `ebf0cfbc29d068331fea62b350dc1a2f8b208956`，Draft/Open/未合并。下一项审计为隔离 POSIX SIGTERM/SIGINT 进程关闭与 systemd unit 行为；生产 `devicefinder.service` 继续只读。
+
+ 
+### POSIX server2 进程关闭验证 — Run #4100（2026-12-18）
+
+- Candidate 新增 `tests/test_server2_posix_shutdown_lifecycle.py`，分别对真实隔离子进程发送 SIGTERM/SIGINT，验证 Ready、预期退出码、实际 HTTP/health/UDP listener 释放、SQLite `integrity_check`。
+- Run #4098 两个用例均通过预期退出码断言，但端口释放 probe 误将 TCP TIME_WAIT 当作 listener 未释放。此为测试探测假阴性，不是运行时缺陷证据。
+- Run #4099 通过：TCP bind probe 增加 SO_REUSEADDR；SIGTERM/SIGINT 两用例通过，Python 769 tests / 2 skipped。
+- Run #4100 最终通过并收敛 probe 范围：不再检查 server2 只用于 sendto 的 `DF_DEVICE_UDP_PORT`，只检查 server2 实际监听的 UDP port，并输出具体 TCP/UDP 失败端口。CI [#4100](https://github.com/shua00/rebackmyphone3/actions/runs/50282226214)：10 success、1 skipped、0 failure；Windows 三服务 E2E、Armbian package 均通过。
+- Armbian Artifact `17220227459`，123,735 bytes，Build Version `20261212-ports-r7`，SHA-256 `23a382f894f88c75efb282892a3504db7bd573e64c8bf74e24766653d6bc3382`；Android build skipped，无新 APK。
+- **风险边界：** 子进程信号退出不等于 systemd unit 停服验收；unit 的 KillSignal、TimeoutStopSec、Restart、User、WorkingDirectory、EnvironmentFile 仍需现场只读核对。历史生产 `devicefinder.service` 不得停止或重启。PR #15 最新 HEAD `da36a6bf371ea9db638de4d018b9bed48cb891fe`，Draft/Open/未合并。
+
+
+### 2026-12-18 — Stage-0 第 4 轮集中审计补充（PR #15）
+
+- 完整审计设计见 `docs/STAGE0_ROUND4_CONSOLIDATED_AUDIT.md`。
+- R4-WIN-01（P2，候选健壮性）：`chat.py` 与 `server2.py` 在 try/finally 外调用 `configure_udp_listener_socket()`；WSAIoctl 失败时 socket 不能保证 close，且异常可能绕过原有 listener retry。建议将配置、bind、dispatcher startup 统一纳入 socket 生命周期 finally，并做 WSAIoctl failure injection；保持 fail-closed、Ready 门禁及既有重试策略。
+- R4-WIN-02（P2，证据缺口）：当前 mock 验证 WSAIoctl 参数，Windows 三服务 E2E 验证进程可启动，但尚无真实 Winsock loopback 证据证明 ICMP Port Unreachable 不会终止 recv loop。建议增加发送到未监听 UDP 端口后再接收有效 datagram 的行为测试。
+- R4-OPS-01（Stage-0 阻断/DEFERRED）：仓库不含 systemd unit，最小包也不含 unit；CI POSIX SIGTERM/SIGINT 不验证现场 unit 属性。用户暂不方便远程操作，Armbian sender restart 实机验证保持 DEFERRED；不停止/重启生产服务。
+- R4-PKG-01：最小包仅是可校验候选载荷，不是 service installer；继续排除数据库、uploads、日志、密钥和 systemd unit。
+- R4-ANDROID-01：secondary-only discovery first payload / primary listener loss 的 egress 语义独立开放；固定目标 secondary 单播测试不覆盖该情形，不在本批 Python 修复中混改。
+- Run #4100 与代码 SHA、PR 当前 docs-only HEAD 的关系、Android build skipped 和 Armbian artifact 均已在审计报告中精确记录。Stage 0 继续 `IN_PROGRESS / NOT PASSED / NOT EXIT`。

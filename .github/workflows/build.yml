@@ -28,6 +28,7 @@ on:
       - "test/lan-p2p-log3776-recovery-20261215"
       - "test/lan-p2p-recovery-init04-integration-20261217"
       - "test/stage0-three-service-e2e-20261218"
+      - "test/stage0-cross-platform-faults-20261218"
       - "test/zte-init04-ready-gate-20261216"
     paths:
       # Android source and build inputs
@@ -146,6 +147,26 @@ jobs:
         run: |
           python -m py_compile lan_p2p_socket_binding.py tests/test_lan_p2p_socket_binding.py
           python -m unittest discover -s tests -p test_lan_p2p_socket_binding.py -v
+  validate-stage0-three-service-process-e2e:
+    name: Validate Stage-0 three-service process E2E (Windows)
+    runs-on: windows-latest
+    needs: [validate-python]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install server runtime dependencies
+        run: python -m pip install -r requirements-rescue2-admin.txt -r requirements-lan-p2p.txt
+      - name: Compile three-service process harness
+        run: python -m py_compile server2.py chat.py rescue2.py lan_p2p_core.py lan_p2p_network_paths.py tests/test_stage0_listener_isolation.py
+      - name: Run isolated three-service process E2E on Windows
+        run: python -m unittest discover -s tests -p test_stage0_listener_isolation.py -v
+
   validate-windows-server2-lifecycle:
     name: Validate server2.py process lifecycle (Windows)
     runs-on: windows-latest
@@ -204,7 +225,7 @@ jobs:
 
   package-server2-armbian:
     name: Build and verify minimal Armbian server2 package
-    needs: [validate-python, validate-windows-server2-lifecycle, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [validate-python, validate-stage0-three-service-process-e2e, validate-windows-server2-lifecycle, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -238,7 +259,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [package-server2-armbian, detect-android-changes, validate-python, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [package-server2-armbian, detect-android-changes, validate-python, validate-stage0-three-service-process-e2e, validate-windows-socket-binding, validate-windows-server2-lifecycle, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:
