@@ -93,6 +93,10 @@ def _wait_ports_released(tcp_ports, udp_ports, timeout=8):
         try:
             for port in tcp_ports:
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                # The health probe actively closes its HTTP connection; SO_REUSEADDR
+                # lets the post-shutdown bind check ignore that harmless TIME_WAIT
+                # while still rejecting a live listener.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probes.append(sock)
                 sock.bind(("0.0.0.0", port))
             for port in udp_ports:
