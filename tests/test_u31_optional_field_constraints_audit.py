@@ -157,10 +157,8 @@ class U31OptionalFieldConstraintAuditTests(unittest.TestCase):
         for name, fields in _valid_fixtures().items():
             with self.subTest(name=name):
                 packet = decode_packet((root / (name + ".json")).read_bytes(), SECRET)
-                self.assertEqual(fields["type"], packet["type"])
-                if name == "controls-all-metadata":
-                    self.assertEqual(fields["message_id"], packet["message_id"])
-                    self.assertEqual(fields["display_name"], packet["display_name"])
+                for key, value in fields.items():
+                    self.assertEqual(value, packet[key], key)
 
 
 if __name__ == "__main__":
