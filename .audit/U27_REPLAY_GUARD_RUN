@@ -1,1 +1,1 @@
-U-27 AUD-01A-002 final verification: include active-session CANCEL positive control plus global unknown-CANCEL exhaustion and TTL boundary. Never copy to production.
+U-27 final rerun: verify active-session CANCEL ACK positive control, unknown CANCEL global saturation, and TTL boundary. Never copy to production.
