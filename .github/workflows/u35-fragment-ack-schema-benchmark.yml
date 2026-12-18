@@ -1,0 +1,39 @@
+name: U-35 fragment ACK schema introspection benchmark
+on:
+  push:
+    branches:
+      - audit/lan-p2p-third-party-package-20261217
+    paths:
+      - .audit/U35_FRAGMENT_ACK_BENCHMARK_RUN
+permissions:
+  contents: read
+jobs:
+  u35-fragment-ack-benchmark:
+    name: Measure repeated SQLite schema introspection on fragment ACK path
+    if: github.ref == 'refs/heads/audit/lan-p2p-third-party-package-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated audit branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run file-backed SQLite ACK benchmark
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/u35
+          python -m unittest discover -s tests -p 'test_u35_fragment_ack_schema_benchmark.py' -v 2>&1 | tee build/u35-benchmark.log
+      - name: Upload U-35 benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u35-fragment-ack-schema-benchmark
+          path: |
+            build/u35-benchmark.log
+          if-no-files-found: error
+          retention-days: 14
