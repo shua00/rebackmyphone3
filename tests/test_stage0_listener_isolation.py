@@ -126,7 +126,8 @@ class Stage0ListenerIsolationTests(unittest.TestCase):
         disabled = fake_wsa_ioctl.call_args.args[2]
         self.assertEqual(0, __import__("ctypes").cast(
             disabled, __import__("ctypes").POINTER(__import__("ctypes").c_ulong)).contents.value)
-        fake_wsa_ioctl.call_args.args[3] == __import__("ctypes").sizeof(__import__("ctypes").c_ulong)
+        self.assertEqual(__import__("ctypes").sizeof(__import__("ctypes").c_ulong),
+                         fake_wsa_ioctl.call_args.args[3])
 
     def test_non_windows_udp_listener_configuration_is_unchanged(self):
         class FakeSocket:
