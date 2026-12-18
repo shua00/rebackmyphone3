@@ -35,15 +35,14 @@
 
 ## 3. CI 证据
 
-- 首轮 Run：[50190163730](https://github.com/shua00/rebackmyphone3/actions/runs/50190163730)，测试样本只创建 32 个 membership entry，没有跨越 32 项上限；测试错误地期待发生 eviction。Python 3 tests 通过。
-- 第二轮 Run：[50190198119](https://github.com/shua00/rebackmyphone3/actions/runs/50190198119)，同一测试数据边界错误，不能作为运行时缺陷证据。
-- **最终 Run**：[50190491871](https://github.com/shua00/rebackmyphone3/actions/runs/50190491871)
-- Head：`4511a46a3dd852da3a9f479b02727c3aa95cbcad`
+- 前置测试迭代：[Run 50190163730](https://github.com/shua00/rebackmyphone3/actions/runs/50190163730) 与 [Run 50190198119](https://github.com/shua00/rebackmyphone3/actions/runs/50190198119) 使用的测试样本只创建 32 个 membership entry，没有跨越 32 项上限，测试错误地期待 eviction；已把样本改为 33 项并复核最早项淘汰语义。
+- **最终、正确归类的 U-25 supplement Run**：[50190883155](https://github.com/shua00/rebackmyphone3/actions/runs/50190883155)
+- Head：`574ae166d57763ed99d448f2a6ce9860cff64769`
 - 状态：`completed / success`
 - 唯一 job：`Verify bounded Network membership eviction and re-entry`，所有步骤终态 success。
-- Gradle：JDK17、Gradle8.4；`BUILD SUCCESSFUL in 57s`，2 个 Java 测试方法所在任务通过，Robolectric API30/34。
+- Gradle：JDK17、Gradle8.4；`BUILD SUCCESSFUL`，2 个 Java 测试方法所在任务通过，Robolectric API30/34。
 - Python：3 tests / OK。
-- Artifact：[u26-network-membership-eviction-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50190491871/artifacts/17180141372)，ID `17180141372`，SHA-256 `0d02758fef9533bf007a8183b60e40fd32e4ba14c8b54214e0bcdcc4a2f921ab`，保留至 2027-01-01。
+- Artifact：[u25-network-membership-eviction-evidence](https://github.com/shua00/rebackmyphone3/actions/runs/50190883155/artifacts/17179693460)，ID `17179693460`，SHA-256 `03e71866fe65fb57654289d759cb9877ca398ba724c6df691752c6c2bc781362`，保留至 2027-01-01。
 
 ## 4. 评级与边界
 
