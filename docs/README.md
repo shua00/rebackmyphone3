@@ -21,6 +21,8 @@
 |---|---|
 | [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) | 唯一权威当前状态、专题状态、授权边界和恢复步骤 |
 | [PAUSED_WORK_RESUME_REGISTER.md](PAUSED_WORK_RESUME_REGISTER.md) | 暂停/未完成工作续接登记；保存恢复条件、历史证据定位和下一步 |
+| [REPOSITORY_BRANCH_REGISTER_2026-12-19.md](REPOSITORY_BRANCH_REGISTER_2026-12-19.md) | 2026-12-19 双仓库分支、PR、tested SHA 与 Stage 0 边界快照；恢复时刷新 |
+| [GOVERNANCE_EVENTS/2026-12-19.md](GOVERNANCE_EVENTS/2026-12-19.md) | 2026-12-19 分支审计与续接登记事件记录 |
 | [GOVERNANCE_EVENTS/2026-12.md](GOVERNANCE_EVENTS/2026-12.md) | 按日期记录治理决策与交付证据；仅作历史追溯 |
 | [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) | 双仓库分支/PR/CI 盘点快照；操作前必须重新查询远端 |
 | [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) | 文档审计登记册；记录冲突、链接、状态语义和 P4-19 证据 |
