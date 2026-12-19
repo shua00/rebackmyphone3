@@ -53,3 +53,13 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - `SESSION_HANDOFF_STANDARD.md` §10：对话内工作接续和 handoff 校准。
 - `NEW_SESSION_RESUME_PROMPT.md` v3：同时覆盖新对话冷启动与当前对话持续校准。
 - 决策来源：GOV-20261219-11；总控见 `GOVERNANCE_MASTER.md` §3.56。
+
+## 11. 可复用的长期项目连续性规范
+
+- **资产：** `docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`
+- **Standard ID / Version：** `STD-CONTINUITY-001` / 1.0
+- **类别：** 治理方法、项目知识管理、跨会话上下文连续性、持续校准。
+- **用途：** 为长期开发/研究/运维项目提供不依赖聊天历史或模型记忆的权威记忆、冷启动恢复、对话内校准、决策入库、证据分层、授权控制和独立验收方法。
+- **适用范围：** 可供其他项目映射采用；Device Finder 文件路径和技术门禁仅是参考实施，不要求其他项目照搬。
+- **状态：** ACTIVE（本项目内采纳）；跨项目推广效果尚未经过独立项目验证。
+- **验收边界：** 规范已建立并纳入本项目资产索引，不代表 Device Finder 独立冷启动演练已通过，也不代表其他项目已实施。
