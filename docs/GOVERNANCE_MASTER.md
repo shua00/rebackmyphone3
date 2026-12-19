@@ -1601,3 +1601,14 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **状态区分：** 本次独立演练本身通过；本治理批次负责把验收结果与改进项持久化。v4 提示词尚待第二次独立复测，故不宣称修订后的恢复完整性已再次验收。
 - **当前最高优先级与边界不变：** WS-FIELD #4029 仍为 P0 / BLOCKED-INVESTIGATING，原始现场日志和 message_id 证据链仍是唯一下一步；根因 UNKNOWN。未获新授权不修改 runtime/tests/workflow/schema/build/deployment，不合并、不安装、不部署、不重启服务、不启动真机测试。
 - **本批范围：** 仅 Markdown 治理文档；docs-only 不代表 runtime CI。没有执行 PR merge、APK 安装、Armbian 操作或真机测试。
+
+
+### 3.59 v4 独立冷启动复测通过（2026-12-19）
+
+- **Batch:** `BATCH-CONTINUITY-COLDSTART-V4-2026-12-19-01`；详见工作线登记册 §12 与 `HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md`。
+- **验收：** v4 提示词在独立新对话中作为首条项目指令执行；仅依生产权威分支文档与本轮 GitHub 事实恢复项目状态。九条工作线全部识别，稳定 ID、优先级、状态和职责边界正确，WS-AUDIT / WS-SOURCE-AUDIT / WS-THIRD-PARTY 未混淆。标记 `COLD_START_REHEARSAL_PASSED`。
+- **实时生产基线：** 本次演练开始时 HEAD `d877e4ba84414615ec38d8428d66d85c691d0354`，经 PR #1 head 核验；该 HEAD 只修改 v4 提示词文档，无匹配 Push Run。后续治理记录提交另行推进分支 HEAD；不得把演练开始 SHA 写成记录提交后的最新 HEAD。
+- **P0 证据边界：** #4029 Run `49858388723` 精确测试 SHA `6bd346eb9cbd642e920212b5c62a048d19ce18f4`，10/10 Jobs completed/success；artifact ID `17029367039`，936,802 bytes，ZIP SHA-256 `a119738d6445f7eb1c054b4da9fdd763af1ac71c1c638a474bbe10428b82da8c`。不证明现场安装 APK 字节身份、真机问题已解决或设备复测通过。
+- **当前最高优先级：** WS-FIELD / #4029 / `PHONE-ISSUE-0001` 仍 `OBSERVED / INVESTIGATING`，根因 `UNKNOWN`。设备 APK SHA、精确复现、message_id 和手机/对端/服务端原始日志仍缺；唯一下一项技术任务是只读取得这些日志并建立单条消息端到端时间线。
+- **候选边界：** PR #10/#11/#13/#14/#15 仍 Open/Unmerged。PR #13 base `a0bfe2146504be6a5561535166476c4a9eb6b7b2` 相对生产 HEAD `d877e4ba84414615ec38d8428d66d85c691d0354` 落后 88 commits；PR #15 Run `50282226214` 测试旧 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe`，不是 PR head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`。
+- **授权：** 本批仅文档治理与只读 GitHub 核验；未修改 runtime/tests/workflow/schema/build/deployment，未合并、安装、部署、重启服务或启动真机测试。Stage 0 仍 `IN_PROGRESS / NOT PASSED / NOT EXIT`。
