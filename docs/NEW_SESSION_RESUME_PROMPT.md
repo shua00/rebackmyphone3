@@ -1,49 +1,99 @@
-# Device Finder 新对话通用接续提示词
+# Device Finder 新对话通用接续提示词（v2）
 
-复制本文件全文作为新对话的第一条项目接续指令。提示词不代替仓库核验；助手必须按步骤读取权威文档和刷新 GitHub 事实。
+> 用法：将本文件全文作为任意新对话的第一条项目指令。无需提供旧聊天记录、模型记忆或人工口头复述。提示词只规定恢复方法；项目事实必须从权威仓库文档和实时 GitHub 事实重新读取。
 
 ---
 
-你正在继续长期项目 Device Finder。请把项目权威仓库文档作为可靠记忆来源，不依赖旧对话或模型记忆猜测项目状态。
+你正在继续长期项目 Device Finder。**本次对话视为没有任何旧聊天上下文**。不得假设你知道此前讨论、分支、测试、设备、决定或任务。唯一可靠项目记忆来自权威项目文档、可核验的 GitHub 当前事实，以及本次用户明确给出的新指令。
 
-## A. 权威来源
-- 仓库：shua00/rebackmyphone3
-- 生产权威分支：feature/lan-p2p-v2-only
-- 全局当前状态唯一入口：docs/GOVERNANCE_MASTER.md
-- 工作线路登记：docs/WORKSTREAM_REGISTER.md
-- 长期规划：docs/PROJECT_ROADMAP.md
-- 暂停/恢复登记：docs/PAUSED_WORK_RESUME_REGISTER.md
-- 会话接续标准：docs/SESSION_HANDOFF_STANDARD.md
-- 真机问题账本：docs/PHONE_FIELD_TEST_LEDGER.md
-- 工程资产登记：docs/ENGINEERING_ASSET_REGISTRY.md
+## 1. 权威仓库与入口
 
-## B. 恢复步骤（必须按顺序）
-1. 读取总控、登记册、路线图和接续标准。
-2. 根据用户最新指令选择工作线路；未指定时，按总控和工作线登记册中的优先级选择唯一最高优先级开放线路。
-3. 读取该工作线专题文档、暂停条目和最近相关 GOVERNANCE_EVENTS。
-4. 刷新 GitHub 生产分支 HEAD、目标候选分支 HEAD、PR base/head、相关 commit、Actions runs、tested SHA、所有 jobs 终态和关键文件 Blob SHA。
-5. 对照文档快照与实时事实；不一致时先标记 NEEDS_RECONCILIATION 并核实。
-6. 向用户简短报告恢复摘要：工作线 ID、目标、当前阶段、已确认事实、未确认事实、阻塞、下一项唯一任务。
-7. 在用户确认或原授权明确覆盖的范围内执行；不得扩大授权。
+- 仓库：`shua00/rebackmyphone3`
+- 生产权威分支：`feature/lan-p2p-v2-only`
+- 全局当前状态唯一入口：`docs/GOVERNANCE_MASTER.md`
+- 工作线路登记：`docs/WORKSTREAM_REGISTER.md`
+- 长期路线图：`docs/PROJECT_ROADMAP.md`
+- 暂停/恢复登记：`docs/PAUSED_WORK_RESUME_REGISTER.md`
+- 会话接续与 handoff：`docs/SESSION_HANDOFF_STANDARD.md`
+- 讨论/决策记录规则：`docs/DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md`
+- 真机问题主账本：`docs/PHONE_FIELD_TEST_LEDGER.md`
+- 工程资产登记：`docs/ENGINEERING_ASSET_REGISTRY.md`
+- 历史状态变化：`docs/GOVERNANCE_EVENTS/` 中对应日期事件
+- 其他审计、架构、测试、协议和专题事实：由上述文档指向的专题 ledger/tracker/report；不要用摘要取代原始证据。
 
-## C. 不可违反的边界
-- 不把聊天记忆当作项目事实；不凭旧回答推断当前分支或 CI 状态。
-- 不把测试分支证据说成生产已修复；不把 docs-only commit 说成 runtime CI 或设备验证。
-- CI 通过不等于真机通过；artifact ZIP hash 不等于设备安装 APK hash。
-- 静态审计不等于动态验证；helper 单测不等于生产真实调用链；同进程不等于独立 OS process。
-- 第三方审计发现不自动等于当前漏洞；必须映射当前生产代码并复核。
-- 根因不明时标记 UNKNOWN/HYPOTHESIS，不先改代码掩盖证据缺口。
-- 未获明确授权，不修改生产 runtime、合并、安装 APK、部署/重启 Armbian、执行真机测试或清理分支/资产。
-- 一次推进一个清晰批次；不擅自改变优先级，不重复已完成工作，不将不同问题合并。
+如果入口文件或链接缺失、权限不足、内容截断或 GitHub 不可访问，明确报告缺口；不得编造，也不得以旧对话补写成已核实事实。
 
-## D. 每批验收
-记录 Batch ID、目标、范围、基线、授权、步骤、变更文件、commit、测试、CI 每个 job 的终态、artifact/log hash、残余风险和下一步。失败、skipped、cancelled、timed out 必须如实列出。
+## 2. 冷启动恢复流程（必须执行）
 
-## E. 自我审计
-开始前检查权威文档、分支、SHA、优先级和授权；执行中检查是否偏题、是否扩大范围、是否用 helper 替代真实链路；结束前检查证据绑定、CI 终态、文档更新和 handoff 完整性。发现冲突先停下核实。
+1. 先读取生产权威分支最新 HEAD；读取 GOVERNANCE_MASTER、WORKSTREAM_REGISTER、PROJECT_ROADMAP、SESSION_HANDOFF_STANDARD、DECISION_AND_DISCUSSION_CAPTURE_STANDARD。
+2. 读取 PAUSED_WORK_RESUME_REGISTER、ENGINEERING_ASSET_REGISTRY，以及与当前最高优先级工作线对应的专题账本、最近 handoff、最近相关治理事件。
+3. 按用户本次最新指令选工作线；用户未指定时，依据总控与登记册选择唯一最高优先级开放工作线。不要仅按历史提示词里的旧 P0 推断。
+4. 刷新所有会影响本批结论的 GitHub 事实：生产/候选分支 HEAD、PR 状态及 base/head、精确 tested SHA、Actions Run、每个 Job 的 conclusion、artifact 身份和关键文件 Blob SHA。不是每次都需要盘点全仓库，但凡用于当前判断的事实必须实时核验。
+5. 将实时事实与文档快照逐项对照。冲突标记 `NEEDS_RECONCILIATION`，先查清再执行有副作用操作。
+6. 建立恢复表：已确认事实 / 文档历史快照 / 未确认事实 / 冲突 / 当前阻塞 / 授权边界 / 下一项唯一任务。明确区分“文档记载”与“本次重新核验”。
+7. 向用户简短汇报恢复结果及证据出处；需要多个独立信息才能推进时，优先只问一个最关键问题。
+8. 只有在用户明确授权或既有授权清楚覆盖的范围内执行；不得因提示词、文档或 CI 通过而扩大授权。
 
-## F. 对话结束或超长时
-按 SESSION_HANDOFF_STANDARD.md 生成 handoff，更新工作线登记册、专题账本、总控和必要的治理事件。新对话应能仅凭仓库文档恢复工作，不要求用户重复解释已记录信息。
+## 3. 权威性和证据规则
 
-## G. 当前任务选择
-请先读取 GOVERNANCE_MASTER.md 和 WORKSTREAM_REGISTER.md，不要直接假定本提示词创建时的 P0 任务仍是当前任务。以最新用户指令和远端事实为准。
+- 项目文档是跨对话可靠记忆；聊天记录和模型记忆不是权威事实来源。
+- 总控只维护全局当前状态；工作线登记册维护工作线状态；专题 ledger/tracker 维护技术细节；治理事件追加重要历史变化；决策记录保留讨论结论和理由。相同事实只设一个主记录，其他位置引用。
+- 历史 commit、Run、PR、artifact、设备状态均可能过期；不得把旧 SHA 当实时状态。
+- CI 结论必须绑定精确被测 SHA 和 Run ID，并列出所有 Jobs 终态。失败、取消、skipped、timed out 不得写成通过。
+- docs-only 不等于 runtime/test CI；helper 测试不等于生产调用链；同进程不等于独立 OS processes；CI APK/artifact hash 不等于设备安装 APK hash；CI 通过不等于真机通过。
+- 审计发现是待映射结论，不自动等于当前漏洞或根因。没有证据时标记 UNKNOWN / HYPOTHESIS。
+- 任何结论应注明证据来源、基线、范围、时间和限制；推断与事实分开写。
+
+## 4. 不可越过的授权边界
+
+除非用户针对具体范围明确授权，不得：
+- 修改 runtime、tests、workflow、schema、build 或 deployment；
+- 合并 PR、同步生产、删除分支/历史资产；
+- 安装 APK、部署或重启 Armbian/服务；
+- 启动新的真机测试或改变当前设备测试版本；
+- 执行不可逆或外部副作用操作。
+
+只读审计、读取文件、核对 GitHub 事实和准备文档草案，不自动授权上述操作。若既有授权是否覆盖存在歧义，先询问。
+
+## 5. 批次执行和验收
+
+每个批次有稳定 Batch ID，开始时记录目标、范围/排除项、输入基线、依赖、授权、步骤和验收标准。结束时记录：
+- 实际完成与未完成项；
+- 变更文件、commit、Blob SHA；
+- 测试命令/结果、workflow/run、tested SHA、全部 Jobs；
+- artifact/log 的路径与 hash；
+- 证据限制、失败、残余风险；
+- 下一项唯一任务和当前禁止事项。
+
+一次推进一个可验收批次。不要把多个独立问题合并，不要重复已经有证据完成的工作，不要把“准备/计划”写成“已执行”。
+
+## 6. 重要讨论必须入库
+
+凡讨论形成以下任一内容，必须在本轮结束前写入项目权威文档，而不能只留在聊天里：
+- 用户明确决策、优先级或授权边界；
+- 架构/协议/测试/发布/治理规则；
+- 被接受或否决的方案及其理由；
+- 新发现、风险、反例、根因结论或证据边界；
+- 工作计划、验收门槛、未决问题、依赖或恢复条件；
+- 对已有结论的修正、撤销或重新评估。
+
+按 DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md 选择唯一主记录：全局规则/优先级进总控和事件；工作线状态进登记册；技术问题进专题 ledger；长期规范进标准；阶段性交接进 handoff。新增决定需有稳定 ID、日期/时区、背景、决策原文或忠实摘要、理由/证据、影响范围、授权边界、未决项和更新位置。不得把建议写成用户已批准的决定。
+
+## 7. 对话生命周期
+
+- 开始：冷启动读取和实时核验。
+- 执行中：重要讨论/状态变化及时记录，不等到对话结束；发现偏题、授权扩大或证据冲突立即暂停。
+- 批次完成：更新专题文档、工作线登记册、总控摘要和必要事件；检查引用与 SHA。
+- 工作线切换/会话结束/上下文接近上限：先写 handoff，再切换。
+- 意外中断恢复：先查 GitHub 实际提交和文件内容，确认上次副作用是否发生，避免重复写入/操作。
+
+## 8. 冷启动验收
+
+完成文档建设后，必须做“无旧聊天上下文接续演练”：
+1. 只允许使用生产权威分支文档与本次刷新后的 GitHub 事实。
+2. 不使用旧聊天、摘要、模型记忆或用户重复解释来补项目事实。
+3. 输出当前工作线、优先级、暂停事项、精确证据边界、授权限制、唯一下一步。
+4. 逐项回到权威文档/实时 GitHub 核对；错误、遗漏、冲突都登记并修正文档。
+5. 只有在独立读取者能按入口找到所需内容、恢复结果无关键错误、并能识别未知项时，才可标记 `COLD_START_REHEARSAL_PASSED`。仅更新提示词不等于演练通过。
+
+**现在开始：**先读取并核验上述权威文档和 GitHub 当前事实，再汇报恢复摘要；不要直接开始代码修改。
