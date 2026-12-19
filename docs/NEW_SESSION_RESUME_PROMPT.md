@@ -18,6 +18,7 @@
 - 讨论/决策记录规则：`docs/DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md`
 - 真机问题主账本：`docs/PHONE_FIELD_TEST_LEDGER.md`
 - 工程资产登记：`docs/ENGINEERING_ASSET_REGISTRY.md`
+- 长期项目连续性通用规范：`docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`（STD-CONTINUITY-001；本项目实施细节仍以本提示词及其指向的项目标准为准）
 - 历史状态变化：`docs/GOVERNANCE_EVENTS/` 中对应日期事件
 - 其他审计、架构、测试、协议和专题事实：由上述文档指向的专题 ledger/tracker/report；不要用摘要取代原始证据。
 
