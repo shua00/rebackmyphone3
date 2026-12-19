@@ -91,7 +91,7 @@
 
 ### PAUSE-007 — 第三方审计交付完整性与原始材料重建
 
-- 状态：`PAUSED`（交付证据未闭环）。
+- 状态：`PAUSED`（**第一轮审计与专项复核已形成阶段性成果；仅交付材料完整性收尾仍未闭环**）。本状态不得解释为第三方审计工作线整体尚未开展或整体未完成。
 - 目标：确认第三方审计报告、原始材料和重建产物完整、可追溯。
 - 已完成：审计分支 `audit/lan-p2p-third-party-package-20261217` 的历史 HEAD `068261cc057d0b38012531e5df53e87a7f907a23`；U-01 至 U-38 执行记录及多项风险已整理。历史审计曾指出 01A 原始报告缺失、01C 报告缺首段、05B1/B2 只有 SHA/行数而未完成全文字节/字符重建。
 - 未完成：重新核对分支 HEAD；补齐缺失原件或明确不可恢复；验证重建文件字节/字符数与 SHA；区分第三方原始结论与独立复核结论。
@@ -163,3 +163,46 @@
 ### 当前状态
 - 排序已确定；第一优先的现场证据收集尚未开始/完成，等待当前 #4029 日志材料。
 - 第二优先保持暂停，未关闭。
+
+
+## 6. 2026-12-19 第三方审计阶段成果与未完成事项校准
+
+> 本节是对 PAUSE-007 的状态澄清与证据索引；不改变 §5 已确定的工作优先级。第三方审计工作线不是从零开始。
+
+### 已完成的阶段性工作（审计/复核成果）
+
+- 审计分支：`audit/lan-p2p-third-party-package-20261217`；最近已核对的历史 HEAD：`068261cc057d0b38012531e5df53e87a7f907a23`。恢复时必须刷新当前 HEAD，不把该 SHA 当作实时分支状态。
+- 审计包：135 files；ZIP SHA-256：`78d96152e155ee77d6700a96e653f4a09b062bfd097b46c9b34707bc987ab9b4`；固定代码审计基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`。该包哈希与基线仅用于识别原始审计输入。
+- 专题主跟踪文档：`docs/THIRD_PARTY_LAN_P2P_AUDIT_TRACKER_20261217.md`（审计分支）；综合评估：`docs/audit-reviews/GEMINI_FINAL_COMPREHENSIVE_TECHNICAL_ASSESSMENT_20261218.md`；统一矩阵：`docs/audit-reviews/UNIFIED_PRELIMINARY_FINDINGS_MATRIX_20261217.md`。这些是审计分支证据来源，不是生产运行时代码。
+- 第一轮第三方审查及后续专项验证已归档；tracker 历史记录覆盖 U-01 至 U-38，并推进至第 45 阶段。**38 个 U 编号是追踪项，不等于 38 个漏洞，也不等于 38 项均已修复。**
+- U-38（第 45 阶段）Run `50221945230`：Linux、Windows 两个 jobs 均 success；20 tests / OK。覆盖 3-node independent server2 process UDP/TCP E2E、同进程三服务 worker + SQLite/UDP、TCP transfer、cross-language socketpair/golden frames、Windows server2 lifecycle。此结果只证明列明的测试范围通过。
+- U-28 Run `50089711341`：6/6 tests passed。已验证真实恢复 worker（同进程 + SQLite/UDP）场景中，恢复路径可能向新的 suspect/expired endpoint 发包，而 fragment helper 仍 pin 历史 endpoint；该项仍为 Medium，尚未修复，且未覆盖三种服务独立 OS process E2E。
+- 其他专项证据例：U-32 Run `50218636507`（55/55）、U-33 Run `50219434771`（31 tests）、U-34 Run `50219857908`、U-35 Run `50220404971`、U-36 Run `50220917292`、U-37 Run `50221356652`。各项结论与适用边界以审计 tracker 和对应专项报告为准；通过测试不能直接改写为漏洞已修复。
+- 综合评估与统一矩阵已经对发现进行风险分层：包括 U-01/U-02 高优先级关注项、U-03 条件性 Medium、U-27 Medium、U-28 Medium，以及若干 Low、条件性、未复现或测试治理项。恢复时必须逐项重新核对当前生产 Blob/diff 与证据，不得把历史评级直接当作当前生产漏洞状态。
+- U-33 的专项结论不支持此前某些 timeout/per-peer PSK 风险假设；U-34 在 host JCA 环境拒绝非 P-256/畸形 key，但 Android ART/OEM Provider 未覆盖；U-36 证明 process-local lock 窗口存在，但当前 server2/rescue2 sender scopes 不同，未据此确认当前拓扑跨服务竞争漏洞；U-37 是 UI label consistency；U-38 是集成测试覆盖缺口，不是“没有任何 socket tests”。
+
+### 尚未完成的三类工作（必须与已完成审计分开）
+
+1. **审计交付材料完整性收尾（PAUSE-007 原目标）**
+   - 01A 旧版 Gemini 原始报告曾无法找回；后续重新独立补审的报告不是旧报告恢复。
+   - 01C 报告正文缺第一节，从第二节开始。
+   - 05 报告摘要声称 6 项发现，但正文只有 5 项具体发现，另有一项待验证边界。
+   - 05B1/05B2 的 19 个文件已核对 source blob SHA 与行数，但封装正文尚未全部逐字符重建验证。
+   - 04A-07 报告标题、摘要与实际内容分类不一致。
+   - 目标是补齐原件或明确标注不可恢复，校验重建材料的字节/字符数和 SHA，区分第三方原始结论与后续独立复核。不得伪造原始内容。
+2. **Stage-0 三服务异构独立进程 E2E（U-38 暴露的下一道验证门槛）**
+   - 当前 U-38 的三服务 worker 覆盖不能替代同时启动 `server2.py`、`rescue2.py`、`chat.py` 三种异构服务作为独立 OS processes 的完整 E2E。
+   - 缺口包括 standalone/proxy chat.py 启动模式、真实 shared/isolated DB topology 与 scope、三服务 challenge/ACK、短/长消息、fragment ACK/retry/recovery、独立 shutdown 与 port release。
+   - 综合报告建议先建立 Stage-0 harness，Linux + Windows CI 优先；该门槛未通过前不启动生产 runtime patch。
+3. **生产问题逐项集中修复与验收**
+   - 尚未由这批审计成果授权或完成生产 runtime 修复、生产同步、部署或真机验收。
+   - 每项发现须重新核对当前生产代码和调用链，按“仍存在 / 已修复 / 未复现 / 条件性 / 证据不足 / 测试治理缺口”分类；只有有确切证据的项目才进入独立修复批次。
+
+### 状态定义与当前安排
+
+- 第三方审计与专项复核：**已完成一轮大规模阶段性审查与多轮专项验证**，成果应保留，不重置。
+- 审计交付完整性：**未完成 / PAUSE-007**。
+- Stage-0 三服务异构独立进程 E2E：**未完成 / 后续验证门槛**。
+- 生产集中修复：**尚未开始 / 需逐项复核与单独授权**。
+- 当前执行优先级仍为 §5：先调查手机 #4029 现场实际问题；随后恢复第三方审计材料收尾与问题独立复核。排序不代表审计风险降级。
+- 本次校准只更新治理记录；不修改 runtime、tests、workflow、schema 或 build/deployment，不合并、不安装 APK、不部署/重启 Armbian、不执行真机测试。
