@@ -46,12 +46,12 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 ## 9. 冷启动接续批次 handoff
 - 当前批次：`BATCH-CONTINUITY-2026-12-19-01`。
 - Handoff：`docs/HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
-- 下一项唯一任务：执行无旧聊天上下文冷启动演练；演练通过前不得把跨会话接续制度标记为已验收。
+- 原始独立冷启动演练已通过；修订版 v4 的九条工作线完整性复测见 §12。
 
 ## 10. 对话内持续校准制度
 - `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10：在当前对话的批次开始/切换、工作线恢复、进度核对、上下文漂移和证据冲突时执行轻量校准。
 - `SESSION_HANDOFF_STANDARD.md` §10：对话内工作接续和 handoff 校准。
-- `NEW_SESSION_RESUME_PROMPT.md` v3：同时覆盖新对话冷启动与当前对话持续校准。
+- `NEW_SESSION_RESUME_PROMPT.md` v4：同时覆盖新对话冷启动与当前对话持续校准，并要求九条工作线逐项恢复。
 - 决策来源：GOV-20261219-11；总控见 `GOVERNANCE_MASTER.md` §3.56。
 
 ## 11. 可复用的长期项目连续性规范
@@ -62,4 +62,14 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **用途：** 为长期开发/研究/运维项目提供不依赖聊天历史或模型记忆的权威记忆、冷启动恢复、对话内校准、决策入库、证据分层、授权控制和独立验收方法。
 - **适用范围：** 可供其他项目映射采用；Device Finder 文件路径和技术门禁仅是参考实施，不要求其他项目照搬。
 - **状态：** ACTIVE（本项目内采纳）；跨项目推广效果尚未经过独立项目验证。
-- **验收边界：** 规范已建立并纳入本项目资产索引，不代表 Device Finder 独立冷启动演练已通过，也不代表其他项目已实施。
+- **验收边界：** 规范已建立并纳入本项目资产索引；Device Finder v4 独立冷启动复测已通过（见 §12）；跨项目推广仍无独立实施证据。
+
+
+## 12. v4 独立冷启动复测验收（2026-12-19）
+
+- **Batch:** `BATCH-CONTINUITY-COLDSTART-V4-2026-12-19-01`
+- **结果：** `COLD_START_REHEARSAL_PASSED`。独立新对话仅依生产权威文档与刷新后的 GitHub 事实恢复状态。
+- **完整性：** 九条工作线全部恢复，ID、优先级、状态和职责正确；WS-AUDIT、WS-SOURCE-AUDIT、WS-THIRD-PARTY 分别保留。
+- **入口：** `docs/NEW_SESSION_RESUME_PROMPT.md` v4；主结果见 `WORKSTREAM_REGISTER.md` §12、`GOVERNANCE_MASTER.md` §3.59、`GOVERNANCE_EVENTS/2026-12-19.md` 的 GOV-20261219-14。
+- **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md`。
+- **后续维护：** 日常工作按 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10 执行对话内轻量校准；跨项目推广仍需目标项目单独映射与验收。
