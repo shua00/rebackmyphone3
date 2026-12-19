@@ -1626,3 +1626,15 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **边界：** 该规则降低错误写回、重复副作用和状态漂移风险，不保证平台不会卡死或中断；不改变项目技术优先级，不授权 runtime/tests/workflow/schema/build/deployment 修改、PR 合并、APK 安装、Armbian 操作或真机测试。
 
 **记录状态：** `ACCEPTED`（用户明确同意）。
+
+
+### 3.61 v4.1 冷启动报告核对与 PR 状态补全（2026-12-19）
+
+- **批次：** `BATCH-CONTINUITY-COLDSTART-V4.1-2026-12-19-01`；提示词 `NEW_SESSION_RESUME_PROMPT.md` v4.1，Blob SHA `7513f6991d74c021c3b1b28817789d445034b6f8`。本轮核验起点 HEAD `20d78d93fe86d81373b8287c9f988bd086e6b3ac`。
+- **复测记录：** 用户提供了另一独立新对话的 v4.1 COLD START 报告；该报告声明只读并恢复九条工作线与九项暂停事项。本对话核对提示词 Blob、工作线清单、暂停登记，以及指定 PR 状态。状态记为 `COLD_START_REHEARSAL_V4.1_REPORTED_PASS`，不声称本对话重新完成独立冷启动。
+- **PR #9：** 当前 Open、非 Draft、Unmerged；base `test/primary-snapshot-base-20261210`，head `fix/primary-snapshot-dispatch-20261210`。纳入恢复报告 PR 覆盖清单。
+- **PR #12：** 当前 Merged；base/目标分支 `test/lan-p2p-recovery-init04-integration-20261217`；merge commit `339951bd1a35fe2a09a335d4d9ba0e95869e338f`。该合并发生在隔离测试分支，不是生产分支同步。
+- **#4029 编号约定：** 采用用户确认的表述“Run #4029，Run ID：`49858388723`”。
+- **一致性修订：** `WORKSTREAM_REGISTER.md` §14 和 `ENGINEERING_ASSET_REGISTRY.md` §14 补充 v4.1 记录；历史 v4 记录保留为历史，不回写为 v4.1。
+- **技术状态：** WS-FIELD / #4029 仍 P0 / BLOCKED / INVESTIGATING，根因 UNKNOWN；仍需只读收集现场原始日志并建立 message_id 时间线。Stage-0 状态与既有门禁不变。
+- **授权/副作用：** 仅 Markdown 治理文档；未修改 runtime/tests/workflow/schema/build/deployment，未合并 PR、安装 APK、部署/重启 Armbian 或执行真机测试。docs-only 不代表 runtime CI 通过。
