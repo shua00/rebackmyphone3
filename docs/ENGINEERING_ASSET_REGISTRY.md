@@ -73,3 +73,12 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **入口：** `docs/NEW_SESSION_RESUME_PROMPT.md` v4；主结果见 `WORKSTREAM_REGISTER.md` §12、`GOVERNANCE_MASTER.md` §3.59、`GOVERNANCE_EVENTS/2026-12-19.md` 的 GOV-20261219-14。
 - **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md`。
 - **后续维护：** 日常工作按 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10 执行对话内轻量校准；跨项目推广仍需目标项目单独映射与验收。
+
+
+## 13. 恢复阶段只读保护规范资产
+
+- **规则 ID：** `RECOVERY-READONLY-001`。
+- **主规范：** `LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md` §13（STD-CONTINUITY-001 v1.1）。
+- **Device Finder 实施：** `NEW_SESSION_RESUME_PROMPT.md` §2B、`SESSION_HANDOFF_STANDARD.md` §13、`DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §12、`GOVERNANCE_MASTER.md` §3.60。
+- **要求：** 冷启动和对话内校准默认只读；先核对和报告，未经用户明确确认不写入项目文件。具体授权、范围和中断后的副作用核验按主规范执行。
+- **状态：** ACTIVE（用户于 2026-12-19 明确接受）；本规则降低错误写回和重复副作用风险，不保证平台故障/卡死完全消失。
