@@ -34,7 +34,7 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - PROJECT_ROADMAP.md：目标、阶段计划和退出门槛。
 - PAUSED_WORK_RESUME_REGISTER.md：暂停、阻塞和恢复条件。
 - SESSION_HANDOFF_STANDARD.md：会话生命周期与交接格式。
-- NEW_SESSION_RESUME_PROMPT.md：跨新对话通用接续指令。
+- NEW_SESSION_RESUME_PROMPT.md：Device Finder 项目专用恢复入口指令（按通用标准适配，不是可直接复制到其他项目的通用模板）。
 - 各专题 ledger/tracker：技术事实、原始证据和问题生命周期。
 
 这些资产需互相链接但不得重复维护同一事实。全局当前状态只在总控维护；工作线状态只在工作线登记册维护；技术细节只在专题账本维护；历史状态变化追加到治理事件。每次会话结束/切换前检查文档链是否完整，并以一次无旧聊天上下文的恢复演练验证可用性。
@@ -57,12 +57,14 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 ## 11. 可复用的长期项目连续性规范
 
 - **资产：** `docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`
-- **Standard ID / Version：** `STD-CONTINUITY-001` / 1.0
+- **Standard ID / Version：** `STD-CONTINUITY-001` / 1.1
 - **类别：** 治理方法、项目知识管理、跨会话上下文连续性、持续校准。
 - **用途：** 为长期开发/研究/运维项目提供不依赖聊天历史或模型记忆的权威记忆、冷启动恢复、对话内校准、决策入库、证据分层、授权控制和独立验收方法。
 - **适用范围：** 可供其他项目映射采用；Device Finder 文件路径和技术门禁仅是参考实施，不要求其他项目照搬。
 - **状态：** ACTIVE（本项目内采纳）；跨项目推广效果尚未经过独立项目验证。
-- **验收边界：** 规范已建立并纳入本项目资产索引；Device Finder v4 独立冷启动复测已通过（见 §12）；跨项目推广仍无独立实施证据。
+- **验收边界：** 通用规范 v1.1 已建立并纳入本项目资产索引；Device Finder 的 v4 独立冷启动复测已通过（见 §12），v4.1 独立新对话报告按 §14 记为 `COLD_START_REHEARSAL_V4.1_REPORTED_PASS`。这些结果只证明 Device Finder 范围内的相应演练，不构成跨项目验收。
+- **项目专用资产边界：** `NEW_SESSION_RESUME_PROMPT.md` 是 Device Finder 的专用恢复入口，引用本通用标准并映射本项目的文档路径、九条工作线及授权门禁；其他项目应基于本标准建立自己的恢复入口，不应直接复用该提示词中的项目状态或路径。
+- **跨项目验收门槛：** 至少选择一个独立项目；识别其权威状态入口并映射第 3 节逻辑角色；建立项目专用恢复指令、handoff 和决策记录规则；在不使用旧聊天/模型记忆的独立新对话中恢复状态；核对工作线/阶段、阻塞、证据边界、授权和唯一下一步；记录该项目的基线、结果、遗漏及修订复测。完成前状态保持“尚无跨项目实施/验收证据”。
 
 
 ## 12. v4 独立冷启动复测验收（2026-12-19）
