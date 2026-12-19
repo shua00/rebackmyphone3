@@ -67,24 +67,24 @@
 - **目标：** 任意新对话不依赖旧聊天/模型记忆，仅凭权威文档和实时 GitHub 事实恢复工作。
 - **本批状态：** 制度与提示词升级已写入；独立新对话冷启动演练已完成并通过功能性验收（见 GOV-20261219-13）。演练者未使用旧聊天补充项目事实，并正确恢复 P0/P1 优先级、#4029 证据边界、暂停项、授权限制和唯一下一步。验收复核发现两条 P2 工作线未出现在演练回复中，已在本批修正提示词和恢复清单；该遗漏不改变 P0/P1 排序。工作线保持 `IN_PROGRESS`，下一步为使用修订后的提示词进行一次独立复测。
 - **新增主标准：** `docs/DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md`。
-- **升级提示词：** `docs/NEW_SESSION_RESUME_PROMPT.md` v2。
-- **同步制度：** `SESSION_HANDOFF_STANDARD.md` §8-9；本登记册 §7；`ENGINEERING_ASSET_REGISTRY.md` §8；`GOVERNANCE_MASTER.md` §3.54；事件 `GOV-20261219-10`。
+- **升级提示词：** `docs/NEW_SESSION_RESUME_PROMPT.md` v4（已加入九条工作线逐项核对）。
+- **同步制度：** `SESSION_HANDOFF_STANDARD.md` §8-9、§12；本登记册 §7、§11；`ENGINEERING_ASSET_REGISTRY.md` §8；`GOVERNANCE_MASTER.md` §3.54、§3.58；事件 `GOV-20261219-10`、`GOV-20261219-13`。
 - **下一项唯一主任务：** 使用修订后的 v4 提示词，在独立新对话中复测九条工作线恢复完整性；此后将同一套权威状态校准机制用于每个新批次、工作线切换/恢复、进度核对和证据冲突处理。
 - **通过标准：** 独立读取者可正确恢复优先级/工作线/阻塞/授权/证据等级；不混淆历史快照与实时事实；不漏掉暂停事项；能定位专题主记录；未确认事项明确标 UNKNOWN；所有重要讨论均有唯一主记录。
 - **授权边界：** 本批仅文档治理；无 runtime/tests/workflow/schema/build/deployment 修改，无合并、安装、部署、服务重启或真机测试授权。
-- **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
+- **当前 Handoff：** `docs/HANDOFFS/HANDOFF-20261219-COLDSTART-ACCEPTANCE-01.md`；此前 handoff 保留为历史记录。
 
 ## 9. 对话内持续校准规则
 
 - 已由用户明确接受：权威文档机制同时用于新对话冷启动和正在进行的对话中的工作接续核对/校准。
 - 触发点、读取范围、实时核验、冲突处理和轻量豁免见 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10；本批交接见 `HANDOFFS/HANDOFF-20261219-CALIBRATION-02.md`。
-- 下一项验收仍是独立冷启动演练；日常批次执行按 §10 进行轻量校准。
+- 下一项验收是使用 v4 提示词进行独立冷启动复测，重点确认九条工作线完整恢复；日常批次执行按 §10 进行轻量校准。
 
 ## 10. 可复用连续性规范资产
 
 - **资产主标准：** `docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`（STD-CONTINUITY-001 v1.0）。
 - **定位：** 将本项目形成的权威项目记忆、冷启动恢复、对话内持续校准、重要讨论入库、证据与授权分离、批次 handoff 和独立验收方法，提炼为其他长期开发项目可映射采用的通用规范。
-- **本项目状态：** 已建立标准并登记资产；Device Finder 自身独立冷启动验收仍按 WS-ASSETS §8 所列状态执行，不能因规范文件建立而自动标记通过。
+- **本项目状态：** 已建立标准并登记资产；Device Finder 原始独立冷启动演练已按 WS-ASSETS §11 登记为功能性验收通过；修订后的 v4 提示词仍待独立复测，不能将两者混为一谈。
 - **跨项目状态：** 可复用设计已形成；尚无其他项目实施/验收证据。
 - **本批 handoff：** `HANDOFFS/HANDOFF-20261219-REUSABLE-CONTINUITY-STANDARD-03.md`。
 
