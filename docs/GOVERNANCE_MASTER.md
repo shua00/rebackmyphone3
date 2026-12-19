@@ -1443,3 +1443,14 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 2. 下一项技术恢复优先按用户明确选择的单一续接 ID 执行；当前可从 PAUSE-004（#3496）只读证据恢复开始，但本节不自动启动该任务。
 3. 生产运行时代码、测试、workflow、build/deployment、协议和 schema 未获本轮授权；PR #13 不得整体合并；不得安装 APK、部署/重启 Armbian 或宣称真机通过。
 4. 生产同步、候选合并、分支清理、保护规则调整均须单独明确授权。
+
+
+## 3.48 2026-12-19 工作线优先级：#4029 真机实际问题先行
+
+- **第一优先：手机实际运行问题。** 用户明确确认当前手机运行 #4029。先收集与该版本对应的最新真机原始日志，按单条 message_id 建立 Outbox → fragments/ACK → receiver cache → Inbox durable commit → final chat.ack → ACK ingress/path/listener → sender Outbox terminal state 的端到端证据链。
+- **第二优先：第三方审计问题汇总与独立复核。** PAUSE-007 保持 PAUSED，不关闭、不丢弃；在第一优先完成现场问题分类后，再核验第三方审计分支 manifest、原始报告完整性、重建文件 SHA，并逐项标注仍存在/已修复/未复现/证据不足。
+- 排序仅代表执行先后，不代表第三方审计风险较低或其发现已被否定。若现场或审计中出现有充分证据的高危安全问题，单独升级报告。
+- #4029 对应历史 Run 49858388723、commit 6bd346eb9cbd642e920212b5c62a048d19ce18f4，当时 10/10 jobs success；但当前设备尚无 APK 字节级 SHA-256，版本身份仍以用户报告的 build label 为依据。CI 成功不等于真机行为通过。
+- #4029 源码已有 sender timestamp 持久化、ALREADY_DELIVERED 重复完成探测和 final ACK 重发覆盖；不得因此假定现场问题已解决。
+- #3490/#3496 与 rz/1213 历史日志不作为当前 #4029 现场证据。根因确认前只读，不修改 runtime/tests/workflow，不合并、不安装 APK、不操作 Armbian。
+- 本决策明细见 docs/PAUSED_WORK_RESUME_REGISTER.md §5；第三方审计材料完整性仍见 PAUSE-007。
