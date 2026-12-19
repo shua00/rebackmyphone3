@@ -1410,3 +1410,36 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **更正前序记录**：此前记录“用户主动刷新保留 listener retry backoff reset”已被本轮结论取代。现在只有真实路径变化或显式 Listener restart 才重置该预算；用户刷新本身不构成路径变化。
 
 - CI 上传工件 ZIP SHA256（GitHub Actions 上传摘要）：APK artifact `c481cb5180778af6d3f10542001d76e646c9d477dd180a791bef4b96d905ceb3`；Armbian artifact `2742c1b2047e6db2adda311b3047bafa078a8606ffac45d8499a506e20900c05`。这是外层 artifact ZIP 摘要，不是内部 APK / Armbian candidate ZIP 的独立 SHA。
+
+
+## 3.47 2026-12-19 治理快照校准与暂停工作续接入口
+
+> 本节为本文件最新全局状态快照，优先于 §3.1 的 2026-12-17 快照及其后续历史叙述。旧章节保留追溯，不再代表当前 HEAD、当前 PR/分支数量或当前任务排序。下一次状态变化必须追加新快照，不静默改写历史。
+
+### 当前权威事实
+
+- 生产仓库：`shua00/rebackmyphone3`；权威分支：`feature/lan-p2p-v2-only`。
+- 本节写入前核验的生产 HEAD：`3985a3dfa1eff3a0dab436f8dc363dd2d1b07721`。该 SHA 对应本轮治理文档提交；不代表运行时代码更新。
+- 生产分支保护 API 当前返回 `protected=false`；本次不更改保护设置。应将分支保护缺失作为治理风险，后续单独评估权限、必需检查和恢复策略。
+- 2026-12-19 审计快照：生产仓库 34 branches、测试仓库 23 branches。数量随时可能变化，恢复时重新查询。
+- PR #13 审计快照为 169 changed files（Android runtime 44、Android/Python tests 89、Python runtime 5、docs 25、workflow 1、build/deployment 5），属于 bulk candidate integration；禁止整体合并，必须拆成独立审查包。
+- PR #14 的 Run `50225795258` 验证其当时精确 Head `4ac2c6e5b750335f7d2c6c67927da5df53e23819`。PR #15 的 Run `50282226214` 验证的是旧 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe`，不是当时当前 Head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`；后续差异虽为 docs-only，当前 Head 仍不可写成已被该 Run 验证。
+- Stage 0 仍为 `IN_PROGRESS / NOT PASSED / NOT EXIT`。Armbian 主机部署、systemd 重启与发送端恢复门禁按用户此前决定暂停；minimal package CI 不等于主机验收。
+- 当前没有任何新的真机验收结论。INIT-04 / Recovery 候选 CI 不等于 ZTE 真机通过，也不构成 APK 安装授权。
+- 本轮 docs-only commits 没有匹配 Push workflow run；不标记 CI success。文档提交不改变运行时状态。
+
+### 暂停 / 未完成工作统一入口
+
+- **唯一续接明细：** [PAUSED_WORK_RESUME_REGISTER.md](PAUSED_WORK_RESUME_REGISTER.md)。该登记册当前包含 PAUSE-001 至 PAUSE-009；恢复工作前先读对应条目并刷新所有远端事实。
+- **本轮分支/PR 快照：** [REPOSITORY_BRANCH_REGISTER_2026-12-19.md](REPOSITORY_BRANCH_REGISTER_2026-12-19.md)。只作 2026-12-19 历史审计快照，不替代实时查询。
+- **治理事件：** [GOVERNANCE_EVENTS/2026-12-19.md](GOVERNANCE_EVENTS/2026-12-19.md)。
+- 特别续接项：#3496 长消息根因追踪为 `READY_TO_RESUME`（仅只读核对）；Armbian 主机门禁 `PAUSED`；PR #13 拆包 `PAUSED`；INIT-04 真机验收 `BLOCKED`。其余 Windows UDP ICMP、Secondary Listener promotion、第三方审计交付完整性、Outbox wake gap、896-byte 解析边界均保留独立条目。
+- 续接时必须先对照登记的基线 SHA、当前 HEAD、相关 Blob、PR base/head、CI tested SHA 和日志来源；未发生变化的代码/测试范围不重复全量审计，只做定点复核。状态已变化时只扩大到受影响差异。
+- 暂停不等于取消，也不等于已经完成。没有关闭证据的条目不得静默删除或改为 CLOSED。
+
+### 当前治理任务与授权边界
+
+1. 本轮治理文档收尾已完成：总控入口、分支快照、续接登记和事件日志形成互相链接的入口链。旧分支登记册已标明历史属性，具体见本节与其顶部提示。
+2. 下一项技术恢复优先按用户明确选择的单一续接 ID 执行；当前可从 PAUSE-004（#3496）只读证据恢复开始，但本节不自动启动该任务。
+3. 生产运行时代码、测试、workflow、build/deployment、协议和 schema 未获本轮授权；PR #13 不得整体合并；不得安装 APK、部署/重启 Armbian 或宣称真机通过。
+4. 生产同步、候选合并、分支清理、保护规则调整均须单独明确授权。
