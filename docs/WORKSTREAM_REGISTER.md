@@ -24,7 +24,7 @@
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
-| WS-ASSETS | 长期工程资产与文档可靠记忆 | P1 | IN_PROGRESS | 建立规划、工作线、会话 handoff 和通用接续入口 | ENGINEERING_ASSET_REGISTRY.md |
+| WS-ASSETS | 长期工程资产与文档可靠记忆 | P1 | IN_PROGRESS | 执行无旧聊天上下文冷启动演练，修复缺口并复测 | ENGINEERING_ASSET_REGISTRY.md §8/§9；HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md |
 | WS-ARCH | LAN P2P 架构与阶段性开发 | P2 | PAUSED / 按门禁恢复 | 遵守 Stage-0 → Design Freeze → Implementation 门禁 | GOVERNANCE_MASTER.md |
 
 以上是 2026-12-19 治理快照，不代表所有远端分支、PR、Run 或设备现状已重新核验。恢复任何工作线时必须刷新证据。WS-FIELD 的 BLOCKED 表示等待现场原始证据，不表示工作取消。
