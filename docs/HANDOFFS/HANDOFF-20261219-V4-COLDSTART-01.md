@@ -52,3 +52,16 @@ Obtain the latest #4029 raw logs from the phone and the relevant peer/server, in
 ## Authorization / prohibited actions
 
 Documentation governance and read-only GitHub verification only. No runtime/tests/workflow/schema/build/deployment changes; no PR merge or production sync; no APK installation; no Armbian deployment/restart; no new device test or test-version change.
+
+
+## v4.1 follow-up — independent report and PR reconciliation
+
+- **Batch:** `BATCH-CONTINUITY-COLDSTART-V4.1-2026-12-19-01`.
+- **Prompt:** `NEW_SESSION_RESUME_PROMPT.md` v4.1; Blob SHA `7513f6991d74c021c3b1b28817789d445034b6f8` at the read-only audit baseline.
+- **Report status:** The user supplied a report from a separate new conversation using COLD START. It declared read-only recovery and restored all nine workstreams and nine paused items. This handoff records `COLD_START_REHEARSAL_V4.1_REPORTED_PASS`; the present conversation performed a bounded live cross-check, not a second independent rehearsal.
+- **PR #9:** Open / non-Draft / Unmerged; base `test/primary-snapshot-base-20261210`; head `fix/primary-snapshot-dispatch-20261210`. Include it in future recovery PR coverage.
+- **PR #12:** Merged to the isolated test branch `test/lan-p2p-recovery-init04-integration-20261217`; merge commit `339951bd1a35fe2a09a335d4d9ba0e95869e338f`. This is not a production-branch merge.
+- **Run #4029 wording:** User confirmed the exact project wording “Run #4029，Run ID：49858388723”; preserve it.
+- **Remaining project priority:** WS-FIELD / #4029 remains P0 / BLOCKED / INVESTIGATING; root cause UNKNOWN. Next technical action remains read-only collection of raw phone/peer/server logs and correlation of one affected message_id. Stage 0 remains IN_PROGRESS / NOT PASSED / NOT EXIT.
+- **Authorization:** Documentation-only updates. No runtime/tests/workflow/schema/build/deployment changes, PR merge, APK install, Armbian deployment/restart, or real-device test. Docs-only does not imply runtime CI success.
+- **Authoritative follow-up records:** `WORKSTREAM_REGISTER.md` §14; `ENGINEERING_ASSET_REGISTRY.md` §14; `GOVERNANCE_MASTER.md` §3.61; `GOVERNANCE_EVENTS/2026-12-19.md` GOV-20261219-16.
