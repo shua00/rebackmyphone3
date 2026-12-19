@@ -24,3 +24,17 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 ## 6. 资产验收
 长期资产必须验证位置、权限、内容完整性、hash（适用时）、使用说明和至少一次可复现/可读取验证。仅在聊天中提及或保存在临时路径不算完成登记。
+
+
+
+## 7. 跨会话可靠记忆资产
+以下文件组成项目状态恢复入口链：
+- GOVERNANCE_MASTER.md：唯一全局当前状态入口。
+- WORKSTREAM_REGISTER.md：长期工作线路当前状态与下一步。
+- PROJECT_ROADMAP.md：目标、阶段计划和退出门槛。
+- PAUSED_WORK_RESUME_REGISTER.md：暂停、阻塞和恢复条件。
+- SESSION_HANDOFF_STANDARD.md：会话生命周期与交接格式。
+- NEW_SESSION_RESUME_PROMPT.md：跨新对话通用接续指令。
+- 各专题 ledger/tracker：技术事实、原始证据和问题生命周期。
+
+这些资产需互相链接但不得重复维护同一事实。全局当前状态只在总控维护；工作线状态只在工作线登记册维护；技术细节只在专题账本维护；历史状态变化追加到治理事件。每次会话结束/切换前检查文档链是否完整，并以一次无旧聊天上下文的恢复演练验证可用性。
