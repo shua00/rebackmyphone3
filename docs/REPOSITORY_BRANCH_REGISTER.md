@@ -1,5 +1,7 @@
 # 双仓库分支关系与归档登记册
 
+> **历史登记册提示（2026-12-19）：** 本文件主体包含 12 月 8 日及 12 月 14 日的历史盘点，旧分支数、HEAD、PR 状态和候选分类均不可作为当前实时事实。最新一次分支/PR 审计快照见 [REPOSITORY_BRANCH_REGISTER_2026-12-19.md](REPOSITORY_BRANCH_REGISTER_2026-12-19.md)；全局状态以 [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) 为准。任何操作前必须重新查询 GitHub 远端，不得只依据本文件历史表格执行合并、删除或归档。
+
 > **实时复核提示（2026-12-08）：** 本文原 §1–§6 是较早的历史快照；最新分支 HEAD、比较关系、树计数、精确 SHA Push Run 与 PR 状态以 §7 为准。测试仓库当前仍为 20 个分支；旧表的分支数量正确，但 HEAD、compare 与部分 CI 快照需按 §7 更新。
 
 > **快照日期：** 2026-12-08（P4-15/P4-16 文档整理前的分支关系盘点快照）。以下 HEAD 与分支数是当时的起点数据；P4-15/P4-16 后生产和测试权威分支均有文档提交推进，未据此更新分支关系图。恢复时必须重新查询实时分支 HEAD、CI、PR 和分支保护；不得把表中旧 HEAD 当作当前 HEAD。
@@ -305,3 +307,11 @@
 
 
 - 后续证据边界：broadcast-style 测试用同一 nonce 分发到两个 UDP 端口，Secondary Path 使用本机接口地址单播目标；这些不是物理 L2 broadcast / STA-AP OEM 验收。Run #3711 的共享 Preferences 测试夹具问题由 per-Service isolated namespace 修正；Run #3713 attempt 1 的 Maven Central HTTP 429 由同代码 rerun attempt 2 通过。后续审计不得重复筛查已记录的旧分支，也不得把这些 loopback UDP 结果提升为真机验证。
+
+
+## 7.19 2026-12-19 历史登记册状态声明
+
+- 本文件中 §1–§7.18 的历史数量、HEAD、PR 状态、ahead/behind、候选分类和清理建议均按各自日期理解；尤其 §1 的生产 7 / 测试 20 及 §7.18 的生产 27 / 测试 27，不能代表 2026-12-19 当前数量。
+- 2026-12-19 的分支目录盘点为生产 34、测试 23；权威生产分支在本轮审计起点 HEAD 为 `3fd17977792e273d9822a66073762afbdc2f658b`。完整审计快照、PR #13～#15、tested SHA 与 Stage 0 边界见 [REPOSITORY_BRANCH_REGISTER_2026-12-19.md](REPOSITORY_BRANCH_REGISTER_2026-12-19.md)。
+- 最新生产权威 HEAD 由 [GOVERNANCE_MASTER.md §3.47](GOVERNANCE_MASTER.md#347-2026-12-19-治理快照校准与暂停工作续接入口) 维护；不得将本文件的旧快照覆盖总控。
+- 本文件保留历史审计细节供追溯，不再承担当前分支目录的实时登记职责。未来需要新的分支盘点时，新增带日期的快照并更新总控链接，不要无日期覆盖旧历史。
