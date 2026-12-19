@@ -80,3 +80,8 @@ Resume prompt version:
 ## 11. 通用规范映射
 
 长期项目的跨会话连续性、对话内持续校准、决策入库、证据分层和独立冷启动验收的通用原则，见 `LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`（STD-CONTINUITY-001）。本文件是 Device Finder 的具体交接操作标准；其他项目应映射采用，不应将本项目专有路径和授权规则视为通用默认值。
+
+
+## 12. 冷启动恢复完整性检查
+
+每次独立冷启动验收或新会话恢复时，必须将恢复结果与 WORKSTREAM_REGISTER.md 当前全部工作线逐项核对。不得仅恢复最高优先级工作线而省略其余开放工作线；允许对低优先级工作线简述，但必须保留稳定 ID、优先级、状态和职责。尤其不得将 WS-AUDIT、WS-SOURCE-AUDIT、WS-THIRD-PARTY 混为一谈。工作线数量变化时，以最新登记册为准，并在 handoff 中记录变化。验收时将“最高优先级和下一步正确”与“全部工作线恢复完整”作为两个独立检查项。
