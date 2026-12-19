@@ -1591,3 +1591,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 通用规范与项目实施必须分层：其他项目应映射自身的权威系统、状态模型、证据源和授权规则，不应照搬 Device Finder 专有路径、工作线 ID 或技术门禁。
 - **状态边界：** 本项目通用规范文件已建立并入库；跨项目推广尚无独立实施证据；Device Finder 冷启动独立演练仍未通过/待执行。不得将“规范已建立”描述为“接续能力已验收”。
 - 本次仅新增/更新 Markdown 治理文档；不改变项目技术优先级，不授权 runtime/tests/workflow/schema/build/deployment 修改、PR 合并、APK 安装、Armbian 操作或真机测试。
+
+
+### 3.58 独立冷启动演练功能性验收与恢复完整性修订（2026-12-19）
+
+- **验收状态：** COLD_START_REHEARSAL_PASSED（独立演练功能性验收通过）。独立新对话仅凭权威文档与实时 GitHub 事实，正确恢复了 #4029 P0、后续审计工作线、关键暂停事项、Stage-0 未 Exit、证据限制、授权边界及唯一下一步。验收依据与复核过程见治理事件 GOV-20261219-13。
+- **事实核验范围：** 演练回复中的关键 HEAD、历史 Run #48475962975 / #49858388723 / #50225795258 / #50282226214、PR #13 / #15 及 #11 关键 Blob 对照，已在本批复核中与 GitHub 当前可读取记录交叉核对。历史 Run 的成功只适用于其精确 tested SHA，不代表当前 HEAD 的 CI 或真机通过。
+- **发现并修复的遗漏：** 演练回复只列出 7 条工作线，而 WORKSTREAM_REGISTER 实际有 9 条。缺失 WS-SOURCE-AUDIT（全源码/跨模块审计覆盖方法）与 WS-THIRD-PARTY（第三方审计制度及供应方能力矩阵）。已明确区分 WS-AUDIT、WS-SOURCE-AUDIT、WS-THIRD-PARTY 三条不同工作线，并将九条工作线完整清单加入 v4 冷启动提示词。
+- **状态区分：** 本次独立演练本身通过；本治理批次负责把验收结果与改进项持久化。v4 提示词尚待第二次独立复测，故不宣称修订后的恢复完整性已再次验收。
+- **当前最高优先级与边界不变：** WS-FIELD #4029 仍为 P0 / BLOCKED-INVESTIGATING，原始现场日志和 message_id 证据链仍是唯一下一步；根因 UNKNOWN。未获新授权不修改 runtime/tests/workflow/schema/build/deployment，不合并、不安装、不部署、不重启服务、不启动真机测试。
+- **本批范围：** 仅 Markdown 治理文档；docs-only 不代表 runtime CI。没有执行 PR merge、APK 安装、Armbian 操作或真机测试。
