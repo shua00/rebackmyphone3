@@ -1560,3 +1560,15 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 唯一主记录原则：全局决策与优先级在总控/治理事件；工作线状态在登记册；技术事实在专题 ledger/tracker；长期规范在标准；handoff 记录阶段交接。其他文档只做摘要和引用。
 - 本节规定机制和验收要求，不宣称冷启动演练已通过。演练须在不使用旧聊天/摘要/模型记忆的前提下，仅依靠权威文档和实时 GitHub 事实，恢复当前优先级、暂停项、证据边界、授权和唯一下一步；缺口需登记、修复后复测。
 - 本次仅为文档治理变更；不修改 runtime/tests/workflow/schema/build/deployment，不合并、不安装 APK、不部署/重启 Armbian、不启动真机测试。
+
+### 3.55 当前恢复快照（2026-12-19；优先于旧日期快照）
+
+- **生产权威分支实时核验：** `feature/lan-p2p-v2-only` 当前 HEAD 为 `c9b5e0d286031d8ac196dcc9055c2ffbc8a60d36`（冷启动制度批次 handoff 提交；后续提交仍须实时刷新）。本批仅修改 Markdown 治理文档。
+- **第一优先工作线 WS-FIELD：** #4029 手机现场问题调查，P0 / BLOCKED-INVESTIGATING。用户报告设备当前运行 #4029；对应 workflow Run `49858388723` 的被测 SHA 为 `6bd346eb9cbd642e920212b5c62a048d19ce18f4`。本次实时查询确认 Run completed/success，10/10 Jobs completed/success，所有列明 Jobs 的 head_sha 均为该精确 SHA。此证据只确认该 CI Run；不证明设备安装 APK 字节身份、现场问题解决或真机回归通过。
+- **现场问题边界：** `PHONE-ROUND-2026-12-19-4029` / `PHONE-ISSUE-0001` 仍开放。设备 APK SHA、精确复现步骤、受影响 message_id、手机/对端/服务端原始日志仍未在权威账本中登记为已取得；根因 UNKNOWN。下一步仍是只读收集日志并按 Outbox → fragments/ACK/retry → receiver cache → durable Inbox → final chat.ack → ACK ingress/path/listener generation → sender terminal state 追踪。
+- **第二优先 WS-AUDIT：** PAUSED；保留 U-01..U-38 与 PAUSE-007 材料收尾缺口。第三方审计阶段成果不从头重做；材料完整性、当前生产映射和独立复核未完成。
+- **WS-STAGE0：** 三服务异构独立进程 E2E 仍 PLANNED / NOT PASSED / NOT EXIT。U-38 的既有测试不覆盖 server2.py、rescue2.py、chat.py 三种服务同时作为独立 OS processes 的完整 E2E。Stage-0 未退出前不进入大规模生产 runtime patch / Framework Design Freeze。
+- **隔离 PR 实时状态：** PR #10 Open / Draft / Unmerged，base `test/lan-multipath-unified-repair-20261213`，head `08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131`；PR #11 Open / Unmerged，base `test/lan-p2p-log3776-recovery-20261215`，head `4d0e0a512aff9a8e9eef5051eeaed264c15ad0aa`。两者均不构成生产同步授权。
+- **当前文档连续性批次：** `BATCH-CONTINUITY-2026-12-19-01`；制度/提示词已更新，冷启动演练未通过/未完成。下一项唯一任务见 `WORKSTREAM_REGISTER.md` §8 与 `HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
+- **授权边界：** 未获针对具体范围的新授权，不修改 runtime/tests/workflow/schema/build/deployment，不合并 PR，不安装 APK，不部署/重启 Armbian，不启动新真机测试或改变设备测试版本。文档提交不等于 runtime CI。
+- **历史信息处理：** 本文件 §3.1（2026-12-17）及更早快照保留为历史，不作为当前 HEAD/PR/Run 状态。实时 GitHub API 查询优先；任何后续会话必须再次刷新。
