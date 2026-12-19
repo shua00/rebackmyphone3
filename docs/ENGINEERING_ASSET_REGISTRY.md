@@ -48,3 +48,8 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - Handoff：`docs/HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
 - 下一项唯一任务：执行无旧聊天上下文冷启动演练；演练通过前不得把跨会话接续制度标记为已验收。
 
+## 10. 对话内持续校准制度
+- `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10：在当前对话的批次开始/切换、工作线恢复、进度核对、上下文漂移和证据冲突时执行轻量校准。
+- `SESSION_HANDOFF_STANDARD.md` §10：对话内工作接续和 handoff 校准。
+- `NEW_SESSION_RESUME_PROMPT.md` v3：同时覆盖新对话冷启动与当前对话持续校准。
+- 决策来源：GOV-20261219-11；总控见 `GOVERNANCE_MASTER.md` §3.56。
