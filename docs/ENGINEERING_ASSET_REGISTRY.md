@@ -46,12 +46,12 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 ## 9. 冷启动接续批次 handoff
 - 当前批次：`BATCH-CONTINUITY-2026-12-19-01`。
 - Handoff：`docs/HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
-- 原始独立冷启动演练已通过；修订版 v4 的九条工作线完整性复测见 §12。
+- 原始独立冷启动演练已通过；v4 的九条工作线完整性复测见 §12；v4.1 第二次独立新对话报告及本轮核对见 §14。
 
 ## 10. 对话内持续校准制度
 - `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10：在当前对话的批次开始/切换、工作线恢复、进度核对、上下文漂移和证据冲突时执行轻量校准。
 - `SESSION_HANDOFF_STANDARD.md` §10：对话内工作接续和 handoff 校准。
-- `NEW_SESSION_RESUME_PROMPT.md` v4：同时覆盖新对话冷启动与当前对话持续校准，并要求九条工作线逐项恢复。
+- `NEW_SESSION_RESUME_PROMPT.md` v4.1：同时覆盖新对话冷启动与当前对话持续校准，并要求九条工作线逐项恢复。
 - 决策来源：GOV-20261219-11；总控见 `GOVERNANCE_MASTER.md` §3.56。
 
 ## 11. 可复用的长期项目连续性规范
@@ -82,3 +82,14 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **Device Finder 实施：** `NEW_SESSION_RESUME_PROMPT.md` §2B、`SESSION_HANDOFF_STANDARD.md` §13、`DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §12、`GOVERNANCE_MASTER.md` §3.60。
 - **要求：** 冷启动和对话内校准默认只读；先核对和报告，未经用户明确确认不写入项目文件。具体授权、范围和中断后的副作用核验按主规范执行。
 - **状态：** ACTIVE（用户于 2026-12-19 明确接受）；本规则降低错误写回和重复副作用风险，不保证平台故障/卡死完全消失。
+
+
+## 14. v4.1 独立冷启动复测与文档同步（2026-12-19）
+
+- **Batch:** `BATCH-CONTINUITY-COLDSTART-V4.1-2026-12-19-01`。
+- **当前提示词：** `docs/NEW_SESSION_RESUME_PROMPT.md` v4.1；Blob SHA `7513f6991d74c021c3b1b28817789d445034b6f8`（本轮写入前读取的生产分支 Blob）。
+- **复测状态：** 用户提供另一独立新对话的 v4.1 COLD START 报告，报告声明只读并恢复九条工作线、九项暂停事项。当前对话完成有限实时交叉核验。登记为 `COLD_START_REHEARSAL_V4.1_REPORTED_PASS`，与本对话执行独立演练区分。
+- **同步：** `WORKSTREAM_REGISTER.md` §14；`GOVERNANCE_MASTER.md` §3.61；`GOVERNANCE_EVENTS/2026-12-19.md` 的 GOV-20261219-16；本文件 §9/§10。
+- **PR 核对：** PR #9 Open / 非 Draft / Unmerged；PR #12 Merged 至隔离测试分支 `test/lan-p2p-recovery-init04-integration-20261217`，merge commit `339951bd1a35fe2a09a335d4d9ba0e95869e338f`，不是生产分支合并。
+- **资产边界：** v4 历史演练仍由 §12 记录；v4.1 报告不改写 v4 历史结论。跨项目采用仍无独立实施证据。
+- **技术优先级与授权：** WS-FIELD #4029 仍 P0，现场根因 UNKNOWN；本批仅 Markdown 文档更新，无 runtime/tests/workflow/schema/build/deployment 修改，无 PR merge、APK 安装、Armbian 操作或真机测试。docs-only 不代表 runtime CI 通过。
