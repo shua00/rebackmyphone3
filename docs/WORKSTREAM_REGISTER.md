@@ -99,3 +99,17 @@
 - **状态边界：** 独立演练功能性验收通过；本次持久化更新是本批治理动作。修订提示词的第二次独立复测尚未完成，跨项目采用也尚无实施证据。
 - **下一步唯一任务：** 在独立新对话中使用 v4 提示词复测，确认九条工作线均被识别且职责未混淆。
 - **授权：** 仅文档治理；不修改 runtime/tests/workflow/schema/build/deployment，不合并 PR，不安装 APK，不部署/重启 Armbian，不启动真机测试。
+
+
+## 12. v4 独立冷启动复测结果（2026-12-19）
+
+- **Batch:** `BATCH-CONTINUITY-COLDSTART-V4-2026-12-19-01`
+- **结果：** `COLD_START_REHEARSAL_PASSED`。本次在独立新对话中以 v4 提示词作为首条项目指令，事实仅从生产权威分支文档和本轮 GitHub 查询恢复；没有使用旧聊天摘要补充项目状态。
+- **完整性：** 九条工作线全部逐项恢复，稳定 ID、优先级、状态和职责均与本登记册一致；特别区分 WS-AUDIT、WS-SOURCE-AUDIT、WS-THIRD-PARTY。
+- **实时基线：** 生产分支 HEAD `d877e4ba84414615ec38d8428d66d85c691d0354`（由 PR #1 head 核验）；HEAD 提交只修改 `docs/NEW_SESSION_RESUME_PROMPT.md`，当前 HEAD 未发现匹配 Push Actions Run。v4 提示词 Blob SHA：`d93d38129d6d9b7df1ac87793ebdf00d9db1ccd6`。
+- **P0 现场证据：** #4029 Run `49858388723` 精确 tested SHA `6bd346eb9cbd642e920212b5c62a048d19ce18f4`；10/10 Jobs completed/success。APK artifact ID `17029367039`，936,802 bytes，ZIP digest `a119738d6445f7eb1c054b4da9fdd763af1ac71c1c638a474bbe10428b82da8c`。该证据不证明设备安装 APK 字节身份或真机问题已解决。
+- **现场未知项：** `PHONE-ISSUE-0001` 仍 OBSERVED/INVESTIGATING；手机安装 APK SHA、精确复现步骤、受影响 message_id、手机/对端/服务端原始日志均未在账本中取得；根因 UNKNOWN。唯一下一项技术任务仍是只读收集这些日志并建立单条消息端到端时间线。
+- **候选边界：** PR #10/#11/#13/#14/#15 均 Open 且未合并；PR #13 base SHA `a0bfe2146504be6a5561535166476c4a9eb6b7b2` 相对生产 HEAD 落后 88 commits（生产 HEAD 是其后代），不得把该 PR 当作已基于当前生产 HEAD 的候选。PR #15 的历史 Run `50282226214` 验证旧 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe`，不是当前 PR head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`。
+- **授权：** 本批仅文档治理和只读 GitHub 核验；未修改 runtime/tests/workflow/schema/build/deployment，未合并 PR、安装 APK、部署/重启 Armbian 或启动真机测试。
+- **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md`。
+- **后续：** v4 冷启动完整性复测已通过；WS-ASSETS 继续维护持续校准和文档链。项目最高优先级仍是 WS-FIELD #4029，等待现场原始日志，不因本次验收切换技术优先级。
