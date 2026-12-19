@@ -1,7 +1,7 @@
 # 长期项目上下文连续性与持续校准规范
 
 - **Standard ID:** STD-CONTINUITY-001
-- **Version:** 1.0
+- **Version:** 1.1
 - **Status:** ACTIVE（Device Finder 项目内已采纳；跨项目复用仍需各项目适配）
 - **Created:** 2026-12-19
 - **Scope:** 长期软件开发、研究、运维及其他跨会话持续项目
