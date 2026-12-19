@@ -113,3 +113,12 @@
 - **授权：** 本批仅文档治理和只读 GitHub 核验；未修改 runtime/tests/workflow/schema/build/deployment，未合并 PR、安装 APK、部署/重启 Armbian 或启动真机测试。
 - **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md`。
 - **后续：** v4 冷启动完整性复测已通过；WS-ASSETS 继续维护持续校准和文档链。项目最高优先级仍是 WS-FIELD #4029，等待现场原始日志，不因本次验收切换技术优先级。
+
+
+## 13. 恢复/校准只读门禁（RECOVERY-READONLY-001）
+
+- `COLD START` 和 `IN-SESSION CALIBRATION` 均先执行只读恢复：核对总控、工作线、专题主记录、handoff 和相关 GitHub 实时事实。
+- 恢复/校准报告提交前，不创建、修改、删除或提交项目文件。发现缺口/冲突先报告，不自动补写治理事件、handoff、登记册或提示词。
+- 报告后等待用户批准具体写入范围；只执行获批范围，写入前刷新 HEAD/Blob SHA，写入后回读验证。
+- 口令约定及完整规则见 `NEW_SESSION_RESUME_PROMPT.md` §2B、`SESSION_HANDOFF_STANDARD.md` §13 和 `GOVERNANCE_MASTER.md` §3.60。
+- 该门禁只约束恢复/校准阶段，不取消正常工作阶段的记录责任，也不改变各工作线优先级或技术状态。
