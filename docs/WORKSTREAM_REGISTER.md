@@ -60,3 +60,17 @@
 ## 7. 讨论成果的记录责任
 
 讨论不是权威存储。凡形成可影响后续工作的决定、约束、方案取舍、风险、发现、证据边界、验收标准或未决问题，必须按 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` 在本批及时入库。每条工作线状态变化同时更新本登记册；不在此复制技术细节，只引用专题主记录和事件 ID。建议、待确认事项不得写成已批准决策。
+
+## 8. WS-ASSETS / 冷启动接续专项状态（2026-12-19）
+
+- **Batch:** `BATCH-CONTINUITY-2026-12-19-01`
+- **目标：** 任意新对话不依赖旧聊天/模型记忆，仅凭权威文档和实时 GitHub 事实恢复工作。
+- **本批状态：** 制度与提示词升级已写入；冷启动演练尚未执行，因此工作线仍为 `IN_PROGRESS`，不得标记验收通过。
+- **新增主标准：** `docs/DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md`。
+- **升级提示词：** `docs/NEW_SESSION_RESUME_PROMPT.md` v2。
+- **同步制度：** `SESSION_HANDOFF_STANDARD.md` §8-9；本登记册 §7；`ENGINEERING_ASSET_REGISTRY.md` §8；`GOVERNANCE_MASTER.md` §3.54；事件 `GOV-20261219-10`。
+- **下一项唯一主任务：** 执行严格冷启动演练：只读权威文档并刷新 GitHub 当前事实，禁止使用旧聊天摘要/模型记忆；输出 P0/P1 工作线、暂停项、证据边界、授权和唯一下一步；发现缺口先修复文档再复测。
+- **通过标准：** 独立读取者可正确恢复优先级/工作线/阻塞/授权/证据等级；不混淆历史快照与实时事实；不漏掉暂停事项；能定位专题主记录；未确认事项明确标 UNKNOWN；所有重要讨论均有唯一主记录。
+- **授权边界：** 本批仅文档治理；无 runtime/tests/workflow/schema/build/deployment 修改，无合并、安装、部署、服务重启或真机测试授权。
+- **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
+
