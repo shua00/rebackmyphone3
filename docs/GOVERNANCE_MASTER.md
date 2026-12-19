@@ -1582,3 +1582,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 轻量原则：不要求每条消息全量读取仓库；对不改变项目状态的简单问答/文字润色可免全量校准。校准不构成额外操作授权。
 - 本规则已同步 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10、`SESSION_HANDOFF_STANDARD.md` §10 和 `NEW_SESSION_RESUME_PROMPT.md` v3。
 - 本决策状态：`ACCEPTED`（用户明确提出并确认适用范围）；本批仅为文档治理变更。
+
+### 3.57 长期项目上下文连续性与持续校准作为可复用工程资产（2026-12-19）
+
+- 用户提出：将本项目的权威文档接续与对话内持续校准机制明确整理为标准/规范和长期资产，使其可供其他长期开发项目复用，并作为解决长对话上下文、记忆限制和会话中断问题的一种工程方法。
+- 新增通用主标准：`docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`，ID `STD-CONTINUITY-001`，版本 1.0。覆盖权威项目记忆架构、新对话冷启动、当前对话持续校准、讨论决策入库、批次 handoff、证据分层、授权边界、独立验收及跨项目采用指南。
+- Device Finder 现有文档继续作为本项目的实施映射：`ENGINEERING_ASSET_REGISTRY.md` 登记资产；`DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` 与 `SESSION_HANDOFF_STANDARD.md` 负责具体操作；`NEW_SESSION_RESUME_PROMPT.md` 负责恢复指令；总控/工作线登记和专题账本继续保存本项目状态。
+- 通用规范与项目实施必须分层：其他项目应映射自身的权威系统、状态模型、证据源和授权规则，不应照搬 Device Finder 专有路径、工作线 ID 或技术门禁。
+- **状态边界：** 本项目通用规范文件已建立并入库；跨项目推广尚无独立实施证据；Device Finder 冷启动独立演练仍未通过/待执行。不得将“规范已建立”描述为“接续能力已验收”。
+- 本次仅新增/更新 Markdown 治理文档；不改变项目技术优先级，不授权 runtime/tests/workflow/schema/build/deployment 修改、PR 合并、APK 安装、Armbian 操作或真机测试。
