@@ -1,0 +1,26 @@
+# 工程长期资产登记规范
+
+## 1. 目标
+确保代码、知识、验证和审计成果跨分支、跨会话、跨版本持续可用。聊天记录、临时目录和个人记忆不是权威资产库。
+
+## 2. 资产分类
+| 类别 | 资产 | 维护要求 |
+|---|---|---|
+| 代码 | 生产源码、协议实现、构建/部署脚本 | 权威仓库、分支、commit、独立版本标识 |
+| 知识 | 架构图、状态机、协议、威胁模型、决策记录 | 适用版本、依据、过期条件 |
+| 验证 | 测试、仿真 harness、故障注入、golden vectors | 可执行命令、预期结果、维护责任、CI 证据 |
+| 审计 | 送审 manifest、原始报告、发现/覆盖矩阵 | 原始/派生区分、SHA、固定基线 |
+| 运行证据 | 真机日志、服务日志、构建产物、trace | 时间、设备/环境、commit、artifact hash、脱敏 |
+| 治理 | 标准、handoff、暂停登记、事件记录 | 唯一权威位置、状态和交叉引用 |
+
+## 3. 最小元数据
+每项资产登记 Stable ID/路径、类型、用途、权威来源、创建/更新日期、适用版本、source commit 或输入证据、SHA-256（适用时）、维护责任、状态（ACTIVE/DEPRECATED/SUPERSEDED/ARCHIVED/BLOCKED）、依赖关系和复现/使用说明。
+
+## 4. 权威性与防漂移
+生产权威分支治理文档定义当前规则；测试/审计分支提供证据，不自动成为生产状态。相同事实只设一个主记录，其他文档引用。决策记录背景、选项、理由、证据、风险和重新评估条件。原始日志和第三方报告只追加归档；派生摘要注明来源。工作批次结束、工作线切换和会话结束前更新 handoff。过期资产标记替代关系，不静默删除。
+
+## 5. 本项目优先登记
+PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUME_REGISTER.md（暂停与恢复）；GOVERNANCE_MASTER.md（治理总控）；第三方审计 tracker 和 audit-reviews；U-01..U-38、专项 run、PAUSE-007、U-38 Stage-0；CI workflow、known-bad fixtures、packet/ACK replay、multi-process harness、Android lifecycle/network simulation；关键源码版本头与变更历史。
+
+## 6. 资产验收
+长期资产必须验证位置、权限、内容完整性、hash（适用时）、使用说明和至少一次可复现/可读取验证。仅在聊天中提及或保存在临时路径不算完成登记。
