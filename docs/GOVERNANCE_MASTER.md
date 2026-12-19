@@ -1454,3 +1454,32 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - #4029 源码已有 sender timestamp 持久化、ALREADY_DELIVERED 重复完成探测和 final ACK 重发覆盖；不得因此假定现场问题已解决。
 - #3490/#3496 与 rz/1213 历史日志不作为当前 #4029 现场证据。根因确认前只读，不修改 runtime/tests/workflow，不合并、不安装 APK、不操作 Armbian。
 - 本决策明细见 docs/PAUSED_WORK_RESUME_REGISTER.md §5；第三方审计材料完整性仍见 PAUSE-007。
+
+
+## 3.49 2026-12-19 第三方审计完成度与交付收尾状态校准
+
+> 本节补充 §3.48 的工作线优先级，不改变“#4029 现场问题第一、第三方审计第二”的排序。此处明确区分审计成果、交付完整性、集成验证和生产修复四种状态。
+
+### 审计阶段成果
+
+- 第三方审计分支：`audit/lan-p2p-third-party-package-20261217`；最近核对的历史 HEAD `068261cc057d0b38012531e5df53e87a7f907a23`，恢复时必须刷新。
+- 固定审计代码基线：`b8e3a2d1e84d850856a184c63b5b1957d8258354`；初始审计包 135 files，ZIP SHA-256 `78d96152e155ee77d6700a96e653f4a09b062bfd097b46c9b34707bc987ab9b4`。
+- 审计 tracker 已记录 U-01 至 U-38，专项验证推进至第 45 阶段。U 编号是审计追踪项，不代表漏洞数量或修复数量。
+- U-38 Run `50221945230` Linux/Windows jobs success，20 tests / OK；覆盖范围包括 server2 独立进程节点测试、同进程三服务 worker、TCP transfer、跨语言 socketpair/golden frames 和 Windows server2 lifecycle。其覆盖范围不等于三种异构服务均以独立 OS processes 完整联调。
+- U-28 Run `50089711341` 6/6 passed，但 endpoint provenance 风险仍列 Medium、未修复；U-32 至 U-38 的专项结果与边界见续接登记册 §6 和审计分支 tracker。
+- 证据文档入口：审计分支 `docs/THIRD_PARTY_LAN_P2P_AUDIT_TRACKER_20261217.md`、`docs/audit-reviews/GEMINI_FINAL_COMPREHENSIVE_TECHNICAL_ASSESSMENT_20261218.md`、`docs/audit-reviews/UNIFIED_PRELIMINARY_FINDINGS_MATRIX_20261217.md`。
+
+### 未完成事项（不得与已完成审计混为一谈）
+
+1. **PAUSE-007 审计交付完整性**：01A 原始报告缺失后另有独立补审（不是恢复原件）；01C 缺首节；05 摘要与正文发现数量不一致；05B1/05B2 的 19 个文件尚未全部完成封装正文逐字符重建校验；04A-07 标题/摘要/内容分类不一致。需要补原件或封存不可恢复状态，并校验重建产物 SHA/长度。
+2. **Stage-0 三服务异构独立进程 E2E**：尚缺 server2.py、rescue2.py、chat.py 三种服务分别以独立 OS processes 同时运行的完整 harness；需覆盖真实 DB topology/scope、challenge/ACK、短/长消息、分片 ACK/retry/recovery、shutdown/port release。U-38 现有同进程 worker 和 server2 多节点测试不能替代此项。Linux + Windows CI 是建议的先行门槛。
+3. **生产集中修复**：未因审计报告自动开始；每项必须对当前生产 HEAD/Blob 和调用链做定点复核，分成仍存在、已修复、未复现、条件性、证据不足或测试治理缺口，再独立修复并验证。不得把历史第三方评级直接当作当前漏洞事实。
+
+### 当前状态和执行边界
+
+- 第三方第一轮审计及多轮专项复核：**已形成大规模阶段性成果，保留并继续利用，不从头重做**。
+- 第三方材料交付完整性：**未完成，PAUSE-007 保持 PAUSED**。
+- Stage-0 三服务异构独立进程 E2E：**未完成，属于后续验证门槛**。
+- 生产 runtime 集中修复：**尚未开始，逐项复核后另行授权**。
+- 当前优先级不变：先调查 #4029 现场问题；随后恢复第三方审计材料收尾与独立复核。若出现有充分证据的高危安全问题，单独升级报告。
+- 本节只记录治理状态和证据指针，不授权代码修改、合并、安装、部署或真机测试。
