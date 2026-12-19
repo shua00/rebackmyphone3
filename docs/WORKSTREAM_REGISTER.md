@@ -77,5 +77,5 @@
 ## 9. 对话内持续校准规则
 
 - 已由用户明确接受：权威文档机制同时用于新对话冷启动和正在进行的对话中的工作接续核对/校准。
-- 触发点、读取范围、实时核验、冲突处理和轻量豁免见 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10。
+- 触发点、读取范围、实时核验、冲突处理和轻量豁免见 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10；本批交接见 `HANDOFFS/HANDOFF-20261219-CALIBRATION-02.md`。
 - 下一项验收仍是独立冷启动演练；日常批次执行按 §10 进行轻量校准。
