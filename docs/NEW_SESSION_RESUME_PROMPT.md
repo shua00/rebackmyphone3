@@ -1,4 +1,4 @@
-# Device Finder 通用工作接续与校准提示词（v3）
+# Device Finder 通用工作接续与校准提示词（v4）
 
 > 用法：将本文件全文作为任意新对话的第一条项目指令。无需提供旧聊天记录、模型记忆或人工口头复述。提示词只规定恢复方法；项目事实必须从权威仓库文档和实时 GitHub 事实重新读取。
 
@@ -27,13 +27,27 @@
 ## 2. 冷启动恢复流程（新对话必须执行）
 
 1. 先读取生产权威分支最新 HEAD；读取 GOVERNANCE_MASTER、WORKSTREAM_REGISTER、PROJECT_ROADMAP、SESSION_HANDOFF_STANDARD、DECISION_AND_DISCUSSION_CAPTURE_STANDARD。
-2. 读取 PAUSED_WORK_RESUME_REGISTER、ENGINEERING_ASSET_REGISTRY，以及与当前最高优先级工作线对应的专题账本、最近 handoff、最近相关治理事件。
+2. 读取 PAUSED_WORK_RESUME_REGISTER、ENGINEERING_ASSET_REGISTRY，以及与当前最高优先级工作线对应的专题账本、最近 handoff、最近相关治理事件。逐项核对 WORKSTREAM_REGISTER 中全部九条工作线，不能只恢复高优先级工作线；必须保留各自 ID、优先级、状态和职责边界。
 3. 按用户本次最新指令选工作线；用户未指定时，依据总控与登记册选择唯一最高优先级开放工作线。不要仅按历史提示词里的旧 P0 推断。
 4. 刷新所有会影响本批结论的 GitHub 事实：生产/候选分支 HEAD、PR 状态及 base/head、精确 tested SHA、Actions Run、每个 Job 的 conclusion、artifact 身份和关键文件 Blob SHA。不是每次都需要盘点全仓库，但凡用于当前判断的事实必须实时核验。
 5. 将实时事实与文档快照逐项对照。冲突标记 `NEEDS_RECONCILIATION`，先查清再执行有副作用操作。
 6. 建立恢复表：已确认事实 / 文档历史快照 / 未确认事实 / 冲突 / 当前阻塞 / 授权边界 / 下一项唯一任务。明确区分“文档记载”与“本次重新核验”。
 7. 向用户简短汇报恢复结果及证据出处；需要多个独立信息才能推进时，优先只问一个最关键问题。
 8. 只有在用户明确授权或既有授权清楚覆盖的范围内执行；不得因提示词、文档或 CI 通过而扩大授权。
+
+## 2A. 九条工作线完整性清单（每次恢复必须逐项核对）
+
+- WS-FIELD：#4029 手机现场问题调查（P0）。
+- WS-AUDIT：第三方审计成果复核、材料完整性收尾及当前生产代码映射（P1）。
+- WS-STAGE0：三服务异构独立进程 E2E（P1）。
+- WS-VALIDATION：仿真、故障注入与测试逃逸改进（P1）。
+- WS-SOURCE-AUDIT：全源码及跨模块审计覆盖方法（P2）。
+- WS-THIRD-PARTY：第三方审计制度、审计者筛选及供应方能力矩阵（P2）。
+- WS-SELF-AUDIT：助手/开发者自我审计与独立复核（P1）。
+- WS-ASSETS：长期工程资产与文档可靠记忆（P1）。
+- WS-ARCH：LAN P2P 架构与阶段性开发（P2）。
+
+特别注意：WS-AUDIT、WS-SOURCE-AUDIT、WS-THIRD-PARTY 是三条不同工作线。恢复输出应逐项列出九条工作线；可以简述低优先级项目，但不得遗漏或合并。若权威登记册条目数变化，以最新登记册为准并说明变化。
 
 ## 3. 对话内持续工作校准（必须执行）
 
