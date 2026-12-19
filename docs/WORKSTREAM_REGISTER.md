@@ -82,10 +82,11 @@
 
 ## 10. 可复用连续性规范资产
 
-- **资产主标准：** `docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`（STD-CONTINUITY-001 v1.0）。
+- **资产主标准：** `docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`（STD-CONTINUITY-001 v1.1）。
 - **定位：** 将本项目形成的权威项目记忆、冷启动恢复、对话内持续校准、重要讨论入库、证据与授权分离、批次 handoff 和独立验收方法，提炼为其他长期开发项目可映射采用的通用规范。
-- **本项目状态：** 已建立标准并登记资产；Device Finder 原始独立冷启动演练已按 WS-ASSETS §11 登记为功能性验收通过；修订后的 v4 提示词仍待独立复测，不能将两者混为一谈。
-- **跨项目状态：** 可复用设计已形成；尚无其他项目实施/验收证据。
+- **本项目状态：** 通用标准 v1.1 已建立并登记；Device Finder 的 v4 独立冷启动演练已通过，v4.1 独立新对话报告按 §14 记录为 `COLD_START_REHEARSAL_V4.1_REPORTED_PASS`。两项证据各自按对应批次和范围解释，不互相替代。
+- **项目专用资产边界：** `NEW_SESSION_RESUME_PROMPT.md` 是 Device Finder 专用恢复入口，不是通用模板；其他项目须映射自身权威系统、状态模型、工作流和授权门禁。
+- **跨项目状态：** 可复用设计已形成；尚无其他项目实施/验收证据。完成独立项目的角色映射、专用恢复入口和无旧聊天上下文的独立冷启动验收，并记录基线、结果、遗漏及复测后，方可更新为跨项目验证通过。
 - **本批 handoff：** `HANDOFFS/HANDOFF-20261219-REUSABLE-CONTINUITY-STANDARD-03.md`。
 
 
