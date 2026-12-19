@@ -1563,7 +1563,7 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 
 ### 3.55 当前恢复快照（2026-12-19；优先于旧日期快照）
 
-- **生产权威分支实时核验：** `feature/lan-p2p-v2-only` 当前 HEAD 为 `c9b5e0d286031d8ac196dcc9055c2ffbc8a60d36`（冷启动制度批次 handoff 提交；后续提交仍须实时刷新）。本批仅修改 Markdown 治理文档。
+- **生产权威分支核验记录：** 冷启动制度批次的初始 handoff commit 为 `c9b5e0d286031d8ac196dcc9055c2ffbc8a60d36`；随后追加了预演结果与登记修订，最新已核验文档提交为 `3f8ed77b769aff95b32c57af6cd454f7cb0b019b`。本节自身更新也会推进 HEAD，因此任何新会话必须重新查询 Branch API，不得把此处历史 SHA 当作当前 HEAD。本批仅修改 Markdown 治理文档。
 - **第一优先工作线 WS-FIELD：** #4029 手机现场问题调查，P0 / BLOCKED-INVESTIGATING。用户报告设备当前运行 #4029；对应 workflow Run `49858388723` 的被测 SHA 为 `6bd346eb9cbd642e920212b5c62a048d19ce18f4`。本次实时查询确认 Run completed/success，10/10 Jobs completed/success，所有列明 Jobs 的 head_sha 均为该精确 SHA。此证据只确认该 CI Run；不证明设备安装 APK 字节身份、现场问题解决或真机回归通过。
 - **现场问题边界：** `PHONE-ROUND-2026-12-19-4029` / `PHONE-ISSUE-0001` 仍开放。设备 APK SHA、精确复现步骤、受影响 message_id、手机/对端/服务端原始日志仍未在权威账本中登记为已取得；根因 UNKNOWN。下一步仍是只读收集日志并按 Outbox → fragments/ACK/retry → receiver cache → durable Inbox → final chat.ack → ACK ingress/path/listener generation → sender terminal state 追踪。
 - **第二优先 WS-AUDIT：** PAUSED；保留 U-01..U-38 与 PAUSE-007 材料收尾缺口。第三方审计阶段成果不从头重做；材料完整性、当前生产映射和独立复核未完成。
