@@ -24,7 +24,7 @@
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
-| WS-ASSETS | 长期工程资产与文档可靠记忆 | P1 | IN_PROGRESS | 执行无旧聊天上下文冷启动演练，修复缺口并复测 | ENGINEERING_ASSET_REGISTRY.md §8/§9；HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md |
+| WS-ASSETS | 长期工程资产与文档可靠记忆 | P1 | IN_PROGRESS | 维护 v4.1 冷启动/对话校准资产链；按需持续校准并保持记录一致 | ENGINEERING_ASSET_REGISTRY.md §9/§14；HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md §v4.1 follow-up |
 | WS-ARCH | LAN P2P 架构与阶段性开发 | P2 | PAUSED / 按门禁恢复 | 遵守 Stage-0 → Design Freeze → Implementation 门禁 | GOVERNANCE_MASTER.md |
 
 以上是 2026-12-19 治理快照，不代表所有远端分支、PR、Run 或设备现状已重新核验。恢复任何工作线时必须刷新证据。WS-FIELD 的 BLOCKED 表示等待现场原始证据，不表示工作取消。
@@ -122,3 +122,16 @@
 - 报告后等待用户批准具体写入范围；只执行获批范围，写入前刷新 HEAD/Blob SHA，写入后回读验证。
 - 口令约定及完整规则见 `NEW_SESSION_RESUME_PROMPT.md` §2B、`SESSION_HANDOFF_STANDARD.md` §13 和 `GOVERNANCE_MASTER.md` §3.60。
 - 该门禁只约束恢复/校准阶段，不取消正常工作阶段的记录责任，也不改变各工作线优先级或技术状态。
+
+
+## 14. v4.1 独立冷启动复测与实时 PR 覆盖核对（2026-12-19）
+
+- **Batch:** `BATCH-CONTINUITY-COLDSTART-V4.1-2026-12-19-01`。
+- **提示词基线：** `NEW_SESSION_RESUME_PROMPT.md` v4.1，Blob SHA `7513f6991d74c021c3b1b28817789d445034b6f8`；本轮生产分支核验起点 HEAD `20d78d93fe86d81373b8287c9f988bd086e6b3ac`。
+- **复测来源与结论：** 用户提供了另一独立新对话的 COLD START 报告；报告按 RECOVERY-READONLY-001 声明只读，并恢复九条工作线及九项暂停事项。当前对话核验了提示词版本/Blob、工作线和暂停登记覆盖、PR #9/#12 实时状态及本登记册/资产索引中的旧描述。记录为 `COLD_START_REHEARSAL_V4.1_REPORTED_PASS`；不把用户提供的演练报告误称为本对话重新执行的独立冷启动。
+- **PR 覆盖补充：** PR #9 当前 Open、非 Draft、Unmerged；base `test/primary-snapshot-base-20261210`，head `fix/primary-snapshot-dispatch-20261210`。PR #12 当前 Merged，合并目标 `test/lan-p2p-recovery-init04-integration-20261217`，merge commit `339951bd1a35fe2a09a335d4d9ba0e95869e338f`；该合并不代表同步到生产分支。此前报告的 PR #9 遗漏已识别。
+- **#4029 表述：** 沿用用户确认的准确表述“Run #4029，Run ID：`49858388723`”；其 CI 成功不证明现场问题已解决或设备安装 APK 字节身份。
+- **文档一致性：** 历史 §8–§12 保留为当时的 v4 时间线，不覆盖其历史事实；本节作为当前 v4.1 状态补充。WS-ASSETS 不再以“等待 v4 复测”为下一项任务。
+- **当前技术优先级：** WS-FIELD / #4029 仍 P0 / BLOCKED / INVESTIGATING；现场根因 UNKNOWN，唯一技术主任务仍是只读收集手机、对端和服务端原始日志并关联 message_id。
+- **授权/副作用：** 本批仅更新 Markdown 治理文档；不修改 runtime/tests/workflow/schema/build/deployment，不合并 PR，不安装 APK，不部署/重启 Armbian，不启动真机测试。docs-only 不代表 runtime CI 通过。
+- **Handoff：** `HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md` 的 v4.1 follow-up。
