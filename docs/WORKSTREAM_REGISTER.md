@@ -69,8 +69,13 @@
 - **新增主标准：** `docs/DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md`。
 - **升级提示词：** `docs/NEW_SESSION_RESUME_PROMPT.md` v2。
 - **同步制度：** `SESSION_HANDOFF_STANDARD.md` §8-9；本登记册 §7；`ENGINEERING_ASSET_REGISTRY.md` §8；`GOVERNANCE_MASTER.md` §3.54；事件 `GOV-20261219-10`。
-- **下一项唯一主任务：** 执行严格冷启动演练：只读权威文档并刷新 GitHub 当前事实，禁止使用旧聊天摘要/模型记忆；输出 P0/P1 工作线、暂停项、证据边界、授权和唯一下一步；发现缺口先修复文档再复测。
+- **下一项唯一主任务：** 执行独立冷启动演练；此后将同一套权威状态校准机制用于每个新批次、工作线切换/恢复、进度核对和证据冲突处理。
 - **通过标准：** 独立读取者可正确恢复优先级/工作线/阻塞/授权/证据等级；不混淆历史快照与实时事实；不漏掉暂停事项；能定位专题主记录；未确认事项明确标 UNKNOWN；所有重要讨论均有唯一主记录。
 - **授权边界：** 本批仅文档治理；无 runtime/tests/workflow/schema/build/deployment 修改，无合并、安装、部署、服务重启或真机测试授权。
 - **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
 
+## 9. 对话内持续校准规则
+
+- 已由用户明确接受：权威文档机制同时用于新对话冷启动和正在进行的对话中的工作接续核对/校准。
+- 触发点、读取范围、实时核验、冲突处理和轻量豁免见 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10。
+- 下一项验收仍是独立冷启动演练；日常批次执行按 §10 进行轻量校准。
