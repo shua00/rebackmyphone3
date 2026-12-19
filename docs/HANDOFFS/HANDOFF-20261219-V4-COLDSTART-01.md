@@ -6,8 +6,8 @@
 - Batch: BATCH-CONTINUITY-COLDSTART-V4-2026-12-19-01
 - Authoritative repository/branch: shua00/rebackmyphone3 / feature/lan-p2p-v2-only
 - Rehearsal-start production HEAD: d877e4ba84414615ec38d8428d66d85c691d0354
-- Governance-record commit chain after rehearsal: fec025933b1a506cd5404042ae510ddbe03e1f71 → f57c03ffa8a182a8566d99799f25aaea45ed4481 → 1d6d07f5344e01c013bb1e92b873a19ad188639f
-- Final production HEAD at handoff creation: to be verified after this file is committed
+- Governance-record commit chain after rehearsal: fec025933b1a506cd5404042ae510ddbe03e1f71 → f57c03ffa8a182a8566d99799f25aaea45ed4481 → 1d6d07f5344e01c013bb1e92b873a19ad188639f → 2f9443f03c43a6e7b066d2b2999e79fcc17bbee7 → c197b0663fd99a741f0ddfa4bcaf259cda862fe0
+- Handoff creation commit / production HEAD at creation: 2f9443f03c43a6e7b066d2b2999e79fcc17bbee7
 
 ## Acceptance result
 
