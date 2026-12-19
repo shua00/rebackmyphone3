@@ -249,3 +249,22 @@
 
 ### 执行边界
 本次仅建立 Markdown 规范与阶段复盘；未修改 runtime/tests/workflow/schema/build/deployment，未执行完整审计材料重建、Stage-0 harness、runtime 修复、PR 合并、APK 安装、部署或真机测试。#4029 现场调查仍是第一优先级；审计工作线按既有成果恢复。
+
+
+
+## 9. 项目可靠记忆、工作线路与新对话接续制度
+
+项目长期状态以生产权威分支文档为可靠记忆，不依赖超长对话或模型记忆。新增标准入口：
+- 工作线路：`docs/WORKSTREAM_REGISTER.md`
+- 长期路线图：`docs/PROJECT_ROADMAP.md`
+- 会话交接标准：`docs/SESSION_HANDOFF_STANDARD.md`
+- 通用新对话提示词：`docs/NEW_SESSION_RESUME_PROMPT.md`
+- 工程资产登记：`docs/ENGINEERING_ASSET_REGISTRY.md`
+
+恢复规则：先读 GOVERNANCE_MASTER，再读工作线登记、路线图、本登记册和专题账本；之后刷新 GitHub 当前 HEAD、PR、tested SHA、Run、全部 Jobs 和关键 Blob。历史对话和历史 SHA 只能提供定位线索，不能证明当前状态。
+
+每条工作线必须有稳定 WS-ID、优先级、状态、目标、阶段、基线、完成证据、未完成事项、依赖、阻塞、下一项唯一任务、验收标准和禁止事项。每次批次、工作线切换、会话结束或上下文超长预警均须写入 handoff；未完成事项不能因切换会话而消失。
+
+新对话必须使用 NEW_SESSION_RESUME_PROMPT.md，并进行实时证据核验。提示词本身不是验证；需执行一次不依赖旧聊天上下文的接续演练，验证是否能正确恢复 P0/P1 工作线、暂停事项、证据边界和授权限制。
+
+本制度建立不改变既定优先级：#4029 现场问题仍为第一优先，第三方审计复核随后；不授权 runtime 修改、合并、安装 APK、部署/重启 Armbian 或启动真机测试。
