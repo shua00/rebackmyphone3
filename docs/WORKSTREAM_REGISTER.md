@@ -65,7 +65,7 @@
 
 - **Batch:** `BATCH-CONTINUITY-2026-12-19-01`
 - **目标：** 任意新对话不依赖旧聊天/模型记忆，仅凭权威文档和实时 GitHub 事实恢复工作。
-- **本批状态：** 制度与提示词升级已写入；冷启动演练尚未执行，因此工作线仍为 `IN_PROGRESS`，不得标记验收通过。
+- **本批状态：** 制度与提示词升级已写入；已进行同一会话内的文档限定预演，发现并修复 WS-ASSETS 下一步描述不够具体、总控最新状态快照缺失的问题。由于预演者仍处于原会话上下文，不能算独立冷启动验收；工作线仍为 `IN_PROGRESS`。
 - **新增主标准：** `docs/DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md`。
 - **升级提示词：** `docs/NEW_SESSION_RESUME_PROMPT.md` v2。
 - **同步制度：** `SESSION_HANDOFF_STANDARD.md` §8-9；本登记册 §7；`ENGINEERING_ASSET_REGISTRY.md` §8；`GOVERNANCE_MASTER.md` §3.54；事件 `GOV-20261219-10`。
