@@ -1,0 +1,119 @@
+> **历史快照提示（P4-17，2026-12-08）：** 本文件记录 P4-16 当时的 HEAD 与文件树，不是当前实时数量。P4-17 已重新读取两仓库实时 Git Tree；请以 [DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md](DOCUMENT_INVENTORY_P4-17_REFRESH_2026-12-08.md) 作为后续逐份内容审计的当前文件身份基准。不得用本文件中的旧 SHA 作为当前 HEAD。
+
+# 双仓库文档文件清单快照（P4-16，2026-12-08）
+
+> 本清单用于 P4-16 全量文档盘点，记录实时路径、Blob SHA 与文件大小。它不是内容审计结论，也不表示同名文件应当同步覆盖。每份文档的用途、权威性、状态、历史适用 SHA 与交叉引用将在 P4-17/P4-18 逐份核验。
+
+## 1. 快照身份与统计口径
+
+| 仓库 | 分支 | HEAD | Markdown 文件数 | `docs/` Markdown | 根目录 Markdown |
+|---|---|---|---:|---:|---:|
+| 生产 `shua00/rebackmyphone3` | `feature/lan-p2p-v2-only` | `b68b4ab9e2e1123b770cb770c9f83af07992206b` | 58 | 57 | 1 |
+| 测试 `shua00/rebackmyphone3test` | `test/ts-net-01-p0-ingress-lease-20261205` | `0cc3a8951d6abd58f8eb9d51e7f9a4f1cbce6df1` | 54 | 53 | 1 |
+
+**同名路径比较：**
+- 同时存在：51 份。
+- Blob 完全相同：42 份。
+- 同名但 Blob 不同：9 份。
+- 仅生产仓库存在：7 份。
+- 仅测试仓库存在：3 份。
+- 另有根目录文档型 TXT：生产仓库 3 份；测试仓库同路径同 Blob。Python requirements TXT 属于依赖清单，不计入文档数。
+- 生产根目录 `RESCUE2_RDS1_REFERENCE_MODEL.md` 与 `docs/RESCUE2_RDS1_REFERENCE_MODEL.md` 为同 Blob 重复路径候选；保留两份，待 P4-17 判断入口/历史用途，不在盘点阶段删除。
+
+## 2. 同名但 Blob 不同的文件
+
+| 路径 | 生产 Blob | 测试 Blob |
+|---|---|---|
+| `docs/LAN_P2P_TODO.md` | `1834f615bb248a57feb0d860e1030289cfddc1cd` | `efc51ab881db0e13da1b3982ea23e8db1ca12428` |
+| `docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` | `ab638ed206f663b3d5d68dab4e74e936b2fb0394` | `d8304885a31e317ace74ef1ff25f82cfb4242bc3` |
+| `docs/PROJECT_WIDE_ENGINEERING_METHOD_AND_DISCUSSION_ARCHIVE.md` | `9450d9a8090cfb322c19649d24a310538177314b` | `85742571f945305afa98e281bcce366d2f690086` |
+| `docs/README.md` | `670b3e582d8f071471cc4fccad408a6828878fae` | `a76e428b2480162d4f980597ca3267f4d309a037` |
+| `docs/TRACKING_SERVICE_AUDIT_AND_RISK_LEDGER.md` | `eb93c4e65b4bec944b2d16d3fcf3ee33224a0314` | `be54ba32b7e46c5b91dcfc9a7340e8a3d35438be` |
+| `docs/TRACKING_SERVICE_IMPLEMENTATION_PROGRESS.md` | `f972848dcc8ebd0f6bc238aa9c7d3e0eec40203f` | `bd3cb71d1f1a111df51c122d2b4704ac0a561075` |
+| `docs/TRACKING_SERVICE_STABILITY_GOVERNANCE.md` | `6c9aedca21a7e71d507563d41b21a778c179c938` | `cba491396fdb700827cb8c217432c7211d1e14c4` |
+| `docs/TS_DB_07_RETENTION_POLICY_DESIGN.md` | `009183a371fc7d2c21652ef8500ddb3730a4b8f5` | `41ae15f911393532c9d0f99f6ca461c5064389e3` |
+| `docs/UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md` | `f42402aed6ed2ba7c0f5514d114363d12d36d3bb` | `8603ebd3ee67e5148090462009c0fc769dde38c0` |
+
+**说明：** Blob 不同仅说明内容不同，不自动代表冲突或错误。特别是生产权威治理记录与测试实施证据应保持职责分离；P4-17 将逐份判断是否需要同步、合并、保留双份或标记历史。
+
+## 3. 仅生产仓库存在的 Markdown
+
+| 路径 | Blob | 字节数 |
+|---|---|---:|
+| `docs/DOCUMENT_AUDIT_REGISTER.md` | `a8603bf25c1ba1f3ee13c87448cf43a3ac2e7afc` | 28573 |
+| `docs/GOVERNANCE_EVENTS/2026-12.md` | `613272f62d6c60bf9b4768c7c4a7557a8c51ed9f` | 180822 |
+| `docs/GOVERNANCE_MASTER.md` | `de1eb86ea36f288eac2292cc56d9bc8206de5544` | 79942 |
+| `docs/LAN_P2P_TODO_AUDIT_MAP.md` | `144ae26515f3edc0643abfe78d58e9fdb1c934f0` | 49922 |
+| `docs/REPOSITORY_BRANCH_REGISTER.md` | `adbc0424a5ecad8006c78d4fb4dc3175df831c15` | 16256 |
+| `docs/TS_LC_01_02_REGISTRATION_DESTROY_RACE.md` | `6b412bbe0249cfbf8bae3dfd6fbe5617f36ce910` | 5922 |
+| `docs/TS_NET_01_UNIFIED_NETWORK_CONTROL_PLANE_IMPLEMENTATION_PLAN.md` | `358c160280faca1488f0aab1ea594b5973ee0884` | 401183 |
+
+## 4. 仅测试仓库存在的 Markdown
+
+| 路径 | Blob | 字节数 |
+|---|---|---:|
+| `docs/TEST_EVIDENCE_REGISTER.md` | `b7a660a67e8c9a530f7322d3a63df7c4e4d932de` | 7518 |
+| `docs/TS_DB_06_STORAGE_PRESSURE_VALIDATION.md` | `bacd1aa09a7fbb4db72de6d6b7657f74fb6bf2b9` | 4430 |
+| `docs/TS_NET_01_PYTHON_PROCESS_SHUTDOWN_AUDIT.md` | `40d96e39a20a53f8615ba495122579463be6097a` | 37014 |
+
+## 5. 两仓库 Blob 完全相同的 Markdown
+
+| 路径 | Blob | 字节数 |
+|---|---|---:|
+| `docs/AUTOMATED_SIMULATION_ENGINEERING_PRACTICE.md` | `189444284ea75a003e405dc507e874771c7c9532` | 23191 |
+| `docs/AUTOMATED_SIMULATION_TESTING_GUIDE.md` | `03d0657150ae360b20d048dd4d598125064bbe8e` | 13340 |
+| `docs/CROSS_CONVERSATION_ENGINEERING_EXPERIENCE_ARCHIVE.md` | `3011ffba01c1db2e799a59611346d374d70992d3` | 16066 |
+| `docs/engineering-assets/DEFECT_LEDGER_TEMPLATE.md` | `a43d2f3d41b93de716a8f51d049ff1446f4e5a71` | 4873 |
+| `docs/engineering-assets/SIMULATION_RESOURCE_METRICS_TEMPLATE.md` | `51a797cf4563d47bb5888b76584f015c9199aef8` | 5042 |
+| `docs/FILE_TRANSFER_MODES_AND_REMOTE_POLICY.md` | `04cdaee4c81a28e55d042d9895b311140252e955` | 10294 |
+| `docs/GENERAL_RUNTIME_LOG_REVIEW_TODO.md` | `f12955bde5e52d270fc7eab41eb49d8ff85cab50` | 4049 |
+| `docs/IPMSG_ANDROID_APK_REVERSE_ENGINEERING.md` | `bc9e4b5d9a6e3380e23a91eac3337201ec95f385` | 7145 |
+| `docs/IPMSG_ANDROID_REFERENCE_ANALYSIS_ZH.md` | `428a0f49bfcea072dc2eca5e7cbdd39d23affd31` | 12445 |
+| `docs/IPMSG_CLONE_1.1.11_REFERENCE_ANALYSIS.md` | `ec0675e9fa5ab858ef1b1e00cf148fd455d74bc7` | 12871 |
+| `docs/LAN_CHAT_MULTI_LISTENER_RUNTIME_AUDIT.md` | `a3f53903d5a0a93d327c48616706c7b150caafb0` | 38672 |
+| `docs/LAN_P2P_ACCEPTANCE_MATRIX.md` | `a4c90f87c7cf1c1a361198b3689c2c788a83132e` | 110932 |
+| `docs/LAN_P2P_AP_DUAL_LISTENER_DESIGN.md` | `62a17461eedfcd421593b2a87bc156f4144ceba4` | 8292 |
+| `docs/LAN_P2P_ARCHITECTURE_DECISIONS.md` | `a09e010ca55b0239896660c0a177b6ab62d5d215` | 13441 |
+| `docs/LAN_P2P_CI_RESOURCE_BASELINE_2026-11-30.md` | `c33a694d9cb667e52ba58371f513145f9f69ae08` | 13557 |
+| `docs/LAN_P2P_EVENT_DRIVEN_RECOVERY_TEST_BASELINE.md` | `60f42c413edcf0214f2f545ece582376861b874b` | 21453 |
+| `docs/LAN_P2P_REAL_DEVICE_ACCEPTANCE_PLAN.md` | `884bf346a55bdf007e27be5dd7f4497933d3e257` | 12695 |
+| `docs/LAN_P2P_RELIABLE_DELIVERY_DESIGN.md` | `80ddee85752f3b2dc06667fef1eebbfe9210fe9c` | 38770 |
+| `docs/LAN_P2P_SIMULATION_DEFECT_LEDGER.md` | `f7ea55689b527355e44292172a12665e0e44509d` | 72741 |
+| `docs/LAN_P2P_SIMULATOR_CROSS_PLATFORM_RUN_GUIDE.md` | `95b1815944117266586697fdbbb5c7d235e8f59b` | 12211 |
+| `docs/LAN_P2P_SIMULATOR_PHASE_REVIEW_2026-11-30.md` | `4cb0a5d241068f4c961b4c20e8a5d2bb44a54cbe` | 7058 |
+| `docs/LAN_P2P_SIMULATOR_PRODUCTION_TRACEABILITY.md` | `8d638e804b77d9a523f30b3c493b0b184735dfdc` | 41862 |
+| `docs/LAN_P2P_SIMULATOR_RISK_GRAPH.md` | `e554fbbff21c162701413f952d2f307d000210f7` | 50489 |
+| `docs/LAN_P2P_THREE_NODE_SIMULATION.md` | `af7e41bb6ec497a2228db1a769d4c148c5efacb8` | 51326 |
+| `docs/LAN_P2P_V2_CONTINUITY_AUDIT.md` | `fa4ae979ea807ef5f35bfbcfb81af510e0021a6f` | 11431 |
+| `docs/LAN_P2P_V2_PERFORMANCE_AND_ADAPTER_POLICY.md` | `264c878c69727c3bf41eb050ccf98677684993c5` | 8670 |
+| `docs/main-activity-flow.md` | `385be987cd33540df31555df7e7f2b8ca14bb48b` | 1324 |
+| `docs/PRODUCT_IDEAS_AND_REQUIREMENTS_BACKLOG.md` | `bbbeb06cba13b1d6dcf45b5599a2e346f0a76867` | 11876 |
+| `docs/PROJECT_WIDE_EVENT_DRIVEN_LOW_RESOURCE_DESIGN_PRINCIPLES.md` | `8e883d7d6d9996c82e890939a0b9324748a4cd95` | 34343 |
+| `docs/PROJECT_WIDE_MINIMUM_COMPLEXITY_MODULARITY_AND_CODE_EFFICIENCY_ARCHIVE.md` | `2ae28ac43978ba96fa6541aea0bfd6dba980c961` | 41054 |
+| `docs/PROJECT_WIDE_SOFTWARE_FOOTPRINT_AND_COMPLEXITY_OPTIMIZATION.md` | `aac9097eb2c54cff305f621e9700ea0a1f84768d` | 27117 |
+| `docs/RESCUE2_DIAGNOSTIC_SIMULATION_CONTRACT.md` | `433139e1d6911cc9116f29729409f0ab86406bc0` | 22809 |
+| `docs/RESCUE2_DIAGNOSTIC_SIMULATION_FEASIBILITY.md` | `12e21f2fb09fb2b97a91fbd4eb1f0e6869bd29b6` | 14469 |
+| `docs/RESCUE2_DIAGNOSTICS_ARCHIVE.md` | `00008fdd6a44862a84a3835e43bea611662be31a` | 4757 |
+| `docs/RESCUE2_RDS_C02_SQLITE_INTAKE_DESIGN.md` | `79de93cf877c3294dbb9a26e89facde70ba3fb2b` | 14260 |
+| `docs/RESCUE2_RDS_DEFECT_LEDGER.md` | `587e90108acb35a740a9d4735be504ee27ac01f1` | 8114 |
+| `docs/RESCUE2_RDS_ENABLEMENT_CHECKLIST.md` | `8d20d4046b97278ce7d7062c787d9ac00daf3b4b` | 5709 |
+| `docs/RESCUE2_RDS_SIMULATION_PILOT_SUMMARY.md` | `8f882a1ae3d3821ebfd85f37f9e0d05a7c234b8e` | 18585 |
+| `docs/RESCUE2_RDS0_OPEN_DECISIONS.md` | `bee5f683495dbb79ae54e3d963636cfceadab662` | 15019 |
+| `docs/RESCUE2_RDS1_REFERENCE_MODEL.md` | `ee2a8d0f9b83b198f52628671a0f74a72763236b` | 36138 |
+| `docs/TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md` | `8acd23b55c8988a72325d4b77435da7df1705ee2` | 11841 |
+| `RESCUE2_RDS1_REFERENCE_MODEL.md` | `ee2a8d0f9b83b198f52628671a0f74a72763236b` | 36138 |
+
+## 6. 根目录文档型 TXT（不含依赖清单）
+
+| 路径 | 生产 Blob | 测试 Blob | 字节数 |
+|---|---|---|---:|
+| `ADB_Debug_Cheatsheet.txt` | `430fc32e53825d7c5d2d5d25d33713eea0db4f12` | `430fc32e53825d7c5d2d5d25d33713eea0db4f12` | 11381 |
+| `CHANGELOG.txt` | `0712b8a2b955435d0b1fffdbe1720c90727658ec` | `0712b8a2b955435d0b1fffdbe1720c90727658ec` | 349881 |
+| `Guide.txt` | `211acb2b486933818456b64dd583afddeb4e01bf` | `211acb2b486933818456b64dd583afddeb4e01bf` | 28932 |
+
+## 7. 逐份审计状态
+
+- 当前所有路径仅完成文件树/Blob/大小盘点；不因文件名或同 Blob 自动判定内容已审计。
+- 下一批 P4-17：逐份核验用途、权威性、适用仓库、状态日期、关联 SHA/CI、历史/当前结论、重复内容和失效引用。
+- P4-18：根据 P4-17 结果建立统一文档目录（名称 + 用途 + 权威性 + 状态 + 关联入口），而不是简单将两仓库目录复制成相同内容。
+- 本批未修改测试仓库文档、生产运行时代码/测试/协议/schema/依赖/workflow 或 TODO checkbox。Stage 0 保持 `IN_PROGRESS / NOT PASSED / NOT EXIT`。

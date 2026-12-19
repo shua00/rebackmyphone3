@@ -1,0 +1,84 @@
+# 工程长期资产登记规范
+
+## 1. 目标
+确保代码、知识、验证和审计成果跨分支、跨会话、跨版本持续可用。聊天记录、临时目录和个人记忆不是权威资产库。
+
+## 2. 资产分类
+| 类别 | 资产 | 维护要求 |
+|---|---|---|
+| 代码 | 生产源码、协议实现、构建/部署脚本 | 权威仓库、分支、commit、独立版本标识 |
+| 知识 | 架构图、状态机、协议、威胁模型、决策记录 | 适用版本、依据、过期条件 |
+| 验证 | 测试、仿真 harness、故障注入、golden vectors | 可执行命令、预期结果、维护责任、CI 证据 |
+| 审计 | 送审 manifest、原始报告、发现/覆盖矩阵 | 原始/派生区分、SHA、固定基线 |
+| 运行证据 | 真机日志、服务日志、构建产物、trace | 时间、设备/环境、commit、artifact hash、脱敏 |
+| 治理 | 标准、handoff、暂停登记、事件记录 | 唯一权威位置、状态和交叉引用 |
+
+## 3. 最小元数据
+每项资产登记 Stable ID/路径、类型、用途、权威来源、创建/更新日期、适用版本、source commit 或输入证据、SHA-256（适用时）、维护责任、状态（ACTIVE/DEPRECATED/SUPERSEDED/ARCHIVED/BLOCKED）、依赖关系和复现/使用说明。
+
+## 4. 权威性与防漂移
+生产权威分支治理文档定义当前规则；测试/审计分支提供证据，不自动成为生产状态。相同事实只设一个主记录，其他文档引用。决策记录背景、选项、理由、证据、风险和重新评估条件。原始日志和第三方报告只追加归档；派生摘要注明来源。工作批次结束、工作线切换和会话结束前更新 handoff。过期资产标记替代关系，不静默删除。
+
+## 5. 本项目优先登记
+PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUME_REGISTER.md（暂停与恢复）；GOVERNANCE_MASTER.md（治理总控）；第三方审计 tracker 和 audit-reviews；U-01..U-38、专项 run、PAUSE-007、U-38 Stage-0；CI workflow、known-bad fixtures、packet/ACK replay、multi-process harness、Android lifecycle/network simulation；关键源码版本头与变更历史。
+
+## 6. 资产验收
+长期资产必须验证位置、权限、内容完整性、hash（适用时）、使用说明和至少一次可复现/可读取验证。仅在聊天中提及或保存在临时路径不算完成登记。
+
+
+
+## 7. 跨会话可靠记忆资产
+以下文件组成项目状态恢复入口链：
+- GOVERNANCE_MASTER.md：唯一全局当前状态入口。
+- WORKSTREAM_REGISTER.md：长期工作线路当前状态与下一步。
+- PROJECT_ROADMAP.md：目标、阶段计划和退出门槛。
+- PAUSED_WORK_RESUME_REGISTER.md：暂停、阻塞和恢复条件。
+- SESSION_HANDOFF_STANDARD.md：会话生命周期与交接格式。
+- NEW_SESSION_RESUME_PROMPT.md：跨新对话通用接续指令。
+- 各专题 ledger/tracker：技术事实、原始证据和问题生命周期。
+
+这些资产需互相链接但不得重复维护同一事实。全局当前状态只在总控维护；工作线状态只在工作线登记册维护；技术细节只在专题账本维护；历史状态变化追加到治理事件。每次会话结束/切换前检查文档链是否完整，并以一次无旧聊天上下文的恢复演练验证可用性。
+
+## 8. 讨论与决策知识资产
+
+新增 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` 作为重要讨论的分类、记录、ID、状态和同步规则。聊天仅是讨论发生的界面，不是长期资产。每次产生持久价值的讨论，应在对应唯一主记录中保留背景、决策/结论、理由、证据、影响、授权、未决项和来源；总控/登记册/事件只做必要摘要与交叉引用。
+
+## 9. 冷启动接续批次 handoff
+- 当前批次：`BATCH-CONTINUITY-2026-12-19-01`。
+- Handoff：`docs/HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
+- 原始独立冷启动演练已通过；修订版 v4 的九条工作线完整性复测见 §12。
+
+## 10. 对话内持续校准制度
+- `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10：在当前对话的批次开始/切换、工作线恢复、进度核对、上下文漂移和证据冲突时执行轻量校准。
+- `SESSION_HANDOFF_STANDARD.md` §10：对话内工作接续和 handoff 校准。
+- `NEW_SESSION_RESUME_PROMPT.md` v4：同时覆盖新对话冷启动与当前对话持续校准，并要求九条工作线逐项恢复。
+- 决策来源：GOV-20261219-11；总控见 `GOVERNANCE_MASTER.md` §3.56。
+
+## 11. 可复用的长期项目连续性规范
+
+- **资产：** `docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md`
+- **Standard ID / Version：** `STD-CONTINUITY-001` / 1.0
+- **类别：** 治理方法、项目知识管理、跨会话上下文连续性、持续校准。
+- **用途：** 为长期开发/研究/运维项目提供不依赖聊天历史或模型记忆的权威记忆、冷启动恢复、对话内校准、决策入库、证据分层、授权控制和独立验收方法。
+- **适用范围：** 可供其他项目映射采用；Device Finder 文件路径和技术门禁仅是参考实施，不要求其他项目照搬。
+- **状态：** ACTIVE（本项目内采纳）；跨项目推广效果尚未经过独立项目验证。
+- **验收边界：** 规范已建立并纳入本项目资产索引；Device Finder v4 独立冷启动复测已通过（见 §12）；跨项目推广仍无独立实施证据。
+
+
+## 12. v4 独立冷启动复测验收（2026-12-19）
+
+- **Batch:** `BATCH-CONTINUITY-COLDSTART-V4-2026-12-19-01`
+- **结果：** `COLD_START_REHEARSAL_PASSED`。独立新对话仅依生产权威文档与刷新后的 GitHub 事实恢复状态。
+- **完整性：** 九条工作线全部恢复，ID、优先级、状态和职责正确；WS-AUDIT、WS-SOURCE-AUDIT、WS-THIRD-PARTY 分别保留。
+- **入口：** `docs/NEW_SESSION_RESUME_PROMPT.md` v4；主结果见 `WORKSTREAM_REGISTER.md` §12、`GOVERNANCE_MASTER.md` §3.59、`GOVERNANCE_EVENTS/2026-12-19.md` 的 GOV-20261219-14。
+- **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md`。
+- **后续维护：** 日常工作按 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §10 执行对话内轻量校准；跨项目推广仍需目标项目单独映射与验收。
+
+
+## 13. 恢复阶段只读保护规范资产
+
+- **规则 ID：** `RECOVERY-READONLY-001`。
+- **主规范：** `LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md` §13（STD-CONTINUITY-001 v1.1）。
+- **Device Finder 实施：** `NEW_SESSION_RESUME_PROMPT.md` §2B、`SESSION_HANDOFF_STANDARD.md` §13、`DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` §12、`GOVERNANCE_MASTER.md` §3.60。
+- **要求：** 冷启动和对话内校准默认只读；先核对和报告，未经用户明确确认不写入项目文件。具体授权、范围和中断后的副作用核验按主规范执行。
+- **状态：** ACTIVE（用户于 2026-12-19 明确接受）；本规则降低错误写回和重复副作用风险，不保证平台故障/卡死完全消失。
