@@ -10,15 +10,17 @@
 ## 1. 最短阅读路径
 
 1. [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md)：当前状态、优先级、阶段门槛、授权和接续入口。
-2. [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md)：文档治理审计、引用问题和 P4-19 验收记录；仅在处理文档治理时阅读。
-3. 按当前任务选择下方专题主文档；不要按目录顺序通读全部历史材料。
-4. 需要核对隔离候选时，查看测试仓库 [TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 及对应专题报告。
+2. [PAUSED_WORK_RESUME_REGISTER.md](PAUSED_WORK_RESUME_REGISTER.md)：未完成、暂停、阻塞工作及恢复条件、基线、下一步和禁止事项；恢复任务前必须阅读对应条目。
+3. [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md)：文档治理审计、引用问题和 P4-19 验收记录；仅在处理文档治理时阅读。
+4. 按当前任务选择下方专题主文档；不要按目录顺序通读全部历史材料。
+5. 需要核对隔离候选时，查看测试仓库 [TEST_EVIDENCE_REGISTER.md](https://github.com/shua00/rebackmyphone3test/blob/test/ts-net-01-p0-ingress-lease-20261205/docs/TEST_EVIDENCE_REGISTER.md) 及对应专题报告。
 
 ## 2. 全局治理与仓库管理
 
 | 文档 | 用途 |
 |---|---|
 | [GOVERNANCE_MASTER.md](GOVERNANCE_MASTER.md) | 唯一权威当前状态、专题状态、授权边界和恢复步骤 |
+| [PAUSED_WORK_RESUME_REGISTER.md](PAUSED_WORK_RESUME_REGISTER.md) | 暂停/未完成工作续接登记；保存恢复条件、历史证据定位和下一步 |
 | [GOVERNANCE_EVENTS/2026-12.md](GOVERNANCE_EVENTS/2026-12.md) | 按日期记录治理决策与交付证据；仅作历史追溯 |
 | [REPOSITORY_BRANCH_REGISTER.md](REPOSITORY_BRANCH_REGISTER.md) | 双仓库分支/PR/CI 盘点快照；操作前必须重新查询远端 |
 | [DOCUMENT_AUDIT_REGISTER.md](DOCUMENT_AUDIT_REGISTER.md) | 文档审计登记册；记录冲突、链接、状态语义和 P4-19 证据 |
