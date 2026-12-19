@@ -42,3 +42,9 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 ## 8. 讨论与决策知识资产
 
 新增 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` 作为重要讨论的分类、记录、ID、状态和同步规则。聊天仅是讨论发生的界面，不是长期资产。每次产生持久价值的讨论，应在对应唯一主记录中保留背景、决策/结论、理由、证据、影响、授权、未决项和来源；总控/登记册/事件只做必要摘要与交叉引用。
+
+## 9. 冷启动接续批次 handoff
+- 当前批次：`BATCH-CONTINUITY-2026-12-19-01`。
+- Handoff：`docs/HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
+- 下一项唯一任务：执行无旧聊天上下文冷启动演练；演练通过前不得把跨会话接续制度标记为已验收。
+
