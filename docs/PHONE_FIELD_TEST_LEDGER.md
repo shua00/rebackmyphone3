@@ -132,3 +132,53 @@ At the start of any later conversation or work session involving phone testing:
 - Current rule: read-only evidence collection and source mapping; no runtime change until the #4029 failure path is established.
 - Do not treat third-party audit findings as confirmed causes.
 - Do not begin another phone test round without recording its build identity and linking its observations to this ledger.
+
+
+## 10. Mandatory pre-field validation escape review
+
+**A real-device issue is not considered fully investigated or remediated until we also explain why pre-device validation failed to detect it and improve that validation path.** Fixing the runtime symptom alone is insufficient.
+
+For every `PHONE-ISSUE-NNNN`, create and maintain a linked **Test Escape Review** with these required questions:
+
+1. **Expected detection point:** At which earlier stage should this class of failure have been detected (static/source contract, unit test, component/instrumentation test, deterministic simulation, concurrency/race test, cross-process integration, OS matrix, OEM/device compatibility check)?
+2. **Why it escaped:** Was the test absent, assertion too weak, wrong call path, unrealistic fixture, same-process-only topology, wrong network/interface state, timing not exercised, logs/telemetry insufficient, CI job not required, or evidence incorrectly interpreted? Support the answer with the exact test and code/workflow evidence.
+3. **Missing scenario fidelity:** Which real-world property was not represented—Android lifecycle, network callback ordering, socket/listener generation, lease revocation, ACK ingress, packet loss/reordering/duplication, fragmentation, multi-interface routing, VPN/hotspot/STA+AP, service process boundaries, SQLite contention, OEM API/provider behavior, or another explicitly named condition?
+4. **Preventive test change:** Define the smallest deterministic test or harness improvement that would have caught the failure before a phone run. Prefer reproducing the production call chain and relevant process/network boundaries over testing helper methods in isolation.
+5. **Proof the gate works:** First demonstrate that the new test fails against the known-bad behavior (or a controlled fault injection), then passes against the corrected behavior. Record exact test names, commits, workflow runs, all job conclusions, and logs/artifacts.
+6. **Regression protection:** Identify which CI workflow/job becomes mandatory, how it is triggered, and how future changes cannot bypass it. If the test is flaky or nondeterministic, record stabilization work rather than weakening assertions.
+7. **Residual field-only boundary:** State what still genuinely requires a physical device (OEM firmware, radio coexistence, power management, vendor network stack, real RF conditions, etc.) and why simulation cannot faithfully cover it.
+
+### Test Escape Review template
+
+- Review ID: `TEST-ESCAPE-PHONE-ISSUE-NNNN`
+- Linked field issue and round:
+- Expected earlier detection stage:
+- Existing tests/harnesses inspected:
+- Why existing validation missed it (evidence, not guess):
+- Missing scenario/fidelity:
+- Proposed deterministic reproduction:
+- Known-bad/fault-injection red proof:
+- Corrected-behavior green proof:
+- Required CI job/workflow and enforcement:
+- OS/process/network/device matrix implications:
+- Remaining physical-device-only risk:
+- Review status and next action:
+
+### Required release gate before another phone round
+
+Before authorizing the next real-device test for a fixed issue:
+
+- The original field failure must have a bounded reproduction or a clearly documented limitation.
+- The preventive simulation/test must reproduce the failure on the known-bad version or under controlled fault injection.
+- The corrected candidate must pass that test and the relevant regression suite.
+- Required CI workflows must finish; every job must reach a terminal conclusion.
+- The exact tested commit and artifact identity must be recorded.
+- Remaining physical-device-only coverage must be explicit.
+- The issue may remain `RETEST_PENDING` until the actual device retest; no claim of field resolution before that retest.
+
+If the team cannot reproduce the escape in simulation, do not silently waive the review. Record why it is inherently device-specific, add the strongest available proxy/observability test, and state the residual risk and approval boundary.
+
+### Learning loop across issues
+
+At each round closeout, review whether the same validation gap appears in other issues. Consolidate reusable harness improvements (for example, network fault injection, deterministic ACK/fragment replay, multi-process service orchestration, Android lifecycle simulation) without merging unrelated field symptoms into one issue. Track each prevention improvement to its own commit and CI evidence.
+
