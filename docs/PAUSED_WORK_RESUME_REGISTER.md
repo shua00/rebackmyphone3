@@ -226,3 +226,26 @@
 - 新门禁必须有“坏版本红灯”证据（原缺陷版本或受控 fault injection 下失败）和“修复版本绿灯”证据，并登记测试名、commit、完整 workflow/job 终态及日志。
 - 下一轮真机测试前，必须先完成适用的前置模拟/CI 回归门禁；若问题确实只能由实体设备发现，需明确设备专属因素、可用代理验证和剩余风险，不能把“模拟困难”当作不复盘的理由。
 - 真机问题修复完成不代表验证体系改进完成；两者分别跟踪、分别验收。具体模板和 release gate 见 `docs/PHONE_FIELD_TEST_LEDGER.md` §10。
+
+
+## 8. 第三方审计与工程验证能力提升计划
+
+恢复此工作线时，先阅读以下规范和复盘，不从头重做既有审计：
+- `docs/THIRD_PARTY_AUDIT_STANDARD.md`
+- `docs/SOURCE_AUDIT_COVERAGE_STANDARD.md`
+- `docs/ENGINEERING_VALIDATION_STANDARD.md`
+- `docs/ENGINEERING_ASSET_REGISTRY.md`
+- `docs/audit-reviews/THIRD_PARTY_AUDIT_RETROSPECTIVE_20261219.md`
+
+### 已完成的制度化文档批次
+已在生产权威分支新增上述四份标准和一份阶段性复盘，并在治理总控登记。其内容明确区分第三方外审、内部自审、独立复核；定义送审材料 manifest/完整性门禁、全源码文件与行为双维覆盖、分段后的跨模块复核、known-bad 红灯/修复绿灯、CI 门禁和工程资产登记。
+
+### 仍开放的实质工作
+1. PAUSE-007 材料完整性收尾：逐项恢复/封存原始材料状态，核验报告摘要、正文、文件数、字符/字节和 SHA；补审不得冒充原始报告。
+2. U-01..U-38 当前生产 HEAD 定点映射与独立复核：保留既有证据，不重置 tracker，不把编号视为确认漏洞。
+3. Stage-0 三服务异构独立进程 E2E：server2.py、rescue2.py、chat.py 独立 OS processes，覆盖真实 DB topology/scope、challenge/ACK、短长消息、分片 ACK/retry/recovery、独立 shutdown/port release；Linux + Windows CI 优先。
+4. 自我审计/仿真能力分批落地：网络故障注入、fragment/ACK replay、多进程编排、Android lifecycle/network simulation、SQLite contention、listener/lease race harness。
+5. 建立审计者能力矩阵与小范围试审流程，并用成本收益/覆盖证据评价第三方交付质量。
+
+### 执行边界
+本次仅建立 Markdown 规范与阶段复盘；未修改 runtime/tests/workflow/schema/build/deployment，未执行完整审计材料重建、Stage-0 harness、runtime 修复、PR 合并、APK 安装、部署或真机测试。#4029 现场调查仍是第一优先级；审计工作线按既有成果恢复。
