@@ -56,3 +56,7 @@
 
 ## 6. 会话接续
 新对话按 NEW_SESSION_RESUME_PROMPT.md 执行；handoff 格式与生命周期规则见 SESSION_HANDOFF_STANDARD.md。真实技术状态以对应专题账本和 GitHub 当前事实为准。
+
+## 7. 讨论成果的记录责任
+
+讨论不是权威存储。凡形成可影响后续工作的决定、约束、方案取舍、风险、发现、证据边界、验收标准或未决问题，必须按 `DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` 在本批及时入库。每条工作线状态变化同时更新本登记册；不在此复制技术细节，只引用专题主记录和事件 ID。建议、待确认事项不得写成已批准决策。
