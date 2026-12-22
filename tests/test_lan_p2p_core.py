@@ -5877,6 +5877,18 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
         self.assertLessEqual(max(len(item["fragment_data"]) for item in fragments), 480)
         self.assertEqual(body, assemble_chat_fragments(list(reversed(fragments))))
 
+    def test_fragment_rejection_reason_classifies_metadata_encoding_and_length(self):
+        import base64
+        from lan_p2p_core import fragment_chat_message, chat_fragment_rejection_reason
+        packet = fragment_chat_message("reason-test", "peer-b", "x" * 301)[0]
+        self.assertIsNone(chat_fragment_rejection_reason(packet))
+        invalid_metadata = dict(packet, fragment_index=-1)
+        self.assertEqual("invalid_metadata", chat_fragment_rejection_reason(invalid_metadata))
+        invalid_encoding = dict(packet, fragment_data="%%%")
+        self.assertEqual("invalid_fragment_encoding", chat_fragment_rejection_reason(invalid_encoding))
+        invalid_length = dict(packet, fragment_data=base64.b64encode(b"x").decode("ascii"))
+        self.assertEqual("invalid_fragment_length", chat_fragment_rejection_reason(invalid_length))
+
     def test_fragment_reassembly_rejects_missing_duplicate_and_tampered_data(self):
         from lan_p2p_core import fragment_chat_message, assemble_chat_fragments
         fragments = fragment_chat_message("long-message-2", "peer-b", "长消息🙂" * 400)
