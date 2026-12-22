@@ -27,7 +27,6 @@ on:
       - "test/lan-multipath-unified-repair-20261213"
       - "test/lan-p2p-log3776-recovery-20261215"
       - "test/zte-init04-ready-gate-20261216"
-      - "test/fragment-build-observability-20261222"
     paths:
       # Android source and build inputs
       - "app/**"
