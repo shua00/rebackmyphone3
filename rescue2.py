@@ -1021,7 +1021,12 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         try:
             stored = store_incoming_chat_fragment(
-                _CHAT_DEDUP_DB, "rescue2", sender, envelope)
+                _CHAT_DEDUP_DB, "rescue2", sender, envelope,
+                diagnostic_callback=lambda reason_code: _diag_event(
+                    "chat_fragment_rejected", logging.WARNING,
+                    peer_id=sender, message_id=message_id,
+                    fragment_index=fragment_index, reason_code=reason_code,
+                    source_ip=addr[0], source_port=addr[1]))
         except LanP2PStorageError as exc:
             _diag_exception("chat_fragment_persist_failed", peer_id=sender,
                             message_id=message_id, fragment_index=fragment_index,
@@ -1032,10 +1037,6 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                     fragment_index=fragment_index, fragment_count=fragment_count,
                     result=stored, source_ip=addr[0], source_port=addr[1])
         if stored == "rejected":
-            _diag_event("chat_fragment_rejected", logging.WARNING,
-                        peer_id=sender, message_id=message_id,
-                        fragment_index=fragment_index,
-                        reason_code=chat_fragment_rejection_reason(envelope) or "storage_policy_rejected")
             return
         if type(fragment_index) is not int:
             _diag_event("chat_fragment_rejected", logging.WARNING,
