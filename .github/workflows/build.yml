@@ -100,6 +100,9 @@ jobs:
 
   validate-python:
     runs-on: ubuntu-latest
+    env:
+      # Capture allocation tracebacks for ResourceWarning diagnostics in Python 3.14.
+      PYTHONTRACEMALLOC: "25"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
