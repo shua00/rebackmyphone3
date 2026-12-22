@@ -1,4 +1,5 @@
 """End-to-end UDP listener tests for Rescue2 receive, decode, dispatch and ACK."""
+import contextlib
 import os
 import socket
 import sqlite3
@@ -213,7 +214,7 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                     and fields.get("bytes") == 899
                     and fields.get("reason_code") == "authentication_failed"
                 ]))
-                with sqlite3.connect(db_path) as conn:
+                with contextlib.closing(sqlite3.connect(db_path)) as conn:
                     row = conn.execute(
                         "SELECT COUNT(*) FROM received_chat_messages "
                         "WHERE receiver_scope='rescue2' AND message_key='listener-valid-899'"
