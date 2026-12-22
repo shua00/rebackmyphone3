@@ -140,7 +140,7 @@
 
 ### 独立 Python 诊断候选，不得混为 Android 修复
 - PR #16：[[Draft] Rescue2 long-fragment lifecycle diagnostics](https://github.com/shua00/rebackmyphone3/pull/16)。
-- 候选提交：`a9f2658d8d97df2260a9ef65907be15e0d91f212`；Run #4137 / ID `51054382293`，7/7 Jobs success；Python 625 tests，1 skipped。
+- 候选提交：`a9f2658d8d97df2260a9ef65907be15e0d91f212`；Run #4137 / ID `51054382293`，8 Jobs completed：7 success、1 skipped（build）；因此没有 Android build 通过证据。Python 625 tests，1 skipped。
 - 该候选增强 Rescue2 诊断/接收端测试证据；它不等于 Android ZTE APK 已修复，不证明 ZTE final ACK 或 4X 长消息交付成功。PR 仍为 Draft/Open/Unmerged，不在本批合并。
 
 ## 5. 后续验证顺序与关闭标准
