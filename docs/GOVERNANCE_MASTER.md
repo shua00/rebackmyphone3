@@ -1646,6 +1646,6 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **审计基线：** `shua00/rebackmyphone3` 的 `test/zte-init04-ready-gate-20261216`，commit `6bd346eb9cbd642e920212b5c62a048d19ce18f4`；Run #4029 / ID `49858388723`，10/10 Jobs success。生产权威分支在本批文档工作开始时核对为 `9d2a27c068e888d2a39b80596b9c784640a17e1e`；不得把审计候选 SHA/CI 误写成生产运行时代码验证。
 - **结论状态：** 9 批只读源码审计完成，覆盖 LT-01～LT-24；标记 `AUDIT_COMPLETE / FIX_NOT_STARTED / DEVICE_NOT_VERIFIED`。本批没有修改 Android runtime、Python 服务、测试或 workflow；没有修复后 CI 或真机回归。
 - **主要未闭合：** Note8 持续无法取得新定位的系统原因；EBADF 具体触发时序；Rescue2 899/660-byte ValueError 的具体解码条件；Rescue2 完整组装/durable commit；ZTE 是否收到 final ACK；Redmi 4X 是否收到完整长消息；27.60MB/天日志的模块级字节分布。
-- **独立诊断边界：** PR #16 / Run #4137（7/7 Jobs，Python 625 tests、1 skipped）是 Rescue2 诊断/接收端测试证据，不是 Android ZTE 修复，不证明 final ACK 或 4X 交付；PR 仍 Draft/Open/Unmerged。
+- **独立诊断边界：** PR #16 / Run #4137（8 Jobs completed：7 success、1 skipped build；Python 625 tests、1 skipped）是 Rescue2 诊断/接收端测试证据，不是 Android ZTE 修复，不证明 final ACK 或 4X 交付；PR 仍 Draft/Open/Unmerged。
 - **下一步：** 先建立原始日志与 message_id 的端到端证据索引，再基于证据选择单一最小隔离修复批次。不得因 LT 编号存在而批量修改，也不得将源码审计完成写成问题已修复。
 - **授权与副作用：** 本次仅 Markdown 治理文档；未修改 runtime/tests/workflow/schema/build/deployment，未合并 PR、安装 APK、部署/重启服务或执行真机测试。docs-only 不代表 runtime CI 通过。
