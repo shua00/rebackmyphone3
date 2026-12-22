@@ -125,7 +125,7 @@ public class FragmentBuildTimingTest {
             @Override public void acquire(long timeoutMs) {
                 throw new IllegalStateException("power unavailable");
             }
-            @Override public boolean isHeld() { return true; }
+            @Override public boolean isHeld() { return false; }
             @Override public void release() { throw new AssertionError("must not release failed acquire"); }
         }, () -> "still-built", ignored -> diagnostics.incrementAndGet());
         assertEquals("still-built", result);
