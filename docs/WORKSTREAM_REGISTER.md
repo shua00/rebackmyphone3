@@ -175,3 +175,37 @@
 - **下一步：** 对照 GOVERNANCE_MASTER.md §3.64 的 Stage-0 完整门槛建立“已覆盖/部分覆盖/未覆盖/现场待证”矩阵；只对确实未覆盖的门槛提出最小增量测试。现场 Rescue2 故障单独追踪，不从候选 CI 推断设备已修复。
 - **生产/设备边界：** 三个 PR 均 Draft/Open/Unmerged；PR #14/#15 base 为隔离候选分支链，PR #16 base 为历史生产 SHA。没有生产同步、APK 安装、Armbian 部署或新真机验证。
 - **授权：** 本节仅登记既有证据，不授权合并、代码修改、部署或真机测试。
+## 18. WS-STAGE0 剩余验收矩阵（BATCH-STAGE0-MATRIX-2026-12-22-01）
+
+> 范围：本矩阵核对 Stage-0 Python 三服务进程/接收链验收切片，重点映射 PR #14/#15/#16 与历史 Listener Harness；不是 Stage-0 六条审计线的替代，也不代表 Stage-0 Exit。
+
+| 门槛 | 现有证据 | 当前判断 | 仍缺少的证据 / 边界 |
+|---|---|---|---|
+| 三服务独立 OS process 与双向投递 | PR #14 Run #4078（10/10 Jobs success，tested SHA = HEAD 4ac2c6e5b750335f7d2c6c67927da5df53e23819）：真实独立进程 harness；server2 重启后路由恢复；server2→chat.py/rescue2.py 反向投递；逐目标 durable ACK / Outbox delivered。PR 描述确认使用隔离端口与 SQLite 文件。 | CANDIDATE_VERIFIED | 仅隔离候选/loopback/SQLite；PR 未合并。不能据此推断生产代码已具备相同语义。 |
+| DB topology / scope / durability | PR #14 harness 使用独立 SQLite 文件；历史 Run #3163 对三服务独立 UDP Listener 做独立进程启动与 ACK 流程。 | PARTIAL | 尚无完整 DB topology/scope 断言表：各服务 DB 文件归属、跨服务是否误共享、并发 writer/锁、进程崩溃后各表状态与恢复边界，未逐项绑定测试方法和精确 SHA。隔离 SQLite 文件存在，不等于 DB scope 门槛通过。 |
+| Peer challenge / endpoint admission / ACK | 历史 Run #3163：三服务真实 UDP Listener Ready，发送 authenticated peer.hello，验证 peer.ack、反向 challenge_only HELLO、nonce-bound ACK，并验证精确 endpoint admission。PR #14 Run #4078 又覆盖路由恢复、反向投递和 durable ACK。 | PARTIAL | 尚未证明三服务在完整重启/并发/过期 endpoint/错误 nonce/旧 endpoint 覆盖等负向边界上语义一致；现有摘要不足以证明完整 challenge admission 与 ACK rejection 矩阵。 |
+| 短消息 / 长消息 | PR #14 双向投递与 durable ACK 提供一般消息投递证据，但摘要未明确标识短消息边界用例。PR #16 Run #4137 在受控 UDP/loopback 下验证 378-fragment 长消息、重传、final ACK 丢失恢复及 durable assembly/final ACK。 | PARTIAL | 长消息仅覆盖候选 Rescue2 接收端受控场景；短消息显式测试、消息尺寸边界、多个并发长消息及真实 Android→Rescue2 路径仍未由这些 PR 证明。 |
+| Fragment ACK / retry / final ACK / receiver recovery | PR #16 Run #4137：7 success、1 build skipped；Python 625 tests、1 skipped；真实 UDP 378-fragment 重传、final ACK 丢失恢复、独立 OS receiver process 重启后续收并完成 durable assembly/final ACK。 | SUBCASE_VERIFIED / PARTIAL | 覆盖候选 Rescue2 接收端受控场景，不覆盖现场 ZTE 消息；旧现场日志没有 message_id/index/reason_code。重复/乱序/损坏片、并发组装冲突、sender Outbox 与 receiver DB 跨进程故障窗口，尚未逐项证明。 |
+| 三服务 shutdown / port release | 历史 Run #3163 覆盖三服务 POSIX 子进程 SIGTERM、退出码与 UDP port rebind；PR #15 Run #4100 有 POSIX server2 shutdown/port-release 测试，并有三服务独立终止/重启场景。 | PARTIAL | PR #15 没有证明 chat.py/rescue2.py/server2.py 各自所有 TCP/UDP/HTTP/maintenance worker 在所有退出路径均释放；显式 port-release 测试在现有登记中只绑定 server2。Windows 三服务 E2E 不等于 Windows 下每个服务的完整 shutdown/port-release 矩阵通过。 |
+| Linux / Windows process coverage | PR #14 Run #4078 10/10 Jobs success；PR #15 Run #4100 Windows 三服务 process E2E Job success；PR #16 Run #4137 Linux/Windows Python 验证 Jobs success。 | PARTIAL | PR #15 tested SHA da36a6bf371ea9db638de4d018b9bed48cb891fe 与 HEAD 4331df0185300fc3ccc3e00cb03c8de0e6f03a29 不同；两者之间 8 commits 为 docs-only，因此代码/测试可作为历史有效证据，但仍标记 CI_STALE_FOR_HEAD_DOCS_ONLY。PR #15/#16 Android build skipped；PR #14 Build APK Job success 只证明构建 Job 成功，不自动证明 Android 单测或设备行为。 |
+| 当前候选 SHA 完整 CI | PR #14 与 PR #16 记录中 Run tested SHA 与对应 HEAD 精确一致；PR #15 为 docs-only SHA 差异。 | PARTIAL | 三个 PR 均 Draft/Open/Unmerged；候选分支间有继承关系，PR #16 base 为历史生产 SHA。需要在候选收敛后，对一个明确当前候选 SHA 跑完整适用 CI；不能把不同 PR 的成功 Jobs 拼成统一候选全绿。 |
+| Armbian host / systemd / installed-version | 历史 CI 曾构建最小 Armbian 候选包并做包内容/预检测试（例如 Run #3200）；PR #14 Run #4078 也有 Armbian package build/preflight Job success。 | NOT_DEVICE_VERIFIED | 没有本轮证据证明候选包已部署到目标 Armbian、systemd 实际 ExecStart/WorkingDirectory/StopTimeout、运行文件 SHA、PID→文件映射、真实 SIGTERM drain 或端口释放。CI 打包/预检不是部署或主机验收。 |
+| Android sender / real LAN / OEM | PR #14 有 Build APK Job success；PR #15/#16 Android build skipped。ZTE 现场消息证据另见 WS-FIELD 和长消息索引。 | NOT_VERIFIED_BY_THESE_PRS | PR #14 APK build 不等于 Android testDebugUnitTest 全套通过，更不等于安装身份/现场测试。PR #14/#15/#16 均未提供目标 ZTE→Rescue2 消息完整 final ACK 证据；4X/Note8 成功不能替代 Rescue2。 |
+
+### 本轮矩阵结论
+
+1. 三服务独立进程基础设施、双向投递/持久化 ACK、server2 重启恢复、Windows 三服务进程 E2E、Rescue2 378 分片接收端重启恢复均已有候选级正向证据；禁止重做相同基础测试。
+2. DB topology/scope、challenge 负向边界、短消息显式边界、fragment 故障组合、三服务逐一完整 shutdown/port release、单一当前候选完整 CI、Armbian systemd 现场验收仍有缺口或证据未充分绑定。
+3. PR #14/#15/#16 均 Draft/Open/Unmerged。候选测试证据不能升级为生产同步、设备安装、现场交付或 Stage-0 Exit。
+4. 本矩阵只覆盖 Python 三服务 process/receive slice。Stage-0 其余 Android Path/Listener、跨平台状态语义、真实网络/OEM 与六条审计线退出条件仍须按原总控逐项验收。
+
+### 最小增量顺序（不启动新分支）
+
+- M1 — 证据定点复核：只读检查 PR #14/#15/#16 完整测试文件与历史 Run #3163/#4078/#4100/#4137 对应测试名；将 DB、challenge、短消息、shutdown 四类未充分绑定项落实到具体测试方法/断言，不重复全量重跑。
+- M2 — 单一候选收敛决策：比较 PR #14→#15 继承差异与 PR #16 的独立 base/范围，提出唯一可继续验证的候选及精确基线；只报告，不自动合并/改写分支。
+- M3 — 仅对真实缺口增量验证：优先补 DB topology/scope 与三服务逐一 shutdown/port release；challenge 负向和短消息边界如已有测试则只登记引用。是否创建/复用测试分支及代码改动，另行取得明确授权。
+- M4 — 主机门禁：Armbian systemd/installed-version 只能在目标主机实际只读核验/获准烟测后关闭；CI package build 不替代该门禁。
+
+- 批次状态：AUDIT_COMPLETE / MATRIX_PARTIAL / NO_RUNTIME_CHANGE。
+- 唯一下一步：M1，针对既有测试源码与测试方法做定点证据复核，先确认哪些缺口是真缺口、哪些只是登记未绑定；不新建测试、不改 runtime。
+
