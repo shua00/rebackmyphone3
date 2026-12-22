@@ -134,8 +134,8 @@ public class FragmentBuildTimingTest {
 
     @Test
     public void concurrentBuildsOwnIndependentWakeLocks() throws Exception {
-        java.util.List<FakeWakeLock> locks =
-                new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.ConcurrentHashMap<Integer, FakeWakeLock> locks =
+                new java.util.concurrent.ConcurrentHashMap<>();
         java.util.concurrent.CountDownLatch bothEntered =
                 new java.util.concurrent.CountDownLatch(2);
         java.util.concurrent.CountDownLatch finishFirst =
@@ -152,7 +152,7 @@ public class FragmentBuildTimingTest {
             try {
                 LanChatBuildWakeLockGuard.run(() -> {
                     FakeWakeLock lock = new FakeWakeLock();
-                    locks.add(lock);
+                    locks.put(index, lock);
                     return lock;
                 }, () -> {
                     bothEntered.countDown();
