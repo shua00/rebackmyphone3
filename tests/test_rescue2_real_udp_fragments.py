@@ -2,6 +2,7 @@
 import os
 import socket
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import unittest
@@ -123,7 +124,7 @@ class Rescue2RealUdpFragmentTests(unittest.TestCase):
                 self.assertEqual(378, len(cached))
                 self.assertEqual(body, assemble_chat_fragments(cached))
 
-                with sqlite3.connect(db_path) as conn:
+                with closing(sqlite3.connect(db_path)) as conn:
                     rows = conn.execute(
                         "SELECT sender,message_key,content FROM received_chat_messages "
                         "WHERE receiver_scope='rescue2' AND sender=? AND message_key=?",
