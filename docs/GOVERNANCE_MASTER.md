@@ -1675,3 +1675,15 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **登记闭环规则（新增）：** 每个重要工作批次结束时，必须在同批次或紧随其后的权威文档更新中登记：工作线 ID、PR/分支、base 与 HEAD SHA、Run ID/Run number、Run 实际测试 SHA、Job 终态、测试数量/关键测试覆盖、覆盖边界、未覆盖项、PR 是否合并、是否生产同步/部署/安装/真机验证、下一步。若 HEAD 与 tested SHA 不同，必须做 compare 并明确代码/测试/workflow 是否变化；不能只写“CI通过”。
 - **跨文档一致性规则：** `GOVERNANCE_MASTER.md`、`WORKSTREAM_REGISTER.md`、专题 ledger 与治理事件中的当前状态必须一致。旧段落若保留，明确标注为历史快照/已被何处更新；不得让“当前 PLANNED”与“已有通过的候选测试”并存。测试候选成果只能更新对应子项成熟度，不能自动升级为生产、部署或设备状态。
 - **授权/副作用：** 本批只做 Markdown 治理修订；不修改 runtime/tests/workflow/schema/dependencies/build，不创建分支、不合并 PR、不安装 APK、不部署/重启服务、不执行真机测试。文档提交无匹配 runtime CI 时不得标记 CI success。
+
+### 3.65 Stage-0 剩余验收矩阵审计（2026-12-22）
+
+- 批次：BATCH-STAGE0-MATRIX-2026-12-22-01；明细见 WORKSTREAM_REGISTER.md §18。
+- 范围：只核对 Python 三服务独立进程/接收链门槛与 PR #14/#15/#16、历史 Listener Harness 的现有证据；不替代 Stage-0 六条审计线的完整 Exit 审查。
+- 候选正向证据：PR #14 Run #4078 / ID 50225795258，tested SHA 4ac2c6e5b750335f7d2c6c67927da5df53e23819，10/10 Jobs success，包含三服务独立进程、server2 重启、反向投递与 per-target durable ACK；PR #15 Run #4100 / ID 50282226214 的 Windows 三服务 process E2E Job success，但 tested SHA da36a6bf371ea9db638de4d018b9bed48cb891fe 与 HEAD 4331df0185300fc3ccc3e00cb03c8de0e6f03a29 不同，8 commits docs-only，保留 CI_STALE_FOR_HEAD_DOCS_ONLY；PR #16 Run #4137 / ID 51054382293，7 success、1 build skipped，Python 625 tests / 1 skipped，覆盖受控 UDP 378-fragment 重传/final ACK loss/restart recovery。
+- 历史补充：Run #3163 已有三服务真实 UDP Listener 子进程 Ready、peer.hello/peer.ack、nonce-bound challenge ACK、SIGTERM 与 UDP port rebind 证据；历史 SHA/CI 不可直接代替当前候选 SHA 完整 CI。
+- 矩阵结论：已有候选级正向证据的测试基础不得重做。DB topology/scope、challenge 负向边界、短消息显式边界、fragment 故障组合、三服务逐一 shutdown/port release、统一候选 SHA 完整 CI、Armbian systemd/installed-version 仍部分或未验证。逐项状态见工作线登记册 §18。
+- PR/生产/设备边界：PR #14/#15/#16 均 Draft/Open/Unmerged；未生产同步、未部署、未安装 APK、未执行真机或 Armbian 主机验收。PR #14 Build APK Job success 不等于 Android unit tests/设备验证；PR #15/#16 build Job skipped。
+- WS-STAGE0 状态不变：IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT。本轮仅完成矩阵审计与文档登记，不修改 runtime/tests/workflow，不创建分支，不合并 PR。
+- 唯一下一步：M1 定点复核既有测试文件/方法/断言，确认矩阵中的真实缺口与登记缺口；仅对证实的缺口提出最小增量测试。
+
