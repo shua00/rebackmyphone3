@@ -59,7 +59,7 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                         return self.inner.recvfrom(size)
                     except socket.timeout:
                         if stop.is_set():
-                            raise OSError("test requested listener shutdown")
+                            raise SystemExit()
                         raise
 
                 def sendto(self, data, address):
