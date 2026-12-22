@@ -34,7 +34,7 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
 
             sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sender.bind(("127.0.0.1", 8887))
-            sender.settimeout(3.0)
+            sender.settimeout(5.0)
             listener_addr = ("127.0.0.1", listener_port)
             stop = threading.Event()
             listener_errors = []
@@ -45,7 +45,6 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
             class ControlledUdpSocket:
                 def __init__(self, family, sock_type):
                     self.inner = original_socket(family, sock_type)
-                    self.inner.settimeout(0.1)
                     listener_sockets.append(self)
 
                 def setsockopt(self, *args):
@@ -55,12 +54,10 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                     return self.inner.bind(address)
 
                 def recvfrom(self, size):
-                    try:
-                        return self.inner.recvfrom(size)
-                    except socket.timeout:
-                        if stop.is_set():
-                            raise SystemExit()
-                        raise
+                    data, addr = self.inner.recvfrom(size)
+                    if stop.is_set():
+                        raise SystemExit()
+                    return data, addr
 
                 def sendto(self, data, address):
                     return self.inner.sendto(data, address)
@@ -225,16 +222,16 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 self.assertFalse(listener_errors, repr(listener_errors))
             finally:
                 stop.set()
-                # The controlled recvfrom timeout observes stop and exits via
-                # SystemExit; avoid closing cross-thread while recvfrom is active.
+                # Wake the blocking production recvfrom with a local datagram.
+                # The wrapper exits via SystemExit only after the wake-up; no
+                # artificial socket timeout is used, so production retry logic
+                # is not accidentally triggered by the test harness.
+                wake = original_socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    wake.sendto(b"test-stop", listener_addr)
+                finally:
+                    wake.close()
                 listener_thread.join(timeout=2.0)
-                if listener_thread.is_alive():
-                    for listener_socket in listener_sockets:
-                        try:
-                            listener_socket.inner.close()
-                        except OSError:
-                            pass
-                    listener_thread.join(timeout=2.0)
                 dispatcher.close(timeout_seconds=2.0)
                 sender.close()
                 for item in reversed(patches):
