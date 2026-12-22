@@ -57,6 +57,49 @@ class Rescue2DispatcherBackpressureTests(unittest.TestCase):
         self.assertIn("chat.message:queued", handled)
         self.assertNotIn("chat.message:overflow", handled)
 
+    def test_ack_queue_full_rejects_ack_without_blocking_message_lane(self):
+        from lan_p2p_core import BoundedPacketDispatcher
+
+        ack_entered = threading.Event()
+        release_ack = threading.Event()
+        message_done = threading.Event()
+        handled = []
+
+        def handler(envelope, sock, addr):
+            packet_type = envelope.get("type")
+            message_id = envelope.get("message_id", "")
+            if packet_type == "chat.ack" and message_id == "ack-block":
+                ack_entered.set()
+                release_ack.wait(3.0)
+            handled.append(packet_type + ":" + message_id)
+            if packet_type == "chat.message":
+                message_done.set()
+
+        dispatcher = BoundedPacketDispatcher(
+            handler, "ack-backpressure-test",
+            ack_capacity=1, peer_capacity=1, message_capacity=1)
+        addr = ("127.0.0.1", 8887)
+        try:
+            self.assertTrue(dispatcher.submit(
+                {"type": "chat.ack", "message_id": "ack-block"}, None, addr))
+            self.assertTrue(ack_entered.wait(2.0), "ACK worker did not enter blocking handler")
+            self.assertTrue(dispatcher.submit(
+                {"type": "chat.fragment.ack", "message_id": "ack-queued"}, None, addr))
+            self.assertFalse(dispatcher.submit(
+                {"type": "chat.ack", "message_id": "ack-overflow"}, None, addr))
+
+            # Message work is independently admissible while ACK lane is full.
+            self.assertTrue(dispatcher.submit(
+                {"type": "chat.message", "message_id": "message-independent"}, None, addr))
+            self.assertTrue(message_done.wait(2.0))
+        finally:
+            release_ack.set()
+            dispatcher.close(timeout_seconds=2.0)
+
+        self.assertIn("chat.fragment.ack:ack-queued", handled)
+        self.assertIn("chat.message:message-independent", handled)
+        self.assertNotIn("chat.ack:ack-overflow", handled)
+
     def test_worker_exception_is_reported_and_worker_continues(self):
         from lan_p2p_core import BoundedPacketDispatcher
 
