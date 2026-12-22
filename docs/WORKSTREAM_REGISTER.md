@@ -20,7 +20,7 @@
 
 | ID | 工作线路 | 优先级 | 状态 | 当前主任务 | 权威明细 |
 |---|---|---:|---|---|---|
-| WS-FIELD | #4029 手机现场问题调查 | P0 | IN_PROGRESS / INVESTIGATING | ZL-01/02已完成：12/21日志27.60MiB CHAT字节来源和单条长消息重复分片预构建已定位；下一步ZL-03最小候选修复设计，并继续区分系统安全服务耗电告警因果关系 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) §7；[ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md](ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md) |
+| WS-FIELD | #4029 手机现场问题调查 | P0 | IN_PROGRESS / DESIGN_BASELINED | ZL-01/02完成；ZL-03修复原则与回归门禁已定稿，下一步复核可复用分支和既有测试后建立最小隔离候选；系统安全服务耗电告警因果关系仍未证实 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) §7–§8；本文件 §20 |
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
@@ -221,3 +221,59 @@
 - 测试缺口：现有测试有分片正确性、重试延迟、每目标预算/恢复和日志格式测试；缺少混合目标状态下调度节奏、不可发送目标不预构建、重试间分片包复用和高频日志写入负载测试。
 - 批次状态：ZL-01_COMPLETE / ZL-02_COMPLETE / NO_RUNTIME_CHANGE；无新分支、PR、CI、APK、部署或真机测试。
 - 唯一下一步：ZL-03，基于生产HEAD提出最小候选修复与回归门禁；不直接修改生产runtime，不降日志级别、不删日志。系统告警关联另需采集告警时间与Android电池统计。
+
+## 20. ZL-03修复基线与未来代码审计强制门禁（2026-12-23）
+
+### 20.1 最小修复顺序
+
+1. **逐目标准入前移：** 在构建单播/分片包前，逐目标检查ACK、固定目标发送预算、重试到期时间、当前Path/Route/Endpoint可用性。已ACK、预算耗尽、未到期、无可用路由/端点的目标本轮不构建。资格预检查使用一致快照；不确定状态按不发送处理并等待事件/有界探测。
+2. **保留最终门禁：** 实际发送时仍须在正确同步边界重新验证ACK、事务性markAttempt、RouteBinding、Socket/Listener Lease及generation。前置准入只是资源优化，不是发送授权。Path A真实发送失败必须走dispatchLanChatTargetPacket()→handleLanChatPrimaryDispatchFailure()→既有Path B验证链。
+3. **逐目标调度：** 不让一个无路由目标通过消息级minimumAttempts/hasUnattemptedRouteTargets反复拉起整条消息的昂贵预构建。按目标状态计算最早有效动作；无路由目标依靠网络/Peer/Path事件恢复，辅以低频有界探测；有路由目标按既有ACK/重试策略推进。不能无界轮询，也不能丢失恢复响应。
+4. **短长消息统一：** 立即发送和Outbox重试共用入口，准入必须覆盖两者。短消息验证单包构建；长消息验证N片构建、认证、ACK窗口和最终chat.ack。
+5. **首轮不做缓存：** 先让无资格目标不构建，再测量剩余重复构建成本；只有数据证明仍有显著开销时，才另行评估缓存key、内存上限、ACK位图交互、失效条件、并发与生命周期。
+6. **FileLogger独立：** 首轮不改日志级别或删除诊断；批量落盘/目录清理节流另立小批次，保留flush、轮转、容量与崩溃前日志语义。
+
+### 20.2 必须保持的不变量
+
+- 无路由/无端点、未到重试时间、已ACK或预算耗尽目标：本轮不编码、不认证、不构建聊天数据包，不消耗发送尝试预算。
+- 当前具备发送资格的目标不被其他无资格目标阻塞；目标恢复后可及时重新评估并续投。
+- 目标身份、固定目标集合、逐目标ACK、持久化Outbox和每目标预算语义不变。
+- 预检查与实际发送之间发生状态变化时，最终事务门禁拒绝过期发送；不得用旧Route/Socket/Listener Lease发包。
+- Path A真实失败仍走真实失败处理链与Path B验证。
+- 昂贵工作主要随真正具备发送资格的目标数增长，而非所有未ACK目标数增长。
+- 空闲时无高频扫描/无效重试；网络/Peer/Path事件驱动恢复，补偿探测有明确上限。
+
+### 20.3 最低回归矩阵
+
+| 场景 | 必须断言 |
+|---|---|
+| 短消息：1个可达+多个无路由目标 | 仅可达目标构建/发送；无路由目标构建数为0 |
+| 长消息：1个可达+多个无路由目标 | 仅为可达目标构建必要分片；无路由目标不触发N片JSON/HMAC |
+| 已ACK/预算耗尽/未到期 | 构建数为0，发送预算不变化 |
+| 无路由目标长时间离线 | 无高频整条Outbox唤醒/全量预构建；探测次数受上限约束 |
+| 目标从离线恢复 | 网络/Peer/Path事件及时重新准入并完成投递 |
+| ACK迟到、重复、乱序 | 不重复构建/发送已确认工作；ACK和Outbox状态一致 |
+| 预检查后Route/Socket/Lease失效 | 最终门禁拒绝旧绑定，不向过期端点发送 |
+| Path A真实发送失败 | 走dispatchLanChatTargetPacket()和handleLanChatPrimaryDispatchFailure()真实链并验证Path B |
+| 多目标并发/网络切换 | 单目标失败不阻塞健康目标；无重复预算消耗/旧generation发送 |
+| 高频日志压力 | 独立测量FileLogger吞吐、flush、目录扫描和容量；不以删日志优化 |
+
+### 20.4 未来所有代码审计的通用资源效率清单
+
+每次审计必须逐项标记“通过/缺陷/证据不足”：
+1. 感知：是否真实事件/状态驱动；有无重复扫描、轮询、无效唤醒。
+2. 准入：昂贵工作之前是否过滤已完成、未到期、预算耗尽、不可达或状态过期对象。
+3. 工作放大：是否重复序列化、编码、加密/认证、分片、数据库读写、日志写入；开销是否随真正需要处理的对象增长。
+4. 调度：是否按对象状态/最早有效事件调度；退避有界；一个失败对象是否拖累其他对象。
+5. 竞态与安全：预检查后状态变化如何处理；最终发送/提交门禁是否保留并处于正确锁/事务边界。
+6. 恢复：网络、路径、进程或资源恢复后能否及时重试；不能为降低资源而丢失恢复机会。
+7. 生命周期：Socket、Listener、WakeLock、Executor、文件句柄、缓存等是否有上限、关闭、撤销和代际隔离。
+8. 规模：单/多目标、短/长消息、低/高频、在线/离线/切换/恢复时资源量如何变化。
+9. 可观测性：指标是否低开销且可测；区分CPU时间、墙钟时间、唤醒次数、I/O字节与日志字节。
+10. 测试质量：不只验证最终成功，还验证无效工作没有发生/次数有界，并包含反例、故障注入、并发和状态恢复。
+
+### 20.5 当前状态与边界
+
+- ZL-03：DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
+- 当前仅完成设计和治理标准；未修改runtime/tests/workflow，未创建分支/PR，未构建APK或执行设备/Armbian测试。
+- 下一步先核对可复用分支和现有测试，再基于当前生产HEAD建立唯一隔离候选；先做目标级准入修复，调度、缓存、FileLogger分开处理。
