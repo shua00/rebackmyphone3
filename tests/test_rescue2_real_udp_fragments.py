@@ -138,7 +138,9 @@ class Rescue2RealUdpFragmentTests(unittest.TestCase):
                 self.assertEqual(2, len([
                     1 for name, _ in events if name == "chat_final_ack_sent"
                 ]))
-                self.assertEqual(378, len([
+                # 377 initial arrivals + duplicate fragment ACK retry + missing
+                # fragment completion + completed-session tail retransmission.
+                self.assertEqual(380, len([
                     1 for name, fields in events
                     if name == "chat_fragment_store_result"
                     and fields.get("result") in ("stored", "duplicate", "completed",
