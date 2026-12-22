@@ -148,7 +148,7 @@ class Rescue2FragmentRestartTests(unittest.TestCase):
                 return BoundedPacketDispatcher(
                     rescue2._handle_authenticated_v2_packet,
                     label, on_error=rescue2._on_v2_dispatch_error,
-                    message_capacity=8)
+                    message_capacity=512)
 
             def submit_and_drain(dispatcher, indices):
                 for index in indices:
