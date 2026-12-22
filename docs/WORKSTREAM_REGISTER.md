@@ -17,7 +17,7 @@
 
 | ID | 工作线路 | 优先级 | 状态 | 当前主任务 | 权威明细 |
 |---|---|---:|---|---|---|
-| WS-FIELD | #4029 手机现场问题调查 | P0 | BLOCKED / INVESTIGATING | 已整理 ZTE 12/18–22 LT-01～LT-24 源码审计总台账；下一步建立 message_id 端到端证据索引 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) |
+| WS-FIELD | #4029 手机现场问题调查 | P0 | BLOCKED / INVESTIGATING | 已完成 ZTE LT-01～LT-24 台账及单条长消息关联：4X/Note8 final ACK 已确认，Rescue2 仅部分 fragment ACK；下一步定位 Rescue2 ValueError 根因 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md)；[ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md](ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md) |
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | PLANNED / NOT PASSED | 建立 server2.py、rescue2.py、chat.py 独立 OS process harness | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
@@ -143,7 +143,17 @@
 - **专题明细：** `ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md`，覆盖 LT-01～LT-24、长消息重复构建、Rescue2 解码失败、EBADF、日志体积和后续关闭标准。
 - **审计基线：** `test/zte-init04-ready-gate-20261216`，commit `6bd346eb9cbd642e920212b5c62a048d19ce18f4`，Run #4029 / ID `49858388723`，10/10 Jobs success。
 - **当前状态：** 9 批源码审计完成；本审计没有 runtime/Python/tests 修改，没有修复后 CI，没有真机回归。标记 `AUDIT_COMPLETE / FIX_NOT_STARTED / DEVICE_NOT_VERIFIED`。
-- **关键未闭合：** Note8 持续无法取得新定位的系统原因、EBADF 具体触发、Rescue2 899/660-byte ValueError 根因、Rescue2 durable assembly、ZTE final ACK 收到与否、4X 完整长消息交付、27.60MB/天日志的模块字节分布。
+- **关键未闭合：** Note8 持续无法取得新定位的系统原因、EBADF 具体触发、Rescue2 899/660-byte ValueError 根因、Rescue2 durable assembly/final ACK、27.60MB/天日志的模块字节分布。目标消息 `a9047ddc-3468-4c33-8dbe-8255c5e7ec61` 已确认 Redmi 4X 与 Note8 final ACK 持久化；Rescue2 未完成最终确认。详见 `ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md`。
 - **Rescue2 独立候选：** PR #16 / Run #4137（8 Jobs completed：7 success、1 skipped build；Python 625 tests、1 skipped）仅是诊断增强证据，不是 Android ZTE 修复或端到端消息交付证明；PR 仍 Draft/Open/Unmerged。
-- **下一项唯一主任务：** 先建立原始日志与 message_id 的端到端证据索引，再根据证据选一个最小隔离修复批次；不得直接批量修改 24 项。
+- **下一项唯一主任务：** 只读审计 Rescue2 解码/分片存储/组装/final ACK 的失败分支，利用诊断 reason_code 定位 899/660-byte ValueError；不合并 PR、不修改生产 runtime。
 - **授权边界：** 本次仅新增/更新 Markdown 治理文档；不修改 runtime/tests/workflow/schema/build/deployment，不合并 PR、不安装 APK、不部署服务、不执行真机测试。docs-only 不代表 runtime CI 通过。
+
+
+## 16. 单条长消息端到端证据关联（2026-12-22）
+
+- **证据索引：** `ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md`，目标 message_id `a9047ddc-3468-4c33-8dbe-8255c5e7ec61`。
+- **4X：** 378/378 唯一 fragment ACK；18:50:54 ZTE 持久化最终 `chat.ack`。
+- **Note8：** 378/378 唯一 fragment ACK；18:51:31 ZTE 持久化最终 `chat.ack`。
+- **Rescue2：** 39 条 fragment ACK 记录、31 个唯一索引（0–31 缺 27）；无该 message_id 的 final `chat.ack persisted`；目标持续 `2/3` pending。
+- **Rescue2 日志相关性：** 同一发送源 IP 与时间窗口内 39 条 `chat.fragment` receive 和 7 条 899-byte ValueError reject；旧日志缺 message_id/index/reason_code，故为强相关而非逐包确定映射。
+- **下一步：** 只读定位 Rescue2 ValueError 的确切解码/校验/重组分支；本轮没有修复、CI、部署或真机复测。
