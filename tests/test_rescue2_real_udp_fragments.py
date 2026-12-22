@@ -134,7 +134,8 @@ class Rescue2RealUdpFragmentTests(unittest.TestCase):
                     1 for name, _ in events if name == "chat_message_persisted"
                     and _.get("result") == "inserted"
                 ]))
-                self.assertEqual(1, len([
+                # One final ACK for first completion and one after retransmission.
+                self.assertEqual(2, len([
                     1 for name, _ in events if name == "chat_final_ack_sent"
                 ]))
                 self.assertEqual(378, len([
