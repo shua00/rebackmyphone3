@@ -120,7 +120,7 @@ PACKAGE_NAME = "com.example.devicefinder"
 # ===== 配置区 =====
 RESCUE_SECRET = "your_private_secret_key"
 from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
-from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, is_outgoing_discovery_pending, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
+from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, is_outgoing_discovery_pending, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches, chat_fragment_rejection_reason
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "rescue2")
 DEFAULT_SERVER_URL = "http://dingwei.bai001.de5.net/api/report"
 DEFAULT_CONFIG_URL = "https://your-config-url.com/config.txt"
@@ -202,6 +202,28 @@ def _diag_event(event, level=logging.INFO, **fields):
         safe_fields.append("{}={}".format(key, rendered))
     suffix = " " + " ".join(safe_fields) if safe_fields else ""
     _DIAG_LOGGER.log(level, "%s%s", event, suffix)
+
+
+def _packet_rejection_reason(exc):
+    """Map decoder failures to bounded, non-sensitive diagnostic reason codes."""
+    message = str(exc)
+    if "datagram size" in message or "size limit" in message:
+        return "invalid_datagram_size"
+    if "JSON" in message:
+        return "invalid_json"
+    if "authentication" in message:
+        return "authentication_failed"
+    if "protocol version" in message:
+        return "unsupported_version"
+    if "packet type" in message:
+        return "unsupported_packet_type"
+    if "schema" in message or "field" in message:
+        return "invalid_schema"
+    if "peer" in message or "identity" in message:
+        return "invalid_peer_identity"
+    if "UTF-8" in message or "Unicode" in message:
+        return "invalid_text_encoding"
+    return "invalid_packet"
 
 
 def _diag_exception(event, **fields):
@@ -988,22 +1010,38 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     if packet_type == "chat.fragment":
         target = envelope.get("target_peer_id", "*")
         message_id = str(envelope.get("message_id") or "")
+        fragment_index = envelope.get("fragment_index")
+        fragment_count = envelope.get("fragment_count")
         if (target not in ("*", PEER_NODE_ID) or not sender or not message_id
                 or int(addr[1]) not in (8887, 8888, 8889, 8890)):
+            _diag_event("chat_fragment_admission_rejected", logging.WARNING,
+                        peer_id=sender, message_id=message_id,
+                        source_ip=addr[0], source_port=addr[1],
+                        reason_code="invalid_target_or_source")
             return
         try:
             stored = store_incoming_chat_fragment(
                 _CHAT_DEDUP_DB, "rescue2", sender, envelope)
         except LanP2PStorageError as exc:
             _diag_exception("chat_fragment_persist_failed", peer_id=sender,
-                            message_id=message_id, error_type=type(exc).__name__)
+                            message_id=message_id, fragment_index=fragment_index,
+                            source_ip=addr[0], source_port=addr[1],
+                            error_type=type(exc).__name__)
             return
+        _diag_event("chat_fragment_store_result", peer_id=sender, message_id=message_id,
+                    fragment_index=fragment_index, fragment_count=fragment_count,
+                    result=stored, source_ip=addr[0], source_port=addr[1])
         if stored == "rejected":
             _diag_event("chat_fragment_rejected", logging.WARNING,
                         peer_id=sender, message_id=message_id,
-                        fragment_index=envelope.get("fragment_index"))
+                        fragment_index=fragment_index,
+                        reason_code=chat_fragment_rejection_reason(envelope) or "storage_policy_rejected")
             return
-        fragment_index = int(envelope.get("fragment_index", -1))
+        if type(fragment_index) is not int:
+            _diag_event("chat_fragment_rejected", logging.WARNING,
+                        peer_id=sender, message_id=message_id,
+                        reason_code="invalid_metadata")
+            return
         fragment_ack = {"type": "chat.fragment.ack", "sender_peer_id": PEER_NODE_ID,
                         "sender_peer_type": "rescue2", "service_id": PEER_NODE_ID,
                         "target_peer_id": sender, "message_id": message_id,
@@ -1011,21 +1049,45 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         if stored != "complete_duplicate":
             try:
                 sock.sendto(encode_packet(fragment_ack, RESCUE_SECRET), addr)
-            except OSError:
+                _diag_event("chat_fragment_ack_sent", peer_id=sender, message_id=message_id,
+                            fragment_index=fragment_index, result="sent",
+                            source_ip=addr[0], source_port=addr[1])
+            except OSError as exc:
+                _diag_event("chat_fragment_ack_send_failed", logging.WARNING,
+                            peer_id=sender, message_id=message_id,
+                            fragment_index=fragment_index, error_type=type(exc).__name__,
+                            source_ip=addr[0], source_port=addr[1])
                 return
+        else:
+            _diag_event("chat_fragment_ack_skipped", peer_id=sender, message_id=message_id,
+                        fragment_index=fragment_index, reason_code="complete_duplicate")
         cached = load_incoming_chat_fragments(
             _CHAT_DEDUP_DB, "rescue2", sender, message_id)
-        if not cached or len(cached) != int(envelope.get("fragment_count", -1)):
+        received_count = len(cached) if cached else 0
+        _diag_event("chat_fragment_session_progress", peer_id=sender, message_id=message_id,
+                    fragment_count=fragment_count, received_fragments=received_count,
+                    result="complete" if cached and received_count == fragment_count else "partial")
+        if not cached or received_count != fragment_count:
             return
         try:
             body = assemble_chat_fragments(cached)
         except ValueError as exc:
             _diag_exception("chat_fragment_reassembly_failed", peer_id=sender,
-                            message_id=message_id, error_type=type(exc).__name__)
+                            message_id=message_id, fragment_count=fragment_count,
+                            error_type=type(exc).__name__)
+            _diag_event("chat_fragment_reassembly_result", logging.WARNING,
+                        peer_id=sender, message_id=message_id, result="failed",
+                        reason_code="reassembly_validation_failed")
             return
+        _diag_event("chat_fragment_reassembly_result", peer_id=sender, message_id=message_id,
+                    fragment_count=fragment_count, result="success")
         claim_result = _claim_chat_message(sender, message_id, body)
         if claim_result is None:
+            _diag_event("chat_message_persisted", logging.WARNING,
+                        peer_id=sender, message_id=message_id, result="rejected")
             return
+        _diag_event("chat_message_persisted", peer_id=sender, message_id=message_id,
+                    result="inserted" if claim_result else "duplicate")
         record_peer(_CHAT_DEDUP_DB, "rescue2", sender,
                     envelope.get("sender_peer_type", "unknown"),
                     envelope.get("service_id", ""), addr[0], addr[1], "suspect")
@@ -1034,7 +1096,12 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                      "target_peer_id": sender, "message_id": message_id, "status": "stored"}
         try:
             sock.sendto(encode_packet(final_ack, RESCUE_SECRET), addr)
-        except OSError:
+            _diag_event("chat_final_ack_sent", peer_id=sender, message_id=message_id,
+                        result="sent", source_ip=addr[0], source_port=addr[1])
+        except OSError as exc:
+            _diag_event("chat_final_ack_send_failed", logging.WARNING,
+                        peer_id=sender, message_id=message_id,
+                        error_type=type(exc).__name__, source_ip=addr[0], source_port=addr[1])
             return
         if not claim_result:
             return
@@ -1266,7 +1333,8 @@ def udp_listener():
                     except ValueError as decode_error:
                         _diag_event("udp_v2_packet_rejected", logging.WARNING,
                                     source_ip=addr[0], source_port=addr[1],
-                                    bytes=len(data), error_type=type(decode_error).__name__)
+                                    bytes=len(data), error_type=type(decode_error).__name__,
+                                    reason_code=_packet_rejection_reason(decode_error))
                         continue
                     packet_type = envelope.get("type", "unknown")
                     _diag_event("udp_v2_packet_received", source_ip=addr[0],
