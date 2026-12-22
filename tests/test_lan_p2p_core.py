@@ -5889,6 +5889,45 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
         invalid_length = dict(packet, fragment_data=base64.b64encode(b"x").decode("ascii"))
         self.assertEqual("invalid_fragment_length", chat_fragment_rejection_reason(invalid_length))
 
+    def test_fragment_storage_rejection_reasons_are_specific_and_non_mutating(self):
+        import base64
+        import tempfile
+        from unittest.mock import patch
+        from lan_p2p_core import (fragment_chat_message, store_incoming_chat_fragment,
+                                  MAX_CHAT_FRAGMENT_SESSIONS, MAX_CHAT_FRAGMENT_CACHE_CHARS)
+        with tempfile.TemporaryDirectory() as directory:
+            db = os.path.join(directory, "fragment-reasons.sqlite3")
+            reasons = []
+            callback = reasons.append
+            fragments = fragment_chat_message("storage-reasons", "peer-b", "a" * 600)
+            self.assertEqual("stored", store_incoming_chat_fragment(
+                db, "rescue2", "peer-b", fragments[0], now_ms=1000))
+
+            metadata_conflict = dict(fragments[1], sha256="0" * 64)
+            self.assertEqual("rejected", store_incoming_chat_fragment(
+                db, "rescue2", "peer-b", metadata_conflict, now_ms=1001,
+                diagnostic_callback=callback))
+            self.assertEqual("session_metadata_conflict", reasons.pop())
+
+            content_conflict = dict(fragments[0], fragment_data=base64.b64encode(b"b" * 300).decode("ascii"))
+            self.assertEqual("rejected", store_incoming_chat_fragment(
+                db, "rescue2", "peer-b", content_conflict, now_ms=1002,
+                diagnostic_callback=callback))
+            self.assertEqual("fragment_content_conflict", reasons.pop())
+
+            with patch("lan_p2p_core.MAX_CHAT_FRAGMENT_SESSIONS", 0):
+                self.assertEqual("rejected", store_incoming_chat_fragment(
+                    db, "rescue2", "peer-c", fragments[0], now_ms=1003,
+                    diagnostic_callback=callback))
+            self.assertEqual("session_limit_reached", reasons.pop())
+
+            with patch("lan_p2p_core.MAX_CHAT_FRAGMENT_CACHE_CHARS", 0):
+                self.assertEqual("rejected", store_incoming_chat_fragment(
+                    db, "rescue2", "peer-c", fragments[0], now_ms=1004,
+                    diagnostic_callback=callback))
+            self.assertEqual("cache_limit_reached", reasons.pop())
+            self.assertEqual([], reasons)
+
     def test_fragment_reassembly_rejects_missing_duplicate_and_tampered_data(self):
         from lan_p2p_core import fragment_chat_message, assemble_chat_fragments
         fragments = fragment_chat_message("long-message-2", "peer-b", "长消息🙂" * 400)
@@ -7670,9 +7709,16 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     def __enter__(self): return self
                     def __exit__(self, *args): return False
 
-                def store(db, scope, sender, packet):
+                def store(db, scope, sender, packet, **kwargs):
                     events.append(("persist", scope, sender))
+                    if store_result[0] == "rejected" and kwargs.get("diagnostic_callback"):
+                        kwargs["diagnostic_callback"]("session_limit_reached")
                     return store_result[0]
+
+                diagnostic_events = []
+
+                def diag_event(name, *args, **kwargs):
+                    diagnostic_events.append((name, kwargs))
 
                 def load(db, scope, sender, message_id):
                     events.append(("load", scope, sender, message_id))
@@ -7702,7 +7748,7 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     "I": type("Icons", (), {"chat": ""})(),
                     "display_sender": "remote",
                     "logging": __import__("logging"),
-                    "_diag_event": lambda *args, **kwargs: None,
+                    "_diag_event": diag_event,
                     "chat_fragment_rejection_reason": lambda packet: None,
                     "_diag_exception": lambda *args, **kwargs: None,
                     "datetime": __import__("datetime"),
@@ -7738,6 +7784,19 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     [event for event in events if event[0] == "send"])
                 self.assertLess(events.index(("claim", "remote-peer", "same-id", "assembled body")),
                                 events.index(("send", "chat.ack")))
+                if service == "rescue2":
+                    names = [name for name, _ in diagnostic_events]
+                    self.assertIn("chat_fragment_store_result", names)
+                    self.assertIn("chat_fragment_ack_sent", names)
+                    self.assertIn("chat_fragment_session_progress", names)
+                    self.assertIn("chat_fragment_reassembly_result", names)
+                    self.assertIn("chat_message_persisted", names)
+                    self.assertIn("chat_final_ack_sent", names)
+                    ordered = ["chat_fragment_store_result", "chat_fragment_ack_sent",
+                               "chat_fragment_session_progress", "chat_fragment_reassembly_result",
+                               "chat_message_persisted", "chat_final_ack_sent"]
+                    indices = [names.index(name) for name in ordered]
+                    self.assertEqual(indices, sorted(indices))
 
                 # A fragment addressed to another local peer must never reach storage.
                 events.clear()
@@ -7755,6 +7814,11 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                 self.assertEqual([("persist", service, "remote-peer")],
                                  [event for event in events if event[0] == "persist"])
                 self.assertEqual([], sent)
+                if service == "rescue2":
+                    rejected = [fields for name, fields in diagnostic_events
+                                if name == "chat_fragment_rejected"]
+                    self.assertTrue(rejected)
+                    self.assertEqual("session_limit_reached", rejected[-1].get("reason_code"))
 
 
 class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
