@@ -1687,3 +1687,15 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - WS-STAGE0 状态不变：IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT。本轮仅完成矩阵审计与文档登记，不修改 runtime/tests/workflow，不创建分支，不合并 PR。
 - 唯一下一步：M1 定点复核既有测试文件/方法/断言，确认矩阵中的真实缺口与登记缺口；仅对证实的缺口提出最小增量测试。
 
+
+### 3.66 ZTE日志增长与发送链高频预构建归因（2026-12-23）
+
+- 优先级：WS-FIELD P0；本轮将ZTE日志增长专项置于Stage-0一般性补缺之前。Stage-0状态不变，M1暂缓。
+- ZL-01结果：按日志行时间戳筛选12/21，133,535行、29,043,099 bytes（27.70 MiB）；CHAT 28,940,991 bytes（27.60 MiB，99.65%）。43,997条分片构建日志为最大单一事件类型，占当日全部日志35.06%。
+- ZL-02结果：单条长消息add4ca81-bd79-4aeb-b558-afcbaf2075e8（113,186字符、378片）在12/21产生43,997条分片构建日志和8,791次发送入口记录。8,741次（99.43%）的目标快照为7个固定目标、2个已ACK、5个待ACK，但仅1个有可用端点、4个无端点。源码先对所有未ACK目标构建完整JSON/HMAC分片，再做路由/发送预算检查，造成无路由目标重复预构建。
+- 生产源码交叉核对：当前生产HEAD 07d473bec2afd698d6225eade4e60688dfdd93b1的TrackingService.java Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03仍有同类全量预构建结构；生产LanChatRetryPolicy.java Blob 9b54f461d10ec26678ba4a9c3d1da4b06d501f85的Peer discovery cooldown和Outbox首轮重试均为1,500ms。生产FileLogger.java Blob 7cb7dab4206e237b7c1fb2010641b267747cd4bb每条日志单独open/write/flush/close并扫描旧日志目录；12/21有132,422条CHAT日志记录。
+- 候选与安装身份：分片构建诊断包装器来自只读审计候选分支test/zte-init04-ready-gate-20261216 HEAD 4d0e0a512aff9a8e9eef5051eeaed264c15ad0aa；现场日志有相同诊断字段，但没有安装APK SHA/BuildConfig commit身份，不能据此断言设备安装包精确来源。生产分支确认的是底层重复预构建结构，不是该诊断字段。
+- 测试缺口：现有测试覆盖分片拆组、重试策略、每目标发送预算/恢复和日志格式；未覆盖混合目标可达性下的唤醒节奏、无路由/未到期目标的预构建抑制、跨重试包复用、高频日志I/O负载。
+- 系统告警边界：用户报告间歇出现“系统安全服务耗电过快”；本轮没有告警时刻、BatteryStats或bugreport，不能证明系统告警由Device Finder引起。重复JSON/HMAC构建、Outbox调度和逐条文件I/O是可能的资源开销机制，系统告警因果关系仍为UNVERIFIED。
+- 状态：ZL-01_COMPLETE / ZL-02_COMPLETE / NO_RUNTIME_CHANGE；未修改runtime/tests/workflow，未创建分支、合并PR、构建/安装APK、部署或真机测试。
+- 唯一下一步：ZL-03：基于生产HEAD设计最小候选修复和回归门禁，先抑制无路由/预算未到期/已耗尽目标的无效全量预构建，再安全复用稳定消息/目标的已认证分片包，修正混合目标下Outbox唤醒节奏，并验证FileLogger负载；不降日志级别、不删日志、不直接改生产runtime。Android系统告警因果调查需另采集告警时间与电池统计。

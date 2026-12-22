@@ -1,6 +1,6 @@
 # ZTE 12/18–22 日志审计问题总台账
 
-> 状态：`AUDIT_COMPLETE / FIX_NOT_STARTED / DEVICE_NOT_VERIFIED`  
+> 状态：`ZL-01_COMPLETE / ZL-02_COMPLETE / FIX_NOT_STARTED / BATTERY_CAUSALITY_UNVERIFIED`  
 > 建立日期：2026-12-22（GMT+8）  
 > 本文是 2026-12-18 至 2026-12-22 ZTE A2023BH 日志审计的专题总台账；不替代 `GOVERNANCE_MASTER.md` 的全局状态入口。  
 > **核心边界：** 9 批源码审计完成，不等于 24 项问题已修复；本轮没有修改 Android runtime、Python 服务或测试，也没有执行新 CI、安装 APK 或真机回归。
@@ -21,7 +21,7 @@
 | `server2.py` Blob | `0b8ffa42a8f963ed0cf705c416bc8e796ecd5191` |
 | `rescue2.py` Blob | `9272946eed57932958c04917a3389e46c738c10d` |
 
-当前生产权威分支 `feature/lan-p2p-v2-only` 的核对基线为 `9d2a27c068e888d2a39b80596b9c784640a17e1e`。它与上述审计候选不是同一个分支/提交；不得将候选 CI 结果写成生产代码或真机验证结果。
+历史审计时生产权威分支核对基线为 `9d2a27c068e888d2a39b80596b9c784640a17e1e`。2026-12-23重新核对生产权威分支HEAD为`07d473bec2afd698d6225eade4e60688dfdd93b1`；生产源码Blob与只读审计候选并非完全相同，详见§7。不得将候选诊断日志或历史CI写成当前生产APK身份/真机修复证据。
 
 ### 1.2 现场原始材料
 
@@ -116,8 +116,7 @@
 
 ### 3.4 日志体积
 
-- 用户观察到 ZTE 单日日志约 27.60MB。
-- 目前没有按模块、级别、事件类型计算日志字节占比，不能将 27.60MB 直接归因于分片、网络切换、定位循环或扫描中的任何单一模块。
+- 历史观察：用户报告ZTE单日日志约27.60MB；该观察最初尚无字节级归因。ZL-01已于2026-12-23完成按日志日期、标签、事件模板的字节统计，结果见§7；不再沿用“完全没有模块字节分布”的旧结论。
 - 分片构建/ACK/重试日志是优先核查对象；网络切换、Listener 重建、EBADF 与发现/扫描日志也需纳入字节统计。定位循环当前证据不足以单独解释全部增长。
 
 ## 4. 已完成与未完成的边界
@@ -167,11 +166,60 @@
 - 每项修复必须绑定精确候选 SHA、完整 CI Run 和覆盖该缺陷的测试；设备相关项还需绑定实际安装 APK SHA、设备型号/Android 版本、复现步骤与原始日志。
 - 任何生产 runtime 同步仍需独立明确授权；本台账不授予合并、部署、APK 安装或真机测试权限。
 
-## 6. 本台账当前状态
+## 6. 历史状态快照（截至 2026-12-22）
 
-- 工作状态：`AUDIT_COMPLETE`（9 批只读源码审计结束）。
-- 修复状态：`NOT_STARTED`（本专项 9 批没有修复提交）。
-- 自动化验证状态：审计基线 Run #4029 成功，但它不是本轮修复 CI。
-- 设备验证状态：`NOT_VERIFIED`（没有本轮修复后真机回归）。
-- 主要未知：Note8 新定位系统原因、EBADF 触发、Rescue2 ValueError 具体原因及其长消息组装/final ACK、27.60MB/天日志模块字节分布。
-- 下一项唯一主任务：不重复从头审计三服务接收链或重建 E2E harness。先核对 PR #16 诊断字段/测试与现场旧日志的可观测性差距；现有旧日志缺 message_id/index/reason_code，且 PR #16 尚未合并/部署，故不能直接从旧日志得到新诊断结果。若需采集新诊断日志，先单独提出候选验证/安装与设备授权计划；不合并 PR、不修改生产 runtime。
+- 当时状态：9批只读源码审计完成；修复未开始；设备未验证。
+- 当时主要未知包括27.60MB/天日志的模块字节分布；该未知已由2026-12-23的ZL-01统计部分关闭，详见§7。
+- 当时提出的PR #16诊断可观测性差距仍有效：旧现场Rescue2日志缺少message_id/index/reason_code；不能从旧日志反推逐包关联。
+- 本节为历史快照；当前日志专项状态和唯一下一步以§7为准。
+
+## 7. ZTE日志增长定量归因与发送链源码审计（BATCH-ZL-01-02-2026-12-23）
+
+### 7.1 原始证据与统计口径
+
+- 原始目录：[tempfs/rz/1217/4029/zte18-22](https://github.com/shua00/tempfs/tree/main/rz/1217/4029/zte18-22)。
+- 统计只按每行日志内的本地日期时间戳筛选12-21，按UTF-8实际字节数计量；滚动文件可能包含跨日内容，未将文件大小直接当作当日大小。
+- 12/21统计覆盖滚动文件：device_log_2026-12-21_115333_832.txt Blob 9611c0f8f0bbb571e1b6373cc1069100732d9c54；device_log_2026-12-21_134547_844.txt Blob 78c0fa1e8ed49ac41ed8b47c877213085f94bfe4；device_log_2026-12-21_150658_286.txt Blob 1c64117c7025b6f5ef3c8bcf47da587642319e4d；device_log_2026-12-21_171831_405.txt Blob 6d1b9e37ecd63e50949c0054757d5b30748e469a；device_log_2026-12-21_190455_361.txt Blob 462f03dc01763402e0578c28e6fba731e611dd67；device_log_2026-12-22_000246_889.txt Blob 6c2f0342aa3ce1299b87b3501eb222c02ab4c649（仅计入其中时间戳为12/21的行）。
+- 12/21共133,535行、29,043,099 bytes（27.70 MiB）；其中CHAT为28,940,991 bytes（27.60 MiB），占99.65%。其余标签合计102,108 bytes（约0.35%）。
+
+### 7.2 12/21 CHAT字节贡献
+
+| 事件类型 | 次数 | 字节 | 占当日全部日志 |
+|---|---:|---:|---:|
+| FRAGMENT_BUILD_COMPLETED | 43,997 | 10,183,270 | 35.06% |
+| P2P UDP开始发送 | 27,390 | 8,134,830 | 28.01% |
+| 消息仍待确认并保留本地队列 | 27,390 | 4,848,030 | 16.69% |
+| 其他CHAT事件 | 11,929 | 2,524,553 | 8.69% |
+| authenticated packet prebuild | 8,821 | 1,105,212 | 3.81% |
+| SQLite Outbox补发批次 | 9,967 | 1,016,634 | 3.50% |
+| Peer Backoff | 3,047 | 827,687 | 2.85% |
+| Discovery broadcast | 994 | 402,883 | 1.39% |
+
+### 7.3 单条长消息重复构建
+
+- 目标message_id：`add4ca81-bd79-4aeb-b558-afcbaf2075e8`；正文113,186字符；每次拆分378个分片。
+- 12/20–12/21合计45,793条分片构建完成记录、9,054条该message_id的发送入口记录；其中12/21单日分别为43,997条构建记录和8,791条发送入口记录。
+- 12/21的43,997条FRAGMENT_BUILD_COMPLETED全部对应这一条message_id；其中target-prebuild 43,970条，ack-window-continuation 27条。约等于每次发送入口为5个未ACK目标各自重建一次完整378分片数据包。
+- 12/21该消息8,791次发送入口中，8,741次（99.43%）快照为：固定目标7、已ACK 2、待ACK 5、已验证路由1、可用发送端点1、无可用端点4；另50次为5个待ACK目标全部没有可用端点。多数轮次只有一个目标有可用端点，仍对五个未ACK目标执行预构建。
+- durationMs是构建包装器使用SystemClock.elapsedRealtime()记录的墙钟耗时，不是CPU时间；12/20–21合计构建记录中位数157ms、P95为922ms。不能将该值直接换算为CPU占用或电量。
+
+### 7.4 源码因果链与生产分支交叉核对
+
+- 只读诊断基线：test/zte-init04-ready-gate-20261216 HEAD 4d0e0a512aff9a8e9eef5051eeaed264c15ad0aa。该候选TrackingService.java Blob 446c589893ec31345507c51dce3107a966d82226在发送入口为每个status非acked目标构建单播包；长消息单包编码失败后逐目标构建分片包。路由/端点选择和markAttempt发送预算门禁在后续发送阶段才执行。因此没有路由/当前不能发送的未ACK目标仍会先承担完整预构建开销。
+- 该候选LanP2pProtocol.java Blob eef7d89ecad8c7ec38fef49a1863a05103362925：每个分片调用协议编码，包含SHA-256/HMAC-SHA256认证；LanP2pFragments.java Blob 1efd22269dc3bb019c96a884e528949080e5411b：对正文做UTF-8分片和SHA-256摘要。
+- 生产权威分支本轮核对HEAD：07d473bec2afd698d6225eade4e60688dfdd93b1。生产TrackingService.java Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03仍保留所有未ACK目标先构建完整数据包、再进入路由/发送预算检查的结构；生产LanChatStore.java Blob fcb366a55374fc49aa1c0e22c6ea209f84da3c68仍以任一未ACK且未耗尽目标决定消息是否可继续排队；生产LanChatRetryPolicy.java Blob 9b54f461d10ec26678ba4a9c3d1da4b06d501f85的Peer discovery cooldown与首轮Outbox retry delay均为1,500ms，未尝试路由探测上限为5,000ms。未尝试/无路由目标可以让消息继续待处理并保持快速唤醒；每轮发送准备又对所有未ACK目标重复构建。
+- 安装身份边界：现场日志含FRAGMENT_BUILD_COMPLETED诊断字段；该字段存在于上述审计候选包装器，但当前生产TrackingService.java Blob不含该逐目标事件包装器。现有日志未绑定安装APK SHA/BuildConfig自动版本与Git commit，故不能仅凭日志断言现场APK精确来自哪个分支/提交。可确认的是：生产权威源码仍存在同类所有未ACK目标先预构建结构。
+
+### 7.5 日志写入器的额外I/O放大
+
+- 生产FileLogger.java Blob 7cb7dab4206e237b7c1fb2010641b267747cd4bb：每次log()同时写Logcat，并提交单线程文件执行器；每条文件记录单独打开FileWriter、append、flush、close，随后调用cleanOldLogs()扫描日志目录。
+- 12/21文件中有132,422条CHAT行。这意味着约13.2万次CHAT文件记录写入路径；按当前实现，每条都触发一次文件打开/刷新/关闭和旧日志目录清理检查。它是高日志量带来的额外磁盘I/O放大因素，但不是最初产生日志的根因。
+
+### 7.6 测试覆盖缺口、耗电关联与批次结论
+
+- 现有LanP2pFragmentsTest覆盖分片/组装、大小边界和坏片拒绝；LanChatRetryPolicyTest覆盖独立重试延迟；LanChatStorePersistenceTest覆盖每目标8次预算、独立目标恢复和冷却；FileLoggerTest只覆盖行记录编码及内存快照。
+- 未发现测试覆盖：混合一个有路由目标+多个未尝试/无路由目标时的整体唤醒节奏；目标不可发送/尝试预算已耗尽时不应重复构建；同一message_id/peer的已认证分片包跨重试复用；高频FileLogger写入吞吐/批量落盘。
+- 日志根因判断：日志增长的主要字节来源已确认是CHAT；单条长消息重复分片预构建是最大单一事件类型；当前生产源码中的预构建顺序和1.5s调度参数为高置信度放大机制。
+- 耗电告警边界：用户报告ZTE数日间歇出现“系统安全服务耗电过快”。本轮没有告警精确时间、Android BatteryStats/bugreport或系统安全服务进程耗电证据，不能证明该系统告警由Device Finder、日志写入或P2P发送引起。重复JSON/HMAC构建、调度唤醒和逐行文件I/O具有增加应用CPU/磁盘活动的合理机制，但系统告警因果关系仍为UNVERIFIED。
+- 批次状态：ZL-01_COMPLETE / ZL-02_COMPLETE / NO_RUNTIME_CHANGE。未修改runtime/tests/workflow；未创建分支、合并PR、构建/安装APK、部署或执行真机测试；没有新CI Run。
+- 下一步唯一主任务：ZL-03，基于生产HEAD 07d473bec2afd698d6225eade4e60688dfdd93b1设计最小候选修复与回归测试：先阻止无路由/预算未到期/已耗尽目标触发无效全量预构建；再为稳定消息/目标安全复用已认证分片包；修正混合目标状态下的Outbox唤醒节奏；最后验证FileLogger写入负载。先给出方案和测试门禁，不直接修改生产runtime，不降低日志级别、不删日志。耗电告警关联另需采集告警时间和系统电池统计。

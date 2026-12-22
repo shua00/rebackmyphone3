@@ -20,9 +20,9 @@
 
 | ID | 工作线路 | 优先级 | 状态 | 当前主任务 | 权威明细 |
 |---|---|---:|---|---|---|
-| WS-FIELD | #4029 手机现场问题调查 | P0 | BLOCKED / INVESTIGATING | 已完成 ZTE LT-01～LT-24 台账及单条长消息关联：4X/Note8 final ACK 已确认，Rescue2 仅部分 fragment ACK；下一步定位 Rescue2 ValueError 根因 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md)；[ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md](ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md) |
+| WS-FIELD | #4029 手机现场问题调查 | P0 | IN_PROGRESS / INVESTIGATING | ZL-01/02已完成：12/21日志27.60MiB CHAT字节来源和单条长消息重复分片预构建已定位；下一步ZL-03最小候选修复设计，并继续区分系统安全服务耗电告警因果关系 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) §7；[ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md](ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md) |
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
-| WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建，按 Stage-0 矩阵补齐剩余门槛 | GOVERNANCE_MASTER.md §3.64；本文件 §17；PR #14/#15/#16 |
+| WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
@@ -209,3 +209,15 @@
 - 批次状态：AUDIT_COMPLETE / MATRIX_PARTIAL / NO_RUNTIME_CHANGE。
 - 唯一下一步：M1，针对既有测试源码与测试方法做定点证据复核，先确认哪些缺口是真缺口、哪些只是登记未绑定；不新建测试、不改 runtime。
 
+
+## 19. ZTE日志增长与耗电线索（BATCH-ZL-01-02-2026-12-23）
+
+- 工作线：WS-FIELD，P0；当前阶段从广泛现场调查收敛到ZL-03最小候选修复设计。
+- ZL-01日志字节归因：12/21按日志行时间戳筛选共133,535行、29,043,099 bytes（27.70 MiB）；CHAT 28,940,991 bytes（27.60 MiB，99.65%）。43,997条分片构建日志贡献10,183,270 bytes（35.06%）。
+- ZL-02源码关联：单条长消息add4ca81-bd79-4aeb-b558-afcbaf2075e8（113,186字符、378片）12/21产生43,997条分片构建日志和8,791次发送入口；99.43%的发送入口快照显示5个未ACK目标中只有1个可用端点、4个无端点。发送路径先为所有未ACK目标构建完整JSON/HMAC分片，再做路由与发送预算检查；生产HEAD仍有相同结构。生产Outbox首轮重试和Peer discovery cooldown均为1,500ms。
+- FileLogger I/O：生产实现每条INFO/WARN/ERROR文件日志单独open/write/flush/close并扫描旧日志目录；当日有132,422条CHAT记录，构成显著的I/O放大风险。
+- 耗电边界：系统安全服务告警尚无时间戳/BatteryStats/bugreport关联，不能认定由Device Finder引起。重复构建、频繁调度和逐条文件I/O是合理的应用资源开销机制，但系统告警因果关系仍未证实。
+- 源码身份：生产HEAD为07d473bec2afd698d6225eade4e60688dfdd93b1；候选诊断源码分支HEAD为4d0e0a512aff9a8e9eef5051eeaed264c15ad0aa。现场日志中的逐目标构建诊断字段与候选包装器一致，但未取得安装APK SHA，不能断言设备安装包精确来源。
+- 测试缺口：现有测试有分片正确性、重试延迟、每目标预算/恢复和日志格式测试；缺少混合目标状态下调度节奏、不可发送目标不预构建、重试间分片包复用和高频日志写入负载测试。
+- 批次状态：ZL-01_COMPLETE / ZL-02_COMPLETE / NO_RUNTIME_CHANGE；无新分支、PR、CI、APK、部署或真机测试。
+- 唯一下一步：ZL-03，基于生产HEAD提出最小候选修复与回归门禁；不直接修改生产runtime，不降日志级别、不删日志。系统告警关联另需采集告警时间与Android电池统计。
