@@ -17,7 +17,7 @@
 
 | ID | 工作线路 | 优先级 | 状态 | 当前主任务 | 权威明细 |
 |---|---|---:|---|---|---|
-| WS-FIELD | #4029 手机现场问题调查 | P0 | BLOCKED / INVESTIGATING | 收集手机及对端/服务端原始日志，关联单条 message_id | PHONE_FIELD_TEST_LEDGER.md |
+| WS-FIELD | #4029 手机现场问题调查 | P0 | BLOCKED / INVESTIGATING | 已整理 ZTE 12/18–22 LT-01～LT-24 源码审计总台账；下一步建立 message_id 端到端证据索引 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) |
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | PLANNED / NOT PASSED | 建立 server2.py、rescue2.py、chat.py 独立 OS process harness | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
@@ -136,3 +136,14 @@
 - **当前技术优先级：** WS-FIELD / #4029 仍 P0 / BLOCKED / INVESTIGATING；现场根因 UNKNOWN，唯一技术主任务仍是只读收集手机、对端和服务端原始日志并关联 message_id。
 - **授权/副作用：** 本批仅更新 Markdown 治理文档；不修改 runtime/tests/workflow/schema/build/deployment，不合并 PR，不安装 APK，不部署/重启 Armbian，不启动真机测试。docs-only 不代表 runtime CI 通过。
 - **Handoff：** `HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md` 的 v4.1 follow-up。
+
+
+## 15. ZTE 12/18–22 日志审计总台账（2026-12-22）
+
+- **专题明细：** `ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md`，覆盖 LT-01～LT-24、长消息重复构建、Rescue2 解码失败、EBADF、日志体积和后续关闭标准。
+- **审计基线：** `test/zte-init04-ready-gate-20261216`，commit `6bd346eb9cbd642e920212b5c62a048d19ce18f4`，Run #4029 / ID `49858388723`，10/10 Jobs success。
+- **当前状态：** 9 批源码审计完成；本审计没有 runtime/Python/tests 修改，没有修复后 CI，没有真机回归。标记 `AUDIT_COMPLETE / FIX_NOT_STARTED / DEVICE_NOT_VERIFIED`。
+- **关键未闭合：** Note8 持续无法取得新定位的系统原因、EBADF 具体触发、Rescue2 899/660-byte ValueError 根因、Rescue2 durable assembly、ZTE final ACK 收到与否、4X 完整长消息交付、27.60MB/天日志的模块字节分布。
+- **Rescue2 独立候选：** PR #16 / Run #4137（7/7 Jobs；Python 625 tests、1 skipped）仅是诊断增强证据，不是 Android ZTE 修复或端到端消息交付证明；PR 仍 Draft/Open/Unmerged。
+- **下一项唯一主任务：** 先建立原始日志与 message_id 的端到端证据索引，再根据证据选一个最小隔离修复批次；不得直接批量修改 24 项。
+- **授权边界：** 本次仅新增/更新 Markdown 治理文档；不修改 runtime/tests/workflow/schema/build/deployment，不合并 PR、不安装 APK、不部署服务、不执行真机测试。docs-only 不代表 runtime CI 通过。
