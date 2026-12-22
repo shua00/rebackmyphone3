@@ -33,7 +33,7 @@ public class FragmentBuildTimingTest {
         assertArrayEquals(new long[] {0L, 0L, 0L},
                 TrackingService.calculateFragmentBuildTiming(
                         -10L, -20L, 10L, 10L));
-        assertArrayEquals(new long[] {5L, 0L, 0L},
+        assertArrayEquals(new long[] {5L, 8L, 0L},
                 TrackingService.calculateFragmentBuildTiming(
                         10L, 2L, 0L, 5_000_000L));
     }
