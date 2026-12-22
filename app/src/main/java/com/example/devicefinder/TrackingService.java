@@ -128,6 +128,7 @@ import android.net.NetworkRequest;
 import android.net.TrafficStats;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Debug;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -10894,26 +10895,97 @@ public class TrackingService extends Service implements LocationListener {
     private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
             String senderId, String targetPeerId, String messageId, String body,
             long createdAtMs, String reason) throws Exception {
-        long startedAt = android.os.SystemClock.elapsedRealtime();
+        // Power snapshots are deliberately outside the measured interval.
+        String powerStart = safeBuildLanPowerDiagnosticSnapshot();
+        long startedElapsedMs = SystemClock.elapsedRealtime();
+        long startedUptimeMs = SystemClock.uptimeMillis();
+        long startedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
+        Thread currentThread = Thread.currentThread();
+        String threadName = currentThread.getName();
+        long threadId = currentThread.getId();
         try {
             java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPackets(
                     senderId, targetPeerId, messageId, body, createdAtMs);
-            long durationMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startedAt);
+            long endedElapsedMs = SystemClock.elapsedRealtime();
+            long endedUptimeMs = SystemClock.uptimeMillis();
+            long endedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
+            String powerEnd = safeBuildLanPowerDiagnosticSnapshot();
+            long elapsedMs = Math.max(0L, endedElapsedMs - startedElapsedMs);
+            String timingFields = formatFragmentBuildTimingFields(elapsedMs,
+                    Math.max(0L, endedUptimeMs - startedUptimeMs),
+                    startedThreadCpuNanos, endedThreadCpuNanos,
+                    threadName, threadId, powerStart, powerEnd);
             FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_COMPLETED"
                     + " reason=" + reason + " message=" + messageId
                     + " target=" + targetPeerId + " fragments=" + packets.size()
                     + " bodyChars=" + (body == null ? -1 : body.length())
-                    + " durationMs=" + durationMs);
+                    + " durationMs=" + elapsedMs + timingFields);
             return packets;
         } catch (Exception failure) {
-            long durationMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startedAt);
+            long endedElapsedMs = SystemClock.elapsedRealtime();
+            long endedUptimeMs = SystemClock.uptimeMillis();
+            long endedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
+            String powerEnd = safeBuildLanPowerDiagnosticSnapshot();
+            long elapsedMs = Math.max(0L, endedElapsedMs - startedElapsedMs);
+            String timingFields = formatFragmentBuildTimingFields(elapsedMs,
+                    Math.max(0L, endedUptimeMs - startedUptimeMs),
+                    startedThreadCpuNanos, endedThreadCpuNanos,
+                    threadName, threadId, powerStart, powerEnd);
             FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_FAILED"
                     + " reason=" + reason + " message=" + messageId
                     + " target=" + targetPeerId + " bodyChars=" + (body == null ? -1 : body.length())
-                    + " durationMs=" + durationMs
+                    + " durationMs=" + elapsedMs + timingFields
                     + " error=" + failure.getClass().getSimpleName());
             throw failure;
         }
+    }
+
+    private String safeBuildLanPowerDiagnosticSnapshot() {
+        try {
+            return buildLanPowerDiagnosticSnapshot();
+        } catch (RuntimeException unavailable) {
+            return "unavailable";
+        }
+    }
+
+    private static long safeCurrentThreadCpuTimeNanos() {
+        try {
+            return Debug.threadCpuTimeNanos();
+        } catch (RuntimeException unavailable) {
+            return -1L;
+        }
+    }
+
+    /**
+     * Returns {threadCpuMs, sleepApproxMs, awakeNonCurrentThreadMs}.
+     * Negative CPU readings are treated as unavailable, never as elapsed CPU time.
+     */
+    static long[] calculateFragmentBuildTiming(long elapsedMs, long uptimeMs,
+            long cpuStartNanos, long cpuEndNanos) {
+        long safeElapsedMs = Math.max(0L, elapsedMs);
+        long safeUptimeMs = Math.max(0L, uptimeMs);
+        long threadCpuMs = cpuStartNanos >= 0L && cpuEndNanos >= cpuStartNanos
+                ? (cpuEndNanos - cpuStartNanos) / 1_000_000L : -1L;
+        long sleepApproxMs = Math.max(0L, safeElapsedMs - safeUptimeMs);
+        long awakeNonCurrentThreadMs = threadCpuMs >= 0L
+                ? Math.max(0L, safeUptimeMs - threadCpuMs) : -1L;
+        return new long[] {threadCpuMs, sleepApproxMs, awakeNonCurrentThreadMs};
+    }
+
+    private static String formatFragmentBuildTimingFields(long elapsedMs, long uptimeMs,
+            long cpuStartNanos, long cpuEndNanos, String threadName, long threadId,
+            String powerStart, String powerEnd) {
+        long[] timing = calculateFragmentBuildTiming(
+                elapsedMs, uptimeMs, cpuStartNanos, cpuEndNanos);
+        return " elapsedMs=" + Math.max(0L, elapsedMs)
+                + " uptimeMs=" + Math.max(0L, uptimeMs)
+                + " threadCpuMs=" + timing[0]
+                + " sleepApproxMs=" + timing[1]
+                + " awakeNonCurrentThreadMs=" + timing[2]
+                + " threadName=" + (threadName == null ? "unknown" : threadName)
+                + " threadId=" + threadId
+                + " powerStart={" + (powerStart == null ? "unavailable" : powerStart) + "}"
+                + " powerEnd={" + (powerEnd == null ? "unavailable" : powerEnd) + "}";
     }
 
     private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
