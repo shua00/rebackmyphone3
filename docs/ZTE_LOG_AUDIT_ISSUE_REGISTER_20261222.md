@@ -94,7 +94,7 @@
 - 批次耗时中位数约 780ms、P95 约 953ms、P99 约 24,645ms；19 次超过 10s，16 次超过 30s，15 次超过 60s，10 次超过 120s；最大约 216,336ms。
 - 19 个超过 10s 的批次中，13 个在开始前 120s 内有最近的 screenOff + deviceIdle power snapshot；这是 Doze 相关性线索，不足以证明 Doze 是唯一根因。
 - ADB 日志目标消息 `a9047ddc-3468-4c33-8dbe-8255c5e7ec61` 共 378 片、143 次 ACK-window continuation 完整重建，累计重复构建约 54,054 片；构建耗时中位数约 109ms、最大约 132ms。
-- 143 次构建不等于 143 次成功发送。日志没有建立完整的 fragment send → Rescue2 durable assembly → final ACK → ZTE Outbox 清账链路。
+- 143 次构建不等于 143 次成功发送。后续单条消息证据关联见 `ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md`：Redmi 4X 与 Note8 已有 378/378 fragment ACK 和最终 `chat.ack persisted`；Rescue2 仅 31 个唯一分片 ACK，未见该 message_id 的 final chat.ack，Outbox 对应目标持续 pending。
 - 源码审计确认 ACK 窗口续发每次调用 builder 重建全部分片，再读取 ACK bitmap 选择窗口；编码发生在共享 UDP 发送锁之前，不足以证明它直接占用共享 FIFO 发送锁，但存在 CPU/SQLite/执行器竞争风险。
 - 分片缓存目前只有接口/Key/并发/预算/生命周期设计；尚未实现、接入 TrackingService 或跑缓存组件 CI。不得写成“重复构建问题已修复”。
 
@@ -105,7 +105,7 @@
 - 代码接收路径为 `recvfrom(4096)` → `decode_packet(data, RESCUE_SECRET)`。失败后记录 reject 并继续处理。
 - 旧日志缺少足够的 reason_code、原始 datagram、完整异常堆栈、message_id 和 fragment_index，无法逐包归因。ValueError 可能涉及 JSON/schema/auth/fragment assembly 等校验；目前不能锁定具体条件。
 - 源码显示 final ACK 只在完整消息持久化成功后尝试发送；重复片可能走 fragment ACK。**源码中“尝试发送”不等于 ZTE 实际收到 final ACK。**
-- 尚未证明 Rescue2 对目标长消息完成完整组装、ZTE 收到最终 ACK、Redmi 4X 收到完整消息。
+- 对目标消息 `a9047ddc-3468-4c33-8dbe-8255c5e7ec61`，Redmi 4X 与 Note8 的完整消息 final `chat.ack` 已到达 ZTE 并持久化；Rescue2 的完整组装/durable commit/final ACK 仍未证实。Rescue2 同时段 39 条 fragment 接收、7 条 899-byte ValueError reject 与 ZTE 侧 ACK 数量/时间高度吻合，但缺 message_id/index，不能逐包精确映射。详见 `ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md`。
 
 ### 3.3 网络切换、EBADF 与服务恢复
 
@@ -133,7 +133,7 @@
 2. Note8 持续无法取得新定位的 Android 系统层原因未闭合。
 3. EBADF 的具体触发时序未闭合。
 4. Rescue2 899-byte/660-byte ValueError 的具体解码条件未闭合。
-5. ZTE 是否收到目标消息的 final ACK 未闭合；4X 是否收到完整长消息未闭合。
+5. 目标消息的 ZTE final ACK：4X 与 Note8 已持久化；Rescue2 未发现。Rescue2 的完整组装/durable commit 与最终 ACK 仍未闭合。
 6. Rescue2 是否完成该消息的完整组装与 durable commit 未闭合。
 7. 27.60MB/天日志增长尚无模块级字节分布。
 8. 尚未建立所有 LT 项与原始日志行的一对一索引。
@@ -141,7 +141,7 @@
 ### 独立 Python 诊断候选，不得混为 Android 修复
 - PR #16：[[Draft] Rescue2 long-fragment lifecycle diagnostics](https://github.com/shua00/rebackmyphone3/pull/16)。
 - 候选提交：`a9f2658d8d97df2260a9ef65907be15e0d91f212`；Run #4137 / ID `51054382293`，8 Jobs completed：7 success、1 skipped（build）；因此没有 Android build 通过证据。Python 625 tests，1 skipped。
-- 该候选增强 Rescue2 诊断/接收端测试证据；它不等于 Android ZTE APK 已修复，不证明 ZTE final ACK 或 4X 长消息交付成功。PR 仍为 Draft/Open/Unmerged，不在本批合并。
+- 该候选增强 Rescue2 诊断/接收端测试证据；它不等于 Android ZTE APK 已修复，也不证明 Rescue2 长消息交付成功。独立消息样本已证实 4X/Note8 final ACK；PR 仍为 Draft/Open/Unmerged，不在本批合并。
 
 ## 5. 后续验证顺序与关闭标准
 
@@ -149,7 +149,7 @@
 |---:|---|---|
 | 1 | 定位新鲜度链（LT-01–10、16–20） | 同一设备/同一报告关联 request generation、provider、listener 注册、回调时间、Location.getTime()/elapsedRealtime、缓存年龄、最终上报字段；候选修复后覆盖超时、旧缓存、权限撤销、Provider 变化与服务恢复。 |
 | 2 | 离线合并/历史/地图/Rescue2 展示（LT-07–10、21–24） | 同一条位置记录从 Android 采集、离线合并、server2 reports、history API、地图和 Rescue2 展示的字段/时间戳一致性测试；过期数据必须有明确准入/警示语义。 |
-| 3 | 长消息交付链 | 固定 message_id，逐片记录发送、接收、重复/拒绝原因、组装、durable commit、final ACK 发送与 ZTE 收到、Outbox acked；同时证明 4X 完整收到。 |
+| 3 | Rescue2 长消息接收根因 | 对 `a9047ddc-3468-4c33-8dbe-8255c5e7ec61` 补齐 Rescue2 reason_code、message_id/index、durable commit 与 final ACK；复现 899/660-byte ValueError。4X/Note8 final ACK 已确认，不再重复作为未知项。 |
 | 4 | Rescue2 ValueError 根因 | 捕获原始 datagram（受控脱敏）、完整异常类型/堆栈、reason_code、message_id、fragment_index；复现 899/660-byte 两类报文并有坏例红灯/修复绿灯。 |
 | 5 | 网络/EBADF 与恢复 | 同一 Path/Socket/Listener generation 的 create、publish、send、close、revoke、exception、rebind 时序；分别验证 Wi-Fi/VPN/多网卡/网络切换。 |
 | 6 | 日志体积 | 对完整 24h 日志按模块/级别/event 计算字节占比，并与采样频率、重复事件和消息负载关联。 |
@@ -165,5 +165,5 @@
 - 修复状态：`NOT_STARTED`（本专项 9 批没有修复提交）。
 - 自动化验证状态：审计基线 Run #4029 成功，但它不是本轮修复 CI。
 - 设备验证状态：`NOT_VERIFIED`（没有本轮修复后真机回归）。
-- 主要未知：Note8 新定位系统原因、EBADF 触发、Rescue2 ValueError 具体原因、长消息 final ACK/4X 交付、日志字节分布。
-- 下一项唯一主任务：先以固定原始日志建立可追溯的 message_id 端到端证据索引，再根据证据选择一个最小隔离修复批次；不得直接批量修改 24 项。
+- 主要未知：Note8 新定位系统原因、EBADF 触发、Rescue2 ValueError 具体原因及其长消息组装/final ACK、27.60MB/天日志模块字节分布。
+- 下一项唯一主任务：只读审计 Rescue2 解码/分片存储/组装/final ACK 的失败分支，并利用 PR #16 的诊断能力定位 899/660-byte ValueError；不合并 PR、不修改生产 runtime。
