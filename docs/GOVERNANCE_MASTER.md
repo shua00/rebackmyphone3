@@ -1472,14 +1472,14 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 ### 未完成事项（不得与已完成审计混为一谈）
 
 1. **PAUSE-007 审计交付完整性**：01A 原始报告缺失后另有独立补审（不是恢复原件）；01C 缺首节；05 摘要与正文发现数量不一致；05B1/05B2 的 19 个文件尚未全部完成封装正文逐字符重建校验；04A-07 标题/摘要/内容分类不一致。需要补原件或封存不可恢复状态，并校验重建产物 SHA/长度。
-2. **Stage-0 三服务异构独立进程 E2E**：尚缺 server2.py、rescue2.py、chat.py 三种服务分别以独立 OS processes 同时运行的完整 harness；需覆盖真实 DB topology/scope、challenge/ACK、短/长消息、分片 ACK/retry/recovery、shutdown/port release。U-38 现有同进程 worker 和 server2 多节点测试不能替代此项。Linux + Windows CI 是建议的先行门槛。
+2. **Stage-0 三服务异构独立进程 E2E（历史状态，已更新）**：本段撰写时尚缺独立进程 harness；该基础设施及若干进程级测试已由 PR #14/#15 推进，当前覆盖和剩余门槛见 §3.64。不得继续按“从零建立 harness”安排重复工作。
 3. **生产集中修复**：未因审计报告自动开始；每项必须对当前生产 HEAD/Blob 和调用链做定点复核，分成仍存在、已修复、未复现、条件性、证据不足或测试治理缺口，再独立修复并验证。不得把历史第三方评级直接当作当前漏洞事实。
 
 ### 当前状态和执行边界
 
 - 第三方第一轮审计及多轮专项复核：**已形成大规模阶段性成果，保留并继续利用，不从头重做**。
 - 第三方材料交付完整性：**未完成，PAUSE-007 保持 PAUSED**。
-- Stage-0 三服务异构独立进程 E2E：**未完成，属于后续验证门槛**。
+- Stage-0 三服务异构独立进程 E2E：**本处为历史状态**；基础设施与部分测试已在隔离候选中通过，整体 Stage-0 仍未 Exit，当前状态见 §3.64。
 - 生产 runtime 集中修复：**尚未开始，逐项复核后另行授权**。
 - 当前优先级不变：先调查 #4029 现场问题；随后恢复第三方审计材料收尾与独立复核。若出现有充分证据的高危安全问题，单独升级报告。
 - 本节只记录治理状态和证据指针，不授权代码修改、合并、安装、部署或真机测试。
@@ -1567,7 +1567,7 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **第一优先工作线 WS-FIELD：** #4029 手机现场问题调查，P0 / BLOCKED-INVESTIGATING。用户报告设备当前运行 #4029；对应 workflow Run `49858388723` 的被测 SHA 为 `6bd346eb9cbd642e920212b5c62a048d19ce18f4`。本次实时查询确认 Run completed/success，10/10 Jobs completed/success，所有列明 Jobs 的 head_sha 均为该精确 SHA。此证据只确认该 CI Run；不证明设备安装 APK 字节身份、现场问题解决或真机回归通过。
 - **现场问题边界：** `PHONE-ROUND-2026-12-19-4029` / `PHONE-ISSUE-0001` 仍开放。设备 APK SHA、精确复现步骤、受影响 message_id、手机/对端/服务端原始日志仍未在权威账本中登记为已取得；根因 UNKNOWN。下一步仍是只读收集日志并按 Outbox → fragments/ACK/retry → receiver cache → durable Inbox → final chat.ack → ACK ingress/path/listener generation → sender terminal state 追踪。
 - **第二优先 WS-AUDIT：** PAUSED；保留 U-01..U-38 与 PAUSE-007 材料收尾缺口。第三方审计阶段成果不从头重做；材料完整性、当前生产映射和独立复核未完成。
-- **WS-STAGE0：** 三服务异构独立进程 E2E 仍 PLANNED / NOT PASSED / NOT EXIT。U-38 的既有测试不覆盖 server2.py、rescue2.py、chat.py 三种服务同时作为独立 OS processes 的完整 E2E。Stage-0 未退出前不进入大规模生产 runtime patch / Framework Design Freeze。
+- **WS-STAGE0（历史快照，2026-12-19；已由 §3.64 更新）：** 当时仍 PLANNED；其后 PR #14/#15/#16 已建立并验证部分三服务独立进程与 Rescue2 接收测试。当前为 IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT；剩余矩阵与生产/设备边界见 §3.64。
 - **隔离 PR 实时状态：** PR #10 Open / Draft / Unmerged，base `test/lan-multipath-unified-repair-20261213`，head `08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131`；PR #11 Open / Unmerged，base `test/lan-p2p-log3776-recovery-20261215`，head `4d0e0a512aff9a8e9eef5051eeaed264c15ad0aa`。两者均不构成生产同步授权。
 - **当前文档连续性批次：** `BATCH-CONTINUITY-2026-12-19-01`；制度/提示词已更新，冷启动演练未通过/未完成。下一项唯一任务见 `WORKSTREAM_REGISTER.md` §8 与 `HANDOFFS/HANDOFF-20261219-CONTINUITY-01.md`。
 - **授权边界：** 未获针对具体范围的新授权，不修改 runtime/tests/workflow/schema/build/deployment，不合并 PR，不安装 APK，不部署/重启 Armbian，不启动新真机测试或改变设备测试版本。文档提交不等于 runtime CI。
@@ -1661,3 +1661,17 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **Rescue2 运行时相关性：** Rescue2 日志在同一时间/IP窗口收到 39 条 `chat.fragment`，并记录 7 条 899-byte ValueError reject；因旧日志无 message_id/index/reason_code，只能定为强相关，不能逐包映射。Rescue2 的完整组装/durable commit/final ACK 仍未证实。
 - **结论：** 本样本中 Android 4X/Note8 接收成功；未闭合目标是 Rescue2。优先查 Rescue2 decode/schema/fragment store/assembly/final ACK，不先把失败归因于 Android 分片缓存。
 - **本批副作用：** 仅新增/更新 Markdown 证据文档；未修改 runtime/tests/workflow、未合并 PR、未部署服务、未安装 APK、未执行真机复测。
+
+
+### 3.64 Stage-0 三服务进程 E2E 进度纠偏与登记闭环（2026-12-22）
+
+- **纠偏原因：** 实时核对发现，当前登记册仍将 WS-STAGE0 标记为 `PLANNED / NOT PASSED`，并要求从零建立三服务独立进程 harness；但 PR #14/#15 已完成该基础设施和若干进程级验证。旧状态属于进度登记遗漏，不是工作未执行。历史 §3.1、§3.2 及 §3.55/§3.59/§3.61 中“尚缺/PLANNED”的描述，除其当时历史语境外，已由本节更新当前状态。
+- **PR #14：** `test/stage0-three-service-e2e-20261218`，当前 HEAD `4ac2c6e5b750335f7d2c6c67927da5df53e23819`，base 为隔离分支 `test/lan-p2p-recovery-init04-integration-20261217`。Run [#4078](https://github.com/shua00/rebackmyphone3/actions/runs/50225795258)，ID `50225795258`，精确测试该 HEAD，10/10 Jobs completed/success。复用 `tests/test_stage0_listener_isolation.py` 的真实独立 OS process harness，补充 server2 独立重启、chat.py/rescue2.py 重新建立路由、server2→两服务反向投递，以及逐目标 durable ACK/outbox delivered 断言。PR 当前 Draft/Open/Unmerged。
+- **PR #15：** `test/stage0-cross-platform-faults-20261218`，当前 HEAD `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`，以 PR #14 候选分支为 base。Run [#4100](https://github.com/shua00/rebackmyphone3/actions/runs/50282226214)，ID `50282226214`，实际测试 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe`；11 Jobs 中 10 success、1 build skipped，Windows Stage-0 三服务进程 E2E job success。测试 SHA 与当前 PR HEAD 不同；比较确认两者之间 8 commits 仅修改 5 份 Markdown 文档，代码、测试和 workflow 未变。因此可将 Run 作为当前代码/测试内容的有效历史验证，但状态必须标为 `CI_STALE_FOR_HEAD_DOCS_ONLY`，不能称当前 PR HEAD 被该 Run 精确验证，也不能把 skipped build 写成 Android build 通过。PR #15 不仅增加 Windows 运行覆盖：候选还在 `lan_p2p_core.py`、`chat.py`、`rescue2.py`、`server2.py` 中接入 Windows UDP ICMP connection-reset 配置，并增加 POSIX server2 shutdown/port-release 测试；这些均为隔离候选内容，不是生产同步。PR 当前 Draft/Open/Unmerged。
+- **PR #16：** `test/rescue2-fragment-diagnostics-20261222`，HEAD `a9f2658d8d97df2260a9ef65907be15e0d91f212`，base 为生产权威分支在建 PR 时的 SHA `9d2a27c068e888d2a39b80596b9c784640a17e1e`。Run [#4137](https://github.com/shua00/rebackmyphone3/actions/runs/51054382293)，ID `51054382293`，精确测试该 HEAD，8 Jobs completed：7 success、1 build skipped；Python `unittest` 625 tests，1 skipped。新增真实 UDP 378-fragment 重传/final ACK 丢失恢复测试、独立 OS receiver process 重启后续收并完成 durable assembly/final ACK 测试，以及 Rescue2 生命周期诊断字段。PR 当前 Draft/Open/Unmerged。该测试证明候选代码在受控 loopback/独立进程环境下的测试行为，不证明现场 ZTE→Rescue2 样本已交付，也不证明当前设备已安装该候选。
+- **当前 WS-STAGE0 状态：** `IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT`。三服务独立进程 harness 不再是 PLANNED，不得重新从零建立。已验证子项包括：独立进程基础、双向投递/持久化 ACK、server2 独立重启后路由恢复、Windows 进程级运行覆盖、候选 Rescue2 真实 UDP 378 分片重传及接收进程重启恢复。PR #14/#15/#16 均未合并生产；#14/#15 还在隔离分支链上；候选 CI 不构成生产或设备验证。
+- **剩余 Stage-0 门槛：** 仍须按总控原矩阵逐项核对真实 DB topology/scope、challenge/ACK 边界、短/长消息、fragment ACK/retry/recovery 的失败与竞态、三服务各自 shutdown/port release、Windows/Linux 精确代码覆盖、当前候选 SHA 的完整 CI，以及暂停的 Armbian 主机/systemd 与发送端恢复门禁。不得从 PR 描述或单个通过测试推断矩阵全部完成；Stage 0 保持 `NOT PASSED / NOT EXIT`。
+- **现场问题隔离：** ZTE 目标消息 `a9047ddc-3468-4c33-8dbe-8255c5e7ec61` 的 4X/Note8 final ACK 已确认，Rescue2 仍未见 final ACK、持续 2/3 pending。PR #16 的新诊断能力尚未证明已部署到现场运行实例；旧日志仍缺 message_id/index/reason_code。不得把候选 E2E 通过等同于该现场故障关闭。
+- **登记闭环规则（新增）：** 每个重要工作批次结束时，必须在同批次或紧随其后的权威文档更新中登记：工作线 ID、PR/分支、base 与 HEAD SHA、Run ID/Run number、Run 实际测试 SHA、Job 终态、测试数量/关键测试覆盖、覆盖边界、未覆盖项、PR 是否合并、是否生产同步/部署/安装/真机验证、下一步。若 HEAD 与 tested SHA 不同，必须做 compare 并明确代码/测试/workflow 是否变化；不能只写“CI通过”。
+- **跨文档一致性规则：** `GOVERNANCE_MASTER.md`、`WORKSTREAM_REGISTER.md`、专题 ledger 与治理事件中的当前状态必须一致。旧段落若保留，明确标注为历史快照/已被何处更新；不得让“当前 PLANNED”与“已有通过的候选测试”并存。测试候选成果只能更新对应子项成熟度，不能自动升级为生产、部署或设备状态。
+- **授权/副作用：** 本批只做 Markdown 治理修订；不修改 runtime/tests/workflow/schema/dependencies/build，不创建分支、不合并 PR、不安装 APK、不部署/重启服务、不执行真机测试。文档提交无匹配 runtime CI 时不得标记 CI success。
