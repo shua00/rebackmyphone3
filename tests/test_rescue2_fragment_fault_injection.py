@@ -4,6 +4,7 @@ These tests call the real authenticated packet handler and real SQLite storage.
 The UDP sender is represented by a deterministic socket double so ACK loss can be
 injected without replacing the production receive/fragment/claim logic.
 """
+import contextlib
 import os
 import sqlite3
 import tempfile
@@ -132,7 +133,7 @@ class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
         self.assertEqual(378, len(cached))
         self.assertEqual(body, assemble_chat_fragments(cached))
 
-        with sqlite3.connect(self.db_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
             rows = conn.execute(
                 "SELECT sender,message_key,content FROM received_chat_messages "
                 "WHERE receiver_scope='rescue2' AND sender=? AND message_key=?",
