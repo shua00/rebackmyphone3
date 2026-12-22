@@ -7703,6 +7703,7 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     "display_sender": "remote",
                     "logging": __import__("logging"),
                     "_diag_event": lambda *args, **kwargs: None,
+                    "chat_fragment_rejection_reason": lambda packet: None,
                     "_diag_exception": lambda *args, **kwargs: None,
                     "datetime": __import__("datetime"),
                     "state_lock": FakeLock(),
