@@ -1645,7 +1645,19 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **专题权威明细：** `docs/ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md`。该文件统一 LT-01～LT-24 逐项问题、源码锚点、现场日志证据边界、长消息分片/ACK、Rescue2 ValueError、网络切换/EBADF、日志体积与后续关闭标准。
 - **审计基线：** `shua00/rebackmyphone3` 的 `test/zte-init04-ready-gate-20261216`，commit `6bd346eb9cbd642e920212b5c62a048d19ce18f4`；Run #4029 / ID `49858388723`，10/10 Jobs success。生产权威分支在本批文档工作开始时核对为 `9d2a27c068e888d2a39b80596b9c784640a17e1e`；不得把审计候选 SHA/CI 误写成生产运行时代码验证。
 - **结论状态：** 9 批只读源码审计完成，覆盖 LT-01～LT-24；标记 `AUDIT_COMPLETE / FIX_NOT_STARTED / DEVICE_NOT_VERIFIED`。本批没有修改 Android runtime、Python 服务、测试或 workflow；没有修复后 CI 或真机回归。
-- **主要未闭合：** Note8 持续无法取得新定位的系统原因；EBADF 具体触发时序；Rescue2 899/660-byte ValueError 的具体解码条件；Rescue2 完整组装/durable commit；ZTE 是否收到 final ACK；Redmi 4X 是否收到完整长消息；27.60MB/天日志的模块级字节分布。
+- **长消息证据更新：** 专题索引 `docs/ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md` 关联 message_id `a9047ddc-3468-4c33-8dbe-8255c5e7ec61`：Redmi 4X 378/378 fragment ACK 且 18:50:54 final `chat.ack persisted`；Note8 378/378 且 18:51:31 final `chat.ack persisted`。Rescue2 仅 31 个唯一 fragment ACK，无该消息 final ACK，目标持续 2/3 pending。Rescue2 同时段 39 条 fragment receive 与 7 条 899-byte ValueError reject 强相关，但缺 message_id/index，尚不能逐包映射。
+- **仍未闭合：** Note8 持续无法取得新定位的系统原因；EBADF 具体触发时序；Rescue2 899/660-byte ValueError 的具体解码条件、该消息完整组装/durable commit/final ACK；27.60MB/天日志的模块级字节分布。
 - **独立诊断边界：** PR #16 / Run #4137（8 Jobs completed：7 success、1 skipped build；Python 625 tests、1 skipped）是 Rescue2 诊断/接收端测试证据，不是 Android ZTE 修复，不证明 final ACK 或 4X 交付；PR 仍 Draft/Open/Unmerged。
-- **下一步：** 先建立原始日志与 message_id 的端到端证据索引，再基于证据选择单一最小隔离修复批次。不得因 LT 编号存在而批量修改，也不得将源码审计完成写成问题已修复。
+- **下一步：** 只读审计 Rescue2 decode/fragment store/assembly/final ACK 的失败分支，使用诊断 reason_code 定位 899/660-byte ValueError；不合并 PR #16，不修改生产 runtime。不得因 LT 编号存在而批量修改，也不得将源码审计完成写成问题已修复。
 - **授权与副作用：** 本次仅 Markdown 治理文档；未修改 runtime/tests/workflow/schema/build/deployment，未合并 PR、安装 APK、部署/重启服务或执行真机测试。docs-only 不代表 runtime CI 通过。
+
+
+### 3.63 单条长消息端到端证据关联（2026-12-22）
+
+- **专题索引：** `docs/ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md`；固定目标 message_id `a9047ddc-3468-4c33-8dbe-8255c5e7ec61`。
+- **4X：** ZTE ADB 日志记录 378/378 唯一分片索引 ACK；18:50:54 收到并持久化最终 `chat.ack`。按固定 Android 接收源码，最终 chat.ack 仅在完整消息 Inbox commit 后发送。
+- **Note8：** 378/378 唯一分片索引 ACK；18:51:31 收到并持久化最终 `chat.ack`。
+- **Rescue2：** ZTE 仅持久化 39 条 fragment ACK 记录、31 个唯一索引（0–31 中缺 27）；没有该 message_id 的 final `chat.ack persisted`，Outbox 目标持续 2/3 pending。
+- **Rescue2 运行时相关性：** Rescue2 日志在同一时间/IP窗口收到 39 条 `chat.fragment`，并记录 7 条 899-byte ValueError reject；因旧日志无 message_id/index/reason_code，只能定为强相关，不能逐包映射。Rescue2 的完整组装/durable commit/final ACK 仍未证实。
+- **结论：** 本样本中 Android 4X/Note8 接收成功；未闭合目标是 Rescue2。优先查 Rescue2 decode/schema/fragment store/assembly/final ACK，不先把失败归因于 Android 分片缓存。
+- **本批副作用：** 仅新增/更新 Markdown 证据文档；未修改 runtime/tests/workflow、未合并 PR、未部署服务、未安装 APK、未执行真机复测。
