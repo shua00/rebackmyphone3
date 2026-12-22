@@ -143,6 +143,14 @@
 - 候选提交：`a9f2658d8d97df2260a9ef65907be15e0d91f212`；Run #4137 / ID `51054382293`，8 Jobs completed：7 success、1 skipped（build）；因此没有 Android build 通过证据。Python 625 tests，1 skipped。
 - 该候选增强 Rescue2 诊断/接收端测试证据；它不等于 Android ZTE APK 已修复，也不证明 Rescue2 长消息交付成功。独立消息样本已证实 4X/Note8 final ACK；PR 仍为 Draft/Open/Unmerged，不在本批合并。
 
+
+### 三服务独立进程 E2E 既有候选覆盖（2026-12-22 纠偏）
+- **PR #14 / Run #4078：** 已覆盖三服务独立 OS processes、server2 独立重启、路由恢复、server2→chat.py/rescue2.py 反向投递和逐目标 durable ACK；Run ID `50225795258` 精确测试 SHA `4ac2c6e5b750335f7d2c6c67927da5df53e23819`，10/10 Jobs success。
+- **PR #15 / Run #4100：** 已将三服务进程 E2E 扩展至 Windows job，并有 POSIX server2 shutdown/port release 测试；Run ID `50282226214` 测试旧 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe`，当前 HEAD `4331df0185300fc3ccc3e00cb03c8de0e6f03a29` 与 tested SHA 之间 8 commits 仅 docs-only。Run 11 Jobs 中 10 success、1 build skipped；不能写成当前 HEAD 精确 CI 或 Android build 通过。
+- **PR #16 / Run #4137：** 已有真实 UDP 378-fragment 重传/final ACK 丢失恢复与独立 OS receiver process 重启后续收测试；Run ID `51054382293` 精确测试 SHA `a9f2658d8d97df2260a9ef65907be15e0d91f212`，8 Jobs 中 7 success、1 build skipped；Python 625 tests、1 skipped。该候选补充 Rescue2 诊断与接收端验证。
+- **共同边界：** PR #14/#15/#16 当前均 Draft/Open/Unmerged；候选 CI 只证明各自 tested SHA 和测试范围，不证明生产同步、Android ZTE APK 修复或目标现场消息 `a9047ddc-3468-4c33-8dbe-8255c5e7ec61` 已由 Rescue2 完整接收。PR #16 的新诊断字段没有在旧现场日志中出现；不能用候选测试倒推旧日志已包含 reason_code。
+- **纠偏结论：** “建立三服务独立进程 harness”已不是未开始任务；后续只核对完整 Stage-0 矩阵的剩余缺口，禁止重复搭建基础设施或重写已有测试。
+
 ## 5. 后续验证顺序与关闭标准
 
 | 顺序 | 任务 | 最低关闭证据 |
@@ -166,4 +174,4 @@
 - 自动化验证状态：审计基线 Run #4029 成功，但它不是本轮修复 CI。
 - 设备验证状态：`NOT_VERIFIED`（没有本轮修复后真机回归）。
 - 主要未知：Note8 新定位系统原因、EBADF 触发、Rescue2 ValueError 具体原因及其长消息组装/final ACK、27.60MB/天日志模块字节分布。
-- 下一项唯一主任务：只读审计 Rescue2 解码/分片存储/组装/final ACK 的失败分支，并利用 PR #16 的诊断能力定位 899/660-byte ValueError；不合并 PR、不修改生产 runtime。
+- 下一项唯一主任务：不重复从头审计三服务接收链或重建 E2E harness。先核对 PR #16 诊断字段/测试与现场旧日志的可观测性差距；现有旧日志缺 message_id/index/reason_code，且 PR #16 尚未合并/部署，故不能直接从旧日志得到新诊断结果。若需采集新诊断日志，先单独提出候选验证/安装与设备授权计划；不合并 PR、不修改生产 runtime。
