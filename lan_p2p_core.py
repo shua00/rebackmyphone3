@@ -428,6 +428,51 @@ def decode_packet(data, secret, max_bytes=1200):
     return packet
 
 
+def chat_fragment_rejection_reason(packet):
+    """Return a safe, stable reason code for a structurally invalid chat fragment.
+
+    This is diagnostic-only: storage admission, cache limits and transaction semantics
+    remain owned by store_incoming_chat_fragment().
+    """
+    import base64
+    if not isinstance(packet, dict) or packet.get("type") != "chat.fragment":
+        return "invalid_metadata"
+    message_id = packet.get("message_id")
+    target_peer_id = packet.get("target_peer_id")
+    count = packet.get("fragment_count")
+    total = packet.get("total_bytes")
+    index = packet.get("fragment_index")
+    digest = packet.get("sha256")
+    created = packet.get("created_at_ms", 0)
+    encoded = packet.get("fragment_data")
+    try:
+        valid_message_id = (isinstance(message_id, str) and bool(message_id)
+                            and len(message_id.encode("utf-8", errors="strict")) <= 128)
+    except UnicodeError:
+        valid_message_id = False
+    if (not valid_message_id or not isinstance(target_peer_id, str) or not target_peer_id
+            or type(count) is not int or not 1 <= count <= MAX_CHAT_MESSAGE_FRAGMENTS
+            or type(total) is not int or not 1 <= total <= MAX_CHAT_MESSAGE_BYTES
+            or type(index) is not int or not 0 <= index < count
+            or count != (total + CHAT_FRAGMENT_RAW_BYTES - 1) // CHAT_FRAGMENT_RAW_BYTES
+            or type(created) is not int or created < 0
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(ch not in "0123456789abcdef" for ch in digest)
+            or not isinstance(encoded, str) or not encoded or len(encoded) > 400):
+        return "invalid_metadata"
+    try:
+        raw = base64.b64decode(encoded.encode("ascii"), validate=True)
+        if base64.b64encode(raw).decode("ascii") != encoded:
+            return "invalid_fragment_encoding"
+    except Exception:
+        return "invalid_fragment_encoding"
+    expected = (CHAT_FRAGMENT_RAW_BYTES if index < count - 1
+                else total - CHAT_FRAGMENT_RAW_BYTES * (count - 1))
+    if len(raw) != expected:
+        return "invalid_fragment_length"
+    return None
+
+
 def validate_incoming_message_claim(conn, insert_rowcount, receiver_scope,
                                     sender_peer_id, message_id, body):
     """Return True for a new row, False for an identical duplicate, None for payload conflict."""
