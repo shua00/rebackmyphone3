@@ -90,7 +90,7 @@ jobs:
         shell: bash
         run: |
           # Keep the Phase 0 acceptance candidate's Android unit-test gate enabled on every push.
-          if [[ "${{ github.ref_name }}" == "test/lan-p2p-log3776-recovery-20261215" ]]; then
+          if [[ "${{ github.ref_name }}" == "test/lan-p2p-log3776-recovery-20261215" || "${{ github.ref_name }}" == "test/fragment-build-observability-20261222" ]]; then
             echo "build_apk=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
