@@ -30,7 +30,7 @@
 | WS-ASSETS | 长期工程资产与文档可靠记忆 | P1 | IN_PROGRESS | 维护 v4.1 冷启动/对话校准资产链；按需持续校准并保持记录一致 | ENGINEERING_ASSET_REGISTRY.md §9/§14；HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md §v4.1 follow-up |
 | WS-ARCH | LAN P2P 架构与阶段性开发 | P2 | PAUSED / 按门禁恢复 | 遵守 Stage-0 → Design Freeze → Implementation 门禁 | GOVERNANCE_MASTER.md |
 
-以上是 2026-12-19 治理快照，不代表所有远端分支、PR、Run 或设备现状已重新核验。恢复任何工作线时必须刷新证据。WS-FIELD 的 BLOCKED 表示等待现场原始证据，不表示工作取消。
+本表中 WS-STAGE0 已按 2026-12-22 实时 GitHub 证据更新；其余工作线状态仍沿用最近登记快照，不能据此推断其在 2026-12-22 均已重新核验。恢复任何工作线时必须刷新证据。WS-FIELD 的 BLOCKED 表示等待现场原始证据，不表示工作取消。
 
 ## 3. 工作线状态卡模板
 ### WS-XXX — 名称
@@ -113,7 +113,7 @@
 - **实时基线：** 生产分支 HEAD `d877e4ba84414615ec38d8428d66d85c691d0354`（由 PR #1 head 核验）；HEAD 提交只修改 `docs/NEW_SESSION_RESUME_PROMPT.md`，当前 HEAD 未发现匹配 Push Actions Run。v4 提示词 Blob SHA：`d93d38129d6d9b7df1ac87793ebdf00d9db1ccd6`。
 - **P0 现场证据：** #4029 Run `49858388723` 精确 tested SHA `6bd346eb9cbd642e920212b5c62a048d19ce18f4`；10/10 Jobs completed/success。APK artifact ID `17029367039`，936,802 bytes，ZIP digest `a119738d6445f7eb1c054b4da9fdd763af1ac71c1c638a474bbe10428b82da8c`。该证据不证明设备安装 APK 字节身份或真机问题已解决。
 - **现场未知项：** `PHONE-ISSUE-0001` 仍 OBSERVED/INVESTIGATING；手机安装 APK SHA、精确复现步骤、受影响 message_id、手机/对端/服务端原始日志均未在账本中取得；根因 UNKNOWN。唯一下一项技术任务仍是只读收集这些日志并建立单条消息端到端时间线。
-- **候选边界：** PR #10/#11/#13/#14/#15/#16 均 Open 且未合并；PR #13 base SHA `a0bfe2146504be6a5561535166476c4a9eb6b7b2` 相对生产 HEAD 落后 88 commits（生产 HEAD 是其后代），不得把该 PR 当作已基于当前生产 HEAD 的候选。PR #15 的历史 Run `50282226214` 验证旧 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe`，不是当前 PR head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`。
+- **候选边界（2026-12-19 历史快照）：** 当时 PR #10/#11/#13/#14/#15 均 Open 且未合并；PR #13 base SHA `a0bfe2146504be6a5561535166476c4a9eb6b7b2` 相对生产 HEAD 落后 88 commits（生产 HEAD 是其后代），不得把该 PR 当作已基于当前生产 HEAD 的候选。PR #15 的历史 Run `50282226214` 验证旧 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe`，不是当前 PR head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`。
 - **授权：** 本批仅文档治理和只读 GitHub 核验；未修改 runtime/tests/workflow/schema/build/deployment，未合并 PR、安装 APK、部署/重启 Armbian 或启动真机测试。
 - **Handoff：** `docs/HANDOFFS/HANDOFF-20261219-V4-COLDSTART-01.md`。
 - **后续：** v4 冷启动完整性复测已通过；WS-ASSETS 继续维护持续校准和文档链。项目最高优先级仍是 WS-FIELD #4029，等待现场原始日志，不因本次验收切换技术优先级。
