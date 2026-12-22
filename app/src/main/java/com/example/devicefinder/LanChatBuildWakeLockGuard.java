@@ -1,7 +1,6 @@
 package com.example.devicefinder;
 
 import java.util.concurrent.Callable;
-import java.util.function.Consumer;
 
 /**
  * Owns one independent partial CPU WakeLock for one LAN fragment-build invocation.
@@ -20,10 +19,14 @@ final class LanChatBuildWakeLockGuard {
         Lock create();
     }
 
+    interface Diagnostic {
+        void log(String message);
+    }
+
     private LanChatBuildWakeLockGuard() {}
 
     static <T> T run(LockFactory factory, Callable<T> operation,
-            Consumer<String> diagnostic) throws Exception {
+            Diagnostic diagnostic) throws Exception {
         Lock lock = null;
         try {
             lock = factory.create();
@@ -33,6 +36,13 @@ final class LanChatBuildWakeLockGuard {
                 lock.acquire(TIMEOUT_MS);
             }
         } catch (RuntimeException acquireFailure) {
+            if (lock != null) {
+                try {
+                    if (lock.isHeld()) lock.release();
+                } catch (RuntimeException ignored) {
+                    // Best effort only; message construction must continue.
+                }
+            }
             lock = null;
             logSafely(diagnostic, "acquire failed: "
                     + acquireFailure.getClass().getSimpleName());
@@ -53,9 +63,9 @@ final class LanChatBuildWakeLockGuard {
         }
     }
 
-    private static void logSafely(Consumer<String> diagnostic, String message) {
+    private static void logSafely(Diagnostic diagnostic, String message) {
         try {
-            if (diagnostic != null) diagnostic.accept(message);
+            if (diagnostic != null) diagnostic.log(message);
         } catch (RuntimeException ignored) {
             // Diagnostics must never prevent message validation or fragment construction.
         }
