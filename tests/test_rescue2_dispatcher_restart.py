@@ -1,6 +1,7 @@
 """Dispatcher backpressure and durable fragment-session restart tests."""
 import os
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import time
@@ -232,7 +233,7 @@ class Rescue2FragmentRestartTests(unittest.TestCase):
                     db_path, "rescue2", sender_id, message_id)
                 self.assertEqual(378, len(cached))
                 self.assertEqual(body, assemble_chat_fragments(cached))
-                with sqlite3.connect(db_path) as conn:
+                with closing(sqlite3.connect(db_path)) as conn:
                     rows = conn.execute(
                         "SELECT sender,message_key,content FROM received_chat_messages "
                         "WHERE receiver_scope='rescue2' AND sender=? AND message_key=?",
