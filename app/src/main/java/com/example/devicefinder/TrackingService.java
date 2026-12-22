@@ -10895,49 +10895,74 @@ public class TrackingService extends Service implements LocationListener {
     private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(
             String senderId, String targetPeerId, String messageId, String body,
             long createdAtMs, String reason) throws Exception {
-        // Power snapshots are deliberately outside the measured interval.
-        String powerStart = safeBuildLanPowerDiagnosticSnapshot();
-        long startedElapsedMs = SystemClock.elapsedRealtime();
-        long startedUptimeMs = SystemClock.uptimeMillis();
-        long startedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
-        Thread currentThread = Thread.currentThread();
-        String threadName = currentThread.getName();
-        long threadId = currentThread.getId();
-        try {
-            java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPackets(
-                    senderId, targetPeerId, messageId, body, createdAtMs);
-            long endedElapsedMs = SystemClock.elapsedRealtime();
-            long endedUptimeMs = SystemClock.uptimeMillis();
-            long endedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
-            String powerEnd = safeBuildLanPowerDiagnosticSnapshot();
-            long elapsedMs = Math.max(0L, endedElapsedMs - startedElapsedMs);
-            String timingFields = formatFragmentBuildTimingFields(elapsedMs,
-                    Math.max(0L, endedUptimeMs - startedUptimeMs),
-                    startedThreadCpuNanos, endedThreadCpuNanos,
-                    threadName, threadId, powerStart, powerEnd);
-            FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_COMPLETED"
-                    + " reason=" + reason + " message=" + messageId
-                    + " target=" + targetPeerId + " fragments=" + packets.size()
-                    + " bodyChars=" + (body == null ? -1 : body.length())
-                    + " durationMs=" + elapsedMs + timingFields);
-            return packets;
-        } catch (Exception failure) {
-            long endedElapsedMs = SystemClock.elapsedRealtime();
-            long endedUptimeMs = SystemClock.uptimeMillis();
-            long endedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
-            String powerEnd = safeBuildLanPowerDiagnosticSnapshot();
-            long elapsedMs = Math.max(0L, endedElapsedMs - startedElapsedMs);
-            String timingFields = formatFragmentBuildTimingFields(elapsedMs,
-                    Math.max(0L, endedUptimeMs - startedUptimeMs),
-                    startedThreadCpuNanos, endedThreadCpuNanos,
-                    threadName, threadId, powerStart, powerEnd);
-            FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_FAILED"
-                    + " reason=" + reason + " message=" + messageId
-                    + " target=" + targetPeerId + " bodyChars=" + (body == null ? -1 : body.length())
-                    + " durationMs=" + elapsedMs + timingFields
-                    + " error=" + failure.getClass().getSimpleName());
-            throw failure;
-        }
+        return LanChatBuildWakeLockGuard.run(
+                () -> {
+                    android.os.PowerManager powerManager =
+                            (android.os.PowerManager) getSystemService(android.content.Context.POWER_SERVICE);
+                    if (powerManager == null) return null;
+                    android.os.PowerManager.WakeLock wakeLock = powerManager.newWakeLock(
+                            android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                            "DeviceFinder:LanChatFragmentBuild");
+                    wakeLock.setReferenceCounted(false);
+                    return new LanChatBuildWakeLockGuard.Lock() {
+                        @Override public void acquire(long timeoutMs) {
+                            wakeLock.acquire(timeoutMs);
+                        }
+                        @Override public boolean isHeld() {
+                            return wakeLock.isHeld();
+                        }
+                        @Override public void release() {
+                            wakeLock.release();
+                        }
+                    };
+                },
+                () -> {
+                    // Power snapshots are deliberately outside the measured interval.
+                    String powerStart = safeBuildLanPowerDiagnosticSnapshot();
+                    long startedElapsedMs = SystemClock.elapsedRealtime();
+                    long startedUptimeMs = SystemClock.uptimeMillis();
+                    long startedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
+                    Thread currentThread = Thread.currentThread();
+                    String threadName = currentThread.getName();
+                    long threadId = currentThread.getId();
+                    try {
+                        java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPackets(
+                                senderId, targetPeerId, messageId, body, createdAtMs);
+                        long endedElapsedMs = SystemClock.elapsedRealtime();
+                        long endedUptimeMs = SystemClock.uptimeMillis();
+                        long endedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
+                        String powerEnd = safeBuildLanPowerDiagnosticSnapshot();
+                        long elapsedMs = Math.max(0L, endedElapsedMs - startedElapsedMs);
+                        String timingFields = formatFragmentBuildTimingFields(elapsedMs,
+                                Math.max(0L, endedUptimeMs - startedUptimeMs),
+                                startedThreadCpuNanos, endedThreadCpuNanos,
+                                threadName, threadId, powerStart, powerEnd);
+                        FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_COMPLETED"
+                                + " reason=" + reason + " message=" + messageId
+                                + " target=" + targetPeerId + " fragments=" + packets.size()
+                                + " bodyChars=" + (body == null ? -1 : body.length())
+                                + " durationMs=" + elapsedMs + timingFields);
+                        return packets;
+                    } catch (Exception failure) {
+                        long endedElapsedMs = SystemClock.elapsedRealtime();
+                        long endedUptimeMs = SystemClock.uptimeMillis();
+                        long endedThreadCpuNanos = safeCurrentThreadCpuTimeNanos();
+                        String powerEnd = safeBuildLanPowerDiagnosticSnapshot();
+                        long elapsedMs = Math.max(0L, endedElapsedMs - startedElapsedMs);
+                        String timingFields = formatFragmentBuildTimingFields(elapsedMs,
+                                Math.max(0L, endedUptimeMs - startedUptimeMs),
+                                startedThreadCpuNanos, endedThreadCpuNanos,
+                                threadName, threadId, powerStart, powerEnd);
+                        FileLogger.log(this, "CHAT", "P2P fragment build event=FRAGMENT_BUILD_FAILED"
+                                + " reason=" + reason + " message=" + messageId
+                                + " target=" + targetPeerId + " bodyChars=" + (body == null ? -1 : body.length())
+                                + " durationMs=" + elapsedMs + timingFields
+                                + " error=" + failure.getClass().getSimpleName());
+                        throw failure;
+                    }
+                },
+                detail -> FileLogger.log(this, "CHAT",
+                        "LAN fragment build CPU WakeLock diagnostic: " + detail));
     }
 
     private String safeBuildLanPowerDiagnosticSnapshot() {
