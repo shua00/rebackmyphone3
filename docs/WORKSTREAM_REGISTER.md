@@ -144,6 +144,6 @@
 - **审计基线：** `test/zte-init04-ready-gate-20261216`，commit `6bd346eb9cbd642e920212b5c62a048d19ce18f4`，Run #4029 / ID `49858388723`，10/10 Jobs success。
 - **当前状态：** 9 批源码审计完成；本审计没有 runtime/Python/tests 修改，没有修复后 CI，没有真机回归。标记 `AUDIT_COMPLETE / FIX_NOT_STARTED / DEVICE_NOT_VERIFIED`。
 - **关键未闭合：** Note8 持续无法取得新定位的系统原因、EBADF 具体触发、Rescue2 899/660-byte ValueError 根因、Rescue2 durable assembly、ZTE final ACK 收到与否、4X 完整长消息交付、27.60MB/天日志的模块字节分布。
-- **Rescue2 独立候选：** PR #16 / Run #4137（7/7 Jobs；Python 625 tests、1 skipped）仅是诊断增强证据，不是 Android ZTE 修复或端到端消息交付证明；PR 仍 Draft/Open/Unmerged。
+- **Rescue2 独立候选：** PR #16 / Run #4137（8 Jobs completed：7 success、1 skipped build；Python 625 tests、1 skipped）仅是诊断增强证据，不是 Android ZTE 修复或端到端消息交付证明；PR 仍 Draft/Open/Unmerged。
 - **下一项唯一主任务：** 先建立原始日志与 message_id 的端到端证据索引，再根据证据选一个最小隔离修复批次；不得直接批量修改 24 项。
 - **授权边界：** 本次仅新增/更新 Markdown 治理文档；不修改 runtime/tests/workflow/schema/build/deployment，不合并 PR、不安装 APK、不部署服务、不执行真机测试。docs-only 不代表 runtime CI 通过。
