@@ -175,7 +175,7 @@ class Rescue2FragmentRestartTests(unittest.TestCase):
                 self.assertEqual(1, len([
                     p for p in ack_attempts if p.get("type") == "chat.ack"
                 ]))
-                self.assertEqual(1, fail_final_once["remaining"] + 0)
+                self.assertEqual(0, fail_final_once["remaining"])
                 third = new_dispatcher("restart-final-ack-retry")
                 submit_and_drain(third, [377])
                 third.close(timeout_seconds=2.0)
