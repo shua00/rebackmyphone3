@@ -121,7 +121,7 @@ class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
 
         # A retry of the tail fragment sees a completed tombstone and re-sends only
         # the message-level ACK; the message row must remain unique.
-        self._dispatch(authenticated(fragments[0]))
+        self._dispatch(authenticated(fragments[-1]))
         final_acks = [p for p in self.delivered if p.get("type") == "chat.ack"]
         self.assertEqual(1, len(final_acks))
         self.assertEqual(message_id, final_acks[0].get("message_id"))
@@ -180,11 +180,15 @@ class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
         auth_start = tampered.index(marker) + len(marker)
         tampered[auth_start] = ord("0") if tampered[auth_start] != ord("0") else ord("1")
         self.assertEqual(899, len(tampered))
-        with self.assertRaisesRegex(ValueError, "invalid packet authentication"):
+        with self.assertRaisesRegex(ValueError, "invalid packet authentication") as auth_error:
             decode_packet(bytes(tampered), self.secret)
+        self.assertEqual("authentication_failed",
+                         self.module._packet_rejection_reason(auth_error.exception))
 
-        with self.assertRaisesRegex(ValueError, "invalid LAN P2P JSON"):
+        with self.assertRaisesRegex(ValueError, "invalid LAN P2P JSON") as json_error:
             decode_packet(b"!" * 899, self.secret)
+        self.assertEqual("invalid_json",
+                         self.module._packet_rejection_reason(json_error.exception))
 
 
 if __name__ == "__main__":
