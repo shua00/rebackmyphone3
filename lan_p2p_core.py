@@ -2118,16 +2118,26 @@ def _ensure_chat_fragment_schema(conn):
 
 
 def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
-                                 packet, now_ms=None):
+                                 packet, now_ms=None, diagnostic_callback=None):
     """Persist one authenticated fragment before ACK; completed sessions remain as short-lived
     tombstones so a duplicate tail fragment can trigger another final chat.ack after ACK loss.
     """
+    def _report_rejection(reason_code):
+        if diagnostic_callback is not None:
+            try:
+                diagnostic_callback(reason_code)
+            except Exception:
+                pass
+
     import base64
     if not db_path or not isinstance(receiver_scope, str) or not receiver_scope:
+        _report_rejection("invalid_receiver_scope")
         return "rejected"
-    if not is_valid_peer_id(sender_peer_id) or not isinstance(packet, dict):
+    if not is_valid_peer_id(sender_peer_id):
+        _report_rejection("invalid_sender_peer")
         return "rejected"
-    if packet.get("type") != "chat.fragment":
+    if not isinstance(packet, dict) or packet.get("type") != "chat.fragment":
+        _report_rejection("invalid_metadata")
         return "rejected"
     message_id = packet.get("message_id")
     target_peer_id = packet.get("target_peer_id")
@@ -2146,22 +2156,29 @@ def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
             or count != (total + CHAT_FRAGMENT_RAW_BYTES - 1) // CHAT_FRAGMENT_RAW_BYTES
             or type(created) is not int or created < 0
             or not isinstance(digest, str) or len(digest) != 64
-            or any(ch not in "0123456789abcdef" for ch in digest)
-            or not isinstance(encoded, str) or not encoded or len(encoded) > 400):
+            or any(ch not in "0123456789abcdef" for ch in digest)):
+        _report_rejection("invalid_metadata")
+        return "rejected"
+    if not isinstance(encoded, str) or not encoded or len(encoded) > 400:
+        _report_rejection("invalid_fragment_encoding")
         return "rejected"
     try:
         raw = base64.b64decode(encoded.encode("ascii"), validate=True)
         if base64.b64encode(raw).decode("ascii") != encoded:
+            _report_rejection("invalid_fragment_encoding")
             return "rejected"
         expected = (CHAT_FRAGMENT_RAW_BYTES if index < count - 1
                     else total - CHAT_FRAGMENT_RAW_BYTES * (count - 1))
         if len(raw) != expected:
+            _report_rejection("invalid_fragment_length")
             return "rejected"
     except Exception:
+        _report_rejection("invalid_fragment_encoding")
         return "rejected"
 
     now = int(now_ms if now_ms is not None else time.time() * 1000)
     if now < 0:
+        _report_rejection("invalid_clock")
         return "rejected"
     conn = None
     try:
@@ -2176,12 +2193,14 @@ def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
             (receiver_scope, sender_peer_id, message_id)).fetchone()
         if session is not None and session != (count, total, digest, created):
             _safe_rollback(conn)
+            _report_rejection("session_metadata_conflict")
             return "rejected"
         if session is None:
             sessions = conn.execute(
                 "SELECT COUNT(*) FROM lan_chat_fragment_sessions").fetchone()[0]
             if int(sessions or 0) >= MAX_CHAT_FRAGMENT_SESSIONS:
                 _safe_rollback(conn)
+                _report_rejection("session_limit_reached")
                 return "rejected"
             conn.execute("""INSERT INTO lan_chat_fragment_sessions
                 (receiver_scope,sender_peer_id,message_id,fragment_count,total_bytes,sha256,
@@ -2195,6 +2214,7 @@ def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
         if existing is not None:
             if existing[0] != encoded:
                 _safe_rollback(conn)
+                _report_rejection("fragment_content_conflict")
                 return "rejected"
             received = conn.execute("""SELECT COUNT(*) FROM lan_chat_fragments
                 WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?""",
@@ -2205,6 +2225,7 @@ def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
             "SELECT COALESCE(SUM(LENGTH(fragment_data)),0) FROM lan_chat_fragments").fetchone()[0]
         if int(cached_chars or 0) + len(encoded) > MAX_CHAT_FRAGMENT_CACHE_CHARS:
             _safe_rollback(conn)
+            _report_rejection("cache_limit_reached")
             return "rejected"
         conn.execute("""INSERT INTO lan_chat_fragments
             (receiver_scope,sender_peer_id,message_id,fragment_index,fragment_data)
