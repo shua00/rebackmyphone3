@@ -33,7 +33,7 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
             probe.close()
 
             sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sender.bind(("127.0.0.1", 0))
+            sender.bind(("127.0.0.1", 8887))
             sender.settimeout(3.0)
             listener_addr = ("127.0.0.1", listener_port)
             stop = threading.Event()
@@ -225,12 +225,16 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 self.assertFalse(listener_errors, repr(listener_errors))
             finally:
                 stop.set()
-                for listener_socket in listener_sockets:
-                    try:
-                        listener_socket.inner.close()
-                    except OSError:
-                        pass
+                # The controlled recvfrom timeout observes stop and exits via
+                # SystemExit; avoid closing cross-thread while recvfrom is active.
                 listener_thread.join(timeout=2.0)
+                if listener_thread.is_alive():
+                    for listener_socket in listener_sockets:
+                        try:
+                            listener_socket.inner.close()
+                        except OSError:
+                            pass
+                    listener_thread.join(timeout=2.0)
                 dispatcher.close(timeout_seconds=2.0)
                 sender.close()
                 for item in reversed(patches):
