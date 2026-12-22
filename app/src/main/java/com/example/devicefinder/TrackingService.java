@@ -10941,9 +10941,16 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private String safeBuildLanPowerDiagnosticSnapshot() {
+        return safeCaptureLanPowerDiagnosticSnapshot(
+                () -> buildLanPowerDiagnosticSnapshot());
+    }
+
+    static String safeCaptureLanPowerDiagnosticSnapshot(
+            java.util.concurrent.Callable<String> snapshotCapture) {
         try {
-            return buildLanPowerDiagnosticSnapshot();
-        } catch (RuntimeException unavailable) {
+            String snapshot = snapshotCapture.call();
+            return snapshot == null ? "unavailable" : snapshot;
+        } catch (Exception unavailable) {
             return "unavailable";
         }
     }
@@ -10972,7 +10979,7 @@ public class TrackingService extends Service implements LocationListener {
         return new long[] {threadCpuMs, sleepApproxMs, awakeNonCurrentThreadMs};
     }
 
-    private static String formatFragmentBuildTimingFields(long elapsedMs, long uptimeMs,
+    static String formatFragmentBuildTimingFields(long elapsedMs, long uptimeMs,
             long cpuStartNanos, long cpuEndNanos, String threadName, long threadId,
             String powerStart, String powerEnd) {
         long[] timing = calculateFragmentBuildTiming(
