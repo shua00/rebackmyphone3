@@ -348,3 +348,13 @@
 - 继续保留固定目标 directed challenge；空目标初始 discovery broadcast 不受固定目标过滤影响；路由恢复事件必须能触发后续重新准入。
 - 新发现：`LanP2pProtocol.encode()` 的超限与其他 `IllegalArgumentException` 尚无专用类型区分；当前捕获任意 `Exception` 后回退分片不安全。需专用 DatagramTooLarge 异常，只有超限才允许分片回退。
 - 状态：`ZL-05B_AUDIT_COMPLETE / IMPLEMENTATION_PENDING`。本批无候选代码改动、无测试/CI/设备验证；生产运行时代码未改。
+
+
+## 24. ZL-05B-1：专用超限异常与分片回退收窄
+
+候选 `test/zl04-target-admission-20261223` HEAD `674b440ead1cac4929d23a901d891a34a9ecedd0`：
+- `LanP2pProtocol.encode()` 仅在有效编码字节超过 1200 bytes 时抛出 `DatagramTooLargeException`。
+- `TrackingService` 广播与定向预编码仅对该异常回退分片；其他校验/协议异常不再触发分片构建。
+- 新增 `LanP2pProtocolDatagramLimitTest`：有效超限与无效协议类型两项测试。
+- 当前仅为候选代码；测试未运行、CI 未运行、APK/设备未验证；生产运行时代码未改。
+- 后续仍需完成与真实路由规则一致的只读路由快照、预编码目标过滤和 ACK 等待集合校准。状态：`ZL-05B_IN_PROGRESS`。
