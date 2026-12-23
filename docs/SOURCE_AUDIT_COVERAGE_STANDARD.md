@@ -128,3 +128,14 @@ Batch C示例与证据边界：docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVI
 7. 性能收益分开报告batch open/flush counts、真实设备I/O、CPU、内存和能耗；CI文件系统测试不等于现场性能实测。
 
 Batch D示例与证据边界：`docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
+
+
+### 9.12 多批次修复集成审计（2026-12-23起强制）
+
+1. 每批确认最终候选HEAD和对应终态CI，不以中间run或相近分支代替。
+2. 明确区分累计候选与独立候选；审查共同merge-base、候选基线相互差异、当前生产HEAD差异。
+3. 用文件路径交集识别重叠；共享workflow/配置文件不得静默覆盖。
+4. 集成分支必须从当前生产HEAD创建；将累计候选作为主体，独立候选仅移植其授权范围文件。
+5. 计算最终集成diff并运行最终HEAD完整CI。各批分别CI通过不能替代集成CI。
+6. 生产runtime是否合并、是否安装APK、是否进行现场测试分别记录，不得从集成CI推断部署许可。
+7. 参考：`docs/repair-reviews/ZL-03_A-D_INTEGRATION_ACCEPTANCE_20261223.md`。
