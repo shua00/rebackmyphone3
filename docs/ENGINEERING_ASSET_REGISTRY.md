@@ -283,3 +283,17 @@ WS-ASSETS 当前覆盖：
 - A2：五类结构化知识索引及首批证据条目，见 §20。
 - A3：WS-ASSETS 目标、生命周期、责任、复审、迁移验证、退役去重和指标机制已写入 `WORKSTREAM_REGISTER.md` §22、`GOVERNANCE_MASTER.md` §3.83 和事件 `GOV-2026-12-23-21`。
 - **工作线状态：** ACTIVE；建设批次完成，持续运行效果仍待后续 P0/P1 修复批次和里程碑数据验证。
+
+
+## 22. ZL-03 资源准入与重复消息构建知识资产（2026-12-23）
+
+本批新增以下稳定知识条目，来源审计与适用边界见 docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md：
+
+| Stable ID | 类别 | 路径 | 状态/成熟度 | 来源证据 |
+|---|---|---|---|---|
+| FP-DF-002 | Failure Pattern | docs/knowledge/FAILURE_PATTERNS.md | Device Finder 内 CONFIRMED；生产修复 pending；通用化候选 | 生产 TrackingService 源码 + 12/21 长消息构建日志 |
+| DR-DF-003 | Design Rule | docs/knowledge/DESIGN_RULES.md | 来源项目确认；GENERALIZED 候选，尚无跨项目验证 | ZL-03 资源准入审计 |
+| TP-DF-003 | Test Pattern | docs/knowledge/TEST_PATTERNS.md | PROPOSED；测试方案已冻结，未实施 | ZL-03 服务级构建计数/旧版红灯方案 |
+| RA-DF-002 | Rejected Approach | docs/knowledge/REJECTED_APPROACHES.md | CONFIRMED 为不采用的设计；生产代码仍待修复 | 完整 fragment builder 被用作入队校验的源码与现场成本证据 |
+
+**边界：**本批没有新增设备/OEM兼容条目；没有其他项目采用或独立验证证据。FP-DF-002 证明的是重复工作机制，不证明 CPU/电量或系统安全服务告警因果。TP-DF-003 仍是待执行测试模式，不能登记为已通过测试。
