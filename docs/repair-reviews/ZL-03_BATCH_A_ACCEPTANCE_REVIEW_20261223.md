@@ -6,8 +6,8 @@ Batch A scope: **low-cost enqueue validation + per-target packet-build admission
 
 - Production baseline: `feature/lan-p2p-v2-only` at `99b4010e7b07d2082f4c24118481275a160a815b`.
 - Candidate branch: `test/zl03-batch-a-20261223`.
-- Final candidate HEAD: `b99889c706759cf3b71048d3d60e2521ada57d03`.
-- Final CI: Run **#4270**, ID `51260023529`, 8/8 jobs success.
+- Final candidate HEAD: `bd45f12aa40428142f24af1d430aad684cda1dbb`.
+- Final CI: Run **#4273**, ID `51261595705`, 8/8 jobs success.
 - Production runtime: unchanged; candidate not merged; no PR/installation/device action.
 
 ## 2. Code change
@@ -44,7 +44,7 @@ No database schema, protocol wire fields, new dependency, thread, timer, poller,
 - **Long mixed targets:** only the eligible target reaches the fragment builder; its seven fragments are observed as actual UDP datagrams on the Path B loopback receiver. The long test waits for fragment admission and uses a bounded 8-second receive timeout.
 - **Changed endpoint:** a different verified endpoint is immediately eligible while the old endpoint's cooldown remains in force; attempt count is not reset.
 - **Enqueue:** valid short-message entry no longer runs a fragment preflight builder; oversized/invalid input is rejected before Outbox admission and before packet/HMAC construction.
-- **ACK race:** `ackBetweenPacketPrebuildAndAttemptReservationRejectsNewDispatch` proves that an ACK committed after packet prebuild but before `markAttempt()` prevents dispatch and leaves attempt_count unchanged. The opposite ordering remains covered by `ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram`.
+- **ACK race:** `ackBetweenBuildAdmissionAndAttemptReservationRejectsNewDispatch` proves that the builder callback ran, then an ACK committed before `markAttempt()`, so the final transaction gate prevents dispatch and leaves attempt_count unchanged. This E2 test uses synthetic builder/dispatch counters, not a real packet or UDP send; actual packet construction and UDP are covered separately by the E3 service tests. The opposite ordering remains covered by `ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram`.
 - **Path fallback:** Path A is made to fail through the production dispatch path; Path B forwards real UDP datagrams to a loopback receiver. This is same-process, test-controlled socket I/O, not independent-process or physical-device verification.
 
 The legacy algorithm reference fixture quantifies the test scenario: four non-ACK targets produce four short builder calls for a short message; for a long message, four short attempts plus four fragment builds (28 fragment packets). The new service path produces one short build for the short case, and one short attempt plus one fragment build (7 fragments) for the long case. These are deterministic fixture counts, not CPU or energy measurements.
@@ -64,7 +64,7 @@ The three failures are the intended red signal: old code prebuilds ineligible ta
 
 ## 6. Final green CI
 
-Run **#4270**: `https://github.com/shua00/rebackmyphone3/actions/runs/51260023529`
+Run **#4273**: `https://github.com/shua00/rebackmyphone3/actions/runs/51261595705`
 
 - 8/8 jobs completed successfully.
 - Python: 614 tests, 1 skipped.
@@ -72,10 +72,10 @@ Run **#4270**: `https://github.com/shua00/rebackmyphone3/actions/runs/5126002352
 - Three-node simulator: Windows 57, Ubuntu 57.
 - Rescue2 diagnostic reference model: Windows 15, Ubuntu 15.
 - Android `testDebugUnitTest`, `assembleDebug` and `assembleRelease -PincludeDiagnostics=false`: success.
-- Artifact `app-diagnostic-and-slim-apks`: ID `17631143650`, 835,305 bytes.
-- Artifact URL: `https://github.com/shua00/rebackmyphone3/actions/runs/51260023529/artifacts/17631143650`.
+- Artifact `app-diagnostic-and-slim-apks`: ID `17632892745`, 835,305 bytes.
+- Artifact URL: `https://github.com/shua00/rebackmyphone3/actions/runs/51261595705/artifacts/17632892745`.
 
-Intermediate failures were not hidden: #4268 exposed an insufficient receive timeout in the long-fragment integration test; the test now waits for fragment admission and uses an 8-second bounded receive timeout. #4269 exposed an existing API25 callback rollback test racing automatic startup registration; the test now disables startup registration before explicit fault injection. Both were followed by the final green #4270.
+Intermediate failures were not hidden: #4268 exposed an insufficient receive timeout in the long-fragment integration test; the test now waits for fragment admission and uses an 8-second bounded receive timeout. #4269 exposed an existing API25 callback rollback test racing automatic startup registration; the test now disables startup registration before explicit fault injection. Both were followed by the final green #4273.
 
 ## 7. Acceptance matrix and limits
 

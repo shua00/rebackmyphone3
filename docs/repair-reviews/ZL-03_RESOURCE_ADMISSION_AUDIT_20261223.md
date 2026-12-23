@@ -224,7 +224,7 @@ CI 首先使用确定性操作计数而非不稳定的墙钟阈值：
 
 ## 11. Batch A 执行结果
 
-Batch A 已在隔离候选分支完成：`test/zl03-batch-a-20261223`，最终 HEAD `b99889c706759cf3b71048d3d60e2521ada57d03`。旧版 TrackingService 负向对照 #4267 命中 3 个预期失败；候选最终 CI #4270 为 8/8 jobs success。正式验收卡：`docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+Batch A 已在隔离候选分支完成：`test/zl03-batch-a-20261223`，最终 HEAD `bd45f12aa40428142f24af1d430aad684cda1dbb`。旧版 TrackingService 负向对照 #4267 命中 3 个预期失败；候选最终 CI #4273 为 8/8 jobs success。正式验收卡：`docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
 
 **Batch A 接受范围：**低成本入队 body/envelope 校验、逐目标准入、短/长混合目标 builder 计数、ACK-before-markAttempt 最终事务门禁、Path A→Path B 真实 UDP。生产分支未合并 runtime，未安装 APK、未做真机或能耗测试。
 

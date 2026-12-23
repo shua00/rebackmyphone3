@@ -89,7 +89,7 @@ ZL-03 源码审计和测试方案已冻结，正式记录见 `docs/repair-review
 
 ## 7. ZL-03 Batch A 完成状态（2026-12-23）
 
-**Batch A 已完成候选验证：**低成本入队校验 + 逐目标准入。最终候选 `test/zl03-batch-a-20261223` HEAD `b99889c706759cf3b71048d3d60e2521ada57d03`；旧版红灯 #4267；最终 CI #4270 8/8 jobs success。生产 runtime 未合并，未安装 APK，未做真机/能耗测试。
+**Batch A 已完成候选验证：**低成本入队校验 + 逐目标准入。最终候选 `test/zl03-batch-a-20261223` HEAD `bd45f12aa40428142f24af1d430aad684cda1dbb`；旧版红灯 #4267；最终 CI #4273 8/8 jobs success。生产 runtime 未合并，未安装 APK，未做真机/能耗测试。
 
 后续保持独立批次：
 1. Batch B：逐目标 Outbox nextEligibleAt/wake 调度。

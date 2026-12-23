@@ -306,11 +306,11 @@ WS-ASSETS 当前覆盖：
 
 | Stable ID | 本批状态 | 验证证据 | 未证明事项 |
 |---|---|---|---|
-| FP-DF-002 | 候选修复已验证；生产修复 pending | 旧版红灯 #4267；候选最终 CI #4270 | CPU/能耗、生产合并、真机 |
+| FP-DF-002 | 候选修复已验证；生产修复 pending | 旧版红灯 #4267；候选最终 CI #4273 | CPU/能耗、生产合并、真机 |
 | DR-DF-003 | PROJECT_VALIDATED；GENERALIZED 候选 | 低成本 body/envelope admission + 逐目标构建计数 | 跨项目采用/独立验证 |
 | DR-DF-004 | PROJECT_VALIDATED；GENERALIZED 候选 | route/build/attempt/ACK 状态分离；新 endpoint 不重置预算 | 跨项目采用/独立验证 |
 | TP-DF-003 | PROJECT_VALIDATED，E3 | 短/长混合目标、旧版真实红灯、新版绿灯、Path A→B UDP | 独立进程、实体设备 |
 | TP-DF-004 | PROJECT_VALIDATED，E2 | ACK prebuild/reservation 两种时序 | 真实网络跨设备竞态 |
 | RA-DF-002 | 候选替代实现已验证 | 不再以完整 fragment builder 做 UI 入队校验 | 生产合并/部署 |
 
-候选 HEAD：`b99889c706759cf3b71048d3d60e2521ada57d03`；最终 CI #4270。旧版红灯 #4267。无其他项目采用或独立验证证据；无新增 FIELD_COMPATIBILITY 条目。详见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+候选 HEAD：`bd45f12aa40428142f24af1d430aad684cda1dbb`；最终 CI #4273。旧版红灯 #4267。无其他项目采用或独立验证证据；无新增 FIELD_COMPATIBILITY 条目。详见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。

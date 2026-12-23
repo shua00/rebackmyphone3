@@ -24,6 +24,6 @@
 - **不采用原因：** 该 builder 会执行 UTF-8 byte[]、split、SHA-256、Fragment、Base64、认证 JSON 和 HMAC。短消息也会执行一次完整分片编码；长消息随后在真实发送阶段再次构建。输入准入只需要 Unicode scalar 和精确 UTF-8 字节/分片数检查。
 - **替代方向：** 低成本 validateMessageBody() 只计算/验证边界；真实 packet builder 延迟到每个目标通过 Route/ACK/retry/budget 准入之后。
 - **证据：** 生产 TrackingService.java Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03；候选 validator Blob 2d8c32a8943edc9a449964c0d6f3e78f6f652ccf；审计 docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md。
-- **限制/当前状态：** Batch A 候选已实现低成本 body validator + 最大目标 ID UDP envelope 上界检查，并在真实 TrackingService 路径完成旧版红灯 #4267 / 新版绿灯 #4270。生产 runtime 仍未合并；因此这是候选验证完成，不是生产修复已部署。
+- **限制/当前状态：** Batch A 候选已实现低成本 body validator + 最大目标 ID UDP envelope 上界检查，并在真实 TrackingService 路径完成旧版红灯 #4267 / 新版绿灯 #4273。生产 runtime 仍未合并；因此这是候选验证完成，不是生产修复已部署。
 - **关联：** FP-DF-002、DR-DF-003、TP-DF-003。
 

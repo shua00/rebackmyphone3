@@ -52,18 +52,18 @@
 - **确定性计数：** validator calls、fragment split、fragment objects、authenticated JSON/HMAC encode、per-target packet builds、markAttempt transaction、UDP datagrams；另记录 Outbox wake/scan 和 route lookup。
 - **核心矩阵：** 短/长消息；1 个可达 + 多个无路由；已 ACK；预算耗尽；retry 未到期/刚到期；ACK 在预检前后到达；Route/Lease 在预检后撤销；Peer/Path 恢复；健康目标与离线目标混合。
 - **硬断言：** 无路由、已 ACK、预算耗尽、未到期目标的 build/HMAC/markAttempt/UDP 计数为 0；健康目标仍独立完成；恢复事件只重新准入对应目标；最终门禁拒绝预检后失效的资源。
-- **旧版反例：** 已完成旧版 TrackingService 负向对照：临时旧实现运行 #4267，524 个 Android 测试中上述三个服务级测试按预期失败；修复候选最终 #4270 8/8 jobs 成功。旧版只加三处计数钩子，旧的预构建/目标循环逻辑不变。
+- **旧版反例：** 已完成旧版 TrackingService 负向对照：临时旧实现运行 #4267，524 个 Android 测试中上述三个服务级测试按预期失败；修复候选最终 #4273 8/8 jobs 成功。旧版只加三处计数钩子，旧的预构建/目标循环逻辑不变。
 - **证据要求：** 记录精确测试 SHA、CI Run、测试拓扑和注入 seam；CI 操作计数与设备 CPU/能耗分开报告。
 - **关联：** FP-DF-002、DR-DF-003。正式测试冻结见 docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md。
 - **状态边界：** PROJECT_VALIDATED（Device Finder Batch A，E3）；跨进程/真机仍未验证，CPU/能耗未测。候选未合并生产。
 
 
-## TP-DF-004 — ACK 在预构建之后、attempt reservation 之前到达
+## TP-DF-004 — ACK 在构建准入回调之后、attempt reservation 之前到达
 
 - **类别/状态：** Test Pattern / PROJECT_VALIDATED（E2 SQLite transaction test）。
-- **目的：** 证明预构建不能授予发送权。ACK 若在 packet prebuild 后、事务性 `markAttempt()` 前提交，必须阻止新 dispatch 且不消耗 attempt_count。
+- **目的：** 证明目标准入/构建回调不能授予发送权。ACK 若在 builder callback 执行后、事务性 `markAttempt()` 前提交，必须阻止新 dispatch 且不消耗 attempt_count。该 E2 测试只用计数器模拟 builder/dispatch 边界，不声称实际 UDP I/O。
 - **双向顺序：** 同时测试 ACK-before-reservation（拒绝新发送）和 reservation-before-ACK（已预留的数据报可按既有语义继续）；两种顺序不能混为一谈。
-- **测试：** `LanChatStorePersistenceTest.ackBetweenPacketPrebuildAndAttemptReservationRejectsNewDispatch`；`ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram`。
-- **硬断言：** 前一种顺序下 markAttempt=false、datagram count=0、attempt_count不增加；后一种顺序只允许已经完成 reservation 的发送继续。
-- **证据：** 候选 HEAD `b99889c706759cf3b71048d3d60e2521ada57d03`，最终 CI #4270。
-- **限制：** 本模式验证 SQLite 最终门禁；Route/Lease/generation 的物理设备竞态仍需相应层级测试，不得外推为 E4/E5。
+- **测试：** `LanChatStorePersistenceTest.ackBetweenBuildAdmissionAndAttemptReservationRejectsNewDispatch`；`ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram`。
+- **硬断言：** 前一种顺序下 markAttempt=false、synthetic dispatch counter=0、attempt_count不增加；后一种顺序只允许已经完成 reservation 的发送继续。实际数据报由 TP-DF-003 的 E3 服务测试覆盖。
+- **证据：** 候选 HEAD `bd45f12aa40428142f24af1d430aad684cda1dbb`，最终 CI #4273。
+- **限制：** 本模式验证 SQLite 最终门禁；builder callback 是测试 seam，不是实际 packet builder；Route/Lease/generation 的物理设备竞态仍需相应层级测试，不得外推为 E4/E5。

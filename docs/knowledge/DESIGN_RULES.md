@@ -50,6 +50,6 @@
 - **调度要求：** 只有缺少/失效路由才触发 route refresh；若存在路由但目标因同端点冷却或预算耗尽而未准入，不能误判为无路由。一个无资格目标不得触发其他目标的昂贵构建。
 - **授权边界：** 预构建和目标准入只是资源过滤。ACK、预算、retry backoff 必须在事务性 attempt reservation 处复核；RouteBinding、Socket/Listener Lease 和 generation 必须在真实发送边界复核。
 - **多端点要求：** 新的已验证 endpoint 可以独立获得准入，但不能通过重置 durable attempt count 绕过预算。
-- **来源证据：** ZL-03 Batch A 候选 `b99889c706759cf3b71048d3d60e2521ada57d03`；CI #4270；旧版红灯 #4267；审计/验收见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+- **来源证据：** ZL-03 Batch A 候选 `bd45f12aa40428142f24af1d430aad684cda1dbb`；CI #4273；旧版红灯 #4267；审计/验收见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
 - **限制：** 同进程 E3 与 SQLite E2；无独立进程、实体设备或能耗证据。跨项目状态仍为候选。
 - **关联：** FP-DF-002、DR-DF-003、TP-DF-003、TP-DF-004。

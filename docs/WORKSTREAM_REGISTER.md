@@ -747,9 +747,9 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 
 ## 41. ZL-03 Batch A 候选修复完成（2026-12-23）
 
-- 候选分支：`test/zl03-batch-a-20261223`；最终 HEAD `b99889c706759cf3b71048d3d60e2521ada57d03`。
+- 候选分支：`test/zl03-batch-a-20261223`；最终 HEAD `bd45f12aa40428142f24af1d430aad684cda1dbb`。
 - Batch A 内容：低成本 UI 入队校验 + 最大目标 ID UDP envelope 上界检查 + 逐目标准入；最终 `markAttempt` / RouteBinding / Lease / generation 门禁保留。
-- 旧版红灯 #4267：524 Android tests 中 3 个目标服务级测试失败；最终候选 CI #4270：8/8 jobs success。
+- 旧版红灯 #4267：524 Android tests 中 3 个目标服务级测试失败；最终候选 CI #4273：8/8 jobs success。
 - E3：同进程真实 UDP Path A→Path B；E2：ACK 在 prebuild 与 attempt reservation 之间到达时最终事务门禁拒绝 dispatch。无独立进程/实体设备证据。
 - 本批只在候选分支验证，生产 runtime 未合并/未修改。没有 APK 安装或真机/能耗测试。
 - 代码成本：16 files，+1,254/-137。无 DB schema、wire protocol、依赖或新增 idle worker/timer。
