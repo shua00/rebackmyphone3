@@ -125,6 +125,6 @@ B1 仅统一 Outbox scheduler，不替代 ZL-04/ZL-05 其他修复：
 
 候选分支继续停留在 `test/zl04-target-admission-20261223`，当前 HEAD `402375538350ebd643d01e9cee5b1c829a902f3c`。未创建 PR、未合并、未 cherry-pick 到生产。
 
-下一批建议 **B2：ACK grace 后 route-refresh 判定统一**，严格区分 routeCandidates、buildAdmitted、actual UDP attempts 和 ACKed；补充“有 route candidate 但所有目标在 backoff 时不触发无效 route discovery”的负向测试。B2 完成并通过完整 CI 后再开展 B3。
+后续 B2 已在同一候选分支完成，见 `docs/repair-reviews/ZL04_B2_ACK_GRACE_ROUTE_REFRESH_20261223.md`。B2 将 routeCandidates、buildAdmitted、actual UDP attempts、ACKed 分离，并验证“有 route candidate 但目标处于 backoff 时不触发无效 route discovery”。B2 最终 CI #4317 8/8 success；下一批可评估 B3 fragment cache / protocol preflight。
 
 最终状态：`B1_IMPLEMENTED / FINAL_CI_GREEN / CANDIDATE_ONLY / NOT_MERGED / DEVICE_E4_E5_PENDING`。
