@@ -195,6 +195,114 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         assertTrue(receiverStore.allTargetsAcked(SECOND_MESSAGE_ID));
     }
 
+    @Test public void twoIndependentServicesCompleteLongFragmentOutboxAckAndInboxSession()
+            throws Exception {
+        final String messageId = "two-service-long-outbox-e2e";
+        final String body = repeat('L', 2700);
+        final long createdAtMs = System.currentTimeMillis();
+        final String receiverScope = "android:" + RECEIVER_ID;
+        assertEquals("the test body must cross the 8-fragment window boundary",
+                9, LanP2pFragments.split(body).size());
+
+        installSenderSocketAsServicePrimary();
+        assertNotEquals("sender and receiver must retain independent SQLite ledgers",
+                senderStore.getReadableDatabase().getPath(),
+                receiverStore.getReadableDatabase().getPath());
+        assertTrue("sender must durably snapshot the receiver before any send",
+                senderStore.enqueueWithRecipientSnapshot(messageId, SENDER_ID, body, createdAtMs,
+                        Collections.singletonMap(RECEIVER_ID,
+                                new InetSocketAddress(localAddress, 8888))));
+
+        // Enter the actual Service Outbox send path. The receiver's production primary
+        // listener owns UDP/8888; this Service's test-owned socket is the real UDP/8887
+        // send/ACK ingress endpoint and its packets enter the production authenticated handler.
+        invoke(sender, "sendLocalUdpMessage",
+                new Class<?>[]{String.class, String.class}, body, messageId);
+
+        java.util.Set<Integer> fragmentAcks = new java.util.HashSet<>();
+        boolean finalAckReceived = false;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline && !senderStore.allTargetsAcked(messageId)) {
+            DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
+            try {
+                senderSocket.receive(packet);
+            } catch (java.net.SocketTimeoutException timeout) {
+                continue;
+            }
+            JSONObject ack = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                    packet.getLength(), SECRET);
+            assertEquals("ACK must come from the independent receiver Service",
+                    RECEIVER_ID, ack.getString("sender_peer_id"));
+            assertEquals(messageId, ack.getString("message_id"));
+            String type = ack.getString("type");
+            if ("chat.fragment.ack".equals(type)) {
+                fragmentAcks.add(ack.getInt("fragment_index"));
+            } else if ("chat.ack".equals(type)) {
+                assertEquals("receiver must report a committed Inbox delivery",
+                        "stored", ack.getString("status"));
+                finalAckReceived = true;
+            } else {
+                fail("unexpected packet in long-message ACK session: " + type);
+            }
+            sender.handleSecondaryLanRealtimePacket(senderSocket, packet,
+                    android.os.SystemClock.elapsedRealtime(), senderContext);
+        }
+
+        assertTrue("receiver must emit all nine durable fragment ACKs across two windows",
+                fragmentAcks.size() == 9);
+        assertTrue("final authenticated chat.ack must return over the real UDP socket",
+                finalAckReceived);
+        awaitOutboxDelivered(senderStore, messageId, RECEIVER_ID);
+        assertEquals("sender's durable fragment bitmap must cover all nine fragments",
+                "111111111", senderStore.loadTargetFragmentAckBitmap(messageId, RECEIVER_ID));
+
+        assertTrue("receiver Inbox must commit before final ACK is accepted",
+                hasInboxRecord(receiverStore, RECEIVER_ID, SENDER_ID, messageId));
+        LanChatStore.IncomingMessage incoming = null;
+        for (LanChatStore.IncomingMessage item :
+                receiverStore.loadUndisplayedIncoming(receiverScope, 50)) {
+            if (messageId.equals(item.messageId)) incoming = item;
+        }
+        assertNotNull("receiver must persist the complete message in its own Inbox", incoming);
+        assertEquals("reassembled body must match the sender's original UTF-8 content",
+                body, incoming.body);
+        assertTrue("committed receiver Inbox must release its partial fragment session",
+                receiverStore.loadIncomingFragments(receiverScope, SENDER_ID, messageId,
+                        System.currentTimeMillis()).isEmpty());
+        assertTrue("only the final authenticated ACK may complete the sender target",
+                senderStore.isTargetAcked(messageId, RECEIVER_ID)
+                        && senderStore.allTargetsAcked(messageId));
+    }
+
+    private void installSenderSocketAsServicePrimary() throws Exception {
+        LanTransferPathSet pathSet = LanTransferPathSet.select(
+                Collections.<LanNetworkPath>emptyList(),
+                Collections.singletonList(path),
+                Collections.<String>emptySet());
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(pathSet);
+        LanChatListenerInstance instance = new LanChatListenerInstance(
+                pathFingerprint, senderLease.pathVersion, senderLease.resourceOwner);
+        assertTrue("test-owned sender UDP socket must attach to the exact PathVersion owner",
+                instance.attachSocket(senderSocket));
+        assertTrue("sender runtime must publish the exact current listener instance",
+                senderRuntime.installInstance(instance));
+
+        setField(sender, "activeLanChatListenerInstance", instance);
+        setField(sender, "lanChatListenerPathPlan", plan);
+        setField(sender, "rescueSocketBoundPath", path);
+        setField(sender, "lanChatBoundWifiNetwork", null);
+        setField(sender, "rescueSocketPathFingerprint", pathFingerprint);
+        setField(sender, "rescueSocketRef", senderSocket);
+        ((java.util.concurrent.atomic.AtomicLong) getField(sender, "lanSocketGeneration"))
+                .set(senderLease.generation);
+    }
+
+    private static String repeat(char value, int count) {
+        StringBuilder result = new StringBuilder(count);
+        for (int i = 0; i < count; i++) result.append(value);
+        return result.toString();
+    }
+
     private void publishPrimaryReceiverPathAndStart() throws Exception {
         LanTransferPathSet pathSet = LanTransferPathSet.select(
                 Collections.<LanNetworkPath>emptyList(),
