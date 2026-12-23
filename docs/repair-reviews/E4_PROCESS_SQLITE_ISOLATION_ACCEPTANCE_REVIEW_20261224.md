@@ -8,8 +8,9 @@
 
 - Repository: `shua00/rebackmyphone3`
 - Working branch: `integration/device-finder-mainline`
-- Accepted implementation commit: `d99f541ed485abb068669fe26927494801549588`
-- CI/environment correction commit: `d99f541ed485abb068669fe26927494801549588`
+- Initial Debug harness commit: `3b75bf26f3341381c182aa75fc18795c7403dd56`
+- UDP test packet-correlation commit: `90b3b7e0f1a4f80395940c20c4603c1ca1599888`
+- CI/KVM environment correction commit: `d99f541ed485abb068669fe26927494801549588`
 - Acceptance CI: [Run #4441](https://github.com/shua00/rebackmyphone3/actions/runs/51460964089)
 - Production branch: `feature/lan-p2p-v2-only`, verified unchanged at `dff559b8f63446e6ab8a90b5058cf5771dd0d120`.
 
