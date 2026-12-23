@@ -2027,7 +2027,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn('scheduleLanChatTask("outbox-retry-plan"', source)
         self.assertNotIn("outbox-preflight-retry-", source)
         self.assertIn("if (preparedAttemptNumber < 0)", send)
-        budget_exit = send[send.index("if (preparedAttemptNumber < 0)"):send.index("// Build immutable authenticated datagrams")]
+        budget_exit = send[send.index("if (preparedAttemptNumber < 0)"):send.index("// Resolve path-scoped route candidates")]
         self.assertNotIn("outbox-preflight-retry", budget_exit)
 
     def test_outbox_retry_planning_wakeups_are_globally_coalesced(self):
@@ -2092,7 +2092,10 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("final int batchSize = LanChatRetryPolicy.RETRY_BATCH_SIZE", recovery)
         self.assertIn("int startIndex = batchNo * batchSize", recovery)
         self.assertIn("scheduleLanChatRetryFromOutbox()", recovery)
-        self.assertIn("lanChatRetryWakeScheduled", tracking)
+        self.assertIn("lanChatRetryWakeFuture", tracking)
+        self.assertIn("lanChatRetryWakeAtMs", tracking)
+        self.assertIn("scheduleLanChatOutboxWakeAt(", tracking)
+        self.assertIn("cancelLanChatOutboxWake()", tracking)
         self.assertIn("item.retryAttempts > 0", tracking)
         self.assertIn("MAX_AUTOMATIC_RETRY_ATTEMPTS", tracking)
         self.assertIn("retryPendingLanChatMessages(true)", tracking)
@@ -2598,7 +2601,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("verifiedChatPeerSeen.remove(peerId)", cleanup)
         self.assertNotIn("lastPeerDiscoveryAt = 0L;\n                for (String peerId", cleanup)
         self.assertIn("保留已验证路由并触发有界路由刷新", cleanup)
-        self.assertIn("if (hadUdpDispatchAttempt || reachablePeerCount == 0)", cleanup)
+        self.assertIn("if (hadUdpDispatchAttempt || routeCandidatePeerCount == 0)", cleanup)
         self.assertIn("requestLanChatRetryPlan()", cleanup)
         self.assertNotIn("retryPendingLanChatMessages(false)", cleanup)
         self.assertIn("now - e.getValue() > 120_000L", send)
@@ -2627,7 +2630,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("verifiedChatPeers.isEmpty() || lastPeerDiscoveryAt", send)
         self.assertIn("expiredPeerRouteRemoved && verifiedChatPeers.isEmpty()", send)
         cleanup = extract_java_method(source, "private void completeLanChatAckWindow(")
-        fixed_target_retry = cleanup[cleanup.index("if (hadUdpDispatchAttempt || reachablePeerCount == 0)"):]
+        fixed_target_retry = cleanup[cleanup.index("if (hadUdpDispatchAttempt || routeCandidatePeerCount == 0)"):]
         self.assertIn("requestRouteRefresh = true", fixed_target_retry)
         self.assertNotIn("lastPeerDiscoveryAt = 0L", fixed_target_retry)
 
@@ -2691,8 +2694,8 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("固定目标", method)
         self.assertIn("totalPeerCount", method)
         self.assertIn("已验证路径路由", method)
-        self.assertIn("待路径验证目标", method)
-        self.assertIn("reachablePeerCount", method)
+        self.assertIn("构建准入", method)
+        self.assertIn("buildAdmittedPeerCount", method)
         # Peer-wide persisted endpoints are no longer counted as reachable routes.
 
 
@@ -2707,7 +2710,9 @@ class LanP2PCoreTests(unittest.TestCase):
         retry_start = source.index("private void scheduleLanChatRetryFromOutbox()")
         retry_end = source.index("private void transmitLocalUdpMessageInternal(", retry_start)
         retry_method = source[retry_start:retry_end]
-        self.assertIn('scheduleLanChatTask("outbox-retry"', retry_method)
+        self.assertIn("scheduleLanChatOutboxWakeAt(earliestEligibleAtMs)", retry_method)
+        self.assertIn("lanChatScheduler.schedule(", retry_method)
+        self.assertIn("lanChatRetryWakeGeneration", retry_method)
         self.assertNotIn("handler.postDelayed(", retry_method)
 
         self.assertIn('scheduleLanChatTask("peer-verified-retry"', source)
@@ -4540,14 +4545,16 @@ class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", send)
-        self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", send)
-        self.assertIn("dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint)", send)
-        self.assertIn("target.endpointIp", send)
-        self.assertIn("directed-challenge candidate by default", send)
-        self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", send)
-        self.assertNotIn("preparedCachedEndpoints", send)
-        self.assertNotIn("verifiedChatPeers.get(target.peerId)", send)
+        route_admission = extract_java_method(source, "private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(")
+        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", route_admission)
+        self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", route_admission)
+        self.assertIn("dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint)", route_admission)
+        self.assertIn("target.endpointIp", route_admission)
+        self.assertIn("Persisted SQLite endpoints are not routes by themselves", route_admission)
+        self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", route_admission)
+        self.assertNotIn("preparedCachedEndpoints", source)
+        self.assertNotIn("verifiedChatPeers.get(target.peerId)", source)
+        self.assertIn("routeSnapshot.dispatchEndpoints", send)
         self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint", send)
         self.assertIn("isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)", send)
         guard = extract_java_method(source, "private boolean isCurrentLanChatSendBinding(")
@@ -4614,7 +4621,7 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
         self.assertIn("hadUdpDispatchAttempt.set(true)", send)
         empty_recipient_burst = complete[:complete.index("} else if (persistedAllTargetsAcked)")]
         self.assertIn("lastPeerDiscoveryAt = 0L", empty_recipient_burst)
-        fixed_target_retry = complete[complete.index("if (hadUdpDispatchAttempt || reachablePeerCount == 0)"):]
+        fixed_target_retry = complete[complete.index("if (hadUdpDispatchAttempt || routeCandidatePeerCount == 0)"):]
         self.assertNotIn("lastPeerDiscoveryAt = 0L", fixed_target_retry)
         self.assertIn("requestRouteRefresh = true", fixed_target_retry)
         self.assertIn("requestLanChatRetryPlan()", complete)
@@ -4974,22 +4981,32 @@ class AndroidLanTransmitFairnessTests(unittest.TestCase):
 
 
 class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
-    def test_fixed_targets_without_a_first_udp_send_keep_a_route_probe_wakeup(self):
+    def test_fixed_targets_without_a_current_route_wait_for_recovery_events(self):
         repo_root = Path(__file__).resolve().parents[1]
         tracking = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
-        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        pending_targets = extract_java_method(store, "public boolean hasUnattemptedTargets(")
-        self.assertIn("t.attempt_count=0", pending_targets)
-        self.assertIn("t.status!='acked'", pending_targets)
-        self.assertIn("'delivered','expired','waiting_peers','retry_paused'", pending_targets)
-
+        planner = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatOutboxWakePlanner.java").read_text(encoding="utf-8")
         scheduler = extract_java_method(tracking, "private void scheduleLanChatRetryFromOutbox(")
-        self.assertIn("store.hasUnattemptedTargets(item.messageId)", scheduler)
-        self.assertIn("hasUnattemptedRouteTargets", scheduler)
-        self.assertIn("LanChatRetryPolicy.outboxRetryWakeDelayMs(", scheduler)
-        self.assertIn("if (minimumAttempts == Integer.MAX_VALUE && !hasUnattemptedRouteTargets) return", scheduler)
-        self.assertIn("markAttempt()", scheduler)
-        self.assertIn("has correctly not consumed a delivery attempt", scheduler)
+        self.assertIn("hasFreshLanChatPeerRoute(target.peerId)", scheduler)
+        self.assertIn("peersWithoutFreshRoutes", scheduler)
+        self.assertIn("LanChatOutboxWakePlanner.earliestTargetRetryAtMs(", scheduler)
+        self.assertNotIn("store.hasUnattemptedTargets(item.messageId)", scheduler)
+        self.assertNotIn("hasUnattemptedRouteTargets", scheduler)
+        self.assertIn("earliestEligibleAtMs == Long.MAX_VALUE", scheduler)
+        self.assertIn("earliestRouteProbeAtMs(", scheduler)
+        self.assertIn("scheduleLanChatOutboxWakeAt(earliestEligibleAtMs)", scheduler)
+        self.assertIn("cancelLanChatOutboxWake()", tracking)
+        self.assertIn("OUTBOX_ROUTE_PROBE_INTERVAL_MS", tracking)
+        self.assertIn("lanChatRouteProbeLastAtMs", tracking)
+        self.assertIn("lanChatRetryWakeFuture.cancel(false)", tracking)
+        self.assertIn("low-frequency", planner.lower())
+        self.assertIn("target.lastAttemptAtMs", planner)
+        self.assertIn("retryDelayAfterAttemptMs(target.attemptCount)", planner)
+
+    def test_scheduler_loads_the_complete_bounded_pending_set_for_earliest_deadline(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        load_pending = extract_java_method(store, "public List<PendingMessage> loadPending(")
+        self.assertIn("Math.min(MAX_PENDING_MESSAGES, limit)", load_pending)
 
     def test_android_lan_chat_requires_current_wifi_socket_before_charging_attempt(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -5062,8 +5079,9 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertLess(lock, call)
         self.assertNotIn("InetAddress.getByName(target.endpointIp)", send)
         self.assertNotIn("preparedCachedEndpoints", source)
-        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", internal)
-        self.assertIn("target.endpointIp", internal)
+        route_admission = extract_java_method(source, "private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(")
+        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", route_admission)
+        self.assertIn("target.endpointIp", route_admission)
         self.assertIn("lanChatProbeExecutor.execute(", internal)
         resolve = internal.index("InetAddress.getByName(challengeIp)")
         probe = internal.index("lanChatProbeExecutor.execute(", internal.index("int directedChallenges"))
@@ -5097,16 +5115,61 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessage(")
         internal = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        self.assertLess(send.index("buildAuthenticatedLanChatPacket("), send.index("lanChatTransmitLock.lock()"))
+        self.assertLess(send.index("LanChatTargetBuildAdmission.buildEligibleTargets("),
+                        send.index("lanChatTransmitLock.lock()"))
+        admission_index = send.index("LanChatTargetBuildAdmission.buildEligibleTargets(")
+        self.assertLess(admission_index,
+                        send.index("buildAuthenticatedLanChatPacket(", admission_index))
         self.assertIn("preparedPeerPackets.put(target.peerId", send)
         self.assertLess(send.index("buildAuthenticatedLanChatPacket("),
                         send.index("store.recordOutboxAttempt(messageId)"))
         self.assertIn("P2P authenticated packet prebuild", send)
+        self.assertIn("candidateRouteSnapshot.dispatchEndpoints", send)
+        self.assertIn("preparedRouteSnapshot", send)
         self.assertIn("preparedBroadcastData = buildAuthenticatedLanChatPacket(", send)
         self.assertIn("preparedPeerPackets.get(peerId)", internal)
         self.assertIn("new DatagramPacket(preparedBroadcastData, preparedBroadcastData.length,", internal)
         self.assertNotIn("buildAuthenticatedLanChatPacket(", internal)
         self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\");", internal)
+
+    def test_android_target_packet_build_is_after_per_peer_route_ack_and_retry_admission(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        service = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        admission = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatTargetBuildAdmission.java").read_text(encoding="utf-8")
+        retry = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java").read_text(encoding="utf-8")
+        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        send = extract_java_method(service, "private void transmitLocalUdpMessage(final String message, final String messageId)")
+        ui_entry = extract_java_method(service, "private void sendLocalUdpMessage(final String message)")
+        internal = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
+        builder_gate = extract_java_method(admission, "static <T> Result buildEligibleTargets(")
+        self.assertLess(send.index("resolveLanChatTargetRoutes("), send.index("buildEligibleTargets("))
+        admission_index = send.index("buildEligibleTargets(")
+        self.assertLess(admission_index,
+                        send.index("buildAuthenticatedLanChatPacket(", admission_index))
+        self.assertIn("endpoint == null || endpoint.getAddress() == null", builder_gate)
+        self.assertIn("access.isAcked(peerId)", builder_gate)
+        self.assertIn("LanChatRetryPolicy.isTargetBuildEligible(", builder_gate)
+        self.assertIn("builder.build(target, endpoint)", builder_gate)
+        self.assertIn("last_attempt_endpoint,last_attempt_at", store)
+        self.assertIn("static boolean isTargetBuildEligible(", retry)
+        self.assertIn("routeSnapshot.dispatchEndpoints", internal)
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint", internal)
+        self.assertIn("isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)", internal)
+        self.assertIn("LanP2pFragments.validateMessageBody(message)", ui_entry)
+        self.assertIn("LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(getUniqueDeviceId(), messageId)", ui_entry)
+        self.assertNotIn("buildAuthenticatedLanChatFragmentPackets", ui_entry)
+        protocol = (repo_root / "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java").read_text(encoding="utf-8")
+        envelope = extract_java_method(protocol, "public static int validateWorstCaseChatFragmentEnvelope(")
+        self.assertIn("maxPeerIdBudgetProbe()", envelope)
+        self.assertIn("jsonFieldSize(", envelope)
+        self.assertIn("jsonQuotedUtf8Length(", envelope)
+        self.assertNotIn("JSONObject", envelope)
+        self.assertNotIn("canonical(", envelope)
+        self.assertNotIn("hmac(", envelope)
+        self.assertNotIn("encode(", envelope)
+        self.assertNotIn("Base64.getEncoder", envelope)
+        self.assertNotIn("Base64.encodeToString", envelope)
+        self.assertNotIn("LanP2pFragments.split(", envelope)
 
     def test_android_internal_sender_uses_preloaded_target_snapshot_timing(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -5252,7 +5315,8 @@ class LanP2PEnvelopeBudgetParityTests(unittest.TestCase):
         server = (repo_root / "server2.py").read_text(encoding="utf-8")
         self.assertIn("MAX_PEER_ID_BYTES = 128", protocol)
         self.assertIn("MAX_PEER_ID_BYTES = 128", python_core)
-        self.assertIn("LanP2pProtocol.maxPeerIdBudgetProbe()", service)
+        self.assertIn("LanP2pFragments.validateMessageBody(message)", service)
+        self.assertNotIn("LanP2pProtocol.maxPeerIdBudgetProbe()", service)
         self.assertIn("build_authenticated_chat_fragment_packets(", server)
         self.assertIn("max_peer_id_budget_probe()", server)
         self.assertIn("validatePeerId(packet, \"target_peer_id\")", protocol)
@@ -6374,6 +6438,9 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         sender = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
         builder = extract_java_method(source, "private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(")
+        uncached_builder = extract_java_method(source, "private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPacketsUncached(")
+        continuation = extract_java_method(source, "private void advanceLanChatFragmentWindow(")
+        cache_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatFragmentPacketCache.java").read_text(encoding="utf-8")
         handler = extract_java_method(source, "private boolean handleAuthenticatedLanPacket(")
         ack = extract_java_method(source, "private void processAuthenticatedLanChatFragmentAck(")
         self.assertIn("preparedPeerFragmentPackets", sender)
@@ -6388,8 +6455,16 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
             self.assertLessEqual(first_missing - aligned_start, 7)
             self.assertLessEqual(min(1024, aligned_start + 8) - aligned_start, 8)
         self.assertIn("CHAT_FRAGMENT_COMPLETION_PROBE", sender)
-        self.assertIn("LanP2pFragments.split(body)", builder)
-        self.assertIn("LanP2pProtocol.MAX_DATAGRAM_BYTES", builder)
+        self.assertIn("lanChatFragmentPacketCache.getOrBuild(", builder)
+        self.assertIn("buildAuthenticatedLanChatFragmentPacketsUncached(", builder)
+        self.assertIn("buildAuthenticatedLanChatFragmentPackets(", continuation)
+        self.assertIn("LanP2pFragments.split(body)", uncached_builder)
+        self.assertIn("LanP2pProtocol.MAX_DATAGRAM_BYTES", uncached_builder)
+        self.assertIn("targetPeerId", cache_source)
+        self.assertIn("MAX_ENTRIES = 8", cache_source)
+        self.assertIn("MAX_BYTES = 4L * 1024L * 1024L", cache_source)
+        self.assertIn("TTL_MS = 30L * 60L * 1000L", cache_source)
+        self.assertIn("expireLocked(", cache_source)
         self.assertIn('"chat.fragment.ack".equals(type)', handler)
         self.assertIn("acknowledgeTargetFragment(", ack)
         self.assertIn("matchesExpectedAckEndpoint(", ack)
