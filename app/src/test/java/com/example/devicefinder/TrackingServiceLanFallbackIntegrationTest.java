@@ -408,10 +408,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertNotNull("the test sender must use the current Path A dispatch context", ingress);
             LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
             long now = android.os.SystemClock.elapsedRealtime();
-            InetSocketAddress peerEndpoint = new InetSocketAddress(
-                    peerSocket.getLocalAddress(), peerSocket.getLocalPort());
-            registry.recordVerifiedPeer(PEER_ID, primaryFingerprint, peerEndpoint,
-                    now, now + 120000L);
+            // Path A keeps the fixture's original 192.168.50.11 endpoint; its injected
+            // send failure is intentional. Path B's independently verified endpoint points
+            // at the real CI peer socket, so the two paths exercise distinct endpoint leases.
             // Path B's test interface shares the CI runner's LAN subnet so its real
             // receive filter admits the UDP peer source. Interface identity remains distinct
             // (wlan0 vs wlan1); the sender socket redirects to the peer emulator locally.
