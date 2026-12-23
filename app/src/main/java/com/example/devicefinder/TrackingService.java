@@ -6803,6 +6803,8 @@ public class TrackingService extends Service implements LocationListener {
 
     private void retryPendingLanChatMessagesForPeer(String peerId) {
         if (peerId == null || peerId.isEmpty() || serviceDestroyed) return;
+        // A verified peer-specific recovery event bypasses only this peer's probe cooldown.
+        synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.remove(peerId); }
         lanChatPeerRecoveryEvents.add(peerId);
         retryPendingLanChatMessages(false);
     }
@@ -6817,7 +6819,11 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void retryPendingLanChatMessages(boolean recoveryEvent) {
         cancelLanChatOutboxWake();
-        if (recoveryEvent) lanChatRecoveryEventPending.set(true);
+        if (recoveryEvent) {
+            lanChatRecoveryEventPending.set(true);
+            // A genuine global path/listener recovery is an explicit probe permission.
+            synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.clear(); }
+        }
         if (serviceDestroyed || !lanChatRetryInFlight.compareAndSet(false, true)) return;
         // Capture the route-refresh wake, but restore it if executor admission or this batch fails.
         // Events arriving after this snapshot remain set for the next serialized batch.
@@ -7335,15 +7341,8 @@ public class TrackingService extends Service implements LocationListener {
      */
     // TS 2026-12-23 B1: coalesced deadline wake; no Handler polling or per-message timer.
     private void onLanChatOutboxWake() {
-        long now = System.currentTimeMillis();
-        synchronized (lanChatRouteProbeLock) {
-            for (java.util.Map.Entry<String, Long> entry : lanChatRouteProbeLastAtMs.entrySet()) {
-                long last = entry.getValue() == null ? 0L : entry.getValue();
-                if (last > 0L && now - last >= LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS) {
-                    entry.setValue(now);
-                }
-            }
-        }
+        // Do not advance probe timestamps here: the retry's directed-challenge admission
+        // gate must observe the expired deadline and reserve the actual per-peer probe.
         retryPendingLanChatMessages();
     }
 
@@ -7360,6 +7359,7 @@ public class TrackingService extends Service implements LocationListener {
                     store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
             long earliestEligibleAtMs = Long.MAX_VALUE;
             java.util.Set<String> activePeers = new java.util.HashSet<>();
+            java.util.Set<String> probeCandidatePeers = new java.util.HashSet<>();
             java.util.Set<String> peersWithFreshRoutes = new java.util.HashSet<>();
             java.util.List<LanChatStore.Target> allTargets = new java.util.ArrayList<>();
             for (LanChatStore.PendingMessage item : pending) {
@@ -7380,13 +7380,16 @@ public class TrackingService extends Service implements LocationListener {
                     if (target == null || target.peerId == null || "acked".equals(target.status)
                             || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS) continue;
                     activePeers.add(target.peerId);
+                    if (LanChatOutboxWakePlanner.hasProbeEndpoint(target)) {
+                        probeCandidatePeers.add(target.peerId);
+                    }
                     if (!peersWithFreshRoutes.contains(target.peerId)
                             && hasFreshLanChatPeerRoute(target.peerId)) peersWithFreshRoutes.add(target.peerId);
                 }
             }
             synchronized (lanChatRouteProbeLock) {
-                lanChatRouteProbeLastAtMs.keySet().retainAll(activePeers);
-                for (String peerId : activePeers) {
+                lanChatRouteProbeLastAtMs.keySet().retainAll(probeCandidatePeers);
+                for (String peerId : probeCandidatePeers) {
                     if (peersWithFreshRoutes.contains(peerId)) {
                         lanChatRouteProbeLastAtMs.remove(peerId);
                     } else if (!lanChatRouteProbeLastAtMs.containsKey(peerId)) {
@@ -7667,6 +7670,16 @@ public class TrackingService extends Service implements LocationListener {
             }
             final String challengeIp = target.endpointIp;
             final int challengePort = target.endpointPort;
+            final long challengeProbeAtMs = System.currentTimeMillis();
+            final Long previousProbeAtMs;
+            synchronized (lanChatRouteProbeLock) {
+                previousProbeAtMs = lanChatRouteProbeLastAtMs.get(challengePeerId);
+                if (!LanChatOutboxWakePlanner.shouldProbePeerNow(previousProbeAtMs, challengeProbeAtMs)) {
+                    pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
+                    continue;
+                }
+                lanChatRouteProbeLastAtMs.put(challengePeerId, challengeProbeAtMs);
+            }
             final long challengeQueuedAt = android.os.SystemClock.elapsedRealtime();
             try {
                 lanChatProbeExecutor.execute(() -> {
@@ -7704,6 +7717,13 @@ public class TrackingService extends Service implements LocationListener {
                 directedChallenges++;
             } catch (java.util.concurrent.RejectedExecutionException rejected) {
                 pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
+                synchronized (lanChatRouteProbeLock) {
+                    Long reservedAt = lanChatRouteProbeLastAtMs.get(challengePeerId);
+                    if (reservedAt != null && reservedAt.longValue() == challengeProbeAtMs) {
+                        if (previousProbeAtMs == null) lanChatRouteProbeLastAtMs.remove(challengePeerId);
+                        else lanChatRouteProbeLastAtMs.put(challengePeerId, previousProbeAtMs);
+                    }
+                }
                 FileLogger.log(this, "CHAT", "P2P directed challenge queue full peer=" + challengePeerId);
             }
         }

@@ -23,6 +23,15 @@ final class LanChatOutboxWakePlanner {
         }
         return earliest;
     }
+    static boolean hasProbeEndpoint(LanChatStore.Target target) {
+        if (target == null || target.endpointIp == null || target.endpointIp.isEmpty()) return false;
+        return target.endpointPort == 8888 || target.endpointPort == 8887
+                || target.endpointPort == 8889 || target.endpointPort == 8890;
+    }
+    static boolean shouldProbePeerNow(Long lastProbeAtMs, long nowMs) {
+        return lastProbeAtMs == null || lastProbeAtMs <= 0L
+                || nowMs - lastProbeAtMs >= LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS;
+    }
     static long earliestRouteProbeAtMs(List<LanChatStore.Target> targets, Set<String> fresh,
             java.util.Map<String, Long> lastProbeAtMs, long now) {
         if (targets == null || targets.isEmpty()) return Long.MAX_VALUE;
@@ -30,6 +39,7 @@ final class LanChatOutboxWakePlanner {
         for (LanChatStore.Target target : targets) {
             if (target == null || target.peerId == null || "acked".equals(target.status)
                     || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS
+                    || !hasProbeEndpoint(target)
                     || (fresh != null && fresh.contains(target.peerId))) continue;
             Long last = lastProbeAtMs == null ? null : lastProbeAtMs.get(target.peerId);
             long baseline = last == null || last <= 0L ? now : last;

@@ -5028,6 +5028,12 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatOutboxWakePlanner.java"
         ).read_text(encoding="utf-8")
         self.assertIn("OUTBOX_RETRY_FIRST_DELAY_MS", planner)
+        self.assertIn("shouldProbePeerNow", planner)
+        challenge_flow = extract_java_method(tracking, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("LanChatOutboxWakePlanner.shouldProbePeerNow", challenge_flow)
+        self.assertIn("lanChatRouteProbeLastAtMs.put(challengePeerId, challengeProbeAtMs)", challenge_flow)
+        self.assertIn("lanChatRouteProbeLastAtMs.clear()", tracking)
+        self.assertIn("lanChatRouteProbeLastAtMs.remove(peerId)", tracking)
 
     def test_android_lan_chat_requires_current_wifi_socket_before_charging_attempt(self):
         repo_root = Path(__file__).resolve().parents[1]
