@@ -981,7 +981,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     new String[]{String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
                             String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
                             String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
-                            String.valueOf(Math.max(1, Math.min(50, limit)))});
+                            String.valueOf(Math.max(1, Math.min(MAX_PENDING_MESSAGES, limit)))});
             while (c.moveToNext()) result.add(new PendingMessage(
                     c.getString(0), c.getString(1), c.getString(2), c.getLong(3),
                     c.getString(4), c.getInt(5)));

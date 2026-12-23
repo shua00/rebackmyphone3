@@ -7330,34 +7330,51 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void scheduleLanChatRetryFromOutbox() {
         // The active batch re-arms the scheduler from its finally block after releasing this guard.
-        // Do not enqueue timer callbacks that will only fail the single-flight CAS.
         if (serviceDestroyed || lanChatRetryInFlight.get() || lanChatRetryWakeScheduled.get()) return;
         if (!hasUsableWifiLanPath()) return;
         DatagramSocket socket = rescueSocketRef;
         LanChatStore store = lanChatStore;
         if (socket == null || socket.isClosed() || store == null) return;
         try {
-            List<LanChatStore.PendingMessage> pending = store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
-            int minimumAttempts = Integer.MAX_VALUE;
-            boolean hasUnattemptedRouteTargets = false;
+            final long now = System.currentTimeMillis();
+            final List<LanChatStore.PendingMessage> pending =
+                    store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
+            long earliestEligibleAtMs = Long.MAX_VALUE;
             for (LanChatStore.PendingMessage item : pending) {
-                if (item.retryAttempts > 0) {
-                    minimumAttempts = Math.min(minimumAttempts, item.retryAttempts);
-                } else if (store.hasUnattemptedTargets(item.messageId)) {
-                    // No route means markAttempt() has correctly not consumed a delivery attempt.
-                    // Still schedule a bounded re-challenge, otherwise a lost first peer.ack can
-                    // strand a durable fixed target until an unrelated network event occurs.
-                    hasUnattemptedRouteTargets = true;
+                if (item == null || item.messageId == null) continue;
+                List<LanChatStore.Target> targets = store.loadTargets(item.messageId);
+                if (targets.isEmpty()) {
+                    // Compatibility for pre-target legacy rows only. New fixed-recipient
+                    // messages are scheduled from their own target attempt deadlines below.
+                    if (item.retryAttempts > 0) {
+                        long legacyDelay = LanChatRetryPolicy.outboxRetryWakeDelayMs(
+                                item.retryAttempts, false);
+                        long legacyDeadline = now > Long.MAX_VALUE - legacyDelay
+                                ? Long.MAX_VALUE : now + legacyDelay;
+                        earliestEligibleAtMs = Math.min(earliestEligibleAtMs, legacyDeadline);
+                    }
+                    continue;
                 }
+                java.util.Set<String> peersWithFreshRoutes = new java.util.HashSet<>();
+                for (LanChatStore.Target target : targets) {
+                    if (target == null || target.peerId == null
+                            || "acked".equals(target.status)
+                            || target.attemptCount <= 0
+                            || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS) {
+                        continue;
+                    }
+                    // A missing route is event-driven: Network/Path/Peer recovery wakes
+                    // only the affected work. Never poll an unrouteable target.
+                    if (hasFreshLanChatPeerRoute(target.peerId)) {
+                        peersWithFreshRoutes.add(target.peerId);
+                    }
+                }
+                long targetDeadline = LanChatOutboxWakePlanner.earliestTargetRetryAtMs(
+                        targets, peersWithFreshRoutes);
+                earliestEligibleAtMs = Math.min(earliestEligibleAtMs, targetDeadline);
             }
-            if (minimumAttempts == Integer.MAX_VALUE && !hasUnattemptedRouteTargets) return;
-            // loadPending() excludes messages that exhausted this epoch's finite send budget.
-            // Their SQLite rows and unacked target records remain intact for recovery events.
-            // Empty discovery snapshots are finalized separately as waiting_peers.
-            // Scheduler wake cadence is a policy decision, not a durable delivery attempt.
-            // Fixed targets without a verified route get a bounded route-probe wake.
-            final long delayMs = LanChatRetryPolicy.outboxRetryWakeDelayMs(
-                    minimumAttempts, hasUnattemptedRouteTargets);
+            if (earliestEligibleAtMs == Long.MAX_VALUE) return;
+            final long delayMs = Math.max(1L, earliestEligibleAtMs - now);
             if (!lanChatRetryWakeScheduled.compareAndSet(false, true)) return;
             boolean scheduled = scheduleLanChatTask("outbox-retry", () -> {
                 lanChatRetryWakeScheduled.set(false);
