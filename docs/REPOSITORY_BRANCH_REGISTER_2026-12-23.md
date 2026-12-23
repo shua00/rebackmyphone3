@@ -231,3 +231,23 @@ B3 增加 message-scoped immutable PreparedMessage 与 bounded lazy fragment pay
 Run #4329 两个旧契约失败，Run #4336 一个旧调用层级断言失败；更新后 Run #4338 精确 final SHA 8/8 success。Python 617/1 skipped；Windows/Ubuntu simulator、Rescue2、socket binding、Android unit/debug/release 成功。Artifact 17656255228，846,106 bytes，SHA256 c526f96eb123102be9afc1f2f9df25f2655206752a1746184c645e7911b6ca45，未安装。
 
 一次 test file 创建遗漏 branch 参数，短暂落入 main 后立即删除，当前 main 树已确认无残留；无生产 authoritative branch runtime 变化。详见 B3 专项报告。#4029 最终 ACK/Outbox terminal state 与 E4/E5 仍 pending；下一批 B4。
+
+
+## §12 B4 mixed-target / Path-A→Path-B Service integration 增量（2026-12-23）
+
+| 项目 | 最新值 |
+|---|---|
+| 候选分支 | `test/zl04-target-admission-20261223` |
+| B4 base | `e02b90751a1e1c5ae9196bbed38303411ae51c51` |
+| 最新候选 HEAD / tested SHA | `c43d193b634794f2388739be128c7a3ff96a2cec` |
+| compare | ahead 1 / behind 0 |
+| changed files | 1 test file，+67/-0；生产 runtime 0 |
+| CI | Run #4339 / `51317986843`，8/8 jobs success |
+| Artifact | `17654444647`，845,883 bytes，未安装 |
+| PR | 未创建；未合并 |
+
+B4 新增 Service-level mixed-target 回归：ACKed target 不重发；有效 Path A 发送失败后，经生产 failure handler 转入 Path B 真实 loopback UDP；无路由/backoff target 不增加 attempt；UDP send 不冒充 final chat.ack；Outbox 不提前 terminal。已有 stale DispatchContext/replacement Lease generation fencing 与 target dispatch gate 测试继续执行。
+
+Run #4339 Python 617/1 skipped；Android unit/debug/release slim、Windows/Ubuntu simulator、Rescue2 model、Windows socket binding 均成功。本轮无 CI failure/rerun。详见 `docs/repair-reviews/ZL04_B4_MIXED_TARGET_PATH_A_TO_B_INTEGRATION_20261223.md`。
+
+候选-only，无生产 runtime 修改、无 APK 安装或设备验收。#4029 final ACK/Outbox terminal state、E4/E5 仍 pending；B1 双 Service UDP timeout 观察项保留。
