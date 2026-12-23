@@ -170,7 +170,20 @@ public class TrackingServiceLanFallbackIntegrationTest {
         send.invoke(service, "mixed recipient integration", mixedMessageId);
 
         DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
-        receiver.receive(received);
+        try {
+            receiver.receive(received);
+        } catch (java.net.SocketTimeoutException timeout) {
+            LanChatStore.Target active = null;
+            for (LanChatStore.Target item : store.loadTargets(mixedMessageId)) {
+                if (PEER_ID.equals(item.peerId)) active = item;
+            }
+            System.err.println("MIXED Path B timeout activeTarget="
+                    + (active == null ? "missing" : active.status + "/" + active.attemptCount
+                            + "/" + active.lastAttemptEndpoint)
+                    + " pathAAttempts=" + ((FailingDatagramSocket) primarySocket).attemptedPayloadCount()
+                    + " pathBDelivered=" + ((RedirectingDatagramSocket) fallbackSocket).deliveredPayloadCount());
+            throw timeout;
+        }
         String payload = new String(received.getData(), received.getOffset(),
                 received.getLength(), StandardCharsets.UTF_8);
         assertTrue("only the live fixed target should receive the Path B packet",
@@ -512,6 +525,16 @@ public class TrackingServiceLanFallbackIntegrationTest {
             }
             assertTrue("the reverse UDP receive chain must durably commit the reassembled Inbox message",
                     inboxCommitted);
+            android.database.Cursor inboxTimestamp = store.getReadableDatabase().rawQuery(
+                    "SELECT created_at_ms FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{receiverScope, PEER_ID, longMessageId});
+            try {
+                assertTrue("the committed Inbox row must remain queryable", inboxTimestamp.moveToFirst());
+                assertEquals("Inbox creation time must preserve the sender's fragment-session identity",
+                        completionProbe.getLong("created_at_ms"), inboxTimestamp.getLong(0));
+            } finally {
+                inboxTimestamp.close();
+            }
             assertTrue("all durable fragments must be released after Inbox commit",
                     store.loadIncomingFragments(receiverScope, PEER_ID, longMessageId,
                             android.os.SystemClock.elapsedRealtime()).isEmpty());
@@ -575,6 +598,13 @@ public class TrackingServiceLanFallbackIntegrationTest {
             }
             JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
                     packet.getLength(), "your_private_secret_key");
+            if ("chat.ack".equals(decoded.optString("type"))
+                    && messageId.equals(decoded.optString("message_id"))) {
+                // TS 2026-12-23 B3.1-C: this helper deliberately drops the first final ACK
+                // to model UDP loss; the completion probe must recover it from durable Inbox.
+                System.err.println("B3.1-C simulated loss of first final chat.ack message=" + messageId);
+                continue;
+            }
             if ("chat.fragment".equals(decoded.optString("type"))
                     && messageId.equals(decoded.optString("message_id"))
                     && decoded.optInt("fragment_index", -1) == expectedIndex) return decoded;
