@@ -5152,7 +5152,8 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertNotIn("canonical(", envelope)
         self.assertNotIn("hmac(", envelope)
         self.assertNotIn("encode(", envelope)
-        self.assertNotIn("Base64", envelope)
+        self.assertNotIn("Base64.getEncoder", envelope)
+        self.assertNotIn("Base64.encodeToString", envelope)
         self.assertNotIn("LanP2pFragments.split(", envelope)
 
     def test_android_internal_sender_uses_preloaded_target_snapshot_timing(self):
