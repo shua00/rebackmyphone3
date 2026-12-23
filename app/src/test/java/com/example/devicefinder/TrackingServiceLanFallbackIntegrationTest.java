@@ -434,6 +434,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
             JSONObject continuation = receivePeerFragment(peerSocket, longMessageId, 8);
             assertEquals("the next window must contain only fragment 8",
                     8, continuation.getInt("fragment_index"));
+            drainPeerSocket(peerSocket);
 
             sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
                     longMessageId, 8);
@@ -469,6 +470,23 @@ public class TrackingServiceLanFallbackIntegrationTest {
             peerSocket.close();
             ((RedirectingDatagramSocket) fallbackSocket).redirectTo(
                     InetAddress.getByName("127.0.0.1"), receiver.getLocalPort());
+        }
+    }
+
+    private static void drainPeerSocket(DatagramSocket peerSocket) throws Exception {
+        int previousTimeout = peerSocket.getSoTimeout();
+        peerSocket.setSoTimeout(1);
+        try {
+            while (true) {
+                DatagramPacket stale = new DatagramPacket(new byte[4096], 4096);
+                try {
+                    peerSocket.receive(stale);
+                } catch (java.net.SocketTimeoutException drained) {
+                    return;
+                }
+            }
+        } finally {
+            peerSocket.setSoTimeout(previousTimeout);
         }
     }
 
