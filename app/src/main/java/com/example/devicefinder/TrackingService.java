@@ -7718,63 +7718,13 @@ public class TrackingService extends Service implements LocationListener {
         }
         routeProbeMs = Math.max(0L, android.os.SystemClock.elapsedRealtime()
                 - routeProbeStartedAt);
-        java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints = new java.util.HashMap<>();
+        LanChatTargetRouteSnapshot routeSnapshot = resolveLanChatTargetRoutes(
+                messageId, savedTargets, store, socket, socketGeneration);
+        java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints =
+                routeSnapshot.dispatchEndpoints;
         java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings =
-                new java.util.HashMap<>();
-        java.util.Set<String> verifiedRoutePeerIds = new java.util.HashSet<>();
-        final String preferredChatPath = rescueSocketPathFingerprint;
-        final long routeLookupNow = android.os.SystemClock.elapsedRealtime();
-        for (LanChatStore.Target target : savedTargets) {
-            if (target == null || target.peerId == null || "acked".equals(target.status)
-                    || store.isTargetAcked(messageId, target.peerId)) continue;
-            // The selector preserves the O(1) single-listener fast path. It only enumerates
-            // peer routes when multiple listeners are actually registered; path authentication
-            // and the captured socket/generation remain attached to the selected binding.
-            LanChatPathRegistry.RouteBinding liveBinding =
-                    LanAdaptiveRouteSelector.selectPrimaryBinding(
-                            lanChatPathRegistry, target.peerId, preferredChatPath, routeLookupNow);
-            if (liveBinding != null && lanChatPathRegistry.isCurrentBinding(liveBinding)) {
-                dispatchBindings.put(target.peerId, liveBinding);
-                dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint);
-                verifiedRoutePeerIds.add(target.peerId);
-                continue;
-            }
-            // The SQLite endpoint is a directed-challenge candidate by default; only the
-            // narrowly guarded single-listener case below may reuse it for chat payloads.
-            // Compatibility fallback is deliberately narrow: the durable peer row must
-            // carry the exact current Path Generation, the listener must be the only active
-            // chat path, and the endpoint must still be on that path's IPv4 subnet.
-            // Multi-listener topologies continue to require a live path-scoped RouteBinding.
-            LanChatListenerRuntime.Lease cachedLease = preferredChatPath == null
-                    ? null : lanChatListenerRuntime.get(preferredChatPath);
-            LanChatListenerPathPlan cachedPlan = lanChatListenerPathPlan;
-            LanNetworkPath cachedPath = cachedPlan == null ? null : cachedPlan.primary();
-            java.net.Inet4Address cachedPeerAddress =
-                    LanChatCachedRoutePolicy.parseIpv4Literal(target.endpointIp);
-            long cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null
-                    ? socketGeneration : cachedLease.pathVersion.pathGeneration;
-            boolean singleCurrentListener = cachedLease != null && cachedPath != null
-                    && lanChatListenerRuntime.unicastListenerCount() == 1
-                    && lanChatPathRegistry.unicastListenerCount() == 1
-                    && cachedLease.socket == socket
-                    && cachedLease.generation == cachedPathGeneration
-                    && cachedLease.pathFingerprint.equals(preferredChatPath)
-                    && cachedPath.diagnosticFingerprint().equals(preferredChatPath)
-                    && lanChatListenerRuntime.isCurrent(cachedLease)
-                    && isCurrentLanChatSocket(socket, socketGeneration);
-            boolean durableCurrentRoute = cachedPeerAddress != null && target.endpointPort > 0
-                    && store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
-                            target.endpointPort, System.currentTimeMillis(),
-                            preferredChatPath, cachedPathGeneration, serviceInstanceId);
-            if (LanChatCachedRoutePolicy.isEligible(singleCurrentListener, durableCurrentRoute,
-                    cachedPath == null ? null : cachedPath.localAddress,
-                    cachedPath == null ? 0 : cachedPath.prefixLength, cachedPeerAddress)) {
-                dispatchEndpoints.put(target.peerId, new java.net.InetSocketAddress(
-                        cachedPeerAddress, target.endpointPort));
-                FileLogger.logD("CHAT", "P2P single-listener cached route fallback peer="
-                        + target.peerId + " path=" + preferredChatPath);
-            }
-        }
+                routeSnapshot.dispatchBindings;
+        java.util.Set<String> verifiedRoutePeerIds = routeSnapshot.verifiedRoutePeerIds;
         java.util.Set<String> awaitingPeerIds = java.util.Collections.newSetFromMap(
                 new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
         awaitingPeerIds.addAll(dispatchEndpoints.keySet());
@@ -8994,6 +8944,87 @@ public class TrackingService extends Service implements LocationListener {
      * exist in the path-scoped registry for at least one current listener before it may
      * suppress discovery or a directed challenge.
      */
+    /** Immutable-by-convention read-only route admission snapshot for one message target set. */
+    private static final class LanChatTargetRouteSnapshot {
+        final java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints;
+        final java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings;
+        final java.util.Set<String> verifiedRoutePeerIds;
+
+        LanChatTargetRouteSnapshot(
+                java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints,
+                java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings,
+                java.util.Set<String> verifiedRoutePeerIds) {
+            this.dispatchEndpoints = java.util.Collections.unmodifiableMap(
+                    new java.util.HashMap<>(dispatchEndpoints));
+            this.dispatchBindings = java.util.Collections.unmodifiableMap(
+                    new java.util.HashMap<>(dispatchBindings));
+            this.verifiedRoutePeerIds = java.util.Collections.unmodifiableSet(
+                    new java.util.HashSet<>(verifiedRoutePeerIds));
+        }
+    }
+
+    /**
+     * Capture the same live RouteBinding and narrowly guarded cached-route candidates used by
+     * the existing dispatch path. This is advisory only: send boundaries must revalidate the
+     * binding, listener lease, socket generation and durable route again.
+     */
+    private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(
+            String messageId, java.util.List<LanChatStore.Target> savedTargets,
+            LanChatStore store, DatagramSocket socket, long socketGeneration) {
+        java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints = new java.util.HashMap<>();
+        java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings =
+                new java.util.HashMap<>();
+        java.util.Set<String> verifiedRoutePeerIds = new java.util.HashSet<>();
+        final String preferredChatPath = rescueSocketPathFingerprint;
+        final long routeLookupNow = android.os.SystemClock.elapsedRealtime();
+        for (LanChatStore.Target target : savedTargets) {
+            if (target == null || target.peerId == null || "acked".equals(target.status)
+                    || store.isTargetAcked(messageId, target.peerId)) continue;
+            // Keep the production selector's O(1) single-listener fast path and path-scoped binding.
+            LanChatPathRegistry.RouteBinding liveBinding =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(
+                            lanChatPathRegistry, target.peerId, preferredChatPath, routeLookupNow);
+            if (liveBinding != null && lanChatPathRegistry.isCurrentBinding(liveBinding)) {
+                dispatchBindings.put(target.peerId, liveBinding);
+                dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint);
+                verifiedRoutePeerIds.add(target.peerId);
+                continue;
+            }
+            // A SQLite endpoint is chat-eligible only under the existing strict single-listener gate.
+            LanChatListenerRuntime.Lease cachedLease = preferredChatPath == null
+                    ? null : lanChatListenerRuntime.get(preferredChatPath);
+            LanChatListenerPathPlan cachedPlan = lanChatListenerPathPlan;
+            LanNetworkPath cachedPath = cachedPlan == null ? null : cachedPlan.primary();
+            java.net.Inet4Address cachedPeerAddress =
+                    LanChatCachedRoutePolicy.parseIpv4Literal(target.endpointIp);
+            long cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null
+                    ? socketGeneration : cachedLease.pathVersion.pathGeneration;
+            boolean singleCurrentListener = cachedLease != null && cachedPath != null
+                    && lanChatListenerRuntime.unicastListenerCount() == 1
+                    && lanChatPathRegistry.unicastListenerCount() == 1
+                    && cachedLease.socket == socket
+                    && cachedLease.generation == cachedPathGeneration
+                    && cachedLease.pathFingerprint.equals(preferredChatPath)
+                    && cachedPath.diagnosticFingerprint().equals(preferredChatPath)
+                    && lanChatListenerRuntime.isCurrent(cachedLease)
+                    && isCurrentLanChatSocket(socket, socketGeneration);
+            boolean durableCurrentRoute = cachedPeerAddress != null && target.endpointPort > 0
+                    && store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
+                            target.endpointPort, System.currentTimeMillis(),
+                            preferredChatPath, cachedPathGeneration, serviceInstanceId);
+            if (LanChatCachedRoutePolicy.isEligible(singleCurrentListener, durableCurrentRoute,
+                    cachedPath == null ? null : cachedPath.localAddress,
+                    cachedPath == null ? 0 : cachedPath.prefixLength, cachedPeerAddress)) {
+                dispatchEndpoints.put(target.peerId, new java.net.InetSocketAddress(
+                        cachedPeerAddress, target.endpointPort));
+                FileLogger.logD("CHAT", "P2P single-listener cached route fallback peer="
+                        + target.peerId + " path=" + preferredChatPath);
+            }
+        }
+        return new LanChatTargetRouteSnapshot(
+                dispatchEndpoints, dispatchBindings, verifiedRoutePeerIds);
+    }
+
     private boolean hasFreshLanChatPeerRoute(String peerId) {
         if (peerId == null || peerId.trim().isEmpty()) return false;
         long now = android.os.SystemClock.elapsedRealtime();
