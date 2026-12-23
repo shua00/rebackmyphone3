@@ -11,6 +11,7 @@ import java.util.Set;
  * Executes expensive per-target packet construction only after route, ACK and retry admission.
  * The caller still owns final transactional markAttempt and live RouteBinding/Lease validation.
  */
+// TS 2026-12-23 ZL-05B-5: executable per-target prebuild gate; final send gates remain authoritative.
 final class LanChatTargetBuildAdmission {
     private LanChatTargetBuildAdmission() {}
 
