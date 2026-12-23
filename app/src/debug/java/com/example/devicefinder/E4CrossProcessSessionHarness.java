@@ -86,7 +86,12 @@ final class E4CrossProcessSessionHarness {
         awaitStartupInitialization();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
+        pathLifecycle().reconcileCompletePlan(allPaths(plan));
         String fingerprint = path.diagnosticFingerprint();
+        if (!isCurrentBoundPrimaryPath(path)) {
+            invoke("requestRescueListenerRestart",
+                    new Class<?>[]{String.class}, "e4-cross-process-receiver-setup");
+        }
         LanChatListenerRuntime runtime = listenerRuntime();
         LanChatPathRegistry registry = pathRegistry();
 
@@ -116,6 +121,7 @@ final class E4CrossProcessSessionHarness {
         LanNetworkPath path = plan.primary();
         String fingerprint = path.diagnosticFingerprint();
         LanPathLifecycle lifecycle = pathLifecycle();
+        lifecycle.reconcileCompletePlan(allPaths(plan));
         LanChatListenerRuntime runtime = listenerRuntime();
 
         awaitSenderStartupListenerAttempt();
