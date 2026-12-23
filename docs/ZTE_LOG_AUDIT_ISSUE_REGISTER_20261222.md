@@ -383,6 +383,8 @@ Run `51230977364`（#4195）终态 success，8/8 jobs 全部成功。Python 616 
 
 ## 21. ZL-05B-8：单参数 UI 入队前重复分片构建与真实发送入口验证
 
+候选分支：`test/zl04-target-admission-20261223`；最终 HEAD：`2663e40934299de69492388bd93a23b2b6687e82`。
+
 源码审计确认单参数 `TrackingService.sendLocalUdpMessage(String)` 原先在异步持久化前调用 `buildAuthenticatedLanChatFragmentPackets()`。这会对短消息也执行 split/SHA-256/Base64/Fragment/认证 JSON/HMAC 构建；结果未复用，真实发送阶段再次按目标构建。现已改为 allocation-light `LanP2pFragments.validateMessageBody()`，只做 Unicode scalar 检查和精确 UTF-8 字节计数，限制非空、256 KiB 与分片数量，不创建 encoded bytes/fragment/digest/Base64/packet。真实 `split()` 继续使用相同 validator，协议行为不变。
 
 单参数 UI overload 集成测试通过真实 TrackingService：生成 ID → 持久化 executor → Store 原子 Outbox+recipient snapshot → immediate executor → 真实发送链。Path A 保持 bound/open，仅真实 socket send 失败；生产 fallback 自动发 Path B UDP，receiver 收到消息。attemptCount=2，lastAttemptEndpoint=`192.168.51.12:8887`，Path A 仍 bound/open，发送后仍未 ACK。超出 256 KiB 的输入不入 Outbox。UTF-8/Unicode 边界单测和 Python source-contract 均覆盖新准入边界及无提前 packet builder 约束。
