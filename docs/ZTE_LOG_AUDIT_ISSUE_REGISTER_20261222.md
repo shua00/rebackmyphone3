@@ -393,3 +393,15 @@ Run `51235295678`（#4207）终态 success，8/8 jobs 成功：Python 616/1 skip
 
 证据边界：已覆盖单参数 UI 服务入口至 Path B UDP；没有 authenticated `chat.ack` 回包闭环、ACK 迟到/重复/撤销竞态或真实设备混合网络验证。源码移除的是可观察到的重复预构建路径，没有 CPU/电量基准，不量化资源收益。候选含 Android runtime 优化，生产权威分支未修改、未合并，APK 未安装。
 状态：`ZL-05B-8_UI_ENTRY_AND_PREBUILD_COST_FIX_VERIFIED / CI_GREEN / AUTHENTICATED_ACK_AND_DEVICE_VALIDATION_PENDING`。
+
+
+## 22. ZL-05B-9：authenticated chat.ack 的真实 UDP 入站与持久化验收
+
+候选最终 HEAD：`bcc27f1cf4ac391b7620035ebc41b0573dde097d`；新增测试 `TrackingServiceAuthenticatedAckUdpIntegrationTest.java`，本批仅测试文件变更。
+
+真实 UDP sender socket 发送 HMAC 认证的 `chat.ack`，接收 socket 实际收包，调用生产 realtime packet handler，经过 ACK ingress receipt 对 message/peer/source endpoint/socket/listener generation/lease/path version 的绑定后，由 ACK executor 持久化至 `LanChatStore.acknowledge()`。有效 ACK 后 target=acked、Outbox all-targets-acked/delivered。重复 ACK 处理后状态不回退；错误 peer、错误来源端口 8889、Lease 撤销后才到达的 ACK 均不得确认目标。既有 receipt 测试验证“先捕获后撤销”只允许精确 message-scoped durable mutation，不恢复 route/dispatch；path write gate 先撤销则捕获失败。
+
+边界：真实 UDP receive + 生产 packet handler seam + SQLite mutation；并非生产 listener thread receive loop 或两台真实设备完整互操作。测试发送端使用协议编码器，不替代 Android↔Android/Rescue2 实测。Run #4211 `51237602222` 终态 success，8/8 jobs；Python 616/1 skipped，Windows socket binding 14/1 skipped，双平台 simulator 各 57、双平台 Rescue2 model 各 15，Android unit tests/Debug/slim Release 均成功。Artifact ID `17622502309`，834,088 bytes，ZIP SHA-256 `b3296790c3594a8e39d1fde85ced62bb0e9f7589a58ab5bddfa840f778c8467e`。
+
+Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败，端口断言已修正；Run #4210 全绿；重复 ACK 状态等待加强后的 #4211 为最终证据。无生产 runtime 变更、无候选合并、无 APK 安装。真实设备、双设备与混合网络验证仍待执行。
+状态：`ZL-05B-9_ACK_INGRESS_AND_DURABLE_ACK_VERIFIED / CI_GREEN / DEVICE_INTEROP_PENDING`。
