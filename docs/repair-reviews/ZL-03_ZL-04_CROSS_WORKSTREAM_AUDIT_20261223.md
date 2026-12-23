@@ -265,3 +265,14 @@ B4 已按既定顺序在 ZL-04/ZL-05 承载候选完成；正式报告：`docs/r
 - pending SQL 75-row test 越过旧 50 cap，但 200/201 boundary 未测；`activePeers` 无用集合仍存在。
 
 **决策：** 不进入 B5 FileLogger；先做 B3.1，比较 bounded per-peer packet cache 与按需 window builder，补 Service-level long-message E2E、B1 scheduler integration 和 SQL boundary。保留 ZL-04 的 handler seam 与 Path/Lease/generation final gate，不允许跨 peer HMAC 复用。现场 #4029/E4/E5 不因 CI 绿灯关闭。
+
+
+## 13. B3.1 方案 A/B 对照评估（2026-12-23）
+
+专项报告：`docs/repair-reviews/ZL04_B3_1_WINDOW_BUILDER_DESIGN_EVALUATION_20261223.md`。
+
+ZL-03 Batch C 已有方案 A `LanChatFragmentPacketCache`，Batch C Run #4288 8/8；A–D 集成候选 Run #4299 8/8，PR #17 Draft/open/not merged。该方案 per-peer cache identity 与 HMAC isolation 有证据，但 full list miss 仍先构建全部 N 片，4 MiB cache limit 不约束 build 时临时峰值，同 key 并发 miss 可能重复完整构建。
+
+ZL-04 B3.1 推荐方案 B：保留 B3 PreparedMessage payload cache，只构建当前 ACK bitmap 缺失窗口最多 8 片；all-acked 只构建最后一片 completion probe；初始 broadcast 只构建 wildcard 首 8 片；短消息不变。B 对初始发送、广播、continuation 和 Path A→B fallback 的改造较大，必须在 endpoint markAttempt 前构建，并保持原最终 dispatch gate。
+
+本轮只评估和文档同步，未修改 runtime/tests。方案 A 保留为回退参考；方案 B 实施尚未开始，需单独授权。#4029 final ACK/Outbox terminal 与 E4/E5 继续 pending。
