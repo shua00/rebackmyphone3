@@ -85,6 +85,10 @@ final class LanChatFragmentPayloadCache {
     }
 
     private void remove(String messageId, Entry entry) {
-        if (entries.remove(messageId, entry)) cachedChars -= entry.chars;
+        Entry current = entries.get(messageId);
+        if (current == entry) {
+            entries.remove(messageId);
+            cachedChars -= entry.chars;
+        }
     }
 }
