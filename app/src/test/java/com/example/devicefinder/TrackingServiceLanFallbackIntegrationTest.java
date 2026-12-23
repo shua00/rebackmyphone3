@@ -76,6 +76,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         if (controller != null) controller.destroy();
     }
 
+    // TS 2026-12-23: exercise the UI-facing overload through durable enqueue and real Path A→B send.
     @Test
     public void singleArgumentUiEntryPersistsAndAutomaticallyFallsBackFromPathAToPathB()
             throws Exception {
