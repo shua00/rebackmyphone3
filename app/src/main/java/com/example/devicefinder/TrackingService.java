@@ -9989,7 +9989,7 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /** TS 2026-12-23 B3.1-C: preserve sender creation time for completion-probe replay. */
-    private boolean persistIncomingLongLanChat(String senderId, String messageId, String msgContent,
+    boolean persistIncomingLongLanChat(String senderId, String messageId, String msgContent,
                                                 String displayName, long createdAtMs) {
         if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()
                 || createdAtMs <= 0L) return false;

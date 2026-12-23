@@ -69,9 +69,7 @@ public class TrackingServiceLifecycleTest {
         static volatile CountDownLatch persistCompleted;
         static volatile boolean persisted;
 
-        @Override
-        boolean persistIncomingLanChat(String senderId, String messageId, String body,
-                String displayName) {
+        private boolean blockPersistence(java.util.concurrent.Callable<Boolean> commit) {
             CountDownLatch entered = persistEntered;
             CountDownLatch release = allowPersist;
             CountDownLatch completed = persistCompleted;
@@ -85,10 +83,29 @@ public class TrackingServiceLifecycleTest {
                     return false;
                 }
             }
-            boolean stored = super.persistIncomingLanChat(senderId, messageId, body, displayName);
-            persisted = stored;
-            if (completed != null) completed.countDown();
-            return stored;
+            try {
+                boolean stored = commit.call();
+                persisted = stored;
+                if (completed != null) completed.countDown();
+                return stored;
+            } catch (Exception failure) {
+                if (completed != null) completed.countDown();
+                return false;
+            }
+        }
+
+        @Override
+        boolean persistIncomingLanChat(String senderId, String messageId, String body,
+                String displayName) {
+            return blockPersistence(() -> super.persistIncomingLanChat(
+                    senderId, messageId, body, displayName));
+        }
+
+        @Override
+        boolean persistIncomingLongLanChat(String senderId, String messageId, String body,
+                String displayName, long createdAtMs) {
+            return blockPersistence(() -> super.persistIncomingLongLanChat(
+                    senderId, messageId, body, displayName, createdAtMs));
         }
     }
 

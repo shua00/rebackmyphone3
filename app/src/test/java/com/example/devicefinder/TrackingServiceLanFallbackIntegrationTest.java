@@ -519,24 +519,19 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     localDeviceId, receiverFinalAck.getString("sender_peer_id"));
             assertEquals(PEER_ID, receiverFinalAck.getString("target_peer_id"));
             String receiverScope = "android:" + localDeviceId;
-            boolean inboxCommitted = false;
-            for (LanChatStore.IncomingMessage incoming : store.loadUndisplayedIncoming(receiverScope, 50)) {
-                if (longMessageId.equals(incoming.messageId) && body.equals(incoming.body)) {
-                    inboxCommitted = true;
-                    break;
-                }
-            }
-            assertTrue("the reverse UDP receive chain must durably commit the reassembled Inbox message",
-                    inboxCommitted);
-            android.database.Cursor inboxTimestamp = store.getReadableDatabase().rawQuery(
-                    "SELECT created_at_ms FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+            // Inbox projection may mark the row displayed immediately after commit. Query
+            // the durable table directly; delivery evidence must not depend on UI projection timing.
+            android.database.Cursor inboxRow = store.getReadableDatabase().rawQuery(
+                    "SELECT body,created_at_ms FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
                     new String[]{receiverScope, PEER_ID, longMessageId});
             try {
-                assertTrue("the committed Inbox row must remain queryable", inboxTimestamp.moveToFirst());
+                assertTrue("the reverse UDP receive chain must durably commit the reassembled Inbox message",
+                        inboxRow.moveToFirst());
+                assertEquals("Inbox body must equal the reassembled UTF-8 message", body, inboxRow.getString(0));
                 assertEquals("Inbox creation time must preserve the sender's fragment-session identity",
-                        completionProbe.getLong("created_at_ms"), inboxTimestamp.getLong(0));
+                        completionProbe.getLong("created_at_ms"), inboxRow.getLong(1));
             } finally {
-                inboxTimestamp.close();
+                inboxRow.close();
             }
             assertTrue("all durable fragments must be released after Inbox commit",
                     store.loadIncomingFragments(receiverScope, PEER_ID, longMessageId,
