@@ -2168,3 +2168,19 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 候选-only：无 PR、merge、cherry-pick、生产 runtime 同步、APK 安装或部署。生产分支本次仅文档更新。
 
 状态：`B4_IMPLEMENTED / FINAL_CI_GREEN / SERVICE_MIXED_TARGET_INTEGRATION_TESTED / CANDIDATE_ONLY / NOT_MERGED / DEVICE_E4_E5_PENDING`。下一步先做 B1–B4 组合候选复核，不因 B4 单项 CI 绿灯而关闭 ZL-04/ZL-05 或 #4029 现场问题。
+
+
+## 3.96 ZL-04/ZL-05 B1–B4 累计组合审计：长消息 packet rebuild 仍未关闭（2026-12-23）
+
+专项报告：`docs/repair-reviews/ZL04_B1_B4_COMBINED_AUDIT_20261223.md`。
+
+- 候选 `test/zl04-target-admission-20261223` final `c43d193b634794f2388739be128c7a3ff96a2cec`；从 B1 初始基线 `14f3dd92d99b4b6301adcab68182b6971db0b6a9` 累计 ahead 40 / behind 0；18 files，+952/-83。
+- B1 per-target deadline / generation-owned timer、B2 ACK grace route candidate 语义、B3 message-scoped payload cache、B4 mixed-target Path A→B 的主要门禁没有发现已证实的跨批次语义冲突；候选仍非生产。
+- **P1：** B3 缓存只复用 UTF-8/SHA/chunk/Base64 payload；`scheduleLanChatFragmentWindowAdvance()` 每次 continuation 仍调用 `buildAuthenticatedLanChatFragmentPackets()`，遍历所有 fragments，重建全部 target-specific JSON/HMAC bytes，然后才选择最多 8 片发送。故每个 ACK window 仍是 O(total fragments) packet envelope build；#4029 类重复构建成本仍在。
+- **P1：** 没有完整 Service-level long-message ACK bitmap continuation → final authenticated chat.ack → Outbox terminal 闭环证据。B4 Service-level mixed-target test 为短消息；long-fragment build admission 目前 helper-level 覆盖。
+- **P2：** B1 缺少覆盖 TrackingService scheduler/recovery/queue saturation/Service teardown 的可控 Service-level timer integration；pending SQL 只验证 75 条越过旧 50 上限，未测 200/201 边界。
+- **P3：** `scheduleLanChatRetryFromOutbox()` 的 `activePeers` 集合只分配/填充而未消费。
+- 最终累计 CI 仍为 Run #4339 / 51317986843，精确 SHA，8/8 success；自动化/模拟器/loopback 通过不代表物理 LAN、OEM、实机长消息或 #4029 现场 ACK 已验收。
+- 本轮只读审计，没有候选代码或生产 runtime 修改。未创建 PR/merge/cherry-pick/install/deploy。
+
+决策：B1–B4 组合审计完成，但整合验收不关闭；**暂停 B5 FileLogger**，下一批先做 B3.1：比较有界 per-peer authenticated packet cache 与按需 8-fragment window builder，选最小内存且避免全量重建方案；同步补 Service-level long-message mixed-target/ACK/final ACK/Outbox terminal 测试、B1 scheduler integration 和 SQL 200/201 边界。#4029、E4/E5 继续 pending。
