@@ -1,6 +1,7 @@
 package com.example.devicefinder;
 import java.util.List;
 import java.util.Set;
+// TS 2026-12-23 B1: event-first per-peer route fallback and per-target retry deadlines.
 final class LanChatOutboxWakePlanner {
     private LanChatOutboxWakePlanner() {}
     static long earliestTargetRetryAtMs(List<LanChatStore.Target> targets, Set<String> fresh) {

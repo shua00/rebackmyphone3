@@ -1,4 +1,5 @@
 package com.example.devicefinder;
+// TS 2026-12-23 B1: one generation-owned timer; stale callbacks cannot wake the Outbox.
 final class LanChatOutboxWakeTimer {
     interface Cancellable { void cancel(); boolean isDone(); }
     interface Scheduler { Cancellable schedule(Runnable task, long delayMs); }

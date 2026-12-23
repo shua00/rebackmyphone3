@@ -7333,6 +7333,7 @@ public class TrackingService extends Service implements LocationListener {
      * Exhausted rows remain durable in SQLite but are not timer-polled; a real recovery event
      * may reopen one bounded epoch after the persisted cooldown. waiting_peers stays frozen.
      */
+    // TS 2026-12-23 B1: coalesced deadline wake; no Handler polling or per-message timer.
     private void onLanChatOutboxWake() {
         long now = System.currentTimeMillis();
         synchronized (lanChatRouteProbeLock) {
