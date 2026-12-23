@@ -80,3 +80,8 @@ B2 的目标是明确区分四个事实：
 下一批可进入 **B3：fragment cache / protocol preflight**，但应继续按批次审计、实现和完整 CI；B3 不得弱化 ACK、身份认证、Path/Lease 或发送门禁。
 
 最终状态：`B2_IMPLEMENTED / FINAL_CI_GREEN / CANDIDATE_ONLY / NOT_MERGED / DEVICE_E4_E5_PENDING`。
+
+
+## 7. 后续 B3 实施结果
+
+B3 已在同一候选分支完成，最终 HEAD e02b90751a1e1c5ae9196bbed38303411ae51c51，CI Run #4338 8/8 success。详见 docs/repair-reviews/ZL04_B3_FRAGMENT_CACHE_PREFLIGHT_20261223.md。B3 复用消息级 fragment payload，target JSON/HMAC 仍独立；接收 cache 32 sessions / 2 MiB / 30min bounds 保持。B1–B3 均 candidate-only，#4029/E4/E5 仍 pending。
