@@ -6551,6 +6551,7 @@ public class TrackingService extends Service implements LocationListener {
             // hash, Base64-encode, serialize authenticated JSON or calculate HMAC before
             // a durable message and an eligible recipient exist.
             LanP2pFragments.validateMessageBody(message);
+            LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(getUniqueDeviceId(), messageId);
         } catch (Exception tooLargeOrInvalid) {
             FileLogger.log(this, "CHAT", "⚠️ LAN 对讲消息超过单个 UDP 数据包限制，未入队: "
                     + tooLargeOrInvalid.getClass().getSimpleName());
