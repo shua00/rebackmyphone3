@@ -1323,6 +1323,23 @@ public final class LanChatStore extends SQLiteOpenHelper {
         }
     }
 
+    /** True only when this still-pending recipient already has a durable send-attempt reservation. */
+    public boolean hasChargedTargetAttempt(String messageId, String peerId) {
+        if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()) return false;
+        Cursor c = null;
+        try {
+            c = getReadableDatabase().rawQuery(
+                    "SELECT 1 FROM lan_outbox_targets WHERE message_id=? AND peer_id=? "
+                            + "AND attempt_count>0 AND status!='acked' LIMIT 1",
+                    new String[]{messageId, peerId});
+            return c.moveToFirst();
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to read charged LAN target attempt", e);
+        } finally {
+            if (c != null) c.close();
+        }
+    }
+
     /** Record a failed attempt without incrementing the already-recorded attempt counter. */
     public void recordTargetSendError(String messageId, String peerId, String error) {
         if (messageId == null || peerId == null) return;
