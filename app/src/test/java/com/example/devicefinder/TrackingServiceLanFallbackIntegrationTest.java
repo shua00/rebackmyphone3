@@ -58,16 +58,16 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
         InetAddress primaryPeerAddress = InetAddress.getByName("192.168.50.11");
         InetSocketAddress primaryEndpoint =
-                new InetSocketAddress(primaryPeerAddress, receiver.getLocalPort());
+                new InetSocketAddress(primaryPeerAddress, 8887);
         assertTrue(store.enqueueWithRecipientSnapshot(MESSAGE_ID, "desktop-peer",
                 "service fallback integration", System.currentTimeMillis(),
                 Collections.singletonMap(PEER_ID, primaryEndpoint)));
         assertTrue("primary attempt is durably charged before send",
                 store.markAttempt(MESSAGE_ID, PEER_ID,
-                        primaryPeerAddress.getHostAddress() + ":" + receiver.getLocalPort(), ""));
+                        primaryPeerAddress.getHostAddress() + ":8887", ""));
 
         LanChatPathLifecycleAccess.install(service, primarySocket, fallbackSocket,
-                primaryPeerAddress, receiver.getLocalPort());
+                primaryPeerAddress, 8887);
     }
 
     @After
@@ -132,7 +132,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         LanChatListenerRuntime.Lease fallbackLease = runtime.get(fallbackBinding.route.pathFingerprint);
         assertNotNull("Path B must retain its own listener lease", fallbackLease);
         assertTrue("fallback endpoint attempt must be durably recorded",
-                store.loadTargets(MESSAGE_ID).get(0).lastAttemptEndpoint.endsWith(":" + receiver.getLocalPort()));
+                store.loadTargets(MESSAGE_ID).get(0).lastAttemptEndpoint.endsWith(":8887"));
         assertFalse("Path A must remain closed", primaryLease.isSocketUsable());
         assertTrue("Path B lease must remain current", runtime.isCurrent(fallbackLease));
         assertFalse("a transport send is not a final authenticated chat.ack",
