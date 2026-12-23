@@ -113,6 +113,43 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         assertTrue(store.allTargetsAcked(MESSAGE_ID));
     }
 
+    @Test public void productionPathSenderAndRemoteUdpPeerCompleteMessageAckSession()
+            throws Exception {
+        LanDispatchGate gate = (LanDispatchGate) getField(service, "lanDispatchGate");
+        LanPathDatagramSender sender = new LanPathDatagramSender(gate, lifecycle);
+        String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
+        JSONObject message = LanP2pProtocol.create(
+                "chat.msg", localDeviceId, "android", "android-main");
+        message.put("target_peer_id", PEER_ID);
+        message.put("message_id", MESSAGE_ID);
+        message.put("body", "two-endpoint UDP delivery round trip");
+        byte[] bytes = LanP2pProtocol.encode(message, "your_private_secret_key");
+        DatagramPacket outbound = new DatagramPacket(
+                bytes, bytes.length, peerEndpoint.getAddress(), peerEndpoint.getPort());
+
+        // The production Path-Gated sender emits the actual UDP datagram; the remote
+        // endpoint is a separate bound socket, not a mocked DatagramSend callback.
+        sender.send(ingressContext, outbound);
+        byte[] peerBuffer = new byte[4096];
+        DatagramPacket delivered = new DatagramPacket(peerBuffer, peerBuffer.length);
+        peerSocket.receive(delivered);
+        assertEquals(ingressSocket.getLocalPort(), delivered.getPort());
+        JSONObject decoded = LanP2pProtocol.decode(
+                delivered.getData(), delivered.getOffset(), delivered.getLength(),
+                "your_private_secret_key");
+        assertEquals("chat.msg", decoded.optString("type"));
+        assertEquals(MESSAGE_ID, decoded.optString("message_id"));
+        assertEquals("two-endpoint UDP delivery round trip", decoded.optString("body"));
+
+        // The peer returns an authenticated ACK over the reverse UDP direction.
+        sendAck(PEER_ID, MESSAGE_ID);
+        DatagramPacket returnedAck = receiveActualUdpPacket();
+        service.handleSecondaryLanRealtimePacket(ingressSocket, returnedAck,
+                android.os.SystemClock.elapsedRealtime(), ingressContext);
+        awaitTargetAck(true);
+        assertTrue(store.allTargetsAcked(MESSAGE_ID));
+    }
+
     @Test public void authenticatedAckFromWrongPeerCannotCompleteRecipientSnapshot()
             throws Exception {
         sendAck("unadmitted-peer", MESSAGE_ID);
