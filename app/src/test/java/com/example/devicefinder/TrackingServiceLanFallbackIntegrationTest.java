@@ -235,11 +235,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
             String fingerprintB = pathB.diagnosticFingerprint();
             runtime.register(fingerprintA, socketA, versionA, ownerA);
             runtime.register(fingerprintB, socketB, versionB, ownerB);
-            // Production listener publication has two coordinated views: the Runtime Lease
-            // owns the socket epoch, while PathRegistry binds authenticated peer routes to
-            // that exact socket/generation/owner tuple. Populate both in the fixture.
-            registry.registerListener(fingerprintA, socketA, versionA, ownerA);
-            registry.registerListener(fingerprintB, socketB, versionB, ownerB);
+            // Runtime.register atomically publishes its exact Listener into PathRegistry.
+            // Do not register a second Listener here: replacing that object would invalidate
+            // the Runtime Lease's identity-based currentness check.
             long now = android.os.SystemClock.elapsedRealtime();
             registry.recordVerifiedPeer(PEER_ID, fingerprintA,
                     new InetSocketAddress(peerAddress, peerPort), now, now + 120_000L);
