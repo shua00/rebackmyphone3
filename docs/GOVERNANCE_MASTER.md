@@ -2184,3 +2184,21 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 本轮只读审计，没有候选代码或生产 runtime 修改。未创建 PR/merge/cherry-pick/install/deploy。
 
 决策：B1–B4 组合审计完成，但整合验收不关闭；**暂停 B5 FileLogger**，下一批先做 B3.1：比较有界 per-peer authenticated packet cache 与按需 8-fragment window builder，选最小内存且避免全量重建方案；同步补 Service-level long-message mixed-target/ACK/final ACK/Outbox terminal 测试、B1 scheduler integration 和 SQL 200/201 边界。#4029、E4/E5 继续 pending。
+
+
+## 3.97 ZL-04 B3.1 方案评估：推荐按需构建 Fragment Window（2026-12-23）
+
+专项报告：`docs/repair-reviews/ZL04_B3_1_WINDOW_BUILDER_DESIGN_EVALUATION_20261223.md`。
+
+- 当前 ZL-04 B1–B4 候选：`test/zl04-target-admission-20261223` HEAD `c43d193b634794f2388739be128c7a3ff96a2cec`；生产权威 HEAD（评估时）`6cccae50a3b09b30cc3d1d36166d87286becba52`。
+- 发现 ZL-03 Batch C 已实现方案 A：`LanChatFragmentPacketCache`，identity messageId×peerId，sender/target/body/createdAt 二次校验，8 entries / 4 MiB estimated retained / 30m TTL / LRU / lazy expiry / Service clear；Batch C Run #4288 / 51280081514 8/8 success。
+- 该实现进入 `integration/zl03-a-d-20261223` HEAD `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1`，Run #4299 / 51297326082 8/8 success；PR #17 仍 Draft/open/not merged。没有进入生产。
+- 方案 A 改造小且有证据，但首次 miss 仍全量构建 N 片；4 MiB cap 在完整 builder 返回后才统计，限制 retained bytes 而非临时峰值；多 peer 仍分别全量构建；同 key 并发 miss 可能重复 builder。
+- 方案 B 复用 B3 `PreparedMessage`，只为当前 ACK bitmap 缺失窗口（最多 8 片）生成 target-specific JSON/HMAC；all-acked 只构建最后一片 completion probe；初始 wildcard broadcast 只生成首 8 片；短消息路径不变。
+- **建议 B3.1 选择方案 B**：峰值 encoded bytes O(8)，不预构建未到达窗口的数据报，避免完整 packet list 缓存与第二套大对象缓存；方案 A 保留为已验证回退。
+- 方案 B 需要同步改造初始单播/广播、ACK continuation、Path A→B fallback 数据契约。窗口必须在对应 endpoint `markAttempt()` 前构建；fallback 尽可能复用同一 FragmentWindow bytes；所有最终发送仍通过既有 RouteBinding / Listener Lease / generation / target dispatch gate。
+- 本轮只完成设计评估和 Markdown 归档，没有候选 runtime/test/workflow/schema 变化，没有新分支/PR/merge/APK/device 操作。
+- 实施建议拆 B3.1-A builder+计数测试、B3.1-B 接入初始发送/广播/continuation、B3.1-C fallback + long-message final ACK/Outbox terminal E2E；每批完整 CI。
+- #4029 final ACK / Outbox terminal、E4/E5 仍 pending；B5 FileLogger 暂缓。
+
+状态：`B3_1_DESIGN_EVALUATED / OPTION_B_RECOMMENDED / OPTION_A_REFERENCE_RETAINED / IMPLEMENTATION_NOT_STARTED`。本评估不构成运行时代码修改授权。
