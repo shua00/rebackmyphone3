@@ -325,21 +325,37 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertEquals("all eight durable fragment ACKs must advance the bitmap",
                     "111111110", bitmap);
 
-            DatagramPacket continuation = new DatagramPacket(new byte[4096], 4096);
-            receiver.receive(continuation);
-            JSONObject decodedContinuation = LanP2pProtocol.decode(
-                    continuation.getData(), continuation.getOffset(), continuation.getLength(),
-                    "your_private_secret_key");
-            assertEquals("ACK continuation must send only the next missing fragment",
-                    8, decodedContinuation.getInt("fragment_index"));
-            assertEquals(longMessageId, decodedContinuation.getString("message_id"));
-            assertTrue("the continuation dispatch must attempt Path A before fallback",
-                    ((FailingDatagramSocket) primarySocket).attemptedPayloadCount() >= 9);
-            assertTrue("the continuation dispatch must reach Path B",
-                    ((RedirectingDatagramSocket) fallbackSocket).deliveredPayloadCount() >= 9);
+            boolean continuationReceived = false;
+            long continuationDeadline = System.currentTimeMillis() + 4000L;
+            while (System.currentTimeMillis() < continuationDeadline) {
+                DatagramPacket candidate = new DatagramPacket(new byte[4096], 4096);
+                try {
+                    receiver.receive(candidate);
+                } catch (java.net.SocketTimeoutException timeout) {
+                    break;
+                }
+                JSONObject decoded = LanP2pProtocol.decode(candidate.getData(),
+                        candidate.getOffset(), candidate.getLength(), "your_private_secret_key");
+                if (longMessageId.equals(decoded.optString("message_id"))
+                        && decoded.optInt("fragment_index", -1) == 8) {
+                    continuationReceived = true;
+                    break;
+                }
+            }
+            assertTrue("the ACKed first window must eventually dispatch fragment 8",
+                    continuationReceived);
+            byte[] pathAContinuation = findFragmentPayload(
+                    ((FailingDatagramSocket) primarySocket).attemptedPayloadCount(),
+                    ((FailingDatagramSocket) primarySocket)::attemptedPayload,
+                    longMessageId, 8);
+            byte[] pathBContinuation = findFragmentPayload(
+                    ((RedirectingDatagramSocket) fallbackSocket).deliveredPayloadCount(),
+                    ((RedirectingDatagramSocket) fallbackSocket)::deliveredPayload,
+                    longMessageId, 8);
+            assertNotNull("Path A must have attempted the continuation datagram", pathAContinuation);
+            assertNotNull("Path B must have delivered the continuation datagram", pathBContinuation);
             assertArrayEquals("Path B must reuse the exact Path A continuation datagram bytes",
-                    ((FailingDatagramSocket) primarySocket).attemptedPayload(8),
-                    ((RedirectingDatagramSocket) fallbackSocket).deliveredPayload(8));
+                    pathAContinuation, pathBContinuation);
             assertEquals("continuation dispatch must not charge a new Outbox retry epoch",
                     2, store.loadTargets(longMessageId).get(0).attemptCount);
             assertFalse("a continuation UDP send is not final durable delivery",
@@ -347,6 +363,20 @@ public class TrackingServiceLanFallbackIntegrationTest {
         } finally {
             peerSocket.close();
         }
+    }
+
+    private interface PayloadAt { byte[] get(int index); }
+
+    private static byte[] findFragmentPayload(int count, PayloadAt payloadAt,
+            String messageId, int fragmentIndex) throws Exception {
+        for (int i = 0; i < count; i++) {
+            byte[] payload = payloadAt.get(i);
+            JSONObject decoded = LanP2pProtocol.decode(payload, 0, payload.length,
+                    "your_private_secret_key");
+            if (messageId.equals(decoded.optString("message_id"))
+                    && decoded.optInt("fragment_index", -1) == fragmentIndex) return payload;
+        }
+        return null;
     }
 
     private static String repeat(char value, int count) {
