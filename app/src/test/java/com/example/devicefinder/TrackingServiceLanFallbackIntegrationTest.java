@@ -28,6 +28,8 @@ import java.net.InetSocketAddress;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -245,6 +247,103 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 store.isTargetAcked(longMessageId, PEER_ID));
     }
 
+    // TS 2026-12-23 B3.1-C: ACK continuation must reuse the same encoded frame on Path B.
+    @Test
+    public void continuationWindowPathAFailureFallsBackWithIdenticalDatagramBytes() throws Exception {
+        final String longMessageId = "continuation-window-path-a-to-b";
+        final String body = repeat('C', 2700); // 9 fragments; the ACKed first window leaves index 8.
+        assertTrue(store.enqueueWithRecipientSnapshot(longMessageId, "desktop-peer", body,
+                System.currentTimeMillis(), Collections.singletonMap(PEER_ID,
+                        new InetSocketAddress(InetAddress.getByName("192.168.50.11"), 8887))));
+
+        Method send = TrackingService.class.getDeclaredMethod(
+                "sendLocalUdpMessage", String.class, String.class);
+        send.setAccessible(true);
+        send.invoke(service, body, longMessageId);
+
+        for (int i = 0; i < 8; i++) {
+            DatagramPacket firstWindowPacket = new DatagramPacket(new byte[4096], 4096);
+            receiver.receive(firstWindowPacket);
+            JSONObject decoded = LanP2pProtocol.decode(firstWindowPacket.getData(),
+                    firstWindowPacket.getOffset(), firstWindowPacket.getLength(),
+                    "your_private_secret_key");
+            assertEquals("chat.fragment", decoded.getString("type"));
+            assertEquals(i, decoded.getInt("fragment_index"));
+        }
+
+        // The ACK enters through an actual UDP socket bound to Path A. Its authenticated
+        // source endpoint is installed as the current peer route for this listener lease.
+        DatagramSocket peerSocket = new DatagramSocket(
+                new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+        peerSocket.setSoTimeout(2500);
+        try {
+            String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
+            LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
+            LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+            LanChatListenerRuntime.Lease primaryLease = null;
+            for (LanChatListenerRuntime.Lease lease : runtime.snapshot()) {
+                if (primaryFingerprint.equals(lease.pathFingerprint)) primaryLease = lease;
+            }
+            assertNotNull("Path A must still own a current Listener Lease", primaryLease);
+            long now = android.os.SystemClock.elapsedRealtime();
+            registry.recordVerifiedPeer(PEER_ID, primaryFingerprint,
+                    new InetSocketAddress(InetAddress.getByName("127.0.0.1"), peerSocket.getLocalPort()),
+                    now, now + 120000L);
+            LanChatDispatchContext ingress = LanChatDispatchContext.capture(
+                    runtime, primarySocket, primaryFingerprint, primaryLease.generation);
+            assertNotNull("ACK ingress must be bound to the current Path A lease", ingress);
+
+            String localDeviceId = (String) TrackingService.class
+                    .getDeclaredMethod("getUniqueDeviceId").invoke(service);
+            for (int index = 0; index < 8; index++) {
+                JSONObject ack = LanP2pProtocol.create(
+                        "chat.fragment.ack", PEER_ID, "android", "android-main");
+                ack.put("target_peer_id", localDeviceId);
+                ack.put("message_id", longMessageId);
+                ack.put("fragment_index", index);
+                ack.put("status", "received");
+                byte[] bytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
+                peerSocket.send(new DatagramPacket(bytes, bytes.length,
+                        InetAddress.getByName("127.0.0.1"), primarySocket.getLocalPort()));
+                DatagramPacket receivedAck = new DatagramPacket(new byte[4096], 4096);
+                primarySocket.receive(receivedAck);
+                service.handleSecondaryLanRealtimePacket(primarySocket, receivedAck,
+                        android.os.SystemClock.elapsedRealtime(), ingress);
+            }
+
+            long deadline = System.currentTimeMillis() + 4000L;
+            String bitmap = "";
+            while (System.currentTimeMillis() < deadline) {
+                bitmap = store.loadTargetFragmentAckBitmap(longMessageId, PEER_ID);
+                if ("111111110".equals(bitmap)) break;
+                Thread.sleep(20L);
+            }
+            assertEquals("all eight durable fragment ACKs must advance the bitmap",
+                    "111111110", bitmap);
+
+            DatagramPacket continuation = new DatagramPacket(new byte[4096], 4096);
+            receiver.receive(continuation);
+            JSONObject decodedContinuation = LanP2pProtocol.decode(
+                    continuation.getData(), continuation.getOffset(), continuation.getLength(),
+                    "your_private_secret_key");
+            assertEquals("ACK continuation must send only the next missing fragment",
+                    8, decodedContinuation.getInt("fragment_index"));
+            assertEquals(longMessageId, decodedContinuation.getString("message_id"));
+            assertTrue("the continuation dispatch must attempt Path A before fallback",
+                    primarySocket.attemptedPayloadCount() >= 9);
+            assertTrue("the continuation dispatch must reach Path B",
+                    fallbackSocket.deliveredPayloadCount() >= 9);
+            assertArrayEquals("Path B must reuse the exact Path A continuation datagram bytes",
+                    primarySocket.attemptedPayload(8), fallbackSocket.deliveredPayload(8));
+            assertEquals("continuation dispatch must not charge a new Outbox retry epoch",
+                    2, store.loadTargets(longMessageId).get(0).attemptCount);
+            assertFalse("a continuation UDP send is not final durable delivery",
+                    store.isTargetAcked(longMessageId, PEER_ID));
+        } finally {
+            peerSocket.close();
+        }
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder out = new StringBuilder(count);
         for (int i = 0; i < count; i++) out.append(value);
@@ -290,17 +389,24 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
     /** Path A remains a valid bound lease but deterministically fails only at send(). */
     private static final class FailingDatagramSocket extends DatagramSocket {
+        private final List<byte[]> attemptedPayloads = Collections.synchronizedList(new ArrayList<byte[]>());
         FailingDatagramSocket() throws Exception {
             super(0, InetAddress.getLoopbackAddress());
         }
         @Override public void send(DatagramPacket packet) throws IOException {
+            byte[] payload = new byte[packet.getLength()];
+            System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.getLength());
+            attemptedPayloads.add(payload);
             throw new SocketException("injected Path A send failure");
         }
+        int attemptedPayloadCount() { return attemptedPayloads.size(); }
+        byte[] attemptedPayload(int index) { return attemptedPayloads.get(index).clone(); }
     }
 
     /** Real UDP socket that redirects only the test's synthetic LAN destination to loopback. */
     private static final class RedirectingDatagramSocket extends DatagramSocket {
         private final int receiverPort;
+        private final List<byte[]> deliveredPayloads = Collections.synchronizedList(new ArrayList<byte[]>());
         RedirectingDatagramSocket(int receiverPort) throws Exception {
             super(0, InetAddress.getByName("127.0.0.1"));
             this.receiverPort = receiverPort;
@@ -308,9 +414,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
         @Override public void send(DatagramPacket packet) throws IOException {
             byte[] payload = new byte[packet.getLength()];
             System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.getLength());
+            deliveredPayloads.add(payload.clone());
             super.send(new DatagramPacket(payload, payload.length,
                     InetAddress.getByName("127.0.0.1"), receiverPort));
         }
+        int deliveredPayloadCount() { return deliveredPayloads.size(); }
+        byte[] deliveredPayload(int index) { return deliveredPayloads.get(index).clone(); }
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
