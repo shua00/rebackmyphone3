@@ -26,7 +26,7 @@ public class FileLoggerTest {
     private Context context;
     private File logDir;
 
-    @Before public void setUp() {
+    @Before public void setUp() throws Exception {
         context = RuntimeEnvironment.getApplication();
         logDir = context.getExternalFilesDir(null);
         assertNotNull(logDir);
@@ -40,6 +40,13 @@ public class FileLoggerTest {
                 }
             }
         }
+        long writerIdleDeadline = System.currentTimeMillis() + 5000L;
+        while (FileLogger.isDrainScheduledForTests()
+                && System.currentTimeMillis() < writerIdleDeadline) {
+            Thread.sleep(10L);
+        }
+        assertFalse("previous asynchronous writer task must finish before filesystem assertions",
+                FileLogger.isDrainScheduledForTests());
         FileLogger.resetFileMaintenanceForTests();
         FileLogger.resetPendingQueueForTests();
     }
