@@ -961,3 +961,15 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 未关闭缺口：Service long mixed-target builder observer、TrackingService controlled scheduler integration、独立 Service/SQLite long-message E3；E4/E5/E6 pending。
 - 长消息 final ACK 测试使用单 Service + test ingress seam；属于 E3，不是 independent Service E3 / E4。双 Service 测试目前只证明短消息双向。
 - 状态：`DEVICE_PENDING / INTEGRATION_AUDIT_BLOCKED / NOT_MERGED`。无 runtime 修改、PR、merge、install 或 deploy。
+
+
+## 57. 长期集成主线与首批分支吸收（2026-12-24）
+
+- 长期集成分支：`integration/device-finder-mainline`；当前 HEAD `31ef81a9896ed72b6485607c31e7df300be8baa2`。唯一生产权威仍是 `feature/lan-p2p-v2-only`；生产分支不日常吸收测试分支。
+- 主线起点：ZL-04 B1–B4/B3.1-C 最终候选 `dfd5f6a4bde551a13501f26799266277e4870f7a`。不是将 B3.1-C 单独合并生产；该 SHA 是当前长期集成工作基线。
+- 首批吸收来源 `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97df2260a9ef65907be15e0d91f212`。吸收 12 files，+1,442/-18：shared fragment diagnostic reason/callback、Rescue2 event diagnostics、6 个长消息/UDP/queue/process restart tests、Python mock seam、CI trigger。最终 Run #4414 / 51417168227 精确 SHA 7 success / 1 Android build skipped；Python 630 / 1 skipped。Run #4413 的 mock signature error 已修复并保留。
+- PR #16 closed/not merged，标记为已被主线吸收；来源分支保留。PR #13 closed/not merged，INIT-04 上游改由 PR #19 统一审查。
+- PR #19：Stage-0/INIT-04 内部来源；PR #17：ZL-03 A–D 内部来源；均 base 到 integration mainline，不以生产为目标。当前两者均 draft/open/not merged。
+- 当前目录 42 branches / 8 open PRs；全量 SHA 见 `docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md`。
+- 下一批先审查 INIT-04/Stage-0 和 ZL-03 的重叠语义，保留 ZL-04 按需 8-fragment window，拒绝叠加 full packet cache；Fragment observability 单独做资源审计。
+- 不删除或归档来源分支；不合并生产、不安装/部署、不声明 E4/E5 完成。

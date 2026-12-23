@@ -2258,3 +2258,14 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 晋级前补测/整合缺口：worst-case authenticated fragment envelope cheap preflight；Service-level long mixed-target builder observer；TrackingService controlled scheduler integration；双 Service/独立 SQLite 长消息 E3 闭环。当前长消息测试为单 Service + test ingress seam，属于 E3，不是 E4。
 - E4 independent process、E5 real devices/E6 matrix 均 pending；B1 intermittent dual-Service UDP timeout 仍为 open observation。#4029 未关闭。
 - 当前状态：`DEVICE_PENDING / INTEGRATION_AUDIT_BLOCKED / NOT_MERGED`。本轮只读审计，无 runtime/tests/workflow/schema/build 修改；不合并、不安装、不部署。
+
+
+## 3.102 Device Finder 双主线与分支收敛治理（2026-12-24）
+
+- 用户确定长期模型：`feature/lan-p2p-v2-only` 是唯一权威生产分支，不日常吸收其他分支；`integration/device-finder-mainline` 是唯一长期日常集成测试分支，持续领先生产 runtime/tests/workflows，并负责吸收零散专项测试分支。
+- 集成分支当前 HEAD：`31ef81a9896ed72b6485607c31e7df300be8baa2`；起点为 ZL-04 候选 `dfd5f6a4bde551a13501f26799266277e4870f7a`。R1 Rescue2 fragment diagnostics 已选择性吸收，最终 Run #4414 / 51417168227 精确 SHA 7 success、1 Android build skipped；Python 630 tests / 1 skipped。
+- 首批来源 `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97df2260a9ef65907be15e0d91f212`，PR #16 已 closed/not merged；有效代码和测试已进入主线。Run #4413 首轮 1 mock interface error 已修复，历史保留。
+- INIT-04/Stage-0 来源通过内部 PR #19 选择性审查；ZL-03 A–D 通过内部 PR #17 选择性审查。两者未合并；禁止整分支覆盖或直接并入生产。
+- 当前分支目录快照：42 branches、8 open PRs；完整 HEAD/PR 映射见 `docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md`。
+- 权威文档只在生产权威分支维护；集成分支只领先代码和测试。任何生产阶段性晋级都需独立评审及用户明确授权。
+- 当前没有生产 runtime merge、APK install、device deploy 或 E4/E5 完成声明。

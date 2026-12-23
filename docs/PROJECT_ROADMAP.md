@@ -227,3 +227,14 @@ ZL-03 A–D 集成候选与 ZL-04 同 merge-base，有 16 个 changed-path 重�
 当前长消息 final ACK 证据为单 Service + test ingress seam 的 E3；双 Service E3 目前只覆盖短消息。独立 OS process E4、实体设备 E5/E6、B1 intermittent dual-Service UDP timeout 根因均 pending。#4029 未关闭。
 
 状态：`PROMOTION_BLOCKED / CROSS_WORKSTREAM_INTEGRATION_REQUIRED / DEVICE_E4_E5_PENDING / NOT_MERGED`。详见专项报告。
+
+
+## §17 长期集成主线建立与首批分支收敛（2026-12-24）
+
+建立唯一长期日常集成分支 `integration/device-finder-mainline`，当前 HEAD `31ef81a9896ed72b6485607c31e7df300be8baa2`。主线以 ZL-04 候选 `dfd5f6a4bde551a13501f26799266277e4870f7a` 为起点；生产权威分支 `feature/lan-p2p-v2-only` 保持唯一权威，不日常吸收测试分支，权威文档仍以生产分支为准。
+
+首批选择性吸收 Rescue2 fragment diagnostics：源分支 `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97df2260a9ef65907be15e0d91f212`，12 files +1,442/-18。Run #4413 首轮 1 个 mock store 未接受 diagnostic_callback 的错误，修正后 Run #4414 / 51417168227 精确 SHA 7 success / 1 Android build skipped，Python 630 tests / 1 skipped。PR #16 closed/not merged；来源分支保留。
+
+INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继续审查。均不得整体覆盖主线；ZL-04 B3.1 按需 8-fragment window 方案保持优先，ZL-03 full per-peer packet cache 不叠加。Fragment observability 分支需先审计是否引入常驻资源或额外唤醒。
+
+当前远端 42 branches / 8 open PRs。详细快照见 `docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md`。当前没有生产 runtime merge、APK install、device deploy 或 E4/E5 完成声明。阶段性生产晋级必须另行评审并获用户明确授权。
