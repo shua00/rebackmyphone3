@@ -8050,7 +8050,7 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.Set<String> completionAwaitingPeerIds = awaitingPeerIds;
             final java.util.concurrent.CountDownLatch completionAck = ack;
             final int completionTotalPeerCount = totalPeerCount;
-            final int completionBuildAdmittedPeerCount = buildAdmittedPeerCount;
+            final int completionRouteCandidatePeerCount = routeCandidatePeerCount;
             final LanChatStore completionStore = store;
             final long completionStartedAt = ackLoopStartedAt;
             // Publish the grace state before scheduling: a fast scheduler must never
@@ -8060,7 +8060,7 @@ public class TrackingService extends Service implements LocationListener {
             boolean completionScheduled = scheduleLanChatTask("chat-ack-grace-" + messageId, () -> {
                 Runnable completion = () -> completeLanChatAckWindow(messageId,
                         completionAwaitingPeerIds, completionAck,
-                        completionTotalPeerCount, completionBuildAdmittedPeerCount,
+                        completionTotalPeerCount, completionRouteCandidatePeerCount,
                         completionStore, completionStartedAt, hadUdpDispatchAttempt.get());
                 try {
                     lanChatIoExecutor.execute(completion);
@@ -8073,7 +8073,7 @@ public class TrackingService extends Service implements LocationListener {
                 ackCleanupDeferred = false;
                 completeLanChatAckWindow(messageId, completionAwaitingPeerIds,
                         completionAck, completionTotalPeerCount,
-                        completionBuildAdmittedPeerCount, completionStore, completionStartedAt,
+                        completionRouteCandidatePeerCount, completionStore, completionStartedAt,
                         hadUdpDispatchAttempt.get());
             }
         } finally {
@@ -8092,7 +8092,7 @@ public class TrackingService extends Service implements LocationListener {
     private void completeLanChatAckWindow(String messageId,
             java.util.Set<String> awaitingPeerIds,
             java.util.concurrent.CountDownLatch ack,
-            int totalPeerCount, int buildAdmittedPeerCount,
+            int totalPeerCount, int routeCandidatePeerCount,
             LanChatStore store, long ackStartedAt, boolean hadUdpDispatchAttempt) {
         boolean requestRouteRefresh = false;
         try {
@@ -8128,9 +8128,9 @@ public class TrackingService extends Service implements LocationListener {
             } else {
                 // A missing message ACK does not revoke a verified route, but it does
                 // justify one bounded subnet discovery. This catches silent peer-IP changes.
-                // Re-arm only if a packet was actually attempted (or no endpoint existed);
+                // Re-arm only if a packet was actually attempted (or no route candidate existed);
                 // a retry rejected by attempt backoff must not create a tight wake loop.
-                if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0) {
+                if (hadUdpDispatchAttempt || routeCandidatePeerCount == 0) {
                     // Keep the last discovery timestamp: a route-refresh request must not
                     // bypass PEER_DISCOVERY_COOLDOWN_MS on every ACK-grace completion.
                     requestRouteRefresh = true;
