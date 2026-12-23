@@ -287,3 +287,14 @@
 - Actions查询未发现该候选分支run；Build APK workflow push分支过滤不包含该分支，workflow_dispatch尚未执行。无CI通过证据。
 - 无PR、无合并、无生产runtime同步、无APK构建/安装、无部署/设备验证。系统安全服务耗电告警因果仍为UNVERIFIED。
 - 状态：ZL-05A_CODE_ADDED / NOT_INTEGRATED / TESTS_NOT_RUN / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
+
+
+## 11. ZL-05B：路由前预编码与异常降级审计（2026-12-23）
+
+复核候选 `test/zl04-target-admission-20261223` 的 `TrackingService.transmitLocalUdpMessage()` / `transmitLocalUdpMessageInternal()`：固定目标的单包/分片预构建先于真实路由选择；路由选择包含 `LanAdaptiveRouteSelector.selectPrimaryBinding()`、`lanChatPathRegistry.isCurrentBinding()`，以及在严格单监听器约束下的 `LanChatCachedRoutePolicy.isEligible()` 和 `store.hasFreshVerifiedPeerRoute()`。因此目标构建准入必须复用完整路由资格规则，不能用 peer 存在或 `hasFreshLanChatPeerRoute()` 简化替代。
+
+ACK latch 当前从真实 `dispatchEndpoints` 派生。未来按预编码资格过滤时，必须同时限制 `awaitingPeerIds` 为有实际 prepared packet/fragment 的目标，避免对未发送目标等待 ACK。最终发送仍保留 `markAttempt()`、RouteBinding/Socket/Listener Lease/generation 的二次校验和真实 Path-A 失败处理链。
+
+`LanP2pProtocol.encode()` 超限与协议/输入校验错误目前未使用专用异常区分，而发送端捕获任意 `Exception` 就回退分片；需在实现中引入专用超限异常，其他异常不得触发分片回退。
+
+本节为审计结论与实施门槛，不代表修复已落地。测试、CI、APK、设备验证均未执行。
