@@ -437,7 +437,7 @@ public class LanChatTargetDatagramDispatcherTest {
         LanNetworkPath pathB = LanNetworkPath.localInterfaceCandidate("wlan1",
                 (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
                 (Inet4Address) InetAddress.getByName("192.168.51.255"));
-        LanPathLifecycle.ReconcileResult pathPlan = lifecycle.reconcileCompletePlan(
+        LanPathLifecycle.Reconciliation pathPlan = lifecycle.reconcileCompletePlan(
                 Arrays.asList(pathA, pathB));
         LanPathVersion versionA = pathPlan.current.versionFor(pathA.identity());
         LanPathVersion versionB = pathPlan.current.versionFor(pathB.identity());
