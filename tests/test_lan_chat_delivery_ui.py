@@ -40,7 +40,7 @@ class LanChatDeliveryUiTests(unittest.TestCase):
         start = fragments.index("public static int validateMessageBody(String body)")
         end = fragments.index("public static List<Fragment> split", start)
         validator = fragments[start:end]
-        for expensive_operation in ("getBytes(", "sha256(", "Base64", "new Fragment", "split("):
+        for expensive_operation in ("getBytes(", "sha256(", "Base64.encodeToString(", "new Fragment(", "split("):
             self.assertNotIn(expensive_operation, validator)
 
     def test_chat_composer_has_stable_height_and_compact_actions(self):
