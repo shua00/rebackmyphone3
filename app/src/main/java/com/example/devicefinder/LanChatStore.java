@@ -1239,7 +1239,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
         try {
             c = getReadableDatabase().rawQuery(
                     "SELECT peer_id,status,attempt_count,last_endpoint,last_attempt_endpoint,last_attempt_at " +
-                    "WHERE message_id=? ORDER BY peer_id", new String[]{messageId});
+                    "FROM lan_outbox_targets WHERE message_id=? ORDER BY peer_id", new String[]{messageId});
             while (c.moveToNext()) {
                 String endpoint = c.getString(3);
                 String ip = "";
