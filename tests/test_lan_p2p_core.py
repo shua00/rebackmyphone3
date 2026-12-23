@@ -6483,7 +6483,7 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         pipeline = extract_java_method(coordinator_source, "static Result receive(")
         self.assertIn("persistIncomingLongLanChat(", receiver)
         self.assertIn("createdAtMs", receiver)
-        long_inbox_commit = extract_java_method(source, "private boolean persistIncomingLongLanChat(")
+        long_inbox_commit = extract_java_method(source, "boolean persistIncomingLongLanChat(")
         self.assertIn("store.storeIncoming(", long_inbox_commit)
         self.assertIn("msgContent, displayName, createdAtMs, displayTime", long_inbox_commit)
         self.assertIn("receivedAtMs", long_inbox_commit)

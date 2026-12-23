@@ -503,7 +503,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
             // TS 2026-12-23 B3.1-C: receivePeerFragment deliberately consumes and drops
             // the first final chat.ack while waiting for this probe, modeling UDP ACK loss.
             // The receiver must therefore recognize its durable Inbox row and retransmit final ACK.
-            JSONObject completionProbe = receivePeerFragment(peerSocket, longMessageId, 8);
+            java.util.concurrent.atomic.AtomicBoolean firstFinalAckDropped =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            JSONObject completionProbe = receivePeerFragment(
+                    peerSocket, longMessageId, 8, firstFinalAckDropped);
+            assertTrue("the initial Inbox commit must have emitted a final ACK that this test drops",
+                    firstFinalAckDropped.get());
             assertEquals("the sender must probe completion by repeating the last fragment",
                     8, completionProbe.getInt("fragment_index"));
             // The peer must feed that probe back through the real receiver Service path;
@@ -586,6 +591,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
     private static JSONObject receivePeerFragment(DatagramSocket peerSocket,
             String messageId, int expectedIndex) throws Exception {
+        return receivePeerFragment(peerSocket, messageId, expectedIndex, null);
+    }
+
+    private static JSONObject receivePeerFragment(DatagramSocket peerSocket,
+            String messageId, int expectedIndex,
+            java.util.concurrent.atomic.AtomicBoolean droppedFinalAck) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
             DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
@@ -598,8 +609,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     packet.getLength(), "your_private_secret_key");
             if ("chat.ack".equals(decoded.optString("type"))
                     && messageId.equals(decoded.optString("message_id"))) {
-                // TS 2026-12-23 B3.1-C: this helper deliberately drops the first final ACK
-                // to model UDP loss; the completion probe must recover it from durable Inbox.
+                // TS 2026-12-23 B3.1-C: deliberately drop the first final ACK to model UDP loss.
+                if (droppedFinalAck != null) droppedFinalAck.set(true);
                 System.err.println("B3.1-C simulated loss of first final chat.ack message=" + messageId);
                 continue;
             }
