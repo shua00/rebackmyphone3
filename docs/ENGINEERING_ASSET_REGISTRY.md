@@ -336,3 +336,14 @@ WS-ASSETS 当前覆盖：
 | RA-DF-004 | CONFIRMED | 跨peer认证包共享被协议target identity约束拒绝 | 跨项目独立验证 |
 
 候选HEAD：115451c1ca5c79b323ce59121bd9ffd14a7ee434；CI #4288。无其他项目采用/独立验证证据；无新增FIELD_COMPATIBILITY条目。Batch C不代表生产runtime已合并。
+
+## 26. ZL-03 Batch D FileLogger I/O经验资产验证状态（2026-12-23）
+
+| Stable ID | 本批状态 | 验证证据 | 未证明事项 |
+|---|---|---|---|
+| FP-DF-005 | PROJECT_CONFIRMED；候选修复CI通过 | 生产逐行write/cleanup源码、12/21 132,422 CHAT行、#4294 | 实际syscall、设备I/O、CPU/energy |
+| DR-DF-007 | PROJECT_VALIDATED；GENERALIZED候选 | bounded FIFO batch、caller轻量入队、低频cleanup、overflow marker | 跨项目采用/独立验证 |
+| TP-DF-007 | PROJECT_VALIDATED，E2 + CI | batch open/flush/FIFO、async queue、rotation、retention tests、#4294 | 持续过载、E4/E5、设备I/O |
+| RA-DF-005 | CONFIRMED | 逐条flush/cleanup与无界队列风险已识别；替代方案通过CI | 跨项目独立验证 |
+
+候选HEAD：`c477710066ebee0a1128aaa7da1f2c34254f349b`；CI #4294。无跨项目采用/独立验证证据；无新增FIELD_COMPATIBILITY条目。Batch D不代表生产runtime已合并。
