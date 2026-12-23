@@ -494,3 +494,18 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 4. 本批没有安装 APK，也没有把 CI socket 环境结果描述为电量/CPU 实测。
 
 状态：`ZL-05B-12_BLOCKING_IDLE_RECEIVE_AND_SOCKET_CLOSE_WAKEUP_VERIFIED / TWO_TRACKINGSERVICE_BIDIRECTIONAL_DURABLE_UDP_SESSION_VERIFIED_WITH_ONE_PRODUCTION_PRIMARY_LISTENER / CI_GREEN / PHYSICAL_DEVICE_AND_CROSS_PROCESS_INTEROP_PENDING`。
+
+
+## 25. ZL-05B-12 修复验收与经验复盘（2026-12-23）
+
+正式评价卡：`docs/repair-reviews/ZL-05B-12_ACCEPTANCE_REVIEW.md`。
+
+**结论：**根因确认、候选代码修复、E2 Listener 动态验证、E3 双 Service 同进程真实 UDP 会话及最终 CI 均通过；跨进程/实体设备验证仍为 `INSUFFICIENT_EVIDENCE`，不能关闭为完整现场问题。
+
+**成本复核：**相对基线 `2c69e78c01cb677c6e31a8750e1d5b9f4161647e`，仅 3 个文件变化：生产 `TrackingService.java` +18/-14；既有 Listener 测试 +40；新增双 Service 测试 +458。无新增生产线程、定时器、轮询、扫描、依赖、协议或数据库字段。CPU/调度/能耗实测未做。
+
+**回归能力复核：**Listener 测试的 `SO_TIMEOUT == 0` 断言可直接使旧 3000ms timeout 实现失败；本次以基线源码对照确认该反例，未实际 checkout 旧 SHA 实跑。350ms 空闲窗口本身短于旧超时，不能单独作为旧版本失败证明。
+
+**漏检复盘：**此前审计没有把“空闲期无业务价值的周期唤醒”作为独立资源审计维度。后续必须搜索 `setSoTimeout`、`SocketTimeoutException`、timeout 后 continue、周期 timer/扫描，并追踪其业务目的、资源撤销与关闭唤醒路径。复用既有 `DR-DF-001`、`FP-DF-001`、`TP-DF-001`，不重复建知识条目。
+
+**最终证据：**候选 SHA `14f3dd92d99b4b6301adcab68182b6971db0b6a9`；Actions #4228 / `51243691554`，8/8 jobs success。该证据不提升 E2/E3 测试层级。候选未合并、APK 未安装、未进行真机操作。
