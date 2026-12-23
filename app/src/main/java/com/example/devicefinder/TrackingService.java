@@ -7803,11 +7803,13 @@ public class TrackingService extends Service implements LocationListener {
                     + " preLockPacketBuildMs=" + packetBuildMs
                     + " otherLockMs=" + Math.max(0L, preparationMs - routeProbeMs));
         }
+        // TS 2026-12-23: route candidates and build-admitted ACK targets are distinct metrics.
+        // The remainder is not called "unreachable": it can include retry-backoff and concurrent ACK changes.
         FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送，固定目标 " + totalPeerCount
                 + "，路由候选 " + routeCandidatePeerCount
                 + "，构建准入 " + buildAdmittedPeerCount
                 + "，已验证路径路由 " + verifiedRouteCount
-                + "，未构建准入 " + Math.max(0, totalPeerCount - buildAdmittedPeerCount)
+                + "，未纳入本轮ACK等待 " + Math.max(0, totalPeerCount - buildAdmittedPeerCount)
                 + "，消息 " + messageId);
         long ackLoopStartedAt = android.os.SystemClock.elapsedRealtime();
         java.util.concurrent.atomic.AtomicBoolean hadUdpDispatchAttempt =
