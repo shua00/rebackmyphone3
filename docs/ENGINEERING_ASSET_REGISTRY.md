@@ -325,3 +325,14 @@ WS-ASSETS 当前覆盖：
 | RA-DF-003 | 候选替代方案已验证 | 5秒全局 polling 被逐目标 deadline + 60秒 lost-ACK fallback 替代 | 真机/能耗 |
 
 候选 HEAD：bacdec84dbf61071a044c6dcdbada4ec2dd6d220；CI #4284。无其他项目采用/独立验证证据；无新增 FIELD_COMPATIBILITY 条目。Batch B 不代表生产 runtime 已合并。
+
+## 25. ZL-03 Batch C 经验资产验证状态（2026-12-23）
+
+| Stable ID | 本批状态 | 验证证据 | 未证明事项 |
+|---|---|---|---|
+| FP-DF-004 | PROJECT_CONFIRMED；候选修复通过CI | 生产continuation源码、378片/143次现场记录、#4288 | 真实ACK→UDP E3、CPU/能耗 |
+| DR-DF-006 | PROJECT_VALIDATED；GENERALIZED候选 | message×peer隔离、身份复核、有界TTL/LRU、Service clear | 跨项目采用/独立验证 |
+| TP-DF-006 | PROJECT_VALIDATED，E2 + CI | 缓存单测、真实builder/HMAC decode、source contract、#4288 | 真实ACK continuation端到端、真机 |
+| RA-DF-004 | CONFIRMED | 跨peer认证包共享被协议target identity约束拒绝 | 跨项目独立验证 |
+
+候选HEAD：115451c1ca5c79b323ce59121bd9ffd14a7ee434；CI #4288。无其他项目采用/独立验证证据；无新增FIELD_COMPATIBILITY条目。Batch C不代表生产runtime已合并。
