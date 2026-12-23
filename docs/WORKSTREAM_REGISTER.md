@@ -859,3 +859,15 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - Run #4312 首轮旧契约 3 failures / 2 errors，均为静态测试旧表达式/日志断言失效；已更新测试。其 Android build 被连续 push 的路径检测漏过；Run #4317 已补做最终 SHA 完整 build。
 - 状态：`B2_IMPLEMENTED / FINAL_CI_GREEN / CANDIDATE_ONLY / NOT_MERGED`；未创建 PR、未生产同步、未安装 APK/设备验收。
 - #4029 最终 ACK/Outbox 终态仍 pending；B1 UDP receive timeout 仍作为 CI 观察项。详见 `docs/repair-reviews/ZL04_B2_ACK_GRACE_ROUTE_REFRESH_20261223.md`。下一批 B3。
+
+
+## 49. ZL-04/ZL-05 B3 fragment payload cache / protocol preflight（2026-12-23）
+
+- 分支：test/zl04-target-admission-20261223；B3 base db111737b6f1aa24dac2eb1502bea6c2aa33bfb3；final e02b90751a1e1c5ae9196bbed38303411ae51c51；ahead 21 / behind 0。
+- 变化：8 files，+383/-18；没有第三方依赖、后台 worker、timer、polling 或扫描。
+- 实现：LanP2pFragments.preflightMessageBody 只做 UTF-8 scalar/byte/fragment count 预检；PreparedMessage 生成一次消息级 SHA/Base64 fragments；LanChatFragmentPayloadCache 以 messageId+body 复用，4 entries / 768 KiB / 2min LRU lazy TTL，Service close 时释放；target-specific authenticated JSON/HMAC packet 不缓存。
+- 接收端缓存：32 sessions / 2 MiB / 30min TTL；expiry index、惰性清理、级联删除、duplicate/conflict 测试；fragment ACK 与 Inbox-backed final ACK 边界不变。
+- Run #4338 / 51315686128：精确最终 SHA，8/8 jobs success；Python 617/1 skipped；Windows/Ubuntu simulator、Rescue2 model、socket binding、Android unit/debug/release 成功。Artifact 17656255228，846,106 bytes，SHA256 c526f96eb123102be9afc1f2f9df25f2655206752a1746184c645e7911b6ca45，未安装。
+- 失败记录：Run #4329 2 failures，Run #4336 1 failure，均为旧静态契约对方法边界/调用层级的断言；更新后 Run #4338 全绿。失败轮次 Android build 因依赖失败未执行，最终轮已执行。
+- main 分支曾因创建文件参数遗漏短暂存在一个测试文件，已立即删除并确认当前树无该文件；详情见专项报告。没有生产 authoritative branch runtime 改动。
+- 状态：B3_IMPLEMENTED / FINAL_CI_GREEN / CANDIDATE_ONLY / NOT_MERGED。#4029 ACK/Outbox terminal state、E4/E5 pending；B1 UDP timeout 观察项保留。下一批 B4 mixed-target / Path-A→Path-B integration。
