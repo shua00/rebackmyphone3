@@ -203,6 +203,71 @@ public final class LanP2pProtocol {
     }
 
     /**
+     * TS 2026-12-24 ZL03-A: cheap upper bound for the largest authenticated fragment envelope.
+     * Counts canonical JSON UTF-8 bytes without splitting, hashing, Base64, JSON or HMAC work.
+     */
+    public static int validateWorstCaseChatFragmentEnvelope(String senderPeerId, String messageId) {
+        if (messageId == null || messageId.isEmpty()
+                || !isValidUnicodeScalarString(messageId)) {
+            throw new IllegalArgumentException("Missing or invalid message ID");
+        }
+        if (!isValidPeerId(senderPeerId)) {
+            throw new IllegalArgumentException("Invalid sender peer ID");
+        }
+        int maximumFragmentCount = (LanP2pFragments.MAX_MESSAGE_BYTES
+                + LanP2pFragments.RAW_FRAGMENT_BYTES - 1)
+                / LanP2pFragments.RAW_FRAGMENT_BYTES;
+        long bytes = 2L + 13L;
+        bytes += jsonFieldSize("auth", 66L);
+        bytes += jsonFieldSize("created_at_ms", Long.toString(Long.MAX_VALUE).length());
+        bytes += jsonFieldSize("fragment_count", Integer.toString(maximumFragmentCount).length());
+        int maximumBase64Bytes = 4 * ((LanP2pFragments.RAW_FRAGMENT_BYTES + 2) / 3);
+        bytes += jsonFieldSize("fragment_data", maximumBase64Bytes + 2L);
+        bytes += jsonFieldSize("fragment_index", Integer.toString(maximumFragmentCount - 1).length());
+        bytes += jsonFieldSize("message_id", jsonQuotedUtf8Length(messageId));
+        bytes += jsonFieldSize("sender_peer_id", jsonQuotedUtf8Length(senderPeerId));
+        bytes += jsonFieldSize("sender_peer_type", jsonQuotedUtf8Length("android"));
+        bytes += jsonFieldSize("service_id", jsonQuotedUtf8Length("android-main"));
+        bytes += jsonFieldSize("sha256", 66L);
+        bytes += jsonFieldSize("target_peer_id", jsonQuotedUtf8Length(maxPeerIdBudgetProbe()));
+        bytes += jsonFieldSize("total_bytes",
+                Integer.toString(LanP2pFragments.MAX_MESSAGE_BYTES).length());
+        bytes += jsonFieldSize("type", jsonQuotedUtf8Length("chat.fragment"));
+        bytes += jsonFieldSize("v", Integer.toString(VERSION).length());
+        if (bytes <= 0L || bytes > MAX_DATAGRAM_BYTES) {
+            throw new IllegalArgumentException(
+                    "Worst-case authenticated fragment envelope exceeds UDP limit");
+        }
+        return (int) bytes;
+    }
+
+    private static long jsonFieldSize(String key, long valueBytes) {
+        return key.length() + 3L + valueBytes;
+    }
+
+    /** Conservative JSON string byte count; escaped non-ASCII never underestimates UTF-8. */
+    private static long jsonQuotedUtf8Length(String value) {
+        long bytes = 2L;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '"' || c == '\\') {
+                bytes += 2L;
+            } else if (Character.isISOControl(c)) {
+                bytes += 6L;
+            } else if (c <= 0x7f) {
+                bytes++;
+            } else if (Character.isHighSurrogate(c) && i + 1 < value.length()
+                    && Character.isLowSurrogate(value.charAt(i + 1))) {
+                bytes += 12L;
+                i++;
+            } else {
+                bytes += 6L;
+            }
+        }
+        return bytes;
+    }
+
+    /**
      * A valid maximum-length ID whose quotes expand to two JSON bytes each.
      * Preflight with this value so a later directed packet cannot exceed the envelope
      * merely because its real recipient ID is longer than the broadcast wildcard.

@@ -6565,6 +6565,7 @@ public class TrackingService extends Service implements LocationListener {
             // admission. Fragment split, SHA-256, Base64, JSON and HMAC are send-path work;
             // prebuilding them here duplicates the later per-target packet construction.
             LanP2pFragments.validateMessageBody(message);
+            LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(getUniqueDeviceId(), messageId);
         } catch (Exception tooLargeOrInvalid) {
             FileLogger.log(this, "CHAT", "⚠️ LAN 对讲消息超出协议范围或包含无效 Unicode，未入队: "
                     + tooLargeOrInvalid.getClass().getSimpleName());
@@ -7159,10 +7160,12 @@ public class TrackingService extends Service implements LocationListener {
                                     },
                                     (target, endpoint) -> {
                                         try {
+                                            LanChatTargetBuildAdmission.recordBuildForTests(target.peerId, "short");
                                             preparedPeerPackets.put(target.peerId,
                                                     buildAuthenticatedLanChatPacket(
                                                             senderPeerId, target.peerId, messageId, message));
                                         } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
+                                            LanChatTargetBuildAdmission.recordBuildForTests(target.peerId, "fragment");
                                             preparedPeerFragmentPackets.put(target.peerId,
                                                     buildAuthenticatedLanChatFragmentWindow(
                                                             senderPeerId, target.peerId, messageId,

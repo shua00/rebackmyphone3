@@ -28,6 +28,22 @@ final class LanChatTargetBuildAdmission {
         void build(T target, InetSocketAddress endpoint) throws Exception;
     }
 
+    interface BuildObserver {
+        void onBuild(String peerId, String kind);
+    }
+
+    // TS 2026-12-24: test-only observer; null in production and performs no scheduled/idle work.
+    private static volatile BuildObserver observerForTests;
+
+    static void setBuildObserverForTests(BuildObserver observer) {
+        observerForTests = observer;
+    }
+
+    static void recordBuildForTests(String peerId, String kind) {
+        BuildObserver observer = observerForTests;
+        if (observer != null) observer.onBuild(peerId, kind);
+    }
+
     static final class Result {
         final Set<String> admittedPeerIds;
         final int routeCandidateCount;

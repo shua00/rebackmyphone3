@@ -221,6 +221,94 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 currentFallbackLease);
     }
 
+    // TS 2026-12-24 ZL03-A: real Service/UDP path proves only admitted long-message targets build.
+    @Test
+    public void longMixedTargetsBuildFragmentsOnlyForEligiblePeerAndUsePathBFallback()
+            throws Exception {
+        final String messageId = "mainline-long-mixed-target-admission";
+        final String backoffPeer = "service-backoff-peer";
+        final String ackedPeer = "service-acked-peer";
+        final String budgetPeer = "service-budget-peer";
+        final String noRoutePeer = "service-no-route-peer";
+        final InetSocketAddress readyEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.11"), 8887);
+        final InetSocketAddress backoffEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.13"), 8887);
+        final InetSocketAddress ackedEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.14"), 8887);
+        final InetSocketAddress budgetEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.15"), 8887);
+        final InetSocketAddress noRouteEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.16"), 8887);
+        java.util.Map<String, InetSocketAddress> recipients = new java.util.LinkedHashMap<>();
+        recipients.put(PEER_ID, readyEndpoint);
+        recipients.put(backoffPeer, backoffEndpoint);
+        recipients.put(ackedPeer, ackedEndpoint);
+        recipients.put(budgetPeer, budgetEndpoint);
+        recipients.put(noRoutePeer, noRouteEndpoint);
+        String body = repeat('L', 2000);
+        assertTrue(store.enqueueWithRecipientSnapshot(messageId, "desktop-peer",
+                body, System.currentTimeMillis(), recipients));
+        assertTrue(store.acknowledge(messageId, ackedPeer));
+        for (int i = 0; i < 3; i++) {
+            assertTrue(store.markAttempt(messageId, backoffPeer, "192.168.50.13:8887", "seed"));
+        }
+        for (int i = 0; i < LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS; i++) {
+            assertTrue(store.markAttempt(messageId, budgetPeer,
+                    (i % 2 == 0) ? "192.168.50.15:8887" : "192.168.50.99:8887", "seed"));
+        }
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, InetSocketAddress> verifiedRoutes =
+                (java.util.Map<String, InetSocketAddress>) getField(service, "verifiedChatPeers");
+        verifiedRoutes.put(PEER_ID, readyEndpoint);
+        verifiedRoutes.put(backoffPeer, backoffEndpoint);
+        verifiedRoutes.put(ackedPeer, ackedEndpoint);
+        verifiedRoutes.put(budgetPeer, budgetEndpoint);
+
+        java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.CountDownLatch fragmentBuildStarted =
+                new java.util.concurrent.CountDownLatch(1);
+        LanChatTargetBuildAdmission.setBuildObserverForTests((peerId, kind) -> {
+            builds.add(peerId + ":" + kind);
+            if (PEER_ID.equals(peerId) && "fragment".equals(kind)) fragmentBuildStarted.countDown();
+        });
+        receiver.setSoTimeout(8000);
+        try {
+            Method send = TrackingService.class.getDeclaredMethod(
+                    "sendLocalUdpMessage", String.class, String.class);
+            send.setAccessible(true);
+            send.invoke(service, body, messageId);
+            assertTrue("long-message target builder must start before UDP receive",
+                    fragmentBuildStarted.await(8, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.Set<Integer> indexes = new java.util.HashSet<>();
+            for (int i = 0; i < 7; i++) {
+                DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
+                receiver.receive(received);
+                JSONObject packet = LanP2pProtocol.decode(received.getData(),
+                        received.getOffset(), received.getLength(), "your_private_secret_key");
+                assertEquals("chat.fragment", packet.optString("type"));
+                assertEquals(messageId, packet.optString("message_id"));
+                assertEquals(PEER_ID, packet.optString("target_peer_id"));
+                assertEquals(7, packet.optInt("fragment_count"));
+                indexes.add(packet.optInt("fragment_index"));
+            }
+            assertEquals(new java.util.HashSet<>(java.util.Arrays.asList(0, 1, 2, 3, 4, 5, 6)),
+                    indexes);
+            assertEquals(java.util.Arrays.asList(PEER_ID + ":short", PEER_ID + ":fragment"), builds);
+        } finally {
+            LanChatTargetBuildAdmission.setBuildObserverForTests(null);
+        }
+        java.util.Map<String, LanChatStore.Target> byPeer = new java.util.HashMap<>();
+        for (LanChatStore.Target target : store.loadTargets(messageId)) byPeer.put(target.peerId, target);
+        assertEquals(2, byPeer.get(PEER_ID).attemptCount);
+        assertEquals(3, byPeer.get(backoffPeer).attemptCount);
+        assertEquals(LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                byPeer.get(budgetPeer).attemptCount);
+        assertEquals("acked", byPeer.get(ackedPeer).status);
+        assertEquals(0, byPeer.get(noRoutePeer).attemptCount);
+        assertEquals(expectedPathBEndpoint(), byPeer.get(PEER_ID).lastAttemptEndpoint);
+    }
+
     // TS 2026-12-23 B3.1-C: long-message fallback must send only the current bounded window.
     @Test
     public void longFragmentWindowFallsBackThroughProductionSendEntryWithoutBuildingTail() throws Exception {
