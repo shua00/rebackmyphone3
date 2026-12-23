@@ -128,7 +128,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
                 new DatagramSocket(new InetSocketAddress(localAddress, 8889));
         try {
             sendAckFrom(alternateEndpoint, PEER_ID, MESSAGE_ID);
-            DatagramPacket received = receiveActualUdpPacket();
+            DatagramPacket received = receiveActualUdpPacket(8889);
             service.handleSecondaryLanRealtimePacket(ingressSocket, received,
                     android.os.SystemClock.elapsedRealtime(), ingressContext);
             Thread.sleep(250L);
@@ -168,11 +168,15 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
     }
 
     private DatagramPacket receiveActualUdpPacket() throws Exception {
+        return receiveActualUdpPacket(8887);
+    }
+
+    private DatagramPacket receiveActualUdpPacket(int expectedSourcePort) throws Exception {
         byte[] buffer = new byte[4096];
         DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
         ingressSocket.receive(packet);
-        assertEquals("ACK must originate from the admitted protocol port",
-                8887, packet.getPort());
+        assertEquals("ACK must originate from the expected protocol test port",
+                expectedSourcePort, packet.getPort());
         return packet;
     }
 
