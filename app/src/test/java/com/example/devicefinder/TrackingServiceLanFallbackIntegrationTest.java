@@ -487,8 +487,15 @@ public class TrackingServiceLanFallbackIntegrationTest {
             sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
                     longMessageId, 8);
             awaitFragmentBitmap(longMessageId, "111111111");
-            JSONObject receiverFinalAck = receiveCompletionProbeAndReceiverFinalAck(
-                    peerSocket, longMessageId);
+            JSONObject completionProbe = receivePeerFragment(peerSocket, longMessageId, 8);
+            assertEquals("the sender must probe completion by repeating the last fragment",
+                    8, completionProbe.getInt("fragment_index"));
+            // The peer must feed that probe back through the real receiver Service path;
+            // observing the probe alone cannot trigger durable Inbox reassembly.
+            sendReverseFragmentToReceiver(peerSocket, fallbackSocket, service,
+                    receiverIngress, localDeviceId, completionProbe);
+            receiveReceiverFragmentAck(peerSocket, longMessageId, 8, localDeviceId);
+            JSONObject receiverFinalAck = receivePeerFinalAck(peerSocket, longMessageId);
             assertEquals("the receiver Service must emit final ACK only after Inbox commit",
                     "stored", receiverFinalAck.getString("status"));
             assertEquals("the receiver final ACK must be emitted by this Service's local identity",
@@ -664,6 +671,24 @@ public class TrackingServiceLanFallbackIntegrationTest {
         if (finalAck == null) throw new AssertionError(
                 "timed out waiting for receiver final chat.ack message=" + messageId);
         return finalAck;
+    }
+
+    private static JSONObject receivePeerFinalAck(DatagramSocket peerSocket,
+            String messageId) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+        while (System.nanoTime() < deadline) {
+            DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
+            try {
+                peerSocket.receive(packet);
+            } catch (java.net.SocketTimeoutException timeout) {
+                continue;
+            }
+            JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                    packet.getLength(), "your_private_secret_key");
+            if ("chat.ack".equals(decoded.optString("type"))
+                    && messageId.equals(decoded.optString("message_id"))) return decoded;
+        }
+        throw new AssertionError("timed out waiting for receiver final chat.ack message=" + messageId);
     }
 
     private static void sendFragmentAckToService(DatagramSocket peerSocket,
