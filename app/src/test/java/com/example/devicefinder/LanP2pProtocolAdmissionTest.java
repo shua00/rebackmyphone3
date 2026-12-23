@@ -42,7 +42,7 @@ public class LanP2pProtocolAdmissionTest {
         assertTrue(actual.length <= LanP2pProtocol.MAX_DATAGRAM_BYTES);
         assertThrows(IllegalArgumentException.class, () ->
                 LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
-                        repeat('"', 102), "message-id"));
+                        repeat('"', 95), "message-id"));
     }
 
     @Test
