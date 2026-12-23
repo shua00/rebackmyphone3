@@ -2038,3 +2038,8 @@ ZL-05B-12 已按修复验收标准完成正式评价，评价卡见 `docs/repair
 资源指标先用确定性操作计数；CPU/墙钟/能耗分开。没有设备/系统统计证据时均标记 NOT_MEASURED；系统安全服务耗电告警与本应用的因果关系仍 UNVERIFIED。
 
 本批仅只读审计和文档更新；生产 runtime/tests/workflow/schema/build 未改，无新 CI、无 APK/设备动作。状态：`ZL-03_SOURCE_AUDIT_COMPLETE / TEST_PLAN_FROZEN / PRODUCTION_FIX_PENDING`。
+
+
+### ZL-03 经验资产登记补充
+
+本次只读审计回流四项知识资产：FP-DF-002（来源项目内 CONFIRMED、生产修复 pending）、DR-DF-003（GENERALIZED 候选）、TP-DF-003（PROPOSED，测试未执行）、RA-DF-002（拒绝完整认证分片 builder 作为入队校验）。索引见 docs/knowledge/，资产登记见 docs/ENGINEERING_ASSET_REGISTRY.md §22。无新增现场/OEM兼容条目；无其他项目采用或独立验证证据。知识条目不代表生产修复已完成。
