@@ -114,6 +114,24 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void targetSnapshotIncludesPersistedRetryEndpointAndTimestamp() {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-retry-snapshot", new InetSocketAddress("192.0.2.61", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "retry-snapshot-message", "desktop-peer", "retry snapshot body", 1234L, routes));
+
+        assertTrue(store.markAttempt("retry-snapshot-message", "android-retry-snapshot",
+                "192.0.2.61:8888", ""));
+        List<LanChatStore.Target> targets = store.loadTargets("retry-snapshot-message");
+        assertEquals(1, targets.size());
+        LanChatStore.Target target = targets.get(0);
+        assertEquals(1, target.attemptCount);
+        assertEquals("192.0.2.61:8888", target.lastAttemptEndpoint);
+        assertTrue("persisted attempt timestamp must be available to the prebuild snapshot",
+                target.lastAttemptAtMs > 0L);
+    }
+
+    @Test
     public void fixedRecipientOutboxAndAckSurviveCloseAndReopen() {
         Map<String, InetSocketAddress> routes = Collections.singletonMap(
                 "android-a", new InetSocketAddress("192.0.2.10", 8888));
