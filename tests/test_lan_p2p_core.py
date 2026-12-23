@@ -8596,10 +8596,14 @@ while True:
         root = Path(__file__).resolve().parents[1]
         service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         internal = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
+        failure_handler = extract_java_method(
+            service, "boolean handleLanChatPrimaryDispatchFailure("
+        )
         fallback = extract_java_method(service, "private boolean tryLanChatFallbackDispatch(")
         target_dispatch = extract_java_method(service, "private boolean dispatchLanChatTargetPacket(")
         self.assertIn("catch (Exception e)", internal)
-        self.assertIn("tryLanChatFallbackDispatch(", internal)
+        self.assertIn("handleLanChatPrimaryDispatchFailure(", internal)
+        self.assertIn("tryLanChatFallbackDispatch(", failure_handler)
         self.assertIn("LanAdaptiveRouteSelector.selectFallbackBindings(", fallback)
         self.assertIn("dispatchLanChatTargetPacket(", fallback)
         self.assertIn("sendLanUdpPacket(context, packet, kind)", target_dispatch)
