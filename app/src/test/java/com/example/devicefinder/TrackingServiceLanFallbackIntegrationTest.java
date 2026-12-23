@@ -907,7 +907,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
         LanChatListenerRuntime.Lease primaryLease = runtime.get(primaryFingerprint);
         assertTrue("Path A send failure must not retire its still-current listener: "
-                        + primarySocket.closeDiagnostics()
+                        + ((FailingDatagramSocket) primarySocket).closeDiagnostics()
                         + " primaryLeaseCurrent=" + runtime.isCurrent(primaryLease),
                 primarySocket.isBound() && !primarySocket.isClosed()
                         && runtime.isCurrent(primaryLease));
