@@ -795,3 +795,29 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 ## §42 ZL-03 A–D 集成候选状态（2026-12-23）
 
 A–D 已组合为单一集成候选 `integration/zl03-a-d-20261223`，HEAD `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1`；从生产 HEAD `14daf4e...` 建立，23 files，+2,340/-250。CI #4299 8/8 jobs success，Android unit/debug/slim release build通过。状态：INTEGRATED_CANDIDATE_CI_ACCEPTED；Draft PR #17 已创建，未合并；非生产部署验收。E4/E5、真实设备I/O、CPU/能耗未测。详见 `docs/repair-reviews/ZL-03_A-D_INTEGRATION_ACCEPTANCE_20261223.md`。
+
+
+## 45. 2026-12-23 仓库分支收敛与跨工作线依赖登记
+
+全局快照：`docs/REPOSITORY_BRANCH_REGISTER_2026-12-23.md`。查询时生产仓库41个分支、17个PR；本节不替代实时GitHub状态。
+
+### 45.1 工作线关系
+- Recovery + INIT-04：隔离整合分支 `test/lan-p2p-recovery-init04-integration-20261217`；PR #12 合入该隔离分支；PR #13 仍 Open/Draft，禁止按整体候选直接合入生产。
+- Stage-0：three-service E2E → cross-platform faults；PR #14/#15 Open/Draft。CI与Armbian/systemd Stage-0 Exit分开。
+- 诊断：Fragment build observability 与 Rescue2 fragment diagnostics 独立；PR #16 为Rescue2诊断候选，存在build skipped证据边界。
+- ZL-03：A→B→C累计，D独立；A–D集成候选 `integration/zl03-a-d-20261223`，PR #17 Open/Draft。
+- ZL-04/ZL-05：`test/zl04-target-admission-20261223` 继续承载同一工作线，不因子问题拆分新分支。
+
+### 45.2 必须解决的跨线风险
+ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 集成。两者有共同祖先和部分相同文件 Blob，但 TrackingService、target admission helper、协议构建等关键实现存在差异。下一项技术工作必须以当前生产 HEAD 为参照，逐项比较：
+1. UI 入队校验与昂贵构建准入；
+2. route candidate snapshot 与目标资格/重试 deadline；
+3. ACK wait set、ACK race 与最终 attempt reservation；
+4. fragment packet cache 身份/失效/目标隔离；
+5. Path/Lease/generation 最终门禁及真实 Path A→B dispatch；
+6. FileLogger 是否与上述运行时改动无依赖冲突。
+
+输出必须包含基线/merge-base、独有提交、文件级差异、关键方法语义矩阵、重复/冲突/缺失项、旧版负向测试和候选集成测试建议。未完成前 PR #17 保持 Draft，PR #13 不整体合并。
+
+### 45.3 分支生命周期
+本轮只建立完整快照，不删除、不归档、不重置分支。候选、历史父分支、测试资产、诊断资产、第三方审计分支分别保留；任何归档提议必须先核对唯一提交、PR/CI/Artifact、文档引用和可恢复性。CI 状态必须绑定 tested SHA，不得把 branch HEAD 自动视为已测试 SHA。
