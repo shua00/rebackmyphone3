@@ -2246,3 +2246,15 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 候选未合并、未创建 PR、未安装/部署。#4029 整体关闭、E4/E5 真机验收、B1 intermittent dual-Service UDP receive timeout 仍 pending。
 
 状态：B3_1_C_CANDIDATE_COMPLETE / CI_4412_8_OF_8 / LEGACY_INBOX_REPLAY_COMPATIBLE / NOT_MERGED / E4_E5_PENDING。
+
+
+## 3.101 ZL-04 B3.1-C 晋级前独立审计：候选 CI 通过但生产晋级阻断（2026-12-24）
+
+- 专项报告：docs/repair-reviews/ZL04_B3_1_C_PROMOTION_GATE_AUDIT_20261224.md。
+- B3.1-C 候选 `test/zl04-target-admission-20261223` / `dfd5f6a4bde551a13501f26799266277e4870f7a`，最终 CI #4412 / 51405532882，8/8 success；该批次验收事实保持有效。
+- 当前生产 HEAD `7a7dc7828de5d30e0a62f29dbfa079054480bd17` 与候选共同 merge-base `6d48010604b84ab0e2e235f703e82c1efdaed69c`。生产自 merge-base 以来 34 files 全为 docs；候选 32 files 为 runtime/tests/workflow，双方 changed-path 无重叠。候选 vs 当前生产 diverged：ahead 209 / behind 250；晋级范围是累计候选，不是单独 B3.1-C 7-file patch。
+- 与 ZL-03 A–D 集成候选 `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` 同 merge-base、16 个 changed-path 重叠；PR #17 仍 Draft。不能整体 merge PR #17 或直接覆盖同名文件。
+- 保留 B3.1-C 按需 8-fragment window，不叠加 ZL-03 full per-peer packet cache；保留当前 B1 per-target/generation timer、B2 route-candidate semantics、failure handler seam 与 legacy Inbox replay compatibility。
+- 晋级前补测/整合缺口：worst-case authenticated fragment envelope cheap preflight；Service-level long mixed-target builder observer；TrackingService controlled scheduler integration；双 Service/独立 SQLite 长消息 E3 闭环。当前长消息测试为单 Service + test ingress seam，属于 E3，不是 E4。
+- E4 independent process、E5 real devices/E6 matrix 均 pending；B1 intermittent dual-Service UDP timeout 仍为 open observation。#4029 未关闭。
+- 当前状态：`DEVICE_PENDING / INTEGRATION_AUDIT_BLOCKED / NOT_MERGED`。本轮只读审计，无 runtime/tests/workflow/schema/build 修改；不合并、不安装、不部署。

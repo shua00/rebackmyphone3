@@ -950,3 +950,14 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 候选未合并/未 PR/未安装/未部署。#4029、E4/E5 现场验收及 B1 intermittent dual-Service UDP receive timeout 仍未关闭。
 
 状态：B3_1_C_CANDIDATE_COMPLETE / CI_4412_8_OF_8 / NOT_MERGED / E4_E5_PENDING。
+
+
+## 56. ZL-04 B3.1-C 晋级前独立审计（2026-12-24）
+
+- 专项报告：docs/repair-reviews/ZL04_B3_1_C_PROMOTION_GATE_AUDIT_20261224.md。
+- B3.1-C 候选 SHA `dfd5f6a4bde551a13501f26799266277e4870f7a` / Run #4412 `51405532882` 8/8 success；批次 CI 验收成立。
+- 当前生产 HEAD `7a7dc7828de5d30e0a62f29dbfa079054480bd17`；merge-base `6d48010604b84ab0e2e235f703e82c1efdaed69c`。生产 delta docs-only 34 files；候选 delta 32 files，累计 ahead 209 / behind 250；双方 changed-path 无重叠，但候选不是单独 B3.1-C patch。
+- ZL-03 A–D candidate `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` 与 ZL-04 candidate 同 merge-base，16 changed-path overlap。保持 B3.1 按需 window，不叠加 full packet cache；保留当前 B1/B2 语义，逐项整合 ZL-03 的 worst-case envelope preflight 和 Service mixed-target builder tests。
+- 未关闭缺口：Service long mixed-target builder observer、TrackingService controlled scheduler integration、独立 Service/SQLite long-message E3；E4/E5/E6 pending。
+- 长消息 final ACK 测试使用单 Service + test ingress seam；属于 E3，不是 independent Service E3 / E4。双 Service 测试目前只证明短消息双向。
+- 状态：`DEVICE_PENDING / INTEGRATION_AUDIT_BLOCKED / NOT_MERGED`。无 runtime 修改、PR、merge、install 或 deploy。

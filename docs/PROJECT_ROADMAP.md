@@ -216,3 +216,14 @@ B3.1 推荐方案 B：复用 ZL-04 B3 PreparedMessage，只为当前 ACK bitmap 
 最终 Run #4412 / 51405532882，精确 SHA，8/8 jobs success；Python 618 tests / 1 skipped；Android unit tests、Debug、Slim Release 均通过。Artifact 17693916372 / 852,536 bytes，仅生成未安装。失败历史与代码成本详见专项报告。
 
 本批只证明候选 CI/loopback 证据，不等同真机网络可靠性验收。候选尚未合并；#4029 整体关闭、ZTE/Note8/Redmi E4/E5、B1 intermittent dual-Service UDP receive timeout 均 pending。未经后续授权不合并、不部署。
+
+
+## §16 ZL-04 B3.1-C 晋级前审计结论（2026-12-24）
+
+B3.1-C 候选 `dfd5f6a4bde551a13501f26799266277e4870f7a` 的 CI #4412 / 51405532882 为精确 SHA 8/8 success，批次验收成立。但当前生产分支与候选共同 merge-base 为 `6d48010604b84ab0e2e235f703e82c1efdaed69c`，候选相对生产 ahead 209 / behind 250，累计涉及 32 files；生产自 merge-base 的 34 files 均为 docs，路径无重叠。该候选晋级范围包含此前 ZL-04/ZL-05B/B1–B4/B3.1 代码，不是单独 7-file B3.1-C 补丁。
+
+ZL-03 A–D 集成候选与 ZL-04 同 merge-base，有 16 个 changed-path 重叠；不得整体 merge PR #17 或叠加其 full per-peer packet cache。保留当前 B3.1 按需 window、B1 per-target/generation timer、B2 route-candidate policy、failure handler seam 与 Inbox replay compatibility；补 worst-case fragment envelope preflight、Service long mixed-target builder observer、TrackingService controlled scheduler integration、双 Service/独立 SQLite 长消息 E3。
+
+当前长消息 final ACK 证据为单 Service + test ingress seam 的 E3；双 Service E3 目前只覆盖短消息。独立 OS process E4、实体设备 E5/E6、B1 intermittent dual-Service UDP timeout 根因均 pending。#4029 未关闭。
+
+状态：`PROMOTION_BLOCKED / CROSS_WORKSTREAM_INTEGRATION_REQUIRED / DEVICE_E4_E5_PENDING / NOT_MERGED`。详见专项报告。
