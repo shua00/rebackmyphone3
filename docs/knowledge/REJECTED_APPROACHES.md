@@ -55,4 +55,4 @@
 - **原因：** 高频事件数量直接放大文件I/O与目录扫描；无界队列在写入速度低于生产速度时可能无限占用内存。
 - **替代：** 单writer FIFO批次、one-shot coalescing、有界条目/估算内存、低频retention cleanup、显式overflow marker；调用线程不执行UTF-8编码/文件I/O。
 - **代价：** 100ms缓冲和过载时丢弃部分文件队列记录必须明确披露；Logcat和memory snapshot仍即时记录。不可声称零丢失。
-- **证据：** Batch D candidate HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；CI #4294；验收卡。
+- **证据：** Batch D candidate HEAD `41af6b6f623171ed8ae487c341f566802aff999b`；CI  #4298；验收卡。
