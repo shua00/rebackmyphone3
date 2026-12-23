@@ -775,7 +775,7 @@ public class TrackingService extends Service implements LocationListener {
     private final java.util.Set<String> pendingLanChatFragmentAdvances =
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
-    // Process-local, bounded reuse for ACK-window continuations; Outbox remains durable source of truth.
+    // TS 2026-12-23: process-local bounded ACK-window reuse; durable Outbox remains source of truth.
     private final LanChatFragmentPacketCache lanChatFragmentPacketCache =
             new LanChatFragmentPacketCache();
 
