@@ -1853,9 +1853,9 @@ Path A 使用保持 bound/open、Lease/Generation/Owner 均有效的 DatagramSoc
 
 **单元/契约覆盖：**UTF-8 1/2/3/4-byte 字符、300-byte 边界、256 KiB 最大值、超限、空/null、孤立 high/low surrogate；新增 `LanP2pProtocolDatagramLimitTest.worstCasePeerIdStillFitsMaximumAuthenticatedFragmentDatagram`，以最大合法 peer ID 和 400-byte Base64 fragment 验证认证分片包仍在 UDP 1200-byte 上限内；Python source-contract 检查 UI 入口只调用 cheap validator，不再提前调用 packet/fragment builder，并保留 Android/Python peer ID budget 一致性约束。无 CPU、电量或 wall-clock 基准测试；这里只能确认代码路径移除了入队前被丢弃的完整分片物化，不能声称实测耗电/CPU下降比例。
 
-最终 Actions Run `51235295678`（#4206）终态 `success`，8/8 jobs 全部成功。Python 616 tests / 1 skipped；Windows Socket Binding 14 tests / 1 skipped；Windows/Ubuntu three-node simulator 各 57 tests；Windows/Ubuntu Rescue2 diagnostic reference model 各 15 tests；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功。Artifact `app-diagnostic-and-slim-apks` ID `17622730114`，ZIP 833,975 bytes，GitHub artifact ZIP SHA-256 `e31e072b9d6e32f1b07536fcaddb79fc168a45fb1269c911a60e0e0499e3fe2e`。
+最终 Actions Run `51235295678`（#4207）终态 `success`，8/8 jobs 全部成功。Python 616 tests / 1 skipped；Windows Socket Binding 14 tests / 1 skipped；Windows/Ubuntu three-node simulator 各 57 tests；Windows/Ubuntu Rescue2 diagnostic reference model 各 15 tests；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功。Artifact `app-diagnostic-and-slim-apks` ID `17622730114`，ZIP 833,975 bytes，GitHub artifact ZIP SHA-256 `e31e072b9d6e32f1b07536fcaddb79fc168a45fb1269c911a60e0e0499e3fe2e`。
 
-过程说明：早期 Python source-contract 仍引用旧的 preflight builder/旧拒绝文案，已按新边界更新；Run #4205 虽成功，但其最后一次变更只涉及 Python 测试，Android build 被路径过滤正确跳过，因此不作为 Android 构建证据。最终 Run #4206 的 Android 输入检测为 true，实际执行并通过 Android unit tests、Debug 与 slim Release 构建及 artifact upload。最终证据覆盖候选最终 HEAD。
+过程说明：早期 Python source-contract 仍引用旧的 preflight builder/旧拒绝文案，已按新边界更新；Run #4205 虽成功，但其最后一次变更只涉及 Python 测试，Android build 被路径过滤正确跳过，因此不作为 Android 构建证据。最终 Run #4207 的 Android 输入检测为 true，实际执行并通过 Android unit tests、Debug 与 slim Release 构建及 artifact upload。最终证据覆盖候选最终 HEAD。
 
 边界：没有构造/回传真实 authenticated `chat.ack`，没有验证 ACK 迟到/重复/路径撤销竞态；没有 APK 安装或 ZTE/Note8/Redmi 4X、STA+AP/VPN/漫游实机验证。候选分支包含本批 Android runtime 优化，但生产权威分支运行时代码未修改、未合并；APK 未安装。
 
