@@ -421,3 +421,18 @@
 - 无 APK 安装/设备验证；服务级混合目标、短长消息实际构建计数和 Path A→Path B 备用 UDP 端到端测试仍待补齐。
 - 生产运行时代码未改、未合并。
 - 状态：`CI_GREEN / DEVICE_VALIDATION_PENDING`。
+
+
+## 30. ZL-05B-5：可执行目标准入 seam 与真实 UDP fallback 组件测试
+
+候选分支 `test/zl04-target-admission-20261223` HEAD `98fb6d595758fe5945945db430aa287cdf2ee47c`。
+- 新增 `LanChatTargetBuildAdmission`，真实服务调用此 seam；cheap route/ACK/retry gates 全通过后才执行 per-target packet/fragment builder。builder 成功后才进入 admitted peer set。
+- 服务以 admitted IDs 构建过滤 RouteSnapshot；ACK latch 仅从过滤后的 dispatch endpoints 建立；最终 `markAttempt()`、RouteBinding、Lease/socket generation 门禁不变。
+- 新增 `LanChatTargetBuildAdmissionTest`：混合目标、短消息 builder 次数、113,186 字节长消息实际 fragment split、route restoration、builder failure 不进入 ACK set。
+- 新增 Path A socket 关闭→Path B verified route selection→versioned lease/context→真实 loopback UDP datagram 测试；Python static contract 检查 TrackingService primary catch→`tryLanChatFallbackDispatch()`→target dispatcher 发送链。
+- 证据边界：Path A→B 已做组件级真实 UDP/Lease 测试，但未直接实例化 TrackingService 私有 fallback orchestration；此处仍非完整服务级注入。设备/混合网络未测。
+- Actions Run `51215783726`：8/8 成功；Python 616 tests / 1 skipped；Windows socket binding、双平台 simulator、双平台 Rescue2 reference model、Android unit tests/Debug/Release 均成功。
+- Artifact `17614145993`，834,069 bytes，SHA-256 `f96c5fe9107d541770831ad2680aa468b96cbcf4b4abc87ce0276b0dd774068a`。
+- 中间失败：Python 静态断言修正；Java test class brace/import 修正；Robolectric runner 修正。最终 Run 覆盖最后提交并全绿。
+- 生产运行时代码未修改、未合并、APK 未安装。
+- 状态：`CI_GREEN / COMPONENT_FALLBACK_UDP_VERIFIED / TRACKINGSERVICE_ORCHESTRATOR_E2E_PENDING / DEVICE_VALIDATION_PENDING`。
