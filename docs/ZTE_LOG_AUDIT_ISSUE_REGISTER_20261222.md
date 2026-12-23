@@ -266,3 +266,12 @@
 - IMPLEMENTATION_NOT_STARTED / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
 - 该方案不授权生产runtime修改、PR合并、APK安装或部署；系统安全服务耗电告警因果关系仍为UNVERIFIED。
 - 下一步：复核可复用分支和现有测试，确认精确候选基线后实施首轮目标级准入修复。
+
+
+## 9. ZL-04分支与测试覆盖复核（2026-12-23）
+
+- 当前生产测试已有ACK后探测抑制、Peer恢复筛选、重试时间策略、未尝试路由探测上限、固定收件人/ACK持久化/每目标8次预算、发送阶段ACK并发门禁、loopback UDP与过期Path Lease拒绝、分片编解码边界。
+- 关键缺口不是“没有ACK/重试/分片测试”，而是没有验证这些状态是否在昂贵数据包构建之前完成逐目标准入。也没有短消息/长消息混合可达性构建计数、无资格目标零构建和混合目标真实Outbox调度端到端测试。
+- 旧test/fragment-build-observability-20261222分支的FragmentBuildTimingTest测试CPU/墙钟诊断和WakeLock guard，不测试目标准入；该分支与当前生产HEAD高度分叉，不复用。
+- 现存相关候选分支均明显分叉或基线过旧，故不直接复用。新建`test/zl04-target-admission-20261223`，初始SHA与生产HEAD `6d48010604b84ab0e2e235f703e82c1efdaed69c`完全相同。
+- 当前仅完成分支/测试复核。没有runtime/tests/workflow改动，没有CI/构建/安装/设备测试。下一步在该候选实施最小逐目标准入，短/长消息均要断言无资格目标构建计数为0，并保留最终发送事务门禁和Path A→Path B真实链。
