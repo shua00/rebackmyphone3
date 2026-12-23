@@ -573,7 +573,7 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 - **清理：** 每进程首次成功batch清理，之后至少间隔24h；无后台timer；重启后下一次成功写入重新检查。
 - **语义保留：** 5MiB文件预算、跨天归档、唯一归档名、7天保留、归档失败保留源文件、INFO/WARN/ERROR持久化、DEBUG仅Logcat。
 - **CI：**  #4298 / 51289131055，8/8 jobs success；Python613/1 skipped；Windows Socket Binding14/1 skipped；三节点Win/Ubuntu各57；Rescue2 Win/Ubuntu各15；Android unit/debug/slim release success。Artifact17643604350，833,346 bytes。
-- **成本：** 4 files，+504/-63；生产Java+289/-60；测试+158/-3；workflow+1。测试额外修复DiagnosticExecutor failure-code测试的worker-slot时序隔离。
+- **成本：** 4 files，+504/-63；生产Java+289/-60；测试+214/-2；workflow+1。测试额外修复DiagnosticExecutor failure-code测试的worker-slot时序隔离。
 - **证据限制：** 文件系统E2 batch writer/queue order/rotation/retention tests与CI；没有设备真实open/flush/scan计数、CPU、能耗、过载频率或E4/E5。100ms缓冲和队列overflow行为是明确折衷，见验收卡。
 - **未做：** 未合并、未部署、未安装APK。下一步A-D跨批次集成评审，不直接关闭ZL-03。
 - 验收：`docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
