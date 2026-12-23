@@ -2069,10 +2069,10 @@ Batch C 为 ACK-window continuation 引入进程内有界、按 messageId×peerI
 
 ## 3.89 ZL-03 Batch D FileLogger I/O 候选修复验收（2026-12-23）
 
-Batch D 候选分支 `test/zl03-batch-d-20261223` 最终 HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`。最终 Actions Run #4294 / `51287307293` 为8/8 jobs success：Python613（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器Win/Ubuntu各57、Rescue2模型Win/Ubuntu各15；Android testDebugUnitTest、assembleDebug、assembleRelease slim均成功。Artifact `17643298078`，832,566 bytes，未安装。
+Batch D 候选分支 `test/zl03-batch-d-20261223` 最终 HEAD `41af6b6f623171ed8ae487c341f566802aff999b`。最终 Actions Run  #4298 / `51289131055` 为8/8 jobs success：Python613（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器Win/Ubuntu各57、Rescue2模型Win/Ubuntu各15；Android testDebugUnitTest、assembleDebug、assembleRelease slim均成功。Artifact `17643604350`，833,346 bytes，未安装。
 
 FileLogger由逐记录提交Executor任务、逐行open/append/flush/close和逐行目录清理，改为现有单线程上的100ms一次性合并调度、有界FIFO队列、每批最多64条/约64KiB估算保留内存、批量UTF-8编码/append/flush/close；保留5MiB轮转、跨天归档、7天保留和Logcat/内存快照即时路径。历史清理首次成功写入时执行，之后每进程最多每24小时一次，无后台清理timer。
 
 队列上限2048条/1MiB估算保留内存；过载时显式计数并在后续文件写入中写overflow marker，Logcat和内存快照仍接收每条调用。100ms缓冲意味着进程异常终止时尚未落盘的队列可能丢失；文件写入失败不重试，以免部分append后重试造成重复。
 
-证据：文件系统E2测试覆盖批量单open/单flush/FIFO、异步队列顺序、大小轮转、跨天归档、保留清理节流；完整CI #4294。没有真机磁盘I/O计数、CPU/电量、队列过载频率或E4/E5。未合并、未安装APK。正式验收见 `docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。ZL-03转入跨批次集成评审，不因Batch D单独关闭。
+证据：文件系统E2测试覆盖批量单open/单flush/FIFO、异步队列顺序、大小轮转、跨天归档、保留清理节流；完整CI  #4298。没有真机磁盘I/O计数、CPU/电量、队列过载频率或E4/E5。未合并、未安装APK。正式验收见 `docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。ZL-03转入跨批次集成评审，不因Batch D单独关闭。
