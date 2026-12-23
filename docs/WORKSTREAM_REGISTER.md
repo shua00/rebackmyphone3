@@ -871,3 +871,16 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 失败记录：Run #4329 2 failures，Run #4336 1 failure，均为旧静态契约对方法边界/调用层级的断言；更新后 Run #4338 全绿。失败轮次 Android build 因依赖失败未执行，最终轮已执行。
 - main 分支曾因创建文件参数遗漏短暂存在一个测试文件，已立即删除并确认当前树无该文件；详情见专项报告。没有生产 authoritative branch runtime 改动。
 - 状态：B3_IMPLEMENTED / FINAL_CI_GREEN / CANDIDATE_ONLY / NOT_MERGED。#4029 ACK/Outbox terminal state、E4/E5 pending；B1 UDP timeout 观察项保留。下一批 B4 mixed-target / Path-A→Path-B integration。
+
+
+## 50. ZL-04/ZL-05 B4 mixed-target / Path-A→Path-B Service integration（2026-12-23）
+
+- 候选分支：`test/zl04-target-admission-20261223`；B4 base `e02b90751a1e1c5ae9196bbed38303411ae51c51`；final/tested SHA `c43d193b634794f2388739be128c7a3ff96a2cec`；ahead 1 / behind 0。
+- 变更成本：1 test file，+67/-0；无生产 runtime 文件修改。
+- 新增真实 TrackingService 两参数发送入口 mixed-target test：ACKed target attempt=0；live target Path A send failure → production handler → Path B real UDP loopback，attempts=2；no-route/backoff target attempt 保持1。
+- 保留并执行已有 RouteBinding/Listener Lease/generation、ACK-before-dispatch、不同 peer 并发和真实 UDP fallback dispatcher tests。
+- 最终 CI #4339 / 51317986843：8/8 jobs success；Python 617/1 skipped；Android unit/debug/release slim、Windows/Ubuntu simulator、Rescue2 reference model、Windows socket binding 全部成功。Artifact 17654444647 / 845,883 bytes，未安装。
+- 没有 CI failure/rerun；没有生产 runtime、DB、wire、依赖、后台线程或 timer 变化。
+- 证据边界：Robolectric synthetic paths + real loopback UDP，不是 physical LAN/OEM/device evidence；E4/E5 与 #4029 final ACK/Outbox terminal state 仍 pending。
+- 未建 PR、未合并/cherry-pick、未安装/部署。正式报告：`docs/repair-reviews/ZL04_B4_MIXED_TARGET_PATH_A_TO_B_INTEGRATION_20261223.md`。
+- B1–B4 候选批次自动化工作已完成；WS-ZL-04/ZL-05 不因单批 CI 通过而整体关闭，下一步为 B1–B4 组合差异/原则复核和剩余现场验收边界评估。
