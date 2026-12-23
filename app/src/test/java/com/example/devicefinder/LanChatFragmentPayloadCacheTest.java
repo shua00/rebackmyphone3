@@ -57,6 +57,17 @@ public class LanChatFragmentPayloadCacheTest {
         assertEquals(1, cache.size());
     }
 
+    @Test public void closedCacheDoesNotRetainPayloadFromInFlightTeardownWork() throws Exception {
+        LanChatFragmentPayloadCache cache = new LanChatFragmentPayloadCache();
+        cache.getOrPrepare("message-close", repeat('f', 901), 100L);
+        cache.close();
+        LanP2pFragments.PreparedMessage afterClose =
+                cache.getOrPrepare("message-after-close", repeat('g', 901), 200L);
+        assertNotNull(afterClose);
+        assertEquals(0, cache.size());
+        assertEquals(0, cache.cachedChars());
+    }
+
     @Test public void entryCountAndPayloadBudgetEvictLeastRecentlyUsedEntries() throws Exception {
         LanChatFragmentPayloadCache cache = new LanChatFragmentPayloadCache();
         String body = repeat('e', 901);
