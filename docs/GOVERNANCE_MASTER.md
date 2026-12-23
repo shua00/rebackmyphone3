@@ -1758,3 +1758,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 候选 `test/zl04-target-admission-20261223` 已把 `TrackingService` 原发送路径中的固定目标路由解析抽取为 `resolveLanChatTargetRoutes()`，返回防修改包装的 `LanChatTargetRouteSnapshot`（端点、RouteBinding、真实路径验证目标集合）。抽取保留原规则：`LanAdaptiveRouteSelector.selectPrimaryBinding()` + `lanChatPathRegistry.isCurrentBinding()`；只有严格单 unicast listener、当前 socket/generation/lease、同路径/子网且 `store.hasFreshVerifiedPeerRoute()` 成立时，才允许 `LanChatCachedRoutePolicy.isEligible()` 缓存端点作为聊天候选。快照只供准入参考，真实发送仍需原有边界二次校验。
 
 重要限制：当前调用点仍在 `transmitLocalUdpMessageInternal()` 的原路由解析位置，晚于 `transmitLocalUdpMessage()` 的单包/分片预构建。因此本步骤只是抽取和集中路由资格规则，尚未提前到昂贵构建之前，尚未抑制任何无路由目标的预编码，也未校准 ACK 等待集合。现有 `LanAdaptiveRouteSelectorTest`、`LanChatCachedRoutePolicyTest`、`LanChatPathRegistryTest` 覆盖其底层选择器/缓存策略/绑定生命周期，但本次未新增服务级快照集成测试；测试/CI/APK/设备均未执行。候选 HEAD：`b4c8693b670550f1d9741f5746975a8b64f6ebc2`。生产运行时代码未改。状态：`ZL-05B-2_ROUTE_RESOLUTION_EXTRACTED / NOT_YET_PREBUILD_ADMISSION`。
+
+
+## 3.73 ZL-05B-3：构建前路由/重试目标准入已接入（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 已将 `resolveLanChatTargetRoutes()` 移到每目标短包/分片构建之前。对固定目标，先取得真实 path-scoped RouteBinding/严格单监听器缓存路由快照；逐目标再次查询 ACK；再用 `LanChatRetryPolicy.isTargetBuildEligible()` 对状态、attempt_count、last_attempt_endpoint、last_attempt_at 和候选 `IP:port` 做只读准入。只有通过路由、ACK、重试时间/预算准入的目标才执行 `buildAuthenticatedLanChatPacket()` 或 `buildAuthenticatedLanChatFragmentPackets()`。构建后创建仅包含成功准入目标的只读 RouteSnapshot，并传给串行发送路径；`pendingChatAckPeers` 继续由实际 dispatch endpoint 集合生成，因此不把未构建目标放入 ACK latch。
+
+空目标首次发现广播仍独立构建广播包/分片；固定目标的 directed challenge、peer discovery 仍由原发送编排执行。发送边界的 `markAttempt()` 事务、RouteBinding/Lease/socket generation 最终校验及 Path B 失败处理未删除；ACK 在快照后到达时，构建循环还会再次查询 ACK，发送事务仍会再次裁决。新测试 `mixedTargetsOnlyBuildWhenRouteAndRetryAdmissionBothPass` 覆盖一可达/到期目标与无路由、退避未到、已 ACK、预算耗尽四类排除情形的纯策略计数。
+
+验证限制：本次仅完成源码静态回读/结构核对；未执行 Gradle/JUnit，GitHub Actions 对候选 commit push 查询为 0 runs。`build.yml` 的 push 分支白名单不包含候选分支，当前工具也没有 workflow_dispatch 写动作；不能声称 CI/构建通过。无 APK/设备验证。候选 HEAD `75b0490fdfe7eb7f11b09633945a3183442f24b9`。生产运行时代码未改。状态：`ZL-05B-3_PREBUILD_ADMISSION_IMPLEMENTED / TESTS_AND_CI_PENDING`。
