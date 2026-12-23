@@ -98,6 +98,25 @@ public class LanChatFragmentWindowBuilderTest {
         assertEquals(8, window.endExclusive);
     }
 
+    @Test public void partialAckInsideCurrentWindowKeepsAlignedWindowStart()
+            throws Exception {
+        LanP2pFragments.PreparedMessage prepared = prepare378();
+        char[] bits = bitmap(prepared.fragmentCount, '0').toCharArray();
+        bits[0] = '1';
+        bits[1] = '1';
+        bits[2] = '1';
+        CountingEncoder encoder = new CountingEncoder();
+
+        LanChatFragmentWindowBuilder.Window window =
+                LanChatFragmentWindowBuilder.buildAckWindow(SENDER, "peer-a", MESSAGE,
+                        CREATED_AT, prepared, new String(bits), 0, SECRET, encoder);
+
+        assertEquals(5, encoder.calls);
+        assertEquals(378, window.totalFragmentCount);
+        assertEquals(0, window.startInclusive);
+        assertArrayEquals(new int[]{3, 4, 5, 6, 7}, indexes(window));
+    }
+
     @Test public void advancedAckBitmapBuildsOnlyMissingIndexesInTheCurrentWindow()
             throws Exception {
         LanP2pFragments.PreparedMessage prepared = prepare378();
