@@ -122,6 +122,23 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
     }
 
+    @Test public void authenticatedAckFromWrongSourceEndpointCannotCompleteRecipientSnapshot()
+            throws Exception {
+        DatagramSocket alternateEndpoint =
+                new DatagramSocket(new InetSocketAddress(localAddress, 8889));
+        try {
+            sendAckFrom(alternateEndpoint, PEER_ID, MESSAGE_ID);
+            DatagramPacket received = receiveActualUdpPacket();
+            service.handleSecondaryLanRealtimePacket(ingressSocket, received,
+                    android.os.SystemClock.elapsedRealtime(), ingressContext);
+            Thread.sleep(250L);
+            assertFalse("peer identity from an unverified source endpoint cannot ACK the target",
+                    store.isTargetAcked(MESSAGE_ID, PEER_ID));
+        } finally {
+            alternateEndpoint.close();
+        }
+    }
+
     @Test public void ackReceivedAfterLeaseRevocationCannotPersist() throws Exception {
         owner.revoke();
         runtime.remove(lease);
@@ -135,13 +152,18 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
     }
 
     private void sendAck(String senderId, String messageId) throws Exception {
+        sendAckFrom(peerSocket, senderId, messageId);
+    }
+
+    private void sendAckFrom(DatagramSocket source, String senderId, String messageId)
+            throws Exception {
         String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
         JSONObject ack = LanP2pProtocol.create("chat.ack", senderId, "android", "android-main");
         ack.put("target_peer_id", localDeviceId);
         ack.put("message_id", messageId);
         ack.put("status", "stored");
         byte[] bytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
-        peerSocket.send(new DatagramPacket(bytes, bytes.length, localAddress,
+        source.send(new DatagramPacket(bytes, bytes.length, localAddress,
                 ingressSocket.getLocalPort()));
     }
 
