@@ -6551,6 +6551,7 @@ public class TrackingService extends Service implements LocationListener {
             // A wildcard-only check is insufficient: the later directed datagram carries a real peer ID.
             // Admission validation must accept the same bounded fragment format used by
             // the actual send path. Valid long messages must not be rejected as one UDP frame.
+            LanChatTargetBuildAdmission.recordBuildForTests("admission-probe", "fragment-preflight");
             buildAuthenticatedLanChatFragmentPackets(getUniqueDeviceId(),
                     LanP2pProtocol.maxPeerIdBudgetProbe(), messageId, message,
                     System.currentTimeMillis());
@@ -7101,9 +7102,11 @@ public class TrackingService extends Service implements LocationListener {
                     for (LanChatStore.Target target : preparedTargets) {
                         if (target == null || target.peerId == null || "acked".equals(target.status)) continue;
                         try {
+                            LanChatTargetBuildAdmission.recordBuildForTests(target.peerId, "short");
                             preparedPeerPackets.put(target.peerId,
                                     buildAuthenticatedLanChatPacket(senderPeerId, target.peerId, messageId, message));
                         } catch (Exception oversizedSinglePacket) {
+                            LanChatTargetBuildAdmission.recordBuildForTests(target.peerId, "fragment");
                             preparedPeerFragmentPackets.put(target.peerId,
                                     buildAuthenticatedLanChatFragmentPackets(
                                             senderPeerId, target.peerId, messageId, message, messageCreatedAtMs));
