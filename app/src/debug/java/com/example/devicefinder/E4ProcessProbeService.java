@@ -62,27 +62,30 @@ abstract class E4ProcessProbeService extends TrackingService {
         });
         probeMessenger = new Messenger(new Handler(getMainLooper()) {
             @Override public void handleMessage(Message message) {
-                probeExecutor.execute(() -> handleProbeMessage(message));
+                final int what = message.what;
+                final Bundle data = message.getData() == null
+                        ? new Bundle() : new Bundle(message.getData());
+                final Messenger replyTo = message.replyTo;
+                probeExecutor.execute(() -> handleProbeMessage(what, data, replyTo));
             }
         });
     }
 
-    private void handleProbeMessage(Message message) {
+    private void handleProbeMessage(int what, Bundle data, Messenger replyTo) {
         Bundle result = new Bundle();
         try {
-            if (message.what >= E4CrossProcessSessionHarness.CONFIGURE_RECEIVER) {
-                sessionHarness.handle(message.what, message.getData(), result);
+            if (what >= E4CrossProcessSessionHarness.CONFIGURE_RECEIVER) {
+                sessionHarness.handle(what, data, result);
             } else {
                 LanChatStore store = currentStore();
                 SQLiteDatabase db = store.getWritableDatabase();
-                if (message.what == 2) {
+                if (what == 2) {
                     db.execSQL("INSERT OR REPLACE INTO lan_meta(key,value) VALUES(?,?)",
-                            new Object[]{message.getData().getString("key"),
-                                    message.getData().getString("value")});
-                } else if (message.what == 3) {
+                            new Object[]{data.getString("key"), data.getString("value")});
+                } else if (what == 3) {
                     android.database.Cursor cursor = db.rawQuery(
                             "SELECT value FROM lan_meta WHERE key=?",
-                            new String[]{message.getData().getString("key")});
+                            new String[]{data.getString("key")});
                     try {
                         result.putBoolean("present", cursor.moveToFirst());
                         if (cursor.moveToFirst()) result.putString("value", cursor.getString(0));
@@ -96,9 +99,9 @@ abstract class E4ProcessProbeService extends TrackingService {
             result.putBoolean("ok", false);
             result.putString("error", failure.toString());
         }
-        Message reply = Message.obtain(null, message.what);
+        Message reply = Message.obtain(null, what);
         reply.setData(result);
-        try { if (message.replyTo != null) message.replyTo.send(reply); }
+        try { if (replyTo != null) replyTo.send(reply); }
         catch (RemoteException ignored) { }
     }
 
