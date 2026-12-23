@@ -8560,3 +8560,46 @@ while True:
                         if receiver.poll() is None:
                             receiver.terminate()
                         receiver.communicate(timeout=5)
+
+
+    def test_android_service_uses_executable_target_build_admission_before_packet_encoding(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        admission = (root / "app/src/main/java/com/example/devicefinder/LanChatTargetBuildAdmission.java").read_text(encoding="utf-8")
+        transmit = extract_java_method(service, "private void transmitLocalUdpMessage(")
+        route = transmit.index("resolveLanChatTargetRoutes(")
+        build = transmit.index("LanChatTargetBuildAdmission.buildEligibleTargets(")
+        lock = transmit.index("lanChatTransmitLock.lock()")
+        self.assertLess(route, build)
+        self.assertLess(build, lock)
+        self.assertIn("buildAuthenticatedLanChatPacket(", transmit)
+        self.assertIn("buildAuthenticatedLanChatFragmentPackets(", transmit)
+        self.assertIn("if (endpoint == null || endpoint.getAddress() == null) continue;", admission)
+        self.assertIn("if (access.isAcked(peerId)) continue;", admission)
+        self.assertIn("LanChatRetryPolicy.isTargetBuildEligible(", admission)
+        self.assertLess(admission.index("LanChatRetryPolicy.isTargetBuildEligible("),
+                        admission.index("builder.build(target, endpoint)"))
+        self.assertIn("admitted.add(peerId);", admission)
+
+    def test_android_ack_wait_set_is_limited_to_successfully_built_route_snapshot(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        transmit = extract_java_method(service, "private void transmitLocalUdpMessage(")
+        internal = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
+        self.assertIn("for (String peerId : buildAdmission.admittedPeerIds)", transmit)
+        self.assertIn("new LanChatTargetRouteSnapshot(", transmit)
+        self.assertIn("routeSnapshot.dispatchEndpoints.keySet()", internal)
+        self.assertIn("final java.util.Set<String> completionAwaitingPeerIds = awaitingPeerIds;", internal)
+
+    def test_android_primary_send_failure_uses_real_fallback_dispatch_chain(self):
+        root = Path(__file__).resolve().parents[1]
+        service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        internal = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
+        fallback = extract_java_method(service, "private boolean tryLanChatFallbackDispatch(")
+        target_dispatch = extract_java_method(service, "private boolean dispatchLanChatTargetPacket(")
+        self.assertIn("catch (Exception e)", internal)
+        self.assertIn("tryLanChatFallbackDispatch(", internal)
+        self.assertIn("LanAdaptiveRouteSelector.selectFallbackBindings(", fallback)
+        self.assertIn("dispatchLanChatTargetPacket(", fallback)
+        self.assertIn("sendLanUdpPacket(context, packet, kind)", target_dispatch)
+        self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending(", target_dispatch)
