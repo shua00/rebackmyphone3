@@ -8199,7 +8199,7 @@ public class TrackingService extends Service implements LocationListener {
                         + " udpAttempted=" + hadUdpDispatchAttempt
                         + " allAcked=" + persistedAllTargetsAcked);
                 FileLogger.log(this, "CHAT", "⚠️ P2P 消息仍待确认并保留本地队列: "
-                        + durableAckProgress + "，按独立路由/准入/发送状态决定是否刷新，消息 " + messageId);
+                        + durableAckProgress + "；仅在策略判定需要时触发有界路由刷新，消息 " + messageId);
             }
             if (elapsed >= 400L) {
                 FileLogger.logD("CHAT", "P2P ACK grace elapsedMs=" + elapsed
