@@ -134,6 +134,46 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         assertFalse(store.allTargetsAcked(LATE_MESSAGE_ID));
     }
 
+    @Test public void idleListenerBlocksWithoutPollingAndSocketCloseWakesRestart() throws Exception {
+        DatagramSocket oldSocket = (DatagramSocket) getField(service, "rescueSocketRef");
+        Thread oldThread = (Thread) getField(service, "rescueListenerThread");
+        assertNotNull(oldSocket);
+        assertNotNull(oldThread);
+        assertEquals("primary receive loop must block indefinitely while idle", 0,
+                oldSocket.getSoTimeout());
+        assertTrue(oldThread.isAlive());
+
+        // With no datagrams or timeout, the receive worker remains parked rather than
+        // waking every few seconds to poll lifecycle flags.
+        Thread.sleep(350L);
+        assertTrue("idle blocking receive worker should remain alive", oldThread.isAlive());
+        assertFalse(oldSocket.isClosed());
+
+        invoke(service, "requestRescueListenerRestart",
+                new Class<?>[]{String.class}, "blocking-receive-wakeup-test");
+        awaitThreadStopped(oldThread);
+        awaitListenerReady();
+
+        DatagramSocket replacementSocket = (DatagramSocket) getField(service, "rescueSocketRef");
+        Thread replacementThread = (Thread) getField(service, "rescueListenerThread");
+        assertNotNull(replacementSocket);
+        assertNotNull(replacementThread);
+        assertNotSame("restart must publish a new socket incarnation", oldSocket, replacementSocket);
+        assertNotSame("restart must publish a new receive worker", oldThread, replacementThread);
+        assertEquals("replacement listener must also use blocking receive", 0,
+                replacementSocket.getSoTimeout());
+        assertTrue(replacementThread.isAlive());
+        assertTrue("replacement Lease must be current", runtime.isCurrent(
+                runtime.get(path.diagnosticFingerprint())));
+    }
+
+    private void awaitThreadStopped(Thread thread) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline && thread.isAlive()) Thread.sleep(5L);
+        assertFalse("closing the listener socket must wake and terminate its receive worker",
+                thread.isAlive());
+    }
+
     private void sendAck(String messageId) throws Exception {
         String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
         JSONObject ack = LanP2pProtocol.create("chat.ack", PEER_ID, "android", "android-main");
