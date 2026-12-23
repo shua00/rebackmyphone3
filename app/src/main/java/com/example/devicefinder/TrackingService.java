@@ -8277,7 +8277,7 @@ public class TrackingService extends Service implements LocationListener {
         return fallbackDispatched;
     }
 
-    /** Continuation windows remain inside the current attempt and do not reserve retry budget. */
+    /** TS 2026-12-23 B3.1-C: continuation windows stay in the current attempt; no new retry budget. */
     private boolean handleLanChatContinuationDispatchFailure(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding,
             LanChatFragmentWindowBuilder.Window window, LanChatStore store, Exception failure) {
