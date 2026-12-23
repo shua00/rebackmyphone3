@@ -492,7 +492,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertEquals("the receiver Service must emit final ACK only after Inbox commit",
                     "stored", receiverFinalAck.getString("status"));
             assertEquals("the receiver final ACK must be emitted by this Service's local identity",
-                    localDeviceId, receiverFinalAck.getString("sender_id"));
+                    localDeviceId, receiverFinalAck.getString("sender_peer_id"));
             assertEquals(PEER_ID, receiverFinalAck.getString("target_peer_id"));
             String receiverScope = "android:" + localDeviceId;
             boolean inboxCommitted = false;
