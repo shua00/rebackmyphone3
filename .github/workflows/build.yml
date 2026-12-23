@@ -167,6 +167,8 @@ jobs:
   android-e4-process-isolation:
     name: Android E4 Debug process and SQLite isolation
     runs-on: ubuntu-latest
+    env:
+      ANDROID_I_WANT_MY_TCG: yes
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
