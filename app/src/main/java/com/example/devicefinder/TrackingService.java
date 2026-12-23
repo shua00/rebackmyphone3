@@ -765,6 +765,7 @@ public class TrackingService extends Service implements LocationListener {
                     },
                     new ThreadPoolExecutor.AbortPolicy()
             );
+    // Memory-only, bounded and demand-filled; no idle cleanup task or persisted packet cache.
     private final LanChatFragmentPayloadCache lanChatFragmentPayloadCache =
             new LanChatFragmentPayloadCache();
     private final java.util.Set<String> activeLanChatFragmentAdvances =
