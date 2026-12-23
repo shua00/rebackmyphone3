@@ -86,7 +86,6 @@ final class E4CrossProcessSessionHarness {
         awaitStartupInitialization();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
-        pathLifecycle().reconcileCompletePlan(allPaths(plan));
         String expectedFingerprint = listenerPathFingerprint(path);
         if (!isCurrentBoundPrimaryPath(path)) {
             invoke("requestRescueListenerRestart",
@@ -123,12 +122,10 @@ final class E4CrossProcessSessionHarness {
         LanNetworkPath path = plan.primary();
         String fingerprint = listenerPathFingerprint(path);
         LanPathLifecycle lifecycle = pathLifecycle();
-        lifecycle.reconcileCompletePlan(allPaths(plan));
         LanChatListenerRuntime runtime = listenerRuntime();
 
         awaitSenderStartupListenerAttempt();
-        LanPathLifecycle.Reconciliation snapshot = lifecycle.reconcileCompletePlan(allPaths(plan));
-        LanPathVersion version = snapshot.current.versionFor(path.identity());
+        LanPathVersion version = lifecycle.versionFor(path.identity());
         if (version == null) throw new IllegalStateException("sender PathVersion was not published");
 
         DatagramSocket socket = new DatagramSocket(null);
@@ -262,15 +259,14 @@ final class E4CrossProcessSessionHarness {
     }
 
     private LanChatListenerPathPlan ensureCurrentPathPlan() throws Exception {
+        ConnectivityManager cm = (ConnectivityManager) service.getSystemService(
+                Context.CONNECTIVITY_SERVICE);
+        if (cm == null) throw new IllegalStateException("ConnectivityManager unavailable");
+        // Reuse the production complete-snapshot publisher and Path Write Gate. The test
+        // must never mutate LanPathLifecycle directly or bypass listener-generation ownership.
+        invoke("refreshLanChatListenerPathPlan",
+                new Class<?>[]{ConnectivityManager.class, String.class}, cm, "e4-cross-process");
         LanChatListenerPathPlan plan = (LanChatListenerPathPlan) field("lanChatListenerPathPlan");
-        if (plan == null) {
-            ConnectivityManager cm = (ConnectivityManager) service.getSystemService(
-                    Context.CONNECTIVITY_SERVICE);
-            if (cm == null) throw new IllegalStateException("ConnectivityManager unavailable");
-            invoke("refreshLanChatListenerPathPlan",
-                    new Class<?>[]{ConnectivityManager.class, String.class}, cm, "e4-cross-process");
-            plan = (LanChatListenerPathPlan) field("lanChatListenerPathPlan");
-        }
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (plan == null && System.nanoTime() < deadline) {
             Thread.sleep(20L);
@@ -382,13 +378,6 @@ final class E4CrossProcessSessionHarness {
 
     private LanChatPathRegistry pathRegistry() throws Exception {
         return (LanChatPathRegistry) field("lanChatPathRegistry");
-    }
-
-    private List<LanNetworkPath> allPaths(LanChatListenerPathPlan plan) {
-        ArrayList<LanNetworkPath> paths = new ArrayList<>();
-        paths.add(plan.primary());
-        paths.addAll(plan.secondary());
-        return paths;
     }
 
     private Object field(String name) throws Exception {
