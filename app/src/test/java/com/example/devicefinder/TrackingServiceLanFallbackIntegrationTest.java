@@ -1,6 +1,7 @@
 package com.example.devicefinder;
 
 import android.content.Context;
+import android.net.Network;
 
 import org.junit.After;
 import org.junit.Before;
@@ -53,7 +54,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         // Fixed recipient snapshots intentionally admit only protocol listener ports.
         receiver = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         receiver.setSoTimeout(2500);
-        primarySocket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+        primarySocket = new FailingDatagramSocket();
         fallbackSocket = new RedirectingDatagramSocket(receiver.getLocalPort());
 
         InetAddress primaryPeerAddress = InetAddress.getByName("192.168.50.11");
@@ -62,10 +63,6 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertTrue(store.enqueueWithRecipientSnapshot(MESSAGE_ID, "desktop-peer",
                 "service fallback integration", System.currentTimeMillis(),
                 Collections.singletonMap(PEER_ID, primaryEndpoint)));
-        assertTrue("primary attempt is durably charged before send",
-                store.markAttempt(MESSAGE_ID, PEER_ID,
-                        primaryPeerAddress.getHostAddress() + ":8887", ""));
-
         LanChatPathLifecycleAccess.install(service, primarySocket, fallbackSocket,
                 primaryPeerAddress, 8887);
     }
@@ -79,123 +76,47 @@ public class TrackingServiceLanFallbackIntegrationTest {
     }
 
     @Test
-    public void realTrackingServicePrimarySendFailureRunsFallbackHandlerAndSendsOnPathB()
+    public void realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB()
             throws Exception {
-        LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
-        LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-        String pathA = (String) getField(service, "rescueSocketPathFingerprint");
-        LanChatListenerRuntime.Lease primaryLease = runtime.get(pathA);
-        assertNotNull(primaryLease);
-        LanChatDispatchContext primaryContext = LanChatDispatchContext.capture(
-                runtime, primarySocket, pathA, primaryLease.generation);
-        assertNotNull(primaryContext);
-        // Capture the primary binding before inducing failure. The production send path
-        // already owns this exact binding when its UDP send throws; after socket closure,
-        // the registry correctly stops advertising Path A as a fresh usable route.
-        LanChatPathRegistry.RouteBinding primaryBinding =
-                LanAdaptiveRouteSelector.selectPrimaryBinding(registry, PEER_ID, pathA,
-                        android.os.SystemClock.elapsedRealtime());
-        assertNotNull("capture Path A binding before socket failure", primaryBinding);
+        Method send = TrackingService.class.getDeclaredMethod(
+                "sendLocalUdpMessage", String.class, String.class);
+        send.setAccessible(true);
+        send.invoke(service, "service fallback integration", MESSAGE_ID);
 
-        // Force the actual production send boundary to fail on Path A.
-        primarySocket.close();
-        byte[] primaryBytes = "primary-path-a".getBytes(StandardCharsets.UTF_8);
-        DatagramPacket primaryPacket = new DatagramPacket(primaryBytes, primaryBytes.length,
-                InetAddress.getLoopbackAddress(), receiver.getLocalPort());
-        Method dispatch = TrackingService.class.getDeclaredMethod("dispatchLanChatTargetPacket",
-                String.class, String.class, LanChatStore.class, LanChatDispatchContext.class,
-                DatagramPacket.class, String.class, int.class, boolean.class);
-        dispatch.setAccessible(true);
-        try {
-            dispatch.invoke(service, MESSAGE_ID, PEER_ID, store, primaryContext,
-                    primaryPacket, "CHAT_UNICAST_VERIFIED", -1, false);
-            fail("closed Path A socket must fail at the real production datagram sender");
-        } catch (InvocationTargetException expected) {
-            assertTrue("Path A failure must be a SocketException",
-                    expected.getCause() instanceof SocketException);
-        }
-        assertFalse("Path A lease must be unusable after the real send failure",
-                primaryLease.isSocketUsable());
-
-        java.util.List<LanChatPathRegistry.RouteBinding> fallbackCandidates =
-                LanAdaptiveRouteSelector.selectFallbackBindings(registry, PEER_ID, primaryBinding,
-                        pathA, android.os.SystemClock.elapsedRealtime(),
-                        LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES);
-        LanNetworkPath debugPathB = LanNetworkPath.localInterfaceCandidate("wlan1",
-                (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
-                (Inet4Address) InetAddress.getByName("192.168.51.255"));
-        String debugFingerprintB = debugPathB.diagnosticFingerprint();
-        LanChatListenerRuntime.Lease debugLeaseB = runtime.get(debugFingerprintB);
-        LanChatPathRegistry.RouteBinding debugBindingB =
-                registry.getFreshPeerRouteBinding(PEER_ID, debugFingerprintB,
-                        android.os.SystemClock.elapsedRealtime());
-        System.out.println("ZL-05B-6 fallback diagnostics"
-                + " runtimeListeners=" + runtime.unicastListenerCount()
-                + " registryListeners=" + registry.unicastListenerCount()
-                + " pathA=" + pathA + " pathB=" + debugFingerprintB
-                + " leaseB=" + (debugLeaseB != null)
-                + " socketUsableB=" + (debugLeaseB != null && debugLeaseB.isSocketUsable())
-                + " leaseCurrentB=" + (debugLeaseB != null && runtime.isCurrent(debugLeaseB))
-                + " ownerActiveB=" + (debugLeaseB != null && debugLeaseB.resourceOwner != null
-                        && debugLeaseB.resourceOwner.isActive())
-                + " registryListenerB=" + (registry.getListener(
-                        LanChatListenerKey.unicast(debugFingerprintB)) != null)
-                + " routeBindingB=" + (debugBindingB != null)
-                + " fallbackCount=" + fallbackCandidates.size());
-        assertEquals("Path B must be the one eligible fallback; see diagnostics above",
-                1, fallbackCandidates.size());
-        LanChatPathRegistry.RouteBinding expectedFallback = fallbackCandidates.get(0);
-        assertTrue("alternate RouteBinding must still be current", registry.isCurrentBinding(expectedFallback));
-        assertTrue("alternate RouteBinding and listener must be jointly usable",
-                expectedFallback.isCurrentAndUsable());
-        LanChatListenerRuntime.Lease expectedFallbackLease =
-                runtime.get(expectedFallback.route.pathFingerprint);
-        assertNotNull(expectedFallbackLease);
-        assertTrue("alternate Listener Lease must still be current", runtime.isCurrent(expectedFallbackLease));
-        assertTrue("alternate resource owner must still be active",
-                expectedFallbackLease.resourceOwner != null
-                        && expectedFallbackLease.resourceOwner.isActive());
-        assertEquals("both path leases must remain registered for bounded fallback",
-                2, runtime.unicastListenerCount());
-        LanChatStore.Target beforeFallback = store.loadTargets(MESSAGE_ID).get(0);
-        assertEquals(1, beforeFallback.attemptCount);
-        assertEquals("192.168.50.11:8887", beforeFallback.lastAttemptEndpoint);
-        LanChatDispatchContext expectedFallbackContext = LanChatDispatchContext.capture(
-                runtime, expectedFallbackLease.socket, expectedFallback.route.pathFingerprint,
-                expectedFallbackLease.generation);
-        assertNotNull("alternate dispatch context must be capturable", expectedFallbackContext);
-        assertTrue(expectedFallbackContext.isCurrent());
-
-        byte[] fallbackPayload = "tracking-service-path-b-real-udp".getBytes(StandardCharsets.UTF_8);
-        boolean fallbackDispatched = service.handleLanChatPrimaryDispatchFailure(
-                MESSAGE_ID, PEER_ID, primaryBinding, fallbackPayload, null, store,
-                new SocketException("simulated Path A send failure"));
-        LanChatStore.Target afterFallback = store.loadTargets(MESSAGE_ID).get(0);
-        assertEquals("Path B must reserve the second attempt before sending",
-                2, afterFallback.attemptCount);
-        assertEquals("Path B attempt must bind to its authenticated endpoint",
-                "192.168.51.12:8887", afterFallback.lastAttemptEndpoint);
-        assertTrue("production primary-failure handler must dispatch through verified Path B",
-                fallbackDispatched);
-
-        DatagramPacket received = new DatagramPacket(new byte[256], 256);
+        DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
         receiver.receive(received);
-        assertEquals("tracking-service-path-b-real-udp",
-                new String(received.getData(), received.getOffset(), received.getLength(),
-                        StandardCharsets.UTF_8));
+        String payload = new String(received.getData(), received.getOffset(),
+                received.getLength(), StandardCharsets.UTF_8);
+        assertTrue("Path B must receive the authenticated production chat packet",
+                payload.contains("chat.message"));
+        assertTrue("Path B packet must contain the fixed message id",
+                payload.contains(MESSAGE_ID));
 
-        LanChatPathRegistry.RouteBinding fallbackBinding =
-                LanAdaptiveRouteSelector.selectFallbackBindings(registry, PEER_ID, primaryBinding,
-                        pathA, android.os.SystemClock.elapsedRealtime(),
-                        LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES).get(0);
-        LanChatListenerRuntime.Lease fallbackLease = runtime.get(fallbackBinding.route.pathFingerprint);
-        assertNotNull("Path B must retain its own listener lease", fallbackLease);
-        assertTrue("fallback endpoint attempt must be durably recorded",
-                "192.168.51.12:8887".equals(store.loadTargets(MESSAGE_ID).get(0).lastAttemptEndpoint));
-        assertFalse("Path A must remain closed", primaryLease.isSocketUsable());
-        assertTrue("Path B lease must remain current", runtime.isCurrent(fallbackLease));
-        assertFalse("a transport send is not a final authenticated chat.ack",
+        LanChatStore.Target target = store.loadTargets(MESSAGE_ID).get(0);
+        assertEquals("primary failure and fallback each charge one endpoint attempt",
+                2, target.attemptCount);
+        assertEquals("fallback attempt must be durably bound to Path B",
+                "192.168.51.12:8887", target.lastAttemptEndpoint);
+        assertFalse("UDP transport success is not final authenticated chat.ack",
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
+        assertTrue("Path A test socket remains bound but its send operation failed",
+                primarySocket.isBound() && !primarySocket.isClosed());
+        LanChatListenerRuntime runtime =
+                (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        LanChatListenerRuntime.Lease fallbackLease = runtime.get(
+                (String) getField(service, "fallbackPathFingerprintForTest"));
+        assertNotNull("Path B lease remains registered", fallbackLease);
+        assertTrue("Path B lease remains current", runtime.isCurrent(fallbackLease));
+    }
+
+    /** Path A remains a valid bound lease but deterministically fails only at send(). */
+    private static final class FailingDatagramSocket extends DatagramSocket {
+        FailingDatagramSocket() throws Exception {
+            super(0, InetAddress.getLoopbackAddress());
+        }
+        @Override public void send(DatagramPacket packet) throws IOException {
+            throw new SocketException("injected Path A send failure");
+        }
     }
 
     /** Real UDP socket that redirects only the test's synthetic LAN destination to loopback. */
@@ -211,6 +132,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
             super.send(new DatagramPacket(payload, payload.length,
                     InetAddress.getByName("127.0.0.1"), receiverPort));
         }
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     private static Object getField(Object target, String name) throws Exception {
@@ -229,12 +156,19 @@ public class TrackingServiceLanFallbackIntegrationTest {
             LanPathLifecycle lifecycle = (LanPathLifecycle) getField(service, "lanPathLifecycle");
             LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
             LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-            LanNetworkPath pathA = LanNetworkPath.localInterfaceCandidate("wlan0",
+            Network networkA = new Network(501);
+            Network networkB = new Network(502);
+            LanNetworkPath pathA = LanNetworkPath.fromAndroidNetwork(networkA, "wlan0",
                     (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
                     (Inet4Address) InetAddress.getByName("192.168.50.255"));
-            LanNetworkPath pathB = LanNetworkPath.localInterfaceCandidate("wlan1",
+            LanNetworkPath pathB = LanNetworkPath.fromAndroidNetwork(networkB, "wlan1",
                     (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
                     (Inet4Address) InetAddress.getByName("192.168.51.255"));
+            LanTransferPathSet pathSet = LanTransferPathSet.select(
+                    Arrays.asList(pathA, pathB), Collections.<LanNetworkPath>emptyList(),
+                    Collections.<String>emptySet());
+            LanChatListenerPathPlan listenerPlan =
+                    LanChatListenerPathPlan.from(pathSet, networkA);
             LanPathLifecycle.Reconciliation plan = lifecycle.reconcileCompletePlan(Arrays.asList(pathA, pathB));
             LanPathVersion versionA = plan.current.versionFor(pathA.identity());
             LanPathVersion versionB = plan.current.versionFor(pathB.identity());
@@ -244,6 +178,15 @@ public class TrackingServiceLanFallbackIntegrationTest {
             String fingerprintB = pathB.diagnosticFingerprint();
             runtime.register(fingerprintA, socketA, versionA, ownerA);
             runtime.register(fingerprintB, socketB, versionB, ownerB);
+            LanChatListenerInstance primaryInstance =
+                    new LanChatListenerInstance(fingerprintA, versionA, ownerA);
+            assertTrue(primaryInstance.attachSocket(socketA));
+            assertTrue(runtime.installInstance(primaryInstance));
+            setField(service, "activeLanChatListenerInstance", primaryInstance);
+            setField(service, "lanChatListenerPathPlan", listenerPlan);
+            setField(service, "rescueSocketBoundPath", pathA);
+            setField(service, "lanChatBoundWifiNetwork", networkA);
+            setField(service, "fallbackPathFingerprintForTest", fingerprintB);
             // Runtime.register atomically publishes its exact Listener into PathRegistry.
             // Do not register a second Listener here: replacing that object would invalidate
             // the Runtime Lease's identity-based currentness check.
