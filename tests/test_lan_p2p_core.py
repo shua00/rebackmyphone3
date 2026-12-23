@@ -5141,7 +5141,15 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint", internal)
         self.assertIn("isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)", internal)
         self.assertIn("LanP2pFragments.validateMessageBody(message)", ui_entry)
+        self.assertIn("LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(getUniqueDeviceId(), messageId)", ui_entry)
         self.assertNotIn("buildAuthenticatedLanChatFragmentPackets", ui_entry)
+        protocol = (repo_root / "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java").read_text(encoding="utf-8")
+        envelope = extract_java_method(protocol, "public static int validateWorstCaseChatFragmentEnvelope(")
+        self.assertIn("maxPeerIdBudgetProbe()", envelope)
+        self.assertIn("canonical(packet).getBytes(StandardCharsets.UTF_8).length", envelope)
+        self.assertNotIn("hmac(", envelope)
+        self.assertNotIn("encode(", envelope)
+        self.assertNotIn("LanP2pFragments.split(", envelope)
 
     def test_android_internal_sender_uses_preloaded_target_snapshot_timing(self):
         repo_root = Path(__file__).resolve().parents[1]
