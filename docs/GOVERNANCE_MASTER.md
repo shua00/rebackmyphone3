@@ -1794,3 +1794,20 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 首轮 Android build 失败原因为 Maven Central HTTP 429 依赖下载限流；只重跑失败的 build job 后成功，未修改依赖版本、构建配置或产品代码来规避限流。最终 run 覆盖候选 HEAD。无 APK 安装/真实设备验证；无生产运行时代码变更、无合并。服务级混合目标/短长消息构建计数集成测试及 Path A→Path B 实际备用 UDP 测试仍是后续证据缺口。
 
 状态：`ZL-05B-4_DIAGNOSTICS_UPDATED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
+
+
+## 3.77 ZL-05B-5：可执行目标准入 seam、混合目标与备用 UDP 测试（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD：`98fb6d595758fe5945945db430aa287cdf2ee47c`。本批新增生产类 `LanChatTargetBuildAdmission`，将逐目标 route/ACK/retry 准入和昂贵 packet builder 调用组合为同一个可执行 seam；`TrackingService.transmitLocalUdpMessage()` 现在使用该 seam，不再单独维护一份未被真实服务调用的测试模型。对每个目标依次检查目标身份/状态、候选 endpoint 可解析、SQLite ACK 复核、`LanChatRetryPolicy.isTargetBuildEligible()`（重试预算、endpoint 变化、退避到期），全部通过后才调用 short packet 或 long fragment builder。builder 成功后才把 peer ID 放入返回准入集合；builder 异常向外传播，不能发布到 ACK 集合。服务再用该集合构造过滤后的 RouteSnapshot；内部 ACK latch 仍从该快照的 dispatch endpoint 集合生成。最终事务性 `markAttempt()`、RouteBinding、Socket/Listener Lease、generation 检查不变。
+
+新增 Android 单元测试：
+- `LanChatTargetBuildAdmissionTest`：混合目标仅一目标执行 builder；验证 no-route、ACK、backoff、budget-exhausted 目标零 builder 调用；短消息 builder 回调计数；113,186 字节长消息在准入后实际调用 `LanP2pFragments.split()`；路由恢复后无需重置既有 attempt count 即可重新准入；builder 失败不会返回 ACK 等待集合。分片测试启用 Robolectric，避免 Android `Base64` stub 环境异常。
+- `LanChatTargetDatagramDispatcherTest.failedPrimaryLeaseSelectsVerifiedFallbackAndSendsRealUdpDatagram`：建立两个 path-generation/owner/lease，关闭 Path A socket 模拟主路径失败，选择仍有效的 Path B 认证路由，通过 `LanChatPathDatagramSender` + `LanChatTargetDatagramDispatcher` 向 loopback receiver 实际发送 UDP 数据报。另有 Python 源码契约检查服务主发送异常 catch 调用 `tryLanChatFallbackDispatch()`，fallback helper 调用真实 target dispatcher/path sender。
+
+边界：备用路径的组件级真实 UDP、lease 和 generation 测试已通过；Robolectric 测试没有直接实例化私有的 `TrackingService.tryLanChatFallbackDispatch()` 完成完整服务对象端到端注入，服务 catch→fallback 调用关系目前由源码契约检查覆盖。因此仍不能把这项结果表述为完整 TrackingService 服务级 Path A 故障注入。ZTE/Note8/Redmi 4X 和多网络实机验证仍未执行。
+
+最终 Actions Run `51215783726`：终态 `success`，8/8 jobs 成功。Python：616 tests，1 skipped；Windows socket binding、Windows/Ubuntu three-node simulator、Windows/Ubuntu Rescue2 diagnostic reference model 全部成功。Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 成功。Artifact `app-diagnostic-and-slim-apks` ID `17614145993`，ZIP 834,069 bytes，SHA-256 `f96c5fe9107d541770831ad2680aa468b96cbcf4b4abc87ce0276b0dd774068a`。
+
+过程中的失败均已修复并由最终 Run 覆盖：早期 Python 静态断言与 ACK 集合代码的真实写法不一致；Android 单元测试先后暴露测试方法落在类外、缺少 `assertNotNull` import、长分片测试未启用 Robolectric 三项测试 harness 问题。没有通过放宽生产门禁或跳过测试来处理。最终候选 CI 全绿。无 APK 安装/实机验证；生产运行时代码未修改、候选未合并。
+
+状态：`ZL-05B-5_ADMISSION_SEAM_AND_COMPONENT_FALLBACK_TESTS_COMPLETE / CI_GREEN / SERVICE_ORCHESTRATOR_E2E_AND_DEVICE_VALIDATION_PENDING`。
