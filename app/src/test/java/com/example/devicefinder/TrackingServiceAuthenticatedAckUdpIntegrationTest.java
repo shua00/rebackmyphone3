@@ -55,7 +55,11 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         service = controller.get();
         store = (LanChatStore) getField(service, "lanChatStore");
         assertNotNull(store);
-        localAddress = findSiteLocalAddress();
+        InterfaceAddress localInterface = findSiteLocalInterfaceAddress();
+        localAddress = (Inet4Address) localInterface.getAddress();
+        Inet4Address broadcast = localInterface.getBroadcast() instanceof Inet4Address
+                ? (Inet4Address) localInterface.getBroadcast()
+                : calculateBroadcast(localAddress, localInterface.getNetworkPrefixLength());
         peerSocket = new DatagramSocket(new InetSocketAddress(localAddress, 8887));
         peerSocket.setSoTimeout(2000);
         ingressSocket = new DatagramSocket(new InetSocketAddress(localAddress, 0));
@@ -65,9 +69,8 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         LanDispatchGate gate = (LanDispatchGate) getField(service, "lanDispatchGate");
         registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
         runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-        Inet4Address broadcast = findBroadcast(localAddress);
         LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
-                "ack-test-iface", localAddress, 24, broadcast);
+                "ack-test-iface", localAddress, localInterface.getNetworkPrefixLength(), broadcast);
         pathKey = path.identity().stableKey();
         LanPathVersion version = lifecycle.reconcileCompletePlan(
                 Collections.singletonList(path)).current.versionFor(path.identity());
@@ -516,6 +519,30 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
             Thread.sleep(10L);
         }
         assertEquals(expected, store.isTargetAcked(MESSAGE_ID, PEER_ID));
+    }
+
+    private static InterfaceAddress findSiteLocalInterfaceAddress() throws Exception {
+        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            NetworkInterface network = interfaces.nextElement();
+            if (!network.isUp() || network.isLoopback()) continue;
+            for (InterfaceAddress item : network.getInterfaceAddresses()) {
+                InetAddress address = item.getAddress();
+                if (address instanceof Inet4Address && address.isSiteLocalAddress()
+                        && !address.isLoopbackAddress()) return item;
+            }
+        }
+        throw new AssertionError("CI runner has no usable site-local IPv4 interface");
+    }
+
+    private static Inet4Address calculateBroadcast(Inet4Address address, int prefixLength)
+            throws Exception {
+        byte[] bytes = address.getAddress().clone();
+        for (int bit = prefixLength; bit < 32; bit++) {
+            int byteIndex = bit / 8;
+            bytes[byteIndex] = (byte) (bytes[byteIndex] | (1 << (7 - (bit % 8))));
+        }
+        return (Inet4Address) InetAddress.getByAddress(bytes);
     }
 
     private static Inet4Address findSiteLocalAddress() throws Exception {
