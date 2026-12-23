@@ -228,7 +228,7 @@ public final class LanP2pProtocol {
         bytes += jsonFieldSize("total_bytes",
                 Integer.toString(LanP2pFragments.MAX_MESSAGE_BYTES).length());
         bytes += jsonFieldSize("type", jsonQuotedUtf8Length("chat.fragment"));
-        bytes += jsonFieldSize("version", Integer.toString(VERSION).length());
+        bytes += jsonFieldSize("v", Integer.toString(VERSION).length());
         if (bytes <= 0L || bytes > MAX_DATAGRAM_BYTES) {
             throw new IllegalArgumentException("Worst-case authenticated fragment envelope exceeds UDP limit");
         }
