@@ -25,7 +25,10 @@ import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.util.Enumeration;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.ArrayList;
@@ -274,7 +277,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         // The ACK enters through an actual UDP socket bound to Path A. Its authenticated
         // source endpoint is installed as the current peer route for this listener lease.
         DatagramSocket peerSocket = new DatagramSocket(
-                new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+                new InetSocketAddress(findSiteLocalAddress(), 0));
         peerSocket.setSoTimeout(2500);
         try {
             String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
@@ -421,6 +424,20 @@ public class TrackingServiceLanFallbackIntegrationTest {
         }
         int deliveredPayloadCount() { return deliveredPayloads.size(); }
         byte[] deliveredPayload(int index) { return deliveredPayloads.get(index).clone(); }
+    }
+
+    private static Inet4Address findSiteLocalAddress() throws Exception {
+        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            NetworkInterface network = interfaces.nextElement();
+            if (!network.isUp() || network.isLoopback()) continue;
+            for (InterfaceAddress item : network.getInterfaceAddresses()) {
+                InetAddress address = item.getAddress();
+                if (address instanceof Inet4Address && address.isSiteLocalAddress()
+                        && !address.isLoopbackAddress()) return (Inet4Address) address;
+            }
+        }
+        throw new AssertionError("CI runner has no usable site-local IPv4 interface");
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
