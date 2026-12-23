@@ -408,9 +408,13 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertNotNull("the test sender must use the current Path A dispatch context", ingress);
             LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
             long now = android.os.SystemClock.elapsedRealtime();
-            // Path A keeps the fixture's original 192.168.50.11 endpoint; its injected
-            // send failure is intentional. Path B's independently verified endpoint points
-            // at the real CI peer socket, so the two paths exercise distinct endpoint leases.
+            InetSocketAddress peerEndpoint = new InetSocketAddress(
+                    peerSocket.getLocalAddress(), peerSocket.getLocalPort());
+            // Path A binds the actual peer source endpoint so reverse ACK ingress is authenticated.
+            // Path B uses a different synthetic endpoint in the same subnet; its UDP test socket
+            // redirects that endpoint to the real peer emulator, preserving distinct attempt keys.
+            registry.recordVerifiedPeer(PEER_ID, primaryFingerprint, peerEndpoint,
+                    now, now + 120000L);
             // Path B's test interface shares the CI runner's LAN subnet so its real
             // receive filter admits the UDP peer source. Interface identity remains distinct
             // (wlan0 vs wlan1); the sender socket redirects to the peer emulator locally.
@@ -425,8 +429,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
             }
             assertNotNull("Path B must retain a second verified route for the same peer", fallbackBinding);
             String fallbackFingerprint = fallbackBinding.route.pathFingerprint;
-            assertEquals("Path B route must be on the CI peer's actual LAN subnet",
-                    localAddress.getHostAddress(),
+            assertEquals("Path B route must be the distinct synthetic endpoint in the CI peer subnet",
+                    expectedPathBEndpoint().split(":")[0],
                     fallbackBinding.route.endpoint.getAddress().getHostAddress());
             LanChatListenerRuntime.Lease fallbackLease = runtime.get(fallbackFingerprint);
             assertNotNull("Path B must retain its current Listener Lease", fallbackLease);
@@ -795,6 +799,11 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
     private static Inet4Address alternateAddressInSameSubnet(Inet4Address address,
             short prefixLength) throws Exception {
+        return alternateAddressInSameSubnet(address, prefixLength, null);
+    }
+
+    private static Inet4Address alternateAddressInSameSubnet(Inet4Address address,
+            short prefixLength, Inet4Address excluded) throws Exception {
         int prefix = prefixLength & 0xffff;
         if (prefix < 1 || prefix > 30) {
             throw new AssertionError("CI LAN prefix must leave usable IPv4 host addresses: " + prefix);
@@ -805,20 +814,24 @@ public class TrackingServiceLanFallbackIntegrationTest {
         long mask = (0xffffffffL << (32 - prefix)) & 0xffffffffL;
         long network = ip & mask;
         long broadcast = network | (~mask & 0xffffffffL);
-        long candidate = network + 1;
-        if (candidate == ip) candidate++;
-        if (candidate >= broadcast) candidate = broadcast - 1;
-        if (candidate == ip || candidate <= network) {
-            throw new AssertionError("cannot choose a distinct Path B host in CI LAN subnet");
+        for (long candidate = network + 1; candidate < broadcast; candidate++) {
+            if (candidate == ip) continue;
+            byte[] alternate = new byte[] {
+                    (byte) (candidate >>> 24), (byte) (candidate >>> 16),
+                    (byte) (candidate >>> 8), (byte) candidate };
+            Inet4Address result = (Inet4Address) InetAddress.getByAddress(alternate);
+            if (excluded == null || !excluded.equals(result)) return result;
         }
-        byte[] alternate = new byte[] {
-                (byte) (candidate >>> 24), (byte) (candidate >>> 16),
-                (byte) (candidate >>> 8), (byte) candidate };
-        return (Inet4Address) InetAddress.getByAddress(alternate);
+        throw new AssertionError("cannot choose a distinct Path B host in CI LAN subnet");
     }
 
     private static String expectedPathBEndpoint() throws Exception {
-        return findSiteLocalAddress().getHostAddress() + ":8887";
+        InterfaceAddress local = findSiteLocalInterfaceAddress();
+        Inet4Address pathBPeer = alternateAddressInSameSubnet(
+                (Inet4Address) local.getAddress(), local.getNetworkPrefixLength(),
+                alternateAddressInSameSubnet((Inet4Address) local.getAddress(),
+                        local.getNetworkPrefixLength()));
+        return pathBPeer.getHostAddress() + ":8887";
     }
 
     private static Inet4Address findSiteLocalAddress() throws Exception {
@@ -881,6 +894,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
             // a distinct interface identity so Path A and Path B still have separate leases.
             Inet4Address pathBLocalAddress = alternateAddressInSameSubnet(
                     localAddress, localInterface.getNetworkPrefixLength());
+            Inet4Address pathBPeerAddress = alternateAddressInSameSubnet(localAddress,
+                    localInterface.getNetworkPrefixLength(), pathBLocalAddress);
             LanNetworkPath pathB = LanNetworkPath.fromAndroidNetwork(networkB, "wlan1",
                     pathBLocalAddress, localInterface.getNetworkPrefixLength(), localBroadcast);
             LanTransferPathSet pathSet = LanTransferPathSet.select(
@@ -912,7 +927,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
             registry.recordVerifiedPeer(PEER_ID, fingerprintA,
                     new InetSocketAddress(peerAddress, peerPort), now, now + 120_000L);
             registry.recordVerifiedPeer(PEER_ID, fingerprintB,
-                    new InetSocketAddress(localAddress, peerPort),
+                    new InetSocketAddress(pathBPeerAddress, peerPort),
                     now, now + 120_000L);
             Field primaryPath = service.getClass().getDeclaredField("rescueSocketPathFingerprint");
             primaryPath.setAccessible(true);
