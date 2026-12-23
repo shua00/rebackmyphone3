@@ -9761,8 +9761,11 @@ public class TrackingService extends Service implements LocationListener {
                                         senderId, messageId);
                             }
                         },
+                        // TS 2026-12-23 B3.1-C: preserve the sender's immutable message
+                        // creation timestamp so a repeated completion probe can identify the
+                        // already committed Inbox row and retransmit a lost final chat.ack.
                         (body, resolvedDisplayName) -> persistIncomingLanChat(
-                                senderId, messageId, body, resolvedDisplayName),
+                                senderId, messageId, body, resolvedDisplayName, createdAtMs),
                         new LanChatFragmentReceiveCoordinator.ReceiveGate() {
                             @Override public boolean tryAcquire(String receiveKey) {
                                 return pendingLanChatReceives.add(receiveKey);
@@ -9968,15 +9971,23 @@ public class TrackingService extends Service implements LocationListener {
     /** Package-private override seam for deterministic lifecycle tests; production still commits synchronously. */
     boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,
                                     String displayName) {
-        if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()) return false;
+        return persistIncomingLanChat(senderId, messageId, msgContent,
+                displayName, System.currentTimeMillis());
+    }
+
+    /** TS 2026-12-23 B3.1-C: keep sender creation time distinct from local receive time. */
+    boolean persistIncomingLanChat(String senderId, String messageId, String msgContent,
+                                    String displayName, long createdAtMs) {
+        if (senderId == null || senderId.isEmpty() || messageId == null || messageId.isEmpty()
+                || createdAtMs <= 0L) return false;
         LanChatStore store = lanChatStore;
         if (store == null) return false;
-        long inboxNow = System.currentTimeMillis();
+        long receivedAtMs = System.currentTimeMillis();
         String displayTime = new java.text.SimpleDateFormat(
-                "HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(inboxNow));
+                "HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(receivedAtMs));
         long persistStarted = android.os.SystemClock.elapsedRealtime();
         boolean stored = store.storeIncoming("android:" + getUniqueDeviceId(),
-                senderId, messageId, msgContent, displayName, inboxNow, displayTime);
+                senderId, messageId, msgContent, displayName, createdAtMs, displayTime);
         long persistMs = android.os.SystemClock.elapsedRealtime() - persistStarted;
         if (persistMs >= 50L || !stored) {
             FileLogger.log(this, "CHAT", "P2P inbox SQLite commit message=" + messageId
