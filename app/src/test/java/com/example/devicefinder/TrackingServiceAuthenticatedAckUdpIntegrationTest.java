@@ -3,6 +3,7 @@ package com.example.devicefinder;
 import static org.junit.Assert.*;
 
 import android.content.Context;
+import android.net.Network;
 
 import org.junit.After;
 import org.junit.Before;
@@ -69,7 +70,8 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         LanDispatchGate gate = (LanDispatchGate) getField(service, "lanDispatchGate");
         registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
         runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
+        Network testNetwork = Network.class.getDeclaredConstructor(int.class).newInstance(9876);
+        LanNetworkPath path = LanNetworkPath.fromAndroidNetwork(testNetwork,
                 "ack-test-iface", localAddress, localInterface.getNetworkPrefixLength(), broadcast);
         pathKey = path.identity().stableKey();
         LanPathVersion version = lifecycle.reconcileCompletePlan(
@@ -83,9 +85,9 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         // Install the same real Path/Listener ownership tuple used by the Service send gate.
         // This keeps hasUsableWifiLanPath() and the Outbox dispatch path on this exact socket.
         LanTransferPathSet pathSet = LanTransferPathSet.select(
-                Collections.<LanNetworkPath>emptyList(), Collections.singletonList(path),
+                Collections.singletonList(path), Collections.<LanNetworkPath>emptyList(),
                 Collections.<String>emptySet());
-        LanChatListenerPathPlan listenerPlan = LanChatListenerPathPlan.from(pathSet);
+        LanChatListenerPathPlan listenerPlan = LanChatListenerPathPlan.from(pathSet, testNetwork);
         LanChatListenerInstance primaryInstance =
                 new LanChatListenerInstance(pathKey, version, owner);
         assertTrue(primaryInstance.attachSocket(ingressSocket));
@@ -95,7 +97,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         setField(service, "rescueSocketBoundPath", path);
         setField(service, "rescueSocketPathFingerprint", pathKey);
         setField(service, "rescueSocketRef", ingressSocket);
-        setField(service, "lanChatBoundWifiNetwork", null);
+        setField(service, "lanChatBoundWifiNetwork", testNetwork);
         ((java.util.concurrent.atomic.AtomicLong) getField(service, "lanSocketGeneration")).set(0L);
 
         peerEndpoint = new InetSocketAddress(localAddress, 8887);
