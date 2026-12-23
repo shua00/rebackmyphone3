@@ -412,6 +412,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     peerSocket.getLocalAddress(), peerSocket.getLocalPort());
             registry.recordVerifiedPeer(PEER_ID, primaryFingerprint, peerEndpoint,
                     now, now + 120000L);
+            // Keep the fixture's Path B route at its verified 192.168.51.12 endpoint.
+            // RedirectingDatagramSocket maps that synthetic LAN destination to the real
+            // CI peer socket; overwriting the route with the runner's 10.x address would
+            // correctly fail Path B subnet admission and invalidate the test.
             LanChatPathRegistry.RouteBinding fallbackBinding = null;
             for (LanChatPathRegistry.RouteBinding binding :
                     registry.getFreshPeerRouteBindings(PEER_ID, now)) {
@@ -423,8 +427,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
             }
             assertNotNull("Path B must retain a second verified route for the same peer", fallbackBinding);
             String fallbackFingerprint = fallbackBinding.route.pathFingerprint;
-            registry.recordVerifiedPeer(PEER_ID, fallbackFingerprint, peerEndpoint,
-                    now, now + 120000L);
+            assertEquals("Path B route must remain inside its synthetic 192.168.51.0/24 subnet",
+                    "192.168.51.12", fallbackBinding.route.endpoint.getAddress().getHostAddress());
             LanChatListenerRuntime.Lease fallbackLease = runtime.get(fallbackFingerprint);
             assertNotNull("Path B must retain its current Listener Lease", fallbackLease);
             LanChatDispatchContext receiverIngress = LanChatDispatchContext.capture(
