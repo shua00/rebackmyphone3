@@ -106,6 +106,19 @@ public class LanChatTargetBuildAdmissionTest {
         assertEquals(2, target.attempts);
     }
 
+    @Test public void changedVerifiedEndpointCanBypassSameEndpointCooldownWithoutResettingBudget()
+            throws Exception {
+        Target target = new Target("peer", "pending", 3, "192.0.2.40:8888", 99_999L);
+        AtomicInteger builds = new AtomicInteger();
+        LanChatTargetBuildAdmission.Result result = LanChatTargetBuildAdmission.buildEligibleTargets(
+                Collections.singletonList(target),
+                Collections.singletonMap("peer", endpoint("192.0.2.41")),
+                100_000L, access(), (t, route) -> builds.incrementAndGet());
+        assertEquals(Collections.singleton("peer"), result.admittedPeerIds);
+        assertEquals(1, builds.get());
+        assertEquals("prebuild admission must not mutate the durable attempt budget", 3, target.attempts);
+    }
+
     @Test public void builderFailureDoesNotPublishTargetIntoAckWaitSet() throws Exception {
         Target target = new Target("peer", "pending", 0, "", 0L);
         try {
