@@ -234,3 +234,19 @@ B3 在原候选分支完成，HEAD e02b90751a1e1c5ae9196bbed38303411ae51c51；�
 最终 CI Run #4338 / 51315686128，精确 final SHA，8/8 jobs success；Python 617 / 1 skipped；Windows/Ubuntu simulator、Rescue2 model、socket binding、Android unit/debug/release 均通过。Artifact 17656255228，846,106 bytes，SHA256 c526f96eb123102be9afc1f2f9df25f2655206752a1746184c645e7911b6ca45，未安装。Run #4329 2 failures、Run #4336 1 failure 均为旧静态契约的边界/调用层级断言，修正后 Run #4338 全绿。
 
 一次测试文件创建遗漏 branch 参数短暂落入 main，随即删除并确认当前树无残留；详见 B3 专项报告。候选-only，无 PR/merge/cherry-pick/生产 runtime 修改/安装部署/设备验收。#4029 最终 ACK/Outbox terminal state、E4/E5 仍 pending；B1 UDP timeout 观察项保留。下一批 B4 mixed-target / Path-A→Path-B 集成回归。
+
+
+## 11. B4 Service mixed-target / Path-A→Path-B 集成回归结果（2026-12-23）
+
+B4 已按既定顺序在 ZL-04/ZL-05 承载候选完成；正式报告：`docs/repair-reviews/ZL04_B4_MIXED_TARGET_PATH_A_TO_B_INTEGRATION_20261223.md`。
+
+- Candidate base e02b90751a1e1c5ae9196bbed38303411ae51c51；final/tested SHA c43d193b634794f2388739be128c7a3ff96a2cec；1 test file，+67/-0；production runtime 0 files。
+- 新增混合目标 Service integration：同一 Outbox message 中一个目标已 ACK、一个目标有 Path A/Path B route、一个目标无 route 且处于 retry backoff。通过 TrackingService 两参数发送入口执行，Path A socket send 失败进入显式 `handleLanChatPrimaryDispatchFailure()`，Path B 通过真实 UDP loopback 接收。
+- 结果断言：ACKed peer attempt=0；活动 peer 两个 distinct endpoint attempts=2；无路由/backoff peer attempt 保持1；UDP send 不产生 final ACK；Outbox 不提前 all-acked；Path B Listener Lease current。
+- 与 B4 组合的既有测试还覆盖 dispatcher real UDP fallback、旧 DispatchContext 不能借用 replacement Lease、Path Generation 递增、ACK-before-dispatch 和不同 peer 并发。
+- 最终 CI Run #4339 / 51317986843，精确 tested SHA，8/8 success；Python 617/1 skipped；Android unit/debug/release slim、Windows/Ubuntu simulator、Rescue2 reference model、Windows socket binding 均通过；Artifact 17654444647 / 845,883 bytes，未安装。
+- 本批只新增测试，不修改生产实现；未引入线程/timer/polling/扫描/schema/wire change。Robolectric synthetic paths + loopback UDP 不是 physical LAN/device acceptance。
+- #4029 final ACK/Outbox terminal state、E4/E5、现场 CPU/energy 仍 pending；B1 双 Service UDP receive timeout 保留为观察项。
+- 不创建 PR、不合并 ZL-03 整包、不 cherry-pick、不同步 production runtime。下一阶段先审查 B1–B4 累计候选与项目原则，再决定补测或后续工作。
+
+**状态：** B4_SERVICE_MIXED_TARGET_INTEGRATION_TESTED / CANDIDATE_ONLY / FINAL_CI_GREEN / DEVICE_ACCEPTANCE_PENDING。
