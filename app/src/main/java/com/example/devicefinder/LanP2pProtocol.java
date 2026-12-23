@@ -243,7 +243,7 @@ public final class LanP2pProtocol {
 
     /** valueBytes is the already-encoded JSON value, including quotes for strings. */
     private static long jsonFieldSize(String key, long valueBytes) {
-        return key.length() + 1L + valueBytes;
+        return key.length() + 3L + valueBytes;
     }
 
     /** Conservative JSON string byte count; escaped non-ASCII never underestimates UTF-8. */
@@ -274,7 +274,7 @@ public final class LanP2pProtocol {
      * The general peer-ID schema remains independently bounded at MAX_PEER_ID_BYTES.
      */
     public static String maxPeerIdBudgetProbe() {
-        final int fragmentEnvelopeIdentityBytes = 101;
+        final int fragmentEnvelopeIdentityBytes = 94;
         StringBuilder probe = new StringBuilder(fragmentEnvelopeIdentityBytes);
         for (int i = 0; i < fragmentEnvelopeIdentityBytes; i++) probe.append('"');
         return probe.toString();
