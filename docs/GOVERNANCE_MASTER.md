@@ -1826,3 +1826,18 @@ Actions Run `51227833459`（run #4191）终态 `success`，8/8 jobs 全部成功
 边界：这是真实 TrackingService 对象 + 生产 primary send boundary + 生产 fallback handler/helper + Path B 真实 UDP 的服务级故障注入；测试通过反射调用生产发送边界，并在捕获异常后显式调用服务 failure handler，不是从完整 `transmitLocalUdpMessage()` 的全部消息构建/调度入口端到端驱动。故不夸大为整条消息生命周期 E2E。APK 未安装，ZTE/Note8/Redmi 4X 与 STA/AP/VPN/漫游混合网络实机验证仍待执行。生产分支运行时代码未修改、候选未合并。
 
 状态：`ZL-05B-6_TRACKINGSERVICE_PATH_A_TO_B_FAILURE_HANDLER_AND_REAL_UDP_VERIFIED / CI_GREEN / FULL_MESSAGE_PIPELINE_AND_DEVICE_VALIDATION_PENDING`。
+
+
+## 3.79 ZL-05B-7：持久化消息发送入口触发 Path A→Path B 自动接管（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD：`0d309b4ad1a3f8d9605e8097336f4c9c5d0a5312`。本批在前一批 ZL-05B-6 的服务级故障处理器测试之上，继续推进到真实 `TrackingService.sendLocalUdpMessage(String,String)` / `transmitLocalUdpMessage()` 发送入口：测试先通过服务自有 `LanChatStore` 写入固定收件人 Outbox 记录，不预先调用 `markAttempt()`；再调用服务的双参数发送入口，消息经生产路由准入、packet build、发送串行锁、`transmitLocalUdpMessageInternal()` 和真实 target dispatcher。
+
+Path A 使用保持 bound/open、Lease/Generation/Owner 均有效的 DatagramSocket 子类，仅在真实 `DatagramSocket.send()` 时抛出 `SocketException`。测试不直接调用 `dispatchLanChatTargetPacket()`、`handleLanChatPrimaryDispatchFailure()` 或 fallback helper。生产发送循环捕获主路径异常后自动进入 `handleLanChatPrimaryDispatchFailure()` → `tryLanChatFallbackDispatch()`；Path B 经过当前 RouteBinding、Listener Lease、Resource Owner 与发送门禁，并由真实 UDP socket 发出数据报，loopback receiver 收到 `chat.message` 和固定 message_id。断言持久化 attemptCount 为 2（主路径与 Path B 各一次），lastAttemptEndpoint 为 `192.168.51.12:8887`，Path A 仍保持 bound/open（证明失败来自 send 操作而非入口前失效），Path B Lease 仍 current，且 UDP 发送成功没有被误判为 authenticated `chat.ack`。
+
+测试范围边界必须保留：它从已经持久化的 Outbox 消息进入服务双参数发送 overload，覆盖完整发送/故障回退路径；没有覆盖 UI 使用的单参数 `sendLocalUdpMessage(String)` 外层异步持久化 executor 与 message_id 生成阶段，也没有模拟对端返回真实 authenticated `chat.ack`。因此结论是“持久化消息发送链的 Path A→Path B 自动回退集成验证通过”，不是 UI 到 ACK 的全链路 E2E，也不是设备/多网络实测。
+
+最终 Actions Run `51230977364`（#4195）终态 `success`，8/8 jobs 成功。Python：616 tests，1 skipped；Windows socket binding：14 tests，1 skipped；Windows/Ubuntu three-node simulator 各 57 tests 全通过；Windows/Ubuntu Rescue2 diagnostic reference model 各 15 tests 全通过；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功。Artifact `app-diagnostic-and-slim-apks` ID `17619329245`，ZIP 834,008 bytes，artifact ZIP SHA-256 `63177c778b6ad0218e5a8a337b707312464a3796ff5bfac6b55111d83b0002ca`。
+
+本轮两次中间 Android build 失败均为测试夹具误用 Android SDK 非公开 `Network` 构造器（先尝试隐藏的 int 构造器，后尝试非 public 无参构造器）；最终通过 Robolectric 测试环境反射构造 synthetic Network，最终 Run 覆盖该修复并全绿。没有放宽生产门禁、跳过测试或改动产品逻辑。候选只改测试文件；生产运行时代码未修改、未合并、APK 未安装。ZTE/Note8/Redmi 4X、STA+AP/VPN/漫游与真实 ACK 设备验证仍待执行。
+
+状态：`ZL-05B-7_PERSISTED_MESSAGE_SEND_PATH_A_TO_B_AUTOMATIC_FALLBACK_VERIFIED / CI_GREEN / DEVICE_AND_AUTHENTICATED_ACK_VALIDATION_PENDING`。
