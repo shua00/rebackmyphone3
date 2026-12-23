@@ -298,3 +298,10 @@ ACK latch 当前从真实 `dispatchEndpoints` 派生。未来按预编码资格�
 `LanP2pProtocol.encode()` 超限与协议/输入校验错误目前未使用专用异常区分，而发送端捕获任意 `Exception` 就回退分片；需在实现中引入专用超限异常，其他异常不得触发分片回退。
 
 本节为审计结论与实施门槛，不代表修复已落地。测试、CI、APK、设备验证均未执行。
+
+
+## 12. ZL-05B-1：编码超限异常分类修复
+
+候选分支新增专用 `LanP2pProtocol.DatagramTooLargeException`，由 `encode()` 在实际 UTF-8 编码字节数超过 `MAX_DATAGRAM_BYTES` 时抛出。`TrackingService` 两处（空目标广播、固定目标定向发送）由捕获任意 `Exception` 改为仅捕获专用超限异常后构建分片；其他输入/协议/认证构建异常直接进入原有失败处理，不再被错误解释为消息过长。
+
+新增单元测试覆盖超限分类及无效协议类型不触发超限分类。候选 HEAD `674b440ead1cac4929d23a901d891a34a9ecedd0`。测试/CI/设备验证均未执行；生产运行时代码未改。此为 ZL-05B 第一子步骤，不代表目标预编码准入已完成。
