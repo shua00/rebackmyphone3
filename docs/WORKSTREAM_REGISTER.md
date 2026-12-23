@@ -409,3 +409,15 @@
 - 本批未新增服务级混合目标/短长消息构建计数测试；Path A→Path B 保留真实异常调用备用路径函数，但实际备用 UDP 端到端证据仍不足。无设备验证。
 - 生产运行时代码未改、未合并。
 - 状态：`DIAGNOSTICS_UPDATED / NON_ANDROID_CI_GREEN / ANDROID_BUILD_RETRY_PENDING / DEVICE_VALIDATION_PENDING`。
+
+
+## 29. ZL-05B-4：最终候选 CI 验证
+
+候选 HEAD `42f225b0d2ab364dd2054bb9edeb8951bb4c4188`。Actions Run `51212108282` 终态 `success`，8/8 jobs 成功：
+- Python：613 tests，1 skipped，其余通过。
+- Windows socket binding、Windows/Ubuntu three-node simulator、Windows/Ubuntu Rescue2 diagnostic reference model 均成功。
+- Android `testDebugUnitTest assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false` 成功；artifact `app-diagnostic-and-slim-apks`，ID `17612087315`，ZIP 831,532 bytes，SHA-256 `bbdd423ad15ee160b89a76a7d00e809aa9946c902f70a0ceb56c9eccc36b0842`。
+- 首轮 Android build 遇 Maven Central HTTP 429，单独重跑失败 job 后成功；未改依赖/构建配置来绕过限流。
+- 无 APK 安装/设备验证；服务级混合目标、短长消息实际构建计数和 Path A→Path B 备用 UDP 端到端测试仍待补齐。
+- 生产运行时代码未改、未合并。
+- 状态：`CI_GREEN / DEVICE_VALIDATION_PENDING`。
