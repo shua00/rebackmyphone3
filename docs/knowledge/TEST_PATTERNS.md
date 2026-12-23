@@ -42,3 +42,17 @@
 - 证据只对上述 tested SHA 生效；生产代码/测试代码变化后，按影响范围重跑。
 - CI 全绿不提升 E2/E3 的测试层级；测试层级由真实拓扑和实际生产路径决定。
 - 具体设备/OEM/现场兼容性应登记在 `FIELD_COMPATIBILITY.md`，不得从本索引推断。
+
+
+## TP-DF-003 — 真实服务路径的昂贵工作准入计数与旧实现红灯
+
+- **类别/状态：** Test Pattern / PROPOSED（方案已冻结，尚未实施/执行）
+- **目的：** 证明不具备资格的目标在真实服务路径中不会触发昂贵构建，而不是只证明独立 helper 返回了正确集合。
+- **被测路径：** 单参数 UI 入队 → 低成本消息校验 → durable Outbox/固定目标 → TrackingService.transmitLocalUdpMessage() → 路由/目标准入 → 实际短包/分片认证 builder → 最终 markAttempt() / Path-Gated UDP dispatch。
+- **确定性计数：** validator calls、fragment split、fragment objects、authenticated JSON/HMAC encode、per-target packet builds、markAttempt transaction、UDP datagrams；另记录 Outbox wake/scan 和 route lookup。
+- **核心矩阵：** 短/长消息；1 个可达 + 多个无路由；已 ACK；预算耗尽；retry 未到期/刚到期；ACK 在预检前后到达；Route/Lease 在预检后撤销；Peer/Path 恢复；健康目标与离线目标混合。
+- **硬断言：** 无路由、已 ACK、预算耗尽、未到期目标的 build/HMAC/markAttempt/UDP 计数为 0；健康目标仍独立完成；恢复事件只重新准入对应目标；最终门禁拒绝预检后失效的资源。
+- **旧版反例：** 至少一条同一服务级测试必须在旧实现上因无资格目标出现非零 builder 计数而失败；新实现同一测试通过。只测试 helper 或只断言最终消息成功不够。
+- **证据要求：** 记录精确测试 SHA、CI Run、测试拓扑和注入 seam；CI 操作计数与设备 CPU/能耗分开报告。
+- **关联：** FP-DF-002、DR-DF-003。正式测试冻结见 docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md。
+- **状态边界：** 当前仅为冻结方案；没有声称已执行或通过测试。
