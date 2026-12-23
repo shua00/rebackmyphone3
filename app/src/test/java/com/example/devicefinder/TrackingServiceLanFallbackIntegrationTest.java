@@ -441,14 +441,21 @@ public class TrackingServiceLanFallbackIntegrationTest {
             send.setAccessible(true);
             send.invoke(service, body, longMessageId);
 
-            // Path A fails; the verified Path B listener sends the initial bounded 8-frame flight.
+            // Path A fails; Path B delivers the initial bounded 8-frame flight to the UDP peer.
+            List<JSONObject> initialFragments = new ArrayList<>();
             for (int index = 0; index < 8; index++) {
                 JSONObject fragment = receivePeerFragment(peerSocket, longMessageId, index);
                 assertEquals(9, fragment.getInt("fragment_count"));
-                sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
-                        longMessageId, index);
+                initialFragments.add(fragment);
+            }
+            // The peer ACKs only after its reverse fragment has passed the Service's durable receive path.
+            for (int index = 0; index < 8; index++) {
+                JSONObject fragment = initialFragments.get(index);
                 sendReverseFragmentToReceiver(peerSocket, fallbackSocket, service,
                         receiverIngress, localDeviceId, fragment);
+                receiveReceiverFragmentAck(peerSocket, longMessageId, index, localDeviceId);
+                sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
+                        longMessageId, index);
             }
             awaitFragmentBitmap(longMessageId, "111111110");
 
@@ -456,16 +463,14 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertEquals("the next window must contain only fragment 8",
                     8, continuation.getInt("fragment_index"));
             drainPeerSocket(peerSocket);
-
-            sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
-                    longMessageId, 8);
             sendReverseFragmentToReceiver(peerSocket, fallbackSocket, service,
                     receiverIngress, localDeviceId, continuation);
+            receiveReceiverFragmentAck(peerSocket, longMessageId, 8, localDeviceId);
+            sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
+                    longMessageId, 8);
             awaitFragmentBitmap(longMessageId, "111111111");
-            JSONObject completionProbe = receivePeerFragment(peerSocket, longMessageId, 8);
-            assertEquals("the completion probe must repeat the last fragment",
-                    8, completionProbe.getInt("fragment_index"));
-            JSONObject receiverFinalAck = receivePeerFinalAck(peerSocket, longMessageId);
+            JSONObject receiverFinalAck = receiveCompletionProbeAndReceiverFinalAck(
+                    peerSocket, longMessageId);
             assertEquals("the receiver Service must emit final ACK only after Inbox commit",
                     "stored", receiverFinalAck.getString("status"));
             String receiverScope = "android:" + localDeviceId;
@@ -571,6 +576,57 @@ public class TrackingServiceLanFallbackIntegrationTest {
         receiverSocket.receive(received);
         service.handleSecondaryLanRealtimePacket(receiverSocket, received,
                 android.os.SystemClock.elapsedRealtime(), receiverIngress);
+    }
+
+    private static void receiveReceiverFragmentAck(DatagramSocket peerSocket,
+            String messageId, int expectedIndex, String receiverDeviceId) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
+            try {
+                peerSocket.receive(packet);
+            } catch (java.net.SocketTimeoutException timeout) {
+                continue;
+            }
+            JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                    packet.getLength(), "your_private_secret_key");
+            if ("chat.fragment.ack".equals(decoded.optString("type"))
+                    && messageId.equals(decoded.optString("message_id"))
+                    && expectedIndex == decoded.optInt("fragment_index", -1)
+                    && receiverDeviceId.equals(decoded.optString("sender_id"))) return;
+        }
+        throw new AssertionError("timed out waiting for durable receiver fragment ACK index="
+                + expectedIndex + " message=" + messageId);
+    }
+
+    private static JSONObject receiveCompletionProbeAndReceiverFinalAck(
+            DatagramSocket peerSocket, String messageId) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+        boolean completionProbeSeen = false;
+        JSONObject finalAck = null;
+        while (System.nanoTime() < deadline && (!completionProbeSeen || finalAck == null)) {
+            DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
+            try {
+                peerSocket.receive(packet);
+            } catch (java.net.SocketTimeoutException timeout) {
+                continue;
+            }
+            JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                    packet.getLength(), "your_private_secret_key");
+            if ("chat.fragment".equals(decoded.optString("type"))
+                    && messageId.equals(decoded.optString("message_id"))
+                    && decoded.optInt("fragment_index", -1) == 8) {
+                completionProbeSeen = true;
+            } else if ("chat.ack".equals(decoded.optString("type"))
+                    && messageId.equals(decoded.optString("message_id"))) {
+                finalAck = decoded;
+            }
+        }
+        assertTrue("the sender must emit a completion probe after all durable fragment ACKs",
+                completionProbeSeen);
+        if (finalAck == null) throw new AssertionError(
+                "timed out waiting for receiver final chat.ack message=" + messageId);
+        return finalAck;
     }
 
     private static JSONObject receivePeerFinalAck(DatagramSocket peerSocket,
