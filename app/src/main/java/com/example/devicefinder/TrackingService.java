@@ -7077,9 +7077,9 @@ public class TrackingService extends Service implements LocationListener {
             final LanChatTargetRouteSnapshot candidateRouteSnapshot =
                     resolveLanChatTargetRoutes(messageId, preparedTargets, store, socket, socketGeneration);
             final java.util.Map<String, byte[]> preparedPeerPackets = new java.util.HashMap<>();
-
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets =
                     new java.util.HashMap<>();
+            final LanChatTargetRouteSnapshot preparedRouteSnapshot;
             int pendingSnapshotTargets = 0;
             for (LanChatStore.Target target : preparedTargets) {
                 if (target != null && target.peerId != null && !"acked".equals(target.status)) {
@@ -7091,6 +7091,7 @@ public class TrackingService extends Service implements LocationListener {
             java.util.List<byte[]> preparedBroadcastFragments;
             try {
                 if (pendingSnapshotTargets == 0) {
+                    preparedRouteSnapshot = candidateRouteSnapshot;
                     try {
                         preparedBroadcastData = buildAuthenticatedLanChatPacket(
                                 senderPeerId, "*", messageId, message);
@@ -7135,9 +7136,8 @@ public class TrackingService extends Service implements LocationListener {
                                             senderPeerId, target.peerId, messageId, message, messageCreatedAtMs));
                         }
                     }
-                    final LanChatTargetRouteSnapshot preparedRouteSnapshot =
-                            new LanChatTargetRouteSnapshot(buildEligibleEndpoints,
-                                    buildEligibleBindings, buildEligibleVerifiedPeers);
+                    preparedRouteSnapshot = new LanChatTargetRouteSnapshot(
+                            buildEligibleEndpoints, buildEligibleBindings, buildEligibleVerifiedPeers);
                 }
             } catch (Exception packetBuildFailure) {
                 FileLogger.log(this, "CHAT", "⚠️ LAN v2 消息预编码失败，保留账本且不消耗发送预算: "
