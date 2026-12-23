@@ -93,6 +93,6 @@
 - **必须验证：** 多条记录在正常batch中使用单append stream/单flush；FIFO顺序；异步log()入口最终落盘；UTF-8与CR/LF escape；batch记录数/估算内存上限；pending queue条数/内存上限和overflow marker。
 - **维护语义：** 同时覆盖5MiB size rotation、cross-day rotation、archive rename失败保留源文件、7-day retention、cleanup首次执行与24h throttle；重启后首次清理行为单独核验。
 - **并发与耐久：** 并发log producer顺序、100ms coalescing延迟、进程终止pending窗口、writer exception/partial append策略；不允许为重试制造重复记录。
-- **CI：** 候选HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；Run #4294 / 51287307293，8/8 jobs success；Python613/1 skipped、Windows Socket Binding14/1 skipped、三节点各57、Rescue2各15、Android unit/debug/slim release success。
+- **CI：** 候选HEAD `41af6b6f623171ed8ae487c341f566802aff999b`；Run  #4298 / 51289131055，8/8 jobs success；Python613/1 skipped、Windows Socket Binding14/1 skipped、三节点各57、Rescue2各15、Android unit/debug/slim release success。
 - **证据边界：** 当前E2测试覆盖batch open/flush/FIFO、异步队列、size/day rotation、retention cadence；尚无持续过载、真实设备I/O/CPU/energy和E4/E5。
 - **关联：** FP-DF-005、DR-DF-007、RA-DF-005。
