@@ -836,3 +836,15 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 证据限制：CI 各自 8/8 不代表跨线组合或现场验收；缓存没有完整 ACK ingress→continuation→UDP E3；设备 E4/E5、实际 I/O、CPU/能耗未测；#4029 最终 ACK/Outbox 终态仍 pending。
 - 状态：CROSS_WORKSTREAM_SOURCE_AUDIT_COMPLETE / INTEGRATION_NOT_ACCEPTED / TEST_PLAN_FROZEN。PR #17 保持 Draft，不整体合并；未修改 runtime、未新建分支、未执行设备操作。
 - 若进入实现，优先复用 test/zl04-target-admission-20261223 作为承载，按 B1 scheduler → B2 ACK refresh → B3 cache/protocol preflight → B4 Service mixed-target/Path A→B → B5 FileLogger 分批完成，每批完整 CI。
+
+
+## 47. ZL-04/ZL-05 B1 Outbox scheduler（2026-12-23）
+
+- 承载分支：`test/zl04-target-admission-20261223`；起点 `14f3dd92d99b4b6301adcab68182b6971db0b6a9`；最终 HEAD `402375538350ebd643d01e9cee5b1c829a902f3c`；ahead 9 / behind 0。
+- 变化：9 files，+386/-44；仅候选分支 runtime/test 变化，生产 runtime 未改。
+- Run #4308 / `51309884662`：精确最终 SHA，8/8 jobs completed/success；Python 616/1 skipped；Android unit test、Debug、Release build 成功。
+- 实施：per-target deadline、single generation timer、60s per-peer route fallback、实际 directed challenge cooldown、global/peer recovery permission 分离、1.5s bounded continuation、pending SQL cap 200。
+- 保留 ZL-04 primary dispatch failure handler 与 ZL-05B Listener/ACK/双 Service 生命周期；B2 ACK route-refresh、B3 cache/protocol preflight、B4 mixed-target/Path A→B、B5 FileLogger 仍未做。
+- 一次 UDP dual-Service test receive timeout 在同一 SHA 重跑 build job 后通过，列为间歇性 CI 观察项。
+- 状态：`B1_IMPLEMENTED / FINAL_CI_GREEN / CANDIDATE_ONLY / NOT_MERGED`；无 PR、无生产同步、无 APK 安装/设备验收。
+- 详见 `docs/repair-reviews/ZL04_B1_OUTBOX_SCHEDULER_IMPLEMENTATION_20261223.md`。下一批 B2。

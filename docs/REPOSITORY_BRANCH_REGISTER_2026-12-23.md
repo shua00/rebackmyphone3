@@ -172,3 +172,24 @@ PR #8 的 closed 状态不能解读为已合并；PR #12 的 merged 目标是隔
 ## 8. 本次变更边界
 
 本次分支盘点基于 GitHub 远端只读 API 和现有权威文档；未创建/删除/归档/重置分支，未修改 PR 状态，未合并候选，未安装 APK，未部署设备，未执行 Armbian 或真机测试。本文为文档快照，不是新的 runtime CI 证据。
+
+
+## 9. ZL-04/ZL-05 B1 后续快照（2026-12-23）
+
+本节是 §4 初始快照之后的增量，不覆盖历史起点。
+
+| 项目 | 最新值 |
+|---|---|
+| 分支 | `test/zl04-target-admission-20261223` |
+| B1 起点 | `14f3dd92d99b4b6301adcab68182b6971db0b6a9` |
+| 最新 HEAD | `402375538350ebd643d01e9cee5b1c829a902f3c` |
+| compare | ahead 9 / behind 0 |
+| changed files | 9，+386/-44 |
+| CI | Run #4308 / `51309884662`，8/8 jobs success |
+| PR | 本批未创建 PR；未合并 |
+
+B1 已完成 per-target Outbox deadline、single generation timer、per-peer 60s fallback 与真实 directed challenge cooldown、recovery event 例外、1.5s bounded continuation、pending SQL limit 200。详细报告：`docs/repair-reviews/ZL04_B1_OUTBOX_SCHEDULER_IMPLEMENTATION_20261223.md`。
+
+Run #4308 首次 Android build 有一次双 Service UDP receive timeout；重跑失败 build job 后同一 SHA 成功。此间歇性现象作为后续 CI 观察项，不将首次失败从证据记录中删除。
+
+本次没有生产 runtime 变化、APK 安装或设备验收。下一项为 B2 ACK route-refresh 语义；B2 完成前不进入 B3。

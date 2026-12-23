@@ -2111,3 +2111,17 @@ A–D 已建立单一集成候选 `integration/zl03-a-d-20261223`，最终 HEAD 
 #4029 现场问题是 ZL-03 的问题来源/量化证据之一，不是代码祖先；现场 113,186 字节/378 片长消息及 ACK-window 重建推动 A–D 工作，但 PHONE-ISSUE-0001 最终 ACK/Outbox 终态仍 UNKNOWN/PENDING。不能以 CI #4299 或 #4228 宣称现场问题已闭环。
 
 当前决策：PR #17 保持 Draft，不整体合并或 cherry-pick；无生产 runtime 修改、无生产同步授权。若批准进入实现，优先复用现有 ZL-04/ZL-05 候选作为承载，逐批移植 ZL-03 的逐目标调度、缓存、协议预检和 FileLogger，并保留 ZL-04 后续 Listener/ACK 生命周期修复。详细差异、证据和测试计划见专项审计报告。
+
+
+## 3.92 ZL-04/ZL-05 B1 Outbox scheduler 实施完成（2026-12-23）
+
+B1 已按用户批准在现有候选分支 `test/zl04-target-admission-20261223` 完成；详细报告：docs/repair-reviews/ZL04_B1_OUTBOX_SCHEDULER_IMPLEMENTATION_20261223.md。
+
+- 候选起点：`14f3dd92d99b4b6301adcab68182b6971db0b6a9`；最终 HEAD：`402375538350ebd643d01e9cee5b1c829a902f3c`；ahead 9 / behind 0；9 files，+386/-44。
+- 最终 CI：Run #4308 / `51309884662`，tested SHA 精确绑定最终 HEAD，8/8 jobs completed/success。Python 616 tests / 1 skipped；Android `testDebugUnitTest`、Debug APK build、Release APK build 成功。
+- 核心结果：per-target retry deadline；single generation-owned timer；60s per-peer no-route fallback 且在真实 directed challenge 排队入口限频；global recovery 与 peer-scoped recovery 保持不同权限；fresh-route unattempted target 1.5s bounded continuation；SQLite pending query 上限由50统一至200。
+- 保留 ZL-04 primary-failure handler seam 与 ZL-05B Listener/ACK/双 Service lifecycle；不改变 ACK grace route-refresh 判定，不移植 cache/protocol preflight/FileLogger。
+- Run #4308 首次 build 曾出现一次双 Service UDP session receive timeout；只重跑失败 build job，同一 SHA 后续成功。该间歇性测试现象登记为观察项。
+- Artifact：ID `17653101960`，841,278 bytes，zip SHA256 `295971660abbedac5833435843271a27597a5e5f410bc2c8ef84536e045721d6`；仅生成未安装。
+- 候选-only：未建 PR、未合并、未 cherry-pick、生产 runtime 0 修改；未进行真机/Armbian/E4/E5 验收。#4029 最终 ACK/Outbox terminal state 不因 B1 CI 而宣告闭环。
+- 下一批：B2 ACK grace route-refresh 判定，区分 routeCandidates、buildAdmitted、actual UDP attempts、ACKed；B2 完成前不进入 B3。

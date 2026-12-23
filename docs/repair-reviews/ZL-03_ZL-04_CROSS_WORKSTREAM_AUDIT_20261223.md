@@ -205,3 +205,12 @@ CI 证明各自候选的自动化组合，不证明两分支合并后的语义�
 - **本批变更：** 只读审计；后续仅更新生产权威 Markdown 治理记录。
 
 最终状态：CROSS_WORKSTREAM_SOURCE_AUDIT_COMPLETE / INTEGRATION_NOT_ACCEPTED / TEST_PLAN_FROZEN / PRODUCTION_RUNTIME_UNCHANGED。
+
+
+## 8. B1 实施结果（用户批准后，2026-12-23）
+
+B1 已在现有候选分支 `test/zl04-target-admission-20261223` 完成，最终 HEAD `402375538350ebd643d01e9cee5b1c829a902f3c`，相对起点 `14f3dd92d99b4b6301adcab68182b6971db0b6a9` ahead 9 / behind 0，9 files，+386/-44。完整实施、测试和 CI 证据见 `docs/repair-reviews/ZL04_B1_OUTBOX_SCHEDULER_IMPLEMENTATION_20261223.md`。
+
+最终 Actions Run #4308 / `51309884662` 在精确 tested SHA 上 8/8 jobs completed/success；Python 616 tests / 1 skipped；Android `testDebugUnitTest`、Debug build、Release build 成功。Android build 首次出现一次双 Service UDP session receive timeout，重跑同一 SHA 的失败 build job 后成功；作为间歇性测试观察项保留。
+
+B1 已完成 per-target deadline、single generation-owned timer、60s per-peer route fallback、真实 directed challenge dispatch cooldown、global/peer recovery 例外、1.5s bounded continuation 和 pending SQL limit 200。未修改生产 runtime；候选未合并、未创建 PR、未安装 APK、未做 E4/E5 设备验收。下一批为 B2 ACK route-refresh 语义审计/修复。
