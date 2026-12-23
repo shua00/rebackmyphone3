@@ -375,6 +375,10 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         field.set(target, value);
     }
 
+    private static Object invoke(Object target, String name) throws Exception {
+        return invoke(target, name, new Class<?>[0]);
+    }
+
     private static Object invoke(Object target, String name,
             Class<?>[] parameterTypes, Object... arguments) throws Exception {
         Method method = target.getClass().getSuperclass().getDeclaredMethod(name, parameterTypes);
