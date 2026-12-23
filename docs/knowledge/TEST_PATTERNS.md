@@ -35,7 +35,7 @@
 - **证据：** E3（同进程真实 I/O）；候选 SHA `14f3dd92d99b4b6301adcab68182b6971db0b6a9`；CI [#4228](https://github.com/shua00/rebackmyphone3/actions/runs/51243691554)，8/8 success。
 - **不证明：** 独立 OS 进程（E4）、实体设备/真实 RF（E5）、Android↔Android 或 Android↔Rescue2 实机互操作。
 - **复用注意：** 测试名含 TwoInstance 不足以证明 process independence；需显式记录每一端点和 seam。不能以 ACK 成功代替 Inbox durable commit 断言。
-- **关联：** `DR-DF-002`、`FP-DF-002`。
+- **关联：** `DR-DF-002`。
 
 ## 证据复用规则
 
