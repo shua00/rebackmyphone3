@@ -789,6 +789,43 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void ackBetweenPacketPrebuildAndAttemptReservationRejectsNewDispatch() throws Exception {
+        String messageId = "android-prebuild-ack-race";
+        String peerId = "android-prebuild-race-peer";
+        InetSocketAddress endpoint = new InetSocketAddress("192.0.2.71", 8888);
+        assertTrue(store.enqueueWithRecipientSnapshot(messageId, "desktop-peer",
+                "prebuilt before ACK", 1234L, Collections.singletonMap(peerId, endpoint)));
+
+        AtomicInteger packetBuilds = new AtomicInteger();
+        AtomicInteger datagrams = new AtomicInteger();
+        List<LanChatStore.Target> targets = store.loadTargets(messageId);
+        LanChatTargetBuildAdmission.Result admission = LanChatTargetBuildAdmission.buildEligibleTargets(
+                targets, Collections.singletonMap(peerId, endpoint), System.currentTimeMillis(),
+                new LanChatTargetBuildAdmission.TargetAccess<LanChatStore.Target>() {
+                    @Override public String peerId(LanChatStore.Target target) { return target.peerId; }
+                    @Override public String status(LanChatStore.Target target) { return target.status; }
+                    @Override public int attemptCount(LanChatStore.Target target) { return target.attemptCount; }
+                    @Override public String lastAttemptEndpoint(LanChatStore.Target target) {
+                        return target.lastAttemptEndpoint;
+                    }
+                    @Override public long lastAttemptAtMs(LanChatStore.Target target) {
+                        return target.lastAttemptAtMs;
+                    }
+                    @Override public boolean isAcked(String id) { return store.isTargetAcked(messageId, id); }
+                },
+                (target, route) -> packetBuilds.incrementAndGet());
+
+        assertEquals(Collections.singleton(peerId), admission.admittedPeerIds);
+        assertEquals(1, packetBuilds.get());
+        assertTrue("ACK arrives after packet prebuild but before durable attempt reservation",
+                store.acknowledge(messageId, peerId));
+        if (store.markAttempt(messageId, peerId, "192.0.2.71:8888", "")) datagrams.incrementAndGet();
+        assertEquals("the final transactional ACK gate must prevent a stale prebuilt packet from dispatching",
+                0, datagrams.get());
+        assertEquals(0, store.loadTargets(messageId).get(0).attemptCount);
+    }
+
+    @Test
     public void ackCommittedAfterAttemptReservationMayStillAllowAlreadyReservedDatagram() throws Exception {
         Map<String, InetSocketAddress> routes = Collections.singletonMap(
                 "android-race-peer", new InetSocketAddress("192.0.2.61", 8888));
