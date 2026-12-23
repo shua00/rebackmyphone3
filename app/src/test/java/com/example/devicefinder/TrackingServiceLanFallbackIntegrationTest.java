@@ -117,6 +117,14 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     store.markAttempt(messageId, budgetPeer, endpoint, "seed"));
         }
 
+        java.util.List<String> legacyBuilds = simulateLegacyUnfilteredTargetPrebuild(
+                messageId, "mixed target admission short message", new java.util.concurrent.atomic.AtomicInteger());
+        assertEquals("the pre-Batch-A loop would prebuild every non-ACK target, including offline/backoff/exhausted peers",
+                4, legacyBuilds.size());
+        assertTrue(legacyBuilds.contains(noRoutePeer + ":short"));
+        assertTrue(legacyBuilds.contains(backoffPeer + ":short"));
+        assertTrue(legacyBuilds.contains(budgetPeer + ":short"));
+
         java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
         LanChatTargetBuildAdmission.setBuildObserverForTests(
                 (peerId, kind) -> builds.add(peerId + ":" + kind));
@@ -191,6 +199,15 @@ public class TrackingServiceLanFallbackIntegrationTest {
             String endpoint = (i % 2 == 0) ? budgetEndpointKey : "192.168.50.99:8887";
             assertTrue(store.markAttempt(messageId, budgetPeer, endpoint, "seed"));
         }
+
+        java.util.concurrent.atomic.AtomicInteger legacyFragmentPackets =
+                new java.util.concurrent.atomic.AtomicInteger();
+        java.util.List<String> legacyBuilds =
+                simulateLegacyUnfilteredTargetPrebuild(messageId, body, legacyFragmentPackets);
+        assertEquals("legacy prebuild would run short and fragment builders for all four non-ACK targets",
+                8, legacyBuilds.size());
+        assertEquals("legacy prebuild would encode 4 complete 7-fragment sets",
+                28, legacyFragmentPackets.get());
 
         java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
         LanChatTargetBuildAdmission.setBuildObserverForTests(
@@ -305,6 +322,43 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertTrue("oversized input validation must not invoke the fragment/HMAC packet builder",
                 builds.isEmpty());
         LanChatTargetBuildAdmission.setBuildObserverForTests(null);
+    }
+
+    /**
+     * Negative-control reference for the pre-Batch-A loop: build once for every non-ACK
+     * target without consulting routes, endpoint changes, retry cooldown or attempt budget.
+     * It invokes the real production packet builders; only the old unfiltered orchestration
+     * is modelled here, not a claim that the old source commit was checked out and executed.
+     */
+    @SuppressWarnings("unchecked")
+    private java.util.List<String> simulateLegacyUnfilteredTargetPrebuild(
+            String messageId, String body, java.util.concurrent.atomic.AtomicInteger fragmentPackets)
+            throws Exception {
+        Method uniqueId = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+        uniqueId.setAccessible(true);
+        String senderId = (String) uniqueId.invoke(service);
+        Method shortBuilder = TrackingService.class.getDeclaredMethod(
+                "buildAuthenticatedLanChatPacket", String.class, String.class, String.class, String.class);
+        shortBuilder.setAccessible(true);
+        Method fragmentBuilder = TrackingService.class.getDeclaredMethod(
+                "buildAuthenticatedLanChatFragmentPackets", String.class, String.class,
+                String.class, String.class, long.class);
+        fragmentBuilder.setAccessible(true);
+        long createdAt = store.getMessageCreatedAtMs(messageId);
+        java.util.List<String> events = new java.util.ArrayList<>();
+        for (LanChatStore.Target target : store.loadTargets(messageId)) {
+            if (target == null || target.peerId == null || "acked".equals(target.status)) continue;
+            events.add(target.peerId + ":short");
+            try {
+                shortBuilder.invoke(service, senderId, target.peerId, messageId, body);
+            } catch (InvocationTargetException oversized) {
+                events.add(target.peerId + ":fragment");
+                java.util.List<byte[]> packets = (java.util.List<byte[]>) fragmentBuilder.invoke(
+                        service, senderId, target.peerId, messageId, body, createdAt);
+                fragmentPackets.addAndGet(packets.size());
+            }
+        }
+        return events;
     }
 
     private static String repeat(char value, int count) {
