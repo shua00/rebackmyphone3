@@ -7821,7 +7821,8 @@ public class TrackingService extends Service implements LocationListener {
                     + " lockMs=" + preparationMs
                     + " preLockBroadcastLookupMs=" + broadcastLookupMs
                     + " preLockTargetDbMs=" + targetLoadMs
-                    + " routeProbeMs=" + routeProbeMs
+                    + " preLockRouteAdmissionMs=" + preLockRouteAdmissionMs
+                     + " routeProbeMs=" + routeProbeMs
                     + " preLockPacketBuildMs=" + packetBuildMs
                     + " otherLockMs=" + Math.max(0L, preparationMs - routeProbeMs));
         }
