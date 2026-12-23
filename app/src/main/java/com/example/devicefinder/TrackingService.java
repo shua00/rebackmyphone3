@@ -8625,6 +8625,7 @@ public class TrackingService extends Service implements LocationListener {
         return LanP2pProtocol.encode(packet, RESCUE_SECRET);
     }
 
+    // TS 2026-12-23 B3.1-B: Service now builds only the durable target's current ACK window.
     /**
      * Build only the target's current durable ACK window. Progress initialization and bitmap
      * reads happen before markAttempt(); JSON/HMAC work is bounded to at most eight datagrams.
