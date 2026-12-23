@@ -75,3 +75,15 @@
 - **证据：** 候选HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；CI #4288；验收见 docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
 - **限制：** 当前为本项目E2策略/真实builder测试；跨项目状态仍为候选。
 - **关联：** FP-DF-004、TP-DF-006、RA-DF-004、DR-DF-005。
+
+## DR-DF-007 — 高频文件日志必须合并I/O并节流维护扫描，同时显式界定缓冲丢失
+
+- **状态：** PROJECT_VALIDATED（Device Finder Batch D，E2 filesystem tests + full CI）；GENERALIZED candidate，尚无跨项目采用/独立验证。
+- **规则：** 不得让每条高频日志都独立open/append/flush/close并触发目录扫描。使用单writer FIFO批次，限制batch size和pending memory；清理/轮转维护按事件或低频cadence触发，不得逐记录扫描。
+- **调用线程：** 入队路径只做轻量格式化、memory snapshot和有界队列管理；UTF-8编码及文件I/O留在writer线程。
+- **过载：** pending queue必须有明确条数/内存上限；若丢弃文件队列记录，必须累计计数并写出可见marker，Logcat/内存快照行为要明确，不得静默丢弃。
+- **耐久性：** 明确最大缓冲延迟、flush时机、进程突然退出可能丢失的pending窗口、写失败/部分append时的重试与重复风险。
+- **保留语义：** 测试FIFO、换日/size rotation、archive failure、retention age、清理频率和并发生产者；不能以I/O优化破坏诊断顺序或唯一归档证据。
+- **证据：** Batch D candidate HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；CI #4294；验收卡ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md。
+- **限制：** 没有设备I/O/CPU/energy测量；跨项目状态仍为候选。
+- **关联：** FP-DF-005、TP-DF-007、RA-DF-005。
