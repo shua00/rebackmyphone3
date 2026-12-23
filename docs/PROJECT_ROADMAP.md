@@ -130,3 +130,8 @@ ZL-03 源码审计和测试方案已冻结，正式记录见 `docs/repair-review
 - 成本4 files，+504/-63；生产FileLogger +289/-60。
 - 证据为文件系统E2测试+完整CI；没有真机磁盘I/O、CPU/能耗或E4/E5。100ms缓冲和队列过载丢弃边界见Batch D验收卡。
 - A/B/C/D候选尚未合并/部署/安装。下一步做跨批次组合评审与集成回归，评估E3 ACK continuation及E4/E5门槛；ZL-03仍ACTIVE，不能仅凭A-D各自CI绿灯就认定组合完成。
+
+
+## §8 ZL-03 A–D 集成候选阶段（2026-12-23）
+
+A–D 独立批次完成后，已从当前生产HEAD建立集成候选 `integration/zl03-a-d-20261223`；CI #4299 8/8 success。下一阶段为候选评审与Stage-0/真机证据补齐，不得把集成CI成功等同于现场性能验收或自动合并生产。详见 `docs/repair-reviews/ZL-03_A-D_INTEGRATION_ACCEPTANCE_20261223.md`。
