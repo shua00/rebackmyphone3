@@ -10154,6 +10154,7 @@ public class TrackingService extends Service implements LocationListener {
                                 || listenerInstance.isStopRequested()
                                 || (listenerPathVersion != null
                                     && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
+                    }
                     if (plannedPrimaryPath != null && !isDatagramFromLanPath(plannedPrimaryPath, packet)) {
                         continue;
                     }
