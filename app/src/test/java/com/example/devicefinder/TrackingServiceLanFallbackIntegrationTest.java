@@ -122,10 +122,20 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 1, fallbackCandidates.size());
         LanChatPathRegistry.RouteBinding expectedFallback = fallbackCandidates.get(0);
         assertTrue("alternate RouteBinding must still be current", registry.isCurrentBinding(expectedFallback));
+        assertTrue("alternate RouteBinding and listener must be jointly usable",
+                expectedFallback.isCurrentAndUsable());
         LanChatListenerRuntime.Lease expectedFallbackLease =
                 runtime.get(expectedFallback.route.pathFingerprint);
         assertNotNull(expectedFallbackLease);
         assertTrue("alternate Listener Lease must still be current", runtime.isCurrent(expectedFallbackLease));
+        assertTrue("alternate resource owner must still be active",
+                expectedFallbackLease.resourceOwner != null
+                        && expectedFallbackLease.resourceOwner.isActive());
+        assertEquals("both path leases must remain registered for bounded fallback",
+                2, runtime.unicastListenerCount());
+        LanChatStore.Target beforeFallback = store.loadTargets(MESSAGE_ID).get(0);
+        assertEquals(1, beforeFallback.attemptCount);
+        assertEquals("192.168.50.11:8887", beforeFallback.lastAttemptEndpoint);
         LanChatDispatchContext expectedFallbackContext = LanChatDispatchContext.capture(
                 runtime, expectedFallbackLease.socket, expectedFallback.route.pathFingerprint,
                 expectedFallbackLease.generation);
@@ -137,10 +147,11 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 MESSAGE_ID, PEER_ID, primaryBinding, fallbackPayload, null, store,
                 new SocketException("simulated Path A send failure"));
         LanChatStore.Target afterFallback = store.loadTargets(MESSAGE_ID).get(0);
-        assertTrue("production primary-failure handler must dispatch through verified Path B"
-                        + "; attemptCount=" + afterFallback.attemptCount
-                        + "; lastAttemptEndpoint=" + afterFallback.lastAttemptEndpoint
-                        + "; lastSentEndpoint=" + afterFallback.endpointIp + ":" + afterFallback.endpointPort,
+        assertEquals("Path B must reserve the second attempt before sending",
+                2, afterFallback.attemptCount);
+        assertEquals("Path B attempt must bind to its authenticated endpoint",
+                "192.168.51.12:8887", afterFallback.lastAttemptEndpoint);
+        assertTrue("production primary-failure handler must dispatch through verified Path B",
                 fallbackDispatched);
 
         DatagramPacket received = new DatagramPacket(new byte[256], 256);
