@@ -223,3 +223,14 @@ B2 已在原候选分支完成，HEAD `db111737b6f1aa24dac2eb1502bea6c2aa33bfb3`
 最终 CI Run #4317 / `51312704341`，精确 SHA，8/8 jobs success；Python 616 / 1 skipped；Windows/Ubuntu 模拟器、Rescue2 reference model、Android unit/debug/release 均通过。Artifact `17654032176`，843,181 bytes，未安装。Run #4312 的旧静态契约失败 3 failures / 2 errors 已通过更新测试语义修复；最终 Run #4317 绿灯。
 
 候选-only，无 PR/merge/cherry-pick/生产 runtime 修改，无设备 E4/E5 验收。#4029 最终 ACK/Outbox terminal state 仍 pending；B1 双 Service UDP receive timeout 仍为间歇性 CI 观察项。下一批 B3 fragment cache / protocol preflight。
+
+
+## 10. B3 fragment payload cache / protocol preflight 实施结果（2026-12-23）
+
+B3 在原候选分支完成，HEAD e02b90751a1e1c5ae9196bbed38303411ae51c51；相对 B2 base db111737b6f1aa24dac2eb1502bea6c2aa33bfb3 ahead 21 / behind 0，8 files，+383/-18。新增 UTF-8 protocol preflight、immutable message-scoped PreparedMessage 与有界惰性 LRU cache（4 entries / 768 KiB / 2min）。跨目标与 ACK window 复用 UTF-8/SHA/Base64 fragments；目标专属 JSON/HMAC datagram 独立构建。没有 timer、polling worker 或扫描；Service teardown close。
+
+接收端既有 durable fragment cache bounds 经补测：32 sessions / 2 MiB / 30min TTL；惰性清理与 session cascade；相同 fragment duplicate 幂等、冲突 index reject；Inbox commit 前不发 final ACK。
+
+最终 CI Run #4338 / 51315686128，精确 final SHA，8/8 jobs success；Python 617 / 1 skipped；Windows/Ubuntu simulator、Rescue2 model、socket binding、Android unit/debug/release 均通过。Artifact 17656255228，846,106 bytes，SHA256 c526f96eb123102be9afc1f2f9df25f2655206752a1746184c645e7911b6ca45，未安装。Run #4329 2 failures、Run #4336 1 failure 均为旧静态契约的边界/调用层级断言，修正后 Run #4338 全绿。
+
+一次测试文件创建遗漏 branch 参数短暂落入 main，随即删除并确认当前树无残留；详见 B3 专项报告。候选-only，无 PR/merge/cherry-pick/生产 runtime 修改/安装部署/设备验收。#4029 最终 ACK/Outbox terminal state、E4/E5 仍 pending；B1 UDP timeout 观察项保留。下一批 B4 mixed-target / Path-A→Path-B 集成回归。
