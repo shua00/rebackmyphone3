@@ -270,7 +270,7 @@ Batch C在隔离候选分支 test/zl03-batch-c-20261223完成，最终HEAD 11545
 
 ## 14. Batch D：FileLogger批量I/O与保留清理节流
 
-Batch D候选 `test/zl03-batch-d-20261223` HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`，基于生产HEAD `bd3ff1653e36e8661e55796d92b4b9e4df7754b5`。
+Batch D候选 `test/zl03-batch-d-20261223` HEAD `41af6b6f623171ed8ae487c341f566802aff999b`，基于生产HEAD `bd3ff1653e36e8661e55796d92b4b9e4df7754b5`。
 
 **旧路径：** 每条log()调用创建一条executor任务；任务独立打开当前日志文件、append一行、flush、close，再调用cleanOldLogs扫描目录。12/21有132,422条CHAT行，旧实现对每条记录走同一I/O/cleanup代码路径；该值不是底层磁盘syscall实测。
 
@@ -282,8 +282,8 @@ Batch D候选 `test/zl03-batch-d-20261223` HEAD `c477710066ebee0a1128aaa7da1f2c3
 5. retention首次成功batch执行，之后每进程每24h至多扫描一次；无清理线程/定时器。进程重启后首次成功batch重新检查。
 6. 保留5MiB单文件预算、跨天轮转、唯一归档名、7天archive retention、归档失败保留原文件、INFO/WARN/ERROR和DEBUG分流语义。
 
-**测试：** FileLoggerTest覆盖编码、3行批量单open/单flush/FIFO、异步queue drain顺序、24h清理节流、过期/近期archive保留、跨天归档、5MiB size rotation、peer challenge failure memory snapshot。最终CI #4294 8/8成功；Python613/1 skipped、Windows Socket Binding14/1 skipped、三节点各57、Rescue2模型各15、Android unit/debug/slim release成功。Artifact17643298078（832,566 bytes）。
+**测试：** FileLoggerTest覆盖编码、3行批量单open/单flush/FIFO、异步queue drain顺序、24h清理节流、过期/近期archive保留、跨天归档、5MiB size rotation、记录数/估算内存队列上限与overflow marker、archive rename失败保留源文件、peer challenge failure memory snapshot。最终CI  #4298 8/8成功；Python613/1 skipped、Windows Socket Binding14/1 skipped、三节点各57、Rescue2模型各15、Android unit/debug/slim release成功。Artifact17643604350（833,346 bytes）。
 
-**成本：** 4 files，+408/-62；生产FileLogger+249/-59；FileLogger tests+146/-2；DiagnosticExecutor test synchronization +12/-1；workflow+1。
+**成本：** 4 files，+504/-63；生产FileLogger+289/-60；FileLogger tests+202/-2；DiagnosticExecutor test synchronization +12/-1；workflow+1。
 
 **限制：** 未实测真机open/flush/目录scan次数、I/O bytes、CPU/电量、队列overflow发生频率；未做E4/E5。100ms缓冲会使进程突然终止时最多一小段pending logs未落盘；批量写失败不重试以避免部分append重复。没有生产runtime merge/install。正式验收见 `docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
