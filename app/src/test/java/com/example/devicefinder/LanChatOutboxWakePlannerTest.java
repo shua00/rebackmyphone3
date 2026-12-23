@@ -33,35 +33,37 @@ public class LanChatOutboxWakePlannerTest {
                 Collections.singletonList(noRoute), Collections.<String>emptySet()));
     }
 
-    @Test public void virtualSixtySecondWindowDoesNotPollUnrouteableTargets() {
+    @Test public void virtualSixtySecondWindowUsesOneLowFrequencyLostAckProbe() {
         LanChatStore.Target offline = new LanChatStore.Target(
                 "peer-offline", "pending", 2, "", 0, "192.168.1.7:8888", 10_000L);
+        java.util.Map<String, Long> lastProbe = new java.util.HashMap<>();
+        lastProbe.put("peer-offline", 0L);
         int offlineWakeCount = 0;
-        for (long virtualNow = 0L; virtualNow <= 60_000L; virtualNow += 5_000L) {
-            long next = LanChatOutboxWakePlanner.earliestTargetRetryAtMs(
-                    Collections.singletonList(offline), Collections.<String>emptySet());
-            if (next != Long.MAX_VALUE && next <= virtualNow) offlineWakeCount++;
+        long virtualNow = 0L;
+        long next = LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
+                Collections.singletonList(offline), Collections.<String>emptySet(), lastProbe, virtualNow);
+        if (next <= 60_000L) {
+            offlineWakeCount++;
+            virtualNow = next;
+            lastProbe.put("peer-offline", virtualNow);
         }
-        assertEquals("an offline peer must not create a periodic route-probe wake", 0, offlineWakeCount);
+        long nextAfterProbe = LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
+                Collections.singletonList(offline), Collections.<String>emptySet(), lastProbe, virtualNow);
+        assertEquals("one lost peer.ack fallback is allowed in the first minute", 1, offlineWakeCount);
+        assertEquals("the next fallback is another full interval later",
+                120_000L, nextAfterProbe);
+    }
 
-        int attempts = 1;
-        long lastAttemptAt = 1L;
-        long virtualNow = 1L;
-        int routeBackedWakeCount = 0;
-        while (true) {
-            LanChatStore.Target healthy = new LanChatStore.Target(
-                    "peer-healthy", "pending", attempts, "192.168.1.8", 8888,
-                    "192.168.1.8:8888", lastAttemptAt);
-            long next = LanChatOutboxWakePlanner.earliestTargetRetryAtMs(
-                    Collections.singletonList(healthy), Collections.singleton("peer-healthy"));
-            if (next == Long.MAX_VALUE || next > 60_000L) break;
-            virtualNow = Math.max(virtualNow, next);
-            lastAttemptAt = virtualNow;
-            attempts++;
-            routeBackedWakeCount++;
-        }
-        assertEquals("only actual target backoff deadlines should wake the scheduler",
-                4, routeBackedWakeCount);
+
+
+    @Test public void freshRouteSuppressesProbeAndKeepsRecoveryEventImmediate() {
+        LanChatStore.Target target = new LanChatStore.Target(
+                "peer-restored", "pending", 0, "", 0, "", 0L);
+        java.util.Map<String, Long> lastProbe = new java.util.HashMap<>();
+        lastProbe.put("peer-restored", 10_000L);
+        assertEquals(Long.MAX_VALUE, LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
+                Collections.singletonList(target), Collections.singleton("peer-restored"),
+                lastProbe, 10_001L));
     }
 
     @Test public void endpointRecoveryCanRearmOnlyTheRecoveredPeer() {

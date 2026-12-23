@@ -37,6 +37,8 @@ final class LanChatRetryPolicy {
         return Math.min(RECOVERY_FAILURE_RETRY_MAX_DELAY_MS,
                 RECOVERY_FAILURE_RETRY_DELAY_MS << shift);
     }
+    /** Low-frequency fallback only for a lost initial peer.ack; real recovery events remain immediate. */
+    static final long OUTBOX_ROUTE_PROBE_INTERVAL_MS = 60_000L;
     static final long UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 5_000L;
     static final int RETRY_BATCH_SIZE = 3;
     static final int MAX_RETRY_BATCHES_PER_WAKE = 3;
