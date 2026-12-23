@@ -7993,7 +7993,8 @@ public class TrackingService extends Service implements LocationListener {
                             }
                             String attemptedEndpoint = peer.getAddress().getHostAddress() + ":" + peer.getPort();
                             if (peerFragments != null) {
-                                if (!store.initializeTargetFragmentProgress(messageId, peerId, peerFragments.size())) {
+                                if (!store.initializeTargetFragmentProgress(
+                                        messageId, peerId, peerFragments.totalFragmentCount)) {
                                     FileLogger.log(this, "CHAT", "⚠️ 分片进度初始化失败，停止目标发送 message="
                                             + messageId + " peer=" + peerId);
                                     continue;
@@ -8033,48 +8034,47 @@ public class TrackingService extends Service implements LocationListener {
                                 if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                             } else {
                                 String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
-                                if (bitmap == null || bitmap.length() != peerFragments.size()) {
+                                if (bitmap == null || bitmap.length() != peerFragments.totalFragmentCount) {
                                     FileLogger.log(this, "CHAT", "⚠️ 分片 ACK 位图缺失/不一致，拒绝发送 message="
                                             + messageId + " peer=" + peerId);
                                     continue;
                                 }
-                                int firstMissing = -1;
-                                for (int i = 0; i < bitmap.length(); i++) {
-                                    if (bitmap.charAt(i) == '0') { firstMissing = i; break; }
-                                }
-                                // Keep retry windows aligned with the original 8-fragment
-                                // flight boundaries. Starting at an arbitrary firstMissing index
-                                // after a lost tail fragment would shift the window and make the
-                                // ACK-driven boundary detector wait for a whole-message retry.
-                                int windowStart = firstMissing >= 0
-                                        ? (firstMissing / 8) * 8 : peerFragments.size() - 1;
-                                int windowEnd = Math.min(peerFragments.size(), windowStart + 8);
-                                // Bounded selective-repeat window. Already ACKed fragments are
-                                // skipped; when all are ACKed, resend the final fragment as a
-                                // completion probe until the whole-message chat.ack arrives.
-                                for (int i = windowStart; i < windowEnd; i++) {
-                                    if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)) break;
-                                    if (bitmap.charAt(i) == '1') continue;
-                                    byte[] fragmentPacket = peerFragments.get(i);
-                                    DatagramPacket p = new DatagramPacket(fragmentPacket,
-                                            fragmentPacket.length, peer.getAddress(), peer.getPort());
-                                    boolean fragmentDispatched = dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,
-                                            verifiedRoutePeerIds.contains(peerId) ? "CHAT_FRAGMENT_UNICAST_VERIFIED" : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT", i, false);
-                                    dispatchedAny |= fragmentDispatched;
-                                    if (fragmentDispatched) hadUdpDispatchAttempt.set(true);
-                                }
-                                if (!dispatchedAny && firstMissing < 0) {
-                                    byte[] finalProbe = peerFragments.get(peerFragments.size() - 1);
+                                if (peerFragments.completionProbe) {
+                                    LanChatFragmentWindowBuilder.EncodedFragment encoded =
+                                            peerFragments.fragments.get(0);
+                                    byte[] finalProbe = encoded.copyPacket();
                                     DatagramPacket p = new DatagramPacket(finalProbe, finalProbe.length,
                                             peer.getAddress(), peer.getPort());
                                     if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer))
                                         throw new java.net.SocketException("stale LAN route binding");
-                                    dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                                    dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store,
+                                            peerDispatchContext, p, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                                     if (dispatchedAny) hadUdpDispatchAttempt.set(true);
+                                } else {
+                                    for (LanChatFragmentWindowBuilder.EncodedFragment encoded
+                                            : peerFragments.fragments) {
+                                        if (!isCurrentLanChatTargetBinding(routeBinding, socket,
+                                                socketGeneration, peerId, peer)) break;
+                                        int fragmentIndex = encoded.index;
+                                        if (bitmap.charAt(fragmentIndex) == '1') continue;
+                                        byte[] fragmentPacket = encoded.copyPacket();
+                                        DatagramPacket p = new DatagramPacket(fragmentPacket,
+                                                fragmentPacket.length, peer.getAddress(), peer.getPort());
+                                        boolean fragmentDispatched = dispatchLanChatTargetPacket(
+                                                messageId, peerId, store, peerDispatchContext, p,
+                                                verifiedRoutePeerIds.contains(peerId)
+                                                        ? "CHAT_FRAGMENT_UNICAST_VERIFIED"
+                                                        : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT",
+                                                fragmentIndex, false);
+                                        dispatchedAny |= fragmentDispatched;
+                                        if (fragmentDispatched) hadUdpDispatchAttempt.set(true);
+                                    }
                                 }
                                 FileLogger.logD("CHAT", "P2P fragment window message=" + messageId
-                                        + " peer=" + peerId + " start=" + windowStart
-                                        + " end=" + windowEnd + " count=" + peerFragments.size()
+                                        + " peer=" + peerId + " start=" + peerFragments.startInclusive
+                                        + " end=" + peerFragments.endExclusive
+                                        + " count=" + peerFragments.totalFragmentCount
+                                        + " completionProbe=" + peerFragments.completionProbe
                                         + " dispatched=" + dispatchedAny);
                             }
                             if (!dispatchedAny) continue;
