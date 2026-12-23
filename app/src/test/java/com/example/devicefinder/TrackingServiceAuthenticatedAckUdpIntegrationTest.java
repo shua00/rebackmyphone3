@@ -77,6 +77,24 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
                 runtime, ingressSocket, pathKey, lease.generation);
         assertNotNull(ingressContext);
 
+        // Install the same real Path/Listener ownership tuple used by the Service send gate.
+        // This keeps hasUsableWifiLanPath() and the Outbox dispatch path on this exact socket.
+        LanTransferPathSet pathSet = LanTransferPathSet.select(
+                Collections.singletonList(path), Collections.<LanNetworkPath>emptyList(),
+                Collections.<String>emptySet());
+        LanChatListenerPathPlan listenerPlan = LanChatListenerPathPlan.from(pathSet);
+        LanChatListenerInstance primaryInstance =
+                new LanChatListenerInstance(pathKey, version, owner);
+        assertTrue(primaryInstance.attachSocket(ingressSocket));
+        assertTrue(runtime.installInstance(primaryInstance));
+        setField(service, "activeLanChatListenerInstance", primaryInstance);
+        setField(service, "lanChatListenerPathPlan", listenerPlan);
+        setField(service, "rescueSocketBoundPath", path);
+        setField(service, "rescueSocketPathFingerprint", pathKey);
+        setField(service, "rescueSocketRef", ingressSocket);
+        setField(service, "lanChatBoundWifiNetwork", null);
+        ((java.util.concurrent.atomic.AtomicLong) getField(service, "lanSocketGeneration")).set(0L);
+
         peerEndpoint = new InetSocketAddress(localAddress, 8887);
         long now = android.os.SystemClock.elapsedRealtime();
         registry.recordVerifiedPeer(PEER_ID, pathKey, peerEndpoint, now,
@@ -460,6 +478,12 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         byte[] bytes = address.getAddress().clone();
         bytes[3] = (byte) 255;
         return (Inet4Address) InetAddress.getByAddress(bytes);
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     private static Object getField(Object target, String name) throws Exception {
