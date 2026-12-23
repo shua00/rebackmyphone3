@@ -201,8 +201,9 @@ public final class LanP2pProtocol {
      * it does not split the message, hash it, encode Base64 or calculate HMAC.
      */
     public static int validateWorstCaseChatFragmentEnvelope(String senderPeerId, String messageId) {
-        if (messageId == null || messageId.isEmpty()) {
-            throw new IllegalArgumentException("Missing message ID");
+        if (messageId == null || messageId.isEmpty()
+                || !isValidUnicodeScalarString(messageId)) {
+            throw new IllegalArgumentException("Missing or invalid message ID");
         }
         if (!isValidPeerId(senderPeerId)) {
             throw new IllegalArgumentException("Invalid sender peer ID");
