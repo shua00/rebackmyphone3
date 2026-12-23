@@ -290,7 +290,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertNotNull("Path A must still own a current Listener Lease", primaryLease);
             long now = android.os.SystemClock.elapsedRealtime();
             registry.recordVerifiedPeer(PEER_ID, primaryFingerprint,
-                    new InetSocketAddress(InetAddress.getByName("127.0.0.1"), peerSocket.getLocalPort()),
+                    new InetSocketAddress(peerSocket.getLocalAddress(), peerSocket.getLocalPort()),
                     now, now + 120000L);
             LanChatDispatchContext ingress = LanChatDispatchContext.capture(
                     runtime, primarySocket, primaryFingerprint, primaryLease.generation);
