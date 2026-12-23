@@ -2058,3 +2058,11 @@ Batch B 已在独立候选分支完成自动化验证：test/zl03-batch-b-202612
 Batch B 将 Outbox 唤醒改为逐目标 attempt deadline；无路由目标以网络/Peer/Path 事件为主，并保留每 peer 60 秒低频 fallback，以覆盖首次 peer.ack 丢失。定时任务使用既有 scheduler，支持更早 deadline 替换、即时事件取消旧 timer、generation 防止旧回调清理新 timer；route lookup 按 peer 去重；pending 查询上限与策略上限统一为200。
 
 证据边界：虚拟时间测试验证 planner deadline/60秒 fallback 策略，Python 测试验证源码调度契约；尚无 Android Service 真实 wall-clock timer 的可控调度集成测试。E4/E5、真机、CPU/能耗均未测。候选未合并，未安装 APK，生产 runtime 未改。Batch C ACK-window rebuild/cache 与 Batch D FileLogger I/O 仍待完成；ZL-03 不关闭。正式评价见 docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。
+
+## 3.88 ZL-03 Batch C 候选修复验收（2026-12-23）
+
+Batch C 已在隔离候选分支完成：test/zl03-batch-c-20261223，最终 HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434，基于 Batch B 候选 bacdec84dbf61071a044c6dcdbada4ec2dd6d220。最终 CI #4288（Run ID 51280081514）8/8 jobs success；Python 615 tests（1 skipped）、Windows Socket Binding 14（1 skipped）、三节点模拟器 Windows/Ubuntu 各57、Rescue2参考模型 Windows/Ubuntu各15；Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false 均成功。Artifact 17638734583，842,497 bytes。
+
+Batch C 为 ACK-window continuation 引入进程内有界、按 messageId×peerId 隔离的认证分片包缓存。每次命中重新核对 sender、recipient、messageId、body、createdAtMs；不同 peer 永不共享 target-specific HMAC packet bytes。缓存上限8项/4MiB，30分钟TTL，LRU淘汰；Service销毁清空；进程重启、过期或淘汰后安全重建。复用既有 ACK-window builder入口，不增加线程、定时器、DB schema、wire field或依赖。
+
+证据边界：缓存策略单测、真实 TrackingService packet builder + HMAC decode集成测试、源码契约与完整CI；没有真实 ACK ingress→continuation→UDP发送的完整E3重复ACK流程测试，没有E4/E5、真机、CPU/能耗实测。基于既有378片/143次 continuation现场记录，缓存命中时理论上避免143次完整重建（约54,054片重新生成）；这是机制推导，不是本轮实机测量。候选未合并、未安装APK。Batch D FileLogger I/O仍待完成；ZL-03不关闭。正式验收见 docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
