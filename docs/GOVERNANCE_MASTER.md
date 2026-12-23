@@ -1744,3 +1744,10 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 另确认 `LanP2pProtocol.encode()` 以通用 `IllegalArgumentException` 表示超出 `MAX_DATAGRAM_BYTES`，而 `TrackingService` 当前捕获任意 `Exception` 就回退分片。协议校验/JSON/HMAC 等非超限异常不应被误判为超长消息。后续实现应引入明确的“数据报超限”异常类型，只有该异常允许单包转分片；其他异常必须保留为真实构建失败。
 
 本批仅完成源码链路审计与修复约束细化；没有新增候选代码、没有运行测试/CI、没有 APK 或设备验证。生产运行时代码未修改。状态：`ZL-05B_AUDIT_COMPLETE / IMPLEMENTATION_PENDING`。
+
+
+## 3.71 ZL-05B-1：数据报超限异常分类（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 已新增 `LanP2pProtocol.DatagramTooLargeException`，仅在编码完成且 UTF-8 数据报字节数超过 `MAX_DATAGRAM_BYTES` 时抛出。`TrackingService` 的广播与定向消息预编码路径现在仅捕获该专用异常并回退到 `chat.fragment`；协议类型/字段/Unicode/认证等其他异常不再触发分片回退。新增 `LanP2pProtocolDatagramLimitTest` 覆盖有效超限消息与无效协议类型两类边界。
+
+候选 HEAD：`674b440ead1cac4929d23a901d891a34a9ecedd0`（相对 ZL-04 基线 7 commits ahead，7 files changed）。源码回读确认两处回退均使用专用异常，未发现残留 `catch (Exception oversizedSinglePacket)`。测试已添加但尚未执行；CI、APK、设备均未验证。生产运行时代码未修改。状态：`ZL-05B-1_CODE_ADDED / TESTS_NOT_RUN / CI_NOT_RUN / DEVICE_NOT_VERIFIED`。
