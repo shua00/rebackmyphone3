@@ -7072,7 +7072,12 @@ public class TrackingService extends Service implements LocationListener {
                         + messageId);
                 return;
             }
+            // Resolve the same path-scoped routes used by dispatch before any per-target
+            // canonical JSON/HMAC/fragment work. The result is advisory; send-time gates remain final.
+            final LanChatTargetRouteSnapshot candidateRouteSnapshot =
+                    resolveLanChatTargetRoutes(messageId, preparedTargets, store, socket, socketGeneration);
             final java.util.Map<String, byte[]> preparedPeerPackets = new java.util.HashMap<>();
+
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets =
                     new java.util.HashMap<>();
             int pendingSnapshotTargets = 0;
@@ -7098,8 +7103,29 @@ public class TrackingService extends Service implements LocationListener {
                 } else {
                     preparedBroadcastData = null;
                     preparedBroadcastFragments = null;
+                    java.util.Map<String, java.net.InetSocketAddress> buildEligibleEndpoints =
+                            new java.util.HashMap<>();
+                    java.util.Map<String, LanChatPathRegistry.RouteBinding> buildEligibleBindings =
+                            new java.util.HashMap<>();
+                    java.util.Set<String> buildEligibleVerifiedPeers = new java.util.HashSet<>();
+                    final long buildAdmissionNow = System.currentTimeMillis();
                     for (LanChatStore.Target target : preparedTargets) {
                         if (target == null || target.peerId == null || "acked".equals(target.status)) continue;
+                        java.net.InetSocketAddress candidateEndpoint =
+                                candidateRouteSnapshot.dispatchEndpoints.get(target.peerId);
+                        if (candidateEndpoint == null || candidateEndpoint.getAddress() == null) continue;
+                        String candidateEndpointKey = candidateEndpoint.getAddress().getHostAddress()
+                                + ":" + candidateEndpoint.getPort();
+                        if (!LanChatRetryPolicy.isTargetBuildEligible(target.status, target.attemptCount,
+                                target.lastAttemptEndpoint, target.lastAttemptAtMs,
+                                candidateEndpointKey, buildAdmissionNow)) continue;
+                        buildEligibleEndpoints.put(target.peerId, candidateEndpoint);
+                        LanChatPathRegistry.RouteBinding binding =
+                                candidateRouteSnapshot.dispatchBindings.get(target.peerId);
+                        if (binding != null) buildEligibleBindings.put(target.peerId, binding);
+                        if (candidateRouteSnapshot.verifiedRoutePeerIds.contains(target.peerId)) {
+                            buildEligibleVerifiedPeers.add(target.peerId);
+                        }
                         try {
                             preparedPeerPackets.put(target.peerId,
                                     buildAuthenticatedLanChatPacket(senderPeerId, target.peerId, messageId, message));
@@ -7109,6 +7135,9 @@ public class TrackingService extends Service implements LocationListener {
                                             senderPeerId, target.peerId, messageId, message, messageCreatedAtMs));
                         }
                     }
+                    final LanChatTargetRouteSnapshot preparedRouteSnapshot =
+                            new LanChatTargetRouteSnapshot(buildEligibleEndpoints,
+                                    buildEligibleBindings, buildEligibleVerifiedPeers);
                 }
             } catch (Exception packetBuildFailure) {
                 FileLogger.log(this, "CHAT", "⚠️ LAN v2 消息预编码失败，保留账本且不消耗发送预算: "
@@ -7178,7 +7207,7 @@ public class TrackingService extends Service implements LocationListener {
                             preparedTargets, targetLoadMs, senderPeerId, preparedPeerPackets,
                             preparedPeerFragmentPackets, preparedBroadcastData, preparedBroadcastFragments,
                             packetBuildMs, preparedBroadcastAddress,
-                            preLockBroadcastLookupMs);
+                            preLockBroadcastLookupMs, preparedRouteSnapshot);
                 }
             } finally {
                 long lockHoldMs = android.os.SystemClock.elapsedRealtime() - lockAcquiredAt;
@@ -7441,7 +7470,8 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets,
             final byte[] preparedBroadcastData, final java.util.List<byte[]> preparedBroadcastFragments,
             long packetBuildMs,
-            final String preparedBroadcastAddress, long preLockBroadcastLookupMs) {
+            final String preparedBroadcastAddress, long preLockBroadcastLookupMs,
+            final LanChatTargetRouteSnapshot routeSnapshot) {
         final long preparationStartedAt = android.os.SystemClock.elapsedRealtime();
         if (!isCurrentLanChatSocket(socket, socketGeneration)) {
             FileLogger.log(this, "CHAT", "ℹ️ P2P send rejected for stale UDP socket generation message=" + messageId);
@@ -7718,8 +7748,6 @@ public class TrackingService extends Service implements LocationListener {
         }
         routeProbeMs = Math.max(0L, android.os.SystemClock.elapsedRealtime()
                 - routeProbeStartedAt);
-        LanChatTargetRouteSnapshot routeSnapshot = resolveLanChatTargetRoutes(
-                messageId, savedTargets, store, socket, socketGeneration);
         java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints =
                 routeSnapshot.dispatchEndpoints;
         java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings =
