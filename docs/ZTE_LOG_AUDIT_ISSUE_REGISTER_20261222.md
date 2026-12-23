@@ -509,3 +509,25 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 **漏检复盘：**此前审计没有把“空闲期无业务价值的周期唤醒”作为独立资源审计维度。后续必须搜索 `setSoTimeout`、`SocketTimeoutException`、timeout 后 continue、周期 timer/扫描，并追踪其业务目的、资源撤销与关闭唤醒路径。复用既有 `DR-DF-001`、`FP-DF-001`、`TP-DF-001`，不重复建知识条目。
 
 **最终证据：**候选 SHA `14f3dd92d99b4b6301adcab68182b6971db0b6a9`；Actions #4228 / `51243691554`，8/8 jobs success。该证据不提升 E2/E3 测试层级。候选未合并、APK 未安装、未进行真机操作。
+
+
+## 26. ZL-03 资源准入与消息构建成本审计（2026-12-23）
+
+正式审计记录：`docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md`。
+
+**固定基线纠偏：**本次读取生产权威分支 `feature/lan-p2p-v2-only` HEAD 为 `bf6181227002d7939b2ec3bc038a0cec92a5489c`。§7.4 原记载的 `07d473...` 是较早历史快照，不再作为本批基线。
+
+**生产源码结论：**
+1. 单参数 UI 入队前仍调用完整 `buildAuthenticatedLanChatFragmentPackets()` 做校验；短消息也执行 split/SHA-256/Base64/认证 JSON/HMAC，结果丢弃，真实发送再构建。
+2. `transmitLocalUdpMessage()` 对所有未 ACK 固定目标预构建短包/完整分片，再进入路由/端点和事务性 `markAttempt()` 最终门禁；无路由、未到重试时间、已耗尽预算目标可先承担昂贵构建。
+3. fragment ACK-window continuation 再次构建整条消息全部分片，然后只发送当前窗口；现场 378 片、143 次 continuation 对应约 54,054 片重复构建记录。
+4. Outbox 以消息级 `minimumAttempts` + `hasUnattemptedRouteTargets` 计算 wake delay；单个未尝试目标可把整条 Outbox 的唤醒拉到 5s 探测上限。候选尚未完成逐目标 nextEligibleAt 调度。
+5. FileLogger 每条 INFO/WARN/ERROR 独立打开/append/flush/close，并调用目录清理；12/21 的 132,422 条 CHAT 行对应约同量级的写任务和目录清理检查（源码结构推算，非系统调用跟踪）。
+
+**既有候选复核：**`test/zl04-target-admission-20261223` HEAD `14f3dd92d99b4b6301adcab68182b6971db0b6a9` 有低成本 validator 和逐目标构建准入原型，且有候选 CI #4228；但与当前生产 HEAD merge-base 为 `6d480106...`，ahead 96 / behind 114。准入测试主要验证 helper，没有通过真实 TrackingService 混合目标路径精确断言生产 builder/HMAC 次数、Outbox wake 和实际 UDP；故不验收为生产修复，不直接合并。
+
+**测试方案已冻结：**先做低成本入队校验 + 逐目标准入；必须有真实 TrackingService 红灯反例、短/长混合目标构建计数、ACK/预算/冷却/恢复竞态、最终 Path/Lease 门禁和 Path A→B 真实发送。之后分别处理逐目标 Outbox 调度、ACK-window 重复构建/缓存、FileLogger I/O；不得一次性大改，不降日志级别、不删日志。
+
+**边界：**本批只读审计和文档记录；未修改 runtime/tests/workflow/schema/build，未创建分支/PR、未合并、未构建/安装 APK、未执行真机测试；本批没有新 CI。CPU/电量与“系统安全服务耗电过快”因果关系仍为 NOT_MEASURED / UNVERIFIED。
+
+状态：`ZL-03_SOURCE_AUDIT_COMPLETE / CANDIDATE_PROTOTYPE_PRESENT_NOT_ACCEPTED / TEST_PLAN_FROZEN / PRODUCTION_FIX_PENDING`。
