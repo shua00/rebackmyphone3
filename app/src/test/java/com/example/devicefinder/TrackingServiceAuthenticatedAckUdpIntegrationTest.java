@@ -382,6 +382,52 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
     }
 
+    @Test public void capturedFragmentAckMayPersistAfterLeaseRetirementButCannotAuthorizeContinuation()
+            throws Exception {
+        final String longMessageId = "fragment-ack-receipt-retired-lease";
+        final String body = repeat('F', 2700);
+        assertTrue(store.enqueueWithRecipientSnapshot(longMessageId, "desktop-peer", body,
+                System.currentTimeMillis(), Collections.singletonMap(PEER_ID, peerEndpoint)));
+        assertTrue(store.initializeTargetFragmentProgress(longMessageId, PEER_ID, 9));
+
+        Method capture = TrackingService.class.getDeclaredMethod(
+                "captureLanChatAckIngressReceipt", String.class, String.class,
+                InetAddress.class, int.class, LanChatDispatchContext.class,
+                String.class, int.class);
+        capture.setAccessible(true);
+        Object receipt = capture.invoke(service, longMessageId, PEER_ID,
+                peerEndpoint.getAddress(), peerEndpoint.getPort(), ingressContext,
+                "chat.fragment.ack", 0);
+        assertNotNull("fragment ACK receipt must be captured before lease retirement", receipt);
+
+        owner.revoke();
+        runtime.remove(lease);
+        assertFalse(ingressContext.isCurrent());
+
+        Class<?> receiptType = Class.forName("com.example.devicefinder.LanChatAckIngressReceipt");
+        Method process = TrackingService.class.getDeclaredMethod(
+                "processAuthenticatedLanChatFragmentAck", String.class, String.class,
+                InetAddress.class, int.class, int.class, LanChatStore.class,
+                LanChatDispatchContext.class, long.class, boolean.class, receiptType);
+        process.setAccessible(true);
+        process.invoke(service, longMessageId, PEER_ID, peerEndpoint.getAddress(),
+                peerEndpoint.getPort(), 0, store, ingressContext,
+                android.os.SystemClock.elapsedRealtime(), true, receipt);
+
+        assertEquals("the already-captured fragment ACK may finish only its durable bitmap mutation",
+                "100000000", store.loadTargetFragmentAckBitmap(longMessageId, PEER_ID));
+        assertFalse("a fragment receipt cannot mark whole-message delivery",
+                store.isTargetAcked(longMessageId, PEER_ID));
+        peerSocket.setSoTimeout(250);
+        try {
+            DatagramPacket unexpectedContinuation = new DatagramPacket(new byte[4096], 4096);
+            peerSocket.receive(unexpectedContinuation);
+            fail("a retired ingress receipt must not authorize a fragment-window continuation send");
+        } catch (java.net.SocketTimeoutException expected) {
+            // Correct: durable ACK admission survived, but the revoked Listener Lease did not.
+        }
+    }
+
     @Test public void ackCapturedUnderCurrentLeaseMayPersistAfterListenerRetirement() throws Exception {
         Method capture = TrackingService.class.getDeclaredMethod(
                 "captureLanChatAckIngressReceipt", String.class, String.class,
