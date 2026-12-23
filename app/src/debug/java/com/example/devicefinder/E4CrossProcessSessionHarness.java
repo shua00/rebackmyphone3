@@ -287,7 +287,10 @@ final class E4CrossProcessSessionHarness {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (System.nanoTime() < deadline) {
             Object socketValue = field("rescueSocketRef");
-            LanChatListenerRuntime.Lease lease = runtime.get(fingerprint);
+            String publishedFingerprint = (String) field("rescueSocketPathFingerprint");
+            String lookupFingerprint = publishedFingerprint == null || publishedFingerprint.isEmpty()
+                    ? fingerprint : publishedFingerprint;
+            LanChatListenerRuntime.Lease lease = runtime.get(lookupFingerprint);
             if (socketValue instanceof DatagramSocket && lease != null
                     && lease.socket == socketValue && runtime.isCurrent(lease)
                     && isCurrentBoundPrimaryPath(path)) return lease;
