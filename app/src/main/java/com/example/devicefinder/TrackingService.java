@@ -7404,7 +7404,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    /** One owned wake per Outbox; an earlier deadline replaces a later one. */
+    /** TS 2026-12-23: one owned Outbox wake; earlier deadlines replace later ones, immediate events cancel stale wakes. */
     private void scheduleLanChatOutboxWakeAt(long deadlineAtMs) {
         synchronized (lanChatRetryWakeLock) {
             if (serviceDestroyed) return;
