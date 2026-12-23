@@ -692,6 +692,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
             if (expected.equals(actual)) return;
             Thread.sleep(10L);
         }
+        System.err.println("B3.1-C bitmap timeout message=" + messageId
+                + " expected=" + expected + " actual=" + actual);
         assertEquals("durable selective ACK bitmap must reach the expected window boundary",
                 expected, actual);
     }
