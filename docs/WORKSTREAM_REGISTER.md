@@ -20,7 +20,7 @@
 
 | ID | 工作线路 | 优先级 | 状态 | 当前主任务 | 权威明细 |
 |---|---|---:|---|---|---|
-| WS-FIELD | #4029 手机现场问题调查 | P0 | IN_PROGRESS / DESIGN_BASELINED | ZL-01/02完成；ZL-03修复原则与回归门禁已定稿，下一步复核可复用分支和既有测试后建立最小隔离候选；系统安全服务耗电告警因果关系仍未证实 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) §7–§8；本文件 §20 |
+| WS-FIELD | #4029 手机现场问题调查 | P0 | IN_PROGRESS / CANDIDATE_READY | ZL-01/02完成；ZL-03设计定稿；ZL-04已复核相关分支与现有测试，并从生产HEAD建立唯一隔离候选test/zl04-target-admission-20261223；下一步在该候选实施目标级准入与测试 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) §7–§9；本文件 §20–§21 |
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
@@ -277,3 +277,40 @@
 - ZL-03：DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
 - 当前仅完成设计和治理标准；未修改runtime/tests/workflow，未创建分支/PR，未构建APK或执行设备/Armbian测试。
 - 下一步先核对可复用分支和现有测试，再基于当前生产HEAD建立唯一隔离候选；先做目标级准入修复，调度、缓存、FileLogger分开处理。
+
+
+## 21. ZL-04分支与测试覆盖复核（2026-12-23）
+
+### 21.1 基线与分支选择
+
+- 生产HEAD：`6d48010604b84ab0e2e235f703e82c1efdaed69c`。
+- 已读取现存分支列表，并比较LAN P2P/Outbox/ACK/分片诊断相关候选。现有候选均不适合直接复用：fragment-build-observability ahead 1324/behind 264；zte-init04-ready-gate 1312/264；log3776-recovery 1290/264；recovery-init04-integration 1366/264；r-discovery-resource 210/264；r-ack-retry-gate-cleanup虽仅ahead 7但behind 268且基线更旧；feature/lan-p2p-v2-only2落后2406提交。前述多个候选merge-base为3f48995…，与当前生产HEAD隔着大量后续生产变更。
+- 已建立唯一隔离候选：`test/zl04-target-admission-20261223`，其初始HEAD经分支清单复核，精确等于生产HEAD `6d48010604b84ab0e2e235f703e82c1efdaed69c`。
+- 候选分支目前未改代码、未创建PR、未触发CI；它只是本轮后续实施工作区。
+
+### 21.2 现有测试与覆盖缺口
+
+| 现有测试 | 已覆盖 | 尚未覆盖 |
+|---|---|---|
+| LanChatRetryProbeAdmissionTest | ACK后抑制定向探测；恢复事件按Peer筛选未ACK消息 | 发送数据包构建前的目标准入 |
+| LanChatRetryPolicyTest | 重试退避、Outbox唤醒间隔、未尝试路由5秒探测上限 | 混合目标真实调度与昂贵构建次数 |
+| LanChatStorePersistenceTest | 固定收件人、持久化ACK、每目标8次预算 | 预算/到期/路由状态对构建阶段的零构建门禁 |
+| LanChatTargetDispatchCoordinatorTest | ACK与发送协调、并发与fragment ACK行为 | 准入前构建抑制 |
+| LanChatTargetDatagramDispatcherTest | loopback UDP、Peer隔离、ACK竞态、过期Path Lease拒绝 | 无资格目标在构建阶段被过滤 |
+| LanP2pFragmentsTest | 分片/组装、边界、损坏片拒绝 | 多目标下分片构建次数与资源放大 |
+| FragmentBuildTimingTest（旧诊断分支） | elapsed/uptime/thread CPU计算、WakeLock guard生命周期 | 目标准入；且所在分支高度分叉，不直接复用 |
+
+### 21.3 生产调用链锚点与实施注意
+
+- `sendLocalUdpMessage()`调用`transmitLocalUdpMessage()`；Outbox retry同样回到该入口。
+- `transmitLocalUdpMessage()`先读固定目标和聚合attempt进度，再构建`preparedPeerPackets`/`preparedPeerFragmentPackets`；随后才进入`transmitLocalUdpMessageInternal()`处理目标路由和最终发送门禁。
+- 生产TrackingService Blob：`b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03`；LanChatRetryPolicy Blob：`9b54f461d10ec26678ba4a9c3d1da4b06d501f85`；LanChatStore Blob：`fcb366a55374fc49aa1c0e22c6ea209f84da3c68`。
+- 资格检查不能只判断Peer对象是否存在；必须核实可用Route/Endpoint、目标预算和retry due，并确保与后续dispatch最终校验之间有明确的过期处理。
+- 保留事务性markAttempt、ACK/RouteBinding/Socket/Listener Lease/generation和Path A→Path B真实处理链。第一轮不改调度策略、分片缓存和FileLogger。
+
+### 21.4 状态
+
+- ZL-04：BRANCH_AND_TEST_AUDIT_COMPLETE / CANDIDATE_CREATED。
+- 候选：`test/zl04-target-admission-20261223`，基线`6d48010604b84ab0e2e235f703e82c1efdaed69c`。
+- IMPLEMENTATION_NOT_STARTED / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
+- 下一步：在候选分支实施目标级准入，并添加短/长消息混合目标的构建计数测试；不得在生产分支直接改runtime。
