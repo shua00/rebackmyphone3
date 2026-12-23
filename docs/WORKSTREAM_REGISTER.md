@@ -910,3 +910,15 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 只读设计评估，0 runtime/test changes；未创建分支/PR、未合并/安装/部署。
 - 后续如获实施授权，分 B3.1-A builder/count tests、B3.1-B initial/broadcast/continuation integration、B3.1-C Path fallback + long-message final ACK/Outbox terminal E2E。
 - #4029/E4/E5 pending；B5 FileLogger 暂缓。
+
+
+## 53. ZL-04 B3.1-A Window Builder 实现完成（2026-12-23）
+
+- 专项报告：`docs/repair-reviews/ZL04_B3_1_A_WINDOW_BUILDER_20261223.md`。
+- 候选分支 `test/zl04-target-admission-20261223`，基线 `c43d193b634794f2388739be128c7a3ff96a2cec`，最终 HEAD `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`。
+- 新增 2 文件 +428/-0：独立 `LanChatFragmentWindowBuilder` +203，8 场景测试 +225。
+- Run #4343 / 51328019313，最终 SHA 精确匹配，8/8 jobs success；Android unit tests / debug APK / slim release APK 均通过。Artifact 17660417394 仅生成未安装。
+- #4341 方法名 Java 语法错误、#4342 缺 Robolectric runner 两次失败均已修复；完整记录见报告。
+- 本批不改 TrackingService / dispatch / markAttempt / ACK store / Path fallback；builder 尚未进入生产调用链。无 PR/merge/install/deploy。
+- 下一批 B3.1-B：接入 initial unicast、wildcard broadcast 首窗、ACK continuation；验证 builder 在 markAttempt 前，且最终 target dispatch gate 不变。
+- B3.1-C 再处理 Path A→B、ACK race、final chat.ack、Outbox terminal E2E。#4029/E4/E5 pending。
