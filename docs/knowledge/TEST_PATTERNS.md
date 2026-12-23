@@ -1,0 +1,44 @@
+# 测试模式索引（Test Patterns）
+
+> 用途：登记可复用测试结构、断言和证据边界。具体测试代码仍以源码仓库中的测试文件为准。
+
+## TP-DF-001 — 空闲阻塞 Listener 与关闭唤醒回归
+
+- **类别/状态：** Test Pattern / CONFIRMED（Device Finder E2）
+- **目标：** 防止 UDP Listener 回归为固定超时轮询，并验证关闭资源可唤醒阻塞 worker。
+- **来源测试：** `app/src/test/java/com/example/devicefinder/TrackingServicePrimaryListenerUdpLoopIntegrationTest.java` — `idleListenerBlocksWithoutPollingAndSocketCloseWakesRestart`
+- **核心步骤/断言：**
+  1. 启动生产 Listener 生命周期并取得其 socket/worker。
+  2. 断言 socket `SO_TIMEOUT == 0`。
+  3. 空闲观察窗口内 worker 仍存活且 socket 未被关闭。
+  4. 通过生产 restart/retire 路径撤销 Listener 并关闭旧 socket。
+  5. 有界等待旧 worker 退出；确认新 socket、worker 和当前 Lease 发布。
+  6. 确认新 Listener 仍无固定 receive timeout。
+- **证据：** E2；候选 SHA `14f3dd92d99b4b6301adcab68182b6971db0b6a9`；CI [#4228](https://github.com/shua00/rebackmyphone3/actions/runs/51243691554)，8/8 success。
+- **不证明：** CPU/能耗数值；所有 path-change/Service-destroy/OEM 组合；多设备真实网络行为。
+- **复用注意：** 空闲观察窗口应足以暴露原轮询间隔；不要仅断言线程最终退出，应同时断言无 timeout、空闲时不自行退出、关闭后有界退出。
+- **关联：** `FP-DF-001`、`DR-DF-001`。
+
+## TP-DF-002 — 两个 Service 对象的双向真实 UDP 与持久 ACK 会话
+
+- **类别/状态：** Test Pattern / CONFIRMED（Device Finder E3）
+- **目标：** 验证两个独立 Service 状态域间双向真实 UDP 数据报、接收端 durable Inbox、ACK 和发送端 Outbox 最终状态。
+- **来源测试：** `app/src/test/java/com/example/devicefinder/TrackingServiceTwoInstanceUdpSessionIntegrationTest.java` — `twoIndependentServicesCompleteBidirectionalDurableUdpAndAckSession`
+- **核心步骤/断言：**
+  1. 建立两个独立 TrackingService 对象，各用独立身份偏好和 SQLite DB 文件，并断言 DB 路径不同。
+  2. 两个方向分别经生产 Path-Gated datagram sender 发送 authenticated v2 消息。
+  3. 接收端实际收到 UDP 数据报并走被覆盖的生产认证/处理链。
+  4. 接收端先提交 durable Inbox，再发送 ACK。
+  5. 发送端实际收到 ACK，走 authenticated handler/receipt/ACK worker/Store acknowledge 路径。
+  6. 每个方向分别断言接收 Inbox 存在、发送 recipient target acked、Outbox delivered。
+- **关键测试 seam：** 单 JVM 的 UDP/8888 端口限制下，其中一个 Service 的 ingress 使用测试持有的 UDP/8887 socket，再调用生产 authenticated packet handler。报告必须保留此限制。
+- **证据：** E3（同进程真实 I/O）；候选 SHA `14f3dd92d99b4b6301adcab68182b6971db0b6a9`；CI [#4228](https://github.com/shua00/rebackmyphone3/actions/runs/51243691554)，8/8 success。
+- **不证明：** 独立 OS 进程（E4）、实体设备/真实 RF（E5）、Android↔Android 或 Android↔Rescue2 实机互操作。
+- **复用注意：** 测试名含 TwoInstance 不足以证明 process independence；需显式记录每一端点和 seam。不能以 ACK 成功代替 Inbox durable commit 断言。
+- **关联：** `DR-DF-002`、`FP-DF-002`。
+
+## 证据复用规则
+
+- 证据只对上述 tested SHA 生效；生产代码/测试代码变化后，按影响范围重跑。
+- CI 全绿不提升 E2/E3 的测试层级；测试层级由真实拓扑和实际生产路径决定。
+- 具体设备/OEM/现场兼容性应登记在 `FIELD_COMPATIBILITY.md`，不得从本索引推断。
