@@ -379,3 +379,15 @@ Run `51230977364`（#4195）终态 success，8/8 jobs 全部成功。Python 616 
 
 证据边界：覆盖持久化 Outbox 记录后的双参数服务发送 overload，不包含单参数 UI 入口的异步持久化/ID 生成，也不包含 authenticated ACK 返回或设备网络测试。两次中间 build 失败为 Android SDK Network 构造器可见性问题，最终 Robolectric 反射夹具修复已由 Run #4195 验证。生产 runtime 未改、未合并、APK 未安装。
 状态：`ZL-05B-7_SEND_ENTRY_AUTOMATIC_PATH_FALLBACK_VERIFIED / CI_GREEN / DEVICE_AND_ACK_VALIDATION_PENDING`。
+
+
+## 21. ZL-05B-8：单参数 UI 入队前重复分片构建与真实发送入口验证
+
+源码审计确认单参数 `TrackingService.sendLocalUdpMessage(String)` 原先在异步持久化前调用 `buildAuthenticatedLanChatFragmentPackets()`。这会对短消息也执行 split/SHA-256/Base64/Fragment/认证 JSON/HMAC 构建；结果未复用，真实发送阶段再次按目标构建。现已改为 allocation-light `LanP2pFragments.validateMessageBody()`，只做 Unicode scalar 检查和精确 UTF-8 字节计数，限制非空、256 KiB 与分片数量，不创建 encoded bytes/fragment/digest/Base64/packet。真实 `split()` 继续使用相同 validator，协议行为不变。
+
+单参数 UI overload 集成测试通过真实 TrackingService：生成 ID → 持久化 executor → Store 原子 Outbox+recipient snapshot → immediate executor → 真实发送链。Path A 保持 bound/open，仅真实 socket send 失败；生产 fallback 自动发 Path B UDP，receiver 收到消息。attemptCount=2，lastAttemptEndpoint=`192.168.51.12:8887`，Path A 仍 bound/open，发送后仍未 ACK。超出 256 KiB 的输入不入 Outbox。UTF-8/Unicode 边界单测和 Python source-contract 均覆盖新准入边界及无提前 packet builder 约束。
+
+Run `51234281545`（#4206）终态 success，8/8 jobs 成功：Python 616/1 skipped；Windows socket binding 14/1 skipped；双平台 simulator 各 57；双平台 Rescue2 model 各 15；Android unit tests、Debug、slim Release 均成功。Artifact ID `17620723196`，833,916 bytes，ZIP SHA-256 `5448e623ccc92fe5847985d84c39a91974caaf7f67fb15b7a7399a9c1ef10d5b`。
+
+证据边界：已覆盖单参数 UI 服务入口至 Path B UDP；没有 authenticated `chat.ack` 回包闭环、ACK 迟到/重复/撤销竞态或真实设备混合网络验证。源码移除的是可观察到的重复预构建路径，没有 CPU/电量基准，不量化资源收益。候选含 Android runtime 优化，生产权威分支未修改、未合并，APK 未安装。
+状态：`ZL-05B-8_UI_ENTRY_AND_PREBUILD_COST_FIX_VERIFIED / CI_GREEN / AUTHENTICATED_ACK_AND_DEVICE_VALIDATION_PENDING`。
