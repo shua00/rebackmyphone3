@@ -716,3 +716,19 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 **未关闭项：**Android↔Android 多设备真实网络矩阵、两个独立 OS 进程/设备同时运行生产 Listener、Android↔Rescue2 实机、长消息/分片物理网络闭环，以及 CPU/调度/能耗实测。候选不合并，APK 未安装。
 
 本批只完成验收与学习复盘，不替代下一项 ZL-03 资源准入/消息构建优化工作；后续按问题台账 §7/§8 的顺序开展，不重做 ZL-05B-12 已覆盖部分。
+
+
+## 40. ZL-03 资源准入与消息构建成本审计冻结（2026-12-23）
+
+正式审计记录：`docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md`。
+
+- 本次生产权威基线：`feature/lan-p2p-v2-only` HEAD `bf6181227002d7939b2ec3bc038a0cec92a5489c`。旧 §7.4/历史工作线记录的 `07d473...` 和 `6d480...` 仅作为历史基线保留。
+- 生产源码已证实：UI 入队前完整 fragment prebuild；固定目标对全部未 ACK peer 先构建后做 route/attempt 最终门禁；ACK-window continuation 每次完整重建全部分片；消息级 Outbox wake 受单个 unattempted target 影响；FileLogger 每条记录单独 open/flush/close 并扫描目录。
+- 既有候选 `test/zl04-target-admission-20261223` 已有低成本 validator / 逐目标准入原型，但当前与生产分支 diverged（merge-base `6d480106...`，ahead 96 / behind 114），不作为直接移植或合并对象。其 helper 测试不足以证明真实 TrackingService 的混合目标构建、ACK/预算门禁和调度行为。
+- ZL-03 本批状态：`SOURCE_AUDIT_COMPLETE / CANDIDATE_PROTOTYPE_PRESENT_NOT_ACCEPTED / TEST_PLAN_FROZEN`。
+- 实现按四批冻结：A 低成本入队校验+逐目标准入；B 逐目标 Outbox 调度；C ACK-window 重复构建/缓存；D FileLogger 独立 I/O。Batch A 不实现缓存、不改 FileLogger、不改协议/schema、不降低或删除日志。
+- Batch A 的硬门禁：真实 TrackingService 短/长混合目标反例；无路由、未到期、已 ACK、预算耗尽目标零构建；ACK 与 Path/Lease 竞态由最终事务/RouteBinding/Lease/generation 门禁拦截；网络/Peer/Path 恢复重新准入；Path A 真实失败走生产 Path B UDP；旧实现红灯、新实现绿灯。
+- 资源指标以确定性操作计数为主：validator/split/fragment/HMAC/build/markAttempt/UDP、Outbox wake/scan/route lookup、FileLogger open/flush/scan/queue depth。CPU、墙钟、电量分别记录；没有设备证据时标记 NOT_MEASURED。
+- 本批只读及文档冻结，无 runtime/tests/workflow/schema/build 变更、无新分支、无新 CI、无 APK/设备动作。
+
+本节取代 §20.5 中“ZL-03 实现尚未开始、尚未进行后续源码审计”的阶段性描述；历史计划与批次记录保留，不删除。
