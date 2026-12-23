@@ -222,6 +222,108 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         return out.toString();
     }
 
+    @Test public void longOutboxDeliveryAdvancesWindowsProbesCompletionAndPersistsFinalAck()
+            throws Exception {
+        final String longMessageId = "real-udp-long-outbox-completion";
+        final String body = repeat('O', 2700);
+        final String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
+        assertTrue(store.enqueueWithRecipientSnapshot(longMessageId, localDeviceId, body,
+                System.currentTimeMillis(), Collections.singletonMap(PEER_ID, peerEndpoint)));
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, InetSocketAddress> verifiedRoutes =
+                (java.util.Map<String, InetSocketAddress>) getField(service, "verifiedChatPeers");
+        verifiedRoutes.put(PEER_ID, peerEndpoint);
+
+        Method send = TrackingService.class.getDeclaredMethod(
+                "sendLocalUdpMessage", String.class, String.class);
+        send.setAccessible(true);
+        send.invoke(service, body, longMessageId);
+
+        // The real Service sender emits only the initial eight-fragment window.
+        for (int index = 0; index < 8; index++) {
+            DatagramPacket outbound = new DatagramPacket(new byte[4096], 4096);
+            peerSocket.receive(outbound);
+            JSONObject fragment = LanP2pProtocol.decode(outbound.getData(), outbound.getOffset(),
+                    outbound.getLength(), "your_private_secret_key");
+            assertEquals("chat.fragment", fragment.getString("type"));
+            assertEquals(longMessageId, fragment.getString("message_id"));
+            assertEquals(index, fragment.getInt("fragment_index"));
+            assertEquals(9, fragment.getInt("fragment_count"));
+        }
+
+        for (int index = 0; index < 8; index++) {
+            sendFragmentAckAndDispatch(longMessageId, localDeviceId, index);
+        }
+        awaitFragmentBitmap(longMessageId, "111111110");
+
+        DatagramPacket continuation = new DatagramPacket(new byte[4096], 4096);
+        peerSocket.receive(continuation);
+        JSONObject continuationFragment = LanP2pProtocol.decode(continuation.getData(),
+                continuation.getOffset(), continuation.getLength(), "your_private_secret_key");
+        assertEquals("the next window must contain only the first missing fragment",
+                8, continuationFragment.getInt("fragment_index"));
+
+        sendFragmentAckAndDispatch(longMessageId, localDeviceId, 8);
+        awaitFragmentBitmap(longMessageId, "111111111");
+
+        // A completion probe repeats the final fragment after all durable fragment ACKs.
+        DatagramPacket probe = new DatagramPacket(new byte[4096], 4096);
+        peerSocket.receive(probe);
+        JSONObject completionProbe = LanP2pProtocol.decode(probe.getData(), probe.getOffset(),
+                probe.getLength(), "your_private_secret_key");
+        assertEquals("completion probe must be the final fragment, not a new data window",
+                8, completionProbe.getInt("fragment_index"));
+
+        JSONObject finalAck = LanP2pProtocol.create(
+                "chat.ack", PEER_ID, "android", "android-main");
+        finalAck.put("target_peer_id", localDeviceId);
+        finalAck.put("message_id", longMessageId);
+        finalAck.put("status", "stored");
+        byte[] finalAckBytes = LanP2pProtocol.encode(finalAck, "your_private_secret_key");
+        peerSocket.send(new DatagramPacket(finalAckBytes, finalAckBytes.length,
+                localAddress, ingressSocket.getLocalPort()));
+        DatagramPacket inboundFinalAck = receiveActualUdpPacket();
+        service.handleSecondaryLanRealtimePacket(ingressSocket, inboundFinalAck,
+                android.os.SystemClock.elapsedRealtime(), ingressContext);
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline && !store.isTargetAcked(longMessageId, PEER_ID)) {
+            Thread.sleep(10L);
+        }
+        assertTrue("authenticated final chat.ack must persist the Outbox target terminal state",
+                store.isTargetAcked(longMessageId, PEER_ID));
+        assertTrue("the one-recipient Outbox row must become terminal only after final chat.ack",
+                store.allTargetsAcked(longMessageId));
+    }
+
+    private void sendFragmentAckAndDispatch(String messageId, String localDeviceId, int index)
+            throws Exception {
+        JSONObject ack = LanP2pProtocol.create(
+                "chat.fragment.ack", PEER_ID, "android", "android-main");
+        ack.put("target_peer_id", localDeviceId);
+        ack.put("message_id", messageId);
+        ack.put("fragment_index", index);
+        ack.put("status", "received");
+        byte[] bytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
+        peerSocket.send(new DatagramPacket(bytes, bytes.length, localAddress,
+                ingressSocket.getLocalPort()));
+        DatagramPacket inbound = receiveActualUdpPacket();
+        service.handleSecondaryLanRealtimePacket(ingressSocket, inbound,
+                android.os.SystemClock.elapsedRealtime(), ingressContext);
+    }
+
+    private void awaitFragmentBitmap(String messageId, String expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        String actual = null;
+        while (System.nanoTime() < deadline) {
+            actual = store.loadTargetFragmentAckBitmap(messageId, PEER_ID);
+            if (expected.equals(actual)) return;
+            Thread.sleep(10L);
+        }
+        assertEquals("durable selective ACK bitmap must reach the expected window boundary",
+                expected, actual);
+    }
+
     @Test public void authenticatedAckFromWrongPeerCannotCompleteRecipientSnapshot()
             throws Exception {
         sendAck("unadmitted-peer", MESSAGE_ID);
