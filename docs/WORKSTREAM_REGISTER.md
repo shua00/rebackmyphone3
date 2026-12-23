@@ -586,3 +586,13 @@
 4. 本批没有安装 APK，也没有把 CI socket 环境结果描述为电量/CPU 实测。
 
 状态：`ZL-05B-12_BLOCKING_IDLE_RECEIVE_AND_SOCKET_CLOSE_WAKEUP_VERIFIED / TWO_TRACKINGSERVICE_BIDIRECTIONAL_DURABLE_UDP_SESSION_VERIFIED_WITH_ONE_PRODUCTION_PRIMARY_LISTENER / CI_GREEN / PHYSICAL_DEVICE_AND_CROSS_PROCESS_INTEROP_PENDING`。
+
+
+## 37. 修复验收、测试证据分级与分支生命周期标准（2026-12-23）
+
+已按用户批准建立三份 v1.0 治理标准：
+1. `docs/ISSUE_REPAIR_ACCEPTANCE_STANDARD.md`：所有问题修复按统一流程记录根因、原则符合性、测试设计/结果、最终 CI、回归、代码/资源成本、残余风险和文档复核。
+2. `docs/TEST_EVIDENCE_LEVELS.md`：统一 E0–E6 测试证据等级，严格区分同进程真实 I/O、独立进程和实体设备。
+3. `docs/BRANCH_LIFECYCLE_STANDARD.md`：默认复用候选分支，不采用一问题一分支；按工作流管理候选，保留批次独立 commit 和证据，明确替代/关闭/合并规则。
+
+**当前应用：**`test/zl04-target-admission-20261223` 继续作为当前 ZL-04/ZL-05B 候选工作流；已有批次不拆分。生产分支仅 docs-only 更新，候选未合并，APK 未安装。新建独立候选前必须先盘点现有分支并记录隔离理由。
