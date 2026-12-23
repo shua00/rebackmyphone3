@@ -1,5 +1,6 @@
 package com.example.devicefinder;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -14,10 +15,40 @@ public class LanP2pProtocolAdmissionTest {
     }
 
     @Test
-    public void maximumSenderIdentityAndTargetIdentityAreBudgeted() {
+    public void maximumSenderIdentityAndTargetIdentityAreBudgeted() throws Exception {
+        String identity = LanP2pProtocol.maxPeerIdBudgetProbe();
         int encodedBytes = LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
-                LanP2pProtocol.maxPeerIdBudgetProbe(), "message-id");
-        assertTrue(encodedBytes <= LanP2pProtocol.MAX_DATAGRAM_BYTES);
+                identity, "message-id");
+        assertEquals(1197, encodedBytes);
+
+        // Verify the preflight count against the actual authenticated canonical wire packet.
+        JSONObject packet = LanP2pProtocol.create("chat.fragment", identity, "android", "android-main");
+        packet.put("target_peer_id", identity);
+        packet.put("message_id", "message-id");
+        packet.put("fragment_data", repeat('A', 400));
+        packet.put("sha256", repeat('a', 64));
+        packet.put("fragment_index", 873);
+        packet.put("fragment_count", 874);
+        packet.put("total_bytes", LanP2pFragments.MAX_MESSAGE_BYTES);
+        packet.put("created_at_ms", Long.MAX_VALUE);
+        byte[] actual = LanP2pProtocol.encode(packet, "protocol-admission-test-secret");
+        assertEquals("preflight must match the actual worst-case authenticated envelope",
+                encodedBytes, actual.length);
+        assertTrue(actual.length <= LanP2pProtocol.MAX_DATAGRAM_BYTES);
+    }
+
+    @Test
+    public void maximumRawAsciiPeerIdentityRemainsValid() {
+        String identity = repeat('p', LanP2pProtocol.MAX_PEER_ID_BYTES);
+        assertTrue(LanP2pProtocol.isValidPeerId(identity));
+        assertTrue(LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
+                identity, "message-id") <= LanP2pProtocol.MAX_DATAGRAM_BYTES);
+    }
+
+    private static String repeat(char value, int count) {
+        StringBuilder result = new StringBuilder(count);
+        for (int i = 0; i < count; i++) result.append(value);
+        return result.toString();
     }
 
     @Test
