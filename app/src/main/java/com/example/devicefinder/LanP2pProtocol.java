@@ -25,6 +25,13 @@ public final class LanP2pProtocol {
 
     private LanP2pProtocol() {}
 
+    /** Explicit signal that a valid packet exceeded the UDP datagram budget. */
+    public static final class DatagramTooLargeException extends IllegalArgumentException {
+        public DatagramTooLargeException() {
+            super("LAN P2P datagram exceeds size limit");
+        }
+    }
+
     public static JSONObject create(String type, String senderPeerId,
                                     String senderPeerType, String serviceId) throws Exception {
         if (!("peer.hello".equals(type) || "peer.ack".equals(type)
@@ -54,7 +61,7 @@ public final class LanP2pProtocol {
         packet.put("auth", hmac(canonical(packet), secret));
         byte[] bytes = canonical(packet).getBytes(StandardCharsets.UTF_8);
         if (bytes.length == 0 || bytes.length > MAX_DATAGRAM_BYTES) {
-            throw new IllegalArgumentException("LAN P2P datagram exceeds size limit");
+            throw new DatagramTooLargeException();
         }
         return bytes;
     }
