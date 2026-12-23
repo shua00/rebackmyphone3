@@ -65,6 +65,6 @@
 - **症状：** log()每条记录提交独立executor任务；每个任务打开文件、追加单行、flush、close并调用archive directory cleanup。
 - **影响：** 上游日志频率被转换成大量文件open/flush/close和目录扫描；这不是日志生成根因，但会增加存储I/O和worker负载。
 - **修复模式：** 单writer FIFO批处理；调用线程只做轻量入队；批次有条数/内存上限；清理按低频cadence；保留轮转/保留期限；过载显式marker。
-- **证据：** 生产FileLogger旧源码逐记录写/清理路径；12/21 CHAT 132,422行；候选HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；CI #4294。
+- **证据：** 生产FileLogger旧源码逐记录写/清理路径；12/21 CHAT 132,422行；候选HEAD `41af6b6f623171ed8ae487c341f566802aff999b`；CI  #4298。
 - **限制：** 132,422是日志行数，不是实测磁盘syscall数；未测设备I/O、CPU或能耗；bounded queue overflow会舍弃部分文件队列记录但保留Logcat和memory snapshot。
 - **关联：** DR-DF-007、TP-DF-007、RA-DF-005。
