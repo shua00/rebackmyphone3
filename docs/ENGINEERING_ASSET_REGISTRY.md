@@ -191,3 +191,30 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **状态边界：** 本项目内已采纳的标准可标记 ACTIVE；没有其他项目的独立实施证据，因此不宣称任何新增规则已达到 `ADOPTED_OTHER_PROJECT` 或 `INDEPENDENTLY_VALIDATED`。
 - **授权/副作用：** 本批只修改本登记册；不修改 runtime、tests、workflow、schema、build、deployment，不创建分支、不合并候选、不安装 APK、不执行真机或 Armbian 操作。
 - **后续关系：** A2 建立结构化知识索引并收录经证实案例；A3 再更新 WS-ASSETS 工作线目标与跨项目验证跟踪。两批均需单独核对范围和证据。
+
+## 20. 结构化经验知识索引建立记录（2026-12-23，A2）
+
+本批将原规划中的五类知识索引正式建立于 `docs/knowledge/`：
+
+| Stable ID | 资产路径 | 当前内容/状态 |
+|---|---|---|
+| KNOW-FAILURE-001 | `docs/knowledge/FAILURE_PATTERNS.md` | 已收录 FP-DF-001：UDP Listener 空闲固定超时周期唤醒，来源项目内 CONFIRMED。 |
+| KNOW-DESIGN-001 | `docs/knowledge/DESIGN_RULES.md` | 已收录 DR-DF-001（事件唤醒/阻塞等待）和 DR-DF-002（测试独立性与证据边界）。 |
+| KNOW-TEST-001 | `docs/knowledge/TEST_PATTERNS.md` | 已收录 TP-DF-001（E2 Listener 空闲阻塞/关闭唤醒）和 TP-DF-002（E3 双 Service 双向真实 UDP/持久 ACK）。 |
+| KNOW-FIELD-001 | `docs/knowledge/FIELD_COMPATIBILITY.md` | 索引结构已建立；当前没有由本批证据支持的新现场/OEM 兼容条目。 |
+| KNOW-REJECTED-001 | `docs/knowledge/REJECTED_APPROACHES.md` | 已收录 RA-DF-001：固定短 SO_TIMEOUT 轮询空闲 Listener。 |
+
+**本批案例的证据锚点：**
+- 来源候选 SHA：`14f3dd92d99b4b6301adcab68182b6971db0b6a9`。
+- E2 测试：`TrackingServicePrimaryListenerUdpLoopIntegrationTest.idleListenerBlocksWithoutPollingAndSocketCloseWakesRestart`。
+- E3 测试：`TrackingServiceTwoInstanceUdpSessionIntegrationTest.twoIndependentServicesCompleteBidirectionalDurableUdpAndAckSession`。
+- CI：Run #4228 / ID `51243691554`，tested SHA 与上述候选一致，8/8 jobs success。
+- E3 边界：两个独立 Service 对象、身份和 SQLite 文件；真实双向 UDP 数据报；一个 ingress 使用测试持有的 UDP/8887 socket 并调用生产 authenticated handler。不是 E4 独立 OS 进程，也不是 E5 实体设备。
+- Listener 证据只证明 E2 组件动态行为；未进行 CPU/能耗实测，不宣称零 CPU 或电量收益。
+
+**知识质量与维护约束：**
+1. 来源项目内 CONFIRMED 不等于跨项目 INDEPENDENTLY_VALIDATED；DR-DF-001/002 作为 GENERALIZED 候选规则，尚无其他项目采用或独立验证证据。
+2. 双 Service 测试是测试模式和证据边界案例，不将其错误登记为缺陷模式；FAILURE_PATTERNS 仅登记有根因与修复证据的 FP-DF-001。
+3. FIELD_COMPATIBILITY 保持“本批无新增已确认现场条目”，不得用 E2/E3 软件测试替代 E5/E6 设备证据。
+4. 每条知识条目必须保持稳定 ID、根因/机制、适用范围、限制、精确测试与 CI 证据、关联条目和验证成熟度；更改来源实现后重新核对证据。
+5. 本批只新增/修订 Markdown 知识索引及本登记册；不修改 runtime、tests、workflow、schema、build 或 deployment，不创建分支、不合并候选、不安装 APK、不执行真机/Armbian 操作。
