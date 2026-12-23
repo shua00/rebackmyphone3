@@ -1767,3 +1767,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 空目标首次发现广播仍独立构建广播包/分片；固定目标的 directed challenge、peer discovery 仍由原发送编排执行。发送边界的 `markAttempt()` 事务、RouteBinding/Lease/socket generation 最终校验及 Path B 失败处理未删除；ACK 在快照后到达时，构建循环还会再次查询 ACK，发送事务仍会再次裁决。新测试 `mixedTargetsOnlyBuildWhenRouteAndRetryAdmissionBothPass` 覆盖一可达/到期目标与无路由、退避未到、已 ACK、预算耗尽四类排除情形的纯策略计数。
 
 验证限制：本次仅完成源码静态回读/结构核对；未执行 Gradle/JUnit，GitHub Actions 对候选 commit push 查询为 0 runs。`build.yml` 的 push 分支白名单不包含候选分支，当前工具也没有 workflow_dispatch 写动作；不能声称 CI/构建通过。无 APK/设备验证。候选 HEAD `75b0490fdfe7eb7f11b09633945a3183442f24b9`。生产运行时代码未改。状态：`ZL-05B-3_PREBUILD_ADMISSION_IMPLEMENTED / TESTS_AND_CI_PENDING`。
+
+
+## 3.74 ZL-05B-3：候选 CI 全绿（2026-12-23）
+
+更新 §3.73 的验证状态。候选分支 `test/zl04-target-admission-20261223` 最终 HEAD `d2f0c7924493f1306ca6313643a417cacd714385`。GitHub Actions Run `51209718083`：`success`，所有 8 个 jobs 成功。Python `validate-python`：613 tests，1 skipped，其余通过；Windows socket binding、Windows/Ubuntu three-node simulator、Windows/Ubuntu Rescue2 diagnostic reference model 均通过。Android `build` job 成功：`gradle testDebugUnitTest assembleDebug` 通过；`gradle assembleRelease -PincludeDiagnostics=false` 通过；diagnostic/slim APK label 与 artifact upload 成功。Artifact `app-diagnostic-and-slim-apks`，ID `17612231150`，ZIP 831,096 bytes。
+
+本轮中间失败已修正并由最终 run 覆盖：Python source-contract 测试从旧的“路由解析位于 internal sender”约束更新为“路由快照 helper 在预编码前调用”；协议测试加入 `RobolectricTestRunner`，修复 Android `org.json` stub 引起的两项测试失败。最终 Run `51209718083` 为本候选当前源码与测试的终态证据。候选分支 workflow push filter 仅在候选分支加入自身分支名以启用本次 CI；生产分支 workflow 未改。没有 APK 安装或真实设备验证。生产运行时代码仍未改，尚未合并。
+
+状态：`ZL-05B-3_PREBUILD_ADMISSION_IMPLEMENTED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
