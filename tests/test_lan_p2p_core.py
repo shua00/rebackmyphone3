@@ -2690,10 +2690,16 @@ class LanP2PCoreTests(unittest.TestCase):
         # Check the meaning and counters, not one exact concatenation layout.
         self.assertIn("固定目标", method)
         self.assertIn("totalPeerCount", method)
+        self.assertIn("路由候选", method)
+        self.assertIn("routeCandidatePeerCount", method)
+        self.assertIn("构建准入", method)
+        self.assertIn("buildAdmittedPeerCount", method)
         self.assertIn("已验证路径路由", method)
-        self.assertIn("待路径验证目标", method)
-        self.assertIn("reachablePeerCount", method)
-        # Peer-wide persisted endpoints are no longer counted as reachable routes.
+        self.assertIn("preLockRouteAdmissionMs", method)
+        self.assertIn("pendingChatAckPeers.put(messageId, awaitingPeerIds)", method)
+        self.assertIn("awaitingPeerIds.addAll(dispatchEndpoints.keySet())", method)
+        self.assertNotIn("reachablePeerCount", method)
+        # Route candidates are distinct from targets admitted for packet build/ACK wait.
 
 
 
