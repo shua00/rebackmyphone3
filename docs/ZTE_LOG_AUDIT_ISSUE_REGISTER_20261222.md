@@ -552,3 +552,14 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 - **代码成本（相对 Batch A 候选）：** 7 files，+292/-48；生产 Java +184/-33；测试 +108/-15。无 DB schema、协议字段、依赖、新线程。
 - **证据边界：** E2 planner/虚拟时间策略测试、源码契约与 CI；没有 Android Service 真实 timer 可控时钟集成测试、真机、独立进程、CPU/能耗证据。60秒是策略值，不是实测节能数据。
 - **未做事项：** 未合并、未部署、未安装 APK、未操作设备。Batch C/D 仍待完成。验收卡：docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。
+
+## 29. ZL-03 Batch C ACK-window 重复分片构建候选修复（2026-12-23）
+
+- **状态：** candidate verified；production runtime merge pending。候选 test/zl03-batch-c-20261223 HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434，基于Batch B候选 bacdec84dbf61071a044c6dcdbada4ec2dd6d220。
+- **根因：** 每次有效 fragment ACK 触发advanceLanChatFragmentWindow()，完整调用分片builder，重新split全文、SHA-256、Base64、构造全部target-specific认证JSON/HMAC；之后只读ACK bitmap并发送当前8片窗口/最终completion probe。
+- **修复：** 新增 LanChatFragmentPacketCache，统一包装现有authenticated fragment builder。按messageId×peerId缓存完整目标专属包集合；命中需同时匹配sender、recipient、messageId、body和createdAtMs。不同peer不共享包字节。
+- **边界：** 8 entries、4MiB估算保留内存、30min TTL、LRU；无定时器/后台清理线程；Service destroy清空；cache miss/expiry/eviction/process restart安全重建。Outbox与ACK bitmap仍是持久化事实来源。
+- **最终CI：** #4288 / 51280081514，8/8 jobs success；Python615（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器各57、Rescue2模型各15；Android testDebugUnitTest、assembleDebug、assembleRelease slim success。Artifact17638734583（842,497 bytes）。
+- **成本：** 相对Batch B候选5 files，+292/-4；生产Java+143/-2；测试/契约+149/-2。无DB schema、协议字段、依赖、新线程或定时器。
+- **证据限制：** helper/cache单测；真实TrackingService packet builder与HMAC decode集成测试；Python源码契约；完整CI。未做真实ACK ingress→continuation→UDP的E3端到端重复ACK测试、E4/E5、真机、CPU/能耗测量。既有378片/143次continuation可推导缓存命中时避免约54,054片重复生成，但不是本轮测量值。
+- **未做事项：** 未合并、未部署、未安装APK。Batch D FileLogger I/O待做。验收卡 docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
