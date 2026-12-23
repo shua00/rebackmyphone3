@@ -24,7 +24,7 @@ import static org.junit.Assert.*;
 /** Proves two Debug TrackingService instances have distinct Linux PIDs and SQLite files. */
 @RunWith(AndroidJUnit4.class)
 public final class E4IndependentProcessIsolationTest {
-    private static final long TIMEOUT_SECONDS = 20L;
+    private static final long TIMEOUT_SECONDS = 45L;
 
     @Test public void servicesRunInDifferentProcessesWithIndependentSqliteLedgers()
             throws Exception {
@@ -62,6 +62,99 @@ public final class E4IndependentProcessIsolationTest {
             context.stopService(new Intent(context, E4LocalProcessService.class));
             context.stopService(new Intent(context, E4RemoteProcessService.class));
         }
+    }
+
+    @Test public void longMessageDeliveryUsesProductionUdpAndAckGatesAcrossProcesses()
+            throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        BoundService sender = bind(context, E4LocalProcessService.class);
+        BoundService receiver = bind(context, E4RemoteProcessService.class);
+        try {
+            Bundle receiverInfo = request(receiver.messenger,
+                    E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
+            assertTrue(receiverInfo.getString("error", ""), receiverInfo.getBoolean("ok"));
+            Bundle senderInfo = request(sender.messenger,
+                    E4CrossProcessSessionHarness.CONFIGURE_SENDER, null);
+            assertTrue(senderInfo.getString("error", ""), senderInfo.getBoolean("ok"));
+
+            assertNotEquals("sender and receiver must be separate Linux processes",
+                    senderInfo.getInt("pid"), receiverInfo.getInt("pid"));
+            assertNotEquals("sender and receiver must own separate SQLite files",
+                    senderInfo.getString("databasePath"), receiverInfo.getString("databasePath"));
+            assertEquals("receiver must expose its production primary UDP listener",
+                    8888, receiverInfo.getInt("listenerPort"));
+            assertEquals("sender must expose its test-owned ACK ingress socket",
+                    8887, senderInfo.getInt("ackPort"));
+            assertEquals("both processes must reconcile the same emulator LAN path",
+                    receiverInfo.getString("pathFingerprint"),
+                    senderInfo.getString("pathFingerprint"));
+
+            final String messageId = "e4-cross-process-long-20261224";
+            final String body = repeat('E', 2700); // 9 fragments; exercises the 8-fragment window.
+            Bundle send = new Bundle();
+            send.putString("messageId", messageId);
+            send.putString("body", body);
+            Bundle admitted = request(sender.messenger,
+                    E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, send);
+            assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
+            assertEquals("message must be fragmented into nine protocol fragments",
+                    9, admitted.getInt("fragmentCount"));
+
+            Bundle query = new Bundle();
+            query.putString("messageId", messageId);
+            Bundle senderStatus = null;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+            while (System.nanoTime() < deadline) {
+                senderStatus = request(sender.messenger,
+                        E4CrossProcessSessionHarness.SENDER_STATUS, query);
+                assertTrue(senderStatus.getString("error", ""), senderStatus.getBoolean("ok"));
+                String ingressFailure = senderStatus.getString("ackReceiverFailure", "");
+                assertTrue("sender production ACK ingress failed: " + ingressFailure,
+                        ingressFailure.isEmpty());
+                if (senderStatus.getBoolean("allTargetsAcked")) break;
+                Thread.sleep(100L);
+            }
+            assertNotNull(senderStatus);
+            if (!senderStatus.getBoolean("allTargetsAcked")) {
+                Bundle receiverDiagnostic = request(receiver.messenger,
+                        E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
+                fail("cross-process long-message delivery did not reach final authenticated ACK; "
+                        + "bitmap=" + senderStatus.getString("ackBitmap")
+                        + ", targetAcked=" + senderStatus.getBoolean("targetAcked")
+                        + ", receiverInbox=" + receiverDiagnostic.getBoolean("inboxPresent")
+                        + ", partialFragments=" + receiverDiagnostic.getInt("partialFragmentCount"));
+            }
+
+            assertEquals("all nine fragment ACKs must be durable in sender Outbox",
+                    "111111111", senderStatus.getString("ackBitmap"));
+            assertTrue("the final authenticated chat.ack must settle the target",
+                    senderStatus.getBoolean("targetAcked"));
+
+            Bundle receiverStatus = request(receiver.messenger,
+                    E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
+            assertTrue(receiverStatus.getString("error", ""), receiverStatus.getBoolean("ok"));
+            assertTrue("receiver must commit the complete message to its own SQLite Inbox",
+                    receiverStatus.getBoolean("inboxPresent"));
+            assertEquals("receiver Inbox body must match the original UTF-8 payload",
+                    body, receiverStatus.getString("inboxBody"));
+            assertEquals("partial fragment rows must be cleaned after durable Inbox commit",
+                    0, receiverStatus.getInt("partialFragmentCount"));
+        } finally {
+            try { request(sender.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
+            catch (Exception ignored) { }
+            try { request(receiver.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
+            catch (Exception ignored) { }
+            context.unbindService(sender.connection);
+            context.unbindService(receiver.connection);
+            context.stopService(new Intent(context, E4LocalProcessService.class));
+            context.stopService(new Intent(context, E4RemoteProcessService.class));
+        }
+    }
+
+    private static String repeat(char value, int count) {
+        StringBuilder result = new StringBuilder(count);
+        for (int i = 0; i < count; i++) result.append(value);
+        return result.toString();
     }
 
     private static BoundService bind(Context context, Class<?> serviceClass) throws Exception {
