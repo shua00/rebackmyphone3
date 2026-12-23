@@ -237,8 +237,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
     public void singleArgumentUiEntryPersistsAndAutomaticallyFallsBackFromPathAToPathB()
             throws Exception {
         java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
-        LanChatTargetBuildAdmission.setBuildObserverForTests(
-                (peerId, kind) -> builds.add(peerId + ":" + kind));
+        java.util.concurrent.CountDownLatch targetBuildStarted = new java.util.concurrent.CountDownLatch(1);
+        LanChatTargetBuildAdmission.setBuildObserverForTests((peerId, kind) -> {
+            builds.add(peerId + ":" + kind);
+            if (PEER_ID.equals(peerId)) targetBuildStarted.countDown();
+        });
+        receiver.setSoTimeout(6000);
         @SuppressWarnings("unchecked")
         java.util.Map<String, InetSocketAddress> verifiedRoutes =
                 (java.util.Map<String, InetSocketAddress>) getField(service, "verifiedChatPeers");
@@ -249,6 +253,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
         Method send = TrackingService.class.getDeclaredMethod("sendLocalUdpMessage", String.class);
         send.setAccessible(true);
         send.invoke(service, body);
+        assertTrue("UI persistence/send lane must reach the eligible target builder",
+                targetBuildStarted.await(6, java.util.concurrent.TimeUnit.SECONDS));
 
         DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
         receiver.receive(received);
