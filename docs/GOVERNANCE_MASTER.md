@@ -1860,3 +1860,20 @@ Path A 使用保持 bound/open、Lease/Generation/Owner 均有效的 DatagramSoc
 边界：没有构造/回传真实 authenticated `chat.ack`，没有验证 ACK 迟到/重复/路径撤销竞态；没有 APK 安装或 ZTE/Note8/Redmi 4X、STA+AP/VPN/漫游实机验证。候选分支包含本批 Android runtime 优化，但生产权威分支运行时代码未修改、未合并；APK 未安装。
 
 状态：`ZL-05B-8_UI_SINGLE_ARGUMENT_DURABLE_SEND_AND_PATH_A_TO_B_VERIFIED / CI_GREEN / AUTHENTICATED_ACK_AND_DEVICE_VALIDATION_PENDING`。
+
+
+## 3.81 ZL-05B-9：真实 UDP authenticated chat.ack 入站与 Outbox 持久化闭环（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD：`bcc27f1cf4ac391b7620035ebc41b0573dde097d`。相对 ZL-05B-8，本批仅新增 Android 测试文件 `TrackingServiceAuthenticatedAckUdpIntegrationTest.java`（232 行）；没有修改候选生产运行时代码，也没有修改生产运行时代码/合并候选。
+
+**真实入站及持久化路径：**测试使用实际绑定的 UDP DatagramSocket，发送端以协议 v2 `LanP2pProtocol.encode()` 生成带 HMAC 的 `chat.ack` 数据报，接收端实际 `DatagramSocket.receive()` 收包后进入生产 `TrackingService.handleSecondaryLanRealtimePacket()` → `handleLanRealtimePacket()` → authenticated decode/dispatch → `captureLanChatAckIngressReceipt()` → `processAuthenticatedLanChatAck()` → `LanChatStore.acknowledge()`。接收端建立当前 Path Version、Resource Owner、Listener Lease 和 Registry Peer Route；有效 ACK 必须匹配 message_id、sender peer ID、目标本机 ID、来源 IP/端口、socket、listener generation、lease 与路径版本。最终断言 SQLite recipient target 被标记 acked，Outbox 达到 all-targets-acked/delivered 状态。
+
+**拒绝与竞态覆盖：**覆盖有效 ACK、重复 ACK 异步处理后状态不回退、认证有效但不属于 recipient snapshot 的 peer ID、同一 peer ID 从未验证来源端口 8889 发来的 ACK，以及 Listener Lease 已撤销后才实际收到的 ACK。既有 `LanChatAckIngressReceiptTest` 另覆盖相反竞态：ACK 在 listener/route 仍有效时已捕获 receipt，随后 listener 撤销，receipt 仅允许该精确 message/peer/endpoint/lease 的 durable ACK mutation 完成，不恢复路由或 dispatch 权限；path-write gate 抢先撤销时 receipt capture 失败。两种时序分别验证，不能将“已捕获后撤销”误判为“撤销后新到 ACK 仍被接受”。
+
+**验证边界：**这是“真实 UDP socket 收包 + 生产 authenticated realtime packet handler + 真实 SQLite Outbox ACK mutation”的服务集成测试；测试在实际 socket receive 后调用生产 package-private packet seam，不是由生产 listener thread 自主执行 receive loop。ACK 数据报由测试端使用同一协议编码器和测试密钥生成，不等于 Android↔Android/Android↔Rescue2 实机互操作，也没有把此前 Path A→Path B 发送测试与本批 ACK 组成同一条双设备端到端会话。未安装 APK，未进行 ZTE/Note8/Redmi 4X、STA+AP/VPN/漫游实机测试。
+
+最终 Actions Run `51237602222`（#4211）终态 `success`，8/8 jobs 全部成功；Python 616 tests / 1 skipped；Windows Socket Binding 14 tests / 1 skipped；Windows/Ubuntu three-node simulator 各 57 tests；Windows/Ubuntu Rescue2 diagnostic reference model 各 15 tests；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 全部成功。Artifact `app-diagnostic-and-slim-apks` ID `17622502309`，834,088 bytes，GitHub artifact ZIP SHA-256 `b3296790c3594a8e39d1fde85ced62bb0e9f7589a58ab5bddfa840f778c8467e`。最终证据对应候选最终 HEAD。
+
+过程记录：Run #4209 因 wrong-source-endpoint 测试夹具接收断言仍固定期待 8887，而该测试实际从 8889 发包，测试在进入生产处理器前失败；随后按实际预期端口参数化接收断言，Run #4210 已全绿。再将重复 ACK 测试改为等待异步处理后检查状态不回退，最终 Run #4211 覆盖此版本并 8/8 全绿。没有放宽生产认证/路径门禁或跳过 Android 测试。
+
+状态：`ZL-05B-9_AUTHENTICATED_UDP_ACK_INGRESS_AND_DURABLE_OUTBOX_ACK_VERIFIED / CI_GREEN / TWO_DEVICE_AND_DEVICE_NETWORK_VALIDATION_PENDING`。
