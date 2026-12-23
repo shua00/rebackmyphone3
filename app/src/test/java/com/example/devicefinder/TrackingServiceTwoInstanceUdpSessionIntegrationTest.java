@@ -164,7 +164,8 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
                 new InetSocketAddress(localAddress, 8888));
 
         // B's real primary listener receives, authenticates, commits Inbox, then emits ACK.
-        DatagramPacket firstAck = receiveFromSenderSocket(8888);
+        DatagramPacket firstAck = receivePacketForSenderSession(
+                8888, "chat.ack", FIRST_MESSAGE_ID);
         assertTrue("receiver Inbox must be durable before its ACK is processed",
                 hasInboxRecord(receiverStore, RECEIVER_ID, SENDER_ID, FIRST_MESSAGE_ID));
         sender.handleSecondaryLanRealtimePacket(senderSocket, firstAck,
@@ -182,7 +183,8 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
                 SECOND_MESSAGE_ID, "service B to service A",
                 new InetSocketAddress(localAddress, 8887));
 
-        DatagramPacket secondMessage = receiveFromSenderSocket(8888);
+        DatagramPacket secondMessage = receivePacketForSenderSession(
+                8888, "chat.message", SECOND_MESSAGE_ID);
         sender.handleSecondaryLanRealtimePacket(senderSocket, secondMessage,
                 android.os.SystemClock.elapsedRealtime(), senderContext);
         // A sends its ACK only after its independent Inbox database commits.
@@ -231,18 +233,23 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
             }
             JSONObject ack = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
                     packet.getLength(), SECRET);
-            assertEquals("ACK must come from the independent receiver Service",
-                    RECEIVER_ID, ack.getString("sender_peer_id"));
-            assertEquals(messageId, ack.getString("message_id"));
             String type = ack.getString("type");
+            // A live listener can emit peer/control traffic alongside the ACK window.
+            // Feed unrelated authenticated packets through the production ingress path,
+            // but count only ACKs bound to this exact message and receiver identity.
+            if (!("chat.fragment.ack".equals(type) || "chat.ack".equals(type))
+                    || !RECEIVER_ID.equals(ack.optString("sender_peer_id", ""))
+                    || !messageId.equals(ack.optString("message_id", ""))) {
+                sender.handleSecondaryLanRealtimePacket(senderSocket, packet,
+                        android.os.SystemClock.elapsedRealtime(), senderContext);
+                continue;
+            }
             if ("chat.fragment.ack".equals(type)) {
                 fragmentAcks.add(ack.getInt("fragment_index"));
-            } else if ("chat.ack".equals(type)) {
+            } else {
                 assertEquals("receiver must report a committed Inbox delivery",
                         "stored", ack.getString("status"));
                 finalAckReceived = true;
-            } else {
-                fail("unexpected packet in long-message ACK session: " + type);
             }
             sender.handleSecondaryLanRealtimePacket(senderSocket, packet,
                     android.os.SystemClock.elapsedRealtime(), senderContext);
@@ -360,13 +367,32 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         assertFalse("retiring the exact listener socket must wake its receive worker", thread.isAlive());
     }
 
-    private DatagramPacket receiveFromSenderSocket(int expectedSourcePort) throws Exception {
-        byte[] buffer = new byte[4096];
-        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-        senderSocket.receive(packet);
-        assertEquals("UDP packet must originate from the other Service's listener port",
-                expectedSourcePort, packet.getPort());
-        return packet;
+    private DatagramPacket receivePacketForSenderSession(int expectedSourcePort,
+            String expectedType, String expectedMessageId) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            byte[] buffer = new byte[4096];
+            DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+            try {
+                senderSocket.receive(packet);
+            } catch (java.net.SocketTimeoutException timeout) {
+                continue;
+            }
+            assertEquals("UDP packet must originate from the other Service's listener port",
+                    expectedSourcePort, packet.getPort());
+            JSONObject envelope = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                    packet.getLength(), SECRET);
+            if (expectedType.equals(envelope.optString("type", ""))
+                    && expectedMessageId.equals(envelope.optString("message_id", ""))) {
+                return packet;
+            }
+            // Do not mistake unrelated peer discovery/control traffic for this session's
+            // message or ACK. Preserve production ingress handling while waiting.
+            sender.handleSecondaryLanRealtimePacket(senderSocket, packet,
+                    android.os.SystemClock.elapsedRealtime(), senderContext);
+        }
+        fail("timed out waiting for " + expectedType + " for message " + expectedMessageId);
+        return null;
     }
 
     private static void sendMessage(LanChatPathDatagramSender sender,
