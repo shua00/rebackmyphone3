@@ -219,21 +219,21 @@ public final class LanP2pProtocol {
                 / LanP2pFragments.RAW_FRAGMENT_BYTES;
         long bytes = 2L + 13L;
         bytes += jsonFieldSize("auth", 66L);
-        bytes += jsonNumberFieldSize("created_at_ms", Long.toString(Long.MAX_VALUE).length());
-        bytes += jsonNumberFieldSize("fragment_count", Integer.toString(maximumFragmentCount).length());
+        bytes += jsonFieldSize("created_at_ms", Long.toString(Long.MAX_VALUE).length());
+        bytes += jsonFieldSize("fragment_count", Integer.toString(maximumFragmentCount).length());
         int maximumBase64Bytes = 4 * ((LanP2pFragments.RAW_FRAGMENT_BYTES + 2) / 3);
         bytes += jsonFieldSize("fragment_data", maximumBase64Bytes + 2L);
-        bytes += jsonNumberFieldSize("fragment_index", Integer.toString(maximumFragmentCount - 1).length());
+        bytes += jsonFieldSize("fragment_index", Integer.toString(maximumFragmentCount - 1).length());
         bytes += jsonFieldSize("message_id", jsonQuotedUtf8Length(messageId));
         bytes += jsonFieldSize("sender_peer_id", jsonQuotedUtf8Length(senderPeerId));
         bytes += jsonFieldSize("sender_peer_type", jsonQuotedUtf8Length("android"));
         bytes += jsonFieldSize("service_id", jsonQuotedUtf8Length("android-main"));
         bytes += jsonFieldSize("sha256", 66L);
         bytes += jsonFieldSize("target_peer_id", jsonQuotedUtf8Length(maxPeerIdBudgetProbe()));
-        bytes += jsonNumberFieldSize("total_bytes",
+        bytes += jsonFieldSize("total_bytes",
                 Integer.toString(LanP2pFragments.MAX_MESSAGE_BYTES).length());
         bytes += jsonFieldSize("type", jsonQuotedUtf8Length("chat.fragment"));
-        bytes += jsonNumberFieldSize("v", Integer.toString(VERSION).length());
+        bytes += jsonFieldSize("v", Integer.toString(VERSION).length());
         if (bytes <= 0L || bytes > MAX_DATAGRAM_BYTES) {
             throw new IllegalArgumentException(
                     "Worst-case authenticated fragment envelope exceeds UDP limit");
@@ -241,11 +241,8 @@ public final class LanP2pProtocol {
         return (int) bytes;
     }
 
+    /** valueBytes is the already-encoded JSON value, including quotes for strings. */
     private static long jsonFieldSize(String key, long valueBytes) {
-        return key.length() + 3L + valueBytes;
-    }
-
-    private static long jsonNumberFieldSize(String key, long valueBytes) {
         return key.length() + 1L + valueBytes;
     }
 
@@ -277,7 +274,7 @@ public final class LanP2pProtocol {
      * The general peer-ID schema remains independently bounded at MAX_PEER_ID_BYTES.
      */
     public static String maxPeerIdBudgetProbe() {
-        final int fragmentEnvelopeIdentityBytes = 97;
+        final int fragmentEnvelopeIdentityBytes = 101;
         StringBuilder probe = new StringBuilder(fragmentEnvelopeIdentityBytes);
         for (int i = 0; i < fragmentEnvelopeIdentityBytes; i++) probe.append('"');
         return probe.toString();
