@@ -64,3 +64,14 @@
 - **证据：** Batch B 候选 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；CI #4284；验收见 docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。
 - **限制：** 虚拟时间测试只验证 planner 策略；未验证 Android Service 实际 timer 的 wall-clock 行为、真机资源或能耗。跨项目状态仍为候选。
 - **关联：** FP-DF-003、TP-DF-005、RA-DF-003、DR-DF-004。
+
+## DR-DF-006 — 认证包缓存必须按收件人隔离、校验完整身份并严格有界
+
+- **类别/状态：** Design Rule / PROJECT_VALIDATED（Device Finder Batch C，E2 + CI）；GENERALIZED 候选，尚无其他项目采用/独立验证。
+- **规则：** 缓存已认证/已签名的网络包时，key至少包含所有影响认证内容的身份维度。本项目为messageId×peerId；命中再校验sender、recipient、messageId、body和稳定createdAt。
+- **禁止：** 不得跨recipient复用包含target identity/HMAC的packet bytes；不得仅按messageId缓存；不得把可变byte[]或不完整分片集合视为安全缓存命中。
+- **资源约束：** 必须同时限制entry数量、估算字节数和TTL；采用有界LRU/惰性过期，不为缓存新增常驻worker或高频清理timer。Service/process owner销毁时清理进程内优化缓存。
+- **降级：** miss、identity mismatch、expiry、eviction、process restart必须安全重建；缓存不能成为Outbox、ACK bitmap或持久化消息的唯一来源。
+- **证据：** 候选HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；CI #4288；验收见 docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
+- **限制：** 当前为本项目E2策略/真实builder测试；跨项目状态仍为候选。
+- **关联：** FP-DF-004、TP-DF-006、RA-DF-004、DR-DF-005。
