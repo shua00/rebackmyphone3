@@ -621,7 +621,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
             if ("chat.fragment.ack".equals(decoded.optString("type"))
                     && messageId.equals(decoded.optString("message_id"))
                     && expectedIndex == decoded.optInt("fragment_index", -1)
-                    && receiverDeviceId.equals(decoded.optString("sender_id"))) return;
+                    && receiverDeviceId.equals(decoded.optString("sender_peer_id"))) return;
         }
         throw new AssertionError("timed out waiting for durable receiver fragment ACK index="
                 + expectedIndex + " message=" + messageId);
