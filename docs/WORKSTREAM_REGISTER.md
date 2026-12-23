@@ -777,3 +777,16 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 - 证据：缓存策略单测、真实TrackingService builder/HMAC decode集成、源码契约、完整CI；无真实ACK ingress到UDP continuation的E3端到端复测、E4/E5、真机、CPU/能耗测量。
 - 生产分支仅同步文档，不合并runtime。Batch D FileLogger I/O仍ACTIVE；WS-ZL-03不关闭。
 - 正式验收：docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
+
+## 44. ZL-03 Batch D FileLogger 批量I/O与清理节流候选验证完成（2026-12-23）
+
+- 候选：`test/zl03-batch-d-20261223`；最终HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；生产基线 `bd3ff1653e36e8661e55796d92b4b9e4df7754b5`。
+- 修复：单线程writer上的100ms一次性合并调度；FIFO bounded queue；最多64 records/约64KiB estimated retained memory per batch；writer线程UTF-8编码；正常batch一次open/append/flush/close；retention cleanup每进程首次成功batch执行，后续每24h至多一次。
+- Queue cap：2048 records或1MiB估算保留内存；过载drop oldest并累计marker；Logcat与50条memory snapshot即时路径不变。
+- 保留：5MiB active file、unique archive、day rollover、7-day retention、archive失败保留源文件。
+- 最终CI #4294 / `51287307293`：8/8 success；Python613（1 skipped）、Windows Socket Binding14（1 skipped）、三节点Win/Ubuntu各57、Rescue2 Win/Ubuntu各15、Android unit/debug/slim release success。
+- Artifact `17643298078`，832,566 bytes；未安装。
+- 成本：4 files，+408/-62；FileLogger +249/-59；FileLogger tests +146/-2；DiagnosticExecutor test stabilization +12/-1；workflow +1。
+- 证据：文件系统E2 batch/open/flush/FIFO、队列异步顺序、轮转、retention cadence、完整CI；无设备I/O、CPU/能耗、queue overflow field frequency或E4/E5。
+- 生产分支仅同步文档；不合并runtime。ZL-03转入跨批次集成评审。
+- 正式验收：`docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
