@@ -312,3 +312,10 @@ ACK latch 当前从真实 `dispatchEndpoints` 派生。未来按预编码资格�
 候选 `TrackingService` 已把原固定目标路由解析循环抽取为 `resolveLanChatTargetRoutes()`，返回只读包装的 `LanChatTargetRouteSnapshot`。规则保持原样：优先选当前 path-scoped RouteBinding 并检查 registry current；只有严格单监听器兼容路径满足当前 socket/lease/generation、持久化验证路由、同子网策略时才接受 SQLite endpoint。此抽取没有改变发现/challenge顺序和真实发送边界的最终校验。
 
 审计特别确认快照当前仍在预编码完成之后调用。因此它目前是规则集中化，不是性能修复；无路由目标仍会在前面构建数据包/分片。ACK 等待集合尚未随预编码资格过滤。底层选择器/缓存策略/Path Registry 测试已有覆盖，但无本次服务级快照测试。测试/CI/APK/设备均未运行/验证。候选 HEAD `b4c8693b670550f1d9741f5746975a8b64f6ebc2`；生产运行时代码未改。
+
+
+## 14. ZL-05B-3：构建前目标准入接入
+
+候选 `TrackingService` 已把路由快照解析移到固定目标预编码之前。每个目标必须同时满足：当前路由候选存在、目标未 ACK（快照和构建前二次读取）、重试预算未耗尽、端点变化或既有退避时间已到，才构建短包/长消息分片。构建后只将实际准入目标的 endpoint/RouteBinding 放入只读快照，发送阶段 ACK 等待集合来自该集合，避免等待未发送目标。
+
+空目标首次发现广播仍按原逻辑；固定目标 directed challenge 和 discovery 仍执行。最终 `markAttempt()`、RouteBinding/Lease/socket generation 校验保持。新增混合目标策略测试：一条有效目标应准入，四类无路由/退避/ACK/预算耗尽目标应被排除。测试尚未运行，CI push 查询 0 runs，build.yml 不含候选分支，APK/设备未验证。候选 HEAD `75b0490fdfe7eb7f11b09633945a3183442f24b9`；生产运行时代码未改。
