@@ -87,9 +87,12 @@ final class E4CrossProcessSessionHarness {
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
         String expectedFingerprint = listenerPathFingerprint(path);
-        if (!isCurrentBoundPrimaryPath(path)) {
-            invoke("requestRescueListenerRestart",
-                    new Class<?>[]{String.class}, "e4-cross-process-receiver-setup");
+        if (!isCurrentBoundPrimaryPath(path)
+                && field("activeLanChatListenerInstance") == null
+                && Boolean.FALSE.equals(field("isListeningForRescue"))) {
+            // The production refresh already retires a stale active Listener. Only
+            // start one here when no primary Listener attempt is currently owned.
+            invoke("triggerRescueListener", new Class<?>[0]);
         }
         LanChatListenerRuntime runtime = listenerRuntime();
         LanChatPathRegistry registry = pathRegistry();
