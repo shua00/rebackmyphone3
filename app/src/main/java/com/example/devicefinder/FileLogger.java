@@ -186,6 +186,12 @@ public class FileLogger {
         }
     }
 
+    static boolean isDrainScheduledForTests() {
+        synchronized (LOG_LOCK) {
+            return drainScheduled;
+        }
+    }
+
     static void drainPendingLogsForTests(Context context) {
         drainPendingLogs(context);
     }
