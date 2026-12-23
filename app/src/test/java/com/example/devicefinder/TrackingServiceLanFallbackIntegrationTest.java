@@ -500,6 +500,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
             sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
                     longMessageId, 8);
             awaitFragmentBitmap(longMessageId, "111111111");
+            // TS 2026-12-23 B3.1-C: receivePeerFragment deliberately consumes and drops
+            // the first final chat.ack while waiting for this probe, modeling UDP ACK loss.
+            // The receiver must therefore recognize its durable Inbox row and retransmit final ACK.
             JSONObject completionProbe = receivePeerFragment(peerSocket, longMessageId, 8);
             assertEquals("the sender must probe completion by repeating the last fragment",
                     8, completionProbe.getInt("fragment_index"));
