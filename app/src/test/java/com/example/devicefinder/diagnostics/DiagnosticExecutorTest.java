@@ -216,7 +216,7 @@ public class DiagnosticExecutorTest {
         slot.release();
     }
 
-    @Test public void ioAndSecurityFailuresHaveDifferentStableCodes() {
+    @Test public void ioAndSecurityFailuresHaveDifferentStableCodes() throws Exception {
         for (Exception failure : Arrays.asList(new IOException("socket"), new SecurityException("auth"))) {
             DiagnosticExecutor.TestCase probe = new DiagnosticExecutor.TestCase(
                     "case_" + failure.getClass().getSimpleName(),
