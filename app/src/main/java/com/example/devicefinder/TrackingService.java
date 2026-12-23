@@ -7329,6 +7329,7 @@ public class TrackingService extends Service implements LocationListener {
      * may reopen one bounded epoch after the persisted cooldown. waiting_peers stays frozen.
      */
     private void scheduleLanChatRetryFromOutbox() {
+        // TS 2026-12-23: wake from the earliest route-backed target deadline; offline targets are event-driven.
         // The active batch re-arms the scheduler from its finally block after releasing this guard.
         if (serviceDestroyed || lanChatRetryInFlight.get() || lanChatRetryWakeScheduled.get()) return;
         if (!hasUsableWifiLanPath()) return;
