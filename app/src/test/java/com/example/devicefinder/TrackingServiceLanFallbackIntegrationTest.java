@@ -249,6 +249,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 8, legacyBuilds.size());
         assertEquals("legacy prebuild would encode 4 complete 7-fragment sets",
                 28, legacyFragmentPackets.get());
+        // The legacy reference helper invokes the real builder and therefore warms this service's cache.
+        ((LanChatFragmentPacketCache) getField(service, "lanChatFragmentPacketCache")).clear();
 
         java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
         java.util.concurrent.CountDownLatch fragmentBuildStarted = new java.util.concurrent.CountDownLatch(1);
