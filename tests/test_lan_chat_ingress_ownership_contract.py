@@ -234,7 +234,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
     def test_ack_timeout_does_not_claim_immediate_alternate_path_dispatch(self):
         completion = self._method(
             "private void completeLanChatAckWindow(",
-            "private boolean tryLanChatFallbackDispatch(",
+            "boolean handleLanChatPrimaryDispatchFailure(",
         )
         self.assertNotIn("tryLanChatFallbackDispatch(", completion)
         self.assertIn("requestLanChatRetryPlan()", completion)
