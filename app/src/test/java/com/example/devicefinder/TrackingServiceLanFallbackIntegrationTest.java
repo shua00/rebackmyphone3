@@ -8,6 +8,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 
@@ -41,6 +42,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
     @Before
     public void setUp() throws Exception {
+        // Each service test owns a clean durable Outbox; stale rows must not consume its retry budget.
+        RuntimeEnvironment.getApplication().deleteDatabase("lan_p2p_delivery.db");
         controller = Robolectric.buildService(TrackingService.class).create();
         service = controller.get();
         store = (LanChatStore) getField(service, "lanChatStore");
