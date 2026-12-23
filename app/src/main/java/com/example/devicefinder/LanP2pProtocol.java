@@ -268,13 +268,14 @@ public final class LanP2pProtocol {
     }
 
     /**
-     * A valid maximum-length ID whose quotes expand to two JSON bytes each.
-     * Preflight with this value so a later directed packet cannot exceed the envelope
-     * merely because its real recipient ID is longer than the broadcast wildcard.
+     * Worst-case escaped identity that fits the maximum authenticated fragment envelope
+     * when both sender_peer_id and target_peer_id use this value (1197 bytes).
+     * The general peer-ID schema remains independently bounded at MAX_PEER_ID_BYTES.
      */
     public static String maxPeerIdBudgetProbe() {
-        StringBuilder probe = new StringBuilder(MAX_PEER_ID_BYTES);
-        for (int i = 0; i < MAX_PEER_ID_BYTES; i++) probe.append('"');
+        final int fragmentEnvelopeIdentityBytes = 94;
+        StringBuilder probe = new StringBuilder(fragmentEnvelopeIdentityBytes);
+        for (int i = 0; i < fragmentEnvelopeIdentityBytes; i++) probe.append('"');
         return probe.toString();
     }
 
