@@ -87,7 +87,7 @@ final class E4CrossProcessSessionHarness {
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
         pathLifecycle().reconcileCompletePlan(allPaths(plan));
-        String fingerprint = path.diagnosticFingerprint();
+        String expectedFingerprint = listenerPathFingerprint(path);
         if (!isCurrentBoundPrimaryPath(path)) {
             invoke("requestRescueListenerRestart",
                     new Class<?>[]{String.class}, "e4-cross-process-receiver-setup");
@@ -95,8 +95,10 @@ final class E4CrossProcessSessionHarness {
         LanChatListenerRuntime runtime = listenerRuntime();
         LanChatPathRegistry registry = pathRegistry();
 
-        LanChatListenerRuntime.Lease lease = awaitPrimaryListener(path, fingerprint, runtime);
+        LanChatListenerRuntime.Lease lease = awaitPrimaryListener(path, expectedFingerprint, runtime);
         DatagramSocket socket = lease.socket;
+        String fingerprint = (String) field("rescueSocketPathFingerprint");
+        if (fingerprint == null || fingerprint.isEmpty()) fingerprint = expectedFingerprint;
         long now = SystemClock.elapsedRealtime();
         if (registry.recordVerifiedPeer(service.e4PeerId(), fingerprint,
                 new InetSocketAddress(path.localAddress, SENDER_ACK_PORT), now,
@@ -119,7 +121,7 @@ final class E4CrossProcessSessionHarness {
         awaitStartupInitialization();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
-        String fingerprint = path.diagnosticFingerprint();
+        String fingerprint = listenerPathFingerprint(path);
         LanPathLifecycle lifecycle = pathLifecycle();
         lifecycle.reconcileCompletePlan(allPaths(plan));
         LanChatListenerRuntime runtime = listenerRuntime();
@@ -346,6 +348,15 @@ final class E4CrossProcessSessionHarness {
         }, "E4-Production-ACK-Ingress");
         ackReceiverThread.setDaemon(true);
         ackReceiverThread.start();
+    }
+
+    private String listenerPathFingerprint(LanNetworkPath path) throws Exception {
+        if (path.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE) {
+            return path.diagnosticFingerprint();
+        }
+        String wifiFingerprint = (String) field("wifiLanFingerprint");
+        return wifiFingerprint == null || wifiFingerprint.isEmpty()
+                ? path.diagnosticFingerprint() : wifiFingerprint;
     }
 
     private boolean isCurrentBoundPrimaryPath(LanNetworkPath path) throws Exception {
