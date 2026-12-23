@@ -260,6 +260,7 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         assertTrue("final authenticated chat.ack must return over the real UDP socket",
                 finalAckReceived);
         awaitOutboxDelivered(senderStore, messageId, RECEIVER_ID);
+        awaitFragmentAckBitmap(senderStore, messageId, RECEIVER_ID, "111111111");
         assertEquals("sender's durable fragment bitmap must cover all nine fragments",
                 "111111111", senderStore.loadTargetFragmentAckBitmap(messageId, RECEIVER_ID));
 
@@ -427,6 +428,18 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         }
         assertTrue("independent receiver SQLite Inbox was not committed",
                 hasInboxRecord(store, receiverId, senderId, messageId));
+    }
+
+    private static void awaitFragmentAckBitmap(LanChatStore store,
+            String messageId, String targetPeerId, String expectedBitmap) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (expectedBitmap.equals(
+                    store.loadTargetFragmentAckBitmap(messageId, targetPeerId))) return;
+            Thread.sleep(10L);
+        }
+        assertEquals("fragment ACKs received over UDP must become durable in the Outbox",
+                expectedBitmap, store.loadTargetFragmentAckBitmap(messageId, targetPeerId));
     }
 
     private static void awaitOutboxDelivered(LanChatStore store,
