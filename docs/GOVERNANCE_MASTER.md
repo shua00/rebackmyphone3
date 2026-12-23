@@ -1751,3 +1751,10 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 候选分支 `test/zl04-target-admission-20261223` 已新增 `LanP2pProtocol.DatagramTooLargeException`，仅在编码完成且 UTF-8 数据报字节数超过 `MAX_DATAGRAM_BYTES` 时抛出。`TrackingService` 的广播与定向消息预编码路径现在仅捕获该专用异常并回退到 `chat.fragment`；协议类型/字段/Unicode/认证等其他异常不再触发分片回退。新增 `LanP2pProtocolDatagramLimitTest` 覆盖有效超限消息与无效协议类型两类边界。
 
 候选 HEAD：`674b440ead1cac4929d23a901d891a34a9ecedd0`（相对 ZL-04 基线 7 commits ahead，7 files changed）。源码回读确认两处回退均使用专用异常，未发现残留 `catch (Exception oversizedSinglePacket)`。测试已添加但尚未执行；CI、APK、设备均未验证。生产运行时代码未修改。状态：`ZL-05B-1_CODE_ADDED / TESTS_NOT_RUN / CI_NOT_RUN / DEVICE_NOT_VERIFIED`。
+
+
+## 3.72 ZL-05B-2：实际路由资格解析抽取（2026-12-23）
+
+候选 `test/zl04-target-admission-20261223` 已把 `TrackingService` 原发送路径中的固定目标路由解析抽取为 `resolveLanChatTargetRoutes()`，返回防修改包装的 `LanChatTargetRouteSnapshot`（端点、RouteBinding、真实路径验证目标集合）。抽取保留原规则：`LanAdaptiveRouteSelector.selectPrimaryBinding()` + `lanChatPathRegistry.isCurrentBinding()`；只有严格单 unicast listener、当前 socket/generation/lease、同路径/子网且 `store.hasFreshVerifiedPeerRoute()` 成立时，才允许 `LanChatCachedRoutePolicy.isEligible()` 缓存端点作为聊天候选。快照只供准入参考，真实发送仍需原有边界二次校验。
+
+重要限制：当前调用点仍在 `transmitLocalUdpMessageInternal()` 的原路由解析位置，晚于 `transmitLocalUdpMessage()` 的单包/分片预构建。因此本步骤只是抽取和集中路由资格规则，尚未提前到昂贵构建之前，尚未抑制任何无路由目标的预编码，也未校准 ACK 等待集合。现有 `LanAdaptiveRouteSelectorTest`、`LanChatCachedRoutePolicyTest`、`LanChatPathRegistryTest` 覆盖其底层选择器/缓存策略/绑定生命周期，但本次未新增服务级快照集成测试；测试/CI/APK/设备均未执行。候选 HEAD：`b4c8693b670550f1d9741f5746975a8b64f6ebc2`。生产运行时代码未改。状态：`ZL-05B-2_ROUTE_RESOLUTION_EXTRACTED / NOT_YET_PREBUILD_ADMISSION`。
