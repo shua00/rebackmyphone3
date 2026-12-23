@@ -412,3 +412,83 @@ public class LanChatTargetDatagramDispatcherTest {
     }
 
 }
+
+    @Test
+    public void failedPrimaryLeaseSelectsVerifiedFallbackAndSendsRealUdpDatagram() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        DatagramSocket receiver = new DatagramSocket(0, loopback);
+        DatagramSocket primarySocket = new DatagramSocket(0, loopback);
+        DatagramSocket fallbackSocket = new DatagramSocket(0, loopback);
+        receiver.setSoTimeout(2500);
+        String messageId = "path-a-to-path-b-real-udp";
+        String peerId = "android-fallback-peer";
+        InetAddress primaryAddress = InetAddress.getByName("192.168.50.11");
+        InetAddress fallbackAddress = InetAddress.getByName("192.168.50.12");
+        Map<String, InetSocketAddress> recipients = new LinkedHashMap<>();
+        recipients.put(peerId, new InetSocketAddress(primaryAddress, 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                messageId, "desktop-peer", "fallback integration body", 12345L, recipients));
+        assertTrue(store.markAttempt(messageId, peerId, "192.168.50.11:8888", ""));
+
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanChatListenerRuntime.Lease primaryLease = runtime.register("path-a", primarySocket, 1L);
+        LanChatListenerRuntime.Lease fallbackLease = runtime.register("path-b", fallbackSocket, 2L);
+        long verifiedAt = 10_000L;
+        registry.recordVerifiedPeer(peerId, "path-a",
+                new InetSocketAddress(primaryAddress, 8888), verifiedAt, verifiedAt + 120_000L);
+        registry.recordVerifiedPeer(peerId, "path-b",
+                new InetSocketAddress(fallbackAddress, 8888), verifiedAt, verifiedAt + 120_000L);
+
+        LanChatPathRegistry.RouteBinding primary = LanAdaptiveRouteSelector.selectPrimaryBinding(
+                registry, peerId, "path-a", verifiedAt + 1L);
+        assertNotNull(primary);
+        assertEquals("path-a", primary.route.pathFingerprint);
+
+        // Simulate the actual Path A send failure: its socket is closed before fallback selection.
+        primarySocket.close();
+        assertFalse(primaryLease.isSocketUsable());
+        java.util.List<LanChatPathRegistry.RouteBinding> fallbacks =
+                LanAdaptiveRouteSelector.selectFallbackBindings(
+                        registry, peerId, primary, "path-a", verifiedAt + 2L,
+                        LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES);
+        assertEquals(1, fallbacks.size());
+        LanChatPathRegistry.RouteBinding fallback = fallbacks.get(0);
+        assertEquals("path-b", fallback.route.pathFingerprint);
+        assertTrue(registry.isCurrentBinding(fallback));
+        assertTrue(runtime.isCurrent(fallbackLease));
+        assertTrue(store.markAttempt(messageId, peerId, "192.168.50.12:8888", "primary-path-failed"));
+
+        LanChatDispatchContext fallbackContext = LanChatDispatchContext.capture(
+                runtime, fallbackSocket, "path-b", fallbackLease.generation);
+        assertNotNull(fallbackContext);
+        assertTrue(fallbackContext.isCurrent());
+        LanPathLifecycle lifecycle = new LanPathLifecycle("fallback-real-udp");
+        LanChatPathDatagramSender pathSender =
+                new LanChatPathDatagramSender(new LanDispatchGate("fallback-real-udp"), lifecycle);
+        LanChatTargetDatagramDispatcher dispatcher = new LanChatTargetDatagramDispatcher(
+                new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
+                        new LanChatTargetDispatchCoordinator.TargetState() {
+                            @Override public boolean isTargetAcked(String id, String peer) {
+                                return store.isTargetAcked(id, peer);
+                            }
+                            @Override public boolean isTargetFragmentAcked(String id, String peer, int index) {
+                                return store.isTargetFragmentAcked(id, peer, index);
+                            }
+                        }));
+        byte[] payload = "fallback-path-b-datagram".getBytes(StandardCharsets.UTF_8);
+        DatagramPacket outbound = new DatagramPacket(
+                payload, payload.length, loopback, receiver.getLocalPort());
+        assertTrue(dispatcher.dispatchIfPending(messageId, peerId, -1, false,
+                () -> pathSender.send(fallbackContext, outbound)));
+
+        DatagramPacket inbound = new DatagramPacket(new byte[128], 128);
+        receiver.receive(inbound);
+        assertEquals("fallback-path-b-datagram",
+                new String(inbound.getData(), inbound.getOffset(), inbound.getLength(), StandardCharsets.UTF_8));
+        assertFalse("Path A must remain closed", primaryLease.isSocketUsable());
+        assertTrue("Path B lease must remain current", fallbackContext.isCurrent());
+
+        receiver.close();
+        fallbackSocket.close();
+    }
