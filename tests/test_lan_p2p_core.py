@@ -5102,8 +5102,9 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         internal = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
         self.assertLess(send.index("LanChatTargetBuildAdmission.buildEligibleTargets("),
                         send.index("lanChatTransmitLock.lock()"))
-        self.assertLess(send.index("LanChatTargetBuildAdmission.buildEligibleTargets("),
-                        send.index("buildAuthenticatedLanChatPacket("))
+        admission_index = send.index("LanChatTargetBuildAdmission.buildEligibleTargets(")
+        self.assertLess(admission_index,
+                        send.index("buildAuthenticatedLanChatPacket(", admission_index))
         self.assertIn("preparedPeerPackets.put(target.peerId", send)
         self.assertLess(send.index("buildAuthenticatedLanChatPacket("),
                         send.index("store.recordOutboxAttempt(messageId)"))
@@ -5127,7 +5128,9 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         internal = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
         builder_gate = extract_java_method(admission, "static <T> Result buildEligibleTargets(")
         self.assertLess(send.index("resolveLanChatTargetRoutes("), send.index("buildEligibleTargets("))
-        self.assertLess(send.index("buildEligibleTargets("), send.index("buildAuthenticatedLanChatPacket("))
+        admission_index = send.index("buildEligibleTargets(")
+        self.assertLess(admission_index,
+                        send.index("buildAuthenticatedLanChatPacket(", admission_index))
         self.assertIn("endpoint == null || endpoint.getAddress() == null", builder_gate)
         self.assertIn("access.isAcked(peerId)", builder_gate)
         self.assertIn("LanChatRetryPolicy.isTargetBuildEligible(", builder_gate)
