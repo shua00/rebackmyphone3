@@ -49,6 +49,38 @@ public class LanP2pFragmentsTest {
         assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody(Character.toString((char) 0xDC00)));
     }
 
+    @Test public void protocolPreflightReportsExactUtf8AndFragmentBoundaries() {
+        LanP2pFragments.Preflight shortBody = LanP2pFragments.preflightMessageBody(repeat('a', 300));
+        assertEquals(300, shortBody.totalBytes);
+        assertEquals(1, shortBody.fragmentCount);
+        assertFalse(shortBody.fragmented);
+        LanP2pFragments.Preflight longBody = LanP2pFragments.preflightMessageBody(repeat('b', 301));
+        assertEquals(301, longBody.totalBytes);
+        assertEquals(2, longBody.fragmentCount);
+        assertTrue(longBody.fragmented);
+        assertEquals(4, LanP2pFragments.preflightMessageBody("🙂").totalBytes);
+    }
+
+    @Test public void preparedMessageIsImmutableAndMatchesLegacySplitWirePayload() throws Exception {
+        String body = repeat('中', 401);
+        LanP2pFragments.PreparedMessage prepared = LanP2pFragments.prepare(body);
+        List<LanP2pFragments.Fragment> split = LanP2pFragments.split(body);
+        assertEquals(prepared.totalBytes, prepared.fragments.get(0).totalBytes);
+        assertEquals(prepared.fragmentCount, split.size());
+        assertEquals(prepared.sha256, split.get(0).sha256);
+        for (int i = 0; i < split.size(); i++) {
+            assertEquals(split.get(i).base64Data, prepared.fragments.get(i).base64Data);
+            assertEquals(split.get(i).index, prepared.fragments.get(i).index);
+        }
+        assertEquals(body, LanP2pFragments.assemble(prepared.fragments));
+        try {
+            prepared.fragments.clear();
+            fail("prepared fragment payload must be immutable");
+        } catch (UnsupportedOperationException expected) {
+            // expected
+        }
+    }
+
     @Test public void utf8BodySplitsAndReassemblesOutOfOrder() throws Exception {
         StringBuilder body = new StringBuilder();
         for (int i = 0; i < 240; i++) body.append("设备🙂-").append(i).append('|');
