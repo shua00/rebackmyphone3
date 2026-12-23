@@ -25,4 +25,4 @@
 - **适用范围：** 多组件/多进程/分布式系统测试设计；具体 ACK 绑定字段依协议和系统架构映射。
 - **限制：** 本案例为两个独立 TrackingService 对象、身份和 SQLite 文件的同进程 E3 真实 UDP 集成；一个 ingress 使用测试持有的 UDP/8887 socket 并调用生产 authenticated handler。它不是 E4 独立 OS 进程，也不是 E5 实体设备。
 - **跨项目状态：** GENERALIZED（候选通用规则）；尚无其他项目采用或独立验证证据。
-- **关联：** `FAILURE_PATTERNS.md#FP-DF-002`；`TEST_PATTERNS.md#TP-DF-002`。
+- **关联：** `TEST_PATTERNS.md#TP-DF-002`。
