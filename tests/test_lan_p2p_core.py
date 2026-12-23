@@ -2598,7 +2598,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("verifiedChatPeerSeen.remove(peerId)", cleanup)
         self.assertNotIn("lastPeerDiscoveryAt = 0L;\n                for (String peerId", cleanup)
         self.assertIn("保留已验证路由并触发有界路由刷新", cleanup)
-        self.assertIn("if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0)", cleanup)
+        self.assertIn("if (hadUdpDispatchAttempt || routeCandidatePeerCount == 0)", cleanup)
         self.assertIn("requestLanChatRetryPlan()", cleanup)
         self.assertNotIn("retryPendingLanChatMessages(false)", cleanup)
         self.assertIn("now - e.getValue() > 120_000L", send)
@@ -2627,7 +2627,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("verifiedChatPeers.isEmpty() || lastPeerDiscoveryAt", send)
         self.assertIn("expiredPeerRouteRemoved && verifiedChatPeers.isEmpty()", send)
         cleanup = extract_java_method(source, "private void completeLanChatAckWindow(")
-        fixed_target_retry = cleanup[cleanup.index("if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0)"):]
+        fixed_target_retry = cleanup[cleanup.index("if (hadUdpDispatchAttempt || routeCandidatePeerCount == 0)"):]
         self.assertIn("requestRouteRefresh = true", fixed_target_retry)
         self.assertNotIn("lastPeerDiscoveryAt = 0L", fixed_target_retry)
 
@@ -4616,7 +4616,7 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
         self.assertIn("hadUdpDispatchAttempt.set(true)", send)
         empty_recipient_burst = complete[:complete.index("} else if (persistedAllTargetsAcked)")]
         self.assertIn("lastPeerDiscoveryAt = 0L", empty_recipient_burst)
-        fixed_target_retry = complete[complete.index("if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0)"):]
+        fixed_target_retry = complete[complete.index("if (hadUdpDispatchAttempt || routeCandidatePeerCount == 0)"):]
         self.assertNotIn("lastPeerDiscoveryAt = 0L", fixed_target_retry)
         self.assertIn("requestRouteRefresh = true", fixed_target_retry)
         self.assertIn("requestLanChatRetryPlan()", complete)
