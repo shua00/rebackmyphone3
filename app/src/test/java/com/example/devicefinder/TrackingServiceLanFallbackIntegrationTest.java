@@ -593,8 +593,13 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 receiverSocket.getLocalAddress(), receiverSocket.getLocalPort()));
         DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
         receiverSocket.receive(received);
-        service.handleSecondaryLanRealtimePacket(receiverSocket, received,
+        boolean handled = service.handleSecondaryLanRealtimePacket(receiverSocket, received,
                 android.os.SystemClock.elapsedRealtime(), receiverIngress);
+        System.err.println("B3.1-C reverse receive index=" + outgoingFragment.getInt("fragment_index")
+                + " source=" + received.getAddress().getHostAddress() + ":" + received.getPort()
+                + " bytes=" + received.getLength() + " handled=" + handled
+                + " ingressCurrent=" + receiverIngress.isCurrent()
+                + " pathBDelivered=" + ((RedirectingDatagramSocket) receiverSocket).deliveredPayloadCount());
     }
 
     private static void receiveReceiverFragmentAck(DatagramSocket peerSocket,
@@ -609,6 +614,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
             }
             JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
                     packet.getLength(), "your_private_secret_key");
+            System.err.println("B3.1-C peer inbound type=" + decoded.optString("type")
+                    + " message=" + decoded.optString("message_id")
+                    + " index=" + decoded.optInt("fragment_index", -1)
+                    + " sender=" + decoded.optString("sender_id"));
             if ("chat.fragment.ack".equals(decoded.optString("type"))
                     && messageId.equals(decoded.optString("message_id"))
                     && expectedIndex == decoded.optInt("fragment_index", -1)
