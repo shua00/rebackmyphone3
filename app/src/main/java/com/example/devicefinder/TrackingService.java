@@ -9015,7 +9015,8 @@ public class TrackingService extends Service implements LocationListener {
                 verifiedRoutePeerIds.add(target.peerId);
                 continue;
             }
-            // A SQLite endpoint is chat-eligible only under the existing strict single-listener gate.
+            // The SQLite endpoint is a directed-challenge candidate by default; it is chat-eligible
+            // only under the existing strict single-listener gate and fresh path-bound verification.
             LanChatListenerRuntime.Lease cachedLease = preferredChatPath == null
                     ? null : lanChatListenerRuntime.get(preferredChatPath);
             LanChatListenerPathPlan cachedPlan = lanChatListenerPathPlan;
