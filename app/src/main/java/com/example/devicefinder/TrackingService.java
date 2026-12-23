@@ -11360,7 +11360,7 @@ public class TrackingService extends Service implements LocationListener {
         if (lanChatSendExecutor != null) lanChatSendExecutor.shutdown();
         if (lanChatControlExecutor != null) lanChatControlExecutor.shutdown();
         if (lanChatAckExecutor != null) lanChatAckExecutor.shutdown();
-        if (lanChatFragmentPayloadCache != null) lanChatFragmentPayloadCache.clear();
+        if (lanChatFragmentPayloadCache != null) lanChatFragmentPayloadCache.close();
         if (lanChatFragmentSendExecutor != null) lanChatFragmentSendExecutor.shutdown();
         if (lanChatPeerExecutor != null) lanChatPeerExecutor.shutdown();
         if (lanChatProbeExecutor != null) lanChatProbeExecutor.shutdown();
