@@ -11428,7 +11428,8 @@ public class TrackingService extends Service implements LocationListener {
         // ★ 强力补丁 6：服务销毁时，拔掉所有定时和自愈消息，防幽灵唤醒
         handler.removeMessages(MSG_RETRY_RESCUE_LISTENER);
         handler.removeCallbacksAndMessages(null);
-        cancelLanChatOutboxWake();
+        // Permanently revoke this Service instance's wake timer before scheduler shutdown.
+        lanChatOutboxWakeTimer.close();
         synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.clear(); }
 
         if (startupThread != null) {
