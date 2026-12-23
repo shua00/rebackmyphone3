@@ -765,6 +765,8 @@ public class TrackingService extends Service implements LocationListener {
                     },
                     new ThreadPoolExecutor.AbortPolicy()
             );
+    private final LanChatFragmentPayloadCache lanChatFragmentPayloadCache =
+            new LanChatFragmentPayloadCache();
     private final java.util.Set<String> activeLanChatFragmentAdvances =
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
@@ -7099,10 +7101,8 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.Map<String, byte[]> preparedPeerPackets = new java.util.HashMap<>();
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets =
                     new java.util.HashMap<>();
-            // One immutable UTF-8/SHA-256/Base64 payload is shared by every recipient.
-            // Authenticated JSON/HMAC datagrams remain target-specific and are never shared.
-            final LanP2pFragments.PreparedMessage[] preparedFragmentPayload =
-                    new LanP2pFragments.PreparedMessage[1];
+            // Message-scoped fragment payload is reused across recipients and ACK windows.
+            // Only authenticated JSON/HMAC datagrams remain target-specific.
             final LanChatTargetRouteSnapshot preparedRouteSnapshot;
             int pendingSnapshotTargets = 0;
             for (LanChatStore.Target target : preparedTargets) {
@@ -7122,10 +7122,10 @@ public class TrackingService extends Service implements LocationListener {
                         preparedBroadcastFragments = null;
                     } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
                         preparedBroadcastData = null;
-                        preparedFragmentPayload[0] = LanP2pFragments.prepare(message);
                         preparedBroadcastFragments = buildAuthenticatedLanChatFragmentPackets(
                                 senderPeerId, "*", messageId, messageCreatedAtMs,
-                                preparedFragmentPayload[0]);
+                                lanChatFragmentPayloadCache.getOrPrepare(messageId, message,
+                                        android.os.SystemClock.elapsedRealtime()));
                     }
                 } else {
                     preparedBroadcastData = null;
@@ -7162,13 +7162,13 @@ public class TrackingService extends Service implements LocationListener {
                                                     buildAuthenticatedLanChatPacket(
                                                             senderPeerId, target.peerId, messageId, message));
                                         } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
-                                            if (preparedFragmentPayload[0] == null) {
-                                                preparedFragmentPayload[0] = LanP2pFragments.prepare(message);
-                                            }
                                             preparedPeerFragmentPackets.put(target.peerId,
                                                     buildAuthenticatedLanChatFragmentPackets(
                                                             senderPeerId, target.peerId, messageId,
-                                                            messageCreatedAtMs, preparedFragmentPayload[0]));
+                                                            messageCreatedAtMs,
+                                                            lanChatFragmentPayloadCache.getOrPrepare(
+                                                                    messageId, message,
+                                                                    android.os.SystemClock.elapsedRealtime())));
                                         }
                                     });
                     java.util.Map<String, java.net.InetSocketAddress> buildEligibleEndpoints =
@@ -8628,14 +8628,6 @@ public class TrackingService extends Service implements LocationListener {
         return LanP2pProtocol.encode(packet, RESCUE_SECRET);
     }
 
-    /** Build target-specific authenticated datagrams from a shared message-scoped fragment payload. */
-    private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
-            String senderId, String targetPeerId, String messageId, String body,
-            long createdAtMs) throws Exception {
-        return buildAuthenticatedLanChatFragmentPackets(senderId, targetPeerId, messageId,
-                createdAtMs, LanP2pFragments.prepare(body));
-    }
-
     private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
             String senderId, String targetPeerId, String messageId, long createdAtMs,
             LanP2pFragments.PreparedMessage prepared) throws Exception {
@@ -9366,7 +9358,9 @@ public class TrackingService extends Service implements LocationListener {
             if (target == null || "acked".equals(target.status)) return;
 
             java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPackets(
-                    pending.senderPeerId, peerId, messageId, pending.body, pending.createdAtMs);
+                    pending.senderPeerId, peerId, messageId, pending.createdAtMs,
+                    lanChatFragmentPayloadCache.getOrPrepare(messageId, pending.body,
+                            android.os.SystemClock.elapsedRealtime()));
             if (!store.initializeTargetFragmentProgress(messageId, peerId, packets.size())) return;
             String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
             if (bitmap == null || bitmap.length() != packets.size()) return;
@@ -11366,6 +11360,7 @@ public class TrackingService extends Service implements LocationListener {
         if (lanChatSendExecutor != null) lanChatSendExecutor.shutdown();
         if (lanChatControlExecutor != null) lanChatControlExecutor.shutdown();
         if (lanChatAckExecutor != null) lanChatAckExecutor.shutdown();
+        if (lanChatFragmentPayloadCache != null) lanChatFragmentPayloadCache.clear();
         if (lanChatFragmentSendExecutor != null) lanChatFragmentSendExecutor.shutdown();
         if (lanChatPeerExecutor != null) lanChatPeerExecutor.shutdown();
         if (lanChatProbeExecutor != null) lanChatProbeExecutor.shutdown();
