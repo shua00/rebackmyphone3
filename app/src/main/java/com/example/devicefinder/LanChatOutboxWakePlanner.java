@@ -36,4 +36,27 @@ final class LanChatOutboxWakePlanner {
         }
         return earliest;
     }
+    static long earliestRouteProbeAtMs(
+            List<LanChatStore.Target> targets,
+            Set<String> peersWithFreshRoutes,
+            java.util.Map<String, Long> lastProbeAtMs,
+            long nowMs) {
+        if (targets == null || targets.isEmpty()) return Long.MAX_VALUE;
+        long earliest = Long.MAX_VALUE;
+        for (LanChatStore.Target target : targets) {
+            if (target == null || target.peerId == null
+                    || "acked".equals(target.status)
+                    || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS
+                    || (peersWithFreshRoutes != null && peersWithFreshRoutes.contains(target.peerId))) {
+                continue;
+            }
+            Long lastProbe = lastProbeAtMs == null ? null : lastProbeAtMs.get(target.peerId);
+            long baseline = lastProbe == null || lastProbe <= 0L ? nowMs : lastProbe;
+            long interval = LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS;
+            long deadline = baseline > Long.MAX_VALUE - interval
+                    ? Long.MAX_VALUE : baseline + interval;
+            earliest = Math.min(earliest, deadline);
+        }
+        return earliest;
+    }
 }
