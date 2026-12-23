@@ -1710,3 +1710,16 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **审计证据要求：** 提供源码调用链/精确方法锚点、状态矩阵、资源工作量随目标/消息规模变化分析、正反向测试和故障注入；测试断言无效构建/唤醒为零或受明确上限约束，而不只检查最终送达。CPU时间、墙钟时间、唤醒次数、I/O字节、日志字节必须区分。
 - **关闭门槛：** 至少覆盖1个可达目标+多个无路由目标、短/长消息、目标离线后恢复、ACK迟到/重复、预算耗尽、网络切换、Path A真实发送失败后Path B。候选SHA须有完整适用CI终态；设备结论绑定实际安装APK SHA和现场日志。不得以降低日志级别、删除必要诊断、放宽ACK/重试可靠性或取消安全门禁换取性能改善。
 - **状态：** ZL-01_COMPLETE / ZL-02_COMPLETE / ZL-03_DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED / DEVICE_NOT_VERIFIED。此设计不等于修复完成，不授权生产runtime同步、安装或部署；系统安全服务耗电告警因果关系仍为UNVERIFIED。
+
+
+### 3.68 ZL-04分支与测试覆盖复核结果（2026-12-23）
+
+- 复核基线：生产权威分支feature/lan-p2p-v2-only，HEAD `6d48010604b84ab0e2e235f703e82c1efdaed69c`。已读取仓库现存分支清单，并对与LAN聊天发送、重试、路径准入及分片诊断最相关的候选分支做比较。
+- 复用判断：未发现适合直接作为本轮工作基线的现存候选。test/fragment-build-observability-20261222（ahead 1324 / behind 264，merge-base 3f48995…）、test/zte-init04-ready-gate-20261216（1312/264）、test/lan-p2p-log3776-recovery-20261215（1290/264）、test/lan-p2p-recovery-init04-integration-20261217（1366/264）均与当前生产HEAD明显分叉；test/r-discovery-resource-characterization-20261210（210/264）也分叉；test/r-ack-retry-gate-cleanup-20261210虽仅ahead 7，但behind 268且merge-base更旧；feature/lan-p2p-v2-only2相对当前HEAD落后2406提交。不得直接在这些旧分支上叠加本轮修复。
+- 候选建立：已创建唯一隔离分支`test/zl04-target-admission-20261223`，起点SHA精确等于生产HEAD `6d48010604b84ab0e2e235f703e82c1efdaed69c`。当前候选尚无代码改动、无PR、无CI Run。
+- 当前生产测试已覆盖：LanChatRetryProbeAdmissionTest中的ACK后排除定向探测与按Peer筛选恢复消息；LanChatRetryPolicyTest中的重试/唤醒间隔与未尝试路由5秒探测上限；LanChatStorePersistenceTest中的固定收件人、持久化ACK和每目标8次预算；LanChatTargetDispatchCoordinatorTest/LanChatTargetDatagramDispatcherTest中的最终发送ACK门禁、并发隔离、真实loopback UDP与过期Path Lease拒绝；LanP2pFragmentsTest中的分片/组装和坏片拒绝。
+- 关键测试缺口：上述测试没有证明“无路由/未到期/预算耗尽目标在昂贵构建前被过滤”，没有短消息/长消息混合可达性构建计数断言，也没有把一可达多不可达目标的Outbox唤醒与构建次数端到端关联。现有重试策略测试只验证策略函数，不代表混合目标真实调度链正确。
+- 旧分片观测分支中的FragmentBuildTimingTest主要验证elapsed/uptime/thread CPU诊断计算与WakeLock guard生命周期，不是发送目标准入测试；该分支与当前HEAD高度分叉，不直接复用。
+- 当前生产调用链锚点：`sendLocalUdpMessage()`→`transmitLocalUdpMessage()`（TrackingService.java，生产Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03）→读取固定目标及聚合预算→构建preparedPeerPackets/preparedPeerFragmentPackets（约行7009–7181）→`transmitLocalUdpMessageInternal()`（约行7437起）→路由绑定和最终markAttempt/dispatch。Outbox重试复用同一发送入口。首轮应聚焦构建前逐目标准入与可观测构建计数，不改最终dispatch门禁。
+- 范围边界：本轮只完成复核并建立候选分支；生产分支只回写治理文档。没有修改任何runtime/tests/workflow、没有合并PR、构建/安装APK、部署或真机测试；未运行CI。系统安全服务耗电告警因果仍为UNVERIFIED。
+- 下一步唯一主任务：在`test/zl04-target-admission-20261223`上实施首轮逐目标准入修复及最小测试；先验证资格判定所需的目标预算、重试到期和当前Route/Endpoint状态能否在一致快照中取得，避免把“有Peer对象”误判为“当前可发送”。
