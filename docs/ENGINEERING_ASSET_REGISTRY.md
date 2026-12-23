@@ -341,9 +341,9 @@ WS-ASSETS 当前覆盖：
 
 | Stable ID | 本批状态 | 验证证据 | 未证明事项 |
 |---|---|---|---|
-| FP-DF-005 | PROJECT_CONFIRMED；候选修复CI通过 | 生产逐行write/cleanup源码、12/21 132,422 CHAT行、#4294 | 实际syscall、设备I/O、CPU/energy |
+| FP-DF-005 | PROJECT_CONFIRMED；候选修复CI通过 | 生产逐行write/cleanup源码、12/21 132,422 CHAT行、 #4298 | 实际syscall、设备I/O、CPU/energy |
 | DR-DF-007 | PROJECT_VALIDATED；GENERALIZED候选 | bounded FIFO batch、caller轻量入队、低频cleanup、overflow marker | 跨项目采用/独立验证 |
-| TP-DF-007 | PROJECT_VALIDATED，E2 + CI | batch open/flush/FIFO、async queue、rotation、retention tests、#4294 | 持续过载、E4/E5、设备I/O |
+| TP-DF-007 | PROJECT_VALIDATED，E2 + CI | batch open/flush/FIFO、async queue、rotation、retention tests、 #4298 | 持续过载、E4/E5、设备I/O |
 | RA-DF-005 | CONFIRMED | 逐条flush/cleanup与无界队列风险已识别；替代方案通过CI | 跨项目独立验证 |
 
-候选HEAD：`c477710066ebee0a1128aaa7da1f2c34254f349b`；CI #4294。无跨项目采用/独立验证证据；无新增FIELD_COMPATIBILITY条目。Batch D不代表生产runtime已合并。
+候选HEAD：`41af6b6f623171ed8ae487c341f566802aff999b`；CI  #4298。无跨项目采用/独立验证证据；无新增FIELD_COMPATIBILITY条目。Batch D不代表生产runtime已合并。
