@@ -935,7 +935,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         }
         @Override public void send(DatagramPacket packet) throws IOException {
             byte[] payload = new byte[packet.getLength()];
-            System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.length);
+            System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.getLength());
             attemptedPayloads.add(payload);
             throw new SocketException("injected Path A send failure");
         }
