@@ -224,7 +224,8 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         java.util.Set<Integer> fragmentAcks = new java.util.HashSet<>();
         boolean finalAckReceived = false;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (System.nanoTime() < deadline && !senderStore.allTargetsAcked(messageId)) {
+        while (System.nanoTime() < deadline
+                && (fragmentAcks.size() < 9 || !finalAckReceived)) {
             DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
             try {
                 senderSocket.receive(packet);
@@ -255,8 +256,12 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
                     android.os.SystemClock.elapsedRealtime(), senderContext);
         }
 
-        assertTrue("receiver must emit all nine durable fragment ACKs across two windows",
-                fragmentAcks.size() == 9);
+        assertEquals("receiver must emit all nine fragment ACKs across two windows",
+                9, fragmentAcks.size());
+        for (int index = 0; index < 9; index++) {
+            assertTrue("fragment ACK index " + index + " must be observed",
+                    fragmentAcks.contains(index));
+        }
         assertTrue("final authenticated chat.ack must return over the real UDP socket",
                 finalAckReceived);
         awaitOutboxDelivered(senderStore, messageId, RECEIVER_ID);
