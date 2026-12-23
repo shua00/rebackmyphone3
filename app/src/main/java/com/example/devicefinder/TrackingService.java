@@ -7075,8 +7075,12 @@ public class TrackingService extends Service implements LocationListener {
             // TS 2026-12-23: route/ACK/retry admission must precede expensive packet encoding.
             // Resolve the same path-scoped routes used by dispatch before any per-target
             // canonical JSON/HMAC/fragment work. The result is advisory; send-time gates remain final.
+            final long routeAdmissionStartedAt = android.os.SystemClock.elapsedRealtime();
             final LanChatTargetRouteSnapshot candidateRouteSnapshot =
                     resolveLanChatTargetRoutes(messageId, preparedTargets, store, socket, socketGeneration);
+            final long preLockRouteAdmissionMs = Math.max(0L,
+                    android.os.SystemClock.elapsedRealtime() - routeAdmissionStartedAt);
+            final int routeCandidatePeerCount = candidateRouteSnapshot.dispatchEndpoints.size();
             final java.util.Map<String, byte[]> preparedPeerPackets = new java.util.HashMap<>();
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets =
                     new java.util.HashMap<>();
@@ -7211,7 +7215,8 @@ public class TrackingService extends Service implements LocationListener {
                             preparedTargets, targetLoadMs, senderPeerId, preparedPeerPackets,
                             preparedPeerFragmentPackets, preparedBroadcastData, preparedBroadcastFragments,
                             packetBuildMs, preparedBroadcastAddress,
-                            preLockBroadcastLookupMs, preparedRouteSnapshot);
+                            preLockBroadcastLookupMs, preLockRouteAdmissionMs,
+                            routeCandidatePeerCount, preparedRouteSnapshot);
                 }
             } finally {
                 long lockHoldMs = android.os.SystemClock.elapsedRealtime() - lockAcquiredAt;
@@ -7475,6 +7480,7 @@ public class TrackingService extends Service implements LocationListener {
             final byte[] preparedBroadcastData, final java.util.List<byte[]> preparedBroadcastFragments,
             long packetBuildMs,
             final String preparedBroadcastAddress, long preLockBroadcastLookupMs,
+            long preLockRouteAdmissionMs, int routeCandidatePeerCount,
             final LanChatTargetRouteSnapshot routeSnapshot) {
         final long preparationStartedAt = android.os.SystemClock.elapsedRealtime();
         if (!isCurrentLanChatSocket(socket, socketGeneration)) {
@@ -7761,7 +7767,9 @@ public class TrackingService extends Service implements LocationListener {
                 new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
         awaitingPeerIds.addAll(dispatchEndpoints.keySet());
         final int totalPeerCount = pendingTargetIds.size();
-        final int reachablePeerCount = awaitingPeerIds.size();
+        // routeSnapshot is deliberately filtered to targets whose packets were actually built.
+        // Do not label this count as network reachability: a routed target may be held by retry backoff.
+        final int buildAdmittedPeerCount = awaitingPeerIds.size();
         final int verifiedRouteCount = verifiedRoutePeerIds.size();
 
         boolean firstDiscoveryWindowOpen = false;
@@ -7780,7 +7788,7 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         java.util.concurrent.CountDownLatch ack = new java.util.concurrent.CountDownLatch(
-                reachablePeerCount > 0 ? reachablePeerCount : (totalPeerCount == 0 ? 1 : 0));
+                buildAdmittedPeerCount > 0 ? buildAdmittedPeerCount : (totalPeerCount == 0 ? 1 : 0));
         pendingChatAckPeers.put(messageId, awaitingPeerIds);
         pendingChatAckStartedAt.put(messageId, android.os.SystemClock.elapsedRealtime());
         pendingChatAcks.put(messageId, ack);
@@ -7791,12 +7799,16 @@ public class TrackingService extends Service implements LocationListener {
                     + " preLockBroadcastLookupMs=" + broadcastLookupMs
                     + " preLockTargetDbMs=" + targetLoadMs
                     + " routeProbeMs=" + routeProbeMs
+                    + " preLockRouteAdmissionMs=" + preLockRouteAdmissionMs
                     + " preLockPacketBuildMs=" + packetBuildMs
                     + " otherLockMs=" + Math.max(0L, preparationMs - routeProbeMs));
         }
         FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送，固定目标 " + totalPeerCount
-                + "，已验证路径路由 " + verifiedRouteCount + "，待路径验证目标 "
-                + Math.max(0, totalPeerCount - reachablePeerCount) + "，消息 " + messageId);
+                + "，路由候选 " + routeCandidatePeerCount
+                + "，构建准入 " + buildAdmittedPeerCount
+                + "，已验证路径路由 " + verifiedRouteCount
+                + "，未构建准入 " + Math.max(0, totalPeerCount - buildAdmittedPeerCount)
+                + "，消息 " + messageId);
         long ackLoopStartedAt = android.os.SystemClock.elapsedRealtime();
         java.util.concurrent.atomic.AtomicBoolean hadUdpDispatchAttempt =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
