@@ -80,7 +80,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         // Install the same real Path/Listener ownership tuple used by the Service send gate.
         // This keeps hasUsableWifiLanPath() and the Outbox dispatch path on this exact socket.
         LanTransferPathSet pathSet = LanTransferPathSet.select(
-                Collections.singletonList(path), Collections.<LanNetworkPath>emptyList(),
+                Collections.<LanNetworkPath>emptyList(), Collections.singletonList(path),
                 Collections.<String>emptySet());
         LanChatListenerPathPlan listenerPlan = LanChatListenerPathPlan.from(pathSet);
         LanChatListenerInstance primaryInstance =
