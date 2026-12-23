@@ -293,8 +293,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     runtime, primarySocket, primaryFingerprint, primaryLease.generation);
             assertNotNull("ACK ingress must be bound to the current Path A lease", ingress);
 
-            String localDeviceId = (String) TrackingService.class
-                    .getDeclaredMethod("getUniqueDeviceId").invoke(service);
+            Method deviceIdMethod = TrackingService.class.getDeclaredMethod("getUniqueDeviceId");
+            deviceIdMethod.setAccessible(true);
+            String localDeviceId = (String) deviceIdMethod.invoke(service);
             for (int index = 0; index < 8; index++) {
                 JSONObject ack = LanP2pProtocol.create(
                         "chat.fragment.ack", PEER_ID, "android", "android-main");
