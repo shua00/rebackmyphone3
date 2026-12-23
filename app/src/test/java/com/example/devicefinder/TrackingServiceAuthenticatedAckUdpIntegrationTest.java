@@ -119,7 +119,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
         String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
         JSONObject message = LanP2pProtocol.create(
-                "chat.msg", localDeviceId, "android", "android-main");
+                "chat.message", localDeviceId, "android", "android-main");
         message.put("target_peer_id", PEER_ID);
         message.put("message_id", MESSAGE_ID);
         message.put("body", "two-endpoint UDP delivery round trip");
@@ -137,7 +137,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         JSONObject decoded = LanP2pProtocol.decode(
                 delivered.getData(), delivered.getOffset(), delivered.getLength(),
                 "your_private_secret_key");
-        assertEquals("chat.msg", decoded.optString("type"));
+        assertEquals("chat.message", decoded.optString("type"));
         assertEquals(MESSAGE_ID, decoded.optString("message_id"));
         assertEquals("two-endpoint UDP delivery round trip", decoded.optString("body"));
 
