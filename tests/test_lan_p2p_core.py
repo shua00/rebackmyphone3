@@ -7750,9 +7750,16 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     def __enter__(self): return self
                     def __exit__(self, *args): return False
 
-                def store(db, scope, sender, packet):
+                def store(db, scope, sender, packet, **kwargs):
                     events.append(("persist", scope, sender))
+                    if store_result[0] == "rejected" and kwargs.get("diagnostic_callback"):
+                        kwargs["diagnostic_callback"]("session_limit_reached")
                     return store_result[0]
+
+                diagnostic_events = []
+
+                def diag_event(name, *args, **kwargs):
+                    diagnostic_events.append((name, kwargs))
 
                 def load(db, scope, sender, message_id):
                     events.append(("load", scope, sender, message_id))
@@ -7782,7 +7789,8 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     "I": type("Icons", (), {"chat": ""})(),
                     "display_sender": "remote",
                     "logging": __import__("logging"),
-                    "_diag_event": lambda *args, **kwargs: None,
+                    "_diag_event": diag_event,
+                    "chat_fragment_rejection_reason": lambda packet: None,
                     "_diag_exception": lambda *args, **kwargs: None,
                     "datetime": __import__("datetime"),
                     "state_lock": FakeLock(),
@@ -7817,6 +7825,15 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     [event for event in events if event[0] == "send"])
                 self.assertLess(events.index(("claim", "remote-peer", "same-id", "assembled body")),
                                 events.index(("send", "chat.ack")))
+                if service == "rescue2":
+                    names = [name for name, _ in diagnostic_events]
+                    ordered = ["chat_fragment_store_result", "chat_fragment_ack_sent",
+                               "chat_fragment_session_progress", "chat_fragment_reassembly_result",
+                               "chat_message_persisted", "chat_final_ack_sent"]
+                    for name in ordered:
+                        self.assertIn(name, names)
+                    indices = [names.index(name) for name in ordered]
+                    self.assertEqual(indices, sorted(indices))
 
                 # A fragment addressed to another local peer must never reach storage.
                 events.clear()
@@ -7834,6 +7851,11 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                 self.assertEqual([("persist", service, "remote-peer")],
                                  [event for event in events if event[0] == "persist"])
                 self.assertEqual([], sent)
+                if service == "rescue2":
+                    rejected = [fields for name, fields in diagnostic_events
+                                if name == "chat_fragment_rejected"]
+                    self.assertTrue(rejected)
+                    self.assertEqual("session_limit_reached", rejected[-1].get("reason_code"))
 
 
 class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
