@@ -8149,6 +8149,7 @@ public class TrackingService extends Service implements LocationListener {
      * Keep the production primary-failure decision in one executable seam. The normal
      * send loop and the service-level fault-injection test both enter this exact handler.
      */
+    // TS 2026-12-23 ZL-05B-6: primary send exceptions and service-level fault injection share this handler.
     boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             java.util.List<byte[]> peerFragments, LanChatStore store, Exception failure) {
