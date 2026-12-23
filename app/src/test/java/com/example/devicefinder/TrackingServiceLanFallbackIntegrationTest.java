@@ -1,0 +1,179 @@
+package com.example.devicefinder;
+
+import android.content.Context;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class TrackingServiceLanFallbackIntegrationTest {
+    private static final String MESSAGE_ID = "tracking-service-path-a-to-b";
+    private static final String PEER_ID = "service-fallback-peer";
+    private ServiceController<TrackingService> controller;
+    private TrackingService service;
+    private LanChatStore store;
+    private DatagramSocket receiver;
+    private DatagramSocket primarySocket;
+    private DatagramSocket fallbackSocket;
+
+    @Before
+    public void setUp() throws Exception {
+        controller = Robolectric.buildService(TrackingService.class).create();
+        service = controller.get();
+        store = (LanChatStore) getField(service, "lanChatStore");
+        assertNotNull("TrackingService must initialize its durable Outbox", store);
+        Context context = service.getApplicationContext();
+        receiver = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+        receiver.setSoTimeout(2500);
+        primarySocket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+        fallbackSocket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+
+        InetAddress primaryPeerAddress = InetAddress.getLoopbackAddress();
+        InetSocketAddress primaryEndpoint =
+                new InetSocketAddress(primaryPeerAddress, receiver.getLocalPort());
+        assertTrue(store.enqueueWithRecipientSnapshot(MESSAGE_ID, "desktop-peer",
+                "service fallback integration", System.currentTimeMillis(),
+                Collections.singletonMap(PEER_ID, primaryEndpoint)));
+        assertTrue("primary attempt is durably charged before send",
+                store.markAttempt(MESSAGE_ID, PEER_ID,
+                        primaryPeerAddress.getHostAddress() + ":" + receiver.getLocalPort(), ""));
+
+        LanChatPathLifecycleAccess.install(service, primarySocket, fallbackSocket,
+                primaryPeerAddress, receiver.getLocalPort());
+    }
+
+    @After
+    public void tearDown() {
+        if (primarySocket != null) primarySocket.close();
+        if (fallbackSocket != null) fallbackSocket.close();
+        if (receiver != null) receiver.close();
+        if (controller != null) controller.destroy();
+    }
+
+    @Test
+    public void realTrackingServicePrimarySendFailureRunsFallbackHandlerAndSendsOnPathB()
+            throws Exception {
+        LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
+        LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        String pathA = (String) getField(service, "rescueSocketPathFingerprint");
+        LanChatListenerRuntime.Lease primaryLease = runtime.get(pathA);
+        assertNotNull(primaryLease);
+        LanChatDispatchContext primaryContext = LanChatDispatchContext.capture(
+                runtime, primarySocket, pathA, primaryLease.generation);
+        assertNotNull(primaryContext);
+
+        // Force the actual production send boundary to fail on Path A.
+        primarySocket.close();
+        byte[] primaryBytes = "primary-path-a".getBytes(StandardCharsets.UTF_8);
+        DatagramPacket primaryPacket = new DatagramPacket(primaryBytes, primaryBytes.length,
+                InetAddress.getLoopbackAddress(), receiver.getLocalPort());
+        Method dispatch = TrackingService.class.getDeclaredMethod("dispatchLanChatTargetPacket",
+                String.class, String.class, LanChatStore.class, LanChatDispatchContext.class,
+                DatagramPacket.class, String.class, int.class, boolean.class);
+        dispatch.setAccessible(true);
+        try {
+            dispatch.invoke(service, MESSAGE_ID, PEER_ID, store, primaryContext,
+                    primaryPacket, "CHAT_UNICAST_VERIFIED", -1, false);
+            fail("closed Path A socket must fail at the real production datagram sender");
+        } catch (InvocationTargetException expected) {
+            assertTrue("Path A failure must be a SocketException",
+                    expected.getCause() instanceof SocketException);
+        }
+        assertFalse("Path A lease must be unusable after the real send failure",
+                primaryLease.isSocketUsable());
+
+        LanChatPathRegistry.RouteBinding primaryBinding =
+                LanAdaptiveRouteSelector.selectPrimaryBinding(registry, PEER_ID, pathA,
+                        android.os.SystemClock.elapsedRealtime());
+        assertNotNull(primaryBinding);
+        byte[] fallbackPayload = "tracking-service-path-b-real-udp".getBytes(StandardCharsets.UTF_8);
+        assertTrue("production primary-failure handler must dispatch through verified Path B",
+                service.handleLanChatPrimaryDispatchFailure(MESSAGE_ID, PEER_ID, primaryBinding,
+                        fallbackPayload, null, store, new SocketException("simulated Path A send failure")));
+
+        DatagramPacket received = new DatagramPacket(new byte[256], 256);
+        receiver.receive(received);
+        assertEquals("tracking-service-path-b-real-udp",
+                new String(received.getData(), received.getOffset(), received.getLength(),
+                        StandardCharsets.UTF_8));
+
+        assertTrue("fallback endpoint evidence must be persisted",
+                store.hasFreshVerifiedPeerRoute(PEER_ID, InetAddress.getLoopbackAddress().getHostAddress(),
+                        receiver.getLocalPort(), System.currentTimeMillis(), "path-b",
+                        ((LanChatListenerRuntime.Lease) runtime.get("path-b")).pathVersion.pathGeneration,
+                        (String) getField(service, "serviceInstanceId")));
+        assertFalse("Path A must remain closed", primaryLease.isSocketUsable());
+        assertTrue("Path B lease must remain current", runtime.get("path-b").isSocketUsable());
+        assertFalse("a transport send is not a final authenticated chat.ack",
+                store.isTargetAcked(MESSAGE_ID, PEER_ID));
+    }
+
+    private static Object getField(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    /**
+     * Installs two independently versioned real socket leases into the Service-owned
+     * registries. No fake dispatcher or alternate fallback implementation is used.
+     */
+    private static final class LanChatPathLifecycleAccess {
+        static void install(TrackingService service, DatagramSocket socketA, DatagramSocket socketB,
+                InetAddress peerAddress, int peerPort) throws Exception {
+            LanPathLifecycle lifecycle = (LanPathLifecycle) getField(service, "lanPathLifecycle");
+            LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
+            LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+            LanNetworkPath pathA = LanNetworkPath.localInterfaceCandidate("wlan0",
+                    (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.50.255"));
+            LanNetworkPath pathB = LanNetworkPath.localInterfaceCandidate("wlan1",
+                    (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
+                    (Inet4Address) InetAddress.getByName("192.168.51.255"));
+            LanPathLifecycle.Reconciliation plan = lifecycle.reconcileCompletePlan(Arrays.asList(pathA, pathB));
+            LanPathVersion versionA = plan.current.versionFor(pathA.identity());
+            LanPathVersion versionB = plan.current.versionFor(pathB.identity());
+            LanPathResourceOwner ownerA = new LanPathResourceOwner(versionA, lifecycle);
+            LanPathResourceOwner ownerB = new LanPathResourceOwner(versionB, lifecycle);
+            String fingerprintA = pathA.diagnosticFingerprint();
+            String fingerprintB = pathB.diagnosticFingerprint();
+            runtime.register(fingerprintA, socketA, versionA, ownerA);
+            runtime.register(fingerprintB, socketB, versionB, ownerB);
+            long now = android.os.SystemClock.elapsedRealtime();
+            registry.recordVerifiedPeer(PEER_ID, fingerprintA,
+                    new InetSocketAddress(peerAddress, peerPort), now, now + 120_000L);
+            registry.recordVerifiedPeer(PEER_ID, fingerprintB,
+                    new InetSocketAddress(InetAddress.getLoopbackAddress(), peerPort), now, now + 120_000L);
+            Field primaryPath = service.getClass().getDeclaredField("rescueSocketPathFingerprint");
+            primaryPath.setAccessible(true);
+            primaryPath.set(service, fingerprintA);
+            Field primarySocket = service.getClass().getDeclaredField("rescueSocketRef");
+            primarySocket.setAccessible(true);
+            primarySocket.set(service, socketA);
+            ((AtomicLong) getField(service, "lanSocketGeneration")).set(0L);
+        }
+    }
+}
