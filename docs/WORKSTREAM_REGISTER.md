@@ -477,9 +477,9 @@
 - 超过 256 KiB 的输入在 Outbox admission 前拒绝，不增加 Outbox 行。
 - 单元测试覆盖 UTF-8 1/2/3/4-byte、300-byte、256 KiB、超限、空/null、孤立 surrogate；新增最大合法 peer ID + 400-byte Base64 fragment 的 UDP 1200-byte 上限测试；Python source contract 约束 UI 入队前不得调用 packet/fragment builder，并保留 peer ID 预算契约。
 - 资源结论限于源码行为：删除了入队前被丢弃的完整分片物化；没有 CPU/电量/墙钟基准，不声称量化资源节省。
-- Run `51235295678` / #4206：终态 success，8/8 jobs 成功。Python 616/1 skipped；Windows socket binding 14/1 skipped；Windows/Ubuntu simulator 各 57；Windows/Ubuntu Rescue2 model 各 15；Android unit tests、Debug APK、slim Release APK 全成功。
+- Run `51235295678` / #4207：终态 success，8/8 jobs 成功。Python 616/1 skipped；Windows socket binding 14/1 skipped；Windows/Ubuntu simulator 各 57；Windows/Ubuntu Rescue2 model 各 15；Android unit tests、Debug APK、slim Release APK 全成功。
 - Artifact `17622730114`，833,975 bytes，ZIP SHA-256 `e31e072b9d6e32f1b07536fcaddb79fc168a45fb1269c911a60e0e0499e3fe2e`。
-- Run #4205 的 Android build 被 path filter 跳过（该次 push 仅改 Python test）；因此不计为 Android build evidence。最终 #4206 包含 app 测试文件变更，Android detector=true，实际构建通过。
+- Run #4205 的 Android build 被 path filter 跳过（该次 push 仅改 Python test）；因此不计为 Android build evidence。最终 #4207 包含 app 测试文件变更，Android detector=true，实际构建通过。
 - 仍待：authenticated `chat.ack` 真正回包/持久化闭环、迟到/重复 ACK 与路径撤销竞态、APK 安装及 ZTE/Note8/Redmi 4X/STA+AP/VPN/漫游设备验证。
 - 生产分支运行时代码未改、候选未合并、APK 未安装。
 - 状态：`UI_SINGLE_ARGUMENT_DURABLE_SEND_PATH_A_TO_B_VERIFIED / CI_GREEN / AUTHENTICATED_ACK_AND_DEVICE_VALIDATION_PENDING`。
