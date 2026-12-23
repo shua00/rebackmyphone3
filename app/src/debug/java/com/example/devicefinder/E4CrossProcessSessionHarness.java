@@ -229,6 +229,32 @@ final class E4CrossProcessSessionHarness {
         result.putBoolean("allTargetsAcked", store.allTargetsAcked(messageId));
         result.putString("ackReceiverFailure", ackReceiverFailure);
         result.putBoolean("ackReceiverRunning", ackReceiverRunning);
+        result.putBoolean("usableWifiLanPath",
+                Boolean.TRUE.equals(invoke("hasUsableWifiLanPath", new Class<?>[0])));
+        Object socketValue = field("rescueSocketRef");
+        long generation = ((java.util.concurrent.atomic.AtomicLong) field("lanSocketGeneration")).get();
+        result.putBoolean("sessionSocketCurrent", socketValue == sessionSocket
+                && sessionSocket != null && !sessionSocket.isClosed()
+                && Boolean.TRUE.equals(invoke("isCurrentLanChatSocket",
+                        new Class<?>[]{DatagramSocket.class, long.class}, sessionSocket, generation)));
+        List<LanChatStore.Target> targets = store.loadTargets(messageId);
+        result.putInt("targetCount", targets.size());
+        StringBuilder targetSummary = new StringBuilder();
+        for (LanChatStore.Target target : targets) {
+            if (targetSummary.length() > 0) targetSummary.append(";");
+            targetSummary.append(target.peerId).append("|").append(target.status)
+                    .append("|").append(target.endpointIp).append(":").append(target.endpointPort);
+        }
+        result.putString("targets", targetSummary.toString());
+        Object routeSnapshot = invoke("resolveLanChatTargetRoutes",
+                new Class<?>[]{String.class, List.class, LanChatStore.class,
+                        DatagramSocket.class, long.class},
+                messageId, targets, store, sessionSocket, generation);
+        java.lang.reflect.Field endpoints = routeSnapshot.getClass().getDeclaredField("dispatchEndpoints");
+        endpoints.setAccessible(true);
+        java.util.Map<?, ?> endpointMap = (java.util.Map<?, ?>) endpoints.get(routeSnapshot);
+        result.putInt("dispatchRouteCount", endpointMap.size());
+        result.putString("dispatchRoutes", endpointMap.toString());
     }
 
     private void receiverStatus(Bundle data, Bundle result) throws Exception {
