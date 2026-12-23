@@ -563,3 +563,17 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 - **成本：** 相对Batch B候选5 files，+292/-4；生产Java+143/-2；测试/契约+149/-2。无DB schema、协议字段、依赖、新线程或定时器。
 - **证据限制：** helper/cache单测；真实TrackingService packet builder与HMAC decode集成测试；Python源码契约；完整CI。未做真实ACK ingress→continuation→UDP的E3端到端重复ACK测试、E4/E5、真机、CPU/能耗测量。既有378片/143次continuation可推导缓存命中时避免约54,054片重复生成，但不是本轮测量值。
 - **未做事项：** 未合并、未部署、未安装APK。Batch D FileLogger I/O待做。验收卡 docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
+
+## 30. ZL-03 Batch D FileLogger逐行I/O放大候选修复（2026-12-23）
+
+- **状态：** candidate verified；production runtime merge pending。候选 `test/zl03-batch-d-20261223` HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；生产基线 `bd3ff1653e36e8661e55796d92b4b9e4df7754b5`。
+- **根因：** 每次FileLogger.log()提交一个executor任务；每条记录独立FileWriter open/append/flush/close，并在每条写入后扫描archive目录。12/21日志有132,422条CHAT行；这是源码路径的I/O放大计数上界，不是磁盘syscall实测。
+- **修复：** 100ms一次性coalescing；复用原有单writer线程；FIFO queue批量写入，最多64 records/约64KiB估算保留内存；writer线程编码UTF-8；正常批次一次open/flush/close。
+- **资源上限：** pending queue最多2048条或1MiB估算保留内存；溢出drop-oldest并在文件恢复写入时输出计数marker；Logcat与50条memory snapshot仍即时接收每条调用。
+- **清理：** 每进程首次成功batch清理，之后至少间隔24h；无后台timer；重启后下一次成功写入重新检查。
+- **语义保留：** 5MiB文件预算、跨天归档、唯一归档名、7天保留、归档失败保留源文件、INFO/WARN/ERROR持久化、DEBUG仅Logcat。
+- **CI：** #4294 / 51287307293，8/8 jobs success；Python613/1 skipped；Windows Socket Binding14/1 skipped；三节点Win/Ubuntu各57；Rescue2 Win/Ubuntu各15；Android unit/debug/slim release success。Artifact17643298078，832,566 bytes。
+- **成本：** 4 files，+408/-62；生产Java+249/-59；测试+158/-3；workflow+1。测试额外修复DiagnosticExecutor failure-code测试的worker-slot时序隔离。
+- **证据限制：** 文件系统E2 batch writer/queue order/rotation/retention tests与CI；没有设备真实open/flush/scan计数、CPU、能耗、过载频率或E4/E5。100ms缓冲和队列overflow行为是明确折衷，见验收卡。
+- **未做：** 未合并、未部署、未安装APK。下一步A-D跨批次集成评审，不直接关闭ZL-03。
+- 验收：`docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
