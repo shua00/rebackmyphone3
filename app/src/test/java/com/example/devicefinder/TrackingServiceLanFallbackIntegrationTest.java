@@ -159,8 +159,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
             LanPathLifecycle lifecycle = (LanPathLifecycle) getField(service, "lanPathLifecycle");
             LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
             LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-            Network networkA = new Network(501);
-            Network networkB = new Network(502);
+            // The public SDK test stub exposes Network() without the hidden netId constructor.
+            // Distinct interface names still provide distinct LanPathIdentity values.
+            Network networkA = new Network();
+            Network networkB = networkA;
             LanNetworkPath pathA = LanNetworkPath.fromAndroidNetwork(networkA, "wlan0",
                     (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
                     (Inet4Address) InetAddress.getByName("192.168.50.255"));
