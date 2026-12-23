@@ -8184,6 +8184,7 @@ public class TrackingService extends Service implements LocationListener {
                 FileLogger.log(this, "CHAT", "✅ P2P 固定目标全部持久化 ACK: "
                         + durableAckProgress + "，消息 " + messageId);
             } else {
+                // 保留已验证路由；只有策略判定需要时才触发有界刷新。
                 // Keep route candidates, packet-build admission, actual UDP attempts,
                 // and durable ACK completion independent. A route held only by retry
                 // backoff is still a route and must not trigger subnet discovery.
