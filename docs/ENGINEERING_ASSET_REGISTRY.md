@@ -95,3 +95,99 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **PR 核对：** PR #9 Open / 非 Draft / Unmerged；PR #12 Merged 至隔离测试分支 `test/lan-p2p-recovery-init04-integration-20261217`，merge commit `339951bd1a35fe2a09a335d4d9ba0e95869e338f`，不是生产分支合并。
 - **资产边界：** v4 历史演练仍由 §12 记录；v4.1 报告不改写 v4 历史结论。跨项目采用仍无独立实施证据。
 - **技术优先级与授权：** WS-FIELD #4029 仍 P0，现场根因 UNKNOWN；本批仅 Markdown 文档更新，无 runtime/tests/workflow/schema/build/deployment 修改，无 PR merge、APK 安装、Armbian 操作或真机测试。docs-only 不代表 runtime CI 通过。
+
+## 15. 2026-12-23 新增治理与质量标准资产登记
+
+本节补齐 2026-12-23 建立的标准资产登记。以下文件均属于 **Device Finder 仓库中的正式治理资产**；其中部分方法可供其他项目适配采用，但“本项目已采纳”不等于“已在其他项目验证”。
+
+| Stable ID | 资产路径 | 类别 | 版本/状态 | 主要用途与权威关系 |
+|---|---|---|---|---|
+| STD-REPAIR-ACCEPT-001 | `docs/ISSUE_REPAIR_ACCEPTANCE_STANDARD.md` | 通用工程方法；Device Finder 治理实施 | v1.0 / ACTIVE | 缺陷从登记、基线冻结、根因、方案、测试、CI、成本、独立复核到关闭的统一验收流程；修复评价卡的权威定义。 |
+| STD-TEST-EVIDENCE-001 | `docs/TEST_EVIDENCE_LEVELS.md` | 通用验证方法；Device Finder 证据治理 | v1.0 / ACTIVE | E0–E6 测试证据等级、最低证明范围、禁止外推边界及证据组合规则；测试层级的唯一主标准。 |
+| STD-BRANCH-LIFECYCLE-001 | `docs/BRANCH_LIFECYCLE_STANDARD.md` | 通用工程治理方法；Device Finder 分支实施 | v1.0 / ACTIVE | 分支复用、创建、状态、保留、替代、关闭与合并门禁；分支生命周期的唯一主标准。 |
+| STD-EXPERIENCE-PREVENT-001 | `docs/EXPERIENCE_LEARNING_PREVENTION_STANDARD.md` | 通用工程学习与预防方法；Device Finder 实施 | v1.0 / ACTIVE | 将缺陷复盘转化为设计规则、审计规则、测试模式、回归案例和前移门禁；经验资产质量与生命周期的主标准。 |
+| STD-SOURCE-AUDIT-001 | `docs/SOURCE_AUDIT_COVERAGE_STANDARD.md` | 通用审计方法；Device Finder 源码审计实施 | 当前版本以文件头/正文为准 / ACTIVE | 源码审计范围、调用链覆盖、资源/生命周期审计及新增审计要求；审计覆盖的唯一主标准。 |
+| STD-CONTINUITY-001 | `docs/LONG_RUNNING_PROJECT_CONTINUITY_STANDARD.md` | 通用长期项目方法；Device Finder 实施 | v1.1 / ACTIVE | 长期项目权威记忆、冷启动、持续校准、决策入库、handoff、证据和授权边界；跨项目采用需映射适配。 |
+| STD-DECISION-CAPTURE-001 | `docs/DECISION_AND_DISCUSSION_CAPTURE_STANDARD.md` | 通用治理方法；Device Finder 决策记录实施 | 当前版本以文件头/正文为准 / ACTIVE | 持久价值讨论、决定、理由、授权、状态及唯一主记录的捕获规则。 |
+
+**登记规则：**
+1. 上表的 Stable ID 是资产登记标识；若标准正文另有 Standard ID，以标准正文中的 ID 为规范标识，并在本登记册保持映射，不得擅自把两者视为同一命名空间。
+2. “ACTIVE”表示当前在 Device Finder 项目内有效；不表示已经在其他项目采用或独立验证。
+3. 标准版本、状态、适用范围和验收边界以各标准正文为准；本表只提供目录和关系，不复制其详细条款。
+4. 修改标准时，应同步核对本登记册中的路径、版本、状态和依赖关系；不因每次小修订重复复制正文。
+
+## 16. 通用工程资产与项目专属资产边界
+
+资产按“可迁移的方法”与“依赖本项目事实的实施”区分。文件所在仓库并不能单独决定其是否通用；应依据其内容、适用范围和可移植性判断。
+
+### 16.1 通用工程资产
+
+可在其他项目中采用，但必须结合目标项目重新映射和验证：
+
+- 长期项目连续性、讨论与决策捕获方法；
+- 缺陷修复验收、证据分级、分支生命周期方法；
+- 经验学习与缺陷预防方法；
+- 源码审计覆盖、测试设计、真实 I/O 与证据边界方法；
+- 可复用的缺陷模式、设计规则、测试模式和失败方案（后续由 `docs/knowledge/` 索引）。
+
+通用资产迁移时，必须重新确定目标项目的权威状态入口、风险等级、权限/审批模型、技术边界、测试环境和验收门槛。不得直接复制 Device Finder 的分支名、文件路径、Android/UDP/ACK 约束或现场测试要求。
+
+### 16.2 Device Finder 项目专属资产
+
+只对本项目事实、实现或运行环境具有直接权威性：
+
+- `GOVERNANCE_MASTER.md`、`WORKSTREAM_REGISTER.md`、`PROJECT_ROADMAP.md`、`NEW_SESSION_RESUME_PROMPT.md`；
+- Device Finder 的架构、协议、状态机、源码、测试夹具、CI workflow 和构建脚本；
+- 问题台账、源码审计报告、设备/OEM/网络兼容记录；
+- 真机日志、服务日志、APK、CI Artifact、部署/运行 trace；
+- 本项目分支、commit、PR、CI Run 和设备测试事实。
+
+这些资产可以成为提炼通用经验的证据来源，但其项目事实不能直接移植到其他项目。
+
+### 16.3 历史归档与正式知识条目
+
+`CROSS_CONVERSATION_ENGINEERING_EXPERIENCE_ARCHIVE.md` 是跨对话历史经验归档，用于保留问题背景、讨论脉络和经验线索；它不是经过统一根因核验的正式知识库，也不自动拥有当前规则的权威性。
+
+正式知识条目应进入相应的结构化知识索引或专题资产，满足 `EXPERIENCE_LEARNING_PREVENTION_STANDARD.md` §5–§6 的稳定 ID、证据、适用范围、可执行规则、回归关联、状态和复审要求。历史归档可链接正式条目，不应复制维护同一规则。
+
+## 17. 项目经验提炼为通用资产的状态与验收
+
+为避免把单项目成功经验误写成普遍规律，经验资产必须记录其迁移成熟度。推荐状态按证据逐级推进：
+
+| 状态 | 含义 | 最低要求 |
+|---|---|---|
+| `PROJECT_VALIDATED` | 已在来源项目验证 | 有明确项目基线、复现/测试证据、适用边界和复核记录。 |
+| `GENERALIZED` | 已提炼为候选通用规则 | 已抽象出不依赖来源项目具体路径/技术栈的机制，列明适用前提、反例和限制；仍未证明跨项目有效。 |
+| `ADOPTED_OTHER_PROJECT` | 已被另一个项目采用 | 记录目标项目、采用日期、适配映射、目标项目基线和实施位置；采用本身不等于验证通过。 |
+| `INDEPENDENTLY_VALIDATED` | 已在独立项目验证 | 目标项目有独立证据证明规则适用；记录测试/演练、结果、失败或修订、证据链接及复核人/日期。 |
+| `DEPRECATED` / `SUPERSEDED` | 已过时或被替代 | 记录原因、替代资产及历史引用处理方式。 |
+
+执行要求：
+
+1. 每条经验记录同时注明来源项目验证状态和跨项目验证状态；不能用一个笼统的“ACTIVE/CONFIRMED”掩盖两者差异。
+2. 通用规则应描述机制、前提、适用范围、禁止外推范围和可执行检查，不应只把项目专属做法改写成抽象口号。
+3. 独立验证必须发生在另一个项目的真实工作上下文中；仅在 Device Finder 内换分支、换测试环境或重新表述，不构成跨项目验证。
+4. 目标项目可拒绝采用。拒绝理由、适用性冲突和失败经验也应登记，避免强行推广。
+5. 未完成独立验证的资产必须明确写“跨项目验证尚无证据”，不得标记为已通用验证。
+
+## 18. 资产索引、知识库与标准之间的关系
+
+本项目采用以下分层，避免总登记册、规范正文、历史归档和知识条目相互重复：
+
+- **总登记入口：** 本文件 `ENGINEERING_ASSET_REGISTRY.md`。维护 Stable ID、路径、类别、用途、状态、来源/验证成熟度和关系索引。
+- **规范正文：** 各 `*_STANDARD.md`。维护可执行流程、约束、模板字段和验收门槛；同一规则只在一个主标准中维护。
+- **结构化经验知识索引：** 规划位置为 `docs/knowledge/FAILURE_PATTERNS.md`、`DESIGN_RULES.md`、`TEST_PATTERNS.md`、`FIELD_COMPATIBILITY.md`、`REJECTED_APPROACHES.md`。每个索引只维护稳定 ID、简短摘要、证据链接、适用范围和状态；较大专题另设专题文档。
+- **项目专属事实账本：** 问题台账、审计覆盖记录、设备测试记录和技术专题文档。保存项目事实与原始证据索引。
+- **历史经验归档：** `CROSS_CONVERSATION_ENGINEERING_EXPERIENCE_ARCHIVE.md`。保存历史讨论脉络和待提炼线索，不替代正式知识条目。
+- **原始验证证据：** Git commit、测试、CI Run/Job、Artifact、日志和设备记录。知识条目引用精确证据，不复制或改写成无来源的结论。
+
+知识索引文件尚未建立时，登记册应将其标为“规划中/未建立”，不能把规划路径写成现有资产。创建后再登记其 Stable ID、状态、首批条目和来源证据。
+
+## 19. 本轮资产登记补全记录（2026-12-23，A1）
+
+- **范围：** 仅补全本登记册中的治理标准目录、通用/项目专属资产边界、经验迁移成熟度和知识库分层关系。
+- **纳入资产：** 修复验收、测试证据分级、分支生命周期、经验学习预防、源码审计、长期项目连续性、讨论与决策捕获等标准。
+- **未纳入为已存在资产：** `docs/knowledge/` 下五个规划中的知识索引；它们仍待后续批次创建与内容验收。
+- **状态边界：** 本项目内已采纳的标准可标记 ACTIVE；没有其他项目的独立实施证据，因此不宣称任何新增规则已达到 `ADOPTED_OTHER_PROJECT` 或 `INDEPENDENTLY_VALIDATED`。
+- **授权/副作用：** 本批只修改本登记册；不修改 runtime、tests、workflow、schema、build、deployment，不创建分支、不合并候选、不安装 APK、不执行真机或 Armbian 操作。
+- **后续关系：** A2 建立结构化知识索引并收录经证实案例；A3 再更新 WS-ASSETS 工作线目标与跨项目验证跟踪。两批均需单独核对范围和证据。
