@@ -8689,5 +8689,6 @@ while True:
         self.assertIn("MAX_BASE64_CHARS = 768 * 1024", cache)
         self.assertIn("TTL_MS = 2L * 60L * 1000L", cache)
         self.assertNotIn("ScheduledExecutor", cache)
-        self.assertIn("lanChatFragmentPayloadCache.clear()", service)
+        self.assertIn("lanChatFragmentPayloadCache.close()", service)
+        self.assertIn("synchronized void close()", cache)
 
