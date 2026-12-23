@@ -250,7 +250,7 @@ public final class LanP2pProtocol {
             char c = value.charAt(i);
             if (c == '"' || c == '\\') {
                 bytes += 2L;
-            } else if (c < 0x20) {
+            } else if (Character.isISOControl(c)) {
                 bytes += 6L;
             } else if (c <= 0x7f) {
                 bytes++;
