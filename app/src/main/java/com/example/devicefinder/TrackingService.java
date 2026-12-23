@@ -8939,11 +8939,6 @@ public class TrackingService extends Service implements LocationListener {
                 && path.equals(listener.pathFingerprint) && listener.isUsable();
     }
 
-    /**
-     * Peer-wide verifiedChatPeers is only a compatibility/member cache. A live route must
-     * exist in the path-scoped registry for at least one current listener before it may
-     * suppress discovery or a directed challenge.
-     */
     /** Immutable-by-convention read-only route admission snapshot for one message target set. */
     private static final class LanChatTargetRouteSnapshot {
         final java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints;
@@ -9025,6 +9020,11 @@ public class TrackingService extends Service implements LocationListener {
                 dispatchEndpoints, dispatchBindings, verifiedRoutePeerIds);
     }
 
+    /**
+     * Peer-wide verifiedChatPeers is only a compatibility/member cache. A live route must
+     * exist in the path-scoped registry for at least one current listener before it may
+     * suppress discovery or a directed challenge.
+     */
     private boolean hasFreshLanChatPeerRoute(String peerId) {
         if (peerId == null || peerId.trim().isEmpty()) return false;
         long now = android.os.SystemClock.elapsedRealtime();
