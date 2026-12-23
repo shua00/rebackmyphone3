@@ -94,3 +94,14 @@ Android NetworkCallback、Service lifecycle、listener/socket generation、lease
 6. **证据边界：** 操作计数证明重复工作减少，不等于 CPU 时间或电量收益。CPU、墙钟、能耗分开记录；无设备测量时写 NOT_MEASURED。E3 同进程真实 UDP 不得标注独立进程或实体设备。
 
 Batch A 示例与证据：`docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+
+### 9.9 Outbox 逐目标调度、低频恢复兜底与 timer 所有权（2026-12-23起强制）
+
+1. 不得把多个 fixed target 的 attempt count、retry delay、route availability 折叠成单一 message-level minimum；逐目标计算 nextEligibleAt。
+2. 有 fresh route 的目标按自身 lastAttemptAt + retryDelay 计算；无 route 目标由 Network/Peer/Path 事件优先唤醒。若首次 peer.ack 可能丢失，允许有明确低频上限的 per-peer fallback；禁止5秒全局 route probe。
+3. Outbox timer 必须记录 future/deadline；更早 deadline 替换更晚 timer；即时恢复/发送事件取消旧 timer；generation/token 防止 stale callback 清理新 timer；Service destroy cancel timer。
+4. 一次调度计划内 route lookup 按 peer 去重；pending query 必须有界且覆盖策略容量，不能因 LIMIT 截断更早 deadline。
+5. 测试必须覆盖：目标间 backoff 不互相覆盖；ACKed/预算耗尽/无资格目标不创建重试 deadline；无 route fallback 上限；route 恢复立即优先；timer replace/cancel/stale callback；pending capacity 边界。
+6. 证据分层：纯 planner 虚拟时间测试是 E2 policy evidence，不等于 Android Service 实际 timer 集成；source-contract 不等于运行时验证。CPU、wake count、DB scan rows 和能耗必须分别测量，不能由60秒常量推断节能收益。
+
+Batch B 示例与边界：docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。

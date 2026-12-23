@@ -2050,3 +2050,11 @@ ZL-05B-12 已按修复验收标准完成正式评价，评价卡见 `docs/repair
 Batch A 已在独立候选分支完成并通过最终 CI #4273（8/8）。最终 HEAD `bd45f12aa40428142f24af1d430aad684cda1dbb`。旧版 TrackingService 负向对照 #4267 在 524 个 Android 测试中命中 3 个预期失败。修复覆盖低成本 UI 入队校验、worst-case UDP envelope 上界和逐目标准入；事务性 `markAttempt()` 与 Route/Lease/generation 最终门禁保留。
 
 本批证据为 E3 同进程真实 UDP + E2 SQLite ACK/reservation race；不代表独立进程、实体设备、CPU/能耗或生产部署验证。生产 runtime 未合并。Batch B Outbox wake、Batch C ACK-window rebuild/cache、Batch D FileLogger I/O 仍待完成。正式评价见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+
+## 3.87 ZL-03 Batch B 候选修复验收（2026-12-23）
+
+Batch B 已在独立候选分支完成自动化验证：test/zl03-batch-b-20261223，最终 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220，基于 Batch A 候选 bd45f12aa40428142f24af1d430aad684cda1dbb。最终 CI #4284（Run ID 51275824332）8/8 jobs success；Python 615 tests（1 skipped）、Windows Socket Binding 14（1 skipped）、Windows/Ubuntu 三节点模拟器各57、Rescue2 参考模型各15；Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false 均成功。Artifact 17638971267，838,129 bytes。
+
+Batch B 将 Outbox 唤醒改为逐目标 attempt deadline；无路由目标以网络/Peer/Path 事件为主，并保留每 peer 60 秒低频 fallback，以覆盖首次 peer.ack 丢失。定时任务使用既有 scheduler，支持更早 deadline 替换、即时事件取消旧 timer、generation 防止旧回调清理新 timer；route lookup 按 peer 去重；pending 查询上限与策略上限统一为200。
+
+证据边界：虚拟时间测试验证 planner deadline/60秒 fallback 策略，Python 测试验证源码调度契约；尚无 Android Service 真实 wall-clock timer 的可控调度集成测试。E4/E5、真机、CPU/能耗均未测。候选未合并，未安装 APK，生产 runtime 未改。Batch C ACK-window rebuild/cache 与 Batch D FileLogger I/O 仍待完成；ZL-03 不关闭。正式评价见 docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。

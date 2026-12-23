@@ -97,3 +97,14 @@ ZL-03 源码审计和测试方案已冻结，正式记录见 `docs/repair-review
 3. Batch D：FileLogger 文件写入/目录清理 I/O 优化，保留日志和轮转语义。
 
 不得因 Batch A 通过而关闭整个 ZL-03。
+
+## 8. ZL-03 Batch B 当前状态（2026-12-23，取代 §6/§7 中 Batch B pending 的阶段描述）
+
+**Batch B candidate verified：** test/zl03-batch-b-20261223 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；最终 CI #4284 8/8 jobs success，Python 615（1 skipped），Windows Socket Binding 14（1 skipped），三节点模拟器 Windows/Ubuntu 各57，Rescue2 Windows/Ubuntu 各15，Android unit/debug/release build success。
+
+- 有当前路由的目标按自己的 lastAttemptAt + retryDelay 计算 deadline。
+- 无路由目标以 Network/Peer/Path 恢复事件为主；每 peer 保留60秒低频兜底，防止首次 peer.ack 丢失后永久滞留。
+- 更早 deadline 替换较晚 timer；即时 retry event 取消旧 timer；generation 阻止过期回调误清理新 timer。
+- route lookup 按 peer 去重；pending scan 使用完整有界上限200；无新线程、DB schema、wire protocol 或第三方依赖。
+
+**证据限制：**虚拟时间验证的是 planner 策略，不是 Android Service 实际60秒 wall-clock timer；无 E4/E5、真机、CPU/能耗测量。候选未合并/部署/安装。下一步 Batch C：ACK-window fragment rebuild/cache；随后 Batch D：FileLogger I/O。ZL-03 继续 ACTIVE。

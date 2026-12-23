@@ -53,3 +53,14 @@
 - **来源证据：** ZL-03 Batch A 候选 `bd45f12aa40428142f24af1d430aad684cda1dbb`；CI #4273；旧版红灯 #4267；审计/验收见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
 - **限制：** 同进程 E3 与 SQLite E2；无独立进程、实体设备或能耗证据。跨项目状态仍为候选。
 - **关联：** FP-DF-002、DR-DF-003、TP-DF-003、TP-DF-004。
+
+## DR-DF-005 — Outbox 唤醒按目标 deadline 计算，恢复事件优先
+
+- **类别/状态：** Design Rule / PROJECT_VALIDATED（Device Finder Batch B 候选，E2 + CI）；GENERALIZED 候选，尚无其他项目采用/独立验证。
+- **规则：** 固定收件人的重试资格和 nextEligibleAt 必须逐目标计算；不得把多目标的 attempt count 折叠成消息级最小值后作为全局调度依据。
+- **事件优先：** Network、Peer、Path/route 恢复事件应立即唤醒相关重试；无路由目标不得用5秒全局探测作为主机制。为覆盖首次 peer.ack 丢失，可保留有明确上限的低频 fallback（本项目候选为每 peer 60秒）。
+- **timer 所有权：** 一个 Outbox wake 必须持有明确 deadline/future；更早 deadline 替换更晚 timer；即时事件取消旧 timer；用 generation/token 防止已取消回调清理新 timer；Service destroy 必须 cancel。
+- **成本约束：** route lookup 应按 peer 去重；pending query 必须有界且覆盖策略容量；不增加 idle worker、poller、scan 或 DB schema，除非有测量和迁移理由。
+- **证据：** Batch B 候选 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；CI #4284；验收见 docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。
+- **限制：** 虚拟时间测试只验证 planner 策略；未验证 Android Service 实际 timer 的 wall-clock 行为、真机资源或能耗。跨项目状态仍为候选。
+- **关联：** FP-DF-003、TP-DF-005、RA-DF-003、DR-DF-004。

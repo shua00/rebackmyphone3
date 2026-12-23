@@ -755,3 +755,13 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 - 代码成本：16 files，+1,254/-137。无 DB schema、wire protocol、依赖或新增 idle worker/timer。
 - Batch B/C/D 仍 ACTIVE：逐目标 Outbox wake、ACK-window rebuild/cache、FileLogger I/O。WS-ZL-03 不关闭。
 - 正式验收：`docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+
+## 42. ZL-03 Batch B 候选验证完成（2026-12-23）
+
+- 候选分支：test/zl03-batch-b-20261223；最终 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；基于 Batch A 候选 bd45f12aa40428142f24af1d430aad684cda1dbb。
+- 范围：逐目标 retry deadline、无路由 peer 60 秒低频 fallback、timer cancel/replace/generation ownership、route lookup per-peer coalescing、完整有界 pending 集合。
+- 最终 CI #4284 / 51275824332：8/8 jobs success；Python 615（1 skipped）、Windows Socket Binding 14（1 skipped）、三节点模拟器 Windows/Ubuntu 各57、Rescue2 模型 Windows/Ubuntu 各15；Android unit/debug/release build success。
+- Artifact：17638971267，838,129 bytes。未安装、未部署。
+- 证据：E2 deterministic planner/virtual-time policy + Python source contract + full CI；无 Android Service 真实 timer 可控时钟集成测试、E4/E5、真机、CPU/能耗证据。
+- 生产分支未合并 runtime，当前仅追加治理文档。Batch C ACK-window rebuild/cache、Batch D FileLogger I/O 仍 ACTIVE；WS-ZL-03 不关闭。
+- 正式验收：docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。

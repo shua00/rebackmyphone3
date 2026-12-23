@@ -314,3 +314,14 @@ WS-ASSETS 当前覆盖：
 | RA-DF-002 | 候选替代实现已验证 | 不再以完整 fragment builder 做 UI 入队校验 | 生产合并/部署 |
 
 候选 HEAD：`bd45f12aa40428142f24af1d430aad684cda1dbb`；最终 CI #4273。旧版红灯 #4267。无其他项目采用或独立验证证据；无新增 FIELD_COMPATIBILITY 条目。详见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+
+## 24. ZL-03 Batch B 经验资产验证状态（2026-12-23）
+
+| Stable ID | 本批状态 | 验证证据 | 未证明事项 |
+|---|---|---|---|
+| FP-DF-003 | PROJECT_CONFIRMED；候选修复通过 CI | 消息级5秒 wake 源码；候选逐目标 deadline/低频 fallback/timer owner；#4284 | 真机资源、CPU/能耗、Service timer E3 |
+| DR-DF-005 | PROJECT_VALIDATED；GENERALIZED 候选 | per-target deadline、event-first、timer replace/cancel/generation | 跨项目采用/独立验证 |
+| TP-DF-005 | PROJECT_VALIDATED，E2 + CI | 虚拟时间 planner、route recovery、source-contract、#4284 | 真实 Android wall-clock timer、DB扫描实测 |
+| RA-DF-003 | 候选替代方案已验证 | 5秒全局 polling 被逐目标 deadline + 60秒 lost-ACK fallback 替代 | 真机/能耗 |
+
+候选 HEAD：bacdec84dbf61071a044c6dcdbada4ec2dd6d220；CI #4284。无其他项目采用/独立验证证据；无新增 FIELD_COMPATIBILITY 条目。Batch B 不代表生产 runtime 已合并。

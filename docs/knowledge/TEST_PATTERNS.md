@@ -67,3 +67,12 @@
 - **硬断言：** 前一种顺序下 markAttempt=false、synthetic dispatch counter=0、attempt_count不增加；后一种顺序只允许已经完成 reservation 的发送继续。实际数据报由 TP-DF-003 的 E3 服务测试覆盖。
 - **证据：** 候选 HEAD `bd45f12aa40428142f24af1d430aad684cda1dbb`，最终 CI #4273。
 - **限制：** 本模式验证 SQLite 最终门禁；builder callback 是测试 seam，不是实际 packet builder；Route/Lease/generation 的物理设备竞态仍需相应层级测试，不得外推为 E4/E5。
+
+## TP-DF-005 — 逐目标 Outbox deadline、低频 lost-ACK fallback 与 timer ownership
+
+- **类别/状态：** Test Pattern / PROJECT_VALIDATED（E2 policy/source-contract + CI）。
+- **目的：** 验证不同目标按自己的 attempt/backoff 计算 deadline；无路由目标不产生5秒轮询；保留有限低频 fallback 防止首次 peer.ack 丢失；恢复事件可抑制 fallback 并取消过期 timer。
+- **测试：** LanChatOutboxWakePlannerTest 覆盖 earliest target deadline、ACKed/unattempted/budget-exhausted exclusion、route recovery、60秒虚拟时间窗口只出现一次 fallback且下一次 deadline为120秒；tests/test_lan_p2p_core.py 覆盖完整有界 pending set、route lookup 去重、timer future/generation/cancel source contract。
+- **CI：** 候选 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；最终 #4284 / 51275824332，8/8 jobs success；Python 615（1 skipped），Windows Socket Binding14（1 skipped），三节点模拟器各57，Rescue2模型各15，Android unit/debug/release build success。
+- **硬边界：** 虚拟时间测试调用纯 planner，不运行真实 Android scheduler；source-contract 不等于运行时集成。不能声称实测60秒内设备 wake 数、DB扫描行数、CPU或电量改善。后续应补可控 scheduler seam / service-level timer integration，再考虑更高证据等级。
+- **关联：** FP-DF-003、DR-DF-005、RA-DF-003。

@@ -542,3 +542,13 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 - **证据等级：** 同进程真实 UDP E3；ACK/SQLite final gate E2。没有 E4/E5、真机、CPU/电量测量。
 - **成本：** 16 files，+1,254/-137；生产 Java +405/-114，测试 +848/-23，workflow +1。无 DB schema、协议 wire fields、依赖、线程/timer/scanner。
 - **后续：** Batch B Outbox 调度、Batch C ACK-window 重建/缓存、Batch D FileLogger I/O；各批独立验收。详见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+
+## 28. ZL-03 Batch B Outbox wake 调度候选验证（2026-12-23）
+
+- **状态：** Batch B candidate verified；production runtime merge pending。候选 test/zl03-batch-b-20261223 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220，基于 Batch A 候选 bd45f12aa40428142f24af1d430aad684cda1dbb。
+- **根因：** 原消息级 wake 将不同目标的 retry deadline 折叠为 minimumAttempts，并让单个无路由目标触发5秒全局探测；即时恢复事件也可能留下旧 timer。
+- **修复：** 每目标按 lastAttemptAt + retryDelay；无路由 peer 由事件优先，60秒低频 fallback 兜住首次 peer.ack 丢失；一个拥有明确 deadline 的 timer 可被更早 deadline 替换，立即 retry 取消旧 timer，generation 防止 stale callback；每个 peer 的 route lookup 在一次计划中只做一次。
+- **完整 CI：** #4284 / 51275824332，8/8 jobs success；Python 615（1 skipped）、Windows Socket Binding 14（1 skipped）、三节点模拟器 Windows/Ubuntu 各57、Rescue2 模型各15；Android unit/debug/release build success。Artifact 17638971267（838,129 bytes）。
+- **代码成本（相对 Batch A 候选）：** 7 files，+292/-48；生产 Java +184/-33；测试 +108/-15。无 DB schema、协议字段、依赖、新线程。
+- **证据边界：** E2 planner/虚拟时间策略测试、源码契约与 CI；没有 Android Service 真实 timer 可控时钟集成测试、真机、独立进程、CPU/能耗证据。60秒是策略值，不是实测节能数据。
+- **未做事项：** 未合并、未部署、未安装 APK、未操作设备。Batch C/D 仍待完成。验收卡：docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。

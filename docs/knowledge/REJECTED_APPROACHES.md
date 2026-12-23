@@ -27,3 +27,13 @@
 - **限制/当前状态：** Batch A 候选已实现低成本 body validator + 最大目标 ID UDP envelope 上界检查，并在真实 TrackingService 路径完成旧版红灯 #4267 / 新版绿灯 #4273。生产 runtime 仍未合并；因此这是候选验证完成，不是生产修复已部署。
 - **关联：** FP-DF-002、DR-DF-003、TP-DF-003。
 
+
+## RA-DF-003 — 用5秒全局 Outbox polling 兜底无路由固定目标
+
+- **类别/状态：** Rejected Approach / CONFIRMED（源码机制已确认，候选替代方案已通过 CI）。
+- **被拒绝做法：** 只要某消息存在未尝试/无路由目标，就以固定5秒周期唤醒整个 Outbox。
+- **不采用原因：** 一个 peer 的路由缺失被放大为消息级/全局工作；目标间 retry/backoff 和 route 可用性不同，单一 minimumAttempts 不准确；旧 timer 也缺少可取消/替换的 deadline ownership。
+- **替代：** 逐目标 nextEligibleAt；Network/Peer/Path 事件优先；每 peer 60秒低频 fallback 仅用于 lost initial peer.ack；支持 timer replace/cancel/generation。不是完全取消可靠性兜底，也不是把5秒改成更大的全局常量。
+- **证据：** Batch B 候选 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；CI #4284；见 docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。
+- **限制：** 低频 fallback 仍调用共享 Outbox batch；未测真实设备 wake/扫描/能耗，尚无 Service-level timer controlled integration test。
+- **关联：** FP-DF-003、DR-DF-005、TP-DF-005。

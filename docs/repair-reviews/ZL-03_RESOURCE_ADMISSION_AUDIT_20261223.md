@@ -229,3 +229,22 @@ Batch A 已在隔离候选分支完成：`test/zl03-batch-a-20261223`，最终 H
 **Batch A 接受范围：**低成本入队 body/envelope 校验、逐目标准入、短/长混合目标 builder 计数、ACK-before-markAttempt 最终事务门禁、Path A→Path B 真实 UDP。生产分支未合并 runtime，未安装 APK、未做真机或能耗测试。
 
 **未完成范围：**Batch B 逐目标 Outbox wake；Batch C ACK-window 完整分片重建/安全复用；Batch D FileLogger 独立 I/O。不得把 Batch A 的通过外推为整个 ZL-03 关闭。
+
+## 12. Batch B 执行结果：逐目标 Outbox deadline 与唤醒所有权
+
+Batch B 在隔离候选分支 test/zl03-batch-b-20261223 完成，最终 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；基线为 Batch A 候选 bd45f12aa40428142f24af1d430aad684cda1dbb。
+
+**确认的旧问题：**原 scheduleLanChatRetryFromOutbox() 以消息级 minimumAttempts 合成一个 wake，并把无路由目标纳入5秒探测；同一消息内一个目标的等待策略会牵动整个 Outbox。原布尔 wake 标志也不能表达“当前 timer deadline”，即时事件到达时可能留下较晚的旧 timer。
+
+**候选实现：**
+1. LanChatOutboxWakePlanner.earliestTargetRetryAtMs() 仅对未 ACK、预算未耗尽、有 fresh route 且实际消耗过 attempt 的目标计算 lastAttemptAt + retryDelay。
+2. 无路由目标优先依赖 Network/Peer/Path 事件；另以每 peer 60秒低频 fallback 覆盖首次 peer.ack 丢失。该 fallback 是可靠性兜底，不是主发现机制；不是每5秒全局探测。
+3. 用 ScheduledFuture + deadline + generation 管理唯一 Outbox wake；更早 deadline 替换更晚 timer；即时 retry event 取消旧 timer；服务销毁取消 timer 并清空 process-local probe state。
+4. 一次计划中按 peer 去重 route lookup；loadPending() 上限从50调整到策略上限200，确保完整有界集合中最早 deadline 不被截断。legacy no-target rows 保留原 message-level fallback。
+5. 复用既有 lanChatScheduler，不增加线程、DB schema、wire protocol 或第三方依赖。
+
+**验证：**最终 CI #4284（Run 51275824332）8/8 jobs success；Python 615（1 skipped）、Windows Socket Binding 14（1 skipped）、三节点模拟器 Windows/Ubuntu 各57、Rescue2参考模型各15；Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false success。Artifact 17638971267，838,129 bytes。虚拟时间测试覆盖60秒窗口内一次 fallback、下一次 deadline 120秒；fresh route 会抑制 probe。
+
+**成本：**相对 Batch A 候选7 files，+292/-48；生产 Java +184/-33，测试 +108/-15。接收测试把 Path A→B loopback 的 socket timeout 从2.5秒放宽到8秒，断言不变，仅消除过短等待窗口导致的 CI 偶发超时。
+
+**证据限制：**当前是 E2 planner/virtual-time policy + source contract + full CI。没有 Android Service 实际 wall-clock timer 的可控调度集成测试，因此不能声称真实运行时60秒 wake次数或扫描行数已经测量。没有 E4/E5、真机、CPU/能耗测量；60秒是策略值，不是实测能耗收益。候选未合并/部署/安装。Batch C ACK-window rebuild/cache 与 Batch D FileLogger I/O 仍待完成。

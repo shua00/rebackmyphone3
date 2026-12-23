@@ -36,3 +36,14 @@
 ### FP-DF-002 Batch A 验证补充（2026-12-23）
 
 旧版 `TrackingService` 的真实负向对照 #4267 在 524 个 Android 单元测试中命中 3 个预期失败；最终候选 #4273 为 8/8 jobs success。候选的服务级测试覆盖短/长混合目标、入队前校验、ACK/预算/冷却准入、Path A→Path B UDP。证据与限制见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。CPU/能耗仍 NOT_MEASURED；本条不代表生产分支已合并修复。
+
+## FP-DF-003 — 消息级 Outbox 唤醒把单个无路由目标放大为全局周期工作
+
+- **类别/状态：** Failure Pattern / PROJECT_CONFIRMED（生产基线源码可复核；候选修复通过 CI）。
+- **症状：** 多个固定目标共享一个消息级 minimumAttempts/wake deadline；一个无路由目标也能使 Outbox 每5秒安排全局 retry wake。多个目标的真实 backoff、当前 route 可用性和 ACK 状态无法由单一最小 attempt 表达。
+- **伴随风险：** 仅用 AtomicBoolean wakeScheduled 表示 timer 存在，不记录 deadline/future，无法在即时恢复事件到达时可靠取消较晚旧 timer；旧 timer 可能压住新的较早 deadline。
+- **根因：** 把目标级状态压扁为消息级调度状态；缺少 timer ownership、deadline replacement 和 stale callback generation。
+- **修复模式：** per-target nextEligibleAt；无路由事件优先并保留明确低频 lost-ACK fallback；一个有 owner 的 future/deadline；earlier deadline replace；immediate event cancel；generation guard；route lookup per-peer coalescing。
+- **证据：** 原源码在 Batch A 候选基线 bd45f12aa40428142f24af1d430aad684cda1dbb；候选修复 bacdec84dbf61071a044c6dcdbada4ec2dd6d220；最终 CI #4284。详见 Batch B acceptance review。
+- **限制：** 当前 E2 planner/virtual-time policy + source contract + CI；尚无真实 Android timer 可控调度集成、真机/CPU/能耗数据。60秒 fallback 仍会触发共享 Outbox batch，不能把它描述为完全 peer-scoped I/O。
+- **关联：** DR-DF-005、TP-DF-005、RA-DF-003。
