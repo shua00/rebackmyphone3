@@ -346,3 +346,14 @@ Actions Run `51212108282` 的 Python、Windows socket binding、Windows/Ubuntu s
 首次 Android build 因 Maven Central HTTP 429 失败，重跑失败 job 后通过；未更改依赖或构建配置。未安装 APK/未做实机验证。短长消息服务级构建调用计数、混合目标 ACK 等待集成测试及 Path A→Path B 实际备用 UDP 仍待补证。生产运行时代码未改、未合并。
 
 状态：`ZL-05B-4_DIAGNOSTICS_UPDATED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
+
+
+## 18. ZL-05B-5：真实服务准入 seam 与 Path A→B 组件 UDP 验证
+
+候选 `test/zl04-target-admission-20261223` HEAD `98fb6d595758fe5945945db430aa287cdf2ee47c`。生产新增 `LanChatTargetBuildAdmission` seam，`TrackingService.transmitLocalUdpMessage()` 使用该类在昂贵编码/分片前完成 per-target endpoint、ACK、retry budget、endpoint-change/backoff 准入；builder 成功后才把 peer 放入 admitted set。filtered RouteSnapshot 传给 internal sender，ACK wait 集合从 filtered dispatch endpoints 生成；事务性 `markAttempt()` 与最终 path/lease/socket generation 门禁保留。
+
+Android 测试覆盖 mixed targets、短消息 builder invocation、113,186 字节长消息实际分片、route restoration、builder failure 不进入 ACK set。Path A socket 关闭后，选择仍有效的 Path B route binding/lease，并通过生产 `LanChatPathDatagramSender` + `LanChatTargetDatagramDispatcher` 实际发出 loopback UDP 数据报。Python 静态契约另外验证 TrackingService primary exception catch 调用 fallback helper，helper 再进入真实 target dispatcher。注意：没有直接实例化 TrackingService 私有 fallback orchestrator；完整 Service 级 Path A→B 故障注入仍未覆盖，不能把组件测试夸大为整条 Service E2E。
+
+最终 Actions Run `51215783726` 终态 success，8/8 jobs 成功；Python 616/1 skipped；Windows socket binding、Windows/Ubuntu simulator、Windows/Ubuntu Rescue2 reference model、Android unit tests、Debug APK、slim Release APK 全部成功。Artifact `17614145993`，834,069 bytes，SHA-256 `f96c5fe9107d541770831ad2680aa468b96cbcf4b4abc87ce0276b0dd774068a`。中间静态断言、测试文件结构/import、Robolectric 环境问题均已修复，最终 run 覆盖最终候选 HEAD。
+
+无 APK 安装或 ZTE 实机/混合网络验证；无生产合并。状态：`ZL-05B-5_COMPONENT_TESTS_COMPLETE / CI_GREEN / TRACKINGSERVICE_E2E_AND_DEVICE_VALIDATION_PENDING`。
