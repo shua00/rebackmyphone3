@@ -50,19 +50,36 @@ public class LanChatStoreDeliveredFragmentTest {
                 "delivered-message", 2_000L).isEmpty());
     }
 
-    @Test public void sameMessageIdWithDifferentBodyOrCreationTimeIsRejected() throws Exception {
+    @Test public void legacyInboxTimestampDoesNotBlockIdenticalCompletionProbe() throws Exception {
         String body = repeat('a', 301);
-        assertTrue(store.storeIncoming(RECEIVER, SENDER, "conflicting-message",
+        assertTrue(store.storeIncoming(RECEIVER, SENDER, "legacy-message",
                 body, "sender", 1_000L, "12:00"));
+        LanP2pFragments.Fragment sameBody = LanP2pFragments.split(body).get(0);
+
+        // Legacy Inbox rows stored local receive time, not the sender's immutable timestamp.
+        assertEquals("delivered", store.storeIncomingFragment(RECEIVER, SENDER,
+                "legacy-message", 0, 2, 301, sameBody.sha256, 9_999L,
+                sameBody.base64Data, 2_000L));
+        assertTrue(store.loadIncomingFragments(RECEIVER, SENDER,
+                "legacy-message", 2_000L).isEmpty());
+
         LanP2pFragments.Fragment conflicting = LanP2pFragments.split(repeat('b', 301)).get(0);
         assertEquals("rejected", store.storeIncomingFragment(RECEIVER, SENDER,
-                "conflicting-message", 0, 2, 301, conflicting.sha256, 1_000L,
+                "legacy-message", 0, 2, 301, conflicting.sha256, 9_999L,
                 conflicting.base64Data, 2_000L));
+    }
 
-        LanP2pFragments.Fragment sameBody = LanP2pFragments.split(body).get(0);
+    @Test public void incompleteFragmentSessionStillRequiresExactCreationTimestamp() throws Exception {
+        String body = repeat('c', 601);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        assertEquals("stored", store.storeIncomingFragment(RECEIVER, SENDER,
+                "partial-message", parts.get(0).index, parts.get(0).count,
+                parts.get(0).totalBytes, parts.get(0).sha256, 1_000L,
+                parts.get(0).base64Data, 2_000L));
         assertEquals("rejected", store.storeIncomingFragment(RECEIVER, SENDER,
-                "conflicting-message", 0, 2, 301, sameBody.sha256, 1_001L,
-                sameBody.base64Data, 2_000L));
+                "partial-message", parts.get(1).index, parts.get(1).count,
+                parts.get(1).totalBytes, parts.get(1).sha256, 1_001L,
+                parts.get(1).base64Data, 2_000L));
     }
 
     private static String repeat(char value, int count) {

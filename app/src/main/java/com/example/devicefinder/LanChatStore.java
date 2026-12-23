@@ -2046,9 +2046,13 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     new String[]{receiverScope, senderPeerId, messageId});
             if (cursor.moveToFirst()) {
                 String existingBody = cursor.getString(0);
-                long existingCreatedAt = cursor.getLong(1);
-                boolean identical = existingCreatedAt == createdAtMs
-                        && LanP2pFragments.matchesBodyDigest(existingBody, totalBytes, sha256);
+                // TS 2026-12-24 B3.1-C: an already committed Inbox row may predate
+                // the sender-timestamp protocol. Its local created_at_ms is not a valid
+                // identity check for a completion probe after upgrade. Bind replay to the
+                // authenticated sender/message key and the immutable whole-body digest;
+                // incomplete fragment sessions below still require exact created_at_ms.
+                boolean identical =
+                        LanP2pFragments.matchesBodyDigest(existingBody, totalBytes, sha256);
                 cursor.close();
                 cursor = null;
                 if (!identical) return "rejected";
