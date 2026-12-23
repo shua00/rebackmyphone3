@@ -376,6 +376,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
     @Test
     public void realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB()
             throws Exception {
+        receiver.setSoTimeout(8000);
         Method send = TrackingService.class.getDeclaredMethod(
                 "sendLocalUdpMessage", String.class, String.class);
         send.setAccessible(true);

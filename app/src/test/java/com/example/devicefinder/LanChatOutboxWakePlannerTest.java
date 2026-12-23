@@ -45,8 +45,8 @@ public class LanChatOutboxWakePlannerTest {
         assertEquals("an offline peer must not create a periodic route-probe wake", 0, offlineWakeCount);
 
         int attempts = 1;
-        long lastAttemptAt = 0L;
-        long virtualNow = 0L;
+        long lastAttemptAt = 1L;
+        long virtualNow = 1L;
         int routeBackedWakeCount = 0;
         while (true) {
             LanChatStore.Target healthy = new LanChatStore.Target(
