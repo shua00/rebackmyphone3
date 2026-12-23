@@ -68,10 +68,18 @@ public class LanChatTargetBuildAdmissionTest {
                 new Target("ready", "pending", 0, "", 0L),
                 new Target("unrouted", "pending", 0, "", 0L));
         Map<String, InetSocketAddress> routes = Collections.singletonMap("ready", endpoint("192.0.2.10"));
+        StringBuilder longBody = new StringBuilder(113_186);
+        for (int i = 0; i < 113_186; i++) longBody.append('x');
         AtomicInteger fragmentBuilds = new AtomicInteger();
+        AtomicInteger encodedFragmentCount = new AtomicInteger();
         LanChatTargetBuildAdmission.Result result = LanChatTargetBuildAdmission.buildEligibleTargets(
-                targets, routes, 100_000L, access(), (target, route) -> fragmentBuilds.incrementAndGet());
+                targets, routes, 100_000L, access(), (target, route) -> {
+                    fragmentBuilds.incrementAndGet();
+                    encodedFragmentCount.set(LanP2pFragments.split(longBody.toString()).size());
+                });
         assertEquals(1, fragmentBuilds.get());
+        assertTrue("long message must exercise the real fragment splitter",
+                encodedFragmentCount.get() > 1);
         assertEquals(Collections.singleton("ready"), result.admittedPeerIds);
     }
 
