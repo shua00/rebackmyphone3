@@ -1,0 +1,204 @@
+package com.example.devicefinder;
+
+import static org.junit.Assert.*;
+
+import android.content.Context;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.json.JSONObject;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.InterfaceAddress;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.concurrent.TimeUnit;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
+    private static final String DB_NAME = "lan_p2p_delivery.db";
+    private static final String PEER_ID = "ack-udp-peer";
+    private static final String MESSAGE_ID = "ack-udp-real-ingress";
+    private ServiceController<TrackingService> controller;
+    private TrackingService service;
+    private LanChatStore store;
+    private DatagramSocket ingressSocket;
+    private DatagramSocket peerSocket;
+    private LanChatDispatchContext ingressContext;
+    private LanChatPathRegistry registry;
+    private LanChatListenerRuntime runtime;
+    private LanPathLifecycle lifecycle;
+    private LanPathResourceOwner owner;
+    private LanChatListenerRuntime.Lease lease;
+    private String pathKey;
+    private Inet4Address localAddress;
+    private InetSocketAddress peerEndpoint;
+
+    @Before public void setUp() throws Exception {
+        RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
+        controller = Robolectric.buildService(TrackingService.class).create();
+        service = controller.get();
+        store = (LanChatStore) getField(service, "lanChatStore");
+        assertNotNull(store);
+        localAddress = findSiteLocalAddress();
+        peerSocket = new DatagramSocket(new InetSocketAddress(localAddress, 8887));
+        peerSocket.setSoTimeout(2000);
+        ingressSocket = new DatagramSocket(new InetSocketAddress(localAddress, 0));
+        ingressSocket.setSoTimeout(2000);
+
+        lifecycle = (LanPathLifecycle) getField(service, "lanPathLifecycle");
+        LanDispatchGate gate = (LanDispatchGate) getField(service, "lanDispatchGate");
+        registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
+        runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        Inet4Address broadcast = findBroadcast(localAddress);
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
+                "ack-test-iface", localAddress, 24, broadcast);
+        pathKey = path.identity().stableKey();
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                Collections.singletonList(path)).current.versionFor(path.identity());
+        owner = new LanPathResourceOwner(version, lifecycle);
+        lease = runtime.register(pathKey, ingressSocket, version, owner);
+        ingressContext = LanChatDispatchContext.capture(
+                runtime, ingressSocket, pathKey, lease.generation);
+        assertNotNull(ingressContext);
+
+        peerEndpoint = new InetSocketAddress(localAddress, 8887);
+        long now = android.os.SystemClock.elapsedRealtime();
+        registry.recordVerifiedPeer(PEER_ID, pathKey, peerEndpoint, now,
+                now + 120000L, ingressSocket, lease.generation);
+        assertTrue(store.enqueueWithRecipientSnapshot(MESSAGE_ID, "desktop-peer",
+                "ack durable test", System.currentTimeMillis(),
+                Collections.singletonMap(PEER_ID, peerEndpoint)));
+    }
+
+    @After public void tearDown() {
+        if (peerSocket != null) peerSocket.close();
+        if (ingressSocket != null) ingressSocket.close();
+        if (controller != null) controller.destroy();
+        RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
+    }
+
+    @Test public void authenticatedAckArrivesThroughRealUdpSocketAndPersistsOutboxTarget()
+            throws Exception {
+        sendAck(PEER_ID, MESSAGE_ID);
+        DatagramPacket received = receiveActualUdpPacket();
+        service.handleSecondaryLanRealtimePacket(ingressSocket, received,
+                android.os.SystemClock.elapsedRealtime(), ingressContext);
+        awaitTargetAck(true);
+        assertTrue(store.allTargetsAcked(MESSAGE_ID));
+
+        // A replay is still authenticated but the durable ACK transition is idempotent.
+        sendAck(PEER_ID, MESSAGE_ID);
+        DatagramPacket duplicate = receiveActualUdpPacket();
+        service.handleSecondaryLanRealtimePacket(ingressSocket, duplicate,
+                android.os.SystemClock.elapsedRealtime(), ingressContext);
+        awaitTargetAck(true);
+        assertTrue(store.isTargetAcked(MESSAGE_ID, PEER_ID));
+    }
+
+    @Test public void authenticatedAckFromWrongPeerCannotCompleteRecipientSnapshot()
+            throws Exception {
+        sendAck("unadmitted-peer", MESSAGE_ID);
+        DatagramPacket received = receiveActualUdpPacket();
+        service.handleSecondaryLanRealtimePacket(ingressSocket, received,
+                android.os.SystemClock.elapsedRealtime(), ingressContext);
+        Thread.sleep(250L);
+        assertFalse("authenticated identity alone cannot ACK another peer's target",
+                store.isTargetAcked(MESSAGE_ID, PEER_ID));
+    }
+
+    @Test public void ackReceivedAfterLeaseRevocationCannotPersist() throws Exception {
+        owner.revoke();
+        runtime.remove(lease);
+        sendAck(PEER_ID, MESSAGE_ID);
+        DatagramPacket received = receiveActualUdpPacket();
+        service.handleSecondaryLanRealtimePacket(ingressSocket, received,
+                android.os.SystemClock.elapsedRealtime(), ingressContext);
+        Thread.sleep(250L);
+        assertFalse("an ACK first observed after lease retirement has no ingress receipt",
+                store.isTargetAcked(MESSAGE_ID, PEER_ID));
+    }
+
+    private void sendAck(String senderId, String messageId) throws Exception {
+        String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
+        JSONObject ack = LanP2pProtocol.create("chat.ack", senderId, "android", "android-main");
+        ack.put("target_peer_id", localDeviceId);
+        ack.put("message_id", messageId);
+        ack.put("status", "stored");
+        byte[] bytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
+        peerSocket.send(new DatagramPacket(bytes, bytes.length, localAddress,
+                ingressSocket.getLocalPort()));
+    }
+
+    private DatagramPacket receiveActualUdpPacket() throws Exception {
+        byte[] buffer = new byte[4096];
+        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+        ingressSocket.receive(packet);
+        assertEquals("ACK must originate from the admitted protocol port",
+                8887, packet.getPort());
+        return packet;
+    }
+
+    private void awaitTargetAck(boolean expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            if (store.isTargetAcked(MESSAGE_ID, PEER_ID) == expected) return;
+            Thread.sleep(10L);
+        }
+        assertEquals(expected, store.isTargetAcked(MESSAGE_ID, PEER_ID));
+    }
+
+    private static Inet4Address findSiteLocalAddress() throws Exception {
+        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            NetworkInterface network = interfaces.nextElement();
+            if (!network.isUp() || network.isLoopback()) continue;
+            for (InterfaceAddress item : network.getInterfaceAddresses()) {
+                InetAddress address = item.getAddress();
+                if (address instanceof Inet4Address && address.isSiteLocalAddress()
+                        && !address.isLoopbackAddress()) return (Inet4Address) address;
+            }
+        }
+        throw new AssertionError("CI runner has no usable site-local IPv4 interface");
+    }
+
+    private static Inet4Address findBroadcast(Inet4Address address) throws Exception {
+        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            for (InterfaceAddress item : interfaces.nextElement().getInterfaceAddresses()) {
+                if (address.equals(item.getAddress()) && item.getBroadcast() instanceof Inet4Address)
+                    return (Inet4Address) item.getBroadcast();
+            }
+        }
+        byte[] bytes = address.getAddress().clone();
+        bytes[3] = (byte) 255;
+        return (Inet4Address) InetAddress.getByAddress(bytes);
+    }
+
+    private static Object getField(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    private static Object invoke(Object target, String name) throws Exception {
+        Method method = target.getClass().getDeclaredMethod(name);
+        method.setAccessible(true);
+        return method.invoke(target);
+    }
+}
