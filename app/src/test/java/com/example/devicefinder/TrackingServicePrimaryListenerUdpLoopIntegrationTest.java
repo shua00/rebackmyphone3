@@ -48,6 +48,7 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
     private LanChatListenerRuntime.Lease lease;
     private DatagramSocket peerSocket;
     private Inet4Address localAddress;
+    private int prefixLength;
 
     @Before public void setUp() throws Exception {
         RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
@@ -59,11 +60,12 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         lifecycle = (LanPathLifecycle) getField(service, "lanPathLifecycle");
 
         localAddress = findSiteLocalAddress();
+        prefixLength = findPrefixLength(localAddress);
         peerSocket = new DatagramSocket(new InetSocketAddress(localAddress, 8887));
         peerSocket.setSoTimeout(2000);
 
         path = LanNetworkPath.localInterfaceCandidate(
-                "primary-loop-test-iface", localAddress, 24, findBroadcast(localAddress));
+                "primary-loop-test-iface", localAddress, prefixLength, findBroadcast(localAddress));
         LanTransferPathSet pathSet = LanTransferPathSet.select(
                 Collections.<LanNetworkPath>emptyList(),
                 Collections.singletonList(path),
@@ -165,6 +167,19 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
             }
         }
         throw new AssertionError("CI runner has no usable site-local IPv4 interface");
+    }
+
+    private static int findPrefixLength(Inet4Address address) throws Exception {
+        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            for (InterfaceAddress item : interfaces.nextElement().getInterfaceAddresses()) {
+                if (address.equals(item.getAddress())) {
+                    short prefix = item.getNetworkPrefixLength();
+                    if (prefix >= 1 && prefix <= 30) return prefix;
+                }
+            }
+        }
+        throw new AssertionError("CI site-local IPv4 interface has no broadcast-capable prefix");
     }
 
     private static Inet4Address findBroadcast(Inet4Address address) throws Exception {
