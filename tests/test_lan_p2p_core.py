@@ -6450,6 +6450,7 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         sender = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
+        transmit = extract_java_method(source, "private void transmitLocalUdpMessage(")
         builder = extract_java_method(source, "private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(")
         handler = extract_java_method(source, "private boolean handleAuthenticatedLanPacket(")
         ack = extract_java_method(source, "private void processAuthenticatedLanChatFragmentAck(")
@@ -6467,7 +6468,7 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
         self.assertIn("CHAT_FRAGMENT_COMPLETION_PROBE", sender)
         self.assertIn("prepared.fragments", builder)
         self.assertIn("LanP2pFragments.PreparedMessage prepared", builder)
-        self.assertIn("lanChatFragmentPayloadCache.getOrPrepare(", sender)
+        self.assertIn("lanChatFragmentPayloadCache.getOrPrepare(", transmit)
         self.assertIn("LanP2pProtocol.MAX_DATAGRAM_BYTES", builder)
         self.assertIn('"chat.fragment.ack".equals(type)', handler)
         self.assertIn("acknowledgeTargetFragment(", ack)
