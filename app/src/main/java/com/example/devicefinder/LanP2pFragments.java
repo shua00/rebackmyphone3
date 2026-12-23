@@ -35,15 +35,47 @@ public final class LanP2pFragments {
         }
     }
 
-    public static List<Fragment> split(String body) throws Exception {
+    /**
+     * TS 2026-12-23: Cheap pre-admission validation for the interactive Outbox entry.
+     * Counts UTF-8 bytes and validates Unicode scalars without allocating encoded bytes,
+     * fragment objects, Base64 strings, digests, or authenticated JSON packets.
+     */
+    public static int validateMessageBody(String body) {
         if (body == null) throw new IllegalArgumentException("Missing chat body");
-        requireUnicodeScalars(body);
-        byte[] raw = body.getBytes(StandardCharsets.UTF_8);
-        if (raw.length == 0 || raw.length > MAX_MESSAGE_BYTES) {
-            throw new IllegalArgumentException("Long chat message size is outside supported range");
+        if (body.isEmpty()) throw new IllegalArgumentException("Empty chat body");
+        int utf8Bytes = 0;
+        for (int i = 0; i < body.length(); i++) {
+            char ch = body.charAt(i);
+            if (Character.isHighSurrogate(ch)) {
+                if (i + 1 >= body.length() || !Character.isLowSurrogate(body.charAt(i + 1))) {
+                    throw new IllegalArgumentException("Chat body contains an unpaired surrogate");
+                }
+                i++;
+                utf8Bytes += 4;
+            } else if (Character.isLowSurrogate(ch)) {
+                throw new IllegalArgumentException("Chat body contains an unpaired surrogate");
+            } else if (ch <= 0x7f) {
+                utf8Bytes++;
+            } else if (ch <= 0x7ff) {
+                utf8Bytes += 2;
+            } else {
+                utf8Bytes += 3;
+            }
+            if (utf8Bytes > MAX_MESSAGE_BYTES) {
+                throw new IllegalArgumentException("Long chat message size is outside supported range");
+            }
         }
+        int fragments = (utf8Bytes + RAW_FRAGMENT_BYTES - 1) / RAW_FRAGMENT_BYTES;
+        if (fragments < 1 || fragments > MAX_FRAGMENTS) {
+            throw new IllegalArgumentException("Too many chat fragments");
+        }
+        return utf8Bytes;
+    }
+
+    public static List<Fragment> split(String body) throws Exception {
+        validateMessageBody(body);
+        byte[] raw = body.getBytes(StandardCharsets.UTF_8);
         int count = (raw.length + RAW_FRAGMENT_BYTES - 1) / RAW_FRAGMENT_BYTES;
-        if (count > MAX_FRAGMENTS) throw new IllegalArgumentException("Too many chat fragments");
         String digest = sha256(raw);
         ArrayList<Fragment> result = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
@@ -112,21 +144,6 @@ public final class LanP2pFragments {
             throw new IllegalArgumentException("Reassembled chat message is not valid UTF-8", malformed);
         }
     }
-
-    private static void requireUnicodeScalars(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            char ch = value.charAt(i);
-            if (Character.isHighSurrogate(ch)) {
-                if (i + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(i + 1))) {
-                    throw new IllegalArgumentException("Chat body contains an unpaired surrogate");
-                }
-                i++;
-            } else if (Character.isLowSurrogate(ch)) {
-                throw new IllegalArgumentException("Chat body contains an unpaired surrogate");
-            }
-        }
-    }
-
 
     /** Match a durable Inbox body against authenticated fragment-session metadata. */
     public static boolean matchesBodyDigest(String body, int expectedBytes, String expectedSha256) {
