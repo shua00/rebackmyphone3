@@ -338,3 +338,13 @@
 - 当前候选4 commits、4文件变更；无PR、未合并。生产runtime未修改。
 - Build APK workflow的push过滤不包含该候选分支；Actions查询没有该分支run。workflow_dispatch未执行，故不得声称CI或新增测试通过。
 - 下一步ZL-05B：统一路由准入快照、接入短/长消息预构建过滤、增加混合可达性构建计数和恢复测试；保持最终发送门禁和Path A→Path B真实链。
+
+
+## 23. ZL-05B：路由准入与 ACK 集合审计（2026-12-23）
+
+- 候选：`test/zl04-target-admission-20261223`；ZL-05A 仍仅为元数据/策略基础，不代表实际构建已被抑制。
+- 发现：固定目标数据包/分片在真实路由解析前构建；实际路由规则包括 AdaptiveRouteSelector + 当前 RouteBinding 校验，以及严格单监听器条件下的 CachedRoutePolicy + 持久化已验证路由校验。
+- 修复约束：先按相同路由规则生成只读候选路由快照，再按当前端点、ACK 状态、尝试预算和 retry backoff 做预编码准入；内部真实发送阶段必须重解析/重验证。ACK 等待集合只包含实际具备预编码数据且将进入发送的目标，不能把无包目标加入 latch。
+- 继续保留固定目标 directed challenge；空目标初始 discovery broadcast 不受固定目标过滤影响；路由恢复事件必须能触发后续重新准入。
+- 新发现：`LanP2pProtocol.encode()` 的超限与其他 `IllegalArgumentException` 尚无专用类型区分；当前捕获任意 `Exception` 后回退分片不安全。需专用 DatagramTooLarge 异常，只有超限才允许分片回退。
+- 状态：`ZL-05B_AUDIT_COMPLETE / IMPLEMENTATION_PENDING`。本批无候选代码改动、无测试/CI/设备验证；生产运行时代码未改。
