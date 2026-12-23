@@ -432,8 +432,19 @@ public class LanChatTargetDatagramDispatcherTest {
 
         LanChatPathRegistry registry = new LanChatPathRegistry();
         LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
-        LanChatListenerRuntime.Lease primaryLease = runtime.register("path-a", primarySocket, 1L);
-        LanChatListenerRuntime.Lease fallbackLease = runtime.register("path-b", fallbackSocket, 2L);
+        LanPathLifecycle lifecycle = new LanPathLifecycle("fallback-real-udp");
+        LanNetworkPath pathA = testPath();
+        LanNetworkPath pathB = LanNetworkPath.localInterfaceCandidate("wlan1",
+                (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.51.255"));
+        LanPathLifecycle.ReconcileResult pathPlan = lifecycle.reconcileCompletePlan(
+                Arrays.asList(pathA, pathB));
+        LanPathVersion versionA = pathPlan.current.versionFor(pathA.identity());
+        LanPathVersion versionB = pathPlan.current.versionFor(pathB.identity());
+        LanPathResourceOwner ownerA = new LanPathResourceOwner(versionA, lifecycle);
+        LanPathResourceOwner ownerB = new LanPathResourceOwner(versionB, lifecycle);
+        LanChatListenerRuntime.Lease primaryLease = runtime.register("path-a", primarySocket, versionA, ownerA);
+        LanChatListenerRuntime.Lease fallbackLease = runtime.register("path-b", fallbackSocket, versionB, ownerB);
         long verifiedAt = 10_000L;
         registry.recordVerifiedPeer(peerId, "path-a",
                 new InetSocketAddress(primaryAddress, 8888), verifiedAt, verifiedAt + 120_000L);
@@ -463,7 +474,6 @@ public class LanChatTargetDatagramDispatcherTest {
                 runtime, fallbackSocket, "path-b", fallbackLease.generation);
         assertNotNull(fallbackContext);
         assertTrue(fallbackContext.isCurrent());
-        LanPathLifecycle lifecycle = new LanPathLifecycle("fallback-real-udp");
         LanChatPathDatagramSender pathSender =
                 new LanChatPathDatagramSender(new LanDispatchGate("fallback-real-udp"), lifecycle);
         LanChatTargetDatagramDispatcher dispatcher = new LanChatTargetDatagramDispatcher(
