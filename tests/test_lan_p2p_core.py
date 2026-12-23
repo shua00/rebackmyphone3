@@ -5146,9 +5146,13 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         protocol = (repo_root / "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java").read_text(encoding="utf-8")
         envelope = extract_java_method(protocol, "public static int validateWorstCaseChatFragmentEnvelope(")
         self.assertIn("maxPeerIdBudgetProbe()", envelope)
-        self.assertIn("canonical(packet).getBytes(StandardCharsets.UTF_8).length", envelope)
+        self.assertIn("jsonFieldSize(", envelope)
+        self.assertIn("jsonQuotedUtf8Length(", envelope)
+        self.assertNotIn("JSONObject", envelope)
+        self.assertNotIn("canonical(", envelope)
         self.assertNotIn("hmac(", envelope)
         self.assertNotIn("encode(", envelope)
+        self.assertNotIn("Base64", envelope)
         self.assertNotIn("LanP2pFragments.split(", envelope)
 
     def test_android_internal_sender_uses_preloaded_target_snapshot_timing(self):
