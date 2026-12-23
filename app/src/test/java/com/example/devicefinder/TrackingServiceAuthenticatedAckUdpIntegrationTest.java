@@ -274,10 +274,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         }
         awaitFragmentBitmap(longMessageId, "111111110");
 
-        DatagramPacket continuation = new DatagramPacket(new byte[4096], 4096);
-        peerSocket.receive(continuation);
-        JSONObject continuationFragment = LanP2pProtocol.decode(continuation.getData(),
-                continuation.getOffset(), continuation.getLength(), "your_private_secret_key");
+        JSONObject continuationFragment = receiveFragmentIndex(longMessageId, 8);
         assertEquals("the next window must contain only the first missing fragment",
                 8, continuationFragment.getInt("fragment_index"));
 
@@ -285,10 +282,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         awaitFragmentBitmap(longMessageId, "111111111");
 
         // A completion probe repeats the final fragment after all durable fragment ACKs.
-        DatagramPacket probe = new DatagramPacket(new byte[4096], 4096);
-        peerSocket.receive(probe);
-        JSONObject completionProbe = LanP2pProtocol.decode(probe.getData(), probe.getOffset(),
-                probe.getLength(), "your_private_secret_key");
+        JSONObject completionProbe = receiveFragmentIndex(longMessageId, 8);
         assertEquals("completion probe must be the final fragment, not a new data window",
                 8, completionProbe.getInt("fragment_index"));
 
@@ -312,6 +306,31 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
                 store.isTargetAcked(longMessageId, PEER_ID));
         assertTrue("the one-recipient Outbox row must become terminal only after final chat.ack",
                 store.allTargetsAcked(longMessageId));
+    }
+
+    private JSONObject receiveFragmentIndex(String messageId, int expectedIndex) throws Exception {
+        int previousTimeout = peerSocket.getSoTimeout();
+        peerSocket.setSoTimeout(500);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+        try {
+            while (System.nanoTime() < deadline) {
+                DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
+                try {
+                    peerSocket.receive(packet);
+                } catch (java.net.SocketTimeoutException timeout) {
+                    continue;
+                }
+                JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                        packet.getLength(), "your_private_secret_key");
+                if ("chat.fragment".equals(decoded.optString("type"))
+                        && messageId.equals(decoded.optString("message_id"))
+                        && decoded.optInt("fragment_index", -1) == expectedIndex) return decoded;
+            }
+            throw new AssertionError("timed out waiting for fragment " + expectedIndex
+                    + " of " + messageId);
+        } finally {
+            peerSocket.setSoTimeout(previousTimeout);
+        }
     }
 
     private void sendFragmentAckAndDispatch(String messageId, String localDeviceId, int index)
