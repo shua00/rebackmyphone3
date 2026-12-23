@@ -267,3 +267,23 @@ Batch C在隔离候选分支 test/zl03-batch-c-20261223完成，最终HEAD 11545
 **成本：**相对Batch B候选5 files，+292/-4；生产Java+143/-2，测试/契约+149/-2。无DB schema、wire fields、依赖、新线程或timer。
 
 **证据限制：**本批未执行真实ACK ingress→continuation→UDP发送的E3重复ACK流程测试；cache命中测试直接调用真实TrackingService packet builder，源码契约确认continuation使用同一入口。没有E4/E5、真机、CPU/能耗实测。若原日志中的143次continuation全部命中同一cache entry，理论上可避免143次完整重建（约54,054片重新生成）；该值是机制推导，不是本轮测量。缓存TTL/容量/Service重启会触发安全重建。
+
+## 14. Batch D：FileLogger批量I/O与保留清理节流
+
+Batch D候选 `test/zl03-batch-d-20261223` HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`，基于生产HEAD `bd3ff1653e36e8661e55796d92b4b9e4df7754b5`。
+
+**旧路径：** 每条log()调用创建一条executor任务；任务独立打开当前日志文件、append一行、flush、close，再调用cleanOldLogs扫描目录。12/21有132,422条CHAT行，旧实现对每条记录走同一I/O/cleanup代码路径；该值不是底层磁盘syscall实测。
+
+**候选实现：**
+1. 原有单线程writer改用ScheduledExecutorService执行一次性100ms合并调度，不新增线程/周期轮询。
+2. log()立即更新Logcat与50条memory snapshot；在同一锁内串行化入队顺序。入队仅保存String和估算保留内存，不在调用线程执行UTF-8编码。
+3. pending queue上限2048条/1MiB估算保留内存；每批最多64条/约64KiB估算保留内存。writer线程完成UTF-8行编码、FIFO append、一次flush和close；发生5MiB轮转时按文件段关闭/归档/重开。
+4. 队列满时drop-oldest，oversized单条记录拒绝入文件队列；两者均累计计数，后续drain写出overflow marker。Logcat和memory snapshot仍保留调用记录。此为有界资源保护，可能牺牲过载时部分文件历史，必须在性能结论中披露。
+5. retention首次成功batch执行，之后每进程每24h至多扫描一次；无清理线程/定时器。进程重启后首次成功batch重新检查。
+6. 保留5MiB单文件预算、跨天轮转、唯一归档名、7天archive retention、归档失败保留原文件、INFO/WARN/ERROR和DEBUG分流语义。
+
+**测试：** FileLoggerTest覆盖编码、3行批量单open/单flush/FIFO、异步queue drain顺序、24h清理节流、过期/近期archive保留、跨天归档、5MiB size rotation、peer challenge failure memory snapshot。最终CI #4294 8/8成功；Python613/1 skipped、Windows Socket Binding14/1 skipped、三节点各57、Rescue2模型各15、Android unit/debug/slim release成功。Artifact17643298078（832,566 bytes）。
+
+**成本：** 4 files，+408/-62；生产FileLogger+249/-59；FileLogger tests+146/-2；DiagnosticExecutor test synchronization +12/-1；workflow+1。
+
+**限制：** 未实测真机open/flush/目录scan次数、I/O bytes、CPU/电量、队列overflow发生频率；未做E4/E5。100ms缓冲会使进程突然终止时最多一小段pending logs未落盘；批量写失败不重试以避免部分append重复。没有生产runtime merge/install。正式验收见 `docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
