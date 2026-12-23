@@ -155,6 +155,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
     @Test
     public void singleArgumentUiEntryPersistsAndAutomaticallyFallsBackFromPathAToPathB()
             throws Exception {
+        java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        LanChatTargetBuildAdmission.setBuildObserverForTests(
+                (peerId, kind) -> builds.add(peerId + ":" + kind));
         @SuppressWarnings("unchecked")
         java.util.Map<String, InetSocketAddress> verifiedRoutes =
                 (java.util.Map<String, InetSocketAddress>) getField(service, "verifiedChatPeers");
@@ -191,6 +194,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 "192.168.51.12:8887", target.lastAttemptEndpoint);
         assertFalse("Path B UDP send is not an authenticated final chat.ack",
                 store.isTargetAcked(accepted.messageId, PEER_ID));
+        assertEquals("valid short input must be validated cheaply and built only for its eligible peer",
+                Collections.singletonList(PEER_ID + ":short"), builds);
+        LanChatTargetBuildAdmission.setBuildObserverForTests(null);
         assertTrue("Path A remains bound; only its send operation failed",
                 primarySocket.isBound() && !primarySocket.isClosed());
     }
