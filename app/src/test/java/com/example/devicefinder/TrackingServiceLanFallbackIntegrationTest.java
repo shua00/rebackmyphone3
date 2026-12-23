@@ -49,12 +49,13 @@ public class TrackingServiceLanFallbackIntegrationTest {
         store = (LanChatStore) getField(service, "lanChatStore");
         assertNotNull("TrackingService must initialize its durable Outbox", store);
         Context context = service.getApplicationContext();
-        receiver = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+        // Fixed recipient snapshots intentionally admit only protocol listener ports.
+        receiver = new DatagramSocket(8887, InetAddress.getByName("127.0.0.1"));
         receiver.setSoTimeout(2500);
         primarySocket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
         fallbackSocket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
 
-        InetAddress primaryPeerAddress = InetAddress.getLoopbackAddress();
+        InetAddress primaryPeerAddress = InetAddress.getByName("127.0.0.1");
         InetSocketAddress primaryEndpoint =
                 new InetSocketAddress(primaryPeerAddress, receiver.getLocalPort());
         assertTrue(store.enqueueWithRecipientSnapshot(MESSAGE_ID, "desktop-peer",
@@ -172,7 +173,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
             registry.recordVerifiedPeer(PEER_ID, fingerprintA,
                     new InetSocketAddress(peerAddress, peerPort), now, now + 120_000L);
             registry.recordVerifiedPeer(PEER_ID, fingerprintB,
-                    new InetSocketAddress(InetAddress.getLoopbackAddress(), peerPort), now, now + 120_000L);
+                    new InetSocketAddress(InetAddress.getByName("127.0.0.1"), peerPort), now, now + 120_000L);
             Field primaryPath = service.getClass().getDeclaredField("rescueSocketPathFingerprint");
             primaryPath.setAccessible(true);
             primaryPath.set(service, fingerprintA);
