@@ -103,8 +103,11 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 primarySocket.isBound() && !primarySocket.isClosed());
         LanChatListenerRuntime runtime =
                 (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-        LanChatListenerRuntime.Lease fallbackLease = runtime.get(
-                (String) getField(service, "fallbackPathFingerprintForTest"));
+        LanChatListenerRuntime.Lease fallbackLease = null;
+        String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
+        for (LanChatListenerRuntime.Lease lease : runtime.snapshot()) {
+            if (!primaryFingerprint.equals(lease.pathFingerprint)) fallbackLease = lease;
+        }
         assertNotNull("Path B lease remains registered", fallbackLease);
         assertTrue("Path B lease remains current", runtime.isCurrent(fallbackLease));
     }
@@ -186,7 +189,6 @@ public class TrackingServiceLanFallbackIntegrationTest {
             setField(service, "lanChatListenerPathPlan", listenerPlan);
             setField(service, "rescueSocketBoundPath", pathA);
             setField(service, "lanChatBoundWifiNetwork", networkA);
-            setField(service, "fallbackPathFingerprintForTest", fingerprintB);
             // Runtime.register atomically publishes its exact Listener into PathRegistry.
             // Do not register a second Listener here: replacing that object would invalidate
             // the Runtime Lease's identity-based currentness check.
