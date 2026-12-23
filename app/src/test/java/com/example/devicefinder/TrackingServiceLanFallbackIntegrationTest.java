@@ -89,6 +89,13 @@ public class TrackingServiceLanFallbackIntegrationTest {
         LanChatDispatchContext primaryContext = LanChatDispatchContext.capture(
                 runtime, primarySocket, pathA, primaryLease.generation);
         assertNotNull(primaryContext);
+        // Capture the primary binding before inducing failure. The production send path
+        // already owns this exact binding when its UDP send throws; after socket closure,
+        // the registry correctly stops advertising Path A as a fresh usable route.
+        LanChatPathRegistry.RouteBinding primaryBinding =
+                LanAdaptiveRouteSelector.selectPrimaryBinding(registry, PEER_ID, pathA,
+                        android.os.SystemClock.elapsedRealtime());
+        assertNotNull("capture Path A binding before socket failure", primaryBinding);
 
         // Force the actual production send boundary to fail on Path A.
         primarySocket.close();
@@ -110,10 +117,6 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertFalse("Path A lease must be unusable after the real send failure",
                 primaryLease.isSocketUsable());
 
-        LanChatPathRegistry.RouteBinding primaryBinding =
-                LanAdaptiveRouteSelector.selectPrimaryBinding(registry, PEER_ID, pathA,
-                        android.os.SystemClock.elapsedRealtime());
-        assertNotNull(primaryBinding);
         java.util.List<LanChatPathRegistry.RouteBinding> fallbackCandidates =
                 LanAdaptiveRouteSelector.selectFallbackBindings(registry, PEER_ID, primaryBinding,
                         pathA, android.os.SystemClock.elapsedRealtime(),
@@ -126,14 +129,20 @@ public class TrackingServiceLanFallbackIntegrationTest {
         LanChatPathRegistry.RouteBinding debugBindingB =
                 registry.getFreshPeerRouteBinding(PEER_ID, debugFingerprintB,
                         android.os.SystemClock.elapsedRealtime());
-        assertEquals("alternate route diagnostics: listeners=" + runtime.unicastListenerCount()
-                        + ", pathB=" + debugFingerprintB
-                        + ", lease=" + (debugLeaseB != null)
-                        + ", socketUsable=" + (debugLeaseB != null && debugLeaseB.isSocketUsable())
-                        + ", leaseCurrent=" + (debugLeaseB != null && runtime.isCurrent(debugLeaseB))
-                        + ", ownerActive=" + (debugLeaseB != null && debugLeaseB.resourceOwner != null
-                                && debugLeaseB.resourceOwner.isActive())
-                        + ", routeBinding=" + (debugBindingB != null),
+        System.out.println("ZL-05B-6 fallback diagnostics"
+                + " runtimeListeners=" + runtime.unicastListenerCount()
+                + " registryListeners=" + registry.unicastListenerCount()
+                + " pathA=" + pathA + " pathB=" + debugFingerprintB
+                + " leaseB=" + (debugLeaseB != null)
+                + " socketUsableB=" + (debugLeaseB != null && debugLeaseB.isSocketUsable())
+                + " leaseCurrentB=" + (debugLeaseB != null && runtime.isCurrent(debugLeaseB))
+                + " ownerActiveB=" + (debugLeaseB != null && debugLeaseB.resourceOwner != null
+                        && debugLeaseB.resourceOwner.isActive())
+                + " registryListenerB=" + (registry.getListener(
+                        LanChatListenerKey.unicast(debugFingerprintB)) != null)
+                + " routeBindingB=" + (debugBindingB != null)
+                + " fallbackCount=" + fallbackCandidates.size());
+        assertEquals("Path B must be the one eligible fallback; see diagnostics above",
                 1, fallbackCandidates.size());
         LanChatPathRegistry.RouteBinding expectedFallback = fallbackCandidates.get(0);
         assertTrue("alternate RouteBinding must still be current", registry.isCurrentBinding(expectedFallback));
