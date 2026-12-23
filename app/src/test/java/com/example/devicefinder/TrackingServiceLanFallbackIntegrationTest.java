@@ -70,6 +70,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
     @After
     public void tearDown() {
+        LanChatTargetBuildAdmission.setBuildObserverForTests(null);
         if (primarySocket != null) primarySocket.close();
         if (fallbackSocket != null) fallbackSocket.close();
         if (receiver != null) receiver.close();
