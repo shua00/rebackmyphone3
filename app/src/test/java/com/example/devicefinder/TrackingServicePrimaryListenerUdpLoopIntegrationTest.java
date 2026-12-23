@@ -1,0 +1,199 @@
+package com.example.devicefinder;
+
+import static org.junit.Assert.*;
+
+import android.content.Context;
+
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.concurrent.TimeUnit;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
+    private static final String DB_NAME = "lan_p2p_delivery.db";
+    private static final String PEER_ID = "primary-loop-peer";
+    private static final String MESSAGE_ID = "primary-loop-ack";
+    private static final String LATE_MESSAGE_ID = "primary-loop-late-ack";
+
+    private ServiceController<TrackingService> controller;
+    private TrackingService service;
+    private LanChatStore store;
+    private LanChatListenerRuntime runtime;
+    private LanChatPathRegistry registry;
+    private LanPathLifecycle lifecycle;
+    private LanNetworkPath path;
+    private LanPathVersion pathVersion;
+    private LanPathResourceOwner owner;
+    private LanChatListenerRuntime.Lease lease;
+    private DatagramSocket peerSocket;
+    private Inet4Address localAddress;
+
+    @Before public void setUp() throws Exception {
+        RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
+        controller = Robolectric.buildService(TrackingService.class).create();
+        service = controller.get();
+        store = (LanChatStore) getField(service, "lanChatStore");
+        runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
+        lifecycle = (LanPathLifecycle) getField(service, "lanPathLifecycle");
+
+        localAddress = findSiteLocalAddress();
+        peerSocket = new DatagramSocket(new InetSocketAddress(localAddress, 8887));
+        peerSocket.setSoTimeout(2000);
+
+        path = LanNetworkPath.localInterfaceCandidate(
+                "primary-loop-test-iface", localAddress, 24, findBroadcast(localAddress));
+        LanTransferPathSet pathSet = LanTransferPathSet.select(
+                Collections.<LanNetworkPath>emptyList(),
+                Collections.singletonList(path),
+                Collections.<String>emptySet());
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(pathSet);
+        lifecycle.reconcileCompletePlan(Collections.singletonList(path));
+        pathVersion = lifecycle.versionFor(path.identity());
+        assertNotNull(pathVersion);
+        owner = new LanPathResourceOwner(pathVersion, lifecycle);
+        setField(service, "lanChatListenerPathPlan", plan);
+
+        // Start the real TrackingService primary listener. Its own worker binds UDP/8888,
+        // publishes the Runtime/Registry Lease, and executes the production receive loop.
+        invoke(service, "triggerRescueListener");
+        awaitListenerReady();
+        lease = runtime.get(path.diagnosticFingerprint());
+        assertNotNull(lease);
+        assertTrue(runtime.isCurrent(lease));
+
+        long now = android.os.SystemClock.elapsedRealtime();
+        registry.recordVerifiedPeer(PEER_ID, path.diagnosticFingerprint(),
+                new InetSocketAddress(localAddress, peerSocket.getLocalPort()),
+                now, now + 120000L, lease.socket, lease.generation);
+        assertTrue(store.enqueueWithRecipientSnapshot(MESSAGE_ID, "local-sender",
+                "primary receive loop ACK", System.currentTimeMillis(),
+                Collections.singletonMap(PEER_ID,
+                        new InetSocketAddress(localAddress, peerSocket.getLocalPort()))));
+    }
+
+    @After public void tearDown() {
+        if (peerSocket != null) peerSocket.close();
+        if (controller != null) controller.destroy();
+        RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
+    }
+
+    @Test public void authenticatedAckIsReceivedByProductionPrimaryListenerLoop() throws Exception {
+        sendAck(MESSAGE_ID);
+        awaitTargetAck(MESSAGE_ID, true);
+        assertTrue(store.allTargetsAcked(MESSAGE_ID));
+
+        // Revoke the exact resource incarnation while retaining the already captured
+        // listener thread. A later datagram must not mutate the durable recipient ledger.
+        assertTrue(owner.isActive());
+        owner.revoke();
+        assertTrue(runtime.remove(lease));
+        assertFalse(runtime.isCurrent(lease));
+        assertTrue(store.enqueueWithRecipientSnapshot(LATE_MESSAGE_ID, "local-sender",
+                "late ACK must be rejected", System.currentTimeMillis(),
+                Collections.singletonMap(PEER_ID,
+                        new InetSocketAddress(localAddress, peerSocket.getLocalPort()))));
+
+        sendAck(LATE_MESSAGE_ID);
+        awaitTargetAck(LATE_MESSAGE_ID, false);
+        assertFalse(store.isTargetAcked(LATE_MESSAGE_ID, PEER_ID));
+        assertFalse(store.allTargetsAcked(LATE_MESSAGE_ID));
+    }
+
+    private void sendAck(String messageId) throws Exception {
+        String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
+        JSONObject ack = LanP2pProtocol.create("chat.ack", PEER_ID, "android", "android-main");
+        ack.put("target_peer_id", localDeviceId);
+        ack.put("message_id", messageId);
+        ack.put("status", "stored");
+        byte[] bytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
+        peerSocket.send(new DatagramPacket(bytes, bytes.length, localAddress, 8888));
+    }
+
+    private void awaitListenerReady() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Object socket = getField(service, "rescueSocketRef");
+            LanChatListenerRuntime.Lease current = runtime.get(path.diagnosticFingerprint());
+            if (socket instanceof DatagramSocket && current != null
+                    && current.socket == socket && runtime.isCurrent(current)) return;
+            Thread.sleep(10L);
+        }
+        fail("TrackingService primary listener did not publish a current UDP/8888 Lease");
+    }
+
+    private void awaitTargetAck(String messageId, boolean expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline) {
+            if (store.isTargetAcked(messageId, PEER_ID) == expected) return;
+            Thread.sleep(10L);
+        }
+        assertEquals(expected, store.isTargetAcked(messageId, PEER_ID));
+    }
+
+    private static Inet4Address findSiteLocalAddress() throws Exception {
+        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            NetworkInterface network = interfaces.nextElement();
+            if (!network.isUp() || network.isLoopback()) continue;
+            for (InterfaceAddress item : network.getInterfaceAddresses()) {
+                InetAddress address = item.getAddress();
+                if (address instanceof Inet4Address && address.isSiteLocalAddress()
+                        && !address.isLoopbackAddress()) return (Inet4Address) address;
+            }
+        }
+        throw new AssertionError("CI runner has no usable site-local IPv4 interface");
+    }
+
+    private static Inet4Address findBroadcast(Inet4Address address) throws Exception {
+        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            for (InterfaceAddress item : interfaces.nextElement().getInterfaceAddresses()) {
+                if (address.equals(item.getAddress())
+                        && item.getBroadcast() instanceof Inet4Address)
+                    return (Inet4Address) item.getBroadcast();
+            }
+        }
+        byte[] bytes = address.getAddress().clone();
+        bytes[3] = (byte) 255;
+        return (Inet4Address) InetAddress.getByAddress(bytes);
+    }
+
+    private static Object getField(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static Object invoke(Object target, String name) throws Exception {
+        Method method = target.getClass().getDeclaredMethod(name);
+        method.setAccessible(true);
+        return method.invoke(target);
+    }
+}
