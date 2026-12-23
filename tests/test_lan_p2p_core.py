@@ -2613,8 +2613,10 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("verifiedChatPeers.remove(peerId)", cleanup)
         self.assertNotIn("verifiedChatPeerSeen.remove(peerId)", cleanup)
         self.assertNotIn("lastPeerDiscoveryAt = 0L;\n                for (String peerId", cleanup)
-        self.assertIn("保留已验证路由并触发有界路由刷新", cleanup)
-        self.assertIn("if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0)", cleanup)
+        self.assertIn("保留已验证路由", cleanup)
+        self.assertIn("LanChatAckGraceRouteRefreshPolicy.evaluate(", cleanup)
+        self.assertIn("routeCandidatePeerCount", cleanup)
+        self.assertNotIn("buildAdmittedPeerCount == 0", cleanup)
         self.assertIn("requestLanChatRetryPlan()", cleanup)
         self.assertNotIn("retryPendingLanChatMessages(false)", cleanup)
         self.assertIn("now - e.getValue() > 120_000L", send)
@@ -2643,9 +2645,13 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("verifiedChatPeers.isEmpty() || lastPeerDiscoveryAt", send)
         self.assertIn("expiredPeerRouteRemoved && verifiedChatPeers.isEmpty()", send)
         cleanup = extract_java_method(source, "private void completeLanChatAckWindow(")
-        fixed_target_retry = cleanup[cleanup.index("if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0)"):]
-        self.assertIn("requestRouteRefresh = true", fixed_target_retry)
+        fixed_target_retry = cleanup[cleanup.index("LanChatAckGraceRouteRefreshPolicy.evaluate("):]
+        self.assertIn("routeCandidatePeerCount", fixed_target_retry)
+        self.assertIn("hadUdpDispatchAttempt", fixed_target_retry)
         self.assertNotIn("lastPeerDiscoveryAt = 0L", fixed_target_retry)
+        policy = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatAckGraceRouteRefreshPolicy.java").read_text(encoding="utf-8")
+        self.assertIn("routeCandidateCount == 0", policy)
+        self.assertNotIn("buildAdmittedCount == 0", policy)
 
 
     def test_android_slow_udp_socket_monitor_wait_is_persisted(self):
@@ -4650,9 +4656,11 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
         self.assertIn("hadUdpDispatchAttempt.set(true)", send)
         empty_recipient_burst = complete[:complete.index("} else if (persistedAllTargetsAcked)")]
         self.assertIn("lastPeerDiscoveryAt = 0L", empty_recipient_burst)
-        fixed_target_retry = complete[complete.index("if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0)"):]
+        fixed_target_retry = complete[complete.index("LanChatAckGraceRouteRefreshPolicy.evaluate("):]
         self.assertNotIn("lastPeerDiscoveryAt = 0L", fixed_target_retry)
-        self.assertIn("requestRouteRefresh = true", fixed_target_retry)
+        self.assertIn("routeCandidatePeerCount", fixed_target_retry)
+        self.assertIn("hadUdpDispatchAttempt", fixed_target_retry)
+        self.assertIn("routeRefreshDecision.requestsRefresh()", fixed_target_retry)
         self.assertIn("requestLanChatRetryPlan()", complete)
         self.assertNotIn("retryPendingLanChatMessages(false)", complete)
         self.assertIn("lanChatRouteRefreshPending.set(true)", complete)
