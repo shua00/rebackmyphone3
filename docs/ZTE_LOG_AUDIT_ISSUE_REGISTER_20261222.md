@@ -319,3 +319,12 @@ ACK latch 当前从真实 `dispatchEndpoints` 派生。未来按预编码资格�
 候选 `TrackingService` 已把路由快照解析移到固定目标预编码之前。每个目标必须同时满足：当前路由候选存在、目标未 ACK（快照和构建前二次读取）、重试预算未耗尽、端点变化或既有退避时间已到，才构建短包/长消息分片。构建后只将实际准入目标的 endpoint/RouteBinding 放入只读快照，发送阶段 ACK 等待集合来自该集合，避免等待未发送目标。
 
 空目标首次发现广播仍按原逻辑；固定目标 directed challenge 和 discovery 仍执行。最终 `markAttempt()`、RouteBinding/Lease/socket generation 校验保持。新增混合目标策略测试：一条有效目标应准入，四类无路由/退避/ACK/预算耗尽目标应被排除。测试尚未运行，CI push 查询 0 runs，build.yml 不含候选分支，APK/设备未验证。候选 HEAD `75b0490fdfe7eb7f11b09633945a3183442f24b9`；生产运行时代码未改。
+
+
+## 15. ZL-05B-3：最终 CI 通过
+
+候选最终 HEAD `d2f0c7924493f1306ca6313643a417cacd714385`，Actions Run `51209718083` 终态 `success`，8/8 jobs 成功。Python 测试 613 passed，1 skipped；Windows socket binding、双平台 three-node simulator、双平台 Rescue2 diagnostic reference model 均通过。Android `testDebugUnitTest assembleDebug` 通过，slim release `assembleRelease -PincludeDiagnostics=false` 通过，APK artifact 上传成功（`app-diagnostic-and-slim-apks`，artifact ID `17612231150`，ZIP 831,096 bytes）。
+
+此前 Python 静态契约测试因源代码职责从 `transmitLocalUdpMessageInternal()` 抽取到 `resolveLanChatTargetRoutes()` 而失配，已同步更新契约；Android 协议测试因缺少 Robolectric runner 导致 `org.json` stub 异常，已添加 `@RunWith(RobolectricTestRunner.class)`。最终 CI 结果覆盖当前候选代码和测试。候选分支单独加入自身 push filter 以触发本次 CI，生产 workflow 未改。APK 未安装，真实设备/混合网络验收仍待进行；生产运行时代码未改，未合并。
+
+状态：`ZL-05B-3_PREBUILD_ADMISSION_IMPLEMENTED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
