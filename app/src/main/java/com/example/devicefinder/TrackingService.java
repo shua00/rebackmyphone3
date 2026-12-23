@@ -7072,6 +7072,7 @@ public class TrackingService extends Service implements LocationListener {
                         + messageId);
                 return;
             }
+            // TS 2026-12-23: route/ACK/retry admission must precede expensive packet encoding.
             // Resolve the same path-scoped routes used by dispatch before any per-target
             // canonical JSON/HMAC/fragment work. The result is advisory; send-time gates remain final.
             final LanChatTargetRouteSnapshot candidateRouteSnapshot =
