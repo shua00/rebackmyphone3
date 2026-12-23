@@ -25,6 +25,23 @@ public class LanP2pProtocolDatagramLimitTest {
         }
     }
 
+    @Test public void worstCasePeerIdStillFitsMaximumAuthenticatedFragmentDatagram() throws Exception {
+        JSONObject packet = LanP2pProtocol.create(
+                "chat.fragment", "sender", "android", "android-main");
+        packet.put("message_id", "message-maximum-peer-id");
+        packet.put("target_peer_id", LanP2pProtocol.maxPeerIdBudgetProbe());
+        packet.put("created_at_ms", 1L);
+        packet.put("fragment_index", 0);
+        packet.put("fragment_count", 874);
+        packet.put("total_bytes", LanP2pFragments.MAX_MESSAGE_BYTES);
+        packet.put("sha256", repeat('a', 64));
+        packet.put("fragment_data", repeat('A', 400));
+
+        byte[] encoded = LanP2pProtocol.encode(packet, "test-secret");
+        assertTrue("maximum legal peer ID must fit the bounded fragment envelope",
+                encoded.length <= LanP2pProtocol.MAX_DATAGRAM_BYTES);
+    }
+
     @Test public void invalidPacketDoesNotUseDatagramTooLargeException() throws Exception {
         JSONObject packet = new JSONObject();
         packet.put("type", "not-a-supported-type");
