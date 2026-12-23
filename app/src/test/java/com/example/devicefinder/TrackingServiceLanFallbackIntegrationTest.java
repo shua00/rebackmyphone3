@@ -593,11 +593,11 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 receiverSocket.getLocalAddress(), receiverSocket.getLocalPort()));
         DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
         receiverSocket.receive(received);
-        boolean handled = service.handleSecondaryLanRealtimePacket(receiverSocket, received,
+        service.handleSecondaryLanRealtimePacket(receiverSocket, received,
                 android.os.SystemClock.elapsedRealtime(), receiverIngress);
         System.err.println("B3.1-C reverse receive index=" + outgoingFragment.getInt("fragment_index")
                 + " source=" + received.getAddress().getHostAddress() + ":" + received.getPort()
-                + " bytes=" + received.getLength() + " handled=" + handled
+                + " bytes=" + received.getLength()
                 + " ingressCurrent=" + receiverIngress.isCurrent()
                 + " pathBDelivered=" + ((RedirectingDatagramSocket) receiverSocket).deliveredPayloadCount());
     }
