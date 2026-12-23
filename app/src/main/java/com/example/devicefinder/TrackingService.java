@@ -8248,7 +8248,7 @@ public class TrackingService extends Service implements LocationListener {
     // TS 2026-12-23 ZL-05B-6: primary send exceptions and service-level fault injection share this handler.
     boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
-            java.util.List<byte[]> peerFragments, LanChatStore store, Exception failure) {
+            LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store, Exception failure) {
         boolean fallbackDispatched = false;
         if (primaryBinding != null && (peerData != null
                 || peerFragments != null && !peerFragments.isEmpty())) {
@@ -8284,7 +8284,7 @@ public class TrackingService extends Service implements LocationListener {
      */
     private boolean tryLanChatFallbackDispatch(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
-            java.util.List<byte[]> peerFragments, LanChatStore store) {
+            LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store) {
         if (serviceDestroyed || store == null || primaryBinding == null
                 || lanChatListenerRuntime.unicastListenerCount() <= 1) return false;
         long now = android.os.SystemClock.elapsedRealtime();
@@ -8319,32 +8319,27 @@ public class TrackingService extends Service implements LocationListener {
                             lanSocketGeneration.get(), peerId, endpoint)) continue;
                     dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, packet, "CHAT_UNICAST_FALLBACK", -1, false);
                 } else {
-                    if (peerFragments == null || peerFragments.isEmpty()
+                    if (peerFragments == null || peerFragments.fragments.isEmpty()
                             || !store.initializeTargetFragmentProgress(
-                                    messageId, peerId, peerFragments.size())) continue;
+                                    messageId, peerId, peerFragments.totalFragmentCount)) continue;
                     String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
-                    if (bitmap == null || bitmap.length() != peerFragments.size()) continue;
-                    int firstMissing = -1;
-                    for (int i = 0; i < bitmap.length(); i++) {
-                        if (bitmap.charAt(i) == '0') { firstMissing = i; break; }
-                    }
-                    int windowStart = firstMissing >= 0 ? (firstMissing / 8) * 8
-                            : peerFragments.size() - 1;
-                    int windowEnd = Math.min(peerFragments.size(), windowStart + 8);
-                    for (int i = windowStart; i < windowEnd; i++) {
-                        if (bitmap.charAt(i) == '1') continue;
-                        if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
-                                lanSocketGeneration.get(), peerId, endpoint)) break;
-                        byte[] bytes = peerFragments.get(i);
-                        dispatched |= dispatchLanChatTargetPacket(messageId, peerId, store, context,
-                                new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
-                                "CHAT_FRAGMENT_UNICAST_FALLBACK", i, false);
-                    }
-                    if (!dispatched && firstMissing < 0) {
-                        byte[] bytes = peerFragments.get(peerFragments.size() - 1);
+                    if (bitmap == null || bitmap.length() != peerFragments.totalFragmentCount) continue;
+                    if (peerFragments.completionProbe) {
+                        byte[] bytes = peerFragments.fragments.get(0).copyPacket();
                         dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context,
                                 new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
                                 "CHAT_FRAGMENT_COMPLETION_FALLBACK", -1, true);
+                    } else {
+                        for (LanChatFragmentWindowBuilder.EncodedFragment encoded : peerFragments.fragments) {
+                            int index = encoded.index;
+                            if (bitmap.charAt(index) == '1') continue;
+                            if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
+                                    lanSocketGeneration.get(), peerId, endpoint)) break;
+                            byte[] bytes = encoded.copyPacket();
+                            dispatched |= dispatchLanChatTargetPacket(messageId, peerId, store, context,
+                                    new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
+                                    "CHAT_FRAGMENT_UNICAST_FALLBACK", index, false);
+                        }
                     }
                 }
                 if (dispatched) {
