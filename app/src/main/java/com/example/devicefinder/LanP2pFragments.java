@@ -130,7 +130,8 @@ public final class LanP2pFragments {
     }
 
     public static List<Fragment> split(String body) throws Exception {
-        return prepare(body).fragments;
+        // Preserve the historical mutable-list contract for callers of split().
+        return new ArrayList<>(prepare(body).fragments);
     }
 
     public static String assemble(List<Fragment> fragments) throws Exception {
