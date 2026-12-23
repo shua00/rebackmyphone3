@@ -2,6 +2,7 @@ package com.example.devicefinder;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.SharedPreferences;
 import android.database.sqlite.SQLiteDatabase;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,40 +20,65 @@ import java.lang.reflect.Field;
  */
 abstract class E4ProcessProbeService extends TrackingService {
     private Context databaseContext;
+    private SharedPreferences identityPreferences;
     private Messenger probeMessenger;
+    private E4CrossProcessSessionHarness sessionHarness;
 
     protected abstract String databasePrefix();
+    protected abstract String deviceId();
+    protected abstract String peerId();
+    protected abstract boolean isSender();
+
+    final String e4DeviceId() { return deviceId(); }
+    final String e4PeerId() { return peerId(); }
+    final boolean e4IsSender() { return isSender(); }
 
     @Override public Context getApplicationContext() {
         Context scoped = databaseContext;
         return scoped == null ? super.getApplicationContext() : scoped;
     }
 
+    @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+        if ("device_finder_prefs".equals(name) && identityPreferences != null) {
+            return identityPreferences;
+        }
+        return super.getSharedPreferences(name, mode);
+    }
+
     @Override public void onCreate() {
         databaseContext = new E4DatabaseContext(this, databasePrefix());
+        identityPreferences = super.getSharedPreferences(
+                databasePrefix() + "device_finder_prefs", Context.MODE_PRIVATE);
+        identityPreferences.edit().putString("saved_device_id", deviceId()).commit();
         super.onCreate();
+        sessionHarness = new E4CrossProcessSessionHarness(this);
         probeMessenger = new Messenger(new Handler(getMainLooper()) {
             @Override public void handleMessage(Message message) {
                 Bundle result = new Bundle();
                 try {
-                    LanChatStore store = currentStore();
-                    SQLiteDatabase db = store.getWritableDatabase();
-                    if (message.what == 2) {
-                        db.execSQL("INSERT OR REPLACE INTO lan_meta(key,value) VALUES(?,?)",
-                                new Object[]{message.getData().getString("key"),
-                                        message.getData().getString("value")});
-                    } else if (message.what == 3) {
-                        android.database.Cursor cursor = db.rawQuery(
-                                "SELECT value FROM lan_meta WHERE key=?",
-                                new String[]{message.getData().getString("key")});
-                        try {
-                            result.putBoolean("present", cursor.moveToFirst());
-                            if (cursor.moveToFirst()) result.putString("value", cursor.getString(0));
-                        } finally { cursor.close(); }
+                    if (message.what >= E4CrossProcessSessionHarness.CONFIGURE_RECEIVER) {
+                        sessionHarness.handle(message.what, message.getData(), result);
+                    } else {
+                        LanChatStore store = currentStore();
+                        SQLiteDatabase db = store.getWritableDatabase();
+                        if (message.what == 2) {
+                            db.execSQL("INSERT OR REPLACE INTO lan_meta(key,value) VALUES(?,?)",
+                                    new Object[]{message.getData().getString("key"),
+                                            message.getData().getString("value")});
+                        } else if (message.what == 3) {
+                            android.database.Cursor cursor = db.rawQuery(
+                                    "SELECT value FROM lan_meta WHERE key=?",
+                                    new String[]{message.getData().getString("key")});
+                            try {
+                                result.putBoolean("present", cursor.moveToFirst());
+                                if (cursor.moveToFirst()) result.putString("value", cursor.getString(0));
+                            } finally { cursor.close(); }
+                        }
+                        result.putBoolean("ok", true);
                     }
                     result.putInt("pid", Process.myPid());
-                    result.putString("databasePath", db.getPath());
-                    result.putBoolean("ok", true);
+                    result.putString("databasePath",
+                            currentStore().getWritableDatabase().getPath());
                 } catch (Throwable failure) {
                     result.putBoolean("ok", false);
                     result.putString("error", failure.toString());
@@ -63,6 +89,11 @@ abstract class E4ProcessProbeService extends TrackingService {
                 catch (RemoteException ignored) { }
             }
         });
+    }
+
+    @Override public void onDestroy() {
+        if (sessionHarness != null) sessionHarness.close();
+        super.onDestroy();
     }
 
     private LanChatStore currentStore() throws Exception {
