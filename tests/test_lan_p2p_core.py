@@ -5100,16 +5100,45 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessage(")
         internal = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        self.assertLess(send.index("buildAuthenticatedLanChatPacket("), send.index("lanChatTransmitLock.lock()"))
+        self.assertLess(send.index("LanChatTargetBuildAdmission.buildEligibleTargets("),
+                        send.index("lanChatTransmitLock.lock()"))
+        self.assertLess(send.index("LanChatTargetBuildAdmission.buildEligibleTargets("),
+                        send.index("buildAuthenticatedLanChatPacket("))
         self.assertIn("preparedPeerPackets.put(target.peerId", send)
         self.assertLess(send.index("buildAuthenticatedLanChatPacket("),
                         send.index("store.recordOutboxAttempt(messageId)"))
         self.assertIn("P2P authenticated packet prebuild", send)
+        self.assertIn("candidateRouteSnapshot.dispatchEndpoints", send)
+        self.assertIn("preparedRouteSnapshot", send)
         self.assertIn("preparedBroadcastData = buildAuthenticatedLanChatPacket(", send)
         self.assertIn("preparedPeerPackets.get(peerId)", internal)
         self.assertIn("new DatagramPacket(preparedBroadcastData, preparedBroadcastData.length,", internal)
         self.assertNotIn("buildAuthenticatedLanChatPacket(", internal)
         self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint, \"\");", internal)
+
+    def test_android_target_packet_build_is_after_per_peer_route_ack_and_retry_admission(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        service = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        admission = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatTargetBuildAdmission.java").read_text(encoding="utf-8")
+        retry = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java").read_text(encoding="utf-8")
+        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        send = extract_java_method(service, "private void transmitLocalUdpMessage(final String message, final String messageId)")
+        ui_entry = extract_java_method(service, "private void sendLocalUdpMessage(final String message)")
+        internal = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
+        builder_gate = extract_java_method(admission, "static <T> Result buildEligibleTargets(")
+        self.assertLess(send.index("resolveLanChatTargetRoutes("), send.index("buildEligibleTargets("))
+        self.assertLess(send.index("buildEligibleTargets("), send.index("buildAuthenticatedLanChatPacket("))
+        self.assertIn("endpoint == null || endpoint.getAddress() == null", builder_gate)
+        self.assertIn("access.isAcked(peerId)", builder_gate)
+        self.assertIn("LanChatRetryPolicy.isTargetBuildEligible(", builder_gate)
+        self.assertIn("builder.build(target, endpoint)", builder_gate)
+        self.assertIn("last_attempt_endpoint,last_attempt_at", store)
+        self.assertIn("static boolean isTargetBuildEligible(", retry)
+        self.assertIn("routeSnapshot.dispatchEndpoints", internal)
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint", internal)
+        self.assertIn("isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)", internal)
+        self.assertIn("LanP2pFragments.validateMessageBody(message)", ui_entry)
+        self.assertNotIn("buildAuthenticatedLanChatFragmentPackets", ui_entry)
 
     def test_android_internal_sender_uses_preloaded_target_snapshot_timing(self):
         repo_root = Path(__file__).resolve().parents[1]
