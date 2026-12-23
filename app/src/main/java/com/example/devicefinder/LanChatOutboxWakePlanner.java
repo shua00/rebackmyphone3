@@ -1,0 +1,42 @@
+package com.example.devicefinder;
+import java.util.List;
+import java.util.Set;
+final class LanChatOutboxWakePlanner {
+    private LanChatOutboxWakePlanner() {}
+    static long earliestTargetRetryAtMs(List<LanChatStore.Target> targets, Set<String> fresh) {
+        return earliestTargetRetryAtMs(targets, fresh, System.currentTimeMillis());
+    }
+    static long earliestTargetRetryAtMs(List<LanChatStore.Target> targets, Set<String> fresh, long now) {
+        if (targets == null || targets.isEmpty() || fresh == null || fresh.isEmpty()) return Long.MAX_VALUE;
+        long earliest = Long.MAX_VALUE;
+        for (LanChatStore.Target target : targets) {
+            if (target == null || target.peerId == null || "acked".equals(target.status)
+                    || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS
+                    || !fresh.contains(target.peerId)) continue;
+            // Recover unattempted routable rows left by process death or a bounded retry slice.
+            long deadline = target.attemptCount <= 0 || target.lastAttemptAtMs <= 0L
+                    ? safeAdd(now, LanChatRetryPolicy.OUTBOX_RETRY_FIRST_DELAY_MS)
+                    : safeAdd(target.lastAttemptAtMs,
+                            LanChatRetryPolicy.retryDelayAfterAttemptMs(target.attemptCount));
+            earliest = Math.min(earliest, deadline);
+        }
+        return earliest;
+    }
+    static long earliestRouteProbeAtMs(List<LanChatStore.Target> targets, Set<String> fresh,
+            java.util.Map<String, Long> lastProbeAtMs, long now) {
+        if (targets == null || targets.isEmpty()) return Long.MAX_VALUE;
+        long earliest = Long.MAX_VALUE;
+        for (LanChatStore.Target target : targets) {
+            if (target == null || target.peerId == null || "acked".equals(target.status)
+                    || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS
+                    || (fresh != null && fresh.contains(target.peerId))) continue;
+            Long last = lastProbeAtMs == null ? null : lastProbeAtMs.get(target.peerId);
+            long baseline = last == null || last <= 0L ? now : last;
+            earliest = Math.min(earliest, safeAdd(baseline, LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS));
+        }
+        return earliest;
+    }
+    private static long safeAdd(long value, long delta) {
+        return value > Long.MAX_VALUE - delta ? Long.MAX_VALUE : value + delta;
+    }
+}

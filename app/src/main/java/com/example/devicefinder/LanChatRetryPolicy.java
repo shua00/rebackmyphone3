@@ -18,6 +18,8 @@ final class LanChatRetryPolicy {
     static final long MAX_PENDING_BODY_BYTES = 8L * 1024L * 1024L;
     static final int MAX_AUTOMATIC_RETRY_ATTEMPTS = 8;
     static final long RETRY_RECOVERY_EVENT_COOLDOWN_MS = 60_000L;
+    static final long OUTBOX_ROUTE_PROBE_INTERVAL_MS = 60_000L;
+
 
     static final long PEER_DISCOVERY_COOLDOWN_MS = 1_500L;
     static final long PEER_CHALLENGE_TIMEOUT_MS = 2_500L;

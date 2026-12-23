@@ -977,6 +977,21 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void loadPendingHonorsPolicyLimitAboveLegacyFiftyRowCap() {
+        long base = System.currentTimeMillis();
+        for (int i = 0; i < 75; i++) {
+            assertTrue("enqueue pending row " + i,
+                    store.enqueue("load-limit-" + i, "desktop-peer", "body-" + i, base + i));
+        }
+        assertEquals("the durable scan must include rows 51 through 75",
+                75, store.loadPending(LanChatStore.MAX_PENDING_MESSAGES).size());
+        assertEquals("the caller's smaller bound remains authoritative",
+                25, store.loadPending(25).size());
+        assertEquals("caller limits cannot exceed the policy ceiling",
+                75, store.loadPending(500).size());
+    }
+
+    @Test
     public void pendingOutboxCapacityCountsWaitingPeersAndReleasesDeliveredRows() {
         long base = System.currentTimeMillis();
         for (int i = 0; i < LanChatStore.MAX_PENDING_MESSAGES; i++) {

@@ -409,8 +409,8 @@ public class TrackingService extends Service implements LocationListener {
     // A route refresh is an ordinary retry wake, not permission to reopen an exhausted epoch.
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRouteRefreshPending =
             new java.util.concurrent.atomic.AtomicBoolean(false);
-    private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryWakeScheduled =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final Object lanChatRouteProbeLock = new Object();
+    private final java.util.Map<String, Long> lanChatRouteProbeLastAtMs = new java.util.HashMap<>();
     // Coalesce delayed/outstanding Outbox planning requests across all message IDs.
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryPlanPending =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -820,6 +820,17 @@ public class TrackingService extends Service implements LocationListener {
                 thread.setPriority(Thread.NORM_PRIORITY);
                 return thread;
             });
+    private final LanChatOutboxWakeTimer lanChatOutboxWakeTimer = new LanChatOutboxWakeTimer(
+            (task, delayMs) -> {
+                final java.util.concurrent.ScheduledFuture<?> future =
+                        lanChatScheduler.schedule(task, delayMs, TimeUnit.MILLISECONDS);
+                return new LanChatOutboxWakeTimer.Cancellable() {
+                    @Override public void cancel() { future.cancel(false); }
+                    @Override public boolean isDone() { return future.isDone(); }
+                };
+            },
+            () -> System.currentTimeMillis(),
+            this::onLanChatOutboxWake);
     private final java.util.concurrent.atomic.AtomicBoolean rescueListenerRetryScheduled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     // Failure backoff exists only for already-planned secondary paths; the stable
@@ -6805,6 +6816,7 @@ public class TrackingService extends Service implements LocationListener {
      * (network restored, listener rebound, or peer route verified) may reopen an exhausted epoch.
      */
     private void retryPendingLanChatMessages(boolean recoveryEvent) {
+        cancelLanChatOutboxWake();
         if (recoveryEvent) lanChatRecoveryEventPending.set(true);
         if (serviceDestroyed || !lanChatRetryInFlight.compareAndSet(false, true)) return;
         // Capture the route-refresh wake, but restore it if executor admission or this batch fails.
@@ -7321,47 +7333,93 @@ public class TrackingService extends Service implements LocationListener {
      * Exhausted rows remain durable in SQLite but are not timer-polled; a real recovery event
      * may reopen one bounded epoch after the persisted cooldown. waiting_peers stays frozen.
      */
+    private void onLanChatOutboxWake() {
+        long now = System.currentTimeMillis();
+        synchronized (lanChatRouteProbeLock) {
+            for (java.util.Map.Entry<String, Long> entry : lanChatRouteProbeLastAtMs.entrySet()) {
+                long last = entry.getValue() == null ? 0L : entry.getValue();
+                if (last > 0L && now - last >= LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS) {
+                    entry.setValue(now);
+                }
+            }
+        }
+        retryPendingLanChatMessages();
+    }
+
+    /** Compute the earliest useful fixed-target action; route recovery remains event-first. */
     private void scheduleLanChatRetryFromOutbox() {
-        // The active batch re-arms the scheduler from its finally block after releasing this guard.
-        // Do not enqueue timer callbacks that will only fail the single-flight CAS.
-        if (serviceDestroyed || lanChatRetryInFlight.get() || lanChatRetryWakeScheduled.get()) return;
+        if (serviceDestroyed || lanChatRetryInFlight.get()) return;
         if (!hasUsableWifiLanPath()) return;
         DatagramSocket socket = rescueSocketRef;
         LanChatStore store = lanChatStore;
         if (socket == null || socket.isClosed() || store == null) return;
         try {
-            List<LanChatStore.PendingMessage> pending = store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
-            int minimumAttempts = Integer.MAX_VALUE;
-            boolean hasUnattemptedRouteTargets = false;
+            final long now = System.currentTimeMillis();
+            final List<LanChatStore.PendingMessage> pending =
+                    store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
+            long earliestEligibleAtMs = Long.MAX_VALUE;
+            java.util.Set<String> activePeers = new java.util.HashSet<>();
+            java.util.Set<String> peersWithFreshRoutes = new java.util.HashSet<>();
+            java.util.List<LanChatStore.Target> allTargets = new java.util.ArrayList<>();
             for (LanChatStore.PendingMessage item : pending) {
-                if (item.retryAttempts > 0) {
-                    minimumAttempts = Math.min(minimumAttempts, item.retryAttempts);
-                } else if (store.hasUnattemptedTargets(item.messageId)) {
-                    // No route means markAttempt() has correctly not consumed a delivery attempt.
-                    // Still schedule a bounded re-challenge, otherwise a lost first peer.ack can
-                    // strand a durable fixed target until an unrelated network event occurs.
-                    hasUnattemptedRouteTargets = true;
+                if (item == null || item.messageId == null) continue;
+                List<LanChatStore.Target> targets = store.loadTargets(item.messageId);
+                if (targets.isEmpty()) {
+                    // Compatibility for pre-target legacy rows only.
+                    if (item.retryAttempts > 0) {
+                        long legacyDelay = LanChatRetryPolicy.outboxRetryWakeDelayMs(item.retryAttempts, false);
+                        long legacyDeadline = now > Long.MAX_VALUE - legacyDelay
+                                ? Long.MAX_VALUE : now + legacyDelay;
+                        earliestEligibleAtMs = Math.min(earliestEligibleAtMs, legacyDeadline);
+                    }
+                    continue;
+                }
+                allTargets.addAll(targets);
+                for (LanChatStore.Target target : targets) {
+                    if (target == null || target.peerId == null || "acked".equals(target.status)
+                            || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS) continue;
+                    activePeers.add(target.peerId);
+                    if (!peersWithFreshRoutes.contains(target.peerId)
+                            && hasFreshLanChatPeerRoute(target.peerId)) peersWithFreshRoutes.add(target.peerId);
                 }
             }
-            if (minimumAttempts == Integer.MAX_VALUE && !hasUnattemptedRouteTargets) return;
-            // loadPending() excludes messages that exhausted this epoch's finite send budget.
-            // Their SQLite rows and unacked target records remain intact for recovery events.
-            // Empty discovery snapshots are finalized separately as waiting_peers.
-            // Scheduler wake cadence is a policy decision, not a durable delivery attempt.
-            // Fixed targets without a verified route get a bounded route-probe wake.
-            final long delayMs = LanChatRetryPolicy.outboxRetryWakeDelayMs(
-                    minimumAttempts, hasUnattemptedRouteTargets);
-            if (!lanChatRetryWakeScheduled.compareAndSet(false, true)) return;
-            boolean scheduled = scheduleLanChatTask("outbox-retry", () -> {
-                lanChatRetryWakeScheduled.set(false);
-                retryPendingLanChatMessages();
-            }, delayMs);
-            if (!scheduled) lanChatRetryWakeScheduled.set(false);
+            synchronized (lanChatRouteProbeLock) {
+                lanChatRouteProbeLastAtMs.keySet().retainAll(activePeers);
+                for (String peerId : activePeers) {
+                    if (peersWithFreshRoutes.contains(peerId)) {
+                        lanChatRouteProbeLastAtMs.remove(peerId);
+                    } else if (!lanChatRouteProbeLastAtMs.containsKey(peerId)) {
+                        lanChatRouteProbeLastAtMs.put(peerId, now);
+                    }
+                }
+                long probeDeadline = LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
+                        allTargets, peersWithFreshRoutes, lanChatRouteProbeLastAtMs, now);
+                earliestEligibleAtMs = Math.min(earliestEligibleAtMs, probeDeadline);
+            }
+            long targetDeadline = LanChatOutboxWakePlanner.earliestTargetRetryAtMs(
+                    allTargets, peersWithFreshRoutes, now);
+            earliestEligibleAtMs = Math.min(earliestEligibleAtMs, targetDeadline);
+            if (earliestEligibleAtMs == Long.MAX_VALUE) {
+                cancelLanChatOutboxWake();
+                return;
+            }
+            scheduleLanChatOutboxWakeAt(earliestEligibleAtMs);
         } catch (Exception e) {
             FileLogger.log(this, "CHAT", "⚠️ 无法安排 LAN 持久化补发: " + e.getClass().getSimpleName());
-            // A transient SQLite read failure must not silently disarm the durable Outbox.
             scheduleLanChatRetryAfterFailure("outbox-plan-read-failure", false);
         }
+    }
+
+    private void scheduleLanChatOutboxWakeAt(long deadlineAtMs) {
+        try {
+            lanChatOutboxWakeTimer.scheduleAt(deadlineAtMs);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            scheduleLanChatRetryAfterFailure("outbox-retry-scheduler-admission", false);
+        }
+    }
+
+    private void cancelLanChatOutboxWake() {
+        lanChatOutboxWakeTimer.cancel();
     }
 
     /**
@@ -11236,6 +11294,8 @@ public class TrackingService extends Service implements LocationListener {
         // ★ 强力补丁 6：服务销毁时，拔掉所有定时和自愈消息，防幽灵唤醒
         handler.removeMessages(MSG_RETRY_RESCUE_LISTENER);
         handler.removeCallbacksAndMessages(null);
+        cancelLanChatOutboxWake();
+        synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.clear(); }
 
         if (startupThread != null) {
             startupThread.interrupt();
