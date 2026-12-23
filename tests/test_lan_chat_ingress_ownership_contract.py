@@ -320,13 +320,17 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
     def test_peer_wide_sqlite_endpoint_is_challenge_candidate_not_payload_authorization(self):
         sender = self._method(
             "private void transmitLocalUdpMessageInternal(",
+            "private static final class LanChatTargetRouteSnapshot",
+        )
+        route_admission = self._method(
+            "private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(",
             "private boolean hasFreshLanChatPeerRoute(",
         )
         self.assertIn("target.endpointIp == null || target.endpointIp.isEmpty()", sender)
         self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending(", sender)
         self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket,", sender)
-        self.assertIn("directed-challenge candidate by default", sender)
-        self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", sender)
+        self.assertIn("Persisted SQLite endpoints are not routes by themselves", route_admission)
+        self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", route_admission)
         binding_guard = self._method(
             "private boolean isCurrentLanChatSendBinding(",
             "private void scheduleLanChatFragmentWindowAdvance(",
@@ -334,7 +338,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("lanChatPathRegistry.isCurrentBinding(binding)", binding_guard)
         self.assertIn("return false;", binding_guard)
         self.assertNotIn("listenerCount() == 1", binding_guard)
-        self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", sender)
+        self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", route_admission)
         target_guard = self._method(
             "private boolean isCurrentLanChatTargetBinding(",
             "private void scheduleLanChatFragmentWindowAdvance(",
@@ -342,7 +346,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("store.hasFreshVerifiedPeerRoute(peerId", target_guard)
         self.assertIn("lanChatListenerRuntime.unicastListenerCount() != 1", target_guard)
         self.assertIn("LanChatCachedRoutePolicy.isEligible", target_guard)
-        self.assertIn("DatagramSocket peerSocket = routeBinding == null ? socket : routeBinding.listener.socket", sender)
+        self.assertIn("routeSnapshot.dispatchEndpoints", sender)
 
         self.assertIn("hasFreshLanChatPeerRoute(target.peerId)", self.source)
         self.assertIn("hasFreshLanChatPeerRoute(challengePeerId)", self.source)
