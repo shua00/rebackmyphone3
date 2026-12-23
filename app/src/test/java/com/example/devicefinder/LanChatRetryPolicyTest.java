@@ -4,6 +4,28 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class LanChatRetryPolicyTest {
+    @Test public void targetBuildAdmissionMirrorsTransactionalRetryRules() {
+        assertEquals(true, LanChatRetryPolicy.isTargetBuildEligible(
+                "pending", 0, "", 0L, "192.168.1.8:8888", 100_000L));
+        assertEquals(false, LanChatRetryPolicy.isTargetBuildEligible(
+                "acked", 0, "", 0L, "192.168.1.8:8888", 100_000L));
+        assertEquals(false, LanChatRetryPolicy.isTargetBuildEligible(
+                "pending", LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                "", 0L, "192.168.1.8:8888", 100_000L));
+        assertEquals(false, LanChatRetryPolicy.isTargetBuildEligible(
+                "pending", 1, "192.168.1.8:8888", 99_900L,
+                "192.168.1.8:8888", 100_149L));
+        assertEquals(true, LanChatRetryPolicy.isTargetBuildEligible(
+                "pending", 1, "192.168.1.8:8888", 99_900L,
+                "192.168.1.8:8888", 100_150L));
+        // A changed verified endpoint is immediately eligible, as in markAttempt().
+        assertEquals(true, LanChatRetryPolicy.isTargetBuildEligible(
+                "pending", 5, "192.168.1.8:8888", 99_999L,
+                "192.168.1.9:8888", 100_000L));
+        assertEquals(false, LanChatRetryPolicy.isTargetBuildEligible(
+                "pending", 1, "192.168.1.8:8888", 1L, "", 100_000L));
+    }
+
     @Test public void perTargetRetryBackoffIsBoundedAndDeterministic() {
         assertEquals(250L, LanChatRetryPolicy.retryDelayAfterAttemptMs(1));
         assertEquals(250L, LanChatRetryPolicy.retryDelayAfterAttemptMs(2));
