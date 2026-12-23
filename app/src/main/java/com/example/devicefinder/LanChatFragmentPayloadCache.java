@@ -31,12 +31,16 @@ final class LanChatFragmentPayloadCache {
     private final LinkedHashMap<String, Entry> entries =
             new LinkedHashMap<>(8, 0.75f, true);
     private int cachedChars;
+    private boolean closed;
 
     synchronized LanP2pFragments.PreparedMessage getOrPrepare(
             String messageId, String body, long nowElapsedMs) throws Exception {
         if (messageId == null || messageId.isEmpty() || body == null || nowElapsedMs < 0L) {
             throw new IllegalArgumentException("Invalid fragment cache key or body");
         }
+        // A teardown racing an already-running send may still need the payload, but must
+        // not repopulate memory after the Service has released its cache.
+        if (closed) return LanP2pFragments.prepare(body);
         pruneExpired(nowElapsedMs);
         Entry existing = entries.get(messageId);
         if (existing != null) {
@@ -68,6 +72,11 @@ final class LanChatFragmentPayloadCache {
     synchronized void clear() {
         entries.clear();
         cachedChars = 0;
+    }
+
+    synchronized void close() {
+        clear();
+        closed = true;
     }
 
     synchronized int size() { return entries.size(); }
