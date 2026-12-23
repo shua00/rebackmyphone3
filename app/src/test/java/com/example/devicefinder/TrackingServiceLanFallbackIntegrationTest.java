@@ -62,7 +62,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         // Fixed recipient snapshots intentionally admit only protocol listener ports.
         receiver = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         receiver.setSoTimeout(2500);
-        primarySocket = new FailingDatagramSocket();
+        primarySocket = new FailingDatagramSocket(findSiteLocalAddress());
         fallbackSocket = new RedirectingDatagramSocket(receiver.getLocalPort());
 
         InetAddress primaryPeerAddress = InetAddress.getByName("192.168.50.11");
@@ -277,7 +277,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         // The ACK enters through an actual UDP socket bound to Path A. Its authenticated
         // source endpoint is installed as the current peer route for this listener lease.
         DatagramSocket peerSocket = new DatagramSocket(
-                new InetSocketAddress(findSiteLocalAddress(), 0));
+                new InetSocketAddress(findSiteLocalAddress(), 8887));
         peerSocket.setSoTimeout(2500);
         try {
             String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
@@ -308,7 +308,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 ack.put("status", "received");
                 byte[] bytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
                 peerSocket.send(new DatagramPacket(bytes, bytes.length,
-                        InetAddress.getByName("127.0.0.1"), primarySocket.getLocalPort()));
+                        primarySocket.getLocalAddress(), primarySocket.getLocalPort()));
                 DatagramPacket receivedAck = new DatagramPacket(new byte[4096], 4096);
                 primarySocket.receive(receivedAck);
                 service.handleSecondaryLanRealtimePacket(primarySocket, receivedAck,
@@ -395,8 +395,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
     /** Path A remains a valid bound lease but deterministically fails only at send(). */
     private static final class FailingDatagramSocket extends DatagramSocket {
         private final List<byte[]> attemptedPayloads = Collections.synchronizedList(new ArrayList<byte[]>());
-        FailingDatagramSocket() throws Exception {
-            super(0, InetAddress.getLoopbackAddress());
+        FailingDatagramSocket(InetAddress bindAddress) throws Exception {
+            super(0, bindAddress);
         }
         @Override public void send(DatagramPacket packet) throws IOException {
             byte[] payload = new byte[packet.getLength()];
@@ -427,7 +427,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         byte[] deliveredPayload(int index) { return deliveredPayloads.get(index).clone(); }
     }
 
-    private static Inet4Address findSiteLocalAddress() throws Exception {
+    private static InterfaceAddress findSiteLocalInterfaceAddress() throws Exception {
         Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
         while (interfaces != null && interfaces.hasMoreElements()) {
             NetworkInterface network = interfaces.nextElement();
@@ -435,10 +435,24 @@ public class TrackingServiceLanFallbackIntegrationTest {
             for (InterfaceAddress item : network.getInterfaceAddresses()) {
                 InetAddress address = item.getAddress();
                 if (address instanceof Inet4Address && address.isSiteLocalAddress()
-                        && !address.isLoopbackAddress()) return (Inet4Address) address;
+                        && !address.isLoopbackAddress()) return item;
             }
         }
         throw new AssertionError("CI runner has no usable site-local IPv4 interface");
+    }
+
+    private static Inet4Address findSiteLocalAddress() throws Exception {
+        return (Inet4Address) findSiteLocalInterfaceAddress().getAddress();
+    }
+
+    private static Inet4Address calculateBroadcast(Inet4Address address, int prefixLength)
+            throws Exception {
+        byte[] bytes = address.getAddress().clone();
+        for (int bit = prefixLength; bit < 32; bit++) {
+            int byteIndex = bit / 8;
+            bytes[byteIndex] = (byte) (bytes[byteIndex] | (1 << (7 - (bit % 8))));
+        }
+        return (Inet4Address) InetAddress.getByAddress(bytes);
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
@@ -470,9 +484,13 @@ public class TrackingServiceLanFallbackIntegrationTest {
             networkConstructor.setAccessible(true);
             Network networkA = networkConstructor.newInstance();
             Network networkB = networkA;
+            InterfaceAddress localInterface = findSiteLocalInterfaceAddress();
+            Inet4Address localAddress = (Inet4Address) localInterface.getAddress();
+            Inet4Address localBroadcast = localInterface.getBroadcast() instanceof Inet4Address
+                    ? (Inet4Address) localInterface.getBroadcast()
+                    : calculateBroadcast(localAddress, localInterface.getNetworkPrefixLength());
             LanNetworkPath pathA = LanNetworkPath.fromAndroidNetwork(networkA, "wlan0",
-                    (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
-                    (Inet4Address) InetAddress.getByName("192.168.50.255"));
+                    localAddress, localInterface.getNetworkPrefixLength(), localBroadcast);
             LanNetworkPath pathB = LanNetworkPath.fromAndroidNetwork(networkB, "wlan1",
                     (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
                     (Inet4Address) InetAddress.getByName("192.168.51.255"));
