@@ -37,3 +37,13 @@
 - **证据：** Batch B 候选 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；CI #4284；见 docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。
 - **限制：** 低频 fallback 仍调用共享 Outbox batch；未测真实设备 wake/扫描/能耗，尚无 Service-level timer controlled integration test。
 - **关联：** FP-DF-003、DR-DF-005、TP-DF-005。
+
+## RA-DF-004 — 只按messageId共享或缓存跨peer的认证分片packet bytes
+
+- **类别/状态：** Rejected Approach / CONFIRMED（协议身份约束已确认）。
+- **被拒绝做法：** 将同一messageId的认证fragment packet bytes直接用于多个recipient，或只按messageId缓存而忽略target_peer_id、sender、body、createdAt。
+- **不采用原因：** 每个fragment包含target_peer_id并独立HMAC；跨peer复用会把认证包绑定到错误接收者，身份不一致时不能发送。
+- **替代：** messageId×peerId隔离；命中核验sender/recipient/message/body/createdAt；缓存容量、TTL、LRU严格有界；过期/淘汰/重启安全重建。
+- **证据：** Batch C候选HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；真实builder/HMAC decode集成测试；CI #4288。
+- **限制：** 当前没有跨项目独立验证；不声称实测CPU/能耗收益。
+- **关联：** FP-DF-004、DR-DF-006、TP-DF-006。
