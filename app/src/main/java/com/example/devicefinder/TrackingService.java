@@ -7347,6 +7347,7 @@ public class TrackingService extends Service implements LocationListener {
             long earliestEligibleAtMs = Long.MAX_VALUE;
             java.util.Set<String> activePeers = new java.util.HashSet<>();
             java.util.Set<String> peersWithFreshRoutes = new java.util.HashSet<>();
+            java.util.Set<String> peersWithoutFreshRoutes = new java.util.HashSet<>();
             java.util.List<LanChatStore.Target> allTargets = new java.util.ArrayList<>();
             for (LanChatStore.PendingMessage item : pending) {
                 if (item == null || item.messageId == null) continue;
@@ -7369,8 +7370,13 @@ public class TrackingService extends Service implements LocationListener {
                         continue;
                     }
                     activePeers.add(target.peerId);
-                    if (hasFreshLanChatPeerRoute(target.peerId)) {
-                        peersWithFreshRoutes.add(target.peerId);
+                    if (!peersWithFreshRoutes.contains(target.peerId)
+                            && !peersWithoutFreshRoutes.contains(target.peerId)) {
+                        if (hasFreshLanChatPeerRoute(target.peerId)) {
+                            peersWithFreshRoutes.add(target.peerId);
+                        } else {
+                            peersWithoutFreshRoutes.add(target.peerId);
+                        }
                     }
                 }
             }

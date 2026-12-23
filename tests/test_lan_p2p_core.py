@@ -4987,6 +4987,7 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         planner = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatOutboxWakePlanner.java").read_text(encoding="utf-8")
         scheduler = extract_java_method(tracking, "private void scheduleLanChatRetryFromOutbox(")
         self.assertIn("hasFreshLanChatPeerRoute(target.peerId)", scheduler)
+        self.assertIn("peersWithoutFreshRoutes", scheduler)
         self.assertIn("LanChatOutboxWakePlanner.earliestTargetRetryAtMs(", scheduler)
         self.assertNotIn("store.hasUnattemptedTargets(item.messageId)", scheduler)
         self.assertNotIn("hasUnattemptedRouteTargets", scheduler)
@@ -4997,7 +4998,7 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("OUTBOX_ROUTE_PROBE_INTERVAL_MS", tracking)
         self.assertIn("lanChatRouteProbeLastAtMs", tracking)
         self.assertIn("lanChatRetryWakeFuture.cancel(false)", tracking)
-        self.assertIn("targets without routes wait for the", planner.lower())
+        self.assertIn("low-frequency", planner.lower())
         self.assertIn("target.lastAttemptAtMs", planner)
         self.assertIn("retryDelayAfterAttemptMs(target.attemptCount)", planner)
 

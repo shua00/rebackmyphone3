@@ -6,9 +6,9 @@ import java.util.Set;
 /**
  * Computes the next useful fixed-target retry deadline.
  *
- * A timer is only justified when a target has previously consumed an attempt and
- * currently has a fresh authenticated route. Targets without routes wait for the
- * corresponding network/path/peer recovery event instead of periodic polling.
+ * Retry timers follow each target's durable attempt deadline when a fresh route exists.
+ * Missing routes primarily recover from network/path/peer events, with one low-frequency
+ * per-peer fallback probe to recover a lost initial peer.ack.
  */
 final class LanChatOutboxWakePlanner {
     private LanChatOutboxWakePlanner() {}
