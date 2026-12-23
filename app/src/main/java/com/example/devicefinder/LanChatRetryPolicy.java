@@ -73,6 +73,22 @@ final class LanChatRetryPolicy {
             {250L, 250L, 10_000L, 20_000L, 40_000L};
     private static final long RETRY_DELAY_CEILING_MS = 60_000L;
 
+    /**
+     * Advisory per-target prebuild gate. It mirrors markAttempt()'s endpoint-change
+     * and persisted backoff conditions; the SQLite transaction remains authoritative.
+     * A missing candidate endpoint is never eligible for packet construction.
+     */
+    static boolean isTargetBuildEligible(String status, int attemptCount,
+            String lastAttemptEndpoint, long lastAttemptAtMs,
+            String candidateEndpoint, long nowMs) {
+        if ("acked".equals(status) || attemptCount >= MAX_AUTOMATIC_RETRY_ATTEMPTS
+                || candidateEndpoint == null || candidateEndpoint.isEmpty()) return false;
+        if (attemptCount <= 0 || lastAttemptEndpoint == null
+                || !lastAttemptEndpoint.equals(candidateEndpoint)) return true;
+        long delayMs = retryDelayAfterAttemptMs(attemptCount);
+        return lastAttemptAtMs <= nowMs - delayMs;
+    }
+
     static long retryDelayAfterAttemptMs(int completedAttempts) {
         if (completedAttempts >= 1 && completedAttempts <= RETRY_DELAY_AFTER_ATTEMPT_MS.length) {
             return RETRY_DELAY_AFTER_ATTEMPT_MS[completedAttempts - 1];
