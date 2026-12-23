@@ -250,3 +250,18 @@ B4 已按既定顺序在 ZL-04/ZL-05 承载候选完成；正式报告：`docs/r
 - 不创建 PR、不合并 ZL-03 整包、不 cherry-pick、不同步 production runtime。下一阶段先审查 B1–B4 累计候选与项目原则，再决定补测或后续工作。
 
 **状态：** B4_SERVICE_MIXED_TARGET_INTEGRATION_TESTED / CANDIDATE_ONLY / FINAL_CI_GREEN / DEVICE_ACCEPTANCE_PENDING。
+
+
+## 12. B1–B4 累计候选复核结果（2026-12-23）
+
+累计审计专项报告：`docs/repair-reviews/ZL04_B1_B4_COMBINED_AUDIT_20261223.md`。
+
+候选 HEAD `c43d193b634794f2388739be128c7a3ff96a2cec`；B1 baseline `14f3dd92d99b4b6301adcab68182b6971db0b6a9`；ahead 40 / behind 0；18 files，+952/-83。最终累计 Run #4339 精确 SHA 8/8 success。
+
+- B1 per-target deadline / generation timer 与 B2 route candidate 判定组合没有发现已证实冲突；B1 Service-level controlled scheduler integration 仍缺。
+- B3 message-scoped payload cache 保留身份/TTL/LRU/close 边界，但没有复用最终 target-specific JSON/HMAC bytes。
+- `scheduleLanChatFragmentWindowAdvance()` 每次 continuation 仍调用 `buildAuthenticatedLanChatFragmentPackets()`；该 builder 遍历全部 fragments 重建 packet envelopes，再由 ACK bitmap 选最多 8 片。重复成本仍是 O(total fragments) 每 window。
+- B4 Service mixed-target short-message Path A→B 通过；helper-level long-message builder admission 测试存在，但缺 Service-level long-fragment mixed-target、ACK-window continuation 与 final ACK/Outbox terminal 完整闭环。
+- pending SQL 75-row test 越过旧 50 cap，但 200/201 boundary 未测；`activePeers` 无用集合仍存在。
+
+**决策：** 不进入 B5 FileLogger；先做 B3.1，比较 bounded per-peer packet cache 与按需 window builder，补 Service-level long-message E2E、B1 scheduler integration 和 SQL boundary。保留 ZL-04 的 handler seam 与 Path/Lease/generation final gate，不允许跨 peer HMAC 复用。现场 #4029/E4/E5 不因 CI 绿灯关闭。
