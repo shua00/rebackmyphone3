@@ -309,3 +309,22 @@ B3.1 尚未实施。需先获授权，按 builder、Service 接入、Path A→B/
 报告：`docs/repair-reviews/ZL04_B3_1_A_WINDOW_BUILDER_20261223.md`。两次失败 (#4341 Java 标识符、#4342 Robolectric runner) 已记录并修正；#4343 精确验证最终 SHA。
 
 仅新增独立 builder 和测试，尚未接入 Service；不视为消息发送链已优化或 #4029 已关闭。下一批 B3.1-B。
+
+
+## §16 B3.1-B Service Window 接入与 CI（2026-12-23）
+
+| 项目 | 值 |
+|---|---|
+| 候选分支 | `test/zl04-target-admission-20261223` |
+| B3.1-A 基线 | `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c` |
+| 最终候选 HEAD / tested SHA | `a3eaf687fe320969a0d95cdeb0203fb876f97acf` |
+| 文件变化 | 4 files，+197/-139 |
+| 最终 CI | Run #4353 / 51332574683，8/8 success |
+| Python | 618 tests，1 skipped |
+| Android | testDebugUnitTest、assembleDebug、slim assembleRelease success |
+| Artifact | 17663335149，850,204 bytes，未安装 |
+| PR / merge | 无 |
+
+报告：`docs/repair-reviews/ZL04_B3_1_B_SERVICE_WINDOW_INTEGRATION_20261223.md`。#4346–#4351 迁移期静态契约失败、#4352 Android path-filter skip 均如实记录；#4353 是最终完整验收。
+
+Service 已接入单播、广播首窗、ACK continuation；窗口最多 8 片，completion probe 1 片；partial ACK 对齐窗口修正。fallback 仅适配 Window 载荷，未声称 Path A→B fault-injection E2E 完成。#4029、E4/E5 pending。
