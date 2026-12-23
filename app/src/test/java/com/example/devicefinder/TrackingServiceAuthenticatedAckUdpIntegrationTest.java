@@ -150,6 +150,78 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         assertTrue(store.allTargetsAcked(MESSAGE_ID));
     }
 
+    @Test public void longFragmentMessageArrivesThroughRealUdpIngressAndCommitsInboxBeforeFinalAck()
+            throws Exception {
+        final String incomingMessageId = "real-udp-long-inbox-commit";
+        final String body = repeat('R', 2700);
+        final long createdAtMs = System.currentTimeMillis();
+        final String receiverScope = "android:" + (String) invoke(service, "getUniqueDeviceId");
+        java.util.List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
+        assertEquals(9, fragments.size());
+
+        for (int index = 0; index < fragments.size(); index++) {
+            LanP2pFragments.Fragment fragment = fragments.get(index);
+            JSONObject envelope = LanP2pProtocol.create(
+                    "chat.fragment", PEER_ID, "android", "android-main");
+            envelope.put("target_peer_id", (String) invoke(service, "getUniqueDeviceId"));
+            envelope.put("message_id", incomingMessageId);
+            envelope.put("fragment_index", fragment.index);
+            envelope.put("fragment_count", fragment.count);
+            envelope.put("total_bytes", fragment.totalBytes);
+            envelope.put("sha256", fragment.sha256);
+            envelope.put("created_at_ms", createdAtMs);
+            envelope.put("fragment_data", fragment.base64Data);
+            envelope.put("display_name", "remote long-message sender");
+            byte[] bytes = LanP2pProtocol.encode(envelope, "your_private_secret_key");
+            peerSocket.send(new DatagramPacket(bytes, bytes.length, localAddress,
+                    ingressSocket.getLocalPort()));
+
+            DatagramPacket inbound = receiveActualUdpPacket();
+            service.handleSecondaryLanRealtimePacket(ingressSocket, inbound,
+                    android.os.SystemClock.elapsedRealtime(), ingressContext);
+
+            DatagramPacket fragmentAckPacket = new DatagramPacket(new byte[4096], 4096);
+            peerSocket.receive(fragmentAckPacket);
+            JSONObject fragmentAck = LanP2pProtocol.decode(fragmentAckPacket.getData(),
+                    fragmentAckPacket.getOffset(), fragmentAckPacket.getLength(),
+                    "your_private_secret_key");
+            assertEquals("each durable fragment must be ACKed over the real reverse UDP socket",
+                    "chat.fragment.ack", fragmentAck.getString("type"));
+            assertEquals(incomingMessageId, fragmentAck.getString("message_id"));
+            assertEquals(index, fragmentAck.getInt("fragment_index"));
+
+            if (index == fragments.size() - 1) {
+                DatagramPacket finalAckPacket = new DatagramPacket(new byte[4096], 4096);
+                peerSocket.receive(finalAckPacket);
+                JSONObject finalAck = LanP2pProtocol.decode(finalAckPacket.getData(),
+                        finalAckPacket.getOffset(), finalAckPacket.getLength(),
+                        "your_private_secret_key");
+                assertEquals("chat.ack", finalAck.getString("type"));
+                assertEquals(incomingMessageId, finalAck.getString("message_id"));
+                assertEquals("stored", finalAck.getString("status"));
+            }
+        }
+
+        boolean inboxCommitted = false;
+        for (LanChatStore.IncomingMessage incoming : store.loadUndisplayedIncoming(receiverScope, 50)) {
+            if (incomingMessageId.equals(incoming.messageId)) {
+                assertEquals("the Inbox must contain the exact reassembled UTF-8 body",
+                        body, incoming.body);
+                inboxCommitted = true;
+            }
+        }
+        assertTrue("the final chat.ack may only follow a durable Inbox commit", inboxCommitted);
+        assertTrue("successful Inbox commit must clear the durable partial fragment session",
+                store.loadIncomingFragments(receiverScope, PEER_ID, incomingMessageId,
+                        System.currentTimeMillis()).isEmpty());
+    }
+
+    private static String repeat(char value, int count) {
+        StringBuilder out = new StringBuilder(count);
+        for (int i = 0; i < count; i++) out.append(value);
+        return out.toString();
+    }
+
     @Test public void authenticatedAckFromWrongPeerCannotCompleteRecipientSnapshot()
             throws Exception {
         sendAck("unadmitted-peer", MESSAGE_ID);
