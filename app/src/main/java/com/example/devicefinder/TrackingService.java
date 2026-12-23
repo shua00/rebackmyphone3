@@ -7670,6 +7670,7 @@ public class TrackingService extends Service implements LocationListener {
             }
             final String challengeIp = target.endpointIp;
             final int challengePort = target.endpointPort;
+            // TS 2026-12-23 B1: reserve the per-peer cooldown at the directed-challenge queue boundary.
             final long challengeProbeAtMs = System.currentTimeMillis();
             final Long previousProbeAtMs;
             synchronized (lanChatRouteProbeLock) {
