@@ -604,6 +604,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
     private static void receiveReceiverFragmentAck(DatagramSocket peerSocket,
             String messageId, int expectedIndex, String receiverDeviceId) throws Exception {
+        System.err.println("B3.1-C waiting receiver ACK expectedIndex=" + expectedIndex
+                + " expectedSender=" + receiverDeviceId);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
             DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
@@ -621,7 +623,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
             if ("chat.fragment.ack".equals(decoded.optString("type"))
                     && messageId.equals(decoded.optString("message_id"))
                     && expectedIndex == decoded.optInt("fragment_index", -1)
-                    && receiverDeviceId.equals(decoded.optString("sender_peer_id"))) return;
+                    && receiverDeviceId.equals(decoded.optString("sender_peer_id"))) {
+                System.err.println("B3.1-C matched receiver ACK index=" + expectedIndex);
+                return;
+            }
         }
         throw new AssertionError("timed out waiting for durable receiver fragment ACK index="
                 + expectedIndex + " message=" + messageId);
