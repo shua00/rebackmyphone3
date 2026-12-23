@@ -190,6 +190,39 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
     }
 
+    @Test public void ackCapturedUnderCurrentLeaseMayPersistAfterListenerRetirement() throws Exception {
+        Method capture = TrackingService.class.getDeclaredMethod(
+                "captureLanChatAckIngressReceipt", String.class, String.class,
+                InetAddress.class, int.class, LanChatDispatchContext.class,
+                String.class, int.class);
+        capture.setAccessible(true);
+        Object receipt = capture.invoke(service, MESSAGE_ID, PEER_ID,
+                peerEndpoint.getAddress(), peerEndpoint.getPort(), ingressContext,
+                "chat.ack", -1);
+        assertNotNull("the ACK ingress receipt must be captured while Path A is current", receipt);
+
+        // Model the exact race: the UDP ingress thread captured an immutable receipt,
+        // then the listener lease is revoked before the queued persistence worker runs.
+        owner.revoke();
+        runtime.remove(lease);
+        assertFalse("the listener context must now be stale", ingressContext.isCurrent());
+
+        Class<?> receiptType = Class.forName("com.example.devicefinder.LanChatAckIngressReceipt");
+        Method process = TrackingService.class.getDeclaredMethod(
+                "processAuthenticatedLanChatAck", String.class, String.class,
+                InetAddress.class, int.class, LanChatStore.class, LanChatDispatchContext.class,
+                long.class, boolean.class, receiptType);
+        process.setAccessible(true);
+        process.invoke(service, MESSAGE_ID, PEER_ID, peerEndpoint.getAddress(),
+                peerEndpoint.getPort(), store, ingressContext,
+                android.os.SystemClock.elapsedRealtime(), true, receipt);
+
+        assertTrue("an ACK captured under the current lease may finish its message-scoped durable mutation",
+                store.isTargetAcked(MESSAGE_ID, PEER_ID));
+        assertTrue("the captured ACK must complete the durable Outbox target",
+                store.allTargetsAcked(MESSAGE_ID));
+    }
+
     private void sendAck(String senderId, String messageId) throws Exception {
         sendAckFrom(peerSocket, senderId, messageId);
     }
