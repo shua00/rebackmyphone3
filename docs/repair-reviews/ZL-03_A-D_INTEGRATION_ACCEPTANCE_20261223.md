@@ -76,4 +76,5 @@ Artifact `17647692527`，846,720 bytes；未安装、未部署。
 
 - 生产分支未合并任何 A–D 运行时代码。
 - 未创建生产发布、未安装 APK、未操作真机。
-- 集成候选保持独立分支；下一步可进行 Draft PR 评审及 Stage-0/真机证据计划。
+- 已建立 Draft PR [#17](https://github.com/shua00/rebackmyphone3/pull/17)，base 为当前生产分支；PR 可合并性为 true，但保持 Draft、未合并。
+- 集成候选保持独立分支；下一步进行 PR 评审及 Stage-0/真机证据计划。
