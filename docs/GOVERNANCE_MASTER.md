@@ -2043,3 +2043,10 @@ ZL-05B-12 已按修复验收标准完成正式评价，评价卡见 `docs/repair
 ### ZL-03 经验资产登记补充
 
 本次只读审计回流四项知识资产：FP-DF-002（来源项目内 CONFIRMED、生产修复 pending）、DR-DF-003（GENERALIZED 候选）、TP-DF-003（PROPOSED，测试未执行）、RA-DF-002（拒绝完整认证分片 builder 作为入队校验）。索引见 docs/knowledge/，资产登记见 docs/ENGINEERING_ASSET_REGISTRY.md §22。无新增现场/OEM兼容条目；无其他项目采用或独立验证证据。知识条目不代表生产修复已完成。
+
+
+## 3.86 ZL-03 Batch A 候选修复验收（2026-12-23）
+
+Batch A 已在独立候选分支完成并通过最终 CI #4270（8/8）。最终 HEAD `b99889c706759cf3b71048d3d60e2521ada57d03`。旧版 TrackingService 负向对照 #4267 在 524 个 Android 测试中命中 3 个预期失败。修复覆盖低成本 UI 入队校验、worst-case UDP envelope 上界和逐目标准入；事务性 `markAttempt()` 与 Route/Lease/generation 最终门禁保留。
+
+本批证据为 E3 同进程真实 UDP + E2 SQLite ACK/reservation race；不代表独立进程、实体设备、CPU/能耗或生产部署验证。生产 runtime 未合并。Batch B Outbox wake、Batch C ACK-window rebuild/cache、Batch D FileLogger I/O 仍待完成。正式评价见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。

@@ -28,6 +28,11 @@
 - **源码证据：** 生产基线 feature/lan-p2p-v2-only HEAD bf6181227002d7939b2ec3bc038a0cec92a5489c；TrackingService.java Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03；LanP2pFragments.java Blob 1efd22269dc3bb019c96a884e528949080e5411b。正式审计：docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md。
 - **影响边界：** 构建记录/墙钟耗时证明重复工作，不等于成功 UDP 发送数、CPU 时间或电量；Android 系统安全服务耗电告警因果仍未证实。
 - **适用范围：** 消息序列化、压缩、加密/签名、数据库物化、文件生成等昂贵操作；必须先判断操作对象是否具备真实执行资格。
-- **修复状态：** 生产未修复。候选 test/zl04-target-admission-20261223 有 validator/逐目标准入原型，但与生产分支 diverged 且服务级反例测试不足，不作为已修复证据。
+- **修复状态：** Batch A 候选实现已通过旧版红灯对照（#4267）和最终绿色 CI（#4270），包括真实 TrackingService E3 路径。生产权威分支尚未合并/未修改 runtime；因此生产修复仍 pending。Batch A 只解决低成本入队校验和逐目标准入；Outbox 唤醒、ACK-window 重建/缓存、FileLogger I/O 分别留给 Batch B/C/D。
 - **关联：** DESIGN_RULES.md#DR-DF-003；TEST_PATTERNS.md#TP-DF-003；REJECTED_APPROACHES.md#RA-DF-002。
 - **跨项目状态：** 来源项目内 CONFIRMED；GENERALIZED 为候选规则，尚无其他项目采用/独立验证。
+
+
+### FP-DF-002 Batch A 验证补充（2026-12-23）
+
+旧版 `TrackingService` 的真实负向对照 #4267 在 524 个 Android 单元测试中命中 3 个预期失败；最终候选 #4270 为 8/8 jobs success。候选的服务级测试覆盖短/长混合目标、入队前校验、ACK/预算/冷却准入、Path A→Path B UDP。证据与限制见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。CPU/能耗仍 NOT_MEASURED；本条不代表生产分支已合并修复。

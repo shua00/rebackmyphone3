@@ -220,3 +220,12 @@ CI 首先使用确定性操作计数而非不稳定的墙钟阈值：
 - 登记位置：docs/ENGINEERING_ASSET_REGISTRY.md §22；索引分别位于 docs/knowledge/。
 
 没有新增设备/OEM现场兼容条目，也没有其他项目采用或独立验证证据。
+
+
+## 11. Batch A 执行结果
+
+Batch A 已在隔离候选分支完成：`test/zl03-batch-a-20261223`，最终 HEAD `b99889c706759cf3b71048d3d60e2521ada57d03`。旧版 TrackingService 负向对照 #4267 命中 3 个预期失败；候选最终 CI #4270 为 8/8 jobs success。正式验收卡：`docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
+
+**Batch A 接受范围：**低成本入队 body/envelope 校验、逐目标准入、短/长混合目标 builder 计数、ACK-before-markAttempt 最终事务门禁、Path A→Path B 真实 UDP。生产分支未合并 runtime，未安装 APK、未做真机或能耗测试。
+
+**未完成范围：**Batch B 逐目标 Outbox wake；Batch C ACK-window 完整分片重建/安全复用；Batch D FileLogger 独立 I/O。不得把 Batch A 的通过外推为整个 ZL-03 关闭。

@@ -85,3 +85,15 @@ ZL-03 源码审计和测试方案已冻结，正式记录见 `docs/repair-review
 4. Batch D：独立评估 FileLogger 批量写入和目录清理节流；保留日志顺序、flush、轮转、容量和保留语义，不降级或删除必要日志。
 
 当前：源码审计完成、测试方案冻结；生产修复未完成。既有候选与生产分支分叉，不直接合并。未跑本批 CI，未构建/安装 APK，未进行设备/能耗验证。不得将日志 duration 或系统耗电弹窗写成 CPU/电量因果证据。
+
+
+## 7. ZL-03 Batch A 完成状态（2026-12-23）
+
+**Batch A 已完成候选验证：**低成本入队校验 + 逐目标准入。最终候选 `test/zl03-batch-a-20261223` HEAD `b99889c706759cf3b71048d3d60e2521ada57d03`；旧版红灯 #4267；最终 CI #4270 8/8 jobs success。生产 runtime 未合并，未安装 APK，未做真机/能耗测试。
+
+后续保持独立批次：
+1. Batch B：逐目标 Outbox nextEligibleAt/wake 调度。
+2. Batch C：ACK-window 重复完整分片构建及安全有界复用。
+3. Batch D：FileLogger 文件写入/目录清理 I/O 优化，保留日志和轮转语义。
+
+不得因 Batch A 通过而关闭整个 ZL-03。

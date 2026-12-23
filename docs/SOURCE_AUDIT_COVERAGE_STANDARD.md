@@ -82,3 +82,15 @@ Android NetworkCallback、Service lifecycle、listener/socket generation、lease
 ### 9.7 持续学习、缺陷预防与真机前移发现（2026-12-23起强制）
 
 审计不只寻找当前代码缺陷，还必须检查本次变更是否复用已确认经验资产、是否引入已知失败模式，以及能否把风险前移到设计/编码/提交/CI 阶段。P0/P1、真机逃逸和每批修复必须进行学习复盘。审计输出应提出可执行的预防规则、旧缺陷回归测试、静态/CI 门禁或真机矩阵更新，并评估新增门禁的误报、运行时间和维护成本。具体执行见 `docs/EXPERIENCE_LEARNING_PREVENTION_STANDARD.md`。
+
+
+### 9.8 昂贵工作前资格准入与多层状态计数（2026-12-23起强制）
+
+1. **逐目标先准入后构建：** 对 split、digest、Base64、JSON、HMAC、序列化、压缩、磁盘物化和网络发送，逐一标出资格判断位置。无路由、已 ACK、预算耗尽、同 endpoint 冷却未到期的目标必须在昂贵 builder 前被排除；用确定性 builder/HMAC/IO 计数证明为 0。
+2. **入队校验不得执行完整构建：** 校验 Unicode scalar、UTF-8 byte limit、fragment count 和 worst-case envelope budget；不得为了校验而构建/丢弃完整认证 packet。若有最大 ID/JSON escaping/MTU 约束，必须以有界的低成本上界计算保留原约束。
+3. **状态必须分层：** 分别记录 route candidate、build admitted、attempt reserved、datagram dispatched、ACKed。零 build 不等于无 route；零 ACK 不等于没有 send；不能用一个总数替代各阶段。
+4. **预检不是授权：** ACK/预算/backoff 在事务性 attempt reservation 复核；RouteBinding、socket/listener lease、generation 在真实发送边界复核。必须测试 ACK 在 prebuild 与 reservation 之间到达时阻断 dispatch；新 endpoint 不得通过重置预算获得资格。
+5. **旧版负向对照：** 至少一个真实服务级测试必须在旧实现上红灯、新实现上绿灯。可使用测试计数钩子，但必须证明旧发送逻辑未改变，并记录旧版 commit/测试拓扑/失败断言。
+6. **证据边界：** 操作计数证明重复工作减少，不等于 CPU 时间或电量收益。CPU、墙钟、能耗分开记录；无设备测量时写 NOT_MEASURED。E3 同进程真实 UDP 不得标注独立进程或实体设备。
+
+Batch A 示例与证据：`docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。

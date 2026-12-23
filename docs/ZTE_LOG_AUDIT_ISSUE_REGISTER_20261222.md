@@ -531,3 +531,14 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 **边界：**本批只读审计和文档记录；未修改 runtime/tests/workflow/schema/build，未创建分支/PR、未合并、未构建/安装 APK、未执行真机测试；本批没有新 CI。CPU/电量与“系统安全服务耗电过快”因果关系仍为 NOT_MEASURED / UNVERIFIED。
 
 状态：`ZL-03_SOURCE_AUDIT_COMPLETE / CANDIDATE_PROTOTYPE_PRESENT_NOT_ACCEPTED / TEST_PLAN_FROZEN / PRODUCTION_FIX_PENDING`。
+
+
+## 27. ZL-03 Batch A 候选修复验收（2026-12-23）
+
+- **状态：** Batch A candidate verified；生产 runtime merge pending。最终候选 `test/zl03-batch-a-20261223` HEAD `b99889c706759cf3b71048d3d60e2521ada57d03`。
+- **修复范围：** UI 入队低成本 UTF-8/body + worst-case UDP envelope 校验；逐目标 Route/ACK/budget/retry admission；builder 只为 admitted targets 执行；ACK wait set 只含成功构建目标。
+- **负向对照：** 旧 TrackingService 运行 #4267，524 个 Android tests 中 3 个目标测试预期失败，证明旧版无资格预构建与 UI fragment preflight 可被测试捕获。
+- **最终 CI：** #4270 / `51260023529`，8/8 jobs success；Python 614 tests（1 skipped）；Windows Socket Binding 14（1 skipped）；Windows/Ubuntu three-node 各57；Windows/Ubuntu Rescue2 各15；Android unit tests/debug/release build success。Artifact `17631143650`，835,305 bytes。
+- **证据等级：** 同进程真实 UDP E3；ACK/SQLite final gate E2。没有 E4/E5、真机、CPU/电量测量。
+- **成本：** 16 files，+1,254/-137；生产 Java +405/-114，测试 +848/-23，workflow +1。无 DB schema、协议 wire fields、依赖、线程/timer/scanner。
+- **后续：** Batch B Outbox 调度、Batch C ACK-window 重建/缓存、Batch D FileLogger I/O；各批独立验收。详见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。
