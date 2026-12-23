@@ -357,3 +357,15 @@ Android 测试覆盖 mixed targets、短消息 builder invocation、113,186 字�
 最终 Actions Run `51215783726` 终态 success，8/8 jobs 成功；Python 616/1 skipped；Windows socket binding、Windows/Ubuntu simulator、Windows/Ubuntu Rescue2 reference model、Android unit tests、Debug APK、slim Release APK 全部成功。Artifact `17614145993`，834,069 bytes，SHA-256 `f96c5fe9107d541770831ad2680aa468b96cbcf4b4abc87ce0276b0dd774068a`。中间静态断言、测试文件结构/import、Robolectric 环境问题均已修复，最终 run 覆盖最终候选 HEAD。
 
 无 APK 安装或 ZTE 实机/混合网络验证；无生产合并。状态：`ZL-05B-5_COMPONENT_TESTS_COMPLETE / CI_GREEN / TRACKINGSERVICE_E2E_AND_DEVICE_VALIDATION_PENDING`。
+
+
+## 19. ZL-05B-6：TrackingService Path A 故障后的 Path B 实际接管
+
+候选最终 HEAD `a7996a11c6a2f8e2f78a3da86cad4e68f5eeb348`，分支 `test/zl04-target-admission-20261223`。本批新增真实 TrackingService 对象级故障注入：使用服务自有 Path Registry/Listener Runtime/Lifecycle/Store，建立双路径独立 generation、owner、socket、listener lease 与已认证 peer route；关闭 Path A socket，生产 `dispatchLanChatTargetPacket()` 发送边界确实抛出 SocketException，随后生产 `handleLanChatPrimaryDispatchFailure()` 进入真实 `tryLanChatFallbackDispatch()`。Path B 经 RouteBinding/Lease/Owner/DispatchContext 校验，事务性第二次 `markAttempt()` 写入 endpoint `192.168.51.12:8887`，并通过生产 `LanChatPathDatagramSender` 实际发出 UDP，receiver 成功收到 payload。测试确认 Path A 仍关闭、Path B lease 仍有效，且没有把 UDP send 当作最终 `chat.ack`。
+
+诊断输出：runtimeListeners=2、registryListeners=2、Path B lease/socketUsable/leaseCurrent/ownerActive/registryListener/routeBinding 均为 true、fallbackCount=1。测试夹具先前重复注册 Listener 导致 Runtime 保存的对象与 Registry 当前对象身份不一致；移除重复注册后符合生产注册语义。另将 Path A RouteBinding 捕获前移到关闭 socket 之前，避免在路径失效后要求 Registry 返回一个已不可用的主路由。
+
+Run `51227833459`（#4191）终态 success，8/8 jobs 成功；Python 616 tests / 1 skipped；Windows socket binding、Windows/Ubuntu simulator、Windows/Ubuntu Rescue2 reference model、Android unit tests/Debug/Release 均成功。Artifact `17617349662`，833,842 bytes，SHA-256 `40f3c6404e89bdca74827ea6b7ec7f98618b45082702c5cc5dde12e095a0cc53`。
+
+验证边界：本批覆盖真实 TrackingService failure handler/helper 和 Path B 实际 UDP；主路径真实 send failure 通过生产发送边界注入，异常后显式调用生产 handler，并非从 `transmitLocalUdpMessage()` 全链路启动。完整消息生命周期与 ZTE/Note8/Redmi 4X 混合网络实机验证仍待完成。无生产合并、无 APK 安装。
+状态：`ZL-05B-6_SERVICE_PATH_A_TO_B_UDP_VERIFIED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
