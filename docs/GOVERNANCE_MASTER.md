@@ -1811,3 +1811,18 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 过程中的失败均已修复并由最终 Run 覆盖：早期 Python 静态断言与 ACK 集合代码的真实写法不一致；Android 单元测试先后暴露测试方法落在类外、缺少 `assertNotNull` import、长分片测试未启用 Robolectric 三项测试 harness 问题。没有通过放宽生产门禁或跳过测试来处理。最终候选 CI 全绿。无 APK 安装/实机验证；生产运行时代码未修改、候选未合并。
 
 状态：`ZL-05B-5_ADMISSION_SEAM_AND_COMPONENT_FALLBACK_TESTS_COMPLETE / CI_GREEN / SERVICE_ORCHESTRATOR_E2E_AND_DEVICE_VALIDATION_PENDING`。
+
+
+## 3.78 ZL-05B-6：TrackingService 主路径失败后的 Path B 服务级接管验证（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD：`a7996a11c6a2f8e2f78a3da86cad4e68f5eeb348`。本批把此前组件级 fallback 测试提升为真实 `TrackingService` 对象上的服务级故障注入：由服务拥有的 `LanChatPathRegistry`、`LanChatListenerRuntime`、`LanPathLifecycle`、`LanChatStore` 管理两条独立 Path Generation、Resource Owner、Socket/Listener Lease 和认证 Peer Route。测试先捕获 Path A 的真实 DispatchContext 与 RouteBinding，再关闭 Path A socket，通过生产 `dispatchLanChatTargetPacket()` 发送边界确认主路径失败，随后调用生产 `handleLanChatPrimaryDispatchFailure()`，由其进入私有 `tryLanChatFallbackDispatch()`。
+
+Path B 通过真实 RouteBinding、当前 Listener Lease、Resource Owner 与 DispatchContext 门禁；SQLite `markAttempt()` 将第二次尝试绑定到 `192.168.51.12:8887`；生产 `LanChatPathDatagramSender` 通过 Path B socket 实际发送 UDP 数据报，测试 receiver 收到预期 payload。测试同时断言 Path A 仍关闭、Path B lease 仍 current、发送成功不等于最终 authenticated `chat.ack`。Python 静态契约继续检查主路径异常 catch 到服务 handler 的调用关系。
+
+本批修复了两处测试夹具缺陷：一是 `LanChatListenerRuntime.register()` 已经原子注册并持有 Registry Listener，测试不能再次手工注册替换对象，否则会破坏 Runtime Lease 的 identity-based currentness；二是主路径 RouteBinding 必须在关闭 Path A socket 前捕获，失败后 Registry 正确停止把已关闭路径作为 fresh route 返回。最终诊断日志确认 runtimeListeners=2、registryListeners=2、Path B lease/socket/owner/routeBinding 全部有效、fallbackCount=1。
+
+Actions Run `51227833459`（run #4191）终态 `success`，8/8 jobs 全部成功。Python：616 tests，1 skipped；Windows socket binding、Windows/Ubuntu three-node simulator、Windows/Ubuntu Rescue2 diagnostic reference model 全部通过。Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 全部成功。Artifact `app-diagnostic-and-slim-apks` ID `17617349662`，ZIP 833,842 bytes，SHA-256 `40f3c6404e89bdca74827ea6b7ec7f98618b45082702c5cc5dde12e095a0cc53`。
+
+边界：这是真实 TrackingService 对象 + 生产 primary send boundary + 生产 fallback handler/helper + Path B 真实 UDP 的服务级故障注入；测试通过反射调用生产发送边界，并在捕获异常后显式调用服务 failure handler，不是从完整 `transmitLocalUdpMessage()` 的全部消息构建/调度入口端到端驱动。故不夸大为整条消息生命周期 E2E。APK 未安装，ZTE/Note8/Redmi 4X 与 STA/AP/VPN/漫游混合网络实机验证仍待执行。生产分支运行时代码未修改、候选未合并。
+
+状态：`ZL-05B-6_TRACKINGSERVICE_PATH_A_TO_B_FAILURE_HANDLER_AND_REAL_UDP_VERIFIED / CI_GREEN / FULL_MESSAGE_PIPELINE_AND_DEVICE_VALIDATION_PENDING`。
