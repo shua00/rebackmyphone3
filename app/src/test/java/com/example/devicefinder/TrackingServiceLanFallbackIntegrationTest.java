@@ -900,13 +900,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertTrue("Path B packet must contain the fixed message id",
                 payload.contains(MESSAGE_ID));
 
-        LanChatStore.Target target = store.loadTargets(MESSAGE_ID).get(0);
-        assertEquals("primary failure and fallback each charge one endpoint attempt",
-                2, target.attemptCount);
-        assertEquals("fallback attempt must be durably bound to Path B",
-                expectedPathBEndpoint(), target.lastAttemptEndpoint);
-        assertFalse("UDP transport success is not final authenticated chat.ack",
-                store.isTargetAcked(MESSAGE_ID, PEER_ID));
+        // Assert Path A ownership at the dispatch boundary, before the later ACK-grace
+        // route planner can legitimately schedule a separate refresh.
         LanChatListenerRuntime runtime =
                 (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
         String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
@@ -916,6 +911,14 @@ public class TrackingServiceLanFallbackIntegrationTest {
                         + " primaryLeaseCurrent=" + runtime.isCurrent(primaryLease),
                 primarySocket.isBound() && !primarySocket.isClosed()
                         && runtime.isCurrent(primaryLease));
+
+        LanChatStore.Target target = store.loadTargets(MESSAGE_ID).get(0);
+        assertEquals("primary failure and fallback each charge one endpoint attempt",
+                2, target.attemptCount);
+        assertEquals("fallback attempt must be durably bound to Path B",
+                expectedPathBEndpoint(), target.lastAttemptEndpoint);
+        assertFalse("UDP transport success is not final authenticated chat.ack",
+                store.isTargetAcked(MESSAGE_ID, PEER_ID));
         LanChatListenerRuntime.Lease fallbackLease = null;
         for (LanChatListenerRuntime.Lease lease : runtime.snapshot()) {
             if (!primaryFingerprint.equals(lease.pathFingerprint)) fallbackLease = lease;
