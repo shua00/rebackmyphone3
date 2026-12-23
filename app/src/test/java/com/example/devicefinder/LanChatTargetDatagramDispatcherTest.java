@@ -411,7 +411,6 @@ public class LanChatTargetDatagramDispatcherTest {
         assertEquals(1, sends.get());
     }
 
-}
 
     @Test
     public void failedPrimaryLeaseSelectsVerifiedFallbackAndSendsRealUdpDatagram() throws Exception {
@@ -502,3 +501,4 @@ public class LanChatTargetDatagramDispatcherTest {
         receiver.close();
         fallbackSocket.close();
     }
+}
