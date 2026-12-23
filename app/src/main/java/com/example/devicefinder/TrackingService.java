@@ -8344,8 +8344,7 @@ public class TrackingService extends Service implements LocationListener {
                 // ACK continuation is still inside the already-charged message attempt.
                 // It may use a newly verified alternate path, but must not reserve another
                 // retry epoch or be blocked merely because Path B was used for the first window.
-                if (!store.hasChargedTargetAttempt(messageId, peerId)
-                        || store.isTargetAcked(messageId, peerId)) continue;
+                if (!store.hasChargedTargetAttempt(messageId, peerId)) continue;
             }
             boolean dispatched = false;
             try {
