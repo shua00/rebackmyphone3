@@ -71,7 +71,6 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         lifecycle.reconcileCompletePlan(Collections.singletonList(path));
         pathVersion = lifecycle.versionFor(path.identity());
         assertNotNull(pathVersion);
-        owner = new LanPathResourceOwner(pathVersion, lifecycle);
         setField(service, "lanChatListenerPathPlan", plan);
 
         // Start the real TrackingService primary listener. Its own worker binds UDP/8888,
@@ -80,6 +79,8 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         awaitListenerReady();
         lease = runtime.get(path.diagnosticFingerprint());
         assertNotNull(lease);
+        owner = lease.resourceOwner;
+        assertNotNull(owner);
         assertTrue(runtime.isCurrent(lease));
 
         long now = android.os.SystemClock.elapsedRealtime();
