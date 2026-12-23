@@ -276,3 +276,12 @@ ZL-03 Batch C 已有方案 A `LanChatFragmentPacketCache`，Batch C Run #4288 8/
 ZL-04 B3.1 推荐方案 B：保留 B3 PreparedMessage payload cache，只构建当前 ACK bitmap 缺失窗口最多 8 片；all-acked 只构建最后一片 completion probe；初始 broadcast 只构建 wildcard 首 8 片；短消息不变。B 对初始发送、广播、continuation 和 Path A→B fallback 的改造较大，必须在 endpoint markAttempt 前构建，并保持原最终 dispatch gate。
 
 本轮只评估和文档同步，未修改 runtime/tests。方案 A 保留为回退参考；方案 B 实施尚未开始，需单独授权。#4029 final ACK/Outbox terminal 与 E4/E5 继续 pending。
+
+
+## 14. B3.1-A 独立窗口构建器完成（2026-12-23）
+
+报告：`docs/repair-reviews/ZL04_B3_1_A_WINDOW_BUILDER_20261223.md`。
+
+ZL-04 候选 `test/zl04-target-admission-20261223` 最终 SHA `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`，新增 builder/test 两文件 +428/-0，8 个测试覆盖 378 片首窗最多 8 次真实 encode、ACK skip/窗口推进、completion probe 1 片、peer HMAC isolation、wildcard、bitmap 边界和 MTU。Run #4343 / 51328019313 8/8 success；Android unit tests、debug、slim release build 均通过。
+
+只新增独立 builder，没有接入 TrackingService；初始单播、广播、ACK continuation、markAttempt 顺序和 Path A→B 仍待 B3.1-B/C。中间失败 #4341/#4342 已修复并保留记录。#4029 与 E4/E5 pending。
