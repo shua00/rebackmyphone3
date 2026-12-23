@@ -6547,13 +6547,10 @@ public class TrackingService extends Service implements LocationListener {
     private void sendLocalUdpMessage(final String message) {
         final String messageId = java.util.UUID.randomUUID().toString();
         try {
-            // Reserve the largest valid, worst-case JSON-escaped recipient ID before durable admission.
-            // A wildcard-only check is insufficient: the later directed datagram carries a real peer ID.
-            // Admission validation must accept the same bounded fragment format used by
-            // the actual send path. Valid long messages must not be rejected as one UDP frame.
-            buildAuthenticatedLanChatFragmentPackets(getUniqueDeviceId(),
-                    LanP2pProtocol.maxPeerIdBudgetProbe(), messageId, message,
-                    System.currentTimeMillis());
+            // TS 2026-12-23: only perform bounded scalar/UTF-8 size validation before durable
+            // admission. Fragment split, SHA-256, Base64, JSON and HMAC are send-path work;
+            // prebuilding them here duplicates the later per-target packet construction.
+            LanP2pFragments.validateMessageBody(message);
         } catch (Exception tooLargeOrInvalid) {
             FileLogger.log(this, "CHAT", "⚠️ LAN 对讲消息超过单个 UDP 数据包限制，未入队: "
                     + tooLargeOrInvalid.getClass().getSimpleName());
