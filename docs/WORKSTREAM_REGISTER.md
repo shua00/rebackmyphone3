@@ -436,3 +436,18 @@
 - 中间失败：Python 静态断言修正；Java test class brace/import 修正；Robolectric runner 修正。最终 Run 覆盖最后提交并全绿。
 - 生产运行时代码未修改、未合并、APK 未安装。
 - 状态：`CI_GREEN / COMPONENT_FALLBACK_UDP_VERIFIED / TRACKINGSERVICE_ORCHESTRATOR_E2E_PENDING / DEVICE_VALIDATION_PENDING`。
+
+
+## 31. ZL-05B-6：TrackingService Path A→Path B 服务级故障注入
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD `a7996a11c6a2f8e2f78a3da86cad4e68f5eeb348`。
+- Robolectric 创建真实 `TrackingService` 对象，使用 Service-owned store/registry/runtime/lifecycle 注册 Path A、Path B 两组独立 Generation/Owner/Socket/Listener Lease 和 authenticated Peer Route。
+- 在关闭 Path A 前捕获真实 DispatchContext + RouteBinding；关闭后通过生产 `dispatchLanChatTargetPacket()` 触发真实 socket send failure，再进入生产 `handleLanChatPrimaryDispatchFailure()` → `tryLanChatFallbackDispatch()`。
+- Path B 必须通过当前 RouteBinding、Listener Lease、Resource Owner、DispatchContext 最终门禁；SQLite attemptCount 从 1 到 2，lastAttemptEndpoint 为 `192.168.51.12:8887`；生产 path sender 实际发送 UDP，receiver 收到 payload。
+- 断言 Path A 仍 closed、Path B lease 仍 current、传输发送未被误判为最终 authenticated `chat.ack`。
+- 测试夹具修正：不重复调用 `registry.registerListener()`（Runtime.register 已原子发布 Registry Listener）；primary binding 在 Path A 关闭前捕获。最终诊断 runtime/registry listener 数均为 2，Path B lease/socket/owner/routeBinding 均有效，fallbackCount=1。
+- Actions Run `51227833459` / #4191：终态 success，8/8 jobs 成功。Python 616 tests / 1 skipped；Windows socket binding、双平台 simulator、双平台 Rescue2 reference model、Android unit tests/Debug/Release 全通过。
+- Artifact `17617349662`，833,842 bytes，SHA-256 `40f3c6404e89bdca74827ea6b7ec7f98618b45082702c5cc5dde12e095a0cc53`。
+- 边界：服务级 failure handler/helper 与真实 Path B UDP 已验证；测试显式调用 failure handler，不等于从完整 `transmitLocalUdpMessage()` 入口驱动全部消息生命周期。实机/混合网络验证未做。
+- 生产运行时代码未改、未合并、APK 未安装。
+- 状态：`SERVICE_LEVEL_PATH_A_TO_B_UDP_VERIFIED / CI_GREEN / FULL_PIPELINE_AND_DEVICE_VALIDATION_PENDING`。
