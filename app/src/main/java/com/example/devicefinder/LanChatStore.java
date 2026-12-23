@@ -103,13 +103,22 @@ public final class LanChatStore extends SQLiteOpenHelper {
         public final int attemptCount;
         public final String endpointIp;
         public final int endpointPort;
+        public final String lastAttemptEndpoint;
+        public final long lastAttemptAtMs;
 
         Target(String peerId, String status, int attempts, String ip, int port) {
+            this(peerId, status, attempts, ip, port, "", 0L);
+        }
+
+        Target(String peerId, String status, int attempts, String ip, int port,
+                String lastAttemptEndpoint, long lastAttemptAtMs) {
             this.peerId = peerId;
             this.status = status;
             this.attemptCount = attempts;
             this.endpointIp = ip;
             this.endpointPort = port;
+            this.lastAttemptEndpoint = lastAttemptEndpoint == null ? "" : lastAttemptEndpoint;
+            this.lastAttemptAtMs = lastAttemptAtMs;
         }
     }
 
@@ -1229,7 +1238,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
         Cursor c = null;
         try {
             c = getReadableDatabase().rawQuery(
-                    "SELECT peer_id,status,attempt_count,last_endpoint FROM lan_outbox_targets " +
+                    "SELECT peer_id,status,attempt_count,last_endpoint,last_attempt_endpoint,last_attempt_at " +
                     "WHERE message_id=? ORDER BY peer_id", new String[]{messageId});
             while (c.moveToNext()) {
                 String endpoint = c.getString(3);
@@ -1242,7 +1251,8 @@ public final class LanChatStore extends SQLiteOpenHelper {
                         try { port = Integer.parseInt(endpoint.substring(split + 1)); } catch (Exception ignored) {}
                     }
                 }
-                result.add(new Target(c.getString(0), c.getString(1), c.getInt(2), ip, port));
+                result.add(new Target(c.getString(0), c.getString(1), c.getInt(2), ip, port,
+                        c.getString(4), c.getLong(5)));
             }
             return result;
         } finally {
