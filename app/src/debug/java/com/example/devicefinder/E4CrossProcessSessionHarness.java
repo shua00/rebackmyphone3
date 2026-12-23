@@ -1,0 +1,417 @@
+package com.example.devicefinder;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.database.Cursor;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Debug-only bridge for E4-B. All send, receive, Inbox, Outbox, fragment ACK and final ACK
+ * work is performed by the two real TrackingService instances in their own Linux processes.
+ */
+final class E4CrossProcessSessionHarness {
+    static final int CONFIGURE_RECEIVER = 4;
+    static final int CONFIGURE_SENDER = 5;
+    static final int SEND_LONG_MESSAGE = 6;
+    static final int SENDER_STATUS = 7;
+    static final int RECEIVER_STATUS = 8;
+    static final int STOP_SESSION = 9;
+
+    private static final int RECEIVER_PORT = 8888;
+    private static final int SENDER_ACK_PORT = 8887;
+    private static final long ROUTE_TTL_MS = 120000L;
+
+    private final E4ProcessProbeService service;
+    private LanNetworkPath sessionPath;
+    private String sessionPathFingerprint;
+    private DatagramSocket sessionSocket;
+    private LanChatListenerRuntime.Lease sessionLease;
+    private LanChatListenerInstance sessionInstance;
+    private LanChatDispatchContext sessionContext;
+    private volatile boolean ackReceiverRunning;
+    private volatile Thread ackReceiverThread;
+    private volatile String ackReceiverFailure = "";
+
+    E4CrossProcessSessionHarness(E4ProcessProbeService service) {
+        this.service = service;
+    }
+
+    void handle(int what, Bundle data, Bundle result) throws Exception {
+        switch (what) {
+            case CONFIGURE_RECEIVER:
+                configureReceiver(result);
+                break;
+            case CONFIGURE_SENDER:
+                configureSender(result);
+                break;
+            case SEND_LONG_MESSAGE:
+                sendLongMessage(data, result);
+                break;
+            case SENDER_STATUS:
+                senderStatus(data, result);
+                break;
+            case RECEIVER_STATUS:
+                receiverStatus(data, result);
+                break;
+            case STOP_SESSION:
+                close();
+                result.putBoolean("stopped", true);
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown E4 session command " + what);
+        }
+        result.putBoolean("ok", true);
+    }
+
+    private void configureReceiver(Bundle result) throws Exception {
+        requireRole(false, "receiver");
+        LanChatListenerPathPlan plan = ensureCurrentPathPlan();
+        LanNetworkPath path = plan.primary();
+        String fingerprint = path.diagnosticFingerprint();
+        LanChatListenerRuntime runtime = listenerRuntime();
+        LanChatPathRegistry registry = pathRegistry();
+
+        LanChatListenerRuntime.Lease lease = awaitPrimaryListener(path, fingerprint, runtime);
+        DatagramSocket socket = lease.socket;
+        long now = SystemClock.elapsedRealtime();
+        if (registry.recordVerifiedPeer(service.e4PeerId(), fingerprint,
+                new InetSocketAddress(path.localAddress, SENDER_ACK_PORT), now,
+                now + ROUTE_TTL_MS, socket, lease.generation) == null) {
+            throw new IllegalStateException("receiver could not publish the sender route binding");
+        }
+
+        sessionPath = path;
+        sessionPathFingerprint = fingerprint;
+        result.putInt("pid", android.os.Process.myPid());
+        result.putString("databasePath", currentStore().getWritableDatabase().getPath());
+        result.putString("localAddress", path.localAddress.getHostAddress());
+        result.putString("pathFingerprint", fingerprint);
+        result.putInt("listenerPort", socket.getLocalPort());
+        result.putLong("listenerGeneration", lease.generation);
+    }
+
+    private void configureSender(Bundle result) throws Exception {
+        requireRole(true, "sender");
+        LanChatListenerPathPlan plan = ensureCurrentPathPlan();
+        LanNetworkPath path = plan.primary();
+        String fingerprint = path.diagnosticFingerprint();
+        LanPathLifecycle lifecycle = pathLifecycle();
+        LanChatListenerRuntime runtime = listenerRuntime();
+
+        awaitSenderStartupListenerAttempt();
+        List<LanNetworkPath> completePlan = allPaths(plan);
+        LanPathLifecycle.SnapshotResult snapshot = lifecycle.reconcileCompletePlan(completePlan);
+        LanPathVersion version = snapshot.current.versionFor(path.identity());
+        if (version == null) throw new IllegalStateException("sender PathVersion was not published");
+
+        DatagramSocket socket = new DatagramSocket(null);
+        try {
+            if (path.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
+                if (path.network == null) throw new IllegalStateException("Android path has no Network");
+                path.network.bindSocket(socket);
+            }
+            socket.bind(new InetSocketAddress(path.localAddress, SENDER_ACK_PORT));
+            socket.setSoTimeout(500);
+            LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+            LanChatListenerRuntime.Lease lease =
+                    runtime.register(fingerprint, socket, version, owner);
+            if (lease == null) throw new IllegalStateException("sender ACK socket lease was rejected");
+
+            LanChatListenerInstance instance =
+                    new LanChatListenerInstance(fingerprint, lease.pathVersion, lease.resourceOwner);
+            if (!instance.attachSocket(socket) || !runtime.installInstance(instance)) {
+                runtime.remove(lease);
+                throw new IllegalStateException("sender ACK socket could not publish its Listener instance");
+            }
+
+            setField("activeLanChatListenerInstance", instance);
+            setField("lanChatListenerPathPlan", plan);
+            setField("rescueSocketBoundPath", path);
+            setField("lanChatBoundWifiNetwork",
+                    path.kind == LanNetworkPath.Kind.ANDROID_NETWORK ? path.network : null);
+            setField("rescueSocketPathFingerprint", fingerprint);
+            setField("rescueSocketRef", socket);
+            ((java.util.concurrent.atomic.AtomicLong) field("lanSocketGeneration"))
+                    .set(lease.generation);
+
+            LanChatDispatchContext context = LanChatDispatchContext.capture(
+                    runtime, socket, fingerprint, lease.generation);
+            if (context == null) throw new IllegalStateException("sender ACK ingress context is not current");
+
+            long now = SystemClock.elapsedRealtime();
+            if (pathRegistry().recordVerifiedPeer(service.e4PeerId(), fingerprint,
+                    new InetSocketAddress(path.localAddress, RECEIVER_PORT), now,
+                    now + ROUTE_TTL_MS, socket, lease.generation) == null) {
+                throw new IllegalStateException("sender could not publish the receiver route binding");
+            }
+
+            sessionPath = path;
+            sessionPathFingerprint = fingerprint;
+            sessionSocket = socket;
+            sessionLease = lease;
+            sessionInstance = instance;
+            sessionContext = context;
+            startAckReceiver();
+
+            result.putInt("pid", android.os.Process.myPid());
+            result.putString("databasePath", currentStore().getWritableDatabase().getPath());
+            result.putString("localAddress", path.localAddress.getHostAddress());
+            result.putString("pathFingerprint", fingerprint);
+            result.putInt("ackPort", socket.getLocalPort());
+            result.putLong("listenerGeneration", lease.generation);
+        } catch (Exception failure) {
+            if (!socket.isClosed()) socket.close();
+            throw failure;
+        }
+    }
+
+    private void sendLongMessage(Bundle data, Bundle result) throws Exception {
+        requireRole(true, "sender");
+        if (sessionSocket == null || sessionSocket.isClosed() || sessionContext == null) {
+            throw new IllegalStateException("sender ACK ingress is not configured");
+        }
+        String messageId = data == null ? null : data.getString("messageId");
+        String body = data == null ? null : data.getString("body");
+        if (messageId == null || messageId.isEmpty() || body == null) {
+            throw new IllegalArgumentException("messageId and body are required");
+        }
+
+        java.util.Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                service.e4PeerId(), new InetSocketAddress(sessionPath.localAddress, RECEIVER_PORT));
+        boolean enqueued = currentStore().enqueueWithRecipientSnapshot(
+                messageId, service.e4DeviceId(), body, System.currentTimeMillis(), routes);
+        if (!enqueued) throw new IllegalStateException("durable sender Outbox admission failed");
+
+        Method send = TrackingService.class.getDeclaredMethod(
+                "sendLocalUdpMessage", String.class, String.class);
+        send.setAccessible(true);
+        send.invoke(service, body, messageId);
+        result.putString("messageId", messageId);
+        result.putInt("fragmentCount", LanP2pFragments.split(messageId, body).size());
+        result.putString("senderPeerId", service.e4DeviceId());
+        result.putString("targetPeerId", service.e4PeerId());
+    }
+
+    private void senderStatus(Bundle data, Bundle result) throws Exception {
+        requireRole(true, "sender");
+        String messageId = data == null ? null : data.getString("messageId");
+        if (messageId == null || messageId.isEmpty()) throw new IllegalArgumentException("messageId required");
+        LanChatStore store = currentStore();
+        result.putString("ackBitmap", store.loadTargetFragmentAckBitmap(messageId, service.e4PeerId()));
+        result.putBoolean("targetAcked", store.isTargetAcked(messageId, service.e4PeerId()));
+        result.putBoolean("allTargetsAcked", store.allTargetsAcked(messageId));
+        result.putString("ackReceiverFailure", ackReceiverFailure);
+        result.putBoolean("ackReceiverRunning", ackReceiverRunning);
+    }
+
+    private void receiverStatus(Bundle data, Bundle result) throws Exception {
+        requireRole(false, "receiver");
+        String messageId = data == null ? null : data.getString("messageId");
+        if (messageId == null || messageId.isEmpty()) throw new IllegalArgumentException("messageId required");
+        String scope = "android:" + service.e4DeviceId();
+        Cursor cursor = currentStore().getReadableDatabase().rawQuery(
+                "SELECT body FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                new String[]{scope, service.e4PeerId(), messageId});
+        try {
+            boolean present = cursor.moveToFirst();
+            result.putBoolean("inboxPresent", present);
+            if (present) result.putString("inboxBody", cursor.getString(0));
+        } finally {
+            cursor.close();
+        }
+        List<LanChatStore.IncomingFragment> fragments = currentStore().loadIncomingFragments(
+                scope, service.e4PeerId(), messageId, System.currentTimeMillis());
+        result.putInt("partialFragmentCount", fragments.size());
+        result.putString("receiverScope", scope);
+    }
+
+    private LanChatListenerPathPlan ensureCurrentPathPlan() throws Exception {
+        LanChatListenerPathPlan plan = (LanChatListenerPathPlan) field("lanChatListenerPathPlan");
+        if (plan == null) {
+            ConnectivityManager cm = (ConnectivityManager) service.getSystemService(
+                    Context.CONNECTIVITY_SERVICE);
+            if (cm == null) throw new IllegalStateException("ConnectivityManager unavailable");
+            invoke("refreshLanChatListenerPathPlan",
+                    new Class<?>[]{ConnectivityManager.class, String.class}, cm, "e4-cross-process");
+            plan = (LanChatListenerPathPlan) field("lanChatListenerPathPlan");
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (plan == null && System.nanoTime() < deadline) {
+            Thread.sleep(20L);
+            plan = (LanChatListenerPathPlan) field("lanChatListenerPathPlan");
+        }
+        if (plan == null || plan.primary() == null || plan.primary().localAddress == null) {
+            throw new IllegalStateException("TrackingService did not publish a usable LAN path plan");
+        }
+        return plan;
+    }
+
+    private LanChatListenerRuntime.Lease awaitPrimaryListener(LanNetworkPath path,
+            String fingerprint, LanChatListenerRuntime runtime) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            Object socketValue = field("rescueSocketRef");
+            LanChatListenerRuntime.Lease lease = runtime.get(fingerprint);
+            if (socketValue instanceof DatagramSocket && lease != null
+                    && lease.socket == socketValue && runtime.isCurrent(lease)
+                    && isCurrentBoundPrimaryPath(path)) return lease;
+            Boolean listening = (Boolean) field("isListeningForRescue");
+            if (Boolean.FALSE.equals(listening)) invoke("triggerRescueListener", new Class<?>[0]);
+            Thread.sleep(20L);
+        }
+        throw new IllegalStateException("receiver production UDP/8888 Listener did not become current");
+    }
+
+    private void awaitSenderStartupListenerAttempt() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            Object socketValue = field("rescueSocketRef");
+            if (socketValue instanceof DatagramSocket) {
+                DatagramSocket socket = (DatagramSocket) socketValue;
+                if (!socket.isClosed()) {
+                    Thread worker = (Thread) field("rescueListenerThread");
+                    LanChatListenerInstance instance =
+                            (LanChatListenerInstance) field("activeLanChatListenerInstance");
+                    if (instance != null) invoke("revokeLanChatListenerResource",
+                            new Class<?>[]{LanChatListenerInstance.class}, instance);
+                    socket.close();
+                    awaitThreadStopped(worker);
+                }
+                return;
+            }
+            if (Boolean.FALSE.equals(field("isListeningForRescue"))) return;
+            Thread.sleep(20L);
+        }
+        throw new IllegalStateException("sender's startup listener did not settle before ACK socket setup");
+    }
+
+    private void startAckReceiver() {
+        ackReceiverRunning = true;
+        ackReceiverFailure = "";
+        final DatagramSocket socket = sessionSocket;
+        final LanChatDispatchContext context = sessionContext;
+        ackReceiverThread = new Thread(() -> {
+            while (ackReceiverRunning && socket != null && !socket.isClosed()) {
+                byte[] buffer = new byte[4096];
+                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                try {
+                    socket.receive(packet);
+                    service.handleSecondaryLanRealtimePacket(
+                            socket, packet, SystemClock.elapsedRealtime(), context);
+                } catch (SocketTimeoutException timeout) {
+                    // A bounded socket timeout permits prompt shutdown without periodic polling.
+                } catch (SocketException closed) {
+                    if (ackReceiverRunning) ackReceiverFailure = closed.toString();
+                    break;
+                } catch (Throwable failure) {
+                    ackReceiverFailure = failure.toString();
+                }
+            }
+            ackReceiverRunning = false;
+        }, "E4-Production-ACK-Ingress");
+        ackReceiverThread.setDaemon(true);
+        ackReceiverThread.start();
+    }
+
+    private boolean isCurrentBoundPrimaryPath(LanNetworkPath path) throws Exception {
+        Object result = invoke("isCurrentBoundPrimaryPath",
+                new Class<?>[]{LanNetworkPath.class}, path);
+        return Boolean.TRUE.equals(result);
+    }
+
+    private LanChatStore currentStore() throws Exception {
+        return (LanChatStore) field("lanChatStore");
+    }
+
+    private LanPathLifecycle pathLifecycle() throws Exception {
+        return (LanPathLifecycle) field("lanPathLifecycle");
+    }
+
+    private LanChatListenerRuntime listenerRuntime() throws Exception {
+        return (LanChatListenerRuntime) field("lanChatListenerRuntime");
+    }
+
+    private LanChatPathRegistry pathRegistry() throws Exception {
+        return (LanChatPathRegistry) field("lanChatPathRegistry");
+    }
+
+    private List<LanNetworkPath> allPaths(LanChatListenerPathPlan plan) {
+        ArrayList<LanNetworkPath> paths = new ArrayList<>();
+        paths.add(plan.primary());
+        paths.addAll(plan.secondary());
+        return paths;
+    }
+
+    private Object field(String name) throws Exception {
+        Field field = TrackingService.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(service);
+    }
+
+    private void setField(String name, Object value) throws Exception {
+        Field field = TrackingService.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(service, value);
+    }
+
+    private Object invoke(String name, Class<?>[] parameterTypes, Object... args) throws Exception {
+        Method method = TrackingService.class.getDeclaredMethod(name, parameterTypes);
+        method.setAccessible(true);
+        return method.invoke(service, args);
+    }
+
+    private void requireRole(boolean sender, String role) {
+        if (service.e4IsSender() != sender) {
+            throw new IllegalStateException("This Debug Service is not the E4 " + role);
+        }
+    }
+
+    private static void awaitThreadStopped(Thread thread) throws InterruptedException {
+        if (thread == null || thread == Thread.currentThread()) return;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (thread.isAlive() && System.nanoTime() < deadline) {
+            thread.join(25L);
+        }
+    }
+
+    void close() {
+        ackReceiverRunning = false;
+        LanChatListenerInstance instance = sessionInstance;
+        LanChatListenerRuntime.Lease lease = sessionLease;
+        DatagramSocket socket = sessionSocket;
+        try {
+            if (instance != null) invoke("revokeLanChatListenerResource",
+                    new Class<?>[]{LanChatListenerInstance.class}, instance);
+            else if (lease != null) listenerRuntime().remove(lease);
+        } catch (Exception ignored) { }
+        if (socket != null && !socket.isClosed()) socket.close();
+        Thread thread = ackReceiverThread;
+        if (thread != null && thread != Thread.currentThread()) {
+            try { awaitThreadStopped(thread); } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        sessionSocket = null;
+        sessionLease = null;
+        sessionInstance = null;
+        sessionContext = null;
+    }
+}
