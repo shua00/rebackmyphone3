@@ -1845,15 +1845,15 @@ Path A 使用保持 bound/open、Lease/Generation/Owner 均有效的 DatagramSoc
 
 ## 3.80 ZL-05B-8：单参数 UI 入口、低成本消息准入与自动 Path A→Path B 集成验证（2026-12-23）
 
-候选分支 `test/zl04-target-admission-20261223` 最终 HEAD：`2663e40934299de69492388bd93a23b2b6687e82`。本批承接 ZL-05B-7 留下的单参数 UI 外层入口缺口，并修复其入队前重复昂贵工作的资源效率问题。
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD：`75f22563663ec94242a896d028484f9cf8caa68f`。本批承接 ZL-05B-7 留下的单参数 UI 外层入口缺口，并修复其入队前重复昂贵工作的资源效率问题。
 
 **源码审计发现与实现：**原 `TrackingService.sendLocalUdpMessage(String)` 在异步持久化前调用 `buildAuthenticatedLanChatFragmentPackets()`，即使是短消息也先执行完整 `LanP2pFragments.split()`、SHA-256、逐片 Base64、Fragment 对象及认证 JSON/HMAC 构建；该结果随后丢弃，真实发送阶段又按实际目标再次构建。现在改为 `LanP2pFragments.validateMessageBody(String)`：只遍历 UTF-16 字符，验证 Unicode scalar/surrogate 配对并精确计数 UTF-8 字节，检查非空、最大 256 KiB 与分片数量上限；不分配 UTF-8 byte[]、Fragment、Base64、摘要或 packet。昂贵 packet/fragment 编码仍只在消息持久化后、真实发送准入阶段执行。既有 `LanP2pFragments.split()` 复用同一 validator 后再物化数据，分片协议格式/边界不变。最大 peer ID 预算仍由 Android/Python 协议层校验；本批没有取消 target_peer_id 的 128-byte 限制。
 
 **UI 外层真实链验证：**新增 Robolectric 测试从真实单参数 `sendLocalUdpMessage(String)` 进入；服务生成 message_id，先进入有界 `lanChatPersistExecutor`，由 `persistPendingLanChat()` 通过 `LanChatStore.enqueueWithRecipientSnapshot()` 原子写 Outbox 与固定收件人快照，持久化成功后才进入有界 `lanChatImmediateExecutor` 和双参数发送链。测试用仍 bound/open 的 Path A socket 在真实 send() 点抛出异常；生产异常链自动选取 Path B，loopback receiver 收到 `chat.message`。持久化目标 attemptCount=2、lastAttemptEndpoint=`192.168.51.12:8887`，Path A 仍 bound/open；发送后目标仍未 ACK。另验证超过 256 KiB 的消息在 Outbox admission 前拒绝，不新增记录。单参数 UI 测试与 ZL-05B-7 双参数入口测试互补；不是 authenticated ACK E2E。
 
-**单元/契约覆盖：**UTF-8 1/2/3/4-byte 字符、300-byte 边界、256 KiB 最大值、超限、空/null、孤立 high/low surrogate；Python source-contract 检查 UI 入口只调用 cheap validator，不再提前调用 packet/fragment builder，并保留 Android/Python peer ID budget 一致性约束。无 CPU、电量或 wall-clock 基准测试；这里只能确认代码路径移除了入队前被丢弃的完整分片物化，不能声称实测耗电/CPU下降比例。
+**单元/契约覆盖：**UTF-8 1/2/3/4-byte 字符、300-byte 边界、256 KiB 最大值、超限、空/null、孤立 high/low surrogate；新增 `LanP2pProtocolDatagramLimitTest.worstCasePeerIdStillFitsMaximumAuthenticatedFragmentDatagram`，以最大合法 peer ID 和 400-byte Base64 fragment 验证认证分片包仍在 UDP 1200-byte 上限内；Python source-contract 检查 UI 入口只调用 cheap validator，不再提前调用 packet/fragment builder，并保留 Android/Python peer ID budget 一致性约束。无 CPU、电量或 wall-clock 基准测试；这里只能确认代码路径移除了入队前被丢弃的完整分片物化，不能声称实测耗电/CPU下降比例。
 
-最终 Actions Run `51234281545`（#4206）终态 `success`，8/8 jobs 全部成功。Python 616 tests / 1 skipped；Windows Socket Binding 14 tests / 1 skipped；Windows/Ubuntu three-node simulator 各 57 tests；Windows/Ubuntu Rescue2 diagnostic reference model 各 15 tests；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功。Artifact `app-diagnostic-and-slim-apks` ID `17620723196`，ZIP 833,916 bytes，GitHub artifact ZIP SHA-256 `5448e623ccc92fe5847985d84c39a91974caaf7f67fb15b7a7399a9c1ef10d5b`。
+最终 Actions Run `51235295678`（#4206）终态 `success`，8/8 jobs 全部成功。Python 616 tests / 1 skipped；Windows Socket Binding 14 tests / 1 skipped；Windows/Ubuntu three-node simulator 各 57 tests；Windows/Ubuntu Rescue2 diagnostic reference model 各 15 tests；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功。Artifact `app-diagnostic-and-slim-apks` ID `17622730114`，ZIP 833,975 bytes，GitHub artifact ZIP SHA-256 `e31e072b9d6e32f1b07536fcaddb79fc168a45fb1269c911a60e0e0499e3fe2e`。
 
 过程说明：早期 Python source-contract 仍引用旧的 preflight builder/旧拒绝文案，已按新边界更新；Run #4205 虽成功，但其最后一次变更只涉及 Python 测试，Android build 被路径过滤正确跳过，因此不作为 Android 构建证据。最终 Run #4206 的 Android 输入检测为 true，实际执行并通过 Android unit tests、Debug 与 slim Release 构建及 artifact upload。最终证据覆盖候选最终 HEAD。
 
