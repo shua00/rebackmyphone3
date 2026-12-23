@@ -2081,3 +2081,12 @@ FileLogger由逐记录提交Executor任务、逐行open/append/flush/close和逐
 ## §3.87 ZL-03 A–D 集成候选（2026-12-23）
 
 A–D 已建立单一集成候选 `integration/zl03-a-d-20261223`，最终 HEAD `5cadabf...`，CI #4299 8/8通过。A/B/C采用累计C候选，D独立引入FileLogger三文件；候选从生产HEAD `14daf4e...` 建立，23 files，+2,340/-250。此状态只表示集成候选自动化验收，不授权生产运行时代码合并、APK安装或部署。真机E4/E5及实际I/O/CPU/能耗仍未测。详见A–D集成验收卡。
+
+
+## 3.90 仓库分支与工作线收敛快照（2026-12-23）
+
+最新远端只读盘点见 `docs/REPOSITORY_BRANCH_REGISTER_2026-12-23.md`。查询时生产权威分支 HEAD 为 `320607b58ea22c2a6ceddfae7b9c7317718eb92b`，生产仓库共有41个远端分支、17个PR（state=all）。
+
+关键关系：Recovery/INIT-04 已形成隔离整合分支，PR #12 合入该隔离分支而非生产；PR #13 仍 Open/Draft 且范围较大。Stage-0 E2E/cross-platform 为测试资产链，CI通过不等于Stage-0 Exit。Fragment observability 与 Rescue2 diagnostics 是不同诊断工作线。ZL-03 A–D 内部集成候选为 `integration/zl03-a-d-20261223` / `5cadabf...`，PR #17 Open/Draft；ZL-04/ZL-05 当前候选为 `test/zl04-target-admission-20261223` / `14f3dd9...`。两条工作线有共同祖先和文件级重叠，但核心 TrackingService/target admission 实现不同，尚未跨线集成验收。
+
+本快照区分 branch HEAD、tested SHA、Actions Run、PR head/base/merge target；不把旧 Run 自动外推到当前 HEAD。41个分支完整清单、17个PR状态、历史CI边界和分类建议见登记册。当前不删除或归档任何分支，不合并 PR #13/#17，不授权设备操作。下一项唯一技术审计为 ZL-03 ↔ ZL-04/ZL-05 跨工作线语义对照。
