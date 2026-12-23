@@ -251,3 +251,23 @@ B4 新增 Service-level mixed-target 回归：ACKed target 不重发；有效 Pa
 Run #4339 Python 617/1 skipped；Android unit/debug/release slim、Windows/Ubuntu simulator、Rescue2 model、Windows socket binding 均成功。本轮无 CI failure/rerun。详见 `docs/repair-reviews/ZL04_B4_MIXED_TARGET_PATH_A_TO_B_INTEGRATION_20261223.md`。
 
 候选-only，无生产 runtime 修改、无 APK 安装或设备验收。#4029 final ACK/Outbox terminal state、E4/E5 仍 pending；B1 双 Service UDP timeout 观察项保留。
+
+
+## §13 B1–B4 累计组合审计增量（2026-12-23）
+
+| 项目 | 值 |
+|---|---|
+| 候选分支 | `test/zl04-target-admission-20261223` |
+| 最终 HEAD | `c43d193b634794f2388739be128c7a3ff96a2cec` |
+| B1 baseline | `14f3dd92d99b4b6301adcab68182b6971db0b6a9` |
+| 累计 compare | ahead 40 / behind 0 |
+| 累计代码差异 | 18 files，+952/-83 |
+| 最终累计 CI | Run #4339 / 51317986843，8/8 success |
+| 本轮代码变化 | 0 |
+| PR / merge | 无 |
+
+审计报告：`docs/repair-reviews/ZL04_B1_B4_COMBINED_AUDIT_20261223.md`。
+
+P1：fragment ACK continuation 仍每轮全量重建 target-specific JSON/HMAC packet list；B3 payload cache 只缓存 message-scoped fragment payload。P1：缺 Service-level long-message ACK-window → final ACK → Outbox terminal 闭环；B4 mixed-target Service test 仅短消息。P2：缺 scheduler Service integration 与 SQL 200/201 边界；P3：Outbox planner `activePeers` 无用集合。
+
+B1–B4 候选保持 candidate-only；本轮无 runtime 修改。B5 暂缓，下一批 B3.1。#4029 / E4/E5 pending。
