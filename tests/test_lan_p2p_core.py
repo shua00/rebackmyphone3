@@ -5013,9 +5013,10 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("store.loadTargets(item.messageId)", scheduler)
         self.assertIn("LanChatOutboxWakePlanner.earliestRouteProbeAtMs", scheduler)
         self.assertIn("LanChatOutboxWakePlanner.earliestTargetRetryAtMs", scheduler)
-        self.assertIn("LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS", (
+        policy = (
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java"
-        ).read_text(encoding="utf-8"))
+        ).read_text(encoding="utf-8")
+        self.assertIn("OUTBOX_ROUTE_PROBE_INTERVAL_MS = 60_000L", policy)
         self.assertIn("hasFreshLanChatPeerRoute(target.peerId)", scheduler)
         self.assertIn("if (targets.isEmpty())", scheduler)
         self.assertIn("LanChatRetryPolicy.outboxRetryWakeDelayMs(item.retryAttempts, false)", scheduler)
