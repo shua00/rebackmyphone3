@@ -389,7 +389,7 @@ Run `51230977364`（#4195）终态 success，8/8 jobs 全部成功。Python 616 
 
 单参数 UI overload 集成测试通过真实 TrackingService：生成 ID → 持久化 executor → Store 原子 Outbox+recipient snapshot → immediate executor → 真实发送链。Path A 保持 bound/open，仅真实 socket send 失败；生产 fallback 自动发 Path B UDP，receiver 收到消息。attemptCount=2，lastAttemptEndpoint=`192.168.51.12:8887`，Path A 仍 bound/open，发送后仍未 ACK。超出 256 KiB 的输入不入 Outbox。UTF-8/Unicode 边界单测覆盖新准入边界；另以最大合法 peer ID 和 400-byte Base64 fragment 验证认证分片仍符合 UDP 1200-byte 上限；Python source-contract 检查无提前 packet builder。
 
-Run `51235295678`（#4206）终态 success，8/8 jobs 成功：Python 616/1 skipped；Windows socket binding 14/1 skipped；双平台 simulator 各 57；双平台 Rescue2 model 各 15；Android unit tests、Debug、slim Release 均成功。Artifact ID `17622730114`，833,975 bytes，ZIP SHA-256 `e31e072b9d6e32f1b07536fcaddb79fc168a45fb1269c911a60e0e0499e3fe2e`。
+Run `51235295678`（#4207）终态 success，8/8 jobs 成功：Python 616/1 skipped；Windows socket binding 14/1 skipped；双平台 simulator 各 57；双平台 Rescue2 model 各 15；Android unit tests、Debug、slim Release 均成功。Artifact ID `17622730114`，833,975 bytes，ZIP SHA-256 `e31e072b9d6e32f1b07536fcaddb79fc168a45fb1269c911a60e0e0499e3fe2e`。
 
 证据边界：已覆盖单参数 UI 服务入口至 Path B UDP；没有 authenticated `chat.ack` 回包闭环、ACK 迟到/重复/撤销竞态或真实设备混合网络验证。源码移除的是可观察到的重复预构建路径，没有 CPU/电量基准，不量化资源收益。候选含 Android runtime 优化，生产权威分支未修改、未合并，APK 未安装。
 状态：`ZL-05B-8_UI_ENTRY_AND_PREBUILD_COST_FIX_VERIFIED / CI_GREEN / AUTHENTICATED_ACK_AND_DEVICE_VALIDATION_PENDING`。
