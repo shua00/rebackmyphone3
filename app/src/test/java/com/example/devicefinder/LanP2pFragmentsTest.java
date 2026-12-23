@@ -45,8 +45,8 @@ public class LanP2pFragmentsTest {
                 LanP2pFragments.validateMessageBody(repeat('x', LanP2pFragments.MAX_MESSAGE_BYTES + 1)));
         assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody(""));
         assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody(null));
-        assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody("\\uD800"));
-        assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody("\\uDC00"));
+        assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody(Character.toString((char) 0xD800)));
+        assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody(Character.toString((char) 0xDC00)));
     }
 
     @Test public void utf8BodySplitsAndReassemblesOutOfOrder() throws Exception {
