@@ -23,6 +23,13 @@ public class LanP2pProtocolAdmissionTest {
     }
 
     @Test
+    public void invalidUnicodeMessageIdentifierCannotPassFragmentEnvelopeAdmission() {
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
+                        "device-peer-123", String.valueOf((char) 0xD800)));
+    }
+
+    @Test
     public void invalidSenderIdentityCannotPassFragmentEnvelopeAdmission() {
         assertThrows(IllegalArgumentException.class, () ->
                 LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
