@@ -12,7 +12,7 @@ public class LanChatOutboxWakePlannerTest {
   LanChatStore.Target noRoute=new LanChatStore.Target("offline","pending",2,"",0,"",10_000L);
   LanChatStore.Target acked=new LanChatStore.Target("acked","acked",1,"",0,"",10_000L);
   LanChatStore.Target exhausted=new LanChatStore.Target("done","pending",LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS,"",0,"",10_000L);
-  assertEquals(Long.MAX_VALUE,LanChatOutboxWakePlanner.earliestTargetRetryAtMs(Arrays.asList(noRoute,acked,exhausted),new HashSet<>(Arrays.asList("offline","acked","done")),20_000L));
+  assertEquals(Long.MAX_VALUE,LanChatOutboxWakePlanner.earliestTargetRetryAtMs(Arrays.asList(noRoute,acked,exhausted),new HashSet<>(Arrays.asList("acked","done")),20_000L));
  }
  @Test public void unattemptedFreshRouteGetsBoundedContinuation() {
   LanChatStore.Target fresh=new LanChatStore.Target("fresh","pending",0,"192.168.1.9",8888,"",0L);
