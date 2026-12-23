@@ -7109,39 +7109,59 @@ public class TrackingService extends Service implements LocationListener {
                 } else {
                     preparedBroadcastData = null;
                     preparedBroadcastFragments = null;
+                    // TS 2026-12-23: the same executable admission seam is exercised by unit tests.
+                    // It calls the expensive short/fragment builder only after route, ACK and retry gates.
+                    final LanChatTargetBuildAdmission.Result buildAdmission =
+                            LanChatTargetBuildAdmission.buildEligibleTargets(
+                                    preparedTargets, candidateRouteSnapshot.dispatchEndpoints,
+                                    System.currentTimeMillis(),
+                                    new LanChatTargetBuildAdmission.TargetAccess<LanChatStore.Target>() {
+                                        @Override public String peerId(LanChatStore.Target target) {
+                                            return target.peerId;
+                                        }
+                                        @Override public String status(LanChatStore.Target target) {
+                                            return target.status;
+                                        }
+                                        @Override public int attemptCount(LanChatStore.Target target) {
+                                            return target.attemptCount;
+                                        }
+                                        @Override public String lastAttemptEndpoint(LanChatStore.Target target) {
+                                            return target.lastAttemptEndpoint;
+                                        }
+                                        @Override public long lastAttemptAtMs(LanChatStore.Target target) {
+                                            return target.lastAttemptAtMs;
+                                        }
+                                        @Override public boolean isAcked(String peerId) {
+                                            return store.isTargetAcked(messageId, peerId);
+                                        }
+                                    },
+                                    (target, endpoint) -> {
+                                        try {
+                                            preparedPeerPackets.put(target.peerId,
+                                                    buildAuthenticatedLanChatPacket(
+                                                            senderPeerId, target.peerId, messageId, message));
+                                        } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
+                                            preparedPeerFragmentPackets.put(target.peerId,
+                                                    buildAuthenticatedLanChatFragmentPackets(
+                                                            senderPeerId, target.peerId, messageId,
+                                                            message, messageCreatedAtMs));
+                                        }
+                                    });
                     java.util.Map<String, java.net.InetSocketAddress> buildEligibleEndpoints =
                             new java.util.HashMap<>();
                     java.util.Map<String, LanChatPathRegistry.RouteBinding> buildEligibleBindings =
                             new java.util.HashMap<>();
                     java.util.Set<String> buildEligibleVerifiedPeers = new java.util.HashSet<>();
-                    final long buildAdmissionNow = System.currentTimeMillis();
-                    for (LanChatStore.Target target : preparedTargets) {
-                        if (target == null || target.peerId == null || "acked".equals(target.status)
-                                || store.isTargetAcked(messageId, target.peerId)) continue;
-                        java.net.InetSocketAddress candidateEndpoint =
-                                candidateRouteSnapshot.dispatchEndpoints.get(target.peerId);
-                        if (candidateEndpoint == null || candidateEndpoint.getAddress() == null) continue;
-                        String candidateEndpointKey = candidateEndpoint.getAddress().getHostAddress()
-                                + ":" + candidateEndpoint.getPort();
-                        // TS 2026-12-23: admission is per target; an unreachable peer must not trigger
-                        // repeated packet/HMAC/fragment construction for the whole recipient set.
-                        if (!LanChatRetryPolicy.isTargetBuildEligible(target.status, target.attemptCount,
-                                target.lastAttemptEndpoint, target.lastAttemptAtMs,
-                                candidateEndpointKey, buildAdmissionNow)) continue;
-                        buildEligibleEndpoints.put(target.peerId, candidateEndpoint);
+                    for (String peerId : buildAdmission.admittedPeerIds) {
+                        java.net.InetSocketAddress endpoint =
+                                candidateRouteSnapshot.dispatchEndpoints.get(peerId);
+                        if (endpoint == null) continue;
+                        buildEligibleEndpoints.put(peerId, endpoint);
                         LanChatPathRegistry.RouteBinding binding =
-                                candidateRouteSnapshot.dispatchBindings.get(target.peerId);
-                        if (binding != null) buildEligibleBindings.put(target.peerId, binding);
-                        if (candidateRouteSnapshot.verifiedRoutePeerIds.contains(target.peerId)) {
-                            buildEligibleVerifiedPeers.add(target.peerId);
-                        }
-                        try {
-                            preparedPeerPackets.put(target.peerId,
-                                    buildAuthenticatedLanChatPacket(senderPeerId, target.peerId, messageId, message));
-                        } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
-                            preparedPeerFragmentPackets.put(target.peerId,
-                                    buildAuthenticatedLanChatFragmentPackets(
-                                            senderPeerId, target.peerId, messageId, message, messageCreatedAtMs));
+                                candidateRouteSnapshot.dispatchBindings.get(peerId);
+                        if (binding != null) buildEligibleBindings.put(peerId, binding);
+                        if (candidateRouteSnapshot.verifiedRoutePeerIds.contains(peerId)) {
+                            buildEligibleVerifiedPeers.add(peerId);
                         }
                     }
                     preparedRouteSnapshot = new LanChatTargetRouteSnapshot(
