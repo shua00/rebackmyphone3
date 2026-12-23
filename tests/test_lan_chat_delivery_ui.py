@@ -32,8 +32,11 @@ class LanChatDeliveryUiTests(unittest.TestCase):
         start = service.index("private void sendLocalUdpMessage(final String message) {")
         end = service.index("private void notifyLanChatSendRejected", start)
         admission = service[start:end]
-        self.assertIn("buildAuthenticatedLanChatFragmentPackets", admission)
+        self.assertIn("LanP2pFragments.validateMessageBody(message)", admission)
+        self.assertIn("LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(getUniqueDeviceId(), messageId)", admission)
+        self.assertNotIn("buildAuthenticatedLanChatFragmentPackets", admission)
         self.assertNotIn("buildAuthenticatedLanChatPacket(", admission)
+        self.assertNotIn("LanP2pProtocol.encode(", admission)
 
     def test_chat_composer_has_stable_height_and_compact_actions(self):
         layout = (RES / "layout/activity_chat.xml").read_text(encoding="utf-8")
