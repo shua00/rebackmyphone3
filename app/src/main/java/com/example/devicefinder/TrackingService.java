@@ -7059,6 +7059,13 @@ public class TrackingService extends Service implements LocationListener {
             } else {
                 preparedAttemptNumber = -1;
             }
+            final String senderPeerId = getUniqueDeviceId();
+            final long messageCreatedAtMs = store.getMessageCreatedAtMs(messageId);
+            if (messageCreatedAtMs <= 0L) {
+                FileLogger.log(this, "CHAT", "⚠️ 无法读取消息稳定创建时间，拒绝构建分片以避免会话元数据漂移 message="
+                        + messageId);
+                return;
+            }
             // Resolve path-scoped route candidates before expensive JSON/HMAC/fragment work.
             // This snapshot is advisory only; markAttempt, RouteBinding, socket Lease and
             // generation are revalidated at the actual UDP side-effect boundary.
