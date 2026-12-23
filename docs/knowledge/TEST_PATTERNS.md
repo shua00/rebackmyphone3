@@ -46,7 +46,7 @@
 
 ## TP-DF-003 — 真实服务路径的昂贵工作准入计数与旧实现红灯
 
-- **类别/状态：** Test Pattern / PROPOSED（方案已冻结，尚未实施/执行）
+- **类别/状态：** Test Pattern / PROJECT_VALIDATED（Device Finder Batch A，E3；候选验证完成，生产未合并）
 - **目的：** 证明不具备资格的目标在真实服务路径中不会触发昂贵构建，而不是只证明独立 helper 返回了正确集合。
 - **被测路径：** 单参数 UI 入队 → 低成本消息校验 → durable Outbox/固定目标 → TrackingService.transmitLocalUdpMessage() → 路由/目标准入 → 实际短包/分片认证 builder → 最终 markAttempt() / Path-Gated UDP dispatch。
 - **确定性计数：** validator calls、fragment split、fragment objects、authenticated JSON/HMAC encode、per-target packet builds、markAttempt transaction、UDP datagrams；另记录 Outbox wake/scan 和 route lookup。
