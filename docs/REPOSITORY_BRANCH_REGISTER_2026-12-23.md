@@ -271,3 +271,23 @@ Run #4339 Python 617/1 skipped；Android unit/debug/release slim、Windows/Ubunt
 P1：fragment ACK continuation 仍每轮全量重建 target-specific JSON/HMAC packet list；B3 payload cache 只缓存 message-scoped fragment payload。P1：缺 Service-level long-message ACK-window → final ACK → Outbox terminal 闭环；B4 mixed-target Service test 仅短消息。P2：缺 scheduler Service integration 与 SQL 200/201 边界；P3：Outbox planner `activePeers` 无用集合。
 
 B1–B4 候选保持 candidate-only；本轮无 runtime 修改。B5 暂缓，下一批 B3.1。#4029 / E4/E5 pending。
+
+
+## §14 B3.1 Fragment Window Builder 设计评估（2026-12-23）
+
+| 项目 | 值 |
+|---|---|
+| ZL-04 候选 | `test/zl04-target-admission-20261223` |
+| ZL-04 候选 HEAD | `c43d193b634794f2388739be128c7a3ff96a2cec` |
+| ZL-03 Batch C 方案 A | `test/zl03-batch-c-20261223` @ `115451c1ca5c79b323ce59121bd9ffd14a7ee434` |
+| ZL-03 A–D 集成候选 | `integration/zl03-a-d-20261223` @ `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` |
+| Batch C CI | Run #4288 / 51280081514，8/8 |
+| A–D 集成 CI | Run #4299 / 51297326082，8/8 |
+| PR #17 | Draft / open / not merged |
+| 本批代码修改 | 0 |
+
+报告：`docs/repair-reviews/ZL04_B3_1_WINDOW_BUILDER_DESIGN_EVALUATION_20261223.md`。
+
+评估建议方案 B：只为 ACK bitmap 当前缺失窗口最多 8 片构建 target-specific JSON/HMAC；all-acked 仅构建最后一片 completion probe；broadcast 首窗只构建 8 片；短消息不变。方案 A 保留为已验证回退，但 full list cache miss 仍需先完整构建，4 MiB cap 不能限制构建时临时峰值。
+
+B3.1 尚未实施。需先获授权，按 builder、Service 接入、Path A→B/final ACK E2E 分批。未 PR/merge/install/deploy。
