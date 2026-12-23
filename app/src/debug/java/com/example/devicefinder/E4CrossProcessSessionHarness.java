@@ -125,8 +125,7 @@ final class E4CrossProcessSessionHarness {
         LanChatListenerRuntime runtime = listenerRuntime();
 
         awaitSenderStartupListenerAttempt();
-        List<LanNetworkPath> completePlan = allPaths(plan);
-        LanPathLifecycle.Reconciliation snapshot = lifecycle.reconcileCompletePlan(completePlan);
+        LanPathLifecycle.Reconciliation snapshot = lifecycle.reconcileCompletePlan(allPaths(plan));
         LanPathVersion version = snapshot.current.versionFor(path.identity());
         if (version == null) throw new IllegalStateException("sender PathVersion was not published");
 
@@ -290,8 +289,6 @@ final class E4CrossProcessSessionHarness {
             if (socketValue instanceof DatagramSocket && lease != null
                     && lease.socket == socketValue && runtime.isCurrent(lease)
                     && isCurrentBoundPrimaryPath(path)) return lease;
-            Boolean listening = (Boolean) field("isListeningForRescue");
-            if (Boolean.FALSE.equals(listening)) invoke("triggerRescueListener", new Class<?>[0]);
             Thread.sleep(20L);
         }
         throw new IllegalStateException("receiver production UDP/8888 Listener did not become current");
@@ -307,7 +304,10 @@ final class E4CrossProcessSessionHarness {
                     Thread worker = (Thread) field("rescueListenerThread");
                     LanChatListenerInstance instance =
                             (LanChatListenerInstance) field("activeLanChatListenerInstance");
-                    if (instance != null) invoke("revokeLanChatListenerResource",
+                    if (instance == null) {
+                        throw new IllegalStateException("sender startup socket has no Listener owner");
+                    }
+                    invoke("revokeLanChatListenerResource",
                             new Class<?>[]{LanChatListenerInstance.class}, instance);
                     socket.close();
                     awaitThreadStopped(worker);
