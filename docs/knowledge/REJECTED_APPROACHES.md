@@ -15,3 +15,14 @@
 ## 记录边界
 
 仅把有明确失败/修复证据的方案登记为 CONFIRMED；尚未实际试验的候选方案应另标 PROPOSED，不得写入“已拒绝”事实清单。
+
+
+## RA-DF-002 — 用完整认证分片包构建器做入队前输入校验
+
+- **类别/状态：** Rejected Approach / CONFIRMED（生产源码显示该做法产生可证明的重复构建；生产代码尚未移除）
+- **被拒绝做法：** 在消息持久化入队前调用完整 buildAuthenticatedLanChatFragmentPackets() 验证消息大小/合法性，然后丢弃构建结果。
+- **不采用原因：** 该 builder 会执行 UTF-8 byte[]、split、SHA-256、Fragment、Base64、认证 JSON 和 HMAC。短消息也会执行一次完整分片编码；长消息随后在真实发送阶段再次构建。输入准入只需要 Unicode scalar 和精确 UTF-8 字节/分片数检查。
+- **替代方向：** 低成本 validateMessageBody() 只计算/验证边界；真实 packet builder 延迟到每个目标通过 Route/ACK/retry/budget 准入之后。
+- **证据：** 生产 TrackingService.java Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03；候选 validator Blob 2d8c32a8943edc9a449964c0d6f3e78f6f652ccf；审计 docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md。
+- **限制：** 候选 validator 未进入生产；候选分支与生产分支分叉，尚无真实服务级旧版红灯/新版绿灯验收。不能写成已完成修复。
+- **关联：** FP-DF-002、DR-DF-003、TP-DF-003。
