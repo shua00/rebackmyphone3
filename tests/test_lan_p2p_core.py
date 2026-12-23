@@ -2598,7 +2598,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("verifiedChatPeerSeen.remove(peerId)", cleanup)
         self.assertNotIn("lastPeerDiscoveryAt = 0L;\n                for (String peerId", cleanup)
         self.assertIn("保留已验证路由并触发有界路由刷新", cleanup)
-        self.assertIn("if (hadUdpDispatchAttempt || reachablePeerCount == 0)", cleanup)
+        self.assertIn("if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0)", cleanup)
         self.assertIn("requestLanChatRetryPlan()", cleanup)
         self.assertNotIn("retryPendingLanChatMessages(false)", cleanup)
         self.assertIn("now - e.getValue() > 120_000L", send)
